@@ -55,3 +55,47 @@ fn smoke_sandbox_worktree_helpers_work() {
     out.assert_code(0);
     assert_eq!(out.stdout, "fe-dev\t\tpi\tglobal\t0\n");
 }
+
+#[test]
+fn smoke_broken_pipe_exits_quietly() {
+    use std::io::Read;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    // 日志输出远大于管道缓冲区（64 KiB），crew 一定会阻塞在写 stdout 上，
+    // 读端关闭后下一次写必然遇到 EPIPE，不依赖时序。
+    let entry = format!(
+        "{{\"id\":\"0001\",\"text\":\"{}\",\"project\":null,\"source\":null,\"created\":\"2026-11-22\",\"until\":null,\"pinned\":false}}",
+        "字".repeat(300)
+    );
+    let line = format!(
+        "{{\"op\":\"20261122-000000-0001\",\"ts\":\"2026-11-22T00:00:00+08:00\",\"by\":\"human\",\"action\":\"add\",\"id\":\"0001\",\"before\":null,\"after\":{entry},\"undo_of\":null}}\n"
+    );
+    sb.write_crew_file("staff/fe-dev/memory.log", &line.repeat(400));
+
+    let mut child = sb
+        .command()
+        .args(["mem", "fe-dev", "log", "-n", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("启动 crew");
+    let mut stdout = child.stdout.take().unwrap();
+    let mut first = [0u8; 1024];
+    stdout.read_exact(&mut first).unwrap();
+    drop(stdout);
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    assert_eq!(stderr, "", "broken pipe 不应输出任何错误");
+    assert!(
+        out.status.signal() == Some(13) || out.status.code() == Some(0),
+        "应被 SIGPIPE 安静终止或正常退出，实际 {:?}",
+        out.status
+    );
+}
