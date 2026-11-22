@@ -17,6 +17,7 @@ pub mod memlog;
 pub mod memory;
 pub mod profile;
 pub mod project;
+pub mod prompt;
 pub mod secrets;
 pub mod skills;
 

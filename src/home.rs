@@ -117,6 +117,11 @@ impl CrewHome {
         self.root.join("config.toml")
     }
 
+    /// `protocol.md`：可选的成员规程覆盖文件；存在时整体替换内置规程（Q2）。
+    pub fn protocol_md(&self) -> PathBuf {
+        self.root.join("protocol.md")
+    }
+
     /// `staff/`：所有员工目录的父目录。
     pub fn staff_root(&self) -> PathBuf {
         self.root.join("staff")
@@ -301,6 +306,7 @@ mod tests {
             Path::new("/c/staff/fe-dev/handoffs/home-u-kanzo.prev.md")
         );
         assert_eq!(home.config_toml(), Path::new("/c/config.toml"));
+        assert_eq!(home.protocol_md(), Path::new("/c/protocol.md"));
         assert_eq!(
             home.claude_plugin_dir(s.name()),
             Path::new("/c/cache/claude-plugin/fe-dev")
