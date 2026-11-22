@@ -1,4 +1,5 @@
-use anyhow::{Context, Result, bail};
+use crate::error::{Error, Result};
+use crate::home::CrewHome;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -39,26 +40,62 @@ pub struct Profile {
 
 impl Profile {
     pub fn parse(text: &str) -> Result<Self> {
-        let profile: Profile = toml::from_str(text)?;
+        // 只报行号和原因，不用 toml 错误的 Display：它会回显源文本，可能带出凭据。
+        let profile: Profile = toml::from_str(text).map_err(|e| {
+            let line = e
+                .span()
+                .map(|span| bytecount_newlines(&text.as_bytes()[..span.start.min(text.len())]) + 1);
+            let at = line.map(|l| format!("第 {l} 行：")).unwrap_or_default();
+            Error::invalid(
+                format!("profile.toml 解析失败：{at}{}", e.message().trim_end()),
+                "按 docs/DESIGN.md 的 profile.toml 字段修正，然后运行 crew lint",
+            )
+        })?;
         profile.validate()?;
         Ok(profile)
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-        Self::parse(&text).with_context(|| format!("parse {}", path.display()))
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| Error::io("读取", path, e, "检查文件是否存在且可读"))?;
+        Self::parse(&text).map_err(|e| e.context(path.display()))
+    }
+
+    /// 读取 `staff/*/profile.toml`，按路径排序；单个文件的错误放在各自的结果里，不中断整体。
+    pub fn load_all(home: &CrewHome) -> Result<Vec<(PathBuf, Result<Profile>)>> {
+        let mut out = Vec::new();
+        for dir in home.staff_dir_names()? {
+            let path = home.staff_root().join(dir).join("profile.toml");
+            if path.is_file() {
+                let profile = Profile::load(&path);
+                out.push((path, profile));
+            }
+        }
+        Ok(out)
     }
 
     fn validate(&self) -> Result<()> {
         if self.name.is_empty() {
-            bail!("name is empty");
+            return Err(Error::invalid(
+                "name 为空",
+                "在 profile.toml 里填写 name，且与员工目录名一致",
+            ));
         }
         if self.agent == Agent::Codex && !self.skills.is_empty() {
-            bail!("codex does not support fixed skills; leave skills empty");
+            return Err(Error::invalid(
+                "codex 不支持固定 skill",
+                "删除 skills，或把 agent 改成 pi / claude",
+            ));
         }
         match self.scope {
-            Scope::Project if self.projects.is_empty() => bail!("scope = \"project\" needs at least one entry in projects"),
-            Scope::Global if !self.projects.is_empty() => bail!("scope = \"global\" must not list projects"),
+            Scope::Project if self.projects.is_empty() => Err(Error::invalid(
+                "scope = \"project\" 但 projects 为空",
+                "在 projects 里至少写一个项目路径，或改成 scope = \"global\"",
+            )),
+            Scope::Global if !self.projects.is_empty() => Err(Error::invalid(
+                "scope = \"global\" 不能列出 projects",
+                "删除 projects，或改成 scope = \"project\"",
+            )),
             _ => Ok(()),
         }
     }
@@ -67,9 +104,16 @@ impl Profile {
     pub fn available_in(&self, dir: &Path) -> bool {
         match self.scope {
             Scope::Global => true,
-            Scope::Project => self.projects.iter().any(|pattern| path_matches(pattern, dir)),
+            Scope::Project => self
+                .projects
+                .iter()
+                .any(|pattern| path_matches(pattern, dir)),
         }
     }
+}
+
+fn bytecount_newlines(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|&&b| b == b'\n').count()
 }
 
 /// `dir` matches when it equals or sits under the pattern; a `*` segment
@@ -116,20 +160,47 @@ skills = ["code-review"]
     #[test]
     fn agent_is_required_and_unknown_fields_fail() {
         assert!(Profile::parse("name = \"x\"\nscope = \"global\"").is_err());
-        assert!(Profile::parse("name = \"x\"\nagent = \"pi\"\nscope = \"global\"\ncommand = []").is_err());
+        assert!(
+            Profile::parse("name = \"x\"\nagent = \"pi\"\nscope = \"global\"\ncommand = []")
+                .is_err()
+        );
         assert!(Profile::parse("name = \"x\"\nagent = \"cursor\"\nscope = \"global\"").is_err());
     }
 
     #[test]
     fn codex_cannot_have_fixed_skills() {
-        assert!(Profile::parse("name = \"x\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"a\"]").is_err());
-        assert!(Profile::parse("name = \"x\"\nagent = \"claude\"\nscope = \"global\"\nskills = [\"a\"]").is_ok());
+        assert!(
+            Profile::parse("name = \"x\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"a\"]")
+                .is_err()
+        );
+        assert!(
+            Profile::parse(
+                "name = \"x\"\nagent = \"claude\"\nscope = \"global\"\nskills = [\"a\"]"
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn scope_and_projects_must_agree() {
         assert!(Profile::parse("name = \"x\"\nagent = \"pi\"\nscope = \"project\"").is_err());
-        assert!(Profile::parse("name = \"x\"\nagent = \"pi\"\nscope = \"global\"\nprojects = [\"/a\"]").is_err());
-        assert!(Profile::parse("name = \"x\"\nagent = \"codex\"\nscope = \"global\"").unwrap().available_in(Path::new("/anywhere")));
+        assert!(
+            Profile::parse("name = \"x\"\nagent = \"pi\"\nscope = \"global\"\nprojects = [\"/a\"]")
+                .is_err()
+        );
+        assert!(
+            Profile::parse("name = \"x\"\nagent = \"codex\"\nscope = \"global\"")
+                .unwrap()
+                .available_in(Path::new("/anywhere"))
+        );
+    }
+
+    #[test]
+    fn parse_error_reports_line_without_echo() {
+        let text = "name = \"x\"\nagent = \"pi\"\nscope = \"global\"\ntoken = sk-NOT-A-REAL-KEY\n";
+        let err = Profile::parse(text).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+        assert!(err.message().contains("第 4 行"), "{}", err.message());
+        assert!(!err.render().contains("NOT-A-REAL-KEY"), "{}", err.render());
     }
 }

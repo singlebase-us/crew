@@ -7,6 +7,10 @@ description = "Self-hosted, lightweight agent staff manager: the team layer of h
 license = "MIT"
 publish = false
 
+[lib]
+name = "crew"
+path = "src/lib.rs"
+
 [[bin]]
 name = "crew"
 path = "src/main.rs"
@@ -16,4 +20,8 @@ anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 dirs = "7.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "serde"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

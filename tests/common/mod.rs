@@ -1,0 +1,239 @@
+//! 集成测试的唯一入口：在临时目录里搭好 HOME、CREW_HOME、git 仓库，再启动 `crew`。
+//!
+//! 用法：在 `tests/cli_<命令>.rs` 顶部写 `mod common;`，然后
+//!
+//! ```ignore
+//! let sb = common::Sandbox::new();
+//! sb.add_staff("fe-dev", "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n");
+//! let out = sb.run(&["staff", "--json"]);
+//! out.assert_code(0);
+//! ```
+//!
+//! 子进程 `env_clear()` 后只放回白名单变量（PLAN §5.2），所以即使代码误用了
+//! 用户 home，拿到的也是临时目录；hc 指向 fixtures 里的假 hc，不会碰到真实的 hc core。
+
+// 每个集成测试文件各自编译一份本模块，只会用到其中一部分辅助函数。
+#![expect(dead_code, reason = "共享测试辅助，各测试文件只用其中一部分")]
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// git 子进程统一使用的隔离环境：不读系统与用户的 git 配置，提交身份固定。
+const GIT_ENV: &[(&str, &str)] = &[
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_AUTHOR_NAME", "crew-test"),
+    ("GIT_AUTHOR_EMAIL", "crew-test@example.invalid"),
+    ("GIT_COMMITTER_NAME", "crew-test"),
+    ("GIT_COMMITTER_EMAIL", "crew-test@example.invalid"),
+];
+
+pub struct Sandbox {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    crew_home: PathBuf,
+    repo: PathBuf,
+    extra_env: Vec<(OsString, OsString)>,
+}
+
+impl Sandbox {
+    /// 建 `<tmp>/home`、`<tmp>/crew`（空的数据目录）、`<tmp>/repo`（已 `git init`，无提交）。
+    pub fn new() -> Self {
+        let tmp = tempfile::tempdir().expect("创建临时目录");
+        // 统一用规范化路径，避免 /tmp 是软链时 crew 打印的路径与测试期望不一致。
+        let root = tmp.path().canonicalize().expect("规范化临时目录");
+        let home = root.join("home");
+        let crew_home = root.join("crew");
+        let repo = root.join("repo");
+        for dir in [&home, &crew_home, &repo] {
+            std::fs::create_dir_all(dir).expect("创建沙箱目录");
+        }
+        let sb = Sandbox {
+            _tmp: tmp,
+            home,
+            crew_home,
+            repo,
+            extra_env: Vec::new(),
+        };
+        sb.git(&sb.repo, &["init", "-q", "-b", "main"]);
+        sb
+    }
+
+    pub fn root(&self) -> &Path {
+        self.home.parent().expect("home 位于临时根目录下")
+    }
+
+    /// 子进程的 `HOME`。
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// 子进程的 `CREW_HOME`。
+    pub fn crew_home(&self) -> &Path {
+        &self.crew_home
+    }
+
+    /// 临时 git 仓库，也是 `run` 的默认工作目录。
+    pub fn repo(&self) -> &Path {
+        &self.repo
+    }
+
+    /// 假 hc 记录调用参数的日志（NUL 分隔，见 PLAN §5.3）。
+    pub fn hc_log(&self) -> PathBuf {
+        self.root().join("hc.log")
+    }
+
+    /// `tests/fixtures/` 的绝对路径。
+    pub fn fixtures_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    }
+
+    /// 给之后启动的 `crew` 追加或覆盖一个环境变量（例如 `FAKE_HC_EXIT`、`CREW_PI`）。
+    pub fn set_env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
+        let key = key.as_ref().to_owned();
+        self.extra_env.retain(|(k, _)| *k != key);
+        self.extra_env.push((key, value.as_ref().to_owned()));
+        self
+    }
+
+    /// 在 `CREW_HOME` 下写文件（相对路径），自动创建父目录。
+    pub fn write_crew_file(&self, rel: impl AsRef<Path>, content: &str) -> PathBuf {
+        let path = self.crew_home.join(rel);
+        write_file(&path, content);
+        path
+    }
+
+    /// 新建员工目录并写入 `profile.toml`，返回员工目录。
+    pub fn add_staff(&self, name: &str, profile_toml: &str) -> PathBuf {
+        let path = self.write_crew_file(
+            Path::new("staff").join(name).join("profile.toml"),
+            profile_toml,
+        );
+        path.parent().expect("profile.toml 有父目录").to_path_buf()
+    }
+
+    /// 在 `dir` 里跑 git（隔离配置），失败就 panic，返回 stdout。
+    pub fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("HOME", &self.home)
+            .envs(GIT_ENV.iter().copied())
+            .output()
+            .expect("启动 git");
+        assert!(
+            out.status.success(),
+            "git {args:?} 失败：{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// 在仓库里提交当前所有改动（允许空提交），`git worktree add` 之前需要至少一个提交。
+    pub fn commit_all(&self, message: &str) {
+        self.git(&self.repo, &["add", "-A"]);
+        self.git(
+            &self.repo,
+            &["commit", "-q", "--allow-empty", "-m", message],
+        );
+    }
+
+    /// 在 `<tmp>/repo-wt/<name>` 建一个 worktree（新分支 `<name>`），返回其路径。
+    pub fn add_worktree(&self, name: &str) -> PathBuf {
+        let path = self.root().join("repo-wt").join(name);
+        let path_str = path.to_str().expect("UTF-8 路径");
+        self.git(&self.repo, &["worktree", "add", "-q", "-b", name, path_str]);
+        path
+    }
+
+    /// 构造一个已隔离环境的 `crew` 命令，工作目录为仓库根。需要 stdin 等定制时用它。
+    pub fn command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_crew"));
+        cmd.env_clear()
+            .current_dir(&self.repo)
+            .env("HOME", &self.home)
+            .env("CREW_HOME", &self.crew_home)
+            .env("CREW_HC", Self::fixtures_dir().join("fake-hc"))
+            .env("FAKE_HC_LOG", self.hc_log())
+            .envs(GIT_ENV.iter().copied());
+        if let Some(path) = std::env::var_os("PATH") {
+            cmd.env("PATH", path);
+        }
+        cmd.envs(self.extra_env.iter().map(|(k, v)| (k, v)));
+        cmd
+    }
+
+    /// 在仓库根运行 `crew <args>`。
+    pub fn run(&self, args: &[&str]) -> RunOutput {
+        self.run_in(&self.repo, args)
+    }
+
+    /// 在指定目录运行 `crew <args>`。
+    pub fn run_in(&self, cwd: &Path, args: &[&str]) -> RunOutput {
+        let out = self
+            .command()
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("启动 crew");
+        RunOutput::from(out)
+    }
+}
+
+/// `crew` 一次运行的结果；`code` 为 `None` 表示被信号终止。
+#[derive(Debug)]
+pub struct RunOutput {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl From<Output> for RunOutput {
+    fn from(out: Output) -> Self {
+        RunOutput {
+            code: out.status.code(),
+            stdout: String::from_utf8(out.stdout).expect("stdout 是 UTF-8"),
+            stderr: String::from_utf8(out.stderr).expect("stderr 是 UTF-8"),
+        }
+    }
+}
+
+impl RunOutput {
+    /// 断言退出码，失败时把 stdout / stderr 一起打印出来。
+    pub fn assert_code(&self, expected: i32) -> &Self {
+        assert_eq!(
+            self.code,
+            Some(expected),
+            "退出码不符\n--- stdout ---\n{}\n--- stderr ---\n{}",
+            self.stdout,
+            self.stderr
+        );
+        self
+    }
+
+    /// 拒绝路径的通用断言：exit 1 且 stderr 里有 `提示：`。
+    pub fn assert_refused_with_hint(&self) -> &Self {
+        self.assert_code(1);
+        assert!(
+            self.stderr.contains("提示："),
+            "stderr 缺少 提示：\n{}",
+            self.stderr
+        );
+        self
+    }
+
+    /// 把 stdout 解析成 JSON。
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.stdout)
+            .unwrap_or_else(|e| panic!("stdout 不是 JSON：{e}\n{}", self.stdout))
+    }
+}
+
+/// 写文件并创建父目录。测试准备数据用，不经过 crew 的写入路径。
+pub fn write_file(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("创建父目录");
+    }
+    std::fs::write(path, content).expect("写测试文件");
+}
