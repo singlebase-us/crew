@@ -4,10 +4,12 @@
 //! 为兼容手写文件，读取时把 `project = ""`、`until = ""` 等空字符串当作“无”。
 //! 额度按 Q5：单条 300 字、总量 6000 字、最多 40 条，对全部条目计算（含 pinned）。
 //!
-//! 本模块只做模型与序列化，不直接落盘：写 memory.toml 必须持 `StaffLock`、
-//! 先扫描凭据、先追加日志（PLAN §3.2），这些在记忆操作层统一完成。
+//! 写操作（`add` / `update` / `retire`，以及 `memlog::undo`）都经过 `memlog::transact`：
+//! 持 `StaffLock`、校验、扫描凭据、先追加日志再原子写（PLAN §3.2）。
 
 use crate::error::{Error, Result};
+use crate::home::{CrewHome, StaffName};
+use crate::memlog::{self, Action, Actor, Applied, Change};
 use crate::project::Project;
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -203,28 +205,122 @@ impl Memory {
         out
     }
 
-    /// 生成一个本员工内未使用的随机 id。
-    pub fn new_id(&self) -> String {
-        let state = std::hash::RandomState::new();
-        let mut n = 0u64;
-        self.new_id_with(|| {
-            // RandomState 每个进程用随机种子，足以避开人工挑选的 id；冲突时重抽。
-            n += 1;
-            let mut h = state.build_hasher();
-            h.write_u64(n);
-            h.finish() as u16
-        })
+    /// 用给定的随机源生成 id，直到不与已有 id 冲突。
+    pub fn new_id_with(&self, next: impl FnMut() -> u16) -> String {
+        self.new_id_with_filter(next, |_| true)
     }
 
-    /// 用给定的随机源生成 id，直到不与已有 id 冲突。
-    pub fn new_id_with(&self, mut next: impl FnMut() -> u16) -> String {
+    /// 同 [`Memory::new_id_with`]，另外要求 `allowed(id)` 为真（例如避开日志里出现过的 id）。
+    pub fn new_id_with_filter(
+        &self,
+        mut next: impl FnMut() -> u16,
+        allowed: impl Fn(&str) -> bool,
+    ) -> String {
         loop {
             let id = format!("{:04x}", next());
-            if self.get(&id).is_none() {
+            if self.get(&id).is_none() && allowed(&id) {
                 return id;
             }
         }
     }
+}
+
+/// 随机 u16 序列，用于记忆 id 和日志 op 的随机后缀。`RandomState` 每个进程用随机种子，
+/// 足以避开人工挑选的值；调用方遇到冲突会重抽，不需要密码学强度。
+pub(crate) fn random_u16s() -> impl FnMut() -> u16 {
+    let state = std::hash::RandomState::new();
+    let mut n = 0u64;
+    move || {
+        n += 1;
+        let mut h = state.build_hasher();
+        h.write_u64(n);
+        h.finish() as u16
+    }
+}
+
+/// `add` 的输入。`created` 由调用方给出（通常是 [`today`]），便于测试。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewEntry {
+    pub text: String,
+    pub project: Option<String>,
+    pub source: Option<String>,
+    pub created: NaiveDate,
+    pub until: Option<NaiveDate>,
+    pub pinned: bool,
+}
+
+/// 新增一条记忆，返回 op 与新条目。校验与落盘顺序见 [`memlog::transact`]。
+pub fn add(home: &CrewHome, staff: &StaffName, actor: &Actor, new: NewEntry) -> Result<Applied> {
+    memlog::transact(home, staff, actor, |memory, log| {
+        let id = memlog::new_entry_id(memory, log);
+        Ok(Change {
+            action: Action::Add,
+            id: id.clone(),
+            before: None,
+            after: Some(Entry {
+                id,
+                text: new.text.trim().to_owned(),
+                project: new.project.filter(|p| !p.is_empty()),
+                source: new.source.filter(|s| !s.is_empty()),
+                created: new.created,
+                until: new.until,
+                pinned: new.pinned,
+            }),
+            undo_of: None,
+        })
+    })
+}
+
+/// 改写一条记忆的内容，其余字段不变。
+pub fn update(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    id: &str,
+    text: &str,
+) -> Result<Applied> {
+    memlog::transact(home, staff, actor, |memory, _| {
+        let before = existing(memory, staff, id)?;
+        let text = text.trim();
+        if before.text == text {
+            return Err(Error::invalid(
+                format!("记忆 {id} 的内容没有变化，未修改"),
+                format!("用 crew mem {staff} list --all 核对当前内容"),
+            ));
+        }
+        let mut after = before.clone();
+        after.text = text.to_owned();
+        Ok(Change {
+            action: Action::Update,
+            id: id.to_owned(),
+            before: Some(before),
+            after: Some(after),
+            undo_of: None,
+        })
+    })
+}
+
+/// 退役（删除）一条记忆；日志里保留原文，可以 undo。
+pub fn retire(home: &CrewHome, staff: &StaffName, actor: &Actor, id: &str) -> Result<Applied> {
+    memlog::transact(home, staff, actor, |memory, _| {
+        let before = existing(memory, staff, id)?;
+        Ok(Change {
+            action: Action::Retire,
+            id: id.to_owned(),
+            before: Some(before),
+            after: None,
+            undo_of: None,
+        })
+    })
+}
+
+fn existing(memory: &Memory, staff: &StaffName, id: &str) -> Result<Entry> {
+    memory.get(id).cloned().ok_or_else(|| {
+        Error::not_found(
+            format!("员工 {staff} 没有 id 为 {id} 的记忆"),
+            format!("用 crew mem {staff} list --all 查看全部条目的 id"),
+        )
+    })
 }
 
 /// 记忆 id：恰好 4 位小写十六进制。
@@ -553,7 +649,7 @@ pinned = false
         };
         let mut seq = [0x00ab_u16, 0x00ab, 0x1f2e].into_iter();
         assert_eq!(m.new_id_with(|| seq.next().unwrap()), "1f2e");
-        let id = m.new_id();
+        let id = m.new_id_with(random_u16s());
         assert!(is_valid_id(&id) && id != "00ab", "{id}");
     }
 
@@ -564,5 +660,146 @@ pinned = false
             Memory::load(&tmp.path().join("memory.toml")).unwrap(),
             Memory::default()
         );
+    }
+
+    use crate::memlog::tests::{Fixture, new_entry};
+    use crate::memlog::undo;
+
+    fn write_memory(f: &Fixture, m: &Memory) {
+        std::fs::write(f.paths().memory_toml(), m.to_toml().unwrap()).unwrap();
+    }
+
+    fn filled(n: usize, chars: usize) -> Memory {
+        let created = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        Memory {
+            entries: (0..n)
+                .map(|i| Entry {
+                    id: format!("{i:04x}"),
+                    text: "字".repeat(chars),
+                    project: None,
+                    source: None,
+                    created,
+                    until: None,
+                    pinned: false,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn over_quota_add_refused_with_hint() {
+        let f = Fixture::new();
+        let human = Actor::Human;
+
+        // 条数满了。
+        write_memory(&f, &filled(MAX_ENTRIES, 10));
+        let before = f.bytes();
+        let err = f.add(&human, "第 41 条").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+        assert!(err.hint().contains("retire"), "{}", err.hint());
+        assert_eq!(f.bytes(), before);
+
+        // 字数满了：39 条 × 150 字 = 5850，再加 151 字超过 6000。
+        write_memory(&f, &filled(MAX_ENTRIES - 1, 150));
+        let before = f.bytes();
+        let err = f.add(&human, &"字".repeat(151)).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+        assert!(err.hint().contains("retire"), "{}", err.hint());
+        assert_eq!(f.bytes(), before);
+        f.add(&human, &"字".repeat(150)).unwrap();
+
+        // 单条超长。
+        let err = f
+            .add(&human, &"字".repeat(ENTRY_MAX_CHARS + 1))
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+
+        // 已经超额（手工改过）时，retire 仍然可以执行。
+        write_memory(&f, &filled(MAX_ENTRIES + 2, 200));
+        retire(&f.home, &f.staff, &human, "0000").unwrap();
+        assert_eq!(f.memory().entries.len(), MAX_ENTRIES + 1);
+    }
+
+    #[test]
+    fn pinned_refused_for_staff_allowed_for_human() {
+        let f = Fixture::new();
+        let human = Actor::Human;
+        let me = Actor::Staff(f.staff.clone());
+
+        let mut pinned = new_entry("只有人能改");
+        pinned.pinned = true;
+        let err = add(&f.home, &f.staff, &me, pinned.clone()).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+        assert!(err.message().contains("pinned"), "{}", err.message());
+        assert!(!err.hint().is_empty());
+
+        let added = add(&f.home, &f.staff, &human, pinned).unwrap();
+        let id = added.id.clone();
+        let before = f.bytes();
+        for err in [
+            update(&f.home, &f.staff, &me, &id, "员工改").unwrap_err(),
+            retire(&f.home, &f.staff, &me, &id).unwrap_err(),
+            undo(&f.home, &f.staff, &me, None).unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), crate::ErrorKind::Refused, "{}", err.message());
+        }
+        assert_eq!(f.bytes(), before);
+
+        update(&f.home, &f.staff, &human, &id, "人改").unwrap();
+        assert_eq!(f.memory().get(&id).unwrap().text, "人改");
+        assert!(f.memory().get(&id).unwrap().pinned);
+        retire(&f.home, &f.staff, &human, &id).unwrap();
+
+        // 员工照常写自己的非 pinned 条目。
+        let own = f.add(&me, "员工自己的").unwrap();
+        update(&f.home, &f.staff, &me, &own.id, "员工改自己的").unwrap();
+    }
+
+    #[test]
+    fn credential_refused_nothing_written() {
+        let f = Fixture::new();
+        let human = Actor::Human;
+        let kept = f.add(&human, "正常的一条").unwrap();
+        let before = f.bytes();
+
+        let err = f.add(&human, "key 是 sk-FAKE0000000000000000").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+        assert!(!err.render().contains("sk-FAKE"), "{}", err.render());
+        assert_eq!(f.bytes(), before);
+
+        let mut in_source = new_entry("正常内容");
+        in_source.source = Some("api_key: FAKEFAKE8".to_owned());
+        assert!(add(&f.home, &f.staff, &human, in_source).is_err());
+        assert_eq!(f.bytes(), before);
+
+        let err = update(&f.home, &f.staff, &human, &kept.id, "token = FAKEFAKEFAKE").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+        assert!(!err.render().contains("FAKEFAKEFAKE"), "{}", err.render());
+        assert_eq!(f.bytes(), before);
+    }
+
+    #[test]
+    fn update_and_retire_unknown_id_not_found() {
+        let f = Fixture::new();
+        let err = update(&f.home, &f.staff, &Actor::Human, "ffff", "x").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::NotFound);
+        assert!(err.hint().contains("list --all"), "{}", err.hint());
+        let err = retire(&f.home, &f.staff, &Actor::Human, "ffff").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::NotFound);
+        assert_eq!(f.bytes(), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn add_rejects_relative_project_and_unchanged_update() {
+        let f = Fixture::new();
+        let mut rel = new_entry("x");
+        rel.project = Some("app".to_owned());
+        let err = add(&f.home, &f.staff, &Actor::Human, rel).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+
+        let added = f.add(&Actor::Human, "同样的内容").unwrap();
+        let err = update(&f.home, &f.staff, &Actor::Human, &added.id, " 同样的内容 ").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+        assert_eq!(f.log().records.len(), 1);
     }
 }
