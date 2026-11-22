@@ -1,0 +1,19 @@
+[package]
+name = "crew-rs"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.89"
+description = "Self-hosted, lightweight agent staff manager: the team layer of herdr."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "crew"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
+dirs = "7.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "serde"] }
