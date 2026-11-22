@@ -1,0 +1,319 @@
+//! skill 名 → 目录的解析（Q10）。
+//!
+//! 顺序固定：员工私有 `skills/` → `config.toml` 的 `skill_paths`。
+//! 私有 skill 自动加载；`profile.toml` 的 `skills` 可以写名字，也可以写绝对路径。
+//! 每个 skill 目录必须含 `SKILL.md`。
+
+use crate::config::{Config, expand_home};
+use crate::error::{Error, Result};
+use std::path::{Path, PathBuf};
+
+/// 默认的全局 skill 搜索路径（相对用户 home）。
+pub const DEFAULT_SKILL_DIRS: [&str; 3] = [".agents/skills", ".claude/skills", ".pi/agent/skills"];
+
+pub const SKILL_FILE: &str = "SKILL.md";
+const SKILL_NAME_MAX: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSkill {
+    /// 注入时使用的名字：目录 basename。
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolver {
+    private_dir: PathBuf,
+    search_paths: Vec<PathBuf>,
+}
+
+impl Resolver {
+    pub fn new(private_dir: impl Into<PathBuf>, search_paths: Vec<PathBuf>) -> Self {
+        Resolver {
+            private_dir: private_dir.into(),
+            search_paths,
+        }
+    }
+
+    /// 按配置构造：没写 `skill_paths` 时使用默认的三个全局目录。
+    pub fn from_config(private_dir: impl Into<PathBuf>, config: &Config, user_home: &Path) -> Self {
+        let search_paths = match &config.skill_paths {
+            Some(paths) => paths
+                .iter()
+                .map(|path| expand_home(path, user_home))
+                .collect(),
+            None => default_paths(user_home),
+        };
+        Self::new(private_dir, search_paths)
+    }
+
+    pub fn private_dir(&self) -> &Path {
+        &self.private_dir
+    }
+
+    pub fn search_paths(&self) -> &[PathBuf] {
+        &self.search_paths
+    }
+
+    /// 解析一个 `skills` 条目：绝对路径直接校验，否则按名字搜索。
+    pub fn resolve(&self, entry: &str) -> Result<ResolvedSkill> {
+        let path = Path::new(entry);
+        if path.is_absolute() {
+            return resolved(entry, path);
+        }
+        if !is_valid_skill_name(entry) {
+            return Err(Error::invalid(
+                format!("skill 名 {entry:?} 不合法"),
+                "skill 名只能含小写字母、数字、- 和 _，且不能以 - 或 _ 开头；也可以直接写绝对路径",
+            ));
+        }
+        for root in std::iter::once(&self.private_dir).chain(self.search_paths.iter()) {
+            let candidate = root.join(entry);
+            if candidate.join(SKILL_FILE).is_file() {
+                return Ok(ResolvedSkill {
+                    name: entry.to_owned(),
+                    dir: candidate,
+                });
+            }
+        }
+        let searched = self
+            .searched_dirs()
+            .iter()
+            .map(|dir| dir.display().to_string())
+            .collect::<Vec<_>>()
+            .join("、");
+        Err(Error::not_found(
+            format!("skill {entry:?} 不存在（已搜索：{searched}）"),
+            format!(
+                "把 skill 放进 {}，或在 config.toml 的 skill_paths 里加上它所在的目录",
+                self.private_dir.join(entry).join(SKILL_FILE).display()
+            ),
+        ))
+    }
+
+    /// 自动加载私有 skill，再按声明顺序加载 `entries`，同一个目录只保留一次。
+    pub fn resolve_all(&self, entries: &[String]) -> Result<Vec<ResolvedSkill>> {
+        let mut out: Vec<ResolvedSkill> = Vec::new();
+        for skill in private_skills(&self.private_dir)? {
+            push_unique(&mut out, skill);
+        }
+        for entry in entries {
+            push_unique(&mut out, self.resolve(entry)?);
+        }
+        Ok(out)
+    }
+
+    /// 实际会被搜索的目录，顺序与 [`Self::resolve`] 一致。
+    pub fn searched_dirs(&self) -> Vec<PathBuf> {
+        std::iter::once(self.private_dir.clone())
+            .chain(self.search_paths.iter().cloned())
+            .collect()
+    }
+}
+
+pub fn default_paths(user_home: &Path) -> Vec<PathBuf> {
+    DEFAULT_SKILL_DIRS
+        .iter()
+        .map(|dir| user_home.join(dir))
+        .collect()
+}
+
+fn resolved(entry: &str, dir: &Path) -> Result<ResolvedSkill> {
+    if !dir.join(SKILL_FILE).is_file() {
+        return Err(Error::not_found(
+            format!("skill 目录 {} 缺少 {SKILL_FILE}", dir.display()),
+            format!(
+                "在 {} 里放一个 {SKILL_FILE}，或从 profile.toml 的 skills 里删除这一项",
+                dir.display()
+            ),
+        ));
+    }
+    Ok(ResolvedSkill {
+        name: dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(entry)
+            .to_owned(),
+        dir: dir.to_path_buf(),
+    })
+}
+
+fn private_skills(dir: &Path) -> Result<Vec<ResolvedSkill>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(Error::io(
+                "读取 skill 目录",
+                dir,
+                e,
+                "检查员工 skills/ 的权限",
+            ));
+        }
+    };
+    let mut skills = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| Error::io("读取 skill 目录", dir, e, "检查员工 skills/ 的权限"))?;
+        let path = entry.path();
+        if !path.is_dir() || !path.join(SKILL_FILE).is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        skills.push(ResolvedSkill {
+            name: name.to_owned(),
+            dir: path,
+        });
+    }
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(skills)
+}
+
+fn push_unique(out: &mut Vec<ResolvedSkill>, skill: ResolvedSkill) {
+    if !out.iter().any(|existing| existing.dir == skill.dir) {
+        out.push(skill);
+    }
+}
+
+/// `^[a-z0-9][a-z0-9_-]{0,31}$`：与 skill 目录名的用法一致，拒绝路径分隔符。
+pub fn is_valid_skill_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    name.len() <= SKILL_NAME_MAX
+        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_skill(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(SKILL_FILE), "# skill\n").unwrap();
+    }
+
+    #[test]
+    fn resolve_order_private_then_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let private = tmp.path().join("staff/fe-dev/skills");
+        let global = tmp.path().join("global-skills");
+        write_skill(&private.join("alpha"));
+        write_skill(&global.join("alpha"));
+        write_skill(&global.join("beta"));
+
+        let resolver = Resolver::new(&private, vec![global.clone()]);
+
+        assert_eq!(
+            resolver.resolve("alpha").unwrap().dir,
+            private.join("alpha")
+        );
+        assert_eq!(resolver.resolve("beta").unwrap().dir, global.join("beta"));
+
+        let all = resolver
+            .resolve_all(&["beta".to_owned(), "alpha".to_owned()])
+            .unwrap();
+        assert_eq!(
+            all,
+            vec![
+                ResolvedSkill {
+                    name: "alpha".to_owned(),
+                    dir: private.join("alpha"),
+                },
+                ResolvedSkill {
+                    name: "beta".to_owned(),
+                    dir: global.join("beta"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn absolute_path_must_contain_skill_md() {
+        let tmp = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(tmp.path().join("private"), Vec::new());
+
+        let missing = tmp.path().join("no-md");
+        std::fs::create_dir_all(&missing).unwrap();
+        let err = resolver.resolve(missing.to_str().unwrap()).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::NotFound);
+        assert!(err.message().contains(SKILL_FILE));
+        assert!(!err.hint().is_empty());
+
+        let ok = tmp.path().join("with-md");
+        write_skill(&ok);
+        assert_eq!(
+            resolver.resolve(ok.to_str().unwrap()).unwrap(),
+            ResolvedSkill {
+                name: "with-md".to_owned(),
+                dir: ok,
+            }
+        );
+    }
+
+    #[test]
+    fn missing_skill_error_lists_searched_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let private = tmp.path().join("private");
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        let resolver = Resolver::new(&private, vec![first.clone(), second.clone()]);
+
+        let err = resolver.resolve("ghost").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::NotFound);
+        for dir in [&private, &first, &second] {
+            assert!(
+                err.message().contains(&dir.display().to_string()),
+                "{} 不在 {}",
+                dir.display(),
+                err.message()
+            );
+        }
+        assert!(!err.hint().is_empty());
+    }
+
+    #[test]
+    fn config_paths_use_defaults_when_absent() {
+        let home = Path::new("/home/u");
+        let config = Config::default();
+        let resolver = Resolver::from_config("/c/staff/a/skills", &config, home);
+        assert_eq!(
+            resolver.search_paths(),
+            &[
+                PathBuf::from("/home/u/.agents/skills"),
+                PathBuf::from("/home/u/.claude/skills"),
+                PathBuf::from("/home/u/.pi/agent/skills"),
+            ]
+        );
+
+        let config = Config::parse("skill_paths = [\"~/mine\", \"/opt/skills\"]").unwrap();
+        let resolver = Resolver::from_config("/c/staff/a/skills", &config, home);
+        assert_eq!(
+            resolver.search_paths(),
+            &[PathBuf::from("/home/u/mine"), PathBuf::from("/opt/skills")]
+        );
+    }
+
+    #[test]
+    fn skill_names_reject_paths_and_uppercase() {
+        for ok in ["a", "code-review", "a_1", "2026"] {
+            assert!(is_valid_skill_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "Code",
+            "-a",
+            "_a",
+            "a/b",
+            "../x",
+            "a.b",
+            "abcdefghijklmnopqrstuvwxyz1234567",
+        ] {
+            assert!(!is_valid_skill_name(bad), "{bad}");
+        }
+    }
+}

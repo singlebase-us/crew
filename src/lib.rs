@@ -5,11 +5,15 @@
 //!
 //! 每个模块单独一行声明，按字母序排列，方便并行任务各自添加而少冲突。
 
+pub mod config;
 pub mod error;
 pub mod fsutil;
+pub mod handoff;
 pub mod home;
 pub mod memory;
 pub mod profile;
 pub mod project;
+pub mod secrets;
+pub mod skills;
 
 pub use error::{Error, ErrorKind, Result};

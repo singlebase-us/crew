@@ -1,10 +1,12 @@
 use crate::error::{Error, Result};
+use crate::fsutil;
 use crate::home::CrewHome;
 use crate::project::path_matches;
-use serde::Deserialize;
+use crate::secrets;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
     Pi,
@@ -12,23 +14,23 @@ pub enum Agent {
     Codex,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
     Global,
     Project,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub title: String,
     pub agent: Agent,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviews_to: Option<String>,
     pub scope: Scope,
     #[serde(default)]
@@ -60,6 +62,28 @@ impl Profile {
         let text = std::fs::read_to_string(path)
             .map_err(|e| Error::io("读取", path, e, "检查文件是否存在且可读"))?;
         Self::parse(&text).map_err(|e| e.context(path.display()))
+    }
+
+    /// 序列化成 TOML，字段顺序与 docs/DESIGN.md 的 profile.toml 示例一致。
+    pub fn to_toml(&self) -> Result<String> {
+        self.validate()?;
+        let mut text = toml::to_string(self).map_err(|e| {
+            Error::invalid(
+                format!("profile.toml 序列化失败：{e}"),
+                "检查 name、title、args 等字段是否含 TOML 无法表示的内容",
+            )
+        })?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Ok(text)
+    }
+
+    /// 原子写入 profile.toml。写入前先扫描凭据；父目录必须已存在。
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = self.to_toml()?;
+        secrets::check(&text, "profile.toml")?;
+        fsutil::write_atomic(path, text.as_bytes())
     }
 
     /// 读取 `staff/*/profile.toml`，按路径排序；单个文件的错误放在各自的结果里，不中断整体。
@@ -184,5 +208,51 @@ skills = ["code-review"]
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
         assert!(err.message().contains("第 4 行"), "{}", err.message());
         assert!(!err.render().contains("NOT-A-REAL-KEY"), "{}", err.render());
+    }
+
+    #[test]
+    fn roundtrip_serialize() {
+        let text = r#"
+name = "fe-dev"
+title = "前端工程师"
+agent = "pi"
+model = "magpie/group/ds-group"
+reviews_to = "senior-be"
+scope = "project"
+projects = ["/home/u/habimotion", "/home/u/habimotion-wt/*"]
+skills = ["code-review", "/home/u/.agents/skills/commit"]
+args = ["--thinking", "high"]
+"#;
+        let profile = Profile::parse(text).unwrap();
+        let serialized = profile.to_toml().unwrap();
+        let reparsed = Profile::parse(&serialized).unwrap();
+        assert_eq!(profile, reparsed);
+
+        let order = [
+            "name =",
+            "title =",
+            "agent =",
+            "model =",
+            "reviews_to =",
+            "scope =",
+            "projects =",
+            "skills =",
+            "args =",
+        ];
+        let mut last = 0;
+        for key in order {
+            let at = serialized.find(key).unwrap_or_else(|| {
+                panic!("序列化结果缺少 {key}：\n{serialized}");
+            });
+            assert!(at >= last, "{key} 顺序不对：\n{serialized}");
+            last = at;
+        }
+
+        let minimal =
+            Profile::parse("name = \"a\"\nagent = \"codex\"\nscope = \"global\"").unwrap();
+        let serialized = minimal.to_toml().unwrap();
+        assert!(!serialized.contains("model ="));
+        assert!(!serialized.contains("reviews_to ="));
+        assert_eq!(Profile::parse(&serialized).unwrap(), minimal);
     }
 }
