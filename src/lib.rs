@@ -9,5 +9,6 @@ pub mod error;
 pub mod fsutil;
 pub mod home;
 pub mod profile;
+pub mod project;
 
 pub use error::{Error, ErrorKind, Result};

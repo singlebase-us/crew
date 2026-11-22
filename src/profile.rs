@@ -1,5 +1,6 @@
 use crate::error::{Error, Result};
 use crate::home::CrewHome;
+use crate::project::path_matches;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -114,25 +115,6 @@ impl Profile {
 
 fn bytecount_newlines(bytes: &[u8]) -> usize {
     bytes.iter().filter(|&&b| b == b'\n').count()
-}
-
-/// `dir` matches when it equals or sits under the pattern; a `*` segment
-/// matches any single directory name at that level.
-pub fn path_matches(pattern: &str, dir: &Path) -> bool {
-    let pattern = PathBuf::from(pattern);
-    let mut pat = pattern.components();
-    let mut cur = dir.components();
-    loop {
-        match (pat.next(), cur.next()) {
-            (None, _) => return true,
-            (Some(_), None) => return false,
-            (Some(p), Some(c)) => {
-                if p.as_os_str() != "*" && p != c {
-                    return false;
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
