@@ -53,5 +53,5 @@ fn smoke_sandbox_worktree_helpers_work() {
     let wt = sb.add_worktree("feat-x");
     let out = sb.run_in(&wt, &["staff"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, "fe-dev\t\tPi\tGlobal\n");
+    assert_eq!(out.stdout, "fe-dev\t\tpi\tglobal\t0\n");
 }

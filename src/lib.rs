@@ -10,6 +10,7 @@ pub mod error;
 pub mod fsutil;
 pub mod handoff;
 pub mod home;
+pub mod lint;
 pub mod memory;
 pub mod profile;
 pub mod project;

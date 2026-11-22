@@ -17,17 +17,26 @@ pub struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// List staff available in the current directory, or show one
-    Staff { name: Option<String> },
+    Staff {
+        name: Option<String>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the data directory
-    Lint,
+    Lint {
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Supported coding agents and what each one can do
     Agents,
 }
 
 pub fn run(cli: Cli) -> crew::Result<()> {
     match cli.command {
-        Command::Staff { name } => staff::run(name.as_deref()),
-        Command::Lint => lint::run(),
+        Command::Staff { name, json } => staff::run(name.as_deref(), json),
+        Command::Lint { json } => lint::run(json),
         Command::Agents => agents::run(),
     }
 }

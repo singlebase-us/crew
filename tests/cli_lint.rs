@@ -1,0 +1,284 @@
+mod common;
+
+use common::Sandbox;
+
+const GLOBAL: &str = r#"
+name = "fe-dev"
+title = "前端"
+agent = "pi"
+scope = "global"
+"#;
+
+fn entry(id: &str, text: &str) -> String {
+    format!("[[entry]]\nid = \"{id}\"\ntext = \"{text}\"\ncreated = 2026-11-20\n\n")
+}
+
+#[test]
+fn clean_home_ok() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.write_crew_file("staff/fe-dev/memory.toml", &entry("0001", "一条记忆"));
+
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n");
+    assert_eq!(out.stderr, "");
+}
+
+#[test]
+fn reports_unknown_field() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", &format!("{GLOBAL}\ncommands = []\n"));
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("commands"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_name_dir_mismatch() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"be-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("不一致"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_dangling_reviews_to() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"ghost\"\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("ghost"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_codex_skills() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"code-review\"]\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("codex"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_missing_skill() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nskills = [\"ghost\"]\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("ghost"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_forbidden_args() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nargs = [\"--no-daemon\"]\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("--no-daemon"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_memory_over_quota() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let mut memory = String::new();
+    for i in 0..41 {
+        memory.push_str(&entry(&format!("{i:04x}"), "a"));
+    }
+    sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/memory.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("超过上限 40 条"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_duplicate_id() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        &format!("{}{}", entry("0001", "a"), entry("0001", "b")),
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/memory.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("重复"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_credential_without_echo() {
+    let secret = "sk-FAKEnotarealsecret0001";
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        &format!("name = \"fe-dev\"\ntitle = \"{secret}\"\nagent = \"pi\"\nscope = \"global\"\n"),
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("OpenAI key"), "{}", out.stderr);
+    assert!(!out.stderr.contains(secret), "{}", out.stderr);
+}
+
+#[test]
+fn reports_credentials_in_profile_md_and_memory_without_echo() {
+    let md_secret = "sk-FAKEprofilemdsecret0001";
+    let mem_secret = "sk-FAKEmemorysecret00001";
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.write_crew_file(
+        "staff/fe-dev/PROFILE.md",
+        &format!("职责说明 {md_secret}\n"),
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        &entry("0001", &format!("笔记 {mem_secret}")),
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/PROFILE.md"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("staff/fe-dev/memory.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stderr.contains(md_secret), "{}", out.stderr);
+    assert!(!out.stderr.contains(mem_secret), "{}", out.stderr);
+}
+
+#[test]
+fn reports_handoff_missing_header_and_credential() {
+    let secret = "sk-FAKEhandoffsecret00001";
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let key = crew::project::project_key(sb.repo());
+    sb.write_crew_file(
+        format!("staff/fe-dev/handoffs/{key}.md"),
+        &format!("上次做到这里 {secret}\n"),
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    let rel = format!("staff/fe-dev/handoffs/{key}.md");
+    assert!(out.stderr.contains(&rel), "{}", out.stderr);
+    assert!(out.stderr.contains("缺少项目路径头部"), "{}", out.stderr);
+    assert!(!out.stderr.contains(secret), "{}", out.stderr);
+}
+
+#[test]
+fn reports_all_errors_not_first() {
+    let sb = Sandbox::new();
+    sb.add_staff("alpha", &format!("{GLOBAL}\nunknown = 1\n"));
+    sb.add_staff(
+        "beta",
+        "name = \"not-beta\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.add_staff(
+        "gamma",
+        "name = \"gamma\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"ghost\"\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    for path in [
+        "staff/alpha/profile.toml",
+        "staff/beta/profile.toml",
+        "staff/gamma/profile.toml",
+    ] {
+        assert!(out.stderr.contains(path), "缺少 {path}：\n{}", out.stderr);
+    }
+    let finding_lines = out
+        .stderr
+        .lines()
+        .filter(|line| line.contains("staff/"))
+        .count();
+    assert_eq!(finding_lines, 3, "{}", out.stderr);
+}
+
+#[test]
+fn lint_json_reports_findings() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", &format!("{GLOBAL}\nunknown = 1\n"));
+
+    let out = sb.run(&["lint", "--json"]);
+    out.assert_refused_with_hint();
+    let findings = out.json();
+    let findings = findings.as_array().expect("lint --json 应输出数组");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["path"], "staff/fe-dev/profile.toml");
+    assert!(findings[0]["message"].as_str().unwrap().contains("unknown"));
+}

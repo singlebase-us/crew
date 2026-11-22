@@ -1,7 +1,7 @@
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::home::CrewHome;
-use crate::project::path_matches;
+use crate::project::Project;
 use crate::secrets;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -125,14 +125,12 @@ impl Profile {
         }
     }
 
-    /// Whether this staff member may work in `dir`.
-    pub fn available_in(&self, dir: &Path) -> bool {
+    /// 是否可在当前项目上岗：global 总是可用，project 要求 cwd 或主仓库根命中
+    /// `projects` 里的某个模式（Q1，worktree 与主仓库共用一套项目路径）。
+    pub fn available_in(&self, project: &Project) -> bool {
         match self.scope {
             Scope::Global => true,
-            Scope::Project => self
-                .projects
-                .iter()
-                .any(|pattern| path_matches(pattern, dir)),
+            Scope::Project => self.projects.iter().any(|pattern| project.matches(pattern)),
         }
     }
 }
@@ -156,11 +154,29 @@ skills = ["code-review"]
     #[test]
     fn project_staff_match_paths_and_worktrees() {
         let p = Profile::parse(PROJECT).unwrap();
-        assert!(p.available_in(Path::new("/home/u/habimotion")));
-        assert!(p.available_in(Path::new("/home/u/habimotion/frameway-app")));
-        assert!(p.available_in(Path::new("/home/u/habimotion-wt/fix-1/src")));
-        assert!(!p.available_in(Path::new("/home/u/kanzo")));
-        assert!(!p.available_in(Path::new("/home/u/habimotion-wt")));
+        let main = Project::new("/home/u/habimotion", "/home/u/habimotion");
+        let sub = Project::new("/home/u/habimotion/frameway-app", "/home/u/habimotion");
+        let wt = Project::new(
+            "/home/u/habimotion-wt/fix-1/src",
+            "/home/u/habimotion-wt/fix-1",
+        );
+        let other = Project::new("/home/u/kanzo", "/home/u/kanzo");
+        let wt_root = Project::new("/home/u/habimotion-wt", "/home/u/habimotion-wt");
+        assert!(p.available_in(&main));
+        assert!(p.available_in(&sub));
+        assert!(p.available_in(&wt));
+        assert!(!p.available_in(&other));
+        assert!(!p.available_in(&wt_root));
+    }
+
+    #[test]
+    fn project_staff_available_in_worktree_by_main_root() {
+        let p = Profile::parse(
+            "name = \"be\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"/home/u/app\"]\n",
+        )
+        .unwrap();
+        let worktree = Project::new("/home/u/app-wt/feat/src", "/home/u/app");
+        assert!(p.available_in(&worktree));
     }
 
     #[test]
@@ -197,7 +213,7 @@ skills = ["code-review"]
         assert!(
             Profile::parse("name = \"x\"\nagent = \"codex\"\nscope = \"global\"")
                 .unwrap()
-                .available_in(Path::new("/anywhere"))
+                .available_in(&Project::new("/anywhere", "/anywhere"))
         );
     }
 

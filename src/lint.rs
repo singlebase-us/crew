@@ -1,0 +1,348 @@
+//! 全量数据目录检查：把能发现的问题都收集起来，由 CLI 一次报完。
+//!
+//! 检查不修改任何文件；凭据只报文件和行号，不回显原文。
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::home::{CrewHome, StaffName, StaffPaths};
+use crate::memory::Memory;
+use crate::profile::Profile;
+use crate::secrets;
+use crate::skills::Resolver;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::path::Path;
+
+/// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
+const FORBIDDEN_ARGS: [&str; 12] = [
+    "-p",
+    "--print",
+    "--append-system-prompt",
+    "--system-prompt",
+    "--model",
+    "-m",
+    "--skill",
+    "--no-skills",
+    "--plugin-dir",
+    "--mcp-config",
+    "--no-daemon",
+    "developer_instructions",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    /// 相对 `CREW_HOME` 的路径，例如 `staff/fe-dev/profile.toml`。
+    pub path: String,
+    pub message: String,
+    pub hint: String,
+}
+
+impl Finding {
+    pub fn new(
+        path: impl Into<String>,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
+        Finding {
+            path: path.into(),
+            message: message.into(),
+            hint: hint.into(),
+        }
+    }
+
+    fn from_error(path: impl Into<String>, err: &Error) -> Self {
+        Finding::new(path, err.message(), err.hint())
+    }
+
+    /// 一条问题一行，便于 `reports_all_errors_not_first` 之类的检查。
+    pub fn render(&self) -> String {
+        format!("{}：{}；提示：{}", self.path, self.message, self.hint)
+    }
+}
+
+/// 检查整个数据目录。文件级问题放进返回值，只有连目录都读不了时才返回 `Err`。
+pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
+    let mut findings = Vec::new();
+
+    let config = match Config::load(home) {
+        Ok(config) => config,
+        Err(err) => {
+            findings.push(Finding::from_error("config.toml", &err));
+            Config::default()
+        }
+    };
+
+    let user_home = dirs::home_dir().ok_or_else(|| {
+        Error::invalid(
+            "找不到用户 home 目录，无法解析默认 skill 搜索路径",
+            "设置 HOME 或 CREW_HOME 后重试",
+        )
+    })?;
+
+    let dirs = home.staff_dir_names()?;
+    let known: HashSet<String> = dirs.iter().cloned().collect();
+
+    for dir in &dirs {
+        let Ok(staff_name) = StaffName::parse(dir) else {
+            findings.push(Finding::new(
+                relative(home, &home.staff_root().join(dir)),
+                format!("员工目录名 {dir:?} 不合法"),
+                "目录名须匹配 ^[a-z][a-z0-9_-]{0,15}$，改目录名后同步 profile 的 name",
+            ));
+            continue;
+        };
+        let paths = home.staff(&staff_name);
+        check_staff(
+            home,
+            &paths,
+            dir,
+            &config,
+            &user_home,
+            &known,
+            &mut findings,
+        );
+    }
+
+    Ok(findings)
+}
+
+fn check_staff(
+    home: &CrewHome,
+    paths: &StaffPaths,
+    dir: &str,
+    config: &Config,
+    user_home: &Path,
+    known: &HashSet<String>,
+    findings: &mut Vec<Finding>,
+) {
+    let profile_path = paths.profile_toml();
+    let profile_text = match std::fs::read_to_string(&profile_path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            findings.push(Finding::new(
+                relative(home, &profile_path),
+                "缺少 profile.toml",
+                "运行 crew hire 新建员工，或手工补上 profile.toml",
+            ));
+            None
+        }
+        Err(e) => {
+            findings.push(Finding::from_error(
+                relative(home, &profile_path),
+                &Error::io("读取", &profile_path, e, "检查文件权限"),
+            ));
+            None
+        }
+    };
+    if let Some(text) = &profile_text {
+        scan_credentials(home, &profile_path, text, findings);
+    }
+
+    let profile = match profile_text.as_deref().map(Profile::parse) {
+        Some(Ok(profile)) => Some(profile),
+        Some(Err(err)) => {
+            findings.push(Finding::from_error(relative(home, &profile_path), &err));
+            None
+        }
+        None => None,
+    };
+
+    if let Some(profile) = &profile {
+        if profile.name != dir {
+            findings.push(Finding::new(
+                relative(home, &profile_path),
+                format!("name = {:?} 与员工目录名 {dir:?} 不一致", profile.name),
+                "把 profile.toml 的 name 改成目录名，或重命名员工目录；staff 命令按目录名定位",
+            ));
+        }
+        if let Some(target) = &profile.reviews_to
+            && !known.contains(target)
+        {
+            findings.push(Finding::new(
+                relative(home, &profile_path),
+                format!("reviews_to = {target:?} 指向不存在的员工"),
+                "改成现有员工名，或删除 reviews_to；用 crew staff 查看现有员工",
+            ));
+        }
+
+        let resolver = Resolver::from_config(paths.skills_dir(), config, user_home);
+        for entry in &profile.skills {
+            if let Err(err) = resolver.resolve(entry) {
+                findings.push(Finding::from_error(relative(home, &profile_path), &err));
+            }
+        }
+
+        for arg in &profile.args {
+            if let Some(name) = forbidden_arg(arg) {
+                findings.push(Finding::new(
+                    relative(home, &profile_path),
+                    format!("args 含适配层控制的参数 {name}"),
+                    "从 profile.toml 的 args 里删掉它；模型用 model 字段，skill 用 skills 字段",
+                ));
+            }
+        }
+    }
+
+    check_extra_file(home, &paths.profile_md(), findings);
+    check_memory(home, paths, findings);
+    check_handoffs(home, paths, findings);
+}
+
+fn check_extra_file(home: &CrewHome, path: &Path, findings: &mut Vec<Finding>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => scan_credentials(home, path, &text, findings),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => findings.push(Finding::from_error(
+            relative(home, path),
+            &Error::io("读取", path, e, "检查文件权限"),
+        )),
+    }
+}
+
+fn check_memory(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>) {
+    let path = paths.memory_toml();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            findings.push(Finding::from_error(
+                relative(home, &path),
+                &Error::io("读取", &path, e, "检查文件权限"),
+            ));
+            return;
+        }
+    };
+    scan_credentials(home, &path, &text, findings);
+    match Memory::parse(&text) {
+        Ok(memory) => {
+            for problem in memory.problems() {
+                findings.push(Finding::from_error(relative(home, &path), &problem));
+            }
+        }
+        Err(err) => findings.push(Finding::from_error(relative(home, &path), &err)),
+    }
+}
+
+fn check_handoffs(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>) {
+    let dir = paths.handoffs_dir();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            findings.push(Finding::from_error(
+                relative(home, &dir),
+                &Error::io("读取目录", &dir, e, "检查交接目录的权限"),
+            ));
+            return;
+        }
+    };
+
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                findings.push(Finding::from_error(
+                    relative(home, &dir),
+                    &Error::io("读取目录", &dir, e, "检查交接目录的权限"),
+                ));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "md") && path.is_file() {
+            files.push(path);
+        }
+    }
+    files.sort();
+
+    for path in files {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                findings.push(Finding::from_error(
+                    relative(home, &path),
+                    &Error::io("读取", &path, e, "检查交接文件的权限"),
+                ));
+                continue;
+            }
+        };
+        scan_credentials(home, &path, &text, findings);
+        if !has_project_header(&text) {
+            findings.push(Finding::new(
+                relative(home, &path),
+                "交接文件缺少项目路径头部",
+                "第一行应为 <!-- crew:project <绝对路径> -->；重新用 crew handoff 写入",
+            ));
+        }
+    }
+}
+
+fn scan_credentials(home: &CrewHome, path: &Path, text: &str, findings: &mut Vec<Finding>) {
+    for hit in secrets::scan(text) {
+        findings.push(Finding::new(
+            relative(home, path),
+            hit.describe(),
+            "删除凭据后再写入；凭据只记录获取方式，不要写进 crew 的数据文件",
+        ));
+    }
+}
+
+fn forbidden_arg(arg: &str) -> Option<&'static str> {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    FORBIDDEN_ARGS.iter().find(|item| **item == name).copied()
+}
+
+fn has_project_header(text: &str) -> bool {
+    let first = text.lines().next().unwrap_or("").trim_end_matches('\r');
+    first
+        .strip_prefix("<!-- crew:project ")
+        .and_then(|rest| rest.strip_suffix(" -->"))
+        .map(str::trim)
+        .is_some_and(|path| !path.is_empty() && Path::new(path).is_absolute())
+}
+
+fn relative(home: &CrewHome, path: &Path) -> String {
+    path.strip_prefix(home.root())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forbidden_args_match_exact_and_equals_forms() {
+        for arg in [
+            "-p",
+            "--print",
+            "--model=some-model",
+            "-m",
+            "--no-daemon",
+            "developer_instructions=hello",
+        ] {
+            assert!(forbidden_arg(arg).is_some(), "{arg}");
+        }
+        for arg in [
+            "--thinking",
+            "high",
+            "--allowed-tools",
+            "developer_instructions_x",
+        ] {
+            assert!(forbidden_arg(arg).is_none(), "{arg}");
+        }
+    }
+
+    #[test]
+    fn project_header_requires_absolute_path() {
+        assert!(has_project_header(
+            "<!-- crew:project /home/u/app -->\n\nbody\n"
+        ));
+        assert!(!has_project_header("body only\n"));
+        assert!(!has_project_header("<!-- crew:project relative/path -->\n"));
+        assert!(!has_project_header("<!-- crew:project /home/u/app\n"));
+        assert!(has_project_header("<!-- crew:project /home/u/app -->"));
+    }
+}
