@@ -346,9 +346,9 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 **T4.3 并发测试**（S，senior-be）
 
-- 目标：起 8 个子进程，各 `crew mem fe-dev add` 20 次。
+- 目标：起 8 个子进程，各 `crew mem fe-dev add` 5 次，正好写满 Q5 的 40 条额度；之后再 add 一次应被额度拒绝。（原写 20 次、160 条，与 Q5 额度冲突，2026-11-22 Commander 修订。）
 - 文件：`tests/cli_mem_concurrency.rs`
-- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 160 条、160 行日志、id 不重复、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
+- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 40 条、40 行日志、id 不重复、第 41 次 add 被拒绝且不写日志、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
 
 **P4 合并判据**：上面全部通过；人工演示“add → update → undo → undo → log”并存档输出。
 
