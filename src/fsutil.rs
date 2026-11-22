@@ -1,0 +1,422 @@
+//! 受管文件的唯一写入出口：原子替换、追加一行、员工锁。
+//!
+//! 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log、handoffs/）
+//! 不允许用 `std::fs::write` 直接覆盖：进程中途崩溃会留下截断的文件，
+//! 而 `crew run` 读注入时不加锁，必须总能读到完整的快照。
+
+use crate::error::{Error, Result};
+use crate::home::{CrewHome, StaffName};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// `StaffLock::acquire` 的默认等待时间（PLAN §3.2）。
+pub const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+const LOCK_RETRY: Duration = Duration::from_millis(100);
+
+/// 原子地把 `path` 的内容替换成 `bytes`。
+///
+/// 同目录建临时文件 `.<name>.tmp-<pid>-<rand>` → 写入 → fsync → rename 覆盖 → fsync 父目录。
+/// 任一步失败都删掉临时文件，原文件保持不变。父目录必须已存在（用 [`create_dir_all`] 创建），
+/// 不在这里顺手创建，免得路径拼错时悄悄建出一棵错误的目录。
+/// 目标已存在时沿用它的权限位。
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let path = absolute(path)?;
+    let (dir, name) = split_parent(&path)?;
+    let (tmp_path, mut tmp) = create_temp(dir, name)?;
+
+    let result = (|| {
+        if let Ok(meta) = std::fs::metadata(&path) {
+            tmp.set_permissions(meta.permissions())
+                .map_err(|e| Error::io("设置权限", &tmp_path, e, hint_permission(dir)))?;
+        }
+        tmp.write_all(bytes)
+            .map_err(|e| Error::io("写入", &tmp_path, e, hint_disk(dir)))?;
+        tmp.sync_all()
+            .map_err(|e| Error::io("同步", &tmp_path, e, hint_disk(dir)))?;
+        drop(tmp);
+        std::fs::rename(&tmp_path, &path)
+            .map_err(|e| Error::io("替换", &path, e, hint_permission(dir)))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        // 临时文件已经不重要，清理失败也不能掩盖原始错误。
+        let _ = std::fs::remove_file(&tmp_path);
+        return result;
+    }
+    sync_dir(dir)
+}
+
+/// 在 `path` 末尾追加一行（自动补 `\n`），文件不存在就创建。用于 JSONL 日志。
+///
+/// `line` 不能含换行，否则一条记录会被读成两条。上一次写入如果中途崩溃、
+/// 留下没有换行结尾的残行，先补一个 `\n`，让新记录独占一行，残行留给读取方识别。
+/// 整行用一次 `write_all` 写入 O_APPEND 文件，再 fsync。
+pub fn append_line(path: &Path, line: &str) -> Result<()> {
+    if line.contains(['\n', '\r']) {
+        return Err(Error::invalid(
+            format!("要追加到 {} 的记录含换行符", path.display()),
+            "日志每条记录必须是单行；先把内容序列化成单行 JSON 再追加",
+        ));
+    }
+    let path = absolute(path)?;
+    let (dir, _) = split_parent(&path)?;
+    let existed = path.exists();
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(&path)
+        .map_err(|e| Error::io("打开", &path, e, hint_permission(dir)))?;
+
+    let mut buf = Vec::with_capacity(line.len() + 2);
+    if !ends_with_newline_or_empty(&mut file)
+        .map_err(|e| Error::io("读取", &path, e, hint_permission(dir)))?
+    {
+        buf.push(b'\n');
+    }
+    buf.extend_from_slice(line.as_bytes());
+    buf.push(b'\n');
+    file.write_all(&buf)
+        .map_err(|e| Error::io("追加", &path, e, hint_disk(dir)))?;
+    file.sync_all()
+        .map_err(|e| Error::io("同步", &path, e, hint_disk(dir)))?;
+    if !existed {
+        sync_dir(dir)?;
+    }
+    Ok(())
+}
+
+/// 创建目录（含所有父目录），已存在不报错。
+pub fn create_dir_all(path: &Path) -> Result<()> {
+    let path = absolute(path)?;
+    std::fs::create_dir_all(&path).map_err(|e| {
+        Error::io(
+            "创建目录",
+            &path,
+            e,
+            "检查上级目录是否存在且可写，或 CREW_HOME 是否指向正确位置",
+        )
+    })
+}
+
+/// 改名并 fsync 目标所在目录。用于交接的 `.prev.md` 轮转等需要保留旧文件的场景。
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    let from = absolute(from)?;
+    let to = absolute(to)?;
+    let (dir, _) = split_parent(&to)?;
+    std::fs::rename(&from, &to).map_err(|e| {
+        Error::io("改名", &from, e, hint_permission(dir)).context(format!("→ {}", to.display()))
+    })?;
+    sync_dir(dir)
+}
+
+/// 员工级排他锁：持有期间其他 crew 进程不能改该员工的记忆、日志与交接。
+///
+/// 锁文件是 `staff/<name>/.lock`，用 `File::try_lock`（Linux 上是 `flock`）。
+/// 锁跟随打开的文件描述，guard 析构或进程退出时自动释放，不会留下“死锁文件”。
+#[derive(Debug)]
+pub struct StaffLock {
+    file: File,
+    path: PathBuf,
+}
+
+impl StaffLock {
+    /// 默认最多等 [`LOCK_TIMEOUT`]。
+    pub fn acquire(home: &CrewHome, staff: &StaffName) -> Result<Self> {
+        Self::acquire_timeout(home, staff, LOCK_TIMEOUT)
+    }
+
+    /// 每 100ms 重试一次，超过 `timeout` 返回 `ErrorKind::Busy`。`timeout` 为 0 时只试一次。
+    /// 员工目录必须已存在：锁不负责创建员工。
+    pub fn acquire_timeout(home: &CrewHome, staff: &StaffName, timeout: Duration) -> Result<Self> {
+        let paths = home.staff(staff);
+        if !paths.dir().is_dir() {
+            return Err(Error::not_found(
+                format!("员工 {staff} 不存在（{}）", paths.dir().display()),
+                "用 crew staff 查看已有员工，或先用 crew hire 新建",
+            ));
+        }
+        let path = paths.lock_file();
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| Error::io("打开锁文件", &path, e, hint_permission(paths.dir())))?;
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(StaffLock { file, path }),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(e)) => {
+                    return Err(Error::io("加锁", &path, e, hint_permission(paths.dir())));
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(Error::busy(
+                    format!(
+                        "另一个 crew 进程正在写员工 {staff}，等待 {:.1}s 后仍未拿到锁 {}",
+                        timeout.as_secs_f64(),
+                        path.display()
+                    ),
+                    format!(
+                        "稍后重试；如果确认没有其他 crew 进程在运行，用 fuser {} 查看谁占着锁",
+                        path.display()
+                    ),
+                ));
+            }
+            std::thread::sleep(LOCK_RETRY.min(deadline - now));
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for StaffLock {
+    fn drop(&mut self) {
+        // 关闭文件描述同样会释放 flock；显式 unlock 只是让释放时机不依赖 File 的析构顺序。
+        let _ = self.file.unlock();
+    }
+}
+
+fn absolute(path: &Path) -> Result<PathBuf> {
+    std::path::absolute(path).map_err(|e| Error::io("解析路径", path, e, "改用绝对路径后重试"))
+}
+
+fn split_parent(path: &Path) -> Result<(&Path, &str)> {
+    let name = path.file_name().and_then(|n| n.to_str());
+    match (path.parent(), name) {
+        (Some(dir), Some(name)) => Ok((dir, name)),
+        _ => Err(Error::invalid(
+            format!("{} 不是可写入的文件路径", path.display()),
+            "传入指向具体文件的路径（文件名须为 UTF-8）",
+        )),
+    }
+}
+
+fn create_temp(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    loop {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let rand = u64::from(nanos) ^ seq.rotate_left(32);
+        let tmp_path = dir.join(format!(".{name}.tmp-{pid}-{rand:x}"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(file) => return Ok((tmp_path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(Error::io(
+                    "创建临时文件",
+                    &tmp_path,
+                    e,
+                    hint_permission(dir),
+                ));
+            }
+        }
+    }
+}
+
+fn ends_with_newline_or_empty(file: &mut File) -> std::io::Result<bool> {
+    let len = file.seek(SeekFrom::End(0))?;
+    if len == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    Ok(last[0] == b'\n')
+}
+
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> Result<()> {
+    File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| Error::io("同步目录", dir, e, hint_disk(dir)))
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> Result<()> {
+    Ok(())
+}
+
+fn hint_permission(dir: &Path) -> String {
+    format!("检查 {} 是否存在且当前用户可写", dir.display())
+}
+
+fn hint_disk(dir: &Path) -> String {
+    format!("检查 {} 所在磁盘是否已满或只读", dir.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn dir_entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn home_with_staff(name: &str) -> (tempfile::TempDir, CrewHome, StaffName) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path()).unwrap();
+        let staff = StaffName::parse(name).unwrap();
+        create_dir_all(home.staff(&staff).dir()).unwrap();
+        (tmp, home, staff)
+    }
+
+    #[test]
+    fn write_atomic_replaces_content_and_leaves_no_temp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("memory.toml");
+        write_atomic(&path, b"first").unwrap();
+        write_atomic(&path, b"second").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second");
+        assert_eq!(dir_entries(tmp.path()), ["memory.toml"]);
+    }
+
+    #[test]
+    fn write_atomic_keeps_existing_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("f");
+        write_atomic(&path, b"a").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&path, b"b").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn write_atomic_failure_keeps_old_content() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("ro");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("profile.toml");
+        write_atomic(&path, b"old").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        // root 不受目录权限约束，这条测试在 root 下无法构造失败场景。
+        let probe = dir.join("probe");
+        let enforced = File::create(&probe).is_err();
+        let _ = std::fs::remove_file(&probe);
+
+        let result = write_atomic(&path, b"new");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(enforced, "当前用户能写只读目录（root？），无法验证失败路径");
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Io);
+        assert!(!err.hint().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(dir_entries(&dir), ["profile.toml"]);
+    }
+
+    #[test]
+    fn write_atomic_requires_existing_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = write_atomic(&tmp.path().join("missing/f"), b"x").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Io);
+        assert!(!tmp.path().join("missing").exists());
+    }
+
+    #[test]
+    fn append_line_appends_and_repairs_torn_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("memory.log");
+        append_line(&path, r#"{"op":1}"#).unwrap();
+        append_line(&path, r#"{"op":2}"#).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"op\":1}\n{\"op\":2}\n"
+        );
+
+        // 模拟上次写到一半崩溃：残行没有换行结尾。
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(br#"{"op":3"#).unwrap();
+        drop(f);
+        append_line(&path, r#"{"op":4}"#).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"op\":1}\n{\"op\":2}\n{\"op\":3\n{\"op\":4}\n"
+        );
+    }
+
+    #[test]
+    fn append_line_rejects_newlines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("memory.log");
+        let err = append_line(&path, "a\nb").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn lock_excludes_second_holder() {
+        let (_tmp, home, staff) = home_with_staff("fe-dev");
+        let first = StaffLock::acquire(&home, &staff).unwrap();
+        assert_eq!(first.path(), home.staff(&staff).lock_file());
+
+        let err = StaffLock::acquire_timeout(&home, &staff, Duration::ZERO).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Busy);
+
+        drop(first);
+        StaffLock::acquire_timeout(&home, &staff, Duration::ZERO).unwrap();
+    }
+
+    #[test]
+    fn lock_times_out_with_hint() {
+        let (_tmp, home, staff) = home_with_staff("fe-dev");
+        let _held = StaffLock::acquire(&home, &staff).unwrap();
+        let start = Instant::now();
+        let err =
+            StaffLock::acquire_timeout(&home, &staff, Duration::from_millis(200)).unwrap_err();
+        let waited = start.elapsed();
+        assert_eq!(err.kind(), ErrorKind::Busy);
+        assert!(!err.hint().is_empty());
+        assert!(err.message().contains("fe-dev"));
+        assert!(waited >= Duration::from_millis(200), "只等了 {waited:?}");
+        assert!(waited < Duration::from_secs(2), "等了 {waited:?}");
+    }
+
+    #[test]
+    fn lock_requires_existing_staff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path()).unwrap();
+        let staff = StaffName::parse("ghost").unwrap();
+        let err = StaffLock::acquire_timeout(&home, &staff, Duration::ZERO).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(!home.staff(&staff).dir().exists());
+    }
+
+    #[test]
+    fn rename_moves_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a.md");
+        let b = tmp.path().join("a.prev.md");
+        write_atomic(&a, b"x").unwrap();
+        rename(&a, &b).unwrap();
+        assert_eq!(dir_entries(tmp.path()), ["a.prev.md"]);
+    }
+}

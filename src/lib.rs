@@ -6,6 +6,7 @@
 //! 每个模块单独一行声明，按字母序排列，方便并行任务各自添加而少冲突。
 
 pub mod error;
+pub mod fsutil;
 pub mod home;
 pub mod profile;
 
