@@ -1,0 +1,432 @@
+# crew-rs 第一版实施计划
+
+依据：`docs/DESIGN.md`（2026-11-20 定稿）。待用户拍板的问题见 `docs/QUESTIONS.md`（下文以 `Q<n>` 引用）；工程约定见根目录 `AGENTS.md`。
+
+## 0. 现状与前提
+
+骨架实测（2026-11-22，提交 `ee1f219`，证据见投递目录 `artifacts/baseline-before.txt`）：
+
+| 检查 | 结果 |
+|---|---|
+| `cargo build` | exit 0（1 个 dead_code 警告） |
+| `cargo test` | exit 0，4 个测试（`profile::tests::*`） |
+| `cargo clippy --all-targets -- -D warnings` | **exit 101**：`Profile` 的 `model`、`reviews_to`、`args` 未读 |
+| `cargo fmt --check` | **exit 1**：`src/main.rs`、`src/profile.rs` 有 7 处差异 |
+
+所以第一个任务（T1.1）要先把 fmt/clippy 修绿，后面每个任务的通用验收才能成立。
+
+外部工具实测版本：hc 0.1.21、pi 1.6.0、claude 2.1.329、codex-cli 0.169.0、rustc 1.94.1、git 2.43.0。
+
+影响设计的实测事实（`--help` 原文存在投递目录 `artifacts/`）：
+
+- **hc**：`hc run [--bg] [--json] [--name] [--cwd] [--label K=V]... [--] <argv...>`。CLI **没有**传环境变量的参数。名字只能是 1–32 个 `a-z 0-9 - _`。codex 必须带 `--no-daemon`。
+- **teamup 历史上岗**：全部 9 个员工的 command 都套了 `env PATH=...`，23 次上岗的 `first_message.sent` 全是 `null`（`artifacts/teamup-sent-stats.txt`）。也就是说，套了 `env` 后 hc 不跟踪首条消息，任务只是作为 agent 的位置参数传进去。这条路径已经实际跑通，但 hc 的“首条任务”语义没有生效，见 Q13。
+- **pi**：有 `--append-system-prompt <text>`（可多次；参数是已存在的文件路径时读文件内容）、`--model provider/id[:thinking]`、`--no-skills`、`--skill <path>`、`--` 之后是消息（`@` 开头当文件）。MCP 只读 `~/.pi/agent/mcp.json` 和受信任项目的 `.pi/mcp.json`，**不能按会话传 MCP 配置**（Q11）。
+- **claude**：有 `--append-system-prompt <prompt>`、`--model`、`--plugin-dir <path>`（可多次）、`--mcp-config <json或文件>`、`--strict-mcp-config`；**没有**屏蔽用户级 skill 的参数，只有 `--disable-slash-commands`（会把所有 skill 都关掉）。
+- **codex**：`-c key=value` 的值先按 TOML 解析，解析失败才当原文；`-m` 指定模型。0.169 二进制里能找到 `developer_instructions` 和 `mcp_servers` 两个配置键（`artifacts/env-facts.txt`）。
+- **Linux**：单个 argv 字符串上限 `MAX_ARG_STRLEN` = 32 × 4096 = 131072 字节，总量 `ARG_MAX` = 2 MiB。系统提示只走 argv，所以必须设上限（Q3）。
+- **Rust**：`std::fs::File::lock` / `try_lock` 在 1.89 稳定，和 `Cargo.toml` 的 `rust-version = "1.89"` 一致，文件锁不需要额外 crate。
+
+## 1. 模块划分
+
+原则（DESIGN 第 1 条）：业务逻辑都放在库 crate（`src/lib.rs`，crate 名 `crew`）。CLI（`src/main.rs` + `src/cli/`）和 MCP 循环只负责解析输入、调用库、格式化输出，不写业务判断。以后加 `crew serve` 时只需加一层壳。
+
+```
+src/
+  lib.rs            pub mod 声明与少量 re-export，不放逻辑
+  error.rs          Error { kind, message, hint }；ErrorKind → 退出码
+  home.rs           CrewHome：CREW_HOME 解析、各文件路径、名字校验
+  fsutil.rs         write_atomic()、append_line()、StaffLock（std File::lock）
+  project.rs        Project { cwd, root, key }：git 根、project-key、path_matches()
+  config.rs         ~/.crew/config.toml（可选；第一版只有 skill_paths，见 Q10）
+  profile.rs        Profile 读、写、校验、available_in()
+  memory.rs         memory.toml 模型、注入过滤、额度
+  memlog.rs         memory.log：追加、读取、undo 前置检查
+  secrets.rs        凭据扫描（所有写入都要调用）
+  handoff.rs        交接：按段提取、清除语义、轮转、读写
+  skills.rs         skill 名 → 目录解析
+  prompt.rs         系统提示 + 首条消息组装、标题平移、长度上限
+  agent/mod.rs      AgentKind 能力表；Launch { program, args, env }
+  agent/pi.rs       pi 参数拼接
+  agent/claude.rs   claude 参数拼接 + 临时插件目录生成
+  agent/codex.rs    codex 参数拼接（TOML 字符串转义）
+  hc.rs             与 hc 交互的唯一出口（CREW_HC 可覆盖）
+  run.rs            crew run 编排：plan()（纯函数）+ launch()（调 hc）
+  lint.rs           全量检查，返回 Vec<Finding>
+  mcp/mod.rs        JSON-RPC stdio 循环（泛型 BufRead/Write，便于测试）
+  mcp/tools.rs      工具定义与分发，只调用库函数
+  main.rs           clap 定义、退出码映射
+  cli/{staff,hire,run,mem,handoff,lint,agents,mcp}.rs   各子命令的薄壳：参数 → 库调用 → 输出
+prompts/
+  protocol.md       内置成员规程模板（include_str!，见 Q2）
+  profile.md        crew hire 生成 PROFILE.md 的模板
+tests/
+  common/mod.rs     Sandbox：临时 CREW_HOME/HOME/git 仓库、假 hc 注入
+  cli_*.rs          各子命令集成测试
+  fixtures/         fake-hc、fake-agent 脚本、样例员工
+scripts/
+  e2e-run.sh        真实 hc + 假 agent 联调（T3.5）
+```
+
+依赖方向（只能向下依赖）：
+
+```
+cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, handoff, skills
+           →  project, config, secrets  →  home, fsutil, error
+```
+
+- `hc.rs` 是唯一调用 `hc` 的地方，`agent/*` 是唯一知道各 agent 参数名的地方，`fsutil.rs` 是唯一写受管文件的地方。lint 可以用 `grep` 机械检查这三条（见 AGENTS.md）。
+- `run::plan()` 是纯函数：输入 profile、cwd、任务、环境，输出完整 argv。所有参数拼接都在这里测试，测试时不启动任何进程。
+
+## 2. 依赖选型
+
+原则：只有标准库做不好、或手写容易出错的功能才引入 crate。不引入异步运行时。新增依赖必须先改本节再改 `Cargo.toml`。
+
+| crate | 状态 | 用途 / 理由 | 不选的替代 |
+|---|---|---|---|
+| `clap`（derive） | 已有 | 子命令、帮助、用法错误时 exit 2 | 手写解析：子命令多，帮助文本难维护 |
+| `serde`（derive） | 已有 | profile / memory / config 的结构化读写 | — |
+| `toml` | 已有，**T1.5 加 `display` feature** | 读写 profile.toml、memory.toml；codex `-c` 值的 TOML 字符串转义 | 手写 TOML：转义规则多，容易出错 |
+| `dirs` | 已有 | 未设置 `CREW_HOME` 时定位 home | `std::env::home_dir`：不同版本的废弃状态有过反复，不想依赖它 |
+| `anyhow` | 已有，**只在 bin 里用** | `main.rs` 补上下文；库返回自己的 `crew::Error` | 库里用 anyhow：映射不出退出码和 `hint` |
+| `serde_json` | 新增（T1.1） | `--json` 输出、memory.log（JSONL）、解析 hc JSON、MCP JSON-RPC | — |
+| `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
+| `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
+| `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖 |
+
+明确**不引入**：
+
+- `rmcp` / `tokio`：MCP 只需要一个单线程逐行读写的 stdio 循环，用 `serde_json` 手写约 300 行。引入 rmcp 会带来 tokio、schemars 等几十个依赖，以及异步编译成本。
+- `fs4` / `fd-lock`：std 的 `File::lock` 已经够用。
+- `thiserror`：错误类型只有一个结构体加一个枚举，手写 `Display` 就够了。
+- `assert_cmd` / `insta`：集成测试用 `std::process::Command` 加 `env!("CARGO_BIN_EXE_crew")`，期望值直接写在测试里。
+- `git2`：项目根只需要调一次 `git rev-parse`，直接调 git 可执行文件。
+
+`chrono`、`serde_json`、`tempfile` 已经在本机 cargo 缓存里，离线也能构建。`regex-lite` 需要联网拉取一次。
+
+## 3. 关键实现约定
+
+以下是实现细节，不需要用户拍板，这里直接定下。涉及用户决定的部分标了 `Q<n>`，按 QUESTIONS 的推荐方案先写；用户改了决定，就回头改本节。
+
+### 3.1 退出码与输出
+
+- 退出码：`0` 成功；`1` 校验失败 / 拒绝；`2` 用法错误（clap）；`3` 外部命令失败（hc、git、agent 二进制找不到）。
+- stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
+- 错误格式是 `crew: <问题>` 加一行 `提示：<下一步怎么做>`。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。
+
+### 3.2 数据写入
+
+- **原子写**：`fsutil::write_atomic(path, bytes)`。在同一目录建临时文件 `.<name>.tmp-<pid>-<rand>`，写入后 `sync_all`，`rename` 覆盖，再 fsync 父目录。失败时删掉临时文件。
+- **文件锁**：`StaffLock::acquire(home, staff)` 对 `staff/<name>/.lock` 用 `File::lock()` 加独占锁，guard 析构时释放。所有写 `memory.toml`、`memory.log`、`handoffs/` 的操作都必须持锁，顺序是“读 → 校验 → 写 → 记日志”。读注入（`crew run`）不加锁，因为原子 rename 保证读到的是完整的快照。锁超时：`try_lock` 每 100ms 重试一次，最多 10s，超时报错，提示“另一个 crew 进程正在写 <staff>，稍后重试”。
+- **记忆日志**：`memory.log` 是 JSONL，每行一次操作：`{"op":"20261122-215834-ab12","ts":"…+08:00","by":"<staff>|human","action":"add|update|retire|undo","id":"7f3a","before":{…}|null,"after":{…}|null,"undo_of":null}`。写入顺序：先追加日志，再原子替换 `memory.toml`。崩溃时最多留下一条“有日志、没生效”的记录，undo 前会对比当前状态，所以会拒绝这条记录，不会误改。
+- **undo**：`crew mem <s> undo [<op>]`，省略 `<op>` 时撤销最近一条还没被撤销的操作。只有当条目的当前内容等于该操作的 `after` 时才执行，否则拒绝，并提示先看 `crew mem <s> log`。undo 本身也写一条日志，可以再撤销。
+- **凭据扫描**：`secrets::scan(text) -> Vec<Hit>` 沿用 teamup SPEC §4 的 7 条模式（放过 40 位 git SHA）。所有写入路径都要扫：hire 写 profile / PROFILE.md、mem add / update、handoff。lint 也扫已有文件。命中就拒绝写入，不落盘。报错只给行号和模式名，不回显命中的原文。
+
+### 3.3 名字与项目
+
+- 员工名：`^[a-z][a-z0-9_-]{0,15}$`，必须和目录名一致。
+- 记忆 id：4 位小写 hex，同一员工内唯一，随机生成，冲突就重新生成。
+- project-key 与项目根按 Q1：`git rev-parse --path-format=absolute --git-common-dir` 取主仓库根，所以各 worktree 共用同一个 key。不在 git 仓库里时用 cwd 本身，并在 stderr 警告。规范化规则：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，分量之间用 `-` 连接。交接文件第一行写 `<!-- crew:project <绝对路径> -->`，读取时如果路径对不上（key 撞了），就拒绝注入并报错。
+
+### 3.4 上岗参数（`crew run`）
+
+```
+crew run <staff> --task <file> [--cwd DIR] [--report-to ADDR] [--name N] [--dry-run] [--json]
+```
+
+- `--cwd` 默认当前目录，用来指定 worktree。`--report-to` 默认取 `$HC_TERMINAL_ID`，两者都没有时拒绝。
+- 员工在 cwd 不可用、引用的 skill 不存在、系统提示超过上限（Q3）、agent 二进制找不到，都在调 hc 之前拒绝。
+- 启动 argv（Q13 的推荐方案）：
+
+```
+hc run --bg --json --name <instance> --cwd <dir> \
+  --label crew=1 --label crew.staff=<s> --label crew.project=<key> -- \
+  env PATH=<调用方 PATH> CREW_HOME=<abs> CREW_STAFF=<s> [PI_PROGRAM_STATUS=1] \
+  <agent 绝对路径> <适配层参数...> <profile.args...> [--] <首条消息>
+```
+
+- `<instance>` 默认是 `<staff>-<项目根 basename>`，把字符规整成 `[a-z0-9_-]` 后截到 32 个字符。如果和 `hc ls --json` 里在线终端的名字重复，就依次追加 `-2`、`-3`。
+- agent 二进制按调用方的 PATH 解析成绝对路径。测试和联调时可以用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 覆盖，hc 用 `CREW_HC` 覆盖。
+- 适配层参数：
+
+| | pi | claude | codex |
+|---|---|---|---|
+| 系统提示 | `--append-system-prompt <SP>` | `--append-system-prompt <SP>` | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型） |
+| 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
+| 固定 skill（Q10） | `--no-skills` + 每个 skill 一个 `--skill <dir>` | `--plugin-dir <生成的插件目录>` | 不支持（lint 已拦） |
+| 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
+| 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
+| 首条消息 | `-- <msg>` | `<msg>` | `<msg>` |
+
+- claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
+- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）。
+- `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。
+- 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes}`。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
+
+## 4. 分阶段任务
+
+### 4.0 总览
+
+| 阶段 | 内容 | 依赖 | 可并行 |
+|---|---|---|---|
+| P1 | 数据层、`crew staff`、`crew lint` | — | P1 内的 T1.3–T1.6 可以在 T1.2 之后并行 |
+| P2 | `crew hire`、`crew handoff`、`crew agents` | P1 | 三个任务互相独立 |
+| P3 | 启动适配与 `crew run` | P1；T3.2 依赖 T2.3 的能力表 | 可以和 P4 并行 |
+| P4 | `crew mem`：把关、日志、撤销 | P1（memory、memlog、锁） | 可以和 P2、P3 并行 |
+| P5 | `crew mcp` | P4（写操作）、P3（适配层注册 MCP） | T5.1 在 P1 之后就能开始 |
+
+顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
+
+每个阶段单独成一个分支、单独合并；每个任务一个或几个提交。
+
+**通用验收（每个任务都必须满足，下文不再重复）**：
+
+```bash
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test   # 全部 exit 0
+git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 home
+```
+
+规模估计按新增和修改的 Rust 行数算（含测试）：S < 150，M 150–400，L 400–800。
+
+派活：`senior-be`（claude）负责边界模糊、正确性敏感或要实测外部工具的任务；`junior-be`（codex 沙箱）负责输入输出都写清楚的实现。codex 沙箱里 `.git` 只读，junior-be 的改动由 Commander 代为提交。
+
+### 4.1 P1 数据层、`crew staff`、`crew lint`
+
+**T1.1 库 / 壳拆分，修绿 fmt 和 clippy**（S，junior-be）
+
+- 目标：新建 `src/lib.rs`，把 `profile.rs` 移进库，`main.rs` 只做 clap 和输出；新建 `error.rs`（Error、ErrorKind、退出码）；加 `serde_json`；建 `tests/common/mod.rs`，提供 `Sandbox` 骨架。
+- 文件：`src/lib.rs`、`src/error.rs`、`src/main.rs`、`src/cli/mod.rs`、`Cargo.toml`、`tests/common/mod.rs`、`tests/cli_smoke.rs`
+- 验收：
+  - 通用验收通过（clippy 从 101 变成 0，fmt 从 1 变成 0）。
+  - `grep -c '^mod profile' src/main.rs` 输出 `0`。
+  - `cargo test --test cli_smoke` 通过：`smoke_version_prints_name`（`crew --version` 输出以 `crew ` 开头）、`smoke_unknown_subcommand_exits_2`。
+
+**T1.2 home、原子写、文件锁**（M，senior-be）
+
+- 目标：`home.rs`（`CREW_HOME`、各路径、名字校验）、`fsutil.rs`（`write_atomic`、`append_line`、`StaffLock`）。
+- 文件：`src/home.rs`、`src/fsutil.rs`
+- 验收（单元测试）：
+  - `fsutil::tests::write_atomic_replaces_content_and_leaves_no_temp`：写两次后，目录里只剩目标文件。
+  - `fsutil::tests::write_atomic_failure_keeps_old_content`：目标父目录只读时报错，旧内容不变。
+  - `fsutil::tests::lock_excludes_second_holder`：同进程两个 `File` 句柄，第二个 `try_lock` 失败；第一个释放后成功。
+  - `fsutil::tests::lock_times_out_with_hint`：注入 200ms 超时后返回错误，`hint` 非空。
+  - `home::tests::staff_name_rules`：`a`、`fe-dev`、`a_1` 合法；`A`、`1a`、`a/b`、17 个字符的名字非法。
+  - `home::tests::crew_home_env_overrides_default`
+
+**T1.3 project：git 根、project-key、路径匹配**（S，junior-be）
+
+- 目标：按 §3.3 / Q1 实现 `Project::detect(cwd)`；`path_matches` 从 profile.rs 移到这里。
+- 文件：`src/project.rs`、`src/profile.rs`
+- 验收：
+  - `project::tests::key_normalization`：`/home/p3g4s/habimotion` → `home-p3g4s-habimotion`；`/a/b c/d` → `a-b_c-d`。
+  - `project::tests::worktree_shares_main_key`：在临时目录里 `git init` + `git worktree add`，两边的 key 相同。
+  - `project::tests::non_git_dir_uses_cwd`
+  - 原有 4 个 `profile::tests::*` 仍然通过。
+
+**T1.4 profile 补全、config、skill 解析**（M，junior-be）
+
+- 目标：profile 写入（给 hire 用，序列化后再解析要得到相同结构）、`reviews_to` 存在性检查（在 lint 层做）、`config.rs`（`skill_paths`）、`skills.rs`（名字 → 目录，解析顺序按 Q10）。
+- 文件：`src/profile.rs`、`src/config.rs`、`src/skills.rs`、`Cargo.toml`（toml 加 `display` feature）
+- 验收：`profile::tests::roundtrip_serialize`、`config::tests::unknown_field_fails`、`skills::tests::resolve_order_private_then_paths`、`skills::tests::absolute_path_must_contain_skill_md`、`skills::tests::missing_skill_error_lists_searched_dirs`。
+
+**T1.5 memory 模型与注入过滤**（M，senior-be）
+
+- 目标：memory.toml 读写（字段和空值规则按 Q6）、id 生成、`for_injection(today, project)` 过滤、额度计算（Q5）；加 `chrono`。
+- 文件：`src/memory.rs`、`Cargo.toml`
+- 验收：`memory::tests::expired_entries_not_injected`、`memory::tests::project_filter_matches_worktrees`、`memory::tests::unknown_field_fails`、`memory::tests::roundtrip_preserves_order`、`memory::tests::quota_counts_text_chars_not_bytes`。
+
+**T1.6 secrets 与 handoff 库**（M，junior-be）
+
+- 目标：`secrets.rs`（7 条模式，加 `regex-lite`）；`handoff.rs`（提取 `## 交接` 段、`- 无` 等写法表示清除、`.prev.md` 轮转、头部路径行、≤ 8000 字符）。
+- 文件：`src/secrets.rs`、`src/handoff.rs`、`Cargo.toml`
+- 验收：`secrets::tests::each_pattern_hits`（7 个样本各命中一次）、`secrets::tests::git_sha_40_passes`、`secrets::tests::hit_reports_line_not_text`、`handoff::tests::extracts_section`、`handoff::tests::clear_forms`（`- 无` / `- 无。` / `- （无）` / `- none` 表示清除；`无法复现…` 照常写入）、`handoff::tests::key_collision_refuses`。
+
+**T1.7 `crew staff`**（S，junior-be）
+
+- 目标：列出 cwd 下可用的员工（姓名、头衔、agent、scope、记忆条数）；`crew staff <name>` 显示 profile、记忆条数与字数、当前项目是否有交接；支持 `--json`。
+- 文件：`src/cli/staff.rs`、`tests/cli_staff.rs`
+- 验收：
+  - `cli_staff::lists_only_available_in_cwd`：两个员工，一个 global，一个限定其他项目；在临时仓库里只列出 global 那个。
+  - `cli_staff::json_shape`：`--json` 的 stdout 能被 `serde_json` 解析成数组，每项含 `name`、`title`、`agent`、`scope`、`memory_entries`。
+  - `cli_staff::unknown_name_exits_1_with_hint`：exit 1，stderr 含 `提示：`。
+  - 手工验收：`CREW_HOME=$(mktemp -d) target/debug/crew staff` exit 0，无输出。
+
+**T1.8 `crew lint`**（M，junior-be）
+
+- 目标：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 带 skills、skill 找不到、args 含禁用参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（profile、PROFILE.md、memory、handoffs）、交接头部路径缺失。
+- 文件：`src/lint.rs`、`src/cli/lint.rs`、`tests/cli_lint.rs`
+- 验收：`cli_lint::clean_home_ok`（stdout 是 `lint ok`，exit 0）；以下每项 exit 1，且 stderr 含对应文件的相对路径：`reports_unknown_field`、`reports_name_dir_mismatch`、`reports_dangling_reviews_to`、`reports_codex_skills`、`reports_missing_skill`、`reports_forbidden_args`、`reports_memory_over_quota`、`reports_duplicate_id`、`reports_credential_without_echo`（stderr 不含样本 key 原文）；`reports_all_errors_not_first`（3 处错误报 3 行）。
+
+**P1 合并判据**：通用验收通过；`cargo test` 中 P1 列出的测试全部存在且通过。用 `cargo test -- --list | grep -c ': test$'` 对比测试数，P1 合并后 ≥ 40。
+
+### 4.2 P2 `crew hire`、`crew handoff`、`crew agents`
+
+**T2.1 `crew hire`**（M，junior-be）
+
+- 目标：`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--reviews-to X] [--skill S]...`。生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据；`--project` 写成绝对路径。也支持 `--from <dir>`：从已有目录导入 profile.toml + PROFILE.md（+ memory.toml），校验并扫描后复制进来。
+- 文件：`src/cli/hire.rs`、`prompts/profile.md`、`tests/cli_hire.rs`
+- 验收：`cli_hire::creates_three_files_and_lint_ok`（hire 之后 `crew lint` exit 0）、`cli_hire::existing_name_refused`、`cli_hire::codex_with_skill_refused`、`cli_hire::project_scope_requires_project`、`cli_hire::credential_in_title_refused_nothing_written`（staff 目录不存在）、`cli_hire::from_dir_imports_and_validates`。
+
+**T2.2 `crew handoff`**（S，junior-be）
+
+- 目标：`crew handoff <staff> --from <file|->`，可选 `--cwd DIR`。按 cwd 算 project-key，调用 `handoff.rs`。写入前持 StaffLock；旧文件改名为 `.prev.md`；遇到清除写法就清除。
+- 文件：`src/cli/handoff.rs`、`tests/cli_handoff.rs`
+- 验收：`cli_handoff::writes_key_file_with_header`（文件名是 `handoffs/<key>.md`，第一行含绝对路径）、`cli_handoff::second_write_rotates_prev`、`cli_handoff::none_clears`、`cli_handoff::over_8000_refused`、`cli_handoff::credential_refused`、`cli_handoff::stdin_dash`、`cli_handoff::worktree_same_key`。
+
+**T2.3 `crew agents` 与能力表**（S，junior-be）
+
+- 目标：在 `agent/mod.rs` 定义 `AgentKind` 和静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），`crew agents [--json]` 直接打印这张表。顺带检查二进制是否在 PATH 上，以及 `--version`。只读，不启动会话。
+- 文件：`src/agent/mod.rs`、`src/cli/agents.rs`、`tests/cli_agents.rs`
+- 验收：`cli_agents::lists_three_agents`（输出含 `pi`、`claude`、`codex` 三行）、`cli_agents::json_shape`（每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`）、`cli_agents::codex_fixed_skills_false`、`cli_agents::missing_binary_reports_found_false`（`CREW_CODEX=/nonexistent`）。
+
+**P2 合并判据**：手工演示跑通，并把输出存档：`export CREW_HOME=$(mktemp -d); crew hire fe-dev --agent pi --title 前端 --scope global; crew staff; crew handoff fe-dev --from note.md; crew lint` 全部 exit 0，最后一条输出 `lint ok`。
+
+### 4.3 P3 启动适配与 `crew run`
+
+**T3.1 prompt：系统提示与首条消息**（M，senior-be）
+
+- 目标：按 Q2 / Q3 / Q4 组装。系统提示的固定二级标题依次是 `## 成员规程`、`## 你的档案`、`## 你的记忆`、`## 上次交接（<项目根路径>）`（没有交接时省略这一段）。规程模板变量有 `{staff}`、`{title}`、`{instance}`、`{project_root}`、`{report_to}`、`{crew}`（crew 二进制的绝对路径，供员工在命令行调用 `crew mem`）。块内的标题整体平移，使最高一级是 `###`（沿用 teamup 的 `demote_headings`，跳过代码块）。分段和总长都有上限，超限时报错并指明是哪一段超了。首条消息格式按 Q4。
+- 文件：`src/prompt.rs`、`prompts/protocol.md`
+- 验收：`prompt::tests::section_order_fixed`、`prompt::tests::handoff_section_omitted_when_absent`、`prompt::tests::demote_skips_code_fences`、`prompt::tests::only_injectable_memory`（过期的、其他项目的条目不出现）、`prompt::tests::over_cap_names_section`、`prompt::tests::first_message_has_task_path_line`、`prompt::tests::no_unrendered_placeholders`（输出里不能匹配到 `\{[a-z_]+\}`）。
+
+**T3.2 agent 适配层**（M，senior-be）
+
+- 目标：`agent/{pi,claude,codex}.rs` 按 §3.4 的表格实现 `fn launch(&Profile, &Prompt, &Ctx) -> Launch`；claude 的插件目录生成；codex 的 TOML 字符串转义；env 包装。
+- 文件：`src/agent/*.rs`
+- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_use_no_skills_then_skill_dirs`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`。
+
+**T3.3 hc 客户端**（S，junior-be）
+
+- 目标：`hc.rs` 提供 `run(spec) -> RunResult`、`live_names() -> Vec<String>`；可执行文件用 `CREW_HC` 覆盖；从输出最后一行解析 JSON；非 0 退出时映射成退出码 3，并带 hint。
+- 文件：`src/hc.rs`、`tests/fixtures/fake-hc`
+- 验收：`hc::tests::parses_last_json_line`、`hc::tests::missing_binary_exit3_hint`、`hc::tests::nonzero_exit_maps_to_external`、`hc::tests::first_message_absent_is_null`。
+
+**T3.4 `crew run` 命令**（M，junior-be）
+
+- 目标：按 §3.4 串起 plan → launch：参数、实例名去重、label、`--dry-run`、`--json`、`sent` 提示。
+- 文件：`src/run.rs`、`src/cli/run.rs`、`tests/cli_run.rs`
+- 验收（假 hc 用 NUL 分隔记录 argv，见 §5.3）：
+  - `cli_run::pi_argv_through_fake_hc`：记录下来的 argv 依次是 `run --bg --json --name fe-dev-<repo> --cwd <repo> --label crew=1 --label crew.staff=fe-dev --label crew.project=<key> -- env ...`，最后一项是首条消息。
+  - `cli_run::claude_argv`、`cli_run::codex_argv`
+  - `cli_run::name_dedup_against_live`（假 hc 的 `ls` 返回同名在线终端时，实例名加 `-2`）
+  - `cli_run::unavailable_staff_refused_no_hc_call`（假 hc 的日志文件不存在）
+  - `cli_run::missing_report_to_refused`
+  - `cli_run::over_cap_refused`
+  - `cli_run::dry_run_prints_argv_no_hc_call`
+  - `cli_run::json_output_shape`
+  - `cli_run::sent_false_warns_stderr`
+
+**T3.5 端到端联调：真实 hc + 假 agent**（M，senior-be）
+
+- 目标：`scripts/e2e-run.sh` 在独立的 `HC_SESSION` 和临时 XDG 目录下启动 hc core（按 hc 手册“测试用自己的 HC_SESSION”；这一步要先实测，不能动用户的 core）。用 `CREW_PI=tests/fixtures/fake-agent` 跑 `crew run`。fake-agent 把 argv 和环境写到文件，然后挂起。脚本检查：hc 里能看到实例和 label（`hc ls --json --label crew.staff=<s>`）、cwd 正确、fake-agent 收到的系统提示与首条消息和 `--dry-run` 的输出逐字一致、env 里有 `CREW_STAFF`；最后 kill 并 rm 自己启动的终端。
+- 顺带实测、写进报告：不套 env 直接启动时 `first_message.sent` 是否非 null（为 Q13 提供证据）。
+- 文件：`scripts/e2e-run.sh`、`tests/fixtures/fake-agent`
+- 验收：`bash scripts/e2e-run.sh` exit 0，最后一行 `e2e ok`；跑完后用户 core 的 `hc ls --json` 里没有 `crew=1` 的残留终端。
+
+**T3.6 真实 agent 试点（人工，需用户批准）**（S，Commander 主持）
+
+- 会调用模型、产生费用，所以不放进自动测试，用户同意后才做。用一个 pi 员工跑一次只读小任务，观察四项：`hc get` 的状态在 working 和 idle/done 之间切换；员工能复述档案、记忆、交接中的指定条目；压缩上下文之后仍能复述（DESIGN“压缩不会丢”）；能用 `crew mem` 写一条记忆。claude、codex 各跑一次最小冒烟。
+- 验收：报告里附上 4 项观察的原始证据（`hc get --json` 输出、员工回复截取）。
+
+**P3 合并判据**：T3.1–T3.5 通过；T3.6 单独跟踪，不阻塞合并，但阻塞“切换到 crew-rs”。
+
+### 4.4 P4 `crew mem`：把关、日志、撤销
+
+**T4.1 记忆操作与日志（库）**（M，senior-be）
+
+- 目标：在 `memory.rs` / `memlog.rs` 实现 `add`、`update`、`retire`、`undo`。每个操作都是：持 StaffLock → 读 → 校验（单条长度、总额度、凭据、pinned 规则按 Q7）→ 追加日志 → 原子写。身份 `by` 取自 `CREW_STAFF`，没有就记为 `human`（Q7）。
+- 文件：`src/memory.rs`、`src/memlog.rs`
+- 验收：`memlog::tests::add_update_retire_logged_with_before_after`、`memlog::tests::undo_restores_and_is_logged`、`memlog::tests::undo_refused_when_entry_changed_since`、`memlog::tests::undo_of_undo_reapplies`、`memory::tests::over_quota_add_refused_with_hint`（hint 提示先 retire）、`memory::tests::pinned_refused_for_staff_allowed_for_human`、`memory::tests::credential_refused_nothing_written`（memory.toml 和 log 的字节都不变）。
+
+**T4.2 `crew mem` CLI**（S，junior-be）
+
+- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`add <text> [--project P] [--until D] [--source S] [--pinned]`、`update <id> <text>`、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B。每个写操作都在 stdout 输出 op id。
+- 文件：`src/cli/mem.rs`、`tests/cli_mem.rs`
+- 验收：`cli_mem::add_list_roundtrip`、`cli_mem::list_filters_by_project_and_expiry`、`cli_mem::update_unknown_id_exit1`、`cli_mem::undo_last`、`cli_mem::log_json_shape`、`cli_mem::member_mode_cannot_touch_pinned`（设置 `CREW_STAFF=fe-dev`）、`cli_mem::member_mode_cannot_write_other_staff`（按 Q7 的推荐方案）。
+
+**T4.3 并发测试**（S，senior-be）
+
+- 目标：起 8 个子进程，各 `crew mem fe-dev add` 20 次。
+- 文件：`tests/cli_mem_concurrency.rs`
+- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 160 条、160 行日志、id 不重复、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
+
+**P4 合并判据**：上面全部通过；人工演示“add → update → undo → undo → log”并存档输出。
+
+### 4.5 P5 `crew mcp`
+
+**T5.1 JSON-RPC stdio 内核**（M，senior-be）
+
+- 目标：`mcp::serve<R: BufRead, W: Write>(r, w, ctx)`，逐行 JSON-RPC 2.0。支持 `initialize`（协议版本协商：客户端请求的版本在 `2025-06-18`、`2025-03-26`、`2024-11-05` 之内就原样回复，否则回复 `2025-06-18`）、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。未知方法返回 `-32601`，格式错误返回 `-32700`；工具执行失败时用 `isError: true` 加文本说明（含 hint），不按协议层错误处理。stdout 只写协议消息，日志写 stderr。
+- 文件：`src/mcp/mod.rs`
+- 验收：`mcp::tests::initialize_negotiates_version`、`mcp::tests::unknown_version_falls_back`、`mcp::tests::unknown_method_32601`、`mcp::tests::parse_error_32700`、`mcp::tests::notifications_get_no_response`、`mcp::tests::stdout_only_protocol_lines`。
+
+**T5.2 工具**（S，junior-be）
+
+- 目标：按 Q12 的工具清单，参数用 JSON Schema 描述，实现只调用库函数。身份取自 `--staff` 参数或 `CREW_STAFF` 环境变量（Q11），两者都没有就启动失败。
+- 文件：`src/mcp/tools.rs`、`src/cli/mcp.rs`、`tests/cli_mcp.rs`
+- 验收：`cli_mcp::scripted_session`：往 stdin 依次写 initialize → tools/list → `crew_mem_add` → `crew_mem_list`，stdout 的 4 条响应 id 依次对应，list 结果含刚加的条目；`cli_mcp::pinned_update_is_error_result`；`cli_mcp::no_identity_fails_fast`（exit 1，stderr 有 hint）。
+
+**T5.3 适配层注册 MCP**（S，senior-be）
+
+- 目标：claude 加 `--mcp-config '{"mcpServers":{"crew":{"command":"<crew 绝对路径>","args":["mcp","--staff","<s>"]}}}'`；codex 加 `-c mcp_servers.crew.command="<abs>"` 和 `-c mcp_servers.crew.args=["mcp","--staff","<s>"]`；pi 按 Q11。更新 `crew agents` 的能力表。
+- 文件：`src/agent/*.rs`、`src/agent/mod.rs`
+- 验收：在 T3.2 的 `argv_exact` 系列测试里加上 MCP 参数后仍然通过；`agent::codex::tests::mcp_args_toml_parse`（`-c` 的值能被 `toml` 解析）。
+
+**T5.4 MCP 联调（只读握手，不调模型）**（S，senior-be）
+
+- 目标：用真实客户端做不调模型的检查：`claude mcp` / `codex mcp` 的 list 类子命令，或 `pi mcp list`（Q11 选全局注册时才做，用临时 `PI_CODING_AGENT_DIR`，不碰用户配置）。确认它们能拉起 `crew mcp` 并列出工具。哪些客户端能在不调模型、不改用户配置的前提下做这项检查，要先读 `--help` 确认。做不到的，写进风险。
+- 验收：报告里附上各客户端的输出。不能做的项要说明原因。
+
+**P5 合并判据**：T5.1–T5.3 通过；T5.4 有证据或有书面说明。
+
+## 5. 测试策略
+
+### 5.1 组织
+
+| 层 | 位置 | 测什么 | 约束 |
+|---|---|---|---|
+| 单元测试 | 各模块内的 `#[cfg(test)] mod tests` | 纯函数：路径匹配、project-key、凭据、标题平移、argv 拼接、TOML 转义、额度 | 不启动进程；需要文件的用 `tempfile::TempDir` |
+| 集成测试 | `tests/cli_<命令>.rs` | 编译出来的 `crew` 二进制：参数、退出码、stdout/stderr、`--json` 的结构、文件副作用 | 只能通过 `tests/common` 的 `Sandbox` 启动 |
+| 并发测试 | `tests/cli_mem_concurrency.rs` | 多进程写同一员工 | 同上 |
+| 联调 | `scripts/e2e-run.sh` | 真实 hc + 假 agent | 独立的 HC_SESSION，不进 `cargo test` |
+| 试点 | 人工（T3.6） | 真实 agent + 模型 | 用户批准后才做 |
+
+每个子命令至少覆盖三种情况：成功路径、一条拒绝路径（exit 1 且有 `提示：`）、`--json` 的结构（如果该命令支持）。
+
+### 5.2 隔离（不碰真实 home）
+
+`Sandbox::new()` 创建一个 TempDir，在里面建 `home/`、`crew/`、`repo/`（`git init`）。之后启动的所有 `crew` 子进程都：
+
+- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<fixtures>/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
+- `current_dir` 指向 `<tmp>/repo`。
+
+这样即使代码误用 `dirs::home_dir()`，拿到的也是临时 HOME。AGENTS.md 规定：集成测试只能通过 `Sandbox` 启动 crew，测试里不得直接调用 `Command::new(env!("CARGO_BIN_EXE_crew"))`。通用验收里的 `git grep` 可以机械检查这一条。
+
+### 5.3 假 hc、假 agent
+
+- `tests/fixtures/fake-hc`（POSIX sh）：`printf '%s\0' "$@" >> "$FAKE_HC_LOG"`，用 NUL 分隔，任意参数都能无损记录；每次调用之间再写一个分隔标记。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
+- 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
+- `tests/fixtures/fake-agent`（POSIX sh）：把 `"$@"` 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把 `env` 写到 `$FAKE_AGENT_LOG.env`，然后 `exec sleep 600`。只在 T3.5 联调中，通过 `CREW_PI` 等变量注入。
+- 由于 argv 拼接是 `run::plan()` 这个纯函数的结果，大多数断言在单元测试层完成；集成测试只验证“plan 的结果原样交给了 hc”。
+
+### 5.4 端到端联调
+
+放在 P3 末尾（T3.5），P5 末尾再做一次 MCP 握手（T5.4）。脚本必须：
+
+- 使用独立的 `HC_SESSION` 和临时 XDG 目录；
+- 只 kill、rm 自己启动的终端；
+- 不 `hc server stop`；
+- 不调用模型。
+
+真实 agent 的试点（T3.6）由用户批准、Commander 主持，作为切换前的验收门槛。
+
+## 6. 与 Python 版的关系
+
+两个版本的命令都叫 `crew`。DESIGN 规定“切换前不要同时放进 PATH”。验证期间约定如下：
+
+- **不执行** `cargo install`，也不把 `target/` 加进 PATH，也不在 `~/.local/bin` 建软链。PATH 上的 `crew` 在切换前一直是 Python 版。
+- 调用 crew-rs 时始终写明路径：开发时用 `cargo run -q -- <args>`，演示和联调用 `target/debug/crew <args>`（在 worktree 里用绝对路径），集成测试用 `env!("CARGO_BIN_EXE_crew")`（经 `Sandbox`）。
+- 验证时**一律**设置 `CREW_HOME=$(mktemp -d)`。真实的 `~/.crew` 在切换前不创建。
+- crew-rs 自己拼出的路径不经过 PATH 查找：系统提示里给员工的 `crew mem` 命令、MCP 注册的 `command`，都用 `std::env::current_exe()` 的绝对路径。所以即使员工的 PATH 里有 Python 版 `crew`，也不会调错。
+- 两版的数据不会混：数据目录分别是 `~/.crew` 和 `~/.config/teamup`；hc label 前缀分别是 `crew.*` 和 `teamup.*`，`hc ls --label` 互不干扰。crew-rs 不读写 `~/.config/teamup`。迁移见 Q14。
+- 切换（不在第一版范围内，需要用户决定）：T3.6 试点通过并迁移员工后，再把 crew-rs 装进 PATH，并把 Python 版改名或移除。
