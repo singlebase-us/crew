@@ -1,0 +1,16 @@
+#!/bin/sh
+# 假 agent（PLAN §5.3）：把 argv 用 NUL 分隔写到日志，把环境写到 <日志>.env，然后挂起，
+# 像真实 agent 一样占住终端，等测试脚本 kill。
+# 日志路径：FAKE_AGENT_LOG；没有时用 $CREW_HOME/../fake-agent.log——CREW_HOME 由
+# crew 的 env 包装注入，不依赖 hc core 给终端什么环境。
+log=${FAKE_AGENT_LOG:-}
+if [ -z "$log" ] && [ -n "${CREW_HOME:-}" ]; then
+  log=$(dirname "$CREW_HOME")/fake-agent.log
+fi
+if [ -n "$log" ]; then
+  env > "$log.env"
+  printf '%s\0' "$@" > "$log.tmp"
+  # 最后改名：观察方看到日志时，argv 和 env 都已完整写好。
+  mv "$log.tmp" "$log"
+fi
+exec sleep 600

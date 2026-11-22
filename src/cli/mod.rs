@@ -6,6 +6,7 @@ mod hire;
 mod lint;
 mod mcp;
 mod mem;
+mod run;
 mod staff;
 
 use clap::{Parser, Subcommand};
@@ -82,6 +83,8 @@ enum Command {
         #[arg(long)]
         staff: Option<String>,
     },
+    /// Start a staff member in a new hc terminal
+    Run(run::RunArgs),
 }
 
 pub fn run(cli: Cli) -> crew::Result<()> {
@@ -91,6 +94,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Agents { json } => agents::run(json),
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
+        Command::Run(args) => run::run(args),
         Command::Hire {
             name,
             agent,

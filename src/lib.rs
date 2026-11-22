@@ -20,6 +20,7 @@ pub mod memory;
 pub mod profile;
 pub mod project;
 pub mod prompt;
+pub mod run;
 pub mod secrets;
 pub mod skills;
 
