@@ -114,6 +114,32 @@ pub fn rename(from: &Path, to: &Path) -> Result<()> {
     sync_dir(dir)
 }
 
+/// 建软链 `link` → `target`。用于生成 claude 插件目录里的 `skills/<名字>`。
+#[cfg(unix)]
+pub fn symlink(target: &Path, link: &Path) -> Result<()> {
+    let link = absolute(link)?;
+    let (dir, _) = split_parent(&link)?;
+    std::os::unix::fs::symlink(target, &link).map_err(|e| {
+        Error::io("创建软链", &link, e, hint_permission(dir))
+            .context(format!("→ {}", target.display()))
+    })
+}
+
+/// 删除整个目录树；不存在不报错。只用于 crew 自己生成、可随时重建的缓存目录。
+pub fn remove_dir_all(path: &Path) -> Result<()> {
+    let path = absolute(path)?;
+    match std::fs::remove_dir_all(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(
+            "删除目录",
+            &path,
+            e,
+            "检查目录权限；这是可重建的缓存，也可以手工删除后重试",
+        )),
+    }
+}
+
 /// 员工级排他锁：持有期间其他 crew 进程不能改该员工的记忆、日志与交接。
 ///
 /// 锁文件是 `staff/<name>/.lock`，用 `File::try_lock`（Linux 上是 `flock`）。
@@ -418,5 +444,20 @@ mod tests {
         write_atomic(&a, b"x").unwrap();
         rename(&a, &b).unwrap();
         assert_eq!(dir_entries(tmp.path()), ["a.prev.md"]);
+    }
+
+    #[test]
+    fn symlink_and_remove_dir_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("target");
+        create_dir_all(&target).unwrap();
+        let tree = tmp.path().join("tree");
+        create_dir_all(&tree).unwrap();
+        symlink(&target, &tree.join("link")).unwrap();
+        assert_eq!(std::fs::read_link(tree.join("link")).unwrap(), target);
+        remove_dir_all(&tree).unwrap();
+        assert!(!tree.exists());
+        assert!(target.exists(), "删除目录树不应跟随软链");
+        remove_dir_all(&tree).unwrap();
     }
 }
