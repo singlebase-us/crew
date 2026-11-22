@@ -4,8 +4,9 @@
 //! project-key，不同路径可能撞 key；读取时校验这个头部，路径对不上就拒绝注入（Q1）。
 
 use crate::error::{Error, Result};
-use crate::fsutil;
+use crate::fsutil::{self, StaffLock};
 use crate::home::StaffPaths;
+use crate::project::Project;
 use crate::secrets;
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ impl Prepared {
 pub struct Written {
     /// 新交接路径；清除时为 `None`。
     pub path: Option<PathBuf>,
-    /// 轮转出来的上一版路径；没有旧文件且是清除操作时为 `None`。
+    /// 轮转出来的上一版路径；没有旧文件（未轮转）时为 `None`。
     pub prev: Option<PathBuf>,
     pub written: bool,
     pub cleared: bool,
@@ -107,22 +108,45 @@ pub fn prepare(source: &str) -> Result<Prepared> {
     Ok(Prepared { body, clear: false })
 }
 
-/// 写入交接。调用方必须先持有该员工的 [`crate::fsutil::StaffLock`]。
+/// 写入交接。必须持有该员工的锁（`lock` 只用来在类型上强制这一点，并核对是同一个员工）。
 ///
-/// 写新内容前把现有文件改名为 `.prev.md`；清除写法则只轮转、不写新文件。
+/// 有旧文件时先把它原子复制成 `.prev.md`，再原子替换当前文件：任何一步失败，
+/// 当前文件都保持原样（最坏情况只是 `.prev.md` 已经更新成当前内容的副本）。
+/// 清除写法只把当前文件改名为 `.prev.md`，rename 本身是原子的。
 pub fn save(
     paths: &StaffPaths,
-    project_key: &str,
-    project_root: &Path,
+    lock: &StaffLock,
+    project: &Project,
     source: &str,
 ) -> Result<Written> {
+    save_with(paths, lock, project, source, fsutil::write_atomic)
+}
+
+/// `write` 是原子写函数；测试注入失败用，生产代码固定传 `fsutil::write_atomic`。
+fn save_with(
+    paths: &StaffPaths,
+    lock: &StaffLock,
+    project: &Project,
+    source: &str,
+    mut write: impl FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<Written> {
+    if lock.path() != paths.lock_file() {
+        return Err(Error::usage(
+            format!(
+                "写员工 {} 的交接时持有的是另一把锁 {}",
+                paths.name(),
+                lock.path().display()
+            ),
+            "这是 crew 的内部错误：先对同一个员工 StaffLock::acquire 再写交接",
+        ));
+    }
     let prepared = prepare(source)?;
-    let current = paths.handoff(project_key)?;
-    let prev = paths.handoff_prev(project_key)?;
-    ensure_existing_owner(&current, project_root)?;
+    let current = paths.handoff(project.key())?;
+    let prev = paths.handoff_prev(project.key())?;
+    let old = read_existing(&current, project.root())?;
 
     if prepared.clear {
-        let rotated = current.is_file();
+        let rotated = old.is_some();
         if rotated {
             fsutil::rename(&current, &prev)?;
         }
@@ -137,16 +161,15 @@ pub fn save(
     }
 
     fsutil::create_dir_all(&paths.handoffs_dir())?;
-    let rotated = current.is_file();
-    if rotated {
-        fsutil::rename(&current, &prev)?;
+    let rotated = old.is_some();
+    if let Some(old) = &old {
+        write(&prev, old.as_bytes())?;
     }
-    let root = normalize_root(project_root);
-    let text = render(&root, &prepared.body);
-    fsutil::write_atomic(&current, text.as_bytes())?;
+    let text = render(&normalize_root(project.root()), &prepared.body);
+    write(&current, text.as_bytes())?;
     Ok(Written {
         path: Some(current),
-        prev: Some(prev),
+        prev: rotated.then_some(prev),
         written: true,
         cleared: false,
         rotated,
@@ -154,12 +177,12 @@ pub fn save(
     })
 }
 
-/// key 撞车时，现有文件可能属于另一个路径。写入前同样校验头部，
-/// 避免把别人的交接轮转成 `.prev.md` 后覆盖掉。
-fn ensure_existing_owner(path: &Path, project_root: &Path) -> Result<()> {
+/// 读出现有交接的原文；不存在返回 `None`。key 撞车时现有文件可能属于另一个路径，
+/// 所以同样校验头部，避免把别人的交接轮转成 `.prev.md` 后覆盖掉。
+fn read_existing(path: &Path, project_root: &Path) -> Result<Option<String>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(Error::io(
                 "读取",
@@ -169,14 +192,13 @@ fn ensure_existing_owner(path: &Path, project_root: &Path) -> Result<()> {
             ));
         }
     };
-    parse(&text, project_root)
-        .map(|_| ())
-        .map_err(|e| e.context(path.display()))
+    parse(&text, project_root).map_err(|e| e.context(path.display()))?;
+    Ok(Some(text))
 }
 
 /// 读取并校验交接；文件不存在返回 `None`。路径与头部不一致时拒绝注入（Q1）。
-pub fn load(paths: &StaffPaths, project_key: &str, project_root: &Path) -> Result<Option<Handoff>> {
-    let path = paths.handoff(project_key)?;
+pub fn load(paths: &StaffPaths, project: &Project) -> Result<Option<Handoff>> {
+    let path = paths.handoff(project.key())?;
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -189,7 +211,7 @@ pub fn load(paths: &StaffPaths, project_key: &str, project_root: &Path) -> Resul
             ));
         }
     };
-    parse(&text, project_root)
+    parse(&text, project.root())
         .map(Some)
         .map_err(|e| e.context(path.display()))
 }
@@ -337,87 +359,201 @@ mod tests {
         }
     }
 
+    /// 临时数据目录 + 已存在的员工目录 + 该员工的锁 + 一个真实存在的项目目录。
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        home: CrewHome,
+        paths: StaffPaths,
+        lock: StaffLock,
+        project: Project,
+    }
+
+    fn fixture() -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path().canonicalize().unwrap()).unwrap();
+        let staff = StaffName::parse("fe-dev").unwrap();
+        let paths = home.staff(&staff);
+        fsutil::create_dir_all(paths.dir()).unwrap();
+        let lock = StaffLock::acquire(&home, &staff).unwrap();
+        let root = home.root().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let project = Project::new(&root, &root);
+        Fixture {
+            _tmp: tmp,
+            home,
+            paths,
+            lock,
+            project,
+        }
+    }
+
+    fn dir_entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn key_collision_refuses() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = CrewHome::at(tmp.path()).unwrap();
-        let paths = home.staff(&StaffName::parse("fe-dev").unwrap());
-        fsutil::create_dir_all(&paths.handoffs_dir()).unwrap();
-        let current = paths.handoff("home-u-proj").unwrap();
+        let f = fixture();
+        fsutil::create_dir_all(&f.paths.handoffs_dir()).unwrap();
+        let current = f.paths.handoff(f.project.key()).unwrap();
         let text = render(Path::new("/home/u/other-project"), "旧的交接。");
         fsutil::write_atomic(&current, text.as_bytes()).unwrap();
 
-        let err = load(&paths, "home-u-proj", Path::new("/home/u/proj")).unwrap_err();
+        let err = load(&f.paths, &f.project).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
         assert!(err.hint().contains("撞 key"), "{}", err.hint());
         assert!(err.message().contains("/home/u/other-project"));
-        assert!(err.message().contains("/home/u/proj"));
+        assert!(
+            err.message()
+                .contains(&f.project.root().display().to_string())
+        );
 
         // 写入也要拒绝，不能把另一个项目的交接轮转后覆盖掉。
-        let err = save(
-            &paths,
-            "home-u-proj",
-            Path::new("/home/u/proj"),
-            "新的交接。",
-        )
-        .unwrap_err();
+        let err = save(&f.paths, &f.lock, &f.project, "新的交接。").unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
         assert_eq!(std::fs::read_to_string(&current).unwrap(), text);
-        assert!(!paths.handoff_prev("home-u-proj").unwrap().exists());
+        assert!(!f.paths.handoff_prev(f.project.key()).unwrap().exists());
     }
 
     #[test]
     fn save_writes_header_and_rotates_prev() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = CrewHome::at(tmp.path()).unwrap();
-        let paths = home.staff(&StaffName::parse("fe-dev").unwrap());
-        fsutil::create_dir_all(paths.dir()).unwrap();
-        let root = tmp.path().join("proj");
-        std::fs::create_dir_all(&root).unwrap();
-        let root = normalize_root(&root);
+        let f = fixture();
+        let key = f.project.key();
 
-        let first = save(&paths, "key", &root, "## 交接\n第一版。\n").unwrap();
-        assert!(first.written);
-        assert!(!first.rotated);
+        let first = save(&f.paths, &f.lock, &f.project, "## 交接\n第一版。\n").unwrap();
+        assert!(first.written && !first.rotated);
+        assert_eq!(first.prev, None);
         let text = std::fs::read_to_string(first.path.as_ref().unwrap()).unwrap();
         assert_eq!(
-            text.lines().next().unwrap(),
-            format!("<!-- crew:project {} -->", root.display())
+            text,
+            format!(
+                "<!-- crew:project {} -->\n\n第一版。\n",
+                f.project.root().display()
+            )
         );
 
-        let second = save(&paths, "key", &root, "## 交接\n第二版。\n").unwrap();
-        assert!(second.written);
-        assert!(second.rotated);
+        let second = save(&f.paths, &f.lock, &f.project, "## 交接\n第二版。\n").unwrap();
+        assert!(second.written && second.rotated);
         assert_eq!(
             std::fs::read_to_string(second.prev.as_ref().unwrap()).unwrap(),
             text
         );
-        let loaded = load(&paths, "key", &root).unwrap().unwrap();
+        let loaded = load(&f.paths, &f.project).unwrap().unwrap();
         assert_eq!(loaded.body, "第二版。");
+        let second_text = std::fs::read_to_string(f.paths.handoff(key).unwrap()).unwrap();
 
-        let cleared = save(&paths, "key", &root, "## 交接\n- 无\n").unwrap();
+        let cleared = save(&f.paths, &f.lock, &f.project, "## 交接\n- 无\n").unwrap();
         assert!(cleared.cleared && cleared.rotated && !cleared.written);
-        assert!(!paths.handoff("key").unwrap().exists());
+        assert!(!f.paths.handoff(key).unwrap().exists());
         assert_eq!(
             std::fs::read_to_string(cleared.prev.as_ref().unwrap()).unwrap(),
-            std::fs::read_to_string(paths.handoff_prev("key").unwrap()).unwrap()
+            second_text
         );
-        assert!(load(&paths, "key", &root).unwrap().is_none());
+        assert!(load(&f.paths, &f.project).unwrap().is_none());
+        assert_eq!(
+            dir_entries(&f.paths.handoffs_dir()),
+            [format!("{key}.prev.md")]
+        );
+    }
+
+    #[test]
+    fn failed_write_keeps_current_handoff() {
+        let f = fixture();
+        let current = f.paths.handoff(f.project.key()).unwrap();
+        let prev = f.paths.handoff_prev(f.project.key()).unwrap();
+        save(&f.paths, &f.lock, &f.project, "第一版。").unwrap();
+        let original = std::fs::read_to_string(&current).unwrap();
+
+        // 第二步（替换当前文件）失败：旧实现先 rename 当前文件，这时当前文件会消失。
+        let err = save_with(
+            &f.paths,
+            &f.lock,
+            &f.project,
+            "第二版。",
+            |path, bytes| {
+                if path == current {
+                    Err(Error::io(
+                        "替换",
+                        path,
+                        std::io::Error::from(std::io::ErrorKind::StorageFull),
+                        "测试注入",
+                    ))
+                } else {
+                    fsutil::write_atomic(path, bytes)
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Io);
+        assert_eq!(std::fs::read_to_string(&current).unwrap(), original);
+        assert_eq!(std::fs::read_to_string(&prev).unwrap(), original);
+        assert_eq!(
+            load(&f.paths, &f.project).unwrap().unwrap().body,
+            "第一版。"
+        );
+
+        // 第一步（复制 .prev.md）失败：两个文件都不变。
+        std::fs::remove_file(&prev).unwrap();
+        let err = save_with(&f.paths, &f.lock, &f.project, "第三版。", |path, _| {
+            Err(Error::io(
+                "写入",
+                path,
+                std::io::Error::from(std::io::ErrorKind::StorageFull),
+                "测试注入",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Io);
+        assert_eq!(std::fs::read_to_string(&current).unwrap(), original);
+        assert!(!prev.exists());
+    }
+
+    #[test]
+    fn readonly_handoffs_dir_keeps_current_handoff() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture();
+        let current = f.paths.handoff(f.project.key()).unwrap();
+        save(&f.paths, &f.lock, &f.project, "第一版。").unwrap();
+        let original = std::fs::read_to_string(&current).unwrap();
+        let dir = f.paths.handoffs_dir();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        // root 不受目录权限约束，构造不出失败场景。
+        let probe = dir.join("probe");
+        let enforced = std::fs::File::create(&probe).is_err();
+        let _ = std::fs::remove_file(&probe);
+        let result = save(&f.paths, &f.lock, &f.project, "第二版。");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(enforced, "当前用户能写只读目录（root？），无法验证失败路径");
+        assert_eq!(result.unwrap_err().kind(), crate::ErrorKind::Io);
+        assert_eq!(std::fs::read_to_string(&current).unwrap(), original);
+        assert_eq!(dir_entries(&dir), [format!("{}.md", f.project.key())]);
+    }
+
+    #[test]
+    fn save_requires_lock_of_same_staff() {
+        let f = fixture();
+        let other = StaffName::parse("other").unwrap();
+        fsutil::create_dir_all(f.home.staff(&other).dir()).unwrap();
+        let other_lock = StaffLock::acquire(&f.home, &other).unwrap();
+        let err = save(&f.paths, &other_lock, &f.project, "内容。").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Usage);
+        assert!(!f.paths.handoffs_dir().exists());
     }
 
     #[test]
     fn over_8000_refused_without_writing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = CrewHome::at(tmp.path()).unwrap();
-        let paths = home.staff(&StaffName::parse("fe-dev").unwrap());
-        fsutil::create_dir_all(paths.dir()).unwrap();
-        let root = tmp.path().join("proj");
-        std::fs::create_dir_all(&root).unwrap();
-
+        let f = fixture();
         let body = "字".repeat(MAX_CHARS + 1);
-        let err = save(&paths, "key", &root, &body).unwrap_err();
+        let err = save(&f.paths, &f.lock, &f.project, &body).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
         assert!(err.message().contains("8001"), "{}", err.message());
-        assert!(!paths.handoff("key").unwrap().exists());
+        assert!(!f.paths.handoff(f.project.key()).unwrap().exists());
     }
 }
