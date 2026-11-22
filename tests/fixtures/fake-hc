@@ -1,0 +1,45 @@
+#!/bin/sh
+# 假 hc：把 argv 用 NUL 分隔追加到 FAKE_HC_LOG，每次调用后写分隔标记。
+# run 返回 FAKE_HC_RUN_REPLY（默认带 --name 的值）；ls 返回 FAKE_HC_LS_REPLY。
+# 设置 FAKE_HC_EXIT 时直接按该值退出，用来测失败映射。
+
+if [ -n "${FAKE_HC_LOG:-}" ]; then
+  printf '%s\0' "$@" >> "$FAKE_HC_LOG"
+  printf '__CALL__\0' >> "$FAKE_HC_LOG"
+fi
+
+if [ -n "${FAKE_HC_EXIT:-}" ]; then
+  printf 'fake-hc: forced exit %s\n' "$FAKE_HC_EXIT" >&2
+  exit "$FAKE_HC_EXIT"
+fi
+
+case "${1:-}" in
+  run)
+    name=""
+    want_name=0
+    for arg in "$@"; do
+      if [ "$arg" = "--" ]; then
+        break
+      fi
+      if [ "$want_name" = 1 ]; then
+        name=$arg
+        want_name=0
+      fi
+      if [ "$arg" = "--name" ]; then
+        want_name=1
+      fi
+    done
+    if [ -n "${FAKE_HC_RUN_REPLY:-}" ]; then
+      printf '%s\n' "$FAKE_HC_RUN_REPLY"
+    else
+      printf '{"address":"t9","name":"%s","state":"live"}\n' "$name"
+    fi
+    ;;
+  ls)
+    ls_reply=${FAKE_HC_LS_REPLY:-'{"terminals":[]}'}
+    printf '%s\n' "$ls_reply"
+    ;;
+  *)
+    printf '{}\n'
+    ;;
+esac

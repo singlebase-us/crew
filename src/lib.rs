@@ -10,6 +10,7 @@ pub mod config;
 pub mod error;
 pub mod fsutil;
 pub mod handoff;
+pub mod hc;
 pub mod hire;
 pub mod home;
 pub mod lint;
