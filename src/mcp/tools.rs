@@ -1,0 +1,383 @@
+//! MCP 工具：Q12 的最小集 + undo/log；全部只作用于当前身份。
+//!
+//! 工具只做参数解析与格式化，实际读写调用 `memory` / `memlog` / `handoff` 的库函数。
+
+use super::Context;
+use crate::config;
+use crate::error::{Error, Result};
+use crate::fsutil::StaffLock;
+use crate::handoff;
+use crate::memlog::{self, Log};
+use crate::memory::{self, Entry, Memory, NewEntry};
+use crate::profile::Profile;
+use chrono::NaiveDate;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+/// `tools/list` 的返回项。
+pub(crate) fn definitions() -> Value {
+    json!([
+        tool(
+            "crew_profile",
+            "读取当前员工的 profile.toml 与 PROFILE.md。",
+            no_args_schema(),
+        ),
+        tool(
+            "crew_mem_list",
+            "列出当前项目会注入的记忆；all=true 时列出全部条目。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "all": { "type": "boolean", "default": false, "description": "包含过期条目和其他项目的条目" }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_mem_add",
+            "新增一条记忆，返回 op id。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "记忆正文；单条最多 300 字" },
+                    "project": { "type": "string", "description": "只在该项目路径下注入；省略表示所有项目" },
+                    "until": { "type": "string", "description": "最后有效日期 YYYY-MM-DD；省略表示不过期" },
+                    "source": { "type": "string", "description": "谁在什么情况下记的" },
+                    "pinned": { "type": "boolean", "default": false, "description": "员工不能新增或修改 pinned 条目" }
+                },
+                "required": ["text"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_mem_update",
+            "改写一条记忆的正文，返回 op id。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "4 位小写十六进制记忆 id" },
+                    "text": { "type": "string" }
+                },
+                "required": ["id", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_mem_retire",
+            "退役（删除）一条记忆，返回 op id；可用 undo 恢复。",
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_mem_undo",
+            "撤销一条记忆操作；省略 op 时撤销最近一条尚未撤销的操作。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "description": "memory.log 里的 op id；省略表示最近一条" }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_mem_log",
+            "查看记忆改动日志（默认最近 20 条，n=0 表示全部）。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "n": { "type": "integer", "minimum": 0, "default": 20 }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_handoff_write",
+            "为当前项目写交接；text 里有 ## 交接 时只取该节，纯文本整篇作为交接。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "交接来源文本；`- 无` 表示清除" }
+                },
+                "required": ["text"],
+                "additionalProperties": false
+            }),
+        ),
+    ])
+}
+
+fn tool(name: &str, description: &str, schema: Value) -> Value {
+    json!({ "name": name, "description": description, "inputSchema": schema })
+}
+
+fn no_args_schema() -> Value {
+    json!({ "type": "object", "properties": {}, "additionalProperties": false })
+}
+
+pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
+    match name {
+        "crew_profile" => profile(ctx, parse_args(args)?),
+        "crew_mem_list" => mem_list(ctx, parse_args(args)?),
+        "crew_mem_add" => mem_add(ctx, parse_args(args)?),
+        "crew_mem_update" => mem_update(ctx, parse_args(args)?),
+        "crew_mem_retire" => mem_retire(ctx, parse_args(args)?),
+        "crew_mem_undo" => mem_undo(ctx, parse_args(args)?),
+        "crew_mem_log" => mem_log(ctx, parse_args(args)?),
+        "crew_handoff_write" => handoff_write(ctx, parse_args(args)?),
+        _ => Err(Error::not_found(
+            format!("未知 MCP 工具 {name:?}"),
+            "用 tools/list 查看当前支持的工具",
+        )),
+    }
+}
+
+fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T> {
+    serde_json::from_value(args).map_err(|e| {
+        Error::invalid(
+            format!("MCP 工具参数不合法：{e}"),
+            "按 tools/list 返回的 inputSchema 传参；只作用于当前员工，不接受 staff 参数",
+        )
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileArgs {}
+
+fn profile(ctx: &Context, _args: ProfileArgs) -> Result<String> {
+    let paths = ctx.home.staff(&ctx.staff);
+    let profile = Profile::load(&paths.profile_toml())?;
+    let profile_md = std::fs::read_to_string(paths.profile_md()).map_err(|e| {
+        Error::io(
+            "读取",
+            &paths.profile_md(),
+            e,
+            "检查 PROFILE.md 是否存在且可读；需要时用 crew hire 重新生成",
+        )
+    })?;
+    Ok(format!(
+        "## profile.toml\n{}## PROFILE.md\n{}",
+        profile.to_toml()?,
+        profile_md.trim_end()
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemListArgs {
+    #[serde(default)]
+    all: bool,
+}
+
+fn mem_list(ctx: &Context, args: MemListArgs) -> Result<String> {
+    let memory = Memory::load(&ctx.home.staff(&ctx.staff).memory_toml())?;
+    let today = memory::today();
+    let injected: Vec<&str> = memory
+        .for_injection(today, &ctx.project)
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    let rows: Vec<Value> = memory
+        .entries
+        .iter()
+        .filter(|entry| args.all || injected.contains(&entry.id.as_str()))
+        .map(|entry| entry_json(entry, injected.contains(&entry.id.as_str())))
+        .collect();
+    to_pretty_json(&Value::Array(rows))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemAddArgs {
+    text: String,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+}
+
+fn mem_add(ctx: &Context, args: MemAddArgs) -> Result<String> {
+    let until = args.until.as_deref().map(parse_date).transpose()?;
+    let new = NewEntry {
+        text: args.text,
+        project: args.project.as_deref().map(absolute_project).transpose()?,
+        source: args.source,
+        created: memory::today(),
+        until,
+        pinned: args.pinned,
+    };
+    let applied = memory::add(&ctx.home, &ctx.staff, &ctx.actor, new)?;
+    to_pretty_json(&json!({
+        "op": applied.op,
+        "action": applied.action,
+        "id": applied.id,
+        "text": applied.entry.map(|entry| entry.text),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemUpdateArgs {
+    id: String,
+    text: String,
+}
+
+fn mem_update(ctx: &Context, args: MemUpdateArgs) -> Result<String> {
+    let applied = memory::update(&ctx.home, &ctx.staff, &ctx.actor, &args.id, &args.text)?;
+    to_pretty_json(&applied_json(&applied))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemRetireArgs {
+    id: String,
+}
+
+fn mem_retire(ctx: &Context, args: MemRetireArgs) -> Result<String> {
+    let applied = memory::retire(&ctx.home, &ctx.staff, &ctx.actor, &args.id)?;
+    to_pretty_json(&applied_json(&applied))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemUndoArgs {
+    #[serde(default)]
+    op: Option<String>,
+}
+
+fn mem_undo(ctx: &Context, args: MemUndoArgs) -> Result<String> {
+    let applied = memlog::undo(&ctx.home, &ctx.staff, &ctx.actor, args.op.as_deref())?;
+    to_pretty_json(&applied_json(&applied))
+}
+
+fn applied_json(applied: &memlog::Applied) -> Value {
+    json!({
+        "op": applied.op,
+        "action": applied.action,
+        "id": applied.id,
+        "text": applied.entry.as_ref().map(|entry| entry.text.as_str()),
+    })
+}
+
+fn to_pretty_json(value: &Value) -> Result<String> {
+    serde_json::to_string_pretty(value).map_err(|e| {
+        Error::invalid(
+            format!("序列化 JSON 失败：{e}"),
+            "这是 crew 的内部错误，请带上触发它的请求报告问题",
+        )
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemLogArgs {
+    #[serde(default = "default_log_n")]
+    n: usize,
+}
+
+fn default_log_n() -> usize {
+    20
+}
+
+fn mem_log(ctx: &Context, args: MemLogArgs) -> Result<String> {
+    let log = Log::load(&ctx.home.staff(&ctx.staff).memory_log())?;
+    for line in &log.bad_lines {
+        eprintln!("crew: memory.log 第 {line} 行无法解析，已跳过");
+    }
+    let undone = log.undone();
+    let skip = if args.n == 0 {
+        0
+    } else {
+        log.records.len().saturating_sub(args.n)
+    };
+    let mut rows = Vec::with_capacity(log.records.len() - skip);
+    for record in &log.records[skip..] {
+        let mut value = serde_json::to_value(record).map_err(|e| {
+            Error::invalid(
+                format!("序列化记忆日志失败：{e}"),
+                "这是 crew 的内部错误，请带上触发它的请求报告问题",
+            )
+        })?;
+        if let Value::Object(map) = &mut value {
+            map.insert(
+                "undone".to_owned(),
+                Value::Bool(undone.contains(record.op.as_str())),
+            );
+        }
+        rows.push(value);
+    }
+    to_pretty_json(&Value::Array(rows))
+}
+
+fn entry_json(entry: &Entry, injected: bool) -> Value {
+    json!({
+        "id": entry.id,
+        "text": entry.text,
+        "project": entry.project,
+        "source": entry.source,
+        "created": entry.created.to_string(),
+        "until": entry.until.map(|date| date.to_string()),
+        "pinned": entry.pinned,
+        "injected": injected,
+    })
+}
+
+fn parse_date(raw: &str) -> Result<NaiveDate> {
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+        Error::invalid(
+            format!("until {raw:?} 不是 YYYY-MM-DD 格式的日期"),
+            "用 2026-12-31 这样的日期，或省略 until",
+        )
+    })
+}
+
+/// 与 `crew mem --project` 保持一致：支持 `~/`，相对路径按当前目录转绝对路径。
+fn absolute_project(raw: &str) -> Result<String> {
+    let expanded = match dirs::home_dir() {
+        Some(home) => config::expand_home(raw, &home),
+        None => PathBuf::from(raw),
+    };
+    let absolute = std::path::absolute(&expanded).map_err(|e| {
+        Error::io(
+            "解析项目路径",
+            Path::new(raw),
+            e,
+            "改用绝对路径，或在一个存在的目录下调用工具",
+        )
+    })?;
+    Ok(absolute
+        .canonicalize()
+        .unwrap_or(absolute)
+        .to_string_lossy()
+        .into_owned())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandoffWriteArgs {
+    text: String,
+}
+
+fn handoff_write(ctx: &Context, args: HandoffWriteArgs) -> Result<String> {
+    let paths = ctx.home.staff(&ctx.staff);
+    let lock = StaffLock::acquire(&ctx.home, &ctx.staff)?;
+    let written = handoff::save(&paths, &lock, &ctx.project, &args.text)?;
+    to_pretty_json(&json!({
+        "project": ctx.project.key(),
+        "path": written.path.as_ref().map(|path| path.display().to_string()),
+        "prev": written.prev.as_ref().map(|path| path.display().to_string()),
+        "chars": written.chars,
+        "written": written.written,
+        "cleared": written.cleared,
+        "rotated": written.rotated,
+    }))
+}

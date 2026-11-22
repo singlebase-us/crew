@@ -4,6 +4,7 @@ mod agents;
 mod handoff;
 mod hire;
 mod lint;
+mod mcp;
 mod mem;
 mod staff;
 
@@ -75,6 +76,12 @@ enum Command {
     },
     /// View and edit a staff member's memory (list, add, update, retire, undo, log)
     Mem(mem::MemArgs),
+    /// Serve MCP over stdio as one staff member
+    Mcp {
+        /// Staff identity; defaults to CREW_STAFF
+        #[arg(long)]
+        staff: Option<String>,
+    },
 }
 
 pub fn run(cli: Cli) -> crew::Result<()> {
@@ -83,6 +90,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Lint { json } => lint::run(json),
         Command::Agents { json } => agents::run(json),
         Command::Mem(args) => mem::run(args),
+        Command::Mcp { staff } => mcp::run(staff.as_deref()),
         Command::Hire {
             name,
             agent,

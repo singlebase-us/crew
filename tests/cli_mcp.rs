@@ -1,0 +1,199 @@
+mod common;
+
+use common::{RunOutput, Sandbox, write_file};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::Stdio;
+
+const PROFILE: &str = "name = \"fe-dev\"\ntitle = \"前端\"\nagent = \"pi\"\nscope = \"global\"\n";
+
+fn initialize(id: u64) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "crew-test", "version": "0" },
+        },
+    })
+}
+
+fn tool_call(id: u64, name: &str, arguments: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": arguments },
+    })
+}
+
+fn session(sb: &Sandbox, staff: Option<&str>, requests: &[Value]) -> RunOutput {
+    let mut command = sb.command();
+    command.arg("mcp");
+    if let Some(staff) = staff {
+        command.args(["--staff", staff]);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("启动 crew mcp");
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        for request in requests {
+            writeln!(stdin, "{}", serde_json::to_string(request).unwrap()).unwrap();
+        }
+    }
+    RunOutput::from(child.wait_with_output().unwrap())
+}
+
+fn responses(out: &RunOutput) -> Vec<Value> {
+    out.stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("stdout 每行都是 JSON-RPC"))
+        .collect()
+}
+
+fn result_text(response: &Value) -> &str {
+    response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("工具结果 content[0].text")
+}
+
+#[test]
+fn scripted_session() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            tool_call(3, "crew_mem_add", json!({ "text": "用 command ls" })),
+            tool_call(4, "crew_mem_list", json!({})),
+        ],
+    );
+    out.assert_code(0);
+
+    let responses = responses(&out);
+    let ids: Vec<&Value> = responses.iter().map(|response| &response["id"]).collect();
+    assert_eq!(ids, [&json!(1), &json!(2), &json!(3), &json!(4)]);
+
+    let tools = responses[1]["result"]["tools"]
+        .as_array()
+        .expect("tools/list 返回数组");
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "crew_profile",
+        "crew_mem_list",
+        "crew_mem_add",
+        "crew_mem_update",
+        "crew_mem_retire",
+        "crew_mem_undo",
+        "crew_mem_log",
+        "crew_handoff_write",
+    ] {
+        assert!(names.contains(&expected), "缺少工具 {expected}: {names:?}");
+    }
+    for tool in tools {
+        assert!(tool["description"].is_string(), "{tool}");
+        assert!(tool["inputSchema"]["type"] == "object", "{tool}");
+    }
+
+    assert_eq!(responses[2]["result"]["isError"], false);
+    let added: Value = serde_json::from_str(result_text(&responses[2])).unwrap();
+    assert_eq!(added["action"], "add");
+    assert_eq!(added["text"], "用 command ls");
+
+    assert_eq!(responses[3]["result"]["isError"], false);
+    let listed: Value = serde_json::from_str(result_text(&responses[3])).unwrap();
+    let entries = listed.as_array().expect("list 结果是数组");
+    assert!(
+        entries.iter().any(|entry| entry["text"] == "用 command ls"),
+        "{listed}"
+    );
+
+    let memory = std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/memory.toml")).unwrap();
+    assert!(memory.contains("用 command ls"), "{memory}");
+}
+
+#[test]
+fn pinned_update_is_error_result() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    write_file(
+        &sb.crew_home().join("staff/fe-dev/memory.toml"),
+        "[[entry]]\nid = \"0001\"\ntext = \"pinned\"\ncreated = 2026-11-20\npinned = true\n",
+    );
+    let before = std::fs::read(sb.crew_home().join("staff/fe-dev/memory.toml")).unwrap();
+
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            tool_call(
+                2,
+                "crew_mem_update",
+                json!({ "id": "0001", "text": "员工不能改 pinned" }),
+            ),
+        ],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+    assert_eq!(responses[1]["result"]["isError"], true);
+    let text = result_text(&responses[1]);
+    assert!(text.contains("pinned"), "{text}");
+    assert!(text.contains("提示："), "{text}");
+    assert_eq!(
+        std::fs::read(sb.crew_home().join("staff/fe-dev/memory.toml")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn no_identity_fails_fast() {
+    let out = Sandbox::new().run(&["mcp"]);
+    out.assert_code(1);
+    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+}
+
+#[test]
+fn crew_staff_env_is_accepted() {
+    let mut sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    sb.set_env("CREW_STAFF", "fe-dev");
+    let out = sb.run(&["mcp"]);
+    out.assert_code(0);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+}
+
+#[test]
+fn profile_tool_reads_profile_and_md() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    write_file(
+        &sb.crew_home().join("staff/fe-dev/PROFILE.md"),
+        "# fe-dev\n前端。\n",
+    );
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[initialize(1), tool_call(2, "crew_profile", json!({}))],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+    assert_eq!(responses[1]["result"]["isError"], false);
+    let text = result_text(&responses[1]);
+    assert!(text.contains("name = \"fe-dev\""), "{text}");
+    assert!(text.contains("# fe-dev"), "{text}");
+    assert!(text.contains("前端。"), "{text}");
+}

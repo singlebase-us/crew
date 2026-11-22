@@ -14,6 +14,7 @@ pub mod hc;
 pub mod hire;
 pub mod home;
 pub mod lint;
+pub mod mcp;
 pub mod memlog;
 pub mod memory;
 pub mod profile;
