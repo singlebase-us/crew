@@ -1,0 +1,107 @@
+# crew-rs 工程约定
+
+crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团队层。设计见 `docs/DESIGN.md`，实施计划见 `docs/PLAN.md`，待定问题见 `docs/QUESTIONS.md`。改接口或数据格式之前，先改 DESIGN / PLAN，并取得 Commander 同意。
+
+## 目录归属
+
+| 路径 | 内容 | 规则 |
+|---|---|---|
+| `src/lib.rs` 及其下的库模块 | 核心逻辑（crate `crew`） | 所有业务判断都写在这里 |
+| `src/main.rs`、`src/cli/` | CLI 薄壳 | 只做解析参数 → 调库 → 格式化输出，不写业务判断 |
+| `src/mcp/` | stdio MCP 薄壳 | 同上；工具实现只调用库函数 |
+| `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
+| `src/hc.rs` | hc 客户端 | 只有这里可以调用 `hc` |
+| `src/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
+| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `prompt.rs` 和测试 |
+| `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
+| `scripts/` | 联调脚本 | 不进入 `cargo test` |
+| `docs/` | DESIGN、PLAN、QUESTIONS 与以后的 ADR | 定稿后的 DESIGN 只能由用户或 Commander 修改 |
+
+只改分配给你的文件；需要改别的目录时，先回报 Commander。数据目录（`~/.crew`）和项目仓库里都不能放 crew 的运行产物（DESIGN 第 4、10 条）。
+
+## 代码
+
+### 依赖
+
+- 只引入标准库做不好、或手写容易出错的 crate。允许的依赖和理由列在 `docs/PLAN.md` §2；新增依赖要先在 §2 写明理由和不选的替代方案，再改 `Cargo.toml`。
+- 不引入异步运行时（tokio 等）。不为一个函数引入一个 crate。测试专用的放进 `[dev-dependencies]`。
+- 提交时 `Cargo.lock` 要和 `Cargo.toml` 一起提交。
+
+### 格式与静态检查
+
+每次提交前必须全部 exit 0：
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+- 用默认的 rustfmt 配置，不加 `rustfmt.toml`。
+- 不用 `#[allow(...)]` 压警告来让 clippy 通过。确实需要的，写成 `#[expect(lint, reason = "…")]` 并说明原因。
+- 库代码不用 `unwrap()` / `expect()` 处理可能失败的 IO 或解析；测试里可以用。
+
+### 输出约定
+
+- **stdout 只输出结果**（人读文本，或 `--json` 时的 JSON）；进度、警告、错误都写 **stderr**。`crew mcp` 的 stdout 只写协议消息。
+- 退出码：`0` 成功；`1` 校验失败 / 拒绝；`2` 用法错误；`3` 外部命令（hc、git、agent 二进制）失败。
+- 列表和查看类命令都支持 `--json`，结构变化视为接口变更。
+
+### 错误信息
+
+调用方通常是 agent。每条错误都要说清：出了什么问题、涉及哪个文件或员工、**下一步怎么做**。
+
+```
+crew: 员工 fe-dev 在 /home/u/kanzo 不可用（scope = project）
+提示：用 crew staff 查看本目录可用的员工，或在 profile.toml 的 projects 里加上这个路径
+```
+
+库的 `crew::Error` 必须带 `hint`，构造时就要传入。凭据命中时只报文件、行号和模式名，**不回显原文**。
+
+### 数据写入
+
+- 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log、handoffs/）只能通过 `fsutil` 写入：同目录临时文件 → fsync → rename → fsync 目录。不得用 `std::fs::write` 直接覆盖。
+- 修改某个员工的记忆或交接前，必须先持有该员工的 `StaffLock`，按“读 → 校验 → 写日志 → 写文件”的顺序执行。
+- 所有写入路径都要先过凭据扫描，命中就拒绝，什么都不写。
+- 路径一律先取绝对路径再使用。系统提示、MCP 注册里出现的 crew 路径用 `std::env::current_exe()`，不依赖 PATH 查找（PATH 上可能是 Python 版 crew）。
+
+### 注释
+
+只写“为什么这样做”。不写临时绕过的说明，也不留 TODO 式的应急代码；修根因。
+
+## 测试
+
+```bash
+cargo test                        # 全部测试
+cargo test --test cli_run         # 单个集成测试文件
+bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
+```
+
+- **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。
+- **不调用真实外部程序**：hc 用 `tests/fixtures/fake-hc`（通过 `CREW_HC` 注入），agent 用 `tests/fixtures/fake-agent`（通过 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入）。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
+- 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
+- 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `提示：`）、`--json` 的结构（如果该命令支持）。
+- 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致。
+- 联调脚本必须使用自己的 `HC_SESSION` 和临时 XDG 目录，只清理自己启动的终端；不得 `hc server stop`，不得改 pi、claude、codex 的用户配置。
+
+### 与 Python 版共存
+
+Python 版的 `crew` 在 PATH 上。切换之前：
+
+- 不执行 `cargo install`，不把 `target/` 加进 PATH；
+- 调用 crew-rs 时写明路径：`cargo run -q -- …` 或 `target/debug/crew …`；
+- 手工验证时设置 `CREW_HOME=$(mktemp -d)`。
+
+## 文档
+
+- 以中文为主；命令、路径、字段名保持原样。
+- 文档中描述的命令和字段，必须与 `crew --help` 和实现一致；改了 CLI 就同步修改 PLAN 中对应的小节。
+- 设计决定写进 `docs/`（以后的 ADR 放在 `docs/adr/`）；每个关键决定都要写明验证方式。
+- mermaid 图要简单：一张图不超过约 10 个节点。
+
+## Git
+
+- 在分配给你的分支或 worktree 上提交；不 push，不合并到 main（由 Commander 合并），不打 tag。
+- Conventional commit 风格（`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`），提交信息的正文用中文。**不要添加 Co-Authored-By 行**。
+- 一个提交只做一件事；每个提交都必须通过“格式与静态检查”里的三条命令。
+- 沙箱里 `.git` 只读、无法提交时，不要重试，也不要扩大权限：把改动留在工作区，在报告里列出文件，由 Commander 代为提交。
