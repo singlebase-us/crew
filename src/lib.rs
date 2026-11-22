@@ -8,6 +8,7 @@
 pub mod error;
 pub mod fsutil;
 pub mod home;
+pub mod memory;
 pub mod profile;
 pub mod project;
 
