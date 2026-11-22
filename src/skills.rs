@@ -92,13 +92,15 @@ impl Resolver {
     }
 
     /// 自动加载私有 skill，再按声明顺序加载 `entries`，同一个目录只保留一次。
+    /// 两个不同目录解析出同一个名字时报错：claude 插件目录按名字建 `skills/<name>`，
+    /// agent 也按名字区分 skill，同名只会让其中一个悄悄失效。
     pub fn resolve_all(&self, entries: &[String]) -> Result<Vec<ResolvedSkill>> {
         let mut out: Vec<ResolvedSkill> = Vec::new();
         for skill in private_skills(&self.private_dir)? {
-            push_unique(&mut out, skill);
+            push_unique(&mut out, skill)?;
         }
         for entry in entries {
-            push_unique(&mut out, self.resolve(entry)?);
+            push_unique(&mut out, self.resolve(entry)?)?;
         }
         Ok(out)
     }
@@ -171,9 +173,22 @@ fn private_skills(dir: &Path) -> Result<Vec<ResolvedSkill>> {
     Ok(skills)
 }
 
-fn push_unique(out: &mut Vec<ResolvedSkill>, skill: ResolvedSkill) {
-    if !out.iter().any(|existing| existing.dir == skill.dir) {
-        out.push(skill);
+fn push_unique(out: &mut Vec<ResolvedSkill>, skill: ResolvedSkill) -> Result<()> {
+    match out.iter().find(|existing| existing.name == skill.name) {
+        Some(existing) if existing.dir == skill.dir => Ok(()),
+        Some(existing) => Err(Error::invalid(
+            format!(
+                "skill 名 {} 冲突：{} 与 {}",
+                skill.name,
+                existing.dir.display(),
+                skill.dir.display()
+            ),
+            "从 profile.toml 的 skills 里删掉其中一个，或给其中一个目录改名",
+        )),
+        None => {
+            out.push(skill);
+            Ok(())
+        }
     }
 }
 
@@ -315,5 +330,28 @@ mod tests {
         ] {
             assert!(!is_valid_skill_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn same_name_from_different_dirs_conflicts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let private = tmp.path().join("private");
+        let other = tmp.path().join("other/alpha");
+        write_skill(&private.join("alpha"));
+        write_skill(&other);
+        let resolver = Resolver::new(&private, Vec::new());
+
+        // 名字解析到私有目录，与自动加载的是同一个目录，不算冲突。
+        assert_eq!(
+            resolver.resolve_all(&["alpha".to_owned()]).unwrap().len(),
+            1
+        );
+
+        let err = resolver
+            .resolve_all(&[other.to_str().unwrap().to_owned()])
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+        assert!(err.message().contains("alpha"), "{}", err.message());
+        assert!(!err.hint().is_empty());
     }
 }
