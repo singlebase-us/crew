@@ -19,12 +19,10 @@ pub struct Config {
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
         toml::from_str(text).map_err(|e| {
-            let line = e
-                .span()
-                .map(|span| bytecount_newlines(&text.as_bytes()[..span.start.min(text.len())]) + 1);
-            let at = line.map(|l| format!("第 {l} 行：")).unwrap_or_default();
-            Error::invalid(
-                format!("config.toml 解析失败：{at}{}", e.message().trim_end()),
+            Error::toml_parse(
+                "config.toml",
+                text,
+                &e,
                 "按 docs/DESIGN.md 的 config.toml 字段修正；第一版只支持 skill_paths",
             )
         })
@@ -44,10 +42,6 @@ impl Config {
             )),
         }
     }
-}
-
-fn bytecount_newlines(bytes: &[u8]) -> usize {
-    bytes.iter().filter(|&&b| b == b'\n').count()
 }
 
 /// 把配置里的 `~` 展开成用户 home；相对路径保持原样，由调用方解释。

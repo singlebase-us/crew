@@ -95,6 +95,29 @@ impl Error {
         Self::new(ErrorKind::Io, message, hint).with_source(err)
     }
 
+    /// TOML 解析失败。只报文件名、行号和原因，不用 toml 错误的 `Display`：
+    /// 它会回显出错位置的源文本，而受管文件里可能有凭据。
+    pub fn toml_parse(
+        file: &str,
+        text: &str,
+        err: &toml::de::Error,
+        hint: impl Into<String>,
+    ) -> Self {
+        let line = err.span().map(|span| {
+            let end = span.start.min(text.len());
+            text.as_bytes()[..end]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                + 1
+        });
+        let at = line.map(|l| format!("第 {l} 行：")).unwrap_or_default();
+        Self::invalid(
+            format!("{file} 解析失败：{at}{}", err.message().trim_end()),
+            hint,
+        )
+    }
+
     pub fn with_source(mut self, source: impl std::error::Error + Send + Sync + 'static) -> Self {
         self.source = Some(Box::new(source));
         self
@@ -175,5 +198,19 @@ mod tests {
         assert_eq!(e.kind(), ErrorKind::Io);
         assert!(e.message().starts_with("写入 /a/b 失败："));
         assert!(e.source().is_some());
+    }
+
+    #[test]
+    fn toml_parse_reports_line_without_echo() {
+        let text = "a = 1\nb = sk-NOT-A-REAL-KEY\n";
+        let err = toml::from_str::<toml::Table>(text).unwrap_err();
+        let e = Error::toml_parse("x.toml", text, &err, "修正后重试");
+        assert_eq!(e.kind(), ErrorKind::Invalid);
+        assert!(
+            e.message().starts_with("x.toml 解析失败：第 2 行："),
+            "{}",
+            e.message()
+        );
+        assert!(!e.render().contains("NOT-A-REAL-KEY"), "{}", e.render());
     }
 }

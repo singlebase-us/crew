@@ -106,14 +106,10 @@ impl Memory {
     /// 解析 memory.toml 文本。只检查结构（字段、类型）；内容问题用 [`Memory::problems`] 汇总。
     pub fn parse(text: &str) -> Result<Self> {
         toml::from_str(text).map_err(|e| {
-            // 只报行号和原因：toml 错误的 Display 会回显源文本，记忆里可能有凭据。
-            let line = e.span().map(|span| {
-                let end = span.start.min(text.len());
-                text.as_bytes()[..end].iter().filter(|&&b| b == b'\n').count() + 1
-            });
-            let at = line.map(|l| format!("第 {l} 行：")).unwrap_or_default();
-            Error::invalid(
-                format!("memory.toml 解析失败：{at}{}", e.message().trim_end()),
+            Error::toml_parse(
+                "memory.toml",
+                text,
+                &e,
                 "按 docs/DESIGN.md 的 memory.toml 字段修正（可选字段没有值就删掉），然后运行 crew lint",
             )
         })
