@@ -29,6 +29,15 @@ fn tool_call(id: u64, name: &str, arguments: Value) -> Value {
     })
 }
 
+fn tool_call_with_meta(id: u64, name: &str, arguments: Value, meta: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": arguments, "_meta": meta },
+    })
+}
+
 fn session(sb: &Sandbox, staff: Option<&str>, requests: &[Value]) -> RunOutput {
     let mut command = sb.command();
     command.arg("mcp");
@@ -196,4 +205,74 @@ fn profile_tool_reads_profile_and_md() {
     assert!(text.contains("name = \"fe-dev\""), "{text}");
     assert!(text.contains("# fe-dev"), "{text}");
     assert!(text.contains("前端。"), "{text}");
+}
+
+#[test]
+fn tools_call_accepts_meta() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            tool_call_with_meta(
+                2,
+                "crew_mem_add",
+                json!({ "text": "claude 带 _meta 的调用" }),
+                json!({ "progressToken": 1 }),
+            ),
+            tool_call_with_meta(
+                3,
+                "crew_mem_list",
+                json!({ "_meta": { "progressToken": 2 } }),
+                json!({ "progressToken": 3, "futureField": { "nested": true } }),
+            ),
+        ],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+    assert_eq!(responses.len(), 3);
+    for response in &responses[1..] {
+        assert!(response.get("error").is_none(), "{response}");
+        assert_eq!(response["result"]["isError"], false, "{response}");
+    }
+    let listed: Value = serde_json::from_str(result_text(&responses[2])).unwrap();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["text"] == "claude 带 _meta 的调用"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn initialize_accepts_unknown_client_fields() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {
+                    "roots": { "listChanged": true },
+                    "futureCapability": { "nested": [1, 2, 3] },
+                },
+                "clientInfo": { "name": "claude", "version": "0", "futureField": true },
+                "_meta": { "progressToken": 1 },
+            },
+        })],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+    assert_eq!(responses.len(), 1);
+    assert!(responses[0].get("error").is_none(), "{}", responses[0]);
+    assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
 }

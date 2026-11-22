@@ -137,6 +137,16 @@ pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
 }
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T> {
+    // `_meta` 是 MCP 保留字段，可能随 arguments 一起透传（例如客户端注入的进度
+    // 信息）。它不是工具参数，先摘掉再按各工具的 schema 严格校验，避免
+    // `deny_unknown_fields` 把合法请求当成参数错误。
+    let args = match args {
+        Value::Object(mut map) => {
+            map.remove("_meta");
+            Value::Object(map)
+        }
+        other => other,
+    };
     serde_json::from_value(args).map_err(|e| {
         Error::invalid(
             format!("MCP 工具参数不合法：{e}"),

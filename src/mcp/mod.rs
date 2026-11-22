@@ -51,8 +51,12 @@ struct Request {
     params: Option<Value>,
 }
 
+/// `tools/call` 的协议层参数。
+///
+/// MCP 允许客户端在 params 里附带 `_meta`（例如进度令牌），以后也可能增加别的
+/// 扩展字段；这里只取 `name` / `arguments`，未知字段一律忽略。工具参数本身由
+/// [`tools`] 严格校验，不受这里放宽的影响。
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CallParams {
     name: String,
     #[serde(default)]
@@ -233,6 +237,74 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(out[0]["result"]["serverInfo"]["name"], "crew");
+    }
+
+    #[test]
+    fn initialize_unknown_capabilities_negotiates() {
+        let (_tmp, ctx) = context();
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {
+                    "roots": { "listChanged": true },
+                    "futureCapability": { "nested": [1, 2, 3] },
+                },
+                "clientInfo": { "name": "claude", "version": "0", "futureField": true },
+                "_meta": { "progressToken": 1 },
+            },
+        });
+        let out = session(
+            &ctx,
+            &format!("{}\n", serde_json::to_string(&request).unwrap()),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["result"]["protocolVersion"], "2025-03-26");
+    }
+
+    #[test]
+    fn tools_call_params_accept_meta() {
+        let (_tmp, ctx) = context();
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "crew_mem_list",
+                "arguments": {},
+                "_meta": { "progressToken": 1 },
+            },
+        });
+        let out = session(
+            &ctx,
+            &format!("{}\n", serde_json::to_string(&request).unwrap()),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["id"], 2);
+        assert!(out[0].get("error").is_none(), "{}", out[0]);
+        assert!(out[0]["result"]["isError"].is_boolean(), "{}", out[0]);
+    }
+
+    #[test]
+    fn tools_call_still_rejects_unknown_arguments() {
+        let (_tmp, ctx) = context();
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "crew_mem_list",
+                "arguments": { "staff": "someone-else" },
+                "_meta": { "progressToken": 1 },
+            },
+        });
+        let out = session(
+            &ctx,
+            &format!("{}\n", serde_json::to_string(&request).unwrap()),
+        );
+        assert_eq!(out[0]["result"]["isError"], true, "{}", out[0]);
     }
 
     #[test]
