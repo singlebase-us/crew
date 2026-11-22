@@ -2,6 +2,7 @@
 
 mod agents;
 mod lint;
+mod mem;
 mod staff;
 
 use clap::{Parser, Subcommand};
@@ -31,6 +32,8 @@ enum Command {
     },
     /// Supported coding agents and what each one can do
     Agents,
+    /// View and edit a staff member's memory (list, add, update, retire, undo, log)
+    Mem(mem::MemArgs),
 }
 
 pub fn run(cli: Cli) -> crew::Result<()> {
@@ -38,5 +41,6 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Staff { name, json } => staff::run(name.as_deref(), json),
         Command::Lint { json } => lint::run(json),
         Command::Agents => agents::run(),
+        Command::Mem(args) => mem::run(args),
     }
 }

@@ -1,0 +1,292 @@
+//! `crew mem <staff> …`：记忆的查看、写入、撤销与日志。业务规则全部在库里
+//! （`crew::memory`、`crew::memlog`），这里只做参数 → 库调用 → 输出。
+
+use chrono::NaiveDate;
+use clap::{Args, Subcommand};
+use crew::home::{CrewHome, StaffName};
+use crew::memlog::{self, Actor, Applied, Log};
+use crew::memory::{self, Entry, Memory, NewEntry};
+use crew::project::Project;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+#[derive(Args)]
+pub struct MemArgs {
+    /// Staff name
+    staff: String,
+    #[command(subcommand)]
+    action: MemAction,
+}
+
+#[derive(Subcommand)]
+enum MemAction {
+    /// List memory entries injected in the current project (--all for every entry)
+    List {
+        /// Include expired entries and entries of other projects
+        #[arg(long)]
+        all: bool,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add an entry; prints the op id
+    Add {
+        text: String,
+        /// Only inject under this project path (relative paths resolve against the cwd)
+        #[arg(long)]
+        project: Option<String>,
+        /// Last day the entry is injected (YYYY-MM-DD)
+        #[arg(long, value_parser = parse_date)]
+        until: Option<NaiveDate>,
+        /// Free text: who recorded it and when
+        #[arg(long)]
+        source: Option<String>,
+        /// Only humans may change pinned entries
+        #[arg(long)]
+        pinned: bool,
+    },
+    /// Replace the text of an entry; prints the op id
+    Update { id: String, text: String },
+    /// Retire (remove) an entry; prints the op id
+    Retire { id: String },
+    /// Undo an op (default: the latest op not yet undone); prints the op id
+    Undo { op: Option<String> },
+    /// Show the change log, oldest first
+    Log {
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+        /// Show only the latest N records (0 = all)
+        #[arg(short = 'n', default_value_t = 20)]
+        n: usize,
+    },
+}
+
+pub fn run(args: MemArgs) -> crew::Result<()> {
+    let home = CrewHome::from_env()?;
+    let staff = StaffName::parse(&args.staff)?;
+    let paths = home.staff(&staff);
+    if !paths.dir().is_dir() {
+        return Err(crew::Error::not_found(
+            format!("员工 {staff} 不存在（{}）", paths.dir().display()),
+            "用 crew staff 查看已有员工，或先用 crew hire 新建",
+        ));
+    }
+
+    match args.action {
+        MemAction::List { all, json } => {
+            let project = current_project()?;
+            let memory = Memory::load(&paths.memory_toml())?;
+            list(&memory, &project, all, json)
+        }
+        MemAction::Log { json, n } => {
+            let log = Log::load(&paths.memory_log())?;
+            for line in &log.bad_lines {
+                eprintln!(
+                    "crew: {} 第 {line} 行无法解析，已跳过",
+                    paths.memory_log().display()
+                );
+            }
+            show_log(&log, n, json)
+        }
+        MemAction::Add {
+            text,
+            project,
+            until,
+            source,
+            pinned,
+        } => {
+            let project = project.map(|p| absolute_project(&p)).transpose()?;
+            let today = memory::today();
+            if until.is_some_and(|d| d < today) {
+                eprintln!("crew: --until 早于今天，这条记忆不会被注入");
+            }
+            let new = NewEntry {
+                text,
+                project: project.map(|p| p.to_string_lossy().into_owned()),
+                source,
+                created: today,
+                until,
+                pinned,
+            };
+            let applied = memory::add(&home, &staff, &actor()?, new)?;
+            report(&applied, format!("已新增记忆 {}", applied.id));
+            Ok(())
+        }
+        MemAction::Update { id, text } => {
+            let applied = memory::update(&home, &staff, &actor()?, &id, &text)?;
+            report(&applied, format!("已更新记忆 {}", applied.id));
+            Ok(())
+        }
+        MemAction::Retire { id } => {
+            let applied = memory::retire(&home, &staff, &actor()?, &id)?;
+            report(&applied, format!("已退役记忆 {}", applied.id));
+            Ok(())
+        }
+        MemAction::Undo { op } => {
+            let applied = memlog::undo(&home, &staff, &actor()?, op.as_deref())?;
+            report(
+                &applied,
+                format!("已撤销，记忆 {} 已恢复到操作之前", applied.id),
+            );
+            Ok(())
+        }
+    }
+}
+
+fn actor() -> crew::Result<Actor> {
+    Actor::from_env()
+}
+
+/// stdout 只输出 op id（结果）；说明写到 stderr。
+fn report(applied: &Applied, message: String) {
+    println!("{}", applied.op);
+    eprintln!("crew: {message}（op {}）", applied.op);
+}
+
+fn current_project() -> crew::Result<Project> {
+    let project = Project::detect(&current_dir()?)?;
+    if let Some(warning) = project.warning() {
+        eprintln!("{warning}");
+    }
+    Ok(project)
+}
+
+fn current_dir() -> crew::Result<PathBuf> {
+    std::env::current_dir().map_err(|e| {
+        crew::Error::io(
+            "读取当前目录",
+            Path::new("."),
+            e,
+            "切换到一个存在的目录后重试",
+        )
+    })
+}
+
+/// `--project`：`~/` 展开成用户 home，相对路径按当前目录转成绝对路径；
+/// 目录存在时再规范化（去掉 `.`、`..` 和软链），和 git 给出的项目根写法一致。
+fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
+    let expanded = match dirs::home_dir() {
+        Some(home) => crew::config::expand_home(raw, &home),
+        None => PathBuf::from(raw),
+    };
+    let absolute = std::path::absolute(&expanded)
+        .map_err(|e| crew::Error::io("解析路径", &expanded, e, "改用绝对路径后重试"))?;
+    Ok(absolute.canonicalize().unwrap_or(absolute))
+}
+
+fn parse_date(s: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .map_err(|_| format!("{s:?} 不是 YYYY-MM-DD 格式的日期"))
+}
+
+fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Result<()> {
+    let today = memory::today();
+    let injected: Vec<&str> = memory
+        .for_injection(today, project)
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    let shown: Vec<&Entry> = memory
+        .entries
+        .iter()
+        .filter(|e| all || injected.contains(&e.id.as_str()))
+        .collect();
+
+    if json {
+        let rows: Vec<Value> = shown
+            .iter()
+            .map(|e| {
+                json!({
+                    "id": e.id,
+                    "text": e.text,
+                    "project": e.project,
+                    "source": e.source,
+                    "created": e.created.to_string(),
+                    "until": e.until.map(|d| d.to_string()),
+                    "pinned": e.pinned,
+                    "injected": injected.contains(&e.id.as_str()),
+                })
+            })
+            .collect();
+        return print_json(&Value::Array(rows));
+    }
+    for e in shown {
+        let mut tags = Vec::new();
+        if let Some(p) = &e.project {
+            tags.push(format!("项目 {p}"));
+        }
+        if let Some(until) = e.until {
+            tags.push(format!("到 {until}"));
+        }
+        if e.pinned {
+            tags.push("pinned".to_owned());
+        }
+        if all && !injected.contains(&e.id.as_str()) {
+            tags.push("本目录不注入".to_owned());
+        }
+        if tags.is_empty() {
+            println!("{}\t{}", e.id, e.text);
+        } else {
+            println!("{}\t{}\t（{}）", e.id, e.text, tags.join("，"));
+        }
+    }
+    Ok(())
+}
+
+fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
+    let undone = log.undone();
+    let skip = if n == 0 {
+        0
+    } else {
+        log.records.len().saturating_sub(n)
+    };
+    let records = &log.records[skip..];
+
+    if json {
+        let mut rows = Vec::with_capacity(records.len());
+        for r in records {
+            let mut value = serde_json::to_value(r).map_err(json_error)?;
+            if let Value::Object(map) = &mut value {
+                map.insert(
+                    "undone".to_owned(),
+                    Value::Bool(undone.contains(r.op.as_str())),
+                );
+            }
+            rows.push(value);
+        }
+        return print_json(&Value::Array(rows));
+    }
+    for r in records {
+        let action = serde_json::to_value(r.action).map_err(json_error)?;
+        let action = action.as_str().unwrap_or("?");
+        let text = r
+            .after
+            .as_ref()
+            .or(r.before.as_ref())
+            .map(|e| e.text.as_str())
+            .unwrap_or("");
+        let mut line = format!("{}\t{action}\t{}\t{}\t{text}", r.op, r.id, r.by);
+        if let Some(target) = &r.undo_of {
+            line.push_str(&format!("\t（撤销 {target}）"));
+        }
+        if undone.contains(r.op.as_str()) {
+            line.push_str("\t（已撤销）");
+        }
+        println!("{line}");
+    }
+    Ok(())
+}
+
+fn json_error(e: serde_json::Error) -> crew::Error {
+    crew::Error::invalid(
+        format!("序列化 JSON 失败：{e}"),
+        "这是 crew 的内部错误，请带上触发它的命令报告问题",
+    )
+}
+
+fn print_json(value: &Value) -> crew::Result<()> {
+    let text = serde_json::to_string_pretty(value).map_err(json_error)?;
+    println!("{text}");
+    Ok(())
+}

@@ -1,0 +1,356 @@
+//! `crew mem` 的集成测试：参数、退出码、stdout/stderr、`--json` 结构与文件副作用。
+
+mod common;
+
+use common::{RunOutput, Sandbox};
+
+const FE_DEV: &str = "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n";
+
+fn sandbox() -> Sandbox {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", FE_DEV);
+    sb
+}
+
+fn memory_toml(sb: &Sandbox) -> String {
+    std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/memory.toml")).unwrap_or_default()
+}
+
+fn memory_log(sb: &Sandbox) -> String {
+    std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/memory.log")).unwrap_or_default()
+}
+
+/// 写操作的 stdout 只有一行 op id：`YYYYMMDD-HHMMSS-xxxx`。
+fn op_id(out: &RunOutput) -> String {
+    out.assert_code(0);
+    let op = out.stdout.trim_end_matches('\n');
+    let b = op.as_bytes();
+    assert!(
+        op.len() == 20
+            && !op.contains('\n')
+            && b[8] == b'-'
+            && b[15] == b'-'
+            && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit)
+            && b[16..]
+                .iter()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c)),
+        "stdout 应只有 op id：{:?}",
+        out.stdout
+    );
+    op.to_owned()
+}
+
+/// `list --all --json` 里唯一一条的 id。
+fn only_id(sb: &Sandbox) -> String {
+    let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    rows[0]["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn add_list_roundtrip() {
+    let sb = sandbox();
+    let out = sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "脚本里用 command ls",
+        "--source",
+        "fe-dev, repo, 2026-11-22",
+    ]);
+    let op = op_id(&out);
+    assert!(out.stderr.contains(&op), "{}", out.stderr);
+
+    let id = only_id(&sb);
+    let out = sb.run(&["mem", "fe-dev", "list"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, format!("{id}\t脚本里用 command ls\n"));
+
+    let out = sb.run(&["mem", "fe-dev", "list", "--json"]);
+    out.assert_code(0);
+    let rows = out.json();
+    let row = &rows.as_array().unwrap()[0];
+    let mut keys: Vec<&str> = row
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "created", "id", "injected", "pinned", "project", "source", "text", "until"
+        ]
+    );
+    assert_eq!(row["text"], "脚本里用 command ls");
+    assert_eq!(row["source"], "fe-dev, repo, 2026-11-22");
+    assert_eq!(row["project"], serde_json::Value::Null);
+    assert_eq!(row["injected"], true);
+    assert_eq!(row["pinned"], false);
+
+    let toml = memory_toml(&sb);
+    assert!(toml.contains("text = \"脚本里用 command ls\""), "{toml}");
+    assert_eq!(memory_log(&sb).lines().count(), 1);
+}
+
+#[test]
+fn list_filters_by_project_and_expiry() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        &format!(
+            "[[entry]]\nid = \"0001\"\ntext = \"所有项目\"\ncreated = 2026-11-20\n\n\
+             [[entry]]\nid = \"0002\"\ntext = \"本仓库\"\nproject = \"{repo}\"\ncreated = 2026-11-20\n\n\
+             [[entry]]\nid = \"0003\"\ntext = \"别的项目\"\nproject = \"/elsewhere\"\ncreated = 2026-11-20\n\n\
+             [[entry]]\nid = \"0004\"\ntext = \"已过期\"\ncreated = 2026-11-20\nuntil = 2000-01-01\n"
+        ),
+    );
+
+    let out = sb.run(&["mem", "fe-dev", "list"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        format!("0001\t所有项目\n0002\t本仓库\t（项目 {repo}）\n")
+    );
+
+    // worktree 里，写主仓库路径的条目照样注入（Q1）。
+    sb.commit_all("init");
+    let wt = sb.add_worktree("feat");
+    let out = sb.run_in(&wt, &["mem", "fe-dev", "list", "--json"]);
+    out.assert_code(0);
+    let ids: Vec<String> = out
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["0001", "0002"]);
+
+    let out = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]);
+    out.assert_code(0);
+    let flags: Vec<(String, bool)> = out
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_str().unwrap().to_owned(),
+                r["injected"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("0001".to_owned(), true),
+            ("0002".to_owned(), true),
+            ("0003".to_owned(), false),
+            ("0004".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
+fn update_unknown_id_exit1() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "fe-dev", "update", "ffff", "新内容"]);
+    out.assert_refused_with_hint();
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("ffff"), "{}", out.stderr);
+    assert!(out.stderr.contains("list --all"), "{}", out.stderr);
+    assert_eq!(memory_log(&sb), "");
+}
+
+#[test]
+fn undo_last() {
+    let sb = sandbox();
+    op_id(&sb.run(&["mem", "fe-dev", "add", "原文"]));
+    let id = only_id(&sb);
+    let update_op = op_id(&sb.run(&["mem", "fe-dev", "update", &id, "改过"]));
+
+    let undo_op = op_id(&sb.run(&["mem", "fe-dev", "undo"]));
+    assert_ne!(undo_op, update_op);
+    let out = sb.run(&["mem", "fe-dev", "list"]);
+    assert_eq!(out.stdout, format!("{id}\t原文\n"));
+
+    // 连续 undo 往回退：撤销 add。
+    op_id(&sb.run(&["mem", "fe-dev", "undo"]));
+    assert_eq!(sb.run(&["mem", "fe-dev", "list", "--all"]).stdout, "");
+
+    let out = sb.run(&["mem", "fe-dev", "undo"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("crew mem fe-dev log"), "{}", out.stderr);
+
+    // 显式 undo 最后那条 undo（撤销 add 的那条），条目回来。
+    let log = sb.run(&["mem", "fe-dev", "log", "--json"]).json();
+    let last_undo = log.as_array().unwrap().last().unwrap()["op"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    op_id(&sb.run(&["mem", "fe-dev", "undo", &last_undo]));
+    assert_eq!(
+        sb.run(&["mem", "fe-dev", "list"]).stdout,
+        format!("{id}\t原文\n")
+    );
+    assert_eq!(memory_log(&sb).lines().count(), 5);
+}
+
+#[test]
+fn log_json_shape() {
+    let sb = sandbox();
+    let add_op = op_id(&sb.run(&["mem", "fe-dev", "add", "原文"]));
+    let id = only_id(&sb);
+    let update_op = op_id(&sb.run(&["mem", "fe-dev", "update", &id, "改过"]));
+    let undo_op = op_id(&sb.run(&["mem", "fe-dev", "undo"]));
+
+    let out = sb.run(&["mem", "fe-dev", "log", "--json"]);
+    out.assert_code(0);
+    let rows = out.json();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let mut keys: Vec<&str> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "action", "after", "before", "by", "id", "op", "ts", "undo_of", "undone"
+            ]
+        );
+        assert_eq!(row["by"], "human");
+        assert_eq!(row["id"], id.as_str());
+    }
+    let ops: Vec<&str> = rows.iter().map(|r| r["op"].as_str().unwrap()).collect();
+    assert_eq!(ops, [add_op.as_str(), update_op.as_str(), undo_op.as_str()]);
+    let actions: Vec<&str> = rows.iter().map(|r| r["action"].as_str().unwrap()).collect();
+    assert_eq!(actions, ["add", "update", "undo"]);
+    let undone: Vec<bool> = rows
+        .iter()
+        .map(|r| r["undone"].as_bool().unwrap())
+        .collect();
+    assert_eq!(undone, [false, true, false]);
+    assert_eq!(rows[0]["before"], serde_json::Value::Null);
+    assert_eq!(rows[1]["after"]["text"], "改过");
+    assert_eq!(rows[2]["undo_of"], update_op.as_str());
+    assert_eq!(rows[2]["after"]["text"], "原文");
+
+    let out = sb.run(&["mem", "fe-dev", "log", "--json", "-n", "1"]);
+    let rows = out.json();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["op"], undo_op.as_str());
+
+    let out = sb.run(&["mem", "fe-dev", "log"]);
+    out.assert_code(0);
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], format!("{add_op}\tadd\t{id}\thuman\t原文"));
+    assert_eq!(
+        lines[1],
+        format!("{update_op}\tupdate\t{id}\thuman\t改过\t（已撤销）")
+    );
+    assert_eq!(
+        lines[2],
+        format!("{undo_op}\tundo\t{id}\thuman\t原文\t（撤销 {update_op}）")
+    );
+}
+
+#[test]
+fn member_mode_cannot_touch_pinned() {
+    let mut sb = sandbox();
+    op_id(&sb.run(&["mem", "fe-dev", "add", "只有人能改", "--pinned"]));
+    let id = only_id(&sb);
+    let toml = memory_toml(&sb);
+    let log = memory_log(&sb);
+
+    sb.set_env("CREW_STAFF", "fe-dev");
+    for args in [
+        vec!["mem", "fe-dev", "update", &id, "员工改"],
+        vec!["mem", "fe-dev", "retire", &id],
+        vec!["mem", "fe-dev", "undo"],
+        vec!["mem", "fe-dev", "add", "员工加 pinned", "--pinned"],
+    ] {
+        let out = sb.run(&args);
+        out.assert_refused_with_hint();
+        assert!(out.stderr.contains("pinned"), "{args:?}: {}", out.stderr);
+        assert_eq!(out.stdout, "");
+    }
+    assert_eq!(memory_toml(&sb), toml);
+    assert_eq!(memory_log(&sb), log);
+
+    // 员工照常写自己的普通条目，日志记员工名。
+    op_id(&sb.run(&["mem", "fe-dev", "add", "员工自己的"]));
+    let rows = sb.run(&["mem", "fe-dev", "log", "--json"]).json();
+    assert_eq!(rows.as_array().unwrap().last().unwrap()["by"], "fe-dev");
+}
+
+#[test]
+fn member_mode_cannot_write_other_staff() {
+    let mut sb = sandbox();
+    sb.add_staff(
+        "be-dev",
+        "name = \"be-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.set_env("CREW_STAFF", "be-dev");
+
+    let out = sb.run(&["mem", "fe-dev", "add", "替别人记"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("be-dev") && out.stderr.contains("fe-dev"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(memory_toml(&sb), "");
+    assert_eq!(memory_log(&sb), "");
+
+    // 写自己的可以。
+    op_id(&sb.run(&["mem", "be-dev", "add", "自己的"]));
+}
+
+#[test]
+fn unknown_staff_exits_1_with_hint() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "ghost", "list"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("crew staff"), "{}", out.stderr);
+    assert!(!sb.crew_home().join("staff/ghost").exists());
+}
+
+#[test]
+fn bad_until_is_usage_error() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "fe-dev", "add", "x", "--until", "2026-13-01"]);
+    out.assert_code(2);
+    assert_eq!(memory_log(&sb), "");
+}
+
+#[test]
+fn relative_project_resolves_against_cwd() {
+    let sb = sandbox();
+    std::fs::create_dir_all(sb.repo().join("sub")).unwrap();
+    op_id(&sb.run_in(
+        &sb.repo().join("sub"),
+        &["mem", "fe-dev", "add", "子目录专用", "--project", "."],
+    ));
+    let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
+    let project = rows[0]["project"].as_str().unwrap().to_owned();
+    assert_eq!(std::path::Path::new(&project), sb.repo().join("sub"));
+}
+
+#[test]
+fn credential_refused_without_echo() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "fe-dev", "add", "key=sk-FAKE0000000000000000"]);
+    out.assert_refused_with_hint();
+    assert!(!out.stderr.contains("sk-FAKE"), "{}", out.stderr);
+    assert_eq!(memory_log(&sb), "");
+}
