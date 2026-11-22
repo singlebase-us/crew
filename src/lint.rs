@@ -2,6 +2,7 @@
 //!
 //! 检查不修改任何文件；凭据只报文件和行号，不回显原文。
 
+use crate::agent;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::home::{CrewHome, StaffName, StaffPaths};
@@ -12,22 +13,6 @@ use crate::skills::{Resolver, SKILL_FILE, is_valid_skill_name};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::Path;
-
-/// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
-const FORBIDDEN_ARGS: [&str; 12] = [
-    "-p",
-    "--print",
-    "--append-system-prompt",
-    "--system-prompt",
-    "--model",
-    "-m",
-    "--skill",
-    "--no-skills",
-    "--plugin-dir",
-    "--mcp-config",
-    "--no-daemon",
-    "developer_instructions",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
@@ -185,7 +170,7 @@ fn check_staff(
         }
 
         for arg in &profile.args {
-            if let Some(name) = forbidden_arg(arg) {
+            if let Some(name) = agent::forbidden_arg(arg) {
                 findings.push(Finding::new(
                     relative(home, &profile_path),
                     format!("args 含适配层控制的参数 {name}"),
@@ -343,11 +328,6 @@ fn scan_credentials(home: &CrewHome, path: &Path, text: &str, findings: &mut Vec
     }
 }
 
-fn forbidden_arg(arg: &str) -> Option<&'static str> {
-    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
-    FORBIDDEN_ARGS.iter().find(|item| **item == name).copied()
-}
-
 fn has_project_header(text: &str) -> bool {
     let first = text.lines().next().unwrap_or("").trim_end_matches('\r');
     first
@@ -367,28 +347,6 @@ fn relative(home: &CrewHome, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn forbidden_args_match_exact_and_equals_forms() {
-        for arg in [
-            "-p",
-            "--print",
-            "--model=some-model",
-            "-m",
-            "--no-daemon",
-            "developer_instructions=hello",
-        ] {
-            assert!(forbidden_arg(arg).is_some(), "{arg}");
-        }
-        for arg in [
-            "--thinking",
-            "high",
-            "--allowed-tools",
-            "developer_instructions_x",
-        ] {
-            assert!(forbidden_arg(arg).is_none(), "{arg}");
-        }
-    }
 
     #[test]
     fn project_header_requires_absolute_path() {

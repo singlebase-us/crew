@@ -167,6 +167,29 @@ impl AgentKind {
     }
 }
 
+/// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
+/// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
+const FORBIDDEN_ARGS: [&str; 12] = [
+    "-p",
+    "--print",
+    "--append-system-prompt",
+    "--system-prompt",
+    "--model",
+    "-m",
+    "--skill",
+    "--no-skills",
+    "--plugin-dir",
+    "--mcp-config",
+    "--no-daemon",
+    "developer_instructions",
+];
+
+/// `arg`（或 `name=value` 形式的 `name`）是适配层控制的参数时返回它的名字。
+pub fn forbidden_arg(arg: &str) -> Option<&'static str> {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    FORBIDDEN_ARGS.iter().find(|item| **item == name).copied()
+}
+
 /// 交给 agent 的两段文本：系统提示与首条消息（`prompt` 模块生成）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
@@ -451,5 +474,27 @@ pub(crate) mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::External);
         assert_eq!(err.exit_code(), 3);
+    }
+
+    #[test]
+    fn forbidden_args_match_exact_and_equals_forms() {
+        for arg in [
+            "-p",
+            "--print",
+            "--model=some-model",
+            "-m",
+            "--no-daemon",
+            "developer_instructions=hello",
+        ] {
+            assert!(forbidden_arg(arg).is_some(), "{arg}");
+        }
+        for arg in [
+            "--thinking",
+            "high",
+            "--allowed-tools",
+            "developer_instructions_x",
+        ] {
+            assert!(forbidden_arg(arg).is_none(), "{arg}");
+        }
     }
 }
