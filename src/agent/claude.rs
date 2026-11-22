@@ -1,0 +1,234 @@
+//! claude 的启动参数（`claude --help`，Claude Code 2.1）：
+//! `--append-system-prompt <prompt>`、`--model <model>`、`--plugin-dir <path>`，末尾 `[prompt]`。
+//! claude 没有屏蔽用户级 skill 的参数，`--plugin-dir` 只能追加（Q10，`crew agents` 已注明）。
+
+use super::{Ctx, Launch, Prompt, base, utf8};
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::home::{CrewHome, StaffName};
+use crate::profile::Profile;
+use crate::skills::{ResolvedSkill, is_valid_skill_name};
+use std::path::{Path, PathBuf};
+
+pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
+    let mut l = base(ctx)?;
+    l.args.push("--append-system-prompt".to_owned());
+    l.args.push(prompt.system.clone());
+    if let Some(model) = &profile.model {
+        l.args.push("--model".to_owned());
+        l.args.push(model.clone());
+    }
+    if let Some(dir) = ctx.claude_plugin_dir {
+        l.args.push("--plugin-dir".to_owned());
+        l.args.push(utf8(dir)?.to_owned());
+    }
+    l.args.extend(profile.args.iter().cloned());
+    // `--` 之后才是 prompt：claude 有 `--add-dir <directories...>`、`--mcp-config <configs...>`
+    // 这类可变参数选项，profile.args 以它们结尾时会把消息吞掉。
+    l.args.push("--".to_owned());
+    l.args.push(prompt.first_message.clone());
+    Ok(l)
+}
+
+/// 生成 `<CREW_HOME>/cache/claude-plugin/<staff>/`：`.claude-plugin/plugin.json` 加
+/// `skills/<名字>` 软链（PLAN §3.4）。每次上岗重建：先在同级临时目录生成，再改名替换，
+/// 正在运行的其他实例最多看到旧目录或新目录，不会看到生成到一半的目录。
+/// 没有 skill 时删掉旧目录并返回 `None`（不加 `--plugin-dir`）。
+pub fn write_plugin_dir(
+    home: &CrewHome,
+    staff: &StaffName,
+    skills: &[ResolvedSkill],
+) -> Result<Option<PathBuf>> {
+    let target = home.claude_plugin_dir(staff);
+    if skills.is_empty() {
+        fsutil::remove_dir_all(&target)?;
+        return Ok(None);
+    }
+    for skill in skills {
+        if !is_valid_skill_name(&skill.name) {
+            return Err(Error::invalid(
+                format!(
+                    "skill 名 {:?}（{}）不能用作 claude 插件里的目录名",
+                    skill.name,
+                    skill.dir.display()
+                ),
+                "skill 目录名只能含小写字母、数字、- 和 _；给目录改名后运行 crew lint",
+            ));
+        }
+    }
+
+    let parent = target
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home.cache_dir());
+    fsutil::create_dir_all(&parent)?;
+    let tmp = parent.join(format!(".{staff}.tmp-{}", std::process::id()));
+    fsutil::remove_dir_all(&tmp)?;
+    let built = build(&tmp, staff, skills);
+    if let Err(e) = built {
+        let _ = fsutil::remove_dir_all(&tmp);
+        return Err(e);
+    }
+
+    // 目录不能被 rename 原子覆盖：先把旧目录挪开，再把新目录挪进来。
+    let old = parent.join(format!(".{staff}.old-{}", std::process::id()));
+    if target.exists() {
+        fsutil::rename(&target, &old)?;
+    }
+    if let Err(e) = fsutil::rename(&tmp, &target) {
+        // 另一个 crew 进程恰好同时生成并抢先放好了：用它的，内容来自同一份 profile。
+        let _ = fsutil::remove_dir_all(&tmp);
+        if !target.is_dir() {
+            return Err(e);
+        }
+    }
+    fsutil::remove_dir_all(&old)?;
+    Ok(Some(target))
+}
+
+fn build(dir: &Path, staff: &StaffName, skills: &[ResolvedSkill]) -> Result<()> {
+    fsutil::create_dir_all(&dir.join(".claude-plugin"))?;
+    fsutil::create_dir_all(&dir.join("skills"))?;
+    let manifest = serde_json::json!({
+        "name": plugin_name(staff),
+        "version": "0.0.0",
+        "description": format!("crew 为员工 {staff} 生成的固定 skill"),
+    });
+    let text = serde_json::to_string_pretty(&manifest).map_err(|e| {
+        Error::invalid(
+            format!("plugin.json 序列化失败：{e}"),
+            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+        )
+    })?;
+    fsutil::write_atomic(&dir.join(".claude-plugin/plugin.json"), text.as_bytes())?;
+    for skill in skills {
+        fsutil::symlink(&skill.dir, &dir.join("skills").join(&skill.name))?;
+    }
+    Ok(())
+}
+
+/// 插件名用 kebab-case：员工名里的 `_` 换成 `-`。
+fn plugin_name(staff: &StaffName) -> String {
+    format!("crew-{}", staff.as_str().replace('_', "-"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::tests::{ctx, profile, prompt, staff};
+
+    #[test]
+    fn argv_exact() {
+        let staff = staff();
+        let p = profile(
+            "claude",
+            "model = \"opus\"\nargs = [\"--dangerously-skip-permissions\", \"--add-dir\", \"/data\"]\n",
+        );
+        let mut c = ctx(&staff, Path::new("/home/u/.local/bin/claude"));
+        let plugin = Path::new("/home/u/.crew/cache/claude-plugin/fe-dev");
+        c.claude_plugin_dir = Some(plugin);
+        let l = launch(&p, &prompt(), &c).unwrap();
+        assert_eq!(l.program, "/home/u/.local/bin/claude");
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt",
+                "## 成员规程\n\n你是 fe-dev。",
+                "--model",
+                "opus",
+                "--plugin-dir",
+                "/home/u/.crew/cache/claude-plugin/fe-dev",
+                "--dangerously-skip-permissions",
+                "--add-dir",
+                "/data",
+                "--",
+                "任务文件：/w/task.md\n\n做 A。",
+            ]
+        );
+        assert_eq!(l.env.len(), 3, "claude 不加额外环境变量：{:?}", l.env);
+
+        // 没有 skill、没有 model 时两组参数都不出现。
+        let l = launch(
+            &profile("claude", ""),
+            &prompt(),
+            &ctx(&staff, Path::new("/c")),
+        )
+        .unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt",
+                "## 成员规程\n\n你是 fe-dev。",
+                "--",
+                "任务文件：/w/task.md\n\n做 A。",
+            ]
+        );
+    }
+
+    fn skill(root: &Path, name: &str) -> ResolvedSkill {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "# s\n").unwrap();
+        ResolvedSkill {
+            name: name.to_owned(),
+            dir,
+        }
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn plugin_dir_layout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path().join("crew")).unwrap();
+        let staff = StaffName::parse("be_dev").unwrap();
+        let src = tmp.path().join("skills");
+        let skills = [skill(&src, "alpha"), skill(&src, "code-review")];
+
+        let dir = write_plugin_dir(&home, &staff, &skills).unwrap().unwrap();
+        assert_eq!(dir, home.claude_plugin_dir(&staff));
+        assert_eq!(entries(&dir), [".claude-plugin", "skills"]);
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".claude-plugin/plugin.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["name"], "crew-be-dev");
+        assert_eq!(manifest["version"], "0.0.0");
+        assert_eq!(entries(&dir.join("skills")), ["alpha", "code-review"]);
+        for s in &skills {
+            let link = dir.join("skills").join(&s.name);
+            assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+            assert_eq!(std::fs::read_link(&link).unwrap(), s.dir);
+            assert!(link.join("SKILL.md").is_file());
+        }
+
+        // 重建：skill 减少后旧链接消失，缓存目录里不留临时目录。
+        let dir = write_plugin_dir(&home, &staff, &skills[..1])
+            .unwrap()
+            .unwrap();
+        assert_eq!(entries(&dir.join("skills")), ["alpha"]);
+        assert_eq!(entries(dir.parent().unwrap()), ["be_dev"]);
+        assert!(
+            src.join("code-review/SKILL.md").is_file(),
+            "重建不能删到原 skill"
+        );
+
+        // 没有 skill：删掉旧目录，不加 --plugin-dir。
+        assert_eq!(write_plugin_dir(&home, &staff, &[]).unwrap(), None);
+        assert!(!dir.exists());
+
+        let bad = [ResolvedSkill {
+            name: "Bad Name".to_owned(),
+            dir: src.join("alpha"),
+        }];
+        let err = write_plugin_dir(&home, &staff, &bad).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+    }
+}

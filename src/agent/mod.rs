@@ -1,7 +1,16 @@
 //! 支持的 coding agent 及能力表（DESIGN“启动适配”）。
 //!
-//! 这里只做能力声明和二进制探测，不启动会话；具体参数拼接在 P3 的适配层。
+//! 这里做能力声明、二进制解析与参数拼接，不启动会话。各 agent 的参数名只出现在
+//! `pi.rs` / `claude.rs` / `codex.rs` 里（PLAN §3.4）；启动交给 `hc.rs`。
 
+pub mod claude;
+pub mod codex;
+pub mod pi;
+
+use crate::error::{Error, Result};
+use crate::home::StaffName;
+use crate::profile::{Agent, Profile};
+use crate::skills::ResolvedSkill;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -43,7 +52,8 @@ impl AgentKind {
         }
     }
 
-    fn env_override(self) -> &'static str {
+    /// 覆盖二进制路径的环境变量名（测试和非标准安装用）。
+    pub fn env_override(self) -> &'static str {
         match self {
             AgentKind::Pi => "CREW_PI",
             AgentKind::Claude => "CREW_CLAUDE",
@@ -100,6 +110,149 @@ impl AgentKind {
             version,
         }
     }
+}
+
+impl From<Agent> for AgentKind {
+    fn from(agent: Agent) -> Self {
+        match agent {
+            Agent::Pi => AgentKind::Pi,
+            Agent::Claude => AgentKind::Claude,
+            Agent::Codex => AgentKind::Codex,
+        }
+    }
+}
+
+impl AgentKind {
+    /// 上岗用的二进制绝对路径：`CREW_PI` 等覆盖变量优先，否则在 `path_env`（调用方的 PATH）里找。
+    /// 找不到或不可执行时返回 `External`（exit 3），在调用 hc 之前就拒绝。
+    pub fn program(
+        self,
+        override_value: Option<&std::ffi::OsStr>,
+        path_env: Option<&std::ffi::OsStr>,
+    ) -> Result<PathBuf> {
+        let candidate = match override_value.filter(|v| !v.is_empty()) {
+            Some(value) => Some(
+                std::path::absolute(value)
+                    .map_err(|e| Error::io("解析路径", Path::new(value), e, "改用绝对路径"))?,
+            ),
+            None => path_env.and_then(|path| {
+                std::env::split_paths(path)
+                    .map(|dir| dir.join(self.name()))
+                    .find(|c| is_executable(c))
+            }),
+        };
+        match candidate {
+            Some(program) if is_executable(&program) => Ok(program),
+            Some(program) => Err(Error::external(
+                format!(
+                    "{} 不是可执行文件（来自 {}）",
+                    program.display(),
+                    self.env_override()
+                ),
+                format!(
+                    "检查 {} 指向的路径，或 unset 它改用 PATH 上的 {}",
+                    self.env_override(),
+                    self.name()
+                ),
+            )),
+            None => Err(Error::external(
+                format!("在 PATH 上找不到 {}", self.name()),
+                format!(
+                    "安装 {} 或把它加进 PATH；也可以用 {}=<绝对路径> 指定",
+                    self.name(),
+                    self.env_override()
+                ),
+            )),
+        }
+    }
+}
+
+/// 交给 agent 的两段文本：系统提示与首条消息（`prompt` 模块生成）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub system: String,
+    pub first_message: String,
+}
+
+/// 拼参数需要、但不在 profile 里的上下文。全部由调用方（`run`）事先解析好，
+/// 适配层因此是纯函数。
+#[derive(Debug, Clone)]
+pub struct Ctx<'a> {
+    /// agent 二进制的绝对路径（[`AgentKind::program`]）。
+    pub program: &'a Path,
+    /// 数据目录绝对路径，经 env 包装传给员工（`CREW_HOME`）。
+    pub crew_home: &'a Path,
+    pub staff: &'a StaffName,
+    /// 调用方的 PATH：pi、codex 装在 nvm 下，脚本头是 `#!/usr/bin/env node`，需要它。
+    pub path_env: &'a str,
+    /// 已解析的固定 skill（`skills::Resolver::resolve_all`）。
+    pub skills: &'a [ResolvedSkill],
+    /// claude 的插件目录（[`claude::write_plugin_dir`] 的结果）；没有 skill 时为 `None`。
+    pub claude_plugin_dir: Option<&'a Path>,
+}
+
+/// 一次上岗的完整启动方式：`env` 包装之前的程序、参数和额外环境变量。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    /// 按顺序写进 `env` 包装的变量。
+    pub env: Vec<(String, String)>,
+}
+
+/// `env` 用绝对路径，不依赖 hc core 的 PATH 能否找到它。
+pub const ENV_PROGRAM: &str = "/usr/bin/env";
+
+impl Launch {
+    /// 交给 `hc run --` 的 argv：`/usr/bin/env K=V… <agent> <参数…>`。
+    /// hc CLI 不能传环境变量（PLAN §3.4），所以用 env 包装注入 PATH、CREW_HOME、CREW_STAFF。
+    pub fn wrapped_argv(&self) -> Result<Vec<String>> {
+        // env 把第一个含 `=` 的参数之后的第一个不含 `=` 的参数当作命令；程序路径里有 `=` 会被误当成变量。
+        if self.program.contains('=') {
+            return Err(Error::invalid(
+                format!("agent 路径 {} 含 '='，无法经 env 启动", self.program),
+                "把 agent 装到不含 '=' 的路径，或用 CREW_PI / CREW_CLAUDE / CREW_CODEX 指向一个软链",
+            ));
+        }
+        let mut argv = Vec::with_capacity(self.env.len() + self.args.len() + 2);
+        argv.push(ENV_PROGRAM.to_owned());
+        argv.extend(self.env.iter().map(|(k, v)| format!("{k}={v}")));
+        argv.push(self.program.clone());
+        argv.extend(self.args.iter().cloned());
+        Ok(argv)
+    }
+}
+
+/// 按 profile 的 agent 分派到对应适配层。
+pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
+    match AgentKind::from(profile.agent) {
+        AgentKind::Pi => pi::launch(profile, prompt, ctx),
+        AgentKind::Claude => claude::launch(profile, prompt, ctx),
+        AgentKind::Codex => codex::launch(profile, prompt, ctx),
+    }
+}
+
+/// 三家共用的部分：程序路径和基础环境变量。
+fn base(ctx: &Ctx) -> Result<Launch> {
+    Ok(Launch {
+        program: utf8(ctx.program)?.to_owned(),
+        args: Vec::new(),
+        env: vec![
+            ("PATH".to_owned(), ctx.path_env.to_owned()),
+            ("CREW_HOME".to_owned(), utf8(ctx.crew_home)?.to_owned()),
+            ("CREW_STAFF".to_owned(), ctx.staff.as_str().to_owned()),
+        ],
+    })
+}
+
+/// argv 与 `--dry-run --json` 都需要文本，非 UTF-8 路径直接拒绝，不做有损转换。
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| {
+        Error::invalid(
+            format!("路径 {} 不是 UTF-8，无法拼进启动参数", path.display()),
+            "把相关文件移到只含 UTF-8 字符的路径下",
+        )
+    })
 }
 
 /// 运行 `<program> --version`，取第一行非空输出；超时、非 0 退出或没有输出都返回 `None`。
@@ -165,7 +318,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -187,5 +340,116 @@ mod tests {
             probe_version(Path::new("/definitely/not/a/real/crew-agent")),
             None
         );
+    }
+
+    pub(crate) fn staff() -> StaffName {
+        StaffName::parse("fe-dev").unwrap()
+    }
+
+    pub(crate) fn prompt() -> Prompt {
+        Prompt {
+            system: "## 成员规程\n\n你是 fe-dev。".to_owned(),
+            first_message: "任务文件：/w/task.md\n\n做 A。".to_owned(),
+        }
+    }
+
+    pub(crate) fn profile(agent: &str, extra: &str) -> Profile {
+        Profile::parse_with_home(
+            &format!("name = \"fe-dev\"\nagent = \"{agent}\"\nscope = \"global\"\n{extra}"),
+            None,
+        )
+        .unwrap()
+    }
+
+    pub(crate) fn ctx<'a>(staff: &'a StaffName, program: &'a Path) -> Ctx<'a> {
+        Ctx {
+            program,
+            crew_home: Path::new("/home/u/.crew"),
+            staff,
+            path_env: "/home/u/.nvm/bin:/usr/bin:/bin",
+            skills: &[],
+            claude_plugin_dir: None,
+        }
+    }
+
+    #[test]
+    fn env_wrapper_contains_path_home_staff() {
+        let staff = staff();
+        let program = Path::new("/home/u/.nvm/bin/pi");
+        let l = launch(&profile("pi", ""), &prompt(), &ctx(&staff, program)).unwrap();
+        let argv = l.wrapped_argv().unwrap();
+        assert_eq!(
+            argv,
+            [
+                "/usr/bin/env",
+                "PATH=/home/u/.nvm/bin:/usr/bin:/bin",
+                "CREW_HOME=/home/u/.crew",
+                "CREW_STAFF=fe-dev",
+                "PI_PROGRAM_STATUS=1",
+                "/home/u/.nvm/bin/pi",
+                "--append-system-prompt",
+                "## 成员规程\n\n你是 fe-dev。",
+                "--no-skills",
+                "--",
+                "任务文件：/w/task.md\n\n做 A。",
+            ]
+        );
+
+        // claude / codex 没有 PI_PROGRAM_STATUS，其余三项相同。
+        for agent in ["claude", "codex"] {
+            let program = Path::new("/usr/local/bin/x");
+            let l = launch(&profile(agent, ""), &prompt(), &ctx(&staff, program)).unwrap();
+            let argv = l.wrapped_argv().unwrap();
+            assert_eq!(
+                argv[..5],
+                [
+                    "/usr/bin/env",
+                    "PATH=/home/u/.nvm/bin:/usr/bin:/bin",
+                    "CREW_HOME=/home/u/.crew",
+                    "CREW_STAFF=fe-dev",
+                    "/usr/local/bin/x",
+                ],
+                "{agent}"
+            );
+        }
+
+        let bad = Launch {
+            program: "/opt/a=b/pi".to_owned(),
+            args: Vec::new(),
+            env: Vec::new(),
+        };
+        assert_eq!(
+            bad.wrapped_argv().unwrap_err().kind(),
+            crate::ErrorKind::Invalid
+        );
+    }
+
+    #[test]
+    fn program_override_then_path_else_external() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let pi = bin.join("pi");
+        std::fs::write(&pi, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path_env = std::env::join_paths([tmp.path().join("empty"), bin.clone()]).unwrap();
+
+        assert_eq!(AgentKind::Pi.program(None, Some(&path_env)).unwrap(), pi);
+        assert_eq!(
+            AgentKind::Pi.program(Some(pi.as_os_str()), None).unwrap(),
+            pi
+        );
+
+        let err = AgentKind::Codex.program(None, Some(&path_env)).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::External);
+        assert!(err.hint().contains("CREW_CODEX"), "{}", err.hint());
+
+        let missing = tmp.path().join("nope");
+        let err = AgentKind::Pi
+            .program(Some(missing.as_os_str()), Some(&path_env))
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::External);
+        assert_eq!(err.exit_code(), 3);
     }
 }
