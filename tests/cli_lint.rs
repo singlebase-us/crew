@@ -282,3 +282,43 @@ fn lint_json_reports_findings() {
     assert_eq!(findings[0]["path"], "staff/fe-dev/profile.toml");
     assert!(findings[0]["message"].as_str().unwrap().contains("unknown"));
 }
+
+#[test]
+fn reports_invalid_private_skill_name() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.write_crew_file("staff/fe-dev/skills/Bad_Name/SKILL.md", "# skill\n");
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/skills/Bad_Name"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("不合法"), "{}", out.stderr);
+}
+
+#[test]
+fn reports_invalid_absolute_skill_basename() {
+    let sb = Sandbox::new();
+    let skill = sb.root().join("skills/BadName");
+    common::write_file(&skill.join("SKILL.md"), "# skill\n");
+    sb.add_staff(
+        "fe-dev",
+        &format!(
+            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nskills = [\"{}\"]\n",
+            skill.display()
+        ),
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("staff/fe-dev/profile.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("BadName"), "{}", out.stderr);
+    assert!(out.stderr.contains("不合法"), "{}", out.stderr);
+}

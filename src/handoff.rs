@@ -57,16 +57,38 @@ pub struct Handoff {
     pub body: String,
 }
 
-/// 从来源文本提取交接正文：有 `## 交接` 节时只取该节，否则取整份文本。
-/// 代码围栏里的标题不参与分段。
-pub fn extract_section(text: &str) -> String {
+/// 从来源文本提取交接正文：有 `## 交接` 节时只取该节，完全没有二级标题时取整份文本。
+/// 代码围栏里的标题不参与分段。出现任何二级标题却没有 `## 交接` 节时拒绝：
+/// 这通常是把整份报告误当成交接，直接取全文会把结论、记忆候选等无关内容写进去。
+pub fn extract_section(text: &str) -> Result<String> {
     let lines: Vec<&str> = text.lines().collect();
     let outside = lines_outside_fences(&lines);
-    let Some(start) = outside.iter().position(|(line, is_outside)| {
-        *is_outside
-            && heading(line).is_some_and(|(level, title)| level == 2 && title == SECTION_TITLE)
-    }) else {
-        return text.trim().to_owned();
+    let mut saw_level_two = false;
+    let mut start = None;
+    for (index, (line, is_outside)) in outside.iter().enumerate() {
+        if !*is_outside {
+            continue;
+        }
+        let Some((level, title)) = heading(line) else {
+            continue;
+        };
+        if level != 2 {
+            continue;
+        }
+        saw_level_two = true;
+        if title == SECTION_TITLE {
+            start = Some(index);
+            break;
+        }
+    }
+    let Some(start) = start else {
+        if saw_level_two {
+            return Err(Error::invalid(
+                "来源文本含 ## 标题，但没有「## 交接」节",
+                "补一个 ## 交接 节；没有交接内容时写 `## 交接` 加 `- 无` 表示清除",
+            ));
+        }
+        return Ok(text.trim().to_owned());
     };
 
     let mut body = Vec::new();
@@ -76,7 +98,7 @@ pub fn extract_section(text: &str) -> String {
         }
         body.push(*line);
     }
-    body.join("\n").trim().to_owned()
+    Ok(body.join("\n").trim().to_owned())
 }
 
 /// `- 无`、`- 无。`、`- （无）`、`- none` 等写法表示清除；`无法复现…` 不是。
@@ -90,7 +112,7 @@ pub fn is_clear(text: &str) -> bool {
 
 /// 校验来源文本。不写文件，便于 CLI 在拿锁前先做一次快速拒绝。
 pub fn prepare(source: &str) -> Result<Prepared> {
-    let body = extract_section(source);
+    let body = extract_section(source)?;
     if is_clear(&body) {
         return Ok(Prepared {
             body: String::new(),
@@ -319,15 +341,40 @@ mod tests {
     fn extracts_section() {
         let text =
             "# 报告\n\n## 结论\n好\n\n## 交接\n做完 A。\n\n### 细节\n- x\n\n## 记忆候选\n- 无\n";
-        assert_eq!(extract_section(text), "做完 A。\n\n### 细节\n- x");
+        assert_eq!(extract_section(text).unwrap(), "做完 A。\n\n### 细节\n- x");
 
         let text = "```md\n## 交接\n假的\n```\n## 交接\n真的\n```md\n## 结论\n# 代码里的标题\n```\n尾部。\n## 记忆候选\n- 无\n";
         assert_eq!(
-            extract_section(text),
+            extract_section(text).unwrap(),
             "真的\n```md\n## 结论\n# 代码里的标题\n```\n尾部。"
         );
 
-        assert_eq!(extract_section("没有该节\n"), "没有该节");
+        assert_eq!(extract_section("没有该节\n").unwrap(), "没有该节");
+    }
+
+    #[test]
+    fn headings_without_handoff_section_refused() {
+        for text in [
+            "# 报告\n\n## 结论\n好\n",
+            "## 记忆候选\n- 无\n",
+            "## 交接以外的节\n内容\n",
+        ] {
+            let err = extract_section(text).unwrap_err();
+            assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+            assert!(err.hint().contains("交接"), "{}", err.hint());
+        }
+    }
+
+    #[test]
+    fn plain_text_without_level_two_headings_is_whole_handoff() {
+        assert_eq!(
+            extract_section("第一行\n### 只是三级标题\n第二行\n").unwrap(),
+            "第一行\n### 只是三级标题\n第二行"
+        );
+        assert_eq!(
+            extract_section("```md\n## 交接\n假的\n```\n纯文本\n").unwrap(),
+            "```md\n## 交接\n假的\n```\n纯文本"
+        );
     }
 
     #[test]

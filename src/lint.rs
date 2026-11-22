@@ -8,7 +8,7 @@ use crate::home::{CrewHome, StaffName, StaffPaths};
 use crate::memory::Memory;
 use crate::profile::Profile;
 use crate::secrets;
-use crate::skills::Resolver;
+use crate::skills::{Resolver, SKILL_FILE, is_valid_skill_name};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::Path;
@@ -170,6 +170,18 @@ fn check_staff(
             if let Err(err) = resolver.resolve(entry) {
                 findings.push(Finding::from_error(relative(home, &profile_path), &err));
             }
+            let path = Path::new(entry);
+            if path.is_absolute() {
+                let name = path.file_name().and_then(|name| name.to_str());
+                if name.is_none_or(|name| !is_valid_skill_name(name)) {
+                    let shown = name.unwrap_or(entry);
+                    findings.push(Finding::new(
+                        relative(home, &profile_path),
+                        format!("skill 绝对路径的目录名 {shown:?} 不合法"),
+                        "目录名须匹配 ^[a-z0-9][a-z0-9_-]{0,31}$；改目录名后同步 profile.toml 的 skills",
+                    ));
+                }
+            }
         }
 
         for arg in &profile.args {
@@ -183,9 +195,52 @@ fn check_staff(
         }
     }
 
+    check_private_skill_names(home, paths, findings);
     check_extra_file(home, &paths.profile_md(), findings);
     check_memory(home, paths, findings);
     check_handoffs(home, paths, findings);
+}
+
+fn check_private_skill_names(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>) {
+    let dir = paths.skills_dir();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            findings.push(Finding::from_error(
+                relative(home, &dir),
+                &Error::io("读取目录", &dir, e, "检查员工 skills/ 的权限"),
+            ));
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                findings.push(Finding::from_error(
+                    relative(home, &dir),
+                    &Error::io("读取目录", &dir, e, "检查员工 skills/ 的权限"),
+                ));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if !path.is_dir() || !path.join(SKILL_FILE).is_file() {
+            continue;
+        }
+        let name = path.file_name().and_then(|name| name.to_str());
+        if name.is_none_or(|name| !is_valid_skill_name(name)) {
+            let shown = name
+                .map(str::to_owned)
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            findings.push(Finding::new(
+                relative(home, &path),
+                format!("私有 skill 目录名 {shown:?} 不合法"),
+                "目录名须匹配 ^[a-z0-9][a-z0-9_-]{0,31}$；改目录名后重新运行 crew lint",
+            ));
+        }
+    }
 }
 
 fn check_extra_file(home: &CrewHome, path: &Path, findings: &mut Vec<Finding>) {

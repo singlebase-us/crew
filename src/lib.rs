@@ -5,10 +5,12 @@
 //!
 //! 每个模块单独一行声明，按字母序排列，方便并行任务各自添加而少冲突。
 
+pub mod agent;
 pub mod config;
 pub mod error;
 pub mod fsutil;
 pub mod handoff;
+pub mod hire;
 pub mod home;
 pub mod lint;
 pub mod memlog;

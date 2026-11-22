@@ -1,0 +1,168 @@
+mod common;
+
+use common::{Sandbox, write_file};
+
+#[test]
+fn creates_three_files_and_lint_ok() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire", "fe-dev", "--agent", "pi", "--title", "前端", "--scope", "global",
+    ]);
+    out.assert_code(0);
+
+    let dir = sb.crew_home().join("staff/fe-dev");
+    let profile = std::fs::read_to_string(dir.join("profile.toml")).unwrap();
+    assert!(profile.starts_with("name = \"fe-dev\"\n"), "{profile}");
+    assert!(profile.contains("title = \"前端\""), "{profile}");
+    assert!(profile.contains("agent = \"pi\""), "{profile}");
+    assert!(profile.contains("scope = \"global\""), "{profile}");
+    assert_eq!(std::fs::read(dir.join("memory.toml")).unwrap(), b"");
+
+    let md = std::fs::read_to_string(dir.join("PROFILE.md")).unwrap();
+    assert!(md.starts_with("# fe-dev\n"), "{md}");
+    assert!(md.contains("前端"), "{md}");
+    assert!(!md.contains("{name}"), "{md}");
+    assert!(!md.contains("{title}"), "{md}");
+    assert!(!md.contains("{agent}"), "{md}");
+
+    let lint = sb.run(&["lint"]);
+    lint.assert_code(0);
+    assert_eq!(lint.stdout, "lint ok\n");
+}
+
+#[test]
+fn existing_name_refused() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let out = sb.run(&[
+        "hire", "fe-dev", "--agent", "pi", "--title", "前端", "--scope", "global",
+    ]);
+    out.assert_refused_with_hint();
+    assert!(!sb.crew_home().join("staff/fe-dev/PROFILE.md").exists());
+}
+
+#[test]
+fn codex_with_skill_refused() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire",
+        "fe-dev",
+        "--agent",
+        "codex",
+        "--title",
+        "后端",
+        "--skill",
+        "code-review",
+    ]);
+    out.assert_refused_with_hint();
+    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+}
+
+#[test]
+fn project_scope_requires_project() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire", "fe-dev", "--agent", "pi", "--title", "前端", "--scope", "project",
+    ]);
+    out.assert_refused_with_hint();
+    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+}
+
+#[test]
+fn credential_in_title_refused_nothing_written() {
+    let secret = "sk-FAKEnotarealsecret0001";
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire", "fe-dev", "--agent", "pi", "--title", secret, "--scope", "global",
+    ]);
+    out.assert_refused_with_hint();
+    assert!(!out.stderr.contains(secret), "{}", out.stderr);
+    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+}
+
+#[test]
+fn from_dir_imports_and_validates() {
+    let sb = Sandbox::new();
+    let source = sb.root().join("import-fe-dev");
+    let profile = source.join("profile.toml");
+    let profile_md = source.join("PROFILE.md");
+    let memory = source.join("memory.toml");
+
+    write_file(
+        &profile,
+        "name = \"fe-dev\"\ntitle = \"导入\"\nagent = \"pi\"\nscope = \"global\"\nunknown = 1\n",
+    );
+    write_file(&profile_md, "# fe-dev\n导入的档案。\n");
+    write_file(
+        &memory,
+        "[[entry]]\nid = \"0001\"\ntext = \"导入的记忆\"\ncreated = 2026-11-20\n",
+    );
+
+    let bad = sb.run(&["hire", "--from", source.to_str().unwrap()]);
+    bad.assert_refused_with_hint();
+    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+
+    write_file(
+        &profile,
+        "name = \"fe-dev\"\ntitle = \"导入\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let out = sb.run(&["hire", "--from", source.to_str().unwrap()]);
+    out.assert_code(0);
+
+    let dir = sb.crew_home().join("staff/fe-dev");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("PROFILE.md")).unwrap(),
+        "# fe-dev\n导入的档案。\n"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("memory.toml")).unwrap(),
+        std::fs::read(&memory).unwrap()
+    );
+    assert!(
+        std::fs::read_to_string(dir.join("profile.toml"))
+            .unwrap()
+            .contains("title = \"导入\"")
+    );
+
+    sb.run(&["lint"]).assert_code(0);
+}
+
+#[test]
+fn from_dir_name_mismatch_refused() {
+    let sb = Sandbox::new();
+    let source = sb.root().join("import-other");
+    write_file(
+        &source.join("profile.toml"),
+        "name = \"other\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    write_file(&source.join("PROFILE.md"), "# other\n");
+
+    let out = sb.run(&["hire", "fe-dev", "--from", source.to_str().unwrap()]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+    assert!(!sb.crew_home().join("staff/other").exists());
+}
+
+#[test]
+fn json_shape() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire", "fe-dev", "--agent", "pi", "--title", "前端", "--json",
+    ]);
+    out.assert_code(0);
+    let row = out.json();
+    assert_eq!(row["name"], "fe-dev");
+    assert_eq!(row["title"], "前端");
+    assert_eq!(row["agent"], "pi");
+    assert_eq!(row["scope"], "global");
+    let files = row["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3);
+    for file in files {
+        let path = file.as_str().unwrap();
+        assert!(std::path::Path::new(path).is_file(), "{path}");
+    }
+}
