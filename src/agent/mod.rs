@@ -85,9 +85,15 @@ impl AgentKind {
 
     pub fn note(self) -> &'static str {
         match self {
-            AgentKind::Pi => "固定 skill 用 --no-skills + --skill；支持 pi 扩展",
-            AgentKind::Claude => "--plugin-dir 只追加 skill，不屏蔽用户级 skill",
-            AgentKind::Codex => "不支持固定 skill；系统提示用 -c developer_instructions",
+            AgentKind::Pi => {
+                "固定 skill 用 --no-skills + --skill；支持 pi 扩展；不注册 MCP，记忆用 crew mem 命令（Q11）"
+            }
+            AgentKind::Claude => {
+                "--plugin-dir 只追加 skill，不屏蔽用户级 skill；crew mcp 用 --mcp-config 按会话注册"
+            }
+            AgentKind::Codex => {
+                "不支持固定 skill；系统提示用 -c developer_instructions；crew mcp 用 -c mcp_servers.crew 按会话注册"
+            }
         }
     }
 
@@ -206,6 +212,8 @@ pub struct Ctx<'a> {
     /// 数据目录绝对路径，经 env 包装传给员工（`CREW_HOME`）。
     pub crew_home: &'a Path,
     pub staff: &'a StaffName,
+    /// crew 自身的绝对路径：claude、codex 按会话注册的 `crew mcp` 用它启动，不依赖 PATH。
+    pub crew_exe: &'a Path,
     /// 调用方的 PATH：pi、codex 装在 nvm 下，脚本头是 `#!/usr/bin/env node`，需要它。
     pub path_env: &'a str,
     /// 已解析的固定 skill（`skills::Resolver::resolve_all`）。
@@ -265,6 +273,29 @@ fn base(ctx: &Ctx) -> Result<Launch> {
             ("CREW_HOME".to_owned(), utf8(ctx.crew_home)?.to_owned()),
             ("CREW_STAFF".to_owned(), ctx.staff.as_str().to_owned()),
         ],
+    })
+}
+
+/// 按会话注册给 claude、codex 的 MCP 服务器名。
+pub const MCP_SERVER_NAME: &str = "crew";
+
+/// `crew mcp` 的启动方式：身份用 `--staff` 显式传入；`CREW_HOME` 也显式写进服务器环境，
+/// 因为 MCP 客户端不一定把自己的环境变量原样传给子进程（codex 默认只传少数几个）。
+struct McpServer {
+    command: String,
+    args: Vec<String>,
+    crew_home: String,
+}
+
+fn mcp_server(ctx: &Ctx) -> Result<McpServer> {
+    Ok(McpServer {
+        command: utf8(ctx.crew_exe)?.to_owned(),
+        args: vec![
+            "mcp".to_owned(),
+            "--staff".to_owned(),
+            ctx.staff.as_str().to_owned(),
+        ],
+        crew_home: utf8(ctx.crew_home)?.to_owned(),
     })
 }
 
@@ -389,6 +420,7 @@ pub(crate) mod tests {
             program,
             crew_home: Path::new("/home/u/.crew"),
             staff,
+            crew_exe: Path::new("/opt/crew/bin/crew"),
             path_env: "/home/u/.nvm/bin:/usr/bin:/bin",
             skills: &[],
             claude_plugin_dir: None,

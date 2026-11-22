@@ -2,7 +2,7 @@
 //! `--append-system-prompt <prompt>`、`--model <model>`、`--plugin-dir <path>`，末尾 `[prompt]`。
 //! claude 没有屏蔽用户级 skill 的参数，`--plugin-dir` 只能追加（Q10，`crew agents` 已注明）。
 
-use super::{Ctx, Launch, Prompt, base, utf8};
+use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server, utf8};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::home::{CrewHome, StaffName};
@@ -22,12 +22,30 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push("--plugin-dir".to_owned());
         l.args.push(utf8(dir)?.to_owned());
     }
+    // 记忆工具（Q11、Q12）：按会话注册 crew mcp，不写用户的 MCP 配置。
+    l.args.push("--mcp-config".to_owned());
+    l.args.push(mcp_config_json(ctx)?);
     l.args.extend(profile.args.iter().cloned());
     // `--` 之后才是 prompt：claude 有 `--add-dir <directories...>`、`--mcp-config <configs...>`
     // 这类可变参数选项，profile.args 以它们结尾时会把消息吞掉。
     l.args.push("--".to_owned());
     l.args.push(prompt.first_message.clone());
     Ok(l)
+}
+
+/// `--mcp-config` 的 JSON 文本：`{"mcpServers":{"crew":{"command":…,"args":[…],"env":{…}}}}`。
+pub fn mcp_config_json(ctx: &Ctx) -> Result<String> {
+    let server = mcp_server(ctx)?;
+    let mut servers = serde_json::Map::new();
+    servers.insert(
+        MCP_SERVER_NAME.to_owned(),
+        serde_json::json!({
+            "command": server.command,
+            "args": server.args,
+            "env": { "CREW_HOME": server.crew_home },
+        }),
+    );
+    Ok(serde_json::json!({ "mcpServers": servers }).to_string())
 }
 
 /// 生成 `<CREW_HOME>/cache/claude-plugin/<staff>/`：`.claude-plugin/plugin.json` 加
@@ -138,6 +156,8 @@ mod tests {
                 "opus",
                 "--plugin-dir",
                 "/home/u/.crew/cache/claude-plugin/fe-dev",
+                "--mcp-config",
+                "{\"mcpServers\":{\"crew\":{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"}}}}",
                 "--dangerously-skip-permissions",
                 "--add-dir",
                 "/data",
@@ -147,7 +167,7 @@ mod tests {
         );
         assert_eq!(l.env.len(), 3, "claude 不加额外环境变量：{:?}", l.env);
 
-        // 没有 skill、没有 model 时两组参数都不出现。
+        // 没有 skill、没有 model 时这两组参数都不出现，MCP 注册照常。
         let l = launch(
             &profile("claude", ""),
             &prompt(),
@@ -159,6 +179,8 @@ mod tests {
             [
                 "--append-system-prompt",
                 "## 成员规程\n\n你是 fe-dev。",
+                "--mcp-config",
+                "{\"mcpServers\":{\"crew\":{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"}}}}",
                 "--",
                 "任务文件：/w/task.md\n\n做 A。",
             ]
@@ -230,5 +252,22 @@ mod tests {
         }];
         let err = write_plugin_dir(&home, &staff, &bad).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+    }
+
+    #[test]
+    fn mcp_config_registers_crew_with_identity_and_home() {
+        let staff = staff();
+        let mut c = ctx(&staff, Path::new("/c"));
+        let home = Path::new("/data/crew home \"q\"");
+        c.crew_home = home;
+        let v: serde_json::Value = serde_json::from_str(&mcp_config_json(&c).unwrap()).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"mcpServers": {"crew": {
+                "command": "/opt/crew/bin/crew",
+                "args": ["mcp", "--staff", "fe-dev"],
+                "env": {"CREW_HOME": "/data/crew home \"q\""},
+            }}})
+        );
     }
 }

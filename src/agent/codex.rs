@@ -2,7 +2,7 @@
 //! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`--no-daemon`，
 //! 末尾 `[PROMPT]`。codex 不支持固定 skill（DESIGN 第 11 条，lint 已拦）。
 
-use super::{Ctx, Launch, Prompt, base};
+use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server};
 use crate::error::Result;
 use crate::profile::Profile;
 
@@ -13,6 +13,11 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         "developer_instructions={}",
         toml_basic_string(&prompt.system)
     ));
+    // 记忆工具（Q11、Q12）：按会话注册 crew mcp，不写用户的 config.toml。
+    for value in mcp_overrides(ctx)? {
+        l.args.push("-c".to_owned());
+        l.args.push(value);
+    }
     if let Some(model) = &profile.model {
         l.args.push("-m".to_owned());
         l.args.push(model.clone());
@@ -25,6 +30,27 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     l.args.push("--".to_owned());
     l.args.push(prompt.first_message.clone());
     Ok(l)
+}
+
+/// 注册 crew mcp 的三个 `-c key=value`：command、args、env.CREW_HOME。值都写成 TOML，
+/// 不让 codex 把路径之类的文本“猜”成别的类型。
+pub fn mcp_overrides(ctx: &Ctx) -> Result<Vec<String>> {
+    let server = mcp_server(ctx)?;
+    let prefix = format!("mcp_servers.{MCP_SERVER_NAME}");
+    let args = server
+        .args
+        .iter()
+        .map(|a| toml_basic_string(a))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(vec![
+        format!("{prefix}.command={}", toml_basic_string(&server.command)),
+        format!("{prefix}.args=[{args}]"),
+        format!(
+            "{prefix}.env.CREW_HOME={}",
+            toml_basic_string(&server.crew_home)
+        ),
+    ])
 }
 
 /// 把任意文本写成单行 TOML 基本字符串。不交给 codex 去“猜”：原文若恰好是合法 TOML
@@ -70,6 +96,12 @@ mod tests {
             [
                 "-c",
                 "developer_instructions=\"## 成员规程\\n\\n你是 fe-dev。\"",
+                "-c",
+                "mcp_servers.crew.command=\"/opt/crew/bin/crew\"",
+                "-c",
+                "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
+                "-c",
+                "mcp_servers.crew.env.CREW_HOME=\"/home/u/.crew\"",
                 "-m",
                 "gpt-5.5",
                 "--no-daemon",
@@ -115,6 +147,50 @@ mod tests {
                 toml::Value::String(text.to_owned()),
                 "{arg:?}"
             );
+        }
+    }
+
+    #[test]
+    fn mcp_args_toml_parse() {
+        let staff = staff();
+        let mut c = ctx(&staff, Path::new("/x"));
+        // 路径里放上 TOML 需要转义的字符，确认值被正确引用。
+        let exe = Path::new("/opt/my \"crew\"/bin\\crew");
+        let home = Path::new("/data/[crew] home");
+        c.crew_exe = exe;
+        c.crew_home = home;
+        let l = launch(&profile("codex", ""), &prompt(), &c).unwrap();
+        let overrides: Vec<&String> = l
+            .args
+            .windows(2)
+            .filter(|w| w[0] == "-c" && w[1].starts_with("mcp_servers."))
+            .map(|w| &w[1])
+            .collect();
+        assert_eq!(overrides.len(), 3, "{:?}", l.args);
+
+        // 按 codex 的做法把每个 key=value 当 TOML 解析，再合并成一张表。
+        let mut merged = toml::Table::new();
+        for kv in overrides {
+            let t: toml::Table = toml::from_str(kv).unwrap_or_else(|e| panic!("{kv:?}: {e}"));
+            merge(&mut merged, t);
+        }
+        let crew = &merged["mcp_servers"]["crew"];
+        assert_eq!(crew["command"].as_str(), Some("/opt/my \"crew\"/bin\\crew"));
+        assert_eq!(
+            crew["args"],
+            toml::Value::Array(vec!["mcp".into(), "--staff".into(), "fe-dev".into()])
+        );
+        assert_eq!(crew["env"]["CREW_HOME"].as_str(), Some("/data/[crew] home"));
+    }
+
+    fn merge(into: &mut toml::Table, from: toml::Table) {
+        for (k, v) in from {
+            match (into.get_mut(&k), v) {
+                (Some(toml::Value::Table(a)), toml::Value::Table(b)) => merge(a, b),
+                (_, v) => {
+                    into.insert(k, v);
+                }
+            }
         }
     }
 }

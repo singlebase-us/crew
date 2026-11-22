@@ -75,6 +75,15 @@ fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
     calls
 }
 
+/// crew 自身的规范化绝对路径（规程里的 `{crew}`、MCP 注册的 command）。
+fn crew_exe() -> String {
+    Path::new(env!("CARGO_BIN_EXE_crew"))
+        .canonicalize()
+        .unwrap()
+        .display()
+        .to_string()
+}
+
 /// 用库函数独立算出期望的系统提示（无记忆、无交接）。
 fn expected_system(sb: &Sandbox, instance: &str) -> String {
     let crew_exe = Path::new(env!("CARGO_BIN_EXE_crew"))
@@ -174,6 +183,13 @@ fn claude_argv() {
         expected_system(&sb, "fe-dev-repo"),
         "--plugin-dir".to_owned(),
         plugin.display().to_string(),
+        "--mcp-config".to_owned(),
+        serde_json::json!({"mcpServers": {"crew": {
+            "command": crew_exe(),
+            "args": ["mcp", "--staff", "fe-dev"],
+            "env": {"CREW_HOME": sb.crew_home().display().to_string()},
+        }}})
+        .to_string(),
         "--".to_owned(),
         expected_first_message(&sb),
     ]);
@@ -196,6 +212,18 @@ fn codex_argv() {
         format!(
             "developer_instructions={}",
             toml_basic_string(&expected_system(&sb, "fe-dev-repo"))
+        ),
+        "-c".to_owned(),
+        format!(
+            "mcp_servers.crew.command={}",
+            toml_basic_string(&crew_exe())
+        ),
+        "-c".to_owned(),
+        "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]".to_owned(),
+        "-c".to_owned(),
+        format!(
+            "mcp_servers.crew.env.CREW_HOME={}",
+            toml_basic_string(&sb.crew_home().display().to_string())
         ),
         "--no-daemon".to_owned(),
         "--".to_owned(),

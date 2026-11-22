@@ -275,6 +275,7 @@ pub fn plan(
         program: &program,
         crew_home: home.root(),
         staff: &staff,
+        crew_exe: &env.crew_exe,
         path_env: &path_env,
         skills: &skills,
         claude_plugin_dir: plugin_dir.as_deref(),
