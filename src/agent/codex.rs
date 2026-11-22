@@ -32,8 +32,14 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     Ok(l)
 }
 
-/// 注册 crew mcp 的三个 `-c key=value`：command、args、env.CREW_HOME。值都写成 TOML，
-/// 不让 codex 把路径之类的文本“猜”成别的类型。
+/// 注册 crew mcp 的 `-c key=value`：command、args、env.CREW_HOME，以及只对 crew 这个
+/// server 生效的工具审批放行。值都写成 TOML，不让 codex 把路径之类的文本“猜”成别的类型。
+///
+/// 放行的原因：员工常用 `-a never`，而 codex 默认（`auto`）认为 MCP 工具调用需要审批，
+/// 于是 `crew_mem_*` 全被拒（试点：“MCP tool call requires approval, but approval policy
+/// is never”）。crew 的工具只改员工自己的记忆与交接，并且自带额度、凭据与日志把关，
+/// 所以用 codex 0.169 的 per-server 键 `default_tools_approval_mode = "approve"` 只放行它；
+/// 全局 approval_policy 和其他 server、其他工具的审批都不变。
 pub fn mcp_overrides(ctx: &Ctx) -> Result<Vec<String>> {
     let server = mcp_server(ctx)?;
     let prefix = format!("mcp_servers.{MCP_SERVER_NAME}");
@@ -50,6 +56,7 @@ pub fn mcp_overrides(ctx: &Ctx) -> Result<Vec<String>> {
             "{prefix}.env.CREW_HOME={}",
             toml_basic_string(&server.crew_home)
         ),
+        format!("{prefix}.default_tools_approval_mode=\"approve\""),
     ])
 }
 
@@ -102,6 +109,8 @@ mod tests {
                 "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
                 "-c",
                 "mcp_servers.crew.env.CREW_HOME=\"/home/u/.crew\"",
+                "-c",
+                "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
                 "-m",
                 "gpt-5.5",
                 "--no-daemon",
@@ -166,7 +175,7 @@ mod tests {
             .filter(|w| w[0] == "-c" && w[1].starts_with("mcp_servers."))
             .map(|w| &w[1])
             .collect();
-        assert_eq!(overrides.len(), 3, "{:?}", l.args);
+        assert_eq!(overrides.len(), 4, "{:?}", l.args);
 
         // 按 codex 的做法把每个 key=value 当 TOML 解析，再合并成一张表。
         let mut merged = toml::Table::new();
@@ -181,6 +190,14 @@ mod tests {
             toml::Value::Array(vec!["mcp".into(), "--staff".into(), "fe-dev".into()])
         );
         assert_eq!(crew["env"]["CREW_HOME"].as_str(), Some("/data/[crew] home"));
+        assert_eq!(
+            crew["default_tools_approval_mode"].as_str(),
+            Some("approve")
+        );
+        // 只放行 crew：不碰全局审批，也不涉及其他 server。
+        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert_eq!(merged["mcp_servers"].as_table().unwrap().len(), 1);
+        assert!(!l.args.iter().any(|a| a.starts_with("approval_policy")));
     }
 
     fn merge(into: &mut toml::Table, from: toml::Table) {

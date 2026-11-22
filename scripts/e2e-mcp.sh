@@ -95,6 +95,8 @@ codex_iso() {
 }
 codex_iso list --json; say "[list exit=$?]"
 codex_iso get crew --json; say "[get exit=$?]"
+# JSON 视图不含 default_tools_approval_mode，文本视图会显示它。
+codex_iso get crew; say "[get（文本）exit=$?]"
 
 section "pi（Q11 不在上岗时注册，这里只借 pi 验证 crew mcp 能被真实客户端拉起并列出工具）"
 pi_iso() {

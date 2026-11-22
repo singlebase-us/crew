@@ -92,7 +92,7 @@ impl AgentKind {
                 "--plugin-dir 只追加 skill，不屏蔽用户级 skill；crew mcp 用 --mcp-config 按会话注册"
             }
             AgentKind::Codex => {
-                "不支持固定 skill；系统提示用 -c developer_instructions；crew mcp 用 -c mcp_servers.crew 按会话注册"
+                "不支持固定 skill；系统提示用 -c developer_instructions；crew mcp 用 -c mcp_servers.crew 按会话注册，并只对它放行工具审批"
             }
         }
     }

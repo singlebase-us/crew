@@ -225,6 +225,8 @@ fn codex_argv() {
             "mcp_servers.crew.env.CREW_HOME={}",
             toml_basic_string(&sb.crew_home().display().to_string())
         ),
+        "-c".to_owned(),
+        "mcp_servers.crew.default_tools_approval_mode=\"approve\"".to_owned(),
         "--no-daemon".to_owned(),
         "--".to_owned(),
         expected_first_message(&sb),
