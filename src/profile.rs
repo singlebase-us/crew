@@ -1,6 +1,7 @@
+use crate::config::expand_home;
 use crate::error::{Error, Result};
 use crate::fsutil;
-use crate::home::CrewHome;
+use crate::home::{CrewHome, is_valid_staff_name};
 use crate::project::Project;
 use crate::secrets;
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ pub enum Scope {
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub agent: Agent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,27 +34,42 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviews_to: Option<String>,
     pub scope: Scope,
-    #[serde(default)]
+    /// 绝对路径模式；读取时把 `~` / `~/…` 展开成用户 home。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
 }
 
 impl Profile {
+    /// 解析 profile.toml，`projects` 里的 `~` 按进程的用户 home 展开。
     pub fn parse(text: &str) -> Result<Self> {
-        // 只报行号和原因，不用 toml 错误的 Display：它会回显源文本，可能带出凭据。
-        let profile: Profile = toml::from_str(text).map_err(|e| {
-            let line = e
-                .span()
-                .map(|span| bytecount_newlines(&text.as_bytes()[..span.start.min(text.len())]) + 1);
-            let at = line.map(|l| format!("第 {l} 行：")).unwrap_or_default();
-            Error::invalid(
-                format!("profile.toml 解析失败：{at}{}", e.message().trim_end()),
+        Self::parse_with_home(text, dirs::home_dir().as_deref())
+    }
+
+    /// 同 [`Profile::parse`]，显式给出用户 home（测试和纯函数用）。
+    pub fn parse_with_home(text: &str, user_home: Option<&Path>) -> Result<Self> {
+        let mut profile: Profile = toml::from_str(text).map_err(|e| {
+            Error::toml_parse(
+                "profile.toml",
+                text,
+                &e,
                 "按 docs/DESIGN.md 的 profile.toml 字段修正，然后运行 crew lint",
             )
         })?;
+        for pattern in &mut profile.projects {
+            if pattern == "~" || pattern.starts_with("~/") {
+                let Some(home) = user_home else {
+                    return Err(Error::invalid(
+                        format!("projects 里的 {pattern:?} 需要展开 ~，但找不到用户 home"),
+                        "把这一项改成绝对路径，或设置 HOME",
+                    ));
+                };
+                *pattern = expand_home(pattern, home).to_string_lossy().into_owned();
+            }
+        }
         profile.validate()?;
         Ok(profile)
     }
@@ -100,10 +116,27 @@ impl Profile {
     }
 
     fn validate(&self) -> Result<()> {
-        if self.name.is_empty() {
+        if !is_valid_staff_name(&self.name) {
             return Err(Error::invalid(
-                "name 为空",
-                "在 profile.toml 里填写 name，且与员工目录名一致",
+                format!("name {:?} 不是合法的员工名", self.name),
+                "员工名须以小写字母开头，只含小写字母、数字、- 和 _，最长 16 个字符，且与员工目录名一致",
+            ));
+        }
+        if let Some(reviewer) = self
+            .reviews_to
+            .as_deref()
+            .filter(|r| !is_valid_staff_name(r))
+        {
+            return Err(Error::invalid(
+                format!("reviews_to {reviewer:?} 不是合法的员工名"),
+                "reviews_to 填评审人的员工名（例如 senior-be），不需要评审就删掉这一行",
+            ));
+        }
+        // 相对模式永远匹配不上绝对的 cwd，员工会悄悄变成哪里都不可用。
+        if let Some(pattern) = self.projects.iter().find(|p| !Path::new(p).is_absolute()) {
+            return Err(Error::invalid(
+                format!("projects 里的 {pattern:?} 不是绝对路径"),
+                "改成绝对路径或以 ~/ 开头的路径，例如 /home/u/app 或 ~/app-wt/*",
             ));
         }
         if self.agent == Agent::Codex && !self.skills.is_empty() {
@@ -133,10 +166,6 @@ impl Profile {
             Scope::Project => self.projects.iter().any(|pattern| project.matches(pattern)),
         }
     }
-}
-
-fn bytecount_newlines(bytes: &[u8]) -> usize {
-    bytes.iter().filter(|&&b| b == b'\n').count()
 }
 
 #[cfg(test)]
@@ -267,8 +296,50 @@ args = ["--thinking", "high"]
         let minimal =
             Profile::parse("name = \"a\"\nagent = \"codex\"\nscope = \"global\"").unwrap();
         let serialized = minimal.to_toml().unwrap();
-        assert!(!serialized.contains("model ="));
-        assert!(!serialized.contains("reviews_to ="));
+        assert_eq!(
+            serialized,
+            "name = \"a\"\nagent = \"codex\"\nscope = \"global\"\n"
+        );
         assert_eq!(Profile::parse(&serialized).unwrap(), minimal);
+    }
+
+    #[test]
+    fn name_and_reviews_to_follow_staff_name_rules() {
+        let base = "agent = \"pi\"\nscope = \"global\"\n";
+        for bad in ["A", "a/b", "1a", ""] {
+            let err = Profile::parse(&format!("name = {bad:?}\n{base}")).unwrap_err();
+            assert_eq!(err.kind(), crate::ErrorKind::Invalid, "{bad}");
+            assert!(!err.hint().is_empty());
+        }
+        let err = Profile::parse(&format!("name = \"a\"\nreviews_to = \"Senior BE\"\n{base}"))
+            .unwrap_err();
+        assert!(err.message().contains("reviews_to"), "{}", err.message());
+        assert!(
+            Profile::parse(&format!("name = \"a\"\nreviews_to = \"senior-be\"\n{base}")).is_ok()
+        );
+    }
+
+    #[test]
+    fn projects_must_be_absolute_and_tilde_expands() {
+        let base = "name = \"a\"\nagent = \"pi\"\nscope = \"project\"\n";
+        let home = Some(Path::new("/home/u"));
+        for bad in ["app", "./app", "~other/app"] {
+            let err = Profile::parse_with_home(&format!("{base}projects = [{bad:?}]\n"), home)
+                .unwrap_err();
+            assert!(
+                err.message().contains("绝对路径"),
+                "{bad}: {}",
+                err.message()
+            );
+        }
+        let p = Profile::parse_with_home(
+            &format!("{base}projects = [\"~/app\", \"~\", \"/opt/x\"]\n"),
+            home,
+        )
+        .unwrap();
+        assert_eq!(p.projects, ["/home/u/app", "/home/u", "/opt/x"]);
+        let err =
+            Profile::parse_with_home(&format!("{base}projects = [\"~/app\"]\n"), None).unwrap_err();
+        assert!(err.hint().contains("绝对路径"), "{}", err.hint());
     }
 }
