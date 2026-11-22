@@ -18,14 +18,30 @@ pub struct Config {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        toml::from_str(text).map_err(|e| {
+        let config: Config = toml::from_str(text).map_err(|e| {
             Error::toml_parse(
                 "config.toml",
                 text,
                 &e,
                 "按 docs/DESIGN.md 的 config.toml 字段修正；第一版只支持 skill_paths",
             )
-        })
+        })?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// 相对路径会按调用方的当前目录（通常是项目目录）解释，结果随上岗位置变化，
+    /// 所以 `skill_paths` 只接受绝对路径或 `~` 开头的路径。
+    fn validate(&self) -> Result<()> {
+        for path in self.skill_paths.iter().flatten() {
+            if !(path == "~" || path.starts_with("~/") || Path::new(path).is_absolute()) {
+                return Err(Error::invalid(
+                    format!("config.toml 的 skill_paths 含相对路径 {path:?}"),
+                    "改成绝对路径或以 ~/ 开头的路径，例如 ~/.agents/skills",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// 读取数据目录下的 `config.toml`；文件不存在时返回默认配置。
@@ -44,7 +60,7 @@ impl Config {
     }
 }
 
-/// 把配置里的 `~` 展开成用户 home；相对路径保持原样，由调用方解释。
+/// 把配置里开头的 `~` 展开成用户 home；其余路径原样返回（`Config` 已拒绝相对路径）。
 pub fn expand_home(path: &str, user_home: &Path) -> std::path::PathBuf {
     if path == "~" {
         user_home.to_path_buf()
@@ -81,5 +97,15 @@ mod tests {
         assert_eq!(expand_home("~/skills", home), Path::new("/home/u/skills"));
         assert_eq!(expand_home("~", home), Path::new("/home/u"));
         assert_eq!(expand_home("/abs/~x", home), Path::new("/abs/~x"));
+    }
+
+    #[test]
+    fn relative_skill_paths_rejected() {
+        let err = Config::parse("skill_paths = [\"~/ok\", \"skills\"]").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+        assert!(err.message().contains("\"skills\""), "{}", err.message());
+        assert!(Config::parse("skill_paths = [\"./x\"]").is_err());
+        assert!(Config::parse("skill_paths = [\"~user/x\"]").is_err());
+        assert!(Config::parse("skill_paths = [\"~\", \"~/a\", \"/opt/s\"]").is_ok());
     }
 }
