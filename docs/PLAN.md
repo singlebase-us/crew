@@ -903,7 +903,7 @@ DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一
   ```
 
   不选 `include_dir` 之类的 crate：现在只有一个文件，为它引入 crate 不划算（§2 原则）；清单漏文件由测试发现（`bundled::tests::teamup_files_match_repo_dir` 遍历 `skills/teamup/`，和清单逐个比对路径与字节）。不选运行时读仓库路径：装好的 crew 不一定有仓库，WSL 里的 crew 也读不到 Windows 上的仓库。
-- **版本号**：取 `SKILL.md` frontmatter 的 `version`（现在是 `2.2.0`），运行时解析（`BundledSkill::version()`）。另算**内容哈希** `BundledSkill::hash()`：按路径排序，对每个文件的「路径 + `\0` + 字节长度 + `\0` + 字节」做 64 位 FNV-1a，格式与 `crate::version::of_bytes` 相同（`<总字节数>-<16 位十六进制>`）。只用来判断「是不是同一份」，不是安全边界，理由同 §2「文件版本号不引入 crate」。
+- **版本号**：取 `SKILL.md` frontmatter 的 `version`（现在是 `2.2.1`），运行时解析（`BundledSkill::version()`）。另算**内容哈希** `BundledSkill::hash()`：按路径排序，对每个文件的「路径 + `\0` + 字节长度 + `\0` + 字节」做 64 位 FNV-1a，格式与 `crate::version::of_bytes` 相同（`<总字节数>-<16 位十六进制>`）。只用来判断「是不是同一份」，不是安全边界，理由同 §2「文件版本号不引入 crate」。
 - **改内容必须升版本**：`bundled::tests::content_hash_pinned_to_version` 把 `(版本, 哈希)` 写死在测试里；内容变了而版本没变就失败，提示「改了 skills/teamup 就把 SKILL.md 的 version 升一级，并更新这个测试里的哈希」。这样「同版本、不同内容」不会发到用户手里；万一出现（例如本地改了仓库再编译），状态按内容哈希判断，仍然算可升级。
 - **凭据**：内容在编译时就固定，不在运行时扫描；`bundled::tests::bundled_files_have_no_secrets` 对每个文件跑 `secrets::scan`，结果必须为空。这是 AGENTS.md「写入前过凭据扫描」在这里的落实方式：被写的内容只能是这几份常量。
 
