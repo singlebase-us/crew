@@ -536,11 +536,11 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变。
 
-**状态码**：在 S1 映射上增加 `Conflict` 409（带 `"conflict": true`）；写请求校验失败 403 / 415 / 413，缺 `If-Match` 428；招聘成功 201。
+**状态码**：在 S1 映射上增加 `Conflict` 409（带 `"conflict": true`）；写请求校验失败 403 / 415 / 413，缺 `If-Match` 428；招聘成功 201。写请求里“引用的 skill / mcp 名字没有定义”按请求体写错处理，返回 400 + hint，而不是库层的 `NotFound` → 404：404 会让前端误以为员工本身不存在。库的 `Resolver::resolve` / `mcpconf::resolve` 仍返回 `NotFound`，只在 `staff_edit::check_refs` 里改写为 `Invalid`，CLI 行为不变。
 
 #### 校验规则
 
-- **招聘**（`hire_checked`）：先做 `crew hire` 的全部校验，再加四条 `crew lint` 会报的规则——`args` 不得含适配层参数（`agent::forbidden_arg`）、`reviews_to` 必须是现有员工、`skills` 每项都能解析、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析（`mcpconf::load_private` + `mcpconf::resolve`；找不到返回 400 + hint）。网页上 `projects` 必须是绝对路径（没有 cwd 可以参照）。
+- **招聘**（`hire_checked`）：先做 `crew hire` 的全部校验，再加四条 `crew lint` 会报的规则——`args` 不得含适配层参数（`agent::forbidden_arg`）、`reviews_to` 必须是现有员工、`skills` 每项都能解析（`skills::Resolver`；找不到返回 400 + hint，与 mcp 一致）、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析（`mcpconf::load_private` + `mcpconf::resolve`；找不到返回 400 + hint）。网页上 `projects` 必须是绝对路径（没有 cwd 可以参照）。
 - **编辑 profile.toml**（`edit_profile`）：同上四条（`skills`、`mcp`、`args`、`projects` 先去掉空行），再加 `Profile` 自身的校验（scope 与 projects 一致、路径绝对等）和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**；网页编辑的是字段，不是原文。
 - **PROFILE.md**：凭据扫描、6000 字上限。
 - **交接**：复用 `handoff::prepare`，包括“有二级标题却没有 `## 交接` 节”的拒绝规则。
@@ -576,8 +576,8 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 - 记忆：`memory_add_update_retire_undo_match_cli`、`memory_log_matches_cli_json`、`memory_update_with_stale_base_returns_409`、`memory_secret_refused_without_echo`
 - 交接：`handoff_put_then_clear_rotates_prev`、`handoff_stale_if_match_returns_409_and_file_unchanged`、`handoff_put_without_if_match_returns_428`
 - PROFILE.md：`profile_md_put_matches_disk`、`profile_md_stale_if_match_returns_409_and_file_unchanged`、`profile_md_secret_refused_without_echo`
-- profile.toml：`profile_edit_matches_cli_json`（含非空 `mcp`）、`profile_edit_forbidden_arg_refused`、`profile_edit_unknown_mcp_refused`、`profile_edit_writes_mcp_visible_in_cli`
-- 招聘：`hire_creates_staff_listed_by_cli`、`hire_existing_name_refused`、`hire_with_mcp_listed_by_cli`、`hire_unknown_mcp_refused`
+- profile.toml：`profile_edit_matches_cli_json`（含非空 `mcp`）、`profile_edit_forbidden_arg_refused`、`profile_edit_unknown_mcp_refused`、`profile_edit_unknown_skill_refused_400`、`profile_edit_writes_mcp_visible_in_cli`
+- 招聘：`hire_creates_staff_listed_by_cli`、`hire_existing_name_refused`、`hire_with_mcp_listed_by_cli`、`hire_unknown_mcp_refused`、`hire_unknown_skill_refused_400`
 - 归档：`archive_refused_with_live_instance`、`archive_moves_dir_and_hides_from_list`、`archive_requires_typed_name`
 - 渲染：`render_escapes_raw_html_and_drops_javascript_links`、`render_wikilink_points_to_staff`
 
