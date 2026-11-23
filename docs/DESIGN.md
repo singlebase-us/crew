@@ -22,13 +22,14 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 
 ```
 ~/.crew/                          （可用 CREW_HOME 覆盖）
-  config.toml                     全局设置
+  config.toml                     全局设置（含共享的 MCP 服务器池 [mcp.<名字>]）
   staff/<name>/
     profile.toml                  启动方式、范围、skill、评审线
     PROFILE.md                    档案正文（岗位、职责、做事方式）
     memory.toml                   记忆条目
     memory.log                    记忆改动日志（追加写，供撤销）
     skills/<skill>/SKILL.md       员工私有 skill
+    mcp.toml                      员工私有 MCP 服务器（自动加载）
     handoffs/<project-key>.md     按项目的交接
 ```
 
@@ -53,6 +54,7 @@ skills = [                        # 员工固定 skill：名字（在 skill 搜�
   "code-review",
   "/home/p3g4s/.agents/skills/commit",
 ]
+mcp = ["kanzo"]                   # 额外 MCP 服务器：按名字引用，先找私有 mcp.toml，再找 config.toml 的 [mcp.*]
 args = []                         # 追加给 agent 的原样参数（逃生口，尽量不用）
 ```
 
@@ -83,8 +85,11 @@ pinned = false                    # true 时员工不能改，只有人能改
 | 固定 skill | `--no-skills` + 每个 `--skill <dir>` | `--plugin-dir <插件目录>` | **不支持** |
 | 运行中改提示 / 工具 | pi 扩展 | 不支持 | 不支持 |
 | 记忆工具 | `crew mcp` 或 pi 扩展 | `crew mcp` | `crew mcp` |
+| 额外 MCP（追加） | crew 生成的扩展里 `pi.registerMcpServer`，`-e` 加载 | 并入 `--mcp-config` | `-c mcp_servers.<名字>.*` |
 
 本次任务作为首条消息发送；档案、规程、记忆、交接进系统提示，压缩上下文不会丢。
+
+**额外 MCP 是追加式的，结构与 skill 对应**：`config.toml` 的 `[mcp.<名字>]` 是共享池（对应 skill 搜索路径）；员工私有的 `staff/<name>/mcp.toml`（同样写 `[mcp.<名字>]`）自动加载（对应私有 `skills/`）；`profile.toml` 的 `mcp` 按名字引用。员工最终拿到的是 agent 自己的全局配置（例如 `~/.pi/agent/mcp.json`）加上 crew 追加的这些，crew 不屏蔽前者——只给少数员工用的服务器应放进 crew 的池子，不放进 agent 的全局配置。服务器字段：stdio 写 `command`、`args`、`env`；HTTP 写 `url`、`headers`。名字 `crew` 保留给记忆工具。
 
 ## 命令（第一版范围）
 

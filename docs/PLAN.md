@@ -159,12 +159,23 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | 固定 skill（Q10） | `--no-skills` + 每个 skill 一个 `--skill <dir>` | `--plugin-dir <生成的插件目录>` | 不支持（lint 已拦） |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
+| 额外 MCP（§3.5） | `-e <生成的扩展文件>` | 并入同一个 `--mcp-config` | `-c mcp_servers.<名字>.command=…` 等 |
 | 首条消息 | `-- <msg>` | `<msg>` | `<msg>` |
 
+- pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
 - claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
 - `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）。
 - `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。
 - 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes}`。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
+
+### 3.5 员工的额外 MCP（追加式）
+
+- 定义：`config.toml` 的 `[mcp.<名字>]`（共享池）和 `staff/<name>/mcp.toml` 的 `[mcp.<名字>]`（私有，自动加载）。字段只有 `command`、`args`、`env`（stdio）或 `url`、`headers`（HTTP），二者必须且只能有其一；未知字段报错。名字匹配 `^[a-z0-9][a-z0-9_-]{0,31}$`，`crew` 保留。
+- 引用：`profile.toml` 的 `mcp = ["名字", …]`。解析顺序：私有 → 共享池，找不到时 `crew run` 在调用 hc 之前拒绝（exit 1），`crew lint` 报告。私有服务器全部自动带上，同名的引用只算一次。
+- 追加，不屏蔽：agent 自己的全局 MCP 配置照常生效。
+- 适配：pi 由 crew 生成扩展文件，内容是对每个服务器调用一次 `pi.registerMcpServer(<名字>, <JSON 配置>)`；claude 并入 `--mcp-config` 的 `mcpServers`（HTTP 写 `"type": "http"`）；codex 每个字段一个 `-c mcp_servers.<名字>.<字段>=<TOML 值>`（HTTP 的 headers 写成 `http_headers`）。
+- 凭据：`crew lint` 扫描 `config.toml` 和各员工的 `mcp.toml`；需要 token 的服务器写环境变量引用，不写明文。
+- 验收：`mcpconf::tests::private_first_then_pool`、`mcpconf::tests::unknown_name_not_found`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_servers`、`agent::claude::tests::extra_mcp_in_config_json`、`agent::codex::tests::extra_mcp_overrides_toml_parse`、`cli_run::extra_mcp_pi_extension`、`cli_run::unknown_mcp_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`。
 
 ## 4. 分阶段任务
 
