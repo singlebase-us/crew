@@ -25,6 +25,30 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// 清掉从测试进程继承的全部 `GIT_*` 变量，再套上 [`GIT_ENV`]。
+///
+/// `git rebase -x` 之类会给子进程导出 `GIT_DIR`（W1b 就是这么逐提交跑测试的）；继承下来后，
+/// 测试里的 `git init` / `commit` 会写进调用方的真仓库。这里只逐个 `env_remove` 而不
+/// `env_clear()`：PATH、Windows 的 SystemRoot 等等还要留着才能启动进程。
+fn scrub_inherited_git_env(cmd: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if is_git_var(&key) {
+            cmd.env_remove(&key);
+        }
+    }
+    cmd.envs(GIT_ENV.iter().copied());
+}
+
+/// 环境变量名是否属于 git 的 `GIT_*` 家族。Windows 的环境变量名不区分大小写。
+fn is_git_var(key: &OsStr) -> bool {
+    let key = key.to_string_lossy();
+    if cfg!(windows) {
+        key.to_ascii_lowercase().starts_with("git_")
+    } else {
+        key.starts_with("GIT_")
+    }
+}
+
 /// git 子进程统一使用的隔离环境：不读系统与用户的 git 配置，提交身份固定。
 const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -191,15 +215,12 @@ impl Sandbox {
         path.parent().expect("profile.toml 有父目录").to_path_buf()
     }
 
-    /// 在 `dir` 里跑 git（隔离配置），失败就 panic，返回 stdout。
+    /// 在 `dir` 里跑 git（隔离配置与继承的 `GIT_*`），失败就 panic，返回 stdout。
     pub fn git(&self, dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("HOME", &self.home)
-            .envs(GIT_ENV.iter().copied())
-            .output()
-            .expect("启动 git");
+        let mut cmd = Command::new("git");
+        cmd.args(args).current_dir(dir).env("HOME", &self.home);
+        scrub_inherited_git_env(&mut cmd);
+        let out = cmd.output().expect("启动 git");
         assert!(
             out.status.success(),
             "git {args:?} 失败：{}",
@@ -226,6 +247,8 @@ impl Sandbox {
     }
 
     /// 构造一个已隔离环境的 `crew` 命令，工作目录为仓库根。需要 stdin 等定制时用它。
+    ///
+    /// `env_clear()` 同时挡掉了继承的 `GIT_*`，所以 crew 内部再调 git 也碰不到调用方的仓库。
     pub fn command(&self) -> Command {
         let mut cmd = Command::new(crew_bin());
         cmd.env_clear()
