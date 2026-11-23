@@ -1,9 +1,9 @@
-//! `crew run <staff> --task <file>`：参数 → `crew::run` → 输出。
+//! `crew run <staff> [--task <file>]`：参数 → `crew::run` → 输出（或前台 exec）。
 
 use clap::Args;
 use crew::hc;
 use crew::home::CrewHome;
-use crew::run::{self, Environment, Request};
+use crew::run::{self, Environment, Request, Target};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -11,19 +11,20 @@ use std::path::PathBuf;
 pub struct RunArgs {
     /// Staff name
     staff: String,
-    /// Task file; its absolute path and full text become the first message
+    /// Task file; its absolute path and full text become the first message.
+    /// Without it, the staff member opens an interactive session in this terminal
     #[arg(long)]
-    task: PathBuf,
+    task: Option<PathBuf>,
     /// Working directory, e.g. a worktree (default: current directory)
     #[arg(long)]
     cwd: Option<PathBuf>,
-    /// hc address to report back to (default: $HC_TERMINAL_ID)
+    /// hc address to report back to (default: $HC_TERMINAL_ID; needs --task)
     #[arg(long)]
     report_to: Option<String>,
-    /// Instance name (default: <staff>-<repo>, deduplicated against live terminals)
+    /// Instance name (default: <staff>-<repo>, deduplicated against live terminals; needs --task)
     #[arg(long)]
     name: Option<String>,
-    /// Print the full hc argv instead of starting anything
+    /// Print the full argv (hc, or the agent for interactive sessions) instead of starting anything
     #[arg(long)]
     dry_run: bool,
     /// Print machine-readable JSON
@@ -32,6 +33,12 @@ pub struct RunArgs {
 }
 
 pub fn run(args: RunArgs) -> crew::Result<()> {
+    if args.task.is_none() && args.json && !args.dry_run {
+        return Err(crew::Error::usage(
+            "交互会话会占用当前终端，没有 JSON 结果可输出",
+            "去掉 --json，或配合 --dry-run 查看启动参数",
+        ));
+    }
     let home = CrewHome::from_env()?;
     let env = Environment::from_process()?;
     let cwd = match args.cwd {
@@ -63,8 +70,14 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
     }
 
     if args.dry_run {
-        let mut argv = vec![hc::program().to_string_lossy().into_owned()];
-        argv.extend(hc::args(&plan.spec));
+        let argv = match &plan.target {
+            Target::Hc(spec) => {
+                let mut argv = vec![hc::program().to_string_lossy().into_owned()];
+                argv.extend(hc::args(spec));
+                argv
+            }
+            Target::Foreground(argv) => argv.clone(),
+        };
         if args.json {
             print_json(&json!(argv))?;
         } else {
@@ -74,7 +87,17 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         return Ok(());
     }
 
-    let outcome = run::launch(&plan)?;
+    let spec = match &plan.target {
+        Target::Hc(spec) => spec,
+        Target::Foreground(argv) => {
+            eprintln!(
+                "crew: 以员工 {} 的身份在前台打开交互会话（项目 {}，系统提示 {} 字节）",
+                plan.staff, plan.project_key, plan.prompt_bytes
+            );
+            return Err(run::exec_foreground(&plan.cwd, argv));
+        }
+    };
+    let outcome = run::launch(&plan, spec)?;
     if outcome.sent == Some(false) {
         eprintln!(
             "crew: hc 报告首条消息没有送达；先 hc read {} 看员工的屏幕，不要盲目重发",

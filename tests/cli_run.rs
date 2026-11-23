@@ -86,6 +86,10 @@ fn crew_exe() -> String {
 
 /// 用库函数独立算出期望的系统提示（无记忆、无交接）。
 fn expected_system(sb: &Sandbox, instance: &str) -> String {
+    system_for(sb, instance, false)
+}
+
+fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
     let crew_exe = Path::new(env!("CARGO_BIN_EXE_crew"))
         .canonicalize()
         .unwrap();
@@ -105,6 +109,7 @@ fn expected_system(sb: &Sandbox, instance: &str) -> String {
         today: chrono_today(),
         project: &project,
         handoff: None,
+        interactive,
     })
     .unwrap()
 }
@@ -421,4 +426,114 @@ fn worktree_cwd_shares_project_key() {
     assert_eq!(v["cwd"], wt.display().to_string());
     let run = &hc_calls(&sb)[1];
     assert_eq!(run[6], wt.display().to_string(), "--cwd 是 worktree 本身");
+}
+
+/// 前台交互模式里 crew exec 成的完整 argv（pi，无 model、无 skill）。
+fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
+    vec![
+        "/usr/bin/env".into(),
+        format!("PATH={}", std::env::var("PATH").unwrap()),
+        format!("CREW_HOME={}", sb.crew_home().display()),
+        "CREW_STAFF=fe-dev".into(),
+        "PI_PROGRAM_STATUS=1".into(),
+        fake_agent().display().to_string(),
+        "--append-system-prompt".into(),
+        system_for(sb, "fe-dev-repo", true),
+        "--no-skills".into(),
+    ]
+}
+
+/// 假 agent 的日志位置：crew 注入的 CREW_HOME 的上一级（见 fixtures/fake-agent）。
+fn agent_log(sb: &Sandbox) -> PathBuf {
+    sb.crew_home().parent().unwrap().join("fake-agent.log")
+}
+
+fn agent_argv(sb: &Sandbox) -> Vec<String> {
+    std::fs::read(agent_log(sb))
+        .expect("假 agent 应被启动过")
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8(p.to_vec()).unwrap())
+        .collect()
+}
+
+fn interactive_sandbox() -> Sandbox {
+    let mut sb = sandbox("pi");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    // 在 hc 终端里前台启动时，HC_TERMINAL_ID 是员工自己的终端，不能拿来当回报地址。
+    sb.set_env("HC_TERMINAL_ID", "t-self");
+    sb
+}
+
+#[test]
+fn interactive_execs_agent_without_message() {
+    let sb = interactive_sandbox();
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout, "",
+        "交互模式的 stdout 属于 agent，crew 不写结果"
+    );
+    assert_eq!(agent_argv(&sb), expected_interactive_pi(&sb)[6..]);
+    let cwd = std::fs::read_to_string(agent_log(&sb).with_extension("log.cwd")).unwrap();
+    assert_eq!(
+        cwd.trim_end(),
+        sb.repo().canonicalize().unwrap().display().to_string()
+    );
+    let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
+    assert!(env.lines().any(|l| l == "CREW_STAFF=fe-dev"), "{env}");
+    let system = system_for(&sb, "fe-dev-repo", true);
+    assert!(system.contains("## 本次会话"), "{system}");
+    assert!(!system.contains("t-self"), "{system}");
+    assert!(!sb.hc_log().exists(), "交互模式不应调用 hc");
+}
+
+#[test]
+fn interactive_dry_run_prints_exec_argv() {
+    let sb = interactive_sandbox();
+    let out = sb.run(&["run", "fe-dev", "--dry-run", "--json"]);
+    out.assert_code(0);
+    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
+    assert_eq!(argv, expected_interactive_pi(&sb));
+    assert!(!sb.hc_log().exists());
+    assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
+}
+
+#[test]
+fn interactive_rejects_report_to_and_name() {
+    let sb = interactive_sandbox();
+    for extra in [["--report-to", "t-boss"], ["--name", "fe-x"]] {
+        let mut args = vec!["run", "fe-dev"];
+        args.extend(extra);
+        let out = sb.run(&args);
+        out.assert_code(2);
+        assert!(out.stderr.contains("提示："), "{}", out.stderr);
+        assert!(out.stderr.contains("--task"), "{}", out.stderr);
+    }
+    assert!(!agent_log(&sb).exists());
+    assert!(!sb.hc_log().exists());
+}
+
+#[test]
+fn interactive_json_requires_dry_run() {
+    let sb = interactive_sandbox();
+    let out = sb.run(&["run", "fe-dev", "--json"]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--dry-run"), "{}", out.stderr);
+    assert!(!agent_log(&sb).exists());
+}
+
+#[test]
+fn interactive_unavailable_staff_refused() {
+    let mut sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"/elsewhere\"]\n",
+    );
+    sb.set_env("CREW_PI", fake_agent());
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("不可用"), "{}", out.stderr);
+    assert!(!agent_log(&sb).exists());
 }

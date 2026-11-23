@@ -28,8 +28,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     l.args.extend(profile.args.iter().cloned());
     // `--` 之后才是 prompt：claude 有 `--add-dir <directories...>`、`--mcp-config <configs...>`
     // 这类可变参数选项，profile.args 以它们结尾时会把消息吞掉。
-    l.args.push("--".to_owned());
-    l.args.push(prompt.first_message.clone());
+    if let Some(message) = &prompt.first_message {
+        l.args.push("--".to_owned());
+        l.args.push(message.clone());
+    }
     Ok(l)
 }
 
@@ -268,6 +270,26 @@ mod tests {
                 "args": ["mcp", "--staff", "fe-dev"],
                 "env": {"CREW_HOME": "/data/crew home \"q\""},
             }}})
+        );
+    }
+
+    #[test]
+    fn interactive_argv_exact() {
+        let staff = staff();
+        let p = profile("claude", "args = [\"--add-dir\", \"/data\"]\n");
+        let mut pr = prompt();
+        pr.first_message = None;
+        let l = launch(&p, &pr, &ctx(&staff, Path::new("/c"))).unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt",
+                "## 成员规程\n\n你是 fe-dev。",
+                "--mcp-config",
+                "{\"mcpServers\":{\"crew\":{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"}}}}",
+                "--add-dir",
+                "/data",
+            ]
         );
     }
 }

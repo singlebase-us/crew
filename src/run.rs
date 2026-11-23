@@ -1,9 +1,9 @@
 //! `crew run` 的编排（PLAN §3.4）：校验 → 组装系统提示与首条消息 → 适配层拼 argv →
-//! 交给 hc。
+//! 交给 hc（派活模式），或在当前终端前台 exec（不带 `--task` 的交互模式）。
 //!
 //! 所有能拒绝的情况都在调用 hc 之前拒绝：员工在 cwd 不可用、profile.args 含适配层参数、
 //! skill 找不到、系统提示超限、agent 二进制找不到、没有回报地址。只有全部通过后才
-//! 查询在线终端名（实例名去重），最后才 `hc run`。
+//! 查询在线终端名（实例名去重），最后才 `hc run`。交互模式不碰 hc。
 
 use crate::agent::{self, AgentKind, Ctx, Prompt, claude};
 use crate::config::Config;
@@ -28,12 +28,24 @@ pub const NAME_MAX: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub staff: String,
-    pub task: PathBuf,
+    /// 任务文件；`None` 表示前台交互模式（PLAN §3.4）。
+    pub task: Option<PathBuf>,
     /// 工作目录（可以是 worktree）；相对路径按进程当前目录解释。
     pub cwd: PathBuf,
+    /// 只用于派活模式；交互模式下必须为 `None`。
     pub report_to: Option<String>,
-    /// 显式实例名；省略时用 `<staff>-<项目根 basename>` 并去重。
+    /// 显式实例名；省略时用 `<staff>-<项目根 basename>` 并去重。只用于派活模式。
     pub name: Option<String>,
+}
+
+/// 上岗方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// 派活：交给 `hc run`，员工在新的 hc 终端里后台运行。
+    Hc(RunSpec),
+    /// 前台交互：在 `Plan::cwd` 下 exec 这个 argv（`/usr/bin/env K=V… <agent> <参数…>`），
+    /// 员工占用当前终端。
+    Foreground(Vec<String>),
 }
 
 /// 调用方环境。和进程环境分开，便于测试注入。
@@ -89,7 +101,7 @@ pub struct Plan {
     pub instance: String,
     pub project_key: String,
     pub cwd: PathBuf,
-    pub spec: RunSpec,
+    pub target: Target,
     /// 系统提示字节数（argv 上限的参考）。
     pub prompt_bytes: usize,
     /// 需要写到 stderr 的警告（例如 cwd 不在 git 仓库里）。
@@ -109,8 +121,8 @@ pub struct Outcome {
     pub prompt_bytes: usize,
 }
 
-/// 做出上岗计划。`live_names` 只在全部校验通过、且没有显式 `--name` 时才调用
-/// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）。
+/// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
+/// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）；交互模式从不调用。
 pub fn plan(
     home: &CrewHome,
     req: &Request,
@@ -156,29 +168,46 @@ pub fn plan(
             "从 args 里删掉它（模型用 model 字段，skill 用 skills 字段），然后运行 crew lint",
         ));
     }
-    let report_to = req
-        .report_to
-        .clone()
-        .filter(|r| !r.is_empty())
-        .or_else(|| env.hc_terminal_id.clone())
-        .ok_or_else(|| {
-            Error::refused(
-                "没有回报地址：未指定 --report-to，环境里也没有 HC_TERMINAL_ID",
-                "加 --report-to <hc 地址>，或在 hc 终端里运行 crew run（自动取 $HC_TERMINAL_ID）",
-            )
-        })?;
+    let interactive = req.task.is_none();
+    if interactive && (req.report_to.is_some() || req.name.is_some()) {
+        return Err(Error::usage(
+            "--report-to 和 --name 只用于派活模式，不带 --task 的前台交互模式不接受它们",
+            "去掉 --report-to / --name 直接打开交互会话，或加上 --task <文件> 派活到新的 hc 终端",
+        ));
+    }
+    // 交互模式不读 HC_TERMINAL_ID：前台启动时它就是员工自己所在的终端，当回报地址会发给自己。
+    let report_to = if interactive {
+        String::new()
+    } else {
+        req.report_to
+            .clone()
+            .filter(|r| !r.is_empty())
+            .or_else(|| env.hc_terminal_id.clone())
+            .ok_or_else(|| {
+                Error::refused(
+                    "没有回报地址：未指定 --report-to，环境里也没有 HC_TERMINAL_ID",
+                    "加 --report-to <hc 地址>，或在 hc 终端里运行 crew run（自动取 $HC_TERMINAL_ID）",
+                )
+            })?
+    };
     let explicit_name = req.name.as_deref().map(check_name).transpose()?;
 
-    let task_path = std::path::absolute(&req.task)
-        .map_err(|e| Error::io("解析路径", &req.task, e, "改用任务文件的绝对路径"))?;
-    let task_text = std::fs::read_to_string(&task_path).map_err(|e| {
-        Error::io(
-            "读取任务文件",
-            &task_path,
-            e,
-            "检查 --task 指向的文件是否存在且可读",
-        )
-    })?;
+    let task = match &req.task {
+        Some(task) => {
+            let path = std::path::absolute(task)
+                .map_err(|e| Error::io("解析路径", task, e, "改用任务文件的绝对路径"))?;
+            let text = std::fs::read_to_string(&path).map_err(|e| {
+                Error::io(
+                    "读取任务文件",
+                    &path,
+                    e,
+                    "检查 --task 指向的文件是否存在且可读",
+                )
+            })?;
+            Some((path, text))
+        }
+        None => None,
+    };
 
     let user_home = env.user_home.as_deref().ok_or_else(|| {
         Error::invalid(
@@ -241,9 +270,13 @@ pub fn plan(
             today,
             project: &project,
             handoff: handoff.as_ref(),
+            interactive,
         })
     };
-    let first_message = prompt::first_message(&task_path, &task_text)?;
+    let first_message = task
+        .as_ref()
+        .map(|(path, text)| prompt::first_message(path, text))
+        .transpose()?;
 
     // 先用基础实例名组装一次，超限等错误在查询 hc 之前就暴露出来。
     let base = explicit_name
@@ -252,6 +285,7 @@ pub fn plan(
     system_prompt(&base)?;
 
     let instance = match explicit_name {
+        _ if interactive => base,
         Some(name) => {
             let live = live_names()?;
             if live.contains(&name) {
@@ -289,30 +323,35 @@ pub fn plan(
         },
         &ctx,
     )?;
-    let spec = RunSpec {
-        name: instance.clone(),
-        cwd: project.cwd().to_path_buf(),
-        labels: vec![
-            "crew=1".to_owned(),
-            format!("crew.staff={staff}"),
-            format!("crew.project={}", project.key()),
-        ],
-        argv: launch.wrapped_argv()?,
+    let argv = launch.wrapped_argv()?;
+    let target = if interactive {
+        Target::Foreground(argv)
+    } else {
+        Target::Hc(RunSpec {
+            name: instance.clone(),
+            cwd: project.cwd().to_path_buf(),
+            labels: vec![
+                "crew=1".to_owned(),
+                format!("crew.staff={staff}"),
+                format!("crew.project={}", project.key()),
+            ],
+            argv,
+        })
     };
     Ok(Plan {
         staff,
         instance,
         project_key: project.key().to_owned(),
         cwd: project.cwd().to_path_buf(),
-        spec,
+        target,
         prompt_bytes,
         warnings,
     })
 }
 
-/// 按计划调用 `hc run`。
-pub fn launch(plan: &Plan) -> Result<Outcome> {
-    let result: RunResult = hc::run(plan.spec.clone())?;
+/// 按派活计划调用 `hc run`。
+pub fn launch(plan: &Plan, spec: &RunSpec) -> Result<Outcome> {
+    let result: RunResult = hc::run(spec.clone())?;
     Ok(Outcome {
         staff: plan.staff.to_string(),
         instance: result.name.clone().unwrap_or_else(|| plan.instance.clone()),
@@ -322,6 +361,25 @@ pub fn launch(plan: &Plan) -> Result<Outcome> {
         sent: result.sent(),
         prompt_bytes: plan.prompt_bytes,
     })
+}
+
+/// 前台交互：在 `cwd` 下用 `argv` 替换当前进程。只在失败时返回（exit 3）。
+pub fn exec_foreground(cwd: &Path, argv: &[String]) -> Error {
+    use std::os::unix::process::CommandExt;
+    let Some((program, args)) = argv.split_first() else {
+        return Error::invalid(
+            "前台启动的 argv 为空",
+            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+        );
+    };
+    let err = std::process::Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .exec();
+    Error::external(
+        format!("在 {} 启动 {program} 失败：{err}", cwd.display()),
+        "用 crew run <员工> --dry-run 查看完整 argv，确认 agent 二进制和工作目录可用",
+    )
 }
 
 /// 默认实例名：`<staff>-<项目根 basename>`，字符规整成 `[a-z0-9_-]`，截到 32 个字符。

@@ -27,8 +27,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     l.args.extend(profile.args.iter().cloned());
     // `--` 之后才是 PROMPT：codex 有 `-i/--image <FILE>...` 这类可变参数选项，
     // profile.args 以它结尾时会把消息吞成文件名。
-    l.args.push("--".to_owned());
-    l.args.push(prompt.first_message.clone());
+    if let Some(message) = &prompt.first_message {
+        l.args.push("--".to_owned());
+        l.args.push(message.clone());
+    }
     Ok(l)
 }
 
@@ -209,5 +211,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn interactive_argv_exact() {
+        let staff = staff();
+        let p = profile("codex", "args = [\"-a\", \"never\"]\n");
+        let mut pr = prompt();
+        pr.first_message = None;
+        let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/codex"))).unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "-c",
+                "developer_instructions=\"## 成员规程\\n\\n你是 fe-dev。\"",
+                "-c",
+                "mcp_servers.crew.command=\"/opt/crew/bin/crew\"",
+                "-c",
+                "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
+                "-c",
+                "mcp_servers.crew.env.CREW_HOME=\"/home/u/.crew\"",
+                "-c",
+                "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
+                "--no-daemon",
+                "-a",
+                "never",
+            ]
+        );
     }
 }

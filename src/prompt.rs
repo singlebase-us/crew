@@ -36,6 +36,13 @@ pub const TOTAL_MAX_BYTES: usize = 96 * 1024;
 /// 首条消息内联任务全文的上限（Q4）；超过就只给路径。
 pub const TASK_INLINE_MAX_CHARS: usize = 16000;
 
+/// 前台交互模式下 `{report_to}` 的渲染值。规程模板可以被用户覆盖，没法删掉其中的
+/// `hc send` 那一行，所以让它渲染成一眼看得出不能发送的文字，再由「本次会话」段说明。
+pub const INTERACTIVE_REPORT_TO: &str = "<交互会话，没有回报地址>";
+
+/// 前台交互模式的「本次会话」段：覆盖规程里“任务在首条消息里”和“回报”两条。
+const INTERACTIVE_SESSION: &str = "这是用户在终端里直接打开的交互会话：没有首条任务消息，用户会在对话里给任务、提问题。\n\n- 规程里“任务在首条消息里”和“回报”两条不适用：结果、受阻和需要决定的事直接在对话里告诉用户，不执行 `hc send`。\n- 需要留交接时，按用户要求用 crew 的交接工具（MCP `crew_handoff_write`，或 `crew handoff`）保存。";
+
 /// 规程模板变量。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vars<'a> {
@@ -62,6 +69,9 @@ pub struct Input<'a> {
     pub project: &'a Project,
     /// 已按项目校验过的交接（`handoff::load` 的结果）。
     pub handoff: Option<&'a Handoff>,
+    /// 前台交互模式（`crew run` 不带 `--task`）：加「本次会话」段，`{report_to}` 渲染成
+    /// [`INTERACTIVE_REPORT_TO`]，`vars.report_to` 被忽略。
+    pub interactive: bool,
 }
 
 /// 读取规程模板：`<CREW_HOME>/protocol.md` 存在就用它，否则用内置模板。
@@ -91,22 +101,39 @@ pub fn unknown_placeholders(template: &str) -> Vec<String> {
     out
 }
 
-/// 组装系统提示。段顺序固定：成员规程 → 你的档案 → 你的记忆 → 上次交接（没有就省略）。
+/// 组装系统提示。段顺序固定：成员规程 →（交互模式）本次会话 → 你的档案 → 你的记忆 →
+/// 上次交接（没有就省略）。
 pub fn system_prompt(input: &Input) -> Result<String> {
-    let protocol = demote_headings(&render(input.protocol, &input.vars)?);
+    let vars = if input.interactive {
+        Vars {
+            report_to: INTERACTIVE_REPORT_TO,
+            ..input.vars.clone()
+        }
+    } else {
+        input.vars.clone()
+    };
+    let protocol = demote_headings(&render(input.protocol, &vars)?);
     let profile = match input.profile_md.trim() {
         "" => "（暂无档案）".to_owned(),
         text => demote_headings(text),
     };
     let (memory, memory_chars) = memory_section(input);
 
-    let mut sections = vec![
-        Section::new(
-            "成员规程",
-            "## 成员规程".to_owned(),
-            protocol,
+    let mut sections = vec![Section::new(
+        "成员规程",
+        "## 成员规程".to_owned(),
+        protocol,
+        PROTOCOL_MAX_CHARS,
+    )];
+    if input.interactive {
+        sections.push(Section::new(
+            "本次会话",
+            "## 本次会话".to_owned(),
+            INTERACTIVE_SESSION.to_owned(),
             PROTOCOL_MAX_CHARS,
-        ),
+        ));
+    }
+    sections.extend([
         Section::new(
             "你的档案",
             "## 你的档案".to_owned(),
@@ -120,7 +147,7 @@ pub fn system_prompt(input: &Input) -> Result<String> {
             MEMORY_MAX_CHARS,
         )
         .measured(memory_chars),
-    ];
+    ]);
     if let Some(handoff) = input.handoff {
         sections.push(Section::new(
             "上次交接",
@@ -441,6 +468,7 @@ mod tests {
                 today: date("2026-11-22"),
                 project: &self.project,
                 handoff: self.handoff.as_ref(),
+                interactive: false,
             }
         }
     }
@@ -593,6 +621,36 @@ mod tests {
         let path = first.strip_prefix("任务文件：").unwrap();
         assert!(Path::new(path).is_absolute(), "{first}");
         assert!(path.ends_with("rel/task.md"), "{first}");
+    }
+
+    #[test]
+    fn interactive_session_section_after_protocol() {
+        let f = Fixture::new();
+        let text = system_prompt(&Input {
+            interactive: true,
+            ..f.input()
+        })
+        .unwrap();
+        assert_eq!(
+            h2(&text),
+            [
+                "## 成员规程",
+                "## 本次会话",
+                "## 你的档案",
+                "## 你的记忆",
+                "## 上次交接（/home/u/app）"
+            ]
+        );
+        assert!(
+            text.contains(&format!("hc send {INTERACTIVE_REPORT_TO} ")),
+            "{text}"
+        );
+        assert!(!text.contains("t67"), "交互模式不应出现回报地址：{text}");
+        assert!(text.contains("不执行 `hc send`"), "{text}");
+        assert_eq!(placeholders(&text).count(), 0, "{text}");
+
+        let task_mode = system_prompt(&f.input()).unwrap();
+        assert!(!task_mode.contains("本次会话"), "{task_mode}");
     }
 
     #[test]

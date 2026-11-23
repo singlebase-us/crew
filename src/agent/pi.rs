@@ -24,8 +24,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push(utf8(&skill.dir)?.to_owned());
     }
     l.args.extend(profile.args.iter().cloned());
-    l.args.push("--".to_owned());
-    l.args.push(prompt.first_message.clone());
+    if let Some(message) = &prompt.first_message {
+        l.args.push("--".to_owned());
+        l.args.push(message.clone());
+    }
     Ok(l)
 }
 
@@ -78,7 +80,7 @@ mod tests {
         let staff = staff();
         for message in ["@notes.md 先读这个", "-p 不是参数", "--help"] {
             let mut pr = prompt();
-            pr.first_message = message.to_owned();
+            pr.first_message = Some(message.to_owned());
             let p = profile("pi", "args = [\"--offline\"]\n");
             let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
             let n = l.args.len();
@@ -115,6 +117,25 @@ mod tests {
                 "/home/u/.agents/skills/commit",
                 "--",
                 "任务文件：/w/task.md\n\n做 A。",
+            ]
+        );
+    }
+
+    #[test]
+    fn interactive_argv_exact() {
+        let staff = staff();
+        let p = profile("pi", "args = [\"--thinking\", \"high\"]\n");
+        let mut pr = prompt();
+        pr.first_message = None;
+        let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt",
+                "## 成员规程\n\n你是 fe-dev。",
+                "--no-skills",
+                "--thinking",
+                "high",
             ]
         );
     }

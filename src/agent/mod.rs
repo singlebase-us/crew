@@ -200,7 +200,8 @@ pub fn forbidden_arg(arg: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     pub system: String,
-    pub first_message: String,
+    /// `None`：前台交互模式，argv 末尾不带 `--` 和消息，用户在会话里自己输入。
+    pub first_message: Option<String>,
 }
 
 /// 拼参数需要、但不在 profile 里的上下文。全部由调用方（`run`）事先解析好，
@@ -403,7 +404,7 @@ pub(crate) mod tests {
     pub(crate) fn prompt() -> Prompt {
         Prompt {
             system: "## 成员规程\n\n你是 fe-dev。".to_owned(),
-            first_message: "任务文件：/w/task.md\n\n做 A。".to_owned(),
+            first_message: Some("任务文件：/w/task.md\n\n做 A。".to_owned()),
         }
     }
 
