@@ -416,7 +416,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 | `/api/lint` | lint 结果 | `crew lint --json` |
 | `/api/instances` | 在岗实例，`hc ls --json --label crew=1` 的原样输出（经 `src/hc.rs`） | — |
 
-员工不在当前项目可用时，单员工接口和 `crew staff <name>` 一样按不存在处理（404）。错误响应统一为 `{"error": "…", "hint": "…"}`：不存在 404，hc 失败 502，其他库错误 500。
+员工不在当前项目可用时，单员工接口和 `crew staff <name>` 一样按不存在处理（404）。错误响应统一为 `{"error": "…", "hint": "…"}`，状态码按 `ErrorKind` 映射：`NotFound` 404，`Invalid` / `Usage` 400（如员工名不合法），`Refused` 409（如交接头部与项目不符），`External` 502（hc 失败），`Io` / `Busy` 500。
 
 **安全校验**（每个请求，按顺序；任一不过就返回 4xx + `{"error","hint"}`，不执行任何库调用）：
 
@@ -431,7 +431,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；员工可用性、JSON 结构、交接原文读取在 `crew::staff`、`crew::memory`、`crew::handoff`；hc 调用在 `crew::hc::list_crew_instances`。CLI 接线在 `src/cli/serve.rs`。
 
 **验收**（`tests/serve_api.rs`，Sandbox 里起 `crew serve --port 0 --no-open`，从 stdout 读 URL，测试结束杀掉子进程）：
-`serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`。
+`serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`、`instances_hc_failure_returns_502`；单元测试 `serve::guard::tests::*`（Host 白名单、Origin、三种 token 来源）、`serve::token::tests::token_is_64_hex_and_differs`、`hc::tests::crew_instances_filter_by_label_and_pass_through`。
 
 ## 5. 测试策略
 

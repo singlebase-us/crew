@@ -7,6 +7,7 @@ mod lint;
 mod mcp;
 mod mem;
 mod run;
+mod serve;
 mod staff;
 
 use clap::{Parser, Subcommand};
@@ -85,6 +86,15 @@ enum Command {
     },
     /// Start a staff member in a new hc terminal
     Run(run::RunArgs),
+    /// Serve a read-only web UI on 127.0.0.1 (prints the URL with its token)
+    Serve {
+        /// Port to listen on; 0 lets the system pick one
+        #[arg(long, default_value_t = 7878)]
+        port: u16,
+        /// Do not try to open a browser
+        #[arg(long)]
+        no_open: bool,
+    },
 }
 
 pub fn run(cli: Cli) -> crew::Result<()> {
@@ -95,6 +105,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
         Command::Run(args) => run::run(args),
+        Command::Serve { port, no_open } => serve::run(port, no_open),
         Command::Hire {
             name,
             agent,

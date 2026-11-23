@@ -22,6 +22,7 @@ pub mod project;
 pub mod prompt;
 pub mod run;
 pub mod secrets;
+pub mod serve;
 pub mod skills;
 pub mod staff;
 
