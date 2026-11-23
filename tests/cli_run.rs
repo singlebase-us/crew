@@ -8,6 +8,7 @@ use crew::agent::codex::toml_basic_string;
 use crew::memory::Memory;
 use crew::project::{Project, project_key};
 use crew::prompt::{self, Input, Vars};
+use crew::promptfile::FileName;
 use std::path::PathBuf;
 
 const PROFILE_MD: &str = "# 前端工程师\n\n负责页面。\n";
@@ -108,6 +109,69 @@ fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
     .unwrap()
 }
 
+/// pi、claude 的系统提示参数值。unix 上是原文；原生 Windows 上是提示文件路径（PLAN §3.6），
+/// 同时断言文件内容与期望的系统提示逐字节相同。
+fn prompt_arg(sb: &Sandbox, instance: &str, interactive: bool) -> String {
+    let system = system_for(sb, instance, interactive);
+    if cfg!(windows) {
+        windows_prompt_path(sb, instance, &system)
+    } else {
+        system
+    }
+}
+
+/// claude 的系统提示参数名（原生 Windows 上读文件）。
+fn claude_prompt_flag() -> &'static str {
+    if cfg!(windows) {
+        "--append-system-prompt-file"
+    } else {
+        "--append-system-prompt"
+    }
+}
+
+/// 沙箱临时目录下 crew 写的提示文件（能解析的文件名），按写入时刻排序。
+fn prompt_files(sb: &Sandbox) -> Vec<(PathBuf, FileName)> {
+    let Ok(read) = std::fs::read_dir(sb.tmp_dir().join("crew")) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(PathBuf, FileName)> = read
+        .map(|e| e.unwrap().path())
+        .filter_map(|p| {
+            let name = FileName::parse(p.file_name()?.to_str()?)?;
+            Some((p, name))
+        })
+        .collect();
+    files.sort_by_key(|(_, name)| name.unix_ms);
+    files
+}
+
+/// 实例最新的提示文件路径，并核对内容。前台模式的文件在 agent 退出后已被删掉，
+/// 这时从假 agent 的 argv 取路径，用它复制下来的 `<日志>.prompt` 核对。
+fn windows_prompt_path(sb: &Sandbox, instance: &str, system: &str) -> String {
+    let path = match prompt_files(sb)
+        .into_iter()
+        .rfind(|(_, name)| name.instance == instance)
+    {
+        Some((path, _)) => {
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), system);
+            path.display().to_string()
+        }
+        None => {
+            let argv = agent_argv(sb);
+            let at = argv
+                .iter()
+                .position(|a| a.starts_with("--append-system-prompt"))
+                .expect("假 agent 的 argv 里有系统提示参数");
+            let copy = agent_log(sb).with_extension("log.prompt");
+            assert_eq!(std::fs::read_to_string(copy).unwrap(), system);
+            argv[at + 1].clone()
+        }
+    };
+    let expected_dir = sb.tmp_dir().join("crew");
+    assert_eq!(PathBuf::from(&path).parent(), Some(expected_dir.as_path()));
+    path
+}
+
 fn chrono_today() -> chrono::NaiveDate {
     crew::memory::today()
 }
@@ -147,7 +211,7 @@ fn expected_pi(sb: &Sandbox, instance: &str) -> Vec<String> {
         "PI_PROGRAM_STATUS=1".to_owned(),
         fake_agent().display().to_string(),
         "--append-system-prompt".to_owned(),
-        expected_system(sb, instance),
+        prompt_arg(sb, instance, false),
         "--".to_owned(),
         expected_first_message(sb),
     ]);
@@ -181,8 +245,8 @@ fn claude_argv() {
     let mut expected = hc_head(&sb, "fe-dev-repo");
     expected.extend([
         fake_agent().display().to_string(),
-        "--append-system-prompt".to_owned(),
-        expected_system(&sb, "fe-dev-repo"),
+        claude_prompt_flag().to_owned(),
+        prompt_arg(&sb, "fe-dev-repo", false),
         "--plugin-dir".to_owned(),
         plugin.display().to_string(),
         "--mcp-config".to_owned(),
@@ -257,8 +321,13 @@ fn name_dedup_against_live() {
     assert_eq!(out.json()["instance"], "fe-dev-repo-2");
     let calls = hc_calls(&sb);
     assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo-2")]);
-    // 系统提示里的实例名也是去重后的名字。
-    assert!(calls[1].iter().any(|a| a.contains("实例 `fe-dev-repo-2`")));
+    // 系统提示里的实例名也是去重后的名字。原生 Windows 上 argv 里是文件路径，
+    // expected_pi 已逐字节核对文件内容。
+    if cfg!(windows) {
+        assert!(expected_system(&sb, "fe-dev-repo-2").contains("实例 `fe-dev-repo-2`"));
+    } else {
+        assert!(calls[1].iter().any(|a| a.contains("实例 `fe-dev-repo-2`")));
+    }
 
     // 显式 --name 撞名时拒绝，不自动改名。
     let out = crew(&sb, &["--name", "fe-dev-repo"]);
@@ -446,7 +515,7 @@ fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
         "PI_PROGRAM_STATUS=1".into(),
         fake_agent().display().to_string(),
         "--append-system-prompt".into(),
-        system_for(sb, "fe-dev-repo", true),
+        prompt_arg(sb, "fe-dev-repo", true),
     ]
 }
 
@@ -637,4 +706,206 @@ fn codex_skill_outside_native_roots_refused() {
     assert!(out.stderr.contains("alpha"), "{}", out.stderr);
     assert!(out.stderr.contains(".agents/skills"), "{}", out.stderr);
     assert!(!sb.hc_log().exists(), "不应调用 hc");
+}
+
+/// Linux / macOS 上系统提示只走 argv（PLAN §3.6）：派活、前台、dry-run 都不在临时目录里写东西。
+#[cfg(unix)]
+#[test]
+fn linux_run_writes_no_prompt_file() {
+    let sb = sandbox("pi");
+    crew(&sb, &[]).assert_code(0);
+    crew(&sb, &["--dry-run", "--json"]).assert_code(0);
+    let fg = interactive_sandbox();
+    fg.run(&["run", "fe-dev"]).assert_code(0);
+    fg.run(&["run", "fe-dev", "--dry-run"]).assert_code(0);
+    for sb in [&sb, &fg] {
+        assert!(sb.tmp_dir().is_dir());
+        assert!(
+            !sb.tmp_dir().join("crew").exists(),
+            "Linux 不应写系统提示文件"
+        );
+    }
+}
+
+/// 原生 Windows：pi 的 `--append-system-prompt` 传文件路径，文件内容就是系统提示。
+#[cfg(windows)]
+#[test]
+fn windows_pi_prompt_file_matches_system_prompt() {
+    let sb = sandbox("pi");
+    let out = crew(&sb, &[]);
+    out.assert_code(0);
+    assert!(!out.stderr.contains("临时目录"), "{}", out.stderr);
+    let calls = hc_calls(&sb);
+    // expected_pi 经 prompt_arg 逐字节核对文件内容。
+    assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo")]);
+    let files = prompt_files(&sb);
+    assert_eq!(files.len(), 1, "{files:?}");
+    let (path, name) = &files[0];
+    assert_eq!(name.kind, crew::promptfile::Kind::Hc);
+    assert_eq!(name.instance, "fe-dev-repo");
+    assert!(calls[1].contains(&path.display().to_string()));
+    let system = expected_system(&sb, "fe-dev-repo");
+    assert!(
+        !calls[1].contains(&system),
+        "系统提示原文不应出现在命令行里"
+    );
+    let v = crew(&sb, &["--json", "--name", "fe-dev-2"]).json();
+    assert_eq!(v["prompt_bytes"], expected_system(&sb, "fe-dev-2").len());
+}
+
+/// 原生 Windows：claude 改用 `--append-system-prompt-file <路径>`。
+#[cfg(windows)]
+#[test]
+fn windows_claude_prompt_file_flag() {
+    let sb = sandbox("claude");
+    crew(&sb, &[]).assert_code(0);
+    let run = &hc_calls(&sb)[1];
+    let at = run
+        .iter()
+        .position(|a| a == "--append-system-prompt-file")
+        .expect("claude 用 -file 参数");
+    assert_eq!(run[at + 1], prompt_arg(&sb, "fe-dev-repo", false));
+    assert!(!run.iter().any(|a| a == "--append-system-prompt"));
+}
+
+/// 原生 Windows：系统提示里有凭据时 exit 1，只报段名和模式名，不写文件、不调 hc。
+#[cfg(windows)]
+#[test]
+fn windows_secret_in_prompt_refused_no_file_no_hc_call() {
+    let sb = sandbox("pi");
+    let token = format!("ghp_{}", "x".repeat(36));
+    sb.write_crew_file(
+        "staff/fe-dev/PROFILE.md",
+        &format!("# 前端\n\n手工写进来的 {token}\n"),
+    );
+    let out = crew(&sb, &[]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("档案"), "{}", out.stderr);
+    assert!(out.stderr.contains("GitHub token"), "{}", out.stderr);
+    assert!(out.stderr.contains("crew lint"), "{}", out.stderr);
+    assert!(!out.stderr.contains(&token), "不回显原文：{}", out.stderr);
+    assert!(prompt_files(&sb).is_empty());
+    assert!(!sb.hc_log().exists(), "不应调用 hc");
+}
+
+/// 原生 Windows：`hc run` 失败（exit 3）时 crew 删掉本次写的文件。
+#[cfg(windows)]
+#[test]
+fn windows_hc_failure_removes_prompt_file() {
+    let mut sb = sandbox("pi");
+    sb.set_env("FAKE_HC_EXIT", "1")
+        .set_env("FAKE_HC_EXIT_ON", "run");
+    let out = crew(&sb, &[]);
+    out.assert_code(3);
+    let calls = hc_calls(&sb);
+    assert_eq!(calls.len(), 2, "ls 成功、run 失败：{calls:?}");
+    let at = calls[1]
+        .iter()
+        .position(|a| a == "--append-system-prompt")
+        .unwrap();
+    assert!(
+        !PathBuf::from(&calls[1][at + 1]).exists(),
+        "失败后提示文件应被删掉"
+    );
+    assert!(prompt_files(&sb).is_empty());
+}
+
+/// 原生 Windows：dry-run 也写文件（`dry` 类，保留 1 小时），打印的 argv 里是它的路径。
+#[cfg(windows)]
+#[test]
+fn windows_dry_run_writes_prompt_file() {
+    let sb = sandbox("pi");
+    let out = crew(&sb, &["--dry-run", "--json"]);
+    out.assert_code(0);
+    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
+    let mut expected = vec![common::fake_hc().display().to_string()];
+    expected.extend(expected_pi(&sb, "fe-dev-repo"));
+    assert_eq!(argv, expected);
+    let files = prompt_files(&sb);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].1.kind, crew::promptfile::Kind::Dry);
+    assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc");
+}
+
+/// 原生 Windows：派活时删掉不在线、超过 10 分钟的 `hc` 类文件；在线的、新的、解析不了的不碰。
+#[cfg(windows)]
+#[test]
+fn windows_stale_prompt_file_of_dead_instance_removed() {
+    let mut sb = sandbox("pi");
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t1","name":"alive-x","state":"live"}]}"#,
+    );
+    let dir = sb.tmp_dir().join("crew");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ago = |min: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(min * 60);
+    let put = |name: &str, minutes: u64| {
+        let path = dir.join(name);
+        std::fs::write(&path, "旧提示").unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(ago(minutes)).unwrap();
+        path
+    };
+    let dead = put("hc-gone-x-1-1.md", 11);
+    let fresh = put("hc-gone-y-1-1.md", 9);
+    let live = put("hc-alive-x-1-1.md", 11);
+    let foreign = put("notes.md", 600);
+    crew(&sb, &[]).assert_code(0);
+    assert!(!dead.exists(), "不在线且超过 10 分钟的应被删掉");
+    for kept in [&fresh, &live, &foreign] {
+        assert!(kept.exists(), "{} 不应被删", kept.display());
+    }
+    // dry-run 拿不到在线名单，不碰 hc 类。
+    let dead2 = put("hc-gone-z-1-1.md", 11);
+    crew(&sb, &["--dry-run"]).assert_code(0);
+    assert!(dead2.exists());
+}
+
+/// 原生 Windows：`TEMP` 不在用户目录下只警告，照常启动。
+#[cfg(windows)]
+#[test]
+fn windows_temp_outside_profile_warns_and_starts() {
+    let mut sb = sandbox("pi");
+    let outside = sb.root().join("shared-tmp");
+    std::fs::create_dir_all(&outside).unwrap();
+    sb.set_env("TEMP", &outside).set_env("TMP", &outside);
+    let out = crew(&sb, &[]);
+    out.assert_code(0);
+    assert!(
+        out.stderr.contains(&format!(
+            "crew: 临时目录 {} 不在用户目录下，系统提示文件可能被其他用户读到",
+            outside.display()
+        )),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .contains("提示：把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(std::fs::read_dir(outside.join("crew")).unwrap().count(), 1);
+}
+
+/// 原生 Windows：前台 agent 退出后 crew 删掉提示文件，并透传退出码（PLAN §4.11 第 1 项）。
+#[cfg(windows)]
+#[test]
+fn windows_foreground_deletes_prompt_file_after_exit() {
+    let mut sb = interactive_sandbox();
+    sb.set_env("FAKE_AGENT_EXIT", "7");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(7);
+    let argv = agent_argv(&sb);
+    assert_eq!(argv, expected_interactive_pi(&sb)[6..]);
+    let path = PathBuf::from(argv.last().unwrap());
+    assert!(
+        path.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("fg-fe-dev-repo-")
+    );
+    assert!(!path.exists(), "agent 退出后提示文件应被删掉");
+    assert!(prompt_files(&sb).is_empty());
 }

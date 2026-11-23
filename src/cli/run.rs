@@ -58,6 +58,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         cwd,
         report_to: args.report_to,
         name: args.name,
+        dry_run: args.dry_run,
     };
 
     let plan = if args.dry_run {
@@ -94,7 +95,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
                 "crew: 以员工 {} 的身份在前台打开交互会话（项目 {}，系统提示 {} 字节）",
                 plan.staff, plan.project_key, plan.prompt_bytes
             );
-            let code = run::foreground(&plan.cwd, launch)?;
+            let code = run::foreground(&plan, launch)?;
             // 只有 Windows 走到这里（unix 上 exec 成功就不会返回）：透传 agent 的退出码。
             std::process::exit(code);
         }
