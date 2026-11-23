@@ -2,11 +2,13 @@
 
 crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr 的团队层**：herdr 管终端和进程，crew-rs 管员工是谁、会什么、记得什么、怎么上岗。命令行入口是 `crew`。
 
-状态：设计已定（2026-11-20），骨架阶段。
+状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）。
+
+架构图（一图一文件）：[入口](arch/01-entry.md) · [库往下：数据与进程](arch/02-lib-data-process.md) · [部署](arch/03-deploy.md) · [网页改记忆](arch/04-flow-edit-memory.md) · [桌面外壳启动](arch/05-flow-desktop-start.md)
 
 ## 决定
 
-1. **没有常驻服务。** 只有 CLI（`crew`）和 stdio MCP（`crew mcp`，由 agent 拉起）。核心逻辑写成库，以后如需网页再加 `crew serve`，不改业务逻辑。
+1. **没有常驻服务。** 入口是 CLI（`crew`）、stdio MCP（`crew mcp`，由 agent 拉起）和本机网页（`crew serve`）。`crew serve` 在前台运行，Ctrl-C 或关闭桌面外壳即退出；不做开机自启。三个入口都是薄壳，只调库，业务逻辑全部在库里。
 2. **只管员工，不管任务。** 任务放在 Kanzo 等外部工具；上岗时派活内容只是一段文字。
 3. **进程交给 herdr。** 上岗通过 `hc run` 启动，状态读取用 `hc get` / `hc wait`。crew-rs 不自己管 PTY。
 4. **数据全部在全局目录，项目里不放任何文件。** 不污染项目上下文，也不会让客户可见的仓库带上内部数据。
@@ -17,6 +19,24 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 9. **安全边界实话实说。** 员工与 crew 同一系统用户，绕过 CLI 直接改文件是拦不住的；crew 的把关只防误操作。crew 不做沙箱。
 10. **不管上岗产物。** 任务说明、报告、证据、日志都属于项目文件，由项目自己决定放哪；crew 不建 run 目录，也不保存它们。
 11. **固定 skill 一律是追加的，不屏蔽 agent 自己发现的 skill。** 员工能看到 agent 的全部用户级 skill，加上分给它的。**每个 skill 只读一次**：agent 自己会扫描的目录（pi：`~/.pi/agent/skills`、`~/.agents/skills`；claude：`~/.claude/skills`；codex：`~/.agents/skills`、`~/.codex/skills`）里已有同名 skill 时 crew 不再传，只把 agent 发现不了的（私有 skill、其他路径）用 pi 的 `--skill`、claude 的 `--plugin-dir` 追加。codex 不能按会话加载额外目录（只扫描 `~/.agents/skills`、`~/.codex/skills` 等固定位置，往项目里放软链又违反第 4 条），所以 codex 员工的 `skills` 只能引用这些目录里本来就有的 skill，crew 只校验、不传参数；私有 skill 和其他路径由 `crew lint` / `crew run` 拒绝。员工的 skill 与 agent 自带的同名但不是同一份（按真实路径比较，skillshare 的软链算同一份）时，agent 只会用自带的，`crew run` 在 stderr 提示、`crew lint` 报告。
+12. **人用网页，agent 用 CLI 和 MCP。** 网页覆盖人日常要做的事：查看员工、档案、记忆、交接、lint 和在岗实例，编辑记忆、档案、交接和 profile，招聘、归档。派活、看屏幕、发消息不进网页，仍由 Commander 用 `crew run` 和 hc 完成。CLI 是 Commander 和 pi 员工的接口，保持完整；`crew mcp` 只走 stdio，不提供 HTTP MCP，因为 HTTP 分不出调用者是哪个员工。
+13. **网页只监听 127.0.0.1。** 启动时生成随机 token，打印在 URL 里（首次访问后换成 HttpOnly cookie）；每个请求校验 token、`Host`、`Origin`，写请求另有同源和自定义头校验。写操作走库里已有的锁、凭据扫描和日志，命中凭据不回显原文。
+14. **crew 必须和数据、hc 在同一个系统里运行。** 浏览器或桌面外壳可以在别处（例如 Windows 上的外壳访问 WSL2 里的 `crew serve`），但不跨文件系统直接读写 `~/.crew`：9P（`\\wsl.localhost`）上文件锁和原子替换都不可靠（cc-switch 在这条路径上遇到过 `ReplaceFileW` 错误 50、SQLite 拿不到锁）。
+15. **桌面 App 只是外壳。** 放在本仓库 `desktop/`（独立 crate），负责窗口、托盘、更新、选运行位置（本机 / 某个 WSL 发行版）；启动 `crew serve --port 0 --no-open`，用 WebView 打开它在 stdout 打印的地址。外壳不含业务逻辑，不依赖库 crate `crew`，也不读写 `~/.crew`。
+16. **支持的平台**：Linux、macOS、Windows 原生、Windows + WSL2。原生 Windows 的数据目录是 `%USERPROFILE%\.crew`；同一台机器上原生和 WSL 是两份独立数据，外壳让用户选，不做同步。
+
+### 第 1、12–16 条的验证方式
+
+| 决定 | 验证 |
+|---|---|
+| 1 三个入口都是薄壳 | `src/serve/` 不写业务判断：接口返回的 JSON 与对应 CLI 的 `--json` 逐字段一致（`tests/serve_api.rs` 的 `*_matches_cli_json`、`tests/serve_write.rs` 的 `*_match_cli` / `*_listed_by_cli`） |
+| 1 前台运行、不常驻 | `crew serve --help` 没有 daemon / 自启类参数；`serve_prints_single_url_line` 起服务后杀掉子进程即结束 |
+| 12 网页不派活、不读屏、不发消息 | PLAN §4.0「S3 不做」的 `git grep` 检查无输出 |
+| 12 MCP 只走 stdio | `crew mcp --help` 没有端口参数；`src/mcp/` 只读写 stdin / stdout（`mcp::tests::stdout_only_protocol_lines`） |
+| 13 只监听 127.0.0.1 + 校验 | `tests/serve_api.rs`：`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`；`tests/serve_write.rs`：`write_without_origin_rejected`、`write_without_custom_header_rejected`、`memory_secret_refused_without_echo`；`serve::guard::tests::*` |
+| 14 不跨文件系统读写数据 | 外壳源码里没有数据目录路径：`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出（D1 验收） |
+| 15 外壳不含业务逻辑 | `cargo tree -p crew-desktop -e normal \| grep -w crew-rs` 无输出（外壳不依赖库 crate）；外壳拉起的命令行在 D1 测试里断言完整 argv |
+| 16 支持的平台 | Linux：根目录三条检查命令；Windows 原生：W1 验收（Windows 上三条检查命令全绿，`home::tests` 有 `%USERPROFILE%\.crew` 用例）；WSL2：D1 在 Windows 上实际打开一次（截图）；macOS：暂无专门验证，见 PLAN §4.0 |
 
 ## 目录
 
@@ -103,6 +123,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew lint` | 检查数据目录：字段、引用的 skill 是否存在、记忆超限、凭据 |
 | `crew agents` | 列出支持的 agent 与各自能力 |
 | `crew mcp` | stdio MCP：员工读自己的档案 / 记忆，写记忆，写交接 |
+| `crew serve [--port N] [--no-open]` | 本机网页（只绑 127.0.0.1，默认端口 7878，`--port 0` 由系统分配）：stdout 只打印一行带 token 的地址；人在网页上查看与编辑员工、记忆、交接，招聘、归档 |
 
 ## 与旧版 teamup 的关系
 
@@ -110,4 +131,4 @@ pinned = false                    # true 时员工不能改，只有人能改
 
 ## 以后再说
 
-网页与 `crew serve`；任务分级（`crew ask`）；`crew request` 申请帮手；从 teamup 迁移现有员工。
+任务分级（`crew ask`）；`crew request` 申请帮手；从 teamup 迁移现有员工；字体打包进二进制；原生 Windows 和 WSL 两份数据之间的迁移 / 同步；网页全文搜索的持久索引（现在的 `/` 只过滤员工列表；做全文搜索时，第一版在内存里按 mtime 重读，不落盘索引）。

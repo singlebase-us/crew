@@ -9,6 +9,9 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `src/lib.rs` 及其下的库模块 | 核心逻辑（crate `crew`） | 所有业务判断都写在这里 |
 | `src/main.rs`、`src/cli/` | CLI 薄壳 | 只做解析参数 → 调库 → 格式化输出，不写业务判断 |
 | `src/mcp/` | stdio MCP 薄壳 | 同上；工具实现只调用库函数 |
+| `src/serve/` | `crew serve` 的 HTTP 薄壳（PLAN §4.6–§4.9） | 同上；只做安全校验、路由、序列化，接口 JSON 复用对应命令的 `--json` 结构；每个请求先过 `serve::guard`，只绑 127.0.0.1 |
+| `web/` | 内嵌前端（`include_str!`） | 无 npm、无打包器、无 CDN；`web/vendor/` 只能由 `scripts/vendor-codemirror.sh` 生成，不手改 |
+| `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12） | 只管窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew` |
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
 | `src/hc.rs` | hc 客户端 | 只有这里可以调用 `hc` |
 | `src/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
@@ -16,7 +19,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |
 | `skills/teamup/` | Commander 操作手册（teamup skill），经 skillshare 软链分发 | 改 CLI 或数据格式时同步修改；命令和字段必须与 `crew --help` 一致 |
-| `docs/` | DESIGN、PLAN、QUESTIONS 与以后的 ADR | 定稿后的 DESIGN 只能由用户或 Commander 修改 |
+| `docs/` | DESIGN、PLAN、QUESTIONS、`arch/`（架构图，一图一文件）与以后的 ADR | 定稿后的 DESIGN 只能由用户或 Commander 修改 |
 
 只改分配给你的文件；需要改别的目录时，先回报 Commander。数据目录（`~/.crew`）和项目仓库里都不能放 crew 的运行产物（DESIGN 第 4、10 条）。
 
@@ -25,7 +28,8 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 ### 依赖
 
 - 只引入标准库做不好、或手写容易出错的 crate。允许的依赖和理由列在 `docs/PLAN.md` §2；新增依赖要先在 §2 写明理由和不选的替代方案，再改 `Cargo.toml`。
-- 不引入异步运行时（tokio 等）。不为一个函数引入一个 crate。测试专用的放进 `[dev-dependencies]`。
+- 主 crate（`crew-rs`）不引入异步运行时（tokio 等）。不为一个函数引入一个 crate。测试专用的放进 `[dev-dependencies]`。
+- **例外：`desktop/` 可以使用 tokio 和 Tauri；主 crate 仍然不行。** `desktop/` 的依赖同样先写进 PLAN §2 再改 `desktop/Cargo.toml`。验证：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
 - 提交时 `Cargo.lock` 要和 `Cargo.toml` 一起提交。
 
 ### 格式与静态检查
@@ -37,6 +41,14 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+- 这三条只检查主 crate，**不编译 `desktop/`**（它不在 `default-members`，Linux 上编译它要 webkit2gtk 系统库）。改了 `desktop/` 的提交另外要通过：
+
+  ```bash
+  cargo fmt --check -p crew-desktop
+  cargo clippy -p crew-desktop --all-targets -- -D warnings
+  cargo test -p crew-desktop
+  ```
 
 - 用默认的 rustfmt 配置，不加 `rustfmt.toml`。
 - 不用 `#[allow(...)]` 压警告来让 clippy 通过。确实需要的，写成 `#[expect(lint, reason = "…")]` 并说明原因。
