@@ -68,8 +68,8 @@ fn lists_project_staff_in_worktree_by_main_repo_path() {
     sb.add_staff(
         "be-dev",
         &format!(
-            "name = \"be-dev\"\ntitle = \"后端\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"{}\"]\n",
-            sb.repo().display()
+            "name = \"be-dev\"\ntitle = \"后端\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [{}]\n",
+            common::toml_str(sb.repo().display())
         ),
     );
     sb.commit_all("init");

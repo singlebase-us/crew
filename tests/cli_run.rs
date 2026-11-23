@@ -77,11 +77,7 @@ fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
 
 /// crew 自身的规范化绝对路径（规程里的 `{crew}`、MCP 注册的 command）。
 fn crew_exe() -> String {
-    common::crew_bin()
-        .canonicalize()
-        .unwrap()
-        .display()
-        .to_string()
+    common::canonical(&common::crew_bin()).display().to_string()
 }
 
 /// 用库函数独立算出期望的系统提示（无记忆、无交接）。
@@ -90,7 +86,7 @@ fn expected_system(sb: &Sandbox, instance: &str) -> String {
 }
 
 fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
-    let crew_exe = common::crew_bin().canonicalize().unwrap();
+    let crew_exe = common::canonical(&common::crew_bin());
     let project = Project::new(sb.repo(), sb.repo());
     prompt::system_prompt(&Input {
         protocol: prompt::BUILTIN_PROTOCOL,
@@ -177,7 +173,11 @@ fn claude_argv() {
     sb.write_crew_file("staff/fe-dev/skills/alpha/SKILL.md", "# alpha\n");
     crew(&sb, &[]).assert_code(0);
 
-    let plugin = sb.crew_home().join("cache/claude-plugin/fe-dev");
+    let plugin = sb
+        .crew_home()
+        .join("cache")
+        .join("claude-plugin")
+        .join("fe-dev");
     let mut expected = hc_head(&sb, "fe-dev-repo");
     expected.extend([
         fake_agent().display().to_string(),
@@ -197,10 +197,19 @@ fn claude_argv() {
     ]);
     assert_eq!(hc_calls(&sb), [ls_call(), expected]);
     assert!(plugin.join(".claude-plugin/plugin.json").is_file());
-    assert_eq!(
-        std::fs::read_link(plugin.join("skills/alpha")).unwrap(),
-        sb.crew_home().join("staff/fe-dev/skills/alpha")
-    );
+    let source = sb.crew_home().join("staff/fe-dev/skills/alpha");
+    if cfg!(windows) {
+        // 原生 Windows 上复制目录而不是建软链（PLAN §4.11 第 3 项）。
+        assert_eq!(
+            std::fs::read(plugin.join("skills/alpha/SKILL.md")).unwrap(),
+            std::fs::read(source.join("SKILL.md")).unwrap()
+        );
+    } else {
+        assert_eq!(
+            std::fs::read_link(plugin.join("skills/alpha")).unwrap(),
+            source
+        );
+    }
 }
 
 #[test]
@@ -308,6 +317,10 @@ fn dry_run_prints_argv_no_hc_call() {
     assert_eq!(argv, expected);
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc（包括 ls）");
 
+    // 原生 Windows 上文本模式的形状由 W1c 定（PLAN §4.11 第 2 项），这里只验 unix。
+    if cfg!(windows) {
+        return;
+    }
     // 文本模式：一条可直接复制执行的 shell 命令（含换行的参数在单引号里跨行）。
     // 把开头的 hc 换成 printf 交给 sh 执行，按 NUL 切开后必须逐字等于期望的 argv。
     let out = crew(&sb, &["--dry-run"]);
@@ -472,7 +485,7 @@ fn interactive_execs_agent_without_message() {
     let cwd = std::fs::read_to_string(agent_log(&sb).with_extension("log.cwd")).unwrap();
     assert_eq!(
         cwd.trim_end(),
-        sb.repo().canonicalize().unwrap().display().to_string()
+        common::canonical(sb.repo()).display().to_string()
     );
     let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
     assert!(env.lines().any(|l| l == "CREW_STAFF=fe-dev"), "{env}");
@@ -565,7 +578,11 @@ fn extra_mcp_pi_extension() {
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
     let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
-    let ext = sb.crew_home().join("cache/pi-extension/fe-dev.js");
+    let ext = sb
+        .crew_home()
+        .join("cache")
+        .join("pi-extension")
+        .join("fe-dev.js");
     let mut expected = vec![common::fake_hc().display().to_string()];
     let mut pi = expected_pi(&sb, "fe-dev-repo");
     // 固定 skill 改为追加式后不再有 --no-skills；`-e` 排在 agent 参数末尾、首条消息之前，

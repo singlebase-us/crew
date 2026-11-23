@@ -438,12 +438,15 @@ mod tests {
             let mut pinned = entry("0002", "pinned 的一条");
             pinned.pinned = true;
             Fixture {
-                project: Project::new("/home/u/app-wt/feat", "/home/u/app"),
+                project: Project::new(
+                    crate::testutil::native("/home/u/app-wt/feat"),
+                    crate::testutil::native("/home/u/app"),
+                ),
                 memory: Memory {
                     entries: vec![entry("0001", "用 command ls"), pinned],
                 },
                 handoff: Some(Handoff {
-                    project_root: PathBuf::from("/home/u/app"),
+                    project_root: crate::testutil::native("/home/u/app"),
                     body: "# 进度\n做完 A。\n\n## 剩余\n- B".to_owned(),
                 }),
                 profile: "# 前端工程师\n\n负责页面。\n\n## 擅长\n- React".to_owned(),
@@ -495,7 +498,10 @@ mod tests {
                 "## 成员规程",
                 "## 你的档案",
                 "## 你的记忆",
-                "## 上次交接（/home/u/app）"
+                &format!(
+                    "## 上次交接（{}）",
+                    crate::testutil::native_str("/home/u/app")
+                )
             ]
         );
         // 块内标题平移到 ### 起，所以全文只有这四个二级标题。
@@ -542,9 +548,9 @@ mod tests {
         let mut expired = entry("00e1", "已过期的条目");
         expired.until = Some(date("2026-11-21"));
         let mut other = entry("00e2", "其他项目的条目");
-        other.project = Some("/home/u/other".to_owned());
+        other.project = Some(crate::testutil::native_str("/home/u/other"));
         let mut main_repo = entry("00e3", "主仓库路径的条目");
-        main_repo.project = Some("/home/u/app".to_owned());
+        main_repo.project = Some(crate::testutil::native_str("/home/u/app"));
         f.memory.entries.extend([expired, other, main_repo]);
 
         let text = system_prompt(&f.input()).unwrap();
@@ -645,7 +651,10 @@ mod tests {
                 "## 本次会话",
                 "## 你的档案",
                 "## 你的记忆",
-                "## 上次交接（/home/u/app）"
+                &format!(
+                    "## 上次交接（{}）",
+                    crate::testutil::native_str("/home/u/app")
+                )
             ]
         );
         assert!(
@@ -665,15 +674,16 @@ mod tests {
         let f = Fixture::new();
         let text = system_prompt(&f.input()).unwrap();
         assert_eq!(placeholders(&text).count(), 0, "{text}");
+        let app = crate::testutil::native_str("/home/u/app");
         for needle in [
-            "`fe-dev`（前端工程师）",
-            "实例 `fe-dev-app`",
-            "项目根 `/home/u/app`",
-            "hc send t67 ",
-            "/opt/crew/bin/crew mem fe-dev add",
-            "--project /home/u/app]",
+            "`fe-dev`（前端工程师）".to_owned(),
+            "实例 `fe-dev-app`".to_owned(),
+            format!("项目根 `{app}`"),
+            "hc send t67 ".to_owned(),
+            "/opt/crew/bin/crew mem fe-dev add".to_owned(),
+            format!("--project {app}]"),
         ] {
-            assert!(text.contains(needle), "缺少 {needle}：\n{text}");
+            assert!(text.contains(&needle), "缺少 {needle}：\n{text}");
         }
         // 内置模板只用已知占位符，并在约 1.5KB 内。
         assert!(unknown_placeholders(BUILTIN_PROTOCOL).is_empty());
