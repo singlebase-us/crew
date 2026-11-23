@@ -93,6 +93,9 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 | `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
 | `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖 |
+| `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
+
+**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1 移植时再接 `BCryptGenRandom` 或改用 `getrandom`。
 
 明确**不引入**：
 
@@ -386,6 +389,49 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 - 验收：报告里附上各客户端的输出。不能做的项要说明原因。
 
 **P5 合并判据**：T5.1–T5.3 通过；T5.4 有证据或有书面说明。
+
+### 4.6 S1 demo：`crew serve`
+
+第一个只读网页 demo，用来在浏览器里验证方向；不是 S1 的最终交付（SSE、Markdown 渲染、`crew` 无参数打开网页都不在内）。
+
+**命令**：`crew serve [--port N] [--no-open]`
+
+- 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。
+- 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>`，之后立即 flush；其余信息写 stderr。
+- 不带 `--no-open` 时尝试打开浏览器：Linux `xdg-open`；WSL（`/proc/sys/kernel/osrelease` 含 `microsoft`）优先 `wslview`，再退回 `explorer.exe`；macOS `open`；Windows `explorer`。打开器的 stdout / stderr 一律丢弃，失败只在 stderr 警告，服务继续运行。
+- 前台运行，Ctrl-C 退出。请求在单线程里逐个处理（demo 的并发只有一个浏览器标签）。
+- 「当前项目」= `crew serve` 启动时的 cwd，和 CLI 一致；启动时探测一次。
+
+**接口**（全部 `GET`，其他方法 405；JSON 结构直接复用对应命令的 `--json` 输出，不另造字段）：
+
+| 路径 | 内容 | 对应命令 |
+|---|---|---|
+| `/` | `web/index.html` | — |
+| `/app.css`、`/app.js` | 内嵌前端 | — |
+| `/api/staff` | 员工列表 | `crew staff --json` |
+| `/api/staff/<name>` | 单个员工 | `crew staff <name> --json` |
+| `/api/staff/<name>/memory` | 全部记忆条目（含 `injected`） | `crew mem <name> list --all --json` |
+| `/api/staff/<name>/profile` | PROFILE.md 原文，`text/markdown`；没有该文件时 404 | — |
+| `/api/staff/<name>/handoff` | 当前项目交接文件原文（含头部行），`text/markdown`；没有交接时 404 | — |
+| `/api/lint` | lint 结果 | `crew lint --json` |
+| `/api/instances` | 在岗实例，`hc ls --json --label crew=1` 的原样输出（经 `src/hc.rs`） | — |
+
+员工不在当前项目可用时，单员工接口和 `crew staff <name>` 一样按不存在处理（404）。错误响应统一为 `{"error": "…", "hint": "…"}`：不存在 404，hc 失败 502，其他库错误 500。
+
+**安全校验**（每个请求，按顺序；任一不过就返回 4xx + `{"error","hint"}`，不执行任何库调用）：
+
+1. `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，否则 403（防 DNS rebinding）。
+2. 有 `Origin` 时必须等于 `http://` + 该 `Host`，否则 403（防跨站页面读接口）；`Origin: null` 同样拒绝。
+3. token：URL query 的 `token`、请求头 `X-Crew-Token`、或 cookie `crew_token_<port>` 三者之一与启动 token 相等（定长比较），否则 401。
+   - 选 cookie：首次打开带 `?token=` 的 URL 时，服务端回 `302 Location: /` 并下发 `Set-Cookie: crew_token_<port>=…; HttpOnly; SameSite=Strict; Path=/`，地址栏和浏览历史里不再留 token，前端 `fetch` 也不用自己带头。cookie 不区分端口，所以名字带上端口，几个 `crew serve` 同时开不会互相覆盖。`X-Crew-Token` 留给 curl 和测试。
+4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'self'`（前端无内联脚本、无 CDN）。
+
+**前端**：`web/index.html`、`web/app.css`、`web/app.js`，`include_str!` 嵌入二进制，无 npm / 打包器 / CDN。主题 A（暗）与 AL（亮），默认跟随 `prefers-color-scheme`，顶栏按钮手动切换并存进 `localStorage`。左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 交接 / lint。Markdown 用 `<pre>` 原样显示。键盘：`j` / `k` 上下选员工，`/` 聚焦搜索。
+
+**分层**：`src/serve/` 只做请求解析、校验、路由、序列化；员工可用性、JSON 结构、交接原文读取在 `crew::staff`、`crew::memory`、`crew::handoff`；hc 调用在 `crew::hc::list_crew_instances`。CLI 接线在 `src/cli/serve.rs`。
+
+**验收**（`tests/serve_api.rs`，Sandbox 里起 `crew serve --port 0 --no-open`，从 stdout 读 URL，测试结束杀掉子进程）：
+`serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`。
 
 ## 5. 测试策略
 
