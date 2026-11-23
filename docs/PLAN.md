@@ -46,6 +46,9 @@ src/
   secrets.rs        凭据扫描（所有写入都要调用）
   handoff.rs        交接：按段提取、清除语义、轮转、读写
   skills.rs         skill 名 → 目录解析
+  bundled.rs        crew 自带的 skill：include_bytes! 清单、版本、内容哈希（SK1，§4.13）
+  skillinstall.rs   自带 skill 的状态分类、安装、升级、卸载（SK1，§4.13）
+  host.rs           当前系统的描述：Linux / macOS / Windows / WSL · <发行版>（SK1，§4.13）
   prompt.rs         系统提示 + 首条消息组装、标题平移、长度上限
   agent/mod.rs      AgentKind 能力表；Launch { program, args, env }
   agent/pi.rs       pi 参数拼接
@@ -57,7 +60,7 @@ src/
   mcp/mod.rs        JSON-RPC stdio 循环（泛型 BufRead/Write，便于测试）
   mcp/tools.rs      工具定义与分发，只调用库函数
   main.rs           clap 定义、退出码映射
-  cli/{staff,hire,run,mem,handoff,lint,agents,mcp,serve}.rs   各子命令的薄壳：参数 → 库调用 → 输出
+  cli/{staff,hire,run,mem,handoff,lint,agents,mcp,serve,skills}.rs   各子命令的薄壳：参数 → 库调用 → 输出
   serve/{mod,guard,token,open}.rs   HTTP 薄壳（§4.6–§4.9）：校验、路由、序列化，只调库
 web/                内嵌前端（include_str!）；vendor/ 由 scripts/vendor-codemirror.sh 生成
 desktop/            Tauri 桌面外壳（D1，§4.12）：独立 crate crew-desktop，不在 default-members
@@ -150,7 +153,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 ### 3.1 退出码与输出
 
 - 退出码：`0` 成功；`1` 校验失败 / 拒绝；`2` 用法错误（clap）；`3` 外部命令失败（hc、git、agent 二进制找不到）。
-- stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
+- stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem log`、`agents`、`lint`、`run`、`skills`）都支持 `--json`。
 - 错误格式是 `crew: <问题>` 加一行 `提示：<下一步怎么做>`。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。
 
 ### 3.2 数据写入
@@ -295,6 +298,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | W0 | 实测 Windows 原生 hc，列出与 Linux 版的差异（§4.10），已完成（2026-11-23） | — | — |
 | W1 | crew 库原生 Windows 移植（§4.11）：W1a Windows 编译与测试基础 → W1b 系统提示文件 → W1c 环境变量走 `hc connect` → W1d 命令行预算与 codex；Linux / macOS 行为不变 | W0 | 与 D1 的 Linux / WSL 部分并行 |
 | D1 | `desktop/` Tauri 外壳：本机模式 + WSL 模式（§4.12） | S1；Windows 本机模式还依赖 W1 | Linux / WSL 模式现在就能做 |
+| SK | 安装 crew 自带的 skill（§4.13，DESIGN 第 18 条）：SK1 库 → SK2 `crew skills` → SK3 网页 | S2（SK3）；原生 Windows 的测试用 W1a 的 `scripts/win-test.sh` | 与 W1b–W1d、D1 并行 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
 
@@ -879,6 +883,199 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - Linux 本机模式、Windows + WSL 模式各实际打开一次（截图）；W1 完成后补 Windows 本机模式。
   - 关闭窗口后没有残留的 `crew serve`（WSL 模式在发行版里 `pgrep -f 'crew serve'` 为空）。
   - 把外壳配置里的 crew 路径改成不存在的文件，窗口显示错误和提示，不崩溃。
+
+### 4.13 SK：安装 crew 自带的 skill
+
+DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一键把 crew 的 skill 装给 claude、codex、pi，全平台可用。现状是 `skills/teamup/` 经 skillshare 软链分发（`~/.config/skillshare/skills/teamup -> <仓库>/skills/teamup`，再链进 `~/.agents/skills`、`~/.claude/skills`），只在有仓库和 skillshare 的开发机上成立。
+
+#### 自带哪些 skill，内容怎么进二进制
+
+- **第一版只有 `teamup`**（Commander 手册）。员工不需要 skill：成员规程、档案、记忆、交接在上岗时进系统提示（DESIGN「启动适配」），记忆工具 pi 用 `crew mem`、claude / codex 用 `crew mcp`，工具说明自带。以后要加的 skill 在清单里加一项即可，接口、标记格式、状态都按「多个 skill」设计。
+- **嵌入**：新模块 `src/bundled.rs`，每个文件一条 `include_bytes!`：
+
+  ```rust
+  pub struct BundledFile { pub path: &'static str, pub bytes: &'static [u8] }  // path 用 `/` 分隔的相对路径
+  pub struct BundledSkill { pub name: &'static str, pub files: &'static [BundledFile] }
+  pub const SKILLS: &[BundledSkill] = &[BundledSkill { name: "teamup", files: &[
+      BundledFile { path: "SKILL.md", bytes: include_bytes!("../skills/teamup/SKILL.md") },
+  ] }];
+  ```
+
+  不选 `include_dir` 之类的 crate：现在只有一个文件，为它引入 crate 不划算（§2 原则）；清单漏文件由测试发现（`bundled::tests::teamup_files_match_repo_dir` 遍历 `skills/teamup/`，和清单逐个比对路径与字节）。不选运行时读仓库路径：装好的 crew 不一定有仓库，WSL 里的 crew 也读不到 Windows 上的仓库。
+- **版本号**：取 `SKILL.md` frontmatter 的 `version`（现在是 `2.2.0`），运行时解析（`BundledSkill::version()`）。另算**内容哈希** `BundledSkill::hash()`：按路径排序，对每个文件的「路径 + `\0` + 字节长度 + `\0` + 字节」做 64 位 FNV-1a，格式与 `crate::version::of_bytes` 相同（`<总字节数>-<16 位十六进制>`）。只用来判断「是不是同一份」，不是安全边界，理由同 §2「文件版本号不引入 crate」。
+- **改内容必须升版本**：`bundled::tests::content_hash_pinned_to_version` 把 `(版本, 哈希)` 写死在测试里；内容变了而版本没变就失败，提示「改了 skills/teamup 就把 SKILL.md 的 version 升一级，并更新这个测试里的哈希」。这样「同版本、不同内容」不会发到用户手里；万一出现（例如本地改了仓库再编译），状态按内容哈希判断，仍然算可升级。
+- **凭据**：内容在编译时就固定，不在运行时扫描；`bundled::tests::bundled_files_have_no_secrets` 对每个文件跑 `secrets::scan`，结果必须为空。这是 AGENTS.md「写入前过凭据扫描」在这里的落实方式：被写的内容只能是这几份常量。
+
+#### 装到哪
+
+一个**安装目录**对应一组 agent，按目录装，不按 agent 装：
+
+| 安装目录 | 服务的 agent | 说明 |
+|---|---|---|
+| `<home>/.agents/skills/<name>` | pi、codex | 两者都扫描这里（DESIGN 第 11 条），装一份两个 agent 都能读到 |
+| `<home>/.claude/skills/<name>` | claude | claude 只扫描这里 |
+
+- `<home>` 是 `std::env::home_dir()`：Linux、macOS、WSL 是 `$HOME`；原生 Windows 是 `%USERPROFILE%`（`C:\Users\u\.agents\skills\teamup`）。不跟随 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 等变量（和第 11 条的扫描目录一致，见 DESIGN「以后再说」）。
+- **不写 `~/.pi/agent/skills`、`~/.codex/skills`**：pi 同时扫描 `~/.pi/agent/skills` 和 `~/.agents/skills`，codex 同时扫描 `~/.agents/skills` 和 `~/.codex/skills`；写两处就会让同一个 agent 读到两份（违反第 11 条「每个 skill 只读一次」）。所以每个 agent 只有一个安装目录，pi 和 codex 共用一个。
+- **重复检查**：安装目录里还没有这个 skill，但这一组 agent 的其他扫描目录（`AgentKind::native_skill_dirs` 去掉安装目录）里已有同名条目（不管是什么来源）时，状态是 `duplicate`，拒绝安装，提示「<路径> 已有同名 skill，pi 会读到两份；删掉它或保留它、不用 crew 装」。安装目录里已经装好、其他目录又出现同名的，状态照常，另在 `duplicate_of` 里给出路径，网页显示警告。
+- 安装目录、agent 配置目录写在 `src/agent/mod.rs`（只有它知道各 agent 的目录名）：`AgentKind::skill_install_dir(user_home) -> PathBuf`、`AgentKind::config_dir(user_home) -> PathBuf`（`~/.pi`、`~/.claude`、`~/.codex`）。`skillinstall` 按 `skill_install_dir` 把 agent 分组。
+
+#### 检测哪些 agent 装了
+
+一个 agent 算「检测到」，只要满足其一：
+
+1. 二进制找得到：`CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 覆盖变量，或 PATH 上有（新增 `AgentKind::locate(path_env) -> Option<PathBuf>`，复用 `find_in_path` 的规则，**不**像 `capability()` 那样执行 `--version`：状态页每次刷新都调用，不该起子进程）；
+2. 配置目录存在（`AgentKind::config_dir`）。
+
+两条取「或」：外壳在 WSL 里用 `wsl.exe --exec` 拉起 `crew serve`，不加载 shell 配置，nvm 装的 pi / codex 往往不在 PATH 上（§4.12），只看 PATH 会漏；只看目录又会漏掉刚装、还没运行过的 agent。JSON 里给出依据（`via: "path" | "dir"`），网页显示出来，判断错了用户看得到。一个安装目录下只要有一个 agent 被检测到，它就是「一键安装」的目标。
+
+#### 怎么装
+
+- **复制，不建软链**。软链在原生 Windows 上要开发者模式或管理员权限（W1a 已经把 claude 插件目录改成复制，§4.11 第 1 项）；软链的目标还得是一个长期存在的路径，而自带 skill 的来源是二进制本身，没有这样的路径。各平台只有一条代码路径。
+- **标记文件** `<安装目录>/<name>/.crew-skill.json`（数据格式，见报告「需要用户拍板」）：
+
+  ```json
+  {"schema": 1, "name": "teamup", "version": "2.2.0", "hash": "<装进去的内容哈希>",
+   "files": ["SKILL.md"], "crew_version": "0.0.1", "installed_at": "2026-11-24T10:00:00+08:00"}
+  ```
+
+  `files` 是 crew 写进去的文件（`/` 分隔的相对路径），卸载和「被改过」的判断都只看它和目录里的实际文件。未知字段忽略（以后加字段不让旧 crew 误判成外来内容）；`schema` 大于 1 时当作「新版本 crew 装的」（状态 `newer`），不升级也不卸载。
+- **原子安装**（新增 `fsutil::stage_dir`、`fsutil::swap_dir`，只有 fsutil 写盘）：
+  1. 在安装目录下建 `.crew-staging-<pid>-<rand>/<name>/`，写入全部文件和标记，逐个 `sync_all`，再 fsync 目录。多一层 `<name>/`，是为了让暂存期间 `<安装目录>/.crew-staging-…/SKILL.md` 不存在，扫描「`<目录>/<skill>/SKILL.md`」的 agent 不会把暂存目录当成一个 skill；放在安装目录里，是为了保证和目标在同一个文件系统上，rename 才是原子的（安装目录本身是指向别处的软链时也一样）。
+  2. 新装：`rename(<暂存>/<name>, <安装目录>/<name>)`。rename 之前再检查一次目标不存在；并发时目标被别人先建好，rename 失败（目录非空）或覆盖空目录，报「目标刚被占用，重新查看状态后再试」。
+  3. 升级：先 `rename(<name>, .crew-staging-…/old)`，再把新目录 rename 到位，最后删掉暂存目录。两次 rename 之间 skill 短暂缺席（毫秒级），不会出现半新半旧的目录。崩溃在中间时，下一次 `crew skills` 的任何子命令都把 `.crew-staging-*` 里带合法标记的内容删掉（只删 crew 自己的前缀和标记，其他一律不碰），目标缺席就按「未装」处理。
+  4. 失败时删掉暂存目录再返回。
+  5. 不加锁：只在人操作时运行，暂存名唯一，最坏情况是两次安装中的一次报「目标刚被占用」；不在安装目录里留锁文件。
+- **原生 Windows**：rename 目录时，里面有文件被占用（例如 agent 正在读 `SKILL.md`）会失败，报错提示「关掉正在使用这个 skill 的 agent 后重试」，暂存目录照样清理。
+- **不在 `crew run`、`crew serve` 启动时自动安装或升级**：用户全局目录只在用户明确操作时写（DESIGN 第 18 条）。`crew skills` 不需要 `~/.crew`，也不创建它。
+
+#### 状态
+
+对每个「自带 skill × 安装目录」分类（`skillinstall::classify`，纯函数：输入是目录项的元数据、标记内容、实际文件的哈希，以及自带的版本和哈希；不读真实 home）：
+
+| `status` | 网页 | 判断 | install | uninstall |
+|---|---|---|---|---|
+| `missing` | 未装 | 目标不存在，其他扫描目录没有同名 | 安装 | 无事可做（成功，`action: "absent"`） |
+| `duplicate` | 别处已有同名 | 目标不存在，同组 agent 的其他扫描目录有同名 | **拒绝** | 无事可做 |
+| `current` | 已装最新 | 有标记，实际内容哈希 = 标记哈希 = 自带哈希 | 不动（`unchanged`） | 删除 |
+| `outdated` | 可升级 | 有标记，实际内容哈希 = 标记哈希 ≠ 自带哈希，且标记版本不高于自带版本 | 升级 | 删除 |
+| `newer` | 已装更新的版本 | 有标记，标记版本高于自带版本（semver 比较），或 `schema` 大于 1 | 不动（`skipped`，不降级） | 删除（内容未改过时） |
+| `modified` | 装过、被改过 | 有标记，但实际文件与 `files` 不一致或哈希不等于标记哈希 | **拒绝** | **拒绝** |
+| `foreign` | 被其他来源占用 | 目标存在但不是带合法标记的普通目录：软链（包括 skillshare 的）、没有标记的目录、文件、标记解析不了 | **拒绝** | **拒绝**（不带 `--agent` 时它根本不是卸载目标：默认只卸带 crew 标记的） |
+
+- `foreign` 时给出 `occupied_by`：目标是软链且安装目录里的 `.skillshare-manifest.json` 的 `managed` 里有这个名字 → `"skillshare"`；其他软链 → `"symlink"`（附 `link_target`）；其余 → `"dir"` 或 `"file"`。只读 skillshare 的清单，不调用 skillshare、不改它的配置。提示：skillshare —「这个 skill 由 skillshare 分发；要改用 crew 安装，先在 skillshare 里停用它（例如 `skillshare target <目标> --add-exclude teamup` 后 `skillshare sync`），再点安装」；其他 —「<路径> 不是 crew 装的，crew 不会覆盖；不需要它时自己删掉或改名后再装」。
+- `modified` 的提示：「<路径> 是 crew 装的，但之后被改过；要保留改动，删掉里面的 .crew-skill.json，它就成了你自己的副本；要换回 crew 的版本，先自己删掉这个目录」。
+- **没有 `--force`**：外来内容和改过的副本一律由用户自己处理（可逆：以后要加时只加参数，不改格式）。
+- 安装、卸载里「拒绝」的目标不影响同一次操作的其他目标。
+
+#### 当前是哪个系统
+
+只装到 crew 所在系统里的 agent（DESIGN 第 14、18 条）。新模块 `src/host.rs`：`host::describe(os, osrelease, wsl_distro) -> Host`（纯函数，Linux 上也测 Windows、macOS、WSL 的分支），`Host { os: "linux" | "macos" | "windows", label, home }`；`label` 为 `Linux`、`macOS`、`Windows`，或 WSL 时的 `WSL · <WSL_DISTRO_NAME>`（内核版本串含 `microsoft` 判为 WSL，和 `src/serve/open.rs` 同一规则；变量缺失时写 `WSL`）。调用处传 `std::env::consts::OS`、`/proc/sys/kernel/osrelease` 的内容、`WSL_DISTRO_NAME`。
+
+- CLI 的人读输出第一行是 `系统：<label>（<home>）`；`--json` 的 `host` 字段同样给出。
+- 网页 Skill 页顶部固定一行：「这里的安装只作用于 **WSL · Ubuntu**（`/home/u`）里的 claude、codex、pi。Windows 上的 agent 要用原生 Windows 版 crew 安装：在桌面外壳的托盘菜单里切换到「本机」后再装一次。」原生 Windows 上反过来说 WSL。路径一律显示绝对路径，Windows 上是 `C:\Users\…`，WSL 上是 `/home/…`，用户一眼能分出是哪边。
+- 外壳不需要改：它已经能切换运行位置（§4.12），每个位置各有一个 `crew serve`，各装各的。
+
+#### CLI：`crew skills`
+
+```
+crew skills [status] [--json]
+crew skills install [--agent pi|claude|codex]... [--json]
+crew skills uninstall [--agent pi|claude|codex]... [--json]
+```
+
+- 名字：现有 CLI 没有 `skills` 子命令，`--skill` 只出现在 `crew hire`（员工的固定 skill）。`crew skills` 的 help 写明「crew 自带的 skill（teamup）的安装状态、安装、卸载；员工的固定 skill 用 crew hire --skill / profile.toml」，避免混淆。不带子命令等同 `status`。
+- `--agent`：选安装目录，`pi`、`codex` 都映射到 `~/.agents/skills`，同时给两个只装一次。不带 `--agent` 时：install 用检测到 agent 的安装目录，一个都没检测到时 exit 1，提示「用 --agent 指定，例如 crew skills install --agent claude」；uninstall 用所有带 crew 标记的安装目录。显式给了 `--agent` 而 agent 没检测到，照样装（目录不存在就建），stderr 提示「没有检测到 <agent>，仍装到 <路径>」。
+- 退出码：全部目标成功（含 `unchanged`、`skipped`、`absent`）为 0；有目标被拒绝为 1，被拒绝的目标各在 stderr 写一条 `crew: …` + `提示：…`，其他目标照常处理；IO 失败为 1（`ErrorKind::Io`）。`crew skills` 不调外部命令，没有 exit 3。
+- 人读输出（stdout）：
+
+  ```
+  系统：WSL · Ubuntu（/home/u）
+  teamup 2.2.0
+    /home/u/.agents/skills/teamup   pi codex   已装最新
+    /home/u/.claude/skills/teamup   claude     被其他来源占用（skillshare）
+  ```
+
+- `status --json`：
+
+  ```json
+  {"host": {"os": "linux", "label": "WSL · Ubuntu", "home": "/home/u"},
+   "agents": [{"name": "pi", "detected": true, "via": "dir"}, …],
+   "skills": [{"name": "teamup", "version": "2.2.0", "hash": "…",
+     "targets": [{"dir": "/home/u/.agents/skills", "path": "/home/u/.agents/skills/teamup",
+       "agents": ["pi", "codex"], "detected": true, "status": "current",
+       "installed_version": "2.2.0", "occupied_by": null, "link_target": null,
+       "duplicate_of": null, "hint": null}]}]}
+  ```
+
+  `agents[].via` 为 `"path"`、`"dir"` 或 `null`（没检测到）；`targets[].hint` 在 `duplicate`、`modified`、`foreign` 时给出上面的提示文字。
+- `install --json` / `uninstall --json`：`{"host": …, "results": [{"skill", "path", "agents", "action", "status", "error", "hint"}]}`。`action`：install 为 `installed | upgraded | unchanged | skipped | refused`，uninstall 为 `removed | absent | refused`；`status` 是操作之后的状态；`error`、`hint` 只在 `refused` 或失败时非空。
+- 库入口（`src/skillinstall.rs`）：`status(env: &InstallEnv) -> Result<Report>`、`install(env, targets: Option<&[AgentKind]>) -> Result<Outcome>`、`uninstall(env, targets) -> Result<Outcome>`。`InstallEnv { user_home, path_env, host }` 由壳从进程环境构造，测试直接构造临时目录。CLI 壳在 `src/cli/skills.rs`，只解析参数和格式化输出。
+
+#### HTTP
+
+| 方法 | 路径 | 请求体 | 成功 | 说明 |
+|---|---|---|---|---|
+| GET | `/api/skills` | — | 200，与 `crew skills status --json` 相同 | 网页 Skill 页 |
+| POST | `/api/skills/install` | `{agents?: ["pi"\|"claude"\|"codex", …]}` | 200，与 `crew skills install --json` 相同 | 省略 `agents` = 检测到的；一个都没检测到时 409 + hint |
+| POST | `/api/skills/uninstall` | `{agents?: […]}` | 200，与 `crew skills uninstall --json` 相同 | 省略 = 所有带 crew 标记的 |
+
+- 写接口走 §4.7 的全部写请求校验（Origin、`X-Crew-Request: 1`、JSON、体积），请求体 `deny_unknown_fields`，未知 agent 名 400。
+- 单个目标被拒绝不是请求失败：仍是 200，拒绝原因在 `results[].error/hint` 里，和 CLI 的 JSON 一致（CLI 另外以 exit 1 表示）。
+- 不需要 `If-Match`：操作本身先重新分类再写，`foreign` / `modified` 永远不被覆盖，并发的结果最多是一次「目标刚被占用」。
+- 不经 `StaffLock`（不碰员工数据），不写记忆日志。
+- MCP 不加（MCP 已冻结，DESIGN 第 12 条：agent 用 CLI）。
+
+#### 网页
+
+- 顶栏在「＋ 招聘」左边加按钮「Skill」，打开 hash 路由 `#skills`，主区域显示 Skill 页（不是弹层：要看的信息较多，可以直接链接）。页面加载时取一次 `/api/skills`；有 `outdated` 时按钮上显示圆点。
+- 页面内容从上到下：
+  1. 系统说明行（见上「当前是哪个系统」）。
+  2. 检测到的 agent：`pi ✓（目录）`、`claude ✓（PATH）`、`codex —`。
+  3. 每个 skill 一张卡片：名字、自带版本；每个安装目录一行：绝对路径、服务的 agent、状态标签（未装 / 已装最新 / 可升级 / 已装更新的版本 / 别处已有同名 / 被改过 / 被其他来源占用）、`hint` 原文、行内按钮（未装、可升级时「安装」/「升级」；带 crew 标记且未改过时「卸载」）。
+  4. 主按钮「一键安装到检测到的 agent」（POST `/api/skills/install` 不带 `agents`）。全部已是最新或都被占用时按钮置灰，并说明原因。
+- 安装不二次确认（可以卸载撤回）；卸载要确认，确认框里写出要删除的绝对路径。操作完成后用返回的 `results` 刷新表格，被拒绝的行在 toast 里显示「错误 + 提示」。
+- 前端不做状态判断，只显示服务端的 `status` 和 `hint`。
+
+#### 子任务
+
+| 子任务 | 内容 | 依赖 | 规模 | 建议 |
+|---|---|---|---|---|
+| SK1 | 库：`src/bundled.rs`、`src/host.rs`、`src/skillinstall.rs`，`fsutil::stage_dir` / `swap_dir`，`AgentKind::skill_install_dir` / `config_dir` / `locate`，单元测试 | — | M–L | senior-be：状态分类和原子替换是正确性敏感的部分 |
+| SK2 | CLI：`src/cli/skills.rs`、`tests/cli_skill_install.rs`；`skills/teamup/SKILL.md` §1 加一行 `crew skills status`，同时把它的 `version` 升到 `2.3.0` 并更新 `content_hash_pinned_to_version` 里的哈希；AGENTS.md「目录归属」的 `skills/teamup/` 一行在 SK2 合并时去掉「目前经 skillshare 软链分发」；Windows 用例经 `scripts/win-test.sh` | SK1 | M | junior-be：输入输出本节都已写清 |
+| SK3 | 网页：`src/serve/` 三个路由、`web/` 的 Skill 页、`tests/serve_api.rs` / `tests/serve_write.rs` 用例 | SK2（JSON 结构以 CLI 为准）、S2 | M | junior-be；前端交互由 Commander 截图验收 |
+
+每个子任务一个分支、单独合并，三条检查命令和 `scripts/win-test.sh` 都要通过。SK 与 W1b–W1d 没有共同文件（`src/agent/mod.rs` 只新增函数），可以并行；和 W1d 同时改 `src/agent/mod.rs` 时由后合并的一方解决冲突。
+
+#### 验收
+
+测试一律在临时目录里：单元测试用 `tempfile` 建假的 home，集成测试经 `Sandbox`（unix 设 `HOME`，Windows 设 `USERPROFILE`），从不碰真实的 `~/.agents`、`~/.claude`、`~/.codex`、`~/.pi`。集成测试放在新文件 `tests/cli_skill_install.rs`：现有的 `tests/cli_skills.rs` 测的是 DESIGN 第 11 条（固定 skill 只读一次），两件事分开，免得以后改一边误伤另一边。
+
+- 单元测试：
+  - `bundled::tests::teamup_files_match_repo_dir`（`#[cfg(unix)]`：靠编译时的 `CARGO_MANIFEST_DIR` 找仓库目录，交叉到 Windows 后这个路径不存在）、`bundled::tests::version_read_from_frontmatter`、`bundled::tests::content_hash_pinned_to_version`、`bundled::tests::bundled_files_have_no_secrets`；
+  - `host::tests::wsl_label_uses_distro_name`、`host::tests::windows_and_macos_labels`、`host::tests::wsl_without_distro_env_says_wsl`；
+  - `agent::tests::skill_install_dirs_per_agent`（pi、codex → `.agents/skills`，claude → `.claude/skills`，home 从参数传入，含 Windows 写法）；
+  - `skillinstall::tests::pi_and_codex_share_agents_dir`、`skillinstall::tests::classify_table`（上面状态表的每一行各一个样例）、`skillinstall::tests::skillshare_symlink_reported_as_skillshare`、`skillinstall::tests::marker_unknown_fields_ignored_and_future_schema_is_newer`、`skillinstall::tests::detected_by_path_or_config_dir`、`skillinstall::tests::upgrade_replaces_whole_dir`、`skillinstall::tests::leftover_staging_cleaned_only_with_marker`；
+  - `fsutil::tests::stage_then_swap_dir_is_atomic_rename`。
+- 集成测试（`tests/cli_skill_install.rs`）：
+  - 内容与标记：`install_writes_files_and_marker`（文件逐字节等于 `skills/teamup/` 的内容，标记的 `name`、`version`、`hash`、`files` 逐字段相等）、`install_leaves_no_temp_dirs`（安装目录里只剩 `teamup`）、`install_does_not_create_crew_home`（`CREW_HOME` 指向不存在的目录，装完仍不存在）；
+  - 只装一份：`install_once_into_agents_dir_for_pi_and_codex`（`--agent pi --agent codex` 只写 `~/.agents/skills/teamup`，`~/.pi/agent/skills`、`~/.codex/skills` 下没有任何新文件）、`install_refused_when_pi_dir_has_same_name`（预置 `~/.pi/agent/skills/teamup`，exit 1、stderr 含 `提示：`，`~/.agents/skills` 下没有 `teamup`）；
+  - 检测与默认目标：`install_defaults_to_detected_agents`（只建 `~/.claude`，只装进 `~/.claude/skills`）、`install_without_detected_agent_exits_1_with_hint`；
+  - 不碰外来内容（每个都比对操作前后目录树逐字节相同、软链目标不变）：`install_refuses_foreign_dir_untouched`、`install_refuses_symlink_untouched`（`#[cfg(unix)]`，并预置 `.skillshare-manifest.json`，断言 `occupied_by` 是 `skillshare`）、`install_refuses_modified_crew_copy`、`uninstall_leaves_foreign_untouched`、`uninstall_refuses_modified_crew_copy`；
+  - 升级与卸载：`install_upgrades_outdated_copy`（预置旧版本标记和旧内容）、`install_does_not_downgrade_newer`、`second_install_is_unchanged`、`uninstall_removes_only_marked_dir`（同一安装目录里的其他 skill 不动）；
+  - JSON：`status_json_shape`、`install_json_shape`（完整字段集，结构变化视为接口变更）；
+  - 原生 Windows（`#[cfg(windows)]`，经 `scripts/win-test.sh`）：`windows_installs_under_userprofile`（装进 `%USERPROFILE%\.agents\skills\teamup`，`host.os` 是 `windows`）。
+- `tests/serve_api.rs`：`skills_status_matches_cli_json`；`tests/serve_write.rs`：`skills_install_matches_cli`、`skills_uninstall_matches_cli`、`skills_install_without_custom_header_rejected`、`skills_install_unknown_agent_400`。
+- 人工（SK3 验收，Commander 截图）：Linux 上打开 Skill 页一键安装；Windows + WSL 外壳里分别在 WSL 和本机（W1 完成后）各装一次，系统说明行和路径与实际一致。
+
+#### 风险与未验证项
+
+- 原生 Windows 上 pi、claude、codex 是否扫描 `%USERPROFILE%\.agents\skills`、`%USERPROFILE%\.claude\skills` 未实测（Windows 上没装这三个 agent，§4.11 风险）；crew 装对了位置不代表 agent 能读到。
+- 各 agent 扫描 skill 目录时是否跳过 `.` 开头的目录、是否递归未逐一实测：暂存目录多套一层 `<name>/`，只扫一层的 agent 不会把它当成 skill；会递归的 agent 在安装那几毫秒里可能看到第二份。
+- 本机现状：`~/.agents/skills/teamup`、`~/.claude/skills/teamup` 都是 skillshare 的软链（指向仓库），`crew skills` 会显示「被其他来源占用（skillshare）」，一键安装不会生效，直到用户在 skillshare 里停用 teamup（见报告「需要用户拍板」）。
+- skillshare 的 `sync` 在 merge 模式下会不会把 crew 装的普通目录当成「本地 skill」收进它的源目录（`skillshare collect`）或在 `--force` 时覆盖，未实测；crew 下次查看状态时会如实显示（`foreign` 或 `modified`），不会误删。
+- 检测依据「配置目录存在」可能误判（卸载 agent 后目录还在），只会多装一份不被读取的 skill，网页上能看到依据。
+- 标记格式（`.crew-skill.json`、`schema: 1`）一经发出就要长期兼容；`schema`、未知字段的处理规则就是为此定的。
 
 ## 5. 测试策略
 
