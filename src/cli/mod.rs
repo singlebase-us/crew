@@ -44,27 +44,39 @@ enum Command {
     },
     /// Create a new staff member, or import one from a directory
     Hire {
+        /// Staff name: lowercase letter first, then a-z 0-9 - _, at most 16 chars; with --from, must match profile.name
         name: Option<String>,
+        /// Coding agent the staff member runs on
         #[arg(long, value_enum)]
         agent: Option<hire::AgentArg>,
+        /// Job title shown in crew staff and the system prompt
         #[arg(long)]
         title: Option<String>,
+        /// Where the staff member is available; project needs at least one --project
         #[arg(long, value_enum)]
         scope: Option<hire::ScopeArg>,
+        /// Project path or glob for scope = project (repeatable; made absolute)
         #[arg(long = "project")]
         projects: Vec<String>,
+        /// Model passed to the agent, e.g. provider/id
         #[arg(long)]
         model: Option<String>,
+        /// Staff member who reviews this one's work
         #[arg(long = "reviews-to")]
         reviews_to: Option<String>,
+        /// Pinned skill: name or absolute path (repeatable; added on top of the agent's own skills)
         #[arg(long = "skill")]
         skills: Vec<String>,
+        /// Extra MCP server by name, defined in the staff's mcp.toml or config.toml [mcp.*] (repeatable; added on top of the agent's own MCP servers)
         #[arg(long = "mcp")]
         mcp: Vec<String>,
+        /// Raw argument appended to the agent command line (repeatable)
         #[arg(long = "arg")]
         args: Vec<String>,
+        /// Import profile.toml + PROFILE.md (+ memory.toml) from this directory
         #[arg(long)]
         from: Option<PathBuf>,
+        /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
     },
