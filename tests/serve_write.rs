@@ -845,7 +845,7 @@ fn archive_moves_dir_and_hides_from_list() {
         stamp.chars().all(|c| c.is_ascii_digit() || c == '-'),
         "{dir}"
     );
-    let archived = sb.crew_home().join("archive/staff").join(dir);
+    let archived = sb.crew_home().join("archive").join("staff").join(dir);
     assert_eq!(res["archived_to"], archived.display().to_string());
     assert_eq!(
         std::fs::read_to_string(archived.join("memory.toml")).unwrap(),

@@ -90,6 +90,17 @@ pub fn canonical(path: &Path) -> PathBuf {
     path
 }
 
+/// 一个不存在、与沙箱无关的绝对路径（「别的项目」）。原生 Windows 上 `/elsewhere` 不是绝对路径。
+#[cfg(windows)]
+pub const ELSEWHERE: &str = "C:/elsewhere";
+#[cfg(not(windows))]
+pub const ELSEWHERE: &str = "/elsewhere";
+
+/// 写成 TOML 基本字符串（含引号）：Windows 路径里的 `\` 要转义。
+pub fn toml_str(value: impl std::fmt::Display) -> String {
+    toml::Value::String(value.to_string()).to_string()
+}
+
 pub struct Sandbox {
     _tmp: tempfile::TempDir,
     home: PathBuf,

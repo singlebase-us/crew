@@ -262,7 +262,10 @@ fn unavailable_staff_refused_no_hc_call() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"/elsewhere\"]\n",
+        &format!(
+            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [{}]\n",
+            common::toml_str(common::ELSEWHERE)
+        ),
     );
     std::fs::write(task_path(&sb), TASK).unwrap();
     let out = crew(&sb, &[]);
@@ -519,7 +522,10 @@ fn interactive_unavailable_staff_refused() {
     let mut sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"/elsewhere\"]\n",
+        &format!(
+            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [{}]\n",
+            common::toml_str(common::ELSEWHERE)
+        ),
     );
     sb.set_env("CREW_PI", fake_agent());
     sb.set_env("FAKE_AGENT_NO_WAIT", "1");
@@ -593,7 +599,7 @@ fn codex_skill_outside_native_roots_refused() {
     let skills = sb.root().join("skills");
     sb.write_crew_file(
         "config.toml",
-        &format!("skill_paths = [\"{}\"]\n", skills.display()),
+        &format!("skill_paths = [{}]\n", common::toml_str(skills.display())),
     );
     std::fs::create_dir_all(skills.join("alpha")).unwrap();
     std::fs::write(skills.join("alpha/SKILL.md"), "# alpha\n").unwrap();

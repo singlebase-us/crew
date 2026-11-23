@@ -316,8 +316,8 @@ fn reports_invalid_absolute_skill_basename() {
     sb.add_staff(
         "fe-dev",
         &format!(
-            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nskills = [\"{}\"]\n",
-            skill.display()
+            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nskills = [{}]\n",
+            common::toml_str(skill.display())
         ),
     );
 

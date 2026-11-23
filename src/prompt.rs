@@ -607,12 +607,19 @@ mod tests {
 
     #[test]
     fn first_message_has_task_path_line() {
-        let msg = first_message(Path::new("/w/task.md"), "- 以短横线开头的任务\n").unwrap();
-        assert_eq!(msg, "任务文件：/w/task.md\n\n- 以短横线开头的任务");
+        let task = crate::testutil::native("/w/task.md");
+        let msg = first_message(&task, "- 以短横线开头的任务\n").unwrap();
+        assert_eq!(
+            msg,
+            format!("任务文件：{}\n\n- 以短横线开头的任务", task.display())
+        );
 
         let long = "字".repeat(TASK_INLINE_MAX_CHARS + 1);
-        let msg = first_message(Path::new("/w/task.md"), &long).unwrap();
-        assert_eq!(msg.lines().next().unwrap(), "任务文件：/w/task.md");
+        let msg = first_message(&task, &long).unwrap();
+        assert_eq!(
+            msg.lines().next().unwrap(),
+            format!("任务文件：{}", task.display())
+        );
         assert!(!msg.contains(&long));
         assert!(msg.contains("16001"), "{msg}");
 
@@ -620,7 +627,7 @@ mod tests {
         let first = msg.lines().next().unwrap();
         let path = first.strip_prefix("任务文件：").unwrap();
         assert!(Path::new(path).is_absolute(), "{first}");
-        assert!(path.ends_with("rel/task.md"), "{first}");
+        assert!(Path::new(path).ends_with("rel/task.md"), "{first}");
     }
 
     #[test]

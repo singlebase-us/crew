@@ -16,3 +16,8 @@ pub fn native_str(unix: &str) -> String {
         unix.to_owned()
     }
 }
+
+/// 写成 TOML 基本字符串（含引号）：Windows 路径里的 `\` 要转义。
+pub fn toml_str(value: &str) -> String {
+    toml::Value::String(value.to_owned()).to_string()
+}

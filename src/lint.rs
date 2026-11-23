@@ -386,12 +386,13 @@ mod tests {
 
     #[test]
     fn project_header_requires_absolute_path() {
-        assert!(has_project_header(
-            "<!-- crew:project /home/u/app -->\n\nbody\n"
-        ));
+        let app = crate::testutil::native_str("/home/u/app");
+        assert!(has_project_header(&format!(
+            "<!-- crew:project {app} -->\n\nbody\n"
+        )));
         assert!(!has_project_header("body only\n"));
         assert!(!has_project_header("<!-- crew:project relative/path -->\n"));
         assert!(!has_project_header("<!-- crew:project /home/u/app\n"));
-        assert!(has_project_header("<!-- crew:project /home/u/app -->"));
+        assert!(has_project_header(&format!("<!-- crew:project {app} -->")));
     }
 }

@@ -111,6 +111,7 @@ mod tests {
         assert!(err.message().contains("\"skills\""), "{}", err.message());
         assert!(Config::parse("skill_paths = [\"./x\"]").is_err());
         assert!(Config::parse("skill_paths = [\"~user/x\"]").is_err());
-        assert!(Config::parse("skill_paths = [\"~\", \"~/a\", \"/opt/s\"]").is_ok());
+        let opt = crate::testutil::toml_str(&crate::testutil::native_str("/opt/s"));
+        assert!(Config::parse(&format!("skill_paths = [\"~\", \"~/a\", {opt}]")).is_ok());
     }
 }

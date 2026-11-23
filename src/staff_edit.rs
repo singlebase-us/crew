@@ -374,7 +374,7 @@ mod tests {
             title: " 资深前端 ".to_owned(),
             model: Some(" ".to_owned()),
             scope: Scope::Project,
-            projects: vec!["/home/u/app".to_owned(), " ".to_owned()],
+            projects: vec![crate::testutil::native_str("/home/u/app"), " ".to_owned()],
             reviews_to: None,
             skills: Vec::new(),
             mcp: Vec::new(),
@@ -414,7 +414,10 @@ mod tests {
         assert_eq!(saved.agent, Agent::Pi);
         assert_eq!(saved.title, "资深前端");
         assert_eq!(saved.model, None);
-        assert_eq!(saved.projects, vec!["/home/u/app".to_owned()]);
+        assert_eq!(
+            saved.projects,
+            vec![crate::testutil::native_str("/home/u/app")]
+        );
         assert_eq!(Profile::load(&path).unwrap(), saved);
 
         let err = edit_profile(&f.home, &f.name(), edit(), &v0).unwrap_err();

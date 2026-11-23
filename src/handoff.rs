@@ -474,13 +474,14 @@ mod tests {
         let f = fixture();
         fsutil::create_dir_all(&f.paths.handoffs_dir()).unwrap();
         let current = f.paths.handoff(f.project.key()).unwrap();
-        let text = render(Path::new("/home/u/other-project"), "旧的交接。");
+        let other = crate::testutil::native("/home/u/other-project");
+        let text = render(&other, "旧的交接。");
         fsutil::write_atomic(&current, text.as_bytes()).unwrap();
 
         let err = load(&f.paths, &f.project).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
         assert!(err.hint().contains("撞 key"), "{}", err.hint());
-        assert!(err.message().contains("/home/u/other-project"));
+        assert!(err.message().contains(&other.display().to_string()));
         assert!(
             err.message()
                 .contains(&f.project.root().display().to_string())

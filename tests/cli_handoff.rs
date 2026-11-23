@@ -25,7 +25,9 @@ fn key(sb: &Sandbox) -> String {
 
 fn handoff_path(sb: &Sandbox) -> PathBuf {
     sb.crew_home()
-        .join("staff/fe-dev/handoffs")
+        .join("staff")
+        .join("fe-dev")
+        .join("handoffs")
         .join(format!("{}.md", key(sb)))
 }
 

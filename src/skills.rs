@@ -376,11 +376,16 @@ mod tests {
             ]
         );
 
-        let config = Config::parse("skill_paths = [\"~/mine\", \"/opt/skills\"]").unwrap();
+        let opt = crate::testutil::native("/opt/skills");
+        let config = Config::parse(&format!(
+            "skill_paths = [\"~/mine\", {}]",
+            crate::testutil::toml_str(&opt.display().to_string())
+        ))
+        .unwrap();
         let resolver = Resolver::from_config("/c/staff/a/skills", &config, home);
         assert_eq!(
             resolver.search_paths(),
-            &[PathBuf::from("/home/u/mine"), PathBuf::from("/opt/skills")]
+            &[PathBuf::from("/home/u/mine"), opt]
         );
     }
 
