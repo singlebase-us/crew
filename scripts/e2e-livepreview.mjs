@@ -139,10 +139,20 @@ async function openStaff(name) {
   await page.evaluate((n) => { location.hash = `#staff/${n}`; }, name);
   await page.waitForFunction((n) => state.detail && state.detail.name === n && state.detail.docs, name);
 }
-async function enterEditor(mode = "实时预览") {
-  await page.click(`.doc-bar .seg button:text-is("${mode}")`);
-  await page.waitForSelector(".cm-host .cm-content");
-}
+// 档案 / 交接只有实时预览一种视图，打开 tab 就是编辑器。
+const waitEditor = () => page.waitForSelector(".cm-host .cm-content");
+// 编辑整块（.doc-pane）在主区域（.body）的内容框里左右留白之差。
+const centerGap = () => page.evaluate(() => {
+  const body = document.querySelector("main .body.doc-body");
+  const pane = document.querySelector(".doc-pane");
+  if (!body || !pane) return null;
+  const cs = getComputedStyle(body);
+  const b = body.getBoundingClientRect();
+  const r = pane.getBoundingClientRect();
+  const left = r.left - (b.left + parseFloat(cs.paddingLeft));
+  const right = (b.right - parseFloat(cs.paddingRight)) - r.right;
+  return { left, right, width: r.width };
+});
 const waitNotDirty = () => page.waitForFunction(() => !state.detail.docs.profile.buf || state.detail.docs.profile.buf === state.detail.docs.profile.text);
 
 try {
@@ -150,10 +160,27 @@ try {
   await openStaff("alice");
   await page.click('.tabs button:has-text("档案")').catch(() => {});
 
-  // 默认编辑模式是实时预览；Ctrl/⌘+E 进入。
+  // 只有实时预览：打开档案就是编辑器，没有视图切换按钮。
+  await waitEditor();
+  check("打开档案直接是实时预览编辑器", (await page.$(".doc-pane .cm-host .cm-editor")) !== null);
+  check("打开时编辑器不抢焦点，光标虽在开头，第一行 # 仍隐藏",
+    !(await page.evaluate(() => activeView.hasFocus)) && (await lineWith("标题一")) === "标题一", visible(await lineWith("标题一")));
+  check("页面上没有视图切换按钮（阅读 / 实时预览 / 源码）",
+    (await page.$$(".seg, [data-mode]")).length === 0 &&
+      (await page.$$eval("main button", (bs) => bs.filter((b) => /^(阅读|实时预览|源码)$/.test(b.textContent.trim())).length)) === 0);
+  check("没有未保存改动时保存按钮置灰", await page.isDisabled("#save-btn"));
+  const wideGap = await centerGap();
+  check("宽窗口：编辑器容器水平居中（左右留白差 ≤ 2px）", wideGap && wideGap.left > 2 && Math.abs(wideGap.left - wideGap.right) <= 2, JSON.stringify(wideGap));
+  check("宽窗口：编辑整块宽度在 760–820px", wideGap && wideGap.width >= 760 && wideGap.width <= 820, JSON.stringify(wideGap));
+  const before5 = (await page.evaluate(() => localStorage.getItem("crew-editor-mode")));
   await page.keyboard.press("Control+e");
-  await page.waitForSelector(".cm-host.live .cm-content");
-  check("Ctrl+E 进入实时预览（默认编辑模式）", await page.$(".cm-host.live") !== null);
+  await page.waitForTimeout(100);
+  check("Ctrl+E 不再切换视图，也不写 crew-editor-mode", (await page.$(".doc-pane .cm-host .cm-editor")) !== null && before5 === null &&
+    (await page.evaluate(() => localStorage.getItem("crew-editor-mode"))) === null);
+  await page.setViewportSize({ width: 820, height: 820 });
+  const narrowGap = await centerGap();
+  check("窄窗口：编辑整块占满主区域（左右留白都是 0）", narrowGap && Math.abs(narrowGap.left) <= 1 && Math.abs(narrowGap.right) <= 1, JSON.stringify(narrowGap));
+  await page.setViewportSize({ width: 1400, height: 820 });
 
   // 字节保真：编辑器里的文本与磁盘逐字节相同。
   check("LF：编辑器文本与磁盘逐字节相同", (await editorText()) === fs.readFileSync(aliceMd, "utf8"));
@@ -215,16 +242,6 @@ try {
   await page.waitForFunction(() => state.detail.docs.profile.text.includes("普通项改"));
   check("LF：改一处 → 保存，只有那一处变", fs.readFileSync(aliceMd, "utf8") === ALICE.replace("普通项", "普通项改"));
 
-  // 源码模式：显示全部标记和行号，选择存 localStorage。
-  await page.click('.doc-bar .seg button:text-is("源码")');
-  await page.waitForSelector(".cm-host.source .cm-lineNumbers");
-  await cursorToEnd();
-  check("源码模式显示全部标记", (await lineWith("标题一")) === "# 标题一" && (await lineWith("粗体")).includes("**粗体**"));
-  check("源码模式的选择存进 localStorage", (await page.evaluate(() => localStorage.getItem("crew-editor-mode"))) === "source");
-  await shot("5-source-mode.png");
-  await page.click('.doc-bar .seg button:text-is("实时预览")');
-  await page.waitForSelector(".cm-host.live .cm-content");
-
   // 409：读取之后磁盘被别处改了。
   const external = ALICE.replace("标题一", "标题一（CLI 改过）");
   fs.writeFileSync(aliceMd, external);
@@ -250,7 +267,7 @@ try {
   check("点 wikilink 切到 bob", (await page.textContent("#staff .row.sel .name")) === "bob" && (await page.evaluate(() => location.hash)) === "#staff/bob");
 
   // CRLF 文件。
-  await enterEditor();
+  await waitEditor();
   check("CRLF：编辑器文本与磁盘逐字节相同", (await editorText()) === BOB);
   const bobBefore = fs.readFileSync(bobMd);
   const bobMtime = fs.statSync(bobMd).mtimeMs;
@@ -268,15 +285,27 @@ try {
   await page.waitForFunction(() => state.detail.docs.profile.text.includes("第二行改"));
   check("CRLF：改一处 → 保存，只有那一处变", fs.readFileSync(bobMd, "utf8") === BOB.replace("第二行", "第二行改"));
 
+  // 交接不存在：直接是空编辑器（带占位提示），输入后保存即新建。
+  await page.click('.tabs button:has-text("交接")');
+  await waitEditor();
+  check("交接不存在时显示空编辑器和新建提示",
+    (await editorText()) === "" && /保存后新建/.test(await page.textContent(".cm-host .cm-placeholder")));
+  await page.evaluate(() => activeView.focus());
+  await page.keyboard.type("- 下一步：补测试");
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => state.detail.docs.handoff.exists);
+  check("在同一个编辑器里新建交接", (await page.evaluate(() => state.detail.docs.handoff.text)).includes("- 下一步：补测试") &&
+    (await page.$(".doc-pane .cm-host .cm-editor")) !== null);
+  await page.click('.tabs button:has-text("档案")');
+  await waitEditor();
+
   // 亮色主题截图。
   await openStaff("alice");
-  await enterEditor();
+  await waitEditor();
   await cursorToEnd();
   await page.click("#theme");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await shot("8-live-light.png");
-  await page.click('.doc-bar .seg button:text-is("阅读")');
-  await shot("9-read-light.png");
 
   const csp = await page.evaluate(() => window.__csp);
   check("没有 CSP 违规", csp.length === 0 && !consoleErrors.some((e) => /Content Security Policy/i.test(e)), csp.join("; "));
