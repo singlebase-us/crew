@@ -11,8 +11,11 @@ const state = {
   instError: null,
   lint: [],           // /api/lint
   selected: null,     // 员工名
+  view: "staff",      // 主区域显示什么：staff 详情 / skills（PLAN §4.13）
   tab: "profile",
   detail: null,       // { name, info, etag, memory, docs: {profile, handoff}, log }
+  skills: null,       // /api/skills 的报告；null = 还没拿到
+  skillsError: null,
 };
 
 const DOC_KINDS = ["profile", "handoff"];
@@ -367,11 +370,12 @@ async function loadDoc(name, kind) {
 }
 
 async function select(name, { force = false } = {}) {
-  if (state.selected === name && state.detail && !force) return;
+  if (state.view === "staff" && state.selected === name && state.detail && !force) return;
   if (state.selected !== name && !confirmDiscard()) {
     if (state.selected) history.replaceState(null, "", `#staff/${state.selected}`);
     return;
   }
+  state.view = "staff";
   state.selected = name;
   state.detail = null;
   history.replaceState(null, "", `#staff/${name}`);
@@ -415,6 +419,8 @@ function lintFor(name) {
 }
 
 function renderDetail() {
+  // Skill 页开着时，迟到的详情请求不能把主区域换回员工详情。
+  if (state.view === "skills") return;
   // 重绘前编辑器有焦点（例如刚按 Ctrl+S 保存）就在重建后还给它；否则不抢焦点，j / k 仍可用。
   const refocus = Boolean(activeView && activeView.hasFocus);
   destroyEditor();
@@ -1363,8 +1369,211 @@ function openHelp() {
   ]);
 }
 
+// ---- Skill 页（PLAN §4.13）----
+// 每个安装目录能做什么全由服务端给的 status 决定（数据来自 /api/skills，字段与
+// `crew skills status --json` 相同）；这里只翻译标签、发请求、显示 hint，不自己判断目录状态。
+const SKILL_STATUS = {
+  missing: ["未装", "i"],
+  duplicate: ["别处已有同名", "i"],
+  current: ["已装最新", "d"],
+  outdated: ["可升级", "b"],
+  newer: ["已安装更新的版本", "i"],
+  modified: ["被改过", "b"],
+  foreign: ["被其他来源占用", "b"],
+};
+const SKILL_VIA = { path: "PATH", dir: "目录" };
+const SKILL_ACTION = {
+  installed: "已安装", upgraded: "已升级", unchanged: "已是最新",
+  skipped: "跳过", refused: "被拒绝", removed: "已卸载", absent: "没有安装",
+};
+// missing / outdated 才能装；current / outdated / newer 说明目录带 crew 标记且没被改过，可以卸。
+const INSTALLABLE = new Set(["missing", "outdated"]);
+const UNINSTALLABLE = new Set(["current", "outdated", "newer"]);
+
+function skillTargets() {
+  const skills = (state.skills && state.skills.skills) || [];
+  return skills.flatMap((skill) => skill.targets.map((target) => ({ skill, target })));
+}
+
+function updateSkillsDot() {
+  const outdated = skillTargets().some(({ target }) => target.status === "outdated");
+  $("skills-dot").hidden = !outdated;
+}
+
+async function loadSkills() {
+  try {
+    state.skills = await api("/api/skills");
+    state.skillsError = null;
+  } catch (e) {
+    state.skillsError = e;
+  }
+  updateSkillsDot();
+  if (state.view === "skills") renderSkills();
+}
+
+function skillHostNote(host) {
+  const home = h("span", { class: "mono" }, host.home);
+  const hint = host.os === "windows"
+    ? "WSL 里的 agent 要用 WSL 里装的 crew 安装：在桌面外壳的托盘菜单里切换到「WSL」后再装一次。"
+    : host.label.startsWith("WSL")
+      ? "Windows 上的 agent 要用原生 Windows 版 crew 安装：在桌面外壳的托盘菜单里切换到「本机」后再装一次。"
+      : null;
+  return ["这里的安装只作用于 ", h("b", {}, host.label), "（", home, "）里的 claude、codex、pi。", hint];
+}
+
+function skillRow(skill, target) {
+  const [label, cls] = SKILL_STATUS[target.status] || [target.status, "i"];
+  const acts = [];
+  if (INSTALLABLE.has(target.status)) {
+    acts.push(h("button", {
+      type: "button", class: "btn primary",
+      onclick: () => installSkill(skill, target),
+    }, target.status === "outdated" ? "升级" : "安装"));
+  }
+  if (UNINSTALLABLE.has(target.status)) {
+    acts.push(h("button", {
+      type: "button", class: "btn danger",
+      onclick: () => uninstallSkill(skill, target),
+    }, "卸载"));
+  }
+  return h("div", { class: "skill-row" },
+    h("span", { class: "spath" }, target.path),
+    h("span", { class: "sagents" }, target.agents.join("、")),
+    h("span", { class: "st " + cls }, label),
+    acts.length ? h("span", { class: "acts" }, acts) : null,
+    target.hint ? h("span", { class: "hint" }, target.hint) : null,
+  );
+}
+
+function skillCard(skill) {
+  return h("div", { class: "skill-card" },
+    h("div", { class: "card-head" },
+      h("h2", {}, skill.name),
+      h("span", { class: "count faint" }, `自带版本 ${skill.version}`)),
+    skill.targets.map((target) => skillRow(skill, target)),
+  );
+}
+
+function renderSkills() {
+  destroyEditor();
+  const main = $("main");
+  main.replaceChildren();
+  if (state.skillsError) {
+    main.append(h("div", { class: "body" }, errorBox(state.skillsError)));
+    return;
+  }
+  if (!state.skills) {
+    main.append(h("div", { class: "empty muted" }, "加载中…"));
+    return;
+  }
+  const report = state.skills;
+  const rows = skillTargets();
+  const canInstall = rows.some(({ target }) => target.detected && INSTALLABLE.has(target.status));
+  const reason = rows.length === 0
+    ? "crew 没有自带 skill。"
+    : !rows.some(({ target }) => target.detected)
+      ? "没有检测到 pi、claude、codex，所以没有可安装的目标。"
+      : "已是最新，或者这些目录被其他来源占用：没有可安装的目标。";
+  const agents = report.agents.map((a) => h("span", { class: "st " + (a.detected ? "d" : "i") },
+    `${a.name} ${a.detected ? "✓" : "—"}${a.via ? `（${SKILL_VIA[a.via] || a.via}）` : ""}`));
+  main.append(h("div", { class: "head" },
+    h("div", { class: "title-row" },
+      h("h1", {}, "Skill"),
+      h("div", { class: "actions" },
+        h("button", {
+          type: "button", class: "btn primary", disabled: !canInstall, title: canInstall ? "" : reason,
+          onclick: (ev) => installAllSkills(ev),
+        }, "一键安装到检测到的 agent"))),
+    h("div", { class: "meta" }, h("span", { class: "muted" }, "检测到的 agent"), agents)));
+  const body = h("div", { class: "body" },
+    h("p", { class: "skill-note" }, skillHostNote(report.host)),
+    report.skills.map((skill) => skillCard(skill)));
+  if (!canInstall) body.append(h("p", { class: "muted" }, reason));
+  main.append(body);
+}
+
+function notifySkillResults(results) {
+  // 一次操作可能落多个目录；只有多个时前面才加路径，否则和 error 里的路径重复。
+  const label = (r) => (results.length > 1 ? `${r.path}：` : "");
+  const refused = results.filter((r) => r.error);
+  if (refused.length) {
+    notify(refused.map((r) => `${label(r)}${r.error}${r.hint ? `（提示：${r.hint}）` : ""}`).join("；"));
+    return;
+  }
+  notify(results.map((r) => `${label(r)}${SKILL_ACTION[r.action] || r.action}`).join("；"));
+}
+
+// 用返回的 results 就地更新表格（PLAN §4.13），不再请求一次状态。
+function applySkillResults(results) {
+  for (const r of results) {
+    const match = skillTargets().find(({ skill, target }) => skill.name === r.skill && target.path === r.path);
+    if (!match) continue;
+    match.target.status = r.status;
+    match.target.hint = r.hint || null;
+  }
+  notifySkillResults(results);
+  updateSkillsDot();
+  if (state.view === "skills") renderSkills();
+}
+
+function skillErrorToast(e) {
+  notify(`${e.message}${e.hint ? `。提示：${e.hint}` : ""}`);
+}
+
+// agents = null 表示「检测到的 / 所有带 crew 标记的」，由服务端决定（PLAN §4.13）。
+async function skillsPost(path, agents) {
+  const body = agents ? { agents } : {};
+  const { data } = await request("POST", path, { body });
+  applySkillResults(data.results);
+}
+
+async function installSkill(skill, target) {
+  try {
+    await skillsPost("/api/skills/install", target.agents);
+  } catch (e) {
+    skillErrorToast(e);
+  }
+}
+
+async function installAllSkills(ev) {
+  ev.currentTarget.disabled = true;
+  try {
+    await skillsPost("/api/skills/install", null);
+  } catch (e) {
+    skillErrorToast(e);
+  } finally {
+    if (ev.currentTarget.isConnected) ev.currentTarget.disabled = false;
+  }
+}
+
+// 安装不二次确认；卸载要确认，并写清要删除的绝对路径（PLAN §4.13）。
+async function uninstallSkill(skill, target) {
+  const ok = await askConfirm(`卸载 ${skill.name}`, `会删掉这个目录（连同里面的文件）：${target.path}`, "卸载", true);
+  if (!ok) return;
+  try {
+    await skillsPost("/api/skills/uninstall", target.agents);
+  } catch (e) {
+    skillErrorToast(e);
+  }
+}
+
+function openSkills() {
+  if (!confirmDiscard()) {
+    if (state.selected) history.replaceState(null, "", `#staff/${state.selected}`);
+    return;
+  }
+  state.view = "skills";
+  state.selected = null;
+  if (location.hash !== "#skills") history.replaceState(null, "", "#skills");
+  renderStaff();
+  renderInstances();
+  renderSkills();
+  loadSkills();
+}
+
 // ---- 启动 ----
 function routeHash() {
+  if (location.hash === "#skills") { openSkills(); return; }
   const m = /^#staff\/([a-z0-9_-]+)$/.exec(location.hash);
   if (m) select(m[1]);
 }
@@ -1376,6 +1585,11 @@ async function boot() {
   $("theme").addEventListener("click", toggleTheme);
   $("help").addEventListener("click", openHelp);
   $("hire").addEventListener("click", openHire);
+  $("skills").addEventListener("click", () => {
+    // 已经在 Skill 页时 hash 不会变，直接重读一次状态。
+    if (location.hash === "#skills") openSkills();
+    else location.hash = "#skills";
+  });
   $("search").addEventListener("input", renderStaff);
   $("lint-badge").addEventListener("click", () => { state.tab = "lint"; renderDetail(); });
   window.addEventListener("hashchange", routeHash);
@@ -1384,6 +1598,8 @@ async function boot() {
   });
   document.addEventListener("keydown", (e) => {
     if (document.querySelector("dialog[open]")) return;
+    // Skill 页没有员工详情，j / k / / 这些员工快捷键不适用。
+    if (state.view === "skills") return;
     const mod = e.ctrlKey || e.metaKey;
     const onDoc = DOC_KINDS.includes(state.tab) && state.detail && state.detail.docs && state.detail.docs[state.tab];
     if (mod && !e.altKey && onDoc && (e.key === "s" || e.key === "S")) { e.preventDefault(); saveDoc(state.tab); return; }
@@ -1414,8 +1630,10 @@ async function boot() {
   pollInstances();
   setInterval(pollInstances, 3000);
   refreshLint();
+  loadSkills();
   const m = /^#staff\/([a-z0-9_-]+)$/.exec(location.hash);
   if (m) select(m[1]);
+  else if (location.hash === "#skills") openSkills();
   else if (state.staff.length) select(state.staff[0].name);
 }
 
