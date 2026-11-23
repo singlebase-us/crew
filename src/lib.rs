@@ -29,6 +29,7 @@ pub mod promptfile;
 pub mod run;
 pub mod secrets;
 pub mod serve;
+pub mod skillinstall;
 pub mod skills;
 pub mod staff;
 pub mod staff_edit;

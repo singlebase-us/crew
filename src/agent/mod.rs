@@ -413,7 +413,7 @@ fn probe_version(program: &Path) -> Option<String> {
 }
 
 /// [`AgentKind::locate`] 的实现，覆盖变量由调用方传入，测试不用改进程环境。
-fn locate_with(
+pub(crate) fn locate_with(
     kind: AgentKind,
     override_value: Option<&std::ffi::OsStr>,
     path_env: Option<&std::ffi::OsStr>,
