@@ -440,6 +440,7 @@ function renderDetail() {
     info.model ? h("span", { class: "mono muted" }, info.model) : null,
     info.reviews_to ? h("span", { class: "muted" }, "评审线 ", h("a", { class: "mono wikilink", href: `#staff/${info.reviews_to}` }, info.reviews_to)) : null,
     info.skills.length ? h("span", { class: "muted" }, "skill ", h("span", { class: "mono" }, info.skills.join(", "))) : null,
+    info.mcp && info.mcp.length ? h("span", { class: "muted" }, "mcp ", h("span", { class: "mono" }, info.mcp.join(", "))) : null,
     h("span", { class: "muted" }, "scope ", h("span", { class: "mono" }, info.scope)),
     h("span", { class: "muted" }, `记忆 ${info.memory_entries} 条 / ${info.memory_chars} 字`),
   ];
@@ -1229,11 +1230,13 @@ function profileFields(init, { hire }) {
     model: h("input", { type: "text", class: "text mono", spellcheck: "false", value: init.model || "" }),
     reviews_to: h("input", { type: "text", class: "text mono", list: "staff-names", spellcheck: "false", value: init.reviews_to || "" }),
     skills: h("textarea", { class: "text mono", rows: 2, spellcheck: "false" }),
+    mcp: h("textarea", { class: "text mono", rows: 2, spellcheck: "false" }),
     args: h("textarea", { class: "text mono", rows: 2, spellcheck: "false" }),
   };
   f.scope.value = init.scope || "global";
   f.projects.value = (init.projects || []).join("\n");
   f.skills.value = (init.skills || []).join("\n");
+  f.mcp.value = (init.mcp || []).join("\n");
   f.args.value = (init.args || []).join("\n");
   const content = h("div", { class: "form" },
     list,
@@ -1245,6 +1248,7 @@ function profileFields(init, { hire }) {
     field("model", f.model, "留空用 agent 默认模型"),
     field("reviews_to", f.reviews_to, "评审线：现有员工名，可留空"),
     field("skills", f.skills, "每行一个 skill 名或绝对路径"),
+    field("mcp", f.mcp, "每行一个名字，在员工 mcp.toml 或 config.toml 的 [mcp.*] 里定义；员工 mcp.toml 里的会自动加载，不必列出"),
     field("args", f.args, "每行一个额外参数；不能含 --model 等适配层参数"));
   const values = () => ({
     title: f.title.value.trim(),
@@ -1253,6 +1257,7 @@ function profileFields(init, { hire }) {
     projects: lines(f.projects.value),
     reviews_to: orNull(f.reviews_to.value),
     skills: lines(f.skills.value),
+    mcp: lines(f.mcp.value),
     args: lines(f.args.value),
   });
   return { f, content, values };

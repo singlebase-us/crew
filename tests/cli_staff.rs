@@ -126,3 +126,31 @@ fn detail_reports_memory_and_current_handoff() {
     assert!(human.stdout.contains("交接：有"), "{}", human.stdout);
     assert_eq!(detail["scope"], "global");
 }
+
+#[test]
+fn detail_json_includes_mcp() {
+    let sb = Sandbox::new();
+    sb.add_staff("glob", GLOBAL);
+    let out = sb.run(&["staff", "glob", "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["mcp"], serde_json::json!([]));
+
+    // 引用名按 profile.toml 的原顺序原样输出（定义是否存在由 lint 管，这里不解析）。
+    sb.add_staff(
+        "ops",
+        "name = \"ops\"\ntitle = \"运维\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"jira\", \"kanzo\"]\n",
+    );
+    let out = sb.run(&["staff", "ops", "--json"]);
+    out.assert_code(0);
+    let detail = out.json();
+    assert_eq!(detail["mcp"], serde_json::json!(["jira", "kanzo"]));
+    // 列表不含 mcp。
+    let list = sb.run(&["staff", "--json"]).json();
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("mcp").is_none()),
+        "{list}"
+    );
+}

@@ -100,6 +100,7 @@ pub fn detail_json(home: &CrewHome, project: &Project, entry: &Available) -> Res
         "scope": scope_name(profile.scope),
         "projects": profile.projects,
         "skills": profile.skills,
+        "mcp": profile.mcp,
         "args": profile.args,
         "memory_entries": entry.memory.entries.len(),
         "memory_chars": entry.memory.quota().chars,

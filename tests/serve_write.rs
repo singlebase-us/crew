@@ -26,8 +26,16 @@ const PROFILE_MD: &str = "# glob\n\n全局员工的档案。\n";
 /// 凭据样例：命中 `token = …` 模式，响应里不能出现这串原文。
 const FAKE_SECRET: &str = "FAKEnotarealsecret0001";
 
+/// 共享 MCP 池：`jira` 可以被任何员工按名字引用。
+const CONFIG_MCP: &str = r#"
+[mcp.jira]
+command = "/opt/jira-mcp"
+args = ["--stdio"]
+"#;
+
 fn sandbox() -> Sandbox {
     let sb = Sandbox::new();
+    sb.write_crew_file("config.toml", CONFIG_MCP);
     sb.add_staff("glob", GLOBAL);
     sb.write_crew_file("staff/glob/memory.toml", MEMORY);
     sb.write_crew_file("staff/glob/PROFILE.md", PROFILE_MD);
@@ -497,6 +505,7 @@ fn edit_body() -> Value {
         "projects": [],
         "reviews_to": null,
         "skills": [],
+        "mcp": ["jira"],
         "args": ["--verbose"],
     })
 }
@@ -512,6 +521,7 @@ fn profile_edit_matches_cli_json() {
     assert_eq!(detail, cli_json(&sb, &["staff", "glob", "--json"]));
     assert_eq!(detail["title"], "改过的头衔");
     assert_eq!(detail["model"], "some-model");
+    assert_eq!(detail["mcp"], json!(["jira"]));
     assert_eq!(etag(&serve.get("/api/staff/glob")), v1);
 
     // 用旧版本号再改一次：冲突，文件不变。
@@ -544,6 +554,74 @@ fn profile_edit_forbidden_arg_refused() {
     res.assert_rejected(409);
     assert!(!res.body.contains(FAKE_SECRET), "{}", res.body);
     assert_eq!(read(&sb, "staff/glob/profile.toml"), before);
+}
+
+#[test]
+fn profile_edit_unknown_mcp_refused() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob"));
+    let before = read(&sb, "staff/glob/profile.toml");
+    for value in [
+        json!(["jira", "nope"]),
+        json!(["crew"]),
+        json!(["Bad Name"]),
+    ] {
+        let mut body = edit_body();
+        body["mcp"] = value;
+        let res = serve.write("PUT", "/api/staff/glob", &body, Some(&v0));
+        res.assert_rejected(400);
+    }
+    let mut body = edit_body();
+    body["mcp"] = json!(["nope"]);
+    let res = serve
+        .write("PUT", "/api/staff/glob", &body, Some(&v0))
+        .json();
+    assert!(res["error"].as_str().unwrap().contains("nope"), "{res}");
+    assert!(
+        res["hint"].as_str().unwrap().contains("[mcp.nope]"),
+        "{res}"
+    );
+    // 请求体缺 mcp：PUT 的字段全部必填。
+    let mut body = edit_body();
+    body.as_object_mut().unwrap().remove("mcp");
+    serve
+        .write("PUT", "/api/staff/glob", &body, Some(&v0))
+        .assert_rejected(400);
+    assert_eq!(read(&sb, "staff/glob/profile.toml"), before);
+}
+
+#[test]
+fn profile_edit_writes_mcp_visible_in_cli() {
+    let sb = sandbox();
+    sb.write_crew_file(
+        "staff/glob/mcp.toml",
+        "[mcp.notes]\nurl = \"https://notes.example/mcp\"\n",
+    );
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob"));
+    let mut body = edit_body();
+    // 私有 mcp.toml 的、共享池的各一个，空行去掉，顺序保留。
+    body["mcp"] = json!(["notes", " ", "jira"]);
+    let res = serve.write("PUT", "/api/staff/glob", &body, Some(&v0));
+    let v1 = etag(&res);
+    let detail = ok(res, 200);
+    assert_eq!(detail["mcp"], json!(["notes", "jira"]));
+    let cli = cli_json(&sb, &["staff", "glob", "--json"]);
+    assert_eq!(cli["mcp"], json!(["notes", "jira"]));
+    assert_eq!(serve.get_json("/api/staff/glob"), cli);
+    let toml = read(&sb, "staff/glob/profile.toml").unwrap();
+    assert!(toml.contains(r#"mcp = ["notes", "jira"]"#), "{toml}");
+    sb.run(&["lint"]).assert_code(0);
+
+    // 清空：再 PUT 空数组，详情回到 []。
+    body["mcp"] = json!([]);
+    let detail = ok(serve.write("PUT", "/api/staff/glob", &body, Some(&v1)), 200);
+    assert_eq!(detail["mcp"], json!([]));
+    assert_eq!(
+        cli_json(&sb, &["staff", "glob", "--json"])["mcp"],
+        json!([])
+    );
 }
 
 // ---- 招聘 ----
@@ -607,6 +685,44 @@ fn hire_existing_name_refused() {
         )
         .assert_rejected(400);
     assert!(!sb.crew_home().join("staff/bad").exists());
+}
+
+#[test]
+fn hire_with_mcp_listed_by_cli() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    ok(
+        serve.write(
+            "POST",
+            "/api/staff",
+            &json!({ "name": "ops", "agent": "codex", "title": "运维", "mcp": ["jira", ""] }),
+            None,
+        ),
+        201,
+    );
+    let detail = cli_json(&sb, &["staff", "ops", "--json"]);
+    assert_eq!(detail["mcp"], json!(["jira"]));
+    assert_eq!(serve.get_json("/api/staff/ops"), detail);
+    sb.run(&["lint"]).assert_code(0);
+}
+
+#[test]
+fn hire_unknown_mcp_refused() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let res = serve.write(
+        "POST",
+        "/api/staff",
+        &json!({ "name": "ops", "agent": "pi", "title": "运维", "mcp": ["nope"] }),
+        None,
+    );
+    res.assert_rejected(400);
+    assert!(
+        res.json()["hint"].as_str().unwrap().contains("[mcp.nope]"),
+        "{}",
+        res.body
+    );
+    assert!(!sb.crew_home().join("staff/ops").exists());
 }
 
 // ---- 归档 ----

@@ -438,7 +438,7 @@ impl Server {
             model: body.model,
             reviews_to: body.reviews_to,
             skills: body.skills,
-            mcp: Vec::new(),
+            mcp: body.mcp,
             args: body.args,
         };
         let hired = staff_edit::hire_checked(&self.home, spec)?;
@@ -456,6 +456,7 @@ impl Server {
             projects: body.projects,
             reviews_to: body.reviews_to,
             skills: body.skills,
+            mcp: body.mcp,
             args: body.args,
         };
         let profile = staff_edit::edit_profile(&self.home, &name, edit, &expected)?;
@@ -554,6 +555,8 @@ struct HireBody {
     #[serde(default)]
     skills: Vec<String>,
     #[serde(default)]
+    mcp: Vec<String>,
+    #[serde(default)]
     args: Vec<String>,
 }
 
@@ -570,6 +573,7 @@ struct EditBody {
     projects: Vec<String>,
     reviews_to: Option<String>,
     skills: Vec<String>,
+    mcp: Vec<String>,
     args: Vec<String>,
 }
 

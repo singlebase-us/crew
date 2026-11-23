@@ -11,6 +11,7 @@ use crate::fsutil::{self, StaffLock};
 use crate::hc;
 use crate::hire::{self, HireSpec, Hired};
 use crate::home::{CrewHome, StaffName};
+use crate::mcpconf;
 use crate::profile::{Profile, Scope};
 use crate::prompt::PROFILE_MAX_CHARS;
 use crate::secrets;
@@ -29,6 +30,7 @@ pub struct ProfileEdit {
     pub projects: Vec<String>,
     pub reviews_to: Option<String>,
     pub skills: Vec<String>,
+    pub mcp: Vec<String>,
     pub args: Vec<String>,
 }
 
@@ -72,9 +74,12 @@ pub fn edit_profile(
     check_refs(
         home,
         staff,
-        edit.reviews_to.as_deref(),
-        &edit.skills,
-        &edit.args,
+        Refs {
+            reviews_to: edit.reviews_to.as_deref(),
+            skills: &edit.skills,
+            mcp: &edit.mcp,
+            args: &edit.args,
+        },
     )?;
     let next = Profile {
         name: current.name,
@@ -85,22 +90,31 @@ pub fn edit_profile(
         scope: edit.scope,
         projects: edit.projects,
         skills: edit.skills,
-        // 网页表单不含 mcp（PLAN §4.7 的请求体没有这个字段），改其他字段时原样保留。
-        mcp: current.mcp,
+        mcp: edit.mcp,
         args: edit.args,
     };
     next.save(&path)?;
     Ok(next)
 }
 
-/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的三条（适配层参数、reviews_to、skills）。
+/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的四条（适配层参数、reviews_to、skills、mcp）。
 /// 网页没有可参照的当前目录，`projects` 必须是绝对路径（或 `~/…`）。
 pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     let projects = absolute_projects(spec.projects)?;
     let skills = non_empty(spec.skills);
+    let mcp = non_empty(spec.mcp);
     let args = non_empty(spec.args);
     let reviews_to = blank_to_none(spec.reviews_to);
-    check_refs(home, &spec.name, reviews_to.as_deref(), &skills, &args)?;
+    check_refs(
+        home,
+        &spec.name,
+        Refs {
+            reviews_to: reviews_to.as_deref(),
+            skills: &skills,
+            mcp: &mcp,
+            args: &args,
+        },
+    )?;
     hire::hire(
         home,
         HireSpec {
@@ -109,6 +123,7 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
             projects,
             reviews_to,
             skills,
+            mcp,
             args,
             ..spec
         },
@@ -189,14 +204,22 @@ fn archive_with(
     Ok(target)
 }
 
-/// lint 会报、但 `crew hire` 本身不查的三条规则。
-fn check_refs(
-    home: &CrewHome,
-    staff: &StaffName,
-    reviews_to: Option<&str>,
-    skills: &[String],
-    args: &[String],
-) -> Result<()> {
+/// 要按 lint 规则核对的引用；已去掉空行。
+struct Refs<'a> {
+    reviews_to: Option<&'a str>,
+    skills: &'a [String],
+    mcp: &'a [String],
+    args: &'a [String],
+}
+
+/// lint 会报、但 `crew hire` 本身不查的四条规则。
+fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> {
+    let Refs {
+        reviews_to,
+        skills,
+        mcp,
+        args,
+    } = refs;
     for arg in args {
         if let Some(name) = agent::forbidden_arg(arg) {
             return Err(Error::invalid(
@@ -221,6 +244,15 @@ fn check_refs(
             resolver.resolve(entry)?;
         }
     }
+    if !mcp.is_empty() {
+        mcpconf::validate_refs(mcp)?;
+        let private = mcpconf::load_private(&home.staff(staff).mcp_toml())?;
+        let config = Config::load(home)?;
+        // 库里“没有定义”归为 NotFound；在网页请求里它是请求体写错了名字，按 400 报，
+        // 不让前端误以为员工本身不存在（404）。
+        mcpconf::resolve(&private, &config.mcp, mcp)
+            .map_err(|e| Error::invalid(e.message(), e.hint()))?;
+    }
     Ok(())
 }
 
@@ -232,6 +264,7 @@ fn normalize(edit: ProfileEdit) -> Result<ProfileEdit> {
         projects: absolute_projects(edit.projects)?,
         reviews_to: blank_to_none(edit.reviews_to),
         skills: non_empty(edit.skills),
+        mcp: non_empty(edit.mcp),
         args: non_empty(edit.args),
     })
 }
@@ -335,6 +368,7 @@ mod tests {
             projects: vec!["/home/u/app".to_owned(), " ".to_owned()],
             reviews_to: None,
             skills: Vec::new(),
+            mcp: Vec::new(),
             args: vec!["--verbose".to_owned()],
         }
     }
@@ -400,6 +434,42 @@ mod tests {
         let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Invalid);
         assert_eq!(f.read("profile.toml"), before);
+    }
+
+    #[test]
+    fn edit_profile_resolves_mcp_refs() {
+        let f = fixture();
+        let path = f.home.staff(&f.name()).profile_toml();
+        let v0 = version::of_file(&path).unwrap();
+        let before = f.read("profile.toml");
+
+        let mut bad = edit();
+        bad.mcp = vec!["jira".to_owned()];
+        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert!(err.message().contains("jira"), "{}", err.message());
+        assert!(err.hint().contains("[mcp.jira]"), "{}", err.hint());
+        let mut bad = edit();
+        bad.mcp = vec!["crew".to_owned()];
+        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+        assert!(err.hint().contains("记忆工具"), "{}", err.hint());
+        assert_eq!(f.read("profile.toml"), before);
+
+        std::fs::write(
+            f.home.config_toml(),
+            "[mcp.jira]\ncommand = \"/opt/jira\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            f.home.staff(&f.name()).mcp_toml(),
+            "[mcp.notes]\nurl = \"https://notes.example/mcp\"\n",
+        )
+        .unwrap();
+        let mut good = edit();
+        good.mcp = vec![" notes ".to_owned(), String::new(), "jira".to_owned()];
+        let saved = edit_profile(&f.home, &f.name(), good, &v0).unwrap();
+        assert_eq!(saved.mcp, vec!["notes".to_owned(), "jira".to_owned()]);
+        assert_eq!(Profile::load(&path).unwrap().mcp, saved.mcp);
     }
 
     #[test]
