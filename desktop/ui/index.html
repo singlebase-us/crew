@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>crew</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>crew</h1>
+    <p class="lead">选择 <code>crew serve</code> 在哪里运行。员工数据留在那个系统里，外壳只打开它的网页。</p>
+
+    <section id="error" class="error" hidden>
+      <h2 id="error-message"></h2>
+      <p class="hint">提示：<span id="error-hint"></span></p>
+      <pre id="error-stderr" hidden></pre>
+    </section>
+
+    <section id="busy" class="busy" hidden>正在启动 <code>crew serve</code>…</section>
+
+    <form id="form">
+      <fieldset>
+        <legend>运行位置</legend>
+        <div id="locations"></div>
+      </fieldset>
+      <label>crew 可执行文件（绝对路径）
+        <input id="crew" type="text" spellcheck="false" autocomplete="off" required
+               placeholder="/home/你/crew-rs/target/debug/crew">
+      </label>
+      <label>工作目录（crew serve 的「当前项目」）
+        <input id="workdir" type="text" spellcheck="false" autocomplete="off" required>
+      </label>
+      <p class="note" id="wsl-note" hidden>WSL 模式：<code>wsl.exe --exec</code> 不加载 shell 配置，crew 必须写发行版里的绝对路径；工作目录填 <code>~</code> 或绝对路径。</p>
+      <button id="go" type="submit">启动</button>
+    </form>
+    <p class="note">外壳配置：<code id="config-path"></code></p>
+  </main>
+</body>
+</html>
