@@ -13,6 +13,7 @@ pub mod handoff;
 pub mod hc;
 pub mod hire;
 pub mod home;
+pub mod instances;
 pub mod lint;
 pub mod markdown;
 pub mod mcp;
