@@ -123,8 +123,8 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 
 | crate | 状态 | 用途 / 理由 | 不选的替代 |
 |---|---|---|---|
-| `tauri`（2.x，开 `tray-icon`） | 计划（D1），**只在 `desktop/`** | 窗口、系统 WebView（Windows WebView2 / macOS WKWebView / Linux webkit2gtk）、托盘、子进程管理。带来 tokio，这是「不引入异步运行时」唯一允许的例外 | Electron：自带 Chromium，体积大，还要 node 工具链；直接用 `wry` / `webview` crate：托盘、单实例、更新都要自己写；不做外壳、只用浏览器：做不了选运行位置和子进程生命周期 |
-| `tauri-plugin-single-instance` | 计划（D1），**只在 `desktop/`** | 第二次启动时把已有窗口拿到前台，而不是再拉起一个 `crew serve` | 自己用锁文件或命名管道实现：三个平台各写一遍 |
+| `tauri`（2.12，开 `tray-icon`；构建依赖 `tauri-build` 2.7） | 新增（D1），**只在 `desktop/`** | 窗口、系统 WebView（Windows WebView2 / macOS WKWebView / Linux webkit2gtk）、托盘、子进程管理。带来 tokio，这是「不引入异步运行时」唯一允许的例外 | Electron：自带 Chromium，体积大，还要 node 工具链；直接用 `wry` / `webview` crate：托盘、单实例、更新都要自己写；不做外壳、只用浏览器：做不了选运行位置和子进程生命周期 |
+| `tauri-plugin-single-instance`（2.5） | 新增（D1），**只在 `desktop/`** | 第二次启动时把已有窗口拿到前台，而不是再拉起一个 `crew serve` | 自己用锁文件或命名管道实现：三个平台各写一遍 |
 | `tauri-plugin-updater` | 留到 D2 | 自动更新 | D2 与打包、签名一起定 |
 
 - `desktop/` 是 workspace 成员但**不在 `default-members`**：根 `Cargo.toml` 在 D1 加 `[workspace] members = [".", "desktop"]`、`default-members = ["."]`。根目录的 `cargo fmt --check` / `cargo clippy --all-targets` / `cargo test` 只处理主 crate，不编译 Tauri（Linux 上它要 webkit2gtk 系统库）；外壳有自己的检查命令（§4.12，AGENTS.md）。
@@ -132,7 +132,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 - workspace 共用一个 `Cargo.lock`，Tauri 的传递依赖会出现在里面；主 crate 是否干净只看 `cargo tree`，不看锁文件。
 - 验证（D1 及之后每次改依赖）：
   - `cargo tree -p crew-rs -e normal | grep tokio` 无输出（主 crate 仍不引入 tokio；2026-11-23 在 `91ad269` 上实测为空）。
-  - `cargo tree -p crew-desktop -e normal | grep -w crew-rs` 无输出。
+  - `cargo tree -p crew-desktop -e normal --prefix none --format '{p}' | grep '^crew-rs '` 无输出（外壳不依赖主 crate）。不用 `grep -w crew-rs`：`crew-desktop` 那一行带着它的路径，而仓库目录本身叫 `crew-rs`（或 `crew-rs-wt`），`-w` 把短横线当词边界，会误报（D1 实测）。
   - `cargo metadata --no-deps --format-version 1` 的 `workspace_default_members` 只有主 crate。
   - 在没有 webkit2gtk 开发包的 Linux 上，根目录三条检查命令仍全部 exit 0。
 
@@ -721,10 +721,17 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - 必须带 `--no-open`，否则 `crew serve` 还会再开一个浏览器。
 - **取地址**：读子进程 stdout 的第一行，必须匹配 `^http://127\.0\.0\.1:\d+/\?token=[0-9a-f]{64}$`；10 秒内没拿到、格式不对或子进程退出，窗口显示错误和子进程 stderr 的最后几行，并给提示（例如 WSL 里找不到 crew、端口被占用）。
 - **WebView 权限**：`crew serve` 的页面是远程来源（`http://127.0.0.1:<port>`），**不给它任何 Tauri IPC 权限**；capabilities 只对 `desktop/ui/` 的本地页面开放，而且只有外壳自己需要的命令。网页的安全校验（Host / Origin / token）不变，WebView 和浏览器走同一条路。
+  - 实现：`desktop/build.rs` 用 `AppManifest::commands(["get_state", "start"])` 声明外壳命令，`desktop/capabilities/main.json` 只把 `allow-get-state`、`allow-start` 给窗口 `main`（本地选择页），不写 `remote`。Tauri 2 对远程来源的应用命令一律按 ACL 检查，没有 capability 就拒绝。
+  - **两个窗口**：选择页是窗口 `main`（本地页面）；拿到地址后另开窗口 `crew` 直接加载该地址，再关掉 `main`，而不是让 `main` 跳转过去。原因：`crew serve` 把 `?token=` 换成 `SameSite=Strict` cookie 后 302 到 `/`，WebKitGTK 把「从 `tauri://localhost` 页面发起的跳转」当成跨站，重定向后不带这个 cookie，页面返回 401（D1 在 Linux 上实测）。新窗口的首次加载没有发起页，cookie 正常；`crew` 窗口也不在任何 capability 里。
+  - 切换运行位置（托盘菜单）或 `crew serve` 中途退出时，结束子进程、重新打开 `main`、关掉 `crew`；中途退出时选择页显示退出状态和 stderr 末尾几行。
+- **外壳配置**：Tauri 的 `app_config_dir()` 下的 `config.json`（标识符 `dev.herdrcrew.desktop`；Linux `$XDG_CONFIG_HOME/dev.herdrcrew.desktop/`，Windows `%APPDATA%\dev.herdrcrew.desktop\`），内容是上次的运行位置和每个位置的 crew 路径、工作目录。点「启动」时先保存再启动，所以填错的路径也会记住，下次打开直接显示错误和提示。有上次的位置时打开外壳自动启动；配置文件无法解析时显示错误并回到选择页。
+- **Windows 本机模式**：W1 之前选择页在 Windows 上只列 WSL 发行版，不列「本机」。
 - **退出**：关闭窗口时结束子进程。WSL 模式下杀掉 `wsl.exe` 不一定能结束发行版里的 `crew serve`，必须实测；有残留就停下来回报，要改 `crew serve`（例如 stdin 关闭即退出）属于 CLI 变更，先改 §4.6。
+  - D1 实测（2026-11-23，Windows 11 + WSL2 Ubuntu，mirrored 网络）：外壳 `Child::kill` 结束 `wsl.exe` 后，发行版里由 `/init` 中继拉起的 `crew serve` 随之退出，两次关闭后 `pgrep -f 'crew serve'` 都为空，不需要改 `crew serve`。
 - **WSL 网络**：WSL 模式依赖 WSL2 把 localhost 转发到 Windows；连不上时提示检查 `.wslconfig` 的 `localhostForwarding`，或改用 mirrored 网络。
 - **不做**：不读写 `~/.crew`，不走 `\\wsl.localhost`（DESIGN 第 14 条）；不依赖主 crate；不调用 hc。打包、自动更新、签名放到 D2，届时再定。
 - **检查命令**（根目录三条不覆盖它）：`cargo fmt --check -p crew-desktop && cargo clippy -p crew-desktop --all-targets -- -D warnings && cargo test -p crew-desktop`。Linux 上需要 webkit2gtk 等系统开发包，Windows 上需要 WebView2。
+- **Windows 构建（D1 时）**：本机 Windows 没有 MSVC Build Tools，D1 在 WSL 里交叉编译：`rustup target add x86_64-pc-windows-gnu`，`CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo build -p crew-desktop --target x86_64-pc-windows-gnu`（需要 mingw-w64 的 gcc 和 windres），把产物 `crew-desktop.exe` 和同目录的 `WebView2Loader.dll` 一起拷到 Windows 运行。原生 MSVC 构建留到 D2 打包时定。
 - **验收**：
   - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`）、`url_line_parsed`、`bad_url_line_rejected`。
   - §2 的四条依赖验证全部成立；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出。
