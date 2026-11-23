@@ -100,7 +100,7 @@ enum Command {
     },
     /// Start a staff member in a new hc terminal
     Run(run::RunArgs),
-    /// Serve a read-only web UI on 127.0.0.1 (prints the URL with its token)
+    /// Serve a web UI on 127.0.0.1 to view and edit staff, memory, and handoffs; hire and archive (prints the URL with its token)
     Serve {
         /// Port to listen on; 0 lets the system pick one
         #[arg(long, default_value_t = 7878)]
