@@ -1,7 +1,8 @@
 //! 假 hc（PLAN §5.3）：Linux 和原生 Windows 共用，取代原来的 POSIX sh 版本。
 //!
 //! - argv 用 NUL 分隔追加到 `FAKE_HC_LOG`，每次调用后写分隔标记 `__CALL__`。
-//! - `FAKE_HC_EXIT` 非空时在 stderr 打一行后按它的值退出，用来测失败映射。
+//! - `FAKE_HC_EXIT` 非空时在 stderr 打一行后按它的值退出，用来测失败映射；同时设了
+//!   `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上失败。
 //! - `run` 输出 `FAKE_HC_RUN_REPLY`，没设时输出 `{"address":"t9","name":"<--name 的值>","state":"live"}`。
 //! - `ls` 输出 `FAKE_HC_LS_REPLY`（默认 `{"terminals":[]}`）；不带 `--label` 且设置了
 //!   `FAKE_HC_LS_ALL_REPLY` 时输出它（模拟带 label 与全量列表不同）。
@@ -27,7 +28,9 @@ fn main() {
         file.write_all(&buf).expect("写 FAKE_HC_LOG");
     }
 
-    if let Some(code) = non_empty("FAKE_HC_EXIT") {
+    // FAKE_HC_EXIT_ON 限定只让这个子命令失败（例如 `run`：`ls` 照常成功，`run` 失败）。
+    let exit_here = non_empty("FAKE_HC_EXIT_ON").is_none_or(|sub| args.first() == Some(&sub));
+    if let Some(code) = non_empty("FAKE_HC_EXIT").filter(|_| exit_here) {
         let code = code.to_string_lossy().into_owned();
         eprintln!("fake-hc: forced exit {code}");
         std::process::exit(code.trim().parse().expect("FAKE_HC_EXIT 是整数"));

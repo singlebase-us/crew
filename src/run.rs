@@ -8,6 +8,7 @@
 use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, claude, pi};
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::fsutil;
 use crate::handoff;
 use crate::hc::{self, RunResult, RunSpec};
 use crate::home::{CrewHome, StaffName};
@@ -16,11 +17,13 @@ use crate::memory::{self, Memory};
 use crate::profile::Profile;
 use crate::project::Project;
 use crate::prompt::{self, Input, Vars};
+use crate::promptfile;
 use crate::skills::{self, Resolver};
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// hc 终端名的规则：1–32 个 `a-z 0-9 - _`。
 pub const NAME_MAX: usize = 32;
@@ -37,6 +40,8 @@ pub struct Request {
     pub report_to: Option<String>,
     /// 显式实例名；省略时用 `<staff>-<项目根 basename>` 并去重。只用于派活模式。
     pub name: Option<String>,
+    /// `--dry-run`：只打印 argv。原生 Windows 上提示文件按 `dry` 类写入和清理（PLAN §3.6）。
+    pub dry_run: bool,
 }
 
 /// 上岗方式。
@@ -62,6 +67,10 @@ pub struct Environment {
     /// `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 的值。
     pub agent_overrides: HashMap<&'static str, OsString>,
     pub today: Option<NaiveDate>,
+    /// `std::env::consts::OS` 的取值；决定系统提示是否写成文件（[`agent::prompt_via_file`]）。
+    pub os: &'static str,
+    /// `std::env::temp_dir()`：原生 Windows 上系统提示文件放在它下面的 `crew` 目录。
+    pub temp_dir: PathBuf,
 }
 
 impl Environment {
@@ -92,6 +101,8 @@ impl Environment {
             crew_exe,
             agent_overrides,
             today: None,
+            os: std::env::consts::OS,
+            temp_dir: std::env::temp_dir(),
         })
     }
 }
@@ -108,6 +119,9 @@ pub struct Plan {
     pub prompt_bytes: usize,
     /// 需要写到 stderr 的警告（例如 cwd 不在 git 仓库里）。
     pub warnings: Vec<String>,
+    /// 本次写下的系统提示文件（只在原生 Windows 上的 pi、claude，PLAN §3.6）。
+    /// 派活失败、前台 agent 退出后由 crew 删掉；dry-run 的留给下一次 `crew run` 按时清理。
+    pub prompt_file: Option<PathBuf>,
 }
 
 /// 上岗结果，`crew run --json` 原样输出这些字段。
@@ -303,12 +317,22 @@ pub fn plan(
     let base = explicit_name
         .clone()
         .unwrap_or_else(|| default_instance(&staff, project.root()));
-    system_prompt(&base)?;
+    let base_system = system_prompt(&base)?;
+    // PLAN §3.6 第 2 步：要写文件时，凭据扫描在查询 hc 之前（命中就不调 hc、不写文件）。
+    // 实例名只含 `[a-z0-9_-]`、最多 32 个字符，去重改名不会引入新的命中。
+    let via_file = agent::prompt_via_file(kind, env.os);
+    if via_file {
+        promptfile::check_secrets(staff.as_str(), &base_system)?;
+    }
 
-    let instance = match explicit_name {
-        _ if interactive => base,
-        Some(name) => {
-            let live = live_names()?;
+    // 同一份在线名单既用于去重，也用于清理 hc 类提示文件。
+    let live = if interactive {
+        None
+    } else {
+        Some(live_names()?)
+    };
+    let instance = match (explicit_name, &live) {
+        (Some(name), Some(live)) => {
             if live.contains(&name) {
                 return Err(Error::refused(
                     format!("hc 里已有在线终端叫 {name}"),
@@ -317,7 +341,8 @@ pub fn plan(
             }
             name
         }
-        None => dedupe(&base, &live_names()?),
+        (None, Some(live)) => dedupe(&base, live),
+        (_, None) => base,
     };
     let system = system_prompt(&instance)?;
 
@@ -343,15 +368,43 @@ pub fn plan(
         pi_extension: pi_extension.as_deref(),
     };
     let prompt_bytes = system.len();
-    let launch = agent::launch(
-        &profile,
-        &Prompt {
-            system,
-            first_message,
-        },
-        &ctx,
-    )?;
-    let argv = launch.wrapped_argv()?;
+    let prompt_file = if via_file {
+        // dry-run 的在线名单是空的假值，不能拿来判断 hc 类文件。
+        let live = live.as_deref().filter(|_| !req.dry_run);
+        let file_kind = if req.dry_run {
+            promptfile::Kind::Dry
+        } else if interactive {
+            promptfile::Kind::Fg
+        } else {
+            promptfile::Kind::Hc
+        };
+        Some(write_prompt_file(
+            &staff,
+            &instance,
+            &system,
+            file_kind,
+            live,
+            env,
+            user_home,
+            &mut warnings,
+        )?)
+    } else {
+        None
+    };
+    let prompt = Prompt {
+        system,
+        system_file: prompt_file.clone(),
+        first_message,
+    };
+    let built = agent::launch(&profile, &prompt, &ctx)
+        .and_then(|launch| launch.wrapped_argv().map(|argv| (launch, argv)));
+    let (launch, argv) = match built {
+        Ok(built) => built,
+        Err(e) => {
+            remove_prompt_file(prompt_file.as_deref());
+            return Err(e);
+        }
+    };
     let target = if interactive {
         Target::Foreground(launch)
     } else {
@@ -374,12 +427,53 @@ pub fn plan(
         target,
         prompt_bytes,
         warnings,
+        prompt_file,
     })
+}
+
+/// PLAN §3.6 的第 2–4 步：凭据扫描 → 清理过期文件 → 写本次的文件。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plan() 里的局部状态，拆成结构体只为这一处调用"
+)]
+fn write_prompt_file(
+    staff: &StaffName,
+    instance: &str,
+    system: &str,
+    kind: promptfile::Kind,
+    live: Option<&[String]>,
+    env: &Environment,
+    user_home: &Path,
+    warnings: &mut Vec<String>,
+) -> Result<PathBuf> {
+    promptfile::check_secrets(staff.as_str(), system)?;
+    warnings.extend(promptfile::outside_profile_warning(
+        &env.temp_dir,
+        user_home,
+    ));
+    let dir = promptfile::dir(&env.temp_dir);
+    warnings.extend(promptfile::cleanup(&dir, live, SystemTime::now()));
+    promptfile::write(&dir, kind, instance, system)
+}
+
+/// 删掉本次写的提示文件。只在已经要返回错误、或 agent 已退出时调用：删除失败只警告。
+fn remove_prompt_file(path: Option<&Path>) {
+    if let Some(path) = path
+        && let Err(e) = fsutil::remove_file(path)
+    {
+        eprintln!("crew: 删除系统提示文件失败：{e}");
+    }
 }
 
 /// 按派活计划调用 `hc run`。
 pub fn launch(plan: &Plan, spec: &RunSpec) -> Result<Outcome> {
-    let result: RunResult = hc::run(spec.clone())?;
+    let result: RunResult = match hc::run(spec.clone()) {
+        Ok(result) => result,
+        Err(e) => {
+            remove_prompt_file(plan.prompt_file.as_deref());
+            return Err(e);
+        }
+    };
     Ok(Outcome {
         staff: plan.staff.to_string(),
         instance: result.name.clone().unwrap_or_else(|| plan.instance.clone()),
@@ -391,11 +485,12 @@ pub fn launch(plan: &Plan, spec: &RunSpec) -> Result<Outcome> {
     })
 }
 
-/// 前台交互：在 `cwd` 下启动 agent。unix 上用 [`Launch::wrapped_argv`] 替换当前进程，
-/// 只在失败时返回（exit 3）。
+/// 前台交互：在 `plan.cwd` 下启动 agent。unix 上用 [`Launch::wrapped_argv`] 替换当前进程，
+/// 只在失败时返回（exit 3）。unix 上没有提示文件（PLAN §3.6）。
 #[cfg(unix)]
-pub fn foreground(cwd: &Path, launch: &Launch) -> Result<i32> {
+pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
     use std::os::unix::process::CommandExt;
+    let cwd = plan.cwd.as_path();
     let argv = launch.wrapped_argv()?;
     let Some((program, args)) = argv.split_first() else {
         return Err(Error::invalid(
@@ -413,8 +508,16 @@ pub fn foreground(cwd: &Path, launch: &Launch) -> Result<i32> {
 /// 前台交互：原生 Windows 没有 exec，改成 spawn + wait，返回 agent 的退出码。
 /// 环境变量用 `Command::envs` 设置，不经 `/usr/bin/env`。同一控制台的进程都会收到 Ctrl-C，
 /// 等待期间 crew 忽略它，交给 agent 自己处理，crew 不先于 agent 退出。
+/// agent 退出（或没能启动）后删掉本次的提示文件。
 #[cfg(windows)]
-pub fn foreground(cwd: &Path, launch: &Launch) -> Result<i32> {
+pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
+    let result = spawn_and_wait(&plan.cwd, launch);
+    remove_prompt_file(plan.prompt_file.as_deref());
+    result
+}
+
+#[cfg(windows)]
+fn spawn_and_wait(cwd: &Path, launch: &Launch) -> Result<i32> {
     let mut cmd = std::process::Command::new(&launch.program);
     cmd.args(&launch.args)
         .envs(launch.env.iter().map(|(k, v)| (k, v)))

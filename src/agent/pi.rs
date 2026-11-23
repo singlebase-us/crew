@@ -1,5 +1,5 @@
 //! pi 的启动参数（`pi --help`，pi 1.6）：
-//! `--append-system-prompt <text>`、`--model <pattern>`、`--skill <path>`，
+//! `--append-system-prompt <text 或文件路径>`、`--model <pattern>`、`--skill <path>`，
 //! `--` 之后是消息（否则以 `@` 开头的消息会被当成文件）。
 //! 额外 MCP（PLAN §3.5）：pi 没有按会话传 MCP 配置的参数，crew 生成一个扩展文件，
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；注册的服务器追加在 mcp.json 之上。
@@ -17,8 +17,13 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     // pi 据此向 hc 上报工作状态（working / idle），hc wait 才能感知员工是否在干活。
     l.env.push(("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()));
 
+    // pi 的 --append-system-prompt 本身就接受路径：路径存在时读文件，否则当文本（pi 1.6 的
+    // resolvePromptInput）。原生 Windows 上传路径（PLAN §3.6）。
     l.args.push("--append-system-prompt".to_owned());
-    l.args.push(prompt.system.clone());
+    match &prompt.system_file {
+        Some(file) => l.args.push(utf8(file)?.to_owned()),
+        None => l.args.push(prompt.system.clone()),
+    }
     if let Some(model) = &profile.model {
         l.args.push("--model".to_owned());
         l.args.push(model.clone());
@@ -122,6 +127,26 @@ mod tests {
                 ("CREW_HOME".to_owned(), "/home/u/.crew".to_owned()),
                 ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
                 ("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_argv_uses_prompt_path() {
+        let staff = staff();
+        let p = profile("pi", "model = \"m\"\n");
+        let mut pr = prompt();
+        pr.system_file = Some(PathBuf::from("/t/crew/hc-fe-dev-x-12-1763900000000.md"));
+        let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt",
+                "/t/crew/hc-fe-dev-x-12-1763900000000.md",
+                "--model",
+                "m",
+                "--",
+                "任务文件：/w/task.md\n\n做 A。",
             ]
         );
     }

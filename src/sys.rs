@@ -1,7 +1,7 @@
 //! 原生 Windows 上用到的几个系统调用（PLAN §2「平台系统调用不引入 crate」）。
 //!
 //! 只有五六个签名稳定的函数，手写 `extern` 声明比引入 `windows-sys` 划算。
-//! unix 代码路径不经过这里。
+//! unix 代码路径不经过这里（`process_alive` 只有一个保守的兜底实现）。
 
 #[cfg(windows)]
 mod imp {
@@ -17,7 +17,14 @@ mod imp {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn SetConsoleCtrlHandler(handler: *mut c_void, add: i32) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
     }
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: i32 = 5;
 
     /// 用系统首选的 CSPRNG 填满 `buf`。`buf` 超过 `u32::MAX` 字节时分块填。
     pub fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
@@ -53,10 +60,33 @@ mod imp {
             Ok(())
         }
     }
+
+    /// 进程 `pid` 是否还在运行。打不开但被拒绝访问（别的用户或受保护进程）时按「在运行」算：
+    /// 调用方据此决定能否删文件，误判成在运行只会让文件多留一段。
+    pub fn process_alive(pid: u32) -> bool {
+        // SAFETY: OpenProcess 只读参数；返回的句柄在本函数内用完并关闭。
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+        }
+        let mut code = 0u32;
+        // SAFETY: handle 有效，code 指向本地变量。
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: handle 由 OpenProcess 返回且只关闭这一次。
+        unsafe { CloseHandle(handle) };
+        // 进程自己以 259 退出时也会读成 STILL_ACTIVE：同样只会让文件多留。
+        ok == 0 || code == STILL_ACTIVE
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{ignore_ctrl_c, random_bytes};
+pub use imp::{ignore_ctrl_c, process_alive, random_bytes};
+
+/// 非 Windows 上不写提示文件（PLAN §3.6），没有要按 pid 清理的东西；保守地当作在运行。
+#[cfg(not(windows))]
+pub fn process_alive(_pid: u32) -> bool {
+    true
+}
 
 #[cfg(all(test, windows))]
 mod tests {
@@ -70,6 +100,20 @@ mod tests {
         random_bytes(&mut b).unwrap();
         assert_ne!(a, [0u8; 32]);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn current_pid_is_alive() {
+        assert!(process_alive(std::process::id()));
+        // 刚退出的子进程：wait 之后 pid 对应的进程已结束（句柄已关，pid 可能被复用，但概率极低）。
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        drop(child);
+        assert!(!process_alive(pid));
     }
 
     #[test]

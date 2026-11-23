@@ -1,5 +1,5 @@
 //! claude 的启动参数（`claude --help`，Claude Code 2.1）：
-//! `--append-system-prompt <prompt>`、`--model <model>`、`--plugin-dir <path>`，末尾 `[prompt]`。
+//! `--append-system-prompt <prompt>`（原生 Windows 上 `--append-system-prompt-file <path>`）、`--model <model>`、`--plugin-dir <path>`，末尾 `[prompt]`。
 //! claude 没有屏蔽用户级 skill 的参数，`--plugin-dir` 只能追加（Q10，`crew agents` 已注明）。
 
 use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server, utf8};
@@ -13,8 +13,17 @@ use std::path::{Path, PathBuf};
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     let mut l = base(ctx)?;
-    l.args.push("--append-system-prompt".to_owned());
-    l.args.push(prompt.system.clone());
+    // 原生 Windows 上系统提示写成文件（PLAN §3.6），claude 用单独的 -file 参数读它。
+    match &prompt.system_file {
+        Some(file) => {
+            l.args.push("--append-system-prompt-file".to_owned());
+            l.args.push(utf8(file)?.to_owned());
+        }
+        None => {
+            l.args.push("--append-system-prompt".to_owned());
+            l.args.push(prompt.system.clone());
+        }
+    }
     if let Some(model) = &profile.model {
         l.args.push("--model".to_owned());
         l.args.push(model.clone());
@@ -158,6 +167,26 @@ fn plugin_name(staff: &StaffName) -> String {
 mod tests {
     use super::*;
     use crate::agent::tests::{ctx, profile, prompt, servers, staff};
+
+    #[test]
+    fn windows_argv_uses_prompt_file_flag() {
+        let staff = staff();
+        let mut pr = prompt();
+        pr.system_file = Some(PathBuf::from("/t/crew/hc-fe-dev-x-12-1763900000000.md"));
+        let l = launch(&profile("claude", ""), &pr, &ctx(&staff, Path::new("/c"))).unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt-file",
+                "/t/crew/hc-fe-dev-x-12-1763900000000.md",
+                "--mcp-config",
+                "{\"mcpServers\":{\"crew\":{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"}}}}",
+                "--",
+                "任务文件：/w/task.md\n\n做 A。",
+            ]
+        );
+        assert!(!l.args.iter().any(|a| a == "--append-system-prompt"));
+    }
 
     #[test]
     fn argv_exact() {

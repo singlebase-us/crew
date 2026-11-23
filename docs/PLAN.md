@@ -24,7 +24,7 @@
 - **pi**：有 `--append-system-prompt <text>`（可多次；参数是已存在的文件路径时读文件内容）、`--model provider/id[:thinking]`、`--no-skills`、`--skill <path>`、`--` 之后是消息（`@` 开头当文件）。MCP 只读 `~/.pi/agent/mcp.json` 和受信任项目的 `.pi/mcp.json`，**不能按会话传 MCP 配置**（Q11）。
 - **claude**：有 `--append-system-prompt <prompt>`、`--append-system-prompt-file <path>`（2.1.329 二进制的参数表里有，读取时机未实测，§3.6）、`--model`、`--plugin-dir <path>`（可多次）、`--mcp-config <json或文件>`、`--strict-mcp-config`；**没有**屏蔽用户级 skill 的参数，只有 `--disable-slash-commands`（会把所有 skill 都关掉）。
 - **codex**：`-c key=value` 的值先按 TOML 解析，解析失败才当原文；`-m` 指定模型。0.169 二进制里能找到 `developer_instructions` 和 `mcp_servers` 两个配置键（`artifacts/env-facts.txt`）。
-- **Linux**：单个 argv 字符串上限 `MAX_ARG_STRLEN` = 32 × 4096 = 131072 字节，总量 `ARG_MAX` = 2 MiB。系统提示现在只走 argv，所以必须设上限（Q3）；W1b 起只有原生 Windows 上的 pi、claude 改走文件（§3.6），其余情况仍走 argv，上限保留。
+- **Linux**：单个 argv 字符串上限 `MAX_ARG_STRLEN` = 32 × 4096 = 131072 字节，总量 `ARG_MAX` = 2 MiB。只有原生 Windows 上的 pi、claude 把系统提示写成文件（§3.6），其余情况仍走 argv，所以必须设上限（Q3）。
 - **原生 Windows**（W0 报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`）：整条命令行 32767 个 UTF-16 码元，单参数实测 CLI 32524 字符、`hc connect` 的 `terminal.run` 32648 字符，两条通道一样受限；`hc run` 没有 `--env`，子进程只继承 hc core 的环境、不继承调用 hc 的客户端，`hc connect` 的 `terminal.run` 能带 `env` 对象；`hc kill` 后 Linux 是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`；`hc ls --json` 多一个顶层 `machines` 字段，连上 WSL core 后还会列出 `address` 为 `wsl/…` 的远端终端；npm 装的 agent 是 `.cmd` 包装，要经 cmd.exe（命令行 8191 字符、参数不能含换行）；codex 没有读提示文件的参数。交叉 `cargo check --target x86_64-pc-windows-gnu` 在 `15bef30` 和 `06a096b` 上都是同样 3 个编译错误（§4.11）。
 - **Rust**：`std::fs::File::lock` / `try_lock` 在 1.89 稳定，和 `Cargo.toml` 的 `rust-version = "1.89"` 一致，文件锁不需要额外 crate。
 
@@ -198,7 +198,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 | | pi | claude | codex |
 |---|---|---|---|
-| 系统提示 | `--append-system-prompt <SP>`；**原生 Windows（W1b 起）** `--append-system-prompt <提示文件路径>`（§3.6） | `--append-system-prompt <SP>`；**原生 Windows（W1b 起）** `--append-system-prompt-file <提示文件路径>`（§3.6） | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型）；原生 Windows 上整条命令行超预算时拒绝，不截断（§4.11 第 5 项，W1d） |
+| 系统提示 | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt <提示文件路径>`（§3.6） | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt-file <提示文件路径>`（§3.6） | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型）；原生 Windows 上整条命令行超预算时拒绝，不截断（§4.11 第 5 项，W1d） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
 | 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
@@ -208,8 +208,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
 - claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
-- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）；W1b 起在所有平台再加 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
-- `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。`cache/` 下的 claude 插件目录和 pi 扩展文件仍照常生成（没有要传的 skill 或额外 MCP 时删掉旧的），以便 argv 里的路径真实存在。Linux / macOS 上输出形状不变。原生 Windows 上：W1b 起 dry-run 也写提示文件（§3.6），打印出的 argv 里是它的路径；W1c 起输出形状见 §4.11 第 2 项。
+- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）；所有平台还拒绝 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
+- `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。`cache/` 下的 claude 插件目录和 pi 扩展文件仍照常生成（没有要传的 skill 或额外 MCP 时删掉旧的），以便 argv 里的路径真实存在。Linux / macOS 上输出形状不变。原生 Windows 上：dry-run 也写提示文件（§3.6），打印出的 argv 里是它的路径；W1c 起输出形状见 §4.11 第 2 项。
 - 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes}`。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
 
 ### 3.5 员工的额外 MCP（追加式）
@@ -224,7 +224,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 3.6 系统提示文件（原生 Windows，DESIGN 第 17 条，W1b 实现）
 
-现状：所有平台的系统提示都以原文放在 argv 里（§3.4）。W1b 只在原生 Windows 上把 pi、claude 改成文件传参，合并时把 §3.4 里标「原生 Windows（W1b 起）」的内容改成现状。
+现状（W1b 已实现）：只有原生 Windows 上的 pi、claude 把系统提示写成文件、argv 传路径；其他平台和 codex 仍以原文放在 argv 里（§3.4）。
 
 **只在原生 Windows 改**（用户 2026-11-23 决定）：
 
@@ -274,9 +274,9 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - 单元测试（纯函数或只用 std，Linux 上也跑）：`agent::tests::prompt_file_only_for_pi_claude_on_windows`、`promptfile::tests::name_roundtrip_with_dashes`、`promptfile::tests::unparsable_names_untouched`、`promptfile::tests::stale_hc_needs_dead_and_grace`、`promptfile::tests::stale_fg_by_pid`、`promptfile::tests::stale_dry_after_hour`、`promptfile::tests::temp_outside_profile_warns`、`fsutil::tests::write_private_new_refuses_existing`；`agent::pi::tests::windows_argv_uses_prompt_path`、`agent::claude::tests::windows_argv_uses_prompt_file_flag`（平台从参数传入）。`#[cfg(windows)]`：`sys::tests::current_pid_is_alive`。
 - Linux 不变：`agent::pi::tests::argv_exact`、`agent::claude::tests::argv_exact`、`cli_run::*` 的期望值一字不改；新增 `cli_run::linux_run_writes_no_prompt_file`（`#[cfg(unix)]`，`TMPDIR` 指向沙箱，派活、前台、dry-run 后沙箱的临时目录里没有 `crew` 目录）。
-- Windows 集成测试（`#[cfg(windows)]`，经 `scripts/win-test.sh` 运行）：`cli_run::windows_pi_prompt_file_matches_system_prompt`（断言完整 argv 含路径，文件内容与期望的系统提示逐字节相同）、`cli_run::windows_claude_prompt_file_flag`、`cli_run::windows_secret_in_prompt_refused_no_file_no_hc_call`、`cli_run::windows_hc_failure_removes_prompt_file`（`FAKE_HC_EXIT=1`）、`cli_run::windows_dry_run_writes_prompt_file`、`cli_run::windows_stale_prompt_file_of_dead_instance_removed`（预置一个 mtime 在 11 分钟前、实例名不在假 hc `ls` 回复里的文件）、`cli_run::windows_temp_outside_profile_warns_and_starts`；`cli_lint::reports_forbidden_args` 补上两个新参数（所有平台）。
+- Windows 集成测试（`#[cfg(windows)]`，经 `scripts/win-test.sh` 运行）：`cli_run::windows_pi_prompt_file_matches_system_prompt`（断言完整 argv 含路径，文件内容与期望的系统提示逐字节相同）、`cli_run::windows_claude_prompt_file_flag`、`cli_run::windows_secret_in_prompt_refused_no_file_no_hc_call`、`cli_run::windows_hc_failure_removes_prompt_file`（`FAKE_HC_EXIT=1` + `FAKE_HC_EXIT_ON=run`：`ls` 成功、`run` 失败）、`cli_run::windows_dry_run_writes_prompt_file`、`cli_run::windows_stale_prompt_file_of_dead_instance_removed`（预置一个 mtime 在 11 分钟前、实例名不在假 hc `ls` 回复里的文件）、`cli_run::windows_temp_outside_profile_warns_and_starts`；`cli_lint::reports_forbidden_args` 补上两个新参数（所有平台）。
 - 隔离：`Sandbox` 在 Windows 上把 `TEMP`、`TMP` 指向沙箱内的目录（§5.2），测试检查提示文件时不碰真实 `%TEMP%`。
-- 联调：新增 `scripts/win-e2e.sh`（真实 hc.exe + Rust 假 agent，用自己的 `HC_SESSION`，只清理自己启动的终端，不调用模型）：假 agent 经 hc 启动后能读到路径里的内容（确认 hc core 和 crew 看到的是同一个 `%TEMP%`）；自己启动的实例 `hc kill` + `hc rm` 后，把文件 mtime 改到 11 分钟前再派一次活，旧文件被删。
+- 联调：`scripts/win-e2e.sh`（真实 hc.exe + Rust 假 agent，用自己的 `HC_SESSION`，只清理自己启动的终端，不调用模型，不 `hc server stop`）。W1c 之前派活 argv 以 `/usr/bin/env` 开头，hc.exe 起不来，所以：①`crew run --dry-run --json` 写出提示文件，脚本去掉 env 前缀、用 `hc.exe run` 直接启动假 agent（`--append-system-prompt <路径>`），`hc read` 核对假 agent 打出的字节数和 FNV-1a 摘要与文件一致（确认 hc core 和 crew 看到的是同一个 `%TEMP%`）；②该实例 `hc kill` + `hc rm` 后，预置它的 `hc` 类文件和一个在线实例的文件（mtime 都在 11 分钟前），再真实派一次活：crew 先 `hc ls` 并清理，旧文件被删、在线实例的保留；hc.exe 报 `spawn_failed`，crew exit 3，本次写的文件被删。W1c 改走 `hc connect` 后，第①步改成真实派活。
 
 ## 4. 分阶段任务
 
@@ -788,7 +788,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
 #### 改动清单（位置以 `06a096b` 为准）
 
 1. **两处编译失败**（交叉 `cargo check` 的 3 个错误，W1a）：
-   - `src/run.rs:395`（E0433 `could not find unix in os`）和 `src/run.rs:405`（E0599 `no method named exec`）：`exec_foreground` 无条件用 unix 的 `exec`。unix 保持 exec，不变；Windows 改成 spawn + wait：等待期间 crew 用 `SetConsoleCtrlHandler(NULL, TRUE)` 忽略 Ctrl-C（同一控制台的进程都会收到 Ctrl-C，交给 agent 处理），透传 agent 的退出码（拿不到退出码时 exit 3）。W1b 起 agent 退出后再删掉提示文件。验证：`cli_run::windows_foreground_passes_exit_code`（W1a，`#[cfg(windows)]`，假 agent 设 `FAKE_AGENT_NO_WAIT=1`、`FAKE_AGENT_EXIT=7`，断言 crew exit 7）；`cli_run::windows_foreground_deletes_prompt_file_after_exit`（W1b，同样的设置，另断言提示文件已不在）。
+   - `src/run.rs:395`（E0433 `could not find unix in os`）和 `src/run.rs:405`（E0599 `no method named exec`）：`exec_foreground` 无条件用 unix 的 `exec`。unix 保持 exec，不变；Windows 改成 spawn + wait：等待期间 crew 用 `SetConsoleCtrlHandler(NULL, TRUE)` 忽略 Ctrl-C（同一控制台的进程都会收到 Ctrl-C，交给 agent 处理），透传 agent 的退出码（拿不到退出码时 exit 3）。agent 退出后再删掉提示文件（W1b）。验证：`cli_run::windows_foreground_passes_exit_code`（W1a，`#[cfg(windows)]`，假 agent 设 `FAKE_AGENT_NO_WAIT=1`、`FAKE_AGENT_EXIT=7`，断言 crew exit 7）；`cli_run::windows_foreground_deletes_prompt_file_after_exit`（W1b，同样的设置，另断言提示文件已不在）。
    - `src/fsutil.rs:119` 的 `symlink`（unix 专用）被 `src/agent/claude.rs:143` 调用（E0425）：Windows 上 claude 插件目录里的 skill 改为**复制**目录。不选符号链接：要开发者模式或管理员权限；不选目录联接（junction）：std 不能创建，要写 reparse point 的 FFI 或经 cmd.exe 调 `mklink`。插件目录每次上岗都重建（§3.4），复制只多一次 IO，skill 改了下次上岗自动跟上；「每个 skill 只读一次」比较的是源路径，不受影响。验证：`agent::claude::tests::plugin_dir_copies_skills_on_windows`（`#[cfg(windows)]`），unix 的软链测试不变。
 2. **环境变量**（W0：`hc run` 没有 `--env`，子进程只继承 hc core 的环境；W1c）：
    - 选定：**原生 Windows 上**派活改用 `hc connect`（stdin / stdout 上逐行 JSON-RPC），发 `hello` 和 `terminal.run`，参数 `{argv, name, cwd, labels, env}`；`env` 是 `{"PATH": <调用方 PATH>, "CREW_HOME": …, "CREW_STAFF": …}`，pi 再加 `"PI_PROGRAM_STATUS": "1"`；`argv` 从 agent 绝对路径开始，没有 `/usr/bin/env K=V…` 前缀。前台交互模式不经 hc，W1a 起用 `Command::envs` 设置（第 1 项）。
@@ -907,9 +907,9 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 ### 5.3 假 hc、假 agent
 
-- `tests/fixtures/fake_hc.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-hc`，Linux 与原生 Windows 共用）：把 argv 用 NUL 分隔追加到 `$FAKE_HC_LOG`，任意参数都能无损记录；每次调用之后再写一个分隔标记 `__CALL__`。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
+- `tests/fixtures/fake_hc.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-hc`，Linux 与原生 Windows 共用）：把 argv 用 NUL 分隔追加到 `$FAKE_HC_LOG`，任意参数都能无损记录；每次调用之后再写一个分隔标记 `__CALL__`。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出；同时设了 `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上退出（W1b，测 `run` 失败时删提示文件）。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
-- `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-agent`）：把 argv 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把环境写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后挂起 600 秒；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出，退出码取 `FAKE_AGENT_EXIT`（前台交互模式的测试里 crew 会 exec 或 spawn 它）。通过 `CREW_PI` 等变量注入。
+- `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-agent`）：把 argv 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把环境写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后挂起 600 秒；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出，退出码取 `FAKE_AGENT_EXIT`（前台交互模式的测试里 crew 会 exec 或 spawn 它）。`--append-system-prompt` / `--append-system-prompt-file` 后面是已存在的文件时（原生 Windows，§3.6），把内容复制到 `$FAKE_AGENT_LOG.prompt`，并在 stderr 打 `fake-agent: prompt <字节数> bytes fnv1a64=<十六进制>`。通过 `CREW_PI` 等变量注入。
 - 两者由 W1a 从 POSIX sh 改写成 Rust，行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。测试按 `current_exe()` 定位它们，单跑一个集成测试前要先 `cargo build --examples`。
 - 由于 argv 拼接是 `run::plan()` 这个纯函数的结果，大多数断言在单元测试层完成；集成测试只验证“plan 的结果原样交给了 hc”。
 

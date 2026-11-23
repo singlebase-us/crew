@@ -118,7 +118,7 @@ impl Sandbox {
         let home = root.join("home");
         let crew_home = root.join("crew");
         let repo = root.join("repo");
-        for dir in [&home, &crew_home, &repo, &root.join("tmp")] {
+        for dir in [&home, &crew_home, &repo] {
             std::fs::create_dir_all(dir).expect("创建沙箱目录");
         }
         let sb = Sandbox {
@@ -128,6 +128,7 @@ impl Sandbox {
             repo,
             extra_env: Vec::new(),
         };
+        std::fs::create_dir_all(sb.tmp_dir()).expect("创建沙箱目录");
         sb.git(&sb.repo, &["init", "-q", "-b", "main"]);
         sb
     }
@@ -156,9 +157,14 @@ impl Sandbox {
         self.root().join("hc.log")
     }
 
-    /// 子进程的临时目录（unix 的 `TMPDIR`，Windows 的 `TEMP` / `TMP`）。
+    /// 子进程的临时目录（unix 的 `TMPDIR`，Windows 的 `TEMP` / `TMP`）。Windows 上放在沙箱 home
+    /// 的默认位置 `AppData\Local\Temp`：在用户目录之下，crew 不会警告（PLAN §3.6）。
     pub fn tmp_dir(&self) -> PathBuf {
-        self.root().join("tmp")
+        if cfg!(windows) {
+            self.home.join("AppData").join("Local").join("Temp")
+        } else {
+            self.root().join("tmp")
+        }
     }
 
     /// 给之后启动的 `crew` 追加或覆盖一个环境变量（例如 `FAKE_HC_EXIT`、`CREW_PI`）。

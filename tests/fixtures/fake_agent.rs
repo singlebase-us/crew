@@ -6,6 +6,9 @@
 //!   工作目录（规范化后）写到 `<日志>.cwd`。日志最后改名生成：观察方看到它时 env、cwd 都已写好。
 //! - 然后挂起 600 秒，像真实 agent 一样占住终端，等测试脚本 kill。`FAKE_AGENT_NO_WAIT`
 //!   非空时记录完就退出（前台交互模式），退出码取 `FAKE_AGENT_EXIT`（默认 0）。
+//! - 系统提示文件（原生 Windows，PLAN §3.6）：`--append-system-prompt` 或
+//!   `--append-system-prompt-file` 后面的参数是已存在的文件时，把内容复制到 `<日志>.prompt`，
+//!   并在 stderr 打一行 `fake-agent: prompt <字节数> bytes fnv1a64=<十六进制>`（联调脚本用 `hc read` 核对）。
 //! - 版本探测（`crew agents`）：设置了 `FAKE_AGENT_VERSION` 且第一个参数是 `--version` 时，
 //!   把参数逐行追加到 `<可执行文件所在目录>/../<文件名去掉扩展名>.log`，输出
 //!   `<文件名去掉扩展名>-<FAKE_AGENT_VERSION>` 后退出；测试把本程序复制成 pi、claude、codex 用。
@@ -32,7 +35,18 @@ fn main() {
                 .join("fake-agent.log")
         })
     });
+    let prompt = prompt_file(&args).map(|path| std::fs::read(path).expect("读系统提示文件"));
+    if let Some(prompt) = &prompt {
+        eprintln!(
+            "fake-agent: prompt {} bytes fnv1a64={:016x}",
+            prompt.len(),
+            fnv1a64(prompt)
+        );
+    }
     if let Some(log) = log {
+        if let Some(prompt) = &prompt {
+            std::fs::write(with_suffix(&log, ".prompt"), prompt).expect("写 <日志>.prompt");
+        }
         let mut env = String::new();
         for (k, v) in std::env::vars_os() {
             env.push_str(&format!(
@@ -71,6 +85,23 @@ fn main() {
         std::process::exit(code);
     }
     std::thread::sleep(std::time::Duration::from_secs(600));
+}
+
+/// 提示参数后面跟的是已存在的文件时返回它（文本形式的提示不会是一个存在的路径）。
+fn prompt_file(args: &[OsString]) -> Option<PathBuf> {
+    args.windows(2).find_map(|pair| {
+        let flag = pair[0].to_str()?;
+        let is_flag = flag == "--append-system-prompt" || flag == "--append-system-prompt-file";
+        let path = PathBuf::from(&pair[1]);
+        (is_flag && path.is_file()).then_some(path)
+    })
+}
+
+/// FNV-1a 64 位：联调脚本在 hc 屏幕上核对内容，不需要密码学强度。
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| {
+        (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn probe_version(args: &[OsString], version: &str) {
