@@ -16,7 +16,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 8. **记忆只有一层，员工自己写，crew 把关。** 条目可选带 `project` 路径，注入时按当前项目过滤。把关：单条长度、总量上限、凭据检测、改动日志、可撤销、写入加文件锁。
 9. **安全边界实话实说。** 员工与 crew 同一系统用户，绕过 CLI 直接改文件是拦不住的；crew 的把关只防误操作。crew 不做沙箱。
 10. **不管上岗产物。** 任务说明、报告、证据、日志都属于项目文件，由项目自己决定放哪；crew 不建 run 目录，也不保存它们。
-11. **固定 skill 一律是追加的，不屏蔽 agent 自己发现的 skill。** 员工能看到 agent 的全部用户级 skill，加上分给它的。pi 用 `--skill` 逐个追加，claude 用 `--plugin-dir`。codex 不能按会话加载额外目录（只扫描 `~/.agents/skills`、`~/.codex/skills` 等固定位置，往项目里放软链又违反第 4 条），所以 codex 员工的 `skills` 只能引用这些目录里本来就有的 skill，crew 只校验、不传参数；私有 skill 和其他路径由 `crew lint` / `crew run` 拒绝。同名时 agent 保留自己先发现的那份。
+11. **固定 skill 一律是追加的，不屏蔽 agent 自己发现的 skill。** 员工能看到 agent 的全部用户级 skill，加上分给它的。**每个 skill 只读一次**：agent 自己会扫描的目录（pi：`~/.pi/agent/skills`、`~/.agents/skills`；claude：`~/.claude/skills`；codex：`~/.agents/skills`、`~/.codex/skills`）里已有同名 skill 时 crew 不再传，只把 agent 发现不了的（私有 skill、其他路径）用 pi 的 `--skill`、claude 的 `--plugin-dir` 追加。codex 不能按会话加载额外目录（只扫描 `~/.agents/skills`、`~/.codex/skills` 等固定位置，往项目里放软链又违反第 4 条），所以 codex 员工的 `skills` 只能引用这些目录里本来就有的 skill，crew 只校验、不传参数；私有 skill 和其他路径由 `crew lint` / `crew run` 拒绝。员工的 skill 与 agent 自带的同名但不是同一份（按真实路径比较，skillshare 的软链算同一份）时，agent 只会用自带的，`crew run` 在 stderr 提示、`crew lint` 报告。
 
 ## 目录
 

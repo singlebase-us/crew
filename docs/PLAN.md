@@ -156,7 +156,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 |---|---|---|---|
 | 系统提示 | `--append-system-prompt <SP>` | `--append-system-prompt <SP>` | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
-| 固定 skill（Q10，追加） | 每个 skill 一个 `--skill <dir>`，不加 `--no-skills` | `--plugin-dir <生成的插件目录>` | 不传参数；skill 必须位于 `~/.agents/skills` 或 `~/.codex/skills`，否则在调 hc 之前拒绝 |
+| 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
 | 首条消息 | `-- <msg>` | `<msg>` | `<msg>` |
@@ -296,7 +296,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - 目标：`agent/{pi,claude,codex}.rs` 按 §3.4 的表格实现 `fn launch(&Profile, &Prompt, &Ctx) -> Launch`；claude 的插件目录生成；codex 的 TOML 字符串转义；env 包装。
 - 文件：`src/agent/*.rs`
-- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_appended_as_skill_dirs`（没有 `--no-skills`）、`skills::tests::codex_native_roots_only`、`cli_run::codex_skill_outside_native_roots_refused`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
+- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_appended_as_skill_dirs`（没有 `--no-skills`）、`skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`、`cli_run::codex_skill_outside_native_roots_refused`、`cli_skills::native_skills_not_passed_again`、`cli_skills::claude_plugin_dir_skipped_when_all_native`、`cli_skills::shadowed_private_skill_warns_and_lint_reports`、`cli_skills::codex_uses_native_skills_without_args`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
 
 **T3.3 hc 客户端**（S，junior-be）
 
