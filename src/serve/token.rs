@@ -1,4 +1,4 @@
-//! 启动 token 和首页 style nonce 的随机源。选型理由见 docs/PLAN.md §2：unix 读 `/dev/urandom`，不引入 crate。
+//! 启动 token 和首页 style nonce 的随机源。选型理由见 docs/PLAN.md §2：unix 读 `/dev/urandom`，Windows 调 `BCryptGenRandom`（`crate::sys`），不引入 crate。
 
 use crate::error::{Error, Result};
 
@@ -38,11 +38,23 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn random_bytes<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0u8; N];
+    crate::sys::random_bytes(&mut bytes).map_err(|e| {
+        Error::external(
+            format!("BCryptGenRandom 取随机数失败：{e}"),
+            "这是系统随机源的故障，重试一次；仍失败请带上报错报告问题",
+        )
+    })?;
+    Ok(bytes)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     Err(Error::refused(
-        "当前平台没有可用的随机源，crew serve 只支持 unix（含 WSL）",
-        "在 WSL、Linux 或 macOS 里运行 crew serve；Windows 原生支持见 PLAN 的 W1",
+        "当前平台没有可用的随机源，crew serve 只支持 unix（含 WSL）和 Windows",
+        "在 WSL、Linux、macOS 或 Windows 上运行 crew serve",
     ))
 }
 

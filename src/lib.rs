@@ -29,6 +29,7 @@ pub mod serve;
 pub mod skills;
 pub mod staff;
 pub mod staff_edit;
+pub mod sys;
 pub mod version;
 
 pub use error::{Error, ErrorKind, Result};
