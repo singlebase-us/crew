@@ -6,8 +6,8 @@ use crate::error::{Error, Result};
 use crate::handoff::{self, Written};
 use crate::hire::Hired;
 use crate::home::{CrewHome, StaffName, StaffPaths};
-use crate::memlog::Log;
-use crate::memory::{self, Memory};
+use crate::memlog::{Applied, Log};
+use crate::memory::{self, Entry, Memory};
 use crate::profile::{Agent, Profile, Scope};
 use crate::project::Project;
 use serde_json::{Value, json};
@@ -121,19 +121,40 @@ pub fn memory_json(memory: &Memory, project: &Project, all: bool) -> Value {
         .iter()
         .filter(|e| all || injected.contains(&e.id.as_str()))
         .map(|e| {
-            json!({
-                "id": e.id,
-                "text": e.text,
-                "project": e.project,
-                "source": e.source,
-                "created": e.created.to_string(),
-                "until": e.until.map(|d| d.to_string()),
-                "pinned": e.pinned,
-                "injected": injected.contains(&e.id.as_str()),
-            })
+            let mut row = entry_json(e);
+            if let Value::Object(map) = &mut row {
+                map.insert(
+                    "injected".to_owned(),
+                    Value::Bool(injected.contains(&e.id.as_str())),
+                );
+            }
+            row
         })
         .collect();
     Value::Array(rows)
+}
+
+/// 一条记忆的 JSON（`crew mem list --json` 的一行去掉 `injected`）。
+pub fn entry_json(e: &Entry) -> Value {
+    json!({
+        "id": e.id,
+        "text": e.text,
+        "project": e.project,
+        "source": e.source,
+        "created": e.created.to_string(),
+        "until": e.until.map(|d| d.to_string()),
+        "pinned": e.pinned,
+    })
+}
+
+/// 一次记忆写操作的结果：`{op, action, id, entry}`，retire 后 `entry` 为 `null`。
+pub fn applied_json(applied: &Applied) -> Result<Value> {
+    Ok(json!({
+        "op": applied.op,
+        "action": serde_json::to_value(applied.action).map_err(json_error)?,
+        "id": applied.id,
+        "entry": applied.entry.as_ref().map(entry_json),
+    }))
 }
 
 /// `crew mem <name> log --json -n <n>`：最近 `n` 条（`0` 为全部），每条加 `undone`。

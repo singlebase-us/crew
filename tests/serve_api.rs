@@ -415,13 +415,13 @@ fn unknown_staff_returns_404_json() {
 }
 
 #[test]
-fn non_get_returns_405() {
+fn unsupported_method_returns_405() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let (host, token) = (serve.host(), serve.token.clone());
     serve
         .request(
-            "POST",
+            "PATCH",
             "/api/staff",
             &[
                 ("Host", &host),
