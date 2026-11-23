@@ -15,16 +15,17 @@
 
 所以第一个任务（T1.1）要先把 fmt/clippy 修绿，后面每个任务的通用验收才能成立。
 
-外部工具实测版本：hc 0.1.21、pi 1.6.0、claude 2.1.329、codex-cli 0.169.0、rustc 1.94.1、git 2.43.0。
+外部工具实测版本：hc 0.1.21、pi 1.6.0、claude 2.1.329、codex-cli 0.169.0、rustc 1.94.1、git 2.43.0。原生 Windows（W0，2026-11-23）：hc.exe 0.1.22；pi、claude、codex 都没装（用户决定不装，§4.11）。
 
 影响设计的实测事实（`--help` 原文存在投递目录 `artifacts/`）：
 
 - **hc**：`hc run [--bg] [--json] [--name] [--cwd] [--label K=V]... [--] <argv...>`。CLI **没有**传环境变量的参数。名字只能是 1–32 个 `a-z 0-9 - _`。codex 必须带 `--no-daemon`。
 - **teamup 历史上岗**：全部 9 个员工的 command 都套了 `env PATH=...`，23 次上岗的 `first_message.sent` 全是 `null`（`artifacts/teamup-sent-stats.txt`）。也就是说，套了 `env` 后 hc 不跟踪首条消息，任务只是作为 agent 的位置参数传进去。这条路径已经实际跑通，但 hc 的“首条任务”语义没有生效，见 Q13。
 - **pi**：有 `--append-system-prompt <text>`（可多次；参数是已存在的文件路径时读文件内容）、`--model provider/id[:thinking]`、`--no-skills`、`--skill <path>`、`--` 之后是消息（`@` 开头当文件）。MCP 只读 `~/.pi/agent/mcp.json` 和受信任项目的 `.pi/mcp.json`，**不能按会话传 MCP 配置**（Q11）。
-- **claude**：有 `--append-system-prompt <prompt>`、`--model`、`--plugin-dir <path>`（可多次）、`--mcp-config <json或文件>`、`--strict-mcp-config`；**没有**屏蔽用户级 skill 的参数，只有 `--disable-slash-commands`（会把所有 skill 都关掉）。
+- **claude**：有 `--append-system-prompt <prompt>`、`--append-system-prompt-file <path>`（2.1.329 二进制的参数表里有，读取时机未实测，§3.6）、`--model`、`--plugin-dir <path>`（可多次）、`--mcp-config <json或文件>`、`--strict-mcp-config`；**没有**屏蔽用户级 skill 的参数，只有 `--disable-slash-commands`（会把所有 skill 都关掉）。
 - **codex**：`-c key=value` 的值先按 TOML 解析，解析失败才当原文；`-m` 指定模型。0.169 二进制里能找到 `developer_instructions` 和 `mcp_servers` 两个配置键（`artifacts/env-facts.txt`）。
-- **Linux**：单个 argv 字符串上限 `MAX_ARG_STRLEN` = 32 × 4096 = 131072 字节，总量 `ARG_MAX` = 2 MiB。系统提示只走 argv，所以必须设上限（Q3）。
+- **Linux**：单个 argv 字符串上限 `MAX_ARG_STRLEN` = 32 × 4096 = 131072 字节，总量 `ARG_MAX` = 2 MiB。系统提示现在只走 argv，所以必须设上限（Q3）；W1b 起只有原生 Windows 上的 pi、claude 改走文件（§3.6），其余情况仍走 argv，上限保留。
+- **原生 Windows**（W0 报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`）：整条命令行 32767 个 UTF-16 码元，单参数实测 CLI 32524 字符、`hc connect` 的 `terminal.run` 32648 字符，两条通道一样受限；`hc run` 没有 `--env`，子进程只继承 hc core 的环境、不继承调用 hc 的客户端，`hc connect` 的 `terminal.run` 能带 `env` 对象；`hc kill` 后 Linux 是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`；`hc ls --json` 多一个顶层 `machines` 字段，连上 WSL core 后还会列出 `address` 为 `wsl/…` 的远端终端；npm 装的 agent 是 `.cmd` 包装，要经 cmd.exe（命令行 8191 字符、参数不能含换行）；codex 没有读提示文件的参数。交叉 `cargo check --target x86_64-pc-windows-gnu` 在 `15bef30` 和 `06a096b` 上都是同样 3 个编译错误（§4.11）。
 - **Rust**：`std::fs::File::lock` / `try_lock` 在 1.89 稳定，和 `Cargo.toml` 的 `rust-version = "1.89"` 一致，文件锁不需要额外 crate。
 
 ## 1. 模块划分
@@ -69,6 +70,8 @@ tests/
   fixtures/         fake-hc、fake-agent 脚本、样例员工
 scripts/
   e2e-run.sh        真实 hc + 假 agent 联调（T3.5）
+  win-test.sh       交叉编译的测试二进制拷到 Windows 运行（W1a，§4.11）
+  win-e2e.sh        真实 hc.exe + 假 agent 联调（W1b，§3.6）
 ```
 
 依赖方向（只能向下依赖）：
@@ -95,7 +98,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 | `serde_json` | 新增（T1.1） | `--json` 输出、memory.log（JSONL）、解析 hc JSON、MCP JSON-RPC | — |
 | `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
-| `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖 |
+| `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖；系统提示文件（§3.6）同样用 std 的 `temp_dir()` + `OpenOptions::create_new`，名字由 crew 自己定，不需要 `tempfile` 的随机名 |
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md、交接渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 
@@ -107,7 +110,9 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 
 **vendoring 规则**：仓库里不放 `node_modules`，`cargo build` 不需要 node。版本锁在 `scripts/vendor/codemirror/`（`package.json`、`package-lock.json`、入口 `entry.js`）；`bash scripts/vendor-codemirror.sh` 在临时目录里执行 `npm ci --ignore-scripts` 和 esbuild，输出 `web/vendor/codemirror.js`、`web/vendor/LICENSES.txt`，并重写 `web/vendor/README.md` 里的大小和 sha256。只有这个脚本访问 npm registry；`cargo test` 不联网，只用 `vendor_bundle_hash_matches_readme` 校验产物和 README 一致，防止有人手改产物。
 
-**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1（§4.11）移植时再接 `BCryptGenRandom` 或改用 `getrandom`，并先改本段。
+**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 现在直接报错并给提示；W1a（§4.11）在 Windows 上接 `BCryptGenRandom`（`BCRYPT_USE_SYSTEM_PREFERRED_RNG`），放进下面的 `src/sys.rs`，仍不引入 `getrandom`。
+
+**平台系统调用不引入 crate**（W1 起）：W1 需要的系统调用只有几个，都在 Windows 上——`BCryptGenRandom`、`OpenProcess` + `GetExitCodeProcess` + `CloseHandle`（§3.6 按 pid 判断进程是否还在）、`SetConsoleCtrlHandler`（前台模式等待 agent 时忽略 Ctrl-C）。unix 代码路径不变，不新增系统调用。全部手写 `extern` 声明，集中在新模块 `src/sys.rs`（`#[cfg(windows)]`），每个函数注明安全前提并有单元测试；`src/main.rs` 已经这样声明过 `signal`。2026-11-23 用最小 crate 实测：这几个 Windows 函数在 `x86_64-pc-windows-gnu` + mingw 下链接通过（`BCryptGenRandom` 需要 `#[link(name = "bcrypt")]`），拷到 Windows 上运行正确。不选 `libc` / `windows-sys`：只用到五六个签名稳定的函数，`windows-sys` 体积大、编译慢；不选 `getrandom`：理由同上一段。系统调用超过十个、或需要结构体布局复杂的 API（例如 ACL）时，再按本节流程评估 `windows-sys`。
 
 **文件版本号不引入 crate**：S2 的并发冲突检测用 64 位 FNV-1a 内容哈希（约 10 行）。它只用来发现“别处改过这个文件”，不是安全边界，碰撞的后果是少报一次冲突；不选 `sha2` / `blake3`：为一个非安全用途的哈希引入 crate 不划算；不选 mtime + size：同一秒内改两次、或者改后长度相同，都会漏报。
 
@@ -169,11 +174,11 @@ crew run <staff> --task <file> [--cwd DIR] [--report-to ADDR] [--name N] [--dry-
 crew run <staff> [--cwd DIR] [--dry-run] [--json]      # 前台交互模式
 ```
 
-- **前台交互模式**（不带 `--task`）：校验、系统提示、skill、MCP 注册都和派活模式一样，区别是：不发首条消息（适配层省略末尾的 `-- <msg>`）；不经过 hc，在 `--cwd` 下直接 exec `env PATH=… CREW_HOME=… CREW_STAFF=… <agent> <适配层参数…> <profile.args…>`，员工占用当前终端；系统提示在「成员规程」之后多一段 `## 本次会话`，说明任务由用户在对话里给、结果直接在对话里回复、不执行 `hc send`。不读 `$HC_TERMINAL_ID`：前台启动时它是员工自己所在的终端，当回报地址会发给自己。`--report-to`、`--name` 只在派活模式下有意义，不带 `--task` 时是用法错误（exit 2）；`--json` 只能和 `--dry-run` 一起用。实例名（规程里的 `{instance}`）取默认的 `<staff>-<项目根 basename>`，不查 hc 去重。`--dry-run` 输出 exec 的完整 argv（以 `/usr/bin/env` 开头）。exec 失败时 exit 3。
+- **前台交互模式**（不带 `--task`）：校验、系统提示、skill、MCP 注册都和派活模式一样，区别是：不发首条消息（适配层省略末尾的 `-- <msg>`）；不经过 hc，在 `--cwd` 下直接 exec `env PATH=… CREW_HOME=… CREW_STAFF=… <agent> <适配层参数…> <profile.args…>`，员工占用当前终端；系统提示在「成员规程」之后多一段 `## 本次会话`，说明任务由用户在对话里给、结果直接在对话里回复、不执行 `hc send`。不读 `$HC_TERMINAL_ID`：前台启动时它是员工自己所在的终端，当回报地址会发给自己。`--report-to`、`--name` 只在派活模式下有意义，不带 `--task` 时是用法错误（exit 2）；`--json` 只能和 `--dry-run` 一起用。实例名（规程里的 `{instance}`）取默认的 `<staff>-<项目根 basename>`，不查 hc 去重。`--dry-run` 输出 exec 的完整 argv（以 `/usr/bin/env` 开头）。exec 失败时 exit 3。Linux / macOS 不变。原生 Windows 上（W1a 起）不经 `/usr/bin/env`，crew 用 `Command::envs` 设环境，没有 exec，改成 spawn + wait（§4.11 第 1 项）。
 
 - `--cwd` 默认当前目录，用来指定 worktree。`--report-to` 默认取 `$HC_TERMINAL_ID`，两者都没有时拒绝。
 - 员工在 cwd 不可用、引用的 skill 不存在、系统提示超过上限（Q3）、agent 二进制找不到，都在调 hc 之前拒绝。
-- 启动 argv（Q13 的推荐方案）：
+- 启动 argv（Q13 的推荐方案；Linux / macOS 不变。**原生 Windows（W1c 起）**环境变量改由 `hc connect` 的 `terminal.run.env` 传，没有下面的 `env …` 前缀，`--dry-run` 的输出形状见 §4.11 第 2 项）：
 
 ```
 hc run --bg --json --name <instance> --cwd <dir> \
@@ -188,7 +193,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 | | pi | claude | codex |
 |---|---|---|---|
-| 系统提示 | `--append-system-prompt <SP>` | `--append-system-prompt <SP>` | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型） |
+| 系统提示 | `--append-system-prompt <SP>`；**原生 Windows（W1b 起）** `--append-system-prompt <提示文件路径>`（§3.6） | `--append-system-prompt <SP>`；**原生 Windows（W1b 起）** `--append-system-prompt-file <提示文件路径>`（§3.6） | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型）；原生 Windows 上整条命令行超预算时拒绝，不截断（§4.11 第 5 项，W1d） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
 | 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
@@ -198,8 +203,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
 - claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
-- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）。
-- `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。
+- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）；W1b 起在所有平台再加 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
+- `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。Linux / macOS 上输出形状不变。原生 Windows 上：W1b 起 dry-run 也写提示文件（§3.6），打印出的 argv 里是它的路径；W1c 起输出形状见 §4.11 第 2 项。
 - 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes}`。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
 
 ### 3.5 员工的额外 MCP（追加式）
@@ -211,6 +216,62 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 凭据：`crew lint` 扫描 `config.toml` 和各员工的 `mcp.toml`；需要 token 的服务器写环境变量引用，不写明文。
 - 可见与编辑：`crew staff <n> --json` 与 `GET /api/staff/<n>` 输出 `"mcp": [...]`（profile.toml 的引用名，按原顺序，没有时为 `[]`）；`crew staff` 列表不含。网页与 `skills` 同等对待：详情头部显示，招聘 / 编辑表单可改，写入前按 lint 的规则校验每个名字都能解析（§4.7）。`crew hire --mcp` 只校验名字格式，不查定义是否存在（与 `--skill` 一致，由 `crew lint` 报告）。
 - 验收：`mcpconf::tests::private_first_then_pool`、`mcpconf::tests::unknown_name_not_found`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_servers`、`agent::claude::tests::extra_mcp_in_config_json`、`agent::codex::tests::extra_mcp_overrides_toml_parse`、`cli_run::extra_mcp_pi_extension`、`cli_run::unknown_mcp_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`、`cli_staff::detail_json_includes_mcp`、`staff_edit::tests::edit_profile_resolves_mcp_refs`、`serve_write::profile_edit_unknown_mcp_refused`、`serve_write::profile_edit_writes_mcp_visible_in_cli`、`serve_write::hire_with_mcp_listed_by_cli`、`serve_write::hire_unknown_mcp_refused`。
+
+### 3.6 系统提示文件（原生 Windows，DESIGN 第 17 条，W1b 实现）
+
+现状：所有平台的系统提示都以原文放在 argv 里（§3.4）。W1b 只在原生 Windows 上把 pi、claude 改成文件传参，合并时把 §3.4 里标「原生 Windows（W1b 起）」的内容改成现状。
+
+**只在原生 Windows 改**（用户 2026-11-23 决定）：
+
+| 方案 | 结论 |
+|---|---|
+| 只在原生 Windows 上让 pi、claude 写文件（**选定**） | Linux / macOS（含 WSL2）的代码路径、argv 期望值、`--dry-run` 输出都不变，现有测试不动；Windows 上系统提示不再占命令行（W0：整条只有 32767 个 UTF-16 码元） |
+| 所有平台都写文件（W0 和本文初稿的建议） | 只有一条代码路径，还能去掉 Linux 上 `/proc/<pid>/cmdline` 暴露原文的问题；代价是 Linux 的 argv 期望值、dry-run 输出全部要改。不选，cmdline 暴露写进 §4.11 风险 |
+| 都走 argv，Windows 上按命令行长度拒绝（原 §4.11 默认方案） | 系统提示上限 24000 字加内联任务 16000 字就超过命令行上限，等于要求 Windows 员工砍档案和记忆 |
+
+- 判断写成纯函数 `agent::prompt_via_file(kind, os) -> bool`，只有 pi、claude 且 `os` 是 Windows 时为真；`run::plan()` 传 `std::env::consts::OS`。`promptfile` 模块只用 std，在所有平台上都编译，但只有这个函数为真时才被调用；所以文件名、清理规则这些逻辑在 Linux 的 `cargo test` 里就能测到。
+- codex 没有读提示文件的参数，在所有平台都用 `-c developer_instructions=<文本>`；原生 Windows 上按命令行预算放行或拒绝（§4.11 第 5 项）。Q3 的各段上限和 `TOTAL_MAX_BYTES` 不变。
+
+**位置与权限**：
+
+- `<std::env::temp_dir()>\crew\`（默认即 `%USERPROFILE%\AppData\Local\Temp\crew\`），不存在就创建。靠 `%TEMP%` 继承来的 ACL（只有当前用户、SYSTEM、Administrators）保证只有当前用户能读写。不自己设 ACL：std 没有接口，`SetSecurityInfo` 的 FFI 要构造 SID 和 ACL 结构，手写容易错（§2「平台系统调用」）。
+- `temp_dir()` 不在 `dirs::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: 临时目录 <路径> 不在用户目录下，系统提示文件可能被其他用户读到` + `提示：把 TEMP、TMP 设回 %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
+- 不用 `~/.crew`（DESIGN 第 10 条：不是数据）、不用项目目录（第 4 条）。
+- 写入用新增的 `fsutil::write_private_new(path, bytes)`：`OpenOptions::create_new(true)` → 写 → `sync_all`。不覆盖、不跟随已有文件；不走「临时文件 + rename」：文件名唯一、只写一次，fsync 之后路径才交给 hc 或 agent，不会被读到半截。
+
+**文件名**：`<kind>-<instance>-<pid>-<unix_ms>.md`。`kind` 是 `hc`（派活）、`fg`（前台交互）或 `dry`（`--dry-run`）；`pid` 是 crew 自己的进程号；`unix_ms` 是写入时刻。实例名只含 `[a-z0-9_-]`（§3.4），可能带 `-`，所以从两端解析：第一段是 kind，最后两段是 pid 和 unix_ms，中间是实例名。解析不了的文件清理时不碰。
+
+**写入顺序**（`run::plan()`，只在 `prompt_via_file` 为真时）：
+
+1. 现有校验全部通过（员工可用、skill、MCP、上限、agent 二进制、`profile.args`）。
+2. 对完整系统提示做凭据扫描（`secrets::scan`）。命中就 exit 1，只报段名（规程 / 档案 / 记忆 / 交接）和模式名，不回显原文，提示「用 crew lint 定位并改掉后重试」；不写文件、不调 hc。受管文件写入时已经扫过，这里防的是手改的文件和用户覆盖的规程模板。Linux / macOS 不落盘，不加这一步，行为不变。
+3. 清理过期文件（下文）。
+4. 写文件，再拼 argv。
+5. 派活模式下 hc 启动失败（exit 3）或之后任何一步出错，crew 先删掉本次写的文件再返回。
+
+**清理：文件寿命等于实例寿命，由下一次 `crew run` 删**。不选「读完就删」：pi 在 `/reload` 时会重新解析 `--append-system-prompt` 的值，文件不存在时把路径字符串本身当提示文本，不报错（pi 1.6.0 源码里的 `resolvePromptInput`：路径存在就读文件，否则原样返回）；claude 的读取时机未实测；crew 也拿不到「agent 已经读过」的信号。不选「只按存活时间删」：短了会弄坏长期运行实例的 reload，长了让记忆和交接在临时目录里多留。没有常驻服务（DESIGN 第 1 条），所以由下一次原生 Windows 上的 `crew run` 顺带清理自己的目录：
+
+| kind | 删除条件 | 由谁、何时删 |
+|---|---|---|
+| `hc` | 实例名不在 `hc ls --json` 的本机终端名里（与实例名去重用的同一份列表，`address` 含 `/` 的远端终端已排除，§4.11 第 4 项），并且 mtime 超过 10 分钟 | 下一次非 dry-run 的派活 `crew run`（它本来就调 `hc ls`）。10 分钟宽限防止并发的另一次 `crew run` 在 hc 登记名字之前删掉刚写的文件 |
+| `fg` | 文件名里的 pid 已经不存在 | crew spawn + wait，agent 退出后 crew 立即删；crew 被强杀留下的，下一次任何 `crew run` 用 `sys::process_alive(pid)`（`OpenProcess` + `GetExitCodeProcess`）判断 |
+| `dry` | mtime 超过 1 小时 | 下一次任何 `crew run`。这段时间里 dry-run 打印的 argv 可以直接复制运行（用户同意） |
+
+- dry-run 和前台模式不调 hc，只清理 `fg`、`dry`；`hc` 类只在派活模式、拿到 `hc ls` 结果之后清理。
+- pid 被复用只会让文件多留一段，不会误删还在用的文件。
+- 只扫自己的目录，不递归，只碰能解析的文件名。删除失败只在 stderr 警告，不影响上岗。
+- 判断写成纯函数 `promptfile::stale(entries, live_names, is_alive, now) -> Vec<PathBuf>`，时钟和进程存活都从参数传入，单元测试不依赖真实时间和进程。
+- 不再运行 `crew run` 时，文件留在用户临时目录里，直到系统清理。
+
+**输出**：成功输出（`{staff, instance, …, prompt_bytes}`）不变；路径只出现在 argv 和 `--dry-run` 的输出里。
+
+**验证**（W1b 合并时全部存在并通过）：
+
+- 单元测试（纯函数或只用 std，Linux 上也跑）：`agent::tests::prompt_file_only_for_pi_claude_on_windows`、`promptfile::tests::name_roundtrip_with_dashes`、`promptfile::tests::unparsable_names_untouched`、`promptfile::tests::stale_hc_needs_dead_and_grace`、`promptfile::tests::stale_fg_by_pid`、`promptfile::tests::stale_dry_after_hour`、`promptfile::tests::temp_outside_profile_warns`、`fsutil::tests::write_private_new_refuses_existing`；`agent::pi::tests::windows_argv_uses_prompt_path`、`agent::claude::tests::windows_argv_uses_prompt_file_flag`（平台从参数传入）。`#[cfg(windows)]`：`sys::tests::current_pid_is_alive`。
+- Linux 不变：`agent::pi::tests::argv_exact`、`agent::claude::tests::argv_exact`、`cli_run::*` 的期望值一字不改；新增 `cli_run::linux_run_writes_no_prompt_file`（`#[cfg(unix)]`，`TMPDIR` 指向沙箱，派活、前台、dry-run 后沙箱的临时目录里没有 `crew` 目录）。
+- Windows 集成测试（`#[cfg(windows)]`，经 `scripts/win-test.sh` 运行）：`cli_run::windows_pi_prompt_file_matches_system_prompt`（断言完整 argv 含路径，文件内容与期望的系统提示逐字节相同）、`cli_run::windows_claude_prompt_file_flag`、`cli_run::windows_secret_in_prompt_refused_no_file_no_hc_call`、`cli_run::windows_hc_failure_removes_prompt_file`（`FAKE_HC_EXIT=1`）、`cli_run::windows_dry_run_writes_prompt_file`、`cli_run::windows_stale_prompt_file_of_dead_instance_removed`（预置一个 mtime 在 11 分钟前、实例名不在假 hc `ls` 回复里的文件）、`cli_run::windows_temp_outside_profile_warns_and_starts`；`cli_lint::reports_forbidden_args` 补上两个新参数（所有平台）。
+- 隔离：`Sandbox` 在 Windows 上把 `TEMP`、`TMP` 指向沙箱内的目录（§5.2），测试检查提示文件时不碰真实 `%TEMP%`。
+- 联调：新增 `scripts/win-e2e.sh`（真实 hc.exe + Rust 假 agent，用自己的 `HC_SESSION`，只清理自己启动的终端，不调用模型）：假 agent 经 hc 启动后能读到路径里的内容（确认 hc core 和 crew 看到的是同一个 `%TEMP%`）；自己启动的实例 `hc kill` + `hc rm` 后，把文件 mtime 改到 11 分钟前再派一次活，旧文件被删。
 
 ## 4. 分阶段任务
 
@@ -226,8 +287,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | S1 | `crew serve` 只读（§4.6），已合并 | P1–P5 | — |
 | S2 | 写入（§4.7）、在岗实例父子树（§4.8）、实时预览编辑（§4.9），已合并（`776281e`） | S1 | — |
 | ~~S3~~ | 派活、看屏幕、发消息：**不做**（用户 2026-11-23 决定） | — | — |
-| W0 | 实测 Windows 原生 hc，列出与 Linux 版的差异（§4.10） | — | 与 S、D1 并行 |
-| W1 | crew 库原生 Windows 移植（§4.11） | W0 | 与 D1 的 Linux / WSL 部分并行 |
+| W0 | 实测 Windows 原生 hc，列出与 Linux 版的差异（§4.10），已完成（2026-11-23） | — | — |
+| W1 | crew 库原生 Windows 移植（§4.11）：W1a Windows 编译与测试基础 → W1b 系统提示文件 → W1c 环境变量走 `hc connect` → W1d 命令行预算与 codex；Linux / macOS 行为不变 | W0 | 与 D1 的 Linux / WSL 部分并行 |
 | D1 | `desktop/` Tauri 外壳：本机模式 + WSL 模式（§4.12） | S1；Windows 本机模式还依赖 W1 | Linux / WSL 模式现在就能做 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
@@ -678,33 +739,108 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 - Windows 上能否拉起 pi、claude、codex；各自是原生 `.exe` 还是 npm 生成的 `.cmd` 包装（`.cmd` 要经 cmd.exe，命令行上限 8191 字符、不能传含换行的参数，系统提示走不通）；三者在 Windows 上的 skill 目录实际位置。
 - 不改用户的 hc、pi、claude、codex 配置；用自己的 `HC_SESSION`，只清理自己启动的终端；不调用模型。
 - 验收：报告附各命令的原始输出；§0 已更新；上面每一项都有“一致 / 不一致（差异是……）/ 无法实测（原因）”的结论。
+- 结果（2026-11-23）：报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`，证据在同目录 `evidence/`；影响设计的事实已写进 §0，W1 的方案见 §3.6、§4.11。
 
 ### 4.11 W1：crew 库原生 Windows 移植
 
-依赖 W0。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`dirs::home_dir()` 在 Windows 上就是 `%USERPROFILE%`，`home.rs` 不用改分支），hc 是 hc.exe。开工前先写一份 W1 方案（按 W0 结果选下面的分支），改到的 §2、§3 先改好，再动代码。
+依赖 W0（已完成，报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`，事实汇总在 §0）。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`dirs::home_dir()` 在 Windows 上就是 `%USERPROFILE%`，`home.rs` 不用改分支），hc 是 hc.exe。
 
-已知要改的地方（位置以 `91ad269` 为准）：
+用户 2026-11-23 / 24 的决定：
 
-- **系统提示走 argv 的上限（最大风险）**：Windows 整个命令行只有 32767 个 UTF-16 码元，而现在的上限是系统提示 `TOTAL_MAX_CHARS` = 24000 字 / 96 KiB、内联任务 `TASK_INLINE_MAX_CHARS` = 16000 字（`src/prompt.rs:33-37`），两者加起来会超。
-  - 默认方案：Windows 上在 `run::plan()` 里按 UTF-16 码元计算整条命令行（hc 参数 + 环境传递 + agent 参数 + 首条消息），超过 32767 减去 W0 实测的余量就在调 hc 之前拒绝（exit 1，提示精简哪一段）。不改 DESIGN。
-  - 改成文件传参（pi 的 `--append-system-prompt` 接受文件路径；claude、codex 要查）会违反 DESIGN「系统提示不落盘」，必须先由用户改 DESIGN，不在 W1 里自行决定。
-  - agent 如果是 `.cmd` 包装（W0），含换行的系统提示根本传不过 cmd.exe；W1 方案要写明每个 agent 在 Windows 上解析成哪个可执行文件（原生 exe，或 `node` + 入口脚本）。
-- **env 包装**：`src/agent/mod.rs:252` 的 `ENV_PROGRAM = "/usr/bin/env"` 构成交给 `hc run --` 的 argv，前台交互模式也 exec 它。W0 表明 hc 能传环境变量就用 hc 的方式；不能，就由 crew 自己做一层启动器（隐藏子命令，属于 CLI 变更，先写进 §3.4）。两种都要改 §3.4 的 argv 表和 `cli_run::*` 的期望值。
-- **前台交互模式**：`src/run.rs:394` 的 `exec_foreground` 无条件使用 `std::os::unix::process::CommandExt::exec`，当前代码在 Windows 上**编译不过**。Windows 没有 exec：改成 spawn + wait，透传退出码，Ctrl-C 交给子进程处理。
-- **可执行文件判断**：`src/agent/mod.rs:374-390` 非 unix 分支直接返回 `true`；要按 `PATHEXT` 查找（`pi` → `pi.exe` / `pi.cmd`），并和上面 `.cmd` 的结论一致。
-- **fsutil**：`symlink`（`src/fsutil.rs:118`，unix 专用）被 claude 插件目录用来链 skill（`src/agent/claude.rs:143`），Windows 创建符号链接要开发者模式或管理员权限，改用目录联接（junction）或复制，在方案里定；`sync_dir`（`src/fsutil.rs:295`）在非 unix 上是空操作，写明理由；原子替换靠 std `rename`（Windows 上是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`），目标文件被其他进程打开时可能失败，加测试确认行为和报错提示；`File::lock` 在 Windows 上是 `LockFileEx`，`fsutil::tests::lock_*` 要在 Windows 上跑通。
-- **token 随机源**：`src/serve/token.rs:41` 非 unix 直接报错。改用 `getrandom` 或 `BCryptGenRandom`，**先改 §2**（写理由和不选的替代）。
-- **project-key 与路径匹配**：§3.3 的规范化规则只定义了 unix 路径。Windows 上盘符、`\`、git 返回的 `C:/…` 写法、大小写不敏感都要定规则；这是数据格式（交接文件名、`projects` 匹配），先改 §3.3。
-- **skill 扫描目录**：`src/agent/mod.rs:73-75`（`~/.pi/agent/skills` 等）在 Windows 上的实际位置按 W0 对照。
-- **测试**：unix 专用测试加 `#[cfg(unix)]`；假 hc、假 agent 现在是 POSIX sh，要有 Windows 版本（方案里定：批处理会碰到上面 cmd.exe 的问题，倾向小的 Rust 二进制）；`Sandbox` 的环境白名单补 Windows 必需的变量（`SystemRoot`、`USERPROFILE` 等）并指向临时目录。
+- **只在原生 Windows 上改传法**：pi、claude 的系统提示写临时文件（DESIGN 第 17 条、§3.6），环境变量改走 `hc connect`（第 2 项）。Linux、macOS（含 WSL2）的 argv、`--dry-run` 输出、现有测试的期望值都不变。
+- codex 在原生 Windows 上**按长度放行**：可以招聘；上岗时整条命令行在预算以内照常启动，超出就拒绝，绝不截断（DESIGN 第 16 条，第 5、12 项）。
+- 在 WSL 里交叉编译、不在 Windows 上装 MSVC。
+- **不在 Windows 上装 pi / claude / codex，W1 只验证编译和测试，真实上岗不验证**。
+- W1 全部合并之前，原生 Windows 版不算可用、不对外说明支持；中间状态（例如 W1a 合并后派活还带 `/usr/bin/env` 前缀）只要求编译和测试通过。
 
-验收：
+#### 编译与测试方式
 
-- Windows 上 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 全部 exit 0；Linux 上同样全绿，测试数不减少。
-- `crew run --dry-run` 的完整 argv 有 Windows 用例（派活模式、前台交互模式各一），超过命令行上限时有拒绝用例。
+- 工具链（本机 2026-11-23 已具备）：`rustup target add x86_64-pc-windows-gnu`；`gcc-mingw-w64-x86-64`（13.2.0，提供 `x86_64-w64-mingw32-gcc`，它就是这个 target 的默认链接器，不需要 `.cargo/config.toml`）。不装 MSVC：W0 实测本机缺 MSVC 工具链，两次绕过都失败；gnu target 在 WSL 里就能完成编译和链接。
+- 静态检查：在 WSL 里跑 `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`，覆盖 `cfg(windows)` 的代码。`cargo fmt --check` 与平台无关，Linux 上跑一次即可。
+- 测试：新增 `scripts/win-test.sh`（联调脚本，不进 `cargo test`）：
+  1. `cargo test --no-run --target x86_64-pc-windows-gnu --message-format=json`，从 `compiler-artifact` 的 `executable` 收集所有测试二进制（lib、bin、`tests/*.rs`）；同一次构建也产出 `crew.exe` 和 `examples/` 下的假 hc、假 agent（`cargo test` 默认构建 examples）。
+  2. 保持 `debug/crew.exe`、`debug/deps/<测试>.exe`、`debug/examples/fake-*.exe` 的相对布局，拷到 `%TEMP%\crew-wintest-<时间戳>\`（WSL 侧路径用 `cmd.exe /c echo %TEMP%` 加 `wslpath` 换算）。
+  3. 在这个目录下逐个运行（WSL interop 直接执行 `.exe`，子进程拿到的是 Windows 环境），汇总每个二进制的 passed / failed / ignored；任一二进制失败，脚本 exit 1。
+  4. 结束时只删自己建的目录。
+- 为什么不能直接运行拷过去的测试：`env!("CARGO_MANIFEST_DIR")`、`env!("CARGO_BIN_EXE_crew")` 在编译时写死成 Linux 路径。所以 `tests/common` 的 `Sandbox` 和 `src/hc.rs:244` 的测试改为运行时按 `std::env::current_exe()` 定位：测试二进制在 `deps/`，上一级是 `crew[.exe]`，`examples/` 下是假 hc、假 agent。Linux 上用 `sandbox_layout::finds_crew_like_cargo` 断言这样找到的路径与 `env!("CARGO_BIN_EXE_crew")` 相同。
+- 2026-11-23 的实测（本任务）：
+  - 最小 crate 交叉编译，`cargo test --no-run` 产出 lib 测试 exe 和 example exe；按上面的布局拷到 `C:\Users\…\AppData\Local\Temp\` 下运行，1 passed；测试里打印的 `CARGO_MANIFEST_DIR` 是 `/tmp/…`（证实写死）；`std::env::temp_dir()` 是 `C:\Users\p3g4s\AppData\Local\Temp\`；按 `current_exe()` 找到了 `examples\fakebin.exe`。
+  - 同一个 crate 里手写 `extern` 的 `BCryptGenRandom`、`OpenProcess` / `GetExitCodeProcess` / `CloseHandle`、`SetConsoleCtrlHandler`，链接通过，在 Windows 上运行正确（§2「平台系统调用」）。
+  - Windows 上有 `git.exe`（Git for Windows）和 `hc.exe`。
+  - `cargo check --target x86_64-pc-windows-gnu --lib --bins`（`15bef30`，2026-11-24 在 `06a096b` 上重跑结果相同）：exit 101，恰好 3 个错误，见下面第 1 项。
+
+#### 子任务
+
+| 子任务 | 内容 | 依赖 | 规模 |
+|---|---|---|---|
+| W1a | Windows 编译与测试基础：第 1、3、4、6–11 项，`src/sys.rs`（`BCryptGenRandom`、`SetConsoleCtrlHandler`），Rust 版假 hc / 假 agent，`Sandbox`，`scripts/win-test.sh` | — | L |
+| W1b | 原生 Windows 上的系统提示文件（§3.6）：`promptfile` 模块、`fsutil::write_private_new`、`sys::process_alive`、pi 与 claude 适配层按平台分支、清理、凭据扫描、禁用参数、`scripts/win-e2e.sh`；合并时 §3.4 改成现状 | W1a | M |
+| W1c | 原生 Windows 上环境变量改走 `hc connect`（第 2 项）：先 spike，通过后改 `src/hc.rs`、`src/run.rs`、Windows 的 `--dry-run` 形状、假 hc；合并时 §3.4 改成现状 | W1a | M–L |
+| W1d | 命令行预算与 codex（第 5、12 项） | W1b、W1c（预算要按最终的 argv 计算） | S–M |
+
+W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务一个分支、单独合并；每个子任务合并时 Linux 的三条检查命令和 `scripts/win-test.sh` 都要通过。
+
+#### 改动清单（位置以 `06a096b` 为准）
+
+1. **两处编译失败**（交叉 `cargo check` 的 3 个错误，W1a）：
+   - `src/run.rs:395`（E0433 `could not find unix in os`）和 `src/run.rs:405`（E0599 `no method named exec`）：`exec_foreground` 无条件用 unix 的 `exec`。unix 保持 exec，不变；Windows 改成 spawn + wait：等待期间 crew 用 `SetConsoleCtrlHandler(NULL, TRUE)` 忽略 Ctrl-C（同一控制台的进程都会收到 Ctrl-C，交给 agent 处理），透传 agent 的退出码（拿不到退出码时 exit 3）。W1b 起 agent 退出后再删掉提示文件。验证：`cli_run::windows_foreground_passes_exit_code`（W1a，`#[cfg(windows)]`，假 agent 设 `FAKE_AGENT_NO_WAIT=1`、`FAKE_AGENT_EXIT=7`，断言 crew exit 7）；`cli_run::windows_foreground_deletes_prompt_file_after_exit`（W1b，同样的设置，另断言提示文件已不在）。
+   - `src/fsutil.rs:119` 的 `symlink`（unix 专用）被 `src/agent/claude.rs:143` 调用（E0425）：Windows 上 claude 插件目录里的 skill 改为**复制**目录。不选符号链接：要开发者模式或管理员权限；不选目录联接（junction）：std 不能创建，要写 reparse point 的 FFI 或经 cmd.exe 调 `mklink`。插件目录每次上岗都重建（§3.4），复制只多一次 IO，skill 改了下次上岗自动跟上；「每个 skill 只读一次」比较的是源路径，不受影响。验证：`agent::claude::tests::plugin_dir_copies_skills_on_windows`（`#[cfg(windows)]`），unix 的软链测试不变。
+2. **环境变量**（W0：`hc run` 没有 `--env`，子进程只继承 hc core 的环境；W1c）：
+   - 选定：**原生 Windows 上**派活改用 `hc connect`（stdin / stdout 上逐行 JSON-RPC），发 `hello` 和 `terminal.run`，参数 `{argv, name, cwd, labels, env}`；`env` 是 `{"PATH": <调用方 PATH>, "CREW_HOME": …, "CREW_STAFF": …}`，pi 再加 `"PI_PROGRAM_STATUS": "1"`；`argv` 从 agent 绝对路径开始，没有 `/usr/bin/env K=V…` 前缀。前台交互模式不经 hc，W1a 起用 `Command::envs` 设置（第 1 项）。
+   - Linux / macOS 不变：仍是 `hc run … -- /usr/bin/env K=V… <agent>`，`src/agent/mod.rs:252` 的 `ENV_PROGRAM` 保留。不选两边统一（W0 的建议）：用户决定 Linux 行为和测试期望值不动；代价是派活有两条代码路径，靠 `run::plan()` 的平台参数让两条都在 Linux 的 `cargo test` 里测到。
+   - 不选：`cmd.exe /v:on /c "set K=V&& …"`——多一层 cmd 解析，整行 8191 字符上限，值要自己转义（W0 里 28 KB 的行已经报「命令行太长」）；crew 自己的隐藏启动子命令——进程树里多一层 crew，hc 识别 agent 和 Windows 上的 Ctrl-C 都会受影响，而且是 CLI 变更。
+   - **W1c 第一步 spike**（在原生 Windows 上，用自己的 `HC_SESSION`，只清理自己的终端），下面全部满足才改代码：①`env` 叠加在 core 的环境上而不是替换（子进程仍能看到 core 的 `USERPROFILE`、`SystemRoot`）；②回复里有 `address`、`name`，与 `hc run --json` 的字段能对上，记下 `first_message` 是否存在；③`labels` 生效，`hc ls --json --label crew=1` 查得到；④调用方在 hc 终端里时，新终端的父终端与 `hc run` 的默认行为一致（§4.8 的父子树依赖它），不一致就显式传；⑤`cwd` 接受 `C:\…` 写法。任一条不满足：停下回报 Commander，带着 spike 记录重新评估（候选是上面的隐藏启动子命令，要先改 §3.4）。
+   - 接口变化（只在原生 Windows 上；W1c 合并时把 §3.4 改成现状，并在 `skills/teamup/SKILL.md:80` 补一句 Windows 的形状）：派活模式 `--dry-run` 的 stdout 为两行——第一行 `<hc 绝对路径> connect`，第二行 `terminal.run` 请求的单行 JSON；`--dry-run --json` 为 `{"hc": [<hc 绝对路径>, "connect"], "method": "terminal.run", "params": {…}}`。前台模式 `--dry-run` 为一行 `K=V … <argv…>`；`--json` 为 `{"argv": […], "env": {…}, "cwd": "…"}`。成功输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes}` 在所有平台都不变。
+   - 假 hc 增加 `connect`：逐行读请求，原样追加到 `FAKE_HC_LOG`，对 `terminal.run` 回 `FAKE_HC_RUN_REPLY`。
+   - 验证：`hc::tests::connect_request_exact`；`run::tests::windows_dispatch_uses_connect_without_env_prefix`、`run::tests::linux_dispatch_argv_unchanged`（平台从参数传入，Linux 上也跑）；Windows 上的 `cli_run::windows_connect_request_exact`（断言完整请求 JSON，`argv`、`env`、`labels` 逐字段相等）、`cli_run::windows_dry_run_prints_connect_request`、`cli_run::windows_interactive_dry_run_prints_env_and_argv`；Linux 的 `cli_run::*` 期望值不改；`scripts/win-e2e.sh` 用真实 hc.exe 走一次 `connect`。
+3. **kill 语义**：Linux `hc kill` 后是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`。crew 不调用 `hc kill`，也不解析终端的 `signal`（`git grep -n signal -- src/` 除 `src/main.rs` 的 SIGPIPE 外只有 `src/hc.rs:191`，那是 hc 客户端进程自己的退出描述），**不改代码**。约定：以后判断实例是否结束只看 `state`；需要退出原因时两种形状都接受。验证：每个 W1 子任务合并前重跑上面的 `git grep`，结果不变。
+4. **`hc ls --json` 的 `machines` 字段与远端终端**（W1a）：`LsReply` / `LsTerminal` 没有 `deny_unknown_fields`，多出的字段能解析；加测试锁定：`hc::tests::ls_tolerates_machines_field`（样本取 W0 的 `evidence/win-ls.json` 的结构）。Windows core 连上 WSL core 后，`hc ls` 里会出现 `address` 为 `wsl/…` 的远端终端，可能带 crew 的 label；原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），所以在岗实例（`src/instances.rs`）和实例名去重只看本机终端：`address` 含 `/` 的排除（所有平台）。验证：`instances::tests::remote_machine_terminals_excluded`、`hc::tests::live_names_skip_remote_terminals`。
+5. **命令行预算**（只在原生 Windows 上，所有 agent；W1d）：`run::plan()` 按 Windows 的引号规则（`CommandLineToArgvW` 的逆过程，与 std 在 Windows 上拼命令行的规则一致）把整条 agent 命令行拼出来，按 UTF-16 码元计数，超过 **30000** 就在写提示文件、调 hc 之前 exit 1，**绝不截断**。30000：W0 实测 API 通道单参数最多 32648 字符，整条上限 32767，给程序路径和 hc 侧的引号留约 2700 余量。
+   - 计入的是 agent 的全部 argv：agent 路径、模型、skill 路径、MCP 配置（claude 的 `--mcp-config` JSON、codex 的 `-c mcp_servers.crew…`）、首条消息（内联任务最多 `TASK_INLINE_MAX_CHARS` = 16000 字，`src/prompt.rs:37`），codex 还有 `-c developer_instructions=<系统提示>`。pi、claude 的系统提示在文件里，不计入。
+   - 报错：`crew: 员工 <name> 在原生 Windows 上的启动命令行有 <n> 个 UTF-16 码元，超过预算 30000（系统提示 <a>、首条消息 <b>、MCP 配置 <c>、其他 <d>）`，只报各段大小、不回显内容；提示按 agent 区分——codex：「在 WSL2 里运行这名员工，或精简它的记忆、交接后重试（crew mem、交接文件）」；pi、claude：「减少这名员工的 MCP 服务器或 skill 后重试，或在 WSL2 里运行」。
+   - 计算写成纯函数，平台从参数传入，Linux 上也跑：`run::tests::windows_cmdline_len_counts_utf16_with_quoting`（含空格、引号、反斜杠结尾、换行和非 BMP 字符的参数）、`run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`。Linux / macOS 不做这项检查（单参数 128 KiB、总量 2 MiB，§0；Q3 的上限已经管住）。
+6. **agent 可执行文件**（W1a）：`src/agent/mod.rs:373` 的 `is_executable` 在非 unix 上直接返回 `true`，`find_in_path` 只找原名。Windows 上按 `PATHEXT` 查找，只接受 `.exe`；只找到 `.cmd` / `.bat` 时 exit 1，提示「npm 生成的 `.cmd` 包装要经 cmd.exe，传不了含换行的首条消息；用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 指向原生可执行文件」。验证：`agent::tests::windows_lookup_takes_exe_refuses_cmd`（纯函数，PATHEXT 和候选文件从参数传入，Linux 上也跑）。
+7. **fsutil 的其余部分**（W1a）：`sync_dir`（`src/fsutil.rs:295`）在非 unix 上是空操作——std 没有对目录 fsync 的 Windows 接口，NTFS 的元数据由日志保证，在函数注释里写明。原子替换靠 std 的 `rename`（Windows 上是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`），目标文件被其他进程占用时会失败：加 `fsutil::tests::replace_while_reader_open`（`#[cfg(windows)]`）锁定行为，报错提示「关闭占用该文件的程序后重试」。`File::lock` 在 Windows 上是 `LockFileEx`，`fsutil::tests::lock_*` 要在 Windows 上通过。
+8. **token 随机源**（W1a）：`src/serve/token.rs:41` 的非 unix 分支改调 `sys::random_bytes`（`BCryptGenRandom`，§2）。验证：`serve::token::tests::token_is_64_hex_and_differs` 在 Windows 上通过。
+9. **project-key 与路径匹配**（W1a）：§3.3 的规范化规则只定义了 unix 路径。Windows 上盘符、`\`、git 返回的 `C:/…` 写法、大小写不敏感都要定规则；这是数据格式（交接文件名、`projects` 匹配），W1a 动这部分代码之前先改 §3.3 并取得 Commander 同意。
+10. **skill 扫描目录**（W1a）：`src/agent/mod.rs:73-75`（`~/.pi/agent/skills` 等）在 Windows 上按 `%USERPROFILE%` 下的同名路径处理；W0 没装 agent，实际位置未实测（见风险）。
+11. **测试**（W1a）：
+    - unix 专用测试加 `#[cfg(unix)]`：W0 列出 `src/handoff.rs:591`、`src/agent/mod.rs:538`、`src/skills.rs:446`、`src/fsutil.rs:312`，以交叉 clippy 的结果为准。
+    - 假 hc、假 agent 改成 Rust：`tests/fixtures/fake_hc.rs`、`tests/fixtures/fake_agent.rs`，在 `Cargo.toml` 里声明成 `[[example]]`（`fake-hc`、`fake-agent`），两个平台共用，删掉 POSIX sh 版本；行为与 §5.3 相同，另加 `FAKE_AGENT_EXIT`（W1a）和 `connect`（W1c）。不选批处理：要经 cmd.exe，参数里的换行和引号传不全。
+    - `Sandbox` 的环境白名单（§5.2）：Windows 上加 `TEMP`、`TMP` 指向沙箱、`SystemRoot`（从父进程原样传入，进程启动需要）、`USERPROFILE=<tmp>/home`、`PATHEXT`，`GIT_CONFIG_GLOBAL` 设为 `NUL`；unix 上加 `TMPDIR` 指向沙箱（W1b 的 `cli_run::linux_run_writes_no_prompt_file` 靠它检查）。
+12. **codex 在原生 Windows 上**（W1d）：
+    - 招聘不限制：`crew hire --agent codex`（网页招聘走同一个库函数）在原生 Windows 上照常成功。
+    - 上岗按第 5 项的预算：系统提示经 `-c developer_instructions=<文本>` 放在命令行里，所以 codex 是最容易超预算的 agent；超了 exit 1，不调 hc、不截断。
+    - `crew lint`：只在原生 Windows 上、并且按**当前目录**算出的启动命令行超预算时，对该 codex 员工报一条（路径 `staff/<name>/profile.toml`，提示同第 5 项的 codex 提示）。算法与 `crew run <name>` 前台交互模式相同（同一个 project-key、同样的记忆和交接、没有首条消息），所以 lint 不报不代表带长任务的派活一定放得进；当前目录下不可用（scope）的员工不算。`lint::check` 因此要接收当前目录和平台参数。不选「按员工所有项目里最大的提示算」：要遍历全部交接，而且报出来的数字和用户在当前目录 `crew run` 时看到的对不上。
+    - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限」，其他平台 `note` 不变。`note` 改成按平台参数返回。
+    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`lint::tests::codex_windows_budget_reported_only_when_over`（同一员工：预算内不报、超了报一条、Linux 上不报）、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（exit 1、stderr 含 `提示：`、假 hc 日志为空、提示内容不出现在 stderr）、`cli_lint::reports_codex_over_windows_budget`；`cli_agents::json_shape` 不改。
+
+#### 验收
+
+- Linux：根目录三条检查命令全部 exit 0，测试数不减少（报告里写合并前后 `cargo test` 的 passed 总数）；现有 `cli_run::*`、`agent::*::tests::argv_exact` 的期望值一字不改（`git diff` 里这些断言没有变化）。
+- WSL 交叉：`cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` exit 0。
+- `bash scripts/win-test.sh` exit 0：每个测试二进制在 Windows 上 0 failed，报告附输出；只在 Windows 上被 `#[cfg(unix)]` 排除的测试列出名单和理由。
+- §3.6 和上面第 1–12 项列出的测试名全部存在并通过。
+- `crew run --dry-run` 有 Windows 用例（派活模式、前台交互模式各一），超过命令行预算时有拒绝用例。
 - `home::tests` 有 Windows 默认数据目录 `%USERPROFILE%\.crew` 的用例。
-- 原生 Windows 上 `crew serve --port 0 --no-open` 打印一行地址，`tests/serve_api.rs` 全绿。
-- `cargo tree -p crew-rs -e normal | grep tokio` 仍无输出。
+- 原生 Windows 上 `crew serve --port 0 --no-open` 打印一行地址：由 `scripts/win-test.sh` 运行 `tests/serve_api.rs` 覆盖。
+- `bash scripts/win-e2e.sh` exit 0（真实 hc.exe + 假 agent，不调用模型；W1b、W1c 各加步骤）。
+- `cargo tree -p crew-rs -e normal | grep tokio` 仍无输出；`cargo tree -p crew-rs -e normal --target x86_64-pc-windows-gnu` 里没有 §2 之外的直接依赖。
+- **不验证**：真实 pi / claude / codex 在原生 Windows 上上岗（Windows 上不装，用户决定）；`scripts/e2e-run.sh` 只在 Linux / WSL 上跑。
+
+#### 风险与未验证项
+
+- 真实 agent 在原生 Windows 上从未跑过。npm 装的 pi 在 Windows 上通常只有 `.cmd` 包装，第 6 项会拒绝它，所以原生 Windows 上的 pi 员工可能实际用不了，要另开任务（例如解析成 `node` + 入口脚本）。
+- claude 的 `--append-system-prompt-file` 只在 2.1.329 二进制的参数表里看到，读取时机（启动时一次还是每轮）未实测；§3.6 让文件和实例同寿命，读取时机不影响正确性，但参数本身是否按预期工作要等真实 agent 试点（T3.6 式，需要用户批准）。
+- pi 读不到文件时会静默把路径当提示文本。hc core 和 crew 看到的 `%TEMP%` 不同（例如 core 由别的用户或服务启动）时，员工会在没有档案和记忆的情况下上岗且没有报错；`scripts/win-e2e.sh` 能发现，crew 本身检测不到。
+- 长期运行的实例可能碰上 Windows 的存储感知或磁盘清理删临时文件，文件被删后 pi 在 `/reload` 时同样静默丢掉提示。
+- `%TEMP%` 不在用户目录下时只警告、照常启动（用户决定），这时提示文件的可读范围取决于那个目录的 ACL。
+- Linux / macOS 上系统提示原文仍在 argv 里：同机其他用户能从 `/proc/<pid>/cmdline`、`ps` 读到档案、记忆和交接，`hc get` 的 argv 里也有。这是现状，用户决定 W1 不改；以后要改时 §3.6 的模块可以直接复用（DESIGN「以后再说」）。
+- 两条传法（Linux argv、Windows 文件 / `connect`）长期并存，Linux 上的改动可能漏改 Windows 分支；靠 `run::plan()` 的平台参数让两条路径都在 Linux 的 `cargo test` 里有测试，加上每次合并跑 `scripts/win-test.sh`。
+- `terminal.run` 的 `env` 是叠加还是替换、父终端、回复字段都未实测，由 W1c 的 spike 把关；不通过时 W1c 停下回报。
+- 命令行预算 30000 来自 W0 一次实测，不同 hc / Windows 版本的余量可能不同。codex 的 `-c developer_instructions=…` 含换行，经 hc.exe 传给 `CreateProcessW` 后 codex 能否原样收到未实测（Windows 上不装 codex）。
+- 记忆和交接较多的 codex 员工在原生 Windows 上会被预算拒绝；`crew lint` 只按当前目录、不含任务算，派活时仍可能因内联任务超预算。
+- 提示文件只在原生 Windows 上下一次 `crew run` 时清理；长时间不再运行 crew 时，档案、记忆、交接会留在用户临时目录里。
 
 ### 4.12 D1：`desktop/` Tauri 外壳
 
@@ -749,6 +885,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 | 集成测试 | `tests/cli_<命令>.rs` | 编译出来的 `crew` 二进制：参数、退出码、stdout/stderr、`--json` 的结构、文件副作用 | 只能通过 `tests/common` 的 `Sandbox` 启动 |
 | 并发测试 | `tests/cli_mem_concurrency.rs` | 多进程写同一员工 | 同上 |
 | 联调 | `scripts/e2e-run.sh` | 真实 hc + 假 agent | 独立的 HC_SESSION，不进 `cargo test` |
+| Windows 测试 | `scripts/win-test.sh`、`scripts/win-e2e.sh`（§4.11） | 交叉编译的测试二进制、真实 hc.exe + 假 agent | 在 WSL 里运行；不进 `cargo test`；只删自己建的目录和终端 |
 | 试点 | 人工（T3.6） | 真实 agent + 模型 | 用户批准后才做 |
 
 每个子命令至少覆盖三种情况：成功路径、一条拒绝路径（exit 1 且有 `提示：`）、`--json` 的结构（如果该命令支持）。
@@ -759,6 +896,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 - `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<fixtures>/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
 - `current_dir` 指向 `<tmp>/repo`。
+- W1a 起 unix 上再设 `TMPDIR=<tmp>/tmp`（W1b 用它检查 Linux 不写提示文件）；Windows 上设 `TEMP`、`TMP`（提示文件落在沙箱里，§3.6），另加 `SystemRoot`、`USERPROFILE`、`PATHEXT`，`GIT_CONFIG_GLOBAL=NUL`；`crew` 和假 hc / 假 agent 的位置改为按 `current_exe()` 定位（§4.11）。
 
 这样即使代码误用 `dirs::home_dir()`，拿到的也是临时 HOME。AGENTS.md 规定：集成测试只能通过 `Sandbox` 启动 crew，测试里不得直接调用 `Command::new(env!("CARGO_BIN_EXE_crew"))`。通用验收里的 `git grep` 可以机械检查这一条。
 
@@ -767,6 +905,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - `tests/fixtures/fake-hc`（POSIX sh）：`printf '%s\0' "$@" >> "$FAKE_HC_LOG"`，用 NUL 分隔，任意参数都能无损记录；每次调用之间再写一个分隔标记。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
 - `tests/fixtures/fake-agent`（POSIX sh）：把 `"$@"` 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把 `env` 写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后 `exec sleep 600`；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出（前台交互模式的测试里 crew 会 exec 成它）。通过 `CREW_PI` 等变量注入。
+- W1a 起两者改成 Rust 写的 `[[example]]`（`tests/fixtures/fake_hc.rs`、`tests/fixtures/fake_agent.rs`），行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。
 - 由于 argv 拼接是 `run::plan()` 这个纯函数的结果，大多数断言在单元测试层完成；集成测试只验证“plan 的结果原样交给了 hc”。
 
 ### 5.4 端到端联调
