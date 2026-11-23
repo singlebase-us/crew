@@ -169,3 +169,20 @@ fn json_shape() {
         assert!(std::path::Path::new(path).is_file(), "{path}");
     }
 }
+
+/// 原生 Windows 上招聘 codex 不受限制：命令行预算只在 `crew run` 时检查（PLAN §4.11 第 12 项）。
+#[cfg(windows)]
+#[test]
+fn codex_hire_allowed_on_windows() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire", "fe-dev", "--agent", "codex", "--title", "后端", "--scope", "global",
+    ]);
+    out.assert_code(0);
+    let profile =
+        std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/profile.toml")).unwrap();
+    assert!(profile.contains("agent = \"codex\""), "{profile}");
+    let lint = sb.run(&["lint"]);
+    lint.assert_code(0);
+    assert_eq!(lint.stdout, "lint ok\n");
+}

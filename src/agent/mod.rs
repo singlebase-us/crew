@@ -34,7 +34,7 @@ pub struct Capability {
     pub fixed_skills: bool,
     pub runtime_changes: bool,
     pub memory_tool: &'static str,
-    pub note: &'static str,
+    pub note: String,
     pub found: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -129,7 +129,18 @@ impl AgentKind {
         }
     }
 
-    pub fn note(self) -> &'static str {
+    /// `crew agents` 的说明列。`os` 是 `std::env::consts::OS` 的取值：原生 Windows 上 codex
+    /// 追加命令行预算的说明（PLAN §4.11 第 12 项），其他平台不变。
+    pub fn note(self, os: &str) -> String {
+        let note = self.base_note();
+        if self == AgentKind::Codex && os == "windows" {
+            format!("{note}；{CODEX_WINDOWS_NOTE}")
+        } else {
+            note.to_owned()
+        }
+    }
+
+    fn base_note(self) -> &'static str {
         match self {
             AgentKind::Pi => {
                 "固定 skill：pi 自己发现不了的才用 --skill 追加；支持 pi 扩展；不注册 MCP，记忆用 crew mem 命令（Q11）"
@@ -156,7 +167,7 @@ impl AgentKind {
             fixed_skills: self.fixed_skills(),
             runtime_changes: self.runtime_changes(),
             memory_tool: self.memory_tool(),
-            note: self.note(),
+            note: self.note(std::env::consts::OS),
             found,
             path: program.map(|path| path.display().to_string()),
             version,
@@ -241,6 +252,10 @@ const FORBIDDEN_ARGS: [&str; 14] = [
     "--no-daemon",
     "developer_instructions",
 ];
+
+/// 原生 Windows 上 codex 的 `crew agents` 说明末尾追加的话。
+const CODEX_WINDOWS_NOTE: &str =
+    "原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限";
 
 /// argv 里一个参数属于哪一段：原生 Windows 的命令行预算超了时按段报大小（PLAN §4.11 第 5 项）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -762,6 +777,26 @@ pub(crate) mod tests {
                 def: parsed[*n].clone(),
             })
             .collect()
+    }
+
+    #[test]
+    fn codex_note_mentions_budget_only_on_windows() {
+        let windows = AgentKind::Codex.note("windows");
+        assert_eq!(
+            windows,
+            format!(
+                "{}；原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限",
+                AgentKind::Codex.base_note()
+            )
+        );
+        for os in ["linux", "macos"] {
+            for kind in AgentKind::ALL {
+                assert_eq!(kind.note(os), kind.base_note(), "{os} {kind:?}");
+            }
+        }
+        for kind in [AgentKind::Pi, AgentKind::Claude] {
+            assert_eq!(kind.note("windows"), kind.base_note());
+        }
     }
 
     #[test]
