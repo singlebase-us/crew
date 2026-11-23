@@ -516,7 +516,7 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 #### 前端
 
-- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。（S3 起编辑区换成 CodeMirror 6 的实时预览，分栏去掉，见 §4.9。）
+- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。（S3 起只有一种视图：CodeMirror 6 实时预览，居中显示，打开就能改；阅读视图、分栏、源码模式和 `Ctrl/⌘+E` 都去掉了，见 §4.9。）
 - 编辑区是等宽 `textarea`，支持：Tab / Shift+Tab 缩进、`Ctrl/⌘+S` 保存、`Ctrl/⌘+B` / `Ctrl/⌘+I` 加粗和斜体、列表行回车自动续写。
 - 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
 - 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
@@ -589,17 +589,19 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 **CSP**：不加 `'unsafe-inline'` / `'unsafe-eval'`。CM6 的样式由 `style-mod` 写进一个 `<style>` 元素（`adoptedStyleSheets` 只在 shadow root 里用），`default-src 'self'` 会拦掉它，所以首页（只有首页）的 CSP 改成 `default-src 'self'; style-src 'self' 'nonce-<n>'`：`<n>` 是每次响应新生成的 16 字节随机数（十六进制，来源同 token），同时写进 `<meta name="crew-style-nonce">`，`app.js` 经 `EditorView.cspNonce` 交给 CM6。nonce 只放行带它的 `<style>` 元素，不放行行内 `style` 属性；CM6 布局用的行内样式是 CSSOM 赋值，不受 CSP 约束。其余响应仍是 `default-src 'self'`。
 
-pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CSP 拦掉（阅读视图表格对齐丢失、控制台报违规）；`crew::markdown::render` 改为输出 `class="al-left|al-center|al-right"`，由 `app.css` 定义。
+pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CSP 拦掉（阅读视图表格对齐丢失、控制台报违规）；`crew::markdown::render` 改为输出 `class="al-left|al-center|al-right"`。（网页去掉阅读视图后前端不再显示这段 HTML，但 `/api/render` 和 `render` 保留，接口不变。）
 
-**视图**：
+**视图**：只有实时预览（用户要求「就一个，只显示实时预览，然后居中」）。
 
-- 阅读：不变，仍是 Rust（pulldown-cmark）渲染的 HTML。
-- 编辑：默认「实时预览」，另有「源码」模式（显示全部标记和行号）。三个按钮「阅读 / 实时预览 / 源码」；`Ctrl/⌘+E` 在阅读和上次用的编辑模式之间切换；实时预览 / 源码的选择存 `localStorage`（`crew-editor-mode`）。
-- 去掉 S2 的「分栏」：实时预览就在编辑区里，分栏多余。`/api/render` 保留，阅读视图和以后的用途都还要。
+- 打开档案或交接的 tab 就是实时预览编辑器，可以直接改；没有视图切换按钮，没有阅读视图、源码模式、分栏，`Ctrl/⌘+E` 不再有作用，不用 `localStorage`。
+- 居中：文件名、字数、按钮所在的标题行和编辑器作为一整块（`.doc-pane`），在右侧主区域里水平居中，最大宽度 800px；窗口窄时占满主区域，保留主区域原有的 28px 左右内边距。员工标题、tab 栏不动。
+- 打开时编辑器不自动获取焦点（`j` / `k` / `/` 仍可用）；点进编辑区开始编辑，`Esc` 让出焦点。保存后重绘时，原来有焦点就还给编辑器。
+- 文件不存在（还没有 PROFILE.md、当前项目没有交接）时显示空编辑器和占位提示，输入后保存即新建（`If-Match: absent`）。
+- `/api/render` 和 `crew::markdown::render` 保留，接口不变；前端目前不调用。
 
 **实时预览规则**（光标或选区碰到的语法元素显示原始标记，其余隐藏标记、按渲染样式显示）：
 
-- 标题：隐藏 `#` 和后面的空格；字号按级别（源码模式也按级别）。
+- 标题：隐藏 `#` 和后面的空格；字号按级别。
 - `**粗**`、`*斜*`、`~~删除~~`、`` `代码` ``：隐藏标记符。
 - `[文字](url)`：只显示文字，链接样式；`Ctrl/⌘+点击` 打开，只允许 `http` / `https`，新标签页 + `noopener`。
 - `[[员工名]]` / `[[员工名|显示文字]]`：显示成 wikilink 部件，点击跳到 `#staff/<name>`；名字不合法（`^[a-z][a-z0-9_-]{0,15}$`）就按普通文字显示。`[[…]]` 用 `@lezer/markdown` 的行内扩展解析，代码里的 `[[…]]` 不受影响。
@@ -618,7 +620,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 - `tests/serve_api.rs`：`vendor_bundle_served_with_js_content_type`（响应体与文件一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 改为断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
 - 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
 - `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
-- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
+- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ## 5. 测试策略
 
