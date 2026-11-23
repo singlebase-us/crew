@@ -811,9 +811,9 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
 12. **codex 在原生 Windows 上**（W1d）：
     - 招聘不限制：`crew hire --agent codex`（网页招聘走同一个库函数）在原生 Windows 上照常成功。
     - 上岗按第 5 项的预算：系统提示经 `-c developer_instructions=<文本>` 放在命令行里，所以 codex 是最容易超预算的 agent；超了 exit 1，不调 hc、不截断。
-    - `crew lint`：只在原生 Windows 上、并且按**当前目录**算出的启动命令行超预算时，对该 codex 员工报一条（路径 `staff/<name>/profile.toml`，提示同第 5 项的 codex 提示）。算法与 `crew run <name>` 前台交互模式相同（同一个 project-key、同样的记忆和交接、没有首条消息），所以 lint 不报不代表带长任务的派活一定放得进；当前目录下不可用（scope）的员工不算。`lint::check` 因此要接收当前目录和平台参数。不选「按员工所有项目里最大的提示算」：要遍历全部交接，而且报出来的数字和用户在当前目录 `crew run` 时看到的对不上。
+    - `crew lint`：不检查预算（用户 2026-11-24 让 Commander 取舍）。lint 的价值在于发现会晚失败、静默失败或数据本身有错的问题；超预算在 `crew run` 写文件、调 hc 之前就 exit 1，零副作用，报错带各段大小和提示，lint 再算一遍只是重复。lint 也算不准：它不知道派活时的任务正文，按当前目录算会漏报，预留任务空间又会误报提示不长的员工。`lint::check` 因此不需要当前目录和平台参数。
     - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限」，其他平台 `note` 不变。`note` 改成按平台参数返回。
-    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`lint::tests::codex_windows_budget_reported_only_when_over`（同一员工：预算内不报、超了报一条、Linux 上不报）、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（exit 1、stderr 含 `提示：`、假 hc 日志为空、提示内容不出现在 stderr）、`cli_lint::reports_codex_over_windows_budget`；`cli_agents::json_shape` 不改。
+    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（exit 1、stderr 含 `提示：`、假 hc 日志为空、提示内容不出现在 stderr）；`cli_agents::json_shape` 不改。
 
 #### 验收
 
@@ -839,7 +839,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
 - 两条传法（Linux argv、Windows 文件 / `connect`）长期并存，Linux 上的改动可能漏改 Windows 分支；靠 `run::plan()` 的平台参数让两条路径都在 Linux 的 `cargo test` 里有测试，加上每次合并跑 `scripts/win-test.sh`。
 - `terminal.run` 的 `env` 是叠加还是替换、父终端、回复字段都未实测，由 W1c 的 spike 把关；不通过时 W1c 停下回报。
 - 命令行预算 30000 来自 W0 一次实测，不同 hc / Windows 版本的余量可能不同。codex 的 `-c developer_instructions=…` 含换行，经 hc.exe 传给 `CreateProcessW` 后 codex 能否原样收到未实测（Windows 上不装 codex）。
-- 记忆和交接较多的 codex 员工在原生 Windows 上会被预算拒绝；`crew lint` 只按当前目录、不含任务算，派活时仍可能因内联任务超预算。
+- 记忆和交接较多的 codex 员工在原生 Windows 上会被预算拒绝；`crew lint` 不报预算，只在 `crew run` 时才知道（零副作用）。
 - 提示文件只在原生 Windows 上下一次 `crew run` 时清理；长时间不再运行 crew 时，档案、记忆、交接会留在用户临时目录里。
 
 ### 4.12 D1：`desktop/` Tauri 外壳
