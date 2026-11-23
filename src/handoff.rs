@@ -586,6 +586,7 @@ mod tests {
         assert!(!prev.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn readonly_handoffs_dir_keeps_current_handoff() {
         use std::os::unix::fs::PermissionsExt;

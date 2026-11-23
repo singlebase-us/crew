@@ -431,6 +431,7 @@ mod tests {
         assert!(!err.hint().is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn split_native_by_name() {
         let tmp = tempfile::tempdir().unwrap();

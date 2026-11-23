@@ -56,6 +56,7 @@ fn smoke_sandbox_worktree_helpers_work() {
     assert_eq!(out.stdout, "fe-dev\t\tpi\tglobal\t0\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn smoke_broken_pipe_exits_quietly() {
     use std::io::Read;

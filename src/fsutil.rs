@@ -337,6 +337,7 @@ fn hint_disk(dir: &Path) -> String {
 mod tests {
     use super::*;
     use crate::ErrorKind;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn dir_entries(dir: &Path) -> Vec<String> {
@@ -366,6 +367,7 @@ mod tests {
         assert_eq!(dir_entries(tmp.path()), ["memory.toml"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_atomic_keeps_existing_mode() {
         let tmp = tempfile::tempdir().unwrap();
@@ -377,6 +379,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_atomic_failure_keeps_old_content() {
         let tmp = tempfile::tempdir().unwrap();
@@ -489,6 +492,7 @@ mod tests {
         assert_eq!(dir_entries(tmp.path()), ["a.prev.md"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlink_and_remove_dir_all() {
         let tmp = tempfile::tempdir().unwrap();

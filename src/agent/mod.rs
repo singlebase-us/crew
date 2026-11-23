@@ -533,6 +533,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn program_override_then_path_else_external() {
         use std::os::unix::fs::PermissionsExt;
