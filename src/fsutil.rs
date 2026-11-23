@@ -177,6 +177,225 @@ pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 暂存目录名的前缀（PLAN §4.13「原子安装」）。以 `.` 开头，扫描 skill 的 agent 一般会跳过；
+/// 崩溃后残留的暂存目录靠这个前缀加里面的 crew 标记识别、清理。
+pub const STAGING_PREFIX: &str = ".crew-staging-";
+
+/// 写好、还没换到位的目录：`<parent>/.crew-staging-<pid>-<rand>/<name>/`。
+///
+/// 多套一层 `<name>/`，暂存期间 `<parent>/.crew-staging-…/SKILL.md` 不存在，只扫一层的 agent
+/// 不会把暂存目录当成一个 skill；放在 `parent` 里，保证和目标在同一个文件系统上，rename 才是原子的。
+/// 没有交给 [`swap_dir`] 就丢弃时，析构里删掉整个暂存目录。
+#[derive(Debug)]
+pub struct StagedDir {
+    parent: PathBuf,
+    root: PathBuf,
+    name: String,
+}
+
+impl StagedDir {
+    /// 暂存根目录 `<parent>/.crew-staging-…`。
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// 写好内容的目录 `<root>/<name>`。
+    pub fn dir(&self) -> PathBuf {
+        self.root.join(&self.name)
+    }
+
+    /// 换到位之后的路径 `<parent>/<name>`。
+    pub fn target(&self) -> PathBuf {
+        self.parent.join(&self.name)
+    }
+}
+
+impl Drop for StagedDir {
+    fn drop(&mut self) {
+        // 失败路径上的清理；删不掉的残留由下一次 `crew skills` 按前缀和标记清理。
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// 在 `parent` 下建暂存目录，按顺序写入 `files`（`/` 分隔的相对路径和内容），每个文件
+/// `sync_all`，再 fsync 建过的目录。`parent` 必须已存在。任一步失败都删掉暂存目录。
+///
+/// 调用方把标记文件排在第一个：中途崩溃留下的暂存目录里总有标记，下一次才认得出是 crew 的。
+pub fn stage_dir(parent: &Path, name: &str, files: &[(&str, &[u8])]) -> Result<StagedDir> {
+    let parent = absolute(parent)?;
+    check_component(name, name)?;
+    for (rel, _) in files {
+        rel.split('/').try_for_each(|c| check_component(c, rel))?;
+    }
+    let root = create_staging_root(&parent)?;
+    let staged = StagedDir {
+        parent,
+        root,
+        name: name.to_owned(),
+    };
+    let top = staged.dir();
+    std::fs::create_dir(&top).map_err(|e| Error::io("创建目录", &top, e, hint_permission(&top)))?;
+    let mut dirs = vec![top.clone()];
+    for (rel, bytes) in files {
+        let path = rel.split('/').fold(top.clone(), |p, c| p.join(c));
+        let dir = path.parent().unwrap_or(&top).to_path_buf();
+        if !dirs.contains(&dir) {
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| Error::io("创建目录", &dir, e, hint_permission(&top)))?;
+            dirs.push(dir);
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| Error::io("新建", &path, e, hint_permission(&top)))?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| Error::io("写入", &path, e, hint_disk(&staged.parent)))?;
+    }
+    // 先同步深的目录，最后是暂存根和 parent：根目录可见时里面的目录项已经落盘。
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for dir in &dirs {
+        sync_dir(dir)?;
+    }
+    sync_dir(&staged.root)?;
+    sync_dir(&staged.parent)?;
+    Ok(staged)
+}
+
+/// [`swap_dir`] 做了什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Swap {
+    /// 目标原来不存在。
+    Created,
+    /// 原来的目录被整个换掉。
+    Replaced,
+}
+
+/// 把暂存好的目录换到 `<parent>/<name>`，然后删掉暂存根目录。
+///
+/// - `replace == false`（新装）：目标必须不存在，rename 之前再查一次；被别人抢先建了就返回
+///   `Conflict`，目标不动。
+/// - `replace == true`（升级）：目标必须是普通目录（不是软链）。先把它 rename 进暂存根目录的
+///   `old`，再把新目录 rename 到位；第二步失败就把旧目录挪回去。两次 rename 之间目标短暂缺席，
+///   但不会出现半新半旧的目录。
+///
+/// 换到位之后删暂存根目录失败不算失败：内容已经生效，残留由下一次 `crew skills` 清理。
+pub fn swap_dir(staged: StagedDir, replace: bool) -> Result<Swap> {
+    let target = staged.target();
+    let dir = staged.dir();
+    let current = std::fs::symlink_metadata(&target);
+    let result = match (replace, &current) {
+        (false, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            rename_dir(&dir, &target).map(|()| Swap::Created)
+        }
+        (true, Ok(meta)) if meta.is_dir() => {
+            let old = staged.root().join("old");
+            rename_dir(&target, &old)?;
+            match rename_dir(&dir, &target) {
+                Ok(()) => Ok(Swap::Replaced),
+                Err(err) => {
+                    // 尽量恢复原样；恢复也失败时旧内容留在暂存目录里，不能再被析构删掉。
+                    if std::fs::rename(&old, &target).is_err() {
+                        std::mem::forget(staged);
+                        return Err(err.context(format!("原目录暂留在 {}", old.display())));
+                    }
+                    Err(err)
+                }
+            }
+        }
+        (_, Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(Error::io(
+                "读取",
+                &target,
+                std::io::Error::new(e.kind(), e.to_string()),
+                hint_permission(&staged.parent),
+            ));
+        }
+        _ => Err(occupied(&target)),
+    };
+    let swap = result?;
+    sync_dir(&staged.parent)?;
+    drop(staged);
+    Ok(swap)
+}
+
+/// 删除 `<parent>/<name>` 这个目录：先 rename 进新建的暂存根目录，再删暂存根目录。
+/// agent 看到的目录要么完整、要么不存在，不会读到删了一半的内容。目标必须是普通目录。
+/// rename 之后删除失败不算失败：目标已经不在了，残留由下一次 `crew skills` 清理。
+pub fn retire_dir(parent: &Path, name: &str) -> Result<()> {
+    let parent = absolute(parent)?;
+    check_component(name, name)?;
+    let target = parent.join(name);
+    match std::fs::symlink_metadata(&target) {
+        Ok(meta) if meta.is_dir() => {}
+        _ => return Err(occupied(&target)),
+    }
+    let root = create_staging_root(&parent)?;
+    if let Err(err) = rename_dir(&target, &root.join("old")) {
+        let _ = std::fs::remove_dir(&root);
+        return Err(err);
+    }
+    sync_dir(&parent)?;
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+fn create_staging_root(parent: &Path) -> Result<PathBuf> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    loop {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let rand = u64::from(nanos) ^ seq.rotate_left(32);
+        let root = parent.join(format!("{STAGING_PREFIX}{pid}-{rand:x}"));
+        match std::fs::create_dir(&root) {
+            Ok(()) => return Ok(root),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::io("创建目录", &root, e, hint_permission(parent))),
+        }
+    }
+}
+
+fn check_component(component: &str, whole: &str) -> Result<()> {
+    let bad = component.is_empty()
+        || component == "."
+        || component == ".."
+        || component.contains(['\\', ':', '\0']);
+    if bad {
+        return Err(Error::invalid(
+            format!("{whole} 不是合法的相对路径"),
+            "用 / 分隔的相对路径，不含 .、..、\\、: 和空段",
+        ));
+    }
+    Ok(())
+}
+
+fn rename_dir(from: &Path, to: &Path) -> Result<()> {
+    std::fs::rename(from, to).map_err(|e| {
+        // Linux 上换到一个非空目录会失败（ENOTEMPTY）；Windows 上目标存在就失败。
+        if std::fs::symlink_metadata(to).is_ok() && std::fs::symlink_metadata(from).is_ok() {
+            return occupied(to);
+        }
+        let hint = if cfg!(windows) {
+            "关掉正在使用这个 skill 的 agent（以及打开了其中文件的编辑器）后重试".to_owned()
+        } else {
+            hint_permission(to.parent().unwrap_or(to))
+        };
+        Error::io("改名", from, e, hint).context(format!("→ {}", to.display()))
+    })
+}
+
+fn occupied(target: &Path) -> Error {
+    Error::conflict(
+        format!("{} 刚被占用，未写入", target.display()),
+        "目标刚被占用，重新查看状态后再试（crew skills status）",
+    )
+}
+
 /// 删除整个目录树；不存在不报错。只用于 crew 自己生成、可随时重建的缓存目录。
 pub fn remove_dir_all(path: &Path) -> Result<()> {
     let path = absolute(path)?;
@@ -576,6 +795,98 @@ mod tests {
         write_atomic(&a, b"x").unwrap();
         rename(&a, &b).unwrap();
         assert_eq!(dir_entries(tmp.path()), ["a.prev.md"]);
+    }
+
+    #[test]
+    fn stage_then_swap_dir_is_atomic_rename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path();
+        let target = parent.join("teamup");
+
+        // 暂存期间：内容在 .crew-staging-…/teamup/ 下，目标不存在，暂存根下没有 SKILL.md。
+        let staged = stage_dir(
+            parent,
+            "teamup",
+            &[
+                (".crew-skill.json", b"{}"),
+                ("SKILL.md", b"v1"),
+                ("ref/a.md", b"a"),
+            ],
+        )
+        .unwrap();
+        let root_name = staged.root().file_name().unwrap().to_str().unwrap();
+        assert!(root_name.starts_with(STAGING_PREFIX), "{root_name}");
+        assert_eq!(staged.dir(), staged.root().join("teamup"));
+        assert!(!staged.root().join("SKILL.md").exists());
+        assert_eq!(std::fs::read(staged.dir().join("ref/a.md")).unwrap(), b"a");
+        assert!(!target.exists());
+        #[cfg(unix)]
+        let staged_ino = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(staged.dir()).unwrap().ino()
+        };
+
+        assert_eq!(swap_dir(staged, false).unwrap(), Swap::Created);
+        assert_eq!(dir_entries(parent), ["teamup"], "暂存目录已删");
+        assert_eq!(std::fs::read(target.join("SKILL.md")).unwrap(), b"v1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let ino = std::fs::metadata(&target).unwrap().ino();
+            assert_eq!(ino, staged_ino, "整个目录是 rename 过去的，不是逐个复制");
+        }
+
+        // 新装时目标已存在：拒绝，目标不动，暂存目录清掉。
+        let again = stage_dir(parent, "teamup", &[("SKILL.md", b"x")]).unwrap();
+        let err = swap_dir(again, false).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(err.hint().contains("刚被占用"), "{}", err.hint());
+        assert_eq!(dir_entries(parent), ["teamup"]);
+        assert_eq!(std::fs::read(target.join("SKILL.md")).unwrap(), b"v1");
+
+        // 升级：整个目录被换掉，旧版本独有的文件不残留。
+        let next = stage_dir(parent, "teamup", &[("SKILL.md", b"v2")]).unwrap();
+        assert_eq!(swap_dir(next, true).unwrap(), Swap::Replaced);
+        assert_eq!(dir_entries(parent), ["teamup"]);
+        assert_eq!(dir_entries(&target), ["SKILL.md"]);
+        assert_eq!(std::fs::read(target.join("SKILL.md")).unwrap(), b"v2");
+
+        // 升级时目标已不在：拒绝，不凭空建出来。
+        retire_dir(parent, "teamup").unwrap();
+        assert!(dir_entries(parent).is_empty(), "{:?}", dir_entries(parent));
+        let late = stage_dir(parent, "teamup", &[("SKILL.md", b"v3")]).unwrap();
+        assert_eq!(
+            swap_dir(late, true).unwrap_err().kind(),
+            ErrorKind::Conflict
+        );
+        assert!(dir_entries(parent).is_empty());
+    }
+
+    #[test]
+    fn stage_dir_rejects_escaping_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        for bad in ["../x", "a//b", "/abs", "a/./b", r"a\b", "C:x"] {
+            let err = stage_dir(tmp.path(), "s", &[(bad, b"x")]).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Invalid, "{bad}");
+        }
+        assert_eq!(
+            stage_dir(tmp.path(), "..", &[]).unwrap_err().kind(),
+            ErrorKind::Invalid
+        );
+        assert!(dir_entries(tmp.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retire_dir_refuses_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        create_dir_all(&real).unwrap();
+        symlink(&real, &tmp.path().join("teamup")).unwrap();
+        let err = retire_dir(tmp.path(), "teamup").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(tmp.path().join("teamup").is_symlink());
+        assert_eq!(dir_entries(tmp.path()), ["real", "teamup"]);
     }
 
     #[cfg(unix)]

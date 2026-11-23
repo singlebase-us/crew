@@ -940,7 +940,7 @@ DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一
   ```
 
   `files` 是 crew 写进去的文件（`/` 分隔的相对路径），卸载和「被改过」的判断都只看它和目录里的实际文件。未知字段忽略（以后加字段不让旧 crew 误判成外来内容）；`schema` 大于 1 时当作「新版本 crew 装的」（状态 `newer`），不升级也不卸载。
-- **原子安装**（新增 `fsutil::stage_dir`、`fsutil::swap_dir`，只有 fsutil 写盘）：
+- **原子安装**（新增 `fsutil::stage_dir(parent, name, files) -> StagedDir`、`fsutil::swap_dir(staged, replace) -> Swap`，卸载用 `fsutil::retire_dir(parent, name)`：先 rename 进暂存目录再删；只有 fsutil 写盘）：
   1. 在安装目录下建 `.crew-staging-<pid>-<rand>/<name>/`，写入全部文件和标记，逐个 `sync_all`，再 fsync 目录。多一层 `<name>/`，是为了让暂存期间 `<安装目录>/.crew-staging-…/SKILL.md` 不存在，扫描「`<目录>/<skill>/SKILL.md`」的 agent 不会把暂存目录当成一个 skill；放在安装目录里，是为了保证和目标在同一个文件系统上，rename 才是原子的（安装目录本身是指向别处的软链时也一样）。
   2. 新装：`rename(<暂存>/<name>, <安装目录>/<name>)`。rename 之前再检查一次目标不存在；并发时目标被别人先建好，rename 失败（目录非空）或覆盖空目录，报「目标刚被占用，重新查看状态后再试」。
   3. 升级：先 `rename(<name>, .crew-staging-…/old)`，再把新目录 rename 到位，最后删掉暂存目录。两次 rename 之间 skill 短暂缺席（毫秒级），不会出现半新半旧的目录。崩溃在中间时，下一次 `crew skills` 的任何子命令都把 `.crew-staging-*` 里带合法标记的内容删掉（只删 crew 自己的前缀和标记，其他一律不碰），目标缺席就按「未装」处理。
