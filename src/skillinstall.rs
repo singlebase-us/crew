@@ -1020,8 +1020,10 @@ mod tests {
                 let rel = path
                     .strip_prefix(root)
                     .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 let meta = std::fs::symlink_metadata(&path).unwrap();
                 if meta.is_symlink() {
                     let target = std::fs::read_link(&path).unwrap();

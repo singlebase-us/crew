@@ -586,7 +586,9 @@ pub(crate) mod tests {
                 assert_eq!(dir, Path::new(home).join(".claude").join("skills"));
                 continue;
             }
-            let want = |rel: &str| format!("{home}{sep}{}", rel.replace('/', sep));
+            // home 之后的部分按本机分隔符拼：Windows 上 `/home/u` 也会拼成 `/home/u\.agents\skills`。
+            let native = std::path::MAIN_SEPARATOR_STR;
+            let want = |rel: &str| format!("{home}{native}{}", rel.replace('/', native));
             let got = |k: AgentKind| k.skill_install_dir(Path::new(home)).display().to_string();
             assert_eq!(got(AgentKind::Pi), want(".agents/skills"), "{home}");
             assert_eq!(got(AgentKind::Codex), want(".agents/skills"), "{home}");
