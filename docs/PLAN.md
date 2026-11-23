@@ -903,7 +903,7 @@ DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一
   ```
 
   不选 `include_dir` 之类的 crate：现在只有一个文件，为它引入 crate 不划算（§2 原则）；清单漏文件由测试发现（`bundled::tests::teamup_files_match_repo_dir` 遍历 `skills/teamup/`，和清单逐个比对路径与字节）。不选运行时读仓库路径：装好的 crew 不一定有仓库，WSL 里的 crew 也读不到 Windows 上的仓库。
-- **版本号**：取 `SKILL.md` frontmatter 的 `version`（现在是 `2.2.1`），运行时解析（`BundledSkill::version()`）。另算**内容哈希** `BundledSkill::hash()`：按路径排序，对每个文件的「路径 + `\0` + 字节长度 + `\0` + 字节」做 64 位 FNV-1a，格式与 `crate::version::of_bytes` 相同（`<总字节数>-<16 位十六进制>`）。只用来判断「是不是同一份」，不是安全边界，理由同 §2「文件版本号不引入 crate」。
+- **版本号**：取 `SKILL.md` frontmatter 的 `version`（现在是 `2.3.0`），运行时解析（`BundledSkill::version()`）。另算**内容哈希** `BundledSkill::hash()`：按路径排序，对每个文件的「路径 + `\0` + 字节长度 + `\0` + 字节」做 64 位 FNV-1a，格式与 `crate::version::of_bytes` 相同（`<总字节数>-<16 位十六进制>`）。只用来判断「是不是同一份」，不是安全边界，理由同 §2「文件版本号不引入 crate」。
 - **改内容必须升版本**：`bundled::tests::content_hash_pinned_to_version` 把 `(版本, 哈希)` 写死在测试里；内容变了而版本没变就失败，提示「改了 skills/teamup 就把 SKILL.md 的 version 升一级，并更新这个测试里的哈希」。这样「同版本、不同内容」不会发到用户手里；万一出现（例如本地改了仓库再编译），状态按内容哈希判断，仍然算可升级。
 - **凭据**：内容在编译时就固定，不在运行时扫描；`bundled::tests::bundled_files_have_no_secrets` 对每个文件跑 `secrets::scan`，结果必须为空。这是 AGENTS.md「写入前过凭据扫描」在这里的落实方式：被写的内容只能是这几份常量。
 
@@ -987,7 +987,7 @@ crew skills uninstall [--agent pi|claude|codex]... [--json]
 
 - 名字：现有 CLI 没有 `skills` 子命令，`--skill` 只出现在 `crew hire`（员工的固定 skill）。`crew skills` 的 help 写明「crew 自带的 skill（teamup）的安装状态、安装、卸载；员工的固定 skill 用 crew hire --skill / profile.toml」，避免混淆。不带子命令等同 `status`。
 - `--agent`：选安装目录，`pi`、`codex` 都映射到 `~/.agents/skills`，同时给两个只装一次。不带 `--agent` 时：install 用检测到 agent 的安装目录，一个都没检测到时 exit 1，提示「用 --agent 指定，例如 crew skills install --agent claude」；uninstall 用所有带 crew 标记的安装目录。显式给了 `--agent` 而 agent 没检测到，照样装（目录不存在就建），stderr 提示「没有检测到 <agent>，仍装到 <路径>」。
-- 退出码：全部目标成功（含 `unchanged`、`skipped`、`absent`）为 0；有目标被拒绝为 1，被拒绝的目标各在 stderr 写一条 `crew: …` + `提示：…`，其他目标照常处理；IO 失败为 1（`ErrorKind::Io`）。`crew skills` 不调外部命令，没有 exit 3。
+- 退出码：全部目标成功（含 `unchanged`、`skipped`、`absent`）为 0；有目标被拒绝为 1，被拒绝的目标各在 stderr 写一条 `crew: …` + `提示：…`，其他目标照常处理。单个目标写盘失败算该目标 `refused`（`error`/`hint` 说明原因），不影响其他目标，整条命令最后仍 exit 1；读状态阶段（检查目标目录、扫描 `AgentKind::native_skill_dirs`）的 IO 错误没有可归属的目标，整条命令失败 exit 1（`ErrorKind::Io`），不写任何文件。`crew skills` 不调外部命令，没有 exit 3。
 - 人读输出（stdout）：
 
   ```

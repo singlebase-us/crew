@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.2.1
+version: 2.3.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -19,6 +19,7 @@ allowed-tools:
 hc --skill        # hc 权威手册：启动、发送、等待、读屏、远程、清理
 crew --help       # crew 子命令与参数
 crew agents       # 各 coding agent 支持什么（系统提示、固定 skill、记忆工具）
+crew skills status # 本机 claude / codex / pi 有没有装 teamup，缺了就 crew skills install
 crew lint         # 数据目录健康检查，有错先修
 ```
 
