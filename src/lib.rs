@@ -6,6 +6,7 @@
 //! 每个模块单独一行声明，按字母序排列，方便并行任务各自添加而少冲突。
 
 pub mod agent;
+pub mod bundled;
 pub mod config;
 pub mod error;
 pub mod fsutil;
@@ -13,6 +14,7 @@ pub mod handoff;
 pub mod hc;
 pub mod hire;
 pub mod home;
+pub mod host;
 pub mod instances;
 pub mod lint;
 pub mod markdown;
@@ -27,6 +29,7 @@ pub mod promptfile;
 pub mod run;
 pub mod secrets;
 pub mod serve;
+pub mod skillinstall;
 pub mod skills;
 pub mod staff;
 pub mod staff_edit;

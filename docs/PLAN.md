@@ -940,10 +940,10 @@ DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一
   ```
 
   `files` 是 crew 写进去的文件（`/` 分隔的相对路径），卸载和「被改过」的判断都只看它和目录里的实际文件。未知字段忽略（以后加字段不让旧 crew 误判成外来内容）；`schema` 大于 1 时当作「新版本 crew 装的」（状态 `newer`），不升级也不卸载。
-- **原子安装**（新增 `fsutil::stage_dir`、`fsutil::swap_dir`，只有 fsutil 写盘）：
+- **原子安装**（新增 `fsutil::stage_dir(parent, name, files) -> StagedDir`、`fsutil::swap_dir(staged, replace) -> Swap`，卸载用 `fsutil::retire_dir(parent, name)`：先 rename 进暂存目录再删；只有 fsutil 写盘）：
   1. 在安装目录下建 `.crew-staging-<pid>-<rand>/<name>/`，写入全部文件和标记，逐个 `sync_all`，再 fsync 目录。多一层 `<name>/`，是为了让暂存期间 `<安装目录>/.crew-staging-…/SKILL.md` 不存在，扫描「`<目录>/<skill>/SKILL.md`」的 agent 不会把暂存目录当成一个 skill；放在安装目录里，是为了保证和目标在同一个文件系统上，rename 才是原子的（安装目录本身是指向别处的软链时也一样）。
   2. 新装：`rename(<暂存>/<name>, <安装目录>/<name>)`。rename 之前再检查一次目标不存在；并发时目标被别人先建好，rename 失败（目录非空）或覆盖空目录，报「目标刚被占用，重新查看状态后再试」。
-  3. 升级：先 `rename(<name>, .crew-staging-…/old)`，再把新目录 rename 到位，最后删掉暂存目录。两次 rename 之间 skill 短暂缺席（毫秒级），不会出现半新半旧的目录。崩溃在中间时，下一次 `crew skills` 的任何子命令都把 `.crew-staging-*` 里带合法标记的内容删掉（只删 crew 自己的前缀和标记，其他一律不碰），目标缺席就按「未装」处理。
+  3. 升级：先 `rename(<name>, .crew-staging-…/old)`，再把新目录 rename 到位，最后删掉暂存目录。两次 rename 之间 skill 短暂缺席（毫秒级），不会出现半新半旧的目录。崩溃在中间时，下一次 `crew skills` 的任何子命令都把 `.crew-staging-*` 里带合法标记的内容删掉（只删 crew 自己的前缀和标记，其他一律不碰），目标缺席就按「未装」处理。只删修改时间超过 60 秒的暂存目录：一次安装只要几毫秒，留出余量是为了不让另一个进程的 `status`（例如网页刷新）删掉正在进行的安装的暂存目录；标记写在暂存目录的第一个文件，崩溃残留里总能认出来。
   4. 失败时删掉暂存目录再返回。
   5. 不加锁：只在人操作时运行，暂存名唯一，最坏情况是两次安装中的一次报「目标刚被占用」；不在安装目录里留锁文件。
 - **原生 Windows**：rename 目录时，里面有文件被占用（例如 agent 正在读 `SKILL.md`）会失败，报错提示「关掉正在使用这个 skill 的 agent 后重试」，暂存目录照样清理。
@@ -970,7 +970,7 @@ DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一
 
 #### 当前是哪个系统
 
-只装到 crew 所在系统里的 agent（DESIGN 第 14、18 条）。新模块 `src/host.rs`：`host::describe(os, osrelease, wsl_distro) -> Host`（纯函数，Linux 上也测 Windows、macOS、WSL 的分支），`Host { os: "linux" | "macos" | "windows", label, home }`；`label` 为 `Linux`、`macOS`、`Windows`，或 WSL 时的 `WSL · <WSL_DISTRO_NAME>`（内核版本串含 `microsoft` 判为 WSL，和 `src/serve/open.rs` 同一规则；变量缺失时写 `WSL`）。调用处传 `std::env::consts::OS`、`/proc/sys/kernel/osrelease` 的内容、`WSL_DISTRO_NAME`。
+只装到 crew 所在系统里的 agent（DESIGN 第 14、18 条）。新模块 `src/host.rs`：`host::describe(os, osrelease, wsl_distro, home) -> Host`（纯函数，Linux 上也测 Windows、macOS、WSL 的分支），`Host { os: "linux" | "macos" | "windows", label, home }`；`label` 为 `Linux`、`macOS`、`Windows`，或 WSL 时的 `WSL · <WSL_DISTRO_NAME>`（内核版本串含 `microsoft` 判为 WSL，和 `src/serve/open.rs` 同一规则；变量缺失时写 `WSL`）。调用处传 `std::env::consts::OS`、`/proc/sys/kernel/osrelease` 的内容、`WSL_DISTRO_NAME` 和 `std::env::home_dir()`；`host::current(home)` 把前三项从进程环境读好。
 
 - CLI 的人读输出第一行是 `系统：<label>（<home>）`；`--json` 的 `host` 字段同样给出。
 - 网页 Skill 页顶部固定一行：「这里的安装只作用于 **WSL · Ubuntu**（`/home/u`）里的 claude、codex、pi。Windows 上的 agent 要用原生 Windows 版 crew 安装：在桌面外壳的托盘菜单里切换到「本机」后再装一次。」原生 Windows 上反过来说 WSL。路径一律显示绝对路径，Windows 上是 `C:\Users\…`，WSL 上是 `/home/…`，用户一眼能分出是哪边。
@@ -1055,7 +1055,7 @@ crew skills uninstall [--agent pi|claude|codex]... [--json]
   - `bundled::tests::teamup_files_match_repo_dir`（`#[cfg(unix)]`：靠编译时的 `CARGO_MANIFEST_DIR` 找仓库目录，交叉到 Windows 后这个路径不存在）、`bundled::tests::version_read_from_frontmatter`、`bundled::tests::content_hash_pinned_to_version`、`bundled::tests::bundled_files_have_no_secrets`；
   - `host::tests::wsl_label_uses_distro_name`、`host::tests::windows_and_macos_labels`、`host::tests::wsl_without_distro_env_says_wsl`；
   - `agent::tests::skill_install_dirs_per_agent`（pi、codex → `.agents/skills`，claude → `.claude/skills`，home 从参数传入，含 Windows 写法）；
-  - `skillinstall::tests::pi_and_codex_share_agents_dir`、`skillinstall::tests::classify_table`（上面状态表的每一行各一个样例）、`skillinstall::tests::skillshare_symlink_reported_as_skillshare`、`skillinstall::tests::marker_unknown_fields_ignored_and_future_schema_is_newer`、`skillinstall::tests::detected_by_path_or_config_dir`、`skillinstall::tests::upgrade_replaces_whole_dir`、`skillinstall::tests::leftover_staging_cleaned_only_with_marker`；
+  - `skillinstall::tests::pi_and_codex_share_agents_dir`、`skillinstall::tests::classify_table`（上面状态表的每一行各一个样例）、`skillinstall::tests::skillshare_symlink_reported_as_skillshare`、`skillinstall::tests::marker_unknown_fields_ignored_and_future_schema_is_newer`、`skillinstall::tests::detected_by_path_or_config_dir`、`skillinstall::tests::upgrade_replaces_whole_dir`、`skillinstall::tests::uninstall_removes_marked_and_refuses_modified`、`skillinstall::tests::duplicate_in_pi_dir_refuses_install`、`skillinstall::tests::leftover_staging_cleaned_only_with_marker`；
   - `fsutil::tests::stage_then_swap_dir_is_atomic_rename`。
 - 集成测试（`tests/cli_skill_install.rs`）：
   - 内容与标记：`install_writes_files_and_marker`（文件逐字节等于 `skills/teamup/` 的内容，标记的 `name`、`version`、`hash`、`files` 逐字段相等）、`install_leaves_no_temp_dirs`（安装目录里只剩 `teamup`）、`install_does_not_create_crew_home`（`CREW_HOME` 指向不存在的目录，装完仍不存在）；
