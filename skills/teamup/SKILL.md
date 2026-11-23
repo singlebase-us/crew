@@ -26,7 +26,7 @@ crew lint         # 数据目录健康检查，有错先修
 
 ## 2. 模型与边界
 
-- **数据**：全部在 `~/.crew`（`CREW_HOME` 可覆盖）。`staff/<name>/` 下有 `profile.toml`（agent、模型、范围、skill、评审线）、`PROFILE.md`（档案）、`memory.toml`（记忆）、`handoffs/<project-key>.md`（按项目的交接）。项目仓库里不放任何 crew 文件。
+- **数据**：全部在 `~/.crew`（`CREW_HOME` 可覆盖）。`staff/<name>/` 下有 `profile.toml`（agent、模型、范围、skill、额外 MCP、评审线）、`PROFILE.md`（档案）、`memory.toml`（记忆）、`handoffs/<project-key>.md`（按项目的交接），可选 `skills/`（私有 skill）和 `mcp.toml`（私有 MCP 服务器）。共享的 MCP 服务器池在 `config.toml` 的 `[mcp.<名字>]`。项目仓库里不放任何 crew 文件。
 - **上岗**：`crew run` 现算系统提示（成员规程 + 档案 + 记忆 + 本项目交接），经 `hc run` 在新终端启动员工，任务文件作为首条消息。实例带 label `crew=1`、`crew.staff=<员工>`、`crew.project=<project-key>`。**注入只在启动时发生一次**，之后的记忆、交接变化不会自动到达在岗实例（见 §4.1）。
 - **项目**：project-key 由 git 主仓库根算出；worktree 和主仓库共用同一个 key，交接自然接得上，不需要也没有 `--project`。
 - **工作目录**：任务文件、报告、你自己的交接都属于项目，不属于 crew。放在项目 `AGENTS.md` 约定的位置；没有约定就用仓库外的 `<仓库父目录>/<仓库名>-work/`（`tasks/`、`reports/`、`COMMANDER.md`），不要放进仓库，也不要放进 `~/.crew`。
@@ -46,7 +46,7 @@ cat <工作目录>/COMMANDER.md              # 上一个 Commander 会话的交�
 hc ls --json --label crew=1              # 在岗的员工实例（含 crew.task / crew.report / crew.branch label）
 hc get <address>                         # 逐个核验：状态、cwd、label
 crew staff                               # 当前目录可用的员工（scope = project 的只在其项目里出现）
-crew staff <name> --json                 # 单个员工：agent、模型、skill、评审线、记忆条数、本项目交接
+crew staff <name> --json                 # 单个员工：agent、模型、skill、mcp、评审线、记忆条数、本项目交接
 ```
 
 - 读项目根目录及适用子目录的 `AGENTS.md`，把工程约定纳入任务约束；任务里引用这些文件，不重复抄写。
@@ -224,18 +224,19 @@ crew mem <staff> add "<一句话>" [--project <路径>] [--until YYYY-MM-DD] [--
 
 ## 9. 招聘
 
-1. 和用户确认头衔、职责、coding agent（`pi` / `claude` / `codex`，看 `crew agents`）、模型、范围（`global` 或限定项目路径）、固定 skill、评审线。
+1. 和用户确认头衔、职责、coding agent（`pi` / `claude` / `codex`，看 `crew agents`）、模型、范围（`global` 或限定项目路径）、固定 skill、额外 MCP、评审线。
 2. 新建，然后补写 `PROFILE.md` 的职责、不做什么、工作方式、验收习惯：
 
 ```sh
 crew hire <name> --agent pi --title "<头衔>" [--scope project --project <路径>]... \
-  [--model <模型>] [--reviews-to <员工>] [--skill <名字或绝对路径>]... [--arg <原样参数>]...
+  [--model <模型>] [--reviews-to <员工>] [--skill <名字或绝对路径>]... [--mcp <名字>]... [--arg <原样参数>]...
 crew hire --from <dir>      # 从已有目录导入 profile.toml + PROFILE.md（+ memory.toml）
 crew lint
 ```
 
 - 同名员工已存在会拒绝。
 - **固定 skill 是追加的**：员工能看到 agent 自己的全部用户级 skill，再加上分给它的；agent 自己已经能发现的不会重复传，每个 skill 只读一次。codex 只能用它自己会扫描的目录（`~/.agents/skills`、`~/.codex/skills`）里的 skill。员工的私有 skill 放 `staff/<name>/skills/`，自动加载；与全局同名会被覆盖，`crew lint` 会报。
+- **额外 MCP 是追加的**：agent 自己的全局 MCP 配置照常生效，crew 不屏蔽。员工私有的 `staff/<name>/mcp.toml` 自动加载，不用写进 profile；`--mcp <名字>`（即 profile.toml 的 `mcp = [...]`）按名字引用，先找私有 `mcp.toml`，再找 `config.toml` 的 `[mcp.*]` 共享池。两处都写 `[mcp.<名字>]`，stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一。需要 token 的写环境变量引用，不写明文（`crew lint` 会扫）。名字 `crew` 保留给记忆工具。`crew hire` 只查名字格式，定义缺失由 `crew lint` 报、`crew run` 拒绝；网页招聘 / 编辑在写入前就拒绝。
 - `args` 是逃生口：适配层控制的参数（`--model`、`--append-system-prompt`、`--skill` 等）写进去会被 lint 和 run 拒绝。
 
 ## 10. 并行与冲突
