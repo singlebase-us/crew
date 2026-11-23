@@ -39,6 +39,9 @@ pub struct Profile {
     pub projects: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
+    /// 额外 MCP 服务器的名字（PLAN §3.5），在员工私有 mcp.toml 和 config.toml 的 `[mcp.*]` 里找。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
 }
@@ -139,6 +142,7 @@ impl Profile {
                 "改成绝对路径或以 ~/ 开头的路径，例如 /home/u/app 或 ~/app-wt/*",
             ));
         }
+        crate::mcpconf::validate_refs(&self.mcp)?;
         if self.agent == Agent::Codex && !self.skills.is_empty() {
             return Err(Error::invalid(
                 "codex 不支持固定 skill",

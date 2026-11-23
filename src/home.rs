@@ -137,6 +137,13 @@ impl CrewHome {
         self.cache_dir().join("claude-plugin").join(name.as_str())
     }
 
+    /// `cache/pi-extension/<staff>.js`：pi 上岗时生成的额外 MCP 扩展（PLAN §3.5）。
+    pub fn pi_extension_file(&self, name: &StaffName) -> PathBuf {
+        self.cache_dir()
+            .join("pi-extension")
+            .join(format!("{}.js", name.as_str()))
+    }
+
     /// 某个员工的各文件路径。只拼路径，不检查是否存在。
     pub fn staff(&self, name: &StaffName) -> StaffPaths {
         StaffPaths {
@@ -205,6 +212,11 @@ impl StaffPaths {
     /// `skills/`：员工私有 skill，每个子目录一个 skill（Q10：自动加载）。
     pub fn skills_dir(&self) -> PathBuf {
         self.dir.join("skills")
+    }
+
+    /// `mcp.toml`：员工私有的额外 MCP 服务器（PLAN §3.5：自动加载）。
+    pub fn mcp_toml(&self) -> PathBuf {
+        self.dir.join("mcp.toml")
     }
 
     pub fn handoffs_dir(&self) -> PathBuf {

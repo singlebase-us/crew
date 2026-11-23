@@ -6,6 +6,7 @@ use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server, utf8};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::home::{CrewHome, StaffName};
+use crate::mcpconf::Transport;
 use crate::profile::Profile;
 use crate::skills::{ResolvedSkill, is_valid_skill_name};
 use std::path::{Path, PathBuf};
@@ -47,6 +48,23 @@ pub fn mcp_config_json(ctx: &Ctx) -> Result<String> {
             "env": { "CREW_HOME": server.crew_home },
         }),
     );
+    // 额外 MCP（PLAN §3.5）并进同一个 --mcp-config；mcpconf 已保证不会和 crew 重名。
+    for extra in ctx.mcp {
+        let def = &extra.def;
+        let value = match def.transport() {
+            Transport::Stdio => serde_json::json!({
+                "command": def.command,
+                "args": def.args,
+                "env": def.env,
+            }),
+            Transport::Http => serde_json::json!({
+                "type": "http",
+                "url": def.url,
+                "headers": def.headers,
+            }),
+        };
+        servers.insert(extra.name.clone(), value);
+    }
     Ok(serde_json::json!({ "mcpServers": servers }).to_string())
 }
 
@@ -135,7 +153,7 @@ fn plugin_name(staff: &StaffName) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::tests::{ctx, profile, prompt, staff};
+    use crate::agent::tests::{ctx, profile, prompt, servers, staff};
 
     #[test]
     fn argv_exact() {
@@ -290,6 +308,35 @@ mod tests {
                 "--add-dir",
                 "/data",
             ]
+        );
+    }
+
+    #[test]
+    fn extra_mcp_in_config_json() {
+        let staff = staff();
+        let extra = servers();
+        let mut c = ctx(&staff, Path::new("/c"));
+        c.mcp = &extra;
+        let json: serde_json::Value = serde_json::from_str(&mcp_config_json(&c).unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"mcpServers": {
+                "crew": {
+                    "command": "/opt/crew/bin/crew",
+                    "args": ["mcp", "--staff", "fe-dev"],
+                    "env": {"CREW_HOME": "/home/u/.crew"},
+                },
+                "kanzo": {
+                    "command": "/opt/kanzo",
+                    "args": ["mcp"],
+                    "env": {"KANZO_DB": "/d/k.db"},
+                },
+                "jira": {
+                    "type": "http",
+                    "url": "https://j.example/mcp",
+                    "headers": {"X-Token": "${JIRA_TOKEN}"},
+                },
+            }})
         );
     }
 }

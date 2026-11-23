@@ -45,6 +45,7 @@ pub(super) struct Args {
     pub model: Option<String>,
     pub reviews_to: Option<String>,
     pub skills: Vec<String>,
+    pub mcp: Vec<String>,
     pub args: Vec<String>,
     pub from: Option<PathBuf>,
     pub json: bool,
@@ -62,10 +63,11 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                 || args.model.is_some()
                 || args.reviews_to.is_some()
                 || !args.skills.is_empty()
+                || !args.mcp.is_empty()
                 || !args.args.is_empty()
             {
                 return Err(crew::Error::usage(
-                    "--from 与 --agent/--title/--scope/--project/--model/--reviews-to/--skill/--arg 不能同时使用",
+                    "--from 与 --agent/--title/--scope/--project/--model/--reviews-to/--skill/--mcp/--arg 不能同时使用",
                     "从目录导入时只给 --from DIR（可选 <name> 用于核对名字）",
                 ));
             }
@@ -101,6 +103,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     model: args.model,
                     reviews_to: args.reviews_to,
                     skills: args.skills,
+                    mcp: args.mcp,
                     args: args.args,
                 },
             )?

@@ -537,3 +537,59 @@ fn interactive_unavailable_staff_refused() {
     assert!(out.stderr.contains("不可用"), "{}", out.stderr);
     assert!(!agent_log(&sb).exists());
 }
+
+#[test]
+fn extra_mcp_pi_extension() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\"]\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nargs = [\"mcp\"]\n\n[mcp.unused]\ncommand = \"/opt/unused\"\n",
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\nurl = \"https://n.example/mcp\"\n",
+    );
+    let out = crew(&sb, &["--dry-run", "--json"]);
+    out.assert_code(0);
+    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
+    let ext = sb.crew_home().join("cache/pi-extension/fe-dev.js");
+    let mut expected = vec![
+        Sandbox::fixtures_dir()
+            .join("fake-hc")
+            .display()
+            .to_string(),
+    ];
+    let mut pi = expected_pi(&sb, "fe-dev-repo");
+    let at = pi.iter().position(|a| a == "--no-skills").unwrap() + 1;
+    pi.splice(at..at, ["-e".to_owned(), ext.display().to_string()]);
+    expected.extend(pi);
+    assert_eq!(argv, expected);
+    // 私有的 notes 自动带上，引用的 kanzo 来自共享池，没引用的 unused 不出现。
+    assert_eq!(
+        std::fs::read_to_string(&ext).unwrap(),
+        "// crew 为员工 fe-dev 生成的额外 MCP 扩展：每次上岗重写，不要手改。\n\
+         export default function (pi) {\n  \
+         pi.registerMcpServer(\"notes\", {\"url\":\"https://n.example/mcp\"});\n  \
+         pi.registerMcpServer(\"kanzo\", {\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"]});\n\
+         }\n"
+    );
+    assert!(!sb.hc_log().exists());
+}
+
+#[test]
+fn unknown_mcp_refused_no_hc_call() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"ghost\"]\n",
+    );
+    let out = crew(&sb, &[]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("\"ghost\""), "{}", out.stderr);
+    assert!(out.stderr.contains("[mcp.ghost]"), "{}", out.stderr);
+    assert!(!sb.hc_log().exists(), "不应调用 hc");
+}

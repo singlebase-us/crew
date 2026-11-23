@@ -58,6 +58,8 @@ enum Command {
         reviews_to: Option<String>,
         #[arg(long = "skill")]
         skills: Vec<String>,
+        #[arg(long = "mcp")]
+        mcp: Vec<String>,
         #[arg(long = "arg")]
         args: Vec<String>,
         #[arg(long)]
@@ -104,6 +106,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             model,
             reviews_to,
             skills,
+            mcp,
             args,
             from,
             json,
@@ -116,6 +119,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             model,
             reviews_to,
             skills,
+            mcp,
             args,
             from,
             json,

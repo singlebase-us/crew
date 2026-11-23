@@ -322,3 +322,31 @@ fn reports_invalid_absolute_skill_basename() {
     assert!(out.stderr.contains("BadName"), "{}", out.stderr);
     assert!(out.stderr.contains("不合法"), "{}", out.stderr);
 }
+
+#[test]
+fn unknown_mcp_reported() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\", \"ghost\"]\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nargs = [\"mcp\"]\n",
+    );
+    sb.write_crew_file("staff/fe-dev/mcp.toml", "[mcp.notes]\nurl = \"\"\n");
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("\"ghost\""), "{}", out.stderr);
+    assert!(
+        !out.stderr.contains("\"kanzo\""),
+        "共享池里有的不应报：{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("staff/fe-dev/mcp.toml"),
+        "私有 mcp.toml 的错误也要报：{}",
+        out.stderr
+    );
+}

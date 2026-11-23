@@ -1,11 +1,13 @@
-//! `~/.crew/config.toml`：全局设置。第一版只有 `skill_paths`（Q10）。
+//! `~/.crew/config.toml`：全局设置：`skill_paths`（Q10）和共享的 MCP 服务器池 `[mcp.*]`（PLAN §3.5）。
 //!
 //! 配置文件是可选的。字段缺省时由 `skills` 模块使用默认搜索路径；
 //! 显式写成空数组则表示不使用任何全局搜索路径。
 
 use crate::error::{Error, Result};
 use crate::home::CrewHome;
+use crate::mcpconf::{self, ServerDef};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -14,6 +16,9 @@ pub struct Config {
     /// skill 的全局搜索路径。`None` 表示使用默认值，`Some([])` 表示不搜索。
     #[serde(default)]
     pub skill_paths: Option<Vec<String>>,
+    /// 共享的 MCP 服务器池，员工用 `profile.toml` 的 `mcp` 按名字引用。
+    #[serde(default)]
+    pub mcp: BTreeMap<String, ServerDef>,
 }
 
 impl Config {
@@ -23,7 +28,7 @@ impl Config {
                 "config.toml",
                 text,
                 &e,
-                "按 docs/DESIGN.md 的 config.toml 字段修正；第一版只支持 skill_paths",
+                "按 docs/DESIGN.md 的 config.toml 字段修正；只支持 skill_paths 和 [mcp.<名字>]",
             )
         })?;
         config.validate()?;
@@ -41,7 +46,7 @@ impl Config {
                 ));
             }
         }
-        Ok(())
+        mcpconf::validate_servers(&self.mcp, "config.toml")
     }
 
     /// 读取数据目录下的 `config.toml`；文件不存在时返回默认配置。

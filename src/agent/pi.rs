@@ -1,10 +1,16 @@
 //! pi 的启动参数（`pi --help`，pi 1.6）：
 //! `--append-system-prompt <text>`、`--model <pattern>`、`--no-skills`、`--skill <path>`，
 //! `--` 之后是消息（否则以 `@` 开头的消息会被当成文件）。
+//! 额外 MCP（PLAN §3.5）：pi 没有按会话传 MCP 配置的参数，crew 生成一个扩展文件，
+//! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；注册的服务器追加在 mcp.json 之上。
 
 use super::{Ctx, Launch, Prompt, base, utf8};
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::home::{CrewHome, StaffName};
+use crate::mcpconf::ResolvedServer;
 use crate::profile::Profile;
+use std::path::PathBuf;
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     let mut l = base(ctx)?;
@@ -23,6 +29,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push("--skill".to_owned());
         l.args.push(utf8(&skill.dir)?.to_owned());
     }
+    if let Some(extension) = ctx.pi_extension {
+        l.args.push("-e".to_owned());
+        l.args.push(utf8(extension)?.to_owned());
+    }
     l.args.extend(profile.args.iter().cloned());
     if let Some(message) = &prompt.first_message {
         l.args.push("--".to_owned());
@@ -31,10 +41,53 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     Ok(l)
 }
 
+/// 扩展文件的内容：每个服务器一次 `pi.registerMcpServer(<名字>, <配置>)`。
+/// 名字和配置都用 JSON 写出，JSON 是合法的 JS 字面量，不需要另做转义。
+pub fn extension_source(staff: &StaffName, servers: &[ResolvedServer]) -> Result<String> {
+    let mut out = format!(
+        "// crew 为员工 {staff} 生成的额外 MCP 扩展：每次上岗重写，不要手改。\nexport default function (pi) {{\n"
+    );
+    for server in servers {
+        let name = json(&server.name)?;
+        let config = json(&server.def)?;
+        out.push_str(&format!("  pi.registerMcpServer({name}, {config});\n"));
+    }
+    out.push_str("}\n");
+    Ok(out)
+}
+
+/// 写 `<CREW_HOME>/cache/pi-extension/<staff>.js`（原子替换）；没有额外 MCP 时删掉旧文件并返回 `None`。
+pub fn write_extension(
+    home: &CrewHome,
+    staff: &StaffName,
+    servers: &[ResolvedServer],
+) -> Result<Option<PathBuf>> {
+    let path = home.pi_extension_file(staff);
+    if servers.is_empty() {
+        fsutil::remove_file(&path)?;
+        return Ok(None);
+    }
+    let source = extension_source(staff, servers)?;
+    if let Some(parent) = path.parent() {
+        fsutil::create_dir_all(parent)?;
+    }
+    fsutil::write_atomic(&path, source.as_bytes())?;
+    Ok(Some(path))
+}
+
+fn json(value: &impl serde::Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|e| {
+        Error::invalid(
+            format!("MCP 配置序列化失败：{e}"),
+            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::tests::{ctx, profile, prompt, staff};
+    use crate::agent::tests::{ctx, profile, prompt, servers, staff};
     use crate::skills::ResolvedSkill;
     use std::path::{Path, PathBuf};
 
@@ -138,5 +191,62 @@ mod tests {
                 "high",
             ]
         );
+    }
+
+    #[test]
+    fn extension_flag_after_skills() {
+        let staff = staff();
+        let skills = vec![ResolvedSkill {
+            name: "alpha".to_owned(),
+            dir: PathBuf::from("/s/alpha"),
+        }];
+        let mut c = ctx(&staff, Path::new("/n/bin/pi"));
+        c.skills = &skills;
+        c.pi_extension = Some(Path::new("/home/u/.crew/cache/pi-extension/fe-dev.js"));
+        let mut pr = prompt();
+        pr.first_message = None;
+        let l = launch(
+            &profile("pi", "args = [\"--thinking\", \"high\"]\n"),
+            &pr,
+            &c,
+        )
+        .unwrap();
+        assert_eq!(
+            l.args,
+            [
+                "--append-system-prompt",
+                "## 成员规程\n\n你是 fe-dev。",
+                "--no-skills",
+                "--skill",
+                "/s/alpha",
+                "-e",
+                "/home/u/.crew/cache/pi-extension/fe-dev.js",
+                "--thinking",
+                "high",
+            ]
+        );
+    }
+
+    #[test]
+    fn extension_file_registers_servers() {
+        let staff = staff();
+        let source = extension_source(&staff, &servers()).unwrap();
+        assert_eq!(
+            source,
+            "// crew 为员工 fe-dev 生成的额外 MCP 扩展：每次上岗重写，不要手改。\n\
+             export default function (pi) {\n  \
+             pi.registerMcpServer(\"kanzo\", {\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"],\"env\":{\"KANZO_DB\":\"/d/k.db\"}});\n  \
+             pi.registerMcpServer(\"jira\", {\"url\":\"https://j.example/mcp\",\"headers\":{\"X-Token\":\"${JIRA_TOKEN}\"}});\n\
+             }\n"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(dir.path()).unwrap();
+        let path = write_extension(&home, &staff, &servers()).unwrap().unwrap();
+        assert_eq!(path, home.pi_extension_file(&staff));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        // 去掉全部额外 MCP 后，旧文件被删掉，不再加 -e。
+        assert_eq!(write_extension(&home, &staff, &[]).unwrap(), None);
+        assert!(!path.exists());
     }
 }

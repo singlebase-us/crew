@@ -140,6 +140,21 @@ pub fn remove_dir_all(path: &Path) -> Result<()> {
     }
 }
 
+/// 删除单个文件；不存在不报错。只用于 crew 自己生成、可随时重建的缓存文件。
+pub fn remove_file(path: &Path) -> Result<()> {
+    let path = absolute(path)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(
+            "删除文件",
+            &path,
+            e,
+            "检查文件权限；这是可重建的缓存，也可以手工删除后重试",
+        )),
+    }
+}
+
 /// 员工级排他锁：持有期间其他 crew 进程不能改该员工的记忆、日志与交接。
 ///
 /// 锁文件是 `staff/<name>/.lock`，用 `File::try_lock`（Linux 上是 `flock`）。

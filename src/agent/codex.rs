@@ -4,6 +4,7 @@
 
 use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server};
 use crate::error::Result;
+use crate::mcpconf::Transport;
 use crate::profile::Profile;
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
@@ -59,7 +60,51 @@ pub fn mcp_overrides(ctx: &Ctx) -> Result<Vec<String>> {
             toml_basic_string(&server.crew_home)
         ),
         format!("{prefix}.default_tools_approval_mode=\"approve\""),
-    ])
+    ]
+    .into_iter()
+    .chain(extra_overrides(ctx))
+    .collect())
+}
+
+/// 额外 MCP（PLAN §3.5）：每个字段一个 `-c`。env / headers 的键已由 mcpconf 限定为裸键字符。
+/// 不放行它们的工具审批：只有 crew 自己的工具有额度、凭据与日志把关。
+fn extra_overrides(ctx: &Ctx) -> Vec<String> {
+    let mut out = Vec::new();
+    for extra in ctx.mcp {
+        let prefix = format!("mcp_servers.{}", extra.name);
+        let def = &extra.def;
+        match def.transport() {
+            Transport::Stdio => {
+                if let Some(command) = &def.command {
+                    out.push(format!("{prefix}.command={}", toml_basic_string(command)));
+                }
+                if !def.args.is_empty() {
+                    let args = def
+                        .args
+                        .iter()
+                        .map(|a| toml_basic_string(a))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    out.push(format!("{prefix}.args=[{args}]"));
+                }
+                for (key, value) in &def.env {
+                    out.push(format!("{prefix}.env.{key}={}", toml_basic_string(value)));
+                }
+            }
+            Transport::Http => {
+                if let Some(url) = &def.url {
+                    out.push(format!("{prefix}.url={}", toml_basic_string(url)));
+                }
+                for (key, value) in &def.headers {
+                    out.push(format!(
+                        "{prefix}.http_headers.{key}={}",
+                        toml_basic_string(value)
+                    ));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 把任意文本写成单行 TOML 基本字符串。不交给 codex 去“猜”：原文若恰好是合法 TOML
@@ -88,7 +133,7 @@ pub fn toml_basic_string(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::tests::{ctx, profile, prompt, staff};
+    use crate::agent::tests::{ctx, profile, prompt, servers, staff};
     use std::path::Path;
 
     #[test]
@@ -237,6 +282,51 @@ mod tests {
                 "-a",
                 "never",
             ]
+        );
+    }
+
+    #[test]
+    fn extra_mcp_overrides_toml_parse() {
+        let staff = staff();
+        let extra = servers();
+        let mut c = ctx(&staff, Path::new("/x"));
+        c.mcp = &extra;
+        let l = launch(&profile("codex", ""), &prompt(), &c).unwrap();
+        let overrides: Vec<&String> = l
+            .args
+            .windows(2)
+            .filter(|w| w[0] == "-c" && w[1].starts_with("mcp_servers."))
+            .map(|w| &w[1])
+            .collect();
+        assert_eq!(
+            overrides[4..],
+            [
+                "mcp_servers.kanzo.command=\"/opt/kanzo\"",
+                "mcp_servers.kanzo.args=[\"mcp\"]",
+                "mcp_servers.kanzo.env.KANZO_DB=\"/d/k.db\"",
+                "mcp_servers.jira.url=\"https://j.example/mcp\"",
+                "mcp_servers.jira.http_headers.X-Token=\"${JIRA_TOKEN}\"",
+            ]
+        );
+        let mut merged = toml::Table::new();
+        for kv in overrides {
+            let t: toml::Table = toml::from_str(kv).unwrap_or_else(|e| panic!("{kv:?}: {e}"));
+            merge(&mut merged, t);
+        }
+        let servers = merged["mcp_servers"].as_table().unwrap();
+        assert_eq!(
+            servers["kanzo"]["env"]["KANZO_DB"].as_str(),
+            Some("/d/k.db")
+        );
+        assert_eq!(
+            servers["jira"]["http_headers"]["X-Token"].as_str(),
+            Some("${JIRA_TOKEN}")
+        );
+        // 额外服务器不放行工具审批。
+        assert!(
+            servers["kanzo"]
+                .get("default_tools_approval_mode")
+                .is_none()
         );
     }
 }

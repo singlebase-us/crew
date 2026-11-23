@@ -9,6 +9,7 @@ pub mod pi;
 
 use crate::error::{Error, Result};
 use crate::home::StaffName;
+use crate::mcpconf::ResolvedServer;
 use crate::profile::{Agent, Profile};
 use crate::skills::ResolvedSkill;
 use serde::Serialize;
@@ -221,6 +222,10 @@ pub struct Ctx<'a> {
     pub skills: &'a [ResolvedSkill],
     /// claude 的插件目录（[`claude::write_plugin_dir`] 的结果）；没有 skill 时为 `None`。
     pub claude_plugin_dir: Option<&'a Path>,
+    /// 额外 MCP 服务器（PLAN §3.5，`mcpconf::resolve` 的结果）。
+    pub mcp: &'a [ResolvedServer],
+    /// pi 的额外 MCP 扩展文件（[`pi::write_extension`] 的结果）；没有额外 MCP 时为 `None`。
+    pub pi_extension: Option<&'a Path>,
 }
 
 /// 一次上岗的完整启动方式：`env` 包装之前的程序、参数和额外环境变量。
@@ -425,7 +430,24 @@ pub(crate) mod tests {
             path_env: "/home/u/.nvm/bin:/usr/bin:/bin",
             skills: &[],
             claude_plugin_dir: None,
+            mcp: &[],
+            pi_extension: None,
         }
+    }
+
+    /// 一个 stdio、一个 HTTP 的额外 MCP 服务器。
+    pub(crate) fn servers() -> Vec<ResolvedServer> {
+        let parsed = crate::mcpconf::parse_private(
+            "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nargs = [\"mcp\"]\nenv = { KANZO_DB = \"/d/k.db\" }\n\n[mcp.jira]\nurl = \"https://j.example/mcp\"\nheaders = { X-Token = \"${JIRA_TOKEN}\" }\n",
+        )
+        .unwrap();
+        ["kanzo", "jira"]
+            .iter()
+            .map(|n| ResolvedServer {
+                name: (*n).to_owned(),
+                def: parsed[*n].clone(),
+            })
+            .collect()
     }
 
     #[test]

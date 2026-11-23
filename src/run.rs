@@ -2,15 +2,16 @@
 //! 交给 hc（派活模式），或在当前终端前台 exec（不带 `--task` 的交互模式）。
 //!
 //! 所有能拒绝的情况都在调用 hc 之前拒绝：员工在 cwd 不可用、profile.args 含适配层参数、
-//! skill 找不到、系统提示超限、agent 二进制找不到、没有回报地址。只有全部通过后才
+//! skill 或额外 MCP 找不到、系统提示超限、agent 二进制找不到、没有回报地址。只有全部通过后才
 //! 查询在线终端名（实例名去重），最后才 `hc run`。交互模式不碰 hc。
 
-use crate::agent::{self, AgentKind, Ctx, Prompt, claude};
+use crate::agent::{self, AgentKind, Ctx, Prompt, claude, pi};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::handoff;
 use crate::hc::{self, RunResult, RunSpec};
 use crate::home::{CrewHome, StaffName};
+use crate::mcpconf;
 use crate::memory::{self, Memory};
 use crate::profile::Profile;
 use crate::project::Project;
@@ -218,6 +219,11 @@ pub fn plan(
     let config = Config::load(home)?;
     let skills = Resolver::from_config(paths.skills_dir(), &config, user_home)
         .resolve_all(&profile.skills)?;
+    let mcp_servers = mcpconf::resolve(
+        &mcpconf::load_private(&paths.mcp_toml())?,
+        &config.mcp,
+        &profile.mcp,
+    )?;
 
     let kind = AgentKind::from(profile.agent);
     let override_value = env.agent_overrides.get(kind.env_override());
@@ -305,6 +311,11 @@ pub fn plan(
     } else {
         None
     };
+    let pi_extension = if kind == AgentKind::Pi {
+        pi::write_extension(home, &staff, &mcp_servers)?
+    } else {
+        None
+    };
     let ctx = Ctx {
         program: &program,
         crew_home: home.root(),
@@ -313,6 +324,8 @@ pub fn plan(
         path_env: &path_env,
         skills: &skills,
         claude_plugin_dir: plugin_dir.as_deref(),
+        mcp: &mcp_servers,
+        pi_extension: pi_extension.as_deref(),
     };
     let prompt_bytes = system.len();
     let launch = agent::launch(

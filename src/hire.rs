@@ -21,6 +21,7 @@ pub struct HireSpec {
     pub model: Option<String>,
     pub reviews_to: Option<String>,
     pub skills: Vec<String>,
+    pub mcp: Vec<String>,
     pub args: Vec<String>,
 }
 
@@ -54,6 +55,7 @@ pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
         scope: spec.scope,
         projects,
         skills: spec.skills,
+        mcp: spec.mcp,
         args: spec.args,
     };
 
@@ -205,6 +207,7 @@ mod tests {
             model: None,
             reviews_to: None,
             skills: Vec::new(),
+            mcp: Vec::new(),
             args: Vec::new(),
         }
     }
