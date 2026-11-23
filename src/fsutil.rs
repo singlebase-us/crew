@@ -50,6 +50,30 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     sync_dir(dir)
 }
 
+/// 新建 `path` 并写入 `bytes`，再 fsync。`path` 已存在（包括指向别处的链接）时拒绝，不覆盖、不跟随。
+///
+/// 用于原生 Windows 上的系统提示文件（PLAN §3.6）：文件名唯一、只写一次，fsync 之后路径才交给
+/// hc 或 agent，读的一方不会看到半截内容，所以不需要「临时文件 + rename」。写入失败时删掉已建的文件。
+pub fn write_private_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let path = absolute(path)?;
+    let (dir, _) = split_parent(&path)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| Error::io("新建", &path, e, hint_permission(dir)))?;
+    let result = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| Error::io("写入", &path, e, hint_disk(dir)));
+    if result.is_err() {
+        drop(file);
+        // 半截的文件不能留给 agent 读；清理失败也不能掩盖原始错误。
+        let _ = std::fs::remove_file(&path);
+    }
+    result
+}
+
 /// 在 `path` 末尾追加一行（自动补 `\n`），文件不存在就创建。用于 JSONL 日志。
 ///
 /// `line` 不能含换行，否则一条记录会被读成两条。上一次写入如果中途崩溃、
@@ -370,6 +394,20 @@ mod tests {
         let staff = StaffName::parse(name).unwrap();
         create_dir_all(home.staff(&staff).dir()).unwrap();
         (tmp, home, staff)
+    }
+
+    #[test]
+    fn write_private_new_refuses_existing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("hc-a-1-2.md");
+        write_private_new(&path, b"first").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+
+        let err = write_private_new(&path, b"second").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Io);
+        assert!(!err.hint().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first", "已有文件不被覆盖");
+        assert_eq!(dir_entries(tmp.path()), ["hc-a-1-2.md"]);
     }
 
     #[test]
