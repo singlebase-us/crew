@@ -185,6 +185,10 @@ textarea.text { resize: vertical; }
 .add-key { color: var(--d); } .del-key { color: var(--b); }
 
 .toast { position: fixed; right: 20px; bottom: 20px; max-width: min(560px, calc(100vw - 40px)); padding: 8px 14px; border: 1px solid var(--line2); border-left: 3px solid var(--d); border-radius: var(--radius); background: var(--panel); box-shadow: 0 4px 16px rgb(0 0 0 / .25); overflow-wrap: anywhere; }
+/* 错误提示：用主题里的警告色（--b，和 .banner / .finding.err 一致），并且不自动消失。 */
+.toast.err { border-left-color: var(--b); padding-right: 34px; }
+.toast-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; line-height: 1; font-size: 16px; color: var(--muted); border-radius: var(--radius); }
+.toast-close:hover { color: var(--fg); background: var(--panel2); }
 
 /* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp { padding-left: calc(8px + var(--depth, 0) * 14px); gap: 6px; }
 .twisty { flex: 0 0 14px; width: 14px; text-align: center; color: var(--faint); font-size: 11px; }
