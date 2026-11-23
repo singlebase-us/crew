@@ -93,7 +93,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 | `clap`（derive） | 已有 | 子命令、帮助、用法错误时 exit 2 | 手写解析：子命令多，帮助文本难维护 |
 | `serde`（derive） | 已有 | profile / memory / config 的结构化读写 | — |
 | `toml` | 已有，**T1.5 加 `display` feature** | 读写 profile.toml、memory.toml；codex `-c` 值的 TOML 字符串转义 | 手写 TOML：转义规则多，容易出错 |
-| `dirs` | 已有 | 未设置 `CREW_HOME` 时定位 home | `std::env::home_dir`：不同版本的废弃状态有过反复，不想依赖它 |
+| ~~`dirs`~~ | **W1a 删除**，改用标准库 `std::env::home_dir` | 未设置 `CREW_HOME` 时定位 home | 删掉 `dirs` 的理由：它在 Windows 上用 `SHGetKnownFolderPath(FOLDERID_Profile)`，不读 `USERPROFILE`，`Sandbox` 设的临时 `USERPROFILE` 不起作用，测试会读到真实 home（W1a 实测）。原来不选 std 的理由（「废弃状态有过反复」）已不成立：`rust-version` 是 1.89，`std::env::home_dir` 在 1.85 修正了 Windows 行为（先读 `USERPROFILE`、不读 `HOME`），此后不再废弃；unix 上仍是先读 `HOME`、再查 passwd，与 `dirs` 相同 |
 | `anyhow` | 已有，**只在 bin 里用** | `main.rs` 补上下文；库返回自己的 `crew::Error` | 库里用 anyhow：映射不出退出码和 `hint` |
 | `serde_json` | 新增（T1.1） | `--json` 输出、memory.log（JSONL）、解析 hc JSON、MCP JSON-RPC | — |
 | `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
@@ -240,7 +240,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **位置与权限**：
 
 - `<std::env::temp_dir()>\crew\`（默认即 `%USERPROFILE%\AppData\Local\Temp\crew\`），不存在就创建。靠 `%TEMP%` 继承来的 ACL（只有当前用户、SYSTEM、Administrators）保证只有当前用户能读写。不自己设 ACL：std 没有接口，`SetSecurityInfo` 的 FFI 要构造 SID 和 ACL 结构，手写容易错（§2「平台系统调用」）。
-- `temp_dir()` 不在 `dirs::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: 临时目录 <路径> 不在用户目录下，系统提示文件可能被其他用户读到` + `提示：把 TEMP、TMP 设回 %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
+- `temp_dir()` 不在 `std::env::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: 临时目录 <路径> 不在用户目录下，系统提示文件可能被其他用户读到` + `提示：把 TEMP、TMP 设回 %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
 - 不用 `~/.crew`（DESIGN 第 10 条：不是数据）、不用项目目录（第 4 条）。
 - 写入用新增的 `fsutil::write_private_new(path, bytes)`：`OpenOptions::create_new(true)` → 写 → `sync_all`。不覆盖、不跟随已有文件；不走「临时文件 + rename」：文件名唯一、只写一次，fsync 之后路径才交给 hc 或 agent，不会被读到半截。
 
@@ -310,7 +310,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test   # 全部 exit 0
-git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 home
+git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 home
 ```
 
 规模估计按新增和修改的 Rust 行数算（含测试）：S < 150，M 150–400，L 400–800。
@@ -748,7 +748,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 
 ### 4.11 W1：crew 库原生 Windows 移植
 
-依赖 W0（已完成，报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`，事实汇总在 §0）。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`dirs::home_dir()` 在 Windows 上就是 `%USERPROFILE%`，`home.rs` 不用改分支），hc 是 hc.exe。
+依赖 W0（已完成，报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`，事实汇总在 §0）。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`std::env::home_dir()` 在 Windows 上先读 `%USERPROFILE%`，`home.rs` 不用改分支；W1a 起不再用 `dirs::home_dir()`，它不认 `USERPROFILE`，见 §2），hc 是 hc.exe。
 
 用户 2026-11-23 / 24 的决定：
 
@@ -903,7 +903,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - `current_dir` 指向 `<tmp>/repo`。
 - W1a 起 unix 上再设 `TMPDIR=<tmp>/tmp`（W1b 用它检查 Linux 不写提示文件）；Windows 上设 `TEMP`、`TMP`（提示文件落在沙箱里，§3.6），另加 `SystemRoot`、`USERPROFILE`、`PATHEXT`，`GIT_CONFIG_GLOBAL=NUL`；`crew` 和假 hc / 假 agent 的位置改为按 `current_exe()` 定位（§4.11）。
 
-这样即使代码误用 `dirs::home_dir()`，拿到的也是临时 HOME。AGENTS.md 规定：集成测试只能通过 `Sandbox` 启动 crew，测试里不得直接调用 `Command::new(env!("CARGO_BIN_EXE_crew"))`。通用验收里的 `git grep` 可以机械检查这一条。
+这样代码里的 `std::env::home_dir()` 拿到的也是临时 home（unix 读 `HOME`，Windows 读 `USERPROFILE`）。AGENTS.md 规定：集成测试只能通过 `Sandbox` 启动 crew，测试里不得直接调用 `Command::new(env!("CARGO_BIN_EXE_crew"))`。通用验收里的 `git grep` 可以机械检查这一条。
 
 ### 5.3 假 hc、假 agent
 
