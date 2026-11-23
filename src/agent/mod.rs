@@ -79,6 +79,38 @@ impl AgentKind {
             .collect()
     }
 
+    /// crew 安装自带 skill 的目录（DESIGN 第 18 条、PLAN §4.13）。每个 agent 只有一个：pi、codex 都扫描
+    /// `~/.agents/skills`，共用它；不写 `~/.pi/agent/skills`、`~/.codex/skills`，否则同一个 agent 会读到两份。
+    pub fn skill_install_dir(self, user_home: &Path) -> PathBuf {
+        let dir = match self {
+            AgentKind::Pi | AgentKind::Codex => ".agents/skills",
+            AgentKind::Claude => ".claude/skills",
+        };
+        crate::home::under_user_home(user_home, dir)
+    }
+
+    /// agent 的用户级配置目录。用来判断「装过这个 agent」：外壳经 `wsl.exe --exec` 拉起的
+    /// crew 不加载 shell 配置，nvm 装的 agent 往往不在 PATH 上（PLAN §4.13「检测哪些 agent 装了」）。
+    pub fn config_dir(self, user_home: &Path) -> PathBuf {
+        let dir = match self {
+            AgentKind::Pi => ".pi",
+            AgentKind::Claude => ".claude",
+            AgentKind::Codex => ".codex",
+        };
+        crate::home::under_user_home(user_home, dir)
+    }
+
+    /// 找二进制但不执行它：覆盖变量（`CREW_PI` 等）指向的文件存在，或 `path_env` 里有。
+    /// 和 [`AgentKind::capability`] 不同，不跑 `--version`：skill 状态页每次刷新都调用，不该起子进程。
+    /// 原生 Windows 上只有 npm 的 `.cmd` 包装也算找到：那说明装了，只是上岗时不能用它启动。
+    pub fn locate(self, path_env: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+        locate_with(
+            self,
+            std::env::var_os(self.env_override()).as_deref(),
+            path_env,
+        )
+    }
+
     pub fn fixed_skills(self) -> bool {
         match self {
             AgentKind::Pi | AgentKind::Claude => true,
@@ -380,6 +412,22 @@ fn probe_version(program: &Path) -> Option<String> {
     Some(line.chars().take(120).collect())
 }
 
+/// [`AgentKind::locate`] 的实现，覆盖变量由调用方传入，测试不用改进程环境。
+fn locate_with(
+    kind: AgentKind,
+    override_value: Option<&std::ffi::OsStr>,
+    path_env: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(value) = override_value.filter(|v| !v.is_empty()) {
+        let program = std::path::absolute(value).ok()?;
+        return program.is_file().then_some(program);
+    }
+    match lookup_in(kind.name(), path_env?) {
+        Lookup::Found(program) | Lookup::ScriptOnly(program) => Some(program),
+        Lookup::NotFound => None,
+    }
+}
+
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     match lookup_in(name, &path) {
@@ -526,6 +574,70 @@ pub(crate) mod tests {
                 Path::new("/h/.agents/skills"),
                 Path::new("/h/.codex/skills")
             ]
+        );
+    }
+
+    #[test]
+    fn skill_install_dirs_per_agent() {
+        for (home, sep) in [("/home/u", "/"), (r"C:\Users\u", r"\")] {
+            if sep == r"\" && !cfg!(windows) {
+                // unix 上 `\` 不是分隔符：只锁定拼接按组件进行、不混入 `/`。
+                let dir = AgentKind::Claude.skill_install_dir(Path::new(home));
+                assert_eq!(dir, Path::new(home).join(".claude").join("skills"));
+                continue;
+            }
+            let want = |rel: &str| format!("{home}{sep}{}", rel.replace('/', sep));
+            let got = |k: AgentKind| k.skill_install_dir(Path::new(home)).display().to_string();
+            assert_eq!(got(AgentKind::Pi), want(".agents/skills"), "{home}");
+            assert_eq!(got(AgentKind::Codex), want(".agents/skills"), "{home}");
+            assert_eq!(got(AgentKind::Claude), want(".claude/skills"), "{home}");
+            let conf = |k: AgentKind| k.config_dir(Path::new(home)).display().to_string();
+            assert_eq!(conf(AgentKind::Pi), want(".pi"));
+            assert_eq!(conf(AgentKind::Claude), want(".claude"));
+            assert_eq!(conf(AgentKind::Codex), want(".codex"));
+        }
+        // 安装目录必须是 agent 自己扫描的目录之一，否则装了也读不到。
+        let home = Path::new("/h");
+        for kind in AgentKind::ALL {
+            assert!(
+                kind.native_skill_dirs(home)
+                    .contains(&kind.skill_install_dir(home)),
+                "{}",
+                kind.name()
+            );
+        }
+    }
+
+    #[test]
+    fn locate_uses_override_then_path_without_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let name = if cfg!(windows) { "pi.exe" } else { "pi" };
+        let program = bin.join(name);
+        // 内容不是可执行程序：locate 只看文件，不执行。
+        std::fs::write(&program, "not a program").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = bin.as_os_str();
+        assert_eq!(
+            locate_with(AgentKind::Pi, None, Some(path)),
+            Some(program.clone())
+        );
+        assert_eq!(locate_with(AgentKind::Codex, None, Some(path)), None);
+        assert_eq!(locate_with(AgentKind::Pi, None, None), None);
+        let missing = tmp.path().join("missing");
+        assert_eq!(
+            locate_with(AgentKind::Pi, Some(missing.as_os_str()), Some(path)),
+            None,
+            "覆盖变量优先，指向不存在的文件就是没找到"
+        );
+        assert_eq!(
+            locate_with(AgentKind::Codex, Some(program.as_os_str()), None),
+            Some(program)
         );
     }
 
