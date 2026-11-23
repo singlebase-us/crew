@@ -51,7 +51,7 @@ src/
   agent/claude.rs   claude 参数拼接 + 临时插件目录生成
   agent/codex.rs    codex 参数拼接（TOML 字符串转义）
   hc.rs             与 hc 交互的唯一出口（CREW_HC 可覆盖）
-  run.rs            crew run 编排：plan()（纯函数）+ launch()（调 hc）
+  run.rs            crew run 编排：plan()（纯函数）+ launch()（调 hc）/ exec_foreground()（交互模式）
   lint.rs           全量检查，返回 Vec<Finding>
   mcp/mod.rs        JSON-RPC stdio 循环（泛型 BufRead/Write，便于测试）
   mcp/tools.rs      工具定义与分发，只调用库函数
@@ -132,7 +132,10 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 
 ```
 crew run <staff> --task <file> [--cwd DIR] [--report-to ADDR] [--name N] [--dry-run] [--json]
+crew run <staff> [--cwd DIR] [--dry-run] [--json]      # 前台交互模式
 ```
+
+- **前台交互模式**（不带 `--task`）：校验、系统提示、skill、MCP 注册都和派活模式一样，区别是：不发首条消息（适配层省略末尾的 `-- <msg>`）；不经过 hc，在 `--cwd` 下直接 exec `env PATH=… CREW_HOME=… CREW_STAFF=… <agent> <适配层参数…> <profile.args…>`，员工占用当前终端；系统提示在「成员规程」之后多一段 `## 本次会话`，说明任务由用户在对话里给、结果直接在对话里回复、不执行 `hc send`。不读 `$HC_TERMINAL_ID`：前台启动时它是员工自己所在的终端，当回报地址会发给自己。`--report-to`、`--name` 只在派活模式下有意义，不带 `--task` 时是用法错误（exit 2）；`--json` 只能和 `--dry-run` 一起用。实例名（规程里的 `{instance}`）取默认的 `<staff>-<项目根 basename>`，不查 hc 去重。`--dry-run` 输出 exec 的完整 argv（以 `/usr/bin/env` 开头）。exec 失败时 exit 3。
 
 - `--cwd` 默认当前目录，用来指定 worktree。`--report-to` 默认取 `$HC_TERMINAL_ID`，两者都没有时拒绝。
 - 员工在 cwd 不可用、引用的 skill 不存在、系统提示超过上限（Q3）、agent 二进制找不到，都在调 hc 之前拒绝。
@@ -287,13 +290,13 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - 目标：按 Q2 / Q3 / Q4 组装。系统提示的固定二级标题依次是 `## 成员规程`、`## 你的档案`、`## 你的记忆`、`## 上次交接（<项目根路径>）`（没有交接时省略这一段）。规程模板变量有 `{staff}`、`{title}`、`{instance}`、`{project_root}`、`{report_to}`、`{crew}`（crew 二进制的绝对路径，供员工在命令行调用 `crew mem`）。块内的标题整体平移，使最高一级是 `###`（沿用 teamup 的 `demote_headings`，跳过代码块）。分段和总长都有上限，超限时报错并指明是哪一段超了。首条消息格式按 Q4。
 - 文件：`src/prompt.rs`、`prompts/protocol.md`
-- 验收：`prompt::tests::section_order_fixed`、`prompt::tests::handoff_section_omitted_when_absent`、`prompt::tests::demote_skips_code_fences`、`prompt::tests::only_injectable_memory`（过期的、其他项目的条目不出现）、`prompt::tests::over_cap_names_section`、`prompt::tests::first_message_has_task_path_line`、`prompt::tests::no_unrendered_placeholders`（输出里不能匹配到 `\{[a-z_]+\}`）。
+- 验收：`prompt::tests::section_order_fixed`、`prompt::tests::handoff_section_omitted_when_absent`、`prompt::tests::demote_skips_code_fences`、`prompt::tests::only_injectable_memory`（过期的、其他项目的条目不出现）、`prompt::tests::over_cap_names_section`、`prompt::tests::first_message_has_task_path_line`、`prompt::tests::no_unrendered_placeholders`（输出里不能匹配到 `\{[a-z_]+\}`）、`prompt::tests::interactive_session_section_after_protocol`（前台交互模式多出 `## 本次会话` 段，位置紧跟成员规程）。
 
 **T3.2 agent 适配层**（M，senior-be）
 
 - 目标：`agent/{pi,claude,codex}.rs` 按 §3.4 的表格实现 `fn launch(&Profile, &Prompt, &Ctx) -> Launch`；claude 的插件目录生成；codex 的 TOML 字符串转义；env 包装。
 - 文件：`src/agent/*.rs`
-- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_use_no_skills_then_skill_dirs`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`。
+- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_use_no_skills_then_skill_dirs`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
 
 **T3.3 hc 客户端**（S，junior-be）
 
@@ -315,6 +318,11 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
   - `cli_run::dry_run_prints_argv_no_hc_call`
   - `cli_run::json_output_shape`
   - `cli_run::sent_false_warns_stderr`
+  - `cli_run::interactive_execs_agent_without_message`（假 agent 收到的 argv 等于 dry-run 的输出去掉 `/usr/bin/env` 和变量，末尾没有消息；cwd 正确；不调用 hc；即使设置了 `HC_TERMINAL_ID` 也不用它当回报地址）
+  - `cli_run::interactive_dry_run_prints_exec_argv`
+  - `cli_run::interactive_rejects_report_to_and_name`（exit 2）
+  - `cli_run::interactive_json_requires_dry_run`（exit 2）
+  - `cli_run::interactive_unavailable_staff_refused`（exit 1，stderr 含 `提示：`）
 
 **T3.5 端到端联调：真实 hc + 假 agent**（M，senior-be）
 
@@ -406,7 +414,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - `tests/fixtures/fake-hc`（POSIX sh）：`printf '%s\0' "$@" >> "$FAKE_HC_LOG"`，用 NUL 分隔，任意参数都能无损记录；每次调用之间再写一个分隔标记。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
-- `tests/fixtures/fake-agent`（POSIX sh）：把 `"$@"` 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把 `env` 写到 `$FAKE_AGENT_LOG.env`，然后 `exec sleep 600`。只在 T3.5 联调中，通过 `CREW_PI` 等变量注入。
+- `tests/fixtures/fake-agent`（POSIX sh）：把 `"$@"` 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把 `env` 写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后 `exec sleep 600`；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出（前台交互模式的测试里 crew 会 exec 成它）。通过 `CREW_PI` 等变量注入。
 - 由于 argv 拼接是 `run::plan()` 这个纯函数的结果，大多数断言在单元测试层完成；集成测试只验证“plan 的结果原样交给了 hc”。
 
 ### 5.4 端到端联调

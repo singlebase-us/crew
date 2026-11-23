@@ -92,7 +92,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 |---|---|
 | `crew staff [name]` | 列出当前目录可用的员工 / 看单个员工 |
 | `crew hire` | 新建员工（生成 profile.toml 与 PROFILE.md） |
-| `crew run <staff> --task <file>` | 现算系统提示，按适配层拼参数，经 `hc run` 上岗 |
+| `crew run <staff> [--task <file>]` | 现算系统提示，按适配层拼参数，经 `hc run` 上岗；不带 `--task` 时在当前终端前台以该员工身份启动交互会话 |
 | `crew mem <staff> list/add/update/retire/undo` | 记忆读写（带把关） |
 | `crew handoff <staff> --from <file>` | 保存当前项目的交接（来源文件由项目自己管） |
 | `crew lint` | 检查数据目录：字段、引用的 skill 是否存在、记忆超限、凭据 |
