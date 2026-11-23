@@ -482,6 +482,18 @@ fn interactive_execs_agent_without_message() {
     assert!(!sb.hc_log().exists(), "交互模式不应调用 hc");
 }
 
+/// 原生 Windows 上前台交互是 spawn + wait（没有 exec），crew 要透传 agent 的退出码（PLAN §4.11 第 1 项）。
+#[cfg(windows)]
+#[test]
+fn windows_foreground_passes_exit_code() {
+    let mut sb = interactive_sandbox();
+    sb.set_env("FAKE_AGENT_EXIT", "7");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(7);
+    assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
+    assert!(!sb.hc_log().exists(), "交互模式不应调用 hc");
+}
+
 #[test]
 fn interactive_dry_run_prints_exec_argv() {
     let sb = interactive_sandbox();
