@@ -140,7 +140,11 @@ fn build(dir: &Path, staff: &StaffName, skills: &[ResolvedSkill]) -> Result<()> 
     })?;
     fsutil::write_atomic(&dir.join(".claude-plugin/plugin.json"), text.as_bytes())?;
     for skill in skills {
-        fsutil::symlink(&skill.dir, &dir.join("skills").join(&skill.name))?;
+        let target = dir.join("skills").join(&skill.name);
+        #[cfg(unix)]
+        fsutil::symlink(&skill.dir, &target)?;
+        #[cfg(windows)]
+        fsutil::copy_dir(&skill.dir, &target)?;
     }
     Ok(())
 }
@@ -226,6 +230,44 @@ mod tests {
         names
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn plugin_dir_copies_skills_on_windows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path().join("crew")).unwrap();
+        let staff = StaffName::parse("be_dev").unwrap();
+        let src = tmp.path().join("skills");
+        let skills = [skill(&src, "alpha"), skill(&src, "code-review")];
+        std::fs::create_dir_all(src.join("alpha/refs")).unwrap();
+        std::fs::write(src.join("alpha/refs/a.md"), "ref\n").unwrap();
+
+        let dir = write_plugin_dir(&home, &staff, &skills).unwrap().unwrap();
+        assert_eq!(entries(&dir.join("skills")), ["alpha", "code-review"]);
+        let alpha = dir.join("skills/alpha");
+        assert!(!alpha.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(alpha.join("SKILL.md")).unwrap(),
+            "# s\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(alpha.join("refs/a.md")).unwrap(),
+            "ref\n"
+        );
+
+        // skill 改了，下次上岗重建后跟上；重建不动原 skill。
+        std::fs::write(src.join("alpha/SKILL.md"), "# s2\n").unwrap();
+        let dir = write_plugin_dir(&home, &staff, &skills[..1])
+            .unwrap()
+            .unwrap();
+        assert_eq!(entries(&dir.join("skills")), ["alpha"]);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("skills/alpha/SKILL.md")).unwrap(),
+            "# s2\n"
+        );
+        assert!(src.join("code-review/SKILL.md").is_file());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn plugin_dir_layout() {
         let tmp = tempfile::tempdir().unwrap();

@@ -125,6 +125,34 @@ pub fn symlink(target: &Path, link: &Path) -> Result<()> {
     })
 }
 
+/// 把目录 `src` 整棵复制到 `dst`（`dst` 不能已存在）。原生 Windows 上代替 [`symlink`] 生成
+/// claude 插件目录里的 `skills/<名字>`：建符号链接要开发者模式或管理员权限，目录联接 std 建不了。
+/// 插件目录每次上岗都重建，所以 skill 改了下次上岗自动跟上。源目录里的链接按目标内容复制。
+#[cfg(windows)]
+pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
+    let dst = absolute(dst)?;
+    std::fs::create_dir(&dst).map_err(|e| Error::io("创建目录", &dst, e, hint_permission(&dst)))?;
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| Error::io("读取目录", src, e, "检查该 skill 目录是否存在且可读"))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| Error::io("读取目录", src, e, "检查该 skill 目录是否存在且可读"))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let meta = std::fs::metadata(&from)
+            .map_err(|e| Error::io("读取", &from, e, "检查该文件是否存在且可读"))?;
+        if meta.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(|e| {
+                Error::io("复制", &from, e, hint_permission(&dst))
+                    .context(format!("→ {}", to.display()))
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// 删除整个目录树；不存在不报错。只用于 crew 自己生成、可随时重建的缓存目录。
 pub fn remove_dir_all(path: &Path) -> Result<()> {
     let path = absolute(path)?;

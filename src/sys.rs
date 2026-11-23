@@ -11,12 +11,7 @@ mod imp {
 
     #[link(name = "bcrypt")]
     unsafe extern "system" {
-        fn BCryptGenRandom(
-            algorithm: *mut c_void,
-            buffer: *mut u8,
-            len: u32,
-            flags: u32,
-        ) -> i32;
+        fn BCryptGenRandom(algorithm: *mut c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -61,7 +56,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{random_bytes, ignore_ctrl_c};
+pub use imp::{ignore_ctrl_c, random_bytes};
 
 #[cfg(all(test, windows))]
 mod tests {
