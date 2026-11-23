@@ -718,7 +718,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "dirs",
  "pulldown-cmark",
  "regex-lite",
  "serde",

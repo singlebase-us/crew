@@ -49,7 +49,7 @@ pub struct Profile {
 impl Profile {
     /// 解析 profile.toml，`projects` 里的 `~` 按进程的用户 home 展开。
     pub fn parse(text: &str) -> Result<Self> {
-        Self::parse_with_home(text, dirs::home_dir().as_deref())
+        Self::parse_with_home(text, std::env::home_dir().as_deref())
     }
 
     /// 同 [`Profile::parse`]，显式给出用户 home（测试和纯函数用）。

@@ -352,7 +352,7 @@ fn parse_date(raw: &str) -> Result<NaiveDate> {
 
 /// 与 `crew mem --project` 保持一致：支持 `~/`，相对路径按当前目录转绝对路径。
 fn absolute_project(raw: &str) -> Result<String> {
-    let expanded = match dirs::home_dir() {
+    let expanded = match std::env::home_dir() {
         Some(home) => config::expand_home(raw, &home),
         None => PathBuf::from(raw),
     };

@@ -166,7 +166,7 @@ fn current_dir() -> crew::Result<PathBuf> {
 /// `--project`：`~/` 展开成用户 home，相对路径按当前目录转成绝对路径；
 /// 目录存在时再规范化（去掉 `.`、`..` 和软链），和 git 给出的项目根写法一致。
 fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
-    let expanded = match dirs::home_dir() {
+    let expanded = match std::env::home_dir() {
         Some(home) => crew::config::expand_home(raw, &home),
         None => PathBuf::from(raw),
     };

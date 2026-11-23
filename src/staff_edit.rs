@@ -307,7 +307,7 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 }
 
 fn user_home() -> Result<PathBuf> {
-    dirs::home_dir().ok_or_else(|| {
+    std::env::home_dir().ok_or_else(|| {
         Error::invalid(
             "找不到用户 home 目录，无法解析 skill 搜索路径或 ~",
             "设置 HOME 后重启 crew serve",

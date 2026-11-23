@@ -87,7 +87,7 @@ impl Environment {
             hc_terminal_id: std::env::var("HC_TERMINAL_ID")
                 .ok()
                 .filter(|v| !v.is_empty()),
-            user_home: dirs::home_dir(),
+            user_home: std::env::home_dir(),
             crew_exe,
             agent_overrides,
             today: None,

@@ -76,7 +76,7 @@ impl CrewHome {
     /// 按进程环境定位：`CREW_HOME` 优先，否则 `<用户 home>/.crew`。
     pub fn from_env() -> Result<Self> {
         let env = std::env::var_os("CREW_HOME");
-        Self::resolve(env.as_deref(), dirs::home_dir().as_deref())
+        Self::resolve(env.as_deref(), std::env::home_dir().as_deref())
     }
 
     /// 纯函数版本，便于测试：`crew_home_env` 是 `CREW_HOME` 的值，`user_home` 是用户 home。

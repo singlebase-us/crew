@@ -60,7 +60,7 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
     // config.toml 里可能有 MCP 服务器的 env / headers，和其他受管文件一样查凭据。
     check_extra_file(home, &home.config_toml(), &mut findings);
 
-    let user_home = dirs::home_dir().ok_or_else(|| {
+    let user_home = std::env::home_dir().ok_or_else(|| {
         Error::invalid(
             "找不到用户 home 目录，无法解析默认 skill 搜索路径",
             "设置 HOME 或 CREW_HOME 后重试",
