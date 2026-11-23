@@ -333,6 +333,46 @@ fn reports_invalid_absolute_skill_basename() {
 }
 
 #[test]
+fn lint_reports_unknown_mcp_and_codex_unloadable_skill_together() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nmcp = [\"ghost\"]\n",
+    );
+    // codex 不传 skill 参数，私有 skill 又不在 ~/.agents/skills、~/.codex/skills 里。
+    sb.write_crew_file("staff/fe-dev/skills/priv/SKILL.md", "# priv\n");
+
+    let out = sb.run(&["lint", "--json"]);
+    out.assert_refused_with_hint();
+    let findings = out.json();
+    let findings = findings.as_array().expect("lint --json 应输出数组");
+    assert_eq!(findings.len(), 2, "两条问题都要报：{}", out.stdout);
+    for finding in findings {
+        assert_eq!(finding["path"], "staff/fe-dev/profile.toml");
+        let hint = finding["hint"].as_str().expect("hint 是字符串");
+        assert!(!hint.is_empty(), "{} 缺少提示", finding["message"]);
+    }
+    let messages: Vec<&str> = findings
+        .iter()
+        .map(|finding| finding["message"].as_str().expect("message 是字符串"))
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("MCP 服务器 \"ghost\" 没有定义")),
+        "缺少未定义 mcp 的 finding：{:?}",
+        messages
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("codex 加载不到 skill priv")),
+        "缺少 codex 加载不到私有 skill 的 finding：{:?}",
+        messages
+    );
+}
+
+#[test]
 fn unknown_mcp_reported() {
     let sb = Sandbox::new();
     sb.add_staff(
