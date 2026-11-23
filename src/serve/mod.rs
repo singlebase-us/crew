@@ -1,8 +1,8 @@
 //! `crew serve`：本机网页的 HTTP 薄壳。
 //!
 //! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构、交接读取
-//! 都在 `crate::staff`，hc 调用在 `crate::hc`。同步 `tiny_http`，单线程逐个处理请求：
-//! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6、§4.7。
+//! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::instances`）。同步 `tiny_http`，单线程逐个处理请求：
+//! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.8。
 
 pub mod guard;
 pub mod open;
@@ -18,7 +18,7 @@ use crate::profile::{Agent, Scope};
 use crate::project::Project;
 use crate::prompt::PROFILE_MAX_CHARS;
 use crate::staff_edit::{self, ProfileEdit};
-use crate::{handoff, hc, lint, markdown, staff, version};
+use crate::{handoff, instances, lint, markdown, staff, version};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -223,7 +223,7 @@ impl Server {
                 let findings = lint::check(&self.home)?;
                 Reply::json(&serde_json::to_value(findings).map_err(staff::json_error)?)
             }
-            (Get, "/api/instances") => Reply::json(&hc::list_crew_instances()?),
+            (Get, "/api/instances") => Reply::json(&instances::list()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;

@@ -302,11 +302,50 @@ fn instances_come_from_fake_hc() {
     let serve = Serve::start(&sb);
 
     let api = serve.get_json("/api/instances");
-    assert_eq!(api, serde_json::from_str::<Value>(reply).unwrap());
+    let expected: Value = serde_json::from_str(reply).unwrap();
+    // 旧字段原样保留，只新增 tree（PLAN §4.8）。
+    let mut rest = api.as_object().unwrap().clone();
+    assert!(rest.remove("tree").is_some(), "缺少 tree 字段：{api}");
+    assert_eq!(Value::Object(rest), expected);
     let log = std::fs::read(sb.hc_log()).expect("假 hc 有调用记录");
     assert_eq!(
         String::from_utf8_lossy(&log),
-        "ls\0--json\0--label\0crew=1\0__CALL__\0"
+        "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0"
+    );
+}
+
+#[test]
+fn instances_tree_groups_by_parent() {
+    let mut sb = sandbox();
+    // t10 是 crew 实例，t11 的父是 t10（crew）；t12 的父 t1 是非 crew 终端；
+    // t13 的父 t99 已不在全量列表里。
+    let crew = serde_json::json!({"hidden_finished": 0, "terminals": [
+        {"address": "t10", "name": "glob-repo", "parent": "t1", "status": "working"},
+        {"address": "t11", "name": "glob-sub", "parent": "t10", "status": "idle"},
+        {"address": "t12", "name": "other-x", "parent": "t1", "status": "done"},
+        {"address": "t13", "name": "orphan", "parent": "t99", "status": "blocked"}
+    ]});
+    let mut all = crew.clone();
+    all["terminals"].as_array_mut().unwrap().push(serde_json::json!(
+        {"address": "t1", "name": "commander", "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1"}
+    ));
+    sb.set_env("FAKE_HC_LS_REPLY", crew.to_string());
+    sb.set_env("FAKE_HC_LS_ALL_REPLY", all.to_string());
+    let serve = Serve::start(&sb);
+
+    let api = serve.get_json("/api/instances");
+    assert_eq!(api["terminals"], crew["terminals"]);
+    assert_eq!(
+        api["tree"],
+        serde_json::json!([
+            {"parent": {"address": "t1", "name": "commander", "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1", "present": true},
+             "children": [
+                {"address": "t10", "children": [{"address": "t11", "children": []}]},
+                {"address": "t12", "children": []}
+             ]},
+            {"parent": {"address": "t99", "name": null, "agent": null, "status": null, "state": null, "where": null, "present": false},
+             "children": [{"address": "t13", "children": []}]}
+        ])
     );
 }
 
