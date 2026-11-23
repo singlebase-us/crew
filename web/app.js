@@ -639,8 +639,10 @@ async function diffDialog(kind) {
   const latest = await loadDoc(d.name, kind);
   const rows = diffLines(latest.text, mine.buf);
   const changed = rows.filter(([op]) => op !== " ").length;
-  const table = h("div", { class: "diff mono" }, rows.map(([op, line]) =>
-    h("div", { class: op === "+" ? "add" : op === "-" ? "del" : "" }, h("span", { class: "op" }, op), line)));
+  const table = h("div", { class: "diff mono" }, foldContext(rows, 3).map(([op, line]) =>
+    op === "…"
+      ? h("div", { class: "fold faint" }, h("span", { class: "op" }, "⋯"), line)
+      : h("div", { class: op === "+" ? "add" : op === "-" ? "del" : "" }, h("span", { class: "op" }, op), line)));
   openDialog("查看差异", [
     h("p", { class: "muted" }, h("span", { class: "del-key" }, "− 磁盘上的最新版本"), "　", h("span", { class: "add-key" }, "+ 你的修改"), `　共 ${changed} 行不同`),
     table,
@@ -656,6 +658,26 @@ async function diffDialog(kind) {
       },
     },
   ], { wide: true });
+}
+
+// 只保留改动前后各 ctx 行，其余相同的行折成一行「省略 N 行」，否则改动埋在整篇文档里找不到。
+function foldContext(rows, ctx) {
+  const keep = rows.map(() => false);
+  rows.forEach(([op], i) => {
+    if (op === " ") return;
+    for (let k = Math.max(0, i - ctx); k <= Math.min(rows.length - 1, i + ctx); k++) keep[k] = true;
+  });
+  const out = [];
+  let skipped = 0;
+  rows.forEach((row, i) => {
+    if (keep[i]) {
+      if (skipped) out.push(["…", `省略 ${skipped} 行相同内容`]);
+      skipped = 0;
+      out.push(row);
+    } else skipped++;
+  });
+  if (skipped) out.push(["…", `省略 ${skipped} 行相同内容`]);
+  return out;
 }
 
 function diffLines(a, b) {
