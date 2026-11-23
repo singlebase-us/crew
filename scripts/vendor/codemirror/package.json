@@ -1,0 +1,20 @@
+{
+  "name": "crew-codemirror-vendor",
+  "private": true,
+  "version": "0.0.0",
+  "description": "只用于生成 web/vendor/codemirror.js，见 scripts/vendor-codemirror.sh",
+  "license": "MIT",
+  "dependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@lezer/common": "1.5.6",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/markdown": "1.8.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

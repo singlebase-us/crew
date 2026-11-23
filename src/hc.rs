@@ -4,6 +4,7 @@
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv）留在 `run.rs`。
 
 use crate::error::{Error, Result};
+use crate::home::StaffName;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,49 @@ pub fn run(spec: RunSpec) -> Result<RunResult> {
 /// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。
 pub fn live_names() -> Result<Vec<String>> {
     live_names_with(&program(), &[])
+}
+
+/// crew 启动的在线终端：`hc ls --json --label crew=1` 的原样 JSON（`{"terminals": [...], …}`）。
+/// 不做筛选和改写，网页接口直接返回 hc 的结构。
+pub fn list_crew_instances() -> Result<Value> {
+    list_crew_instances_with(&program(), &[])
+}
+
+/// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
+/// 归档员工前用它确认没有在岗实例。
+pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
+    list_labeled_with(&program(), &format!("crew.staff={staff}"), &[])
+}
+
+/// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
+/// 在岗实例树用它给非 crew 的父终端找名字。
+pub fn list_all_terminals() -> Result<Value> {
+    list_all_terminals_with(&program(), &[])
+}
+
+fn list_all_terminals_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
+    list_args_with(program, &["ls", "--json", "--all"].map(str::to_owned), envs)
+}
+
+fn list_crew_instances_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
+    list_labeled_with(program, "crew=1", envs)
+}
+
+fn list_labeled_with(program: &Path, label: &str, envs: &[(&str, &str)]) -> Result<Value> {
+    let args = ["ls", "--json", "--label", label].map(str::to_owned);
+    list_args_with(program, &args, envs)
+}
+
+fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Value> {
+    let output = invoke(program, args, envs)?;
+    let value = parse_last_json_line(&output)?;
+    if !value.get("terminals").is_some_and(Value::is_array) {
+        return Err(Error::external(
+            "hc ls --json 的输出缺少 terminals 数组",
+            "确认 hc 版本与 herdr-core 匹配；用 hc ls --json 检查输出",
+        ));
+    }
+    Ok(value)
 }
 
 fn run_with(program: &Path, spec: &RunSpec, envs: &[(&str, &str)]) -> Result<RunResult> {
@@ -347,5 +391,81 @@ mod tests {
         let bytes = std::fs::read(&log).unwrap();
         let text = String::from_utf8_lossy(&bytes);
         assert_eq!(text, "ls\0--json\0__CALL__\0");
+    }
+
+    #[test]
+    fn crew_instances_filter_by_label_and_pass_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let reply = "{\"hidden_finished\":1,\"terminals\":[{\"address\":\"t3\",\"name\":\"fe-dev-repo\",\"status\":\"working\"}]}";
+        let value = list_crew_instances_with(
+            &fake_hc(),
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                ("FAKE_HC_LS_REPLY", reply),
+            ],
+        )
+        .unwrap();
+        assert_eq!(value, serde_json::from_str::<Value>(reply).unwrap());
+        let bytes = std::fs::read(&log).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "ls\0--json\0--label\0crew=1\0__CALL__\0"
+        );
+    }
+
+    #[test]
+    fn all_terminals_lists_with_all_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let reply = "{\"terminals\":[{\"address\":\"t1\",\"agent\":\"zsh\"}]}";
+        let value = list_all_terminals_with(
+            &fake_hc(),
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                ("FAKE_HC_LS_REPLY", "{\"terminals\":[]}"),
+                ("FAKE_HC_LS_ALL_REPLY", reply),
+            ],
+        )
+        .unwrap();
+        assert_eq!(value, serde_json::from_str::<Value>(reply).unwrap());
+        let bytes = std::fs::read(&log).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "ls\0--json\0--all\0__CALL__\0"
+        );
+    }
+
+    #[test]
+    fn staff_instances_filter_by_staff_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let value = list_labeled_with(
+            &fake_hc(),
+            "crew.staff=fe-dev",
+            &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        )
+        .unwrap();
+        assert_eq!(value, serde_json::json!({"terminals": []}));
+        let bytes = std::fs::read(&log).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "ls\0--json\0--label\0crew.staff=fe-dev\0__CALL__\0"
+        );
+    }
+
+    #[test]
+    fn crew_instances_reject_reply_without_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let err = list_crew_instances_with(
+            &fake_hc(),
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                ("FAKE_HC_LS_REPLY", "{}"),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::External);
     }
 }

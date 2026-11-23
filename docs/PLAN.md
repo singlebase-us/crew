@@ -93,6 +93,20 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 | `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
 | `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖 |
+| `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
+| `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md、交接渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
+
+**前端依赖（不是 crate，不进 `Cargo.toml`）**：
+
+| 包 | 状态 | 用途 / 理由 | 不选的替代 |
+|---|---|---|---|
+| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 新增（S3，vendoring） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。`esbuild` 0.28.2 只用于生成产物。产物是一个压缩后的 IIFE 单文件 `web/vendor/codemirror.js`（全局对象 `CM`），约 330 KB，gzip 后约 110 KB；精确大小和 sha256 见 `web/vendor/README.md` | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
+
+**vendoring 规则**：仓库里不放 `node_modules`，`cargo build` 不需要 node。版本锁在 `scripts/vendor/codemirror/`（`package.json`、`package-lock.json`、入口 `entry.js`）；`bash scripts/vendor-codemirror.sh` 在临时目录里执行 `npm ci --ignore-scripts` 和 esbuild，输出 `web/vendor/codemirror.js`、`web/vendor/LICENSES.txt`，并重写 `web/vendor/README.md` 里的大小和 sha256。只有这个脚本访问 npm registry；`cargo test` 不联网，只用 `vendor_bundle_hash_matches_readme` 校验产物和 README 一致，防止有人手改产物。
+
+**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1 移植时再接 `BCryptGenRandom` 或改用 `getrandom`。
+
+**文件版本号不引入 crate**：S2 的并发冲突检测用 64 位 FNV-1a 内容哈希（约 10 行）。它只用来发现“别处改过这个文件”，不是安全边界，碰撞的后果是少报一次冲突；不选 `sha2` / `blake3`：为一个非安全用途的哈希引入 crate 不划算；不选 mtime + size：同一秒内改两次、或者改后长度相同，都会漏报。
 
 明确**不引入**：
 
@@ -156,7 +170,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 |---|---|---|---|
 | 系统提示 | `--append-system-prompt <SP>` | `--append-system-prompt <SP>` | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
-| 固定 skill（Q10） | `--no-skills` + 每个 skill 一个 `--skill <dir>` | `--plugin-dir <生成的插件目录>` | 不支持（lint 已拦） |
+| 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
 | 额外 MCP（§3.5） | `-e <生成的扩展文件>` | 并入同一个 `--mcp-config` | `-c mcp_servers.<名字>.command=…` 等 |
@@ -267,9 +281,9 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 **T1.8 `crew lint`**（M，junior-be）
 
-- 目标：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 带 skills、skill 找不到、args 含禁用参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（profile、PROFILE.md、memory、handoffs）、交接头部路径缺失。
+- 目标：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 的 skill 不在 codex 自己扫描的目录里（含私有 skill）、skill 找不到、args 含禁用参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（profile、PROFILE.md、memory、handoffs）、交接头部路径缺失。
 - 文件：`src/lint.rs`、`src/cli/lint.rs`、`tests/cli_lint.rs`
-- 验收：`cli_lint::clean_home_ok`（stdout 是 `lint ok`，exit 0）；以下每项 exit 1，且 stderr 含对应文件的相对路径：`reports_unknown_field`、`reports_name_dir_mismatch`、`reports_dangling_reviews_to`、`reports_codex_skills`、`reports_missing_skill`、`reports_forbidden_args`、`reports_memory_over_quota`、`reports_duplicate_id`、`reports_credential_without_echo`（stderr 不含样本 key 原文）；`reports_all_errors_not_first`（3 处错误报 3 行）。
+- 验收：`cli_lint::clean_home_ok`（stdout 是 `lint ok`，exit 0）；以下每项 exit 1，且 stderr 含对应文件的相对路径：`reports_unknown_field`、`reports_name_dir_mismatch`、`reports_dangling_reviews_to`、`reports_codex_skill_outside_native_roots`、`reports_missing_skill`、`reports_forbidden_args`、`reports_memory_over_quota`、`reports_duplicate_id`、`reports_credential_without_echo`（stderr 不含样本 key 原文）；`reports_all_errors_not_first`（3 处错误报 3 行）。
 
 **P1 合并判据**：通用验收通过；`cargo test` 中 P1 列出的测试全部存在且通过。用 `cargo test -- --list | grep -c ': test$'` 对比测试数，P1 合并后 ≥ 40。
 
@@ -279,7 +293,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - 目标：`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--reviews-to X] [--skill S]...`。生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据；`--project` 写成绝对路径。也支持 `--from <dir>`：从已有目录导入 profile.toml + PROFILE.md（+ memory.toml），校验并扫描后复制进来。
 - 文件：`src/cli/hire.rs`、`prompts/profile.md`、`tests/cli_hire.rs`
-- 验收：`cli_hire::creates_three_files_and_lint_ok`（hire 之后 `crew lint` exit 0）、`cli_hire::existing_name_refused`、`cli_hire::codex_with_skill_refused`、`cli_hire::project_scope_requires_project`、`cli_hire::credential_in_title_refused_nothing_written`（staff 目录不存在）、`cli_hire::from_dir_imports_and_validates`。
+- 验收：`cli_hire::creates_three_files_and_lint_ok`（hire 之后 `crew lint` exit 0）、`cli_hire::existing_name_refused`、`cli_hire::codex_with_skill_accepted`（是否在 codex 扫描目录里由 lint / run 检查）、`cli_hire::project_scope_requires_project`、`cli_hire::credential_in_title_refused_nothing_written`（staff 目录不存在）、`cli_hire::from_dir_imports_and_validates`。
 
 **T2.2 `crew handoff`**（S，junior-be）
 
@@ -307,7 +321,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - 目标：`agent/{pi,claude,codex}.rs` 按 §3.4 的表格实现 `fn launch(&Profile, &Prompt, &Ctx) -> Launch`；claude 的插件目录生成；codex 的 TOML 字符串转义；env 包装。
 - 文件：`src/agent/*.rs`
-- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_use_no_skills_then_skill_dirs`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
+- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_appended_as_skill_dirs`（没有 `--no-skills`）、`skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`、`cli_run::codex_skill_outside_native_roots_refused`、`cli_skills::native_skills_not_passed_again`、`cli_skills::claude_plugin_dir_skipped_when_all_native`、`cli_skills::shadowed_private_skill_warns_and_lint_reports`、`cli_skills::codex_uses_native_skills_without_args`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
 
 **T3.3 hc 客户端**（S，junior-be）
 
@@ -397,6 +411,227 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 - 验收：报告里附上各客户端的输出。不能做的项要说明原因。
 
 **P5 合并判据**：T5.1–T5.3 通过；T5.4 有证据或有书面说明。
+
+### 4.6 S1 demo：`crew serve`
+
+第一个只读网页 demo，用来在浏览器里验证方向；不是 S1 的最终交付（SSE、Markdown 渲染、`crew` 无参数打开网页都不在内）。
+
+**命令**：`crew serve [--port N] [--no-open]`
+
+- 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。
+- 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>`，之后立即 flush；其余信息写 stderr。
+- 不带 `--no-open` 时尝试打开浏览器：Linux `xdg-open`；WSL（`/proc/sys/kernel/osrelease` 含 `microsoft`）优先 `wslview`，再退回 `explorer.exe`；macOS `open`；Windows `explorer`。打开器的 stdout / stderr 一律丢弃，失败只在 stderr 警告，服务继续运行。
+- 前台运行，Ctrl-C 退出。请求在单线程里逐个处理（demo 的并发只有一个浏览器标签）。
+- 「当前项目」= `crew serve` 启动时的 cwd，和 CLI 一致；启动时探测一次。
+
+**接口**（全部 `GET`，其他方法 405；JSON 结构直接复用对应命令的 `--json` 输出，不另造字段）：
+
+| 路径 | 内容 | 对应命令 |
+|---|---|---|
+| `/` | `web/index.html` | — |
+| `/app.css`、`/app.js` | 内嵌前端 | — |
+| `/api/staff` | 员工列表 | `crew staff --json` |
+| `/api/staff/<name>` | 单个员工 | `crew staff <name> --json` |
+| `/api/staff/<name>/memory` | 全部记忆条目（含 `injected`） | `crew mem <name> list --all --json` |
+| `/api/staff/<name>/profile` | PROFILE.md 原文，`text/markdown`；没有该文件时 404 | — |
+| `/api/staff/<name>/handoff` | 当前项目交接文件原文（含头部行），`text/markdown`；没有交接时 404 | — |
+| `/api/lint` | lint 结果 | `crew lint --json` |
+| `/api/instances` | 在岗实例，`hc ls --json --label crew=1` 的原样输出（经 `src/hc.rs`）；S2 起另加 `tree` 字段，见 §4.8 | — |
+
+员工不在当前项目可用时，单员工接口和 `crew staff <name>` 一样按不存在处理（404）。错误响应统一为 `{"error": "…", "hint": "…"}`，状态码按 `ErrorKind` 映射：`NotFound` 404，`Invalid` / `Usage` 400（如员工名不合法），`Refused` 409（如交接头部与项目不符），`External` 502（hc 失败），`Io` / `Busy` 500。
+
+**安全校验**（每个请求，按顺序；任一不过就返回 4xx + `{"error","hint"}`，不执行任何库调用）：
+
+1. `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，否则 403（防 DNS rebinding）。
+2. 有 `Origin` 时必须等于 `http://` + 该 `Host`，否则 403（防跨站页面读接口）；`Origin: null` 同样拒绝。
+3. token：URL query 的 `token`、请求头 `X-Crew-Token`、或 cookie `crew_token_<port>` 三者之一与启动 token 相等（定长比较），否则 401。
+   - 选 cookie：首次打开带 `?token=` 的 URL 时，服务端回 `302 Location: /` 并下发 `Set-Cookie: crew_token_<port>=…; HttpOnly; SameSite=Strict; Path=/`，地址栏和浏览历史里不再留 token，前端 `fetch` 也不用自己带头。cookie 不区分端口，所以名字带上端口，几个 `crew serve` 同时开不会互相覆盖。`X-Crew-Token` 留给 curl 和测试。
+4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'self'`（前端无内联脚本、无 CDN）。
+
+**前端**：`web/index.html`、`web/app.css`、`web/app.js`，`include_str!` 嵌入二进制，无 npm / 打包器 / CDN。主题 A（暗）与 AL（亮），默认跟随 `prefers-color-scheme`，顶栏按钮手动切换并存进 `localStorage`。左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 交接 / lint。Markdown 用 `<pre>` 原样显示。键盘：`j` / `k` 上下选员工，`/` 聚焦搜索。
+
+**分层**：`src/serve/` 只做请求解析、校验、路由、序列化；员工可用性、JSON 结构、交接原文读取在 `crew::staff`、`crew::memory`、`crew::handoff`；hc 调用在 `crew::hc::list_crew_instances`。CLI 接线在 `src/cli/serve.rs`。
+
+**验收**（`tests/serve_api.rs`，Sandbox 里起 `crew serve --port 0 --no-open`，从 stdout 读 URL，测试结束杀掉子进程）：
+`serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`、`instances_hc_failure_returns_502`；单元测试 `serve::guard::tests::*`（Host 白名单、Origin、三种 token 来源）、`serve::token::tests::token_is_64_hex_and_differs`、`hc::tests::crew_instances_filter_by_label_and_pass_through`。
+
+### 4.7 S2：`crew serve` 写入
+
+在 S1 demo 上加最基础的增删改查和 Markdown 编辑 / 预览。CLI 这一轮不加对应命令（`crew staff edit`、归档员工等留待评审）。网页操作的 actor 固定是 `human`：记忆日志 `by: "human"`，可以改 pinned 条目。
+
+**分层**：业务逻辑全部在库里——`crew::memory`（加 `update_if` / `retire_if`）、`crew::handoff`（加 `save_if`）、`crew::staff_edit`（新）：`save_profile_md`、`edit_profile`、`hire_checked`、`archive`；`crew::markdown`（新）：`render`；`crew::version`（新）：内容版本号。`src/serve/` 只解析请求 → 调库 → 序列化。所有写入走 `fsutil`，写某员工的文件前先持有该员工的 `StaffLock`，**所有写入先过凭据扫描**，命中返回 409 + `{"error","hint"}`，信息里只有文件、行号和模式名，不含原文。
+
+#### 写请求的安全校验
+
+在 S1 的 Host → Origin → token 之后，对 `POST` / `PUT` / `DELETE` 再加四条（按顺序，任一不过就不调库）：
+
+1. **必须带 `Origin`**，且等于 `http://` + `Host`；缺少也 403。浏览器的 `fetch` 对非 GET 请求总会带 Origin。
+2. 必须带 `X-Crew-Request: 1`，否则 403。跨站页面加不了自定义头（会触发预检，而服务端不回 CORS 头），这样就算 cookie 被带上也发不出写请求。
+3. 有请求体时 `Content-Type` 必须是 `application/json`（允许带 `; charset=…`），否则 415。
+4. 请求体不超过 256 KiB（按 `Content-Length` 和实际读取双重限制），否则 413。
+
+其他方法（`PATCH`、`OPTIONS` 等）一律 405。请求体是 JSON 对象，结构里没有的字段报 400（`deny_unknown_fields`），不会被静默忽略。
+
+#### 版本号与冲突（`If-Match`）
+
+- 文件版本号 = `"<字节数>-<FNV-1a 64 位十六进制>"`；文件不存在时为 `"absent"`。GET 时放在响应头 `ETag`（以及 JSON 的 `version` 字段），编辑请求在 `If-Match` 里带回来。
+- 库在**持有 `StaffLock` 之后**重新读盘、计算版本号，与 `If-Match` 不同就返回新的错误分类 `ErrorKind::Conflict`，什么都不写。HTTP 映射为 **409**，错误 JSON 多一个 `"conflict": true`，前端靠它区分“文件被别处改过”和其他 409（凭据命中、员工已存在等）。CLI 退出码为 1。
+- 文件类编辑（PROFILE.md、交接、profile.toml）**必须**带 `If-Match`，缺少返回 428。新建交接时带 `If-Match: "absent"`。
+- 记忆条目不是文件：`PUT` / `DELETE` 单条记忆时在请求体里带 `base`（读取时看到的条目原文），在 `memlog::transact` 里与当前内容比较，不同就 `Conflict`。
+- 锁之外的写入者（agent 用编辑器直接改 PROFILE.md）在“校验版本 → rename”之间的毫秒级窗口里仍可能被覆盖；crew 自己的写入都持锁，不受影响。
+
+#### 接口
+
+| 方法 | 路径 | 请求体 | 成功 | 说明 |
+|---|---|---|---|---|
+| GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars:300, memory_total_chars:6000, memory_entries:40, handoff_chars:8000, profile_md_chars:6000}, agents:["pi","claude","codex"]}` | 前端提示用；限额以库常量为准 |
+| GET | `/api/staff/<n>` | — | 200，同 S1；新增响应头 `ETag`（profile.toml 版本） | JSON 不变，仍与 `crew staff <n> --json` 一致 |
+| PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | 编辑 profile.toml；`name`、`agent` 不可改。需 `If-Match` |
+| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, args?}` | 201，与 `crew hire --json` 相同：`{name,title,agent,scope,files}` | 招聘 |
+| DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200 `{name, archived_to}` | 归档；`confirm` 必须等于员工名，否则 400 |
+| GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
+| PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 6000 字（与上岗注入的 `PROFILE_MAX_CHARS` 一致） |
+| GET | `/api/staff/<n>/docs/handoff` | — | 200 `{project, text, html, exists, version}` + `ETag` | `text` 是去掉头部行的正文 |
+| PUT | `/api/staff/<n>/docs/handoff` | `{text}` | 200，与 `crew handoff --json` 相同：`{project,path,prev,chars,written,cleared,rotated}`，另加 `version` | 需 `If-Match`；规则同 `handoff::save`：8000 字上限、轮转 `.prev.md`、正文是 `- 无` 时等同清空 |
+| DELETE | `/api/staff/<n>/docs/handoff` | — | 200，同上（`cleared: true`） | 清空：把当前文件改名为 `.prev.md`（与 `crew handoff` 写 `- 无` 的语义相同，可从 `.prev.md` 找回）。需 `If-Match` |
+| GET | `/api/staff/<n>/memory/log[?n=N]` | — | 200，与 `crew mem <n> log --json -n N` 相同（默认 20，`0` 为全部） | 日志视图 |
+| POST | `/api/staff/<n>/memory` | `{text, project?, until?, source?, pinned?}` | 201 `{op, action, id, entry}` | `project` 必须是绝对路径；`until` 为 `YYYY-MM-DD` |
+| PUT | `/api/staff/<n>/memory/<id>` | `{text, base}` | 200 同上 | update |
+| DELETE | `/api/staff/<n>/memory/<id>` | `{base}` | 200 同上（`entry: null`） | retire |
+| POST | `/api/staff/<n>/memory/undo` | `{op?}` | 200 同上 | 省略 `op` 时撤销最近一条 |
+| POST | `/api/render` | `{text}` | 200 `{html}` | 只渲染，不写盘 |
+
+S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变。
+
+**状态码**：在 S1 映射上增加 `Conflict` 409（带 `"conflict": true`）；写请求校验失败 403 / 415 / 413，缺 `If-Match` 428；招聘成功 201。
+
+#### 校验规则
+
+- **招聘**（`hire_checked`）：先做 `crew hire` 的全部校验，再加三条 `crew lint` 会报的规则——`args` 不得含适配层参数（`agent::forbidden_arg`）、`reviews_to` 必须是现有员工、`skills` 每项都能解析。网页上 `projects` 必须是绝对路径（没有 cwd 可以参照）。
+- **编辑 profile.toml**（`edit_profile`）：同上三条，再加 `Profile` 自身的校验（scope 与 projects 一致、路径绝对等）和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**；网页编辑的是字段，不是原文。
+- **PROFILE.md**：凭据扫描、6000 字上限。
+- **交接**：复用 `handoff::prepare`，包括“有二级标题却没有 `## 交接` 节”的拒绝规则。
+
+#### 归档员工
+
+- 目录格式：`$CREW_HOME/archive/staff/<name>-<YYYYmmdd-HHMMSS>/`（本地时间）；同一秒重名时加 `-2`、`-3`…。整个员工目录原样 rename 过去（含 memory.log、handoffs、skills），不删除任何文件；`crew staff`、`crew lint` 只扫 `staff/`，所以不再列出。恢复方法是手工把目录移回 `staff/<name>`。
+- 顺序：持锁 → `hc ls --json --label crew.staff=<name>`（经 `src/hc.rs`），`terminals` 非空就拒绝（409，提示先让实例下岗）；hc 调用失败也拒绝（502），不在不确定时归档 → 其他员工的 `reviews_to` 指向它时拒绝（409，列出这些员工），避免归档后 lint 报错 → `fsutil::rename`。
+- `~/.crew/cache` 里该员工的生成物（如 claude 插件目录）不动，下次上岗会重新生成，不影响列表。
+
+#### Markdown 渲染（`crew::markdown::render`）
+
+- pulldown-cmark，开启表格、任务列表、删除线、脚注、wikilink。
+- 原始 HTML（块级和行内）一律转成文本输出，即转义显示，不渲染。
+- 链接和图片的地址先去掉 ASCII 空白与控制字符，再判断 scheme：只允许 `http`、`https`，或者没有 scheme 的相对地址和 `#` 锚点。不允许的链接去掉 `<a>`，保留文字；图片改成显示 alt 文本。
+- `[[员工名]]` / `[[员工名|显示文字]]` 渲染成 `<a class="wikilink" href="#staff/员工名">`，由前端的 hash 路由跳到该员工；名字不合法时只输出文字。放在 Rust 侧做：pulldown-cmark 已经解析出 wikilink 事件，改写 href 只要几行；前端再扫 HTML 做替换，容易误伤代码块里的 `[[...]]`。
+
+#### 前端
+
+- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。（S3 起只有一种视图：CodeMirror 6 实时预览，居中显示，打开就能改；阅读视图、分栏、源码模式和 `Ctrl/⌘+E` 都去掉了，见 §4.9。）
+- 编辑区是等宽 `textarea`，支持：Tab / Shift+Tab 缩进、`Ctrl/⌘+S` 保存、`Ctrl/⌘+B` / `Ctrl/⌘+I` 加粗和斜体、列表行回车自动续写。
+- 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
+- 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
+- 记忆：输入框旁显示字数计数，超过 300 字、6000 字总量或 40 条时，前端先提示；最终是否接受以服务端为准。另有日志视图，每行带「撤销」按钮。
+- 招聘、profile 编辑、记忆增改都用弹层表单。retire 和撤销要二次确认；归档要输入员工名确认。
+- `?` 打开快捷键帮助。
+
+#### 验收
+
+`tests/serve_write.rs`（Sandbox + fake-hc）：
+
+- 安全：`write_without_origin_rejected`、`write_with_foreign_origin_rejected`、`write_without_custom_header_rejected`、`write_with_wrong_content_type_returns_415`、`write_body_too_large_returns_413`
+- 记忆：`memory_add_update_retire_undo_match_cli`、`memory_log_matches_cli_json`、`memory_update_with_stale_base_returns_409`、`memory_secret_refused_without_echo`
+- 交接：`handoff_put_then_clear_rotates_prev`、`handoff_stale_if_match_returns_409_and_file_unchanged`、`handoff_put_without_if_match_returns_428`
+- PROFILE.md：`profile_md_put_matches_disk`、`profile_md_stale_if_match_returns_409_and_file_unchanged`、`profile_md_secret_refused_without_echo`
+- profile.toml：`profile_edit_matches_cli_json`、`profile_edit_forbidden_arg_refused`
+- 招聘：`hire_creates_staff_listed_by_cli`、`hire_existing_name_refused`
+- 归档：`archive_refused_with_live_instance`、`archive_moves_dir_and_hides_from_list`、`archive_requires_typed_name`
+- 渲染：`render_escapes_raw_html_and_drops_javascript_links`、`render_wikilink_points_to_staff`
+
+`tests/serve_api.rs` 里的 `non_get_returns_405` 改名为 `unsupported_method_returns_405`（改用 `PATCH`）。另有单元测试：`version::tests::*`、`markdown::tests::*`、`staff_edit::tests::*`、`serve::guard::tests::write_*`。
+
+### 4.8 在岗实例的父子树
+
+用户要求在岗实例显示父子关系。`hc ls --json` 的每个终端有 `parent`（父终端地址，没有父时缺省）。
+
+**接口**：`/api/instances` 仍返回 `hc ls --json --label crew=1` 的原样字段（`terminals`、`hidden_finished` 不变），**新增** `tree`：
+
+```json
+{"terminals": [...], "hidden_finished": 3,
+ "tree": [
+   {"parent": {"address": "t67", "name": null, "agent": "zsh", "status": null, "state": "live", "where": "eagle_eye / 1", "present": true},
+    "children": [{"address": "t10k", "children": [{"address": "t10z", "children": []}]}]},
+   {"parent": {"address": "t99", "name": null, "agent": null, "status": null, "state": null, "where": null, "present": false},
+    "children": [...]},
+   {"parent": null, "children": [...]}
+ ]}
+```
+
+- 节点只放 `address` 和 `children`，详细信息按地址到 `terminals` 里找，避免两份数据不一致。
+- 父也是 crew 实例 → 子节点挂在父节点的 `children` 下，可以多层。
+- 父不是 crew 实例（如 Commander 自己的终端）→ 子实例作为一组的根，组头 `parent` 是该终端的地址、名字、agent、状态和 hc 的 `where`（工作区 / 标签页；父终端常常没有名字，靠它认出是哪个终端），`present: true`。
+- 父终端已不在 `hc ls --json --all` 里 → 组头只有地址，`present: false`。
+- 没有 `parent` 的 crew 实例归入 `parent: null` 的一组。
+- 防环：沿 crew 父链往上走，回到自己就说明有环（含 parent 指向自己）；环上地址最小的节点断开与父的边，放进 `parent: null` 组，节点多一个 `"cycle": true`。
+- 组按其第一个根节点在 hc 输出中的顺序排列；组内和 `children` 内保持 hc 的顺序。
+
+**hc 调用**：组头的名字要第二次调用 `hc ls --json --all`（不带 label；`--all` 让已结束的父终端也能拿到名字），仍经 `src/hc.rs`（`hc::list_all_terminals`）。第二次调用失败不影响接口：组头只有地址，`present: null`（未知），树照常组装。第一次调用失败仍返回 502。
+
+**分层**：树的组装是纯函数 `crew::instances::tree(crew, all) -> Value`；`crew::instances::list()` 调两次 hc 并组装；`src/serve/` 只调 `list()`。
+
+**前端**：左栏「在岗」按组显示：组头（`▾` / `▸` 折叠，地址 + 名字，非 crew 父终端用淡色，`present: false` 加「已不在」）、组内按层缩进；有子节点的 crew 实例也能折叠。折叠状态存在 `localStorage`，轮询刷新后保持。
+
+**验收**：
+
+- 单元测试 `instances::tests::child_nests_under_crew_parent`、`non_crew_parent_becomes_group_header`、`missing_parent_marked_not_present`、`no_parent_goes_to_null_group`、`cycle_is_broken_at_smallest_address`、`unknown_parents_when_all_list_unavailable`；`hc::tests::all_terminals_lists_with_all_flag`。
+- 集成测试（`tests/serve_api.rs`）：`instances_tree_groups_by_parent`（fake-hc 对带 label 和不带 label 的 `ls` 返回不同结果，覆盖三种父：crew 实例、非 crew 终端、不存在），`instances_come_from_fake_hc` 改为断言旧字段原样保留、两次调用的完整 argv。
+
+### 4.9 S3：实时预览编辑（CodeMirror 6）
+
+用户要求「和 Obsidian 那样的 markdown 修改，直接在预览上面改」。PROFILE.md 和交接的编辑区从 `textarea` 换成 CodeMirror 6；记忆仍是单行输入框。依赖与 vendoring 规则见 §2。
+
+**接口**：只加一个静态资源。
+
+| 路径 | 内容 |
+|---|---|
+| `GET /vendor/codemirror.js` | `include_str!` 嵌入的 `web/vendor/codemirror.js`，`text/javascript; charset=utf-8`，同样校验 token / Host |
+
+`index.html` 在 `app.js` 之前用 `defer` 加载它。
+
+**CSP**：不加 `'unsafe-inline'` / `'unsafe-eval'`。CM6 的样式由 `style-mod` 写进一个 `<style>` 元素（`adoptedStyleSheets` 只在 shadow root 里用），`default-src 'self'` 会拦掉它，所以首页（只有首页）的 CSP 改成 `default-src 'self'; style-src 'self' 'nonce-<n>'`：`<n>` 是每次响应新生成的 16 字节随机数（十六进制，来源同 token），同时写进 `<meta name="crew-style-nonce">`，`app.js` 经 `EditorView.cspNonce` 交给 CM6。nonce 只放行带它的 `<style>` 元素，不放行行内 `style` 属性；CM6 布局用的行内样式是 CSSOM 赋值，不受 CSP 约束。其余响应仍是 `default-src 'self'`。
+
+pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CSP 拦掉（阅读视图表格对齐丢失、控制台报违规）；`crew::markdown::render` 改为输出 `class="al-left|al-center|al-right"`。（网页去掉阅读视图后前端不再显示这段 HTML，但 `/api/render` 和 `render` 保留，接口不变。）
+
+**视图**：只有实时预览（用户要求「就一个，只显示实时预览，然后居中」）。
+
+- 打开档案或交接的 tab 就是实时预览编辑器，可以直接改；没有视图切换按钮，没有阅读视图、源码模式、分栏，`Ctrl/⌘+E` 不再有作用，不用 `localStorage`。
+- 居中：文件名、字数、按钮所在的标题行和编辑器作为一整块（`.doc-pane`），在右侧主区域里水平居中，最大宽度 800px；窗口窄时占满主区域，保留主区域原有的 28px 左右内边距。员工标题、tab 栏不动。
+- 打开时编辑器不自动获取焦点（`j` / `k` / `/` 仍可用）；点进编辑区开始编辑，`Esc` 让出焦点。保存后重绘时，原来有焦点就还给编辑器。
+- 文件不存在（还没有 PROFILE.md、当前项目没有交接）时显示空编辑器和占位提示，输入后保存即新建（`If-Match: absent`）。
+- `/api/render` 和 `crew::markdown::render` 保留，接口不变；前端目前不调用。
+
+**实时预览规则**（光标或选区碰到的语法元素显示原始标记，其余隐藏标记、按渲染样式显示）：
+
+- 标题：隐藏 `#` 和后面的空格；字号按级别。
+- `**粗**`、`*斜*`、`~~删除~~`、`` `代码` ``：隐藏标记符。
+- `[文字](url)`：只显示文字，链接样式；`Ctrl/⌘+点击` 打开，只允许 `http` / `https`，新标签页 + `noopener`。
+- `[[员工名]]` / `[[员工名|显示文字]]`：显示成 wikilink 部件，点击跳到 `#staff/<name>`；名字不合法（`^[a-z][a-z0-9_-]{0,15}$`）就按普通文字显示。`[[…]]` 用 `@lezer/markdown` 的行内扩展解析，代码里的 `[[…]]` 不受影响。
+- 任务列表 `- [ ]` / `- [x]`：复选框部件，点击直接把源码里的 `[ ]` 改成 `[x]`（或反过来），进撤销栈。
+- 无序列表符号显示成 `•`；`---` 显示成分隔线；引用块、围栏代码块按块样式显示，围栏行变淡。
+- 表格：光标不在表格里时整块换成表格部件（单元格文字原样，不再解析行内 Markdown）；点击表格或光标进入表格就显示源码。
+- 原始 HTML（`<script>`、`<img onerror>` 等）一律按源码文本显示，从不渲染。所有部件都用 DOM API + `textContent` 构造，不用 `innerHTML`。
+
+**字节级保真**：编辑器只是视图，保存的是 `EditorState.doc` 的原文。CM6 默认把 `\r\n` / `\r` 都当换行、读出时统一成 `\n`；前端按原文设置 `EditorState.lineSeparator`：全文的换行都是 `\r\n` 时用 `\r\n`，否则用 `\n`（混用时 `\r` 作为普通字符留在行尾）。这样读出的文本和原文逐字节相同，新插入的行也沿用原文的换行符。制表符、全角字符、末尾换行 CM6 本来就原样保留。没有改动时不发请求。
+
+**保留 S2 的行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行（`insertNewlineContinueMarkup`）、Backspace 删除列表标记（`deleteMarkupBackward`）、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、切员工 / 离开页面提示、409 冲突（重新载入 / 查看差异 / 覆盖）、「错误 + 提示：」、不自动保存。编辑区里的按键不再触发全局的 `j` / `k` / `/` / `?`。
+
+**验收**：
+
+- `tests/vendor_bundle.rs`：`vendor_bundle_hash_matches_readme`（测试里手写 SHA-256，不加依赖）。
+- `tests/serve_api.rs`：`vendor_bundle_served_with_js_content_type`（响应体与文件一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 改为断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
+- 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
+- `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
+- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ## 5. 测试策略
 

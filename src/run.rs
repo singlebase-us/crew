@@ -16,7 +16,7 @@ use crate::memory::{self, Memory};
 use crate::profile::Profile;
 use crate::project::Project;
 use crate::prompt::{self, Input, Vars};
-use crate::skills::Resolver;
+use crate::skills::{self, Resolver};
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -226,6 +226,20 @@ pub fn plan(
     )?;
 
     let kind = AgentKind::from(profile.agent);
+    // agent 自己能发现的 skill 不再传（DESIGN 第 11 条：每个 skill 只读一次）。
+    let native_dirs = kind.native_skill_dirs(user_home);
+    let split = skills::split_native(&skills, &native_dirs);
+    if !kind.fixed_skills()
+        && let Some(skill) = split.pass.first()
+    {
+        return Err(skills::unloadable(kind.name(), skill, &native_dirs));
+    }
+    let mut warnings = warnings;
+    for (skill, native) in &split.shadowed {
+        let (message, hint) = skills::shadowed_message(skill, native);
+        warnings.push(format!("crew: {message}\n提示：{hint}"));
+    }
+    let skills = split.pass;
     let override_value = env.agent_overrides.get(kind.env_override());
     let program = kind.program(override_value.map(OsString::as_os_str), env.path.as_deref())?;
     let path_env = env

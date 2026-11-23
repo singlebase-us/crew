@@ -114,18 +114,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
 
 fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
     if json {
-        let files: Vec<String> = hired
-            .files
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        let value = serde_json::json!({
-            "name": hired.profile.name,
-            "title": hired.profile.title,
-            "agent": agent_name(hired.profile.agent),
-            "scope": scope_name(hired.profile.scope),
-            "files": files,
-        });
+        let value = crew::staff::hired_json(hired);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
                 format!("序列化 JSON 失败：{e}"),

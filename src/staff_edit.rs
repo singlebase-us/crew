@@ -1,0 +1,453 @@
+//! 网页（`crew serve`）对员工的写操作：PROFILE.md、profile.toml 字段编辑、带 lint 规则的招聘、
+//! 归档员工（PLAN §4.7）。
+//!
+//! 每个写操作都先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::version`]），
+//! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。
+
+use crate::agent;
+use crate::config::{Config, expand_home};
+use crate::error::{Error, Result};
+use crate::fsutil::{self, StaffLock};
+use crate::hc;
+use crate::hire::{self, HireSpec, Hired};
+use crate::home::{CrewHome, StaffName};
+use crate::profile::{Profile, Scope};
+use crate::prompt::PROFILE_MAX_CHARS;
+use crate::secrets;
+use crate::skills::Resolver;
+use crate::version;
+use serde_json::Value;
+use std::path::PathBuf;
+
+/// 网页可编辑的 profile.toml 字段。`name`、`agent` 不可改：改名等于换员工，换 agent 会让
+/// args、skills 的含义全变，都应走招聘新员工。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileEdit {
+    pub title: String,
+    pub model: Option<String>,
+    pub scope: Scope,
+    pub projects: Vec<String>,
+    pub reviews_to: Option<String>,
+    pub skills: Vec<String>,
+    pub args: Vec<String>,
+}
+
+/// 覆盖写 PROFILE.md。`expected` 是读取时拿到的版本号；返回写入后的新版本号。
+pub fn save_profile_md(
+    home: &CrewHome,
+    staff: &StaffName,
+    text: &str,
+    expected: &str,
+) -> Result<String> {
+    let chars = text.chars().count();
+    if chars > PROFILE_MAX_CHARS {
+        return Err(Error::invalid(
+            format!(
+                "PROFILE.md 有 {chars} 字，超过上限 {PROFILE_MAX_CHARS} 字（上岗注入时会被拒绝）"
+            ),
+            "精简档案：只留角色、边界和工作方式，细节放进项目文档",
+        ));
+    }
+    secrets::check(text, "PROFILE.md")?;
+    let _lock = StaffLock::acquire(home, staff)?;
+    let path = home.staff(staff).profile_md();
+    version::check(&path, expected, "PROFILE.md")?;
+    fsutil::write_atomic(&path, text.as_bytes())?;
+    Ok(version::of_bytes(text.as_bytes()))
+}
+
+/// 改写 profile.toml 的可编辑字段，校验规则与 `crew hire` + `crew lint` 一致。
+/// 整个文件由 `Profile::to_toml` 重新生成，手写的注释不保留。
+pub fn edit_profile(
+    home: &CrewHome,
+    staff: &StaffName,
+    edit: ProfileEdit,
+    expected: &str,
+) -> Result<Profile> {
+    let _lock = StaffLock::acquire(home, staff)?;
+    let path = home.staff(staff).profile_toml();
+    version::check(&path, expected, "profile.toml")?;
+    let current = Profile::load(&path)?;
+    let edit = normalize(edit)?;
+    check_refs(
+        home,
+        staff,
+        edit.reviews_to.as_deref(),
+        &edit.skills,
+        &edit.args,
+    )?;
+    let next = Profile {
+        name: current.name,
+        agent: current.agent,
+        title: edit.title,
+        model: edit.model,
+        reviews_to: edit.reviews_to,
+        scope: edit.scope,
+        projects: edit.projects,
+        skills: edit.skills,
+        // 网页表单不含 mcp（PLAN §4.7 的请求体没有这个字段），改其他字段时原样保留。
+        mcp: current.mcp,
+        args: edit.args,
+    };
+    next.save(&path)?;
+    Ok(next)
+}
+
+/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的三条（适配层参数、reviews_to、skills）。
+/// 网页没有可参照的当前目录，`projects` 必须是绝对路径（或 `~/…`）。
+pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
+    let projects = absolute_projects(spec.projects)?;
+    let skills = non_empty(spec.skills);
+    let args = non_empty(spec.args);
+    let reviews_to = blank_to_none(spec.reviews_to);
+    check_refs(home, &spec.name, reviews_to.as_deref(), &skills, &args)?;
+    hire::hire(
+        home,
+        HireSpec {
+            title: spec.title.trim().to_owned(),
+            model: blank_to_none(spec.model),
+            projects,
+            reviews_to,
+            skills,
+            args,
+            ..spec
+        },
+    )
+}
+
+/// 归档员工：整个目录移到 `archive/staff/<name>-<YYYYmmdd-HHMMSS>/`，返回新路径。
+/// 有在岗实例、hc 查询失败、或其他员工的 `reviews_to` 指向它时拒绝。
+pub fn archive(home: &CrewHome, staff: &StaffName) -> Result<PathBuf> {
+    archive_with(
+        home,
+        staff,
+        hc::list_staff_instances,
+        chrono::Local::now().naive_local(),
+    )
+}
+
+fn archive_with(
+    home: &CrewHome,
+    staff: &StaffName,
+    live: impl FnOnce(&StaffName) -> Result<Value>,
+    now: chrono::NaiveDateTime,
+) -> Result<PathBuf> {
+    // 锁文件在员工目录里，持锁期间整体改名不影响已打开的描述符；这样归档不会和
+    // 正在进行的记忆 / 交接写入交错。
+    let lock = StaffLock::acquire(home, staff)?;
+    let instances = live(staff)?;
+    let names: Vec<String> = instances
+        .get("terminals")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            t.get("name")
+                .or_else(|| t.get("address"))
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_owned()
+        })
+        .collect();
+    if !names.is_empty() {
+        return Err(Error::refused(
+            format!(
+                "员工 {staff} 还有 {} 个在岗实例（{}），不能归档",
+                names.len(),
+                names.join("、")
+            ),
+            format!("先让这些实例下岗（hc ls --label crew.staff={staff} 查看），再归档"),
+        ));
+    }
+    let referrers: Vec<String> = Profile::load_all(home)?
+        .into_iter()
+        .filter_map(|(_, profile)| profile.ok())
+        .filter(|p| p.name != staff.as_str() && p.reviews_to.as_deref() == Some(staff.as_str()))
+        .map(|p| p.name)
+        .collect();
+    if !referrers.is_empty() {
+        return Err(Error::refused(
+            format!(
+                "员工 {} 的 reviews_to 指向 {staff}，归档后 crew lint 会报错",
+                referrers.join("、")
+            ),
+            "先把这些员工的 reviews_to 改成别人或删掉，再归档",
+        ));
+    }
+
+    let root = home.archive_staff_root();
+    fsutil::create_dir_all(&root)?;
+    let stamp = now.format("%Y%m%d-%H%M%S");
+    let mut target = root.join(format!("{staff}-{stamp}"));
+    let mut n = 2;
+    while target.exists() {
+        target = root.join(format!("{staff}-{stamp}-{n}"));
+        n += 1;
+    }
+    fsutil::rename(home.staff(staff).dir(), &target)?;
+    drop(lock);
+    Ok(target)
+}
+
+/// lint 会报、但 `crew hire` 本身不查的三条规则。
+fn check_refs(
+    home: &CrewHome,
+    staff: &StaffName,
+    reviews_to: Option<&str>,
+    skills: &[String],
+    args: &[String],
+) -> Result<()> {
+    for arg in args {
+        if let Some(name) = agent::forbidden_arg(arg) {
+            return Err(Error::invalid(
+                format!("args 含适配层控制的参数 {name}"),
+                "从 args 里删掉它；模型用 model 字段，skill 用 skills 字段",
+            ));
+        }
+    }
+    if let Some(target) = reviews_to
+        && !home.staff_dir_names()?.iter().any(|dir| dir == target)
+    {
+        return Err(Error::invalid(
+            format!("reviews_to = {target:?} 指向不存在的员工"),
+            "改成现有员工名，或留空；左栏列出了现有员工",
+        ));
+    }
+    if !skills.is_empty() {
+        let config = Config::load(home)?;
+        let user_home = user_home()?;
+        let resolver = Resolver::from_config(home.staff(staff).skills_dir(), &config, &user_home);
+        for entry in skills {
+            resolver.resolve(entry)?;
+        }
+    }
+    Ok(())
+}
+
+fn normalize(edit: ProfileEdit) -> Result<ProfileEdit> {
+    Ok(ProfileEdit {
+        title: edit.title.trim().to_owned(),
+        model: blank_to_none(edit.model),
+        scope: edit.scope,
+        projects: absolute_projects(edit.projects)?,
+        reviews_to: blank_to_none(edit.reviews_to),
+        skills: non_empty(edit.skills),
+        args: non_empty(edit.args),
+    })
+}
+
+fn absolute_projects(projects: Vec<String>) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for project in non_empty(projects) {
+        let expanded = if project == "~" || project.starts_with("~/") {
+            expand_home(&project, &user_home()?)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            project
+        };
+        if !std::path::Path::new(&expanded).is_absolute() {
+            return Err(Error::invalid(
+                format!("项目路径 {expanded:?} 不是绝对路径"),
+                "网页上没有“当前目录”可参照，projects 请写绝对路径，例如 /home/u/app",
+            ));
+        }
+        out.push(expanded);
+    }
+    Ok(out)
+}
+
+fn non_empty(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn blank_to_none(value: Option<String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+fn user_home() -> Result<PathBuf> {
+    dirs::home_dir().ok_or_else(|| {
+        Error::invalid(
+            "找不到用户 home 目录，无法解析 skill 搜索路径或 ~",
+            "设置 HOME 后重启 crew serve",
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorKind;
+    use crate::profile::Agent;
+    use serde_json::json;
+
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        home: CrewHome,
+    }
+
+    fn fixture() -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path().canonicalize().unwrap()).unwrap();
+        let f = Fixture { _tmp: tmp, home };
+        f.hire("fe-dev", None);
+        f
+    }
+
+    impl Fixture {
+        fn hire(&self, name: &str, reviews_to: Option<&str>) {
+            hire::hire(
+                &self.home,
+                HireSpec {
+                    name: StaffName::parse(name).unwrap(),
+                    agent: Agent::Pi,
+                    title: "前端".to_owned(),
+                    scope: Scope::Global,
+                    projects: Vec::new(),
+                    model: None,
+                    reviews_to: reviews_to.map(str::to_owned),
+                    skills: Vec::new(),
+                    mcp: Vec::new(),
+                    args: Vec::new(),
+                },
+            )
+            .unwrap();
+        }
+
+        fn name(&self) -> StaffName {
+            StaffName::parse("fe-dev").unwrap()
+        }
+
+        fn read(&self, file: &str) -> String {
+            std::fs::read_to_string(self.home.staff(&self.name()).dir().join(file)).unwrap()
+        }
+    }
+
+    fn edit() -> ProfileEdit {
+        ProfileEdit {
+            title: " 资深前端 ".to_owned(),
+            model: Some(" ".to_owned()),
+            scope: Scope::Project,
+            projects: vec!["/home/u/app".to_owned(), " ".to_owned()],
+            reviews_to: None,
+            skills: Vec::new(),
+            args: vec!["--verbose".to_owned()],
+        }
+    }
+
+    #[test]
+    fn profile_md_save_checks_version_secret_and_length() {
+        let f = fixture();
+        let path = f.home.staff(&f.name()).profile_md();
+        let v0 = version::of_file(&path).unwrap();
+        let before = f.read("PROFILE.md");
+
+        let err = save_profile_md(&f.home, &f.name(), "新档案", version::ABSENT).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        let err = save_profile_md(&f.home, &f.name(), "api_key = FAKEFAKEFAKE", &v0).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Refused);
+        assert!(!err.render().contains("FAKEFAKEFAKE"), "{}", err.render());
+        let long = "字".repeat(PROFILE_MAX_CHARS + 1);
+        let err = save_profile_md(&f.home, &f.name(), &long, &v0).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert_eq!(f.read("PROFILE.md"), before);
+
+        let v1 = save_profile_md(&f.home, &f.name(), "# 新档案\n", &v0).unwrap();
+        assert_eq!(f.read("PROFILE.md"), "# 新档案\n");
+        assert_eq!(v1, version::of_file(&path).unwrap());
+    }
+
+    #[test]
+    fn edit_profile_normalizes_and_keeps_name_and_agent() {
+        let f = fixture();
+        let path = f.home.staff(&f.name()).profile_toml();
+        let v0 = version::of_file(&path).unwrap();
+        let saved = edit_profile(&f.home, &f.name(), edit(), &v0).unwrap();
+        assert_eq!(saved.name, "fe-dev");
+        assert_eq!(saved.agent, Agent::Pi);
+        assert_eq!(saved.title, "资深前端");
+        assert_eq!(saved.model, None);
+        assert_eq!(saved.projects, vec!["/home/u/app".to_owned()]);
+        assert_eq!(Profile::load(&path).unwrap(), saved);
+
+        let err = edit_profile(&f.home, &f.name(), edit(), &v0).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+    }
+
+    #[test]
+    fn edit_profile_applies_lint_rules() {
+        let f = fixture();
+        let path = f.home.staff(&f.name()).profile_toml();
+        let v0 = version::of_file(&path).unwrap();
+        let before = f.read("profile.toml");
+
+        let mut bad = edit();
+        bad.args = vec!["--model=x".to_owned()];
+        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+        assert!(err.message().contains("适配层"), "{}", err.message());
+
+        let mut bad = edit();
+        bad.reviews_to = Some("nobody".to_owned());
+        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+        assert!(err.message().contains("reviews_to"), "{}", err.message());
+
+        let mut bad = edit();
+        bad.projects = vec!["relative/app".to_owned()];
+        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert_eq!(f.read("profile.toml"), before);
+    }
+
+    #[test]
+    fn archive_refuses_live_instances_and_referrers() {
+        let f = fixture();
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23)
+            .unwrap()
+            .and_hms_opt(9, 8, 7)
+            .unwrap();
+        let live = |_: &StaffName| Ok(json!({"terminals": [{"name": "fe-dev-app"}]}));
+        let err = archive_with(&f.home, &f.name(), live, now).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Refused);
+        assert!(err.message().contains("fe-dev-app"), "{}", err.message());
+
+        let hc_down = |_: &StaffName| Err(Error::external("hc 不在", "启动 hc"));
+        let err = archive_with(&f.home, &f.name(), hc_down, now).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::External);
+
+        f.hire("lead", Some("fe-dev"));
+        let none = |_: &StaffName| Ok(json!({"terminals": []}));
+        let err = archive_with(&f.home, &f.name(), none, now).unwrap_err();
+        assert!(err.message().contains("lead"), "{}", err.message());
+        assert!(f.home.staff(&f.name()).dir().is_dir());
+    }
+
+    #[test]
+    fn archive_moves_dir_with_timestamp_and_suffix() {
+        let f = fixture();
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23)
+            .unwrap()
+            .and_hms_opt(9, 8, 7)
+            .unwrap();
+        let none = |_: &StaffName| Ok(json!({"terminals": []}));
+        let target = archive_with(&f.home, &f.name(), none, now).unwrap();
+        assert_eq!(
+            target,
+            f.home.root().join("archive/staff/fe-dev-20261123-090807")
+        );
+        assert!(target.join("profile.toml").is_file());
+        assert!(!f.home.staff(&f.name()).dir().exists());
+        assert_eq!(f.home.staff_dir_names().unwrap(), Vec::<String>::new());
+
+        f.hire("fe-dev", None);
+        let target = archive_with(&f.home, &f.name(), none, now).unwrap();
+        assert!(
+            target.ends_with("fe-dev-20261123-090807-2"),
+            "{}",
+            target.display()
+        );
+    }
+}

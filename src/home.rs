@@ -127,6 +127,12 @@ impl CrewHome {
         self.root.join("staff")
     }
 
+    /// `archive/staff/`：归档员工的目录，每个员工一个 `<name>-<YYYYmmdd-HHMMSS>/`（PLAN §4.7）。
+    /// `crew staff`、`crew lint` 只扫 `staff/`，归档后的员工不再出现。
+    pub fn archive_staff_root(&self) -> PathBuf {
+        self.root.join("archive").join("staff")
+    }
+
     /// `cache/`：可随时删除重建的生成物（例如 claude 插件目录）。
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join("cache")

@@ -77,11 +77,19 @@ fn reports_dangling_reviews_to() {
 }
 
 #[test]
-fn reports_codex_skills() {
+fn reports_codex_skill_outside_native_roots() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"code-review\"]\n",
+        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"commit\", \"code-review\"]\n",
+    );
+    common::write_file(
+        &sb.home().join(".agents/skills/commit/SKILL.md"),
+        "# commit\n",
+    );
+    common::write_file(
+        &sb.home().join(".pi/agent/skills/code-review/SKILL.md"),
+        "# code-review\n",
     );
 
     let out = sb.run(&["lint"]);
@@ -91,7 +99,8 @@ fn reports_codex_skills() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("codex"), "{}", out.stderr);
+    assert!(out.stderr.contains("code-review"), "{}", out.stderr);
+    assert!(!out.stderr.contains("skill commit"), "{}", out.stderr);
 }
 
 #[test]

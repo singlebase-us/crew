@@ -1,6 +1,6 @@
 //! codex 的启动参数（`codex --help`，codex-cli 0.169）：
 //! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`--no-daemon`，
-//! 末尾 `[PROMPT]`。codex 不支持固定 skill（DESIGN 第 11 条，lint 已拦）。
+//! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
 use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server};
 use crate::error::Result;

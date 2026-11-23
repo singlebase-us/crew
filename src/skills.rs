@@ -64,7 +64,7 @@ impl Resolver {
         if !is_valid_skill_name(entry) {
             return Err(Error::invalid(
                 format!("skill 名 {entry:?} 不合法"),
-                "skill 名只能含小写字母、数字、- 和 _，且不能以 - 或 _ 开头；也可以直接写绝对路径",
+                "skill 名只能含小写字母、数字、- 和 _，且不能以 - 开头；也可以直接写绝对路径",
             ));
         }
         for root in std::iter::once(&self.private_dir).chain(self.search_paths.iter()) {
@@ -111,6 +111,76 @@ impl Resolver {
             .chain(self.search_paths.iter().cloned())
             .collect()
     }
+}
+
+/// 按 agent 自己会扫描的目录（`native_dirs`）把员工的 skill 分成三类。判断按目录名：
+/// agent 同名时保留自己先发现的那份，crew 再传一次只会让它读两遍（DESIGN 第 11 条）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Split {
+    /// agent 看不到、需要 crew 传参的。
+    pub pass: Vec<ResolvedSkill>,
+    /// agent 自己已经能发现的（包括被覆盖的），不再传。
+    pub native: Vec<ResolvedSkill>,
+    /// 员工的 skill 与 agent 自带的同名但不是同一个目录：agent 只会用后者（第二项）。
+    pub shadowed: Vec<(ResolvedSkill, PathBuf)>,
+}
+
+pub fn split_native(skills: &[ResolvedSkill], native_dirs: &[PathBuf]) -> Split {
+    let mut split = Split::default();
+    for skill in skills {
+        let native = native_dirs
+            .iter()
+            .map(|dir| dir.join(&skill.name))
+            .find(|dir| dir.join(SKILL_FILE).is_file());
+        match native {
+            None => split.pass.push(skill.clone()),
+            Some(native) => {
+                if !same_dir(&native, &skill.dir) {
+                    split.shadowed.push((skill.clone(), native));
+                }
+                split.native.push(skill.clone());
+            }
+        }
+    }
+    split
+}
+
+/// skillshare 等工具用软链分发，同一个 skill 在不同目录下指向同一份源，按真实路径比较。
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// agent 自己发现不了、crew 又没法传进去的 skill（目前只有 codex 会遇到）。
+pub fn unloadable(agent: &str, skill: &ResolvedSkill, native_dirs: &[PathBuf]) -> Error {
+    Error::refused(
+        format!(
+            "{agent} 加载不到 skill {}（{}）：{agent} 只会发现 {} 里的 skill",
+            skill.name,
+            skill.dir.display(),
+            native_dirs
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect::<Vec<_>>()
+                .join("、")
+        ),
+        "把这个 skill 放进上面的目录（例如用 skillshare 同步到 ~/.agents/skills），或从 profile.toml 的 skills / 员工私有 skills/ 里去掉它，或把员工换成 pi / claude",
+    )
+}
+
+/// 被 agent 自带同名 skill 覆盖的说明（lint 报告、run 警告共用）。
+pub fn shadowed_message(skill: &ResolvedSkill, native: &Path) -> (String, String) {
+    (
+        format!(
+            "skill {}（{}）与 agent 自带的同名 skill（{}）重名，agent 只会用后者",
+            skill.name,
+            skill.dir.display(),
+            native.display()
+        ),
+        "给员工的 skill 改个名字，或删掉它直接用 agent 自带的那份".to_owned(),
+    )
 }
 
 pub fn default_paths(user_home: &Path) -> Vec<PathBuf> {
@@ -192,14 +262,15 @@ fn push_unique(out: &mut Vec<ResolvedSkill>, skill: ResolvedSkill) -> Result<()>
     }
 }
 
-/// `^[a-z0-9][a-z0-9_-]{0,31}$`：与 skill 目录名的用法一致，拒绝路径分隔符。
+/// `^[a-z0-9_][a-z0-9_-]{0,31}$`：与 skill 目录名的用法一致，拒绝路径分隔符。允许 `_` 开头，
+/// 因为 skillshare 把带命名空间的 skill 分发成 `_<仓库>__<名字>`；`-` 开头会被 agent 当成选项，仍然拒绝。
 pub fn is_valid_skill_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     name.len() <= SKILL_NAME_MAX
-        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && (first.is_ascii_lowercase() || first.is_ascii_digit() || first == '_')
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
@@ -315,14 +386,19 @@ mod tests {
 
     #[test]
     fn skill_names_reject_paths_and_uppercase() {
-        for ok in ["a", "code-review", "a_1", "2026"] {
+        for ok in [
+            "a",
+            "code-review",
+            "a_1",
+            "2026",
+            "_eagle-eye__eagle-search",
+        ] {
             assert!(is_valid_skill_name(ok), "{ok}");
         }
         for bad in [
             "",
             "Code",
             "-a",
-            "_a",
             "a/b",
             "../x",
             "a.b",
@@ -353,5 +429,49 @@ mod tests {
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
         assert!(err.message().contains("alpha"), "{}", err.message());
         assert!(!err.hint().is_empty());
+    }
+
+    #[test]
+    fn split_native_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mk = |dir: &str| {
+            let d = root.join(dir);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(SKILL_FILE), "# s\n").unwrap();
+            d
+        };
+        let source = mk("source/commit");
+        std::fs::create_dir_all(root.join("native")).unwrap();
+        std::os::unix::fs::symlink(&source, root.join("native/commit")).unwrap();
+        let native_diag = mk("native/diagnose");
+        let other_commit = std::fs::canonicalize(&source).unwrap();
+        let private_diag = mk("private/diagnose");
+        let private_alpha = mk("private/alpha");
+        let skill = |name: &str, dir: &Path| ResolvedSkill {
+            name: name.to_owned(),
+            dir: dir.to_path_buf(),
+        };
+        let split = split_native(
+            &[
+                skill("commit", &other_commit),
+                skill("diagnose", &private_diag),
+                skill("alpha", &private_alpha),
+            ],
+            &[root.join("missing"), root.join("native")],
+        );
+        assert_eq!(split.pass, [skill("alpha", &private_alpha)]);
+        assert_eq!(
+            split.native,
+            [
+                skill("commit", &other_commit),
+                skill("diagnose", &private_diag)
+            ]
+        );
+        // 软链到同一份源不算覆盖；内容不同的同名私有 skill 算。
+        assert_eq!(
+            split.shadowed,
+            [(skill("diagnose", &private_diag), native_diag)]
+        );
     }
 }
