@@ -970,7 +970,7 @@ DESIGN 第 18 条。用户 2026-11-24 的需求：在网页 / 桌面外壳里一
 
 #### 当前是哪个系统
 
-只装到 crew 所在系统里的 agent（DESIGN 第 14、18 条）。新模块 `src/host.rs`：`host::describe(os, osrelease, wsl_distro) -> Host`（纯函数，Linux 上也测 Windows、macOS、WSL 的分支），`Host { os: "linux" | "macos" | "windows", label, home }`；`label` 为 `Linux`、`macOS`、`Windows`，或 WSL 时的 `WSL · <WSL_DISTRO_NAME>`（内核版本串含 `microsoft` 判为 WSL，和 `src/serve/open.rs` 同一规则；变量缺失时写 `WSL`）。调用处传 `std::env::consts::OS`、`/proc/sys/kernel/osrelease` 的内容、`WSL_DISTRO_NAME`。
+只装到 crew 所在系统里的 agent（DESIGN 第 14、18 条）。新模块 `src/host.rs`：`host::describe(os, osrelease, wsl_distro, home) -> Host`（纯函数，Linux 上也测 Windows、macOS、WSL 的分支），`Host { os: "linux" | "macos" | "windows", label, home }`；`label` 为 `Linux`、`macOS`、`Windows`，或 WSL 时的 `WSL · <WSL_DISTRO_NAME>`（内核版本串含 `microsoft` 判为 WSL，和 `src/serve/open.rs` 同一规则；变量缺失时写 `WSL`）。调用处传 `std::env::consts::OS`、`/proc/sys/kernel/osrelease` 的内容、`WSL_DISTRO_NAME` 和 `std::env::home_dir()`；`host::current(home)` 把前三项从进程环境读好。
 
 - CLI 的人读输出第一行是 `系统：<label>（<home>）`；`--json` 的 `host` 字段同样给出。
 - 网页 Skill 页顶部固定一行：「这里的安装只作用于 **WSL · Ubuntu**（`/home/u`）里的 claude、codex、pi。Windows 上的 agent 要用原生 Windows 版 crew 安装：在桌面外壳的托盘菜单里切换到「本机」后再装一次。」原生 Windows 上反过来说 WSL。路径一律显示绝对路径，Windows 上是 `C:\Users\…`，WSL 上是 `/home/…`，用户一眼能分出是哪边。
