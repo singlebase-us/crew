@@ -241,7 +241,11 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
         let user_home = user_home()?;
         let resolver = Resolver::from_config(home.staff(staff).skills_dir(), &config, &user_home);
         for entry in skills {
-            resolver.resolve(entry)?;
+            // 与 mcp 同理：库里“没有定义”归为 NotFound，但在网页请求里它是请求体写错了
+            // 名字，按 400 报，不让前端误以为员工本身不存在（404）。CLI 仍用 NotFound。
+            resolver
+                .resolve(entry)
+                .map_err(|e| Error::invalid(e.message(), e.hint()))?;
         }
     }
     if !mcp.is_empty() {
@@ -470,6 +474,32 @@ mod tests {
         let saved = edit_profile(&f.home, &f.name(), good, &v0).unwrap();
         assert_eq!(saved.mcp, vec!["notes".to_owned(), "jira".to_owned()]);
         assert_eq!(Profile::load(&path).unwrap().mcp, saved.mcp);
+    }
+
+    #[test]
+    fn edit_profile_unknown_skill_is_invalid() {
+        let f = fixture();
+        let path = f.home.staff(&f.name()).profile_toml();
+        let v0 = version::of_file(&path).unwrap();
+        let before = f.read("profile.toml");
+        // 只搜员工私有 skills/，不落到真实的 home。
+        std::fs::write(f.home.config_toml(), "skill_paths = []\n").unwrap();
+
+        let mut bad = edit();
+        bad.skills = vec!["ghost".to_owned()];
+        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert!(err.message().contains("ghost"), "{}", err.message());
+        assert!(err.hint().contains("SKILL.md"), "{}", err.hint());
+        assert_eq!(f.read("profile.toml"), before);
+
+        let private = f.home.staff(&f.name()).skills_dir().join("alpha");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(private.join("SKILL.md"), "# alpha\n").unwrap();
+        let mut good = edit();
+        good.skills = vec!["alpha".to_owned()];
+        let saved = edit_profile(&f.home, &f.name(), good, &v0).unwrap();
+        assert_eq!(saved.skills, vec!["alpha".to_owned()]);
     }
 
     #[test]
