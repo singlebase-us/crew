@@ -97,8 +97,25 @@ pub fn list_crew_instances() -> Result<Value> {
 
 /// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
 /// 归档员工前用它确认没有在岗实例。
+/// 远端机器的终端不算（[`is_remote_address`]）：那边是另一份数据，不挡本机的归档。
 pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
-    list_labeled_with(&program(), &format!("crew.staff={staff}"), &[])
+    list_staff_instances_with(&program(), staff, &[])
+}
+
+fn list_staff_instances_with(
+    program: &Path,
+    staff: &StaffName,
+    envs: &[(&str, &str)],
+) -> Result<Value> {
+    let mut value = list_labeled_with(program, &format!("crew.staff={staff}"), envs)?;
+    if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| {
+            !t.get("address")
+                .and_then(Value::as_str)
+                .is_some_and(is_remote_address)
+        });
+    }
+    Ok(value)
 }
 
 /// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
@@ -509,6 +526,21 @@ mod tests {
         assert_eq!(
             String::from_utf8_lossy(&bytes),
             "ls\0--json\0--label\0crew.staff=fe-dev\0__CALL__\0"
+        );
+    }
+
+    #[test]
+    fn staff_instances_skip_remote_terminals() {
+        let reply = r#"{"terminals":[{"address":"t3","name":"fe-dev-app"},{"address":"wsl/t1","name":"fe-dev-app"}]}"#;
+        let value = list_staff_instances_with(
+            &fake_hc(),
+            &StaffName::parse("fe-dev").unwrap(),
+            &[("FAKE_HC_LS_REPLY", reply)],
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"terminals": [{"address": "t3", "name": "fe-dev-app"}]})
         );
     }
 

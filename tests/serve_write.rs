@@ -823,6 +823,29 @@ fn archive_refused_with_live_instance() {
     );
 }
 
+/// 远端机器（`address` 含 `/`，例如连上的 WSL core）的同名员工实例是另一份数据，
+/// 不挡本机的归档（PLAN §4.11 第 4 项）。
+#[test]
+fn archive_ignores_remote_machine_instance() {
+    let mut sb = sandbox();
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"wsl/t3","name":"glob-repo","status":"working"}]}"#,
+    );
+    let serve = Serve::start(&sb);
+    ok(
+        serve.write(
+            "DELETE",
+            "/api/staff/glob",
+            &json!({ "confirm": "glob" }),
+            None,
+        ),
+        200,
+    );
+    assert_eq!(archived_dirs(&sb).len(), 1);
+    assert!(!sb.crew_home().join("staff/glob").exists());
+}
+
 #[test]
 fn archive_moves_dir_and_hides_from_list() {
     let sb = sandbox();
