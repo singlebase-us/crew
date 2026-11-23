@@ -14,6 +14,7 @@ pub mod hc;
 pub mod hire;
 pub mod home;
 pub mod lint;
+pub mod markdown;
 pub mod mcp;
 pub mod memlog;
 pub mod memory;
@@ -25,5 +26,7 @@ pub mod secrets;
 pub mod serve;
 pub mod skills;
 pub mod staff;
+pub mod staff_edit;
+pub mod version;
 
 pub use error::{Error, ErrorKind, Result};

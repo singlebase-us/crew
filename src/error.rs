@@ -28,6 +28,8 @@ pub enum ErrorKind {
     External,
     /// 读写 crew 自己的数据文件失败。
     Io,
+    /// 编辑基于的版本已过期：文件或条目在读取之后被别处改过。重新读取后再决定是否覆盖。
+    Conflict,
 }
 
 impl ErrorKind {
@@ -38,7 +40,8 @@ impl ErrorKind {
             | ErrorKind::NotFound
             | ErrorKind::Refused
             | ErrorKind::Busy
-            | ErrorKind::Io => 1,
+            | ErrorKind::Io
+            | ErrorKind::Conflict => 1,
             ErrorKind::Usage => 2,
             ErrorKind::External => 3,
         }
@@ -79,6 +82,10 @@ impl Error {
 
     pub fn busy(message: impl Into<String>, hint: impl Into<String>) -> Self {
         Self::new(ErrorKind::Busy, message, hint)
+    }
+
+    pub fn conflict(message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Conflict, message, hint)
     }
 
     pub fn usage(message: impl Into<String>, hint: impl Into<String>) -> Self {
@@ -176,6 +183,7 @@ mod tests {
         assert_eq!(ErrorKind::Refused.exit_code(), 1);
         assert_eq!(ErrorKind::Busy.exit_code(), 1);
         assert_eq!(ErrorKind::Io.exit_code(), 1);
+        assert_eq!(ErrorKind::Conflict.exit_code(), 1);
         assert_eq!(ErrorKind::Usage.exit_code(), 2);
         assert_eq!(ErrorKind::External.exit_code(), 3);
     }

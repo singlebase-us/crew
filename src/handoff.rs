@@ -144,14 +144,21 @@ pub fn save(
     save_with(paths, lock, project, source, fsutil::write_atomic)
 }
 
-/// `write` 是原子写函数；测试注入失败用，生产代码固定传 `fsutil::write_atomic`。
-fn save_with(
+/// 同 [`save`]，但先在锁内核对当前交接文件的版本号（[`crate::version`]）：与 `expected`
+/// 不同就返回 `Conflict`，什么都不写。新建交接时传 [`crate::version::ABSENT`]。
+pub fn save_if(
     paths: &StaffPaths,
     lock: &StaffLock,
     project: &Project,
     source: &str,
-    mut write: impl FnMut(&Path, &[u8]) -> Result<()>,
+    expected: &str,
 ) -> Result<Written> {
+    check_lock(paths, lock)?;
+    crate::version::check(&paths.handoff(project.key())?, expected, "交接")?;
+    save(paths, lock, project, source)
+}
+
+fn check_lock(paths: &StaffPaths, lock: &StaffLock) -> Result<()> {
     if lock.path() != paths.lock_file() {
         return Err(Error::usage(
             format!(
@@ -162,6 +169,18 @@ fn save_with(
             "这是 crew 的内部错误：先对同一个员工 StaffLock::acquire 再写交接",
         ));
     }
+    Ok(())
+}
+
+/// `write` 是原子写函数；测试注入失败用，生产代码固定传 `fsutil::write_atomic`。
+fn save_with(
+    paths: &StaffPaths,
+    lock: &StaffLock,
+    project: &Project,
+    source: &str,
+    mut write: impl FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<Written> {
+    check_lock(paths, lock)?;
     let prepared = prepare(source)?;
     let current = paths.handoff(project.key())?;
     let prev = paths.handoff_prev(project.key())?;
@@ -609,5 +628,36 @@ mod tests {
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
         assert!(err.message().contains("8001"), "{}", err.message());
         assert!(!f.paths.handoff(f.project.key()).unwrap().exists());
+    }
+
+    #[test]
+    fn save_if_checks_version_under_lock() {
+        let f = fixture();
+        let current = f.paths.handoff(f.project.key()).unwrap();
+        save_if(
+            &f.paths,
+            &f.lock,
+            &f.project,
+            "第一版。",
+            crate::version::ABSENT,
+        )
+        .unwrap();
+        let first = std::fs::read(&current).unwrap();
+
+        let err = save_if(
+            &f.paths,
+            &f.lock,
+            &f.project,
+            "第二版。",
+            crate::version::ABSENT,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Conflict);
+        assert_eq!(std::fs::read(&current).unwrap(), first);
+        assert!(!f.paths.handoff_prev(f.project.key()).unwrap().exists());
+
+        let v1 = crate::version::of_bytes(&first);
+        let written = save_if(&f.paths, &f.lock, &f.project, "第二版。", &v1).unwrap();
+        assert!(written.rotated);
     }
 }

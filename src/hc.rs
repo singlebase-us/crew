@@ -4,6 +4,7 @@
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv）留在 `run.rs`。
 
 use crate::error::{Error, Result};
+use crate::home::StaffName;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -94,8 +95,18 @@ pub fn list_crew_instances() -> Result<Value> {
     list_crew_instances_with(&program(), &[])
 }
 
+/// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
+/// 归档员工前用它确认没有在岗实例。
+pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
+    list_labeled_with(&program(), &format!("crew.staff={staff}"), &[])
+}
+
 fn list_crew_instances_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
-    let args = ["ls", "--json", "--label", "crew=1"].map(str::to_owned);
+    list_labeled_with(program, "crew=1", envs)
+}
+
+fn list_labeled_with(program: &Path, label: &str, envs: &[(&str, &str)]) -> Result<Value> {
+    let args = ["ls", "--json", "--label", label].map(str::to_owned);
     let output = invoke(program, &args, envs)?;
     let value = parse_last_json_line(&output)?;
     if !value.get("terminals").is_some_and(Value::is_array) {
@@ -386,6 +397,24 @@ mod tests {
         assert_eq!(
             String::from_utf8_lossy(&bytes),
             "ls\0--json\0--label\0crew=1\0__CALL__\0"
+        );
+    }
+
+    #[test]
+    fn staff_instances_filter_by_staff_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let value = list_labeled_with(
+            &fake_hc(),
+            "crew.staff=fe-dev",
+            &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        )
+        .unwrap();
+        assert_eq!(value, serde_json::json!({"terminals": []}));
+        let bytes = std::fs::read(&log).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "ls\0--json\0--label\0crew.staff=fe-dev\0__CALL__\0"
         );
     }
 

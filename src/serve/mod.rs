@@ -215,7 +215,7 @@ fn status_for(kind: ErrorKind) -> u16 {
     match kind {
         ErrorKind::NotFound => 404,
         ErrorKind::Invalid | ErrorKind::Usage => 400,
-        ErrorKind::Refused => 409,
+        ErrorKind::Refused | ErrorKind::Conflict => 409,
         ErrorKind::External => 502,
         ErrorKind::Busy | ErrorKind::Io => 500,
     }
