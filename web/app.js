@@ -87,13 +87,26 @@ function showBanner(text) {
   b.hidden = false;
 }
 
+// level: "ok"（默认）或 "err"。成功提示自动消失；错误要人读完长 hint，不自动消失，
+// 由关闭按钮或下一次提示替换。role/aria-live 跟着级别换，屏幕阅读器才会打断播报错误。
 let toastTimer = null;
-function notify(text) {
+function notify(text, level = "ok") {
   const t = $("toast");
-  t.textContent = text;
-  t.hidden = false;
+  const err = level === "err";
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  t.classList.toggle("err", err);
+  t.setAttribute("role", err ? "alert" : "status");
+  t.setAttribute("aria-live", err ? "assertive" : "polite");
+  $("toast-close").hidden = !err;
+  // 先让提示框可见再写文字：live region 隐藏时改内容不会被播报，可见之后的那次变化才算新消息。
+  t.hidden = false;
+  $("toast-msg").textContent = text;
+  if (!err) toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  $("toast").hidden = true;
 }
 
 // ---- 弹层 ----
@@ -808,7 +821,7 @@ const linkClicks = CM.EditorView.domEventHandlers({
     e.preventDefault();
     const href = el.getAttribute("data-href");
     if (isHttp(href)) window.open(href, "_blank", "noopener,noreferrer");
-    else notify("只能打开 http / https 链接");
+    else notify("只能打开 http / https 链接", "err");
     return true;
   },
 });
@@ -1497,7 +1510,7 @@ function notifySkillResults(results) {
   const label = (r) => (results.length > 1 ? `${r.path}：` : "");
   const refused = results.filter((r) => r.error);
   if (refused.length) {
-    notify(refused.map((r) => `${label(r)}${r.error}${r.hint ? `（提示：${r.hint}）` : ""}`).join("；"));
+    notify(refused.map((r) => `${label(r)}${r.error}${r.hint ? `（提示：${r.hint}）` : ""}`).join("；"), "err");
     return;
   }
   notify(results.map((r) => `${label(r)}${SKILL_ACTION[r.action] || r.action}`).join("；"));
@@ -1517,7 +1530,7 @@ function applySkillResults(results) {
 }
 
 function skillErrorToast(e) {
-  notify(`${e.message}${e.hint ? `。提示：${e.hint}` : ""}`);
+  notify(`${e.message}${e.hint ? `。提示：${e.hint}` : ""}`, "err");
 }
 
 // agents = null 表示「检测到的 / 所有带 crew 标记的」，由服务端决定（PLAN §4.13）。
@@ -1591,6 +1604,7 @@ async function boot() {
     else location.hash = "#skills";
   });
   $("search").addEventListener("input", renderStaff);
+  $("toast-close").addEventListener("click", hideToast);
   $("lint-badge").addEventListener("click", () => { state.tab = "lint"; renderDetail(); });
   window.addEventListener("hashchange", routeHash);
   window.addEventListener("beforeunload", (e) => {
