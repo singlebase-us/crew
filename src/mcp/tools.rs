@@ -364,11 +364,11 @@ fn absolute_project(raw: &str) -> Result<String> {
             "改用绝对路径，或在一个存在的目录下调用工具",
         )
     })?;
-    Ok(absolute
-        .canonicalize()
-        .unwrap_or(absolute)
-        .to_string_lossy()
-        .into_owned())
+    Ok(
+        crate::project::native_root(&absolute.canonicalize().unwrap_or(absolute))
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 #[derive(Debug, Deserialize)]

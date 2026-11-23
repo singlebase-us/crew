@@ -172,7 +172,9 @@ fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
     };
     let absolute = std::path::absolute(&expanded)
         .map_err(|e| crew::Error::io("解析路径", &expanded, e, "改用绝对路径后重试"))?;
-    Ok(absolute.canonicalize().unwrap_or(absolute))
+    Ok(crew::project::native_root(
+        &absolute.canonicalize().unwrap_or(absolute),
+    ))
 }
 
 fn parse_date(s: &str) -> Result<NaiveDate, String> {

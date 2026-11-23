@@ -75,7 +75,8 @@ impl Environment {
             )
         })?;
         // 规范化：员工按这个路径调用 crew mem，软链被删或改指向时不受影响。
-        let crew_exe = exe.canonicalize().unwrap_or(exe);
+        // Windows 上去掉 canonicalize 加的 `\\?\`：员工在 shell 里照抄这个路径，很多工具不认该前缀。
+        let crew_exe = crate::project::native_root(&exe.canonicalize().unwrap_or(exe));
         let agent_overrides = AgentKind::ALL
             .iter()
             .filter_map(|kind| {

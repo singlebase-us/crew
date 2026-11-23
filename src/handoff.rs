@@ -279,7 +279,7 @@ pub fn parse(text: &str, expected_root: &Path) -> Result<Handoff> {
         })?;
     let stored_root = normalize_root(Path::new(stored.trim()));
     let expected_root = normalize_root(expected_root);
-    if stored_root != expected_root {
+    if !crate::project::same_path(&stored_root, &expected_root) {
         return Err(Error::refused(
             format!(
                 "交接文件属于项目 {}，与当前项目 {} 的 key 相同；拒绝注入",
@@ -304,8 +304,9 @@ fn render(project_root: &Path, body: &str) -> String {
 }
 
 fn normalize_root(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+    let resolved = std::fs::canonicalize(path)
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    crate::project::native_root(&resolved)
 }
 
 fn is_empty_marker(line: &str) -> bool {
