@@ -1,14 +1,6 @@
-use crew::home::{CrewHome, StaffName, StaffPaths};
-use crew::memory::Memory;
-use crew::profile::{Agent, Profile, Scope};
+use crew::home::{CrewHome, StaffName};
 use crew::project::Project;
-use serde_json::json;
-
-struct Available {
-    profile: Profile,
-    paths: StaffPaths,
-    memory: Memory,
-}
+use crew::staff::{self, agent_name, scope_name};
 
 pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
@@ -26,45 +18,12 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     }
 
     let requested = name.map(StaffName::parse).transpose()?;
-    let mut staff = Vec::new();
-    for (profile_path, profile) in Profile::load_all(&home)? {
-        let Ok(profile) = profile else { continue };
-        if !profile.available_in(&project) {
-            continue;
-        }
-        let dir_name = profile_path
-            .parent()
-            .and_then(|dir| dir.file_name())
-            .and_then(|dir| dir.to_str())
-            .unwrap_or(&profile.name);
-        let Ok(staff_name) = StaffName::parse(dir_name) else {
-            continue;
-        };
-        let paths = home.staff(&staff_name);
-        let memory = Memory::load(&paths.memory_toml())?;
-        staff.push(Available {
-            profile,
-            paths,
-            memory,
-        });
-    }
+    let staff = staff::available(&home, &project)?;
 
     match requested {
         None => {
             if json {
-                let rows: Vec<_> = staff
-                    .iter()
-                    .map(|entry| {
-                        json!({
-                            "name": entry.profile.name,
-                            "title": entry.profile.title,
-                            "agent": agent_name(entry.profile.agent),
-                            "scope": scope_name(entry.profile.scope),
-                            "memory_entries": entry.memory.entries.len(),
-                        })
-                    })
-                    .collect();
-                print_json(&serde_json::Value::Array(rows))?;
+                print_json(&staff::list_json(&staff))?;
             } else {
                 for entry in &staff {
                     println!(
@@ -79,41 +38,11 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
             }
         }
         Some(name) => {
-            let Some(entry) = staff
-                .iter()
-                .find(|entry| entry.profile.name == name.as_str())
-            else {
-                return Err(crew::Error::not_found(
-                    format!("员工 {name} 在 {} 不可用", project.cwd().display()),
-                    "用 crew staff 查看本目录可用的员工，或在 profile.toml 的 projects 里加上这个路径",
-                ));
-            };
-            let handoff = entry.paths.handoff(project.key())?;
-            let has_handoff = handoff.is_file();
-            let handoff_file = handoff
-                .strip_prefix(home.root())
-                .unwrap_or(&handoff)
-                .display()
-                .to_string();
-
+            let entry = staff::find(&staff, &name, &project)?;
             if json {
-                let profile = &entry.profile;
-                print_json(&json!({
-                    "name": profile.name,
-                    "title": profile.title,
-                    "agent": agent_name(profile.agent),
-                    "model": profile.model,
-                    "reviews_to": profile.reviews_to,
-                    "scope": scope_name(profile.scope),
-                    "projects": profile.projects,
-                    "skills": profile.skills,
-                    "args": profile.args,
-                    "memory_entries": entry.memory.entries.len(),
-                    "memory_chars": entry.memory.quota().chars,
-                    "handoff": has_handoff,
-                    "handoff_file": has_handoff.then_some(handoff_file),
-                }))?;
+                print_json(&staff::detail_json(&home, &project, entry)?)?;
             } else {
+                let handoff = entry.paths.handoff(project.key())?;
                 let profile = &entry.profile;
                 println!("员工：{}", profile.name);
                 println!("头衔：{}", profile.title);
@@ -133,8 +62,9 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
                     entry.memory.entries.len(),
                     entry.memory.quota().chars
                 );
-                if has_handoff {
-                    println!("交接：有（{handoff_file}）");
+                if handoff.is_file() {
+                    let handoff_file = handoff.strip_prefix(home.root()).unwrap_or(&handoff);
+                    println!("交接：有（{}）", handoff_file.display());
                 } else {
                     println!("交接：无");
                 }
@@ -142,21 +72,6 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
         }
     }
     Ok(())
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Pi => "pi",
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-    }
-}
-
-fn scope_name(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Global => "global",
-        Scope::Project => "project",
-    }
 }
 
 fn join_or_none(items: &[String]) -> String {

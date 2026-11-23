@@ -199,6 +199,13 @@ fn save_with(
     })
 }
 
+/// 当前项目交接文件的原文（含头部行），供只读展示；不存在返回 `None`。
+/// 头部校验与注入相同：key 撞车时文件可能属于另一个项目，不能当成本项目的交接给人看。
+pub fn read_raw(paths: &StaffPaths, project: &Project) -> Result<Option<String>> {
+    let path = paths.handoff(project.key())?;
+    read_existing(&path, project.root())
+}
+
 /// 读出现有交接的原文；不存在返回 `None`。key 撞车时现有文件可能属于另一个路径，
 /// 所以同样校验头部，避免把别人的交接轮转成 `.prev.md` 后覆盖掉。
 fn read_existing(path: &Path, project_root: &Path) -> Result<Option<String>> {

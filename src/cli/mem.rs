@@ -7,7 +7,7 @@ use crew::home::{CrewHome, StaffName};
 use crew::memlog::{self, Actor, Applied, Log};
 use crew::memory::{self, Entry, Memory, NewEntry};
 use crew::project::Project;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Args)]
@@ -194,22 +194,7 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
         .collect();
 
     if json {
-        let rows: Vec<Value> = shown
-            .iter()
-            .map(|e| {
-                json!({
-                    "id": e.id,
-                    "text": e.text,
-                    "project": e.project,
-                    "source": e.source,
-                    "created": e.created.to_string(),
-                    "until": e.until.map(|d| d.to_string()),
-                    "pinned": e.pinned,
-                    "injected": injected.contains(&e.id.as_str()),
-                })
-            })
-            .collect();
-        return print_json(&Value::Array(rows));
+        return print_json(&crew::staff::memory_json(memory, project, all));
     }
     for e in shown {
         let mut tags = Vec::new();

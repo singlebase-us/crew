@@ -23,5 +23,6 @@ pub mod prompt;
 pub mod run;
 pub mod secrets;
 pub mod skills;
+pub mod staff;
 
 pub use error::{Error, ErrorKind, Result};
