@@ -592,6 +592,49 @@ fn profile_edit_unknown_mcp_refused() {
 }
 
 #[test]
+fn profile_edit_unknown_skill_refused_400() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob"));
+    let before = read(&sb, "staff/glob/profile.toml");
+    // skill 未定义是请求体写错了名字，按 400 报，不让前端误以为员工不存在（404）。
+    for value in [
+        json!(["ghost"]),
+        json!(["commit", "ghost"]),
+        json!(["Bad Name"]),
+    ] {
+        let mut body = edit_body();
+        body["skills"] = value;
+        let res = serve.write("PUT", "/api/staff/glob", &body, Some(&v0));
+        res.assert_rejected(400);
+    }
+    let mut body = edit_body();
+    body["skills"] = json!(["ghost"]);
+    let res = serve
+        .write("PUT", "/api/staff/glob", &body, Some(&v0))
+        .json();
+    assert!(res["error"].as_str().unwrap().contains("ghost"), "{res}");
+    assert!(res["hint"].as_str().unwrap().contains("SKILL.md"), "{res}");
+    assert_eq!(read(&sb, "staff/glob/profile.toml"), before);
+
+    // 能解析的名字照常写入，并出现在 CLI 输出里。
+    std::fs::create_dir_all(sb.home().join(".agents/skills/commit")).unwrap();
+    std::fs::write(
+        sb.home().join(".agents/skills/commit/SKILL.md"),
+        "# commit\n",
+    )
+    .unwrap();
+    let mut body = edit_body();
+    body["skills"] = json!(["commit", " "]);
+    let detail = ok(serve.write("PUT", "/api/staff/glob", &body, Some(&v0)), 200);
+    assert_eq!(detail["skills"], json!(["commit"]));
+    assert_eq!(
+        cli_json(&sb, &["staff", "glob", "--json"])["skills"],
+        json!(["commit"])
+    );
+}
+
+#[test]
 fn profile_edit_writes_mcp_visible_in_cli() {
     let sb = sandbox();
     sb.write_crew_file(
@@ -719,6 +762,25 @@ fn hire_unknown_mcp_refused() {
     res.assert_rejected(400);
     assert!(
         res.json()["hint"].as_str().unwrap().contains("[mcp.nope]"),
+        "{}",
+        res.body
+    );
+    assert!(!sb.crew_home().join("staff/ops").exists());
+}
+
+#[test]
+fn hire_unknown_skill_refused_400() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let res = serve.write(
+        "POST",
+        "/api/staff",
+        &json!({ "name": "ops", "agent": "pi", "title": "运维", "skills": ["ghost"] }),
+        None,
+    );
+    res.assert_rejected(400);
+    assert!(
+        res.json()["hint"].as_str().unwrap().contains("SKILL.md"),
         "{}",
         res.body
     );
