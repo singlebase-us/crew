@@ -181,11 +181,52 @@ fn token_query_sets_cookie_and_redirects() {
         page.header("content-type"),
         Some("text/html; charset=utf-8")
     );
+    // 首页的 CSP 多一个每次响应都不同的 style nonce（PLAN §4.9），页面 meta 里是同一个值。
+    let csp = page.header("content-security-policy").unwrap_or_default();
+    let nonce = csp
+        .strip_prefix("default-src 'self'; style-src 'self' 'nonce-")
+        .and_then(|rest| rest.strip_suffix('\''))
+        .unwrap_or_else(|| panic!("首页 CSP 不对：{csp}"));
+    assert_eq!(nonce.len(), 32, "{csp}");
+    assert!(nonce.bytes().all(|b| b.is_ascii_hexdigit()), "{csp}");
+    assert!(
+        page.body.contains(&format!(
+            "<meta name=\"crew-style-nonce\" content=\"{nonce}\">"
+        )),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("__CREW_STYLE_NONCE__"), "{}", page.body);
+    assert!(page.body.contains("/app.js"), "{}", page.body);
+    let again = serve.request("GET", "/", &[("Host", &host), ("Cookie", &jar)]);
+    assert_ne!(again.header("content-security-policy"), Some(csp));
+}
+
+#[test]
+fn vendor_bundle_served_with_js_content_type() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let res = serve.get("/vendor/codemirror.js");
+    assert_eq!(res.status, 200);
     assert_eq!(
-        page.header("content-security-policy"),
+        res.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(
+        res.header("content-security-policy"),
         Some("default-src 'self'")
     );
-    assert!(page.body.contains("/app.js"), "{}", page.body);
+    let bundle = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor/codemirror.js"),
+    )
+    .expect("读 web/vendor/codemirror.js");
+    assert_eq!(res.body.len(), bundle.len());
+    assert!(res.body == bundle, "响应体与 web/vendor/codemirror.js 不同");
+    // 同样要 token。
+    let host = serve.host();
+    serve
+        .request("GET", "/vendor/codemirror.js", &[("Host", &host)])
+        .assert_rejected(401);
 }
 
 #[test]

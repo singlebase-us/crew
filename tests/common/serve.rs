@@ -139,22 +139,36 @@ pub struct Response {
 
 impl Response {
     pub fn parse(raw: &[u8]) -> Response {
-        let text = String::from_utf8(raw.to_vec()).expect("响应是 UTF-8");
-        let (head, body) = text.split_once("\r\n\r\n").expect("响应有头和体");
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("响应有头和体");
+        let head = std::str::from_utf8(&raw[..split]).expect("响应头是 UTF-8");
+        let body = &raw[split + 4..];
         let mut lines = head.split("\r\n");
         let status = lines
             .next()
             .and_then(|l| l.split(' ').nth(1))
             .and_then(|s| s.parse().ok())
             .expect("状态行");
-        let headers = lines
+        let headers: Vec<(String, String)> = lines
             .filter_map(|l| l.split_once(':'))
             .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
             .collect();
+        // tiny_http 对 32 KiB 以上的响应体用分块传输（如 /vendor/codemirror.js）。
+        let chunked = headers
+            .iter()
+            .any(|(k, v)| k == "transfer-encoding" && v.eq_ignore_ascii_case("chunked"));
+        let body = if chunked {
+            dechunk(body)
+        } else {
+            body.to_vec()
+        };
+        let body = String::from_utf8(body).expect("响应体是 UTF-8");
         Response {
             status,
             headers,
-            body: body.to_owned(),
+            body,
         }
     }
 
@@ -182,5 +196,28 @@ impl Response {
             body["hint"].as_str().is_some_and(|s| !s.is_empty()),
             "{body}"
         );
+    }
+}
+
+/// 解码 `Transfer-Encoding: chunked` 的响应体（块大小是十六进制，块之间以 CRLF 分隔）。
+/// 按字节处理：块边界可能落在多字节字符中间。
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let eol = rest
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .expect("分块大小行");
+        let line = std::str::from_utf8(&rest[..eol]).expect("分块大小行是 ASCII");
+        let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+            .expect("分块大小是十六进制");
+        let data = &rest[eol + 2..];
+        if size == 0 {
+            return out;
+        }
+        out.extend_from_slice(&data[..size]);
+        rest = data[size..]
+            .strip_prefix(b"\r\n")
+            .expect("分块以 CRLF 结尾");
     }
 }

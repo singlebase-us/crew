@@ -2,7 +2,7 @@
 //!
 //! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构、交接读取
 //! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::instances`）。同步 `tiny_http`，单线程逐个处理请求：
-//! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.8。
+//! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.9。
 
 pub mod guard;
 pub mod open;
@@ -28,12 +28,15 @@ use std::io::Read;
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 const APP_CSS: &str = include_str!("../../web/app.css");
 const APP_JS: &str = include_str!("../../web/app.js");
+/// CodeMirror 6 的 vendoring 产物（PLAN §4.9），由 scripts/vendor-codemirror.sh 生成。
+const CODEMIRROR_JS: &str = include_str!("../../web/vendor/codemirror.js");
 
 const JSON: &str = "application/json; charset=utf-8";
 const MARKDOWN: &str = "text/markdown; charset=utf-8";
 
 /// 每个响应都带的头：不缓存（数据随时会变、token 不进缓存）、不嗅探类型、
 /// 不带 Referer（首次地址里有 token）、只允许本源资源（前端无内联脚本、无 CDN）。
+/// 首页另有带 style nonce 的 CSP，见 `index_page`。
 const COMMON_HEADERS: &[(&str, &str)] = &[
     ("Cache-Control", "no-store"),
     ("X-Content-Type-Options", "nosniff"),
@@ -211,9 +214,12 @@ impl Server {
     fn route(&self, req: &Req<'_>) -> Result<Reply> {
         use tiny_http::Method::{Get, Post};
         match (&req.method, req.path) {
-            (Get, "/" | "/index.html") => Ok(Reply::text("text/html; charset=utf-8", INDEX_HTML)),
+            (Get, "/" | "/index.html") => index_page(),
             (Get, "/app.css") => Ok(Reply::text("text/css; charset=utf-8", APP_CSS)),
             (Get, "/app.js") => Ok(Reply::text("text/javascript; charset=utf-8", APP_JS)),
+            (Get, "/vendor/codemirror.js") => {
+                Ok(Reply::text("text/javascript; charset=utf-8", CODEMIRROR_JS))
+            }
             (Get, "/api/staff") => {
                 let all = staff::available(&self.home, &self.project)?;
                 Reply::json(&staff::list_json(&all))
@@ -236,6 +242,7 @@ impl Server {
                     "/" | "/index.html"
                         | "/app.css"
                         | "/app.js"
+                        | "/vendor/codemirror.js"
                         | "/api/staff"
                         | "/api/lint"
                         | "/api/instances"
@@ -640,6 +647,22 @@ fn status_for(kind: ErrorKind) -> u16 {
     }
 }
 
+/// index.html 里 nonce 的占位符；每次响应换成新的随机值。
+const NONCE_SLOT: &str = "__CREW_STYLE_NONCE__";
+
+/// 首页。CodeMirror 6 的样式经 style-mod 写进一个 `<style>` 元素（`adoptedStyleSheets`
+/// 只用于 shadow root），`default-src 'self'` 会拦掉它。CSP 不加 `'unsafe-inline'`，而是
+/// 每次响应生成一个 nonce：写进 `style-src` 和页面的 `<meta name="crew-style-nonce">`，
+/// app.js 经 `EditorView.cspNonce` 交给 CodeMirror（PLAN §4.9）。nonce 不放行行内 style 属性。
+fn index_page() -> Result<Reply> {
+    let nonce = token::nonce()?;
+    let html = INDEX_HTML.replace(NONCE_SLOT, &nonce);
+    Ok(Reply::text("text/html; charset=utf-8", &html).header(
+        "Content-Security-Policy",
+        format!("default-src 'self'; style-src 'self' 'nonce-{nonce}'"),
+    ))
+}
+
 struct Reply {
     status: u16,
     content_type: &'static str,
@@ -705,8 +728,15 @@ impl Reply {
 
     fn into_response(self) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
         let mut response = tiny_http::Response::from_data(self.body).with_status_code(self.status);
+        // 响应自己设了同名头（首页的 CSP）就不再加公共的那个。
         let fixed = COMMON_HEADERS
             .iter()
+            .filter(|(k, _)| {
+                !self
+                    .headers
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(k))
+            })
             .map(|&(k, v)| (k, v))
             .chain([("Content-Type", self.content_type)]);
         let extra = self.headers.iter().map(|(k, v)| (*k, v.as_str()));
