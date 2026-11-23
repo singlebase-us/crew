@@ -9,7 +9,7 @@ use crate::home::{CrewHome, StaffName, StaffPaths};
 use crate::memory::Memory;
 use crate::profile::Profile;
 use crate::secrets;
-use crate::skills::{Resolver, SKILL_FILE, is_valid_skill_name};
+use crate::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::Path;
@@ -165,6 +165,24 @@ fn check_staff(
                         format!("skill 绝对路径的目录名 {shown:?} 不合法"),
                         "目录名须匹配 ^[a-z0-9][a-z0-9_-]{0,31}$；改目录名后同步 profile.toml 的 skills",
                     ));
+                }
+            }
+        }
+
+        // 每个 skill 只读一次（DESIGN 第 11 条）：被 agent 自带同名 skill 覆盖的要报；
+        // codex 传不了参数，它自己发现不了的 skill 也要报。私有 skill 也算在内。
+        if let Ok(resolved) = resolver.resolve_all(&profile.skills) {
+            let kind = agent::AgentKind::from(profile.agent);
+            let native_dirs = kind.native_skill_dirs(user_home);
+            let split = skills::split_native(&resolved, &native_dirs);
+            for (skill, native) in &split.shadowed {
+                let (message, hint) = skills::shadowed_message(skill, native);
+                findings.push(Finding::new(relative(home, &profile_path), message, hint));
+            }
+            if !kind.fixed_skills() {
+                for skill in &split.pass {
+                    let err = skills::unloadable(kind.name(), skill, &native_dirs);
+                    findings.push(Finding::from_error(relative(home, &profile_path), &err));
                 }
             }
         }

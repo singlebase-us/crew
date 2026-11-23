@@ -1,5 +1,5 @@
 //! pi 的启动参数（`pi --help`，pi 1.6）：
-//! `--append-system-prompt <text>`、`--model <pattern>`、`--no-skills`、`--skill <path>`，
+//! `--append-system-prompt <text>`、`--model <pattern>`、`--skill <path>`，
 //! `--` 之后是消息（否则以 `@` 开头的消息会被当成文件）。
 
 use super::{Ctx, Launch, Prompt, base, utf8};
@@ -17,8 +17,7 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push("--model".to_owned());
         l.args.push(model.clone());
     }
-    // 固定 skill（Q10）：先关掉自动发现，再逐个加载；没有 skill 时员工就不带 skill。
-    l.args.push("--no-skills".to_owned());
+    // 固定 skill（Q10、DESIGN 第 11 条）：追加在 pi 自动发现的 skill 之上，不加 --no-skills。
     for skill in ctx.skills {
         l.args.push("--skill".to_owned());
         l.args.push(utf8(&skill.dir)?.to_owned());
@@ -54,7 +53,6 @@ mod tests {
                 "## 成员规程\n\n你是 fe-dev。",
                 "--model",
                 "magpie/group/ds-group:high",
-                "--no-skills",
                 "--thinking",
                 "high",
                 "--",
@@ -92,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn skills_use_no_skills_then_skill_dirs() {
+    fn skills_appended_as_skill_dirs() {
         let staff = staff();
         let skills = [
             ResolvedSkill {
@@ -110,7 +108,6 @@ mod tests {
         assert_eq!(
             l.args[2..],
             [
-                "--no-skills",
                 "--skill",
                 "/c/staff/fe-dev/skills/alpha",
                 "--skill",
@@ -133,7 +130,6 @@ mod tests {
             [
                 "--append-system-prompt",
                 "## 成员规程\n\n你是 fe-dev。",
-                "--no-skills",
                 "--thinking",
                 "high",
             ]

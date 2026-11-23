@@ -45,7 +45,8 @@ fn existing_name_refused() {
 }
 
 #[test]
-fn codex_with_skill_refused() {
+fn codex_with_skill_accepted() {
+    // codex 的 skill 是否在它自己扫描的目录里，由 lint / run 按解析出的路径检查。
     let sb = Sandbox::new();
     let out = sb.run(&[
         "hire",
@@ -57,8 +58,10 @@ fn codex_with_skill_refused() {
         "--skill",
         "code-review",
     ]);
-    out.assert_refused_with_hint();
-    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+    out.assert_code(0);
+    let profile =
+        std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/profile.toml")).unwrap();
+    assert!(profile.contains("skills = [\"code-review\"]"), "{profile}");
 }
 
 #[test]

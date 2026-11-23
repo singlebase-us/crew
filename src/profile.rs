@@ -139,12 +139,6 @@ impl Profile {
                 "改成绝对路径或以 ~/ 开头的路径，例如 /home/u/app 或 ~/app-wt/*",
             ));
         }
-        if self.agent == Agent::Codex && !self.skills.is_empty() {
-            return Err(Error::invalid(
-                "codex 不支持固定 skill",
-                "删除 skills，或把 agent 改成 pi / claude",
-            ));
-        }
         match self.scope {
             Scope::Project if self.projects.is_empty() => Err(Error::invalid(
                 "scope = \"project\" 但 projects 为空",
@@ -219,10 +213,11 @@ skills = ["code-review"]
     }
 
     #[test]
-    fn codex_cannot_have_fixed_skills() {
+    fn codex_skills_checked_at_resolve_time_not_parse() {
+        // codex 的 skill 是否可用取决于解析出的路径（skills::check_codex），解析 profile 时不拦。
         assert!(
             Profile::parse("name = \"x\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"a\"]")
-                .is_err()
+                .is_ok()
         );
         assert!(
             Profile::parse(

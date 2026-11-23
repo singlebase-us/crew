@@ -65,6 +65,17 @@ impl AgentKind {
         true
     }
 
+    /// agent 自己会扫描的用户级 skill 目录（DESIGN 第 11 条）。这些目录里已有的 skill，
+    /// crew 不再传参，免得 agent 读两遍；codex 只能用这里的 skill。
+    pub fn native_skill_dirs(self, user_home: &Path) -> Vec<PathBuf> {
+        let dirs: &[&str] = match self {
+            AgentKind::Pi => &[".pi/agent/skills", ".agents/skills"],
+            AgentKind::Claude => &[".claude/skills"],
+            AgentKind::Codex => &[".agents/skills", ".codex/skills"],
+        };
+        dirs.iter().map(|d| user_home.join(d)).collect()
+    }
+
     pub fn fixed_skills(self) -> bool {
         match self {
             AgentKind::Pi | AgentKind::Claude => true,
@@ -86,13 +97,13 @@ impl AgentKind {
     pub fn note(self) -> &'static str {
         match self {
             AgentKind::Pi => {
-                "固定 skill 用 --no-skills + --skill；支持 pi 扩展；不注册 MCP，记忆用 crew mem 命令（Q11）"
+                "固定 skill：pi 自己发现不了的才用 --skill 追加；支持 pi 扩展；不注册 MCP，记忆用 crew mem 命令（Q11）"
             }
             AgentKind::Claude => {
-                "--plugin-dir 只追加 skill，不屏蔽用户级 skill；crew mcp 用 --mcp-config 按会话注册"
+                "--plugin-dir 只追加 ~/.claude/skills 里没有的 skill，不屏蔽用户级 skill；crew mcp 用 --mcp-config 按会话注册"
             }
             AgentKind::Codex => {
-                "不支持固定 skill；系统提示用 -c developer_instructions；crew mcp 用 -c mcp_servers.crew 按会话注册，并只对它放行工具审批"
+                "不能按会话加载 skill：skills 只能引用 codex 自己会扫描的目录（~/.agents/skills、~/.codex/skills）里的，crew 只校验；系统提示用 -c developer_instructions；crew mcp 用 -c mcp_servers.crew 按会话注册，并只对它放行工具审批"
             }
         }
     }
@@ -377,6 +388,27 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn native_skill_dirs_per_agent() {
+        let home = Path::new("/h");
+        let dirs = |k: AgentKind| k.native_skill_dirs(home);
+        assert_eq!(
+            dirs(AgentKind::Pi),
+            [
+                Path::new("/h/.pi/agent/skills"),
+                Path::new("/h/.agents/skills")
+            ]
+        );
+        assert_eq!(dirs(AgentKind::Claude), [Path::new("/h/.claude/skills")]);
+        assert_eq!(
+            dirs(AgentKind::Codex),
+            [
+                Path::new("/h/.agents/skills"),
+                Path::new("/h/.codex/skills")
+            ]
+        );
+    }
+
+    #[test]
     fn table_marks_codex_without_fixed_skills() {
         let codex = AgentKind::Codex;
         assert_eq!(codex.name(), "codex");
@@ -445,7 +477,6 @@ pub(crate) mod tests {
                 "/home/u/.nvm/bin/pi",
                 "--append-system-prompt",
                 "## 成员规程\n\n你是 fe-dev。",
-                "--no-skills",
                 "--",
                 "任务文件：/w/task.md\n\n做 A。",
             ]

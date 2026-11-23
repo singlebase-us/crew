@@ -154,7 +154,6 @@ fn expected_pi(sb: &Sandbox, instance: &str) -> Vec<String> {
         fake_agent().display().to_string(),
         "--append-system-prompt".to_owned(),
         expected_system(sb, instance),
-        "--no-skills".to_owned(),
         "--".to_owned(),
         expected_first_message(sb),
     ]);
@@ -439,7 +438,6 @@ fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
         fake_agent().display().to_string(),
         "--append-system-prompt".into(),
         system_for(sb, "fe-dev-repo", true),
-        "--no-skills".into(),
     ]
 }
 
@@ -536,4 +534,26 @@ fn interactive_unavailable_staff_refused() {
     out.assert_refused_with_hint();
     assert!(out.stderr.contains("不可用"), "{}", out.stderr);
     assert!(!agent_log(&sb).exists());
+}
+
+#[test]
+fn codex_skill_outside_native_roots_refused() {
+    // skill 能解析到（config.toml 的 skill_paths），但不在 codex 自己扫描的目录里。
+    let sb = sandbox("codex");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"alpha\"]\n",
+    );
+    let skills = sb.root().join("skills");
+    sb.write_crew_file(
+        "config.toml",
+        &format!("skill_paths = [\"{}\"]\n", skills.display()),
+    );
+    std::fs::create_dir_all(skills.join("alpha")).unwrap();
+    std::fs::write(skills.join("alpha/SKILL.md"), "# alpha\n").unwrap();
+    let out = crew(&sb, &[]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("alpha"), "{}", out.stderr);
+    assert!(out.stderr.contains(".agents/skills"), "{}", out.stderr);
+    assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
