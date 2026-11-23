@@ -189,7 +189,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 追加，不屏蔽：agent 自己的全局 MCP 配置照常生效。
 - 适配：pi 由 crew 生成扩展文件，内容是对每个服务器调用一次 `pi.registerMcpServer(<名字>, <JSON 配置>)`；claude 并入 `--mcp-config` 的 `mcpServers`（HTTP 写 `"type": "http"`）；codex 每个字段一个 `-c mcp_servers.<名字>.<字段>=<TOML 值>`（HTTP 的 headers 写成 `http_headers`）。
 - 凭据：`crew lint` 扫描 `config.toml` 和各员工的 `mcp.toml`；需要 token 的服务器写环境变量引用，不写明文。
-- 验收：`mcpconf::tests::private_first_then_pool`、`mcpconf::tests::unknown_name_not_found`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_servers`、`agent::claude::tests::extra_mcp_in_config_json`、`agent::codex::tests::extra_mcp_overrides_toml_parse`、`cli_run::extra_mcp_pi_extension`、`cli_run::unknown_mcp_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`。
+- 可见与编辑：`crew staff <n> --json` 与 `GET /api/staff/<n>` 输出 `"mcp": [...]`（profile.toml 的引用名，按原顺序，没有时为 `[]`）；`crew staff` 列表不含。网页与 `skills` 同等对待：详情头部显示，招聘 / 编辑表单可改，写入前按 lint 的规则校验每个名字都能解析（§4.7）。`crew hire --mcp` 只校验名字格式，不查定义是否存在（与 `--skill` 一致，由 `crew lint` 报告）。
+- 验收：`mcpconf::tests::private_first_then_pool`、`mcpconf::tests::unknown_name_not_found`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_servers`、`agent::claude::tests::extra_mcp_in_config_json`、`agent::codex::tests::extra_mcp_overrides_toml_parse`、`cli_run::extra_mcp_pi_extension`、`cli_run::unknown_mcp_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`、`cli_staff::detail_json_includes_mcp`、`staff_edit::tests::edit_profile_resolves_mcp_refs`、`serve_write::profile_edit_unknown_mcp_refused`、`serve_write::profile_edit_writes_mcp_visible_in_cli`、`serve_write::hire_with_mcp_listed_by_cli`、`serve_write::hire_unknown_mcp_refused`。
 
 ## 4. 分阶段任务
 
@@ -485,9 +486,9 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 | 方法 | 路径 | 请求体 | 成功 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars:300, memory_total_chars:6000, memory_entries:40, handoff_chars:8000, profile_md_chars:6000}, agents:["pi","claude","codex"]}` | 前端提示用；限额以库常量为准 |
-| GET | `/api/staff/<n>` | — | 200，同 S1；新增响应头 `ETag`（profile.toml 版本） | JSON 不变，仍与 `crew staff <n> --json` 一致 |
-| PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | 编辑 profile.toml；`name`、`agent` 不可改。需 `If-Match` |
-| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, args?}` | 201，与 `crew hire --json` 相同：`{name,title,agent,scope,files}` | 招聘 |
+| GET | `/api/staff/<n>` | — | 200，同 S1；新增响应头 `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致（含 `mcp`，§3.5） |
+| PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | 编辑 profile.toml；`name`、`agent` 不可改。需 `If-Match` |
+| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同：`{name,title,agent,scope,files}` | 招聘 |
 | DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200 `{name, archived_to}` | 归档；`confirm` 必须等于员工名，否则 400 |
 | GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
 | PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 6000 字（与上岗注入的 `PROFILE_MAX_CHARS` 一致） |
@@ -507,8 +508,8 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 #### 校验规则
 
-- **招聘**（`hire_checked`）：先做 `crew hire` 的全部校验，再加三条 `crew lint` 会报的规则——`args` 不得含适配层参数（`agent::forbidden_arg`）、`reviews_to` 必须是现有员工、`skills` 每项都能解析。网页上 `projects` 必须是绝对路径（没有 cwd 可以参照）。
-- **编辑 profile.toml**（`edit_profile`）：同上三条，再加 `Profile` 自身的校验（scope 与 projects 一致、路径绝对等）和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**；网页编辑的是字段，不是原文。
+- **招聘**（`hire_checked`）：先做 `crew hire` 的全部校验，再加四条 `crew lint` 会报的规则——`args` 不得含适配层参数（`agent::forbidden_arg`）、`reviews_to` 必须是现有员工、`skills` 每项都能解析、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析（`mcpconf::load_private` + `mcpconf::resolve`；找不到返回 400 + hint）。网页上 `projects` 必须是绝对路径（没有 cwd 可以参照）。
+- **编辑 profile.toml**（`edit_profile`）：同上四条（`skills`、`mcp`、`args`、`projects` 先去掉空行），再加 `Profile` 自身的校验（scope 与 projects 一致、路径绝对等）和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**；网页编辑的是字段，不是原文。
 - **PROFILE.md**：凭据扫描、6000 字上限。
 - **交接**：复用 `handoff::prepare`，包括“有二级标题却没有 `## 交接` 节”的拒绝规则。
 
@@ -532,7 +533,7 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 - 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
 - 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
 - 记忆：输入框旁显示字数计数，超过 300 字、6000 字总量或 40 条时，前端先提示；最终是否接受以服务端为准。另有日志视图，每行带「撤销」按钮。
-- 招聘、profile 编辑、记忆增改都用弹层表单。retire 和撤销要二次确认；归档要输入员工名确认。
+- 招聘、profile 编辑、记忆增改都用弹层表单。`mcp` 与 `skills` 一样是每行一个名字的 textarea，详情头部 meta 显示 `mcp`。retire 和撤销要二次确认；归档要输入员工名确认。
 - `?` 打开快捷键帮助。
 
 #### 验收
@@ -543,8 +544,8 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 - 记忆：`memory_add_update_retire_undo_match_cli`、`memory_log_matches_cli_json`、`memory_update_with_stale_base_returns_409`、`memory_secret_refused_without_echo`
 - 交接：`handoff_put_then_clear_rotates_prev`、`handoff_stale_if_match_returns_409_and_file_unchanged`、`handoff_put_without_if_match_returns_428`
 - PROFILE.md：`profile_md_put_matches_disk`、`profile_md_stale_if_match_returns_409_and_file_unchanged`、`profile_md_secret_refused_without_echo`
-- profile.toml：`profile_edit_matches_cli_json`、`profile_edit_forbidden_arg_refused`
-- 招聘：`hire_creates_staff_listed_by_cli`、`hire_existing_name_refused`
+- profile.toml：`profile_edit_matches_cli_json`（含非空 `mcp`）、`profile_edit_forbidden_arg_refused`、`profile_edit_unknown_mcp_refused`、`profile_edit_writes_mcp_visible_in_cli`
+- 招聘：`hire_creates_staff_listed_by_cli`、`hire_existing_name_refused`、`hire_with_mcp_listed_by_cli`、`hire_unknown_mcp_refused`
 - 归档：`archive_refused_with_live_instance`、`archive_moves_dir_and_hides_from_list`、`archive_requires_typed_name`
 - 渲染：`render_escapes_raw_html_and_drops_javascript_links`、`render_wikilink_points_to_staff`
 
