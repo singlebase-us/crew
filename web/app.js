@@ -1467,6 +1467,24 @@ function skillCard(skill) {
   );
 }
 
+// 主按钮置灰的原因。只看服务端给的 status / detected（PLAN §4.13），不自己判断目录状态。
+function skillDisabledReason(rows, report) {
+  if (rows.length === 0) return "crew 没有自带 skill。";
+  const pending = rows.filter(({ target }) => INSTALLABLE.has(target.status));
+  // 一键安装只装「读这个目录的 agent 至少有一个被检测到」的目标。
+  if (pending.some(({ target }) => target.detected)) return "";
+  if (!report.agents.some((a) => a.detected)) {
+    return "没有检测到 pi、claude、codex，所以没有可安装的目标。";
+  }
+  if (pending.length) {
+    // 有未装 / 可升级的目录，但读它们的 agent 都没检测到：一键安装没目标，行内按钮仍能装。
+    const agents = [...new Set(pending.flatMap(({ target }) => target.agents))];
+    return `有未装或可升级的目录（读它的是 ${agents.join("、")}），但这些 agent 都没检测到，所以「一键安装」没有目标；可以用那一行的「安装」按钮单独装。`;
+  }
+  const seen = [...new Set(rows.map(({ target }) => target.status))];
+  return `没有可安装的目标：${seen.map((s) => (SKILL_STATUS[s] || [s])[0]).join("、")}。`;
+}
+
 function renderSkills() {
   destroyEditor();
   const main = $("main");
@@ -1481,12 +1499,8 @@ function renderSkills() {
   }
   const report = state.skills;
   const rows = skillTargets();
-  const canInstall = rows.some(({ target }) => target.detected && INSTALLABLE.has(target.status));
-  const reason = rows.length === 0
-    ? "crew 没有自带 skill。"
-    : !rows.some(({ target }) => target.detected)
-      ? "没有检测到 pi、claude、codex，所以没有可安装的目标。"
-      : "已是最新，或者这些目录被其他来源占用：没有可安装的目标。";
+  const reason = skillDisabledReason(rows, report);
+  const canInstall = reason === "";
   const agents = report.agents.map((a) => h("span", { class: "st " + (a.detected ? "d" : "i") },
     `${a.name} ${a.detected ? "✓" : "—"}${a.via ? `（${SKILL_VIA[a.via] || a.via}）` : ""}`));
   main.append(h("div", { class: "head" },
