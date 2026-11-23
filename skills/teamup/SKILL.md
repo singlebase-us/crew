@@ -78,6 +78,8 @@ crew staff <name> --json                 # 单个员工：agent、模型、skill
 ```sh
 crew run <staff> --cwd <项目或 worktree> --task <task.md> --json
 # 不在 hc 终端里时补 --report-to <hc 地址>；可选 --name <实例名>、--dry-run（只打印完整 argv）
+# 原生 Windows 上派活经 hc connect：--dry-run 打印两行（<hc 绝对路径> connect + terminal.run 请求 JSON），
+# --dry-run --json 为 {hc, method, params}；成功输出的字段与 Linux 相同
 hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝对路径> crew.branch=<分支>
 ```
 
