@@ -241,9 +241,9 @@ pub fn cleanup(dir: &Path, live_names: Option<&[String]>, now: SystemTime) -> Ve
         .collect()
 }
 
-/// 把系统提示写成本进程的新文件，返回绝对路径。目录不存在就创建。
-pub fn write(dir: &Path, kind: Kind, instance: &str, system: &str) -> Result<PathBuf> {
-    fsutil::create_dir_all(dir)?;
+/// 本进程这次要写的提示文件的绝对路径，不碰文件系统。先定路径、后写文件：路径要先拼进 argv
+/// 算命令行预算，超了就什么都不写（PLAN §4.11 第 5 项）。
+pub fn path(dir: &Path, kind: Kind, instance: &str) -> Result<PathBuf> {
     let unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -253,10 +253,16 @@ pub fn write(dir: &Path, kind: Kind, instance: &str, system: &str) -> Result<Pat
         pid: std::process::id(),
         unix_ms,
     };
-    let path = std::path::absolute(dir.join(name.render()))
-        .map_err(|e| Error::io("解析路径", dir, e, "改用绝对路径的 TEMP 后重试"))?;
-    fsutil::write_private_new(&path, system.as_bytes())?;
-    Ok(path)
+    std::path::absolute(dir.join(name.render()))
+        .map_err(|e| Error::io("解析路径", dir, e, "改用绝对路径的 TEMP 后重试"))
+}
+
+/// 把系统提示写到 [`path`] 给出的新文件（已存在就失败）。目录不存在就创建。
+pub fn write(path: &Path, system: &str) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fsutil::create_dir_all(dir)?;
+    }
+    fsutil::write_private_new(path, system.as_bytes())
 }
 
 #[cfg(test)]
@@ -436,7 +442,9 @@ mod tests {
     fn write_then_cleanup_dry_keeps_fresh() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = dir(tmp.path());
-        let path = write(&dir, Kind::Dry, "fe-dev-x", "提示").unwrap();
+        let path = path(&dir, Kind::Dry, "fe-dev-x").unwrap();
+        assert!(!path.exists(), "只定路径，不写文件");
+        write(&path, "提示").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "提示");
         let parsed = FileName::parse(path.file_name().unwrap().to_str().unwrap()).unwrap();
         assert_eq!(parsed.pid, std::process::id());

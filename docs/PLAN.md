@@ -201,7 +201,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 | | pi | claude | codex |
 |---|---|---|---|
-| 系统提示 | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt <提示文件路径>`（§3.6） | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt-file <提示文件路径>`（§3.6） | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型）；原生 Windows 上整条命令行超预算时拒绝，不截断（§4.11 第 5 项，W1d） |
+| 系统提示 | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt <提示文件路径>`（§3.6） | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt-file <提示文件路径>`（§3.6） | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型）；原生 Windows 上整条命令行超过 30000 个 UTF-16 码元时拒绝，不截断（§4.11 第 5 项） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
 | 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
@@ -785,7 +785,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 | W1a | Windows 编译与测试基础：第 1、3、4、6–11 项，`src/sys.rs`（`BCryptGenRandom`、`SetConsoleCtrlHandler`），Rust 版假 hc / 假 agent，`Sandbox`，`scripts/win-test.sh` | — | L |
 | W1b | 原生 Windows 上的系统提示文件（§3.6）：`promptfile` 模块、`fsutil::write_private_new`、`sys::process_alive`、pi 与 claude 适配层按平台分支、清理、凭据扫描、禁用参数、`scripts/win-e2e.sh`；合并时 §3.4 改成现状 | W1a | M |
 | W1c | 原生 Windows 上环境变量改走 `hc connect`（第 2 项）：先 spike，通过后改 `src/hc.rs`、`src/run.rs`、Windows 的 `--dry-run` 形状、假 hc；合并时 §3.4 改成现状 | W1a | M–L |
-| W1d | 命令行预算与 codex（第 5、12 项） | W1b、W1c（预算要按最终的 argv 计算） | S–M |
+| W1d | 命令行预算与 codex（第 5、12 项）：`run::check_cmdline_budget`、`agent::arg_parts`、`promptfile::path` 先定路径后写、`AgentKind::note(os)` | W1b、W1c（预算要按最终的 argv 计算） | S–M |
 
 W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务一个分支、单独合并；每个子任务合并时 Linux 的三条检查命令和 `scripts/win-test.sh` 都要通过。
 
@@ -805,10 +805,11 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
    - 验证：`hc::tests::connect_request_exact`；`run::tests::windows_dispatch_uses_connect_without_env_prefix`、`run::tests::linux_dispatch_argv_unchanged`（平台从参数传入，Linux 上也跑）；Windows 上的 `cli_run::windows_connect_request_exact`（断言完整请求 JSON，`argv`、`env`、`labels` 逐字段相等）、`cli_run::windows_dry_run_prints_connect_request`、`cli_run::windows_interactive_dry_run_prints_env_and_argv`；Linux 的 `cli_run::*` 期望值不改；`scripts/win-e2e.sh` 用真实 hc.exe 走一次 `connect`。
 3. **kill 语义**：Linux `hc kill` 后是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`。crew 不调用 `hc kill`，也不解析终端的 `signal`（`git grep -n signal -- src/` 除 `src/main.rs` 的 SIGPIPE 外只有 `src/hc.rs:191`，那是 hc 客户端进程自己的退出描述），**不改代码**。约定：以后判断实例是否结束只看 `state`；需要退出原因时两种形状都接受。验证：每个 W1 子任务合并前重跑上面的 `git grep`，结果不变。
 4. **`hc ls --json` 的 `machines` 字段与远端终端**（W1a）：`LsReply` / `LsTerminal` 没有 `deny_unknown_fields`，多出的字段能解析；加测试锁定：`hc::tests::ls_tolerates_machines_field`（样本取 W0 的 `evidence/win-ls.json` 的结构）。Windows core 连上 WSL core 后，`hc ls` 里会出现 `address` 为 `wsl/…` 的远端终端，可能带 crew 的 label；原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），所以在岗实例（`src/instances.rs`）和实例名去重只看本机终端：`address` 含 `/` 的排除（所有平台）。归档前的「是否在岗」检查（`hc::list_staff_instances`）同样排除（W1c）。验证：`instances::tests::remote_machine_terminals_excluded`、`hc::tests::live_names_skip_remote_terminals`、`hc::tests::staff_instances_skip_remote_terminals`、`serve_write::archive_ignores_remote_machine_instance`。
-5. **命令行预算**（只在原生 Windows 上，所有 agent；W1d）：`run::plan()` 按 Windows 的引号规则（`CommandLineToArgvW` 的逆过程，与 std 在 Windows 上拼命令行的规则一致）把整条 agent 命令行拼出来，按 UTF-16 码元计数，超过 **30000** 就在写提示文件、调 hc 之前 exit 1，**绝不截断**。30000：W0 实测 API 通道单参数最多 32648 字符，整条上限 32767，给程序路径和 hc 侧的引号留约 2700 余量。
-   - 计入的是 agent 的全部 argv：agent 路径、模型、skill 路径、MCP 配置（claude 的 `--mcp-config` JSON、codex 的 `-c mcp_servers.crew…`）、首条消息（内联任务最多 `TASK_INLINE_MAX_CHARS` = 16000 字，`src/prompt.rs:37`），codex 还有 `-c developer_instructions=<系统提示>`。pi、claude 的系统提示在文件里，不计入。
-   - 报错：`crew: 员工 <name> 在原生 Windows 上的启动命令行有 <n> 个 UTF-16 码元，超过预算 30000（系统提示 <a>、首条消息 <b>、MCP 配置 <c>、其他 <d>）`，只报各段大小、不回显内容；提示按 agent 区分——codex：「在 WSL2 里运行这名员工，或精简它的记忆、交接后重试（crew mem、交接文件）」；pi、claude：「减少这名员工的 MCP 服务器或 skill 后重试，或在 WSL2 里运行」。
-   - 计算写成纯函数，平台从参数传入，Linux 上也跑：`run::tests::windows_cmdline_len_counts_utf16_with_quoting`（含空格、引号、反斜杠结尾、换行和非 BMP 字符的参数）、`run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`。Linux / macOS 不做这项检查（单参数 128 KiB、总量 2 MiB，§0；Q3 的上限已经管住）。
+5. **命令行预算**（只在原生 Windows 上，所有 agent；W1d）：`run::windows_cmdline` 按 std 在 Windows 上拼命令行的规则（`CommandLineToArgvW` 的逆过程：程序名总加引号、不转义；参数为空或含空格、制表符时加引号；`"` 前的反斜杠加倍再加一个；加了引号时结尾的反斜杠加倍；换行不触发引号）把 agent 的整条 argv（即 `ConnectSpec.argv`，前台模式同样）拼出来，按 UTF-16 码元计数，超过 **30000**（`run::WINDOWS_CMDLINE_BUDGET`）就 exit 1，**绝不截断**。30000：W0 实测 API 通道单参数最多 32648 字符，整条上限 32767，给程序路径和 hc 侧的引号留约 2700 余量。
+   - 检查时机（`run::plan()`）：系统提示组装、凭据扫描之后，**查询 `hc ls` 之前**，按基础实例名和 claude 插件目录、pi 扩展文件将来的路径（`CrewHome::claude_plugin_dir` / `pi_extension_file`）查一次，超了就不调 hc、不写任何文件（插件目录、扩展文件、提示文件都不写）；实例名去重后按最终 argv 再查一次，仍在写提示文件、调 `hc connect` 之前。为此提示文件改成先定路径（`promptfile::path`，不碰文件系统）、过了预算再写（`promptfile::write(path, …)`）。`--dry-run` 同样检查。
+   - 计入的是 agent 的全部 argv：agent 路径、模型、skill 路径、MCP 配置（claude 的 `--mcp-config` JSON、codex 的 `-c mcp_servers.…`、pi 的 MCP 扩展 `-e`）、首条消息（内联任务最多 `TASK_INLINE_MAX_CHARS` = 16000 字，`src/prompt.rs:37`），codex 还有 `-c developer_instructions=<系统提示>`。pi、claude 的系统提示在文件里，只计入文件路径。各段的归属由 `agent::arg_parts` 按适配层的参数名判断（参数名连同值归到同一段，每个参数前的空格算在它所属的段里，各段之和等于整条长度），只用于报错。
+   - 报错：`crew: 员工 <name> 在原生 Windows 上的启动命令行有 <n> 个 UTF-16 码元，超过预算 30000（系统提示 <a>、首条消息 <b>、MCP 配置 <c>、其他 <d>），超出 <n-30000>`，只报各段大小、不回显内容；提示按 agent 区分——codex：「在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试」；pi、claude：「减少这名员工的 MCP 服务器或 skill、缩短任务文件后重试，或在 WSL2 里运行」。
+   - 计算写成纯函数，平台从参数传入，Linux 上也跑：`run::tests::windows_cmdline_len_counts_utf16_with_quoting`（含空格、引号、反斜杠结尾、换行和非 BMP 字符的参数）、`run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`，另有 `agent::tests::arg_parts_follow_adapter_flags`。Linux / macOS 不做这项检查（单参数 128 KiB、总量 2 MiB，§0；Q3 的上限已经管住）。
 6. **agent 可执行文件**（W1a）：`src/agent/mod.rs:373` 的 `is_executable` 在非 unix 上直接返回 `true`，`find_in_path` 只找原名。Windows 上按 `PATHEXT` 查找，只接受 `.exe`；只找到 `.cmd` / `.bat` 时 exit 1，提示「npm 生成的 `.cmd` 包装要经 cmd.exe，传不了含换行的首条消息；用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 指向原生可执行文件」。验证：`agent::tests::windows_lookup_takes_exe_refuses_cmd`（纯函数，PATHEXT 和候选文件从参数传入，Linux 上也跑）。
 7. **fsutil 的其余部分**（W1a）：`sync_dir`（`src/fsutil.rs:295`）在非 unix 上是空操作——std 没有对目录 fsync 的 Windows 接口，NTFS 的元数据由日志保证，在函数注释里写明。原子替换靠 std 的 `rename`（Windows 上是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`），目标文件被其他进程占用时会失败：加 `fsutil::tests::replace_while_reader_open`（`#[cfg(windows)]`）锁定行为，报错提示「关闭占用该文件的程序后重试」。`File::lock` 在 Windows 上是 `LockFileEx`，`fsutil::tests::lock_*` 要在 Windows 上通过。
 8. **token 随机源**（W1a）：`src/serve/token.rs:41` 的非 unix 分支改调 `sys::random_bytes`（`BCryptGenRandom`，§2）。验证：`serve::token::tests::token_is_64_hex_and_differs` 在 Windows 上通过。
@@ -822,8 +823,8 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
     - 招聘不限制：`crew hire --agent codex`（网页招聘走同一个库函数）在原生 Windows 上照常成功。
     - 上岗按第 5 项的预算：系统提示经 `-c developer_instructions=<文本>` 放在命令行里，所以 codex 是最容易超预算的 agent；超了 exit 1，不调 hc、不截断。
     - `crew lint`：不检查预算（用户 2026-11-24 让 Commander 取舍）。lint 的价值在于发现会晚失败、静默失败或数据本身有错的问题；超预算在 `crew run` 写文件、调 hc 之前就 exit 1，零副作用，报错带各段大小和提示，lint 再算一遍只是重复。lint 也算不准：它不知道派活时的任务正文，按当前目录算会漏报，预留任务空间又会误报提示不长的员工。`lint::check` 因此不需要当前目录和平台参数。
-    - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限」，其他平台 `note` 不变。`note` 改成按平台参数返回。
-    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（exit 1、stderr 含 `提示：`、假 hc 日志为空、提示内容不出现在 stderr）；`cli_agents::json_shape` 不改。
+    - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「；原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限」，其他平台 `note` 不变。`AgentKind::note(os)` 按平台参数返回。
+    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（派活、`--dry-run`、`--dry-run --json` 都 exit 1、stderr 含 `提示：`、假 hc 日志为空（连 `hc ls` 都不调）、不写提示文件、提示内容不出现在 stderr）；`cli_agents::json_shape` 不改。
 
 #### 验收
 
