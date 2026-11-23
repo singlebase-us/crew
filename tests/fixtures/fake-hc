@@ -1,6 +1,7 @@
 #!/bin/sh
 # 假 hc：把 argv 用 NUL 分隔追加到 FAKE_HC_LOG，每次调用后写分隔标记。
-# run 返回 FAKE_HC_RUN_REPLY（默认带 --name 的值）；ls 返回 FAKE_HC_LS_REPLY。
+# run 返回 FAKE_HC_RUN_REPLY（默认带 --name 的值）；ls 返回 FAKE_HC_LS_REPLY；
+# 不带 --label 的 ls 若设置了 FAKE_HC_LS_ALL_REPLY 就返回它（模拟带 label 与全量列表不同）。
 # 设置 FAKE_HC_EXIT 时直接按该值退出，用来测失败映射。
 
 if [ -n "${FAKE_HC_LOG:-}" ]; then
@@ -37,6 +38,15 @@ case "${1:-}" in
     ;;
   ls)
     ls_reply=${FAKE_HC_LS_REPLY:-'{"terminals":[]}'}
+    labeled=0
+    for arg in "$@"; do
+      if [ "$arg" = "--label" ]; then
+        labeled=1
+      fi
+    done
+    if [ "$labeled" = 0 ] && [ -n "${FAKE_HC_LS_ALL_REPLY:-}" ]; then
+      ls_reply=$FAKE_HC_LS_ALL_REPLY
+    fi
     printf '%s\n' "$ls_reply"
     ;;
   *)

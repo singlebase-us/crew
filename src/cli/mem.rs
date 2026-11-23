@@ -220,6 +220,9 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
 }
 
 fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
+    if json {
+        return print_json(&crew::staff::memory_log_json(log, n)?);
+    }
     let undone = log.undone();
     let skip = if n == 0 {
         0
@@ -227,21 +230,6 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
         log.records.len().saturating_sub(n)
     };
     let records = &log.records[skip..];
-
-    if json {
-        let mut rows = Vec::with_capacity(records.len());
-        for r in records {
-            let mut value = serde_json::to_value(r).map_err(json_error)?;
-            if let Value::Object(map) = &mut value {
-                map.insert(
-                    "undone".to_owned(),
-                    Value::Bool(undone.contains(r.op.as_str())),
-                );
-            }
-            rows.push(value);
-        }
-        return print_json(&Value::Array(rows));
-    }
     for r in records {
         let action = serde_json::to_value(r.action).map_err(json_error)?;
         let action = action.as_str().unwrap_or("?");

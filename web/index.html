@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="crew-style-nonce" content="__CREW_STYLE_NONCE__">
 <title>crew</title>
 <link rel="stylesheet" href="/app.css">
+<script src="/vendor/codemirror.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -15,8 +17,9 @@
     <input id="search" type="search" placeholder="搜索员工" autocomplete="off" spellcheck="false" aria-label="搜索员工">
   </label>
   <div class="right">
+    <button id="hire" class="btn" type="button" title="招聘新员工">＋ 招聘</button>
     <button id="lint-badge" class="st i" type="button" title="lint 结果">lint …</button>
-    <span class="muted keys"><kbd>j</kbd><kbd>k</kbd> 选员工</span>
+    <button id="help" class="btn" type="button" title="快捷键（?）">?</button>
     <button id="theme" class="btn" type="button" title="切换亮色 / 暗色">主题</button>
   </div>
 </header>
@@ -32,5 +35,6 @@
     <div class="empty muted">从左侧选一个员工。</div>
   </main>
 </div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

@@ -30,6 +30,18 @@ pub struct Reject {
     pub hint: &'static str,
 }
 
+/// 写请求（POST / PUT / DELETE）请求体的上限。
+pub const MAX_BODY: usize = 256 * 1024;
+
+/// 写请求额外需要的请求信息。`content_length` 为 `None` 表示没有该头（例如分块传输）。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WriteMeta<'a> {
+    pub origin: Option<&'a str>,
+    pub crew_request: Option<&'a str>,
+    pub content_type: Option<&'a str>,
+    pub content_length: Option<usize>,
+}
+
 pub struct Guard {
     port: u16,
     token: String,
@@ -91,6 +103,47 @@ impl Guard {
             error: "缺少或错误的 token",
             hint: "用 crew serve 启动时打印的完整地址（带 ?token=）打开页面；curl 可加请求头 X-Crew-Token",
         })
+    }
+
+    /// 写请求在 [`Guard::check`] 之后的附加校验（PLAN §4.7）：必须带 Origin（同源已由
+    /// `check` 核对）、必须带 `X-Crew-Request: 1`、有请求体时只收 JSON、请求体不超过 [`MAX_BODY`]。
+    /// 跨站页面能让浏览器带上 cookie，但加不了自定义头；缺 Origin 的请求不是浏览器页面发出的写请求。
+    pub fn check_write(&self, req: &WriteMeta<'_>) -> Result<(), Reject> {
+        if req.origin.is_none() {
+            return Err(Reject {
+                status: 403,
+                error: "写请求缺少 Origin",
+                hint: "写操作只接受 crew serve 页面发起的请求；curl 测试时加 -H 'Origin: http://127.0.0.1:<port>'",
+            });
+        }
+        if req.crew_request.map(str::trim) != Some("1") {
+            return Err(Reject {
+                status: 403,
+                error: "写请求缺少 X-Crew-Request: 1",
+                hint: "从 crew serve 的页面操作；curl 测试时加 -H 'X-Crew-Request: 1'",
+            });
+        }
+        if req.content_length.is_some_and(|n| n > MAX_BODY) {
+            return Err(Reject {
+                status: 413,
+                error: "请求体超过 256 KiB",
+                hint: "缩短内容；PROFILE.md 和交接本身有更小的字数上限",
+            });
+        }
+        let has_body = req.content_length.is_none_or(|n| n > 0);
+        let is_json = req.content_type.is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+        });
+        if has_body && !is_json {
+            return Err(Reject {
+                status: 415,
+                error: "写请求的请求体必须是 application/json",
+                hint: "加上 Content-Type: application/json，并发送 JSON 对象",
+            });
+        }
+        Ok(())
     }
 
     fn host_allowed(&self, host: &str) -> bool {
@@ -214,5 +267,55 @@ mod tests {
             ..base
         };
         assert_eq!(g.check(&wrong).unwrap_err().status, 401);
+    }
+
+    fn write_meta() -> WriteMeta<'static> {
+        WriteMeta {
+            origin: Some("http://127.0.0.1:7878"),
+            crew_request: Some("1"),
+            content_type: Some("application/json; charset=utf-8"),
+            content_length: Some(10),
+        }
+    }
+
+    #[test]
+    fn write_requires_origin_and_custom_header() {
+        let g = guard();
+        assert_eq!(g.check_write(&write_meta()), Ok(()));
+        let no_origin = WriteMeta {
+            origin: None,
+            ..write_meta()
+        };
+        assert_eq!(g.check_write(&no_origin).unwrap_err().status, 403);
+        for bad in [None, Some("0"), Some("")] {
+            let meta = WriteMeta {
+                crew_request: bad,
+                ..write_meta()
+            };
+            assert_eq!(g.check_write(&meta).unwrap_err().status, 403, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn write_body_type_and_size() {
+        let g = guard();
+        for ct in [None, Some("text/plain"), Some("application/jsonx")] {
+            let meta = WriteMeta {
+                content_type: ct,
+                ..write_meta()
+            };
+            assert_eq!(g.check_write(&meta).unwrap_err().status, 415, "{ct:?}");
+        }
+        let empty = WriteMeta {
+            content_type: None,
+            content_length: Some(0),
+            ..write_meta()
+        };
+        assert_eq!(g.check_write(&empty), Ok(()));
+        let big = WriteMeta {
+            content_length: Some(MAX_BODY + 1),
+            ..write_meta()
+        };
+        assert_eq!(g.check_write(&big).unwrap_err().status, 413);
     }
 }

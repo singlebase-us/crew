@@ -279,8 +279,22 @@ pub fn update(
     id: &str,
     text: &str,
 ) -> Result<Applied> {
+    update_if(home, staff, actor, id, text, None)
+}
+
+/// 同 [`update`]；`base` 给出时，条目当前内容必须等于它（调用方读取时看到的原文），
+/// 否则返回 `Conflict`，什么都不写。网页编辑用它避免覆盖别处刚做的修改。
+pub fn update_if(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    id: &str,
+    text: &str,
+    base: Option<&str>,
+) -> Result<Applied> {
     memlog::transact(home, staff, actor, |memory, _| {
         let before = existing(memory, staff, id)?;
+        check_base(&before, staff, base)?;
         let text = text.trim();
         if before.text == text {
             return Err(Error::invalid(
@@ -302,8 +316,20 @@ pub fn update(
 
 /// 退役（删除）一条记忆；日志里保留原文，可以 undo。
 pub fn retire(home: &CrewHome, staff: &StaffName, actor: &Actor, id: &str) -> Result<Applied> {
+    retire_if(home, staff, actor, id, None)
+}
+
+/// 同 [`retire`]，`base` 的含义见 [`update_if`]。
+pub fn retire_if(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    id: &str,
+    base: Option<&str>,
+) -> Result<Applied> {
     memlog::transact(home, staff, actor, |memory, _| {
         let before = existing(memory, staff, id)?;
+        check_base(&before, staff, base)?;
         Ok(Change {
             action: Action::Retire,
             id: id.to_owned(),
@@ -312,6 +338,19 @@ pub fn retire(home: &CrewHome, staff: &StaffName, actor: &Actor, id: &str) -> Re
             undo_of: None,
         })
     })
+}
+
+fn check_base(current: &Entry, staff: &StaffName, base: Option<&str>) -> Result<()> {
+    match base {
+        Some(base) if base.trim() != current.text => Err(Error::conflict(
+            format!(
+                "员工 {staff} 的记忆 {} 在读取之后已被别处修改，未写入",
+                current.id
+            ),
+            format!("重新载入记忆列表（或 crew mem {staff} list --all）查看最新内容后再改"),
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn existing(memory: &Memory, staff: &StaffName, id: &str) -> Result<Entry> {
@@ -801,5 +840,37 @@ pinned = false
         let err = update(&f.home, &f.staff, &Actor::Human, &added.id, " 同样的内容 ").unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
         assert_eq!(f.log().records.len(), 1);
+    }
+
+    #[test]
+    fn stale_base_is_conflict_and_writes_nothing() {
+        let f = Fixture::new();
+        let added = f.add(&Actor::Human, "原文").unwrap();
+        let before = f.bytes();
+        let err = update_if(
+            &f.home,
+            &f.staff,
+            &Actor::Human,
+            &added.id,
+            "新文",
+            Some("旧的"),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Conflict);
+        let err = retire_if(&f.home, &f.staff, &Actor::Human, &added.id, Some("旧的")).unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Conflict);
+        assert_eq!(f.bytes(), before);
+
+        update_if(
+            &f.home,
+            &f.staff,
+            &Actor::Human,
+            &added.id,
+            "新文",
+            Some("原文"),
+        )
+        .unwrap();
+        retire_if(&f.home, &f.staff, &Actor::Human, &added.id, Some("新文")).unwrap();
+        assert!(f.memory().entries.is_empty());
     }
 }

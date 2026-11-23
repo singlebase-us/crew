@@ -4,11 +4,9 @@
 mod common;
 
 use common::Sandbox;
+use common::serve::Serve;
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::process::{Child, ChildStdout, Stdio};
-use std::time::Duration;
+use std::io::Read;
 
 const GLOBAL: &str = r#"
 name = "glob"
@@ -37,142 +35,6 @@ text = "只在别处注入"
 project = "/tmp/elsewhere"
 created = 2026-11-20
 "#;
-
-/// 运行中的 `crew serve`；析构时杀掉子进程并回收，测试失败也不会留下孤儿进程。
-struct Serve {
-    child: Child,
-    _stdout: BufReader<ChildStdout>,
-    url: String,
-    port: u16,
-    token: String,
-}
-
-impl Serve {
-    fn start(sb: &Sandbox) -> Serve {
-        let mut child = sb
-            .command()
-            .args(["serve", "--port", "0", "--no-open"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("启动 crew serve");
-        let mut stdout = BufReader::new(child.stdout.take().expect("stdout 已接管道"));
-        let mut line = String::new();
-        stdout.read_line(&mut line).expect("读 crew serve 的地址行");
-        let url = line.trim_end().to_owned();
-        let rest = url
-            .strip_prefix("http://127.0.0.1:")
-            .unwrap_or_else(|| panic!("地址格式不对：{url:?}"));
-        let (port, token) = rest.split_once("/?token=").expect("地址带 /?token=");
-        Serve {
-            port: port.parse().expect("端口是数字"),
-            token: token.to_owned(),
-            url,
-            child,
-            _stdout: stdout,
-        }
-    }
-
-    fn host(&self) -> String {
-        format!("127.0.0.1:{}", self.port)
-    }
-
-    /// 带正确 Host 与 token 头的 GET。
-    fn get(&self, path: &str) -> Response {
-        let token = self.token.clone();
-        self.request(
-            "GET",
-            path,
-            &[("Host", &self.host()), ("X-Crew-Token", &token)],
-        )
-    }
-
-    fn get_json(&self, path: &str) -> Value {
-        let res = self.get(path);
-        assert_eq!(res.status, 200, "GET {path}：{}", res.body);
-        res.json()
-    }
-
-    /// 只带 `headers` 里的请求头（不自动加 Host），便于测拒绝路径。
-    fn request(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> Response {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("连接 crew serve");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .expect("设置读超时");
-        let mut req = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
-        for (k, v) in headers {
-            req.push_str(&format!("{k}: {v}\r\n"));
-        }
-        req.push_str("\r\n");
-        stream.write_all(req.as_bytes()).expect("发请求");
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).expect("读响应");
-        Response::parse(&raw)
-    }
-}
-
-impl Drop for Serve {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-#[derive(Debug)]
-struct Response {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: String,
-}
-
-impl Response {
-    fn parse(raw: &[u8]) -> Response {
-        let text = String::from_utf8(raw.to_vec()).expect("响应是 UTF-8");
-        let (head, body) = text.split_once("\r\n\r\n").expect("响应有头和体");
-        let mut lines = head.split("\r\n");
-        let status = lines
-            .next()
-            .and_then(|l| l.split(' ').nth(1))
-            .and_then(|s| s.parse().ok())
-            .expect("状态行");
-        let headers = lines
-            .filter_map(|l| l.split_once(':'))
-            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
-            .collect();
-        Response {
-            status,
-            headers,
-            body: body.to_owned(),
-        }
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-    }
-
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.body)
-            .unwrap_or_else(|e| panic!("响应不是 JSON：{e}\n{}", self.body))
-    }
-
-    /// 拒绝路径的统一形状：指定状态码，JSON 体带 error 和 hint。
-    fn assert_rejected(&self, status: u16) {
-        assert_eq!(self.status, status, "{}", self.body);
-        let body = self.json();
-        assert!(
-            body["error"].as_str().is_some_and(|s| !s.is_empty()),
-            "{body}"
-        );
-        assert!(
-            body["hint"].as_str().is_some_and(|s| !s.is_empty()),
-            "{body}"
-        );
-    }
-}
 
 fn sandbox() -> Sandbox {
     let sb = Sandbox::new();
@@ -203,7 +65,7 @@ fn serve_prints_single_url_line() {
     let _ = serve.child.wait();
     let mut rest = String::new();
     serve
-        ._stdout
+        .stdout
         .read_to_string(&mut rest)
         .expect("读剩余 stdout");
     assert_eq!(rest, "", "stdout 只能有一行地址");
@@ -319,11 +181,52 @@ fn token_query_sets_cookie_and_redirects() {
         page.header("content-type"),
         Some("text/html; charset=utf-8")
     );
+    // 首页的 CSP 多一个每次响应都不同的 style nonce（PLAN §4.9），页面 meta 里是同一个值。
+    let csp = page.header("content-security-policy").unwrap_or_default();
+    let nonce = csp
+        .strip_prefix("default-src 'self'; style-src 'self' 'nonce-")
+        .and_then(|rest| rest.strip_suffix('\''))
+        .unwrap_or_else(|| panic!("首页 CSP 不对：{csp}"));
+    assert_eq!(nonce.len(), 32, "{csp}");
+    assert!(nonce.bytes().all(|b| b.is_ascii_hexdigit()), "{csp}");
+    assert!(
+        page.body.contains(&format!(
+            "<meta name=\"crew-style-nonce\" content=\"{nonce}\">"
+        )),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("__CREW_STYLE_NONCE__"), "{}", page.body);
+    assert!(page.body.contains("/app.js"), "{}", page.body);
+    let again = serve.request("GET", "/", &[("Host", &host), ("Cookie", &jar)]);
+    assert_ne!(again.header("content-security-policy"), Some(csp));
+}
+
+#[test]
+fn vendor_bundle_served_with_js_content_type() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let res = serve.get("/vendor/codemirror.js");
+    assert_eq!(res.status, 200);
     assert_eq!(
-        page.header("content-security-policy"),
+        res.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(
+        res.header("content-security-policy"),
         Some("default-src 'self'")
     );
-    assert!(page.body.contains("/app.js"), "{}", page.body);
+    let bundle = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor/codemirror.js"),
+    )
+    .expect("读 web/vendor/codemirror.js");
+    assert_eq!(res.body.len(), bundle.len());
+    assert!(res.body == bundle, "响应体与 web/vendor/codemirror.js 不同");
+    // 同样要 token。
+    let host = serve.host();
+    serve
+        .request("GET", "/vendor/codemirror.js", &[("Host", &host)])
+        .assert_rejected(401);
 }
 
 #[test]
@@ -415,13 +318,13 @@ fn unknown_staff_returns_404_json() {
 }
 
 #[test]
-fn non_get_returns_405() {
+fn unsupported_method_returns_405() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let (host, token) = (serve.host(), serve.token.clone());
     serve
         .request(
-            "POST",
+            "PATCH",
             "/api/staff",
             &[
                 ("Host", &host),
@@ -440,11 +343,50 @@ fn instances_come_from_fake_hc() {
     let serve = Serve::start(&sb);
 
     let api = serve.get_json("/api/instances");
-    assert_eq!(api, serde_json::from_str::<Value>(reply).unwrap());
+    let expected: Value = serde_json::from_str(reply).unwrap();
+    // 旧字段原样保留，只新增 tree（PLAN §4.8）。
+    let mut rest = api.as_object().unwrap().clone();
+    assert!(rest.remove("tree").is_some(), "缺少 tree 字段：{api}");
+    assert_eq!(Value::Object(rest), expected);
     let log = std::fs::read(sb.hc_log()).expect("假 hc 有调用记录");
     assert_eq!(
         String::from_utf8_lossy(&log),
-        "ls\0--json\0--label\0crew=1\0__CALL__\0"
+        "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0"
+    );
+}
+
+#[test]
+fn instances_tree_groups_by_parent() {
+    let mut sb = sandbox();
+    // t10 是 crew 实例，t11 的父是 t10（crew）；t12 的父 t1 是非 crew 终端；
+    // t13 的父 t99 已不在全量列表里。
+    let crew = serde_json::json!({"hidden_finished": 0, "terminals": [
+        {"address": "t10", "name": "glob-repo", "parent": "t1", "status": "working"},
+        {"address": "t11", "name": "glob-sub", "parent": "t10", "status": "idle"},
+        {"address": "t12", "name": "other-x", "parent": "t1", "status": "done"},
+        {"address": "t13", "name": "orphan", "parent": "t99", "status": "blocked"}
+    ]});
+    let mut all = crew.clone();
+    all["terminals"].as_array_mut().unwrap().push(serde_json::json!(
+        {"address": "t1", "name": "commander", "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1"}
+    ));
+    sb.set_env("FAKE_HC_LS_REPLY", crew.to_string());
+    sb.set_env("FAKE_HC_LS_ALL_REPLY", all.to_string());
+    let serve = Serve::start(&sb);
+
+    let api = serve.get_json("/api/instances");
+    assert_eq!(api["terminals"], crew["terminals"]);
+    assert_eq!(
+        api["tree"],
+        serde_json::json!([
+            {"parent": {"address": "t1", "name": "commander", "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1", "present": true},
+             "children": [
+                {"address": "t10", "children": [{"address": "t11", "children": []}]},
+                {"address": "t12", "children": []}
+             ]},
+            {"parent": {"address": "t99", "name": null, "agent": null, "status": null, "state": null, "where": null, "present": false},
+             "children": [{"address": "t13", "children": []}]}
+        ])
     );
 }
 

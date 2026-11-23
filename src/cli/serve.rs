@@ -1,4 +1,4 @@
-//! `crew serve`：起本机只读网页。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
+//! `crew serve`：起本机网页（S1 只读，S2 起可写）。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
 
 use crew::home::CrewHome;
 use crew::project::Project;
@@ -30,7 +30,7 @@ pub fn run(port: u16, no_open: bool) -> crew::Result<()> {
     drop(stdout);
 
     eprintln!(
-        "crew: 只读网页已在 127.0.0.1:{} 上运行（当前项目 {}），Ctrl-C 退出",
+        "crew: 网页已在 127.0.0.1:{} 上运行（当前项目 {}），Ctrl-C 退出",
         server.port(),
         cwd.display()
     );
