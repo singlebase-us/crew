@@ -1,5 +1,7 @@
 //! `crew run` 的编排（PLAN §3.4）：校验 → 组装系统提示与首条消息 → 适配层拼 argv →
 //! 交给 hc（派活模式），或在当前终端前台 exec（不带 `--task` 的交互模式）。
+//! 派活在 Linux / macOS 上是 `hc run … -- /usr/bin/env K=V… <agent>`，原生 Windows 上是
+//! `hc connect` 的 `terminal.run`（环境变量放在请求的 `env` 里，PLAN §4.11 第 2 项）。
 //!
 //! 所有能拒绝的情况都在调用 hc 之前拒绝：员工在 cwd 不可用、profile.args 含适配层参数、
 //! skill 或额外 MCP 找不到、系统提示超限、agent 二进制找不到、没有回报地址。只有全部通过后才
@@ -10,7 +12,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::handoff;
-use crate::hc::{self, RunResult, RunSpec};
+use crate::hc::{self, ConnectSpec, RunResult, RunSpec};
 use crate::home::{CrewHome, StaffName};
 use crate::mcpconf;
 use crate::memory::{self, Memory};
@@ -47,8 +49,10 @@ pub struct Request {
 /// 上岗方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// 派活：交给 `hc run`，员工在新的 hc 终端里后台运行。
+    /// 派活：交给 `hc run`，员工在新的 hc 终端里后台运行（Linux / macOS）。
     Hc(RunSpec),
+    /// 派活：经 `hc connect` 发 `terminal.run`（原生 Windows）。
+    HcConnect(ConnectSpec),
     /// 前台交互：在 `Plan::cwd` 下启动 agent，员工占用当前终端。unix 上 exec
     /// [`Launch::wrapped_argv`]（`/usr/bin/env K=V… <agent> <参数…>`），原生 Windows 上见 [`foreground`]。
     Foreground(Launch),
@@ -67,7 +71,8 @@ pub struct Environment {
     /// `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 的值。
     pub agent_overrides: HashMap<&'static str, OsString>,
     pub today: Option<NaiveDate>,
-    /// `std::env::consts::OS` 的取值；决定系统提示是否写成文件（[`agent::prompt_via_file`]）。
+    /// `std::env::consts::OS` 的取值；决定系统提示是否写成文件（[`agent::prompt_via_file`]）
+    /// 和派活走哪条通道（[`via_connect`]）。
     pub os: &'static str,
     /// `std::env::temp_dir()`：原生 Windows 上系统提示文件放在它下面的 `crew` 目录。
     pub temp_dir: PathBuf,
@@ -122,6 +127,32 @@ pub struct Plan {
     /// 本次写下的系统提示文件（只在原生 Windows 上的 pi、claude，PLAN §3.6）。
     /// 派活失败、前台 agent 退出后由 crew 删掉；dry-run 的留给下一次 `crew run` 按时清理。
     pub prompt_file: Option<PathBuf>,
+    /// 做计划时的平台（[`Environment::os`]），决定 `--dry-run` 的输出形状。
+    pub os: &'static str,
+}
+
+/// `--dry-run` 要打印的内容（PLAN §3.4、§4.11 第 2 项）；CLI 只负责格式化。
+#[derive(Debug, Clone, PartialEq)]
+pub enum DryRun {
+    /// Linux / macOS：完整 argv（派活以 hc 开头，前台以 `/usr/bin/env` 开头）。
+    Argv(Vec<String>),
+    /// 原生 Windows 派活：`<hc> connect` 和 `terminal.run` 请求。
+    Connect {
+        hc: PathBuf,
+        request_line: String,
+        params: serde_json::Value,
+    },
+    /// 原生 Windows 前台：crew 用 `Command::envs` 设环境，在 `cwd` 下直接启动 argv。
+    Foreground {
+        env: Vec<(String, String)>,
+        argv: Vec<String>,
+        cwd: PathBuf,
+    },
+}
+
+/// 派活是否走 `hc connect`：只在原生 Windows 上（用户决定，Linux / macOS 含 WSL2 保持 `hc run`）。
+pub fn via_connect(os: &str) -> bool {
+    os == "windows"
 }
 
 /// 上岗结果，`crew run --json` 原样输出这些字段。
@@ -396,28 +427,24 @@ pub fn plan(
         system_file: prompt_file.clone(),
         first_message,
     };
-    let built = agent::launch(&profile, &prompt, &ctx)
-        .and_then(|launch| launch.wrapped_argv().map(|argv| (launch, argv)));
-    let (launch, argv) = match built {
-        Ok(built) => built,
+    let dispatch = (!interactive).then(|| Dispatch {
+        name: instance.clone(),
+        cwd: project.cwd().to_path_buf(),
+        labels: vec![
+            ("crew".to_owned(), "1".to_owned()),
+            ("crew.staff".to_owned(), staff.to_string()),
+            ("crew.project".to_owned(), project.key().to_owned()),
+        ],
+        caller: env.hc_terminal_id.clone(),
+    });
+    let target =
+        agent::launch(&profile, &prompt, &ctx).and_then(|launch| target(env.os, dispatch, launch));
+    let target = match target {
+        Ok(target) => target,
         Err(e) => {
             remove_prompt_file(prompt_file.as_deref());
             return Err(e);
         }
-    };
-    let target = if interactive {
-        Target::Foreground(launch)
-    } else {
-        Target::Hc(RunSpec {
-            name: instance.clone(),
-            cwd: project.cwd().to_path_buf(),
-            labels: vec![
-                "crew=1".to_owned(),
-                format!("crew.staff={staff}"),
-                format!("crew.project={}", project.key()),
-            ],
-            argv,
-        })
     };
     Ok(Plan {
         staff,
@@ -428,6 +455,73 @@ pub fn plan(
         prompt_bytes,
         warnings,
         prompt_file,
+        os: env.os,
+    })
+}
+
+/// 派活的终端参数（前台交互模式没有）。
+struct Dispatch {
+    name: String,
+    cwd: PathBuf,
+    labels: Vec<(String, String)>,
+    /// 调用方的 `$HC_TERMINAL_ID`，只有 `hc connect` 要显式传（[`ConnectSpec::caller`]）。
+    caller: Option<String>,
+}
+
+/// 按平台把适配层的 [`Launch`] 变成上岗方式。平台从参数传入，两条派活路径在 Linux 上都能测。
+fn target(os: &str, dispatch: Option<Dispatch>, launch: Launch) -> Result<Target> {
+    let windows = via_connect(os);
+    let Some(d) = dispatch else {
+        if !windows {
+            // unix 前台要经 env 包装 exec，路径不合法要在这里就拒绝。
+            launch.wrapped_argv()?;
+        }
+        return Ok(Target::Foreground(launch));
+    };
+    if windows {
+        let mut argv = Vec::with_capacity(launch.args.len() + 1);
+        argv.push(launch.program);
+        argv.extend(launch.args);
+        return Ok(Target::HcConnect(ConnectSpec {
+            name: d.name,
+            cwd: d.cwd,
+            labels: d.labels,
+            argv,
+            env: launch.env,
+            caller: d.caller,
+        }));
+    }
+    Ok(Target::Hc(RunSpec {
+        name: d.name,
+        cwd: d.cwd,
+        labels: d.labels.iter().map(|(k, v)| format!("{k}={v}")).collect(),
+        argv: launch.wrapped_argv()?,
+    }))
+}
+
+/// `--dry-run` 的内容。`hc` 是 [`hc::program_path`] 的结果，从参数传入便于测试。
+pub fn dry_run(plan: &Plan, hc: &Path) -> Result<DryRun> {
+    Ok(match &plan.target {
+        Target::Hc(spec) => {
+            let mut argv = vec![hc.to_string_lossy().into_owned()];
+            argv.extend(hc::args(spec));
+            DryRun::Argv(argv)
+        }
+        Target::HcConnect(spec) => DryRun::Connect {
+            hc: hc.to_path_buf(),
+            request_line: spec.request_line(),
+            params: spec.params(),
+        },
+        Target::Foreground(launch) if via_connect(plan.os) => {
+            let mut argv = vec![launch.program.clone()];
+            argv.extend(launch.args.iter().cloned());
+            DryRun::Foreground {
+                env: launch.env.clone(),
+                argv,
+                cwd: plan.cwd.clone(),
+            }
+        }
+        Target::Foreground(launch) => DryRun::Argv(launch.wrapped_argv()?),
     })
 }
 
@@ -465,9 +559,17 @@ fn remove_prompt_file(path: Option<&Path>) {
     }
 }
 
-/// 按派活计划调用 `hc run`。
-pub fn launch(plan: &Plan, spec: &RunSpec) -> Result<Outcome> {
-    let result: RunResult = match hc::run(spec.clone()) {
+/// 按派活计划调用 hc（`hc run` 或 `hc connect`）。
+pub fn launch(plan: &Plan) -> Result<Outcome> {
+    let started = match &plan.target {
+        Target::Hc(spec) => hc::run(spec.clone()),
+        Target::HcConnect(spec) => hc::run_connect(spec),
+        Target::Foreground(_) => Err(Error::invalid(
+            "前台交互计划不能交给 hc",
+            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+        )),
+    };
+    let result: RunResult = match started {
         Ok(result) => result,
         Err(e) => {
             remove_prompt_file(plan.prompt_file.as_deref());
@@ -641,6 +743,159 @@ mod tests {
         let next = dedupe(&base, &taken);
         assert_eq!(next.len(), NAME_MAX);
         assert!(next.ends_with("-2"));
+    }
+
+    fn sample_launch() -> Launch {
+        Launch {
+            program: "/usr/bin/pi".to_owned(),
+            args: vec![
+                "--model".to_owned(),
+                "m".to_owned(),
+                "--".to_owned(),
+                "hi".to_owned(),
+            ],
+            env: vec![
+                ("PATH".to_owned(), "/bin".to_owned()),
+                ("CREW_HOME".to_owned(), "/h/.crew".to_owned()),
+                ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
+                ("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()),
+            ],
+        }
+    }
+
+    fn sample_dispatch() -> Dispatch {
+        Dispatch {
+            name: "fe-dev-repo".to_owned(),
+            cwd: PathBuf::from("/w/repo"),
+            labels: vec![
+                ("crew".to_owned(), "1".to_owned()),
+                ("crew.staff".to_owned(), "fe-dev".to_owned()),
+                ("crew.project".to_owned(), "w-repo".to_owned()),
+            ],
+            caller: Some("t-boss".to_owned()),
+        }
+    }
+
+    fn sample_plan(os: &'static str, target: Target) -> Plan {
+        Plan {
+            staff: StaffName::parse("fe-dev").unwrap(),
+            instance: "fe-dev-repo".to_owned(),
+            project_key: "w-repo".to_owned(),
+            cwd: PathBuf::from("/w/repo"),
+            target,
+            prompt_bytes: 0,
+            warnings: Vec::new(),
+            prompt_file: None,
+            os,
+        }
+    }
+
+    #[test]
+    fn windows_dispatch_uses_connect_without_env_prefix() {
+        let target = target("windows", Some(sample_dispatch()), sample_launch()).unwrap();
+        let Target::HcConnect(spec) = target.clone() else {
+            panic!("原生 Windows 派活应走 hc connect：{target:?}");
+        };
+        assert_eq!(
+            spec.argv,
+            vec!["/usr/bin/pi", "--model", "m", "--", "hi"],
+            "argv 从 agent 开始，没有 env 前缀"
+        );
+        assert_eq!(spec.env, sample_launch().env);
+        assert_eq!(spec.labels, sample_dispatch().labels);
+        assert_eq!(spec.caller.as_deref(), Some("t-boss"));
+        assert_eq!(spec.name, "fe-dev-repo");
+        assert_eq!(spec.cwd, PathBuf::from("/w/repo"));
+
+        let plan = sample_plan("windows", target);
+        let DryRun::Connect {
+            hc,
+            request_line,
+            params,
+        } = dry_run(&plan, Path::new(r"C:\hc\hc.exe")).unwrap()
+        else {
+            panic!("Windows 派活的 dry-run 是 connect 形状");
+        };
+        assert_eq!(hc, PathBuf::from(r"C:\hc\hc.exe"));
+        assert_eq!(request_line, spec.request_line());
+        assert_eq!(params, spec.params());
+    }
+
+    #[test]
+    fn linux_dispatch_argv_unchanged() {
+        for os in ["linux", "macos"] {
+            let target = target(os, Some(sample_dispatch()), sample_launch()).unwrap();
+            assert_eq!(
+                target,
+                Target::Hc(RunSpec {
+                    name: "fe-dev-repo".to_owned(),
+                    cwd: PathBuf::from("/w/repo"),
+                    labels: vec![
+                        "crew=1".to_owned(),
+                        "crew.staff=fe-dev".to_owned(),
+                        "crew.project=w-repo".to_owned(),
+                    ],
+                    argv: [
+                        "/usr/bin/env",
+                        "PATH=/bin",
+                        "CREW_HOME=/h/.crew",
+                        "CREW_STAFF=fe-dev",
+                        "PI_PROGRAM_STATUS=1",
+                        "/usr/bin/pi",
+                        "--model",
+                        "m",
+                        "--",
+                        "hi",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec(),
+                }),
+                "{os}"
+            );
+            let plan = sample_plan(os, target);
+            let DryRun::Argv(argv) = dry_run(&plan, Path::new("hc")).unwrap() else {
+                panic!("{os} 的 dry-run 是 argv");
+            };
+            assert_eq!(&argv[..4], ["hc", "run", "--bg", "--json"]);
+            assert_eq!(
+                argv[argv.len() - 6..],
+                [
+                    "PI_PROGRAM_STATUS=1",
+                    "/usr/bin/pi",
+                    "--model",
+                    "m",
+                    "--",
+                    "hi"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn foreground_dry_run_shape_follows_platform() {
+        let launch = sample_launch();
+        let unix = sample_plan("linux", target("linux", None, launch.clone()).unwrap());
+        assert_eq!(
+            dry_run(&unix, Path::new("hc")).unwrap(),
+            DryRun::Argv(launch.wrapped_argv().unwrap())
+        );
+        let windows = sample_plan("windows", target("windows", None, launch.clone()).unwrap());
+        assert_eq!(
+            dry_run(&windows, Path::new("hc")).unwrap(),
+            DryRun::Foreground {
+                env: launch.env.clone(),
+                argv: ["/usr/bin/pi", "--model", "m", "--", "hi"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                cwd: PathBuf::from("/w/repo"),
+            }
+        );
+    }
+
+    #[test]
+    fn launch_refuses_foreground_plan() {
+        let plan = sample_plan("linux", Target::Foreground(sample_launch()));
+        assert_eq!(launch(&plan).unwrap_err().exit_code(), 1);
     }
 
     #[test]

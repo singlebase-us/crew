@@ -19,6 +19,7 @@
 // 每个集成测试文件各自编译一份本模块，只会用到其中一部分辅助函数。
 #![expect(dead_code, reason = "共享测试辅助，各测试文件只用其中一部分")]
 
+pub mod connect;
 pub mod serve;
 
 use std::ffi::{OsStr, OsString};

@@ -1,0 +1,110 @@
+//! 原生 Windows 上派活走 `hc connect`（PLAN §4.11 第 2 项），请求里的 `argv`、`env`、`labels`
+//! 和 Linux 上 `hc run … -- /usr/bin/env K=V… <agent>` 的 argv 一一对应。共用的测试在 Windows 上
+//! 先用这里的函数把请求**严格**换回等价的 `hc run` argv，再和同一份期望值逐字比较：
+//! 字段、键、顺序有任何出入都直接 panic，而不是宽松地忽略。
+//! 请求的原始 JSON 由 `cli_run::windows_connect_request_exact` 单独逐字段断言。
+//! 只在 `cfg!(windows)` 下调用：Linux 上 crew 不该发 connect，让原样的记录去撞 Linux 的期望值。
+
+use serde_json::{Value, json};
+
+/// labels 在 `hc run` 里的顺序（`run::plan` 的顺序）。
+const LABELS: [&str; 3] = ["crew", "crew.staff", "crew.project"];
+/// env 包装里变量的顺序；`PI_PROGRAM_STATUS` 只有 pi 有。
+const ENV: [&str; 4] = ["PATH", "CREW_HOME", "CREW_STAFF", "PI_PROGRAM_STATUS"];
+
+fn text(v: &Value, what: &str) -> String {
+    v.as_str()
+        .unwrap_or_else(|| panic!("{what} 应是字符串：{v}"))
+        .to_owned()
+}
+
+fn keys(v: &Value, what: &str) -> Vec<String> {
+    v.as_object()
+        .unwrap_or_else(|| panic!("{what} 应是对象：{v}"))
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// `terminal.run` 的 `params` → `hc run` 的参数（不含 hc 程序名）。不接受 `caller`：
+/// 共用测试不设 `HC_TERMINAL_ID`，带了说明 crew 多传了东西。
+pub fn run_argv(params: &Value) -> Vec<String> {
+    assert_eq!(
+        keys(params, "params"),
+        ["argv", "cwd", "env", "labels", "name"],
+        "terminal.run 的参数字段：{params}"
+    );
+    let mut argv: Vec<String> = ["run", "--bg", "--json", "--name"]
+        .map(str::to_owned)
+        .to_vec();
+    argv.push(text(&params["name"], "name"));
+    argv.push("--cwd".to_owned());
+    argv.push(text(&params["cwd"], "cwd"));
+
+    let labels = &params["labels"];
+    let mut sorted = LABELS.map(str::to_owned).to_vec();
+    sorted.sort();
+    assert_eq!(keys(labels, "labels"), sorted, "labels：{labels}");
+    for key in LABELS {
+        argv.push("--label".to_owned());
+        argv.push(format!("{key}={}", text(&labels[key], key)));
+    }
+
+    argv.push("--".to_owned());
+    argv.push("/usr/bin/env".to_owned());
+    let env = &params["env"];
+    let env_keys = keys(env, "env");
+    let mut expected: Vec<String> = ENV
+        .iter()
+        .filter(|k| **k != "PI_PROGRAM_STATUS" || env_keys.iter().any(|e| e == *k))
+        .map(|k| (*k).to_owned())
+        .collect();
+    expected.sort();
+    assert_eq!(env_keys, expected, "env：{env}");
+    for key in ENV {
+        if let Some(value) = env.get(key) {
+            argv.push(format!("{key}={}", text(value, key)));
+        }
+    }
+
+    let agent = params["argv"]
+        .as_array()
+        .unwrap_or_else(|| panic!("argv 应是数组：{params}"));
+    argv.extend(agent.iter().map(|a| text(a, "argv 元素")));
+    argv
+}
+
+/// 假 hc 的一次 `connect` 记录（`connect`、`hello` 行、`terminal.run` 行）→ 等价的 `hc run` argv。
+pub fn call_argv(call: &[String]) -> Vec<String> {
+    assert_eq!(
+        call.len(),
+        3,
+        "connect 应只发 hello 和 terminal.run：{call:?}"
+    );
+    assert_eq!(call[0], "connect");
+    let hello: Value = serde_json::from_str(&call[1]).expect("hello 请求是 JSON");
+    assert_eq!(
+        hello,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {}})
+    );
+    let run: Value = serde_json::from_str(&call[2]).expect("terminal.run 请求是 JSON");
+    assert_eq!(keys(&run, "请求"), ["id", "jsonrpc", "method", "params"]);
+    assert_eq!(run["jsonrpc"], "2.0");
+    assert_eq!(run["id"], 2);
+    assert_eq!(run["method"], "terminal.run");
+    run_argv(&run["params"])
+}
+
+/// `--dry-run --json` 的 connect 形状 → `[hc 路径, "run", …]`，和 Linux 的 argv 数组对齐。
+pub fn dry_run_argv(value: &Value) -> Vec<String> {
+    assert_eq!(keys(value, "dry-run 输出"), ["hc", "method", "params"]);
+    let hc = value["hc"]
+        .as_array()
+        .unwrap_or_else(|| panic!("hc 应是数组：{value}"));
+    assert_eq!(hc.len(), 2, "{value}");
+    assert_eq!(hc[1], "connect");
+    assert_eq!(value["method"], "terminal.run");
+    let mut argv = vec![text(&hc[0], "hc 路径")];
+    argv.extend(run_argv(&value["params"]));
+    argv
+}
