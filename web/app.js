@@ -7,6 +7,7 @@ const state = {
   meta: null,         // /api/meta
   staff: [],          // /api/staff
   instances: null,    // /api/instances 的 terminals；null = 还没拿到
+  instTree: null,     // /api/instances 的 tree（PLAN §4.8）
   instError: null,
   lint: [],           // /api/lint
   selected: null,     // 员工名
@@ -170,6 +171,85 @@ function staffOfInstance(t) {
   return best;
 }
 
+// 折叠状态：组用 g:<父地址>，节点用 n:<地址>；存进 localStorage，轮询重绘后保持。
+const COLLAPSE_KEY = "crew-inst-collapsed";
+const collapsed = new Set((() => {
+  try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]"); } catch (_) { return []; }
+})());
+function toggleCollapse(key) {
+  if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed])); } catch (_) { /* 隐私模式 */ }
+  renderInstances();
+}
+
+function countNodes(nodes) {
+  return nodes.reduce((n, x) => n + 1 + countNodes(x.children || []), 0);
+}
+
+function twisty(key, open) {
+  return h("button", {
+    type: "button", class: "twisty", "aria-expanded": open ? "true" : "false", title: open ? "折叠" : "展开",
+    onclick: (e) => { e.stopPropagation(); toggleCollapse(key); },
+  }, open ? "▾" : "▸");
+}
+
+function instanceRow(t, depth, extra) {
+  const [glyph, cls] = STATUS[t.status] || ["·", "i"];
+  const owner = staffOfInstance(t);
+  const row = h("div", {
+    class: "row inst" + (owner && owner === state.selected ? " sel" : ""),
+    title: [t.address, t.agent, t.cwd].filter(Boolean).join(" · "),
+    onclick: () => owner && select(owner),
+  },
+    extra,
+    h("span", { class: `st ${cls}` }, glyph),
+    h("span", { class: "mono name" }, t.name || t.address || "?"),
+    h("span", { class: `r st ${cls}` }, t.status || t.state || ""),
+  );
+  // 缩进走 CSS 变量（CSSOM 赋值不受 CSP 的 style-src 限制）。
+  row.style.setProperty("--depth", depth);
+  return row;
+}
+
+function renderNode(box, node, byAddr, depth) {
+  const t = byAddr.get(node.address) || { address: node.address };
+  const kids = node.children || [];
+  const key = `n:${node.address}`;
+  const open = !collapsed.has(key);
+  const lead = kids.length ? twisty(key, open) : h("span", { class: "twisty" });
+  const row = instanceRow(t, depth, lead);
+  if (node.cycle) row.append(h("span", { class: "faint", title: "父子关系成环，已在这里断开" }, "↺"));
+  if (!open) row.append(h("span", { class: "faint kids" }, `+${countNodes(kids)}`));
+  box.append(row);
+  if (open) for (const k of kids) renderNode(box, k, byAddr, depth + 1);
+}
+
+function groupHeader(g) {
+  const p = g.parent;
+  const key = `g:${p ? p.address : "-"}`;
+  const open = !collapsed.has(key);
+  const label = p
+    ? [h("span", { class: "mono" }, p.address), p.name ? h("span", { class: "mono" }, ` · ${p.name}`) : null,
+       p.agent ? h("span", { class: "faint" }, ` ${p.agent}`) : null,
+       p.where ? h("span", { class: "faint" }, ` · ${p.where}`) : null]
+    : [h("span", {}, "没有父终端")];
+  const gone = p && p.present === false;
+  const [glyph, cls] = p && STATUS[p.status] ? STATUS[p.status] : [null, null];
+  const row = h("div", {
+    class: "row grp" + (gone ? " gone" : ""),
+    title: p ? (gone ? `父终端 ${p.address} 已不在` : `父终端 ${p.address}（不是 crew 实例）`) : "这些实例没有父终端",
+    onclick: () => toggleCollapse(key),
+  },
+    twisty(key, open),
+    glyph ? h("span", { class: `st ${cls}` }, glyph) : null,
+    h("span", { class: "name" }, label),
+    gone ? h("span", { class: "faint" }, "已不在") : null,
+    h("span", { class: "r faint" }, String(countNodes(g.children))),
+  );
+  row.style.setProperty("--depth", 0);
+  return { row, open };
+}
+
 function renderInstances() {
   const box = $("instances");
   box.replaceChildren();
@@ -183,18 +263,22 @@ function renderInstances() {
     box.append(h("div", { class: "note" }, "没有在岗实例。"));
     return;
   }
-  for (const t of list) {
-    const [glyph, cls] = STATUS[t.status] || ["·", "i"];
-    const owner = staffOfInstance(t);
-    box.append(h("div", {
-      class: "row" + (owner && owner === state.selected ? " sel" : ""),
-      title: [t.address, t.agent, t.cwd].filter(Boolean).join(" · "),
-      onclick: () => owner && select(owner),
-    },
-      h("span", { class: `st ${cls}` }, glyph),
-      h("span", { class: "mono name" }, t.name || t.address || "?"),
-      h("span", { class: `r st ${cls}` }, t.status || t.state || ""),
-    ));
+  const byAddr = new Map(list.map((t) => [t.address, t]));
+  const tree = state.instTree;
+  if (!Array.isArray(tree)) {
+    for (const t of list) box.append(instanceRow(t, 0, null));
+    return;
+  }
+  // 只有一组且没有父终端时不显示组头，免得多一层无意义的缩进。
+  const flat = tree.length === 1 && tree[0].parent === null;
+  for (const g of tree) {
+    if (flat) {
+      for (const n of g.children) renderNode(box, n, byAddr, 0);
+      continue;
+    }
+    const { row, open } = groupHeader(g);
+    box.append(row);
+    if (open) for (const n of g.children) renderNode(box, n, byAddr, 1);
   }
 }
 
@@ -202,6 +286,7 @@ async function pollInstances() {
   try {
     const reply = await api("/api/instances");
     state.instances = reply.terminals || [];
+    state.instTree = reply.tree || null;
     state.instError = null;
   } catch (e) {
     state.instError = e.message;
