@@ -60,8 +60,8 @@ fn crew(sb: &Sandbox, extra: &[&str]) -> common::RunOutput {
     sb.run(&refs)
 }
 
-/// 假 hc 的调用记录：每次调用一个 argv。
-fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
+/// 假 hc 的原始调用记录：每次调用一个 argv（`connect` 时后接每行请求）。
+fn raw_hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
     let raw = std::fs::read(sb.hc_log()).expect("假 hc 应被调用过");
     let mut calls = vec![Vec::new()];
     for part in raw.split(|b| *b == 0).filter(|p| !p.is_empty()) {
@@ -74,6 +74,33 @@ fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
     }
     calls.pop();
     calls
+}
+
+/// 假 hc 的调用记录：每次调用一个 argv。原生 Windows 上派活走 `hc connect`（PLAN §4.11
+/// 第 2 项），先严格换回等价的 `hc run` argv，共用测试的期望值在两个平台上相同。
+fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
+    raw_hc_calls(sb)
+        .into_iter()
+        .map(|call| {
+            if !cfg!(windows) {
+                return call;
+            }
+            match call.first().map(String::as_str) {
+                Some("connect") => common::connect::call_argv(&call),
+                Some("run") => panic!("原生 Windows 派活不应走 hc run：{call:?}"),
+                _ => call,
+            }
+        })
+        .collect()
+}
+
+/// `--dry-run --json` 的派活 argv：原生 Windows 上是 connect 形状，同样换回 `hc run` argv。
+fn dry_run_argv(out: &common::RunOutput) -> Vec<String> {
+    if cfg!(windows) {
+        common::connect::dry_run_argv(&out.json())
+    } else {
+        serde_json::from_value(out.json()).unwrap()
+    }
 }
 
 /// crew 自身的规范化绝对路径（规程里的 `{crew}`、MCP 注册的 command）。
@@ -380,13 +407,13 @@ fn dry_run_prints_argv_no_hc_call() {
     let sb = sandbox("pi");
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
-    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
+    let argv = dry_run_argv(&out);
     let mut expected = vec![common::fake_hc().display().to_string()];
     expected.extend(expected_pi(&sb, "fe-dev-repo"));
     assert_eq!(argv, expected);
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc（包括 ls）");
 
-    // 原生 Windows 上文本模式的形状由 W1c 定（PLAN §4.11 第 2 项），这里只验 unix。
+    // 原生 Windows 上文本模式是两行 connect 请求，见 windows_dry_run_prints_connect_request。
     if cfg!(windows) {
         return;
     }
@@ -576,6 +603,8 @@ fn windows_foreground_passes_exit_code() {
     assert!(!sb.hc_log().exists(), "交互模式不应调用 hc");
 }
 
+/// 原生 Windows 的形状见 windows_interactive_dry_run_prints_env_and_argv。
+#[cfg(unix)]
 #[test]
 fn interactive_dry_run_prints_exec_argv() {
     let sb = interactive_sandbox();
@@ -646,7 +675,7 @@ fn extra_mcp_pi_extension() {
     );
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
-    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
+    let argv = dry_run_argv(&out);
     let ext = sb
         .crew_home()
         .join("cache")
@@ -788,17 +817,21 @@ fn windows_secret_in_prompt_refused_no_file_no_hc_call() {
     assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
 
-/// 原生 Windows：`hc run` 失败（exit 3）时 crew 删掉本次写的文件。
+/// 原生 Windows：hc 启动终端失败（`terminal.run` 回错误，exit 3）时 crew 删掉本次写的文件。
 #[cfg(windows)]
 #[test]
 fn windows_hc_failure_removes_prompt_file() {
     let mut sb = sandbox("pi");
-    sb.set_env("FAKE_HC_EXIT", "1")
-        .set_env("FAKE_HC_EXIT_ON", "run");
+    sb.set_env(
+        "FAKE_HC_RUN_ERROR",
+        r#"{"code":-32000,"message":"cannot start","data":{"kind":"spawn_failed","hint":"check the program name and cwd"}}"#,
+    );
     let out = crew(&sb, &[]);
     out.assert_code(3);
+    assert!(out.stderr.contains("spawn_failed"), "{}", out.stderr);
+    assert!(out.stderr.contains("提示："), "{}", out.stderr);
     let calls = hc_calls(&sb);
-    assert_eq!(calls.len(), 2, "ls 成功、run 失败：{calls:?}");
+    assert_eq!(calls.len(), 2, "ls 成功、terminal.run 失败：{calls:?}");
     let at = calls[1]
         .iter()
         .position(|a| a == "--append-system-prompt")
@@ -817,7 +850,7 @@ fn windows_dry_run_writes_prompt_file() {
     let sb = sandbox("pi");
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
-    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
+    let argv = dry_run_argv(&out);
     let mut expected = vec![common::fake_hc().display().to_string()];
     expected.extend(expected_pi(&sb, "fe-dev-repo"));
     assert_eq!(argv, expected);
@@ -908,4 +941,210 @@ fn windows_foreground_deletes_prompt_file_after_exit() {
     );
     assert!(!path.exists(), "agent 退出后提示文件应被删掉");
     assert!(prompt_files(&sb).is_empty());
+}
+
+/// 原生 Windows 派活时 `terminal.run` 的完整参数（pi，无 model、无 skill）。
+#[cfg(windows)]
+fn expected_connect_params(sb: &Sandbox, caller: Option<&str>) -> serde_json::Value {
+    let mut params = serde_json::json!({
+        "argv": [
+            fake_agent().display().to_string(),
+            "--append-system-prompt",
+            prompt_arg(sb, "fe-dev-repo", false),
+            "--",
+            expected_first_message(sb),
+        ],
+        "name": "fe-dev-repo",
+        "cwd": sb.repo().display().to_string(),
+        "labels": {
+            "crew": "1",
+            "crew.staff": "fe-dev",
+            "crew.project": project_key(sb.repo()),
+        },
+        "env": {
+            "PATH": std::env::var("PATH").unwrap(),
+            "CREW_HOME": sb.crew_home().display().to_string(),
+            "CREW_STAFF": "fe-dev",
+            "PI_PROGRAM_STATUS": "1",
+        },
+    });
+    if let Some(caller) = caller {
+        params["caller"] = caller.into();
+    }
+    params
+}
+
+/// 原生 Windows：派活经 `hc connect` 发 `hello` 和 `terminal.run`，请求逐字段核对；
+/// 调用方在 hc 终端里时显式传 `caller`，新终端挂在它下面（W1c spike 第④条）。
+#[cfg(windows)]
+#[test]
+fn windows_connect_request_exact() {
+    let mut sb = sandbox("pi");
+    sb.set_env("HC_TERMINAL_ID", "t-caller");
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.json(),
+        serde_json::json!({
+            "staff": "fe-dev",
+            "instance": "fe-dev-repo",
+            "address": "t9",
+            "project_key": project_key(sb.repo()),
+            "cwd": sb.repo().display().to_string(),
+            "sent": null,
+            "prompt_bytes": expected_system(&sb, "fe-dev-repo").len(),
+        })
+    );
+    let calls = raw_hc_calls(&sb);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0], ls_call());
+    let call = &calls[1];
+    assert_eq!(call.len(), 3, "{call:?}");
+    assert_eq!(call[0], "connect");
+    let hello: serde_json::Value = serde_json::from_str(&call[1]).unwrap();
+    assert_eq!(
+        hello,
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {}})
+    );
+    let run: serde_json::Value = serde_json::from_str(&call[2]).unwrap();
+    let expected = expected_connect_params(&sb, Some("t-caller"));
+    for field in ["argv", "env", "labels", "name", "cwd", "caller"] {
+        assert_eq!(run["params"][field], expected[field], "params.{field}");
+    }
+    assert_eq!(
+        run,
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "terminal.run", "params": expected})
+    );
+    let argv = run["params"]["argv"].as_array().unwrap();
+    assert!(
+        !argv.iter().any(|a| a == "/usr/bin/env"),
+        "原生 Windows 上没有 env 前缀：{argv:?}"
+    );
+}
+
+/// 原生 Windows：派活的 `--dry-run` 是两行（`<hc 绝对路径> connect` 和请求 JSON），
+/// `--json` 是 `{hc, method, params}`；都不调 hc。
+#[cfg(windows)]
+#[test]
+fn windows_dry_run_prints_connect_request() {
+    let sb = sandbox("pi");
+    let hc = common::fake_hc().display().to_string();
+    assert!(std::path::Path::new(&hc).is_absolute());
+
+    let out = crew(&sb, &["--dry-run", "--json"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.json(),
+        serde_json::json!({
+            "hc": [hc, "connect"],
+            "method": "terminal.run",
+            "params": expected_connect_params(&sb, None),
+        })
+    );
+
+    let out = crew(&sb, &["--dry-run"]);
+    out.assert_code(0);
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", out.stdout);
+    assert_eq!(lines[0], format!("{hc} connect"));
+    let request: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(
+        request,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "terminal.run",
+            "params": expected_connect_params(&sb, None),
+        })
+    );
+    assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc");
+}
+
+/// 按 `CommandLineToArgvW` 的规则切开一行命令（独立于 crew 的转义实现，用来做往返校验）。
+#[cfg(windows)]
+fn split_windows_cmdline(line: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut chars = line.chars().peekable();
+    loop {
+        while chars.peek().is_some_and(|c| *c == ' ' || *c == '\t') {
+            chars.next();
+        }
+        if chars.peek().is_none() {
+            return args;
+        }
+        let mut arg = String::new();
+        let mut quoted = false;
+        while let Some(&c) = chars.peek() {
+            if !quoted && (c == ' ' || c == '\t') {
+                break;
+            }
+            chars.next();
+            match c {
+                '\\' => {
+                    let mut n = 1;
+                    while chars.peek() == Some(&'\\') {
+                        chars.next();
+                        n += 1;
+                    }
+                    if chars.peek() == Some(&'"') {
+                        arg.extend(std::iter::repeat_n('\\', n / 2));
+                        if n % 2 == 1 {
+                            chars.next();
+                            arg.push('"');
+                        }
+                    } else {
+                        arg.extend(std::iter::repeat_n('\\', n));
+                    }
+                }
+                '"' => quoted = !quoted,
+                _ => arg.push(c),
+            }
+        }
+        args.push(arg);
+    }
+}
+
+/// 原生 Windows：前台模式的 `--dry-run` 是一行 `K=V … <argv…>`，`--json` 是 `{argv, env, cwd}`。
+#[cfg(windows)]
+#[test]
+fn windows_interactive_dry_run_prints_env_and_argv() {
+    let sb = interactive_sandbox();
+    let out = sb.run(&["run", "fe-dev", "--dry-run", "--json"]);
+    out.assert_code(0);
+    let argv = vec![
+        fake_agent().display().to_string(),
+        "--append-system-prompt".to_owned(),
+        prompt_arg(&sb, "fe-dev-repo", true),
+    ];
+    let env = [
+        ("PATH", std::env::var("PATH").unwrap()),
+        ("CREW_HOME", sb.crew_home().display().to_string()),
+        ("CREW_STAFF", "fe-dev".to_owned()),
+        ("PI_PROGRAM_STATUS", "1".to_owned()),
+    ];
+    assert_eq!(
+        out.json(),
+        serde_json::json!({
+            "argv": argv,
+            "env": env.iter().map(|(k, v)| ((*k).to_owned(), serde_json::Value::from(v.as_str()))).collect::<serde_json::Map<_, _>>(),
+            "cwd": sb.repo().display().to_string(),
+        })
+    );
+
+    let out = sb.run(&["run", "fe-dev", "--dry-run"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
+    let mut expected: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    expected.extend(argv);
+    // 按前台的两次 dry-run 各写一份提示文件，路径不同：只核对最后一个参数是新的提示文件。
+    let printed = split_windows_cmdline(out.stdout.trim_end());
+    assert_eq!(printed[..printed.len() - 1], expected[..expected.len() - 1]);
+    let last = PathBuf::from(printed.last().unwrap());
+    assert!(last.is_file(), "{}", last.display());
+    assert_eq!(
+        std::fs::read_to_string(&last).unwrap(),
+        system_for(&sb, "fe-dev-repo", true)
+    );
+    assert!(!sb.hc_log().exists());
+    assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
 }

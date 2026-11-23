@@ -1,14 +1,15 @@
 //! herdr-core 客户端：唯一调用 `hc` 的地方。
 //!
-//! 只负责拼 `hc run` / `hc ls` 的参数、执行、解析最后一行 JSON，以及把失败映射成
-//! `External`（退出码 3）。业务判断（实例名、label、agent argv）留在 `run.rs`。
+//! 只负责拼 `hc run` / `hc ls` 的参数、`hc connect` 的请求，执行、解析 JSON，以及把失败映射成
+//! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
 
 use crate::error::{Error, Result};
 use crate::home::StaffName;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// `hc run` 的输入。`argv` 是 `--` 之后要启动的完整命令。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +21,63 @@ pub struct RunSpec {
     pub argv: Vec<String>,
 }
 
-/// `hc run --json` 的解析结果。
+/// `hc connect` 的 `terminal.run` 参数（原生 Windows 派活，PLAN §4.11 第 2 项）。
+/// hc CLI 不能给子进程传环境变量，Windows 上又没有 `/usr/bin/env`，所以环境变量放进 `env`，
+/// 由 hc core 叠加在它自己的环境上。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectSpec {
+    pub name: String,
+    pub cwd: PathBuf,
+    pub labels: Vec<(String, String)>,
+    /// 从 agent 绝对路径开始，没有 env 包装。
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// 调用方所在的 hc 终端（`$HC_TERMINAL_ID`）。`hc run` 自己读这个变量来定父终端；
+    /// API 不读，不传时新终端没有父终端（W1c spike），所以显式传。
+    pub caller: Option<String>,
+}
+
+/// `terminal.run` 请求的 JSON-RPC id；`hello` 用 1。
+const RUN_ID: u64 = 2;
+const HELLO_ID: u64 = 1;
+
+impl ConnectSpec {
+    /// `terminal.run` 的 `params`。对象的键按字母序（serde_json 默认），输出稳定。
+    pub fn params(&self) -> Value {
+        let pairs = |items: &[(String, String)]| -> Map<String, Value> {
+            items
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                .collect()
+        };
+        let mut params = json!({
+            "argv": self.argv,
+            "name": self.name,
+            "cwd": self.cwd.to_string_lossy(),
+            "labels": pairs(&self.labels),
+            "env": pairs(&self.env),
+        });
+        if let (Some(caller), Value::Object(map)) = (&self.caller, &mut params) {
+            map.insert("caller".to_owned(), Value::String(caller.clone()));
+        }
+        params
+    }
+
+    /// 发给 `hc connect` 的那一行 `terminal.run` 请求（不含换行），`--dry-run` 原样打印。
+    pub fn request_line(&self) -> String {
+        rpc_line(RUN_ID, "terminal.run", self.params())
+    }
+}
+
+fn rpc_line(id: u64, method: &str, params: Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+fn hello_line() -> String {
+    rpc_line(HELLO_ID, "hello", json!({}))
+}
+
+/// `hc run --json` / `terminal.run` 的解析结果（两者都有 `address`、`name`，W1c spike）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RunResult {
     pub address: String,
@@ -84,6 +141,34 @@ pub fn run(spec: RunSpec) -> Result<RunResult> {
     run_with(&program(), &spec, &[])
 }
 
+/// 原生 Windows 派活：`hc connect` 上发 `hello` 和 `terminal.run`。
+pub fn run_connect(spec: &ConnectSpec) -> Result<RunResult> {
+    connect_with(&program(), spec, &[])
+}
+
+/// `--dry-run` 打印的 hc 路径：`CREW_HC` 取绝对路径；否则在 PATH 上找 `hc`（Windows 上 `hc.exe`），
+/// 找不到时原样是 `hc`。
+pub fn program_path() -> PathBuf {
+    find_program(
+        program(),
+        std::env::var_os("PATH").as_deref(),
+        std::env::consts::EXE_SUFFIX,
+    )
+}
+
+fn find_program(program: PathBuf, path: Option<&std::ffi::OsStr>, suffix: &str) -> PathBuf {
+    if program.components().count() > 1 {
+        return std::path::absolute(&program).unwrap_or(program);
+    }
+    let file = format!("{}{suffix}", program.display());
+    path.and_then(|path| {
+        std::env::split_paths(path)
+            .map(|dir| dir.join(&file))
+            .find(|candidate| candidate.is_file())
+    })
+    .unwrap_or(program)
+}
+
 /// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。
 pub fn live_names() -> Result<Vec<String>> {
     live_names_with(&program(), &[])
@@ -97,8 +182,25 @@ pub fn list_crew_instances() -> Result<Value> {
 
 /// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
 /// 归档员工前用它确认没有在岗实例。
+/// 远端机器的终端不算（[`is_remote_address`]）：那边是另一份数据，不挡本机的归档。
 pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
-    list_labeled_with(&program(), &format!("crew.staff={staff}"), &[])
+    list_staff_instances_with(&program(), staff, &[])
+}
+
+fn list_staff_instances_with(
+    program: &Path,
+    staff: &StaffName,
+    envs: &[(&str, &str)],
+) -> Result<Value> {
+    let mut value = list_labeled_with(program, &format!("crew.staff={staff}"), envs)?;
+    if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| {
+            !t.get("address")
+                .and_then(Value::as_str)
+                .is_some_and(is_remote_address)
+        });
+    }
+    Ok(value)
 }
 
 /// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
@@ -141,6 +243,166 @@ fn run_with(program: &Path, spec: &RunSpec, envs: &[(&str, &str)]) -> Result<Run
             "确认 hc 版本与 herdr-core 匹配；用 hc run --help 核对参数后重试",
         )
     })
+}
+
+fn connect_with(program: &Path, spec: &ConnectSpec, envs: &[(&str, &str)]) -> Result<RunResult> {
+    let mut child = Command::new(program)
+        .arg("connect")
+        .envs(envs.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| spawn_failed(program, &e))?;
+    // stderr 另起线程读完，免得 hc 写满管道时两边互等。
+    let stderr = child.stderr.take();
+    let stderr = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    });
+    let exchanged = exchange(&mut child, spec);
+    // 关掉 stdin，hc connect 读到 EOF 就退出；已启动的终端不受影响（W1c spike）。
+    drop(child.stdin.take());
+    let status = child.wait();
+    let stderr = stderr.join().unwrap_or_default();
+    let value = match exchanged {
+        Ok(value) => value,
+        Err(Failure::Rpc {
+            method,
+            kind,
+            message,
+            hint,
+        }) => {
+            let hc_hint = hint
+                .map(|h| format!("hc 的提示：{h}；"))
+                .unwrap_or_default();
+            return Err(Error::external(
+                format!("hc {method} 失败（{kind}）：{}", truncate(&message, 300)),
+                format!(
+                    "{hc_hint}用 crew run <员工> --dry-run 查看发给 hc 的请求，确认 agent 路径和 --cwd 可用；失败时 crew 不会继续上岗"
+                ),
+            ));
+        }
+        Err(Failure::Protocol(detail)) => {
+            return Err(Error::external(
+                format!("hc connect 的回复无法解析：{detail}"),
+                "确认 hc 版本与 herdr-core 匹配（hc --version）；必要时升级 hc",
+            ));
+        }
+        Err(Failure::Closed(method)) => {
+            let code = match &status {
+                Ok(status) => status
+                    .code()
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "signal".to_owned()),
+                Err(e) => format!("未知（{e}）"),
+            };
+            return Err(Error::external(
+                format!(
+                    "hc connect 没有回复 {method} 就退出了（退出码 {code}）{}",
+                    last_line_detail(&stderr)
+                ),
+                "确认 hc core 正在运行（hc ls），并检查 hc core 的日志；失败时 crew 不会继续上岗",
+            ));
+        }
+    };
+    serde_json::from_value(value).map_err(|e| {
+        Error::external(
+            format!("hc terminal.run 的结果无法解析：{e}"),
+            "确认 hc 版本与 herdr-core 匹配；用 crew run <员工> --dry-run 查看请求后重试",
+        )
+    })
+}
+
+/// `hc connect` 一次往返失败的原因，由 [`connect_with`] 换成带提示的错误。
+enum Failure {
+    /// 回复是 JSON-RPC 错误。
+    Rpc {
+        method: &'static str,
+        kind: String,
+        message: String,
+        hint: Option<String>,
+    },
+    /// 回复不是 JSON，或缺 `result`。
+    Protocol(String),
+    /// 写请求失败或读到 EOF：hc connect 已退出，原因看它的退出码和 stderr。
+    Closed(&'static str),
+}
+
+/// 发 `hello`、`terminal.run`，各等到同 id 的回复，返回 `terminal.run` 的 `result`。
+fn exchange(
+    child: &mut std::process::Child,
+    spec: &ConnectSpec,
+) -> std::result::Result<Value, Failure> {
+    let (Some(stdin), Some(stdout)) = (child.stdin.as_mut(), child.stdout.take()) else {
+        return Err(Failure::Closed("hello"));
+    };
+    let mut reader = BufReader::new(stdout);
+    for (id, method, line) in [
+        (HELLO_ID, "hello", hello_line()),
+        (RUN_ID, "terminal.run", spec.request_line()),
+    ] {
+        stdin
+            .write_all(format!("{line}\n").as_bytes())
+            .and_then(|()| stdin.flush())
+            .map_err(|_| Failure::Closed(method))?;
+        let reply = read_reply(&mut reader, id, method)?;
+        if method == "terminal.run" {
+            return Ok(reply);
+        }
+    }
+    Err(Failure::Closed("terminal.run"))
+}
+
+/// 读到 `id` 相同的回复为止；没有 id 的通知跳过。
+fn read_reply(
+    reader: &mut impl BufRead,
+    id: u64,
+    method: &'static str,
+) -> std::result::Result<Value, Failure> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return Err(Failure::Closed(method)),
+            Ok(_) => {}
+        }
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let mut msg: Value = serde_json::from_str(text)
+            .map_err(|e| Failure::Protocol(format!("{method} 的回复不是 JSON：{e}")))?;
+        if msg.get("id").and_then(Value::as_u64) != Some(id) {
+            continue;
+        }
+        if let Some(error) = msg.get("error") {
+            let field = |key: &str| {
+                error
+                    .get("data")
+                    .and_then(|d| d.get(key))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            return Err(Failure::Rpc {
+                method,
+                kind: field("kind").unwrap_or_else(|| "error".to_owned()),
+                message: error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                hint: field("hint"),
+            });
+        }
+        return match msg.get_mut("result") {
+            Some(result) => Ok(result.take()),
+            None => Err(Failure::Protocol(format!("{method} 的回复缺少 result"))),
+        };
+    }
 }
 
 fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>> {
@@ -186,32 +448,38 @@ fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Stri
         .args(args)
         .envs(envs.iter().copied())
         .output()
-        .map_err(|e| {
-            Error::external(
-                format!("无法执行 hc（{}）：{e}", program.display()),
-                "安装 herdr-core 的 hc，或用 CREW_HC 指向可执行的 hc；用 hc --version 确认",
-            )
-        })?;
+        .map_err(|e| spawn_failed(program, &e))?;
     if !output.status.success() {
         let code = output
             .status
             .code()
             .map(|code| code.to_string())
             .unwrap_or_else(|| "signal".to_owned());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(|line| format!("：{}", truncate(line, 300)))
-            .unwrap_or_default();
+        let detail = last_line_detail(&String::from_utf8_lossy(&output.stderr));
         return Err(Error::external(
             format!("hc 退出码 {code}{detail}"),
             "确认 hc core 正在运行（hc ls），并检查 ~/.config/herdr-core/core.log；失败时 crew 不会继续上岗",
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn spawn_failed(program: &Path, e: &std::io::Error) -> Error {
+    Error::external(
+        format!("无法执行 hc（{}）：{e}", program.display()),
+        "安装 herdr-core 的 hc，或用 CREW_HC 指向可执行的 hc；用 hc --version 确认",
+    )
+}
+
+/// stderr 的最后一个非空行，写成 `：<行>`；没有时为空。
+fn last_line_detail(stderr: &str) -> String {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| format!("：{}", truncate(line, 300)))
+        .unwrap_or_default()
 }
 
 fn parse_last_json_line(stdout: &str) -> Result<Value> {
@@ -301,6 +569,35 @@ mod tests {
         );
         assert_eq!(resolve_program(Some(OsString::new())), PathBuf::from("hc"));
         assert_eq!(resolve_program(None), PathBuf::from("hc"));
+    }
+
+    #[test]
+    fn program_path_is_absolute_or_found_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("hc.exe"), "").unwrap();
+        let path = std::env::join_paths([dir.path().join("empty"), bin.clone()]).unwrap();
+        assert_eq!(
+            find_program(PathBuf::from("hc"), Some(&path), ".exe"),
+            bin.join("hc.exe")
+        );
+        assert_eq!(
+            find_program(PathBuf::from("hc"), Some(&path), ""),
+            PathBuf::from("hc"),
+            "找不到时原样返回"
+        );
+        assert_eq!(
+            find_program(PathBuf::from("hc"), None, ""),
+            PathBuf::from("hc")
+        );
+        let relative = PathBuf::from("tools").join("hc");
+        let found = find_program(relative.clone(), Some(&path), "");
+        assert!(
+            found.is_absolute() && found.ends_with(&relative),
+            "{}",
+            found.display()
+        );
     }
 
     #[test]
@@ -510,6 +807,130 @@ mod tests {
             String::from_utf8_lossy(&bytes),
             "ls\0--json\0--label\0crew.staff=fe-dev\0__CALL__\0"
         );
+    }
+
+    #[test]
+    fn staff_instances_skip_remote_terminals() {
+        let reply = r#"{"terminals":[{"address":"t3","name":"fe-dev-app"},{"address":"wsl/t1","name":"fe-dev-app"}]}"#;
+        let value = list_staff_instances_with(
+            &fake_hc(),
+            &StaffName::parse("fe-dev").unwrap(),
+            &[("FAKE_HC_LS_REPLY", reply)],
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"terminals": [{"address": "t3", "name": "fe-dev-app"}]})
+        );
+    }
+
+    fn connect_spec() -> ConnectSpec {
+        ConnectSpec {
+            name: "fe-dev-repo".to_owned(),
+            cwd: PathBuf::from(r"C:\work\repo"),
+            labels: vec![
+                ("crew".to_owned(), "1".to_owned()),
+                ("crew.staff".to_owned(), "fe-dev".to_owned()),
+                ("crew.project".to_owned(), "c-work-repo".to_owned()),
+            ],
+            argv: vec![
+                r"C:\bin\pi.exe".to_owned(),
+                "--".to_owned(),
+                "第一行\n\"引号\"".to_owned(),
+            ],
+            env: vec![
+                ("PATH".to_owned(), r"C:\bin;C:\Windows".to_owned()),
+                ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
+            ],
+            caller: Some("t-boss".to_owned()),
+        }
+    }
+
+    /// 假 hc 的一次 connect 记录：argv 之后是每行请求。
+    fn connect_log(log: &Path) -> Vec<String> {
+        let bytes = std::fs::read(log).unwrap();
+        let mut tokens: Vec<String> = String::from_utf8_lossy(&bytes)
+            .split('\0')
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(tokens.pop().as_deref(), Some("__CALL__"));
+        tokens
+    }
+
+    #[test]
+    fn connect_request_exact() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let result = connect_with(
+            &fake_hc(),
+            &connect_spec(),
+            &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        )
+        .unwrap();
+        assert_eq!(result.address, "t9");
+        assert_eq!(result.name.as_deref(), Some("fe-dev-repo"));
+        assert_eq!(result.sent(), None);
+
+        let tokens = connect_log(&log);
+        assert_eq!(tokens.len(), 3, "{tokens:?}");
+        assert_eq!(tokens[0], "connect");
+        let hello: Value = serde_json::from_str(&tokens[1]).unwrap();
+        assert_eq!(
+            hello,
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {}})
+        );
+        let run: Value = serde_json::from_str(&tokens[2]).unwrap();
+        assert_eq!(
+            run,
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "terminal.run",
+                "params": {
+                    "argv": [r"C:\bin\pi.exe", "--", "第一行\n\"引号\""],
+                    "name": "fe-dev-repo",
+                    "cwd": r"C:\work\repo",
+                    "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.project": "c-work-repo"},
+                    "env": {"PATH": r"C:\bin;C:\Windows", "CREW_STAFF": "fe-dev"},
+                    "caller": "t-boss",
+                },
+            })
+        );
+        // 发出去的就是 --dry-run 打印的那一行。
+        assert_eq!(tokens[2], connect_spec().request_line());
+    }
+
+    #[test]
+    fn connect_without_caller_omits_field() {
+        let spec = ConnectSpec {
+            caller: None,
+            ..connect_spec()
+        };
+        assert_eq!(spec.params().get("caller"), None);
+    }
+
+    #[test]
+    fn connect_rpc_error_maps_to_external_with_hc_hint() {
+        let error = r#"{"code":-32000,"message":"a live terminal is already named \"fe-dev-repo\"","data":{"kind":"name_taken","hint":"pick another name"}}"#;
+        let err =
+            connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_RUN_ERROR", error)]).unwrap_err();
+        assert_eq!(err.exit_code(), 3);
+        assert!(err.message().contains("name_taken"), "{}", err.message());
+        assert!(err.message().contains("fe-dev-repo"), "{}", err.message());
+        assert!(err.hint().contains("pick another name"), "{}", err.hint());
+    }
+
+    #[test]
+    fn connect_exit_before_reply_maps_to_external() {
+        let err = connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_EXIT", "5")]).unwrap_err();
+        assert_eq!(err.exit_code(), 3);
+        assert!(err.message().contains("退出码 5"), "{}", err.message());
+        assert!(err.message().contains("forced exit 5"), "{}", err.message());
+
+        let err =
+            connect_with(Path::new("/definitely/not/a/real/hc"), &connect_spec(), &[]).unwrap_err();
+        assert!(err.hint().contains("CREW_HC"), "{}", err.hint());
     }
 
     #[test]

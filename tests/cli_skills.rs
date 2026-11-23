@@ -42,7 +42,13 @@ fn dry_run(sb: &Sandbox) -> (Vec<String>, String) {
         "--json",
     ]);
     out.assert_code(0);
-    (serde_json::from_value(out.json()).unwrap(), out.stderr)
+    // 原生 Windows 上派活的 dry-run 是 hc connect 请求（PLAN §4.11 第 2 项），换回等价的 argv。
+    let argv = if cfg!(windows) {
+        common::connect::dry_run_argv(&out.json())
+    } else {
+        serde_json::from_value(out.json()).unwrap()
+    };
+    (argv, out.stderr)
 }
 
 /// argv 里 `flag` 后面紧跟的所有值。
