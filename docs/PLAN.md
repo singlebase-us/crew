@@ -67,7 +67,7 @@ prompts/
 tests/
   common/mod.rs     Sandbox：临时 CREW_HOME/HOME/git 仓库、假 hc 注入
   cli_*.rs          各子命令集成测试
-  fixtures/         fake-hc、fake-agent 脚本、样例员工
+  fixtures/         fake_hc.rs、fake_agent.rs（[[example]]，构建为 target/debug/examples/fake-hc 等）、样例员工
 scripts/
   e2e-run.sh        真实 hc + 假 agent 联调（T3.5）
   win-test.sh       交叉编译的测试二进制拷到 Windows 运行（W1a，§4.11）
@@ -425,7 +425,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 **T3.3 hc 客户端**（S，junior-be）
 
 - 目标：`hc.rs` 提供 `run(spec) -> RunResult`、`live_names() -> Vec<String>`；可执行文件用 `CREW_HC` 覆盖；从输出最后一行解析 JSON；非 0 退出时映射成退出码 3，并带 hint。
-- 文件：`src/hc.rs`、`tests/fixtures/fake-hc`
+- 文件：`src/hc.rs`、`tests/fixtures/fake_hc.rs`
 - 验收：`hc::tests::parses_last_json_line`、`hc::tests::missing_binary_exit3_hint`、`hc::tests::nonzero_exit_maps_to_external`、`hc::tests::first_message_absent_is_null`。
 
 **T3.4 `crew run` 命令**（M，junior-be）
@@ -450,9 +450,9 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 **T3.5 端到端联调：真实 hc + 假 agent**（M，senior-be）
 
-- 目标：`scripts/e2e-run.sh` 在独立的 `HC_SESSION` 和临时 XDG 目录下启动 hc core（按 hc 手册“测试用自己的 HC_SESSION”；这一步要先实测，不能动用户的 core）。用 `CREW_PI=tests/fixtures/fake-agent` 跑 `crew run`。fake-agent 把 argv 和环境写到文件，然后挂起。脚本检查：hc 里能看到实例和 label（`hc ls --json --label crew.staff=<s>`）、cwd 正确、fake-agent 收到的系统提示与首条消息和 `--dry-run` 的输出逐字一致、env 里有 `CREW_STAFF`；最后 kill 并 rm 自己启动的终端。
+- 目标：`scripts/e2e-run.sh` 在独立的 `HC_SESSION` 和临时 XDG 目录下启动 hc core（按 hc 手册“测试用自己的 HC_SESSION”；这一步要先实测，不能动用户的 core）。用 `CREW_PI=target/debug/examples/fake-agent` 跑 `crew run`（脚本先 `cargo build --bin crew --examples`）。fake-agent 把 argv 和环境写到文件，然后挂起。脚本检查：hc 里能看到实例和 label（`hc ls --json --label crew.staff=<s>`）、cwd 正确、fake-agent 收到的系统提示与首条消息和 `--dry-run` 的输出逐字一致、env 里有 `CREW_STAFF`；最后 kill 并 rm 自己启动的终端。
 - 顺带实测、写进报告：不套 env 直接启动时 `first_message.sent` 是否非 null（为 Q13 提供证据）。
-- 文件：`scripts/e2e-run.sh`、`tests/fixtures/fake-agent`
+- 文件：`scripts/e2e-run.sh`、`tests/fixtures/fake_agent.rs`
 - 验收：`bash scripts/e2e-run.sh` exit 0，最后一行 `e2e ok`；跑完后用户 core 的 `hc ls --json` 里没有 `crew=1` 的残留终端。
 
 **T3.6 真实 agent 试点（人工，需用户批准）**（S，Commander 主持）
@@ -732,7 +732,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 - `tests/serve_api.rs`：`vendor_bundle_served_with_js_content_type`（响应体与文件一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 改为断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
 - 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
 - `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
-- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
+- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `target/debug/examples/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ### 4.10 W0：实测 Windows 原生 hc
 
@@ -899,7 +899,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 `Sandbox::new()` 创建一个 TempDir，在里面建 `home/`、`crew/`、`repo/`（`git init`）。之后启动的所有 `crew` 子进程都：
 
-- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<fixtures>/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
+- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<target>/debug/examples/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
 - `current_dir` 指向 `<tmp>/repo`。
 - W1a 起 unix 上再设 `TMPDIR=<tmp>/tmp`（W1b 用它检查 Linux 不写提示文件）；Windows 上设 `TEMP`、`TMP`（提示文件落在沙箱里，§3.6），另加 `SystemRoot`、`USERPROFILE`、`PATHEXT`，`GIT_CONFIG_GLOBAL=NUL`；`crew` 和假 hc / 假 agent 的位置改为按 `current_exe()` 定位（§4.11）。
 
@@ -907,10 +907,10 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 ### 5.3 假 hc、假 agent
 
-- `tests/fixtures/fake-hc`（POSIX sh）：`printf '%s\0' "$@" >> "$FAKE_HC_LOG"`，用 NUL 分隔，任意参数都能无损记录；每次调用之间再写一个分隔标记。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
+- `tests/fixtures/fake_hc.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-hc`，Linux 与原生 Windows 共用）：把 argv 用 NUL 分隔追加到 `$FAKE_HC_LOG`，任意参数都能无损记录；每次调用之后再写一个分隔标记 `__CALL__`。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
-- `tests/fixtures/fake-agent`（POSIX sh）：把 `"$@"` 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把 `env` 写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后 `exec sleep 600`；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出（前台交互模式的测试里 crew 会 exec 成它）。通过 `CREW_PI` 等变量注入。
-- W1a 起两者改成 Rust 写的 `[[example]]`（`tests/fixtures/fake_hc.rs`、`tests/fixtures/fake_agent.rs`），行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。
+- `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-agent`）：把 argv 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把环境写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后挂起 600 秒；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出，退出码取 `FAKE_AGENT_EXIT`（前台交互模式的测试里 crew 会 exec 或 spawn 它）。通过 `CREW_PI` 等变量注入。
+- 两者由 W1a 从 POSIX sh 改写成 Rust，行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。测试按 `current_exe()` 定位它们，单跑一个集成测试前要先 `cargo build --examples`。
 - 由于 argv 拼接是 `run::plan()` 这个纯函数的结果，大多数断言在单元测试层完成；集成测试只验证“plan 的结果原样交给了 hc”。
 
 ### 5.4 端到端联调
