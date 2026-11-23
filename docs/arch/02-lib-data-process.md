@@ -9,7 +9,7 @@ flowchart TB
     K --> HC["src/hc.rs<br/>调用 hc CLI"]
     AG --> HC
     F --> D[("~/.crew<br/>profile · memory · handoffs")]
-    F -->|"原生 Windows，W1b 起"| T[("%TEMP%\crew<br/>pi / claude 的系统提示文件")]
+    F -->|"原生 Windows"| T[("%TEMP%\crew<br/>pi / claude 的系统提示文件")]
     HC --> HD["herdr core<br/>终端 / PTY"]
     HD --> E["员工实例"]
     E -.->|"回头调用 crew：pi 走 CLI，claude / codex 走 MCP"| K
