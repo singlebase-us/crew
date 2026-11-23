@@ -163,7 +163,7 @@ fn check_staff(
                     findings.push(Finding::new(
                         relative(home, &profile_path),
                         format!("skill 绝对路径的目录名 {shown:?} 不合法"),
-                        "目录名须匹配 ^[a-z0-9][a-z0-9_-]{0,31}$；改目录名后同步 profile.toml 的 skills",
+                        "目录名须匹配 ^[a-z0-9_][a-z0-9_-]{0,31}$；改目录名后同步 profile.toml 的 skills",
                     ));
                 }
             }
@@ -240,7 +240,7 @@ fn check_private_skill_names(home: &CrewHome, paths: &StaffPaths, findings: &mut
             findings.push(Finding::new(
                 relative(home, &path),
                 format!("私有 skill 目录名 {shown:?} 不合法"),
-                "目录名须匹配 ^[a-z0-9][a-z0-9_-]{0,31}$；改目录名后重新运行 crew lint",
+                "目录名须匹配 ^[a-z0-9_][a-z0-9_-]{0,31}$；改目录名后重新运行 crew lint",
             ));
         }
     }

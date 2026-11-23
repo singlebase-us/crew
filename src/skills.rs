@@ -64,7 +64,7 @@ impl Resolver {
         if !is_valid_skill_name(entry) {
             return Err(Error::invalid(
                 format!("skill 名 {entry:?} 不合法"),
-                "skill 名只能含小写字母、数字、- 和 _，且不能以 - 或 _ 开头；也可以直接写绝对路径",
+                "skill 名只能含小写字母、数字、- 和 _，且不能以 - 开头；也可以直接写绝对路径",
             ));
         }
         for root in std::iter::once(&self.private_dir).chain(self.search_paths.iter()) {
@@ -262,14 +262,15 @@ fn push_unique(out: &mut Vec<ResolvedSkill>, skill: ResolvedSkill) -> Result<()>
     }
 }
 
-/// `^[a-z0-9][a-z0-9_-]{0,31}$`：与 skill 目录名的用法一致，拒绝路径分隔符。
+/// `^[a-z0-9_][a-z0-9_-]{0,31}$`：与 skill 目录名的用法一致，拒绝路径分隔符。允许 `_` 开头，
+/// 因为 skillshare 把带命名空间的 skill 分发成 `_<仓库>__<名字>`；`-` 开头会被 agent 当成选项，仍然拒绝。
 pub fn is_valid_skill_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     name.len() <= SKILL_NAME_MAX
-        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && (first.is_ascii_lowercase() || first.is_ascii_digit() || first == '_')
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
@@ -385,14 +386,19 @@ mod tests {
 
     #[test]
     fn skill_names_reject_paths_and_uppercase() {
-        for ok in ["a", "code-review", "a_1", "2026"] {
+        for ok in [
+            "a",
+            "code-review",
+            "a_1",
+            "2026",
+            "_eagle-eye__eagle-search",
+        ] {
             assert!(is_valid_skill_name(ok), "{ok}");
         }
         for bad in [
             "",
             "Code",
             "-a",
-            "_a",
             "a/b",
             "../x",
             "a.b",
