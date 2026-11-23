@@ -153,14 +153,17 @@ impl AgentKind {
                 std::path::absolute(value)
                     .map_err(|e| Error::io("解析路径", Path::new(value), e, "改用绝对路径"))?,
             ),
-            None => path_env.and_then(|path| {
-                std::env::split_paths(path)
-                    .map(|dir| dir.join(self.name()))
-                    .find(|c| is_executable(c))
-            }),
+            None => match path_env.map(|path| lookup_in(self.name(), path)) {
+                Some(Lookup::Found(program)) => Some(program),
+                Some(Lookup::ScriptOnly(script)) => return Err(script_refused(self, &script)),
+                Some(Lookup::NotFound) | None => None,
+            },
         };
         match candidate {
             Some(program) if is_executable(&program) => Ok(program),
+            Some(program) if cfg!(windows) && is_script_wrapper(&program) => {
+                Err(script_refused(self, &program))
+            }
             Some(program) => Err(Error::external(
                 format!(
                     "{} 不是可执行文件（来自 {}）",
@@ -365,9 +368,103 @@ fn probe_version(program: &Path) -> Option<String> {
 
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    match lookup_in(name, &path) {
+        Lookup::Found(program) | Lookup::ScriptOnly(program) => Some(program),
+        Lookup::NotFound => None,
+    }
+}
+
+/// 在 PATH 里找 agent 的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Lookup {
+    Found(PathBuf),
+    /// 原生 Windows 上只找到 npm 生成的 `.cmd` / `.bat` 包装。
+    ScriptOnly(PathBuf),
+    NotFound,
+}
+
+#[cfg(not(windows))]
+fn lookup_in(name: &str, path_env: &std::ffi::OsStr) -> Lookup {
+    std::env::split_paths(path_env)
         .map(|dir| dir.join(name))
-        .find(|candidate| is_executable(candidate))
+        .find(|c| is_executable(c))
+        .map_or(Lookup::NotFound, Lookup::Found)
+}
+
+#[cfg(windows)]
+fn lookup_in(name: &str, path_env: &std::ffi::OsStr) -> Lookup {
+    let pathext = std::env::var("PATHEXT").unwrap_or_default();
+    windows_lookup(name, std::env::split_paths(path_env), &pathext, |c| {
+        c.is_file()
+    })
+}
+
+/// Windows 默认的 PATHEXT（变量为空时用）。
+const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
+
+/// 原生 Windows 的查找规则：按 PATH 的目录顺序、每个目录里按 PATHEXT 的扩展名顺序找
+/// `<name><ext>`，只接受 `.exe`。npm 生成的 `.cmd` 包装要经 cmd.exe 启动，传不了含换行的
+/// 首条消息，所以哪怕排在前面也跳过；整个 PATH 都没有 `.exe`、却有 `.cmd` / `.bat` 时
+/// 返回 [`Lookup::ScriptOnly`]，让调用方给出明确的提示。纯函数，Linux 上也测。
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(
+        dead_code,
+        reason = "只在原生 Windows 上查找，Linux 上只跑它的单元测试"
+    )
+)]
+fn windows_lookup(
+    name: &str,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    pathext: &str,
+    is_file: impl Fn(&Path) -> bool,
+) -> Lookup {
+    let pathext = if pathext.trim().is_empty() {
+        DEFAULT_PATHEXT
+    } else {
+        pathext
+    };
+    let exts: Vec<&str> = pathext
+        .split(';')
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .collect();
+    let mut script = None;
+    for dir in dirs {
+        for ext in &exts {
+            let candidate = dir.join(format!("{name}{}", ext.to_ascii_lowercase()));
+            if !is_file(&candidate) {
+                continue;
+            }
+            if ext.eq_ignore_ascii_case(".exe") {
+                return Lookup::Found(candidate);
+            }
+            if script.is_none() && is_script_wrapper(&candidate) {
+                script = Some(candidate);
+            }
+        }
+    }
+    script.map_or(Lookup::NotFound, Lookup::ScriptOnly)
+}
+
+/// 扩展名是 `.cmd` / `.bat`。只在原生 Windows 上据此拒绝，其他平台按普通文件处理。
+fn is_script_wrapper(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+fn script_refused(kind: AgentKind, script: &Path) -> Error {
+    Error::refused(
+        format!(
+            "{} 是 npm 生成的 .cmd / .bat 包装，原生 Windows 上 crew 不用它启动 {}",
+            script.display(),
+            kind.name()
+        ),
+        format!(
+            "npm 生成的 .cmd 包装要经 cmd.exe，传不了含换行的首条消息；用 {} 指向原生可执行文件（.exe）",
+            kind.env_override()
+        ),
+    )
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -382,7 +479,12 @@ fn is_executable(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         metadata.permissions().mode() & 0o111 != 0
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         true
     }
@@ -561,6 +663,51 @@ pub(crate) mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::External);
         assert_eq!(err.exit_code(), 3);
+    }
+
+    #[test]
+    fn windows_lookup_takes_exe_refuses_cmd() {
+        let files = [
+            "/a/pi.cmd",
+            "/a/pi",
+            "/b/pi.exe",
+            "/b/claude.bat",
+            "/c/codex.com",
+        ];
+        let is_file = |p: &Path| files.iter().any(|f| Path::new(f) == p);
+        let dirs = || ["/a", "/b", "/c"].map(PathBuf::from);
+        let pathext = ".COM;.EXE;.BAT;.CMD";
+
+        // .cmd 排在前面的目录里也跳过，取后面目录的 .exe；扩展名不分大小写。
+        assert_eq!(
+            windows_lookup("pi", dirs(), pathext, is_file),
+            Lookup::Found(PathBuf::from("/b/pi.exe"))
+        );
+        // 只有 .bat / .cmd：返回包装路径，由调用方拒绝。
+        assert_eq!(
+            windows_lookup("claude", dirs(), pathext, is_file),
+            Lookup::ScriptOnly(PathBuf::from("/b/claude.bat"))
+        );
+        // .com 不接受，也不算 npm 包装。
+        assert_eq!(
+            windows_lookup("codex", dirs(), pathext, is_file),
+            Lookup::NotFound
+        );
+        // PATHEXT 为空时按 Windows 默认值。
+        assert_eq!(
+            windows_lookup("pi", dirs(), "", is_file),
+            Lookup::Found(PathBuf::from("/b/pi.exe"))
+        );
+        // PATHEXT 里没有 .EXE 时不找 .exe。
+        assert_eq!(
+            windows_lookup("pi", dirs(), ".CMD", is_file),
+            Lookup::ScriptOnly(PathBuf::from("/a/pi.cmd"))
+        );
+
+        let err = script_refused(AgentKind::Pi, Path::new("/a/pi.cmd"));
+        assert_eq!(err.exit_code(), 1);
+        assert!(err.hint().contains("CREW_PI"), "{}", err.hint());
+        assert!(err.hint().contains(".cmd"), "{}", err.hint());
     }
 
     #[test]
