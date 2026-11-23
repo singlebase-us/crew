@@ -199,7 +199,12 @@ fn archive_with(
         target = root.join(format!("{staff}-{stamp}-{n}"));
         n += 1;
     }
+    // Windows 不允许改名含已打开文件的目录，锁文件就在员工目录里，只能先放锁再改名。
+    // 放锁后若有写入方抢到锁，它打开的文件同样挡住改名：归档报错、什么都不丢，重试即可。
+    #[cfg(windows)]
+    drop(lock);
     fsutil::rename(home.staff(staff).dir(), &target)?;
+    #[cfg(not(windows))]
     drop(lock);
     Ok(target)
 }
