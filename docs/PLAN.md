@@ -96,6 +96,14 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md、交接渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 
+**前端依赖（不是 crate，不进 `Cargo.toml`）**：
+
+| 包 | 状态 | 用途 / 理由 | 不选的替代 |
+|---|---|---|---|
+| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 新增（S3，vendoring） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。`esbuild` 0.28.2 只用于生成产物。产物是一个压缩后的 IIFE 单文件 `web/vendor/codemirror.js`（全局对象 `CM`），约 330 KB，gzip 后约 110 KB；精确大小和 sha256 见 `web/vendor/README.md` | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
+
+**vendoring 规则**：仓库里不放 `node_modules`，`cargo build` 不需要 node。版本锁在 `scripts/vendor/codemirror/`（`package.json`、`package-lock.json`、入口 `entry.js`）；`bash scripts/vendor-codemirror.sh` 在临时目录里执行 `npm ci --ignore-scripts` 和 esbuild，输出 `web/vendor/codemirror.js`、`web/vendor/LICENSES.txt`，并重写 `web/vendor/README.md` 里的大小和 sha256。只有这个脚本访问 npm registry；`cargo test` 不联网，只用 `vendor_bundle_hash_matches_readme` 校验产物和 README 一致，防止有人手改产物。
+
 **token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1 移植时再接 `BCryptGenRandom` 或改用 `getrandom`。
 
 **文件版本号不引入 crate**：S2 的并发冲突检测用 64 位 FNV-1a 内容哈希（约 10 行）。它只用来发现“别处改过这个文件”，不是安全边界，碰撞的后果是少报一次冲突；不选 `sha2` / `blake3`：为一个非安全用途的哈希引入 crate 不划算；不选 mtime + size：同一秒内改两次、或者改后长度相同，都会漏报。
@@ -508,7 +516,7 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 #### 前端
 
-- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。
+- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。（S3 起编辑区换成 CodeMirror 6 的实时预览，分栏去掉，见 §4.9。）
 - 编辑区是等宽 `textarea`，支持：Tab / Shift+Tab 缩进、`Ctrl/⌘+S` 保存、`Ctrl/⌘+B` / `Ctrl/⌘+I` 加粗和斜体、列表行回车自动续写。
 - 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
 - 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
@@ -566,6 +574,51 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 - 单元测试 `instances::tests::child_nests_under_crew_parent`、`non_crew_parent_becomes_group_header`、`missing_parent_marked_not_present`、`no_parent_goes_to_null_group`、`cycle_is_broken_at_smallest_address`、`unknown_parents_when_all_list_unavailable`；`hc::tests::all_terminals_lists_with_all_flag`。
 - 集成测试（`tests/serve_api.rs`）：`instances_tree_groups_by_parent`（fake-hc 对带 label 和不带 label 的 `ls` 返回不同结果，覆盖三种父：crew 实例、非 crew 终端、不存在），`instances_come_from_fake_hc` 改为断言旧字段原样保留、两次调用的完整 argv。
+
+### 4.9 S3：实时预览编辑（CodeMirror 6）
+
+用户要求「和 Obsidian 那样的 markdown 修改，直接在预览上面改」。PROFILE.md 和交接的编辑区从 `textarea` 换成 CodeMirror 6；记忆仍是单行输入框。依赖与 vendoring 规则见 §2。
+
+**接口**：只加一个静态资源。
+
+| 路径 | 内容 |
+|---|---|
+| `GET /vendor/codemirror.js` | `include_str!` 嵌入的 `web/vendor/codemirror.js`，`text/javascript; charset=utf-8`，同样校验 token / Host |
+
+`index.html` 在 `app.js` 之前用 `defer` 加载它。
+
+**CSP**：不加 `'unsafe-inline'` / `'unsafe-eval'`。CM6 的样式由 `style-mod` 写进一个 `<style>` 元素（`adoptedStyleSheets` 只在 shadow root 里用），`default-src 'self'` 会拦掉它，所以首页（只有首页）的 CSP 改成 `default-src 'self'; style-src 'self' 'nonce-<n>'`：`<n>` 是每次响应新生成的 16 字节随机数（十六进制，来源同 token），同时写进 `<meta name="crew-style-nonce">`，`app.js` 经 `EditorView.cspNonce` 交给 CM6。nonce 只放行带它的 `<style>` 元素，不放行行内 `style` 属性；CM6 布局用的行内样式是 CSSOM 赋值，不受 CSP 约束。其余响应仍是 `default-src 'self'`。
+
+pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CSP 拦掉（阅读视图表格对齐丢失、控制台报违规）；`crew::markdown::render` 改为输出 `class="al-left|al-center|al-right"`，由 `app.css` 定义。
+
+**视图**：
+
+- 阅读：不变，仍是 Rust（pulldown-cmark）渲染的 HTML。
+- 编辑：默认「实时预览」，另有「源码」模式（显示全部标记和行号）。三个按钮「阅读 / 实时预览 / 源码」；`Ctrl/⌘+E` 在阅读和上次用的编辑模式之间切换；实时预览 / 源码的选择存 `localStorage`（`crew-editor-mode`）。
+- 去掉 S2 的「分栏」：实时预览就在编辑区里，分栏多余。`/api/render` 保留，阅读视图和以后的用途都还要。
+
+**实时预览规则**（光标或选区碰到的语法元素显示原始标记，其余隐藏标记、按渲染样式显示）：
+
+- 标题：隐藏 `#` 和后面的空格；字号按级别（源码模式也按级别）。
+- `**粗**`、`*斜*`、`~~删除~~`、`` `代码` ``：隐藏标记符。
+- `[文字](url)`：只显示文字，链接样式；`Ctrl/⌘+点击` 打开，只允许 `http` / `https`，新标签页 + `noopener`。
+- `[[员工名]]` / `[[员工名|显示文字]]`：显示成 wikilink 部件，点击跳到 `#staff/<name>`；名字不合法（`^[a-z][a-z0-9_-]{0,15}$`）就按普通文字显示。`[[…]]` 用 `@lezer/markdown` 的行内扩展解析，代码里的 `[[…]]` 不受影响。
+- 任务列表 `- [ ]` / `- [x]`：复选框部件，点击直接把源码里的 `[ ]` 改成 `[x]`（或反过来），进撤销栈。
+- 无序列表符号显示成 `•`；`---` 显示成分隔线；引用块、围栏代码块按块样式显示，围栏行变淡。
+- 表格：光标不在表格里时整块换成表格部件（单元格文字原样，不再解析行内 Markdown）；点击表格或光标进入表格就显示源码。
+- 原始 HTML（`<script>`、`<img onerror>` 等）一律按源码文本显示，从不渲染。所有部件都用 DOM API + `textContent` 构造，不用 `innerHTML`。
+
+**字节级保真**：编辑器只是视图，保存的是 `EditorState.doc` 的原文。CM6 默认把 `\r\n` / `\r` 都当换行、读出时统一成 `\n`；前端按原文设置 `EditorState.lineSeparator`：全文的换行都是 `\r\n` 时用 `\r\n`，否则用 `\n`（混用时 `\r` 作为普通字符留在行尾）。这样读出的文本和原文逐字节相同，新插入的行也沿用原文的换行符。制表符、全角字符、末尾换行 CM6 本来就原样保留。没有改动时不发请求。
+
+**保留 S2 的行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行（`insertNewlineContinueMarkup`）、Backspace 删除列表标记（`deleteMarkupBackward`）、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、切员工 / 离开页面提示、409 冲突（重新载入 / 查看差异 / 覆盖）、「错误 + 提示：」、不自动保存。编辑区里的按键不再触发全局的 `j` / `k` / `/` / `?`。
+
+**验收**：
+
+- `tests/vendor_bundle.rs`：`vendor_bundle_hash_matches_readme`（测试里手写 SHA-256，不加依赖）。
+- `tests/serve_api.rs`：`vendor_bundle_served_with_js_content_type`（响应体与文件一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 改为断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
+- 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
+- `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
+- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ## 5. 测试策略
 
