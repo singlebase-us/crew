@@ -60,7 +60,7 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
     // config.toml 里可能有 MCP 服务器的 env / headers，和其他受管文件一样查凭据。
     check_extra_file(home, &home.config_toml(), &mut findings);
 
-    let user_home = dirs::home_dir().ok_or_else(|| {
+    let user_home = std::env::home_dir().ok_or_else(|| {
         Error::invalid(
             "找不到用户 home 目录，无法解析默认 skill 搜索路径",
             "设置 HOME 或 CREW_HOME 后重试",
@@ -377,10 +377,7 @@ fn has_project_header(text: &str) -> bool {
 }
 
 fn relative(home: &CrewHome, path: &Path) -> String {
-    path.strip_prefix(home.root())
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    home.relative(path)
 }
 
 #[cfg(test)]
@@ -389,12 +386,13 @@ mod tests {
 
     #[test]
     fn project_header_requires_absolute_path() {
-        assert!(has_project_header(
-            "<!-- crew:project /home/u/app -->\n\nbody\n"
-        ));
+        let app = crate::testutil::native_str("/home/u/app");
+        assert!(has_project_header(&format!(
+            "<!-- crew:project {app} -->\n\nbody\n"
+        )));
         assert!(!has_project_header("body only\n"));
         assert!(!has_project_header("<!-- crew:project relative/path -->\n"));
         assert!(!has_project_header("<!-- crew:project /home/u/app\n"));
-        assert!(has_project_header("<!-- crew:project /home/u/app -->"));
+        assert!(has_project_header(&format!("<!-- crew:project {app} -->")));
     }
 }

@@ -76,7 +76,7 @@ impl CrewHome {
     /// 按进程环境定位：`CREW_HOME` 优先，否则 `<用户 home>/.crew`。
     pub fn from_env() -> Result<Self> {
         let env = std::env::var_os("CREW_HOME");
-        Self::resolve(env.as_deref(), dirs::home_dir().as_deref())
+        Self::resolve(env.as_deref(), std::env::home_dir().as_deref())
     }
 
     /// 纯函数版本，便于测试：`crew_home_env` 是 `CREW_HOME` 的值，`user_home` 是用户 home。
@@ -110,6 +110,19 @@ impl CrewHome {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// 相对 `CREW_HOME` 的写法，分量之间一律用 `/`（`staff/fe-dev/profile.toml`）：这是给人和
+    /// agent 看的标识，原生 Windows 上也和文档、`--json` 的约定一致。不在 `CREW_HOME` 下时原样返回。
+    pub fn relative(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.root) {
+            Ok(rel) => rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+            Err(_) => path.display().to_string(),
+        }
     }
 
     /// `config.toml`：全局设置（可选文件）。
@@ -260,9 +273,17 @@ fn checked_key(key: &str) -> Result<&str> {
     }
 }
 
+/// 用户 home 下的固定相对路径（`.agents/skills` 这类以 `/` 分隔的写法），按分量拼接：
+/// 原生 Windows 上得到 `C:\Users\u\.agents\skills`，不混用分隔符（PLAN §4.11 第 10 项）。
+pub fn under_user_home(user_home: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(user_home.to_path_buf(), |path, part| path.join(part))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::native;
 
     #[test]
     fn staff_name_rules() {
@@ -281,6 +302,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn crew_home_env_overrides_default() {
         let user_home = Path::new("/home/u");
         let env = OsStr::new("/data/crew");
@@ -304,30 +326,71 @@ mod tests {
         assert!(home.root().ends_with("rel/crew"));
     }
 
+    /// 原生 Windows：默认数据目录是 `%USERPROFILE%\\.crew`（`std::env::home_dir()` 读 `USERPROFILE`）。
+    #[test]
+    #[cfg(windows)]
+    fn crew_home_env_overrides_default() {
+        let user_home = Path::new(r"C:\Users\u");
+        let home = CrewHome::resolve(Some(OsStr::new(r"D:\data\crew")), Some(user_home)).unwrap();
+        assert_eq!(home.root(), Path::new(r"D:\data\crew"));
+
+        let home = CrewHome::resolve(None, Some(user_home)).unwrap();
+        assert_eq!(home.root(), Path::new(r"C:\Users\u\.crew"));
+
+        let home = CrewHome::resolve(Some(OsStr::new("")), Some(user_home)).unwrap();
+        assert_eq!(home.root(), Path::new(r"C:\Users\u\.crew"));
+
+        let err = CrewHome::resolve(None, None).unwrap_err();
+        assert!(err.hint().contains("CREW_HOME"));
+    }
+
+    #[test]
+    fn under_user_home_joins_by_component() {
+        let path = under_user_home(&native("/home/u"), ".pi/agent/skills");
+        assert_eq!(path, native("/home/u/.pi/agent/skills"));
+        // 按字符串比较：Windows 上 Path 相等不区分分隔符，这里要锁定不混用。
+        assert_eq!(
+            path.display().to_string(),
+            native("/home/u/.pi/agent/skills").display().to_string()
+        );
+    }
+
+    #[test]
+    fn relative_uses_forward_slash() {
+        let home = CrewHome::at(std::env::temp_dir().join("c")).unwrap();
+        let s = home.staff(&StaffName::parse("fe-dev").unwrap());
+        assert_eq!(
+            home.relative(&s.profile_toml()),
+            "staff/fe-dev/profile.toml"
+        );
+        let outside = std::env::temp_dir().join("elsewhere");
+        assert_eq!(home.relative(&outside), outside.display().to_string());
+    }
+
     #[test]
     fn staff_paths_layout() {
-        let home = CrewHome::at("/c").unwrap();
+        let home = CrewHome::at(native("/c")).unwrap();
         let s = home.staff(&StaffName::parse("fe-dev").unwrap());
-        assert_eq!(s.dir(), Path::new("/c/staff/fe-dev"));
-        assert_eq!(s.profile_toml(), Path::new("/c/staff/fe-dev/profile.toml"));
-        assert_eq!(s.profile_md(), Path::new("/c/staff/fe-dev/PROFILE.md"));
-        assert_eq!(s.memory_toml(), Path::new("/c/staff/fe-dev/memory.toml"));
-        assert_eq!(s.memory_log(), Path::new("/c/staff/fe-dev/memory.log"));
-        assert_eq!(s.skills_dir(), Path::new("/c/staff/fe-dev/skills"));
-        assert_eq!(s.lock_file(), Path::new("/c/staff/fe-dev/.lock"));
+        assert_eq!(s.dir(), native("/c/staff/fe-dev"));
+        assert_eq!(s.profile_toml(), native("/c/staff/fe-dev/profile.toml"));
+        assert_eq!(s.profile_md(), native("/c/staff/fe-dev/PROFILE.md"));
+        assert_eq!(s.memory_toml(), native("/c/staff/fe-dev/memory.toml"));
+        assert_eq!(s.memory_log(), native("/c/staff/fe-dev/memory.log"));
+        assert_eq!(s.skills_dir(), native("/c/staff/fe-dev/skills"));
+        assert_eq!(s.lock_file(), native("/c/staff/fe-dev/.lock"));
         assert_eq!(
             s.handoff("home-u-kanzo").unwrap(),
-            Path::new("/c/staff/fe-dev/handoffs/home-u-kanzo.md")
+            native("/c/staff/fe-dev/handoffs/home-u-kanzo.md")
         );
         assert_eq!(
             s.handoff_prev("home-u-kanzo").unwrap(),
-            Path::new("/c/staff/fe-dev/handoffs/home-u-kanzo.prev.md")
+            native("/c/staff/fe-dev/handoffs/home-u-kanzo.prev.md")
         );
-        assert_eq!(home.config_toml(), Path::new("/c/config.toml"));
-        assert_eq!(home.protocol_md(), Path::new("/c/protocol.md"));
+        assert_eq!(home.config_toml(), native("/c/config.toml"));
+        assert_eq!(home.protocol_md(), native("/c/protocol.md"));
         assert_eq!(
             home.claude_plugin_dir(s.name()),
-            Path::new("/c/cache/claude-plugin/fe-dev")
+            native("/c/cache/claude-plugin/fe-dev")
         );
     }
 

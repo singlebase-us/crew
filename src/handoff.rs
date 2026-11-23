@@ -279,7 +279,7 @@ pub fn parse(text: &str, expected_root: &Path) -> Result<Handoff> {
         })?;
     let stored_root = normalize_root(Path::new(stored.trim()));
     let expected_root = normalize_root(expected_root);
-    if stored_root != expected_root {
+    if !crate::project::same_path(&stored_root, &expected_root) {
         return Err(Error::refused(
             format!(
                 "交接文件属于项目 {}，与当前项目 {} 的 key 相同；拒绝注入",
@@ -304,8 +304,9 @@ fn render(project_root: &Path, body: &str) -> String {
 }
 
 fn normalize_root(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+    let resolved = std::fs::canonicalize(path)
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    crate::project::native_root(&resolved)
 }
 
 fn is_empty_marker(line: &str) -> bool {
@@ -474,13 +475,14 @@ mod tests {
         let f = fixture();
         fsutil::create_dir_all(&f.paths.handoffs_dir()).unwrap();
         let current = f.paths.handoff(f.project.key()).unwrap();
-        let text = render(Path::new("/home/u/other-project"), "旧的交接。");
+        let other = crate::testutil::native("/home/u/other-project");
+        let text = render(&other, "旧的交接。");
         fsutil::write_atomic(&current, text.as_bytes()).unwrap();
 
         let err = load(&f.paths, &f.project).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
         assert!(err.hint().contains("撞 key"), "{}", err.hint());
-        assert!(err.message().contains("/home/u/other-project"));
+        assert!(err.message().contains(&other.display().to_string()));
         assert!(
             err.message()
                 .contains(&f.project.root().display().to_string())
@@ -586,6 +588,7 @@ mod tests {
         assert!(!prev.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn readonly_handoffs_dir_keeps_current_handoff() {
         use std::os::unix::fs::PermissionsExt;

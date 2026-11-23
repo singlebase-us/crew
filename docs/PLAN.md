@@ -67,7 +67,7 @@ prompts/
 tests/
   common/mod.rs     Sandbox：临时 CREW_HOME/HOME/git 仓库、假 hc 注入
   cli_*.rs          各子命令集成测试
-  fixtures/         fake-hc、fake-agent 脚本、样例员工
+  fixtures/         fake_hc.rs、fake_agent.rs（[[example]]，构建为 target/debug/examples/fake-hc 等）、样例员工
 scripts/
   e2e-run.sh        真实 hc + 假 agent 联调（T3.5）
   win-test.sh       交叉编译的测试二进制拷到 Windows 运行（W1a，§4.11）
@@ -93,7 +93,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 | `clap`（derive） | 已有 | 子命令、帮助、用法错误时 exit 2 | 手写解析：子命令多，帮助文本难维护 |
 | `serde`（derive） | 已有 | profile / memory / config 的结构化读写 | — |
 | `toml` | 已有，**T1.5 加 `display` feature** | 读写 profile.toml、memory.toml；codex `-c` 值的 TOML 字符串转义 | 手写 TOML：转义规则多，容易出错 |
-| `dirs` | 已有 | 未设置 `CREW_HOME` 时定位 home | `std::env::home_dir`：不同版本的废弃状态有过反复，不想依赖它 |
+| ~~`dirs`~~ | **W1a 删除**，改用标准库 `std::env::home_dir` | 未设置 `CREW_HOME` 时定位 home | 删掉 `dirs` 的理由：它在 Windows 上用 `SHGetKnownFolderPath(FOLDERID_Profile)`，不读 `USERPROFILE`，`Sandbox` 设的临时 `USERPROFILE` 不起作用，测试会读到真实 home（W1a 实测）。原来不选 std 的理由（「废弃状态有过反复」）已不成立：`rust-version` 是 1.89，`std::env::home_dir` 在 1.85 修正了 Windows 行为（先读 `USERPROFILE`、不读 `HOME`），此后不再废弃；unix 上仍是先读 `HOME`、再查 passwd，与 `dirs` 相同 |
 | `anyhow` | 已有，**只在 bin 里用** | `main.rs` 补上下文；库返回自己的 `crew::Error` | 库里用 anyhow：映射不出退出码和 `hint` |
 | `serde_json` | 新增（T1.1） | `--json` 输出、memory.log（JSONL）、解析 hc JSON、MCP JSON-RPC | — |
 | `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
@@ -166,6 +166,11 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 - 员工名：`^[a-z][a-z0-9_-]{0,15}$`，必须和目录名一致。
 - 记忆 id：4 位小写 hex，同一员工内唯一，随机生成，冲突就重新生成。
 - project-key 与项目根按 Q1：`git rev-parse --path-format=absolute --git-common-dir` 取主仓库根，所以各 worktree 共用同一个 key。不在 git 仓库里时用 cwd 本身，并在 stderr 警告。规范化规则：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，分量之间用 `-` 连接。交接文件第一行写 `<!-- crew:project <绝对路径> -->`，读取时如果路径对不上（key 撞了），就拒绝注入并报错。
+- **原生 Windows 上的规则**（W1a，§4.11 第 9 项）。上面的 unix 规则在 Linux / macOS（含 WSL2）上一字不变；下面只在原生 Windows 上生效。原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），两边的 key 不需要互通。
+  - **项目根的写法**：git 在 Windows 上返回 `C:/Users/u/app`，`canonicalize` 返回 `\\?\C:\Users\u\app`。项目根统一成「去掉 `\\?\` 前缀、分隔符用 `\`」的普通写法：`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share\…` → `\\srv\share\…`；盘符大写。交接文件第一行、`--json` 里的 `root` 都用这个写法。
+  - **project-key**：在上面的写法上按分量计算。盘符记为一个分量（只有字母，`C:` → `c`）；UNC 路径以 `unc`、服务器名、共享名三个分量开头；之后的分量照 unix 规则换字符；`/` 和 `\` 都算分隔符；**整个 key 转成 ASCII 小写**（NTFS 默认不区分大小写，`c:\users\U\App` 与 `C:\Users\u\app` 是同一目录，必须同一个 key）。例：`C:\Users\u\my app` → `c-users-u-my_app`；`D:\` → `d`；`\\srv\share\x` → `unc-srv-share-x`。盘符 key 的第一段是单个字母、UNC 的是 `unc`，两者不会相撞；不同盘的同名目录也不会相撞（unix 规则直接套用会丢掉盘符）。`\\.\` 设备路径不是项目目录，按普通字符处理即可，不专门支持。
+  - **路径匹配**（profile 的 `projects`、记忆的 `project`、交接第一行的核对）：两边先按上面的写法规范化（去 `\\?\`、`/` 与 `\` 等价），再逐分量比较，**忽略 ASCII 大小写**；`*` 分量的含义不变。`projects` 里写 `C:/a/*`、`c:\a\*` 都可以；`/a` 这类没有盘符的路径在 Windows 上不是绝对路径，按现有校验拒绝。
+  - **与现有 unix key 的兼容**：unix 上的计算和匹配不变，已有交接文件名、hc label 不受影响。Windows 规则写成平台从参数传入的纯函数，Linux 的 `cargo test` 里也测（`project::tests::windows_key_drive_unc_and_case`、`project::tests::windows_paths_match_ignoring_case_and_separator`、`project::tests::windows_root_strips_verbatim_prefix`）。
 
 ### 3.4 上岗参数（`crew run`）
 
@@ -235,7 +240,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **位置与权限**：
 
 - `<std::env::temp_dir()>\crew\`（默认即 `%USERPROFILE%\AppData\Local\Temp\crew\`），不存在就创建。靠 `%TEMP%` 继承来的 ACL（只有当前用户、SYSTEM、Administrators）保证只有当前用户能读写。不自己设 ACL：std 没有接口，`SetSecurityInfo` 的 FFI 要构造 SID 和 ACL 结构，手写容易错（§2「平台系统调用」）。
-- `temp_dir()` 不在 `dirs::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: 临时目录 <路径> 不在用户目录下，系统提示文件可能被其他用户读到` + `提示：把 TEMP、TMP 设回 %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
+- `temp_dir()` 不在 `std::env::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: 临时目录 <路径> 不在用户目录下，系统提示文件可能被其他用户读到` + `提示：把 TEMP、TMP 设回 %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
 - 不用 `~/.crew`（DESIGN 第 10 条：不是数据）、不用项目目录（第 4 条）。
 - 写入用新增的 `fsutil::write_private_new(path, bytes)`：`OpenOptions::create_new(true)` → 写 → `sync_all`。不覆盖、不跟随已有文件；不走「临时文件 + rename」：文件名唯一、只写一次，fsync 之后路径才交给 hc 或 agent，不会被读到半截。
 
@@ -305,7 +310,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test   # 全部 exit 0
-git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 home
+git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 home
 ```
 
 规模估计按新增和修改的 Rust 行数算（含测试）：S < 150，M 150–400，L 400–800。
@@ -420,7 +425,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 **T3.3 hc 客户端**（S，junior-be）
 
 - 目标：`hc.rs` 提供 `run(spec) -> RunResult`、`live_names() -> Vec<String>`；可执行文件用 `CREW_HC` 覆盖；从输出最后一行解析 JSON；非 0 退出时映射成退出码 3，并带 hint。
-- 文件：`src/hc.rs`、`tests/fixtures/fake-hc`
+- 文件：`src/hc.rs`、`tests/fixtures/fake_hc.rs`
 - 验收：`hc::tests::parses_last_json_line`、`hc::tests::missing_binary_exit3_hint`、`hc::tests::nonzero_exit_maps_to_external`、`hc::tests::first_message_absent_is_null`。
 
 **T3.4 `crew run` 命令**（M，junior-be）
@@ -445,9 +450,9 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 **T3.5 端到端联调：真实 hc + 假 agent**（M，senior-be）
 
-- 目标：`scripts/e2e-run.sh` 在独立的 `HC_SESSION` 和临时 XDG 目录下启动 hc core（按 hc 手册“测试用自己的 HC_SESSION”；这一步要先实测，不能动用户的 core）。用 `CREW_PI=tests/fixtures/fake-agent` 跑 `crew run`。fake-agent 把 argv 和环境写到文件，然后挂起。脚本检查：hc 里能看到实例和 label（`hc ls --json --label crew.staff=<s>`）、cwd 正确、fake-agent 收到的系统提示与首条消息和 `--dry-run` 的输出逐字一致、env 里有 `CREW_STAFF`；最后 kill 并 rm 自己启动的终端。
+- 目标：`scripts/e2e-run.sh` 在独立的 `HC_SESSION` 和临时 XDG 目录下启动 hc core（按 hc 手册“测试用自己的 HC_SESSION”；这一步要先实测，不能动用户的 core）。用 `CREW_PI=target/debug/examples/fake-agent` 跑 `crew run`（脚本先 `cargo build --bin crew --examples`）。fake-agent 把 argv 和环境写到文件，然后挂起。脚本检查：hc 里能看到实例和 label（`hc ls --json --label crew.staff=<s>`）、cwd 正确、fake-agent 收到的系统提示与首条消息和 `--dry-run` 的输出逐字一致、env 里有 `CREW_STAFF`；最后 kill 并 rm 自己启动的终端。
 - 顺带实测、写进报告：不套 env 直接启动时 `first_message.sent` 是否非 null（为 Q13 提供证据）。
-- 文件：`scripts/e2e-run.sh`、`tests/fixtures/fake-agent`
+- 文件：`scripts/e2e-run.sh`、`tests/fixtures/fake_agent.rs`
 - 验收：`bash scripts/e2e-run.sh` exit 0，最后一行 `e2e ok`；跑完后用户 core 的 `hc ls --json` 里没有 `crew=1` 的残留终端。
 
 **T3.6 真实 agent 试点（人工，需用户批准）**（S，Commander 主持）
@@ -727,7 +732,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 - `tests/serve_api.rs`：`vendor_bundle_served_with_js_content_type`（响应体与文件一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 改为断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
 - 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
 - `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
-- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
+- `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `target/debug/examples/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ### 4.10 W0：实测 Windows 原生 hc
 
@@ -743,7 +748,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 
 ### 4.11 W1：crew 库原生 Windows 移植
 
-依赖 W0（已完成，报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`，事实汇总在 §0）。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`dirs::home_dir()` 在 Windows 上就是 `%USERPROFILE%`，`home.rs` 不用改分支），hc 是 hc.exe。
+依赖 W0（已完成，报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`，事实汇总在 §0）。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`std::env::home_dir()` 在 Windows 上先读 `%USERPROFILE%`，`home.rs` 不用改分支；W1a 起不再用 `dirs::home_dir()`，它不认 `USERPROFILE`，见 §2），hc 是 hc.exe。
 
 用户 2026-11-23 / 24 的决定：
 
@@ -894,18 +899,18 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 `Sandbox::new()` 创建一个 TempDir，在里面建 `home/`、`crew/`、`repo/`（`git init`）。之后启动的所有 `crew` 子进程都：
 
-- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<fixtures>/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
+- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<target>/debug/examples/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
 - `current_dir` 指向 `<tmp>/repo`。
 - W1a 起 unix 上再设 `TMPDIR=<tmp>/tmp`（W1b 用它检查 Linux 不写提示文件）；Windows 上设 `TEMP`、`TMP`（提示文件落在沙箱里，§3.6），另加 `SystemRoot`、`USERPROFILE`、`PATHEXT`，`GIT_CONFIG_GLOBAL=NUL`；`crew` 和假 hc / 假 agent 的位置改为按 `current_exe()` 定位（§4.11）。
 
-这样即使代码误用 `dirs::home_dir()`，拿到的也是临时 HOME。AGENTS.md 规定：集成测试只能通过 `Sandbox` 启动 crew，测试里不得直接调用 `Command::new(env!("CARGO_BIN_EXE_crew"))`。通用验收里的 `git grep` 可以机械检查这一条。
+这样代码里的 `std::env::home_dir()` 拿到的也是临时 home（unix 读 `HOME`，Windows 读 `USERPROFILE`）。AGENTS.md 规定：集成测试只能通过 `Sandbox` 启动 crew，测试里不得直接调用 `Command::new(env!("CARGO_BIN_EXE_crew"))`。通用验收里的 `git grep` 可以机械检查这一条。
 
 ### 5.3 假 hc、假 agent
 
-- `tests/fixtures/fake-hc`（POSIX sh）：`printf '%s\0' "$@" >> "$FAKE_HC_LOG"`，用 NUL 分隔，任意参数都能无损记录；每次调用之间再写一个分隔标记。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
+- `tests/fixtures/fake_hc.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-hc`，Linux 与原生 Windows 共用）：把 argv 用 NUL 分隔追加到 `$FAKE_HC_LOG`，任意参数都能无损记录；每次调用之后再写一个分隔标记 `__CALL__`。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
-- `tests/fixtures/fake-agent`（POSIX sh）：把 `"$@"` 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把 `env` 写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后 `exec sleep 600`；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出（前台交互模式的测试里 crew 会 exec 成它）。通过 `CREW_PI` 等变量注入。
-- W1a 起两者改成 Rust 写的 `[[example]]`（`tests/fixtures/fake_hc.rs`、`tests/fixtures/fake_agent.rs`），行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。
+- `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-agent`）：把 argv 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把环境写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后挂起 600 秒；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出，退出码取 `FAKE_AGENT_EXIT`（前台交互模式的测试里 crew 会 exec 或 spawn 它）。通过 `CREW_PI` 等变量注入。
+- 两者由 W1a 从 POSIX sh 改写成 Rust，行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。测试按 `current_exe()` 定位它们，单跑一个集成测试前要先 `cargo build --examples`。
 - 由于 argv 拼接是 `run::plan()` 这个纯函数的结果，大多数断言在单元测试层完成；集成测试只验证“plan 的结果原样交给了 hc”。
 
 ### 5.4 端到端联调

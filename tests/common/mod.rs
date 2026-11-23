@@ -10,7 +10,11 @@
 //! ```
 //!
 //! 子进程 `env_clear()` 后只放回白名单变量（PLAN §5.2），所以即使代码误用了
-//! 用户 home，拿到的也是临时目录；hc 指向 fixtures 里的假 hc，不会碰到真实的 hc core。
+//! 用户 home，拿到的也是临时目录；hc 指向假 hc，不会碰到真实的 hc core。
+//!
+//! `crew` 和假 hc / 假 agent 都按测试二进制自己的位置（`current_exe()`）找，不用编译时写死的
+//! `env!("CARGO_BIN_EXE_crew")`：测试二进制会被拷到原生 Windows 上运行（`scripts/win-test.sh`），
+//! 那时编译期的 Linux 路径都不存在（PLAN §4.11）。
 
 // 每个集成测试文件各自编译一份本模块，只会用到其中一部分辅助函数。
 #![expect(dead_code, reason = "共享测试辅助，各测试文件只用其中一部分")]
@@ -24,12 +28,78 @@ use std::process::{Command, Output};
 /// git 子进程统一使用的隔离环境：不读系统与用户的 git 配置，提交身份固定。
 const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
-    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_CONFIG_GLOBAL", NULL_DEVICE),
     ("GIT_AUTHOR_NAME", "crew-test"),
     ("GIT_AUTHOR_EMAIL", "crew-test@example.invalid"),
     ("GIT_COMMITTER_NAME", "crew-test"),
     ("GIT_COMMITTER_EMAIL", "crew-test@example.invalid"),
 ];
+
+#[cfg(windows)]
+const NULL_DEVICE: &str = "NUL";
+#[cfg(not(windows))]
+const NULL_DEVICE: &str = "/dev/null";
+
+/// cargo 的输出目录（`target/<triple>/debug`）：测试二进制在它的 `deps/` 下。
+pub fn target_dir() -> PathBuf {
+    let exe = std::env::current_exe().expect("取测试二进制的路径");
+    exe.parent()
+        .and_then(Path::parent)
+        .expect("测试二进制位于 <target>/deps/ 下")
+        .to_path_buf()
+}
+
+/// 被测的 `crew` 可执行文件。
+pub fn crew_bin() -> PathBuf {
+    target_dir().join(format!("crew{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// 假 hc（`tests/fixtures/fake_hc.rs`，example `fake-hc`）。
+pub fn fake_hc() -> PathBuf {
+    example("fake-hc")
+}
+
+/// 假 agent（`tests/fixtures/fake_agent.rs`，example `fake-agent`）。
+pub fn fake_agent() -> PathBuf {
+    example("fake-agent")
+}
+
+fn example(name: &str) -> PathBuf {
+    let path = target_dir()
+        .join("examples")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        path.is_file(),
+        "找不到 {}：不带过滤的 cargo test 会顺带构建 examples；只跑单个测试文件时先 cargo build --examples",
+        path.display()
+    );
+    path
+}
+
+/// 规范化路径。Windows 上 `canonicalize` 返回 `\\?\C:\…`，git 和 crew 打印的都是普通写法，去掉前缀。
+pub fn canonical(path: &Path) -> PathBuf {
+    let path = path.canonicalize().expect("规范化路径");
+    if cfg!(windows) {
+        let s = path.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\")
+            && !rest.starts_with("UNC\\")
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+/// 一个不存在、与沙箱无关的绝对路径（「别的项目」）。原生 Windows 上 `/elsewhere` 不是绝对路径。
+#[cfg(windows)]
+pub const ELSEWHERE: &str = "C:/elsewhere";
+#[cfg(not(windows))]
+pub const ELSEWHERE: &str = "/elsewhere";
+
+/// 写成 TOML 基本字符串（含引号）：Windows 路径里的 `\` 要转义。
+pub fn toml_str(value: impl std::fmt::Display) -> String {
+    toml::Value::String(value.to_string()).to_string()
+}
 
 pub struct Sandbox {
     _tmp: tempfile::TempDir,
@@ -44,11 +114,11 @@ impl Sandbox {
     pub fn new() -> Self {
         let tmp = tempfile::tempdir().expect("创建临时目录");
         // 统一用规范化路径，避免 /tmp 是软链时 crew 打印的路径与测试期望不一致。
-        let root = tmp.path().canonicalize().expect("规范化临时目录");
+        let root = canonical(tmp.path());
         let home = root.join("home");
         let crew_home = root.join("crew");
         let repo = root.join("repo");
-        for dir in [&home, &crew_home, &repo] {
+        for dir in [&home, &crew_home, &repo, &root.join("tmp")] {
             std::fs::create_dir_all(dir).expect("创建沙箱目录");
         }
         let sb = Sandbox {
@@ -86,9 +156,9 @@ impl Sandbox {
         self.root().join("hc.log")
     }
 
-    /// `tests/fixtures/` 的绝对路径。
-    pub fn fixtures_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    /// 子进程的临时目录（unix 的 `TMPDIR`，Windows 的 `TEMP` / `TMP`）。
+    pub fn tmp_dir(&self) -> PathBuf {
+        self.root().join("tmp")
     }
 
     /// 给之后启动的 `crew` 追加或覆盖一个环境变量（例如 `FAKE_HC_EXIT`、`CREW_PI`）。
@@ -151,16 +221,30 @@ impl Sandbox {
 
     /// 构造一个已隔离环境的 `crew` 命令，工作目录为仓库根。需要 stdin 等定制时用它。
     pub fn command(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_crew"));
+        let mut cmd = Command::new(crew_bin());
         cmd.env_clear()
             .current_dir(&self.repo)
             .env("HOME", &self.home)
             .env("CREW_HOME", &self.crew_home)
-            .env("CREW_HC", Self::fixtures_dir().join("fake-hc"))
+            .env("CREW_HC", fake_hc())
             .env("FAKE_HC_LOG", self.hc_log())
             .envs(GIT_ENV.iter().copied());
         if let Some(path) = std::env::var_os("PATH") {
             cmd.env("PATH", path);
+        }
+        #[cfg(unix)]
+        cmd.env("TMPDIR", self.tmp_dir());
+        #[cfg(windows)]
+        {
+            // 进程启动需要 SystemRoot；PATHEXT 影响 agent 查找（PLAN §4.11 第 6 项）。
+            for key in ["SystemRoot", "PATHEXT"] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+            cmd.env("TEMP", self.tmp_dir())
+                .env("TMP", self.tmp_dir())
+                .env("USERPROFILE", &self.home);
         }
         cmd.envs(self.extra_env.iter().map(|(k, v)| (k, v)));
         cmd

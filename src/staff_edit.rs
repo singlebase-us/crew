@@ -199,7 +199,12 @@ fn archive_with(
         target = root.join(format!("{staff}-{stamp}-{n}"));
         n += 1;
     }
+    // Windows 不允许改名含已打开文件的目录，锁文件就在员工目录里，只能先放锁再改名。
+    // 放锁后若有写入方抢到锁，它打开的文件同样挡住改名：归档报错、什么都不丢，重试即可。
+    #[cfg(windows)]
+    drop(lock);
     fsutil::rename(home.staff(staff).dir(), &target)?;
+    #[cfg(not(windows))]
     drop(lock);
     Ok(target)
 }
@@ -307,7 +312,7 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 }
 
 fn user_home() -> Result<PathBuf> {
-    dirs::home_dir().ok_or_else(|| {
+    std::env::home_dir().ok_or_else(|| {
         Error::invalid(
             "找不到用户 home 目录，无法解析 skill 搜索路径或 ~",
             "设置 HOME 后重启 crew serve",
@@ -369,7 +374,7 @@ mod tests {
             title: " 资深前端 ".to_owned(),
             model: Some(" ".to_owned()),
             scope: Scope::Project,
-            projects: vec!["/home/u/app".to_owned(), " ".to_owned()],
+            projects: vec![crate::testutil::native_str("/home/u/app"), " ".to_owned()],
             reviews_to: None,
             skills: Vec::new(),
             mcp: Vec::new(),
@@ -409,7 +414,10 @@ mod tests {
         assert_eq!(saved.agent, Agent::Pi);
         assert_eq!(saved.title, "资深前端");
         assert_eq!(saved.model, None);
-        assert_eq!(saved.projects, vec!["/home/u/app".to_owned()]);
+        assert_eq!(
+            saved.projects,
+            vec![crate::testutil::native_str("/home/u/app")]
+        );
         assert_eq!(Profile::load(&path).unwrap(), saved);
 
         let err = edit_profile(&f.home, &f.name(), edit(), &v0).unwrap_err();

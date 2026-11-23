@@ -99,12 +99,14 @@ fn add_list_roundtrip() {
 fn list_filters_by_project_and_expiry() {
     let sb = sandbox();
     let repo = sb.repo().display().to_string();
+    let repo_toml = common::toml_str(&repo);
+    let elsewhere = common::toml_str(common::ELSEWHERE);
     sb.write_crew_file(
         "staff/fe-dev/memory.toml",
         &format!(
             "[[entry]]\nid = \"0001\"\ntext = \"所有项目\"\ncreated = 2026-11-20\n\n\
-             [[entry]]\nid = \"0002\"\ntext = \"本仓库\"\nproject = \"{repo}\"\ncreated = 2026-11-20\n\n\
-             [[entry]]\nid = \"0003\"\ntext = \"别的项目\"\nproject = \"/elsewhere\"\ncreated = 2026-11-20\n\n\
+             [[entry]]\nid = \"0002\"\ntext = \"本仓库\"\nproject = {repo_toml}\ncreated = 2026-11-20\n\n\
+             [[entry]]\nid = \"0003\"\ntext = \"别的项目\"\nproject = {elsewhere}\ncreated = 2026-11-20\n\n\
              [[entry]]\nid = \"0004\"\ntext = \"已过期\"\ncreated = 2026-11-20\nuntil = 2000-01-01\n"
         ),
     );

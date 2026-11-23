@@ -24,7 +24,7 @@ fn sandbox(agent: &str, skills: &str) -> Sandbox {
         "claude" => "CREW_CLAUDE",
         _ => "CREW_CODEX",
     };
-    sb.set_env(var, Sandbox::fixtures_dir().join("fake-agent"));
+    sb.set_env(var, common::fake_agent());
     std::fs::write(sb.root().join("task.md"), "做 A\n").unwrap();
     sb
 }
@@ -58,7 +58,11 @@ fn native_skills_not_passed_again() {
     let sb = sandbox("pi", "\"commit\"");
     skill(&sb.home().join(".agents/skills/commit"), "# commit\n");
     let alpha = skill(
-        &sb.crew_home().join("staff/fe-dev/skills/alpha"),
+        &sb.crew_home()
+            .join("staff")
+            .join("fe-dev")
+            .join("skills")
+            .join("alpha"),
         "# alpha\n",
     );
 
@@ -87,7 +91,11 @@ fn shadowed_private_skill_warns_and_lint_reports() {
     let sb = sandbox("pi", "");
     skill(&sb.home().join(".agents/skills/commit"), "# 全局 commit\n");
     skill(
-        &sb.crew_home().join("staff/fe-dev/skills/commit"),
+        &sb.crew_home()
+            .join("staff")
+            .join("fe-dev")
+            .join("skills")
+            .join("commit"),
         "# 私有 commit\n",
     );
 

@@ -50,6 +50,8 @@ impl Project {
     }
 
     fn build(cwd: PathBuf, root: PathBuf, in_git: bool) -> Self {
+        let cwd = native_root(&cwd);
+        let root = native_root(&root);
         let key = project_key(&root);
         Project {
             cwd,
@@ -95,28 +97,70 @@ impl Project {
     }
 }
 
-/// 项目根 → project-key：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，
-/// 分量之间用 `-` 连接，不改大小写。根目录 `/` 没有分量，记为 `_`。
+/// 路径规则按哪个平台算（PLAN §3.3）。Windows 规则写成纯函数，Linux 上也能测。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Unix,
+    Windows,
+}
+
+impl Platform {
+    /// 当前编译目标的规则。
+    pub const NATIVE: Platform = if cfg!(windows) {
+        Platform::Windows
+    } else {
+        Platform::Unix
+    };
+}
+
+/// 项目根的统一写法：unix 上原样返回；原生 Windows 上去掉 `\\?\` 前缀、分隔符用 `\`、
+/// 盘符大写（git 给的 `C:/…` 和 `canonicalize` 给的 `\\?\C:\…` 得到同一个写法）。
+pub fn native_root(path: &Path) -> PathBuf {
+    root_on(Platform::NATIVE, path)
+}
+
+/// 同 [`native_root`]，平台由参数给出。
+pub fn root_on(platform: Platform, path: &Path) -> PathBuf {
+    match platform {
+        Platform::Unix => path.to_path_buf(),
+        Platform::Windows => PathBuf::from(windows_root(&path.to_string_lossy())),
+    }
+}
+
+/// 项目根 → project-key（当前平台的规则）。
 pub fn project_key(root: &Path) -> String {
-    let parts: Vec<String> = root
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(s) => Some(
-                s.to_string_lossy()
-                    .chars()
-                    .map(|ch| {
-                        if ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' {
-                            ch
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect(),
-            ),
-            Component::ParentDir => Some("..".to_owned()),
-            _ => None,
-        })
-        .collect();
+    key_on(Platform::NATIVE, root)
+}
+
+/// 项目根 → project-key。unix：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，
+/// 分量之间用 `-` 连接，不改大小写；根目录 `/` 没有分量，记为 `_`。
+/// Windows：盘符记为一个分量（`C:` → `c`），UNC 以 `unc`、服务器、共享三个分量开头，
+/// 整个 key 转成 ASCII 小写（NTFS 默认不区分大小写，同一目录必须同一个 key）。
+pub fn key_on(platform: Platform, root: &Path) -> String {
+    let parts: Vec<String> = match platform {
+        Platform::Unix => root
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => Some(key_part(&s.to_string_lossy())),
+                Component::ParentDir => Some("..".to_owned()),
+                _ => None,
+            })
+            .collect(),
+        Platform::Windows => {
+            let (prefix, rest) = windows_split(&windows_root(&root.to_string_lossy()));
+            let head: Vec<String> = match prefix {
+                WinPrefix::Drive(letter) => vec![letter.to_string()],
+                WinPrefix::Unc(server, share) => {
+                    vec!["unc".to_owned(), key_part(&server), key_part(&share)]
+                }
+                WinPrefix::None => Vec::new(),
+            };
+            head.into_iter()
+                .chain(rest.iter().map(|part| key_part(part)))
+                .map(|part| part.to_ascii_lowercase())
+                .collect()
+        }
+    };
     if parts.is_empty() {
         "_".to_owned()
     } else {
@@ -124,8 +168,52 @@ pub fn project_key(root: &Path) -> String {
     }
 }
 
+fn key_part(part: &str) -> String {
+    part.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 /// `dir` 等于模式路径或在它下面时匹配；模式里单独的 `*` 分量匹配该层任意一个目录名。
 pub fn path_matches(pattern: &str, dir: &Path) -> bool {
+    matches_on(Platform::NATIVE, pattern, dir)
+}
+
+/// 两个路径是否指同一个目录（只比写法，不访问文件系统）：Windows 上忽略 ASCII 大小写、
+/// `/` 与 `\` 等价、去掉 `\\?\`；unix 上逐分量相等。
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    same_path_on(Platform::NATIVE, a, b)
+}
+
+/// 同 [`same_path`]，平台由参数给出。
+pub fn same_path_on(platform: Platform, a: &Path, b: &Path) -> bool {
+    match platform {
+        Platform::Unix => a == b,
+        Platform::Windows => {
+            let a = windows_parts(&a.to_string_lossy());
+            let b = windows_parts(&b.to_string_lossy());
+            a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.eq_ignore_ascii_case(y))
+        }
+    }
+}
+
+/// 同 [`path_matches`]，平台由参数给出。Windows 上两边先规范化，逐分量比较时忽略 ASCII 大小写。
+pub fn matches_on(platform: Platform, pattern: &str, dir: &Path) -> bool {
+    if platform == Platform::Windows {
+        let pat = windows_parts(pattern);
+        let cur = windows_parts(&dir.to_string_lossy());
+        return pat.len() <= cur.len()
+            && pat
+                .iter()
+                .zip(&cur)
+                .all(|(p, c)| p == "*" || p.eq_ignore_ascii_case(c));
+    }
     let pattern = PathBuf::from(pattern);
     let mut pat = pattern.components();
     let mut cur = dir.components();
@@ -140,6 +228,71 @@ pub fn path_matches(pattern: &str, dir: &Path) -> bool {
             }
         }
     }
+}
+
+/// Windows 路径开头的部分。
+#[derive(Debug, PartialEq, Eq)]
+enum WinPrefix {
+    /// 小写的盘符。
+    Drive(char),
+    Unc(String, String),
+    None,
+}
+
+/// 去掉 `\\?\`（`\\?\UNC\srv\share` → `\\srv\share`），`/` 换成 `\`，盘符大写。
+fn windows_root(raw: &str) -> String {
+    let unified = raw.replace('/', "\\");
+    let plain = if let Some(rest) = unified.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = unified.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        unified
+    };
+    let mut chars = plain.chars();
+    match (chars.next(), chars.next()) {
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => {
+            format!("{}{}", letter.to_ascii_uppercase(), &plain[1..])
+        }
+        _ => plain,
+    }
+}
+
+/// 规范化后的 Windows 路径拆成开头部分和其余分量（去掉空分量和 `.`）。
+fn windows_split(root: &str) -> (WinPrefix, Vec<String>) {
+    let parts = |s: &str| -> Vec<String> {
+        s.split('\\')
+            .filter(|p| !p.is_empty() && *p != ".")
+            .map(str::to_owned)
+            .collect()
+    };
+    if let Some(rest) = root.strip_prefix(r"\\") {
+        let mut all = parts(rest).into_iter();
+        let server = all.next().unwrap_or_default();
+        let share = all.next().unwrap_or_default();
+        return (WinPrefix::Unc(server, share), all.collect());
+    }
+    let mut chars = root.chars();
+    if let (Some(letter), Some(':')) = (chars.next(), chars.next())
+        && letter.is_ascii_alphabetic()
+    {
+        return (
+            WinPrefix::Drive(letter.to_ascii_lowercase()),
+            parts(&root[2..]),
+        );
+    }
+    (WinPrefix::None, parts(root))
+}
+
+/// 用于比较的分量序列：盘符记作 `c:`，UNC 记作 `\\srv\share`。
+fn windows_parts(raw: &str) -> Vec<String> {
+    let (prefix, rest) = windows_split(&windows_root(raw));
+    let head = match prefix {
+        WinPrefix::Drive(letter) => Some(format!("{letter}:")),
+        WinPrefix::Unc(server, share) => Some(format!(r"\\{server}\{share}")),
+        WinPrefix::None => None,
+    };
+    head.into_iter().chain(rest).collect()
 }
 
 /// 返回主仓库根；不在 git 仓库里返回 `None`。
@@ -232,26 +385,91 @@ mod tests {
 
     #[test]
     fn key_normalization() {
+        // unix 规则：所有平台上都按参数测，原生 Windows 的规则见 windows_key_drive_unc_and_case。
         assert_eq!(
-            project_key(Path::new("/home/p3g4s/habimotion")),
+            key_on(Platform::Unix, Path::new("/home/p3g4s/habimotion")),
             "home-p3g4s-habimotion"
         );
-        assert_eq!(project_key(Path::new("/a/b c/d")), "a-b_c-d");
-        assert_eq!(project_key(Path::new("/a/B.c_d/é")), "a-B.c_d-_");
-        assert_eq!(project_key(Path::new("/a/b-c")), "a-b_c");
-        assert_eq!(project_key(Path::new("/")), "_");
+        assert_eq!(key_on(Platform::Unix, Path::new("/a/b c/d")), "a-b_c-d");
+        assert_eq!(key_on(Platform::Unix, Path::new("/a/B.c_d/é")), "a-B.c_d-_");
+        assert_eq!(key_on(Platform::Unix, Path::new("/a/b-c")), "a-b_c");
+        assert_eq!(key_on(Platform::Unix, Path::new("/")), "_");
         for p in ["/home/u/x", "/a/b c/d", "/", "/a/..b/~"] {
             assert!(
-                crate::home::is_valid_project_key(&project_key(Path::new(p))),
+                crate::home::is_valid_project_key(&key_on(Platform::Unix, Path::new(p))),
                 "{p}"
             );
         }
     }
 
     #[test]
+    fn windows_key_drive_unc_and_case() {
+        let key = |p: &str| key_on(Platform::Windows, Path::new(p));
+        assert_eq!(key(r"C:\Users\u\my app"), "c-users-u-my_app");
+        assert_eq!(key(r"c:\users\U\My App"), "c-users-u-my_app");
+        assert_eq!(key("C:/Users/u/my app"), "c-users-u-my_app");
+        assert_eq!(key(r"\\?\C:\Users\u\my app"), "c-users-u-my_app");
+        assert_eq!(key(r"D:\"), "d");
+        assert_eq!(key(r"D:\Users\u\my app"), "d-users-u-my_app");
+        assert_eq!(key(r"\\srv\share\x"), "unc-srv-share-x");
+        assert_eq!(key(r"\\?\UNC\srv\share\x"), "unc-srv-share-x");
+        assert_eq!(key("//Srv/Share/x"), "unc-srv-share-x");
+        for p in [r"C:\Users\u\é", r"D:\", r"\\srv\share", r"C:\a\..b\~"] {
+            assert!(crate::home::is_valid_project_key(&key(p)), "{p}");
+        }
+        // unix 规则不变。
+        assert_eq!(key_on(Platform::Unix, Path::new("/home/U/x")), "home-U-x");
+    }
+
+    #[test]
+    fn windows_paths_match_ignoring_case_and_separator() {
+        let m = |pat: &str, dir: &str| matches_on(Platform::Windows, pat, Path::new(dir));
+        assert!(m(r"C:\Users\u\app", r"C:\Users\u\app"));
+        assert!(m("c:/users/U/APP", r"C:\Users\u\app\src"));
+        assert!(m(r"C:\Users\u\app", r"\\?\C:\Users\u\app"));
+        assert!(m("C:/a/*", r"C:\a\x\y"));
+        assert!(m(r"c:\a\*", r"C:\A\x"));
+        assert!(!m("C:/a/*", r"C:\a"));
+        assert!(!m(r"C:\a\b", r"C:\a\bc"));
+        assert!(!m(r"C:\a", r"D:\a"));
+        assert!(!m("/a", r"C:\a"));
+        assert!(m(r"\\srv\share\x", r"\\?\UNC\SRV\share\x\y"));
+        let same = |a: &str, b: &str| same_path_on(Platform::Windows, Path::new(a), Path::new(b));
+        assert!(same(r"c:\users\U\App", r"C:\Users\u\app"));
+        assert!(same(r"\\?\C:\a\", "C:/a"));
+        assert!(!same(r"C:\a", r"C:\a\b"));
+        // unix 仍区分大小写。
+        assert!(!matches_on(Platform::Unix, "/A", Path::new("/a")));
+        assert!(!same_path_on(
+            Platform::Unix,
+            Path::new("/A"),
+            Path::new("/a")
+        ));
+    }
+
+    #[test]
+    fn windows_root_strips_verbatim_prefix() {
+        let root = |p: &str| root_on(Platform::Windows, Path::new(p));
+        assert_eq!(
+            root(r"\\?\C:\Users\u\app"),
+            PathBuf::from(r"C:\Users\u\app")
+        );
+        assert_eq!(root("c:/Users/u/app"), PathBuf::from(r"C:\Users\u\app"));
+        assert_eq!(
+            root(r"\\?\UNC\srv\share\x"),
+            PathBuf::from(r"\\srv\share\x")
+        );
+        assert_eq!(root(r"D:\"), PathBuf::from(r"D:\"));
+        assert_eq!(
+            root_on(Platform::Unix, Path::new("/home/u/app")),
+            PathBuf::from("/home/u/app")
+        );
+    }
+
+    #[test]
     fn worktree_shares_main_key() {
         let tmp = tempfile::tempdir().unwrap();
-        let tmp = tmp.path().canonicalize().unwrap();
+        let tmp = native_root(&tmp.path().canonicalize().unwrap());
         let repo = tmp.join("repo");
         std::fs::create_dir_all(repo.join("sub")).unwrap();
         git(&tmp, &repo, &["init", "-q", "-b", "main"]);
@@ -281,7 +499,7 @@ mod tests {
     #[test]
     fn non_git_dir_uses_cwd() {
         let tmp = tempfile::tempdir().unwrap();
-        let tmp = tmp.path().canonicalize().unwrap();
+        let tmp = native_root(&tmp.path().canonicalize().unwrap());
         let dir = tmp.join("plain dir");
         std::fs::create_dir(&dir).unwrap();
         let p = detect(&tmp, &dir);

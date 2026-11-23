@@ -49,7 +49,7 @@ pub struct Profile {
 impl Profile {
     /// 解析 profile.toml，`projects` 里的 `~` 按进程的用户 home 展开。
     pub fn parse(text: &str) -> Result<Self> {
-        Self::parse_with_home(text, dirs::home_dir().as_deref())
+        Self::parse_with_home(text, std::env::home_dir().as_deref())
     }
 
     /// 同 [`Profile::parse`]，显式给出用户 home（测试和纯函数用）。
@@ -169,26 +169,33 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{native, native_str, toml_str};
 
-    const PROJECT: &str = r#"
-name = "fe-dev"
-agent = "pi"
-scope = "project"
-projects = ["/home/u/habimotion", "/home/u/habimotion-wt/*"]
-skills = ["code-review"]
-"#;
+    /// unix 写法的测试路径：原生 Windows 上换成带盘符的写法（见 `testutil::native`）。
+    fn project(cwd: &str, root: &str) -> Project {
+        Project::new(native(cwd), native(root))
+    }
+
+    fn projects_toml(paths: &[&str]) -> String {
+        let items: Vec<String> = paths.iter().map(|p| toml_str(&native_str(p))).collect();
+        format!("projects = [{}]\n", items.join(", "))
+    }
 
     #[test]
     fn project_staff_match_paths_and_worktrees() {
-        let p = Profile::parse(PROJECT).unwrap();
-        let main = Project::new("/home/u/habimotion", "/home/u/habimotion");
-        let sub = Project::new("/home/u/habimotion/frameway-app", "/home/u/habimotion");
-        let wt = Project::new(
+        let p = Profile::parse(&format!(
+            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"project\"\n{}skills = [\"code-review\"]\n",
+            projects_toml(&["/home/u/habimotion", "/home/u/habimotion-wt/*"])
+        ))
+        .unwrap();
+        let main = project("/home/u/habimotion", "/home/u/habimotion");
+        let sub = project("/home/u/habimotion/frameway-app", "/home/u/habimotion");
+        let wt = project(
             "/home/u/habimotion-wt/fix-1/src",
             "/home/u/habimotion-wt/fix-1",
         );
-        let other = Project::new("/home/u/kanzo", "/home/u/kanzo");
-        let wt_root = Project::new("/home/u/habimotion-wt", "/home/u/habimotion-wt");
+        let other = project("/home/u/kanzo", "/home/u/kanzo");
+        let wt_root = project("/home/u/habimotion-wt", "/home/u/habimotion-wt");
         assert!(p.available_in(&main));
         assert!(p.available_in(&sub));
         assert!(p.available_in(&wt));
@@ -198,11 +205,12 @@ skills = ["code-review"]
 
     #[test]
     fn project_staff_available_in_worktree_by_main_root() {
-        let p = Profile::parse(
-            "name = \"be\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"/home/u/app\"]\n",
-        )
+        let p = Profile::parse(&format!(
+            "name = \"be\"\nagent = \"pi\"\nscope = \"project\"\n{}",
+            projects_toml(&["/home/u/app"])
+        ))
         .unwrap();
-        let worktree = Project::new("/home/u/app-wt/feat/src", "/home/u/app");
+        let worktree = project("/home/u/app-wt/feat/src", "/home/u/app");
         assert!(p.available_in(&worktree));
     }
 
@@ -256,18 +264,20 @@ skills = ["code-review"]
 
     #[test]
     fn roundtrip_serialize() {
-        let text = r#"
+        let text = format!(
+            r#"
 name = "fe-dev"
 title = "前端工程师"
 agent = "pi"
 model = "magpie/group/ds-group"
 reviews_to = "senior-be"
 scope = "project"
-projects = ["/home/u/habimotion", "/home/u/habimotion-wt/*"]
-skills = ["code-review", "/home/u/.agents/skills/commit"]
+{}skills = ["code-review", "/home/u/.agents/skills/commit"]
 args = ["--thinking", "high"]
-"#;
-        let profile = Profile::parse(text).unwrap();
+"#,
+            projects_toml(&["/home/u/habimotion", "/home/u/habimotion-wt/*"])
+        );
+        let profile = Profile::parse(&text).unwrap();
         let serialized = profile.to_toml().unwrap();
         let reparsed = Profile::parse(&serialized).unwrap();
         assert_eq!(profile, reparsed);
@@ -321,7 +331,8 @@ args = ["--thinking", "high"]
     #[test]
     fn projects_must_be_absolute_and_tilde_expands() {
         let base = "name = \"a\"\nagent = \"pi\"\nscope = \"project\"\n";
-        let home = Some(Path::new("/home/u"));
+        let home_dir = native("/home/u");
+        let home = Some(home_dir.as_path());
         for bad in ["app", "./app", "~other/app"] {
             let err = Profile::parse_with_home(&format!("{base}projects = [{bad:?}]\n"), home)
                 .unwrap_err();
@@ -332,11 +343,21 @@ args = ["--thinking", "high"]
             );
         }
         let p = Profile::parse_with_home(
-            &format!("{base}projects = [\"~/app\", \"~\", \"/opt/x\"]\n"),
+            &format!(
+                "{base}projects = [\"~/app\", \"~\", {}]\n",
+                toml_str(&native_str("/opt/x"))
+            ),
             home,
         )
         .unwrap();
-        assert_eq!(p.projects, ["/home/u/app", "/home/u", "/opt/x"]);
+        assert_eq!(
+            p.projects,
+            [
+                native_str("/home/u/app"),
+                native_str("/home/u"),
+                native_str("/opt/x")
+            ]
+        );
         let err =
             Profile::parse_with_home(&format!("{base}projects = [\"~/app\"]\n"), None).unwrap_err();
         assert!(err.hint().contains("绝对路径"), "{}", err.hint());

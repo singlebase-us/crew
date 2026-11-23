@@ -8,7 +8,8 @@ use crate::hc;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
-/// `/api/instances` 的结果：`hc ls --json --label crew=1` 的原样输出，另加 `tree`。
+/// `/api/instances` 的结果：`hc ls --json --label crew=1` 的输出去掉远端终端
+/// （[`hc::is_remote_address`]），其余字段原样保留，另加 `tree`。
 ///
 /// 第二次调用（`hc ls --json --all`，给非 crew 父终端找名字）失败时不报错，
 /// 组头只剩地址、`present` 为 `null`，因为树本身只依赖第一次调用。
@@ -18,8 +19,11 @@ pub fn list() -> Result<Value> {
     Ok(with_tree(crew, all.as_ref()))
 }
 
-/// 在 `crew` 上加 `tree` 字段，其余字段原样保留。
+/// 去掉 `crew` 里的远端终端，再加上 `tree` 字段，其余字段原样保留。
 pub fn with_tree(mut crew: Value, all: Option<&Value>) -> Value {
+    if let Some(terms) = crew.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| !str_field(t, "address").is_some_and(hc::is_remote_address));
+    }
     let tree = tree(&crew, all);
     if let Value::Object(map) = &mut crew {
         map.insert("tree".to_owned(), tree);
@@ -179,6 +183,24 @@ mod tests {
 
     fn leaf(address: &str) -> Value {
         json!({ "address": address, "children": [] })
+    }
+
+    #[test]
+    fn remote_machine_terminals_excluded() {
+        let crew = json!({
+            "machines": [{ "name": "wsl", "state": "connected" }],
+            "terminals": [t("t1", None), t("wsl/t2", Some("t1")), t("wsl/t3", None)],
+        });
+        let out = with_tree(crew, None);
+        assert_eq!(out["terminals"], json!([t("t1", None)]));
+        assert_eq!(
+            out["machines"],
+            json!([{ "name": "wsl", "state": "connected" }])
+        );
+        assert_eq!(
+            out["tree"],
+            json!([{ "parent": null, "children": [leaf("t1")] }])
+        );
     }
 
     #[test]

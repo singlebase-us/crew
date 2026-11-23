@@ -216,10 +216,8 @@ fn vendor_bundle_served_with_js_content_type() {
         res.header("content-security-policy"),
         Some("default-src 'self'")
     );
-    let bundle = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor/codemirror.js"),
-    )
-    .expect("读 web/vendor/codemirror.js");
+    // 编译期读入：测试二进制会被拷到原生 Windows 上运行，那里没有源码树。
+    let bundle = include_str!("../web/vendor/codemirror.js");
     assert_eq!(res.body.len(), bundle.len());
     assert!(res.body == bundle, "响应体与 web/vendor/codemirror.js 不同");
     // 同样要 token。

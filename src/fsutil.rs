@@ -38,7 +38,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
             .map_err(|e| Error::io("同步", &tmp_path, e, hint_disk(dir)))?;
         drop(tmp);
         std::fs::rename(&tmp_path, &path)
-            .map_err(|e| Error::io("替换", &path, e, hint_permission(dir)))?;
+            .map_err(|e| Error::io("替换", &path, e, hint_replace(dir)))?;
         Ok(())
     })();
 
@@ -109,7 +109,7 @@ pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let to = absolute(to)?;
     let (dir, _) = split_parent(&to)?;
     std::fs::rename(&from, &to).map_err(|e| {
-        Error::io("改名", &from, e, hint_permission(dir)).context(format!("→ {}", to.display()))
+        Error::io("改名", &from, e, hint_replace(dir)).context(format!("→ {}", to.display()))
     })?;
     sync_dir(dir)
 }
@@ -123,6 +123,34 @@ pub fn symlink(target: &Path, link: &Path) -> Result<()> {
         Error::io("创建软链", &link, e, hint_permission(dir))
             .context(format!("→ {}", target.display()))
     })
+}
+
+/// 把目录 `src` 整棵复制到 `dst`（`dst` 不能已存在）。原生 Windows 上代替 [`symlink`] 生成
+/// claude 插件目录里的 `skills/<名字>`：建符号链接要开发者模式或管理员权限，目录联接 std 建不了。
+/// 插件目录每次上岗都重建，所以 skill 改了下次上岗自动跟上。源目录里的链接按目标内容复制。
+#[cfg(windows)]
+pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
+    let dst = absolute(dst)?;
+    std::fs::create_dir(&dst).map_err(|e| Error::io("创建目录", &dst, e, hint_permission(&dst)))?;
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| Error::io("读取目录", src, e, "检查该 skill 目录是否存在且可读"))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| Error::io("读取目录", src, e, "检查该 skill 目录是否存在且可读"))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let meta = std::fs::metadata(&from)
+            .map_err(|e| Error::io("读取", &from, e, "检查该文件是否存在且可读"))?;
+        if meta.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(|e| {
+                Error::io("复制", &from, e, hint_permission(&dst))
+                    .context(format!("→ {}", to.display()))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// 删除整个目录树；不存在不报错。只用于 crew 自己生成、可随时重建的缓存目录。
@@ -292,6 +320,8 @@ fn sync_dir(dir: &Path) -> Result<()> {
         .map_err(|e| Error::io("同步目录", dir, e, hint_disk(dir)))
 }
 
+/// std 在 Windows 上没有对目录 fsync 的接口（打开目录要 `FILE_FLAG_BACKUP_SEMANTICS`），
+/// 而 NTFS 的目录项改动由文件系统日志保证，rename 返回后元数据不会在崩溃后回退，所以是空操作。
 #[cfg(not(unix))]
 fn sync_dir(_dir: &Path) -> Result<()> {
     Ok(())
@@ -299,6 +329,19 @@ fn sync_dir(_dir: &Path) -> Result<()> {
 
 fn hint_permission(dir: &Path) -> String {
     format!("检查 {} 是否存在且当前用户可写", dir.display())
+}
+
+/// 原子替换失败。Windows 上 `rename` 是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，
+/// 目标文件被别的程序占用（打开时没有共享删除权限）就会失败，这是最常见的原因。
+fn hint_replace(dir: &Path) -> String {
+    if cfg!(windows) {
+        format!(
+            "关闭占用该文件的程序（编辑器、杀毒软件等）后重试；仍失败则{}",
+            hint_permission(dir)
+        )
+    } else {
+        hint_permission(dir)
+    }
 }
 
 fn hint_disk(dir: &Path) -> String {
@@ -309,6 +352,7 @@ fn hint_disk(dir: &Path) -> String {
 mod tests {
     use super::*;
     use crate::ErrorKind;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn dir_entries(dir: &Path) -> Vec<String> {
@@ -338,6 +382,7 @@ mod tests {
         assert_eq!(dir_entries(tmp.path()), ["memory.toml"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_atomic_keeps_existing_mode() {
         let tmp = tempfile::tempdir().unwrap();
@@ -349,6 +394,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_atomic_failure_keeps_old_content() {
         let tmp = tempfile::tempdir().unwrap();
@@ -372,6 +418,39 @@ mod tests {
         assert!(!err.hint().is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         assert_eq!(dir_entries(&dir), ["profile.toml"]);
+    }
+
+    /// Windows 上替换的目标被别的程序占用时：std 打开的文件带共享删除权限，不挡替换；
+    /// 没有共享删除权限的打开（多数编辑器、`type` 之类）会让替换失败，原内容不变、不留临时文件。
+    #[cfg(windows)]
+    #[test]
+    fn replace_while_reader_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("memory.toml");
+        write_atomic(&path, b"old").unwrap();
+
+        let reader = File::open(&path).unwrap();
+        write_atomic(&path, b"new").unwrap();
+        drop(reader);
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+
+        let locker = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&path)
+            .unwrap();
+        let err = write_atomic(&path, b"newer").unwrap_err();
+        drop(locker);
+        assert_eq!(err.kind(), ErrorKind::Io);
+        assert!(
+            err.hint().contains("关闭占用该文件的程序"),
+            "{}",
+            err.hint()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(dir_entries(tmp.path()), ["memory.toml"]);
     }
 
     #[test]
@@ -461,6 +540,7 @@ mod tests {
         assert_eq!(dir_entries(tmp.path()), ["a.prev.md"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlink_and_remove_dir_all() {
         let tmp = tempfile::tempdir().unwrap();

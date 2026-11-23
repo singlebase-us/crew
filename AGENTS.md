@@ -86,12 +86,12 @@ crew: 员工 fe-dev 在 /home/u/kanzo 不可用（scope = project）
 
 ```bash
 cargo test                        # 全部测试
-cargo test --test cli_run         # 单个集成测试文件
+cargo build --examples && cargo test --test cli_run   # 单个集成测试文件：先构建假程序，否则缺失会 panic、改过的假程序可能还是旧的
 bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 ```
 
 - **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。
-- **不调用真实外部程序**：hc 用 `tests/fixtures/fake-hc`（通过 `CREW_HC` 注入），agent 用 `tests/fixtures/fake-agent`（通过 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入）。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
+- **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建为 `target/debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `提示：`）、`--json` 的结构（如果该命令支持）。
 - 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致。

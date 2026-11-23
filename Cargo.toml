@@ -23,13 +23,22 @@ path = "src/main.rs"
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.6.7", features = ["derive"] }
-dirs = "7.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 regex-lite = "0.1.9"
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "serde", "display"] }
 tiny_http = { version = "0.12.0", default-features = false }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+
+# 测试用的假 hc、假 agent（PLAN §5.3）：Rust 写，Linux 与原生 Windows 共用。
+# cargo test 不带过滤时会顺带构建 examples，测试按 target/<…>/examples/ 找到它们。
+[[example]]
+name = "fake-hc"
+path = "tests/fixtures/fake_hc.rs"
+
+[[example]]
+name = "fake-agent"
+path = "tests/fixtures/fake_agent.rs"
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -155,6 +155,7 @@ fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>>
     Ok(reply
         .terminals
         .into_iter()
+        .filter(|terminal| !terminal.address.as_deref().is_some_and(is_remote_address))
         .filter_map(|terminal| terminal.name)
         .filter(|name| !name.is_empty())
         .collect())
@@ -169,7 +170,15 @@ struct LsReply {
 #[derive(Debug, Deserialize)]
 struct LsTerminal {
     #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
     name: Option<String>,
+}
+
+/// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
+/// （DESIGN 第 16 条），远端终端即使带 crew 的 label 也不是本机的在岗实例，实例名也不和它们去重。
+pub fn is_remote_address(address: &str) -> bool {
+    address.contains('/')
 }
 
 fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {
@@ -240,8 +249,14 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// 按测试二进制自己的位置找假 hc：它在 `<target>/deps/` 下，假 hc 在 `<target>/examples/`。
+    /// 不用 `env!("CARGO_MANIFEST_DIR")`：测试二进制会被拷到原生 Windows 上运行（PLAN §4.11）。
     fn fake_hc() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-hc")
+        let exe = std::env::current_exe().unwrap();
+        let target = exe.parent().and_then(Path::parent).unwrap();
+        target
+            .join("examples")
+            .join(format!("fake-hc{}", std::env::consts::EXE_SUFFIX))
     }
 
     fn spec() -> RunSpec {
@@ -391,6 +406,49 @@ mod tests {
         let bytes = std::fs::read(&log).unwrap();
         let text = String::from_utf8_lossy(&bytes);
         assert_eq!(text, "ls\0--json\0__CALL__\0");
+    }
+
+    #[test]
+    fn live_names_skip_remote_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let names = live_names_with(
+            &fake_hc(),
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                (
+                    "FAKE_HC_LS_REPLY",
+                    "{\"terminals\":[{\"address\":\"t3\",\"name\":\"fe-dev-repo\"},{\"address\":\"wsl/t9\",\"name\":\"be-dev-repo\"}]}",
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(names, vec!["fe-dev-repo"]);
+    }
+
+    /// 结构取自 W0 的 `evidence/win-ls.json`：Windows core 连上 WSL core 后多出 `machines`。
+    #[test]
+    fn ls_tolerates_machines_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let reply = concat!(
+            "{\"hidden_finished\":38,\"machines\":[{\"name\":\"wsl\",\"state\":\"connected\"}],",
+            "\"terminals\":[",
+            "{\"address\":\"t14\",\"agent\":\"powershell.exe\",\"cwd\":\"C:\\\\Users\\\\u\",\"state\":\"live\",\"turn\":0,\"where\":\"~ / 1\",\"name\":\"fe-dev-app\"},",
+            "{\"address\":\"wsl/t10y\",\"agent\":\"pi\",\"cwd\":\"/home/u/app\",\"name\":\"senior-be-app\",",
+            "\"parent\":\"wsl/t10g\",\"state\":\"live\",\"status\":\"done\",\"turn\":1,\"where\":\"app / 1\"}",
+            "]}"
+        );
+        let envs = [
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_LS_REPLY", reply),
+        ];
+        assert_eq!(
+            live_names_with(&fake_hc(), &envs).unwrap(),
+            vec!["fe-dev-app"]
+        );
+        let value = list_crew_instances_with(&fake_hc(), &envs).unwrap();
+        assert_eq!(value, serde_json::from_str::<Value>(reply).unwrap());
     }
 
     #[test]
