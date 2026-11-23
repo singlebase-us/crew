@@ -156,7 +156,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 |---|---|---|---|
 | 系统提示 | `--append-system-prompt <SP>` | `--append-system-prompt <SP>` | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
-| 固定 skill（Q10） | `--no-skills` + 每个 skill 一个 `--skill <dir>` | `--plugin-dir <生成的插件目录>` | 不支持（lint 已拦） |
+| 固定 skill（Q10，追加） | 每个 skill 一个 `--skill <dir>`，不加 `--no-skills` | `--plugin-dir <生成的插件目录>` | 不传参数；skill 必须位于 `~/.agents/skills` 或 `~/.codex/skills`，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
 | 首条消息 | `-- <msg>` | `<msg>` | `<msg>` |
@@ -256,9 +256,9 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 **T1.8 `crew lint`**（M，junior-be）
 
-- 目标：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 带 skills、skill 找不到、args 含禁用参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（profile、PROFILE.md、memory、handoffs）、交接头部路径缺失。
+- 目标：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 的 skill 不在 codex 自己扫描的目录里（含私有 skill）、skill 找不到、args 含禁用参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（profile、PROFILE.md、memory、handoffs）、交接头部路径缺失。
 - 文件：`src/lint.rs`、`src/cli/lint.rs`、`tests/cli_lint.rs`
-- 验收：`cli_lint::clean_home_ok`（stdout 是 `lint ok`，exit 0）；以下每项 exit 1，且 stderr 含对应文件的相对路径：`reports_unknown_field`、`reports_name_dir_mismatch`、`reports_dangling_reviews_to`、`reports_codex_skills`、`reports_missing_skill`、`reports_forbidden_args`、`reports_memory_over_quota`、`reports_duplicate_id`、`reports_credential_without_echo`（stderr 不含样本 key 原文）；`reports_all_errors_not_first`（3 处错误报 3 行）。
+- 验收：`cli_lint::clean_home_ok`（stdout 是 `lint ok`，exit 0）；以下每项 exit 1，且 stderr 含对应文件的相对路径：`reports_unknown_field`、`reports_name_dir_mismatch`、`reports_dangling_reviews_to`、`reports_codex_skill_outside_native_roots`、`reports_missing_skill`、`reports_forbidden_args`、`reports_memory_over_quota`、`reports_duplicate_id`、`reports_credential_without_echo`（stderr 不含样本 key 原文）；`reports_all_errors_not_first`（3 处错误报 3 行）。
 
 **P1 合并判据**：通用验收通过；`cargo test` 中 P1 列出的测试全部存在且通过。用 `cargo test -- --list | grep -c ': test$'` 对比测试数，P1 合并后 ≥ 40。
 
@@ -268,7 +268,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - 目标：`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--reviews-to X] [--skill S]...`。生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据；`--project` 写成绝对路径。也支持 `--from <dir>`：从已有目录导入 profile.toml + PROFILE.md（+ memory.toml），校验并扫描后复制进来。
 - 文件：`src/cli/hire.rs`、`prompts/profile.md`、`tests/cli_hire.rs`
-- 验收：`cli_hire::creates_three_files_and_lint_ok`（hire 之后 `crew lint` exit 0）、`cli_hire::existing_name_refused`、`cli_hire::codex_with_skill_refused`、`cli_hire::project_scope_requires_project`、`cli_hire::credential_in_title_refused_nothing_written`（staff 目录不存在）、`cli_hire::from_dir_imports_and_validates`。
+- 验收：`cli_hire::creates_three_files_and_lint_ok`（hire 之后 `crew lint` exit 0）、`cli_hire::existing_name_refused`、`cli_hire::codex_with_skill_accepted`（是否在 codex 扫描目录里由 lint / run 检查）、`cli_hire::project_scope_requires_project`、`cli_hire::credential_in_title_refused_nothing_written`（staff 目录不存在）、`cli_hire::from_dir_imports_and_validates`。
 
 **T2.2 `crew handoff`**（S，junior-be）
 
@@ -296,7 +296,7 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 - 目标：`agent/{pi,claude,codex}.rs` 按 §3.4 的表格实现 `fn launch(&Profile, &Prompt, &Ctx) -> Launch`；claude 的插件目录生成；codex 的 TOML 字符串转义；env 包装。
 - 文件：`src/agent/*.rs`
-- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_use_no_skills_then_skill_dirs`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
+- 验收（全部是纯函数断言，比较完整 argv）：`agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::pi::tests::skills_appended_as_skill_dirs`（没有 `--no-skills`）、`skills::tests::codex_native_roots_only`、`cli_run::codex_skill_outside_native_roots_refused`、`agent::claude::tests::argv_exact`、`agent::claude::tests::plugin_dir_layout`（生成 `.claude-plugin/plugin.json`、`skills/<n>` 软链）、`agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::developer_instructions_toml_roundtrip`（对 `-c` 的值用 `toml` 反解析后等于原文，样本含引号、反斜杠、换行、`"""`、以 `[` 开头的文本）、`agent::tests::env_wrapper_contains_path_home_staff`、`agent::{pi,claude,codex}::tests::interactive_argv_exact`（没有首条消息时末尾不带 `--` 和消息）。
 
 **T3.3 hc 客户端**（S，junior-be）
 
