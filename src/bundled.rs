@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn version_read_from_frontmatter() {
-        assert_eq!(teamup().version(), Some("2.2.1"));
+        assert_eq!(teamup().version(), Some("2.3.0"));
         assert_eq!(
             frontmatter_version("---\nname: x\nversion: 1.2.3\n---\n"),
             Some("1.2.3")
@@ -168,7 +168,7 @@ mod tests {
         let pinned = (teamup().version().unwrap(), teamup().hash());
         assert_eq!(
             pinned,
-            ("2.2.1", "22018-26c73f1f14c42bb0".to_owned()),
+            ("2.3.0", "22118-d500ed50b5037142".to_owned()),
             "改了 skills/teamup 就把 SKILL.md 的 version 升一级，并更新这个测试里的哈希"
         );
     }
