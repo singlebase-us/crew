@@ -29,7 +29,7 @@
 
 ## 1. 模块划分
 
-原则（DESIGN 第 1 条）：业务逻辑都放在库 crate（`src/lib.rs`，crate 名 `crew`）。CLI（`src/main.rs` + `src/cli/`）和 MCP 循环只负责解析输入、调用库、格式化输出，不写业务判断。以后加 `crew serve` 时只需加一层壳。
+原则（DESIGN 第 1 条）：业务逻辑都放在库 crate（`src/lib.rs`，crate 名 `crew`）。CLI（`src/main.rs` + `src/cli/`）和 MCP 循环只负责解析输入、调用库、格式化输出，不写业务判断。`crew serve`（`src/serve/`，§4.6）是第三层这样的壳；桌面外壳 `desktop/`（§4.12）不依赖库，只拉起 `crew serve`。
 
 ```
 src/
@@ -56,7 +56,10 @@ src/
   mcp/mod.rs        JSON-RPC stdio 循环（泛型 BufRead/Write，便于测试）
   mcp/tools.rs      工具定义与分发，只调用库函数
   main.rs           clap 定义、退出码映射
-  cli/{staff,hire,run,mem,handoff,lint,agents,mcp}.rs   各子命令的薄壳：参数 → 库调用 → 输出
+  cli/{staff,hire,run,mem,handoff,lint,agents,mcp,serve}.rs   各子命令的薄壳：参数 → 库调用 → 输出
+  serve/{mod,guard,token,open}.rs   HTTP 薄壳（§4.6–§4.9）：校验、路由、序列化，只调库
+web/                内嵌前端（include_str!）；vendor/ 由 scripts/vendor-codemirror.sh 生成
+desktop/            Tauri 桌面外壳（D1，§4.12）：独立 crate crew-desktop，不在 default-members
 prompts/
   protocol.md       内置成员规程模板（include_str!，见 Q2）
   profile.md        crew hire 生成 PROFILE.md 的模板
@@ -71,7 +74,7 @@ scripts/
 依赖方向（只能向下依赖）：
 
 ```
-cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, handoff, skills
+cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, handoff, skills
            →  project, config, secrets  →  home, fsutil, error
 ```
 
@@ -80,7 +83,7 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 
 ## 2. 依赖选型
 
-原则：只有标准库做不好、或手写容易出错的功能才引入 crate。不引入异步运行时。新增依赖必须先改本节再改 `Cargo.toml`。
+原则：只有标准库做不好、或手写容易出错的功能才引入 crate。主 crate（`crew-rs`）不引入异步运行时；唯一的例外是 `desktop/`（见本节末「桌面外壳的依赖」）。新增依赖必须先改本节再改 `Cargo.toml`。
 
 | crate | 状态 | 用途 / 理由 | 不选的替代 |
 |---|---|---|---|
@@ -100,21 +103,38 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 
 | 包 | 状态 | 用途 / 理由 | 不选的替代 |
 |---|---|---|---|
-| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 新增（S3，vendoring） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。`esbuild` 0.28.2 只用于生成产物。产物是一个压缩后的 IIFE 单文件 `web/vendor/codemirror.js`（全局对象 `CM`），约 330 KB，gzip 后约 110 KB；精确大小和 sha256 见 `web/vendor/README.md` | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
+| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 新增（§4.9，vendoring） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。`esbuild` 0.28.2 只用于生成产物。产物是一个压缩后的 IIFE 单文件 `web/vendor/codemirror.js`（全局对象 `CM`），约 330 KB，gzip 后约 110 KB；精确大小和 sha256 见 `web/vendor/README.md` | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
 
 **vendoring 规则**：仓库里不放 `node_modules`，`cargo build` 不需要 node。版本锁在 `scripts/vendor/codemirror/`（`package.json`、`package-lock.json`、入口 `entry.js`）；`bash scripts/vendor-codemirror.sh` 在临时目录里执行 `npm ci --ignore-scripts` 和 esbuild，输出 `web/vendor/codemirror.js`、`web/vendor/LICENSES.txt`，并重写 `web/vendor/README.md` 里的大小和 sha256。只有这个脚本访问 npm registry；`cargo test` 不联网，只用 `vendor_bundle_hash_matches_readme` 校验产物和 README 一致，防止有人手改产物。
 
-**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1 移植时再接 `BCryptGenRandom` 或改用 `getrandom`。
+**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1（§4.11）移植时再接 `BCryptGenRandom` 或改用 `getrandom`，并先改本段。
 
 **文件版本号不引入 crate**：S2 的并发冲突检测用 64 位 FNV-1a 内容哈希（约 10 行）。它只用来发现“别处改过这个文件”，不是安全边界，碰撞的后果是少报一次冲突；不选 `sha2` / `blake3`：为一个非安全用途的哈希引入 crate 不划算；不选 mtime + size：同一秒内改两次、或者改后长度相同，都会漏报。
 
 明确**不引入**：
 
-- `rmcp` / `tokio`：MCP 只需要一个单线程逐行读写的 stdio 循环，用 `serde_json` 手写约 300 行。引入 rmcp 会带来 tokio、schemars 等几十个依赖，以及异步编译成本。
+- `rmcp` / `tokio`（主 crate）：MCP 只需要一个单线程逐行读写的 stdio 循环，用 `serde_json` 手写约 300 行。引入 rmcp 会带来 tokio、schemars 等几十个依赖，以及异步编译成本。
 - `fs4` / `fd-lock`：std 的 `File::lock` 已经够用。
 - `thiserror`：错误类型只有一个结构体加一个枚举，手写 `Display` 就够了。
 - `assert_cmd` / `insta`：集成测试用 `std::process::Command` 加 `env!("CARGO_BIN_EXE_crew")`，期望值直接写在测试里。
 - `git2`：项目根只需要调一次 `git rev-parse`，直接调 git 可执行文件。
+
+**桌面外壳的依赖（只在 `desktop/`，D1 引入）**：
+
+| crate | 状态 | 用途 / 理由 | 不选的替代 |
+|---|---|---|---|
+| `tauri`（2.x，开 `tray-icon`） | 计划（D1），**只在 `desktop/`** | 窗口、系统 WebView（Windows WebView2 / macOS WKWebView / Linux webkit2gtk）、托盘、子进程管理。带来 tokio，这是「不引入异步运行时」唯一允许的例外 | Electron：自带 Chromium，体积大，还要 node 工具链；直接用 `wry` / `webview` crate：托盘、单实例、更新都要自己写；不做外壳、只用浏览器：做不了选运行位置和子进程生命周期 |
+| `tauri-plugin-single-instance` | 计划（D1），**只在 `desktop/`** | 第二次启动时把已有窗口拿到前台，而不是再拉起一个 `crew serve` | 自己用锁文件或命名管道实现：三个平台各写一遍 |
+| `tauri-plugin-updater` | 留到 D2 | 自动更新 | D2 与打包、签名一起定 |
+
+- `desktop/` 是 workspace 成员但**不在 `default-members`**：根 `Cargo.toml` 在 D1 加 `[workspace] members = [".", "desktop"]`、`default-members = ["."]`。根目录的 `cargo fmt --check` / `cargo clippy --all-targets` / `cargo test` 只处理主 crate，不编译 Tauri（Linux 上它要 webkit2gtk 系统库）；外壳有自己的检查命令（§4.12，AGENTS.md）。
+- `desktop/` 不依赖主 crate（DESIGN 第 15 条），和 `crew` 只通过子进程的 stdout 与 HTTP 交互。
+- workspace 共用一个 `Cargo.lock`，Tauri 的传递依赖会出现在里面；主 crate 是否干净只看 `cargo tree`，不看锁文件。
+- 验证（D1 及之后每次改依赖）：
+  - `cargo tree -p crew-rs -e normal | grep tokio` 无输出（主 crate 仍不引入 tokio；2026-11-23 在 `91ad269` 上实测为空）。
+  - `cargo tree -p crew-desktop -e normal | grep -w crew-rs` 无输出。
+  - `cargo metadata --no-deps --format-version 1` 的 `workspace_default_members` 只有主 crate。
+  - 在没有 webkit2gtk 开发包的 Linux 上，根目录三条检查命令仍全部 exit 0。
 
 `chrono`、`serde_json`、`tempfile` 已经在本机 cargo 缓存里，离线也能构建。`regex-lite` 需要联网拉取一次。
 
@@ -203,8 +223,20 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | P3 | 启动适配与 `crew run` | P1；T3.2 依赖 T2.3 的能力表 | 可以和 P4 并行 |
 | P4 | `crew mem`：把关、日志、撤销 | P1（memory、memlog、锁） | 可以和 P2、P3 并行 |
 | P5 | `crew mcp` | P4（写操作）、P3（适配层注册 MCP） | T5.1 在 P1 之后就能开始 |
+| S1 | `crew serve` 只读（§4.6），已合并 | P1–P5 | — |
+| S2 | 写入（§4.7）、在岗实例父子树（§4.8）、实时预览编辑（§4.9），已合并（`776281e`） | S1 | — |
+| ~~S3~~ | 派活、看屏幕、发消息：**不做**（用户 2026-11-23 决定） | — | — |
+| W0 | 实测 Windows 原生 hc，列出与 Linux 版的差异（§4.10） | — | 与 S、D1 并行 |
+| W1 | crew 库原生 Windows 移植（§4.11） | W0 | 与 D1 的 Linux / WSL 部分并行 |
+| D1 | `desktop/` Tauri 外壳：本机模式 + WSL 模式（§4.12） | S1；Windows 本机模式还依赖 W1 | Linux / WSL 模式现在就能做 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
+
+**S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc.rs` 也不为网页增加 `hc read` / `hc send` 的封装。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出；`grep -n '^pub fn' src/hc.rs` 里没有 `read` / `send`。
+
+**S 的未排期项**（草稿里列在 S1，现在没做，也不属于 W / D）：在岗状态用 SSE 推送（现在前端每 3 秒轮询 `/api/instances`）；`crew` 不带参数等同 `crew serve`（现在不带参数是用法错误，exit 2；切换到 crew-rs 之前不启用，避免和 Python 版行为混淆）。做之前先在这里写成任务。
+
+**macOS**：走 unix 代码路径，目前没有机器实测，也没有排任务；有 macOS 机器时补一个只跑根目录三条检查命令和 `crew serve` 冒烟的任务。
 
 每个阶段单独成一个分支、单独合并；每个任务一个或几个提交。
 
@@ -528,7 +560,7 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 #### 前端
 
-- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。（S3 起只有一种视图：CodeMirror 6 实时预览，居中显示，打开就能改；阅读视图、分栏、源码模式和 `Ctrl/⌘+E` 都去掉了，见 §4.9。）
+- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。（§4.9 起只有一种视图：CodeMirror 6 实时预览，居中显示，打开就能改；阅读视图、分栏、源码模式和 `Ctrl/⌘+E` 都去掉了，见 §4.9。）
 - 编辑区是等宽 `textarea`，支持：Tab / Shift+Tab 缩进、`Ctrl/⌘+S` 保存、`Ctrl/⌘+B` / `Ctrl/⌘+I` 加粗和斜体、列表行回车自动续写。
 - 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
 - 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
@@ -587,7 +619,9 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 - 单元测试 `instances::tests::child_nests_under_crew_parent`、`non_crew_parent_becomes_group_header`、`missing_parent_marked_not_present`、`no_parent_goes_to_null_group`、`cycle_is_broken_at_smallest_address`、`unknown_parents_when_all_list_unavailable`；`hc::tests::all_terminals_lists_with_all_flag`。
 - 集成测试（`tests/serve_api.rs`）：`instances_tree_groups_by_parent`（fake-hc 对带 label 和不带 label 的 `ls` 返回不同结果，覆盖三种父：crew 实例、非 crew 终端、不存在），`instances_come_from_fake_hc` 改为断言旧字段原样保留、两次调用的完整 argv。
 
-### 4.9 S3：实时预览编辑（CodeMirror 6）
+### 4.9 S2 续：实时预览编辑（CodeMirror 6）
+
+（本节原标题是“S3：实时预览编辑”。2026-11-23 起 S3 指“派活、看屏幕、发消息”，已决定不做（§4.0）；本节归入 S2，节号 §4.9 不变，代码注释里的引用仍然有效。）
 
 用户要求「和 Obsidian 那样的 markdown 修改，直接在预览上面改」。PROFILE.md 和交接的编辑区从 `textarea` 换成 CodeMirror 6；记忆仍是单行输入框。依赖与 vendoring 规则见 §2。
 
@@ -633,6 +667,70 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 - 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
 - `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
 - `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `tests/fixtures/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
+
+### 4.10 W0：实测 Windows 原生 hc
+
+只读摸底，不改代码（派 scout 或 senior-be）。结论写进 §0 的「外部工具实测版本」和「影响设计的实测事实」，W1 按它定方案。
+
+- hc.exe 版本；`hc run [--bg] [--json] [--name] [--cwd] [--label]`、`ls --json`、`read`、`send`、`wait` 与 Linux 版是否一致；label 能否用；`--cwd` 接受什么路径写法。
+- **环境变量怎么传**：Linux 上 crew 用 `/usr/bin/env K=V…` 包装（§3.4），Windows 没有 `env`。hc 有没有传环境变量的参数；被启动进程继承的是谁的环境（调用方还是 hc server）。
+- **命令行长度**：经 `hc run` 启动时，能原样到达子进程的最长 argv（用假 agent 回显长度，样本含中文、换行、引号、反斜杠）。
+- Windows 上能否拉起 pi、claude、codex；各自是原生 `.exe` 还是 npm 生成的 `.cmd` 包装（`.cmd` 要经 cmd.exe，命令行上限 8191 字符、不能传含换行的参数，系统提示走不通）；三者在 Windows 上的 skill 目录实际位置。
+- 不改用户的 hc、pi、claude、codex 配置；用自己的 `HC_SESSION`，只清理自己启动的终端；不调用模型。
+- 验收：报告附各命令的原始输出；§0 已更新；上面每一项都有“一致 / 不一致（差异是……）/ 无法实测（原因）”的结论。
+
+### 4.11 W1：crew 库原生 Windows 移植
+
+依赖 W0。目标是 DESIGN 第 16 条的「Windows 原生」：数据在 `%USERPROFILE%\.crew`（`dirs::home_dir()` 在 Windows 上就是 `%USERPROFILE%`，`home.rs` 不用改分支），hc 是 hc.exe。开工前先写一份 W1 方案（按 W0 结果选下面的分支），改到的 §2、§3 先改好，再动代码。
+
+已知要改的地方（位置以 `91ad269` 为准）：
+
+- **系统提示走 argv 的上限（最大风险）**：Windows 整个命令行只有 32767 个 UTF-16 码元，而现在的上限是系统提示 `TOTAL_MAX_CHARS` = 24000 字 / 96 KiB、内联任务 `TASK_INLINE_MAX_CHARS` = 16000 字（`src/prompt.rs:33-37`），两者加起来会超。
+  - 默认方案：Windows 上在 `run::plan()` 里按 UTF-16 码元计算整条命令行（hc 参数 + 环境传递 + agent 参数 + 首条消息），超过 32767 减去 W0 实测的余量就在调 hc 之前拒绝（exit 1，提示精简哪一段）。不改 DESIGN。
+  - 改成文件传参（pi 的 `--append-system-prompt` 接受文件路径；claude、codex 要查）会违反 DESIGN「系统提示不落盘」，必须先由用户改 DESIGN，不在 W1 里自行决定。
+  - agent 如果是 `.cmd` 包装（W0），含换行的系统提示根本传不过 cmd.exe；W1 方案要写明每个 agent 在 Windows 上解析成哪个可执行文件（原生 exe，或 `node` + 入口脚本）。
+- **env 包装**：`src/agent/mod.rs:252` 的 `ENV_PROGRAM = "/usr/bin/env"` 构成交给 `hc run --` 的 argv，前台交互模式也 exec 它。W0 表明 hc 能传环境变量就用 hc 的方式；不能，就由 crew 自己做一层启动器（隐藏子命令，属于 CLI 变更，先写进 §3.4）。两种都要改 §3.4 的 argv 表和 `cli_run::*` 的期望值。
+- **前台交互模式**：`src/run.rs:394` 的 `exec_foreground` 无条件使用 `std::os::unix::process::CommandExt::exec`，当前代码在 Windows 上**编译不过**。Windows 没有 exec：改成 spawn + wait，透传退出码，Ctrl-C 交给子进程处理。
+- **可执行文件判断**：`src/agent/mod.rs:374-390` 非 unix 分支直接返回 `true`；要按 `PATHEXT` 查找（`pi` → `pi.exe` / `pi.cmd`），并和上面 `.cmd` 的结论一致。
+- **fsutil**：`symlink`（`src/fsutil.rs:118`，unix 专用）被 claude 插件目录用来链 skill（`src/agent/claude.rs:143`），Windows 创建符号链接要开发者模式或管理员权限，改用目录联接（junction）或复制，在方案里定；`sync_dir`（`src/fsutil.rs:295`）在非 unix 上是空操作，写明理由；原子替换靠 std `rename`（Windows 上是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`），目标文件被其他进程打开时可能失败，加测试确认行为和报错提示；`File::lock` 在 Windows 上是 `LockFileEx`，`fsutil::tests::lock_*` 要在 Windows 上跑通。
+- **token 随机源**：`src/serve/token.rs:41` 非 unix 直接报错。改用 `getrandom` 或 `BCryptGenRandom`，**先改 §2**（写理由和不选的替代）。
+- **project-key 与路径匹配**：§3.3 的规范化规则只定义了 unix 路径。Windows 上盘符、`\`、git 返回的 `C:/…` 写法、大小写不敏感都要定规则；这是数据格式（交接文件名、`projects` 匹配），先改 §3.3。
+- **skill 扫描目录**：`src/agent/mod.rs:73-75`（`~/.pi/agent/skills` 等）在 Windows 上的实际位置按 W0 对照。
+- **测试**：unix 专用测试加 `#[cfg(unix)]`；假 hc、假 agent 现在是 POSIX sh，要有 Windows 版本（方案里定：批处理会碰到上面 cmd.exe 的问题，倾向小的 Rust 二进制）；`Sandbox` 的环境白名单补 Windows 必需的变量（`SystemRoot`、`USERPROFILE` 等）并指向临时目录。
+
+验收：
+
+- Windows 上 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 全部 exit 0；Linux 上同样全绿，测试数不减少。
+- `crew run --dry-run` 的完整 argv 有 Windows 用例（派活模式、前台交互模式各一），超过命令行上限时有拒绝用例。
+- `home::tests` 有 Windows 默认数据目录 `%USERPROFILE%\.crew` 的用例。
+- 原生 Windows 上 `crew serve --port 0 --no-open` 打印一行地址，`tests/serve_api.rs` 全绿。
+- `cargo tree -p crew-rs -e normal | grep tokio` 仍无输出。
+
+### 4.12 D1：`desktop/` Tauri 外壳
+
+DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与退出见 [arch/05-flow-desktop-start.md](arch/05-flow-desktop-start.md)。依赖 S1；Windows 本机模式还依赖 W1，Linux 本机模式和 WSL 模式现在就能做。依赖选型见 §2「桌面外壳的依赖」。
+
+- **位置**：`desktop/` 是独立 crate `crew-desktop`（workspace 成员，不在 `default-members`）。选运行位置、出错提示的本地页面是 `desktop/ui/` 下的静态文件，无 npm、无打包器；员工界面就是 `crew serve` 的网页，外壳不再做一份。
+- **选运行位置**：首次启动选本机，或某个 WSL 发行版（`wsl.exe -l -q` 列出；它的输出是 UTF-16LE，按此解码）。发行版名字必须在这个列表里且只含 `[A-Za-z0-9._-]`，否则拒绝。记住选择（外壳自己的配置目录，不在 `~/.crew`）。
+- **crew 路径与工作目录**：每个运行位置记一个 crew 可执行文件路径和一个工作目录。
+  - 切换到 crew-rs 之前 PATH 上的 `crew` 是 Python 版；WSL 里 `wsl.exe --exec` 不加载 shell 配置，`~/.cargo/bin` 未必在 PATH 上。所以用绝对路径，启动前用 `<crew> serve --help` 确认它支持 `--no-open`，不支持就提示改路径。
+  - 「当前项目」是 `crew serve` 启动时的 cwd（§4.6）。WSL 模式不带 `--cd` 时 cwd 会是 `/mnt/c/…`，所以总是显式传工作目录（默认 WSL 的 `~`，本机默认用户主目录）。
+- **启动的命令行**（测试断言完整 argv）：
+  - 本机：`<crew> serve --port 0 --no-open`，cwd = 工作目录。
+  - WSL：`wsl.exe -d <发行版> --cd <工作目录> --exec <crew> serve --port 0 --no-open`。
+  - 必须带 `--no-open`，否则 `crew serve` 还会再开一个浏览器。
+- **取地址**：读子进程 stdout 的第一行，必须匹配 `^http://127\.0\.0\.1:\d+/\?token=[0-9a-f]{64}$`；10 秒内没拿到、格式不对或子进程退出，窗口显示错误和子进程 stderr 的最后几行，并给提示（例如 WSL 里找不到 crew、端口被占用）。
+- **WebView 权限**：`crew serve` 的页面是远程来源（`http://127.0.0.1:<port>`），**不给它任何 Tauri IPC 权限**；capabilities 只对 `desktop/ui/` 的本地页面开放，而且只有外壳自己需要的命令。网页的安全校验（Host / Origin / token）不变，WebView 和浏览器走同一条路。
+- **退出**：关闭窗口时结束子进程。WSL 模式下杀掉 `wsl.exe` 不一定能结束发行版里的 `crew serve`，必须实测；有残留就停下来回报，要改 `crew serve`（例如 stdin 关闭即退出）属于 CLI 变更，先改 §4.6。
+- **WSL 网络**：WSL 模式依赖 WSL2 把 localhost 转发到 Windows；连不上时提示检查 `.wslconfig` 的 `localhostForwarding`，或改用 mirrored 网络。
+- **不做**：不读写 `~/.crew`，不走 `\\wsl.localhost`（DESIGN 第 14 条）；不依赖主 crate；不调用 hc。打包、自动更新、签名放到 D2，届时再定。
+- **检查命令**（根目录三条不覆盖它）：`cargo fmt --check -p crew-desktop && cargo clippy -p crew-desktop --all-targets -- -D warnings && cargo test -p crew-desktop`。Linux 上需要 webkit2gtk 等系统开发包，Windows 上需要 WebView2。
+- **验收**：
+  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`）、`url_line_parsed`、`bad_url_line_rejected`。
+  - §2 的四条依赖验证全部成立；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出。
+  - Linux 本机模式、Windows + WSL 模式各实际打开一次（截图）；W1 完成后补 Windows 本机模式。
+  - 关闭窗口后没有残留的 `crew serve`（WSL 模式在发行版里 `pgrep -f 'crew serve'` 为空）。
+  - 把外壳配置里的 crew 路径改成不存在的文件，窗口显示错误和提示，不崩溃。
 
 ## 5. 测试策略
 
