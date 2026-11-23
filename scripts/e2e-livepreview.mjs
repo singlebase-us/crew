@@ -1,12 +1,12 @@
 // 实时预览编辑器的浏览器端验收（PLAN §4.9）。不进 cargo test：需要 node + playwright-core + Chromium。
 //
 // 用法：
-//   cargo build
+//   cargo build --bin crew --examples
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core \
 //   CHROME=/path/to/chrome-headless-shell \
 //   node scripts/e2e-livepreview.mjs [截图目录]
 //
-// 全部数据都在新建的临时目录里（HOME、CREW_HOME、项目仓库），hc 用 tests/fixtures/fake-hc，
+// 全部数据都在新建的临时目录里（HOME、CREW_HOME、项目仓库），hc 用 target/debug/examples/fake-hc（Rust 假 hc），
 // 不碰真实的 ~/.crew，不连用户的 hc。stdout 每条断言一行 PASS / FAIL，有 FAIL 时退出码 1。
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -81,7 +81,7 @@ const server = spawn(crewBin, ["serve", "--port", "0", "--no-open"], {
     PATH: process.env.PATH,
     HOME: home,
     CREW_HOME: crewHome,
-    CREW_HC: path.join(root, "tests/fixtures/fake-hc"),
+    CREW_HC: path.join(root, "target/debug/examples/fake-hc"),
     FAKE_HC_LOG: path.join(tmp, "hc.log"),
     GIT_CONFIG_GLOBAL: "/dev/null",
   },

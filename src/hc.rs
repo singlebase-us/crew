@@ -249,8 +249,14 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// 按测试二进制自己的位置找假 hc：它在 `<target>/deps/` 下，假 hc 在 `<target>/examples/`。
+    /// 不用 `env!("CARGO_MANIFEST_DIR")`：测试二进制会被拷到原生 Windows 上运行（PLAN §4.11）。
     fn fake_hc() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-hc")
+        let exe = std::env::current_exe().unwrap();
+        let target = exe.parent().and_then(Path::parent).unwrap();
+        target
+            .join("examples")
+            .join(format!("fake-hc{}", std::env::consts::EXE_SUFFIX))
     }
 
     fn spec() -> RunSpec {

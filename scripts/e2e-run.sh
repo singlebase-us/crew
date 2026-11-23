@@ -15,7 +15,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-FAKE_AGENT="$ROOT/tests/fixtures/fake-agent"
+FAKE_AGENT="$ROOT/target/debug/examples/fake-agent"
 SESSION="crew-e2e-$$"
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/crew-e2e.XXXXXX")
 TEST_SOCKET="$SCRATCH/run/herdr-core/$SESSION.sock"
@@ -74,7 +74,7 @@ USER_BEFORE=$(user_snapshot)
 say "用户 core（只读）：$USER_BEFORE"
 
 say "== 构建 crew"
-(cd "$ROOT" && cargo build -q)
+(cd "$ROOT" && cargo build -q --bin crew --examples)
 
 say "== 启动测试 core（HC_SESSION=$SESSION）"
 TEST_STATUS=$(iso hc server status --json)

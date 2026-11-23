@@ -24,7 +24,7 @@ fn sandbox(agent: &str, skills: &str) -> Sandbox {
         "claude" => "CREW_CLAUDE",
         _ => "CREW_CODEX",
     };
-    sb.set_env(var, Sandbox::fixtures_dir().join("fake-agent"));
+    sb.set_env(var, common::fake_agent());
     std::fs::write(sb.root().join("task.md"), "做 A\n").unwrap();
     sb
 }

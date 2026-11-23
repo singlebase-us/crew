@@ -2,8 +2,6 @@
 //! README 里记着它的 sha256 和大小，手改产物或忘了重新生成 README 都会在这里失败。
 //! 不加 sha2 依赖：测试里手写 SHA-256（FIPS 180-4），并用标准测试向量自检。
 
-use std::path::Path;
-
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -98,19 +96,19 @@ fn sha256_matches_standard_vectors() {
 
 #[test]
 fn vendor_bundle_hash_matches_readme() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
-    let bundle = std::fs::read(dir.join("codemirror.js")).expect("读 web/vendor/codemirror.js");
-    let readme = std::fs::read_to_string(dir.join("README.md")).expect("读 web/vendor/README.md");
+    // 编译期读入：测试二进制会被拷到原生 Windows 上运行，那里没有源码树。
+    let bundle = include_bytes!("../web/vendor/codemirror.js");
+    let readme = include_str!("../web/vendor/README.md");
     let hint =
         "产物和 README 不一致：不要手改 web/vendor/，用 bash scripts/vendor-codemirror.sh 重新生成";
     assert_eq!(
-        sha256_hex(&bundle),
-        readme_value(&readme, "- sha256："),
+        sha256_hex(bundle),
+        readme_value(readme, "- sha256："),
         "{hint}"
     );
     assert_eq!(
         bundle.len().to_string(),
-        readme_value(&readme, "- 大小："),
+        readme_value(readme, "- 大小："),
         "{hint}"
     );
 }

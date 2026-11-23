@@ -2,23 +2,14 @@ mod common;
 
 use common::Sandbox;
 
-/// 在沙箱里放一个假 agent：记录被调用的参数，`--version` 输出固定版本。
-fn fake_agent(sb: &Sandbox, name: &str, version: &str) -> String {
+/// 在沙箱里放一个假 agent：把 Rust 假 agent 复制成 `<tmp>/agents/<name>[.exe]`。
+/// 设了 `FAKE_AGENT_VERSION` 时它把参数逐行记到 `<tmp>/<name>.log`，`--version` 输出
+/// `<name>-<FAKE_AGENT_VERSION>`（见 fixtures/fake_agent.rs）。
+fn fake_agent(sb: &Sandbox, name: &str) -> String {
     let dir = sb.root().join("agents");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    let log = sb.root().join(format!("{name}.log"));
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\nif [ \"$1\" = \"--version\" ]; then echo '{}'; fi\n",
-        log.display(),
-        version
-    );
-    common::write_file(&path, &script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(common::fake_agent(), &path).unwrap();
     path.display().to_string()
 }
 
@@ -29,9 +20,10 @@ fn sandbox_with_fake_agents() -> Sandbox {
         ("CREW_CLAUDE", "claude"),
         ("CREW_CODEX", "codex"),
     ] {
-        let path = fake_agent(&sb, name, &format!("{name}-test-1.0"));
+        let path = fake_agent(&sb, name);
         sb.set_env(env, path);
     }
+    sb.set_env("FAKE_AGENT_VERSION", "test-1.0");
     sb
 }
 

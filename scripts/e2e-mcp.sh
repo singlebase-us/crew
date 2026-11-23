@@ -15,7 +15,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CREW="$ROOT/target/debug/crew"
-FAKE_AGENT="$ROOT/tests/fixtures/fake-agent"
+FAKE_AGENT="$ROOT/target/debug/examples/fake-agent"
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/crew-mcp.XXXXXX")
 H="$SCRATCH/home"
 mkdir -p "$H" "$SCRATCH/crew/staff/fe-dev" "$SCRATCH/crew/staff/be-dev" "$SCRATCH/work"
@@ -48,7 +48,7 @@ section() { printf '\n== %s\n' "$*"; }
 fails=0
 
 say "== 准备：临时 CREW_HOME、两个员工（claude、codex）"
-(cd "$ROOT" && cargo build -q) || exit 1
+(cd "$ROOT" && cargo build -q --bin crew --examples) || exit 1
 for pair in "fe-dev claude" "be-dev codex"; do
   set -- $pair
   printf 'name = "%s"\nagent = "%s"\nscope = "global"\n' "$1" "$2" >"$SCRATCH/crew/staff/$1/profile.toml"

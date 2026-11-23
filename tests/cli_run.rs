@@ -8,7 +8,7 @@ use crew::agent::codex::toml_basic_string;
 use crew::memory::Memory;
 use crew::project::{Project, project_key};
 use crew::prompt::{self, Input, Vars};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const PROFILE_MD: &str = "# 前端工程师\n\n负责页面。\n";
 const TASK: &str = "# 任务\n\n- 做 A\n";
@@ -34,7 +34,7 @@ fn sandbox(agent: &str) -> Sandbox {
 }
 
 fn fake_agent() -> PathBuf {
-    Sandbox::fixtures_dir().join("fake-agent")
+    common::fake_agent()
 }
 
 fn task_path(sb: &Sandbox) -> PathBuf {
@@ -77,7 +77,7 @@ fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
 
 /// crew 自身的规范化绝对路径（规程里的 `{crew}`、MCP 注册的 command）。
 fn crew_exe() -> String {
-    Path::new(env!("CARGO_BIN_EXE_crew"))
+    common::crew_bin()
         .canonicalize()
         .unwrap()
         .display()
@@ -90,9 +90,7 @@ fn expected_system(sb: &Sandbox, instance: &str) -> String {
 }
 
 fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
-    let crew_exe = Path::new(env!("CARGO_BIN_EXE_crew"))
-        .canonicalize()
-        .unwrap();
+    let crew_exe = common::crew_bin().canonicalize().unwrap();
     let project = Project::new(sb.repo(), sb.repo());
     prompt::system_prompt(&Input {
         protocol: prompt::BUILTIN_PROTOCOL,
@@ -302,12 +300,7 @@ fn dry_run_prints_argv_no_hc_call() {
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
     let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
-    let mut expected = vec![
-        Sandbox::fixtures_dir()
-            .join("fake-hc")
-            .display()
-            .to_string(),
-    ];
+    let mut expected = vec![common::fake_hc().display().to_string()];
     expected.extend(expected_pi(&sb, "fe-dev-repo"));
     assert_eq!(argv, expected);
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc（包括 ls）");
@@ -441,7 +434,7 @@ fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
     ]
 }
 
-/// 假 agent 的日志位置：crew 注入的 CREW_HOME 的上一级（见 fixtures/fake-agent）。
+/// 假 agent 的日志位置：crew 注入的 CREW_HOME 的上一级（见 fixtures/fake_agent.rs）。
 fn agent_log(sb: &Sandbox) -> PathBuf {
     sb.crew_home().parent().unwrap().join("fake-agent.log")
 }
@@ -555,12 +548,7 @@ fn extra_mcp_pi_extension() {
     out.assert_code(0);
     let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
     let ext = sb.crew_home().join("cache/pi-extension/fe-dev.js");
-    let mut expected = vec![
-        Sandbox::fixtures_dir()
-            .join("fake-hc")
-            .display()
-            .to_string(),
-    ];
+    let mut expected = vec![common::fake_hc().display().to_string()];
     let mut pi = expected_pi(&sb, "fe-dev-repo");
     // 固定 skill 改为追加式后不再有 --no-skills；`-e` 排在 agent 参数末尾、首条消息之前，
     // 也就是 hc 层 `--` 之后那个 `--`（取最后一个）。
