@@ -85,11 +85,7 @@ pub fn list_json(staff: &[Available]) -> Value {
 pub fn detail_json(home: &CrewHome, project: &Project, entry: &Available) -> Result<Value> {
     let handoff = entry.paths.handoff(project.key())?;
     let has_handoff = handoff.is_file();
-    let handoff_file = handoff
-        .strip_prefix(home.root())
-        .unwrap_or(&handoff)
-        .display()
-        .to_string();
+    let handoff_file = home.relative(&handoff);
     let profile = &entry.profile;
     Ok(json!({
         "name": profile.name,

@@ -63,8 +63,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
                     entry.memory.quota().chars
                 );
                 if handoff.is_file() {
-                    let handoff_file = handoff.strip_prefix(home.root()).unwrap_or(&handoff);
-                    println!("交接：有（{}）", handoff_file.display());
+                    println!("交接：有（{}）", home.relative(&handoff));
                 } else {
                     println!("交接：无");
                 }

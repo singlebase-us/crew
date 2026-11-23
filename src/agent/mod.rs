@@ -74,7 +74,9 @@ impl AgentKind {
             AgentKind::Claude => &[".claude/skills"],
             AgentKind::Codex => &[".agents/skills", ".codex/skills"],
         };
-        dirs.iter().map(|d| user_home.join(d)).collect()
+        dirs.iter()
+            .map(|d| crate::home::under_user_home(user_home, d))
+            .collect()
     }
 
     pub fn fixed_skills(self) -> bool {

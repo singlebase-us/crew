@@ -377,10 +377,7 @@ fn has_project_header(text: &str) -> bool {
 }
 
 fn relative(home: &CrewHome, path: &Path) -> String {
-    path.strip_prefix(home.root())
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    home.relative(path)
 }
 
 #[cfg(test)]
