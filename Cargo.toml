@@ -7,6 +7,10 @@ description = "Self-hosted, lightweight agent staff manager: the team layer of h
 license = "MIT"
 publish = false
 
+[workspace]
+members = [".", "desktop"]
+default-members = ["."]
+
 [lib]
 name = "crew"
 path = "src/lib.rs"
