@@ -1148,3 +1148,105 @@ fn windows_interactive_dry_run_prints_env_and_argv() {
     assert!(!sb.hc_log().exists());
     assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
 }
+
+/// 原生 Windows：codex 的整条命令行在预算以内照常派活，`terminal.run` 请求逐字核对
+/// （系统提示经 `-c developer_instructions=…` 放在 argv 里，PLAN §4.11 第 12 项）。
+#[cfg(windows)]
+#[test]
+fn codex_within_budget_starts_on_windows() {
+    let sb = sandbox("codex");
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["address"], "t9");
+    let calls = raw_hc_calls(&sb);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0], ls_call());
+    let call = &calls[1];
+    assert_eq!(call.len(), 3, "{call:?}");
+    assert_eq!(call[0], "connect");
+    let run: serde_json::Value = serde_json::from_str(&call[2]).unwrap();
+    let expected = serde_json::json!({
+        "argv": [
+            fake_agent().display().to_string(),
+            "-c",
+            format!(
+                "developer_instructions={}",
+                toml_basic_string(&expected_system(&sb, "fe-dev-repo"))
+            ),
+            "-c",
+            format!("mcp_servers.crew.command={}", toml_basic_string(&crew_exe())),
+            "-c",
+            "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
+            "-c",
+            format!(
+                "mcp_servers.crew.env.CREW_HOME={}",
+                toml_basic_string(&sb.crew_home().display().to_string())
+            ),
+            "-c",
+            "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
+            "--no-daemon",
+            "--",
+            expected_first_message(&sb),
+        ],
+        "name": "fe-dev-repo",
+        "cwd": sb.repo().display().to_string(),
+        "labels": {
+            "crew": "1",
+            "crew.staff": "fe-dev",
+            "crew.project": project_key(sb.repo()),
+        },
+        "env": {
+            "PATH": std::env::var("PATH").unwrap(),
+            "CREW_HOME": sb.crew_home().display().to_string(),
+            "CREW_STAFF": "fe-dev",
+        },
+    });
+    assert_eq!(
+        run,
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "terminal.run", "params": expected})
+    );
+    assert!(prompt_files(&sb).is_empty(), "codex 不写提示文件");
+}
+
+/// 原生 Windows：codex 的整条命令行超过 30000 个 UTF-16 码元时 exit 1，不调 hc（连 `hc ls`
+/// 都不调）、不截断、不回显提示内容；`--dry-run` 同样拒绝（PLAN §4.11 第 5、12 项）。
+/// 档案里的每个 `"` 经 TOML 转义和 Windows 引号规则变成 4 个码元：不到 6000 字的档案加上
+/// 一万字的任务就超了，而 Q3 的各段上限都没到。
+#[cfg(windows)]
+#[test]
+fn codex_over_budget_refused_on_windows_no_hc_call() {
+    let sb = sandbox("codex");
+    sb.write_crew_file(
+        "staff/fe-dev/PROFILE.md",
+        &format!("档案原文{}", "\"".repeat(prompt::PROFILE_MAX_CHARS - 10)),
+    );
+    std::fs::write(task_path(&sb), "任".repeat(10_000)).unwrap();
+    for extra in [&[][..], &["--dry-run"][..], &["--dry-run", "--json"][..]] {
+        let out = crew(&sb, extra);
+        out.assert_refused_with_hint();
+        assert!(
+            out.stderr
+                .contains("员工 fe-dev 在原生 Windows 上的启动命令行有 "),
+            "{extra:?}\n{}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains("超过预算 30000（系统提示 "),
+            "{}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains("提示：在 WSL2 里运行这名员工"),
+            "{}",
+            out.stderr
+        );
+        assert!(
+            !out.stderr.contains("档案原文"),
+            "不回显提示内容：{}",
+            out.stderr
+        );
+        assert!(out.stdout.is_empty(), "{extra:?}: {}", out.stdout);
+        assert!(!sb.hc_log().exists(), "不应调用 hc");
+        assert!(prompt_files(&sb).is_empty());
+    }
+}

@@ -242,6 +242,44 @@ const FORBIDDEN_ARGS: [&str; 14] = [
     "developer_instructions",
 ];
 
+/// argv 里一个参数属于哪一段：原生 Windows 的命令行预算超了时按段报大小（PLAN §4.11 第 5 项）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgPart {
+    /// 系统提示：codex 的 `-c developer_instructions=…`，pi、claude 的提示参数（原生 Windows 上是文件路径）。
+    SystemPrompt,
+    /// 末尾的 `--` 和首条消息。
+    FirstMessage,
+    /// MCP 配置：claude 的 `--mcp-config`、codex 的 `-c mcp_servers.…`、pi 的 MCP 扩展 `-e`。
+    Mcp,
+    /// 其余参数（模型、skill、profile.args 等）。
+    Other,
+}
+
+/// 按适配层拼参数的方式给 [`Launch::args`] 的每个参数归段，参数名连同它的值归到同一段。
+/// `first_message`：argv 是否以 `-- <首条消息>` 结尾（[`Prompt::first_message`] 为 `Some`）。
+/// 只用来报告各段大小，总数不依赖它。
+pub fn arg_parts(args: &[String], first_message: bool) -> Vec<ArgPart> {
+    let mut parts = vec![ArgPart::Other; args.len()];
+    for i in 1..args.len() {
+        let (flag, value) = (args[i - 1].as_str(), args[i].as_str());
+        let part = match flag {
+            "--append-system-prompt" | "--append-system-prompt-file" => ArgPart::SystemPrompt,
+            "--mcp-config" | "-e" => ArgPart::Mcp,
+            "-c" if value.starts_with("developer_instructions=") => ArgPart::SystemPrompt,
+            "-c" if value.starts_with("mcp_servers.") => ArgPart::Mcp,
+            _ => continue,
+        };
+        parts[i - 1] = part;
+        parts[i] = part;
+    }
+    if first_message && args.len() >= 2 && args[args.len() - 2] == "--" {
+        let n = args.len();
+        parts[n - 2] = ArgPart::FirstMessage;
+        parts[n - 1] = ArgPart::FirstMessage;
+    }
+    parts
+}
+
 /// `arg`（或 `name=value` 形式的 `name`）是适配层控制的参数时返回它的名字。
 pub fn forbidden_arg(arg: &str) -> Option<&'static str> {
     let name = arg.split_once('=').map_or(arg, |(name, _)| name);
@@ -724,6 +762,40 @@ pub(crate) mod tests {
                 def: parsed[*n].clone(),
             })
             .collect()
+    }
+
+    #[test]
+    fn arg_parts_follow_adapter_flags() {
+        let staff = staff();
+        let program = PathBuf::from("/usr/bin/codex");
+        let mut ctx = ctx(&staff, &program);
+        let servers = servers();
+        ctx.mcp = &servers;
+        let codex = codex::launch(&profile("codex", "model = \"m\"\n"), &prompt(), &ctx).unwrap();
+        let parts = arg_parts(&codex.args, true);
+        let pick = |want: ArgPart| -> Vec<&str> {
+            codex
+                .args
+                .iter()
+                .zip(&parts)
+                .filter(|(_, p)| **p == want)
+                .map(|(a, _)| a.as_str())
+                .collect()
+        };
+        assert_eq!(pick(ArgPart::SystemPrompt).len(), 2);
+        assert!(pick(ArgPart::SystemPrompt)[1].starts_with("developer_instructions="));
+        assert_eq!(
+            pick(ArgPart::FirstMessage),
+            ["--", "任务文件：/w/task.md\n\n做 A。"]
+        );
+        assert_eq!(
+            pick(ArgPart::Mcp).len(),
+            2 * 9,
+            "crew 4 条 + 额外 5 条，每条带 -c"
+        );
+        assert_eq!(pick(ArgPart::Other), ["-m", "m", "--no-daemon"]);
+        // 没有首条消息（前台交互）时末尾不算消息。
+        assert!(!arg_parts(&codex.args, false).contains(&ArgPart::FirstMessage));
     }
 
     #[test]

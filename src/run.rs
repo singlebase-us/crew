@@ -6,6 +6,8 @@
 //! 所有能拒绝的情况都在调用 hc 之前拒绝：员工在 cwd 不可用、profile.args 含适配层参数、
 //! skill 或额外 MCP 找不到、系统提示超限、agent 二进制找不到、没有回报地址。只有全部通过后才
 //! 查询在线终端名（实例名去重），最后才 `hc run`。交互模式不碰 hc。
+//! 原生 Windows 上另有命令行预算（[`check_cmdline_budget`]）：要用最终的实例名拼 argv，
+//! 所以在查询在线终端名之后、写提示文件和调 hc 之前。
 
 use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, claude, pi};
 use crate::config::Config;
@@ -356,6 +358,63 @@ pub fn plan(
         promptfile::check_secrets(staff.as_str(), &base_system)?;
     }
 
+    // 先定提示文件的路径、拼出 argv，过了命令行预算才写文件（PLAN §4.11 第 5 项）。
+    let prompt_dir = promptfile::dir(&env.temp_dir);
+    let file_kind = if req.dry_run {
+        promptfile::Kind::Dry
+    } else if interactive {
+        promptfile::Kind::Fg
+    } else {
+        promptfile::Kind::Hc
+    };
+    let assemble = |instance: &str,
+                    system: String,
+                    plugin_dir: Option<&Path>,
+                    pi_extension: Option<&Path>|
+     -> Result<(Prompt, Launch)> {
+        let prompt = Prompt {
+            system_file: via_file
+                .then(|| promptfile::path(&prompt_dir, file_kind, instance))
+                .transpose()?,
+            system,
+            first_message: first_message.clone(),
+        };
+        let ctx = Ctx {
+            program: &program,
+            crew_home: home.root(),
+            staff: &staff,
+            crew_exe: &env.crew_exe,
+            path_env: &path_env,
+            skills: &skills,
+            claude_plugin_dir: plugin_dir,
+            mcp: &mcp_servers,
+            pi_extension,
+        };
+        let launch = agent::launch(&profile, &prompt, &ctx)?;
+        check_cmdline_budget(
+            env.os,
+            kind,
+            &staff,
+            &launch,
+            prompt.first_message.is_some(),
+        )?;
+        Ok((prompt, launch))
+    };
+    // 命令行预算先按基础实例名和插件目录、扩展文件将来的路径查一次：超了就不查询 hc、
+    // 不写任何文件。实例名去重后按最终的 argv 再查一次。
+    if env.os == "windows" {
+        let plugin_dir = (kind == AgentKind::Claude && !skills.is_empty())
+            .then(|| home.claude_plugin_dir(&staff));
+        let pi_extension = (kind == AgentKind::Pi && !mcp_servers.is_empty())
+            .then(|| home.pi_extension_file(&staff));
+        assemble(
+            &base,
+            base_system,
+            plugin_dir.as_deref(),
+            pi_extension.as_deref(),
+        )?;
+    }
+
     // 同一份在线名单既用于去重，也用于清理 hc 类提示文件。
     let live = if interactive {
         None
@@ -376,6 +435,7 @@ pub fn plan(
         (_, None) => base,
     };
     let system = system_prompt(&instance)?;
+    let prompt_bytes = system.len();
 
     let plugin_dir = if kind == AgentKind::Claude {
         claude::write_plugin_dir(home, &staff, &skills)?
@@ -387,46 +447,26 @@ pub fn plan(
     } else {
         None
     };
-    let ctx = Ctx {
-        program: &program,
-        crew_home: home.root(),
-        staff: &staff,
-        crew_exe: &env.crew_exe,
-        path_env: &path_env,
-        skills: &skills,
-        claude_plugin_dir: plugin_dir.as_deref(),
-        mcp: &mcp_servers,
-        pi_extension: pi_extension.as_deref(),
-    };
-    let prompt_bytes = system.len();
-    let prompt_file = if via_file {
+    let (prompt, launch) = assemble(
+        &instance,
+        system,
+        plugin_dir.as_deref(),
+        pi_extension.as_deref(),
+    )?;
+    let prompt_file = prompt.system_file.clone();
+    if let Some(path) = &prompt_file {
         // dry-run 的在线名单是空的假值，不能拿来判断 hc 类文件。
         let live = live.as_deref().filter(|_| !req.dry_run);
-        let file_kind = if req.dry_run {
-            promptfile::Kind::Dry
-        } else if interactive {
-            promptfile::Kind::Fg
-        } else {
-            promptfile::Kind::Hc
-        };
-        Some(write_prompt_file(
+        write_prompt_file(
             &staff,
-            &instance,
-            &system,
-            file_kind,
+            path,
+            &prompt.system,
             live,
             env,
             user_home,
             &mut warnings,
-        )?)
-    } else {
-        None
-    };
-    let prompt = Prompt {
-        system,
-        system_file: prompt_file.clone(),
-        first_message,
-    };
+        )?;
+    }
     let dispatch = (!interactive).then(|| Dispatch {
         name: instance.clone(),
         cwd: project.cwd().to_path_buf(),
@@ -437,9 +477,7 @@ pub fn plan(
         ],
         caller: env.hc_terminal_id.clone(),
     });
-    let target =
-        agent::launch(&profile, &prompt, &ctx).and_then(|launch| target(env.os, dispatch, launch));
-    let target = match target {
+    let target = match target(env.os, dispatch, launch) {
         Ok(target) => target,
         Err(e) => {
             remove_prompt_file(prompt_file.as_deref());
@@ -525,21 +563,16 @@ pub fn dry_run(plan: &Plan, hc: &Path) -> Result<DryRun> {
     })
 }
 
-/// PLAN §3.6 的第 2–4 步：凭据扫描 → 清理过期文件 → 写本次的文件。
-#[expect(
-    clippy::too_many_arguments,
-    reason = "plan() 里的局部状态，拆成结构体只为这一处调用"
-)]
+/// PLAN §3.6 的第 2–4 步：凭据扫描 → 清理过期文件 → 把本次的文件写到 `path`。
 fn write_prompt_file(
     staff: &StaffName,
-    instance: &str,
+    path: &Path,
     system: &str,
-    kind: promptfile::Kind,
     live: Option<&[String]>,
     env: &Environment,
     user_home: &Path,
     warnings: &mut Vec<String>,
-) -> Result<PathBuf> {
+) -> Result<()> {
     promptfile::check_secrets(staff.as_str(), system)?;
     warnings.extend(promptfile::outside_profile_warning(
         &env.temp_dir,
@@ -547,7 +580,127 @@ fn write_prompt_file(
     ));
     let dir = promptfile::dir(&env.temp_dir);
     warnings.extend(promptfile::cleanup(&dir, live, SystemTime::now()));
-    promptfile::write(&dir, kind, instance, system)
+    promptfile::write(path, system)
+}
+
+/// 原生 Windows 上整条 agent 命令行的预算（UTF-16 码元，PLAN §4.11 第 5 项）。
+/// W0 实测 API 通道单参数最多 32648 字符、整条上限 32767，给程序路径和 hc 侧的引号留余量。
+pub const WINDOWS_CMDLINE_BUDGET: usize = 30_000;
+
+/// 一条 Windows 命令行按段统计的 UTF-16 码元数（含引号、转义和参数间的空格）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CmdlineSize {
+    pub system_prompt: usize,
+    pub first_message: usize,
+    pub mcp: usize,
+    /// 程序路径和其余参数。
+    pub other: usize,
+}
+
+impl CmdlineSize {
+    pub fn total(&self) -> usize {
+        self.system_prompt + self.first_message + self.mcp + self.other
+    }
+}
+
+/// 把 argv 拼成一条 Windows 命令行：规则与 std 在 Windows 上调 `CreateProcessW` 前拼命令行一致
+/// （`CommandLineToArgvW` 的逆过程）。程序名总是加引号、不转义（路径不能含 `"`）；参数为空或含
+/// 空格、制表符时加引号；`"` 前面的反斜杠加倍再加一个；加了引号时结尾的反斜杠加倍。
+/// 换行不触发加引号，原样保留。
+pub fn windows_cmdline(program: &str, args: &[String]) -> String {
+    let mut line = format!("\"{program}\"");
+    for arg in args {
+        line.push(' ');
+        line.push_str(&windows_arg(arg));
+    }
+    line
+}
+
+fn windows_arg(arg: &str) -> String {
+    let quote = arg.is_empty() || arg.contains([' ', '\t']);
+    let mut out = String::with_capacity(arg.len() + 2);
+    if quote {
+        out.push('"');
+    }
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        if c == '\\' {
+            backslashes += 1;
+        } else {
+            if c == '"' {
+                out.extend(std::iter::repeat_n('\\', backslashes + 1));
+            }
+            backslashes = 0;
+        }
+        out.push(c);
+    }
+    if quote {
+        out.extend(std::iter::repeat_n('\\', backslashes));
+        out.push('"');
+    }
+    out
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// [`windows_cmdline`] 的各段大小。每个参数前的空格算在该参数所属的段里，各段之和等于整条的长度。
+pub fn windows_cmdline_size(launch: &Launch, first_message: bool) -> CmdlineSize {
+    let mut size = CmdlineSize {
+        other: utf16_len(&launch.program) + 2,
+        ..CmdlineSize::default()
+    };
+    let parts = agent::arg_parts(&launch.args, first_message);
+    for (arg, part) in launch.args.iter().zip(parts) {
+        let n = 1 + utf16_len(&windows_arg(arg));
+        match part {
+            agent::ArgPart::SystemPrompt => size.system_prompt += n,
+            agent::ArgPart::FirstMessage => size.first_message += n,
+            agent::ArgPart::Mcp => size.mcp += n,
+            agent::ArgPart::Other => size.other += n,
+        }
+    }
+    size
+}
+
+/// 原生 Windows 上整条 agent 命令行超过 [`WINDOWS_CMDLINE_BUDGET`] 就拒绝，绝不截断。
+/// Linux / macOS 不查（单参数 128 KiB、总量 2 MiB，Q3 的各段上限已经管住）。
+/// 报错只报各段大小，不回显内容：系统提示里有档案、记忆和交接。
+pub fn check_cmdline_budget(
+    os: &str,
+    kind: AgentKind,
+    staff: &StaffName,
+    launch: &Launch,
+    first_message: bool,
+) -> Result<()> {
+    if os != "windows" {
+        return Ok(());
+    }
+    let size = windows_cmdline_size(launch, first_message);
+    let total = size.total();
+    if total <= WINDOWS_CMDLINE_BUDGET {
+        return Ok(());
+    }
+    let hint = match kind {
+        AgentKind::Codex => {
+            "在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试"
+        }
+        AgentKind::Pi | AgentKind::Claude => {
+            "减少这名员工的 MCP 服务器或 skill、缩短任务文件后重试，或在 WSL2 里运行"
+        }
+    };
+    Err(Error::refused(
+        format!(
+            "员工 {staff} 在原生 Windows 上的启动命令行有 {total} 个 UTF-16 码元，超过预算 {WINDOWS_CMDLINE_BUDGET}（系统提示 {}、首条消息 {}、MCP 配置 {}、其他 {}），超出 {}",
+            size.system_prompt,
+            size.first_message,
+            size.mcp,
+            size.other,
+            total - WINDOWS_CMDLINE_BUDGET
+        ),
+        hint,
+    ))
 }
 
 /// 删掉本次写的提示文件。只在已经要返回错误、或 agent 已退出时调用：删除失败只警告。
@@ -896,6 +1049,182 @@ mod tests {
     fn launch_refuses_foreground_plan() {
         let plan = sample_plan("linux", Target::Foreground(sample_launch()));
         assert_eq!(launch(&plan).unwrap_err().exit_code(), 1);
+    }
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn windows_cmdline_len_counts_utf16_with_quoting() {
+        let argv = args(&[
+            "plain",
+            "with space",
+            "",
+            "tab\there",
+            r#"say "hi""#,
+            r"C:\dir with space\",
+            r"C:\no-space\",
+            r#"a\"b"#,
+            "line1\nline2",
+            "非BMP😀",
+        ]);
+        let line = windows_cmdline(r"C:\Program Files\pi\pi.exe", &argv);
+        assert_eq!(
+            line,
+            concat!(
+                r#""C:\Program Files\pi\pi.exe" plain "with space" "" "tab	here" "#,
+                r#""say \"hi\"" "C:\dir with space\\" C:\no-space\ a\\\"b "#,
+                "line1\nline2 非BMP😀"
+            )
+        );
+        let launch = Launch {
+            program: r"C:\Program Files\pi\pi.exe".to_owned(),
+            args: argv,
+            env: Vec::new(),
+        };
+        let size = windows_cmdline_size(&launch, false);
+        // 非 BMP 字符算 2 个码元：按 UTF-16 数，不按 char 或字节数。
+        assert_eq!(size.total(), line.encode_utf16().count());
+        assert_eq!(size.total(), line.chars().count() + 1);
+        assert_eq!(
+            size,
+            CmdlineSize {
+                other: size.total(),
+                ..CmdlineSize::default()
+            }
+        );
+    }
+
+    fn codex_launch(system: String, first_message: Option<String>) -> Launch {
+        let staff = crate::agent::tests::staff();
+        let program = PathBuf::from(r"C:\tools\codex.exe");
+        let ctx = crate::agent::tests::ctx(&staff, &program);
+        let prompt = Prompt {
+            system,
+            system_file: None,
+            first_message,
+        };
+        let profile = crate::agent::tests::profile("codex", "model = \"gpt\"\n");
+        agent::launch(&profile, &prompt, &ctx).unwrap()
+    }
+
+    #[test]
+    fn windows_cmdline_budget_refuses_with_hint() {
+        let staff = StaffName::parse("fe-dev").unwrap();
+        let message = "任".repeat(WINDOWS_CMDLINE_BUDGET);
+        for kind in AgentKind::ALL {
+            let launch = Launch {
+                program: r"C:\a\agent.exe".to_owned(),
+                args: args(&[
+                    "--append-system-prompt-file",
+                    r"C:\t\crew\hc-fe-dev-1-2.md",
+                    "--mcp-config",
+                    r#"{"mcpServers":{}}"#,
+                    "--model",
+                    "m",
+                    "--",
+                    &message,
+                ]),
+                env: Vec::new(),
+            };
+            let size = windows_cmdline_size(&launch, true);
+            assert_eq!(
+                size,
+                CmdlineSize {
+                    system_prompt: 1 + 26 + 1 + 27,
+                    first_message: 1 + 2 + 1 + WINDOWS_CMDLINE_BUDGET,
+                    mcp: 1 + 12 + 1 + 19,
+                    other: 16 + 1 + 7 + 1 + 1,
+                }
+            );
+            let total = size.total();
+            let err = check_cmdline_budget("windows", kind, &staff, &launch, true).unwrap_err();
+            assert_eq!(err.exit_code(), 1, "{kind:?}");
+            assert_eq!(
+                err.message(),
+                format!(
+                    "员工 fe-dev 在原生 Windows 上的启动命令行有 {total} 个 UTF-16 码元，超过预算 30000（系统提示 55、首条消息 30004、MCP 配置 33、其他 26），超出 {}",
+                    total - WINDOWS_CMDLINE_BUDGET
+                )
+            );
+            assert!(!err.message().contains("任任"), "不回显内容");
+            let hint = err.hint();
+            assert!(hint.contains("WSL2"), "{hint}");
+            if kind == AgentKind::Codex {
+                assert!(hint.contains("crew mem"), "{hint}");
+            } else {
+                assert!(hint.contains("MCP 服务器或 skill"), "{hint}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_budget_check_on_linux() {
+        let staff = StaffName::parse("fe-dev").unwrap();
+        let launch = codex_launch("长".repeat(100_000), Some("x".repeat(50_000)));
+        for os in ["linux", "macos"] {
+            assert!(check_cmdline_budget(os, AgentKind::Codex, &staff, &launch, true).is_ok());
+        }
+        assert!(check_cmdline_budget("windows", AgentKind::Codex, &staff, &launch, true).is_err());
+    }
+
+    #[test]
+    fn codex_prompt_within_windows_budget_allowed() {
+        let staff = StaffName::parse("fe-dev").unwrap();
+        let message = Some("任务文件：C:\\w\\task.md\n\n做 A。".to_owned());
+        let small = codex_launch("## 成员规程\n\n你是 fe-dev。".to_owned(), message.clone());
+        let size = windows_cmdline_size(&small, true);
+        assert!(size.system_prompt > 0 && size.first_message > 0 && size.mcp > 0);
+        assert!(check_cmdline_budget("windows", AgentKind::Codex, &staff, &small, true).is_ok());
+
+        // 恰好等于预算的仍然放行：边界是「超过」才拒绝。
+        let fixed = size.total() - size.system_prompt;
+        let mut system = String::new();
+        let at_budget = loop {
+            let launch = codex_launch(system.clone(), message.clone());
+            let total = windows_cmdline_size(&launch, true).total();
+            if total == WINDOWS_CMDLINE_BUDGET {
+                break launch;
+            }
+            assert!(total < WINDOWS_CMDLINE_BUDGET, "{fixed}");
+            let missing = WINDOWS_CMDLINE_BUDGET - total;
+            system.push_str(&"记".repeat(missing));
+        };
+        assert!(
+            check_cmdline_budget("windows", AgentKind::Codex, &staff, &at_budget, true).is_ok()
+        );
+        let over = codex_launch(format!("{system}记"), message);
+        assert_eq!(
+            windows_cmdline_size(&over, true).total(),
+            WINDOWS_CMDLINE_BUDGET + 1
+        );
+        assert!(check_cmdline_budget("windows", AgentKind::Codex, &staff, &over, true).is_err());
+    }
+
+    #[test]
+    fn codex_prompt_over_windows_budget_refused_with_hint() {
+        let staff = StaffName::parse("fe-dev").unwrap();
+        let secret_like = "记忆原文";
+        let system = format!("## 你的记忆\n\n{}", secret_like.repeat(10_000));
+        let launch = codex_launch(system, None);
+        let size = windows_cmdline_size(&launch, false);
+        assert_eq!(size.first_message, 0);
+        assert!(size.system_prompt > WINDOWS_CMDLINE_BUDGET);
+        let err =
+            check_cmdline_budget("windows", AgentKind::Codex, &staff, &launch, false).unwrap_err();
+        assert_eq!(err.exit_code(), 1);
+        assert!(
+            err.message()
+                .contains(&format!("系统提示 {}", size.system_prompt)),
+            "{}",
+            err.message()
+        );
+        assert!(!err.message().contains(secret_like), "不回显系统提示");
+        assert_eq!(
+            err.hint(),
+            "在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试"
+        );
     }
 
     #[test]
