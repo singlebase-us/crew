@@ -354,9 +354,18 @@ fn git_main_root(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     /// 隔离用户和系统的 git 配置，并且不让 git 越过临时目录向上找仓库。
+    ///
+    /// 先清掉从测试进程继承的 `GIT_*`：`git rebase -x` 之类会导出 `GIT_DIR`，不清掉的话
+    /// 下面的 `git init` 会作用到调用方的真仓库。
     fn isolate(cmd: &mut Command, tmp: &Path) {
+        for (key, _) in std::env::vars_os() {
+            if is_git_var(&key) {
+                cmd.env_remove(&key);
+            }
+        }
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("HOME", tmp)
@@ -365,6 +374,16 @@ mod tests {
             .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    }
+
+    /// 环境变量名是否属于 git 的 `GIT_*` 家族。Windows 的环境变量名不区分大小写。
+    fn is_git_var(key: &OsStr) -> bool {
+        let key = key.to_string_lossy();
+        if cfg!(windows) {
+            key.to_ascii_lowercase().starts_with("git_")
+        } else {
+            key.starts_with("GIT_")
+        }
     }
 
     fn git(tmp: &Path, dir: &Path, args: &[&str]) {
@@ -464,6 +483,16 @@ mod tests {
             root_on(Platform::Unix, Path::new("/home/u/app")),
             PathBuf::from("/home/u/app")
         );
+    }
+
+    #[test]
+    fn git_var_family_is_recognised() {
+        assert!(is_git_var(OsStr::new("GIT_DIR")));
+        assert!(is_git_var(OsStr::new("GIT_CONFIG_GLOBAL")));
+        assert!(!is_git_var(OsStr::new("GIT")));
+        assert!(!is_git_var(OsStr::new("PATH")));
+        #[cfg(windows)]
+        assert!(is_git_var(OsStr::new("git_dir")));
     }
 
     #[test]
