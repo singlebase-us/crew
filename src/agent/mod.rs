@@ -192,11 +192,14 @@ impl AgentKind {
 
 /// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
 /// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
-const FORBIDDEN_ARGS: [&str; 12] = [
+const FORBIDDEN_ARGS: [&str; 14] = [
     "-p",
     "--print",
     "--append-system-prompt",
     "--system-prompt",
+    // 原生 Windows 上适配层改传文件（PLAN §3.6）；和适配层的提示参数冲突，列表不分平台。
+    "--append-system-prompt-file",
+    "--system-prompt-file",
     "--model",
     "-m",
     "--skill",
@@ -217,8 +220,17 @@ pub fn forbidden_arg(arg: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     pub system: String,
+    /// 系统提示已写进的文件（原生 Windows，[`prompt_via_file`]）。`Some` 时 pi、claude 在 argv 里
+    /// 只传这个路径；codex 没有读文件的参数，忽略它。
+    pub system_file: Option<PathBuf>,
     /// `None`：前台交互模式，argv 末尾不带 `--` 和消息，用户在会话里自己输入。
     pub first_message: Option<String>,
+}
+
+/// 系统提示是否写成文件、argv 只传路径（PLAN §3.6）：只有 pi、claude 且 `os`
+/// （`std::env::consts::OS` 的取值）是原生 Windows 时为真。
+pub fn prompt_via_file(kind: AgentKind, os: &str) -> bool {
+    os == "windows" && matches!(kind, AgentKind::Pi | AgentKind::Claude)
 }
 
 /// 拼参数需要、但不在 profile 里的上下文。全部由调用方（`run`）事先解析好，
@@ -518,6 +530,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn prompt_file_only_for_pi_claude_on_windows() {
+        for os in ["windows", "linux", "macos"] {
+            assert_eq!(prompt_via_file(AgentKind::Pi, os), os == "windows", "{os}");
+            assert_eq!(
+                prompt_via_file(AgentKind::Claude, os),
+                os == "windows",
+                "{os}"
+            );
+            assert!(!prompt_via_file(AgentKind::Codex, os), "{os}");
+        }
+    }
+
+    #[test]
     fn table_marks_codex_without_fixed_skills() {
         let codex = AgentKind::Codex;
         assert_eq!(codex.name(), "codex");
@@ -545,6 +570,7 @@ pub(crate) mod tests {
     pub(crate) fn prompt() -> Prompt {
         Prompt {
             system: "## 成员规程\n\n你是 fe-dev。".to_owned(),
+            system_file: None,
             first_message: Some("任务文件：/w/task.md\n\n做 A。".to_owned()),
         }
     }

@@ -347,6 +347,7 @@ pub fn plan(
         &profile,
         &Prompt {
             system,
+            system_file: None,
             first_message,
         },
         &ctx,

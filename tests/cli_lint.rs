@@ -137,6 +137,20 @@ fn reports_forbidden_args() {
         out.stderr
     );
     assert!(out.stderr.contains("--no-daemon"), "{}", out.stderr);
+
+    // 原生 Windows 上适配层改传提示文件（PLAN §3.6）；这两个参数在所有平台都拒绝。
+    for arg in ["--append-system-prompt-file", "--system-prompt-file=/x.md"] {
+        sb.add_staff(
+            "fe-dev",
+            &format!(
+                "name = \"fe-dev\"\nagent = \"claude\"\nscope = \"global\"\nargs = [\"{arg}\"]\n"
+            ),
+        );
+        let out = sb.run(&["lint"]);
+        out.assert_refused_with_hint();
+        let name = arg.split('=').next().unwrap();
+        assert!(out.stderr.contains(name), "{arg}: {}", out.stderr);
+    }
 }
 
 #[test]
