@@ -94,8 +94,11 @@ cli / mcp  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, hand
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
 | `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖 |
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
+| `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md、交接渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 
 **token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 直接报错并给提示，W1 移植时再接 `BCryptGenRandom` 或改用 `getrandom`。
+
+**文件版本号不引入 crate**：S2 的并发冲突检测用 64 位 FNV-1a 内容哈希（约 10 行）。它只用来发现“别处改过这个文件”，不是安全边界，碰撞的后果是少报一次冲突；不选 `sha2` / `blake3`：为一个非安全用途的哈希引入 crate 不划算；不选 mtime + size：同一秒内改两次、或者改后长度相同，都会漏报。
 
 明确**不引入**：
 
@@ -432,6 +435,101 @@ git grep -n 'dirs::home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真
 
 **验收**（`tests/serve_api.rs`，Sandbox 里起 `crew serve --port 0 --no-open`，从 stdout 读 URL，测试结束杀掉子进程）：
 `serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`、`instances_hc_failure_returns_502`；单元测试 `serve::guard::tests::*`（Host 白名单、Origin、三种 token 来源）、`serve::token::tests::token_is_64_hex_and_differs`、`hc::tests::crew_instances_filter_by_label_and_pass_through`。
+
+### 4.7 S2：`crew serve` 写入
+
+在 S1 demo 上加最基础的增删改查和 Markdown 编辑 / 预览。CLI 这一轮不加对应命令（`crew staff edit`、归档员工等留待评审）。网页操作的 actor 固定是 `human`：记忆日志 `by: "human"`，可以改 pinned 条目。
+
+**分层**：业务逻辑全部在库里——`crew::memory`（加 `update_if` / `retire_if`）、`crew::handoff`（加 `save_if`）、`crew::staff_edit`（新）：`save_profile_md`、`edit_profile`、`hire_checked`、`archive`；`crew::markdown`（新）：`render`；`crew::version`（新）：内容版本号。`src/serve/` 只解析请求 → 调库 → 序列化。所有写入走 `fsutil`，写某员工的文件前先持有该员工的 `StaffLock`，**所有写入先过凭据扫描**，命中返回 409 + `{"error","hint"}`，信息里只有文件、行号和模式名，不含原文。
+
+#### 写请求的安全校验
+
+在 S1 的 Host → Origin → token 之后，对 `POST` / `PUT` / `DELETE` 再加四条（按顺序，任一不过就不调库）：
+
+1. **必须带 `Origin`**，且等于 `http://` + `Host`；缺少也 403。浏览器的 `fetch` 对非 GET 请求总会带 Origin。
+2. 必须带 `X-Crew-Request: 1`，否则 403。跨站页面加不了自定义头（会触发预检，而服务端不回 CORS 头），这样就算 cookie 被带上也发不出写请求。
+3. 有请求体时 `Content-Type` 必须是 `application/json`（允许带 `; charset=…`），否则 415。
+4. 请求体不超过 256 KiB（按 `Content-Length` 和实际读取双重限制），否则 413。
+
+其他方法（`PATCH`、`OPTIONS` 等）一律 405。请求体是 JSON 对象，结构里没有的字段报 400（`deny_unknown_fields`），不会被静默忽略。
+
+#### 版本号与冲突（`If-Match`）
+
+- 文件版本号 = `"<字节数>-<FNV-1a 64 位十六进制>"`；文件不存在时为 `"absent"`。GET 时放在响应头 `ETag`（以及 JSON 的 `version` 字段），编辑请求在 `If-Match` 里带回来。
+- 库在**持有 `StaffLock` 之后**重新读盘、计算版本号，与 `If-Match` 不同就返回新的错误分类 `ErrorKind::Conflict`，什么都不写。HTTP 映射为 **409**，错误 JSON 多一个 `"conflict": true`，前端靠它区分“文件被别处改过”和其他 409（凭据命中、员工已存在等）。CLI 退出码为 1。
+- 文件类编辑（PROFILE.md、交接、profile.toml）**必须**带 `If-Match`，缺少返回 428。新建交接时带 `If-Match: "absent"`。
+- 记忆条目不是文件：`PUT` / `DELETE` 单条记忆时在请求体里带 `base`（读取时看到的条目原文），在 `memlog::transact` 里与当前内容比较，不同就 `Conflict`。
+- 锁之外的写入者（agent 用编辑器直接改 PROFILE.md）在“校验版本 → rename”之间的毫秒级窗口里仍可能被覆盖；crew 自己的写入都持锁，不受影响。
+
+#### 接口
+
+| 方法 | 路径 | 请求体 | 成功 | 说明 |
+|---|---|---|---|---|
+| GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars:300, memory_total_chars:6000, memory_entries:40, handoff_chars:8000, profile_md_chars:6000}, agents:["pi","claude","codex"]}` | 前端提示用；限额以库常量为准 |
+| GET | `/api/staff/<n>` | — | 200，同 S1；新增响应头 `ETag`（profile.toml 版本） | JSON 不变，仍与 `crew staff <n> --json` 一致 |
+| PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | 编辑 profile.toml；`name`、`agent` 不可改。需 `If-Match` |
+| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, args?}` | 201，与 `crew hire --json` 相同：`{name,title,agent,scope,files}` | 招聘 |
+| DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200 `{name, archived_to}` | 归档；`confirm` 必须等于员工名，否则 400 |
+| GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
+| PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 6000 字（与上岗注入的 `PROFILE_MAX_CHARS` 一致） |
+| GET | `/api/staff/<n>/docs/handoff` | — | 200 `{project, text, html, exists, version}` + `ETag` | `text` 是去掉头部行的正文 |
+| PUT | `/api/staff/<n>/docs/handoff` | `{text}` | 200，与 `crew handoff --json` 相同：`{project,path,prev,chars,written,cleared,rotated}`，另加 `version` | 需 `If-Match`；规则同 `handoff::save`：8000 字上限、轮转 `.prev.md`、正文是 `- 无` 时等同清空 |
+| DELETE | `/api/staff/<n>/docs/handoff` | — | 200，同上（`cleared: true`） | 清空：把当前文件改名为 `.prev.md`（与 `crew handoff` 写 `- 无` 的语义相同，可从 `.prev.md` 找回）。需 `If-Match` |
+| GET | `/api/staff/<n>/memory/log[?n=N]` | — | 200，与 `crew mem <n> log --json -n N` 相同（默认 20，`0` 为全部） | 日志视图 |
+| POST | `/api/staff/<n>/memory` | `{text, project?, until?, source?, pinned?}` | 201 `{op, action, id, entry}` | `project` 必须是绝对路径；`until` 为 `YYYY-MM-DD` |
+| PUT | `/api/staff/<n>/memory/<id>` | `{text, base}` | 200 同上 | update |
+| DELETE | `/api/staff/<n>/memory/<id>` | `{base}` | 200 同上（`entry: null`） | retire |
+| POST | `/api/staff/<n>/memory/undo` | `{op?}` | 200 同上 | 省略 `op` 时撤销最近一条 |
+| POST | `/api/render` | `{text}` | 200 `{html}` | 只渲染，不写盘 |
+
+S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变。
+
+**状态码**：在 S1 映射上增加 `Conflict` 409（带 `"conflict": true`）；写请求校验失败 403 / 415 / 413，缺 `If-Match` 428；招聘成功 201。
+
+#### 校验规则
+
+- **招聘**（`hire_checked`）：先做 `crew hire` 的全部校验，再加三条 `crew lint` 会报的规则——`args` 不得含适配层参数（`agent::forbidden_arg`）、`reviews_to` 必须是现有员工、`skills` 每项都能解析。网页上 `projects` 必须是绝对路径（没有 cwd 可以参照）。
+- **编辑 profile.toml**（`edit_profile`）：同上三条，再加 `Profile` 自身的校验（scope 与 projects 一致、路径绝对等）和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**；网页编辑的是字段，不是原文。
+- **PROFILE.md**：凭据扫描、6000 字上限。
+- **交接**：复用 `handoff::prepare`，包括“有二级标题却没有 `## 交接` 节”的拒绝规则。
+
+#### 归档员工
+
+- 目录格式：`$CREW_HOME/archive/staff/<name>-<YYYYmmdd-HHMMSS>/`（本地时间）；同一秒重名时加 `-2`、`-3`…。整个员工目录原样 rename 过去（含 memory.log、handoffs、skills），不删除任何文件；`crew staff`、`crew lint` 只扫 `staff/`，所以不再列出。恢复方法是手工把目录移回 `staff/<name>`。
+- 顺序：持锁 → `hc ls --json --label crew.staff=<name>`（经 `src/hc.rs`），`terminals` 非空就拒绝（409，提示先让实例下岗）；hc 调用失败也拒绝（502），不在不确定时归档 → 其他员工的 `reviews_to` 指向它时拒绝（409，列出这些员工），避免归档后 lint 报错 → `fsutil::rename`。
+- `~/.crew/cache` 里该员工的生成物（如 claude 插件目录）不动，下次上岗会重新生成，不影响列表。
+
+#### Markdown 渲染（`crew::markdown::render`）
+
+- pulldown-cmark，开启表格、任务列表、删除线、脚注、wikilink。
+- 原始 HTML（块级和行内）一律转成文本输出，即转义显示，不渲染。
+- 链接和图片的地址先去掉 ASCII 空白与控制字符，再判断 scheme：只允许 `http`、`https`，或者没有 scheme 的相对地址和 `#` 锚点。不允许的链接去掉 `<a>`，保留文字；图片改成显示 alt 文本。
+- `[[员工名]]` / `[[员工名|显示文字]]` 渲染成 `<a class="wikilink" href="#staff/员工名">`，由前端的 hash 路由跳到该员工；名字不合法时只输出文字。放在 Rust 侧做：pulldown-cmark 已经解析出 wikilink 事件，改写 href 只要几行；前端再扫 HTML 做替换，容易误伤代码块里的 `[[...]]`。
+
+#### 前端
+
+- 档案、交接默认是阅读视图。`Ctrl/⌘+E` 在阅读和编辑之间切换；另有分栏视图：左边编辑，右边是防抖 200ms 后调 `/api/render` 的实时预览。
+- 编辑区是等宽 `textarea`，支持：Tab / Shift+Tab 缩进、`Ctrl/⌘+S` 保存、`Ctrl/⌘+B` / `Ctrl/⌘+I` 加粗和斜体、列表行回车自动续写。
+- 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
+- 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
+- 记忆：输入框旁显示字数计数，超过 300 字、6000 字总量或 40 条时，前端先提示；最终是否接受以服务端为准。另有日志视图，每行带「撤销」按钮。
+- 招聘、profile 编辑、记忆增改都用弹层表单。retire 和撤销要二次确认；归档要输入员工名确认。
+- `?` 打开快捷键帮助。
+
+#### 验收
+
+`tests/serve_write.rs`（Sandbox + fake-hc）：
+
+- 安全：`write_without_origin_rejected`、`write_with_foreign_origin_rejected`、`write_without_custom_header_rejected`、`write_with_wrong_content_type_returns_415`、`write_body_too_large_returns_413`
+- 记忆：`memory_add_update_retire_undo_match_cli`、`memory_log_matches_cli_json`、`memory_update_with_stale_base_returns_409`、`memory_secret_refused_without_echo`
+- 交接：`handoff_put_then_clear_rotates_prev`、`handoff_stale_if_match_returns_409_and_file_unchanged`、`handoff_put_without_if_match_returns_428`
+- PROFILE.md：`profile_md_put_matches_disk`、`profile_md_stale_if_match_returns_409_and_file_unchanged`、`profile_md_secret_refused_without_echo`
+- profile.toml：`profile_edit_matches_cli_json`、`profile_edit_forbidden_arg_refused`
+- 招聘：`hire_creates_staff_listed_by_cli`、`hire_existing_name_refused`
+- 归档：`archive_refused_with_live_instance`、`archive_moves_dir_and_hides_from_list`、`archive_requires_typed_name`
+- 渲染：`render_escapes_raw_html_and_drops_javascript_links`、`render_wikilink_points_to_staff`
+
+`tests/serve_api.rs` 里的 `non_get_returns_405` 改名为 `unsupported_method_returns_405`（改用 `PATCH`）。另有单元测试：`version::tests::*`、`markdown::tests::*`、`staff_edit::tests::*`、`serve::guard::tests::write_*`。
 
 ## 5. 测试策略
 
