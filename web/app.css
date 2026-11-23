@@ -70,6 +70,9 @@ main { overflow: auto; }
 .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 .body { padding: 20px 28px; max-width: calc(72ch + 56px); }
 .body h2 { font-size: 15px; margin: 0 0 8px; }
+/* 档案 / 交接：标题行 + 编辑器整块在主区域里水平居中，宽度适合阅读；窄窗口时占满（保留 .body 的左右内边距）。 */
+.body.doc-body { max-width: none; }
+.doc-pane { max-width: 800px; margin: 0 auto; }
 pre.doc { margin: 0; font: 13px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 table { width: 100%; border-collapse: collapse; }
@@ -100,28 +103,23 @@ a.wikilink { text-decoration: none; border-bottom: 1px dashed var(--w); }
 .doc-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .doc-bar h2 { margin: 0 !important; }
 .doc-bar .count { margin-left: auto; font-family: var(--mono); font-size: 12px; }
-.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: var(--radius); overflow: hidden; }
-.seg button { padding: 2px 10px; font-size: 12px; color: var(--muted); }
-.seg button + button { border-left: 1px solid var(--line2); }
-.seg button.on { background: var(--panel2); color: var(--fg); }
 .count.over, .faint.over { color: var(--b); }
 
-/* ---- CodeMirror 编辑区（PLAN §4.9）：实时预览 / 源码 ---- */
+/* ---- CodeMirror 编辑区（PLAN §4.9）：实时预览 ---- */
 .cm-host { border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); min-height: 60vh; }
 .cm-host:focus-within { border-color: var(--accent); }
 .cm-host .cm-editor { min-height: 60vh; color: var(--fg); background: transparent; }
 .cm-host .cm-editor.cm-focused { outline: 0; }
 .cm-host .cm-scroller { font: 14px/1.7 var(--ui); max-height: 75vh; }
-.cm-host.source .cm-scroller { font: 13px/1.65 var(--mono); }
 .cm-host .cm-content { padding: 12px 6px; caret-color: var(--accent); tab-size: 2; }
 .cm-host .cm-line { padding: 0 10px; }
 .cm-host .cm-cursor { border-left: 2px solid var(--accent); }
 .cm-host .cm-selectionBackground, .cm-host .cm-editor.cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--w) 28%, transparent) !important; }
-.cm-host .cm-gutters { background: var(--panel); border-right: 1px solid var(--line); color: var(--faint); font: 12px/1.65 var(--mono); }
+.cm-host .cm-placeholder { color: var(--faint); }
 .cm-host .cm-activeLine { background: transparent; }
 .cm-host .cm-specialChar { color: var(--b); }
 
-/* 语法高亮（两种模式都有），颜色跟主题变量。 */
+/* 语法高亮，颜色跟主题变量。 */
 .md-heading { font-weight: 600; }
 .md-strong { font-weight: 700; }
 .md-em { font-style: italic; }
@@ -139,7 +137,7 @@ a.wikilink { text-decoration: none; border-bottom: 1px dashed var(--w); }
 .cm-table-src, .cm-hr-line { font-family: var(--mono); font-size: 12.5px; }
 
 /* 实时预览的部件 */
-.cm-host.live .cm-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--w) 45%, transparent); cursor: text; }
+.cm-host .cm-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--w) 45%, transparent); cursor: text; }
 .cm-wikilink { cursor: pointer; }
 .cm-wikilink-src { color: var(--w); }
 .cm-bullet { color: var(--muted); display: inline-block; width: 1ch; }
@@ -150,23 +148,6 @@ a.wikilink { text-decoration: none; border-bottom: 1px dashed var(--w); }
 .cm-table th, .cm-table td { border: 1px solid var(--line2); padding: 3px 10px; text-align: left; }
 .cm-table th { color: var(--muted); font-weight: 600; background: var(--panel2); }
 .cm-table .al-center { text-align: center; } .cm-table .al-right { text-align: right; }
-
-/* 渲染后的 Markdown：阅读视图。 */
-.md { overflow-wrap: anywhere; }
-.md h1, .md h2, .md h3, .md h4 { line-height: 1.3; margin: 1.2em 0 .5em; font-weight: 600; }
-.md h1 { font-size: 20px; } .md h2 { font-size: 16.5px !important; } .md h3 { font-size: 15px; }
-.md p, .md ul, .md ol, .md blockquote, .md table, .md pre { margin: 0 0 .8em; }
-.md ul, .md ol { padding-left: 1.6em; }
-.md li > input[type="checkbox"] { margin: 0 .4em 0 -1.3em; }
-.md code { font-family: var(--mono); font-size: 12.5px; background: var(--panel2); border-radius: 3px; padding: 0 4px; }
-.md pre { background: var(--panel2); border-radius: var(--radius); padding: 10px 12px; overflow: auto; }
-.md pre code { background: none; padding: 0; }
-.md blockquote { border-left: 3px solid var(--line2); padding-left: 12px; color: var(--muted); }
-.md hr { border: 0; border-top: 1px solid var(--line); }
-.md del { color: var(--muted); }
-.md th { color: var(--muted); font-weight: 600; }
-.md .al-left { text-align: left; } .md .al-center { text-align: center; } .md .al-right { text-align: right; }
-.md .footnote-definition { font-size: 13px; color: var(--muted); }
 
 /* 弹层 */
 dialog.dlg { width: min(560px, 92vw); max-height: 88vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); color: var(--fg); }

@@ -1,6 +1,5 @@
 // crew serve 的前端。数据全部来自 /api/*。
-// 普通数据一律用 textContent 插入；只有阅读视图的 Markdown 渲染结果用 innerHTML——那段 HTML 由服务端
-// crew::markdown 生成，原始 HTML 已转义、危险链接已去掉（PLAN §4.7）。实时预览的部件全部用
+// 数据一律用 textContent 插入，不用 innerHTML。档案和交接只有实时预览一种视图，部件全部用
 // DOM API + textContent 构造（PLAN §4.9）。CM 是 /vendor/codemirror.js 挂的全局对象。
 "use strict";
 
@@ -364,7 +363,7 @@ function confirmDiscard() {
 // ---- 详情 ----
 async function loadDoc(name, kind) {
   const { data, etag } = await request("GET", `${staffBase(name)}/docs/${kind}`);
-  return { text: data.text, html: data.html, exists: data.exists, version: etag || data.version, buf: data.text, mode: "read", previewHtml: null, cm: null, cmMode: null };
+  return { text: data.text, exists: data.exists, version: etag || data.version, buf: data.text, cm: null };
 }
 
 async function select(name, { force = false } = {}) {
@@ -416,6 +415,8 @@ function lintFor(name) {
 }
 
 function renderDetail() {
+  // 重绘前编辑器有焦点（例如刚按 Ctrl+S 保存）就在重建后还给它；否则不抢焦点，j / k 仍可用。
+  const refocus = Boolean(activeView && activeView.hasFocus);
   destroyEditor();
   const main = $("main");
   main.replaceChildren();
@@ -463,8 +464,8 @@ function renderDetail() {
         onclick: () => { state.tab = key; renderDetail(); },
       }, label, DOC_KINDS.includes(key) ? h("span", { class: "dot", "data-dirty": key, hidden: !isDirty(d.docs[key]), title: "未保存" }, " ●") : null))),
   ));
-  main.append(h("div", { class: "body" }, renderTab(d, own)));
-  if (DOC_KINDS.includes(state.tab)) afterDocRender(d.docs[state.tab]);
+  main.append(h("div", { class: DOC_KINDS.includes(state.tab) ? "body doc-body" : "body" }, renderTab(d, own)));
+  if (DOC_KINDS.includes(state.tab) && !d.docs[state.tab].error) mountEditor(d.docs[state.tab], { focus: refocus });
 }
 
 function renderTab(d, own) {
@@ -477,17 +478,11 @@ function renderTab(d, own) {
   }
 }
 
-// ---- Markdown 文档：阅读 / 实时预览 / 源码（PLAN §4.9）----
+// ---- Markdown 文档：实时预览（PLAN §4.9）----
 // 编辑区是 CodeMirror 6（web/vendor/codemirror.js，全局 CM）。文档就是 Markdown 源码本身，
 // 实时预览只是叠在源码上的装饰：隐藏标记、换成部件。保存的永远是源码，所以能逐字节保真。
-const MODES = [["read", "阅读"], ["live", "实时预览"], ["source", "源码"]];
-const EDIT_MODE_KEY = "crew-editor-mode";
+// 只有这一种视图：打开就能改，没有阅读 / 源码切换。
 const STAFF_NAME_RE = /^[a-z][a-z0-9_-]{0,15}$/;
-
-function preferredEditMode() {
-  try { return localStorage.getItem(EDIT_MODE_KEY) === "source" ? "source" : "live"; } catch (_) { return "live"; }
-}
-state.editMode = preferredEditMode();
 
 function docTitle(d, kind) {
   return kind === "profile" ? "PROFILE.md" : `交接 · ${state.meta ? state.meta.project.root : "当前项目"}`;
@@ -497,69 +492,15 @@ function renderDoc(d, kind) {
   const doc = d.docs[kind];
   if (doc.error) return errorBox(doc.error);
   const limit = state.meta && (kind === "profile" ? state.meta.limits.profile_md_chars : state.meta.limits.handoff_chars);
-  const current = doc.mode === "read" ? "read" : state.editMode;
   const bar = h("div", { class: "doc-bar" },
     h("h2", {}, docTitle(d, kind), h("span", { class: "dot", "data-dirty": kind, hidden: !isDirty(doc), title: "未保存" }, " ●")),
-    h("div", { class: "seg", role: "group", "aria-label": "视图" }, MODES.map(([m, label]) =>
-      h("button", { type: "button", class: current === m ? "on" : "", "aria-pressed": current === m ? "true" : "false", "data-mode": m, onclick: () => setMode(kind, m) }, label))),
     h("span", { class: "count faint", id: "doc-count" }, limit ? `${chars(doc.buf)} / ${limit} 字` : ""),
     kind === "handoff" && doc.exists
       ? h("button", { type: "button", class: "btn danger", onclick: () => clearHandoff() }, "清空…") : null,
     h("button", { type: "button", class: "btn primary", id: "save-btn", disabled: !isDirty(doc), onclick: () => saveDoc(kind) }, "保存"),
   );
   const msg = h("div", { id: "doc-msg" });
-  if (doc.mode !== "read") {
-    return [bar, msg, h("div", { class: `cm-host ${state.editMode}`, id: "editor", "data-kind": kind })];
-  }
-  const el = h("div", { class: "md", id: "md-view" });
-  // 服务端已清理过的 HTML（见文件头注释）；有未保存的修改时显示修改后的渲染。
-  el.innerHTML = isDirty(doc) ? (doc.previewHtml ?? "") : doc.html;
-  if (!isDirty(doc) && !doc.exists) {
-    el.replaceChildren(h("p", { class: "muted" },
-      kind === "profile" ? "还没有 PROFILE.md。" : "当前项目还没有交接。", " 按 ", h("kbd", {}, "Ctrl"), "+", h("kbd", {}, "E"), " 开始编辑。"));
-  }
-  return [bar, msg, el];
-}
-
-function afterDocRender(doc) {
-  if (doc.error) return;
-  if (doc.mode !== "read") mountEditor(doc);
-  else if (isDirty(doc) && doc.previewHtml === null) refreshPreview(doc);
-}
-
-function setMode(kind, mode) {
-  const doc = state.detail.docs[kind];
-  if (mode === "read") {
-    if (doc.mode === "read") return;
-    doc.mode = "read";
-  } else {
-    if (doc.mode === "edit" && state.editMode === mode) return;
-    doc.mode = "edit";
-    state.editMode = mode;
-    try { localStorage.setItem(EDIT_MODE_KEY, mode); } catch (_) { /* 隐私模式 */ }
-  }
-  renderDetail();
-}
-
-function toggleReadEdit() {
-  if (!DOC_KINDS.includes(state.tab) || !state.detail || !state.detail.docs) return;
-  const doc = state.detail.docs[state.tab];
-  if (doc.error) return;
-  setMode(state.tab, doc.mode === "read" ? state.editMode : "read");
-}
-
-let previewSeq = 0;
-async function refreshPreview(doc) {
-  const seq = ++previewSeq;
-  try {
-    const { data } = await request("POST", "/api/render", { body: { text: doc.buf } });
-    if (seq !== previewSeq) return;
-    doc.previewHtml = data.html;
-    const el = $("md-view");
-    if (el) el.innerHTML = data.html;
-  } catch (e) {
-    setDocMsg(e);
-  }
+  return h("div", { class: "doc-pane" }, bar, msg, h("div", { class: "cm-host", id: "editor", "data-kind": kind }));
 }
 
 function setDocMsg(e) {
@@ -705,14 +646,23 @@ class TableWidget extends CM.WidgetType {
   ignoreEvent() { return true; }
 }
 
-// live = true 是实时预览；false 是源码模式，只加不隐藏任何字符的样式（链接可 Ctrl/⌘+点击）。
-function buildDecorations(st, live) {
+// 编辑器是否有焦点。没焦点时光标停在哪都不算「碰到」：刚打开时光标在文档开头，不能让第一行露出标记。
+const setFocused = CM.StateEffect.define();
+const FOCUSED = CM.StateField.define({
+  create: () => false,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setFocused)) return e.value;
+    return v;
+  },
+});
+
+function buildDecorations(st) {
   const tree = CM.ensureSyntaxTree(st, st.doc.length, 200) || CM.syntaxTree(st);
-  const ranges = st.selection.ranges;
+  const ranges = st.field(FOCUSED, false) ? st.selection.ranges : [];
   const touches = (from, to) => ranges.some((r) => r.from <= to && r.to >= from);
   const lineTouched = (pos) => { const l = st.doc.lineAt(pos); return touches(l.from, l.to); };
   const out = [];
-  const hide = (from, to) => { if (live && to > from) out.push(CM.Decoration.replace({}).range(from, to)); };
+  const hide = (from, to) => { if (to > from) out.push(CM.Decoration.replace({}).range(from, to)); };
   const widget = (from, to, w, block = false) => out.push(CM.Decoration.replace({ widget: w, block }).range(from, to));
   const mark = (from, to, attrs) => { if (to > from) out.push(CM.Decoration.mark({ attributes: attrs }).range(from, to)); };
   const lines = (from, to, cls) => {
@@ -747,7 +697,7 @@ function buildDecorations(st, live) {
           if (parent && parent.name === "InlineCode" && !parentActive) hide(ref.from, ref.to);
           return;
         case "Strikethrough":
-          if (live) mark(ref.from, ref.to, { class: "md-strike" });
+          mark(ref.from, ref.to, { class: "md-strike" });
           return;
         case "Link": {
           const marks = node.getChildren("LinkMark");
@@ -769,15 +719,15 @@ function buildDecorations(st, live) {
           const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
           const label = bar < 0 ? target : inner.slice(bar + 1).trim() || target;
           if (!STAFF_NAME_RE.test(target)) return false;
-          if (live && !touches(ref.from, ref.to)) widget(ref.from, ref.to, new WikiWidget(target, label));
+          if (!touches(ref.from, ref.to)) widget(ref.from, ref.to, new WikiWidget(target, label));
           else mark(ref.from + 2, ref.to - 2, { class: "cm-wikilink-src" });
           return false;
         }
         case "TaskMarker":
-          if (live && !touches(ref.from, ref.to)) widget(ref.from, ref.to, new CheckboxWidget(/x/i.test(st.sliceDoc(ref.from + 1, ref.to - 1))));
+          if (!touches(ref.from, ref.to)) widget(ref.from, ref.to, new CheckboxWidget(/x/i.test(st.sliceDoc(ref.from + 1, ref.to - 1))));
           return;
         case "ListMark": {
-          if (!live || !parent || parent.name !== "ListItem") return;
+          if (!parent || parent.name !== "ListItem") return;
           const list = parent.parent;
           if (!list || list.name !== "BulletList" || touches(ref.from, ref.to)) return;
           const task = parent.getChild("Task");
@@ -788,7 +738,7 @@ function buildDecorations(st, live) {
         }
         case "HorizontalRule":
           lines(ref.from, ref.to, "cm-hr-line");
-          if (live && !lineTouched(ref.from)) widget(ref.from, ref.to, new TextWidget("", "cm-hr"));
+          if (!lineTouched(ref.from)) widget(ref.from, ref.to, new TextWidget("", "cm-hr"));
           return false;
         case "Blockquote":
           lines(ref.from, ref.to, "cm-quote");
@@ -811,7 +761,7 @@ function buildDecorations(st, live) {
         case "Table": {
           const from = st.doc.lineAt(ref.from).from;
           const to = st.doc.lineAt(ref.to).to;
-          if (live && !touches(from, to)) widget(from, to, new TableWidget(st.sliceDoc(from, to)), true);
+          if (!touches(from, to)) widget(from, to, new TableWidget(st.sliceDoc(from, to)), true);
           else lines(from, to, "cm-table-src");
           return false;
         }
@@ -830,24 +780,17 @@ function buildDecorations(st, live) {
   return CM.Decoration.set(out, true);
 }
 
-function decorationField(live) {
-  return CM.StateField.define({
-    create: (st) => buildDecorations(st, live),
-    update(deco, tr) {
-      if (tr.docChanged || tr.selection || CM.syntaxTree(tr.state) !== CM.syntaxTree(tr.startState)) {
-        return buildDecorations(tr.state, live);
-      }
-      return deco;
-    },
-    provide: (f) => CM.EditorView.decorations.from(f),
-  });
-}
-const LIVE_DECORATIONS = decorationField(true);
-const SOURCE_DECORATIONS = decorationField(false);
-const modeCompartment = new CM.Compartment();
-const modeExtensions = (mode) => (mode === "source"
-  ? [CM.lineNumbers(), SOURCE_DECORATIONS]
-  : [LIVE_DECORATIONS]);
+const LIVE_DECORATIONS = CM.StateField.define({
+  create: (st) => buildDecorations(st),
+  update(deco, tr) {
+    if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocused)) ||
+      CM.syntaxTree(tr.state) !== CM.syntaxTree(tr.startState)) {
+      return buildDecorations(tr.state);
+    }
+    return deco;
+  },
+  provide: (f) => CM.EditorView.decorations.from(f),
+});
 
 // Ctrl/⌘+点击链接：只开 http / https，新标签页 + noopener。
 const linkClicks = CM.EditorView.domEventHandlers({
@@ -880,6 +823,8 @@ const EDITOR_KEYS = [
   { key: "Enter", run: CM.insertNewlineContinueMarkup },
   { key: "Backspace", run: CM.deleteMarkupBackward },
   { key: "Tab", run: CM.indentMore, shift: CM.indentLess },
+  // Esc 让出焦点，回到 j / k 选员工。
+  { key: "Escape", run: (view) => { view.contentDOM.blur(); return true; } },
 ];
 
 // 原文的换行符：全文都是 CRLF 时按 CRLF 读写，否则按 LF（混用时 \r 作为普通字符留在行尾）。
@@ -909,7 +854,10 @@ function newEditorState(doc, kind) {
       HIGHLIGHT,
       CM.Prec.high(CM.keymap.of(EDITOR_KEYS)),
       CM.keymap.of([...CM.defaultKeymap, ...CM.historyKeymap]),
-      modeCompartment.of(modeExtensions(state.editMode)),
+      FOCUSED,
+      CM.EditorView.focusChangeEffect.of((_, focusing) => setFocused.of(focusing)),
+      LIVE_DECORATIONS,
+      CM.placeholder(kind === "profile" ? "还没有 PROFILE.md，直接输入，保存后创建。" : "当前项目还没有交接，直接输入，保存后新建。"),
       linkClicks,
       CM.EditorView.contentAttributes.of({ "aria-label": `${kind === "profile" ? "PROFILE.md" : "交接"} 编辑区`, spellcheck: "false" }),
     ],
@@ -922,11 +870,11 @@ function destroyEditor() {
   if (activeView) { activeView.destroy(); activeView = null; }
 }
 
-function mountEditor(doc) {
+function mountEditor(doc, { focus = false } = {}) {
   const host = $("editor");
   if (!host) return;
   const kind = host.dataset.kind;
-  if (!doc.cm) { doc.cm = newEditorState(doc, kind); doc.cmMode = state.editMode; }
+  if (!doc.cm) doc.cm = newEditorState(doc, kind);
   destroyEditor();
   const view = new CM.EditorView({
     state: doc.cm,
@@ -937,17 +885,14 @@ function mountEditor(doc) {
       if (trs.some((tr) => tr.docChanged)) {
         // sliceDoc 用的是 lineSeparator（原文的换行符），toString() 一律用 \n。
         doc.buf = v.state.sliceDoc();
-        doc.previewHtml = null;
         updateDirtyMarks();
       }
     },
   });
-  if (doc.cmMode !== state.editMode) {
-    view.dispatch({ effects: modeCompartment.reconfigure(modeExtensions(state.editMode)) });
-    doc.cmMode = state.editMode;
-  }
   activeView = view;
-  view.focus();
+  if (focus) view.focus();
+  // 状态是上次留下的：失焦前就被销毁（例如点 wikilink 切走）时，「有焦点」要清掉。
+  else if (view.state.field(FOCUSED)) view.dispatch({ effects: setFocused.of(false) });
 }
 
 async function saveDoc(kind) {
@@ -970,13 +915,11 @@ async function reloadDoc(kind, { keepBuf = false } = {}) {
   const d = state.detail;
   const old = d.docs[kind];
   const fresh = await loadDoc(d.name, kind);
-  fresh.mode = old.mode;
   if (keepBuf) fresh.buf = old.buf;
   // 编辑器里的内容和新的 buf 一样（刚保存成功，或保留修改）时沿用编辑器状态，撤销栈和光标都不丢；
   // 否则按新内容重建。
   if (old.cm && old.cm.sliceDoc() === fresh.buf && lineSeparatorOf(old.text) === lineSeparatorOf(fresh.text)) {
     fresh.cm = old.cm;
-    fresh.cmMode = old.cmMode;
   }
   d.docs[kind] = fresh;
   await refreshInfo();
@@ -1399,12 +1342,12 @@ const SHORTCUTS = [
   ["j / k", "下一个 / 上一个员工"],
   ["/", "搜索员工（Enter 选第一个，Esc 退出）"],
   ["?", "打开本帮助"],
-  ["Ctrl/⌘ + E", "档案 / 交接：阅读 ⇄ 编辑（实时预览或源码，按上次的选择）"],
   ["Ctrl/⌘ + S", "保存档案 / 交接"],
   ["Ctrl/⌘ + B / I", "编辑区：加粗 / 斜体"],
   ["Ctrl/⌘ + Z / Shift + Z", "编辑区：撤销 / 重做"],
   ["Ctrl/⌘ + 点击", "实时预览：打开链接（只开 http / https）"],
   ["Tab / Shift + Tab", "编辑区：缩进 / 取消缩进（可多行）"],
+  ["Esc", "编辑区：退出编辑区（之后可用 j / k）"],
   ["Enter", "编辑区：列表项自动续行；空项回车结束列表"],
   ["Esc", "关闭弹层"],
 ];
@@ -1439,7 +1382,6 @@ async function boot() {
     const mod = e.ctrlKey || e.metaKey;
     const onDoc = DOC_KINDS.includes(state.tab) && state.detail && state.detail.docs && state.detail.docs[state.tab];
     if (mod && !e.altKey && onDoc && (e.key === "s" || e.key === "S")) { e.preventDefault(); saveDoc(state.tab); return; }
-    if (mod && !e.altKey && onDoc && (e.key === "e" || e.key === "E")) { e.preventDefault(); toggleReadEdit(); return; }
     if (mod || e.altKey) return;
     const t = e.target;
     // 编辑区（CodeMirror 是 contenteditable）里的按键不触发 j / k / / / ?。
