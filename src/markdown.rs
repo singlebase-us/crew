@@ -5,7 +5,9 @@
 //! Obsidian 式 `[[员工名]]` 改写成指向该员工的页内链接。
 
 use crate::home::StaffName;
-use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd,
+};
 
 /// 渲染 Markdown。输出是 HTML 片段，不含 `<html>` / `<body>`。
 pub fn render(text: &str) -> String {
@@ -18,7 +20,31 @@ pub fn render(text: &str) -> String {
     // 每个打开的链接 / 图片在栈里记一项：被去掉的（不输出起止标签）记 `Dropped`，
     // 改写成 wikilink 的记 `Wiki`（结束时手工输出 `</a>`），其余原样输出。
     let mut stack: Vec<Kept> = Vec::new();
+    let mut table = TableCells::default();
     let events = Parser::new_ext(text, options).filter_map(|event| match event {
+        // 表格单元格自己输出，见 `TableCells`。
+        Event::Start(Tag::Table(aligns)) => {
+            table = TableCells {
+                aligns: aligns.clone(),
+                ..TableCells::default()
+            };
+            Some(Event::Start(Tag::Table(aligns)))
+        }
+        Event::Start(Tag::TableHead) => {
+            table.in_head = true;
+            table.col = 0;
+            Some(Event::Start(Tag::TableHead))
+        }
+        Event::End(TagEnd::TableHead) => {
+            table.in_head = false;
+            Some(Event::End(TagEnd::TableHead))
+        }
+        Event::Start(Tag::TableRow) => {
+            table.col = 0;
+            Some(Event::Start(Tag::TableRow))
+        }
+        Event::Start(Tag::TableCell) => Some(Event::InlineHtml(table.open())),
+        Event::End(TagEnd::TableCell) => Some(Event::InlineHtml(table.close())),
         // 原始 HTML 块显示成代码块，行内 HTML 显示成普通文本：都只转义，不渲染。
         Event::Start(Tag::HtmlBlock) => Some(Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))),
         Event::End(TagEnd::HtmlBlock) => Some(Event::End(TagEnd::CodeBlock)),
@@ -70,6 +96,37 @@ pub fn render(text: &str) -> String {
     html
 }
 
+/// 表格单元格的起止标签。pulldown-cmark 会把对齐写成 `style="text-align: …"`，网页的 CSP
+/// （`style-src` 不含 `'unsafe-inline'`）会拦掉行内 style、对齐就丢了；这里改成 `al-*` 类，
+/// 由 app.css 定义。不能在生成的 HTML 上做字符串替换：代码块里用户写的 `style="…"` 不转义引号。
+#[derive(Default)]
+struct TableCells {
+    aligns: Vec<Alignment>,
+    in_head: bool,
+    col: usize,
+}
+
+impl TableCells {
+    fn tag(&self) -> &'static str {
+        if self.in_head { "th" } else { "td" }
+    }
+
+    fn open(&self) -> CowStr<'static> {
+        let class = match self.aligns.get(self.col) {
+            Some(Alignment::Left) => " class=\"al-left\"",
+            Some(Alignment::Center) => " class=\"al-center\"",
+            Some(Alignment::Right) => " class=\"al-right\"",
+            Some(Alignment::None) | None => "",
+        };
+        CowStr::from(format!("<{}{class}>", self.tag()))
+    }
+
+    fn close(&mut self) -> CowStr<'static> {
+        self.col += 1;
+        CowStr::from(format!("</{}>", self.tag()))
+    }
+}
+
 enum Kept {
     Plain,
     Wiki,
@@ -105,6 +162,22 @@ mod tests {
         assert!(html.contains("type=\"checkbox\""), "{html}");
         assert!(html.contains("<del>old</del>"), "{html}");
         assert!(html.contains("footnote-definition"), "{html}");
+    }
+
+    #[test]
+    fn table_alignment_uses_class_not_inline_style() {
+        let html = render("| a | b | c | d |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |\n");
+        assert!(!html.contains("style="), "{html}");
+        assert!(html.contains("<th class=\"al-left\">a</th>"), "{html}");
+        assert!(html.contains("<th class=\"al-center\">b</th>"), "{html}");
+        assert!(html.contains("<td class=\"al-right\">3</td>"), "{html}");
+        assert!(html.contains("<td>4</td>"), "{html}");
+        // 用户写的原始 HTML 里的 style 仍然只是转义后的文本。
+        let raw = render("<p style=\"text-align: left\">x</p>\n");
+        assert!(
+            raw.contains("&lt;p style=\"text-align: left\"&gt;"),
+            "{raw}"
+        );
     }
 
     #[test]
