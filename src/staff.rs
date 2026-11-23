@@ -3,8 +3,10 @@
 //! CLI 与 `crew serve` 共用这里的函数，保证网页接口和 `--json` 输出是同一份结构。
 
 use crate::error::{Error, Result};
-use crate::handoff;
+use crate::handoff::{self, Written};
+use crate::hire::Hired;
 use crate::home::{CrewHome, StaffName, StaffPaths};
+use crate::memlog::Log;
 use crate::memory::{self, Memory};
 use crate::profile::{Agent, Profile, Scope};
 use crate::project::Project;
@@ -132,6 +134,64 @@ pub fn memory_json(memory: &Memory, project: &Project, all: bool) -> Value {
         })
         .collect();
     Value::Array(rows)
+}
+
+/// `crew mem <name> log --json -n <n>`：最近 `n` 条（`0` 为全部），每条加 `undone`。
+pub fn memory_log_json(log: &Log, n: usize) -> Result<Value> {
+    let undone = log.undone();
+    let skip = if n == 0 {
+        0
+    } else {
+        log.records.len().saturating_sub(n)
+    };
+    let mut rows = Vec::new();
+    for r in &log.records[skip..] {
+        let mut value = serde_json::to_value(r).map_err(json_error)?;
+        if let Value::Object(map) = &mut value {
+            map.insert(
+                "undone".to_owned(),
+                Value::Bool(undone.contains(r.op.as_str())),
+            );
+        }
+        rows.push(value);
+    }
+    Ok(Value::Array(rows))
+}
+
+/// `crew handoff --json`。
+pub fn handoff_written_json(written: &Written, project_key: &str) -> Value {
+    json!({
+        "project": project_key,
+        "path": written.path.as_ref().map(|p| p.display().to_string()),
+        "prev": written.prev.as_ref().map(|p| p.display().to_string()),
+        "chars": written.chars,
+        "written": written.written,
+        "cleared": written.cleared,
+        "rotated": written.rotated,
+    })
+}
+
+/// `crew hire --json`。
+pub fn hired_json(hired: &Hired) -> Value {
+    let files: Vec<String> = hired
+        .files
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    json!({
+        "name": hired.profile.name,
+        "title": hired.profile.title,
+        "agent": agent_name(hired.profile.agent),
+        "scope": scope_name(hired.profile.scope),
+        "files": files,
+    })
+}
+
+pub fn json_error(e: serde_json::Error) -> Error {
+    Error::invalid(
+        format!("序列化 JSON 失败：{e}"),
+        "这是 crew 的内部错误，请带上触发它的请求或命令报告问题",
+    )
 }
 
 /// PROFILE.md 原文；文件不存在返回 `None`。

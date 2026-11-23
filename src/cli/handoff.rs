@@ -55,15 +55,7 @@ fn read_source(from: &str) -> crew::Result<String> {
 
 fn emit(written: &Written, project_key: &str, json: bool) -> crew::Result<()> {
     if json {
-        let value = serde_json::json!({
-            "project": project_key,
-            "path": written.path.as_ref().map(|p| p.display().to_string()),
-            "prev": written.prev.as_ref().map(|p| p.display().to_string()),
-            "chars": written.chars,
-            "written": written.written,
-            "cleared": written.cleared,
-            "rotated": written.rotated,
-        });
+        let value = crew::staff::handoff_written_json(written, project_key);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
                 format!("序列化 JSON 失败：{e}"),
