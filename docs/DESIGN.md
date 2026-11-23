@@ -2,7 +2,7 @@
 
 crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr 的团队层**：herdr 管终端和进程，crew-rs 管员工是谁、会什么、记得什么、怎么上岗。命令行入口是 `crew`。
 
-状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）；同日按 W0 实测改为系统提示写临时文件传参（新增第 17 条，改写第 16 条与「目录」一节的系统提示规则，用户决定）。
+状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）；同日按 W0 实测定下原生 Windows 上的系统提示传法（新增第 17 条，改写第 16 条与「目录」一节的系统提示规则，用户决定）；2026-11-24 定下 codex 在原生 Windows 上按命令行长度放行（改写第 16 条，用户决定）。
 
 架构图（一图一文件）：[入口](arch/01-entry.md) · [库往下：数据与进程](arch/02-lib-data-process.md) · [部署](arch/03-deploy.md) · [网页改记忆](arch/04-flow-edit-memory.md) · [桌面外壳启动](arch/05-flow-desktop-start.md)
 
@@ -23,8 +23,8 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 13. **网页只监听 127.0.0.1。** 启动时生成随机 token，打印在 URL 里（首次访问后换成 HttpOnly cookie）；每个请求校验 token、`Host`、`Origin`，写请求另有同源和自定义头校验。写操作走库里已有的锁、凭据扫描和日志，命中凭据不回显原文。
 14. **crew 必须和数据、hc 在同一个系统里运行。** 浏览器或桌面外壳可以在别处（例如 Windows 上的外壳访问 WSL2 里的 `crew serve`），但不跨文件系统直接读写 `~/.crew`：9P（`\\wsl.localhost`）上文件锁和原子替换都不可靠（cc-switch 在这条路径上遇到过 `ReplaceFileW` 错误 50、SQLite 拿不到锁）。
 15. **桌面 App 只是外壳。** 放在本仓库 `desktop/`（独立 crate），负责窗口、托盘、更新、选运行位置（本机 / 某个 WSL 发行版）；启动 `crew serve --port 0 --no-open`，用 WebView 打开它在 stdout 打印的地址。外壳不含业务逻辑，不依赖库 crate `crew`，也不读写 `~/.crew`。
-16. **支持的平台**：Linux、macOS、Windows 原生、Windows + WSL2。原生 Windows 的数据目录是 `%USERPROFILE%\.crew`；同一台机器上原生和 WSL 是两份独立数据，外壳让用户选，不做同步。**codex 员工暂不支持原生 Windows**：codex 没有读提示文件的参数，系统提示只能走 argv，而 Windows 整条命令行只有 32767 个 UTF-16 码元（W0 实测单参数约 32 KB）；原生 Windows 上招聘、上岗 codex 员工会被拒绝，`crew agents` 和 `crew lint` 标明，codex 员工在 WSL2 里用。
-17. **系统提示写临时文件，argv 只传路径。** pi、claude 的系统提示在所有平台上都写进系统临时目录下 crew 的私有子目录（只有当前用户能读写），argv 只传文件路径；codex 仍以文本参数传（第 16 条）。写之前过凭据扫描，命中就拒绝、什么都不写。文件的寿命跟实例走：实例结束后由下一次 `crew run` 清理（前台交互模式在 Windows 上由 crew 在 agent 退出后立即删除）。它不是上岗产物（第 10 条），也不放进 `~/.crew` 或项目目录（第 4 条）。由 PLAN §4.11 的 W1a 实现；在此之前代码仍把系统提示以文本参数传。
+16. **支持的平台**：Linux、macOS、Windows 原生、Windows + WSL2。原生 Windows 的数据目录是 `%USERPROFILE%\.crew`；同一台机器上原生和 WSL 是两份独立数据，外壳让用户选，不做同步。**codex 员工在原生 Windows 上按长度放行**：codex 没有读提示文件的参数，系统提示只能走 argv，而 Windows 整条命令行只有 32767 个 UTF-16 码元（W0 实测单参数约 32 KB）。原生 Windows 上可以招聘 codex 员工；上岗时整条命令行在预算（30000 个 UTF-16 码元）以内就照常启动，超出就拒绝（exit 1，提示去 WSL2 里用或精简记忆、交接），**绝不截断**系统提示；`crew lint` 只在按当前目录算出的启动命令行超预算时报告。
+17. **原生 Windows 上，pi、claude 的系统提示写临时文件，argv 只传路径；其他平台仍以文本参数传。** 文件放在 `%TEMP%\crew\`，靠用户临时目录的权限只给当前用户读写；`%TEMP%` 不在用户目录下时在 stderr 警告，照常启动。写之前过凭据扫描，命中就拒绝、什么都不写。文件的寿命跟实例走：实例结束后由下一次 `crew run` 清理（前台交互模式由 crew 在 agent 退出后立即删除）。它不是上岗产物（第 10 条），也不放进 `~/.crew` 或项目目录（第 4 条）。Linux、macOS（含 WSL2）的传法、argv 和 `--dry-run` 输出都不变；codex 在所有平台都以文本参数传（第 16 条）。由 PLAN §4.11 的 W1b 实现。
 
 ### 第 1、12–17 条的验证方式
 
@@ -37,8 +37,8 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 13 只监听 127.0.0.1 + 校验 | `tests/serve_api.rs`：`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`；`tests/serve_write.rs`：`write_without_origin_rejected`、`write_without_custom_header_rejected`、`memory_secret_refused_without_echo`；`serve::guard::tests::*` |
 | 14 不跨文件系统读写数据 | 外壳源码里没有数据目录路径：`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出（D1 验收） |
 | 15 外壳不含业务逻辑 | `cargo tree -p crew-desktop -e normal --prefix none --format '{p}' \| grep '^crew-rs '` 无输出（外壳不依赖库 crate）；外壳拉起的命令行在 D1 测试里断言完整 argv |
-| 16 支持的平台 | Linux：根目录三条检查命令；Windows 原生：W1 验收（PLAN §4.11：在 WSL 里交叉编译 `x86_64-pc-windows-gnu`，`cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` exit 0，`bash scripts/win-test.sh` 把 `cargo test --no-run` 的测试二进制拷到 Windows 临时目录运行全绿；`home::tests` 有 `%USERPROFILE%\.crew` 用例）；codex 不支持原生 Windows：`agent::tests::codex_unsupported_on_windows`（Linux 上也跑的纯函数测试）和 Windows 上的 `cli_hire::codex_refused_on_windows`、`cli_run::codex_refused_on_windows_no_hc_call`、`cli_lint::reports_codex_on_windows`；WSL2：D1 在 Windows 上实际打开一次（截图）；macOS：暂无专门验证，见 PLAN §4.0。真实 agent 在原生 Windows 上上岗不在 W1 验证范围（见「以后再说」） |
-| 17 系统提示写临时文件 | PLAN §3.6 的测试：`promptfile::tests::*`（目录 0700、文件 0600、拒绝符号链接和别人的目录、清理规则）、`cli_run::secret_in_prompt_refused_no_file_no_hc_call`、`cli_run::hc_failure_removes_prompt_file`、`agent::pi::tests::argv_exact` / `agent::claude::tests::argv_exact`（argv 里是路径不是原文）；W1 的 `scripts/e2e-run.sh` 检查文件在实例结束后的下一次 `crew run` 被删 |
+| 16 支持的平台 | Linux：根目录三条检查命令；Windows 原生：W1 验收（PLAN §4.11：在 WSL 里交叉编译 `x86_64-pc-windows-gnu`，`cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` exit 0，`bash scripts/win-test.sh` 把 `cargo test --no-run` 的测试二进制拷到 Windows 临时目录运行全绿；`home::tests` 有 `%USERPROFILE%\.crew` 用例）；codex 在原生 Windows 上按长度放行：`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`lint::tests::codex_windows_budget_reported_only_when_over`（Linux 上也跑的纯函数测试），Windows 上的 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`、`cli_lint::reports_codex_over_windows_budget`；WSL2：D1 在 Windows 上实际打开一次（截图）；macOS：暂无专门验证，见 PLAN §4.0。真实 agent 在原生 Windows 上上岗不在 W1 验证范围（见「以后再说」） |
+| 17 原生 Windows 上系统提示写临时文件 | PLAN §3.6 的测试：`agent::tests::prompt_file_only_for_pi_claude_on_windows`、`promptfile::tests::*`（文件名、清理规则、`%TEMP%` 警告，纯函数，Linux 上也跑）；Windows 上的 `cli_run::windows_pi_prompt_file_matches_system_prompt`、`cli_run::windows_secret_in_prompt_refused_no_file_no_hc_call`、`cli_run::windows_hc_failure_removes_prompt_file`；Linux 不变：现有 `agent::pi::tests::argv_exact`、`agent::claude::tests::argv_exact`、`cli_run::*` 的期望值不改，另加 `cli_run::linux_run_writes_no_prompt_file`；`scripts/win-e2e.sh` 用真实 hc.exe 检查文件在实例结束后的下一次 `crew run` 被删 |
 
 ## 目录
 
@@ -55,7 +55,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     handoffs/<project-key>.md     按项目的交接
 ```
 
-系统提示：上岗时由 crew 现算，不进 `~/.crew`、不进项目目录（第 4、10 条）。pi、claude 写成系统临时目录下的私有文件（unix：`$TMPDIR/crew-<uid>/`，目录 0700、文件 0600；Windows：`%TEMP%\crew\`，要求 `%TEMP%` 在用户目录下），argv 只传路径；codex 以文本参数传。文件名、写入顺序和清理规则见 PLAN §3.6。
+系统提示：上岗时由 crew 现算，不进 `~/.crew`、不进项目目录（第 4、10 条）。Linux、macOS（含 WSL2）以文本参数传给 agent。原生 Windows 上 pi、claude 写成 `%TEMP%\crew\` 下的文件，argv 只传路径（第 17 条）；codex 在所有平台都以文本参数传。文件名、写入顺序和清理规则见 PLAN §3.6。
 
 `project-key`：当前目录所在 git 仓库根路径的规范化形式（例如 `home-p3g4s-habimotion`）。
 
@@ -103,7 +103,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 
 | 能力 | pi | claude | codex |
 |---|---|---|---|
-| 档案 + 记忆 + 交接进系统提示 | `--append-system-prompt <提示文件路径>` | `--append-system-prompt-file <提示文件路径>` | `-c developer_instructions=<文本>`（原生 Windows 不支持） |
+| 档案 + 记忆 + 交接进系统提示 | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt <提示文件路径>` | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt-file <提示文件路径>` | `-c developer_instructions=<文本>`（原生 Windows 上整条命令行超预算时拒绝上岗） |
 | 固定 skill（追加） | 每个 `--skill <dir>` | `--plugin-dir <插件目录>` | 不传参数；只允许 codex 本来就扫描的目录里的 skill |
 | 运行中改提示 / 工具 | pi 扩展 | 不支持 | 不支持 |
 | 记忆工具 | `crew mcp` 或 pi 扩展 | `crew mcp` | `crew mcp` |
@@ -133,4 +133,4 @@ pinned = false                    # true 时员工不能改，只有人能改
 
 ## 以后再说
 
-任务分级（`crew ask`）；`crew request` 申请帮手；从 teamup 迁移现有员工；字体打包进二进制；原生 Windows 和 WSL 两份数据之间的迁移 / 同步；codex 员工在原生 Windows 上上岗（等 codex 有读提示文件的参数，或实测 `model_instructions_file` 配置键之后再议）；在原生 Windows 上实测真实 pi / claude 上岗（W1 只验证编译和测试，Windows 上没有装这三个 agent）；网页全文搜索的持久索引（现在的 `/` 只过滤员工列表；做全文搜索时，第一版在内存里按 mtime 重读，不落盘索引）。
+任务分级（`crew ask`）；`crew request` 申请帮手；从 teamup 迁移现有员工；字体打包进二进制；原生 Windows 和 WSL 两份数据之间的迁移 / 同步；原生 Windows 上超出命令行预算的 codex 员工（等 codex 有读提示文件的参数，或实测 `model_instructions_file` 配置键之后再议）；Linux / macOS 也改成文件传参（现在系统提示原文会出现在 `/proc/<pid>/cmdline`、`ps` 和 `hc get` 的 argv 里，见 PLAN §4.11 风险）；在原生 Windows 上实测真实 pi / claude 上岗（W1 只验证编译和测试，Windows 上没有装这三个 agent）；网页全文搜索的持久索引（现在的 `/` 只过滤员工列表；做全文搜索时，第一版在内存里按 mtime 重读，不落盘索引）。
