@@ -166,6 +166,11 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 - 员工名：`^[a-z][a-z0-9_-]{0,15}$`，必须和目录名一致。
 - 记忆 id：4 位小写 hex，同一员工内唯一，随机生成，冲突就重新生成。
 - project-key 与项目根按 Q1：`git rev-parse --path-format=absolute --git-common-dir` 取主仓库根，所以各 worktree 共用同一个 key。不在 git 仓库里时用 cwd 本身，并在 stderr 警告。规范化规则：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，分量之间用 `-` 连接。交接文件第一行写 `<!-- crew:project <绝对路径> -->`，读取时如果路径对不上（key 撞了），就拒绝注入并报错。
+- **原生 Windows 上的规则**（W1a，§4.11 第 9 项）。上面的 unix 规则在 Linux / macOS（含 WSL2）上一字不变；下面只在原生 Windows 上生效。原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），两边的 key 不需要互通。
+  - **项目根的写法**：git 在 Windows 上返回 `C:/Users/u/app`，`canonicalize` 返回 `\\?\C:\Users\u\app`。项目根统一成「去掉 `\\?\` 前缀、分隔符用 `\`」的普通写法：`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share\…` → `\\srv\share\…`；盘符大写。交接文件第一行、`--json` 里的 `root` 都用这个写法。
+  - **project-key**：在上面的写法上按分量计算。盘符记为一个分量（只有字母，`C:` → `c`）；UNC 路径以 `unc`、服务器名、共享名三个分量开头；之后的分量照 unix 规则换字符；`/` 和 `\` 都算分隔符；**整个 key 转成 ASCII 小写**（NTFS 默认不区分大小写，`c:\users\U\App` 与 `C:\Users\u\app` 是同一目录，必须同一个 key）。例：`C:\Users\u\my app` → `c-users-u-my_app`；`D:\` → `d`；`\\srv\share\x` → `unc-srv-share-x`。盘符 key 的第一段是单个字母、UNC 的是 `unc`，两者不会相撞；不同盘的同名目录也不会相撞（unix 规则直接套用会丢掉盘符）。`\\.\` 设备路径不是项目目录，按普通字符处理即可，不专门支持。
+  - **路径匹配**（profile 的 `projects`、记忆的 `project`、交接第一行的核对）：两边先按上面的写法规范化（去 `\\?\`、`/` 与 `\` 等价），再逐分量比较，**忽略 ASCII 大小写**；`*` 分量的含义不变。`projects` 里写 `C:/a/*`、`c:\a\*` 都可以；`/a` 这类没有盘符的路径在 Windows 上不是绝对路径，按现有校验拒绝。
+  - **与现有 unix key 的兼容**：unix 上的计算和匹配不变，已有交接文件名、hc label 不受影响。Windows 规则写成平台从参数传入的纯函数，Linux 的 `cargo test` 里也测（`project::tests::windows_key_drive_unc_and_case`、`project::tests::windows_paths_match_ignoring_case_and_separator`、`project::tests::windows_root_strips_verbatim_prefix`）。
 
 ### 3.4 上岗参数（`crew run`）
 
