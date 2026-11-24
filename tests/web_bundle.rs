@@ -11,6 +11,7 @@
 const INDEX_HTML: &str = include_str!("../web/dist/index.html");
 const APP_JS: &str = include_str!("../web/dist/app.js");
 const APP_CSS: &str = include_str!("../web/dist/app.css");
+const LICENSES: &str = include_str!("../web/LICENSES.txt");
 
 #[test]
 fn index_html_loads_external_js_and_css() {
@@ -81,4 +82,22 @@ fn app_js_bundles_codemirror() {
         "app.js 里应该有 Markdown 的语法高亮（HighlightStyle 的类名在 app.css 里）"
     );
     assert!(!APP_CSS.is_empty(), "app.css 不能是空的");
+}
+
+/// 打包器把版权注释删掉了，MIT 要求随分发带上声明：`make web` 会从模块图收集
+/// 打进产物的包，把许可证原文写进 `web/LICENSES.txt`（入库）。这里只确认几个
+/// 关键包在里面，防止有人把生成插件去掉后悄无声息地丢了许可声明。
+#[test]
+fn licenses_cover_bundled_packages() {
+    for pkg in [
+        "react@",
+        "react-dom@",
+        "@codemirror/view@",
+        "@lezer/markdown@",
+    ] {
+        assert!(
+            LICENSES.contains(&format!("==== {pkg}")),
+            "web/LICENSES.txt 缺少 {pkg} 的许可证原文（改完依赖要重新 make web）"
+        );
+    }
 }

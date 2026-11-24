@@ -121,6 +121,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 - 产物文件名固定：`web/dist/index.html`、`web/dist/app.js`（单 chunk）、`web/dist/app.css`。`src/serve/` 仍然用 `include_str!` 嵌这三个文件，所以主 crate 不新增任何依赖。
 - **不放宽 CSP**：`build.modulePreload.polyfill = false`、不拆 chunk，产物里没有内联 `<script>`；`web/index.html` 只引用 `module` 脚本。`tests/web_bundle.rs` 检查 `web/dist/index.html` 里每个 `<script>` 都有 `src`、没有 `style=` 属性，防止升级 Vite 后悄悄带回内联脚本。
 - `cargo test` 不联网、不跑 pnpm：它只读已经构建好的 `web/dist/`。`make web` 是唯一访问 npm registry 的地方。
+- **许可证随产物一起分发**：打包器会把版权注释删掉，而 React、CodeMirror 等全是 MIT（要求随分发带上声明）。`web/vite.config.ts` 里的 `crew-licenses` 插件在 `generateBundle` 时从模块图取打进产物的包，把各自的 LICENSE 原文写进 `web/LICENSES.txt`（入库，改依赖后 `make web` 自动重写）。`tests/web_bundle.rs::licenses_cover_bundled_packages` 确认关键包在里面，防止有人去掉插件后悄悄丢掉声明。
 
 **token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 现在直接报错并给提示；W1a（§4.11）在 Windows 上接 `BCryptGenRandom`（`BCRYPT_USE_SYSTEM_PREFERRED_RNG`），放进下面的 `src/sys.rs`，仍不引入 `getrandom`。
 
@@ -1149,6 +1150,7 @@ web/
     shell/                 顶栏、左栏（在岗实例树 + 员工列表）、主区域、主题、toast、对话框、确认框、lint 徽章
     pages/                 每个页面一个文件（含占位）
     editor/                CodeMirror 封装 + nonce
+  LICENSES.txt             打进产物的每个 npm 包的许可证原文（入库，make web 生成）
   dist/                    产物（不入库，`include_str!`）
 desktop/ui/                同一个 pnpm 项目的第二入口
   index.html  vite.config.ts（base `./`，outDir dist）  src/main.ts  src/app.css

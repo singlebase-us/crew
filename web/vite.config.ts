@@ -1,4 +1,6 @@
-import { defineConfig } from "vite";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 // 产物必须是固定文件名：`src/serve/` 用 include_str! 嵌入 dist 下的 index.html / app.js /
@@ -9,9 +11,62 @@ import react from "@vitejs/plugin-react";
 const crewServe = process.env.CREW_SERVE ?? "http://127.0.0.1:7878";
 const crewToken = process.env.CREW_TOKEN ?? "";
 
+// 许可证文件名各家不一：LICENSE、LICENSE.md、LICENCE、LICENSE-MIT。
+const LICENSE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENSE-MIT"];
+
+/**
+ * 把打进产物的每个 npm 包的许可证原文写到 `web/LICENSES.txt`（PLAN §2）。
+ *
+ * 打包器会连版权注释一起删掉，而 MIT 要求随分发带上声明；包名从渲染后的 chunk 取，
+ * 不会漏也不会多，改依赖后 `make web` 自动更新。产物入库、内容只取决于依赖，
+ * 同一份 lockfile 生成的字节完全相同。
+ */
+function licenses(): Plugin {
+  return {
+    name: "crew-licenses",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      // 只算真正进了产物的模块：`getModuleIds()` 含被 tree-shaking 剪掉的（例如 lang-markdown
+      // 顶层 import 的 lang-html），chunk.modules 才是渲染后的集合。
+      // 模块 id 是解析后的真实路径，pnpm 的传递依赖在 .pnpm/<name>@<ver>/node_modules/<name>/ 下，
+      // 顶层 node_modules 里没有，所以包的目录直接从 id 里切，而不是拼 root/node_modules/<name>。
+      const dirs = new Map<string, string>();
+      const ids = Object.values(bundle).flatMap((out) => (out.type === "chunk" ? Object.keys(out.modules) : []));
+      for (const id of ids) {
+        const at = id.lastIndexOf("node_modules/");
+        if (at < 0) continue;
+        const parts = id.slice(at + "node_modules/".length).split("/");
+        const first = parts[0];
+        if (first === undefined || first === "") continue;
+        const name = first.startsWith("@") ? `${first}/${parts[1] ?? ""}` : first;
+        dirs.set(name, `${id.slice(0, at)}node_modules/${name}`);
+      }
+      const entries = [...dirs.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, dir]) => {
+        const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+          version: string;
+          license?: string;
+        };
+        const file = LICENSE_FILES.map((f) => join(dir, f)).find((f) => {
+          try {
+            readFileSync(f);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        if (file === undefined) throw new Error(`${name}@${meta.version} 没有 LICENSE 文件`);
+        return { name, version: meta.version, license: meta.license ?? "?", text: readFileSync(file, "utf8").trimEnd() };
+      });
+      const parts = ["web/dist/app.js 打包了下列 npm 包，各自的许可证原文如下。\n"];
+      for (const e of entries) parts.push(`==== ${e.name}@${e.version}（${e.license}）====\n\n${e.text}\n`);
+      writeFileSync(join(import.meta.dirname, "LICENSES.txt"), parts.join("\n"));
+    },
+  };
+}
+
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [react()],
+  plugins: [react(), licenses()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

@@ -10,7 +10,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `src/main.rs`、`src/cli/` | CLI 薄壳 | 只做解析参数 → 调库 → 格式化输出，不写业务判断 |
 | `src/mcp/` | stdio MCP 薄壳 | 同上；工具实现只调用库函数 |
 | `src/serve/` | `crew serve` 的 HTTP 薄壳（PLAN §4.6–§4.9） | 同上；只做安全校验、路由、序列化，接口 JSON 复用对应命令的 `--json` 结构；每个请求先过 `serve::guard`，只绑 127.0.0.1 |
-| `web/` | 内嵌前端（Vite + React + TypeScript；`src/` 是源码，`dist/` 是产物、不入库、由 `include_str!` 嵌入） | 构建走 `make web`（pnpm）；产物文件名固定（`app.js` / `app.css` / `index.html`）；CSP 不放宽：无内联脚本 / 样式、无 CDN、不拆 chunk、不用 `innerHTML`；源码结构与三人分工见 `docs/PLAN.md` §4.14 |
+| `web/` | 内嵌前端（Vite + React + TypeScript；`src/` 是源码，`dist/` 是产物、不入库、由 `include_str!` 嵌入） | 构建走 `make web`（pnpm）；产物文件名固定（`app.js` / `app.css` / `index.html`）；CSP 不放宽：无内联脚本 / 样式、无 CDN、不拆 chunk、不用 `innerHTML`；`web/LICENSES.txt` 由 `make web` 从模块图生成、入库，不手改；源码结构与三人分工见 `docs/PLAN.md` §4.14 |
 | `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12） | 只管窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew`。`desktop/ui/` 是同一个 pnpm 项目的第二个 Vite 入口，产物 `ui/dist/` 不入库，由 `tauri.conf.json` 的 `frontendDist` 指向 |
 | `package.json`、`pnpm-lock.yaml`、`tsconfig.json`（仓库根） | 前端的 pnpm 项目与类型检查配置 | 新增前端依赖先写 `docs/PLAN.md` §2，再改 `package.json`；`pnpm-lock.yaml` 必须和 `package.json` 一起提交；`packageManager` 锁 pnpm 版本；`node_modules/` 不入库 |
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
