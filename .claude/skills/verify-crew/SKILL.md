@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.0.0
+version: 1.1.0
 ---
 
 # 验证 crew-rs
@@ -13,7 +13,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 - **CLI**（`target/debug/crew …`）是主要 surface，也是唯一能覆盖全部功能的地方。
 - **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、编辑 profile、记忆、交接、lint 徽章、Skill 安装在网页上都能走完整用户路径。
 
-`desktop/` 的 Tauri 外壳**本 skill 不驱动**（需要窗口系统与 webkit2gtk，且只是 serve 的壳），只在 `references/features/README.md` 里登记。
+`desktop/` 的 Tauri 外壳**不经过 `crew-verify`**（要真窗口和 Windows）：在 WSL2 里通过 `powershell.exe` 调 `scripts/windows/*.ps1` 在宿主 Windows 上安装、点按钮、截图、查进程，步骤见 `references/features/desktop.md`。它依赖的 `crew serve --exit-on-stdin-close` 在 Linux 上用 CLI 验证（`references/features/serve.md`）。
 
 ## 目录
 
@@ -23,7 +23,8 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 ├── references/features/          ← Feature Map：一个功能一个文件，README 是索引
 └── scripts/
     ├── crew-verify               ← 启动器：隔离环境、serve、CLI 驱动、清理
-    └── web.mjs                   ← 常驻 Playwright 会话 + 一步一个动作的客户端
+    ├── web.mjs                   ← 常驻 Playwright 会话 + 一步一个动作的客户端
+    └── windows/                  ← 桌面外壳实机验证：install / run / ui / shot / procs / uninstall.ps1
 ```
 
 **谁读这个目录**：Claude Code 直接读项目里的 `.claude/skills/`；pi 原生只读 `~/.agents/skills/` 和项目 `.agents/skills/`，所以要显式挂上这个 skill——二选一：
@@ -50,6 +51,8 @@ cd <仓库根>
 ```
 
 `--evidence` 可省（默认 `<run>/evidence`）；给了就建在指定位置，cleanup 不会碰它。
+
+只想要一个环境手工看看：`make verify`（= launch + doctor，run 目录默认 `$TMPDIR/crew-verify/make`，可用 `RUN=<目录>` 改），用完 `make verify-stop`。同一个 `RUN` 不能 launch 两次，先 stop。
 
 `launch` 做这些事（每一步失败都会打印原因和提示，退出码 1=环境/校验、3=构建或外部程序）：
 
@@ -205,4 +208,11 @@ crew-verify stop
 
 `references/features/README.md` 是索引：员工页、招聘/归档、记忆、交接、lint、Skill 安装，各一个文件，写明用户视角的入口、驱动命令、可观察的终态和坑。**地图列了多个入口时，只驱动一个不算完整证明**；没有对应入口的证据就在报告里写“未驱动”。
 
-`desktop/` 的 Tauri 外壳只登记未驱动：它只负责窗口、托盘、选运行位置和启动 `crew serve --port 0 --no-open`（PLAN §4.12），行为等价于本 skill 的 Launch。
+`desktop.md` 是 Windows 实机步骤，不走 `crew-verify`；`serve.md` 覆盖外壳依赖的 serve 生命周期（token、`--exit-on-stdin-close`、父进程被 `kill -9`）。
+
+## 相关的 make 目标
+
+- `make check`：提交前三条；`make check-all`：再加两边的 Windows 交叉 clippy 和桌面外壳三条，合并前用。
+- `make verify` / `make verify-stop`：见 Launch。
+- `make desktop-installer`：出 `target/installer/crew-<版本>-x64-setup.exe`，`desktop.md` 的输入。
+- `make desktop-win MODE=release`：只要外壳 exe、不要安装包时用（release 不弹控制台窗口）。

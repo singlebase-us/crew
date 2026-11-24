@@ -46,8 +46,9 @@
 | 交接 | `handoff.md` | 员工页「交接」标签 / `crew handoff` | 已驱动（网页 + CLI） |
 | lint | `lint.md` | 顶栏 `#lint-badge`（有问题才出现）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 已驱动 |
 | Skill 安装 | `skills.md` | 顶栏 `Skill` / `crew skills` | 已驱动（单行安装） |
-| 桌面外壳 | 本文件末尾 | `desktop/`（Tauri） | 未驱动 |
+| serve 生命周期 | `serve.md` | `crew serve`（token、`--exit-on-stdin-close`） | 已驱动（Linux CLI） |
+| 桌面外壳 | `desktop.md` | `setup.exe` → 选择页 → 「启动」 | Windows 实机，`crew-verify` 不驱动，用 `scripts/windows/*.ps1` |
 
-## 桌面外壳（未驱动）
+## 桌面外壳
 
-`desktop/` 是 Tauri 外壳（PLAN §4.12）：只负责窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`，不含业务判断，不读写 `~/.crew`。验证它的等价行为就是本 skill 的 Launch + 网页驱动；要在真窗口里验证，得在 Windows/macOS 上构建桌面端，并另写驱动方式（当前仓库没有桌面端 E2E）。
+`desktop/` 不经过 `crew-verify launch`：要真窗口和 Windows。安装包、选择页、本机自带 crew、WSL 自动探测、强杀无残留的验证步骤与 PowerShell 辅助脚本见 `desktop.md`。外壳依赖的 `crew serve --exit-on-stdin-close` 在 Linux 上就能验证，见 `serve.md`。

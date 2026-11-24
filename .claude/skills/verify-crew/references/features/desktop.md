@@ -1,0 +1,52 @@
+# 桌面外壳（Windows 实机）
+
+`desktop/` 是 Tauri 外壳（DESIGN 第 15 条，PLAN §4.12）：用户装一个 `setup.exe`，打开后只选运行位置（本机 / WSL 发行版）点「启动」，外壳找到 crew、启动 `crew serve --port 0 --no-open --exit-on-stdin-close`，用 WebView 打开它打印的地址。本机模式用安装目录里自带的 `crew.exe`；WSL 模式在发行版里自动探测 crew-rs（登录 shell 的 PATH，再查 `~/.cargo/bin`、`~/.local/bin`、`/usr/local/bin`、`/usr/bin`，用 `serve --help` 排除没有 `serve` 的旧版和 Python 版），结果缓存在外壳配置的 `found` 里。路径和工作目录收在默认折叠的「高级」里，手填 = 固定使用。
+
+这一块**不能用 `crew-verify launch` 驱动**：它要真窗口和 Windows。在 WSL2 里的 Linux 仓库上，通过 `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` 调本目录的 `scripts/windows/*.ps1` 在宿主 Windows 上操作。
+
+## Sub-features
+
+- `desk-install` `setup.exe /S /D=<目录>`：exit 0；目录里有 `crew-desktop.exe`、`crew.exe`、`WebView2Loader.dll`、`uninstall.exe`；开始菜单 `crew.lnk`；HKCU 卸载项 `dev.herdrcrew.desktop`。
+- `desk-chooser` 全新配置打开：只有运行位置与「启动」，「高级」折叠。
+- `desk-native` 本机模式不填路径点「启动」→ 员工页；stderr `使用 …\crew.exe（Bundled）`。
+- `desk-reopen` 有保存的选择时再次打开直接进员工页。
+- `desk-wsl-detect` WSL 模式不填路径 → 探测到 crew-rs 进员工页（stderr `（Detected）`，再开为 `（Cached）`）。
+- `desk-wsl-missing` 发行版里没有可用 crew-rs → 「在 <发行版> 里没有找到 crew-rs」+ 安装提示 + 被排除的候选及原因，「高级」自动展开；缓存失效时清空 `found` 并重新探测。
+- `desk-no-orphan` 正常关窗与 `taskkill /F` 强杀外壳后，`crew.exe` / `wsl.exe` / Linux 侧 `crew serve` 都在 1 秒内消失（依赖 `serve.md` 的 `--exit-on-stdin-close`）。
+- `desk-serve-died` `crew serve` 自己退出时外壳回到选择页，显示退出码与 stderr。
+- `desk-busy` app 运行中再运行安装包 → exit 2，安装目录不变；运行中运行卸载程序 → 什么都不删。
+- `desk-uninstall` 关掉 app 后 `uninstall.exe /S` → 安装目录、`crew.lnk`、卸载项都删除；外壳配置与 `~/.crew` 保留。
+
+## How to get to it (user POV)
+
+- 开发机上出安装包：`make desktop-installer` → `target/installer/crew-<版本>-x64-setup.exe`（`makensis` 自动解包到 `target/tools/nsis`，不需要 sudo）。
+- 用户：双击 `setup.exe` → 开始菜单「crew」→ 选择页 → 「启动」；托盘菜单可切换运行位置。
+
+## Driving it with crew-verify
+
+Preconditions:
+- Windows 11 宿主 + WSL2；`make desktop-installer` 成功。
+- 先记下外壳配置 `%APPDATA%\dev.herdrcrew.desktop\config.json` 是否存在，存在就备份，测完恢复（它是用户的真实配置）。
+- 测试目录固定 `%TEMP%\crew-accept`，把安装包拷进去：`cp target/installer/crew-*-x64-setup.exe /mnt/c/Users/<用户>/AppData/Local/Temp/crew-accept/`。
+- 下面 `PS` 指 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <Windows 路径>\<脚本>.ps1`；脚本先拷到 Windows 侧目录（PowerShell 不认 `\\wsl.localhost` 下脚本的执行策略时最省事）。
+- **数据隔离**：`run.ps1` 给外壳设临时 `CREW_HOME`（本机 `%TEMP%\crew-accept\crewhome`；WSL 用 `WSLENV=CREW_HOME/u` 传 `/tmp/crew-accept-wslhome`），不碰真实 `~/.crew` 与 `%USERPROFILE%\.crew`。
+
+步骤：
+- `desk-install` → `PS install.ps1` → 打印 `setup exit=0`、四个文件、`lnk target`、卸载项字段。
+- `desk-chooser` / `desk-native` → `PS run.ps1 -Tag n1`，`PS shot.ps1 -Title crew -Out <png>` 截选择页，`PS ui.ps1 -Name 启动` 点按钮（UI Automation 的 InvokePattern，不抢焦点），再截员工页；`%TEMP%\crew-accept\err-n1.txt` 里有 `（Bundled）`。`PS ui.ps1 -List` 可列出窗口内所有控件名。
+- `desk-reopen` → 关窗后再 `PS run.ps1 -Tag n2` → 截图直接是员工页。
+- `desk-wsl-detect` / `desk-wsl-missing` → `PS run.ps1 -Tag w1 -Mode wsl`；要制造「找到」就临时放一个 crew-rs 到 `~/.local/bin/crew`（先确认原本不存在，测完删除），要制造「找不到」就保证 PATH 与常见目录里没有带 `serve` 的 crew。
+- `desk-no-orphan` → `PS procs.ps1` 记录进程 → `taskkill.exe /F /PID <crew-desktop pid>`（或 `PS shot.ps1 -Title crew -Close` 正常关窗）→ 1 秒后再 `PS procs.ps1` 只剩 `--end--`；WSL 模式再在 Linux 侧 `ps -eo pid,args | grep '[s]erve --port 0'`。
+- `desk-busy` / `desk-uninstall` → app 开着时 `PS install.ps1` 应得 `setup exit=2`；关掉后 `PS uninstall.ps1` → 三个 `exists: False`。
+
+证据：每张截图、每个脚本的输出、外壳 stderr（`err-<Tag>.txt`），写进仓库外的证据目录。清理：卸载、删 `%TEMP%\crew-accept`、`/tmp/crew-accept-wslhome`、临时放的 `~/.local/bin/crew`，恢复外壳配置。
+
+## Gotchas
+
+- 截图必须用 `PrintWindow`（`shot.ps1` 已用 `PW_RENDERFULLCONTENT`）；`CopyFromScreen` 只拍到壁纸。
+- 从 WSL 调 `powershell Start-Process -RedirectStandardError` 会让 powershell 一直挂着：`run.ps1` 要放后台跑（`… &`）。
+- NSIS 卸载程序会把自己复制到临时目录再运行、主进程立刻返回，`uninstall.ps1` 已轮询等目录消失。
+- 点击默认用 `ui.ps1`（UIA），只有拿不到控件时才用 `shot.ps1 -ClickX/-ClickY`（会移动鼠标、要求窗口在前台）；报告里写清用的哪种，真人点击未覆盖。
+- 窗口管理器（如 komorebi）可能自己关掉新窗口，外壳表现为 exit 0 退出；复现不了就记下来，不要当成外壳缺陷。
+- WSL 模式下 `wsl.exe --exec` 不加载登录 shell：员工页「在岗」若报「无法执行 hc」，是 hc 装在 `~/.local/bin` 而 serve 的 PATH 里没有它，属已知问题，不是本次改动引入。
+- `%LOCALAPPDATA%\dev.herdrcrew.desktop\EBWebView` 是 WebView2 的缓存，可能是之前留下的，别误删用户的。
