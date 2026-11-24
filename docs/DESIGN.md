@@ -128,7 +128,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew agents` | 列出支持的 agent 与各自能力 |
 | `crew mcp` | stdio MCP：员工读自己的档案 / 记忆，写记忆，写交接 |
 | `crew skills status/install/uninstall` | 查看、安装、卸载 crew 自带的 skill（第 18 条） |
-| `crew serve [--port N] [--no-open]` | 本机网页（只绑 127.0.0.1，默认端口 7878，`--port 0` 由系统分配）：stdout 只打印一行带 token 的地址；人在网页上查看与编辑员工、记忆、交接，招聘、归档 |
+| `crew serve [--port N] [--no-open] [--exit-on-stdin-close]` | 本机网页（只绑 127.0.0.1，默认端口 7878，`--port 0` 由系统分配）：stdout 只打印一行带 token 的地址；`--exit-on-stdin-close` 时 stdin 关闭即退出（桌面外壳用，防止外壳被强杀后残留）；人在网页上查看与编辑员工、记忆、交接，招聘、归档 |
 
 ## 与旧版 teamup 的关系
 
