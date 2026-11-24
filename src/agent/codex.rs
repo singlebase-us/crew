@@ -2,13 +2,22 @@
 //! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`--no-daemon`，
 //! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
-use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server};
+use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, Session, base, is_session_id, mcp_server};
 use crate::error::Result;
 use crate::mcpconf::Transport;
 use crate::profile::Profile;
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     let mut l = base(ctx)?;
+    // 恢复走子命令 `codex resume [SESSION_ID] [PROMPT]`，它接受和顶层一样的 -c、-m、--no-daemon 等
+    // 选项（PLAN §4.15）。codex 不能预设会话 ID，`Fresh` 不加参数。
+    match ctx.session {
+        Some(Session::Resume(id)) => l.args.extend(["resume".to_owned(), id.clone()]),
+        Some(Session::ResumeLast) => l.args.extend(["resume".to_owned(), "--last".to_owned()]),
+        Some(Session::Fresh(_)) | None => {}
+    }
     l.args.push("-c".to_owned());
     l.args.push(format!(
         "developer_instructions={}",
@@ -107,6 +116,110 @@ fn extra_overrides(ctx: &Ctx) -> Vec<String> {
     out
 }
 
+/// codex 会话文件的根目录：`~/.codex/sessions/YYYY/MM/DD/rollout-<本地时间>-<id>.jsonl`。
+fn sessions_root(user_home: &Path) -> PathBuf {
+    crate::home::under_user_home(user_home, ".codex/sessions")
+}
+
+/// 会话 `id` 的文件（文件名以 `-<id>.jsonl` 结尾）。
+pub fn session_file(user_home: &Path, id: &str) -> Option<PathBuf> {
+    let suffix = format!("-{id}.jsonl");
+    let mut found: Vec<PathBuf> = rollout_files(&sessions_root(user_home), None)
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(&suffix))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// 会话文件时间窗：hc 记下终端的创建时间后，codex 几秒内写会话文件；往前放 5 秒容忍时钟取整，
+/// 往后放 10 分钟容忍慢启动。
+const FIND_BEFORE_MS: i64 = 5_000;
+const FIND_AFTER_MS: i64 = 10 * 60_000;
+
+/// 按 cwd 和终端创建时间找 codex 的会话 ID（PLAN §4.15）：首行 `session_meta` 的 `payload.cwd`
+/// 等于 `cwd`、`payload.timestamp` 落在 `[created_ms − 5 s, created_ms + 10 min]` 里的最早一个。
+/// 只看创建日前后各一天的日期目录（目录按本地日期命名，时区差不超过一天）。
+pub fn find_session(user_home: &Path, cwd: &Path, created_ms: i64) -> Option<String> {
+    let days: Vec<String> = [-1i64, 0, 1]
+        .iter()
+        .filter_map(|d| chrono::DateTime::from_timestamp_millis(created_ms + d * 86_400_000))
+        .map(|t| t.format("%Y/%m/%d").to_string())
+        .collect();
+    let window = (created_ms - FIND_BEFORE_MS)..=(created_ms + FIND_AFTER_MS);
+    rollout_files(&sessions_root(user_home), Some(&days))
+        .into_iter()
+        .filter_map(|file| session_meta(&file))
+        .filter(|meta| Path::new(&meta.cwd) == cwd && window.contains(&meta.started_ms))
+        .min_by_key(|meta| meta.started_ms)
+        .map(|meta| meta.id)
+}
+
+struct Meta {
+    id: String,
+    cwd: String,
+    started_ms: i64,
+}
+
+/// 读会话文件首行的 `session_meta`；格式不对的文件当作没有。
+fn session_meta(file: &Path) -> Option<Meta> {
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(file).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    let value: serde_json::Value = serde_json::from_str(&line).ok()?;
+    if value.get("type")?.as_str()? != "session_meta" {
+        return None;
+    }
+    let payload = value.get("payload")?;
+    let id = payload.get("id")?.as_str()?.to_owned();
+    let started = payload.get("timestamp")?.as_str()?;
+    let started_ms = chrono::DateTime::parse_from_rfc3339(started)
+        .ok()?
+        .timestamp_millis();
+    Some(Meta {
+        cwd: payload.get("cwd")?.as_str()?.to_owned(),
+        started_ms,
+        id: Some(id).filter(|id| is_session_id(id))?,
+    })
+}
+
+/// `root/YYYY/MM/DD/rollout-*.jsonl`；`days` 给出时只看这些 `YYYY/MM/DD` 目录。
+fn rollout_files(root: &Path, days: Option<&[String]>) -> Vec<PathBuf> {
+    let dirs: Vec<PathBuf> = match days {
+        Some(days) => days.iter().map(|d| root.join(d)).collect(),
+        None => subdirs(root)
+            .into_iter()
+            .flat_map(|y| subdirs(&y))
+            .flat_map(|m| subdirs(&m))
+            .collect(),
+    };
+    dirs.iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        })
+        .collect()
+}
+
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// 把任意文本写成单行 TOML 基本字符串。不交给 codex 去“猜”：原文若恰好是合法 TOML
 /// （例如以 `[` 开头），不加引号就会被解析成数组之类的别的类型。
 pub fn toml_basic_string(text: &str) -> String {
@@ -135,6 +248,89 @@ mod tests {
     use super::*;
     use crate::agent::tests::{ctx, profile, prompt, servers, staff};
     use std::path::Path;
+
+    #[test]
+    fn resume_args() {
+        let staff = staff();
+        let p = profile("codex", "args = [\"-a\", \"never\"]\n");
+        let id = "01a203e9-eb80-7fa1-8567-cef713a52a23";
+        let tail = [
+            "-c",
+            "developer_instructions=\"## 成员规程\\n\\n你是 fe-dev。\"",
+            "-c",
+            "mcp_servers.crew.command=\"/opt/crew/bin/crew\"",
+            "-c",
+            "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
+            "-c",
+            "mcp_servers.crew.env.CREW_HOME=\"/home/u/.crew\"",
+            "-c",
+            "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
+            "--no-daemon",
+            "-a",
+            "never",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ];
+        for (session, head) in [
+            (Session::Resume(id.to_owned()), vec!["resume", id]),
+            (Session::ResumeLast, vec!["resume", "--last"]),
+            (Session::Fresh(id.to_owned()), vec![]),
+        ] {
+            let mut c = ctx(&staff, Path::new("/n/bin/codex"));
+            c.session = Some(&session);
+            let l = launch(&p, &prompt(), &c).unwrap();
+            let want: Vec<&str> = head.iter().copied().chain(tail).collect();
+            assert_eq!(l.args, want, "{session:?}");
+        }
+    }
+
+    #[test]
+    fn find_session_by_cwd_and_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        // 2026-11-24T09:00:00Z
+        let created = 1_795_510_800_000_i64;
+        let day = home.join(".codex/sessions/2026/11/24");
+        std::fs::create_dir_all(&day).unwrap();
+        let write = |id: &str, cwd: &str, ts: &str| {
+            let line = serde_json::json!({"timestamp": ts, "type": "session_meta",
+                "payload": {"id": id, "timestamp": ts, "cwd": cwd}});
+            std::fs::write(
+                day.join(format!("rollout-2026-11-24T17-00-00-{id}.jsonl")),
+                format!("{line}\n{{\"type\":\"x\"}}\n"),
+            )
+            .unwrap();
+        };
+        let id = |n: u8| format!("0000000{n}-eb80-7fa1-8567-cef713a52a23");
+        write(&id(1), "/w/other", "2026-11-24T09:00:01.000Z");
+        write(&id(2), "/w/repo", "2026-11-24T08:59:50.000Z");
+        write(&id(3), "/w/repo", "2026-11-24T09:11:00.000Z");
+        assert_eq!(
+            find_session(home, Path::new("/w/repo"), created),
+            None,
+            "cwd 不同、时间窗外的都不算"
+        );
+        write(&id(4), "/w/repo", "2026-11-24T09:00:03.000Z");
+        write(&id(5), "/w/repo", "2026-11-24T08:59:57.000Z");
+        assert_eq!(
+            find_session(home, Path::new("/w/repo"), created),
+            Some(id(5)),
+            "取最早的"
+        );
+        std::fs::write(day.join("rollout-bad.jsonl"), "not json\n").unwrap();
+        assert_eq!(
+            find_session(home, Path::new("/w/repo"), created),
+            Some(id(5))
+        );
+        assert_eq!(
+            session_file(home, &id(4)),
+            Some(day.join(format!("rollout-2026-11-24T17-00-00-{}.jsonl", id(4))))
+        );
+        assert_eq!(
+            session_file(home, "01a203e9-eb80-7fa1-8567-cef713a52a24"),
+            None
+        );
+    }
 
     #[test]
     fn argv_exact_has_no_daemon() {

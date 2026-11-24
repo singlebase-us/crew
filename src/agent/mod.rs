@@ -235,7 +235,7 @@ impl AgentKind {
 
 /// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
 /// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
-const FORBIDDEN_ARGS: [&str; 14] = [
+const FORBIDDEN_ARGS: [&str; 19] = [
     "-p",
     "--print",
     "--append-system-prompt",
@@ -251,6 +251,12 @@ const FORBIDDEN_ARGS: [&str; 14] = [
     "--mcp-config",
     "--no-daemon",
     "developer_instructions",
+    // 会话由适配层预设或恢复（PLAN §4.15）。
+    "--session-id",
+    "--session",
+    "--resume",
+    "--continue",
+    "--no-session",
 ];
 
 /// 原生 Windows 上 codex 的 `crew agents` 说明末尾追加的话。
@@ -339,6 +345,96 @@ pub struct Ctx<'a> {
     pub mcp: &'a [ResolvedServer],
     /// pi 的额外 MCP 扩展文件（[`pi::write_extension`] 的结果）；没有额外 MCP 时为 `None`。
     pub pi_extension: Option<&'a Path>,
+    /// 会话参数（PLAN §4.15）；`None` 时不加（前台交互模式、codex 新上岗）。
+    pub session: Option<&'a Session>,
+}
+
+/// 上岗时怎么处理 agent 的会话（PLAN §4.15）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Session {
+    /// 用 crew 预设的 ID 新开（pi、claude 派活）。
+    Fresh(String),
+    /// 接回这个 ID 的会话（`crew revive`）。
+    Resume(String),
+    /// 接回同 cwd 最近的会话：codex 找不到会话文件时的退路。
+    ResumeLast,
+}
+
+impl Session {
+    /// 会话 ID；`ResumeLast` 没有。
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Session::Fresh(id) | Session::Resume(id) => Some(id),
+            Session::ResumeLast => None,
+        }
+    }
+}
+
+/// 会话 ID 只接受 UUID 的字符形状（36 个十六进制数字和连字符）：它会拼进文件名去找会话文件，
+/// 不能带路径分隔符或通配。pi、claude 用 crew 生成的 v4，codex 自己生成 v7，都是这个形状。
+pub fn is_session_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// 从 hc 记录的 argv 里取会话 ID：pi、claude 上岗时的 `--session-id <id>`，或 revive 过的
+/// `--session <id>`（pi）、`--resume <id>`（claude）。label 被删掉时的后备。
+pub fn session_from_argv(argv: &[String]) -> Option<String> {
+    argv.windows(2)
+        .find(|w| matches!(w[0].as_str(), "--session-id" | "--session" | "--resume"))
+        .map(|w| w[1].clone())
+        .filter(|id| is_session_id(id))
+}
+
+impl AgentKind {
+    /// 能否在上岗时预设会话 ID：codex 不能（PLAN §4.15）。
+    pub fn presets_session(self) -> bool {
+        matches!(self, AgentKind::Pi | AgentKind::Claude)
+    }
+
+    /// 会话 `id` 在磁盘上的文件；没有时返回 `None`。目录写死在用户 home 下（同 DESIGN 第 11 条），
+    /// 不跟随 `PI_CODING_AGENT_SESSION_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME`。
+    pub fn session_file(self, user_home: &Path, id: &str) -> Option<PathBuf> {
+        if !is_session_id(id) {
+            return None;
+        }
+        match self {
+            // ~/.pi/agent/sessions/<cwd 编码>/<时间>_<id>.jsonl
+            AgentKind::Pi => find_file_in_subdirs(
+                &crate::home::under_user_home(user_home, ".pi/agent/sessions"),
+                |name| name.ends_with(&format!("_{id}.jsonl")),
+            ),
+            // ~/.claude/projects/<cwd 编码>/<id>.jsonl
+            AgentKind::Claude => find_file_in_subdirs(
+                &crate::home::under_user_home(user_home, ".claude/projects"),
+                |name| name == format!("{id}.jsonl"),
+            ),
+            AgentKind::Codex => codex::session_file(user_home, id),
+        }
+    }
+}
+
+/// `root` 的直接子目录里第一个名字满足 `matches` 的文件。读不了的目录当作没有。
+fn find_file_in_subdirs(root: &Path, matches: impl Fn(&str) -> bool) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs.into_iter().find_map(|dir| {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .ok()?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(&matches))
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        files.into_iter().next()
+    })
 }
 
 /// 一次上岗的完整启动方式：`env` 包装之前的程序、参数和额外环境变量。
@@ -761,7 +857,72 @@ pub(crate) mod tests {
             claude_plugin_dir: None,
             mcp: &[],
             pi_extension: None,
+            session: None,
         }
+    }
+
+    #[test]
+    fn session_from_argv_reads_pi_and_claude() {
+        let id = "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
+        let argv = |agent: &str| -> Vec<String> {
+            [
+                "/usr/bin/env",
+                "CREW_STAFF=fe-dev",
+                agent,
+                "--session-id",
+                id,
+                "--append-system-prompt",
+                "x",
+                "--",
+                "msg",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        assert_eq!(session_from_argv(&argv("/n/pi")).as_deref(), Some(id));
+        assert_eq!(session_from_argv(&argv("/n/claude")).as_deref(), Some(id));
+        for flag in ["--session", "--resume"] {
+            let revived: Vec<String> = ["/n/pi", flag, id].map(str::to_owned).to_vec();
+            assert_eq!(session_from_argv(&revived).as_deref(), Some(id), "{flag}");
+        }
+        let codex: Vec<String> = ["/usr/bin/env", "/n/codex", "--no-daemon", "--", "msg"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(session_from_argv(&codex), None);
+        let bad: Vec<String> = ["/n/pi", "--session-id", "../../etc/passwd"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(session_from_argv(&bad), None, "不是 UUID 形状的不认");
+    }
+
+    #[test]
+    fn session_file_lookup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let id = "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
+        let other = "1b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
+        assert_eq!(AgentKind::Pi.session_file(home, id), None, "目录不存在");
+        let pi_dir = home.join(".pi/agent/sessions/--w-repo--");
+        std::fs::create_dir_all(&pi_dir).unwrap();
+        let pi_file = pi_dir.join(format!("2026-11-24T09-00-00-000Z_{id}.jsonl"));
+        std::fs::write(&pi_file, "{}\n").unwrap();
+        std::fs::write(
+            pi_dir.join(format!("2026-11-24T09-00-00-000Z_{other}.jsonl")),
+            "{}\n",
+        )
+        .unwrap();
+        assert_eq!(AgentKind::Pi.session_file(home, id), Some(pi_file));
+        let claude_dir = home.join(".claude/projects/-w-repo");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        let claude_file = claude_dir.join(format!("{id}.jsonl"));
+        assert_eq!(AgentKind::Claude.session_file(home, id), None);
+        std::fs::write(&claude_file, "{}\n").unwrap();
+        assert_eq!(AgentKind::Claude.session_file(home, id), Some(claude_file));
+        assert_eq!(AgentKind::Claude.session_file(home, other), None);
+        assert_eq!(AgentKind::Pi.session_file(home, "*"), None);
+        assert!(AgentKind::Pi.presets_session());
+        assert!(AgentKind::Claude.presets_session());
+        assert!(!AgentKind::Codex.presets_session());
     }
 
     /// 一个 stdio、一个 HTTP 的额外 MCP 服务器。

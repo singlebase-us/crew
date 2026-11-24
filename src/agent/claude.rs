@@ -2,7 +2,7 @@
 //! `--append-system-prompt <prompt>`（原生 Windows 上 `--append-system-prompt-file <path>`）、`--model <model>`、`--plugin-dir <path>`，末尾 `[prompt]`。
 //! claude 没有屏蔽用户级 skill 的参数，`--plugin-dir` 只能追加（Q10，`crew agents` 已注明）。
 
-use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, base, mcp_server, utf8};
+use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, Session, base, mcp_server, utf8};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::home::{CrewHome, StaffName};
@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     let mut l = base(ctx)?;
+    // 会话参数放最前面（PLAN §4.15）：`--session-id` 要求 UUID，`--resume` 按 ID 接回。
+    match ctx.session {
+        Some(Session::Fresh(id)) => l.args.extend(["--session-id".to_owned(), id.clone()]),
+        Some(Session::Resume(id)) => l.args.extend(["--resume".to_owned(), id.clone()]),
+        Some(Session::ResumeLast) => l.args.push("--continue".to_owned()),
+        None => {}
+    }
     // 原生 Windows 上系统提示写成文件（PLAN §3.6），claude 用单独的 -file 参数读它。
     match &prompt.system_file {
         Some(file) => {
@@ -167,6 +174,33 @@ fn plugin_name(staff: &StaffName) -> String {
 mod tests {
     use super::*;
     use crate::agent::tests::{ctx, profile, prompt, servers, staff};
+
+    #[test]
+    fn session_args() {
+        let staff = staff();
+        let p = profile("claude", "");
+        let id = "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
+        let program = Path::new("/c");
+        let tail = [
+            "--append-system-prompt",
+            "## 成员规程\n\n你是 fe-dev。",
+            "--mcp-config",
+            "{\"mcpServers\":{\"crew\":{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"}}}}",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ];
+        for (session, head) in [
+            (Session::Fresh(id.to_owned()), vec!["--session-id", id]),
+            (Session::Resume(id.to_owned()), vec!["--resume", id]),
+            (Session::ResumeLast, vec!["--continue"]),
+        ] {
+            let mut c = ctx(&staff, program);
+            c.session = Some(&session);
+            let l = launch(&p, &prompt(), &c).unwrap();
+            let want: Vec<&str> = head.iter().copied().chain(tail).collect();
+            assert_eq!(l.args, want, "{session:?}");
+        }
+    }
 
     #[test]
     fn windows_argv_uses_prompt_file_flag() {

@@ -208,9 +208,9 @@ fn expected_first_message(sb: &Sandbox) -> String {
 }
 
 /// `hc run` 的参数头（到 `--` 为止）加 env 包装的公共部分。
-fn hc_head(sb: &Sandbox, instance: &str) -> Vec<String> {
+fn hc_head(sb: &Sandbox, instance: &str, session: Option<&str>) -> Vec<String> {
     let repo = sb.repo().display().to_string();
-    vec![
+    let mut head: Vec<String> = vec![
         "run".into(),
         "--bg".into(),
         "--json".into(),
@@ -224,19 +224,41 @@ fn hc_head(sb: &Sandbox, instance: &str) -> Vec<String> {
         "crew.staff=fe-dev".into(),
         "--label".into(),
         format!("crew.project={}", project_key(sb.repo())),
+    ];
+    if let Some(id) = session {
+        head.extend(["--label".to_owned(), format!("crew.session={id}")]);
+    }
+    head.extend([
         "--".into(),
         "/usr/bin/env".into(),
         format!("PATH={}", std::env::var("PATH").unwrap()),
         format!("CREW_HOME={}", sb.crew_home().display()),
         "CREW_STAFF=fe-dev".into(),
-    ]
+    ]);
+    head
 }
 
-fn expected_pi(sb: &Sandbox, instance: &str) -> Vec<String> {
-    let mut argv = hc_head(sb, instance);
+/// crew 预设的会话 ID（PLAN §4.15）：随机生成，从 `hc run` 的 `crew.session` label 读回，
+/// 并核对是 UUID v4 的形状；之后的完整 argv 断言再用它核对 `--session-id` 的值。
+fn session_of(call: &[String]) -> String {
+    let ids: Vec<&str> = call
+        .iter()
+        .filter_map(|a| a.strip_prefix("crew.session="))
+        .collect();
+    assert_eq!(ids.len(), 1, "应有且只有一个 crew.session label：{call:?}");
+    let id = ids[0];
+    assert!(crew::agent::is_session_id(id), "{id}");
+    assert_eq!(id.as_bytes()[14], b'4', "UUID 版本 4：{id}");
+    id.to_owned()
+}
+
+fn expected_pi(sb: &Sandbox, instance: &str, session: &str) -> Vec<String> {
+    let mut argv = hc_head(sb, instance, Some(session));
     argv.extend([
         "PI_PROGRAM_STATUS=1".to_owned(),
         fake_agent().display().to_string(),
+        "--session-id".to_owned(),
+        session.to_owned(),
         "--append-system-prompt".to_owned(),
         prompt_arg(sb, instance, false),
         "--".to_owned(),
@@ -255,7 +277,9 @@ fn pi_argv_through_fake_hc() {
     let out = crew(&sb, &[]);
     out.assert_code(0);
     assert_eq!(out.stdout, "t9\tfe-dev-repo\n");
-    assert_eq!(hc_calls(&sb), [ls_call(), expected_pi(&sb, "fe-dev-repo")]);
+    let calls = hc_calls(&sb);
+    let id = session_of(&calls[1]);
+    assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo", &id)]);
 }
 
 #[test]
@@ -263,15 +287,19 @@ fn claude_argv() {
     let sb = sandbox("claude");
     sb.write_crew_file("staff/fe-dev/skills/alpha/SKILL.md", "# alpha\n");
     crew(&sb, &[]).assert_code(0);
+    let calls = hc_calls(&sb);
+    let id = session_of(&calls[1]);
 
     let plugin = sb
         .crew_home()
         .join("cache")
         .join("claude-plugin")
         .join("fe-dev");
-    let mut expected = hc_head(&sb, "fe-dev-repo");
+    let mut expected = hc_head(&sb, "fe-dev-repo", Some(&id));
     expected.extend([
         fake_agent().display().to_string(),
+        "--session-id".to_owned(),
+        id.clone(),
         claude_prompt_flag().to_owned(),
         prompt_arg(&sb, "fe-dev-repo", false),
         "--plugin-dir".to_owned(),
@@ -286,7 +314,7 @@ fn claude_argv() {
         "--".to_owned(),
         expected_first_message(&sb),
     ]);
-    assert_eq!(hc_calls(&sb), [ls_call(), expected]);
+    assert_eq!(calls, [ls_call(), expected]);
     assert!(plugin.join(".claude-plugin/plugin.json").is_file());
     let source = sb.crew_home().join("staff/fe-dev/skills/alpha");
     if cfg!(windows) {
@@ -307,7 +335,7 @@ fn claude_argv() {
 fn codex_argv() {
     let sb = sandbox("codex");
     crew(&sb, &[]).assert_code(0);
-    let mut expected = hc_head(&sb, "fe-dev-repo");
+    let mut expected = hc_head(&sb, "fe-dev-repo", None);
     expected.extend([
         fake_agent().display().to_string(),
         "-c".to_owned(),
@@ -347,7 +375,9 @@ fn name_dedup_against_live() {
     out.assert_code(0);
     assert_eq!(out.json()["instance"], "fe-dev-repo-2");
     let calls = hc_calls(&sb);
-    assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo-2")]);
+    let id = session_of(&calls[1]);
+    assert_eq!(out.json()["session"], id.as_str());
+    assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo-2", &id)]);
     // 系统提示里的实例名也是去重后的名字。原生 Windows 上 argv 里是文件路径，
     // expected_pi 已逐字节核对文件内容。
     if cfg!(windows) {
@@ -408,8 +438,9 @@ fn dry_run_prints_argv_no_hc_call() {
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
     let argv = dry_run_argv(&out);
+    let id = session_of(&argv);
     let mut expected = vec![common::fake_hc().display().to_string()];
-    expected.extend(expected_pi(&sb, "fe-dev-repo"));
+    expected.extend(expected_pi(&sb, "fe-dev-repo", &id));
     assert_eq!(argv, expected);
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc（包括 ls）");
 
@@ -438,7 +469,9 @@ fn dry_run_prints_argv_no_hc_call() {
         .filter(|p| !p.is_empty())
         .map(|p| String::from_utf8(p.to_vec()).unwrap())
         .collect();
-    assert_eq!(parsed, expected[1..]);
+    // 每次 crew run 都新生成会话 ID，文本模式按它自己的 ID 核对。
+    let id = session_of(&parsed);
+    assert_eq!(parsed, expected_pi(&sb, "fe-dev-repo", &id));
     assert!(!sb.hc_log().exists());
 }
 
@@ -459,6 +492,7 @@ fn json_output_shape() {
             "project_key",
             "prompt_bytes",
             "sent",
+            "session",
             "staff"
         ]
     );
@@ -469,6 +503,7 @@ fn json_output_shape() {
     assert_eq!(v["cwd"], sb.repo().display().to_string());
     assert_eq!(v["sent"], serde_json::Value::Null);
     assert_eq!(v["prompt_bytes"], expected_system(&sb, "fe-dev-repo").len());
+    assert_eq!(v["session"], session_of(&hc_calls(&sb)[1]).as_str());
 }
 
 #[test]
@@ -682,7 +717,7 @@ fn extra_mcp_pi_extension() {
         .join("pi-extension")
         .join("fe-dev.js");
     let mut expected = vec![common::fake_hc().display().to_string()];
-    let mut pi = expected_pi(&sb, "fe-dev-repo");
+    let mut pi = expected_pi(&sb, "fe-dev-repo", &session_of(&argv));
     // 固定 skill 改为追加式后不再有 --no-skills；`-e` 排在 agent 参数末尾、首条消息之前，
     // 也就是 hc 层 `--` 之后那个 `--`（取最后一个）。
     let at = pi.iter().rposition(|a| a == "--").unwrap();
@@ -766,7 +801,8 @@ fn windows_pi_prompt_file_matches_system_prompt() {
     assert!(!out.stderr.contains("临时目录"), "{}", out.stderr);
     let calls = hc_calls(&sb);
     // expected_pi 经 prompt_arg 逐字节核对文件内容。
-    assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo")]);
+    let id = session_of(&calls[1]);
+    assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo", &id)]);
     let files = prompt_files(&sb);
     assert_eq!(files.len(), 1, "{files:?}");
     let (path, name) = &files[0];
@@ -851,8 +887,9 @@ fn windows_dry_run_writes_prompt_file() {
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
     let argv = dry_run_argv(&out);
+    let id = session_of(&argv);
     let mut expected = vec![common::fake_hc().display().to_string()];
-    expected.extend(expected_pi(&sb, "fe-dev-repo"));
+    expected.extend(expected_pi(&sb, "fe-dev-repo", &id));
     assert_eq!(argv, expected);
     let files = prompt_files(&sb);
     assert_eq!(files.len(), 1, "{files:?}");
@@ -945,10 +982,12 @@ fn windows_foreground_deletes_prompt_file_after_exit() {
 
 /// 原生 Windows 派活时 `terminal.run` 的完整参数（pi，无 model、无 skill）。
 #[cfg(windows)]
-fn expected_connect_params(sb: &Sandbox, caller: Option<&str>) -> serde_json::Value {
+fn expected_connect_params(sb: &Sandbox, caller: Option<&str>, session: &str) -> serde_json::Value {
     let mut params = serde_json::json!({
         "argv": [
             fake_agent().display().to_string(),
+            "--session-id",
+            session,
             "--append-system-prompt",
             prompt_arg(sb, "fe-dev-repo", false),
             "--",
@@ -960,6 +999,7 @@ fn expected_connect_params(sb: &Sandbox, caller: Option<&str>) -> serde_json::Va
             "crew": "1",
             "crew.staff": "fe-dev",
             "crew.project": project_key(sb.repo()),
+            "crew.session": session,
         },
         "env": {
             "PATH": std::env::var("PATH").unwrap(),
@@ -983,9 +1023,12 @@ fn windows_connect_request_exact() {
     sb.set_env("HC_TERMINAL_ID", "t-caller");
     let out = crew(&sb, &["--json"]);
     out.assert_code(0);
+    let id = out.json()["session"].as_str().unwrap().to_owned();
+    assert!(crew::agent::is_session_id(&id), "{id}");
     assert_eq!(
         out.json(),
         serde_json::json!({
+            "session": id,
             "staff": "fe-dev",
             "instance": "fe-dev-repo",
             "address": "t9",
@@ -1007,7 +1050,7 @@ fn windows_connect_request_exact() {
         serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {}})
     );
     let run: serde_json::Value = serde_json::from_str(&call[2]).unwrap();
-    let expected = expected_connect_params(&sb, Some("t-caller"));
+    let expected = expected_connect_params(&sb, Some("t-caller"), &id);
     for field in ["argv", "env", "labels", "name", "cwd", "caller"] {
         assert_eq!(run["params"][field], expected[field], "params.{field}");
     }
@@ -1033,12 +1076,17 @@ fn windows_dry_run_prints_connect_request() {
 
     let out = crew(&sb, &["--dry-run", "--json"]);
     out.assert_code(0);
+    let id = out.json()["params"]["labels"]["crew.session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(crew::agent::is_session_id(&id), "{id}");
     assert_eq!(
         out.json(),
         serde_json::json!({
             "hc": [hc, "connect"],
             "method": "terminal.run",
-            "params": expected_connect_params(&sb, None),
+            "params": expected_connect_params(&sb, None, &id),
         })
     );
 
@@ -1048,13 +1096,17 @@ fn windows_dry_run_prints_connect_request() {
     assert_eq!(lines.len(), 2, "{}", out.stdout);
     assert_eq!(lines[0], format!("{hc} connect"));
     let request: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    let id = request["params"]["labels"]["crew.session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         request,
         serde_json::json!({
             "jsonrpc": "2.0",
             "id": 2,
             "method": "terminal.run",
-            "params": expected_connect_params(&sb, None),
+            "params": expected_connect_params(&sb, None, &id),
         })
     );
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc");
