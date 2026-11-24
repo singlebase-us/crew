@@ -108,6 +108,14 @@ async function start() {
   try {
     await invoke("start", { location: loc, crew: $("crew").value, workdir: $("workdir").value });
   } catch (p) {
+    // The shell saved this attempt (a stale `found` is cleared), so the notes
+    // must come from the fresh config, not the one read at page load.
+    try {
+      state.config = (await invoke("get_state")).config;
+      fill(loc);
+    } catch (_) {
+      // Keep the old notes; the error below is what matters.
+    }
     showError(typeof p === "string" ? { message: p, hint: "关闭窗口后重新打开", stderr: [] } : p);
     $("busy").hidden = true;
     $("go").disabled = false;
