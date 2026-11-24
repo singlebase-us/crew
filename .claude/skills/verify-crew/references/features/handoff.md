@@ -6,14 +6,14 @@
 
 - `handoff-view` “交接”标签显示当前项目的交接，没有时提示“当前项目还没有交接，直接输入，保存后新建”。
 - `handoff-write` 在编辑器里写内容并“保存”，toast 是 `交接已保存`。
-- `handoff-clear` “清空…”确认后当前交接改名 `.prev.md`，标签变“交接（无）”。
+- `handoff-clear` “清空…”确认后当前交接改名 `.prev.md`，doc-bar 回到 `交接` / `0 / 8000 字`，编辑器显示 placeholder。“交接”标签本身固定存在（不存在“交接（无）”这种标签文案）。
 - 交接标签与档案标签共用同一块文档面板（`web/src/widgets/DocPane.tsx`）：编辑、保存（`#save-btn`）、409 冲突弹层、清空都由它负责，页面只传字数上限与刷新回调。
 - `handoff-cli` `crew handoff <staff> --from <文件> [--cwd DIR] [--json]`，JSON 里有 `written`/`chars`/`path`/`project`/`prev`/`rotated`/`cleared`。
 - `handoff-rotate` 覆盖一份已有交接时，旧内容滚到 `<file>.prev.md`（只留最近一次），JSON 的 `rotated: true`。
 
 ## How to get to it (user POV)
 
-- 网页：员工页 → `交接` 标签（没有交接时标签显示 `交接（无）`）。
+- 网页：员工页 → `交接` 标签（标签固定叫 `交接`；没有交接时编辑器显示 placeholder）。
 - CLI：`crew handoff alice --from /tmp/handoff.md --json`。
 
 ## Driving it with crew-verify
@@ -34,6 +34,7 @@ Preconditions:
 ## Gotchas
 
 - **一次插入整段文本**：CodeMirror 逐段输入（先写 `## 交接`、回车、再写下一行）会让内容错位，并可能被服务端拒绝（`来源文本含 ## 标题，但没有「## 交接」节`）。用 `--replace --value $'…\n…'`。
+- **`--replace` 会留一条 CSP console 记录**：`web type --replace` 内部是 Ctrl+A + `insertText`，等于“选中文字后输入字符”；在带 `- ` 列表/`**粗体**` 等实时预览标记的文档上，Blink 会把被选元素的 typing style 写成内联 style 属性，被 `style-src-attr` 拦掉，`web console` 里就多一条 `Applying inline style violates …`（复现与对照见 `phase1-b/logs/csp.log`）。要采“console 为 `[]`”的证据时，改用 `web press --key` 逐键输入（或先 `web stop`/`web start` 重开驱动再采）。
 - **写盘后的文件没有 `## 交接` 标题**：服务端把标题当分节标记，写入时去掉、读回时补上。所以 `cat` 出来以 `<!-- crew:project … -->` 开头，别以为保存失败。
 - 交接的“保存”按钮是 `#save-btn`，与“编辑 profile”弹层里的“保存”同名；前者用 `--selector '#save-btn'`，后者必须 `--in 'dialog[open]'`。
 - **项目 key 取主仓库根**：在 worktree 里启动 serve，交接仍落在 `home-p3g4s-crew_rs.md`（主仓库 `/home/p3g4s/crew-rs`），不是 worktree 的路径。这是 `src/project.rs` 的设计（worktree 与主仓库共用一份交接）。
