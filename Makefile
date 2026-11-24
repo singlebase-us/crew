@@ -5,6 +5,24 @@ CARGO ?= cargo
 WIN_TARGET := x86_64-pc-windows-gnu
 WIN_LINKER := x86_64-w64-mingw32-gcc
 
+# make build / release 的目标平台：host（默认，本机当前平台）/ linux / windows。
+# macOS 不能从 Linux 交叉编译（需要 Apple SDK），只能在 Mac 或 CI 上构建。
+PLATFORM ?= host
+ifeq ($(PLATFORM),host)
+  PLATFORM_TARGET :=
+  PLATFORM_ENV :=
+else ifeq ($(PLATFORM),linux)
+  PLATFORM_TARGET := --target x86_64-unknown-linux-gnu
+  PLATFORM_ENV :=
+else ifeq ($(PLATFORM),windows)
+  PLATFORM_TARGET := --target $(WIN_TARGET)
+  PLATFORM_ENV := CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER)
+else ifeq ($(PLATFORM),macos)
+  $(error PLATFORM=macos 不能从 Linux 交叉编译，需在 Mac 或 CI 上构建)
+else
+  $(error 未知 PLATFORM=$(PLATFORM)，可选 host / linux / windows)
+endif
+
 .DEFAULT_GOAL := help
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve \
@@ -13,11 +31,11 @@ WIN_LINKER := x86_64-w64-mingw32-gcc
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-build: ## 调试构建 target/debug/crew
-	$(CARGO) build
+build: ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
+	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
 
-release: ## 发布构建 target/release/crew
-	$(CARGO) build --release
+release: ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
+	$(PLATFORM_ENV) $(CARGO) build --release $(PLATFORM_TARGET)
 
 examples: ## 构建假 hc、假 agent（集成测试依赖它们）
 	$(CARGO) build --examples
