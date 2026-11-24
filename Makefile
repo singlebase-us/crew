@@ -26,10 +26,10 @@ endif
 .DEFAULT_GOAL := help
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve \
-        desktop-check desktop-win vendor clean
+        desktop-check desktop-win desktop-installer vendor clean
 
 help: ## 列出所有目标
-	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
 build: ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
 	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
@@ -79,6 +79,10 @@ desktop-check: ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
 desktop-win: ## 交叉编译 Windows 版桌面外壳
 	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) build -p crew-desktop --target $(WIN_TARGET)
+
+# 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 target/tools/nsis（不需要 sudo）。
+desktop-installer: ## 构建 Windows 安装包 target/installer/crew-<版本>-x64-setup.exe
+	@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/desktop-installer.sh
 
 vendor: ## 重新生成 web/vendor（需要 npm，会联网）
 	bash scripts/vendor-codemirror.sh

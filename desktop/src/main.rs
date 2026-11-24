@@ -19,7 +19,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 use child::Running;
-use launch::{Config, Location, Os, Problem, Spot};
+use launch::{Config, Location, Os, Problem};
 
 const MAIN: &str = "main";
 /// The window showing the crew serve page; no capability lists it.
@@ -98,8 +98,22 @@ struct StateView {
     distros: Vec<String>,
     windows: bool,
     home: String,
+    /// The crew next to the shell, when it exists (native default).
+    bundled: Option<String>,
     config_path: String,
     error: Option<Problem>,
+}
+
+fn home() -> String {
+    std::env::home_dir()
+        .map(|h| h.display().to_string())
+        .unwrap_or_default()
+}
+
+/// `launch::bundled_crew` for this process's own executable.
+fn bundled_crew() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    launch::bundled_crew(exe.to_str()?, Os::current())
 }
 
 #[tauri::command]
@@ -115,9 +129,8 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         config: inner.config.clone(),
         distros,
         windows: cfg!(windows),
-        home: std::env::home_dir()
-            .map(|h| h.display().to_string())
-            .unwrap_or_default(),
+        home: home(),
+        bundled: bundled_crew().filter(|b| Path::new(b).is_file()),
         config_path: shell.config_path.display().to_string(),
         error: inner.error.take(),
     })
@@ -147,15 +160,43 @@ fn start_blocking(
         launch::check_distro(distro, &child::list_distros())?;
     }
     let os = Os::current();
-    let mut exe = launch::clean_path(&crew);
-    if location == Location::Native {
-        exe = launch::resolve_native_exe(&exe, os, |p| Path::new(p).is_file());
+    // An empty crew path means 「自动」; a typed one is pinned (PLAN §4.12).
+    let mut typed = launch::clean_path(&crew);
+    if location == Location::Native && !typed.is_empty() {
+        typed = launch::resolve_native_exe(&typed, os, |p| Path::new(p).is_file());
     }
-    let spot = Spot {
-        exe,
-        workdir: launch::clean_path(&workdir),
+    let mut workdir = launch::clean_path(&workdir);
+    if workdir.is_empty() {
+        workdir = launch::default_workdir(&location, &home());
+    }
+    let mut spot = shell
+        .inner
+        .lock()
+        .map_err(|_| Problem::new("外壳内部状态损坏", "关闭窗口后重新打开"))?
+        .config
+        .spot(&location);
+    spot.apply_input(&typed, &workdir);
+
+    let resolved = match launch::check_workdir(&location, &spot.workdir, os) {
+        Err(p) => Err(p),
+        Ok(()) => {
+            let (r, found) = launch::resolve_crew(
+                &location,
+                &spot,
+                bundled_crew().as_deref(),
+                os,
+                |p| Path::new(p).is_file(),
+                |exe| child::check_crew(&location, exe, &workdir),
+                || match &location {
+                    Location::Wsl { distro } => child::probe_wsl(distro),
+                    Location::Native => Ok(launch::Probe::default()),
+                },
+            );
+            spot.found = found;
+            r
+        }
     };
-    launch::check_spot(&location, &spot, os)?;
+    // Saved whatever the outcome, so a wrong path is still shown next time.
     let save_result = {
         let mut inner = shell
             .inner
@@ -167,10 +208,20 @@ fn start_blocking(
     if let Err(p) = save_result {
         eprintln!("crew-desktop: {}\n提示：{}", p.message, p.hint);
     }
+    let resolved = resolved?;
+    eprintln!(
+        "crew-desktop: 使用 {}（{:?}）",
+        resolved.exe, resolved.source
+    );
 
-    let exit_on_stdin_close = child::check_crew(&location, &spot.exe, &spot.workdir)?;
     let id = shell.next_id.fetch_add(1, Ordering::Relaxed);
-    let running = child::start(&location, &spot.exe, &spot.workdir, id, exit_on_stdin_close)?;
+    let running = child::start(
+        &location,
+        &resolved.exe,
+        &spot.workdir,
+        id,
+        resolved.exit_on_stdin_close,
+    )?;
     let url = Url::parse(&running.url)
         .map_err(|e| Problem::new(format!("地址无法解析：{e}"), "确认 crew 是 crew-rs"))?;
     if let Ok(mut inner) = shell.inner.lock() {
@@ -303,6 +354,37 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// A release build has no console (`windows_subsystem`), so stderr is lost;
+/// a startup failure (typically no WebView2 runtime) is shown in a message box.
+#[cfg(windows)]
+fn alert(text: &str) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, caption) = (wide(text), wide("crew"));
+    const MB_ICONERROR: u32 = 0x10;
+    // SAFETY: both buffers are NUL-terminated UTF-16 that outlive the call,
+    // and a null owner window is allowed.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn alert(_text: &str) {}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -339,9 +421,11 @@ fn main() {
     let app = match app {
         Ok(a) => a,
         Err(e) => {
-            eprintln!(
-                "crew-desktop: 启动失败：{e}\n提示：Linux 上确认已安装 webkit2gtk-4.1；Windows 上确认已安装 WebView2"
+            let text = format!(
+                "crew 桌面外壳启动失败：{e}\n提示：Windows 上确认已安装 WebView2 运行时（https://developer.microsoft.com/microsoft-edge/webview2/）；Linux 上确认已安装 webkit2gtk-4.1"
             );
+            eprintln!("crew-desktop: {text}");
+            alert(&text);
             std::process::exit(1);
         }
     };

@@ -21,3 +21,7 @@ button:disabled { opacity: .5; cursor: default; }
 .error pre { margin: 8px 0 0; padding: 8px; background: var(--card); border-radius: 6px; overflow: auto; max-height: 220px; font-size: 12px; white-space: pre-wrap; }
 .hint { margin: 0; }
 .busy { margin: 16px 0; color: var(--muted); }
+details { margin: 4px 0 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+details[open] summary { margin-bottom: 4px; }
+.note:empty { display: none; }
