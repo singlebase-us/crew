@@ -57,7 +57,7 @@ cd <仓库根>
 `launch` 做这些事（每一步失败都会打印原因和提示，退出码 1=环境/校验、3=构建或外部程序）：
 
 1. 检查 `--run-dir` 与 `--evidence` 都不在仓库里（否则拒绝），建 `tmp/home`、`tmp/crew`、证据目录，权限 700。
-2. `make build examples`（等于 `cargo build` + `cargo build --examples`；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/` 必须重建**）。
+2. `make build examples`（先 `make web` 生成 `web/dist/`，再 `cargo build` + `cargo build --examples`；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/src/` 必须重建**）。`make web` 需要 Node 24 与 pnpm 10，且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
 3. 用 `env -i` 清空环境，只带白名单变量：临时 `HOME`/`USERPROFILE`、临时 `CREW_HOME`、假 `CREW_HC`/`CREW_PI`/`CREW_CLAUDE`/`CREW_CODEX`、`GIT_CONFIG_GLOBAL=/dev/null`、`TMPDIR=<run>/tmp`。
 4. 种基线：`hire alice`（健康员工）与 `hire bob --reviews-to ghost`（lint 必报错的员工），`--json` 输出存进 `evidence/seed-*.json`。
 5. 起 `crew serve --port 0 --no-open`，等 stdout 首行 `http://127.0.0.1:<port>/?token=<hex>`（10 秒超时）。把 `PORT`/`TOKEN`/`URL`/`SERVE_PID`/`SERVE_START`/`PROJECT`/`MAIN_ROOT`/`RUN_HOME`/`RUN_CREW_HOME` 写进 `<run>/run.env`（600）。
@@ -122,7 +122,7 @@ crew-verify web console                            # 页面 console error / page
 
 playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_modules/playwright`（本机常用 `/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright`），或用 `PLAYWRIGHT_PKG` 给模块名。**不要往仓库装 `node_modules`**。浏览器可执行文件由 `launch` 从真实 home 的 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 自动找；找不到就 `CHROME=<path> crew-verify launch …`（Playwright 默认会找 `chromium_headless_shell-*`，本机没有）。
 
-稳定句柄（都在 `web/app.js` 里，改 UI 时以它为准）：
+稳定句柄（都在 `web/src/` 的 React 组件里，改 UI 时以它为准；`web/src/shell/` 与 `web/src/pages/` 各自实现）：
 
 | 目标 | 用法 |
 |---|---|
@@ -202,7 +202,7 @@ crew-verify stop
 - **lint 没有标签页，徽章与警告条范围不同**：`#lint-badge` 是全部文件的问题数（点开列全部），`main .lint-warn` 只列当前员工的问题；没问题时两者都不出现（徽章 `hidden`），不要用“文本为空”当断言。
 - **Skill 安装是逐目录的**：`.agents/skills/teamup`（pi、codex）和 `.claude/skills/teamup`（claude）是两行、两个“安装”按钮；`--name '安装' --exact` 会命中两个而报 strict violation，用行内路径选择器。
 - **弹层字段用 `--label` 而不是 `getByLabel`**：`reviews_to` 的 help 文本里也含“员工名”，ARIA 标签会命中两个控件。
-- **改了 `web/` 必须 `make build`**：前端资源 `include_str!` 进二进制，旧二进制 serve 的是旧页面（`launch` 默认会重建，`--no-build` 不会）。
+- **改了 `web/src/` 必须 `make build`**：前端资源由 Vite 构建成 `web/dist/`，再 `include_str!` 进二进制；旧二进制 serve 的是旧页面（`launch` 默认会重建，`--no-build` 不会）。只改前端时可以先 `make web` 再 `make build`。
 
 ## Feature Map
 
@@ -212,7 +212,7 @@ crew-verify stop
 
 ## 相关的 make 目标
 
-- `make check`：提交前三条；`make check-all`：再加两边的 Windows 交叉 clippy 和桌面外壳三条，合并前用。
+- `make check`：提交前四条（`fmt-check`、`clippy`、`test`、`web-check`，前两条测试目标会先跑 `make web`）；`make check-all`：再加两边的 Windows 交叉 clippy 和桌面外壳三条，合并前用。
 - `make verify` / `make verify-stop`：见 Launch。
 - `make desktop-installer`：出 `target/installer/crew-<版本>-x64-setup.exe`，`desktop.md` 的输入。
 - `make desktop-win MODE=release`：只要外壳 exe、不要安装包时用（release 不弹控制台窗口）。

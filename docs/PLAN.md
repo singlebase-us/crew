@@ -62,7 +62,7 @@ src/
   main.rs           clap 定义、退出码映射
   cli/{staff,hire,run,mem,handoff,lint,agents,mcp,serve,skills}.rs   各子命令的薄壳：参数 → 库调用 → 输出
   serve/{mod,guard,token,open}.rs   HTTP 薄壳（§4.6–§4.9）：校验、路由、序列化，只调库
-web/                内嵌前端（include_str!）；vendor/ 由 scripts/vendor-codemirror.sh 生成
+web/                内嵌前端（Vite + React + TS 源码；产物 dist/ 由 `make web` 生成、不入库、被 include_str! 嵌入）
 desktop/            Tauri 桌面外壳（D1，§4.12）：独立 crate crew-desktop，不在 default-members
 prompts/
   protocol.md       内置成员规程模板（include_str!，见 Q2）
@@ -105,13 +105,22 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md、交接渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 
-**前端依赖（不是 crate，不进 `Cargo.toml`）**：
+**前端依赖（不是 crate，不进 `Cargo.toml`；pnpm 项目在仓库根，见 §4.14）**：
 
 | 包 | 状态 | 用途 / 理由 | 不选的替代 |
 |---|---|---|---|
-| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 新增（§4.9，vendoring） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。`esbuild` 0.28.2 只用于生成产物。产物是一个压缩后的 IIFE 单文件 `web/vendor/codemirror.js`（全局对象 `CM`），约 330 KB，gzip 后约 110 KB；精确大小和 sha256 见 `web/vendor/README.md` | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
+| `react` 19.3.1、`react-dom` 19.3.1（MIT） | 新增（§4.14） | 网页（`web/`）和桌面选择页（`desktop/ui/`）的视图层。要加 agent 协作图这类多状态的复杂视图，手写 DOM（原来的 `web/app.js`，1700 行）已经维护不动了，这是本次重写的起因 | 手写 DOM：即现状，改一个页面要在几个函数间同步状态；Preact：省几十 KB，但类型定义和生态要多绕一层，三个前端并行开发更认 React；Vue / Svelte：团队没有这套经验积累，且与 `desktop/ui` 复用组件要多配一层 |
+| `vite` 8.3.8（MIT，打包器是 `rolldown`）、`@vitejs/plugin-react` 6.3.0（MIT） | 新增 | 两个入口（`web/`、`desktop/ui/`）的构建与 dev server：`/api` 代理到正在运行的 `crew serve`（§4.14），JSX、TS、CSS 一并处理。产物固定文件名、不拆 chunk，供 `include_str!` 嵌入 | 手写 esbuild 脚本：HTML 注入、CSS 提取、dev server 都要自己补，没有 HMR；webpack：配置重、构建慢；Rollup 直连：dev server 和 JSX 还要再接两层 |
+| `typescript` 7.0.2（Apache-2.0）、`@types/react` 19.3.0、`@types/react-dom` 19.3.0 | 新增 | `tsc --noEmit` 严格模式检查（`make web-check`、`make check`）。`/api/*` 的响应类型是三个前端并行开发时的契约：谁改了字段，别人的 `tsc` 立刻报错 | 纯 JS + JSDoc：接口类型写不全，改字段名和可选性时不会报错；flow：生态已停 |
+| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
 
-**vendoring 规则**：仓库里不放 `node_modules`，`cargo build` 不需要 node。版本锁在 `scripts/vendor/codemirror/`（`package.json`、`package-lock.json`、入口 `entry.js`）；`bash scripts/vendor-codemirror.sh` 在临时目录里执行 `npm ci --ignore-scripts` 和 esbuild，输出 `web/vendor/codemirror.js`、`web/vendor/LICENSES.txt`，并重写 `web/vendor/README.md` 里的大小和 sha256。只有这个脚本访问 npm registry；`cargo test` 不联网，只用 `vendor_bundle_hash_matches_readme` 校验产物和 README 一致，防止有人手改产物。
+**前端构建规则**（§4.14 有完整流程）：
+
+- pnpm 项目在仓库根：`package.json`、`pnpm-lock.yaml` 入库，`packageManager` 字段锁 pnpm 版本。`node_modules/`、`web/dist/`、`desktop/ui/dist/` 一律不入库（`.gitignore`），做法同 cc-switch / clash-verge。
+- `make web` = `pnpm install --frozen-lockfile && pnpm build`；`make build` / `release` / `test` / `check` / `serve` 和桌面外壳的检查目标都先跑它。**编译 crew 需要 Node（≥ 22.12）和 pnpm**：只有 `cargo` 的机器会在 `build.rs` 阶段拿到「先跑 `make web`」的报错，不会悄悄编译出一个没有前端的二进制。
+- 产物文件名固定：`web/dist/index.html`、`web/dist/app.js`（单 chunk）、`web/dist/app.css`。`src/serve/` 仍然用 `include_str!` 嵌这三个文件，所以主 crate 不新增任何依赖。
+- **不放宽 CSP**：`build.modulePreload.polyfill = false`、不拆 chunk，产物里没有内联 `<script>`；`web/index.html` 只引用 `module` 脚本。`tests/web_bundle.rs` 检查 `web/dist/index.html` 里每个 `<script>` 都有 `src`、没有 `style=` 属性，防止升级 Vite 后悄悄带回内联脚本。
+- `cargo test` 不联网、不跑 pnpm：它只读已经构建好的 `web/dist/`。`make web` 是唯一访问 npm registry 的地方。
 
 **token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 现在直接报错并给提示；W1a（§4.11）在 Windows 上接 `BCryptGenRandom`（`BCRYPT_USE_SYSTEM_PREFERRED_RNG`），放进下面的 `src/sys.rs`，仍不引入 `getrandom`。
 
@@ -542,8 +551,8 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 | 路径 | 内容 | 对应命令 |
 |---|---|---|
-| `/` | `web/index.html` | — |
-| `/app.css`、`/app.js` | 内嵌前端 | — |
+| `/` | `web/dist/index.html` | — |
+| `/app.css`、`/app.js` | `include_str!` 嵌入的 `web/dist/app.css`、`web/dist/app.js` | — |
 | `/api/staff` | 员工列表 | `crew staff --json` |
 | `/api/staff/<name>` | 单个员工 | `crew staff <name> --json` |
 | `/api/staff/<name>/memory` | 全部记忆条目（含 `injected`） | `crew mem <name> list --all --json` |
@@ -562,7 +571,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
    - 选 cookie：首次打开带 `?token=` 的 URL 时，服务端回 `302 Location: /` 并下发 `Set-Cookie: crew_token_<port>=…; HttpOnly; SameSite=Strict; Path=/`，地址栏和浏览历史里不再留 token，前端 `fetch` 也不用自己带头。cookie 不区分端口，所以名字带上端口，几个 `crew serve` 同时开不会互相覆盖。`X-Crew-Token` 留给 curl 和测试。
 4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'self'`（前端无内联脚本、无 CDN）。
 
-**前端**：`web/index.html`、`web/app.css`、`web/app.js`，`include_str!` 嵌入二进制，无 npm / 打包器 / CDN。主题 A（暗）与 AL（亮），默认跟随 `prefers-color-scheme`，顶栏按钮手动切换并存进 `localStorage`。左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 日志 / 交接。lint 不占常驻位置：员工有 lint 问题时，他的详情页顶部（tab 栏之上）显示一条警告条，逐条列出文件路径、问题和提示；顶栏的 `▲ lint N` 徽章也只在有 lint 问题时出现，点开用弹层列出全部问题（包括不属于任何员工的 `config.toml` 等），属于当前项目可见员工的条目可以点过去打开该员工；`/api/lint` 读取失败时徽章显示 `lint ?`，点开显示错误，不会静默隐藏。Markdown 用 `<pre>` 原样显示。键盘：`j` / `k` 上下选员工，`/` 聚焦搜索。
+**前端**：`web/` 是 Vite + React + TypeScript 项目（目录与约定见 §4.14；构建规则见 §2）。产物 `web/dist/{index.html,app.js,app.css}` 由 `include_str!` 嵌入二进制，没有 npm 依赖的本机只需跑一次 `make web`。CSP 仍是 `default-src 'self'`（首页另加 `style-src 'self' 'nonce-…'`，见 §4.9），产物里没有内联脚本、也没有 CDN。主题 A（暗）与 AL（亮），默认跟随 `prefers-color-scheme`，顶栏按钮手动切换并存进 `localStorage`。左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 日志 / 交接。lint 不占常驻位置：员工有 lint 问题时，他的详情页顶部（tab 栏之上）显示一条警告条，逐条列出文件路径、问题和提示；顶栏的 `▲ lint N` 徽章也只在有 lint 问题时出现，点开用弹层列出全部问题（包括不属于任何员工的 `config.toml` 等），属于当前项目可见员工的条目可以点过去打开该员工；`/api/lint` 读取失败时徽章显示 `lint ?`，点开显示错误，不会静默隐藏。档案与交接用 §4.9 的 CodeMirror（阶段 0 的档案标签是只读视图，第 1 阶段接上编辑与保存）。键盘：`j` / `k` 上下选员工，`/` 聚焦搜索。
 
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；员工可用性、JSON 结构、交接原文读取在 `crew::staff`、`crew::memory`、`crew::handoff`；hc 调用在 `crew::hc::list_crew_instances`。CLI 接线在 `src/cli/serve.rs`。
 
@@ -706,13 +715,7 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 
 用户要求「和 Obsidian 那样的 markdown 修改，直接在预览上面改」。PROFILE.md 和交接的编辑区从 `textarea` 换成 CodeMirror 6；记忆仍是单行输入框。依赖与 vendoring 规则见 §2。
 
-**接口**：只加一个静态资源。
-
-| 路径 | 内容 |
-|---|---|
-| `GET /vendor/codemirror.js` | `include_str!` 嵌入的 `web/vendor/codemirror.js`，`text/javascript; charset=utf-8`，同样校验 token / Host |
-
-`index.html` 在 `app.js` 之前用 `defer` 加载它。
+**接口**：不新增静态资源。CodeMirror 6 是 npm 依赖，随 `app.js` 一起打进单 chunk（vite 配置见 §4.14）；`web/` 里不再有 `vendor/`。
 
 **CSP**：不加 `'unsafe-inline'` / `'unsafe-eval'`。CM6 的样式由 `style-mod` 写进一个 `<style>` 元素（`adoptedStyleSheets` 只在 shadow root 里用），`default-src 'self'` 会拦掉它，所以首页（只有首页）的 CSP 改成 `default-src 'self'; style-src 'self' 'nonce-<n>'`：`<n>` 是每次响应新生成的 16 字节随机数（十六进制，来源同 token），同时写进 `<meta name="crew-style-nonce">`，`app.js` 经 `EditorView.cspNonce` 交给 CM6。nonce 只放行带它的 `<style>` 元素，不放行行内 `style` 属性；CM6 布局用的行内样式是 CSSOM 赋值，不受 CSP 约束。其余响应仍是 `default-src 'self'`。
 
@@ -743,10 +746,10 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 
 **验收**：
 
-- `tests/vendor_bundle.rs`：`vendor_bundle_hash_matches_readme`（测试里手写 SHA-256，不加依赖）。
-- `tests/serve_api.rs`：`vendor_bundle_served_with_js_content_type`（响应体与文件一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 改为断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
+- `tests/web_bundle.rs`：`index_html_has_no_inline_script`（`web/dist/index.html` 只有带 `src` 的 module 脚本、没有内联 `<script>` 和 `style=` 属性）。
+- `tests/serve_api.rs`：`app_js_served_with_js_content_type`（响应体与 `web/dist/app.js` 一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
 - 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
-- `bash scripts/vendor-codemirror.sh` 在干净的临时目录里重新生成，sha256 与已提交的一致。
+- CodeMirror 仍在 CSP 下工作：`make web` 后开 `crew serve` 打开档案 tab，`crew-verify web console` 为 `[]`、`.cm-content` 存在；nonce 从 `<meta name="crew-style-nonce">` 读出后交给 `EditorView.cspNonce`（`web/src/editor/nonce.ts`）。
 - `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `target/debug/examples/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ### 4.10 W0：实测 Windows 原生 hc
@@ -868,7 +871,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
 
 DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与退出见 [arch/05-flow-desktop-start.md](arch/05-flow-desktop-start.md)。依赖 S1；Windows 本机模式还依赖 W1（§4.11，已完成）。依赖选型见 §2「桌面外壳的依赖」。
 
-- **位置**：`desktop/` 是独立 crate `crew-desktop`（workspace 成员，不在 `default-members`）。选运行位置、出错提示的本地页面是 `desktop/ui/` 下的静态文件，无 npm、无打包器；员工界面就是 `crew serve` 的网页，外壳不再做一份。
+- **位置**：`desktop/` 是独立 crate `crew-desktop`（workspace 成员，不在 `default-members`）。选运行位置、出错提示的本地页面是 `desktop/ui/`，它是同一个 pnpm 项目里的第二个 Vite 入口（共用 `tsconfig.json` 与样式变量，页面本身第 1 阶段改成 React），产物 `desktop/ui/dist/` 不入库，`tauri.conf.json` 的 `frontendDist` 指向它；员工界面就是 `crew serve` 的网页，外壳不再做一份。
 - **选运行位置**：首次启动选本机（Linux、macOS、Windows 都列，排在第一个），或某个 WSL 发行版（`wsl.exe -l -q` 列出；它的输出是 UTF-16LE，按此解码）。发行版名字必须在这个列表里且只含 `[A-Za-z0-9._-]`，否则拒绝。记住选择（外壳自己的配置目录，不在 `~/.crew`）。
 - **crew 路径（DESIGN 第 15 条：用户不填）**：不论哪种来源，启动前都用 `<crew> serve --help` 确认它支持 `--no-open`（切换到 crew-rs 之前 PATH 上的 `crew` 是 Python 版），不支持就报错。同一份 help 里有 `--exit-on-stdin-close` 就在启动时带上（见「退出」）；旧版 crew 没有这个开关时不带、照常启动，只是没有强杀保护。按下面的顺序取第一个（`launch::resolve_crew`，纯逻辑，探测和 help 检查以闭包传入）：
   1. **高级里手填的路径**（配置里 `pinned = true`）：以手填为准，校验规则同下文（绝对路径、Windows 本机必须是 `.exe` 等）；失败不再往下找，报错并展开「高级」。
@@ -1124,6 +1127,62 @@ crew skills uninstall [--agent pi|claude|codex]... [--json]
 - skillshare 的 `sync` 在 merge 模式下会不会把 crew 装的普通目录当成「本地 skill」收进它的源目录（`skillshare collect`）或在 `--force` 时覆盖，未实测；crew 下次查看状态时会如实显示（`foreign` 或 `modified`），不会误删。
 - 检测依据「配置目录存在」可能误判（卸载 agent 后目录还在），只会多装一份不被读取的 skill，网页上能看到依据。
 - 标记格式（`.crew-skill.json`、`schema: 1`）一经发出就要长期兼容；`schema`、未知字段的处理规则就是为此定的。
+
+### 4.14 前端重写：构建、骨架与第 1 阶段分工
+
+背景（用户 2026-11-24 拍板）：网页（`web/`）和桌面选择页（`desktop/ui/`）改用 React + TypeScript + Vite，pnpm 管理；不用组件库，自己写组件，沿用原 `web/app.css` 的暗色高密度风格与配色变量。原因是后面要加 agent 协作图等复杂视图，手写 DOM 维护不动了。这是对 AGENTS.md 旧规则「无 npm、无打包器、无 CDN」的反转；依赖理由与构建规则见 §2。
+
+#### 结构
+
+```
+package.json               pnpm 项目（root，private，`packageManager` 锁 pnpm 版本）
+pnpm-lock.yaml             入库（单一 package.json，不做 monorepo：两个入口只是两份 vite 配置）
+tsconfig.json              strict + noEmit，覆盖 web/src 与 desktop/ui/src
+web/
+  index.html               Vite 入口：`<div id="root">` + module 脚本；`<meta name="crew-style-nonce">` 占位保留
+  vite.config.ts           root=web，outDir=dist，固定文件名，dev 代理 `/api`
+  src/
+    main.tsx               挂载 React、加载 app.css
+    app.css                沿用原 web/app.css 的变量与类名
+    api/                   client.ts（fetch、token、错误与 `提示：` 解析）、types.ts（全部 /api/* 响应类型）、endpoints.ts
+    shell/                 顶栏、左栏（在岗实例树 + 员工列表）、主区域、主题、toast、对话框、确认框、lint 徽章
+    pages/                 每个页面一个文件（含占位）
+    editor/                CodeMirror 封装 + nonce
+  dist/                    产物（不入库，`include_str!`）
+desktop/ui/                同一个 pnpm 项目的第二入口
+  index.html  vite.config.ts（base `./`，outDir dist）  src/main.ts  src/app.css
+```
+
+`package.json` 的脚本：`build` = 两个入口都构建（先 `web` 再 `desktop/ui`）；`build:web` / `build:desktop` 分别构建；`dev`（5173）/ `dev:desktop`（1420）；`typecheck` = `tsc --noEmit`。Makefile 的 `web`（= `pnpm install --frozen-lockfile && pnpm build`）与 `web-check`（= `pnpm exec tsc --noEmit`）把它们接进来。
+
+#### 约定（三个前端并行时必须一致）
+
+- 路由用 hash（`#staff/<name>`、`#skills`），不引路由库；状态用 `useState` / `useEffect` 加几个小 hook，不引 Redux / zustand / React Query。
+- 样式只写在 `web/src/app.css`：不引组件库、不引 CSS-in-JS、不写内联 `style`（CSP）；新颜色先进 `:root` 变量，新类名的前缀跟现有约定（`.row`、`.btn`、`.doc-*` 等）。
+- 类型集中在 `web/src/api/types.ts`，页面里不写 `any`；`/api/*` 字段变化先改 `types.ts` 并让 `tsc` 报错，而不是在页面里加可选链遮掉。
+- 不用 `innerHTML`（一律 React 子节点 / `textContent`）；不写内联脚本、不引 CDN、不用动态 `import()`（会把产物拆成第二个 chunk，固定文件名就没了）。
+- **稳定句柄不能换**：`#staff .row[data-name]`、`#search`、`#hire`、`#skills`、`#lint-badge`、`main .lint-warn`、`dialog[open]`（`.lbl` 字段名不变）、`main .mem-add input[placeholder^="一句话"]`、`.cm-content`、`#save-btn`、`#toast-msg`、`#instances`。verify-crew 与后续的自动化都靠它们（表在 `.claude/skills/verify-crew/SKILL.md`）。
+
+#### 开发时连正在运行的 `crew serve`
+
+`pnpm dev` 起 Vite（5173），`server.proxy` 把 `/api` 转到 `http://127.0.0.1:7878`（`CREW_SERVE` 可覆盖）。token：先开一次 `crew serve` 打印的地址，让浏览器拿下 `crew_token_<port>` cookie（cookie 不区分端口，代理会把它带过去）；`X-Crew-Token` 也可以从 `CREW_TOKEN` 环境变量注入代理。写请求要过 guard 的 Origin 校验，所以代理在转发时把 `Origin` 改写成目标 origin（只限 dev server，生产产物同源、不需要）。这条路径不碰仓库里的任何文件，也不需要改 serve 的安全校验。
+
+#### 第 1 阶段分工（三人不重叠）
+
+| 人 | 范围 | 文件（只能动这些） |
+|---|---|---|
+| A | 员工详情的档案 / 记忆 / 日志标签：实时预览编辑器（§4.9 全部规则）、保存与 409 冲突流程、记忆增改退、日志与撤销 | `web/src/pages/ProfileTab.tsx`（新，从 `StaffPage.tsx` 里把只读视图换成编辑器）、`MemoryTab.tsx`、`LogTab.tsx`、`web/src/editor/*` |
+| B | 招聘、编辑 profile、归档、交接编辑器、Skill 页、lint 弹层与警告条 | `web/src/pages/HireDialog.tsx`、`ProfileEditDialog.tsx`、`ArchiveDialog.tsx`、`HandoffTab.tsx`、`SkillsPage.tsx`、`LintDialog.tsx`、`web/src/shell/LintWarn.tsx` |
+| C | 桌面选择页（全部重写成 React，含运行位置、高级配置、错误与进度态） | `desktop/ui/**` |
+
+**共享文件**（同一时间只一人改，别人提需求、不直接改）：
+
+- `web/src/api/*`：阶段 0 由 fe-dev 定下全部类型与函数；之后要加/改接口，先在 PLAN 这里记一笔，由 Commander 指派一人改，其余人 rebase。
+- `web/src/shell/*`、`web/src/app.css`、`web/src/editor/nonce.ts`、`web/index.html`、两个 `vite.config.ts`、`package.json`/`pnpm-lock.yaml`/`tsconfig.json`：由 fe-dev（A）维护。样式只许追加，不许重命名已有类名和变量（别的页面在引用）。新增依赖要先在 §2 写理由、Commander 同意后由一人改 lockfile。
+- 页面内部要复用别的页面的组件：提到 `web/src/widgets/`（只追加新文件），不要去改对方的文件。
+- `web/src/pages/StaffPage.tsx`（详情页骨架：头部、meta、标签切换）由 fe-dev（A）维护，因为三个标签都在它下面；B 的交接标签只改 `HandoffTab.tsx`，需要动 `StaffPage.tsx` 时先提需求。
+
+占位策略：阶段 0 里除「员工列表 → 档案标签（只读）」外的页面都是占位组件（各自一个文件，带页面标题与「第 1 阶段实现」提示），`web/src/api/` 已把对应接口与类型备齐，第 1 阶段只需接上。
 
 ## 5. 测试策略
 
