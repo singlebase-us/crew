@@ -11,6 +11,7 @@
 - `staff-keys` 键盘：`j` / `k` 选下一个 / 上一个员工（没有选中时 `j` 从第一个、`k` 从最后一个开始），`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档。Skill 页不响应 `j` / `k` / `?`。
 - `staff-bad-hash` 地址里的 `#staff/<坏转义>`（例如 `#staff/%E0`）当作没有选中员工，页面照常可用。
 - `staff-lint-mark` 有 lint 问题的员工在左栏行末带一个 `▲`（`title` 是问题数）。
+- `staff-profile-editor` 档案标签就是实时预览编辑器：标记隐藏、列表 `•`、任务复选框、表格与 wikilink 部件，保存后写回 PROFILE.md，磁盘被别处改过时报 409 冲突（重新载入 / 查看差异 / 覆盖）。断言清单见下面「档案编辑器（实时预览）」一节。
 - `staff-profile-edit` “编辑 profile” 弹层改 profile.toml 的字段（不碰 PROFILE.md）。
 - `staff-cli` `crew staff` 列员工，`crew staff <name> --json` 看单个员工的完整字段。
 
@@ -32,6 +33,18 @@ Preconditions:
 - **键盘选员工。** 跑 `crew-verify web press --key 'j'` 三次、`crew-verify web press --key 'k'` 两次，每次用 `crew-verify web eval --js "document.querySelector('#staff .row.sel')?.dataset.name"` 看选中行：`j` 走到最后一个就停住，`k` 回到第一个。再在 `#skills` 上按 `j`：`location.hash` 仍是 `#skills`。
 - **进入员工页。** 点 `alice` 那行。跑 `crew-verify web click --selector '#staff .row[data-name="alice"]'` 与 `crew-verify web text --selector 'main .head'`。标题是 `alice · 验证样例员工`，meta 行含 `pi`、`scope global`、`记忆 0 条`；`crew-verify web url` 是 `#staff/alice`（token 已遮掉）。
 - **标签页。** 依次点四个标签。跑 `crew-verify web click --role tab --name '档案'`、`… --name '记忆'`、`… --name '日志'`、`… --name '交接'`。每次正文切到对应内容（档案/交接是 CodeMirror 编辑器，记忆是输入框 + 条目表，日志是变更表）。没有 lint 标签。
+- **档案编辑器（实时预览）。** 先用一个临时文件把 run 里的 `crew/staff/alice/PROFILE.md` 写成覆盖全部规则的内容（标题、`- ` 列表、`- [ ]` / `- [x]` 任务、`**粗**`、`*斜*`、`` `code` ``、`[链接](https://example.com)`、GFM 表格、`---`、`>` 引用、`[[bob]]`、`[[alice|改名显示]]`、围栏代码块、`<img onerror=alert(1)>`），然后点「档案」标签。逐条：
+  - **打开即编辑器，没有第二种视图。** `crew-verify web eval --js "({content: !!document.querySelector('.cm-content'), mode: localStorage.getItem('crew-editor-mode')})"` → `content` 为 true、`mode` 为 null；按 `ControlOrMeta+e` 后 `location.hash` 与编辑器文本都不变、`localStorage` 仍没有 `crew-editor-mode`。页面上也没有“源码/阅读”切换按钮。
+  - **居中。** `crew-verify web eval --js "(()=>{const r=document.querySelector('.doc-pane').getBoundingClientRect();return {w:Math.round(r.width), left:Math.round(r.left), right:Math.round(innerWidth-r.right)}})()"` → `w` 在 760–820 之间、`left` 与 `right` 相差 ≤ 2。窄窗要占满：`crew-verify web` 的视口固定 1400×900（`scripts/web.mjs` 的 `newContext`），量窄窗得临时把那里的宽度改小再 `web stop` / `web start`，或者手工用 Playwright 看一次。
+  - **隐藏标记。** 把光标放到标题行下面一行，`crew-verify web eval --js "Array.from(document.querySelectorAll('.cm-line')).slice(0,4).map(l=>l.textContent)"` → 首行是 `简介` 而不是 `# 简介`；`**粗**` 那行只剩 `粗`。点回标题行，`#` 又出现。
+  - **部件。** 同一次 eval 里：`document.querySelectorAll('.cm-bullet').length` ≥ 1（`•`）、`.cm-task` 是 2 个、`document.querySelectorAll('.cm-table th').length` 是 2、`Array.from(document.querySelectorAll('a.cm-wikilink')).map(a=>[a.textContent,a.getAttribute('href')])` 得到 `[["bob","#staff/bob"],["改名显示","#staff/alice"]]`、`.cm-hr` 存在、链接那行只显示 `链接`（`a.cm-link` 的 `textContent` 里没有 `https://`）。
+  - **原始 HTML 不渲染。** `document.querySelectorAll('.cm-content img').length` 是 0，且那一行文本里有 `<img` 原文。
+  - **点复选框。** `crew-verify web click --selector '.cm-task input' --index 0`（或点到第一个框），再 `crew-verify web eval --js "document.querySelector('.cm-content').textContent.includes('[x]')"` → true，且 `.doc-bar .dot[data-dirty]` 不再 hidden；`crew-verify web press --key 'ControlOrMeta+z'` 后回到 `[ ]`。
+  - **wikilink 跳转。** 点 `a.cm-wikilink` 第一个，`crew-verify web url` 变成 `#staff/bob`。
+  - **字节保真（LF）。** `crew-verify web click --name '保存' --exact`（有脏才可点）；先在 run 目录 `md5sum crew/staff/alice/PROFILE.md` 记下来：不改内容直接刷新页面再保存不该发请求，文件 md5 不变；改一个字保存后，`cmp` 出来的差异只有那一处。
+  - **字节保真（CRLF）。** 用 `printf` 写一个全 CRLF 的 PROFILE.md（`sed -i 's/$/\r/'` 之类），重新加载后只加一行并保存，`od -c crew/staff/alice/PROFILE.md | head -3` 里每个换行仍是 `\r \n`。
+  - **409 冲突。** 在编辑器里改一行但不保存，另开终端 `printf -- '\n- 别处加的一行\n' >> crew/staff/alice/PROFILE.md`，再点「保存」。`crew-verify web text --selector 'dialog[open]'` 里是 `文件已被别处修改` + serve 的原文 + `提示：`；磁盘上仍是别处改的那版（`grep -c '别处加的一行' crew/staff/alice/PROFILE.md` 为 1）。点「查看差异」，`.diff` 里出现 `− 磁盘上的最新版本` 与折叠行；点「用我的版本覆盖」→ toast `PROFILE.md 已保存`、`grep -c '别处加的一行'` 变成 0。
+  - **控制台。** `crew-verify web console` 为 `[]`（含没有 CSP 违规）。改完记得把 PROFILE.md 复原，免得影响后面的旅程。
 - **lint 标记（顺带确认）。** `bob` 行末有 `▲`、`alice` 没有：跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\"bob\"]').innerText"`。
 - **改档案字段。** 点头衔、改值、保存。跑 `crew-verify web click --name '编辑 profile' --exact`、`crew-verify web fill --label '头衔' --value '验证样例员工（改）' --in 'dialog[open]'`、`crew-verify web click --name '保存' --exact --in 'dialog[open]'`。toast 是 `profile.toml 已保存`。
 - **确认落盘。** 跑 `crew-verify cli -- staff alice --json`。`title` 变成 `验证样例员工（改）`。
@@ -41,6 +54,7 @@ Preconditions:
 
 - 弹层里的“保存”和文档标签页的 `#save-btn` 同名；不加 `--in 'dialog[open]'` 会命中两个而报 strict violation。
 - “编辑 profile”保存会**重写整个 profile.toml**，手写注释不保留（弹层里也这么写）。要保留注释就改 `PROFILE.md` 之外的字段时用 `crew hire --from` 或手写文件后 `crew lint`。
-- 网页的员工详情在进入员工页时抓取一次；用 CLI 改了某个员工后，页面不会自动刷新，要 `crew-verify web open` 重新加载（或重新点行）。
+- 编辑器的断言原先在 `scripts/e2e-livepreview.mjs` 里（那份脚本依赖旧 `web/app.js` 暴露的 `window.state` / `window.activeView`，React 版没有等价物，已删除）。现在就是上面「档案编辑器（实时预览）」那组步骤；改 `web/src/editor/` 或 `widgets/DocPane.tsx` 就按它跑一遍。
+- 员工详情在进入员工页时抓取一次；用 CLI 改了某个员工后，页面不会自动刷新，要 `crew-verify web open` 重新加载（或重新点行）。
 - `crew staff` 只列“当前目录可用”的员工：`scope = project` 且 projects 不匹配这个目录的员工不会出现。验证时从 run 的项目根（默认仓库根）启动。
 - 左侧“在岗 (N)”来自 `/api/instances`，假 hc 下通常是 0 与“没有在岗实例”，这不是故障。
