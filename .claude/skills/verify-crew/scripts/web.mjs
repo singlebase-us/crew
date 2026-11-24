@@ -32,7 +32,7 @@ function usage(code = 2) {
   start [--headless=false]   起常驻浏览器会话（同一次 run 只起一个）
   stop                       停掉会话
   open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
-  click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS
+  click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y]
   fill --label 字段标签 --value 值 [--in 'dialog[open]'] | --selector CSS --value 值
   select --label 字段标签 --value 值 | --selector CSS --value 值
   type --selector CSS --value 文本 [--replace]   点击后输入（CodeMirror 用这个）
@@ -41,6 +41,8 @@ function usage(code = 2) {
 
   --in CSS 把 --name/--label 的查找范围限制在某个容器里（例如 'dialog[open]'、'.skill-card'），
            页面上有同名按钮时用它消歧义。
+  --pos x,y 在元素内部按偏移点一下（不传就是元素中心）。测「点编辑区下方的空白」这类
+           位置相关行为时用它，不要自己算页面绝对坐标。
   text [--selector CSS]       打印可见文本（默认整页）
   aria [--selector CSS] [--out 文件]   打印 ARIA 快照，可同时写进证据目录
   toast                       打印 #toast-msg 的文本/class/role/hidden
@@ -119,6 +121,12 @@ async function daemon() {
     die("这个动作需要 --selector、--label 或 --name", "用稳定句柄：data-name、字段标签、按钮/标签页的可访问名");
   };
 
+  const posArg = (v) => {
+    const [x, y] = String(v).split(",").map(Number);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) die(`--pos 要写成 x,y：${v}`, "例如 --pos 200,400（相对元素左上角）");
+    return { x, y };
+  };
+
   async function act(a) {
     const timeout = Number(a.timeout || DEFAULT_TIMEOUT);
     switch (a.action) {
@@ -128,7 +136,8 @@ async function daemon() {
         return null;
       }
       case "click":
-        await locator(a).click({ timeout });
+        // --pos 是元素内的偏移：用来点「文档下方的空白」这类只有位置能区分的地方。
+        await locator(a).click(a.pos ? { position: posArg(a.pos), timeout } : { timeout });
         return null;
       case "fill":
         await locator(a).fill(String(a.value ?? ""), { timeout });
@@ -334,6 +343,7 @@ async function client(argv) {
   a.full = take("--full", { bool: true });
   a.replace = take("--replace", { bool: true });
   a.js = take("--js");
+  a.pos = take("--pos");
   const t = take("--timeout");
   if (t !== undefined) a.timeout = Number(t);
   if (rest.length) die(`多余的参数：${rest.join(" ")}`, "检查有没有把值拆成两个词；带空格的值要加引号");
@@ -341,6 +351,8 @@ async function client(argv) {
   if (sub === "shot" && !a.out) die("shot 需要 --out", "例如 --out hire/after.png");
   const needHandle = new Set(["click", "fill", "select", "type"]);
   if (needHandle.has(sub) && !a.selector && !a.name && !a.label) die(`${sub} 需要 --selector / --name / --label`, "用稳定句柄，别用坐标或 tab 顺序");
+  if (a.pos !== undefined && sub !== "click") die("--pos 只用于 click", "其他动作请用 --selector / --label");
+  if (a.pos !== undefined && !a.selector) die("--pos 需要配合 --selector", "偏移是相对元素算的");
   if ((sub === "fill" || sub === "select" || sub === "type") && a.value === undefined) die(`${sub} 需要 --value`, "看 web --help");
   if (sub === "wait" && !a.selector && !a.text) die("wait 需要 --selector 或 --text", "等可见状态，不要 sleep");
   if (sub === "eval" && !a.js) die("eval 需要 --js", "优先用稳定动作；eval 只用于读状态");
