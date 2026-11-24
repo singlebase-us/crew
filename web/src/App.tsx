@@ -304,8 +304,10 @@ export function App() {
             staff.reload();
             lint.reload();
             const next = (staff.data ?? []).find((entry) => entry.name !== selected);
+            // ArchiveDialog 提交前已经问过「放弃未保存的修改」，这里直接跳转。
+            // 再走 select() 会问第二遍，第二次取消还会停在已归档员工的白页上。
             if (next === undefined) go({ kind: "empty" });
-            else select(next.name);
+            else go({ kind: "staff", name: next.name });
           }}
         />
       ) : null}
