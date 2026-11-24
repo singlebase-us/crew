@@ -540,7 +540,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 - 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。
 - 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>`，之后立即 flush；其余信息写 stderr。
-- 不带 `--no-open` 时尝试打开浏览器：Linux `xdg-open`；WSL（`/proc/sys/kernel/osrelease` 含 `microsoft`）优先 `wslview`，再退回 `explorer.exe`；macOS `open`；Windows `explorer`。打开器的 stdout / stderr 一律丢弃，失败只在 stderr 警告，服务继续运行。
+- 不带 `--no-open` 时尝试打开默认浏览器：Linux `xdg-open`；WSL（`/proc/sys/kernel/osrelease` 含 `microsoft`）优先 `wslview`，再退回 `rundll32.exe url.dll,FileProtocolHandler <URL>`；macOS `open`；Windows 同样用 `rundll32.exe url.dll,FileProtocolHandler <URL>`（不再用 `explorer.exe`：它打开 URL 会弹资源管理器）。WSL 里 `rundll32.exe` 不在 PATH 上时退到 `/mnt/c/Windows/System32/rundll32.exe`（automount 根读 `/etc/wsl.conf` 的 `[automount] root`，读不到用 `/mnt`）。rundll32 的退出码不可信（坏参数也是 0），只看能否启动。打开器的 stdout / stderr 一律丢弃，失败只在 stderr 警告，服务继续运行。
 - 前台运行，Ctrl-C 退出。请求在单线程里逐个处理（demo 的并发只有一个浏览器标签）。
 - `--exit-on-stdin-close`：给拉起 `crew serve` 的父进程（桌面外壳，§4.12）用，父进程被强杀时 `crew serve` 跟着退出。父进程持有 stdin 管道的写端、不写任何东西；父进程无论怎么结束（含 `kill -9`、任务管理器结束进程），操作系统都会关闭写端，`crew serve` 读到 EOF。这条路径不需要信号、Job Object 或轮询父 PID，Linux、macOS、Windows 本机和 `wsl.exe --exec`（经 `/init` 中继转发管道）都成立。
   - 打开时起一个线程阻塞读 stdin，读到的字节丢弃；读到 EOF 或读出错时 stderr 写一行原因（`crew: stdin 已关闭，停止服务` / `crew: 读 stdin 出错（…），停止服务`），停止接收新请求，正在处理的请求做完后进程 exit 0。
