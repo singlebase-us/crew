@@ -750,6 +750,7 @@ pulldown-cmark 把表格对齐写成行内 `style="text-align: …"`，会被 CS
 - `tests/serve_api.rs`：`app_js_served_with_js_content_type`（响应体与 `web/dist/app.js` 一致、CSP 仍是 `default-src 'self'`、无 token 401）；`token_query_sets_cookie_and_redirects` 断言首页 CSP 带 32 位十六进制 nonce、与 meta 一致、两次响应不同。
 - 单元测试：`markdown::tests::table_alignment_uses_class_not_inline_style`、`serve::token::tests::nonce_is_32_hex_and_differs`。
 - CodeMirror 仍在 CSP 下工作：`make web` 后开 `crew serve` 打开档案 tab，`crew-verify web console` 为 `[]`、`.cm-content` 存在；nonce 从 `<meta name="crew-style-nonce">` 读出后交给 `EditorView.cspNonce`（`web/src/editor/nonce.ts`）。
+- **阶段 0 的状态**：React 骨架里的编辑器只有 Markdown 语法高亮和只读 / 可编辑两种模式（`web/src/editor/markdown.ts`）。实时预览的装饰（隐藏标记、wikilink / 复选框 / 表格部件、链接点击）随旧 `web/app.js` 一起删掉了，由第 1 阶段的 A 按本节规则在 `web/src/editor/` 恢复；在那之前 `scripts/e2e-livepreview.mjs` 对当前产物不适用，恢复后由 A 跑通并纳入验收。
 - `scripts/e2e-livepreview.mjs`（playwright-core + headless Chromium，不进 `cargo test`；自建临时 `CREW_HOME`，hc 用 `target/debug/examples/fake-hc`）断言：打开 tab 直接是编辑器、页面上没有视图切换按钮、`Ctrl/⌘+E` 不切换也不写 `localStorage`；编辑整块水平居中（左右留白差 ≤ 2px，宽度 760–820px），窄窗口占满；交接不存在时是空编辑器，输入保存即新建；光标离开后 `**`、`#` 不可见、回来后可见；点复选框后源码 `[ ]` → `[x]`；点 wikilink 切到该员工；LF 和 CRLF 文件「打开 → 不改 → 保存」字节不变、「改一处 → 保存」只有那一处变；409 冲突流程；`<script>`、`<img onerror>` 按文本显示；控制台没有 JS 异常和 CSP 违规。
 
 ### 4.10 W0：实测 Windows 原生 hc
