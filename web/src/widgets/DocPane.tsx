@@ -26,6 +26,11 @@ export interface DocPaneProps {
   limit: number | null;
   /** 保存、重新载入、清空之后调用：页面拿它刷新详情里的字数与 lint。 */
   onChanged: () => void;
+  /**
+   * 这个面板现在是不是可见。档案与交接两个面板一直挂着（切标签只切 hidden），
+   * 浏览器里同一时刻只能有一个 `#save-btn` / `#doc-count`，所以句柄只挂在可见的那个上。
+   */
+  active: boolean;
 }
 
 function chars(text: string): number {
@@ -52,7 +57,7 @@ interface Failure {
   hint: string;
 }
 
-export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
+export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps) {
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const text = TEXT[kind];
@@ -293,7 +298,7 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
         <span className="dot" data-dirty={kind} hidden={!dirty} title="未保存">
           {" ●"}
         </span>
-        <span id="doc-count" className={over ? "count faint over" : "count faint"}>
+        <span id={active ? "doc-count" : undefined} className={over ? "count faint over" : "count faint"}>
           {limit === null ? `${count} 字` : `${count} / ${limit} 字`}
         </span>
         {kind === "handoff" && doc.exists ? (
@@ -303,7 +308,7 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
         ) : null}
         <button
           type="button"
-          id="save-btn"
+          id={active ? "save-btn" : undefined}
           className="btn primary"
           disabled={!dirty || saving}
           onClick={() => void save()}

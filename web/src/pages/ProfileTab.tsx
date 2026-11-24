@@ -10,10 +10,14 @@ export interface ProfileTabProps {
   name: string;
   /** `meta.limits.profile_md_chars`；没有 meta 时为 null。 */
   limit: number | null;
-  /** 保存之后刷新详情与 lint（由 StaffPage 传下来）。 */
-  onChanged?: () => void;
+  /** 保存之后刷新详情与 lint（由 StaffPage 传下来）。必填：漏接会让页面停在旧详情上。 */
+  onChanged: () => void;
+  /** 这个标签现在是否可见（两个编辑面板常驻，句柄只挂在可见的那个上）。 */
+  active: boolean;
 }
 
-export function ProfileTab({ name, limit, onChanged }: ProfileTabProps) {
-  return <DocPane kind="profile" staff={name} limit={limit} onChanged={onChanged ?? (() => {})} />;
+export function ProfileTab({ name, limit, onChanged, active }: ProfileTabProps) {
+  return (
+    <DocPane kind="profile" staff={name} limit={limit} onChanged={onChanged} active={active} />
+  );
 }

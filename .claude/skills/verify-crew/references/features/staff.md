@@ -53,6 +53,7 @@ Preconditions:
 ## Gotchas
 
 - 弹层里的“保存”和文档标签页的 `#save-btn` 同名；不加 `--in 'dialog[open]'` 会命中两个而报 strict violation。
+- 档案与交接两个编辑器同时挂在 DOM 里，`.cm-content` 会命中两个；档案旅程里 `document.querySelector('.cm-content')` 命中的是排在前面的档案面板，要明确指档案时写 `.cm-host[data-kind="profile"] .cm-content`。
 - “编辑 profile”保存会**重写整个 profile.toml**，手写注释不保留（弹层里也这么写）。要保留注释就改 `PROFILE.md` 之外的字段时用 `crew hire --from` 或手写文件后 `crew lint`。
 - 编辑器的断言原先在 `scripts/e2e-livepreview.mjs` 里（那份脚本依赖旧 `web/app.js` 暴露的 `window.state` / `window.activeView`，React 版没有等价物，已删除）。现在就是上面「档案编辑器（实时预览）」那组步骤；改 `web/src/editor/` 或 `widgets/DocPane.tsx` 就按它跑一遍。
 - 员工详情在进入员工页时抓取一次；用 CLI 改了某个员工后，页面不会自动刷新，要 `crew-verify web open` 重新加载（或重新点行）。

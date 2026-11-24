@@ -6,6 +6,8 @@
 //
 // 稳定句柄（verify-crew 的 handoff 旅程）由 DocPane 提供：`.cm-content`、`#save-btn`、
 // `#doc-count`、按钮文本「清空…」，确认框里「清空」，toast `交接已保存` / `交接已清空`。
+// 档案与交接两个编辑器同时挂在 DOM 里，`.cm-content` 会命中两个：选择器要带
+// `.cm-host[data-kind="handoff"]` 前缀（`#save-btn` / `#doc-count` 只挂在可见面板上）。
 
 import type { Meta, StaffDetail } from "../api/types";
 import { DocPane } from "../widgets/DocPane";
@@ -15,15 +17,18 @@ export interface HandoffTabProps {
   meta: Meta | null;
   /** 保存 / 清空成功后：刷新员工详情与 lint。 */
   onChanged: () => void;
+  /** 这个标签现在是否可见（两个编辑面板常驻，句柄只挂在可见的那个上）。 */
+  active: boolean;
 }
 
-export function HandoffTab({ detail, meta, onChanged }: HandoffTabProps) {
+export function HandoffTab({ detail, meta, onChanged, active }: HandoffTabProps) {
   return (
     <DocPane
       kind="handoff"
       staff={detail.name}
       limit={meta?.limits.handoff_chars ?? null}
       onChanged={onChanged}
+      active={active}
     />
   );
 }

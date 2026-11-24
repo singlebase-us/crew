@@ -1,13 +1,13 @@
 // 员工详情：头部（标题、meta、lint 警告条）、标签页、标签内容。
 //
 // 四个标签各自取数据（档案/交接共用 `widgets/DocPane`，记忆与日志直接调 `/api/*`）。
-// 切标签会卸载编辑器，所以有未保存修改时先问一句（`widgets/dirty`）。
+// 档案与交接两个编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
+// 也不要求放弃未保存的修改。未保存检查只在切员工、归档、关页面时做
+// （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
 
-import type { ReactNode } from "react";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
-import { confirmDiscard } from "../widgets/dirty";
 import { HandoffTab } from "./HandoffTab";
 import { LogTab } from "./LogTab";
 import { MemoryTab } from "./MemoryTab";
@@ -120,40 +120,40 @@ export function StaffPage(props: StaffPageProps) {
               role="tab"
               className={props.tab === tab.key ? "on" : ""}
               aria-selected={props.tab === tab.key}
-              onClick={() => {
-                // 切标签会卸载编辑区（未保存的缓冲区只活在组件里），先确认。
-                if (tab.key === props.tab) {
-                  props.onTab(tab.key);
-                  return;
-                }
-                void confirmDiscard().then((ok) => {
-                  if (ok) props.onTab(tab.key);
-                });
-              }}
+              onClick={() => props.onTab(tab.key)}
             >
               {tab.label}
             </button>
           ))}
         </div>
       </div>
-      <div className={props.tab === "profile" ? "body doc-body" : "body"}>{renderTab(props)}</div>
+      {/* 两个编辑面板常驻，hidden 只切换可见性：切标签后缓冲区、焦点与撤销栈都还在。 */}
+      <div className="body doc-body" hidden={props.tab !== "profile"}>
+        <ProfileTab
+          name={detail.name}
+          limit={props.meta?.limits.profile_md_chars ?? null}
+          onChanged={props.onReload}
+          active={props.tab === "profile"}
+        />
+      </div>
+      <div className="body" hidden={props.tab !== "handoff"}>
+        <HandoffTab
+          detail={detail}
+          meta={props.meta}
+          onChanged={props.onReload}
+          active={props.tab === "handoff"}
+        />
+      </div>
+      {props.tab === "memory" ? (
+        <div className="body">
+          <MemoryTab name={detail.name} meta={props.meta} />
+        </div>
+      ) : null}
+      {props.tab === "log" ? (
+        <div className="body">
+          <LogTab name={detail.name} />
+        </div>
+      ) : null}
     </>
   );
-}
-
-function renderTab(props: StaffPageProps): ReactNode {
-  const { detail } = props;
-  if (detail === null) return null;
-  switch (props.tab) {
-    case "profile":
-      return (
-        <ProfileTab name={detail.name} limit={props.meta?.limits.profile_md_chars ?? null} />
-      );
-    case "memory":
-      return <MemoryTab name={detail.name} meta={props.meta} />;
-    case "log":
-      return <LogTab name={detail.name} />;
-    case "handoff":
-      return <HandoffTab detail={detail} meta={props.meta} onChanged={props.onReload} />;
-  }
 }
