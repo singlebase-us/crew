@@ -519,12 +519,17 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 第一个只读网页 demo，用来在浏览器里验证方向；不是 S1 的最终交付（SSE、Markdown 渲染、`crew` 无参数打开网页都不在内）。
 
-**命令**：`crew serve [--port N] [--no-open]`
+**命令**：`crew serve [--port N] [--no-open] [--exit-on-stdin-close]`
 
 - 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。
 - 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>`，之后立即 flush；其余信息写 stderr。
 - 不带 `--no-open` 时尝试打开浏览器：Linux `xdg-open`；WSL（`/proc/sys/kernel/osrelease` 含 `microsoft`）优先 `wslview`，再退回 `explorer.exe`；macOS `open`；Windows `explorer`。打开器的 stdout / stderr 一律丢弃，失败只在 stderr 警告，服务继续运行。
 - 前台运行，Ctrl-C 退出。请求在单线程里逐个处理（demo 的并发只有一个浏览器标签）。
+- `--exit-on-stdin-close`：给拉起 `crew serve` 的父进程（桌面外壳，§4.12）用，父进程被强杀时 `crew serve` 跟着退出。父进程持有 stdin 管道的写端、不写任何东西；父进程无论怎么结束（含 `kill -9`、任务管理器结束进程），操作系统都会关闭写端，`crew serve` 读到 EOF。这条路径不需要信号、Job Object 或轮询父 PID，Linux、macOS、Windows 本机和 `wsl.exe --exec`（经 `/init` 中继转发管道）都成立。
+  - 打开时起一个线程阻塞读 stdin，读到的字节丢弃；读到 EOF 或读出错时 stderr 写一行原因（`crew: stdin 已关闭，停止服务` / `crew: 读 stdin 出错（…），停止服务`），停止接收新请求，正在处理的请求做完后进程 exit 0。
+  - 收尾和 Ctrl-C 相同：serve 不持有跨请求的临时文件或锁（`StaffLock` 只在单个请求内持有，写入是「临时文件 → rename」），所以只需让当前请求做完，不让写到一半的请求被打断。若当前请求 5 秒内没做完（例如卡在外部命令上），直接 exit 0，不残留。
+  - 默认不开：命令行直接运行、stdin 是 `/dev/null` 或终端时行为与原来完全一致（`/dev/null` 会立刻 EOF，所以必须是显式开关）。
+  - 判断与线程在库里（`crew::serve::Server::stop_on_eof`），`src/cli/serve.rs` 只按开关把 stdin 交给它。
 - 「当前项目」= `crew serve` 启动时的 cwd，和 CLI 一致；启动时探测一次。
 
 **接口**（全部 `GET`，其他方法 405；JSON 结构直接复用对应命令的 `--json` 输出，不另造字段）：
@@ -556,7 +561,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；员工可用性、JSON 结构、交接原文读取在 `crew::staff`、`crew::memory`、`crew::handoff`；hc 调用在 `crew::hc::list_crew_instances`。CLI 接线在 `src/cli/serve.rs`。
 
 **验收**（`tests/serve_api.rs`，Sandbox 里起 `crew serve --port 0 --no-open`，从 stdout 读 URL，测试结束杀掉子进程）：
-`serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`、`instances_hc_failure_returns_502`；单元测试 `serve::guard::tests::*`（Host 白名单、Origin、三种 token 来源）、`serve::token::tests::token_is_64_hex_and_differs`、`hc::tests::crew_instances_filter_by_label_and_pass_through`。
+`serve_prints_single_url_line`、`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`、`staff_list_matches_cli_json`、`instances_come_from_fake_hc`，以及 `token_query_sets_cookie_and_redirects`、`staff_detail_matches_cli_json`、`memory_matches_cli_json`、`lint_matches_cli_json`、`unknown_staff_returns_404_json`、`non_get_returns_405`、`instances_hc_failure_returns_502`，stdin 开关：`exit_on_stdin_close_exits_0_when_pipe_closes`（带开关，关掉 stdin 管道后 5 秒内 exit 0，stderr 有原因）、`exit_on_stdin_close_keeps_serving_while_pipe_open`（带开关、管道不关并写入一些字节，仍正常响应）、`without_flag_null_stdin_keeps_serving`（不带开关、stdin 为 null，仍正常响应）、`serve_help_lists_exit_on_stdin_close`；单元测试 `serve::tests::drain_reports_eof_and_read_error`、 `serve::guard::tests::*`（Host 白名单、Origin、三种 token 来源）、`serve::token::tests::token_is_64_hex_and_differs`、`hc::tests::crew_instances_filter_by_label_and_pass_through`。
 
 ### 4.7 S2：`crew serve` 写入
 
@@ -860,12 +865,13 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - **位置**：`desktop/` 是独立 crate `crew-desktop`（workspace 成员，不在 `default-members`）。选运行位置、出错提示的本地页面是 `desktop/ui/` 下的静态文件，无 npm、无打包器；员工界面就是 `crew serve` 的网页，外壳不再做一份。
 - **选运行位置**：首次启动选本机（Linux、macOS、Windows 都列，排在第一个），或某个 WSL 发行版（`wsl.exe -l -q` 列出；它的输出是 UTF-16LE，按此解码）。发行版名字必须在这个列表里且只含 `[A-Za-z0-9._-]`，否则拒绝。记住选择（外壳自己的配置目录，不在 `~/.crew`）。
 - **crew 路径与工作目录**：每个运行位置记一个 crew 可执行文件路径和一个工作目录。
-  - 切换到 crew-rs 之前 PATH 上的 `crew` 是 Python 版；WSL 里 `wsl.exe --exec` 不加载 shell 配置，`~/.cargo/bin` 未必在 PATH 上。所以用绝对路径，启动前用 `<crew> serve --help` 确认它支持 `--no-open`，不支持就提示改路径。
+  - 切换到 crew-rs 之前 PATH 上的 `crew` 是 Python 版；WSL 里 `wsl.exe --exec` 不加载 shell 配置，`~/.cargo/bin` 未必在 PATH 上。所以用绝对路径，启动前用 `<crew> serve --help` 确认它支持 `--no-open`，不支持就提示改路径。同一份 help 里有 `--exit-on-stdin-close` 就在启动时带上（见「退出」）；旧版 crew 没有这个开关时不带、照常启动，只是没有强杀保护，不报错。
   - 「当前项目」是 `crew serve` 启动时的 cwd（§4.6）。WSL 模式不带 `--cd` 时 cwd 会是 `/mnt/c/…`，所以总是显式传工作目录（默认 WSL 的 `~`，本机默认用户主目录）。
 - **启动的命令行**（测试断言完整 argv）：
-  - 本机：`<crew> serve --port 0 --no-open`，cwd = 工作目录。
-  - WSL：`wsl.exe -d <发行版> --cd <工作目录> --exec <crew> serve --port 0 --no-open`。
-  - 必须带 `--no-open`，否则 `crew serve` 还会再开一个浏览器。
+  - 本机：`<crew> serve --port 0 --no-open --exit-on-stdin-close`，cwd = 工作目录。
+  - WSL：`wsl.exe -d <发行版> --cd <工作目录> --exec <crew> serve --port 0 --no-open --exit-on-stdin-close`。
+  - 必须带 `--no-open`，否则 `crew serve` 还会再开一个浏览器。`--exit-on-stdin-close` 只在 help 探测到时带（`launch::help_supports_exit_on_stdin_close`）。
+  - stdin 是管道：`Running` 一直持有写端，不写任何东西；stdout、stderr 也是管道。
 - **取地址**：读子进程 stdout 的第一行，必须匹配 `^http://127\.0\.0\.1:\d+/\?token=[0-9a-f]{64}$`；10 秒内没拿到、格式不对或子进程退出，窗口显示错误和子进程 stderr 的最后几行，并给提示（例如 WSL 里找不到 crew、端口被占用）。
 - **WebView 权限**：`crew serve` 的页面是远程来源（`http://127.0.0.1:<port>`），**不给它任何 Tauri IPC 权限**；capabilities 只对 `desktop/ui/` 的本地页面开放，而且只有外壳自己需要的命令。网页的安全校验（Host / Origin / token）不变，WebView 和浏览器走同一条路。
   - 实现：`desktop/build.rs` 用 `AppManifest::commands(["get_state", "start"])` 声明外壳命令，`desktop/capabilities/main.json` 只把 `allow-get-state`、`allow-start` 给窗口 `main`（本地选择页），不写 `remote`。Tauri 2 对远程来源的应用命令一律按 ACL 检查，没有 capability 就拒绝。
@@ -879,18 +885,21 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - 子进程带 `CREATE_NO_WINDOW`，本机 `crew.exe` 和 `wsl.exe` 一样不弹控制台；`crew.exe` 得到一个隐藏的控制台，它再启动的控制台程序沿用这个控制台。
   - 本机 `crew serve` 的 stdout、stderr 是 UTF-8，`decode_console` 只在奇数位出现 0 字节时才按 UTF-16LE 解码，UTF-8 原样通过。
   - 选择页按位置换占位符：Windows 本机是 `C:\Users\你\…\crew.exe`，WSL 和 Unix 本机是 `/home/你/…/crew`；Windows 本机说明只在选中本机时显示，WSL 说明只在选中 WSL 时显示。
-- **退出**：关闭窗口时结束子进程。WSL 模式下杀掉 `wsl.exe` 不一定能结束发行版里的 `crew serve`，必须实测；有残留就停下来回报，要改 `crew serve`（例如 stdin 关闭即退出）属于 CLI 变更，先改 §4.6。
-  - D1 实测（2026-11-23，Windows 11 + WSL2 Ubuntu，mirrored 网络）：外壳 `Child::kill` 结束 `wsl.exe` 后，发行版里由 `/init` 中继拉起的 `crew serve` 随之退出，两次关闭后 `pgrep -f 'crew serve'` 都为空，不需要改 `crew serve`。
+- **退出**：
+  - 正常关闭窗口、切换运行位置：`Running::stop()` kill 子进程（本机 `crew.exe` / WSL 模式的 `wsl.exe`）并 wait。D1 实测（2026-11-23，Windows 11 + WSL2 Ubuntu，mirrored 网络）：结束 `wsl.exe` 后发行版里由 `/init` 中继拉起的 `crew serve` 随之退出。
+  - 外壳被强杀（任务管理器、`taskkill /F`、`kill -9`）：Tauri 的清理不会执行，靠 `crew serve --exit-on-stdin-close`（§4.6）：外壳进程一结束，操作系统关闭它持有的 stdin 写端，`crew serve` 读到 EOF 后 exit 0；WSL 模式下 Linux 侧读到 EOF 退出后 `wsl.exe` 随之退出。改之前两种模式都会残留（WSL 模式下 Linux 进程和 `wsl.exe` 都留着）。
+  - 不用 Job Object：管道 EOF 在三种平台和 WSL 中继上都成立，且不需要 Windows 专用代码；Job Object 也结束不了 WSL 发行版里的进程。
 - **WSL 网络**：WSL 模式依赖 WSL2 把 localhost 转发到 Windows；连不上时提示检查 `.wslconfig` 的 `localhostForwarding`，或改用 mirrored 网络。
 - **不做**：不读写 `~/.crew`，不走 `\\wsl.localhost`（DESIGN 第 14 条）；不依赖主 crate；不调用 hc。打包、自动更新、签名放到 D2，届时再定。
 - **检查命令**（根目录三条不覆盖它）：`cargo fmt --check -p crew-desktop && cargo clippy -p crew-desktop --all-targets -- -D warnings && cargo test -p crew-desktop`。Linux 上需要 webkit2gtk 等系统开发包，Windows 上需要 WebView2。
 - **Windows 构建（D1 时）**：本机 Windows 没有 MSVC Build Tools，D1 在 WSL 里交叉编译：`rustup target add x86_64-pc-windows-gnu`，`CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo build -p crew-desktop --target x86_64-pc-windows-gnu`（需要 mingw-w64 的 gcc 和 windres），把产物 `crew-desktop.exe` 和同目录的 `WebView2Loader.dll` 一起拷到 Windows 运行。原生 MSVC 构建留到 D2 打包时定。
 - **验收**：
-  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`）、`url_line_parsed`、`bad_url_line_rejected`；Windows 本机：`windows_native_argv_keeps_spaces_and_exe`、`windows_native_paths_need_drive_or_unc`、`windows_native_crew_must_be_exe`、`windows_missing_exe_suffix_is_added_when_file_exists`、`pasted_quoted_path_is_unquoted`、`decode_console_reads_native_utf8_output`。
+  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`；两条都断言带与不带 `--exit-on-stdin-close` 的完整 argv）、`help_probe_detects_exit_on_stdin_close`、`url_line_parsed`、`bad_url_line_rejected`；Windows 本机：`windows_native_argv_keeps_spaces_and_exe`、`windows_native_paths_need_drive_or_unc`、`windows_native_crew_must_be_exe`、`windows_missing_exe_suffix_is_added_when_file_exists`、`pasted_quoted_path_is_unquoted`、`decode_console_reads_native_utf8_output`。
   - §2 的四条依赖验证全部成立；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出。
   - Linux 本机模式、Windows + WSL 模式各实际打开一次（截图）。
   - Windows 本机模式（已完成，2026-11-24）：release 交叉编译的外壳和 `crew.exe` 拷到 Windows 临时目录，临时 `CREW_HOME`、带空格的临时工作目录；配置里写带引号、不带 `.exe` 的 crew 路径，打开后自动补成 `…\crew.exe` 并进入员工页（截图）；`taskkill` 结束 `crew.exe` 后回到选择页，显示 UTF-8 的 stderr；关闭窗口后 `tasklist | findstr /i crew` 无输出。
   - 关闭窗口后没有残留的 `crew serve`（WSL 模式在发行版里 `pgrep -f 'crew serve'` 为空；Windows 本机模式 `tasklist | findstr /i crew` 无输出）。
+  - 强杀外壳（Windows 上 `taskkill /F /PID <crew-desktop>`）后数秒内：本机模式 `tasklist` 里没有 `crew.exe`；WSL 模式发行版里没有 `crew serve`（`ps`）、Windows 侧对应的 `wsl.exe` 也退出。改之前先复现一次残留作对照。
   - 把外壳配置里的 crew 路径改成不存在的文件，窗口显示错误和提示，不崩溃。
 
 ### 4.13 SK：安装 crew 自带的 skill

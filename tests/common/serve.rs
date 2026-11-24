@@ -19,12 +19,19 @@ pub struct Serve {
 
 impl Serve {
     pub fn start(sb: &Sandbox) -> Serve {
+        Serve::start_with(sb, &[], Stdio::null(), Stdio::null())
+    }
+
+    /// `crew serve --port 0 --no-open <extra…>`，stdin / stderr 由调用方决定
+    /// （接管道时从 `child.stdin` / `child.stderr` 取）。
+    pub fn start_with(sb: &Sandbox, extra: &[&str], stdin: Stdio, stderr: Stdio) -> Serve {
         let mut child = sb
             .command()
             .args(["serve", "--port", "0", "--no-open"])
-            .stdin(Stdio::null())
+            .args(extra)
+            .stdin(stdin)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .expect("启动 crew serve");
         let mut stdout = BufReader::new(child.stdout.take().expect("stdout 已接管道"));

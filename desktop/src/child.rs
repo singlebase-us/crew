@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -49,8 +49,9 @@ fn spawn_problem(l: &Launch, loc: &Location, err: &std::io::Error) -> Problem {
     }
 }
 
-/// Runs `crew serve --help` and checks it knows `--no-open`.
-pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<(), Problem> {
+/// Runs `crew serve --help` and checks it knows `--no-open`. `Ok(true)` when
+/// it also knows `--exit-on-stdin-close`, i.e. whether [`start`] may pass it.
+pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<bool, Problem> {
     if let Location::Native = loc {
         if !std::path::Path::new(crew).is_file() {
             return Err(Problem::new(
@@ -75,7 +76,7 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<(), Probl
         .map_err(|e| spawn_problem(&l, loc, &e))?;
     let stdout = launch::decode_console(&out.stdout);
     if out.status.success() && launch::help_supports_no_open(&stdout) {
-        return Ok(());
+        return Ok(launch::help_supports_exit_on_stdin_close(&stdout));
     }
     let stderr = launch::tail_lines(&launch::decode_console(&out.stderr), STDERR_LINES);
     let (message, hint) = if out.status.success() {
@@ -100,6 +101,10 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<(), Probl
 /// A running `crew serve`.
 pub struct Running {
     child: Child,
+    // Write end of crew serve's stdin; never written. It lives exactly as long
+    // as this process holds it, so if the shell is killed the OS closes it and
+    // `crew serve --exit-on-stdin-close` exits (PLAN §4.12「退出」).
+    _stdin: Option<ChildStdin>,
     pub url: String,
     pub id: u64,
     stderr: Arc<Mutex<Vec<u8>>>,
@@ -154,15 +159,23 @@ fn collect_stderr(mut src: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
     buf
 }
 
-/// Starts `crew serve` and waits for the address line.
-pub fn start(loc: &Location, crew: &str, workdir: &str, id: u64) -> Result<Running, Problem> {
-    let l = launch::serve_launch(loc, crew, workdir);
+/// Starts `crew serve` and waits for the address line. `exit_on_stdin_close`
+/// is the result of [`check_crew`].
+pub fn start(
+    loc: &Location,
+    crew: &str,
+    workdir: &str,
+    id: u64,
+    exit_on_stdin_close: bool,
+) -> Result<Running, Problem> {
+    let l = launch::serve_launch(loc, crew, workdir, exit_on_stdin_close);
     let mut child = command(&l)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| spawn_problem(&l, loc, &e))?;
+    let stdin = child.stdin.take();
     let stderr = match child.stderr.take() {
         Some(s) => collect_stderr(s),
         None => Arc::new(Mutex::new(Vec::new())),
@@ -241,6 +254,7 @@ pub fn start(loc: &Location, crew: &str, workdir: &str, id: u64) -> Result<Runni
     }
     Ok(Running {
         child,
+        _stdin: stdin,
         url,
         id,
         stderr,

@@ -6,7 +6,9 @@ mod common;
 use common::Sandbox;
 use common::serve::Serve;
 use serde_json::Value;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 const GLOBAL: &str = r#"
 name = "glob"
@@ -437,4 +439,90 @@ fn skills_status_matches_cli_json() {
         .find(|t| t["dir"] == serde_json::json!(claude_dir))
         .expect("有 claude 的安装目录");
     assert_eq!(target["status"], "current");
+}
+
+/// 最多等 `limit`，返回子进程的退出状态；到时仍在运行返回 `None`。
+fn wait_exit(child: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(status) = child.try_wait().expect("查询 crew serve 状态") {
+            return Some(status);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn exit_on_stdin_close_exits_0_when_pipe_closes() {
+    let sb = sandbox();
+    let mut serve = Serve::start_with(
+        &sb,
+        &["--exit-on-stdin-close"],
+        Stdio::piped(),
+        Stdio::piped(),
+    );
+    assert_eq!(serve.get("/").status, 200);
+    drop(serve.child.stdin.take());
+    // 兜底超时是 5 秒；3 秒内退出说明走的是「停止接收 → run 返回」而不是兜底。
+    let status =
+        wait_exit(&mut serve.child, Duration::from_secs(3)).expect("stdin 关闭后 3 秒内应当退出");
+    assert_eq!(status.code(), Some(0), "{status}");
+    let mut stderr = String::new();
+    serve
+        .child
+        .stderr
+        .take()
+        .expect("stderr 已接管道")
+        .read_to_string(&mut stderr)
+        .expect("读 stderr");
+    assert!(stderr.contains("crew: stdin 已关闭，停止服务"), "{stderr}");
+    assert!(!stderr.contains("直接退出"), "{stderr}");
+}
+
+#[test]
+fn exit_on_stdin_close_keeps_serving_while_pipe_open() {
+    let sb = sandbox();
+    let mut serve = Serve::start_with(
+        &sb,
+        &["--exit-on-stdin-close"],
+        Stdio::piped(),
+        Stdio::null(),
+    );
+    let mut stdin = serve.child.stdin.take().expect("stdin 已接管道");
+    stdin.write_all(b"ignored bytes\n").expect("写 stdin");
+    stdin.flush().expect("flush stdin");
+    assert!(
+        wait_exit(&mut serve.child, Duration::from_millis(500)).is_none(),
+        "管道没关就不能退出"
+    );
+    assert_eq!(serve.get("/").status, 200);
+    let staff = serve.get_json("/api/staff");
+    assert!(staff.to_string().contains("glob"), "{staff}");
+    drop(stdin);
+}
+
+#[test]
+fn without_flag_null_stdin_keeps_serving() {
+    let sb = sandbox();
+    let mut serve = Serve::start(&sb);
+    assert!(
+        wait_exit(&mut serve.child, Duration::from_millis(500)).is_none(),
+        "不带开关时 stdin 为 null 也要继续运行"
+    );
+    assert_eq!(serve.get("/").status, 200);
+}
+
+#[test]
+fn serve_help_lists_exit_on_stdin_close() {
+    let sb = Sandbox::new();
+    let out = sb.run(&["serve", "--help"]);
+    out.assert_code(0);
+    assert!(
+        out.stdout.contains("--exit-on-stdin-close"),
+        "{}",
+        out.stdout
+    );
 }

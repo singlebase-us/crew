@@ -14,7 +14,7 @@ flowchart LR
         WD[("~/.crew（ext4）<br/>hc → agents")]
     end
     APP -->|"本机模式：直接启动"| N
-    APP -->|"WSL 模式：wsl.exe -d 发行版 --cd 目录 --exec crew serve --port 0 --no-open"| W
+    APP -->|"WSL 模式：wsl.exe -d 发行版 --cd 目录 --exec crew serve --port 0 --no-open --exit-on-stdin-close"| W
     APP -.->|"HTTP 127.0.0.1（WSL2 localhost 转发）"| W
     N --> ND
     W --> WD

@@ -168,9 +168,9 @@ fn start_blocking(
         eprintln!("crew-desktop: {}\n提示：{}", p.message, p.hint);
     }
 
-    child::check_crew(&location, &spot.exe, &spot.workdir)?;
+    let exit_on_stdin_close = child::check_crew(&location, &spot.exe, &spot.workdir)?;
     let id = shell.next_id.fetch_add(1, Ordering::Relaxed);
-    let running = child::start(&location, &spot.exe, &spot.workdir, id)?;
+    let running = child::start(&location, &spot.exe, &spot.workdir, id, exit_on_stdin_close)?;
     let url = Url::parse(&running.url)
         .map_err(|e| Problem::new(format!("地址无法解析：{e}"), "确认 crew 是 crew-rs"))?;
     if let Ok(mut inner) = shell.inner.lock() {

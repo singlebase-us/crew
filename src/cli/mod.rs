@@ -109,6 +109,9 @@ enum Command {
         /// Do not try to open a browser
         #[arg(long)]
         no_open: bool,
+        /// Exit (code 0) when stdin reaches EOF; for a parent that holds a stdin pipe, so crew serve ends even if the parent is killed
+        #[arg(long)]
+        exit_on_stdin_close: bool,
     },
     /// Show, install, or remove crew's bundled skills (teamup); a staff member's fixed skills use crew hire --skill / profile.toml
     Skills(skills::SkillsArgs),
@@ -122,7 +125,11 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
         Command::Run(args) => run::run(args),
-        Command::Serve { port, no_open } => serve::run(port, no_open),
+        Command::Serve {
+            port,
+            no_open,
+            exit_on_stdin_close,
+        } => serve::run(port, no_open, exit_on_stdin_close),
         Command::Skills(args) => skills::run(args),
         Command::Hire {
             name,

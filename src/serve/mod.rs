@@ -25,7 +25,9 @@ use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::io::Read;
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::Duration;
 
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 const APP_CSS: &str = include_str!("../../web/app.css");
@@ -46,8 +48,41 @@ const COMMON_HEADERS: &[(&str, &str)] = &[
     ("Content-Security-Policy", "default-src 'self'"),
 ];
 
+/// `stop_on_eof` 停止接收新请求后，最多再等正在处理的请求这么久；超时就直接退出，
+/// 宁可打断一个卡住的请求（例如卡在外部命令上），也不让父进程死后留下进程。
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// stdin 为什么读不下去了。
+#[derive(Debug)]
+pub enum InputClosed {
+    Eof,
+    Error(std::io::Error),
+}
+
+impl std::fmt::Display for InputClosed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InputClosed::Eof => f.write_str("stdin 已关闭"),
+            InputClosed::Error(e) => write!(f, "读 stdin 出错（{e}）"),
+        }
+    }
+}
+
+/// 读 `input` 直到 EOF 或出错，读到的字节全部丢弃。
+pub fn drain(mut input: impl Read) -> InputClosed {
+    let mut buf = [0u8; 1024];
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => return InputClosed::Eof,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return InputClosed::Error(e),
+        }
+    }
+}
+
 pub struct Server {
-    http: tiny_http::Server,
+    http: Arc<tiny_http::Server>,
     port: u16,
     guard: Guard,
     home: CrewHome,
@@ -85,7 +120,7 @@ impl Server {
             })?;
         let guard = Guard::new(port, token::generate()?);
         Ok(Server {
-            http,
+            http: Arc::new(http),
             port,
             guard,
             home,
@@ -106,7 +141,32 @@ impl Server {
         )
     }
 
-    /// 前台处理请求，直到进程被信号终止（Ctrl-C）。
+    /// `crew serve --exit-on-stdin-close`（PLAN §4.6）：后台线程读 `input`，读到 EOF 或出错就
+    /// 停止接收新请求，正在处理的请求做完后 [`Server::run`] 返回；超过 [`STOP_GRACE`] 仍未返回
+    /// 就以 0 退出进程。
+    ///
+    /// 父进程持有管道写端、从不写入；父进程无论怎么结束（含被强杀），系统都会关闭写端，
+    /// 这里就读到 EOF。不需要信号、Job Object 或轮询父 PID，`wsl.exe` 中继的管道同样成立。
+    /// 收尾与 Ctrl-C 相同：serve 不持有跨请求的临时文件或锁，只需不打断写到一半的请求。
+    pub fn stop_on_eof(&self, input: impl Read + Send + 'static) {
+        let http = Arc::clone(&self.http);
+        std::thread::spawn(move || {
+            let reason = drain(input);
+            http.unblock();
+            // 父进程已死时 stderr 也可能是断的管道：写失败就算了，不能让这个线程 panic，
+            // 否则后面的兜底退出也没了。
+            let _ = writeln!(std::io::stderr(), "crew: {reason}，停止服务");
+            std::thread::sleep(STOP_GRACE);
+            let _ = writeln!(
+                std::io::stderr(),
+                "crew: 当前请求 {} 秒内没有结束，直接退出",
+                STOP_GRACE.as_secs()
+            );
+            std::process::exit(0);
+        });
+    }
+
+    /// 前台处理请求，直到进程被信号终止（Ctrl-C），或 [`Server::stop_on_eof`] 让它停下。
     pub fn run(self) {
         for mut request in self.http.incoming_requests() {
             let reply = self.handle(&mut request);
@@ -817,5 +877,30 @@ impl Reply {
             }
         }
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Failing;
+
+    impl Read for Failing {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("坏管道"))
+        }
+    }
+
+    #[test]
+    fn drain_reports_eof_and_read_error() {
+        let long = vec![b'x'; 5000];
+        let eof = drain(std::io::Cursor::new(long));
+        assert!(matches!(eof, InputClosed::Eof), "{eof:?}");
+        assert_eq!(eof.to_string(), "stdin 已关闭");
+
+        let err = drain(Failing);
+        assert!(matches!(err, InputClosed::Error(_)), "{err:?}");
+        assert_eq!(err.to_string(), "读 stdin 出错（坏管道）");
     }
 }
