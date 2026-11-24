@@ -44,10 +44,11 @@ fn index_html_has_no_inline_script() {
     }
 }
 
-/// 内联事件属性（onclick=…）同样被 CSP 拦；React 用 addEventListener，不会产生它们。
+/// 内联事件属性（onclick=…）与行内 style 属性同样被 CSP 拦；React 用 addEventListener
+/// 和 CSSOM，不会产生它们。
 #[test]
-fn index_html_has_no_inline_handlers() {
-    for attr in ["onclick=", "onload=", "onerror="] {
+fn index_html_has_no_inline_attributes() {
+    for attr in ["onclick=", "onload=", "onerror=", " style="] {
         assert!(
             !INDEX_HTML.contains(attr),
             "首页里不能有内联事件属性 {attr}：{INDEX_HTML}"

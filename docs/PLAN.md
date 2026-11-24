@@ -1158,7 +1158,7 @@ desktop/ui/                同一个 pnpm 项目的第二入口
 #### 约定（三个前端并行时必须一致）
 
 - 路由用 hash（`#staff/<name>`、`#skills`），不引路由库；状态用 `useState` / `useEffect` 加几个小 hook，不引 Redux / zustand / React Query。
-- 样式只写在 `web/src/app.css`：不引组件库、不引 CSS-in-JS、不写内联 `style`（CSP）；新颜色先进 `:root` 变量，新类名的前缀跟现有约定（`.row`、`.btn`、`.doc-*` 等）。
+- 样式只写在 `web/src/app.css`：不引组件库、不引 CSS-in-JS；新颜色先进 `:root` 变量，新类名的前缀跟现有约定（`.row`、`.btn`、`.doc-*` 等）。React 的 `style={{…}}` 走 CSSOM，CSP 不拦（实测：`style` 属性被拦、`style.setProperty` 生效），但只允许传 CSS 变量这种算出来的值（如实例树的 `--depth`），其余一律写进类里。
 - 类型集中在 `web/src/api/types.ts`，页面里不写 `any`；`/api/*` 字段变化先改 `types.ts` 并让 `tsc` 报错，而不是在页面里加可选链遮掉。
 - 不用 `innerHTML`（一律 React 子节点 / `textContent`）；不写内联脚本、不引 CDN、不用动态 `import()`（会把产物拆成第二个 chunk，固定文件名就没了）。
 - **稳定句柄不能换**：`#staff .row[data-name]`、`#search`、`#hire`、`#skills`、`#lint-badge`、`main .lint-warn`、`dialog[open]`（`.lbl` 字段名不变）、`main .mem-add input[placeholder^="一句话"]`、`.cm-content`、`#save-btn`、`#toast-msg`、`#instances`。verify-crew 与后续的自动化都靠它们（表在 `.claude/skills/verify-crew/SKILL.md`）。
