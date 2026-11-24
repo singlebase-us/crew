@@ -43,14 +43,20 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT"
 
 ; 正在运行的 exe 不能以写方式打开；用这一点判断 crew 是否还开着，
 ; 不替用户结束进程。静默模式下直接失败退出。
+; 结果记在 $1：IfErrors / ${Errors} 测试时会清掉错误标志，不能测两次。
 !macro RefuseIfRunning FILE
   ${Do}
-    ClearErrors
-    IfFileExists "$INSTDIR\${FILE}" 0 +4
+    StrCpy $1 ""
+    ${If} ${FileExists} "$INSTDIR\${FILE}"
+      ClearErrors
       FileOpen $0 "$INSTDIR\${FILE}" a
-      IfErrors +2
-      FileClose $0
-    ${IfNot} ${Errors}
+      ${If} ${Errors}
+        StrCpy $1 "busy"
+      ${Else}
+        FileClose $0
+      ${EndIf}
+    ${EndIf}
+    ${If} $1 == ""
       ${Break}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "crew 正在运行（$INSTDIR\${FILE}）。$\n请先从托盘菜单「退出」crew，再点「重试」。" /SD IDCANCEL IDRETRY +2
