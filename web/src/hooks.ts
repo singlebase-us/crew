@@ -115,8 +115,15 @@ export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "");
   if (raw === "skills") return { kind: "skills" };
   const staff = /^staff\/(.+)$/.exec(raw);
-  if (staff?.[1]) return { kind: "staff", name: decodeURIComponent(staff[1]) };
-  return { kind: "empty" };
+  const name = staff?.[1];
+  if (name === undefined) return { kind: "empty" };
+  // 手写/外链带来的坏转义（`#staff/%E0`）会让 decodeURIComponent 抛 URIError；
+  // 渲染期抛异常会整页白屏，所以当成没有选中员工。
+  try {
+    return { kind: "staff", name: decodeURIComponent(name) };
+  } catch {
+    return { kind: "empty" };
+  }
 }
 
 export function routeHash(route: Route): string {
