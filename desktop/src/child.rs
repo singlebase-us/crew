@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpStream};
+use std::process::ExitStatus;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -38,7 +39,7 @@ fn spawn_problem(l: &Launch, loc: &Location, err: &std::io::Error) -> Problem {
         Location::Native => Problem::new(
             format!("无法启动 {}：{err}", l.program),
             format!(
-                "确认 crew 路径存在且可执行；填 crew-rs 可执行文件的绝对路径（例如 {}）",
+                "确认 crew 路径存在且可执行；在「高级」里填 crew-rs 可执行文件的绝对路径（例如 {}），或清空让外壳用自带的 crew",
                 Os::current().example_crew()
             ),
         ),
@@ -57,7 +58,7 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<bool, Pro
             return Err(Problem::new(
                 format!("crew 路径不存在或不是文件：{crew}"),
                 format!(
-                    "在下面把 crew 路径改成 crew-rs 可执行文件的绝对路径（例如 {}）",
+                    "在「高级」里把 crew 路径改成 crew-rs 可执行文件的绝对路径（例如 {}），或清空让外壳用自带的 crew",
                     Os::current().example_crew()
                 ),
             ));
@@ -65,8 +66,9 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<bool, Pro
         if !std::path::Path::new(workdir).is_dir() {
             return Err(Problem::new(
                 format!("工作目录不存在：{workdir}"),
-                "在下面把工作目录改成一个已存在的目录",
-            ));
+                "在「高级」里把工作目录改成一个已存在的目录，或清空用默认的用户主目录",
+            )
+            .advanced());
         }
     }
     let l = launch::help_launch(loc, crew, workdir);
@@ -82,12 +84,12 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<bool, Pro
     let (message, hint) = if out.status.success() {
         (
             format!("{crew} serve --help 里没有 --no-open"),
-            "这个 crew 不是 crew-rs 或版本太旧（PATH 上的 crew 可能是 Python 版）；改成 crew-rs 的绝对路径".to_string(),
+            "这个 crew 不是 crew-rs 或版本太旧（PATH 上的 crew 可能是 Python 版）；在「高级」里改成 crew-rs 的绝对路径".to_string(),
         )
     } else {
         let hint = match loc {
             Location::Wsl { distro } => format!(
-                "在 {distro} 里用 ls -l {crew} 确认文件存在且可执行，并确认工作目录存在；wsl.exe --exec 不加载 shell 配置，必须写绝对路径"
+                "在 {distro} 里用 ls -l {crew} 确认文件存在且可执行，并确认工作目录存在；wsl.exe --exec 不加载 shell 配置，「高级」里必须写绝对路径"
             ),
             Location::Native => {
                 "确认 crew 路径指向 crew-rs，并能在终端里运行 <crew> serve --help".into()
@@ -259,6 +261,106 @@ pub fn start(
         id,
         stderr,
     })
+}
+
+/// Runs `l` with stdin closed, collecting stdout and stderr; kills it after
+/// `timeout`. `Err(None)` means it timed out.
+fn output_within(
+    l: &Launch,
+    timeout: Duration,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), Option<std::io::Error>> {
+    let mut child = command(l)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(Some)?;
+    let drain = |src: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
+        if let Some(mut src) = src {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = src.read_to_end(&mut buf);
+                let _ = tx.send(buf);
+            });
+        }
+        rx
+    };
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+    );
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(None);
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Some(e));
+            }
+        }
+    };
+    // The process is gone; a grandchild could still hold a pipe, so do not
+    // wait for EOF forever.
+    let grace = Duration::from_secs(2);
+    Ok((
+        status,
+        out.recv_timeout(grace).unwrap_or_default(),
+        err.recv_timeout(grace).unwrap_or_default(),
+    ))
+}
+
+/// Looks for crew-rs inside `distro` (PLAN §4.12「WSL 自动探测」). The name
+/// must already have passed [`launch::check_distro`].
+pub fn probe_wsl(distro: &str) -> Result<launch::Probe, Problem> {
+    let l = launch::wsl_probe_launch(distro);
+    let secs = launch::PROBE_TIMEOUT_SECS;
+    match output_within(&l, Duration::from_secs(secs)) {
+        // The script's output is UTF-8 from Linux; reading it as such keeps
+        // the marker lines intact even if wsl.exe mixes in UTF-16 notices.
+        Ok((status, stdout, stderr)) => {
+            let probe = launch::parse_probe(&String::from_utf8_lossy(&stdout));
+            if status.success() || probe.found.is_some() || !probe.rejected.is_empty() {
+                return Ok(probe);
+            }
+            Err(Problem::new(
+                format!("在 {distro} 里查找 crew 失败（{status}）"),
+                format!(
+                    "确认发行版能正常启动（在 PowerShell 里运行 wsl.exe -d {distro}）；也可以在「高级」里直接填 crew-rs 的绝对路径"
+                ),
+            )
+            .with_stderr(launch::tail_lines(
+                &launch::decode_console(&stderr),
+                STDERR_LINES,
+            )))
+        }
+        Err(None) => Err(Problem::new(
+            format!("在 {distro} 里查找 crew 超过 {secs} 秒"),
+            "登录 shell 的配置（.bashrc / .zshrc 等）可能在等待输入或很慢；在「高级」里直接填 crew-rs 的绝对路径",
+        )),
+        Err(Some(e)) => Err(spawn_problem(
+            &l,
+            &Location::Wsl {
+                distro: distro.into(),
+            },
+            &e,
+        )),
+    }
 }
 
 /// `wsl.exe -l -q`; empty when WSL is missing or this is not Windows.

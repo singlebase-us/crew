@@ -18,6 +18,10 @@ pub const EXIT_ON_STDIN_CLOSE: &str = "--exit-on-stdin-close";
 /// How long to wait for the address line before giving up (PLAN §4.12).
 pub const URL_TIMEOUT_SECS: u64 = 10;
 
+/// Upper bound for the whole WSL probe; the script has its own, shorter
+/// limits per step (PLAN §4.12「WSL 自动探测」).
+pub const PROBE_TIMEOUT_SECS: u64 = 30;
+
 /// Where `crew serve` runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -26,13 +30,37 @@ pub enum Location {
     Wsl { distro: String },
 }
 
-/// The crew binary and working directory remembered for one location.
+/// What the shell remembers for one location (PLAN §4.12「外壳配置」).
+///
+/// `exe` is a path the user typed under 「高级」. Only when `pinned` does it
+/// win over the bundled / detected crew; otherwise it is the last fallback.
+/// A D1 config has `exe` but no `pinned`, so its path becomes that fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spot {
     #[serde(default)]
     pub exe: String,
     #[serde(default)]
+    pub pinned: bool,
+    /// The crew-rs the WSL probe found last time; checked again before use.
+    #[serde(default)]
+    pub found: String,
+    #[serde(default)]
     pub workdir: String,
+}
+
+impl Spot {
+    /// Records what the chooser sent: a non-empty crew path pins it, an empty
+    /// one unpins and keeps the old path as fallback. `crew` and `workdir`
+    /// are already cleaned, and `workdir` already defaulted.
+    pub fn apply_input(&mut self, crew: &str, workdir: &str) {
+        if crew.is_empty() {
+            self.pinned = false;
+        } else {
+            self.exe = crew.to_string();
+            self.pinned = true;
+        }
+        self.workdir = workdir.to_string();
+    }
 }
 
 /// The shell's own settings file. It lives in the shell's config directory,
@@ -48,6 +76,13 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn spot(&self, loc: &Location) -> Spot {
+        match loc {
+            Location::Native => self.native.clone(),
+            Location::Wsl { distro } => self.wsl.get(distro).cloned().unwrap_or_default(),
+        }
+    }
+
     pub fn remember(&mut self, loc: &Location, spot: Spot) {
         match loc {
             Location::Native => self.native = spot,
@@ -73,8 +108,9 @@ pub struct Launch {
 pub struct Problem {
     pub message: String,
     pub hint: String,
-    #[serde(default)]
     pub stderr: Vec<String>,
+    /// The fix is in 「高级」 (crew path), so the chooser opens it.
+    pub open_advanced: bool,
 }
 
 impl Problem {
@@ -83,7 +119,13 @@ impl Problem {
             message: message.into(),
             hint: hint.into(),
             stderr: Vec::new(),
+            open_advanced: false,
         }
+    }
+
+    pub fn advanced(mut self) -> Self {
+        self.open_advanced = true;
+        self
     }
 
     pub fn with_stderr(mut self, stderr: Vec<String>) -> Self {
@@ -270,19 +312,18 @@ pub fn resolve_native_exe(crew: &str, os: Os, is_file: impl Fn(&str) -> bool) ->
     crew.to_string()
 }
 
-/// Validates the remembered crew path and working directory before anything
-/// is started. Paths must be absolute: `wsl.exe --exec` does not load shell
-/// configuration, so PATH lookup would be unreliable.
-pub fn check_spot(loc: &Location, spot: &Spot, os: Os) -> Result<(), Problem> {
-    let crew = spot.exe.trim();
-    let workdir = spot.workdir.trim();
+/// Validates a typed or saved crew path before anything is started. Paths
+/// must be absolute: `wsl.exe --exec` does not load shell configuration, so
+/// PATH lookup would be unreliable.
+pub fn check_crew_path(loc: &Location, crew: &str, os: Os) -> Result<(), Problem> {
+    let crew = crew.trim();
     match loc {
         Location::Native => {
             if crew.is_empty() || !is_absolute_on(crew, os) {
                 return Err(Problem::new(
                     format!("crew 路径必须是绝对路径：{crew:?}"),
                     format!(
-                        "填 crew-rs 可执行文件的绝对路径（例如 {}）",
+                        "填 crew-rs 可执行文件的绝对路径（例如 {}），或清空让外壳用自带的 crew",
                         os.example_crew()
                     ),
                 ));
@@ -299,6 +340,23 @@ pub fn check_spot(loc: &Location, spot: &Spot, os: Os) -> Result<(), Problem> {
                     ),
                 ));
             }
+        }
+        Location::Wsl { distro } => {
+            if !crew.starts_with('/') {
+                return Err(Problem::new(
+                    format!("{distro} 里的 crew 路径必须是绝对路径：{crew:?}"),
+                    "wsl.exe --exec 不加载 shell 配置，~/.cargo/bin 不一定在 PATH 上；填发行版里 crew-rs 的绝对路径，或清空让外壳自动查找",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn check_workdir(loc: &Location, workdir: &str, os: Os) -> Result<(), Problem> {
+    let workdir = workdir.trim();
+    match loc {
+        Location::Native => {
             if workdir.is_empty() || !is_absolute_on(workdir, os) {
                 let example = match os {
                     Os::Windows => r"（例如 C:\Users\<你>）",
@@ -307,25 +365,255 @@ pub fn check_spot(loc: &Location, spot: &Spot, os: Os) -> Result<(), Problem> {
                 return Err(Problem::new(
                     format!("工作目录必须是绝对路径：{workdir:?}"),
                     format!("填一个已存在目录的绝对路径{example}；crew serve 把它当作「当前项目」"),
-                ));
+                )
+                .advanced());
             }
         }
         Location::Wsl { distro } => {
-            if !crew.starts_with('/') {
-                return Err(Problem::new(
-                    format!("{distro} 里的 crew 路径必须是绝对路径：{crew:?}"),
-                    "wsl.exe --exec 不加载 shell 配置，~/.cargo/bin 不一定在 PATH 上；填发行版里 crew-rs 的绝对路径",
-                ));
-            }
             if workdir != "~" && !workdir.starts_with('/') {
                 return Err(Problem::new(
                     format!("{distro} 里的工作目录必须是 ~ 或绝对路径：{workdir:?}"),
                     "填 ~ 或发行版里的绝对路径（不要用 /mnt/c 下的 Windows 目录）",
-                ));
+                )
+                .advanced());
             }
         }
     }
     Ok(())
+}
+
+/// The working directory used when 「高级」 leaves it empty.
+pub fn default_workdir(loc: &Location, home: &str) -> String {
+    match loc {
+        Location::Native => home.to_string(),
+        Location::Wsl { .. } => "~".to_string(),
+    }
+}
+
+/// `crew.exe` / `crew`: the file name of the crew shipped with the shell.
+pub fn crew_file_name(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "crew.exe",
+        Os::Unix => "crew",
+    }
+}
+
+/// The crew next to the shell executable (`std::env::current_exe()`): the
+/// installer puts the matching `crew.exe` beside `crew-desktop.exe`, and a
+/// development build finds the main crate's binary in the same `target/`
+/// directory. `None` when the path has no directory part.
+pub fn bundled_crew(shell_exe: &str, os: Os) -> Option<String> {
+    let seps: &[char] = match os {
+        Os::Windows => &['\\', '/'],
+        Os::Unix => &['/'],
+    };
+    let cut = shell_exe.rfind(seps)?;
+    let (dir, rest) = shell_exe.split_at(cut);
+    let sep = rest.chars().next()?;
+    Some(format!("{dir}{sep}{}", crew_file_name(os)))
+}
+
+/// Where the crew that is about to start came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// Typed under 「高级」 and pinned.
+    Pinned,
+    /// Next to the shell executable.
+    Bundled,
+    /// The path the WSL probe found last time.
+    Cached,
+    /// Found by the WSL probe just now.
+    Detected,
+    /// A saved, unpinned path (e.g. from a D1 config).
+    Saved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub exe: String,
+    pub source: Source,
+    /// From `serve --help`: whether `--exit-on-stdin-close` may be passed.
+    pub exit_on_stdin_close: bool,
+}
+
+/// What the WSL probe reported: the first crew-rs it found, and the
+/// candidates it rejected because their `serve --help` lacks `--no-open`
+/// (typically the Python crew).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub found: Option<String>,
+    pub rejected: Vec<String>,
+}
+
+/// Picks the crew to start, in the order of PLAN §4.12「crew 路径」:
+/// pinned path → bundled (native) / cached (WSL) → probe (WSL) → saved
+/// fallback. `check` runs `serve --help` and returns whether it knows
+/// `--exit-on-stdin-close`; `probe` runs the WSL probe. Returns the result and
+/// the new value of `Spot::found`: a cached path that fails its check is
+/// dropped so the next start probes again instead of sticking to it.
+pub fn resolve_crew(
+    loc: &Location,
+    spot: &Spot,
+    bundled: Option<&str>,
+    os: Os,
+    is_file: impl Fn(&str) -> bool,
+    mut check: impl FnMut(&str) -> Result<bool, Problem>,
+    probe: impl FnOnce() -> Result<Probe, Problem>,
+) -> (Result<Resolved, Problem>, String) {
+    let mut found = spot.found.clone();
+    let mut use_path = |exe: &str, source: Source| -> Result<Resolved, Problem> {
+        let manual = matches!(source, Source::Pinned | Source::Saved);
+        if manual {
+            check_crew_path(loc, exe, os).map_err(Problem::advanced)?;
+        }
+        let exit_on_stdin_close = check(exe).map_err(|p| if manual { p.advanced() } else { p })?;
+        Ok(Resolved {
+            exe: exe.to_string(),
+            source,
+            exit_on_stdin_close,
+        })
+    };
+    let saved = (!spot.exe.trim().is_empty()).then_some(spot.exe.as_str());
+    if spot.pinned
+        && let Some(exe) = saved
+    {
+        return (use_path(exe, Source::Pinned), found);
+    }
+    match loc {
+        Location::Native => {
+            if let Some(b) = bundled.filter(|b| is_file(b)) {
+                return (use_path(b, Source::Bundled), found);
+            }
+            if let Some(exe) = saved {
+                return (use_path(exe, Source::Saved), found);
+            }
+            let place = bundled.unwrap_or(crew_file_name(os));
+            let p = Problem::new(
+                format!("找不到自带的 crew：{place}"),
+                "重新运行 crew 安装包修复安装；开发时先 cargo build 主 crate，让 crew 和 crew-desktop 在同一个 target 目录；或者在「高级」里填 crew-rs 可执行文件的路径",
+            )
+            .advanced();
+            (Err(p), found)
+        }
+        Location::Wsl { distro } => {
+            if !found.is_empty() {
+                let cached = found.clone();
+                if let Ok(r) = use_path(&cached, Source::Cached) {
+                    return (Ok(r), found);
+                }
+                found.clear();
+            }
+            let probed = probe();
+            if let Ok(Probe { found: Some(p), .. }) = &probed {
+                let r = use_path(p, Source::Detected);
+                if r.is_ok() {
+                    found = p.clone();
+                }
+                return (r, found);
+            }
+            if let Some(exe) = saved {
+                return (use_path(exe, Source::Saved), found);
+            }
+            let p = match probed {
+                Err(p) => p.advanced(),
+                Ok(Probe { rejected, .. }) => wsl_not_found(distro, &rejected),
+            };
+            (Err(p), found)
+        }
+    }
+}
+
+fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
+    let stderr = rejected
+        .iter()
+        .map(|c| format!("已排除 {c}：serve --help 里没有 --no-open（可能是 Python 版 crew）"))
+        .collect();
+    Problem::new(
+        format!("在 {distro} 里没有找到 crew-rs"),
+        format!(
+            "在 {distro} 里安装 crew-rs：进入 crew-rs 仓库运行 cargo install --path .（装到 ~/.cargo/bin），或把编译好的 crew 放进 ~/.local/bin；装好后点「启动」重试。也可以在「高级」里填它的绝对路径"
+        ),
+    )
+    .with_stderr(stderr)
+    .advanced()
+}
+
+/// The probe run inside the distro by `/bin/sh -c`. A fixed string: nothing
+/// the user typed is ever spliced into it.
+///
+/// The login shell runs interactively (`-lic`) because many setups add
+/// `~/.cargo/bin` to PATH only in `.bashrc` / `.zshrc`; its output goes to a
+/// temp file, not a pipe, so a background process started by an rc file cannot
+/// hold the probe open, and only the lines between the two markers count, so
+/// motd and rc noise are ignored. Each executable candidate must mention
+/// `--no-open` in `serve --help`, which rules out the Python crew.
+pub const WSL_PROBE_SCRIPT: &str = r#"t() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
+s=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
+[ -x "$s" ] || s=$SHELL
+[ -x "$s" ] || s=/bin/sh
+f=$(mktemp 2>/dev/null) || f=/dev/null
+t 10 "$s" -lic 'echo; echo @crew-path-begin; command -v crew; echo @crew-path-end' </dev/null >"$f" 2>/dev/null
+{ sed -n '/@crew-path-begin/,/@crew-path-end/p' "$f" 2>/dev/null | grep '^/'
+  printf '%s\n' "$HOME/.cargo/bin/crew" "$HOME/.local/bin/crew" /usr/local/bin/crew /usr/bin/crew
+} | while IFS= read -r c; do
+  [ -f "$c" ] && [ -x "$c" ] || continue
+  if t 5 "$c" serve --help </dev/null 2>/dev/null | grep -q -e --no-open; then
+    echo "@crew-probe ok $c"
+    break
+  fi
+  echo "@crew-probe no $c"
+done
+[ "$f" = /dev/null ] || rm -f "$f"
+"#;
+
+/// `wsl.exe -d <distro> --cd ~ --exec /bin/sh -c <WSL_PROBE_SCRIPT>`. The
+/// distro name has passed [`check_distro`].
+pub fn wsl_probe_launch(distro: &str) -> Launch {
+    Launch {
+        program: WSL_EXE.to_string(),
+        args: [
+            "-d",
+            distro,
+            "--cd",
+            "~",
+            "--exec",
+            "/bin/sh",
+            "-c",
+            WSL_PROBE_SCRIPT,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
+        cwd: None,
+    }
+}
+
+fn is_probe_path(p: &str) -> bool {
+    p.starts_with('/') && !p.chars().any(char::is_control)
+}
+
+/// Reads the probe's stdout. Only `@crew-probe ok|no <absolute path>` lines
+/// count; everything else (motd, rc output, `wsl.exe` notices) is ignored.
+pub fn parse_probe(stdout: &str) -> Probe {
+    let mut probe = Probe::default();
+    for line in stdout.lines() {
+        let line = line.trim_end_matches(['\r', '\0']);
+        let Some(rest) = line.strip_prefix("@crew-probe ") else {
+            continue;
+        };
+        if let Some(p) = rest.strip_prefix("ok ") {
+            if is_probe_path(p) && probe.found.is_none() {
+                probe.found = Some(p.to_string());
+            }
+        } else if let Some(p) = rest.strip_prefix("no ")
+            && is_probe_path(p)
+            && !probe.rejected.iter().any(|r| r == p)
+        {
+            probe.rejected.push(p.to_string());
+        }
+    }
+    probe
 }
 
 /// Accepts exactly `http://127.0.0.1:<port>/?token=<64 hex>` (PLAN §4.6);
@@ -567,6 +855,11 @@ mod tests {
         }
     }
 
+    fn check_spot(loc: &Location, spot: &Spot, os: Os) -> Result<(), Problem> {
+        check_crew_path(loc, &spot.exe, os)?;
+        check_workdir(loc, &spot.workdir, os)
+    }
+
     fn check_spot_unix(loc: &Location, spot: &Spot) -> Result<(), Problem> {
         check_spot(loc, spot, Os::Unix)
     }
@@ -579,6 +872,7 @@ mod tests {
         let spot = |c: &str, w: &str| Spot {
             exe: c.into(),
             workdir: w.into(),
+            ..Spot::default()
         };
         assert!(check_spot_unix(&wsl, &spot("/home/u/crew", "~")).is_ok());
         assert!(check_spot_unix(&wsl, &spot("/home/u/crew", "/srv")).is_ok());
@@ -600,6 +894,7 @@ mod tests {
             Spot {
                 exe: "/c".into(),
                 workdir: "~".into(),
+                ..Spot::default()
             },
         );
         assert_eq!(c.last, Some(wsl.clone()));
@@ -648,6 +943,7 @@ mod tests {
         let spot = |c: &str, w: &str| Spot {
             exe: c.into(),
             workdir: w.into(),
+            ..Spot::default()
         };
         let ok = |c: &str, w: &str| check_spot(&Location::Native, &spot(c, w), Os::Windows);
         assert!(ok(r"C:\Program Files\crew\crew.exe", r"C:\Users\u").is_ok());
@@ -675,6 +971,7 @@ mod tests {
         let spot = |c: &str| Spot {
             exe: c.into(),
             workdir: r"C:\Users\u".into(),
+            ..Spot::default()
         };
         for bad in [
             r"C:\crew-rs\target\release\crew",
@@ -691,7 +988,8 @@ mod tests {
                 &Location::Native,
                 &Spot {
                     exe: "/opt/crew".into(),
-                    workdir: "/tmp".into()
+                    workdir: "/tmp".into(),
+                    ..Spot::default()
                 },
                 Os::Unix
             )
@@ -755,5 +1053,494 @@ mod tests {
             strings(&["提示：用 crew staff 查看"])
         );
         assert_eq!(decode_console("中".as_bytes()), "中");
+    }
+
+    #[test]
+    fn bundled_crew_sits_next_to_shell_exe() {
+        assert_eq!(
+            bundled_crew(
+                r"C:\Users\u\AppData\Local\Programs\crew\crew-desktop.exe",
+                Os::Windows
+            )
+            .as_deref(),
+            Some(r"C:\Users\u\AppData\Local\Programs\crew\crew.exe")
+        );
+        assert_eq!(
+            bundled_crew(r"D:\my apps\crew\crew-desktop.exe", Os::Windows).as_deref(),
+            Some(r"D:\my apps\crew\crew.exe")
+        );
+        assert_eq!(
+            bundled_crew("C:/tools/crew-desktop.exe", Os::Windows).as_deref(),
+            Some("C:/tools/crew.exe")
+        );
+        assert_eq!(
+            bundled_crew(r"\\?\C:\crew\crew-desktop.exe", Os::Windows).as_deref(),
+            Some(r"\\?\C:\crew\crew.exe")
+        );
+        assert_eq!(
+            bundled_crew("/home/u/crew-rs/target/debug/crew-desktop", Os::Unix).as_deref(),
+            Some("/home/u/crew-rs/target/debug/crew")
+        );
+        // A backslash is an ordinary file-name character on Unix.
+        assert_eq!(
+            bundled_crew(r"/opt/a\b/crew-desktop", Os::Unix).as_deref(),
+            Some(r"/opt/a\b/crew")
+        );
+        assert_eq!(bundled_crew("crew-desktop.exe", Os::Windows), None);
+        assert_eq!(bundled_crew("crew-desktop", Os::Unix), None);
+    }
+
+    /// A `check` that accepts the listed paths (with `--exit-on-stdin-close`)
+    /// and records every path it was asked about.
+    fn checker<'a>(
+        good: &'a [&'a str],
+        seen: &'a std::cell::RefCell<Vec<String>>,
+    ) -> impl FnMut(&str) -> Result<bool, Problem> + 'a {
+        move |p: &str| {
+            seen.borrow_mut().push(p.to_string());
+            if good.contains(&p) {
+                Ok(true)
+            } else {
+                Err(Problem::new(format!("{p} serve --help 失败"), "x"))
+            }
+        }
+    }
+
+    fn no_probe() -> Result<Probe, Problem> {
+        panic!("native mode never probes")
+    }
+
+    #[test]
+    fn native_order_pinned_then_bundled_then_saved() {
+        let bundled = r"C:\Programs\crew\crew.exe";
+        let saved = r"C:\dev\crew.exe";
+        let spot = |pinned| Spot {
+            exe: saved.into(),
+            pinned,
+            workdir: r"C:\Users\u".into(),
+            ..Spot::default()
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        let both = [bundled, saved];
+        let run = |spot: &Spot, exists: &[&str]| {
+            seen.borrow_mut().clear();
+            let exists: Vec<String> = exists.iter().map(|s| s.to_string()).collect();
+            let (r, found) = resolve_crew(
+                &Location::Native,
+                spot,
+                Some(bundled),
+                Os::Windows,
+                |p| exists.iter().any(|e| e == p),
+                checker(&both, &seen),
+                no_probe,
+            );
+            assert_eq!(found, "");
+            r
+        };
+        // Pinned wins even though the bundled crew exists.
+        let r = run(&spot(true), &[bundled, saved]).unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (saved, Source::Pinned));
+        assert!(r.exit_on_stdin_close);
+        // Unpinned: the bundled crew first ...
+        let r = run(&spot(false), &[bundled, saved]).unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (bundled, Source::Bundled));
+        assert_eq!(*seen.borrow(), strings(&[bundled]));
+        // ... the saved path only when there is none next to the shell.
+        let r = run(&spot(false), &[saved]).unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (saved, Source::Saved));
+        // Nothing saved: the bundled crew is used without any configuration.
+        let r = run(&Spot::default(), &[bundled]).unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (bundled, Source::Bundled));
+    }
+
+    #[test]
+    fn native_without_any_crew_opens_advanced() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let (r, _) = resolve_crew(
+            &Location::Native,
+            &Spot::default(),
+            Some("/home/u/crew-rs/target/debug/crew"),
+            Os::Unix,
+            |_| false,
+            checker(&[], &seen),
+            no_probe,
+        );
+        let p = r.unwrap_err();
+        assert!(p.message.contains("找不到自带的 crew"), "{p:?}");
+        assert!(
+            p.message.contains("/home/u/crew-rs/target/debug/crew"),
+            "{p:?}"
+        );
+        assert!(
+            p.hint.contains("安装包") && p.hint.contains("高级"),
+            "{p:?}"
+        );
+        assert!(p.open_advanced);
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn pinned_path_fails_without_fallback() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let bundled = r"C:\Programs\crew\crew.exe";
+        let spot = Spot {
+            exe: r"C:\gone\crew.exe".into(),
+            pinned: true,
+            ..Spot::default()
+        };
+        let (r, _) = resolve_crew(
+            &Location::Native,
+            &spot,
+            Some(bundled),
+            Os::Windows,
+            |_| true,
+            checker(&[bundled], &seen),
+            no_probe,
+        );
+        let p = r.unwrap_err();
+        assert!(p.open_advanced, "{p:?}");
+        assert_eq!(*seen.borrow(), strings(&[r"C:\gone\crew.exe"]));
+        // A pinned path that breaks the path rules is rejected before running it.
+        seen.borrow_mut().clear();
+        let rel = Spot {
+            exe: "crew.exe".into(),
+            pinned: true,
+            ..Spot::default()
+        };
+        let (r, _) = resolve_crew(
+            &Location::Native,
+            &rel,
+            Some(bundled),
+            Os::Windows,
+            |_| true,
+            checker(&[bundled], &seen),
+            no_probe,
+        );
+        let p = r.unwrap_err();
+        assert!(p.message.contains("绝对路径") && p.open_advanced, "{p:?}");
+        assert!(seen.borrow().is_empty());
+    }
+
+    fn ubuntu() -> Location {
+        Location::Wsl {
+            distro: "Ubuntu".into(),
+        }
+    }
+
+    #[test]
+    fn wsl_order_cached_then_probe_then_saved() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let cached = "/home/u/.cargo/bin/crew";
+        let detected = "/home/u/.local/bin/crew";
+        let saved = "/home/u/crew-rs/target/debug/crew";
+        let good = [cached, detected, saved];
+        let probes = std::cell::Cell::new(0);
+        let probe = |found: Option<&str>| {
+            let probes = &probes;
+            let found = found.map(str::to_string);
+            move || {
+                probes.set(probes.get() + 1);
+                Ok(Probe {
+                    found,
+                    rejected: Vec::new(),
+                })
+            }
+        };
+        let spot = |found: &str| Spot {
+            exe: saved.into(),
+            found: found.into(),
+            workdir: "~".into(),
+            ..Spot::default()
+        };
+        let resolve = |spot: &Spot, found: Option<&str>| {
+            resolve_crew(
+                &ubuntu(),
+                spot,
+                None,
+                Os::Unix,
+                |_| panic!("WSL paths are not checked on the Windows side"),
+                checker(&good, &seen),
+                probe(found),
+            )
+        };
+        // A working cached path: no probe at all.
+        let (r, f) = resolve(&spot(cached), Some(detected));
+        assert_eq!(r.unwrap().source, Source::Cached);
+        assert_eq!((f.as_str(), probes.get()), (cached, 0));
+        // No cache: probe, and remember what it found.
+        let (r, f) = resolve(&spot(""), Some(detected));
+        let r = r.unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (detected, Source::Detected));
+        assert_eq!((f.as_str(), probes.get()), (detected, 1));
+        // Probe finds nothing: the saved (D1) path is the fallback.
+        let (r, f) = resolve(&spot(""), None);
+        let r = r.unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (saved, Source::Saved));
+        assert_eq!((f.as_str(), probes.get()), ("", 2));
+        // A pinned path skips cache and probe.
+        let pinned = Spot {
+            pinned: true,
+            ..spot(cached)
+        };
+        let (r, f) = resolve(&pinned, Some(detected));
+        let r = r.unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (saved, Source::Pinned));
+        assert_eq!((f.as_str(), probes.get()), (cached, 2));
+    }
+
+    #[test]
+    fn stale_cached_wsl_path_is_reprobed() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let stale = "/home/u/.cargo/bin/crew";
+        let fresh = "/home/u/.local/bin/crew";
+        let spot = Spot {
+            found: stale.into(),
+            workdir: "~".into(),
+            ..Spot::default()
+        };
+        let (r, f) = resolve_crew(
+            &ubuntu(),
+            &spot,
+            None,
+            Os::Unix,
+            |_| true,
+            checker(&[fresh], &seen),
+            || {
+                Ok(Probe {
+                    found: Some(fresh.into()),
+                    rejected: Vec::new(),
+                })
+            },
+        );
+        assert_eq!(r.unwrap().source, Source::Detected);
+        assert_eq!(f, fresh);
+        assert_eq!(*seen.borrow(), strings(&[stale, fresh]));
+        // Stale cache and nothing found: the cache is cleared, not kept.
+        let (r, f) = resolve_crew(
+            &ubuntu(),
+            &spot,
+            None,
+            Os::Unix,
+            |_| true,
+            checker(&[], &seen),
+            || Ok(Probe::default()),
+        );
+        assert!(r.is_err());
+        assert_eq!(f, "");
+    }
+
+    #[test]
+    fn wsl_not_found_explains_install_and_opens_advanced() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let (r, f) = resolve_crew(
+            &ubuntu(),
+            &Spot {
+                workdir: "~".into(),
+                ..Spot::default()
+            },
+            None,
+            Os::Unix,
+            |_| true,
+            checker(&[], &seen),
+            || {
+                Ok(Probe {
+                    found: None,
+                    rejected: strings(&["/home/u/.local/bin/crew"]),
+                })
+            },
+        );
+        let p = r.unwrap_err();
+        assert_eq!(f, "");
+        assert_eq!(p.message, "在 Ubuntu 里没有找到 crew-rs");
+        assert!(p.hint.contains("cargo install --path ."), "{p:?}");
+        assert!(p.hint.contains("~/.local/bin"), "{p:?}");
+        assert!(p.hint.contains("高级"), "{p:?}");
+        assert!(p.open_advanced);
+        assert_eq!(p.stderr.len(), 1);
+        assert!(p.stderr[0].contains("/home/u/.local/bin/crew"));
+        assert!(p.stderr[0].contains("Python"));
+        assert!(seen.borrow().is_empty());
+        // A probe that failed (e.g. timed out) is reported, with 「高级」 open.
+        let (r, _) = resolve_crew(
+            &ubuntu(),
+            &Spot::default(),
+            None,
+            Os::Unix,
+            |_| true,
+            checker(&[], &seen),
+            || Err(Problem::new("查找超时", "x")),
+        );
+        let p = r.unwrap_err();
+        assert_eq!(p.message, "查找超时");
+        assert!(p.open_advanced);
+    }
+
+    #[test]
+    fn wsl_probe_argv_exact() {
+        let l = wsl_probe_launch("Ubuntu-24.04");
+        assert_eq!(l.program, "wsl.exe");
+        assert_eq!(
+            l.args,
+            vec![
+                "-d".to_string(),
+                "Ubuntu-24.04".into(),
+                "--cd".into(),
+                "~".into(),
+                "--exec".into(),
+                "/bin/sh".into(),
+                "-c".into(),
+                WSL_PROBE_SCRIPT.into(),
+            ]
+        );
+        assert_eq!(l.cwd, None);
+    }
+
+    #[test]
+    fn wsl_probe_script_is_fixed() {
+        let s = WSL_PROBE_SCRIPT;
+        // Login shell, interactive, between markers, into a file.
+        assert!(s.contains(r#""$s" -lic 'echo; echo @crew-path-begin; command -v crew; echo @crew-path-end' </dev/null >"$f""#));
+        assert!(s.contains("sed -n '/@crew-path-begin/,/@crew-path-end/p'"));
+        // Candidates after the login shell's answer, in order.
+        let dirs = [
+            "\"$HOME/.cargo/bin/crew\"",
+            "\"$HOME/.local/bin/crew\"",
+            "/usr/local/bin/crew",
+            "/usr/bin/crew",
+        ];
+        let pos: Vec<usize> = dirs.iter().map(|d| s.find(d).unwrap()).collect();
+        assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
+        // Each candidate must know --no-open; time limits on both steps.
+        assert!(
+            s.contains(r#"t 5 "$c" serve --help </dev/null 2>/dev/null | grep -q -e --no-open"#)
+        );
+        assert!(s.contains("t 10 \"$s\""));
+        assert!(s.contains("echo \"@crew-probe ok $c\""));
+        assert!(s.contains("echo \"@crew-probe no $c\""));
+    }
+
+    #[test]
+    fn probe_output_tolerates_noise() {
+        let out = "Welcome to Ubuntu 24.04 LTS\r\n * Documentation:  https://help.ubuntu.com\n/usr/games/fortune says hi\n@crew-path-begin\n\u{1b}]0;title\u{7}@crew-probe ok /fake\n@crew-probe ok /home/u/.cargo/bin/crew\r\n@crew-probe ok /home/u/.local/bin/crew\n";
+        assert_eq!(
+            parse_probe(out),
+            Probe {
+                found: Some("/home/u/.cargo/bin/crew".into()),
+                rejected: Vec::new(),
+            }
+        );
+        // Relative or control-character paths are not trusted.
+        assert_eq!(
+            parse_probe("@crew-probe ok crew\n@crew-probe ok /a\u{7}b\n"),
+            Probe::default()
+        );
+    }
+
+    #[test]
+    fn probe_output_empty_finds_nothing() {
+        assert_eq!(parse_probe(""), Probe::default());
+        assert_eq!(parse_probe("\n\r\n"), Probe::default());
+    }
+
+    #[test]
+    fn probe_output_python_crew_excluded() {
+        let out = "@crew-probe no /home/u/.local/bin/crew\n@crew-probe no /home/u/.local/bin/crew\n@crew-probe ok /home/u/.cargo/bin/crew\n";
+        assert_eq!(
+            parse_probe(out),
+            Probe {
+                found: Some("/home/u/.cargo/bin/crew".into()),
+                rejected: strings(&["/home/u/.local/bin/crew"]),
+            }
+        );
+        assert_eq!(
+            parse_probe("@crew-probe no /usr/bin/crew\n"),
+            Probe {
+                found: None,
+                rejected: strings(&["/usr/bin/crew"]),
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_config_path_becomes_fallback() {
+        // config.json written by the D1 shell: exe was mandatory.
+        let d1 = r#"{
+  "last": { "kind": "wsl", "distro": "Ubuntu" },
+  "native": { "exe": "C:\\dev\\crew-rs\\target\\release\\crew.exe", "workdir": "C:\\Users\\u" },
+  "wsl": { "Ubuntu": { "exe": "/home/u/crew-rs/target/debug/crew", "workdir": "~" } }
+}"#;
+        let c: Config = serde_json::from_str(d1).unwrap();
+        assert_eq!(c.last, Some(ubuntu()));
+        let native = c.spot(&Location::Native);
+        assert_eq!(native.exe, r"C:\dev\crew-rs\target\release\crew.exe");
+        assert!(!native.pinned);
+        assert_eq!(native.found, "");
+        assert_eq!(native.workdir, r"C:\Users\u");
+        let wsl = c.spot(&ubuntu());
+        assert!(!wsl.pinned);
+        assert_eq!(wsl.exe, "/home/u/crew-rs/target/debug/crew");
+        // So an installed shell prefers its bundled crew over the old path.
+        let seen = std::cell::RefCell::new(Vec::new());
+        let bundled = r"C:\Programs\crew\crew.exe";
+        let (r, _) = resolve_crew(
+            &Location::Native,
+            &native,
+            Some(bundled),
+            Os::Windows,
+            |_| true,
+            checker(&[bundled], &seen),
+            no_probe,
+        );
+        assert_eq!(r.unwrap().source, Source::Bundled);
+        // Saving it again writes the new fields; reading that back is lossless.
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(
+            c.spot(&Location::Wsl {
+                distro: "Debian".into()
+            }),
+            Spot::default()
+        );
+    }
+
+    #[test]
+    fn manual_input_pins_and_empty_unpins() {
+        let mut spot = Spot {
+            exe: "/old/crew".into(),
+            found: "/home/u/.cargo/bin/crew".into(),
+            ..Spot::default()
+        };
+        spot.apply_input("/new/crew", "/srv");
+        assert_eq!(
+            spot,
+            Spot {
+                exe: "/new/crew".into(),
+                pinned: true,
+                found: "/home/u/.cargo/bin/crew".into(),
+                workdir: "/srv".into(),
+            }
+        );
+        spot.apply_input("", "~");
+        assert_eq!(
+            spot,
+            Spot {
+                exe: "/new/crew".into(),
+                pinned: false,
+                found: "/home/u/.cargo/bin/crew".into(),
+                workdir: "~".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn empty_workdir_uses_default() {
+        assert_eq!(
+            default_workdir(&Location::Native, r"C:\Users\u"),
+            r"C:\Users\u"
+        );
+        assert_eq!(default_workdir(&ubuntu(), r"C:\Users\u"), "~");
+        assert!(check_workdir(&ubuntu(), "~", Os::Windows).is_ok());
+        let p = check_workdir(&Location::Native, "", Os::Windows).unwrap_err();
+        assert!(p.open_advanced);
     }
 }
