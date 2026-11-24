@@ -488,6 +488,23 @@ mod tests {
             .collect()
     }
 
+    /// 「成员规程」段里所有三级标题的文字（代码围栏外，去掉 `### ` 前缀）。
+    fn h3_of_protocol(text: &str) -> Vec<&str> {
+        let start = text.find("## 成员规程").unwrap();
+        let end = text[start + 1..]
+            .find("\n## ")
+            .map_or(text.len(), |i| start + 1 + i);
+        let section = &text[start..end];
+        let lines: Vec<&str> = section.lines().collect();
+        let outside = outside_fences(&lines);
+        lines
+            .iter()
+            .zip(outside)
+            .filter(|(l, out)| *out && heading_level(l) == Some(3))
+            .map(|(l, _)| l.trim_start_matches("### ").trim_end())
+            .collect()
+    }
+
     #[test]
     fn section_order_fixed() {
         let f = Fixture::new();
@@ -505,6 +522,10 @@ mod tests {
             ]
         );
         // 块内标题平移到 ### 起，所以全文只有这四个二级标题。
+        assert_eq!(
+            h3_of_protocol(&text),
+            ["完成判据", "边界", "回报", "记忆", "交接", "必须停下回报"]
+        );
         assert!(text.contains("\n### 前端工程师\n"), "{text}");
         assert!(text.contains("\n#### 擅长\n"), "{text}");
         assert!(text.contains("\n### 进度\n"), "{text}");
@@ -675,6 +696,7 @@ mod tests {
         let text = system_prompt(&f.input()).unwrap();
         assert_eq!(placeholders(&text).count(), 0, "{text}");
         let app = crate::testutil::native_str("/home/u/app");
+        // 每行断言都用规程里的完整一行，不用片段。
         for needle in [
             "`fe-dev`（前端工程师）".to_owned(),
             "实例 `fe-dev-app`".to_owned(),
@@ -682,6 +704,10 @@ mod tests {
             "hc send t67 ".to_owned(),
             "/opt/crew/bin/crew mem fe-dev add".to_owned(),
             format!("--project {app}]"),
+            "- 完成 = 一项能判通过/失败的检查通过，报告附命令、退出码与输出；没可跑的检查就写明替代证据与理由，没跑过写「未验证」。".to_owned(),
+            "- 规则要能失败：能变成测试、lint、hook 的就变成检查，文档留指针，不写形容词。".to_owned(),
+            "- 加规则时删或合并一条旧的，写明替换了哪条。".to_owned(),
+            "结论只用 PASS / ISSUES / BLOCKED 并给报告绝对路径；格式以任务为准，没验证写进「风险与未验证项」。".to_owned(),
         ] {
             assert!(text.contains(&needle), "缺少 {needle}：\n{text}");
         }

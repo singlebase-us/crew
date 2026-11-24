@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.4.1
+version: 2.4.2
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -100,7 +100,7 @@ hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝�
 
 ### 4.2 任务写法
 
-员工的成员规程已经写了：读 `AGENTS.md`、不启动子 agent、不 push / 合并、怎么回报、怎么写 `## 交接`、什么时候必须停下。**任务里不再重复这些**，只写这次特有的东西；本节没提到的字段一律不写。
+员工的成员规程已经写了：读 `AGENTS.md`、什么算完成（完成判据、证据形态）、规则要能失败、不启动子 agent、不 push / 合并、怎么回报、怎么写 `## 交接`、什么时候必须停下。**任务里不再重复这些**，只写这次特有的东西；本节没提到的字段一律不写。
 
 中档（`hc send` 的文字）：
 
