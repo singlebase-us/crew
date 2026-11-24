@@ -27,6 +27,7 @@ pub mod project;
 pub mod prompt;
 pub mod promptfile;
 pub mod random;
+pub mod revive;
 pub mod run;
 pub mod secrets;
 pub mod serve;

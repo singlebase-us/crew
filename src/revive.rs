@@ -1,0 +1,487 @@
+//! `crew revive`（PLAN §4.15）：机器 / WSL 重启后，把 hc 里 `stopped_by_restart` 的员工用原员工、
+//! 原 cwd、原实例名重新上岗，并接回原来的会话。系统提示按当前档案、记忆、交接重新生成，
+//! 上岗走 `crew run` 的同一套 [`run::plan`]。
+//!
+//! 会话 ID 来自 hc label `crew.session`（`crew run` 打的），其次是 argv；codex 不能预设，
+//! 在这里按 cwd 和终端创建时间找会话文件，找不到就 `resume --last`。
+
+use crate::agent::{self, AgentKind, Session};
+use crate::error::{Error, ErrorKind, Result};
+use crate::hc::{self, TerminalInfo};
+use crate::home::{CrewHome, StaffName};
+use crate::profile::Profile;
+use crate::run::{self, DryRun, Environment, Request, SESSION_LABEL};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// hc 对机器 / hc core 重启时还在跑的终端记下的结束原因。
+pub const STOPPED_BY_RESTART: &str = "stopped_by_restart";
+/// 已经 revive 过的旧终端的 label，值是新终端的地址。
+pub const REVIVED_LABEL: &str = "crew.revived";
+
+/// `crew revive` 的参数。
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// 实例名或旧地址；空且不带 `all` 时只列出。
+    pub names: Vec<String>,
+    pub all: bool,
+    pub report_to: Option<String>,
+    pub dry_run: bool,
+}
+
+impl Options {
+    /// 要不要真正上岗（或 dry-run 出 argv）。
+    pub fn acts(&self) -> bool {
+        self.all || !self.names.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// 可以恢复。
+    Ready,
+    /// hc 里已有同名在线终端：跳过，不算失败。
+    Live,
+    /// pi、claude 没有会话 ID 或会话文件不存在。
+    NoSession,
+    /// 已重新上岗。
+    Started,
+    /// 恢复失败（员工不存在、plan 拒绝、hc 失败等），原因在 `error`。
+    Failed,
+}
+
+/// 一个可恢复的旧终端，`--json` 的一项（PLAN §4.15）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Entry {
+    pub address: String,
+    pub instance: String,
+    pub staff: String,
+    /// 员工当前 profile 的 agent；员工不存在时为 `null`。
+    pub agent: Option<&'static str>,
+    pub cwd: String,
+    pub session: Option<String>,
+    /// `id`：按会话 ID 接回；`last`：codex 接回同 cwd 最近的会话；`null`：不能恢复。
+    pub resume: Option<&'static str>,
+    pub status: Status,
+    pub new_address: Option<String>,
+    pub error: Option<String>,
+    /// 只在 `--dry-run` 时有：同 `crew run --dry-run --json` 的 argv。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub argv: Option<Vec<String>>,
+    #[serde(skip)]
+    created_ms: i64,
+    #[serde(skip)]
+    plan: Option<Session>,
+    #[serde(skip)]
+    error_kind: Option<ErrorKind>,
+}
+
+/// 一次 `crew revive` 的结果。
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub entries: Vec<Entry>,
+    /// 要写到 stderr 的说明和警告。
+    pub notes: Vec<String>,
+}
+
+impl Report {
+    /// 有失败时的汇总错误：hc 失败 exit 3，其余 exit 1（PLAN §4.15 第 6 步）。
+    pub fn failure(&self) -> Option<Error> {
+        let failed: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| matches!(e.status, Status::Failed | Status::NoSession))
+            .collect();
+        if failed.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = failed.iter().map(|e| e.instance.as_str()).collect();
+        let message = format!("{} 个员工没有恢复：{}", failed.len(), names.join("、"));
+        let hint = "按上面每一条的提示处理；找不到会话的用 crew run 新开";
+        Some(
+            if failed
+                .iter()
+                .any(|e| e.error_kind == Some(ErrorKind::External))
+            {
+                Error::external(message, hint)
+            } else {
+                Error::refused(message, hint)
+            },
+        )
+    }
+}
+
+/// 发现、判定，按 `opts` 列出或逐个上岗。
+pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Report> {
+    let user_home = env.user_home.as_deref().ok_or_else(|| {
+        Error::invalid(
+            "找不到用户 home，无法定位 agent 的会话文件",
+            "设置 HOME 后重试",
+        )
+    })?;
+    // 没有回报地址时一个都起不来，在调用 hc 之前就拒绝（同 crew run）。
+    if opts.acts()
+        && opts.report_to.as_deref().is_none_or(str::is_empty)
+        && env.hc_terminal_id.is_none()
+    {
+        return Err(Error::refused(
+            "没有回报地址：未指定 --report-to，环境里也没有 HC_TERMINAL_ID",
+            "加 --report-to <hc 地址>，或在 hc 终端里运行 crew revive（自动取 $HC_TERMINAL_ID）",
+        ));
+    }
+    let stopped = stopped_addresses(&hc::list_all_terminals()?);
+    let mut infos = Vec::with_capacity(stopped.len());
+    for address in stopped {
+        infos.push(hc::get_terminal(&address)?);
+    }
+    let live = hc::live_names()?;
+    let mut entries: Vec<Entry> = newest_per_name(infos.iter().filter_map(candidate).collect())
+        .into_iter()
+        .map(|c| judge(home, user_home, c, &live))
+        .collect();
+
+    let mut notes = Vec::new();
+    if !opts.acts() {
+        return Ok(Report { entries, notes });
+    }
+    for name in &opts.names {
+        if !entries
+            .iter()
+            .any(|e| &e.instance == name || &e.address == name)
+        {
+            return Err(Error::not_found(
+                format!("{name} 不是可恢复的员工终端（不在 stopped_by_restart 的 crew 终端里）"),
+                "不带参数运行 crew revive 查看可恢复的列表；已经恢复过的旧终端带 crew.revived label，不再列出",
+            ));
+        }
+    }
+    let selected = |e: &Entry| {
+        opts.all
+            || opts
+                .names
+                .iter()
+                .any(|n| n == &e.instance || n == &e.address)
+    };
+    entries.retain(|e| selected(e));
+    for entry in &mut entries {
+        match entry.status {
+            Status::Live => notes.push(format!(
+                "crew: {} 已在岗（hc 里有同名在线终端），跳过\n提示：用 hc read {} 看它",
+                entry.instance, entry.instance
+            )),
+            Status::Ready => start(home, env, opts, entry, &live, &mut notes),
+            _ => {}
+        }
+    }
+    Ok(Report { entries, notes })
+}
+
+/// `hc ls --all --json` 里本机 `stopped_by_restart` 的终端地址。
+fn stopped_addresses(ls: &serde_json::Value) -> Vec<String> {
+    ls.get("terminals")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("reason").and_then(|r| r.as_str()) == Some(STOPPED_BY_RESTART))
+        .filter_map(|t| t.get("address").and_then(|a| a.as_str()))
+        .filter(|a| !hc::is_remote_address(a))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 判定之前的候选：crew 员工的、没 revive 过的旧终端。
+#[derive(Debug, Clone, PartialEq)]
+struct Candidate {
+    address: String,
+    instance: String,
+    staff: String,
+    cwd: String,
+    created_ms: i64,
+    session: Option<String>,
+}
+
+/// 员工名取 label `crew.staff`，没有时取 argv 里 env 包装的 `CREW_STAFF=`；都没有的不是 crew 员工。
+fn candidate(info: &TerminalInfo) -> Option<Candidate> {
+    if info.reason.as_deref() != Some(STOPPED_BY_RESTART) || info.label(REVIVED_LABEL).is_some() {
+        return None;
+    }
+    let staff = info.label("crew.staff").map(str::to_owned).or_else(|| {
+        info.argv
+            .iter()
+            .find_map(|a| a.strip_prefix("CREW_STAFF="))
+            .map(str::to_owned)
+    })?;
+    let session = info
+        .label(SESSION_LABEL)
+        .filter(|id| agent::is_session_id(id))
+        .map(str::to_owned)
+        .or_else(|| agent::session_from_argv(&info.argv));
+    Some(Candidate {
+        address: info.address.clone(),
+        instance: info.name.clone().filter(|n| !n.is_empty())?,
+        staff,
+        cwd: info.cwd.clone()?,
+        created_ms: info.created_ms.unwrap_or(0),
+        session,
+    })
+}
+
+/// 同一实例名只留 `created_ms` 最大的：更早的那些之后又上过岗。结果按实例名排序。
+fn newest_per_name(candidates: Vec<Candidate>) -> Vec<Candidate> {
+    let mut by_name: BTreeMap<String, Candidate> = BTreeMap::new();
+    for c in candidates {
+        match by_name.get(&c.instance) {
+            Some(kept) if kept.created_ms >= c.created_ms => {}
+            _ => {
+                by_name.insert(c.instance.clone(), c);
+            }
+        }
+    }
+    by_name.into_values().collect()
+}
+
+fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> Entry {
+    let mut entry = Entry {
+        address: c.address,
+        instance: c.instance,
+        staff: c.staff,
+        agent: None,
+        cwd: c.cwd,
+        session: c.session,
+        resume: None,
+        status: Status::Ready,
+        new_address: None,
+        error: None,
+        argv: None,
+        created_ms: c.created_ms,
+        plan: None,
+        error_kind: None,
+    };
+    let kind = match load_kind(home, &entry.staff) {
+        Ok(kind) => kind,
+        Err(e) => {
+            fail(&mut entry, &e);
+            return entry;
+        }
+    };
+    entry.agent = Some(kind.name());
+    if live.contains(&entry.instance) {
+        entry.status = Status::Live;
+        return entry;
+    }
+    let found = entry
+        .session
+        .as_deref()
+        .and_then(|id| kind.session_file(user_home, id).map(|_| id.to_owned()));
+    let session = match (kind, found) {
+        (_, Some(id)) => Session::Resume(id),
+        (AgentKind::Codex, None) => {
+            match agent::codex::find_session(user_home, Path::new(&entry.cwd), entry.created_ms) {
+                Some(id) => Session::Resume(id),
+                None => Session::ResumeLast,
+            }
+        }
+        (_, None) => {
+            let what = match &entry.session {
+                Some(id) => format!("{} 的会话文件 {id} 不存在", kind.name()),
+                None => "旧终端没有会话 ID（多半是 crew revive 上线之前上岗的）".to_owned(),
+            };
+            entry.status = Status::NoSession;
+            entry.error = Some(format!(
+                "{what}，无法接回\n提示：用 crew run {} --cwd {} --name {} 新开",
+                entry.staff, entry.cwd, entry.instance
+            ));
+            entry.error_kind = Some(ErrorKind::NotFound);
+            return entry;
+        }
+    };
+    entry.session = session.id().map(str::to_owned);
+    entry.resume = Some(match session {
+        Session::ResumeLast => "last",
+        _ => "id",
+    });
+    entry.plan = Some(session);
+    entry
+}
+
+fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
+    let name = StaffName::parse(staff)?;
+    let path = home.staff(&name).profile_toml();
+    if !path.is_file() {
+        return Err(Error::not_found(
+            format!("员工 {name} 不存在（{}）", path.display()),
+            "用 crew staff 查看已有员工；归档了的员工不能恢复",
+        ));
+    }
+    Ok(AgentKind::from(Profile::load(&path)?.agent))
+}
+
+fn fail(entry: &mut Entry, e: &Error) {
+    entry.status = Status::Failed;
+    entry.error = Some(format!("{}\n提示：{}", e.message(), e.hint()));
+    entry.error_kind = Some(e.kind());
+}
+
+fn start(
+    home: &CrewHome,
+    env: &Environment,
+    opts: &Options,
+    entry: &mut Entry,
+    live: &[String],
+    notes: &mut Vec<String>,
+) {
+    let req = Request {
+        staff: entry.staff.clone(),
+        task: None,
+        cwd: PathBuf::from(&entry.cwd),
+        report_to: opts.report_to.clone(),
+        name: Some(entry.instance.clone()),
+        dry_run: opts.dry_run,
+        resume: entry.plan.clone(),
+    };
+    let planned = if opts.dry_run {
+        run::plan(home, &req, env, || Ok(Vec::new()))
+    } else {
+        run::plan(home, &req, env, || Ok(live.to_vec()))
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(e) => return fail(entry, &e),
+    };
+    notes.extend(plan.warnings.iter().cloned());
+    if entry.resume == Some("last") {
+        notes.push(format!(
+            "crew: {} 是 codex，按 cwd 和启动时间没找到会话文件，改用 codex resume --last（接回 {} 里最近的会话）",
+            entry.instance, entry.cwd
+        ));
+    }
+    if opts.dry_run {
+        let hc_path = if run::via_connect(plan.os) {
+            hc::program_path()
+        } else {
+            hc::program()
+        };
+        match run::dry_run(&plan, &hc_path) {
+            Ok(DryRun::Argv(argv)) => entry.argv = Some(argv),
+            Ok(DryRun::Connect {
+                hc, request_line, ..
+            }) => {
+                entry.argv = Some(vec![
+                    hc.to_string_lossy().into_owned(),
+                    "connect".to_owned(),
+                    request_line,
+                ])
+            }
+            Ok(DryRun::Foreground { .. }) => {}
+            Err(e) => fail(entry, &e),
+        }
+        return;
+    }
+    match run::launch(&plan) {
+        Ok(outcome) => {
+            entry.status = Status::Started;
+            entry.new_address = Some(outcome.address.clone());
+            if outcome.sent == Some(false) {
+                notes.push(format!(
+                    "crew: hc 报告 {} 的首条消息没有送达；先 hc read {} 看员工的屏幕，不要盲目重发",
+                    entry.instance, outcome.address
+                ));
+            }
+            // 打不上只警告：新员工已经在岗，下次 revive 会因同名在线而跳过旧终端。
+            if let Err(e) = hc::set_labels(&entry.address, &[(REVIVED_LABEL, &outcome.address)]) {
+                notes.push(format!(
+                    "crew: 给旧终端 {} 打 {REVIVED_LABEL} 失败：{}\n提示：手工运行 hc label {} {REVIVED_LABEL}={}",
+                    entry.address,
+                    e.message(),
+                    entry.address,
+                    outcome.address
+                ));
+            }
+        }
+        Err(e) => fail(entry, &e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(address: &str, name: &str, created: i64, labels: serde_json::Value) -> TerminalInfo {
+        serde_json::from_value(serde_json::json!({
+            "address": address, "name": name, "cwd": "/w/repo", "created_ms": created,
+            "reason": "stopped_by_restart", "labels": labels,
+            "argv": ["/usr/bin/env", "CREW_STAFF=scout", "/n/pi", "--session-id",
+                     "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60"],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn newest_candidate_per_name() {
+        let infos = [
+            info(
+                "t3",
+                "scout-gui",
+                300,
+                serde_json::json!({"crew.staff": "scout"}),
+            ),
+            info(
+                "t1",
+                "scout-gui",
+                100,
+                serde_json::json!({"crew.staff": "scout"}),
+            ),
+            info("t2", "fe-dev-gui", 200, serde_json::json!(null)),
+            info(
+                "t4",
+                "be-gui",
+                400,
+                serde_json::json!({"crew.staff": "be", "crew.revived": "t9"}),
+            ),
+        ];
+        let got = newest_per_name(infos.iter().filter_map(candidate).collect());
+        let short: Vec<(&str, &str, &str, i64)> = got
+            .iter()
+            .map(|c| {
+                (
+                    c.address.as_str(),
+                    c.instance.as_str(),
+                    c.staff.as_str(),
+                    c.created_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            short,
+            [
+                ("t2", "fe-dev-gui", "scout", 200),
+                ("t3", "scout-gui", "scout", 300)
+            ],
+            "同名取最新；label 缺失时从 argv 取员工名；revive 过的忽略"
+        );
+        assert_eq!(
+            got[0].session.as_deref(),
+            Some("0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60"),
+            "label 缺失时从 argv 取会话 ID"
+        );
+        let mut other = info("t5", "x", 1, serde_json::json!({"crew.staff": "x"}));
+        other.reason = Some("killed".to_owned());
+        assert_eq!(candidate(&other), None, "只认 stopped_by_restart");
+        let mut plain = info("t6", "x", 1, serde_json::json!(null));
+        plain.argv = vec!["/usr/bin/zsh".to_owned()];
+        assert_eq!(candidate(&plain), None, "不是 crew 员工");
+    }
+
+    #[test]
+    fn stopped_addresses_skip_remote_and_other_reasons() {
+        let ls = serde_json::json!({"terminals": [
+            {"address": "t1", "reason": "stopped_by_restart"},
+            {"address": "wsl/t2", "reason": "stopped_by_restart"},
+            {"address": "t3", "reason": "killed"},
+            {"address": "t4", "state": "live"},
+        ]});
+        assert_eq!(stopped_addresses(&ls), ["t1"]);
+    }
+}
