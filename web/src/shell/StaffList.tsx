@@ -1,0 +1,55 @@
+// 左栏下半：员工列表（`#staff .row[data-name]` 是 verify-crew 的稳定句柄）。
+//
+// 搜索框在顶栏，过滤逻辑放在 App 里，这里只渲染结果。
+
+import type { LintFinding, StaffSummary } from "../api/types";
+
+export interface StaffListProps {
+  staff: StaffSummary[] | null;
+  visible: StaffSummary[];
+  selected: string | null;
+  /** 每个员工自己的 lint 问题（用于行尾的 ▲）。 */
+  lint: LintFinding[];
+  onSelect: (name: string) => void;
+}
+
+/** 员工的 lint 问题：路径形如 `staff/<name>/profile.toml`。 */
+export function lintFor(lint: LintFinding[], name: string): LintFinding[] {
+  return lint.filter((finding) => finding.path.startsWith(`staff/${name}/`));
+}
+
+export function StaffList({ staff, visible, selected, lint, onSelect }: StaffListProps) {
+  const rows = visible.map((entry) => {
+    const own = lintFor(lint, entry.name);
+    return (
+      <div
+        key={entry.name}
+        className={"row" + (entry.name === selected ? " sel" : "")}
+        data-name={entry.name}
+        onClick={() => onSelect(entry.name)}
+      >
+        <span className="mono name">{entry.name}</span>
+        <span className="r faint">{entry.title || ""}</span>
+        {own.length > 0 ? (
+          <span className="st b" title={`${own.length} 个 lint 问题`}>
+            ▲
+          </span>
+        ) : null}
+      </div>
+    );
+  });
+
+  return (
+    <>
+      <div className="sec" id="staff-head">
+        {`员工 (${visible.length})`}
+      </div>
+      <div id="staff">
+        {staff !== null && staff.length === 0 ? (
+          <div className="note">当前项目没有可用的员工。点右上角「＋ 招聘」新建。</div>
+        ) : null}
+        {rows}
+      </div>
+    </>
+  );
+}

@@ -29,11 +29,11 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
-const INDEX_HTML: &str = include_str!("../../web/index.html");
-const APP_CSS: &str = include_str!("../../web/app.css");
-const APP_JS: &str = include_str!("../../web/app.js");
-/// CodeMirror 6 的 vendoring 产物（PLAN §4.9），由 scripts/vendor-codemirror.sh 生成。
-const CODEMIRROR_JS: &str = include_str!("../../web/vendor/codemirror.js");
+// 前端产物：`make web` 由 Vite 生成到 web/dist/（不入库），build.rs 在缺失时报错提示。
+// 文件名固定（app.js / app.css），CSP 不允许内联脚本，所以只有一个 js 文件、CodeMirror 也在里面。
+const INDEX_HTML: &str = include_str!("../../web/dist/index.html");
+const APP_CSS: &str = include_str!("../../web/dist/app.css");
+const APP_JS: &str = include_str!("../../web/dist/app.js");
 
 const JSON: &str = "application/json; charset=utf-8";
 const MARKDOWN: &str = "text/markdown; charset=utf-8";
@@ -279,9 +279,6 @@ impl Server {
             (Get, "/" | "/index.html") => index_page(),
             (Get, "/app.css") => Ok(Reply::text("text/css; charset=utf-8", APP_CSS)),
             (Get, "/app.js") => Ok(Reply::text("text/javascript; charset=utf-8", APP_JS)),
-            (Get, "/vendor/codemirror.js") => {
-                Ok(Reply::text("text/javascript; charset=utf-8", CODEMIRROR_JS))
-            }
             (Get, "/api/staff") => {
                 let all = staff::available(&self.home, &self.project)?;
                 Reply::json(&staff::list_json(&all))
@@ -306,7 +303,6 @@ impl Server {
                     "/" | "/index.html"
                         | "/app.css"
                         | "/app.js"
-                        | "/vendor/codemirror.js"
                         | "/api/staff"
                         | "/api/lint"
                         | "/api/instances"

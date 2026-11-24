@@ -1,0 +1,209 @@
+// 应用外壳：顶栏 + 左栏 + 主区域 + toast + 弹层（PLAN §4.14）。
+//
+// 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`、`#skills`），
+// 刷新和后退都还成立。每个页面自己的状态留在页面组件里。
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api/endpoints";
+import { explain } from "./api/client";
+import type {
+  Doc,
+  Instances,
+  LintFinding,
+  Meta,
+  StaffDetail,
+  StaffSummary,
+} from "./api/types";
+import { useAsync, useInterval, useRoute } from "./hooks";
+import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
+import { Topbar } from "./shell/Topbar";
+import { InstancesPane } from "./shell/Instances";
+import { StaffList } from "./shell/StaffList";
+import { HelpDialog } from "./shell/HelpDialog";
+import { useTheme } from "./shell/theme";
+import { StaffPage, type Tab } from "./pages/StaffPage";
+import { SkillsPage } from "./pages/SkillsPage";
+import { HireDialog } from "./pages/HireDialog";
+import { LintDialog } from "./pages/LintDialog";
+
+/** `/api/instances` 的轮询间隔（PLAN §4.6）。 */
+const INSTANCES_MS = 3000;
+
+export function App() {
+  const [route, go] = useRoute();
+  const [theme, toggleTheme] = useTheme();
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<Tab>("profile");
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hireOpen, setHireOpen] = useState(false);
+  const [lintOpen, setLintOpen] = useState(false);
+
+  const notify = useCallback((message: ToastMessage) => setToast(message), []);
+  const closeToast = useCallback(() => setToast(null), []);
+
+  const meta = useAsync<Meta>(useCallback(() => api.meta(), []), "meta");
+  const staff = useAsync<StaffSummary[]>(useCallback(() => api.staff.list(), []), "staff");
+  const lint = useAsync<LintFinding[]>(useCallback(() => api.lint(), []), "lint");
+
+  // 在岗实例每 3 秒刷新；第一次失败时保留上一次的数据，只在没数据时显示错误。
+  const [instances, setInstances] = useState<Instances | null>(null);
+  const [instancesError, setInstancesError] = useState<string | null>(null);
+  const refreshInstances = useCallback(() => {
+    api.instances().then(
+      (reply) => {
+        setInstances(reply.data);
+        setInstancesError(null);
+      },
+      (err: unknown) => {
+        const { message, hint } = explain(err);
+        setInstancesError(hint ? `${message}（提示：${hint}）` : message);
+      },
+    );
+  }, []);
+  useEffect(refreshInstances, [refreshInstances]);
+  useInterval(refreshInstances, INSTANCES_MS);
+
+  const selected = route.kind === "staff" ? route.name : null;
+  const select = useCallback(
+    (name: string) => {
+      if (name !== "") go({ kind: "staff", name });
+    },
+    [go],
+  );
+
+  const loadDetail = useMemo(
+    () => (selected === null ? null : () => api.staff.get(selected)),
+    [selected],
+  );
+  const detail = useAsync<StaffDetail>(loadDetail, `staff:${selected ?? ""}`);
+  // 详情换了（选中别人、或者重新载入），标签回到档案。
+  useEffect(() => setTab("profile"), [selected, detail.data?.name]);
+
+  const loadProfile = useMemo(
+    () => (selected === null ? null : () => api.docs.profile(selected)),
+    [selected],
+  );
+  const profile = useAsync<Doc>(loadProfile, `profile:${selected ?? ""}`);
+
+  const visible = useMemo(() => {
+    const list = staff.data ?? [];
+    const needle = search.trim().toLowerCase();
+    if (!needle) return list;
+    return list.filter(
+      (entry) =>
+        entry.name.toLowerCase().includes(needle) || (entry.title ?? "").toLowerCase().includes(needle),
+    );
+  }, [staff.data, search]);
+
+  // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
+  const lintBadge = lint.error !== null ? "error" : lint.data !== null && lint.data.length > 0 ? lint.data.length : null;
+
+  // 全局快捷键（PLAN §4.6）：弹层打开时全让给弹层。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]") !== null) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.isContentEditable) return;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        if (target.id === "search" && event.key === "Escape") target.blur();
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        document.getElementById("search")?.focus();
+      } else if (event.key === "?") {
+        setHelpOpen(true);
+      } else if (event.key === "j" || event.key === "k") {
+        if (visible.length === 0) return;
+        const at = visible.findIndex((entry) => entry.name === selected);
+        const step = event.key === "j" ? 1 : -1;
+        const next = visible[Math.min(Math.max(at + step, 0), visible.length - 1)] ?? visible[0];
+        if (next) select(next.name);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected, select, visible]);
+
+  // 顶栏 Skill 按钮：已经在 Skill 页时重新载入一次状态。
+  const openSkills = () => go({ kind: "skills" });
+  const skillsDot = false;
+
+  return (
+    <ToastContext.Provider value={notify}>
+      <Topbar
+        search={search}
+        onSearch={setSearch}
+        onSkills={openSkills}
+        skillsDot={skillsDot}
+        onHire={() => setHireOpen(true)}
+        lintBadge={lintBadge}
+        onLint={() => setLintOpen(true)}
+        onHelp={() => setHelpOpen(true)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+      {staff.error !== null ? <div className="banner">{`读取员工失败：${staff.error}`}</div> : null}
+      <div className="app">
+        <aside>
+          <InstancesPane
+            instances={instances}
+            error={instancesError}
+            staffNames={(staff.data ?? []).map((entry) => entry.name)}
+            selected={selected}
+            onSelect={select}
+          />
+          <StaffList
+            staff={staff.data}
+            visible={visible}
+            selected={selected}
+            lint={lint.data ?? []}
+            onSelect={select}
+          />
+        </aside>
+        <main id="main">
+          {route.kind === "skills" ? (
+            <SkillsPage />
+          ) : route.kind === "staff" ? (
+            <StaffPage
+              detail={detail.data}
+              error={detail.error}
+              loading={detail.loading}
+              profile={profile.data}
+              profileError={profile.error}
+              meta={meta.data}
+              lint={lint.data ?? []}
+              tab={tab}
+              onTab={setTab}
+              onOpenStaff={select}
+            />
+          ) : (
+            <div className="empty muted">从左侧选一个员工。</div>
+          )}
+        </main>
+      </div>
+      <ToastHost message={toast} onClose={closeToast} />
+      {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}
+      {hireOpen ? (
+        <HireDialog agents={meta.data?.agents ?? ["pi", "claude", "codex"]} onClose={() => setHireOpen(false)} />
+      ) : null}
+      {lintOpen ? (
+        <LintDialog
+          findings={lint.data}
+          error={lint.error}
+          onOpenStaff={(name) => {
+            setLintOpen(false);
+            select(name);
+          }}
+          onClose={() => setLintOpen(false)}
+        />
+      ) : null}
+    </ToastContext.Provider>
+  );
+}
