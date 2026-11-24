@@ -47,6 +47,7 @@ Preconditions:
   - **控制台。** `crew-verify web console` 为 `[]`（含没有 CSP 违规）。改完记得把 PROFILE.md 复原，免得影响后面的旅程。
 - **lint 标记（顺带确认）。** `bob` 行末有 `▲`、`alice` 没有：跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\"bob\"]').innerText"`。
 - **改档案字段。** 点头衔、改值、保存。跑 `crew-verify web click --name '编辑 profile' --exact`、`crew-verify web fill --label '头衔' --value '验证样例员工（改）' --in 'dialog[open]'`、`crew-verify web click --name '保存' --exact --in 'dialog[open]'`。toast 是 `profile.toml 已保存`。
+- **逐键输入不抢焦点。** `web fill` 一次性填值会掩盖「每次按键都触发 effect」这类问题，所以另做一步：打开弹层后先确认焦点在「头衔」（`web eval --js 'document.activeElement.closest(".field").querySelector(".lbl").textContent.trim()'` 是 `头衔`），再 `crew-verify web click --label 'model' --in 'dialog[open]'` 后逐键 `crew-verify web press --key o` / `p` / `u` / `s`，然后断言 `model` 是 `opus`、头衔没变（不含 `pus`）、焦点仍在 `model` 字段。修好前的症状是 model 只得到 `o`，`pus` 被追加到头衔后面。
 - **确认落盘。** 跑 `crew-verify cli -- staff alice --json`。`title` 变成 `验证样例员工（改）`。
 - **证据。** `crew-verify web shot --out staff/page.png`，把上面两条命令的输出 `tee` 到 `evidence/logs/staff.log`。
 

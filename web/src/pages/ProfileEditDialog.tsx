@@ -42,9 +42,13 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
   }, [data]);
 
   // showModal() 在表单加载完之前就执行，焦点会落到「取消」上；旧网页编辑 profile 时
-  // 焦点在「头衔」。等表单真的渲染出来再抢一次焦点（只做一次，别跟用户抢）。
+  // 焦点在「头衔」。等表单第一次渲染出来再抢一次焦点 —— values 每次按键都是新对象，
+  // 依赖 [values] 会在用户打字时把焦点抢回头衔（N1），所以用 ref 记住只做过一次。
+  const focusedRef = useRef(false);
   useEffect(() => {
-    if (values !== null) titleRef.current?.focus();
+    if (values === null || focusedRef.current) return;
+    focusedRef.current = true;
+    titleRef.current?.focus();
   }, [values]);
 
   const submit = async () => {
