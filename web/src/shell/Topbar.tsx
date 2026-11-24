@@ -1,4 +1,4 @@
-// 顶栏：搜索、Skill、招聘、lint 徽章、快捷键帮助、主题切换。
+// 顶栏：搜索、招聘、lint 徽章、快捷键帮助、主题切换。
 // 这些 id 是 verify-crew 的稳定句柄（PLAN §4.14），改布局不要换掉。
 
 import type { Theme } from "./theme";
@@ -6,9 +6,6 @@ import type { Theme } from "./theme";
 export interface TopbarProps {
   search: string;
   onSearch: (value: string) => void;
-  onSkills: () => void;
-  /** Skill 页上有可升级的 skill 时亮一个小圆点。 */
-  skillsDot: boolean;
   onHire: () => void;
   /** `null` = 没有 lint 问题（徽章不出现）；`"error"` = 读取失败。 */
   lintBadge: number | "error" | null;
@@ -37,13 +34,6 @@ export function Topbar(props: TopbarProps) {
         />
       </label>
       <div className="right">
-        <button id="skills" className="btn" type="button" title="安装 crew 自带 skill" onClick={props.onSkills}>
-          Skill
-          <span id="skills-dot" className="dot" title="有可升级的 skill" hidden={!props.skillsDot}>
-            {" "}
-            ●
-          </span>
-        </button>
         <button id="hire" className="btn" type="button" title="招聘新员工" onClick={props.onHire}>
           ＋ 招聘
         </button>

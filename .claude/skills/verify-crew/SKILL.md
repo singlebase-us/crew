@@ -1,7 +1,7 @@
 ---
 name: verify-crew
-description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.3.3
+description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
+version: 1.3.4
 ---
 
 # 验证 crew-rs
@@ -11,7 +11,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 两条主线：
 
 - **CLI**（`target/debug/crew …`）是主要 surface，也是唯一能覆盖全部功能的地方。
-- **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、编辑 profile、记忆、交接、lint 徽章、Skill 安装在网页上都能走完整用户路径。
+- **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、编辑 profile、记忆、交接、lint 徽章在网页上都能走完整用户路径。
 
 `desktop/` 的 Tauri 外壳**不经过 `crew-verify`**（要真窗口和 Windows）：在 WSL2 里通过 `powershell.exe` 调 `scripts/windows/*.ps1` 在宿主 Windows 上安装、点按钮、截图、查进程，步骤见 `references/features/desktop.md`。它依赖的 `crew serve --exit-on-stdin-close` 在 Linux 上用 CLI 验证（`references/features/serve.md`）。
 
@@ -36,7 +36,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 ## 硬规则（先读，别跳）
 
 1. **PATH 上的 `crew` 是 Python 版**。一律写绝对路径或走 `crew-verify`，它默认用本仓库的 `target/debug/crew`。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到本仓库 `target/`。
-2. **只用临时 `CREW_HOME` 和临时 `HOME`**。`crew-verify launch` 会把两者都建在 run 目录里（`<run>/tmp/home`、`<run>/tmp/crew`），任何命令都通过它启动。绝不 export 真实的 `HOME` 或 `CREW_HOME` 去跑 crew：会污染 `~/.crew`、`~/.agents/skills`、`~/.claude/skills`。
+2. **只用临时 `CREW_HOME` 和临时 `HOME`**。`crew-verify launch` 会把两者都建在 run 目录里（`<run>/tmp/home`、`<run>/tmp/crew`），任何命令都通过它启动。绝不 export 真实的 `HOME` 或 `CREW_HOME` 去跑 crew：会污染 `~/.crew` 和 agent 的用户级配置目录（`~/.pi`、`~/.claude`、`~/.codex`）。
 3. **外部程序全部用假的**：`CREW_HC`、`CREW_PI`、`CREW_CLAUDE`、`CREW_CODEX` 指向 `target/debug/examples/fake-hc` / `fake-agent`。真跑 hc 会连用户的 hc core，真跑 agent 会烧模型额度。
 4. **证据写在仓库外**（DESIGN 第 4、10 条）。默认在 run 目录的 `evidence/`；任务要求交到指定目录时用 `--evidence /home/p3g4s/crew-rs-runs/<任务>/evidence`（脚本拒绝把证据或 run 目录放在仓库里）。
 5. **cleanup 只杀自己启动的进程**：`crew-verify stop` 按 `run.env` 里记录的 PID + `/proc/<pid>/stat` 的 starttime + `CREW_HOME` 三重校验；不按进程名杀。
@@ -123,7 +123,7 @@ crew-verify web console                            # 页面 console error / page
 
 playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_modules/playwright`（本机常用 `/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright`），或用 `PLAYWRIGHT_PKG` 给模块名。**不要往仓库装 `node_modules`**。浏览器可执行文件由 `launch` 从真实 home 的 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 自动找；找不到就 `CHROME=<path> crew-verify launch …`（Playwright 默认会找 `chromium_headless_shell-*`，本机没有）。
 
-**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志 / 交接）、招聘、编辑 profile、归档、lint 弹层、Skill 页都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
+**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志 / 交接）、招聘、编辑 profile、归档、lint 弹层都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
 
 稳定句柄（都在 `web/src/` 的 React 组件里，改 UI 时以它为准；`web/src/shell/` 与 `web/src/pages/` 各自实现）：
 
@@ -137,7 +137,6 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 记忆输入 | `--selector 'main .mem-add input[placeholder^="一句话"]'`，回车或点 `添加` |
 | 文档编辑区 | 档案与交接两个 `DocPane` 同时挂着，选择器要带 `.cm-host[data-kind="profile"]` / `[data-kind="handoff"]` 前缀（Playwright strict 模式）；保存 `--selector '#save-btn'`（只挂可见面板） |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
-| Skill 页 | `--selector '#skills'`；单行安装 `.skill-row:has(.spath:text-is("<HOME>/.agents/skills/teamup")) button` |
 | 员工页按钮 | `--name '编辑 profile' --exact`、`--name '归档…' --exact`；弹层内的 `保存` / `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮） |
 | lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，文本 `▲ lint N`，点开是全部问题的弹层；`/api/lint` 失败时是 `lint ?` |
 | lint 警告条 | `--selector 'main .lint-warn'`（员工详情页顶部，仅该员工有问题时出现） |
@@ -186,7 +185,6 @@ crew-verify web eval --js '(window.scrollTo(0, 9999), {scrollTop: window.scrollY
    - 记忆：`crew-verify cli -- mem <name> list --json` 与 `crew-verify cli -- mem <name> log --json`（日志里有 `op`/`action`/`by`/`ts`/`undone`）；
    - 交接：`crew-verify cat staff/<name>/handoffs/<项目key>.md`（`<项目key>` 是主仓库路径把 `/` 换成 `-`，如 `home-p3g4s-crew_rs.md`）；
    - lint：`crew-verify cli -- lint` 的退出码和 stderr（有问题 exit 1）；
-   - Skill 安装：`ls $HOME/.agents/skills/teamup`（`crew-verify path --home` 给出那个临时 home）。
 4. **干净度**：`crew-verify web console` 应为 `[]`（见下面“已知噪声”）。
 
 证明标准：走用户路径（点按钮、敲命令），不调内部函数；采动作与结果两侧；除可见内容外验证副作用；只在“真实环境本来就要隔离的外部系统”上用假的（这里的 hc 与 agent 就是这一类）；报告里写清哪些证据是替身跑出来的。
@@ -198,7 +196,7 @@ cd <run 目录>
 crew-verify stop        # 或 crew-verify stop --run-dir <run>
 ```
 
-顺序：先让网页驱动 `/quit` 并等它退出（必要时才 SIGKILL，且先校验 `/proc/<pid>/cmdline` 还是 `web.mjs`）→ 删 `web.env` → 校验 serve 的 starttime 与 `CREW_HOME` 后 `TERM`，10 秒不退再 `KILL` → `rm -rf <run>/tmp`（临时 HOME/CREW_HOME，含 `~/.agents/skills` 的临时副本）→ 删 `run.env`。
+顺序：先让网页驱动 `/quit` 并等它退出（必要时才 SIGKILL，且先校验 `/proc/<pid>/cmdline` 还是 `web.mjs`）→ 删 `web.env` → 校验 serve 的 starttime 与 `CREW_HOME` 后 `TERM`，10 秒不退再 `KILL` → `rm -rf <run>/tmp`（临时 HOME/CREW_HOME）→ 删 `run.env`。
 
 **保留**：`evidence/`、`serve.out`、`serve.err`、`build.log`、`web.log`。cleanup 之后要能继续打开截图复核；`run.env` 没了之后 `crew-verify path` 会报“找不到 run.env”，这是预期的，证据路径记在报告里。
 
@@ -232,7 +230,6 @@ crew-verify stop
 - **交接文件里没有 `## 交接` 标题**：服务端把标题当分节标记，写盘时去掉、读回时补上。所以 `cat` 出来的文件以 `<!-- crew:project … -->` 开头，别以为保存失败。
 - **worktree 共享项目 key**：在 worktree 里验证，交接落在主仓库 key 下（`home-p3g4s-crew_rs.md`），记忆的“本目录不注入”也按主仓库判断。这正是 Q1 的设计，别当成缺陷。
 - **lint 没有标签页，徽章与警告条范围不同**：`#lint-badge` 是全部文件的问题数（点开列全部），`main .lint-warn` 只列当前员工的问题；没问题时两者都不出现（徽章 `hidden`），不要用“文本为空”当断言。
-- **Skill 安装是逐目录的**：`.agents/skills/teamup`（pi、codex）和 `.claude/skills/teamup`（claude）是两行、两个“安装”按钮；`--name '安装' --exact` 会命中两个而报 strict violation，用行内路径选择器。
 - **弹层字段用 `--label` 而不是 `getByLabel`**：`reviews_to` 的 help 文本里也含“员工名”，ARIA 标签会命中两个控件。
 - **`--run-dir` 要用短路径**：Chromium 的 `SingletonSocket` 路径有长度上限，run 目录放在很深的 scratchpad 里会报 `Socket path too long … SingletonSocket`，网页驱动起不来。用 `mktemp -d /tmp/cvr.XXXX` 这类短路径；证据目录（`--evidence`）不受影响，可以照旧放任务目录。
 - **`windows/run.ps1` 必须后台跑**：它用 `Start-Process -RedirectStandardError` 起外壳，从 WSL 调 `powershell.exe` 时这个调用不会返回（外壳开着就一直挂着）。写成 `nohup … -File run.ps1 -Tag n1 &`，等 5～7 秒再截图/点按钮；关窗后那个后台 powershell 自己退出。
@@ -242,7 +239,7 @@ crew-verify stop
 
 ## Feature Map
 
-`references/features/README.md` 是索引：员工页、招聘/归档、记忆、交接、lint、Skill 安装，各一个文件，写明用户视角的入口、驱动命令、可观察的终态和坑。**地图列了多个入口时，只驱动一个不算完整证明**；没有对应入口的证据就在报告里写“未驱动”。
+`references/features/README.md` 是索引：员工页、招聘/归档、记忆、交接、lint，各一个文件，写明用户视角的入口、驱动命令、可观察的终态和坑。**地图列了多个入口时，只驱动一个不算完整证明**；没有对应入口的证据就在报告里写“未驱动”。
 
 `desktop.md` 是 Windows 实机步骤，不走 `crew-verify`；`serve.md` 覆盖外壳依赖的 serve 生命周期（token、`--exit-on-stdin-close`、父进程被 `kill -9`）。
 

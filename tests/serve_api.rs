@@ -398,49 +398,6 @@ fn instances_hc_failure_returns_502() {
     serve.get("/api/instances").assert_rejected(502);
 }
 
-/// Skill 页的沙箱。`crew serve` 启动时要调 git 找项目根，所以不能像 CLI 的 skill 测试那样把
-/// PATH 清空；改成用指向不存在文件的 `CREW_*` 覆盖变量把 agent 检测钉死（PLAN §4.13：
-/// 覆盖变量优先），于是环境里真装着的 pi / claude / codex 不会影响结果。
-fn skills_sandbox() -> Sandbox {
-    let mut sb = Sandbox::new();
-    for (key, name) in [
-        ("CREW_PI", "pi"),
-        ("CREW_CLAUDE", "claude"),
-        ("CREW_CODEX", "codex"),
-    ] {
-        sb.set_env(key, sb.root().join("missing-agents").join(name));
-    }
-    sb
-}
-
-#[test]
-fn skills_status_matches_cli_json() {
-    let sb = skills_sandbox();
-    let serve = Serve::start(&sb);
-
-    let cli = sb.run(&["skills", "status", "--json"]);
-    cli.assert_code(0);
-    let value = serve.get_json("/api/skills");
-    assert_eq!(value, cli.json());
-    assert_eq!(value["skills"][0]["targets"][0]["status"], "missing");
-
-    // 装一份之后状态变成 current，接口与 CLI 仍然逐字段一致。
-    sb.run(&["skills", "install", "--agent", "claude"])
-        .assert_code(0);
-    let cli = sb.run(&["skills", "status", "--json"]);
-    cli.assert_code(0);
-    let value = serve.get_json("/api/skills");
-    assert_eq!(value, cli.json());
-    let claude_dir = sb.home().join(".claude").join("skills");
-    let target = value["skills"][0]["targets"]
-        .as_array()
-        .expect("targets 是数组")
-        .iter()
-        .find(|t| t["dir"] == serde_json::json!(claude_dir))
-        .expect("有 claude 的安装目录");
-    assert_eq!(target["status"], "current");
-}
-
 /// 最多等 `limit`，返回子进程的退出状态；到时仍在运行返回 `None`。
 fn wait_exit(child: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + limit;

@@ -8,7 +8,7 @@
 - `staff-search` 顶栏搜索框按名字/头衔过滤列表。
 - `staff-select` 点一行进入员工页，地址变成 `#staff/<name>`。
 - `staff-tabs` 员工页有档案、记忆、日志、交接四个标签（不带计数）；lint 不占标签，有问题时详情页顶部出警告条（见 `lint.md`）。
-- `staff-keys` 键盘：`j` / `k` 选下一个 / 上一个员工（没有选中时 `j` 从第一个、`k` 从最后一个开始），`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档。Skill 页不响应 `j` / `k` / `?`。
+- `staff-keys` 键盘：`j` / `k` 选下一个 / 上一个员工（没有选中时 `j` 从第一个、`k` 从最后一个开始），`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档。
 - `staff-bad-hash` 地址里的 `#staff/<坏转义>`（例如 `#staff/%E0`）当作没有选中员工，页面照常可用。
 - `staff-lint-mark` 有 lint 问题的员工在左栏行末带一个 `▲`（`title` 是问题数）。
 - `staff-profile-editor` 档案标签就是实时预览编辑器：标记隐藏、列表 `•`、任务复选框、表格与 wikilink 部件，保存后写回 PROFILE.md，磁盘被别处改过时报 409 冲突（重新载入 / 查看差异 / 覆盖）。断言清单见下面「档案编辑器（实时预览）」一节。
@@ -30,7 +30,7 @@ Preconditions:
 - **看列表。** 打开页面。跑 `crew-verify web open` 与 `crew-verify web text --selector '#staff'`。文本里出现 `alice` / `验证样例员工` 与 `bob` / `lint 样例员工`。
 - **CLI 同一事实。** 跑 `crew-verify cli -- staff --json`。数组里两个对象，含 `agent`、`scope`、`title`、`memory_entries`；退出码 0。
 - **搜索过滤。** 在搜索框输入 `ali`。跑 `crew-verify web fill --selector '#search' --value 'ali'`，再 `crew-verify web eval --js "Array.from(document.querySelectorAll('#staff .row')).map(r=>r.dataset.name)"`。结果只有 `["alice"]`；清空搜索后恢复两行。搜索框里按 `Enter` 直接进第一个可见员工，焦点回到页面（`document.activeElement.tagName` 是 `BODY`），随后 `j` / `k` 立刻可用。
-- **键盘选员工。** 跑 `crew-verify web press --key 'j'` 三次、`crew-verify web press --key 'k'` 两次，每次用 `crew-verify web eval --js "document.querySelector('#staff .row.sel')?.dataset.name"` 看选中行：`j` 走到最后一个就停住，`k` 回到第一个。再在 `#skills` 上按 `j`：`location.hash` 仍是 `#skills`。
+- **键盘选员工。** 跑 `crew-verify web press --key 'j'` 三次、`crew-verify web press --key 'k'` 两次，每次用 `crew-verify web eval --js "document.querySelector('#staff .row.sel')?.dataset.name"` 看选中行：`j` 走到最后一个就停住，`k` 回到第一个。
 - **进入员工页。** 点 `alice` 那行。跑 `crew-verify web click --selector '#staff .row[data-name="alice"]'` 与 `crew-verify web text --selector 'main .head'`。标题是 `alice · 验证样例员工`，meta 行含 `pi`、`scope global`、`记忆 0 条`；`crew-verify web url` 是 `#staff/alice`（token 已遮掉）。
 - **标签页。** 依次点四个标签。跑 `crew-verify web click --role tab --name '档案'`、`… --name '记忆'`、`… --name '日志'`、`… --name '交接'`。每次正文切到对应内容（档案/交接是 CodeMirror 编辑器，记忆是输入框 + 条目表，日志是变更表）。没有 lint 标签。
 - **档案编辑器（实时预览）。** 先用一个临时文件把 run 里的 `crew/staff/alice/PROFILE.md` 写成覆盖全部规则的内容（标题、`- ` 列表、`- [ ]` / `- [x]` 任务、`**粗**`、`*斜*`、`` `code` ``、`[链接](https://example.com)`、GFM 表格、`---`、`>` 引用、`[[bob]]`、`[[alice|改名显示]]`、围栏代码块、`<img onerror=alert(1)>`），然后点「档案」标签。逐条：
