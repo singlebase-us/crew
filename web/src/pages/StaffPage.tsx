@@ -136,7 +136,8 @@ export function StaffPage(props: StaffPageProps) {
           active={props.tab === "profile"}
         />
       </div>
-      <div className="body" hidden={props.tab !== "handoff"}>
+      {/* 档案与交接都是「整页就是文档」：两个面板都要撑满标签页剩余高度（.body.doc-body 的 flex 链）。 */}
+      <div className="body doc-body" hidden={props.tab !== "handoff"}>
         <HandoffTab
           detail={detail}
           meta={props.meta}

@@ -64,7 +64,8 @@ header .dot { color: var(--accent); }
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
 .st.w { color: var(--w); } .st.i { color: var(--i); } .st.b { color: var(--b); } .st.d { color: var(--d); }
 
-main { overflow: auto; }
+/* 主区域是唯一的滚动容器；flex 列让档案 / 交接的编辑区能撑满剩余高度（见下）。 */
+main { overflow: auto; display: flex; flex-direction: column; }
 .empty { padding: 28px; }
 .head { padding: 20px 28px 0; }
 .head h1 { margin: 0; font-size: 20px; font-weight: 600; }
@@ -74,9 +75,13 @@ main { overflow: auto; }
 .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 .body { padding: 20px 28px; max-width: calc(72ch + 56px); }
 .body h2 { font-size: 15px; margin: 0 0 8px; }
-/* 档案 / 交接：标题行 + 编辑器整块在主区域里水平居中，宽度适合阅读；窄窗口时占满（保留 .body 的左右内边距）。 */
-.body.doc-body { max-width: none; }
-.doc-pane { max-width: 800px; margin: 0 auto; }
+/* 档案 / 交接：整页就是文档（类似 Notion / Obsidian），没有独立的编辑框。
+   高度链 main → .body → .doc-pane → .cm-host → .cm-editor → .cm-scroller 都用 flex 撑满：
+   内容短时编辑器仍占满标签页剩余高度（CM 基础样式给 .cm-content 的 min-height:100% 生效），
+   点正文下方的空白就是点文末；内容长时整块随内容增高，滚动只发生在 main 上（单条滚动条）。
+   正文保留居中的 800px 阅读栏宽，左右不再有框线。 */
+.body.doc-body { max-width: none; flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 0; }
+.doc-pane { width: 100%; max-width: 800px; margin: 0 auto; flex: 1 0 auto; display: flex; flex-direction: column; }
 pre.doc { margin: 0; font: 13px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 table { width: 100%; border-collapse: collapse; }
@@ -104,18 +109,20 @@ a.wikilink { text-decoration: none; border-bottom: 1px dashed var(--w); }
 .title-row .actions { margin-left: auto; display: flex; gap: 8px; }
 .tabs .dot, .doc-bar .dot { color: var(--accent); }
 
-.doc-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+/* 顶部工具条吸顶：滚动时一直可见。背景同页面、底部一条细分隔线，不再像「框」的标题栏。 */
+.doc-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); background: var(--bg); flex-wrap: wrap; }
 .doc-bar h2 { margin: 0 !important; }
 .doc-bar .count { margin-left: auto; font-family: var(--mono); font-size: 12px; }
 .count.over, .faint.over { color: var(--b); }
 
 /* ---- CodeMirror 编辑区（PLAN §4.9）：实时预览 ---- */
-.cm-host { border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); min-height: 60vh; }
-.cm-host:focus-within { border-color: var(--accent); }
-.cm-host .cm-editor { min-height: 60vh; color: var(--fg); background: transparent; }
+/* 编辑区没有边框 / 底色 / 圆角：它本身就是页面，焦点靠光标与选区表示。 */
+.cm-host { flex: 1 0 auto; display: flex; flex-direction: column; }
+.cm-host .cm-editor { flex: 1 0 auto; color: var(--fg); background: transparent; }
 .cm-host .cm-editor.cm-focused { outline: 0; }
-.cm-host .cm-scroller { font: 14px/1.7 var(--ui); max-height: 75vh; }
-.cm-host .cm-content { padding: 12px 6px; caret-color: var(--accent); tab-size: 2; }
+/* 不在编辑器内部滚动：高度跟着内容长，滚动交给 main（避免双滚动条）。 */
+.cm-host .cm-scroller { flex: 1 0 auto; height: auto; font: 14px/1.7 var(--ui); max-height: none; overflow: visible; }
+.cm-host .cm-content { min-height: 100%; padding: 4px 6px 12px; caret-color: var(--accent); tab-size: 2; }
 .cm-host .cm-line { padding: 0 10px; }
 .cm-host .cm-cursor { border-left: 2px solid var(--accent); }
 .cm-host .cm-selectionBackground, .cm-host .cm-editor.cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--w) 28%, transparent) !important; }
