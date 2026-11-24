@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.3.3
+version: 1.3.4
 ---
 
 # 验证 crew-rs
@@ -115,6 +115,7 @@ PLAYWRIGHT_DIR=/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright
 crew-verify web text --selector 'main .body'      # 看当前页正文
 crew-verify web click --selector '#staff .row[data-name="bob"]'
 crew-verify web click --role tab --name '记忆'
+crew-verify web click --selector '.cm-host[data-kind="profile"] .cm-content' --pos 400,300  # 元素内偏移，用来点正文下方空白
 crew-verify web shot --out hire/after.png         # 相对路径落在 evidence/
 crew-verify web console                            # 页面 console error / pageerror / 4xx，应为 []
 ```
@@ -135,7 +136,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
 | 记忆输入 | `--selector 'main .mem-add input[placeholder^="一句话"]'`，回车或点 `添加` |
-| 文档编辑区 | 档案与交接两个 `DocPane` 同时挂着，选择器要带 `.cm-host[data-kind="profile"]` / `[data-kind="handoff"]` 前缀（Playwright strict 模式）；保存 `--selector '#save-btn'`（只挂可见面板） |
+| 文档编辑区 | 档案与交接两个 `DocPane` 同时挂着，选择器要带 `.cm-host[data-kind="profile"]` / `[data-kind="handoff"]` 前缀（Playwright strict 模式）；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
 | Skill 页 | `--selector '#skills'`；单行安装 `.skill-row:has(.spath:text-is("<HOME>/.agents/skills/teamup")) button` |
 | 员工页按钮 | `--name '编辑 profile' --exact`、`--name '归档…' --exact`；弹层内的 `保存` / `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮） |
