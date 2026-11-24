@@ -90,7 +90,18 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
   const etag = response.headers.get("ETag");
   const text = await response.text();
-  const data = (text ? JSON.parse(text) : null) as T;
+  // 2xx 也要防一手：serve 被中间层（代理、容器健康页）换掉时会返回 HTML，直接抛 SyntaxError
+  // 的话界面上只有一句无法解释的 `Unexpected token '<'`。
+  let data: T;
+  try {
+    data = (text === "" ? null : JSON.parse(text)) as T;
+  } catch {
+    throw new HttpError(
+      response.status,
+      `服务端返回的不是 JSON（HTTP ${response.status}）`,
+      "刷新页面重试；如果反复出现，看 crew serve 的终端输出有没有报错",
+    );
+  }
   return { data, etag };
 }
 

@@ -3,7 +3,7 @@
 // 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`、`#skills`），
 // 刷新和后退都还成立。每个页面自己的状态留在页面组件里。
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import { explain } from "./api/client";
 import type {
@@ -55,20 +55,29 @@ export function App() {
   // 启动取一次 Skill 状态（顶栏圆点要用）；每次打开 Skill 页再取一次。
   const skills = useAsync<SkillsReport>((signal) => api.skills.status(signal), "skills");
 
-  // 在岗实例每 3 秒刷新；第一次失败时保留上一次的数据，只在没数据时显示错误。
+  // 在岗实例每 3 秒刷新；失败时保留上一次的数据、只显示错误，下一次成功就把树画回来
+  // （Instances 在 error 非空时暂时不画实例树，旧网页也是这样）。
   const [instances, setInstances] = useState<Instances | null>(null);
   const [instancesError, setInstancesError] = useState<string | null>(null);
+  // 慢响应会跨过下一次轮询：上一次没回来就跳过这一轮，免得请求越堆越多。
+  const instancesInFlight = useRef(false);
   const refreshInstances = useCallback(() => {
-    api.instances().then(
-      (reply) => {
-        setInstances(reply.data);
-        setInstancesError(null);
-      },
-      (err: unknown) => {
-        const { message, hint } = explain(err);
-        setInstancesError(hint ? `${message}（提示：${hint}）` : message);
-      },
-    );
+    if (instancesInFlight.current) return;
+    instancesInFlight.current = true;
+    api.instances()
+      .then(
+        (reply) => {
+          setInstances(reply.data);
+          setInstancesError(null);
+        },
+        (err: unknown) => {
+          const { message, hint } = explain(err);
+          setInstancesError(hint ? `${message}（提示：${hint}）` : message);
+        },
+      )
+      .finally(() => {
+        instancesInFlight.current = false;
+      });
   }, []);
   useEffect(refreshInstances, [refreshInstances]);
   useInterval(refreshInstances, INSTANCES_MS);

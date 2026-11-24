@@ -97,7 +97,7 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
   return { data: state.data, etag: state.etag, error: state.error, loading: state.loading, reload, set };
 }
 
-/** 每 `ms` 毫秒调一次 `fn`（第一次立即调）。`ms` 为 0 或负数时不启动。 */
+/** 每 `ms` 毫秒调一次 `fn`。`ms` 为 0 或负数时不启动；要立刻跑一次，调用方自己先调一遍。 */
 export function useInterval(fn: () => void, ms: number): void {
   const fnRef = useRef(fn);
   fnRef.current = fn;
