@@ -20,9 +20,7 @@ function spotFor(loc) {
 }
 
 function locations() {
-  const list = [];
-  // Native mode on Windows waits for W1 (PLAN §4.11); offered on Linux/macOS.
-  if (!state.windows) list.push({ kind: "native" });
+  const list = [{ kind: "native" }];
   for (const d of state.distros) list.push({ kind: "wsl", distro: d });
   return list;
 }
@@ -36,7 +34,13 @@ function fill(loc) {
   const spot = spotFor(loc);
   $("crew").value = spot.exe || "";
   $("workdir").value = spot.workdir || "";
+  const nativeWin = loc.kind === "native" && state.windows;
+  $("crew").placeholder = nativeWin
+    ? "C:\\Users\\你\\crew-rs\\target\\release\\crew.exe"
+    : "/home/你/crew-rs/target/debug/crew";
+  $("workdir").placeholder = nativeWin ? "C:\\Users\\你" : loc.kind === "wsl" ? "~" : "/home/你";
   $("wsl-note").hidden = loc.kind !== "wsl";
+  $("win-note").hidden = !nativeWin;
 }
 
 function showError(p) {
@@ -56,11 +60,6 @@ function render() {
   const box = $("locations");
   box.textContent = "";
   const list = locations();
-  if (list.length === 0) {
-    box.textContent = "没有可用的运行位置：没有找到 WSL 发行版（wsl.exe -l -q 为空）。";
-    $("go").disabled = true;
-    return;
-  }
   const last = state.config.last;
   const want = last ? locKey(last) : locKey(list[0]);
   for (const loc of list) {

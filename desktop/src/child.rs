@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::launch::{self, Launch, Location, Problem};
+use crate::launch::{self, Launch, Location, Os, Problem};
 
 /// Bytes of stderr kept for error reports.
 const STDERR_KEEP: usize = 16 * 1024;
@@ -24,7 +24,10 @@ fn command(l: &Launch) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: keep wsl.exe from flashing a console window.
+        // CREATE_NO_WINDOW: neither wsl.exe nor a native crew.exe may flash a
+        // console window. The child still gets a hidden console, so console
+        // programs that crew serve starts in turn inherit it instead of each
+        // opening a visible one.
         cmd.creation_flags(0x0800_0000);
     }
     cmd
@@ -34,7 +37,10 @@ fn spawn_problem(l: &Launch, loc: &Location, err: &std::io::Error) -> Problem {
     match loc {
         Location::Native => Problem::new(
             format!("无法启动 {}：{err}", l.program),
-            "确认 crew 路径存在且可执行；填 crew-rs 可执行文件的绝对路径",
+            format!(
+                "确认 crew 路径存在且可执行；填 crew-rs 可执行文件的绝对路径（例如 {}）",
+                Os::current().example_crew()
+            ),
         ),
         Location::Wsl { .. } => Problem::new(
             format!("无法启动 wsl.exe：{err}"),
@@ -49,7 +55,10 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<(), Probl
         if !std::path::Path::new(crew).is_file() {
             return Err(Problem::new(
                 format!("crew 路径不存在或不是文件：{crew}"),
-                "在下面把 crew 路径改成 crew-rs 可执行文件的绝对路径（例如 …/crew-rs/target/debug/crew）",
+                format!(
+                    "在下面把 crew 路径改成 crew-rs 可执行文件的绝对路径（例如 {}）",
+                    Os::current().example_crew()
+                ),
             ));
         }
         if !std::path::Path::new(workdir).is_dir() {

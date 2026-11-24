@@ -855,10 +855,10 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
 
 ### 4.12 D1：`desktop/` Tauri 外壳
 
-DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与退出见 [arch/05-flow-desktop-start.md](arch/05-flow-desktop-start.md)。依赖 S1；Windows 本机模式还依赖 W1，Linux 本机模式和 WSL 模式现在就能做。依赖选型见 §2「桌面外壳的依赖」。
+DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与退出见 [arch/05-flow-desktop-start.md](arch/05-flow-desktop-start.md)。依赖 S1；Windows 本机模式还依赖 W1（§4.11，已完成）。依赖选型见 §2「桌面外壳的依赖」。
 
 - **位置**：`desktop/` 是独立 crate `crew-desktop`（workspace 成员，不在 `default-members`）。选运行位置、出错提示的本地页面是 `desktop/ui/` 下的静态文件，无 npm、无打包器；员工界面就是 `crew serve` 的网页，外壳不再做一份。
-- **选运行位置**：首次启动选本机，或某个 WSL 发行版（`wsl.exe -l -q` 列出；它的输出是 UTF-16LE，按此解码）。发行版名字必须在这个列表里且只含 `[A-Za-z0-9._-]`，否则拒绝。记住选择（外壳自己的配置目录，不在 `~/.crew`）。
+- **选运行位置**：首次启动选本机（Linux、macOS、Windows 都列，排在第一个），或某个 WSL 发行版（`wsl.exe -l -q` 列出；它的输出是 UTF-16LE，按此解码）。发行版名字必须在这个列表里且只含 `[A-Za-z0-9._-]`，否则拒绝。记住选择（外壳自己的配置目录，不在 `~/.crew`）。
 - **crew 路径与工作目录**：每个运行位置记一个 crew 可执行文件路径和一个工作目录。
   - 切换到 crew-rs 之前 PATH 上的 `crew` 是 Python 版；WSL 里 `wsl.exe --exec` 不加载 shell 配置，`~/.cargo/bin` 未必在 PATH 上。所以用绝对路径，启动前用 `<crew> serve --help` 确认它支持 `--no-open`，不支持就提示改路径。
   - 「当前项目」是 `crew serve` 启动时的 cwd（§4.6）。WSL 模式不带 `--cd` 时 cwd 会是 `/mnt/c/…`，所以总是显式传工作目录（默认 WSL 的 `~`，本机默认用户主目录）。
@@ -872,7 +872,13 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - **两个窗口**：选择页是窗口 `main`（本地页面）；拿到地址后另开窗口 `crew` 直接加载该地址，再关掉 `main`，而不是让 `main` 跳转过去。原因：`crew serve` 把 `?token=` 换成 `SameSite=Strict` cookie 后 302 到 `/`，WebKitGTK 把「从 `tauri://localhost` 页面发起的跳转」当成跨站，重定向后不带这个 cookie，页面返回 401（D1 在 Linux 上实测）。新窗口的首次加载没有发起页，cookie 正常；`crew` 窗口也不在任何 capability 里。
   - 切换运行位置（托盘菜单）或 `crew serve` 中途退出时，结束子进程、重新打开 `main`、关掉 `crew`；中途退出时选择页显示退出状态和 stderr 末尾几行。
 - **外壳配置**：Tauri 的 `app_config_dir()` 下的 `config.json`（标识符 `dev.herdrcrew.desktop`；Linux `$XDG_CONFIG_HOME/dev.herdrcrew.desktop/`，Windows `%APPDATA%\dev.herdrcrew.desktop\`），内容是上次的运行位置和每个位置的 crew 路径、工作目录。点「启动」时先保存再启动，所以填错的路径也会记住，下次打开直接显示错误和提示。有上次的位置时打开外壳自动启动；配置文件无法解析时显示错误并回到选择页。
-- **Windows 本机模式**：W1 之前选择页在 Windows 上只列 WSL 发行版，不列「本机」。
+- **Windows 本机模式**：用 `make release PLATFORM=windows` 产出的 `crew.exe`，argv 和 Linux 本机一致，cwd 默认 `%USERPROFILE%`。路径规则按外壳所在平台判断（`launch::Os`，单元测试在 Linux 上也覆盖 Windows 规则）：
+  - 绝对路径指盘符路径（`C:\…`、`C:/…`）或 UNC / `\\?\` 路径；`\dir`、`C:dir` 算相对路径。
+  - 去掉首尾空白和一对包住整条路径的双引号（资源管理器「复制为路径」会带引号）。
+  - crew 路径的最后一段没有扩展名、它本身不是文件而 `<路径>.exe` 是文件时，改用 `<路径>.exe` 并按补全后的路径保存；补全后仍不以 `.exe` 结尾就拒绝，提示 WSL 里的 crew 要选 WSL 运行位置。
+  - 子进程带 `CREATE_NO_WINDOW`，本机 `crew.exe` 和 `wsl.exe` 一样不弹控制台；`crew.exe` 得到一个隐藏的控制台，它再启动的控制台程序沿用这个控制台。
+  - 本机 `crew serve` 的 stdout、stderr 是 UTF-8，`decode_console` 只在奇数位出现 0 字节时才按 UTF-16LE 解码，UTF-8 原样通过。
+  - 选择页按位置换占位符：Windows 本机是 `C:\Users\你\…\crew.exe`，WSL 和 Unix 本机是 `/home/你/…/crew`；Windows 本机说明只在选中本机时显示，WSL 说明只在选中 WSL 时显示。
 - **退出**：关闭窗口时结束子进程。WSL 模式下杀掉 `wsl.exe` 不一定能结束发行版里的 `crew serve`，必须实测；有残留就停下来回报，要改 `crew serve`（例如 stdin 关闭即退出）属于 CLI 变更，先改 §4.6。
   - D1 实测（2026-11-23，Windows 11 + WSL2 Ubuntu，mirrored 网络）：外壳 `Child::kill` 结束 `wsl.exe` 后，发行版里由 `/init` 中继拉起的 `crew serve` 随之退出，两次关闭后 `pgrep -f 'crew serve'` 都为空，不需要改 `crew serve`。
 - **WSL 网络**：WSL 模式依赖 WSL2 把 localhost 转发到 Windows；连不上时提示检查 `.wslconfig` 的 `localhostForwarding`，或改用 mirrored 网络。
@@ -880,10 +886,11 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - **检查命令**（根目录三条不覆盖它）：`cargo fmt --check -p crew-desktop && cargo clippy -p crew-desktop --all-targets -- -D warnings && cargo test -p crew-desktop`。Linux 上需要 webkit2gtk 等系统开发包，Windows 上需要 WebView2。
 - **Windows 构建（D1 时）**：本机 Windows 没有 MSVC Build Tools，D1 在 WSL 里交叉编译：`rustup target add x86_64-pc-windows-gnu`，`CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo build -p crew-desktop --target x86_64-pc-windows-gnu`（需要 mingw-w64 的 gcc 和 windres），把产物 `crew-desktop.exe` 和同目录的 `WebView2Loader.dll` 一起拷到 Windows 运行。原生 MSVC 构建留到 D2 打包时定。
 - **验收**：
-  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`）、`url_line_parsed`、`bad_url_line_rejected`。
+  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`）、`url_line_parsed`、`bad_url_line_rejected`；Windows 本机：`windows_native_argv_keeps_spaces_and_exe`、`windows_native_paths_need_drive_or_unc`、`windows_native_crew_must_be_exe`、`windows_missing_exe_suffix_is_added_when_file_exists`、`pasted_quoted_path_is_unquoted`、`decode_console_reads_native_utf8_output`。
   - §2 的四条依赖验证全部成立；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出。
-  - Linux 本机模式、Windows + WSL 模式各实际打开一次（截图）；W1 完成后补 Windows 本机模式。
-  - 关闭窗口后没有残留的 `crew serve`（WSL 模式在发行版里 `pgrep -f 'crew serve'` 为空）。
+  - Linux 本机模式、Windows + WSL 模式各实际打开一次（截图）。
+  - Windows 本机模式（已完成，2026-11-24）：release 交叉编译的外壳和 `crew.exe` 拷到 Windows 临时目录，临时 `CREW_HOME`、带空格的临时工作目录；配置里写带引号、不带 `.exe` 的 crew 路径，打开后自动补成 `…\crew.exe` 并进入员工页（截图）；`taskkill` 结束 `crew.exe` 后回到选择页，显示 UTF-8 的 stderr；关闭窗口后 `tasklist | findstr /i crew` 无输出。
+  - 关闭窗口后没有残留的 `crew serve`（WSL 模式在发行版里 `pgrep -f 'crew serve'` 为空；Windows 本机模式 `tasklist | findstr /i crew` 无输出）。
   - 把外壳配置里的 crew 路径改成不存在的文件，窗口显示错误和提示，不崩溃。
 
 ### 4.13 SK：安装 crew 自带的 skill
