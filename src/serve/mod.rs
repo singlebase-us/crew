@@ -8,7 +8,6 @@ pub mod guard;
 pub mod open;
 pub mod token;
 
-use crate::agent::AgentKind;
 use crate::error::{Error, ErrorKind, Result};
 use crate::fsutil::StaffLock;
 use crate::hire::HireSpec;
@@ -18,7 +17,6 @@ use crate::memory::{self, NewEntry};
 use crate::profile::{Agent, Scope};
 use crate::project::Project;
 use crate::prompt::PROFILE_MAX_CHARS;
-use crate::skillinstall::{self, InstallEnv};
 use crate::staff_edit::{self, ProfileEdit};
 use crate::{handoff, instances, lint, markdown, staff, version};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
@@ -290,8 +288,6 @@ impl Server {
             }
             (Get, "/api/instances") => Reply::json(&instances::list()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
-            (Get, "/api/skills") => Reply::json(&report_value()?),
-            (Post, "/api/skills/install" | "/api/skills/uninstall") => self.skills_action(req),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;
                 Reply::json(&json!({ "html": markdown::render(&body.text) }))
@@ -308,9 +304,6 @@ impl Server {
                         | "/api/instances"
                         | "/api/meta"
                         | "/api/render"
-                        | "/api/skills"
-                        | "/api/skills/install"
-                        | "/api/skills/uninstall"
                 ) =>
                 {
                     Ok(method_not_allowed(req))
@@ -490,21 +483,6 @@ impl Server {
         })
     }
 
-    /// `POST /api/skills/install` 与 `/uninstall`（PLAN §4.13）：用进程自己的 HOME 与 PATH 判断
-    /// 装了哪些 agent、该写哪个目录，和 `crew skills` 走同一个 `InstallEnv`。
-    fn skills_action(&self, req: &Req<'_>) -> Result<Reply> {
-        let body: SkillsBody = parse_body(req.body)?;
-        let targets = agent_kinds(body.agents);
-        let env = InstallEnv::from_process()?;
-        let outcome = if req.path == "/api/skills/install" {
-            skillinstall::install(&env, targets.as_deref())?
-        } else {
-            skillinstall::uninstall(&env, targets.as_deref())?
-        };
-        let value = serde_json::to_value(outcome).map_err(staff::json_error)?;
-        Reply::json(&value)
-    }
-
     fn hire(&self, req: &Req<'_>) -> Result<Reply> {
         let body: HireBody = parse_body(req.body)?;
         let spec = HireSpec {
@@ -653,48 +631,6 @@ struct EditBody {
     skills: Vec<String>,
     mcp: Vec<String>,
     args: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SkillsBody {
-    /// 省略（或空数组）就是「检测到的 agent」/「所有带 crew 标记的目录」，与 CLI 一致。
-    #[serde(default)]
-    agents: Option<Vec<AgentName>>,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum AgentName {
-    Pi,
-    Claude,
-    Codex,
-}
-
-impl AgentName {
-    fn kind(self) -> AgentKind {
-        match self {
-            AgentName::Pi => AgentKind::Pi,
-            AgentName::Claude => AgentKind::Claude,
-            AgentName::Codex => AgentKind::Codex,
-        }
-    }
-}
-
-/// 去重后的目标列表；空列表交给库当作「没指定」（PLAN §4.13）。
-fn agent_kinds(agents: Option<Vec<AgentName>>) -> Option<Vec<AgentKind>> {
-    let mut kinds: Vec<AgentKind> = Vec::new();
-    for kind in agents.unwrap_or_default().into_iter().map(AgentName::kind) {
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
-        }
-    }
-    (!kinds.is_empty()).then_some(kinds)
-}
-
-fn report_value() -> Result<Value> {
-    let env = InstallEnv::from_process()?;
-    serde_json::to_value(skillinstall::status(&env)?).map_err(staff::json_error)
 }
 
 /// 解析 JSON 请求体；空请求体按 `{}` 处理。serde 的“类型不对”错误会回显字段值，

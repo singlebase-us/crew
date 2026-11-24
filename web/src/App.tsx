@@ -1,6 +1,6 @@
 // 应用外壳：顶栏 + 左栏 + 主区域 + toast + 弹层（PLAN §4.14）。
 //
-// 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`、`#skills`），
+// 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`），
 // 刷新和后退都还成立。每个页面自己的状态留在页面组件里。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,7 +10,6 @@ import type {
   Instances,
   LintFinding,
   Meta,
-  SkillsReport,
   StaffDetail,
   StaffSummary,
 } from "./api/types";
@@ -22,7 +21,6 @@ import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
 import { useTheme } from "./shell/theme";
 import { StaffPage, type Tab } from "./pages/StaffPage";
-import { SkillsPage } from "./pages/SkillsPage";
 import { HireDialog } from "./pages/HireDialog";
 import { ArchiveDialog } from "./pages/ArchiveDialog";
 import { ProfileEditDialog } from "./pages/ProfileEditDialog";
@@ -51,8 +49,6 @@ export function App() {
   const meta = useAsync<Meta>((signal) => api.meta(signal), "meta");
   const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
   const lint = useAsync<LintFinding[]>((signal) => api.lint(signal), "lint");
-  // 启动取一次 Skill 状态（顶栏圆点要用）；每次打开 Skill 页再取一次。
-  const skills = useAsync<SkillsReport>((signal) => api.skills.status(signal), "skills");
 
   // 在岗实例每 3 秒刷新；失败时保留上一次的数据、只显示错误，下一次成功就把树画回来
   // （Instances 在 error 非空时暂时不画实例树，旧网页也是这样）。
@@ -139,8 +135,6 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector("dialog[open]") !== null) return;
-      // Skill 页既没有员工列表也没有文档：旧网页在这一页让出全部快捷键（j / k 不跳员工）。
-      if (route.kind === "skills") return;
       const mod = event.ctrlKey || event.metaKey;
       const docTab = tab === "profile" || tab === "handoff";
       // Ctrl/⌘+S 是全局的：焦点在员工列表或搜索框里也保存当前文档（旧版行为）。
@@ -197,27 +191,13 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [route.kind, selected, select, tab, visible]);
-
-  // 顶栏 Skill 按钮：已经在 Skill 页时重新载入一次状态；离开之前照常检查未保存的编辑。
-  const openSkills = () => {
-    void confirmDiscard().then((ok) => {
-      if (!ok) return;
-      if (route.kind === "skills") skills.reload();
-      else go({ kind: "skills" });
-    });
-  };
-  // 有可升级的目录时圆点亮（状态全部来自 /api/skills，不自己判断）。
-  const skillsDot =
-    skills.data?.skills.some((skill) => skill.targets.some((target) => target.status === "outdated")) ?? false;
+  }, [selected, select, tab, visible]);
 
   return (
     <ToastContext.Provider value={notify}>
       <Topbar
         search={search}
         onSearch={setSearch}
-        onSkills={openSkills}
-        skillsDot={skillsDot}
         onHire={() => setHireOpen(true)}
         lintBadge={lintBadge}
         onLint={() => setLintOpen(true)}
@@ -244,15 +224,7 @@ export function App() {
           />
         </aside>
         <main id="main">
-          {route.kind === "skills" ? (
-            <SkillsPage
-              report={skills.data}
-              error={skills.error}
-              loading={skills.loading}
-              onReload={skills.reload}
-              onApplied={(next) => skills.set({ data: next })}
-            />
-          ) : route.kind === "staff" ? (
+          {route.kind === "staff" ? (
             <StaffPage
               detail={detail.data}
               error={detail.error}

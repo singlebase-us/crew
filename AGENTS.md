@@ -19,8 +19,8 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `prompt.rs` 和测试 |
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |
-| `skills/teamup/` | Commander 操作手册（teamup skill）；由 `src/bundled.rs` 编进二进制、`crew skills install` 安装（PLAN §4.13） | 改 CLI 或数据格式时同步修改；命令和字段必须与 `crew --help` 一致；改了内容就升 `SKILL.md` 的 `version` |
-| `.claude/skills/verify-crew/` | 项目内验证 skill：启动隔离的 crew、按 Feature Map 驱动 CLI 与网页、留证据（不进二进制，不被 `crew skills` 安装） | 验证步骤随 UI 变化维护；证据一律写仓库外；pi 读它要显式 `--skill`（见其 `SKILL.md`） |
+| `skills/teamup/` | Commander 操作手册（teamup skill）；由用户自行安装（例如 skillshare），crew 不安装、不管理（DESIGN 第 18 条，2026-11-24 撤销原方案） | 改 CLI 或数据格式时同步修改；命令和字段必须与 `crew --help` 一致；改了内容就升 `SKILL.md` 的 `version` |
+| `.claude/skills/verify-crew/` | 项目内验证 skill：启动隔离的 crew、按 Feature Map 驱动 CLI 与网页、留证据（不进二进制，也不由 crew 安装） | 验证步骤随 UI 变化维护；证据一律写仓库外；pi 读它要显式 `--skill`（见其 `SKILL.md`） |
 | `docs/` | DESIGN、PLAN、QUESTIONS、`arch/`（架构图，一图一文件）与以后的 ADR | 定稿后的 DESIGN 只能由用户或 Commander 修改 |
 
 只改分配给你的文件；需要改别的目录时，先回报 Commander。数据目录（`~/.crew`）和项目仓库里都不能放 crew 的运行产物（DESIGN 第 4、10 条）。

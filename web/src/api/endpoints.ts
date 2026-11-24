@@ -20,8 +20,6 @@ import type {
   ProfileEdit,
   Rendered,
   SavedDoc,
-  SkillOutcome,
-  SkillsReport,
   StaffDetail,
   StaffSummary,
 } from "./types";
@@ -133,24 +131,6 @@ export const api = {
       return request<HandoffWritten>(staffPath(name, "/docs/handoff"), {
         method: "DELETE",
         ifMatch,
-      });
-    },
-  },
-
-  skills: {
-    status(signal?: AbortSignal): Promise<Reply<SkillsReport>> {
-      return request<SkillsReport>("/api/skills", get(signal));
-    },
-    install(agents?: string[]): Promise<Reply<SkillOutcome>> {
-      return request<SkillOutcome>("/api/skills/install", {
-        method: "POST",
-        body: agents ? { agents } : {},
-      });
-    },
-    uninstall(agents?: string[]): Promise<Reply<SkillOutcome>> {
-      return request<SkillOutcome>("/api/skills/uninstall", {
-        method: "POST",
-        body: agents ? { agents } : {},
       });
     },
   },
