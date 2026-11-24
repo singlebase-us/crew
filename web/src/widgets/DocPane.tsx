@@ -17,6 +17,7 @@ import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
 import { useDirty } from "./dirty";
+import { registerDocSaver } from "./docSave";
 
 export interface DocPaneProps {
   kind: "profile" | "handoff";
@@ -160,6 +161,9 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
   useEffect(() => {
     saveRef.current = save;
   }, [save]);
+
+  // 全局 Ctrl/⌘+S 也能保存当前文档（旧网页就是全局的，焦点可以在员工列表或搜索框里）。
+  useEffect(() => registerDocSaver(kind, () => void saveRef.current()), [kind]);
 
   // 编辑器只建一次；重建由 generation 触发（换员工、重新载入后内容/换行符变了）。
   useEffect(() => {

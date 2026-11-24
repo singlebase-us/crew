@@ -115,8 +115,15 @@ export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "");
   if (raw === "skills") return { kind: "skills" };
   const staff = /^staff\/(.+)$/.exec(raw);
-  if (staff?.[1]) return { kind: "staff", name: decodeURIComponent(staff[1]) };
-  return { kind: "empty" };
+  const name = staff?.[1];
+  if (name === undefined) return { kind: "empty" };
+  // 手写/外链带来的坏转义（`#staff/%E0`）会让 decodeURIComponent 抛 URIError；
+  // 渲染期抛异常会整页白屏，所以当成没有选中员工。
+  try {
+    return { kind: "staff", name: decodeURIComponent(name) };
+  } catch {
+    return { kind: "empty" };
+  }
 }
 
 export function routeHash(route: Route): string {
@@ -139,10 +146,12 @@ export function useRoute(): [Route, (route: Route) => void] {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
 
+  // 主区域的切换不产生历史记录：旧网页用 replaceState，j / k 连按不该把后退按钮塞满。
+  // replaceState 不触发 hashchange，所以这里必须自己 setRoute。
   const go = useCallback((next: Route) => {
     const hash = routeHash(next);
-    if (window.location.hash !== hash) window.location.hash = hash;
-    else setRoute(next);
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+    setRoute(next);
   }, []);
 
   return [route, go];

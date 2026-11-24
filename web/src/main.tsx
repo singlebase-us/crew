@@ -6,6 +6,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { ErrorBoundary } from "./shell/ErrorBoundary";
 import "./app.css";
 
 const root = document.getElementById("root");
@@ -13,6 +14,8 @@ if (root === null) throw new Error("index.html 里缺少 #root");
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );
