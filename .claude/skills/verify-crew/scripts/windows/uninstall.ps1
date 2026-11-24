@@ -1,4 +1,4 @@
-$T = "$env:TEMP\crew-accept"
+﻿$T = "$env:TEMP\crew-accept"
 $p = Start-Process -FilePath "$T\app\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 "uninstall exit=$($p.ExitCode)"
 # NSIS 的卸载程序会把自己复制到临时目录再运行，主进程立刻返回；等它删完。

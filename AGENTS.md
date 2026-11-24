@@ -10,8 +10,9 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `src/main.rs`、`src/cli/` | CLI 薄壳 | 只做解析参数 → 调库 → 格式化输出，不写业务判断 |
 | `src/mcp/` | stdio MCP 薄壳 | 同上；工具实现只调用库函数 |
 | `src/serve/` | `crew serve` 的 HTTP 薄壳（PLAN §4.6–§4.9） | 同上；只做安全校验、路由、序列化，接口 JSON 复用对应命令的 `--json` 结构；每个请求先过 `serve::guard`，只绑 127.0.0.1 |
-| `web/` | 内嵌前端（`include_str!`） | 无 npm、无打包器、无 CDN；`web/vendor/` 只能由 `scripts/vendor-codemirror.sh` 生成，不手改 |
-| `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12） | 只管窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew` |
+| `web/` | 内嵌前端（Vite + React + TypeScript；`src/` 是源码，`dist/` 是产物、不入库、由 `include_str!` 嵌入） | 构建走 `make web`（pnpm）；产物文件名固定（`app.js` / `app.css` / `index.html`）；CSP 不放宽：无内联脚本 / 样式、无 CDN、不拆 chunk、不用 `innerHTML`；`web/LICENSES.txt` 由 `make web` 从模块图生成、入库，不手改；源码结构与三人分工见 `docs/PLAN.md` §4.14 |
+| `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12） | 只管窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew`。`desktop/ui/` 是同一个 pnpm 项目的第二个 Vite 入口，产物 `ui/dist/` 不入库，由 `tauri.conf.json` 的 `frontendDist` 指向 |
+| `package.json`、`pnpm-lock.yaml`、`tsconfig.json`（仓库根） | 前端的 pnpm 项目与类型检查配置 | 新增前端依赖先写 `docs/PLAN.md` §2，再改 `package.json`；`pnpm-lock.yaml` 必须和 `package.json` 一起提交；`packageManager` 锁 pnpm 版本；`node_modules/` 不入库 |
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
 | `src/hc.rs` | hc 客户端 | 只有这里可以调用 `hc` |
 | `src/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
@@ -30,6 +31,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 
 - 只引入标准库做不好、或手写容易出错的 crate。允许的依赖和理由列在 `docs/PLAN.md` §2；新增依赖要先在 §2 写明理由和不选的替代方案，再改 `Cargo.toml`。
 - 主 crate（`crew-rs`）不引入异步运行时（tokio 等）。不为一个函数引入一个 crate。测试专用的放进 `[dev-dependencies]`。
+- **前端依赖不走 `Cargo.toml`**：react / react-dom / vite / typescript / `@codemirror/*` 等写在根 `package.json`，理由与不选的替代在 `docs/PLAN.md` §2。主 crate 仍然不新增依赖：前端产物由 `src/serve/` 用 `include_str!` 嵌进去。
 - **例外：`desktop/` 可以使用 tokio 和 Tauri；主 crate 仍然不行。** `desktop/` 的依赖同样先写进 PLAN §2 再改 `desktop/Cargo.toml`。验证：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
 - 提交时 `Cargo.lock` 要和 `Cargo.toml` 一起提交。
 
@@ -38,12 +40,15 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 每次提交前必须全部 exit 0：
 
 ```bash
+make web            # pnpm install --frozen-lockfile && pnpm build；产物 web/dist/ 不入库
+pnpm exec tsc --noEmit
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- 这三条只检查主 crate，**不编译 `desktop/`**（它不在 `default-members`，Linux 上编译它要 webkit2gtk 系统库）。改了 `desktop/` 的提交另外要通过：
+- 前两条是前端（`make check` 里是 `web` + `web-check`）：`cargo test` 读 `web/dist/`，所以要先有产物；只有 `cargo` 的机器会在 `build.rs` 阶段看到「先跑 `make web`」。
+- 后三条只检查主 crate，**不编译 `desktop/`**（它不在 `default-members`，Linux 上编译它要 webkit2gtk 系统库）。改了 `desktop/` 的提交另外要通过：
 
   ```bash
   cargo fmt --check -p crew-desktop
@@ -52,6 +57,7 @@ cargo test
   ```
 
 - 用默认的 rustfmt 配置，不加 `rustfmt.toml`。
+- 干净 checkout 后第一次构建需要 Node ≥ 22.12 和 pnpm 10；`pnpm-lock.yaml` 变了就跑 `pnpm install`，不手改锁文件。改了 `desktop/ui/` 的提交也要跑 `make web`（第二个入口一起构建）。
 - 不用 `#[allow(...)]` 压警告来让 clippy 通过。确实需要的，写成 `#[expect(lint, reason = "…")]` 并说明原因。
 - 库代码不用 `unwrap()` / `expect()` 处理可能失败的 IO 或解析；测试里可以用。
 
@@ -85,15 +91,16 @@ crew: 员工 fe-dev 在 /home/u/kanzo 不可用（scope = project）
 
 ## 测试
 
-常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是下面的三条检查；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
+常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是下面的五条检查；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
 
 ```bash
-cargo test                        # 全部测试
+cargo test                        # 全部测试（需要先 make web；make test 会自动先跑）
 cargo build --examples && cargo test --test cli_run   # 单个集成测试文件：先构建假程序，否则缺失会 panic、改过的假程序可能还是旧的
 bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 ```
 
 - **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。
+- **前端产物**：`cargo test` 只读 `web/dist/`，不跑 pnpm、不联网。不要断言产物的哈希或字节数（它是构建出来的），要断言就和 `include_str!("../web/dist/app.js")` 比。
 - **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建为 `target/debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `提示：`）、`--json` 的结构（如果该命令支持）。
@@ -119,5 +126,5 @@ Python 版的 `crew` 在 PATH 上。切换之前：
 
 - 在分配给你的分支或 worktree 上提交；不 push，不合并到 main（由 Commander 合并），不打 tag。
 - Conventional commit 风格（`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`），提交信息的正文用中文。**不要添加 Co-Authored-By 行**。
-- 一个提交只做一件事；每个提交都必须通过“格式与静态检查”里的三条命令。
+- 一个提交只做一件事；每个提交都必须通过“格式与静态检查”里的命令。
 - 沙箱里 `.git` 只读、无法提交时，不要重试，也不要扩大权限：把改动留在工作区，在报告里列出文件，由 Commander 代为提交。

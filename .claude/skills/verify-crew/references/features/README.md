@@ -8,6 +8,7 @@
 - 所有命令都在 run 目录里执行；下面用 `$VERIFY` 代表 `<仓库根>/.claude/skills/verify-crew/scripts/crew-verify`。
 - `crew-verify doctor` 必须全绿才驱动。**不要驱动不是本次 run 启动的实例**（看 `run.env` 里的 `SERVE_PID`）。
 - 网页驱动要先 `crew-verify web start`（需要 `PLAYWRIGHT_DIR`，见 SKILL.md）。一次 run 一个浏览器会话，跑完 `crew-verify web stop`。
+- **网页与 CLI 两个入口都可用**：网页是第 1 阶段落地后的真实界面（员工列表、员工详情四个标签、招聘、编辑 profile、归档、lint 弹层、Skill 页），功能文件里的网页步骤可直接驱动；变更类旅程仍要用 CLI/`cat` 作为只读第二视角确认落盘。
 
 ## 驱动约定
 
@@ -41,11 +42,11 @@
 | 功能 | 文件 | 主要入口 | 状态 |
 |---|---|---|---|
 | 员工列表与员工页 | `staff.md` | 网页左侧列表 / `crew staff` | 已驱动 |
-| 招聘与归档 | `hire.md` | 网页 `＋ 招聘` / `crew hire` | 已驱动（含归档） |
-| 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 已驱动 |
-| 交接 | `handoff.md` | 员工页「交接」标签 / `crew handoff` | 已驱动（网页 + CLI） |
-| lint | `lint.md` | 顶栏 `#lint-badge`（有问题才出现）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 已驱动 |
-| Skill 安装 | `skills.md` | 顶栏 `Skill` / `crew skills` | 已驱动（单行安装） |
+| 招聘与归档 | `hire.md` | 网页 `＋ 招聘` / `crew hire` | 网页、CLI 均已驱动 |
+| 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 网页、CLI 均已驱动 |
+| 交接 | `handoff.md` | 员工页「交接」标签 / `crew handoff` | 网页、CLI 均已驱动 |
+| lint | `lint.md` | 顶栏 `#lint-badge`（有问题才出现）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
+| Skill 安装 | `skills.md` | 顶栏 `Skill` / `crew skills` | 网页、CLI 均已驱动 |
 | serve 生命周期 | `serve.md` | `crew serve`（token、`--exit-on-stdin-close`） | 已驱动（Linux CLI） |
 | 桌面外壳 | `desktop.md` | `setup.exe` → 选择页 → 「启动」 | Windows 实机，`crew-verify` 不驱动，用 `scripts/windows/*.ps1` |
 

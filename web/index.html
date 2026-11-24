@@ -5,40 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="crew-style-nonce" content="__CREW_STYLE_NONCE__">
 <title>crew</title>
-<link rel="stylesheet" href="/app.css">
-<script src="/vendor/codemirror.js" defer></script>
-<script src="/app.js" defer></script>
 </head>
 <body>
-<header>
-  <b>crew</b>
-  <label class="search">
-    <kbd>/</kbd>
-    <input id="search" type="search" placeholder="搜索员工" autocomplete="off" spellcheck="false" aria-label="搜索员工">
-  </label>
-  <div class="right">
-    <button id="skills" class="btn" type="button" title="安装 crew 自带 skill">Skill<span id="skills-dot" class="dot" title="有可升级的 skill" hidden> ●</span></button>
-    <button id="hire" class="btn" type="button" title="招聘新员工">＋ 招聘</button>
-    <button id="lint-badge" class="st b" type="button" title="lint 问题" hidden>lint …</button>
-    <button id="help" class="btn" type="button" title="快捷键（?）">?</button>
-    <button id="theme" class="btn" type="button" title="切换亮色 / 暗色">主题</button>
-  </div>
-</header>
-<div id="banner" class="banner" hidden></div>
-<div class="app">
-  <aside>
-    <div class="sec" id="inst-head">在岗</div>
-    <div id="instances"></div>
-    <div class="sec" id="staff-head">员工</div>
-    <div id="staff"></div>
-  </aside>
-  <main id="main">
-    <div class="empty muted">从左侧选一个员工。</div>
-  </main>
-</div>
-<div id="toast" class="toast" role="status" aria-live="polite" hidden>
-  <span id="toast-msg"></span>
-  <button id="toast-close" class="toast-close" type="button" aria-label="关闭提示" title="关闭提示" hidden>×</button>
-</div>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

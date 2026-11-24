@@ -1,4 +1,4 @@
-$T = "$env:TEMP\crew-accept"
+﻿$T = "$env:TEMP\crew-accept"
 # 安装包先拷到 $T（make desktop-installer 的产物 target/installer/crew-<版本>-x64-setup.exe）。
 $setup = Get-ChildItem "$T\crew-*-x64-setup.exe" | Select-Object -First 1
 if (-not $setup) { "no setup in $T"; exit 4 }

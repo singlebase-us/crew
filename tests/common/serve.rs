@@ -162,7 +162,7 @@ impl Response {
             .filter_map(|l| l.split_once(':'))
             .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
             .collect();
-        // tiny_http 对 32 KiB 以上的响应体用分块传输（如 /vendor/codemirror.js）。
+        // tiny_http 对 32 KiB 以上的响应体用分块传输（如 /app.js，CodeMirror 也在里面）。
         let chunked = headers
             .iter()
             .any(|(k, v)| k == "transfer-encoding" && v.eq_ignore_ascii_case("chunked"));

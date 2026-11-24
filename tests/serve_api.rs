@@ -205,10 +205,10 @@ fn token_query_sets_cookie_and_redirects() {
 }
 
 #[test]
-fn vendor_bundle_served_with_js_content_type() {
+fn app_js_served_with_js_content_type() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
-    let res = serve.get("/vendor/codemirror.js");
+    let res = serve.get("/app.js");
     assert_eq!(res.status, 200);
     assert_eq!(
         res.header("content-type"),
@@ -219,13 +219,13 @@ fn vendor_bundle_served_with_js_content_type() {
         Some("default-src 'self'")
     );
     // 编译期读入：测试二进制会被拷到原生 Windows 上运行，那里没有源码树。
-    let bundle = include_str!("../web/vendor/codemirror.js");
+    let bundle = include_str!("../web/dist/app.js");
     assert_eq!(res.body.len(), bundle.len());
-    assert!(res.body == bundle, "响应体与 web/vendor/codemirror.js 不同");
+    assert!(res.body == bundle, "响应体与 web/dist/app.js 不同");
     // 同样要 token。
     let host = serve.host();
     serve
-        .request("GET", "/vendor/codemirror.js", &[("Host", &host)])
+        .request("GET", "/app.js", &[("Host", &host)])
         .assert_rejected(401);
 }
 

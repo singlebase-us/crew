@@ -1,4 +1,4 @@
-param([string]$Title, [string]$Out, [switch]$Close, [string]$Proc = "crew-desktop", [int]$ClickX = -1, [int]$ClickY = -1)
+﻿param([string]$Title, [string]$Out, [switch]$Close, [string]$Proc = "crew-desktop", [int]$ClickX = -1, [int]$ClickY = -1)
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;

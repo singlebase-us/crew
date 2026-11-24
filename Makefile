@@ -26,7 +26,7 @@ endif
 .DEFAULT_GOAL := help
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
-        desktop-check desktop-win desktop-win-clippy desktop-installer vendor clean
+        desktop-check desktop-win desktop-win-clippy desktop-installer web web-check clean
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -45,10 +45,19 @@ RUN ?= $${TMPDIR:-/tmp}/crew-verify/make
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
-build: ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
+# 前端产物不入库（.gitignore 里是 web/dist/ 与 desktop/ui/dist/），cargo 编译前必须有它：
+# src/serve/ 用 include_str! 嵌入 web/dist/，build.rs 缺失时报错并提示 make web。
+web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需要 Node ≥ 22.12 + pnpm 10）
+	pnpm install --frozen-lockfile
+	pnpm build
+
+web-check: ## 前端类型检查（tsc --noEmit，严格模式）
+	pnpm exec tsc --noEmit
+
+build: web ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
 	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
 
-release: ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
+release: web ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
 	$(PLATFORM_ENV) $(CARGO) build --release $(PLATFORM_TARGET)
 
 examples: ## 构建假 hc、假 agent（集成测试依赖它们）
@@ -60,19 +69,19 @@ fmt: ## 格式化
 fmt-check: ## 检查格式
 	$(CARGO) fmt --check
 
-clippy: ## 静态检查（警告即失败）
+clippy: web ## 静态检查（警告即失败）
 	$(CARGO) clippy --all-targets -- -D warnings
 
 # 先构建 examples：单跑集成测试时假程序缺失会 panic，改过的假程序也可能还是旧的。
-test: examples ## 全部测试
+test: web examples ## 全部测试
 	$(CARGO) test
 
-check: fmt-check clippy test ## 提交前必须通过的三条检查
+check: web fmt-check clippy test web-check ## 提交前必须通过的检查（前端构建 + 类型检查 + 主 crate 三条）
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
 
-win-clippy: ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
+win-clippy: web ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
 	$(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings
 
 win-test: ## 在原生 Windows 上跑全部测试（耗时长）
@@ -88,16 +97,16 @@ e2e: examples ## Linux 上真实 hc + 假 agent 联调
 serve: build ## 用临时 CREW_HOME 起本地网页
 	CREW_HOME=$$(mktemp -d) target/debug/crew serve
 
-desktop-check: ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
+desktop-check: web ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
 	$(CARGO) fmt --check -p crew-desktop
 	$(CARGO) clippy -p crew-desktop --all-targets -- -D warnings
 	$(CARGO) test -p crew-desktop
 
-desktop-win: ## 交叉编译 Windows 版桌面外壳（MODE=debug|release，默认 debug）
+desktop-win: web ## 交叉编译 Windows 版桌面外壳（MODE=debug|release，默认 debug）
 	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) build -p crew-desktop $(MODE_FLAG) --target $(WIN_TARGET)
 
-desktop-win-clippy: ## 交叉检查 Windows 版桌面外壳
+desktop-win-clippy: web ## 交叉检查 Windows 版桌面外壳
 	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) clippy -p crew-desktop --target $(WIN_TARGET) --all-targets -- -D warnings
 
@@ -109,11 +118,9 @@ verify-stop: ## 停掉 make verify 起的环境，保留证据（RUN 同上）
 	$(VERIFY) stop --run-dir "$(RUN)"
 
 # 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 target/tools/nsis（不需要 sudo）。
-desktop-installer: ## 构建 Windows 安装包 target/installer/crew-<版本>-x64-setup.exe
+desktop-installer: web ## 构建 Windows 安装包 target/installer/crew-<版本>-x64-setup.exe
 	@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/desktop-installer.sh
 
-vendor: ## 重新生成 web/vendor（需要 npm，会联网）
-	bash scripts/vendor-codemirror.sh
-
-clean: ## 清理构建产物
+clean: ## 清理构建产物（含前端 dist，不含 node_modules）
 	$(CARGO) clean
+	rm -rf web/dist desktop/ui/dist
