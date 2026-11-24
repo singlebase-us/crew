@@ -25,8 +25,22 @@ endif
 
 .DEFAULT_GOAL := help
 .PHONY: help build release examples fmt fmt-check clippy test check \
-        win-clippy win-test win-e2e e2e serve \
-        desktop-check desktop-win desktop-installer vendor clean
+        win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
+        desktop-check desktop-win desktop-win-clippy desktop-installer vendor clean
+
+# make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
+MODE ?= debug
+ifeq ($(MODE),release)
+  MODE_FLAG := --release
+else ifeq ($(MODE),debug)
+  MODE_FLAG :=
+else
+  $(error 未知 MODE=$(MODE)，可选 debug / release)
+endif
+
+# make verify 的 run 目录；verify-stop 用同一个变量找回它。必须在仓库外（verify-crew 会拒绝仓库内路径）。
+VERIFY := .claude/skills/verify-crew/scripts/crew-verify
+RUN ?= $${TMPDIR:-/tmp}/crew-verify/make
 
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -55,6 +69,9 @@ test: examples ## 全部测试
 
 check: fmt-check clippy test ## 提交前必须通过的三条检查
 
+# 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
+check-all: check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
+
 win-clippy: ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
 	$(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings
 
@@ -76,9 +93,20 @@ desktop-check: ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
 	$(CARGO) clippy -p crew-desktop --all-targets -- -D warnings
 	$(CARGO) test -p crew-desktop
 
-desktop-win: ## 交叉编译 Windows 版桌面外壳
+desktop-win: ## 交叉编译 Windows 版桌面外壳（MODE=debug|release，默认 debug）
 	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
-	  $(CARGO) build -p crew-desktop --target $(WIN_TARGET)
+	  $(CARGO) build -p crew-desktop $(MODE_FLAG) --target $(WIN_TARGET)
+
+desktop-win-clippy: ## 交叉检查 Windows 版桌面外壳
+	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
+	  $(CARGO) clippy -p crew-desktop --target $(WIN_TARGET) --all-targets -- -D warnings
+
+# 用 verify-crew skill 起隔离环境（临时 HOME/CREW_HOME、假 hc/agent、crew serve、基线员工），并跑 doctor。
+verify: ## 起 verify-crew 隔离环境并自检（RUN=<仓库外目录>，默认 $TMPDIR/crew-verify/make）
+	$(VERIFY) launch --run-dir "$(RUN)" && $(VERIFY) doctor --run-dir "$(RUN)"
+
+verify-stop: ## 停掉 make verify 起的环境，保留证据（RUN 同上）
+	$(VERIFY) stop --run-dir "$(RUN)"
 
 # 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 target/tools/nsis（不需要 sudo）。
 desktop-installer: ## 构建 Windows 安装包 target/installer/crew-<版本>-x64-setup.exe

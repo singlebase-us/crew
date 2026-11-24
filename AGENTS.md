@@ -85,6 +85,8 @@ crew: 员工 fe-dev 在 /home/u/kanzo 不可用（scope = project）
 
 ## 测试
 
+常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是下面的三条检查；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
+
 ```bash
 cargo test                        # 全部测试
 cargo build --examples && cargo test --test cli_run   # 单个集成测试文件：先构建假程序，否则缺失会 panic、改过的假程序可能还是旧的
