@@ -1166,7 +1166,7 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
    - `live`：hc 里已有同名在线终端，跳过（提示：已在岗，用 hc read 看它）；
    - `no_session`：pi、claude 没有会话 ID 或会话文件不存在 → 不能恢复（提示：用 crew run 新开）；
    - `ready`：可以恢复；codex 找不到会话文件时也是 `ready`，`session` 为 `null`、`resume` 为 `last`。
-3. **不带 `--all`、也不带名字**：只列出，什么都不启动。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。
+3. **不带 `--all`、也不带名字**：只列出，什么都不启动，按实例名排序。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。只列出时总是 exit 0，`no_session` 的提示写 stderr（第 6 条的失败退出码只在真正上岗时适用）。
 4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗；名字（实例名或旧地址）不在候选里时 exit 1 并提示 `crew revive` 查看可恢复的列表。上岗走 `crew run` 的同一套 `run::plan`：员工、cwd 取原终端的，实例名用原名（显式 `--name`），系统提示**重新生成**（当前档案、记忆、交接；回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明：
 
    > 机器或 WSL 重启后恢复上岗（crew revive）：接着之前的任务做。先 git status 看进度，回报地址以系统提示里的为准。
