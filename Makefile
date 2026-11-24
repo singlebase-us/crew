@@ -47,7 +47,7 @@ help: ## 列出所有目标
 
 # 前端产物不入库（.gitignore 里是 web/dist/ 与 desktop/ui/dist/），cargo 编译前必须有它：
 # src/serve/ 用 include_str! 嵌入 web/dist/，build.rs 缺失时报错并提示 make web。
-web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需要 Node 24 + pnpm 10）
+web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需要 Node ≥ 22.12 + pnpm 10）
 	pnpm install --frozen-lockfile
 	pnpm build
 

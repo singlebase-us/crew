@@ -117,7 +117,7 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 **前端构建规则**（§4.14 有完整流程）：
 
 - pnpm 项目在仓库根：`package.json`、`pnpm-lock.yaml` 入库，`packageManager` 字段锁 pnpm 版本。`node_modules/`、`web/dist/`、`desktop/ui/dist/` 一律不入库（`.gitignore`），做法同 cc-switch / clash-verge。
-- `make web` = `pnpm install --frozen-lockfile && pnpm build`；`make build` / `release` / `test` / `check` / `serve` 和桌面外壳的检查目标都先跑它。**编译 crew 需要 Node（≥ 22.12）和 pnpm**：只有 `cargo` 的机器会在 `build.rs` 阶段拿到「先跑 `make web`」的报错，不会悄悄编译出一个没有前端的二进制。
+- `make web` = `pnpm install --frozen-lockfile && pnpm build`；`make build` / `release` / `test` / `check` / `serve` 和桌面外壳的检查目标都先跑它。**编译 crew 需要 Node（≥ 22.12，写进 `package.json` 的 `engines`）和 pnpm 10（`packageManager` 锁定版本）**：只有 `cargo` 的机器会在 `build.rs` 阶段拿到「先跑 `make web`」的报错，不会悄悄编译出一个没有前端的二进制。
 - 产物文件名固定：`web/dist/index.html`、`web/dist/app.js`（单 chunk）、`web/dist/app.css`。`src/serve/` 仍然用 `include_str!` 嵌这三个文件，所以主 crate 不新增任何依赖。
 - **不放宽 CSP**：`build.modulePreload.polyfill = false`、不拆 chunk，产物里没有内联 `<script>`；`web/index.html` 只引用 `module` 脚本。`tests/web_bundle.rs` 检查 `web/dist/index.html` 里每个 `<script>` 都有 `src`、没有 `style=` 属性，防止升级 Vite 后悄悄带回内联脚本。
 - `cargo test` 不联网、不跑 pnpm：它只读已经构建好的 `web/dist/`。`make web` 是唯一访问 npm registry 的地方。

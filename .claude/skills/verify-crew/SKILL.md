@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.3.0
+version: 1.3.1
 ---
 
 # 验证 crew-rs
@@ -58,7 +58,7 @@ cd <仓库根>
 `launch` 做这些事（每一步失败都会打印原因和提示，退出码 1=环境/校验、3=构建或外部程序）：
 
 1. 检查 `--run-dir` 与 `--evidence` 都不在仓库里（否则拒绝），建 `tmp/home`、`tmp/crew`、证据目录，权限 700。
-2. `make build examples`（先 `make web` 生成 `web/dist/`，再 `cargo build` + `cargo build --examples`；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/src/` 必须重建**）。`make web` 需要 Node 24 与 pnpm 10，且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
+2. `make build examples`（先 `make web` 生成 `web/dist/`，再 `cargo build` + `cargo build --examples`；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/src/` 必须重建**）。`make web` 需要 Node ≥ 22.12（`package.json` 的 `engines`）与 pnpm 10（`packageManager` 锁定），且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
 3. 用 `env -i` 清空环境，只带白名单变量：临时 `HOME`/`USERPROFILE`、临时 `CREW_HOME`、假 `CREW_HC`/`CREW_PI`/`CREW_CLAUDE`/`CREW_CODEX`、`GIT_CONFIG_GLOBAL=/dev/null`、`TMPDIR=<run>/tmp`。
 4. 种基线：`hire alice`（健康员工）与 `hire bob --reviews-to ghost`（lint 必报错的员工），`--json` 输出存进 `evidence/seed-*.json`。
 5. 起 `crew serve --port 0 --no-open`，等 stdout 首行 `http://127.0.0.1:<port>/?token=<hex>`（10 秒超时）。把 `PORT`/`TOKEN`/`URL`/`SERVE_PID`/`SERVE_START`/`PROJECT`/`MAIN_ROOT`/`RUN_HOME`/`RUN_CREW_HOME` 写进 `<run>/run.env`（600）。
