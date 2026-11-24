@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 /// `wsl.exe` is resolved through the Windows search path (System32).
 pub const WSL_EXE: &str = "wsl.exe";
 
+/// Makes `crew serve` exit when its stdin reaches EOF (PLAN §4.6). The shell
+/// holds the write end of a stdin pipe and never writes to it; when the shell
+/// dies for any reason, kill -9 and Task Manager included, the OS closes that
+/// end and crew serve follows, also through the `wsl.exe` relay.
+pub const EXIT_ON_STDIN_CLOSE: &str = "--exit-on-stdin-close";
+
 /// How long to wait for the address line before giving up (PLAN §4.12).
 pub const URL_TIMEOUT_SECS: u64 = 10;
 
@@ -110,10 +116,21 @@ fn crew_launch(loc: &Location, crew: &str, workdir: &str, sub: &[&str]) -> Launc
     }
 }
 
-/// `crew serve --port 0 --no-open`; `--no-open` keeps crew from opening a
-/// second, browser window.
-pub fn serve_launch(loc: &Location, crew: &str, workdir: &str) -> Launch {
-    crew_launch(loc, crew, workdir, &["serve", "--port", "0", "--no-open"])
+/// `crew serve --port 0 --no-open [--exit-on-stdin-close]`; `--no-open` keeps
+/// crew from opening a second, browser window. `exit_on_stdin_close` comes
+/// from [`help_supports_exit_on_stdin_close`]: an older crew-rs without the
+/// switch still starts, just without the protection against a killed shell.
+pub fn serve_launch(
+    loc: &Location,
+    crew: &str,
+    workdir: &str,
+    exit_on_stdin_close: bool,
+) -> Launch {
+    let mut sub = vec!["serve", "--port", "0", "--no-open"];
+    if exit_on_stdin_close {
+        sub.push(EXIT_ON_STDIN_CLOSE);
+    }
+    crew_launch(loc, crew, workdir, &sub)
 }
 
 /// `crew serve --help`, used to make sure the binary is crew-rs and knows
@@ -124,6 +141,10 @@ pub fn help_launch(loc: &Location, crew: &str, workdir: &str) -> Launch {
 
 pub fn help_supports_no_open(help: &str) -> bool {
     help.contains("--no-open")
+}
+
+pub fn help_supports_exit_on_stdin_close(help: &str) -> bool {
+    help.contains(EXIT_ON_STDIN_CLOSE)
 }
 
 /// Decodes console output of `wsl.exe`, which is UTF-16LE unless `WSL_UTF8`
@@ -412,9 +433,28 @@ mod tests {
 
     #[test]
     fn native_argv_exact() {
-        let l = serve_launch(&Location::Native, "/opt/crew/bin/crew", "/home/u/proj");
+        let l = serve_launch(
+            &Location::Native,
+            "/opt/crew/bin/crew",
+            "/home/u/proj",
+            true,
+        );
         assert_eq!(
             l,
+            Launch {
+                program: "/opt/crew/bin/crew".into(),
+                args: strings(&["serve", "--port", "0", "--no-open", "--exit-on-stdin-close"]),
+                cwd: Some("/home/u/proj".into()),
+            }
+        );
+        let old = serve_launch(
+            &Location::Native,
+            "/opt/crew/bin/crew",
+            "/home/u/proj",
+            false,
+        );
+        assert_eq!(
+            old,
             Launch {
                 program: "/opt/crew/bin/crew".into(),
                 args: strings(&["serve", "--port", "0", "--no-open"]),
@@ -432,9 +472,30 @@ mod tests {
         let loc = Location::Wsl {
             distro: "Ubuntu".into(),
         };
-        let l = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~");
+        let l = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", true);
         assert_eq!(
             l,
+            Launch {
+                program: "wsl.exe".into(),
+                args: strings(&[
+                    "-d",
+                    "Ubuntu",
+                    "--cd",
+                    "~",
+                    "--exec",
+                    "/home/u/crew-rs/target/debug/crew",
+                    "serve",
+                    "--port",
+                    "0",
+                    "--no-open",
+                    "--exit-on-stdin-close",
+                ]),
+                cwd: None,
+            }
+        );
+        let old = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", false);
+        assert_eq!(
+            old,
             Launch {
                 program: "wsl.exe".into(),
                 args: strings(&[
@@ -459,6 +520,17 @@ mod tests {
                 "-d", "Ubuntu", "--cd", "/srv/p", "--exec", "/c", "serve", "--help"
             ])
         );
+    }
+
+    #[test]
+    fn help_probe_detects_exit_on_stdin_close() {
+        let new = "Usage: crew serve [OPTIONS]\n\nOptions:\n      --port <PORT>\n      --no-open\n      --exit-on-stdin-close\n          Exit (code 0) when stdin reaches EOF\n";
+        assert!(help_supports_no_open(new));
+        assert!(help_supports_exit_on_stdin_close(new));
+        let old = "Usage: crew serve [OPTIONS]\n\nOptions:\n      --port <PORT>\n      --no-open\n";
+        assert!(help_supports_no_open(old));
+        assert!(!help_supports_exit_on_stdin_close(old));
+        assert!(!help_supports_exit_on_stdin_close(""));
     }
 
     #[test]
@@ -551,12 +623,12 @@ mod tests {
     #[test]
     fn windows_native_argv_keeps_spaces_and_exe() {
         let crew = r"C:\Program Files\crew rs\crew.exe";
-        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj");
+        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj", true);
         assert_eq!(
             l,
             Launch {
                 program: crew.into(),
-                args: strings(&["serve", "--port", "0", "--no-open"]),
+                args: strings(&["serve", "--port", "0", "--no-open", "--exit-on-stdin-close"]),
                 cwd: Some(r"C:\Users\u\my proj".into()),
             }
         );
