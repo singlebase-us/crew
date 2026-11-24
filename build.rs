@@ -2,11 +2,25 @@
 //!
 //! `src/serve/` 用 `include_str!` 嵌入 `web/dist/` 下的三个文件；`dist` 不入库，所以要有人先
 //! 跑 `make web`。缺文件时 rustc 只会报一句 include_str! 失败，这里改成说清缺哪个、下一步做什么。
+//! 产物比源码旧时只发 `cargo:warning`：判新旧靠 mtime，复制、`git stash`、时钟不同步都可能
+//! 让它误报，误报不该挡住编译。
 //! 只做检查，不生成产物：`cargo build` 不跑 pnpm。
 
+use std::fs;
 use std::path::Path;
+use std::time::SystemTime;
 
 const ARTIFACTS: &[&str] = &["web/dist/index.html", "web/dist/app.js", "web/dist/app.css"];
+
+/// 前端的输入：改动其中任何一个都可能让产物过期。
+const SOURCES: &[&str] = &[
+    "web/src",
+    "web/index.html",
+    "web/vite.config.ts",
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsconfig.json",
+];
 
 fn main() {
     let missing: Vec<&str> = ARTIFACTS
@@ -19,13 +33,62 @@ fn main() {
             "缺少前端产物：{}\n\
              前端源码在 web/ 下，构建产物不入库。\n\
              提示：先跑 `make web`（等价于 `pnpm install --frozen-lockfile && pnpm build`），\
-             需要 Node 24 与 pnpm 10；只改了 Rust 也要它来生成 web/dist/。",
+             需要 Node ≥ 22.12 与 pnpm 10；只改了 Rust 也要它来生成 web/dist/。",
             missing.join("、")
         );
     }
-    for path in ARTIFACTS {
+
+    let newest_source = SOURCES
+        .iter()
+        .filter_map(|source| newest_mtime(Path::new(source)))
+        .max_by_key(|(time, _)| *time);
+    let oldest_artifact = ARTIFACTS
+        .iter()
+        .filter_map(|path| mtime(Path::new(path)).map(|time| (time, *path)))
+        .min_by_key(|(time, _)| *time);
+
+    if let Some((newest, newest_path)) = newest_source
+        && let Some((artifact_time, artifact_path)) = oldest_artifact
+        && newest > artifact_time
+    {
+        // `cargo:warning` 里的换行会被吞掉，提示只能写在同一行。
+        println!(
+            "cargo:warning=前端产物比源码旧：{newest_path} 比 {artifact_path} 新；\
+             跑 `make web` 重新生成 web/dist/，否则编进二进制的是旧页面。"
+        );
+    }
+
+    for path in ARTIFACTS.iter().chain(SOURCES.iter()) {
         println!("cargo:rerun-if-changed={path}");
     }
-    println!("cargo:rerun-if-changed=web/src");
-    println!("cargo:rerun-if-changed=web/index.html");
+}
+
+fn mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok()?.modified().ok()
+}
+
+/// 文件返回自己的 mtime，目录返回其中最新的一层（递归，跳过 `dist` 与 `node_modules`）。
+fn newest_mtime(path: &Path) -> Option<(SystemTime, String)> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.is_file() {
+        return meta
+            .modified()
+            .ok()
+            .map(|time| (time, path.display().to_string()));
+    }
+    let mut newest: Option<(SystemTime, String)> = None;
+    for entry in fs::read_dir(path).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == "dist" || name == "node_modules" {
+            continue;
+        }
+        if let Some(found) = newest_mtime(&entry.path())
+            && newest.as_ref().is_none_or(|current| found.0 > current.0)
+        {
+            newest = Some(found);
+        }
+    }
+    newest
 }
