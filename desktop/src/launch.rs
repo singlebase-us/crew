@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 /// `wsl.exe` is resolved through the Windows search path (System32).
 pub const WSL_EXE: &str = "wsl.exe";
 
+/// Sets PATH in front of crew inside the distro (see [`crew_launch`]).
+pub const ENV_EXE: &str = "/usr/bin/env";
+
 /// Makes `crew serve` exit when its stdin reaches EOF (PLAN §4.6). The shell
 /// holds the write end of a stdin pipe and never writes to it; when the shell
 /// dies for any reason, kill -9 and Task Manager included, the OS closes that
@@ -44,6 +47,10 @@ pub struct Spot {
     /// The crew-rs the WSL probe found last time; checked again before use.
     #[serde(default)]
     pub found: String,
+    /// PATH of the user's login shell in the distro, from the WSL probe.
+    /// Empty means unknown, so the next start probes once to fill it in.
+    #[serde(default)]
+    pub path: String,
     #[serde(default)]
     pub workdir: String,
 }
@@ -134,8 +141,17 @@ impl Problem {
     }
 }
 
-fn crew_launch(loc: &Location, crew: &str, workdir: &str, sub: &[&str]) -> Launch {
-    let mut tail: Vec<String> = vec![crew.to_string()];
+/// `path` is the login shell's PATH (WSL only, may be empty): `wsl.exe
+/// --exec` skips shell configuration, so without it crew serve cannot find
+/// hc or the agents in `~/.local/bin` and the like (#163). `env` would take a
+/// crew path containing `=` for an assignment, so such a path goes without.
+fn crew_launch(loc: &Location, crew: &str, workdir: &str, path: &str, sub: &[&str]) -> Launch {
+    let mut tail: Vec<String> = Vec::new();
+    if matches!(loc, Location::Wsl { .. }) && !path.is_empty() && !crew.contains('=') {
+        tail.push(ENV_EXE.to_string());
+        tail.push(format!("PATH={path}"));
+    }
+    tail.push(crew.to_string());
     tail.extend(sub.iter().map(|s| s.to_string()));
     match loc {
         Location::Native => Launch {
@@ -166,19 +182,20 @@ pub fn serve_launch(
     loc: &Location,
     crew: &str,
     workdir: &str,
+    path: &str,
     exit_on_stdin_close: bool,
 ) -> Launch {
     let mut sub = vec!["serve", "--port", "0", "--no-open"];
     if exit_on_stdin_close {
         sub.push(EXIT_ON_STDIN_CLOSE);
     }
-    crew_launch(loc, crew, workdir, &sub)
+    crew_launch(loc, crew, workdir, path, &sub)
 }
 
 /// `crew serve --help`, used to make sure the binary is crew-rs and knows
 /// `--no-open` before starting it (the Python crew may be first on PATH).
-pub fn help_launch(loc: &Location, crew: &str, workdir: &str) -> Launch {
-    crew_launch(loc, crew, workdir, &["serve", "--help"])
+pub fn help_launch(loc: &Location, crew: &str, workdir: &str, path: &str) -> Launch {
+    crew_launch(loc, crew, workdir, path, &["serve", "--help"])
 }
 
 pub fn help_supports_no_open(help: &str) -> bool {
@@ -435,6 +452,15 @@ pub struct Resolved {
     pub source: Source,
     /// From `serve --help`: whether `--exit-on-stdin-close` may be passed.
     pub exit_on_stdin_close: bool,
+    /// The login PATH to start it with (WSL); empty means none.
+    pub path: String,
+}
+
+/// The new values of `Spot::found` and `Spot::path` after [`resolve_crew`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cache {
+    pub found: String,
+    pub path: String,
 }
 
 /// What the WSL probe reported: the first crew-rs it found, and the
@@ -444,49 +470,60 @@ pub struct Resolved {
 pub struct Probe {
     pub found: Option<String>,
     pub rejected: Vec<String>,
+    /// The login shell's PATH, already cleaned by [`clean_login_path`].
+    pub path: Option<String>,
 }
 
 /// Picks the crew to start, in the order of PLAN §4.12「crew 路径」:
 /// pinned path → bundled (native) / cached (WSL) → probe (WSL) → saved
-/// fallback. `check` runs `serve --help` and returns whether it knows
-/// `--exit-on-stdin-close`; `probe` runs the WSL probe. Returns the result and
-/// the new value of `Spot::found`: a cached path that fails its check is
-/// dropped so the next start probes again instead of sticking to it.
+/// fallback. `check(exe, path)` runs `serve --help` and returns whether it
+/// knows `--exit-on-stdin-close`; `probe` runs the WSL probe. Returns the
+/// result and the new cache: a cached path that fails its check is dropped
+/// so the next start probes again instead of sticking to it.
+///
+/// WSL also needs the login PATH (#163). While none is cached the probe runs
+/// once whatever the crew source, a pinned path or a working cache included,
+/// so a config from before `path` existed fills it in on its first start.
+/// One start probes at most once; without a PATH crew still starts.
 pub fn resolve_crew(
     loc: &Location,
     spot: &Spot,
     bundled: Option<&str>,
     os: Os,
     is_file: impl Fn(&str) -> bool,
-    mut check: impl FnMut(&str) -> Result<bool, Problem>,
+    mut check: impl FnMut(&str, &str) -> Result<bool, Problem>,
     probe: impl FnOnce() -> Result<Probe, Problem>,
-) -> (Result<Resolved, Problem>, String) {
-    let mut found = spot.found.clone();
-    let mut use_path = |exe: &str, source: Source| -> Result<Resolved, Problem> {
+) -> (Result<Resolved, Problem>, Cache) {
+    let mut cache = Cache {
+        found: spot.found.clone(),
+        path: spot.path.clone(),
+    };
+    let mut use_path = |exe: &str, source: Source, path: &str| -> Result<Resolved, Problem> {
         let manual = matches!(source, Source::Pinned | Source::Saved);
         if manual {
             check_crew_path(loc, exe, os).map_err(Problem::advanced)?;
         }
-        let exit_on_stdin_close = check(exe).map_err(|p| if manual { p.advanced() } else { p })?;
+        let exit_on_stdin_close =
+            check(exe, path).map_err(|p| if manual { p.advanced() } else { p })?;
         Ok(Resolved {
             exe: exe.to_string(),
             source,
             exit_on_stdin_close,
+            path: path.to_string(),
         })
     };
     let saved = (!spot.exe.trim().is_empty()).then_some(spot.exe.as_str());
-    if spot.pinned
-        && let Some(exe) = saved
-    {
-        return (use_path(exe, Source::Pinned), found);
-    }
+    let pinned = saved.filter(|_| spot.pinned);
     match loc {
         Location::Native => {
+            if let Some(exe) = pinned {
+                return (use_path(exe, Source::Pinned, ""), cache);
+            }
             if let Some(b) = bundled.filter(|b| is_file(b)) {
-                return (use_path(b, Source::Bundled), found);
+                return (use_path(b, Source::Bundled, ""), cache);
             }
             if let Some(exe) = saved {
-                return (use_path(exe, Source::Saved), found);
+                return (use_path(exe, Source::Saved, ""), cache);
             }
             let place = bundled.unwrap_or(crew_file_name(os));
             let p = Problem::new(
@@ -494,32 +531,52 @@ pub fn resolve_crew(
                 "重新运行 crew 安装包修复安装；开发时先 cargo build 主 crate，让 crew 和 crew-desktop 在同一个 target 目录；或者在「高级」里填 crew-rs 可执行文件的路径",
             )
             .advanced();
-            (Err(p), found)
+            (Err(p), cache)
         }
         Location::Wsl { distro } => {
-            if !found.is_empty() {
-                let cached = found.clone();
-                if let Ok(r) = use_path(&cached, Source::Cached) {
-                    return (Ok(r), found);
+            let mut probe = Some(probe);
+            let mut run_probe = |cache: &mut Cache| {
+                let probed = probe.take().map(|f| f());
+                if let Some(Ok(Probe { path: Some(p), .. })) = &probed {
+                    cache.path = p.clone();
                 }
-                found.clear();
+                probed
+            };
+            let mut probed = None;
+            if cache.path.is_empty() {
+                probed = run_probe(&mut cache);
             }
-            let probed = probe();
-            if let Ok(Probe { found: Some(p), .. }) = &probed {
-                let r = use_path(p, Source::Detected);
-                if r.is_ok() {
-                    found = p.clone();
+            if let Some(exe) = pinned {
+                let path = cache.path.clone();
+                return (use_path(exe, Source::Pinned, &path), cache);
+            }
+            if !cache.found.is_empty() {
+                let (cached, path) = (cache.found.clone(), cache.path.clone());
+                if let Ok(r) = use_path(&cached, Source::Cached, &path) {
+                    return (Ok(r), cache);
                 }
-                return (r, found);
+                cache.found.clear();
+            }
+            if probed.is_none() {
+                probed = run_probe(&mut cache);
+            }
+            let probed = probed.unwrap_or_else(|| Ok(Probe::default()));
+            let path = cache.path.clone();
+            if let Ok(Probe { found: Some(p), .. }) = &probed {
+                let r = use_path(p, Source::Detected, &path);
+                if r.is_ok() {
+                    cache.found = p.clone();
+                }
+                return (r, cache);
             }
             if let Some(exe) = saved {
-                return (use_path(exe, Source::Saved), found);
+                return (use_path(exe, Source::Saved, &path), cache);
             }
             let p = match probed {
                 Err(p) => p.advanced(),
                 Ok(Probe { rejected, .. }) => wsl_not_found(distro, &rejected),
             };
-            (Err(p), found)
+            (Err(p), cache)
         }
     }
 }
@@ -547,13 +604,16 @@ fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
 /// temp file, not a pipe, so a background process started by an rc file cannot
 /// hold the probe open, and only the lines between the two markers count, so
 /// motd and rc noise are ignored. Each executable candidate must mention
-/// `--no-open` in `serve --help`, which rules out the Python crew.
+/// `--no-open` in `serve --help`, which rules out the Python crew. The same
+/// login shell also reports its PATH, which crew serve is started with.
 pub const WSL_PROBE_SCRIPT: &str = r#"t() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
 s=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
 [ -x "$s" ] || s=$SHELL
 [ -x "$s" ] || s=/bin/sh
 f=$(mktemp 2>/dev/null) || f=/dev/null
-t 10 "$s" -lic 'echo; echo @crew-path-begin; command -v crew; echo @crew-path-end' </dev/null >"$f" 2>/dev/null
+t 10 "$s" -lic 'echo; echo @crew-path-begin; command -v crew; printf "@crew-login-path %s\n" "$PATH"; echo @crew-path-end' </dev/null >"$f" 2>/dev/null
+p=$(sed -n '/@crew-path-begin/,/@crew-path-end/p' "$f" 2>/dev/null | sed -n 's/^@crew-login-path //p' | head -n 1)
+[ -z "$p" ] || printf '@crew-probe path %s\n' "$p"
 { sed -n '/@crew-path-begin/,/@crew-path-end/p' "$f" 2>/dev/null | grep '^/'
   printf '%s\n' "$HOME/.cargo/bin/crew" "$HOME/.local/bin/crew" /usr/local/bin/crew /usr/bin/crew
 } | while IFS= read -r c; do
@@ -593,8 +653,25 @@ fn is_probe_path(p: &str) -> bool {
     p.starts_with('/') && !p.chars().any(char::is_control)
 }
 
-/// Reads the probe's stdout. Only `@crew-probe ok|no <absolute path>` lines
-/// count; everything else (motd, rc output, `wsl.exe` notices) is ignored.
+/// The login PATH as reported by the probe, made safe to pass on: nothing
+/// with control characters, only absolute segments (first occurrence of
+/// each, order kept). `None` when nothing is left.
+pub fn clean_login_path(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    for seg in raw.split(':') {
+        if seg.starts_with('/') && !kept.contains(&seg) {
+            kept.push(seg);
+        }
+    }
+    (!kept.is_empty()).then(|| kept.join(":"))
+}
+
+/// Reads the probe's stdout. Only `@crew-probe ok|no <absolute path>` and
+/// `@crew-probe path <PATH>` lines count; everything else (motd, rc output,
+/// `wsl.exe` notices) is ignored.
 pub fn parse_probe(stdout: &str) -> Probe {
     let mut probe = Probe::default();
     for line in stdout.lines() {
@@ -602,7 +679,11 @@ pub fn parse_probe(stdout: &str) -> Probe {
         let Some(rest) = line.strip_prefix("@crew-probe ") else {
             continue;
         };
-        if let Some(p) = rest.strip_prefix("ok ") {
+        if let Some(p) = rest.strip_prefix("path ") {
+            if probe.path.is_none() {
+                probe.path = clean_login_path(p);
+            }
+        } else if let Some(p) = rest.strip_prefix("ok ") {
             if is_probe_path(p) && probe.found.is_none() {
                 probe.found = Some(p.to_string());
             }
@@ -725,6 +806,7 @@ mod tests {
             &Location::Native,
             "/opt/crew/bin/crew",
             "/home/u/proj",
+            "",
             true,
         );
         assert_eq!(
@@ -739,6 +821,7 @@ mod tests {
             &Location::Native,
             "/opt/crew/bin/crew",
             "/home/u/proj",
+            "",
             false,
         );
         assert_eq!(
@@ -749,7 +832,7 @@ mod tests {
                 cwd: Some("/home/u/proj".into()),
             }
         );
-        let h = help_launch(&Location::Native, "/opt/crew/bin/crew", "/home/u/proj");
+        let h = help_launch(&Location::Native, "/opt/crew/bin/crew", "/home/u/proj", "");
         assert_eq!(h.program, "/opt/crew/bin/crew");
         assert_eq!(h.args, strings(&["serve", "--help"]));
         assert_eq!(h.cwd.as_deref(), Some("/home/u/proj"));
@@ -760,7 +843,7 @@ mod tests {
         let loc = Location::Wsl {
             distro: "Ubuntu".into(),
         };
-        let l = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", true);
+        let l = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", "", true);
         assert_eq!(
             l,
             Launch {
@@ -781,7 +864,7 @@ mod tests {
                 cwd: None,
             }
         );
-        let old = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", false);
+        let old = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", "", false);
         assert_eq!(
             old,
             Launch {
@@ -801,7 +884,7 @@ mod tests {
                 cwd: None,
             }
         );
-        let h = help_launch(&loc, "/c", "/srv/p");
+        let h = help_launch(&loc, "/c", "/srv/p", "");
         assert_eq!(
             h.args,
             strings(&[
@@ -918,7 +1001,7 @@ mod tests {
     #[test]
     fn windows_native_argv_keeps_spaces_and_exe() {
         let crew = r"C:\Program Files\crew rs\crew.exe";
-        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj", true);
+        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj", "", true);
         assert_eq!(
             l,
             Launch {
@@ -927,7 +1010,7 @@ mod tests {
                 cwd: Some(r"C:\Users\u\my proj".into()),
             }
         );
-        let h = help_launch(&Location::Native, crew, r"C:\Users\u");
+        let h = help_launch(&Location::Native, crew, r"C:\Users\u", "");
         assert_eq!(
             h,
             Launch {
@@ -1095,8 +1178,8 @@ mod tests {
     fn checker<'a>(
         good: &'a [&'a str],
         seen: &'a std::cell::RefCell<Vec<String>>,
-    ) -> impl FnMut(&str) -> Result<bool, Problem> + 'a {
-        move |p: &str| {
+    ) -> impl FnMut(&str, &str) -> Result<bool, Problem> + 'a {
+        move |p: &str, _path: &str| {
             seen.borrow_mut().push(p.to_string());
             if good.contains(&p) {
                 Ok(true)
@@ -1125,7 +1208,7 @@ mod tests {
         let run = |spot: &Spot, exists: &[&str]| {
             seen.borrow_mut().clear();
             let exists: Vec<String> = exists.iter().map(|s| s.to_string()).collect();
-            let (r, found) = resolve_crew(
+            let (r, cache) = resolve_crew(
                 &Location::Native,
                 spot,
                 Some(bundled),
@@ -1134,7 +1217,7 @@ mod tests {
                 checker(&both, &seen),
                 no_probe,
             );
-            assert_eq!(found, "");
+            assert_eq!(cache, Cache::default());
             r
         };
         // Pinned wins even though the bundled crew exists.
@@ -1221,6 +1304,8 @@ mod tests {
         assert!(seen.borrow().is_empty());
     }
 
+    const LOGIN_PATH: &str = "/home/u/.local/bin:/usr/local/bin:/usr/bin:/bin";
+
     fn ubuntu() -> Location {
         Location::Wsl {
             distro: "Ubuntu".into(),
@@ -1243,12 +1328,14 @@ mod tests {
                 Ok(Probe {
                     found,
                     rejected: Vec::new(),
+                    path: Some(LOGIN_PATH.into()),
                 })
             }
         };
         let spot = |found: &str| Spot {
             exe: saved.into(),
             found: found.into(),
+            path: LOGIN_PATH.into(),
             workdir: "~".into(),
             ..Spot::default()
         };
@@ -1263,20 +1350,22 @@ mod tests {
                 probe(found),
             )
         };
-        // A working cached path: no probe at all.
+        // A working cached path and PATH: no probe at all.
         let (r, f) = resolve(&spot(cached), Some(detected));
-        assert_eq!(r.unwrap().source, Source::Cached);
-        assert_eq!((f.as_str(), probes.get()), (cached, 0));
+        let r = r.unwrap();
+        assert_eq!((r.source, r.path.as_str()), (Source::Cached, LOGIN_PATH));
+        assert_eq!(f.path, LOGIN_PATH);
+        assert_eq!((f.found.as_str(), probes.get()), (cached, 0));
         // No cache: probe, and remember what it found.
         let (r, f) = resolve(&spot(""), Some(detected));
         let r = r.unwrap();
         assert_eq!((r.exe.as_str(), r.source), (detected, Source::Detected));
-        assert_eq!((f.as_str(), probes.get()), (detected, 1));
+        assert_eq!((f.found.as_str(), probes.get()), (detected, 1));
         // Probe finds nothing: the saved (D1) path is the fallback.
         let (r, f) = resolve(&spot(""), None);
         let r = r.unwrap();
         assert_eq!((r.exe.as_str(), r.source), (saved, Source::Saved));
-        assert_eq!((f.as_str(), probes.get()), ("", 2));
+        assert_eq!((f.found.as_str(), probes.get()), ("", 2));
         // A pinned path skips cache and probe.
         let pinned = Spot {
             pinned: true,
@@ -1285,7 +1374,7 @@ mod tests {
         let (r, f) = resolve(&pinned, Some(detected));
         let r = r.unwrap();
         assert_eq!((r.exe.as_str(), r.source), (saved, Source::Pinned));
-        assert_eq!((f.as_str(), probes.get()), (cached, 2));
+        assert_eq!((f.found.as_str(), probes.get()), (cached, 2));
     }
 
     #[test]
@@ -1295,6 +1384,7 @@ mod tests {
         let fresh = "/home/u/.local/bin/crew";
         let spot = Spot {
             found: stale.into(),
+            path: "/old/bin".into(),
             workdir: "~".into(),
             ..Spot::default()
         };
@@ -1309,11 +1399,20 @@ mod tests {
                 Ok(Probe {
                     found: Some(fresh.into()),
                     rejected: Vec::new(),
+                    path: Some(LOGIN_PATH.into()),
                 })
             },
         );
-        assert_eq!(r.unwrap().source, Source::Detected);
-        assert_eq!(f, fresh);
+        let r = r.unwrap();
+        assert_eq!((r.source, r.path.as_str()), (Source::Detected, LOGIN_PATH));
+        // The re-probe also replaces the cached PATH.
+        assert_eq!(
+            f,
+            Cache {
+                found: fresh.into(),
+                path: LOGIN_PATH.into()
+            }
+        );
         assert_eq!(*seen.borrow(), strings(&[stale, fresh]));
         // Stale cache and nothing found: the cache is cleared, not kept.
         let (r, f) = resolve_crew(
@@ -1326,7 +1425,9 @@ mod tests {
             || Ok(Probe::default()),
         );
         assert!(r.is_err());
-        assert_eq!(f, "");
+        assert_eq!(f.found, "");
+        // A probe without a PATH keeps the old one rather than none.
+        assert_eq!(f.path, "/old/bin");
     }
 
     #[test]
@@ -1346,11 +1447,12 @@ mod tests {
                 Ok(Probe {
                     found: None,
                     rejected: strings(&["/home/u/.local/bin/crew"]),
+                    path: None,
                 })
             },
         );
         let p = r.unwrap_err();
-        assert_eq!(f, "");
+        assert_eq!(f, Cache::default());
         assert_eq!(p.message, "在 Ubuntu 里没有找到 crew-rs");
         assert!(p.hint.contains("cargo install --path ."), "{p:?}");
         assert!(p.hint.contains("~/.local/bin"), "{p:?}");
@@ -1399,7 +1501,10 @@ mod tests {
     fn wsl_probe_script_is_fixed() {
         let s = WSL_PROBE_SCRIPT;
         // Login shell, interactive, between markers, into a file.
-        assert!(s.contains(r#""$s" -lic 'echo; echo @crew-path-begin; command -v crew; echo @crew-path-end' </dev/null >"$f""#));
+        assert!(s.contains(r#""$s" -lic 'echo; echo @crew-path-begin; command -v crew; printf "@crew-login-path %s\n" "$PATH"; echo @crew-path-end' </dev/null >"$f""#));
+        // The login PATH: only from between the markers, first line only.
+        assert!(s.contains(r#"sed -n 's/^@crew-login-path //p' | head -n 1)"#));
+        assert!(s.contains(r#"printf '@crew-probe path %s\n' "$p""#));
         assert!(s.contains("sed -n '/@crew-path-begin/,/@crew-path-end/p'"));
         // Candidates after the login shell's answer, in order.
         let dirs = [
@@ -1427,6 +1532,7 @@ mod tests {
             Probe {
                 found: Some("/home/u/.cargo/bin/crew".into()),
                 rejected: Vec::new(),
+                path: None,
             }
         );
         // Relative or control-character paths are not trusted.
@@ -1450,6 +1556,7 @@ mod tests {
             Probe {
                 found: Some("/home/u/.cargo/bin/crew".into()),
                 rejected: strings(&["/home/u/.local/bin/crew"]),
+                path: None,
             }
         );
         assert_eq!(
@@ -1457,8 +1564,223 @@ mod tests {
             Probe {
                 found: None,
                 rejected: strings(&["/usr/bin/crew"]),
+                path: None,
             }
         );
+    }
+
+    #[test]
+    fn wsl_argv_with_login_path_exact() {
+        let crew = "/home/u/.local/bin/crew";
+        let l = serve_launch(&ubuntu(), crew, "/srv/p", LOGIN_PATH, true);
+        assert_eq!(
+            l,
+            Launch {
+                program: "wsl.exe".into(),
+                args: strings(&[
+                    "-d",
+                    "Ubuntu",
+                    "--cd",
+                    "/srv/p",
+                    "--exec",
+                    "/usr/bin/env",
+                    &format!("PATH={LOGIN_PATH}"),
+                    crew,
+                    "serve",
+                    "--port",
+                    "0",
+                    "--no-open",
+                    "--exit-on-stdin-close",
+                ]),
+                cwd: None,
+            }
+        );
+        let h = help_launch(&ubuntu(), crew, "~", LOGIN_PATH);
+        assert_eq!(
+            h.args,
+            strings(&[
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "~",
+                "--exec",
+                "/usr/bin/env",
+                &format!("PATH={LOGIN_PATH}"),
+                crew,
+                "serve",
+                "--help",
+            ])
+        );
+        // No PATH: exactly the old argv.
+        let h = help_launch(&ubuntu(), crew, "~", "");
+        assert_eq!(
+            h.args,
+            strings(&[
+                "-d", "Ubuntu", "--cd", "~", "--exec", crew, "serve", "--help"
+            ])
+        );
+        // env would read a crew path with `=` as an assignment.
+        let odd = "/opt/a=b/crew";
+        let h = help_launch(&ubuntu(), odd, "~", LOGIN_PATH);
+        assert_eq!(
+            h.args,
+            strings(&[
+                "-d", "Ubuntu", "--cd", "~", "--exec", odd, "serve", "--help"
+            ])
+        );
+        // Native never gets it.
+        let n = help_launch(&Location::Native, "/opt/crew", "/home/u", LOGIN_PATH);
+        assert_eq!(n.program, "/opt/crew");
+        assert_eq!(n.args, strings(&["serve", "--help"]));
+    }
+
+    #[test]
+    fn probe_output_reads_login_path() {
+        let out = format!(
+            "motd\n@crew-probe path {LOGIN_PATH}\r\n@crew-probe path /second\n@crew-probe ok /home/u/.local/bin/crew\n"
+        );
+        let p = parse_probe(&out);
+        assert_eq!(p.path.as_deref(), Some(LOGIN_PATH));
+        assert_eq!(p.found.as_deref(), Some("/home/u/.local/bin/crew"));
+        // Relative and empty segments dropped, duplicates once, order kept.
+        assert_eq!(
+            clean_login_path("/a/bin::.:bin:/usr/bin:/a/bin:~/x").as_deref(),
+            Some("/a/bin:/usr/bin")
+        );
+        assert_eq!(clean_login_path(""), None);
+        assert_eq!(clean_login_path(".:bin"), None);
+        assert_eq!(clean_login_path("/usr/bin\u{1b}[0m:/bin"), None);
+        assert_eq!(parse_probe("@crew-probe path \n").path, None);
+        assert_eq!(parse_probe("@crew-login-path /usr/bin\n").path, None);
+    }
+
+    #[test]
+    fn wsl_login_path_probed_once_when_missing() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let paths = std::cell::RefCell::new(Vec::new());
+        let cached = "/home/u/.cargo/bin/crew";
+        let pinned = "/opt/crew/bin/crew";
+        let detected = "/home/u/.local/bin/crew";
+        let probes = std::cell::Cell::new(0);
+        let resolve = |spot: &Spot| {
+            seen.borrow_mut().clear();
+            paths.borrow_mut().clear();
+            resolve_crew(
+                &ubuntu(),
+                spot,
+                None,
+                Os::Unix,
+                |_| true,
+                |exe: &str, path: &str| {
+                    seen.borrow_mut().push(exe.to_string());
+                    paths.borrow_mut().push(path.to_string());
+                    Ok(true)
+                },
+                || {
+                    probes.set(probes.get() + 1);
+                    Ok(Probe {
+                        found: Some(detected.into()),
+                        rejected: Vec::new(),
+                        path: Some(LOGIN_PATH.into()),
+                    })
+                },
+            )
+        };
+        // Old config: a working cache but no PATH → one probe, cache kept,
+        // and the help check already runs with the PATH.
+        let old = Spot {
+            found: cached.into(),
+            workdir: "~".into(),
+            ..Spot::default()
+        };
+        let (r, f) = resolve(&old);
+        let r = r.unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (cached, Source::Cached));
+        assert_eq!(r.path, LOGIN_PATH);
+        assert_eq!(probes.get(), 1);
+        assert_eq!(*paths.borrow(), strings(&[LOGIN_PATH]));
+        assert_eq!(
+            f,
+            Cache {
+                found: cached.into(),
+                path: LOGIN_PATH.into()
+            }
+        );
+        // Next start with the filled-in cache: no probe.
+        let next = Spot {
+            path: f.path.clone(),
+            ..old.clone()
+        };
+        let (r, _) = resolve(&next);
+        assert_eq!(r.unwrap().path, LOGIN_PATH);
+        assert_eq!(probes.get(), 1);
+        // Pinned path without PATH: probed for the PATH only, pinned still wins.
+        let pin = Spot {
+            exe: pinned.into(),
+            pinned: true,
+            workdir: "~".into(),
+            ..Spot::default()
+        };
+        let (r, f) = resolve(&pin);
+        let r = r.unwrap();
+        assert_eq!((r.exe.as_str(), r.source), (pinned, Source::Pinned));
+        assert_eq!(r.path, LOGIN_PATH);
+        assert_eq!(probes.get(), 2);
+        assert_eq!(*seen.borrow(), strings(&[pinned]));
+        assert_eq!(f.path, LOGIN_PATH);
+        // Nothing cached at all: a single probe serves both crew and PATH.
+        let (r, f) = resolve(&Spot {
+            workdir: "~".into(),
+            ..Spot::default()
+        });
+        let r = r.unwrap();
+        assert_eq!((r.source, r.path.as_str()), (Source::Detected, LOGIN_PATH));
+        assert_eq!(probes.get(), 3);
+        assert_eq!(
+            f,
+            Cache {
+                found: detected.into(),
+                path: LOGIN_PATH.into()
+            }
+        );
+    }
+
+    #[test]
+    fn wsl_probe_failure_still_starts_without_path() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let cached = "/home/u/.cargo/bin/crew";
+        let spot = Spot {
+            found: cached.into(),
+            workdir: "~".into(),
+            ..Spot::default()
+        };
+        for probed in [
+            Err(Problem::new("查找超时", "x")),
+            Ok(Probe {
+                found: None,
+                rejected: Vec::new(),
+                path: None,
+            }),
+        ] {
+            let (r, f) = resolve_crew(
+                &ubuntu(),
+                &spot,
+                None,
+                Os::Unix,
+                |_| true,
+                checker(&[cached], &seen),
+                || probed,
+            );
+            let r = r.unwrap();
+            assert_eq!((r.source, r.path.as_str()), (Source::Cached, ""));
+            assert_eq!(
+                f,
+                Cache {
+                    found: cached.into(),
+                    path: String::new()
+                }
+            );
+        }
     }
 
     #[test]
@@ -1479,6 +1801,8 @@ mod tests {
         let wsl = c.spot(&ubuntu());
         assert!(!wsl.pinned);
         assert_eq!(wsl.exe, "/home/u/crew-rs/target/debug/crew");
+        // No login PATH yet, so the next start probes once for it.
+        assert_eq!(wsl.path, "");
         // So an installed shell prefers its bundled crew over the old path.
         let seen = std::cell::RefCell::new(Vec::new());
         let bundled = r"C:\Programs\crew\crew.exe";
@@ -1517,6 +1841,7 @@ mod tests {
                 exe: "/new/crew".into(),
                 pinned: true,
                 found: "/home/u/.cargo/bin/crew".into(),
+                path: String::new(),
                 workdir: "/srv".into(),
             }
         );
@@ -1527,6 +1852,7 @@ mod tests {
                 exe: "/new/crew".into(),
                 pinned: false,
                 found: "/home/u/.cargo/bin/crew".into(),
+                path: String::new(),
                 workdir: "~".into(),
             }
         );
