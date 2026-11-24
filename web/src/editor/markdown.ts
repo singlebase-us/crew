@@ -70,6 +70,36 @@ function wrapSelection(mark: string) {
   };
 }
 
+/**
+ * 选区非空时直接输入字符，改由我们自己替换选区。
+ *
+ * 为什么不用浏览器默认行为：Blink 的原生「替换选区」命令会把选区起点的计算颜色写成
+ * 内联 `style`（typing style）。选区起点落在带颜色的标记 span（`.md-mark` / `.md-label`）里时，
+ * 那颜色来自 app.css，于是元素上出现 `style="color: …"`；CSP 是 `style-src 'self' 'nonce-…'`，
+ * `style-src-attr` 会拦掉它并报一条违规（CSP 不放宽，所以只能绕开那条命令）。
+ * 只拦 `insertText`，IME 组合与删除仍走原生路径。
+ */
+const replaceSelectionTyping = EditorView.domEventHandlers({
+  beforeinput(event: Event, view: EditorView): boolean {
+    const input = event as InputEvent;
+    if (input.inputType !== "insertText" || input.isComposing) return false;
+    const text = input.data;
+    if (text === null) return false;
+    const { state } = view;
+    if (state.readOnly) return false;
+    if (state.selection.ranges.every((range) => range.empty)) return false;
+    input.preventDefault();
+    view.dispatch(
+      state.changeByRange((range) => ({
+        changes: { from: range.from, to: range.to, insert: text },
+        range: EditorSelection.cursor(range.from + text.length),
+      })),
+      { userEvent: "input.type", scrollIntoView: true },
+    );
+    return true;
+  },
+});
+
 /** 建一个挂好的编辑器；调用方负责 `view.destroy()`。 */
 export function createEditor(parent: HTMLElement, options: EditorOptions): EditorView {
   const readOnly = options.readOnly === true;
@@ -114,6 +144,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
     FOCUSED,
     EditorView.focusChangeEffect.of((_, focusing) => setFocused.of(focusing)),
     livePreview(options.notify === undefined ? {} : { notify: options.notify }),
+    replaceSelectionTyping,
     EditorView.contentAttributes.of({ "aria-label": options.ariaLabel, spellcheck: "false" }),
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
