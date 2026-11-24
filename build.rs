@@ -78,7 +78,9 @@ fn newest_mtime(path: &Path) -> Option<(SystemTime, String)> {
     }
     let mut newest: Option<(SystemTime, String)> = None;
     for entry in fs::read_dir(path).ok()? {
-        let entry = entry.ok()?;
+        // 读不出来的目录项跳过就好：这里只用来提示「产物比源码旧」，漏一个不该让整次
+        // 扫描变成「没有源码」而静默失去警告（N3）。
+        let Ok(entry) = entry else { continue };
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name == "dist" || name == "node_modules" {
