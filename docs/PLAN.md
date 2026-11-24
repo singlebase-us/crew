@@ -551,7 +551,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
    - 选 cookie：首次打开带 `?token=` 的 URL 时，服务端回 `302 Location: /` 并下发 `Set-Cookie: crew_token_<port>=…; HttpOnly; SameSite=Strict; Path=/`，地址栏和浏览历史里不再留 token，前端 `fetch` 也不用自己带头。cookie 不区分端口，所以名字带上端口，几个 `crew serve` 同时开不会互相覆盖。`X-Crew-Token` 留给 curl 和测试。
 4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'self'`（前端无内联脚本、无 CDN）。
 
-**前端**：`web/index.html`、`web/app.css`、`web/app.js`，`include_str!` 嵌入二进制，无 npm / 打包器 / CDN。主题 A（暗）与 AL（亮），默认跟随 `prefers-color-scheme`，顶栏按钮手动切换并存进 `localStorage`。左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 交接 / lint。Markdown 用 `<pre>` 原样显示。键盘：`j` / `k` 上下选员工，`/` 聚焦搜索。
+**前端**：`web/index.html`、`web/app.css`、`web/app.js`，`include_str!` 嵌入二进制，无 npm / 打包器 / CDN。主题 A（暗）与 AL（亮），默认跟随 `prefers-color-scheme`，顶栏按钮手动切换并存进 `localStorage`。左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 日志 / 交接。lint 不占常驻位置：员工有 lint 问题时，他的详情页顶部（tab 栏之上）显示一条警告条，逐条列出文件路径、问题和提示；顶栏的 `▲ lint N` 徽章也只在有 lint 问题时出现，点开用弹层列出全部问题（包括不属于任何员工的 `config.toml` 等），属于当前项目可见员工的条目可以点过去打开该员工；`/api/lint` 读取失败时徽章显示 `lint ?`，点开显示错误，不会静默隐藏。Markdown 用 `<pre>` 原样显示。键盘：`j` / `k` 上下选员工，`/` 聚焦搜索。
 
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；员工可用性、JSON 结构、交接原文读取在 `crew::staff`、`crew::memory`、`crew::handoff`；hc 调用在 `crew::hc::list_crew_instances`。CLI 接线在 `src/cli/serve.rs`。
 

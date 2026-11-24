@@ -10,6 +10,7 @@ const state = {
   instTree: null,     // /api/instances 的 tree（PLAN §4.8）
   instError: null,
   lint: [],           // /api/lint
+  lintError: null,    // /api/lint 读取失败；非 null 时顶栏显示 lint ?
   selected: null,     // 员工名
   view: "staff",      // 主区域显示什么：staff 详情 / skills（PLAN §4.13）
   tab: "profile",
@@ -327,6 +328,7 @@ function renderStaff() {
     return;
   }
   for (const s of list) {
+    const own = lintFor(s.name);
     box.append(h("div", {
       class: "row" + (s.name === state.selected ? " sel" : ""),
       "data-name": s.name,
@@ -334,6 +336,7 @@ function renderStaff() {
     },
       h("span", { class: "mono name" }, s.name),
       h("span", { class: "r faint" }, s.title || ""),
+      own.length ? h("span", { class: "st b", title: `${own.length} 个 lint 问题` }, "▲") : null,
     ));
   }
 }
@@ -343,13 +346,19 @@ async function refreshStaff() {
   renderStaff();
 }
 
-async function refreshLint() {
+// /api/lint 失败时不能静默隐藏：顶栏保留一个 lint ? 徽章，点开显示具体错误。
+async function refreshLint({ rerender = true } = {}) {
   try {
     state.lint = await api("/api/lint");
-    renderLintBadge();
-  } catch (_) {
-    $("lint-badge").textContent = "lint ?";
+    state.lintError = null;
+  } catch (e) {
+    state.lint = [];
+    state.lintError = e;
   }
+  renderLintBadge();
+  renderStaff();
+  // 问题列表变了，已打开的详情页顶部警告条也要跟着变；编辑器正在编辑时由调用方自己重绘。
+  if (rerender && state.view === "staff" && state.selected && state.detail) renderDetail();
 }
 
 function moveSelection(delta) {
@@ -423,6 +432,7 @@ async function refreshMemory() {
   d.memory = await api(`${staffBase(d.name)}/memory`);
   d.log = null;
   await refreshInfo();
+  await refreshLint({ rerender: false });
   renderDetail();
 }
 
@@ -453,6 +463,8 @@ function renderDetail() {
     return;
   }
   const info = d.info;
+  // 旧的 lint 标签页已经去掉；从旧链接或旧状态带进来的 tab 回落到档案。
+  if (state.tab === "lint") state.tab = "profile";
   const own = lintFor(d.name);
   const meta = [
     h("span", { class: "mono muted" }, info.agent),
@@ -468,7 +480,6 @@ function renderDetail() {
     ["memory", `记忆 ${d.memory.length}`],
     ["log", "日志"],
     ["handoff", info.handoff ? "交接" : "交接（无）"],
-    ["lint", `lint ${own.length}`],
   ];
   main.append(h("div", { class: "head" },
     h("div", { class: "title-row" },
@@ -477,6 +488,7 @@ function renderDetail() {
         h("button", { type: "button", class: "btn", onclick: openProfileEdit }, "编辑 profile"),
         h("button", { type: "button", class: "btn danger", onclick: openArchive }, "归档…"))),
     h("div", { class: "meta" }, meta),
+    renderLintWarn(own),
     h("div", { class: "tabs", role: "tablist" }, tabs.map(([key, label]) =>
       h("button", {
         type: "button", role: "tab", class: state.tab === key ? "on" : "",
@@ -484,16 +496,15 @@ function renderDetail() {
         onclick: () => { state.tab = key; renderDetail(); },
       }, label, DOC_KINDS.includes(key) ? h("span", { class: "dot", "data-dirty": key, hidden: !isDirty(d.docs[key]), title: "未保存" }, " ●") : null))),
   ));
-  main.append(h("div", { class: DOC_KINDS.includes(state.tab) ? "body doc-body" : "body" }, renderTab(d, own)));
+  main.append(h("div", { class: DOC_KINDS.includes(state.tab) ? "body doc-body" : "body" }, renderTab(d)));
   if (DOC_KINDS.includes(state.tab) && !d.docs[state.tab].error) mountEditor(d.docs[state.tab], { focus: refocus });
 }
 
-function renderTab(d, own) {
+function renderTab(d) {
   switch (state.tab) {
     case "memory": return renderMemory(d);
     case "log": return renderLog(d);
     case "handoff": return renderDoc(d, "handoff");
-    case "lint": return renderLint(own);
     default: return renderDoc(d, "profile");
   }
 }
@@ -943,6 +954,7 @@ async function reloadDoc(kind, { keepBuf = false } = {}) {
   }
   d.docs[kind] = fresh;
   await refreshInfo();
+  await refreshLint({ rerender: false });
   renderDetail();
 }
 
@@ -1211,21 +1223,59 @@ async function undoOp(d, r) {
 }
 
 // ---- lint ----
-function renderLint(own) {
-  const others = state.lint.length - own.length;
-  const items = own.map((f) => h("div", { class: "finding" },
-    h("div", { class: "mono" }, f.path), h("div", {}, f.message), h("div", { class: "hint" }, `提示：${f.hint}`)));
-  return [
-    own.length ? items : h("p", { class: "muted" }, h("span", { class: "st d" }, "✓"), " 这个员工没有 lint 问题。"),
-    others > 0 ? h("p", { class: "muted" }, `其他文件还有 ${others} 个问题：用 crew lint 查看全部。`) : null,
-  ];
+// lint 只是验证，不占常驻位置：员工有问题时在详情页顶部出一条警告，顶栏徽章也只在有问题时出现。
+function renderLintWarn(own) {
+  if (!own.length) return null;
+  return h("div", { class: "lint-warn", "aria-label": "lint 问题" },
+    h("div", { class: "lint-warn-head" }, `▲ 这个员工有 ${own.length} 个 lint 问题`),
+    own.map((f) => h("div", { class: "finding" },
+      h("div", { class: "mono" }, f.path), h("div", {}, f.message), h("div", { class: "hint" }, `提示：${f.hint}`))));
 }
 
 function renderLintBadge() {
   const b = $("lint-badge");
+  if (state.lintError) {
+    b.hidden = false;
+    b.className = "st b";
+    b.textContent = "lint ?";
+    b.title = `lint 读取失败：${state.lintError.message}${state.lintError.hint ? `；提示：${state.lintError.hint}` : ""}`;
+    return;
+  }
   const n = state.lint.length;
-  b.className = `st ${n ? "b" : "d"}`;
-  b.textContent = n ? `▲ lint ${n}` : "✓ lint";
+  b.hidden = n === 0;
+  b.className = "st b";
+  b.textContent = `▲ lint ${n}`;
+  b.title = n ? "lint 问题：点开查看全部" : "";
+}
+
+// 问题路径相对 CREW_HOME，例如 staff/fe-dev/profile.toml；只有当前项目可见的员工才可点过去。
+function lintStaffName(path) {
+  const m = /^staff\/([^/]+)\//.exec(path);
+  if (!m) return null;
+  const name = m[1];
+  return state.staff.some((s) => s.name === name) ? name : null;
+}
+
+function openLintDialog() {
+  if (state.lintError) {
+    openDialog("lint 读取失败", errorBox(state.lintError), [{ label: "知道了", run: () => {} }]);
+    return;
+  }
+  const findings = state.lint;
+  if (!findings.length) return;
+  let dlg;
+  const content = h("div", { class: "lint-list" },
+    h("p", { class: "muted" }, `共 ${findings.length} 个问题，包括不属于任何员工的文件（如 config.toml）。`),
+    findings.map((f) => {
+      const name = lintStaffName(f.path);
+      return h("div", { class: "finding" },
+        h("div", { class: "lint-head" },
+          h("div", { class: "mono" }, f.path),
+          name ? h("button", { type: "button", class: "link", onclick: () => { dlg.close(); select(name); } }, `打开 ${name}`) : null),
+        h("div", {}, f.message),
+        h("div", { class: "hint" }, `提示：${f.hint}`));
+    }));
+  dlg = openDialog(`lint 问题 ${findings.length}`, content, [{ label: "关闭", run: () => {} }], { wide: true });
 }
 
 // ---- 招聘 / 编辑 profile / 归档 ----
@@ -1376,8 +1426,11 @@ const SHORTCUTS = [
   ["Esc", "关闭弹层"],
 ];
 function openHelp() {
-  openDialog("快捷键", h("table", {}, SHORTCUTS.map(([k, v]) =>
-    h("tr", {}, h("td", { class: "mono tags" }, k.split(" ").map((part) => (/^[+/]$/.test(part) ? ` ${part} ` : h("kbd", {}, part)))), h("td", {}, v)))), [
+  openDialog("快捷键", [
+    h("table", {}, SHORTCUTS.map(([k, v]) =>
+      h("tr", {}, h("td", { class: "mono tags" }, k.split(" ").map((part) => (/^[+/]$/.test(part) ? ` ${part} ` : h("kbd", {}, part)))), h("td", {}, v)))),
+    h("p", { class: "muted" }, "顶栏的 ▲ lint N 只在有 lint 问题时出现，点开列出全部问题；员工的问题同时显示在他的详情页顶部。"),
+  ], [
     { label: "关闭", run: () => {} },
   ]);
 }
@@ -1619,7 +1672,7 @@ async function boot() {
   });
   $("search").addEventListener("input", renderStaff);
   $("toast-close").addEventListener("click", hideToast);
-  $("lint-badge").addEventListener("click", () => { state.tab = "lint"; renderDetail(); });
+  $("lint-badge").addEventListener("click", openLintDialog);
   window.addEventListener("hashchange", routeHash);
   window.addEventListener("beforeunload", (e) => {
     if (dirtyKinds().length) { e.preventDefault(); e.returnValue = ""; }
