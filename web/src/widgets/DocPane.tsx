@@ -316,7 +316,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
           保存
         </button>
       </div>
-      <div id="doc-msg">
+      <div id={active ? "doc-msg" : undefined}>
         {msg !== null ? (
           <>
             <p className="finding err">{msg.message}</p>
