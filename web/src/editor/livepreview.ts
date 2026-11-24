@@ -107,8 +107,12 @@ class CheckboxWidget extends WidgetType {
   override toDOM(view: EditorView): HTMLElement {
     const box = el("input", { type: "checkbox", class: "cm-task", "aria-label": this.checked ? "已完成" : "未完成" });
     box.checked = this.checked;
+    // 只读编辑器（例如查看别人的档案）里复选框不接事件：readOnly 只拦用户输入，
+    // 拦不住我们自己 dispatch 的改动；disabled 顺带拦掉键盘空格（评审 E1）。
+    box.disabled = view.state.readOnly;
     box.addEventListener("mousedown", (e) => {
       e.preventDefault();
+      if (view.state.readOnly) return;
       // 位置每次现取：部件会被复用，不能在构造时记住位置。
       const pos = view.posAtDOM(box);
       if (view.state.sliceDoc(pos, pos + 1) !== "[") return;
