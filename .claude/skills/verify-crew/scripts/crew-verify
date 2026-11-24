@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# crew-verify：启动一个隔离的 crew 实例，驱动 CLI / 网页，留下证据，然后只拆自己启动的东西。
+# 这是 .claude/skills/verify-crew 的 helper；命令语义见同目录 ../SKILL.md。
+#
+# 设计约束（改之前先读）：
+# - 一个 run 的全部可变状态（HOME、CREW_HOME、serve 进程）都在 RUN_DIR/tmp 下，RUN_DIR 必须在仓库外。
+# - 外部程序只用假货：CREW_HC / CREW_PI / CREW_CLAUDE / CREW_CODEX 指向 target/debug/examples/。
+# - 不按进程名杀；只杀 run.env 里记录、且 /proc 里仍是同一个进程（starttime 一致）的 PID。
+# - stop 只删 RUN_DIR/tmp 与 run.env/web.env，evidence/ 与日志保留。
+
+set -euo pipefail
+
+SKILL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SKILL_REPO=$(git -C "$SKILL_DIR" rev-parse --show-toplevel 2>/dev/null || true)
+DEFAULT_CREW_BIN=${SKILL_REPO:+$SKILL_REPO/target/debug/crew}
+CREW_BIN=${CREW_BIN:-${DEFAULT_CREW_BIN:-crew}}
+EXAMPLES_DIR=$(dirname "$CREW_BIN")/examples
+NODE_BIN=$(command -v node || true)
+
+die() { printf 'crew-verify: %s\n提示：%s\n' "$1" "${2:-看 $(basename "$0") --help}" >&2; exit "${3:-1}"; }
+usage() {
+  cat >&2 <<'EOF'
+用法：crew-verify <命令>
+
+  launch [--run-dir DIR] [--evidence DIR] [--project DIR] [--no-build]
+      建隔离环境（临时 HOME + CREW_HOME）、构建、招聘 alice/bob、起 crew serve。
+      默认 RUN_DIR = ${TMPDIR:-/tmp}/crew-verify/<UTC 时间戳>；必须在仓库外。
+      默认证据目录 = <RUN_DIR>/evidence；要交到别处（例如任务指定的目录）用 --evidence。
+  doctor
+      只读检查当前 run 是否值得驱动。任何一项 FAIL 就别继续。
+  cli -- <crew 参数…>
+      用这个 run 的 HOME/CREW_HOME/假外部程序 运行 target/debug/crew，cwd 是项目根。
+  web <动作…>
+      驱动网页；动作列表见 web.mjs --help。首次先 `web start`，结束用 `web stop`。
+  path [--run|--home|--crew-home|--evidence|--project]
+      打印本次 run 的路径。
+  cat <相对 CREW_HOME 的路径>
+      打印受管文件内容，用于验证副作用（例如交接文件）。
+  status
+      打印 serve / 网页驱动 / 证据目录的状态，不改任何东西。
+  stop
+      停掉本次 run 启动的网页驱动和 serve，删 tmp 与凭证；保留 evidence/ 与日志。
+
+除 launch 外都接受 --run-dir DIR；不给时用当前目录（要求其中有 run.env）。
+EOF
+  exit "${1:-2}"
+}
+
+# 除 launch 外，命令都在「当前目录的 run.env」或 --run-dir 指定的 run 上工作。
+load_run() {
+  if [ -n "${RUN_DIR_OVERRIDE:-}" ]; then
+    RUN_DIR=$RUN_DIR_OVERRIDE
+  elif [ -f "$PWD/run.env" ]; then
+    RUN_DIR=$PWD
+  else
+    die "当前目录 $PWD 里没有 run.env，也没给 --run-dir" "在 run 目录里执行，或 crew-verify <命令> --run-dir <run 目录>"
+  fi
+  [ -f "$RUN_DIR/run.env" ] || die "找不到 $RUN_DIR/run.env" "目录不是这次 crew-verify 的 run"
+  # shellcheck disable=SC1091
+  set -a; . "$RUN_DIR/run.env"; set +a
+}
+
+mask_url() { local u=$1; printf '%s?token=<redacted>' "${u%%\?token=*}"; }
+
+cmd=${1:-}
+case "$cmd" in -h|--help|help) usage 0 ;; esac
+[ -n "$cmd" ] || usage
+shift || true
+
+if [ "$cmd" != launch ]; then
+  args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --run-dir) RUN_DIR_OVERRIDE=${2:?--run-dir 需要值}; shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  # 必须用数组转发：`set -- ${args[@]}` 会把带空格的参数再拆开。
+  if [ ${#args[@]} -gt 0 ]; then set -- "${args[@]}"; else set --; fi
+fi
+
+# `web --help` 不需要 run.env：它能回答“有哪些动作”。
+if [ "$cmd" = web ] && { [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; }; then
+  [ -n "$NODE_BIN" ] || die "PATH 上没有 node" "装 node，或看 SKILL.md 的 Drive 一节"
+  exec "$NODE_BIN" "$SKILL_DIR/scripts/web.mjs" --help
+fi
+
+case "$cmd" in
+  launch)
+    RUN_DIR_ARG=""
+    EVIDENCE_ARG=""
+    PROJECT_ARG=""
+    DO_BUILD=1
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --run-dir) RUN_DIR_ARG=${2:?--run-dir 需要值}; shift 2 ;;
+        --evidence) EVIDENCE_ARG=${2:?--evidence 需要值}; shift 2 ;;
+        --project) PROJECT_ARG=${2:?--project 需要值}; shift 2 ;;
+        --no-build) DO_BUILD=0; shift ;;
+        -h|--help) usage ;;
+        *) die "未知参数 $1" "launch 只接受 --run-dir / --evidence / --project / --no-build" 2 ;;
+      esac
+    done
+
+    [ -n "$SKILL_REPO" ] || die "skill 不在 git 仓库里，推导不出仓库根" "用 --project 指定项目目录，并设置 CREW_BIN 指向已构建的 crew"
+    PROJECT=${PROJECT_ARG:-$SKILL_REPO}
+    PROJECT=$(cd "$PROJECT" 2>/dev/null && pwd) || die "项目目录不存在：$PROJECT" "检查 --project"
+    git -C "$PROJECT" rev-parse --show-toplevel >/dev/null 2>&1 || die "项目不是 git 仓库：$PROJECT" "crew 的「当前项目」需要 git；先 git init 或用仓库里的目录"
+
+    RUN_DIR=${RUN_DIR_ARG:-${TMPDIR:-/tmp}/crew-verify/$(date -u +%Y%m%dT%H%M%SZ)}
+    RUN_DIR=$(mkdir -p "$RUN_DIR" && cd "$RUN_DIR" && pwd) || die "建不了 run 目录：$RUN_DIR" "检查父目录是否可写"
+    case "$RUN_DIR/" in
+      "$(cd "$PROJECT" && pwd)/"*) die "run 目录在仓库里：$RUN_DIR" "DESIGN 第 4、10 条：仓库不放运行产物；换一个仓库外的 --run-dir" ;;
+    esac
+    [ -f "$RUN_DIR/run.env" ] && die "$RUN_DIR 已有 run.env" "先 crew-verify stop --run-dir $RUN_DIR，或换一个新目录"
+    [ -x "$CREW_BIN" ] || [ "$DO_BUILD" = 1 ] || die "找不到可执行的 crew：$CREW_BIN" "先 make build examples，或设置 CREW_BIN"
+    [ -n "$NODE_BIN" ] || printf 'crew-verify: 警告：PATH 上没有 node，网页驱动不可用\n' >&2
+
+    # 证据可以放在 run 目录外（任务指定的交付目录）；它不属于临时状态，stop 不碰它。
+    if [ -n "$EVIDENCE_ARG" ]; then
+      EVIDENCE=$(mkdir -p "$EVIDENCE_ARG" && cd "$EVIDENCE_ARG" && pwd) || die "建不了证据目录：$EVIDENCE_ARG" "检查父目录是否可写"
+    else
+      EVIDENCE=$RUN_DIR/evidence
+    fi
+    case "$EVIDENCE/" in
+      "$(cd "$PROJECT" && pwd)/"*) die "证据目录在仓库里：$EVIDENCE" "DESIGN 第 4、10 条：仓库不放运行产物；用 --evidence 指到仓库外" ;;
+    esac
+    chmod 700 "$RUN_DIR"
+    mkdir -p "$RUN_DIR/tmp/home" "$RUN_DIR/tmp/crew" "$EVIDENCE"
+    chmod 700 "$RUN_DIR/tmp" "$RUN_DIR/tmp/home" "$RUN_DIR/tmp/crew"
+    REAL_HOME=${HOME:-}
+    # 浏览器只在真实 home 的 playwright 缓存里；记录绝对路径，子进程环境里 HOME 已经换掉了。
+    CHROME=${CHROME:-}
+    if [ -z "$CHROME" ] && [ -n "$REAL_HOME" ]; then
+      CHROME=$(ls -1d "$REAL_HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome 2>/dev/null | sort -V | tail -1 || true)
+    fi
+
+    if [ "$DO_BUILD" = 1 ]; then
+      printf 'crew-verify: 构建（make build examples）…\n' >&2
+      if ! ( cd "$PROJECT" && make build examples ) >"$RUN_DIR/build.log" 2>&1; then
+        tail -n 20 "$RUN_DIR/build.log" >&2
+        die "构建失败，详情见 $RUN_DIR/build.log" "先手动跑 make build examples 看错误" 3
+      fi
+    fi
+    # crew 的项目根是主仓库根（src/project.rs：worktree 与主仓库共用 key、交接、项目记忆），
+    # 所以在 worktree 里启动时 /api/meta 的 root 不是 PROJECT，而是它所属的主仓库。
+    COMMON_DIR=$(git -C "$PROJECT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git -C "$PROJECT" rev-parse --absolute-git-dir)
+    MAIN_ROOT=$(dirname "$COMMON_DIR")
+    [ -x "$CREW_BIN" ] || die "构建后仍找不到 $CREW_BIN" "检查 CREW_BIN，或 make build PLATFORM=host" 3
+    [ -x "$EXAMPLES_DIR/fake-hc" ] && [ -x "$EXAMPLES_DIR/fake-agent" ] || \
+      die "缺假外部程序：$EXAMPLES_DIR/fake-hc、fake-agent" "跑 make examples（cargo build --examples）" 3
+
+    RUN_HOME=$RUN_DIR/tmp/home
+    RUN_CREW_HOME=$RUN_DIR/tmp/crew
+    RUN_PATH=/usr/local/bin:/usr/bin:/bin
+    run_crew() {
+      ( cd "$PROJECT" && env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" \
+          CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
+          CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
+          CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
+          "$CREW_BIN" "$@" )
+    }
+
+    # 基线：一个健康员工 + 一个 lint 会报错的员工（reviews_to 指向不存在的人）。
+    run_crew hire alice --agent pi --title '验证样例员工' --scope global --json >"$EVIDENCE/seed-alice.json" \
+      || die "基线招聘 alice 失败" "看上面的 stderr；CREW_HOME=$RUN_CREW_HOME"
+    run_crew hire bob --agent pi --title 'lint 样例员工' --scope global --reviews-to ghost --json >"$EVIDENCE/seed-bob.json" \
+      || die "基线招聘 bob 失败" "看上面的 stderr"
+
+    ( cd "$PROJECT" && exec env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" \
+        CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
+        CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
+        CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
+        "$CREW_BIN" serve --port 0 --no-open ) >"$RUN_DIR/serve.out" 2>"$RUN_DIR/serve.err" &
+    SERVE_PID=$!
+
+    URL=""
+    for _ in $(seq 1 100); do
+      URL=$(head -n 1 "$RUN_DIR/serve.out" 2>/dev/null || true)
+      case "$URL" in http://127.0.0.1:*\?token=*) break ;; esac
+      kill -0 "$SERVE_PID" 2>/dev/null || { tail -n 20 "$RUN_DIR/serve.err" >&2; die "crew serve 提前退出" "看 $RUN_DIR/serve.err" 3; }
+      sleep 0.1
+    done
+    case "$URL" in http://127.0.0.1:*\?token=*) ;; *) die "crew serve 10 秒内没有打印地址" "看 $RUN_DIR/serve.err" 3 ;; esac
+    [[ $URL =~ ^http://127\.0\.0\.1:([0-9]+)/\?token=([0-9a-f]+)$ ]] || die "serve 地址格式不认识：$(mask_url "$URL")" "PLAN §4.6：stdout 只打印 http://127.0.0.1:<port>/?token=<hex>"
+    PORT=${BASH_REMATCH[1]}
+    TOKEN=${BASH_REMATCH[2]}
+    SERVE_START=$(awk '{print $22}' "/proc/$SERVE_PID/stat" 2>/dev/null || echo 0)
+
+    {
+      printf 'RUN_DIR=%q\n' "$RUN_DIR"
+      printf 'PROJECT=%q\n' "$PROJECT"
+      printf 'MAIN_ROOT=%q\n' "$MAIN_ROOT"
+      printf 'CREW_BIN=%q\n' "$CREW_BIN"
+      printf 'EXAMPLES_DIR=%q\n' "$EXAMPLES_DIR"
+      printf 'REAL_HOME=%q\n' "$REAL_HOME"
+      printf 'CHROME=%q\n' "$CHROME"
+      printf 'RUN_HOME=%q\n' "$RUN_HOME"
+      printf 'RUN_CREW_HOME=%q\n' "$RUN_CREW_HOME"
+      printf 'RUN_PATH=%q\n' "$RUN_PATH"
+      printf 'PORT=%q\n' "$PORT"
+      printf 'TOKEN=%q\n' "$TOKEN"
+      printf 'URL=%q\n' "$URL"
+      printf 'SERVE_PID=%q\n' "$SERVE_PID"
+      printf 'SERVE_START=%q\n' "$SERVE_START"
+      printf 'EVIDENCE=%q\n' "$EVIDENCE"
+    } >"$RUN_DIR/run.env"
+    chmod 600 "$RUN_DIR/run.env"
+
+    printf 'crew-verify: run %s\n' "$RUN_DIR"
+    printf '  serve: %s（pid %s）\n' "$(mask_url "$URL")" "$SERVE_PID"
+    printf '  项目: %s\n' "$PROJECT"
+    printf '  证据: %s\n' "$EVIDENCE"
+    printf '  下一步: crew-verify doctor\n' >&2
+    ;;
+
+  doctor)
+    load_run
+    rc=0
+    ok() { printf 'OK   %s\n' "$1"; }
+    bad() { printf 'FAIL %s\n' "$1"; rc=1; }
+
+    [ -x "$CREW_BIN" ] && ok "二进制存在：$CREW_BIN（$("$CREW_BIN" --version 2>&1 || true)）" || bad "二进制不存在：$CREW_BIN"
+    case "$RUN_CREW_HOME/" in "$RUN_DIR/tmp/"*) ok "CREW_HOME 在 run 目录下：$RUN_CREW_HOME" ;; *) bad "CREW_HOME 不在 run 目录下：$RUN_CREW_HOME" ;; esac
+    case "$RUN_HOME/" in "$RUN_DIR/tmp/"*) ok "HOME 是临时目录：$RUN_HOME" ;; *) bad "HOME 不在 run 目录下：$RUN_HOME" ;; esac
+    [ -x "$EXAMPLES_DIR/fake-hc" ] && [ -x "$EXAMPLES_DIR/fake-agent" ] && ok "假 hc / 假 agent 可执行" || bad "缺假外部程序：$EXAMPLES_DIR"
+
+    if kill -0 "$SERVE_PID" 2>/dev/null; then
+      now_start=$(awk '{print $22}' "/proc/$SERVE_PID/stat" 2>/dev/null || echo x)
+      cmdline=$(tr '\0' ' ' <"/proc/$SERVE_PID/cmdline" 2>/dev/null || true)
+      if [ "$now_start" = "$SERVE_START" ]; then ok "serve 进程还是启动时那个（pid $SERVE_PID）"; else bad "pid $SERVE_PID 已被复用，不是本次 serve"; fi
+      case "$cmdline" in *serve*--port*--no-open*) ok "cmdline 是 crew serve --port 0 --no-open" ;; *) bad "cmdline 不像本次 serve：$cmdline" ;; esac
+      envs=$(tr '\0' '\n' <"/proc/$SERVE_PID/environ" 2>/dev/null || true)
+      printf '%s\n' "$envs" | grep -qx "CREW_HOME=$RUN_CREW_HOME" && ok "serve 的 CREW_HOME 是本 run 的" || bad "serve 的 CREW_HOME 与 run.env 不一致"
+    else
+      bad "serve 进程不在了（pid $SERVE_PID）"
+    fi
+
+    MAIN_ROOT=${MAIN_ROOT:-$(dirname "$(git -C "$PROJECT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$PROJECT/.git")")}
+    meta=$(curl -sS -m 3 -H "X-Crew-Token: $TOKEN" "http://127.0.0.1:$PORT/api/meta" 2>&1 || true)
+    meta_root=$(printf '%s' "$meta" | sed -n 's/.*"project":{[^}]*"root":"\([^"]*\)".*/\1/p')
+    case "$meta_root" in
+      "$MAIN_ROOT"|"$PROJECT") ok "带 token 的 /api/meta 报的项目根是 $meta_root" ;;
+      "") bad "/api/meta 里没有 project.root：$(printf '%s' "$meta" | head -c 200)" ;;
+      *) bad "/api/meta 的项目根是 $meta_root，期望 $MAIN_ROOT（主仓库根）或 $PROJECT" ;;
+    esac
+    code=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/staff" 2>/dev/null || true)
+    [ "$code" = "401" ] && ok "不带 token 的 /api/staff 返回 401（token 校验生效）" || bad "不带 token 的 /api/staff 返回 $code，期望 401"
+    staff=$(curl -sS -m 3 -H "X-Crew-Token: $TOKEN" "http://127.0.0.1:$PORT/api/staff" 2>/dev/null || true)
+    case "$staff" in *'"alice"'*) ok "基线员工 alice 在列表里" ;; *) bad "/api/staff 里没有 alice" ;; esac
+    case "$staff" in *'"bob"'*) ok "基线员工 bob 在列表里" ;; *) bad "/api/staff 里没有 bob" ;; esac
+
+    if [ -f "$RUN_DIR/web.env" ]; then
+      # shellcheck disable=SC1091
+      ( set -a; . "$RUN_DIR/web.env"; set +a
+        if kill -0 "$WEB_PID" 2>/dev/null; then printf 'OK   网页驱动在跑（pid %s）\n' "$WEB_PID"; else printf 'FAIL 网页驱动记录存在但进程不在\n'; exit 1; fi ) || rc=1
+    else
+      printf 'INFO 网页驱动未启动（需要时先 web start）\n'
+    fi
+    [ "$rc" = 0 ] && printf 'doctor: 可以驱动\n' || printf 'doctor: 不要驱动这个实例，先修上面的 FAIL\n' >&2
+    exit "$rc"
+    ;;
+
+  cli)
+    load_run
+    [ $# -gt 0 ] || die "cli 后面要跟 crew 参数" "例如 crew-verify cli -- staff --json" 2
+    [ "${1:-}" = "--" ] && shift
+    set +e
+    ( cd "$PROJECT" && env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" \
+        CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
+        CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
+        CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
+        "$CREW_BIN" "$@" )
+    code=$?
+    set -e
+    exit "$code"
+    ;;
+
+  web)
+    load_run
+    [ -n "$NODE_BIN" ] || die "PATH 上没有 node" "装 Node.js 后再用网页驱动；CLI 部分不受影响"
+    # 只有 start 需要能加载 playwright；daemon 起来之后客户端只通过 HTTP 说话。
+    if [ "${1:-}" = start ] && [ -z "${PLAYWRIGHT_DIR:-}" ] && [ -z "${PLAYWRIGHT_PKG:-}" ]; then
+      die "没设置 PLAYWRIGHT_DIR（playwright 包所在目录）" "例如 PLAYWRIGHT_DIR=/path/to/node_modules/playwright crew-verify web start；不要往仓库里装 node_modules"
+    fi
+    set +e
+    env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" TMPDIR="$RUN_DIR/tmp" \
+      RUN_DIR="$RUN_DIR" URL="$URL" EVIDENCE="$EVIDENCE" CHROME="${CHROME:-}" \
+      PLAYWRIGHT_DIR="${PLAYWRIGHT_DIR:-}" PLAYWRIGHT_PKG="${PLAYWRIGHT_PKG:-}" \
+      "$NODE_BIN" "$SKILL_DIR/scripts/web.mjs" "$@"
+    code=$?
+    set -e
+    exit "$code"
+    ;;
+
+  path)
+    load_run
+    case "${1:-}" in
+      --run|"") printf '%s\n' "$RUN_DIR" ;;
+      --home) printf '%s\n' "$RUN_HOME" ;;
+      --crew-home) printf '%s\n' "$RUN_CREW_HOME" ;;
+      --evidence) printf '%s\n' "$EVIDENCE" ;;
+      --project) printf '%s\n' "$PROJECT" ;;
+      *) die "未知的 path 选项：$1" "可选 --run / --home / --crew-home / --evidence / --project" 2 ;;
+    esac
+    ;;
+
+  cat)
+    load_run
+    [ $# -eq 1 ] || die "cat 需要一个相对 CREW_HOME 的路径" "例如 crew-verify cat staff/alice/handoffs/<项目key>.md" 2
+    target=$(cd "$RUN_CREW_HOME" && realpath -m -- "$1")
+    case "$target/" in "$RUN_CREW_HOME/"*) ;; *) die "路径跑出 CREW_HOME：$1" "只允许读本次 run 的受管文件" ;; esac
+    cat -- "$target"
+    ;;
+
+  status)
+    load_run
+    printf 'run:      %s\n' "$RUN_DIR"
+    printf 'project:  %s\n' "$PROJECT"
+    printf 'serve:    %s\n' "$(mask_url "$URL")"
+    if kill -0 "$SERVE_PID" 2>/dev/null; then printf 'serve pid: %s（活着）\n' "$SERVE_PID"; else printf 'serve pid: %s（已退出）\n' "$SERVE_PID"; fi
+    if [ -f "$RUN_DIR/web.env" ]; then
+      # shellcheck disable=SC1091
+      ( set -a; . "$RUN_DIR/web.env"; set +a
+        if kill -0 "$WEB_PID" 2>/dev/null; then printf 'web:  pid %s（活着，127.0.0.1:%s）\n' "$WEB_PID" "$WEB_PORT"; else printf 'web:  pid %s（记录在，进程已退出）\n' "$WEB_PID"; fi )
+    else
+      printf 'web:  未启动\n'
+    fi
+    printf 'evidence: %s\n' "$EVIDENCE"
+    ;;
+
+  stop)
+    [ $# -eq 0 ] || die "stop 不接受其他参数：$*" "只用 --run-dir 或当前目录"
+    [ -f "${RUN_DIR_OVERRIDE:-$PWD}/run.env" ] || die "找不到 run.env，没有需要停的实例" "用 --run-dir 指到 run 目录"
+    load_run
+
+    if [ -f "$RUN_DIR/web.env" ] && [ -n "$NODE_BIN" ]; then
+      env -i PATH="$RUN_PATH" HOME="$RUN_HOME" TMPDIR="$RUN_DIR/tmp" RUN_DIR="$RUN_DIR" \
+        "$NODE_BIN" "$SKILL_DIR/scripts/web.mjs" stop >/dev/null 2>&1 || true
+    fi
+    rm -f "$RUN_DIR/web.env"
+
+    if kill -0 "$SERVE_PID" 2>/dev/null; then
+      now_start=$(awk '{print $22}' "/proc/$SERVE_PID/stat" 2>/dev/null || echo x)
+      envs=$(tr '\0' '\n' <"/proc/$SERVE_PID/environ" 2>/dev/null || true)
+      if [ "$now_start" != "$SERVE_START" ]; then
+        die "pid $SERVE_PID 已被别的进程复用，拒绝 kill" "手工确认后删掉 $RUN_DIR/run.env；证据仍在 $EVIDENCE" 1
+      fi
+      printf '%s\n' "$envs" | grep -qx "CREW_HOME=$RUN_CREW_HOME" || \
+        die "pid $SERVE_PID 的 CREW_HOME 不是本 run 的，拒绝 kill" "手工确认后删掉 $RUN_DIR/run.env；证据仍在 $EVIDENCE" 1
+      kill -TERM "$SERVE_PID" 2>/dev/null || true
+      for _ in $(seq 1 50); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 0.1; done
+      kill -0 "$SERVE_PID" 2>/dev/null && kill -KILL "$SERVE_PID" 2>/dev/null || true
+      printf 'crew-verify: 已停止 serve（pid %s）\n' "$SERVE_PID"
+    else
+      printf 'crew-verify: serve 已经不在（pid %s）\n' "$SERVE_PID"
+    fi
+
+    rm -rf "$RUN_DIR/tmp"
+    rm -f "$RUN_DIR/run.env"
+    printf 'crew-verify: 临时状态已删除；证据保留在 %s\n' "$EVIDENCE"
+    ;;
+
+  -h|--help|help) usage 0 ;;
+  *) usage ;;
+esac
