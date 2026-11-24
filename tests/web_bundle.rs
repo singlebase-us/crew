@@ -76,5 +76,9 @@ fn app_js_bundles_codemirror() {
         APP_JS.contains("crew-style-nonce"),
         "app.js 里应该读 style nonce 交给 EditorView.cspNonce"
     );
+    assert!(
+        APP_JS.contains("md-heading"),
+        "app.js 里应该有 Markdown 的语法高亮（HighlightStyle 的类名在 app.css 里）"
+    );
     assert!(!APP_CSS.is_empty(), "app.css 不能是空的");
 }

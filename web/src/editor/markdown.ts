@@ -7,8 +7,8 @@
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { markdownLanguage } from "@codemirror/lang-markdown";
+import { HighlightStyle, LanguageSupport, syntaxHighlighting } from "@codemirror/language";
 import { keymap } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { styleNonce } from "./nonce";
@@ -47,7 +47,9 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
     EditorView.clipboardInputFilter.of((text, state) => text.replace(/\r\n|\r|\n/g, state.lineBreak)),
     history(),
     EditorView.lineWrapping,
-    markdown({ base: markdownLanguage }),
+    // 不用 `markdown()`：它默认挂 lang-html / lang-css / lang-javascript 做代码块高亮，
+    // 多约 150 KB（PLAN §2）。阶段 0 只需要 Markdown 本身。
+    new LanguageSupport(markdownLanguage),
     syntaxHighlighting(markdownHighlight),
     EditorView.contentAttributes.of({ "aria-label": options.ariaLabel, spellcheck: "false" }),
     EditorState.readOnly.of(readOnly),
