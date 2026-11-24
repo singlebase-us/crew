@@ -41,14 +41,14 @@ export interface StaffPageProps {
 
 export function StaffPage(props: StaffPageProps) {
   const { detail } = props;
-  if (props.error !== null) {
-    return (
-      <div className="body">
-        <p>{props.error}</p>
-      </div>
-    );
-  }
   if (detail === null) {
+    if (props.error !== null) {
+      return (
+        <div className="body">
+          <p>{props.error}</p>
+        </div>
+      );
+    }
     return <div className="empty muted">{props.loading ? "加载中…" : "从左侧选一个员工。"}</div>;
   }
 
@@ -110,6 +110,7 @@ export function StaffPage(props: StaffPageProps) {
           </div>
         </div>
         <div className="meta">{meta}</div>
+        {props.error !== null ? <p className="finding err">{props.error}</p> : null}
         <LintWarn findings={own} />
         <div className="tabs" role="tablist">
           {TABS.map((tab) => (

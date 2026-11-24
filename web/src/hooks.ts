@@ -34,6 +34,10 @@ interface Snapshot<T> {
  * 换 key 的瞬间就把 data 和 etag 清掉：新响应回来之前，页面不能拿上一个员工的数据
  * 顶替（旧实现只加 `alive` 标记挡晚到的响应，挡不住这段窗口），也不能把旧 ETag
  * 带进下一个员工的写请求。
+ *
+ * 同一个 key 的重新载入（`reload()`）保留旧 data 和 etag：页面不闪回「加载中…」，
+ * 编辑器这类按数据挂载的组件不会重建（焦点、撤销栈都留在原处）。刷新失败时也只
+ * 填 `error`、留着旧数据，下一次成功刷新再覆盖。
  */
 export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
   const [state, setState] = useState<Snapshot<T>>({
@@ -55,7 +59,14 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
     }
     const controller = new AbortController();
     const aborted = (): boolean => controller.signal.aborted;
-    setState({ key, data: null, etag: null, error: null, loading: true });
+    const sameKey = (prev: Snapshot<T>): boolean => prev.key === key;
+    setState((prev) => ({
+      key,
+      data: sameKey(prev) ? prev.data : null,
+      etag: sameKey(prev) ? prev.etag : null,
+      error: null,
+      loading: true,
+    }));
     fn(controller.signal).then(
       (reply) => {
         if (aborted()) return;
@@ -64,13 +75,13 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
       (err: unknown) => {
         if (aborted()) return;
         const { message, hint } = explain(err);
-        setState({
+        setState((prev) => ({
           key,
-          data: null,
-          etag: null,
+          data: sameKey(prev) ? prev.data : null,
+          etag: sameKey(prev) ? prev.etag : null,
           error: hint ? `${message}（提示：${hint}）` : message,
           loading: false,
-        });
+        }));
       },
     );
     return () => controller.abort();
