@@ -1,0 +1,368 @@
+#!/usr/bin/env node
+// crew-verify 的网页驱动：一个常驻的 Playwright 会话 + 一次一个动作的客户端。
+//
+// 为什么常驻：一个用户流程是多步的（打开弹层 → 填表 → 提交 → 看提示），每个动作都新开浏览器
+// 会丢弹层和焦点，只能靠重新导航碰运气。这里把页面留在 daemon 里，客户端每条命令是一个动作。
+//
+// 为什么不用 npm 依赖入库：playwright 是仓库外的工具。用 PLAYWRIGHT_DIR（包所在目录，例如
+// .../node_modules/playwright）或 PLAYWRIGHT_PKG（模块名，默认解析）指定；CHROME 指定浏览器可执行文件。
+// daemon 只绑 127.0.0.1，每个请求都要 X-Verify-Token；它是本 run 的私有进程，stop 会先发 /quit。
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import crypto from "node:crypto";
+
+const SELF = new URL(import.meta.url).pathname;
+const RUN_DIR = process.env.RUN_DIR || "";
+const URL_ = process.env.URL || "";
+const EVIDENCE = process.env.EVIDENCE || (RUN_DIR ? path.join(RUN_DIR, "evidence") : "");
+const WEB_ENV = RUN_DIR ? path.join(RUN_DIR, "web.env") : "";
+const DEFAULT_TIMEOUT = 10_000;
+
+function die(msg, hint, code = 1) {
+  process.stderr.write(`web: ${msg}\n提示：${hint}\n`);
+  process.exit(code);
+}
+function usage(code = 2) {
+  process.stderr.write(`用法：crew-verify web <动作> [选项]
+
+  start [--headless=false]   起常驻浏览器会话（同一次 run 只起一个）
+  stop                       停掉会话
+  open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
+  click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS
+  fill --label 字段标签 --value 值 [--in 'dialog[open]'] | --selector CSS --value 值
+  select --label 字段标签 --value 值 | --selector CSS --value 值
+  type --selector CSS --value 文本 [--replace]   点击后输入（CodeMirror 用这个）
+  press --key 键名
+  wait --selector CSS | --text 子串 [--timeout 毫秒]
+
+  --in CSS 把 --name/--label 的查找范围限制在某个容器里（例如 'dialog[open]'、'.skill-card'），
+           页面上有同名按钮时用它消歧义。
+  text [--selector CSS]       打印可见文本（默认整页）
+  aria [--selector CSS] [--out 文件]   打印 ARIA 快照，可同时写进证据目录
+  toast                       打印 #toast-msg 的文本/class/role/hidden
+  console                     打印页面 console error / pageerror（应为空）
+  shot --out 文件 [--full]     截图；相对路径落在证据目录
+  eval --js '表达式'           逃生口：返回 JSON；优先用上面的稳定动作
+  url                         打印当前地址（token 已遮掉）
+
+  “证据目录” = crew-verify path --evidence；--out 相对路径按它解析。`);
+  process.exit(code);
+}
+
+function resolvePlaywright() {
+  const req = createRequire(import.meta.url);
+  const tries = [];
+  if (process.env.PLAYWRIGHT_PKG) tries.push(process.env.PLAYWRIGHT_PKG);
+  if (process.env.PLAYWRIGHT_DIR) tries.push(process.env.PLAYWRIGHT_DIR);
+  tries.push("playwright");
+  for (const t of tries) {
+    try {
+      return req(t);
+    } catch {
+      /* 试下一个 */
+    }
+  }
+  die("加载不了 playwright", `设置 PLAYWRIGHT_DIR=/path/to/node_modules/playwright（或 PLAYWRIGHT_PKG），不要往仓库里装 node_modules`);
+}
+
+function outPath(p) {
+  const abs = path.isAbsolute(p) ? p : path.join(EVIDENCE, p);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  return abs;
+}
+
+// ---- daemon ----
+async function daemon() {
+  if (!RUN_DIR || !URL_) die("daemon 缺 RUN_DIR/URL", "由 crew-verify web start 启动，不要手工运行 daemon");
+  const { chromium } = resolvePlaywright();
+  const launchOpts = { headless: process.env.HEADLESS !== "false" };
+  if (process.env.CHROME) launchOpts.executablePath = process.env.CHROME;
+
+  const browser = await chromium.launch(launchOpts);
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, colorScheme: "dark" });
+  const page = await context.newPage();
+  const events = [];
+  page.on("console", (m) => {
+    // 服务端没有 /favicon.ico，浏览器每次加载都会报一条 404；这是唯一允许的噪声。
+    if (/favicon/.test(m.location()?.url || "")) return;
+    if (m.type() === "error" || /Content Security Policy/i.test(m.text())) events.push(`console: ${m.text()}`);
+  });
+  page.on("pageerror", (e) => events.push(`pageerror: ${e.message}`));
+  page.on("response", (r) => {
+    if (r.status() >= 400 && !/favicon/.test(r.url())) events.push(`response ${r.status()} ${r.url().replace(/token=[^&]*/, "token=<redacted>")}`);
+  });
+  page.on("requestfailed", (r) => {
+    if (!/favicon/.test(r.url())) events.push(`requestfailed ${r.url()}`);
+  });
+  page.on("dialog", async (d) => {
+    events.push(`dialog(${d.type()}): ${d.message()}`);
+    await d.accept().catch(() => {});
+  });
+
+  await page.goto(URL_, { waitUntil: "load" });
+  await page.waitForSelector("#staff .row, #staff .note, main .empty, main .body", { timeout: DEFAULT_TIMEOUT });
+
+  const token = crypto.randomBytes(16).toString("hex");
+
+  const locator = (a) => {
+    if (a.selector) return page.locator(a.selector);
+    const root = a.in ? page.locator(a.in) : page;
+    if (a.label) {
+      // 弹层里的表单字段：label.field > span.lbl 是字段名，控件与它同级。
+      return root.locator(`.field:has(> .lbl:text-is("${a.label}")) :is(input,textarea,select)`);
+    }
+    if (a.name) return root.getByRole(a.role || "button", a.exact ? { name: a.name, exact: true } : { name: a.name });
+    die("这个动作需要 --selector、--label 或 --name", "用稳定句柄：data-name、字段标签、按钮/标签页的可访问名");
+  };
+
+  async function act(a) {
+    const timeout = Number(a.timeout || DEFAULT_TIMEOUT);
+    switch (a.action) {
+      case "open": {
+        await page.goto(a.url || URL_, { waitUntil: "load", timeout });
+        await page.waitForSelector("#staff .row, #staff .note, main .empty, main .body", { timeout });
+        return null;
+      }
+      case "click":
+        await locator(a).click({ timeout });
+        return null;
+      case "fill":
+        await locator(a).fill(String(a.value ?? ""), { timeout });
+        return null;
+      case "select":
+        await locator(a).selectOption(String(a.value), { timeout });
+        return null;
+      case "type": {
+        const l = locator(a);
+        await l.click({ timeout });
+        if (a.replace) await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.insertText(String(a.value ?? ""));
+        return null;
+      }
+      case "press":
+        await page.keyboard.press(a.key);
+        return null;
+      case "wait":
+        if (a.selector) await page.waitForSelector(a.selector, { timeout });
+        else await page.waitForFunction((t) => document.body.innerText.includes(t), a.text, { timeout });
+        return null;
+      case "text":
+        return await locator(a.selector ? a : { selector: "body" }).innerText({ timeout });
+      case "aria":
+        return await locator(a.selector ? a : { selector: "body" }).ariaSnapshot({ timeout });
+      case "shot": {
+        const file = outPath(a.out || die("shot 需要 --out", "例如 --out hire/after.png"));
+        await page.screenshot({ path: file, fullPage: Boolean(a.full) });
+        return file;
+      }
+      case "toast":
+        return await page.evaluate(() => {
+          const el = document.querySelector("#toast");
+          if (!el) return { missing: true };
+          return {
+            text: (document.querySelector("#toast-msg") || {}).textContent || "",
+            className: el.className,
+            role: el.getAttribute("role"),
+            live: el.getAttribute("aria-live"),
+            hidden: el.hidden,
+          };
+        });
+      case "console":
+        return events;
+      case "eval":
+        return await page.evaluate(a.js);
+      case "url":
+        return page.url().replace(/\?token=[^&]*/, "?token=<redacted>");
+      default:
+        die(`未知动作 ${a.action}`, "web --help 看可用动作");
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    const send = (code, obj) => {
+      res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(obj));
+    };
+    if (req.headers["x-verify-token"] !== token) return send(401, { error: "bad token" });
+    if (req.url === "/quit") {
+      send(200, { ok: true });
+      setTimeout(() => { browser.close().finally(() => process.exit(0)); }, 50);
+      return;
+    }
+    if (req.url !== "/act" || req.method !== "POST") return send(404, { error: "not found" });
+    let body = "";
+    req.on("data", (b) => { body += b; if (body.length > 1_000_000) req.destroy(); });
+    req.on("end", async () => {
+      let a;
+      try { a = JSON.parse(body); } catch { return send(400, { error: "bad json" }); }
+      try {
+        send(200, { ok: true, result: await act(a) });
+      } catch (e) {
+        send(500, { ok: false, error: String(e && e.message ? e.message : e) });
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  fs.writeFileSync(WEB_ENV, `WEB_PID=${process.pid}\nWEB_PORT=${port}\nWEB_TOKEN=${token}\n`, { mode: 0o600 });
+  const shutdown = () => { browser.close().finally(() => process.exit(0)); };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+
+// ---- client ----
+function readWebEnv() {
+  if (!WEB_ENV || !fs.existsSync(WEB_ENV)) die("网页驱动没在跑", "先 crew-verify web start");
+  const kv = Object.fromEntries(
+    fs.readFileSync(WEB_ENV, "utf8").split("\n").filter(Boolean).map((l) => {
+      const i = l.indexOf("=");
+      return [l.slice(0, i), l.slice(i + 1)];
+    }),
+  );
+  return kv;
+}
+
+async function call(env, action) {
+  const res = await fetch(`http://127.0.0.1:${env.WEB_PORT}/act`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Verify-Token": env.WEB_TOKEN },
+    body: JSON.stringify(action),
+  });
+  const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  if (!res.ok || data.ok === false) die(data.error || `HTTP ${res.status}`, "上一条命令可能把页面停在了意料之外的状态；用 web url / web text 看现在在哪");
+  return data.result;
+}
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+async function client(argv) {
+  const [sub, ...rest] = argv;
+  if (!sub) usage();
+  if (sub === "-h" || sub === "--help" || sub === "help") usage(0);
+
+  if (sub === "start") {
+    if (fs.existsSync(WEB_ENV)) {
+      const env = readWebEnv();
+      if (pidAlive(Number(env.WEB_PID))) {
+        process.stdout.write(`已有一个网页驱动在跑（pid ${env.WEB_PID}）\n`);
+        return;
+      }
+      fs.rmSync(WEB_ENV, { force: true });
+    }
+    const args = [];
+    let headless = true;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--headless=false") headless = false;
+      else args.push(rest[i]);
+    }
+    if (args.length) usage();
+    const log = fs.openSync(path.join(RUN_DIR, "web.log"), "a");
+    const child = spawn(process.execPath, [SELF, "daemon"], {
+      detached: true,
+      stdio: ["ignore", log, log],
+      env: { ...process.env, HEADLESS: headless ? "true" : "false" },
+    });
+    child.unref();
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(WEB_ENV)) {
+        const env = readWebEnv();
+        if (pidAlive(Number(env.WEB_PID))) {
+          process.stdout.write(`网页驱动已启动（pid ${env.WEB_PID}，127.0.0.1:${env.WEB_PORT}）\n`);
+          return;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    die("网页驱动 20 秒内没有就绪", `看 ${path.join(RUN_DIR, "web.log")} 的报错（常见：CHROME 路径不对、playwright 版本与浏览器不匹配）`);
+  }
+
+  if (sub === "stop") {
+    if (!fs.existsSync(WEB_ENV)) {
+      process.stdout.write("网页驱动没在跑\n");
+      return;
+    }
+    const env = readWebEnv();
+    const pid = Number(env.WEB_PID);
+    try {
+      await fetch(`http://127.0.0.1:${env.WEB_PORT}/quit`, { headers: { "X-Verify-Token": env.WEB_TOKEN } });
+    } catch {
+      /* 已经退出 */
+    }
+    for (let i = 0; i < 50 && pidAlive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+    if (pidAlive(pid)) {
+      // 只杀自己记录的那个进程：cmdline 必须还是本文件。
+      const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+      if (!cmd.includes("web.mjs")) die(`pid ${pid} 已不是网页驱动，拒绝 kill`, "手工确认后删掉 web.env");
+      process.kill(pid, "SIGKILL");
+    }
+    fs.rmSync(WEB_ENV, { force: true });
+    process.stdout.write("网页驱动已停止\n");
+    return;
+  }
+
+  const env = readWebEnv();
+  if (!pidAlive(Number(env.WEB_PID))) die("网页驱动记录存在但进程已退出", "crew-verify web start 重新起一个；不要复用旧 web.env");
+
+  const take = (name, { bool = false } = {}) => {
+    const i = rest.indexOf(name);
+    if (i < 0) return undefined;
+    if (bool) { rest.splice(i, 1); return true; }
+    const v = rest[i + 1];
+    if (v === undefined) die(`${name} 需要值`, "看 web --help");
+    rest.splice(i, 2);
+    return v;
+  };
+  const a = { action: sub === "goto" ? "open" : sub };
+  a.selector = take("--selector");
+  a.in = take("--in");
+  a.name = take("--name");
+  a.role = take("--role");
+  a.exact = take("--exact", { bool: true });
+  a.label = take("--label");
+  a.value = take("--value");
+  a.key = take("--key");
+  a.text = take("--text");
+  a.url = take("--url");
+  a.out = take("--out");
+  a.full = take("--full", { bool: true });
+  a.replace = take("--replace", { bool: true });
+  a.js = take("--js");
+  const t = take("--timeout");
+  if (t !== undefined) a.timeout = Number(t);
+  if (rest.length) die(`多余的参数：${rest.join(" ")}`, "检查有没有把值拆成两个词；带空格的值要加引号");
+
+  if (sub === "shot" && !a.out) die("shot 需要 --out", "例如 --out hire/after.png");
+  const needHandle = new Set(["click", "fill", "select", "type"]);
+  if (needHandle.has(sub) && !a.selector && !a.name && !a.label) die(`${sub} 需要 --selector / --name / --label`, "用稳定句柄，别用坐标或 tab 顺序");
+  if ((sub === "fill" || sub === "select" || sub === "type") && a.value === undefined) die(`${sub} 需要 --value`, "看 web --help");
+  if (sub === "wait" && !a.selector && !a.text) die("wait 需要 --selector 或 --text", "等可见状态，不要 sleep");
+  if (sub === "eval" && !a.js) die("eval 需要 --js", "优先用稳定动作；eval 只用于读状态");
+
+  const result = await call(env, a);
+  if (sub === "aria" && a.out) {
+    const file = outPath(a.out);
+    fs.writeFileSync(file, result);
+    process.stdout.write(`${file}\n`);
+    return;
+  }
+  if (sub === "text" || sub === "aria") {
+    process.stdout.write(String(result));
+    if (!String(result).endsWith("\n")) process.stdout.write("\n");
+    return;
+  }
+  if (result !== null && result !== undefined) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  else process.stdout.write("ok\n");
+}
+
+if (process.argv[2] === "daemon") {
+  daemon().catch((e) => die(String(e && e.stack ? e.stack : e), "daemon 启动失败；看 web.log"));
+} else {
+  client(process.argv.slice(2)).catch((e) => die(String(e && e.message ? e.message : e), "看 web --help"));
+}

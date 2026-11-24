@@ -1,0 +1,43 @@
+# 员工列表与员工页
+
+用户在主界面看到“这个目录里有哪些员工”，点进一个员工看他的档案、记忆、日志、交接；有 lint 问题时详情页顶部会出警告条。这是 crew 的落地页，也是进入其他功能的地方。
+
+## Sub-features
+
+- `staff-list` 左侧列出可用员工（名字 + 头衔），并显示“在岗 (N)”的实例数。
+- `staff-search` 顶栏搜索框按名字/头衔过滤列表。
+- `staff-select` 点一行进入员工页，地址变成 `#staff/<name>`。
+- `staff-tabs` 员工页有档案、记忆、日志、交接四个标签（记忆、日志带计数）；lint 不占标签，有问题时详情页顶部出警告条（见 `lint.md`）。
+- `staff-lint-mark` 有 lint 问题的员工在左栏行末带一个 `▲`（`title` 是问题数）。
+- `staff-profile-edit` “编辑 profile” 弹层改 profile.toml 的字段（不碰 PROFILE.md）。
+- `staff-cli` `crew staff` 列员工，`crew staff <name> --json` 看单个员工的完整字段。
+
+## How to get to it (user POV)
+
+- 网页：打开 serve 地址，左侧“员工 (N)”列表；顶栏搜索框；点行进入员工页。
+- CLI：`crew staff`、`crew staff <name> --json`。
+
+## Driving it with crew-verify
+
+Preconditions:
+
+- 本 run 由 `crew-verify launch` 建立，`crew-verify doctor` 全绿（基线员工 `alice`、`bob`）。
+- 网页驱动已 `crew-verify web start`。
+
+- **看列表。** 打开页面。跑 `crew-verify web open` 与 `crew-verify web text --selector '#staff'`。文本里出现 `alice` / `验证样例员工` 与 `bob` / `lint 样例员工`。
+- **CLI 同一事实。** 跑 `crew-verify cli -- staff --json`。数组里两个对象，含 `agent`、`scope`、`title`、`memory_entries`；退出码 0。
+- **搜索过滤。** 在搜索框输入 `ali`。跑 `crew-verify web fill --selector '#search' --value 'ali'`，再 `crew-verify web eval --js "Array.from(document.querySelectorAll('#staff .row')).map(r=>r.dataset.name)"`。结果只有 `["alice"]`；清空搜索后恢复两行。
+- **进入员工页。** 点 `alice` 那行。跑 `crew-verify web click --selector '#staff .row[data-name="alice"]'` 与 `crew-verify web text --selector 'main .head'`。标题是 `alice · 验证样例员工`，meta 行含 `pi`、`scope global`、`记忆 0 条`；`crew-verify web url` 是 `#staff/alice`（token 已遮掉）。
+- **标签页。** 依次点四个标签。跑 `crew-verify web click --role tab --name '档案'`、`… --name '记忆'`、`… --name '日志'`、`… --name '交接'`。每次正文切到对应内容（档案/交接是 CodeMirror 编辑器，记忆是输入框 + 条目表，日志是变更表）。没有 lint 标签。
+- **lint 标记（顺带确认）。** `bob` 行末有 `▲`、`alice` 没有：跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\"bob\"]').innerText"`。
+- **改档案字段。** 点头衔、改值、保存。跑 `crew-verify web click --name '编辑 profile' --exact`、`crew-verify web fill --label '头衔' --value '验证样例员工（改）' --in 'dialog[open]'`、`crew-verify web click --name '保存' --exact --in 'dialog[open]'`。toast 是 `profile.toml 已保存`。
+- **确认落盘。** 跑 `crew-verify cli -- staff alice --json`。`title` 变成 `验证样例员工（改）`。
+- **证据。** `crew-verify web shot --out staff/page.png`，把上面两条命令的输出 `tee` 到 `evidence/logs/staff.log`。
+
+## Gotchas
+
+- 弹层里的“保存”和文档标签页的 `#save-btn` 同名；不加 `--in 'dialog[open]'` 会命中两个而报 strict violation。
+- “编辑 profile”保存会**重写整个 profile.toml**，手写注释不保留（弹层里也这么写）。要保留注释就改 `PROFILE.md` 之外的字段时用 `crew hire --from` 或手写文件后 `crew lint`。
+- 网页的员工详情在进入员工页时抓取一次；用 CLI 改了某个员工后，页面不会自动刷新，要 `crew-verify web open` 重新加载（或重新点行）。
+- `crew staff` 只列“当前目录可用”的员工：`scope = project` 且 projects 不匹配这个目录的员工不会出现。验证时从 run 的项目根（默认仓库根）启动。
+- 左侧“在岗 (N)”来自 `/api/instances`，假 hc 下通常是 0 与“没有在岗实例”，这不是故障。
