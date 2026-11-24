@@ -1,0 +1,69 @@
+# crew-rs 常用命令的入口。命令本身以 AGENTS.md 和 docs/PLAN.md 为准，这里只是简写。
+# 不提供 install：Python 版 crew 还在 PATH 上，切换前不 cargo install（AGENTS.md「与 Python 版共存」）。
+
+CARGO ?= cargo
+WIN_TARGET := x86_64-pc-windows-gnu
+WIN_LINKER := x86_64-w64-mingw32-gcc
+
+.DEFAULT_GOAL := help
+.PHONY: help build release examples fmt fmt-check clippy test check \
+        win-clippy win-test win-e2e e2e serve \
+        desktop-check desktop-win vendor clean
+
+help: ## 列出所有目标
+	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+
+build: ## 调试构建 target/debug/crew
+	$(CARGO) build
+
+release: ## 发布构建 target/release/crew
+	$(CARGO) build --release
+
+examples: ## 构建假 hc、假 agent（集成测试依赖它们）
+	$(CARGO) build --examples
+
+fmt: ## 格式化
+	$(CARGO) fmt
+
+fmt-check: ## 检查格式
+	$(CARGO) fmt --check
+
+clippy: ## 静态检查（警告即失败）
+	$(CARGO) clippy --all-targets -- -D warnings
+
+# 先构建 examples：单跑集成测试时假程序缺失会 panic，改过的假程序也可能还是旧的。
+test: examples ## 全部测试
+	$(CARGO) test
+
+check: fmt-check clippy test ## 提交前必须通过的三条检查
+
+win-clippy: ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
+	$(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings
+
+win-test: ## 在原生 Windows 上跑全部测试（耗时长）
+	bash scripts/win-test.sh
+
+win-e2e: ## 原生 Windows 上真实 hc + 假 agent 联调
+	bash scripts/win-e2e.sh
+
+e2e: examples ## Linux 上真实 hc + 假 agent 联调
+	bash scripts/e2e-run.sh
+
+# 用临时 CREW_HOME，不碰真实的 ~/.crew。
+serve: build ## 用临时 CREW_HOME 起本地网页
+	CREW_HOME=$$(mktemp -d) target/debug/crew serve
+
+desktop-check: ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
+	$(CARGO) fmt --check -p crew-desktop
+	$(CARGO) clippy -p crew-desktop --all-targets -- -D warnings
+	$(CARGO) test -p crew-desktop
+
+desktop-win: ## 交叉编译 Windows 版桌面外壳
+	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
+	  $(CARGO) build -p crew-desktop --target $(WIN_TARGET)
+
+vendor: ## 重新生成 web/vendor（需要 npm，会联网）
+	bash scripts/vendor-codemirror.sh
+
+clean: ## 清理构建产物
+	$(CARGO) clean
