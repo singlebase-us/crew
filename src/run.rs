@@ -9,7 +9,7 @@
 //! 原生 Windows 上另有命令行预算（[`check_cmdline_budget`]）：要用最终的实例名拼 argv，
 //! 所以在查询在线终端名之后、写提示文件和调 hc 之前。
 
-use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, claude, pi};
+use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, Session, claude, pi};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -46,7 +46,16 @@ pub struct Request {
     pub name: Option<String>,
     /// `--dry-run`：只打印 argv。原生 Windows 上提示文件按 `dry` 类写入和清理（PLAN §3.6）。
     pub dry_run: bool,
+    /// `crew revive`（PLAN §4.15）：接回这个会话。有值时是派活模式（`task` 必须为 `None`），
+    /// 首条消息是固定的 [`REVIVE_MESSAGE`]。
+    pub resume: Option<Session>,
 }
+
+/// `crew revive` 上岗的首条消息（PLAN §4.15）。
+pub const REVIVE_MESSAGE: &str = "机器或 WSL 重启后恢复上岗（crew revive）：接着之前的任务做。先 git status 看进度，回报地址以系统提示里的为准。";
+
+/// hc label：预设或接回的会话 ID（PLAN §4.15）。
+pub const SESSION_LABEL: &str = "crew.session";
 
 /// 上岗方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +140,8 @@ pub struct Plan {
     pub prompt_file: Option<PathBuf>,
     /// 做计划时的平台（[`Environment::os`]），决定 `--dry-run` 的输出形状。
     pub os: &'static str,
+    /// 预设或接回的会话 ID（PLAN §4.15）；前台交互、codex 新上岗、`resume --last` 时为 `None`。
+    pub session: Option<String>,
 }
 
 /// `--dry-run` 要打印的内容（PLAN §3.4、§4.11 第 2 项）；CLI 只负责格式化。
@@ -168,6 +179,8 @@ pub struct Outcome {
     /// 原样转发 hc 的 `first_message.sent`；`None` 表示 hc 没有跟踪首条消息。
     pub sent: Option<bool>,
     pub prompt_bytes: usize,
+    /// 同 [`Plan::session`]。
+    pub session: Option<String>,
 }
 
 /// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
@@ -217,7 +230,13 @@ pub fn plan(
             "从 args 里删掉它（模型用 model 字段，skill 用 skills 字段），然后运行 crew lint",
         ));
     }
-    let interactive = req.task.is_none();
+    if req.resume.is_some() && req.task.is_some() {
+        return Err(Error::usage(
+            "恢复上岗用固定的恢复说明作首条消息，不接受任务文件",
+            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+        ));
+    }
+    let interactive = req.task.is_none() && req.resume.is_none();
     if interactive && (req.report_to.is_some() || req.name.is_some()) {
         return Err(Error::usage(
             "--report-to 和 --name 只用于派活模式，不带 --task 的前台交互模式不接受它们",
@@ -341,10 +360,19 @@ pub fn plan(
             interactive,
         })
     };
-    let first_message = task
-        .as_ref()
-        .map(|(path, text)| prompt::first_message(path, text))
-        .transpose()?;
+    let first_message = match (&task, &req.resume) {
+        (Some((path, text)), _) => Some(prompt::first_message(path, text)?),
+        (None, Some(_)) => Some(REVIVE_MESSAGE.to_owned()),
+        (None, None) => None,
+    };
+    // 派活时 pi、claude 预设会话 ID，`crew revive` 靠它接回（PLAN §4.15）。前台交互不加：不经 hc，revive 管不到。
+    let session = match &req.resume {
+        Some(resume) => Some(resume.clone()),
+        None if !interactive && kind.presets_session() => {
+            Some(Session::Fresh(crate::random::uuid_v4()?))
+        }
+        None => None,
+    };
 
     // 先用基础实例名组装一次，超限等错误在查询 hc 之前就暴露出来。
     let base = explicit_name
@@ -389,6 +417,7 @@ pub fn plan(
             claude_plugin_dir: plugin_dir,
             mcp: &mcp_servers,
             pi_extension,
+            session: session.as_ref(),
         };
         let launch = agent::launch(&profile, &prompt, &ctx)?;
         check_cmdline_budget(
@@ -467,15 +496,22 @@ pub fn plan(
             &mut warnings,
         )?;
     }
-    let dispatch = (!interactive).then(|| Dispatch {
-        name: instance.clone(),
-        cwd: project.cwd().to_path_buf(),
-        labels: vec![
+    let session_id = session.as_ref().and_then(Session::id).map(str::to_owned);
+    let dispatch = (!interactive).then(|| {
+        let mut labels = vec![
             ("crew".to_owned(), "1".to_owned()),
             ("crew.staff".to_owned(), staff.to_string()),
             ("crew.project".to_owned(), project.key().to_owned()),
-        ],
-        caller: env.hc_terminal_id.clone(),
+        ];
+        if let Some(id) = &session_id {
+            labels.push((SESSION_LABEL.to_owned(), id.clone()));
+        }
+        Dispatch {
+            name: instance.clone(),
+            cwd: project.cwd().to_path_buf(),
+            labels,
+            caller: env.hc_terminal_id.clone(),
+        }
     });
     let target = match target(env.os, dispatch, launch) {
         Ok(target) => target,
@@ -494,6 +530,7 @@ pub fn plan(
         warnings,
         prompt_file,
         os: env.os,
+        session: session_id,
     })
 }
 
@@ -737,6 +774,7 @@ pub fn launch(plan: &Plan) -> Result<Outcome> {
         cwd: plan.cwd.clone(),
         sent: result.sent(),
         prompt_bytes: plan.prompt_bytes,
+        session: plan.session.clone(),
     })
 }
 
@@ -940,6 +978,7 @@ mod tests {
             warnings: Vec::new(),
             prompt_file: None,
             os,
+            session: None,
         }
     }
 

@@ -213,6 +213,63 @@ fn list_all_terminals_with(program: &Path, envs: &[(&str, &str)]) -> Result<Valu
     list_args_with(program, &["ls", "--json", "--all"].map(str::to_owned), envs)
 }
 
+/// `hc get <addr> --json` 里 `crew revive` 用到的字段（PLAN §4.15）。已结束的终端也保留这些。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TerminalInfo {
+    pub address: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub created_ms: Option<i64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// hc 0.1.21 的 `hc get` 给出 `{键: 值}`；没有 label 时可能是 `null`。
+    #[serde(default)]
+    pub labels: Option<serde_json::Map<String, Value>>,
+}
+
+impl TerminalInfo {
+    pub fn label(&self, key: &str) -> Option<&str> {
+        self.labels.as_ref()?.get(key)?.as_str()
+    }
+}
+
+/// 一个终端的详情（含已结束的）：`hc get <addr> --json`。
+pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
+    get_terminal_with(&program(), address, &[])
+}
+
+fn get_terminal_with(program: &Path, address: &str, envs: &[(&str, &str)]) -> Result<TerminalInfo> {
+    let args = ["get", address, "--json"].map(str::to_owned);
+    let value = parse_last_json_line(&invoke(program, &args, envs)?)?;
+    serde_json::from_value(value).map_err(|e| {
+        Error::external(
+            format!("hc get {address} 的 JSON 结果无法解析：{e}"),
+            "确认 hc 版本与 herdr-core 匹配；用 hc get <地址> --json 检查输出",
+        )
+    })
+}
+
+/// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。
+pub fn set_labels(address: &str, labels: &[(&str, &str)]) -> Result<()> {
+    set_labels_with(&program(), address, labels, &[])
+}
+
+fn set_labels_with(
+    program: &Path,
+    address: &str,
+    labels: &[(&str, &str)],
+    envs: &[(&str, &str)],
+) -> Result<()> {
+    let mut args = vec!["label".to_owned(), address.to_owned()];
+    args.extend(labels.iter().map(|(k, v)| format!("{k}={v}")));
+    invoke(program, &args, envs).map(|_| ())
+}
+
 fn list_crew_instances_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
     list_labeled_with(program, "crew=1", envs)
 }
@@ -766,6 +823,39 @@ mod tests {
         assert_eq!(
             String::from_utf8_lossy(&bytes),
             "ls\0--json\0--label\0crew=1\0__CALL__\0"
+        );
+    }
+
+    #[test]
+    fn get_and_label_argv() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let get_dir = dir.path().join("get");
+        std::fs::create_dir(&get_dir).unwrap();
+        std::fs::write(
+            get_dir.join("t10.json"),
+            r#"{"address":"t10","name":"scout-gui","argv":["/usr/bin/env","CREW_STAFF=scout","/n/pi"],"cwd":"/w/repo","created_ms":1795510800000,"reason":"stopped_by_restart","labels":{"crew.staff":"scout","crew.session":"x"},"turn":3}"#,
+        )
+        .unwrap();
+        let envs = [
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_GET_DIR", get_dir.to_str().unwrap()),
+        ];
+        let info = get_terminal_with(&fake_hc(), "t10", &envs).unwrap();
+        assert_eq!(info.name.as_deref(), Some("scout-gui"));
+        assert_eq!(info.argv, ["/usr/bin/env", "CREW_STAFF=scout", "/n/pi"]);
+        assert_eq!(info.cwd.as_deref(), Some("/w/repo"));
+        assert_eq!(info.created_ms, Some(1_795_510_800_000));
+        assert_eq!(info.reason.as_deref(), Some("stopped_by_restart"));
+        assert_eq!(info.label("crew.staff"), Some("scout"));
+        assert_eq!(info.label("crew.revived"), None);
+        let err = get_terminal_with(&fake_hc(), "t11", &envs).unwrap_err();
+        assert_eq!(err.exit_code(), 3);
+        set_labels_with(&fake_hc(), "t10", &[("crew.revived", "t12")], &envs).unwrap();
+        let bytes = std::fs::read(&log).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "get\0t10\0--json\0__CALL__\0get\0t11\0--json\0__CALL__\0label\0t10\0crew.revived=t12\0__CALL__\0"
         );
     }
 

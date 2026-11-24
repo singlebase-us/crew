@@ -206,10 +206,12 @@ crew run <staff> [--cwd DIR] [--dry-run] [--json]      # 前台交互模式
 
 ```
 hc run --bg --json --name <instance> --cwd <dir> \
-  --label crew=1 --label crew.staff=<s> --label crew.project=<key> -- \
+  --label crew=1 --label crew.staff=<s> --label crew.project=<key> [--label crew.session=<id>] -- \
   env PATH=<调用方 PATH> CREW_HOME=<abs> CREW_STAFF=<s> [PI_PROGRAM_STATUS=1] \
   <agent 绝对路径> <适配层参数...> <profile.args...> [--] <首条消息>
 ```
+
+- **会话 ID**（§4.15）：派活模式下 pi、claude 由 crew 预先生成一个 UUID v4，作为 argv 的头两个参数 `--session-id <id>` 传给 agent，并打 label `crew.session=<id>`；`crew revive` 靠它把员工接回原会话。codex 不能预设会话 ID，不加参数也不打这个 label。前台交互模式不加（员工就在用户眼前，不经 hc，revive 也管不到）。
 
 - `<instance>` 默认是 `<staff>-<项目根 basename>`，把字符规整成 `[a-z0-9_-]` 后截到 32 个字符。如果和 `hc ls --json` 里在线终端的名字重复，就依次追加 `-2`、`-3`。
 - agent 二进制按调用方的 PATH 解析成绝对路径。测试和联调时可以用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 覆盖，hc 用 `CREW_HC` 覆盖。
@@ -224,12 +226,13 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
 | 额外 MCP（§3.5） | `-e <生成的扩展文件>` | 并入同一个 `--mcp-config` | `-c mcp_servers.<名字>.command=…` 等 |
 | 首条消息 | `-- <msg>` | `<msg>` | `<msg>` |
+| 会话（派活，§4.15） | `--session-id <id>`；恢复：`--session <id>` | `--session-id <id>`；恢复：`--resume <id>` | 不预设；恢复：子命令 `resume <id>`（找不到会话时 `resume --last`） |
 
 - pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
 - claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
 - `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）；所有平台还拒绝 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
 - `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。`cache/` 下的 claude 插件目录和 pi 扩展文件仍照常生成（没有要传的 skill 或额外 MCP 时删掉旧的），以便 argv 里的路径真实存在。Linux / macOS 上输出形状不变。原生 Windows 上：dry-run 也写提示文件（§3.6），打印出的内容里是它的路径；派活模式的 stdout 为两行——`<hc 绝对路径> connect` 和 `terminal.run` 请求的单行 JSON（就是 crew 实际发出的那一行），`--json` 为 `{"hc": [<hc 绝对路径>, "connect"], "method": "terminal.run", "params": {…}}`；前台模式为一行 `K=V … <argv…>`（按 Windows 命令行规则加引号），`--json` 为 `{"argv": […], "env": {…}, "cwd": "…"}`。hc 绝对路径取 `CREW_HC`，否则在 PATH 上找 `hc.exe`。
-- 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes}`。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
+- 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes, session}`（`session` 是预设的会话 ID，codex 为 `null`；§4.15 新增）。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
 
 ### 3.5 员工的额外 MCP（追加式）
 
@@ -315,6 +318,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | W1 | crew 库原生 Windows 移植（§4.11）：W1a Windows 编译与测试基础 → W1b 系统提示文件 → W1c 环境变量走 `hc connect` → W1d 命令行预算与 codex；Linux / macOS 行为不变 | W0 | 与 D1 的 Linux / WSL 部分并行 |
 | D1 | `desktop/` Tauri 外壳：本机模式 + WSL 模式（§4.12） | S1；Windows 本机模式还依赖 W1 | Linux / WSL 模式现在就能做 |
 | SK | 安装 crew 自带的 skill（§4.13，DESIGN 第 18 条）：SK1 库 → SK2 `crew skills` → SK3 网页 | S2（SK3）；原生 Windows 的测试用 W1a 的 `scripts/win-test.sh` | 与 W1b–W1d、D1 并行 |
+| RV | `crew revive`：机器 / WSL 重启后把员工接回原会话（§4.15） | P3 | 与其他阶段独立 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
 
@@ -1186,6 +1190,90 @@ desktop/ui/                同一个 pnpm 项目的第二入口
 
 占位策略：阶段 0 里除「员工列表 → 档案标签（只读）」外的页面都是占位组件（各自一个文件，带页面标题与「第 1 阶段实现」提示），`web/src/api/` 已把对应接口与类型备齐，第 1 阶段只需接上。
 
+### 4.15 RV：`crew revive`（机器 / WSL 重启后接回原会话）
+
+用户 2026-11-24 的需求：Windows 或 WSL 重启会结束 hc core 下的全部进程（`hc server restart` 不会），终端变成 `reason: stopped_by_restart`；agent 的对话记录还在磁盘上，但员工要 Commander 手工重开、手写恢复说明。`crew revive` 把这些员工用原员工、原 cwd、原实例名重新上岗，并接回原来的会话。
+
+#### 实测（hc 0.1.21，2026-11-24）
+
+- 已结束终端的 `hc get <t> --json` 保留 `argv`、`cwd`、`name`、`created_ms`、`labels`（含 `crew.staff`、`crew.project` 和自定义 label）；`hc ls --all --json` 只有 `reason`，没有 `labels`、`argv`。
+- 已结束终端可以 `hc label <t> k=v`（打上后 `hc get` 能读到）。
+- 已结束终端不占名字：同名的新终端可以 `hc run --name`。
+- `stopped_by_restart` 可以在私有 `HC_SESSION` + 临时 XDG 下复现：`kill -9` 该 session 的 holder 和 core（以及子进程），下一条 hc 命令自动拉起 core 后，原来的 live 终端都变成 `stopped_by_restart`。`hc kill` 得到的是 `killed`，不能用来模拟。
+
+#### 会话 ID 存在哪
+
+存在 hc 的 label `crew.session=<id>` 上（`crew run` 打，§3.4）。不写 `~/.crew`、不写项目仓库（DESIGN 第 4、10 条）；终端被 `hc rm` 之后就无从恢复，这正是想要的语义。Linux / macOS 上 argv 里也有 `--session-id <id>`，label 缺失时（例如被人手工删了）从 argv 取（只在 `src/agent/` 里认参数名）。
+
+| | 上岗（`crew run` 派活） | 会话文件（revive 检查是否存在） | 恢复 |
+|---|---|---|---|
+| pi | `--session-id <uuid>` | `~/.pi/agent/sessions/*/<时间>_<id>.jsonl` | `--session <id>` |
+| claude | `--session-id <uuid>` | `~/.claude/projects/*/<id>.jsonl` | `--resume <id>` |
+| codex | 不能预设，不加参数、不打 label | 在 revive 时找：`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` 首行 `session_meta` 的 `cwd` 等于原 cwd、`timestamp` 落在 `[created_ms − 5 s, created_ms + 10 min]` 里的最早一个 | 子命令 `resume <id>`；找不到时退到 `resume --last`（codex 默认只在同 cwd 里找），输出里注明 |
+
+- UUID v4 由 crew 自己生成（随机源同 `crew serve` 的 token：unix 读 `/dev/urandom`，Windows 用 `BCryptGenRandom`，从 `serve::token` 挪到新模块 `src/random.rs`），不引入 uuid crate。
+- `crew run` 的 `--json` 加 `session` 字段（codex 为 `null`）；前台交互模式不加会话参数（不经 hc，revive 管不到）。
+- `profile.args` 里再禁止 `--session-id`、`--session`、`--resume`、`--continue`、`--no-session`（和适配层的会话参数冲突），lint 一并报告。
+- 已知限制：不跟随 `PI_CODING_AGENT_SESSION_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME` 等目录覆盖变量（同 DESIGN 第 11 条的写死目录）；本功能之前上岗的 pi、claude 员工没有会话 ID，revive 报「找不到会话」，只能 `crew run` 新开。
+
+#### 命令
+
+```
+crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--json]
+```
+
+1. **发现**：`hc ls --json --all` 取 `reason == stopped_by_restart` 且不是远端地址（`is_remote_address`）的终端，逐个 `hc get <地址> --json`。员工名取 label `crew.staff`，没有时取 argv 里的 `CREW_STAFF=<名字>`（Linux / macOS 的 env 包装）；都没有的不是 crew 员工，忽略。带 label `crew.revived` 的已经恢复过，忽略。同一实例名有多个候选时只取 `created_ms` 最大的那个，其余忽略（它们之后又上过岗）。
+2. **判定**每个候选的状态：
+   - `live`：hc 里已有同名在线终端，跳过（提示：已在岗，用 hc read 看它）；
+   - `no_session`：pi、claude 没有会话 ID 或会话文件不存在 → 不能恢复（提示：用 crew run 新开）；
+   - `ready`：可以恢复；codex 找不到会话文件时也是 `ready`，`session` 为 `null`、`resume` 为 `last`。
+3. **不带 `--all`、也不带名字**：只列出，什么都不启动，按实例名排序。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。只列出时总是 exit 0，`no_session` 的提示写 stderr（第 6 条的失败退出码只在真正上岗时适用）。
+4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗；名字（实例名或旧地址）不在候选里时 exit 1 并提示 `crew revive` 查看可恢复的列表。上岗走 `crew run` 的同一套 `run::plan`：员工、cwd 取原终端的，实例名用原名（显式 `--name`），系统提示**重新生成**（当前档案、记忆、交接；回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明：
+
+   > 机器或 WSL 重启后恢复上岗（crew revive）：接着之前的任务做。先 git status 看进度，回报地址以系统提示里的为准。
+
+   argv 在 §3.4 的基础上把会话参数换成恢复参数（上表），新终端照常打 `crew`、`crew.staff`、`crew.project` label，会话 ID 已知时再打 `crew.session=<id>`（codex 找到的 ID 也打，下次 revive 直接用）。
+5. **防重复**：上岗成功后 `hc label <旧地址> crew.revived=<新地址>`。不 `hc rm` 旧终端：保留屏幕快照，出问题时还能看。打 label 失败只警告（新员工已经在岗；下次 revive 会因同名在线而跳过它）。
+6. 一个候选失败（`no_session`、plan 拒绝、hc 失败）不影响其他候选；最后有任何失败 exit 1（hc 失败时 exit 3）。`live` 跳过不算失败。`--dry-run`：照常发现和判定，打印每个候选的 `hc run` argv（同 `crew run --dry-run`），不启动、不打 label。
+
+`--json`（列出与上岗共用一个结构，结构变化视为接口变更）：
+
+```json
+{"terminals": [{"address": "t10n", "instance": "scout-gui", "staff": "scout", "agent": "pi",
+  "cwd": "/home/u/repo", "session": "<id 或 null>", "resume": "id|last|null",
+  "status": "ready|live|no_session|started|failed",
+  "new_address": "t12 或 null", "error": "失败原因或 null"}]}
+```
+
+`--dry-run --json` 是 `{"terminals": [{…同上…, "argv": [...]}]}`。
+
+#### 代码
+
+- `src/random.rs`：`bytes::<N>()`、`uuid_v4()`；`serve::token` 改用它。
+- `src/agent/`：`Session { Fresh(id) | Resume(id) | ResumeLast }` 进 `Ctx`；pi、claude、codex 各自拼参数；`agent::session_from_argv`、`AgentKind::presets_session`、`AgentKind::session_file`、`codex::find_session`。
+- `src/hc.rs`：`get_terminal(addr)`（`hc get <addr> --json`）、`set_labels(addr, &[(k, v)])`（`hc label <addr> k=v…`）。
+- `src/run.rs`：`Request.resume: Option<Session>`（有值时是派活模式，首条消息用固定的恢复说明）；派活时为 pi、claude 生成会话 ID；`Plan`、`Outcome` 加 `session`。
+- `src/revive.rs`：发现、判定、逐个上岗、打 label；`src/cli/revive.rs` 只做参数和输出。
+- 假 hc：`get <addr>` 输出 `$FAKE_HC_GET_DIR/<addr>.json`（没有时 exit 1）；`ls` 带 `--all` 时才输出 `$FAKE_HC_LS_ALL_REPLY`（和真实 hc 一致：不带 `--all` 只列在线终端）。
+
+#### 验收测试
+
+- 单元：`random::tests::uuid_v4_format`；`agent::pi::tests::session_args`、`agent::claude::tests::session_args`、`agent::codex::tests::resume_args`（完整 argv，含 `resume --last`）；`agent::tests::session_from_argv_reads_pi_and_claude`；`agent::tests::session_file_lookup`（pi、claude 按文件名找）；`agent::codex::tests::find_session_by_cwd_and_time`（cwd 不同、时间窗外的不算，取最早的）；`hc::tests::get_and_label_argv`；`revive::tests::newest_candidate_per_name`。
+- 集成（`tests/cli_revive.rs`）：
+  - `run_presets_session_id`（`crew run` 的 pi / claude argv 头两个参数是 `--session-id <uuid>`，label 里有同一个 ID，`--json` 的 `session` 相同；codex 没有）；
+  - `lists_stopped_crew_terminals_without_starting`（只调 `ls --all` 和 `get`，不调 `run`、`label`；人读与 `--json` 结构）；
+  - `revive_all_resumes_pi_with_full_argv`（完整 argv：原实例名、原 cwd、`--session <id>`、重新生成的系统提示、固定恢复说明；之后 `hc label <旧地址> crew.revived=t9`）；
+  - `revive_claude_and_codex_resume_args`（claude `--resume <id>`；codex 找到会话时 `resume <id>`，找不到时 `resume --last`，stderr 有说明）；
+  - `missing_session_file_exits_1_with_hint`（不调 `run`，stderr 含 `提示：` 和 `crew run`）；
+  - `live_same_name_skipped`、`already_revived_ignored`、`unknown_name_exits_1_with_hint`、`missing_report_to_refused`；
+  - `revive_dry_run_prints_argv_no_start`。
+- 实测（报告附证据）：私有 `HC_SESSION` 下用真实 hc + 假 agent 走一遍「上岗 → 杀 holder/core 造出 `stopped_by_restart` → `crew revive` 列出 → `--all` 上岗 → 旧终端带 `crew.revived`」；用真实 pi 验证一次「`--session-id` 上岗 → 退出 → `--session <id>` 接回后能看到上一轮对话」。
+
+#### 风险与未验证项
+
+- codex `resume --last -- <msg>` 里的 `<msg>` 是否被当成提示（而不是会话名）未实测（本机只验证了参数能解析）；codex 找不到会话的情况本来就少（它在上岗后几秒内就写会话文件）。
+- 真实 claude、codex 的恢复未实测（要花钱调模型），只用假 agent 断言 argv。
+
 ## 5. 测试策略
 
 ### 5.1 组织
@@ -1213,7 +1301,7 @@ desktop/ui/                同一个 pnpm 项目的第二入口
 
 ### 5.3 假 hc、假 agent
 
-- `tests/fixtures/fake_hc.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-hc`，Linux 与原生 Windows 共用）：把 argv 用 NUL 分隔追加到 `$FAKE_HC_LOG`，任意参数都能无损记录；每次调用之后再写一个分隔标记 `__CALL__`。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`。设了 `FAKE_HC_EXIT` 就按它的值退出；同时设了 `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上退出（W1b）。第一个参数是 `connect` 时（W1c）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个 NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）；`hello` 回 `{}`，`terminal.run` 先发一条没有 id 的通知，再回 `$FAKE_HC_RUN_REPLY`（默认同 `run`，名字取 `params.name`），设了 `$FAKE_HC_RUN_ERROR` 时回 `{"error": <它的值>}`。
+- `tests/fixtures/fake_hc.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-hc`，Linux 与原生 Windows 共用）：把 argv 用 NUL 分隔追加到 `$FAKE_HC_LOG`，任意参数都能无损记录；每次调用之后再写一个分隔标记 `__CALL__`。第一个参数是 `run` 时，输出 `$FAKE_HC_RUN_REPLY`，默认是 `{"address":"t9","name":"<--name 的值>","state":"live"}`；是 `ls` 时，输出 `$FAKE_HC_LS_REPLY`，默认是 `{"terminals":[]}`；带 `--all` 且设了 `$FAKE_HC_LS_ALL_REPLY` 时输出它。是 `get <addr>` 时输出 `$FAKE_HC_GET_DIR/<addr>.json`，没有这个文件就 exit 1（§4.15）。设了 `FAKE_HC_EXIT` 就按它的值退出；同时设了 `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上退出（W1b）。第一个参数是 `connect` 时（W1c）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个 NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）；`hello` 回 `{}`，`terminal.run` 先发一条没有 id 的通知，再回 `$FAKE_HC_RUN_REPLY`（默认同 `run`，名字取 `params.name`），设了 `$FAKE_HC_RUN_ERROR` 时回 `{"error": <它的值>}`。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用“包含某子串”这类弱断言。
 - `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，构建为 `target/debug/examples/fake-agent`）：把 argv 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，把环境写到 `$FAKE_AGENT_LOG.env`，把工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后挂起 600 秒；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出，退出码取 `FAKE_AGENT_EXIT`（前台交互模式的测试里 crew 会 exec 或 spawn 它）。`--append-system-prompt` / `--append-system-prompt-file` 后面是已存在的文件时（原生 Windows，§3.6），把内容复制到 `$FAKE_AGENT_LOG.prompt`，并在 stderr 打 `fake-agent: prompt <字节数> bytes fnv1a64=<十六进制>`。通过 `CREW_PI` 等变量注入。
 - 两者由 W1a 从 POSIX sh 改写成 Rust，行为不变，另加 `FAKE_AGENT_EXIT`；W1c 起假 hc 再加 `connect`；见 §4.11 第 2、11 项。测试按 `current_exe()` 定位它们，单跑一个集成测试前要先 `cargo build --examples`。

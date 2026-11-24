@@ -60,6 +60,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         report_to: args.report_to,
         name: args.name,
         dry_run: args.dry_run,
+        resume: None,
     };
 
     let plan = if args.dry_run {
@@ -154,6 +155,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
             "cwd": outcome.cwd.display().to_string(),
             "sent": outcome.sent,
             "prompt_bytes": outcome.prompt_bytes,
+            "session": outcome.session,
         }))?;
     } else {
         println!("{}\t{}", outcome.address, outcome.instance);
@@ -170,7 +172,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
 }
 
 /// POSIX shell 单引号转义，`--dry-run` 的文本输出可以直接复制执行。
-fn shell_quote(arg: &str) -> String {
+pub(super) fn shell_quote(arg: &str) -> String {
     let plain = !arg.is_empty()
         && arg
             .bytes()

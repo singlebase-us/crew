@@ -6,6 +6,7 @@ mod hire;
 mod lint;
 mod mcp;
 mod mem;
+mod revive;
 mod run;
 mod serve;
 mod skills;
@@ -99,6 +100,8 @@ enum Command {
         #[arg(long)]
         staff: Option<String>,
     },
+    /// After a machine / WSL restart, list staff whose hc terminals stopped and put them back on their old sessions
+    Revive(revive::ReviveArgs),
     /// Start a staff member in a new hc terminal
     Run(run::RunArgs),
     /// Serve a web UI on 127.0.0.1 to view and edit staff, memory, and handoffs; hire and archive (prints the URL with its token)
@@ -124,6 +127,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Agents { json } => agents::run(json),
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
+        Command::Revive(args) => revive::run(args),
         Command::Run(args) => run::run(args),
         Command::Serve {
             port,

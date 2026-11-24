@@ -4,7 +4,7 @@
 //! 额外 MCP（PLAN §3.5）：pi 没有按会话传 MCP 配置的参数，crew 生成一个扩展文件，
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；注册的服务器追加在 mcp.json 之上。
 
-use super::{Ctx, Launch, Prompt, base, utf8};
+use super::{Ctx, Launch, Prompt, Session, base, utf8};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::home::{CrewHome, StaffName};
@@ -16,6 +16,14 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     let mut l = base(ctx)?;
     // pi 据此向 hc 上报工作状态（working / idle），hc wait 才能感知员工是否在干活。
     l.env.push(("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()));
+    // 会话参数放最前面（PLAN §4.15）：pi 1.6 的 `--session-id` 在 cwd 里新建或沿用这个 ID，
+    // `--session` 按 ID 接回已有会话。
+    match ctx.session {
+        Some(Session::Fresh(id)) => l.args.extend(["--session-id".to_owned(), id.clone()]),
+        Some(Session::Resume(id)) => l.args.extend(["--session".to_owned(), id.clone()]),
+        Some(Session::ResumeLast) => l.args.push("--continue".to_owned()),
+        None => {}
+    }
 
     // pi 的 --append-system-prompt 本身就接受路径：路径存在时读文件，否则当文本（pi 1.6 的
     // resolvePromptInput）。原生 Windows 上传路径（PLAN §3.6）。
@@ -94,6 +102,31 @@ mod tests {
     use crate::agent::tests::{ctx, profile, prompt, servers, staff};
     use crate::skills::ResolvedSkill;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn session_args() {
+        let staff = staff();
+        let p = profile("pi", "");
+        let id = "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
+        let program = Path::new("/n/bin/pi");
+        let tail = [
+            "--append-system-prompt",
+            "## 成员规程\n\n你是 fe-dev。",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ];
+        for (session, head) in [
+            (Session::Fresh(id.to_owned()), vec!["--session-id", id]),
+            (Session::Resume(id.to_owned()), vec!["--session", id]),
+            (Session::ResumeLast, vec!["--continue"]),
+        ] {
+            let mut c = ctx(&staff, program);
+            c.session = Some(&session);
+            let l = launch(&p, &prompt(), &c).unwrap();
+            let want: Vec<&str> = head.iter().copied().chain(tail).collect();
+            assert_eq!(l.args, want, "{session:?}");
+        }
+    }
 
     #[test]
     fn argv_exact() {
