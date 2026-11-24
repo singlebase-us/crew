@@ -106,6 +106,8 @@ export interface StaffFormProps {
   onChange: (next: StaffFormValues) => void;
   /** 招聘时旧版把焦点放在员工名上。 */
   nameRef?: Ref<HTMLInputElement>;
+  /** 编辑 profile 时旧版把焦点放在「头衔」上。 */
+  titleRef?: Ref<HTMLInputElement>;
   /** datalist 的 id：同时只会有其中一个弹层，但 id 不能重复。 */
   datalistId: string;
 }
@@ -153,6 +155,7 @@ export function StaffForm(props: StaffFormProps) {
       ) : null}
       <Field label="头衔">
         <input
+          ref={props.titleRef}
           type="text"
           className="text"
           value={value.title}

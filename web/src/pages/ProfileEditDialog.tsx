@@ -6,7 +6,7 @@
 //
 // 版本号由这个弹层自己 GET 一次拿到，避免用页面里可能已经过期的详情。
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { explain, HttpError } from "../api/client";
 import { api } from "../api/endpoints";
 import type { StaffDetail } from "../api/types";
@@ -34,11 +34,18 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
   const [error, setError] = useState<{ message: string; hint: string } | null>(null);
   const [conflict, setConflict] = useState<{ message: string; hint: string } | null>(null);
   const [pending, setPending] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
 
   const data = detail.data;
   useEffect(() => {
     if (data !== null) setValues(formFromDetail(data));
   }, [data]);
+
+  // showModal() 在表单加载完之前就执行，焦点会落到「取消」上；旧网页编辑 profile 时
+  // 焦点在「头衔」。等表单真的渲染出来再抢一次焦点（只做一次，别跟用户抢）。
+  useEffect(() => {
+    if (values !== null) titleRef.current?.focus();
+  }, [values]);
 
   const submit = async () => {
     if (values === null || data === null || detail.etag === null) return;
@@ -125,6 +132,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
               projectRoot={null}
               value={values}
               onChange={setValues}
+              titleRef={titleRef}
               datalistId="edit-staff-names"
             />
           )}
