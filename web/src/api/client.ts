@@ -66,10 +66,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { "X-Crew-Request": "1" };
   if (options.ifMatch !== undefined) headers["If-Match"] = options.ifMatch;
+  // 写请求一律带上 JSON 请求体（没参数就 `{}`）：serve 的写入校验按 Content-Type 判断
+  // 请求体是不是 JSON，无体的 DELETE 会被判成 415。旧网页也是这样发的。
   let body: string | undefined;
-  if (options.body !== undefined) {
+  if (method !== "GET") {
     headers["Content-Type"] = "application/json";
-    body = JSON.stringify(options.body);
+    body = JSON.stringify(options.body ?? {});
   }
 
   const init: RequestInit = { method, headers, credentials: "same-origin" };
