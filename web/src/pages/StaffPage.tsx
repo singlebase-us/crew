@@ -4,7 +4,7 @@
 // 切标签会卸载编辑器，所以有未保存修改时先问一句（`widgets/dirty`）。
 
 import type { ReactNode } from "react";
-import type { Doc, LintFinding, Meta, StaffDetail } from "../api/types";
+import type { LintFinding, Meta, StaffDetail } from "../api/types";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
 import { confirmDiscard } from "../widgets/dirty";
@@ -26,8 +26,6 @@ export interface StaffPageProps {
   detail: StaffDetail | null;
   error: string | null;
   loading: boolean;
-  profile: Doc | null;
-  profileError: string | null;
   meta: Meta | null;
   lint: LintFinding[];
   tab: Tab;

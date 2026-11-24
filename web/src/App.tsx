@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import { explain } from "./api/client";
 import type {
-  Doc,
   Instances,
   LintFinding,
   Meta,
@@ -107,12 +106,6 @@ export function App() {
   // 换了员工，标签回到档案。只跟选中的名字：数据到达时不要再重置一次，
   // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
   useEffect(() => setTab("profile"), [selected]);
-
-  const loadProfile = useMemo(
-    () => (selected === null ? null : (signal: AbortSignal) => api.docs.profile(selected, signal)),
-    [selected],
-  );
-  const profile = useAsync<Doc>(loadProfile, `profile:${selected ?? ""}`);
 
   // 详情页里的写操作（保存交接、编辑 profile、归档）之后：重取详情、员工列表与 lint。
   const reloadStaff = useCallback(() => {
@@ -256,8 +249,6 @@ export function App() {
               detail={detail.data}
               error={detail.error}
               loading={detail.loading}
-              profile={profile.data}
-              profileError={profile.error}
               meta={meta.data}
               lint={lint.data ?? []}
               tab={tab}
