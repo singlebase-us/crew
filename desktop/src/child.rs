@@ -52,7 +52,7 @@ fn spawn_problem(l: &Launch, loc: &Location, err: &std::io::Error) -> Problem {
 
 /// Runs `crew serve --help` and checks it knows `--no-open`. `Ok(true)` when
 /// it also knows `--exit-on-stdin-close`, i.e. whether [`start`] may pass it.
-pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<bool, Problem> {
+pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Result<bool, Problem> {
     if let Location::Native = loc {
         if !std::path::Path::new(crew).is_file() {
             return Err(Problem::new(
@@ -71,7 +71,7 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str) -> Result<bool, Pro
             .advanced());
         }
     }
-    let l = launch::help_launch(loc, crew, workdir);
+    let l = launch::help_launch(loc, crew, workdir, path);
     let out = command(&l)
         .stdin(Stdio::null())
         .output()
@@ -167,10 +167,11 @@ pub fn start(
     loc: &Location,
     crew: &str,
     workdir: &str,
+    path: &str,
     id: u64,
     exit_on_stdin_close: bool,
 ) -> Result<Running, Problem> {
-    let l = launch::serve_launch(loc, crew, workdir, exit_on_stdin_close);
+    let l = launch::serve_launch(loc, crew, workdir, path, exit_on_stdin_close);
     let mut child = command(&l)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

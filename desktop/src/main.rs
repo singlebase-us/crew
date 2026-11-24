@@ -180,19 +180,20 @@ fn start_blocking(
     let resolved = match launch::check_workdir(&location, &spot.workdir, os) {
         Err(p) => Err(p),
         Ok(()) => {
-            let (r, found) = launch::resolve_crew(
+            let (r, cache) = launch::resolve_crew(
                 &location,
                 &spot,
                 bundled_crew().as_deref(),
                 os,
                 |p| Path::new(p).is_file(),
-                |exe| child::check_crew(&location, exe, &workdir),
+                |exe, path| child::check_crew(&location, exe, &workdir, path),
                 || match &location {
                     Location::Wsl { distro } => child::probe_wsl(distro),
                     Location::Native => Ok(launch::Probe::default()),
                 },
             );
-            spot.found = found;
+            spot.found = cache.found;
+            spot.path = cache.path;
             r
         }
     };
@@ -213,12 +214,18 @@ fn start_blocking(
         "crew-desktop: 使用 {}（{:?}）",
         resolved.exe, resolved.source
     );
+    if matches!(location, Location::Wsl { .. }) && resolved.path.is_empty() {
+        eprintln!(
+            "crew-desktop: 没有取到登录 shell 的 PATH，crew serve 只有 wsl.exe 默认的 PATH\n提示：hc 或 agent 装在 ~/.local/bin 等目录时网页会报找不到；检查登录 shell 能否在 10 秒内启动，或用 CREW_HC 指向 hc"
+        );
+    }
 
     let id = shell.next_id.fetch_add(1, Ordering::Relaxed);
     let running = child::start(
         &location,
         &resolved.exe,
         &spot.workdir,
+        &resolved.path,
         id,
         resolved.exit_on_stdin_close,
     )?;
