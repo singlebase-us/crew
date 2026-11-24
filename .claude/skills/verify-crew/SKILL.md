@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.3.1
+version: 1.3.2
 ---
 
 # 验证 crew-rs
@@ -123,7 +123,7 @@ crew-verify web console                            # 页面 console error / page
 
 playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_modules/playwright`（本机常用 `/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright`），或用 `PLAYWRIGHT_PKG` 给模块名。**不要往仓库装 `node_modules`**。浏览器可执行文件由 `launch` 从真实 home 的 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 自动找；找不到就 `CHROME=<path> crew-verify launch …`（Playwright 默认会找 `chromium_headless_shell-*`，本机没有）。
 
-**阶段 0 的网页只到骨架**：React 重写的第 0 阶段只有「员工列表 → 员工详情的档案标签（只读）」是可用的完整路径；招聘、编辑 profile、归档、记忆、日志、交接、Skill 页、lint 弹层都是占位组件（页面上写着由谁在第 1 阶段实现）。这些功能的**网页入口**在骨架补齐前不要当失败证据，先走 CLI 入口（`crew-verify cli -- …`）验证；`main .mem-add`、`#save-btn`、`.skill-row` 这些句柄要等第 1 阶段落地。
+**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志 / 交接）、招聘、编辑 profile、归档、lint 弹层、Skill 页都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
 
 稳定句柄（都在 `web/src/` 的 React 组件里，改 UI 时以它为准；`web/src/shell/` 与 `web/src/pages/` 各自实现）：
 
@@ -135,7 +135,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
 | 记忆输入 | `--selector 'main .mem-add input[placeholder^="一句话"]'`，回车或点 `添加` |
-| 文档编辑区 | `--selector '.cm-content'`（CodeMirror），保存 `--selector '#save-btn'` |
+| 文档编辑区 | 档案与交接两个 `DocPane` 同时挂着，选择器要带 `.cm-host[data-kind="profile"]` / `[data-kind="handoff"]` 前缀（Playwright strict 模式）；保存 `--selector '#save-btn'`（只挂可见面板） |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
 | Skill 页 | `--selector '#skills'`；单行安装 `.skill-row:has(.spath:text-is("<HOME>/.agents/skills/teamup")) button` |
 | 员工页按钮 | `--name '编辑 profile' --exact`、`--name '归档…' --exact`；弹层内的 `保存` / `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮） |
@@ -157,7 +157,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 crew-verify web eval --js '(window.__origFetch = window.__origFetch || window.fetch, window.fetch = (u, o) => /\/api\/staff\/bob/.test(String(u)) ? new Promise(r => setTimeout(() => r(window.__origFetch(u, o)), 4000)) : window.__origFetch(u, o), "patched")'
 crew-verify web click --selector '#staff .row[data-name="bob"]'
 # 等待期内（还没到 4 秒）读“此刻屏幕上是什么”
-crew-verify web eval --js '({hash: location.hash, selected: document.querySelector("#staff .row.sel")?.dataset.name, h1: document.querySelector("main h1")?.textContent, docHead: document.querySelector(".cm-content")?.textContent.slice(0, 40)})'
+crew-verify web eval --js '({hash: location.hash, selected: document.querySelector("#staff .row.sel")?.dataset.name, h1: document.querySelector("main h1")?.textContent, docHead: document.querySelector(".cm-host[data-kind=\"profile\"] .cm-content")?.textContent.slice(0, 40)})'
 crew-verify web shot --out race/during.png
 # 4 秒后再读一次，两相比较：期间若 h1/docHead 还是上一个人的，就是 bug
 crew-verify web eval --js '({h1: document.querySelector("main h1")?.textContent})'
