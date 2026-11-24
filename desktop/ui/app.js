@@ -12,11 +12,12 @@ function locKey(loc) {
 
 function spotFor(loc) {
   const c = state.config;
-  if (loc.kind === "wsl") {
-    return c.wsl[loc.distro] || { exe: "", workdir: "~" };
-  }
-  const n = c.native || { exe: "", workdir: "" };
-  return { exe: n.exe, workdir: n.workdir || state.home };
+  const s = (loc.kind === "wsl" ? c.wsl[loc.distro] : c.native) || {};
+  return { exe: s.exe || "", pinned: !!s.pinned, found: s.found || "", workdir: s.workdir || "" };
+}
+
+function locName(loc) {
+  return loc.kind === "wsl" ? "WSL：" + loc.distro : "本机";
 }
 
 function locations() {
@@ -30,15 +31,30 @@ function selected() {
   return el ? JSON.parse(el.value) : null;
 }
 
+// The crew field only shows a pinned path; empty means 「自动」 (PLAN §4.12).
 function fill(loc) {
   const spot = spotFor(loc);
-  $("crew").value = spot.exe || "";
-  $("workdir").value = spot.workdir || "";
+  $("crew").value = spot.pinned ? spot.exe : "";
+  $("workdir").value = spot.workdir;
   const nativeWin = loc.kind === "native" && state.windows;
-  $("crew").placeholder = nativeWin
-    ? "C:\\Users\\你\\crew-rs\\target\\release\\crew.exe"
-    : "/home/你/crew-rs/target/debug/crew";
-  $("workdir").placeholder = nativeWin ? "C:\\Users\\你" : loc.kind === "wsl" ? "~" : "/home/你";
+  $("crew").placeholder = loc.kind === "wsl"
+    ? "/home/你/.cargo/bin/crew"
+    : nativeWin ? "C:\\Users\\你\\…\\crew.exe" : "/home/你/…/crew";
+  $("workdir").placeholder = loc.kind === "wsl" ? "~" : state.home;
+  const notes = [];
+  if (loc.kind === "wsl") {
+    notes.push(spot.found
+      ? "留空时自动查找；上次找到的是 " + spot.found + "。"
+      : "留空时在发行版里自动查找 crew-rs（登录 shell 的 PATH、~/.cargo/bin、~/.local/bin 等）。");
+  } else {
+    notes.push(state.bundled
+      ? "留空时使用自带的 " + state.bundled + "。"
+      : "没有找到自带的 crew（重新运行安装包可以修复），留空时只能用下面说的已保存路径。");
+  }
+  if (spot.exe && !spot.pinned) {
+    notes.push("已保存的路径 " + spot.exe + " 只在找不到自动的 crew 时使用；要固定用它，把它填进上面的框。");
+  }
+  $("crew-note").textContent = notes.join(" ");
   $("wsl-note").hidden = loc.kind !== "wsl";
   $("win-note").hidden = !nativeWin;
 }
@@ -54,6 +70,7 @@ function showError(p) {
   pre.textContent = (p.stderr || []).join("\n");
   pre.hidden = !(p.stderr && p.stderr.length);
   $("error").hidden = false;
+  if (p.open_advanced) $("advanced").open = true;
 }
 
 function render() {
@@ -72,7 +89,7 @@ function render() {
     input.checked = locKey(loc) === want;
     input.addEventListener("change", () => fill(loc));
     const text = document.createElement("span");
-    text.textContent = loc.kind === "wsl" ? "WSL：" + loc.distro : "本机";
+    text.textContent = locName(loc);
     row.append(input, text);
     box.append(row);
   }
@@ -80,19 +97,21 @@ function render() {
   fill(selected());
 }
 
+// On success the shell opens the crew window and closes this one.
 async function start() {
   const loc = selected();
   if (!loc) return;
   showError(null);
+  $("busy-where").textContent = "（" + locName(loc) + (loc.kind === "wsl" ? "，首次要在发行版里查找 crew，可能要几秒" : "") + "）";
   $("busy").hidden = false;
   $("go").disabled = true;
   try {
-    // On success the shell navigates this window to crew serve.
     await invoke("start", { location: loc, crew: $("crew").value, workdir: $("workdir").value });
   } catch (p) {
     showError(typeof p === "string" ? { message: p, hint: "关闭窗口后重新打开", stderr: [] } : p);
     $("busy").hidden = true;
     $("go").disabled = false;
+    $("form").hidden = false;
   }
 }
 
@@ -113,7 +132,11 @@ async function main() {
   const choose = new URLSearchParams(location.search).has("choose");
   const last = state.config.last;
   const ready = last && locations().some((l) => locKey(l) === locKey(last));
-  if (!choose && !state.error && ready) start();
+  // A saved choice starts straight away; the form only shows if that fails.
+  if (!choose && !state.error && ready) {
+    $("form").hidden = true;
+    start();
+  }
 }
 
 main();

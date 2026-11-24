@@ -18,22 +18,25 @@
       <pre id="error-stderr" hidden></pre>
     </section>
 
-    <section id="busy" class="busy" hidden>正在启动 <code>crew serve</code>…</section>
+    <section id="busy" class="busy" hidden>正在启动 <code>crew serve</code><span id="busy-where"></span>…</section>
 
     <form id="form">
       <fieldset>
         <legend>运行位置</legend>
         <div id="locations"></div>
       </fieldset>
-      <label>crew 可执行文件（绝对路径）
-        <input id="crew" type="text" spellcheck="false" autocomplete="off" required
-               placeholder="/home/你/crew-rs/target/debug/crew">
-      </label>
-      <label>工作目录（crew serve 的「当前项目」）
-        <input id="workdir" type="text" spellcheck="false" autocomplete="off" required>
-      </label>
-      <p class="note" id="win-note" hidden>本机模式：填 Windows 版 crew-rs 的 <code>crew.exe</code> 完整路径，可以直接粘贴资源管理器「复制为路径」的结果（带引号也行）；工作目录默认是用户主目录。</p>
-      <p class="note" id="wsl-note" hidden>WSL 模式：<code>wsl.exe --exec</code> 不加载 shell 配置，crew 必须写发行版里的绝对路径；工作目录填 <code>~</code> 或绝对路径。</p>
+      <details id="advanced">
+        <summary>高级</summary>
+        <label>crew 可执行文件（留空：自动）
+          <input id="crew" type="text" spellcheck="false" autocomplete="off">
+        </label>
+        <p class="note" id="crew-note"></p>
+        <label>工作目录（crew serve 的「当前项目」，留空：默认）
+          <input id="workdir" type="text" spellcheck="false" autocomplete="off">
+        </label>
+        <p class="note" id="win-note" hidden>填了路径就固定用它，不再用自带的 crew；要填 Windows 版 crew-rs 的 <code>crew.exe</code> 完整路径，可以直接粘贴资源管理器「复制为路径」的结果（带引号也行）。工作目录默认是用户主目录。</p>
+        <p class="note" id="wsl-note" hidden>填了路径就固定用它，不再自动查找；要填发行版里的绝对路径（<code>wsl.exe --exec</code> 不加载 shell 配置）。工作目录填 <code>~</code> 或绝对路径，默认 <code>~</code>。</p>
+      </details>
       <button id="go" type="submit">启动</button>
     </form>
     <p class="note">外壳配置：<code id="config-path"></code></p>
