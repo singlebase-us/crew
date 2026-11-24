@@ -214,7 +214,7 @@ crew-verify stop
 
 ## 相关的 make 目标
 
-- `make check`：提交前四条（`fmt-check`、`clippy`、`test`、`web-check`，前两条测试目标会先跑 `make web`）；`make check-all`：再加两边的 Windows 交叉 clippy 和桌面外壳三条，合并前用。
+- `make check`：提交前五条（`web`、`web-check`、`fmt-check`、`clippy`、`test`；`clippy` 与 `test` 也会先跑 `make web`）；`make check-all`：再加两边的 Windows 交叉 clippy 和桌面外壳三条，合并前用。
 - `make verify` / `make verify-stop`：见 Launch。
 - `make desktop-installer`：出 `target/installer/crew-<版本>-x64-setup.exe`，`desktop.md` 的输入。
 - `make desktop-win MODE=release`：只要外壳 exe、不要安装包时用（release 不弹控制台窗口）。
