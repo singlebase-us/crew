@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.2.0
+version: 1.3.0
 ---
 
 # 验证 crew-rs
@@ -25,6 +25,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
     ├── crew-verify               ← 启动器：隔离环境、serve、CLI 驱动、清理
     ├── web.mjs                   ← 常驻 Playwright 会话 + 一步一个动作的客户端
     └── windows/                  ← 桌面外壳实机验证：install / run / ui / shot / procs / uninstall.ps1
+                                     + check-ps1-bom.sh（提交前检查 .ps1 都带 UTF-8 BOM）
 ```
 
 **谁读这个目录**：Claude Code 直接读项目里的 `.claude/skills/`；pi 原生只读 `~/.agents/skills/` 和项目 `.agents/skills/`，所以要显式挂上这个 skill——二选一：
@@ -145,6 +146,35 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 
 `web text` / `web aria` 不给选择器时取整页；`web aria --out x.txt` 会把 ARIA 快照写进证据目录。`web eval --js '表达式'` 只用来读状态，别用它代替点击。
 
+### 两个通用招式
+
+有些缺陷只在“请求还没回来”或“内容比视口长”时出现，光点一遍看不出来。这两招在评审里各抓到过一个真问题，验证竞态和布局时先照着做：
+
+**1. 给请求加延迟，复现切换竞态。** 页面里连续点两个对象（员工、项目、标签页），如果新请求还没回来时界面仍显示旧数据，这就是竞态。用 `eval` 在 `fetch` 上挂延迟，再按正常路径点击，然后在等待期间读页面状态：
+
+```bash
+# 只延迟目标接口，其他请求照常；原 fetch 存在 window.__origFetch，收尾时还原
+crew-verify web eval --js '(window.__origFetch = window.__origFetch || window.fetch, window.fetch = (u, o) => /\/api\/staff\/bob/.test(String(u)) ? new Promise(r => setTimeout(() => r(window.__origFetch(u, o)), 4000)) : window.__origFetch(u, o), "patched")'
+crew-verify web click --selector '#staff .row[data-name="bob"]'
+# 等待期内（还没到 4 秒）读“此刻屏幕上是什么”
+crew-verify web eval --js '({hash: location.hash, selected: document.querySelector("#staff .row.sel")?.dataset.name, h1: document.querySelector("main h1")?.textContent, docHead: document.querySelector(".cm-content")?.textContent.slice(0, 40)})'
+crew-verify web shot --out race/during.png
+# 4 秒后再读一次，两相比较：期间若 h1/docHead 还是上一个人的，就是 bug
+crew-verify web eval --js '({h1: document.querySelector("main h1")?.textContent})'
+crew-verify web eval --js '(window.fetch = window.__origFetch, "restored")'
+```
+
+判据：等待期内的 `h1` / 正文必须是新对象的，或者是明确的加载态；出现旧对象的内容就是缺陷（证据要留下 `during` 与 `after` 两份 JSON + 截图）。同理可用于“保存过程中切走”的场景：延迟 `PUT`，在未返回时切到另一个对象，看是否把 A 的正文/ETag 写进 B。
+
+**2. 检查滚动归属：`main` 可滚动、`header.top` 恒为 0。** 整页滚动（顶栏跟着走）和“只有内容区滚动”看起来很像，截图分辨不出。长内容页和短内容页各测一次：
+
+```bash
+crew-verify web eval --js '({viewport: innerHeight, rootDisplay: getComputedStyle(document.querySelector("#root")).display, rootH: document.querySelector("#root").getBoundingClientRect().height, mainScrollable: (m => m.scrollHeight > m.clientHeight + 1)(document.querySelector("main")), docScrollH: document.documentElement.scrollHeight})'
+crew-verify web eval --js '(window.scrollTo(0, 9999), {scrollTop: window.scrollY, headerTop: document.querySelector("header").getBoundingClientRect().top})'
+```
+
+判据：`mainScrollable` 为 `true`（内容确实在内容区里滚），`window.scrollY` 与 `headerTop` 保持 `0`；若 `scrollY > 0` 且 `headerTop < 0`，说明外层容器没接住高度（典型原因：React 的 `#root` 插在 `body` 和 `header`/`.app` 之间，把 `body` 的 flex 链断开了）。短页面再查一次左栏高度是否撑满视口。
+
 ## Evidence
 
 一次验证至少留下这些（都写进 `crew-verify path --evidence` 指向的目录，**仓库外**）：
@@ -204,6 +234,10 @@ crew-verify stop
 - **lint 没有标签页，徽章与警告条范围不同**：`#lint-badge` 是全部文件的问题数（点开列全部），`main .lint-warn` 只列当前员工的问题；没问题时两者都不出现（徽章 `hidden`），不要用“文本为空”当断言。
 - **Skill 安装是逐目录的**：`.agents/skills/teamup`（pi、codex）和 `.claude/skills/teamup`（claude）是两行、两个“安装”按钮；`--name '安装' --exact` 会命中两个而报 strict violation，用行内路径选择器。
 - **弹层字段用 `--label` 而不是 `getByLabel`**：`reviews_to` 的 help 文本里也含“员工名”，ARIA 标签会命中两个控件。
+- **`--run-dir` 要用短路径**：Chromium 的 `SingletonSocket` 路径有长度上限，run 目录放在很深的 scratchpad 里会报 `Socket path too long … SingletonSocket`，网页驱动起不来。用 `mktemp -d /tmp/cvr.XXXX` 这类短路径；证据目录（`--evidence`）不受影响，可以照旧放任务目录。
+- **`windows/run.ps1` 必须后台跑**：它用 `Start-Process -RedirectStandardError` 起外壳，从 WSL 调 `powershell.exe` 时这个调用不会返回（外壳开着就一直挂着）。写成 `nohup … -File run.ps1 -Tag n1 &`，等 5～7 秒再截图/点按钮；关窗后那个后台 powershell 自己退出。
+- **`windows/*.ps1` 必须带 UTF-8 BOM**：Windows PowerShell 5.1 没有 BOM 时按系统 ANSI 代码页读脚本，中文注释会把紧跟的一行吞进注释（`install.ps1` 表现为 `no setup in …`，`run.ps1` 表现为静默不动）。改完跑 `scripts/windows/check-ps1-bom.sh`（exit 0 才提交）；手工补 BOM：`printf '\xEF\xBB\xBF' | cat - x.ps1 > x.ps1.b && mv x.ps1.b x.ps1`。不要改成“注释都用英文”绕过。
+- **`windows/ui.ps1` 点「高级」这类折叠标题**：`<summary>` 在 UIA 里也是 Button，但只支持 `ExpandCollapsePattern`，没有 `InvokePattern`。脚本已自动退化（先试 Invoke，再试 Expand/Collapse，输出 `EXPANDED` / `COLLAPSED`），不要再用 `shot.ps1 -ClickX/-ClickY` 补（要抢前台、会移动鼠标，还常常点不中）。
 - **改了 `web/src/` 必须 `make build`**：前端资源由 Vite 构建成 `web/dist/`，再 `include_str!` 进二进制；旧二进制 serve 的是旧页面（`launch` 默认会重建，`--no-build` 不会）。只改前端时可以先 `make web` 再 `make build`。
 
 ## Feature Map

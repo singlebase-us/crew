@@ -82,6 +82,8 @@ export function App() {
   const [state, setState] = useState<StateView | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [loc, setLoc] = useState<Location | null>(null);
+  // 启动中实际交给外壳的 target。`loc` 可能被改动或重填，不能拿来显示进度。
+  const [target, setTarget] = useState<Location | null>(null);
   const [crew, setCrew] = useState("");
   const [workdir, setWorkdir] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,17 +97,18 @@ export function App() {
    * 交给外壳启动。失败时外壳已经把这次尝试存进了配置（过期的 `found` 也被清掉），
    * 所以要重新读配置、按新配置重填提示，再显示失败。
    */
-  const startAt = useCallback(async (target: Location, crewPath: string, workdirPath: string) => {
+  const startAt = useCallback(async (where: Location, crewPath: string, workdirPath: string) => {
     setProblem(null);
+    setTarget(where);
     setBusy(true);
     try {
-      await startServe(target, crewPath, workdirPath);
+      await startServe(where, crewPath, workdirPath);
       // 成功时外壳打开员工页、关掉这个窗口，这里没有后续动作。
     } catch (err: unknown) {
       try {
         const fresh = await getState();
         setState(fresh);
-        const spot = spotOf(fresh, target);
+        const spot = spotOf(fresh, where);
         setCrew(crewInput(spot));
         setWorkdir(spot.workdir);
       } catch {
@@ -173,7 +176,7 @@ export function App() {
       </p>
 
       {problem !== null && (
-        <section id="error" className="error">
+        <section id="error" className="error" role="alert">
           <h2 id="error-message">{problem.message}</h2>
           <p className="hint">
             提示：<span id="error-hint">{problem.hint}</span>
@@ -186,9 +189,9 @@ export function App() {
         <section id="busy" className="busy">
           正在启动 <code>crew serve</code>
           <span id="busy-where">
-            {loc === null
+            {target === null
               ? ""
-              : `（${locName(loc)}${loc.kind === "wsl" ? "，首次要在发行版里查找 crew，可能要几秒" : ""}）`}
+              : `（${locName(target)}${target.kind === "wsl" ? "，首次要在发行版里查找 crew，可能要几秒" : ""}）`}
           </span>
           …
         </section>
@@ -196,7 +199,7 @@ export function App() {
 
       {state !== null && formShown && (
         <form id="form" onSubmit={submit}>
-          <fieldset>
+          <fieldset disabled={busy}>
             <legend>运行位置</legend>
             <div id="locations">
               {locationsOf(state).map((item) => (
@@ -227,6 +230,7 @@ export function App() {
                 spellCheck={false}
                 autoComplete="off"
                 value={crew}
+                disabled={busy}
                 placeholder={spot === null ? "" : crewPlaceholder(state, loc ?? NATIVE)}
                 onChange={(event) => setCrew(event.currentTarget.value)}
               />
@@ -242,6 +246,7 @@ export function App() {
                 spellCheck={false}
                 autoComplete="off"
                 value={workdir}
+                disabled={busy}
                 placeholder={spot === null ? "" : workdirPlaceholder(state, loc ?? NATIVE)}
                 onChange={(event) => setWorkdir(event.currentTarget.value)}
               />

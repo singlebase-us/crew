@@ -1,4 +1,4 @@
-param([string]$Tag, [string]$Mode = 'native')
+﻿param([string]$Tag, [string]$Mode = 'native')
 $T = "$env:TEMP\crew-accept"
 if ($Mode -eq 'wsl') {
   $env:CREW_HOME = '/tmp/crew-accept-wslhome'
