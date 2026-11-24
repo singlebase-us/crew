@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、Skill 安装、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.1.0
+version: 1.2.0
 ---
 
 # 验证 crew-rs
@@ -121,6 +121,8 @@ crew-verify web console                            # 页面 console error / page
 `web.mjs` 把浏览器留在 daemon 里，每个子命令是一次动作，所以弹层、焦点、编辑器状态都保留。`crew-verify web` 会自动带 `RUN_DIR`/`URL`/`EVIDENCE`/`CHROME`。
 
 playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_modules/playwright`（本机常用 `/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright`），或用 `PLAYWRIGHT_PKG` 给模块名。**不要往仓库装 `node_modules`**。浏览器可执行文件由 `launch` 从真实 home 的 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 自动找；找不到就 `CHROME=<path> crew-verify launch …`（Playwright 默认会找 `chromium_headless_shell-*`，本机没有）。
+
+**阶段 0 的网页只到骨架**：React 重写的第 0 阶段只有「员工列表 → 员工详情的档案标签（只读）」是可用的完整路径；招聘、编辑 profile、归档、记忆、日志、交接、Skill 页、lint 弹层都是占位组件（页面上写着由谁在第 1 阶段实现）。这些功能的**网页入口**在骨架补齐前不要当失败证据，先走 CLI 入口（`crew-verify cli -- …`）验证；`main .mem-add`、`#save-btn`、`.skill-row` 这些句柄要等第 1 阶段落地。
 
 稳定句柄（都在 `web/src/` 的 React 组件里，改 UI 时以它为准；`web/src/shell/` 与 `web/src/pages/` 各自实现）：
 
