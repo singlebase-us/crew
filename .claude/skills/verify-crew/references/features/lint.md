@@ -8,7 +8,7 @@ lint 检查整个数据目录（profile.toml、PROFILE.md、memory.toml、交接
 - `lint-warn` 员工详情页顶部（标签栏之上）的 `.lint-warn` 警告条：`▲ 这个员工有 N 个 lint 问题` + 每条的文件路径、问题、`提示：`；切换标签仍然可见。
 - `lint-row-mark` 左栏员工行末尾的 `▲`（`title` 是 `N 个 lint 问题`）。
 - `lint-error` `/api/lint` 读取失败时徽章显示 `lint ?`（`title` 是错误与提示），点开弹层显示错误，不会静默隐藏。
-- `lint-clean` 没有任何问题时徽章与警告条都不出现（`#lint-badge` 的 `hidden` 为真）。
+- `lint-clean` 没有任何问题时徽章与警告条都不出现（**`#lint-badge` 元素整个不存在**，不是 `hidden`）。
 - `lint-cli` `crew lint`：干净时 stdout `lint ok`、exit 0；有问题时列出问题、exit 1、每条带 `提示：`；`--json` 是数组。
 
 ## How to get to it (user POV)
@@ -30,14 +30,14 @@ Preconditions:
 - **弹层列全部问题。** 跑 `crew-verify web click --selector '#lint-badge'`、`crew-verify web wait --selector 'dialog[open]'`、`crew-verify web eval --js "document.querySelector('dialog[open] h2').textContent"` → `"lint 问题 1"`；弹层里有 `打开 bob` 按钮。
 - **CLI 同一事实。** 跑 `crew-verify cli -- lint`。退出码 1，stdout 里有 `staff/bob/profile.toml` 与 `提示：`。
 - **修掉它。** 点“编辑 profile”，清空 `reviews_to`，保存：`crew-verify web click --name '编辑 profile' --exact`、`crew-verify web fill --label 'reviews_to' --value '' --in 'dialog[open]'`、`crew-verify web click --name '保存' --exact --in 'dialog[open]'`。toast 是 `profile.toml 已保存`。
-- **确认全绿。** 跑 `crew-verify web eval --js "document.querySelector('#lint-badge').hidden"` → `true`；`crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `false`；`crew-verify cli -- lint` exit 0、stdout `lint ok`；`crew-verify cli -- lint --json` 是 `[]`。
+- **确认全绿。** 跑 `crew-verify web eval --js "!!document.querySelector('#lint-badge')"` → `false`；`crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `false`；`crew-verify cli -- lint` exit 0、stdout `lint ok`；`crew-verify cli -- lint --json` 是 `[]`。
 - **证据。** `crew-verify web shot --out lint/bob-warning.png`（警告条）、`crew-verify web shot --out lint/badge-dialog.png`（弹层）、`crew-verify web shot --out lint/after-fix.png`（徽章消失），并把 `crew lint` 两次的 stdout/stderr 与退出码写进 `evidence/logs/lint.log`。
 
 ## Gotchas
 
 - **没有 lint 标签页**了（815db4b 之后）：`--role tab --name 'lint'` 会超时；员工的 lint 在详情页顶部警告条里，全部问题在徽章弹层里。
 - 徽章和警告条是两套范围：徽章 N 是**全部**文件的问题数，警告条只列**这个员工**的。修掉 bob 后徽章仍可能显示别人（或 `config.toml`）的问题。
-- 徽章没问题时是 `hidden`，`web text --selector '#lint-badge'` 会读到空字符串——用 `hidden` 判断“干净”，不要用文本为空断言。
+- 徽章没有问题时整块从 DOM 里消失（不是 `hidden`），`document.querySelector('#lint-badge').hidden` 会抛 TypeError——用 `!!document.querySelector('#lint-badge')` 判断“干净”。
 - 修复要走“编辑 profile”弹层或直接改文件后重载页面；网页不会因为 CLI 改了文件而自动刷新，`crew-verify web open` 一次。
 - **`crew lint` 有问题时 exit 1**，`crew-verify cli -- lint` 会透传；脚本里要显式判断，别当成环境坏了。
 - 基线故意留了这个 lint 问题。修掉之后 bob 不再有问题；别的旅程需要它时用 `crew hire bob2 --agent pi --reviews-to ghost` 再种一个，或开新 run。

@@ -22,7 +22,7 @@ Preconditions:
 - `crew-verify doctor` 全绿；网页驱动已启动。
 - 没有叫 `carol` 的员工（基线只有 `alice`、`bob`）。
 
-- **打开招聘弹层。** 跑 `crew-verify web click --selector '#hire'` 与 `crew-verify web wait --selector 'dialog[open]'`。弹层标题 `招聘员工`，字段依次是 员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args。
+- **打开招聘弹层。** 跑 `crew-verify web click --selector '#hire'` 与 `crew-verify web wait --selector 'dialog[open]'`。弹层标题 `招聘新员工`，字段依次是 员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args。
 - **填写并提交。** 跑 `crew-verify web fill --label '员工名' --value carol --in 'dialog[open]'`、`crew-verify web fill --label '头衔' --value '网页招聘样例' --in 'dialog[open]'`、`crew-verify web click --name '招聘' --exact --in 'dialog[open]'`。弹层关闭，toast 文本是 `已招聘 carol`，左侧列表多一行 `carol`。
 - **确认落盘。** 跑 `crew-verify cli -- staff carol --json`。`agent` 是 `pi`（弹层默认）、`title` 是 `网页招聘样例`；再跑 `crew-verify cat staff/carol/profile.toml`，文件里有 `name = "carol"`。
 - **CLI 入口。** 跑 `crew-verify cli -- hire dave --agent pi --title 'CLI 样例' --json`。退出码 0，JSON 里 `name` 是 `dave`；`crew-verify cli -- staff --json` 里出现 `dave`。

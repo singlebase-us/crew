@@ -38,5 +38,6 @@ Preconditions:
 - 路径要用**本次 run 的临时 home**（`crew-verify path --home`），不要写死 `/home/<user>`；写死会打到真实家目录，违反隔离。
 - 安装目标目录里如果已有**不是 crew 装的**同名 skill，状态是 `被其他来源占用`（`foreign`），不会被覆盖；换一个空 home 的 run 再验证。
 - 状态为 `current`/`outdated`/`newer` 才能卸载；`missing`/`foreign`/`modified` 没有卸载按钮。
-- 一键安装的可用性完全由服务端 `status` + `detected` 决定，网页不自己判断；按钮置灰时 `crew-verify web eval --js "document.querySelector('main button.primary').title"` 能读到原因。
+- 一键安装的可用性完全由服务端 `status` + `detected` 决定，网页不自己判断；按钮置灰时读它的 `title` 拿原因。
+- **别用 `main button.primary` 定位一键安装**：只要有行还显示“安装”，这个选择器会命中两个（一键安装 + 那行的安装）而报 strict violation。用 `crew-verify web click --name '一键安装到检测到的 agent' --exact`，再用 `crew-verify web eval --js "(() => { const b = [...document.querySelectorAll('main button')].find((x) => x.textContent === '一键安装到检测到的 agent'); return JSON.stringify({ disabled: b.disabled, title: b.title }); })()"` 读置灰原因。
 - 装完的 skill 目录在 `crew-verify stop` 时随 `<run>/tmp` 一起删掉（那是临时 home），所以**先截证据再清理**。

@@ -7,6 +7,7 @@
 - `handoff-view` “交接”标签显示当前项目的交接，没有时提示“当前项目还没有交接，直接输入，保存后新建”。
 - `handoff-write` 在编辑器里写内容并“保存”，toast 是 `交接已保存`。
 - `handoff-clear` “清空…”确认后当前交接改名 `.prev.md`，标签变“交接（无）”。
+- 交接标签与档案标签共用同一块文档面板（`web/src/widgets/DocPane.tsx`）：编辑、保存（`#save-btn`）、409 冲突弹层、清空都由它负责，页面只传字数上限与刷新回调。
 - `handoff-cli` `crew handoff <staff> --from <文件> [--cwd DIR] [--json]`，JSON 里有 `written`/`chars`/`path`/`project`/`prev`/`rotated`/`cleared`。
 - `handoff-rotate` 覆盖一份已有交接时，旧内容滚到 `<file>.prev.md`（只留最近一次），JSON 的 `rotated: true`。
 
@@ -27,7 +28,7 @@ Preconditions:
 - **打开交接标签。** 跑 `crew-verify web open`、`crew-verify web click --selector '#staff .row[data-name="alice"]'`、`crew-verify web click --role tab --name '交接'`、`crew-verify web wait --selector '.cm-content'`。`crew-verify web text --selector '.cm-content'` 读到 `• 做到哪：CLI 写交接`（实时预览把 `-` 渲染成项目符号，源码里仍是 `-`）。
 - **网页改并保存。** 一次插入整段：`crew-verify web type --selector '.cm-content' --replace --value $'## 交接\n- 做到哪：网页改过\n- 剩余步骤：无'`，然后 `crew-verify web click --selector '#save-btn'`。toast 是 `交接已保存`，`#doc-count` 的字数变化。
 - **确认副作用。** 跑 `crew-verify cli -- staff alice --json`，`handoff: true`、`handoff_file: "staff/alice/handoffs/home-p3g4s-crew_rs.md"`；`crew-verify cat staff/alice/handoffs/home-p3g4s-crew_rs.md` 里能看到 `做到哪：网页改过`，文件以 `<!-- crew:project … -->` 开头。
-- **清空。** 跑 `crew-verify web click --name '清空…' --exact`、确认弹层里 `crew-verify web click --name '清空' --exact --in 'dialog[open]'`。toast 是 `交接已清空（旧内容在 .prev.md）`；`crew-verify cli -- staff alice --json` 里 `handoff: false`；`ls $(crew-verify path --crew-home)/staff/alice/handoffs/` 只剩 `home-p3g4s-crew_rs.prev.md`。
+- **清空。** 跑 `crew-verify web click --name '清空…' --exact`、确认弹层里 `crew-verify web click --name '清空' --exact --in 'dialog[open]'`。toast 是 `交接已清空`；`crew-verify cli -- staff alice --json` 里 `handoff: false`；`ls $(crew-verify path --crew-home)/staff/alice/handoffs/` 只剩 `home-p3g4s-crew_rs.prev.md`。
 - **证据。** `crew-verify web shot --out handoff/editor.png`、`crew-verify web shot --out handoff/cleared.png`，并把两次 `crew staff alice --json` 的输出重定向到 `evidence/handoff/*.json`。
 
 ## Gotchas
@@ -38,4 +39,6 @@ Preconditions:
 - **项目 key 取主仓库根**：在 worktree 里启动 serve，交接仍落在 `home-p3g4s-crew_rs.md`（主仓库 `/home/p3g4s/crew-rs`），不是 worktree 的路径。这是 `src/project.rs` 的设计（worktree 与主仓库共用一份交接）。
 - `crew handoff` 必须给 `--from`；stdin 不行。`--cwd` 只影响项目 key 的判定，不改变写入位置。
 - 清空是改名成 `.prev.md`，不是删除；`.prev.md` 只保留最近一次。
+- 确认弹层里的按钮是 `取消` / `清空`，用 `crew-verify web click --selector 'dialog[open] button.danger'` 点最稳（`--name '清空' --exact` 偶尔会点到外层的“清空…”）。
+- 旧版的清空 toast 带“（旧内容在 .prev.md）”，现在的文档面板只说 `交接已清空`；判定用 `web wait --text '交接已清空'`。
 - 标签名在有/无交接时不同（`交接` vs `交接（无）`）；用 `--role tab --name '交接'`（不加 `--exact`）两种状态都能命中。
