@@ -144,7 +144,15 @@ export function App() {
       const mod = event.ctrlKey || event.metaKey;
       const docTab = tab === "profile" || tab === "handoff";
       // Ctrl/⌘+S 是全局的：焦点在员工列表或搜索框里也保存当前文档（旧版行为）。
-      if (mod && !event.altKey && (event.key === "s" || event.key === "S") && docTab && hasDocSaver(tab)) {
+      // 编辑器自己处理过的 Ctrl/⌘+S 已经 preventDefault，不要再存一遍。
+      if (
+        mod &&
+        !event.altKey &&
+        !event.defaultPrevented &&
+        (event.key === "s" || event.key === "S") &&
+        docTab &&
+        hasDocSaver(tab)
+      ) {
         event.preventDefault();
         saveDoc(tab);
         return;

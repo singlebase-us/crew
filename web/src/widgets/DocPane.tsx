@@ -67,6 +67,7 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
   const [generation, setGeneration] = useState(0);
 
   // 编辑器回调与保存流程互相引用：回调里通过 ref 读最新一份，避免重建编辑器。
+  const savingRef = useRef(false);
   const docRef = useRef<Doc | null>(null);
   const bufRef = useRef("");
   const versionRef = useRef("");
@@ -117,22 +118,28 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
   const applySaved = useCallback((version: string, saved: string) => {
     const current = docRef.current;
     if (current === null) return;
+    // 保存期间用户可能又敲了字：基线推进到服务端存下的版本，缓冲区用编辑器里的最新文本。
+    // 这样 dirty 仍为真，下一次保存能把新输入带上，而不是把输入静默改成「已保存」。
+    const live = viewRef.current?.state.doc.toString() ?? bufRef.current;
     const next: Doc = { ...current, text: saved, exists: true, version };
     docRef.current = next;
     versionRef.current = version;
-    bufRef.current = saved;
+    bufRef.current = live;
     setDoc(next);
-    setBuf(saved);
+    setBuf(live);
   }, []);
 
   const save = useCallback(async () => {
     const current = docRef.current;
-    if (current === null || saving) return;
+    // 用 ref 挡重入：CodeMirror 的 Mod-s 先处理再冒泡到全局 Ctrl/⌘+S，
+    // 同一次按键会走到这里两次，此时 React 的 saving 状态还没刷新。
+    if (current === null || savingRef.current) return;
     const body = bufRef.current;
     if (body === current.text) {
       toast({ text: "没有需要保存的修改" });
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setMsg(null);
     try {
@@ -153,9 +160,10 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
         setMsg(explain(err));
       }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [applySaved, kind, onChanged, saving, staff, text.saved, toast]);
+  }, [applySaved, kind, onChanged, staff, text.saved, toast]);
 
   const saveRef = useRef(save);
   useEffect(() => {
