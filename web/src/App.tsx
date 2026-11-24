@@ -11,6 +11,7 @@ import type {
   Instances,
   LintFinding,
   Meta,
+  SkillsReport,
   StaffDetail,
   StaffSummary,
 } from "./api/types";
@@ -24,7 +25,10 @@ import { useTheme } from "./shell/theme";
 import { StaffPage, type Tab } from "./pages/StaffPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { HireDialog } from "./pages/HireDialog";
+import { ArchiveDialog } from "./pages/ArchiveDialog";
+import { ProfileEditDialog } from "./pages/ProfileEditDialog";
 import { LintDialog } from "./pages/LintDialog";
+import { confirmDiscard } from "./widgets/dirty";
 
 /** `/api/instances` 的轮询间隔（PLAN §4.6）。 */
 const INSTANCES_MS = 3000;
@@ -38,6 +42,8 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
 
   const notify = useCallback((message: ToastMessage) => setToast(message), []);
   const closeToast = useCallback(() => setToast(null), []);
@@ -45,6 +51,8 @@ export function App() {
   const meta = useAsync<Meta>(useCallback(() => api.meta(), []), "meta");
   const staff = useAsync<StaffSummary[]>(useCallback(() => api.staff.list(), []), "staff");
   const lint = useAsync<LintFinding[]>(useCallback(() => api.lint(), []), "lint");
+  // 启动取一次 Skill 状态（顶栏圆点要用）；每次打开 Skill 页再取一次。
+  const skills = useAsync<SkillsReport>(useCallback(() => api.skills.status(), []), "skills");
 
   // 在岗实例每 3 秒刷新；第一次失败时保留上一次的数据，只在没数据时显示错误。
   const [instances, setInstances] = useState<Instances | null>(null);
@@ -65,11 +73,20 @@ export function App() {
   useInterval(refreshInstances, INSTANCES_MS);
 
   const selected = route.kind === "staff" ? route.name : null;
+  // 切员工之前先过未保存检查：正在编辑、还没保存的内容不要静默丢掉（旧网页行为）。
   const select = useCallback(
     (name: string) => {
-      if (name !== "") go({ kind: "staff", name });
+      if (name === "") return;
+      if (name === selected) {
+        go({ kind: "staff", name });
+        return;
+      }
+      // 确认框要等用户点，所以这里不阻塞调用方：选了「继续编辑」就不动路由。
+      void confirmDiscard().then((ok) => {
+        if (ok) go({ kind: "staff", name });
+      });
     },
-    [go],
+    [go, selected],
   );
 
   const loadDetail = useMemo(
@@ -85,6 +102,13 @@ export function App() {
     [selected],
   );
   const profile = useAsync<Doc>(loadProfile, `profile:${selected ?? ""}`);
+
+  // 详情页里的写操作（保存交接、编辑 profile、归档）之后：重取详情、员工列表与 lint。
+  const reloadStaff = useCallback(() => {
+    detail.reload();
+    staff.reload();
+    lint.reload();
+  }, [detail.reload, staff.reload, lint.reload]);
 
   const visible = useMemo(() => {
     const list = staff.data ?? [];
@@ -131,9 +155,17 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selected, select, visible]);
 
-  // 顶栏 Skill 按钮：已经在 Skill 页时重新载入一次状态。
-  const openSkills = () => go({ kind: "skills" });
-  const skillsDot = false;
+  // 顶栏 Skill 按钮：已经在 Skill 页时重新载入一次状态；离开之前照常检查未保存的编辑。
+  const openSkills = () => {
+    void confirmDiscard().then((ok) => {
+      if (!ok) return;
+      if (route.kind === "skills") skills.reload();
+      else go({ kind: "skills" });
+    });
+  };
+  // 有可升级的目录时圆点亮（状态全部来自 /api/skills，不自己判断）。
+  const skillsDot =
+    skills.data?.skills.some((skill) => skill.targets.some((target) => target.status === "outdated")) ?? false;
 
   return (
     <ToastContext.Provider value={notify}>
@@ -169,7 +201,13 @@ export function App() {
         </aside>
         <main id="main">
           {route.kind === "skills" ? (
-            <SkillsPage />
+            <SkillsPage
+              report={skills.data}
+              error={skills.error}
+              loading={skills.loading}
+              onReload={skills.reload}
+              onApplied={(next) => skills.set({ data: next })}
+            />
           ) : route.kind === "staff" ? (
             <StaffPage
               detail={detail.data}
@@ -182,6 +220,9 @@ export function App() {
               tab={tab}
               onTab={setTab}
               onOpenStaff={select}
+              onEditProfile={() => setEditOpen(true)}
+              onArchive={() => setArchiveOpen(true)}
+              onReload={reloadStaff}
             />
           ) : (
             <div className="empty muted">从左侧选一个员工。</div>
@@ -191,12 +232,46 @@ export function App() {
       <ToastHost message={toast} onClose={closeToast} />
       {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}
       {hireOpen ? (
-        <HireDialog agents={meta.data?.agents ?? ["pi", "claude", "codex"]} onClose={() => setHireOpen(false)} />
+        <HireDialog
+          agents={meta.data?.agents ?? ["pi", "claude", "codex"]}
+          meta={meta.data}
+          staff={staff.data ?? []}
+          onClose={() => setHireOpen(false)}
+          onHired={(name, available) => {
+            setHireOpen(false);
+            staff.reload();
+            lint.reload();
+            if (available) select(name);
+          }}
+        />
+      ) : null}
+      {editOpen && selected !== null ? (
+        <ProfileEditDialog
+          name={selected}
+          staffNames={(staff.data ?? []).map((entry) => entry.name)}
+          onClose={() => setEditOpen(false)}
+          onChanged={reloadStaff}
+        />
+      ) : null}
+      {archiveOpen && selected !== null ? (
+        <ArchiveDialog
+          name={selected}
+          onClose={() => setArchiveOpen(false)}
+          onArchived={() => {
+            setArchiveOpen(false);
+            staff.reload();
+            lint.reload();
+            const next = (staff.data ?? []).find((entry) => entry.name !== selected);
+            if (next === undefined) go({ kind: "empty" });
+            else select(next.name);
+          }}
+        />
       ) : null}
       {lintOpen ? (
         <LintDialog
           findings={lint.data}
           error={lint.error}
+          staffNames={(staff.data ?? []).map((entry) => entry.name)}
           onOpenStaff={(name) => {
             setLintOpen(false);
             select(name);

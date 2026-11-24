@@ -1,18 +1,29 @@
-// 交接标签（PLAN §4.10）：编辑、清空、409 冲突与差异。第 1 阶段由 fe-dev-2（B）实现。
+// 交接标签（PLAN §4.9）：编辑当前项目的那份交接。
 //
-// 稳定句柄：`.cm-content`（编辑器）、`#save-btn`（保存）。`#save-btn` 只在可编辑时出现，
-// 所以阶段 0 的只读档案页里没有它。
+// 编辑器、工具栏、保存（If-Match）、清空（旧内容改名为 `.prev.md`）、409 时的「重新载入 /
+// 查看差异 / 用我的版本覆盖」都在 `widgets/DocPane` 里，档案页用的是同一份实现；
+// 这里只把「哪个员工、上限多少、保存后刷新什么」交给面板，免得两条页面各写一份保存流程。
+//
+// 稳定句柄（verify-crew 的 handoff 旅程）由 DocPane 提供：`.cm-content`、`#save-btn`、
+// `#doc-count`、按钮文本「清空…」，确认框里「清空」，toast `交接已保存` / `交接已清空`。
 
-import type { StaffDetail } from "../api/types";
-import { Placeholder } from "./Placeholder";
+import type { Meta, StaffDetail } from "../api/types";
+import { DocPane } from "../widgets/DocPane";
 
-export function HandoffTab({ detail }: { detail: StaffDetail }) {
+export interface HandoffTabProps {
+  detail: StaffDetail;
+  meta: Meta | null;
+  /** 保存 / 清空成功后：刷新员工详情与 lint。 */
+  onChanged: () => void;
+}
+
+export function HandoffTab({ detail, meta, onChanged }: HandoffTabProps) {
   return (
-    <Placeholder
-      title={detail.handoff ? "交接" : "交接（无）"}
-      owner="fe-dev-2（B）"
-      summary="交接的编辑与保存、清空（旧内容留 .prev.md）、If-Match 冲突处理与差异对比。"
-      endpoints={["/api/staff/<name>/docs/handoff"]}
+    <DocPane
+      kind="handoff"
+      staff={detail.name}
+      limit={meta?.limits.handoff_chars ?? null}
+      onChanged={onChanged}
     />
   );
 }

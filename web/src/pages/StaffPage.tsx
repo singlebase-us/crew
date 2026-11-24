@@ -33,6 +33,12 @@ export interface StaffPageProps {
   tab: Tab;
   onTab: (tab: Tab) => void;
   onOpenStaff: (name: string) => void;
+  /** 「编辑 profile」：打开编辑 profile.toml 的弹层。 */
+  onEditProfile: () => void;
+  /** 「归档…」：打开归档确认弹层。 */
+  onArchive: () => void;
+  /** 这一页里的写操作成功之后，重取详情、员工列表与 lint。 */
+  onReload: () => void;
 }
 
 export function StaffPage(props: StaffPageProps) {
@@ -97,10 +103,10 @@ export function StaffPage(props: StaffPageProps) {
         <div className="title-row">
           <h1>{`${detail.name} · ${detail.title}`}</h1>
           <div className="actions">
-            <button type="button" className="btn" disabled title="第 1 阶段由 B 实现（编辑 profile）">
+            <button type="button" className="btn" onClick={props.onEditProfile}>
               编辑 profile
             </button>
-            <button type="button" className="btn danger" disabled title="第 1 阶段由 B 实现（归档）">
+            <button type="button" className="btn danger" onClick={props.onArchive}>
               归档…
             </button>
           </div>
@@ -149,6 +155,6 @@ function renderTab(props: StaffPageProps): ReactNode {
     case "log":
       return <LogTab name={detail.name} />;
     case "handoff":
-      return <HandoffTab detail={detail} />;
+      return <HandoffTab detail={detail} meta={props.meta} onChanged={props.onReload} />;
   }
 }
