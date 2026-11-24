@@ -29,6 +29,7 @@ import { ArchiveDialog } from "./pages/ArchiveDialog";
 import { ProfileEditDialog } from "./pages/ProfileEditDialog";
 import { LintDialog } from "./pages/LintDialog";
 import { confirmDiscard } from "./widgets/dirty";
+import { hasDocSaver, saveDoc } from "./widgets/docSave";
 
 /** `/api/instances` 的轮询间隔（PLAN §4.6）。 */
 const INSTANCES_MS = 3000;
@@ -121,6 +122,14 @@ export function App() {
     );
   }, [staff.data, search]);
 
+  // 选中行始终在视野里：j / k 连按时列表不会跑出屏幕（旧网页用 scrollIntoView({block:"nearest"})）。
+  useEffect(() => {
+    if (selected === null) return;
+    document
+      .querySelector(`#staff .row[data-name="${CSS.escape(selected)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
   const lintBadge = lint.error !== null ? "error" : lint.data !== null && lint.data.length > 0 ? lint.data.length : null;
 
@@ -128,7 +137,17 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector("dialog[open]") !== null) return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // Skill 页既没有员工列表也没有文档：旧网页在这一页让出全部快捷键（j / k 不跳员工）。
+      if (route.kind === "skills") return;
+      const mod = event.ctrlKey || event.metaKey;
+      const docTab = tab === "profile" || tab === "handoff";
+      // Ctrl/⌘+S 是全局的：焦点在员工列表或搜索框里也保存当前文档（旧版行为）。
+      if (mod && !event.altKey && (event.key === "s" || event.key === "S") && docTab && hasDocSaver(tab)) {
+        event.preventDefault();
+        saveDoc(tab);
+        return;
+      }
+      if (mod || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.isContentEditable) return;
       if (
@@ -136,7 +155,17 @@ export function App() {
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement
       ) {
-        if (target.id === "search" && event.key === "Escape") target.blur();
+        if (target.id === "search") {
+          // 搜索框里的 Enter 直接进第一个可见员工并让出焦点，这样 j / k 立刻可用。
+          if (event.key === "Escape") target.blur();
+          else if (event.key === "Enter") {
+            const first = visible[0];
+            if (first !== undefined) {
+              select(first.name);
+              target.blur();
+            }
+          }
+        }
         return;
       }
       if (event.key === "/") {
@@ -148,13 +177,17 @@ export function App() {
         if (visible.length === 0) return;
         const at = visible.findIndex((entry) => entry.name === selected);
         const step = event.key === "j" ? 1 : -1;
-        const next = visible[Math.min(Math.max(at + step, 0), visible.length - 1)] ?? visible[0];
-        if (next) select(next.name);
+        // 没有选中时 j 从第一个开始、k 从最后一个开始；选中后到哪一头就停在哪一头。
+        const next =
+          at < 0
+            ? visible[step > 0 ? 0 : visible.length - 1]
+            : visible[Math.min(Math.max(at + step, 0), visible.length - 1)];
+        if (next !== undefined) select(next.name);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selected, select, visible]);
+  }, [route.kind, selected, select, tab, visible]);
 
   // 顶栏 Skill 按钮：已经在 Skill 页时重新载入一次状态；离开之前照常检查未保存的编辑。
   const openSkills = () => {
