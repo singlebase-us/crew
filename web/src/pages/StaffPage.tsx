@@ -1,12 +1,13 @@
 // 员工详情：头部（标题、meta、lint 警告条）、标签页、标签内容。
 //
-// 阶段 0 只把「档案」标签做成真的（只读 CodeMirror，证明数据流 + CSP nonce + 样式都通），
-// 记忆 / 日志 / 交接三个标签留占位，由第 1 阶段的 A 实现（PLAN §4.14）。
+// 四个标签各自取数据（档案/交接共用 `widgets/DocPane`，记忆与日志直接调 `/api/*`）。
+// 切标签会卸载编辑器，所以有未保存修改时先问一句（`widgets/dirty`）。
 
 import type { ReactNode } from "react";
 import type { Doc, LintFinding, Meta, StaffDetail } from "../api/types";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
+import { confirmDiscard } from "../widgets/dirty";
 import { HandoffTab } from "./HandoffTab";
 import { LogTab } from "./LogTab";
 import { MemoryTab } from "./MemoryTab";
@@ -114,7 +115,16 @@ export function StaffPage(props: StaffPageProps) {
               role="tab"
               className={props.tab === tab.key ? "on" : ""}
               aria-selected={props.tab === tab.key}
-              onClick={() => props.onTab(tab.key)}
+              onClick={() => {
+                // 切标签会卸载编辑区（未保存的缓冲区只活在组件里），先确认。
+                if (tab.key === props.tab) {
+                  props.onTab(tab.key);
+                  return;
+                }
+                void confirmDiscard().then((ok) => {
+                  if (ok) props.onTab(tab.key);
+                });
+              }}
             >
               {tab.label}
             </button>
@@ -131,11 +141,13 @@ function renderTab(props: StaffPageProps): ReactNode {
   if (detail === null) return null;
   switch (props.tab) {
     case "profile":
-      return <ProfileTab doc={props.profile} error={props.profileError} meta={props.meta} />;
+      return (
+        <ProfileTab name={detail.name} limit={props.meta?.limits.profile_md_chars ?? null} />
+      );
     case "memory":
-      return <MemoryTab detail={detail} />;
+      return <MemoryTab name={detail.name} meta={props.meta} />;
     case "log":
-      return <LogTab />;
+      return <LogTab name={detail.name} />;
     case "handoff":
       return <HandoffTab detail={detail} />;
   }
