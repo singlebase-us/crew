@@ -48,11 +48,11 @@ export function App() {
   const notify = useCallback((message: ToastMessage) => setToast(message), []);
   const closeToast = useCallback(() => setToast(null), []);
 
-  const meta = useAsync<Meta>(useCallback(() => api.meta(), []), "meta");
-  const staff = useAsync<StaffSummary[]>(useCallback(() => api.staff.list(), []), "staff");
-  const lint = useAsync<LintFinding[]>(useCallback(() => api.lint(), []), "lint");
+  const meta = useAsync<Meta>((signal) => api.meta(signal), "meta");
+  const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
+  const lint = useAsync<LintFinding[]>((signal) => api.lint(signal), "lint");
   // 启动取一次 Skill 状态（顶栏圆点要用）；每次打开 Skill 页再取一次。
-  const skills = useAsync<SkillsReport>(useCallback(() => api.skills.status(), []), "skills");
+  const skills = useAsync<SkillsReport>((signal) => api.skills.status(signal), "skills");
 
   // 在岗实例每 3 秒刷新；第一次失败时保留上一次的数据，只在没数据时显示错误。
   const [instances, setInstances] = useState<Instances | null>(null);
@@ -90,15 +90,16 @@ export function App() {
   );
 
   const loadDetail = useMemo(
-    () => (selected === null ? null : () => api.staff.get(selected)),
+    () => (selected === null ? null : (signal: AbortSignal) => api.staff.get(selected, signal)),
     [selected],
   );
   const detail = useAsync<StaffDetail>(loadDetail, `staff:${selected ?? ""}`);
-  // 详情换了（选中别人、或者重新载入），标签回到档案。
-  useEffect(() => setTab("profile"), [selected, detail.data?.name]);
+  // 换了员工，标签回到档案。只跟选中的名字：数据到达时不要再重置一次，
+  // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
+  useEffect(() => setTab("profile"), [selected]);
 
   const loadProfile = useMemo(
-    () => (selected === null ? null : () => api.docs.profile(selected)),
+    () => (selected === null ? null : (signal: AbortSignal) => api.docs.profile(selected, signal)),
     [selected],
   );
   const profile = useAsync<Doc>(loadProfile, `profile:${selected ?? ""}`);

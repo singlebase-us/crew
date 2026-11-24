@@ -35,7 +35,7 @@ function stamp(ts: string): string {
 export function LogTab({ name, onChanged }: LogTabProps) {
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
-  const log = useAsync(() => api.memory.log(name, LOG_LIMIT), `memory-log:${name}`);
+  const log = useAsync((signal) => api.memory.log(name, LOG_LIMIT, signal), `memory-log:${name}`);
   const [failure, setFailure] = useState<string | null>(null);
 
   const rows = [...(log.data ?? [])].reverse();

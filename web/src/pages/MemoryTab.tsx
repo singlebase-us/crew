@@ -39,7 +39,7 @@ interface Notice {
 export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
-  const memory = useAsync(() => api.memory.list(name), `memory:${name}`);
+  const memory = useAsync((signal) => api.memory.list(name, signal), `memory:${name}`);
   const [msg, setMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [editing, setEditing] = useState<{ id: string; base: string } | null>(null);

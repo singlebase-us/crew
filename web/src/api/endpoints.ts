@@ -30,17 +30,22 @@ function staffPath(name: string, sub = ""): string {
   return `/api/staff/${encodeURIComponent(name)}${sub}`;
 }
 
+/** `signal` 只在 `useAsync` 这类会取消的读取里传（切员工时 abort 在飞的请求）。 */
+function get(signal?: AbortSignal): { signal?: AbortSignal } {
+  return signal === undefined ? {} : { signal };
+}
+
 export const api = {
-  meta(): Promise<Reply<Meta>> {
-    return request<Meta>("/api/meta");
+  meta(signal?: AbortSignal): Promise<Reply<Meta>> {
+    return request<Meta>("/api/meta", get(signal));
   },
 
-  lint(): Promise<Reply<LintFinding[]>> {
-    return request<LintFinding[]>("/api/lint");
+  lint(signal?: AbortSignal): Promise<Reply<LintFinding[]>> {
+    return request<LintFinding[]>("/api/lint", get(signal));
   },
 
-  instances(): Promise<Reply<Instances>> {
-    return request<Instances>("/api/instances");
+  instances(signal?: AbortSignal): Promise<Reply<Instances>> {
+    return request<Instances>("/api/instances", get(signal));
   },
 
   render(text: string): Promise<Reply<Rendered>> {
@@ -48,11 +53,11 @@ export const api = {
   },
 
   staff: {
-    list(): Promise<Reply<StaffSummary[]>> {
-      return request<StaffSummary[]>("/api/staff");
+    list(signal?: AbortSignal): Promise<Reply<StaffSummary[]>> {
+      return request<StaffSummary[]>("/api/staff", get(signal));
     },
-    get(name: string): Promise<Reply<StaffDetail>> {
-      return request<StaffDetail>(staffPath(name));
+    get(name: string, signal?: AbortSignal): Promise<Reply<StaffDetail>> {
+      return request<StaffDetail>(staffPath(name), get(signal));
     },
     /** `POST /api/staff`（招聘）。`ifMatch` 用不到，profile.toml 是新建的。 */
     hire(body: HireRequest): Promise<Reply<Hired>> {
@@ -69,8 +74,8 @@ export const api = {
   },
 
   memory: {
-    list(name: string): Promise<Reply<MemoryRow[]>> {
-      return request<MemoryRow[]>(staffPath(name, "/memory"));
+    list(name: string, signal?: AbortSignal): Promise<Reply<MemoryRow[]>> {
+      return request<MemoryRow[]>(staffPath(name, "/memory"), get(signal));
     },
     add(name: string, body: NewMemory): Promise<Reply<MemoryApplied>> {
       return request<MemoryApplied>(staffPath(name, "/memory"), { method: "POST", body });
@@ -94,14 +99,14 @@ export const api = {
         body: op === undefined ? {} : { op },
       });
     },
-    log(name: string, n: number): Promise<Reply<LogRecord[]>> {
-      return request<LogRecord[]>(staffPath(name, `/memory/log?n=${n}`));
+    log(name: string, n: number, signal?: AbortSignal): Promise<Reply<LogRecord[]>> {
+      return request<LogRecord[]>(staffPath(name, `/memory/log?n=${n}`), get(signal));
     },
   },
 
   docs: {
-    profile(name: string): Promise<Reply<Doc>> {
-      return request<Doc>(staffPath(name, "/docs/profile"));
+    profile(name: string, signal?: AbortSignal): Promise<Reply<Doc>> {
+      return request<Doc>(staffPath(name, "/docs/profile"), get(signal));
     },
     saveProfile(name: string, text: string, ifMatch: string): Promise<Reply<SavedDoc>> {
       return request<SavedDoc>(staffPath(name, "/docs/profile"), {
@@ -110,8 +115,8 @@ export const api = {
         ifMatch,
       });
     },
-    handoff(name: string): Promise<Reply<HandoffDoc>> {
-      return request<HandoffDoc>(staffPath(name, "/docs/handoff"));
+    handoff(name: string, signal?: AbortSignal): Promise<Reply<HandoffDoc>> {
+      return request<HandoffDoc>(staffPath(name, "/docs/handoff"), get(signal));
     },
     saveHandoff(
       name: string,
@@ -133,8 +138,8 @@ export const api = {
   },
 
   skills: {
-    status(): Promise<Reply<SkillsReport>> {
-      return request<SkillsReport>("/api/skills");
+    status(signal?: AbortSignal): Promise<Reply<SkillsReport>> {
+      return request<SkillsReport>("/api/skills", get(signal));
     },
     install(agents?: string[]): Promise<Reply<SkillOutcome>> {
       return request<SkillOutcome>("/api/skills/install", {

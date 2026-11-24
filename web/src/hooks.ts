@@ -11,24 +11,38 @@ export interface Async<T> {
   error: string | null;
   loading: boolean;
   reload: () => void;
-  /** 写操作成功后把新数据塞回去，不重新请求。 */
+  /** 写操作成功后把新数据塞回去，不重新请求。只对发起时的 key 生效。 */
   set: (next: { data: T; etag?: string | null }) => void;
+}
+
+/** 请求函数。`signal` 在这次请求被取消（切 key、组件卸载）时 abort。 */
+export type Loader<T> = (signal: AbortSignal) => Promise<Reply<T>>;
+
+interface Snapshot<T> {
+  /** 这份数据属于哪个 key；换 key 后旧数据一律视为不存在。 */
+  key: string;
+  data: T | null;
+  etag: string | null;
+  error: string | null;
+  loading: boolean;
 }
 
 /**
  * 跑一个 GET 请求。`key` 变了就重新请求（员工名、标签页这类参数放进去）；
  * `load` 传 `null` 表示这次不请求（例如还没选中员工）。
+ *
+ * 换 key 的瞬间就把 data 和 etag 清掉：新响应回来之前，页面不能拿上一个员工的数据
+ * 顶替（旧实现只加 `alive` 标记挡晚到的响应，挡不住这段窗口），也不能把旧 ETag
+ * 带进下一个员工的写请求。
  */
-export function useAsync<T>(
-  load: (() => Promise<Reply<T>>) | null,
-  key: string,
-): Async<T> {
-  const [state, setState] = useState<{
-    data: T | null;
-    etag: string | null;
-    error: string | null;
-    loading: boolean;
-  }>({ data: null, etag: null, error: null, loading: load !== null });
+export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
+  const [state, setState] = useState<Snapshot<T>>({
+    key,
+    data: null,
+    etag: null,
+    error: null,
+    loading: load !== null,
+  });
   const [nonce, setNonce] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -36,19 +50,22 @@ export function useAsync<T>(
   useEffect(() => {
     const fn = loadRef.current;
     if (!fn) {
-      setState({ data: null, etag: null, error: null, loading: false });
+      setState({ key, data: null, etag: null, error: null, loading: false });
       return;
     }
-    let alive = true;
-    setState((prev) => ({ ...prev, loading: true, error: null }));
-    fn().then(
+    const controller = new AbortController();
+    const aborted = (): boolean => controller.signal.aborted;
+    setState({ key, data: null, etag: null, error: null, loading: true });
+    fn(controller.signal).then(
       (reply) => {
-        if (alive) setState({ data: reply.data, etag: reply.etag, error: null, loading: false });
+        if (aborted()) return;
+        setState({ key, data: reply.data, etag: reply.etag, error: null, loading: false });
       },
       (err: unknown) => {
-        if (!alive) return;
+        if (aborted()) return;
         const { message, hint } = explain(err);
         setState({
+          key,
           data: null,
           etag: null,
           error: hint ? `${message}（提示：${hint}）` : message,
@@ -56,17 +73,28 @@ export function useAsync<T>(
         });
       },
     );
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, [key, nonce]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
-  const set = useCallback((next: { data: T; etag?: string | null }) => {
-    setState((prev) => ({ ...prev, data: next.data, etag: next.etag ?? prev.etag }));
-  }, []);
+  const set = useCallback(
+    (next: { data: T; etag?: string | null }) => {
+      // 只写自己这个 key 的槽位：保存回调里拿到的 set 属于发起时的员工，
+      // 用户中途切走后迟到的结果不能覆盖新员工的数据。
+      setState((prev) =>
+        prev.key === key
+          ? { ...prev, data: next.data, etag: next.etag ?? prev.etag }
+          : prev,
+      );
+    },
+    [key],
+  );
 
-  return { ...state, reload, set };
+  // key 变了但 effect 还没跑完这一帧：不返回上一个 key 的 data / etag。
+  if (state.key !== key) {
+    return { data: null, etag: null, error: null, loading: load !== null, reload, set };
+  }
+  return { data: state.data, etag: state.etag, error: state.error, loading: state.loading, reload, set };
 }
 
 /** 每 `ms` 毫秒调一次 `fn`（第一次立即调）。`ms` 为 0 或负数时不启动。 */
