@@ -160,6 +160,14 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .finding.err { border-left-color: var(--b); }
 
+/* 员工详情的 lint 警告条：只在有问题的员工身上出现（PLAN §4.6）。 */
+.lint-warn { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--b); border-left: 3px solid var(--b); border-radius: var(--radius); background: var(--panel); }
+.lint-warn-head { font-family: var(--mono); font-size: 12px; color: var(--b); margin-bottom: 8px; }
+.lint-warn .finding { margin-bottom: 8px; }
+.lint-warn .finding:last-child { margin-bottom: 0; }
+.lint-list .finding { margin-bottom: 12px; }
+.lint-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+
 .form { display: grid; gap: 10px; }
 .field { display: grid; gap: 3px; }
 .field .lbl { font-size: 12.5px; color: var(--muted); }
