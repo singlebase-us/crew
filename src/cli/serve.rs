@@ -6,7 +6,7 @@ use crew::serve::{Server, open};
 use std::io::Write;
 use std::path::Path;
 
-pub fn run(port: u16, no_open: bool) -> crew::Result<()> {
+pub fn run(port: u16, no_open: bool, exit_on_stdin_close: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
     let cwd = std::env::current_dir().map_err(|e| {
         crew::Error::io(
@@ -22,6 +22,9 @@ pub fn run(port: u16, no_open: bool) -> crew::Result<()> {
     }
 
     let server = Server::bind(port, home, project)?;
+    if exit_on_stdin_close {
+        server.stop_on_eof(std::io::stdin());
+    }
     let url = server.url();
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{url}")
