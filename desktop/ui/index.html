@@ -32,6 +32,7 @@
       <label>工作目录（crew serve 的「当前项目」）
         <input id="workdir" type="text" spellcheck="false" autocomplete="off" required>
       </label>
+      <p class="note" id="win-note" hidden>本机模式：填 Windows 版 crew-rs 的 <code>crew.exe</code> 完整路径，可以直接粘贴资源管理器「复制为路径」的结果（带引号也行）；工作目录默认是用户主目录。</p>
       <p class="note" id="wsl-note" hidden>WSL 模式：<code>wsl.exe --exec</code> 不加载 shell 配置，crew 必须写发行版里的绝对路径；工作目录填 <code>~</code> 或绝对路径。</p>
       <button id="go" type="submit">启动</button>
     </form>

@@ -178,24 +178,114 @@ pub fn check_distro(name: &str, listed: &[String]) -> Result<(), Problem> {
     Ok(())
 }
 
+/// The platform the shell runs on. Passed in explicitly so the Windows path
+/// rules are unit-tested on Linux as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    Unix,
+}
+
+impl Os {
+    pub fn current() -> Os {
+        if cfg!(windows) { Os::Windows } else { Os::Unix }
+    }
+
+    /// An example native crew path for hints and the chooser page.
+    pub fn example_crew(self) -> &'static str {
+        match self {
+            Os::Windows => r"C:\Users\<你>\crew-rs\target\release\crew.exe",
+            Os::Unix => "/home/<你>/crew-rs/target/debug/crew",
+        }
+    }
+}
+
+/// Trims a pasted path. Explorer's "Copy as path" wraps it in double quotes,
+/// which would otherwise make every Windows path look relative.
+pub fn clean_path(raw: &str) -> String {
+    let t = raw.trim();
+    t.strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(t)
+        .trim()
+        .to_string()
+}
+
+/// `std::path::Path::is_absolute` for the given platform rather than the one
+/// compiling this code: on Windows a drive path (`C:\`, `C:/`) or a UNC /
+/// verbatim path (`\\server\share`, `\\?\C:\`); `\dir` and `C:dir` are relative.
+pub fn is_absolute_on(path: &str, os: Os) -> bool {
+    match os {
+        Os::Unix => path.starts_with('/'),
+        Os::Windows => {
+            let b = path.as_bytes();
+            let drive = b.len() >= 3
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && matches!(b[2], b'\\' | b'/');
+            let unc = path.starts_with(r"\\") || path.starts_with("//");
+            drive || unc
+        }
+    }
+}
+
+fn last_segment(path: &str, os: Os) -> &str {
+    let seps: &[char] = match os {
+        Os::Windows => &['\\', '/'],
+        Os::Unix => &['/'],
+    };
+    path.rsplit(seps).next().unwrap_or(path)
+}
+
+/// On Windows people often leave out `.exe` (Explorer hides it); use
+/// `<path>.exe` when `<path>` itself is not a file but that one is.
+pub fn resolve_native_exe(crew: &str, os: Os, is_file: impl Fn(&str) -> bool) -> String {
+    if os == Os::Windows && !last_segment(crew, os).contains('.') && !is_file(crew) {
+        let with_exe = format!("{crew}.exe");
+        if is_file(&with_exe) {
+            return with_exe;
+        }
+    }
+    crew.to_string()
+}
+
 /// Validates the remembered crew path and working directory before anything
 /// is started. Paths must be absolute: `wsl.exe --exec` does not load shell
 /// configuration, so PATH lookup would be unreliable.
-pub fn check_spot(loc: &Location, spot: &Spot) -> Result<(), Problem> {
+pub fn check_spot(loc: &Location, spot: &Spot, os: Os) -> Result<(), Problem> {
     let crew = spot.exe.trim();
     let workdir = spot.workdir.trim();
     match loc {
         Location::Native => {
-            if crew.is_empty() || !std::path::Path::new(crew).is_absolute() {
+            if crew.is_empty() || !is_absolute_on(crew, os) {
                 return Err(Problem::new(
                     format!("crew 路径必须是绝对路径：{crew:?}"),
-                    "填 crew-rs 可执行文件的绝对路径（例如 /home/<你>/crew-rs/target/debug/crew）",
+                    format!(
+                        "填 crew-rs 可执行文件的绝对路径（例如 {}）",
+                        os.example_crew()
+                    ),
                 ));
             }
-            if workdir.is_empty() || !std::path::Path::new(workdir).is_absolute() {
+            let is_exe = last_segment(crew, os)
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+            if os == Os::Windows && !is_exe {
+                return Err(Problem::new(
+                    format!("crew 路径要指向 crew.exe：{crew:?}"),
+                    format!(
+                        "本机模式用 Windows 版 crew-rs 的 crew.exe（例如 {}）；省略 .exe 时只在 crew.exe 存在时自动补上；WSL 里的 crew 请选 WSL 运行位置",
+                        os.example_crew()
+                    ),
+                ));
+            }
+            if workdir.is_empty() || !is_absolute_on(workdir, os) {
+                let example = match os {
+                    Os::Windows => r"（例如 C:\Users\<你>）",
+                    Os::Unix => "",
+                };
                 return Err(Problem::new(
                     format!("工作目录必须是绝对路径：{workdir:?}"),
-                    "填一个已存在目录的绝对路径；crew serve 把它当作「当前项目」",
+                    format!("填一个已存在目录的绝对路径{example}；crew serve 把它当作「当前项目」"),
                 ));
             }
         }
@@ -405,6 +495,10 @@ mod tests {
         }
     }
 
+    fn check_spot_unix(loc: &Location, spot: &Spot) -> Result<(), Problem> {
+        check_spot(loc, spot, Os::Unix)
+    }
+
     #[test]
     fn spot_paths_must_be_absolute() {
         let wsl = Location::Wsl {
@@ -414,13 +508,13 @@ mod tests {
             exe: c.into(),
             workdir: w.into(),
         };
-        assert!(check_spot(&wsl, &spot("/home/u/crew", "~")).is_ok());
-        assert!(check_spot(&wsl, &spot("/home/u/crew", "/srv")).is_ok());
-        assert!(check_spot(&wsl, &spot("crew", "~")).is_err());
-        assert!(check_spot(&wsl, &spot("/home/u/crew", "proj")).is_err());
-        assert!(check_spot(&wsl, &spot("/home/u/crew", "~/proj")).is_err());
-        assert!(check_spot(&Location::Native, &spot("crew", "/tmp")).is_err());
-        assert!(check_spot(&Location::Native, &spot("", "/tmp")).is_err());
+        assert!(check_spot_unix(&wsl, &spot("/home/u/crew", "~")).is_ok());
+        assert!(check_spot_unix(&wsl, &spot("/home/u/crew", "/srv")).is_ok());
+        assert!(check_spot_unix(&wsl, &spot("crew", "~")).is_err());
+        assert!(check_spot_unix(&wsl, &spot("/home/u/crew", "proj")).is_err());
+        assert!(check_spot_unix(&wsl, &spot("/home/u/crew", "~/proj")).is_err());
+        assert!(check_spot_unix(&Location::Native, &spot("crew", "/tmp")).is_err());
+        assert!(check_spot_unix(&Location::Native, &spot("", "/tmp")).is_err());
     }
 
     #[test]
@@ -453,5 +547,141 @@ mod tests {
         let raw = utf16le("找不到文件\r\nline2\r\n");
         assert_eq!(tail_lines(&decode_console(&raw), 1), strings(&["line2"]));
         assert_eq!(decode_console(b"plain\n"), "plain\n");
+    }
+    #[test]
+    fn windows_native_argv_keeps_spaces_and_exe() {
+        let crew = r"C:\Program Files\crew rs\crew.exe";
+        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj");
+        assert_eq!(
+            l,
+            Launch {
+                program: crew.into(),
+                args: strings(&["serve", "--port", "0", "--no-open"]),
+                cwd: Some(r"C:\Users\u\my proj".into()),
+            }
+        );
+        let h = help_launch(&Location::Native, crew, r"C:\Users\u");
+        assert_eq!(
+            h,
+            Launch {
+                program: crew.into(),
+                args: strings(&["serve", "--help"]),
+                cwd: Some(r"C:\Users\u".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn windows_native_paths_need_drive_or_unc() {
+        let spot = |c: &str, w: &str| Spot {
+            exe: c.into(),
+            workdir: w.into(),
+        };
+        let ok = |c: &str, w: &str| check_spot(&Location::Native, &spot(c, w), Os::Windows);
+        assert!(ok(r"C:\Program Files\crew\crew.exe", r"C:\Users\u").is_ok());
+        assert!(ok("D:/tools/crew.EXE", "D:/work").is_ok());
+        assert!(ok(r"\\server\share\crew.exe", r"\\server\share\p").is_ok());
+        assert!(ok(r"\\?\C:\crew\crew.exe", r"C:\").is_ok());
+        for (c, w) in [
+            ("crew.exe", r"C:\Users\u"),
+            (r"\crew\crew.exe", r"C:\Users\u"),
+            (r"C:crew.exe", r"C:\Users\u"),
+            ("/home/u/crew.exe", r"C:\Users\u"),
+            (r"C:\crew\crew.exe", "proj"),
+            (r"C:\crew\crew.exe", r"\Users\u"),
+            (r"C:\crew\crew.exe", "~"),
+            (r"C:\crew\crew.exe", ""),
+        ] {
+            let err = ok(c, w).unwrap_err();
+            assert!(err.message.contains("绝对路径"), "{c:?} {w:?}: {err:?}");
+            assert!(err.hint.contains(r"C:\"), "{c:?} {w:?}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn windows_native_crew_must_be_exe() {
+        let spot = |c: &str| Spot {
+            exe: c.into(),
+            workdir: r"C:\Users\u".into(),
+        };
+        for bad in [
+            r"C:\crew-rs\target\release\crew",
+            r"C:\bin\crew.cmd",
+            r"C:\a.b\crew",
+        ] {
+            let err = check_spot(&Location::Native, &spot(bad), Os::Windows).unwrap_err();
+            assert!(err.message.contains("crew.exe"), "{bad:?}: {err:?}");
+            assert!(err.hint.contains("WSL"), "{bad:?}: {err:?}");
+        }
+        // The same extensionless path is fine for a Unix native crew.
+        assert!(
+            check_spot(
+                &Location::Native,
+                &Spot {
+                    exe: "/opt/crew".into(),
+                    workdir: "/tmp".into()
+                },
+                Os::Unix
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn windows_missing_exe_suffix_is_added_when_file_exists() {
+        let files = [r"C:\crew rs\crew.exe", r"C:\odd\crew"];
+        let is_file = |p: &str| files.contains(&p);
+        assert_eq!(
+            resolve_native_exe(r"C:\crew rs\crew", Os::Windows, is_file),
+            r"C:\crew rs\crew.exe"
+        );
+        assert_eq!(
+            resolve_native_exe(r"C:\crew rs\crew.exe", Os::Windows, is_file),
+            r"C:\crew rs\crew.exe"
+        );
+        // An existing extensionless file and a missing one are left alone.
+        assert_eq!(
+            resolve_native_exe(r"C:\odd\crew", Os::Windows, is_file),
+            r"C:\odd\crew"
+        );
+        assert_eq!(
+            resolve_native_exe(r"C:\none\crew", Os::Windows, is_file),
+            r"C:\none\crew"
+        );
+        // A dot in a directory name does not count as an extension.
+        let in_dotted = |p: &str| p == r"C:\v1.2\crew.exe";
+        assert_eq!(
+            resolve_native_exe(r"C:\v1.2\crew", Os::Windows, in_dotted),
+            r"C:\v1.2\crew.exe"
+        );
+        // Unix never guesses a suffix.
+        assert_eq!(
+            resolve_native_exe("/opt/crew", Os::Unix, |_| true),
+            "/opt/crew"
+        );
+    }
+
+    #[test]
+    fn pasted_quoted_path_is_unquoted() {
+        assert_eq!(
+            clean_path("  \"C:\\Program Files\\crew\\crew.exe\"  "),
+            r"C:\Program Files\crew\crew.exe"
+        );
+        assert_eq!(clean_path(" /home/u/crew \n"), "/home/u/crew");
+        assert_eq!(clean_path("\"C:\\x"), "\"C:\\x");
+        assert_eq!(clean_path("\"\""), "");
+    }
+
+    #[test]
+    fn decode_console_reads_native_utf8_output() {
+        let line = format!("http://127.0.0.1:50123/?token={TOKEN}\n");
+        assert_eq!(decode_console(line.as_bytes()), line);
+        let err = "crew: 员工 fe-dev 不可用\r\n提示：用 crew staff 查看\r\n";
+        assert_eq!(decode_console(err.as_bytes()), err);
+        assert_eq!(
+            tail_lines(&decode_console(err.as_bytes()), 1),
+            strings(&["提示：用 crew staff 查看"])
+        );
+        assert_eq!(decode_console("中".as_bytes()), "中");
     }
 }

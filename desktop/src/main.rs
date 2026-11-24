@@ -19,7 +19,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 use child::Running;
-use launch::{Config, Location, Problem, Spot};
+use launch::{Config, Location, Os, Problem, Spot};
 
 const MAIN: &str = "main";
 /// The window showing the crew serve page; no capability lists it.
@@ -146,11 +146,16 @@ fn start_blocking(
     if let Location::Wsl { distro } = &location {
         launch::check_distro(distro, &child::list_distros())?;
     }
+    let os = Os::current();
+    let mut exe = launch::clean_path(&crew);
+    if location == Location::Native {
+        exe = launch::resolve_native_exe(&exe, os, |p| Path::new(p).is_file());
+    }
     let spot = Spot {
-        exe: crew.trim().to_string(),
-        workdir: workdir.trim().to_string(),
+        exe,
+        workdir: launch::clean_path(&workdir),
     };
-    launch::check_spot(&location, &spot)?;
+    launch::check_spot(&location, &spot, os)?;
     let save_result = {
         let mut inner = shell
             .inner
