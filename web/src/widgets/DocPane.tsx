@@ -99,14 +99,17 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
     }
   }, []);
 
-  const load = useCallback(async () => {
+  /** 重新读磁盘上的正文；返回是否成功，调用方据此决定要不要报「已载入」。 */
+  const load = useCallback(async (): Promise<boolean> => {
     try {
       const latest = await fetchLatest();
       applyFresh(latest.doc, latest.etag);
       setLoadError(null);
+      return true;
     } catch (err) {
       const info = explain(err);
       setLoadError(info.hint === "" ? info.message : `${info.message}（提示：${info.hint}）`);
+      return false;
     }
   }, [fetchLatest, applyFresh]);
 
@@ -146,7 +149,7 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
       const ifMatch = versionRef.current === "" ? current.version : versionRef.current;
       if (kind === "profile") {
         const reply = await api.docs.saveProfile(staff, body, ifMatch);
-        applySaved(reply.data.version, body);
+        applySaved(reply.etag ?? reply.data.version, body);
       } else {
         const reply = await api.docs.saveHandoff(staff, body, ifMatch);
         applySaved(reply.etag ?? current.version, body);
@@ -204,8 +207,8 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
   const reload = async () => {
     setConflict(null);
     setDiff(null);
-    await load();
-    toast({ text: "已载入磁盘上的最新版本" });
+    // 载入失败时 load() 已经把错误画进面板，不能再报「已载入」。
+    if (await load()) toast({ text: "已载入磁盘上的最新版本" });
   };
 
   const openDiff = async () => {
@@ -251,7 +254,7 @@ export function DocPane({ kind, staff, limit, onChanged }: DocPaneProps) {
     if (!ok) return;
     try {
       await api.docs.clearHandoff(staff, versionRef.current === "" ? current.version : versionRef.current);
-      toast({ text: "交接已清空" });
+      toast({ text: "交接已清空（旧内容在 .prev.md）" });
       await load();
       onChanged();
     } catch (err) {
