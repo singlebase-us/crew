@@ -29,7 +29,7 @@ fn smoke_library_error_exits_1_with_hint() {
     assert_eq!(
         out.stderr,
         format!(
-            "crew: 员工 ghost 在 {} 不可用\nhint: 用 crew staff 查看本目录可用的员工，或在 profile.toml 的 projects 里加上这个路径\n",
+            "crew: staff ghost is not available in {} (scope = project)\nhint: run crew staff to list staff available here, or add this path to projects in profile.toml\n",
             sb.repo().display()
         )
     );

@@ -84,8 +84,8 @@ pub fn extract_section(text: &str) -> Result<String> {
     let Some(start) = start else {
         if saw_level_two {
             return Err(Error::invalid(
-                "来源文本含 ## 标题，但没有「## 交接」节",
-                "补一个 ## 交接 节；没有交接内容时写 `## 交接` 加 `- 无` 表示清除",
+                "source text has ## headings but no handoff section",
+                "add a handoff section to the source text; the section heading and the clear marker come from the member protocol",
             ));
         }
         return Ok(text.trim().to_owned());
@@ -122,11 +122,11 @@ pub fn prepare(source: &str) -> Result<Prepared> {
     let chars = body.chars().count();
     if chars > MAX_CHARS {
         return Err(Error::invalid(
-            format!("交接笔记 {chars} 字，超过上限 {MAX_CHARS} 字"),
-            "精简后重写；交接只保留接手人立刻需要的信息，细节留在项目文档里",
+            format!("handoff notes are {chars} characters, over the limit of {MAX_CHARS}"),
+            "rewrite it shorter; keep only what the next staff member needs right away, details belong in project docs",
         ));
     }
-    secrets::check(&body, "交接笔记")?;
+    secrets::check(&body, "handoff notes")?;
     Ok(Prepared { body, clear: false })
 }
 
@@ -177,7 +177,7 @@ fn save_if_locked(
     expected: &str,
 ) -> Result<Written> {
     check_lock(paths, lock)?;
-    crate::infra::version::check(&paths.handoff(project.key())?, expected, "交接")?;
+    crate::infra::version::check(&paths.handoff(project.key())?, expected, "handoff")?;
     save_locked(paths, lock, project, source)
 }
 
@@ -185,11 +185,11 @@ fn check_lock(paths: &StaffPaths, lock: &StaffLock) -> Result<()> {
     if lock.path() != paths.lock_file() {
         return Err(Error::usage(
             format!(
-                "写员工 {} 的交接时持有的是另一把锁 {}",
+                "writing the handoff for staff {} while holding a different lock {}",
                 paths.name(),
                 lock.path().display()
             ),
-            "这是 crew 的内部错误：先对同一个员工 StaffLock::acquire 再写交接",
+            "this is an internal crew error: acquire StaffLock for the same staff, then write the handoff",
         ));
     }
     Ok(())
@@ -256,10 +256,10 @@ fn read_existing(path: &Path, project_root: &Path) -> Result<Option<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(Error::io(
-                "读取",
+                "read",
                 path,
                 e,
-                "检查交接文件是否存在且可读，或先手工移走它",
+                "check the handoff file exists and is readable, or move it away by hand first",
             ));
         }
     };
@@ -275,10 +275,10 @@ pub fn load(paths: &StaffPaths, project: &Project) -> Result<Option<Handoff>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(Error::io(
-                "读取",
+                "read",
                 &path,
                 e,
-                "检查交接文件是否存在且可读，或重新用 crew handoff 写入",
+                "check the handoff file exists and is readable, or write it again with crew handoff",
             ));
         }
     };
@@ -296,8 +296,10 @@ pub fn parse(text: &str, expected_root: &Path) -> Result<Handoff> {
         .and_then(|value| value.strip_suffix(HEADER_SUFFIX))
         .ok_or_else(|| {
             Error::refused(
-                format!("交接文件缺少项目路径头部（应在第一行写 {HEADER_PREFIX}<绝对路径>{HEADER_SUFFIX}）"),
-                "重新用 crew handoff 写入，或手工在第一行补上项目绝对路径",
+                format!(
+                    "handoff file is missing the project path header (write {HEADER_PREFIX}<absolute path>{HEADER_SUFFIX} on the first line)"
+                ),
+                "write it again with crew handoff, or add the project's absolute path to the first line by hand",
             )
         })?;
     let stored_root = normalize_root(Path::new(stored.trim()));
@@ -305,11 +307,11 @@ pub fn parse(text: &str, expected_root: &Path) -> Result<Handoff> {
     if !crate::infra::project::same_path(&stored_root, &expected_root) {
         return Err(Error::refused(
             format!(
-                "交接文件属于项目 {}，与当前项目 {} 的 key 相同；拒绝注入",
+                "handoff file belongs to project {}, which has the same key as the current project {}; refusing to inject",
                 stored_root.display(),
                 expected_root.display()
             ),
-            "交接文件名按 project-key 生成，撞 key 时先手工改名或删除该文件，再重新写入交接",
+            "handoff file names come from the project key; when keys collide, rename or remove that file by hand, then write the handoff again",
         ));
     }
     Ok(Handoff {

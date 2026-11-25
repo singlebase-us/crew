@@ -36,8 +36,12 @@ pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     let paths = home.staff(&spec.name);
     if paths.dir().exists() {
         return Err(Error::refused(
-            format!("员工 {} 已存在（{}）", spec.name, paths.dir().display()),
-            "换一个员工名，或先人工整理旧员工目录；crew 不会覆盖已有员工",
+            format!(
+                "staff {} already exists ({})",
+                spec.name,
+                paths.dir().display()
+            ),
+            "pick another staff name, or clean up the old staff directory by hand; crew never overwrites an existing staff",
         ));
     }
 
@@ -77,7 +81,10 @@ pub fn hire_from(
     let source_md = source.join("PROFILE.md");
     let source_memory = source.join("memory.toml");
 
-    let profile_text = read_text(&source_profile, "导入员工需要 profile.toml")?;
+    let profile_text = read_text(
+        &source_profile,
+        "importing a staff needs profile.toml; check the path is readable",
+    )?;
     let profile = Profile::parse(&profile_text).map_err(|e| e.context(source_profile.display()))?;
     let name = StaffName::parse(&profile.name)?;
     if let Some(requested) = requested_name
@@ -85,37 +92,40 @@ pub fn hire_from(
     {
         return Err(Error::usage(
             format!(
-                "--from 的 profile.name 是 {}，与命令行给的员工名 {} 不一致",
+                "profile.name in --from is {}, which does not match the staff name {} given on the command line",
                 name, requested
             ),
-            "删掉 <name> 让 crew 用 profile.name，或把源 profile 的 name 改成同一个名字",
+            "drop <name> so crew uses profile.name, or change name in the source profile to the same name",
         ));
     }
     let paths = home.staff(&name);
     if paths.dir().exists() {
         return Err(Error::refused(
-            format!("员工 {name} 已存在（{}）", paths.dir().display()),
-            "换一个员工名，或先人工整理旧员工目录；crew 不会覆盖已有员工",
+            format!("staff {name} already exists ({})", paths.dir().display()),
+            "pick another staff name, or clean up the old staff directory by hand; crew never overwrites an existing staff",
         ));
     }
 
-    let profile_md = read_text(&source_md, "导入员工需要 PROFILE.md")?;
+    let profile_md = read_text(
+        &source_md,
+        "importing a staff needs PROFILE.md; check the path is readable",
+    )?;
     let memory_bytes = match std::fs::read(&source_memory) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => {
             return Err(Error::io(
-                "读取",
+                "read",
                 &source_memory,
                 e,
-                "检查导入目录里 memory.toml 的权限，或删除它",
+                "check permissions on memory.toml in the import directory, or delete it",
             ));
         }
     };
     let memory_text = String::from_utf8(memory_bytes.clone()).map_err(|_| {
         Error::invalid(
-            format!("{} 不是 UTF-8 文本", source_memory.display()),
-            "把 memory.toml 另存为 UTF-8 后再导入",
+            format!("{} is not UTF-8 text", source_memory.display()),
+            "save memory.toml as UTF-8, then import again",
         )
     })?;
     if !memory_text.trim().is_empty() {
@@ -156,23 +166,22 @@ fn write_new_staff(
 }
 
 fn read_text(path: &Path, hint: &str) -> Result<String> {
-    std::fs::read_to_string(path)
-        .map_err(|e| Error::io("读取", path, e, format!("{hint}；检查路径是否存在且可读")))
+    std::fs::read_to_string(path).map_err(|e| Error::io("read", path, e, hint))
 }
 
 fn absolute_project(project: &str) -> Result<String> {
     let path = std::path::absolute(project).map_err(|e| {
         Error::io(
-            "解析项目路径",
+            "resolve project path",
             Path::new(project),
             e,
-            "改用绝对路径，或在一个存在的目录下运行 crew hire",
+            "use an absolute path, or run crew hire inside a directory that exists",
         )
     })?;
     path.to_str().map(str::to_owned).ok_or_else(|| {
         Error::invalid(
-            format!("项目路径 {} 不是 UTF-8", path.display()),
-            "项目路径必须是 UTF-8，且写成绝对路径",
+            format!("project path {} is not UTF-8", path.display()),
+            "project paths must be UTF-8 and absolute",
         )
     })
 }
@@ -235,7 +244,7 @@ mod tests {
         hire(&home, spec("fe-dev")).unwrap();
         let err = hire(&home, spec("fe-dev")).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
-        assert!(err.hint().contains("不会覆盖"));
+        assert!(err.hint().contains("never overwrites"));
     }
 
     #[test]

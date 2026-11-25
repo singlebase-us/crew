@@ -59,15 +59,17 @@ impl Profile {
                 "profile.toml",
                 text,
                 &e,
-                "按 docs/DESIGN.md 的 profile.toml 字段修正，然后运行 crew lint",
+                "fix the profile.toml fields as documented in docs/DESIGN.md, then run crew lint",
             )
         })?;
         for pattern in &mut profile.projects {
             if pattern == "~" || pattern.starts_with("~/") {
                 let Some(home) = user_home else {
                     return Err(Error::invalid(
-                        format!("projects 里的 {pattern:?} 需要展开 ~，但找不到用户 home"),
-                        "把这一项改成绝对路径，或设置 HOME",
+                        format!(
+                            "{pattern:?} in projects needs ~ expanded, but the user home is not known"
+                        ),
+                        "change this entry to an absolute path, or set HOME",
                     ));
                 };
                 *pattern = expand_home(pattern, home).to_string_lossy().into_owned();
@@ -79,7 +81,7 @@ impl Profile {
 
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
-            .map_err(|e| Error::io("读取", path, e, "检查文件是否存在且可读"))?;
+            .map_err(|e| Error::io("read", path, e, "check the file exists and is readable"))?;
         Self::parse(&text).map_err(|e| e.context(path.display()))
     }
 
@@ -88,8 +90,8 @@ impl Profile {
         self.validate()?;
         let mut text = toml::to_string(self).map_err(|e| {
             Error::invalid(
-                format!("profile.toml 序列化失败：{e}"),
-                "检查 name、title、args 等字段是否含 TOML 无法表示的内容",
+                format!("failed to serialize profile.toml: {e}"),
+                "check that fields like name, title and args hold nothing TOML cannot represent",
             )
         })?;
         if !text.ends_with('\n') {
@@ -121,8 +123,8 @@ impl Profile {
     fn validate(&self) -> Result<()> {
         if !is_valid_staff_name(&self.name) {
             return Err(Error::invalid(
-                format!("name {:?} 不是合法的员工名", self.name),
-                "员工名须以小写字母开头，只含小写字母、数字、- 和 _，最长 16 个字符，且与员工目录名一致",
+                format!("name {:?} is not a valid staff name", self.name),
+                "staff names start with a lowercase letter, contain only lowercase letters, digits, - and _, are at most 16 characters, and match the staff directory name",
             ));
         }
         if let Some(reviewer) = self
@@ -131,26 +133,26 @@ impl Profile {
             .filter(|r| !is_valid_staff_name(r))
         {
             return Err(Error::invalid(
-                format!("reviews_to {reviewer:?} 不是合法的员工名"),
-                "reviews_to 填评审人的员工名（例如 senior-be），不需要评审就删掉这一行",
+                format!("reviews_to {reviewer:?} is not a valid staff name"),
+                "set reviews_to to the reviewer's staff name (e.g. senior-be), or remove the line when no review is needed",
             ));
         }
         // 相对模式永远匹配不上绝对的 cwd，员工会悄悄变成哪里都不可用。
         if let Some(pattern) = self.projects.iter().find(|p| !Path::new(p).is_absolute()) {
             return Err(Error::invalid(
-                format!("projects 里的 {pattern:?} 不是绝对路径"),
-                "改成绝对路径或以 ~/ 开头的路径，例如 /home/u/app 或 ~/app-wt/*",
+                format!("{pattern:?} in projects is not an absolute path"),
+                "use an absolute path or a path starting with ~/, e.g. /home/u/app or ~/app-wt/*",
             ));
         }
         crate::config::mcp::validate_refs(&self.mcp)?;
         match self.scope {
             Scope::Project if self.projects.is_empty() => Err(Error::invalid(
-                "scope = \"project\" 但 projects 为空",
-                "在 projects 里至少写一个项目路径，或改成 scope = \"global\"",
+                "scope = \"project\" but projects is empty",
+                "list at least one project path in projects, or change it to scope = \"global\"",
             )),
             Scope::Global if !self.projects.is_empty() => Err(Error::invalid(
-                "scope = \"global\" 不能列出 projects",
-                "删除 projects，或改成 scope = \"project\"",
+                "scope = \"global\" cannot list projects",
+                "remove projects, or change it to scope = \"project\"",
             )),
             _ => Ok(()),
         }
@@ -337,7 +339,7 @@ args = ["--thinking", "high"]
             let err = Profile::parse_with_home(&format!("{base}projects = [{bad:?}]\n"), home)
                 .unwrap_err();
             assert!(
-                err.message().contains("绝对路径"),
+                err.message().contains("is not an absolute path"),
                 "{bad}: {}",
                 err.message()
             );
@@ -360,6 +362,6 @@ args = ["--thinking", "high"]
         );
         let err =
             Profile::parse_with_home(&format!("{base}projects = [\"~/app\"]\n"), None).unwrap_err();
-        assert!(err.hint().contains("绝对路径"), "{}", err.hint());
+        assert!(err.hint().contains("to an absolute path"), "{}", err.hint());
     }
 }

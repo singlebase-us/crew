@@ -170,7 +170,11 @@ fn reports_memory_over_quota() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("超过上限 40 条"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("over the limit of 40"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
@@ -189,7 +193,7 @@ fn reports_duplicate_id() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("重复"), "{}", out.stderr);
+    assert!(out.stderr.contains("is used twice"), "{}", out.stderr);
 }
 
 #[test]

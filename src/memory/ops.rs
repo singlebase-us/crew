@@ -66,8 +66,8 @@ pub fn update_if(
         let text = text.trim();
         if before.text == text {
             return Err(Error::invalid(
-                format!("记忆 {id} 的内容没有变化，未修改"),
-                format!("用 crew mem {staff} list --all 核对当前内容"),
+                format!("content of memory {id} is unchanged, nothing written"),
+                format!("run crew mem {staff} list --all to check the current content"),
             ));
         }
         let mut after = before.clone();
@@ -112,10 +112,12 @@ fn check_base(current: &Entry, staff: &StaffName, base: Option<&str>) -> Result<
     match base {
         Some(base) if base.trim() != current.text => Err(Error::conflict(
             format!(
-                "员工 {staff} 的记忆 {} 在读取之后已被别处修改，未写入",
+                "memory {} of staff {staff} was modified elsewhere after it was read, nothing written",
                 current.id
             ),
-            format!("重新载入记忆列表（或 crew mem {staff} list --all）查看最新内容后再改"),
+            format!(
+                "reload the memory list (or run crew mem {staff} list --all) to see the latest content, then edit again"
+            ),
         )),
         _ => Ok(()),
     }
@@ -124,8 +126,8 @@ fn check_base(current: &Entry, staff: &StaffName, base: Option<&str>) -> Result<
 fn existing(memory: &Memory, staff: &StaffName, id: &str) -> Result<Entry> {
     memory.get(id).cloned().ok_or_else(|| {
         Error::not_found(
-            format!("员工 {staff} 没有 id 为 {id} 的记忆"),
-            format!("用 crew mem {staff} list --all 查看全部条目的 id"),
+            format!("staff {staff} has no memory with id {id}"),
+            format!("run crew mem {staff} list --all to see the ids of all entries"),
         )
     })
 }

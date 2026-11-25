@@ -183,8 +183,8 @@ fn total_and_count_limits_reported() {
         .map(|e| e.message().to_owned())
         .collect();
     assert_eq!(messages.len(), 2, "{messages:?}");
-    assert!(messages[0].contains("条"));
-    assert!(messages[1].contains("总量"));
+    assert!(messages[0].contains("entries"));
+    assert!(messages[1].contains("totals"));
 }
 
 #[test]
@@ -198,9 +198,9 @@ fn problems_collects_all() {
         .map(|e| e.message().to_owned())
         .collect();
     assert_eq!(messages.len(), 3, "{messages:?}");
-    assert!(messages[0].contains("重复"));
-    assert!(messages[1].contains("不合法"));
-    assert!(messages[2].contains("为空"));
+    assert!(messages[0].contains("used twice"));
+    assert!(messages[1].contains("not valid"));
+    assert!(messages[2].contains("empty"));
 }
 
 #[test]
