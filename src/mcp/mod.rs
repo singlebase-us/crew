@@ -81,7 +81,7 @@ pub fn serve<R: BufRead, W: Write>(reader: R, mut writer: W, ctx: &Context) -> R
             let text = serde_json::to_string(&response).map_err(|e| {
                 Error::invalid(
                     format!("failed to serialize the MCP response: {e}"),
-                    "this is an internal crew error; report it with the request that triggered it",
+                    crate::view::INTERNAL_HINT,
                 )
             })?;
             writer.write_all(text.as_bytes()).map_err(|e| {

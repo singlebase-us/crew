@@ -97,7 +97,7 @@ impl Server {
             .ok_or_else(|| {
                 Error::refused(
                     "the listen address is not a TCP address",
-                    "this is an internal crew error; report it with the command that triggered it",
+                    view::INTERNAL_HINT,
                 )
             })?;
         let guard = Guard::new(port, token::generate()?);

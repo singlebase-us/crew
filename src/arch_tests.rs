@@ -84,14 +84,6 @@ const ROOT_REEXPORTS: &[(&str, &str)] = &[
 /// 用户可见文案只写英文（DESIGN 第 21 条）：扫描这些目录（相对仓库根）的生产代码。
 const HAN_ROOTS: &[&str] = &["src", "desktop/src"];
 
-/// 还没译成英文的文件，翻译包（PLAN i18n C1–C7）每译完一个就删一行。文件里已经没有未登记的汉字字面量
-/// 却还留在表里，`user_text_has_no_han` 同样失败，所以表只会变短。C7 删掉这个常量。
-const PENDING_FILES: &[&str] = &[
-    "desktop/src/child.rs",
-    "desktop/src/launch.rs",
-    "desktop/src/main.rs",
-];
-
 /// 面向 agent、本轮保持中文的字面量（用户 2026-11-25 决定 Q2）：`(文件, 原文, 理由)`。原文是源码里引号之间的
 /// 文本（转义不展开），整串相等才算；以 `*` 结尾表示前缀匹配。登记了却匹配不到任何字面量时测试失败。
 const AGENT_FACING: &[(&str, &str, &str)] = &[
@@ -673,15 +665,10 @@ fn agent_facing_matches(pattern: &str, literal: &str) -> bool {
     }
 }
 
-/// 未登记的汉字字面量（`文件:行: "原文"`）、该删的 `PENDING_FILES` 行、匹配不到的 `AGENT_FACING` 条目。
-fn han_violations(
-    files: &[(String, String)],
-    pending: &[&str],
-    agent_facing: &[(&str, &str, &str)],
-) -> Vec<String> {
+/// 未登记的汉字字面量（`文件:行: "原文"`）、匹配不到的 `AGENT_FACING` 条目。
+fn han_violations(files: &[(String, String)], agent_facing: &[(&str, &str, &str)]) -> Vec<String> {
     let mut found = Vec::new();
     let mut used = vec![false; agent_facing.len()];
-    let mut pending_left = BTreeSet::new();
     for (rel, text) in files {
         for (line, lit) in literals(text).into_iter().filter(|(_, l)| has_han(l)) {
             let hit = agent_facing
@@ -689,18 +676,11 @@ fn han_violations(
                 .position(|(file, pattern, _)| file == rel && agent_facing_matches(pattern, &lit));
             if let Some(at) = hit {
                 used[at] = true;
-            } else if pending.contains(&rel.as_str()) {
-                pending_left.insert(rel.as_str());
             } else {
                 let short: String = lit.chars().take(40).collect();
                 found.push(format!("{rel}:{line}: \"{short}\""));
             }
         }
-    }
-    for file in pending.iter().filter(|f| !pending_left.contains(*f)) {
-        found.push(format!(
-            "{file}: 已经没有未登记的汉字字面量，从 PENDING_FILES 删掉"
-        ));
     }
     for ((file, pattern, _), _) in agent_facing.iter().zip(&used).filter(|(_, u)| !**u) {
         found.push(format!(
@@ -793,7 +773,7 @@ fn inline_tests_stay_short() {
 
 #[test]
 fn user_text_has_no_han() {
-    let found = han_violations(&han_sources(), PENDING_FILES, AGENT_FACING);
+    let found = han_violations(&han_sources(), AGENT_FACING);
     assert!(
         found.is_empty(),
         "用户可见文案只写英文（DESIGN 第 21 条，写法见 docs/i18n/style.md）；面向 agent 的中文登记在 \
@@ -907,7 +887,7 @@ fn external_test_module_does_not_hide_production_code_after_it() {
         ["src/agent/mod.rs:5: Command::new"]
     );
     assert_eq!(
-        han_violations(&[("src/agent/mod.rs".to_owned(), src.prod)], &[], &[]),
+        han_violations(&[("src/agent/mod.rs".to_owned(), src.prod)], &[]),
         ["src/agent/mod.rs:4: \"探针汉字\""]
     );
 
@@ -916,7 +896,7 @@ fn external_test_module_does_not_hide_production_code_after_it() {
     let src = Source::new("x.rs", inline);
     assert_eq!(src.inline_test_lines, 4);
     assert!(src.prod.contains("fn before"), "{}", src.prod);
-    assert!(han_violations(&[("src/x.rs".to_owned(), src.prod)], &[], &[]).is_empty());
+    assert!(han_violations(&[("src/x.rs".to_owned(), src.prod)], &[]).is_empty());
 }
 
 #[test]
@@ -967,10 +947,6 @@ fn han_rules_flag_violations() {
             "const T: &str = \"## 交接\";\nconst U: &str = \"规程正文……\";\n".to_owned(),
         ),
         (
-            "src/c.rs".to_owned(),
-            "fn h() { i(\"done\"); }\n".to_owned(),
-        ),
-        (
             "src/d.rs".to_owned(),
             "fn j() { k(\"待翻译\"); }\n".to_owned(),
         ),
@@ -981,10 +957,10 @@ fn han_rules_flag_violations() {
         ("src/b.rs", "交接", "整串相等才算，这条匹配不到"),
     ];
     assert_eq!(
-        han_violations(&files, &["src/c.rs", "src/d.rs"], &agent_facing),
+        han_violations(&files, &agent_facing),
         [
             "src/a.rs:1: \"员工\"",
-            "src/c.rs: 已经没有未登记的汉字字面量，从 PENDING_FILES 删掉",
+            "src/d.rs:1: \"待翻译\"",
             "src/b.rs: AGENT_FACING 的 \"交接\" 匹配不到字面量，删掉这条",
         ]
     );

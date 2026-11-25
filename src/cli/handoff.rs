@@ -53,12 +53,7 @@ fn read_source(from: &str) -> crew::Result<String> {
 fn emit(written: &Written, project_key: &str, json: bool) -> crew::Result<()> {
     if json {
         let value = crew::view::handoff_written_json(written, project_key);
-        let text = serde_json::to_string_pretty(&value).map_err(|e| {
-            crew::Error::invalid(
-                format!("failed to serialize JSON: {e}"),
-                "internal crew error; report it with the command you ran",
-            )
-        })?;
+        let text = serde_json::to_string_pretty(&value).map_err(crew::view::json_error)?;
         println!("{text}");
         return Ok(());
     }

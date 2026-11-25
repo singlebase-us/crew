@@ -245,14 +245,14 @@ fn is_safe_distro_name(name: &str) -> bool {
 pub fn check_distro(name: &str, listed: &[String]) -> Result<(), Problem> {
     if !is_safe_distro_name(name) {
         return Err(Problem::new(
-            format!("WSL 发行版名字不合法：{name:?}"),
-            "名字只能含字母、数字、点、下划线和短横线；从列表里重新选一个发行版",
+            format!("invalid WSL distro name: {name:?}"),
+            "a name may contain only letters, digits, dots, underscores and hyphens; pick a distro from the list again",
         ));
     }
     if !listed.iter().any(|d| d == name) {
         return Err(Problem::new(
-            format!("WSL 里没有名为 {name} 的发行版"),
-            "用 wsl.exe -l -q 查看已安装的发行版，然后从列表里重新选",
+            format!("WSL has no distro named {name}"),
+            "run wsl.exe -l -q to list the installed distros, then pick one from the list again",
         ));
     }
     Ok(())
@@ -274,8 +274,8 @@ impl Os {
     /// An example native crew path for hints and the chooser page.
     pub fn example_crew(self) -> &'static str {
         match self {
-            Os::Windows => r"C:\Users\<你>\crew-rs\target\release\crew.exe",
-            Os::Unix => "/home/<你>/crew-rs/target/debug/crew",
+            Os::Windows => r"C:\Users\<you>\crew-rs\target\release\crew.exe",
+            Os::Unix => "/home/<you>/crew-rs/target/debug/crew",
         }
     }
 }
@@ -338,9 +338,9 @@ pub fn check_crew_path(loc: &Location, crew: &str, os: Os) -> Result<(), Problem
         Location::Native => {
             if crew.is_empty() || !is_absolute_on(crew, os) {
                 return Err(Problem::new(
-                    format!("crew 路径必须是绝对路径：{crew:?}"),
+                    format!("crew path must be absolute: {crew:?}"),
                     format!(
-                        "填 crew-rs 可执行文件的绝对路径（例如 {}），或清空让外壳用自带的 crew",
+                        "enter the absolute path to the crew-rs executable (for example {}), or leave it empty to use the bundled crew",
                         os.example_crew()
                     ),
                 ));
@@ -350,9 +350,9 @@ pub fn check_crew_path(loc: &Location, crew: &str, os: Os) -> Result<(), Problem
                 .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
             if os == Os::Windows && !is_exe {
                 return Err(Problem::new(
-                    format!("crew 路径要指向 crew.exe：{crew:?}"),
+                    format!("crew path must point to crew.exe: {crew:?}"),
                     format!(
-                        "本机模式用 Windows 版 crew-rs 的 crew.exe（例如 {}）；省略 .exe 时只在 crew.exe 存在时自动补上；WSL 里的 crew 请选 WSL 运行位置",
+                        "This PC mode needs crew.exe from the Windows build of crew-rs (for example {}); when .exe is left out it is added only if that file exists; for a crew inside WSL, pick the WSL run location",
                         os.example_crew()
                     ),
                 ));
@@ -361,8 +361,8 @@ pub fn check_crew_path(loc: &Location, crew: &str, os: Os) -> Result<(), Problem
         Location::Wsl { distro } => {
             if !crew.starts_with('/') {
                 return Err(Problem::new(
-                    format!("{distro} 里的 crew 路径必须是绝对路径：{crew:?}"),
-                    "wsl.exe --exec 不加载 shell 配置，~/.cargo/bin 不一定在 PATH 上；填发行版里 crew-rs 的绝对路径，或清空让外壳自动查找",
+                    format!("crew path in {distro} must be absolute: {crew:?}"),
+                    "wsl.exe --exec does not load the shell config, so ~/.cargo/bin may not be on PATH; enter the absolute path to crew-rs in the distro, or leave it empty to let the shell search for it",
                 ));
             }
         }
@@ -376,12 +376,14 @@ pub fn check_workdir(loc: &Location, workdir: &str, os: Os) -> Result<(), Proble
         Location::Native => {
             if workdir.is_empty() || !is_absolute_on(workdir, os) {
                 let example = match os {
-                    Os::Windows => r"（例如 C:\Users\<你>）",
+                    Os::Windows => r" (for example C:\Users\<you>)",
                     Os::Unix => "",
                 };
                 return Err(Problem::new(
-                    format!("工作目录必须是绝对路径：{workdir:?}"),
-                    format!("填一个已存在目录的绝对路径{example}；crew serve 把它当作「当前项目」"),
+                    format!("working directory must be absolute: {workdir:?}"),
+                    format!(
+                        "enter the absolute path of an existing directory{example}; crew serve uses it as the current project"
+                    ),
                 )
                 .advanced());
             }
@@ -389,8 +391,8 @@ pub fn check_workdir(loc: &Location, workdir: &str, os: Os) -> Result<(), Proble
         Location::Wsl { distro } => {
             if workdir != "~" && !workdir.starts_with('/') {
                 return Err(Problem::new(
-                    format!("{distro} 里的工作目录必须是 ~ 或绝对路径：{workdir:?}"),
-                    "填 ~ 或发行版里的绝对路径（不要用 /mnt/c 下的 Windows 目录）",
+                    format!("working directory in {distro} must be ~ or absolute: {workdir:?}"),
+                    "enter ~ or an absolute path inside the distro (do not use a Windows directory under /mnt/c)",
                 )
                 .advanced());
             }
@@ -527,8 +529,8 @@ pub fn resolve_crew(
             }
             let place = bundled.unwrap_or(crew_file_name(os));
             let p = Problem::new(
-                format!("找不到自带的 crew：{place}"),
-                "重新运行 crew 安装包修复安装；开发时先 cargo build 主 crate，让 crew 和 crew-desktop 在同一个 target 目录；或者在「高级」里填 crew-rs 可执行文件的路径",
+                format!("bundled crew not found: {place}"),
+                "rerun the crew installer to repair the installation; when developing, cargo build the main crate first so crew and crew-desktop land in the same target directory; or enter the path to the crew-rs executable under Advanced",
             )
             .advanced();
             (Err(p), cache)
@@ -584,12 +586,12 @@ pub fn resolve_crew(
 fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
     let stderr = rejected
         .iter()
-        .map(|c| format!("已排除 {c}：serve --help 里没有 --no-open（可能是 Python 版 crew）"))
+        .map(|c| format!("skipped {c}: serve --help has no --no-open (may be the Python crew)"))
         .collect();
     Problem::new(
-        format!("在 {distro} 里没有找到 crew-rs"),
+        format!("crew-rs not found in {distro}"),
         format!(
-            "在 {distro} 里安装 crew-rs：进入 crew-rs 仓库运行 cargo install --path .（装到 ~/.cargo/bin），或把编译好的 crew 放进 ~/.local/bin；装好后点「启动」重试。也可以在「高级」里填它的绝对路径"
+            "install crew-rs in {distro}: in the crew-rs repository run cargo install --path . (installs into ~/.cargo/bin), or put a built crew into ~/.local/bin; then press Start again; you can also enter its absolute path under Advanced"
         ),
     )
     .with_stderr(stderr)
@@ -704,8 +706,8 @@ pub fn parse_url_line(line: &str) -> Result<String, Problem> {
     let bad = || {
         let shown: String = line.chars().take(120).collect();
         Problem::new(
-            format!("crew serve 的第一行输出不是预期的地址：{shown:?}"),
-            "确认 crew 路径指向 crew-rs（不是 Python 版 crew），并且版本支持 serve --port 0 --no-open",
+            format!("the first line of crew serve output is not the expected address: {shown:?}"),
+            "check the crew path points to crew-rs (not the Python crew), and that the version supports serve --port 0 --no-open",
         )
     };
     let rest = line.strip_prefix("http://127.0.0.1:").ok_or_else(bad)?;
@@ -735,15 +737,15 @@ pub fn url_port(url: &str) -> Option<u16> {
 /// The hint shown when `crew serve` exits before printing its address.
 pub fn exit_hint(loc: &Location, stderr: &[String]) -> String {
     let text = stderr.join("\n");
-    if text.contains("端口") || text.contains("Address already in use") {
-        return "端口被占用：外壳总是用 --port 0，若仍失败，检查是否有安全软件拦截本机端口".into();
+    if text.contains("already in use") {
+        return "port is already in use: the shell always passes --port 0, so if this still fails, check whether security software blocks local ports".into();
     }
     match loc {
         Location::Wsl { distro } => format!(
-            "在 {distro} 里确认 crew 路径存在且可执行（wsl.exe -d {distro} --exec <crew> serve --help），再看上面的 stderr"
+            "check in {distro} that the crew path exists and is executable (wsl.exe -d {distro} --exec crew serve --help), then read the stderr above"
         ),
         Location::Native => {
-            "按上面 stderr 里的提示处理；也可以在终端里手动运行同一条命令复现".into()
+            "follow the hint in the stderr above; you can also run the same command by hand in a terminal to reproduce".into()
         }
     }
 }
@@ -771,6 +773,28 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// `exit_hint` 只按 stderr 挑一条固定文案；端口占用这条分支随 `crew serve` 的报错走，
+    /// 改判断条件时没有别的测试会失败，所以单独钉住三个分支。
+    #[test]
+    fn exit_hint_picks_the_port_branch() {
+        let taken = exit_hint(
+            &Location::Native,
+            &strings(&[
+                "crew: port 46177 is already in use",
+                "hint: pick another port (crew serve --port 7879), or use --port 0 to let the system choose one",
+            ]),
+        );
+        assert!(taken.contains("--port 0"), "{taken}");
+        assert!(!taken.contains("run the same command by hand"), "{taken}");
+
+        let other = exit_hint(&Location::Native, &strings(&["crew serve exited (exit 2)"]));
+        assert!(other.contains("run the same command by hand"), "{other}");
+
+        let wsl = exit_hint(&ubuntu(), &strings(&["crew serve exited (exit 2)"]));
+        assert!(wsl.contains("Ubuntu"), "{wsl}");
+        assert!(wsl.contains("crew serve --help"), "{wsl}");
+    }
+
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
@@ -795,7 +819,10 @@ mod tests {
         assert!(check_distro("Fedora", &listed).is_err());
         for bad in ["my distro", "", "-d", "a;b", "Ubuntu\n", "..\\x", "名字"] {
             let err = check_distro(bad, &listed).unwrap_err();
-            assert!(err.message.contains("不合法"), "{bad:?}: {err:?}");
+            assert!(
+                err.message.contains("invalid WSL distro name"),
+                "{bad:?}: {err:?}"
+            );
             assert!(!err.hint.is_empty());
         }
     }
@@ -1044,7 +1071,10 @@ mod tests {
             (r"C:\crew\crew.exe", ""),
         ] {
             let err = ok(c, w).unwrap_err();
-            assert!(err.message.contains("绝对路径"), "{c:?} {w:?}: {err:?}");
+            assert!(
+                err.message.contains("must be absolute"),
+                "{c:?} {w:?}: {err:?}"
+            );
             assert!(err.hint.contains(r"C:\"), "{c:?} {w:?}: {err:?}");
         }
     }
@@ -1129,11 +1159,11 @@ mod tests {
     fn decode_console_reads_native_utf8_output() {
         let line = format!("http://127.0.0.1:50123/?token={TOKEN}\n");
         assert_eq!(decode_console(line.as_bytes()), line);
-        let err = "crew: 员工 fe-dev 不可用\r\nhint: 用 crew staff 查看\r\n";
+        let err = "crew: staff fe-dev is not available\r\nhint: run crew staff to list them\r\n";
         assert_eq!(decode_console(err.as_bytes()), err);
         assert_eq!(
             tail_lines(&decode_console(err.as_bytes()), 1),
-            strings(&["hint: 用 crew staff 查看"])
+            strings(&["hint: run crew staff to list them"])
         );
         assert_eq!(decode_console("中".as_bytes()), "中");
     }
@@ -1249,13 +1279,13 @@ mod tests {
             no_probe,
         );
         let p = r.unwrap_err();
-        assert!(p.message.contains("找不到自带的 crew"), "{p:?}");
+        assert!(p.message.contains("bundled crew not found"), "{p:?}");
         assert!(
             p.message.contains("/home/u/crew-rs/target/debug/crew"),
             "{p:?}"
         );
         assert!(
-            p.hint.contains("安装包") && p.hint.contains("高级"),
+            p.hint.contains("installer") && p.hint.contains("Advanced"),
             "{p:?}"
         );
         assert!(p.open_advanced);
@@ -1300,7 +1330,10 @@ mod tests {
             no_probe,
         );
         let p = r.unwrap_err();
-        assert!(p.message.contains("绝对路径") && p.open_advanced, "{p:?}");
+        assert!(
+            p.message.contains("must be absolute") && p.open_advanced,
+            "{p:?}"
+        );
         assert!(seen.borrow().is_empty());
     }
 
@@ -1453,10 +1486,10 @@ mod tests {
         );
         let p = r.unwrap_err();
         assert_eq!(f, Cache::default());
-        assert_eq!(p.message, "在 Ubuntu 里没有找到 crew-rs");
+        assert_eq!(p.message, "crew-rs not found in Ubuntu");
         assert!(p.hint.contains("cargo install --path ."), "{p:?}");
         assert!(p.hint.contains("~/.local/bin"), "{p:?}");
-        assert!(p.hint.contains("高级"), "{p:?}");
+        assert!(p.hint.contains("Advanced"), "{p:?}");
         assert!(p.open_advanced);
         assert_eq!(p.stderr.len(), 1);
         assert!(p.stderr[0].contains("/home/u/.local/bin/crew"));

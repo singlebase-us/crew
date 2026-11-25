@@ -22,6 +22,9 @@ use child::Running;
 use launch::{Config, Location, Os, Problem};
 
 const MAIN: &str = "main";
+/// The one recovery step the chooser page also offers (`chooser.reopen_hint`):
+/// closing the window stops the shell, so the same sentence works for both.
+const REOPEN_HINT: &str = "close the window, then open it again";
 /// The window showing the crew serve page; no capability lists it.
 const CREW: &str = "crew";
 const CONFIG_FILE: &str = "config.json";
@@ -57,8 +60,11 @@ fn load_config(path: &Path) -> (Config, Option<Problem>) {
             Err(e) => (
                 Config::default(),
                 Some(Problem::new(
-                    format!("外壳配置文件无法解析：{}：{e}", path.display()),
-                    "修正这个 JSON 文件，或删掉它后重新选择运行位置",
+                    format!(
+                        "cannot parse the shell config file: {}: {e}",
+                        path.display()
+                    ),
+                    "fix this JSON file, or delete it and pick the run location again",
                 )),
             ),
         },
@@ -66,8 +72,8 @@ fn load_config(path: &Path) -> (Config, Option<Problem>) {
         Err(e) => (
             Config::default(),
             Some(Problem::new(
-                format!("读不了外壳配置文件：{}：{e}", path.display()),
-                "检查这个文件的权限",
+                format!("cannot read the shell config file: {}: {e}", path.display()),
+                "check the permissions on this file",
             )),
         ),
     }
@@ -77,11 +83,16 @@ fn load_config(path: &Path) -> (Config, Option<Problem>) {
 fn save_config(path: &Path, config: &Config) -> Result<(), Problem> {
     let fail = |e: &dyn std::fmt::Display| {
         Problem::new(
-            format!("写不了外壳配置文件：{}：{e}", path.display()),
-            "检查外壳配置目录是否可写；这次仍会按填写的内容启动",
+            format!(
+                "cannot write the shell config file: {}: {e}",
+                path.display()
+            ),
+            "check that the shell config directory is writable; this start still uses what you entered",
         )
     };
-    let dir = path.parent().ok_or_else(|| fail(&"没有父目录"))?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| fail(&"the path has no parent directory"))?;
     std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
     let text = serde_json::to_string_pretty(config).map_err(|e| fail(&e))?;
     let tmp = dir.join(format!(".{CONFIG_FILE}.tmp-{}", std::process::id()));
@@ -124,7 +135,7 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
     let mut inner = shell
         .inner
         .lock()
-        .map_err(|_| Problem::new("外壳内部状态损坏", "关闭窗口后重新打开"))?;
+        .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
     Ok(StateView {
         config: inner.config.clone(),
         distros,
@@ -145,7 +156,7 @@ async fn start(
 ) -> Result<(), Problem> {
     tauri::async_runtime::spawn_blocking(move || start_blocking(&app, location, crew, workdir))
         .await
-        .map_err(|e| Problem::new(format!("启动任务失败：{e}"), "关闭窗口后重新打开"))?
+        .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
 }
 
 fn start_blocking(
@@ -172,7 +183,7 @@ fn start_blocking(
     let mut spot = shell
         .inner
         .lock()
-        .map_err(|_| Problem::new("外壳内部状态损坏", "关闭窗口后重新打开"))?
+        .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?
         .config
         .spot(&location);
     spot.apply_input(&typed, &workdir);
@@ -202,7 +213,7 @@ fn start_blocking(
         let mut inner = shell
             .inner
             .lock()
-            .map_err(|_| Problem::new("外壳内部状态损坏", "关闭窗口后重新打开"))?;
+            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
         inner.config.remember(&location, spot.clone());
         save_config(&shell.config_path, &inner.config)
     };
@@ -211,12 +222,12 @@ fn start_blocking(
     }
     let resolved = resolved?;
     eprintln!(
-        "crew-desktop: 使用 {}（{:?}）",
+        "crew-desktop: using {} ({:?})",
         resolved.exe, resolved.source
     );
     if matches!(location, Location::Wsl { .. }) && resolved.path.is_empty() {
         eprintln!(
-            "crew-desktop: 没有取到登录 shell 的 PATH，crew serve 只有 wsl.exe 默认的 PATH\nhint: hc 或 agent 装在 ~/.local/bin 等目录时网页会报找不到；检查登录 shell 能否在 10 秒内启动，或用 CREW_HC 指向 hc"
+            "crew-desktop: no login shell PATH, so crew serve only has the default wsl.exe PATH\nhint: when hc or an agent lives under ~/.local/bin, the web page reports it as missing; check that the login shell starts within 10 seconds, or point CREW_HC at hc"
         );
     }
 
@@ -230,13 +241,13 @@ fn start_blocking(
         resolved.exit_on_stdin_close,
     )?;
     let url = Url::parse(&running.url)
-        .map_err(|e| Problem::new(format!("地址无法解析：{e}"), "确认 crew 是 crew-rs"))?;
+        .map_err(|e| Problem::new(format!("unexpected address: {e}"), "check crew is crew-rs"))?;
     if let Ok(mut inner) = shell.inner.lock() {
         inner.running = Some(running);
     }
     let title = match &location {
         Location::Native => "crew".to_string(),
-        Location::Wsl { distro } => format!("crew（WSL：{distro}）"),
+        Location::Wsl { distro } => format!("crew (WSL: {distro})"),
     };
     open_crew_window(app, url, &title).inspect_err(|_| shell.stop())?;
     watch(app.clone(), id);
@@ -262,11 +273,11 @@ fn open_crew_window(app: &AppHandle, url: Url, title: &str) -> Result<(), Proble
     if let Some(icon) = app.default_window_icon() {
         builder = builder
             .icon(icon.clone())
-            .map_err(|e| Problem::new(format!("窗口图标无效：{e}"), "重新构建外壳"))?;
+            .map_err(|e| Problem::new(format!("invalid window icon: {e}"), "rebuild the shell"))?;
     }
     builder
         .build()
-        .map_err(|e| Problem::new(format!("打不开 crew 窗口：{e}"), "关闭外壳后重新打开"))?;
+        .map_err(|e| Problem::new(format!("cannot open the window: {e}"), REOPEN_HINT))?;
     if let Some(chooser) = app.get_webview_window(MAIN) {
         let _ = chooser.destroy();
     }
@@ -291,7 +302,9 @@ fn show_chooser(app: &AppHandle, choose: bool) {
                 WebviewWindowBuilder::from_config(app, &conf)
                     .and_then(|b| b.build())
                     .inspect_err(|e| {
-                        eprintln!("crew-desktop: 打不开选择窗口：{e}\nhint: 关闭外壳后重新打开")
+                        eprintln!(
+                            "crew-desktop: cannot open the chooser window: {e}\nhint: {REOPEN_HINT}"
+                        )
                     })
                     .ok()
             }),
@@ -326,8 +339,8 @@ fn watch(app: AppHandle, id: u64) {
                 inner.running = None;
                 inner.error = Some(
                     Problem::new(
-                        format!("crew serve 已退出（{status}）"),
-                        "看下面的 stderr，处理后点「启动」重试",
+                        format!("crew serve exited ({status})"),
+                        "read the stderr below, fix it, then press Start to try again",
                     )
                     .with_stderr(tail),
                 );
@@ -340,8 +353,8 @@ fn watch(app: AppHandle, id: u64) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let choose = MenuItem::with_id(app, "choose", "切换运行位置", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let choose = MenuItem::with_id(app, "choose", "Switch location", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&choose, &quit])?;
     let mut tray = TrayIconBuilder::with_id("crew")
         .tooltip("crew")
@@ -420,7 +433,7 @@ fn main() {
             });
             if let Err(e) = setup_tray(app.handle()) {
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
-                eprintln!("crew-desktop: 托盘不可用：{e}\nhint: 关闭窗口即可退出");
+                eprintln!("crew-desktop: the tray is unavailable: {e}\nhint: closing the window quits the shell");
             }
             Ok(())
         })
@@ -429,7 +442,7 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             let text = format!(
-                "crew 桌面外壳启动失败：{e}\nhint: Windows 上确认已安装 WebView2 运行时（https://developer.microsoft.com/microsoft-edge/webview2/）；Linux 上确认已安装 webkit2gtk-4.1"
+                "the crew desktop shell failed to start: {e}\nhint: on Windows, check that the WebView2 runtime is installed (https://developer.microsoft.com/microsoft-edge/webview2/); on Linux, check that webkit2gtk-4.1 is installed"
             );
             eprintln!("crew-desktop: {text}");
             alert(&text);

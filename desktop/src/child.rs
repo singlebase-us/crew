@@ -37,15 +37,15 @@ fn command(l: &Launch) -> Command {
 fn spawn_problem(l: &Launch, loc: &Location, err: &std::io::Error) -> Problem {
     match loc {
         Location::Native => Problem::new(
-            format!("无法启动 {}：{err}", l.program),
+            format!("cannot start {}: {err}", l.program),
             format!(
-                "确认 crew 路径存在且可执行；在「高级」里填 crew-rs 可执行文件的绝对路径（例如 {}），或清空让外壳用自带的 crew",
+                "check the crew path exists and is executable; enter the absolute path to the crew-rs executable under Advanced (for example {}), or leave it empty to use the bundled crew",
                 Os::current().example_crew()
             ),
         ),
         Location::Wsl { .. } => Problem::new(
-            format!("无法启动 wsl.exe：{err}"),
-            "确认已安装并启用 WSL（在 PowerShell 里运行 wsl.exe -l -q 检查）",
+            format!("cannot start wsl.exe: {err}"),
+            "check WSL is installed and enabled (run wsl.exe -l -q in PowerShell)",
         ),
     }
 }
@@ -56,17 +56,17 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Resu
     if let Location::Native = loc {
         if !std::path::Path::new(crew).is_file() {
             return Err(Problem::new(
-                format!("crew 路径不存在或不是文件：{crew}"),
+                format!("crew path does not exist or is not a file: {crew}"),
                 format!(
-                    "在「高级」里把 crew 路径改成 crew-rs 可执行文件的绝对路径（例如 {}），或清空让外壳用自带的 crew",
+                    "set the crew path under Advanced to the absolute path of the crew-rs executable (for example {}), or leave it empty to use the bundled crew",
                     Os::current().example_crew()
                 ),
             ));
         }
         if !std::path::Path::new(workdir).is_dir() {
             return Err(Problem::new(
-                format!("工作目录不存在：{workdir}"),
-                "在「高级」里把工作目录改成一个已存在的目录，或清空用默认的用户主目录",
+                format!("working directory does not exist: {workdir}"),
+                "set the working directory under Advanced to an existing directory, or leave it empty to use the default home directory",
             )
             .advanced());
         }
@@ -83,19 +83,19 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Resu
     let stderr = launch::tail_lines(&launch::decode_console(&out.stderr), STDERR_LINES);
     let (message, hint) = if out.status.success() {
         (
-            format!("{crew} serve --help 里没有 --no-open"),
-            "这个 crew 不是 crew-rs 或版本太旧（PATH 上的 crew 可能是 Python 版）；在「高级」里改成 crew-rs 的绝对路径".to_string(),
+            format!("{crew} serve --help has no --no-open"),
+            "this crew is not crew-rs, or it is too old (the crew on PATH may be the Python crew); set the absolute path to crew-rs under Advanced".to_string(),
         )
     } else {
         let hint = match loc {
             Location::Wsl { distro } => format!(
-                "在 {distro} 里用 ls -l {crew} 确认文件存在且可执行，并确认工作目录存在；wsl.exe --exec 不加载 shell 配置，「高级」里必须写绝对路径"
+                "check with ls -l {crew} in {distro} that the file exists and is executable, and that the working directory exists; wsl.exe --exec does not load the shell config, so Advanced needs an absolute path"
             ),
             Location::Native => {
-                "确认 crew 路径指向 crew-rs，并能在终端里运行 <crew> serve --help".into()
+                "check the crew path points to crew-rs, and that crew serve --help runs in a terminal".into()
             }
         };
-        (format!("{crew} serve --help 失败（{}）", out.status), hint)
+        (format!("{crew} serve --help failed ({})", out.status), hint)
     };
     Err(Problem::new(message, hint).with_stderr(stderr))
 }
@@ -219,10 +219,10 @@ pub fn start(
                 .ok()
                 .flatten()
                 .map(|s| s.to_string())
-                .unwrap_or_else(|| "stdout 已关闭".into());
+                .unwrap_or_else(|| "stdout is closed".into());
             let tail = stderr_tail(&stderr);
             let p = Problem::new(
-                format!("crew serve 没有打印地址就退出了（{status}）"),
+                format!("crew serve exited before printing its address ({status})"),
                 launch::exit_hint(loc, &tail),
             );
             return Err(fail(child, p));
@@ -230,10 +230,10 @@ pub fn start(
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let p = Problem::new(
                 format!(
-                    "{} 秒内没有从 crew serve 拿到地址",
+                    "no address from crew serve within {} seconds",
                     launch::URL_TIMEOUT_SECS
                 ),
-                "看下面的 stderr；在终端里手动运行同一条命令复现（WSL 首次启动发行版可能较慢，可以再试一次）",
+                "read the stderr below; run the same command by hand in a terminal to reproduce (the first start of a WSL distro can be slow, so try again)",
             );
             return Err(fail(child, p));
         }
@@ -247,11 +247,13 @@ pub fn start(
         if TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_err() {
             let hint = match loc {
                 Location::Wsl { .. } => {
-                    "WSL2 没有把 localhost 转发到 Windows：检查 %USERPROFILE%\\.wslconfig 里 [wsl2] 的 localhostForwarding=true，或改用 networkingMode=mirrored，然后 wsl --shutdown 重试"
+                    "WSL2 did not forward localhost to Windows: check localhostForwarding=true in [wsl2] of %USERPROFILE%\\.wslconfig, or switch to networkingMode=mirrored, then run wsl --shutdown and try again"
                 }
-                Location::Native => "本机连不上 crew serve 打印的端口；检查防火墙或安全软件",
+                Location::Native => {
+                    "check that the firewall or security software allows this local port"
+                }
             };
-            let p = Problem::new(format!("连不上 {}", addr), hint);
+            let p = Problem::new(format!("cannot reach {}", addr), hint);
             return Err(fail(child, p));
         }
     }
@@ -340,9 +342,9 @@ pub fn probe_wsl(distro: &str) -> Result<launch::Probe, Problem> {
                 return Ok(probe);
             }
             Err(Problem::new(
-                format!("在 {distro} 里查找 crew 失败（{status}）"),
+                format!("crew search failed in {distro} ({status})"),
                 format!(
-                    "确认发行版能正常启动（在 PowerShell 里运行 wsl.exe -d {distro}）；也可以在「高级」里直接填 crew-rs 的绝对路径"
+                    "check that {distro} starts (run wsl.exe -d {distro} in PowerShell); you can also enter the absolute path to crew-rs under Advanced"
                 ),
             )
             .with_stderr(launch::tail_lines(
@@ -351,8 +353,8 @@ pub fn probe_wsl(distro: &str) -> Result<launch::Probe, Problem> {
             )))
         }
         Err(None) => Err(Problem::new(
-            format!("在 {distro} 里查找 crew 超过 {secs} 秒"),
-            "登录 shell 的配置（.bashrc / .zshrc 等）可能在等待输入或很慢；在「高级」里直接填 crew-rs 的绝对路径",
+            format!("crew search in {distro} took over {secs} seconds"),
+            "the login shell config (.bashrc, .zshrc and so on) may be waiting for input or slow; enter the absolute path to crew-rs under Advanced",
         )),
         Err(Some(e)) => Err(spawn_problem(
             &l,

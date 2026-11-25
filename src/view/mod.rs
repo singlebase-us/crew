@@ -175,11 +175,13 @@ pub fn hired_json(hired: &Hired) -> Value {
     })
 }
 
+/// 序列化失败这类「只可能是 crew 自身缺陷」的错误只有一句 hint 可给用户；
+/// 各壳（CLI / MCP / HTTP / 启动流程）共用它，避免同一句话出现几种写法。
+pub const INTERNAL_HINT: &str =
+    "this is an internal crew error; report it with the request or command that triggered it";
+
 pub fn json_error(e: serde_json::Error) -> Error {
-    Error::invalid(
-        format!("failed to serialize JSON: {e}"),
-        "this is an internal crew error; report it with the request or command that triggered it",
-    )
+    Error::invalid(format!("failed to serialize JSON: {e}"), INTERNAL_HINT)
 }
 
 /// 当前项目交接文件的原文（含头部行）；没有交接返回 `None`。头部与项目不符时拒绝，

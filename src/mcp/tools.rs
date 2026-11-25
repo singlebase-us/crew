@@ -314,12 +314,7 @@ fn applied_json(applied: &memlog::Applied) -> Value {
 }
 
 fn to_pretty_json(value: &Value) -> Result<String> {
-    serde_json::to_string_pretty(value).map_err(|e| {
-        Error::invalid(
-            format!("failed to serialize JSON: {e}"),
-            "this is an internal crew error; report it with the request that triggered it",
-        )
-    })
+    serde_json::to_string_pretty(value).map_err(crate::view::json_error)
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,7 +344,7 @@ fn mem_log(ctx: &Context, args: MemLogArgs) -> Result<String> {
         let mut value = serde_json::to_value(record).map_err(|e| {
             Error::invalid(
                 format!("failed to serialize the memory log: {e}"),
-                "this is an internal crew error; report it with the request that triggered it",
+                crate::view::INTERNAL_HINT,
             )
         })?;
         if let Value::Object(map) = &mut value {

@@ -6,12 +6,7 @@ pub fn run(json: bool) -> crew::Result<()> {
         .map(|agent| agent.capability())
         .collect();
     if json {
-        let text = serde_json::to_string_pretty(&rows).map_err(|e| {
-            crew::Error::invalid(
-                format!("failed to serialize JSON: {e}"),
-                "internal crew error; report it with the command you ran",
-            )
-        })?;
+        let text = serde_json::to_string_pretty(&rows).map_err(crew::view::json_error)?;
         println!("{text}");
         return Ok(());
     }

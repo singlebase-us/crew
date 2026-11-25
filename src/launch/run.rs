@@ -236,7 +236,7 @@ pub fn plan(
     if req.resume.is_some() && req.task.is_some() {
         return Err(Error::usage(
             "revive uses a fixed revive message as the first message and takes no task file",
-            "this is an internal crew error; report it with the command that triggered it",
+            crate::view::INTERNAL_HINT,
         ));
     }
     let interactive = req.task.is_none() && req.resume.is_none();
