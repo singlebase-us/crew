@@ -229,3 +229,93 @@ export interface Instances {
 export interface Rendered {
   html: string;
 }
+
+// ---- 协作图（§4.16、§4.17）----
+//
+// 网页专用的视图，没有对应的 CLI 命令；字段是 hc 的原样值，归一在 `web/src/flow/model.ts` 做。
+
+/** `GET /api/flow/graph` 的一个节点：crew 实例（`staff`）或组头（`root`）。 */
+export interface FlowGraphNode {
+  address: string;
+  kind: "root" | "staff";
+  parent: string | null;
+  /** 组头是否还在 hc 里；`null` = 全量列表拿不到，未知（同 `InstanceParent.present`）。 */
+  present: boolean | null;
+  /** 父子关系成环，已在这里断开（`parent` 为 `null`）。 */
+  cycle: boolean;
+  name: string | null;
+  where: string | null;
+  agent: string | null;
+  state: string | null;
+  /** hc 原样值，不归一。 */
+  status: string | null;
+  /** hc label `crew.staff`；`hc get` 失败时为 `null`。 */
+  staff: string | null;
+  title: string | null;
+  /** profile 配置的模型；没写或员工已归档时为 `null`。 */
+  model: string | null;
+}
+
+/** 挂在节点下、本身不是节点的 live 终端。 */
+export interface FlowGraphOther {
+  address: string;
+  parent: string;
+  /** `agent_not_crew`：pi / claude / codex 但没有 `crew=1`，违规提示（DESIGN 第 3 条）。 */
+  kind: "terminal" | "agent_not_crew";
+  name: string | null;
+  agent: string | null;
+  state: string | null;
+  where: string | null;
+}
+
+/** `GET /api/flow/graph`。`others` 为 `null` = `hc ls --json --all` 失败，未知。 */
+export interface FlowGraphReply {
+  generated_ms: number;
+  nodes: FlowGraphNode[];
+  others: FlowGraphOther[] | null;
+}
+
+export interface FlowSessionLocation {
+  match: "exact" | "guess" | "none";
+  by: "label" | "codex_window" | "cwd" | null;
+  file: string | null;
+}
+
+export type FlowParse =
+  | { status: "ok"; format: string; read_bytes: number; skipped_bytes: number }
+  | { status: "format_changed"; format: string; missing: string[]; bad_rows: number; rows: number }
+  | { status: "not_located"; hint: string }
+  | { status: "unsupported" }
+  | { status: "error"; error: string; hint: string };
+
+/** `/api/flow/activity` 的 `sessions[]`：每个节点一条。 */
+export interface FlowActivitySession {
+  address: string;
+  agent: string | null;
+  /** 会话里最后一次出现的模型；读不出时为 `null`。 */
+  model: string | null;
+  session: FlowSessionLocation;
+  parse: FlowParse;
+}
+
+/** 一个方向一条消息连线；`count` 是已读部分里的次数。 */
+export interface FlowActivityEdge {
+  from: string;
+  to: string;
+  count: number;
+  last_ms: number;
+  seen_by: "sender" | "receiver";
+}
+
+export type FlowActivityItem =
+  | { address: string; ts_ms: number; kind: "tool"; tool: string; hint: string | null; repeat?: number }
+  | { address: string; ts_ms: number; kind: "send"; to: string; to_address: string | null; repeat?: number }
+  | { address: string; ts_ms: number; kind: "recv"; from: string; repeat?: number };
+
+/** `GET /api/flow/activity`（FL2）；没合并时是 404。 */
+export interface FlowActivityReply {
+  generated_ms: number;
+  sessions: FlowActivitySession[];
+  edges: FlowActivityEdge[];
+  activity: FlowActivityItem[];
+}

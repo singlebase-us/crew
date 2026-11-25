@@ -15,6 +15,7 @@
     "noUnusedParameters": true,
     "exactOptionalPropertyTypes": true,
     "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
 
     "noEmit": true,
     "skipLibCheck": true,

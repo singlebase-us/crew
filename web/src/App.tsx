@@ -21,6 +21,7 @@ import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
 import { useTheme } from "./shell/theme";
 import { StaffPage, type Tab } from "./pages/StaffPage";
+import { FlowPage } from "./pages/FlowPage";
 import { HireDialog } from "./pages/HireDialog";
 import { ArchiveDialog } from "./pages/ArchiveDialog";
 import { ProfileEditDialog } from "./pages/ProfileEditDialog";
@@ -93,6 +94,14 @@ export function App() {
     },
     [go, selected],
   );
+
+  // 去协作图同样先过未保存检查。
+  const openFlow = useCallback(() => {
+    if (route.kind === "flow") return;
+    void confirmDiscard().then((ok) => {
+      if (ok) go({ kind: "flow" });
+    });
+  }, [go, route.kind]);
 
   const loadDetail = useMemo(
     () => (selected === null ? null : (signal: AbortSignal) => api.staff.get(selected, signal)),
@@ -199,6 +208,8 @@ export function App() {
         search={search}
         onSearch={setSearch}
         onHire={() => setHireOpen(true)}
+        flowActive={route.kind === "flow"}
+        onFlow={openFlow}
         lintBadge={lintBadge}
         onLint={() => setLintOpen(true)}
         onHelp={() => setHelpOpen(true)}
@@ -238,6 +249,8 @@ export function App() {
               onArchive={() => setArchiveOpen(true)}
               onReload={reloadStaff}
             />
+          ) : route.kind === "flow" ? (
+            <FlowPage onOpenStaff={select} />
           ) : (
             <div className="empty muted">从左侧选一个员工。</div>
           )}
