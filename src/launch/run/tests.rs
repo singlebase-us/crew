@@ -1,0 +1,156 @@
+use super::*;
+use crate::launch::exec::launch;
+
+fn sample_launch() -> Launch {
+    Launch {
+        program: "/usr/bin/pi".to_owned(),
+        args: vec![
+            "--model".to_owned(),
+            "m".to_owned(),
+            "--".to_owned(),
+            "hi".to_owned(),
+        ],
+        env: vec![
+            ("PATH".to_owned(), "/bin".to_owned()),
+            ("CREW_HOME".to_owned(), "/h/.crew".to_owned()),
+            ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
+            ("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()),
+        ],
+    }
+}
+
+fn sample_dispatch() -> Dispatch {
+    Dispatch {
+        name: "fe-dev-repo".to_owned(),
+        cwd: PathBuf::from("/w/repo"),
+        labels: vec![
+            ("crew".to_owned(), "1".to_owned()),
+            ("crew.staff".to_owned(), "fe-dev".to_owned()),
+            ("crew.project".to_owned(), "w-repo".to_owned()),
+        ],
+        caller: Some("t-boss".to_owned()),
+    }
+}
+
+fn sample_plan(os: &'static str, target: Target) -> Plan {
+    Plan {
+        staff: StaffName::parse("fe-dev").unwrap(),
+        instance: "fe-dev-repo".to_owned(),
+        project_key: "w-repo".to_owned(),
+        cwd: PathBuf::from("/w/repo"),
+        target,
+        prompt_bytes: 0,
+        warnings: Vec::new(),
+        prompt_file: None,
+        os,
+        session: None,
+    }
+}
+
+#[test]
+fn windows_dispatch_uses_connect_without_env_prefix() {
+    let target = target("windows", Some(sample_dispatch()), sample_launch()).unwrap();
+    let Target::HcConnect(spec) = target.clone() else {
+        panic!("原生 Windows 派活应走 hc connect：{target:?}");
+    };
+    assert_eq!(
+        spec.argv,
+        vec!["/usr/bin/pi", "--model", "m", "--", "hi"],
+        "argv 从 agent 开始，没有 env 前缀"
+    );
+    assert_eq!(spec.env, sample_launch().env);
+    assert_eq!(spec.labels, sample_dispatch().labels);
+    assert_eq!(spec.caller.as_deref(), Some("t-boss"));
+    assert_eq!(spec.name, "fe-dev-repo");
+    assert_eq!(spec.cwd, PathBuf::from("/w/repo"));
+
+    let plan = sample_plan("windows", target);
+    let DryRun::Connect {
+        hc,
+        request_line,
+        params,
+    } = dry_run(&plan, Path::new(r"C:\hc\hc.exe")).unwrap()
+    else {
+        panic!("Windows 派活的 dry-run 是 connect 形状");
+    };
+    assert_eq!(hc, PathBuf::from(r"C:\hc\hc.exe"));
+    assert_eq!(request_line, spec.request_line());
+    assert_eq!(params, spec.params());
+}
+
+#[test]
+fn linux_dispatch_argv_unchanged() {
+    for os in ["linux", "macos"] {
+        let target = target(os, Some(sample_dispatch()), sample_launch()).unwrap();
+        assert_eq!(
+            target,
+            Target::Hc(RunSpec {
+                name: "fe-dev-repo".to_owned(),
+                cwd: PathBuf::from("/w/repo"),
+                labels: vec![
+                    "crew=1".to_owned(),
+                    "crew.staff=fe-dev".to_owned(),
+                    "crew.project=w-repo".to_owned(),
+                ],
+                argv: [
+                    "/usr/bin/env",
+                    "PATH=/bin",
+                    "CREW_HOME=/h/.crew",
+                    "CREW_STAFF=fe-dev",
+                    "PI_PROGRAM_STATUS=1",
+                    "/usr/bin/pi",
+                    "--model",
+                    "m",
+                    "--",
+                    "hi",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            }),
+            "{os}"
+        );
+        let plan = sample_plan(os, target);
+        let DryRun::Argv(argv) = dry_run(&plan, Path::new("hc")).unwrap() else {
+            panic!("{os} 的 dry-run 是 argv");
+        };
+        assert_eq!(&argv[..4], ["hc", "run", "--bg", "--json"]);
+        assert_eq!(
+            argv[argv.len() - 6..],
+            [
+                "PI_PROGRAM_STATUS=1",
+                "/usr/bin/pi",
+                "--model",
+                "m",
+                "--",
+                "hi"
+            ]
+        );
+    }
+}
+
+#[test]
+fn foreground_dry_run_shape_follows_platform() {
+    let launch = sample_launch();
+    let unix = sample_plan("linux", target("linux", None, launch.clone()).unwrap());
+    assert_eq!(
+        dry_run(&unix, Path::new("hc")).unwrap(),
+        DryRun::Argv(launch.wrapped_argv().unwrap())
+    );
+    let windows = sample_plan("windows", target("windows", None, launch.clone()).unwrap());
+    assert_eq!(
+        dry_run(&windows, Path::new("hc")).unwrap(),
+        DryRun::Foreground {
+            env: launch.env.clone(),
+            argv: ["/usr/bin/pi", "--model", "m", "--", "hi"]
+                .map(str::to_owned)
+                .to_vec(),
+            cwd: PathBuf::from("/w/repo"),
+        }
+    );
+}
+
+#[test]
+fn launch_refuses_foreground_plan() {
+    let plan = sample_plan("linux", Target::Foreground(sample_launch()));
+    assert_eq!(launch(&plan).unwrap_err().exit_code(), 1);
+}

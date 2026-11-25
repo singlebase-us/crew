@@ -9,6 +9,7 @@ use crate::agent::{self, AgentKind, Session};
 use crate::error::{Error, ErrorKind, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName};
+use crate::launch::exec;
 use crate::launch::run::{self, DryRun, Environment, Request, SESSION_LABEL};
 use crate::staff::profile::Profile;
 use serde::Serialize;
@@ -379,7 +380,7 @@ fn start(
         }
         return;
     }
-    match run::launch(&plan) {
+    match exec::launch(&plan) {
         Ok(outcome) => {
             entry.status = Status::Started;
             entry.new_address = Some(outcome.address.clone());

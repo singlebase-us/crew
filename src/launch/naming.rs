@@ -66,3 +66,45 @@ pub(super) fn check_name(name: &str) -> Result<String> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_instance_normalizes_and_truncates() {
+        let s = StaffName::parse("fe-dev").unwrap();
+        assert_eq!(
+            default_instance(&s, Path::new("/home/u/HabiMotion")),
+            "fe-dev-habimotion"
+        );
+        assert_eq!(
+            default_instance(&s, Path::new("/home/u/my app.v2")),
+            "fe-dev-my-app-v2"
+        );
+        let long = default_instance(&s, Path::new("/x/abcdefghijklmnopqrstuvwxyz0123456789"));
+        assert_eq!(long.len(), NAME_MAX);
+        assert!(long.starts_with("fe-dev-abcdef"));
+        assert_eq!(default_instance(&s, Path::new("/")), "fe-dev");
+    }
+
+    #[test]
+    fn dedupe_appends_suffix_within_limit() {
+        let live = vec!["fe-dev-app".to_owned(), "fe-dev-app-2".to_owned()];
+        assert_eq!(dedupe("fe-dev-app", &live), "fe-dev-app-3");
+        assert_eq!(dedupe("other", &live), "other");
+        let base = "a".repeat(NAME_MAX);
+        let taken = vec![base.clone()];
+        let next = dedupe(&base, &taken);
+        assert_eq!(next.len(), NAME_MAX);
+        assert!(next.ends_with("-2"));
+    }
+
+    #[test]
+    fn explicit_name_rules() {
+        assert!(check_name("fe-dev_1").is_ok());
+        for bad in ["", "Fe", "a b", "a.b", &"a".repeat(33)] {
+            assert!(check_name(bad).is_err(), "{bad}");
+        }
+    }
+}
