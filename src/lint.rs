@@ -57,9 +57,6 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
             Config::default()
         }
     };
-    // config.toml 里可能有 MCP 服务器的 env / headers，和其他受管文件一样查凭据。
-    check_extra_file(home, &home.config_toml(), &mut findings);
-
     let user_home = std::env::home_dir().ok_or_else(|| {
         Error::invalid(
             "找不到用户 home 目录，无法解析默认 skill 搜索路径",
@@ -126,8 +123,8 @@ fn check_staff(
         scan_credentials(home, &profile_path, text, findings);
     }
 
+    // MCP 配置（config.toml 的 [mcp.*] 与员工的 mcp.toml）不扫凭据：怎么配由用户负责。
     let mcp_path = paths.mcp_toml();
-    check_extra_file(home, &mcp_path, findings);
     let private_mcp: BTreeMap<String, ServerDef> = match mcpconf::load_private(&mcp_path) {
         Ok(servers) => servers,
         Err(err) => {

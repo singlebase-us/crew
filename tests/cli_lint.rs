@@ -413,3 +413,26 @@ fn unknown_mcp_reported() {
         out.stderr
     );
 }
+
+#[test]
+fn mcp_configs_with_tokens_not_scanned() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\", \"notes\"]\n",
+    );
+    // 用户 2026-11-25 决定：MCP 配置怎么写由用户负责，crew 不扫凭据。
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nenv = { KANZO_TOKEN = \"${KANZO_TOKEN}\" }\n",
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\nurl = \"https://n.example/mcp\"\nheaders = { Authorization = \"Bearer sk-live-0123456789abcdef\" }\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n");
+    assert_eq!(out.stderr, "");
+}
