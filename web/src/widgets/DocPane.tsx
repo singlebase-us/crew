@@ -123,7 +123,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setLoadError(null);
       return true;
     } catch (err) {
-      const info = explain(err);
+      const info = explain(err, t);
       setLoadError(
         info.hint === ""
           ? info.message
@@ -178,9 +178,9 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setConflict({ message: err.message, hint: err.hint });
+        setConflict(explain(err, t));
       } else {
-        setMsg(explain(err));
+        setMsg(explain(err, t));
       }
     } finally {
       savingRef.current = false;
@@ -237,7 +237,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff({ latest: latest.doc.text });
       setConflict(null);
     } catch (err) {
-      const info = explain(err);
+      const info = explain(err, t);
       setMsg(info);
     }
   };
@@ -258,7 +258,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff(null);
       await saveRef.current();
     } catch (err) {
-      setMsg(explain(err));
+      setMsg(explain(err, t));
     }
   };
 
@@ -279,9 +279,9 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setConflict({ message: err.message, hint: err.hint });
+        setConflict(explain(err, t));
       } else {
-        setMsg(explain(err));
+        setMsg(explain(err, t));
       }
     }
   };

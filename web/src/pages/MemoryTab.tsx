@@ -77,7 +77,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   };
 
   const describe = (err: unknown): string => {
-    const info = explain(err);
+    const info = explain(err, t);
     return info.hint === ""
       ? info.message
       : t("common.error_with_hint", { message: info.message, hint: info.hint });
@@ -85,7 +85,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const conflictNotice = (title: string, err: HttpError): Notice => ({
     title,
-    message: err.message,
+    message: explain(err, t).message,
     hint: t("memory.conflict_hint"),
     reload: true,
   });

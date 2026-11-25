@@ -26,7 +26,7 @@ export interface FlowData {
 }
 
 function describe(err: unknown, t: TFn): string {
-  const { message, hint } = explain(err);
+  const { message, hint } = explain(err, t);
   return hint ? t("common.error_with_hint", { message, hint }) : message;
 }
 

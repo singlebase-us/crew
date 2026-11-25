@@ -61,7 +61,7 @@ export function LogTab({ name, onChanged }: LogTabProps) {
       log.reload();
       onChanged?.();
     } catch (err) {
-      const info = explain(err);
+      const info = explain(err, t);
       setFailure(
         info.hint === ""
           ? info.message
