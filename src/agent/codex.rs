@@ -136,6 +136,11 @@ pub fn session_file(user_home: &Path, id: &str) -> Option<PathBuf> {
     found.into_iter().next()
 }
 
+/// 全部会话文件。
+pub fn session_files(user_home: &Path) -> Vec<PathBuf> {
+    rollout_files(&sessions_root(user_home), None)
+}
+
 /// 会话文件时间窗：hc 记下终端的创建时间后，codex 几秒内写会话文件；往前放 5 秒容忍时钟取整，
 /// 往后放 10 分钟容忍慢启动。
 const FIND_BEFORE_MS: i64 = 5_000;
@@ -145,18 +150,25 @@ const FIND_AFTER_MS: i64 = 10 * 60_000;
 /// 等于 `cwd`、`payload.timestamp` 落在 `[created_ms − 5 s, created_ms + 10 min]` 里的最早一个。
 /// 只看创建日前后各一天的日期目录（目录按本地日期命名，时区差不超过一天）。
 pub fn find_session(user_home: &Path, cwd: &Path, created_ms: i64) -> Option<String> {
+    find_sessions(user_home, cwd, created_ms).into_iter().next()
+}
+
+/// 同 [`find_session`]，但给出窗内全部候选（按开始时间排序）：协作图要区分「唯一」和「多个」
+/// （PLAN §4.17），多个时不猜。
+pub fn find_sessions(user_home: &Path, cwd: &Path, created_ms: i64) -> Vec<String> {
     let days: Vec<String> = [-1i64, 0, 1]
         .iter()
         .filter_map(|d| chrono::DateTime::from_timestamp_millis(created_ms + d * 86_400_000))
         .map(|t| t.format("%Y/%m/%d").to_string())
         .collect();
     let window = (created_ms - FIND_BEFORE_MS)..=(created_ms + FIND_AFTER_MS);
-    rollout_files(&sessions_root(user_home), Some(&days))
+    let mut found: Vec<Meta> = rollout_files(&sessions_root(user_home), Some(&days))
         .into_iter()
         .filter_map(|file| session_meta(&file))
         .filter(|meta| Path::new(&meta.cwd) == cwd && window.contains(&meta.started_ms))
-        .min_by_key(|meta| meta.started_ms)
-        .map(|meta| meta.id)
+        .collect();
+    found.sort_by_key(|meta| meta.started_ms);
+    found.into_iter().map(|meta| meta.id).collect()
 }
 
 struct Meta {
