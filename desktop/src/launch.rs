@@ -773,6 +773,28 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// `exit_hint` 只按 stderr 挑一条固定文案；端口占用这条分支随 `crew serve` 的报错走，
+    /// 改判断条件时没有别的测试会失败，所以单独钉住三个分支。
+    #[test]
+    fn exit_hint_picks_the_port_branch() {
+        let taken = exit_hint(
+            &Location::Native,
+            &strings(&[
+                "crew: port 46177 is already in use",
+                "hint: pick another port (crew serve --port 7879), or use --port 0 to let the system choose one",
+            ]),
+        );
+        assert!(taken.contains("--port 0"), "{taken}");
+        assert!(!taken.contains("run the same command by hand"), "{taken}");
+
+        let other = exit_hint(&Location::Native, &strings(&["crew serve exited (exit 2)"]));
+        assert!(other.contains("run the same command by hand"), "{other}");
+
+        let wsl = exit_hint(&ubuntu(), &strings(&["crew serve exited (exit 2)"]));
+        assert!(wsl.contains("Ubuntu"), "{wsl}");
+        assert!(wsl.contains("crew serve --help"), "{wsl}");
+    }
+
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
