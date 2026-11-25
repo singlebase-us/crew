@@ -24,7 +24,7 @@ hint: <hint>
   例：`staff fe-dev is not available in /home/u/kanzo (scope = project)`
 - **hint**：祈使句，小写开头，句末不加句号；多个步骤用 `; ` 连接。
   例：`run crew staff to list staff available here, or add this path to projects in profile.toml`
-- `Error::io(action, …)` 的 `action` 写英文动词原形（`read`、`write`、`create`、`remove`、`resolve`），拼出来是 `failed to read <path>: <err>`。
+- `Error::io(action, …)` 的 `action` 写英文动词原形（`read`、`write`、`create`、`remove`、`resolve`、`flush`），拼出来是 `failed to read <path>: <err>`。
 - `Error::context(x)` 拼成 `<x>: <message>`，所以 message 不要再以路径开头。
 - 列举用 `, `（中文的「、」）；括号用半角 `()`，前面加空格。
 - 凭据命中时只报文件、行号和模式名，不回显原文。

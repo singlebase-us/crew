@@ -132,7 +132,7 @@ pub(super) fn require_if_match(req: &Req<'_>) -> Result<String> {
     if value.is_empty() {
         return Err(Error::usage(
             MISSING_IF_MATCH,
-            "GET the ETag first and send it as If-Match: <ETag> on the edit; use If-Match: \"absent\" for a new handoff",
+            "read the ETag first (the GET response carries it) and send it as If-Match: <ETag> on the edit; use If-Match: \"absent\" for a new handoff",
         ));
     }
     Ok(value.to_owned())

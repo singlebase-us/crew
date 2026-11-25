@@ -209,7 +209,7 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     (
         "src/mcp/tools.rs",
         "Write a handoff for the current project; when text contains a ## 交接 section, only that section is used, otherwise the whole plain text becomes the handoff.",
-        "工具描述里要写出交接节的解析关键字「## 交接」",
+        "工具描述里要写出交接节的解析关键字「## 交接」；整句登记，改措辞时要同步这里",
     ),
     (
         "src/mcp/tools.rs",

@@ -32,6 +32,7 @@
 | 未定位 / ≈ 推测 | not located / ≈ guessed | |
 | 格式已变化 | format changed | |
 | 凭据 | secret | 和 `secrets.rs` 一致 |
+| 白名单 | allowlist | 允许列表；例 `host is not in the allowlist` |
 | 员工私有 | staff-private | 员工目录下的 `mcp.toml`、`skills/`；修饰语，例 `the staff-private mcp.toml` |
 | 数据目录 | data directory | |
 | 桌面外壳 | desktop shell | |
