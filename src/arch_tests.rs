@@ -17,7 +17,7 @@ const SPAWN_ALLOWED: &[&str] = &[
     "hc/connect.rs",    // hc connect（原生 Windows）
     "infra/project.rs", // git
     "infra/sys.rs",     // cmd.exe
-    "agent/mod.rs",     // agent --version 探测
+    "agent/binary.rs",  // agent --version 探测
     "launch/exec.rs",   // 前台 exec agent
     "serve/open.rs",    // 打开浏览器
 ];
