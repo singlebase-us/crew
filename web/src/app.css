@@ -297,15 +297,15 @@ button.twisty:hover { color: var(--fg); }
 /* 消息连线（FL2）：虚线 + 箭头 + 次数胶囊；新近的更亮，90 秒内标「最近」。 */
 .edge.msg { stroke: none; }
 .edge.msg path { fill: none; stroke-width: 1.25; stroke-dasharray: 4 3; }
-.edge.msg .pill { stroke-width: 1; fill: var(--bg); }
-.edge.msg text { font-family: var(--mono); font-size: 10.5px; }
-.edge.msg.hot path, .edge.msg.hot .pill { stroke: var(--flow-msg-hot); }
+.msg-pill .pill { stroke-width: 1; fill: var(--bg); }
+.msg-pill text { font-family: var(--mono); font-size: 10.5px; }
+.edge.msg.hot path, .msg-pill.hot .pill { stroke: var(--flow-msg-hot); }
 .edge.msg.hot path { stroke-width: 1.5; }
-.edge.msg.hot text { fill: var(--flow-msg-hot); }
-.edge.msg.warm path, .edge.msg.warm .pill { stroke: var(--flow-msg-warm); }
-.edge.msg.warm text { fill: var(--flow-msg-warm); }
-.edge.msg.cold path, .edge.msg.cold .pill { stroke: var(--flow-msg-cold); }
-.edge.msg.cold text { fill: var(--flow-msg-cold); }
+.msg-pill.hot text { fill: var(--flow-msg-hot); }
+.edge.msg.warm path, .msg-pill.warm .pill { stroke: var(--flow-msg-warm); }
+.msg-pill.warm text { fill: var(--flow-msg-warm); }
+.edge.msg.cold path, .msg-pill.cold .pill { stroke: var(--flow-msg-cold); }
+.msg-pill.cold text { fill: var(--flow-msg-cold); }
 .arrow.hot path { fill: var(--flow-msg-hot); }
 .arrow.warm path { fill: var(--flow-msg-warm); }
 .arrow.cold path { fill: var(--flow-msg-cold); }
