@@ -110,8 +110,10 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 | `vite` 8.3.8（MIT，打包器是 `rolldown`）、`@vitejs/plugin-react` 6.3.0（MIT） | 新增 | 两个入口（`web/`、`desktop/ui/`）的构建与 dev server：`/api` 代理到正在运行的 `crew serve`（§4.14），JSX、TS、CSS 一并处理。产物固定文件名、不拆 chunk，供 `include_str!` 嵌入 | 手写 esbuild 脚本：HTML 注入、CSS 提取、dev server 都要自己补，没有 HMR；webpack：配置重、构建慢；Rollup 直连：dev server 和 JSX 还要再接两层 |
 | `typescript` 7.0.2（Apache-2.0）、`@types/react` 19.3.0、`@types/react-dom` 19.3.0 | 新增 | `tsc --noEmit` 严格模式检查（`make web-check`、`make check`）。`/api/*` 的响应类型是三个前端并行开发时的契约：谁改了字段，别人的 `tsc` 立刻报错 | 纯 JS + JSDoc：接口类型写不全，改字段名和可选性时不会报错；flow：生态已停 |
 | CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
+| `@xyflow/react` 13.0.3（MIT；传递依赖 `@xyflow/system`、`zustand`、`classcat`、`d3-zoom` / `d3-drag` / `d3-selection` 等，均为 MIT 或 ISC） | 新增（§4.16 FL3，用户 2026-11-25 拍板） | 协作图的画布：缩放 / 平移、节点端口（`Handle`）、正交折线边（`smoothstep`）、边标签（`EdgeLabelRenderer`）、节点可 Tab 聚焦。原来自绘 SVG 的 `FlowCanvas.tsx` 有 749 行，布局与走线没有测试覆盖，父子线和消息线混在一起，用户反馈「太乱」。上游修过严格 CSP 下的内联样式问题（PR #5151 / #5271），节点定位走 React `style`（CSSOM，CSP 不拦），不注入 `<style>`；调研实测 `default-src 'self'` 下 0 违规（`crew-rs-runs/flow-lib/artifacts/csp-results.json`）。只 import `dist/base.css`（结构样式），颜色在 `app.css` 用 `--xy-*` 覆盖成主题 token。代价：`app.js` 约 +86 KB gzip | 继续自绘 SVG：缩放、平移、键盘、标签避让都要自己补，等于重写一个小号 react-flow；`@antv/g6`：+421 KB，源码用 `innerHTML` 注入 `<style>`；`@antv/x6`：实测 2 条 CSP 违规；`cytoscape`：实测注入 `<style>`，被拦后容器退化；`mermaid`：实测 64 条违规、+1.5 MB |
+| `@dagrejs/dagre` 3.1.4（MIT；传递依赖 `@dagrejs/graphlib` 4.0.8，MIT） | 新增（§4.16 FL3） | 分层布局：「树」「阶段」两种都由它摆坐标。纯计算、不碰 DOM，`node --test` 直接测；约 +17 KB gzip。只在 `web/src/flow/model.ts` 的 `layoutFlow()` 里调用，换布局库只改这一个函数 | `elkjs`：EPL-2.0（弱 copyleft）且约 450 KB gzip，它的端口约束与绕障走线本图用不上；`d3-dag`：MIT、+30 KB，20 节点规模下分层质量看不出优势，留作备选；libavoid（绕障走线）：LGPL，且要单独的 wasm 资产，破坏单 chunk 嵌入；继续用从 agent-flow 移植的 `shapes.ts`：没有交叉最小化，40+ 节点时边交叉多 |
 
-协作图（§4.16、§4.17）不新增 npm 包，也不新增 crate：SVG 由 React 直接画，不用 d3 / react-flow / cytoscape（理由见 §4.16「依赖」）；会话 JSON 用已有的 `serde_json`，shell 切词手写（理由见 §4.17）。从 agent-flow（MIT）移植的代码放在 `web/src/flow/ported/`，许可声明由 `licenses()` 一并写进 `web/LICENSES.txt`（§4.16）。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
+协作图（§4.16、§4.17）的画布用 `@xyflow/react`、布局用 `@dagrejs/dagre`（见上表，2026-11-25 起；此前是自绘 SVG + 从 agent-flow 移植的 `web/src/flow/ported/`，已随换库删除）。不新增 crate：会话 JSON 用已有的 `serde_json`，shell 切词手写（理由见 §4.17）。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
 
 **前端构建规则**（§4.14 有完整流程）：
 
@@ -984,7 +986,7 @@ desktop/ui/                同一个 pnpm 项目的第二入口
 #### 约定（三个前端并行时必须一致）
 
 - 路由用 hash（`#staff/<name>`、`#skills`），不引路由库；状态用 `useState` / `useEffect` 加几个小 hook，不引 Redux / zustand / React Query。
-- 样式只写在 `web/src/app.css`：不引组件库、不引 CSS-in-JS；新颜色先进 `:root` 变量，新类名的前缀跟现有约定（`.row`、`.btn`、`.doc-*` 等）。React 的 `style={{…}}` 走 CSSOM，CSP 不拦（实测：`style` 属性被拦、`style.setProperty` 生效），但只允许传 CSS 变量这种算出来的值（如实例树的 `--depth`），其余一律写进类里。
+- 样式只写在 `web/src/app.css`：不引组件库、不引 CSS-in-JS；新颜色先进 `:root` 变量，新类名的前缀跟现有约定（`.row`、`.btn`、`.doc-*` 等）。React 的 `style={{…}}` 走 CSSOM，CSP 不拦（实测：`style` 属性被拦、`style.setProperty` 生效），但只允许传 CSS 变量这种算出来的值（如实例树的 `--depth`），其余一律写进类里。第三方库内部写的 `style`（例如 React Flow 给节点定位）同样走 CSSOM，不算违反这条；首页的 nonce CSP 下要实测 0 违规（§4.16 FL3）。
 - 类型集中在 `web/src/api/types.ts`，页面里不写 `any`；`/api/*` 字段变化先改 `types.ts` 并让 `tsc` 报错，而不是在页面里加可选链遮掉。
 - 不用 `innerHTML`（一律 React 子节点 / `textContent`）；不写内联脚本、不引 CDN、不用动态 `import()`（会把产物拆成第二个 chunk，固定文件名就没了）。
 - **稳定句柄不能换**：`#staff .row[data-name]`、`#search`、`#hire`、`#skills`、`#lint-badge`、`main .lint-warn`、`dialog[open]`（`.lbl` 字段名不变）、`main .mem-add input[placeholder^="一句话"]`、`.cm-content`、`#save-btn`、`#toast-msg`、`#instances`。verify-crew 与后续的自动化都靠它们（表在 `.claude/skills/verify-crew/SKILL.md`）。
@@ -1108,7 +1110,7 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 | 子任务 | 内容 | 谁 | 依赖 |
 |---|---|---|---|
 | FL1a | `src/flow.rs` 的 `graph`、`src/agent/mod.rs` 的 `AgentKind::from_hc_agent`、`/api/flow/graph` 路由与测试 | senior-be | — |
-| FL1b | 页面骨架、数据 hook、`model.ts`、`ported/shapes.ts`、`make web-test` 与前端单元测试 | fe-dev（本次用 claude-opus-5-5 + `--thinking high`） | 按下面的 JSON 先写类型，可以和 FL1a 同时开工；**FL1a 先合并** |
+| FL1b | 页面骨架、数据 hook、`model.ts`、`ported/shapes.ts`（FL3 已删，见「布局」）、`make web-test` 与前端单元测试 | fe-dev（本次用 claude-opus-5-5 + `--thinking high`） | 按下面的 JSON 先写类型，可以和 FL1a 同时开工；**FL1a 先合并** |
 | FL1c | 视觉层：`web/src/flow/view/*`，`app.css` 的 flow 段与 `--flow-*` token | ui-designer | FL1b 的骨架提交 |
 | 评审 | FL1b、FL1c 由 senior-fe 评审；FL1a 由 architect 复核接口是否与本节一致 | senior-fe、architect | — |
 
@@ -1177,11 +1179,12 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 
 **节点**：`nodes` 里的每一项。普通终端和 `agent_not_crew` 列在图下方的 `#flow-others`，不进图。
 
-**布局**（纯计算，同样的输入得到同样的输出，不用随机数）：
+**布局**（纯计算，同样的输入得到同样的输出，不用随机数）。FL3（2026-11-25）起由 `@dagrejs/dagre` 摆坐标，唯一调用点是 `web/src/flow/model.ts` 的 `layoutFlow()`；原来从 agent-flow 移植的 `ported/shapes.ts` 已删除。
 
-- **树**：一层一列，父节点在子节点左边，纵向位置居于子节点中间。移植 agent-flow `shapes.js` 的 `tree`。
-- **阶段**：每个团队（根下面的一棵子树）占一条泳道，各列依次是根、团队负责人、按工作流先后排开的成员。移植 `shapes.js` 的 `stages`：列号 = `max(2 + 步骤号, 父的列 + 1)`。步骤号由不经过根的消息连线算出，回头的消息算作环，不推进列号。第一期没有消息连线，所有成员的步骤号都是 0，于是退化为每队一条泳道、成员排成一列；第二期接上 activity 的 `edges` 后，会自动按先后分列。
-- 不移植 `radial`、`organic` 和自动选形（`choose`）。切换按钮默认选「树」，选择存进 `localStorage`，键名 `crew.flow.layout`。
+- **树**：从左到右分层（`rankdir: LR`），一层一列，只按父子边排层；父不在图上的节点当根。
+- **阶段**：同样从左到右分层，每个团队（根下面的一棵子树）是 dagre 的一个子图，画成一条泳道。同一团队内的消息连线也作为排层约束，收到消息的成员排在发送者右边；会让约束成环的消息（回头的消息）不加，不推进列。经过根或跨团队的消息不算步骤（它们会把整条泳道往右推，各泳道就不再从同一列开始）。没有消息连线时退化为按层级分列。
+- 父子线沿 dagre 的拐点走（`Shape.bends`，纯函数 `treeRoute()` 展开成正交折线）：竖直段只落在列间空隙，跨多列的长边经过 dagre 插的占位点，所以父子线不穿过中间列的节点（消息约束把子节点推远时最容易出现这种长边）。列间距 `RANK_GAP` = 80 px，给 `×N` 胶囊留位置。
+- 名字 `tree`、`stages` 和 `localStorage` 键 `crew.flow.layout` 不变，老用户的选择继续有效。切换按钮默认选「树」。
 
 **交互**：
 
@@ -1190,6 +1193,14 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 - 路由 `#flow`：`web/src/hooks.ts` 的 `Route` 加一项 `{ kind: "flow" }`，`parseHash`、`routeHash` 同步修改；顶栏加入口。
 - 只在 `#flow` 页、并且 `document.visibilityState = "visible"` 时，每 3 秒请求一次 `/api/flow/graph`，请求在途时跳过下一次（同 `App.tsx` 的 `instancesInFlight`）。
 - 第二期的消息连线、活动日志、`≈` 标记、「⚠ 格式已变化」的位置在第一期就留好，先显示空状态。
+- **消息线（FL3，用户 2026-11-25 拍板）**：父子线和消息线混在一起太乱，所以**默认不画消息线**，只画父子实线和蓝色工作路径。
+  - 三态开关 `#flow-msg-mode`：「不画」「悬停时」（默认）「全部」，存进 `localStorage`，键名 `crew.flow.messages`。
+  - 悬停或键盘聚焦一个节点：它和一跳邻居（父、子、和它互发过消息的节点）保持不透明，其余变淡；「悬停时」「全部」模式下画出与它相关的消息线。离开节点后保留约 300 ms，方便把鼠标移到次数胶囊上读提示。
+  - 消息线是实线曲线，父子线是正交折线；消息从节点左右两侧偏上 / 偏下的专用端口进出，不和父子线重合。线宽 `min(1 + log2(次数) × 0.9, 4)`，颜色按新旧（`--flow-msg-hot|warm|cold`），带箭头和 `×N` 胶囊。画哪些线由纯函数 `messageEdges(flow, focus, mode)`（`model.ts`）决定，有单元测试。
+  - 胶囊位置由 `placePills()` 统一算：次数多的先占位，每个胶囊沿自己的曲线依次试 `PILL_TRIES`（中点优先），避开已放的胶囊和节点；都放不开时取重叠面积最小的位置。曲线由 `msgCurve()` 自己算（不用 xyflow 的 `getBezierPath`），胶囊才能保证落在线上。
+  - 节点的连接点位置同时写进节点数据的 `handles`：受控节点每次换对象，xyflow 会丢掉量过的连接点、等重新测量才画线，悬停一变整图的线会闪一帧；直接给出位置，线不依赖测量。
+  - 读屏与键盘：节点可 Tab 聚焦，`aria-label` 带消息摘要（如「收 ← Commander ×3」）；「不画」模式下图下方列出全部消息（`#flow-msg-list`）。
+  - `prefers-reduced-motion: reduce` 时去掉变淡与线条的过渡。
 
 #### 前端代码结构
 
@@ -1200,20 +1211,19 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 | `web/src/pages/FlowPage.tsx` | 页面骨架：布局切换，图、活动日志、其他终端三块，加载与错误状态 | fe-dev |
 | `web/src/flow/useFlow.ts` | 数据 hook：轮询 `/api/flow/graph`（3 秒）和 `/api/flow/activity`（5 秒，§4.17），合并成 `FlowGraph` | fe-dev |
 | `web/src/flow/model.ts` | 纯计算：`FlowGraph` 类型（数据层和视觉层之间唯一的契约）、状态归一与排序（blocked → working → done → idle，同 agent-flow）、高亮路径、连线新旧分档 | fe-dev |
-| `web/src/flow/ported/shapes.ts`、`LICENSE`、`ORIGIN` | 从 `shapes.js` 移植的 `tree`、`stages` 及辅助函数，纯几何，输出节点坐标和画布尺寸 | fe-dev |
-| `web/src/flow/model.test.ts`、`web/src/flow/shapes.test.ts` | `node --test` 单元测试（见「验收」）。测试是新写的，不放进 `ported/` | fe-dev |
-| `web/src/flow/view/*.tsx` | 视觉层：SVG 节点、连线、图例、活动日志条目、`≈`、「⚠ 格式已变化」「非 crew 启动」标记、动效 | ui-designer |
+| `web/src/flow/model.test.ts`、`web/src/flow/shapes.test.ts` | `node --test` 单元测试（见「验收」）；`shapes.test.ts` 测 `layoutFlow()` 这个 dagre 适配器 | fe-dev |
+| `web/src/flow/view/*.tsx` | 视觉层：React Flow 的自定义节点与边、图例、消息列表、活动日志条目、`≈`、「⚠ 格式已变化」「非 crew 启动」标记、动效 | ui-designer |
 | `web/src/app.css` 的 `/* == flow == */` 段，以及 `:root` 里的 `--flow-*` 变量 | 协作图的样式与配色 token | ui-designer |
 | `web/src/api/types.ts`、`endpoints.ts`、`hooks.ts`、`shell/*`、`App.tsx` | 共享文件：`FlowGraphReply`、`FlowActivityReply` 类型，`api.flowGraph()`、`api.flowActivity()`，`#flow` 路由，顶栏入口 | fe-dev |
 | `Makefile`、`tsconfig.json`、`AGENTS.md` 的「格式与静态检查」 | 新增 `web-test` 目标并放进 `check`；`tsconfig.json` 开 `allowImportingTsExtensions`；AGENTS.md 的检查清单加上 `make web-test` | fe-dev（AGENTS.md 由 Commander 确认） |
 
 - **依赖方向**：
   - `view/*` 只接收 props（`FlowGraph` 和布局结果），不发请求，不 import `useFlow`。
-  - `model.ts` 和 `ported/` 不 import React，不碰 DOM。
+  - `model.ts` 不 import React、`@xyflow/react`，不碰 DOM（可以 import `@dagrejs/dagre`）。
   - 改 `FlowGraph` 的字段要 fe-dev 和 ui-designer 都同意，并由 senior-fe 评审。
-  - 检查：`git grep -nE "from \"(react|\.\./view)" -- web/src/flow/model.ts web/src/flow/ported/` 无输出；`git grep -n useFlow -- web/src/flow/view/` 无输出。
+  - 检查：`git grep -nE "from \"(react|@xyflow|\.\./view)" -- web/src/flow/model.ts` 无输出；`git grep -n useFlow -- web/src/flow/view/` 无输出。
 - **给 `node --test` 的约束**：
-  - `model.ts`、`ported/*.ts` 及其测试之间互相 import 时写 `.ts` 后缀（例如 `import { tree } from "./ported/shapes.ts"`）。
+  - `model.ts` 和测试之间互相 import 时写 `.ts` 后缀（例如 `import { layoutFlow } from "./model.ts"`）；npm 包（`@dagrejs/dagre`）按包名 import，Node 按 `exports` 解析到 ESM 产物。
   - 从 `web/src/flow/` 以外只能 `import type`，例如 `import type { FlowGraphReply } from "../api/types"`。`verbatimModuleSyntax` 保证这类 import 会被整行擦掉。
   - 只用可擦除的类型语法（不用 `enum`、`namespace`、参数属性）。
   - 违反任何一条，`make web-test` 都会在 Node 加载模块时失败，这就是机械检查。
@@ -1223,32 +1233,18 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
   - 需要改共享文件时，ui-designer 告诉 fe-dev，由 fe-dev 改。
   - 两人都要改 `FlowPage.tsx` 时，fe-dev 先提交骨架，ui-designer 在骨架之上只替换视觉组件。
 - **CSP 不放宽**：
-  - 坐标、尺寸、路径一律用 SVG 属性（`x`、`y`、`transform`、`d`），不用 `style={{}}`（§4.14 规定它只能放 CSS 变量）。
+  - 节点坐标由 React Flow 写进 `style`（CSSOM，CSP 不拦）；我们自己的代码只用 `style` 传 CSS 变量（线宽 `--msg-w`、胶囊位置 `--x` / `--y`、画布高度 `--flow-h`），其余写进 `app.css`。只 import `@xyflow/react/dist/base.css`，颜色在 `app.css` 用 `--xy-*` 覆盖成主题 token。首页（nonce CSP）实测 0 违规。
   - 动效只用 `app.css` 里的 CSS transition 和 animation，`prefers-reduced-motion: reduce` 时关掉（审美基线方向 A：120ms）。
   - 不用 `innerHTML`，不加内联脚本，不拆 chunk。
 - **颜色**沿用审美基线：working `#58A6FF`、idle `#8B949E`、blocked `#F0883E`、done `#3FB950`。状态色一定和字形一起出现，不能只靠颜色区分；暗、亮两套主题都要有。具体 token 由 ui-designer 定，写在 `app.css` 里。
 
-#### 移植代码的许可（MIT）
+#### 移植代码的许可（FL3 撤销）
 
-- 从 agent-flow 复制或改写的代码只放在 `web/src/flow/ported/`，其他文件一律从头写，不复制。
-- 同目录放两个文件：
-  - `LICENSE`：agent-flow 仓库 `LICENSE` 原文，含 `Copyright (c) 2026 MarcozVD`；
-  - `ORIGIN`：一行，`herdr-agent-flow@1201a7c（MIT）https://github.com/MarcozVD/herdr-agent-flow`。
-
-  每个移植文件的第一行注释写明来源文件和 commit。
-- 打包器会删掉注释，而 `web/LICENSES.txt` 现在只收 `node_modules/` 里的包（`web/vite.config.ts` 的 `licenses()`）。改法：
-  - `licenses()` 另外收集产物里路径含 `/web/src/`、且所在目录有 `ORIGIN` 的模块；
-  - 每个这样的目录写一段 `==== herdr-agent-flow@1201a7c（MIT）====`，后面接同目录 `LICENSE` 的原文；
-  - 有 `ORIGIN` 没有 `LICENSE` 时构建失败，与现在的「没有 LICENSE 文件」一样。
-
-  这样漏了声明会直接构建失败，不靠人记。
-- 测试：`tests/web_bundle.rs` 新增 `licenses_cover_ported_agent_flow`，断言 `LICENSES.txt` 含 `==== herdr-agent-flow@1201a7c` 和 `MarcozVD`。
+FL1 曾把 agent-flow（MIT）的 `shapes.js` 移植到 `web/src/flow/ported/`，并由 `web/vite.config.ts` 的 `ported()` 把它的 `LICENSE` 写进 `web/LICENSES.txt`。FL3 换成 dagre 后，`ported/` 和 `ported()` 一起删除，产物里不再有移植代码。`tests/web_bundle.rs` 的 `licenses_cover_ported_agent_flow` 改为 `licenses_cover_flow_libraries`，断言 `LICENSES.txt` 含 `==== @xyflow/react@` 和 `==== @dagrejs/dagre@`。
 
 #### 依赖
 
-不新增 npm 包，也不新增 crate。
-
-- SVG 由 React 直接画，不用图形库。d3、react-flow、cytoscape 都不选：前两个要拆 chunk 或带内联样式，体积也远大于两种布局本身（约 200 行）。
+FL3 起新增 `@xyflow/react`、`@dagrejs/dagre`（理由与不选的替代见 §2）；不新增 crate。原来「SVG 由 React 直接画、不用图形库」的决定由用户 2026-11-25 推翻：自绘 SVG 749 行、布局与走线没有测试，默认画全部消息线又太乱；调研实测 React Flow 不拆 chunk、CSP 下 0 违规。
 - 单元测试用 Node 内置的 `node:test`、`node:assert`，类型来自已有的 dev 依赖 `@types/node`（`tsconfig.json` 已有 `"types": [..., "node"]`）。不选 vitest：它是新依赖，而这里要测的只是纯函数。
 
 #### 验收
@@ -1268,14 +1264,18 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
     - `flow_graph_hc_failure_returns_502_with_hint`；
     - `flow_graph_requires_token`。
 - **FL1b（前端单元测试）**：`make web-test`，即 `node --experimental-strip-types --test 'web/src/flow/*.test.ts'` exit 0。这个标志让 `package.json` `engines` 的下限 Node 22.12 也能跑；本机 Node 24.14 实测带不带都通过。测试名：
-  - `web/src/flow/shapes.test.ts`：
+  - `web/src/flow/shapes.test.ts`（FL3 起测 dagre 适配器）：
     - `tree_parent_left_of_children`
-    - `tree_parent_centered_on_children`
     - `tree_same_input_same_output`
+    - `tree_unknown_parent_is_root`
+    - `tree_no_overlap_with_45_nodes`
     - `stages_one_lane_per_team`
-    - `stages_child_right_of_parent`
-    - `stages_without_edges_one_member_column`
-    - `stages_back_edge_is_loop_not_step`
+    - `stages_lane_contains_its_members`
+    - `stages_message_puts_receiver_right_of_sender`
+    - `stages_back_message_is_not_a_step`
+    - `stages_no_overlap_with_45_nodes`
+    - `tree_lines_do_not_cross_nodes_with_45_nodes`
+    - `stages_lines_do_not_cross_nodes_with_45_nodes`
   - `web/src/flow/model.test.ts`：
     - `unknown_status_drawn_as_idle`
     - `status_rank_blocked_working_done_idle`
@@ -1283,17 +1283,27 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
     - `lit_path_union_of_working_nodes`
     - `edge_age_buckets_90s_and_10min`
     - `activity_missing_means_no_edges`
+    - `message_edges_off_draws_nothing`
+    - `message_edges_hover_only_touching_focus`
+    - `message_edges_all_draws_every_message`
+    - `message_edge_width_log_scaled_capped_at_4`
+    - `message_mode_defaults_to_hover`
+    - `neighbours_are_parent_children_and_peers`
+    - `pills_avoid_each_other_on_crossing_curves`
+    - `pills_take_least_overlap_when_nowhere_is_free`
+    - `pills_stay_on_their_curve_and_skip_nodes`
 - **通用**：
   - `make web`、`pnpm exec tsc --noEmit`、`make web-test` 都 exit 0；
-  - `tests/web_bundle.rs` 现有的 CSP 测试（`index_html_has_no_inline_script`、`index_html_has_no_inline_attributes` 等）和 `licenses_cover_ported_agent_flow` 通过；
+  - `tests/web_bundle.rs` 现有的 CSP 测试（`index_html_has_no_inline_script`、`index_html_has_no_inline_attributes` 等）和 `licenses_cover_flow_libraries` 通过；
   - `make check` exit 0（`check` 依赖已包含 `web-test`）；
   - 上面两条依赖方向的 `git grep` 无输出。
 - **verify-crew**：实跑并截图，证据写在仓库外。新增的稳定句柄写进 `.claude/skills/verify-crew/SKILL.md` 的句柄表，由 fe-dev 负责：
   - `#flow`
-  - `#flow svg .node[data-address="t14m"]`（员工节点另带 `data-staff`）
+  - `#flow .node[data-address="t14m"]`（员工节点另带 `data-staff`；FL3 起是 React Flow 节点里的 `div`，不再在 `svg` 里）
   - `.node.lit`
   - `.edge[data-from][data-to]`
   - `#flow-layout button[data-layout="tree"|"stages"]`
+  - `#flow-msg-mode button[data-mode="off"|"hover"|"all"]`、`#flow-msg-list`（FL3）
   - `#flow-log .entry`
   - `#flow-others .row[data-kind]`
 
