@@ -257,8 +257,9 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
         </div>
         <div className={full ? "faint over" : "faint"}>
           {t("memory.usage_entries", { n: rows.length, maxEntries: limits.entries })}
-          {t("memory.usage_chars", { n: used, maxChars: limits.total })}
-          {full ? t("memory.full_suffix") : ""}
+          {full
+            ? t("memory.usage_chars_full", { n: used, maxChars: limits.total })
+            : t("memory.usage_chars", { n: used, maxChars: limits.total })}
         </div>
         <div id="mem-msg">
           {msg === null ? null : <FailureText failure={msg} />}

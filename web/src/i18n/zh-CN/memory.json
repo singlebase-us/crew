@@ -18,7 +18,6 @@
   "memory.edit_label": "记忆内容",
   "memory.edit_title": "编辑记忆 {id}",
   "memory.empty": "没有记忆条目。",
-  "memory.full_suffix": "：已到上限，先退役旧条目再加",
   "memory.log_action_add": "新增",
   "memory.log_action_retire": "退役",
   "memory.log_action_undo": "撤销",
@@ -51,6 +50,9 @@
   "memory.until_label": "到期",
   "memory.usage_chars": {
     "other": "，{n} / {maxChars} 字"
+  },
+  "memory.usage_chars_full": {
+    "other": "，{n} / {maxChars} 字：已到上限，先退役旧条目再加"
   },
   "memory.usage_entries": {
     "other": "共 {n} / {maxEntries} 条"
