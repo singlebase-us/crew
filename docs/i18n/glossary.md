@@ -41,3 +41,14 @@
 | 提示：（标签） | Hint: | 网页标签首字母大写；CLI 里是 `hint: ` |
 | Commander、skill、MCP、hc、herdr、agent、pi、claude、codex、lint | 不译 | |
 | 用户 | user | |
+
+## 近义文案的定译
+
+同一件事在不同页面各写了一句时，中文保持原样（改动会让界面文字变化），但英文必须用同一个说法，
+否则译员一人一个译法。下表是这几组的唯一译法（review-w A6）。
+
+| 中文 | 英文 | 对应 key | 说明 |
+|---|---|---|---|
+| 文件已被别处修改 / 记忆已被别处修改 | Changed elsewhere | `docs.conflict_title`、`dialogs.profile_conflict_title`、`memory.conflict_title` | 冲突标题统一用 `Changed elsewhere`，不写 `modified`、`edited`；被改的是文件还是记忆由上下文（弹层正文）说明，标题里不再区分 |
+| 重新载入后再改。 / 重新载入后再编辑。 | Reload, then edit again. | `memory.conflict_hint`、`dialogs.profile_conflict_next` | 两句都译成同一句：动作是 reload，之后是 edit；不用 `change`，也不用 `try again` |
+| 父子关系成环，已在这里断开 / 父子关系成环，已断开 | Parent-child cycle, cut here | `shell.cycle_title`、`flow.chip_cycle_title` | `cycle` 指父子关系成环；`cut here` 只用在能指出断开位置的场合，图上的标记（`chip_cycle_title`，空间小）也用它，保持一致 |
