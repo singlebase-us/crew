@@ -1,6 +1,6 @@
 # crew 对各 coding agent 的支持（用户手册）
 
-> 最后核对：2026-11-25 / `0275d0f`（本机 pi 1.6.0、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-11-26 / `e69fb05`（本机 pi 1.6.0、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -32,13 +32,13 @@
 
 ## `crew agents`：每一列是什么意思
 
-`crew agents` 列出 crew 支持的三个 agent、它们在本机能不能找到，以及 crew 在它们上面能做什么。本机实测（临时 `HOME` / `CREW_HOME`，2026-11-25）：
+`crew agents` 列出 crew 支持的三个 agent、它们在本机能不能找到，以及 crew 在它们上面能做什么。本机实测（临时 `HOME` / `CREW_HOME`，2026-11-26）：
 
 ```text
 $ crew agents
-pi	system_prompt=yes	fixed_skills=yes	runtime_changes=yes	memory_tool=CLI（crew mem）	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/pi	version=1.6.0
-claude	system_prompt=yes	fixed_skills=yes	runtime_changes=no	memory_tool=MCP（crew mcp）	found=yes	/home/<u>/.local/bin/claude	version=2.1.329 (Claude Code)
-codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP（crew mcp）	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/codex	version=codex-cli 0.169.0
+pi	system_prompt=yes	fixed_skills=yes	runtime_changes=yes	memory_tool=CLI (crew mem)	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/pi	version=1.6.0
+claude	system_prompt=yes	fixed_skills=yes	runtime_changes=no	memory_tool=MCP (crew mcp)	found=yes	/home/<u>/.local/bin/claude	version=2.1.329 (Claude Code)
+codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew mcp)	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/codex	version=codex-cli 0.169.0
 ```
 
 | 列（`--json` 字段） | 含义 |
@@ -46,7 +46,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP（cre
 | `system_prompt` | crew 能否在启动时把档案、记忆、交接注入系统提示。三家都是 `yes`。 |
 | `fixed_skills` | crew 能否按会话给员工**追加** skill（`profile.toml` 的 `skills`、员工私有 `skills/`）。codex 是 `no`，见 [codex.md](codex.md#skill-支持)。 |
 | `runtime_changes` | agent 本身是否支持在运行中改提示或工具（pi 的扩展机制）。这是 agent 的能力声明，**crew 目前没有用它在运行中改任何东西**：注入只在启动时发生一次。 |
-| `memory_tool` | 员工主要用什么写记忆：`CLI（crew mem）` 或 `MCP（crew mcp）`。 |
+| `memory_tool` | 员工主要用什么写记忆：`CLI (crew mem)` 或 `MCP (crew mcp)`。 |
 | `found` | 在 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX`（若设置）或 `PATH` 上找到了可执行文件。人读格式在它后面直接跟路径。 |
 | `version` | 运行 `<agent> --version` 取的第一行；2 秒内没返回、退出码非 0 或没有输出时不显示（`--json` 里省略该字段）。只用于展示，crew 不按版本改变行为。 |
 | `note`（只在 `--json` 里） | 一句话说明这个 agent 的特殊之处；原生 Windows 上 codex 的说明末尾会多一句命令行预算的提示。 |
@@ -94,10 +94,10 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP（cre
 
 ```text
 $ crew lint
-staff/cx-bad/profile.toml：args 含适配层控制的参数 --model；提示：从 profile.toml 的 args 里删掉它；模型用 model 字段，skill 用 skills 字段
+staff/cx-bad/profile.toml: args contain --model, which the adapter controls; hint: remove it in profile.toml (use the model field for the model and the skills field for skills), then run crew lint
 $ crew run cx-bad --task task.md --dry-run      # exit 1
-crew: 员工 cx-bad 的 profile.toml args 含适配层控制的参数 --model，拒绝启动
-提示：从 args 里删掉它（模型用 model 字段，skill 用 skills 字段），然后运行 crew lint
+crew: args in profile.toml for staff cx-bad contain --model, which the adapter controls, so crew refuses to start the staff member
+hint: remove it from args (use the model field for the model and the skills field for skills), then run crew lint
 ```
 
 ### 员工额外 MCP（三家共用的配置）
@@ -131,7 +131,7 @@ url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
 - **同名覆盖**：员工的 skill 和 agent 自带的同名、但不是同一份（按真实路径比较，skillshare 的软链算同一份）时，agent 只会用自带的。`crew run` 在 stderr 警告，`crew lint` 报告：
 
   ```text
-  staff/pi-dev/profile.toml：skill my-check（$S/extra/my-check）与 agent 自带的同名 skill（$S/h/.pi/agent/skills/my-check）重名，agent 只会用后者；提示：给员工的 skill 改个名字，或删掉它直接用 agent 自带的那份
+  staff/pi-dev/profile.toml: skill my-check ($S/extra/my-check) has the same name as a skill bundled with the agent ($S/h/.pi/agent/skills/my-check); the agent only uses the latter; hint: rename the staff skill, or delete it and use the agent's bundled copy
   ```
 
 - crew 不安装、不管理 agent 的用户级 skill（包括 crew 自带的 teamup），由你自己用 skillshare 等方式装。

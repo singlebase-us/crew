@@ -1,6 +1,6 @@
 # codex（Codex CLI）
 
-> 最后核对：2026-11-25 / `0275d0f`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `e69fb05`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
 
 codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。
 
@@ -63,7 +63,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 - 所以 crew 对 codex 员工**只校验**：员工的每个 skill（`profile.toml` 的 `skills` 和员工私有 `skills/` 目录里的）都必须已经在这两个目录里（按真实路径比较，skillshare 的软链算同一份）。不在的话 `crew run` 拒绝启动（exit 1），`crew lint` 报告。实测：
 
   ```text
-  staff/cx-bad/profile.toml：codex 加载不到 skill my-check（$S/extra/my-check）：codex 只会发现 $S/h/.agents/skills、$S/h/.codex/skills 里的 skill；提示：把这个 skill 放进上面的目录（例如用 skillshare 同步到 ~/.agents/skills），或从 profile.toml 的 skills / 员工私有 skills/ 里去掉它，或把员工换成 pi / claude
+  staff/cx-bad/profile.toml: codex cannot load skill my-check ($S/extra/my-check): codex only discovers skills in $S/h/.agents/skills, $S/h/.codex/skills; hint: put this skill into one of the directories above (e.g. sync it to ~/.agents/skills with skillshare), or remove it from skills in profile.toml / the staff-private skills/ directory, or switch the staff to pi / claude
   ```
 
 - 这意味着 codex 员工**没有真正私有的 skill**：放进 `~/.agents/skills` 的 skill，所有 codex（以及 pi）会话都看得到。
