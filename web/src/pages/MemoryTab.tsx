@@ -19,8 +19,8 @@ export interface MemoryTabProps {
   name: string;
   /** `meta.limits` 与 `meta.project.root` 的来源；没拉到 meta 时用默认上限。 */
   meta: Meta | null;
-  /** 记忆增删改之后刷新详情（头部「记忆 N 条 / M 字」）。 */
-  onChanged?: () => void;
+  /** 记忆增删改之后刷新详情（头部「记忆 N 条 / M 字」）。必填：之前漏传就是头部不刷新的 bug（review-tw）。 */
+  onChanged: () => void;
 }
 
 /** 与 `src/memory/mod.rs` 的默认上限一致；meta 拉到时以 meta 为准。 */
@@ -76,7 +76,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const refresh = () => {
     memory.reload();
-    onChanged?.();
+    onChanged();
   };
 
   const conflictNotice = (title: string, err: HttpError): Notice => ({

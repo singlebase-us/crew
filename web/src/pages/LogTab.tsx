@@ -17,8 +17,8 @@ import { useToast } from "../shell/Toast";
 export interface LogTabProps {
   /** 员工名（`detail.name`）。 */
   name: string;
-  /** 撤销之后刷新详情里的记忆条数。 */
-  onChanged?: () => void;
+  /** 撤销之后刷新详情里的记忆条数。必填：之前漏传就是头部不刷新的 bug（review-tw）。 */
+  onChanged: () => void;
 }
 
 /** 与旧实现一致：只取最近 50 条。 */
@@ -60,7 +60,7 @@ export function LogTab({ name, onChanged }: LogTabProps) {
       await api.memory.undo(name, row.op);
       toast({ text: t("memory.undo_done", { op: row.op }) });
       log.reload();
-      onChanged?.();
+      onChanged();
     } catch (err) {
       // 存原始错误，弹层里按当时的语言展开（和其它失败提示一样走 FailureText）。
       setFailure({ err });
