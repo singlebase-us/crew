@@ -76,7 +76,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- DESIGN 第 11 条；`src/agent/mod.rs` 的 `native_skill_dirs`；`src/skills.rs` 的 `split_native`、`shadowed_message`；测试 `agent::tests::native_skill_dirs_per_agent`、`skills::tests::split_native_by_name`。
+- DESIGN 第 11 条；`src/agent/mod.rs` 的 `native_skill_dirs`；`src/config/skills.rs` 的 `split_native`、`shadowed_message`；测试 `agent::tests::native_skill_dirs_per_agent`、`skills::tests::split_native_by_name`。
 </details>
 
 ## 局限性

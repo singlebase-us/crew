@@ -189,14 +189,14 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 <details><summary>依据</summary>
 
 - 上岗 argv、首条消息、env 包装、label：PLAN §3.4；`src/agent/mod.rs` 的 `Launch::wrapped_argv`、`base`；测试 `agent::pi::tests::argv_exact`、`agent::pi::tests::message_after_double_dash`、`agent::tests::env_wrapper_contains_path_home_staff`。
-- 系统提示分节与上限：`src/prompt.rs`（`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES = 96 * 1024`）；前台模式的 `## 本次会话`：`prompt.rs` 的 `INTERACTIVE_SESSION`；PLAN §3.4「前台交互模式」。
+- 系统提示分节与上限：`src/launch/prompt.rs`（`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES = 96 * 1024`）；前台模式的 `## 本次会话`：`prompt.rs` 的 `INTERACTIVE_SESSION`；PLAN §3.4「前台交互模式」。
 - dry-run：PLAN §3.4「`--dry-run`」；本机实测见本次核对报告。
 - 禁用参数：`src/agent/mod.rs` 的 `FORBIDDEN_ARGS`、`forbidden_arg`；测试 `agent::tests::forbidden_args_match_exact_and_equals_forms`、`cli_lint::reports_forbidden_args`。
-- 额外 MCP：PLAN §3.5；`src/mcpconf.rs`；测试 `mcpconf::tests::private_first_then_pool`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_run::unknown_mcp_refused_no_hc_call`。凭据模式：`src/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
-- 固定 skill：DESIGN 第 11、18 条；`src/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`AgentKind::native_skill_dirs`；测试 `skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
+- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `mcpconf::tests::private_first_then_pool`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_run::unknown_mcp_refused_no_hc_call`。凭据模式：`src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
+- 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`AgentKind::native_skill_dirs`；测试 `skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
 - 记忆：DESIGN 第 8、9 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。
-- revive：PLAN §4.15；`src/revive.rs`；`tests/cli_revive.rs` 全部测试（如 `revive_claude_and_codex_resume_args`、`missing_session_file_exits_1_with_hint`）。
+- revive：PLAN §4.15；`src/launch/revive.rs`；`tests/cli_revive.rs` 全部测试（如 `revive_claude_and_codex_resume_args`、`missing_session_file_exits_1_with_hint`）。
 - 协作图：DESIGN 第 20 条、PLAN §4.17；`src/agent/transcript/{pi,codex}.rs` 的 `KNOWN_VERSIONS`；判断式在 `src/flow.rs`（`check.changed = (bad_rows >= 10 && bad_rows * 5 >= rows) || (known_format == Some(false) && missing_rows > 0)`）；测试 `flow::tests::format_changed_threshold`、`serve_flow::flow_format_changed_reports_missing_fields`；前端文字在 `web/src/flow/view/FlowCanvas.tsx`。
-- 平台：DESIGN 第 14、16、17 条；PLAN §3.6、§4.11；`src/run.rs` 的 `WINDOWS_CMDLINE_BUDGET`、`check_cmdline_budget`；`src/agent/mod.rs` 的 `windows_lookup`、`script_refused`；测试 `run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`、`agent::tests::windows_lookup_takes_exe_refuses_cmd`。
+- 平台：DESIGN 第 14、16、17 条；PLAN §3.6、§4.11；`src/launch/run.rs` 的 `WINDOWS_CMDLINE_BUDGET`、`check_cmdline_budget`；`src/agent/mod.rs` 的 `windows_lookup`、`script_refused`；测试 `run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`、`agent::tests::windows_lookup_takes_exe_refuses_cmd`。
 - 命令行可见：DESIGN「以后再说」、PLAN §4.11 风险。信任确认：`skills/teamup/SKILL.md`「派活之后」一节。
 </details>

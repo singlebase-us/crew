@@ -70,7 +70,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- DESIGN 第 11 条；`src/run.rs`（`!kind.fixed_skills()` 时有 `split.pass` 就拒绝）；`src/skills.rs` 的 `unloadable`；`src/lint.rs`；测试 `agent::tests::table_marks_codex_without_fixed_skills`、`agent::tests::native_skill_dirs_per_agent`。
+- DESIGN 第 11 条；`src/launch/run.rs`（`!kind.fixed_skills()` 时有 `split.pass` 就拒绝）；`src/config/skills.rs` 的 `unloadable`；`src/lint.rs`；测试 `agent::tests::table_marks_codex_without_fixed_skills`、`agent::tests::native_skill_dirs_per_agent`。
 </details>
 
 ## 局限性
@@ -84,7 +84,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 <details><summary>依据</summary>
 
 - `src/agent/codex.rs` 的 `find_session`；`src/agent/transcript/codex.rs` 的 `KNOWN_VERSIONS`；`src/flow.rs`。
-- `src/run.rs` 的 `WINDOWS_CMDLINE_BUDGET`（30_000）、`check_cmdline_budget`；测试 `run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`run::tests::codex_prompt_within_windows_budget_allowed`、`agent::tests::codex_note_mentions_budget_only_on_windows`；DESIGN 第 16 条。
+- `src/launch/run.rs` 的 `WINDOWS_CMDLINE_BUDGET`（30_000）、`check_cmdline_budget`；测试 `run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`run::tests::codex_prompt_within_windows_budget_allowed`、`agent::tests::codex_note_mentions_budget_only_on_windows`；DESIGN 第 16 条。
 </details>
 
 ## 注意事项
