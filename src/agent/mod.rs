@@ -6,6 +6,7 @@
 pub mod claude;
 pub mod codex;
 pub mod pi;
+pub mod transcript;
 
 use crate::error::{Error, Result};
 use crate::home::StaffName;
@@ -389,6 +390,42 @@ impl AgentKind {
             AgentKind::Codex => codex::session_file(user_home, id),
         }
     }
+}
+
+impl AgentKind {
+    /// 这个 agent 的全部会话文件（协作图按 cwd 猜会话时的候选，PLAN §4.17），不读内容。
+    /// 目录同 [`AgentKind::session_file`]；读不了的目录当作没有。
+    pub fn session_files(self, user_home: &Path) -> Vec<PathBuf> {
+        let in_subdirs = |rel: &str| -> Vec<PathBuf> {
+            let root = crate::home::under_user_home(user_home, rel);
+            list_dir(&root)
+                .into_iter()
+                .filter(|p| p.is_dir())
+                .flat_map(|dir| list_dir(&dir))
+                .filter(|p| p.extension().is_some_and(|e| e == "jsonl") && p.is_file())
+                .collect()
+        };
+        match self {
+            AgentKind::Pi => in_subdirs(".pi/agent/sessions"),
+            AgentKind::Claude => in_subdirs(".claude/projects"),
+            AgentKind::Codex => codex::session_files(user_home),
+        }
+    }
+
+    /// 会话文件的一行交给对应格式的解析（PLAN §4.17）。
+    pub fn transcript_line(self, line: &str) -> transcript::Line {
+        match self {
+            AgentKind::Pi => transcript::pi::parse_line(line),
+            AgentKind::Claude => transcript::claude::parse_line(line),
+            AgentKind::Codex => transcript::codex::parse_line(line),
+        }
+    }
+}
+
+fn list_dir(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|it| it.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default()
 }
 
 /// `root` 的直接子目录里第一个名字满足 `matches` 的文件。读不了的目录当作没有。
