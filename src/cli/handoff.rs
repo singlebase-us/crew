@@ -1,5 +1,4 @@
 use crew::handoff::Written;
-use crew::infra::fsutil::StaffLock;
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
 use std::io::Read;
@@ -24,9 +23,7 @@ pub fn run(staff: &str, from: &str, cwd: Option<&Path>, json: bool) -> crew::Res
         eprintln!("{warning}");
     }
     let source = read_source(from)?;
-    let paths = home.staff(&name);
-    let lock = StaffLock::acquire(&home, &name)?;
-    let written = crew::handoff::save(&paths, &lock, &project, &source)?;
+    let written = crew::handoff::save(&home, &name, &project, &source)?;
     emit(&written, project.key(), json)
 }
 

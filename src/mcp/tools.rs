@@ -6,7 +6,6 @@ use super::Context;
 use crate::config;
 use crate::error::{Error, Result};
 use crate::handoff;
-use crate::infra::fsutil::StaffLock;
 use crate::memory::log::{self as memlog, Log};
 use crate::memory::{self, Entry, Memory, NewEntry};
 use crate::staff::profile::Profile;
@@ -378,9 +377,7 @@ struct HandoffWriteArgs {
 }
 
 fn handoff_write(ctx: &Context, args: HandoffWriteArgs) -> Result<String> {
-    let paths = ctx.home.staff(&ctx.staff);
-    let lock = StaffLock::acquire(&ctx.home, &ctx.staff)?;
-    let written = handoff::save(&paths, &lock, &ctx.project, &args.text)?;
+    let written = handoff::save(&ctx.home, &ctx.staff, &ctx.project, &args.text)?;
     to_pretty_json(&json!({
         "project": ctx.project.key(),
         "path": written.path.as_ref().map(|path| path.display().to_string()),

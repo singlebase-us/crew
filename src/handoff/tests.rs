@@ -125,7 +125,7 @@ fn key_collision_refuses() {
     );
 
     // 写入也要拒绝，不能把另一个项目的交接轮转后覆盖掉。
-    let err = save(&f.paths, &f.lock, &f.project, "新的交接。").unwrap_err();
+    let err = save_locked(&f.paths, &f.lock, &f.project, "新的交接。").unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
     assert_eq!(std::fs::read_to_string(&current).unwrap(), text);
     assert!(!f.paths.handoff_prev(f.project.key()).unwrap().exists());
@@ -136,7 +136,7 @@ fn save_writes_header_and_rotates_prev() {
     let f = fixture();
     let key = f.project.key();
 
-    let first = save(&f.paths, &f.lock, &f.project, "## 交接\n第一版。\n").unwrap();
+    let first = save_locked(&f.paths, &f.lock, &f.project, "## 交接\n第一版。\n").unwrap();
     assert!(first.written && !first.rotated);
     assert_eq!(first.prev, None);
     let text = std::fs::read_to_string(first.path.as_ref().unwrap()).unwrap();
@@ -148,7 +148,7 @@ fn save_writes_header_and_rotates_prev() {
         )
     );
 
-    let second = save(&f.paths, &f.lock, &f.project, "## 交接\n第二版。\n").unwrap();
+    let second = save_locked(&f.paths, &f.lock, &f.project, "## 交接\n第二版。\n").unwrap();
     assert!(second.written && second.rotated);
     assert_eq!(
         std::fs::read_to_string(second.prev.as_ref().unwrap()).unwrap(),
@@ -158,7 +158,7 @@ fn save_writes_header_and_rotates_prev() {
     assert_eq!(loaded.body, "第二版。");
     let second_text = std::fs::read_to_string(f.paths.handoff(key).unwrap()).unwrap();
 
-    let cleared = save(&f.paths, &f.lock, &f.project, "## 交接\n- 无\n").unwrap();
+    let cleared = save_locked(&f.paths, &f.lock, &f.project, "## 交接\n- 无\n").unwrap();
     assert!(cleared.cleared && cleared.rotated && !cleared.written);
     assert!(!f.paths.handoff(key).unwrap().exists());
     assert_eq!(
@@ -177,7 +177,7 @@ fn failed_write_keeps_current_handoff() {
     let f = fixture();
     let current = f.paths.handoff(f.project.key()).unwrap();
     let prev = f.paths.handoff_prev(f.project.key()).unwrap();
-    save(&f.paths, &f.lock, &f.project, "第一版。").unwrap();
+    save_locked(&f.paths, &f.lock, &f.project, "第一版。").unwrap();
     let original = std::fs::read_to_string(&current).unwrap();
 
     // 第二步（替换当前文件）失败：旧实现先 rename 当前文件，这时当前文件会消失。
@@ -230,7 +230,7 @@ fn readonly_handoffs_dir_keeps_current_handoff() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     let current = f.paths.handoff(f.project.key()).unwrap();
-    save(&f.paths, &f.lock, &f.project, "第一版。").unwrap();
+    save_locked(&f.paths, &f.lock, &f.project, "第一版。").unwrap();
     let original = std::fs::read_to_string(&current).unwrap();
     let dir = f.paths.handoffs_dir();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -239,7 +239,7 @@ fn readonly_handoffs_dir_keeps_current_handoff() {
     let probe = dir.join("probe");
     let enforced = std::fs::File::create(&probe).is_err();
     let _ = std::fs::remove_file(&probe);
-    let result = save(&f.paths, &f.lock, &f.project, "第二版。");
+    let result = save_locked(&f.paths, &f.lock, &f.project, "第二版。");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     assert!(enforced, "当前用户能写只读目录（root？），无法验证失败路径");
@@ -254,7 +254,7 @@ fn save_requires_lock_of_same_staff() {
     let other = StaffName::parse("other").unwrap();
     fsutil::create_dir_all(f.home.staff(&other).dir()).unwrap();
     let other_lock = StaffLock::acquire(&f.home, &other).unwrap();
-    let err = save(&f.paths, &other_lock, &f.project, "内容。").unwrap_err();
+    let err = save_locked(&f.paths, &other_lock, &f.project, "内容。").unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Usage);
     assert!(!f.paths.handoffs_dir().exists());
 }
@@ -263,7 +263,7 @@ fn save_requires_lock_of_same_staff() {
 fn over_8000_refused_without_writing() {
     let f = fixture();
     let body = "字".repeat(MAX_CHARS + 1);
-    let err = save(&f.paths, &f.lock, &f.project, &body).unwrap_err();
+    let err = save_locked(&f.paths, &f.lock, &f.project, &body).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Invalid);
     assert!(err.message().contains("8001"), "{}", err.message());
     assert!(!f.paths.handoff(f.project.key()).unwrap().exists());
@@ -273,7 +273,7 @@ fn over_8000_refused_without_writing() {
 fn save_if_checks_version_under_lock() {
     let f = fixture();
     let current = f.paths.handoff(f.project.key()).unwrap();
-    save_if(
+    save_if_locked(
         &f.paths,
         &f.lock,
         &f.project,
@@ -283,7 +283,7 @@ fn save_if_checks_version_under_lock() {
     .unwrap();
     let first = std::fs::read(&current).unwrap();
 
-    let err = save_if(
+    let err = save_if_locked(
         &f.paths,
         &f.lock,
         &f.project,
@@ -296,6 +296,89 @@ fn save_if_checks_version_under_lock() {
     assert!(!f.paths.handoff_prev(f.project.key()).unwrap().exists());
 
     let v1 = crate::infra::version::of_bytes(&first);
-    let written = save_if(&f.paths, &f.lock, &f.project, "第二版。", &v1).unwrap();
+    let written = save_if_locked(&f.paths, &f.lock, &f.project, "第二版。", &v1).unwrap();
     assert!(written.rotated);
+}
+
+/// 公开的 `save` 自己拿锁：别处持锁时它等着，什么都不写；锁一放就写入。
+#[test]
+fn save_waits_while_staff_lock_held() {
+    let f = fixture();
+    let staff = f.paths.name().clone();
+    let current = f.paths.handoff(f.project.key()).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| save(&f.home, &staff, &f.project, "第一版。"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writer.is_finished(), "持锁期间 save 不应返回");
+        assert!(!current.exists());
+        drop(f.lock);
+        let written = writer.join().unwrap().unwrap();
+        assert!(written.written && !written.rotated);
+    });
+    assert_eq!(
+        load(&f.paths, &f.project).unwrap().unwrap().body,
+        "第一版。"
+    );
+}
+
+/// 两次并发写入互斥：都成功，恰好一次轮转，`.prev.md` 是先写的那一版。
+#[test]
+fn concurrent_saves_are_serialized() {
+    let Fixture {
+        _tmp,
+        home,
+        paths,
+        lock,
+        project,
+    } = fixture();
+    drop(lock);
+    let staff = paths.name().clone();
+    let barrier = std::sync::Barrier::new(2);
+    let results: Vec<Written> = std::thread::scope(|scope| {
+        let writers: Vec<_> = ["甲。", "乙。"]
+            .into_iter()
+            .map(|text| {
+                let (home, staff, project, barrier) = (&home, &staff, &project, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    save(home, staff, project, text).unwrap()
+                })
+            })
+            .collect();
+        writers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    assert_eq!(results.iter().filter(|w| w.rotated).count(), 1);
+    let last = load(&paths, &project).unwrap().unwrap().body;
+    let prev = std::fs::read_to_string(paths.handoff_prev(project.key()).unwrap()).unwrap();
+    let first = if last == "甲。" { "乙。" } else { "甲。" };
+    assert!(["甲。", "乙。"].contains(&last.as_str()), "{last}");
+    assert!(prev.ends_with(&format!("\n\n{first}\n")), "{prev}");
+}
+
+/// 公开的 `save_if` 自己拿锁并在锁内核对版本：旧版本号冲突，什么都不写。
+#[test]
+fn save_if_takes_lock_and_checks_version() {
+    let Fixture {
+        _tmp,
+        home,
+        paths,
+        lock,
+        project,
+    } = fixture();
+    drop(lock);
+    let staff = paths.name().clone();
+    let absent = crate::infra::version::ABSENT;
+    save_if(&home, &staff, &project, "第一版。", absent).unwrap();
+    let current = paths.handoff(project.key()).unwrap();
+    let first = std::fs::read(&current).unwrap();
+    let err = save_if(&home, &staff, &project, "第二版。", absent).unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::Conflict);
+    assert_eq!(std::fs::read(&current).unwrap(), first);
+    let v1 = crate::infra::version::of_bytes(&first);
+    assert!(
+        save_if(&home, &staff, &project, "- 无", &v1)
+            .unwrap()
+            .cleared
+    );
+    assert!(!current.exists());
 }
