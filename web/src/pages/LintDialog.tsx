@@ -5,6 +5,7 @@
 //
 // verify-crew 的 lint 旅程靠 `dialog[open] h2` 读标题、按「打开 bob」定位。
 
+import { useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import type { LintFinding } from "../api/types";
 
@@ -26,14 +27,19 @@ function staffName(path: string, staffNames: string[]): string | null {
 }
 
 export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }: LintDialogProps) {
+  const t = useT();
   return (
     <Modal
-      title={error !== null ? "lint 读取失败" : `lint 问题 ${findings?.length ?? 0}`}
+      title={
+        error !== null
+          ? t("dialogs.lint_error_title")
+          : t("dialogs.lint_title", { n: findings?.length ?? 0 })
+      }
       wide
       onClose={onClose}
       actions={
         <button type="button" className="btn" onClick={onClose}>
-          {error !== null ? "知道了" : "关闭"}
+          {error !== null ? t("common.got_it_btn") : t("common.close_btn")}
         </button>
       }
     >
@@ -41,9 +47,7 @@ export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }
         <p>{error}</p>
       ) : (
         <div className="lint-list">
-          <p className="muted">
-            {`共 ${findings?.length ?? 0} 个问题，包括不属于任何员工的文件（如 config.toml）。`}
-          </p>
+          <p className="muted">{t("dialogs.lint_lead", { n: findings?.length ?? 0 })}</p>
           {(findings ?? []).map((finding) => {
             const name = staffName(finding.path, staffNames);
             return (
@@ -52,12 +56,15 @@ export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }
                   <span className="mono">{finding.path}</span>
                   {name === null ? null : (
                     <button type="button" className="link" onClick={() => onOpenStaff(name)}>
-                      {`打开 ${name}`}
+                      {t("dialogs.lint_open_btn", { name })}
                     </button>
                   )}
                 </div>
                 <div>{finding.message}</div>
-                <div className="hint">{`提示：${finding.hint}`}</div>
+                <div className="hint">
+                  {t("common.hint_label")}
+                  <span lang="en">{finding.hint}</span>
+                </div>
               </div>
             );
           })}

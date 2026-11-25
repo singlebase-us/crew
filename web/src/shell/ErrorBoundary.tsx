@@ -4,6 +4,7 @@
 // # 部分」两条出路，因为最常见的触发点是手写/外链带来的坏 hash。
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { SOURCE_LANG, isLang, translate, type Lang } from "../i18n/core";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -22,17 +23,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: unknown, info: ErrorInfo): void {
     // 控制台是 verify-crew 的断言面，这里必须把原始异常留在那里，不要吞掉。
-    console.error("页面渲染出错", error, info.componentStack);
+    console.error("render error", error, info.componentStack);
   }
 
   override render(): ReactNode {
     if (this.state.message === null) return this.props.children;
+    // class 组件拿不到 hook，语言取自 `applyLang` 写在 `<html lang>` 上的那个值。
+    const lang: Lang = isLang(document.documentElement.lang) ? document.documentElement.lang : SOURCE_LANG;
     return (
       <div className="body">
-        <p className="finding err">页面出错：{this.state.message}</p>
-        <p className="muted">
-          提示：刷新页面重试；如果每次都出错，去掉地址里 # 之后的部分再打开。
-        </p>
+        <p className="finding err">{translate(lang, "shell.error_boundary_message", { message: this.state.message })}</p>
+        <p className="muted">{translate(lang, "shell.error_boundary_hint")}</p>
       </div>
     );
   }

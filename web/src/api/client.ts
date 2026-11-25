@@ -4,11 +4,32 @@
 // 页面不自己存 token；写请求一律带 `X-Crew-Request: 1`，改文件还要带 `If-Match`（新建交接用
 // `"absent"`）。
 
+import { SOURCE_LANG, translate } from "../i18n/core";
+import type { Key, Params } from "../i18n/core";
+
+/**
+ * 把词典 key 变成界面文案：`useT()` 就是这个形状。不传时用源语言（中文），所以没有
+ * 界面上下文的调用方（这个文件里的 `request`、以及还没接入 i18n 的页面）行为不变。
+ */
+export type Translate = (key: Key, params?: Params) => string;
+
+const sourceText: Translate = (key, params) => translate(SOURCE_LANG, key, params);
+
 /** serve 的错误体：`{error, hint}`，冲突（409）另有 `conflict: true`。 */
 interface ErrorBody {
   error?: string;
   hint?: string;
   conflict?: boolean;
+}
+
+/**
+ * 客户端自己补的文案（不是 JSON、token 过期）：请求发出时还不知道界面语言，所以这里存 key，
+ * 由 `explain` 按当前语言渲染；`HttpError` 的 `message` / `hint` 同时保留源语言的渲染结果，
+ * 给直接读字段的调用方。
+ */
+interface LocalProblem {
+  readonly key: Key;
+  readonly params?: Params;
 }
 
 /** 服务端返回了非 2xx：`message` 是 `error`，`hint` 是 `提示：…` 的后半句。 */
@@ -17,13 +38,24 @@ export class HttpError extends Error {
   readonly hint: string;
   /** 409：文件在别处改过，页面要提示重新载入。 */
   readonly conflict: boolean;
+  /** 本地的 `message` / `hint` 对应的 key；服务端给的文案没有它。 */
+  readonly messageProblem: LocalProblem | null;
+  readonly hintProblem: LocalProblem | null;
 
-  constructor(status: number, message: string, hint: string, conflict = false) {
+  constructor(
+    status: number,
+    message: string,
+    hint: string,
+    conflict = false,
+    problems: { message?: LocalProblem; hint?: LocalProblem } = {},
+  ) {
     super(message);
     this.name = "HttpError";
     this.status = status;
     this.hint = hint;
     this.conflict = conflict;
+    this.messageProblem = problems.message ?? null;
+    this.hintProblem = problems.hint ?? null;
   }
 }
 
@@ -42,13 +74,20 @@ export interface Reply<T> {
 }
 
 /** 界面上要显示的「出了什么问题 + 下一步」，和 CLI 的 `提示：` 对齐。 */
-export function explain(err: unknown): { message: string; hint: string } {
-  if (err instanceof HttpError) return { message: err.message, hint: err.hint };
-  if (err instanceof NetworkError) {
+export function explain(
+  err: unknown,
+  t: Translate = sourceText,
+): { message: string; hint: string } {
+  if (err instanceof HttpError) {
+    const problem = (local: LocalProblem | null, text: string) =>
+      local === null ? text : t(local.key, local.params);
     return {
-      message: "连不上 crew serve",
-      hint: "确认 crew serve 还在运行（终端里看它的输出），然后刷新页面",
+      message: problem(err.messageProblem, err.message),
+      hint: problem(err.hintProblem, err.hint),
     };
+  }
+  if (err instanceof NetworkError) {
+    return { message: t("common.connect_failed"), hint: t("common.connect_failed_hint") };
   }
   return { message: err instanceof Error ? err.message : String(err), hint: "" };
 }
@@ -98,8 +137,13 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   } catch {
     throw new HttpError(
       response.status,
-      `服务端返回的不是 JSON（HTTP ${response.status}）`,
-      "刷新页面重试；如果反复出现，看 crew serve 的终端输出有没有报错",
+      sourceText("common.non_json_error", { status: response.status }),
+      sourceText("common.non_json_hint"),
+      false,
+      {
+        message: { key: "common.non_json_error", params: { status: response.status } },
+        hint: { key: "common.non_json_hint" },
+      },
     );
   }
   return { data, etag };
@@ -120,8 +164,11 @@ async function toHttpError(response: Response): Promise<HttpError> {
   } catch {
     // 不是 JSON（例如反向代理的 HTML 错误页）：保留状态码说法。
   }
+  // 401/403 还没给 hint：多半是 token 不对或过期，补一条下一步怎么做。
+  const problems: { hint?: LocalProblem } = {};
   if (!hint && (response.status === 401 || response.status === 403)) {
-    hint = "token 不对或过期：重新打开 crew serve 打印的地址（带 ?token=）再试";
+    hint = sourceText("common.auth_hint");
+    problems.hint = { key: "common.auth_hint" };
   }
-  return new HttpError(response.status, message, hint, conflict);
+  return new HttpError(response.status, message, hint, conflict, problems);
 }

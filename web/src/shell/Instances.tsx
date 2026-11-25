@@ -4,6 +4,7 @@
 
 import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
+import { useT } from "../i18n/I18nProvider";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
 
@@ -57,6 +58,7 @@ export interface InstancesProps {
 }
 
 export function InstancesPane({ instances, error, staffNames, selected, onSelect }: InstancesProps) {
+  const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
 
   const toggle = useCallback((key: string) => {
@@ -80,7 +82,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
         type="button"
         className="twisty"
         aria-expanded={open}
-        title={open ? "折叠" : "展开"}
+        title={open ? t("shell.collapse_btn_title") : t("shell.expand_btn_title")}
         onClick={(event) => {
           event.stopPropagation();
           toggle(key);
@@ -137,7 +139,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
             {terminal.status ?? terminal.state ?? ""}
           </span>
           {node.cycle ? (
-            <span className="faint" title="父子关系成环，已在这里断开">
+            <span className="faint" title={t("shell.cycle_title")}>
               ↺
             </span>
           ) : null}
@@ -162,7 +164,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
         {parent.where ? <span className="faint">{` · ${parent.where}`}</span> : null}
       </>
     ) : (
-      <span>没有父终端</span>
+      <span>{t("shell.no_parent")}</span>
     );
     return (
       <div key={key}>
@@ -171,16 +173,16 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
           title={
             parent
               ? gone
-                ? `父终端 ${parent.address} 已不在`
-                : `父终端 ${parent.address}（不是 crew 实例）`
-              : "这些实例没有父终端"
+                ? t("shell.parent_gone_title", { address: parent.address })
+                : t("shell.parent_not_crew_title", { address: parent.address })
+              : t("shell.no_parent_group_title")
           }
           onClick={() => toggle(key)}
         >
           {twisty(key)}
           {glyph ? <span className={`st ${cls}`}>{glyph}</span> : null}
           <span className="name">{label}</span>
-          {gone ? <span className="faint">已不在</span> : null}
+          {gone ? <span className="faint">{t("shell.gone_label")}</span> : null}
           <span className="r faint">{String(countNodes(group.children))}</span>
         </div>
         {open ? group.children.map((node) => renderNode(node, 1)) : null}
@@ -191,11 +193,13 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
   return (
     <>
       <div className="sec" id="inst-head">
-        {instances ? `在岗 (${list.length})` : "在岗"}
+        {instances ? t("shell.on_duty_head", { n: list.length }) : t("shell.on_duty_head_plain")}
       </div>
       <div id="instances">
         {error ? <div className="note">{`▲ ${error}`}</div> : null}
-        {!error && instances && list.length === 0 ? <div className="note">没有在岗实例。</div> : null}
+        {!error && instances && list.length === 0 ? (
+          <div className="note">{t("shell.no_instances")}</div>
+        ) : null}
         {!error && instances && tree === undefined
           ? list.map((terminal) => instanceRow(terminal, 0, null))
           : null}

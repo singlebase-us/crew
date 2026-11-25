@@ -10,6 +10,7 @@ import { useState } from "react";
 import { explain } from "../api/client";
 import { api } from "../api/endpoints";
 import { Modal } from "../shell/Dialog";
+import { useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { confirmDiscard } from "../widgets/dirty";
 
@@ -21,6 +22,7 @@ export interface ArchiveDialogProps {
 }
 
 export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps) {
+  const t = useT();
   const notify = useToast();
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<{ message: string; hint: string } | null>(null);
@@ -34,10 +36,10 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
     setPending(true);
     try {
       const { data } = await api.staff.archive(name, confirm.trim());
-      notify({ text: `已归档到 ${data.archived_to}` });
+      notify({ text: t("dialogs.archive_done_toast", { path: data.archived_to }) });
       onArchived(data.archived_to);
     } catch (err) {
-      const { message, hint } = explain(err);
+      const { message, hint } = explain(err, t);
       setError({ message, hint });
       setPending(false);
     }
@@ -45,12 +47,12 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
 
   return (
     <Modal
-      title={`归档员工 ${name}`}
+      title={t("dialogs.archive_title", { name })}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            取消
+            {t("common.cancel_btn")}
           </button>
           <button
             type="button"
@@ -58,16 +60,14 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
             disabled={pending || confirm.trim() !== name}
             onClick={submit}
           >
-            归档
+            {t("dialogs.archive_confirm_btn")}
           </button>
         </>
       }
     >
-      <p>
-        {`整个员工目录（档案、记忆、日志、交接）会移到 $CREW_HOME/archive/staff/，不删除任何文件；之后 crew staff 和 crew lint 不再列出它。有在岗实例时会被拒绝。`}
-      </p>
+      <p>{t("dialogs.archive_lead")}</p>
       <label className="field">
-        <span className="lbl">{`输入员工名 ${name} 确认`}</span>
+        <span className="lbl">{t("dialogs.archive_confirm_label", { name })}</span>
         <input
           type="text"
           className="text mono"
@@ -81,7 +81,12 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
         {error === null ? null : (
           <div className="finding err">
             <div>{error.message}</div>
-            {error.hint ? <div className="hint">{`提示：${error.hint}`}</div> : null}
+            {error.hint ? (
+              <div className="hint">
+                {t("common.hint_label")}
+                <span lang="en">{error.hint}</span>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

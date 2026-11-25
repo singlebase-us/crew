@@ -14,6 +14,7 @@ import type {
   StaffSummary,
 } from "./api/types";
 import { useAsync, useInterval, useRoute } from "./hooks";
+import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { InstancesPane } from "./shell/Instances";
@@ -33,6 +34,11 @@ import { hasDocSaver, saveDoc } from "./widgets/docSave";
 const INSTANCES_MS = 3000;
 
 export function App() {
+  // 轮询里的错误文案用 ref 读当前语言：不把 `t` 放进 `refreshInstances` 的依赖，
+  // 换语言就不会白跑一轮请求。
+  const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [route, go] = useRoute();
   const [theme, toggleTheme] = useTheme();
   const [search, setSearch] = useState("");
@@ -67,8 +73,10 @@ export function App() {
           setInstancesError(null);
         },
         (err: unknown) => {
-          const { message, hint } = explain(err);
-          setInstancesError(hint ? `${message}（提示：${hint}）` : message);
+          const { message, hint } = explain(err, tRef.current);
+          setInstancesError(
+            hint ? tRef.current("common.error_with_hint", { message, hint }) : message,
+          );
         },
       )
       .finally(() => {
@@ -216,7 +224,9 @@ export function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
       />
-      {staff.error !== null ? <div className="banner">{`读取员工失败：${staff.error}`}</div> : null}
+      {staff.error !== null ? (
+        <div className="banner">{t("common.staff_load_failed", { message: staff.error })}</div>
+      ) : null}
       <div className="app">
         <aside>
           <InstancesPane
@@ -252,7 +262,7 @@ export function App() {
           ) : route.kind === "flow" ? (
             <FlowPage onOpenStaff={select} />
           ) : (
-            <div className="empty muted">从左侧选一个员工。</div>
+            <div className="empty muted">{t("staff.pick_staff")}</div>
           )}
         </main>
       </div>

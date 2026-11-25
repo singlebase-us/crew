@@ -5,6 +5,7 @@
 // `.claude/skills/verify-crew/references/features/{hire,lint}.md`。
 
 import type { ReactNode, Ref } from "react";
+import { useT } from "../i18n/I18nProvider";
 import type { AgentName, HireRequest, ProfileEdit, Scope, StaffDetail } from "../api/types";
 
 /** 表单里的原始值：多行字段保持输入的换行，提交时再切成数组。 */
@@ -113,6 +114,7 @@ export interface StaffFormProps {
 }
 
 export function StaffForm(props: StaffFormProps) {
+  const t = useT();
   const { value } = props;
   const set = <K extends keyof StaffFormValues>(key: K) => {
     return (next: StaffFormValues[K]) => props.onChange({ ...value, [key]: next });
@@ -126,7 +128,7 @@ export function StaffForm(props: StaffFormProps) {
         ))}
       </datalist>
       {props.hire ? (
-        <Field label="员工名" help="小写字母、数字、- 和 _">
+        <Field label={t("dialogs.staff_name_label")} help={t("dialogs.staff_name_help")}>
           <input
             ref={props.nameRef}
             type="text"
@@ -153,7 +155,7 @@ export function StaffForm(props: StaffFormProps) {
           </select>
         </Field>
       ) : null}
-      <Field label="头衔">
+      <Field label={t("dialogs.staff_title_label")}>
         <input
           ref={props.titleRef}
           type="text"
@@ -168,11 +170,11 @@ export function StaffForm(props: StaffFormProps) {
           value={value.scope}
           onChange={(event) => set("scope")(event.target.value as Scope)}
         >
-          <option value="global">global（所有项目）</option>
-          <option value="project">project（只在列出的项目）</option>
+          <option value="global">{t("dialogs.staff_scope_global")}</option>
+          <option value="project">{t("dialogs.staff_scope_project")}</option>
         </select>
       </Field>
-      <Field label="projects" help="每行一个绝对路径；scope = project 时必填">
+      <Field label="projects" help={t("dialogs.staff_projects_help")}>
         <textarea
           className="text mono"
           rows={2}
@@ -182,7 +184,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("projects")(event.target.value)}
         />
       </Field>
-      <Field label="model" help="留空用 agent 默认模型">
+      <Field label="model" help={t("dialogs.staff_model_help")}>
         <input
           type="text"
           className="text mono"
@@ -191,7 +193,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("model")(event.target.value)}
         />
       </Field>
-      <Field label="reviews_to" help="评审线：现有员工名，可留空">
+      <Field label="reviews_to" help={t("dialogs.staff_reviews_help")}>
         <input
           type="text"
           className="text mono"
@@ -201,7 +203,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("reviewsTo")(event.target.value)}
         />
       </Field>
-      <Field label="skills" help="每行一个 skill 名或绝对路径">
+      <Field label="skills" help={t("dialogs.staff_skills_help")}>
         <textarea
           className="text mono"
           rows={2}
@@ -212,7 +214,7 @@ export function StaffForm(props: StaffFormProps) {
       </Field>
       <Field
         label="mcp"
-        help="每行一个名字，在员工 mcp.toml 或 config.toml 的 [mcp.*] 里定义；员工 mcp.toml 里的会自动加载，不必列出"
+        help={t("dialogs.staff_mcp_help")}
       >
         <textarea
           className="text mono"
@@ -222,7 +224,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("mcp")(event.target.value)}
         />
       </Field>
-      <Field label="args" help="每行一个额外参数；不能含 --model 等适配层参数">
+      <Field label="args" help={t("dialogs.staff_args_help")}>
         <textarea
           className="text mono"
           rows={2}
