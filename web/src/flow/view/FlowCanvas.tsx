@@ -156,11 +156,11 @@ function hover(node: FlowNode, t: TFn): string {
   return lines.join("\n");
 }
 
-/** 读屏用的消息摘要：「收 ← Commander ×3，发 → bob ×1」。 */
+/** 读屏用的消息摘要：「收 ← Commander ×3、发 → bob ×1」。 */
 function messageSummary(flow: FlowGraph, address: string, label: (a: string) => string, t: TFn): string {
   return messagesOf(flow, address)
     .map((s) => t(s.dir === "in" ? "flow.summary_in" : "flow.summary_out", { peer: label(s.peer), n: s.count }))
-    .join("，");
+    .join(t("common.list_separator"));
 }
 
 export const AGE_KEY: Record<FlowMessage["age"], Key> = { hot: "flow.age_hot", warm: "flow.age_warm", cold: "flow.age_cold" };
