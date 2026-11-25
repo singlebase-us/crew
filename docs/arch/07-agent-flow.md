@@ -12,8 +12,8 @@ flowchart LR
     FLOW -.-> A["/api/flow/activity"]
     G -->|"每 3 秒，页面可见时"| HOOK["useFlow.ts<br/>合并成 FlowGraph"]
     A -.->|"每 5 秒；404 时不画连线"| HOOK
-    HOOK --> MODEL["model.ts · ported/shapes.ts<br/>归一 · 高亮路径 · 树/阶段布局"]
-    MODEL --> VIEW["flow/view/*<br/>SVG 节点 · 连线 · 活动日志"]
+    HOOK --> MODEL["model.ts<br/>归一 · 高亮路径 · dagre 布局"]
+    MODEL --> VIEW["flow/view/*<br/>React Flow 节点 · 连线 · 活动日志"]
 ```
 
 约束：只读，不取正文（只取 `hc send` 的目标、`<hc from=…>` 的地址、工具名和短提示），不写缓存文件；`src/serve/` 只路由，会话格式只在 `src/agent/transcript/` 解析；挂在员工下、没有 crew label 的 agent 终端列为「非 crew 启动」。
