@@ -18,13 +18,13 @@ use crate::profile::{Agent, Scope};
 use crate::project::Project;
 use crate::prompt::PROFILE_MAX_CHARS;
 use crate::staff_edit::{self, ProfileEdit};
-use crate::{handoff, instances, lint, markdown, staff, version};
+use crate::{flow, handoff, hc, instances, lint, markdown, staff, version};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 // 前端产物：`make web` 由 Vite 生成到 web/dist/（不入库），build.rs 在缺失时报错提示。
@@ -85,6 +85,8 @@ pub struct Server {
     guard: Guard,
     home: CrewHome,
     project: Project,
+    /// `hc get` 的 label 缓存（PLAN §4.16）。tiny_http 单线程逐个处理请求，锁只为保持 `&self`。
+    labels: Mutex<flow::LabelCache>,
 }
 
 impl Server {
@@ -123,6 +125,7 @@ impl Server {
             guard,
             home,
             project,
+            labels: Mutex::new(flow::LabelCache::new()),
         })
     }
 
@@ -288,6 +291,7 @@ impl Server {
             }
             (Get, "/api/instances") => Reply::json(&instances::list()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
+            (Get, "/api/flow/graph") => Reply::json(&self.flow_graph()?),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;
                 Reply::json(&json!({ "html": markdown::render(&body.text) }))
@@ -303,6 +307,7 @@ impl Server {
                         | "/api/lint"
                         | "/api/instances"
                         | "/api/meta"
+                        | "/api/flow/graph"
                         | "/api/render"
                 ) =>
                 {
@@ -466,6 +471,21 @@ impl Server {
                 "员工接口见 docs/PLAN.md §4.6、§4.7",
             )),
         }
+    }
+
+    /// `/api/flow/graph`：与 `instances::list()` 相同的两次 `hc ls`（`--all` 的结果同时给
+    /// `others` 用，不再多调一次），按需 `hc get` 补齐 label，再交给 `flow::graph`。
+    fn flow_graph(&self) -> Result<Value> {
+        let crew = hc::list_crew_instances()?;
+        let all = hc::list_all_terminals().ok();
+        let tree = instances::with_tree(crew, all.as_ref());
+        let profiles: Vec<_> = crate::profile::Profile::load_all(&self.home)?
+            .into_iter()
+            .filter_map(|(_, p)| p.ok())
+            .collect();
+        let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
+        labels.fill(&flow::node_set(&tree), hc::get_terminal);
+        Ok(flow::graph(&tree, all.as_ref(), &mut labels, &profiles))
     }
 
     fn meta(&self) -> Value {

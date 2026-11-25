@@ -53,6 +53,12 @@ impl AgentKind {
         }
     }
 
+    /// hc 在终端里检测到的前台程序名（`hc ls --json` 的 `agent`）对应哪个 agent；
+    /// 不是这三个的（shell、`env` 等）返回 `None`。hc 报的是程序名，不是 argv（PLAN §4.16）。
+    pub fn from_hc_agent(agent: &str) -> Option<AgentKind> {
+        AgentKind::ALL.into_iter().find(|k| k.name() == agent)
+    }
+
     /// 覆盖二进制路径的环境变量名（测试和非标准安装用）。
     pub fn env_override(self) -> &'static str {
         match self {
@@ -656,6 +662,17 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn from_hc_agent_recognizes_three_agents() {
+        assert_eq!(AgentKind::from_hc_agent("pi"), Some(AgentKind::Pi));
+        assert_eq!(AgentKind::from_hc_agent("claude"), Some(AgentKind::Claude));
+        assert_eq!(AgentKind::from_hc_agent("codex"), Some(AgentKind::Codex));
+        // 本机实测：Commander 外壳报 zsh，已结束的 crew 实例报 env。
+        for other in ["zsh", "env", "bash", "", "Pi", "node"] {
+            assert_eq!(AgentKind::from_hc_agent(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn native_skill_dirs_per_agent() {

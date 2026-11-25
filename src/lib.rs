@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod config;
 pub mod error;
+pub mod flow;
 pub mod fsutil;
 pub mod handoff;
 pub mod hc;
