@@ -1,6 +1,6 @@
-// 选择页与外壳之间的唯一入口：两个命令、它们的参数与回复的 TypeScript 形状。
+// 选择页与外壳之间的唯一入口：三个命令、它们的参数与回复的 TypeScript 形状。
 //
-// 不引 `@tauri-apps/api`：页面只调两个命令，`withGlobalTauri`（tauri.conf.json）已经把
+// 不引 `@tauri-apps/api`：页面只调三个命令，`withGlobalTauri`（tauri.conf.json）已经把
 // `window.__TAURI__.core.invoke` 放在全局，为一个薄封装加一个 npm 依赖不划算（AGENTS.md「依赖」）。
 // 类型必须和 `desktop/src/launch.rs`、`desktop/src/main.rs` 的 serde 输出保持一致：
 // 外壳那边改字段，这里要跟着改，否则 `tsc` 报错就是提醒（PLAN §4.14「约定」）。
@@ -25,6 +25,8 @@ export interface Config {
   last: Location | null;
   native: Spot;
   wsl: Record<string, Spot>;
+  /** 网页上次的 `crew-lang`，外壳从网页 cookie 里记下（proposal §3.3.1）。 */
+  ui_lang: string | null;
 }
 
 /** 要显示在窗口里的失败（`launch::Problem`）。 */
@@ -47,6 +49,14 @@ export interface StateView {
   config_path: string;
   /** 配置解析失败、或者上一次 `crew serve` 死掉的原因；外壳只给一次。 */
   error: Problem | null;
+  /** 同 `config.ui_lang`：选择页读不到网页的 cookie（不同源），靠外壳转述。 */
+  ui_lang: string | null;
+}
+
+/** 托盘两项在一种语言下的文字（`tray::TrayTexts`）。 */
+export interface TrayTexts {
+  choose: string;
+  quit: string;
 }
 
 interface TauriGlobal {
@@ -84,6 +94,14 @@ export async function startServe(
   workdir: string,
 ): Promise<void> {
   await ipc().invoke("start", { location, crew, workdir });
+}
+
+/**
+ * 把各语言的托盘文字交给外壳。之后切语言的是没有 IPC 的网页，所以整张表一次给齐；
+ * 外壳按网页的 `crew-lang` cookie 选用，`lang` 是选择页自己的语言。
+ */
+export async function setTrayTexts(lang: string, texts: Record<string, TrayTexts>): Promise<void> {
+  await ipc().invoke("set_tray_texts", { lang, texts });
 }
 
 function isProblem(value: object): value is Problem {

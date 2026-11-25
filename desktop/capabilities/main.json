@@ -1,6 +1,6 @@
 {
   "identifier": "chooser",
-  "description": "只给本地页面 desktop/ui/ 开放外壳自己的两个命令；没有 remote 字段，所以 crew serve 的页面（http://127.0.0.1:<port>）拿不到任何 IPC 权限。",
+  "description": "只给本地页面 desktop/ui/ 开放外壳自己的三个命令；没有 remote 字段，所以 crew serve 的页面（http://127.0.0.1:<port>）拿不到任何 IPC 权限。",
   "windows": ["main"],
-  "permissions": ["allow-get-state", "allow-start"]
+  "permissions": ["allow-get-state", "allow-start", "allow-set-tray-texts"]
 }

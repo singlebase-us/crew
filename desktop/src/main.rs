@@ -6,9 +6,11 @@
 
 mod child;
 mod launch;
+mod tray;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -16,10 +18,14 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::{Cookie, PageLoadEvent};
+use tauri::{
+    AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 use child::Running;
 use launch::{Config, Location, Os, Problem};
+use tray::TrayTexts;
 
 const MAIN: &str = "main";
 /// The one recovery step the chooser page also offers (`chooser.reopen_hint`):
@@ -33,6 +39,35 @@ struct Shell {
     config_path: PathBuf,
     inner: Mutex<Inner>,
     next_id: AtomicU64,
+    tray: Mutex<Tray>,
+}
+
+/// What the tray shows and what it can switch to (proposal §3.3.1).
+#[derive(Default)]
+struct Tray {
+    /// The two menu items; `None` when the platform has no tray.
+    items: Option<(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>)>,
+    /// Every translation the chooser page sent; empty until it does.
+    texts: tray::Table,
+    /// The language the items were last set for.
+    lang: Option<String>,
+}
+
+impl Tray {
+    /// Shows `lang`'s texts (English when the table lacks it).
+    fn show(&mut self, lang: &str) {
+        self.lang = Some(lang.to_string());
+        let TrayTexts { choose, quit } = tray::pick(&self.texts, Some(lang));
+        if let Some((choose_item, quit_item)) = &self.items {
+            for (item, text) in [(choose_item, choose), (quit_item, quit)] {
+                if let Err(e) = item.set_text(tray::menu_label(&text)) {
+                    eprintln!(
+                        "crew-desktop: cannot change the tray menu text: {e}\nhint: the tray keeps its previous language until the next page load"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -113,6 +148,9 @@ struct StateView {
     bundled: Option<String>,
     config_path: String,
     error: Option<Problem>,
+    /// The web page's last language, for the chooser page (it cannot read
+    /// the page's cookie: different origin).
+    ui_lang: Option<String>,
 }
 
 fn home() -> String {
@@ -144,7 +182,27 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         bundled: bundled_crew().filter(|b| Path::new(b).is_file()),
         config_path: shell.config_path.display().to_string(),
         error: inner.error.take(),
+        ui_lang: inner.config.ui_lang.clone(),
     })
+}
+
+/// The chooser page hands over the tray translations of every language it
+/// has, because later language switches happen in the remote page, which
+/// has no IPC (proposal §3.3.1). `lang` is the chooser's own language.
+#[tauri::command]
+async fn set_tray_texts(
+    shell: State<'_, Shell>,
+    lang: String,
+    texts: tray::Table,
+) -> Result<(), Problem> {
+    tray::validate(&lang, &texts)?;
+    let mut tray = shell
+        .tray
+        .lock()
+        .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+    tray.texts = texts;
+    tray.show(&lang);
+    Ok(())
 }
 
 #[tauri::command]
@@ -266,10 +324,20 @@ fn open_crew_window(app: &AppHandle, url: Url, title: &str) -> Result<(), Proble
     if let Some(old) = app.get_webview_window(CREW) {
         let _ = old.destroy();
     }
+    // The page changes its title whenever it switches language, so a title
+    // change or a finished load is the cue to re-read `crew-lang`.
+    let restored = AtomicBool::new(false);
     let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::External(url))
         .title(title)
         .inner_size(1200.0, 800.0)
-        .min_inner_size(640.0, 420.0);
+        .min_inner_size(640.0, 420.0)
+        .on_document_title_changed(|window, _title| follow_page_lang(window, false))
+        .on_page_load(move |window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let first = !restored.swap(true, Ordering::Relaxed);
+                follow_page_lang(window, first);
+            }
+        });
     if let Some(icon) = app.default_window_icon() {
         builder = builder
             .icon(icon.clone())
@@ -282,6 +350,92 @@ fn open_crew_window(app: &AppHandle, url: Url, title: &str) -> Result<(), Proble
         let _ = chooser.destroy();
     }
     Ok(())
+}
+
+/// Reads the page's `crew-lang` cookie on its own thread (on Windows,
+/// reading cookies from an event handler deadlocks) and switches the tray
+/// and `ui_lang` to it. Idempotent: a repeated cue reads the same cookie.
+///
+/// `first` is the window's first finished load: if the cookie is gone but
+/// the shell remembers a language, it is written back and the page reloaded
+/// once, so the page does not fall back to the system language.
+fn follow_page_lang(window: WebviewWindow, first: bool) {
+    thread::spawn(move || {
+        let Ok(mut origin) = window.url() else {
+            return;
+        };
+        if !matches!(origin.scheme(), "http" | "https") {
+            return;
+        }
+        origin.set_path("/");
+        origin.set_query(None);
+        origin.set_fragment(None);
+        let cookies = match window.cookies_for_url(origin.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "crew-desktop: cannot read the page cookies: {e}\nhint: the tray keeps its current language"
+                );
+                return;
+            }
+        };
+        let found = tray::lang_from_cookies(cookies.iter().map(|c| (c.name(), c.value())));
+        let shell = window.state::<Shell>();
+        let Some(lang) = found else {
+            if first {
+                restore_page_lang(&window, &shell, &origin);
+            }
+            return;
+        };
+        if let Ok(mut t) = shell.tray.lock()
+            && t.lang.as_deref() != Some(lang.as_str())
+        {
+            t.show(&lang);
+        }
+        remember_ui_lang(&shell, &lang);
+    });
+}
+
+fn remember_ui_lang(shell: &Shell, lang: &str) {
+    let Ok(mut inner) = shell.inner.lock() else {
+        return;
+    };
+    if inner.config.ui_lang.as_deref() == Some(lang) {
+        return;
+    }
+    inner.config.ui_lang = Some(lang.to_string());
+    if let Err(p) = save_config(&shell.config_path, &inner.config) {
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+    }
+}
+
+/// Writes the remembered `ui_lang` back as the page's cookie and reloads.
+/// Runs only for the first load of a window, so it cannot loop.
+fn restore_page_lang(window: &WebviewWindow, shell: &Shell, origin: &Url) {
+    let Some(lang) = shell
+        .inner
+        .lock()
+        .ok()
+        .and_then(|i| i.config.ui_lang.clone())
+    else {
+        return;
+    };
+    let Some(host) = origin.host_str() else {
+        return;
+    };
+    // Same attributes as the page's own `rememberLang` (web/src/i18n/I18nProvider.tsx).
+    let cookie = Cookie::build((tray::LANG_COOKIE, lang))
+        .domain(host.to_string())
+        .path("/")
+        .same_site(tauri::webview::cookie::SameSite::Strict)
+        .max_age(tauri::webview::cookie::time::Duration::days(365))
+        .build();
+    let result = window.set_cookie(cookie).and_then(|()| window.reload());
+    if let Err(e) = result {
+        eprintln!(
+            "crew-desktop: cannot restore the page language: {e}\nhint: switch the language once in the page"
+        );
+    }
 }
 
 /// Brings back the local chooser window (and closes the crew window).
@@ -353,9 +507,14 @@ fn watch(app: AppHandle, id: u64) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let choose = MenuItem::with_id(app, "choose", "Switch location", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    // Built-in English until the chooser page sends its translations (Q12).
+    let TrayTexts { choose, quit } = TrayTexts::english();
+    let choose = MenuItem::with_id(app, "choose", choose, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&choose, &quit])?;
+    if let Ok(mut t) = app.state::<Shell>().tray.lock() {
+        t.items = Some((choose.clone(), quit.clone()));
+    }
     let mut tray = TrayIconBuilder::with_id("crew")
         .tooltip("crew")
         .menu(&menu)
@@ -417,7 +576,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
-        .invoke_handler(tauri::generate_handler![get_state, start])
+        .invoke_handler(tauri::generate_handler![get_state, start, set_tray_texts])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let config_path = dir.join(CONFIG_FILE);
@@ -430,6 +589,7 @@ fn main() {
                     running: None,
                 }),
                 next_id: AtomicU64::new(1),
+                tray: Mutex::new(Tray::default()),
             });
             if let Err(e) = setup_tray(app.handle()) {
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
@@ -454,4 +614,48 @@ fn main() {
             app.state::<Shell>().stop();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::Value;
+
+    /// PLAN §4.12: only the local chooser window `main` gets IPC, and only the
+    /// shell's own commands; the crew serve page stays without any.
+    #[test]
+    fn capabilities_grant_main_window_only() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<String> = std::fs::read_dir(dir.join("capabilities"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            ["main.json"],
+            "a second capability file could grant the crew window"
+        );
+
+        let cap: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(cap["windows"], serde_json::json!(["main"]));
+        assert!(cap.get("remote").is_none(), "remote pages must get no IPC");
+        assert!(cap.get("webviews").is_none());
+        let mut perms: Vec<&str> = cap["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        perms.sort_unstable();
+        assert_eq!(
+            perms,
+            ["allow-get-state", "allow-set-tray-texts", "allow-start"]
+        );
+
+        // Capabilities can also be inlined in tauri.conf.json; there must be none.
+        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(conf["app"]["security"].get("capabilities").is_none());
+    }
 }

@@ -2,12 +2,12 @@
 //
 // 语言检测、回退、复数、占位符都用 web/src/i18n/core.ts 的同一套（DESIGN 第 21 条）；
 // core.ts 不引词典，所以 desktop/ui 的产物里不会混进网页文案。这里只换词典：选择页一份
-// （chooser）+ 托盘一份（tray，W6 由外壳的 set_tray_texts 使用）。
+// （chooser）+ 托盘一份（tray，经外壳的 set_tray_texts 交给 Rust，见 `trayTable`）。
 // 不套 React context：这页只有一个组件，语言在挂载前定好，由 main.tsx 传进 App。
 
 import { Fragment, createElement } from "react";
 import type { ReactNode } from "react";
-import { detect, fillText, pickMessage, selectPlural } from "../../../../web/src/i18n/core";
+import { LANGS, detect, fillText, isLang, pickMessage, selectPlural } from "../../../../web/src/i18n/core";
 import type { Lang, Message, Params } from "../../../../web/src/i18n/core";
 import chooserZh from "./zh-CN/chooser.json" with { type: "json" };
 import trayZh from "./zh-CN/tray.json" with { type: "json" };
@@ -41,9 +41,33 @@ export interface I18n {
   rich: RichFn;
 }
 
-/** 选择页的语言：`navigator.languages` > 英文。读不到网页的 `crew-lang` cookie（不同源），W6 再加外壳转述的 `ui_lang`。 */
-export function chooserLang(languages: readonly string[]): Lang {
+/**
+ * 选择页的语言：外壳转述的 `ui_lang`（网页上次的 `crew-lang`）> `navigator.languages` > 英文。
+ * 选择页读不到网页的 cookie（不同源），所以靠外壳转述。
+ */
+export function chooserLang(uiLang: string | null, languages: readonly string[]): Lang {
+  if (isLang(uiLang)) return uiLang;
   return detect({ languages });
+}
+
+/** 托盘一种语言的两项（与 `desktop/src/tray.rs` 的 `TrayTexts` 同形）。 */
+export interface TrayEntry {
+  choose: string;
+  quit: string;
+}
+
+/**
+ * 交给外壳的托盘译文表：只放词典里本语言确实有值的语言，不走回退链——
+ * 否则英文缺译时会把中文当成 en 交出去（proposal §3.3.1）。没有的语言外壳用内置英文。
+ */
+export function trayTable(): Record<string, TrayEntry> {
+  const table: Record<string, TrayEntry> = {};
+  for (const lang of LANGS) {
+    const choose = DICTS[lang]["tray.choose_label"];
+    const quit = DICTS[lang]["tray.quit_label"];
+    if (typeof choose === "string" && typeof quit === "string") table[lang] = { choose, quit };
+  }
+  return table;
 }
 
 function text(lang: Lang, key: Key, params?: Params): string | undefined {

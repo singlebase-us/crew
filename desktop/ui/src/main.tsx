@@ -8,15 +8,29 @@
 
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { chooserLang, makeI18n } from "./i18n";
+import { chooserLang, makeI18n, trayTable } from "./i18n";
+import { getState, setTrayTexts } from "./tauri";
 import "./app.css";
-
-// 语言在首帧之前定下来，`<html lang>` 跟着它（index.html 里不写死）。
-const i18n = makeI18n(chooserLang(navigator.languages));
-document.documentElement.lang = i18n.lang;
 
 const root = document.getElementById("root");
 // 开发者不变量，用户看不到，不进词典；i18n 的棘轮只认汉字字面量，所以英文不需要放行条目。
 if (root === null) throw new Error("index.html is missing #root");
 
-createRoot(root).render(<App i18n={i18n} />);
+// 语言要用外壳记下的 `ui_lang`，所以先读一次外壳状态，再在首帧之前定语言；
+// 这次读到的状态原样交给 App，不再读第二遍。不在外壳里时读不到，按浏览器语言。
+const boot = getState();
+void boot
+  .then(
+    (state) => state.ui_lang,
+    () => null,
+  )
+  .then((uiLang) => {
+    const i18n = makeI18n(chooserLang(uiLang, navigator.languages));
+    document.documentElement.lang = i18n.lang;
+    // 托盘跟网页语言（proposal §3.3.1）：每次打开选择页都把整张译文表交给外壳。
+    // 失败时托盘保持内置英文，不影响启动，只在控制台记一条。
+    setTrayTexts(i18n.lang, trayTable()).catch((err: unknown) => {
+      console.warn("crew: set_tray_texts failed", err);
+    });
+    createRoot(root).render(<App i18n={i18n} boot={boot} />);
+  });

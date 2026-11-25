@@ -132,7 +132,7 @@ function dictionaryFixture() {
   // 测试文件里的字面量不该是 export 报给译员的落点（`where` 只在真实源码里找）。
   writeFileSync(join(root, "web/src/usage.test.ts"), 'const keys = ["common.add_btn"];\n');
   mkdirSync(join(root, "desktop/ui/src"), { recursive: true });
-  writeFileSync(join(root, "desktop/ui/src/usage.ts"), 'const keys = ["chooser.title"];\n');
+  writeFileSync(join(root, "desktop/ui/src/usage.ts"), 'const keys = ["chooser.title"];\nconst quit = "tray.quit_label";\n');
   return root;
 }
 
@@ -166,7 +166,7 @@ test("export: JSONL 字段齐全，--stale 只出没翻或过期的条目", () =
 
     const tray = runScript(root, "export", "--area", "tray");
     assert.equal(tray.status, 0, tray.stderr);
-    assert.equal(JSON.parse(tray.stdout).where, "");
+    assert.equal(JSON.parse(tray.stdout).where, "desktop/ui/src/usage.ts:2");
 
     // 有英文且已 stamp 的条目不进 --stale；没翻的仍然要出。
     writeFileSync(join(root, "web/src/i18n/en/common.json"), '{\n  "common.add_btn": "Add"\n}\n');

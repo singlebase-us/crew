@@ -668,7 +668,7 @@ const LANGS = [SOURCE_LANG, "en"];
 
 /**
  * 词典目录与区域。`areas` 里每个名字对应 `<dir>/<lang>/<区域>.json`，key 必须带 `<区域>.` 前缀。
- * 桌面选择页整页一个区域（chooser），托盘菜单单独一个（tray，W6 由外壳使用）。
+ * 桌面选择页整页一个区域（chooser），托盘菜单单独一个（tray，选择页经 set_tray_texts 交给外壳）。
  */
 const DICTS = [
   {
@@ -982,8 +982,6 @@ function checkPluralArguments(root, dict, source, problems) {
 function checkUsage(root, dict, source, problems) {
   const haystack = usageText(root);
   for (const key of source.keys()) {
-    // `tray.*` 由 W6 的外壳调用，W4 只先把译文献建好。
-    if (key.startsWith("tray.")) continue;
     if (!haystack.includes(`"${key}"`) && !haystack.includes(`'${key}'`) && !haystack.includes(`\`${key}\``)) {
       problems.push(`${dict.dir}/${SOURCE_LANG}：key ${key} 没有使用点（web/src、desktop/ui/src 里找不到字面量）`);
     }
@@ -1113,7 +1111,7 @@ function writeJson(root, path, value) {
 }
 
 /**
- * key → 第一个使用点 `path:line`；tray.* 这类没有使用点的 key 不在表里。
+ * key → 第一个使用点 `path:line`；没有使用点的 key 不在表里（`check` 会报它）。
  * 测试文件里的字面量一样会被扫到，但不该当翻译的落点（`where` 要给译员看真实界面位置）。
  */
 function usageIndex(root) {

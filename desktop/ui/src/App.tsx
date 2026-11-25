@@ -79,7 +79,8 @@ function workdirPlaceholder(state: StateView, loc: Location): string {
   return loc.kind === "wsl" ? "~" : state.home;
 }
 
-export function App({ i18n }: { i18n: I18n }) {
+/** `boot` 是 main.tsx 为定语言已经发出的那次 `get_state`：外壳的 `error` 只给一次，不能再读第二遍。 */
+export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
   const { t, rich } = i18n;
   const [state, setState] = useState<StateView | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -127,7 +128,7 @@ export function App({ i18n }: { i18n: I18n }) {
   useEffect(() => {
     if (booted.current) return;
     booted.current = true;
-    getState().then(
+    boot.then(
       (next) => {
         const list = locationsOf(next);
         const last = next.config.last;
@@ -151,7 +152,7 @@ export function App({ i18n }: { i18n: I18n }) {
       },
       (err: unknown) => setProblem(asProblem(err, t)),
     );
-  }, [startAt, t]);
+  }, [boot, startAt, t]);
 
   const choose = (next: Location) => {
     if (state === null) return;
