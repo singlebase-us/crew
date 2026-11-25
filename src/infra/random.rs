@@ -28,7 +28,7 @@ pub fn bytes<const N: usize>() -> Result<[u8; N]> {
     crate::infra::sys::random_bytes(&mut bytes).map_err(|e| {
         Error::external(
             format!("BCryptGenRandom failed to produce random bytes: {e}"),
-            "this is a system random source failure, retry once; if it keeps failing, report the error",
+            "retry once; if it keeps failing, report the error message with this failure",
         )
     })?;
     Ok(bytes)

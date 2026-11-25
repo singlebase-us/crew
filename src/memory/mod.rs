@@ -115,7 +115,7 @@ impl Memory {
                 "memory.toml",
                 text,
                 &e,
-                "按 docs/DESIGN.md 的 memory.toml 字段修正（可选字段没有值就删掉），然后运行 crew lint",
+                "fix the memory.toml fields as documented in docs/DESIGN.md (delete optional fields with no value), then run crew lint",
             )
         })
     }
@@ -125,7 +125,7 @@ impl Memory {
         match std::fs::read_to_string(path) {
             Ok(text) => Self::parse(&text).map_err(|e| e.context(path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(Error::io("读取", path, e, "检查文件权限")),
+            Err(e) => Err(Error::io("read", path, e, "check file permissions")),
         }
     }
 
@@ -133,8 +133,8 @@ impl Memory {
     pub fn to_toml(&self) -> Result<String> {
         toml::to_string(self).map_err(|e| {
             Error::invalid(
-                format!("memory.toml 序列化失败：{e}"),
-                "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                format!("failed to serialize memory.toml: {e}"),
+                "this is an internal crew error; report it together with the command that triggered it",
             )
         })
     }
@@ -166,43 +166,46 @@ impl Memory {
         for e in &self.entries {
             if !is_valid_id(&e.id) {
                 out.push(Error::invalid(
-                    format!("记忆 id {:?} 不合法", e.id),
-                    "id 必须是 4 位小写十六进制，例如 7f3a；手写条目时换一个不重复的 id",
+                    format!("memory id {:?} is not valid", e.id),
+                    "ids are 4 lowercase hex digits, e.g. 7f3a; when writing an entry by hand, pick an id that is not used yet",
                 ));
             } else if !seen.insert(e.id.as_str()) {
                 out.push(Error::invalid(
-                    format!("记忆 id {} 重复", e.id),
-                    "给其中一条换一个不重复的 4 位十六进制 id",
+                    format!("memory id {} is used twice", e.id),
+                    "give one of them an unused 4-digit hex id",
                 ));
             }
             if e.text.trim().is_empty() {
                 out.push(Error::invalid(
-                    format!("记忆 {} 的 text 为空", e.id),
-                    "填写内容，或删除这一条",
+                    format!("text of memory {} is empty", e.id),
+                    "fill in the text, or delete this entry",
                 ));
             }
             let chars = e.chars();
             if chars > ENTRY_MAX_CHARS {
                 out.push(Error::refused(
                     format!(
-                        "记忆 {} 有 {chars} 字，超过单条上限 {ENTRY_MAX_CHARS} 字",
+                        "memory {} is {chars} characters, over the per-entry limit of {ENTRY_MAX_CHARS}",
                         e.id
                     ),
-                    "把这一条拆短，只保留能改变以后做法的要点",
+                    "shorten this entry, keeping only the points that change what you do next time",
                 ));
             }
         }
         let q = self.quota();
         if q.entries > MAX_ENTRIES {
             out.push(Error::refused(
-                format!("记忆共 {} 条，超过上限 {MAX_ENTRIES} 条", q.entries),
-                "先用 crew mem <员工> retire <id> 退役过时的条目",
+                format!(
+                    "memory has {} entries, over the limit of {MAX_ENTRIES}",
+                    q.entries
+                ),
+                "retire outdated entries with crew mem <staff> retire <id> first",
             ));
         }
         if q.chars > TOTAL_MAX_CHARS {
             out.push(Error::refused(
-                format!("记忆共 {} 字，超过总量上限 {TOTAL_MAX_CHARS} 字", q.chars),
-                "先用 crew mem <员工> retire <id> 退役过时的条目，或把长条目改短",
+                format!("memory totals {} characters, over the limit of {TOTAL_MAX_CHARS}", q.chars),
+                "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long ones",
             ));
         }
         out
@@ -264,7 +267,8 @@ fn empty_str_as_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, 
 }
 
 fn to_toml_datetime(date: NaiveDate) -> Result<toml::value::Datetime, String> {
-    let year = u16::try_from(date.year()).map_err(|_| format!("年份 {} 超出范围", date.year()))?;
+    let year =
+        u16::try_from(date.year()).map_err(|_| format!("year {} is out of range", date.year()))?;
     Ok(toml::value::Datetime {
         date: Some(toml::value::Date {
             year,
@@ -280,10 +284,10 @@ fn from_toml_datetime(dt: &toml::value::Datetime) -> Result<NaiveDate, String> {
     match (dt.date, dt.time, dt.offset) {
         (Some(d), None, None) => {
             NaiveDate::from_ymd_opt(i32::from(d.year), u32::from(d.month), u32::from(d.day))
-                .ok_or_else(|| format!("日期 {dt} 不存在"))
+                .ok_or_else(|| format!("date {dt} does not exist"))
         }
         _ => Err(format!(
-            "{dt} 不是纯日期，应写成 2026-11-20 这样的 TOML 日期"
+            "{dt} is not a plain date; write it as a TOML date such as 2026-11-20"
         )),
     }
 }
@@ -322,7 +326,7 @@ mod toml_date_opt {
                 .map_err(serde::de::Error::custom),
             toml::Value::String(s) if s.is_empty() => Ok(None),
             other => Err(serde::de::Error::custom(format!(
-                "应为 TOML 日期（例如 2026-12-31）或省略，实际是 {}",
+                "expected a TOML date (e.g. 2026-12-31) or nothing, got {}",
                 other.type_str()
             ))),
         }

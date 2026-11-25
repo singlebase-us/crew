@@ -178,15 +178,15 @@ impl CrewHome {
         let entries = match std::fs::read_dir(&root) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(Error::io("read", &root, e, "check staff/ permissions")),
+            Err(e) => return Err(Error::io("read", &root, e, "check permissions on staff/")),
         };
         let mut names = Vec::new();
         for entry in entries {
             let entry =
-                entry.map_err(|e| Error::io("read", &root, e, "check staff/ permissions"))?;
+                entry.map_err(|e| Error::io("read", &root, e, "check permissions on staff/"))?;
             let is_dir = entry
                 .file_type()
-                .map_err(|e| Error::io("read", &entry.path(), e, "check its permissions"))?
+                .map_err(|e| Error::io("read", &entry.path(), e, "check permissions on that file"))?
                 .is_dir();
             if is_dir {
                 names.push(entry.file_name().to_string_lossy().into_owned());

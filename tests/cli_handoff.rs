@@ -166,7 +166,7 @@ fn headings_without_handoff_section_refused() {
     let note = source(&sb, "report.md", "# 报告\n\n## 结论\n好\n");
     let out = sb.run(&["handoff", "fe-dev", "--from", note.to_str().unwrap()]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("## 交接"), "{}", out.stderr);
+    assert!(out.stderr.contains("no handoff section"), "{}", out.stderr);
     assert!(!handoff_path(&sb).exists());
 }
 

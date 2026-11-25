@@ -24,7 +24,12 @@ fn headings_without_handoff_section_refused() {
     ] {
         let err = extract_section(text).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
-        assert!(err.hint().contains("交接"), "{}", err.hint());
+        assert!(
+            err.message().contains("no handoff section"),
+            "{}",
+            err.message()
+        );
+        assert!(err.hint().contains("member protocol"), "{}", err.hint());
     }
 }
 
@@ -117,7 +122,7 @@ fn key_collision_refuses() {
 
     let err = load(&f.paths, &f.project).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
-    assert!(err.hint().contains("撞 key"), "{}", err.hint());
+    assert!(err.hint().contains("keys collide"), "{}", err.hint());
     assert!(err.message().contains(&other.display().to_string()));
     assert!(
         err.message()
@@ -292,6 +297,12 @@ fn save_if_checks_version_under_lock() {
     )
     .unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Conflict);
+    assert!(
+        err.message()
+            .contains("handoff was modified elsewhere after it was read"),
+        "{}",
+        err.message()
+    );
     assert_eq!(std::fs::read(&current).unwrap(), first);
     assert!(!f.paths.handoff_prev(f.project.key()).unwrap().exists());
 

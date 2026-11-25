@@ -57,8 +57,8 @@ pub fn find<'a>(
         .find(|entry| entry.profile.name == name.as_str())
         .ok_or_else(|| {
             Error::not_found(
-                format!("员工 {name} 在 {} 不可用", project.cwd().display()),
-                "用 crew staff 查看本目录可用的员工，或在 profile.toml 的 projects 里加上这个路径",
+                format!("staff {name} is not available in {} (scope = project)", project.cwd().display()),
+                "run crew staff to list staff available here, or add this path to projects in profile.toml",
             )
         })
 }
@@ -70,10 +70,10 @@ pub fn profile_md(entry: &Available) -> Result<Option<String>> {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::io(
-            "读取",
+            "read",
             &path,
             e,
-            "检查 PROFILE.md 是否可读；需要时用 crew hire 重新生成",
+            "check PROFILE.md is readable; if needed, regenerate it with crew hire",
         )),
     }
 }

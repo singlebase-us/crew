@@ -166,7 +166,7 @@ pub fn unloadable(agent: &str, skill: &ResolvedSkill, native_dirs: &[PathBuf]) -
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        "put this skill into one of the directories above (e.g. sync it to ~/.agents/skills with skillshare), or remove it from skills in profile.toml / the staff-private skills/, or switch the staff to pi / claude",
+        "put this skill into one of the directories above (e.g. sync it to ~/.agents/skills with skillshare), or remove it from skills in profile.toml / the staff-private skills/ directory, or switch the staff to pi / claude",
     )
 }
 
@@ -174,7 +174,7 @@ pub fn unloadable(agent: &str, skill: &ResolvedSkill, native_dirs: &[PathBuf]) -
 pub fn shadowed_message(skill: &ResolvedSkill, native: &Path) -> (String, String) {
     (
         format!(
-            "skill {} ({}) has the same name as a skill bundled with the agent ({}), the agent only uses the latter",
+            "skill {} ({}) has the same name as a skill bundled with the agent ({}); the agent only uses the latter",
             skill.name,
             skill.dir.display(),
             native.display()
@@ -215,12 +215,18 @@ fn private_skills(dir: &Path) -> Result<Vec<ResolvedSkill>> {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => {
-            return Err(Error::io("read", dir, e, "check skills/ permissions"));
+            return Err(Error::io(
+                "read",
+                dir,
+                e,
+                "check permissions on the staff-private skills/ directory",
+            ));
         }
     };
     let mut skills = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|e| Error::io("read", dir, e, "check skills/ permissions"))?;
+        let entry =
+            entry.map_err(|e| Error::io("read", dir, e, "check permissions on that directory"))?;
         let path = entry.path();
         if !path.is_dir() || !path.join(SKILL_FILE).is_file() {
             continue;

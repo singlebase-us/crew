@@ -39,8 +39,8 @@ impl Actor {
             None => Ok(Actor::Human),
             Some(name) if is_valid_staff_name(name) => Ok(Actor::Staff(StaffName::parse(name)?)),
             Some(name) => Err(Error::invalid(
-                format!("环境变量 CREW_STAFF={name:?} 不是合法的员工名"),
-                "上岗会话里由 crew run 设置它；手工操作时 unset CREW_STAFF",
+                format!("environment variable CREW_STAFF={name:?} is not a valid staff name"),
+                "crew run sets it inside a staff session; when working by hand, unset CREW_STAFF",
             )),
         }
     }
@@ -138,7 +138,7 @@ impl Log {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(e) => return Err(Error::io("读取", path, e, "检查 memory.log 的权限")),
+            Err(e) => return Err(Error::io("read", path, e, "check memory.log permissions")),
         };
         Ok(Self::parse(&text))
     }
@@ -224,8 +224,8 @@ pub fn transact(
         && me != staff
     {
         return Err(Error::refused(
-            format!("员工 {me} 不能修改员工 {staff} 的记忆"),
-            "员工只能写自己的记忆；确需修改请由人来操作（不在上岗会话里运行 crew mem）",
+            format!("staff {me} cannot modify the memory of staff {staff}"),
+            "a staff member only writes its own memory; if the change is really needed, a human does it (run crew mem outside a staff session)",
         ));
     }
     let lock = StaffLock::acquire(home, staff)?;
@@ -270,14 +270,14 @@ pub fn undo(
         let target = match op {
             Some(op) => log.get(op).ok_or_else(|| {
                 Error::not_found(
-                    format!("员工 {staff} 的记忆日志里没有操作 {op}"),
-                    format!("用 crew mem {staff} log 查看可撤销的操作"),
+                    format!("no operation {op} in the memory log of staff {staff}"),
+                    format!("run crew mem {staff} log to see the operations that can be undone"),
                 )
             })?,
             None => log.default_undo_target().ok_or_else(|| {
                 Error::not_found(
-                    format!("员工 {staff} 没有可撤销的记忆操作"),
-                    format!("用 crew mem {staff} log 查看日志"),
+                    format!("staff {staff} has no memory operation to undo"),
+                    format!("run crew mem {staff} log to see the log"),
                 )
             })?,
         };
@@ -285,10 +285,12 @@ pub fn undo(
         if current != target.after.as_ref() {
             return Err(Error::refused(
                 format!(
-                    "记忆 {} 在操作 {} 之后又被改过（或该操作没有生效），不能撤销",
+                    "memory {} changed after operation {} (or that operation never took effect), cannot undo",
                     target.id, target.op
                 ),
-                format!("先用 crew mem {staff} log 查看之后的操作，必要时先撤销更晚的那条"),
+                format!(
+                    "run crew mem {staff} log to see the later operations, and undo the newer one first if needed"
+                ),
             ));
         }
         Ok(Change {
@@ -310,10 +312,10 @@ fn check_actor(actor: &Actor, change: &Change) -> Result<()> {
     if matches!(actor, Actor::Staff(_)) && touches_pinned {
         return Err(Error::refused(
             format!(
-                "记忆 {} 是 pinned 条目，员工不能修改或新增 pinned 条目",
+                "memory {} is a pinned entry; staff cannot modify or add pinned entries",
                 change.id
             ),
-            "pinned 条目只能由人修改；需要调整请在报告里提出，由 Commander 或用户处理",
+            "only a human can change pinned entries; if one needs adjusting, raise it in the report and let the Commander or the user handle it",
         ));
     }
     Ok(())
@@ -325,8 +327,11 @@ fn apply(memory: &Memory, change: &Change) -> Result<Memory> {
     let pos = next.entries.iter().position(|e| e.id == change.id);
     if pos.map(|i| &next.entries[i]) != change.before.as_ref() {
         return Err(Error::refused(
-            format!("记忆 {} 的当前内容与预期不符，未修改", change.id),
-            "重新读取后再试（可能有另一个操作刚刚改过它）",
+            format!(
+                "current content of memory {} does not match what was expected, nothing written",
+                change.id
+            ),
+            "read it again and retry (another operation may have just changed it)",
         ));
     }
     match (pos, &change.after) {
@@ -347,29 +352,29 @@ fn check_written_entry(entry: Option<&Entry>) -> Result<()> {
     };
     if !is_valid_id(&e.id) {
         return Err(Error::invalid(
-            format!("记忆 id {:?} 不合法", e.id),
-            "id 必须是 4 位小写十六进制",
+            format!("memory id {:?} is not valid", e.id),
+            "ids are 4 lowercase hex digits",
         ));
     }
     if e.text.trim().is_empty() {
         return Err(Error::invalid(
-            "记忆内容为空",
-            "写一句能改变以后做法的具体经验",
+            "memory text is empty",
+            "write one concrete lesson that changes what you do next time",
         ));
     }
     let chars = e.chars();
     if chars > ENTRY_MAX_CHARS {
         return Err(Error::refused(
-            format!("记忆有 {chars} 字，超过单条上限 {ENTRY_MAX_CHARS} 字"),
-            "改短后再写，只保留能改变以后做法的要点",
+            format!("memory is {chars} characters, over the per-entry limit of {ENTRY_MAX_CHARS}"),
+            "shorten it, keeping only the points that change what you do next time",
         ));
     }
     if let Some(project) = e.project.as_deref()
         && !Path::new(project).is_absolute()
     {
         return Err(Error::invalid(
-            format!("记忆的 project {project:?} 不是绝对路径"),
-            "project 写项目根的绝对路径，例如 /home/u/app",
+            format!("project {project:?} of the memory is not an absolute path"),
+            "set project to the absolute path of the project root, e.g. /home/u/app",
         ));
     }
     let fields = [
@@ -378,7 +383,7 @@ fn check_written_entry(entry: Option<&Entry>) -> Result<()> {
         e.source.as_deref(),
     ];
     let text = fields.into_iter().flatten().collect::<Vec<_>>().join("\n");
-    secrets::check(&text, "记忆")
+    secrets::check(&text, "memory")
 }
 
 /// 额度按全部条目计算（Q5）。只拒绝让用量增加并因此超限的改动：
@@ -387,17 +392,20 @@ fn check_quota(before: &Memory, after: &Memory) -> Result<()> {
     let (old, new) = (before.quota(), after.quota());
     if new.entries > MAX_ENTRIES && new.entries > old.entries {
         return Err(Error::refused(
-            format!("记忆已有 {} 条，达到上限 {MAX_ENTRIES} 条", old.entries),
-            "先用 crew mem <员工> retire <id> 退役过时的条目，再新增",
+            format!(
+                "memory already has {} entries, at the limit of {MAX_ENTRIES}",
+                old.entries
+            ),
+            "retire outdated entries with crew mem <staff> retire <id> first, then add",
         ));
     }
     if new.chars > TOTAL_MAX_CHARS && new.chars > old.chars {
         return Err(Error::refused(
             format!(
-                "写入后记忆共 {} 字，超过总量上限 {TOTAL_MAX_CHARS} 字（当前 {} 字）",
+                "memory would total {} characters after the write, over the limit of {TOTAL_MAX_CHARS} (currently {})",
                 new.chars, old.chars
             ),
-            "先用 crew mem <员工> retire <id> 退役过时的条目，或把长条目改短",
+            "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long ones",
         ));
     }
     Ok(())
@@ -407,8 +415,8 @@ fn check_quota(before: &Memory, after: &Memory) -> Result<()> {
 fn commit(paths: &StaffPaths, _lock: &StaffLock, record: &Record, next: &Memory) -> Result<()> {
     let line = serde_json::to_string(record).map_err(|e| {
         Error::invalid(
-            format!("记忆日志序列化失败：{e}"),
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            format!("failed to serialize the memory log: {e}"),
+            "this is an internal crew error; report it together with the command that triggered it",
         )
     })?;
     let text = next.to_toml()?;
