@@ -35,16 +35,17 @@ pub(super) fn locate(
     };
     let Some(home) = input.user_home else {
         return none(
-            "找不到用户 home，无法读 agent 的会话文件；设置 HOME 后重启 crew serve".to_owned(),
+            "cannot find the user home, so agent session files cannot be read; set HOME and restart crew serve"
+                .to_owned(),
         );
     };
     let Some(info) = info else {
         return none(match node.present {
             Some(true) => format!(
-                "hc get {} 失败，拿不到这个终端的 label 和 cwd；60 秒后重试",
+                "hc get {} failed, so the terminal's label and cwd are unknown; retrying in 60 seconds",
                 node.address
             ),
-            _ => "组头终端不在 hc ls --all 里，拿不到它的 cwd".to_owned(),
+            _ => "the root terminal is not in hc ls --all, so its cwd is unknown".to_owned(),
         });
     };
     let id = info
@@ -60,12 +61,15 @@ pub(super) fn locate(
                 by: "label",
             },
             None => none(format!(
-                "会话 {id} 的文件还没找到（agent 可能还没写第一条消息）；60 秒后重试"
+                "session {id} has no file yet (the agent may not have written its first message); retrying in 60 seconds"
             )),
         };
     }
     let (Some(cwd), Some(created_ms)) = (info.cwd.as_deref(), info.created_ms) else {
-        return none("hc get 没有给出 cwd 或创建时间，无法按目录找会话".to_owned());
+        return none(
+            "hc get returned no cwd or creation time, so sessions cannot be located by directory"
+                .to_owned(),
+        );
     };
     let name = agent.name();
     if agent == AgentKind::Codex {
@@ -83,7 +87,7 @@ pub(super) fn locate(
             [] => {}
             many => {
                 return none(format!(
-                    "这个实例没有 crew.session label，同目录有 {} 个 codex 会话，不猜",
+                    "this instance has no crew.session label, and {} codex sessions are in the same directory, so none is guessed",
                     many.len()
                 ));
             }
@@ -99,7 +103,10 @@ pub(super) fn locate(
         })
         .collect();
     let Some(all) = input.all else {
-        return none("hc ls --json --all 失败，无法确认同目录只有一个终端，不猜".to_owned());
+        return none(
+            "hc ls --json --all failed, so crew cannot tell whether there is only one terminal in this directory; none is guessed"
+                .to_owned(),
+        );
     };
     let same_dir = list(all, "terminals")
         .iter()
@@ -114,13 +121,13 @@ pub(super) fn locate(
             by: "cwd",
         },
         ([], _) => none(format!(
-            "这个实例没有 crew.session label，{cwd} 下没有它启动之后写过的 {name} 会话"
+            "this instance has no crew.session label, and no {name} session under {cwd} was written since this instance started"
         )),
         ([_], n) => none(format!(
-            "这个实例没有 crew.session label，{cwd} 下有 {n} 个 {name} 终端，不猜"
+            "this instance has no crew.session label, and under {cwd} there are {n} {name} terminals; none is guessed"
         )),
         (many, _) => none(format!(
-            "这个实例没有 crew.session label，同目录有 {} 个 {name} 会话，不猜",
+            "this instance has no crew.session label, and {} {name} sessions are in the same directory; none is guessed",
             many.len()
         )),
     }

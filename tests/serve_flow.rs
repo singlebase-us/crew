@@ -246,7 +246,7 @@ fn flow_three_agents_edges_and_activity() {
     let expected = json!({
         "sessions": [
             {"address": "t0", "agent": "pi", "model": null, "session": none,
-             "parse": {"status": "not_located", "hint": "hc get t0 失败，拿不到这个终端的 label 和 cwd；60 秒后重试"}},
+             "parse": {"status": "not_located", "hint": "hc get t0 failed, so the terminal's label and cwd are unknown; retrying in 60 seconds"}},
             {"address": "t1", "agent": "pi", "model": "claude-opus-5-5",
              "session": exact("label", 0), "parse": ok("pi session v3", 0)},
             {"address": "t2", "agent": "claude", "model": "claude-sonnet-5-5",

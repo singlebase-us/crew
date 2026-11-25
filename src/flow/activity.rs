@@ -174,7 +174,10 @@ fn read_node(entry: &mut NodeState, limits: &Limits, budget: &mut u64) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // 会话文件被删：下次请求重新定位（不等 60 秒）。
             entry.location = Some(Location::None {
-                hint: format!("会话文件 {} 不见了；下次请求重新定位", state.path.display()),
+                hint: format!(
+                    "session file {} disappeared; it will be located again on the next request",
+                    state.path.display()
+                ),
                 at_ms: i64::MIN / 2,
             });
             entry.file = None;
@@ -182,8 +185,8 @@ fn read_node(entry: &mut NodeState, limits: &Limits, budget: &mut u64) {
         }
         Err(e) => {
             entry.error = Some((
-                format!("读会话文件 {} 失败：{e}", state.path.display()),
-                "检查 crew serve 是否有这个文件的读权限；其他节点不受影响".to_owned(),
+                format!("failed to read session file {}: {e}", state.path.display()),
+                "check that crew serve can read this file; other nodes are not affected".to_owned(),
             ));
         }
     }
@@ -215,7 +218,9 @@ fn parse_json(entry: &NodeState) -> Value {
             }),
         },
         (Some(Location::None { hint, .. }), _) => json!({ "status": "not_located", "hint": hint }),
-        _ => json!({ "status": "not_located", "hint": "还没定位；下次请求重试" }),
+        _ => {
+            json!({ "status": "not_located", "hint": "not located yet; it will be retried on the next request" })
+        }
     }
 }
 

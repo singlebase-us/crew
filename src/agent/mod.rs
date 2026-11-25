@@ -21,7 +21,7 @@ pub use argv::{Ctx, ENV_PROGRAM, Launch, Prompt, launch, prompt_via_file};
 // 这张表只有 arch_tests（unix 上的测试构建）读。
 #[cfg(all(test, unix))]
 pub(crate) use reserved::FORBIDDEN_ARGS;
-pub use reserved::{ArgPart, arg_parts, forbidden_arg};
+pub use reserved::{ArgPart, arg_parts, forbidden_arg, forbidden_arg_text};
 pub use session::{Session, is_session_id, session_from_argv};
 
 use crate::staff::profile::Agent;

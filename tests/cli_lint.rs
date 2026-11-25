@@ -55,7 +55,7 @@ fn reports_name_dir_mismatch() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("不一致"), "{}", out.stderr);
+    assert!(out.stderr.contains("does not match"), "{}", out.stderr);
 }
 
 #[test]
@@ -262,7 +262,11 @@ fn reports_handoff_missing_header_and_credential() {
     out.assert_refused_with_hint();
     let rel = format!("staff/fe-dev/handoffs/{key}.md");
     assert!(out.stderr.contains(&rel), "{}", out.stderr);
-    assert!(out.stderr.contains("缺少项目路径头部"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("missing the project path header"),
+        "{}",
+        out.stderr
+    );
     assert!(!out.stderr.contains(secret), "{}", out.stderr);
 }
 
@@ -323,7 +327,7 @@ fn reports_invalid_private_skill_name() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("不合法"), "{}", out.stderr);
+    assert!(out.stderr.contains("is not valid"), "{}", out.stderr);
 }
 
 #[test]
@@ -347,7 +351,7 @@ fn reports_invalid_absolute_skill_basename() {
         out.stderr
     );
     assert!(out.stderr.contains("BadName"), "{}", out.stderr);
-    assert!(out.stderr.contains("不合法"), "{}", out.stderr);
+    assert!(out.stderr.contains("is not valid"), "{}", out.stderr);
 }
 
 #[test]

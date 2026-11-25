@@ -648,7 +648,7 @@ fn guess_only_when_single_candidate() {
     );
     // 同目录两个 pi 终端：不猜。
     assert!(
-        matches!(locate_in(home, &live(2), &info), Location::None { hint, .. } if hint.contains("2 个 pi 终端"))
+        matches!(locate_in(home, &live(2), &info), Location::None { hint, .. } if hint.contains("2 pi terminals"))
     );
     // 文件比终端早得多（mtime < created − 5 s）：不是候选。
     let later = terminal_info("t1", json!({ "crew": "1" }), "/p", created + 3_600_000);
@@ -659,7 +659,7 @@ fn guess_only_when_single_candidate() {
     // 同目录两个会话：不猜。
     session_file(home, "--p--", ID_B, &pi_header("/p"));
     assert!(
-        matches!(locate_in(home, &live(1), &info), Location::None { hint, .. } if hint.contains("2 个 pi 会话"))
+        matches!(locate_in(home, &live(1), &info), Location::None { hint, .. } if hint.contains("2 pi sessions"))
     );
     // 有 crew.session label 就按 ID 精确找。
     let labeled = terminal_info("t1", json!({ "crew.session": ID_A }), "/p", created);

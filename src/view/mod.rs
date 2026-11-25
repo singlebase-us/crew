@@ -177,8 +177,8 @@ pub fn hired_json(hired: &Hired) -> Value {
 
 pub fn json_error(e: serde_json::Error) -> Error {
     Error::invalid(
-        format!("序列化 JSON 失败：{e}"),
-        "这是 crew 的内部错误，请带上触发它的请求或命令报告问题",
+        format!("failed to serialize JSON: {e}"),
+        "this is an internal crew error; report it with the request or command that triggered it",
     )
 }
 

@@ -188,8 +188,8 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
     };
     let user_home = std::env::home_dir().ok_or_else(|| {
         Error::invalid(
-            "找不到用户 home 目录，无法解析默认 skill 搜索路径",
-            "设置 HOME 或 CREW_HOME 后重试",
+            "cannot find the user home directory, so default skill search paths cannot be resolved",
+            "set HOME and retry",
         )
     })?;
 
@@ -200,8 +200,8 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
         let Ok(staff_name) = StaffName::parse(dir) else {
             findings.push(Finding::new(
                 relative(home, &home.staff_root().join(dir)),
-                format!("员工目录名 {dir:?} 不合法"),
-                "目录名须匹配 ^[a-z][a-z0-9_-]{0,15}$，改目录名后同步 profile 的 name",
+                format!("staff directory name {dir:?} is not valid"),
+                "directory names must match ^[a-z][a-z0-9_-]{0,15}$; rename the directory and fix the name in profile.toml",
             ));
             continue;
         };
@@ -235,15 +235,15 @@ fn check_staff(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             findings.push(Finding::new(
                 relative(home, &profile_path),
-                "缺少 profile.toml",
-                "运行 crew hire 新建员工，或手工补上 profile.toml",
+                "profile.toml is missing",
+                "run crew hire to create a staff member, or add profile.toml by hand",
             ));
             None
         }
         Err(e) => {
             findings.push(Finding::from_error(
                 relative(home, &profile_path),
-                &Error::io("读取", &profile_path, e, "检查文件权限"),
+                &Error::io("read", &profile_path, e, "check the file permissions"),
             ));
             None
         }
@@ -275,8 +275,8 @@ fn check_staff(
         if profile.name != dir {
             findings.push(Finding::new(
                 relative(home, &profile_path),
-                format!("name = {:?} 与员工目录名 {dir:?} 不一致", profile.name),
-                "把 profile.toml 的 name 改成目录名，或重命名员工目录；staff 命令按目录名定位",
+                format!("name = {:?} does not match the staff directory name {dir:?}", profile.name),
+                "set name in profile.toml to the directory name, or rename the staff directory; staff commands locate staff by directory name",
             ));
         }
         if let Some(target) = &profile.reviews_to
@@ -284,8 +284,8 @@ fn check_staff(
         {
             findings.push(Finding::new(
                 relative(home, &profile_path),
-                format!("reviews_to = {target:?} 指向不存在的员工"),
-                "改成现有员工名，或删除 reviews_to；用 crew staff 查看现有员工",
+                format!("reviews_to = {target:?} points to a staff member that does not exist"),
+                "set it to an existing staff name, or remove reviews_to; run crew staff to list staff",
             ));
         }
 
@@ -301,8 +301,8 @@ fn check_staff(
                     let shown = name.unwrap_or(entry);
                     findings.push(Finding::new(
                         relative(home, &profile_path),
-                        format!("skill 绝对路径的目录名 {shown:?} 不合法"),
-                        "目录名须匹配 ^[a-z0-9_][a-z0-9_-]{0,31}$；改目录名后同步 profile.toml 的 skills",
+                        format!("skill absolute path directory name {shown:?} is not valid"),
+                        "directory names must match ^[a-z0-9_][a-z0-9_-]{0,31}$; rename the directory and fix skills in profile.toml",
                     ));
                 }
             }
@@ -336,10 +336,11 @@ fn check_staff(
 
         for arg in &profile.args {
             if let Some(name) = agent::forbidden_arg(arg) {
+                let (message, hint) = agent::forbidden_arg_text(name);
                 findings.push(Finding::new(
                     relative(home, &profile_path),
-                    format!("args 含适配层控制的参数 {name}"),
-                    "从 profile.toml 的 args 里删掉它；模型用 model 字段，skill 用 skills 字段",
+                    message,
+                    format!("{hint}, then run crew lint"),
                 ));
             }
         }
@@ -359,7 +360,12 @@ fn check_private_skill_names(home: &CrewHome, paths: &StaffPaths, findings: &mut
         Err(e) => {
             findings.push(Finding::from_error(
                 relative(home, &dir),
-                &Error::io("读取目录", &dir, e, "检查员工 skills/ 的权限"),
+                &Error::io(
+                    "read",
+                    &dir,
+                    e,
+                    "check permissions on the staff skills/ directory",
+                ),
             ));
             return;
         }
@@ -370,7 +376,12 @@ fn check_private_skill_names(home: &CrewHome, paths: &StaffPaths, findings: &mut
             Err(e) => {
                 findings.push(Finding::from_error(
                     relative(home, &dir),
-                    &Error::io("读取目录", &dir, e, "检查员工 skills/ 的权限"),
+                    &Error::io(
+                        "read",
+                        &dir,
+                        e,
+                        "check permissions on the staff skills/ directory",
+                    ),
                 ));
                 continue;
             }
@@ -386,8 +397,8 @@ fn check_private_skill_names(home: &CrewHome, paths: &StaffPaths, findings: &mut
                 .unwrap_or_else(|| path.to_string_lossy().into_owned());
             findings.push(Finding::new(
                 relative(home, &path),
-                format!("私有 skill 目录名 {shown:?} 不合法"),
-                "目录名须匹配 ^[a-z0-9_][a-z0-9_-]{0,31}$；改目录名后重新运行 crew lint",
+                format!("private skill directory name {shown:?} is not valid"),
+                "directory names must match ^[a-z0-9_][a-z0-9_-]{0,31}$; rename the directory and run crew lint again",
             ));
         }
     }
@@ -399,7 +410,7 @@ fn check_extra_file(home: &CrewHome, path: &Path, findings: &mut Vec<Finding>) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => findings.push(Finding::from_error(
             relative(home, path),
-            &Error::io("读取", path, e, "检查文件权限"),
+            &Error::io("read", path, e, "check the file permissions"),
         )),
     }
 }
@@ -412,7 +423,7 @@ fn check_memory(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>
         Err(e) => {
             findings.push(Finding::from_error(
                 relative(home, &path),
-                &Error::io("读取", &path, e, "检查文件权限"),
+                &Error::io("read", &path, e, "check the file permissions"),
             ));
             return;
         }
@@ -436,7 +447,12 @@ fn check_handoffs(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Findin
         Err(e) => {
             findings.push(Finding::from_error(
                 relative(home, &dir),
-                &Error::io("读取目录", &dir, e, "检查交接目录的权限"),
+                &Error::io(
+                    "read",
+                    &dir,
+                    e,
+                    "check permissions on the handoffs directory",
+                ),
             ));
             return;
         }
@@ -449,7 +465,12 @@ fn check_handoffs(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Findin
             Err(e) => {
                 findings.push(Finding::from_error(
                     relative(home, &dir),
-                    &Error::io("读取目录", &dir, e, "检查交接目录的权限"),
+                    &Error::io(
+                        "read",
+                        &dir,
+                        e,
+                        "check permissions on the handoffs directory",
+                    ),
                 ));
                 continue;
             }
@@ -467,7 +488,7 @@ fn check_handoffs(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Findin
             Err(e) => {
                 findings.push(Finding::from_error(
                     relative(home, &path),
-                    &Error::io("读取", &path, e, "检查交接文件的权限"),
+                    &Error::io("read", &path, e, "check permissions on the handoff file"),
                 ));
                 continue;
             }
@@ -476,8 +497,8 @@ fn check_handoffs(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Findin
         if !has_project_header(&text) {
             findings.push(Finding::new(
                 relative(home, &path),
-                "交接文件缺少项目路径头部",
-                "第一行应为 <!-- crew:project <绝对路径> -->；重新用 crew handoff 写入",
+                "handoff file is missing the project path header",
+                "the first line should be <!-- crew:project <absolute path> -->; write it again with crew handoff",
             ));
         }
     }
@@ -488,7 +509,7 @@ fn scan_credentials(home: &CrewHome, path: &Path, text: &str, findings: &mut Vec
         findings.push(Finding::new(
             relative(home, path),
             hit.describe(),
-            "删除凭据后再写入；凭据只记录获取方式，不要写进 crew 的数据文件",
+            "remove the secret and write again; record only how to obtain a secret, never put it into crew data files",
         ));
     }
 }

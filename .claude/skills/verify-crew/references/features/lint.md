@@ -25,7 +25,7 @@ Preconditions:
 
 - **徽章出现。** 跑 `crew-verify web open` 与 `crew-verify web text --selector '#lint-badge'`。文本是 `▲ lint 1`（基线只有 bob 一个问题）；`crew-verify web eval --js "document.querySelector('#lint-badge').hidden"` 是 `false`。
 - **左栏标记。** 跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\\"bob\\"]').innerText"`。文本含 `▲`；`alice` 那行不含。
-- **员工警告条。** 跑 `crew-verify web click --selector '#staff .row[data-name="bob"]'` 与 `crew-verify web text --selector 'main .lint-warn'`。文本含 `▲ 这个员工有 1 个 lint 问题`、`staff/bob/profile.toml`、`reviews_to = "ghost" 指向不存在的员工`、`提示：改成现有员工名，或删除 reviews_to；用 crew staff 查看现有员工`。**不应出现 `[object HTMLDivElement]`**（这是 815db4b 之前渲染嵌套数组的旧缺陷）。
+- **员工警告条。** 跑 `crew-verify web click --selector '#staff .row[data-name="bob"]'` 与 `crew-verify web text --selector 'main .lint-warn'`。文本含 `▲ 这个员工有 1 个 lint 问题`、`staff/bob/profile.toml`、`reviews_to = "ghost" points to a staff member that does not exist`、`提示：set it to an existing staff name, or remove reviews_to; run crew staff to list staff`。**不应出现 `[object HTMLDivElement]`**（这是 815db4b 之前渲染嵌套数组的旧缺陷）。
 - **切标签警告条仍在。** 跑 `crew-verify web click --role tab --name '记忆'` 后 `crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `true`。
 - **弹层列全部问题。** 跑 `crew-verify web click --selector '#lint-badge'`、`crew-verify web wait --selector 'dialog[open]'`、`crew-verify web eval --js "document.querySelector('dialog[open] h2').textContent"` → `"lint 问题 1"`；弹层里有 `打开 bob` 按钮。
 - **CLI 同一事实。** 跑 `crew-verify cli -- lint`。退出码 1，stdout 里有 `staff/bob/profile.toml` 与 `; hint: `。

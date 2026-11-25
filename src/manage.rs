@@ -45,9 +45,9 @@ pub fn save_profile_md(
     if chars > PROFILE_MAX_CHARS {
         return Err(Error::invalid(
             format!(
-                "PROFILE.md 有 {chars} 字，超过上限 {PROFILE_MAX_CHARS} 字（上岗注入时会被拒绝）"
+                "PROFILE.md has {chars} characters, over the limit of {PROFILE_MAX_CHARS} characters (it would be refused when the staff member starts)"
             ),
-            "精简档案：只留角色、边界和工作方式，细节放进项目文档",
+            "trim the profile down to the role, boundaries, and working style; put details into project docs",
         ));
     }
     secrets::check(text, "PROFILE.md")?;
@@ -167,11 +167,13 @@ fn archive_with(
     if !names.is_empty() {
         return Err(Error::refused(
             format!(
-                "员工 {staff} 还有 {} 个在岗实例（{}），不能归档",
+                "staff {staff} still has {} running instance(s) ({}), so the staff member cannot be archived",
                 names.len(),
-                names.join("、")
+                names.join(", ")
             ),
-            format!("先让这些实例下岗（hc ls --label crew.staff={staff} 查看），再归档"),
+            format!(
+                "stop these instances first (see hc ls --label crew.staff={staff}), then archive"
+            ),
         ));
     }
     let referrers: Vec<String> = Profile::load_all(home)?
@@ -183,10 +185,10 @@ fn archive_with(
     if !referrers.is_empty() {
         return Err(Error::refused(
             format!(
-                "员工 {} 的 reviews_to 指向 {staff}，归档后 crew lint 会报错",
-                referrers.join("、")
+                "reviews_to in {} points to {staff}, so crew lint would fail after archiving",
+                referrers.join(", ")
             ),
-            "先把这些员工的 reviews_to 改成别人或删掉，再归档",
+            "point reviews_to at another staff member or remove it in these profiles, then archive",
         ));
     }
 
@@ -227,18 +229,16 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
     } = refs;
     for arg in args {
         if let Some(name) = agent::forbidden_arg(arg) {
-            return Err(Error::invalid(
-                format!("args 含适配层控制的参数 {name}"),
-                "从 args 里删掉它；模型用 model 字段，skill 用 skills 字段",
-            ));
+            let (message, hint) = agent::forbidden_arg_text(name);
+            return Err(Error::invalid(message, hint));
         }
     }
     if let Some(target) = reviews_to
         && !home.staff_dir_names()?.iter().any(|dir| dir == target)
     {
         return Err(Error::invalid(
-            format!("reviews_to = {target:?} 指向不存在的员工"),
-            "改成现有员工名，或留空；左栏列出了现有员工",
+            format!("reviews_to = {target:?} points to a staff member that does not exist"),
+            "set it to an existing staff name, or leave it empty; the left column lists the existing staff",
         ));
     }
     if !skills.is_empty() {
@@ -290,8 +290,8 @@ fn absolute_projects(projects: Vec<String>) -> Result<Vec<String>> {
         };
         if !std::path::Path::new(&expanded).is_absolute() {
             return Err(Error::invalid(
-                format!("项目路径 {expanded:?} 不是绝对路径"),
-                "网页上没有“当前目录”可参照，projects 请写绝对路径，例如 /home/u/app",
+                format!("project path {expanded:?} is not an absolute path"),
+                "the web page has no current directory to resolve against, so write absolute paths in projects, e.g. /home/u/app",
             ));
         }
         out.push(expanded);
@@ -314,8 +314,8 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 fn user_home() -> Result<PathBuf> {
     std::env::home_dir().ok_or_else(|| {
         Error::invalid(
-            "找不到用户 home 目录，无法解析 skill 搜索路径或 ~",
-            "设置 HOME 后重启 crew serve",
+            "cannot find the user home directory, so skill search paths or ~ paths cannot be resolved",
+            "set HOME and restart crew serve",
         )
     })
 }
@@ -434,7 +434,11 @@ mod tests {
         let mut bad = edit();
         bad.args = vec!["--model=x".to_owned()];
         let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert!(err.message().contains("适配层"), "{}", err.message());
+        assert!(
+            err.message().contains("adapter controls"),
+            "{}",
+            err.message()
+        );
 
         let mut bad = edit();
         bad.reviews_to = Some("nobody".to_owned());
