@@ -157,12 +157,12 @@ export function StaffPage(props: StaffPageProps) {
       </div>
       {props.tab === "memory" ? (
         <div className="body">
-          <MemoryTab name={detail.name} meta={props.meta} />
+          <MemoryTab name={detail.name} meta={props.meta} onChanged={props.onReload} />
         </div>
       ) : null}
       {props.tab === "log" ? (
         <div className="body">
-          <LogTab name={detail.name} />
+          <LogTab name={detail.name} onChanged={props.onReload} />
         </div>
       ) : null}
     </>
