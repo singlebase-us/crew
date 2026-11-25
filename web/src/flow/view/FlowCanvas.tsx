@@ -1,15 +1,62 @@
-// 协作图的 SVG：图例、节点、父子边、消息连线（PLAN §4.16 视觉层）。
+// 协作图的画布：React Flow + 自定义节点与边（PLAN §4.16 视觉层，FL3）。
 //
 // 只接收 props（FlowGraph 和布局结果），不发请求、不引数据 hook。
-// 坐标一律用 SVG 属性，颜色、线型、动效全在 app.css 的 flow 段（CSP：不用 style={{}}）。
-// 稳定句柄：`.node[data-address]`（员工另带 `data-staff`）、`.node.lit`、`.edge[data-from][data-to]`。
+// 默认只画父子线和蓝色工作路径；消息线按 `mode` 决定：「不画」「悬停时」（只画与焦点相连的）
+// 「全部」。悬停或键盘聚焦一个节点时，它和一跳邻居保持不透明、其余变淡。
 //
-// SVG 的 <text> 没有 text-overflow，长名字在这里按估算宽度截断，全文放进 <title> 悬停提示。
+// CSP：节点坐标由 React Flow 写进 style（CSSOM，不受 CSP 拦截）；我们自己只用 style 传 CSS 变量
+// （`--flow-h`、`--msg-w`、`--x`、`--y`），颜色、线型、动效都在 app.css 的 flow 段。
+// 稳定句柄：`.node[data-address]`（员工另带 `data-staff`）、`.node.lit`、`.edge[data-kind][data-from][data-to]`。
 
-import type { KeyboardEvent } from "react";
-import type { FlowGraph, FlowMessage, FlowNode, Shape, Status } from "../model.ts";
+import "@xyflow/react/dist/base.css";
+import {
+  BaseEdge,
+  Controls,
+  EdgeLabelRenderer,
+  Handle,
+  Position,
+  ReactFlow,
+  getSmoothStepPath,
+  useReactFlow,
+  type AriaLabelConfig,
+  type Edge,
+  type EdgeProps,
+  type Node,
+  type NodeHandle,
+  type NodeProps,
+} from "@xyflow/react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
+import {
+  messageEdges,
+  messagesOf,
+  curvePath,
+  msgCurve,
+  neighbours,
+  placePills,
+  routeThrough,
+  type DrawnMessage,
+  type FlowGraph,
+  type FlowMessage,
+  type FlowNode,
+  type Box,
+  type Curve,
+  type MessageMode,
+  type Point,
+  type Side,
+  type Shape,
+  type Status,
+} from "../model.ts";
 
-/** 节点尺寸：布局按它摆位置（阶段布局列多时会收窄成 `shape.W`）。 */
+/** 节点尺寸：布局按它摆位置。 */
 export const NODE_W = 216;
 export const NODE_H = 46;
 
@@ -21,93 +68,28 @@ export interface FlowCanvasProps {
   flow: FlowGraph;
   shape: Shape;
   onOpenStaff: (staff: string) => void;
+  /** 消息线的显示方式（FL3）；默认「悬停时」。 */
+  mode?: MessageMode;
 }
 
-// ---- 文字宽度（字体、字号、字重与 app.css 的 flow 段一致）----
-//
-// 用离屏 canvas 的 measureText 按字量宽：同步、不读布局、不碰 DOM 样式，粗体和大写也量得准。
-// 没有 canvas 时（单元测试环境）退回估算，估算按字形宽窄分档并对粗体加宽，宁可早截断。
+/** 画布四周的留白（屏幕像素）。右边另留出缩放按钮的宽度，按钮不压最右一列节点。 */
+const PAD = 16;
+const CONTROLS_W = 44;
+/** 自动缩放的下限：再小字就读不了，宁可横向拖动。 */
+const MIN_AUTO_ZOOM = 0.6;
+/** 离开节点后焦点保留多久：留时间把鼠标移到次数胶囊上读提示。 */
+const LEAVE_MS = 300;
 
-interface Face {
-  weight: number;
-  px: number;
-  mono: boolean;
-}
-
-const NAME: Face = { weight: 600, px: 13, mono: false };
-const NAME_ROOT: Face = { weight: 500, px: 13, mono: false };
-const SUB: Face = { weight: 400, px: 11.5, mono: false };
-const MONO: Face = { weight: 400, px: 11, mono: true };
-const CHIP: Face = { weight: 400, px: 10.5, mono: false };
-const PILL: Face = { weight: 400, px: 10.5, mono: true };
-const MARK: Face = { weight: 400, px: 11, mono: false };
-
-function isWide(ch: string): boolean {
-  const c = ch.codePointAt(0) ?? 0;
-  return c >= 0x2e80 || (c >= 0x2600 && c <= 0x27bf);
-}
-
-function guess(ch: string, f: Face): number {
-  if (isWide(ch)) return f.px;
-  if (f.mono) return f.px * 0.6;
-  const em = /[MWmw@%]/.test(ch) ? 0.92 : /[A-Z0-9#&]/.test(ch) ? 0.72 : /[ijlI.,:;'|!]/.test(ch) ? 0.32 : 0.58;
-  return f.px * em * (f.weight >= 600 ? 1.08 : 1);
-}
-
-let pen: CanvasRenderingContext2D | null | undefined;
-const families = { ui: "", mono: "" };
-const charWidth = new Map<string, number>();
-
-function canvas(): CanvasRenderingContext2D | null {
-  if (pen !== undefined) return pen;
-  pen = null;
-  if (typeof document === "undefined") return pen;
-  const css = getComputedStyle(document.documentElement);
-  families.ui = css.getPropertyValue("--ui").trim();
-  families.mono = css.getPropertyValue("--mono").trim();
-  if (families.ui === "" || families.mono === "") return pen;
-  pen = document.createElement("canvas").getContext("2d");
-  return pen;
-}
-
-function charW(ch: string, f: Face): number {
-  const key = `${f.weight}/${f.px}/${f.mono ? "m" : "u"}/${ch}`;
-  const known = charWidth.get(key);
-  if (known !== undefined) return known;
-  const ctx = canvas();
-  let w = guess(ch, f);
-  if (ctx !== null) {
-    ctx.font = `${f.weight} ${f.px}px ${f.mono ? families.mono : families.ui}`;
-    w = ctx.measureText(ch).width;
-  }
-  charWidth.set(key, w);
-  return w;
-}
-
-/** 逐字量宽再求和（不算字距调整），乘 1.03 留出余量。 */
-function widthOf(text: string, f: Face): number {
-  let w = 0;
-  for (const ch of text) w += charW(ch, f);
-  return w * 1.03;
-}
-
-/** 截到 `max` 像素以内，截断时末尾加「…」。 */
-function fit(text: string, max: number, f: Face): string {
-  if (widthOf(text, f) <= max) return text;
-  let out = "";
-  let w = charW("…", f);
-  for (const ch of text) {
-    const cw = charW(ch, f) * 1.03;
-    if (w + cw > max) break;
-    out += ch;
-    w += cw;
-  }
-  return out === "" ? "" : `${out}…`;
-}
+const ARIA: Partial<AriaLabelConfig> = {
+  "controls.ariaLabel": "画布缩放",
+  "controls.zoomIn.ariaLabel": "放大",
+  "controls.zoomOut.ariaLabel": "缩小",
+  "controls.fitView.ariaLabel": "适应窗口",
+};
 
 // ---- 节点内容 ----
 
-function primary(node: FlowNode): string {
+export function primary(node: FlowNode): string {
   if (node.kind === "root") return node.name ?? node.address;
   return node.staff ?? node.name ?? node.address;
 }
@@ -155,428 +137,274 @@ function hover(node: FlowNode): string {
   return lines.join("\n");
 }
 
-function NodeBox({ node, x, y, W, onOpen }: { node: FlowNode; x: number; y: number; W: number; onOpen: (node: FlowNode) => void }) {
-  const H = NODE_H;
+/** 读屏用的消息摘要：「收 ← Commander ×3，发 → bob ×1」。 */
+function messageSummary(flow: FlowGraph, address: string, label: (a: string) => string): string {
+  return messagesOf(flow, address)
+    .map((s) => (s.dir === "in" ? `收 ← ${label(s.peer)} ×${s.count}` : `发 → ${label(s.peer)} ×${s.count}`))
+    .join("，");
+}
+
+const AGE_TEXT: Record<FlowMessage["age"], string> = { hot: "90 秒内", warm: "10 分钟内", cold: "更早" };
+
+export function messageTitle(m: FlowMessage, label: (a: string) => string = (a) => a): string {
+  return `${label(m.from)} → ${label(m.to)}：${m.count} 条消息，最近一条在${AGE_TEXT[m.age]}（按${m.seenBy === "sender" ? "发送方" : "接收方"}会话计）`;
+}
+
+// ---- 交互：焦点（悬停 / 键盘）与打开员工 ----
+
+interface Interact {
+  enter: (address: string) => void;
+  leave: () => void;
+  hold: () => void;
+  open: (node: FlowNode) => void;
+}
+
+const InteractContext = createContext<Interact>({ enter: () => {}, leave: () => {}, hold: () => {}, open: () => {} });
+
+interface StaffData extends Record<string, unknown> {
+  node: FlowNode;
+  summary: string;
+}
+interface LaneData extends Record<string, unknown> {
+  alt: boolean;
+}
+interface TreeData extends Record<string, unknown> {
+  lit: boolean;
+  bends: Point[] | undefined;
+}
+interface MsgData extends Record<string, unknown> {
+  m: DrawnMessage;
+  title: string;
+  /** 曲线和胶囊位置在画布层一起算（胶囊要互相避让，单条边自己算不出来）。 */
+  curve: Curve;
+  pill: Point;
+}
+
+type StaffNodeT = Node<StaffData, "staff">;
+type LaneNodeT = Node<LaneData, "lane">;
+type TreeEdgeT = Edge<TreeData, "tree">;
+type MsgEdgeT = Edge<MsgData, "msg">;
+
+/**
+ * 端口：父子线走左右正中；消息线向右（或同列）从偏下的端口进出，向左从偏上的端口进出，
+ * 两个方向不重合，也不和父子线重合。端口本身不可见、不可连。
+ */
+/**
+ * 连接点：父子线从右侧中点出、左侧中点进；消息线用上下两排（`hi` 30%、`lo` 70%），避开父子线。
+ * 位置和 app.css 的 `.port` 一致（1px 的点，居中压在节点边框上），同时写进节点的 `handles`：
+ * 受控节点每次换对象，xyflow 都会丢掉量过的连接点，等重新测量才画线——悬停一变整图的线会闪一帧。
+ * 直接给出位置，线就不依赖测量。
+ */
+const PORTS = [
+  { id: "p-in", type: "target", position: Position.Left, at: 0.5, cls: "port" },
+  { id: "p-out", type: "source", position: Position.Right, at: 0.5, cls: "port" },
+  { id: "m-out-r", type: "source", position: Position.Right, at: 0.7, cls: "port lo" },
+  { id: "m-in-l", type: "target", position: Position.Left, at: 0.7, cls: "port lo" },
+  { id: "m-out-l", type: "source", position: Position.Left, at: 0.3, cls: "port hi" },
+  { id: "m-in-r", type: "target", position: Position.Right, at: 0.3, cls: "port hi" },
+  { id: "m-in-rl", type: "target", position: Position.Right, at: 0.7, cls: "port lo" },
+] as const;
+
+type PortId = (typeof PORTS)[number]["id"];
+
+function portBounds(W: number, H: number): NodeHandle[] {
+  return PORTS.map((p) => ({
+    id: p.id,
+    type: p.type,
+    position: p.position,
+    x: (p.position === Position.Left ? 0 : W) - 0.5,
+    y: H * p.at - 0.5,
+    width: 1,
+    height: 1,
+  }));
+}
+
+function Ports() {
+  return (
+    <>
+      {PORTS.map((p) => (
+        <Handle key={p.id} type={p.type} position={p.position} id={p.id} className={p.cls} isConnectable={false} />
+      ))}
+    </>
+  );
+}
+
+function StaffNode({ data }: NodeProps<StaffNodeT>) {
+  const { node, summary } = data;
+  const act = useContext(InteractContext);
   const clickable = node.kind === "staff" && node.staff !== null;
   const gone = node.present === false;
   const onKey = (event: KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      onOpen(node);
+      act.open(node);
     }
   };
-
-  // 第一行：字形 名字 [实例后缀] ……… 地址
-  const addrText = node.kind === "root" ? `根 ${node.address}` : node.address;
-  const showAddr = W >= 150;
-  const addrW = showAddr ? widthOf(addrText, MONO) + 10 : 0;
-  const line1Room = W - 26 - 8 - addrW;
-  const face = node.kind === "root" ? NAME_ROOT : NAME;
-  const name = fit(primary(node), line1Room, face);
-  const nameW = widthOf(name, face) + widthOf(" ", SUB);
-  const rest = line1Room - nameW;
   const tail = suffix(node);
-  const tailText = tail === "" || rest < 40 ? "" : fit(tail, rest, SUB);
-
-  // 第二行：头衔 · 模型（根：位置）……… 标记
-  const marks = chips(node);
-  const chipW = marks.map((c) => widthOf(c.text, CHIP) + 10);
-  const chipsW = chipW.reduce((a, b) => a + b + 4, 0);
-  let subRoom = W - 12 - 8 - chipsW;
   const title = gone ? "终端已不在" : node.kind === "root" ? (node.where ?? "") : (node.title ?? "");
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
-  const titleText = fit(title, subRoom, SUB);
-  subRoom -= widthOf(titleText, SUB);
-  const sepW = titleText !== "" ? widthOf(" · ", SUB) : 0;
-  const modelText = model === "" || subRoom - sepW < 30 ? "" : fit(model, subRoom - sepW, MONO);
-  const sep = titleText !== "" && modelText !== "" ? " · " : "";
-  const fallback = titleText === "" && modelText === "" ? (node.agent ?? "") : "";
-
-  let chipX = W - 8;
-  const placed = marks.map((c, i) => {
-    const w = chipW[i] ?? 0;
-    chipX -= w;
-    const at = chipX;
-    chipX -= 4;
-    return { ...c, x: at, w };
-  });
-
+  const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
+  const state = `${STATUS_TEXT[node.status]}`;
+  const label = clickable ? `打开员工 ${node.staff}（${state}）` : `${primary(node)}（${state}）`;
   return (
-    <g
+    <div
       className={cls}
       data-address={node.address}
       data-staff={node.staff ?? undefined}
       data-kind={node.kind}
       data-status={node.status}
-      transform={`translate(${x},${y})`}
-      tabIndex={clickable ? 0 : undefined}
-      role={clickable ? "link" : "img"}
-      aria-label={clickable ? `打开员工 ${node.staff}（${STATUS_TEXT[node.status]}）` : `${primary(node)}（${STATUS_TEXT[node.status]}）`}
-      onClick={clickable ? () => onOpen(node) : undefined}
+      title={hover(node)}
+      tabIndex={0}
+      role={clickable ? "link" : "group"}
+      aria-label={summary === "" ? label : `${label}。消息：${summary}`}
+      onClick={clickable ? () => act.open(node) : undefined}
       onKeyDown={clickable ? onKey : undefined}
+      onMouseEnter={() => act.enter(node.address)}
+      onMouseLeave={act.leave}
+      onFocus={() => act.enter(node.address)}
+      onBlur={act.leave}
     >
-      <title>{hover(node)}</title>
-      <rect className="box" x={0.5} y={0.5} width={W - 1} height={H - 1} rx={5} />
-      <rect className="rail" x={3} y={7} width={3} height={H - 14} rx={1.5} />
-      <text className="glyph" x={12} y={19}>
-        {STATUS_GLYPH[node.status]}
-      </text>
-      <text className="name" x={26} y={19}>
-        {name}
-        {tailText !== "" ? <tspan className="tail">{` ${tailText}`}</tspan> : null}
-      </text>
-      {showAddr ? (
-        <text className="addr" x={W - 8} y={19} textAnchor="end">
-          {addrText}
-        </text>
-      ) : null}
-      <text className="sub" x={12} y={36}>
-        {titleText}
-        {sep}
-        {modelText !== "" ? <tspan className="model">{modelText}</tspan> : null}
-        {fallback !== "" ? <tspan className="model">{fallback}</tspan> : null}
-      </text>
-      {placed.map((c) => (
-        <g key={c.key} className={`chip ${c.tone}`} data-mark={c.key}>
-          <title>{c.title}</title>
-          <rect x={c.x} y={27} width={c.w} height={14} rx={3} />
-          <text x={c.x + c.w / 2} y={37.5} textAnchor="middle">
+      <Ports />
+      <span className="rail" aria-hidden="true" />
+      <div className="l1">
+        <span className="glyph" aria-hidden="true">
+          {STATUS_GLYPH[node.status]}
+        </span>
+        <span className="name">{primary(node)}</span>
+        {tail !== "" ? <span className="tail">{tail}</span> : null}
+        <span className="addr">{node.kind === "root" ? `根 ${node.address}` : node.address}</span>
+      </div>
+      <div className="l2">
+        <span className="sub">
+          {title}
+          {title !== "" && model !== "" ? " · " : ""}
+          {model !== "" ? <span className="model">{model}</span> : null}
+          {fallback !== "" ? <span className="model">{fallback}</span> : null}
+        </span>
+        {chips(node).map((c) => (
+          <span key={c.key} className={`chip ${c.tone}`} data-mark={c.key} title={c.title}>
             {c.text}
-          </text>
-        </g>
-      ))}
-    </g>
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
-// ---- 连线 ----
-//
-// 默认走三次贝塞尔。跨过中间列时，曲线可能从中间的节点下面穿过、被盖住（阶段布局同一行跨列最常见）。
-// 这时改走「通道」：在两列之间的空隙里拐弯，沿上下两行节点之间的缝横穿过去，再拐回终点。
-
-interface Box {
-  address: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+function LaneNode({ data }: NodeProps<LaneNodeT>) {
+  return <div className={data.alt ? "lane alt" : "lane"} aria-hidden="true" />;
 }
 
-interface Pt {
-  x: number;
-  y: number;
-}
-
-interface Route {
-  d: string;
-  /** 次数胶囊的候选中心：沿路径取样，离路径中点近的在前。 */
-  spots: Pt[];
-  /** 路径最右端、最上端、最下端，画布按需加宽、加高用（首行上方的通道会走到 y < 0）。 */
-  reach: number;
-  top: number;
-  bottom: number;
-}
-
-/** 三次贝塞尔上的点。 */
-function at3(p: number[], t: number): { x: number; y: number } {
-  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = p;
-  const u = 1 - t;
-  const a = u * u * u;
-  const b = 3 * u * u * t;
-  const c = 3 * u * t * t;
-  const d = t * t * t;
-  return { x: a * x0 + b * x1 + c * x2 + d * x3, y: a * y0 + b * y1 + c * y2 + d * y3 };
-}
-
-/** 曲线是否穿过某个节点（端点所在的两个节点不算）。取样 32 点，节点往里缩 1px 免得擦边也算。 */
-function blocked(p: number[], boxes: Box[]): boolean {
-  for (let i = 1; i < 32; i++) {
-    const { x, y } = at3(p, i / 32);
-    for (const b of boxes) {
-      if (x > b.x + 1 && x < b.x + b.w - 1 && y > b.y + 1 && y < b.y + b.h - 1) return true;
-    }
+/** 折线加圆角（半径不超过相邻两段各自的一半）。点列相邻两点只差 x 或只差 y。 */
+function roundedPath(pts: readonly Point[], radius: number): string {
+  const first = pts[0];
+  if (first === undefined) return "";
+  let d = `M${first.x},${first.y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [u, p, w] = [pts[i - 1] as Point, pts[i] as Point, pts[i + 1] as Point];
+    const r = Math.min(radius, Math.hypot(p.x - u.x, p.y - u.y) / 2, Math.hypot(w.x - p.x, w.y - p.y) / 2);
+    const ux = Math.sign(p.x - u.x);
+    const uy = Math.sign(p.y - u.y);
+    const wx = Math.sign(w.x - p.x);
+    const wy = Math.sign(w.y - p.y);
+    d += `L${p.x - ux * r},${p.y - uy * r}Q${p.x},${p.y} ${p.x + wx * r},${p.y + wy * r}`;
   }
-  return false;
+  const last = pts[pts.length - 1] as Point;
+  return `${d}L${last.x},${last.y}`;
 }
 
-function bezier(p: number[]): Route {
-  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = p;
-  const spots: Pt[] = [];
-  for (let i = 0; i <= 32; i++) spots.push(at3(p, 0.5 + (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.025));
-  const ys: number[] = [];
-  for (let i = 0; i <= 16; i++) ys.push(at3(p, i / 16).y);
-  return {
-    d: `M${x0},${y0} C${x1},${y1} ${x2},${y2} ${x3},${y3}`,
-    spots,
-    reach: Math.max(x0, x1, x2, x3),
-    top: Math.min(...ys),
-    bottom: Math.max(...ys),
-  };
-}
-
-/** 折线每 4px 取一个点（去掉两端 10px，免得压在箭头和端点节点上），按离中点的路程排序。 */
-function polySpots(pts: Pt[]): Pt[] {
-  const out: { p: Pt; s: number }[] = [];
-  let run = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1] as Pt;
-    const b = pts[i] as Pt;
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    for (let s = 0; s < len; s += 4) out.push({ p: { x: a.x + ((b.x - a.x) * s) / len, y: a.y + ((b.y - a.y) * s) / len }, s: run + s });
-    run += len;
-  }
-  return out
-    .filter((o) => o.s >= 10 && o.s <= run - 10)
-    .sort((a, b) => Math.abs(a.s - run / 2) - Math.abs(b.s - run / 2))
-    .map((o) => o.p);
-}
-
-/**
- * 走通道：起点 (x1, y1) 出发，在起点一侧的列间空隙里竖着拐到通道 y，横穿中间各列，
- * 在终点一侧的空隙里拐回 y2。通道取上下两行之间那条缝的中线，选竖向绕行最少的一条；
- * `prefer` 只在两条一样近时决定走上还是走下；`nudge` 让消息线和同一条缝里的父子边错开。
- */
-function channel(x1: number, y1: number, x2: number, y2: number, boxes: Box[], prefer: "above" | "below", nudge: number): Route | null {
-  const dir = x2 > x1 ? 1 : -1;
-  const lo = Math.min(x1, x2);
-  const hi = Math.max(x1, x2);
-  const between = boxes.filter((b) => b.x + b.w > lo && b.x < hi);
-  if (between.length === 0) return null;
-  // 起点、终点旁边的空隙：到最近一个中间节点的边为止，拐点放在空隙中线（最多离端点 20px）。
-  const gap1 = dir > 0 ? Math.min(...between.map((b) => b.x)) - x1 : x1 - Math.max(...between.map((b) => b.x + b.w));
-  const gap2 = dir > 0 ? x2 - Math.max(...between.map((b) => b.x + b.w)) : Math.min(...between.map((b) => b.x)) - x2;
-  if (gap1 <= 0 || gap2 <= 0) return null;
-  const lx1 = x1 + dir * Math.min(gap1 / 2, 20);
-  const lx2 = x2 - dir * Math.min(gap2 / 2, 20);
-  const across = between.filter((b) => b.x + b.w > Math.min(lx1, lx2) && b.x < Math.max(lx1, lx2));
-  const free = (c: number) => across.every((b) => c <= b.y - 2 || c >= b.y + b.h + 2);
-  const options = across.flatMap((b) => [b.y - 4, b.y + b.h + 4]).filter(free);
-  if (options.length === 0) return null;
-  const cost = (c: number) => Math.abs(c - y1) + Math.abs(c - y2) + ((c < y2) === (prefer === "above") ? 0 : 0.5);
-  const best = options.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-  const c = best + (prefer === "above" ? -nudge : nudge);
-  const s1 = c >= y1 ? 1 : -1;
-  const s2 = y2 >= c ? 1 : -1;
-  const r = Math.max(0, Math.min(5, Math.abs(c - y1) / 2, Math.abs(y2 - c) / 2, Math.abs(lx1 - x1), Math.abs(x2 - lx2)));
-  const d = [
-    `M${x1},${y1}`,
-    `H${lx1 - dir * r}`,
-    `Q${lx1},${y1} ${lx1},${y1 + s1 * r}`,
-    `V${c - s1 * r}`,
-    `Q${lx1},${c} ${lx1 + dir * r},${c}`,
-    `H${lx2 - dir * r}`,
-    `Q${lx2},${c} ${lx2},${c + s2 * r}`,
-    `V${y2 - s2 * r}`,
-    `Q${lx2},${y2} ${lx2 + dir * r},${y2}`,
-    `H${x2}`,
-  ].join(" ");
-  const spots = polySpots([
-    { x: x1, y: y1 },
-    { x: lx1, y: y1 },
-    { x: lx1, y: c },
-    { x: lx2, y: c },
-    { x: lx2, y: y2 },
-    { x: x2, y: y2 },
-  ]);
-  return { d, spots, reach: Math.max(x1, x2), top: Math.min(y1, c, y2), bottom: Math.max(y1, c, y2) };
-}
-
-/** 父子边：从父节点右侧中点到子节点左侧中点；会穿过中间节点时改走通道。 */
-function parentRoute(a: { x: number; y: number }, b: { x: number; y: number }, W: number, boxes: Box[]): Route {
-  const x1 = a.x + W;
-  const y1 = a.y + NODE_H / 2;
-  const x2 = b.x;
-  const y2 = b.y + NODE_H / 2;
-  const m = (x1 + x2) / 2;
-  const p = [x1, y1, m, y1, m, y2, x2, y2];
-  if (!blocked(p, boxes)) return bezier(p);
-  return channel(x1, y1, x2, y2, boxes, "above", 0) ?? bezier(p);
-}
-
-/**
- * 消息连线。和父子边错开：
- * - 不同列：从朝向对方的一侧出发；往右的走节点下部、向下弯，往左的走上部、向上弯，一来一回不重叠；
- *   会穿过中间节点时改走通道（往右的优先走下方的缝，往左的优先走上方的缝）。
- * - 同一列：在节点外侧画弧（右侧放不下就画在左侧），往下、往上的弧半径不同。
- */
-function messageRoute(a: { x: number; y: number }, b: { x: number; y: number }, W: number, width: number, boxes: Box[]): Route {
-  const H = NODE_H;
-  if (Math.abs(a.x - b.x) >= W / 2) {
-    const right = b.x > a.x;
-    const y = right ? H * 0.72 : H * 0.28;
-    const bend = right ? 14 : -14;
-    const x1 = right ? a.x + W : a.x;
-    const x2 = right ? b.x : b.x + W;
-    const y1 = a.y + y;
-    const y2 = b.y + y;
-    const m = (x1 + x2) / 2;
-    const p = [x1, y1, m, y1 + bend, m, y2 + bend, x2, y2];
-    if (!blocked(p, boxes)) return bezier(p);
-    return channel(x1, y1, x2, y2, boxes, right ? "below" : "above", 2) ?? bezier(p);
-  }
-  const down = b.y > a.y;
-  // 一来一回的两条弧半径差 24，次数胶囊（在弧中点、约 0.75k 处）才不会叠在一起。
-  const k = Math.min(30, 14 + Math.abs(b.y - a.y) * 0.08) + (down ? 0 : 24);
-  // 同列兄弟之间的右侧没有父子边经过，优先画在右侧；最右一列由画布按需加宽。
-  const onRight = a.x + W + k <= width + 56;
-  const x = onRight ? a.x + W : a.x;
-  const out = onRight ? k : -k;
-  const y1 = a.y + H * (down ? 0.66 : 0.34);
-  const y2 = b.y + H * (down ? 0.34 : 0.66);
-  return bezier([x, y1, x + out, y1, x + out, y2, x, y2]);
-}
-
-function messageTitle(m: FlowMessage): string {
-  const ago = m.age === "hot" ? "90 秒内" : m.age === "warm" ? "10 分钟内" : "更早";
-  return `${m.from} → ${m.to}：${m.count} 条消息，最近一条在${ago}（按${m.seenBy === "sender" ? "发送方" : "接收方"}会话计）`;
-}
-
-function MessageEdge({ m, route }: { m: FlowMessage; route: Route }) {
+function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps<TreeEdgeT>) {
+  // 有 dagre 给的拐点就沿它走（跨列的长边不穿过中间的节点）；没有才退回 smoothstep。
+  const bends = data?.bends;
+  const path =
+    bends === undefined
+      ? getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 })[0]
+      : roundedPath(routeThrough({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, bends), 8);
   return (
-    <g className={`edge msg ${m.age}`} data-kind="message" data-from={m.from} data-to={m.to} data-age={m.age}>
-      <title>{messageTitle(m)}</title>
-      <path d={route.d} markerEnd={`url(#flow-arrow-${m.age})`} />
-    </g>
+    <BaseEdge
+      path={path}
+      className={data?.lit ? "edge tree lit" : "edge tree"}
+      data-kind="parent"
+      data-from={source}
+      data-to={target}
+      interactionWidth={0}
+    />
   );
 }
 
-interface Pill {
-  x: number;
-  y: number;
-  w: number;
-  label: string;
-}
-
-const PILL_H = 14;
-
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** 列标题两侧给胶囊留的空：只算字形外框时，胶囊会紧挨在「第 N 步」左边，读起来像标题的一部分。 */
-const MARK_GAP = 6;
-
-/** 阶段布局列标题（`.col-mark`，y = 10 是基线，字距 .04em）的包围盒，左右各放宽 MARK_GAP。 */
-function markBox(x: number, text: string): Rect {
-  const w = widthOf(text, MARK) + [...text].length * MARK.px * 0.04;
-  return { x: x - MARK_GAP, y: 10 - MARK.px, w: w + 2 * MARK_GAP, h: MARK.px + 3 };
-}
-
-/**
- * 给每条消息的次数胶囊找位置：沿路径从中点往两边试，第一个既不压任何节点、也不压已放好的胶囊的点。
- * 新近的先放（占最好的位置）；hot 先试「N · 最近」，放不下再只写次数；都放不下取重叠最少的点。
- */
-function placePills(items: { m: FlowMessage; route: Route }[], boxes: Rect[], soft: Rect[]): Map<FlowMessage, Pill> {
-  const order: FlowMessage["age"][] = ["hot", "warm", "cold"];
-  const taken: { x: number; y: number; w: number; h: number }[] = [];
-  // 胶囊和节点（权重 4）、已放胶囊与列标题留空区（权重 1）重叠的面积；0 就是放得下。
-  const cost = (x: number, y: number, w: number) => {
-    const l = x - w / 2;
-    const t = y - PILL_H / 2;
-    const area = (b: { x: number; y: number; w: number; h: number }, pad: number) =>
-      Math.max(0, Math.min(l + w, b.x + b.w + pad) - Math.max(l, b.x - pad)) * Math.max(0, Math.min(t + PILL_H, b.y + b.h + pad) - Math.max(t, b.y - pad));
-    return boxes.reduce((a, b) => a + 4 * area(b, 1), 0) + soft.reduce((a, b) => a + area(b, 0), 0) + taken.reduce((a, b) => a + area(b, 2), 0);
-  };
-  const out = new Map<FlowMessage, Pill>();
-  for (const { m, route } of [...items].sort((a, b) => order.indexOf(a.m.age) - order.indexOf(b.m.age))) {
-    const labels = m.age === "hot" ? [`${m.count} · 最近`, `${m.count}`] : [`${m.count}`];
-    let pick: Pill | null = null;
-    for (const label of labels) {
-      const w = widthOf(label, PILL) + 10;
-      const at = route.spots.find((p) => cost(p.x, p.y, w) === 0);
-      if (at !== undefined) {
-        pick = { x: at.x, y: at.y, w, label };
-        break;
-      }
-    }
-    if (pick === null) {
-      const label = `${m.count}`;
-      const w = widthOf(label, PILL) + 10;
-      const at = route.spots.reduce<Pt | null>((a, p) => (a === null || cost(p.x, p.y, w) < cost(a.x, a.y, w) ? p : a), null) ?? { x: 0, y: 0 };
-      pick = { x: at.x, y: at.y, w, label };
-    }
-    taken.push({ x: pick.x - pick.w / 2, y: pick.y - PILL_H / 2, w: pick.w, h: PILL_H });
-    out.set(m, pick);
-  }
-  return out;
-}
-
-/** 次数胶囊单独一层、画在节点之上；「最近」放不下时只写次数，仍由最亮的线色和悬停提示表达。 */
-function MessagePill({ m, pill }: { m: FlowMessage; pill: Pill }) {
-  const { x, y, w, label } = pill;
+function MsgEdge({ data }: EdgeProps<MsgEdgeT>) {
+  const act = useContext(InteractContext);
+  if (data === undefined) return null;
+  const { m, title, curve, pill } = data;
+  const path = curvePath(curve);
+  const width = { "--msg-w": m.width } as CSSProperties;
+  const at = { "--x": `${pill.x}px`, "--y": `${pill.y}px` } as CSSProperties;
   return (
-    <g className={`msg-pill ${m.age}`} data-from={m.from} data-to={m.to}>
-      <title>{messageTitle(m)}</title>
-      <rect className="pill" x={x - w / 2} y={y - PILL_H / 2} width={w} height={PILL_H} rx={PILL_H / 2} />
-      <text x={x} y={y + 3.5} textAnchor="middle">
-        {label}
-      </text>
-    </g>
+    <>
+      <BaseEdge
+        path={path}
+        className={`edge msg ${m.age}`}
+        style={width}
+        markerEnd={`url(#flow-arrow-${m.age})`}
+        data-kind="message"
+        data-from={m.from}
+        data-to={m.to}
+        data-age={m.age}
+        interactionWidth={0}
+      />
+      <EdgeLabelRenderer>
+        <div
+          className={`msg-pill nopan ${m.age}${m.dim ? " is-dim" : ""}`}
+          style={at}
+          title={title}
+          aria-hidden="true"
+          data-from={m.from}
+          data-to={m.to}
+          onMouseEnter={act.hold}
+          onMouseLeave={act.leave}
+        >
+          {`×${m.count}`}
+        </div>
+      </EdgeLabelRenderer>
+    </>
   );
 }
 
-// ---- 阶段布局的泳道与列标题 ----
+const nodeTypes = { staff: StaffNode, lane: LaneNode };
+const edgeTypes = { tree: TreeEdge, msg: MsgEdge };
 
-interface Lane {
-  key: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+/** 消息线用哪对端口：向右走下端口，向左走上端口，同列从右侧上端口绕到右侧下端口。 */
+function msgHandles(a: { x: number } | undefined, b: { x: number } | undefined): { sourceHandle: PortId; targetHandle: PortId } {
+  if (a === undefined || b === undefined || a.x === b.x) return { sourceHandle: "m-out-r", targetHandle: "m-in-rl" };
+  return a.x < b.x ? { sourceHandle: "m-out-r", targetHandle: "m-in-l" } : { sourceHandle: "m-out-l", targetHandle: "m-in-r" };
 }
 
-/** 每个团队（根下面一棵子树）一条泳道：包住负责人和全部成员。 */
-function lanes(flow: FlowGraph, shape: Shape): Lane[] {
-  const known = new Set(flow.nodes.map((n) => n.address));
-  const kids = new Map<string, string[]>();
-  for (const n of flow.nodes) {
-    if (n.parent === null || !known.has(n.parent)) continue;
-    kids.set(n.parent, [...(kids.get(n.parent) ?? []), n.address]);
-  }
-  const roots = flow.nodes.filter((n) => n.parent === null || !known.has(n.parent));
-  const out: Lane[] = [];
-  for (const r of roots) {
-    for (const team of kids.get(r.address) ?? []) {
-      const seen = new Set<string>();
-      const stack = [team];
-      let top = Infinity;
-      let bottom = -Infinity;
-      let left = Infinity;
-      while (stack.length > 0) {
-        const at = stack.pop() as string;
-        if (seen.has(at)) continue;
-        seen.add(at);
-        const p = shape.pos.get(at);
-        if (p !== undefined) {
-          top = Math.min(top, p.y);
-          bottom = Math.max(bottom, p.y + NODE_H);
-          left = Math.min(left, p.x);
-        }
-        stack.push(...(kids.get(at) ?? []));
-      }
-      if (top === Infinity) continue;
-      out.push({ key: team, x: left - 8, y: top - 4, w: shape.width - left + 8, h: bottom - top + 8 });
-    }
-  }
-  return out;
+/** 连接点在画布上的位置：和 xyflow 用 `portBounds` 算出来的端点一致（左边框外 0.5px、右边框外 0.5px）。 */
+function portAt(pos: Point, id: PortId, W: number, H: number): { p: Point; side: Side } {
+  const port = PORTS.find((q) => q.id === id) ?? PORTS[0];
+  const left = port.position === Position.Left;
+  return { p: { x: pos.x + (left ? -0.5 : W + 0.5), y: pos.y + H * port.at }, side: left ? "left" : "right" };
 }
 
-/** 列标题：没有消息连线时列号只表示层级（成员、再下一层……），有连线时才是工作的先后步骤。 */
-function markText(text: string, hasSteps: boolean): string {
-  if (text === "lead") return "根";
-  if (text === "team") return "负责人";
-  const n = text.replace("step ", "");
-  if (hasSteps) return `第 ${n} 步`;
-  return n === "1" ? "成员" : `下 ${Number(n) - 1} 层`;
+/** ×N 胶囊的估计尺寸（app.css `.msg-pill`：10.5px 等宽字、左右各 5px 内边距、1px 边框、14px 行高）。 */
+function pillSize(count: number): { w: number; h: number } {
+  return { w: 12 + 6.5 * `×${count}`.length, h: 16 };
+}
+
+
+/** 布局或可用宽度变了才重设视口：轮询不会把用户拖过、缩放过的视图弹回去。 */
+function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
+  const { setViewport } = useReactFlow();
+  useEffect(() => {
+    void setViewport({ x, y, zoom });
+  }, [setViewport, x, y, zoom]);
+  return null;
 }
 
 // ---- 图例 ----
 
-function Legend({ flow }: { flow: FlowGraph }) {
+function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
   const statuses: Status[] = ["working", "blocked", "done", "idle"];
   const cls: Record<Status, string> = { working: "w", blocked: "b", done: "d", idle: "i" };
   // activity 出错时旧连线还留在图上，图例也要留着解释它们。
@@ -591,7 +419,7 @@ function Legend({ flow }: { flow: FlowGraph }) {
       ))}
       <li>
         <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
-          <path className="edge lit" d="M1,5 H21" />
+          <path className="edge-lit-sample" d="M1,5 H21" />
         </svg>
         工作路径
       </li>
@@ -605,9 +433,9 @@ function Legend({ flow }: { flow: FlowGraph }) {
         <>
           <li>
             <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
-              <path className="edge-msg-sample" d="M1,5 H21" />
+              <path className="edge-msg-sample" d="M1,7 C8,7 14,3 21,3" />
             </svg>
-            消息（数字 = 次数）
+            {mode === "hover" ? "消息（悬停节点时显示，数字 = 次数）" : mode === "off" ? "消息（已隐藏，见图下方列表）" : "消息（数字 = 次数）"}
           </li>
           <li>
             <span className="chip-sample soft">≈</span>会话是推测的
@@ -623,68 +451,152 @@ function Legend({ flow }: { flow: FlowGraph }) {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, onOpenStaff }: FlowCanvasProps) {
-  const W = shape.W;
-  const at = (address: string) => shape.pos.get(address);
-  const width = Math.max(shape.width, W);
-  const height = Math.max(shape.height, NODE_H);
-  const boxes: Box[] = [];
-  for (const n of flow.nodes) {
-    const p = at(n.address);
-    if (p !== undefined) boxes.push({ address: n.address, x: p.x, y: p.y, w: W, h: NODE_H });
-  }
-  const others = (from: string, to: string) => boxes.filter((b) => b.address !== from && b.address !== to);
-  const open = (node: FlowNode) => {
-    if (node.kind === "staff" && node.staff !== null) onOpenStaff(node.staff);
+export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCanvasProps) {
+  const [focus, setFocus] = useState<string | null>(null);
+  const timer = useRef<number | null>(null);
+  const clear = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
   };
-  const staged = shape.marks.length > 0;
-  const hasSteps = flow.messages.length > 0;
-  // 亮的边后画，压在暗的边上面。
-  const links = [...flow.links]
-    .sort((a, b) => Number(a.lit) - Number(b.lit))
-    .flatMap((link) => {
-      const a = at(link.from);
-      const b = at(link.to);
-      return a === undefined || b === undefined ? [] : [{ link, route: parentRoute(a, b, W, others(link.from, link.to)) }];
+  useEffect(() => clear, []);
+
+  const interact = useMemo<Interact>(
+    () => ({
+      enter: (address) => {
+        clear();
+        setFocus(address);
+      },
+      leave: () => {
+        clear();
+        timer.current = window.setTimeout(() => setFocus(null), LEAVE_MS);
+      },
+      hold: clear,
+      open: (node) => {
+        if (node.kind === "staff" && node.staff !== null) onOpenStaff(node.staff);
+      },
+    }),
+    [onOpenStaff],
+  );
+
+  // 焦点节点在轮询之间消失了：放掉焦点，免得全图一直是淡的。
+  const known = useMemo(() => new Set(flow.nodes.map((n) => n.address)), [flow.nodes]);
+  const live = focus !== null && known.has(focus) ? focus : null;
+
+  const labelOf = useMemo(() => {
+    const byAddress = new Map(flow.nodes.map((n) => [n.address, primary(n)]));
+    return (address: string) => byAddress.get(address) ?? address;
+  }, [flow.nodes]);
+
+  const near = useMemo(() => neighbours(flow, live), [flow, live]);
+
+  const nodes = useMemo<(StaffNodeT | LaneNodeT)[]>(() => {
+    const lanes: LaneNodeT[] = shape.lanes.map((l, i) => ({
+      id: `lane:${l.key}`,
+      type: "lane",
+      position: { x: l.x, y: l.y },
+      width: l.w,
+      height: l.h,
+      zIndex: -1,
+      data: { alt: i % 2 === 1 },
+      className: "lane-node",
+      draggable: false,
+      selectable: false,
+      focusable: false,
+    }));
+    const ports = portBounds(shape.W, shape.H);
+    const staff: StaffNodeT[] = flow.nodes.flatMap((n) => {
+      const p = shape.pos.get(n.address);
+      if (p === undefined) return [];
+      return [
+        {
+          id: n.address,
+          type: "staff",
+          position: p,
+          width: shape.W,
+          height: shape.H,
+          handles: ports,
+          data: { node: n, summary: messageSummary(flow, n.address, labelOf) },
+          className: near !== null && !near.has(n.address) ? "is-dim" : near !== null && n.address === live ? "is-focus" : "",
+          draggable: false,
+          selectable: false,
+          focusable: false,
+        },
+      ];
     });
-  const ages: FlowMessage["age"][] = ["cold", "warm", "hot"];
-  const messages = [...flow.messages]
-    .sort((a, b) => ages.indexOf(a.age) - ages.indexOf(b.age))
-    .flatMap((m) => {
-      const a = at(m.from);
-      const b = at(m.to);
-      return a === undefined || b === undefined ? [] : [{ m, route: messageRoute(a, b, W, width, others(m.from, m.to)) }];
+    return [...lanes, ...staff];
+  }, [flow, shape, near, live, labelOf]);
+
+  const edges = useMemo<(TreeEdgeT | MsgEdgeT)[]>(() => {
+    // 亮的边后画，压在暗的边上面；消息线最后画。
+    const tree: TreeEdgeT[] = [...flow.links]
+      .sort((a, b) => Number(a.lit) - Number(b.lit))
+      .map((l) => ({
+        id: `p:${l.from}>${l.to}`,
+        type: "tree",
+        source: l.from,
+        target: l.to,
+        sourceHandle: "p-out",
+        targetHandle: "p-in",
+        data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
+        // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
+        ariaLabel: `${labelOf(l.from)} → ${labelOf(l.to)}（父子${l.lit ? "，工作路径" : ""}）`,
+        className: live !== null && l.from !== live && l.to !== live ? "is-dim" : "",
+        selectable: false,
+        focusable: false,
+      }));
+    const drawn = messageEdges(flow, live, mode).flatMap((m) => {
+      const a = shape.pos.get(m.from);
+      const b = shape.pos.get(m.to);
+      if (a === undefined || b === undefined) return [];
+      const handles = msgHandles(a, b);
+      const s = portAt(a, handles.sourceHandle, shape.W, shape.H);
+      const t = portAt(b, handles.targetHandle, shape.W, shape.H);
+      // 同列（两端都在右侧）时曲线往右鼓出去，曲率加大，免得贴着节点边。
+      const curve = msgCurve(s.p, s.side, t.p, t.side, s.side === t.side ? 0.6 : 0.3);
+      return [{ m, handles, curve, key: `m:${m.from}>${m.to}`, ...pillSize(m.count) }];
     });
-  const marks = staged ? shape.marks.map((m) => ({ ...m, label: markText(m.text, hasSteps) })) : [];
-  const pills = placePills(
-    messages,
-    boxes,
-    marks.map((m) => markBox(m.x + 2, m.label)),
-  );
-  // 首行上方（或末行下方）的通道和胶囊会超出 0..height：viewBox 按它们的极值往外扩，不裁掉。
-  const pillYs = [...pills.values()].map((p) => p.y);
-  const top = Math.floor(
-    Math.min(-4, ...messages.map(({ route }) => route.top - 2), ...links.map(({ route }) => route.top - 2), ...pillYs.map((y) => y - PILL_H / 2 - 2)),
-  );
-  const bottom = Math.ceil(
-    Math.max(height + 8, ...messages.map(({ route }) => route.bottom + 2), ...links.map(({ route }) => route.bottom + 2), ...pillYs.map((y) => y + PILL_H / 2 + 2)),
-  );
-  // 只在最右一列真有同列消息弧时才加宽，免得平白多出横向滚动条。
-  const pad = Math.max(0, ...messages.map(({ route }) => Math.ceil(route.reach - width + 2)));
+    // 胶囊按次数从多到少占位，次数相同时新的先占；节点是障碍。
+    const obstacles: Box[] = [...shape.pos.values()].map((p) => ({ x: p.x, y: p.y, w: shape.W, h: shape.H }));
+    const order = [...drawn].sort((p, q) => q.m.count - p.m.count || q.m.lastMs - p.m.lastMs || (p.key < q.key ? -1 : 1));
+    const pills = placePills(order, obstacles);
+    const msgs: MsgEdgeT[] = drawn.map(({ m, handles, curve, key }) => ({
+      id: key,
+      type: "msg",
+      source: m.from,
+      target: m.to,
+      ...handles,
+      data: { m, title: messageTitle(m, labelOf), curve, pill: pills.get(key) ?? curve.a },
+      ariaLabel: messageTitle(m, labelOf),
+      className: m.dim ? "is-dim" : "",
+      selectable: false,
+      focusable: false,
+    }));
+    return [...tree, ...msgs];
+  }, [flow, shape, live, mode, labelOf]);
+
+  // 自动视口：按可用宽度缩放（最小 MIN_AUTO_ZOOM），画布高度跟着缩放后的图走，页面自己滚动。
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(0);
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box === null) return;
+    const measure = () => setBoxW(Math.floor(box.clientWidth));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  const zoom = boxW === 0 ? 1 : Math.max(MIN_AUTO_ZOOM, Math.min(1, (boxW - 2 * PAD - CONTROLS_W) / Math.max(1, shape.width)));
+  const zoomQ = Math.round(zoom * 1000) / 1000;
+  const height = Math.ceil(shape.height * zoomQ + 2 * PAD);
+  const box = { "--flow-h": height } as CSSProperties;
 
   return (
-    <>
-      <Legend flow={flow} />
-      <svg
-        className={staged ? "flow-canvas stages" : "flow-canvas tree"}
-        width={width + pad}
-        height={bottom - top}
-        viewBox={`0 ${top} ${width + pad} ${bottom - top}`}
-        role="group"
-        aria-label={`协作图：${flow.nodes.length} 个节点`}
-      >
+    <InteractContext.Provider value={interact}>
+      <Legend flow={flow} mode={mode} />
+      <svg className="flow-defs" width={0} height={0} aria-hidden="true" focusable="false">
         <defs>
-          {ages.map((age) => (
+          {(["cold", "warm", "hot"] as const).map((age) => (
             <marker
               key={age}
               id={`flow-arrow-${age}`}
@@ -692,8 +604,8 @@ export function FlowCanvas({ flow, shape, onOpenStaff }: FlowCanvasProps) {
               viewBox="0 0 8 8"
               refX={7}
               refY={4}
-              markerWidth={7}
-              markerHeight={7}
+              markerWidth={8}
+              markerHeight={8}
               markerUnits="userSpaceOnUse"
               orient="auto"
             >
@@ -701,49 +613,39 @@ export function FlowCanvas({ flow, shape, onOpenStaff }: FlowCanvasProps) {
             </marker>
           ))}
         </defs>
-        {staged ? (
-          <g className="lanes">
-            {lanes(flow, shape).map((l, i) => (
-              <rect key={l.key} className={i % 2 === 0 ? "lane" : "lane alt"} x={l.x} y={l.y} width={l.w} height={l.h} rx={5} />
-            ))}
-            {marks.map((m) => (
-              <text key={`${m.text}@${m.x}`} className="col-mark" x={m.x + 2} y={10}>
-                {m.label}
-              </text>
-            ))}
-          </g>
-        ) : null}
-        <g className="links">
-          {links.map(({ link, route }) => (
-            <path
-              key={`p:${link.from}>${link.to}`}
-              className={link.lit ? "edge lit" : "edge"}
-              data-kind="parent"
-              data-from={link.from}
-              data-to={link.to}
-              d={route.d}
-            />
-          ))}
-        </g>
-        <g className="msgs">
-          {messages.map(({ m, route }) => (
-            <MessageEdge key={`m:${m.from}>${m.to}`} m={m} route={route} />
-          ))}
-        </g>
-        <g className="nodes">
-          {flow.nodes.map((node) => {
-            const p = at(node.address);
-            if (p === undefined) return null;
-            return <NodeBox key={node.address} node={node} x={p.x} y={p.y} W={W} onOpen={open} />;
-          })}
-        </g>
-        <g className="msg-pills">
-          {messages.map(({ m }) => {
-            const pill = pills.get(m);
-            return pill === undefined ? null : <MessagePill key={`n:${m.from}>${m.to}`} m={m} pill={pill} />;
-          })}
-        </g>
       </svg>
-    </>
+      <div
+        ref={boxRef}
+        className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}`}
+        style={box}
+        role="group"
+        aria-label={`协作图：${flow.nodes.length} 个节点`}
+      >
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          defaultViewport={{ x: PAD, y: PAD, zoom: zoomQ }}
+          minZoom={0.2}
+          maxZoom={2}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          nodesFocusable={false}
+          edgesFocusable={false}
+          elementsSelectable={false}
+          disableKeyboardA11y
+          zoomOnScroll={false}
+          zoomOnDoubleClick={false}
+          panOnScroll={false}
+          preventScrolling={false}
+          ariaLabelConfig={ARIA}
+          proOptions={{ hideAttribution: false }}
+        >
+          <AutoView x={PAD} y={PAD} zoom={zoomQ} />
+          <Controls showInteractive={false} position="bottom-right" fitViewOptions={{ padding: 0.05, maxZoom: 1 }} />
+        </ReactFlow>
+      </div>
+    </InteractContext.Provider>
   );
 }

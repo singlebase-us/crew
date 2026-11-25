@@ -1,13 +1,20 @@
-// ported/shapes.ts 的单元测试（PLAN §4.16 验收）。新写的测试，不放进 ported/。
+// layoutFlow()（dagre 适配器）的单元测试（PLAN §4.16 验收，FL3 起）。
 // 跑法：make web-test（node --experimental-strip-types --test 'web/src/flow/*.test.ts'）。
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COL_GAP, PILL_GAP, STAGE_MIN_W, stages, tree, type Shape, type ShapeNode } from "./ported/shapes.ts";
+import { layoutFlow, treeRoute, type FlowMessage, type FlowNode, type Shape } from "./model.ts";
 
-const SIZE = { room: 1200, W: 180, H: 40 };
+const SIZE = { W: 216, H: 46 };
 
-const n = (key: string, parent: string | null = null): ShapeNode => ({ key, parent });
+type N = Pick<FlowNode, "address" | "parent">;
+const n = (address: string, parent: string | null = null): N => ({ address, parent });
+const msg = (from: string, to: string): FlowMessage => ({ from, to, count: 1, lastMs: 0, age: "hot", seenBy: "sender" });
+
+// FlowGraph 的其余字段布局用不到；这里只给 nodes 和 messages。
+function lay(nodes: N[], layout: "tree" | "stages", messages: FlowMessage[] = []): Shape {
+  return layoutFlow({ nodes: nodes as FlowNode[], messages }, layout, SIZE);
+}
 
 function at(shape: Shape, key: string): { x: number; y: number } {
   const p = shape.pos.get(key);
@@ -15,144 +22,161 @@ function at(shape: Shape, key: string): { x: number; y: number } {
   return p;
 }
 
+function assertNoOverlap(shape: Shape, keys: string[]): void {
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const a = at(shape, keys[i] as string);
+      const b = at(shape, keys[j] as string);
+      const apart = a.x + shape.W <= b.x || b.x + shape.W <= a.x || a.y + shape.H <= b.y || b.y + shape.H <= a.y;
+      assert.ok(apart, `${keys[i]} 和 ${keys[j]} 重叠`);
+    }
+  }
+  for (let i = 0; i < shape.lanes.length; i++) {
+    for (let j = i + 1; j < shape.lanes.length; j++) {
+      const a = shape.lanes[i] as Shape["lanes"][number];
+      const b = shape.lanes[j] as Shape["lanes"][number];
+      const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+      assert.ok(apart, `泳道 ${a.key} 和 ${b.key} 重叠`);
+    }
+  }
+  for (const k of keys) {
+    const p = at(shape, k);
+    assert.ok(p.x >= 0 && p.y >= 0 && p.x + shape.W <= shape.width && p.y + shape.H <= shape.height, `${k} 超出画布`);
+  }
+}
+
 // root ─┬─ a ─┬─ a1
 //       │     └─ a2
 //       └─ b ─── b1
 const TEAM = [n("root"), n("a", "root"), n("a1", "a"), n("a2", "a"), n("b", "root"), n("b1", "b")];
 
+/** 45 个节点：一个根，下面每个节点挂 3 个子节点（同调研原型的极端规模）。 */
+function big(): N[] {
+  const out = [n("root")];
+  for (let i = 1; i < 45; i++) out.push(n(`s${i}`, i === 1 ? "root" : (out[Math.floor((i - 1) / 3)] as N).address));
+  return out;
+}
+
 test("tree_parent_left_of_children", () => {
-  const shape = tree(TEAM, [], SIZE);
+  const shape = lay(TEAM, "tree");
   for (const node of TEAM) {
     if (node.parent === null) continue;
-    assert.ok(at(shape, node.parent).x < at(shape, node.key).x, `${node.parent} 应在 ${node.key} 左边`);
+    assert.ok(at(shape, node.parent).x + SIZE.W < at(shape, node.address).x, `${node.parent} 应在 ${node.address} 左边`);
   }
-});
-
-test("tree_parent_centered_on_children", () => {
-  const shape = tree(TEAM, [], SIZE);
-  assert.equal(at(shape, "a").y, Math.round((at(shape, "a1").y + at(shape, "a2").y) / 2));
-  assert.equal(at(shape, "b").y, at(shape, "b1").y);
-  // 父节点对齐第一个和最后一个子节点的中点（子节点自身可能已被居中）：
-  // 行号 a = (0 + 1) / 2，b = 2，root = (0.5 + 2) / 2 = 1.25。
-  const row = at(shape, "a2").y - at(shape, "a1").y;
-  assert.equal(at(shape, "root").y, Math.round(1.25 * row));
+  assert.equal(at(shape, "a1").x, at(shape, "b1").x, "同一层在同一列");
+  assert.deepEqual(shape.lanes, []);
 });
 
 test("tree_same_input_same_output", () => {
-  const one = tree(TEAM, [], SIZE);
-  const two = tree(TEAM.map((x) => ({ ...x })), [], SIZE);
-  assert.deepEqual([...one.pos.entries()], [...two.pos.entries()]);
-  assert.equal(one.width, two.width);
-  assert.equal(one.height, two.height);
+  const a = lay(TEAM, "tree");
+  const b = lay(TEAM, "tree");
+  assert.deepEqual([...a.pos], [...b.pos]);
+  assert.equal(a.width, b.width);
+  assert.equal(a.height, b.height);
+  const s1 = lay(TEAM, "stages", [msg("a1", "a2")]);
+  const s2 = lay(TEAM, "stages", [msg("a1", "a2")]);
+  assert.deepEqual([...s1.pos], [...s2.pos]);
+  assert.deepEqual(s1.lanes, s2.lanes);
+});
+
+test("tree_unknown_parent_is_root", () => {
+  // 父地址不在图上（例如组头已不在）：当根画，在最左一列。
+  const shape = lay([n("x", "gone"), n("y", "x")], "tree");
+  assert.equal(at(shape, "x").x, 0);
+  assert.ok(at(shape, "x").x < at(shape, "y").x);
+});
+
+test("tree_no_overlap_with_45_nodes", () => {
+  const nodes = big();
+  const shape = lay(nodes, "tree");
+  assertNoOverlap(shape, nodes.map((x) => x.address));
 });
 
 test("stages_one_lane_per_team", () => {
-  const shape = stages(TEAM, [], SIZE);
-  const ys = (keys: string[]) => keys.map((k) => at(shape, k).y);
-  const laneA = ys(["a1", "a2"]);
-  const laneB = ys(["b1"]);
-  // 两队的成员不交错：A 队整条泳道都在 B 队上面。
-  assert.ok(Math.max(...laneA) < Math.min(...laneB), `泳道交错：A ${laneA}，B ${laneB}`);
-  // 负责人居于自己泳道里。
-  assert.ok(at(shape, "a").y >= Math.min(...laneA) && at(shape, "a").y <= Math.max(...laneA));
-  assert.equal(at(shape, "b").y, at(shape, "b1").y);
-  // 根在第 0 列，负责人在第 1 列。
-  assert.equal(at(shape, "root").x, 0);
-  assert.equal(at(shape, "a").x, at(shape, "b").x);
+  const shape = lay(TEAM, "stages");
+  assert.deepEqual(shape.lanes.map((l) => l.key).sort(), ["a", "b"]);
 });
 
-test("stages_child_right_of_parent", () => {
-  const deep = [...TEAM, n("a1x", "a1"), n("a1y", "a1x")];
-  const shape = stages(deep, [{ from: "a2", to: "a1" }], SIZE);
-  for (const node of deep) {
-    if (node.parent === null) continue;
-    assert.ok(at(shape, node.parent).x < at(shape, node.key).x, `${node.parent} 应在 ${node.key} 左边`);
+test("stages_lane_contains_its_members", () => {
+  const shape = lay(TEAM, "stages");
+  const lane = (key: string) => shape.lanes.find((l) => l.key === key);
+  for (const [member, key] of [["a", "a"], ["a1", "a"], ["a2", "a"], ["b", "b"], ["b1", "b"]] as const) {
+    const l = lane(key);
+    const p = at(shape, member);
+    assert.ok(l !== undefined);
+    assert.ok(p.x >= l.x && p.y >= l.y && p.x + SIZE.W <= l.x + l.w && p.y + SIZE.H <= l.y + l.h, `${member} 不在泳道 ${key} 里`);
+  }
+  const root = at(shape, "root");
+  for (const l of shape.lanes) {
+    const inside = root.x >= l.x && root.x < l.x + l.w && root.y >= l.y && root.y < l.y + l.h;
+    assert.ok(!inside, "根不在任何泳道里");
   }
 });
 
-test("stages_without_edges_one_member_column", () => {
-  const team = [n("root"), n("lead", "root"), n("m1", "lead"), n("m2", "lead"), n("m3", "lead")];
-  const shape = stages(team, [], SIZE);
-  const xs = new Set(["m1", "m2", "m3"].map((k) => at(shape, k).x));
-  assert.equal(xs.size, 1, "没有消息连线时成员应排成一列");
-  assert.ok(at(shape, "lead").x < at(shape, "m1").x);
-  assert.deepEqual(
-    shape.marks.map((m) => m.text),
-    ["lead", "team", "step 1"],
-  );
+test("stages_message_puts_receiver_right_of_sender", () => {
+  const plain = lay(TEAM, "stages");
+  assert.equal(at(plain, "a1").x, at(plain, "a2").x, "没有消息时同层成员同列");
+  const shape = lay(TEAM, "stages", [msg("a1", "a2")]);
+  assert.ok(at(shape, "a1").x + SIZE.W < at(shape, "a2").x, "a2 收到 a1 的消息，排在右边");
+  // 经过根的消息、跨团队的消息都不算步骤：泳道仍从同一列开始。
+  const viaRoot = lay(TEAM, "stages", [msg("root", "a1"), msg("a2", "root")]);
+  assert.equal(at(viaRoot, "a1").x, at(viaRoot, "a2").x);
+  const cross = lay(TEAM, "stages", [msg("a2", "b"), msg("a1", "b1")]);
+  assert.equal(at(cross, "a").x, at(cross, "b").x);
+  assert.equal(at(cross, "a1").x, at(cross, "b1").x);
 });
 
-test("stages_back_edge_is_loop_not_step", () => {
-  const team = [n("root"), n("lead", "root"), n("m1", "lead"), n("m2", "lead")];
-  const forward = stages(team, [{ from: "m1", to: "m2" }], SIZE);
-  const loop = stages(team, [{ from: "m1", to: "m2" }, { from: "m2", to: "m1" }], SIZE);
-  // m1 → m2 推进一列；m2 → m1 回头是环，不再推进。
-  assert.ok(at(forward, "m1").x < at(forward, "m2").x);
-  assert.equal(at(loop, "m1").x, at(forward, "m1").x);
-  assert.equal(at(loop, "m2").x, at(forward, "m2").x);
-  assert.equal(loop.marks.length, forward.marks.length);
+test("stages_back_message_is_not_a_step", () => {
+  // a1 → a2 → a1：第二条回头，成环，不推进列；子 → 父的消息同理。
+  const shape = lay(TEAM, "stages", [msg("a1", "a2"), msg("a2", "a1"), msg("a1", "a")]);
+  assert.ok(at(shape, "a1").x < at(shape, "a2").x);
+  assert.ok(at(shape, "a").x < at(shape, "a1").x);
+  const once = lay(TEAM, "stages", [msg("a1", "a2")]);
+  assert.deepEqual([...shape.pos], [...once.pos]);
 });
 
-test("tree_deep_narrow_columns_do_not_overlap", () => {
-  // 1280×800 下 ui-designer 实测的数：room 944、W 216，深度 4 时 (944 - 216) / 4 = 182 < W。
-  const size = { room: 944, W: 216, H: 40 };
-  const chain = [n("r"), n("d1", "r"), n("d2", "d1"), n("d3", "d2"), n("d4", "d3"), n("d4b", "d3")];
-  const shape = tree(chain, [], size);
-  const xs = [...new Set(chain.map((node) => at(shape, node.key).x))].sort((a, b) => a - b);
-  assert.equal(xs.length, 5, "深度 4 应有 5 列");
-  for (let i = 1; i < xs.length; i++) {
-    const gap = (xs[i] ?? 0) - (xs[i - 1] ?? 0) - size.W;
-    assert.ok(gap >= COL_GAP, `第 ${i - 1}、${i} 列之间只剩 ${gap}px（列 x = ${xs}）`);
+function bigMessages(nodes: N[]): FlowMessage[] {
+  const messages: FlowMessage[] = [];
+  for (let i = 0; i < 60; i++) {
+    const a = (nodes[(i * 7) % 45] as N).address;
+    const b = (nodes[(i * 13 + 5) % 45] as N).address;
+    if (a !== b) messages.push(msg(a, b));
   }
-  // 画布宽度跟着变宽（由 .flow-graph 横向滚动），而不是把节点压进 room。
-  assert.ok(shape.width >= (xs[xs.length - 1] ?? 0) + size.W);
+  return messages;
+}
+
+test("stages_no_overlap_with_45_nodes", () => {
+  const nodes = big();
+  const shape = lay(nodes, "stages", bigMessages(nodes));
+  assertNoOverlap(shape, nodes.map((x) => x.address));
 });
 
-test("stages_columns_do_not_overlap_when_narrow", () => {
-  // 4 列（lead、team、step 1、step 2）。944 是 1280 宽时的 room，560 约是 768 宽时的，300 是更窄的极端。
-  const team = [n("root"), n("lead", "root"), n("m1", "lead"), n("m2", "lead")];
-  const cases = [
-    { routes: [{ from: "m1", to: "m2" }], min: PILL_GAP },
-    { routes: [], min: COL_GAP },
-  ];
-  for (const room of [944, 560, 300]) {
-    for (const { routes, min } of cases) {
-      const shape = stages(team, routes, { room, W: 216, H: 40 });
-      const label = `room ${room}、${routes.length} 条连线`;
-      assert.ok(shape.W >= STAGE_MIN_W, `${label}：节点被压到 ${shape.W}px`);
-      const xs = [...new Set(team.map((node) => at(shape, node.key).x))].sort((a, b) => a - b);
-      for (let i = 1; i < xs.length; i++) {
-        const gap = (xs[i] ?? 0) - (xs[i - 1] ?? 0) - shape.W;
-        assert.ok(gap >= min, `${label}：第 ${i - 1}、${i} 列之间只剩 ${gap}px（列 x = ${xs}）`);
+/** 每条父子线的每一段都不进入两端以外的节点（留 1px 容差给连接点）。 */
+function assertTreeLinesClear(shape: Shape, nodes: N[]): void {
+  for (const c of nodes) {
+    if (c.parent === null) continue;
+    const route = treeRoute(shape, c.parent, c.address);
+    assert.ok(route, `${c.parent}>${c.address} 没有路径`);
+    for (let i = 1; i < route.length; i++) {
+      const [p, q] = [route[i - 1] as { x: number; y: number }, route[i] as { x: number; y: number }];
+      assert.ok(p.x === q.x || p.y === q.y, `${c.parent}>${c.address} 有斜线段`);
+      for (const o of nodes) {
+        if (o.address === c.address || o.address === c.parent) continue;
+        const r = at(shape, o.address);
+        const inside = Math.max(p.x, q.x) > r.x + 1 && Math.min(p.x, q.x) < r.x + shape.W - 1 && Math.max(p.y, q.y) > r.y + 1 && Math.min(p.y, q.y) < r.y + shape.H - 1;
+        assert.ok(!inside, `${c.parent}>${c.address} 穿过 ${o.address}`);
       }
-      assert.ok(shape.width >= (xs[xs.length - 1] ?? 0) + shape.W, `${label}：画布没有跟着变宽`);
     }
   }
-  // 地方够时不受下限影响：仍是上游的 W 与 fit + 60 上限。
-  const wide = stages(team, [{ from: "m1", to: "m2" }], { room: 1600, W: 216, H: 40 });
-  assert.equal(wide.W, 216);
-  assert.equal(at(wide, "lead").x, 276);
+}
+
+test("tree_lines_do_not_cross_nodes_with_45_nodes", () => {
+  const nodes = big();
+  assertTreeLinesClear(lay(nodes, "tree"), nodes);
 });
 
-test("stages_drop_empty_columns", () => {
-  // lead → m1 让 m1 的步骤号是 1：按列号公式 max(2 + 步骤号, 父列 + 1) 它落在第 3 列，
-  // 第 2 列（step 1）一个节点都没有。
-  const team = [n("root"), n("lead", "root"), n("m1", "lead")];
-  const shape = stages(team, [{ from: "lead", to: "m1" }], SIZE);
-  const xs = [...new Set(team.map((node) => at(shape, node.key).x))].sort((a, b) => a - b);
-  // 空列被压掉：3 列节点，列与列等距，标题也只有 3 个且对齐到有节点的列。
-  assert.equal(xs.length, 3, `列 x = ${xs}`);
-  assert.equal((xs[2] ?? 0) - (xs[1] ?? 0), (xs[1] ?? 0) - (xs[0] ?? 0), `列距不等：${xs}`);
-  assert.deepEqual(
-    shape.marks.map((m) => m.x),
-    xs,
-  );
-  // 标题保留真实步数：被压掉的 step 1 不出现，m1 那列仍叫 step 2，不重编号成 step 1。
-  assert.deepEqual(
-    shape.marks.map((m) => m.text),
-    ["lead", "team", "step 2"],
-  );
-  assert.equal(at(shape, "m1").x, shape.marks[2]?.x);
-  // 画布不留空列的宽度。
-  assert.equal(shape.width, (xs[2] ?? 0) + shape.W);
+test("stages_lines_do_not_cross_nodes_with_45_nodes", () => {
+  // 消息约束会把子节点推到很远的列，父子线要跨过中间几列。
+  const nodes = big();
+  assertTreeLinesClear(lay(nodes, "stages", bigMessages(nodes)), nodes);
 });
