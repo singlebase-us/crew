@@ -100,10 +100,6 @@ const PENDING_FILES: &[&str] = &[
     "src/cli/run.rs",
     "src/cli/serve.rs",
     "src/cli/staff.rs",
-    "src/flow/activity.rs",
-    "src/flow/locate.rs",
-    "src/lint.rs",
-    "src/manage.rs",
     "src/mcp/mod.rs",
     "src/mcp/tools.rs",
     "src/serve/body.rs",
@@ -112,7 +108,6 @@ const PENDING_FILES: &[&str] = &[
     "src/serve/open.rs",
     "src/serve/reply.rs",
     "src/serve/staff_api.rs",
-    "src/view/mod.rs",
 ];
 
 /// 面向 agent、本轮保持中文的字面量（用户 2026-11-25 决定 Q2）：`(文件, 原文, 理由)`。原文是源码里引号之间的

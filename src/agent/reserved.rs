@@ -69,3 +69,13 @@ pub fn forbidden_arg(arg: &str) -> Option<&'static str> {
     let name = arg.split_once('=').map_or(arg, |(name, _)| name);
     FORBIDDEN_ARGS.iter().find(|item| **item == name).copied()
 }
+
+/// `profile.args` 里出现适配层控制的参数时的统一文案（message 与 hint）。
+/// `crew hire` 的拒绝与 `crew lint` 的报告共用，lint 版另在 hint 后追加 `, then run crew lint`。
+pub fn forbidden_arg_text(name: &str) -> (String, String) {
+    (
+        format!("args contain {name}, which the adapter controls"),
+        "remove it in profile.toml (use the model field for the model and the skills field for skills)"
+            .to_owned(),
+    )
+}
