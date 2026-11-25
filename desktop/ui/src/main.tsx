@@ -8,9 +8,14 @@
 
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { chooserLang, makeI18n } from "./i18n";
 import "./app.css";
 
-const root = document.getElementById("root");
-if (root === null) throw new Error("index.html 里缺少 #root");
+// 语言在首帧之前定下来，`<html lang>` 跟着它（index.html 里不写死）。
+const i18n = makeI18n(chooserLang(navigator.languages));
+document.documentElement.lang = i18n.lang;
 
-createRoot(root).render(<App />);
+const root = document.getElementById("root");
+if (root === null) throw new Error(i18n.t("chooser.root_missing_error"));
+
+createRoot(root).render(<App i18n={i18n} />);
