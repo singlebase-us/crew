@@ -3,6 +3,7 @@
 //
 // 只在协作图页挂载、并且 `document.visibilityState = "visible"` 时请求；上一次还没回来就
 // 跳过这一轮（同 App.tsx 的 instancesInFlight）。失败时保留上一次的数据，只报错误。
+// 离开页面（卸载）时 abort 在途请求，被 abort 的请求不改任何状态。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
@@ -30,13 +31,14 @@ function describe(err: unknown): string {
 
 const visible = (): boolean => document.visibilityState === "visible";
 
-/** 定时调用 `fn`，页面不可见时停；重新可见时立刻补一次。 */
-function useVisiblePoll(fn: () => void, ms: number): void {
+/** 定时调用 `fn`，页面不可见时停；重新可见时立刻补一次。卸载时 abort 传给 `fn` 的 signal。 */
+function useVisiblePoll(fn: (signal: AbortSignal) => void, ms: number): void {
   const fnRef = useRef(fn);
   fnRef.current = fn;
   useEffect(() => {
+    const controller = new AbortController();
     const tick = () => {
-      if (visible()) fnRef.current();
+      if (visible()) fnRef.current(controller.signal);
     };
     tick();
     const id = window.setInterval(tick, ms);
@@ -44,8 +46,17 @@ function useVisiblePoll(fn: () => void, ms: number): void {
     return () => {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
+      controller.abort();
     };
   }, [ms]);
+}
+
+/**
+ * 在途请求按 signal 记：被 abort 的旧请求不挡新挂载的请求（StrictMode 开发模式下会
+ * 挂载、卸载、再挂载一次，旧请求的 finally 还没跑）。
+ */
+function busy(inFlight: { current: AbortSignal | null }): boolean {
+  return inFlight.current !== null && !inFlight.current.aborted;
 }
 
 export function useFlow(): FlowData {
@@ -56,40 +67,45 @@ export function useFlow(): FlowData {
   const [activityError, setActivityError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const graphInFlight = useRef(false);
-  const refreshGraph = useCallback(() => {
-    if (graphInFlight.current) return;
-    graphInFlight.current = true;
+  const graphInFlight = useRef<AbortSignal | null>(null);
+  const refreshGraph = useCallback((signal: AbortSignal) => {
+    if (busy(graphInFlight)) return;
+    graphInFlight.current = signal;
     api
-      .flowGraph()
+      .flowGraph(signal)
       .then(
         (reply) => {
+          if (signal.aborted) return;
           setGraph(reply.data);
           setError(null);
         },
-        (err: unknown) => setError(describe(err)),
+        (err: unknown) => {
+          if (!signal.aborted) setError(describe(err));
+        },
       )
       .finally(() => {
-        graphInFlight.current = false;
-        setLoading(false);
+        if (graphInFlight.current === signal) graphInFlight.current = null;
+        if (!signal.aborted) setLoading(false);
       });
   }, []);
 
   // 404 = FL2 还没合并：这次进页面不再请求，免得每 5 秒在 console 里留一条 404。
   const activityOff = useRef(false);
-  const activityInFlight = useRef(false);
-  const refreshActivity = useCallback(() => {
-    if (activityOff.current || activityInFlight.current) return;
-    activityInFlight.current = true;
+  const activityInFlight = useRef<AbortSignal | null>(null);
+  const refreshActivity = useCallback((signal: AbortSignal) => {
+    if (activityOff.current || busy(activityInFlight)) return;
+    activityInFlight.current = signal;
     api
-      .flowActivity()
+      .flowActivity(signal)
       .then(
         (reply) => {
+          if (signal.aborted) return;
           setActivity(reply.data);
           setActivityState("ok");
           setActivityError(null);
         },
         (err: unknown) => {
+          if (signal.aborted) return;
           if (err instanceof HttpError && err.status === 404) {
             activityOff.current = true;
             setActivity(null);
@@ -102,7 +118,7 @@ export function useFlow(): FlowData {
         },
       )
       .finally(() => {
-        activityInFlight.current = false;
+        if (activityInFlight.current === signal) activityInFlight.current = null;
       });
   }, []);
 
