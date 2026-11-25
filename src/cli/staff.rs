@@ -1,6 +1,7 @@
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
-use crew::staff::{self, agent_name, scope_name};
+use crew::staff;
+use crew::view::{self, agent_name, scope_name};
 
 pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
@@ -23,7 +24,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     match requested {
         None => {
             if json {
-                print_json(&staff::list_json(&staff))?;
+                print_json(&view::list_json(&staff))?;
             } else {
                 for entry in &staff {
                     println!(
@@ -40,7 +41,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
         Some(name) => {
             let entry = staff::find(&staff, &name, &project)?;
             if json {
-                print_json(&staff::detail_json(&home, &project, entry)?)?;
+                print_json(&view::detail_json(&home, &project, entry)?)?;
             } else {
                 let handoff = entry.paths.handoff(project.key())?;
                 let profile = &entry.profile;

@@ -13,12 +13,12 @@ use crate::infra::fsutil::StaffLock;
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
+use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{self as memlog, Actor, Log};
 use crate::memory::{self, NewEntry};
 use crate::staff::hire::HireSpec;
 use crate::staff::profile::{Agent, Scope};
-use crate::staff_edit::{self, ProfileEdit};
-use crate::{flow, handoff, hc, hc::instances, infra::version, lint, markdown, staff};
+use crate::{flow, handoff, hc, hc::instances, infra::version, lint, staff, view, view::markdown};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -285,12 +285,12 @@ impl Server {
             (Get, "/app.js") => Ok(Reply::text("text/javascript; charset=utf-8", APP_JS)),
             (Get, "/api/staff") => {
                 let all = staff::available(&self.home, &self.project)?;
-                Reply::json(&staff::list_json(&all))
+                Reply::json(&view::list_json(&all))
             }
             (Post, "/api/staff") => self.hire(req),
             (Get, "/api/lint") => {
                 let findings = lint::check(&self.home)?;
-                Reply::json(&serde_json::to_value(findings).map_err(staff::json_error)?)
+                Reply::json(&serde_json::to_value(findings).map_err(view::json_error)?)
             }
             (Get, "/api/instances") => Reply::json(&instances::list()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
@@ -337,7 +337,7 @@ impl Server {
         match (&req.method, sub.as_slice()) {
             (Get, []) => {
                 let etag = version::of_file(&entry.paths.profile_toml())?;
-                Ok(Reply::json(&staff::detail_json(home, &self.project, entry)?)?.etag(&etag))
+                Ok(Reply::json(&view::detail_json(home, &self.project, entry)?)?.etag(&etag))
             }
             (Put, []) => self.edit_profile(req, entry),
             (Delete, []) => {
@@ -351,13 +351,13 @@ impl Server {
                         "在确认框里完整输入员工名后再提交",
                     ));
                 }
-                let target = staff_edit::archive(home, &name)?;
+                let target = manage::archive(home, &name)?;
                 Reply::json(
                     &json!({ "name": name.as_str(), "archived_to": target.display().to_string() }),
                 )
             }
             (Get, ["memory"]) => {
-                Reply::json(&staff::memory_json(&entry.memory, &self.project, true))
+                Reply::json(&view::memory_json(&entry.memory, &self.project, true))
             }
             (Post, ["memory"]) => {
                 let body: NewMemoryBody = parse_body(req.body)?;
@@ -370,7 +370,7 @@ impl Server {
                     pinned: body.pinned,
                 };
                 let applied = memory::add(home, &name, &Actor::Human, new)?;
-                Ok(Reply::json(&staff::applied_json(&applied)?)?.status(201))
+                Ok(Reply::json(&view::applied_json(&applied)?)?.status(201))
             }
             (Get, ["memory", "log"]) => {
                 let n = match query_param(req.query, "n") {
@@ -380,12 +380,12 @@ impl Server {
                     None => 20,
                 };
                 let log = Log::load(&entry.paths.memory_log())?;
-                Reply::json(&staff::memory_log_json(&log, n)?)
+                Reply::json(&view::memory_log_json(&log, n)?)
             }
             (Post, ["memory", "undo"]) => {
                 let body: UndoBody = parse_body(req.body)?;
                 let applied = memlog::undo(home, &name, &Actor::Human, body.op.as_deref())?;
-                Reply::json(&staff::applied_json(&applied)?)
+                Reply::json(&view::applied_json(&applied)?)
             }
             (Put, ["memory", id]) => {
                 let body: UpdateMemoryBody = parse_body(req.body)?;
@@ -397,12 +397,12 @@ impl Server {
                     &body.text,
                     Some(&body.base),
                 )?;
-                Reply::json(&staff::applied_json(&applied)?)
+                Reply::json(&view::applied_json(&applied)?)
             }
             (Delete, ["memory", id]) => {
                 let body: BaseBody = parse_body(req.body)?;
                 let applied = memory::retire_if(home, &name, &Actor::Human, id, Some(&body.base))?;
-                Reply::json(&staff::applied_json(&applied)?)
+                Reply::json(&view::applied_json(&applied)?)
             }
             (Get, ["docs", "profile"]) => {
                 let text = staff::profile_md(entry)?;
@@ -419,7 +419,7 @@ impl Server {
             (Put, ["docs", "profile"]) => {
                 let expected = require_if_match(req)?;
                 let body: TextBody = parse_body(req.body)?;
-                let etag = staff_edit::save_profile_md(home, &name, &body.text, &expected)?;
+                let etag = manage::save_profile_md(home, &name, &body.text, &expected)?;
                 Ok(
                     Reply::json(&json!({ "version": etag, "chars": body.text.chars().count() }))?
                         .etag(&etag),
@@ -463,7 +463,7 @@ impl Server {
                     "用 crew hire 重新生成，或手工在员工目录里补上 PROFILE.md",
                 )),
             },
-            (Get, ["handoff"]) => match staff::handoff_text(entry, &self.project)? {
+            (Get, ["handoff"]) => match view::handoff_text(entry, &self.project)? {
                 Some(text) => Ok(Reply::text(MARKDOWN, &text)),
                 None => Err(Error::not_found(
                     format!("员工 {name} 在当前项目没有交接"),
@@ -544,8 +544,8 @@ impl Server {
             mcp: body.mcp,
             args: body.args,
         };
-        let hired = staff_edit::hire_checked(&self.home, spec)?;
-        Ok(Reply::json(&staff::hired_json(&hired))?.status(201))
+        let hired = manage::hire_checked(&self.home, spec)?;
+        Ok(Reply::json(&view::hired_json(&hired))?.status(201))
     }
 
     fn edit_profile(&self, req: &Req<'_>, entry: &staff::Available) -> Result<Reply> {
@@ -562,7 +562,7 @@ impl Server {
             mcp: body.mcp,
             args: body.args,
         };
-        let profile = staff_edit::edit_profile(&self.home, &name, edit, &expected)?;
+        let profile = manage::edit_profile(&self.home, &name, edit, &expected)?;
         // 改完后员工可能已不在当前项目可用（改了 scope / projects），详情照样按新 profile 返回。
         let updated = staff::Available {
             profile,
@@ -570,7 +570,7 @@ impl Server {
             memory: entry.memory.clone(),
         };
         let etag = version::of_file(&entry.paths.profile_toml())?;
-        Ok(Reply::json(&staff::detail_json(&self.home, &self.project, &updated)?)?.etag(&etag))
+        Ok(Reply::json(&view::detail_json(&self.home, &self.project, &updated)?)?.etag(&etag))
     }
 
     fn save_handoff(&self, entry: &staff::Available, text: &str, expected: &str) -> Result<Reply> {
@@ -578,7 +578,7 @@ impl Server {
         let written = handoff::save_if(&entry.paths, &lock, &self.project, text, expected)?;
         drop(lock);
         let etag = version::of_file(&entry.paths.handoff(self.project.key())?)?;
-        let mut value = staff::handoff_written_json(&written, self.project.key());
+        let mut value = view::handoff_written_json(&written, self.project.key());
         if let Value::Object(map) = &mut value {
             map.insert("version".to_owned(), Value::String(etag.clone()));
         }
@@ -796,7 +796,7 @@ impl Reply {
         Ok(Reply::new(
             200,
             JSON,
-            serde_json::to_vec(value).map_err(staff::json_error)?,
+            serde_json::to_vec(value).map_err(view::json_error)?,
         ))
     }
 

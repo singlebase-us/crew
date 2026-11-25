@@ -114,7 +114,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
 
 fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
     if json {
-        let value = crew::staff::hired_json(hired);
+        let value = crew::view::hired_json(hired);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
                 format!("序列化 JSON 失败：{e}"),

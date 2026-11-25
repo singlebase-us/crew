@@ -16,13 +16,13 @@ pub mod hc;
 pub mod infra;
 pub mod launch;
 pub mod lint;
-pub mod markdown;
+pub mod manage;
 pub mod mcp;
 pub mod memory;
 pub mod serve;
 pub mod staff;
-pub mod staff_edit;
 #[cfg(test)]
 mod testutil;
+pub mod view;
 
 pub use error::{Error, ErrorKind, Result};
