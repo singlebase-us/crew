@@ -200,7 +200,7 @@ impl Server {
                 return Reply::error(
                     405,
                     "unsupported request method",
-                    "crew serve accepts only GET, POST, PUT and DELETE; see docs/PLAN.md §4.7 for the endpoints",
+                    "serve accepts only GET, POST, PUT and DELETE; see docs/PLAN.md §4.7 for the endpoints",
                 );
             }
         };

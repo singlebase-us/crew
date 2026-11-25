@@ -76,19 +76,19 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
         None => {
             let Some(requested) = requested else {
                 return Err(crew::Error::usage(
-                    "crew hire needs <name>, or import with --from DIR",
+                    "hire needs <name>, or import with --from DIR",
                     "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
             let Some(agent) = args.agent else {
                 return Err(crew::Error::usage(
-                    "crew hire needs --agent <pi|claude|codex>",
+                    "hire needs --agent <pi|claude|codex>",
                     "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
             let Some(title) = args.title.as_deref() else {
                 return Err(crew::Error::usage(
-                    "crew hire needs --title",
+                    "hire needs --title",
                     "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };

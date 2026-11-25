@@ -30,7 +30,7 @@ fn resolve_staff(arg: Option<&str>) -> crew::Result<StaffName> {
     match Actor::from_env()? {
         Actor::Staff(name) => Ok(name),
         Actor::Human => Err(crew::Error::invalid(
-            "crew mcp needs a staff identity",
+            "mcp needs a staff identity",
             "start it with --staff <staff>, or let CREW_STAFF inject it in a run session",
         )),
     }
