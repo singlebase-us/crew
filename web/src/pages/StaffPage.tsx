@@ -18,10 +18,10 @@ import { ProfileTab } from "./ProfileTab";
 export type Tab = "profile" | "memory" | "log" | "handoff";
 
 const TABS: { key: Tab; labelKey: Key }[] = [
-  { key: "profile", labelKey: "staff.tab_profile" },
-  { key: "memory", labelKey: "staff.tab_memory" },
-  { key: "log", labelKey: "staff.tab_log" },
-  { key: "handoff", labelKey: "staff.tab_handoff" },
+  { key: "profile", labelKey: "staff.profile_tab" },
+  { key: "memory", labelKey: "staff.memory_tab" },
+  { key: "log", labelKey: "staff.log_tab" },
+  { key: "handoff", labelKey: "staff.handoff_tab" },
 ];
 
 export interface StaffPageProps {

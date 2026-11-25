@@ -83,10 +83,10 @@ export function LogTab({ name, onChanged }: LogTabProps) {
           <table>
             <thead>
               <tr>
-                <th>{t("memory.col_time")}</th>
-                <th>{t("memory.col_by")}</th>
-                <th>{t("memory.col_action")}</th>
-                <th>{t("memory.col_text")}</th>
+                <th>{t("memory.col_time_label")}</th>
+                <th>{t("memory.col_by_label")}</th>
+                <th>{t("memory.col_action_label")}</th>
+                <th>{t("memory.col_text_label")}</th>
                 <th />
               </tr>
             </thead>

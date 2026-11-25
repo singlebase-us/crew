@@ -84,10 +84,10 @@ const LEAVE_MS = 300;
 
 function controlsAria(t: TFn): Partial<AriaLabelConfig> {
   return {
-    "controls.ariaLabel": t("flow.controls_zoom"),
-    "controls.zoomIn.ariaLabel": t("flow.controls_zoom_in"),
-    "controls.zoomOut.ariaLabel": t("flow.controls_zoom_out"),
-    "controls.fitView.ariaLabel": t("flow.controls_fit"),
+    "controls.ariaLabel": t("flow.zoom_label"),
+    "controls.zoomIn.ariaLabel": t("flow.zoom_in_btn"),
+    "controls.zoomOut.ariaLabel": t("flow.zoom_out_btn"),
+    "controls.fitView.ariaLabel": t("flow.fit_btn"),
   };
 }
 

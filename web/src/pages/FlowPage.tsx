@@ -25,8 +25,8 @@ import { FlowOthers } from "../flow/view/FlowOthers";
 import type { Key } from "../i18n/messages";
 import { useI18n } from "../i18n/I18nProvider";
 
-const LAYOUT_KEY_OF: Record<LayoutName, Key> = { tree: "flow.layout_tree", stages: "flow.layout_stages" };
-const MODE_KEY_OF: Record<MessageMode, Key> = { off: "flow.mode_off", hover: "flow.mode_hover", all: "flow.mode_all" };
+const LAYOUT_KEY_OF: Record<LayoutName, Key> = { tree: "flow.layout_tree_btn", stages: "flow.layout_stages_btn" };
+const MODE_KEY_OF: Record<MessageMode, Key> = { off: "flow.mode_off_btn", hover: "flow.mode_hover_btn", all: "flow.mode_all_btn" };
 
 /** 活动日志为空时的说明：按 activity 的状态分别写，加载中不能说成「未启用」。 */
 const EMPTY_LOG: Record<ActivityState, Key> = {

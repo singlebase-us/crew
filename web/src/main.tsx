@@ -18,7 +18,7 @@ const lang = detect({ cookie: document.cookie, languages: navigator.languages })
 applyLang(lang);
 
 const root = document.getElementById("root");
-if (root === null) throw new Error(translate(lang, "common.missing_root_error"));
+if (root === null) throw new Error(translate(lang, "common.root_missing_error"));
 
 createRoot(root).render(
   <StrictMode>

@@ -279,7 +279,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           <thead>
             <tr>
               <th>id</th>
-              <th>{t("memory.col_text")}</th>
+              <th>{t("memory.col_text_label")}</th>
               <th />
               <th />
             </tr>
