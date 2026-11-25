@@ -71,8 +71,11 @@ impl Launch {
         // env 把第一个含 `=` 的参数之后的第一个不含 `=` 的参数当作命令；程序路径里有 `=` 会被误当成变量。
         if self.program.contains('=') {
             return Err(Error::invalid(
-                format!("agent 路径 {} 含 '='，无法经 env 启动", self.program),
-                "把 agent 装到不含 '=' 的路径，或用 CREW_PI / CREW_CLAUDE / CREW_CODEX 指向一个软链",
+                format!(
+                    "agent path {} contains '=', so env cannot launch it",
+                    self.program
+                ),
+                "install the agent at a path without '='; you can also point CREW_PI / CREW_CLAUDE / CREW_CODEX at a symlink",
             ));
         }
         let mut argv = Vec::with_capacity(self.env.len() + self.args.len() + 2);
@@ -130,8 +133,11 @@ pub(super) fn mcp_server(ctx: &Ctx) -> Result<McpServer> {
 pub(super) fn utf8(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| {
         Error::invalid(
-            format!("路径 {} 不是 UTF-8，无法拼进启动参数", path.display()),
-            "把相关文件移到只含 UTF-8 字符的路径下",
+            format!(
+                "path {} is not UTF-8, so it cannot go into the launch args",
+                path.display()
+            ),
+            "move the files involved under a path that is all UTF-8",
         )
     })
 }

@@ -101,16 +101,16 @@ pub(super) fn connect_with(
         }) => {
             let hc_hint = hint.map(|h| format!("hc hint: {h}; ")).unwrap_or_default();
             return Err(Error::external(
-                format!("hc {method} 失败（{kind}）：{}", truncate(&message, 300)),
+                format!("hc {method} failed ({kind}): {}", truncate(&message, 300)),
                 format!(
-                    "{hc_hint}用 crew run <员工> --dry-run 查看发给 hc 的请求，确认 agent 路径和 --cwd 可用；失败时 crew 不会继续上岗"
+                    "{hc_hint}look at the request with crew run <staff> --dry-run and check that the agent path and --cwd work; crew does not start the staff member when this fails"
                 ),
             ));
         }
         Err(Failure::Protocol(detail)) => {
             return Err(Error::external(
-                format!("hc connect 的回复无法解析：{detail}"),
-                "确认 hc 版本与 herdr-core 匹配（hc --version）；必要时升级 hc",
+                format!("cannot parse the hc connect reply: {detail}"),
+                "check that the hc version matches herdr-core (hc --version) and upgrade hc if needed",
             ));
         }
         Err(Failure::Closed(method)) => {
@@ -119,21 +119,21 @@ pub(super) fn connect_with(
                     .code()
                     .map(|code| code.to_string())
                     .unwrap_or_else(|| "signal".to_owned()),
-                Err(e) => format!("未知（{e}）"),
+                Err(e) => format!("unknown ({e})"),
             };
             return Err(Error::external(
                 format!(
-                    "hc connect 没有回复 {method} 就退出了（退出码 {code}）{}",
+                    "hc connect exited with code {code} before replying to {method}{}",
                     last_line_detail(&stderr)
                 ),
-                "确认 hc core 正在运行（hc ls），并检查 hc core 的日志；失败时 crew 不会继续上岗",
+                "check that hc core is running (hc ls) and look at its log; crew does not start the staff member when this fails",
             ));
         }
     };
     serde_json::from_value(value).map_err(|e| {
         Error::external(
-            format!("hc terminal.run 的结果无法解析：{e}"),
-            "确认 hc 版本与 herdr-core 匹配；用 crew run <员工> --dry-run 查看请求后重试",
+            format!("cannot parse the hc terminal.run result: {e}"),
+            "check that the hc version matches herdr-core, see the request with crew run <staff> --dry-run, then retry",
         )
     })
 }
@@ -196,7 +196,7 @@ fn read_reply(
             continue;
         }
         let mut msg: Value = serde_json::from_str(text)
-            .map_err(|e| Failure::Protocol(format!("{method} 的回复不是 JSON：{e}")))?;
+            .map_err(|e| Failure::Protocol(format!("the reply to {method} is not JSON: {e}")))?;
         if msg.get("id").and_then(Value::as_u64) != Some(id) {
             continue;
         }
@@ -221,7 +221,9 @@ fn read_reply(
         }
         return match msg.get_mut("result") {
             Some(result) => Ok(result.take()),
-            None => Err(Failure::Protocol(format!("{method} 的回复缺少 result"))),
+            None => Err(Failure::Protocol(format!(
+                "the reply to {method} has no result"
+            ))),
         };
     }
 }

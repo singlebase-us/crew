@@ -126,7 +126,7 @@ impl Memory {
         match std::fs::read_to_string(path) {
             Ok(text) => Self::parse(&text).map_err(|e| e.context(path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(Error::io("read", path, e, "check file permissions")),
+            Err(e) => Err(Error::io("read", path, e, "check permissions on the file")),
         }
     }
 
@@ -205,7 +205,7 @@ impl Memory {
         }
         if q.chars > TOTAL_MAX_CHARS {
             out.push(Error::refused(
-                format!("memory totals {} characters, over the limit of {TOTAL_MAX_CHARS}", q.chars),
+                format!("memory would total {} characters across all entries, over the limit of {TOTAL_MAX_CHARS}", q.chars),
                 "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long ones",
             ));
         }

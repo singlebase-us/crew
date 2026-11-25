@@ -57,7 +57,7 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
 /// 名字和配置都用 JSON 写出，JSON 是合法的 JS 字面量，不需要另做转义。
 pub fn extension_source(staff: &StaffName, servers: &[ResolvedServer]) -> Result<String> {
     let mut out = format!(
-        "// crew 为员工 {staff} 生成的额外 MCP 扩展：每次上岗重写，不要手改。\nexport default function (pi) {{\n"
+        "// extra MCP extension crew generated for staff member {staff}: rewritten on every start, do not edit by hand.\nexport default function (pi) {{\n"
     );
     for server in servers {
         let name = json(&server.name)?;
@@ -90,8 +90,8 @@ pub fn write_extension(
 fn json(value: &impl serde::Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|e| {
         Error::invalid(
-            format!("MCP 配置序列化失败：{e}"),
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            format!("failed to serialize the MCP config: {e}"),
+            "this is an internal crew error; report it with the command that triggered it",
         )
     })
 }
@@ -286,7 +286,7 @@ mod tests {
         let source = extension_source(&staff, &servers()).unwrap();
         assert_eq!(
             source,
-            "// crew 为员工 fe-dev 生成的额外 MCP 扩展：每次上岗重写，不要手改。\n\
+            "// extra MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
              export default function (pi) {\n  \
              pi.registerMcpServer(\"kanzo\", {\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"],\"env\":{\"KANZO_DB\":\"/d/k.db\"}});\n  \
              pi.registerMcpServer(\"jira\", {\"url\":\"https://j.example/mcp\",\"headers\":{\"X-Token\":\"${JIRA_TOKEN}\"}});\n\

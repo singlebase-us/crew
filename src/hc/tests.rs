@@ -444,7 +444,11 @@ fn connect_rpc_error_maps_to_external_with_hc_hint() {
 fn connect_exit_before_reply_maps_to_external() {
     let err = connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_EXIT", "5")]).unwrap_err();
     assert_eq!(err.exit_code(), 3);
-    assert!(err.message().contains("退出码 5"), "{}", err.message());
+    assert!(
+        err.message().contains("exited with code 5"),
+        "{}",
+        err.message()
+    );
     assert!(err.message().contains("forced exit 5"), "{}", err.message());
 
     let err =

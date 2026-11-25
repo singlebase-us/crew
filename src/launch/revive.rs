@@ -99,8 +99,12 @@ impl Report {
             return None;
         }
         let names: Vec<&str> = failed.iter().map(|e| e.instance.as_str()).collect();
-        let message = format!("{} 个员工没有恢复：{}", failed.len(), names.join("、"));
-        let hint = "按上面每一条的提示处理；找不到会话的用 crew run 新开";
+        let message = format!(
+            "{} staff members were not revived: {}",
+            failed.len(),
+            names.join(", ")
+        );
+        let hint = "work through the hint on each line above; for the ones with no session, start a new one with crew run";
         Some(
             if failed
                 .iter()
@@ -118,8 +122,8 @@ impl Report {
 pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Report> {
     let user_home = env.user_home.as_deref().ok_or_else(|| {
         Error::invalid(
-            "找不到用户 home，无法定位 agent 的会话文件",
-            "设置 HOME 后重试",
+            "cannot find the user home, so agent session files cannot be located",
+            "set HOME and retry",
         )
     })?;
     // 没有回报地址时一个都起不来，在调用 hc 之前就拒绝（同 crew run）。
@@ -128,8 +132,8 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
         && env.hc_terminal_id.is_none()
     {
         return Err(Error::refused(
-            "没有回报地址：未指定 --report-to，环境里也没有 HC_TERMINAL_ID",
-            "加 --report-to <hc 地址>，或在 hc 终端里运行 crew revive（自动取 $HC_TERMINAL_ID）",
+            "no report address: --report-to was not given and HC_TERMINAL_ID is not set",
+            "add --report-to <hc address>, or run crew revive inside an hc terminal (it reads $HC_TERMINAL_ID)",
         ));
     }
     let stopped = stopped_addresses(&hc::list_all_terminals()?);
@@ -153,8 +157,10 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
             .any(|e| &e.instance == name || &e.address == name)
         {
             return Err(Error::not_found(
-                format!("{name} 不是可恢复的员工终端（不在 stopped_by_restart 的 crew 终端里）"),
-                "不带参数运行 crew revive 查看可恢复的列表；已经恢复过的旧终端带 crew.revived label，不再列出",
+                format!(
+                    "{name} is not a revivable staff terminal (not a crew terminal with stopped_by_restart)"
+                ),
+                "run crew revive without arguments to list what can be revived; old terminals already revived carry the crew.revived label and are not listed again",
             ));
         }
     }
@@ -169,7 +175,7 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
     for entry in &mut entries {
         match entry.status {
             Status::Live => notes.push(format!(
-                "crew: {} 已在岗（hc 里有同名在线终端），跳过\nhint: 用 hc read {} 看它",
+                "crew: {} is already running (hc has a live terminal with this name), skipping\nhint: look at it with hc read {}",
                 entry.instance, entry.instance
             )),
             Status::Ready => start(home, env, opts, entry, &live, &mut notes),
@@ -286,12 +292,12 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
         }
         (_, None) => {
             let what = match &entry.session {
-                Some(id) => format!("{} 的会话文件 {id} 不存在", kind.name()),
-                None => "旧终端没有会话 ID（多半是 crew revive 上线之前上岗的）".to_owned(),
+                Some(id) => format!("the session file {id} for {} does not exist", kind.name()),
+                None => "the old terminal has no session ID (it most likely started before crew revive existed)".to_owned(),
             };
             entry.status = Status::NoSession;
             entry.error = Some(format!(
-                "{what}，无法接回\nhint: 用 crew run {} --cwd {} --name {} 新开",
+                "{what}, so it cannot be resumed\nhint: start a new one with crew run {} --cwd {} --name {}",
                 entry.staff, entry.cwd, entry.instance
             ));
             entry.error_kind = Some(ErrorKind::NotFound);
@@ -312,8 +318,8 @@ fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
     let path = home.staff(&name).profile_toml();
     if !path.is_file() {
         return Err(Error::not_found(
-            format!("员工 {name} 不存在（{}）", path.display()),
-            "用 crew staff 查看已有员工；归档了的员工不能恢复",
+            format!("staff {name} does not exist ({})", path.display()),
+            "list existing staff with crew staff; retired staff cannot be revived",
         ));
     }
     Ok(AgentKind::from(Profile::load(&path)?.agent))
@@ -354,7 +360,7 @@ fn start(
     notes.extend(plan.warnings.iter().cloned());
     if entry.resume == Some("last") {
         notes.push(format!(
-            "crew: {} 是 codex，按 cwd 和启动时间没找到会话文件，改用 codex resume --last（接回 {} 里最近的会话）",
+            "crew: {} runs codex and no session file matched its cwd and start time, so crew falls back to codex resume --last (the most recent session in {})",
             entry.instance, entry.cwd
         ));
     }
@@ -386,14 +392,14 @@ fn start(
             entry.new_address = Some(outcome.address.clone());
             if outcome.sent == Some(false) {
                 notes.push(format!(
-                    "crew: hc 报告 {} 的首条消息没有送达；先 hc read {} 看员工的屏幕，不要盲目重发",
+                    "crew: hc reported that the first message to {} was not delivered; look at the staff member's screen with hc read {} before resending blindly",
                     entry.instance, outcome.address
                 ));
             }
             // 打不上只警告：新员工已经在岗，下次 revive 会因同名在线而跳过旧终端。
             if let Err(e) = hc::set_labels(&entry.address, &[(REVIVED_LABEL, &outcome.address)]) {
                 notes.push(format!(
-                    "crew: 给旧终端 {} 打 {REVIVED_LABEL} 失败：{}\nhint: 手工运行 hc label {} {REVIVED_LABEL}={}",
+                    "crew: failed to label the old terminal {} with {REVIVED_LABEL}: {}\nhint: run hc label {} {REVIVED_LABEL}={} by hand",
                     entry.address,
                     e.message(),
                     entry.address,

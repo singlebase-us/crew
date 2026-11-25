@@ -405,7 +405,7 @@ fn unavailable_staff_refused_no_hc_call() {
     std::fs::write(task_path(&sb), TASK).unwrap();
     let out = crew(&sb, &[]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("不可用"), "{}", out.stderr);
+    assert!(out.stderr.contains("is not available"), "{}", out.stderr);
     assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
 
@@ -428,7 +428,7 @@ fn over_cap_refused() {
     );
     let out = crew(&sb, &[]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("「你的档案」"), "{}", out.stderr);
+    assert!(out.stderr.contains("你的档案"), "{}", out.stderr);
     assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
 
@@ -689,7 +689,7 @@ fn interactive_unavailable_staff_refused() {
     sb.set_env("FAKE_AGENT_NO_WAIT", "1");
     let out = sb.run(&["run", "fe-dev"]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("不可用"), "{}", out.stderr);
+    assert!(out.stderr.contains("is not available"), "{}", out.stderr);
     assert!(!agent_log(&sb).exists());
 }
 
@@ -727,7 +727,7 @@ fn extra_mcp_pi_extension() {
     // 私有的 notes 自动带上，引用的 kanzo 来自共享池，没引用的 unused 不出现。
     assert_eq!(
         std::fs::read_to_string(&ext).unwrap(),
-        "// crew 为员工 fe-dev 生成的额外 MCP 扩展：每次上岗重写，不要手改。\n\
+        "// extra MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
          export default function (pi) {\n  \
          pi.registerMcpServer(\"notes\", {\"url\":\"https://n.example/mcp\"});\n  \
          pi.registerMcpServer(\"kanzo\", {\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"]});\n\

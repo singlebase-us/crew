@@ -105,15 +105,15 @@ pub fn check_cmdline_budget(
     }
     let hint = match kind {
         AgentKind::Codex => {
-            "在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试"
+            "run this staff member under WSL2, or trim its memory, handoff (crew mem, the handoff file), PROFILE.md or the task file and retry"
         }
         AgentKind::Pi | AgentKind::Claude => {
-            "减少这名员工的 MCP 服务器或 skill、缩短任务文件后重试，或在 WSL2 里运行"
+            "cut some MCP servers or skills for this staff member, shorten the task file, or run it under WSL2"
         }
     };
     Err(Error::refused(
         format!(
-            "员工 {staff} 在原生 Windows 上的启动命令行有 {total} 个 UTF-16 码元，超过预算 {WINDOWS_CMDLINE_BUDGET}（系统提示 {}、首条消息 {}、MCP 配置 {}、其他 {}），超出 {}",
+            "launch command line for staff {staff} is {total} UTF-16 units on native Windows, over the budget of {WINDOWS_CMDLINE_BUDGET} (system prompt {}, first message {}, MCP config {}, other {}), too long by {}",
             size.system_prompt,
             size.first_message,
             size.mcp,
@@ -223,7 +223,7 @@ mod tests {
             assert_eq!(
                 err.message(),
                 format!(
-                    "员工 fe-dev 在原生 Windows 上的启动命令行有 {total} 个 UTF-16 码元，超过预算 30000（系统提示 55、首条消息 30004、MCP 配置 33、其他 26），超出 {}",
+                    "launch command line for staff fe-dev is {total} UTF-16 units on native Windows, over the budget of 30000 (system prompt 55, first message 30004, MCP config 33, other 26), too long by {}",
                     total - WINDOWS_CMDLINE_BUDGET
                 )
             );
@@ -233,7 +233,7 @@ mod tests {
             if kind == AgentKind::Codex {
                 assert!(hint.contains("crew mem"), "{hint}");
             } else {
-                assert!(hint.contains("MCP 服务器或 skill"), "{hint}");
+                assert!(hint.contains("MCP servers or skills"), "{hint}");
             }
         }
     }
@@ -295,14 +295,14 @@ mod tests {
         assert_eq!(err.exit_code(), 1);
         assert!(
             err.message()
-                .contains(&format!("系统提示 {}", size.system_prompt)),
+                .contains(&format!("system prompt {}", size.system_prompt)),
             "{}",
             err.message()
         );
         assert!(!err.message().contains(secret_like), "不回显系统提示");
         assert_eq!(
             err.hint(),
-            "在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试"
+            "run this staff member under WSL2, or trim its memory, handoff (crew mem, the handoff file), PROFILE.md or the task file and retry"
         );
     }
 }

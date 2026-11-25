@@ -81,10 +81,10 @@ pub fn load_protocol(home: &CrewHome) -> Result<String> {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BUILTIN_PROTOCOL.to_owned()),
         Err(e) => Err(Error::io(
-            "读取",
+            "read",
             &path,
             e,
-            "检查规程覆盖文件的权限，或删除它以使用内置规程",
+            "check the permissions on the protocol override file, or delete it to use the built-in protocol",
         )),
     }
 }
@@ -162,7 +162,7 @@ pub fn system_prompt(input: &Input) -> Result<String> {
         if chars > section.max {
             return Err(Error::refused(
                 format!(
-                    "系统提示的「{}」段有 {chars} 字，超过上限 {} 字，拒绝启动",
+                    "the {} section of the system prompt has {chars} characters, over the limit of {} characters, so launch is refused",
                     section.name, section.max
                 ),
                 section_hint(section.name, input),
@@ -177,9 +177,9 @@ pub fn system_prompt(input: &Input) -> Result<String> {
         .join("\n");
     let sizes = sections
         .iter()
-        .map(|s| format!("{} {} 字", s.name, s.chars))
+        .map(|s| format!("{} {} chars", s.name, s.chars))
         .collect::<Vec<_>>()
-        .join("、");
+        .join(", ");
     check_total(&text, &sizes)?;
     Ok(text)
 }
@@ -191,10 +191,10 @@ fn check_total(text: &str, sizes: &str) -> Result<()> {
     if chars > TOTAL_MAX_CHARS || text.len() > TOTAL_MAX_BYTES {
         return Err(Error::refused(
             format!(
-                "系统提示共 {chars} 字 / {} 字节，超过上限 {TOTAL_MAX_CHARS} 字 / {TOTAL_MAX_BYTES} 字节（{sizes}），拒绝启动",
+                "the system prompt is {chars} characters / {} bytes in total, over the limit of {TOTAL_MAX_CHARS} characters / {TOTAL_MAX_BYTES} bytes ({sizes}), so launch is refused",
                 text.len()
             ),
-            "精简最长的一段：PROFILE.md、记忆（crew mem <员工> retire）或交接",
+            "trim the longest section: PROFILE.md, memory (crew mem <staff> retire) or the handoff",
         ));
     }
     Ok(())
@@ -204,7 +204,7 @@ fn check_total(text: &str, sizes: &str) -> Result<()> {
 /// 全文超过 16000 字时只给路径。固定的中文首行也避免正文以 `-`、`@` 开头被 agent 当成参数。
 pub fn first_message(task_path: &Path, task_text: &str) -> Result<String> {
     let path = std::path::absolute(task_path)
-        .map_err(|e| Error::io("解析路径", task_path, e, "改用任务文件的绝对路径"))?;
+        .map_err(|e| Error::io("resolve", task_path, e, "use the task file's absolute path"))?;
     let head = format!("任务文件：{}", path.display());
     let body = task_text.trim();
     let chars = body.chars().count();
@@ -277,11 +277,12 @@ fn section_hint(name: &str, input: &Input) -> String {
     let staff = input.vars.staff;
     match name {
         "成员规程" => {
-            "精简规程覆盖文件 <CREW_HOME>/protocol.md，或删除它以使用内置规程".to_owned()
+            "trim the protocol override file <CREW_HOME>/protocol.md, or delete it to use the built-in protocol"
+                .to_owned()
         }
-        "你的档案" => format!("精简员工 {staff} 的 PROFILE.md"),
-        "你的记忆" => format!("用 crew mem {staff} retire <id> 退役过时的条目"),
-        _ => format!("用 crew handoff {staff} 重写一份更短的交接"),
+        "你的档案" => format!("trim PROFILE.md for staff {staff}"),
+        "你的记忆" => format!("retire outdated entries with crew mem {staff} retire <id>"),
+        _ => format!("rewrite a shorter handoff with crew handoff {staff}"),
     }
 }
 
@@ -315,12 +316,12 @@ fn render(template: &str, vars: &Vars) -> Result<String> {
             .iter()
             .map(|n| format!("{{{n}}}"))
             .collect::<Vec<_>>()
-            .join("、");
+            .join(", ");
         return Err(Error::invalid(
-            format!("成员规程模板含未知占位符 {names}"),
+            format!("the member protocol template has unknown placeholders {names}"),
             format!(
-                "只能使用 {}；检查 <CREW_HOME>/protocol.md",
-                PLACEHOLDERS.map(|p| format!("{{{p}}}")).join("、")
+                "only these may be used: {}; check <CREW_HOME>/protocol.md",
+                PLACEHOLDERS.map(|p| format!("{{{p}}}")).join(", ")
             ),
         ));
     }

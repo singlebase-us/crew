@@ -191,19 +191,19 @@ fn over_cap_names_section() {
     f.profile = "字".repeat(PROFILE_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
-    assert!(err.message().contains("「你的档案」"), "{}", err.message());
+    assert!(err.message().contains("你的档案"), "{}", err.message());
     assert!(err.message().contains("6001"), "{}", err.message());
     assert!(err.hint().contains("PROFILE.md"), "{}", err.hint());
 
     let mut f = Fixture::new();
     f.handoff.as_mut().unwrap().body = "字".repeat(HANDOFF_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("「上次交接」"), "{}", err.message());
+    assert!(err.message().contains("上次交接"), "{}", err.message());
 
     let mut f = Fixture::new();
     f.protocol = "字".repeat(PROTOCOL_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("「成员规程」"), "{}", err.message());
+    assert!(err.message().contains("成员规程"), "{}", err.message());
 
     // 记忆段按条目正文计字：写满 Q5 额度（40 条共 6000 字）不算超，格式开销不计。
     let mut f = Fixture::new();
@@ -216,24 +216,25 @@ fn over_cap_names_section() {
     assert!(text.contains("- [0027] "), "{text}");
     f.memory.entries[0].text.push('字');
     let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("「你的记忆」"), "{}", err.message());
+    assert!(err.message().contains("你的记忆"), "{}", err.message());
     assert!(err.hint().contains("retire"), "{}", err.hint());
 
     // 每段都在上限内时合计到不了总上限，总长检查是兜底，直接测它。
     assert!(check_total(&"字".repeat(TOTAL_MAX_CHARS), "").is_ok());
-    let err = check_total(&"字".repeat(TOTAL_MAX_CHARS + 1), "你的档案 6000 字").unwrap_err();
+    let err = check_total(&"字".repeat(TOTAL_MAX_CHARS + 1), "你的档案 6000 chars").unwrap_err();
     assert!(
-        err.message().contains("系统提示共 24001 字"),
+        err.message()
+            .contains("the system prompt is 24001 characters"),
         "{}",
         err.message()
     );
     assert!(
-        err.message().contains("你的档案 6000 字"),
+        err.message().contains("你的档案 6000 chars"),
         "{}",
         err.message()
     );
     let err = check_total(&"😀".repeat(TOTAL_MAX_BYTES / 4 + 1), "").unwrap_err();
-    assert!(err.message().contains("字节"), "{}", err.message());
+    assert!(err.message().contains("bytes"), "{}", err.message());
 }
 
 #[test]

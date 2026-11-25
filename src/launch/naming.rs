@@ -61,8 +61,8 @@ pub(super) fn check_name(name: &str) -> Result<String> {
         Ok(name.to_owned())
     } else {
         Err(Error::invalid(
-            format!("实例名 {name:?} 不合法"),
-            "hc 终端名只能是 1–32 个小写字母、数字、- 和 _",
+            format!("invalid instance name {name:?}"),
+            "an hc terminal name may only use 1–32 lowercase letters, digits, - and _",
         ))
     }
 }

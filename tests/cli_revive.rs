@@ -477,7 +477,7 @@ fn live_same_name_skipped() {
     let out = sb.run(&["revive", "--all", "--report-to", REPORT_TO, "--json"]);
     out.assert_code(0);
     assert_eq!(out.json()["terminals"][0]["status"], "live");
-    assert!(out.stderr.contains("已在岗"), "{}", out.stderr);
+    assert!(out.stderr.contains("already running"), "{}", out.stderr);
     assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     assert_eq!(hc_calls(&sb), discovery_calls(&[OLD]));
 }

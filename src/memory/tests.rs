@@ -184,7 +184,7 @@ fn total_and_count_limits_reported() {
         .collect();
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert!(messages[0].contains("entries"));
-    assert!(messages[1].contains("totals"));
+    assert!(messages[1].contains("would total"));
 }
 
 #[test]

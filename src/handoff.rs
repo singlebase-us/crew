@@ -85,7 +85,7 @@ pub fn extract_section(text: &str) -> Result<String> {
         if saw_level_two {
             return Err(Error::invalid(
                 "source text has ## headings but no handoff section",
-                "add a handoff section to the source text; the section heading and the clear marker come from the member protocol",
+                "check the member protocol for the handoff section heading and the clear marker",
             ));
         }
         return Ok(text.trim().to_owned());

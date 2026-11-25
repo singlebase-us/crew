@@ -190,7 +190,7 @@ fn codex_note_mentions_budget_only_on_windows() {
     assert_eq!(
         windows,
         format!(
-            "{}；原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限",
+            "{}; on native Windows, launch is refused when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit",
             AgentKind::Codex.base_note()
         )
     );
