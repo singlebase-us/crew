@@ -5,13 +5,15 @@
 //
 // verify-crew 的 lint 旅程靠 `dialog[open] h2` 读标题、按「打开 bob」定位。
 
+import type { Deferred } from "../api/client";
 import { useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import type { LintFinding } from "../api/types";
+import { FailureText } from "../widgets/Failure";
 
 export interface LintDialogProps {
   findings: LintFinding[] | null;
-  error: string | null;
+  error: Deferred | null;
   /** 当前项目里可见的员工名：决定哪些问题能跳转。 */
   staffNames: string[];
   onOpenStaff: (name: string) => void;
@@ -44,7 +46,7 @@ export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }
       }
     >
       {error !== null ? (
-        <p>{error}</p>
+        <FailureText failure={error} />
       ) : (
         <div className="lint-list">
           <p className="muted">{t("dialogs.lint_lead", { n: findings?.length ?? 0 })}</p>

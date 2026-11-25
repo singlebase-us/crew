@@ -4,12 +4,13 @@
 // 让「已撤销」与新的那一行自己出现。
 
 import { useState } from "react";
-import { explain } from "../api/client";
+import type { Deferred } from "../api/client";
 import { api } from "../api/endpoints";
 import type { LogRecord } from "../api/types";
 import { useAsync } from "../hooks";
 import { useT } from "../i18n/I18nProvider";
 import type { Key } from "../i18n/messages";
+import { FailureText } from "../widgets/Failure";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 
@@ -39,7 +40,7 @@ export function LogTab({ name, onChanged }: LogTabProps) {
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const log = useAsync((signal) => api.memory.log(name, LOG_LIMIT, signal), `memory-log:${name}`);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Deferred | null>(null);
 
   const rows = [...(log.data ?? [])].reverse();
 
@@ -61,16 +62,12 @@ export function LogTab({ name, onChanged }: LogTabProps) {
       log.reload();
       onChanged?.();
     } catch (err) {
-      const info = explain(err, t);
-      setFailure(
-        info.hint === ""
-          ? info.message
-          : t("common.error_with_hint", { message: info.message, hint: info.hint }),
-      );
+      // 存原始错误，弹层里按当时的语言展开（和其它失败提示一样走 FailureText）。
+      setFailure({ err });
     }
   };
 
-  if (log.error !== null) return <p className="finding err">{log.error}</p>;
+  if (log.error !== null) return <FailureText failure={log.error} />;
   if (log.loading && log.data === null) return <p className="muted">{t("common.loading")}</p>;
 
   return (
@@ -130,7 +127,7 @@ export function LogTab({ name, onChanged }: LogTabProps) {
             </button>
           }
         >
-          <p className="finding err">{failure}</p>
+          <FailureText failure={failure} />
         </Modal>
       )}
 

@@ -1,15 +1,18 @@
 // 几个共用的小 hook：请求状态、hash 路由、轮询。不引状态库（PLAN §4.14）。
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { explain, type Reply } from "./api/client";
-import { useT } from "./i18n/I18nProvider";
+import type { Deferred, Reply } from "./api/client";
 
-/** 一次请求的状态。`error` 是给人看的「出了什么问题（提示：下一步）」。 */
+/** 一次请求的状态。 */
 export interface Async<T> {
   data: T | null;
   /** GET 回来的 `ETag`，写操作时当 `If-Match`。 */
   etag: string | null;
-  error: string | null;
+  /**
+   * 原始错误（`Deferred`），不存拼好的文案：渲染时按**当时**的界面语言展开，
+   * 换语言后已经显示的错误也跟着变。展开方式是 `resolve()` / `FailureText`。
+   */
+  error: Deferred | null;
   loading: boolean;
   reload: () => void;
   /** 写操作成功后把新数据塞回去，不重新请求。只对发起时的 key 生效。 */
@@ -24,7 +27,7 @@ interface Snapshot<T> {
   key: string;
   data: T | null;
   etag: string | null;
-  error: string | null;
+  error: Deferred | null;
   loading: boolean;
 }
 
@@ -51,12 +54,6 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
   const [nonce, setNonce] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
-  // 错误文案按「收到响应那一刻」的界面语言拼好存进 state：换语言不会重跑请求，
-  // 已经显示的错误保持原语言直到下一次载入（见报告的风险项）。所以这里用 ref 读 t，
-  // 不把它放进 effect 的依赖，免得换语言触发一轮重新请求。
-  const t = useT();
-  const tRef = useRef(t);
-  tRef.current = t;
 
   useEffect(() => {
     const fn = loadRef.current;
@@ -81,12 +78,11 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
       },
       (err: unknown) => {
         if (aborted()) return;
-        const { message, hint } = explain(err, tRef.current);
         setState((prev) => ({
           key,
           data: sameKey(prev) ? prev.data : null,
           etag: sameKey(prev) ? prev.etag : null,
-          error: hint ? tRef.current("common.error_with_hint", { message, hint }) : message,
+          error: { err },
           loading: false,
         }));
       },

@@ -5,6 +5,7 @@
 // 也不要求放弃未保存的修改。未保存检查只在切员工、归档、关页面时做
 // （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
 
+import type { Deferred } from "../api/client";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
 import type { Key } from "../i18n/messages";
@@ -14,6 +15,7 @@ import { HandoffTab } from "./HandoffTab";
 import { LogTab } from "./LogTab";
 import { MemoryTab } from "./MemoryTab";
 import { ProfileTab } from "./ProfileTab";
+import { FailureText } from "../widgets/Failure";
 
 export type Tab = "profile" | "memory" | "log" | "handoff";
 
@@ -26,7 +28,7 @@ const TABS: { key: Tab; labelKey: Key }[] = [
 
 export interface StaffPageProps {
   detail: StaffDetail | null;
-  error: string | null;
+  error: Deferred | null;
   loading: boolean;
   meta: Meta | null;
   lint: LintFinding[];
@@ -48,7 +50,7 @@ export function StaffPage(props: StaffPageProps) {
     if (props.error !== null) {
       return (
         <div className="body">
-          <p>{props.error}</p>
+          <FailureText failure={props.error} />
         </div>
       );
     }
@@ -118,7 +120,7 @@ export function StaffPage(props: StaffPageProps) {
           </div>
         </div>
         <div className="meta">{meta}</div>
-        {props.error !== null ? <p className="finding err">{props.error}</p> : null}
+        {props.error !== null ? <FailureText failure={props.error} /> : null}
         <LintWarn findings={own} />
         <div className="tabs" role="tablist">
           {TABS.map((tab) => (

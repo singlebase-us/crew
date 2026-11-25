@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
-import type { Deferred } from "./api/client";
+import { describe, type Deferred } from "./api/client";
 import type {
   Instances,
   LintFinding,
@@ -14,7 +14,7 @@ import type {
   StaffSummary,
 } from "./api/types";
 import { useAsync, useInterval, useRoute } from "./hooks";
-import { useT } from "./i18n/I18nProvider";
+import { useLang, useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { InstancesPane } from "./shell/Instances";
@@ -37,6 +37,7 @@ export function App() {
   // 轮询失败只存原始错误：文案由 Instances 渲染时按当前语言展开，换语言既不会白跑一轮
   // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
+  const lang = useLang();
   const [route, go] = useRoute();
   const [theme, toggleTheme] = useTheme();
   const [search, setSearch] = useState("");
@@ -220,7 +221,9 @@ export function App() {
         onToggleTheme={toggleTheme}
       />
       {staff.error !== null ? (
-        <div className="banner">{t("common.staff_load_failed", { message: staff.error })}</div>
+        <div className="banner">
+          {t("common.staff_load_failed", { message: describe(staff.error, t, lang) })}
+        </div>
       ) : null}
       <div className="app">
         <aside>

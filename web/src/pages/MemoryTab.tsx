@@ -263,7 +263,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
         </div>
         <div id="mem-msg">
           {msg === null ? null : <FailureText failure={msg} />}
-          {memory.error === null ? null : <p className="finding err">{memory.error}</p>}
+          {memory.error === null ? null : <FailureText failure={memory.error} />}
         </div>
       </div>
 

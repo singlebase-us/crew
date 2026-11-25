@@ -14,6 +14,7 @@ import { useAsync } from "../hooks";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
+import { FailureText } from "../widgets/Failure";
 import { formFromDetail, profileEditBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
 
 export interface ProfileEditDialogProps {
@@ -128,7 +129,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
         </>
       }
     >
-      {detail.error !== null ? <p>{detail.error}</p> : null}
+      {detail.error !== null ? <FailureText failure={detail.error} /> : null}
       {data === null ? (
         detail.error === null ? <p className="muted">{t("common.loading")}</p> : null
       ) : (
