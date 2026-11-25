@@ -1,1 +1,46 @@
-{}
+{
+  "docs.clear_btn": "Clear…",
+  "docs.clear_done": "Handoff cleared (old content is in .prev.md)",
+  "docs.clear_message": "The current handoff is renamed to .prev.md (you can retrieve it there), and afterwards this project has no handoff. Continue?",
+  "docs.clear_ok_btn": "Clear",
+  "docs.clear_title": "Clear handoff",
+  "docs.conflict_help": "\"Reload\" discards your changes; use \"View diff\" to compare before deciding whether to overwrite.",
+  "docs.conflict_message": "{title} changed elsewhere (CLI or agent) after you opened it, so this save was not written.",
+  "docs.conflict_title": "Changed elsewhere",
+  "docs.count_chars": {
+    "one": "{n} character",
+    "other": "{n} characters"
+  },
+  "docs.count_chars_limit": {
+    "other": "{n} / {limit} characters"
+  },
+  "docs.diff_folded": {
+    "one": "{n} identical line folded",
+    "other": "{n} identical lines folded"
+  },
+  "docs.diff_summary": {
+    "one": "− latest version on disk, + your changes, {n} different line",
+    "other": "− latest version on disk, + your changes, {n} different lines"
+  },
+  "docs.diff_title": "View diff",
+  "docs.dirty_title": "Unsaved",
+  "docs.discard_confirm": "Unsaved changes in {labels}. Discard them?",
+  "docs.discard_mine_btn": "Discard my changes",
+  "docs.handoff_aria": "Handoff editor",
+  "docs.handoff_placeholder": "This project has no handoff yet. Type here; saving creates it.",
+  "docs.handoff_saved": "Handoff saved",
+  "docs.handoff_title": "Handoff",
+  "docs.keep_editing_btn": "Cancel (keep editing)",
+  "docs.link_open_denied": "Only http / https links can be opened",
+  "docs.link_title": "{href} (Ctrl/⌘+click to open)",
+  "docs.nothing_to_save": "Nothing to save",
+  "docs.overwrite_btn": "Overwrite with my version",
+  "docs.profile_aria": "PROFILE.md editor",
+  "docs.profile_placeholder": "No PROFILE.md yet. Type here; saving creates it.",
+  "docs.profile_saved": "PROFILE.md saved",
+  "docs.reloaded": "Loaded the latest version on disk",
+  "docs.task_done": "Done",
+  "docs.task_todo": "Not done",
+  "docs.view_diff_btn": "View diff…",
+  "docs.wikilink_title": "Open staff member {name}"
+}

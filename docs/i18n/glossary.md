@@ -25,6 +25,7 @@
 | 全局 / 项目专属 | global / project-scoped | `scope` 的取值不译 |
 | 固定 skill | pinned skill | |
 | 协作图 | Team flow | 页面标题；与代码里的 `flow` 一致 |
+| 工作路径 | active path | 图上高亮的那串父/子边；图例与边的 aria 必须同一说法 |
 | 消息连线 | message links | |
 | 动态 / 活动日志 | activity log | |
 | 根终端 / 组头 | root terminal | |
@@ -39,6 +40,7 @@
 | 切换运行位置（托盘） | Switch location | 托盘菜单项；也是 Rust 内置的英文缺省，两处必须一致（Q12 确认） |
 | 退出（托盘） | Quit | 同上 |
 | 提示：（标签） | Hint: | 网页标签首字母大写；CLI 里是 `hint: ` |
+| 问题（lint） | problem | 与 CLI 的 `lint found {n} problems` 一致，不用 issue |
 | Commander、skill、MCP、hc、herdr、agent、pi、claude、codex、lint | 不译 | |
 | 用户 | user | |
 
