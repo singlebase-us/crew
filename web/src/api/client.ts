@@ -113,6 +113,32 @@ export function explain(
   return { message: err instanceof Error ? err.message : String(err), hint: "", hintLang: "en" };
 }
 
+/**
+ * 界面要留到渲染时再展开的提示，两种形状：
+ *
+ * - `{ err }`：出错的原始对象（HttpError / NetworkError / 别的），渲染时再交给 `explain`；
+ * - `{ key }`：界面自己的校验提示（如「先写点东西」），参数留给渲染时的 `t`。
+ *
+ * 不存渲染好的字符串，切语言后已经显示的错误也会跟着变（review-w A3）。
+ */
+export type Deferred =
+  | { readonly err: unknown }
+  | { readonly key: Key; readonly params?: Params };
+
+/** 把 `Deferred` 按当前语言展开成 `Explained`。 */
+export function resolve(n: Deferred, t: Translate, lang: Lang): Explained {
+  if ("err" in n) return explain(n.err, t, lang);
+  return { message: t(n.key, n.params), hint: "", hintLang: lang };
+}
+
+/** 单行版本：有 hint 时拼成「出了什么问题（提示：下一步）」。 */
+export function describe(n: Deferred, t: Translate, lang: Lang): string {
+  const info = resolve(n, t, lang);
+  return info.hint === ""
+    ? info.message
+    : t("common.error_with_hint", { message: info.message, hint: info.hint });
+}
+
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   /** 请求体，会被 JSON 序列化；GET/DELETE 也可以带（归档要 `{confirm}`）。 */

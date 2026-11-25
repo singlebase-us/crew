@@ -4,6 +4,7 @@
 // 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-log`、`#flow-others`。
 
 import { useMemo, useState } from "react";
+import { describe } from "../api/client";
 import { useFlow } from "../flow/useFlow";
 import {
   LAYOUT_KEY,
@@ -56,8 +57,11 @@ export interface FlowPageProps {
 }
 
 export function FlowPage({ onOpenStaff }: FlowPageProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const { flow, error, activityError, loading } = useFlow();
+  // 轮询失败存的是原始错误，这里才按当前语言展开：切语言后横幅跟着变（review-w A3）。
+  const errorText = error === null ? null : describe(error, t, lang);
+  const activityErrorText = activityError === null ? null : describe(activityError, t, lang);
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
   const [mode, setMode] = useState<MessageMode>(() => stored(MESSAGE_MODE_KEY, parseMessageMode));
 
@@ -110,11 +114,11 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
           </button>
         ))}
       </div>
-      {error !== null ? (
+      {errorText !== null ? (
         <p className="banner" role="alert">
           {flow === null
-            ? t("flow.banner_read_failed", { error })
-            : t("flow.banner_refresh_failed", { error })}
+            ? t("flow.banner_read_failed", { error: errorText })
+            : t("flow.banner_refresh_failed", { error: errorText })}
         </p>
       ) : null}
       <div className="flow-graph">
@@ -133,7 +137,9 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
         <>
           <section className="flow-messages">
             {flow.activity === "disabled" ? <p className="muted">{t("flow.msg_hidden_disabled")}</p> : null}
-            {activityError !== null ? <p className="muted">{t("flow.error_messages_read_failed", { error: activityError })}</p> : null}
+            {activityErrorText !== null ? (
+              <p className="muted">{t("flow.error_messages_read_failed", { error: activityErrorText })}</p>
+            ) : null}
             {flow.activity === "ok" ? (
               <p className="faint">
                 {t(mode === "hover" ? "flow.msg_hint_hover" : "flow.msg_hint_all")}

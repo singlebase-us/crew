@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
-import { HttpError, explain, type Explained } from "../api/client";
+import { HttpError, explain, type Deferred, type Explained } from "../api/client";
 import { api } from "../api/endpoints";
 import type { Doc } from "../api/types";
 import { createEditor, lineSeparatorOf } from "../editor/markdown";
@@ -18,6 +18,7 @@ import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
 import { useDirty } from "./dirty";
+import { FailureText } from "./Failure";
 import { registerDocSaver } from "./docSave";
 
 export interface DocPaneProps {
@@ -67,8 +68,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [buf, setBuf] = useState("");
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [msg, setMsg] = useState<Failure | null>(null);
+  const [loadError, setLoadError] = useState<Deferred | null>(null);
+  const [msg, setMsg] = useState<Deferred | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<Failure | null>(null);
   const [diff, setDiff] = useState<{ latest: string } | null>(null);
@@ -90,8 +91,6 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   };
   // 载入只跟文档本身（kind / staff）走，不跟界面语言走：`t` 进 `load` 的依赖会让切语言时
   // 重新拉取磁盘正文，覆盖缓冲区并重建编辑器（未保存的编辑与撤销栈一起丢掉）。
-  const tRef = useRef(t);
-  tRef.current = t;
 
   const dirty = doc !== null && buf !== doc.text;
   useDirty(`document:${kind}:${staff}`, title, dirty);
@@ -126,12 +125,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setLoadError(null);
       return true;
     } catch (err) {
-      const info = explain(err, tRef.current);
-      setLoadError(
-        info.hint === ""
-          ? info.message
-          : tRef.current("common.error_with_hint", { message: info.message, hint: info.hint }),
-      );
+      setLoadError({ err });
       return false;
     }
   }, [fetchLatest, applyFresh]);
@@ -183,7 +177,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       if (err instanceof HttpError && err.conflict) {
         setConflict(explain(err, t, lang));
       } else {
-        setMsg(explain(err, t, lang));
+        setMsg({ err });
       }
     } finally {
       savingRef.current = false;
@@ -240,8 +234,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff({ latest: latest.doc.text });
       setConflict(null);
     } catch (err) {
-      const info = explain(err, t, lang);
-      setMsg(info);
+      setMsg({ err });
     }
   };
 
@@ -261,7 +254,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff(null);
       await saveRef.current();
     } catch (err) {
-      setMsg(explain(err, t, lang));
+      setMsg({ err });
     }
   };
 
@@ -284,7 +277,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       if (err instanceof HttpError && err.conflict) {
         setConflict(explain(err, t, lang));
       } else {
-        setMsg(explain(err, t, lang));
+        setMsg({ err });
       }
     }
   };
@@ -292,7 +285,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   if (loadError !== null) {
     return (
       <div className="doc-pane">
-        <p className="finding err">{loadError}</p>
+        <FailureText failure={loadError} />
       </div>
     );
   }
@@ -342,12 +335,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
         </button>
       </div>
       <div id={active ? "doc-msg" : undefined}>
-        {msg !== null ? (
-          <>
-            <p className="finding err">{msg.message}</p>
-            {hintNode(msg)}
-          </>
-        ) : null}
+        {msg === null ? null : <FailureText failure={msg} />}
       </div>
       <div className="cm-host" ref={hostRef} data-kind={kind} />
 

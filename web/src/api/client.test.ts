@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { explain, HttpError, NetworkError } from "./client.ts";
+import { describe, explain, HttpError, NetworkError, resolve } from "./client.ts";
 import { translate } from "../i18n/messages.ts";
 
 const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -64,4 +64,32 @@ test("不是 HttpError 也不是 NetworkError：没有 hint，标 en", () => {
   assert.equal(info.message, "boom");
   assert.equal(info.hint, "");
   assert.equal(info.hintLang, "en");
+});
+
+test("界面自己的校验提示：存 key，渲染时才取文案", () => {
+  const zhInfo = resolve({ key: "memory.add_empty" }, zh, "zh-CN");
+  assert.equal(zhInfo.message, translate("zh-CN", "memory.add_empty"));
+  assert.equal(zhInfo.hint, "");
+  assert.equal(zhInfo.hintLang, "zh-CN");
+});
+
+test("延迟的提示跟着界面语言走：同一个 state 换个 t 就换一段文字（review-w A3）", () => {
+  // 拿一个有英文译文的 key 证明「存 key、渲染时取文案」（错误类 key 目前还没有译文，
+  // 英文界面会回退成中文，看不出差别）。
+  const notice = { key: "shell.lang_switch_btn" } as const;
+  assert.equal(resolve(notice, zh, "zh-CN").message, translate("zh-CN", "shell.lang_switch_btn"));
+  assert.equal(resolve(notice, en, "en").message, translate("en", "shell.lang_switch_btn"));
+  assert.notEqual(
+    resolve(notice, zh, "zh-CN").message,
+    resolve(notice, en, "en").message,
+  );
+});
+
+test("describe 把 hint 拼成一行，和非延迟版本一致", () => {
+  const info = explain(new NetworkError("refused"), zh, "zh-CN");
+  assert.equal(
+    describe({ err: new NetworkError("refused") }, zh, "zh-CN"),
+    translate("zh-CN", "common.error_with_hint", { message: info.message, hint: info.hint }),
+  );
+  assert.equal(describe({ key: "memory.add_empty" }, zh, "zh-CN"), translate("zh-CN", "memory.add_empty"));
 });

@@ -4,7 +4,7 @@
 // 表示这条在当前项目会不会注入，标签一栏据此显示「本目录不注入」。
 
 import { useState, type ReactNode } from "react";
-import { HttpError, explain } from "../api/client";
+import { HttpError, describe, explain, type Deferred } from "../api/client";
 import type { Lang } from "../i18n/core";
 import { api } from "../api/endpoints";
 import type { MemoryRow, Meta, NewMemory } from "../api/types";
@@ -13,6 +13,7 @@ import { useLang, useT, type TFn } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { useDirty } from "../widgets/dirty";
+import { FailureText } from "../widgets/Failure";
 
 export interface MemoryTabProps {
   /** 员工名（`detail.name`）。 */
@@ -46,11 +47,11 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const memory = useAsync((signal) => api.memory.list(name, signal), `memory:${name}`);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Deferred | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [editing, setEditing] = useState<{ id: string; base: string } | null>(null);
   const [editText, setEditText] = useState("");
-  const [editMsg, setEditMsg] = useState<string | null>(null);
+  const [editMsg, setEditMsg] = useState<Deferred | null>(null);
 
   const [text, setText] = useState("");
   const [onlyProject, setOnlyProject] = useState(false);
@@ -80,12 +81,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     onChanged?.();
   };
 
-  const describe = (err: unknown): string => {
-    const info = explain(err, t, lang);
-    return info.hint === ""
-      ? info.message
-      : t("common.error_with_hint", { message: info.message, hint: info.hint });
-  };
+  /** 弹层内部要马上定稿的文案（notice）；页面上的提示走 `Deferred`，渲染时才展开。 */
+  const oneLine = (err: unknown): string => describe({ err }, t, lang);
 
   const conflictNotice = (title: string, err: HttpError): Notice => ({
     title,
@@ -99,7 +96,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const add = async () => {
     const trimmed = text.trim();
     if (trimmed === "") {
-      setMsg(t("memory.add_empty"));
+      setMsg({ key: "memory.add_empty" });
       return;
     }
     const body: NewMemory = { text: trimmed };
@@ -118,7 +115,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       setMsg(null);
       refresh();
     } catch (err) {
-      setMsg(describe(err));
+      setMsg({ err });
     }
   };
 
@@ -132,7 +129,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     if (editing === null) return;
     const trimmed = editText.trim();
     if (trimmed === "") {
-      setEditMsg(t("memory.edit_empty"));
+      setEditMsg({ key: "memory.edit_empty" });
       return;
     }
     try {
@@ -147,7 +144,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
         setNotice(conflictNotice(t("memory.conflict_title"), err));
         return;
       }
-      setEditMsg(describe(err));
+      setEditMsg({ err });
     }
   };
 
@@ -171,7 +168,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       }
       setNotice({
         title: t("memory.retire_failed_title"),
-        message: describe(err),
+        message: oneLine(err),
         hint: "",
         hintLang: lang,
         reload: false,
@@ -268,7 +265,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           {full ? t("memory.full_suffix") : ""}
         </div>
         <div id="mem-msg">
-          {msg === null ? null : <p className="finding err">{msg}</p>}
+          {msg === null ? null : <FailureText failure={msg} />}
           {memory.error === null ? null : <p className="finding err">{memory.error}</p>}
         </div>
       </div>
@@ -348,7 +345,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             />
             <span className="count">{`${chars(editText.trim())} / ${limits.entry}`}</span>
           </div>
-          {editMsg === null ? null : <p className="finding err">{editMsg}</p>}
+          {editMsg === null ? null : <FailureText failure={editMsg} />}
         </Modal>
       ) : null}
 

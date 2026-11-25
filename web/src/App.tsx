@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
-import { explain } from "./api/client";
+import type { Deferred } from "./api/client";
 import type {
   Instances,
   LintFinding,
@@ -34,11 +34,9 @@ import { hasDocSaver, saveDoc } from "./widgets/docSave";
 const INSTANCES_MS = 3000;
 
 export function App() {
-  // 轮询里的错误文案用 ref 读当前语言：不把 `t` 放进 `refreshInstances` 的依赖，
-  // 换语言就不会白跑一轮请求。
+  // 轮询失败只存原始错误：文案由 Instances 渲染时按当前语言展开，换语言既不会白跑一轮
+  // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
-  const tRef = useRef(t);
-  tRef.current = t;
   const [route, go] = useRoute();
   const [theme, toggleTheme] = useTheme();
   const [search, setSearch] = useState("");
@@ -60,7 +58,7 @@ export function App() {
   // 在岗实例每 3 秒刷新；失败时保留上一次的数据、只显示错误，下一次成功就把树画回来
   // （Instances 在 error 非空时暂时不画实例树，旧网页也是这样）。
   const [instances, setInstances] = useState<Instances | null>(null);
-  const [instancesError, setInstancesError] = useState<string | null>(null);
+  const [instancesError, setInstancesError] = useState<Deferred | null>(null);
   // 慢响应会跨过下一次轮询：上一次没回来就跳过这一轮，免得请求越堆越多。
   const instancesInFlight = useRef(false);
   const refreshInstances = useCallback(() => {
@@ -73,10 +71,7 @@ export function App() {
           setInstancesError(null);
         },
         (err: unknown) => {
-          const { message, hint } = explain(err, tRef.current);
-          setInstancesError(
-            hint ? tRef.current("common.error_with_hint", { message, hint }) : message,
-          );
+          setInstancesError({ err });
         },
       )
       .finally(() => {

@@ -7,9 +7,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
-import { HttpError, explain } from "../api/client";
+import { HttpError, type Deferred } from "../api/client";
 import type { FlowActivityReply, FlowGraphReply } from "../api/types";
-import { useT, type TFn } from "../i18n/I18nProvider";
 import { buildFlow, type ActivityState, type FlowGraph } from "./model.ts";
 
 export const GRAPH_MS = 3000;
@@ -18,16 +17,11 @@ export const ACTIVITY_MS = 5000;
 export interface FlowData {
   /** 第一次成功之前为 `null`。 */
   flow: FlowGraph | null;
-  /** `/api/flow/graph` 最近一次失败的原因；成功后清空。 */
-  error: string | null;
-  /** `/api/flow/activity` 最近一次失败的原因（404 不算错，记为 `disabled`）。 */
-  activityError: string | null;
+  /** `/api/flow/graph` 最近一次失败的原始错误；成功后清空。渲染时再按当前语言展开。 */
+  error: Deferred | null;
+  /** `/api/flow/activity` 最近一次失败的原始错误（404 不算错，记为 `disabled`）。 */
+  activityError: Deferred | null;
   loading: boolean;
-}
-
-function describe(err: unknown, t: TFn): string {
-  const { message, hint } = explain(err, t);
-  return hint ? t("common.error_with_hint", { message, hint }) : message;
 }
 
 const visible = (): boolean => document.visibilityState === "visible";
@@ -61,12 +55,11 @@ function busy(inFlight: { current: AbortSignal | null }): boolean {
 }
 
 export function useFlow(): FlowData {
-  const t = useT();
   const [graph, setGraph] = useState<FlowGraphReply | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Deferred | null>(null);
   const [activity, setActivity] = useState<FlowActivityReply | null>(null);
   const [activityState, setActivityState] = useState<ActivityState>("loading");
-  const [activityError, setActivityError] = useState<string | null>(null);
+  const [activityError, setActivityError] = useState<Deferred | null>(null);
   const [loading, setLoading] = useState(true);
 
   const graphInFlight = useRef<AbortSignal | null>(null);
@@ -82,14 +75,14 @@ export function useFlow(): FlowData {
           setError(null);
         },
         (err: unknown) => {
-          if (!signal.aborted) setError(describe(err, t));
+          if (!signal.aborted) setError({ err });
         },
       )
       .finally(() => {
         if (graphInFlight.current === signal) graphInFlight.current = null;
         if (!signal.aborted) setLoading(false);
       });
-  }, [t]);
+  }, []);
 
   // 404 = FL2 还没合并：这次进页面不再请求，免得每 5 秒在 console 里留一条 404。
   const activityOff = useRef(false);
@@ -116,13 +109,13 @@ export function useFlow(): FlowData {
             return;
           }
           setActivityState("error");
-          setActivityError(describe(err, t));
+          setActivityError({ err });
         },
       )
       .finally(() => {
         if (activityInFlight.current === signal) activityInFlight.current = null;
       });
-  }, [t]);
+  }, []);
 
   useVisiblePoll(refreshGraph, GRAPH_MS);
   useVisiblePoll(refreshActivity, ACTIVITY_MS);
