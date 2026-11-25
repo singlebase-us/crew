@@ -226,7 +226,7 @@ function dictionaryFixture() {
   // 测试文件里的字面量不该是 export 报给译员的落点（`where` 只在真实源码里找）。
   writeFileSync(join(root, "web/src/usage.test.ts"), 'const keys = ["common.add_btn"];\n');
   mkdirSync(join(root, "desktop/ui/src"), { recursive: true });
-  writeFileSync(join(root, "desktop/ui/src/usage.ts"), 'const keys = ["chooser.title"];\n');
+  writeFileSync(join(root, "desktop/ui/src/usage.ts"), 'const keys = ["chooser.title"];\nconst quit = "tray.quit_label";\n');
   return root;
 }
 
@@ -260,7 +260,7 @@ test("export: JSONL 字段齐全，--stale 只出没翻或过期的条目", () =
 
     const tray = runScript(root, "export", "--area", "tray");
     assert.equal(tray.status, 0, tray.stderr);
-    assert.equal(JSON.parse(tray.stdout).where, "");
+    assert.equal(JSON.parse(tray.stdout).where, "desktop/ui/src/usage.ts:2");
 
     // 有英文且已 stamp 的条目不进 --stale；没翻的仍然要出。
     writeFileSync(join(root, "web/src/i18n/en/common.json"), '{\n  "common.add_btn": "Add"\n}\n');
@@ -446,6 +446,29 @@ test("check: 分数型复数（n / 上限 单位）不能有 one，单位跟分�
     });
     assert.equal(webProblems(root).problems.length, 1);
     assert.match(webProblems(root).problems[0], /^web\/src\/i18n\/zh-CN：key common\.usage/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check: 托盘译文不能含控制字符（与 tray.rs 的 validate 同口径）", () => {
+  const root = dictionaryFixture();
+  const tray = join(root, "desktop/ui/src/i18n/zh-CN/tray.json");
+  try {
+    // 夹具里的正常译文放行。
+    assert.deepEqual(webProblems(root).problems, []);
+
+    // 制表符、U+0085（NEL）都是 Cc，Rust char::is_control 会拒绝。
+    for (const bad of ["退\t出", "退\u0085出"]) {
+      writeFileSync(tray, `${JSON.stringify({ "tray.quit_label": bad }, null, 2)}\n`);
+      assert.deepEqual(webProblems(root).problems, [
+        "desktop/ui/src/i18n/zh-CN：tray.quit_label 含控制字符，托盘菜单项不能有（外壳会拒绝整张托盘表）",
+      ]);
+    }
+
+    // 普通空格和全角字符不是控制字符。
+    writeFileSync(tray, `${JSON.stringify({ "tray.quit_label": "退出　crew" }, null, 2)}\n`);
+    assert.deepEqual(webProblems(root).problems, []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -80,6 +80,10 @@ pub struct Config {
     pub native: Spot,
     #[serde(default)]
     pub wsl: BTreeMap<String, Spot>,
+    /// The web page's last `crew-lang`, so the chooser and the tray start in
+    /// it before the page is open again (proposal §3.3.1).
+    #[serde(default)]
+    pub ui_lang: Option<String>,
 }
 
 impl Config {
@@ -1017,6 +1021,20 @@ mod tests {
             serde_json::from_str::<Config>("{}").unwrap(),
             Config::default()
         );
+    }
+
+    /// A config written before W6 has no `ui_lang`; it must still load as is.
+    #[test]
+    fn config_without_ui_lang_loads() {
+        let old = r#"{"last":{"kind":"native"},"native":{"exe":"","pinned":false,"found":"","workdir":"/w","path":""},"wsl":{}}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(c.ui_lang, None);
+        assert_eq!(c.native.workdir, "/w");
+        assert_eq!(c.last, Some(Location::Native));
+        let mut c = c;
+        c.ui_lang = Some("en".into());
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.ui_lang.as_deref(), Some("en"));
     }
 
     #[test]
