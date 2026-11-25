@@ -1,0 +1,226 @@
+//! `/api/staff/…` 的路由和招聘、改档案、存交接的处理函数（`Server` 的第二个 impl 块）。
+
+use super::Server;
+use super::body::{
+    BaseBody, ConfirmBody, EditBody, HireBody, NewMemoryBody, Req, TextBody, UndoBody,
+    UpdateMemoryBody, parse_body, parse_date, query_param, require_if_match,
+};
+use super::reply::{MARKDOWN, Reply, method_not_allowed};
+use crate::error::{Error, Result};
+use crate::infra::fsutil::StaffLock;
+use crate::infra::home::StaffName;
+use crate::manage::{self, ProfileEdit};
+use crate::memory::log::{self as memlog, Actor, Log};
+use crate::memory::{self, NewEntry};
+use crate::staff::hire::HireSpec;
+use crate::{handoff, infra::version, staff, view, view::markdown};
+use serde_json::{Value, json};
+
+impl Server {
+    pub(super) fn staff_route(&self, req: &Req<'_>, rest: &str) -> Result<Reply> {
+        use tiny_http::Method::{Delete, Get, Post, Put};
+        let mut parts = rest.split('/');
+        let name = StaffName::parse(parts.next().unwrap_or(""))?;
+        let sub: Vec<&str> = parts.collect();
+        let all = staff::available(&self.home, &self.project)?;
+        let entry = staff::find(&all, &name, &self.project)?;
+        let home = &self.home;
+        match (&req.method, sub.as_slice()) {
+            (Get, []) => {
+                let etag = version::of_file(&entry.paths.profile_toml())?;
+                Ok(Reply::json(&view::detail_json(home, &self.project, entry)?)?.etag(&etag))
+            }
+            (Put, []) => self.edit_profile(req, entry),
+            (Delete, []) => {
+                let body: ConfirmBody = parse_body(req.body)?;
+                if body.confirm != name.as_str() {
+                    return Err(Error::invalid(
+                        format!(
+                            "归档确认的名字 {:?} 与员工名 {name} 不一致，未归档",
+                            body.confirm
+                        ),
+                        "在确认框里完整输入员工名后再提交",
+                    ));
+                }
+                let target = manage::archive(home, &name)?;
+                Reply::json(
+                    &json!({ "name": name.as_str(), "archived_to": target.display().to_string() }),
+                )
+            }
+            (Get, ["memory"]) => {
+                Reply::json(&view::memory_json(&entry.memory, &self.project, true))
+            }
+            (Post, ["memory"]) => {
+                let body: NewMemoryBody = parse_body(req.body)?;
+                let new = NewEntry {
+                    text: body.text,
+                    project: body.project,
+                    source: body.source,
+                    created: memory::today(),
+                    until: body.until.as_deref().map(parse_date).transpose()?,
+                    pinned: body.pinned,
+                };
+                let applied = memory::add(home, &name, &Actor::Human, new)?;
+                Ok(Reply::json(&view::applied_json(&applied)?)?.status(201))
+            }
+            (Get, ["memory", "log"]) => {
+                let n = match query_param(req.query, "n") {
+                    Some(raw) => raw.parse::<usize>().map_err(|_| {
+                        Error::invalid(format!("n = {raw:?} 不是非负整数"), "n 写条数，0 表示全部")
+                    })?,
+                    None => 20,
+                };
+                let log = Log::load(&entry.paths.memory_log())?;
+                Reply::json(&view::memory_log_json(&log, n)?)
+            }
+            (Post, ["memory", "undo"]) => {
+                let body: UndoBody = parse_body(req.body)?;
+                let applied = memlog::undo(home, &name, &Actor::Human, body.op.as_deref())?;
+                Reply::json(&view::applied_json(&applied)?)
+            }
+            (Put, ["memory", id]) => {
+                let body: UpdateMemoryBody = parse_body(req.body)?;
+                let applied = memory::update_if(
+                    home,
+                    &name,
+                    &Actor::Human,
+                    id,
+                    &body.text,
+                    Some(&body.base),
+                )?;
+                Reply::json(&view::applied_json(&applied)?)
+            }
+            (Delete, ["memory", id]) => {
+                let body: BaseBody = parse_body(req.body)?;
+                let applied = memory::retire_if(home, &name, &Actor::Human, id, Some(&body.base))?;
+                Reply::json(&view::applied_json(&applied)?)
+            }
+            (Get, ["docs", "profile"]) => {
+                let text = staff::profile_md(entry)?;
+                let etag = version::of_file(&entry.paths.profile_md())?;
+                let shown = text.as_deref().unwrap_or("");
+                Ok(Reply::json(&json!({
+                    "text": shown,
+                    "html": markdown::render(shown),
+                    "exists": text.is_some(),
+                    "version": etag,
+                }))?
+                .etag(&etag))
+            }
+            (Put, ["docs", "profile"]) => {
+                let expected = require_if_match(req)?;
+                let body: TextBody = parse_body(req.body)?;
+                let etag = manage::save_profile_md(home, &name, &body.text, &expected)?;
+                Ok(
+                    Reply::json(&json!({ "version": etag, "chars": body.text.chars().count() }))?
+                        .etag(&etag),
+                )
+            }
+            (Get, ["docs", "handoff"]) => {
+                let path = entry.paths.handoff(self.project.key())?;
+                let current = handoff::load(&entry.paths, &self.project)?;
+                let etag = version::of_file(&path)?;
+                let text = current.as_ref().map(|h| h.body.as_str()).unwrap_or("");
+                Ok(Reply::json(&json!({
+                    "project": self.project.key(),
+                    "text": text,
+                    "html": markdown::render(text),
+                    "exists": current.is_some(),
+                    "version": etag,
+                }))?
+                .etag(&etag))
+            }
+            (Put, ["docs", "handoff"]) => {
+                let expected = require_if_match(req)?;
+                let body: TextBody = parse_body(req.body)?;
+                self.save_handoff(entry, &body.text, &expected)
+            }
+            (Delete, ["docs", "handoff"]) => {
+                let expected = require_if_match(req)?;
+                self.save_handoff(entry, "- 无", &expected)
+            }
+            (
+                _,
+                []
+                | ["memory"]
+                | ["memory", "log" | "undo"]
+                | ["memory", _]
+                | ["docs", "profile" | "handoff"],
+            ) => Ok(method_not_allowed(req)),
+            (Get, ["profile"]) => match staff::profile_md(entry)? {
+                Some(text) => Ok(Reply::text(MARKDOWN, &text)),
+                None => Err(Error::not_found(
+                    format!("员工 {name} 没有 PROFILE.md"),
+                    "用 crew hire 重新生成，或手工在员工目录里补上 PROFILE.md",
+                )),
+            },
+            (Get, ["handoff"]) => match view::handoff_text(entry, &self.project)? {
+                Some(text) => Ok(Reply::text(MARKDOWN, &text)),
+                None => Err(Error::not_found(
+                    format!("员工 {name} 在当前项目没有交接"),
+                    "员工下岗前用 crew handoff 保存交接后再来看",
+                )),
+            },
+            (_, ["profile" | "handoff"]) => Ok(method_not_allowed(req)),
+            _ => Err(Error::not_found(
+                format!("没有这个路径：/api/staff/{rest}"),
+                "员工接口见 docs/PLAN.md §4.6、§4.7",
+            )),
+        }
+    }
+
+    pub(super) fn hire(&self, req: &Req<'_>) -> Result<Reply> {
+        let body: HireBody = parse_body(req.body)?;
+        let spec = HireSpec {
+            name: StaffName::parse(&body.name)?,
+            agent: body.agent,
+            title: body.title,
+            scope: body.scope,
+            projects: body.projects,
+            model: body.model,
+            reviews_to: body.reviews_to,
+            skills: body.skills,
+            mcp: body.mcp,
+            args: body.args,
+        };
+        let hired = manage::hire_checked(&self.home, spec)?;
+        Ok(Reply::json(&view::hired_json(&hired))?.status(201))
+    }
+
+    fn edit_profile(&self, req: &Req<'_>, entry: &staff::Available) -> Result<Reply> {
+        let expected = require_if_match(req)?;
+        let body: EditBody = parse_body(req.body)?;
+        let name = entry.paths.name().clone();
+        let edit = ProfileEdit {
+            title: body.title,
+            model: body.model,
+            scope: body.scope,
+            projects: body.projects,
+            reviews_to: body.reviews_to,
+            skills: body.skills,
+            mcp: body.mcp,
+            args: body.args,
+        };
+        let profile = manage::edit_profile(&self.home, &name, edit, &expected)?;
+        // 改完后员工可能已不在当前项目可用（改了 scope / projects），详情照样按新 profile 返回。
+        let updated = staff::Available {
+            profile,
+            paths: entry.paths.clone(),
+            memory: entry.memory.clone(),
+        };
+        let etag = version::of_file(&entry.paths.profile_toml())?;
+        Ok(Reply::json(&view::detail_json(&self.home, &self.project, &updated)?)?.etag(&etag))
+    }
+
+    fn save_handoff(&self, entry: &staff::Available, text: &str, expected: &str) -> Result<Reply> {
+        let lock = StaffLock::acquire(&self.home, entry.paths.name())?;
+        let written = handoff::save_if(&entry.paths, &lock, &self.project, text, expected)?;
+        drop(lock);
+        let etag = version::of_file(&entry.paths.handoff(self.project.key())?)?;
+        let mut value = view::handoff_written_json(&written, self.project.key());
+        if let Value::Object(map) = &mut value {
+            map.insert("version".to_owned(), Value::String(etag.clone()));
+        }
+        Ok(Reply::json(&value)?.etag(&etag))
+    }
+}

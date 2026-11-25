@@ -1,0 +1,152 @@
+//! 请求一侧：已通过校验的请求、各接口的 JSON 请求体，以及请求体、`If-Match`、日期、查询参数的解析。
+
+use crate::error::{Error, Result};
+use crate::staff::profile::{Agent, Scope};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+/// 一个已通过安全校验的请求。
+pub(super) struct Req<'a> {
+    pub(super) method: tiny_http::Method,
+    pub(super) path: &'a str,
+    pub(super) query: &'a str,
+    pub(super) if_match: Option<String>,
+    pub(super) body: &'a [u8],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TextBody {
+    pub(super) text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BaseBody {
+    pub(super) base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ConfirmBody {
+    pub(super) confirm: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UndoBody {
+    #[serde(default)]
+    pub(super) op: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UpdateMemoryBody {
+    pub(super) text: String,
+    pub(super) base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NewMemoryBody {
+    pub(super) text: String,
+    #[serde(default)]
+    pub(super) project: Option<String>,
+    #[serde(default)]
+    pub(super) until: Option<String>,
+    #[serde(default)]
+    pub(super) source: Option<String>,
+    #[serde(default)]
+    pub(super) pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HireBody {
+    pub(super) name: String,
+    pub(super) agent: Agent,
+    pub(super) title: String,
+    #[serde(default = "global")]
+    pub(super) scope: Scope,
+    #[serde(default)]
+    pub(super) projects: Vec<String>,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) reviews_to: Option<String>,
+    #[serde(default)]
+    pub(super) skills: Vec<String>,
+    #[serde(default)]
+    pub(super) mcp: Vec<String>,
+    #[serde(default)]
+    pub(super) args: Vec<String>,
+}
+
+fn global() -> Scope {
+    Scope::Global
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EditBody {
+    pub(super) title: String,
+    pub(super) model: Option<String>,
+    pub(super) scope: Scope,
+    pub(super) projects: Vec<String>,
+    pub(super) reviews_to: Option<String>,
+    pub(super) skills: Vec<String>,
+    pub(super) mcp: Vec<String>,
+    pub(super) args: Vec<String>,
+}
+
+/// 解析 JSON 请求体；空请求体按 `{}` 处理。serde 的“类型不对”错误会回显字段值，
+/// 而字段值可能就是凭据，所以只报位置和缺失 / 多余的字段名。
+pub(super) fn parse_body<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
+    let raw = if raw.iter().all(u8::is_ascii_whitespace) {
+        b"{}".as_slice()
+    } else {
+        raw
+    };
+    serde_json::from_slice(raw).map_err(|e| {
+        let text = e.to_string();
+        let detail = if text.starts_with("unknown field") || text.starts_with("missing field") {
+            text.split(" at line").next().unwrap_or("").to_owned()
+        } else {
+            format!("第 {} 行第 {} 列附近格式或类型不对", e.line(), e.column())
+        };
+        Error::invalid(
+            format!("请求体 JSON 不合法：{detail}"),
+            "请求体字段见 docs/PLAN.md §4.7",
+        )
+    })
+}
+
+/// `If-Match` 去掉引号和弱校验前缀后的版本号；缺失时 428 由调用方映射。
+pub(super) fn require_if_match(req: &Req<'_>) -> Result<String> {
+    let raw = req.if_match.as_deref().map(str::trim).unwrap_or("");
+    let value = raw.strip_prefix("W/").unwrap_or(raw).trim_matches('"');
+    if value.is_empty() {
+        return Err(Error::usage(
+            MISSING_IF_MATCH,
+            "先 GET 拿到 ETag，编辑请求带上 If-Match: <ETag>；新建交接用 If-Match: \"absent\"",
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+pub(super) const MISSING_IF_MATCH: &str = "编辑请求缺少 If-Match（读取时拿到的版本号）";
+
+pub(super) fn parse_date(raw: &str) -> Result<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| {
+        Error::invalid(
+            format!("until = {raw:?} 不是 YYYY-MM-DD 格式的日期"),
+            "例如 2026-12-31；不设期限就留空",
+        )
+    })
+}
+
+pub(super) fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+}
