@@ -6,7 +6,7 @@
 
 | 中文源 | 英文译本 |
 |---|---|
-| `README.zh-CN.md`（T-D1 改名后） | `README.md` |
+| `README.zh-CN.md` | `README.md` |
 | `docs/comparison.md` | `docs/en/comparison.md` |
 | `docs/coding_agents/README.md`、`pi.md`、`claude.md`、`codex.md` | `docs/en/coding_agents/` 下的同名文件 |
 
@@ -23,8 +23,11 @@
    两个值是 `sha256sum docs/coding_agents/pi.md | cut -c1-12`（macOS 用 `shasum -a 256`）和 `git rev-parse --short HEAD`。
 
 2. 写法与术语按同目录的 `style.md`、`glossary.md`。代码块逐字不动，标题层级与数量不变，文内锚点换成英文源文件的 slug。
+
+   代码块里的中文可以译：在围栏起始行的**上一行紧挨着**（中间不能有空行）写 `<!-- i18n: translated-code -->`，`check` 对这个块只比起始行的 info（`mermaid`、`bash` 等）与块数，不比正文。标记只用于注释、占位符、示例数据、图中的标签；**命令、参数名、真实的 CLI 输出、agent 面向的中文字符串（例如系统提示里的 `## 成员规程`）照抄中文，不加标记**。标记只在译本里有效，源文件里出现会让 `check` 失败。
+
 3. 链到还没翻译的文档（如 `DESIGN.md`）时，路径写成从译本出发的相对路径，并在链接后加注 `(Chinese)`：从 `docs/en/comparison.md` 出发是 `[DESIGN](../../DESIGN.md) (Chinese)`。语言切换行（`[English](…) | 中文`）放在标题下面第一行。
-4. 跑 `node scripts/i18n.mjs check`：它查头部、源文件是否存在、相对链接与锚点能否解析、代码块与标题数是否同源文件一致，有问题 exit 1。
+4. 跑 `node scripts/i18n.mjs check`：它查头部、源文件是否存在、相对链接与锚点能否解析、代码块与标题数是否同源文件一致（带 `<!-- i18n: translated-code -->` 标记的块只比 info），有问题 exit 1。
 
 ## 源文件改了之后
 
