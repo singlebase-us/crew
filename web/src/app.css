@@ -7,6 +7,13 @@
   --radius: 5px; --row: 32px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+  /* 协作图（PLAN §4.16）：只从上面的主题变量派生，亮色自动跟随，不另造一套颜色。 */
+  --flow-node: var(--panel); --flow-node-root: var(--panel2); --flow-node-line: var(--line2);
+  --flow-edge: color-mix(in srgb, var(--faint) 75%, var(--bg)); --flow-lit: var(--w);
+  --flow-lane: color-mix(in srgb, var(--panel2) 70%, transparent);
+  --flow-msg-hot: var(--fg); --flow-msg-warm: var(--muted); --flow-msg-cold: var(--faint);
+  --flow-warn: var(--b); --flow-gone: var(--faint);
+  --flow-motion: 120ms ease-out;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -216,3 +223,127 @@ button.twisty:hover { color: var(--fg); }
 .row.grp.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 .row .kids { font-family: var(--mono); font-size: 11.5px; }
 
+
+/* == flow == 协作图（PLAN §4.16）：token 在 :root 的 --flow-*；坐标只走 SVG 属性。 */
+#flow.body { max-width: none; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 16px; }
+#flow.body > * { grid-column: 1 / -1; }
+#flow.body > h2 { grid-column: 1; margin: 0; }
+#flow.body > #flow-layout { grid-column: 2; }
+#flow-link.on { background: var(--panel2); border-color: var(--accent); }
+#flow-layout { display: inline-flex; }
+#flow-layout .btn { border-radius: 0; color: var(--muted); }
+#flow-layout .btn + .btn { margin-left: -1px; }
+#flow-layout .btn:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+#flow-layout .btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+#flow-layout .btn.on { color: var(--fg); background: var(--panel2); border-color: var(--line2); box-shadow: inset 0 -2px 0 var(--accent); }
+#flow .banner { margin: 12px 0 0; border: 1px solid var(--line2); border-left: 3px solid var(--flow-warn); border-radius: var(--radius); }
+
+/* 图区：不加框，画布直接铺在页面上；只在比可用宽度还宽时横向滚动。 */
+#flow .flow-graph { margin-top: 12px; overflow-x: auto; overflow-y: hidden; }
+#flow .flow-graph > p { margin: 0; min-height: 132px; display: grid; place-items: center; padding: 24px; text-align: center; border: 1px dashed var(--line2); border-radius: var(--radius); background: var(--panel); }
+#flow .flow-graph > p::before { content: "◇"; display: block; margin-bottom: 4px; font-size: 18px; color: var(--faint); }
+
+.flow-legend { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+.flow-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.flow-legend .st { font-size: 12px; }
+.flow-legend .swatch { overflow: visible; }
+.flow-legend .gone-box { fill: none; stroke: var(--flow-gone); stroke-dasharray: 3 2; }
+.flow-legend .edge-msg-sample { fill: none; stroke: var(--flow-msg-warm); stroke-width: 1.25; stroke-dasharray: 4 3; }
+.chip-sample { font-size: 10.5px; line-height: 14px; min-width: 18px; padding: 0 4px; text-align: center; border: 1px solid var(--line2); border-radius: 3px; }
+.chip-sample.warn { color: var(--flow-warn); border-color: var(--flow-warn); }
+.chip-sample.soft { color: var(--muted); }
+
+.flow-canvas { display: block; font-family: var(--ui); }
+.flow-canvas text { fill: var(--fg); }
+
+/* 节点 */
+.node .box { fill: var(--flow-node); stroke: var(--flow-node-line); stroke-width: 1; pointer-events: all; transition: stroke var(--flow-motion), fill var(--flow-motion); }
+.node.root .box { fill: var(--flow-node-root); }
+.node .rail { fill: var(--i); transition: fill var(--flow-motion); }
+.node .glyph { font-family: var(--mono); font-size: 12px; fill: var(--i); transition: fill var(--flow-motion); }
+.node[data-status="working"] .rail, .node[data-status="working"] .glyph { fill: var(--w); }
+.node[data-status="blocked"] .rail, .node[data-status="blocked"] .glyph { fill: var(--b); }
+.node[data-status="done"] .rail, .node[data-status="done"] .glyph { fill: var(--d); }
+.node[data-status="blocked"] .box { stroke: color-mix(in srgb, var(--b) 55%, var(--flow-node-line)); }
+.node.lit .box { stroke: var(--flow-lit); stroke-width: 1.5; }
+.node .name { font-size: 13px; font-weight: 600; }
+.node.root .name { font-weight: 500; }
+.node .name .tail { font-weight: 400; font-size: 11.5px; fill: var(--faint); }
+.node .addr { font-family: var(--mono); font-size: 11px; fill: var(--faint); }
+.node .sub { font-size: 11.5px; fill: var(--muted); }
+.node .sub .model { font-family: var(--mono); font-size: 11px; }
+.node.gone .box { fill: none; stroke: var(--flow-gone); stroke-dasharray: 4 3; }
+.node.gone .name, .node.gone .sub { fill: var(--flow-gone); }
+.node.gone .rail { opacity: .45; }
+.node[role="link"] { cursor: pointer; }
+.node[role="link"]:hover .box { fill: var(--panel2); stroke: var(--muted); }
+.node.lit[role="link"]:hover .box { stroke: var(--flow-lit); }
+.node:focus { outline: none; }
+.node:focus-visible .box { stroke: var(--accent); stroke-width: 2; }
+.node .chip rect { fill: var(--flow-node); stroke: var(--line2); }
+.node .chip text { font-size: 10.5px; fill: var(--muted); }
+.node .chip.warn rect { stroke: var(--flow-warn); }
+.node .chip.warn text { fill: var(--flow-warn); }
+
+/* 父子边：工作路径加粗换色；先画暗边后画亮边（FlowCanvas 排序）。 */
+.edge { fill: none; stroke: var(--flow-edge); stroke-width: 1.25; transition: stroke var(--flow-motion); }
+.edge.lit { stroke: var(--flow-lit); stroke-width: 2; }
+
+/* 阶段布局：泳道隔行底色 + 列标题。 */
+.lane { fill: none; }
+.lane.alt { fill: var(--flow-lane); }
+.col-mark { font-size: 11px; letter-spacing: .04em; fill: var(--faint) !important; }
+
+/* 消息连线（FL2）：虚线 + 箭头 + 次数胶囊；新近的更亮，90 秒内标「最近」。 */
+.edge.msg { stroke: none; }
+.edge.msg path { fill: none; stroke-width: 1.25; stroke-dasharray: 4 3; }
+.edge.msg .pill { stroke-width: 1; fill: var(--bg); }
+.edge.msg text { font-family: var(--mono); font-size: 10.5px; }
+.edge.msg.hot path, .edge.msg.hot .pill { stroke: var(--flow-msg-hot); }
+.edge.msg.hot path { stroke-width: 1.5; }
+.edge.msg.hot text { fill: var(--flow-msg-hot); }
+.edge.msg.warm path, .edge.msg.warm .pill { stroke: var(--flow-msg-warm); }
+.edge.msg.warm text { fill: var(--flow-msg-warm); }
+.edge.msg.cold path, .edge.msg.cold .pill { stroke: var(--flow-msg-cold); }
+.edge.msg.cold text { fill: var(--flow-msg-cold); }
+.arrow.hot path { fill: var(--flow-msg-hot); }
+.arrow.warm path { fill: var(--flow-msg-warm); }
+.arrow.cold path { fill: var(--flow-msg-cold); }
+
+/* 图下方三块：说明、活动日志、其他终端。标题与左栏 .sec 同一种小号大写。 */
+#flow .flow-messages p { margin: 6px 0 0; font-size: 12.5px; }
+#flow-log, #flow-others { margin-top: 20px; }
+#flow-log > h2, #flow-others > h2 { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+#flow-log > p, #flow-others > p { margin: 8px 0; font-size: 12.5px; }
+
+.flow-log { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.flow-log .entry { display: grid; grid-template-columns: 64px 52px 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.flow-log .entry:hover { background: var(--panel2); }
+.flow-log .ts, .flow-log .who, .flow-log .kind, .flow-log .tool, .flow-log .peer, .flow-log .rep { font-family: var(--mono); font-size: 12px; }
+.flow-log .ts { color: var(--faint); }
+.flow-log .who { color: var(--muted); }
+.flow-log .kind { color: var(--faint); text-align: center; }
+.flow-log .entry[data-kind="send"] .kind, .flow-log .entry[data-kind="recv"] .kind { color: var(--w); }
+.flow-log .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-log .hint { color: var(--muted); margin-left: 8px; }
+.flow-log .rep { color: var(--muted); padding: 0 6px; border: 1px solid var(--line2); border-radius: 8px; line-height: 16px; font-size: 11px; }
+.flow-log .rep.none { border: 0; padding: 0; }
+
+.flow-others { list-style: none; margin: 0; padding: 0; }
+.flow-others .row { cursor: default; padding: 0 8px; border-bottom: 1px solid var(--line); border-left: 0; font-size: 12.5px; }
+.flow-others .row.bad { border-left: 3px solid var(--flow-warn); padding-left: 5px; }
+.flow-others .glyph { width: 14px; text-align: center; color: var(--faint); font-family: var(--mono); }
+.flow-others .addr, .flow-others .parent { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.flow-others .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.flow-others .r { display: inline-flex; gap: 12px; color: var(--faint); font-size: 12px; min-width: 0; }
+.flow-others .where { overflow: hidden; text-overflow: ellipsis; }
+.flow-tag { flex: none; font-family: var(--mono); font-size: 11px; line-height: 16px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 3px; color: var(--muted); }
+.flow-tag.warn { font-family: var(--ui); color: var(--flow-warn); border-color: var(--flow-warn); }
+
+@media (prefers-reduced-motion: reduce) {
+  #flow *, #flow-link { transition: none !important; animation: none !important; }
+}
+@media (max-width: 760px) {
+  .flow-log .entry { grid-template-columns: 58px 46px 12px minmax(0, 1fr) auto; gap: 6px; }
+  .flow-others .where { display: none; }
+}
