@@ -46,7 +46,7 @@ pub fn launch(plan: &Plan) -> Result<Outcome> {
         Target::HcConnect(spec) => hc::run_connect(spec),
         Target::Foreground(_) => Err(Error::invalid(
             "a foreground interactive plan cannot go to hc",
-            "this is an internal crew error; report it with the command that triggered it",
+            crate::view::INTERNAL_HINT,
         )),
     };
     let result: RunResult = match started {
@@ -78,7 +78,7 @@ pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
     let Some((program, args)) = argv.split_first() else {
         return Err(Error::invalid(
             "the foreground argv is empty",
-            "this is an internal crew error; report it with the command that triggered it",
+            crate::view::INTERNAL_HINT,
         ));
     };
     let err = std::process::Command::new(program)
