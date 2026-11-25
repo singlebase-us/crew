@@ -11,6 +11,16 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import { tags as t } from "@lezer/highlight";
 import { MarkdownParser, type MarkdownExtension, type InlineContext } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
+import { SOURCE_LANG, isLang, translate, type Key, type Params } from "../i18n/core";
+
+/**
+ * 部件里的文案（title、aria-label）在这里取：部件在 `toDOM()` 时才造 DOM，
+ * 而编辑器不因换语言重建，所以按 `<html lang>`（`applyLang` 维护）现取当前语言。
+ */
+function tr(key: Key, params?: Params): string {
+  const tag = document.documentElement.lang;
+  return translate(isLang(tag) ? tag : SOURCE_LANG, key, params);
+}
 
 /** 员工名规则（与 serve 的 `#staff/<name>` 路由一致）：不合法的 `[[…]]` 按普通文字显示。 */
 export const STAFF_NAME_RE = /^[a-z][a-z0-9_-]{0,15}$/;
@@ -85,7 +95,15 @@ class WikiWidget extends WidgetType {
     return other.name === this.name && other.label === this.label;
   }
   override toDOM(): HTMLElement {
-    const a = el("a", { class: "wikilink cm-wikilink", href: `#staff/${this.name}`, title: `打开员工 ${this.name}` }, this.label);
+    const a = el(
+      "a",
+      {
+        class: "wikilink cm-wikilink",
+        href: `#staff/${this.name}`,
+        title: tr("docs.wikilink_title", { name: this.name }),
+      },
+      this.label,
+    );
     // mousedown 先拦掉，否则编辑器会把光标放进部件里（部件是 replace，没有位置）。
     a.addEventListener("mousedown", (e) => e.preventDefault());
     a.addEventListener("click", (e) => {
@@ -105,7 +123,11 @@ class CheckboxWidget extends WidgetType {
     return other.checked === this.checked;
   }
   override toDOM(view: EditorView): HTMLElement {
-    const box = el("input", { type: "checkbox", class: "cm-task", "aria-label": this.checked ? "已完成" : "未完成" });
+    const box = el("input", {
+      type: "checkbox",
+      class: "cm-task",
+      "aria-label": tr(this.checked ? "docs.task_done" : "docs.task_todo"),
+    });
     box.checked = this.checked;
     // 只读编辑器（例如查看别人的档案）里复选框不接事件：readOnly 只拦用户输入，
     // 拦不住我们自己 dispatch 的改动；disabled 顺带拦掉键盘空格（评审 E1）。
@@ -289,7 +311,7 @@ function buildDecorations(state: EditorState): DecorationSet {
             close.from,
             href === ""
               ? { class: "cm-link" }
-              : { class: "cm-link", "data-href": href, title: `${href}（Ctrl/⌘+点击打开）` },
+              : { class: "cm-link", "data-href": href, title: tr("docs.link_title", { href }) },
           );
           // 链接只显示文字：`[` `](` `)` 都藏掉；光标进来时露出标记。
           if (!touches(ref.from, ref.to)) {
@@ -417,7 +439,7 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
       e.preventDefault();
       const href = target.getAttribute("data-href") ?? "";
       if (isHttp(href)) window.open(href, "_blank", "noopener,noreferrer");
-      else notify?.("只能打开 http / https 链接", true);
+      else notify?.(tr("docs.link_open_denied"), true);
       return true;
     },
   });

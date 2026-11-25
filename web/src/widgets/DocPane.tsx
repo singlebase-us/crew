@@ -13,6 +13,7 @@ import { HttpError, explain } from "../api/client";
 import { api } from "../api/endpoints";
 import type { Doc } from "../api/types";
 import { createEditor, lineSeparatorOf } from "../editor/markdown";
+import { useT } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
@@ -37,18 +38,19 @@ function chars(text: string): number {
   return Array.from(text).length;
 }
 
+/**
+ * 每个面板的词典 key。标题不在这里：`PROFILE.md` 是文件名，不翻译；交接用 `docs.handoff_title`。
+ */
 const TEXT = {
   profile: {
-    title: "PROFILE.md",
-    aria: "PROFILE.md 编辑区",
-    placeholder: "还没有 PROFILE.md，直接输入，保存后创建。",
-    saved: "PROFILE.md 已保存",
+    ariaKey: "docs.profile_aria",
+    placeholderKey: "docs.profile_placeholder",
+    savedKey: "docs.profile_saved",
   },
   handoff: {
-    title: "交接",
-    aria: "交接编辑区",
-    placeholder: "当前项目还没有交接，直接输入，保存后新建。",
-    saved: "交接已保存",
+    ariaKey: "docs.handoff_aria",
+    placeholderKey: "docs.handoff_placeholder",
+    savedKey: "docs.handoff_saved",
   },
 } as const;
 
@@ -58,9 +60,11 @@ interface Failure {
 }
 
 export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps) {
+  const t = useT();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const text = TEXT[kind];
+  const title = kind === "profile" ? "PROFILE.md" : t("docs.handoff_title");
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [buf, setBuf] = useState("");
@@ -78,9 +82,16 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   const versionRef = useRef("");
   const viewRef = useRef<EditorView | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // 编辑器只建一次，placeholder / aria-label 在建立时取用。语言切换不重建编辑器：
+  // 重建会丢掉撤销栈，还会让编辑器显示 docRef 里的旧正文而 buffer 里是用户改过的文本。
+  const labelsRef = useRef<{ aria: string; placeholder: string }>({ aria: "", placeholder: "" });
+  labelsRef.current = {
+    aria: t(text.ariaKey),
+    placeholder: t(text.placeholderKey),
+  };
 
   const dirty = doc !== null && buf !== doc.text;
-  useDirty(`document:${kind}:${staff}`, text.title, dirty);
+  useDirty(`document:${kind}:${staff}`, title, dirty);
 
   const fetchLatest = useCallback(async (): Promise<{ doc: Doc; etag: string | null }> => {
     const reply =
@@ -113,10 +124,14 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       return true;
     } catch (err) {
       const info = explain(err);
-      setLoadError(info.hint === "" ? info.message : `${info.message}（提示：${info.hint}）`);
+      setLoadError(
+        info.hint === ""
+          ? info.message
+          : t("common.error_with_hint", { message: info.message, hint: info.hint }),
+      );
       return false;
     }
-  }, [fetchLatest, applyFresh]);
+  }, [fetchLatest, applyFresh, t]);
 
   useEffect(() => {
     void load();
@@ -144,7 +159,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     if (current === null || savingRef.current) return;
     const body = bufRef.current;
     if (body === current.text) {
-      toast({ text: "没有需要保存的修改" });
+      toast({ text: t("docs.nothing_to_save") });
       return;
     }
     savingRef.current = true;
@@ -159,7 +174,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
         const reply = await api.docs.saveHandoff(staff, body, ifMatch);
         applySaved(reply.etag ?? current.version, body);
       }
-      toast({ text: text.saved });
+      toast({ text: t(text.savedKey) });
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
@@ -171,7 +186,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       savingRef.current = false;
       setSaving(false);
     }
-  }, [applySaved, kind, onChanged, staff, text.saved, toast]);
+  }, [applySaved, kind, onChanged, staff, t, text.savedKey, toast]);
 
   const saveRef = useRef(save);
   useEffect(() => {
@@ -188,8 +203,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     if (host === null || current === null) return;
     const view = createEditor(host, {
       doc: current.text,
-      ariaLabel: text.aria,
-      placeholder: text.placeholder,
+      ariaLabel: labelsRef.current.aria,
+      placeholder: labelsRef.current.placeholder,
       onChange: (value) => {
         bufRef.current = value;
         setBuf(value);
@@ -207,13 +222,13 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       viewRef.current = null;
       view.destroy();
     };
-  }, [generation, text.aria, text.placeholder, toast]);
+  }, [generation, toast]);
 
   const reload = async () => {
     setConflict(null);
     setDiff(null);
     // 载入失败时 load() 已经把错误画进面板，不能再报「已载入」。
-    if (await load()) toast({ text: "已载入磁盘上的最新版本" });
+    if (await load()) toast({ text: t("docs.reloaded") });
   };
 
   const openDiff = async () => {
@@ -251,15 +266,15 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     const current = docRef.current;
     if (current === null) return;
     const ok = await confirm({
-      title: "清空交接",
-      message: "当前交接会改名为 .prev.md（可以从那里找回），之后当前项目没有交接。继续吗？",
-      okLabel: "清空",
+      title: t("docs.clear_title"),
+      message: t("docs.clear_message"),
+      okLabel: t("docs.clear_ok_btn"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.docs.clearHandoff(staff, versionRef.current === "" ? current.version : versionRef.current);
-      toast({ text: "交接已清空（旧内容在 .prev.md）" });
+      toast({ text: t("docs.clear_done") });
       await load();
       onChanged();
     } catch (err) {
@@ -281,7 +296,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   if (doc === null) {
     return (
       <div className="doc-pane">
-        <p className="muted">加载中…</p>
+        <p className="muted">{t("common.loading")}</p>
       </div>
     );
   }
@@ -289,21 +304,28 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   const count = chars(buf);
   const over = limit !== null && count > limit;
   const hintNode = (failure: Failure) =>
-    failure.hint === "" ? null : <p className="finding hint">提示：{failure.hint}</p>;
+    failure.hint === "" ? null : (
+      <p className="finding hint">
+        {t("common.hint_label")}
+        {failure.hint}
+      </p>
+    );
 
   return (
     <div className="doc-pane">
       <div className="doc-bar">
-        <h2>{text.title}</h2>
-        <span className="dot" data-dirty={kind} hidden={!dirty} title="未保存">
+        <h2>{title}</h2>
+        <span className="dot" data-dirty={kind} hidden={!dirty} title={t("docs.dirty_title")}>
           {" ●"}
         </span>
         <span id={active ? "doc-count" : undefined} className={over ? "count faint over" : "count faint"}>
-          {limit === null ? `${count} 字` : `${count} / ${limit} 字`}
+          {limit === null
+            ? t("docs.count_chars", { count })
+            : t("docs.count_chars_limit", { count, limit })}
         </span>
         {kind === "handoff" && doc.exists ? (
           <button type="button" className="link" onClick={() => void clearHandoff()}>
-            清空…
+            {t("docs.clear_btn")}
           </button>
         ) : null}
         <button
@@ -313,7 +335,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
           disabled={!dirty || saving}
           onClick={() => void save()}
         >
-          保存
+          {t("common.save_btn")}
         </button>
       </div>
       <div id={active ? "doc-msg" : undefined}>
@@ -328,44 +350,44 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
 
       {conflict !== null ? (
         <Modal
-          title="文件已被别处修改"
+          title={t("docs.conflict_title")}
           onClose={() => setConflict(null)}
           actions={
             <>
               <button type="button" className="btn" onClick={() => setConflict(null)}>
-                取消（继续编辑）
+                {t("docs.keep_editing_btn")}
               </button>
               <button type="button" className="btn danger" onClick={() => void reload()}>
-                重新载入
+                {t("common.reload_btn")}
               </button>
               <button type="button" className="btn primary" onClick={() => void openDiff()}>
-                查看差异…
+                {t("docs.view_diff_btn")}
               </button>
             </>
           }
         >
-          <p>{`${text.title} 在你打开之后被别处（CLI 或 agent）改过，这次保存没有写入。`}</p>
+          <p>{t("docs.conflict_message", { title })}</p>
           <p className="finding err">{conflict.message}</p>
           {hintNode(conflict)}
-          <p className="muted">「重新载入」会丢掉你的修改；「查看差异」可以比较后决定是否覆盖。</p>
+          <p className="muted">{t("docs.conflict_help")}</p>
         </Modal>
       ) : null}
 
       {diff !== null ? (
         <Modal
-          title="查看差异"
+          title={t("docs.diff_title")}
           wide
           onClose={() => setDiff(null)}
           actions={
             <>
               <button type="button" className="btn" onClick={() => setDiff(null)}>
-                取消（继续编辑）
+                {t("docs.keep_editing_btn")}
               </button>
               <button type="button" className="btn danger" onClick={() => void reload()}>
-                放弃我的修改
+                {t("docs.discard_mine_btn")}
               </button>
               <button type="button" className="btn primary" onClick={() => void overwrite()}>
-                用我的版本覆盖
+                {t("docs.overwrite_btn")}
               </button>
             </>
           }
@@ -387,11 +409,12 @@ function diffClass(op: DiffRow[0]): string | undefined {
 }
 
 function DiffBody({ latest, mine }: { latest: string; mine: string }) {
-  const rows = foldContext(diffLines(latest, mine), 3);
+  const t = useT();
+  const rows = foldContext(diffLines(latest, mine), 3, t);
   const changed = diffLines(latest, mine).filter((row) => row[0] !== " ").length;
   return (
     <>
-      <p className="muted">{`− 磁盘上的最新版本　+ 你的修改　共 ${changed} 行不同`}</p>
+      <p className="muted">{t("docs.diff_summary", { changed })}</p>
       <div className="diff mono">
         {rows.map((row, index) => (
           <div

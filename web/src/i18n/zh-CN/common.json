@@ -1,1 +1,10 @@
-{}
+{
+  "common.cancel_btn": "取消",
+  "common.error_with_hint": "{message}（提示：{hint}）",
+  "common.got_it_btn": "知道了",
+  "common.hint_label": "提示：",
+  "common.list_separator": "、",
+  "common.loading": "加载中…",
+  "common.reload_btn": "重新载入",
+  "common.save_btn": "保存"
+}

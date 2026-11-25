@@ -689,7 +689,6 @@ const INDEX_HTML = "web/index.html";
 const PENDING = new Map([
   ["web/src/App.tsx", "W1"],
   ["web/src/api/client.ts", "W1"],
-  ["web/src/editor/livepreview.ts", "W2"],
   ["web/src/flow/useFlow.ts", "W3"],
   ["web/src/flow/view/FlowCanvas.tsx", "W3"],
   ["web/src/flow/view/FlowLog.tsx", "W3"],
@@ -701,11 +700,8 @@ const PENDING = new Map([
   ["web/src/pages/FlowPage.tsx", "W3"],
   ["web/src/pages/HireDialog.tsx", "W1"],
   ["web/src/pages/LintDialog.tsx", "W1"],
-  ["web/src/pages/LogTab.tsx", "W2"],
-  ["web/src/pages/MemoryTab.tsx", "W2"],
   ["web/src/pages/Placeholder.tsx", "W1"],
   ["web/src/pages/ProfileEditDialog.tsx", "W1"],
-  ["web/src/pages/StaffPage.tsx", "W2"],
   ["web/src/shell/Dialog.tsx", "W1"],
   ["web/src/shell/ErrorBoundary.tsx", "W1"],
   ["web/src/shell/HelpDialog.tsx", "W1"],
@@ -714,10 +710,7 @@ const PENDING = new Map([
   ["web/src/shell/StaffList.tsx", "W1"],
   ["web/src/shell/Toast.tsx", "W1"],
   ["web/src/shell/Topbar.tsx", "W1"],
-  ["web/src/widgets/DocPane.tsx", "W2"],
   ["web/src/widgets/StaffForm.tsx", "W1"],
-  ["web/src/widgets/diff.ts", "W2"],
-  ["web/src/widgets/dirty.ts", "W2"],
 ]);
 
 /** 无参 `toLocale*()` 的待修点：它会跟系统语言走，跟界面语言不一致。 */

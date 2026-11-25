@@ -6,6 +6,8 @@
 // （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
 
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
+import { useT } from "../i18n/I18nProvider";
+import type { Key } from "../i18n/core";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
 import { HandoffTab } from "./HandoffTab";
@@ -15,11 +17,11 @@ import { ProfileTab } from "./ProfileTab";
 
 export type Tab = "profile" | "memory" | "log" | "handoff";
 
-const TABS: { key: Tab; label: string }[] = [
-  { key: "profile", label: "档案" },
-  { key: "memory", label: "记忆" },
-  { key: "log", label: "日志" },
-  { key: "handoff", label: "交接" },
+const TABS: { key: Tab; labelKey: Key }[] = [
+  { key: "profile", labelKey: "staff.tab_profile" },
+  { key: "memory", labelKey: "staff.tab_memory" },
+  { key: "log", labelKey: "staff.tab_log" },
+  { key: "handoff", labelKey: "staff.tab_handoff" },
 ];
 
 export interface StaffPageProps {
@@ -40,6 +42,7 @@ export interface StaffPageProps {
 }
 
 export function StaffPage(props: StaffPageProps) {
+  const t = useT();
   const { detail } = props;
   if (detail === null) {
     if (props.error !== null) {
@@ -49,7 +52,11 @@ export function StaffPage(props: StaffPageProps) {
         </div>
       );
     }
-    return <div className="empty muted">{props.loading ? "加载中…" : "从左侧选一个员工。"}</div>;
+    return (
+      <div className="empty muted">
+        {props.loading ? t("common.loading") : t("staff.pick_staff")}
+      </div>
+    );
   }
 
   const own = lintFor(props.lint, detail.name);
@@ -64,7 +71,7 @@ export function StaffPage(props: StaffPageProps) {
     ) : null,
     detail.reviews_to ? (
       <span key="reviews" className="muted">
-        评审线{" "}
+        {t("staff.reviews_to")}{" "}
         <a
           className="mono wikilink"
           href={`#staff/${encodeURIComponent(detail.reviews_to)}`}
@@ -91,7 +98,10 @@ export function StaffPage(props: StaffPageProps) {
       scope <span className="mono">{detail.scope}</span>
     </span>,
     <span key="memory" className="muted">
-      {`记忆 ${detail.memory_entries} 条 / ${detail.memory_chars} 字`}
+      {t("staff.memory_summary", {
+        entries: detail.memory_entries,
+        chars: detail.memory_chars,
+      })}
     </span>,
   ];
 
@@ -102,10 +112,10 @@ export function StaffPage(props: StaffPageProps) {
           <h1>{`${detail.name} · ${detail.title}`}</h1>
           <div className="actions">
             <button type="button" className="btn" onClick={props.onEditProfile}>
-              编辑 profile
+              {t("staff.edit_profile_btn")}
             </button>
             <button type="button" className="btn danger" onClick={props.onArchive}>
-              归档…
+              {t("staff.archive_btn")}
             </button>
           </div>
         </div>
@@ -122,7 +132,7 @@ export function StaffPage(props: StaffPageProps) {
               aria-selected={props.tab === tab.key}
               onClick={() => props.onTab(tab.key)}
             >
-              {tab.label}
+              {t(tab.labelKey)}
             </button>
           ))}
         </div>
