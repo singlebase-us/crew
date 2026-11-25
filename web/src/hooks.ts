@@ -120,10 +120,11 @@ export function useInterval(fn: () => void, ms: number): void {
 }
 
 /** 主区域显示什么。放在 hash 里，刷新和后退都还成立（PLAN §4.14）。 */
-export type Route = { kind: "staff"; name: string } | { kind: "empty" };
+export type Route = { kind: "staff"; name: string } | { kind: "flow" } | { kind: "empty" };
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "");
+  if (raw === "flow") return { kind: "flow" };
   const staff = /^staff\/(.+)$/.exec(raw);
   const name = staff?.[1];
   if (name === undefined) return { kind: "empty" };
@@ -140,6 +141,8 @@ export function routeHash(route: Route): string {
   switch (route.kind) {
     case "staff":
       return `#staff/${encodeURIComponent(route.name)}`;
+    case "flow":
+      return "#flow";
     case "empty":
       return "#";
   }

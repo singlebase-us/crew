@@ -6,6 +6,8 @@ import { request, type Reply } from "./client";
 import type {
   Archived,
   Doc,
+  FlowActivityReply,
+  FlowGraphReply,
   HandoffDoc,
   HandoffWritten,
   HireRequest,
@@ -44,6 +46,16 @@ export const api = {
 
   instances(signal?: AbortSignal): Promise<Reply<Instances>> {
     return request<Instances>("/api/instances", get(signal));
+  },
+
+  /** 协作图的节点（§4.16）。只有协作图页调用。 */
+  flowGraph(signal?: AbortSignal): Promise<Reply<FlowGraphReply>> {
+    return request<FlowGraphReply>("/api/flow/graph", get(signal));
+  },
+
+  /** 协作图的消息连线与活动（§4.17）；FL2 合并前是 404。 */
+  flowActivity(signal?: AbortSignal): Promise<Reply<FlowActivityReply>> {
+    return request<FlowActivityReply>("/api/flow/activity", get(signal));
   },
 
   render(text: string): Promise<Reply<Rendered>> {

@@ -26,7 +26,7 @@ endif
 .DEFAULT_GOAL := help
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
-        desktop-check desktop-win desktop-win-clippy desktop-installer web web-check clean
+        desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test clean
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -54,6 +54,9 @@ web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需�
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
 
+web-test: ## 前端纯函数单元测试（node --test，不经打包；只覆盖 web/src/flow/ 的 model 与布局）
+	node --experimental-strip-types --test 'web/src/flow/*.test.ts'
+
 build: web ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
 	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
 
@@ -76,7 +79,7 @@ clippy: web ## 静态检查（警告即失败）
 test: web examples ## 全部测试
 	$(CARGO) test
 
-check: web fmt-check clippy test web-check ## 提交前必须通过的检查（前端构建 + 类型检查 + 主 crate 三条）
+check: web fmt-check clippy test web-check web-test ## 提交前必须通过的检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条）
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）

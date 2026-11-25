@@ -46,6 +46,7 @@
 | 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 网页、CLI 均已驱动 |
 | 交接 | `handoff.md` | 员工页「交接」标签 / `crew handoff` | 网页、CLI 均已驱动 |
 | lint | `lint.md` | 顶栏 `#lint-badge`（有问题才出现）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
+| 协作图 | `flow.md` | 顶栏 `#flow-link` → `#flow`（需 `launch --hc-fixture`） | 网页已驱动（FL1b；消息连线待 FL2） |
 | serve 生命周期 | `serve.md` | `crew serve`（token、`--exit-on-stdin-close`） | 已驱动（Linux CLI） |
 | 桌面外壳 | `desktop.md` | `setup.exe` → 选择页 → 「启动」 | Windows 实机，`crew-verify` 不驱动，用 `scripts/windows/*.ps1` |
 

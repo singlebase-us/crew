@@ -101,3 +101,17 @@ fn licenses_cover_bundled_packages() {
         );
     }
 }
+
+/// 从 agent-flow（MIT）移植到 `web/src/flow/ported/` 的代码也要随产物带上声明（PLAN §4.16）：
+/// `licenses()` 按同目录的 `ORIGIN` + `LICENSE` 写进 `web/LICENSES.txt`。
+#[test]
+fn licenses_cover_ported_agent_flow() {
+    assert!(
+        LICENSES.contains("==== herdr-agent-flow@1201a7c"),
+        "web/LICENSES.txt 缺少 herdr-agent-flow 的段落（web/src/flow/ported/ 要有 ORIGIN 与 LICENSE，改完重新 make web）"
+    );
+    assert!(
+        LICENSES.contains("MarcozVD"),
+        "web/LICENSES.txt 里 herdr-agent-flow 的段落应含 LICENSE 原文（Copyright (c) 2026 MarcozVD）"
+    );
+}

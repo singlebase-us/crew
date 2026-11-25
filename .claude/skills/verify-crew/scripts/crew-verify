@@ -17,13 +17,27 @@ CREW_BIN=${CREW_BIN:-${DEFAULT_CREW_BIN:-crew}}
 EXAMPLES_DIR=$(dirname "$CREW_BIN")/examples
 NODE_BIN=$(command -v node || true)
 
+# 假 hc 的夹具（--hc-fixture）：serve 与 cli 用同一份，免得两边看到的终端不一样。
+HC_ENV=()
+hc_fixture_env() {
+  HC_ENV=()
+  [ -n "${HC_FIXTURE:-}" ] || return 0
+  # 真 hc 只打一行 JSON，crew 也只读最后一行；夹具为了好读写成多行，这里压成一行
+  # （JSON 字符串里不会有裸换行，删掉换行不改语义）。
+  HC_ENV=(FAKE_HC_LS_REPLY="$(tr -d '\n' <"$HC_FIXTURE/ls.json")"
+          FAKE_HC_LS_ALL_REPLY="$(tr -d '\n' <"$HC_FIXTURE/ls-all.json")"
+          FAKE_HC_GET_DIR="$HC_FIXTURE/get")
+}
+
 die() { printf 'crew-verify: %s\n提示：%s\n' "$1" "${2:-看 $(basename "$0") --help}" >&2; exit "${3:-1}"; }
 usage() {
   cat >&2 <<'EOF'
 用法：crew-verify <命令>
 
-  launch [--run-dir DIR] [--evidence DIR] [--project DIR] [--no-build]
+  launch [--run-dir DIR] [--evidence DIR] [--project DIR] [--no-build] [--hc-fixture DIR]
       建隔离环境（临时 HOME + CREW_HOME）、构建、招聘 alice/bob、起 crew serve。
+      --hc-fixture：让假 hc 报出一组在岗终端（DIR 里放 ls.json、ls-all.json、get/<地址>.json），
+      协作图和左栏实例树才有东西可看；样例见 references/hc-fixtures/flow/。
       默认 RUN_DIR = ${TMPDIR:-/tmp}/crew-verify/<UTC 时间戳>；必须在仓库外。
       默认证据目录 = <RUN_DIR>/evidence；要交到别处（例如任务指定的目录）用 --evidence。
   doctor
@@ -91,14 +105,16 @@ case "$cmd" in
     EVIDENCE_ARG=""
     PROJECT_ARG=""
     DO_BUILD=1
+    HC_FIXTURE_ARG=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --run-dir) RUN_DIR_ARG=${2:?--run-dir 需要值}; shift 2 ;;
         --evidence) EVIDENCE_ARG=${2:?--evidence 需要值}; shift 2 ;;
         --project) PROJECT_ARG=${2:?--project 需要值}; shift 2 ;;
         --no-build) DO_BUILD=0; shift ;;
+        --hc-fixture) HC_FIXTURE_ARG=${2:?--hc-fixture 需要值}; shift 2 ;;
         -h|--help) usage ;;
-        *) die "未知参数 $1" "launch 只接受 --run-dir / --evidence / --project / --no-build" 2 ;;
+        *) die "未知参数 $1" "launch 只接受 --run-dir / --evidence / --project / --no-build / --hc-fixture" 2 ;;
       esac
     done
 
@@ -125,6 +141,14 @@ case "$cmd" in
     case "$EVIDENCE/" in
       "$(cd "$PROJECT" && pwd)/"*) die "证据目录在仓库里：$EVIDENCE" "DESIGN 第 4、10 条：仓库不放运行产物；用 --evidence 指到仓库外" ;;
     esac
+    HC_FIXTURE=""
+    if [ -n "$HC_FIXTURE_ARG" ]; then
+      HC_FIXTURE=$(cd "$HC_FIXTURE_ARG" 2>/dev/null && pwd) || die "夹具目录不存在：$HC_FIXTURE_ARG" "检查 --hc-fixture；样例在 $SKILL_DIR/references/hc-fixtures/flow"
+      for f in ls.json ls-all.json get; do
+        [ -e "$HC_FIXTURE/$f" ] || die "夹具缺 $f：$HC_FIXTURE" "要有 ls.json（hc ls --label crew=1 的回复）、ls-all.json（hc ls --all）和 get/<地址>.json（hc get）"
+      done
+    fi
+    hc_fixture_env
     chmod 700 "$RUN_DIR"
     mkdir -p "$RUN_DIR/tmp/home" "$RUN_DIR/tmp/crew" "$EVIDENCE"
     chmod 700 "$RUN_DIR/tmp" "$RUN_DIR/tmp/home" "$RUN_DIR/tmp/crew"
@@ -158,7 +182,7 @@ case "$cmd" in
           CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
           CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
           CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
-          "$CREW_BIN" "$@" )
+          "${HC_ENV[@]}" "$CREW_BIN" "$@" )
     }
 
     # 基线：一个健康员工 + 一个 lint 会报错的员工（reviews_to 指向不存在的人）。
@@ -171,7 +195,7 @@ case "$cmd" in
         CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
         CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
         CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
-        "$CREW_BIN" serve --port 0 --no-open ) >"$RUN_DIR/serve.out" 2>"$RUN_DIR/serve.err" &
+        "${HC_ENV[@]}" "$CREW_BIN" serve --port 0 --no-open ) >"$RUN_DIR/serve.out" 2>"$RUN_DIR/serve.err" &
     SERVE_PID=$!
 
     URL=""
@@ -204,6 +228,7 @@ case "$cmd" in
       printf 'SERVE_PID=%q\n' "$SERVE_PID"
       printf 'SERVE_START=%q\n' "$SERVE_START"
       printf 'EVIDENCE=%q\n' "$EVIDENCE"
+      printf 'HC_FIXTURE=%q\n' "$HC_FIXTURE"
     } >"$RUN_DIR/run.env"
     chmod 600 "$RUN_DIR/run.env"
 
@@ -265,12 +290,13 @@ case "$cmd" in
     load_run
     [ $# -gt 0 ] || die "cli 后面要跟 crew 参数" "例如 crew-verify cli -- staff --json" 2
     [ "${1:-}" = "--" ] && shift
+    hc_fixture_env
     set +e
     ( cd "$PROJECT" && env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" \
         CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
         CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
         CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
-        "$CREW_BIN" "$@" )
+        "${HC_ENV[@]}" "$CREW_BIN" "$@" )
     code=$?
     set -e
     exit "$code"

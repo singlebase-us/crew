@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -15,7 +15,8 @@ const crewToken = process.env.CREW_TOKEN ?? "";
 const LICENSE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENSE-MIT"];
 
 /**
- * 把打进产物的每个 npm 包的许可证原文写到 `web/LICENSES.txt`（PLAN §2）。
+ * 把打进产物的每个 npm 包、以及 `web/src/` 里移植来的代码（见 `ported`）的许可证原文
+ * 写到 `web/LICENSES.txt`（PLAN §2、§4.16）。
  *
  * 打包器会连版权注释一起删掉，而 MIT 要求随分发带上声明；包名从渲染后的 chunk 取，
  * 不会漏也不会多，改依赖后 `make web` 自动更新。产物入库、内容只取决于依赖，
@@ -57,11 +58,35 @@ function licenses(): Plugin {
         if (file === undefined) throw new Error(`${name}@${meta.version} 没有 LICENSE 文件`);
         return { name, version: meta.version, license: meta.license ?? "?", text: readFileSync(file, "utf8").trimEnd() };
       });
-      const parts = ["web/dist/app.js 打包了下列 npm 包，各自的许可证原文如下。\n"];
+      const parts = ["web/dist/app.js 打包了下列 npm 包和移植代码，各自的许可证原文如下。\n"];
       for (const e of entries) parts.push(`==== ${e.name}@${e.version}（${e.license}）====\n\n${e.text}\n`);
+      for (const p of ported(ids)) parts.push(`==== ${p.origin}====\n\n${p.url}\n\n${p.text}\n`);
       writeFileSync(join(import.meta.dirname, "LICENSES.txt"), parts.join("\n"));
     },
   };
+}
+
+/**
+ * 从别的项目移植进 `web/src/` 的代码（PLAN §4.16）：模块所在目录有 `ORIGIN` 就算，
+ * 同目录必须有 `LICENSE`，否则构建失败——漏了声明不靠人记。
+ * `ORIGIN` 是一行 `<项目>@<commit>（<许可证>）<URL>`。
+ */
+function ported(ids: string[]): { origin: string; url: string; text: string }[] {
+  const dirs = new Set<string>();
+  for (const id of ids) {
+    const path = id.replace(/\\/g, "/");
+    if (!path.includes("/web/src/")) continue;
+    const dir = dirname(path);
+    if (existsSync(join(dir, "ORIGIN"))) dirs.add(dir);
+  }
+  return [...dirs].sort().map((dir) => {
+    const line = readFileSync(join(dir, "ORIGIN"), "utf8").trim();
+    const hit = /^(\S+?（[^）]+）)\s*(\S+)$/.exec(line);
+    if (hit === null) throw new Error(`${dir}/ORIGIN 格式不对：应为一行「<项目>@<commit>（<许可证>）<URL>」`);
+    const license = join(dir, "LICENSE");
+    if (!existsSync(license)) throw new Error(`${dir} 有 ORIGIN 但没有 LICENSE 文件`);
+    return { origin: hit[1] ?? "", url: hit[2] ?? "", text: readFileSync(license, "utf8").trimEnd() };
+  });
 }
 
 export default defineConfig({

@@ -42,12 +42,13 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 ```bash
 make web            # pnpm install --frozen-lockfile && pnpm build；产物 web/dist/ 不入库
 pnpm exec tsc --noEmit
+make web-test       # node --test 跑 web/src/flow/*.test.ts（纯函数，不经打包）
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- 前两条是前端（`make check` 里是 `web` + `web-check`）：`cargo test` 读 `web/dist/`，所以要先有产物；只有 `cargo` 的机器会在 `build.rs` 阶段看到「先跑 `make web`」。
+- 前三条是前端（`make check` 里是 `web` + `web-check` + `web-test`）：`cargo test` 读 `web/dist/`，所以要先有产物；只有 `cargo` 的机器会在 `build.rs` 阶段看到「先跑 `make web`」。
 - 后三条只检查主 crate，**不编译 `desktop/`**（它不在 `default-members`，Linux 上编译它要 webkit2gtk 系统库）。改了 `desktop/` 的提交另外要通过：
 
   ```bash

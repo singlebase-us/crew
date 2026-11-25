@@ -1,4 +1,4 @@
-// 顶栏：搜索、招聘、lint 徽章、快捷键帮助、主题切换。
+// 顶栏：搜索、协作图入口、招聘、lint 徽章、快捷键帮助、主题切换。
 // 这些 id 是 verify-crew 的稳定句柄（PLAN §4.14），改布局不要换掉。
 
 import type { Theme } from "./theme";
@@ -7,6 +7,9 @@ export interface TopbarProps {
   search: string;
   onSearch: (value: string) => void;
   onHire: () => void;
+  /** 当前是否在协作图页（入口按钮高亮）。 */
+  flowActive: boolean;
+  onFlow: () => void;
   /** `null` = 没有 lint 问题（徽章不出现）；`"error"` = 读取失败。 */
   lintBadge: number | "error" | null;
   onLint: () => void;
@@ -34,6 +37,16 @@ export function Topbar(props: TopbarProps) {
         />
       </label>
       <div className="right">
+        <button
+          id="flow-link"
+          className={props.flowActive ? "btn on" : "btn"}
+          type="button"
+          title="协作图：谁派给谁、谁在干活"
+          aria-current={props.flowActive ? "page" : undefined}
+          onClick={props.onFlow}
+        >
+          协作图
+        </button>
         <button id="hire" className="btn" type="button" title="招聘新员工" onClick={props.onHire}>
           ＋ 招聘
         </button>
