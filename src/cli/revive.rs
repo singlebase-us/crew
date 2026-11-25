@@ -1,9 +1,9 @@
-//! `crew revive`：参数 → `crew::revive` → 输出（PLAN §4.15）。
+//! `crew revive`：参数 → `crew::launch::revive` → 输出（PLAN §4.15）。
 
 use clap::Args;
-use crew::home::CrewHome;
-use crew::revive::{self, Options, Status};
-use crew::run::Environment;
+use crew::infra::home::CrewHome;
+use crew::launch::revive::{self, Options, Status};
+use crew::launch::run::Environment;
 
 #[derive(Args)]
 pub struct ReviveArgs {

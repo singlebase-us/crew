@@ -1,9 +1,9 @@
-//! `crew run <staff> [--task <file>]`：参数 → `crew::run` → 输出（或前台 exec）。
+//! `crew run <staff> [--task <file>]`：参数 → `crew::launch::run` → 输出（或前台 exec）。
 
 use clap::Args;
 use crew::hc;
-use crew::home::CrewHome;
-use crew::run::{self, DryRun, Environment, Request, Target};
+use crew::infra::home::CrewHome;
+use crew::launch::run::{self, DryRun, Environment, Request, Target};
 use serde_json::json;
 use std::path::PathBuf;
 

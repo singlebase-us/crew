@@ -5,10 +5,10 @@ mod common;
 
 use common::Sandbox;
 use crew::agent::codex::toml_basic_string;
+use crew::infra::project::{Project, project_key};
+use crew::launch::prompt::{self, Input, Vars};
+use crew::launch::promptfile::FileName;
 use crew::memory::Memory;
-use crew::project::{Project, project_key};
-use crew::prompt::{self, Input, Vars};
-use crew::promptfile::FileName;
 use std::path::PathBuf;
 
 const PROFILE_MD: &str = "# 前端工程师\n\n负责页面。\n";
@@ -806,7 +806,7 @@ fn windows_pi_prompt_file_matches_system_prompt() {
     let files = prompt_files(&sb);
     assert_eq!(files.len(), 1, "{files:?}");
     let (path, name) = &files[0];
-    assert_eq!(name.kind, crew::promptfile::Kind::Hc);
+    assert_eq!(name.kind, crew::launch::promptfile::Kind::Hc);
     assert_eq!(name.instance, "fe-dev-repo");
     assert!(calls[1].contains(&path.display().to_string()));
     let system = expected_system(&sb, "fe-dev-repo");
@@ -893,7 +893,7 @@ fn windows_dry_run_writes_prompt_file() {
     assert_eq!(argv, expected);
     let files = prompt_files(&sb);
     assert_eq!(files.len(), 1, "{files:?}");
-    assert_eq!(files[0].1.kind, crew::promptfile::Kind::Dry);
+    assert_eq!(files[0].1.kind, crew::launch::promptfile::Kind::Dry);
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc");
 }
 

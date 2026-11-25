@@ -8,10 +8,10 @@
 mod common;
 
 use common::Sandbox;
+use crew::infra::project::{Project, project_key};
+use crew::launch::prompt::{self, Input, Vars};
+use crew::launch::run::REVIVE_MESSAGE;
 use crew::memory::Memory;
-use crew::project::{Project, project_key};
-use crew::prompt::{self, Input, Vars};
-use crew::run::REVIVE_MESSAGE;
 use serde_json::json;
 use std::path::PathBuf;
 

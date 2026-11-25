@@ -6,14 +6,14 @@
 
 use crate::error::{Error, Result};
 use crate::handoff::Handoff;
-use crate::home::CrewHome;
+use crate::infra::home::CrewHome;
+use crate::infra::project::Project;
 use crate::memory::Memory;
-use crate::project::Project;
 use chrono::NaiveDate;
 use std::path::Path;
 
 /// 内置成员规程模板；`<CREW_HOME>/protocol.md` 存在时整体替换它（Q2）。
-pub const BUILTIN_PROTOCOL: &str = include_str!("../prompts/protocol.md");
+pub const BUILTIN_PROTOCOL: &str = include_str!("../../prompts/protocol.md");
 
 /// 规程模板里允许的占位符。
 pub const PLACEHOLDERS: [&str; 6] = [

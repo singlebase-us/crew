@@ -186,7 +186,7 @@ pub fn shadowed_message(skill: &ResolvedSkill, native: &Path) -> (String, String
 pub fn default_paths(user_home: &Path) -> Vec<PathBuf> {
     DEFAULT_SKILL_DIRS
         .iter()
-        .map(|dir| crate::home::under_user_home(user_home, dir))
+        .map(|dir| crate::infra::home::under_user_home(user_home, dir))
         .collect()
 }
 

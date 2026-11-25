@@ -89,7 +89,7 @@ crew-verify doctor
 - 不带 token 的 `/api/staff` 返回 401（token 校验确实生效，不是谁都能读）；
 - 基线员工 `alice`、`bob` 都在 `/api/staff` 里。
 
-注意 `/api/meta` 的 `project.root`：crew 的项目根取**主仓库根**（`src/project.rs`：worktree 与主仓库共用 key、一份交接、一套项目记忆）。在 `crew-rs-wt/<branch>` 里启动时它报 `/home/p3g4s/crew-rs`，这是设计如此，不是 bug。
+注意 `/api/meta` 的 `project.root`：crew 的项目根取**主仓库根**（`src/infra/project.rs`：worktree 与主仓库共用 key、一份交接、一套项目记忆）。在 `crew-rs-wt/<branch>` 里启动时它报 `/home/p3g4s/crew-rs`，这是设计如此，不是 bug。
 
 ## Drive
 

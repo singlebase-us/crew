@@ -2,10 +2,10 @@
 //!
 //! stdout 属于 MCP 协议，任何诊断信息只能写 stderr。
 
-use crew::home::{CrewHome, StaffName};
+use crew::infra::home::{CrewHome, StaffName};
+use crew::infra::project::Project;
 use crew::mcp::{self, Context};
-use crew::memlog::Actor;
-use crew::project::Project;
+use crew::memory::log::Actor;
 use std::path::Path;
 
 pub fn run(staff: Option<&str>) -> crew::Result<()> {

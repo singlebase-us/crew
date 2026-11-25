@@ -14,9 +14,9 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12） | 只管窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew`。`desktop/ui/` 是同一个 pnpm 项目的第二个 Vite 入口，产物 `ui/dist/` 不入库，由 `tauri.conf.json` 的 `frontendDist` 指向 |
 | `package.json`、`pnpm-lock.yaml`、`tsconfig.json`（仓库根） | 前端的 pnpm 项目与类型检查配置 | 新增前端依赖先写 `docs/PLAN.md` §2，再改 `package.json`；`pnpm-lock.yaml` 必须和 `package.json` 一起提交；`packageManager` 锁 pnpm 版本；`node_modules/` 不入库 |
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
-| `src/hc.rs` | hc 客户端 | 只有这里可以调用 `hc` |
-| `src/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
-| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `prompt.rs` 和测试 |
+| `src/hc/` | hc 客户端 | 只有这里可以调用 `hc` |
+| `src/infra/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
+| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `src/launch/prompt.rs` 和测试 |
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |
 | `skills/teamup/` | Commander 操作手册（teamup skill）；由用户自行安装（例如 skillshare），crew 不安装、不管理（DESIGN 第 18 条，2026-11-24 撤销原方案） | 改 CLI 或数据格式时同步修改；命令和字段必须与 `crew --help` 一致；改了内容就升 `SKILL.md` 的 `version` |

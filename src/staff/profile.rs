@@ -1,9 +1,9 @@
 use crate::config::expand_home;
 use crate::error::{Error, Result};
-use crate::fsutil;
-use crate::home::{CrewHome, is_valid_staff_name};
-use crate::project::Project;
-use crate::secrets;
+use crate::infra::fsutil;
+use crate::infra::home::{CrewHome, is_valid_staff_name};
+use crate::infra::project::Project;
+use crate::infra::secrets;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -142,7 +142,7 @@ impl Profile {
                 "改成绝对路径或以 ~/ 开头的路径，例如 /home/u/app 或 ~/app-wt/*",
             ));
         }
-        crate::mcpconf::validate_refs(&self.mcp)?;
+        crate::config::mcp::validate_refs(&self.mcp)?;
         match self.scope {
             Scope::Project if self.projects.is_empty() => Err(Error::invalid(
                 "scope = \"project\" 但 projects 为空",

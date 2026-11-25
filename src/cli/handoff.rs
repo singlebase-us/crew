@@ -1,7 +1,7 @@
-use crew::fsutil::StaffLock;
 use crew::handoff::Written;
-use crew::home::{CrewHome, StaffName};
-use crew::project::Project;
+use crew::infra::fsutil::StaffLock;
+use crew::infra::home::{CrewHome, StaffName};
+use crew::infra::project::Project;
 use std::io::Read;
 use std::path::Path;
 
@@ -55,7 +55,7 @@ fn read_source(from: &str) -> crew::Result<String> {
 
 fn emit(written: &Written, project_key: &str, json: bool) -> crew::Result<()> {
     if json {
-        let value = crew::staff::handoff_written_json(written, project_key);
+        let value = crew::view::handoff_written_json(written, project_key);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
                 format!("序列化 JSON 失败：{e}"),

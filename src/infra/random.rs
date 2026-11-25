@@ -1,4 +1,4 @@
-//! 系统随机源与 UUID v4。选型理由见 docs/PLAN.md §2、§4.15：unix 读 `/dev/urandom`，Windows 调 `BCryptGenRandom`（`crate::sys`），不引入 crate。
+//! 系统随机源与 UUID v4。选型理由见 docs/PLAN.md §2、§4.15：unix 读 `/dev/urandom`，Windows 调 `BCryptGenRandom`（`crate::infra::sys`），不引入 crate。
 
 use crate::error::{Error, Result};
 
@@ -25,7 +25,7 @@ pub fn bytes<const N: usize>() -> Result<[u8; N]> {
 #[cfg(windows)]
 pub fn bytes<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0u8; N];
-    crate::sys::random_bytes(&mut bytes).map_err(|e| {
+    crate::infra::sys::random_bytes(&mut bytes).map_err(|e| {
         Error::external(
             format!("BCryptGenRandom 取随机数失败：{e}"),
             "这是系统随机源的故障，重试一次；仍失败请带上报错报告问题",

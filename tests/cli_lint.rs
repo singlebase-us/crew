@@ -248,7 +248,7 @@ fn reports_handoff_missing_header_and_credential() {
     let secret = "sk-FAKEhandoffsecret00001";
     let sb = Sandbox::new();
     sb.add_staff("fe-dev", GLOBAL);
-    let key = crew::project::project_key(sb.repo());
+    let key = crew::infra::project::project_key(sb.repo());
     sb.write_crew_file(
         format!("staff/fe-dev/handoffs/{key}.md"),
         &format!("上次做到这里 {secret}\n"),

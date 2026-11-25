@@ -2,10 +2,10 @@
 //! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`--no-daemon`，
 //! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
-use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, Session, base, is_session_id, mcp_server};
+use super::{Ctx, Launch, Prompt, Session, base, is_session_id, mcp_server};
+use crate::config::mcp::{MCP_SERVER_NAME, Transport};
 use crate::error::Result;
-use crate::mcpconf::Transport;
-use crate::profile::Profile;
+use crate::staff::profile::Profile;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
@@ -118,7 +118,7 @@ fn extra_overrides(ctx: &Ctx) -> Vec<String> {
 
 /// codex 会话文件的根目录：`~/.codex/sessions/YYYY/MM/DD/rollout-<本地时间>-<id>.jsonl`。
 fn sessions_root(user_home: &Path) -> PathBuf {
-    crate::home::under_user_home(user_home, ".codex/sessions")
+    crate::infra::home::under_user_home(user_home, ".codex/sessions")
 }
 
 /// 会话 `id` 的文件（文件名以 `-<id>.jsonl` 结尾）。

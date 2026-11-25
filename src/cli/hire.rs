@@ -1,7 +1,7 @@
 use clap::ValueEnum;
-use crew::hire::{HireSpec, Hired};
-use crew::home::{CrewHome, StaffName};
-use crew::profile::{Agent, Scope};
+use crew::infra::home::{CrewHome, StaffName};
+use crew::staff::hire::{HireSpec, Hired};
+use crew::staff::profile::{Agent, Scope};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -71,7 +71,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     "从目录导入时只给 --from DIR（可选 <name> 用于核对名字）",
                 ));
             }
-            crew::hire::hire_from(&home, requested.as_ref(), source)?
+            crew::staff::hire::hire_from(&home, requested.as_ref(), source)?
         }
         None => {
             let Some(requested) = requested else {
@@ -92,7 +92,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     "例如：crew hire fe-dev --agent pi --title 前端 --scope global",
                 ));
             };
-            crew::hire::hire(
+            crew::staff::hire::hire(
                 &home,
                 HireSpec {
                     name: requested,
@@ -114,7 +114,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
 
 fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
     if json {
-        let value = crew::staff::hired_json(hired);
+        let value = crew::view::hired_json(hired);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
                 format!("序列化 JSON 失败：{e}"),

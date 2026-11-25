@@ -166,7 +166,7 @@ case "$cmd" in
         die "构建失败，详情见 $RUN_DIR/build.log" "先手动跑 make build examples 看错误" 3
       fi
     fi
-    # crew 的项目根是主仓库根（src/project.rs：worktree 与主仓库共用 key、交接、项目记忆），
+    # crew 的项目根是主仓库根（src/infra/project.rs：worktree 与主仓库共用 key、交接、项目记忆），
     # 所以在 worktree 里启动时 /api/meta 的 root 不是 PROJECT，而是它所属的主仓库。
     COMMON_DIR=$(git -C "$PROJECT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git -C "$PROJECT" rev-parse --absolute-git-dir)
     MAIN_ROOT=$(dirname "$COMMON_DIR")

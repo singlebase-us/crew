@@ -91,7 +91,7 @@ fn detail_reports_memory_and_current_handoff() {
     let sb = Sandbox::new();
     sb.add_staff("glob", GLOBAL);
     sb.write_crew_file("staff/glob/memory.toml", MEMORY);
-    let key = crew::project::project_key(sb.repo());
+    let key = crew::infra::project::project_key(sb.repo());
     let handoff = sb.write_crew_file(
         format!("staff/glob/handoffs/{key}.md"),
         &format!(

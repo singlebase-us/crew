@@ -5,7 +5,7 @@
 //! 而 `crew run` 读注入时不加锁，必须总能读到完整的快照。
 
 use crate::error::{Error, Result};
-use crate::home::{CrewHome, StaffName};
+use crate::infra::home::{CrewHome, StaffName};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

@@ -8,11 +8,11 @@ pub mod codex;
 pub mod pi;
 pub mod transcript;
 
+use crate::config::mcp::ResolvedServer;
+use crate::config::skills::ResolvedSkill;
 use crate::error::{Error, Result};
-use crate::home::StaffName;
-use crate::mcpconf::ResolvedServer;
-use crate::profile::{Agent, Profile};
-use crate::skills::ResolvedSkill;
+use crate::infra::home::StaffName;
+use crate::staff::profile::{Agent, Profile};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -82,7 +82,7 @@ impl AgentKind {
             AgentKind::Codex => &[".agents/skills", ".codex/skills"],
         };
         dirs.iter()
-            .map(|d| crate::home::under_user_home(user_home, d))
+            .map(|d| crate::infra::home::under_user_home(user_home, d))
             .collect()
     }
 
@@ -210,7 +210,7 @@ impl AgentKind {
 
 /// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
 /// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
-const FORBIDDEN_ARGS: [&str; 19] = [
+pub(crate) const FORBIDDEN_ARGS: [&str; 19] = [
     "-p",
     "--print",
     "--append-system-prompt",
@@ -379,12 +379,12 @@ impl AgentKind {
         match self {
             // ~/.pi/agent/sessions/<cwd 编码>/<时间>_<id>.jsonl
             AgentKind::Pi => find_file_in_subdirs(
-                &crate::home::under_user_home(user_home, ".pi/agent/sessions"),
+                &crate::infra::home::under_user_home(user_home, ".pi/agent/sessions"),
                 |name| name.ends_with(&format!("_{id}.jsonl")),
             ),
             // ~/.claude/projects/<cwd 编码>/<id>.jsonl
             AgentKind::Claude => find_file_in_subdirs(
-                &crate::home::under_user_home(user_home, ".claude/projects"),
+                &crate::infra::home::under_user_home(user_home, ".claude/projects"),
                 |name| name == format!("{id}.jsonl"),
             ),
             AgentKind::Codex => codex::session_file(user_home, id),
@@ -397,7 +397,7 @@ impl AgentKind {
     /// 目录同 [`AgentKind::session_file`]；读不了的目录当作没有。
     pub fn session_files(self, user_home: &Path) -> Vec<PathBuf> {
         let in_subdirs = |rel: &str| -> Vec<PathBuf> {
-            let root = crate::home::under_user_home(user_home, rel);
+            let root = crate::infra::home::under_user_home(user_home, rel);
             list_dir(&root)
                 .into_iter()
                 .filter(|p| p.is_dir())
@@ -501,9 +501,6 @@ fn base(ctx: &Ctx) -> Result<Launch> {
         ],
     })
 }
-
-/// 按会话注册给 claude、codex 的 MCP 服务器名。
-pub const MCP_SERVER_NAME: &str = "crew";
 
 /// `crew mcp` 的启动方式：身份用 `--staff` 显式传入；`CREW_HOME` 也显式写进服务器环境，
 /// 因为 MCP 客户端不一定把自己的环境变量原样传给子进程（codex 默认只传少数几个）。
@@ -867,7 +864,7 @@ pub(crate) mod tests {
 
     /// 一个 stdio、一个 HTTP 的额外 MCP 服务器。
     pub(crate) fn servers() -> Vec<ResolvedServer> {
-        let parsed = crate::mcpconf::parse_private(
+        let parsed = crate::config::mcp::parse_private(
             "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nargs = [\"mcp\"]\nenv = { KANZO_DB = \"/d/k.db\" }\n\n[mcp.jira]\nurl = \"https://j.example/mcp\"\nheaders = { X-Token = \"${JIRA_TOKEN}\" }\n",
         )
         .unwrap();

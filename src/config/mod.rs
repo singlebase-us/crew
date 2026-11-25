@@ -3,9 +3,12 @@
 //! 配置文件是可选的。字段缺省时由 `skills` 模块使用默认搜索路径；
 //! 显式写成空数组则表示不使用任何全局搜索路径。
 
+pub mod mcp;
+pub mod skills;
+
+use crate::config::mcp::{self as mcpconf, ServerDef};
 use crate::error::{Error, Result};
-use crate::home::CrewHome;
-use crate::mcpconf::{self, ServerDef};
+use crate::infra::home::CrewHome;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;

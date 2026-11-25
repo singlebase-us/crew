@@ -4,7 +4,7 @@
 //! 原始 HTML 一律当文本输出（转义），链接和图片只保留 http / https / 相对地址 / 锚点。
 //! Obsidian 式 `[[员工名]]` 改写成指向该员工的页内链接。
 
-use crate::home::StaffName;
+use crate::infra::home::StaffName;
 use pulldown_cmark::{
     Alignment, CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd,
 };

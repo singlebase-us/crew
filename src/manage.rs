@@ -1,22 +1,22 @@
 //! 网页（`crew serve`）对员工的写操作：PROFILE.md、profile.toml 字段编辑、带 lint 规则的招聘、
 //! 归档员工（PLAN §4.7）。
 //!
-//! 每个写操作都先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::version`]），
+//! 每个写操作都先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::infra::version`]），
 //! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。
 
 use crate::agent;
+use crate::config::mcp as mcpconf;
+use crate::config::skills::Resolver;
 use crate::config::{Config, expand_home};
 use crate::error::{Error, Result};
-use crate::fsutil::{self, StaffLock};
 use crate::hc;
-use crate::hire::{self, HireSpec, Hired};
-use crate::home::{CrewHome, StaffName};
-use crate::mcpconf;
-use crate::profile::{Profile, Scope};
-use crate::prompt::PROFILE_MAX_CHARS;
-use crate::secrets;
-use crate::skills::Resolver;
-use crate::version;
+use crate::infra::fsutil::{self, StaffLock};
+use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::secrets;
+use crate::infra::version;
+use crate::launch::prompt::PROFILE_MAX_CHARS;
+use crate::staff::hire::{self, HireSpec, Hired};
+use crate::staff::profile::{Profile, Scope};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -324,7 +324,7 @@ fn user_home() -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::error::ErrorKind;
-    use crate::profile::Agent;
+    use crate::staff::profile::Agent;
     use serde_json::json;
 
     struct Fixture {

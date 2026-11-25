@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(key_on(Platform::Unix, Path::new("/")), "_");
         for p in ["/home/u/x", "/a/b c/d", "/", "/a/..b/~"] {
             assert!(
-                crate::home::is_valid_project_key(&key_on(Platform::Unix, Path::new(p))),
+                crate::infra::home::is_valid_project_key(&key_on(Platform::Unix, Path::new(p))),
                 "{p}"
             );
         }
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(key(r"\\?\UNC\srv\share\x"), "unc-srv-share-x");
         assert_eq!(key("//Srv/Share/x"), "unc-srv-share-x");
         for p in [r"C:\Users\u\é", r"D:\", r"\\srv\share", r"C:\a\..b\~"] {
-            assert!(crate::home::is_valid_project_key(&key(p)), "{p}");
+            assert!(crate::infra::home::is_valid_project_key(&key(p)), "{p}");
         }
         // unix 规则不变。
         assert_eq!(key_on(Platform::Unix, Path::new("/home/U/x")), "home-U-x");
