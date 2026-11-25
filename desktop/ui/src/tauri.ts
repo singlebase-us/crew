@@ -5,6 +5,8 @@
 // 类型必须和 `desktop/src/launch.rs`、`desktop/src/main.rs` 的 serde 输出保持一致：
 // 外壳那边改字段，这里要跟着改，否则 `tsc` 报错就是提醒（PLAN §4.14「约定」）。
 
+import type { TFn } from "./i18n";
+
 /** `crew serve` 跑在哪（`launch::Location`，serde 用 `kind` 标签）。 */
 export type Location = { kind: "native" } | { kind: "wsl"; distro: string };
 
@@ -59,13 +61,11 @@ declare global {
   }
 }
 
-/** 页面被浏览器直接打开（不在外壳里）时的失败；形状就是 Problem，`asProblem` 认得。 */
-const NO_SHELL: Problem = {
-  message: "页面没有连上桌面外壳（找不到 Tauri 的 IPC）",
-  hint: "从开始菜单或安装目录打开 crew，不要用浏览器直接打开这份页面",
-  stderr: [],
-  open_advanced: false,
-};
+/**
+ * 页面被浏览器直接打开（不在外壳里）时抛的标记。这里不查词：语言由页面定，
+ * `asProblem` 认出它再换成词典里的说明。
+ */
+const NO_SHELL: unique symbol = Symbol("no-shell");
 
 function ipc(): TauriGlobal["core"] {
   const tauri = window.__TAURI__;
@@ -95,9 +95,17 @@ function isProblem(value: object): value is Problem {
  * 把 `invoke` 的拒绝值变成 Problem：外壳的失败是结构化的 Problem，
  * 内核层的失败（命令找不到、序列化出错）只是一句话。
  */
-export function asProblem(value: unknown): Problem {
+export function asProblem(value: unknown, t: TFn): Problem {
+  if (value === NO_SHELL) {
+    return {
+      message: t("chooser.no_shell_message"),
+      hint: t("chooser.no_shell_hint"),
+      stderr: [],
+      open_advanced: false,
+    };
+  }
   if (typeof value === "string") {
-    return { message: value, hint: "关闭窗口后重新打开", stderr: [], open_advanced: false };
+    return { message: value, hint: t("chooser.reopen_hint"), stderr: [], open_advanced: false };
   }
   if (typeof value === "object" && value !== null && isProblem(value)) {
     return {
@@ -107,5 +115,5 @@ export function asProblem(value: unknown): Problem {
       open_advanced: value.open_advanced === true,
     };
   }
-  return { message: String(value), hint: "关闭窗口后重新打开", stderr: [], open_advanced: false };
+  return { message: String(value), hint: t("chooser.reopen_hint"), stderr: [], open_advanced: false };
 }

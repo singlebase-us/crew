@@ -657,12 +657,16 @@ const LANGS = [SOURCE_LANG, "en"];
 
 /**
  * 词典目录与区域。`areas` 里每个名字对应 `<dir>/<lang>/<区域>.json`，key 必须带 `<区域>.` 前缀。
- * W4 给桌面选择页加词典时，在数组里追加一条（那份是整页一个文件，区域名就是文件名）。
+ * 桌面选择页整页一个区域（chooser），托盘菜单单独一个（tray，W6 由外壳使用）。
  */
 const DICTS = [
   {
     dir: "web/src/i18n",
     areas: ["common", "dialogs", "docs", "flow", "memory", "shell", "staff"],
+  },
+  {
+    dir: "desktop/ui/src/i18n",
+    areas: ["chooser", "tray"],
   },
 ];
 
@@ -683,9 +687,6 @@ const INDEX_HTML = "web/index.html";
  * 表里的文件必须**仍然**含汉字字面量；清完了就要把这一行删掉，否则本工具报错。
  */
 const PENDING = new Map([
-  ["desktop/ui/src/App.tsx", "W4"],
-  ["desktop/ui/src/main.tsx", "W4"],
-  ["desktop/ui/src/tauri.ts", "W4"],
   ["web/src/App.tsx", "W1"],
   ["web/src/api/client.ts", "W1"],
   ["web/src/editor/livepreview.ts", "W2"],
@@ -954,7 +955,7 @@ function checkRatchet(problems) {
       if (han.length > 0) {
         const hint = han.slice(0, 3).join("、");
         const more = han.length > 3 ? ` 等共 ${han.length} 行` : "";
-        problems.push(`${path}：还有汉字字面量（第 ${hint} 行${more}），抽到 web/src/i18n/${SOURCE_LANG}/*.json`);
+        problems.push(`${path}：还有汉字字面量（第 ${hint} 行${more}），抽到 ${dictDirFor(path)}/${SOURCE_LANG}/*.json`);
       }
     } else {
       pending.delete(path);
@@ -974,6 +975,12 @@ function checkRatchet(problems) {
       }
     }
   }
+}
+
+/** 源文件该往哪份词典抽：和它同一个 `src/` 下的 `i18n/`（web 或桌面选择页）。 */
+function dictDirFor(path) {
+  const dict = DICTS.find((entry) => path.startsWith(entry.dir.replace(/i18n$/, "")));
+  return (dict ?? DICTS[0]).dir;
 }
 
 function ratchetFiles() {

@@ -2,7 +2,7 @@
 //
 // 与第 0 阶段的 `desktop/ui/app.js` 行为一一对应（PLAN §4.12、§4.14）：页面自己不启动进程、
 // 不读配置文件，只调外壳的 `get_state` / `start`；员工数据留在被选中的那个系统里。
-// 页面上的文字都是给用户看的，改措辞前先比对旧实现。
+// 页面上的文字都在 `i18n/zh-CN/chooser.json`，改措辞前先比对旧实现。
 //
 // 稳定句柄（自动化用，换掉会让 verify-crew 的步骤失效）：`#form`、`#locations`、`#advanced`、
 // `#crew`、`#workdir`、`#go`、`#error` / `#error-message` / `#error-hint` / `#error-stderr`、
@@ -18,6 +18,7 @@ import {
   type Spot,
   type StateView,
 } from "./tauri";
+import type { I18n, TFn } from "./i18n";
 
 /** 本机：外壳自己所在的系统。 */
 const NATIVE: Location = { kind: "native" };
@@ -26,8 +27,8 @@ function locKey(loc: Location): string {
   return loc.kind === "wsl" ? `wsl:${loc.distro}` : "native";
 }
 
-function locName(loc: Location): string {
-  return loc.kind === "wsl" ? `WSL：${loc.distro}` : "本机";
+function locName(t: TFn, loc: Location): string {
+  return loc.kind === "wsl" ? t("chooser.loc_wsl_label", { distro: loc.distro }) : t("chooser.loc_native_label");
 }
 
 function locationsOf(state: StateView): Location[] {
@@ -50,35 +51,36 @@ function crewInput(spot: Spot): string {
   return spot.pinned ? spot.exe : "";
 }
 
-function crewNote(state: StateView, loc: Location, spot: Spot): string {
+function crewNote(t: TFn, state: StateView, loc: Location, spot: Spot): string {
   const notes: string[] = [];
   if (loc.kind === "wsl") {
     notes.push(
       spot.found !== ""
-        ? `留空时自动查找；上次找到的是 ${spot.found}。`
-        : "留空时在发行版里自动查找 crew-rs（登录 shell 的 PATH、~/.cargo/bin、~/.local/bin 等）。",
+        ? t("chooser.crew_note_wsl_found", { found: spot.found })
+        : t("chooser.crew_note_wsl_search"),
     );
   } else if (state.bundled !== null) {
-    notes.push(`留空时使用自带的 ${state.bundled}。`);
+    notes.push(t("chooser.crew_note_bundled", { bundled: state.bundled }));
   } else {
-    notes.push("没有找到自带的 crew（重新运行安装包可以修复），留空时只能用下面说的已保存路径。");
+    notes.push(t("chooser.crew_note_no_bundled"));
   }
   if (spot.exe !== "" && !spot.pinned) {
-    notes.push(`已保存的路径 ${spot.exe} 只在找不到自动的 crew 时使用；要固定用它，把它填进上面的框。`);
+    notes.push(t("chooser.crew_note_saved", { exe: spot.exe }));
   }
   return notes.join(" ");
 }
 
-function crewPlaceholder(state: StateView, loc: Location): string {
-  if (loc.kind === "wsl") return "/home/你/.cargo/bin/crew";
-  return state.windows ? "C:\\Users\\你\\…\\crew.exe" : "/home/你/…/crew";
+function crewPlaceholder(t: TFn, state: StateView, loc: Location): string {
+  if (loc.kind === "wsl") return t("chooser.crew_placeholder_wsl");
+  return state.windows ? t("chooser.crew_placeholder_windows") : t("chooser.crew_placeholder_unix");
 }
 
 function workdirPlaceholder(state: StateView, loc: Location): string {
   return loc.kind === "wsl" ? "~" : state.home;
 }
 
-export function App() {
+export function App({ i18n }: { i18n: I18n }) {
+  const { t, rich } = i18n;
   const [state, setState] = useState<StateView | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [loc, setLoc] = useState<Location | null>(null);
@@ -114,13 +116,13 @@ export function App() {
       } catch {
         // 读不到新配置就保留旧的提示；下面的失败更重要。
       }
-      const failure = asProblem(err);
+      const failure = asProblem(err, t);
       if (failure.open_advanced) setAdvanced(true);
       setProblem(failure);
       setBusy(false);
       setFormShown(true);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (booted.current) return;
@@ -147,9 +149,9 @@ export function App() {
           void startAt(chosen, crewInput(spot), spot.workdir);
         }
       },
-      (err: unknown) => setProblem(asProblem(err)),
+      (err: unknown) => setProblem(asProblem(err, t)),
     );
-  }, [startAt]);
+  }, [startAt, t]);
 
   const choose = (next: Location) => {
     if (state === null) return;
@@ -171,15 +173,14 @@ export function App() {
   return (
     <main>
       <h1>crew</h1>
-      <p className="lead">
-        选择 <code>crew serve</code> 在哪里运行。员工数据留在那个系统里，外壳只打开它的网页。
-      </p>
+      <p className="lead">{rich("chooser.lead", { cmd: <code>crew serve</code> })}</p>
 
       {problem !== null && (
         <section id="error" className="error" role="alert">
           <h2 id="error-message">{problem.message}</h2>
           <p className="hint">
-            提示：<span id="error-hint">{problem.hint}</span>
+            {t("chooser.hint_label")}
+            <span id="error-hint">{problem.hint}</span>
           </p>
           {problem.stderr.length > 0 && <pre id="error-stderr">{problem.stderr.join("\n")}</pre>}
         </section>
@@ -187,20 +188,25 @@ export function App() {
 
       {busy && (
         <section id="busy" className="busy">
-          正在启动 <code>crew serve</code>
-          <span id="busy-where">
-            {target === null
-              ? ""
-              : `（${locName(target)}${target.kind === "wsl" ? "，首次要在发行版里查找 crew，可能要几秒" : ""}）`}
-          </span>
-          …
+          {rich("chooser.busy_text", {
+            cmd: <code>crew serve</code>,
+            where: (
+              <span id="busy-where">
+                {target === null
+                  ? ""
+                  : t(target.kind === "wsl" ? "chooser.busy_where_wsl" : "chooser.busy_where", {
+                      where: locName(t, target),
+                    })}
+              </span>
+            ),
+          })}
         </section>
       )}
 
       {state !== null && formShown && (
         <form id="form" onSubmit={submit}>
           <fieldset disabled={busy}>
-            <legend>运行位置</legend>
+            <legend>{t("chooser.location_legend")}</legend>
             <div id="locations">
               {locationsOf(state).map((item) => (
                 <label className="loc" key={locKey(item)}>
@@ -211,7 +217,7 @@ export function App() {
                     checked={loc !== null && locKey(loc) === locKey(item)}
                     onChange={() => choose(item)}
                   />
-                  <span>{locName(item)}</span>
+                  <span>{locName(t, item)}</span>
                 </label>
               ))}
             </div>
@@ -221,9 +227,9 @@ export function App() {
             open={advanced}
             onToggle={(event) => setAdvanced(event.currentTarget.open)}
           >
-            <summary>高级</summary>
+            <summary>{t("chooser.advanced_summary")}</summary>
             <label>
-              crew 可执行文件（留空：自动）
+              {t("chooser.crew_label")}
               <input
                 id="crew"
                 type="text"
@@ -231,15 +237,15 @@ export function App() {
                 autoComplete="off"
                 value={crew}
                 disabled={busy}
-                placeholder={spot === null ? "" : crewPlaceholder(state, loc ?? NATIVE)}
+                placeholder={spot === null ? "" : crewPlaceholder(t, state, loc ?? NATIVE)}
                 onChange={(event) => setCrew(event.currentTarget.value)}
               />
             </label>
             <p className="note" id="crew-note">
-              {spot === null || loc === null ? "" : crewNote(state, loc, spot)}
+              {spot === null || loc === null ? "" : crewNote(t, state, loc, spot)}
             </p>
             <label>
-              工作目录（crew serve 的「当前项目」，留空：默认）
+              {t("chooser.workdir_label")}
               <input
                 id="workdir"
                 type="text"
@@ -252,22 +258,21 @@ export function App() {
               />
             </label>
             <p className="note" id="win-note" hidden={!nativeWin}>
-              填了路径就固定用它，不再用自带的 crew；要填 Windows 版 crew-rs 的 <code>crew.exe</code>
-              完整路径，可以直接粘贴资源管理器「复制为路径」的结果（带引号也行）。工作目录默认是用户主目录。
+              {rich("chooser.win_note", { exe: <code>crew.exe</code> })}
             </p>
             <p className="note" id="wsl-note" hidden={loc === null || loc.kind !== "wsl"}>
-              填了路径就固定用它，不再自动查找；要填发行版里的绝对路径（<code>wsl.exe --exec</code>
-              不加载 shell 配置）。工作目录填 <code>~</code> 或绝对路径，默认 <code>~</code>。
+              {rich("chooser.wsl_note", { exec: <code>wsl.exe --exec</code>, home: <code>~</code> })}
             </p>
           </details>
           <button id="go" type="submit" disabled={busy}>
-            启动
+            {t("chooser.start_btn")}
           </button>
         </form>
       )}
 
       <p className="note">
-        外壳配置：<code id="config-path">{state === null ? "" : state.config_path}</code>
+        {t("chooser.config_path_label")}
+        <code id="config-path">{state === null ? "" : state.config_path}</code>
       </p>
     </main>
   );
