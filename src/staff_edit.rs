@@ -14,7 +14,7 @@ use crate::infra::fsutil::{self, StaffLock};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::infra::version;
-use crate::prompt::PROFILE_MAX_CHARS;
+use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::staff::hire::{self, HireSpec, Hired};
 use crate::staff::profile::{Profile, Scope};
 use serde_json::Value;

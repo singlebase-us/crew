@@ -86,7 +86,7 @@ impl FileName {
             return None;
         }
         let instance_ok = !instance.is_empty()
-            && instance.len() <= crate::run::NAME_MAX
+            && instance.len() <= crate::launch::naming::NAME_MAX
             && instance
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');

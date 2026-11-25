@@ -18,7 +18,7 @@ const SPAWN_ALLOWED: &[&str] = &[
     "infra/project.rs", // git
     "infra/sys.rs",     // cmd.exe
     "agent/mod.rs",     // agent --version 探测
-    "run.rs",           // 前台 exec agent
+    "launch/run.rs",    // 前台 exec agent
     "serve/open.rs",    // 打开浏览器
 ];
 
