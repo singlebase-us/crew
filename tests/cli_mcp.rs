@@ -160,7 +160,7 @@ fn pinned_update_is_error_result() {
     assert_eq!(responses[1]["result"]["isError"], true);
     let text = result_text(&responses[1]);
     assert!(text.contains("pinned"), "{text}");
-    assert!(text.contains("提示："), "{text}");
+    assert!(text.contains("\nhint: "), "{text}");
     assert_eq!(
         std::fs::read(sb.crew_home().join("staff/fe-dev/memory.toml")).unwrap(),
         before
@@ -171,7 +171,7 @@ fn pinned_update_is_error_result() {
 fn no_identity_fails_fast() {
     let out = Sandbox::new().run(&["mcp"]);
     out.assert_code(1);
-    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     assert!(out.stdout.is_empty(), "{}", out.stdout);
 }
 

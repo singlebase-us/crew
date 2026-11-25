@@ -164,7 +164,7 @@ pub fn outside_profile_warning(temp: &Path, home: &Path) -> Option<String> {
     // Windows 的 temp_dir() 带结尾的 `\`；按分量重组去掉它，报错里的路径和用户设的一致。
     let shown: PathBuf = temp.components().collect();
     Some(format!(
-        "crew: 临时目录 {} 不在用户目录下，系统提示文件可能被其他用户读到\n提示：把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp",
+        "crew: 临时目录 {} 不在用户目录下，系统提示文件可能被其他用户读到\nhint: 把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp",
         shown.display()
     ))
 }
@@ -425,7 +425,7 @@ mod tests {
             assert_eq!(
                 warning,
                 format!(
-                    "crew: 临时目录 {shown} 不在用户目录下，系统提示文件可能被其他用户读到\n提示：把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"
+                    "crew: 临时目录 {shown} 不在用户目录下，系统提示文件可能被其他用户读到\nhint: 把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"
                 )
             );
         }

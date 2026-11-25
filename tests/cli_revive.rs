@@ -274,7 +274,7 @@ fn lists_stopped_crew_terminals_without_starting() {
     let out = sb.run(&["revive"]);
     // 只列出：按实例名排序，exit 0，不能恢复的在 stderr 给提示。
     out.assert_code(0);
-    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     let repo = sb.repo().display().to_string();
     assert_eq!(
         out.stdout,
@@ -321,7 +321,7 @@ fn lists_stopped_crew_terminals_without_starting() {
     assert_eq!(terms[0]["status"], "no_session");
     assert_eq!(terms[0]["resume"], serde_json::Value::Null);
     assert!(
-        terms[0]["error"].as_str().unwrap().contains("提示："),
+        terms[0]["error"].as_str().unwrap().contains("\nhint: "),
         "{}",
         terms[0]
     );
@@ -478,7 +478,7 @@ fn live_same_name_skipped() {
     out.assert_code(0);
     assert_eq!(out.json()["terminals"][0]["status"], "live");
     assert!(out.stderr.contains("已在岗"), "{}", out.stderr);
-    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     assert_eq!(hc_calls(&sb), discovery_calls(&[OLD]));
 }
 

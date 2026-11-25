@@ -302,7 +302,7 @@ pub fn plan(
     let mut warnings = warnings;
     for (skill, native) in &split.shadowed {
         let (message, hint) = skills::shadowed_message(skill, native);
-        warnings.push(format!("crew: {message}\n提示：{hint}"));
+        warnings.push(format!("crew: {message}\nhint: {hint}"));
     }
     let skills = split.pass;
     let override_value = env.agent_overrides.get(kind.env_override());

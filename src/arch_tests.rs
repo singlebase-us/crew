@@ -473,7 +473,7 @@ fn report_large_production_files() {
         .filter(|s| s.prod_lines > PROD_REPORT_LINES)
     {
         eprintln!(
-            "提示：src/{} 生产代码 {} 行（> {PROD_REPORT_LINES}）",
+            "note: src/{} 生产代码 {} 行（> {PROD_REPORT_LINES}）",
             src.rel, src.prod_lines
         );
     }

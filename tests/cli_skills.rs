@@ -108,7 +108,7 @@ fn shadowed_private_skill_warns_and_lint_reports() {
     let (argv, stderr) = dry_run(&sb);
     assert!(values_after(&argv, "--skill").is_empty(), "{argv:?}");
     assert!(stderr.contains("重名"), "{stderr}");
-    assert!(stderr.contains("提示："), "{stderr}");
+    assert!(stderr.contains("\nhint: "), "{stderr}");
 
     let out = sb.run(&["lint"]);
     out.assert_refused_with_hint();

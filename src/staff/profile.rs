@@ -258,7 +258,7 @@ mod tests {
         let text = "name = \"x\"\nagent = \"pi\"\nscope = \"global\"\ntoken = sk-NOT-A-REAL-KEY\n";
         let err = Profile::parse(text).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
-        assert!(err.message().contains("第 4 行"), "{}", err.message());
+        assert!(err.message().contains("at line 4"), "{}", err.message());
         assert!(!err.render().contains("NOT-A-REAL-KEY"), "{}", err.render());
     }
 

@@ -99,9 +99,7 @@ pub(super) fn connect_with(
             message,
             hint,
         }) => {
-            let hc_hint = hint
-                .map(|h| format!("hc 的提示：{h}；"))
-                .unwrap_or_default();
+            let hc_hint = hint.map(|h| format!("hc hint: {h}; ")).unwrap_or_default();
             return Err(Error::external(
                 format!("hc {method} 失败（{kind}）：{}", truncate(&message, 300)),
                 format!(

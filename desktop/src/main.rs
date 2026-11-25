@@ -207,7 +207,7 @@ fn start_blocking(
         save_config(&shell.config_path, &inner.config)
     };
     if let Err(p) = save_result {
-        eprintln!("crew-desktop: {}\n提示：{}", p.message, p.hint);
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
     }
     let resolved = resolved?;
     eprintln!(
@@ -216,7 +216,7 @@ fn start_blocking(
     );
     if matches!(location, Location::Wsl { .. }) && resolved.path.is_empty() {
         eprintln!(
-            "crew-desktop: 没有取到登录 shell 的 PATH，crew serve 只有 wsl.exe 默认的 PATH\n提示：hc 或 agent 装在 ~/.local/bin 等目录时网页会报找不到；检查登录 shell 能否在 10 秒内启动，或用 CREW_HC 指向 hc"
+            "crew-desktop: 没有取到登录 shell 的 PATH，crew serve 只有 wsl.exe 默认的 PATH\nhint: hc 或 agent 装在 ~/.local/bin 等目录时网页会报找不到；检查登录 shell 能否在 10 秒内启动，或用 CREW_HC 指向 hc"
         );
     }
 
@@ -291,7 +291,7 @@ fn show_chooser(app: &AppHandle, choose: bool) {
                 WebviewWindowBuilder::from_config(app, &conf)
                     .and_then(|b| b.build())
                     .inspect_err(|e| {
-                        eprintln!("crew-desktop: 打不开选择窗口：{e}\n提示：关闭外壳后重新打开")
+                        eprintln!("crew-desktop: 打不开选择窗口：{e}\nhint: 关闭外壳后重新打开")
                     })
                     .ok()
             }),
@@ -420,7 +420,7 @@ fn main() {
             });
             if let Err(e) = setup_tray(app.handle()) {
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
-                eprintln!("crew-desktop: 托盘不可用：{e}\n提示：关闭窗口即可退出");
+                eprintln!("crew-desktop: 托盘不可用：{e}\nhint: 关闭窗口即可退出");
             }
             Ok(())
         })
@@ -429,7 +429,7 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             let text = format!(
-                "crew 桌面外壳启动失败：{e}\n提示：Windows 上确认已安装 WebView2 运行时（https://developer.microsoft.com/microsoft-edge/webview2/）；Linux 上确认已安装 webkit2gtk-4.1"
+                "crew 桌面外壳启动失败：{e}\nhint: Windows 上确认已安装 WebView2 运行时（https://developer.microsoft.com/microsoft-edge/webview2/）；Linux 上确认已安装 webkit2gtk-4.1"
             );
             eprintln!("crew-desktop: {text}");
             alert(&text);

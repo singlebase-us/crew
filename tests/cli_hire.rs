@@ -145,7 +145,7 @@ fn from_dir_name_mismatch_refused() {
 
     let out = sb.run(&["hire", "fe-dev", "--from", source.to_str().unwrap()]);
     out.assert_code(2);
-    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     assert!(!sb.crew_home().join("staff/fe-dev").exists());
     assert!(!sb.crew_home().join("staff/other").exists());
 }

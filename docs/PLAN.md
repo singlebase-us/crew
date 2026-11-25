@@ -204,7 +204,7 @@ scripts/
 
 - 退出码：`0` 成功；`1` 校验失败 / 拒绝；`2` 用法错误（clap）；`3` 外部命令失败（hc、git、agent 二进制找不到）。
 - stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
-- 错误格式是 `crew: <问题>` 加一行 `提示：<下一步怎么做>`。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。
+- 错误格式是 `crew: <问题>` 加一行 `hint: <下一步怎么做>`（2026-11-25 起，原来是 `提示：`；DESIGN 第 21 条）。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。`Error::context` 用 `: ` 拼接；`Error::io` 拼成 `failed to <action> <path>: <err>`（`action` 写英文动词原形）；`Error::toml_parse` 拼成 `<file>: parse error at line <n>: <原因>`，仍不回显源文本。
 
 ### 3.2 数据写入
 

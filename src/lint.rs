@@ -42,7 +42,7 @@ impl Finding {
 
     /// 一条问题一行，便于 `reports_all_errors_not_first` 之类的检查。
     pub fn render(&self) -> String {
-        format!("{}：{}；提示：{}", self.path, self.message, self.hint)
+        format!("{}: {}; hint: {}", self.path, self.message, self.hint)
     }
 }
 
