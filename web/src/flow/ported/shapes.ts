@@ -1,5 +1,6 @@
 // 移植自 herdr-agent-flow@1201a7c 的 mods/agent-flow/shapes.js（MIT，见同目录 LICENSE、ORIGIN）。
 // 只取 tree、stages 及其辅助函数（PLAN §4.16）；radial、organic、choose 不移植。
+// 与上游行为不同的地方：tree 的列距有下限 `W + COL_GAP`（上游深、窄时节点会重叠）。
 //
 // 纯几何：节点是 { key, parent }，routes 是不属于父子的 { from, to } 消息，每种布局返回
 // key -> { x, y }（节点左上角）和画布尺寸。同样的输入得到同样的输出，不用随机数。
@@ -60,6 +61,9 @@ function widthOf(pos: Map<string, Point>, W: number): number {
 }
 
 /** 生长的树：一层一列，一个叶子一行，父节点纵向居于子节点中间。 */
+/** tree 布局相邻两列节点之间的最小空隙（px）。 */
+export const COL_GAP = 28;
+
 export function tree(nodes: ShapeNode[], _routes: Route[], { lead, room, W, H }: ShapeOptions): Shape {
   const pos = new Map<string, Point>();
   const ROW = H + 8;
@@ -86,7 +90,9 @@ export function tree(nodes: ShapeNode[], _routes: Route[], { lead, room, W, H }:
     leaf += 0.3;
   }
   const col = depth ? (room - W) / depth : 0;
-  const step = Math.min(col, W + 70);
+  // 相对上游的改动：列距不低于 W + COL_GAP。上游只有上限，深、窄时相邻列的节点会叠在一起；
+  // 宁可画布超出 room（由视图横向滚动），也不让节点重叠。
+  const step = Math.max(Math.min(col, W + 70), W + COL_GAP);
   for (const [key, p] of pos) p.x = Math.round((depths.get(key) ?? 0) * step);
   return { pos, width: widthOf(pos, W), height: Math.ceil(leaf) * ROW, W, marks: [] };
 }

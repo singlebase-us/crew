@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stages, tree, type Shape, type ShapeNode } from "./ported/shapes.ts";
+import { COL_GAP, stages, tree, type Shape, type ShapeNode } from "./ported/shapes.ts";
 
 const SIZE = { room: 1200, W: 180, H: 40 };
 
@@ -91,4 +91,19 @@ test("stages_back_edge_is_loop_not_step", () => {
   assert.equal(at(loop, "m1").x, at(forward, "m1").x);
   assert.equal(at(loop, "m2").x, at(forward, "m2").x);
   assert.equal(loop.marks.length, forward.marks.length);
+});
+
+test("tree_deep_narrow_columns_do_not_overlap", () => {
+  // 1280×800 下 ui-designer 实测的数：room 944、W 216，深度 4 时 (944 - 216) / 4 = 182 < W。
+  const size = { room: 944, W: 216, H: 40 };
+  const chain = [n("r"), n("d1", "r"), n("d2", "d1"), n("d3", "d2"), n("d4", "d3"), n("d4b", "d3")];
+  const shape = tree(chain, [], size);
+  const xs = [...new Set(chain.map((node) => at(shape, node.key).x))].sort((a, b) => a - b);
+  assert.equal(xs.length, 5, "深度 4 应有 5 列");
+  for (let i = 1; i < xs.length; i++) {
+    const gap = (xs[i] ?? 0) - (xs[i - 1] ?? 0) - size.W;
+    assert.ok(gap >= COL_GAP, `第 ${i - 1}、${i} 列之间只剩 ${gap}px（列 x = ${xs}）`);
+  }
+  // 画布宽度跟着变宽（由 .flow-graph 横向滚动），而不是把节点压进 room。
+  assert.ok(shape.width >= (xs[xs.length - 1] ?? 0) + size.W);
 });
