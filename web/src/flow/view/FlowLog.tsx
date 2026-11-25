@@ -51,7 +51,7 @@ export function FlowLog({ log }: FlowLogProps) {
         >
           <span className="ts">{clock(entry.tsMs)}</span>
           <span className="who">{entry.address}</span>
-          <span className="kind" aria-label={KIND_TEXT[entry.kind]}>
+          <span className="kind" role="img" aria-label={KIND_TEXT[entry.kind]}>
             {KIND_GLYPH[entry.kind]}
           </span>
           <span className="what">
