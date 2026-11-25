@@ -33,6 +33,7 @@ function usage(code = 2) {
   stop                       停掉会话
   open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
   click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y]
+  hover --selector CSS [--pos x,y]   把鼠标移到元素上（测悬停才出现的界面，例如协作图的消息线）
   fill --label 字段标签 --value 值 [--in 'dialog[open]'] | --selector CSS --value 值
   select --label 字段标签 --value 值 | --selector CSS --value 值
   type --selector CSS --value 文本 [--replace]   点击后输入（CodeMirror 用这个）
@@ -138,6 +139,9 @@ async function daemon() {
       case "click":
         // --pos 是元素内的偏移：用来点「文档下方的空白」这类只有位置能区分的地方。
         await locator(a).click(a.pos ? { position: posArg(a.pos), timeout } : { timeout });
+        return null;
+      case "hover":
+        await locator(a).hover(a.pos ? { position: posArg(a.pos), timeout } : { timeout });
         return null;
       case "fill":
         await locator(a).fill(String(a.value ?? ""), { timeout });
