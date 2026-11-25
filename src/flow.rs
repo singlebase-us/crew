@@ -8,7 +8,7 @@ use crate::agent::AgentKind;
 use crate::agent::transcript::{Event, Line, Record};
 use crate::error::Result;
 use crate::hc::{self, TerminalInfo};
-use crate::profile::Profile;
+use crate::staff::profile::Profile;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom};

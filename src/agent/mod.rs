@@ -8,11 +8,11 @@ pub mod codex;
 pub mod pi;
 pub mod transcript;
 
+use crate::config::mcp::ResolvedServer;
+use crate::config::skills::ResolvedSkill;
 use crate::error::{Error, Result};
 use crate::infra::home::StaffName;
-use crate::mcpconf::ResolvedServer;
-use crate::profile::{Agent, Profile};
-use crate::skills::ResolvedSkill;
+use crate::staff::profile::{Agent, Profile};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -864,7 +864,7 @@ pub(crate) mod tests {
 
     /// 一个 stdio、一个 HTTP 的额外 MCP 服务器。
     pub(crate) fn servers() -> Vec<ResolvedServer> {
-        let parsed = crate::mcpconf::parse_private(
+        let parsed = crate::config::mcp::parse_private(
             "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nargs = [\"mcp\"]\nenv = { KANZO_DB = \"/d/k.db\" }\n\n[mcp.jira]\nurl = \"https://j.example/mcp\"\nheaders = { X-Token = \"${JIRA_TOKEN}\" }\n",
         )
         .unwrap();

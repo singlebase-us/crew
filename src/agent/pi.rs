@@ -5,11 +5,11 @@
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；注册的服务器追加在 mcp.json 之上。
 
 use super::{Ctx, Launch, Prompt, Session, base, utf8};
+use crate::config::mcp::ResolvedServer;
 use crate::error::{Error, Result};
 use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
-use crate::mcpconf::ResolvedServer;
-use crate::profile::Profile;
+use crate::staff::profile::Profile;
 use std::path::PathBuf;
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
@@ -100,7 +100,7 @@ fn json(value: &impl serde::Serialize) -> Result<String> {
 mod tests {
     use super::*;
     use crate::agent::tests::{ctx, profile, prompt, servers, staff};
-    use crate::skills::ResolvedSkill;
+    use crate::config::skills::ResolvedSkill;
     use std::path::{Path, PathBuf};
 
     #[test]

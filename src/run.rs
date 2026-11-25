@@ -11,18 +11,18 @@
 
 use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, Session, claude, pi};
 use crate::config::Config;
+use crate::config::mcp as mcpconf;
+use crate::config::skills::{self, Resolver};
 use crate::error::{Error, Result};
 use crate::handoff;
 use crate::hc::{self, ConnectSpec, RunResult, RunSpec};
 use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
-use crate::mcpconf;
 use crate::memory::{self, Memory};
-use crate::profile::Profile;
 use crate::prompt::{self, Input, Vars};
 use crate::promptfile;
-use crate::skills::{self, Resolver};
+use crate::staff::profile::Profile;
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::ffi::OsString;

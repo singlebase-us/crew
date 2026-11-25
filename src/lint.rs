@@ -4,13 +4,13 @@
 
 use crate::agent;
 use crate::config::Config;
+use crate::config::mcp::{self as mcpconf, ServerDef};
+use crate::config::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::secrets;
-use crate::mcpconf::{self, ServerDef};
 use crate::memory::Memory;
-use crate::profile::Profile;
-use crate::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
+use crate::staff::profile::Profile;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;

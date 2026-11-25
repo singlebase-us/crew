@@ -5,10 +5,10 @@ use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::memory::Memory;
-use crate::profile::{Agent, Profile, Scope};
+use crate::staff::profile::{Agent, Profile, Scope};
 use std::path::{Path, PathBuf};
 
-const PROFILE_TEMPLATE: &str = include_str!("../prompts/profile.md");
+const PROFILE_TEMPLATE: &str = include_str!("../../prompts/profile.md");
 
 /// `crew hire` 的参数。路径类的 `projects` 在写入前统一转成绝对路径。
 #[derive(Debug, Clone)]

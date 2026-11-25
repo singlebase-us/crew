@@ -7,7 +7,7 @@ pub mod tools;
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
-use crate::memlog::Actor;
+use crate::memory::log::Actor;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};

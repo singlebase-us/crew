@@ -2,14 +2,17 @@
 //!
 //! CLI 与 `crew serve` 共用这里的函数，保证网页接口和 `--json` 输出是同一份结构。
 
+pub mod hire;
+pub mod profile;
+
 use crate::error::{Error, Result};
 use crate::handoff::{self, Written};
-use crate::hire::Hired;
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project::Project;
-use crate::memlog::{Applied, Log};
+use crate::memory::log::{Applied, Log};
 use crate::memory::{self, Entry, Memory};
-use crate::profile::{Agent, Profile, Scope};
+use crate::staff::hire::Hired;
+use crate::staff::profile::{Agent, Profile, Scope};
 use serde_json::{Value, json};
 
 /// 一个在当前项目可用、profile 能正常解析的员工。

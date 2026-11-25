@@ -3,12 +3,12 @@
 //! claude 没有屏蔽用户级 skill 的参数，`--plugin-dir` 只能追加（Q10，`crew agents` 已注明）。
 
 use super::{Ctx, Launch, Prompt, Session, base, mcp_server, utf8};
+use crate::config::mcp::{MCP_SERVER_NAME, Transport};
+use crate::config::skills::{ResolvedSkill, is_valid_skill_name};
 use crate::error::{Error, Result};
 use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
-use crate::mcpconf::{MCP_SERVER_NAME, Transport};
-use crate::profile::Profile;
-use crate::skills::{ResolvedSkill, is_valid_skill_name};
+use crate::staff::profile::Profile;
 use std::path::{Path, PathBuf};
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {

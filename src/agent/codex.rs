@@ -3,9 +3,9 @@
 //! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
 use super::{Ctx, Launch, Prompt, Session, base, is_session_id, mcp_server};
+use crate::config::mcp::{MCP_SERVER_NAME, Transport};
 use crate::error::Result;
-use crate::mcpconf::{MCP_SERVER_NAME, Transport};
-use crate::profile::Profile;
+use crate::staff::profile::Profile;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 

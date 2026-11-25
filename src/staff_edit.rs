@@ -5,18 +5,18 @@
 //! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。
 
 use crate::agent;
+use crate::config::mcp as mcpconf;
+use crate::config::skills::Resolver;
 use crate::config::{Config, expand_home};
 use crate::error::{Error, Result};
 use crate::hc;
-use crate::hire::{self, HireSpec, Hired};
 use crate::infra::fsutil::{self, StaffLock};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::infra::version;
-use crate::mcpconf;
-use crate::profile::{Profile, Scope};
 use crate::prompt::PROFILE_MAX_CHARS;
-use crate::skills::Resolver;
+use crate::staff::hire::{self, HireSpec, Hired};
+use crate::staff::profile::{Profile, Scope};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -324,7 +324,7 @@ fn user_home() -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::error::ErrorKind;
-    use crate::profile::Agent;
+    use crate::staff::profile::Agent;
     use serde_json::json;
 
     struct Fixture {

@@ -5,7 +5,7 @@
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
 use crew::mcp::{self, Context};
-use crew::memlog::Actor;
+use crew::memory::log::Actor;
 use std::path::Path;
 
 pub fn run(staff: Option<&str>) -> crew::Result<()> {

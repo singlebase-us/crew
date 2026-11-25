@@ -9,14 +9,14 @@ pub mod open;
 pub mod token;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::hire::HireSpec;
 use crate::infra::fsutil::StaffLock;
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
-use crate::memlog::{self, Actor, Log};
+use crate::memory::log::{self as memlog, Actor, Log};
 use crate::memory::{self, NewEntry};
-use crate::profile::{Agent, Scope};
 use crate::prompt::PROFILE_MAX_CHARS;
+use crate::staff::hire::HireSpec;
+use crate::staff::profile::{Agent, Scope};
 use crate::staff_edit::{self, ProfileEdit};
 use crate::{flow, handoff, hc, infra::version, instances, lint, markdown, staff};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
@@ -484,7 +484,7 @@ impl Server {
         let crew = hc::list_crew_instances()?;
         let all = hc::list_all_terminals().ok();
         let tree = instances::with_tree(crew, all.as_ref());
-        let profiles: Vec<_> = crate::profile::Profile::load_all(&self.home)?
+        let profiles: Vec<_> = crate::staff::profile::Profile::load_all(&self.home)?
             .into_iter()
             .filter_map(|(_, p)| p.ok())
             .collect();

@@ -1,11 +1,11 @@
 //! `crew mem <staff> …`：记忆的查看、写入、撤销与日志。业务规则全部在库里
-//! （`crew::memory`、`crew::memlog`），这里只做参数 → 库调用 → 输出。
+//! （`crew::memory`、`crew::memory::log`），这里只做参数 → 库调用 → 输出。
 
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
-use crew::memlog::{self, Actor, Applied, Log};
+use crew::memory::log::{self as memlog, Actor, Applied, Log};
 use crew::memory::{self, Entry, Memory, NewEntry};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
