@@ -16,6 +16,7 @@ const i18n = makeI18n(chooserLang(navigator.languages));
 document.documentElement.lang = i18n.lang;
 
 const root = document.getElementById("root");
-if (root === null) throw new Error(i18n.t("chooser.root_missing_error"));
+// 开发者不变量，用户看不到，不进词典；i18n 的棘轮只认汉字字面量，所以英文不需要放行条目。
+if (root === null) throw new Error("index.html is missing #root");
 
 createRoot(root).render(<App i18n={i18n} />);

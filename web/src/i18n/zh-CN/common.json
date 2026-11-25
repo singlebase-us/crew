@@ -11,10 +11,7 @@
   "common.loading": "加载中…",
   "common.non_json_error": "服务端返回的不是 JSON（HTTP {status}）",
   "common.non_json_hint": "刷新页面重试；如果反复出现，看 crew serve 的终端输出有没有报错",
-  "common.placeholder_endpoints": "；数据来自 {endpoints}",
-  "common.placeholder_owner": "第 1 阶段实现：{owner}",
   "common.reload_btn": "重新载入",
-  "common.root_missing_error": "index.html 里缺少 #root",
   "common.save_btn": "保存",
   "common.staff_load_failed": "读取员工失败：{message}"
 }

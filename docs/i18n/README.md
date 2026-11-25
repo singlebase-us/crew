@@ -59,6 +59,8 @@ node scripts/i18n.mjs status --strict   # 全部过期项都当失败，给 CI �
 
 5. `node scripts/i18n.mjs status`：给每个词典报「最新 / 过期 / 未审 / 未翻译」计数，过期项带下一步命令；`status --strict` 把过期和未审都当失败（发布前用）。
 
-`check`（`make web-test` 里跑）管得住的是结构：区域名单、key 前缀、各语言占位符一致、标题与托盘字数上限、每个 key 有使用点、`en.lock.json` 与中文源对得上。语义对不对它不管。
+`check`（`make web-test` 里跑）管得住的是结构：区域名单、key 前缀、各语言占位符一致、标题与托盘字数上限、每个 key 有使用点、聚合/复数形状一致、`en.lock.json` 与中文源对得上。语义对不对它不管。
+
+源码里的汉字字面量由棘轮拦（`PENDING` 登记待清项）。**用户看不到的开发者不变量（例如启动时断言 `#root` 存在）不必进词典**：写成英文字面量即可，棘轮只认汉字，不需要在 `PENDING` 里登记。
 
 提交时 `en/<区域>.json` 与 `en.lock.json` 一起进（`make web` 不生成它们）。
