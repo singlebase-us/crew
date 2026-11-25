@@ -265,16 +265,13 @@ fn flow_three_agents_edges_and_activity() {
         // apply_patch 里的 hc send、event_msg、function_call_output、toolResult、tool_result、
         // queue-operation、api-request-blob 都不算。
         "activity": [
-            {"address": "t3", "ts_ms": ms(16), "kind": "tool", "tool": "exec_command", "hint": "→ fe-dev-flow", "repeat": 1},
             {"address": "t3", "ts_ms": ms(16), "kind": "send", "to": "fe-dev-flow", "to_address": "t2", "repeat": 1},
             {"address": "t3", "ts_ms": ms(15), "kind": "tool", "tool": "apply_patch", "hint": "flow.rs", "repeat": 1},
             {"address": "t3", "ts_ms": ms(14), "kind": "recv", "from": "t1", "repeat": 1},
             {"address": "t2", "ts_ms": ms(13), "kind": "recv", "from": "t3", "repeat": 1},
-            {"address": "t2", "ts_ms": ms(12), "kind": "tool", "tool": "Bash", "hint": "→ t1", "repeat": 1},
             {"address": "t2", "ts_ms": ms(12), "kind": "send", "to": "t1", "to_address": "t1", "repeat": 1},
             {"address": "t2", "ts_ms": ms(9), "kind": "tool", "tool": "Read", "hint": "App.tsx", "repeat": 1},
             {"address": "t2", "ts_ms": ms(8), "kind": "recv", "from": "t1", "repeat": 1},
-            {"address": "t1", "ts_ms": ms(7), "kind": "tool", "tool": "bash", "hint": "→ fe-dev-flow", "repeat": 1},
             {"address": "t1", "ts_ms": ms(7), "kind": "send", "to": "t3", "to_address": "t3", "repeat": 1},
             {"address": "t1", "ts_ms": ms(7), "kind": "send", "to": "fe-dev-flow", "to_address": "t2", "repeat": 1},
             {"address": "t1", "ts_ms": ms(6), "kind": "tool", "tool": "bash", "hint": "cargo test", "repeat": 2},

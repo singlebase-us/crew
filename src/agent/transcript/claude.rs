@@ -145,10 +145,6 @@ mod tests {
             vec![
                 Event::Send { to: "t12j".into() },
                 Event::Tool {
-                    name: "Bash".into(),
-                    hint: Some("→ t12j".into())
-                },
-                Event::Tool {
                     name: "Read".into(),
                     hint: Some("flow.rs".into())
                 },

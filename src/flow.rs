@@ -1545,6 +1545,46 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_sends_fold_into_repeat() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        append(
+            &path,
+            &(pi_bash(1, "hc send t2 a")
+                + &pi_bash(2, "hc send --if idle t2 b")
+                + &pi_bash(3, "hc send t2 c")
+                + &pi_bash(4, "cargo test")),
+        );
+        // 每节点只留 2 条：含 hc send 的命令不再多记一条工具条目，三次发送只占一条。
+        let limits = Limits {
+            per_node: 2,
+            ..big()
+        };
+        let mut fs = FileState::new(path);
+        read(&mut fs, &limits);
+        let rows: Vec<_> = fs
+            .activity
+            .iter()
+            .map(|i| (i.kind.clone(), i.repeat, i.ts_ms))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (ItemKind::Send { to: "t2".into() }, 3, ms(3)),
+                (
+                    ItemKind::Tool {
+                        tool: "bash".into(),
+                        hint: Some("cargo test".into())
+                    },
+                    1,
+                    ms(4)
+                ),
+            ]
+        );
+        assert_eq!(fs.sends["t2"], (3, ms(3)));
+    }
+
+    #[test]
     fn format_changed_threshold() {
         let dir = tempfile::tempdir().unwrap();
         let broken = sample::tool(&ts(0), "bash", json!({ "cmd": "x" }));
