@@ -1,7 +1,8 @@
 //! 架构规则检查（PLAN §1）：AGENTS.md「目录归属」的唯一出口规则、模块层号与无环、内联测试行数。
 //!
-//! 只看生产代码：每个文件在第一个 `#[cfg(test)] mod tests` 处截断，`tests.rs`、`tests/` 下的文件、
-//! `testutil.rs` 和本文件整个跳过，`//` 开头的注释行不算。检查的是文本，不是名字解析：绕开写法（例如
+//! 只看生产代码：每个文件在第一个内联测试模块 `#[cfg(test)] mod tests {` 处截断；外置的
+//! `#[cfg(test)] mod tests;` 声明不截断（测试代码在 `tests.rs` 里，本文件其余部分仍是生产代码），
+//! `tests.rs`、`tests/` 下的文件、`testutil.rs` 和本文件整个跳过，`//` 开头的注释行不算。检查的是文本，不是名字解析：绕开写法（例如
 //! `use std::fs::{self, write as w}`）查不出来，靠评审补。依赖边只认 `crate::<模块>`（`cli/` 和 `main.rs`
 //! 还认 `crew::<模块>`），`super::` 不出模块、不算边。
 //!
@@ -275,21 +276,24 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// 第一个 `#[cfg(test)]` 紧跟 `mod tests` / `pub(crate) mod tests` 的位置，没有就是文件长度。
+/// 第一个内联测试模块 `#[cfg(test)] mod tests {` 的位置，没有就是文件长度。
+/// 外置声明 `#[cfg(test)] mod tests;` 只说明测试代码在另一个文件里，不截断本文件：
+/// `src/agent/mod.rs` 曾把声明写在中部，其后的生产代码对所有规则都不可见。
 fn test_cut(text: &str) -> usize {
-    let mut cut = text.len();
     let mut from = 0;
     while let Some(at) = text[from..].find("#[cfg(test)]") {
         let start = from + at;
         let rest = text[start + "#[cfg(test)]".len()..].trim_start();
         let rest = rest.strip_prefix("pub(crate) ").unwrap_or(rest);
-        if rest.starts_with("mod tests") {
-            cut = start;
-            break;
+        let inline = rest
+            .strip_prefix("mod tests")
+            .is_some_and(|after| after.trim_start().starts_with('{'));
+        if inline {
+            return start;
         }
         from = start + 1;
     }
-    cut
+    text.len()
 }
 
 /// 测试块之前的部分，去掉 `//` 注释行。
@@ -896,6 +900,31 @@ fn layer_rules_flag_violations() {
     assert_eq!(deps(1), ["infra", "staff"]);
     assert_eq!(deps(4), ["launch"]);
     assert_eq!(deps(5), ["nowhere"]);
+}
+
+/// 中部的外置测试声明不能把其后的生产代码藏起来：`src/agent/mod.rs` 曾经如此。
+#[test]
+fn external_test_module_does_not_hide_production_code_after_it() {
+    let text = "fn before() {}\n#[cfg(test)]\npub(crate) mod tests;\n\
+                fn han() -> &'static str { \"探针汉字\" }\n\
+                fn spawn() { let _ = std::process::Command::new(\"probe\"); }\n";
+    let src = Source::new("agent/mod.rs", text);
+    assert!(src.prod.contains("Command::new"), "{}", src.prod);
+    assert_eq!(
+        spawn_outside_allowlist(std::slice::from_ref(&src)),
+        ["src/agent/mod.rs:5: Command::new"]
+    );
+    assert_eq!(
+        han_violations(&[("src/agent/mod.rs".to_owned(), src.prod)], &[], &[]),
+        ["src/agent/mod.rs:4: \"探针汉字\""]
+    );
+
+    // 内联测试模块仍然从声明处截断，测试块里的汉字与起进程不报。
+    let inline = "fn before() {}\n#[cfg(test)]\nmod tests {\n    fn t() { \"测试汉字\"; }\n}\n";
+    let src = Source::new("x.rs", inline);
+    assert_eq!(src.inline_test_lines, 4);
+    assert!(src.prod.contains("fn before"), "{}", src.prod);
+    assert!(han_violations(&[("src/x.rs".to_owned(), src.prod)], &[], &[]).is_empty());
 }
 
 #[test]
