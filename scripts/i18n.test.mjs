@@ -305,3 +305,54 @@ test("check: 复数对象的 key 使用点必须传 n，中文与译文形状要
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("check: 分数型复数（n / 上限 单位）不能有 one，单位跟分母走", () => {
+  const root = dictionaryFixture();
+  const usage = join(root, "web/src/usage.ts");
+  const write = (path, value) => {
+    const sorted = Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+    writeFileSync(join(root, path), `${JSON.stringify(sorted, null, 2)}\n`);
+  };
+  try {
+    write("web/src/i18n/zh-CN/common.json", {
+      "common.add_btn": "新增",
+      "common.items": { other: "{n} 条" },
+      "common.usage": { other: "{n} / {max} 条" },
+    });
+    writeFileSync(
+      usage,
+      'const keys = ["common.add_btn"];\n' +
+        'const items = t("common.items", { n: count });\n' +
+        'const usage = t("common.usage", { n: used, max: 40 });\n' +
+        'const title = "shell.document_title";\n',
+    );
+
+    // n=1 时 `1 / 40 entry`：单位的单复数跟了分子，是错的。
+    write("web/src/i18n/en/common.json", {
+      "common.items": { one: "{n} item", other: "{n} items" },
+      "common.usage": { one: "{n} / {max} entry", other: "{n} / {max} entries" },
+    });
+    assert.deepEqual(webProblems(root).problems, [
+      'web/src/i18n/en：key common.usage 是「{n} / 上限 单位」的分数，单位跟分母走，不能有 one' +
+        '（n=1 时会渲染成 "{n} / {max} entry"）；删掉 one，只留 other',
+    ]);
+
+    // 只留 other：分数不随分子变，放行；普通计数（common.items）的 one 不受影响。
+    write("web/src/i18n/en/common.json", {
+      "common.items": { one: "{n} item", other: "{n} items" },
+      "common.usage": { other: "{n} / {max} entries" },
+    });
+    assert.deepEqual(webProblems(root).problems, []);
+
+    // 中文那边写了 one 也一样拦（规则看的是值，不看语言）。
+    write("web/src/i18n/zh-CN/common.json", {
+      "common.add_btn": "新增",
+      "common.items": { other: "{n} 条" },
+      "common.usage": { one: "{n} / {max} 条", other: "{n} / {max} 条" },
+    });
+    assert.equal(webProblems(root).problems.length, 1);
+    assert.match(webProblems(root).problems[0], /^web\/src\/i18n\/zh-CN：key common\.usage/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

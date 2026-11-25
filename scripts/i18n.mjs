@@ -803,6 +803,7 @@ function checkDictionaries(root, problems) {
 
     checkTitles(dict.dir, merged, problems);
     checkTrayLengths(dict.dir, merged, problems);
+    checkFractionPlurals(dict.dir, merged, problems);
     checkUsage(root, dict, source, problems);
     checkPluralArguments(root, dict, source, problems);
     checkLock(root, dict, source, problems);
@@ -903,6 +904,9 @@ function checkTrayLengths(dir, merged, problems) {
 /** key 必须有使用点：在 `web/src`、`desktop/ui/src` 里能找到 `"区域.key"` 字面量。 */
 // ── 复数 ───────────────────────────────────────────────────────────────
 
+/** 「已用量 / 上限 单位」的分数：`{n} / {maxEntries} entries`。 */
+const FRACTION_PLURAL = /\{n\}\s*\/\s*\{/;
+
 /** 值是不是复数对象（`{one?, other}`）；字符串是单数形式。 */
 function isPlural(value) {
   return value !== null && typeof value === "object";
@@ -926,6 +930,23 @@ function callArguments(source, from) {
     }
   }
   return source.slice(from);
+}
+
+/**
+ * 分数型复数（`{n} / {maxEntries} entries`）的单位修饰的是分母，不跟分子 `n` 变单复数：
+ * 写了 `one` 时 n=1 会渲染成 `1 / 40 entry`（review-tw B2）。这类 key 只写 `other`。
+ */
+function checkFractionPlurals(dir, merged, problems) {
+  for (const lang of LANGS) {
+    for (const [key, value] of merged.get(`${dir}|${lang}`) ?? new Map()) {
+      if (!isPlural(value) || value.one === undefined) continue;
+      if (typeof value.other !== "string" || !FRACTION_PLURAL.test(value.other)) continue;
+      problems.push(
+        `${dir}/${lang}：key ${key} 是「{n} / 上限 单位」的分数，单位跟分母走，不能有 one` +
+          `（n=1 时会渲染成 ${JSON.stringify(value.one)}）；删掉 one，只留 other`,
+      );
+    }
+  }
 }
 
 /**
