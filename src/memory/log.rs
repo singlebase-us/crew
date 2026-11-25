@@ -138,7 +138,7 @@ impl Log {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(e) => return Err(Error::io("read", path, e, "check memory.log permissions")),
+            Err(e) => return Err(Error::io("read", path, e, "check permissions on the log")),
         };
         Ok(Self::parse(&text))
     }

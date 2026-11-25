@@ -186,7 +186,7 @@ impl CrewHome {
                 entry.map_err(|e| Error::io("read", &root, e, "check permissions on staff/"))?;
             let is_dir = entry
                 .file_type()
-                .map_err(|e| Error::io("read", &entry.path(), e, "check permissions on that file"))?
+                .map_err(|e| Error::io("read", &entry.path(), e, "check permissions on that path"))?
                 .is_dir();
             if is_dir {
                 names.push(entry.file_name().to_string_lossy().into_owned());

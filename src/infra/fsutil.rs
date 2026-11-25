@@ -163,8 +163,8 @@ pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     let entries = std::fs::read_dir(src)
         .map_err(|e| Error::io("read", src, e, "check the directory exists and is readable"))?;
     for entry in entries {
-        let entry =
-            entry.map_err(|e| Error::io("read", src, e, "check the directory is readable"))?;
+        let entry = entry
+            .map_err(|e| Error::io("read", src, e, "check the directory exists and is readable"))?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
         let meta = std::fs::metadata(&from)

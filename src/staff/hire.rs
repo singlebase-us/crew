@@ -83,7 +83,7 @@ pub fn hire_from(
 
     let profile_text = read_text(
         &source_profile,
-        "importing a staff needs profile.toml; check the path is readable",
+        "importing a staff needs profile.toml; check it is readable",
     )?;
     let profile = Profile::parse(&profile_text).map_err(|e| e.context(source_profile.display()))?;
     let name = StaffName::parse(&profile.name)?;
@@ -108,7 +108,7 @@ pub fn hire_from(
 
     let profile_md = read_text(
         &source_md,
-        "importing a staff needs PROFILE.md; check the path is readable",
+        "importing a staff needs PROFILE.md; check it is readable",
     )?;
     let memory_bytes = match std::fs::read(&source_memory) {
         Ok(bytes) => bytes,

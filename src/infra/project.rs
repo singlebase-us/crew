@@ -38,7 +38,7 @@ impl Project {
                 // 规范化后再算 key，避免同一目录经软链或 `..` 得到不同的 key。
                 let root = cwd
                     .canonicalize()
-                    .map_err(|e| Error::io("resolve path", &cwd, e, "check the path exists"))?;
+                    .map_err(|e| Error::io("resolve", &cwd, e, "check the path is accessible"))?;
                 Ok(Self::build(cwd, root, false))
             }
         }
