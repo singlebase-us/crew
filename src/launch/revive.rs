@@ -100,7 +100,7 @@ impl Report {
         }
         let names: Vec<&str> = failed.iter().map(|e| e.instance.as_str()).collect();
         let message = format!(
-            "{} staff members were not revived: {}",
+            "{} staff were not revived: {}",
             failed.len(),
             names.join(", ")
         );
@@ -319,7 +319,7 @@ fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
     if !path.is_file() {
         return Err(Error::not_found(
             format!("staff {name} does not exist ({})", path.display()),
-            "list existing staff with crew staff; retired staff cannot be revived",
+            "list existing staff with crew staff; archived staff cannot be revived",
         ));
     }
     Ok(AgentKind::from(Profile::load(&path)?.agent))

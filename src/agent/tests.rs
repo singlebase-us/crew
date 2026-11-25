@@ -190,7 +190,7 @@ fn codex_note_mentions_budget_only_on_windows() {
     assert_eq!(
         windows,
         format!(
-            "{}; on native Windows, launch is refused when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit",
+            "{}; on native Windows, crew refuses to start the staff member when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit",
             AgentKind::Codex.base_note()
         )
     );

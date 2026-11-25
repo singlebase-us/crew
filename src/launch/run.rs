@@ -228,7 +228,7 @@ pub fn plan(
     if let Some(name) = profile.args.iter().find_map(|a| agent::forbidden_arg(a)) {
         return Err(Error::refused(
             format!(
-                "args in profile.toml for staff {staff} contain {name}, which the adapter controls, so launch is refused"
+                "args in profile.toml for staff {staff} contain {name}, which the adapter controls, so crew refuses to start the staff member"
             ),
             "remove it from args (use the model field for the model and the skills field for skills), then run crew lint",
         ));

@@ -162,8 +162,8 @@ pub fn system_prompt(input: &Input) -> Result<String> {
         if chars > section.max {
             return Err(Error::refused(
                 format!(
-                    "the {} section of the system prompt has {chars} characters, over the limit of {} characters, so launch is refused",
-                    section.name, section.max
+                    "the {} section of the system prompt has {chars} characters, over the limit of {} characters, so crew refuses to start it",
+                    section.label, section.max
                 ),
                 section_hint(section.name, input),
             ));
@@ -177,7 +177,7 @@ pub fn system_prompt(input: &Input) -> Result<String> {
         .join("\n");
     let sizes = sections
         .iter()
-        .map(|s| format!("{} {} chars", s.name, s.chars))
+        .map(|s| format!("{} {} chars", s.label, s.chars))
         .collect::<Vec<_>>()
         .join(", ");
     check_total(&text, &sizes)?;
@@ -191,7 +191,7 @@ fn check_total(text: &str, sizes: &str) -> Result<()> {
     if chars > TOTAL_MAX_CHARS || text.len() > TOTAL_MAX_BYTES {
         return Err(Error::refused(
             format!(
-                "the system prompt is {chars} characters / {} bytes in total, over the limit of {TOTAL_MAX_CHARS} characters / {TOTAL_MAX_BYTES} bytes ({sizes}), so launch is refused",
+                "the system prompt is {chars} characters / {} bytes in total, over the limit of {TOTAL_MAX_CHARS} characters / {TOTAL_MAX_BYTES} bytes ({sizes}), so crew refuses to start it",
                 text.len()
             ),
             "trim the longest section: PROFILE.md, memory (crew mem <staff> retire) or the handoff",
@@ -245,8 +245,29 @@ pub fn demote_headings(text: &str) -> String {
         .join("\n")
 }
 
+/// 系统提示各段：中文段名与报错里用的英文 label。中文段名也是提示正文里 `## ` 标题的开头，
+/// 所以 `promptfile::check_secrets` 按标题前缀查同一张表，两处只维护这一份。
+const SECTION_LABELS: &[(&str, &str)] = &[
+    ("成员规程", "protocol"),
+    ("本次会话", "session"),
+    ("你的档案", "profile"),
+    ("你的记忆", "memory"),
+    ("上次交接", "handoff"),
+];
+
+/// 段名或 `## ` 标题对应的英文 label；不认识的段按规程（`protocol`）处理。
+pub(crate) fn section_label(name: &str) -> &'static str {
+    let name = name.trim_start_matches("## ");
+    SECTION_LABELS
+        .iter()
+        .find(|(label_name, _)| name.starts_with(*label_name))
+        .map_or("protocol", |(_, label)| *label)
+}
+
 struct Section {
     name: &'static str,
+    /// 报错与 `sizes` 里用的英文段名；提示正文仍用中文 `title`。
+    label: &'static str,
     title: String,
     body: String,
     /// 计入上限的字数；默认是正文字数。
@@ -259,6 +280,7 @@ impl Section {
         let chars = body.chars().count();
         Section {
             name,
+            label: section_label(name),
             title,
             body,
             chars,
