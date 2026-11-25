@@ -32,33 +32,33 @@
 
 原则（DESIGN 第 1 条）：业务逻辑都放在库 crate（`src/lib.rs`，crate 名 `crew`）。CLI（`src/main.rs` + `src/cli/`）和 MCP 循环只负责解析输入、调用库、格式化输出，不写业务判断。`crew serve`（`src/serve/`，§4.6）是第三层这样的壳；桌面外壳 `desktop/`（§4.12）不依赖库，只拉起 `crew serve`。
 
+> **迁移中**（2026-11-25 起，分支 `refactor/src-modules`，方案见 `/home/p3g4s/crew-rs-runs/src-modules/proposal.md`）：`src/` 正从平铺的 31 个模块改成按领域分的 15 个模块。下面的目录树和层号表是目标状态；拆大文件（`flow/`、`launch/` 的 exec / cmdline、`agent/` 子文件、`serve/` 子文件）和分层检查还没有做，完成后去掉本段。§3–§4.17 历史小节里的旧路径不改，按本节末的对照表查。
+
 ```
 src/
-  lib.rs            pub mod 声明与少量 re-export，不放逻辑
-  error.rs          Error { kind, message, hint }；ErrorKind → 退出码
-  home.rs           CrewHome：CREW_HOME 解析、各文件路径、名字校验
-  fsutil.rs         write_atomic()、append_line()、StaffLock（std File::lock）
-  project.rs        Project { cwd, root, key }：git 根、project-key、path_matches()
-  config.rs         ~/.crew/config.toml（可选；第一版只有 skill_paths，见 Q10）
-  profile.rs        Profile 读、写、校验、available_in()
-  memory.rs         memory.toml 模型、注入过滤、额度
-  memlog.rs         memory.log：追加、读取、undo 前置检查
-  secrets.rs        凭据扫描（所有写入都要调用）
-  handoff.rs        交接：按段提取、清除语义、轮转、读写
-  skills.rs         skill 名 → 目录解析
-  prompt.rs         系统提示 + 首条消息组装、标题平移、长度上限
-  agent/mod.rs      AgentKind 能力表；Launch { program, args, env }
-  agent/pi.rs       pi 参数拼接
-  agent/claude.rs   claude 参数拼接 + 临时插件目录生成
-  agent/codex.rs    codex 参数拼接（TOML 字符串转义）
-  hc.rs             与 hc 交互的唯一出口（CREW_HC 可覆盖）
-  run.rs            crew run 编排：plan()（纯函数）+ launch()（调 hc）/ exec_foreground()（交互模式）
-  lint.rs           全量检查，返回 Vec<Finding>
-  mcp/mod.rs        JSON-RPC stdio 循环（泛型 BufRead/Write，便于测试）
-  mcp/tools.rs      工具定义与分发，只调用库函数
-  main.rs           clap 定义、退出码映射
-  cli/{staff,hire,run,mem,handoff,lint,agents,mcp,serve}.rs   各子命令的薄壳：参数 → 库调用 → 输出
-  serve/{mod,guard,token,open}.rs   HTTP 薄壳（§4.6–§4.9）：校验、路由、序列化，只调库
+  lib.rs             L0  pub mod 声明 + `pub use error::{Error, ErrorKind, Result}`，不放逻辑
+  arch_tests.rs          架构规则检查（#[cfg(all(test, unix))]），见下文
+  error.rs           L0  Error { kind, message, hint }；ErrorKind → 退出码
+  infra/             L0  环境与存储原语，不含业务规则
+    home.rs              CrewHome：CREW_HOME 解析、各文件路径、名字校验
+    project.rs           Project { cwd, root, key }：git 根、project-key、path_matches()
+    fsutil.rs            ★ 受管写入的唯一出口：write_atomic()、append_line()、StaffLock
+    secrets.rs           凭据扫描（所有写入都要调用）
+    version.rs random.rs sys.rs   内容版本号、随机源、原生 Windows 系统调用
+  config/            L1  config.toml（mod.rs）、员工 MCP 与 MCP_SERVER_NAME（mcp.rs）、skill 解析（skills.rs）
+  staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）
+  memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
+  handoff.rs         L1  交接：按段提取、清除语义、轮转、读写
+  agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、transcript/
+  hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
+  launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、naming.rs、prompt.rs、promptfile.rs、revive.rs
+  flow/              L3  协作图与动态（§4.16–§4.17）
+  manage.rs          L3  网页对员工的写操作（编辑档案、带检查的招聘、归档）
+  lint.rs            L3  全量检查，返回 Vec<Finding>
+  view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）
+  mcp/               L4  JSON-RPC stdio 壳（mod.rs 循环、tools.rs 工具分发）
+  serve/             L4  HTTP 壳（§4.6–§4.9）：校验、路由、序列化，只调库
+  main.rs、cli/      L4  bin：clap 定义、退出码映射、各子命令薄壳
 web/                内嵌前端（Vite + React + TS 源码；产物 dist/ 由 `make web` 生成、不入库、被 include_str! 嵌入）
 desktop/            Tauri 桌面外壳（D1，§4.12）：独立 crate crew-desktop，不在 default-members
 prompts/
@@ -74,15 +74,40 @@ scripts/
   win-e2e.sh        真实 hc.exe + 假 agent 联调（W1b，§3.6）
 ```
 
-依赖方向（只能向下依赖）：
+层号（只能依赖层号 ≤ 自己的模块，整张模块图无环，同层也不能成环；模块内部文件可以互相依赖）：
 
-```
-cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, memlog, handoff, skills
-           →  project, config, secrets  →  home, fsutil, error
-```
+| 层 | 模块 | 允许依赖 |
+|---|---|---|
+| L0 | `error`、`infra` | `infra` → `error` |
+| L1 | `config`、`memory`、`handoff`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
+| L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
+| L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS`） |
+| L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
-- `hc.rs` 是唯一调用 `hc` 的地方，`agent/*` 是唯一知道各 agent 参数名的地方，`fsutil.rs` 是唯一写受管文件的地方。lint 可以用 `grep` 机械检查这三条（见 AGENTS.md）。
-- `run::plan()` 是纯函数：输入 profile、cwd、任务、环境，输出完整 argv。所有参数拼接都在这里测试，测试时不启动任何进程。
+- `hc/` 是唯一调用 `hc` 的地方，`agent/` 是唯一知道各 agent 参数名的地方，`infra/fsutil.rs` 是唯一写受管文件的地方。这三条由 `src/arch_tests.rs` 检查（`CREW_HC`、`Command::new` 白名单、写盘 API、`FORBIDDEN_ARGS` 字面量），`cargo test arch_tests` 失败即违规；层号检查在迁移最后一步加入。
+- `launch::run::plan()` 是纯函数：输入 profile、cwd、任务、环境，输出完整 argv。所有参数拼接都在这里测试，测试时不启动任何进程。
+
+旧路径 → 新路径（§3–§4.17 的历史小节仍写旧路径）：
+
+| 旧 | 新 |
+|---|---|
+| `src/home.rs`、`project.rs`、`fsutil.rs`、`secrets.rs`、`version.rs`、`random.rs`、`sys.rs` | `src/infra/` 下同名文件 |
+| `src/config.rs` | `src/config/mod.rs` |
+| `src/mcpconf.rs`（`crate::mcpconf`） | `src/config/mcp.rs`（`crate::config::mcp`） |
+| `src/skills.rs` | `src/config/skills.rs` |
+| `agent::MCP_SERVER_NAME` | `config::mcp::MCP_SERVER_NAME` |
+| `src/profile.rs`、`src/hire.rs` | `src/staff/profile.rs`、`src/staff/hire.rs` |
+| `src/staff.rs` | 领域查询 → `src/staff/mod.rs`；`*_json` 与 `json_error` 等 → `src/view/mod.rs` |
+| `src/memory.rs` | `src/memory/mod.rs`（模型）+ `src/memory/ops.rs`（写操作，`memory::add` 等路径不变） |
+| `src/memlog.rs`（`crate::memlog`） | `src/memory/log.rs`（`crate::memory::log`） |
+| `src/hc.rs`、`src/instances.rs` | `src/hc/`、`src/hc/instances.rs` |
+| `src/run.rs`、`run::NAME_MAX` 与实例命名 | `src/launch/run.rs`、`src/launch/naming.rs` |
+| `src/prompt.rs`、`promptfile.rs`、`revive.rs` | `src/launch/` 下同名文件 |
+| `src/staff_edit.rs` | `src/manage.rs` |
+| `src/markdown.rs` | `src/view/markdown.rs` |
+| `src/flow.rs` | `src/flow/`（拆分待做） |
+
+超过 300 行的内联测试外置为 `<模块>/tests.rs`（`#[cfg(test)] mod tests;`），测试函数名不变。
 
 ## 2. 依赖选型
 
