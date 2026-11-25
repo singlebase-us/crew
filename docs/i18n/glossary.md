@@ -8,6 +8,8 @@
 | 招聘 | hire | `crew hire` |
 | 归档 | archive | |
 | 上岗 | start（a staff member） | 对应 `crew run`；不用 deploy 或 launch，避免和桌面外壳的「启动」混淆 |
+| 适配层 | adapter | 拼接 agent 参数与系统提示的部分；文案例 `args contain …, which the adapter controls` |
+| 下岗 | stop | 停掉在岗实例，与「归档」archive 区分 |
 | 在岗 / 在岗实例 | on duty / running instance | 界面标题用「On duty」 |
 | 实例 | instance | |
 | 档案 | profile | 即 PROFILE.md |
