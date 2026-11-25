@@ -6,7 +6,7 @@ use crate::infra::home::{CrewHome, StaffName};
 use crate::memory::log::{self as memlog, Action, Actor, Applied, Change};
 use chrono::NaiveDate;
 
-/// `add` 的输入。`created` 由调用方给出（通常是 [`today`]），便于测试。
+/// `add` 的输入。`created` 由调用方给出（通常是 [`today`](super::today)），便于测试。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEntry {
     pub text: String,
