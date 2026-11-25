@@ -356,3 +356,26 @@ test("check: 分数型复数（n / 上限 单位）不能有 one，单位跟分�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("check: 托盘译文不能含控制字符（与 tray.rs 的 validate 同口径）", () => {
+  const root = dictionaryFixture();
+  const tray = join(root, "desktop/ui/src/i18n/zh-CN/tray.json");
+  try {
+    // 夹具里的正常译文放行。
+    assert.deepEqual(webProblems(root).problems, []);
+
+    // 制表符、U+0085（NEL）都是 Cc，Rust char::is_control 会拒绝。
+    for (const bad of ["退\t出", "退\u0085出"]) {
+      writeFileSync(tray, `${JSON.stringify({ "tray.quit_label": bad }, null, 2)}\n`);
+      assert.deepEqual(webProblems(root).problems, [
+        "desktop/ui/src/i18n/zh-CN：tray.quit_label 含控制字符，托盘菜单项不能有（外壳会拒绝整张托盘表）",
+      ]);
+    }
+
+    // 普通空格和全角字符不是控制字符。
+    writeFileSync(tray, `${JSON.stringify({ "tray.quit_label": "退出　crew" }, null, 2)}\n`);
+    assert.deepEqual(webProblems(root).problems, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -896,6 +896,10 @@ function checkTrayLengths(dir, merged, problems) {
         if (chars > TRAY_MAX_CHARS) {
           problems.push(`${dir}/${lang}：${key} 有 ${chars} 个字符，托盘菜单项最多 ${TRAY_MAX_CHARS} 个`);
         }
+        // 与 desktop/src/tray.rs 的 validate（char::is_control）同口径：运行时会整表拒绝。
+        if (/\p{Cc}/u.test(text)) {
+          problems.push(`${dir}/${lang}：${key} 含控制字符，托盘菜单项不能有（外壳会拒绝整张托盘表）`);
+        }
       }
     }
   }
