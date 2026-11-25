@@ -1129,11 +1129,11 @@ mod tests {
     fn decode_console_reads_native_utf8_output() {
         let line = format!("http://127.0.0.1:50123/?token={TOKEN}\n");
         assert_eq!(decode_console(line.as_bytes()), line);
-        let err = "crew: 员工 fe-dev 不可用\r\n提示：用 crew staff 查看\r\n";
+        let err = "crew: 员工 fe-dev 不可用\r\nhint: 用 crew staff 查看\r\n";
         assert_eq!(decode_console(err.as_bytes()), err);
         assert_eq!(
             tail_lines(&decode_console(err.as_bytes()), 1),
-            strings(&["提示：用 crew staff 查看"])
+            strings(&["hint: 用 crew staff 查看"])
         );
         assert_eq!(decode_console("中".as_bytes()), "中");
     }

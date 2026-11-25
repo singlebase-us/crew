@@ -80,6 +80,197 @@ const ROOT_REEXPORTS: &[(&str, &str)] = &[
     ("Result", "error"),
 ];
 
+/// 用户可见文案只写英文（DESIGN 第 21 条）：扫描这些目录（相对仓库根）的生产代码。
+const HAN_ROOTS: &[&str] = &["src", "desktop/src"];
+
+/// 还没译成英文的文件，翻译包（PLAN i18n C1–C7）每译完一个就删一行。文件里已经没有未登记的汉字字面量
+/// 却还留在表里，`user_text_has_no_han` 同样失败，所以表只会变短。C7 删掉这个常量。
+const PENDING_FILES: &[&str] = &[
+    "desktop/src/child.rs",
+    "desktop/src/launch.rs",
+    "desktop/src/main.rs",
+    "src/agent/argv.rs",
+    "src/agent/binary.rs",
+    "src/agent/claude.rs",
+    "src/agent/pi.rs",
+    "src/cli/agents.rs",
+    "src/cli/handoff.rs",
+    "src/cli/hire.rs",
+    "src/cli/lint.rs",
+    "src/cli/mcp.rs",
+    "src/cli/mem.rs",
+    "src/cli/revive.rs",
+    "src/cli/run.rs",
+    "src/cli/serve.rs",
+    "src/cli/staff.rs",
+    "src/config/mcp.rs",
+    "src/config/mod.rs",
+    "src/config/skills.rs",
+    "src/error.rs",
+    "src/flow/activity.rs",
+    "src/flow/locate.rs",
+    "src/handoff.rs",
+    "src/hc/connect.rs",
+    "src/hc/invoke.rs",
+    "src/infra/fsutil.rs",
+    "src/infra/home.rs",
+    "src/infra/project.rs",
+    "src/infra/random.rs",
+    "src/infra/secrets.rs",
+    "src/infra/sys.rs",
+    "src/infra/version.rs",
+    "src/launch/cmdline.rs",
+    "src/launch/exec.rs",
+    "src/launch/naming.rs",
+    "src/launch/prompt.rs",
+    "src/launch/promptfile.rs",
+    "src/launch/revive.rs",
+    "src/launch/run.rs",
+    "src/lint.rs",
+    "src/manage.rs",
+    "src/mcp/mod.rs",
+    "src/mcp/tools.rs",
+    "src/memory/log.rs",
+    "src/memory/mod.rs",
+    "src/memory/ops.rs",
+    "src/serve/body.rs",
+    "src/serve/guard.rs",
+    "src/serve/mod.rs",
+    "src/serve/open.rs",
+    "src/serve/reply.rs",
+    "src/serve/staff_api.rs",
+    "src/staff/hire.rs",
+    "src/staff/mod.rs",
+    "src/staff/profile.rs",
+    "src/view/mod.rs",
+];
+
+/// 面向 agent、本轮保持中文的字面量（用户 2026-11-25 决定 Q2）：`(文件, 原文, 理由)`。原文是源码里引号之间的
+/// 文本（转义不展开），整串相等才算；以 `*` 结尾表示前缀匹配。登记了却匹配不到任何字面量时测试失败。
+const AGENT_FACING: &[(&str, &str, &str)] = &[
+    (
+        "src/launch/prompt.rs",
+        "<交互会话，没有回报地址>",
+        "交互会话渲染进规程 hc send 行的占位",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "这是用户在终端里直接打开的交互会话：*",
+        "交互会话的「本次会话」段正文",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "（暂无档案）",
+        "系统提示里空档案的占位",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "（暂无记忆）",
+        "系统提示里空记忆的占位",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "成员规程",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "## 成员规程",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "本次会话",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "## 本次会话",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "你的档案",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "## 你的档案",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "你的记忆",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "## 你的记忆",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "上次交接",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "## 上次交接（{}）",
+        "系统提示的段标题（规程按标题分段）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "- [{}] {text}（pinned）",
+        "系统提示里的记忆条目",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "任务文件：{}",
+        "派活首条消息的头一行",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "{head}\\n\\n任务正文有 *",
+        "派活首条消息：正文过长不内联时给 agent 的说明",
+    ),
+    (
+        "src/launch/promptfile.rs",
+        "你的档案",
+        "按系统提示的段标题识别段名",
+    ),
+    (
+        "src/launch/promptfile.rs",
+        "你的记忆",
+        "按系统提示的段标题识别段名",
+    ),
+    (
+        "src/launch/promptfile.rs",
+        "上次交接",
+        "按系统提示的段标题识别段名",
+    ),
+    (
+        "src/launch/promptfile.rs",
+        "本次会话",
+        "按系统提示的段标题识别段名",
+    ),
+    (
+        "src/launch/run.rs",
+        "机器或 WSL 重启后恢复上岗（crew revive）：*",
+        "crew revive 的首条消息",
+    ),
+    (
+        "src/handoff.rs",
+        "交接",
+        "交接的节标题「## 交接」（解析关键字）；同文本的 version::check 标签一并放行，C2 要手工改它",
+    ),
+    ("src/handoff.rs", "- 无", "交接的清除标记（解析关键字）"),
+    ("src/handoff.rs", "- 无。", "交接的清除标记（解析关键字）"),
+    ("src/handoff.rs", "- （无）", "交接的清除标记（解析关键字）"),
+    ("src/handoff.rs", "无", "交接的清除标记（解析关键字）"),
+    ("src/handoff.rs", "无。", "交接的清除标记（解析关键字）"),
+    ("src/handoff.rs", "（无）", "交接的清除标记（解析关键字）"),
+];
+
 /// 内联测试块（`#[cfg(test)] mod tests` 起到文件尾）超过这个行数就要外置到 `<模块>/tests.rs`。
 const INLINE_TEST_MAX: usize = 300;
 
@@ -384,6 +575,196 @@ fn oversized_inline_tests(sources: &[Source]) -> Vec<String> {
         .collect()
 }
 
+/// 汉字（含扩展 A、兼容区）或中文标点、全角符号。
+fn has_han(s: &str) -> bool {
+    s.chars().any(|ch| {
+        matches!(ch,
+            '\u{3000}'..='\u{303f}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff00}'..='\u{ffef}')
+    })
+}
+
+/// 字符串与字符字面量：`(行号, 引号之间的原文)`。跳过注释和属性（`#[…]` 里的 `reason = "…"` 不是文案）。
+/// 认 `"…"`、`b"…"`、`r#"…"#`、`'x'`、`'\n'`；`'a` 这样的生命周期不算。`\u{…}` 写出来的汉字认不出，靠评审补。
+fn literals(text: &str) -> Vec<(usize, String)> {
+    let c: Vec<char> = text.chars().collect();
+    let n = c.len();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut attr_depth = 0usize;
+    let mut i = 0;
+    while i < n {
+        let ch = c[i];
+        let next = c.get(i + 1).copied();
+        if ch == '/' && next == Some('/') {
+            while i < n && c[i] != '\n' {
+                i += 1;
+            }
+        } else if ch == '/' && next == Some('*') {
+            let mut depth = 0usize;
+            while i < n {
+                if c[i] == '/' && c.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if c[i] == '*' && c.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if ch == '#' && attr_depth == 0 && next == Some('[') {
+            attr_depth = 1;
+            i += 2;
+        } else if ch == '#' && attr_depth == 0 && next == Some('!') && c.get(i + 2) == Some(&'[') {
+            attr_depth = 1;
+            i += 3;
+        } else if ch == '"' {
+            let start = i + 1;
+            i = start;
+            while i < n && c[i] != '"' {
+                i += if c[i] == '\\' { 2 } else { 1 };
+            }
+            if attr_depth == 0 {
+                spans.push((start, i.min(n)));
+            }
+            i += 1;
+        } else if ch.is_alphabetic() || ch == '_' {
+            let start = i;
+            while i < n && (c[i].is_alphanumeric() || c[i] == '_') {
+                i += 1;
+            }
+            let word: String = c[start..i].iter().collect();
+            if matches!(word.as_str(), "r" | "br" | "cr") {
+                let mut j = i;
+                while j < n && c[j] == '#' {
+                    j += 1;
+                }
+                let hashes = j - i;
+                if c.get(j) == Some(&'"') {
+                    let body = j + 1;
+                    let mut k = body;
+                    while k < n
+                        && !(c[k] == '"' && (1..=hashes).all(|h| c.get(k + h) == Some(&'#')))
+                    {
+                        k += 1;
+                    }
+                    if attr_depth == 0 {
+                        spans.push((body, k.min(n)));
+                    }
+                    i = (k + 1 + hashes).min(n);
+                }
+            }
+        } else if ch == '\'' && next == Some('\\') {
+            let mut k = i + 3;
+            while k < n && c[k] != '\'' {
+                k += 1;
+            }
+            if attr_depth == 0 {
+                spans.push((i + 1, k.min(n)));
+            }
+            i = k + 1;
+        } else if ch == '\'' && c.get(i + 2) == Some(&'\'') {
+            if attr_depth == 0 {
+                spans.push((i + 1, i + 2));
+            }
+            i += 3;
+        } else {
+            if attr_depth > 0 && ch == '[' {
+                attr_depth += 1;
+            } else if attr_depth > 0 && ch == ']' {
+                attr_depth -= 1;
+            }
+            i += 1;
+        }
+    }
+    let mut line = 1;
+    let mut at = 0;
+    spans
+        .into_iter()
+        .map(|(start, end)| {
+            line += c[at..start].iter().filter(|&&ch| ch == '\n').count();
+            at = start;
+            (line, c[start..end].iter().collect())
+        })
+        .collect()
+}
+
+/// `HAN_ROOTS` 下的生产代码：`(相对仓库根的路径, 第一个测试块之前的原文)`，跳过的文件与 `sources()` 相同。
+fn han_sources() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = Vec::new();
+    for dir in HAN_ROOTS {
+        let mut paths = Vec::new();
+        collect(&root.join(dir), &mut paths);
+        for p in paths {
+            if p.file_name()
+                .is_some_and(|n| n == "tests.rs" || n == "testutil.rs" || n == "arch_tests.rs")
+            {
+                continue;
+            }
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&p).unwrap();
+            out.push((rel, text[..test_cut(&text)].to_owned()));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn agent_facing_matches(pattern: &str, literal: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => literal.starts_with(prefix),
+        None => literal == pattern,
+    }
+}
+
+/// 未登记的汉字字面量（`文件:行: "原文"`）、该删的 `PENDING_FILES` 行、匹配不到的 `AGENT_FACING` 条目。
+fn han_violations(
+    files: &[(String, String)],
+    pending: &[&str],
+    agent_facing: &[(&str, &str, &str)],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut used = vec![false; agent_facing.len()];
+    let mut pending_left = BTreeSet::new();
+    for (rel, text) in files {
+        for (line, lit) in literals(text).into_iter().filter(|(_, l)| has_han(l)) {
+            let hit = agent_facing
+                .iter()
+                .position(|(file, pattern, _)| file == rel && agent_facing_matches(pattern, &lit));
+            if let Some(at) = hit {
+                used[at] = true;
+            } else if pending.contains(&rel.as_str()) {
+                pending_left.insert(rel.as_str());
+            } else {
+                let short: String = lit.chars().take(40).collect();
+                found.push(format!("{rel}:{line}: \"{short}\""));
+            }
+        }
+    }
+    for file in pending.iter().filter(|f| !pending_left.contains(*f)) {
+        found.push(format!(
+            "{file}: 已经没有未登记的汉字字面量，从 PENDING_FILES 删掉"
+        ));
+    }
+    for ((file, pattern, _), _) in agent_facing.iter().zip(&used).filter(|(_, u)| !**u) {
+        found.push(format!(
+            "{file}: AGENT_FACING 的 {pattern:?} 匹配不到字面量，删掉这条"
+        ));
+    }
+    found
+}
+
 // 行号是去掉注释行之后的行号，只用来缩小范围；按模式 grep 原文件定位。
 #[test]
 fn only_hc_module_reads_crew_hc() {
@@ -465,6 +846,17 @@ fn inline_tests_stay_short() {
     );
 }
 
+#[test]
+fn user_text_has_no_han() {
+    let found = han_violations(&han_sources(), PENDING_FILES, AGENT_FACING);
+    assert!(
+        found.is_empty(),
+        "用户可见文案只写英文（DESIGN 第 21 条，写法见 docs/i18n/style.md）；面向 agent 的中文登记在 \
+         arch_tests::AGENT_FACING：\n{}",
+        found.join("\n")
+    );
+}
+
 /// 只打印、不失败：用 `cargo test arch_tests -- --nocapture` 看。
 #[test]
 fn report_large_production_files() {
@@ -473,7 +865,7 @@ fn report_large_production_files() {
         .filter(|s| s.prod_lines > PROD_REPORT_LINES)
     {
         eprintln!(
-            "提示：src/{} 生产代码 {} 行（> {PROD_REPORT_LINES}）",
+            "note: src/{} 生产代码 {} 行（> {PROD_REPORT_LINES}）",
             src.rel, src.prod_lines
         );
     }
@@ -572,5 +964,58 @@ fn inline_test_limit_counts_from_test_block() {
     assert_eq!(
         oversized_inline_tests(&[ok, long]),
         [format!("src/b.rs: 内联测试 {} 行", INLINE_TEST_MAX + 1)]
+    );
+}
+
+#[test]
+fn literal_scanner_skips_comments_attributes_and_lifetimes() {
+    let text = "// \"注释\"\n/* \"块注释\" */\n#[expect(x, reason = \"理由\")]\nfn f<'a>(s: &'a str) {\n    let a = \"中文 {s}\";\n    let b = r#\"原始\"#;\n    let c = '、';\n    let d = \"\\\"转义\\\" 英文\";\n}\n";
+    let found: Vec<(usize, String)> = literals(text)
+        .into_iter()
+        .filter(|(_, l)| has_han(l))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (5, "中文 {s}".to_owned()),
+            (6, "原始".to_owned()),
+            (7, "、".to_owned()),
+            (8, r#"\"转义\" 英文"#.to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn han_rules_flag_violations() {
+    let files = [
+        (
+            "src/a.rs".to_owned(),
+            "fn f() { g(\"员工\", \"ok\"); }\n".to_owned(),
+        ),
+        (
+            "src/b.rs".to_owned(),
+            "const T: &str = \"## 交接\";\nconst U: &str = \"规程正文……\";\n".to_owned(),
+        ),
+        (
+            "src/c.rs".to_owned(),
+            "fn h() { i(\"done\"); }\n".to_owned(),
+        ),
+        (
+            "src/d.rs".to_owned(),
+            "fn j() { k(\"待翻译\"); }\n".to_owned(),
+        ),
+    ];
+    let agent_facing = [
+        ("src/b.rs", "## 交接", "节标题"),
+        ("src/b.rs", "规程*", "前缀匹配"),
+        ("src/b.rs", "交接", "整串相等才算，这条匹配不到"),
+    ];
+    assert_eq!(
+        han_violations(&files, &["src/c.rs", "src/d.rs"], &agent_facing),
+        [
+            "src/a.rs:1: \"员工\"",
+            "src/c.rs: 已经没有未登记的汉字字面量，从 PENDING_FILES 删掉",
+            "src/b.rs: AGENT_FACING 的 \"交接\" 匹配不到字面量，删掉这条",
+        ]
     );
 }

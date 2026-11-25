@@ -549,7 +549,7 @@ fn missing_agent_binary_exit3_no_hc_call() {
     sb.set_env("CREW_PI", "/definitely/not/here/pi");
     let out = crew(&sb, &[]);
     out.assert_code(3);
-    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
 
@@ -659,7 +659,7 @@ fn interactive_rejects_report_to_and_name() {
         args.extend(extra);
         let out = sb.run(&args);
         out.assert_code(2);
-        assert!(out.stderr.contains("提示："), "{}", out.stderr);
+        assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
         assert!(out.stderr.contains("--task"), "{}", out.stderr);
     }
     assert!(!agent_log(&sb).exists());
@@ -896,7 +896,7 @@ fn windows_hc_failure_removes_prompt_file() {
     let out = crew(&sb, &[]);
     out.assert_code(3);
     assert!(out.stderr.contains("spawn_failed"), "{}", out.stderr);
-    assert!(out.stderr.contains("提示："), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     let calls = hc_calls(&sb);
     assert_eq!(calls.len(), 2, "ls 成功、terminal.run 失败：{calls:?}");
     let at = calls[1]
@@ -982,7 +982,7 @@ fn windows_temp_outside_profile_warns_and_starts() {
     );
     assert!(
         out.stderr
-            .contains("提示：把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"),
+            .contains("hint: 把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"),
         "{}",
         out.stderr
     );
@@ -1319,7 +1319,7 @@ fn codex_over_budget_refused_on_windows_no_hc_call() {
             out.stderr
         );
         assert!(
-            out.stderr.contains("提示：在 WSL2 里运行这名员工"),
+            out.stderr.contains("hint: 在 WSL2 里运行这名员工"),
             "{}",
             out.stderr
         );

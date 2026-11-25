@@ -169,7 +169,7 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
     for entry in &mut entries {
         match entry.status {
             Status::Live => notes.push(format!(
-                "crew: {} 已在岗（hc 里有同名在线终端），跳过\n提示：用 hc read {} 看它",
+                "crew: {} 已在岗（hc 里有同名在线终端），跳过\nhint: 用 hc read {} 看它",
                 entry.instance, entry.instance
             )),
             Status::Ready => start(home, env, opts, entry, &live, &mut notes),
@@ -291,7 +291,7 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
             };
             entry.status = Status::NoSession;
             entry.error = Some(format!(
-                "{what}，无法接回\n提示：用 crew run {} --cwd {} --name {} 新开",
+                "{what}，无法接回\nhint: 用 crew run {} --cwd {} --name {} 新开",
                 entry.staff, entry.cwd, entry.instance
             ));
             entry.error_kind = Some(ErrorKind::NotFound);
@@ -321,7 +321,7 @@ fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
 
 fn fail(entry: &mut Entry, e: &Error) {
     entry.status = Status::Failed;
-    entry.error = Some(format!("{}\n提示：{}", e.message(), e.hint()));
+    entry.error = Some(format!("{}\nhint: {}", e.message(), e.hint()));
     entry.error_kind = Some(e.kind());
 }
 
@@ -393,7 +393,7 @@ fn start(
             // 打不上只警告：新员工已经在岗，下次 revive 会因同名在线而跳过旧终端。
             if let Err(e) = hc::set_labels(&entry.address, &[(REVIVED_LABEL, &outcome.address)]) {
                 notes.push(format!(
-                    "crew: 给旧终端 {} 打 {REVIVED_LABEL} 失败：{}\n提示：手工运行 hc label {} {REVIVED_LABEL}={}",
+                    "crew: 给旧终端 {} 打 {REVIVED_LABEL} 失败：{}\nhint: 手工运行 hc label {} {REVIVED_LABEL}={}",
                     entry.address,
                     e.message(),
                     entry.address,

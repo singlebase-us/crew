@@ -82,7 +82,7 @@ pub fn spawn(url: String) {
             }
         }
         eprintln!(
-            "crew: 没能自动打开浏览器：{}\n提示：手工在浏览器里打开上面 stdout 打印的地址；不想自动打开就加 --no-open",
+            "crew: 没能自动打开浏览器：{}\nhint: 手工在浏览器里打开上面 stdout 打印的地址；不想自动打开就加 --no-open",
             tried.join("，")
         );
     });

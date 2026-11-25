@@ -328,12 +328,12 @@ impl RunOutput {
         self
     }
 
-    /// 拒绝路径的通用断言：exit 1 且 stderr 里有 `提示：`。
+    /// 拒绝路径的通用断言：exit 1 且 stderr 里有 `\nhint: `。
     pub fn assert_refused_with_hint(&self) -> &Self {
         self.assert_code(1);
         assert!(
-            self.stderr.contains("提示："),
-            "stderr 缺少 提示：\n{}",
+            self.stderr.contains("\nhint: "),
+            "stderr 缺少 hint: 行\n{}",
             self.stderr
         );
         self

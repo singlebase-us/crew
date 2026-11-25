@@ -55,8 +55,8 @@ web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需�
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
 
-web-test: ## 前端纯函数单元测试（node --test，不经打包；只覆盖 web/src/flow/ 的 model 与布局）
-	node --experimental-strip-types --test 'web/src/flow/*.test.ts'
+web-test: ## 前端纯函数单元测试（node --test，不经打包；web/src/flow/ 的 model 与布局、scripts/i18n.mjs）
+	node --experimental-strip-types --test 'web/src/flow/*.test.ts' scripts/i18n.test.mjs
 
 build: web ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
 	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)

@@ -242,7 +242,7 @@ HC_SESSION=$BROKEN_SESSION CREW_PI=$(w "$WORK/bin/broken.exe") \
 CODE=$?
 say "crew run exit $CODE：$(tr '\n' ' ' <"$WORK/run-c.err" | cut -c1-240)"
 [ "$CODE" = 3 ] || fail "期望 exit 3，实际 $CODE"
-grep -q '提示：' "$WORK/run-c.err" || fail "失败信息应带提示"
+grep -q '^hint: ' "$WORK/run-c.err" || fail "失败信息应带提示"
 if compgen -G "$PROMPT_DIR/hc-$N-c-*.md" >/dev/null; then
   fail "hc 启动失败后本次的提示文件应被删掉：$(command ls "$PROMPT_DIR")"
 fi

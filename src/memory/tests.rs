@@ -223,7 +223,7 @@ fn dates_must_be_toml_dates() {
 fn parse_error_does_not_echo_text() {
     let text = "[[entry]]\nid = \"0001\"\ntext = sk-NOT-A-REAL-KEY\ncreated = 2026-11-20\n";
     let err = Memory::parse(text).unwrap_err();
-    assert!(err.message().contains("第 3 行"), "{}", err.message());
+    assert!(err.message().contains("at line 3"), "{}", err.message());
     assert!(!err.render().contains("NOT-A-REAL-KEY"), "{}", err.render());
 }
 

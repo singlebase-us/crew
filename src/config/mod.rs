@@ -87,7 +87,7 @@ mod tests {
     fn unknown_field_fails() {
         let err = Config::parse("skill_paths = []\nunknown = true\n").unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
-        assert!(err.message().contains("第 2 行"), "{}", err.message());
+        assert!(err.message().contains("at line 2"), "{}", err.message());
         assert!(!err.hint().is_empty());
     }
 

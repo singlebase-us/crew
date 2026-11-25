@@ -3,11 +3,18 @@
 //
 //   node scripts/i18n.mjs check [--root <仓库根>]                          结构与链接，失败 exit 1
 //   node scripts/i18n.mjs status [--strict [<译本>…]] [--root <仓库根>]    列出过期的译本
+//   node scripts/i18n.mjs literal-diff <base> [--include-tests] [--root <仓库根>]
+//                                                   Rust 翻译只改字面量的守门检查，有代码改动 exit 1
 //
 // check 只判结构：头部、源文件存在、相对链接与锚点能解析、代码块与标题数同源文件一致。
 // 源文件改了算「过期」，由 status 报告，不阻塞提交；只有 README.md 的过期卡发布
 // （make i18n-release-check）。--root 给演示和临时样例用，默认是仓库根。
+//
+// literal-diff 把相对 <base> 改动过的 .rs 文件（含未提交、未跟踪的）和 base 比较：遮掉字符串 /
+// 字符字面量与注释、忽略空白和 rustfmt 因字面量长短而做的换行后，剩下的代码差异逐文件列出。
+// 默认跳过 tests/ 与 */tests.rs。译员（PLAN i18n C1–C7）交付前跑，输出必须为空。
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
@@ -21,6 +28,7 @@ const USAGE = [
   "用法：",
   "  node scripts/i18n.mjs check [--root <仓库根>]",
   "  node scripts/i18n.mjs status [--strict [<译本>…]] [--root <仓库根>]",
+  "  node scripts/i18n.mjs literal-diff <base> [--include-tests] [--root <仓库根>]",
 ].join("\n");
 
 class UsageError extends Error {}
@@ -350,6 +358,278 @@ function runStatus(root, args) {
   return 0;
 }
 
+// ---- literal-diff ----
+
+const STR = "\u0000STR";
+const CHAR = "\u0000CHAR";
+
+/**
+ * Rust 源码 → 代码 token 序列：`{ text, line }[]`。注释丢掉；字符串（含 b"" / r#""# / c""）
+ * 记成 STR，字符字面量记成 CHAR，生命周期 `'a` 原样保留。只为比较用，不追求完整的 Rust 词法。
+ */
+export function tokenize(src) {
+  const c = src;
+  const n = c.length;
+  const out = [];
+  let line = 1;
+  let i = 0;
+  const push = (text, at) => out.push({ text, line: at });
+  const advance = (to) => {
+    for (let k = i; k < to && k < n; k++) if (c[k] === "\n") line++;
+    i = Math.min(to, n);
+  };
+  const quoted = (from) => {
+    // from 指向开引号；返回闭引号之后的位置。
+    let k = from + 1;
+    while (k < n && c[k] !== '"') k += c[k] === "\\" ? 2 : 1;
+    return k + 1;
+  };
+  const raw = (from) => {
+    // from 指向 r 之后的第一个 # 或引号；返回结束位置，不是 raw 字符串时返回 -1。
+    let k = from;
+    while (k < n && c[k] === "#") k++;
+    const hashes = k - from;
+    if (c[k] !== '"') return -1;
+    const close = '"' + "#".repeat(hashes);
+    const end = c.indexOf(close, k + 1);
+    return end < 0 ? n : end + close.length;
+  };
+  while (i < n) {
+    const ch = c[i];
+    const next = c[i + 1];
+    if (/\s/.test(ch)) {
+      advance(i + 1);
+    } else if (ch === "/" && next === "/") {
+      const end = c.indexOf("\n", i);
+      advance(end < 0 ? n : end);
+    } else if (ch === "/" && next === "*") {
+      let depth = 0;
+      let k = i;
+      while (k < n) {
+        if (c[k] === "/" && c[k + 1] === "*") {
+          depth++;
+          k += 2;
+        } else if (c[k] === "*" && c[k + 1] === "/") {
+          depth--;
+          k += 2;
+          if (depth === 0) break;
+        } else k++;
+      }
+      advance(k);
+    } else if (ch === '"') {
+      push(STR, line);
+      advance(quoted(i));
+    } else if (/[A-Za-z_]/.test(ch)) {
+      let k = i;
+      while (k < n && /[A-Za-z0-9_]/.test(c[k])) k++;
+      const word = c.slice(i, k);
+      if (["b", "c"].includes(word) && c[k] === '"') {
+        push(STR, line);
+        advance(quoted(k));
+      } else if (["r", "br", "cr"].includes(word) && (c[k] === '"' || c[k] === "#")) {
+        const end = raw(k);
+        if (end >= 0) {
+          push(STR, line);
+          advance(end);
+        } else {
+          push(word, line); // r#ident
+          advance(k);
+        }
+      } else if (word === "b" && c[k] === "'") {
+        const end = charEnd(c, k);
+        push(CHAR, line);
+        advance(end);
+      } else {
+        push(word, line);
+        advance(k);
+      }
+    } else if (ch === "'") {
+      const end = charEnd(c, i);
+      if (end > 0) {
+        push(CHAR, line);
+        advance(end);
+      } else {
+        let k = i + 1;
+        while (k < n && /[A-Za-z0-9_]/.test(c[k])) k++;
+        push(c.slice(i, k), line);
+        advance(k);
+      }
+    } else if (/[0-9]/.test(ch)) {
+      let k = i;
+      while (k < n && /[A-Za-z0-9_.]/.test(c[k]) && !(c[k] === "." && c[k + 1] === ".")) k++;
+      push(c.slice(i, k), line);
+      advance(k);
+    } else {
+      push(ch, line);
+      advance(i + 1);
+    }
+  }
+  return normalize(out);
+}
+
+/** from 指向 `'`：是字符字面量就返回结束位置，是生命周期 / 标签就返回 -1。 */
+function charEnd(c, from) {
+  if (c[from + 1] === "\\") {
+    const end = c.indexOf("'", from + 3);
+    return end < 0 ? -1 : end + 1;
+  }
+  const cp = c.codePointAt(from + 1);
+  if (cp === undefined) return -1;
+  const width = cp > 0xffff ? 2 : 1;
+  return c[from + 1 + width] === "'" ? from + 2 + width : -1;
+}
+
+/**
+ * 抹平 rustfmt 因字面量变长 / 变短而做的改写：match 分支体 `=> { expr }` 与 `=> expr,` 视为相同，
+ * 闭合括号前的尾逗号去掉。
+ */
+function normalize(tokens) {
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    // 标点逐字成 token，`=>` 是 `=` 加 `>`。
+    if (t.text === "{" && out.at(-2)?.text === "=" && out.at(-1)?.text === ">") {
+      const close = matching(tokens, i);
+      const inner = tokens.slice(i + 1, close);
+      if (close > 0 && inner.length > 0 && !topLevelSemicolon(inner)) {
+        out.push(...normalize(inner));
+        out.push({ text: ",", line: tokens[close].line });
+        i = close;
+        if (tokens[i + 1]?.text === ",") i++;
+        continue;
+      }
+    }
+    out.push(t);
+  }
+  return out.filter(
+    (t, i) => !(t.text === "," && [")", "]", "}"].includes(out[i + 1]?.text)),
+  );
+}
+
+function matching(tokens, open) {
+  let depth = 0;
+  for (let k = open; k < tokens.length; k++) {
+    if (["(", "[", "{"].includes(tokens[k].text)) depth++;
+    else if ([")", "]", "}"].includes(tokens[k].text) && --depth === 0) return k;
+  }
+  return -1;
+}
+
+function topLevelSemicolon(tokens) {
+  let depth = 0;
+  for (const t of tokens) {
+    if (["(", "[", "{"].includes(t.text)) depth++;
+    else if ([")", "]", "}"].includes(t.text)) depth--;
+    else if (t.text === ";" && depth === 0) return true;
+  }
+  return false;
+}
+
+const show = (t) => (t.text === STR ? '"…"' : t.text === CHAR ? "'…'" : t.text);
+
+/**
+ * 两版源码遮掉字面量后的差异：没有差异返回 null，否则返回去掉公共前后缀后剩下的那一段
+ * `{ oldLines: [a, b], newLines: [a, b], old: "…", new: "…" }`。
+ */
+export function codeDiff(oldSrc, newSrc) {
+  const a = tokenize(oldSrc);
+  const b = tokenize(newSrc);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head].text === b[head].text) head++;
+  if (head === a.length && head === b.length) return null;
+  let tail = 0;
+  while (
+    tail < a.length - head &&
+    tail < b.length - head &&
+    a[a.length - 1 - tail].text === b[b.length - 1 - tail].text
+  )
+    tail++;
+  const pa = a.slice(head, a.length - tail);
+  const pb = b.slice(head, b.length - tail);
+  const lines = (part, all) => {
+    if (part.length > 0) return [part[0].line, part[part.length - 1].line];
+    const at = all[head]?.line ?? all[all.length - 1]?.line ?? 1;
+    return [at, at];
+  };
+  const clip = (part) => {
+    const s = part.map(show).join(" ");
+    return s.length > 200 ? `${s.slice(0, 200)} …` : s;
+  };
+  return { oldLines: lines(pa, a), newLines: lines(pb, b), old: clip(pa), new: clip(pb) };
+}
+
+function git(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 });
+}
+
+const isTest = (p) => p.startsWith("tests/") || p.endsWith("/tests.rs");
+
+/** 相对 base 的 .rs 改动：`{ status, oldPath, newPath }[]`，含工作区未提交和未跟踪的文件。 */
+function changedRustFiles(root, base) {
+  const out = [];
+  const fields = git(root, ["diff", "--name-status", "-z", "-M", base, "--", "*.rs"]).split("\0");
+  for (let i = 0; i < fields.length - 1; ) {
+    const status = fields[i++];
+    if (status.startsWith("R") || status.startsWith("C")) {
+      out.push({ status: status[0], oldPath: fields[i], newPath: fields[i + 1] });
+      i += 2;
+    } else {
+      const p = fields[i++];
+      out.push({ status: status[0], oldPath: p, newPath: p });
+    }
+  }
+  for (const p of git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", "*.rs"])
+    .split("\0")
+    .filter(Boolean)) {
+    out.push({ status: "A", oldPath: p, newPath: p });
+  }
+  return out;
+}
+
+function runLiteralDiff(root, args) {
+  const includeTests = args.includes("--include-tests");
+  const rest = args.filter((a) => a !== "--include-tests");
+  if (rest.length !== 1) throw new UsageError("literal-diff 需要且只需要一个 <base>");
+  const [base] = rest;
+  try {
+    git(root, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
+  } catch {
+    throw new UsageError(`base ${base} 不是一个提交（传分支名或提交号，例如 main）`);
+  }
+  const problems = [];
+  for (const f of changedRustFiles(root, base)) {
+    if (!includeTests && isTest(f.newPath) && isTest(f.oldPath)) continue;
+    if (f.status === "A") {
+      problems.push(`${f.newPath}: 新增文件`);
+      continue;
+    }
+    if (f.status === "D") {
+      problems.push(`${f.oldPath}: 删除文件`);
+      continue;
+    }
+    const oldSrc = git(root, ["show", `${base}:${f.oldPath}`]);
+    const full = `${root}/${f.newPath}`;
+    const newSrc = existsSync(full) ? readFileSync(full, "utf8") : "";
+    const d = codeDiff(oldSrc, newSrc);
+    const renamed = f.oldPath === f.newPath ? "" : `（由 ${f.oldPath} 改名）`;
+    if (d) {
+      problems.push(
+        `${f.newPath}:${d.newLines[0]}-${d.newLines[1]}${renamed}: 代码有改动（base 第 ${d.oldLines[0]}-${d.oldLines[1]} 行）\n` +
+          `  - ${d.old}\n  + ${d.new}`,
+      );
+    } else if (renamed) {
+      problems.push(`${f.newPath}${renamed}: 文件改名`);
+    }
+  }
+  if (problems.length === 0) return 0;
+  console.log(problems.join("\n"));
+  console.error(
+    `i18n: ${problems.length} 个 .rs 文件除字面量和注释外还有改动\n` +
+      "提示：翻译只改字符串字面量；语序要换时在字面量里用 {0} / {1} 或具名参数，不动参数表；确有必要的代码改动在报告里逐条说明",
+  );
+  return 1;
+}
+
 function parseArgs(args) {
   let root = REPO_ROOT;
   const rest = [];
@@ -374,6 +654,7 @@ function main(argv) {
     const { root, rest } = parseArgs(args);
     if (command === "check") return runCheck(root, rest);
     if (command === "status") return runStatus(root, rest);
+    if (command === "literal-diff") return runLiteralDiff(root, rest);
     console.log(USAGE);
     return 2;
   } catch (error) {
@@ -387,4 +668,7 @@ function main(argv) {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+// 被 scripts/i18n.test.mjs 导入时不执行。
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2));
+}

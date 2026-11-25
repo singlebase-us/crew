@@ -37,8 +37,9 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - **定位会话：有会话 ID 就精确，没有就最多猜一个、标 `≈`，猜不准就不读。** 按顺序：① hc label `crew.session`（`crew run` 给 pi、claude 打，`crew revive` 找到会话时也给 codex 打），其次 argv 里的会话参数 → 按 ID 找文件，精确；② codex 没有 label → 用 `crew revive` 同一个规则（cwd + 终端创建时间窗）找，窗内只有一个候选算精确，多个算猜；③ 其余（本功能之前上岗的员工、Commander 这类不是 crew 启动的根终端）→ 按 agent + cwd 找「终端创建之后写过、记录的 cwd 与终端相同」的会话文件：**恰好一个候选、且该 cwd 下只有一个同 agent 的在线终端**时采用并标 `≈`，否则不读、界面标「未定位」。理由：猜错会把别人的工具和消息安到这个节点上，比少画更误导；而一条消息有两端，收方读到的 `<hc from=…>` 和发方读到的 `hc send` 任一端能定位就能画出连线，所以不猜也只丢这个节点自己的活动日志。
     - **计数只算「最近」。** 进程重启后只从每个会话的尾部重读，连线次数不是全量，界面明示「最近」（用户 2026-11-25 接受；要全量就得写缓存，违反本条和第 10 条）。
     PLAN §4.16（第一期：`/api/flow/graph` + 页面）、§4.17（第二期：`/api/flow/activity`）。
+21. **Rust 源码里只写英文，界面语言只由前端决定。** CLI、`crew mcp`、`crew serve` 返回的错误、桌面外壳的 Problem 与 stderr 一律英文，没有语言包，也不读语言环境变量（2026-11-25 用户决定「cli 只需要英文」）。网页和桌面选择页用前端词典（中文为源、英文为译文）；语言选择：cookie `crew-lang` > `navigator.languages` > en。服务端文案按原样显示。桌面托盘菜单跟界面语言：译文由选择页经 `set_tray_texts` 交给外壳，外壳按网页的 `crew-lang` cookie 选用，Rust 自带的只有英文缺省；`crew serve` 的页面仍然没有任何 IPC。面向 agent 的规程和系统提示本轮保持中文。对外文档以中文为源：根目录 `README.md` 是英文译本、中文源是 `README.zh-CN.md`，`docs/` 下中文在原路径、英文在 `docs/en/`。验证：`arch_tests::user_text_has_no_han`、`cli_english::outputs_have_no_han`、`scripts/i18n.mjs check`（经 `make web-test`）、`crew-desktop` 的 `tray::` 测试与 `capabilities_grant_main_window_only`、发布前 `make i18n-release-check`。
 
-### 第 1、3、12–20 条的验证方式
+### 第 1、3、12–21 条的验证方式
 
 | 决定 | 验证 |
 |---|---|
@@ -55,6 +56,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 18 自带 skill 的安装（已撤销） | 无：2026-11-24 用户决定撤回该功能，相关模块、命令、接口与测试一并删除 |
 | 19 前端用 React，构建产物不入库 | `git ls-files web/dist desktop/ui/dist node_modules` 无输出；从零构建：`git clean -xdf web desktop/ui node_modules && make check` exit 0；缺产物时 `cargo build` 报错并提示 `make web`（`build.rs`）；`tests/web_bundle.rs::index_html_has_no_inline_script`；`tests/serve_api.rs::app_js_served_with_js_content_type`（CSP 仍是 `default-src 'self'`）；`pnpm exec tsc --noEmit` exit 0 |
 | 20 协作图只读会话文件、不取正文、不写文件 | PLAN §4.17 验收：`serve_flow::flow_never_echoes_message_body`（假会话里的消息、提示词、思考、工具输出都放哨兵串，响应里一个都没有）、`serve_flow::flow_writes_no_files`（请求前后沙箱 `HOME`、`CREW_HOME`、`TMPDIR` 的文件清单一致）、`serve_flow::flow_format_changed_reports_missing_fields`（缺字段时 200 + `parse.status = "format_changed"` + `missing`）、`flow::tests::guess_only_when_single_candidate`（多个候选时 `match = "none"`）；`git grep -nE 'fs::write|fsutil::' -- src/flow/ src/agent/transcript/` 无输出 |
+| 21 Rust 只写英文，界面语言由前端决定 | `arch_tests::user_text_has_no_han`（生产代码里含汉字的字符串字面量只能出现在 `PENDING_FILES` 与 `AGENT_FACING` 登记处，C0 起生效、C7 删掉 `PENDING_FILES`）；`cli_english::outputs_have_no_han`（C7）；`scripts/i18n.mjs check`（W0 起经 `make web-test`）；`scripts/i18n.mjs literal-diff <base>` 守住译员只改字面量；`crew-desktop` 的 `tray::` 测试与 `capabilities_grant_main_window_only`（W6）；发布前 `make i18n-release-check`（D0）。方案：`/home/p3g4s/crew-rs-runs/i18n/proposal.md` |
 
 ## 目录
 

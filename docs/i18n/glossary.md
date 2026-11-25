@@ -1,0 +1,40 @@
+# 术语表（中文 → 英文）
+
+用户 2026-11-25 确认（Q8；托盘两项 Q12）。CLI、网页词典、文档译本都按本表定名；表里没有的词先在报告里提出，不要自己发明新的定名。写法规则见 [`style.md`](style.md)。
+
+| 中文 | 英文 | 说明 |
+|---|---|---|
+| 员工 | staff member（复数 staff） | 和命令 `crew staff` 一致 |
+| 招聘 | hire | `crew hire` |
+| 归档 | archive | |
+| 上岗 | start（a staff member） | 对应 `crew run`；不用 deploy 或 launch，避免和桌面外壳的「启动」混淆 |
+| 在岗 / 在岗实例 | on duty / running instance | 界面标题用「On duty」 |
+| 实例 | instance | |
+| 档案 | profile | 即 PROFILE.md |
+| 记忆 / 记忆条目 | memory / memory entry | |
+| 退役（记忆） | retire | `crew mem retire` |
+| 撤销 | undo | |
+| 交接 | handoff | `crew handoff` |
+| 成员规程 | member protocol | 即 `prompts/protocol.md` |
+| 系统提示 | system prompt | |
+| 派活 / 任务 | assign / task | |
+| 回报 | report back | |
+| 评审线 | reviews to | 对应字段 `reviews_to` |
+| 全局 / 项目专属 | global / project-scoped | `scope` 的取值不译 |
+| 固定 skill | pinned skill | |
+| 协作图 | Team flow | 页面标题；与代码里的 `flow` 一致 |
+| 消息连线 | message links | |
+| 动态 / 活动日志 | activity log | |
+| 根终端 / 组头 | root terminal | |
+| 非 crew 启动 | not started by crew | |
+| 未定位 / ≈ 推测 | not located / ≈ guessed | |
+| 格式已变化 | format changed | |
+| 凭据 | secret | 和 `secrets.rs` 一致 |
+| 数据目录 | data directory | |
+| 桌面外壳 | desktop shell | |
+| 运行位置 | run location（This PC / WSL distro） | |
+| 切换运行位置（托盘） | Switch location | 托盘菜单项；也是 Rust 内置的英文缺省，两处必须一致（Q12 确认） |
+| 退出（托盘） | Quit | 同上 |
+| 提示：（标签） | Hint: | 网页标签首字母大写；CLI 里是 `hint: ` |
+| Commander、skill、MCP、hc、herdr、agent、pi、claude、codex、lint | 不译 | |
+| 用户 | user | |

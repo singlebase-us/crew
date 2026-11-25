@@ -97,8 +97,9 @@ impl Error {
     }
 
     /// 文件读写失败。消息里带上动作、路径和系统错误，原始 `io::Error` 保留为 source。
+    /// `action` 写英文动词原形（`read`、`write`、`create`），拼成 `failed to <action> <path>: <err>`。
     pub fn io(action: &str, path: &Path, err: std::io::Error, hint: impl Into<String>) -> Self {
-        let message = format!("{action} {} 失败：{err}", path.display());
+        let message = format!("failed to {action} {}: {err}", path.display());
         Self::new(ErrorKind::Io, message, hint).with_source(err)
     }
 
@@ -118,9 +119,9 @@ impl Error {
                 .count()
                 + 1
         });
-        let at = line.map(|l| format!("第 {l} 行：")).unwrap_or_default();
+        let at = line.map(|l| format!(" at line {l}")).unwrap_or_default();
         Self::invalid(
-            format!("{file} 解析失败：{at}{}", err.message().trim_end()),
+            format!("{file}: parse error{at}: {}", err.message().trim_end()),
             hint,
         )
     }
@@ -132,7 +133,7 @@ impl Error {
 
     /// 在消息前面补上下文（例如出错的文件），保留 kind、hint 和 source。
     pub fn context(mut self, context: impl fmt::Display) -> Self {
-        self.message = format!("{context}：{}", self.message);
+        self.message = format!("{context}: {}", self.message);
         self
     }
 
@@ -154,7 +155,7 @@ impl Error {
 
     /// CLI 写到 stderr 的完整文本（不含结尾换行）。
     pub fn render(&self) -> String {
-        format!("crew: {}\n提示：{}", self.message, self.hint)
+        format!("crew: {}\nhint: {}", self.message, self.hint)
     }
 }
 
@@ -190,10 +191,14 @@ mod tests {
 
     #[test]
     fn render_has_problem_and_hint_lines() {
-        let e = Error::refused("员工 fe-dev 不可用", "用 crew staff 查看").context("/tmp/x");
+        let e = Error::refused(
+            "staff fe-dev is not available",
+            "run crew staff to list staff",
+        )
+        .context("/tmp/x");
         assert_eq!(
             e.render(),
-            "crew: /tmp/x：员工 fe-dev 不可用\n提示：用 crew staff 查看"
+            "crew: /tmp/x: staff fe-dev is not available\nhint: run crew staff to list staff"
         );
         assert_eq!(e.kind(), ErrorKind::Refused);
     }
@@ -202,9 +207,9 @@ mod tests {
     fn io_error_keeps_source() {
         use std::error::Error as _;
         let err = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let e = Error::io("写入", Path::new("/a/b"), err, "检查权限");
+        let e = Error::io("write", Path::new("/a/b"), err, "check permissions");
         assert_eq!(e.kind(), ErrorKind::Io);
-        assert!(e.message().starts_with("写入 /a/b 失败："));
+        assert!(e.message().starts_with("failed to write /a/b: "));
         assert!(e.source().is_some());
     }
 
@@ -212,10 +217,10 @@ mod tests {
     fn toml_parse_reports_line_without_echo() {
         let text = "a = 1\nb = sk-NOT-A-REAL-KEY\n";
         let err = toml::from_str::<toml::Table>(text).unwrap_err();
-        let e = Error::toml_parse("x.toml", text, &err, "修正后重试");
+        let e = Error::toml_parse("x.toml", text, &err, "fix it and retry");
         assert_eq!(e.kind(), ErrorKind::Invalid);
         assert!(
-            e.message().starts_with("x.toml 解析失败：第 2 行："),
+            e.message().starts_with("x.toml: parse error at line 2: "),
             "{}",
             e.message()
         );

@@ -29,7 +29,7 @@ pub(crate) const FORBIDDEN_ARGS: [&str; 19] = [
 /// argv 里一个参数属于哪一段：原生 Windows 的命令行预算超了时按段报大小（PLAN §4.11 第 5 项）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArgPart {
-    /// 系统提示：codex 的 `-c developer_instructions=…`，pi、claude 的提示参数（原生 Windows 上是文件路径）。
+    /// 系统提示的参数：codex 的 `-c developer_instructions=…`，pi、claude 的提示参数（原生 Windows 上是文件路径）。
     SystemPrompt,
     /// 末尾的 `--` 和首条消息。
     FirstMessage,
