@@ -8,7 +8,6 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
 import { detect } from "./i18n/core";
-import { translate } from "./i18n/messages";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import "./app.css";
 
@@ -18,7 +17,8 @@ const lang = detect({ cookie: document.cookie, languages: navigator.languages })
 applyLang(lang);
 
 const root = document.getElementById("root");
-if (root === null) throw new Error(translate(lang, "common.missing_root_error"));
+// 开发者不变量，用户看不到，不进词典；i18n 的棘轮只认汉字字面量，所以英文不需要放行条目。
+if (root === null) throw new Error("index.html is missing #root");
 
 createRoot(root).render(
   <StrictMode>

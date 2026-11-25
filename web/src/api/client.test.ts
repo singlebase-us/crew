@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describe, explain, HttpError, NetworkError, resolve } from "./client.ts";
+import { explain, HttpError, NetworkError, resolve } from "./client.ts";
 import { translate } from "../i18n/messages.ts";
 
 const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -85,11 +85,3 @@ test("延迟的提示跟着界面语言走：同一个 state 换个 t 就换一�
   );
 });
 
-test("describe 把 hint 拼成一行，和非延迟版本一致", () => {
-  const info = explain(new NetworkError("refused"), zh, "zh-CN");
-  assert.equal(
-    describe({ err: new NetworkError("refused") }, zh, "zh-CN"),
-    translate("zh-CN", "common.error_with_hint", { message: info.message, hint: info.hint }),
-  );
-  assert.equal(describe({ key: "memory.add_empty" }, zh, "zh-CN"), translate("zh-CN", "memory.add_empty"));
-});

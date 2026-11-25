@@ -4,12 +4,11 @@
 // 表示这条在当前项目会不会注入，标签一栏据此显示「本目录不注入」。
 
 import { useState, type ReactNode } from "react";
-import { HttpError, describe, explain, type Deferred } from "../api/client";
-import type { Lang } from "../i18n/core";
+import { HttpError, type Deferred } from "../api/client";
 import { api } from "../api/endpoints";
 import type { MemoryRow, Meta, NewMemory } from "../api/types";
 import { useAsync } from "../hooks";
-import { useLang, useT, type TFn } from "../i18n/I18nProvider";
+import { useT, type TFn } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { useDirty } from "../widgets/dirty";
@@ -33,17 +32,16 @@ function chars(text: string): number {
 
 interface Notice {
   title: string;
-  message: string;
-  hint: string;
-  /** hint 那段文字的语言（`hint === ""` 时不渲染，值无意义）。 */
-  hintLang: Lang;
+  /** 原始错误，渲染时按当前语言展开。 */
+  failure: Deferred;
+  /** 覆盖错误自带提示的 `Deferred`；null 表示用错误自己的 hint。 */
+  hint: Deferred | null;
   /** true：按钮是「重新载入」；false：按钮是「知道了」。 */
   reload: boolean;
 }
 
 export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const t = useT();
-  const lang = useLang();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const memory = useAsync((signal) => api.memory.list(name, signal), `memory:${name}`);
@@ -81,15 +79,11 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     onChanged?.();
   };
 
-  /** 弹层内部要马上定稿的文案（notice）；页面上的提示走 `Deferred`，渲染时才展开。 */
-  const oneLine = (err: unknown): string => describe({ err }, t, lang);
-
   const conflictNotice = (title: string, err: HttpError): Notice => ({
     title,
-    message: explain(err, t, lang).message,
-    hint: t("memory.conflict_hint"),
-    // 「重新载入后再改」是界面自己的话，跟着界面语言走。
-    hintLang: lang,
+    failure: { err },
+    // 冲突时补一句自己的下一步，覆盖服务端给的 hint。
+    hint: { key: "memory.conflict_hint" },
     reload: true,
   });
 
@@ -168,9 +162,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       }
       setNotice({
         title: t("memory.retire_failed_title"),
-        message: oneLine(err),
-        hint: "",
-        hintLang: lang,
+        failure: { err },
+        hint: null,
         reload: false,
       });
     }
@@ -211,7 +204,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           <span
             className={addOver ? "count over" : "count"}
             title={
-              addOver ? t("memory.over_entry_limit", { limit: limits.entry }) : undefined
+              addOver ? t("memory.over_entry_limit", { n: limits.entry }) : undefined
             }
           >
             {`${chars(text.trim())} / ${limits.entry}`}
@@ -256,17 +249,14 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           </label>
         </div>
         <div className={full ? "faint over" : "faint"}>
-          {t("memory.usage", {
-            entries: rows.length,
-            maxEntries: limits.entries,
-            chars: used,
-            maxChars: limits.total,
-          })}
-          {full ? t("memory.full_suffix") : ""}
+          {t("memory.usage_entries", { n: rows.length, maxEntries: limits.entries })}
+          {full
+            ? t("memory.usage_chars_full", { n: used, maxChars: limits.total })
+            : t("memory.usage_chars", { n: used, maxChars: limits.total })}
         </div>
         <div id="mem-msg">
           {msg === null ? null : <FailureText failure={msg} />}
-          {memory.error === null ? null : <p className="finding err">{memory.error}</p>}
+          {memory.error === null ? null : <FailureText failure={memory.error} />}
         </div>
       </div>
 
@@ -279,7 +269,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           <thead>
             <tr>
               <th>id</th>
-              <th>{t("memory.col_text")}</th>
+              <th>{t("memory.col_text_label")}</th>
               <th />
               <th />
             </tr>
@@ -351,13 +341,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
       {notice === null ? null : (
         <Modal title={notice.title} onClose={() => setNotice(null)} actions={dialogActions}>
-          <p className="finding err">{notice.message}</p>
-          {notice.hint === "" ? null : (
-            <p className="finding hint">
-              {t("common.hint_label")}
-              <span lang={notice.hintLang}>{notice.hint}</span>
-            </p>
-          )}
+          <FailureText failure={notice.failure} hint={notice.hint} />
         </Modal>
       )}
 

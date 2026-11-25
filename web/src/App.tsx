@@ -20,6 +20,7 @@ import { Topbar } from "./shell/Topbar";
 import { InstancesPane } from "./shell/Instances";
 import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
+import { FailureInline } from "./widgets/Failure";
 import { useTheme } from "./shell/theme";
 import { StaffPage, type Tab } from "./pages/StaffPage";
 import { FlowPage } from "./pages/FlowPage";
@@ -220,7 +221,10 @@ export function App() {
         onToggleTheme={toggleTheme}
       />
       {staff.error !== null ? (
-        <div className="banner">{t("common.staff_load_failed", { message: staff.error })}</div>
+        <div className="banner">
+          {t("common.staff_load_failed")}
+          <FailureInline failure={staff.error} />
+        </div>
       ) : null}
       <div className="app">
         <aside>

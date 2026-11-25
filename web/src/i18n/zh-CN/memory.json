@@ -4,10 +4,10 @@
   "memory.add_done": "已新增记忆 {id}",
   "memory.add_empty": "先写一句话，再点「添加」。",
   "memory.add_placeholder": "一句话：跨任务仍成立、能改变以后做法的经验",
-  "memory.col_action": "操作",
-  "memory.col_by": "谁",
-  "memory.col_text": "内容",
-  "memory.col_time": "时间",
+  "memory.col_action_label": "操作",
+  "memory.col_by_label": "谁",
+  "memory.col_text_label": "内容",
+  "memory.col_time_label": "时间",
   "memory.conflict_hint": "重新载入后再改。",
   "memory.conflict_title": "记忆已被别处修改",
   "memory.dirty_label": "记忆",
@@ -18,15 +18,18 @@
   "memory.edit_label": "记忆内容",
   "memory.edit_title": "编辑记忆 {id}",
   "memory.empty": "没有记忆条目。",
-  "memory.full_suffix": "：已到上限，先退役旧条目再加",
   "memory.log_action_add": "新增",
   "memory.log_action_retire": "退役",
   "memory.log_action_undo": "撤销",
   "memory.log_action_update": "修改",
   "memory.log_empty": "还没有记忆变更。",
-  "memory.log_recent": "最近 {limit} 条，新的在上。撤销会生成一条新的日志记录。",
+  "memory.log_recent": {
+    "other": "最近 {n} 条，新的在上。撤销会生成一条新的日志记录。"
+  },
   "memory.only_project_label": "只在当前项目注入",
-  "memory.over_entry_limit": "超过单条上限 {limit} 字，保存会被拒绝",
+  "memory.over_entry_limit": {
+    "other": "超过单条上限 {n} 字，保存会被拒绝"
+  },
   "memory.project_tag": "项目 {project}",
   "memory.retire_btn": "退役",
   "memory.retire_confirm_message": "「{text}」会从记忆里删掉；日志保留原文，可以在「日志」里撤销。",
@@ -45,5 +48,13 @@
   "memory.undo_of": "撤销 {op}",
   "memory.undone": "已撤销",
   "memory.until_label": "到期",
-  "memory.usage": "共 {entries} / {maxEntries} 条，{chars} / {maxChars} 字"
+  "memory.usage_chars": {
+    "other": "，{n} / {maxChars} 字"
+  },
+  "memory.usage_chars_full": {
+    "other": "，{n} / {maxChars} 字：已到上限，先退役旧条目再加"
+  },
+  "memory.usage_entries": {
+    "other": "共 {n} / {maxEntries} 条"
+  }
 }

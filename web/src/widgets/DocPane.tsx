@@ -316,8 +316,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
         </span>
         <span id={active ? "doc-count" : undefined} className={over ? "count faint over" : "count faint"}>
           {limit === null
-            ? t("docs.count_chars", { count })
-            : t("docs.count_chars_limit", { count, limit })}
+            ? t("docs.count_chars", { n: count })
+            : t("docs.count_chars_limit", { n: count, limit })}
         </span>
         {kind === "handoff" && doc.exists ? (
           <button type="button" className="link" onClick={() => void clearHandoff()}>
@@ -405,7 +405,7 @@ function DiffBody({ latest, mine }: { latest: string; mine: string }) {
   const changed = diffLines(latest, mine).filter((row) => row[0] !== " ").length;
   return (
     <>
-      <p className="muted">{t("docs.diff_summary", { changed })}</p>
+      <p className="muted">{t("docs.diff_summary", { n: changed })}</p>
       <div className="diff mono">
         {rows.map((row, index) => (
           <div

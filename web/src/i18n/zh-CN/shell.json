@@ -2,7 +2,7 @@
   "shell.collapse_btn_title": "折叠",
   "shell.cycle_title": "父子关系成环，已在这里断开",
   "shell.document_title": "crew 员工管理",
-  "shell.error_boundary_hint": "提示：刷新页面重试；如果每次都出错，去掉地址里 # 之后的部分再打开。",
+  "shell.error_boundary_hint": "刷新页面重试；如果每次都出错，去掉地址里 # 之后的部分再打开。",
   "shell.error_boundary_message": "页面出错：{message}",
   "shell.expand_btn_title": "展开",
   "shell.flow_btn": "协作图",
@@ -16,8 +16,12 @@
   "shell.lang_switch_btn": "EN",
   "shell.lang_switch_title": "切换界面语言（中文 / English）",
   "shell.lint_badge_error_title": "lint 检查失败，点开看原因",
-  "shell.lint_count_title": "{n} 个 lint 问题",
-  "shell.lint_warn_head": "▲ 这个员工有 {n} 个 lint 问题",
+  "shell.lint_count_title": {
+    "other": "{n} 个 lint 问题"
+  },
+  "shell.lint_warn_head": {
+    "other": "▲ 这个员工有 {n} 个 lint 问题"
+  },
   "shell.lint_warn_label": "lint 问题",
   "shell.no_instances": "没有在岗实例。",
   "shell.no_parent": "没有父终端",

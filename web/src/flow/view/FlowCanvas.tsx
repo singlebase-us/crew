@@ -84,10 +84,10 @@ const LEAVE_MS = 300;
 
 function controlsAria(t: TFn): Partial<AriaLabelConfig> {
   return {
-    "controls.ariaLabel": t("flow.controls_zoom"),
-    "controls.zoomIn.ariaLabel": t("flow.controls_zoom_in"),
-    "controls.zoomOut.ariaLabel": t("flow.controls_zoom_out"),
-    "controls.fitView.ariaLabel": t("flow.controls_fit"),
+    "controls.ariaLabel": t("flow.zoom_label"),
+    "controls.zoomIn.ariaLabel": t("flow.zoom_in_btn"),
+    "controls.zoomOut.ariaLabel": t("flow.zoom_out_btn"),
+    "controls.fitView.ariaLabel": t("flow.fit_btn"),
   };
 }
 
@@ -137,10 +137,10 @@ function hover(node: FlowNode, t: TFn): string {
   if (node.name !== null && node.name !== primary(node)) lines.push(t("flow.hover_instance", { name: node.name }));
   if (node.title !== null) lines.push(t("flow.hover_title", { title: node.title }));
   if (node.model !== null) {
+    // 模型来源决定整句，而不是拼一个后缀：译员要能重排「（profile）」的位置。
     lines.push(
-      t("flow.hover_model", {
+      t(node.modelSource === "session" ? "flow.hover_model_session" : "flow.hover_model_profile", {
         model: node.model,
-        source: t(node.modelSource === "session" ? "flow.model_source_session" : "flow.model_source_profile"),
       }),
     );
   }
@@ -571,7 +571,10 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
         targetHandle: "p-in",
         data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
         // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
-        ariaLabel: t("flow.edge_aria", { from: labelOf(l.from), to: labelOf(l.to), lit: l.lit ? t("flow.edge_lit_suffix") : "" }),
+        ariaLabel: t(l.lit ? "flow.edge_aria_lit" : "flow.edge_aria", {
+          from: labelOf(l.from),
+          to: labelOf(l.to),
+        }),
         className: live !== null && l.from !== live && l.to !== live ? "is-dim" : "",
         selectable: false,
         focusable: false,

@@ -9,9 +9,13 @@
   "dialogs.hire_done_unavailable_toast": "已招聘 {name}，但它在当前项目不可用（scope = project）",
   "dialogs.hire_title": "招聘新员工",
   "dialogs.lint_error_title": "lint 读取失败",
-  "dialogs.lint_lead": "共 {n} 个问题，包括不属于任何员工的文件（如 config.toml）。",
+  "dialogs.lint_lead": {
+    "other": "共 {n} 个问题，包括不属于任何员工的文件（如 config.toml）。"
+  },
   "dialogs.lint_open_btn": "打开 {name}",
-  "dialogs.lint_title": "lint 问题 {n}",
+  "dialogs.lint_title": {
+    "other": "lint 问题 {n}"
+  },
   "dialogs.profile_agent_note": "agent = {agent}（不可改）。保存会重写整个 profile.toml，手写的注释不保留。",
   "dialogs.profile_conflict_message": "profile.toml 在你打开表单之后被改过，这次保存没有写入。",
   "dialogs.profile_conflict_next": "重新载入后再编辑。",

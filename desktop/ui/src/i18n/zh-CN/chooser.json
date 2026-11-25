@@ -21,7 +21,6 @@
   "chooser.no_shell_hint": "从开始菜单或安装目录打开 crew，不要用浏览器直接打开这份页面",
   "chooser.no_shell_message": "页面没有连上桌面外壳（找不到 Tauri 的 IPC）",
   "chooser.reopen_hint": "关闭窗口后重新打开",
-  "chooser.root_missing_error": "index.html 里缺少 #root",
   "chooser.start_btn": "启动",
   "chooser.win_note": "填了路径就固定用它，不再用自带的 crew；要填 Windows 版 crew-rs 的 {exe}完整路径，可以直接粘贴资源管理器「复制为路径」的结果（带引号也行）。工作目录默认是用户主目录。",
   "chooser.workdir_label": "工作目录（crew serve 的「当前项目」，留空：默认）",

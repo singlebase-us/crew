@@ -4,7 +4,7 @@
 // 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-log`、`#flow-others`。
 
 import { useMemo, useState } from "react";
-import { describe } from "../api/client";
+
 import { useFlow } from "../flow/useFlow";
 import {
   LAYOUT_KEY,
@@ -24,9 +24,10 @@ import { FlowMessages } from "../flow/view/FlowMessages";
 import { FlowOthers } from "../flow/view/FlowOthers";
 import type { Key } from "../i18n/messages";
 import { useI18n } from "../i18n/I18nProvider";
+import { FailureInline } from "../widgets/Failure";
 
-const LAYOUT_KEY_OF: Record<LayoutName, Key> = { tree: "flow.layout_tree", stages: "flow.layout_stages" };
-const MODE_KEY_OF: Record<MessageMode, Key> = { off: "flow.mode_off", hover: "flow.mode_hover", all: "flow.mode_all" };
+const LAYOUT_KEY_OF: Record<LayoutName, Key> = { tree: "flow.layout_tree_btn", stages: "flow.layout_stages_btn" };
+const MODE_KEY_OF: Record<MessageMode, Key> = { off: "flow.mode_off_btn", hover: "flow.mode_hover_btn", all: "flow.mode_all_btn" };
 
 /** 活动日志为空时的说明：按 activity 的状态分别写，加载中不能说成「未启用」。 */
 const EMPTY_LOG: Record<ActivityState, Key> = {
@@ -57,11 +58,8 @@ export interface FlowPageProps {
 }
 
 export function FlowPage({ onOpenStaff }: FlowPageProps) {
-  const { lang, t } = useI18n();
+  const { t } = useI18n();
   const { flow, error, activityError, loading } = useFlow();
-  // 轮询失败存的是原始错误，这里才按当前语言展开：切语言后横幅跟着变（review-w A3）。
-  const errorText = error === null ? null : describe(error, t, lang);
-  const activityErrorText = activityError === null ? null : describe(activityError, t, lang);
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
   const [mode, setMode] = useState<MessageMode>(() => stored(MESSAGE_MODE_KEY, parseMessageMode));
 
@@ -114,13 +112,12 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
           </button>
         ))}
       </div>
-      {errorText !== null ? (
+      {error === null ? null : (
         <p className="banner" role="alert">
-          {flow === null
-            ? t("flow.banner_read_failed", { error: errorText })
-            : t("flow.banner_refresh_failed", { error: errorText })}
+          {t(flow === null ? "flow.banner_read_failed" : "flow.banner_refresh_failed")}
+          <FailureInline failure={error} />
         </p>
-      ) : null}
+      )}
       <div className="flow-graph">
         {flow === null || shape === null ? (
           // 第一次就失败时原因已在上方横幅里，这里不再重复一句。
@@ -137,9 +134,12 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
         <>
           <section className="flow-messages">
             {flow.activity === "disabled" ? <p className="muted">{t("flow.msg_hidden_disabled")}</p> : null}
-            {activityErrorText !== null ? (
-              <p className="muted">{t("flow.error_messages_read_failed", { error: activityErrorText })}</p>
-            ) : null}
+            {activityError === null ? null : (
+              <p className="muted">
+                {t("flow.error_messages_read_failed")}
+                <FailureInline failure={activityError} />
+              </p>
+            )}
             {flow.activity === "ok" ? (
               <p className="faint">
                 {t(mode === "hover" ? "flow.msg_hint_hover" : "flow.msg_hint_all")}

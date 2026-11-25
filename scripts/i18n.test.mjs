@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { codeDiff, tokenize } from "./i18n.mjs";
+import { codeDiff, tokenize, webProblems } from "./i18n.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./i18n.mjs", import.meta.url));
 
@@ -127,7 +127,7 @@ function dictionaryFixture() {
   mkdirSync(join(root, "web/src"), { recursive: true });
   writeFileSync(
     join(root, "web/src/usage.ts"),
-    'const keys = ["common.add_btn", "common.items"];\nconst title = "shell.document_title";\n',
+    'const keys = ["common.add_btn"];\nconst items = t("common.items", { n: count });\nconst title = "shell.document_title";\n',
   );
   // 测试文件里的字面量不该是 export 报给译员的落点（`where` 只在真实源码里找）。
   writeFileSync(join(root, "web/src/usage.test.ts"), 'const keys = ["common.add_btn"];\n');
@@ -254,6 +254,53 @@ test("import: 写回词典并通过 check，占位符 / 未知 key 一律拒绝�
     out = runScript(root, "import", jsonl);
     assert.equal(out.status, 1);
     assert.match(out.stderr, /中文源在 export 之后改过/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check: 复数对象的 key 使用点必须传 n，中文与译文形状要一致", () => {
+  const root = dictionaryFixture();
+  const usage = join(root, "web/src/usage.ts");
+  try {
+    // 夹具里的用法是对的：传了 n。
+    assert.deepEqual(webProblems(root).problems, []);
+
+    // 传了别的名字：selectPlural 只认 n，会静默降级成 other。
+    writeFileSync(
+      usage,
+      'const keys = ["common.add_btn"];\nconst items = t("common.items", { count: 3 });\nconst title = "shell.document_title";\n',
+    );
+    let problems = webProblems(root).problems;
+    assert.deepEqual(problems, [
+      'web/src/usage.ts:2：key common.items 是复数对象，使用点必须传 n（web/src/i18n/zh-CN 里它是 {one, other}，selectPlural 按 n 选形式）',
+    ]);
+
+    // 干脆没传参数也算没传 n。
+    writeFileSync(
+      usage,
+      'const keys = ["common.add_btn"];\nconst items = t("common.items");\nconst title = "shell.document_title";\n',
+    );
+    assert.match(webProblems(root).problems[0], /^web\/src\/usage\.ts:2：key common\.items 是复数对象/);
+
+    // 表里的字符串不是调用点，看不出传什么，不报。
+    writeFileSync(
+      usage,
+      'const keys = ["common.add_btn", "common.items"];\nconst title = "shell.document_title";\n',
+    );
+    assert.deepEqual(webProblems(root).problems, []);
+
+    // 中文是字符串、译文是复数对象：形状不一致，译员写错也看不出来。
+    writeFileSync(
+      join(root, "web/src/i18n/en/common.json"),
+      '{\n  "common.add_btn": {\n    "one": "Add",\n    "other": "Adds"\n  }\n}\n',
+    );
+    problems = webProblems(root).problems;
+    assert.equal(problems.length, 1);
+    assert.match(
+      problems[0],
+      /^web\/src\/i18n\/en：key common\.add_btn 的形状和中文不一致（中文是字符串，en 是复数对象）/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

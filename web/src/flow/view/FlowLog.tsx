@@ -53,11 +53,11 @@ export function FlowLog({ log }: FlowLogProps) {
             className="entry"
             data-address={entry.address}
             data-kind={entry.kind}
-            title={t("flow.log_entry_title", {
+            title={t(entry.repeat > 1 ? "flow.log_entry_title_repeat" : "flow.log_entry_title", {
               time: fmtDateTime(lang, entry.tsMs),
               address: entry.address,
               kind,
-              repeat: entry.repeat > 1 ? t("flow.log_repeat", { n: entry.repeat }) : "",
+              n: entry.repeat,
             })}
           >
             <span className="ts">{clock(entry.tsMs)}</span>
