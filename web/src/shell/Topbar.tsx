@@ -91,15 +91,16 @@ export function Topbar(props: TopbarProps) {
         >
           {props.theme === "light" ? t("shell.theme_to_dark_btn") : t("shell.theme_to_light_btn")}
         </button>
+        {/* 按钮上是目标语言的名字（写在目标语言里），所以 lang 只标这一段；title 是当前
+            语言的说明，标在整个按钮上会被一起念成目标语言（review-w A2）。 */}
         <button
           id="lang"
           className="btn"
           type="button"
-          lang={lang === "zh-CN" ? "en" : "zh-CN"}
           title={t("shell.lang_switch_title")}
           onClick={() => setLang(lang === "zh-CN" ? "en" : "zh-CN")}
         >
-          {t("shell.lang_switch_btn")}
+          <span lang={lang === "zh-CN" ? "en" : "zh-CN"}>{t("shell.lang_switch_btn")}</span>
         </button>
       </div>
     </header>
