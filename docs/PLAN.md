@@ -305,7 +305,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **位置与权限**：
 
 - `<std::env::temp_dir()>\crew\`（默认即 `%USERPROFILE%\AppData\Local\Temp\crew\`），不存在就创建。靠 `%TEMP%` 继承来的 ACL（只有当前用户、SYSTEM、Administrators）保证只有当前用户能读写。不自己设 ACL：std 没有接口，`SetSecurityInfo` 的 FFI 要构造 SID 和 ACL 结构，手写容易错（§2「平台系统调用」）。
-- `temp_dir()` 不在 `std::env::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: 临时目录 <路径> 不在用户目录下，系统提示文件可能被其他用户读到` + `提示：把 TEMP、TMP 设回 %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
+- `temp_dir()` 不在 `std::env::home_dir()` 之下时，在 stderr 警告后**照常启动**（用户决定）：`crew: the temp directory <path> is not under the user profile, so other users may be able to read the system prompt file` + `hint: point TEMP and TMP back at %USERPROFILE%\AppData\Local\Temp`。判断写成纯函数 `promptfile::outside_profile_warning(temp, home) -> Option<String>`。
 - 不用 `~/.crew`（DESIGN 第 10 条：不是数据）、不用项目目录（第 4 条）。
 - 写入用新增的 `fsutil::write_private_new(path, bytes)`：`OpenOptions::create_new(true)` → 写 → `sync_all`。不覆盖、不跟随已有文件；不走「临时文件 + rename」：文件名唯一、只写一次，fsync 之后路径才交给 hc 或 agent，不会被读到半截。
 
@@ -895,7 +895,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
     - 招聘不限制：`crew hire --agent codex`（网页招聘走同一个库函数）在原生 Windows 上照常成功。
     - 上岗按第 5 项的预算：系统提示经 `-c developer_instructions=<文本>` 放在命令行里，所以 codex 是最容易超预算的 agent；超了 exit 1，不调 hc、不截断。
     - `crew lint`：不检查预算（用户 2026-11-24 让 Commander 取舍）。lint 的价值在于发现会晚失败、静默失败或数据本身有错的问题；超预算在 `crew run` 写文件、调 hc 之前就 exit 1，零副作用，报错带各段大小和提示，lint 再算一遍只是重复。lint 也算不准：它不知道派活时的任务正文，按当前目录算会漏报，预留任务空间又会误报提示不长的员工。`lint::check` 因此不需要当前目录和平台参数。
-    - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「；原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限」，其他平台 `note` 不变。`AgentKind::note(os)` 按平台参数返回。
+    - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「; on native Windows, crew refuses to start the staff member when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit」，其他平台 `note` 不变。`AgentKind::note(os)` 按平台参数返回。
     - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（派活、`--dry-run`、`--dry-run --json` 都 exit 1、stderr 含 `提示：`、假 hc 日志为空（连 `hc ls` 都不调）、不写提示文件、提示内容不出现在 stderr）；`cli_agents::json_shape` 不改。
 
 #### 验收
