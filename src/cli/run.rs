@@ -3,6 +3,7 @@
 use clap::Args;
 use crew::hc;
 use crew::infra::home::CrewHome;
+use crew::launch::exec;
 use crew::launch::run::{self, DryRun, Environment, Request, Target};
 use serde_json::json;
 use std::path::PathBuf;
@@ -135,11 +136,11 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
             "crew: 以员工 {} 的身份在前台打开交互会话（项目 {}，系统提示 {} 字节）",
             plan.staff, plan.project_key, plan.prompt_bytes
         );
-        let code = run::foreground(&plan, launch)?;
+        let code = exec::foreground(&plan, launch)?;
         // 只有 Windows 走到这里（unix 上 exec 成功就不会返回）：透传 agent 的退出码。
         std::process::exit(code);
     }
-    let outcome = run::launch(&plan)?;
+    let outcome = exec::launch(&plan)?;
     if outcome.sent == Some(false) {
         eprintln!(
             "crew: hc 报告首条消息没有送达；先 hc read {} 看员工的屏幕，不要盲目重发",
