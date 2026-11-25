@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.4.0
+version: 1.4.1
 ---
 
 # 验证 crew-rs
@@ -118,6 +118,7 @@ crew-verify web text --selector 'main .body'      # 看当前页正文
 crew-verify web click --selector '#staff .row[data-name="bob"]'
 crew-verify web click --role tab --name '记忆'
 crew-verify web click --selector '.cm-host[data-kind="profile"] .cm-content' --pos 400,300  # 元素内偏移，用来点正文下方空白
+crew-verify web hover --selector '#flow .node[data-staff="alice"]'  # 悬停才出现的界面（协作图消息线）
 crew-verify web shot --out hire/after.png         # 相对路径落在 evidence/
 crew-verify web console                            # 页面 console error / pageerror / 4xx，应为 []
 ```
@@ -144,9 +145,11 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，文本 `▲ lint N`，点开是全部问题的弹层；`/api/lint` 失败时是 `lint ?` |
 | lint 警告条 | `--selector 'main .lint-warn'`（员工详情页顶部，仅该员工有问题时出现） |
 | 协作图入口 / 页面 | `--selector '#flow-link'`（顶栏）→ 页面根 `#flow`（`location.hash` 是 `#flow`） |
-| 协作图节点 | `#flow svg .node[data-address="t14m"]`；员工节点另带 `data-staff`，都带归一后的 `data-status`；点或聚焦后回车跳 `#staff/<员工名>`。点文字要写 `… text:first-of-type`（两行文字） |
+| 协作图节点 | `#flow .node[data-address="t14m"]`（React Flow 自绘节点，是 `div`，点它本身即可，不必再指定文字）；员工节点另带 `data-staff`，都带归一后的 `data-status`；点或聚焦后回车跳 `#staff/<员工名>`，`data-kind="root"` 的组头不跳 |
 | 高亮路径 | `.node.lit`、`.edge.lit`（working 员工到根） |
-| 连线 | `.edge[data-from][data-to]`；`data-kind="parent"` 是父子边，`"message"` 是消息连线（FL2，带 `data-age`） |
+| 连线 | `.edge[data-from][data-to]`；`data-kind="parent"` 是父子边，`"message"` 是消息连线（FL2，带 `data-age`）；消息线只在悬停 / 聚焦节点或「全部」模式时画出 |
+| 消息线开关 | `#flow-msg-mode button[data-mode="off"]` / `["hover"]`（默认）/ `["all"]`，当前的带 `aria-pressed="true"`；选择存在 `localStorage["crew.flow.messages"]` |
+| 消息列表（不画模式） | `--selector '#flow-msg-list li[data-from][data-to]'`：`data-mode="off"` 时图下方列出全部消息 |
 | 布局切换 | `#flow-layout button[data-layout="tree"]` / `[data-layout="stages"]`，当前的带 `aria-pressed="true"` |
 | 活动日志 | `#flow-log .entry`（FL2 之前为空） |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |

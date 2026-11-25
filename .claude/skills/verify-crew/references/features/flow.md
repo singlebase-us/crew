@@ -28,12 +28,13 @@ Preconditions:
 - `crew-verify doctor` 全绿；`crew-verify web start`。
 
 - **接口。** `curl -s -H "X-Crew-Token: $TOKEN" "http://127.0.0.1:$PORT/api/flow/graph"`（`run.env` 里有 `PORT`/`TOKEN`）→ 6 个节点（t12j 根 + t14m…t18d），`others` 是 `t20a terminal`、`t21b agent_not_crew`；`t18d` 的 `status` 是原样的 `"starting"`。
-- **打开。** `crew-verify web click --selector '#flow-link'`，等 3 秒。`location.hash` 是 `#flow`；`#flow svg .node[data-address]` 6 个；`.node.lit` 是 `t12j`、`t14m`；`.edge.lit` 只有 `t12j→t14m`；`t18d` 的 `data-status` 是 `idle`；`#flow-layout button[aria-pressed=true]` 是 `tree`。
+- **打开。** `crew-verify web click --selector '#flow-link'`，等 3 秒。`location.hash` 是 `#flow`；`#flow .node[data-address]` 6 个；`.node.lit` 是 `t12j`、`t14m`；`.edge.lit` 只有 `t12j→t14m`；`t18d` 的 `data-status` 是 `idle`；`#flow-layout button[aria-pressed=true]` 是 `tree`。
 - **其他终端。** `[...document.querySelectorAll('#flow-others .row[data-kind]')].map(r => [r.dataset.address, r.dataset.kind])` → `[["t21b","agent_not_crew"],["t20a","terminal"]]`。
 - **activity 未启用。** FL2 合并前：`.flow-messages` 文本 `消息连线未启用`，`#flow-log .entry` 为 0。
 - **阶段布局。** `crew-verify web click --selector '#flow-layout button[data-layout="stages"]'` → 节点 `transform` 变化、`localStorage.getItem("crew.flow.layout")` 是 `"stages"`；`crew-verify web open --url "<URL 去掉 ?token=…>#flow"` 后 `aria-pressed=true` 仍是 `stages`。用完点回 `tree`。
-- **跳员工（键盘）。** `crew-verify web eval --js 'document.querySelector("#flow svg .node[data-staff=\"alice\"]").focus()'`，`crew-verify web press --key Enter` → `#staff/alice`，`h1` 是 `alice · 验证样例员工`。
-- **跳员工（鼠标）。** `crew-verify web click --selector '#flow svg .node[data-address="t15a"]'` → `#staff/bob`。点组头 `t12j` 不跳。
+- **跳员工（键盘）。** `crew-verify web eval --js 'document.querySelector("#flow .node[data-staff=\"alice\"]").focus()'`，`crew-verify web press --key Enter` → `#staff/alice`，`h1` 是 `alice · 验证样例员工`。
+- **跳员工（鼠标）。** `crew-verify web click --selector '#flow .node[data-address="t15a"]'` → `#staff/bob`。点组头 `t12j` 不跳。
+- **消息线：悬停才画，三态开关记在 localStorage。** 夹具本身没有消息，先给 `/api/flow/activity` 注入 5 条（`window.fetch` 补丁，返回 `{ generated_ms, sessions: [], activity: [], edges: [...] }`，`edges` 形如 `{ from: "t12j", to: "t14m", count: 3, last_ms: now - 20000, seen_by: "sender" }`）。默认是 `hover`：`crew-verify web hover --selector '#flow .node[data-staff="alice"]'` → `#flow path.edge.msg` 4 条（与 alice 相连的），其余消息不画；鼠标移开后 300 ms 内仍保留，方便移到胶囊上读提示。点 `#flow-msg-mode button[data-mode="off"]` → 消息线 0 条、`#flow-msg-list li[data-from][data-to]` 5 条，`localStorage["crew.flow.messages"]` 是 `"off"`，`aria-pressed` 只在 `off` 上是 `true`。点 `"all"` → 5 条消息线全画。`web open` 整页导航后选择仍是 `all`（记住选择）；用完点回 `hover`。
 - **主题。** `crew-verify web click --name '亮色'` 截一张，再 `--name '暗色'` 点回。
 - **刷新失败。** 先 `web open` 到 `#flow`，再 `web eval` 把 `window.fetch` 换成对 `/api/flow/graph` 回 502 `{error, hint}`；4 秒后 `#flow [role=alert]` 是「刷新协作图失败，显示的是上一次的数据：…（提示：…）」，节点仍是 6 个。
 - **空状态。** 同样把 `/api/flow/graph` 换成 `{generated_ms, nodes: [], others: []}` → `.flow-graph` 文本「没有在岗的 crew 实例。…」，`#flow-others` 文本「没有挂在节点下的其他终端。」。
@@ -43,7 +44,7 @@ Preconditions:
 ## Gotchas
 
 - 夹具文件是多行 JSON，`crew-verify` 会压成一行再交给假 hc（crew 只读 hc 输出的最后一行）；手工 `FAKE_HC_LS_REPLY=` 时也要一行。
-- `.node[data-address] text` 有两行（名字、副标题），`web click` 要写 `text:first-of-type`，否则 Playwright strict 模式报两个元素。
-- 视觉层（`web/src/flow/view/*`）由 ui-designer 维护；改了以后以这里的句柄为准，句柄要保留：`#flow`、`.node[data-address]`（员工另带 `data-staff`、`data-status`）、`.node.lit`、`.edge[data-from][data-to]`、`#flow-layout button[data-layout]`、`#flow-log .entry`、`#flow-others .row[data-kind]`。
+- 节点是 React Flow 自绘的 `div.node`：点它本身（默认点中心）就行，不用再指定文字；`root` 组头的文字也在这个 div 里，点击不会跳转。
+- 视觉层（`web/src/flow/view/*`）由 ui-designer 维护；改了以后以这里的句柄为准，句柄要保留：`#flow`、`.node[data-address]`（员工另带 `data-staff`、`data-status`）、`.node.lit`、`.edge[data-from][data-to]`、`#flow-layout button[data-layout]`、`#flow-msg-mode button[data-mode]`、`#flow-msg-list`、`#flow-log .entry`、`#flow-others .row[data-kind]`。
 - `web open --url` 是整页导航，之前 `eval` 装的 `window.fetch` 补丁会丢：先 open 再补丁。
 - 左栏的 `/api/instances` 轮询不看页面是否可见（App 原有行为），数轮询时只数 `/api/flow/*`。
