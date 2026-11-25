@@ -3,7 +3,7 @@
   "memory.add_btn": "Add",
   "memory.add_done": "Added memory {id}",
   "memory.add_empty": "Write a sentence first, then click \"Add\".",
-  "memory.add_placeholder": "One sentence: a lesson that still holds across tasks and changes how you work later",
+  "memory.add_placeholder": "One line: a lasting lesson that changes how you work",
   "memory.col_action_label": "Action",
   "memory.col_by_label": "By",
   "memory.col_text_label": "Text",
@@ -29,8 +29,8 @@
   },
   "memory.only_project_label": "Inject in this project only",
   "memory.over_entry_limit": {
-    "one": "over the limit of {n} character per entry, saving will be refused",
-    "other": "over the limit of {n} characters per entry, saving will be refused"
+    "one": "Over the {n}-character limit per entry; saving will be refused",
+    "other": "Over the {n}-character limit per entry; saving will be refused"
   },
   "memory.project_tag": "project {project}",
   "memory.retire_btn": "Retire",
@@ -43,7 +43,7 @@
   "memory.tag_not_injected": "not injected in this directory",
   "memory.tag_until": "until {until}",
   "memory.undo_btn": "Undo",
-  "memory.undo_confirm_message": "Undo {action} {id} ({op})?",
+  "memory.undo_confirm_message": "Undo \"{action} {id}\" ({op})?",
   "memory.undo_confirm_title": "Undo this change",
   "memory.undo_done": "Undid {op}",
   "memory.undo_failed_title": "Undo failed",
@@ -51,15 +51,12 @@
   "memory.undone": "Undone",
   "memory.until_label": "Expires",
   "memory.usage_chars": {
-    "one": ", {n} / {maxChars} character",
     "other": ", {n} / {maxChars} characters"
   },
   "memory.usage_chars_full": {
-    "one": ", {n} / {maxChars} character: at the limit, retire old entries before adding",
     "other": ", {n} / {maxChars} characters: at the limit, retire old entries before adding"
   },
   "memory.usage_entries": {
-    "one": "{n} / {maxEntries} entry",
     "other": "{n} / {maxEntries} entries"
   }
 }

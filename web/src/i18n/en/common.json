@@ -3,7 +3,7 @@
   "common.cancel_btn": "Cancel",
   "common.close_btn": "Close",
   "common.connect_failed": "cannot connect to crew serve",
-  "common.connect_failed_hint": "check that crew serve is still running (see its output in the terminal), then reload the page",
+  "common.connect_failed_hint": "check in the terminal that crew serve is still running, then reload the page",
   "common.error_with_hint_close": ")",
   "common.error_with_hint_open": "{message} (",
   "common.got_it_btn": "Got it",

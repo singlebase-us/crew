@@ -2,7 +2,7 @@
   "shell.collapse_btn_title": "Collapse",
   "shell.cycle_title": "Parent-child cycle, cut here",
   "shell.document_title": "crew staff management",
-  "shell.error_boundary_hint": "Reload the page and try again; if it fails every time, open the address again without the part after #.",
+  "shell.error_boundary_hint": "reload the page and try again; if it fails every time, open the address again without the part after #",
   "shell.error_boundary_message": "Page error: {message}",
   "shell.expand_btn_title": "Expand",
   "shell.flow_btn": "Team flow",
@@ -21,8 +21,8 @@
     "other": "{n} lint problems"
   },
   "shell.lint_warn_head": {
-    "one": "▲ this staff member has {n} lint problem",
-    "other": "▲ this staff member has {n} lint problems"
+    "one": "▲ This staff member has {n} lint problem",
+    "other": "▲ This staff member has {n} lint problems"
   },
   "shell.lint_warn_label": "lint problems",
   "shell.no_instances": "No running instances.",

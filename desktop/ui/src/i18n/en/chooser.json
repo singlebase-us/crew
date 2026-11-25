@@ -22,7 +22,7 @@
   "chooser.no_shell_message": "page is not connected to the desktop shell (Tauri IPC not found)",
   "chooser.reopen_hint": "close the window, then open it again",
   "chooser.start_btn": "Start",
-  "chooser.win_note": "Once you fill in a path it is used as is, with no automatic crew; enter the full path of the Windows build of crew-rs, {exe}, and you can paste what Explorer's \"Copy as path\" gives (quotes are fine). The working directory defaults to the user home directory.",
+  "chooser.win_note": "A path you fill in is always used, instead of the bundled crew. Enter the full path to {exe} from the Windows build of crew-rs; you can paste what Explorer's \"Copy as path\" gives (quotes are fine). The working directory defaults to the user home directory.",
   "chooser.workdir_label": "Working directory (the current project for crew serve; empty: default)",
   "chooser.wsl_note": "Once you fill in a path it is used as is, with no automatic search; enter an absolute path inside the distro ({exec} does not load the shell config). The working directory may be {home} or an absolute path, {home} by default."
 }

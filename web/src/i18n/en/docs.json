@@ -12,7 +12,6 @@
     "other": "{n} characters"
   },
   "docs.count_chars_limit": {
-    "one": "{n} / {limit} character",
     "other": "{n} / {limit} characters"
   },
   "docs.diff_folded": {
@@ -32,7 +31,7 @@
   "docs.handoff_saved": "Handoff saved",
   "docs.handoff_title": "Handoff",
   "docs.keep_editing_btn": "Cancel (keep editing)",
-  "docs.link_open_denied": "only http / https links can be opened",
+  "docs.link_open_denied": "Only http / https links can be opened",
   "docs.link_title": "{href} (Ctrl/⌘+click to open)",
   "docs.nothing_to_save": "Nothing to save",
   "docs.overwrite_btn": "Overwrite with my version",
