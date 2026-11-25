@@ -7,11 +7,11 @@
 // 版本号由这个弹层自己 GET 一次拿到，避免用页面里可能已经过期的详情。
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { explain, HttpError } from "../api/client";
+import { explain, type Explained, HttpError } from "../api/client";
 import { api } from "../api/endpoints";
 import type { StaffDetail } from "../api/types";
 import { useAsync } from "../hooks";
-import { useT } from "../i18n/I18nProvider";
+import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { formFromDetail, profileEditBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
@@ -27,14 +27,15 @@ export interface ProfileEditDialogProps {
 
 export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: ProfileEditDialogProps) {
   const t = useT();
+  const lang = useLang();
   const notify = useToast();
   const detail = useAsync<StaffDetail>(
     useCallback(() => api.staff.get(name), [name]),
     `edit:${name}`,
   );
   const [values, setValues] = useState<StaffFormValues | null>(null);
-  const [error, setError] = useState<{ message: string; hint: string } | null>(null);
-  const [conflict, setConflict] = useState<{ message: string; hint: string } | null>(null);
+  const [error, setError] = useState<Explained | null>(null);
+  const [conflict, setConflict] = useState<Explained | null>(null);
   const [pending, setPending] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -63,12 +64,12 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
       onChanged();
       onClose();
     } catch (err) {
-      const { message, hint } = explain(err, t);
+      const info = explain(err, t, lang);
       if (err instanceof HttpError && err.conflict) {
-        setConflict({ message, hint });
+        setConflict(info);
         setPending(false);
       } else {
-        setError({ message, hint });
+        setError(info);
         setPending(false);
       }
     }
@@ -98,7 +99,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
           {conflict.hint ? (
             <div className="hint">
               {t("common.hint_label")}
-              <span lang="en">{conflict.hint}</span>
+              <span lang={conflict.hintLang}>{conflict.hint}</span>
             </div>
           ) : null}
         </div>
@@ -154,7 +155,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
             {error.hint ? (
               <div className="hint">
                 {t("common.hint_label")}
-                <span lang="en">{error.hint}</span>
+                <span lang={error.hintLang}>{error.hint}</span>
               </div>
             ) : null}
           </div>

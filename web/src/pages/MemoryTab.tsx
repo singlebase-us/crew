@@ -5,10 +5,11 @@
 
 import { useState, type ReactNode } from "react";
 import { HttpError, explain } from "../api/client";
+import type { Lang } from "../i18n/core";
 import { api } from "../api/endpoints";
 import type { MemoryRow, Meta, NewMemory } from "../api/types";
 import { useAsync } from "../hooks";
-import { useT, type TFn } from "../i18n/I18nProvider";
+import { useLang, useT, type TFn } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { useDirty } from "../widgets/dirty";
@@ -33,12 +34,15 @@ interface Notice {
   title: string;
   message: string;
   hint: string;
+  /** hint 那段文字的语言（`hint === ""` 时不渲染，值无意义）。 */
+  hintLang: Lang;
   /** true：按钮是「重新载入」；false：按钮是「知道了」。 */
   reload: boolean;
 }
 
 export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const t = useT();
+  const lang = useLang();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const memory = useAsync((signal) => api.memory.list(name, signal), `memory:${name}`);
@@ -77,7 +81,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   };
 
   const describe = (err: unknown): string => {
-    const info = explain(err, t);
+    const info = explain(err, t, lang);
     return info.hint === ""
       ? info.message
       : t("common.error_with_hint", { message: info.message, hint: info.hint });
@@ -85,8 +89,10 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const conflictNotice = (title: string, err: HttpError): Notice => ({
     title,
-    message: explain(err, t).message,
+    message: explain(err, t, lang).message,
     hint: t("memory.conflict_hint"),
+    // 「重新载入后再改」是界面自己的话，跟着界面语言走。
+    hintLang: lang,
     reload: true,
   });
 
@@ -167,6 +173,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
         title: t("memory.retire_failed_title"),
         message: describe(err),
         hint: "",
+        hintLang: lang,
         reload: false,
       });
     }
@@ -351,7 +358,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           {notice.hint === "" ? null : (
             <p className="finding hint">
               {t("common.hint_label")}
-              {notice.hint}
+              <span lang={notice.hintLang}>{notice.hint}</span>
             </p>
           )}
         </Modal>

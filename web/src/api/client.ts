@@ -4,10 +4,10 @@
 // 页面不自己存 token；写请求一律带 `X-Crew-Request: 1`，改文件还要带 `If-Match`（新建交接用
 // `"absent"`）。
 
-import { SOURCE_LANG } from "../i18n/core";
-import type { Params } from "../i18n/core";
-import { translate } from "../i18n/messages";
-import type { Key } from "../i18n/messages";
+import { SOURCE_LANG } from "../i18n/core.ts";
+import type { Lang, Params } from "../i18n/core.ts";
+import { translate } from "../i18n/messages.ts";
+import type { Key } from "../i18n/messages.ts";
 
 /**
  * 把词典 key 变成界面文案：`useT()` 就是这个形状。不传时用源语言（中文），所以没有
@@ -75,23 +75,42 @@ export interface Reply<T> {
   etag: string | null;
 }
 
-/** 界面上要显示的「出了什么问题 + 下一步」，和 CLI 的 `提示：` 对齐。 */
+/**
+ * 界面上要显示的「出了什么问题 + 下一步」，和 CLI 的 `提示：` 对齐。
+ *
+ * `hintLang` 是 hint 这段文字本身的语言，渲染时写在 `<span lang>` 上：客户端自己补的提示
+ * （连接失败、token 过期、非 JSON）按当前界面语言渲染，服务端给的 `hint` 一律是英文原样
+ * 显示。不区分来源就一律标 `en`，中文界面下会把中文提示念成英文（review-w A1）。
+ */
+export interface Explained {
+  readonly message: string;
+  readonly hint: string;
+  readonly hintLang: Lang;
+}
+
 export function explain(
   err: unknown,
   t: Translate = sourceText,
-): { message: string; hint: string } {
+  lang: Lang = SOURCE_LANG,
+): Explained {
   if (err instanceof HttpError) {
     const problem = (local: LocalProblem | null, text: string) =>
       local === null ? text : t(local.key, local.params);
     return {
       message: problem(err.messageProblem, err.message),
       hint: problem(err.hintProblem, err.hint),
+      hintLang: err.hintProblem === null ? "en" : lang,
     };
   }
   if (err instanceof NetworkError) {
-    return { message: t("common.connect_failed"), hint: t("common.connect_failed_hint") };
+    return {
+      message: t("common.connect_failed"),
+      hint: t("common.connect_failed_hint"),
+      hintLang: lang,
+    };
   }
-  return { message: err instanceof Error ? err.message : String(err), hint: "" };
+  // 既不是 HttpError 也不是 NetworkError：多半是 JS 运行时错误，文案是英文。
+  return { message: err instanceof Error ? err.message : String(err), hint: "", hintLang: "en" };
 }
 
 interface RequestOptions {

@@ -9,11 +9,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
-import { HttpError, explain } from "../api/client";
+import { HttpError, explain, type Explained } from "../api/client";
 import { api } from "../api/endpoints";
 import type { Doc } from "../api/types";
 import { createEditor, lineSeparatorOf } from "../editor/markdown";
-import { useT } from "../i18n/I18nProvider";
+import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
@@ -54,13 +54,12 @@ const TEXT = {
   },
 } as const;
 
-interface Failure {
-  message: string;
-  hint: string;
-}
+/** 「出了什么问题 + 下一步」，`hintLang` 决定 hint 那段文字标哪种语言。 */
+type Failure = Explained;
 
 export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps) {
   const t = useT();
+  const lang = useLang();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const text = TEXT[kind];
@@ -182,15 +181,15 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setConflict(explain(err, t));
+        setConflict(explain(err, t, lang));
       } else {
-        setMsg(explain(err, t));
+        setMsg(explain(err, t, lang));
       }
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [applySaved, kind, onChanged, staff, t, text.savedKey, toast]);
+  }, [applySaved, kind, lang, onChanged, staff, t, text.savedKey, toast]);
 
   const saveRef = useRef(save);
   useEffect(() => {
@@ -241,7 +240,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff({ latest: latest.doc.text });
       setConflict(null);
     } catch (err) {
-      const info = explain(err, t);
+      const info = explain(err, t, lang);
       setMsg(info);
     }
   };
@@ -262,7 +261,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff(null);
       await saveRef.current();
     } catch (err) {
-      setMsg(explain(err, t));
+      setMsg(explain(err, t, lang));
     }
   };
 
@@ -283,9 +282,9 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setConflict(explain(err, t));
+        setConflict(explain(err, t, lang));
       } else {
-        setMsg(explain(err, t));
+        setMsg(explain(err, t, lang));
       }
     }
   };
@@ -311,7 +310,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     failure.hint === "" ? null : (
       <p className="finding hint">
         {t("common.hint_label")}
-        {failure.hint}
+        <span lang={failure.hintLang}>{failure.hint}</span>
       </p>
     );
 
