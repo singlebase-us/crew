@@ -2,15 +2,15 @@
 
 crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr 的团队层**：herdr 管终端和进程，crew-rs 管员工是谁、会什么、记得什么、怎么上岗。命令行入口是 `crew`。
 
-状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）；同日按 W0 实测定下原生 Windows 上的系统提示传法（新增第 17 条，改写第 16 条与「目录」一节的系统提示规则，用户决定）；2026-11-24 定下 codex 在原生 Windows 上按命令行长度放行（改写第 16 条，用户决定）；同日增补 crew 自带 skill 的安装（新增第 18 条，Commander 同意；三项待拍板按推荐定：标记格式 schema 1、开发机保留 skillshare 软链、不提供 --force）；同日撤销该功能（改写第 18 条，用户决定：skill 由用户自行安装）；2026-11-24 定下网页与桌面选择页改用 React + TypeScript + Vite（新增第 19 条，用户决定；只换实现方式，不改第 12 条的行为约定）。
+状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）；同日按 W0 实测定下原生 Windows 上的系统提示传法（新增第 17 条，改写第 16 条与「目录」一节的系统提示规则，用户决定）；2026-11-24 定下 codex 在原生 Windows 上按命令行长度放行（改写第 16 条，用户决定）；同日增补 crew 自带 skill 的安装（新增第 18 条，Commander 同意；三项待拍板按推荐定：标记格式 schema 1、开发机保留 skillshare 软链、不提供 --force）；同日撤销该功能（改写第 18 条，用户决定：skill 由用户自行安装）；2026-11-24 定下网页与桌面选择页改用 React + TypeScript + Vite（新增第 19 条，用户决定；只换实现方式，不改第 12 条的行为约定）；2026-11-25 定下网页「协作图」只读 agent 会话文件（新增第 20 条，用户决定两期并行、三种 agent 都支持、只看不发；节点字段由专用接口 `/api/flow/graph` 一次给齐；第 3 条补「员工一律经 `crew run` 上岗」）。
 
-架构图（一图一文件）：[入口](arch/01-entry.md) · [库往下：数据与进程](arch/02-lib-data-process.md) · [部署](arch/03-deploy.md) · [网页改记忆](arch/04-flow-edit-memory.md) · [桌面外壳启动](arch/05-flow-desktop-start.md) · [前端构建](arch/06-web-build.md)
+架构图（一图一文件）：[入口](arch/01-entry.md) · [库往下：数据与进程](arch/02-lib-data-process.md) · [部署](arch/03-deploy.md) · [网页改记忆](arch/04-flow-edit-memory.md) · [桌面外壳启动](arch/05-flow-desktop-start.md) · [前端构建](arch/06-web-build.md) · [协作图数据流](arch/07-agent-flow.md)
 
 ## 决定
 
 1. **没有常驻服务。** 入口是 CLI（`crew`）、stdio MCP（`crew mcp`，由 agent 拉起）和本机网页（`crew serve`）。`crew serve` 在前台运行，Ctrl-C 或关闭桌面外壳即退出；不做开机自启。三个入口都是薄壳，只调库，业务逻辑全部在库里。
 2. **只管员工，不管任务。** 任务放在 Kanzo 等外部工具；上岗时派活内容只是一段文字。
-3. **进程交给 herdr。** 上岗通过 `hc run` 启动，状态读取用 `hc get` / `hc wait`。crew-rs 不自己管 PTY。
+3. **进程交给 herdr。** 上岗通过 `hc run` 启动，状态读取用 `hc get` / `hc wait`。crew-rs 不自己管 PTY。**员工一律经 `crew run` 上岗**（机器重启后用 `crew revive`，走同一套 `run::plan`；用户在自己终端前台 `crew run <staff>` 也算），不用 `hc run` 直接起 pi / claude / codex 当员工或帮手（2026-11-25 用户规定）：crew 的 label、会话 ID 和系统提示只在这条路上打上；协作图把挂在员工下面、没有 crew label 的 agent 终端列为「非 crew 启动」（第 20 条）。
 4. **数据全部在全局目录，项目里不放任何文件。** 不污染项目上下文，也不会让客户可见的仓库带上内部数据。
 5. **员工是全局还是项目专属，写在它自己的 `profile.toml` 里**，项目用路径直接标明。
 6. **格式：TOML 管结构化数据，Markdown 管长文本。**
@@ -29,13 +29,22 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 
     **本条于 2026-11-24 由用户撤销原方案。** 原方案是 crew 把 teamup 编进二进制，提供 `crew skills` 和网页 Skill 页，只在用户明确操作时装进 agent 的用户级 skill 目录，并用 `.crew-skill.json` 标记自己装的目录。撤销起因：网页提示用户去 skillshare 里停用 teamup，而 skillshare 不在 crew 的控制范围内；用户决定「直接把一键安装 skill 的这个功能删了，skill 由用户自行安装」。PLAN §4.13 标注已撤销。
 19. **网页和桌面选择页用 React + TypeScript + Vite 写，构建产物不入库。** 后面要加 agent 协作图这类复杂视图，手写 DOM（原来的 `web/app.js` 1700 行）已经维护不动，这是重写的起因。pnpm 项目在仓库根；`web/dist/`、`desktop/ui/dist/`、`node_modules/` 都进 `.gitignore`；`make build` / `test` / `check` 先跑 `make web`，所以**编译 crew 需要 Node（≥ 22.12）和 pnpm**，缺产物时 `build.rs` 报错提示。产物仍由 `include_str!` 嵌进二进制，CSP 仍是 `default-src 'self'`（首页另加 style nonce），产物里没有内联脚本、没有 CDN。桌面外壳的 Rust 仍不依赖主 crate，`desktop/ui/` 只是同一个 pnpm 项目的第二个入口，`tauri.conf.json` 的 `frontendDist` 指向它的产物。页面清单与三人分工见 PLAN §4.14。
+20. **网页的「协作图」只读 agent 的会话文件，只取「谁给谁发了消息」和工具名，不取任何正文。** hc 只知道父子关系和状态，员工之间的消息往来（`hc send`、收到的 `<hc from=…>`）只留在各 agent 自己的会话文件里，不读就画不出消息连线和活动日志。边界：
+    - **只读、只看。** 不写会话文件，不发消息、不读屏幕（第 12 条不变）；接口 `GET /api/flow/graph`（节点，第一期）和 `GET /api/flow/activity`（读会话，第二期）和其他接口一样过 token / Host / Origin 校验（第 13 条）。
+    - **不取正文。** 只取：`hc send` 的目标、`<hc from=…>` 里的发送方地址、工具名、简短提示（文件名、命令首行的前 48 个字符，过凭据扫描，命中就丢掉）、时间与模型名。消息、提示词、思考过程、工具输出的正文一律不进内存里的状态，更不进响应。命令里含 `hc send` 时，提示只写目标。
+    - **不写缓存文件。** 每个会话文件读到哪（字节偏移）和折叠后的计数只放在 `crew serve` 进程的内存里，进程退出就没了；重启后第一次只读尾部。不在 `~/.crew`、项目目录、临时目录写任何东西（第 4、10 条）。
+    - **格式私有，读不出就明说。** 三种格式都不是公开接口，agent 一升级就可能变。读不出时这个员工照常画（父子与状态来自 hc），界面显示「⚠ 格式已变化」并列出 agent、版本和缺的字段（例如 `message.content[].arguments.command`）；整页不崩、接口不报 5xx。
+    - **定位会话：有会话 ID 就精确，没有就最多猜一个、标 `≈`，猜不准就不读。** 按顺序：① hc label `crew.session`（`crew run` 给 pi、claude 打，`crew revive` 找到会话时也给 codex 打），其次 argv 里的会话参数 → 按 ID 找文件，精确；② codex 没有 label → 用 `crew revive` 同一个规则（cwd + 终端创建时间窗）找，窗内只有一个候选算精确，多个算猜；③ 其余（本功能之前上岗的员工、Commander 这类不是 crew 启动的根终端）→ 按 agent + cwd 找「终端创建之后写过、记录的 cwd 与终端相同」的会话文件：**恰好一个候选、且该 cwd 下只有一个同 agent 的在线终端**时采用并标 `≈`，否则不读、界面标「未定位」。理由：猜错会把别人的工具和消息安到这个节点上，比少画更误导；而一条消息有两端，收方读到的 `<hc from=…>` 和发方读到的 `hc send` 任一端能定位就能画出连线，所以不猜也只丢这个节点自己的活动日志。
+    - **计数只算「最近」。** 进程重启后只从每个会话的尾部重读，连线次数不是全量，界面明示「最近」（用户 2026-11-25 接受；要全量就得写缓存，违反本条和第 10 条）。
+    PLAN §4.16（第一期：`/api/flow/graph` + 页面）、§4.17（第二期：`/api/flow/activity`）。
 
-### 第 1、12–19 条的验证方式
+### 第 1、3、12–20 条的验证方式
 
 | 决定 | 验证 |
 |---|---|
 | 1 三个入口都是薄壳 | `src/serve/` 不写业务判断：接口返回的 JSON 与对应 CLI 的 `--json` 逐字段一致（`tests/serve_api.rs` 的 `*_matches_cli_json`、`tests/serve_write.rs` 的 `*_match_cli` / `*_listed_by_cli`） |
 | 1 前台运行、不常驻 | `crew serve --help` 没有 daemon / 自启类参数；`serve_prints_single_url_line` 起服务后杀掉子进程即结束 |
+| 3 员工一律经 `crew run` 上岗 | PLAN §4.16 验收：`flow::tests::others_flags_agent_without_crew_label`、`serve_flow::flow_graph_full_json`（挂在员工下、没有 `crew=1` 的 agent 终端在 `others` 里 `kind = "agent_not_crew"`）；规程侧见 §4.16「规则落地」的 `grep` 检查 |
 | 12 网页不派活、不读屏、不发消息 | PLAN §4.0「S3 不做」的 `git grep` 检查无输出 |
 | 12 MCP 只走 stdio | `crew mcp --help` 没有端口参数；`src/mcp/` 只读写 stdin / stdout（`mcp::tests::stdout_only_protocol_lines`） |
 | 13 只监听 127.0.0.1 + 校验 | `tests/serve_api.rs`：`missing_token_returns_401`、`bad_host_rejected`、`foreign_origin_rejected`；`tests/serve_write.rs`：`write_without_origin_rejected`、`write_without_custom_header_rejected`、`memory_secret_refused_without_echo`；`serve::guard::tests::*` |
@@ -45,6 +54,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 17 原生 Windows 上系统提示写临时文件 | PLAN §3.6 的测试：`agent::tests::prompt_file_only_for_pi_claude_on_windows`、`promptfile::tests::*`（文件名、清理规则、`%TEMP%` 警告，纯函数，Linux 上也跑）；Windows 上的 `cli_run::windows_pi_prompt_file_matches_system_prompt`、`cli_run::windows_secret_in_prompt_refused_no_file_no_hc_call`、`cli_run::windows_hc_failure_removes_prompt_file`；Linux 不变：现有 `agent::pi::tests::argv_exact`、`agent::claude::tests::argv_exact`、`cli_run::*` 的期望值不改，另加 `cli_run::linux_run_writes_no_prompt_file`；`scripts/win-e2e.sh` 用真实 hc.exe 检查文件在实例结束后的下一次 `crew run` 被删 |
 | 18 自带 skill 的安装（已撤销） | 无：2026-11-24 用户决定撤回该功能，相关模块、命令、接口与测试一并删除 |
 | 19 前端用 React，构建产物不入库 | `git ls-files web/dist desktop/ui/dist node_modules` 无输出；从零构建：`git clean -xdf web desktop/ui node_modules && make check` exit 0；缺产物时 `cargo build` 报错并提示 `make web`（`build.rs`）；`tests/web_bundle.rs::index_html_has_no_inline_script`；`tests/serve_api.rs::app_js_served_with_js_content_type`（CSP 仍是 `default-src 'self'`）；`pnpm exec tsc --noEmit` exit 0 |
+| 20 协作图只读会话文件、不取正文、不写文件 | PLAN §4.17 验收：`serve_flow::flow_never_echoes_message_body`（假会话里的消息、提示词、思考、工具输出都放哨兵串，响应里一个都没有）、`serve_flow::flow_writes_no_files`（请求前后沙箱 `HOME`、`CREW_HOME`、`TMPDIR` 的文件清单一致）、`serve_flow::flow_format_changed_reports_missing_fields`（缺字段时 200 + `parse.status = "format_changed"` + `missing`）、`flow::tests::guess_only_when_single_candidate`（多个候选时 `match = "none"`）；`git grep -nE 'fs::write|fsutil::' -- src/flow.rs src/agent/transcript/` 无输出 |
 
 ## 目录
 
