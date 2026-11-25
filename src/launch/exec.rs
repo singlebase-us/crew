@@ -35,7 +35,7 @@ pub(super) fn remove_prompt_file(path: Option<&Path>) {
     if let Some(path) = path
         && let Err(e) = fsutil::remove_file(path)
     {
-        eprintln!("crew: 删除系统提示文件失败：{e}");
+        eprintln!("crew: failed to delete the system prompt file: {e}");
     }
 }
 
@@ -45,8 +45,8 @@ pub fn launch(plan: &Plan) -> Result<Outcome> {
         Target::Hc(spec) => hc::run(spec.clone()),
         Target::HcConnect(spec) => hc::run_connect(spec),
         Target::Foreground(_) => Err(Error::invalid(
-            "前台交互计划不能交给 hc",
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            "a foreground interactive plan cannot go to hc",
+            "this is an internal crew error; report it with the command that triggered it",
         )),
     };
     let result: RunResult = match started {
@@ -77,8 +77,8 @@ pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
     let argv = launch.wrapped_argv()?;
     let Some((program, args)) = argv.split_first() else {
         return Err(Error::invalid(
-            "前台启动的 argv 为空",
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            "the foreground argv is empty",
+            "this is an internal crew error; report it with the command that triggered it",
         ));
     };
     let err = std::process::Command::new(program)
@@ -114,21 +114,21 @@ fn spawn_and_wait(cwd: &Path, launch: &Launch) -> Result<i32> {
     let _ = crate::infra::sys::ignore_ctrl_c(false);
     let status = status.map_err(|e| {
         Error::external(
-            format!("等待 {} 退出失败：{e}", launch.program),
-            "agent 可能仍在运行；用任务管理器确认后重试",
+            format!("failed to wait for {} to exit: {e}", launch.program),
+            "the agent may still be running; check it in the task manager, then retry",
         )
     })?;
     status.code().ok_or_else(|| {
         Error::external(
-            format!("{} 退出了，但拿不到退出码", launch.program),
-            "查看 agent 自己的输出；这不是 crew 的数据问题，可以直接重试",
+            format!("{} exited but its exit code is unavailable", launch.program),
+            "look at the agent's own output; this is not a crew data problem, so retry directly",
         )
     })
 }
 
 fn start_failed(cwd: &Path, program: &str, err: &std::io::Error) -> Error {
     Error::external(
-        format!("在 {} 启动 {program} 失败：{err}", cwd.display()),
-        "用 crew run <员工> --dry-run 查看完整 argv，确认 agent 二进制和工作目录可用",
+        format!("failed to start {program} in {}: {err}", cwd.display()),
+        "see the full argv with crew run <staff> --dry-run and check that the agent binary and the working directory work",
     )
 }

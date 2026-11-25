@@ -164,7 +164,7 @@ pub fn outside_profile_warning(temp: &Path, home: &Path) -> Option<String> {
     // Windows 的 temp_dir() 带结尾的 `\`；按分量重组去掉它，报错里的路径和用户设的一致。
     let shown: PathBuf = temp.components().collect();
     Some(format!(
-        "crew: 临时目录 {} 不在用户目录下，系统提示文件可能被其他用户读到\nhint: 把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp",
+        "crew: the temp directory {} is not under the user profile, so other users may be able to read the system prompt file\nhint: point TEMP and TMP back at %USERPROFILE%\\AppData\\Local\\Temp",
         shown.display()
     ))
 }
@@ -179,13 +179,13 @@ pub fn check_secrets(staff: &str, system: &str) -> Result<()> {
         .take(hit.line)
         .filter(|line| line.starts_with("## "))
         .last()
-        .map_or("规程", section_label);
+        .map_or("protocol", section_label);
     Err(Error::refused(
         format!(
-            "员工 {staff} 的系统提示（{section}段）疑似包含{}，拒绝写入提示文件",
+            "the system prompt for staff {staff} (the {section} section) looks like it contains {}, so the prompt file was not written",
             hit.pattern
         ),
-        "用 crew lint 定位并改掉后重试",
+        "find it and fix it with crew lint, then retry",
     ))
 }
 
@@ -193,15 +193,15 @@ pub fn check_secrets(staff: &str, system: &str) -> Result<()> {
 fn section_label(title: &str) -> &'static str {
     let title = title.trim_start_matches("## ");
     if title.starts_with("你的档案") {
-        "档案"
+        "profile"
     } else if title.starts_with("你的记忆") {
-        "记忆"
+        "memory"
     } else if title.starts_with("上次交接") {
-        "交接"
+        "handoff"
     } else if title.starts_with("本次会话") {
-        "会话"
+        "session"
     } else {
-        "规程"
+        "protocol"
     }
 }
 
@@ -241,7 +241,7 @@ pub fn cleanup(dir: &Path, live_names: Option<&[String]>, now: SystemTime) -> Ve
     .filter_map(|path| {
         fsutil::remove_file(&path)
             .err()
-            .map(|e| format!("crew: 清理过期的系统提示文件失败：{e}"))
+            .map(|e| format!("crew: failed to clean up stale system prompt files: {e}"))
     })
     .collect()
 }
@@ -259,7 +259,7 @@ pub fn path(dir: &Path, kind: Kind, instance: &str) -> Result<PathBuf> {
         unix_ms,
     };
     std::path::absolute(dir.join(name.render()))
-        .map_err(|e| Error::io("解析路径", dir, e, "改用绝对路径的 TEMP 后重试"))
+        .map_err(|e| Error::io("resolve", dir, e, "set TEMP to an absolute path and retry"))
 }
 
 /// 把系统提示写到 [`path`] 给出的新文件（已存在就失败）。目录不存在就创建。
@@ -425,7 +425,7 @@ mod tests {
             assert_eq!(
                 warning,
                 format!(
-                    "crew: 临时目录 {shown} 不在用户目录下，系统提示文件可能被其他用户读到\nhint: 把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"
+                    "crew: the temp directory {shown} is not under the user profile, so other users may be able to read the system prompt file\nhint: point TEMP and TMP back at %USERPROFILE%\\AppData\\Local\\Temp"
                 )
             );
         }
@@ -437,9 +437,13 @@ mod tests {
         let system = format!("## 成员规程\n\n规程\n\n## 你的记忆\n\n- [1] 令牌 {token}\n");
         let err = check_secrets("fe-dev", &system).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
-        assert!(err.message().contains("记忆段"), "{}", err.message());
+        assert!(
+            err.message().contains("memory section"),
+            "{}",
+            err.message()
+        );
         assert!(!err.message().contains(&token));
-        assert_eq!(err.hint(), "用 crew lint 定位并改掉后重试");
+        assert_eq!(err.hint(), "find it and fix it with crew lint, then retry");
         assert!(check_secrets("fe-dev", "## 成员规程\n\n干净\n").is_ok());
     }
 

@@ -108,8 +108,8 @@ impl AgentKind {
 
     pub fn memory_tool(self) -> &'static str {
         match self {
-            AgentKind::Pi => "CLI（crew mem）",
-            AgentKind::Claude | AgentKind::Codex => "MCP（crew mcp）",
+            AgentKind::Pi => "CLI (crew mem)",
+            AgentKind::Claude | AgentKind::Codex => "MCP (crew mcp)",
         }
     }
 
@@ -118,7 +118,7 @@ impl AgentKind {
     pub fn note(self, os: &str) -> String {
         let note = self.base_note();
         if self == AgentKind::Codex && os == "windows" {
-            format!("{note}；{CODEX_WINDOWS_NOTE}")
+            format!("{note}; {CODEX_WINDOWS_NOTE}")
         } else {
             note.to_owned()
         }
@@ -127,13 +127,13 @@ impl AgentKind {
     fn base_note(self) -> &'static str {
         match self {
             AgentKind::Pi => {
-                "固定 skill：pi 自己发现不了的才用 --skill 追加；支持 pi 扩展；不注册 MCP，记忆用 crew mem 命令（Q11）"
+                "fixed skills: only the ones pi cannot discover itself are appended with --skill; pi extensions are supported; no MCP is registered, and memory goes through the crew mem command (Q11)"
             }
             AgentKind::Claude => {
-                "--plugin-dir 只追加 ~/.claude/skills 里没有的 skill，不屏蔽用户级 skill；crew mcp 用 --mcp-config 按会话注册"
+                "--plugin-dir only appends skills that are not in ~/.claude/skills and does not hide user-level skills; crew mcp registers per session with --mcp-config"
             }
             AgentKind::Codex => {
-                "不能按会话加载 skill：skills 只能引用 codex 自己会扫描的目录（~/.agents/skills、~/.codex/skills）里的，crew 只校验；系统提示用 -c developer_instructions；crew mcp 用 -c mcp_servers.crew 按会话注册，并只对它放行工具审批"
+                "skills cannot be loaded per session: skills may only reference the ones in the directories codex scans itself (~/.agents/skills, ~/.codex/skills) and crew only checks them; the system prompt goes through -c developer_instructions; crew mcp registers per session with -c mcp_servers.crew and only lets it through tool approval"
             }
         }
     }
@@ -170,5 +170,4 @@ impl From<Agent> for AgentKind {
 }
 
 /// 原生 Windows 上 codex 的 `crew agents` 说明末尾追加的话。
-const CODEX_WINDOWS_NOTE: &str =
-    "原生 Windows 上启动命令行超过 30000 个 UTF-16 码元时拒绝上岗，不截断；在 WSL2 里不受此限";
+const CODEX_WINDOWS_NOTE: &str = "on native Windows, launch is refused when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit";

@@ -61,8 +61,8 @@ pub(super) fn get_terminal_with(
     let value = parse_last_json_line(&invoke(program, &args, envs)?)?;
     serde_json::from_value(value).map_err(|e| {
         Error::external(
-            format!("hc get {address} 的 JSON 结果无法解析：{e}"),
-            "确认 hc 版本与 herdr-core 匹配；用 hc get <地址> --json 检查输出",
+            format!("cannot parse the hc get {address} JSON result: {e}"),
+            "check that the hc version matches herdr-core, then look at the output of hc get <address> --json",
         )
     })
 }
@@ -96,8 +96,8 @@ fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Res
     let value = parse_last_json_line(&output)?;
     if !value.get("terminals").is_some_and(Value::is_array) {
         return Err(Error::external(
-            "hc ls --json 的输出缺少 terminals 数组",
-            "确认 hc 版本与 herdr-core 匹配；用 hc ls --json 检查输出",
+            "the hc ls --json output has no terminals array",
+            "check that the hc version matches herdr-core, then look at the output of hc ls --json",
         ));
     }
     Ok(value)
@@ -108,8 +108,8 @@ pub(super) fn run_with(program: &Path, spec: &RunSpec, envs: &[(&str, &str)]) ->
     let value = parse_last_json_line(&output)?;
     serde_json::from_value(value).map_err(|e| {
         Error::external(
-            format!("hc run 的 JSON 结果无法解析：{e}"),
-            "确认 hc 版本与 herdr-core 匹配；用 hc run --help 核对参数后重试",
+            format!("cannot parse the hc run JSON result: {e}"),
+            "check that the hc version matches herdr-core, then recheck the arguments with hc run --help and retry",
         )
     })
 }
@@ -119,8 +119,8 @@ pub(super) fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<V
     let value = parse_last_json_line(&output)?;
     let reply: LsReply = serde_json::from_value(value).map_err(|e| {
         Error::external(
-            format!("hc ls 的 JSON 结果无法解析：{e}"),
-            "确认 hc 版本与 herdr-core 匹配；用 hc ls --json 检查输出",
+            format!("cannot parse the hc ls JSON result: {e}"),
+            "check that the hc version matches herdr-core, then look at the output of hc ls --json",
         )
     })?;
     Ok(reply
@@ -160,8 +160,8 @@ fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Stri
             .unwrap_or_else(|| "signal".to_owned());
         let detail = last_line_detail(&String::from_utf8_lossy(&output.stderr));
         return Err(Error::external(
-            format!("hc 退出码 {code}{detail}"),
-            "确认 hc core 正在运行（hc ls），并检查 ~/.config/herdr-core/core.log；失败时 crew 不会继续上岗",
+            format!("hc exited with code {code}{detail}"),
+            "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log; crew does not start the staff member when this fails",
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -169,19 +169,19 @@ fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Stri
 
 pub(super) fn spawn_failed(program: &Path, e: &std::io::Error) -> Error {
     Error::external(
-        format!("无法执行 hc（{}）：{e}", program.display()),
-        "安装 herdr-core 的 hc，或用 CREW_HC 指向可执行的 hc；用 hc --version 确认",
+        format!("cannot run hc ({}): {e}", program.display()),
+        "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
     )
 }
 
-/// stderr 的最后一个非空行，写成 `：<行>`；没有时为空。
+/// stderr 的最后一个非空行，写成 `: <行>`；没有时为空。
 pub(super) fn last_line_detail(stderr: &str) -> String {
     stderr
         .lines()
         .rev()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .map(|line| format!("：{}", truncate(line, 300)))
+        .map(|line| format!(": {}", truncate(line, 300)))
         .unwrap_or_default()
 }
 
@@ -193,14 +193,14 @@ pub(super) fn parse_last_json_line(stdout: &str) -> Result<Value> {
         .find(|line| !line.is_empty())
         .ok_or_else(|| {
             Error::external(
-                "hc 没有输出 JSON",
-                "用 hc ls --json 或 hc run --json 手工确认输出；必要时升级 hc",
+                "hc printed no JSON",
+                "run hc ls --json or hc run --json by hand to see its output, and upgrade hc if needed",
             )
         })?;
     serde_json::from_str(line).map_err(|e| {
         Error::external(
-            format!("hc 的最后一行不是 JSON：{e}"),
-            "确认 hc 版本与 herdr-core 匹配；用 hc --version 检查",
+            format!("the last line from hc is not JSON: {e}"),
+            "check that the hc version matches herdr-core with hc --version",
         )
     })
 }

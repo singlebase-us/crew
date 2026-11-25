@@ -20,7 +20,7 @@ impl AgentKind {
         let candidate = match override_value.filter(|v| !v.is_empty()) {
             Some(value) => Some(
                 std::path::absolute(value)
-                    .map_err(|e| Error::io("解析路径", Path::new(value), e, "改用绝对路径"))?,
+                    .map_err(|e| Error::io("resolve", Path::new(value), e, "use a full path"))?,
             ),
             None => match path_env.map(|path| lookup_in(self.name(), path)) {
                 Some(Lookup::Found(program)) => Some(program),
@@ -35,20 +35,20 @@ impl AgentKind {
             }
             Some(program) => Err(Error::external(
                 format!(
-                    "{} 不是可执行文件（来自 {}）",
+                    "{} is not an executable file (from {})",
                     program.display(),
                     self.env_override()
                 ),
                 format!(
-                    "检查 {} 指向的路径，或 unset 它改用 PATH 上的 {}",
+                    "check where {} points, or unset it to use {} from PATH",
                     self.env_override(),
                     self.name()
                 ),
             )),
             None => Err(Error::external(
-                format!("在 PATH 上找不到 {}", self.name()),
+                format!("{} was not found on PATH", self.name()),
                 format!(
-                    "安装 {} 或把它加进 PATH；也可以用 {}=<绝对路径> 指定",
+                    "install {} or add it to PATH; you can also set {}=<absolute path>",
                     self.name(),
                     self.env_override()
                 ),
@@ -138,7 +138,7 @@ const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
     not(any(windows, test)),
     expect(
         dead_code,
-        reason = "只在原生 Windows 上查找，Linux 上只跑它的单元测试"
+        reason = "only runs the lookup on native Windows; on Linux only its unit test runs"
     )
 )]
 pub(super) fn windows_lookup(
@@ -184,12 +184,12 @@ fn is_script_wrapper(path: &Path) -> bool {
 pub(super) fn script_refused(kind: AgentKind, script: &Path) -> Error {
     Error::refused(
         format!(
-            "{} 是 npm 生成的 .cmd / .bat 包装，原生 Windows 上 crew 不用它启动 {}",
+            "{} is an npm-generated .cmd / .bat wrapper, so crew will not launch {} with it on native Windows",
             script.display(),
             kind.name()
         ),
         format!(
-            "npm 生成的 .cmd 包装要经 cmd.exe，传不了含换行的首条消息；用 {} 指向原生可执行文件（.exe）",
+            "npm-generated .cmd wrappers go through cmd.exe, which cannot pass a first message with newlines; point {} at the native .exe instead",
             kind.env_override()
         ),
     )

@@ -102,11 +102,11 @@ pub fn write_plugin_dir(
         if !is_valid_skill_name(&skill.name) {
             return Err(Error::invalid(
                 format!(
-                    "skill 名 {:?}（{}）不能用作 claude 插件里的目录名",
+                    "skill name {:?} ({}) cannot be a directory name inside the claude plugin",
                     skill.name,
                     skill.dir.display()
                 ),
-                "skill 目录名只能含小写字母、数字、- 和 _；给目录改名后运行 crew lint",
+                "name the skill directory with lowercase letters, digits, - and _ only, then run crew lint",
             ));
         }
     }
@@ -146,12 +146,12 @@ fn build(dir: &Path, staff: &StaffName, skills: &[ResolvedSkill]) -> Result<()> 
     let manifest = serde_json::json!({
         "name": plugin_name(staff),
         "version": "0.0.0",
-        "description": format!("crew 为员工 {staff} 生成的固定 skill"),
+        "description": format!("fixed skills crew generated for staff member {staff}"),
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| {
         Error::invalid(
-            format!("plugin.json 序列化失败：{e}"),
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            format!("failed to serialize plugin.json: {e}"),
+            "this is an internal crew error; report it with the command that triggered it",
         )
     })?;
     fsutil::write_atomic(&dir.join(".claude-plugin/plugin.json"), text.as_bytes())?;

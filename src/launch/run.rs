@@ -91,10 +91,10 @@ impl Environment {
     pub fn from_process() -> Result<Self> {
         let exe = std::env::current_exe().map_err(|e| {
             Error::io(
-                "定位 crew 自身",
+                "locate crew itself",
                 Path::new("crew"),
                 e,
-                "用绝对路径运行 crew 后重试",
+                "run crew by its absolute path and retry",
             )
         })?;
         // 规范化：员工按这个路径调用 crew mem，软链被删或改指向时不受影响。
@@ -193,52 +193,57 @@ pub fn plan(
     let paths = home.staff(&staff);
     if !paths.profile_toml().is_file() {
         return Err(Error::not_found(
-            format!("员工 {staff} 不存在（{}）", paths.profile_toml().display()),
-            "用 crew staff 查看已有员工，或先用 crew hire 新建",
+            format!(
+                "staff {staff} does not exist ({})",
+                paths.profile_toml().display()
+            ),
+            "list existing staff with crew staff, or create one with crew hire",
         ));
     }
     let profile = Profile::load(&paths.profile_toml())?;
     if profile.name != staff.as_str() {
         return Err(Error::invalid(
             format!(
-                "{} 里的 name = {:?} 与员工目录名 {staff} 不一致",
+                "name = {:?} in {} does not match the staff directory name {staff}",
                 paths.profile_toml().display(),
                 profile.name
             ),
-            "改成一致后运行 crew lint",
+            "make them match, then run crew lint",
         ));
     }
 
     let cwd = std::path::absolute(&req.cwd)
-        .map_err(|e| Error::io("解析路径", &req.cwd, e, "改用绝对路径"))?;
+        .map_err(|e| Error::io("resolve", &req.cwd, e, "use an absolute path"))?;
     let project = Project::detect(&cwd)?;
     let warnings: Vec<String> = project.warning().into_iter().collect();
     if !profile.available_in(&project) {
         return Err(Error::refused(
             format!(
-                "员工 {staff} 在 {} 不可用（scope = project）",
+                "staff {staff} is not available in {} (scope = project)",
                 project.cwd().display()
             ),
-            "用 crew staff 查看本目录可用的员工，或在 profile.toml 的 projects 里加上这个路径",
+            "run crew staff to list the staff available here, or add this path to projects in profile.toml",
         ));
     }
     if let Some(name) = profile.args.iter().find_map(|a| agent::forbidden_arg(a)) {
         return Err(Error::refused(
-            format!("员工 {staff} 的 profile.toml args 含适配层控制的参数 {name}，拒绝启动"),
-            "从 args 里删掉它（模型用 model 字段，skill 用 skills 字段），然后运行 crew lint",
+            format!(
+                "args in profile.toml for staff {staff} contain {name}, which the adapter controls, so launch is refused"
+            ),
+            "remove it from args (use the model field for the model and the skills field for skills), then run crew lint",
         ));
     }
     if req.resume.is_some() && req.task.is_some() {
         return Err(Error::usage(
-            "恢复上岗用固定的恢复说明作首条消息，不接受任务文件",
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            "revive uses a fixed revive message as the first message and takes no task file",
+            "this is an internal crew error; report it with the command that triggered it",
         ));
     }
     let interactive = req.task.is_none() && req.resume.is_none();
     if interactive && (req.report_to.is_some() || req.name.is_some()) {
         return Err(Error::usage(
-            "--report-to 和 --name 只用于派活模式，不带 --task 的前台交互模式不接受它们",
-            "去掉 --report-to / --name 直接打开交互会话，或加上 --task <文件> 派活到新的 hc 终端",
+            "--report-to and --name only apply when assigning a task; the foreground interactive mode without --task does not take them",
+            "drop --report-to / --name to open an interactive session, or add --task <file> to assign the task to a new hc terminal",
         ));
     }
     // 交互模式不读 HC_TERMINAL_ID：前台启动时它就是员工自己所在的终端，当回报地址会发给自己。
@@ -251,8 +256,8 @@ pub fn plan(
             .or_else(|| env.hc_terminal_id.clone())
             .ok_or_else(|| {
                 Error::refused(
-                    "没有回报地址：未指定 --report-to，环境里也没有 HC_TERMINAL_ID",
-                    "加 --report-to <hc 地址>，或在 hc 终端里运行 crew run（自动取 $HC_TERMINAL_ID）",
+                    "no report address: --report-to was not given and HC_TERMINAL_ID is not set",
+                    "add --report-to <hc address>, or run crew run inside an hc terminal (it reads $HC_TERMINAL_ID)",
                 )
             })?
     };
@@ -261,13 +266,13 @@ pub fn plan(
     let task = match &req.task {
         Some(task) => {
             let path = std::path::absolute(task)
-                .map_err(|e| Error::io("解析路径", task, e, "改用任务文件的绝对路径"))?;
+                .map_err(|e| Error::io("resolve", task, e, "use the task file's absolute path"))?;
             let text = std::fs::read_to_string(&path).map_err(|e| {
                 Error::io(
-                    "读取任务文件",
+                    "read the task file",
                     &path,
                     e,
-                    "检查 --task 指向的文件是否存在且可读",
+                    "check that the file --task points at exists and is readable",
                 )
             })?;
             Some((path, text))
@@ -277,8 +282,8 @@ pub fn plan(
 
     let user_home = env.user_home.as_deref().ok_or_else(|| {
         Error::invalid(
-            "找不到用户 home，无法解析 skill 搜索路径",
-            "设置 HOME 后重试",
+            "cannot find the user home, so skill search paths cannot be resolved",
+            "set HOME and retry",
         )
     })?;
     let config = Config::load(home)?;
@@ -312,11 +317,14 @@ pub fn plan(
         .as_deref()
         .map(|p| {
             p.to_str().map(str::to_owned).ok_or_else(|| {
-                Error::invalid("PATH 含非 UTF-8 字符，无法传给员工", "清理 PATH 后重试")
+                Error::invalid(
+                    "PATH is not UTF-8, so it cannot go to the staff member",
+                    "clean up PATH and retry",
+                )
             })
         })
         .transpose()?
-        .ok_or_else(|| Error::invalid("PATH 未设置", "在正常的登录 shell 里运行 crew run"))?;
+        .ok_or_else(|| Error::invalid("PATH is not set", "run crew run from a login shell"))?;
 
     let protocol = prompt::load_protocol(home)?;
     let profile_md = match std::fs::read_to_string(paths.profile_md()) {
@@ -324,10 +332,10 @@ pub fn plan(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
             return Err(Error::io(
-                "读取",
+                "read",
                 &paths.profile_md(),
                 e,
-                "检查 PROFILE.md 的权限",
+                "check the permissions on PROFILE.md",
             ));
         }
     };
@@ -452,8 +460,8 @@ pub fn plan(
         (Some(name), Some(live)) => {
             if live.contains(&name) {
                 return Err(Error::refused(
-                    format!("hc 里已有在线终端叫 {name}"),
-                    "换一个 --name，或省略 --name 让 crew 自动加 -2、-3",
+                    format!("hc already has a live terminal named {name}"),
+                    "pick another --name, or omit --name so crew appends -2, -3 and so on",
                 ));
             }
             name
