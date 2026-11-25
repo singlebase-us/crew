@@ -3,6 +3,8 @@
 // 只接收 props；时间格式、字形、颜色在这里和 app.css 的 flow 段。
 
 import type { FlowLogEntry } from "../model.ts";
+import { fmtDateTime, type Key } from "../../i18n/core";
+import { useI18n } from "../../i18n/I18nProvider";
 
 export interface FlowLogProps {
   log: FlowLogEntry[];
@@ -10,7 +12,7 @@ export interface FlowLogProps {
 
 /** 动作字形：工具 `›`、发出 `→`、收到 `←`。 */
 const KIND_GLYPH: Record<FlowLogEntry["kind"], string> = { tool: "›", send: "→", recv: "←" };
-const KIND_TEXT: Record<FlowLogEntry["kind"], string> = { tool: "工具", send: "发出", recv: "收到" };
+const KIND_KEY: Record<FlowLogEntry["kind"], Key> = { tool: "flow.log_kind_tool", send: "flow.log_kind_send", recv: "flow.log_kind_recv" };
 
 function clock(ms: number): string {
   const d = new Date(ms);
@@ -39,27 +41,36 @@ function Body({ entry }: { entry: FlowLogEntry }) {
 }
 
 export function FlowLog({ log }: FlowLogProps) {
+  const { lang, t } = useI18n();
   return (
     <ol className="flow-log">
-      {log.map((entry, i) => (
-        <li
-          key={`${entry.address}:${entry.tsMs}:${i}`}
-          className="entry"
-          data-address={entry.address}
-          data-kind={entry.kind}
-          title={`${new Date(entry.tsMs).toLocaleString()} · ${entry.address} ${KIND_TEXT[entry.kind]}${entry.repeat > 1 ? `，连续 ${entry.repeat} 次` : ""}`}
-        >
-          <span className="ts">{clock(entry.tsMs)}</span>
-          <span className="who">{entry.address}</span>
-          <span className="kind" role="img" aria-label={KIND_TEXT[entry.kind]}>
-            {KIND_GLYPH[entry.kind]}
-          </span>
-          <span className="what">
-            <Body entry={entry} />
-          </span>
-          {entry.repeat > 1 ? <span className="rep">{`×${entry.repeat}`}</span> : <span className="rep none" />}
-        </li>
-      ))}
+      {log.map((entry, i) => {
+        const kind = t(KIND_KEY[entry.kind]);
+        return (
+          <li
+            key={`${entry.address}:${entry.tsMs}:${i}`}
+            className="entry"
+            data-address={entry.address}
+            data-kind={entry.kind}
+            title={t("flow.log_entry_title", {
+              time: fmtDateTime(lang, entry.tsMs),
+              address: entry.address,
+              kind,
+              repeat: entry.repeat > 1 ? t("flow.log_repeat", { n: entry.repeat }) : "",
+            })}
+          >
+            <span className="ts">{clock(entry.tsMs)}</span>
+            <span className="who">{entry.address}</span>
+            <span className="kind" role="img" aria-label={kind}>
+              {KIND_GLYPH[entry.kind]}
+            </span>
+            <span className="what">
+              <Body entry={entry} />
+            </span>
+            {entry.repeat > 1 ? <span className="rep">{`×${entry.repeat}`}</span> : <span className="rep none" />}
+          </li>
+        );
+      })}
     </ol>
   );
 }

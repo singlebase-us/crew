@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
 import { HttpError, explain } from "../api/client";
 import type { FlowActivityReply, FlowGraphReply } from "../api/types";
+import { useT, type TFn } from "../i18n/I18nProvider";
 import { buildFlow, type ActivityState, type FlowGraph } from "./model.ts";
 
 export const GRAPH_MS = 3000;
@@ -24,9 +25,9 @@ export interface FlowData {
   loading: boolean;
 }
 
-function describe(err: unknown): string {
+function describe(err: unknown, t: TFn): string {
   const { message, hint } = explain(err);
-  return hint ? `${message}（提示：${hint}）` : message;
+  return hint ? t("common.error_with_hint", { message, hint }) : message;
 }
 
 const visible = (): boolean => document.visibilityState === "visible";
@@ -60,6 +61,7 @@ function busy(inFlight: { current: AbortSignal | null }): boolean {
 }
 
 export function useFlow(): FlowData {
+  const t = useT();
   const [graph, setGraph] = useState<FlowGraphReply | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activity, setActivity] = useState<FlowActivityReply | null>(null);
@@ -80,14 +82,14 @@ export function useFlow(): FlowData {
           setError(null);
         },
         (err: unknown) => {
-          if (!signal.aborted) setError(describe(err));
+          if (!signal.aborted) setError(describe(err, t));
         },
       )
       .finally(() => {
         if (graphInFlight.current === signal) graphInFlight.current = null;
         if (!signal.aborted) setLoading(false);
       });
-  }, []);
+  }, [t]);
 
   // 404 = FL2 还没合并：这次进页面不再请求，免得每 5 秒在 console 里留一条 404。
   const activityOff = useRef(false);
@@ -114,13 +116,13 @@ export function useFlow(): FlowData {
             return;
           }
           setActivityState("error");
-          setActivityError(describe(err));
+          setActivityError(describe(err, t));
         },
       )
       .finally(() => {
         if (activityInFlight.current === signal) activityInFlight.current = null;
       });
-  }, []);
+  }, [t]);
 
   useVisiblePoll(refreshGraph, GRAPH_MS);
   useVisiblePoll(refreshActivity, ACTIVITY_MS);

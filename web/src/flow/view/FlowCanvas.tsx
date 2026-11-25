@@ -55,6 +55,8 @@ import {
   type Shape,
   type Status,
 } from "../model.ts";
+import type { Key } from "../../i18n/core";
+import { useT, type TFn } from "../../i18n/I18nProvider";
 
 /** 节点尺寸：布局按它摆位置。 */
 export const NODE_W = 216;
@@ -62,7 +64,7 @@ export const NODE_H = 46;
 
 /** 状态一定和字形一起出现，不只靠颜色（同左栏实例树）。 */
 export const STATUS_GLYPH: Record<Status, string> = { working: "●", idle: "◐", blocked: "▲", done: "✓" };
-export const STATUS_TEXT: Record<Status, string> = { working: "工作中", idle: "空闲", blocked: "受阻", done: "完成" };
+export const STATUS_KEY: Record<Status, Key> = { working: "flow.status_working", idle: "flow.status_idle", blocked: "flow.status_blocked", done: "flow.status_done" };
 
 export interface FlowCanvasProps {
   flow: FlowGraph;
@@ -80,12 +82,14 @@ const MIN_AUTO_ZOOM = 0.6;
 /** 离开节点后焦点保留多久：留时间把鼠标移到次数胶囊上读提示。 */
 const LEAVE_MS = 300;
 
-const ARIA: Partial<AriaLabelConfig> = {
-  "controls.ariaLabel": "画布缩放",
-  "controls.zoomIn.ariaLabel": "放大",
-  "controls.zoomOut.ariaLabel": "缩小",
-  "controls.fitView.ariaLabel": "适应窗口",
-};
+function controlsAria(t: TFn): Partial<AriaLabelConfig> {
+  return {
+    "controls.ariaLabel": t("flow.controls_zoom"),
+    "controls.zoomIn.ariaLabel": t("flow.controls_zoom_in"),
+    "controls.zoomOut.ariaLabel": t("flow.controls_zoom_out"),
+    "controls.fitView.ariaLabel": t("flow.controls_fit"),
+  };
+}
 
 // ---- 节点内容 ----
 
@@ -108,46 +112,67 @@ interface Chip {
 }
 
 /** 节点第二行右侧的小标记：`≈` 推测的会话、`⚠ 格式已变化`、`未定位`、`↺ 环`。 */
-function chips(node: FlowNode): Chip[] {
+function chips(node: FlowNode, t: TFn): Chip[] {
   const out: Chip[] = [];
   const s = node.session;
   if (s !== null) {
-    if (s.location.match === "guess") out.push({ key: "guess", text: "≈", tone: "soft", title: "会话是推测的（按目录或窗口匹配），不一定准" });
+    if (s.location.match === "guess") out.push({ key: "guess", text: "≈", tone: "soft", title: t("flow.chip_guess_title") });
     if (s.parse.status === "format_changed") {
-      out.push({ key: "format", text: "⚠ 格式已变化", tone: "warn", title: `${s.parse.format} 缺字段：${s.parse.missing.join("、")}` });
+      out.push({
+        key: "format",
+        text: t("flow.chip_format"),
+        tone: "warn",
+        title: t("flow.chip_format_title", { format: s.parse.format, missing: s.parse.missing.join(t("common.list_separator")) }),
+      });
     }
     // 根（Commander）通常不是 crew 启动的、没有会话标记，「未定位」会常驻成噪音；原因只进悬停提示。
-    if (s.parse.status === "not_located" && node.kind !== "root") out.push({ key: "nl", text: "未定位", tone: "soft", title: s.parse.hint });
+    if (s.parse.status === "not_located" && node.kind !== "root") out.push({ key: "nl", text: t("flow.chip_not_located"), tone: "soft", title: s.parse.hint });
   }
-  if (node.cycle) out.push({ key: "cycle", text: "↺ 环", tone: "warn", title: "父子关系成环，已断开" });
+  if (node.cycle) out.push({ key: "cycle", text: t("flow.chip_cycle"), tone: "warn", title: t("flow.chip_cycle_title") });
   return out;
 }
 
-function hover(node: FlowNode): string {
+function hover(node: FlowNode, t: TFn): string {
   const lines = [primary(node)];
-  if (node.name !== null && node.name !== primary(node)) lines.push(`实例：${node.name}`);
-  if (node.title !== null) lines.push(`头衔：${node.title}`);
-  if (node.model !== null) lines.push(`模型：${node.model}${node.modelSource === "session" ? "（会话）" : "（profile）"}`);
-  lines.push(`状态：${STATUS_GLYPH[node.status]} ${STATUS_TEXT[node.status]}${node.rawStatus !== null && node.rawStatus !== node.status ? `（hc: ${node.rawStatus}）` : ""}`);
+  if (node.name !== null && node.name !== primary(node)) lines.push(t("flow.hover_instance", { name: node.name }));
+  if (node.title !== null) lines.push(t("flow.hover_title", { title: node.title }));
+  if (node.model !== null) {
+    lines.push(
+      t("flow.hover_model", {
+        model: node.model,
+        source: t(node.modelSource === "session" ? "flow.model_source_session" : "flow.model_source_profile"),
+      }),
+    );
+  }
+  lines.push(
+    t("flow.hover_status", { glyph: STATUS_GLYPH[node.status], text: t(STATUS_KEY[node.status]) }) +
+      (node.rawStatus !== null && node.rawStatus !== node.status ? t("flow.hover_raw_status", { raw: node.rawStatus }) : ""),
+  );
   lines.push([node.where, node.address].filter((p) => p !== null && p !== "").join(" · "));
-  if (node.present === false) lines.push("终端已不在");
-  for (const c of chips(node)) lines.push(`${c.text}：${c.title}`);
-  if (node.kind === "root" && node.session?.parse.status === "not_located") lines.push(`会话未定位：${node.session.parse.hint}`);
-  if (node.kind === "staff" && node.staff !== null) lines.push("点击打开员工详情");
+  if (node.present === false) lines.push(t("flow.gone"));
+  for (const c of chips(node, t)) lines.push(t("flow.chip_title", { text: c.text, title: c.title }));
+  if (node.kind === "root" && node.session?.parse.status === "not_located") lines.push(t("flow.hover_not_located", { hint: node.session.parse.hint }));
+  if (node.kind === "staff" && node.staff !== null) lines.push(t("flow.hover_open_staff"));
   return lines.join("\n");
 }
 
 /** 读屏用的消息摘要：「收 ← Commander ×3，发 → bob ×1」。 */
-function messageSummary(flow: FlowGraph, address: string, label: (a: string) => string): string {
+function messageSummary(flow: FlowGraph, address: string, label: (a: string) => string, t: TFn): string {
   return messagesOf(flow, address)
-    .map((s) => (s.dir === "in" ? `收 ← ${label(s.peer)} ×${s.count}` : `发 → ${label(s.peer)} ×${s.count}`))
+    .map((s) => t(s.dir === "in" ? "flow.summary_in" : "flow.summary_out", { peer: label(s.peer), n: s.count }))
     .join("，");
 }
 
-const AGE_TEXT: Record<FlowMessage["age"], string> = { hot: "90 秒内", warm: "10 分钟内", cold: "更早" };
+export const AGE_KEY: Record<FlowMessage["age"], Key> = { hot: "flow.age_hot", warm: "flow.age_warm", cold: "flow.age_cold" };
 
-export function messageTitle(m: FlowMessage, label: (a: string) => string = (a) => a): string {
-  return `${label(m.from)} → ${label(m.to)}：${m.count} 条消息，最近一条在${AGE_TEXT[m.age]}（按${m.seenBy === "sender" ? "发送方" : "接收方"}会话计）`;
+export function messageTitle(m: FlowMessage, t: TFn, label: (a: string) => string = (a) => a): string {
+  return t("flow.message_title", {
+    from: label(m.from),
+    to: label(m.to),
+    n: m.count,
+    age: t(AGE_KEY[m.age]),
+    by: t(m.seenBy === "sender" ? "flow.seen_by_sender" : "flow.seen_by_receiver"),
+  });
 }
 
 // ---- 交互：焦点（悬停 / 键盘）与打开员工 ----
@@ -230,6 +255,7 @@ function Ports() {
 }
 
 function StaffNode({ data }: NodeProps<StaffNodeT>) {
+  const t = useT();
   const { node, summary } = data;
   const act = useContext(InteractContext);
   const clickable = node.kind === "staff" && node.staff !== null;
@@ -241,12 +267,14 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
     }
   };
   const tail = suffix(node);
-  const title = gone ? "终端已不在" : node.kind === "root" ? (node.where ?? "") : (node.title ?? "");
+  const title = gone ? t("flow.gone") : node.kind === "root" ? (node.where ?? "") : (node.title ?? "");
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
   const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
-  const state = `${STATUS_TEXT[node.status]}`;
-  const label = clickable ? `打开员工 ${node.staff}（${state}）` : `${primary(node)}（${state}）`;
+  const state = t(STATUS_KEY[node.status]);
+  const label = clickable
+    ? t("flow.node_open_staff", { staff: node.staff ?? "", state })
+    : t("flow.node_label", { name: primary(node), state });
   return (
     <div
       className={cls}
@@ -254,10 +282,10 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       data-staff={node.staff ?? undefined}
       data-kind={node.kind}
       data-status={node.status}
-      title={hover(node)}
+      title={hover(node, t)}
       tabIndex={0}
       role={clickable ? "link" : "group"}
-      aria-label={summary === "" ? label : `${label}。消息：${summary}`}
+      aria-label={summary === "" ? label : t("flow.node_label_messages", { label, summary })}
       onClick={clickable ? () => act.open(node) : undefined}
       onKeyDown={clickable ? onKey : undefined}
       onMouseEnter={() => act.enter(node.address)}
@@ -273,7 +301,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         </span>
         <span className="name">{primary(node)}</span>
         {tail !== "" ? <span className="tail">{tail}</span> : null}
-        <span className="addr">{node.kind === "root" ? `根 ${node.address}` : node.address}</span>
+        <span className="addr">{node.kind === "root" ? t("flow.node_root_addr", { address: node.address }) : node.address}</span>
       </div>
       <div className="l2">
         <span className="sub">
@@ -282,7 +310,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
           {model !== "" ? <span className="model">{model}</span> : null}
           {fallback !== "" ? <span className="model">{fallback}</span> : null}
         </span>
-        {chips(node).map((c) => (
+        {chips(node, t).map((c) => (
           <span key={c.key} className={`chip ${c.tone}`} data-mark={c.key} title={c.title}>
             {c.text}
           </span>
@@ -405,29 +433,30 @@ function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
 // ---- 图例 ----
 
 function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
+  const t = useT();
   const statuses: Status[] = ["working", "blocked", "done", "idle"];
   const cls: Record<Status, string> = { working: "w", blocked: "b", done: "d", idle: "i" };
   // activity 出错时旧连线还留在图上，图例也要留着解释它们。
   const activity = flow.activity === "ok" || flow.messages.length > 0;
   return (
-    <ul className="flow-legend" aria-label="图例">
+    <ul className="flow-legend" aria-label={t("flow.legend_aria")}>
       {statuses.map((s) => (
         <li key={s}>
           <span className={`st ${cls[s]}`}>{STATUS_GLYPH[s]}</span>
-          {STATUS_TEXT[s]}
+          {t(STATUS_KEY[s])}
         </li>
       ))}
       <li>
         <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
           <path className="edge-lit-sample" d="M1,5 H21" />
         </svg>
-        工作路径
+        {t("flow.legend_lit")}
       </li>
       <li>
         <svg className="swatch" width={22} height={12} viewBox="0 0 22 12" aria-hidden="true">
           <rect className="gone-box" x={1} y={1} width={20} height={10} rx={2} />
         </svg>
-        终端已不在
+        {t("flow.gone")}
       </li>
       {activity ? (
         <>
@@ -435,13 +464,15 @@ function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
             <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
               <path className="edge-msg-sample" d="M1,7 C8,7 14,3 21,3" />
             </svg>
-            {mode === "hover" ? "消息（悬停节点时显示，数字 = 次数）" : mode === "off" ? "消息（已隐藏，见图下方列表）" : "消息（数字 = 次数）"}
+            {t(mode === "hover" ? "flow.legend_msg_hover" : mode === "off" ? "flow.legend_msg_off" : "flow.legend_msg_all")}
           </li>
           <li>
-            <span className="chip-sample soft">≈</span>会话是推测的
+            <span className="chip-sample soft">≈</span>
+            {t("flow.legend_guessed")}
           </li>
           <li>
-            <span className="chip-sample warn">⚠</span>格式已变化
+            <span className="chip-sample warn">⚠</span>
+            {t("flow.legend_format_changed")}
           </li>
         </>
       ) : null}
@@ -452,6 +483,7 @@ function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
 // ---- 画布 ----
 
 export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCanvasProps) {
+  const t = useT();
   const [focus, setFocus] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   const clear = () => {
@@ -515,7 +547,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
           width: shape.W,
           height: shape.H,
           handles: ports,
-          data: { node: n, summary: messageSummary(flow, n.address, labelOf) },
+          data: { node: n, summary: messageSummary(flow, n.address, labelOf, t) },
           className: near !== null && !near.has(n.address) ? "is-dim" : near !== null && n.address === live ? "is-focus" : "",
           draggable: false,
           selectable: false,
@@ -524,7 +556,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
       ];
     });
     return [...lanes, ...staff];
-  }, [flow, shape, near, live, labelOf]);
+  }, [flow, shape, near, live, labelOf, t]);
 
   const edges = useMemo<(TreeEdgeT | MsgEdgeT)[]>(() => {
     // 亮的边后画，压在暗的边上面；消息线最后画。
@@ -539,7 +571,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
         targetHandle: "p-in",
         data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
         // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
-        ariaLabel: `${labelOf(l.from)} → ${labelOf(l.to)}（父子${l.lit ? "，工作路径" : ""}）`,
+        ariaLabel: t("flow.edge_aria", { from: labelOf(l.from), to: labelOf(l.to), lit: l.lit ? t("flow.edge_lit_suffix") : "" }),
         className: live !== null && l.from !== live && l.to !== live ? "is-dim" : "",
         selectable: false,
         focusable: false,
@@ -565,14 +597,14 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
       source: m.from,
       target: m.to,
       ...handles,
-      data: { m, title: messageTitle(m, labelOf), curve, pill: pills.get(key) ?? curve.a },
-      ariaLabel: messageTitle(m, labelOf),
+      data: { m, title: messageTitle(m, t, labelOf), curve, pill: pills.get(key) ?? curve.a },
+      ariaLabel: messageTitle(m, t, labelOf),
       className: m.dim ? "is-dim" : "",
       selectable: false,
       focusable: false,
     }));
     return [...tree, ...msgs];
-  }, [flow, shape, live, mode, labelOf]);
+  }, [flow, shape, live, mode, labelOf, t]);
 
   // 自动视口：按可用宽度缩放（最小 MIN_AUTO_ZOOM），画布高度跟着缩放后的图走，页面自己滚动。
   const boxRef = useRef<HTMLDivElement>(null);
@@ -619,7 +651,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
         className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}`}
         style={box}
         role="group"
-        aria-label={`协作图：${flow.nodes.length} 个节点`}
+        aria-label={t("flow.canvas_aria", { n: flow.nodes.length })}
       >
         <ReactFlow
           nodes={nodes}
@@ -639,7 +671,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
           zoomOnDoubleClick={false}
           panOnScroll={false}
           preventScrolling={false}
-          ariaLabelConfig={ARIA}
+          ariaLabelConfig={controlsAria(t)}
           proOptions={{ hideAttribution: false }}
         >
           <AutoView x={PAD} y={PAD} zoom={zoomQ} />

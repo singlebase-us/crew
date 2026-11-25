@@ -689,15 +689,9 @@ const INDEX_HTML = "web/index.html";
 const PENDING = new Map([
   ["web/src/App.tsx", "W1"],
   ["web/src/api/client.ts", "W1"],
-  ["web/src/flow/useFlow.ts", "W3"],
-  ["web/src/flow/view/FlowCanvas.tsx", "W3"],
-  ["web/src/flow/view/FlowLog.tsx", "W3"],
-  ["web/src/flow/view/FlowMessages.tsx", "W3"],
-  ["web/src/flow/view/FlowOthers.tsx", "W3"],
   ["web/src/hooks.ts", "W1"],
   ["web/src/main.tsx", "W1"],
   ["web/src/pages/ArchiveDialog.tsx", "W1"],
-  ["web/src/pages/FlowPage.tsx", "W3"],
   ["web/src/pages/HireDialog.tsx", "W1"],
   ["web/src/pages/LintDialog.tsx", "W1"],
   ["web/src/pages/Placeholder.tsx", "W1"],
@@ -714,9 +708,7 @@ const PENDING = new Map([
 ]);
 
 /** 无参 `toLocale*()` 的待修点：它会跟系统语言走，跟界面语言不一致。 */
-const PENDING_TO_LOCALE = new Map([
-  ["web/src/flow/view/FlowLog.tsx", "W3"],
-]);
+const PENDING_TO_LOCALE = new Map([]);
 
 // ── check ──────────────────────────────────────────────────────────────
 
