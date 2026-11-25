@@ -78,12 +78,12 @@ pub fn spawn(url: String) {
         for opener in &openers {
             match try_open(opener, &url) {
                 Ok(()) => return,
-                Err(reason) => tried.push(format!("{}（{reason}）", opener.program)),
+                Err(reason) => tried.push(format!("{} ({reason})", opener.program)),
             }
         }
         eprintln!(
-            "crew: 没能自动打开浏览器：{}\nhint: 手工在浏览器里打开上面 stdout 打印的地址；不想自动打开就加 --no-open",
-            tried.join("，")
+            "crew: could not open a browser automatically: {}\nhint: open the address printed on stdout in the browser yourself; pass --no-open to skip opening it",
+            tried.join(", ")
         );
     });
 }
@@ -101,7 +101,7 @@ fn try_open(opener: &Opener, url: &str) -> Result<(), String> {
     if status.success() || !opener.trust_exit {
         Ok(())
     } else {
-        Err(format!("退出码 {}", status.code().unwrap_or(-1)))
+        Err(format!("exit code {}", status.code().unwrap_or(-1)))
     }
 }
 

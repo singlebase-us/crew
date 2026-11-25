@@ -40,8 +40,8 @@ pub enum InputClosed {
 impl std::fmt::Display for InputClosed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            InputClosed::Eof => f.write_str("stdin 已关闭"),
-            InputClosed::Error(e) => write!(f, "读 stdin 出错（{e}）"),
+            InputClosed::Eof => f.write_str("stdin is closed"),
+            InputClosed::Error(e) => write!(f, "error reading stdin ({e})"),
         }
     }
 }
@@ -80,13 +80,13 @@ impl Server {
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::AddrInUse);
             if in_use {
                 Error::refused(
-                    format!("端口 {port} 已被占用"),
-                    "换一个端口（crew serve --port 7879），或用 --port 0 让系统分配",
+                    format!("port {port} is already in use"),
+                    "pick another port (crew serve --port 7879), or use --port 0 to let the system choose one",
                 )
             } else {
                 Error::refused(
-                    format!("无法监听 127.0.0.1:{port}：{e}"),
-                    "换一个端口，或用 --port 0 让系统分配",
+                    format!("cannot listen on 127.0.0.1:{port}: {e}"),
+                    "pick another port, or use --port 0 to let the system choose one",
                 )
             }
         })?;
@@ -96,8 +96,8 @@ impl Server {
             .map(|addr| addr.port())
             .ok_or_else(|| {
                 Error::refused(
-                    "监听地址不是 TCP 地址",
-                    "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                    "the listen address is not a TCP address",
+                    "this is an internal crew error; report it with the command that triggered it",
                 )
             })?;
         let guard = Guard::new(port, token::generate()?);
@@ -139,11 +139,11 @@ impl Server {
             http.unblock();
             // 父进程已死时 stderr 也可能是断的管道：写失败就算了，不能让这个线程 panic，
             // 否则后面的兜底退出也没了。
-            let _ = writeln!(std::io::stderr(), "crew: {reason}，停止服务");
+            let _ = writeln!(std::io::stderr(), "crew: {reason}, stopping the server");
             std::thread::sleep(STOP_GRACE);
             let _ = writeln!(
                 std::io::stderr(),
-                "crew: 当前请求 {} 秒内没有结束，直接退出",
+                "crew: the current request did not finish within {} seconds, exiting",
                 STOP_GRACE.as_secs()
             );
             std::process::exit(0);
@@ -155,7 +155,7 @@ impl Server {
         for mut request in self.http.incoming_requests() {
             let reply = self.handle(&mut request);
             if let Err(e) = request.respond(reply.into_response()) {
-                eprintln!("crew: 写响应失败：{e}");
+                eprintln!("crew: failed to write the response: {e}");
             }
         }
     }
@@ -199,8 +199,8 @@ impl Server {
             _ => {
                 return Reply::error(
                     405,
-                    "不支持的请求方法",
-                    "crew serve 只接受 GET、POST、PUT、DELETE；接口清单见 docs/PLAN.md §4.7",
+                    "unsupported request method",
+                    "crew serve accepts only GET, POST, PUT and DELETE; see docs/PLAN.md §4.7 for the endpoints",
                 );
             }
         };
@@ -218,13 +218,17 @@ impl Server {
             // Content-Length 可能缺失（分块传输），实际读取时再限制一次。
             let limit = u64::try_from(MAX_BODY + 1).unwrap_or(u64::MAX);
             if let Err(e) = request.as_reader().take(limit).read_to_end(&mut body) {
-                return Reply::error(400, &format!("读取请求体失败：{e}"), "重试请求");
+                return Reply::error(
+                    400,
+                    &format!("failed to read the request body: {e}"),
+                    "retry the request",
+                );
             }
             if body.len() > MAX_BODY {
                 return Reply::error(
                     413,
-                    "请求体超过 256 KiB",
-                    "缩短内容；PROFILE.md 和交接本身有更小的字数上限",
+                    "request body is over 256 KiB",
+                    "shorten the content; PROFILE.md and the handoff have smaller character limits",
                 );
             }
         }
@@ -299,8 +303,8 @@ impl Server {
                     Ok(method_not_allowed(req))
                 }
                 None => Err(Error::not_found(
-                    format!("没有这个路径：{path}"),
-                    "接口清单见 docs/PLAN.md §4.6、§4.7",
+                    format!("no such path: {path}"),
+                    "see docs/PLAN.md §4.6 and §4.7 for the endpoints",
                 )),
             },
         }
@@ -376,10 +380,10 @@ mod tests {
         let long = vec![b'x'; 5000];
         let eof = drain(std::io::Cursor::new(long));
         assert!(matches!(eof, InputClosed::Eof), "{eof:?}");
-        assert_eq!(eof.to_string(), "stdin 已关闭");
+        assert_eq!(eof.to_string(), "stdin is closed");
 
         let err = drain(Failing);
         assert!(matches!(err, InputClosed::Error(_)), "{err:?}");
-        assert_eq!(err.to_string(), "读 stdin 出错（坏管道）");
+        assert_eq!(err.to_string(), "error reading stdin (坏管道)");
     }
 }

@@ -35,10 +35,10 @@ impl Server {
                 if body.confirm != name.as_str() {
                     return Err(Error::invalid(
                         format!(
-                            "归档确认的名字 {:?} 与员工名 {name} 不一致，未归档",
+                            "the confirmation name {:?} does not match staff name {name}, nothing archived",
                             body.confirm
                         ),
-                        "在确认框里完整输入员工名后再提交",
+                        "type the full staff name into the confirmation field and submit again",
                     ));
                 }
                 let target = manage::archive(home, &name)?;
@@ -65,7 +65,10 @@ impl Server {
             (Get, ["memory", "log"]) => {
                 let n = match query_param(req.query, "n") {
                     Some(raw) => raw.parse::<usize>().map_err(|_| {
-                        Error::invalid(format!("n = {raw:?} 不是非负整数"), "n 写条数，0 表示全部")
+                        Error::invalid(
+                            format!("n = {raw:?} is not a non-negative integer"),
+                            "n is the number of records; 0 means all",
+                        )
                     })?,
                     None => 20,
                 };
@@ -149,21 +152,21 @@ impl Server {
             (Get, ["profile"]) => match staff::profile_md(entry)? {
                 Some(text) => Ok(Reply::text(MARKDOWN, &text)),
                 None => Err(Error::not_found(
-                    format!("员工 {name} 没有 PROFILE.md"),
-                    "用 crew hire 重新生成，或手工在员工目录里补上 PROFILE.md",
+                    format!("staff {name} has no PROFILE.md"),
+                    "regenerate it with crew hire, or add PROFILE.md to the staff directory by hand",
                 )),
             },
             (Get, ["handoff"]) => match view::handoff_text(entry, &self.project)? {
                 Some(text) => Ok(Reply::text(MARKDOWN, &text)),
                 None => Err(Error::not_found(
-                    format!("员工 {name} 在当前项目没有交接"),
-                    "员工下岗前用 crew handoff 保存交接后再来看",
+                    format!("staff {name} has no handoff for the current project"),
+                    "save a handoff with crew handoff before the staff member stops, then look again",
                 )),
             },
             (_, ["profile" | "handoff"]) => Ok(method_not_allowed(req)),
             _ => Err(Error::not_found(
-                format!("没有这个路径：/api/staff/{rest}"),
-                "员工接口见 docs/PLAN.md §4.6、§4.7",
+                format!("no such path: /api/staff/{rest}"),
+                "see docs/PLAN.md §4.6 and §4.7 for the staff endpoints",
             )),
         }
     }

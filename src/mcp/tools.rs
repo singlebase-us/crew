@@ -21,23 +21,23 @@ pub(crate) fn definitions() -> Value {
     json!([
         tool(
             "crew_profile",
-            "读取当前员工的 profile.toml 与 PROFILE.md。",
+            "Read this staff member's profile.toml and PROFILE.md.",
             no_args_schema(),
         ),
         tool(
             "crew_mem_list",
-            "列出当前项目会注入的记忆；all=true 时列出全部条目。",
+            "List the memories injected for the current project; all=true lists every entry.",
             json!({
                 "type": "object",
                 "properties": {
-                    "all": { "type": "boolean", "default": false, "description": "包含过期条目和其他项目的条目" }
+                    "all": { "type": "boolean", "default": false, "description": "Include expired entries and entries for other projects." }
                 },
                 "additionalProperties": false
             }),
         ),
         tool(
             "crew_mem_search",
-            "按关键词检索自己的记忆；每个词都要出现才算命中（大小写不敏感的子串）。",
+            "Search your own memories by keyword; every word must appear for an entry to match (case-insensitive substring).",
             json!({
                 "type": "object",
                 "properties": {
@@ -45,9 +45,9 @@ pub(crate) fn definitions() -> Value {
                         "type": "array",
                         "items": { "type": "string" },
                         "minItems": 1,
-                        "description": "检索词；全部都要出现在正文里"
+                        "description": "Search words; all of them must appear in the text."
                     },
-                    "all": { "type": "boolean", "default": false, "description": "同时搜索已退役、已撤销的条目，结果带 status" }
+                    "all": { "type": "boolean", "default": false, "description": "Also search retired and undone entries; results carry status." }
                 },
                 "required": ["words"],
                 "additionalProperties": false
@@ -55,15 +55,15 @@ pub(crate) fn definitions() -> Value {
         ),
         tool(
             "crew_mem_add",
-            "新增一条记忆，返回 op id。",
+            "Add a memory entry and return the op id.",
             json!({
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "记忆正文；单条最多 300 字" },
-                    "project": { "type": "string", "description": "只在该项目路径下注入；省略表示所有项目" },
-                    "until": { "type": "string", "description": "最后有效日期 YYYY-MM-DD；省略表示不过期" },
-                    "source": { "type": "string", "description": "谁在什么情况下记的" },
-                    "pinned": { "type": "boolean", "default": false, "description": "员工不能新增或修改 pinned 条目" }
+                    "text": { "type": "string", "description": "Memory text; at most 300 characters per entry." },
+                    "project": { "type": "string", "description": "Inject only under this project path; omit for all projects." },
+                    "until": { "type": "string", "description": "Last valid date, YYYY-MM-DD; omit for no expiry." },
+                    "source": { "type": "string", "description": "Who recorded it and in what situation." },
+                    "pinned": { "type": "boolean", "default": false, "description": "Staff cannot add or modify pinned entries." }
                 },
                 "required": ["text"],
                 "additionalProperties": false
@@ -71,11 +71,11 @@ pub(crate) fn definitions() -> Value {
         ),
         tool(
             "crew_mem_update",
-            "改写一条记忆的正文，返回 op id。",
+            "Rewrite the text of a memory entry and return the op id.",
             json!({
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "description": "4 位小写十六进制记忆 id" },
+                    "id": { "type": "string", "description": "4-character lowercase hex memory id." },
                     "text": { "type": "string" }
                 },
                 "required": ["id", "text"],
@@ -84,7 +84,7 @@ pub(crate) fn definitions() -> Value {
         ),
         tool(
             "crew_mem_retire",
-            "退役（删除）一条记忆，返回 op id；可用 undo 恢复。",
+            "Retire (delete) a memory entry and return the op id; undo restores it.",
             json!({
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
@@ -94,18 +94,18 @@ pub(crate) fn definitions() -> Value {
         ),
         tool(
             "crew_mem_undo",
-            "撤销一条记忆操作；省略 op 时撤销最近一条尚未撤销的操作。",
+            "Undo a memory operation; without op, undo the most recent one not yet undone.",
             json!({
                 "type": "object",
                 "properties": {
-                    "op": { "type": "string", "description": "memory.log 里的 op id；省略表示最近一条" }
+                    "op": { "type": "string", "description": "Op id from memory.log; omit for the most recent one." }
                 },
                 "additionalProperties": false
             }),
         ),
         tool(
             "crew_mem_log",
-            "查看记忆改动日志（默认最近 20 条，n=0 表示全部）。",
+            "Show the memory change log (the last 20 records by default; n=0 shows all).",
             json!({
                 "type": "object",
                 "properties": {
@@ -116,11 +116,11 @@ pub(crate) fn definitions() -> Value {
         ),
         tool(
             "crew_handoff_write",
-            "为当前项目写交接；text 里有 ## 交接 时只取该节，纯文本整篇作为交接。",
+            "Write a handoff for the current project; when text contains a ## 交接 section, only that section is used, otherwise the whole plain text becomes the handoff.",
             json!({
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "交接来源文本；`- 无` 表示清除" }
+                    "text": { "type": "string", "description": "Handoff source text; `- 无` clears the handoff." }
                 },
                 "required": ["text"],
                 "additionalProperties": false
@@ -149,8 +149,8 @@ pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
         "crew_mem_log" => mem_log(ctx, parse_args(args)?),
         "crew_handoff_write" => handoff_write(ctx, parse_args(args)?),
         _ => Err(Error::not_found(
-            format!("未知 MCP 工具 {name:?}"),
-            "用 tools/list 查看当前支持的工具",
+            format!("unknown MCP tool {name:?}"),
+            "run tools/list to see the supported tools",
         )),
     }
 }
@@ -168,8 +168,8 @@ fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T> {
     };
     serde_json::from_value(args).map_err(|e| {
         Error::invalid(
-            format!("MCP 工具参数不合法：{e}"),
-            "按 tools/list 返回的 inputSchema 传参；只作用于当前员工，不接受 staff 参数",
+            format!("invalid MCP tool arguments: {e}"),
+            "pass arguments as described by the inputSchema from tools/list; tools act on the current staff member only and take no staff argument",
         )
     })
 }
@@ -183,10 +183,10 @@ fn profile(ctx: &Context, _args: ProfileArgs) -> Result<String> {
     let profile = Profile::load(&paths.profile_toml())?;
     let profile_md = std::fs::read_to_string(paths.profile_md()).map_err(|e| {
         Error::io(
-            "读取",
+            "read",
             &paths.profile_md(),
             e,
-            "检查 PROFILE.md 是否存在且可读；需要时用 crew hire 重新生成",
+            "check that PROFILE.md exists and is readable; if needed, regenerate it with crew hire",
         )
     })?;
     Ok(format!(
@@ -316,8 +316,8 @@ fn applied_json(applied: &memlog::Applied) -> Value {
 fn to_pretty_json(value: &Value) -> Result<String> {
     serde_json::to_string_pretty(value).map_err(|e| {
         Error::invalid(
-            format!("序列化 JSON 失败：{e}"),
-            "这是 crew 的内部错误，请带上触发它的请求报告问题",
+            format!("failed to serialize JSON: {e}"),
+            "this is an internal crew error; report it with the request that triggered it",
         )
     })
 }
@@ -336,7 +336,7 @@ fn default_log_n() -> usize {
 fn mem_log(ctx: &Context, args: MemLogArgs) -> Result<String> {
     let log = Log::load(&ctx.home.staff(&ctx.staff).memory_log())?;
     for line in &log.bad_lines {
-        eprintln!("crew: memory.log 第 {line} 行无法解析，已跳过");
+        eprintln!("crew: memory.log line {line} could not be parsed, skipped");
     }
     let undone = log.undone();
     let skip = if args.n == 0 {
@@ -348,8 +348,8 @@ fn mem_log(ctx: &Context, args: MemLogArgs) -> Result<String> {
     for record in &log.records[skip..] {
         let mut value = serde_json::to_value(record).map_err(|e| {
             Error::invalid(
-                format!("序列化记忆日志失败：{e}"),
-                "这是 crew 的内部错误，请带上触发它的请求报告问题",
+                format!("failed to serialize the memory log: {e}"),
+                "this is an internal crew error; report it with the request that triggered it",
             )
         })?;
         if let Value::Object(map) = &mut value {
@@ -379,8 +379,8 @@ fn entry_json(entry: &Entry, injected: bool) -> Value {
 fn parse_date(raw: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
         Error::invalid(
-            format!("until {raw:?} 不是 YYYY-MM-DD 格式的日期"),
-            "用 2026-12-31 这样的日期，或省略 until",
+            format!("until {raw:?} is not a date in YYYY-MM-DD format"),
+            "use a date like 2026-12-31, or omit until",
         )
     })
 }
@@ -393,10 +393,10 @@ fn absolute_project(raw: &str) -> Result<String> {
     };
     let absolute = std::path::absolute(&expanded).map_err(|e| {
         Error::io(
-            "解析项目路径",
+            "resolve",
             Path::new(raw),
             e,
-            "改用绝对路径，或在一个存在的目录下调用工具",
+            "use an absolute path, or call the tool from an existing directory",
         )
     })?;
     Ok(

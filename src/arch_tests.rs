@@ -100,14 +100,6 @@ const PENDING_FILES: &[&str] = &[
     "src/cli/run.rs",
     "src/cli/serve.rs",
     "src/cli/staff.rs",
-    "src/mcp/mod.rs",
-    "src/mcp/tools.rs",
-    "src/serve/body.rs",
-    "src/serve/guard.rs",
-    "src/serve/mod.rs",
-    "src/serve/open.rs",
-    "src/serve/reply.rs",
-    "src/serve/staff_api.rs",
 ];
 
 /// 面向 agent、本轮保持中文的字面量（用户 2026-11-25 决定 Q2）：`(文件, 原文, 理由)`。原文是源码里引号之间的
@@ -214,6 +206,21 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     ("src/handoff.rs", "无", "交接的清除标记（解析关键字）"),
     ("src/handoff.rs", "无。", "交接的清除标记（解析关键字）"),
     ("src/handoff.rs", "（无）", "交接的清除标记（解析关键字）"),
+    (
+        "src/mcp/tools.rs",
+        "Write a handoff for the current project; when text contains a ## 交接 section, only that section is used, otherwise the whole plain text becomes the handoff.",
+        "工具描述里要写出交接节的解析关键字「## 交接」",
+    ),
+    (
+        "src/mcp/tools.rs",
+        "Handoff source text; `- 无` clears the handoff.",
+        "工具描述里要写出交接的清除标记「- 无」",
+    ),
+    (
+        "src/serve/staff_api.rs",
+        "- 无",
+        "DELETE /api/staff/<name>/docs/handoff 传给 save_handoff 的清除标记",
+    ),
 ];
 
 /// 内联测试块（`#[cfg(test)] mod tests` 起到文件尾）超过这个行数就要外置到 `<模块>/tests.rs`。
