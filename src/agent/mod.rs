@@ -170,4 +170,4 @@ impl From<Agent> for AgentKind {
 }
 
 /// 原生 Windows 上 codex 的 `crew agents` 说明末尾追加的话。
-const CODEX_WINDOWS_NOTE: &str = "on native Windows, launch is refused when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit";
+const CODEX_WINDOWS_NOTE: &str = "on native Windows, crew refuses to start the staff member when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit";

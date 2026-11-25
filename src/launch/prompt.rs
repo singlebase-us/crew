@@ -162,7 +162,7 @@ pub fn system_prompt(input: &Input) -> Result<String> {
         if chars > section.max {
             return Err(Error::refused(
                 format!(
-                    "the {} section of the system prompt has {chars} characters, over the limit of {} characters, so launch is refused",
+                    "the {} section of the system prompt has {chars} characters, over the limit of {} characters, so crew refuses to start it",
                     section.name, section.max
                 ),
                 section_hint(section.name, input),
@@ -191,7 +191,7 @@ fn check_total(text: &str, sizes: &str) -> Result<()> {
     if chars > TOTAL_MAX_CHARS || text.len() > TOTAL_MAX_BYTES {
         return Err(Error::refused(
             format!(
-                "the system prompt is {chars} characters / {} bytes in total, over the limit of {TOTAL_MAX_CHARS} characters / {TOTAL_MAX_BYTES} bytes ({sizes}), so launch is refused",
+                "the system prompt is {chars} characters / {} bytes in total, over the limit of {TOTAL_MAX_CHARS} characters / {TOTAL_MAX_BYTES} bytes ({sizes}), so crew refuses to start it",
                 text.len()
             ),
             "trim the longest section: PROFILE.md, memory (crew mem <staff> retire) or the handoff",
