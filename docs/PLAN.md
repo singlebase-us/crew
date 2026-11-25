@@ -194,6 +194,14 @@ scripts/
   - `cargo metadata --no-deps --format-version 1` 的 `workspace_default_members` 只有主 crate。
   - 在没有 webkit2gtk 开发包的 Linux 上，根目录三条检查命令仍全部 exit 0。
 
+**i18n 不引入依赖**（2026-11-25，DESIGN 第 21 条）：Rust 源码只写英文，没有运行时语言切换，所以 Rust 侧不需要任何 i18n crate；前端的词典、`t()`、复数用手写的 `web/src/i18n/core.ts`（`Intl.PluralRules`、`Intl.DateTimeFormat` 是浏览器内置）；检查工具 `scripts/i18n.mjs` 只用 Node 标准库。不选的替代：
+
+| 方案 | 不选的原因 |
+|---|---|
+| `rust-i18n` / `fluent`（Rust） | 用户决定 CLI 只要英文，Rust 不做多语言，引入只会多一层查表；`fluent` 还要带 `unic-langid` 等一串依赖 |
+| `i18next` / `react-i18next`（前端） | 词典是扁平 JSON + 一个 `t()`，手写约百行；i18next 的命名空间、后端加载、插件体系用不上，却要整份打进单 chunk；key 拼错由 `tsc` 报错（`type Key = keyof typeof zhCN`），手写也做得到 |
+| 构建时生成多语言产物 | CSP 要求单 chunk、文件名固定（`app.js`），按语言拆产物要改 `include_str!` 和路由，收益只是省十几 KB |
+
 `chrono`、`serde_json`、`tempfile` 已经在本机 cargo 缓存里，离线也能构建。`regex-lite` 需要联网拉取一次。
 
 ## 3. 关键实现约定
@@ -204,7 +212,8 @@ scripts/
 
 - 退出码：`0` 成功；`1` 校验失败 / 拒绝；`2` 用法错误（clap）；`3` 外部命令失败（hc、git、agent 二进制找不到）。
 - stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
-- 错误格式是 `crew: <问题>` 加一行 `hint: <下一步怎么做>`（2026-11-25 起，原来是 `提示：`；DESIGN 第 21 条）。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。`Error::context` 用 `: ` 拼接；`Error::io` 拼成 `failed to <action> <path>: <err>`（`action` 写英文动词原形）；`Error::toml_parse` 拼成 `<file>: parse error at line <n>: <原因>`，仍不回显源文本。
+- 错误格式是 `crew: <问题>` 加一行 `hint: <下一步怎么做>`（2026-11-25 起，原来是 `提示：`；DESIGN 第 21 条）。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。`Error::context` 用 `: ` 拼接；`Error::io` 拼成 `failed to <action> <path>: <err>`（`action` 写英文动词原形）；`Error::toml_parse` 拼成 `<file>: parse error at line <n>: <原因>`，仍不回显源文本。英文写法见 `docs/i18n/style.md`。
+- `--json` 和 `/api/*` 里的说明性字段（`message` / `hint` / `note` / `reason` / `error`）只给人看，取值可能随文案调整而变；机器判断只看枚举字段（`kind`、`status`、`level` 等）和结构。
 
 ### 3.2 数据写入
 
