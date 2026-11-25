@@ -1,4 +1,4 @@
-//! MCP 工具：Q12 的最小集 + undo/log；全部只作用于当前身份。
+//! MCP 工具：Q12 的最小集 + search/undo/log；全部只作用于当前身份。
 //!
 //! 工具只做参数解析与格式化，实际读写调用 `memory` / `memlog` / `handoff` 的库函数。
 
@@ -7,6 +7,7 @@ use crate::config;
 use crate::error::{Error, Result};
 use crate::handoff;
 use crate::memory::log::{self as memlog, Log};
+use crate::memory::search as memsearch;
 use crate::memory::{self, Entry, Memory, NewEntry};
 use crate::staff::profile::Profile;
 use chrono::NaiveDate;
@@ -31,6 +32,24 @@ pub(crate) fn definitions() -> Value {
                 "properties": {
                     "all": { "type": "boolean", "default": false, "description": "包含过期条目和其他项目的条目" }
                 },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "crew_mem_search",
+            "按关键词检索自己的记忆；每个词都要出现才算命中（大小写不敏感的子串）。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "words": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "description": "检索词；全部都要出现在正文里"
+                    },
+                    "all": { "type": "boolean", "default": false, "description": "同时搜索已退役、已撤销的条目，结果带 status" }
+                },
+                "required": ["words"],
                 "additionalProperties": false
             }),
         ),
@@ -122,6 +141,7 @@ pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
     match name {
         "crew_profile" => profile(ctx, parse_args(args)?),
         "crew_mem_list" => mem_list(ctx, parse_args(args)?),
+        "crew_mem_search" => mem_search(ctx, parse_args(args)?),
         "crew_mem_add" => mem_add(ctx, parse_args(args)?),
         "crew_mem_update" => mem_update(ctx, parse_args(args)?),
         "crew_mem_retire" => mem_retire(ctx, parse_args(args)?),
@@ -198,6 +218,22 @@ fn mem_list(ctx: &Context, args: MemListArgs) -> Result<String> {
         .map(|entry| entry_json(entry, injected.contains(&entry.id.as_str())))
         .collect();
     to_pretty_json(&Value::Array(rows))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemSearchArgs {
+    words: Vec<String>,
+    #[serde(default)]
+    all: bool,
+}
+
+fn mem_search(ctx: &Context, args: MemSearchArgs) -> Result<String> {
+    let paths = ctx.home.staff(&ctx.staff);
+    let memory = Memory::load(&paths.memory_toml())?;
+    let log = Log::load(&paths.memory_log())?;
+    let hits = memsearch::search(&memory, &log, &args.words, args.all);
+    to_pretty_json(&crate::view::memory_search_json(&hits))
 }
 
 #[derive(Debug, Deserialize)]

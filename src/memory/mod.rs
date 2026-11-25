@@ -9,6 +9,7 @@
 
 pub mod log;
 mod ops;
+pub mod search;
 
 pub use ops::{NewEntry, add, retire, retire_if, update, update_if};
 

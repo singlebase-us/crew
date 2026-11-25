@@ -37,7 +37,7 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 
 ## MCP 支持
 
-- **记忆和交接**：crew 用 `--mcp-config` 给这一个会话注册 `crew mcp`（名字 `crew`，身份用启动参数 `--staff <员工>` 固定），员工看到 `crew_profile`、`crew_mem_list`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write` 八个工具。系统提示里的命令行写法（`crew mem …`）也照样能用。
+- **记忆和交接**：crew 用 `--mcp-config` 给这一个会话注册 `crew mcp`（名字 `crew`，身份用启动参数 `--staff <员工>` 固定），员工看到 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write` 九个工具。系统提示里的命令行写法（`crew mem …`）也照样能用。
 - **员工额外 MCP** 并进同一份 `--mcp-config` JSON：stdio 服务器写 `command` / `args` / `env`，HTTP 服务器写 `"type":"http"`、`url`、`headers`。实测：
 
   ```json

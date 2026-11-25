@@ -141,7 +141,7 @@ url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
 员工只能改自己的记忆；crew 负责额度、凭据扫描、改动日志和撤销。身份来自上岗时注入的 `CREW_STAFF`（MCP 用启动参数 `--staff <员工>`）。
 
 - 系统提示的「记忆」一节对**三家都**给出命令行写法：`<crew 绝对路径> mem <员工> add "<一句话>" [--project <项目根>]`；
-- claude、codex 另外按会话注册了 `crew mcp`，工具是 `crew_profile`、`crew_mem_list`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write`；
+- claude、codex 另外按会话注册了 `crew mcp`，工具是 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write`；
 - pi 不注册 `crew mcp`（pi 没有按会话注册 MCP 的办法，全局注册又会让所有 pi 会话都拉起它），只用命令行。
 
 ### 机器 / WSL 重启后接回（`crew revive`）

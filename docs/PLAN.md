@@ -211,7 +211,7 @@ scripts/
 ### 3.1 退出码与输出
 
 - 退出码：`0` 成功；`1` 校验失败 / 拒绝；`2` 用法错误（clap）；`3` 外部命令失败（hc、git、agent 二进制找不到）。
-- stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
+- stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem search`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
 - 错误格式是 `crew: <问题>` 加一行 `hint: <下一步怎么做>`（2026-11-25 起，原来是 `提示：`；DESIGN 第 21 条）。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。`Error::context` 用 `: ` 拼接；`Error::io` 拼成 `failed to <action> <path>: <err>`（`action` 写英文动词原形）；`Error::toml_parse` 拼成 `<file>: parse error at line <n>: <原因>`，仍不回显源文本。英文写法见 `docs/i18n/style.md`。
 - `--json` 和 `/api/*` 里的说明性字段（`message` / `hint` / `note` / `reason` / `error`）只给人看，取值可能随文案调整而变；机器判断只看枚举字段（`kind`、`status`、`level` 等）和结构。
 
@@ -541,9 +541,10 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 **T4.2 `crew mem` CLI**（S，junior-be）
 
-- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`add <text> [--project P] [--until D] [--source S] [--pinned]`、`update <id> <text>`、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B。每个写操作都在 stdout 输出 op id。
-- 文件：`src/cli/mem.rs`、`tests/cli_mem.rs`
-- 验收：`cli_mem::add_list_roundtrip`、`cli_mem::list_filters_by_project_and_expiry`、`cli_mem::update_unknown_id_exit1`、`cli_mem::undo_last`、`cli_mem::log_json_shape`、`cli_mem::member_mode_cannot_touch_pinned`（设置 `CREW_STAFF=fe-dev`）、`cli_mem::member_mode_cannot_write_other_staff`（按 Q7 的推荐方案）。
+- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`add <text> [--project P] [--until D] [--source S] [--pinned]`、`update <id> <text>`、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B；`search` 是 2026-11-26 的增补（见 DESIGN 第 8 条）。每个写操作都在 stdout 输出 op id。
+- `search` 只读：默认只搜 `memory.toml` 里还在的条目；`--all` 时再带上 `memory.log` 里已退役、已撤销的条目，并用 `status`（`active` / `retired` / `undone`）标明状态。多词是 AND，比较方式是大小写不敏感的子串；没有命中时 exit 0、不输出（`--json` 输出 `[]`）。`--json` 每行是 `mem list` 的字段加 `status`。
+- 文件：`src/memory/search.rs`、`src/cli/mem.rs`、`src/view/mod.rs`、`tests/cli_mem.rs`
+- 验收：`cli_mem::add_list_roundtrip`、`cli_mem::list_filters_by_project_and_expiry`、`cli_mem::update_unknown_id_exit1`、`cli_mem::undo_last`、`cli_mem::log_json_shape`、`cli_mem::member_mode_cannot_touch_pinned`（设置 `CREW_STAFF=fe-dev`）、`cli_mem::member_mode_cannot_write_other_staff`（按 Q7 的推荐方案）、`cli_mem::search_matches_substring_case_insensitively`、`cli_mem::search_requires_every_word`、`cli_mem::search_json_shape`、`cli_mem::search_all_adds_retired_and_undone_entries`、`cli_mem::search_only_reads`、`cli_mem::search_unknown_staff_exits_1_with_hint`、`cli_mem::search_needs_a_word`、`memory::search::tests::*`。
 
 **T4.3 并发测试**（S，senior-be）
 
@@ -563,9 +564,9 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 **T5.2 工具**（S，junior-be）
 
-- 目标：按 Q12 的工具清单，参数用 JSON Schema 描述，实现只调用库函数。身份取自 `--staff` 参数或 `CREW_STAFF` 环境变量（Q11），两者都没有就启动失败。
+- 目标：按 Q12 的工具清单，参数用 JSON Schema 描述，实现只调用库函数。身份取自 `--staff` 参数或 `CREW_STAFF` 环境变量（Q11），两者都没有就启动失败。`crew_mem_search`（2026-11-26 增补）对应 `crew mem search`，只搜调用者自己的记忆，输出与 `--json` 同结构。
 - 文件：`src/mcp/tools.rs`、`src/cli/mcp.rs`、`tests/cli_mcp.rs`
-- 验收：`cli_mcp::scripted_session`：往 stdin 依次写 initialize → tools/list → `crew_mem_add` → `crew_mem_list`，stdout 的 4 条响应 id 依次对应，list 结果含刚加的条目；`cli_mcp::pinned_update_is_error_result`；`cli_mcp::no_identity_fails_fast`（exit 1，stderr 有 hint）。
+- 验收：`cli_mcp::scripted_session`：往 stdin 依次写 initialize → tools/list → `crew_mem_add` → `crew_mem_list`，stdout 的 4 条响应 id 依次对应，list 结果含刚加的条目；`cli_mcp::mem_search_tool_only_sees_own_memory`；`cli_mcp::pinned_update_is_error_result`；`cli_mcp::no_identity_fails_fast`（exit 1，stderr 有 hint）。
 
 **T5.3 适配层注册 MCP**（S，senior-be）
 

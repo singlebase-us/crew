@@ -91,7 +91,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// View and edit a staff member's memory (list, add, update, retire, undo, log)
+    /// View, search and edit a staff member's memory (list, search, add, update, retire, undo, log)
     Mem(mem::MemArgs),
     /// Serve MCP over stdio as one staff member
     Mcp {

@@ -9,6 +9,7 @@ use crate::handoff::{self, Written};
 use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::memory::log::{Applied, Log};
+use crate::memory::search::Hit;
 use crate::memory::{self, Entry, Memory};
 use crate::staff::Available;
 use crate::staff::hire::Hired;
@@ -73,6 +74,25 @@ pub fn memory_json(memory: &Memory, project: &Project, all: bool) -> Value {
                 map.insert(
                     "injected".to_owned(),
                     Value::Bool(injected.contains(&e.id.as_str())),
+                );
+            }
+            row
+        })
+        .collect();
+    Value::Array(rows)
+}
+
+/// `crew mem <name> search --json`：每条命中是 [`entry_json`] 加 `status`
+/// （`active` / `retired` / `undone`），保持命中顺序。
+pub fn memory_search_json(hits: &[Hit]) -> Value {
+    let rows = hits
+        .iter()
+        .map(|hit| {
+            let mut row = entry_json(&hit.entry);
+            if let Value::Object(map) = &mut row {
+                map.insert(
+                    "status".to_owned(),
+                    Value::String(hit.status.as_str().to_owned()),
                 );
             }
             row
