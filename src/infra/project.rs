@@ -38,7 +38,7 @@ impl Project {
                 // 规范化后再算 key，避免同一目录经软链或 `..` 得到不同的 key。
                 let root = cwd
                     .canonicalize()
-                    .map_err(|e| Error::io("resolve path", &cwd, e, "check it is accessible"))?;
+                    .map_err(|e| Error::io("resolve path", &cwd, e, "check the path exists"))?;
                 Ok(Self::build(cwd, root, false))
             }
         }
@@ -83,7 +83,7 @@ impl Project {
     pub fn warning(&self) -> Option<String> {
         (!self.in_git).then(|| {
             format!(
-                "crew: {} is not in a git repository, using the directory itself as the project root (project-key = {})",
+                "crew: {} is not in a git repository; using the directory itself as the project root (project-key = {})",
                 self.cwd.display(),
                 self.key
             )

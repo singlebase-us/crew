@@ -42,7 +42,7 @@ pub fn check(path: &Path, expected: &str, what: &str) -> Result<()> {
     }
     Err(Error::conflict(
         format!(
-            "{what} was modified elsewhere after it was read ({}), nothing written",
+            "{what} was modified elsewhere after it was read ({}); nothing written",
             path.display()
         ),
         "reload to see the latest content; if you still want to overwrite, save again based on the latest version",

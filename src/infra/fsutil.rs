@@ -161,14 +161,14 @@ pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir(&dst)
         .map_err(|e| Error::io("create directory", &dst, e, hint_permission(&dst)))?;
     let entries = std::fs::read_dir(src)
-        .map_err(|e| Error::io("read", src, e, "check the directory is readable"))?;
+        .map_err(|e| Error::io("read", src, e, "check the directory exists and is readable"))?;
     for entry in entries {
         let entry =
             entry.map_err(|e| Error::io("read", src, e, "check the directory is readable"))?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
         let meta = std::fs::metadata(&from)
-            .map_err(|e| Error::io("read", &from, e, "check the file is readable"))?;
+            .map_err(|e| Error::io("read", &from, e, "check the file exists and is readable"))?;
         if meta.is_dir() {
             copy_dir(&from, &to)?;
         } else {
@@ -417,7 +417,11 @@ mod tests {
         let err = write_private_new(&path, b"second").unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Io);
         assert!(!err.hint().is_empty());
-        assert_eq!(std::fs::read(&path).unwrap(), b"first", "已有文件不被覆盖");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"first",
+            "existing file is not overwritten"
+        );
         assert_eq!(dir_entries(tmp.path()), ["hc-a-1-2.md"]);
     }
 
@@ -461,7 +465,10 @@ mod tests {
         let result = write_atomic(&path, b"new");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        assert!(enforced, "当前用户能写只读目录（root？），无法验证失败路径");
+        assert!(
+            enforced,
+            "the current user can write to a read-only directory (root?), cannot verify the failure path"
+        );
         let err = result.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Io);
         assert!(!err.hint().is_empty());
@@ -565,8 +572,11 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::Busy);
         assert!(!err.hint().is_empty());
         assert!(err.message().contains("fe-dev"));
-        assert!(waited >= Duration::from_millis(200), "只等了 {waited:?}");
-        assert!(waited < Duration::from_secs(2), "等了 {waited:?}");
+        assert!(
+            waited >= Duration::from_millis(200),
+            "only waited {waited:?}"
+        );
+        assert!(waited < Duration::from_secs(2), "waited {waited:?}");
     }
 
     #[test]
@@ -601,7 +611,10 @@ mod tests {
         assert_eq!(std::fs::read_link(tree.join("link")).unwrap(), target);
         remove_dir_all(&tree).unwrap();
         assert!(!tree.exists());
-        assert!(target.exists(), "删除目录树不应跟随软链");
+        assert!(
+            target.exists(),
+            "removing a directory tree must not follow symlinks"
+        );
         remove_dir_all(&tree).unwrap();
     }
 }

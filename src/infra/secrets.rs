@@ -31,7 +31,10 @@ pub struct Hit {
 impl Hit {
     /// 给人看的描述，只含行号和模式名；可以安全地写进错误信息。
     pub fn describe(&self) -> String {
-        format!("line {} looks like it contains {}", self.line, self.pattern)
+        format!(
+            "line {} looks like it contains a secret ({})",
+            self.line, self.pattern
+        )
     }
 }
 

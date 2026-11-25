@@ -164,7 +164,7 @@ pub fn load_private(path: &Path) -> Result<BTreeMap<String, ServerDef>> {
             "read",
             path,
             e,
-            "check permissions on the staff mcp.toml, or delete it",
+            "check permissions on the staff-private mcp.toml, or delete it",
         )),
     }
 }
@@ -193,7 +193,7 @@ pub fn resolve(
                     "MCP server {name:?} is not defined (searched: staff-private mcp.toml, [mcp.*] in config.toml)"
                 ),
                 format!(
-                    "add [mcp.{name}] to config.toml, or write it into the staff mcp.toml, or remove it from mcp in profile.toml"
+                    "add [mcp.{name}] to config.toml, or write it into the staff-private mcp.toml, or remove it from mcp in profile.toml"
                 ),
             )
         })?;
