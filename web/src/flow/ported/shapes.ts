@@ -1,6 +1,7 @@
 // 移植自 herdr-agent-flow@1201a7c 的 mods/agent-flow/shapes.js（MIT，见同目录 LICENSE、ORIGIN）。
 // 只取 tree、stages 及其辅助函数（PLAN §4.16）；radial、organic、choose 不移植。
-// 与上游行为不同的地方：tree 的列距有下限 `W + COL_GAP`（上游深、窄时节点会重叠）。
+// 与上游行为不同的地方：tree 的列距有下限 `W + COL_GAP`；stages 的节点宽不低于 `STAGE_MIN_W`、
+// 列间空隙不低于 `COL_GAP`（有消息连线时 `PILL_GAP`）。上游深、窄或多列时节点会重叠、被压窄。
 //
 // 纯几何：节点是 { key, parent }，routes 是不属于父子的 { from, to } 消息，每种布局返回
 // key -> { x, y }（节点左上角）和画布尺寸。同样的输入得到同样的输出，不用随机数。
@@ -63,6 +64,12 @@ function widthOf(pos: Map<string, Point>, W: number): number {
 /** 生长的树：一层一列，一个叶子一行，父节点纵向居于子节点中间。 */
 /** tree 布局相邻两列节点之间的最小空隙（px）。 */
 export const COL_GAP = 28;
+
+/** 阶段布局收窄节点的下限（px）：低于它视图连名字都放不下（地址在 150 以下隐藏）。 */
+export const STAGE_MIN_W = 160;
+
+/** 有消息连线时阶段布局相邻两列的最小空隙（px）：要放得下一个次数胶囊。 */
+export const PILL_GAP = 40;
 
 export function tree(nodes: ShapeNode[], _routes: Route[], { lead, room, W, H }: ShapeOptions): Shape {
   const pos = new Map<string, Point>();
@@ -178,8 +185,11 @@ export function stages(nodes: ShapeNode[], routes: Route[], { lead, room, W, H }
     place(r);
   }
   const cols = Math.max(0, ...col.values()) + 1;
-  const fit = Math.min(W, Math.floor((room - (cols - 1) * 14) / cols));
-  const step = cols > 1 ? Math.min((room - fit) / (cols - 1), fit + 60) : 0;
+  // 先按上游把节点收窄以塞进 room，但不低于 STAGE_MIN_W；列距同样有下限，
+  // 塞不下时画布超出 room，由视图横向滚动。
+  const fit = Math.min(W, Math.max(STAGE_MIN_W, Math.floor((room - (cols - 1) * 14) / cols)));
+  const gap = routes.length > 0 ? PILL_GAP : COL_GAP;
+  const step = cols > 1 ? Math.max(Math.min((room - fit) / (cols - 1), fit + 60), fit + gap) : 0;
   const start = 20;
   let row = 0;
   const members = (n: ShapeNode, seenM: Set<string>): ShapeNode[] =>
