@@ -40,6 +40,7 @@ const SUB: Face = { weight: 400, px: 11.5, mono: false };
 const MONO: Face = { weight: 400, px: 11, mono: true };
 const CHIP: Face = { weight: 400, px: 10.5, mono: false };
 const PILL: Face = { weight: 400, px: 10.5, mono: true };
+const MARK: Face = { weight: 400, px: 11, mono: false };
 
 function isWide(ch: string): boolean {
   const c = ch.codePointAt(0) ?? 0;
@@ -271,8 +272,10 @@ interface Route {
   d: string;
   /** 次数胶囊的候选中心：沿路径取样，离路径中点近的在前。 */
   spots: Pt[];
-  /** 路径最右端，画布按需加宽用。 */
+  /** 路径最右端、最上端、最下端，画布按需加宽、加高用（首行上方的通道会走到 y < 0）。 */
   reach: number;
+  top: number;
+  bottom: number;
 }
 
 /** 三次贝塞尔上的点。 */
@@ -301,7 +304,15 @@ function bezier(p: number[]): Route {
   const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = p;
   const spots: Pt[] = [];
   for (let i = 0; i <= 32; i++) spots.push(at3(p, 0.5 + (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.025));
-  return { d: `M${x0},${y0} C${x1},${y1} ${x2},${y2} ${x3},${y3}`, spots, reach: Math.max(x0, x1, x2, x3) };
+  const ys: number[] = [];
+  for (let i = 0; i <= 16; i++) ys.push(at3(p, i / 16).y);
+  return {
+    d: `M${x0},${y0} C${x1},${y1} ${x2},${y2} ${x3},${y3}`,
+    spots,
+    reach: Math.max(x0, x1, x2, x3),
+    top: Math.min(...ys),
+    bottom: Math.max(...ys),
+  };
 }
 
 /** 折线每 4px 取一个点（去掉两端 10px，免得压在箭头和端点节点上），按离中点的路程排序。 */
@@ -368,7 +379,7 @@ function channel(x1: number, y1: number, x2: number, y2: number, boxes: Box[], p
     { x: lx2, y: y2 },
     { x: x2, y: y2 },
   ]);
-  return { d, spots, reach: Math.max(x1, x2) };
+  return { d, spots, reach: Math.max(x1, x2), top: Math.min(y1, c, y2), bottom: Math.max(y1, c, y2) };
 }
 
 /** 父子边：从父节点右侧中点到子节点左侧中点；会穿过中间节点时改走通道。 */
@@ -439,20 +450,36 @@ interface Pill {
 
 const PILL_H = 14;
 
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 列标题两侧给胶囊留的空：只算字形外框时，胶囊会紧挨在「第 N 步」左边，读起来像标题的一部分。 */
+const MARK_GAP = 6;
+
+/** 阶段布局列标题（`.col-mark`，y = 10 是基线，字距 .04em）的包围盒，左右各放宽 MARK_GAP。 */
+function markBox(x: number, text: string): Rect {
+  const w = widthOf(text, MARK) + [...text].length * MARK.px * 0.04;
+  return { x: x - MARK_GAP, y: 10 - MARK.px, w: w + 2 * MARK_GAP, h: MARK.px + 3 };
+}
+
 /**
  * 给每条消息的次数胶囊找位置：沿路径从中点往两边试，第一个既不压任何节点、也不压已放好的胶囊的点。
  * 新近的先放（占最好的位置）；hot 先试「N · 最近」，放不下再只写次数；都放不下取重叠最少的点。
  */
-function placePills(items: { m: FlowMessage; route: Route }[], boxes: Box[]): Map<FlowMessage, Pill> {
+function placePills(items: { m: FlowMessage; route: Route }[], boxes: Rect[], soft: Rect[]): Map<FlowMessage, Pill> {
   const order: FlowMessage["age"][] = ["hot", "warm", "cold"];
   const taken: { x: number; y: number; w: number; h: number }[] = [];
-  // 胶囊和节点（权重 4）、已放胶囊（权重 1）重叠的面积；0 就是放得下。
+  // 胶囊和节点（权重 4）、已放胶囊与列标题留空区（权重 1）重叠的面积；0 就是放得下。
   const cost = (x: number, y: number, w: number) => {
     const l = x - w / 2;
     const t = y - PILL_H / 2;
     const area = (b: { x: number; y: number; w: number; h: number }, pad: number) =>
       Math.max(0, Math.min(l + w, b.x + b.w + pad) - Math.max(l, b.x - pad)) * Math.max(0, Math.min(t + PILL_H, b.y + b.h + pad) - Math.max(t, b.y - pad));
-    return boxes.reduce((a, b) => a + 4 * area(b, 1), 0) + taken.reduce((a, b) => a + area(b, 2), 0);
+    return boxes.reduce((a, b) => a + 4 * area(b, 1), 0) + soft.reduce((a, b) => a + area(b, 0), 0) + taken.reduce((a, b) => a + area(b, 2), 0);
   };
   const out = new Map<FlowMessage, Pill>();
   for (const { m, route } of [...items].sort((a, b) => order.indexOf(a.m.age) - order.indexOf(b.m.age))) {
@@ -628,7 +655,20 @@ export function FlowCanvas({ flow, shape, onOpenStaff }: FlowCanvasProps) {
       const b = at(m.to);
       return a === undefined || b === undefined ? [] : [{ m, route: messageRoute(a, b, W, width, others(m.from, m.to)) }];
     });
-  const pills = placePills(messages, boxes);
+  const marks = staged ? shape.marks.map((m) => ({ ...m, label: markText(m.text, hasSteps) })) : [];
+  const pills = placePills(
+    messages,
+    boxes,
+    marks.map((m) => markBox(m.x + 2, m.label)),
+  );
+  // 首行上方（或末行下方）的通道和胶囊会超出 0..height：viewBox 按它们的极值往外扩，不裁掉。
+  const pillYs = [...pills.values()].map((p) => p.y);
+  const top = Math.floor(
+    Math.min(-4, ...messages.map(({ route }) => route.top - 2), ...links.map(({ route }) => route.top - 2), ...pillYs.map((y) => y - PILL_H / 2 - 2)),
+  );
+  const bottom = Math.ceil(
+    Math.max(height + 8, ...messages.map(({ route }) => route.bottom + 2), ...links.map(({ route }) => route.bottom + 2), ...pillYs.map((y) => y + PILL_H / 2 + 2)),
+  );
   // 只在最右一列真有同列消息弧时才加宽，免得平白多出横向滚动条。
   const pad = Math.max(0, ...messages.map(({ route }) => Math.ceil(route.reach - width + 2)));
 
@@ -638,8 +678,8 @@ export function FlowCanvas({ flow, shape, onOpenStaff }: FlowCanvasProps) {
       <svg
         className={staged ? "flow-canvas stages" : "flow-canvas tree"}
         width={width + pad}
-        height={height + 12}
-        viewBox={`0 -4 ${width + pad} ${height + 12}`}
+        height={bottom - top}
+        viewBox={`0 ${top} ${width + pad} ${bottom - top}`}
         role="group"
         aria-label={`协作图：${flow.nodes.length} 个节点`}
       >
@@ -666,9 +706,9 @@ export function FlowCanvas({ flow, shape, onOpenStaff }: FlowCanvasProps) {
             {lanes(flow, shape).map((l, i) => (
               <rect key={l.key} className={i % 2 === 0 ? "lane" : "lane alt"} x={l.x} y={l.y} width={l.w} height={l.h} rx={5} />
             ))}
-            {shape.marks.map((m) => (
+            {marks.map((m) => (
               <text key={`${m.text}@${m.x}`} className="col-mark" x={m.x + 2} y={10}>
-                {markText(m.text, hasSteps)}
+                {m.label}
               </text>
             ))}
           </g>
