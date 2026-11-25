@@ -108,6 +108,33 @@ fn message(value: &Value, ts: Option<i64>) -> Line {
     Line::Record(record)
 }
 
+/// 测试用的 pi 会话行：记录格式的字段名只出现在 `src/agent/` 下（PLAN §4.17 归属检查），
+/// `flow` 的读取测试从这里取样本。
+#[cfg(test)]
+pub(crate) mod sample {
+    use serde_json::{Value, json};
+
+    pub fn header(ts: &str, cwd: &str) -> String {
+        let line =
+            json!({ "type": "session", "version": 3, "id": "x", "timestamp": ts, "cwd": cwd });
+        format!("{line}\n")
+    }
+
+    pub fn tool(ts: &str, name: &str, arguments: Value) -> String {
+        let call = json!({ "type": "toolCall", "id": "c", "name": name, "arguments": arguments });
+        let line = json!({ "type": "message", "timestamp": ts,
+            "message": { "role": "assistant", "content": [call] } });
+        format!("{line}\n")
+    }
+
+    pub fn recv(ts: &str, from: &str) -> String {
+        let text = format!("<hc from=\"{from}\">SENTINEL-BODY-1</hc>");
+        let line = json!({ "type": "message", "timestamp": ts,
+            "message": { "role": "user", "content": [{ "type": "text", "text": text }] } });
+        format!("{line}\n")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

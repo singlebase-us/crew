@@ -87,6 +87,8 @@ pub struct Server {
     project: Project,
     /// `hc get` 的 label 缓存（PLAN §4.16）。tiny_http 单线程逐个处理请求，锁只为保持 `&self`。
     labels: Mutex<flow::LabelCache>,
+    /// activity 读会话文件的偏移、计数和最近活动（PLAN §4.17）；只在内存里，不写文件。
+    flow: Mutex<flow::State>,
 }
 
 impl Server {
@@ -126,6 +128,7 @@ impl Server {
             home,
             project,
             labels: Mutex::new(flow::LabelCache::new()),
+            flow: Mutex::new(flow::State::new()),
         })
     }
 
@@ -292,6 +295,7 @@ impl Server {
             (Get, "/api/instances") => Reply::json(&instances::list()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
             (Get, "/api/flow/graph") => Reply::json(&self.flow_graph()?),
+            (Get, "/api/flow/activity") => Reply::json(&self.flow_activity()?),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;
                 Reply::json(&json!({ "html": markdown::render(&body.text) }))
@@ -308,6 +312,7 @@ impl Server {
                         | "/api/instances"
                         | "/api/meta"
                         | "/api/flow/graph"
+                        | "/api/flow/activity"
                         | "/api/render"
                 ) =>
                 {
@@ -486,6 +491,28 @@ impl Server {
         let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
         labels.fill(&flow::node_set(&tree), hc::get_terminal);
         Ok(flow::graph(&tree, all.as_ref(), &mut labels, &profiles))
+    }
+
+    /// `/api/flow/activity`：同 graph 的两次 `hc ls` 和按需 `hc get`（根也要，用它的 cwd 猜会话），
+    /// 读会话文件交给 `flow::activity`。
+    fn flow_activity(&self) -> Result<Value> {
+        let crew = hc::list_crew_instances()?;
+        let all = hc::list_all_terminals().ok();
+        let tree = instances::with_tree(crew, all.as_ref());
+        let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
+        labels.fill_present(&flow::node_set(&tree), hc::get_terminal);
+        let user_home = std::env::home_dir();
+        let mut state = self.flow.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(flow::activity(
+            &mut state,
+            flow::ActivityInput {
+                instances: &tree,
+                all: all.as_ref(),
+                labels: &mut labels,
+                user_home: user_home.as_deref(),
+                now_ms: chrono::Utc::now().timestamp_millis(),
+            },
+        ))
     }
 
     fn meta(&self) -> Value {
