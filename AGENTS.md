@@ -79,7 +79,7 @@ crew: staff fe-dev is not available in /home/u/kanzo (scope = project)
 hint: run crew staff to list staff available here, or add this path to projects in profile.toml
 ```
 
-英文写法（message / hint 的大小写、标点、术语）见 `docs/i18n/style.md` 与 `docs/i18n/glossary.md`。
+Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::user_text_has_no_han` 检查；面向 agent、保持中文的字面量登记在同文件的 `AGENT_FACING`。英文写法（message / hint 的大小写、标点、术语）见 `docs/i18n/style.md` 与 `docs/i18n/glossary.md`。
 
 库的 `crew::Error` 必须带 `hint`，构造时就要传入。凭据命中时只报文件、行号和模式名，**不回显原文**。
 
