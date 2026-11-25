@@ -2,7 +2,7 @@
 
 import { Modal } from "../shell/Dialog";
 import { useT, type TFn } from "../i18n/I18nProvider";
-import type { Key } from "../i18n/core";
+import type { Key } from "../i18n/messages";
 
 /** 键位固定，说明走词典：`[键位, key]`。 */
 const SHORTCUTS: [string, Key][] = [

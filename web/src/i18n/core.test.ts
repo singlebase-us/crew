@@ -12,7 +12,6 @@ import {
   pickMessage,
   readCookie,
   selectPlural,
-  translate,
 } from "./core.ts";
 import type { Lang, Message } from "./core";
 
@@ -100,14 +99,6 @@ test("pickMessage: 当前语言缺 key 时回退到中文", () => {
   };
   assert.equal(pickMessage(dicts, "en", "area.key"), "中文值");
   assert.equal(pickMessage(dicts, "en", "area.missing"), undefined);
-});
-
-test("translate: 各语言的标题都有值且互不相同（托盘靠它触发）", () => {
-  const zh = translate("zh-CN", "shell.document_title");
-  const en = translate("en", "shell.document_title");
-  assert.ok(zh.length > 0);
-  assert.ok(en.length > 0);
-  assert.notEqual(zh, en);
 });
 
 test("fmtDateTime: 两种语言都能格式化，输出跟着语言走", () => {

@@ -55,7 +55,7 @@ import {
   type Shape,
   type Status,
 } from "../model.ts";
-import type { Key } from "../../i18n/core";
+import type { Key } from "../../i18n/messages";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 
 /** 节点尺寸：布局按它摆位置。 */

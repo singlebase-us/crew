@@ -11,7 +11,8 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import { tags as t } from "@lezer/highlight";
 import { MarkdownParser, type MarkdownExtension, type InlineContext } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
-import { SOURCE_LANG, isLang, translate, type Key, type Params } from "../i18n/core";
+import { SOURCE_LANG, isLang, type Params } from "../i18n/core";
+import { translate, type Key } from "../i18n/messages";
 
 /**
  * 部件里的文案（title、aria-label）在这里取：部件在 `toDOM()` 时才造 DOM，

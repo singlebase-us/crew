@@ -3,7 +3,8 @@
 // 只接收 props；时间格式、字形、颜色在这里和 app.css 的 flow 段。
 
 import type { FlowLogEntry } from "../model.ts";
-import { fmtDateTime, type Key } from "../../i18n/core";
+import { fmtDateTime } from "../../i18n/core";
+import type { Key } from "../../i18n/messages";
 import { useI18n } from "../../i18n/I18nProvider";
 
 export interface FlowLogProps {

@@ -1,7 +1,8 @@
 // 桌面选择页的词典与查词（proposal §3.3「桌面选择页」）。
 //
 // 语言检测、回退、复数、占位符都用 web/src/i18n/core.ts 的同一套（DESIGN 第 21 条）；
-// 这里只换词典：选择页一份（chooser）+ 托盘一份（tray，W6 由外壳的 set_tray_texts 使用）。
+// core.ts 不引词典，所以 desktop/ui 的产物里不会混进网页文案。这里只换词典：选择页一份
+// （chooser）+ 托盘一份（tray，W6 由外壳的 set_tray_texts 使用）。
 // 不套 React context：这页只有一个组件，语言在挂载前定好，由 main.tsx 传进 App。
 
 import { Fragment, createElement } from "react";

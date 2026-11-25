@@ -8,7 +8,8 @@
 // 不需要为了一个确认框把弹层状态抬到根组件（旧实现 web/app.js 的 confirmDiscard 也是这么做的）。
 
 import { useEffect } from "react";
-import { SOURCE_LANG, isLang, translate, type Key, type Params } from "../i18n/core";
+import { SOURCE_LANG, isLang, type Params } from "../i18n/core";
+import { translate, type Key } from "../i18n/messages";
 
 /** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」「交接」）。 */
 const entries = new Map<string, string>();

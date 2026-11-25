@@ -7,7 +7,7 @@
 
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
-import type { Key } from "../i18n/core";
+import type { Key } from "../i18n/messages";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
 import { HandoffTab } from "./HandoffTab";

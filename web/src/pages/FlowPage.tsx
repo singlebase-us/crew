@@ -21,7 +21,7 @@ import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FlowLog } from "../flow/view/FlowLog";
 import { FlowMessages } from "../flow/view/FlowMessages";
 import { FlowOthers } from "../flow/view/FlowOthers";
-import type { Key } from "../i18n/core";
+import type { Key } from "../i18n/messages";
 import { useI18n } from "../i18n/I18nProvider";
 
 const LAYOUT_KEY_OF: Record<LayoutName, Key> = { tree: "flow.layout_tree", stages: "flow.layout_stages" };

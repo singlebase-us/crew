@@ -9,7 +9,7 @@ import { api } from "../api/endpoints";
 import type { LogRecord } from "../api/types";
 import { useAsync } from "../hooks";
 import { useT } from "../i18n/I18nProvider";
-import type { Key } from "../i18n/core";
+import type { Key } from "../i18n/messages";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 

@@ -4,8 +4,10 @@
 // 页面不自己存 token；写请求一律带 `X-Crew-Request: 1`，改文件还要带 `If-Match`（新建交接用
 // `"absent"`）。
 
-import { SOURCE_LANG, translate } from "../i18n/core";
-import type { Key, Params } from "../i18n/core";
+import { SOURCE_LANG } from "../i18n/core";
+import type { Params } from "../i18n/core";
+import { translate } from "../i18n/messages";
+import type { Key } from "../i18n/messages";
 
 /**
  * 把词典 key 变成界面文案：`useT()` 就是这个形状。不传时用源语言（中文），所以没有
