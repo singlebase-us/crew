@@ -280,7 +280,7 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
     };
     let records = &log.records[skip..];
     for r in records {
-        let action = serde_json::to_value(r.action).map_err(json_error)?;
+        let action = serde_json::to_value(r.action).map_err(crew::view::json_error)?;
         let action = action.as_str().unwrap_or("?");
         let text = r
             .after
@@ -300,15 +300,8 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
     Ok(())
 }
 
-fn json_error(e: serde_json::Error) -> crew::Error {
-    crew::Error::invalid(
-        format!("failed to serialize JSON: {e}"),
-        "internal crew error; report it with the command you ran",
-    )
-}
-
 fn print_json(value: &Value) -> crew::Result<()> {
-    let text = serde_json::to_string_pretty(value).map_err(json_error)?;
+    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
     println!("{text}");
     Ok(())
 }

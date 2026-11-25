@@ -115,12 +115,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
 fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
     if json {
         let value = crew::view::hired_json(hired);
-        let text = serde_json::to_string_pretty(&value).map_err(|e| {
-            crew::Error::invalid(
-                format!("failed to serialize JSON: {e}"),
-                "internal crew error; report it with the command you ran",
-            )
-        })?;
+        let text = serde_json::to_string_pretty(&value).map_err(crew::view::json_error)?;
         println!("{text}");
     } else {
         let title = if hired.profile.title.is_empty() {

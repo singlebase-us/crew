@@ -83,12 +83,7 @@ fn join_or_none(items: &[String]) -> String {
 }
 
 fn print_json(value: &serde_json::Value) -> crew::Result<()> {
-    let text = serde_json::to_string_pretty(value).map_err(|e| {
-        crew::Error::invalid(
-            format!("failed to serialize JSON: {e}"),
-            "internal crew error; report it with the command you ran",
-        )
-    })?;
+    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
     println!("{text}");
     Ok(())
 }
