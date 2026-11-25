@@ -1,6 +1,6 @@
 # claude（Claude Code）
 
-> 最后核对：2026-11-25 / `0275d0f`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `e69fb05`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在记忆走 MCP、skill 经插件目录追加。
 

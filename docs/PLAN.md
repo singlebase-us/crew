@@ -214,6 +214,7 @@ scripts/
 - stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem search`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
 - 错误格式是 `crew: <问题>` 加一行 `hint: <下一步怎么做>`（2026-11-25 起，原来是 `提示：`；DESIGN 第 21 条）。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。`Error::context` 用 `: ` 拼接；`Error::io` 拼成 `failed to <action> <path>: <err>`（`action` 写英文动词原形）；`Error::toml_parse` 拼成 `<file>: parse error at line <n>: <原因>`，仍不回显源文本。英文写法见 `docs/i18n/style.md`。
 - `--json` 和 `/api/*` 里的说明性字段（`message` / `hint` / `note` / `reason` / `error`）只给人看，取值可能随文案调整而变；机器判断只看枚举字段（`kind`、`status`、`level` 等）和结构。
+- 内部错误的 hint 分两套措辞：L3 的 `view::INTERNAL_HINT`（`this is an internal crew error; report it with the request or command that triggered it`）给 `launch`、`serve`、`mcp` 等 L3 / L4 模块用；L1 / L2 模块不能依赖 L3 的 `view`（§1 层号表），所以 `memory`、`agent` 各自维护一份措辞稍窄的常量（`memory`：`... report it together with the command that triggered it`；`agent`：`... report it with the command that triggered it`），`handoff` 另有一句专用说明。改一套不会带上另一套。
 
 ### 3.2 数据写入
 
@@ -444,7 +445,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 - 验收：
   - `cli_staff::lists_only_available_in_cwd`：两个员工，一个 global，一个限定其他项目；在临时仓库里只列出 global 那个。
   - `cli_staff::json_shape`：`--json` 的 stdout 能被 `serde_json` 解析成数组，每项含 `name`、`title`、`agent`、`scope`、`memory_entries`。
-  - `cli_staff::unknown_name_exits_1_with_hint`：exit 1，stderr 含 `提示：`。
+  - `cli_staff::unknown_name_exits_1_with_hint`：exit 1，stderr 含 `hint: `。
   - 手工验收：`CREW_HOME=$(mktemp -d) target/debug/crew staff` exit 0，无输出。
 
 **T1.8 `crew lint`**（M，junior-be）
@@ -520,7 +521,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
   - `cli_run::interactive_dry_run_prints_exec_argv`
   - `cli_run::interactive_rejects_report_to_and_name`（exit 2）
   - `cli_run::interactive_json_requires_dry_run`（exit 2）
-  - `cli_run::interactive_unavailable_staff_refused`（exit 1，stderr 含 `提示：`）
+  - `cli_run::interactive_unavailable_staff_refused`（exit 1，stderr 含 `hint: `）
 
 **T3.5 端到端联调：真实 hc + 假 agent**（M，senior-be）
 
@@ -597,7 +598,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 - 不带 `--no-open` 时尝试打开默认浏览器：Linux `xdg-open`；WSL（`/proc/sys/kernel/osrelease` 含 `microsoft`）优先 `wslview`，再退回 `rundll32.exe url.dll,FileProtocolHandler <URL>`；macOS `open`；Windows 同样用 `rundll32.exe url.dll,FileProtocolHandler <URL>`（不再用 `explorer.exe`：它打开 URL 会弹资源管理器）。WSL 里 `rundll32.exe` 不在 PATH 上时退到 `/mnt/c/Windows/System32/rundll32.exe`（automount 根读 `/etc/wsl.conf` 的 `[automount] root`，读不到用 `/mnt`）。rundll32 的退出码不可信（坏参数也是 0），只看能否启动。打开器的 stdout / stderr 一律丢弃，失败只在 stderr 警告，服务继续运行。
 - 前台运行，Ctrl-C 退出。请求在单线程里逐个处理（demo 的并发只有一个浏览器标签）。
 - `--exit-on-stdin-close`：给拉起 `crew serve` 的父进程（桌面外壳，§4.12）用，父进程被强杀时 `crew serve` 跟着退出。父进程持有 stdin 管道的写端、不写任何东西；父进程无论怎么结束（含 `kill -9`、任务管理器结束进程），操作系统都会关闭写端，`crew serve` 读到 EOF。这条路径不需要信号、Job Object 或轮询父 PID，Linux、macOS、Windows 本机和 `wsl.exe --exec`（经 `/init` 中继转发管道）都成立。
-  - 打开时起一个线程阻塞读 stdin，读到的字节丢弃；读到 EOF 或读出错时 stderr 写一行原因（`crew: stdin 已关闭，停止服务` / `crew: 读 stdin 出错（…），停止服务`），停止接收新请求，正在处理的请求做完后进程 exit 0。
+  - 打开时起一个线程阻塞读 stdin，读到的字节丢弃；读到 EOF 或读出错时 stderr 写一行原因（`crew: stdin is closed, stopping the server` / `crew: error reading stdin (…), stopping the server`），停止接收新请求，正在处理的请求做完后进程 exit 0。
   - 收尾和 Ctrl-C 相同：serve 不持有跨请求的临时文件或锁（`StaffLock` 只在单个请求内持有，写入是「临时文件 → rename」），所以只需让当前请求做完，不让写到一半的请求被打断。若当前请求 5 秒内没做完（例如卡在外部命令上），直接 exit 0，不残留。
   - 默认不开：命令行直接运行、stdin 是 `/dev/null` 或终端时行为与原来完全一致（`/dev/null` 会立刻 EOF，所以必须是显式开关）。
   - 判断与线程在库里（`crew::serve::Server::stop_on_eof`），`src/cli/serve.rs` 只按开关把 stdin 交给它。
@@ -880,7 +881,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
 5. **命令行预算**（只在原生 Windows 上，所有 agent；W1d）：`run::windows_cmdline` 按 std 在 Windows 上拼命令行的规则（`CommandLineToArgvW` 的逆过程：程序名总加引号、不转义；参数为空或含空格、制表符时加引号；`"` 前的反斜杠加倍再加一个；加了引号时结尾的反斜杠加倍；换行不触发引号）把 agent 的整条 argv（即 `ConnectSpec.argv`，前台模式同样）拼出来，按 UTF-16 码元计数，超过 **30000**（`run::WINDOWS_CMDLINE_BUDGET`）就 exit 1，**绝不截断**。30000：W0 实测 API 通道单参数最多 32648 字符，整条上限 32767，给程序路径和 hc 侧的引号留约 2700 余量。
    - 检查时机（`run::plan()`）：系统提示组装、凭据扫描之后，**查询 `hc ls` 之前**，按基础实例名和 claude 插件目录、pi 扩展文件将来的路径（`CrewHome::claude_plugin_dir` / `pi_extension_file`）查一次，超了就不调 hc、不写任何文件（插件目录、扩展文件、提示文件都不写）；实例名去重后按最终 argv 再查一次，仍在写提示文件、调 `hc connect` 之前。为此提示文件改成先定路径（`promptfile::path`，不碰文件系统）、过了预算再写（`promptfile::write(path, …)`）。`--dry-run` 同样检查。
    - 计入的是 agent 的全部 argv：agent 路径、模型、skill 路径、MCP 配置（claude 的 `--mcp-config` JSON、codex 的 `-c mcp_servers.…`、pi 的 MCP 扩展 `-e`）、首条消息（内联任务最多 `TASK_INLINE_MAX_CHARS` = 16000 字，`src/prompt.rs:37`），codex 还有 `-c developer_instructions=<系统提示>`。pi、claude 的系统提示在文件里，只计入文件路径。各段的归属由 `agent::arg_parts` 按适配层的参数名判断（参数名连同值归到同一段，每个参数前的空格算在它所属的段里，各段之和等于整条长度），只用于报错。
-   - 报错：`crew: 员工 <name> 在原生 Windows 上的启动命令行有 <n> 个 UTF-16 码元，超过预算 30000（系统提示 <a>、首条消息 <b>、MCP 配置 <c>、其他 <d>），超出 <n-30000>`，只报各段大小、不回显内容；提示按 agent 区分——codex：「在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试」；pi、claude：「减少这名员工的 MCP 服务器或 skill、缩短任务文件后重试，或在 WSL2 里运行」。
+   - 报错：`crew: launch command line for staff <name> is <n> UTF-16 units on native Windows, over the budget of 30000 (system prompt <a>, first message <b>, MCP config <c>, other <d>), too long by <n-30000>`，只报各段大小、不回显内容；hint 按 agent 区分——codex：`run this staff member under WSL2, or trim its memory, handoff (crew mem, the handoff file), PROFILE.md or the task file and retry`；pi、claude：`cut some MCP servers or skills for this staff member, shorten the task file, or run it under WSL2`。
    - 计算写成纯函数，平台从参数传入，Linux 上也跑：`run::tests::windows_cmdline_len_counts_utf16_with_quoting`（含空格、引号、反斜杠结尾、换行和非 BMP 字符的参数）、`run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`，另有 `agent::tests::arg_parts_follow_adapter_flags`。Linux / macOS 不做这项检查（单参数 128 KiB、总量 2 MiB，§0；Q3 的上限已经管住）。
 6. **agent 可执行文件**（W1a）：`src/agent/binary.rs:198` 的 `is_executable` 在非 unix 上直接返回 `true`，`find_in_path` 只找原名。Windows 上按 `PATHEXT` 查找，只接受 `.exe`；只找到 `.cmd` / `.bat` 时 exit 1，提示「npm 生成的 `.cmd` 包装要经 cmd.exe，传不了含换行的首条消息；用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 指向原生可执行文件」。验证：`agent::tests::windows_lookup_takes_exe_refuses_cmd`（纯函数，PATHEXT 和候选文件从参数传入，Linux 上也跑）。
 7. **fsutil 的其余部分**（W1a）：`sync_dir`（`src/fsutil.rs:295`）在非 unix 上是空操作——std 没有对目录 fsync 的 Windows 接口，NTFS 的元数据由日志保证，在函数注释里写明。原子替换靠 std 的 `rename`（Windows 上是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`），目标文件被其他进程占用时会失败：加 `fsutil::tests::replace_while_reader_open`（`#[cfg(windows)]`）锁定行为，报错提示「关闭占用该文件的程序后重试」。`File::lock` 在 Windows 上是 `LockFileEx`，`fsutil::tests::lock_*` 要在 Windows 上通过。
@@ -896,7 +897,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
     - 上岗按第 5 项的预算：系统提示经 `-c developer_instructions=<文本>` 放在命令行里，所以 codex 是最容易超预算的 agent；超了 exit 1，不调 hc、不截断。
     - `crew lint`：不检查预算（用户 2026-11-24 让 Commander 取舍）。lint 的价值在于发现会晚失败、静默失败或数据本身有错的问题；超预算在 `crew run` 写文件、调 hc 之前就 exit 1，零副作用，报错带各段大小和提示，lint 再算一遍只是重复。lint 也算不准：它不知道派活时的任务正文，按当前目录算会漏报，预留任务空间又会误报提示不长的员工。`lint::check` 因此不需要当前目录和平台参数。
     - `crew agents`：JSON 结构不变（不加字段）；原生 Windows 上 codex 的 `note` 末尾追加「; on native Windows, crew refuses to start the staff member when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit」，其他平台 `note` 不变。`AgentKind::note(os)` 按平台参数返回。
-    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（派活、`--dry-run`、`--dry-run --json` 都 exit 1、stderr 含 `提示：`、假 hc 日志为空（连 `hc ls` 都不调）、不写提示文件、提示内容不出现在 stderr）；`cli_agents::json_shape` 不改。
+    - 验证：纯函数（Linux 上也跑）`run::tests::codex_prompt_within_windows_budget_allowed`、`run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`agent::tests::codex_note_mentions_budget_only_on_windows`；Windows 上的集成测试 `cli_hire::codex_hire_allowed_on_windows`、`cli_run::codex_within_budget_starts_on_windows`（断言完整的 `connect` 请求）、`cli_run::codex_over_budget_refused_on_windows_no_hc_call`（派活、`--dry-run`、`--dry-run --json` 都 exit 1、stderr 含 `hint: `、假 hc 日志为空（连 `hc ls` 都不调）、不写提示文件、提示内容不出现在 stderr）；`cli_agents::json_shape` 不改。
 
 #### 验收
 
@@ -1019,7 +1020,7 @@ web/
   src/
     main.tsx               挂载 React、加载 app.css
     app.css                沿用原 web/app.css 的变量与类名
-    api/                   client.ts（fetch、token、错误与 `提示：` 解析）、types.ts（全部 /api/* 响应类型）、endpoints.ts
+    api/                   client.ts（fetch、token、错误与 hint 解析）、types.ts（全部 /api/* 响应类型）、endpoints.ts
     shell/                 顶栏、左栏（在岗实例树 + 员工列表）、主区域、主题、toast、对话框、确认框、lint 徽章
     pages/                 每个页面一个文件（含占位）
     editor/                CodeMirror 封装 + nonce
@@ -1094,8 +1095,8 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 
 1. **发现**：`hc ls --json --all` 取 `reason == stopped_by_restart` 且不是远端地址（`is_remote_address`）的终端，逐个 `hc get <地址> --json`。员工名取 label `crew.staff`，没有时取 argv 里的 `CREW_STAFF=<名字>`（Linux / macOS 的 env 包装）；都没有的不是 crew 员工，忽略。带 label `crew.revived` 的已经恢复过，忽略。同一实例名有多个候选时只取 `created_ms` 最大的那个，其余忽略（它们之后又上过岗）。
 2. **判定**每个候选的状态：
-   - `live`：hc 里已有同名在线终端，跳过（提示：已在岗，用 hc read 看它）；
-   - `no_session`：pi、claude 没有会话 ID 或会话文件不存在 → 不能恢复（提示：用 crew run 新开）；
+   - `live`：hc 里已有同名在线终端，跳过（`crew: <实例> is already running (hc has a live terminal with this name), skipping` + `hint: look at it with hc read <实例>`）；
+   - `no_session`：pi、claude 没有会话 ID 或会话文件不存在 → 不能恢复（`the session file <会话 ID> for <agent> does not exist, so it cannot be resumed` 或 `the old terminal has no session ID (it most likely started before crew revive existed), so it cannot be resumed` + `hint: start a new one with crew run <员工> --cwd <cwd> --name <实例>`）；
    - `ready`：可以恢复；codex 找不到会话文件时也是 `ready`，`session` 为 `null`、`resume` 为 `last`。
 3. **不带 `--all`、也不带名字**：只列出，什么都不启动，按实例名排序。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。只列出时总是 exit 0，`no_session` 的提示写 stderr（第 6 条的失败退出码只在真正上岗时适用）。
 4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗；名字（实例名或旧地址）不在候选里时 exit 1 并提示 `crew revive` 查看可恢复的列表。上岗走 `crew run` 的同一套 `run::plan`：员工、cwd 取原终端的，实例名用原名（显式 `--name`），系统提示**重新生成**（当前档案、记忆、交接；回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明：
@@ -1134,7 +1135,7 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
   - `lists_stopped_crew_terminals_without_starting`（只调 `ls --all` 和 `get`，不调 `run`、`label`；人读与 `--json` 结构）；
   - `revive_all_resumes_pi_with_full_argv`（完整 argv：原实例名、原 cwd、`--session <id>`、重新生成的系统提示、固定恢复说明；之后 `hc label <旧地址> crew.revived=t9`）；
   - `revive_claude_and_codex_resume_args`（claude `--resume <id>`；codex 找到会话时 `resume <id>`，找不到时 `resume --last`，stderr 有说明）；
-  - `missing_session_file_exits_1_with_hint`（不调 `run`，stderr 含 `提示：` 和 `crew run`）；
+  - `missing_session_file_exits_1_with_hint`（不调 `run`，stderr 含 `hint: ` 和 `crew run`）；
   - `live_same_name_skipped`、`already_revived_ignored`、`unknown_name_exits_1_with_hint`、`missing_report_to_refused`；
   - `revive_dry_run_prints_argv_no_start`。
 - 实测（报告附证据）：私有 `HC_SESSION` 下用真实 hc + 假 agent 走一遍「上岗 → 杀 holder/core 造出 `stopped_by_restart` → `crew revive` 列出 → `--all` 上岗 → 旧终端带 `crew.revived`」；用真实 pi 验证一次「`--session-id` 上岗 → 退出 → `--session <id>` 接回后能看到上一轮对话」。
@@ -1405,7 +1406,7 @@ DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪
                "missing": ["message.content[].arguments.command"], "bad_rows": 12, "rows": 40}},
     {"address": "t15a", "agent": "codex", "model": null,
      "session": {"match": "none", "by": null, "file": null},
-     "parse": {"status": "not_located", "hint": "这个实例没有 crew.session label，同目录有 2 个 codex 会话，不猜"}}
+     "parse": {"status": "not_located", "hint": "this instance has no crew.session label, and 2 codex sessions are in the same directory; none is guessed"}}
   ],
   "edges": [
     {"from": "t12j", "to": "t14m", "count": 3, "last_ms": 1764035990000, "seen_by": "sender"}
@@ -1610,7 +1611,7 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 | Windows 测试 | `scripts/win-test.sh`、`scripts/win-e2e.sh`（§4.11） | 交叉编译的测试二进制、真实 hc.exe + 假 agent | 在 WSL 里运行；不进 `cargo test`；只删自己建的目录和终端 |
 | 试点 | 人工（T3.6） | 真实 agent + 模型 | 用户批准后才做 |
 
-每个子命令至少覆盖三种情况：成功路径、一条拒绝路径（exit 1 且有 `提示：`）、`--json` 的结构（如果该命令支持）。
+每个子命令至少覆盖三种情况：成功路径、一条拒绝路径（exit 1 且有 `hint: `）、`--json` 的结构（如果该命令支持）。
 
 ### 5.2 隔离（不碰真实 home）
 

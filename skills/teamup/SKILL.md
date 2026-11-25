@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.4.6
+version: 2.4.7
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -88,7 +88,7 @@ hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝�
 
 - **确认员工真的开工了**：crew 把任务作为 agent 的启动参数传入，hc 不知道有首条任务，`sent` 通常是 `null`，而且 hc 会把启动时的 idle 当作「已停下」。所以启动后先 `hc read <address>` 看屏幕，确认 agent 已读到任务、正在干活，再进入 §5 的等待；不要用 `hc wait` 判断是否开工。
 - `sent: false` 或屏幕停在信任弹窗、登录、报错上时，先解决就绪问题，再决定是否重发；不要盲目重发，也不要再开一个实例。
-- 员工在当前目录不可用、skill 找不到、系统提示超限、agent 找不到时，crew 在启动前就拒绝（exit 1 / 3），按 stderr 的「提示：」处理。
+- 员工在当前目录不可用、skill 找不到、系统提示超限、agent 找不到时，crew 在启动前就拒绝（exit 1 / 3），按 stderr 的 `hint: ` 那行处理。
 
 ### 4.1 复用前检查
 
