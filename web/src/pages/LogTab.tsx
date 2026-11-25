@@ -79,7 +79,7 @@ export function LogTab({ name, onChanged }: LogTabProps) {
         <p className="muted">{t("memory.log_empty")}</p>
       ) : (
         <>
-          <p className="muted">{t("memory.log_recent", { limit: LOG_LIMIT })}</p>
+          <p className="muted">{t("memory.log_recent", { n: LOG_LIMIT })}</p>
           <table>
             <thead>
               <tr>

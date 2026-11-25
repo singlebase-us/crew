@@ -16,8 +16,12 @@
   "shell.lang_switch_btn": "EN",
   "shell.lang_switch_title": "切换界面语言（中文 / English）",
   "shell.lint_badge_error_title": "lint 检查失败，点开看原因",
-  "shell.lint_count_title": "{n} 个 lint 问题",
-  "shell.lint_warn_head": "▲ 这个员工有 {n} 个 lint 问题",
+  "shell.lint_count_title": {
+    "other": "{n} 个 lint 问题"
+  },
+  "shell.lint_warn_head": {
+    "other": "▲ 这个员工有 {n} 个 lint 问题"
+  },
   "shell.lint_warn_label": "lint 问题",
   "shell.no_instances": "没有在岗实例。",
   "shell.no_parent": "没有父终端",

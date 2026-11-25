@@ -706,11 +706,17 @@ const PENDING_TO_LOCALE = new Map([]);
 
 // ── check ──────────────────────────────────────────────────────────────
 
-function runWebCheck(root) {
+/** 前端词典与棘轮的全部问题；`runWebCheck` 与单测都走这里。 */
+export function webProblems(root) {
   const problems = [];
   const stats = checkDictionaries(root, problems);
   checkRatchet(root, problems);
   checkIndexHtml(root, problems);
+  return { problems, stats };
+}
+
+function runWebCheck(root) {
+  const { problems, stats } = webProblems(root);
 
   if (problems.length > 0) {
     for (const problem of problems) console.error(`  - ${problem}`);
@@ -774,6 +780,17 @@ function checkDictionaries(root, problems) {
           problems.push(`${dict.dir}/${lang}：key ${key} 在中文词典里没有（中文是源语言）`);
           continue;
         }
+        // 中文是字符串、译文是复数对象（或反过来）时，`selectPlural` 的行为不一样，
+        // 译员也没法从中文源看出该写单数还是复数：两种语言的形状必须一致。
+        const sourceValue = source.get(key);
+        const targetValue = target.get(key);
+        if (isPlural(sourceValue) !== isPlural(targetValue)) {
+          problems.push(
+            `${dict.dir}/${lang}：key ${key} 的形状和中文不一致（中文是` +
+              `${isPlural(sourceValue) ? "复数对象" : "字符串"}，${lang} 是` +
+              `${isPlural(targetValue) ? "复数对象" : "字符串"}）；要写单复数就把中文也写成 {"other": "…"}`,
+          );
+        }
         const a = placeholders.get(`${SOURCE_LANG}|${key}`) ?? [];
         const b = placeholders.get(`${lang}|${key}`) ?? [];
         if (a.join(",") !== b.join(",")) {
@@ -787,6 +804,7 @@ function checkDictionaries(root, problems) {
     checkTitles(dict.dir, merged, problems);
     checkTrayLengths(dict.dir, merged, problems);
     checkUsage(root, dict, source, problems);
+    checkPluralArguments(root, dict, source, problems);
     checkLock(root, dict, source, problems);
   }
 
@@ -883,6 +901,63 @@ function checkTrayLengths(dir, merged, problems) {
 }
 
 /** key 必须有使用点：在 `web/src`、`desktop/ui/src` 里能找到 `"区域.key"` 字面量。 */
+// ── 复数 ───────────────────────────────────────────────────────────────
+
+/** 值是不是复数对象（`{one?, other}`）；字符串是单数形式。 */
+function isPlural(value) {
+  return value !== null && typeof value === "object";
+}
+
+/** 形如 `t(` 的调用开头，用来区分「调用点」与「表里的字符串」。 */
+const CALL_HEAD = /(?:\bt|\btr|\btranslate)\(\s*$/;
+
+/** 源码里的 key 字面量（区域.key）。 */
+const KEY_LITERAL = /["'`]([a-z][a-z0-9_]*\.[a-z0-9_]+)["'`]/g;
+
+/** 从 `from` 起取到配对的右括号（含嵌套的括号与花括号）；参数里不会有带括号的字符串。 */
+function callArguments(source, from) {
+  let depth = 0;
+  for (let index = from; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "(" || char === "{") depth += 1;
+    else if (char === ")" || char === "}") {
+      if (depth === 0) return source.slice(from, index);
+      depth -= 1;
+    }
+  }
+  return source.slice(from);
+}
+
+/**
+ * 复数对象的 key 在每个 `t("key", …)` 使用点都必须传 `n`：`selectPlural` 只认 `n`，
+ * 传 `count` / `entries` 这类名字会静默降级成 `other`（review-w A8）。
+ */
+function checkPluralArguments(root, dict, source, problems) {
+  const pluralKeys = new Set();
+  for (const [key, value] of source.entries()) if (isPlural(value)) pluralKeys.add(key);
+  if (pluralKeys.size === 0) return;
+
+  for (const dir of RATCHET_DIRS) {
+    for (const path of listFiles(root, dir)) {
+      if (!isSource(path) || TEST_FILE.test(path)) continue;
+      const code = readText(absPath(root, path));
+      for (const match of code.matchAll(KEY_LITERAL)) {
+        const key = match[1];
+        if (!pluralKeys.has(key)) continue;
+        // 不是调用点（例如 `Record<…, Key>` 表里的字符串）就看不出传了什么，跳过。
+        if (!CALL_HEAD.test(code.slice(Math.max(0, match.index - 40), match.index))) continue;
+        const args = callArguments(code, match.index + match[0].length);
+        if (/\bn\s*:/.test(args)) continue;
+        const line = code.slice(0, match.index).split("\n").length;
+        problems.push(
+          `${path}:${line}：key ${key} 是复数对象，使用点必须传 n` +
+            `（${dict.dir}/${SOURCE_LANG} 里它是 {one, other}，selectPlural 按 n 选形式）`,
+        );
+      }
+    }
+  }
+}
+
 function checkUsage(root, dict, source, problems) {
   const haystack = usageText(root);
   for (const key of source.keys()) {
@@ -1022,14 +1097,13 @@ function writeJson(root, path, value) {
  */
 function usageIndex(root) {
   const index = new Map();
-  const literal = /["'`]([a-z][a-z0-9_]*\.[a-z0-9_]+)["'`]/g;
   for (const dir of RATCHET_DIRS) {
     for (const path of listFiles(root, dir)) {
       if (!isSource(path) || TEST_FILE.test(path)) continue;
       readText(absPath(root, path))
         .split("\n")
         .forEach((line, number) => {
-          for (const match of line.matchAll(literal)) {
+          for (const match of line.matchAll(KEY_LITERAL)) {
             if (!index.has(match[1])) index.set(match[1], `${path}:${number + 1}`);
           }
         });

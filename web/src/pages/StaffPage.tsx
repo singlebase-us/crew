@@ -98,10 +98,8 @@ export function StaffPage(props: StaffPageProps) {
       scope <span className="mono">{detail.scope}</span>
     </span>,
     <span key="memory" className="muted">
-      {t("staff.memory_summary", {
-        entries: detail.memory_entries,
-        chars: detail.memory_chars,
-      })}
+      {t("staff.memory_entries", { n: detail.memory_entries })}
+      {t("staff.memory_chars", { n: detail.memory_chars })}
     </span>,
   ];
 

@@ -6,7 +6,9 @@
   "flow.arrow_aria": "发给",
   "flow.banner_read_failed": "读取协作图失败：{error}",
   "flow.banner_refresh_failed": "刷新协作图失败，显示的是上一次的数据：{error}",
-  "flow.canvas_aria": "协作图：{n} 个节点",
+  "flow.canvas_aria": {
+    "other": "协作图：{n} 个节点"
+  },
   "flow.chip_cycle": "↺ 环",
   "flow.chip_cycle_title": "父子关系成环，已断开",
   "flow.chip_format": "⚠ 格式已变化",
@@ -47,7 +49,9 @@
   "flow.log_kind_send": "发出",
   "flow.log_kind_tool": "工具",
   "flow.log_repeat": "，连续 {n} 次",
-  "flow.message_title": "{from} → {to}：{n} 条消息，最近一条在{age}（按{by}会话计）",
+  "flow.message_title": {
+    "other": "{from} → {to}：{n} 条消息，最近一条在{age}（按{by}会话计）"
+  },
   "flow.mode_all_btn": "全部",
   "flow.mode_hover_btn": "悬停时",
   "flow.mode_label": "消息线",

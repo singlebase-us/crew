@@ -211,7 +211,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           <span
             className={addOver ? "count over" : "count"}
             title={
-              addOver ? t("memory.over_entry_limit", { limit: limits.entry }) : undefined
+              addOver ? t("memory.over_entry_limit", { n: limits.entry }) : undefined
             }
           >
             {`${chars(text.trim())} / ${limits.entry}`}
@@ -256,12 +256,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           </label>
         </div>
         <div className={full ? "faint over" : "faint"}>
-          {t("memory.usage", {
-            entries: rows.length,
-            maxEntries: limits.entries,
-            chars: used,
-            maxChars: limits.total,
-          })}
+          {t("memory.usage_entries", { n: rows.length, maxEntries: limits.entries })}
+          {t("memory.usage_chars", { n: used, maxChars: limits.total })}
           {full ? t("memory.full_suffix") : ""}
         </div>
         <div id="mem-msg">

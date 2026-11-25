@@ -3,7 +3,12 @@
   "staff.edit_profile_btn": "编辑 profile",
   "staff.handoff_tab": "交接",
   "staff.log_tab": "日志",
-  "staff.memory_summary": "记忆 {entries} 条 / {chars} 字",
+  "staff.memory_chars": {
+    "other": " / {n} 字"
+  },
+  "staff.memory_entries": {
+    "other": "记忆 {n} 条"
+  },
   "staff.memory_tab": "记忆",
   "staff.pick_staff": "从左侧选一个员工。",
   "staff.profile_tab": "档案",
