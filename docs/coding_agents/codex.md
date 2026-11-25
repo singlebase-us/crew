@@ -1,0 +1,95 @@
+# codex（Codex CLI）
+
+> 最后核对：2026-11-25 / `d47f3be`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
+
+codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。
+
+## 支持情况
+
+| 功能 | 支持 | 说明 |
+|---|---|---|
+| 系统提示 | ✅ | `-c developer_instructions="<文本>"`（TOML 字符串转义）；原生 Windows 上**也**放在 argv 里 |
+| 首条消息（派活） | ✅ | argv 末尾 `-- "任务文件：<路径>\n\n<全文>"`（`-i/--image` 可接多个值，必须用 `--` 隔开） |
+| 模型 | ✅ | `model` → `-m <值>` |
+| 会话 ID | ❌ 不能预设 | codex 没有指定会话 ID 的参数；hc label 里没有 `crew.session` |
+| `crew revive` 接回 | ⚠ 部分 | 按 cwd + 时间在 `~/.codex/sessions/` 找到会话就 `codex resume <id>`；找不到就 `codex resume --last` |
+| 独立进程 | ✅ | 总是加 `--no-daemon`，让 codex 作为独立进程跑，hc 才能跟踪它 |
+| 协作图 | ✅ | 认得 `codex 0.169.x`、`0.170.x` |
+
+**实测 argv**（`crew run cx-dev --task task.md --dry-run`，`profile.toml` 里 `args = ["-a", "never"]`，长参数已省略）：
+
+```text
+hc run --bg --json --name cx-dev-proj --cwd <项目> \
+  --label crew=1 --label crew.staff=cx-dev --label crew.project=<key> \
+  -- /usr/bin/env PATH=… CREW_HOME=… CREW_STAFF=cx-dev \
+  codex -c developer_instructions="## 成员规程\n\n…（约 1600 字）" \
+     -c mcp_servers.crew.command="<crew 绝对路径>" \
+     -c mcp_servers.crew.args=["mcp", "--staff", "cx-dev"] \
+     -c mcp_servers.crew.env.CREW_HOME="…" \
+     -c mcp_servers.crew.default_tools_approval_mode="approve" \
+     -c mcp_servers.kanzo.command="kanzo-mcp" \
+     -c mcp_servers.kanzo.args=["--stdio"] \
+     -c mcp_servers.kanzo.env.KANZO_PROFILE="dev" \
+     -c mcp_servers.docs.url="http://127.0.0.1:9000/mcp" \
+     -m gpt-5 --no-daemon -a never \
+     -- "任务文件：<任务文件>\n\n<任务全文>"
+```
+
+接回时 `resume <id>` 或 `resume --last` 放在所有参数最前面（`codex resume` 子命令接受同样的 `-c`、`-m`、`--no-daemon`）。
+
+<details><summary>依据</summary>
+
+- `src/agent/codex.rs`；测试 `agent::codex::tests::argv_exact_has_no_daemon`、`agent::codex::tests::resume_args`、`agent::codex::tests::developer_instructions_toml_roundtrip`、`agent::codex::tests::interactive_argv_exact`、`agent::codex::tests::find_session_by_cwd_and_time`。
+- revive：PLAN §4.15；`tests/cli_revive.rs` 的 `revive_claude_and_codex_resume_args`。
+</details>
+
+## MCP 支持
+
+- **记忆和交接**：crew 用一组 `-c mcp_servers.crew.*` 给这一个会话注册 `crew mcp`，工具和 claude 一样是 `crew_profile`、`crew_mem_*`、`crew_handoff_write`。系统提示里的命令行写法也能用，但 codex 的沙箱可能不允许命令写 `~/.crew`（**未实测**），所以优先用 MCP 工具。
+- **审批**：员工常用 `-a never`（从不询问），而 codex 默认把 MCP 工具调用当作需要审批，结果 `crew_mem_*` 全被拒（试点时的报错：`MCP tool call requires approval, but approval policy is never`）。所以 crew 加了 `mcp_servers.crew.default_tools_approval_mode="approve"`，**只对 `crew` 这一个服务器**放行；你的全局 `approval_policy` 和其他服务器的审批不变。
+- **员工额外 MCP**：每个字段一个 `-c`。stdio 写 `command`、`args`、`env.<变量>`；HTTP 写 `url`、`http_headers.<头>`。crew **不**给额外服务器放行审批——员工用 `-a never` 时，额外服务器的工具调用会被 codex 拒绝（由上面的试点报错推断，**未对额外服务器实测**）。需要用的话，让员工在可以审批的模式下运行，或在 codex 自己的 `config.toml` 里为该服务器设审批（会对所有 codex 会话生效）。
+- `-c` 是**追加/覆盖**同名键：你在 `~/.codex/config.toml` 里配的其他 `mcp_servers` 照常加载；同名的会被 crew 的值覆盖。
+- `${VAR}` 是否由 codex 展开：**未实测**，crew 原样传。
+
+<details><summary>依据</summary>
+
+- `src/agent/codex.rs` 的 MCP 参数生成及其注释（审批放行的原因）；测试 `agent::codex::tests::mcp_args_toml_parse`、`agent::codex::tests::extra_mcp_overrides_toml_parse`；`src/agent/mod.rs` 的 `base_note`。
+- PLAN §3.5。
+</details>
+
+## skill 支持
+
+- **不能按会话追加 skill**（`crew agents` 里 `fixed_skills=no`）。codex 只认它自己扫描的 `~/.agents/skills` 和 `~/.codex/skills`，没有参数能多加一个目录。
+- 所以 crew 对 codex 员工**只校验**：员工的每个 skill（`profile.toml` 的 `skills` 和员工私有 `skills/` 目录里的）都必须已经在这两个目录里（按真实路径比较，skillshare 的软链算同一份）。不在的话 `crew run` 拒绝启动（exit 1），`crew lint` 报告。实测：
+
+  ```text
+  staff/cx-bad/profile.toml：codex 加载不到 skill my-check（$S/extra/my-check）：codex 只会发现 $S/h/.agents/skills、$S/h/.codex/skills 里的 skill；提示：把这个 skill 放进上面的目录（例如用 skillshare 同步到 ~/.agents/skills），或从 profile.toml 的 skills / 员工私有 skills/ 里去掉它，或把员工换成 pi / claude
+  ```
+
+- 这意味着 codex 员工**没有真正私有的 skill**：放进 `~/.agents/skills` 的 skill，所有 codex（以及 pi）会话都看得到。
+
+<details><summary>依据</summary>
+
+- DESIGN 第 11 条；`src/run.rs`（`!kind.fixed_skills()` 时有 `split.pass` 就拒绝）；`src/skills.rs` 的 `unloadable`；`src/lint.rs`；测试 `agent::tests::table_marks_codex_without_fixed_skills`、`agent::tests::native_skill_dirs_per_agent`。
+</details>
+
+## 局限性
+
+- **不能预设会话 ID。** `crew revive` 靠在 `~/.codex/sessions/` 里找「cwd 相同、开始时间在终端创建前 5 秒到后 10 分钟之间」的最早一个会话；同一目录里短时间内起了多个 codex 时可能接错。找不到时退回 `codex resume --last`（同 cwd 最近一次会话），stderr 有说明。接回后用 `hc read` 确认接的是对的对话。真实 codex 上的 `resume --last -- <消息>` **未实测**。
+- 会话目录固定为 `~/.codex/sessions/`，设置了 `CODEX_HOME` 时 `crew revive` 和协作图找不到会话。
+- 协作图只认 `cli_version` 以 `0.169.` 或 `0.170.` 开头的会话文件；更新的 codex 只要字段齐全照常画，缺字段时显示「⚠ 格式已变化」。
+- **原生 Windows 上系统提示不能走文件。** 整条命令行超过 30000 个 UTF-16 码元时 crew **拒绝上岗**（exit 1），**不截断**，报错按「系统提示 / 首条消息 / MCP 配置 / 其他」列出各段大小，提示精简记忆、交接或改在 WSL2 里运行。记忆和交接一多就容易超，建议 codex 员工在 WSL2 里跑。`crew agents --json` 在原生 Windows 上的 `note` 末尾会提醒这一点。
+- 原生 Windows：npm 装的 `codex.cmd` 不能用，需用 `CREW_CODEX` 指向原生 `.exe`；真实 codex 在原生 Windows 上上岗**未实测**。
+
+<details><summary>依据</summary>
+
+- `src/agent/codex.rs` 的 `find_session`；`src/agent/transcript/codex.rs` 的 `KNOWN_VERSIONS`；`src/flow.rs`。
+- `src/run.rs` 的 `WINDOWS_CMDLINE_BUDGET`（30_000）、`check_cmdline_budget`；测试 `run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`run::tests::codex_prompt_within_windows_budget_allowed`、`agent::tests::codex_note_mentions_budget_only_on_windows`；DESIGN 第 16 条。
+</details>
+
+## 注意事项
+
+- **首次进目录的信任确认**：codex 第一次在某个项目目录启动时可能停在信任确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼（**未在本次核对中实测**，依据是 teamup 手册「派活之后」的经验条目）。
+- `-a never` 这类审批 / 沙箱参数可以写在 `profile.toml` 的 `args` 里（crew 不管）；`--model`、`-m`、`--no-daemon`、`developer_instructions`、`--resume` 等由 crew 控制，写了会被拒绝启动。用 `crew hire` 加以 `-` 开头的参数时要写成 `--arg=-a --arg=never`（`--arg -a` 会被当成另一个选项）。
+- 系统提示和 MCP 配置都在 argv 里，任何平台上都可以用 `ps` 看到。
+- 别指望在岗的 codex 员工看到你刚改的记忆或交接：只在启动时注入一次。
