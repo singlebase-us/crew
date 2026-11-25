@@ -210,7 +210,7 @@ impl AgentKind {
 
 /// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
 /// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
-const FORBIDDEN_ARGS: [&str; 19] = [
+pub(crate) const FORBIDDEN_ARGS: [&str; 19] = [
     "-p",
     "--print",
     "--append-system-prompt",
