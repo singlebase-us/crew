@@ -22,6 +22,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `skills/teamup/` | Commander 操作手册（teamup skill）；由用户自行安装（例如 skillshare），crew 不安装、不管理（DESIGN 第 18 条，2026-11-24 撤销原方案） | 改 CLI 或数据格式时同步修改；命令和字段必须与 `crew --help` 一致；改了内容就升 `SKILL.md` 的 `version` |
 | `.claude/skills/verify-crew/` | 项目内验证 skill：启动隔离的 crew、按 Feature Map 驱动 CLI 与网页、留证据（不进二进制，也不由 crew 安装） | 验证步骤随 UI 变化维护；证据一律写仓库外；pi 读它要显式 `--skill`（见其 `SKILL.md`） |
 | `docs/` | DESIGN、PLAN、QUESTIONS、`arch/`（架构图，一图一文件）与以后的 ADR | 定稿后的 DESIGN 只能由用户或 Commander 修改 |
+| `docs/coding_agents/` | 面向用户的 agent 支持手册：总览 `README.md` 与 `pi.md`、`claude.md`、`codex.md`（支持情况、MCP、skill、局限、注意事项） | 改 `src/agent/`、`crew agents` 的输出、MCP 或 skill 的落地方式时同步修改，并更新各文件顶部的「最后核对：<日期> / <commit>」 |
 
 只改分配给你的文件；需要改别的目录时，先回报 Commander。数据目录（`~/.crew`）和项目仓库里都不能放 crew 的运行产物（DESIGN 第 4、10 条）。
 

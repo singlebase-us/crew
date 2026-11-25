@@ -137,7 +137,7 @@ crew serve                                   # 打印带 token 的 http://127.0.
 ## 支持的平台与 agent
 
 - 平台：Linux、Windows 原生、Windows + WSL2；macOS 走与 Linux 相同的 unix 代码路径，还没在 Mac 上实测。
-- agent：pi 是一等公民；claude、codex 尽力兼容，差异由 `crew agents` 列出（例如 codex 不支持按会话追加 skill）。
+- agent：pi 是一等公民；claude、codex 尽力兼容，差异由 `crew agents` 列出（例如 codex 不支持按会话追加 skill），详见 [docs/coding_agents/](docs/coding_agents/README.md)。
 
 ## 常见问题
 
@@ -171,6 +171,7 @@ crew 不往项目里写任何文件，项目自己的 AGENTS.md 照常由 agent 
 - [docs/PLAN.md](docs/PLAN.md)：模块、依赖选型、各阶段的验收
 - [docs/arch/](docs/arch/)：架构图（入口、数据与进程、部署、前端构建、协作图）
 - [docs/QUESTIONS.md](docs/QUESTIONS.md)：待定问题
+- [docs/coding_agents/](docs/coding_agents/README.md)：pi、claude、codex 各支持什么（MCP、skill、局限与注意事项）
 - [AGENTS.md](AGENTS.md)：参与开发的约定（提交前跑 `make check`）
 
 ## 许可证
