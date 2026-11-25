@@ -2,14 +2,14 @@
 // 稳定句柄 `#flow-others .row[data-kind]`。只接收 props。
 
 import type { FlowOther } from "../model.ts";
+import { useT } from "../../i18n/I18nProvider";
 
 export interface FlowOthersProps {
   others: FlowOther[];
 }
 
-const NOT_CREW_HINT = "员工一律经 crew run 上岗；这个 agent 终端没有 crew 标签。也可能是在自己的终端里前台运行的 crew run（不经 hc）";
-
 export function FlowOthers({ others }: FlowOthersProps) {
+  const t = useT();
   return (
     <ul className="flow-others">
       {others.map((o) => {
@@ -20,15 +20,15 @@ export function FlowOthers({ others }: FlowOthersProps) {
             className={bad ? "row bad" : "row"}
             data-kind={o.kind}
             data-address={o.address}
-            title={bad ? NOT_CREW_HINT : (o.where ?? o.address)}
+            title={bad ? t("flow.others_not_crew_hint") : (o.where ?? o.address)}
           >
             <span className={bad ? "glyph st b" : "glyph"} aria-hidden="true">
               {bad ? "▲" : "▫"}
             </span>
             <span className="addr">{o.address}</span>
-            <span className="name">{o.name ?? o.agent ?? "（未命名）"}</span>
+            <span className="name">{o.name ?? o.agent ?? t("flow.others_name_unnamed")}</span>
             {bad ? (
-              <span className="flow-tag warn">{`非 crew 启动 · ${o.agent ?? "?"}`}</span>
+              <span className="flow-tag warn">{t("flow.others_not_crew", { agent: o.agent ?? "?" })}</span>
             ) : o.agent !== null ? (
               <span className="flow-tag">{o.agent}</span>
             ) : null}
