@@ -31,7 +31,7 @@ impl Config {
                 "config.toml",
                 text,
                 &e,
-                "按 docs/DESIGN.md 的 config.toml 字段修正；只支持 skill_paths 和 [mcp.<名字>]",
+                "fix the config.toml fields as described in docs/DESIGN.md; only skill_paths and [mcp.<name>] are supported",
             )
         })?;
         config.validate()?;
@@ -44,8 +44,8 @@ impl Config {
         for path in self.skill_paths.iter().flatten() {
             if !(path == "~" || path.starts_with("~/") || Path::new(path).is_absolute()) {
                 return Err(Error::invalid(
-                    format!("config.toml 的 skill_paths 含相对路径 {path:?}"),
-                    "改成绝对路径或以 ~/ 开头的路径，例如 ~/.agents/skills",
+                    format!("skill_paths in config.toml contains a relative path {path:?}"),
+                    "use an absolute path or a path starting with ~/, e.g. ~/.agents/skills",
                 ));
             }
         }
@@ -59,10 +59,10 @@ impl Config {
             Ok(text) => Self::parse(&text).map_err(|e| e.context(path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(Error::io(
-                "读取",
+                "read",
                 &path,
                 e,
-                "检查 config.toml 是否存在且可读，或删除它以使用默认配置",
+                "check that config.toml exists and is readable, or delete it to use the default configuration",
             )),
         }
     }

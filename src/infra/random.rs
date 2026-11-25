@@ -12,10 +12,10 @@ pub fn bytes<const N: usize>() -> Result<[u8; N]> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| {
             Error::io(
-                "读取随机数",
+                "read random bytes",
                 path,
                 e,
-                "确认 /dev/urandom 存在且可读（容器里可能需要挂载 /dev）",
+                "check that /dev/urandom exists and is readable (containers may need /dev mounted)",
             )
         })?;
     Ok(bytes)
@@ -27,8 +27,8 @@ pub fn bytes<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0u8; N];
     crate::infra::sys::random_bytes(&mut bytes).map_err(|e| {
         Error::external(
-            format!("BCryptGenRandom 取随机数失败：{e}"),
-            "这是系统随机源的故障，重试一次；仍失败请带上报错报告问题",
+            format!("BCryptGenRandom failed to produce random bytes: {e}"),
+            "this is a system random source failure, retry once; if it keeps failing, report the error",
         )
     })?;
     Ok(bytes)
@@ -38,8 +38,8 @@ pub fn bytes<const N: usize>() -> Result<[u8; N]> {
 #[cfg(not(any(unix, windows)))]
 pub fn bytes<const N: usize>() -> Result<[u8; N]> {
     Err(Error::refused(
-        "当前平台没有可用的随机源，crew 只支持 unix（含 WSL）和 Windows",
-        "在 WSL、Linux、macOS 或 Windows 上运行 crew",
+        "no usable random source on this platform; crew only supports unix (including WSL) and Windows",
+        "run crew on WSL, Linux, macOS or Windows",
     ))
 }
 

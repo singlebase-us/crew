@@ -63,8 +63,8 @@ impl Resolver {
         }
         if !is_valid_skill_name(entry) {
             return Err(Error::invalid(
-                format!("skill 名 {entry:?} 不合法"),
-                "skill 名只能含小写字母、数字、- 和 _，且不能以 - 开头；也可以直接写绝对路径",
+                format!("invalid skill name {entry:?}"),
+                "skill names may only contain lowercase letters, digits, - and _, and must not start with -; you can also pass an absolute path",
             ));
         }
         for root in std::iter::once(&self.private_dir).chain(self.search_paths.iter()) {
@@ -81,11 +81,11 @@ impl Resolver {
             .iter()
             .map(|dir| dir.display().to_string())
             .collect::<Vec<_>>()
-            .join("、");
+            .join(", ");
         Err(Error::not_found(
-            format!("skill {entry:?} 不存在（已搜索：{searched}）"),
+            format!("skill {entry:?} does not exist (searched: {searched})"),
             format!(
-                "把 skill 放进 {}，或在 config.toml 的 skill_paths 里加上它所在的目录",
+                "put the skill into {}, or add its directory to skill_paths in config.toml",
                 self.private_dir.join(entry).join(SKILL_FILE).display()
             ),
         ))
@@ -157,16 +157,16 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 pub fn unloadable(agent: &str, skill: &ResolvedSkill, native_dirs: &[PathBuf]) -> Error {
     Error::refused(
         format!(
-            "{agent} 加载不到 skill {}（{}）：{agent} 只会发现 {} 里的 skill",
+            "{agent} cannot load skill {} ({}): {agent} only discovers skills in {}",
             skill.name,
             skill.dir.display(),
             native_dirs
                 .iter()
                 .map(|d| d.display().to_string())
                 .collect::<Vec<_>>()
-                .join("、")
+                .join(", ")
         ),
-        "把这个 skill 放进上面的目录（例如用 skillshare 同步到 ~/.agents/skills），或从 profile.toml 的 skills / 员工私有 skills/ 里去掉它，或把员工换成 pi / claude",
+        "put this skill into one of the directories above (e.g. sync it to ~/.agents/skills with skillshare), or remove it from skills in profile.toml / the staff-private skills/, or switch the staff to pi / claude",
     )
 }
 
@@ -174,12 +174,12 @@ pub fn unloadable(agent: &str, skill: &ResolvedSkill, native_dirs: &[PathBuf]) -
 pub fn shadowed_message(skill: &ResolvedSkill, native: &Path) -> (String, String) {
     (
         format!(
-            "skill {}（{}）与 agent 自带的同名 skill（{}）重名，agent 只会用后者",
+            "skill {} ({}) has the same name as a skill bundled with the agent ({}), the agent only uses the latter",
             skill.name,
             skill.dir.display(),
             native.display()
         ),
-        "给员工的 skill 改个名字，或删掉它直接用 agent 自带的那份".to_owned(),
+        "rename the staff skill, or delete it and use the agent's bundled copy".to_owned(),
     )
 }
 
@@ -193,9 +193,9 @@ pub fn default_paths(user_home: &Path) -> Vec<PathBuf> {
 fn resolved(entry: &str, dir: &Path) -> Result<ResolvedSkill> {
     if !dir.join(SKILL_FILE).is_file() {
         return Err(Error::not_found(
-            format!("skill 目录 {} 缺少 {SKILL_FILE}", dir.display()),
+            format!("skill directory {} is missing {SKILL_FILE}", dir.display()),
             format!(
-                "在 {} 里放一个 {SKILL_FILE}，或从 profile.toml 的 skills 里删除这一项",
+                "put a {SKILL_FILE} into {}, or remove this entry from skills in profile.toml",
                 dir.display()
             ),
         ));
@@ -215,18 +215,12 @@ fn private_skills(dir: &Path) -> Result<Vec<ResolvedSkill>> {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => {
-            return Err(Error::io(
-                "读取 skill 目录",
-                dir,
-                e,
-                "检查员工 skills/ 的权限",
-            ));
+            return Err(Error::io("read", dir, e, "check skills/ permissions"));
         }
     };
     let mut skills = Vec::new();
     for entry in entries {
-        let entry =
-            entry.map_err(|e| Error::io("读取 skill 目录", dir, e, "检查员工 skills/ 的权限"))?;
+        let entry = entry.map_err(|e| Error::io("read", dir, e, "check skills/ permissions"))?;
         let path = entry.path();
         if !path.is_dir() || !path.join(SKILL_FILE).is_file() {
             continue;
@@ -248,12 +242,12 @@ fn push_unique(out: &mut Vec<ResolvedSkill>, skill: ResolvedSkill) -> Result<()>
         Some(existing) if existing.dir == skill.dir => Ok(()),
         Some(existing) => Err(Error::invalid(
             format!(
-                "skill 名 {} 冲突：{} 与 {}",
+                "skill name {} conflicts: {} and {}",
                 skill.name,
                 existing.dir.display(),
                 skill.dir.display()
             ),
-            "从 profile.toml 的 skills 里删掉其中一个，或给其中一个目录改名",
+            "remove one of them from skills in profile.toml, or rename one of the directories",
         )),
         None => {
             out.push(skill);
@@ -354,7 +348,7 @@ mod tests {
         for dir in [&private, &first, &second] {
             assert!(
                 err.message().contains(&dir.display().to_string()),
-                "{} 不在 {}",
+                "{} is not in {}",
                 dir.display(),
                 err.message()
             );

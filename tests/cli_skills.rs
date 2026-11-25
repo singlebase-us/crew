@@ -79,7 +79,10 @@ fn native_skills_not_passed_again() {
         [alpha.display().to_string()]
     );
     assert!(!argv.iter().any(|a| a == "--no-skills"), "{argv:?}");
-    assert!(!stderr.contains("重名"), "{stderr}");
+    assert!(
+        !stderr.contains("has the same name as a skill bundled with the agent"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -107,7 +110,10 @@ fn shadowed_private_skill_warns_and_lint_reports() {
 
     let (argv, stderr) = dry_run(&sb);
     assert!(values_after(&argv, "--skill").is_empty(), "{argv:?}");
-    assert!(stderr.contains("重名"), "{stderr}");
+    assert!(
+        stderr.contains("has the same name as a skill bundled with the agent"),
+        "{stderr}"
+    );
     assert!(stderr.contains("\nhint: "), "{stderr}");
 
     let out = sb.run(&["lint"]);
@@ -117,7 +123,12 @@ fn shadowed_private_skill_warns_and_lint_reports() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("重名"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("has the same name as a skill bundled with the agent"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
