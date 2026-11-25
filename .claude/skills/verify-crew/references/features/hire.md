@@ -8,7 +8,7 @@
 - `hire-create` 填员工名/agent/头衔等并提交，列表里出现新员工。
 - `hire-cli` `crew hire <name> --agent … --json` 从终端招同一个人。
 - `hire-archive` 员工页“归档…”要求输入员工名确认，整目录移到 `archive/staff/<name>-<时间戳>`。
-- `hire-refuse` 名字不合法、重名、scope = project 却没给 `--project` 时拒绝（exit 1，带 `提示：`）。
+- `hire-refuse` 名字不合法、重名、scope = project 却没给 `--project` 时拒绝（exit 1，带 `hint: ` 行）。
 
 ## How to get to it (user POV)
 
@@ -26,7 +26,7 @@ Preconditions:
 - **填写并提交。** 跑 `crew-verify web fill --label '员工名' --value carol --in 'dialog[open]'`、`crew-verify web fill --label '头衔' --value '网页招聘样例' --in 'dialog[open]'`、`crew-verify web click --name '招聘' --exact --in 'dialog[open]'`。弹层关闭，toast 文本是 `已招聘 carol`，左侧列表多一行 `carol`。
 - **确认落盘。** 跑 `crew-verify cli -- staff carol --json`。`agent` 是 `pi`（弹层默认）、`title` 是 `网页招聘样例`；再跑 `crew-verify cat staff/carol/profile.toml`，文件里有 `name = "carol"`。
 - **CLI 入口。** 跑 `crew-verify cli -- hire dave --agent pi --title 'CLI 样例' --json`。退出码 0，JSON 里 `name` 是 `dave`；`crew-verify cli -- staff --json` 里出现 `dave`。
-- **拒绝路径。** 跑 `crew-verify cli -- hire Carol --agent pi`。退出码 1，stderr 里有 `提示：`（名字必须小写字母开头）。
+- **拒绝路径。** 跑 `crew-verify cli -- hire Carol --agent pi`。退出码 1，stderr 里有 `hint: ` 行（名字必须小写字母开头）。
 - **归档。** 选中 `dave` 后点“归档…”，输入名字确认：`crew-verify web click --selector '#staff .row[data-name="dave"]'`、`crew-verify web click --name '归档…' --exact`、`crew-verify web fill --selector 'dialog[open] input' --value dave`、`crew-verify web click --name '归档' --exact --in 'dialog[open]'`。toast 是 `已归档到 <CREW_HOME>/archive/staff/dave-<时间戳>`。
 - **确认归档副作用。** `crew-verify cli -- staff --json` 里没有 `dave`；`ls $(crew-verify path --crew-home)/archive/staff` 里有 `dave-<时间戳>` 目录；原 `staff/dave` 不存在。
 - **证据。** `crew-verify web shot --out hire/after-submit.png`、`crew-verify web shot --out hire/after-archive.png`，命令输出 `tee` 到 `evidence/logs/hire.log`。

@@ -9,7 +9,7 @@ lint 检查整个数据目录（profile.toml、PROFILE.md、memory.toml、交接
 - `lint-row-mark` 左栏员工行末尾的 `▲`（`title` 是 `N 个 lint 问题`）。
 - `lint-error` `/api/lint` 读取失败时徽章显示 `lint ?`（`title` 是错误与提示），点开弹层显示错误，不会静默隐藏。
 - `lint-clean` 没有任何问题时徽章与警告条都不出现（**`#lint-badge` 元素整个不存在**，不是 `hidden`）。
-- `lint-cli` `crew lint`：干净时 stdout `lint ok`、exit 0；有问题时列出问题、exit 1、每条带 `提示：`；`--json` 是数组。
+- `lint-cli` `crew lint`：干净时 stdout `lint ok`、exit 0；有问题时列出问题、exit 1、每条带 `; hint: `；`--json` 是数组。
 
 ## How to get to it (user POV)
 
@@ -28,7 +28,7 @@ Preconditions:
 - **员工警告条。** 跑 `crew-verify web click --selector '#staff .row[data-name="bob"]'` 与 `crew-verify web text --selector 'main .lint-warn'`。文本含 `▲ 这个员工有 1 个 lint 问题`、`staff/bob/profile.toml`、`reviews_to = "ghost" 指向不存在的员工`、`提示：改成现有员工名，或删除 reviews_to；用 crew staff 查看现有员工`。**不应出现 `[object HTMLDivElement]`**（这是 815db4b 之前渲染嵌套数组的旧缺陷）。
 - **切标签警告条仍在。** 跑 `crew-verify web click --role tab --name '记忆'` 后 `crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `true`。
 - **弹层列全部问题。** 跑 `crew-verify web click --selector '#lint-badge'`、`crew-verify web wait --selector 'dialog[open]'`、`crew-verify web eval --js "document.querySelector('dialog[open] h2').textContent"` → `"lint 问题 1"`；弹层里有 `打开 bob` 按钮。
-- **CLI 同一事实。** 跑 `crew-verify cli -- lint`。退出码 1，stdout 里有 `staff/bob/profile.toml` 与 `提示：`。
+- **CLI 同一事实。** 跑 `crew-verify cli -- lint`。退出码 1，stdout 里有 `staff/bob/profile.toml` 与 `; hint: `。
 - **修掉它。** 点“编辑 profile”，清空 `reviews_to`，保存：`crew-verify web click --name '编辑 profile' --exact`、`crew-verify web fill --label 'reviews_to' --value '' --in 'dialog[open]'`、`crew-verify web click --name '保存' --exact --in 'dialog[open]'`。toast 是 `profile.toml 已保存`。
 - **确认全绿。** 跑 `crew-verify web eval --js "!!document.querySelector('#lint-badge')"` → `false`；`crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `false`；`crew-verify cli -- lint` exit 0、stdout `lint ok`；`crew-verify cli -- lint --json` 是 `[]`。
 - **证据。** `crew-verify web shot --out lint/bob-warning.png`（警告条）、`crew-verify web shot --out lint/badge-dialog.png`（弹层）、`crew-verify web shot --out lint/after-fix.png`（徽章消失），并把 `crew lint` 两次的 stdout/stderr 与退出码写进 `evidence/logs/lint.log`。
