@@ -1626,6 +1626,17 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 
 真实 agent 的试点（T3.6）由用户批准、Commander 主持，作为切换前的验收门槛。
 
+### 5.5 发布前检查
+
+`make release` 之前必须这些全部 exit 0：
+
+```bash
+make check-all              # 主 crate + 前端 + Windows 交叉 clippy + 桌面外壳
+make i18n-release-check     # README.md 的英文译本不得过期（docs/i18n/README.md）
+```
+
+`i18n-release-check` 只看 `README.md`：它是安装入口，过期就不发。`docs/` 下其他文档的英文译本过期与否由 `make i18n-status` 列出，不卡发布（英文译本由用户自行更新，不影响中文原文的准确性）。
+
 ## 6. 与 Python 版的关系
 
 两个版本的命令都叫 `crew`。DESIGN 规定“切换前不要同时放进 PATH”。验证期间约定如下：
