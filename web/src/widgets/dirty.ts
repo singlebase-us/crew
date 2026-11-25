@@ -8,10 +8,20 @@
 // 不需要为了一个确认框把弹层状态抬到根组件（旧实现 web/app.js 的 confirmDiscard 也是这么做的）。
 
 import { useEffect } from "react";
+import { SOURCE_LANG, isLang, translate, type Key, type Params } from "../i18n/core";
 
-/** key → 给用户看的中文名（「PROFILE.md」「交接」）。 */
+/** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」「交接」）。 */
 const entries = new Map<string, string>();
 let unloadBound = false;
+
+/**
+ * 这个模块不是 React 组件（调用方在 App.tsx 与弹层的事件处理器里），拿不到 `useT()`；
+ * 语言由 `applyLang` 写在 `<html lang>` 上，这里按它取，取不到就用源语言。
+ */
+function text(key: Key, params?: Params): string {
+  const tag = document.documentElement.lang;
+  return translate(isLang(tag) ? tag : SOURCE_LANG, key, params);
+}
 
 function bindUnload(): void {
   if (unloadBound) return;
@@ -56,5 +66,7 @@ export function hasDirty(): boolean {
 export async function confirmDiscard(): Promise<boolean> {
   const labels = dirtyLabels();
   if (labels.length === 0) return true;
-  return window.confirm(`${labels.join("、")} 有未保存的修改，确定放弃吗？`);
+  return window.confirm(
+    text("docs.discard_confirm", { labels: labels.join(text("common.list_separator")) }),
+  );
 }

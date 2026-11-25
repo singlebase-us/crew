@@ -8,6 +8,8 @@ import { explain } from "../api/client";
 import { api } from "../api/endpoints";
 import type { LogRecord } from "../api/types";
 import { useAsync } from "../hooks";
+import { useT } from "../i18n/I18nProvider";
+import type { Key } from "../i18n/core";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 
@@ -21,11 +23,11 @@ export interface LogTabProps {
 /** 与旧实现一致：只取最近 50 条。 */
 const LOG_LIMIT = 50;
 
-const ACTION_LABEL: Record<LogRecord["action"], string> = {
-  add: "新增",
-  update: "修改",
-  retire: "退役",
-  undo: "撤销",
+const ACTION_LABEL: Record<LogRecord["action"], Key> = {
+  add: "memory.log_action_add",
+  update: "memory.log_action_update",
+  retire: "memory.log_action_retire",
+  undo: "memory.log_action_undo",
 };
 
 function stamp(ts: string): string {
@@ -33,6 +35,7 @@ function stamp(ts: string): string {
 }
 
 export function LogTab({ name, onChanged }: LogTabProps) {
+  const t = useT();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const log = useAsync((signal) => api.memory.log(name, LOG_LIMIT, signal), `memory-log:${name}`);
@@ -42,40 +45,48 @@ export function LogTab({ name, onChanged }: LogTabProps) {
 
   const undo = async (row: LogRecord) => {
     const ok = await confirm({
-      title: "撤销这次修改",
-      message: `撤销 ${ACTION_LABEL[row.action]} ${row.id}（${row.op}）？`,
-      okLabel: "撤销",
+      title: t("memory.undo_confirm_title"),
+      message: t("memory.undo_confirm_message", {
+        action: t(ACTION_LABEL[row.action]),
+        id: row.id,
+        op: row.op,
+      }),
+      okLabel: t("memory.undo_btn"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.memory.undo(name, row.op);
-      toast({ text: `已撤销 ${row.op}` });
+      toast({ text: t("memory.undo_done", { op: row.op }) });
       log.reload();
       onChanged?.();
     } catch (err) {
       const info = explain(err);
-      setFailure(info.hint === "" ? info.message : `${info.message}（提示：${info.hint}）`);
+      setFailure(
+        info.hint === ""
+          ? info.message
+          : t("common.error_with_hint", { message: info.message, hint: info.hint }),
+      );
     }
   };
 
   if (log.error !== null) return <p className="finding err">{log.error}</p>;
-  if (log.loading && log.data === null) return <p className="muted">加载中…</p>;
+  if (log.loading && log.data === null) return <p className="muted">{t("common.loading")}</p>;
 
   return (
     <>
       {rows.length === 0 ? (
-        <p className="muted">还没有记忆变更。</p>
+        <p className="muted">{t("memory.log_empty")}</p>
       ) : (
         <>
-          <p className="muted">{`最近 ${LOG_LIMIT} 条，新的在上。撤销会生成一条新的日志记录。`}</p>
+          <p className="muted">{t("memory.log_recent", { limit: LOG_LIMIT })}</p>
           <table>
             <thead>
               <tr>
-                <th>时间</th>
-                <th>谁</th>
-                <th>操作</th>
-                <th>内容</th>
+                <th>{t("memory.col_time")}</th>
+                <th>{t("memory.col_by")}</th>
+                <th>{t("memory.col_action")}</th>
+                <th>{t("memory.col_text")}</th>
                 <th />
               </tr>
             </thead>
@@ -85,20 +96,20 @@ export function LogTab({ name, onChanged }: LogTabProps) {
                   <td className="mono faint tags">{stamp(row.ts)}</td>
                   <td className="mono">{row.by}</td>
                   <td className="mono tags">
-                    {ACTION_LABEL[row.action]} <span className="faint">{row.id}</span>
+                    {t(ACTION_LABEL[row.action])} <span className="faint">{row.id}</span>
                   </td>
                   <td>
                     {(row.after ?? row.before)?.text ?? ""}
                     {row.undo_of === null ? null : (
-                      <div className="faint mono">{`撤销 ${row.undo_of}`}</div>
+                      <div className="faint mono">{t("memory.undo_of", { op: row.undo_of })}</div>
                     )}
                   </td>
                   <td className="tags">
                     {row.undone ? (
-                      <span className="faint">已撤销</span>
+                      <span className="faint">{t("memory.undone")}</span>
                     ) : (
                       <button type="button" className="link" onClick={() => void undo(row)}>
-                        撤销
+                        {t("memory.undo_btn")}
                       </button>
                     )}
                   </td>
@@ -111,11 +122,11 @@ export function LogTab({ name, onChanged }: LogTabProps) {
 
       {failure === null ? null : (
         <Modal
-          title="撤销失败"
+          title={t("memory.undo_failed_title")}
           onClose={() => setFailure(null)}
           actions={
             <button type="button" className="btn primary" onClick={() => setFailure(null)}>
-              知道了
+              {t("common.got_it_btn")}
             </button>
           }
         >

@@ -8,6 +8,7 @@ import { HttpError, explain } from "../api/client";
 import { api } from "../api/endpoints";
 import type { MemoryRow, Meta, NewMemory } from "../api/types";
 import { useAsync } from "../hooks";
+import { useT, type TFn } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { useDirty } from "../widgets/dirty";
@@ -37,6 +38,7 @@ interface Notice {
 }
 
 export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
+  const t = useT();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const memory = useAsync((signal) => api.memory.list(name, signal), `memory:${name}`);
@@ -65,7 +67,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   // 编辑弹层里的改动也要能挡住切员工（档案编辑器在 DocPane 里自己登记）。
   useDirty(
     `memory:${name}:${editing === null ? "" : editing.id}`,
-    editing === null ? "记忆" : `记忆 ${editing.id}`,
+    editing === null ? t("memory.dirty_label") : t("memory.dirty_label_id", { id: editing.id }),
     editing !== null && editText !== editing.base,
   );
 
@@ -76,20 +78,22 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const describe = (err: unknown): string => {
     const info = explain(err);
-    return info.hint === "" ? info.message : `${info.message}（提示：${info.hint}）`;
+    return info.hint === ""
+      ? info.message
+      : t("common.error_with_hint", { message: info.message, hint: info.hint });
   };
 
   const conflictNotice = (title: string, err: HttpError): Notice => ({
     title,
     message: err.message,
-    hint: "重新载入后再改。",
+    hint: t("memory.conflict_hint"),
     reload: true,
   });
 
   const add = async () => {
     const trimmed = text.trim();
     if (trimmed === "") {
-      setMsg("先写一句话，再点「添加」。");
+      setMsg(t("memory.add_empty"));
       return;
     }
     const body: NewMemory = { text: trimmed };
@@ -99,7 +103,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     if (pinned) body.pinned = true;
     try {
       const reply = await api.memory.add(name, body);
-      toast({ text: `已新增记忆 ${reply.data.id}` });
+      toast({ text: t("memory.add_done", { id: reply.data.id }) });
       setText("");
       setUntil("");
       setSource("");
@@ -122,19 +126,19 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     if (editing === null) return;
     const trimmed = editText.trim();
     if (trimmed === "") {
-      setEditMsg("内容不能为空；想删掉就用「退役」。");
+      setEditMsg(t("memory.edit_empty"));
       return;
     }
     try {
       await api.memory.update(name, editing.id, trimmed, editing.base);
-      toast({ text: `已修改记忆 ${editing.id}` });
+      toast({ text: t("memory.edit_done", { id: editing.id }) });
       setEditing(null);
       setMsg(null);
       refresh();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
         setEditing(null);
-        setNotice(conflictNotice("记忆已被别处修改", err));
+        setNotice(conflictNotice(t("memory.conflict_title"), err));
         return;
       }
       setEditMsg(describe(err));
@@ -143,23 +147,28 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const retire = async (row: MemoryRow) => {
     const ok = await confirm({
-      title: `退役记忆 ${row.id}`,
-      message: `「${row.text}」会从记忆里删掉；日志保留原文，可以在「日志」里撤销。`,
-      okLabel: "退役",
+      title: t("memory.retire_confirm_title", { id: row.id }),
+      message: t("memory.retire_confirm_message", { text: row.text }),
+      okLabel: t("memory.retire_btn"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.memory.retire(name, row.id, row.text);
-      toast({ text: `已退役记忆 ${row.id}` });
+      toast({ text: t("memory.retire_done", { id: row.id }) });
       setMsg(null);
       refresh();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setNotice(conflictNotice("记忆已被别处修改", err));
+        setNotice(conflictNotice(t("memory.conflict_title"), err));
         return;
       }
-      setNotice({ title: "退役失败", message: describe(err), hint: "", reload: false });
+      setNotice({
+        title: t("memory.retire_failed_title"),
+        message: describe(err),
+        hint: "",
+        reload: false,
+      });
     }
   };
 
@@ -173,7 +182,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
         if (reload) memory.reload();
       }}
     >
-      {notice?.reload === true ? "重新载入" : "知道了"}
+      {notice?.reload === true ? t("common.reload_btn") : t("common.got_it_btn")}
     </button>
   );
 
@@ -185,8 +194,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             className="text"
             type="text"
             value={text}
-            placeholder="一句话：跨任务仍成立、能改变以后做法的经验"
-            aria-label="新的记忆"
+            placeholder={t("memory.add_placeholder")}
+            aria-label={t("memory.add_aria")}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -195,11 +204,16 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
               }
             }}
           />
-          <span className={addOver ? "count over" : "count"} title={addOver ? `超过单条上限 ${limits.entry} 字，保存会被拒绝` : undefined}>
+          <span
+            className={addOver ? "count over" : "count"}
+            title={
+              addOver ? t("memory.over_entry_limit", { limit: limits.entry }) : undefined
+            }
+          >
             {`${chars(text.trim())} / ${limits.entry}`}
           </span>
           <button type="button" className="btn primary" onClick={() => void add()}>
-            添加
+            {t("memory.add_btn")}
           </button>
         </div>
         <div className="line opts">
@@ -209,10 +223,10 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
               checked={onlyProject}
               onChange={(event) => setOnlyProject(event.target.checked)}
             />{" "}
-            只在当前项目注入
+            {t("memory.only_project_label")}
           </label>
           <label>
-            到期{" "}
+            {t("memory.until_label")}{" "}
             <input
               className="text short"
               type="date"
@@ -224,8 +238,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             className="text short"
             type="text"
             value={source}
-            placeholder="来源（可选）"
-            aria-label="来源"
+            placeholder={t("memory.source_placeholder")}
+            aria-label={t("memory.source_aria")}
             onChange={(event) => setSource(event.target.value)}
           />
           <label>
@@ -238,8 +252,13 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           </label>
         </div>
         <div className={full ? "faint over" : "faint"}>
-          {`共 ${rows.length} / ${limits.entries} 条，${used} / ${limits.total} 字`}
-          {full ? "：已到上限，先退役旧条目再加" : ""}
+          {t("memory.usage", {
+            entries: rows.length,
+            maxEntries: limits.entries,
+            chars: used,
+            maxChars: limits.total,
+          })}
+          {full ? t("memory.full_suffix") : ""}
         </div>
         <div id="mem-msg">
           {msg === null ? null : <p className="finding err">{msg}</p>}
@@ -248,15 +267,15 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       </div>
 
       {memory.loading && rows.length === 0 ? (
-        <p className="muted">加载中…</p>
+        <p className="muted">{t("common.loading")}</p>
       ) : rows.length === 0 ? (
-        <p className="muted">没有记忆条目。</p>
+        <p className="muted">{t("memory.empty")}</p>
       ) : (
         <table>
           <thead>
             <tr>
               <th>id</th>
-              <th>内容</th>
+              <th>{t("memory.col_text")}</th>
               <th />
               <th />
             </tr>
@@ -269,16 +288,16 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
                   {row.text}
                   {row.source === "" ? null : <div className="faint">{row.source}</div>}
                   {row.project === null ? null : (
-                    <div className="mono faint">{`项目 ${row.project}`}</div>
+                    <div className="mono faint">{t("memory.project_tag", { project: row.project })}</div>
                   )}
                 </td>
-                <td className="faint tags">{memoryTags(row)}</td>
+                <td className="faint tags">{memoryTags(row, t)}</td>
                 <td className="tags">
                   <button type="button" className="link" onClick={() => startEdit(row)}>
-                    编辑
+                    {t("memory.edit_btn")}
                   </button>{" "}
                   <button type="button" className="link danger" onClick={() => void retire(row)}>
-                    退役
+                    {t("memory.retire_btn")}
                   </button>
                 </td>
               </tr>
@@ -289,22 +308,22 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
       {editing !== null ? (
         <Modal
-          title={`编辑记忆 ${editing.id}`}
+          title={t("memory.edit_title", { id: editing.id })}
           onClose={() => setEditing(null)}
           actions={
             <>
               <button type="button" className="btn" onClick={() => setEditing(null)}>
-                取消
+                {t("common.cancel_btn")}
               </button>
               <button type="button" className="btn primary" onClick={() => void saveEdit()}>
-                保存
+                {t("common.save_btn")}
               </button>
             </>
           }
         >
           <div className="field">
             <label className="lbl" htmlFor="memory-edit">
-              记忆内容
+              {t("memory.edit_label")}
             </label>
             <input
               id="memory-edit"
@@ -329,7 +348,12 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       {notice === null ? null : (
         <Modal title={notice.title} onClose={() => setNotice(null)} actions={dialogActions}>
           <p className="finding err">{notice.message}</p>
-          {notice.hint === "" ? null : <p className="finding hint">提示：{notice.hint}</p>}
+          {notice.hint === "" ? null : (
+            <p className="finding hint">
+              {t("common.hint_label")}
+              {notice.hint}
+            </p>
+          )}
         </Modal>
       )}
 
@@ -339,10 +363,10 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 }
 
 /** 「pinned · 到 2026-01-01 · 本目录不注入」这一栏。 */
-function memoryTags(row: MemoryRow): string {
+function memoryTags(row: MemoryRow, t: TFn): string {
   const tags: string[] = [];
   if (row.pinned) tags.push("pinned");
-  if (row.until !== null) tags.push(`到 ${row.until}`);
-  if (!row.injected) tags.push("本目录不注入");
+  if (row.until !== null) tags.push(t("memory.tag_until", { until: row.until }));
+  if (!row.injected) tags.push(t("memory.tag_not_injected"));
   return tags.join(" · ");
 }

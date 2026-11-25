@@ -1,6 +1,8 @@
 // 409 冲突弹层里的逐行差异（旧实现 web/app.js 的 diffLines / foldContext，
 // 行为与 PLAN §4.9 的「查看差异」一致）。
 
+import type { TFn } from "../i18n/I18nProvider";
+
 /** `" "` 相同、`"-"` 只在磁盘版本里有、`"+"` 只在本地版本里有、`"⋯"` 被折起来的相同行。 */
 export type DiffRow = [" " | "-" | "+" | "⋯", string];
 
@@ -48,7 +50,7 @@ export function diffLines(before: string, after: string): DiffRow[] {
  * 只保留改动行前后各 `context` 行，中间连续的相同行折成一行「省略 N 行相同内容」，
  * 免得几十行相同的档案把差异淹掉。
  */
-export function foldContext(rows: DiffRow[], context = 3): DiffRow[] {
+export function foldContext(rows: DiffRow[], context: number, t: TFn): DiffRow[] {
   const keep: boolean[] = rows.map(() => false);
   rows.forEach((row, index) => {
     if (row[0] === " ") return;
@@ -61,7 +63,7 @@ export function foldContext(rows: DiffRow[], context = 3): DiffRow[] {
   rows.forEach((row, index) => {
     if (keep[index] === true) {
       if (folded > 0) {
-        out.push(["⋯", `省略 ${folded} 行相同内容`]);
+        out.push(["⋯", t("docs.diff_folded", { count: folded })]);
         folded = 0;
       }
       out.push(row);
@@ -69,6 +71,6 @@ export function foldContext(rows: DiffRow[], context = 3): DiffRow[] {
     }
     folded += 1;
   });
-  if (folded > 0) out.push(["⋯", `省略 ${folded} 行相同内容`]);
+  if (folded > 0) out.push(["⋯", t("docs.diff_folded", { count: folded })]);
   return out;
 }
