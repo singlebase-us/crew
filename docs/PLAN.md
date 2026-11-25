@@ -111,6 +111,8 @@ cli / mcp / serve  →  run, lint, prompt  →  agent, hc, profile, memory, meml
 | `typescript` 7.0.2（Apache-2.0）、`@types/react` 19.3.0、`@types/react-dom` 19.3.0 | 新增 | `tsc --noEmit` 严格模式检查（`make web-check`、`make check`）。`/api/*` 的响应类型是三个前端并行开发时的契约：谁改了字段，别人的 `tsc` 立刻报错 | 纯 JS + JSDoc：接口类型写不全，改字段名和可选性时不会报错；flow：生态已停 |
 | CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
 
+协作图（§4.16、§4.17）不新增 npm 包，也不新增 crate：SVG 由 React 直接画，不用 d3 / react-flow / cytoscape（理由见 §4.16「依赖」）；会话 JSON 用已有的 `serde_json`，shell 切词手写（理由见 §4.17）。从 agent-flow（MIT）移植的代码放在 `web/src/flow/ported/`，许可声明由 `licenses()` 一并写进 `web/LICENSES.txt`（§4.16）。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
+
 **前端构建规则**（§4.14 有完整流程）：
 
 - pnpm 项目在仓库根：`package.json`、`pnpm-lock.yaml` 入库，`packageManager` 字段锁 pnpm 版本。`node_modules/`、`web/dist/`、`desktop/ui/dist/` 一律不入库（`.gitignore`），做法同 cc-switch / clash-verge。
@@ -316,6 +318,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | D1 | `desktop/` Tauri 外壳：本机模式 + WSL 模式（§4.12） | S1；Windows 本机模式还依赖 W1 | Linux / WSL 模式现在就能做 |
 | ~~SK~~ | 安装 crew 自带的 skill（§4.13，DESIGN 第 18 条）：**已撤销**（用户 2026-11-24 决定，skill 由用户自行安装） | — | — |
 | RV | `crew revive`：机器 / WSL 重启后把员工接回原会话（§4.15） | P3 | 与其他阶段独立 |
+| FL1 | 网页「协作图」第一期：专用接口 `/api/flow/graph`（FL1a，senior-be）+ 页面画父子、状态与高亮路径（FL1b fe-dev、FL1c ui-designer）（§4.16，DESIGN 第 20 条） | §4.14 | FL1a 先合并；FL1b 可同时开工 |
+| FL2 | `/api/flow/activity`：只读 agent 会话文件，给出消息连线与活动日志（§4.17） | RV（复用会话定位）；FL1a 的 `flow::node_set` | 解析部分与 FL1 并行；前端遇 404 退回第一期 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
 
@@ -562,6 +566,8 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 | `/api/staff/<name>/handoff` | 当前项目交接文件原文（含头部行），`text/markdown`；没有交接时 404 | — |
 | `/api/lint` | lint 结果 | `crew lint --json` |
 | `/api/instances` | 在岗实例，`hc ls --json --label crew=1` 的原样输出（经 `src/hc.rs`）；S2 起另加 `tree` 字段，见 §4.8 | — |
+| `/api/flow/graph` | 协作图的节点：地址、父子、状态、员工、头衔、配置的模型、`others`（FL1，§4.16） | —（网页专用） |
+| `/api/flow/activity` | 协作图的消息连线、活动日志与会话解析状态（FL2，§4.17）；只读会话文件，不取正文 | —（网页专用） |
 
 员工不在当前项目可用时，单员工接口和 `crew staff <name>` 一样按不存在处理（404）。错误响应统一为 `{"error": "…", "hint": "…"}`，状态码按 `ErrorKind` 映射：`NotFound` 404，`Invalid` / `Usage` 400（如员工名不合法），`Refused` 409（如交接头部与项目不符），`External` 502（hc 失败），`Io` / `Busy` 500。
 
@@ -1087,6 +1093,451 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 
 - codex `resume --last -- <msg>` 里的 `<msg>` 是否被当成提示（而不是会话名）未实测（本机只验证了参数能解析）；codex 找不到会话的情况本来就少（它在上岗后几秒内就写会话文件）。
 - 真实 claude、codex 的恢复未实测（要花钱调模型），只用假 agent 断言 argv。
+
+### 4.16 FL1：协作图第一期（专用接口 `/api/flow/graph` + 页面）
+
+用户 2026-11-25 提出需求：在网页里看到「谁派给谁、谁在干活」，参考 herdr mod agent-flow（MarcozVD/herdr-agent-flow，MIT，commit `1201a7c`）。分两期并行推进（DESIGN 第 20 条）：
+
+- 第一期新增协作图专用的只读接口 `GET /api/flow/graph`，再做页面，画父子关系和状态。
+- 第二期（§4.17）新增同族接口 `GET /api/flow/activity`，画消息连线和活动日志。
+
+用户拍板（2026-11-25）：模型等节点字段由**一个专用接口一次给齐**。不逐个请求 `/api/staff/<name>`，也不改 `crew staff --json`。所以第一期也有 Rust 改动。
+
+#### 分工与合并顺序
+
+| 子任务 | 内容 | 谁 | 依赖 |
+|---|---|---|---|
+| FL1a | `src/flow.rs` 的 `graph`、`src/agent/mod.rs` 的 `AgentKind::from_hc_agent`、`/api/flow/graph` 路由与测试 | senior-be | — |
+| FL1b | 页面骨架、数据 hook、`model.ts`、`ported/shapes.ts`、`make web-test` 与前端单元测试 | fe-dev（本次用 claude-opus-5-5 + `--thinking high`） | 按下面的 JSON 先写类型，可以和 FL1a 同时开工；**FL1a 先合并** |
+| FL1c | 视觉层：`web/src/flow/view/*`，`app.css` 的 flow 段与 `--flow-*` token | ui-designer | FL1b 的骨架提交 |
+| 评审 | FL1b、FL1c 由 senior-fe 评审；FL1a 由 architect 复核接口是否与本节一致 | senior-fe、architect | — |
+
+为什么 graph 和 activity 拆成两个接口，而不是让 `/api/flow` 先只返回节点、第二期再往里加字段：
+
+- 两者成本不同。graph 只调 hc、读 profile，3 秒轮询一次也很便宜；activity 要读会话文件，有字节上限（§4.17），5 秒轮询一次。
+- 失败互不牵连。读会话出错时，图照常画。
+- 两期在后端改的函数不重叠。前端拿到 `/api/flow/activity` 的 404 时就不画连线和日志，所以 FL2 合并前后页面都能用。
+
+两个接口同族（前缀都是 `/api/flow/`），节点集合由同一个函数 `flow::node_set` 算出，地址可以直接对上。
+
+#### 接口：`GET /api/flow/graph`
+
+无参数。和其他接口一样，先过 `serve::guard`（校验 token、Host、Origin）。没有对应的 CLI 命令，这一点和 `/api/instances` 相同；它是网页专用的视图，结构变化按接口变更处理。
+
+```json
+{
+  "generated_ms": 1764036000000,
+  "nodes": [
+    {"address": "t12j", "kind": "root", "parent": null, "present": true, "cycle": false,
+     "name": null, "where": "crew-rs / Leader", "agent": "pi", "state": "live", "status": "done",
+     "staff": null, "title": null, "model": null},
+    {"address": "t14m", "kind": "staff", "parent": "t12j", "present": true, "cycle": false,
+     "name": "architect-agent-flow", "where": "crew-rs / 2", "agent": "pi", "state": "live", "status": "working",
+     "staff": "architect", "title": "架构师", "model": "claude-opus-5-5"}
+  ],
+  "others": [
+    {"address": "t20a", "parent": "t14m", "kind": "terminal", "name": "dev-server", "agent": null, "state": "live", "where": "crew-rs / 3"},
+    {"address": "t21b", "parent": "t14m", "kind": "agent_not_crew", "name": null, "agent": "claude", "state": "live", "where": "crew-rs / 4"}
+  ]
+}
+```
+
+**`nodes`**：由 `instances::list()`（§4.8，即 `/api/instances` 的同一份数据）展平而来，父子关系、组头、`present` 和防环都复用 `instances::tree`，不重写。
+
+- `kind = "staff"`：`terminals` 里的每个 crew 实例，也就是带 label `crew=1` 的终端。`parent` 是它在树上的父节点地址。环被断开的节点，或没有父节点的节点，`parent` 为 `null`、`cycle` 照 §4.8 填。
+- `kind = "root"`：`tree[].parent` 中地址非空的组头，例如 Commander 这类不是 crew 启动的终端。`parent` 为 `null`；`staff`、`title`、`model` 为 `null`。`present: false` 时，除 `address` 以外的终端字段都是 `null`。
+- `name`、`where`、`agent`、`state`、`status` 是 hc 的原样值。`status` 不做归一：前端把 `working`、`blocked`、`done`、`idle` 以外的值和 `null` 都按 `idle` 画（`model.ts`）。
+- `staff`：取自 hc label `crew.staff`（`hc::get_terminal`，`src/hc.rs:242`），不再按实例名推断。hc 不会改已有终端的 label，所以按地址缓存在 `crew serve` 进程内存里，终端从 `hc ls` 消失后删除缓存；`hc get` 失败的不缓存，下次请求重试，这次 `staff`、`title`、`model` 为 `null`。
+- `title`、`model`：用 `Profile::load_all(home)` 按员工名查找。**不按当前项目的 scope 过滤**，因为实例在岗就说明它在某个项目里启动过。`model` 是 profile 配置的模型；profile 里没写（用 agent 默认模型）或员工已归档时为 `null`。第二期 activity 会给出会话里实际在用的模型，前端优先显示那个（§4.17）。profile 每次请求都重新读：文件只有几十个且都很小，读完就能看到刚改的头衔。
+
+**`others`**：挂在节点下、本身不是节点的终端，只列 `hc ls --json --all` 里 `parent` 是某个节点、并且 `state = live` 的终端。不读这些终端的会话。
+
+- `kind = "agent_not_crew"`：`AgentKind::from_hc_agent(agent)` 能识别为 pi、claude 或 codex，但这个终端没有 `crew=1`。按用户规定（DESIGN 第 3 条），员工一律经 `crew run` 上岗，所以这是**违规提示**，不是正常形态。界面标「非 crew 启动」，并用 blocked 色加字形显示。
+- `kind = "terminal"`：其余终端，例如 dev server、构建任务。
+- `hc ls --json --all` 失败时，`others` 为 `null`（表示未知），组头的 `present` 也是 `null`（同 §4.8），`nodes` 照常返回。
+
+**错误**：`hc ls --json --label crew=1` 失败时，返回 502 和 `{"error","hint"}`，与 `/api/instances` 相同。
+
+**兼容矩阵**：
+
+- `/api/instances`、`/api/staff`、`/api/staff/<name>`、`crew staff --json` 都**不变**。
+- 左栏仍然轮询 `/api/instances`，`web/src/shell/Instances.tsx` 的 `staffOfInstance` 不动。
+- `/api/flow/graph` 只有协作图页一个调用方，没有旧数据要兼容，也不需要灰度。
+- 回滚：去掉路由，协作图页显示接口错误，其他页面不受影响。
+
+**代码归属**：
+
+| 位置 | 内容 |
+|---|---|
+| `src/agent/mod.rs` | `AgentKind::from_hc_agent(&str) -> Option<AgentKind>`，agent 名只出现在 `src/agent/` |
+| `src/flow.rs` | `pub fn node_set(instances: &Value) -> Vec<NodeRef>` 和 `pub fn graph(instances: &Value, all: Option<&Value>, labels: &mut LabelCache, profiles: &[Profile]) -> Value`，纯组装，不调 hc |
+| `src/serve/mod.rs` | `(Get, "/api/flow/graph")`：调 `instances::list()` 和 `hc::list_all_terminals()`，按需调 `hc::get_terminal` 补齐 `LabelCache`，然后调 `flow::graph`，只做路由 |
+
+#### 页面
+
+**节点**：`nodes` 里的每一项。普通终端和 `agent_not_crew` 列在图下方的 `#flow-others`，不进图。
+
+**布局**（纯计算，同样的输入得到同样的输出，不用随机数）：
+
+- **树**：一层一列，父节点在子节点左边，纵向位置居于子节点中间。移植 agent-flow `shapes.js` 的 `tree`。
+- **阶段**：每个团队（根下面的一棵子树）占一条泳道，各列依次是根、团队负责人、按工作流先后排开的成员。移植 `shapes.js` 的 `stages`：列号 = `max(2 + 步骤号, 父的列 + 1)`。步骤号由不经过根的消息连线算出，回头的消息算作环，不推进列号。第一期没有消息连线，所有成员的步骤号都是 0，于是退化为每队一条泳道、成员排成一列；第二期接上 activity 的 `edges` 后，会自动按先后分列。
+- 不移植 `radial`、`organic` 和自动选形（`choose`）。切换按钮默认选「树」，选择存进 `localStorage`，键名 `crew.flow.layout`。
+
+**交互**：
+
+- 点 `kind = staff` 的节点，跳到 `#staff/<staff>`。根节点不跳转，悬停时显示 `where` 和地址。
+- 高亮：从 `status = working` 的节点所在的根，到它自己的整条父链（节点和边都算），加上 `lit` 类；多个节点在工作时取并集。
+- 路由 `#flow`：`web/src/hooks.ts` 的 `Route` 加一项 `{ kind: "flow" }`，`parseHash`、`routeHash` 同步修改；顶栏加入口。
+- 只在 `#flow` 页、并且 `document.visibilityState = "visible"` 时，每 3 秒请求一次 `/api/flow/graph`，请求在途时跳过下一次（同 `App.tsx` 的 `instancesInFlight`）。
+- 第二期的消息连线、活动日志、`≈` 标记、「⚠ 格式已变化」的位置在第一期就留好，先显示空状态。
+
+#### 前端代码结构
+
+在 §4.14 的约定之上：
+
+| 路径 | 内容 | 谁写 |
+|---|---|---|
+| `web/src/pages/FlowPage.tsx` | 页面骨架：布局切换，图、活动日志、其他终端三块，加载与错误状态 | fe-dev |
+| `web/src/flow/useFlow.ts` | 数据 hook：轮询 `/api/flow/graph`（3 秒）和 `/api/flow/activity`（5 秒，§4.17），合并成 `FlowGraph` | fe-dev |
+| `web/src/flow/model.ts` | 纯计算：`FlowGraph` 类型（数据层和视觉层之间唯一的契约）、状态归一与排序（blocked → working → done → idle，同 agent-flow）、高亮路径、连线新旧分档 | fe-dev |
+| `web/src/flow/ported/shapes.ts`、`LICENSE`、`ORIGIN` | 从 `shapes.js` 移植的 `tree`、`stages` 及辅助函数，纯几何，输出节点坐标和画布尺寸 | fe-dev |
+| `web/src/flow/model.test.ts`、`web/src/flow/shapes.test.ts` | `node --test` 单元测试（见「验收」）。测试是新写的，不放进 `ported/` | fe-dev |
+| `web/src/flow/view/*.tsx` | 视觉层：SVG 节点、连线、图例、活动日志条目、`≈`、「⚠ 格式已变化」「非 crew 启动」标记、动效 | ui-designer |
+| `web/src/app.css` 的 `/* == flow == */` 段，以及 `:root` 里的 `--flow-*` 变量 | 协作图的样式与配色 token | ui-designer |
+| `web/src/api/types.ts`、`endpoints.ts`、`hooks.ts`、`shell/*`、`App.tsx` | 共享文件：`FlowGraphReply`、`FlowActivityReply` 类型，`api.flowGraph()`、`api.flowActivity()`，`#flow` 路由，顶栏入口 | fe-dev |
+| `Makefile`、`tsconfig.json`、`AGENTS.md` 的「格式与静态检查」 | 新增 `web-test` 目标并放进 `check`；`tsconfig.json` 开 `allowImportingTsExtensions`；AGENTS.md 的检查清单加上 `make web-test` | fe-dev（AGENTS.md 由 Commander 确认） |
+
+- **依赖方向**：
+  - `view/*` 只接收 props（`FlowGraph` 和布局结果），不发请求，不 import `useFlow`。
+  - `model.ts` 和 `ported/` 不 import React，不碰 DOM。
+  - 改 `FlowGraph` 的字段要 fe-dev 和 ui-designer 都同意，并由 senior-fe 评审。
+  - 检查：`git grep -nE "from \"(react|\.\./view)" -- web/src/flow/model.ts web/src/flow/ported/` 无输出；`git grep -n useFlow -- web/src/flow/view/` 无输出。
+- **给 `node --test` 的约束**：
+  - `model.ts`、`ported/*.ts` 及其测试之间互相 import 时写 `.ts` 后缀（例如 `import { tree } from "./ported/shapes.ts"`）。
+  - 从 `web/src/flow/` 以外只能 `import type`，例如 `import type { FlowGraphReply } from "../api/types"`。`verbatimModuleSyntax` 保证这类 import 会被整行擦掉。
+  - 只用可擦除的类型语法（不用 `enum`、`namespace`、参数属性）。
+  - 违反任何一条，`make web-test` 都会在 Node 加载模块时失败，这就是机械检查。
+  - 不在 tsconfig 里全局开 `erasableSyntaxOnly`：`web/src/editor/livepreview.ts` 用了参数属性，开了以后 tsc 报 6 处 TS1294（本机已实测）。
+- **共享文件**：
+  - ui-designer 只改 `view/` 和 `app.css` 的 flow 段；新加的 token 一律用 `--flow-` 前缀。
+  - 需要改共享文件时，ui-designer 告诉 fe-dev，由 fe-dev 改。
+  - 两人都要改 `FlowPage.tsx` 时，fe-dev 先提交骨架，ui-designer 在骨架之上只替换视觉组件。
+- **CSP 不放宽**：
+  - 坐标、尺寸、路径一律用 SVG 属性（`x`、`y`、`transform`、`d`），不用 `style={{}}`（§4.14 规定它只能放 CSS 变量）。
+  - 动效只用 `app.css` 里的 CSS transition 和 animation，`prefers-reduced-motion: reduce` 时关掉（审美基线方向 A：120ms）。
+  - 不用 `innerHTML`，不加内联脚本，不拆 chunk。
+- **颜色**沿用审美基线：working `#58A6FF`、idle `#8B949E`、blocked `#F0883E`、done `#3FB950`。状态色一定和字形一起出现，不能只靠颜色区分；暗、亮两套主题都要有。具体 token 由 ui-designer 定，写在 `app.css` 里。
+
+#### 移植代码的许可（MIT）
+
+- 从 agent-flow 复制或改写的代码只放在 `web/src/flow/ported/`，其他文件一律从头写，不复制。
+- 同目录放两个文件：
+  - `LICENSE`：agent-flow 仓库 `LICENSE` 原文，含 `Copyright (c) 2026 MarcozVD`；
+  - `ORIGIN`：一行，`herdr-agent-flow@1201a7c（MIT）https://github.com/MarcozVD/herdr-agent-flow`。
+
+  每个移植文件的第一行注释写明来源文件和 commit。
+- 打包器会删掉注释，而 `web/LICENSES.txt` 现在只收 `node_modules/` 里的包（`web/vite.config.ts` 的 `licenses()`）。改法：
+  - `licenses()` 另外收集产物里路径含 `/web/src/`、且所在目录有 `ORIGIN` 的模块；
+  - 每个这样的目录写一段 `==== herdr-agent-flow@1201a7c（MIT）====`，后面接同目录 `LICENSE` 的原文；
+  - 有 `ORIGIN` 没有 `LICENSE` 时构建失败，与现在的「没有 LICENSE 文件」一样。
+
+  这样漏了声明会直接构建失败，不靠人记。
+- 测试：`tests/web_bundle.rs` 新增 `licenses_cover_ported_agent_flow`，断言 `LICENSES.txt` 含 `==== herdr-agent-flow@1201a7c` 和 `MarcozVD`。
+
+#### 依赖
+
+不新增 npm 包，也不新增 crate。
+
+- SVG 由 React 直接画，不用图形库。d3、react-flow、cytoscape 都不选：前两个要拆 chunk 或带内联样式，体积也远大于两种布局本身（约 200 行）。
+- 单元测试用 Node 内置的 `node:test`、`node:assert`，类型来自已有的 dev 依赖 `@types/node`（`tsconfig.json` 已有 `"types": [..., "node"]`）。不选 vitest：它是新依赖，而这里要测的只是纯函数。
+
+#### 验收
+
+- **FL1a（Rust）**：
+  - 单元测试：
+    - `flow::tests::graph_staff_from_label_not_instance_name`
+    - `flow::tests::graph_model_from_profile_regardless_of_project_scope`
+    - `flow::tests::graph_missing_profile_keeps_staff_null_title`
+    - `flow::tests::graph_flattens_instances_tree_with_cycle_flag`
+    - `flow::tests::others_flags_agent_without_crew_label`
+    - `flow::tests::labels_cached_per_address`
+    - `agent::tests::from_hc_agent_recognizes_three_agents`
+  - 集成测试 `tests/serve_flow.rs`，假 hc 用 `FAKE_HC_LS_REPLY`、`FAKE_HC_LS_ALL_REPLY`、`FAKE_HC_GET_DIR`（§5.3）：
+    - `flow_graph_full_json`：断言完整 JSON，含一个根、两层员工、一个 `terminal`、一个 `agent_not_crew`；
+    - `flow_graph_all_list_failure_keeps_nodes`；
+    - `flow_graph_hc_failure_returns_502_with_hint`；
+    - `flow_graph_requires_token`。
+- **FL1b（前端单元测试）**：`make web-test`，即 `node --experimental-strip-types --test 'web/src/flow/*.test.ts'` exit 0。这个标志让 `package.json` `engines` 的下限 Node 22.12 也能跑；本机 Node 24.14 实测带不带都通过。测试名：
+  - `web/src/flow/shapes.test.ts`：
+    - `tree_parent_left_of_children`
+    - `tree_parent_centered_on_children`
+    - `tree_same_input_same_output`
+    - `stages_one_lane_per_team`
+    - `stages_child_right_of_parent`
+    - `stages_without_edges_one_member_column`
+    - `stages_back_edge_is_loop_not_step`
+  - `web/src/flow/model.test.ts`：
+    - `unknown_status_drawn_as_idle`
+    - `status_rank_blocked_working_done_idle`
+    - `lit_path_from_root_to_working`
+    - `lit_path_union_of_working_nodes`
+    - `edge_age_buckets_90s_and_10min`
+    - `activity_missing_means_no_edges`
+- **通用**：
+  - `make web`、`pnpm exec tsc --noEmit`、`make web-test` 都 exit 0；
+  - `tests/web_bundle.rs` 现有的 CSP 测试（`index_html_has_no_inline_script`、`index_html_has_no_inline_attributes` 等）和 `licenses_cover_ported_agent_flow` 通过；
+  - `make check` exit 0（`check` 依赖已包含 `web-test`）；
+  - 上面两条依赖方向的 `git grep` 无输出。
+- **verify-crew**：实跑并截图，证据写在仓库外。新增的稳定句柄写进 `.claude/skills/verify-crew/SKILL.md` 的句柄表，由 fe-dev 负责：
+  - `#flow`
+  - `#flow svg .node[data-address="t14m"]`（员工节点另带 `data-staff`）
+  - `.node.lit`
+  - `.edge[data-from][data-to]`
+  - `#flow-layout button[data-layout="tree"|"stages"]`
+  - `#flow-log .entry`
+  - `#flow-others .row[data-kind]`
+
+  截图至少要有：树、阶段、一个 working 员工的高亮路径、暗色和亮色主题各一张、点节点跳到员工详情、一条 `agent_not_crew`。第二期另加：消息连线、日志里的 `×N`、一个「⚠ 格式已变化」节点。
+- **审美**：ui-designer 对照 `/home/p3g4s/crew-rs-runs/gui-aesthetic/report.md` 自评，senior-fe 评审，Commander 看截图验收。
+
+#### 规则落地：员工一律经 `crew run` 上岗
+
+依据 DESIGN 第 3 条。下面两个文件不在 FL1 的范围内，由 Commander 另派人改：
+
+- **`prompts/protocol.md`**：第 11 行「不启动子 agent」已经覆盖员工这一侧，但读起来可能只指 agent 自带的子 agent 工具。建议改成「不启动子 agent：不用 agent 自带的子 agent 工具，也不用 `hc run` 起 pi / claude / codex；需要人手时回报 Commander」。
+  - `hc run --bg` 跑构建、测试、dev server 仍然允许（teamup 第 170 行要求成员这样跑慢命令），新措辞不要误伤。
+  - `prompts/profile.md`（档案模板）里也有「不启动子 agent」，措辞一起改。
+  - 测试按 `BUILTIN_PROTOCOL`（`src/prompt.rs:16`，`include_str!`）比对，没有写死这句：`grep -rln '不启动子 agent' tests/ src/` 无输出，所以一般不用改测试。但用户的 `<CREW_HOME>/protocol.md` 覆盖文件不会自动更新，要提醒用户手工同步。
+- **`skills/teamup/SKILL.md`**：
+  - 第 30 行「上岗」后面补一句：「员工一律 `crew run` 上岗（重启后用 `crew revive`）；不要用 `hc run` 直接起 pi / claude / codex 当员工或帮手。这样起的终端没有 crew label，协作图会把它列为『非 crew 启动』」。
+  - 第 170 行的 `hc run --bg` 只用于非 agent 的后台命令，写明这一点。
+  - 改完把 `version` 从 `2.4.2` 升到 `2.4.3`（AGENTS.md：改了内容就升 version）。
+- 检查：改完后，`grep -n 'hc run' skills/teamup/SKILL.md` 的每一处都是 `--bg` 后台命令，或者是禁止用法的说明。
+
+#### 风险与未验证项
+
+- `others` 只看节点的直接子终端。孙辈终端，例如违规 agent 又起的终端，不在图上。
+- 用户在自己的终端里前台运行 `crew run <staff>`（不带 `--task`，teamup 第 263 行允许）时不经过 hc，没有 crew label。如果这个终端恰好是某个节点的子终端，会被标成「非 crew 启动」。这是罕见的误报，界面悬停提示里写明「或前台 `crew run`」。
+- hc 的 `agent` 字段是 hc 在终端里检测到的前台程序，不是 argv。本机实测（hc ls --json --all 加 hc get）：live 终端里 argv 为 `/usr/bin/zsh` 的 Commander 和 argv 为 `/usr/bin/env …` 的 crew 实例都报 `pi`，已结束的 crew 实例报 `env`。所以 `others` 只看 live 终端，按 `agent` 判断是否为 agent，不看 argv。claude、codex 的取值未实测（本机没有在线的），`from_hc_agent` 的测试用例按 FL1a 实测的值来写。
+
+### 4.17 FL2：`/api/flow/activity`（读 agent 会话文件）
+
+DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪只存在 `crew serve` 进程内存里。
+
+分工：senior-be 做后端（`src/agent/transcript/`、`src/flow.rs` 的 activity、路由）；fe-dev 在 `useFlow.ts` 接上，ui-designer 补连线和日志的视觉，senior-fe 评审。依赖 FL1a 的 `flow::node_set` 和 `LabelCache`（`src/flow.rs`）；`src/agent/transcript/` 的解析与测试不依赖 FL1，可以先做。
+
+#### 接口
+
+`GET /api/flow/activity`，无参数。和其他接口一样先过 `serve::guard`。
+
+- 节点集合用 `flow::node_set`，和 `/api/flow/graph` 同一个函数（§4.16），地址可以直接对上。
+- 这里不重复节点的终端字段和 profile 字段，只给出会话解析的结果。
+- 每次返回完整快照，不做增量协议。前端每次整体替换，比做 diff 简单；快照大小有上限，见「性能上限」。
+
+```json
+{
+  "generated_ms": 1764036000000,
+  "sessions": [
+    {"address": "t14m", "agent": "pi", "model": "claude-opus-5-5",
+     "session": {"match": "exact", "by": "label", "file": "/home/u/.pi/agent/sessions/--home-u-proj--/2026-11-25T01-58-10-892Z_01a2….jsonl"},
+     "parse": {"status": "ok", "format": "pi session v3", "read_bytes": 183204, "skipped_bytes": 0}},
+    {"address": "t12j", "agent": "pi", "model": "claude-opus-5-5",
+     "session": {"match": "guess", "by": "cwd", "file": "/home/u/.pi/agent/sessions/--home-u-crew-rs--/….jsonl"},
+     "parse": {"status": "format_changed", "format": "pi session v4",
+               "missing": ["message.content[].arguments.command"], "bad_rows": 12, "rows": 40}},
+    {"address": "t15a", "agent": "codex", "model": null,
+     "session": {"match": "none", "by": null, "file": null},
+     "parse": {"status": "not_located", "hint": "这个实例没有 crew.session label，同目录有 2 个 codex 会话，不猜"}}
+  ],
+  "edges": [
+    {"from": "t12j", "to": "t14m", "count": 3, "last_ms": 1764035990000, "seen_by": "sender"}
+  ],
+  "activity": [
+    {"address": "t14m", "ts_ms": 1764035995000, "kind": "tool", "tool": "edit", "hint": "DESIGN.md", "repeat": 3},
+    {"address": "t14m", "ts_ms": 1764035999000, "kind": "send", "to": "t12j", "to_address": "t12j"},
+    {"address": "t14m", "ts_ms": 1764035000000, "kind": "recv", "from": "t12j"}
+  ]
+}
+```
+
+**`sessions`**：每个节点一条。
+
+- `agent` 是 hc 检测到的 agent 名。
+- `model` 是会话里最后一次出现的模型，读不出时为 `null`。各 agent 的取法：
+  - pi：`model_change.modelId`，或 assistant 的 `message.model`；
+  - claude：assistant 的 `message.model`；
+  - codex：`turn_context.payload.model`。
+
+  前端显示模型时优先用这里的值，为 `null` 时退回 graph 的 profile 配置模型。
+- `session.match`：`exact`、`guess`（界面标 `≈`）或 `none`。`by`：`label`、`codex_window`（cwd 加创建时间窗内唯一）或 `cwd`。`file` 是绝对路径，只用于排障显示。
+- `parse.status`：
+  - `ok`；
+  - `format_changed`：带 `format`、`missing`（最多 5 条字段路径）、`bad_rows`、`rows`；
+  - `not_located`：带 `hint`；
+  - `unsupported`：agent 不是 pi、claude、codex，例如组头是 zsh；
+  - `error`：读文件出错，带 `error` 和 `hint`，例如权限不够。
+
+  一个节点出错不影响其他节点，整个响应仍然返回 200。
+
+**`edges`**：一个方向一条。
+
+- `count` 是已读部分里的次数，`last_ms` 是最近一次的时间。
+- **同一条消息不重复计数**：发送方会话的 `parse.status = ok` 时，只用发送方的 `send`（`seen_by: "sender"`）；否则用接收方的 `recv`（`seen_by: "receiver"`）。两端都读不出就没有这条边。
+- 两端都是节点地址才成边。
+
+**`activity`**：
+
+- 按时间倒序，全局最多 200 条，每个节点最多 50 条。
+- 同一节点**连续**出现的同一 `(kind, tool, hint)` 折叠成一条，用 `repeat` 计数，前端显示 `×N`。
+- `send.to` 是命令里的原文（`t7`、终端名或 `machine/t7`）；`to_address` 是解析后的本机地址，解析不了为 `null`。远端地址一律为 `null`，判断同 `hc::is_remote_address`。
+- `recv.from` 取 `<hc from="…">` 引号里的第一个词。实测有两种写法：`t4x` 和 `t7 demo-agent`。
+
+**错误**：hc 调用失败时，和 `/api/flow/graph` 一样返回 502 和 `{"error","hint"}`。
+
+**前端怎么用**（用户 2026-11-25 拍板）：
+
+- 连线一律画出，实例在岗期间不消失。
+- 按 `last_ms` 分三档：90 秒内高亮，10 分钟内正常，更早的淡化。档位常量在 `web/src/flow/model.ts`，取自 agent-flow 的 90 秒和 10 分钟。
+- 线上只显示次数。连线说明里**明示「最近」**，例如「最近的消息次数（`crew serve` 启动以来，首次只读每个会话的尾部）」，因为重启后只从尾部重读（见「性能上限」），次数不是全量。
+- `match = guess` 的节点在名字旁标 `≈`。
+- `format_changed` 的节点照常画，旁边标「⚠ 格式已变化」，悬停时列出 `format` 和 `missing`。
+- `not_located` 的节点标「未定位」。
+- 收到 404（FL2 还没合并）时，不画连线和日志，图下方显示「消息连线未启用」。
+
+#### 会话文件定位（本机 2026-11-25 实测：pi 会话格式 v3、claude 2.1.329、codex 0.169.0）
+
+`<home>` = `crate::home`（unix `HOME`，原生 Windows `USERPROFILE`）。不支持 `PI_CODING_AGENT_SESSION_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME`（与 §4.15 相同）。
+
+| agent | 位置 | 文件里的 cwd | 按 ID 精确找 |
+|---|---|---|---|
+| pi | `<home>/.pi/agent/sessions/--<cwd 把 / 换成 ->--/<ISO 时间，: 和 . 换成 ->_<id>.jsonl`，例：`--home-u-crew-rs--/2026-11-25T01-58-10-892Z_01a2073a-….jsonl` | 第一行 `{"type":"session","version":3,"id":…,"cwd":…}` | `AgentKind::session_file`（`src/agent/mod.rs:368`，`sessions/*/*_<id>.jsonl`） |
+| claude | `<home>/.claude/projects/<cwd 把 / 和 . 换成 ->/<id>.jsonl`，例：`-home-u--cache-proj/<id>.jsonl` | 各行的 `cwd`（另有 `sessionId`、`version`） | 同上（`projects/*/<id>.jsonl`） |
+| codex | `<home>/.codex/sessions/YYYY/MM/DD/rollout-YYYY-MM-DDTHH-MM-SS-<id>.jsonl` | 第一行 `session_meta` 的 `payload.cwd`（另有 `payload.id`、`cli_version`） | `codex::session_file`（`src/agent/codex.rs:125`） |
+
+原生 Windows：同样的相对路径接在 `%USERPROFILE%` 下（`%USERPROFILE%\.pi\agent\sessions\…`、`%USERPROFILE%\.claude\projects\…`、`%USERPROFILE%\.codex\sessions\…`）。**未实测**：本机 `C:\Users\<u>` 下没有这三个目录；目录名里 `C:\` 怎么编码不知道，所以按 ID 找时用 `*` 匹配目录名（现有函数就是这样），按 cwd 猜时也不拼目录名，而是比较文件里记录的 cwd。
+
+**定位顺序**（DESIGN 第 20 条）：
+
+1. `hc get <addr> --json`（`hc::get_terminal`，与 graph 共用 `LabelCache`，终端存在期间不再调）里有 label `crew.session`，其次 argv 里的会话参数（`agent::session_from_argv`，`src/agent/mod.rs:353`，与 `crew revive` 同一顺序）→ 按 ID 找文件，`match = exact, by = label`。
+2. agent 是 codex 且没有 label → `codex::find_session(home, cwd, created_ms)`（`src/agent/codex.rs:147`，时间窗 [−5 s, +10 min]）。窗内唯一 → `exact, by = codex_window`；`find_session` 现在多个候选时取最早的，这里要区分「唯一」和「多个」，senior-be 给它加一个返回候选数的变体，`crew revive` 的行为不变。
+3. 其余（RV 之前上岗、没有 `crew.session` 的员工，和 Commander 这类根）→ 在该 agent 的会话目录里找 mtime ≥ 终端 `created_ms − 5 s`、文件里的 cwd 等于终端 cwd 的文件。**恰好一个候选，且 `hc ls --json --all` 里该 cwd 下只有一个同 agent 的 live 终端**时采用，`guess, by = cwd`；否则 `none`。候选只按 mtime 过滤后才读文件头（每个文件最多读 64 KiB 找 cwd），目录列表本身不读内容。
+4. 定位结果（含 `none`）按地址缓存；`none` 每 60 秒重试一次（终端刚起、会话文件还没写的情况）。
+
+#### 各格式里要找的记录（最小样例，正文已删）
+
+只解析下面列出的记录类型，其他类型跳过（不算格式变化）。重复副本必须忽略，否则一条消息会算两次。
+
+**pi**（`message.role` 区分）：
+
+```jsonl
+{"type":"message","timestamp":"2026-11-25T02:00:00.000Z","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"toolCall","id":"…","name":"bash","arguments":{"command":"hc send t12j \"…\""}}]}}
+{"type":"message","timestamp":"…","message":{"role":"user","content":[{"type":"text","text":"<hc from=\"t12j\">…</hc>"}]}}
+{"type":"model_change","timestamp":"…","provider":"…","modelId":"claude-opus-5-5"}
+```
+
+- `hc send`：assistant 的 `toolCall`，`name = "bash"`，`arguments.command`。
+- `<hc from=`：只认 `role = "user"` 的 `content[].text`。`role = "toolResult"` 里也会出现（`hc wait` / `hc read` 的输出），**不算**。
+- 工具：每个 `toolCall` 一条，提示取 `arguments.path` 的文件名（read / write / edit），bash 取命令首行。
+
+**claude**（`type` 区分）：
+
+```jsonl
+{"type":"assistant","timestamp":"…","cwd":"…","sessionId":"…","version":"2.1.329","message":{"model":"…","content":[{"type":"tool_use","id":"…","name":"Bash","input":{"command":"hc send t12j \"…\""}}]}}
+{"type":"user","timestamp":"…","message":{"role":"user","content":"<hc from=\"t69\">…</hc>"}}
+{"type":"attachment","timestamp":"…","attachment":{"type":"queued_command","prompt":"<hc from=\"t69\">…</hc>"}}
+```
+
+- `hc send`：`type = assistant` 的 `tool_use`，`name = "Bash"`，`input.command`。`api-request-blob`、`api-request` 和 `wireToolInputs` 里的副本**不算**。
+- `<hc from=`：`type = user` 且 `message.content` 是字符串；agent 忙时进队列的消息只出现在 `type = attachment`、`attachment.type = queued_command` 的 `attachment.prompt`。`queue-operation` 和 `api-request-blob` 里的副本**不算**。
+- 工具：`tool_use` 一条，提示取 `input.file_path` 的文件名（Read / Write / Edit），Bash 取命令首行。
+
+**codex**（`type` + `payload.type` 区分）：
+
+```jsonl
+{"timestamp":"…","type":"session_meta","payload":{"id":"…","cwd":"…","cli_version":"0.169.0"}}
+{"timestamp":"…","type":"turn_context","payload":{"model":"…"}}
+{"timestamp":"…","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"hc send t12j \\\"…\\\"\"}"}}
+{"timestamp":"…","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hc from=\"t4x\">…</hc>"}]}}
+```
+
+- `hc send`：`response_item` / `function_call`，`name = "exec_command"`，`arguments` 是 JSON **字符串**，再解析一次取 `cmd`。`custom_tool_call`（`apply_patch`）的 `input` 是补丁原文，里面出现的 `hc send` 字样**不算**。
+- `<hc from=`：`response_item` / `message`，`role = "user"`，`content[].input_text`。`event_msg`、`compacted`、`function_call_output` 里的副本**不算**。
+- 工具：`function_call` 一条（提示同 bash 取 `cmd` 首行）；`custom_tool_call` 的 `apply_patch` 只取补丁里 `*** Add|Update|Delete File: <path>` 行的文件名，补丁内容不进内存。
+
+**`hc send` 目标解析**（`src/agent/transcript/mod.rs`，三种格式共用）：命令按 shell 规则切词（引号、反斜杠；`&&`、`;`、`|`、换行分段），每段里第一个词的文件名是 `hc`、第二个词是 `send` 的，跳过选项（`--force`、`--json`、`--wait` 不带值；`--if`、`--timeout` 带一个值，也接受 `--if=idle` 写法；以 `hc send --help` 为准），第一个位置参数就是目标。一条命令里有几次 `hc send` 就算几次。只解析工具调用的命令，不管它执行成功没有（失败的发送也会算一次，见风险）。
+
+**提示（hint）规则**：文件类工具只取文件名（不要目录）；shell 类取命令第一行的前 48 个字符；命令含 `hc send` 时提示只写 `→ <目标>`；其他工具没有提示。提示过 `secrets::scan`，命中就整条提示置空（不回显，也不报模式名，只标 `hint: null`）。消息、提示词、思考、工具输出的正文不进内存。
+
+#### 性能上限与内存状态
+
+- 前端只在 `#flow` 页、`document.visibilityState = "visible"` 时每 5 秒请求一次 `/api/flow/activity`；后端不起后台线程，只在请求时读。
+- 每个会话文件在内存里记：路径、`(dev, ino)` 或 Windows 文件 ID、已读偏移、折叠后的计数和最近活动。**第一次**读只读尾部 2 MiB（从尾部 2 MiB 后的第一个换行开始），`skipped_bytes` 报跳过了多少；之后从偏移读到文件尾。
+- 每个文件每次最多读 1 MiB，每次请求所有文件合计最多读 8 MiB；超过的文件这次只读到上限、下次接着读。一次追加超过 2 MiB 时（agent 刚大量输出）直接跳到尾部 2 MiB，跳过的计入 `skipped_bytes`。
+- 最后一行没有换行（agent 正在写）不消费，偏移停在最后一个换行。文件变短或文件 ID 变了 → 当作新文件，重新读尾部。
+- 内存上限：每个节点最多 50 条活动；终端从 `hc ls` 里消失就删掉它的全部状态。估算（未实测）：10 个节点、每 5 秒一次，平常每次只读几 KiB 新增内容，读文件的耗时远小于两次 `hc ls`；第一次打开页面最多读 `2 MiB × 节点数`。本机实测最大的会话文件：pi 7.6 MB、claude 26 MB、codex 35.7 MB，都只读尾部。
+- 状态放在 `crew serve` 的 `Server` 里（`Mutex<flow::State>`；tiny_http 单线程逐个处理请求，锁只是为了保持 `&self` 签名）。**不写任何文件**（DESIGN 第 20 条）：进程重启后从尾部重新开始，连线次数会变少，这是有意的。
+
+**格式变化的判定**：一次读取里能解析成 JSON 但缺必要字段（三种格式各自的 `type` / `timestamp`，以及上面列的字段路径）的行 ≥ 10 且占本次行数 ≥ 20%，或第一行（pi `session`、codex `session_meta`）的版本字段不在已知列表里且同时有缺字段的行 → `format_changed`。不是合法 JSON 的整行（不含最后半行）也算在 `bad_rows` 里。阈值和 agent-flow 的「≥ 10 行缺 `type` / `timestamp` / `message.model`」一致，再加比例防止长会话里零星的新记录类型误报。
+
+#### 代码归属与依赖方向
+
+```
+src/agent/transcript/mod.rs    Event 类型、hc send 目标解析、提示规则、格式检查的计数（纯函数）
+src/agent/transcript/pi.rs     pub fn parse_line(line: &str) -> Line   （pi 格式只在这里）
+src/agent/transcript/claude.rs 同上（claude）
+src/agent/transcript/codex.rs  同上（codex）
+src/agent/mod.rs               AgentKind::transcript_line(self, line) 分派；session_file 已有
+src/flow.rs                    graph（FL1a）；activity：定位、偏移、读文件、计数、折叠、组装 JSON（不调 hc，hc 结果由 serve 传入）
+src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activity")：调 instances::list、hc 已有的 list_*/get_terminal，交给 flow
+```
+
+- `Line` = `Send { to, ts } | Recv { from, ts } | Tool { name, hint, ts } | Model(String) | Meta { cwd, version } | Skip | Bad { missing: &'static str }`；`src/agent/transcript/` 不做 IO，输入一行文本，输出事件。
+- `src/flow.rs` 不出现 pi / claude / codex 的字段名（AGENTS.md：参数名和格式只在 `src/agent/`）；`src/serve/` 只路由。`src/hc.rs` 不加 `send` / `read` 封装（§4.0 S3 规定）——`hc send` 的命令解析在 `src/agent/transcript/`，它只读文本，不调用 hc。
+- 检查：`git grep -nE '"(toolCall|tool_use|function_call|exec_command|queued_command)"' -- src/ ':!src/agent/'` 无输出；`git grep -nE 'fs::write|fsutil::' -- src/flow.rs src/agent/transcript/` 无输出；`grep -n '^pub fn' src/hc.rs` 没有 `read` / `send`。
+- 依赖：不新增 crate。JSON 用已有的 `serde_json`，时间戳用已有的 `chrono`，shell 切词手写（只要引号和分隔符，`shlex` 不处理 `&&` / `;` 分段，引入不划算）。
+
+#### 失败模式
+
+| 情况 | 行为 |
+|---|---|
+| hc 调用失败 | 502 + `{"error","hint"}`，同 `/api/instances`；前端保留上一次的图，顶部显示错误 |
+| 会话文件不存在 / 被删 | 该节点 `not_located`，下次请求重新定位 |
+| 读文件出错（权限、IO） | 该节点 `error`，其他节点照常 |
+| 格式变化 | 该节点 `format_changed`，已有计数保留，不崩、不 5xx |
+| 文件被截断或替换 | 重新读尾部 |
+| 一次请求读到上限 | 剩下的下次读；响应照常 |
+| `crew serve` 重启 | 内存状态清空，从尾部重来 |
+| `/api/flow/activity` 不存在（FL2 没合并） | 前端收到 404 → 不画连线和日志，图下方显示「消息连线未启用」；graph 照常 |
+
+#### 迁移与回滚
+
+纯新增：新接口、新模块，不改现有接口的 JSON（含 FL1 的 `/api/flow/graph`），不写数据。回滚 = 去掉 `/api/flow/activity` 路由，前端自动退回第一期（404 分支）。兼容矩阵：`/api/instances`、`/api/staff`、`crew staff --json`、`/api/flow/graph` 都不变；`/api/flow/activity` 只有协作图页一个调用方。
+
+#### 验收
+
+- 夹具：`tests/fixtures/sessions/{pi,claude,codex}/` 下的最小假会话（按上面的样例构造，不拷真实会话），所有正文字段放哨兵串 `SENTINEL-BODY-<n>`；集成测试把它们拷进 `Sandbox` 的 `HOME`，假 hc 用 `FAKE_HC_LS_REPLY`、`FAKE_HC_LS_ALL_REPLY`、`FAKE_HC_GET_DIR`（§5.3）给出终端和 label。
+- 单元测试（测试名即验收名）：
+  - `transcript::tests::hc_send_target_skips_option_values`（`--if idle`、`--timeout 5`、`--if=idle`、`--force`）、`transcript::tests::hc_send_in_chain_counts_each`、`transcript::tests::hint_truncated_to_48_chars`、`transcript::tests::hint_with_secret_is_dropped`；
+  - `transcript::pi::tests::send_target_from_bash_command`、`transcript::pi::tests::recv_only_from_user_role_not_tool_result`；
+  - `transcript::claude::tests::recv_from_queued_command_attachment`、`transcript::claude::tests::ignores_api_request_copies`；
+  - `transcript::codex::tests::send_from_exec_command_cmd`、`transcript::codex::tests::apply_patch_text_not_counted`；
+  - `flow::tests::guess_only_when_single_candidate`、`flow::tests::edge_counted_once_when_both_ends_read`、`flow::tests::first_read_tail_only`、`flow::tests::incremental_read_from_offset`、`flow::tests::partial_last_line_not_consumed`、`flow::tests::truncated_file_rereads_tail`、`flow::tests::per_request_byte_cap`、`flow::tests::repeat_folds_consecutive_same_tool`、`flow::tests::format_changed_threshold`。
+- 集成测试 `tests/serve_flow.rs`：
+  - `flow_three_agents_edges_and_activity`（`/api/flow/activity`，三种 agent 各一个节点，边、计数、活动、`model` 断言完整 JSON）；
+  - `flow_never_echoes_message_body`（响应里一个 `SENTINEL-BODY-` 都没有）；
+  - `flow_writes_no_files`（请求前后沙箱 `HOME`、`CREW_HOME`、`TMPDIR` 的文件清单与 mtime 一致）；
+  - `flow_format_changed_reports_missing_fields`（200，`parse.status = "format_changed"`，`missing` 含缺的字段路径）；
+  - `flow_unlocated_session_marked_none`；`flow_activity_hc_failure_returns_502_with_hint`；`flow_activity_requires_token`。
+- 前端：同 §4.16 的验收，另加 verify-crew 在真实 hc + 真实会话下截图（消息连线、`×N`、`≈` 标记）；`format_changed` 用改坏的夹具起一个隔离的 crew 截图。
+- `make check` exit 0；上面三条 `git grep` 检查无输出。
+
+#### 风险与未验证项
+
+- 三种格式都是私有的，测试只证明「按今天的格式能读」和「读不出时会说」；agent 升级后要由人看到「⚠ 格式已变化」再改解析。
+- 原生 Windows 的会话目录未实测（本机没有），按 ID 精确定位不依赖目录名编码，按 cwd 猜的分支在 Windows 上未验证。
+- `hc send` 失败（目标不存在、`--if` 不满足）也会计一次；要准确就得读工具输出，与「不取正文」冲突，不做。
+- 进程重启后只读尾部 2 MiB，连线次数是「最近一段」而不是全量（用户 2026-11-25 接受，界面明示「最近」）。
+- 性能数字是估算，第二期验收时在 verify-crew 报告里贴 `curl -w '%{time_total}'` 的实测值。
 
 ## 5. 测试策略
 
