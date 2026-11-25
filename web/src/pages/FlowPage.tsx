@@ -5,12 +5,27 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFlow } from "../flow/useFlow";
-import { LAYOUT_KEY, LAYOUTS, layoutFlow, parseLayout, type LayoutName } from "../flow/model.ts";
+import {
+  LAYOUT_KEY,
+  LAYOUTS,
+  layoutFlow,
+  parseLayout,
+  type ActivityState,
+  type LayoutName,
+} from "../flow/model.ts";
 import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FlowLog } from "../flow/view/FlowLog";
 import { FlowOthers } from "../flow/view/FlowOthers";
 
 const LAYOUT_LABEL: Record<LayoutName, string> = { tree: "树", stages: "阶段" };
+
+/** 活动日志为空时的说明：按 activity 的状态分别写，加载中不能说成「未启用」。 */
+const EMPTY_LOG: Record<ActivityState, string> = {
+  loading: "加载中…",
+  disabled: "活动日志未启用。",
+  error: "读不到活动日志，原因见上方。",
+  ok: "还没有活动。",
+};
 
 /** 还没量到容器宽度时的默认可用宽度。 */
 const DEFAULT_ROOM = 720;
@@ -86,7 +101,10 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
       ) : null}
       <div className="flow-graph" ref={boxRef}>
         {flow === null || shape === null ? (
-          <p className="muted">{loading ? "加载中…" : "还没有拿到协作图。"}</p>
+          // 第一次就失败时原因已在上方横幅里，这里不再重复一句。
+          loading ? (
+            <p className="muted">加载中…</p>
+          ) : null
         ) : flow.nodes.length === 0 ? (
           <p className="muted">没有在岗的 crew 实例。用 crew run 让员工上岗后，这里会画出谁派给谁。</p>
         ) : (
@@ -107,7 +125,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
           <section id="flow-log" aria-label="活动日志">
             <h2>活动</h2>
             {flow.log.length === 0 ? (
-              <p className="muted">{flow.activity === "ok" ? "还没有活动。" : "活动日志未启用。"}</p>
+              <p className="muted">{EMPTY_LOG[flow.activity]}</p>
             ) : (
               <FlowLog log={flow.log} />
             )}
