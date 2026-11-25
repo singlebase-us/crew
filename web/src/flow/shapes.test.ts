@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COL_GAP, stages, tree, type Shape, type ShapeNode } from "./ported/shapes.ts";
+import { COL_GAP, PILL_GAP, STAGE_MIN_W, stages, tree, type Shape, type ShapeNode } from "./ported/shapes.ts";
 
 const SIZE = { room: 1200, W: 180, H: 40 };
 
@@ -106,4 +106,30 @@ test("tree_deep_narrow_columns_do_not_overlap", () => {
   }
   // 画布宽度跟着变宽（由 .flow-graph 横向滚动），而不是把节点压进 room。
   assert.ok(shape.width >= (xs[xs.length - 1] ?? 0) + size.W);
+});
+
+test("stages_columns_do_not_overlap_when_narrow", () => {
+  // 4 列（lead、team、step 1、step 2）。944 是 1280 宽时的 room，560 约是 768 宽时的，300 是更窄的极端。
+  const team = [n("root"), n("lead", "root"), n("m1", "lead"), n("m2", "lead")];
+  const cases = [
+    { routes: [{ from: "m1", to: "m2" }], min: PILL_GAP },
+    { routes: [], min: COL_GAP },
+  ];
+  for (const room of [944, 560, 300]) {
+    for (const { routes, min } of cases) {
+      const shape = stages(team, routes, { room, W: 216, H: 40 });
+      const label = `room ${room}、${routes.length} 条连线`;
+      assert.ok(shape.W >= STAGE_MIN_W, `${label}：节点被压到 ${shape.W}px`);
+      const xs = [...new Set(team.map((node) => at(shape, node.key).x))].sort((a, b) => a - b);
+      for (let i = 1; i < xs.length; i++) {
+        const gap = (xs[i] ?? 0) - (xs[i - 1] ?? 0) - shape.W;
+        assert.ok(gap >= min, `${label}：第 ${i - 1}、${i} 列之间只剩 ${gap}px（列 x = ${xs}）`);
+      }
+      assert.ok(shape.width >= (xs[xs.length - 1] ?? 0) + shape.W, `${label}：画布没有跟着变宽`);
+    }
+  }
+  // 地方够时不受下限影响：仍是上游的 W 与 fit + 60 上限。
+  const wide = stages(team, [{ from: "m1", to: "m2" }], { room: 1600, W: 216, H: 40 });
+  assert.equal(wide.W, 216);
+  assert.equal(at(wide, "lead").x, 276);
 });
