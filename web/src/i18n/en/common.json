@@ -1,1 +1,18 @@
-{}
+{
+  "common.auth_hint": "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again",
+  "common.cancel_btn": "Cancel",
+  "common.close_btn": "Close",
+  "common.connect_failed": "cannot connect to crew serve",
+  "common.connect_failed_hint": "check that crew serve is still running (see its output in the terminal), then reload the page",
+  "common.error_with_hint_close": ")",
+  "common.error_with_hint_open": "{message} (",
+  "common.got_it_btn": "Got it",
+  "common.hint_label": "Hint: ",
+  "common.list_separator": ", ",
+  "common.loading": "Loading…",
+  "common.non_json_error": "the server did not return JSON (HTTP {status})",
+  "common.non_json_hint": "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors",
+  "common.reload_btn": "Reload",
+  "common.save_btn": "Save",
+  "common.staff_load_failed": "Failed to load staff: "
+}

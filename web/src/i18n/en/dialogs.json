@@ -1,1 +1,38 @@
-{}
+{
+  "dialogs.archive_confirm_btn": "Archive",
+  "dialogs.archive_confirm_label": "Type the staff name {name} to confirm",
+  "dialogs.archive_done_toast": "Archived to {path}",
+  "dialogs.archive_lead": "The whole staff directory (profile, memory, log, handoff) moves to $CREW_HOME/archive/staff/; no files are deleted. Afterwards crew staff and crew lint no longer list it. It is refused while the staff member has a running instance.",
+  "dialogs.archive_title": "Archive staff member {name}",
+  "dialogs.hire_btn": "Hire",
+  "dialogs.hire_done_toast": "Hired {name}",
+  "dialogs.hire_done_unavailable_toast": "Hired {name}, but it is not available in this project (scope = project)",
+  "dialogs.hire_title": "Hire a new staff member",
+  "dialogs.lint_error_title": "Failed to read lint results",
+  "dialogs.lint_lead": {
+    "one": "{n} problem in total, including files that belong to no staff member (such as config.toml).",
+    "other": "{n} problems in total, including files that belong to no staff member (such as config.toml)."
+  },
+  "dialogs.lint_open_btn": "Open {name}",
+  "dialogs.lint_title": {
+    "one": "{n} lint problem",
+    "other": "{n} lint problems"
+  },
+  "dialogs.profile_agent_note": "agent = {agent} (cannot be changed). Saving rewrites the whole profile.toml; comments written by hand are not kept.",
+  "dialogs.profile_conflict_message": "profile.toml changed after you opened the form, so this save was not written.",
+  "dialogs.profile_conflict_next": "Reload, then edit again.",
+  "dialogs.profile_conflict_title": "Changed elsewhere",
+  "dialogs.profile_saved_toast": "profile.toml saved",
+  "dialogs.profile_title": "Edit profile.toml of {name}",
+  "dialogs.staff_args_help": "One extra argument per line; must not contain adapter arguments such as --model",
+  "dialogs.staff_mcp_help": "One name per line, defined in the staff member's mcp.toml or in [mcp.*] of config.toml; names in the staff member's mcp.toml load automatically and need not be listed",
+  "dialogs.staff_model_help": "Leave empty to use the agent's default model",
+  "dialogs.staff_name_help": "Lowercase letters, digits, - and _",
+  "dialogs.staff_name_label": "Staff name",
+  "dialogs.staff_projects_help": "One absolute path per line; required when scope = project",
+  "dialogs.staff_reviews_help": "Reviews to: existing staff names, may be empty",
+  "dialogs.staff_scope_global": "global (all projects)",
+  "dialogs.staff_scope_project": "project (only the listed projects)",
+  "dialogs.staff_skills_help": "One skill name or absolute path per line",
+  "dialogs.staff_title_label": "Title"
+}
