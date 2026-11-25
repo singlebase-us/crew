@@ -1042,7 +1042,7 @@ fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use crate::error::Error;
-    use crate::instances;
+    use crate::hc::instances;
 
     fn profile(text: &str) -> Profile {
         Profile::parse_with_home(text, None).unwrap()

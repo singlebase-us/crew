@@ -1,7 +1,7 @@
 //! `crew serve`：本机网页的 HTTP 薄壳。
 //!
 //! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构、交接读取
-//! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::instances`）。同步 `tiny_http`，单线程逐个处理请求：
+//! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::hc::instances`）。同步 `tiny_http`，单线程逐个处理请求：
 //! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.9。
 
 pub mod guard;
@@ -18,7 +18,7 @@ use crate::prompt::PROFILE_MAX_CHARS;
 use crate::staff::hire::HireSpec;
 use crate::staff::profile::{Agent, Scope};
 use crate::staff_edit::{self, ProfileEdit};
-use crate::{flow, handoff, hc, infra::version, instances, lint, markdown, staff};
+use crate::{flow, handoff, hc, hc::instances, infra::version, lint, markdown, staff};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;

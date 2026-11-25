@@ -1,0 +1,171 @@
+//! herdr-core 客户端：唯一调用 `hc` 的地方。
+//!
+//! 只负责拼 `hc run` / `hc ls` 的参数、`hc connect` 的请求，执行、解析 JSON，以及把失败映射成
+//! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
+
+mod connect;
+pub mod instances;
+mod invoke;
+
+pub use connect::ConnectSpec;
+use connect::connect_with;
+use invoke::{
+    find_program, get_terminal_with, list_all_terminals_with, list_crew_instances_with,
+    list_staff_instances_with, live_names_with, resolve_program, run_with, set_labels_with,
+};
+
+use crate::error::Result;
+use crate::infra::home::StaffName;
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::PathBuf;
+
+/// `hc run` 的输入。`argv` 是 `--` 之后要启动的完整命令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSpec {
+    pub name: String,
+    pub cwd: PathBuf,
+    /// 完整的 `key=value` 字符串，按顺序变成 `--label`。
+    pub labels: Vec<String>,
+    pub argv: Vec<String>,
+}
+
+/// `hc run --json` / `terminal.run` 的解析结果（两者都有 `address`、`name`，W1c spike）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunResult {
+    pub address: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub first_message: Option<FirstMessage>,
+}
+
+impl RunResult {
+    /// `first_message.sent`；hc 没跟踪首条消息时是 `None`（输出里的 `null` 或字段缺失）。
+    pub fn sent(&self) -> Option<bool> {
+        self.first_message.as_ref().and_then(|message| message.sent)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FirstMessage {
+    #[serde(default)]
+    pub sent: Option<bool>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// 配置里的 hc 可执行文件；`CREW_HC` 为空时视为未设置。
+pub fn program() -> PathBuf {
+    resolve_program(std::env::var_os("CREW_HC"))
+}
+
+/// `hc` 子命令参数（不含可执行文件本身），供 `--dry-run` 和测试复用。
+pub fn args(spec: &RunSpec) -> Vec<String> {
+    let mut args = vec![
+        "run".to_owned(),
+        "--bg".to_owned(),
+        "--json".to_owned(),
+        "--name".to_owned(),
+        spec.name.clone(),
+        "--cwd".to_owned(),
+        spec.cwd.to_string_lossy().into_owned(),
+    ];
+    for label in &spec.labels {
+        args.push("--label".to_owned());
+        args.push(label.clone());
+    }
+    args.push("--".to_owned());
+    args.extend(spec.argv.iter().cloned());
+    args
+}
+
+/// 启动一个后台终端并返回 hc 的 JSON 结果。
+pub fn run(spec: RunSpec) -> Result<RunResult> {
+    run_with(&program(), &spec, &[])
+}
+
+/// 原生 Windows 派活：`hc connect` 上发 `hello` 和 `terminal.run`。
+pub fn run_connect(spec: &ConnectSpec) -> Result<RunResult> {
+    connect_with(&program(), spec, &[])
+}
+
+/// `--dry-run` 打印的 hc 路径：`CREW_HC` 取绝对路径；否则在 PATH 上找 `hc`（Windows 上 `hc.exe`），
+/// 找不到时原样是 `hc`。
+pub fn program_path() -> PathBuf {
+    find_program(
+        program(),
+        std::env::var_os("PATH").as_deref(),
+        std::env::consts::EXE_SUFFIX,
+    )
+}
+
+/// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。
+pub fn live_names() -> Result<Vec<String>> {
+    live_names_with(&program(), &[])
+}
+
+/// crew 启动的在线终端：`hc ls --json --label crew=1` 的原样 JSON（`{"terminals": [...], …}`）。
+/// 不做筛选和改写，网页接口直接返回 hc 的结构。
+pub fn list_crew_instances() -> Result<Value> {
+    list_crew_instances_with(&program(), &[])
+}
+
+/// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
+/// 归档员工前用它确认没有在岗实例。
+/// 远端机器的终端不算（[`is_remote_address`]）：那边是另一份数据，不挡本机的归档。
+pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
+    list_staff_instances_with(&program(), staff, &[])
+}
+
+/// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
+/// 在岗实例树用它给非 crew 的父终端找名字。
+pub fn list_all_terminals() -> Result<Value> {
+    list_all_terminals_with(&program(), &[])
+}
+
+/// `hc get <addr> --json` 里 `crew revive` 用到的字段（PLAN §4.15）。已结束的终端也保留这些。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TerminalInfo {
+    pub address: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub created_ms: Option<i64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// hc 0.1.21 的 `hc get` 给出 `{键: 值}`；没有 label 时可能是 `null`。
+    #[serde(default)]
+    pub labels: Option<serde_json::Map<String, Value>>,
+}
+
+impl TerminalInfo {
+    pub fn label(&self, key: &str) -> Option<&str> {
+        self.labels.as_ref()?.get(key)?.as_str()
+    }
+}
+
+/// 一个终端的详情（含已结束的）：`hc get <addr> --json`。
+pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
+    get_terminal_with(&program(), address, &[])
+}
+
+/// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。
+pub fn set_labels(address: &str, labels: &[(&str, &str)]) -> Result<()> {
+    set_labels_with(&program(), address, labels, &[])
+}
+
+/// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
+/// （DESIGN 第 16 条），远端终端即使带 crew 的 label 也不是本机的在岗实例，实例名也不和它们去重。
+pub fn is_remote_address(address: &str) -> bool {
+    address.contains('/')
+}
+
+#[cfg(test)]
+mod tests;

@@ -9,11 +9,12 @@
 use std::path::{Path, PathBuf};
 
 /// 只有这里能出现字符串 `"CREW_HC"`（hc 程序的覆盖变量）：`src/` 下的相对路径前缀。
-const HC_HOME: &str = "hc.rs";
+const HC_HOME: &str = "hc/";
 
 /// 可以起子进程（`Command::new`）的文件；新增起进程的地方必须改这张表，评审时能看到。
 const SPAWN_ALLOWED: &[&str] = &[
-    "hc.rs",            // hc：唯一调用 hc 的地方
+    "hc/invoke.rs",     // hc 命令行通道
+    "hc/connect.rs",    // hc connect（原生 Windows）
     "infra/project.rs", // git
     "infra/sys.rs",     // cmd.exe
     "agent/mod.rs",     // agent --version 探测

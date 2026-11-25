@@ -1,0 +1,229 @@
+//! 原生 Windows 的 `hc connect` 通道：JSON-RPC 请求、读回复、失败映射。
+
+use super::RunResult;
+use super::invoke::{last_line_detail, spawn_failed, truncate};
+use crate::error::{Error, Result};
+use serde_json::{Map, Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// `hc connect` 的 `terminal.run` 参数（原生 Windows 派活，PLAN §4.11 第 2 项）。
+/// hc CLI 不能给子进程传环境变量，Windows 上又没有 `/usr/bin/env`，所以环境变量放进 `env`，
+/// 由 hc core 叠加在它自己的环境上。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectSpec {
+    pub name: String,
+    pub cwd: PathBuf,
+    pub labels: Vec<(String, String)>,
+    /// 从 agent 绝对路径开始，没有 env 包装。
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// 调用方所在的 hc 终端（`$HC_TERMINAL_ID`）。`hc run` 自己读这个变量来定父终端；
+    /// API 不读，不传时新终端没有父终端（W1c spike），所以显式传。
+    pub caller: Option<String>,
+}
+
+/// `terminal.run` 请求的 JSON-RPC id；`hello` 用 1。
+const RUN_ID: u64 = 2;
+const HELLO_ID: u64 = 1;
+
+impl ConnectSpec {
+    /// `terminal.run` 的 `params`。对象的键按字母序（serde_json 默认），输出稳定。
+    pub fn params(&self) -> Value {
+        let pairs = |items: &[(String, String)]| -> Map<String, Value> {
+            items
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                .collect()
+        };
+        let mut params = json!({
+            "argv": self.argv,
+            "name": self.name,
+            "cwd": self.cwd.to_string_lossy(),
+            "labels": pairs(&self.labels),
+            "env": pairs(&self.env),
+        });
+        if let (Some(caller), Value::Object(map)) = (&self.caller, &mut params) {
+            map.insert("caller".to_owned(), Value::String(caller.clone()));
+        }
+        params
+    }
+
+    /// 发给 `hc connect` 的那一行 `terminal.run` 请求（不含换行），`--dry-run` 原样打印。
+    pub fn request_line(&self) -> String {
+        rpc_line(RUN_ID, "terminal.run", self.params())
+    }
+}
+
+fn rpc_line(id: u64, method: &str, params: Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+fn hello_line() -> String {
+    rpc_line(HELLO_ID, "hello", json!({}))
+}
+
+pub(super) fn connect_with(
+    program: &Path,
+    spec: &ConnectSpec,
+    envs: &[(&str, &str)],
+) -> Result<RunResult> {
+    let mut child = Command::new(program)
+        .arg("connect")
+        .envs(envs.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| spawn_failed(program, &e))?;
+    // stderr 另起线程读完，免得 hc 写满管道时两边互等。
+    let stderr = child.stderr.take();
+    let stderr = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    });
+    let exchanged = exchange(&mut child, spec);
+    // 关掉 stdin，hc connect 读到 EOF 就退出；已启动的终端不受影响（W1c spike）。
+    drop(child.stdin.take());
+    let status = child.wait();
+    let stderr = stderr.join().unwrap_or_default();
+    let value = match exchanged {
+        Ok(value) => value,
+        Err(Failure::Rpc {
+            method,
+            kind,
+            message,
+            hint,
+        }) => {
+            let hc_hint = hint
+                .map(|h| format!("hc 的提示：{h}；"))
+                .unwrap_or_default();
+            return Err(Error::external(
+                format!("hc {method} 失败（{kind}）：{}", truncate(&message, 300)),
+                format!(
+                    "{hc_hint}用 crew run <员工> --dry-run 查看发给 hc 的请求，确认 agent 路径和 --cwd 可用；失败时 crew 不会继续上岗"
+                ),
+            ));
+        }
+        Err(Failure::Protocol(detail)) => {
+            return Err(Error::external(
+                format!("hc connect 的回复无法解析：{detail}"),
+                "确认 hc 版本与 herdr-core 匹配（hc --version）；必要时升级 hc",
+            ));
+        }
+        Err(Failure::Closed(method)) => {
+            let code = match &status {
+                Ok(status) => status
+                    .code()
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "signal".to_owned()),
+                Err(e) => format!("未知（{e}）"),
+            };
+            return Err(Error::external(
+                format!(
+                    "hc connect 没有回复 {method} 就退出了（退出码 {code}）{}",
+                    last_line_detail(&stderr)
+                ),
+                "确认 hc core 正在运行（hc ls），并检查 hc core 的日志；失败时 crew 不会继续上岗",
+            ));
+        }
+    };
+    serde_json::from_value(value).map_err(|e| {
+        Error::external(
+            format!("hc terminal.run 的结果无法解析：{e}"),
+            "确认 hc 版本与 herdr-core 匹配；用 crew run <员工> --dry-run 查看请求后重试",
+        )
+    })
+}
+
+/// `hc connect` 一次往返失败的原因，由 [`connect_with`] 换成带提示的错误。
+enum Failure {
+    /// 回复是 JSON-RPC 错误。
+    Rpc {
+        method: &'static str,
+        kind: String,
+        message: String,
+        hint: Option<String>,
+    },
+    /// 回复不是 JSON，或缺 `result`。
+    Protocol(String),
+    /// 写请求失败或读到 EOF：hc connect 已退出，原因看它的退出码和 stderr。
+    Closed(&'static str),
+}
+
+/// 发 `hello`、`terminal.run`，各等到同 id 的回复，返回 `terminal.run` 的 `result`。
+fn exchange(
+    child: &mut std::process::Child,
+    spec: &ConnectSpec,
+) -> std::result::Result<Value, Failure> {
+    let (Some(stdin), Some(stdout)) = (child.stdin.as_mut(), child.stdout.take()) else {
+        return Err(Failure::Closed("hello"));
+    };
+    let mut reader = BufReader::new(stdout);
+    for (id, method, line) in [
+        (HELLO_ID, "hello", hello_line()),
+        (RUN_ID, "terminal.run", spec.request_line()),
+    ] {
+        stdin
+            .write_all(format!("{line}\n").as_bytes())
+            .and_then(|()| stdin.flush())
+            .map_err(|_| Failure::Closed(method))?;
+        let reply = read_reply(&mut reader, id, method)?;
+        if method == "terminal.run" {
+            return Ok(reply);
+        }
+    }
+    Err(Failure::Closed("terminal.run"))
+}
+
+/// 读到 `id` 相同的回复为止；没有 id 的通知跳过。
+fn read_reply(
+    reader: &mut impl BufRead,
+    id: u64,
+    method: &'static str,
+) -> std::result::Result<Value, Failure> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return Err(Failure::Closed(method)),
+            Ok(_) => {}
+        }
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let mut msg: Value = serde_json::from_str(text)
+            .map_err(|e| Failure::Protocol(format!("{method} 的回复不是 JSON：{e}")))?;
+        if msg.get("id").and_then(Value::as_u64) != Some(id) {
+            continue;
+        }
+        if let Some(error) = msg.get("error") {
+            let field = |key: &str| {
+                error
+                    .get("data")
+                    .and_then(|d| d.get(key))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            return Err(Failure::Rpc {
+                method,
+                kind: field("kind").unwrap_or_else(|| "error".to_owned()),
+                message: error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                hint: field("hint"),
+            });
+        }
+        return match msg.get_mut("result") {
+            Some(result) => Ok(result.take()),
+            None => Err(Failure::Protocol(format!("{method} 的回复缺少 result"))),
+        };
+    }
+}

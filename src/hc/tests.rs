@@ -1,0 +1,468 @@
+use super::connect::*;
+use super::invoke::*;
+use super::*;
+use std::path::{Path, PathBuf};
+
+/// 按测试二进制自己的位置找假 hc：它在 `<target>/deps/` 下，假 hc 在 `<target>/examples/`。
+/// 不用 `env!("CARGO_MANIFEST_DIR")`：测试二进制会被拷到原生 Windows 上运行（PLAN §4.11）。
+fn fake_hc() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let target = exe.parent().and_then(Path::parent).unwrap();
+    target
+        .join("examples")
+        .join(format!("fake-hc{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn spec() -> RunSpec {
+    RunSpec {
+        name: "fe-dev-repo".to_owned(),
+        cwd: PathBuf::from("/tmp/repo"),
+        labels: vec![
+            "crew=1".to_owned(),
+            "crew.staff=fe-dev".to_owned(),
+            "crew.project=tmp-repo".to_owned(),
+        ],
+        argv: vec![
+            "env".to_owned(),
+            "CREW_STAFF=fe-dev".to_owned(),
+            "/usr/bin/pi".to_owned(),
+            "hello".to_owned(),
+        ],
+    }
+}
+
+fn log_path(dir: &tempfile::TempDir) -> PathBuf {
+    dir.path().join("hc.log")
+}
+
+#[test]
+fn parses_last_json_line() {
+    let value = parse_last_json_line("hc: starting\n{\"address\":\"t9\"}\n\n").unwrap();
+    assert_eq!(value["address"], "t9");
+
+    let err = parse_last_json_line("noise\nnot json\n").unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::External);
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.hint().contains("hc"));
+}
+
+#[test]
+fn program_honours_crew_hc_override() {
+    use std::ffi::OsString;
+    assert_eq!(
+        resolve_program(Some(OsString::from("/opt/hc"))),
+        PathBuf::from("/opt/hc")
+    );
+    assert_eq!(resolve_program(Some(OsString::new())), PathBuf::from("hc"));
+    assert_eq!(resolve_program(None), PathBuf::from("hc"));
+}
+
+#[test]
+fn program_path_is_absolute_or_found_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::write(bin.join("hc.exe"), "").unwrap();
+    let path = std::env::join_paths([dir.path().join("empty"), bin.clone()]).unwrap();
+    assert_eq!(
+        find_program(PathBuf::from("hc"), Some(&path), ".exe"),
+        bin.join("hc.exe")
+    );
+    assert_eq!(
+        find_program(PathBuf::from("hc"), Some(&path), ""),
+        PathBuf::from("hc"),
+        "找不到时原样返回"
+    );
+    assert_eq!(
+        find_program(PathBuf::from("hc"), None, ""),
+        PathBuf::from("hc")
+    );
+    let relative = PathBuf::from("tools").join("hc");
+    let found = find_program(relative.clone(), Some(&path), "");
+    assert!(
+        found.is_absolute() && found.ends_with(&relative),
+        "{}",
+        found.display()
+    );
+}
+
+#[test]
+fn missing_binary_exit3_hint() {
+    let err = run_with(Path::new("/definitely/not/a/real/hc"), &spec(), &[]).unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::External);
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.hint().contains("CREW_HC"), "{}", err.hint());
+}
+
+#[test]
+fn nonzero_exit_maps_to_external() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = run_with(
+        &fake_hc(),
+        &spec(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_EXIT", "7"),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::External);
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.hint().contains("hc"), "{}", err.hint());
+    assert!(err.message().contains("7"), "{}", err.message());
+}
+
+#[test]
+fn first_message_absent_is_null() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let result = run_with(
+        &fake_hc(),
+        &spec(),
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    assert_eq!(result.address, "t9");
+    assert_eq!(result.name.as_deref(), Some("fe-dev-repo"));
+    assert_eq!(result.sent(), None);
+}
+
+#[test]
+fn run_argv_is_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    run_with(
+        &fake_hc(),
+        &spec(),
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    let bytes = std::fs::read(&log).unwrap();
+    let mut tokens: Vec<String> = String::from_utf8_lossy(&bytes)
+        .split('\0')
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(tokens.pop().as_deref(), Some("__CALL__"));
+    assert_eq!(
+        tokens,
+        vec![
+            "run",
+            "--bg",
+            "--json",
+            "--name",
+            "fe-dev-repo",
+            "--cwd",
+            "/tmp/repo",
+            "--label",
+            "crew=1",
+            "--label",
+            "crew.staff=fe-dev",
+            "--label",
+            "crew.project=tmp-repo",
+            "--",
+            "env",
+            "CREW_STAFF=fe-dev",
+            "/usr/bin/pi",
+            "hello",
+        ]
+    );
+}
+
+#[test]
+fn live_names_reads_terminals() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let names = live_names_with(
+            &fake_hc(),
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                (
+                    "FAKE_HC_LS_REPLY",
+                    "{\"terminals\":[{\"name\":\"fe-dev-repo\"},{\"name\":\"other\"},{\"state\":\"live\"}]}",
+                ),
+            ],
+        )
+        .unwrap();
+    assert_eq!(names, vec!["fe-dev-repo", "other"]);
+    let bytes = std::fs::read(&log).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(text, "ls\0--json\0__CALL__\0");
+}
+
+#[test]
+fn live_names_skip_remote_terminals() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let names = live_names_with(
+            &fake_hc(),
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                (
+                    "FAKE_HC_LS_REPLY",
+                    "{\"terminals\":[{\"address\":\"t3\",\"name\":\"fe-dev-repo\"},{\"address\":\"wsl/t9\",\"name\":\"be-dev-repo\"}]}",
+                ),
+            ],
+        )
+        .unwrap();
+    assert_eq!(names, vec!["fe-dev-repo"]);
+}
+
+/// 结构取自 W0 的 `evidence/win-ls.json`：Windows core 连上 WSL core 后多出 `machines`。
+#[test]
+fn ls_tolerates_machines_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let reply = concat!(
+        "{\"hidden_finished\":38,\"machines\":[{\"name\":\"wsl\",\"state\":\"connected\"}],",
+        "\"terminals\":[",
+        "{\"address\":\"t14\",\"agent\":\"powershell.exe\",\"cwd\":\"C:\\\\Users\\\\u\",\"state\":\"live\",\"turn\":0,\"where\":\"~ / 1\",\"name\":\"fe-dev-app\"},",
+        "{\"address\":\"wsl/t10y\",\"agent\":\"pi\",\"cwd\":\"/home/u/app\",\"name\":\"senior-be-app\",",
+        "\"parent\":\"wsl/t10g\",\"state\":\"live\",\"status\":\"done\",\"turn\":1,\"where\":\"app / 1\"}",
+        "]}"
+    );
+    let envs = [
+        ("FAKE_HC_LOG", log.to_str().unwrap()),
+        ("FAKE_HC_LS_REPLY", reply),
+    ];
+    assert_eq!(
+        live_names_with(&fake_hc(), &envs).unwrap(),
+        vec!["fe-dev-app"]
+    );
+    let value = list_crew_instances_with(&fake_hc(), &envs).unwrap();
+    assert_eq!(value, serde_json::from_str::<Value>(reply).unwrap());
+}
+
+#[test]
+fn crew_instances_filter_by_label_and_pass_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let reply = "{\"hidden_finished\":1,\"terminals\":[{\"address\":\"t3\",\"name\":\"fe-dev-repo\",\"status\":\"working\"}]}";
+    let value = list_crew_instances_with(
+        &fake_hc(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_LS_REPLY", reply),
+        ],
+    )
+    .unwrap();
+    assert_eq!(value, serde_json::from_str::<Value>(reply).unwrap());
+    let bytes = std::fs::read(&log).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "ls\0--json\0--label\0crew=1\0__CALL__\0"
+    );
+}
+
+#[test]
+fn get_and_label_argv() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let get_dir = dir.path().join("get");
+    std::fs::create_dir(&get_dir).unwrap();
+    std::fs::write(
+            get_dir.join("t10.json"),
+            r#"{"address":"t10","name":"scout-gui","argv":["/usr/bin/env","CREW_STAFF=scout","/n/pi"],"cwd":"/w/repo","created_ms":1795510800000,"reason":"stopped_by_restart","labels":{"crew.staff":"scout","crew.session":"x"},"turn":3}"#,
+        )
+        .unwrap();
+    let envs = [
+        ("FAKE_HC_LOG", log.to_str().unwrap()),
+        ("FAKE_HC_GET_DIR", get_dir.to_str().unwrap()),
+    ];
+    let info = get_terminal_with(&fake_hc(), "t10", &envs).unwrap();
+    assert_eq!(info.name.as_deref(), Some("scout-gui"));
+    assert_eq!(info.argv, ["/usr/bin/env", "CREW_STAFF=scout", "/n/pi"]);
+    assert_eq!(info.cwd.as_deref(), Some("/w/repo"));
+    assert_eq!(info.created_ms, Some(1_795_510_800_000));
+    assert_eq!(info.reason.as_deref(), Some("stopped_by_restart"));
+    assert_eq!(info.label("crew.staff"), Some("scout"));
+    assert_eq!(info.label("crew.revived"), None);
+    let err = get_terminal_with(&fake_hc(), "t11", &envs).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    set_labels_with(&fake_hc(), "t10", &[("crew.revived", "t12")], &envs).unwrap();
+    let bytes = std::fs::read(&log).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "get\0t10\0--json\0__CALL__\0get\0t11\0--json\0__CALL__\0label\0t10\0crew.revived=t12\0__CALL__\0"
+    );
+}
+
+#[test]
+fn all_terminals_lists_with_all_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let reply = "{\"terminals\":[{\"address\":\"t1\",\"agent\":\"zsh\"}]}";
+    let value = list_all_terminals_with(
+        &fake_hc(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_LS_REPLY", "{\"terminals\":[]}"),
+            ("FAKE_HC_LS_ALL_REPLY", reply),
+        ],
+    )
+    .unwrap();
+    assert_eq!(value, serde_json::from_str::<Value>(reply).unwrap());
+    let bytes = std::fs::read(&log).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "ls\0--json\0--all\0__CALL__\0"
+    );
+}
+
+#[test]
+fn staff_instances_filter_by_staff_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let value = list_labeled_with(
+        &fake_hc(),
+        "crew.staff=fe-dev",
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    assert_eq!(value, serde_json::json!({"terminals": []}));
+    let bytes = std::fs::read(&log).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "ls\0--json\0--label\0crew.staff=fe-dev\0__CALL__\0"
+    );
+}
+
+#[test]
+fn staff_instances_skip_remote_terminals() {
+    let reply = r#"{"terminals":[{"address":"t3","name":"fe-dev-app"},{"address":"wsl/t1","name":"fe-dev-app"}]}"#;
+    let value = list_staff_instances_with(
+        &fake_hc(),
+        &StaffName::parse("fe-dev").unwrap(),
+        &[("FAKE_HC_LS_REPLY", reply)],
+    )
+    .unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({"terminals": [{"address": "t3", "name": "fe-dev-app"}]})
+    );
+}
+
+fn connect_spec() -> ConnectSpec {
+    ConnectSpec {
+        name: "fe-dev-repo".to_owned(),
+        cwd: PathBuf::from(r"C:\work\repo"),
+        labels: vec![
+            ("crew".to_owned(), "1".to_owned()),
+            ("crew.staff".to_owned(), "fe-dev".to_owned()),
+            ("crew.project".to_owned(), "c-work-repo".to_owned()),
+        ],
+        argv: vec![
+            r"C:\bin\pi.exe".to_owned(),
+            "--".to_owned(),
+            "第一行\n\"引号\"".to_owned(),
+        ],
+        env: vec![
+            ("PATH".to_owned(), r"C:\bin;C:\Windows".to_owned()),
+            ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
+        ],
+        caller: Some("t-boss".to_owned()),
+    }
+}
+
+/// 假 hc 的一次 connect 记录：argv 之后是每行请求。
+fn connect_log(log: &Path) -> Vec<String> {
+    let bytes = std::fs::read(log).unwrap();
+    let mut tokens: Vec<String> = String::from_utf8_lossy(&bytes)
+        .split('\0')
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(tokens.pop().as_deref(), Some("__CALL__"));
+    tokens
+}
+
+#[test]
+fn connect_request_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let result = connect_with(
+        &fake_hc(),
+        &connect_spec(),
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    assert_eq!(result.address, "t9");
+    assert_eq!(result.name.as_deref(), Some("fe-dev-repo"));
+    assert_eq!(result.sent(), None);
+
+    let tokens = connect_log(&log);
+    assert_eq!(tokens.len(), 3, "{tokens:?}");
+    assert_eq!(tokens[0], "connect");
+    let hello: Value = serde_json::from_str(&tokens[1]).unwrap();
+    assert_eq!(
+        hello,
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {}})
+    );
+    let run: Value = serde_json::from_str(&tokens[2]).unwrap();
+    assert_eq!(
+        run,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "terminal.run",
+            "params": {
+                "argv": [r"C:\bin\pi.exe", "--", "第一行\n\"引号\""],
+                "name": "fe-dev-repo",
+                "cwd": r"C:\work\repo",
+                "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.project": "c-work-repo"},
+                "env": {"PATH": r"C:\bin;C:\Windows", "CREW_STAFF": "fe-dev"},
+                "caller": "t-boss",
+            },
+        })
+    );
+    // 发出去的就是 --dry-run 打印的那一行。
+    assert_eq!(tokens[2], connect_spec().request_line());
+}
+
+#[test]
+fn connect_without_caller_omits_field() {
+    let spec = ConnectSpec {
+        caller: None,
+        ..connect_spec()
+    };
+    assert_eq!(spec.params().get("caller"), None);
+}
+
+#[test]
+fn connect_rpc_error_maps_to_external_with_hc_hint() {
+    let error = r#"{"code":-32000,"message":"a live terminal is already named \"fe-dev-repo\"","data":{"kind":"name_taken","hint":"pick another name"}}"#;
+    let err =
+        connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_RUN_ERROR", error)]).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.message().contains("name_taken"), "{}", err.message());
+    assert!(err.message().contains("fe-dev-repo"), "{}", err.message());
+    assert!(err.hint().contains("pick another name"), "{}", err.hint());
+}
+
+#[test]
+fn connect_exit_before_reply_maps_to_external() {
+    let err = connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_EXIT", "5")]).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.message().contains("退出码 5"), "{}", err.message());
+    assert!(err.message().contains("forced exit 5"), "{}", err.message());
+
+    let err =
+        connect_with(Path::new("/definitely/not/a/real/hc"), &connect_spec(), &[]).unwrap_err();
+    assert!(err.hint().contains("CREW_HC"), "{}", err.hint());
+}
+
+#[test]
+fn crew_instances_reject_reply_without_terminals() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = list_crew_instances_with(
+        &fake_hc(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_LS_REPLY", "{}"),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::External);
+}

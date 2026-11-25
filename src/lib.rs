@@ -14,7 +14,6 @@ pub mod flow;
 pub mod handoff;
 pub mod hc;
 pub mod infra;
-pub mod instances;
 pub mod lint;
 pub mod markdown;
 pub mod mcp;
