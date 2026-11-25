@@ -122,7 +122,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | 档案 + 记忆 + 交接进系统提示 | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt <提示文件路径>` | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt-file <提示文件路径>` | `-c developer_instructions=<文本>`（原生 Windows 上整条命令行超预算时拒绝上岗） |
 | 固定 skill（追加） | 每个 `--skill <dir>` | `--plugin-dir <插件目录>` | 不传参数；只允许 codex 本来就扫描的目录里的 skill |
 | 运行中改提示 / 工具 | pi 扩展 | 不支持 | 不支持 |
-| 记忆工具 | `crew mcp` 或 pi 扩展 | `crew mcp` | `crew mcp` |
+| 记忆工具 | CLI `crew mem`（QUESTIONS Q11 方案 C） | `crew mcp` 或 CLI `crew mem` | `crew mcp` 或 CLI `crew mem` |
 | 额外 MCP（追加） | crew 生成的扩展里 `pi.registerMcpServer`，`-e` 加载 | 并入 `--mcp-config` | `-c mcp_servers.<名字>.*` |
 
 本次任务作为首条消息发送；档案、规程、记忆、交接进系统提示，压缩上下文不会丢。

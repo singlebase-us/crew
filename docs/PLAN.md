@@ -251,7 +251,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
 | 额外 MCP（§3.5） | `-e <生成的扩展文件>` | 并入同一个 `--mcp-config` | `-c mcp_servers.<名字>.command=…` 等 |
-| 首条消息 | `-- <msg>` | `<msg>` | `<msg>` |
+| 首条消息 | `-- <msg>` | `-- <msg>` | `-- <msg>` |
 | 会话（派活，§4.15） | `--session-id <id>`；恢复：`--session <id>` | `--session-id <id>`；恢复：`--resume <id>` | 不预设；恢复：子命令 `resume <id>`（找不到会话时 `resume --last`） |
 
 - pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
