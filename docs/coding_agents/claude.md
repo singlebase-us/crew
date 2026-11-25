@@ -85,6 +85,6 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 ## 注意事项
 
 - **首次进目录的信任确认**：claude 第一次在某个项目目录启动时可能停在「是否信任此文件夹」的确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼，停在确认上就处理掉，别重发任务（**未在本次核对中实测**，依据是 teamup 手册「派活之后」的经验条目）。
-- 系统提示和 `--mcp-config` 的 JSON 都在 argv 里，`ps` 可见；不要把 token 写进 crew 的 MCP 配置（凭据扫描也会拦）。
+- 系统提示和 `--mcp-config` 的 JSON 都在 argv 里，`ps` 可见；MCP 配置里的 token 会原样出现，crew 不检查也不拦（2026-11-25 用户决定），要保密就让服务器从自己的配置或调用方环境里取。
 - 别把 `--model`、`--plugin-dir`、`--mcp-config`、`--resume`、`--continue` 等写进 `profile.toml` 的 `args`，会被拒绝启动。
 - 不要手改 `<CREW_HOME>/cache/claude-plugin/` 下的内容，每次上岗都会重建。

@@ -119,7 +119,7 @@ url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
 - `profile.toml` 的 `mcp = ["kanzo", "docs"]` 按名字引用，先找私有、再找共享池；找不到时 `crew run` 拒绝、`crew lint` 报告；
 - 一个服务器只能是 stdio（`command`）或 HTTP（`url`）之一；名字是 `[a-z0-9][a-z0-9_-]{0,31}`，`crew` 保留给记忆工具；
 - crew **不展开** `${VAR}`，值原样交给 agent。pi 的文档写明它会展开 `env`、`headers` 里的 `${VAR}`；claude、codex 是否展开未实测。
-- **凭据**：crew 的凭据扫描会拦下形如 `TOKEN = "<8 个以上字符>"` 的赋值——包括 `GITHUB_TOKEN = "${GITHUB_TOKEN}"` 这种环境变量引用（实测：`crew lint` 报 `config.toml：第 4 行疑似包含API key/token/secret/password 赋值`）。需要 token 的服务器，让它从自己的配置或调用方环境里取，不要写进 crew 的文件。
+- **凭据**：crew **不检查** MCP 配置的内容——`config.toml` 的 `[mcp.*]` 和员工 `mcp.toml` 里的 `env` / `headers` 原样交给 agent，写不写 token、怎么写由你负责（2026-11-25 用户决定；`crew lint` 不扫这两处）。记忆、交接、档案的写入仍然扫描凭据。注意 claude 的 `--mcp-config` JSON 在 argv 里、同用户 `ps` 可见，要保密就让服务器从自己的配置或调用方环境里取。
 
 三家各自怎么落地，见各页「MCP 支持」。
 
@@ -192,7 +192,7 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - 系统提示分节与上限：`src/launch/prompt.rs`（`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES = 96 * 1024`）；前台模式的 `## 本次会话`：`prompt.rs` 的 `INTERACTIVE_SESSION`；PLAN §3.4「前台交互模式」。
 - dry-run：PLAN §3.4「`--dry-run`」；本机实测见本次核对报告。
 - 禁用参数：`src/agent/mod.rs` 的 `FORBIDDEN_ARGS`、`forbidden_arg`；测试 `agent::tests::forbidden_args_match_exact_and_equals_forms`、`cli_lint::reports_forbidden_args`。
-- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `mcpconf::tests::private_first_then_pool`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_run::unknown_mcp_refused_no_hc_call`。凭据模式：`src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
+- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `mcpconf::tests::private_first_then_pool`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段与名字，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、交接、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
 - 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`AgentKind::native_skill_dirs`；测试 `skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
 - 记忆：DESIGN 第 8、9 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。
 - revive：PLAN §4.15；`src/launch/revive.rs`；`tests/cli_revive.rs` 全部测试（如 `revive_claude_and_codex_resume_args`、`missing_session_file_exits_1_with_hint`）。

@@ -737,6 +737,37 @@ fn extra_mcp_pi_extension() {
 }
 
 #[test]
+fn mcp_tokens_passed_through() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\"]\n",
+    );
+    // 用户 2026-11-25 决定：MCP 配置怎么写由用户负责，crew 不扫凭据、也不改值。
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\ncommand = \"/opt/kanzo\"\nenv = { KANZO_TOKEN = \"${KANZO_TOKEN}\" }\n",
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\nurl = \"https://n.example/mcp\"\nheaders = { Authorization = \"Bearer sk-live-0123456789abcdef\" }\n",
+    );
+
+    let out = crew(&sb, &["--dry-run", "--json"]);
+    out.assert_code(0);
+    let ext = sb
+        .crew_home()
+        .join("cache")
+        .join("pi-extension")
+        .join("fe-dev.js");
+    let text = std::fs::read_to_string(&ext).unwrap();
+    // 引用的 kanzo 与私有 notes 原样进扩展文件。
+    assert!(text.contains("${KANZO_TOKEN}"), "{text}");
+    assert!(text.contains("Bearer sk-live-0123456789abcdef"), "{text}");
+    assert!(!sb.hc_log().exists());
+}
+
+#[test]
 fn unknown_mcp_refused_no_hc_call() {
     let sb = sandbox("pi");
     sb.add_staff(
