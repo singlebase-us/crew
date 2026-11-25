@@ -70,6 +70,18 @@ impl Fixture {
     }
 }
 
+/// 汉字或中文标点（与 `arch_tests::has_han` 同一范围；arch_tests 只在 unix 的测试构建里存在）。
+fn has_han(s: &str) -> bool {
+    s.chars().any(|ch| {
+        matches!(ch,
+            '\u{3000}'..='\u{303f}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff00}'..='\u{ffef}')
+    })
+}
+
 /// 文本里所有二级标题（代码围栏外）。
 fn h2(text: &str) -> Vec<&str> {
     let lines: Vec<&str> = text.lines().collect();
@@ -191,19 +203,22 @@ fn over_cap_names_section() {
     f.profile = "字".repeat(PROFILE_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
-    assert!(err.message().contains("你的档案"), "{}", err.message());
+    assert!(err.message().contains("profile"), "{}", err.message());
     assert!(err.message().contains("6001"), "{}", err.message());
     assert!(err.hint().contains("PROFILE.md"), "{}", err.hint());
+    assert!(!has_han(err.message()), "{}", err.message());
 
     let mut f = Fixture::new();
     f.handoff.as_mut().unwrap().body = "字".repeat(HANDOFF_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("上次交接"), "{}", err.message());
+    assert!(err.message().contains("handoff"), "{}", err.message());
+    assert!(!has_han(err.message()), "{}", err.message());
 
     let mut f = Fixture::new();
     f.protocol = "字".repeat(PROTOCOL_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("成员规程"), "{}", err.message());
+    assert!(err.message().contains("protocol"), "{}", err.message());
+    assert!(!has_han(err.message()), "{}", err.message());
 
     // 记忆段按条目正文计字：写满 Q5 额度（40 条共 6000 字）不算超，格式开销不计。
     let mut f = Fixture::new();
@@ -216,12 +231,13 @@ fn over_cap_names_section() {
     assert!(text.contains("- [0027] "), "{text}");
     f.memory.entries[0].text.push('字');
     let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("你的记忆"), "{}", err.message());
+    assert!(err.message().contains("memory"), "{}", err.message());
+    assert!(!has_han(err.message()), "{}", err.message());
     assert!(err.hint().contains("retire"), "{}", err.hint());
 
     // 每段都在上限内时合计到不了总上限，总长检查是兜底，直接测它。
     assert!(check_total(&"字".repeat(TOTAL_MAX_CHARS), "").is_ok());
-    let err = check_total(&"字".repeat(TOTAL_MAX_CHARS + 1), "你的档案 6000 chars").unwrap_err();
+    let err = check_total(&"字".repeat(TOTAL_MAX_CHARS + 1), "profile 6000 chars").unwrap_err();
     assert!(
         err.message()
             .contains("the system prompt is 24001 characters"),
@@ -229,7 +245,7 @@ fn over_cap_names_section() {
         err.message()
     );
     assert!(
-        err.message().contains("你的档案 6000 chars"),
+        err.message().contains("profile 6000 chars"),
         "{}",
         err.message()
     );

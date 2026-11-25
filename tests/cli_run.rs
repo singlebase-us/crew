@@ -428,7 +428,8 @@ fn over_cap_refused() {
     );
     let out = crew(&sb, &[]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("你的档案"), "{}", out.stderr);
+    assert!(out.stderr.contains("profile"), "{}", out.stderr);
+    assert!(!out.stderr.contains("你的档案"), "{}", out.stderr);
     assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
 

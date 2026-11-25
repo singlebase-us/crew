@@ -203,26 +203,6 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
         "派活首条消息：正文过长不内联时给 agent 的说明",
     ),
     (
-        "src/launch/promptfile.rs",
-        "你的档案",
-        "按系统提示的段标题识别段名",
-    ),
-    (
-        "src/launch/promptfile.rs",
-        "你的记忆",
-        "按系统提示的段标题识别段名",
-    ),
-    (
-        "src/launch/promptfile.rs",
-        "上次交接",
-        "按系统提示的段标题识别段名",
-    ),
-    (
-        "src/launch/promptfile.rs",
-        "本次会话",
-        "按系统提示的段标题识别段名",
-    ),
-    (
         "src/launch/run.rs",
         "机器或 WSL 重启后恢复上岗（crew revive）：*",
         "crew revive 的首条消息",

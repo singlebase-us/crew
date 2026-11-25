@@ -179,7 +179,7 @@ pub fn check_secrets(staff: &str, system: &str) -> Result<()> {
         .take(hit.line)
         .filter(|line| line.starts_with("## "))
         .last()
-        .map_or("protocol", section_label);
+        .map_or("protocol", crate::launch::prompt::section_label);
     Err(Error::refused(
         format!(
             "the system prompt for staff {staff} (the {section} section) looks like it contains {}, so the prompt file was not written",
@@ -187,22 +187,6 @@ pub fn check_secrets(staff: &str, system: &str) -> Result<()> {
         ),
         "find it and fix it with crew lint, then retry",
     ))
-}
-
-/// 系统提示的二级标题（`prompt::system_prompt`）对应的段名。
-fn section_label(title: &str) -> &'static str {
-    let title = title.trim_start_matches("## ");
-    if title.starts_with("你的档案") {
-        "profile"
-    } else if title.starts_with("你的记忆") {
-        "memory"
-    } else if title.starts_with("上次交接") {
-        "handoff"
-    } else if title.starts_with("本次会话") {
-        "session"
-    } else {
-        "protocol"
-    }
 }
 
 /// 提示文件所在目录：`<temp>/crew`。
