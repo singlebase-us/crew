@@ -89,6 +89,10 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     aria: t(text.ariaKey),
     placeholder: t(text.placeholderKey),
   };
+  // 载入只跟文档本身（kind / staff）走，不跟界面语言走：`t` 进 `load` 的依赖会让切语言时
+  // 重新拉取磁盘正文，覆盖缓冲区并重建编辑器（未保存的编辑与撤销栈一起丢掉）。
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const dirty = doc !== null && buf !== doc.text;
   useDirty(`document:${kind}:${staff}`, title, dirty);
@@ -123,15 +127,15 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setLoadError(null);
       return true;
     } catch (err) {
-      const info = explain(err, t);
+      const info = explain(err, tRef.current);
       setLoadError(
         info.hint === ""
           ? info.message
-          : t("common.error_with_hint", { message: info.message, hint: info.hint }),
+          : tRef.current("common.error_with_hint", { message: info.message, hint: info.hint }),
       );
       return false;
     }
-  }, [fetchLatest, applyFresh, t]);
+  }, [fetchLatest, applyFresh]);
 
   useEffect(() => {
     void load();
