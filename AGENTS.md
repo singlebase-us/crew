@@ -44,7 +44,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 ```bash
 make web            # pnpm install --frozen-lockfile && pnpm build；产物 web/dist/ 不入库
 pnpm exec tsc --noEmit
-make web-test       # node --test 跑 web/src/flow/*.test.ts（纯函数，不经打包）
+make web-test       # node --test 跑 web/src/**/*.test.ts 与 scripts/i18n.test.mjs（纯函数，不经打包），再跑 scripts/i18n.mjs check
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test

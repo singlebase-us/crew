@@ -16,9 +16,10 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HAN_PATTERN, maskCode, maskComments } from "./i18n-scan.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = "docs/i18n/targets.txt";
@@ -29,6 +30,8 @@ const USAGE = [
   "  node scripts/i18n.mjs check [--root <仓库根>]",
   "  node scripts/i18n.mjs status [--strict [<译本>…]] [--root <仓库根>]",
   "  node scripts/i18n.mjs literal-diff <base> [--include-tests] [--root <仓库根>]",
+  "",
+  "check 同时检查前端词典与棘轮（web/src/i18n/、scripts/i18n-scan.mjs）。",
 ].join("\n");
 
 class UsageError extends Error {}
@@ -648,11 +651,412 @@ function parseArgs(args) {
   return { root, rest };
 }
 
+/** 源语言：中文。英文只是译本。 */
+const SOURCE_LANG = "zh-CN";
+const LANGS = [SOURCE_LANG, "en"];
+
+/**
+ * 词典目录与区域。`areas` 里每个名字对应 `<dir>/<lang>/<区域>.json`，key 必须带 `<区域>.` 前缀。
+ * W4 给桌面选择页加词典时，在数组里追加一条（那份是整页一个文件，区域名就是文件名）。
+ */
+const DICTS = [
+  {
+    dir: "web/src/i18n",
+    areas: ["common", "dialogs", "docs", "flow", "memory", "shell", "staff"],
+  },
+];
+
+/** 棘轮扫描的前端源码目录。 */
+const RATCHET_DIRS = ["web/src", "desktop/ui/src"];
+
+/** 棘轮只扫这些后缀。 */
+const SOURCE_EXTENSIONS = [".js", ".jsx", ".ts", ".tsx"];
+
+/** 托盘菜单项的长度上限，和 `desktop` 侧 `set_tray_texts` 的校验一致（proposal §3.3.1）。 */
+const TRAY_MAX_CHARS = 40;
+
+/** `web/index.html` 里不写死 lang：语言由 `main.tsx` 启动时设置（proposal §3.3）。 */
+const INDEX_HTML = "web/index.html";
+
+/**
+ * 棘轮的待清空表：文件 → 谁清（proposal §5.1 §5.2 的分工）。
+ * 表里的文件必须**仍然**含汉字字面量；清完了就要把这一行删掉，否则本工具报错。
+ */
+const PENDING = new Map([
+  ["desktop/ui/src/App.tsx", "W4"],
+  ["desktop/ui/src/main.tsx", "W4"],
+  ["desktop/ui/src/tauri.ts", "W4"],
+  ["web/src/App.tsx", "W1"],
+  ["web/src/api/client.ts", "W1"],
+  ["web/src/editor/livepreview.ts", "W2"],
+  ["web/src/flow/useFlow.ts", "W3"],
+  ["web/src/flow/view/FlowCanvas.tsx", "W3"],
+  ["web/src/flow/view/FlowLog.tsx", "W3"],
+  ["web/src/flow/view/FlowMessages.tsx", "W3"],
+  ["web/src/flow/view/FlowOthers.tsx", "W3"],
+  ["web/src/hooks.ts", "W1"],
+  ["web/src/main.tsx", "W1"],
+  ["web/src/pages/ArchiveDialog.tsx", "W1"],
+  ["web/src/pages/FlowPage.tsx", "W3"],
+  ["web/src/pages/HireDialog.tsx", "W1"],
+  ["web/src/pages/LintDialog.tsx", "W1"],
+  ["web/src/pages/LogTab.tsx", "W2"],
+  ["web/src/pages/MemoryTab.tsx", "W2"],
+  ["web/src/pages/Placeholder.tsx", "W1"],
+  ["web/src/pages/ProfileEditDialog.tsx", "W1"],
+  ["web/src/pages/StaffPage.tsx", "W2"],
+  ["web/src/shell/Dialog.tsx", "W1"],
+  ["web/src/shell/ErrorBoundary.tsx", "W1"],
+  ["web/src/shell/HelpDialog.tsx", "W1"],
+  ["web/src/shell/Instances.tsx", "W1"],
+  ["web/src/shell/LintWarn.tsx", "W1"],
+  ["web/src/shell/StaffList.tsx", "W1"],
+  ["web/src/shell/Toast.tsx", "W1"],
+  ["web/src/shell/Topbar.tsx", "W1"],
+  ["web/src/widgets/DocPane.tsx", "W2"],
+  ["web/src/widgets/StaffForm.tsx", "W1"],
+  ["web/src/widgets/diff.ts", "W2"],
+  ["web/src/widgets/dirty.ts", "W2"],
+]);
+
+/** 无参 `toLocale*()` 的待修点：它会跟系统语言走，跟界面语言不一致。 */
+const PENDING_TO_LOCALE = new Map([
+  ["web/src/flow/view/FlowLog.tsx", "W3"],
+]);
+
+// ── check ──────────────────────────────────────────────────────────────
+
+function runWebCheck() {
+  const problems = [];
+  const stats = checkDictionaries(problems);
+  checkRatchet(problems);
+  checkIndexHtml(problems);
+
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`  - ${problem}`);
+    console.error(`i18n check（前端）：${problems.length} 个问题`);
+    return 1;
+  }
+  console.log(
+    `i18n check（前端）：词典 ${stats.keys} 个 key × ${LANGS.length} 种语言；` +
+      `棘轮待清 ${PENDING.size} 个文件、无参 toLocale* ${PENDING_TO_LOCALE.size} 处`,
+  );
+  return 0;
+}
+
+// ── 词典 ───────────────────────────────────────────────────────────────
+
+function checkDictionaries(problems) {
+  /** `${dir}|${lang}` → { key: value } */
+  const merged = new Map();
+  /** `${lang}|${key}` → 占位符名字数组，用来比对各语言 */
+  const placeholders = new Map();
+
+  for (const dict of DICTS) {
+    const expected = dict.areas.map((area) => `${area}.json`);
+    for (const lang of LANGS) {
+      const dir = `${dict.dir}/${lang}`;
+      const names = listFiles(dir)
+        .filter((path) => path.endsWith(".json"))
+        .map((path) => path.slice(dir.length + 1));
+      for (const name of expected) {
+        if (!names.includes(name)) problems.push(`${dir}/${name}：缺这个区域的词典`);
+      }
+      for (const name of names) {
+        if (!expected.includes(name)) {
+          problems.push(`${dir}/${name}：区域不在 DICTS 名单里（scripts/i18n.mjs）`);
+        }
+      }
+
+      const area = new Map();
+      for (const name of expected) {
+        if (!names.includes(name)) continue;
+        const path = `${dir}/${name}`;
+        const areaName = name.replace(/\.json$/, "");
+        for (const [key, value] of readDictionary(path, problems).entries()) {
+          if (!key.startsWith(`${areaName}.`)) {
+            problems.push(`${path}：key ${key} 的区域前缀应该是 ${areaName}.`);
+          }
+          const texts = textsOf(value, `${path}：${key}`, problems);
+          placeholders.set(`${lang}|${key}`, placeholderNames(texts, `${path}：${key}`, problems));
+          area.set(key, value);
+        }
+      }
+      merged.set(`${dict.dir}|${lang}`, area);
+    }
+
+    const source = merged.get(`${dict.dir}|${SOURCE_LANG}`) ?? new Map();
+    for (const lang of LANGS) {
+      if (lang === SOURCE_LANG) continue;
+      const target = merged.get(`${dict.dir}|${lang}`) ?? new Map();
+      for (const key of target.keys()) {
+        if (!source.has(key)) {
+          problems.push(`${dict.dir}/${lang}：key ${key} 在中文词典里没有（中文是源语言）`);
+          continue;
+        }
+        const a = placeholders.get(`${SOURCE_LANG}|${key}`) ?? [];
+        const b = placeholders.get(`${lang}|${key}`) ?? [];
+        if (a.join(",") !== b.join(",")) {
+          problems.push(
+            `${dict.dir}/${lang}：key ${key} 的占位符和中文不一致（中文 ${a.join(",") || "无"}，${lang} ${b.join(",") || "无"}）`,
+          );
+        }
+      }
+    }
+
+    checkTitles(dict.dir, merged, problems);
+    checkTrayLengths(dict.dir, merged, problems);
+    checkUsage(dict, source, problems);
+  }
+
+  return { keys: countKeys(merged) };
+}
+
+function readDictionary(path, problems) {
+  const raw = readFileSync(join(REPO_ROOT, path), "utf8");
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    problems.push(`${path}：JSON 解析失败（${error.message}）`);
+    return new Map();
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    problems.push(`${path}：顶层必须是对象`);
+    return new Map();
+  }
+  if (raw !== canonicalJson(parsed)) {
+    problems.push(`${path}：格式要按 key 排序、2 空格缩进、一行一条、文件末尾一个换行`);
+  }
+  return new Map(Object.entries(parsed).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+function canonicalJson(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/** 值的所有文案（普通字符串一条，复数对象每条形式一条），顺便校验形状。 */
+function textsOf(value, where, problems) {
+  if (typeof value === "string") {
+    if (value.trim() === "") problems.push(`${where}：值是空的`);
+    return [value];
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    problems.push(`${where}：值只能是字符串或复数对象 {"one": "…", "other": "…"}`);
+    return [];
+  }
+  const forms = Object.keys(value);
+  for (const form of forms) {
+    if (form !== "one" && form !== "other") problems.push(`${where}：复数只认 one / other，不认识 ${form}`);
+  }
+  if (typeof value.other !== "string") problems.push(`${where}：复数必须有 other（中文只写 other）`);
+  const texts = [];
+  for (const [form, text] of Object.entries(value)) {
+    if (typeof text !== "string") {
+      problems.push(`${where}：复数 ${form} 的值不是字符串`);
+      continue;
+    }
+    if (text.trim() === "") problems.push(`${where}：复数 ${form} 的值是空的`);
+    texts.push(text);
+  }
+  return texts;
+}
+
+const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+function placeholderNames(texts, where, problems) {
+  const names = new Set();
+  for (const text of texts) {
+    const rest = text.replace(PLACEHOLDER, (whole, name) => {
+      names.add(name);
+      return "";
+    });
+    if (rest.includes("{") || rest.includes("}")) {
+      problems.push(`${where}：文案里有不是 {name} 形式的花括号：${text}`);
+    }
+  }
+  return [...names].sort();
+}
+
+function checkTitles(dir, merged, problems) {
+  const titles = LANGS.map((lang) => merged.get(`${dir}|${lang}`)?.get("shell.document_title")).filter(
+    (value) => typeof value === "string",
+  );
+  if (new Set(titles).size !== titles.length) {
+    problems.push(`${dir}：shell.document_title 各语言的值必须互不相同（托盘靠标题变化换语言）`);
+  }
+}
+
+function checkTrayLengths(dir, merged, problems) {
+  for (const lang of LANGS) {
+    for (const [key, value] of merged.get(`${dir}|${lang}`) ?? new Map()) {
+      if (!key.startsWith("tray.")) continue;
+      for (const text of textsOf(value, `${dir}/${lang}：${key}`, problems)) {
+        const chars = [...text].length;
+        if (chars > TRAY_MAX_CHARS) {
+          problems.push(`${dir}/${lang}：${key} 有 ${chars} 个字符，托盘菜单项最多 ${TRAY_MAX_CHARS} 个`);
+        }
+      }
+    }
+  }
+}
+
+/** key 必须有使用点：在 `web/src`、`desktop/ui/src` 里能找到 `"区域.key"` 字面量。 */
+function checkUsage(dict, source, problems) {
+  const haystack = usageText();
+  for (const key of source.keys()) {
+    // `tray.*` 由 W6 的外壳调用，W4 只先把译文献建好。
+    if (key.startsWith("tray.")) continue;
+    if (!haystack.includes(`"${key}"`) && !haystack.includes(`'${key}'`) && !haystack.includes(`\`${key}\``)) {
+      problems.push(`${dict.dir}/${SOURCE_LANG}：key ${key} 没有使用点（web/src、desktop/ui/src 里找不到字面量）`);
+    }
+  }
+}
+
+function usageText() {
+  const parts = [];
+  for (const dir of RATCHET_DIRS) {
+    for (const path of listFiles(dir)) {
+      if (!isSource(path)) continue;
+      parts.push(readFileSync(join(REPO_ROOT, path), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
+
+function countKeys(merged) {
+  let total = 0;
+  for (const [id, area] of merged) {
+    if (id.endsWith(`|${SOURCE_LANG}`)) total += area.size;
+  }
+  return total;
+}
+
+// ── 棘轮 ───────────────────────────────────────────────────────────────
+
+function checkRatchet(problems) {
+  const files = ratchetFiles();
+  const pending = new Map(PENDING);
+  const pendingToLocale = new Map(PENDING_TO_LOCALE);
+
+  for (const [path, owner] of PENDING.entries()) {
+    if (!files.includes(path)) problems.push(`${path}：PENDING 里的文件不存在了（${owner}），请删掉这一行`);
+  }
+  for (const [path, owner] of PENDING_TO_LOCALE.entries()) {
+    if (!files.includes(path)) problems.push(`${path}：toLocale 待修表里的文件不存在了（${owner}），请删掉这一行`);
+  }
+
+  for (const path of files) {
+    const source = readFileSync(join(REPO_ROOT, path), "utf8");
+    const han = hanLines(maskComments(source));
+    const owner = pending.get(path);
+    if (owner === undefined) {
+      if (han.length > 0) {
+        const hint = han.slice(0, 3).join("、");
+        const more = han.length > 3 ? ` 等共 ${han.length} 行` : "";
+        problems.push(`${path}：还有汉字字面量（第 ${hint} 行${more}），抽到 web/src/i18n/${SOURCE_LANG}/*.json`);
+      }
+    } else {
+      pending.delete(path);
+      if (han.length === 0) problems.push(`${path}：已经没有汉字字面量了，请从 PENDING 删掉这一行（${owner}）`);
+    }
+
+    const bare = noArgToLocaleLines(maskCode(source));
+    const toLocaleOwner = pendingToLocale.get(path);
+    if (toLocaleOwner === undefined) {
+      if (bare.length > 0) {
+        problems.push(`${path}：第 ${bare.join("、")} 行有没传参数的 toLocale*()，改用 i18n 的 fmtDateTime`);
+      }
+    } else {
+      pendingToLocale.delete(path);
+      if (bare.length === 0) {
+        problems.push(`${path}：已经没有无参 toLocale*() 了，请从 toLocale 待修表删掉这一行（${toLocaleOwner}）`);
+      }
+    }
+  }
+}
+
+function ratchetFiles() {
+  const out = [];
+  for (const dir of RATCHET_DIRS) {
+    for (const path of listFiles(dir)) {
+      if (path.includes("/i18n/") || !isSource(path)) continue;
+      if (path.endsWith(".test.ts") || path.endsWith(".test.tsx")) continue;
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+function hanLines(masked) {
+  const lines = [];
+  masked.split("\n").forEach((line, index) => {
+    if (HAN_PATTERN.test(line)) lines.push(index + 1);
+  });
+  return lines;
+}
+
+const NO_ARG_TO_LOCALE = /\.toLocale[A-Za-z]*\s*\(\s*\)/;
+
+function noArgToLocaleLines(code) {
+  const lines = [];
+  code.split("\n").forEach((line, index) => {
+    if (NO_ARG_TO_LOCALE.test(line)) lines.push(index + 1);
+  });
+  return lines;
+}
+
+// ── 网页骨架 ───────────────────────────────────────────────────────────
+
+function checkIndexHtml(problems) {
+  let html;
+  try {
+    html = readFileSync(join(REPO_ROOT, INDEX_HTML), "utf8");
+  } catch {
+    problems.push(`${INDEX_HTML}：读不到这个文件`);
+    return;
+  }
+  if (/<html[^>]*\slang\s*=/i.test(html)) {
+    problems.push(`${INDEX_HTML}：不要写死 lang，语言由 main.tsx 启动时设置（proposal §3.3）`);
+  }
+}
+
+// ── 小工具 ─────────────────────────────────────────────────────────────
+
+function isSource(path) {
+  return SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension));
+}
+
+/** 递归列出 `dir` 下的文件，返回相对仓库根的路径（`/` 分隔），按字典序。 */
+function listFiles(dir) {
+  const out = [];
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = readdirSync(join(REPO_ROOT, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const child = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile()) out.push(child);
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   try {
     const { root, rest } = parseArgs(args);
-    if (command === "check") return runCheck(root, rest);
+    if (command === "check") {
+      // --root 指向别处时（演示、临时样例）只查那个目录里的文档，前端总是查本仓库。
+      const web = root === REPO_ROOT ? runWebCheck() : 0;
+      const documents = runCheck(root, rest);
+      return web === 0 && documents === 0 ? 0 : 1;
+    }
     if (command === "status") return runStatus(root, rest);
     if (command === "literal-diff") return runLiteralDiff(root, rest);
     console.log(USAGE);
