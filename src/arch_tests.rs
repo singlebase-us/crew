@@ -1,11 +1,13 @@
-//! 架构规则检查（AGENTS.md「目录归属」的三条唯一出口规则，PLAN §1）。
+//! 架构规则检查（PLAN §1）：AGENTS.md「目录归属」的唯一出口规则、模块层号与无环、内联测试行数。
 //!
 //! 只看生产代码：每个文件在第一个 `#[cfg(test)] mod tests` 处截断，`tests.rs`、`tests/` 下的文件、
 //! `testutil.rs` 和本文件整个跳过，`//` 开头的注释行不算。检查的是文本，不是名字解析：绕开写法（例如
-//! `use std::fs::{self, write as w}`）查不出来，靠评审补。
+//! `use std::fs::{self, write as w}`）查不出来，靠评审补。依赖边只认 `crate::<模块>`（`cli/` 和 `main.rs`
+//! 还认 `crew::<模块>`），`super::` 不出模块、不算边。
 //!
 //! 通过 `CARGO_MANIFEST_DIR` 读源码；交叉编译到原生 Windows 运行时这个路径不存在，所以只在 unix 上跑。
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// 只有这里能出现字符串 `"CREW_HC"`（hc 程序的覆盖变量）：`src/` 下的相对路径前缀。
@@ -40,11 +42,77 @@ const WRITE_APIS: &[&str] = &[
 /// agent 参数名只能出现在这里。
 const AGENT_HOME: &str = "agent/";
 
+/// 顶层模块的层号：模块只能依赖层号不高于自己的模块，整张模块图无环（同层也不能成环）。
+/// 新增顶层模块要在这里登记，否则 `modules_depend_downward_only` 失败。`cli` 是 bin 里的壳。
+const LAYERS: &[(&str, u8)] = &[
+    ("error", 0),
+    ("infra", 0),
+    ("testutil", 0),
+    ("config", 1),
+    ("handoff", 1),
+    ("memory", 1),
+    ("staff", 1),
+    ("agent", 2),
+    ("hc", 2),
+    ("flow", 3),
+    ("launch", 3),
+    ("lint", 3),
+    ("manage", 3),
+    ("view", 3),
+    ("cli", 4),
+    ("mcp", 4),
+    ("serve", 4),
+];
+
+/// crate 根只有 `pub mod` 声明和 re-export，不属于任何层，不参与层号和环检查。
+const CRATE_ROOT: &str = "lib.rs";
+
+/// 层号允许、但仍然禁止的边：两个壳互不依赖。
+const FORBIDDEN_EDGES: &[(&str, &str)] = &[("mcp", "serve"), ("serve", "mcp")];
+
+/// `lib.rs` 里 `pub use` 到根上的名字和它们所在的模块。
+const ROOT_REEXPORTS: &[(&str, &str)] = &[
+    ("Error", "error"),
+    ("ErrorKind", "error"),
+    ("Result", "error"),
+];
+
+/// 内联测试块（`#[cfg(test)] mod tests` 起到文件尾）超过这个行数就要外置到 `<模块>/tests.rs`。
+const INLINE_TEST_MAX: usize = 300;
+
+/// 生产代码超过这个行数的文件只报告、不失败（拆不拆要看内容）。
+const PROD_REPORT_LINES: usize = 600;
+
 struct Source {
     /// 相对 `src/` 的路径，用 `/` 分隔。
     rel: String,
+    /// 所属顶层模块：第一段路径去掉 `.rs`；`main.rs` 归 `cli`。
+    module: String,
     /// 生产代码部分，已去掉注释行。
     prod: String,
+    /// 生产代码部分的原始行数（含注释）。
+    prod_lines: usize,
+    /// 内联测试块的行数，没有就是 0。
+    inline_test_lines: usize,
+}
+
+impl Source {
+    fn new(rel: &str, text: &str) -> Source {
+        let cut = test_cut(text);
+        let first = rel.split('/').next().unwrap_or(rel);
+        let module = match first.strip_suffix(".rs") {
+            Some("main") => "cli",
+            Some(stem) => stem,
+            None => first,
+        };
+        Source {
+            rel: rel.to_owned(),
+            module: module.to_owned(),
+            prod: production(text),
+            prod_lines: text[..cut].lines().count(),
+            inline_test_lines: text[cut..].lines().count(),
+        }
+    }
 }
 
 fn src_dir() -> PathBuf {
@@ -64,8 +132,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// 第一个 `#[cfg(test)]` 紧跟 `mod tests` / `pub(crate) mod tests` 之前的部分，去掉 `//` 注释行。
-fn production(text: &str) -> String {
+/// 第一个 `#[cfg(test)]` 紧跟 `mod tests` / `pub(crate) mod tests` 的位置，没有就是文件长度。
+fn test_cut(text: &str) -> usize {
     let mut cut = text.len();
     let mut from = 0;
     while let Some(at) = text[from..].find("#[cfg(test)]") {
@@ -78,7 +146,12 @@ fn production(text: &str) -> String {
         }
         from = start + 1;
     }
-    text[..cut]
+    cut
+}
+
+/// 测试块之前的部分，去掉 `//` 注释行。
+fn production(text: &str) -> String {
+    text[..test_cut(text)]
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
@@ -101,8 +174,7 @@ fn sources() -> Vec<Source> {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            let prod = production(&std::fs::read_to_string(&p).unwrap());
-            Source { rel, prod }
+            Source::new(&rel, &std::fs::read_to_string(&p).unwrap())
         })
         .collect();
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
@@ -152,6 +224,157 @@ fn agent_args_outside_agent(sources: &[Source]) -> Vec<String> {
     violations(sources, &needles, |rel| rel.starts_with(AGENT_HOME))
 }
 
+fn layer_of(module: &str) -> Option<u8> {
+    LAYERS
+        .iter()
+        .find(|(name, _)| *name == module)
+        .map(|(_, layer)| *layer)
+}
+
+fn ident(s: &str) -> &str {
+    let s = s.trim_start();
+    let end = s
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+/// `crate::` 后面的第一段；`crate::{a::x, b}` 取花括号第一层每一项的第一段。
+fn path_heads(rest: &str) -> Vec<&str> {
+    let Some(group) = rest.trim_start().strip_prefix('{') else {
+        return vec![ident(rest)];
+    };
+    let mut heads = Vec::new();
+    let mut depth = 0;
+    let mut item = 0;
+    for (i, c) in group.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => {
+                heads.push(ident(&group[item..]));
+                break;
+            }
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                heads.push(ident(&group[item..]));
+                item = i + 1;
+            }
+            _ => {}
+        }
+    }
+    heads.retain(|h| !h.is_empty());
+    heads
+}
+
+/// 这个文件依赖的其他顶层模块（根上的 re-export 换成所在模块）。
+fn module_deps(src: &Source) -> BTreeSet<String> {
+    let roots: &[&str] = if src.module == "cli" {
+        &["crate::", "crew::"]
+    } else {
+        &["crate::"]
+    };
+    let mut out = BTreeSet::new();
+    for root in roots {
+        let mut from = 0;
+        while let Some(at) = src.prod[from..].find(root) {
+            let start = from + at;
+            from = start + root.len();
+            let glued = src.prod[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$');
+            if glued {
+                continue;
+            }
+            for head in path_heads(&src.prod[from..]) {
+                let module = ROOT_REEXPORTS
+                    .iter()
+                    .find(|(name, _)| *name == head)
+                    .map_or(head, |(_, module)| *module);
+                out.insert(module.to_owned());
+            }
+        }
+    }
+    out.remove(&src.module);
+    out
+}
+
+/// 未登记层号的模块、向上的依赖、`FORBIDDEN_EDGES` 里的边，格式 `文件: 来源(L) → 目标(L)`。
+fn layer_violations(sources: &[Source]) -> Vec<String> {
+    let mut found = Vec::new();
+    for src in sources.iter().filter(|s| s.rel != CRATE_ROOT) {
+        let Some(own) = layer_of(&src.module) else {
+            found.push(format!("src/{}: 模块 {} 没有登记层号", src.rel, src.module));
+            continue;
+        };
+        for dep in module_deps(src) {
+            match layer_of(&dep) {
+                None => found.push(format!("src/{}: 依赖的 crate::{dep} 没有登记层号", src.rel)),
+                Some(target) if target > own => found.push(format!(
+                    "src/{}: {}(L{own}) → {dep}(L{target})",
+                    src.rel, src.module
+                )),
+                Some(target) if FORBIDDEN_EDGES.contains(&(src.module.as_str(), dep.as_str())) => {
+                    found.push(format!(
+                        "src/{}: {}(L{own}) → {dep}(L{target}) 是禁止的边",
+                        src.rel, src.module
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    found
+}
+
+/// 模块图里的环，每个写成 `a → b → a`；同一个环只报一次（从深度优先遇到的第一条回边起）。
+fn module_cycles(sources: &[Source]) -> Vec<String> {
+    let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for src in sources.iter().filter(|s| s.rel != CRATE_ROOT) {
+        graph
+            .entry(src.module.clone())
+            .or_default()
+            .extend(module_deps(src));
+    }
+    fn visit(
+        node: &str,
+        graph: &BTreeMap<String, BTreeSet<String>>,
+        done: &mut BTreeSet<String>,
+        stack: &mut Vec<String>,
+        found: &mut Vec<String>,
+    ) {
+        if done.contains(node) {
+            return;
+        }
+        if let Some(at) = stack.iter().position(|n| n == node) {
+            let mut cycle = stack[at..].to_vec();
+            cycle.push(node.to_owned());
+            found.push(cycle.join(" → "));
+            return;
+        }
+        stack.push(node.to_owned());
+        for next in graph.get(node).into_iter().flatten() {
+            visit(next, graph, done, stack, found);
+        }
+        stack.pop();
+        done.insert(node.to_owned());
+    }
+    let mut done = BTreeSet::new();
+    let mut found = Vec::new();
+    for node in graph.keys() {
+        visit(node, &graph, &mut done, &mut Vec::new(), &mut found);
+    }
+    found
+}
+
+fn oversized_inline_tests(sources: &[Source]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|s| s.inline_test_lines > INLINE_TEST_MAX)
+        .map(|s| format!("src/{}: 内联测试 {} 行", s.rel, s.inline_test_lines))
+        .collect()
+}
+
 // 行号是去掉注释行之后的行号，只用来缩小范围；按模式 grep 原文件定位。
 #[test]
 fn only_hc_module_reads_crew_hc() {
@@ -193,13 +416,54 @@ fn agent_arg_names_stay_in_agent() {
     );
 }
 
+#[test]
+fn modules_depend_downward_only() {
+    let found = layer_violations(&sources());
+    assert!(
+        found.is_empty(),
+        "模块只能依赖层号不高于自己的模块（层号表见 arch_tests::LAYERS）：\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn module_graph_has_no_cycles() {
+    let found = module_cycles(&sources());
+    assert!(
+        found.is_empty(),
+        "模块之间有环（同层也不允许）：\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn inline_tests_stay_short() {
+    let found = oversized_inline_tests(&sources());
+    assert!(
+        found.is_empty(),
+        "内联测试超过 {INLINE_TEST_MAX} 行，外置到 <模块>/tests.rs（`#[cfg(test)] mod tests;`）：\n{}",
+        found.join("\n")
+    );
+}
+
+/// 只打印、不失败：用 `cargo test arch_tests -- --nocapture` 看。
+#[test]
+fn report_large_production_files() {
+    for src in sources()
+        .iter()
+        .filter(|s| s.prod_lines > PROD_REPORT_LINES)
+    {
+        eprintln!(
+            "提示：src/{} 生产代码 {} 行（> {PROD_REPORT_LINES}）",
+            src.rel, src.prod_lines
+        );
+    }
+}
+
 /// 规则本身要能失败：每条规则对一份违规样本都报出来，对测试块里的同样代码不报。
 #[test]
 fn rules_flag_violations_in_production_code_only() {
-    let sample = |rel: &str, body: &str| Source {
-        rel: rel.to_owned(),
-        prod: production(body),
-    };
+    let sample = Source::new;
     let bad = [
         sample(
             "lint.rs",
@@ -223,5 +487,61 @@ fn rules_flag_violations_in_production_code_only() {
     assert_eq!(
         agent_args_outside_agent(&bad),
         ["src/lint.rs:4: \"--model\""]
+    );
+}
+
+#[test]
+fn layer_rules_flag_violations() {
+    let sources = [
+        Source::new(
+            "infra/home.rs",
+            "use crate::agent::AgentKind;\nuse crate::Result;\n",
+        ),
+        Source::new(
+            "config/mod.rs",
+            "use crate::{\n    infra::{fsutil, home::{A, B}},\n    staff::profile,\n};\n",
+        ),
+        Source::new("staff/mod.rs", "use crate::config::Config;\n"),
+        Source::new("mcp/mod.rs", "fn f() { crate::serve::drain(); }\n"),
+        Source::new(
+            "cli/run.rs",
+            "use crew::launch::run;\nuse crate::cli::Cli;\n",
+        ),
+        Source::new(
+            "extra.rs",
+            "use crate::nowhere::X;\n#[cfg(test)]\nmod tests {\n    use crate::mcp;\n}\n",
+        ),
+    ];
+    assert_eq!(
+        layer_violations(&sources),
+        [
+            "src/infra/home.rs: infra(L0) → agent(L2)",
+            "src/mcp/mod.rs: mcp(L4) → serve(L4) 是禁止的边",
+            "src/extra.rs: 模块 extra 没有登记层号",
+        ]
+    );
+    assert_eq!(module_cycles(&sources), ["config → staff → config"]);
+    let deps = |i: usize| module_deps(&sources[i]).into_iter().collect::<Vec<_>>();
+    assert_eq!(deps(0), ["agent", "error"]);
+    assert_eq!(deps(1), ["infra", "staff"]);
+    assert_eq!(deps(4), ["launch"]);
+    assert_eq!(deps(5), ["nowhere"]);
+}
+
+#[test]
+fn inline_test_limit_counts_from_test_block() {
+    let body = |n: usize| {
+        format!(
+            "fn a() {{}}\n#[cfg(test)]\nmod tests {{\n{}}}\n",
+            "    // x\n".repeat(n)
+        )
+    };
+    let ok = Source::new("a.rs", &body(INLINE_TEST_MAX - 3));
+    let long = Source::new("b.rs", &body(INLINE_TEST_MAX - 2));
+    assert_eq!(ok.prod_lines, 1);
+    assert_eq!(ok.inline_test_lines, INLINE_TEST_MAX);
+    assert_eq!(
+        oversized_inline_tests(&[ok, long]),
+        [format!("src/b.rs: 内联测试 {} 行", INLINE_TEST_MAX + 1)]
     );
 }
