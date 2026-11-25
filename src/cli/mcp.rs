@@ -14,8 +14,8 @@ pub fn run(staff: Option<&str>) -> crew::Result<()> {
     let paths = home.staff(&staff);
     if !paths.dir().is_dir() {
         return Err(crew::Error::not_found(
-            format!("员工 {staff} 不存在（{}）", paths.dir().display()),
-            "用 crew staff 查看已有员工，或先用 crew hire 新建",
+            format!("staff {staff} does not exist ({})", paths.dir().display()),
+            "run crew staff to list existing staff, or create one with crew hire first",
         ));
     }
     let project = current_project()?;
@@ -30,8 +30,8 @@ fn resolve_staff(arg: Option<&str>) -> crew::Result<StaffName> {
     match Actor::from_env()? {
         Actor::Staff(name) => Ok(name),
         Actor::Human => Err(crew::Error::invalid(
-            "crew mcp 需要员工身份",
-            "用 --staff <员工> 启动，或在上岗会话里由 CREW_STAFF 注入",
+            "crew mcp needs a staff identity",
+            "start it with --staff <staff>, or let CREW_STAFF inject it in a run session",
         )),
     }
 }
@@ -39,10 +39,10 @@ fn resolve_staff(arg: Option<&str>) -> crew::Result<StaffName> {
 fn current_project() -> crew::Result<Project> {
     let cwd = std::env::current_dir().map_err(|e| {
         crew::Error::io(
-            "读取当前目录",
+            "read the current directory",
             Path::new("."),
             e,
-            "切换到一个存在的目录后重启 crew mcp",
+            "switch to a directory that exists and start crew mcp again",
         )
     })?;
     let project = Project::detect(&cwd)?;

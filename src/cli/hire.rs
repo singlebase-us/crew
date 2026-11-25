@@ -67,8 +67,8 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                 || !args.args.is_empty()
             {
                 return Err(crew::Error::usage(
-                    "--from 与 --agent/--title/--scope/--project/--model/--reviews-to/--skill/--mcp/--arg 不能同时使用",
-                    "从目录导入时只给 --from DIR（可选 <name> 用于核对名字）",
+                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--reviews-to/--skill/--mcp/--arg",
+                    "with --from DIR, pass only DIR (and an optional <name> to check the name)",
                 ));
             }
             crew::staff::hire::hire_from(&home, requested.as_ref(), source)?
@@ -76,20 +76,20 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
         None => {
             let Some(requested) = requested else {
                 return Err(crew::Error::usage(
-                    "hire 需要 <name>，或用 --from DIR 导入",
-                    "例如：crew hire fe-dev --agent pi --title 前端 --scope global",
+                    "crew hire needs <name>, or import with --from DIR",
+                    "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
             let Some(agent) = args.agent else {
                 return Err(crew::Error::usage(
-                    "hire 需要 --agent <pi|claude|codex>",
-                    "例如：crew hire fe-dev --agent pi --title 前端 --scope global",
+                    "crew hire needs --agent <pi|claude|codex>",
+                    "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
             let Some(title) = args.title.as_deref() else {
                 return Err(crew::Error::usage(
-                    "hire 需要 --title",
-                    "例如：crew hire fe-dev --agent pi --title 前端 --scope global",
+                    "crew hire needs --title",
+                    "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
             crew::staff::hire::hire(
@@ -117,8 +117,8 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
         let value = crew::view::hired_json(hired);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
-                format!("序列化 JSON 失败：{e}"),
-                "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                format!("failed to serialize JSON: {e}"),
+                "internal crew error; report it with the command you ran",
             )
         })?;
         println!("{text}");
@@ -126,10 +126,10 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
         let title = if hired.profile.title.is_empty() {
             String::new()
         } else {
-            format!("{}，", hired.profile.title)
+            format!("{}, ", hired.profile.title)
         };
         println!(
-            "已 hire {}（{}agent={}，scope={}）",
+            "hired {} ({}agent={}, scope={})",
             hired.profile.name,
             title,
             agent_name(hired.profile.agent),

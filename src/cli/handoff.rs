@@ -11,10 +11,10 @@ pub fn run(staff: &str, from: &str, cwd: Option<&Path>, json: bool) -> crew::Res
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(|e| {
             crew::Error::io(
-                "读取当前目录",
+                "read the current directory",
                 Path::new("."),
                 e,
-                "切换到一个存在的目录后重试，或用 --cwd 指定",
+                "change to a directory that exists and retry, or pass --cwd",
             )
         })?,
     };
@@ -32,20 +32,20 @@ fn read_source(from: &str) -> crew::Result<String> {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text).map_err(|e| {
             crew::Error::io(
-                "读取 stdin",
-                Path::new("-"),
+                "read",
+                Path::new("stdin"),
                 e,
-                "确认 stdin 是 UTF-8 文本，或改用 --from <文件>",
+                "check that stdin is UTF-8 text, or read the handoff from a file with --from <file>",
             )
         })?;
         return Ok(text);
     }
     std::fs::read_to_string(from).map_err(|e| {
         crew::Error::io(
-            "读取",
+            "read",
             Path::new(from),
             e,
-            "检查 --from 路径是否存在且可读，或用 --from - 从 stdin 读",
+            "check that the --from path exists and is readable, or read from stdin with --from -",
         )
     })
 }
@@ -55,8 +55,8 @@ fn emit(written: &Written, project_key: &str, json: bool) -> crew::Result<()> {
         let value = crew::view::handoff_written_json(written, project_key);
         let text = serde_json::to_string_pretty(&value).map_err(|e| {
             crew::Error::invalid(
-                format!("序列化 JSON 失败：{e}"),
-                "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                format!("failed to serialize JSON: {e}"),
+                "internal crew error; report it with the command you ran",
             )
         })?;
         println!("{text}");
@@ -67,10 +67,10 @@ fn emit(written: &Written, project_key: &str, json: bool) -> crew::Result<()> {
         let rotated = written
             .prev
             .as_ref()
-            .map(|prev| format!("，旧文件轮转为 {}", prev.display()))
+            .map(|prev| format!(", old file rotated to {}", prev.display()))
             .unwrap_or_default();
         println!(
-            "已写入 {}（project={}，{} 字{}）",
+            "wrote {} (project={}, {} characters{})",
             path.display(),
             project_key,
             written.chars,
@@ -78,11 +78,11 @@ fn emit(written: &Written, project_key: &str, json: bool) -> crew::Result<()> {
         );
     } else if let Some(prev) = &written.prev {
         println!(
-            "已清除项目 {project_key} 的交接（旧文件轮转为 {}）",
+            "cleared the handoff for project {project_key} (old file rotated to {})",
             prev.display()
         );
     } else {
-        println!("无交接可清除：未写文件");
+        println!("no handoff to clear: nothing written");
     }
     Ok(())
 }

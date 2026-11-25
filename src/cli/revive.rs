@@ -40,7 +40,7 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
         if let Some(error) = &entry.error
             && (opts.acts() || entry.status == Status::NoSession)
         {
-            eprintln!("crew: {}（{}）：{error}", entry.instance, entry.address);
+            eprintln!("crew: {} ({}): {error}", entry.instance, entry.address);
         }
     }
     if args.json {
@@ -48,8 +48,8 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
             serde_json::to_string_pretty(&serde_json::json!({ "terminals": report.entries }))
                 .map_err(|e| {
                     crew::Error::invalid(
-                        format!("序列化 JSON 失败：{e}"),
-                        "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                        format!("failed to serialize JSON: {e}"),
+                        "internal crew error; report it with the command you ran",
                     )
                 })?;
         println!("{text}");
@@ -70,14 +70,14 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
                 e.cwd
             );
             if let Some(new) = &e.new_address {
-                eprintln!("crew: {} 已恢复上岗：新地址 {new}", e.instance);
+                eprintln!("crew: {} is back on duty: new address {new}", e.instance);
             }
         }
         if report.entries.is_empty() {
-            eprintln!("crew: 没有需要恢复的员工（hc 里没有 stopped_by_restart 的 crew 终端）");
+            eprintln!("crew: no staff to revive (hc has none stopped by a restart)");
         } else if !opts.acts() {
             eprintln!(
-                "crew: 以上只是列出；crew revive --all 恢复全部 ready 的，或 crew revive <实例名>… 指定"
+                "crew: this was only a listing; run crew revive --all to revive every ready staff member, or name instances with crew revive <instance>…"
             );
         }
     }

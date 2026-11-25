@@ -30,11 +30,11 @@ fn main() {
         .collect();
     if !missing.is_empty() {
         panic!(
-            "缺少前端产物：{}\n\
-             前端源码在 web/ 下，构建产物不入库。\n\
-             提示：先跑 `make web`（等价于 `pnpm install --frozen-lockfile && pnpm build`），\
-             需要 Node ≥ 22.12 与 pnpm 10；只改了 Rust 也要它来生成 web/dist/。",
-            missing.join("、")
+            "missing web artifacts: {}\n\
+             the frontend source lives in web/; the build output is not committed.\n\
+             hint: run `make web` first (it runs `pnpm install --frozen-lockfile && pnpm build`); \
+             it needs Node ≥ 22.12 and pnpm 10, and even a Rust-only change needs it to produce web/dist/.",
+            missing.join(", ")
         );
     }
 
@@ -53,8 +53,8 @@ fn main() {
     {
         // `cargo:warning` 里的换行会被吞掉，提示只能写在同一行。
         println!(
-            "cargo:warning=前端产物比源码旧：{newest_path} 比 {artifact_path} 新；\
-             跑 `make web` 重新生成 web/dist/，否则编进二进制的是旧页面。"
+            "cargo:warning=web artifacts are older than the sources: {newest_path} is newer than \
+             {artifact_path}; run `make web` to regenerate web/dist/, otherwise the binary embeds the old page."
         );
     }
 

@@ -81,8 +81,8 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
     let paths = home.staff(&staff);
     if !paths.dir().is_dir() {
         return Err(crew::Error::not_found(
-            format!("员工 {staff} 不存在（{}）", paths.dir().display()),
-            "用 crew staff 查看已有员工，或先用 crew hire 新建",
+            format!("staff {staff} does not exist ({})", paths.dir().display()),
+            "run crew staff to list existing staff, or create one with crew hire first",
         ));
     }
 
@@ -115,7 +115,7 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
             let log = Log::load(&paths.memory_log())?;
             for line in &log.bad_lines {
                 eprintln!(
-                    "crew: {} 第 {line} 行无法解析，已跳过",
+                    "crew: {} line {line} cannot be parsed; skipped",
                     paths.memory_log().display()
                 );
             }
@@ -131,7 +131,7 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
             let project = project.map(|p| absolute_project(&p)).transpose()?;
             let today = memory::today();
             if until.is_some_and(|d| d < today) {
-                eprintln!("crew: --until 早于今天，这条记忆不会被注入");
+                eprintln!("crew: --until is before today, so this entry will not be injected");
             }
             let new = NewEntry {
                 text,
@@ -142,25 +142,22 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
                 pinned,
             };
             let applied = memory::add(&home, &staff, &actor()?, new)?;
-            report(&applied, format!("已新增记忆 {}", applied.id));
+            report(&applied, format!("added memory {}", applied.id));
             Ok(())
         }
         MemAction::Update { id, text } => {
             let applied = memory::update(&home, &staff, &actor()?, &id, &text)?;
-            report(&applied, format!("已更新记忆 {}", applied.id));
+            report(&applied, format!("updated memory {}", applied.id));
             Ok(())
         }
         MemAction::Retire { id } => {
             let applied = memory::retire(&home, &staff, &actor()?, &id)?;
-            report(&applied, format!("已退役记忆 {}", applied.id));
+            report(&applied, format!("retired memory {}", applied.id));
             Ok(())
         }
         MemAction::Undo { op } => {
             let applied = memlog::undo(&home, &staff, &actor()?, op.as_deref())?;
-            report(
-                &applied,
-                format!("已撤销，记忆 {} 已恢复到操作之前", applied.id),
-            );
+            report(&applied, format!("undone; memory {} restored", applied.id));
             Ok(())
         }
     }
@@ -173,7 +170,7 @@ fn actor() -> crew::Result<Actor> {
 /// stdout 只输出 op id（结果）；说明写到 stderr。
 fn report(applied: &Applied, message: String) {
     println!("{}", applied.op);
-    eprintln!("crew: {message}（op {}）", applied.op);
+    eprintln!("crew: {message} (op {})", applied.op);
 }
 
 fn current_project() -> crew::Result<Project> {
@@ -187,10 +184,10 @@ fn current_project() -> crew::Result<Project> {
 fn current_dir() -> crew::Result<PathBuf> {
     std::env::current_dir().map_err(|e| {
         crew::Error::io(
-            "读取当前目录",
+            "read the current directory",
             Path::new("."),
             e,
-            "切换到一个存在的目录后重试",
+            "change to a directory that exists and retry",
         )
     })
 }
@@ -203,7 +200,7 @@ fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
         None => PathBuf::from(raw),
     };
     let absolute = std::path::absolute(&expanded)
-        .map_err(|e| crew::Error::io("解析路径", &expanded, e, "改用绝对路径后重试"))?;
+        .map_err(|e| crew::Error::io("resolve", &expanded, e, "retry with an absolute path"))?;
     Ok(crew::infra::project::native_root(
         &absolute.canonicalize().unwrap_or(absolute),
     ))
@@ -211,7 +208,7 @@ fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
 
 fn parse_date(s: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map_err(|_| format!("{s:?} 不是 YYYY-MM-DD 格式的日期"))
+        .map_err(|_| format!("{s:?} is not a date in YYYY-MM-DD format"))
 }
 
 fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Result<()> {
@@ -233,21 +230,21 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
     for e in shown {
         let mut tags = Vec::new();
         if let Some(p) = &e.project {
-            tags.push(format!("项目 {p}"));
+            tags.push(format!("project {p}"));
         }
         if let Some(until) = e.until {
-            tags.push(format!("到 {until}"));
+            tags.push(format!("until {until}"));
         }
         if e.pinned {
             tags.push("pinned".to_owned());
         }
         if all && !injected.contains(&e.id.as_str()) {
-            tags.push("本目录不注入".to_owned());
+            tags.push("not injected here".to_owned());
         }
         if tags.is_empty() {
             println!("{}\t{}", e.id, e.text);
         } else {
-            println!("{}\t{}\t（{}）", e.id, e.text, tags.join("，"));
+            println!("{}\t{}\t({})", e.id, e.text, tags.join(", "));
         }
     }
     Ok(())
@@ -293,10 +290,10 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
             .unwrap_or("");
         let mut line = format!("{}\t{action}\t{}\t{}\t{text}", r.op, r.id, r.by);
         if let Some(target) = &r.undo_of {
-            line.push_str(&format!("\t（撤销 {target}）"));
+            line.push_str(&format!("\t(undo of {target})"));
         }
         if undone.contains(r.op.as_str()) {
-            line.push_str("\t（已撤销）");
+            line.push_str("\t(undone)");
         }
         println!("{line}");
     }
@@ -305,8 +302,8 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
 
 fn json_error(e: serde_json::Error) -> crew::Error {
     crew::Error::invalid(
-        format!("序列化 JSON 失败：{e}"),
-        "这是 crew 的内部错误，请带上触发它的命令报告问题",
+        format!("failed to serialize JSON: {e}"),
+        "internal crew error; report it with the command you ran",
     )
 }
 

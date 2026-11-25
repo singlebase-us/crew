@@ -8,8 +8,8 @@ pub fn run(json: bool) -> crew::Result<()> {
     if json {
         let text = serde_json::to_string_pretty(&rows).map_err(|e| {
             crew::Error::invalid(
-                format!("序列化 JSON 失败：{e}"),
-                "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                format!("failed to serialize JSON: {e}"),
+                "internal crew error; report it with the command you ran",
             )
         })?;
         println!("{text}");

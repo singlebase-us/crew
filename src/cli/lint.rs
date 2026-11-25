@@ -8,8 +8,8 @@ pub fn run(json: bool) -> crew::Result<()> {
     if json {
         let text = serde_json::to_string_pretty(&findings).map_err(|e| {
             crew::Error::invalid(
-                format!("序列化 JSON 失败：{e}"),
-                "这是 crew 的内部错误，请带上触发它的命令报告问题",
+                format!("failed to serialize JSON: {e}"),
+                "internal crew error; report it with the command you ran",
             )
         })?;
         println!("{text}");
@@ -30,7 +30,7 @@ pub fn run(json: bool) -> crew::Result<()> {
         return Ok(());
     }
     Err(crew::Error::invalid(
-        format!("lint 发现 {} 个问题", findings.len()),
-        "按上面列出的文件和提示逐个修正，然后重新运行 crew lint",
+        format!("lint found {} problem(s)", findings.len()),
+        "fix the files and hints listed above one by one, then run crew lint again",
     ))
 }

@@ -518,7 +518,7 @@ fn sent_false_warns_stderr() {
     out.assert_code(0);
     assert_eq!(out.json()["sent"], false);
     assert!(out.stderr.contains("hc read t5"), "{}", out.stderr);
-    assert!(out.stderr.contains("不要盲目重发"), "{}", out.stderr);
+    assert!(out.stderr.contains("before resending"), "{}", out.stderr);
 
     // sent 为 null（套了 env 包装时的常态）不警告。
     sb.set_env(
