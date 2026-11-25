@@ -1,6 +1,7 @@
-// 顶栏：搜索、协作图入口、招聘、lint 徽章、快捷键帮助、主题切换。
+// 顶栏：搜索、协作图入口、招聘、lint 徽章、快捷键帮助、主题切换、界面语言切换。
 // 这些 id 是 verify-crew 的稳定句柄（PLAN §4.14），改布局不要换掉。
 
+import { useI18n } from "../i18n/I18nProvider";
 import type { Theme } from "./theme";
 
 export interface TopbarProps {
@@ -20,6 +21,7 @@ export interface TopbarProps {
 
 export function Topbar(props: TopbarProps) {
   const badge = props.lintBadge;
+  const { lang, setLang, t } = useI18n();
   return (
     <header>
       <b>crew</b>
@@ -66,6 +68,16 @@ export function Topbar(props: TopbarProps) {
         </button>
         <button id="theme" className="btn" type="button" title="切换亮色 / 暗色" onClick={props.onToggleTheme}>
           {props.theme === "light" ? "☾ 暗色" : "☀ 亮色"}
+        </button>
+        <button
+          id="lang"
+          className="btn"
+          type="button"
+          lang={lang === "zh-CN" ? "en" : "zh-CN"}
+          title={t("shell.lang_switch_title")}
+          onClick={() => setLang(lang === "zh-CN" ? "en" : "zh-CN")}
+        >
+          {t("shell.lang_switch_btn")}
         </button>
       </div>
     </header>
