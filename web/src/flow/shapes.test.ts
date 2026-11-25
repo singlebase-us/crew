@@ -133,3 +133,26 @@ test("stages_columns_do_not_overlap_when_narrow", () => {
   assert.equal(wide.W, 216);
   assert.equal(at(wide, "lead").x, 276);
 });
+
+test("stages_drop_empty_columns", () => {
+  // lead → m1 让 m1 的步骤号是 1：按列号公式 max(2 + 步骤号, 父列 + 1) 它落在第 3 列，
+  // 第 2 列（step 1）一个节点都没有。
+  const team = [n("root"), n("lead", "root"), n("m1", "lead")];
+  const shape = stages(team, [{ from: "lead", to: "m1" }], SIZE);
+  const xs = [...new Set(team.map((node) => at(shape, node.key).x))].sort((a, b) => a - b);
+  // 空列被压掉：3 列节点，列与列等距，标题也只有 3 个且对齐到有节点的列。
+  assert.equal(xs.length, 3, `列 x = ${xs}`);
+  assert.equal((xs[2] ?? 0) - (xs[1] ?? 0), (xs[1] ?? 0) - (xs[0] ?? 0), `列距不等：${xs}`);
+  assert.deepEqual(
+    shape.marks.map((m) => m.x),
+    xs,
+  );
+  // 标题保留真实步数：被压掉的 step 1 不出现，m1 那列仍叫 step 2，不重编号成 step 1。
+  assert.deepEqual(
+    shape.marks.map((m) => m.text),
+    ["lead", "team", "step 2"],
+  );
+  assert.equal(at(shape, "m1").x, shape.marks[2]?.x);
+  // 画布不留空列的宽度。
+  assert.equal(shape.width, (xs[2] ?? 0) + shape.W);
+});

@@ -2,6 +2,7 @@
 // 只取 tree、stages 及其辅助函数（PLAN §4.16）；radial、organic、choose 不移植。
 // 与上游行为不同的地方：tree 的列距有下限 `W + COL_GAP`；stages 的节点宽不低于 `STAGE_MIN_W`、
 // 列间空隙不低于 `COL_GAP`（有消息连线时 `PILL_GAP`）。上游深、窄或多列时节点会重叠、被压窄。
+// stages 还压掉没有节点的列（上游按列号直接排，会留下整列空白）；列标题仍写真实步数。
 //
 // 纯几何：节点是 { key, parent }，routes 是不属于父子的 { from, to } 消息，每种布局返回
 // key -> { x, y }（节点左上角）和画布尺寸。同样的输入得到同样的输出，不用随机数。
@@ -162,6 +163,9 @@ function tiers(nodes: ShapeNode[]): Map<string, number> {
 /**
  * 每个团队一条泳道：根，然后团队负责人，然后成员按工作先后分列。
  * 列号 = max(2 + 步骤号, 父的列 + 1)：不管步骤怎么说，子节点总在父节点右边。
+ * 相对上游的改动：列号会跳（例如负责人发出的第一条消息让成员从第 1 步起算，第 0 步那列就空着），
+ * 上游照列号摆，留下整列空白。这里只摆有节点的列，后面的列左移、先后不变；标题仍按真实列号
+ * 写（`step 2`），被跳过的步不出现，不重新编号。
  */
 export function stages(nodes: ShapeNode[], routes: Route[], { lead, room, W, H }: ShapeOptions): Shape {
   const { stage } = ranks(nodes, steps(nodes, routes));
@@ -184,7 +188,9 @@ export function stages(nodes: ShapeNode[], routes: Route[], { lead, room, W, H }
     col.set(r.key, 0);
     place(r);
   }
-  const cols = Math.max(0, ...col.values()) + 1;
+  const used = [...new Set(col.values())].sort((a, b) => a - b);
+  const slot = new Map(used.map((c, i) => [c, i]));
+  const cols = used.length;
   // 先按上游把节点收窄以塞进 room，但不低于 STAGE_MIN_W；列距同样有下限，
   // 塞不下时画布超出 room，由视图横向滚动。
   const fit = Math.min(W, Math.max(STAGE_MIN_W, Math.floor((room - (cols - 1) * 14) / cols)));
@@ -203,7 +209,7 @@ export function stages(nodes: ShapeNode[], routes: Route[], { lead, room, W, H }
         const c = col.get(m.key) ?? 0;
         const n = (used.get(c) ?? 0) + 1;
         used.set(c, n);
-        pos.set(m.key, { x: Math.round(c * step), y: start + (lane + n - 1) * ROW });
+        pos.set(m.key, { x: Math.round((slot.get(c) ?? 0) * step), y: start + (lane + n - 1) * ROW });
       }
       const size = Math.max(1, ...used.values());
       pos.set(team.key, { x: Math.round(step), y: start + Math.round((lane + (size - 1) / 2) * ROW) });
@@ -213,11 +219,10 @@ export function stages(nodes: ShapeNode[], routes: Route[], { lead, room, W, H }
     pos.set(r.key, { x: 0, y: start + Math.round(((first + row - 1) / 2) * ROW) });
     row += 0.3;
   }
-  const marks: Mark[] = [
-    { x: 0, text: "lead" },
-    { x: Math.round(step), text: "team" },
-    ...Array.from({ length: Math.max(0, cols - 2) }, (_, i) => ({ x: Math.round((i + 2) * step), text: `step ${i + 1}` })),
-  ].slice(0, cols);
+  const marks: Mark[] = used.map((c, i) => ({
+    x: Math.round(i * step),
+    text: c === 0 ? "lead" : c === 1 ? "team" : `step ${c - 1}`,
+  }));
   return { pos, width: widthOf(pos, fit), height: start + Math.ceil(row) * ROW, W: fit, marks };
 }
 
