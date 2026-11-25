@@ -435,8 +435,11 @@ fn exit_on_stdin_close_exits_0_when_pipe_closes() {
         .expect("stderr 已接管道")
         .read_to_string(&mut stderr)
         .expect("读 stderr");
-    assert!(stderr.contains("crew: stdin 已关闭，停止服务"), "{stderr}");
-    assert!(!stderr.contains("直接退出"), "{stderr}");
+    assert!(
+        stderr.contains("crew: stdin is closed, stopping the server"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("did not finish"), "{stderr}");
 }
 
 #[test]

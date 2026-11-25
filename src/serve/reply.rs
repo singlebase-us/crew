@@ -28,13 +28,13 @@ const COMMON_HEADERS: &[(&str, &str)] = &[
 pub(super) fn method_not_allowed(req: &Req<'_>) -> Reply {
     Reply::error(
         405,
-        &format!("{} 不支持 {}", req.path, req.method),
-        "接口和允许的方法见 docs/PLAN.md §4.6、§4.7",
+        &format!("{} does not support {}", req.path, req.method),
+        "see docs/PLAN.md §4.6 and §4.7 for the endpoints and allowed methods",
     )
 }
 
 pub(super) fn rejected(method: &tiny_http::Method, path: &str, reject: guard::Reject) -> Reply {
-    eprintln!("crew: 拒绝 {method} {path}：{}", reject.error);
+    eprintln!("crew: refused {method} {path}: {}", reject.error);
     Reply::error(reject.status, reject.error, reject.hint)
 }
 

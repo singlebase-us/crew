@@ -112,11 +112,15 @@ pub(super) fn parse_body<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
         let detail = if text.starts_with("unknown field") || text.starts_with("missing field") {
             text.split(" at line").next().unwrap_or("").to_owned()
         } else {
-            format!("第 {} 行第 {} 列附近格式或类型不对", e.line(), e.column())
+            format!(
+                "bad format or type near line {} column {}",
+                e.line(),
+                e.column()
+            )
         };
         Error::invalid(
-            format!("请求体 JSON 不合法：{detail}"),
-            "请求体字段见 docs/PLAN.md §4.7",
+            format!("request body is not valid JSON: {detail}"),
+            "see docs/PLAN.md §4.7 for the request body fields",
         )
     })
 }
@@ -128,19 +132,20 @@ pub(super) fn require_if_match(req: &Req<'_>) -> Result<String> {
     if value.is_empty() {
         return Err(Error::usage(
             MISSING_IF_MATCH,
-            "先 GET 拿到 ETag，编辑请求带上 If-Match: <ETag>；新建交接用 If-Match: \"absent\"",
+            "GET the ETag first and send it as If-Match: <ETag> on the edit; use If-Match: \"absent\" for a new handoff",
         ));
     }
     Ok(value.to_owned())
 }
 
-pub(super) const MISSING_IF_MATCH: &str = "编辑请求缺少 If-Match（读取时拿到的版本号）";
+pub(super) const MISSING_IF_MATCH: &str =
+    "the edit request is missing If-Match (the version returned by the read)";
 
 pub(super) fn parse_date(raw: &str) -> Result<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| {
         Error::invalid(
-            format!("until = {raw:?} 不是 YYYY-MM-DD 格式的日期"),
-            "例如 2026-12-31；不设期限就留空",
+            format!("until = {raw:?} is not a date in YYYY-MM-DD format"),
+            "use a date like 2026-12-31; leave it empty for no expiry",
         )
     })
 }

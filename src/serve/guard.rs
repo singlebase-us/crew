@@ -66,8 +66,8 @@ impl Guard {
         if !self.host_allowed(host) {
             return Err(Reject {
                 status: 403,
-                error: "Host 不在允许范围内",
-                hint: "用 crew serve 打印的 http://127.0.0.1:<port>/ 地址访问，或改用 localhost:<port>",
+                error: "host is not in the allowlist",
+                hint: "open the http://127.0.0.1:<port>/ address printed by crew serve, or use localhost:<port>",
             });
         }
         if let Some(origin) = req.origin {
@@ -77,8 +77,8 @@ impl Guard {
             if !same {
                 return Err(Reject {
                     status: 403,
-                    error: "跨源请求被拒绝",
-                    hint: "只接受 crew serve 自己页面发起的请求；从 crew serve 打印的地址打开页面",
+                    error: "cross-origin request refused",
+                    hint: "only requests from the crew serve page are accepted; open the page at the address crew serve printed",
                 });
             }
         }
@@ -100,8 +100,8 @@ impl Guard {
         }
         Err(Reject {
             status: 401,
-            error: "缺少或错误的 token",
-            hint: "用 crew serve 启动时打印的完整地址（带 ?token=）打开页面；curl 可加请求头 X-Crew-Token",
+            error: "missing or wrong token",
+            hint: "open the full address crew serve printed on startup (with ?token=); with curl, send the X-Crew-Token header",
         })
     }
 
@@ -112,22 +112,22 @@ impl Guard {
         if req.origin.is_none() {
             return Err(Reject {
                 status: 403,
-                error: "写请求缺少 Origin",
-                hint: "写操作只接受 crew serve 页面发起的请求；curl 测试时加 -H 'Origin: http://127.0.0.1:<port>'",
+                error: "write request is missing Origin",
+                hint: "writes are only accepted from the crew serve page; when testing with curl, add -H 'Origin: http://127.0.0.1:<port>'",
             });
         }
         if req.crew_request.map(str::trim) != Some("1") {
             return Err(Reject {
                 status: 403,
-                error: "写请求缺少 X-Crew-Request: 1",
-                hint: "从 crew serve 的页面操作；curl 测试时加 -H 'X-Crew-Request: 1'",
+                error: "write request is missing X-Crew-Request: 1",
+                hint: "use the crew serve page; when testing with curl, add -H 'X-Crew-Request: 1'",
             });
         }
         if req.content_length.is_some_and(|n| n > MAX_BODY) {
             return Err(Reject {
                 status: 413,
-                error: "请求体超过 256 KiB",
-                hint: "缩短内容；PROFILE.md 和交接本身有更小的字数上限",
+                error: "request body is over 256 KiB",
+                hint: "shorten the content; PROFILE.md and the handoff have smaller character limits",
             });
         }
         let has_body = req.content_length.is_none_or(|n| n > 0);
@@ -139,8 +139,8 @@ impl Guard {
         if has_body && !is_json {
             return Err(Reject {
                 status: 415,
-                error: "写请求的请求体必须是 application/json",
-                hint: "加上 Content-Type: application/json，并发送 JSON 对象",
+                error: "a write request body must be application/json",
+                hint: "send Content-Type: application/json with a JSON object",
             });
         }
         Ok(())

@@ -68,10 +68,10 @@ pub fn serve<R: BufRead, W: Write>(reader: R, mut writer: W, ctx: &Context) -> R
     for line in reader.lines() {
         let line = line.map_err(|e| {
             Error::io(
-                "读取 MCP 请求",
+                "read",
                 Path::new("stdin"),
                 e,
-                "确认 MCP 客户端逐行发送 JSON-RPC；换行符必须是 UTF-8",
+                "check that the MCP client sends JSON-RPC one line at a time and uses UTF-8 line endings",
             )
         })?;
         if line.trim().is_empty() {
@@ -80,32 +80,32 @@ pub fn serve<R: BufRead, W: Write>(reader: R, mut writer: W, ctx: &Context) -> R
         if let Some(response) = handle_line(&line, ctx) {
             let text = serde_json::to_string(&response).map_err(|e| {
                 Error::invalid(
-                    format!("序列化 MCP 响应失败：{e}"),
-                    "这是 crew 的内部错误，请带上触发它的请求报告问题",
+                    format!("failed to serialize the MCP response: {e}"),
+                    "this is an internal crew error; report it with the request that triggered it",
                 )
             })?;
             writer.write_all(text.as_bytes()).map_err(|e| {
                 Error::io(
-                    "写 MCP 响应",
+                    "write",
                     Path::new("stdout"),
                     e,
-                    "确认 MCP 客户端仍在读取 stdout",
+                    "check that the MCP client is still reading stdout",
                 )
             })?;
             writer.write_all(b"\n").map_err(|e| {
                 Error::io(
-                    "写 MCP 响应",
+                    "write",
                     Path::new("stdout"),
                     e,
-                    "确认 MCP 客户端仍在读取 stdout",
+                    "check that the MCP client is still reading stdout",
                 )
             })?;
             writer.flush().map_err(|e| {
                 Error::io(
-                    "刷新 MCP 输出",
+                    "flush",
                     Path::new("stdout"),
                     e,
-                    "确认 MCP 客户端仍在读取 stdout",
+                    "check that the MCP client is still reading stdout",
                 )
             })?;
         }
