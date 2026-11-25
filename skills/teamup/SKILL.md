@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.4.2
+version: 2.4.3
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -27,7 +27,7 @@ crew lint         # 数据目录健康检查，有错先修
 ## 2. 模型与边界
 
 - **数据**：全部在 `~/.crew`（`CREW_HOME` 可覆盖）。`staff/<name>/` 下有 `profile.toml`（agent、模型、范围、skill、额外 MCP、评审线）、`PROFILE.md`（档案）、`memory.toml`（记忆）、`handoffs/<project-key>.md`（按项目的交接），可选 `skills/`（私有 skill）和 `mcp.toml`（私有 MCP 服务器）。共享的 MCP 服务器池在 `config.toml` 的 `[mcp.<名字>]`。项目仓库里不放任何 crew 文件。
-- **上岗**：`crew run` 现算系统提示（成员规程 + 档案 + 记忆 + 本项目交接），经 `hc run` 在新终端启动员工，任务文件作为首条消息。实例带 label `crew=1`、`crew.staff=<员工>`、`crew.project=<project-key>`。**注入只在启动时发生一次**，之后的记忆、交接变化不会自动到达在岗实例（见 §4.1）。
+- **上岗**：员工一律经 `crew run` 上岗（重启用 `crew revive`），不要用 `hc run` 直接起 pi / claude / codex 当员工或帮手——这样起的终端没有 crew label，协作图会列为「非 crew 启动」。`crew run` 现算系统提示（成员规程 + 档案 + 记忆 + 本项目交接），再通过 hc 在新终端启动员工，任务文件作为首条消息。实例带 label `crew=1`、`crew.staff=<员工>`、`crew.project=<project-key>`。**注入只在启动时发生一次**，之后的记忆、交接变化不会自动到达在岗实例（见 §4.1）。
 - **项目**：project-key 由 git 主仓库根算出；worktree 和主仓库共用同一个 key，交接自然接得上，不需要也没有 `--project`。
 - **工作目录**：任务文件、报告、你自己的交接都属于项目，不属于 crew。放在项目 `AGENTS.md` 约定的位置；没有约定就用仓库外的 `<仓库父目录>/<仓库名>-work/`（`tasks/`、`reports/`、`COMMANDER.md`），不要放进仓库，也不要放进 `~/.crew`。
 - **Commander（你）**：拆解需求、选人、写任务、跟踪、验收、把关记忆。默认只做只读检查和 crew / hc / herdr-app 操作。**例外只有三项**：成员没能提交时在其 worktree 代提交（§6）、合并成员分支、建删 worktree 和分支（§4、§7）。除此之外的写操作一律委派。
@@ -167,7 +167,7 @@ hc wait <address> --timeout 180        # 只等某一个
 
 ### 慢命令与远程
 
-- 构建、测试、安装等慢命令由成员放到 hc 后台终端跑（`hc run --bg`，一次性的加 `--rm --no-notify`，细节见 `hc --skill`）；你只读检查时也一样。等待超时就继续等同一个终端，不重复启动。
+- 构建、测试、安装等慢命令由成员放到 hc 后台终端跑（`hc run --bg` 只跑构建、测试、安装、dev server 这类非 agent 命令，一次性的加 `--rm --no-notify`，细节见 `hc --skill`）；你只读检查时也一样。等待超时就继续等同一个终端，不重复启动。
 - 远程机器用 `hc machine ls`、`--on <machine>`、`hc file … --on <machine>`；本地文件工具读不到远程文件。
 
 ## 6. 验收
