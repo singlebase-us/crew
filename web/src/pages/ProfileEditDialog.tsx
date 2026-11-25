@@ -11,6 +11,7 @@ import { explain, HttpError } from "../api/client";
 import { api } from "../api/endpoints";
 import type { StaffDetail } from "../api/types";
 import { useAsync } from "../hooks";
+import { useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { formFromDetail, profileEditBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
@@ -25,6 +26,7 @@ export interface ProfileEditDialogProps {
 }
 
 export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: ProfileEditDialogProps) {
+  const t = useT();
   const notify = useToast();
   const detail = useAsync<StaffDetail>(
     useCallback(() => api.staff.get(name), [name]),
@@ -57,11 +59,11 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
     setPending(true);
     try {
       await api.staff.edit(name, profileEditBody(values), detail.etag);
-      notify({ text: "profile.toml 已保存" });
+      notify({ text: t("dialogs.profile_saved_toast") });
       onChanged();
       onClose();
     } catch (err) {
-      const { message, hint } = explain(err);
+      const { message, hint } = explain(err, t);
       if (err instanceof HttpError && err.conflict) {
         setConflict({ message, hint });
         setPending(false);
@@ -75,7 +77,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
   if (conflict !== null) {
     return (
       <Modal
-        title="文件已被别处修改"
+        title={t("dialogs.profile_conflict_title")}
         onClose={onClose}
         actions={
           <button
@@ -86,28 +88,33 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
               onClose();
             }}
           >
-            重新载入
+            {t("common.reload_btn")}
           </button>
         }
       >
-        <p>{`profile.toml 在你打开表单之后被改过，这次保存没有写入。`}</p>
+        <p>{t("dialogs.profile_conflict_message")}</p>
         <div className="finding err">
           <div>{conflict.message}</div>
-          {conflict.hint ? <div className="hint">{`提示：${conflict.hint}`}</div> : null}
+          {conflict.hint ? (
+            <div className="hint">
+              {t("common.hint_label")}
+              <span lang="en">{conflict.hint}</span>
+            </div>
+          ) : null}
         </div>
-        <p className="muted">重新载入后再编辑。</p>
+        <p className="muted">{t("dialogs.profile_conflict_next")}</p>
       </Modal>
     );
   }
 
   return (
     <Modal
-      title={`编辑 ${name} 的 profile.toml`}
+      title={t("dialogs.profile_title", { name })}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            取消
+            {t("common.cancel_btn")}
           </button>
           <button
             type="button"
@@ -115,19 +122,17 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
             disabled={pending || values === null || detail.etag === null}
             onClick={submit}
           >
-            保存
+            {t("common.save_btn")}
           </button>
         </>
       }
     >
       {detail.error !== null ? <p>{detail.error}</p> : null}
       {data === null ? (
-        detail.error === null ? <p className="muted">加载中…</p> : null
+        detail.error === null ? <p className="muted">{t("common.loading")}</p> : null
       ) : (
         <>
-          <p className="muted">
-            {`agent = ${data.agent}（不可改）。保存会重写整个 profile.toml，手写的注释不保留。`}
-          </p>
+          <p className="muted">{t("dialogs.profile_agent_note", { agent: data.agent })}</p>
           {values === null ? null : (
             <StaffForm
               hire={false}
@@ -146,7 +151,12 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
         {error === null ? null : (
           <div className="finding err">
             <div>{error.message}</div>
-            {error.hint ? <div className="hint">{`提示：${error.hint}`}</div> : null}
+            {error.hint ? (
+              <div className="hint">
+                {t("common.hint_label")}
+                <span lang="en">{error.hint}</span>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

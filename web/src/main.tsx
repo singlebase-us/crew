@@ -7,17 +7,17 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
-import { detect } from "./i18n/core";
+import { detect, translate } from "./i18n/core";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import "./app.css";
-
-const root = document.getElementById("root");
-if (root === null) throw new Error("index.html 里缺少 #root");
 
 // 语言在首帧之前定下来：index.html 里不写死 lang（proposal §3.3），标题也在这里先设好，
 // 免得桌面外壳读到一次错语言的标题。
 const lang = detect({ cookie: document.cookie, languages: navigator.languages });
 applyLang(lang);
+
+const root = document.getElementById("root");
+if (root === null) throw new Error(translate(lang, "common.missing_root_error"));
 
 createRoot(root).render(
   <StrictMode>

@@ -30,10 +30,10 @@ export function Topbar(props: TopbarProps) {
         <input
           id="search"
           type="search"
-          placeholder="搜索员工"
+          placeholder={t("shell.search_placeholder")}
           autoComplete="off"
           spellCheck={false}
-          aria-label="搜索员工"
+          aria-label={t("shell.search_label")}
           value={props.search}
           onChange={(event) => props.onSearch(event.target.value)}
         />
@@ -43,31 +43,53 @@ export function Topbar(props: TopbarProps) {
           id="flow-link"
           className={props.flowActive ? "btn on" : "btn"}
           type="button"
-          title="协作图：谁派给谁、谁在干活"
+          title={t("shell.flow_btn_title")}
           aria-current={props.flowActive ? "page" : undefined}
           onClick={props.onFlow}
         >
-          协作图
+          {t("shell.flow_btn")}
         </button>
-        <button id="hire" className="btn" type="button" title="招聘新员工" onClick={props.onHire}>
-          ＋ 招聘
+        <button
+          id="hire"
+          className="btn"
+          type="button"
+          title={t("shell.hire_btn_title")}
+          onClick={props.onHire}
+        >
+          {t("shell.hire_btn")}
         </button>
         {badge === null ? null : (
           <button
             id="lint-badge"
             className="st b"
             type="button"
-            title={badge === "error" ? "lint 检查失败，点开看原因" : `${badge} 个 lint 问题`}
+            title={
+              badge === "error"
+                ? t("shell.lint_badge_error_title")
+                : t("shell.lint_count_title", { n: badge })
+            }
             onClick={props.onLint}
           >
             {badge === "error" ? "lint ?" : `▲ lint ${badge}`}
           </button>
         )}
-        <button id="help" className="btn" type="button" title="快捷键（?）" onClick={props.onHelp}>
+        <button
+          id="help"
+          className="btn"
+          type="button"
+          title={t("shell.help_btn_title")}
+          onClick={props.onHelp}
+        >
           ?
         </button>
-        <button id="theme" className="btn" type="button" title="切换亮色 / 暗色" onClick={props.onToggleTheme}>
-          {props.theme === "light" ? "☾ 暗色" : "☀ 亮色"}
+        <button
+          id="theme"
+          className="btn"
+          type="button"
+          title={t("shell.theme_btn_title")}
+          onClick={props.onToggleTheme}
+        >
+          {props.theme === "light" ? t("shell.theme_to_dark_btn") : t("shell.theme_to_light_btn")}
         </button>
         <button
           id="lang"

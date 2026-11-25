@@ -2,6 +2,7 @@
 // 成功提示 2.6 秒后自动消失；错误提示常驻，带关闭按钮。
 
 import { createContext, useContext, useEffect } from "react";
+import { useT } from "../i18n/I18nProvider";
 
 export interface ToastMessage {
   text: string;
@@ -20,6 +21,7 @@ export function useToast(): Notify {
 }
 
 export function ToastHost({ message, onClose }: { message: ToastMessage | null; onClose: () => void }) {
+  const t = useT();
   useEffect(() => {
     if (!message || message.error) return;
     const id = window.setTimeout(onClose, 2600);
@@ -40,8 +42,8 @@ export function ToastHost({ message, onClose }: { message: ToastMessage | null; 
         id="toast-close"
         className="toast-close"
         type="button"
-        aria-label="关闭提示"
-        title="关闭提示"
+        aria-label={t("shell.toast_close_label")}
+        title={t("shell.toast_close_label")}
         hidden={!error}
         onClick={onClose}
       >

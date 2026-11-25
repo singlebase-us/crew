@@ -2,6 +2,7 @@
 // 弹层是否打开，键盘焦点与 Esc 也由浏览器负责（PLAN §4.6、verify-crew 的稳定句柄表）。
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useT } from "../i18n/I18nProvider";
 
 export interface ModalProps {
   title: string;
@@ -54,6 +55,7 @@ export interface ConfirmRequest {
  * `confirmEl` 要渲染在返回它的组件里（通常和页面同一层）。
  */
 export function useConfirm(): [ReactNode, (request: ConfirmRequest) => Promise<boolean>] {
+  const t = useT();
   const [pending, setPending] = useState<{ request: ConfirmRequest; resolve: (answer: boolean) => void } | null>(null);
 
   const confirm = useCallback((request: ConfirmRequest) => {
@@ -72,7 +74,7 @@ export function useConfirm(): [ReactNode, (request: ConfirmRequest) => Promise<b
       actions={
         <>
           <button type="button" className="btn" onClick={() => settle(false)}>
-            取消
+            {t("common.cancel_btn")}
           </button>
           <button
             type="button"

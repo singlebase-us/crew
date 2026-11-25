@@ -3,17 +3,22 @@
 // lint 只是验证，不占常驻位置：有问题才出现。归属见 PLAN §4.14 的分工表（B 负责）。
 
 import type { LintFinding } from "../api/types";
+import { useT } from "../i18n/I18nProvider";
 
 export function LintWarn({ findings }: { findings: LintFinding[] }) {
+  const t = useT();
   if (findings.length === 0) return null;
   return (
-    <div className="lint-warn" aria-label="lint 问题">
-      <div className="lint-warn-head">{`▲ 这个员工有 ${findings.length} 个 lint 问题`}</div>
+    <div className="lint-warn" aria-label={t("shell.lint_warn_label")}>
+      <div className="lint-warn-head">{t("shell.lint_warn_head", { n: findings.length })}</div>
       {findings.map((finding) => (
         <div key={`${finding.path}:${finding.message}`} className="finding">
           <div className="mono">{finding.path}</div>
           <div>{finding.message}</div>
-          <div className="hint">{`提示：${finding.hint}`}</div>
+          <div className="hint">
+            {t("common.hint_label")}
+            <span lang="en">{finding.hint}</span>
+          </div>
         </div>
       ))}
     </div>

@@ -687,24 +687,6 @@ const INDEX_HTML = "web/index.html";
  * 表里的文件必须**仍然**含汉字字面量；清完了就要把这一行删掉，否则本工具报错。
  */
 const PENDING = new Map([
-  ["web/src/App.tsx", "W1"],
-  ["web/src/api/client.ts", "W1"],
-  ["web/src/hooks.ts", "W1"],
-  ["web/src/main.tsx", "W1"],
-  ["web/src/pages/ArchiveDialog.tsx", "W1"],
-  ["web/src/pages/HireDialog.tsx", "W1"],
-  ["web/src/pages/LintDialog.tsx", "W1"],
-  ["web/src/pages/Placeholder.tsx", "W1"],
-  ["web/src/pages/ProfileEditDialog.tsx", "W1"],
-  ["web/src/shell/Dialog.tsx", "W1"],
-  ["web/src/shell/ErrorBoundary.tsx", "W1"],
-  ["web/src/shell/HelpDialog.tsx", "W1"],
-  ["web/src/shell/Instances.tsx", "W1"],
-  ["web/src/shell/LintWarn.tsx", "W1"],
-  ["web/src/shell/StaffList.tsx", "W1"],
-  ["web/src/shell/Toast.tsx", "W1"],
-  ["web/src/shell/Topbar.tsx", "W1"],
-  ["web/src/widgets/StaffForm.tsx", "W1"],
 ]);
 
 /** 无参 `toLocale*()` 的待修点：它会跟系统语言走，跟界面语言不一致。 */

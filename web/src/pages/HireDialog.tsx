@@ -8,6 +8,7 @@ import { explain } from "../api/client";
 import { api } from "../api/endpoints";
 import type { AgentName, Meta, StaffSummary } from "../api/types";
 import { Modal } from "../shell/Dialog";
+import { useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { emptyStaffForm, hireBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
 
@@ -22,6 +23,7 @@ export interface HireDialogProps {
 }
 
 export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialogProps) {
+  const t = useT();
   const notify = useToast();
   const [values, setValues] = useState<StaffFormValues>(() => emptyStaffForm(agents[0] ?? "pi"));
   const [error, setError] = useState<{ message: string; hint: string } | null>(null);
@@ -42,12 +44,12 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
       }
       notify({
         text: available
-          ? `已招聘 ${data.name}`
-          : `已招聘 ${data.name}，但它在当前项目不可用（scope = project）`,
+          ? t("dialogs.hire_done_toast", { name: data.name })
+          : t("dialogs.hire_done_unavailable_toast", { name: data.name }),
       });
       onHired(data.name, available);
     } catch (err) {
-      const { message, hint } = explain(err);
+      const { message, hint } = explain(err, t);
       setError({ message, hint });
       setPending(false);
     }
@@ -55,15 +57,15 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
 
   return (
     <Modal
-      title="招聘新员工"
+      title={t("dialogs.hire_title")}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            取消
+            {t("common.cancel_btn")}
           </button>
           <button type="button" className="btn primary" disabled={pending} onClick={submit}>
-            招聘
+            {t("dialogs.hire_btn")}
           </button>
         </>
       }
@@ -81,7 +83,12 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
         {error === null ? null : (
           <div className="finding err">
             <div>{error.message}</div>
-            {error.hint ? <div className="hint">{`提示：${error.hint}`}</div> : null}
+            {error.hint ? (
+              <div className="hint">
+                {t("common.hint_label")}
+                <span lang="en">{error.hint}</span>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

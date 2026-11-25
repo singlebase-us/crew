@@ -3,6 +3,7 @@
 // 搜索框在顶栏，过滤逻辑放在 App 里，这里只渲染结果。
 
 import type { LintFinding, StaffSummary } from "../api/types";
+import { useT } from "../i18n/I18nProvider";
 
 export interface StaffListProps {
   staff: StaffSummary[] | null;
@@ -19,6 +20,7 @@ export function lintFor(lint: LintFinding[], name: string): LintFinding[] {
 }
 
 export function StaffList({ staff, visible, selected, lint, onSelect }: StaffListProps) {
+  const t = useT();
   const rows = visible.map((entry) => {
     const own = lintFor(lint, entry.name);
     return (
@@ -31,7 +33,7 @@ export function StaffList({ staff, visible, selected, lint, onSelect }: StaffLis
         <span className="mono name">{entry.name}</span>
         <span className="r faint">{entry.title || ""}</span>
         {own.length > 0 ? (
-          <span className="st b" title={`${own.length} 个 lint 问题`}>
+          <span className="st b" title={t("shell.lint_count_title", { n: own.length })}>
             ▲
           </span>
         ) : null}
@@ -42,11 +44,11 @@ export function StaffList({ staff, visible, selected, lint, onSelect }: StaffLis
   return (
     <>
       <div className="sec" id="staff-head">
-        {`员工 (${visible.length})`}
+        {t("shell.staff_head", { n: visible.length })}
       </div>
       <div id="staff">
         {staff !== null && staff.length === 0 ? (
-          <div className="note">当前项目没有可用的员工。点右上角「＋ 招聘」新建。</div>
+          <div className="note">{t("shell.staff_empty")}</div>
         ) : null}
         {rows}
       </div>

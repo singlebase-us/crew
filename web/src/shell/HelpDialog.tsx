@@ -1,23 +1,27 @@
 // 快捷键帮助（顶栏 `?`）。内容与 app.js 的 SHORTCUTS 一致。
 
 import { Modal } from "../shell/Dialog";
+import { useT, type TFn } from "../i18n/I18nProvider";
+import type { Key } from "../i18n/core";
 
-const SHORTCUTS: [string, string][] = [
-  ["/", "聚焦搜索框"],
-  ["j k", "在员工之间上下移动"],
-  ["?", "显示这个帮助"],
-  ["Ctrl+S", "保存正在编辑的档案 / 交接"],
-  ["Esc", "关闭弹层 / 离开搜索框"],
+/** 键位固定，说明走词典：`[键位, key]`。 */
+const SHORTCUTS: [string, Key][] = [
+  ["/", "shell.shortcut_focus_search"],
+  ["j k", "shell.shortcut_move_staff"],
+  ["?", "shell.shortcut_show_help"],
+  ["Ctrl+S", "shell.shortcut_save"],
+  ["Esc", "shell.shortcut_close"],
 ];
 
 export function HelpDialog({ onClose }: { onClose: () => void }) {
+  const t: TFn = useT();
   return (
     <Modal
-      title="快捷键"
+      title={t("shell.help_title")}
       onClose={onClose}
       actions={
         <button type="button" className="btn primary" onClick={onClose}>
-          关闭
+          {t("common.close_btn")}
         </button>
       }
     >
@@ -30,14 +34,12 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
                   /^[+/]$/.test(part) ? ` ${part} ` : <kbd key={part}>{part}</kbd>,
                 )}
               </td>
-              <td>{what}</td>
+              <td>{t(what)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="muted">
-        顶栏的 ▲ lint N 只在有 lint 问题时出现，点开列出全部问题；员工的问题同时显示在他的详情页顶部。
-      </p>
+      <p className="muted">{t("shell.help_lint_note")}</p>
     </Modal>
   );
 }

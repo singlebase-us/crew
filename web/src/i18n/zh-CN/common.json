@@ -1,10 +1,20 @@
 {
+  "common.auth_hint": "token 不对或过期：重新打开 crew serve 打印的地址（带 ?token=）再试",
   "common.cancel_btn": "取消",
+  "common.close_btn": "关闭",
+  "common.connect_failed": "连不上 crew serve",
+  "common.connect_failed_hint": "确认 crew serve 还在运行（终端里看它的输出），然后刷新页面",
   "common.error_with_hint": "{message}（提示：{hint}）",
   "common.got_it_btn": "知道了",
   "common.hint_label": "提示：",
   "common.list_separator": "、",
   "common.loading": "加载中…",
+  "common.missing_root_error": "index.html 里缺少 #root",
+  "common.non_json_error": "服务端返回的不是 JSON（HTTP {status}）",
+  "common.non_json_hint": "刷新页面重试；如果反复出现，看 crew serve 的终端输出有没有报错",
+  "common.placeholder_endpoints": "；数据来自 {endpoints}",
+  "common.placeholder_owner": "第 1 阶段实现：{owner}",
   "common.reload_btn": "重新载入",
-  "common.save_btn": "保存"
+  "common.save_btn": "保存",
+  "common.staff_load_failed": "读取员工失败：{message}"
 }
