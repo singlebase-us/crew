@@ -37,6 +37,13 @@
 | 员工私有 | staff-private | 员工目录下的 `mcp.toml`、`skills/`；修饰语，例 `the staff-private mcp.toml` |
 | 数据目录 | data directory | |
 | 桌面外壳 | desktop shell | |
+| 安装包 | installer | NI 安装包；`rerun the crew installer` |
+| 自带的 crew | the bundled crew | 与 `chooser.crew_note_bundled`、`src/config/skills.rs` 的 bundled 一致 |
+| 外壳内部状态损坏 | shell state is corrupted | `Mutex` 中毒；指外壳自身状态，不是 `internal state` |
+| 已排除（自动查找时跳过的 crew） | skipped | 例 `skipped /path/to/crew: serve --help has no --no-open` |
+| 登录 shell 的 PATH | login shell PATH | 例 `no login shell PATH`；与 `run crew run from a login shell` 同词 |
+| Python 版 crew | the Python crew | 不写 `the Python one` |
+| 高级（设置区） | Advanced | 选择页的设置区；`chooser.advanced_summary` |
 | 运行位置 | run location（This PC / WSL distro） | |
 | 切换运行位置（托盘） | Switch location | 托盘菜单项；也是 Rust 内置的英文缺省，两处必须一致（Q12 确认） |
 | 退出（托盘） | Quit | 同上 |
@@ -54,4 +61,5 @@
 |---|---|---|---|
 | 文件已被别处修改 / 记忆已被别处修改 | Changed elsewhere | `docs.conflict_title`、`dialogs.profile_conflict_title`、`memory.conflict_title` | 冲突标题统一用 `Changed elsewhere`，不写 `modified`、`edited`；被改的是文件还是记忆由上下文（弹层正文）说明，标题里不再区分 |
 | 重新载入后再改。 / 重新载入后再编辑。 | Reload, then edit again. | `memory.conflict_hint`、`dialogs.profile_conflict_next` | 两句都译成同一句：动作是 reload，之后是 edit；不用 `change`，也不用 `try again` |
+| 关闭窗口后重新打开（各种「外壳出错，重开一次」） | close the window, then open it again | `chooser.reopen_hint`、`desktop/src/main.rs` 的 `REOPEN_HINT` | 关窗即退出外壳（`RunEvent::Exit` → `shell.stop()`），所以窗/外壳不再分两种说法；不用 `reopen`、`restart` |
 | 父子关系成环，已在这里断开 / 父子关系成环，已断开 | Parent-child cycle, cut here | `shell.cycle_title`、`flow.chip_cycle_title` | `cycle` 指父子关系成环；`cut here` 只用在能指出断开位置的场合，图上的标记（`chip_cycle_title`，空间小）也用它，保持一致 |

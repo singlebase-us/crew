@@ -17,7 +17,7 @@ out=$target_dir/installer/crew-$version-x64-setup.exe
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER:-x86_64-w64-mingw32-gcc}
 
 fail() {
-  printf 'crew: %s\n提示：%s\n' "$1" "$2" >&2
+  printf 'crew: %s\nhint: %s\n' "$1" "$2" >&2
   exit "${3:-3}"
 }
 
