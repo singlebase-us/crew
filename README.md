@@ -1,179 +1,184 @@
+<!-- i18n: source=README.zh-CN.md source-sha256=086a3db6c365 source-commit=f030861 -->
 # crew
 
-**herdr 的团队层：让 `hc` 起的每个 coding agent 都是带着档案、记忆和交接上岗的员工。**
+English | [简体中文](README.zh-CN.md)
 
-*The team layer for herdr: every coding agent you start with `hc` becomes a named staff member with a profile, a memory, and a handoff.*
+**The team layer for herdr: every coding agent you start with `hc` becomes a named staff member with a profile, a memory, and a handoff.**
 
-`0.0.1` 早期版本：命令和 `--json` 结构都可能变 · 需要 herdr-core（`hc`） · Rust ≥ 1.89 · Linux / Windows / WSL2（macOS 未实测）
+`0.0.1` early release: commands and `--json` structures may still change · needs herdr-core (`hc`) · Rust ≥ 1.89 · Linux / Windows / WSL2 (macOS not measured yet)
 
-herdr<!-- 链接：herdr 公开地址待用户提供 -->（`hc`）管终端和进程，crew 管员工是谁、会什么、记得什么、怎么上岗。
+herdr<!-- link: public herdr URL pending from the user --> (`hc`) manages terminals and processes; crew manages who the staff member is, what it can do, what it remembers, and how it starts.
 
-你已经在用 `hc run` 并行跑 pi、Claude Code、Codex；crew 在这之上加一层：`crew run reviewer --task task.md` 仍然是在一个新的 hc 终端里起 agent，但起来的是有名字的员工。它带着自己的档案、在这个项目里的记忆和上次的交接，知道做完要 `hc send` 回报给谁；机器重启后，`crew revive` 能把它接回原会话。数据是 `~/.crew` 里的 TOML 和 Markdown，项目仓库里不放任何文件，crew 本身没有常驻服务。
+You already use `hc run` to run pi, Claude Code and Codex in parallel; crew adds a layer on top: `crew run reviewer --task task.md` still starts an agent in a new hc terminal, but it starts a staff member with a name. It carries its own profile, the memory for this project, and the handoff from last time, and it knows who to report back to with `hc send` when it is done; after a machine restart, `crew revive` reattaches it to the original session. The data is TOML and Markdown under `~/.crew`; no files go into the project repository, and crew itself has no resident service.
 
-<!-- 截图：协作图，待重截 -->
+<!-- screenshot: team flow diagram, to be retaken -->
 
-[亮点](#亮点) · [为什么需要 crew](#为什么需要-crew) · [快速开始](#快速开始) · [命令一览](#命令一览) · [常见问题](#常见问题)
+[Highlights](#highlights) · [Why crew](#why-crew) · [Quick start](#quick-start) · [Commands](#commands) · [FAQ](#faq)
 
-## 亮点
+## Highlights
 
-- **`crew run` 起的是员工，不是裸进程**：和 `hc run` 一样是在新的 hc 终端里起 agent，但起来的是有档案、可用范围和固定 skill 的员工，回报规则写进系统提示，终端带上员工标签。
-- **记忆和交接按项目跟着员工走，重启也接得回**：员工自己写的记忆按当前项目过滤后注入，每个「员工 × 项目」一份交接，下次在这个项目上岗时自动带上；机器或 WSL 重启后，`crew revive` 重新起 agent 并接回原会话（`hc keep` 只会换上一个 shell，见[下表](#为什么需要-crew)最后一行）。
+- **`crew run` starts a staff member, not a bare process**: like `hc run` it starts an agent in a new hc terminal, but what starts is a staff member with a profile, a list of projects it is available in, and pinned skills; the reporting rule is written into the system prompt, and the terminal carries the staff labels.
+- **Memory and handoff follow the staff member per project, and a restart can reattach**: the memory a staff member writes itself is filtered by the current project and injected, and each staff × project has one handoff that is picked up automatically the next time it starts in that project; after a machine or WSL restart, `crew revive` starts the agent again and reattaches it to the original session (`hc keep` only swaps in a shell, see the last row of [the table below](#why-crew)).
 
-其余：
+The rest:
 
-- **记忆由员工自己写，crew 负责把关**：条数和字数有上限（[DESIGN 第 8 条](docs/DESIGN.md#决定)），含凭据就拒写，每次改动都记日志，可以撤销。把关只防误操作，不是沙箱（员工和 crew 是同一个系统用户）。
-- **协作图**：在网页上按员工名看父子关系、状态、谁给谁 `hc send` 了、刚调了什么工具。只读 agent 的会话文件，不取任何正文。
-- **纯文件，项目零侵入**：员工数据都在 `~/.crew`（TOML + Markdown），可以直接读、diff、备份；项目仓库里不放任何文件。
-- **一个二进制，没有常驻服务**：CLI、stdio MCP、本机网页都在同一个 `crew` 里，网页资源编进二进制；`crew serve` 在前台跑，Ctrl-C 就退出。
-- **人用网页，agent 用 CLI 和 MCP**：在网页上看、改档案、记忆、交接，招聘、归档；agent 通过 `crew` 命令或 `crew mcp` 读写自己的记忆。网页只绑 127.0.0.1，并且要带 token。
+- **The staff member writes its own memory, crew checks it**: there are limits on the number of entries and on characters ([DESIGN item 8](docs/DESIGN.md#决定) (Chinese)), writing a secret is refused, every change is logged, and it can be undone. The check only prevents mistakes; it is not a sandbox (the staff member and crew are the same system user).
+- **Team flow**: on the web, look by staff name at parent-child relations, state, who has sent `hc send` to whom, and which tools were just called. It only reads the agent's session files and never takes any body text.
+- **Plain files, zero intrusion into the project**: staff data lives in `~/.crew` (TOML + Markdown) and can be read, diffed and backed up directly; nothing goes into the project repository.
+- **One binary, no resident service**: the CLI, the stdio MCP and the local web page are all in the same `crew`, the web assets are compiled into the binary; `crew serve` runs in the foreground and Ctrl-C exits it.
+- **People use the web, agents use the CLI and MCP**: on the web you look at and edit profiles, memory and handoffs, and hire and archive staff; agents read and write their own memory through the `crew` command or `crew mcp`. The web page only binds 127.0.0.1 and requires a token.
 
-[快速开始](#快速开始) · [设计](docs/DESIGN.md) · [架构图](docs/arch/01-entry.md)
+[Quick start](#quick-start) · [Design](docs/DESIGN.md) (Chinese) · [Architecture diagrams](docs/arch/01-entry.md) (Chinese)
 
-## 为什么需要 crew
+## Why crew
 
-`hc` 让 agent 在不会断的终端里跑、能等、能发消息、能远程，crew 不重复这些。只用 `hc` 时缺的是「人」这一层：
+`hc` lets agents run in terminals that do not drop, wait for them, send them messages, and reach them remotely; crew does not repeat any of that. What is missing with plain `hc` is the "person" layer:
 
-| 只用 `hc` 时 | 加上 crew |
+| With plain `hc` | With crew |
 |---|---|
-| `hc run --bg claude` 起的是一个程序；`hc templates` 能给每个角色写一份模板（`~/.config/herdr-core/templates/<name>.md`，一个名字一份），但模板是全局静态文件：不分项目、不随用随长、不带记忆和上次的交接、不写员工标签，也不能接回会话 | `crew hire` 建员工：`profile.toml` 写用哪个 agent、模型、skill、在哪些项目可用，`PROFILE.md` 写岗位档案。`crew run` 起的终端带上 `crew.staff`、`crew.project` 标签，`hc ls --label crew.staff=reviewer` 就能找到它 |
-| 每个新会话都从零开始，踩过的坑、项目约定得再交代一遍 | 员工自己用 `crew mem <staff> add`（或 `crew mcp`）写记忆，下次 `crew run` 按当前项目过滤后注入系统提示。写入时有条数和字数上限，含凭据就拒写，每次改动记日志，可以 `crew mem <staff> undo` |
-| 换个项目、换个 agent，或者隔天再开，上次做到哪只在旧终端的滚动区里 | 每个「员工 × 项目」一份交接（`crew handoff <staff> --from <文件>`），下次在这个项目上岗时自动带上；员工换 agent 时，带的还是同一份档案、记忆和交接 |
-| 每次派活都要在任务里手写「做完 `hc send $HC_TERMINAL_ID` 回报」 | `crew run <staff> --task task.md`：任务全文作首条消息，回报规则和格式已写进系统提示，默认回给 `$HC_TERMINAL_ID`；实例名默认是 `<员工>-<仓库>`，自动去重 |
-| `hc ls` / `hc get` 能看到父子关系和状态；谁给谁发了消息、刚调了什么工具，只留在各 agent 的会话文件里 | `crew serve` 的协作图：按员工名画父子和状态，从会话文件里读出 `hc send` 连线和工具名，**不取任何正文**；没走 `crew run` 的 agent 标成「非 crew 启动」 |
-| 机器或 WSL 重启后：开了 `hc keep` 的终端保住了，但丢失的程序换成一个 shell，不重跑原来的 agent；没开 keep 的终端记为 `stopped_by_restart`。两种情况下 agent 都要自己重新起、自己找回会话 resume | `crew revive`：找出 hc 记为 `stopped_by_restart` 的员工终端，按原员工、原目录、原实例名重新起 agent，系统提示按最新的档案、记忆、交接重算，并接回原会话（`crew run` 起的终端不开 keep） |
+| `hc run --bg claude` starts a program; `hc templates` can write one template per role (`~/.config/herdr-core/templates/<name>.md`, one file per name), but templates are global static files: not per project, they do not grow as you use them, they carry no memory and no handoff from last time, they write no staff labels, and they cannot reattach to a session | `crew hire` creates a staff member: `profile.toml` says which agent, model, skills and projects it is available in, `PROFILE.md` holds the role profile. The terminal `crew run` starts carries the `crew.staff` and `crew.project` labels, so `hc ls --label crew.staff=reviewer` finds it |
+| Every new session starts from zero; pitfalls and project conventions have to be explained again | The staff member writes memory itself with `crew mem <staff> add` (or `crew mcp`), and the next `crew run` filters it by the current project and injects it into the system prompt. Writes have limits on entries and characters, writing a secret is refused, every change is logged, and `crew mem <staff> undo` undoes it |
+| Switch projects, switch agents, or come back the next day: where you left off is only in the scrollback of the old terminal | Each staff × project has one handoff (`crew handoff <staff> --from <file>`), picked up automatically the next time it starts in that project; when a staff member switches agents, it still carries the same profile, memory and handoff |
+| Every assignment has to spell out "when done, report back with `hc send $HC_TERMINAL_ID`" in the task | `crew run <staff> --task task.md`: the full task becomes the first message, the reporting rule and format are already in the system prompt, and it reports to `$HC_TERMINAL_ID` by default; the instance name is `<staff>-<repo>` by default, deduplicated automatically |
+| `hc ls` / `hc get` show parent-child relations and state; who sent messages to whom, and which tools were just called, only stay in each agent's session files | The team flow in `crew serve`: by staff name it draws parent-child relations and state, and reads `hc send` links and tool names out of the session files, **never taking any body text**; agents not started by `crew run` are marked "not started by crew" |
+| After a machine or WSL restart: terminals with `hc keep` survive, but the lost program is replaced by a shell instead of running the original agent again; terminals without keep are recorded as `stopped_by_restart`. Either way the agent has to be started again by hand and has to find its own session to resume | `crew revive`: finds the staff terminals hc recorded as `stopped_by_restart`, starts the agent again with the same staff, directory and instance name, recomputes the system prompt from the latest profile, memory and handoff, and reattaches to the original session (terminals started by `crew run` do not enable keep) |
 
-### crew 不做什么（交给 `hc`）
+### What crew does not do (that goes to `hc`)
 
-- **起终端、等待、发消息、读屏、远程机器**：都用 `hc`。crew 的网页不派活、不读屏、不发消息。
-- **沙箱**：把关只防误操作；员工和 crew 是同一个系统用户，绕过 CLI 直接改文件拦不住。
-- **常驻服务、云端、账号**：`crew serve` 在前台运行，只绑 127.0.0.1。
-- **自动从会话里抓记忆**：记忆由员工显式写，少而准、每条可追溯可撤销。
+- **Start terminals, wait, send messages, read the screen, reach remote machines**: all of that is `hc`. crew's web page does not assign tasks, read the screen, or send messages.
+- **Sandbox**: the check only prevents mistakes; the staff member and crew are the same system user, so editing files directly behind the CLI's back cannot be stopped.
+- **A resident service, the cloud, accounts**: `crew serve` runs in the foreground and only binds 127.0.0.1.
+- **Picking memory out of sessions automatically**: memory is written explicitly by the staff member, few and accurate, every entry traceable and undoable.
 
-## 它是怎么工作的
+## How it works
 
+<!-- i18n: translated-code -->
 ```mermaid
 flowchart LR
-    U["你 / Commander"] -->|"crew hire / run"| CLI["crew 命令行"]
-    U -->|浏览器| WEB["crew serve 网页"]
-    CLI --> D[("~/.crew<br/>员工 · 记忆 · 交接")]
+    U["You / Commander"] -->|"crew hire / run"| CLI["crew CLI"]
+    U -->|browser| WEB["crew serve web page"]
+    CLI --> D[("~/.crew<br/>staff · memory · handoff")]
     WEB --> D
     CLI -->|"hc run"| HC["herdr hc"]
-    HC --> A["pi / claude / codex 员工"]
+    HC --> A["pi / claude / codex staff"]
     A -->|"crew mem / crew mcp"| D
 ```
 
-- **员工**是 `~/.crew/staff/<name>/` 下的几个文件：`profile.toml`（用哪个 agent、模型、skill、范围）、`PROFILE.md`（岗位档案）、`memory.toml`（记忆）、`memory.log`（改动日志）、`handoffs/`（按项目的交接）。
-- **上岗**：`crew run` 现算系统提示（成员规程 + 档案 + 本项目的记忆与交接），用 `hc run` 在新终端里启动对应的 agent。
-- 三个入口共用一套库：人用网页，pi 员工用命令行，claude / codex 员工用 `crew mcp`（stdio）。详见 [docs/DESIGN.md](docs/DESIGN.md)。
+- A **staff member** is a few files under `~/.crew/staff/<name>/`: `profile.toml` (which agent, model, skills, scope), `PROFILE.md` (the role profile), `memory.toml` (memory), `memory.log` (the change log), `handoffs/` (handoffs by project).
+- **Starting**: `crew run` computes the system prompt on the fly (member protocol + profile + this project's memory and handoff) and uses `hc run` to start the matching agent in a new terminal.
+- The three entry points share one library: people use the web, pi staff use the command line, claude / codex staff use `crew mcp` (stdio). Details in [docs/DESIGN.md](docs/DESIGN.md) (Chinese).
 
-## 快速开始
+## Quick start
 
-### 1. 准备
+### 1. Prerequisites
 
-| 依赖 | 用途 |
+| Dependency | Purpose |
 |---|---|
-| herdr-core 的 `hc` | crew 派活和接回都经它：`crew run --task`、`crew revive`，网页上的在岗实例、协作图和归档。没有它时只能招聘、改记忆与交接、在当前终端开交互会话（`crew run` 不带 `--task`）。已在 hc 0.1.21 / 0.1.22 上验证 |
-| pi / claude / codex 至少一个 | 员工实际运行的 coding agent（`crew agents` 查看是否找到） |
-| Rust ≥ 1.89 | 编译 `crew` |
-| Node ≥ 22.12、pnpm 10 | 构建内嵌网页（产物不入库，编译前必须先有） |
+| herdr-core's `hc` | crew assigns and reattaches through it: `crew run --task`, `crew revive`, and the on-duty instances, team flow and archive on the web page. Without it you can only hire, edit memory and handoffs, and open an interactive session in the current terminal (`crew run` without `--task`). Verified on hc 0.1.21 / 0.1.22 |
+| at least one of pi / claude / codex | the coding agent the staff member actually runs (`crew agents` tells you whether it was found) |
+| Rust ≥ 1.89 | builds `crew` |
+| Node ≥ 22.12, pnpm 10 | builds the embedded web page (assets are not in the repository, they must exist before compiling) |
 
-### 2. 从源码安装
+### 2. Install from source
 
+<!-- i18n: translated-code -->
 ```bash
-make web                 # pnpm install --frozen-lockfile && pnpm build，生成 web/dist/
-make release             # 可选：只构建，产物 target/release/crew
-cargo install --path .   # 装到 ~/.cargo/bin/crew
+make web                 # pnpm install --frozen-lockfile && pnpm build, produces web/dist/
+make release             # optional: build only, output target/release/crew
+cargo install --path .   # installs into ~/.cargo/bin/crew
 crew --version           # crew 0.0.1
 ```
 
-没先跑 `make web` 时，cargo 会在 `build.rs` 阶段报「缺少前端产物」并提示先跑它。
+If `make web` was not run first, cargo fails in the `build.rs` step with "missing web assets" and tells you to run it first.
 
-> PATH 上如果还有别的 `crew`（例如早期的 Python 版），`crew serve --help` 里不会有 `--no-open`。先移走它，或用绝对路径调用。
+> If another `crew` is still on `PATH` (for example the early Python version), `crew serve --help` will have no `--no-open`. Move it away first, or call crew by its absolute path.
 
-### 3. Windows 安装包
+### 3. Windows installer
 
-在 Linux / WSL 里交叉编译（需要 `mingw-w64` 和 `rustup target add x86_64-pc-windows-gnu`；没装 NSIS 时脚本用 `apt-get download` 取到 `target/tools/nsis`，不需要 sudo）：
+Cross-compile on Linux / WSL (needs `mingw-w64` and `rustup target add x86_64-pc-windows-gnu`; without a system NSIS the script fetches it into `target/tools/nsis` with `apt-get download`, no sudo needed):
 
+<!-- i18n: translated-code -->
 ```bash
-make desktop-installer   # 产出 target/installer/crew-<版本>-x64-setup.exe
+make desktop-installer   # produces target/installer/crew-<version>-x64-setup.exe
 ```
 
-安装包按用户安装到 `%LOCALAPPDATA%\Programs\crew\`，带桌面外壳和同版本的 `crew.exe`；启动时选「本机」或某个 WSL 发行版（WSL 里的 crew 需要自己装）。原生 Windows 的数据在 `%USERPROFILE%\.crew`，和 WSL 里的 `~/.crew` 是两份。见 [docs/arch/03-deploy.md](docs/arch/03-deploy.md)。
+The installer installs per user into `%LOCALAPPDATA%\Programs\crew\` and brings the desktop shell plus a matching `crew.exe`; on start you choose "local machine" or one WSL distribution (the crew inside WSL you install yourself). On native Windows the data is in `%USERPROFILE%\.crew`, a separate copy from `~/.crew` inside WSL. See [docs/arch/03-deploy.md](docs/arch/03-deploy.md) (Chinese).
 
-### 4. 第一个员工
+### 4. The first staff member
 
-想先试用、不动 `~/.crew`，就先 `export CREW_HOME=$(mktemp -d)`。
+To try it out without touching `~/.crew`, run `export CREW_HOME=$(mktemp -d)` first.
 
+<!-- i18n: translated-code -->
 ```bash
-crew hire reviewer --agent pi --title 代码评审
-# 已 hire reviewer（代码评审，agent=pi，scope=global）
+crew hire reviewer --agent pi --title "Code reviewer"
+# hired reviewer (Code reviewer, agent=pi, scope=global)
 
-crew staff                                   # reviewer  代码评审  pi  global  0
-crew run reviewer --task task.md --dry-run   # 只打印完整的 hc 命令和系统提示，不启动
-crew run reviewer --task task.md             # 在新的 hc 终端里上岗，任务文件全文作首条消息
-crew run reviewer                            # 不带 --task：在当前终端开交互会话
-crew serve                                   # 打印带 token 的 http://127.0.0.1:7878/?token=… 并打开浏览器
+crew staff                                   # reviewer	Code reviewer	pi	global	0
+crew run reviewer --task task.md --dry-run   # prints the full hc command and system prompt, starts nothing
+crew run reviewer --task task.md             # starts on duty in a new hc terminal, the whole task file as the first message
+crew run reviewer                            # without --task: an interactive session in the current terminal
+crew serve                                   # prints http://127.0.0.1:7878/?token=… with a token and opens the browser
 ```
 
-`crew serve` 只监听 127.0.0.1，前台运行，Ctrl-C 退出。之后编辑档案、记忆、交接，招聘和归档都可以在网页上做；派活、发消息仍走 `crew run` 和 `hc`。
+`crew serve` only listens on 127.0.0.1, runs in the foreground, and Ctrl-C exits it. After that you can edit profiles, memory and handoffs, and hire and archive staff on the web page; assigning and sending messages still go through `crew run` and `hc`.
 
-## 命令一览
+## Commands
 
-| 命令 | 作用 |
+| Command | Purpose |
 |---|---|
-| `crew hire` | 新建员工，或 `--from <目录>` 导入 |
-| `crew staff [name]` | 列出当前目录可用的员工，或查看一个 |
-| `crew run <staff>` | 上岗：`--task` 派活到新 hc 终端，`--dry-run` 只打印 |
-| `crew revive` | 机器 / WSL 重启后，把停掉的员工接回原会话 |
-| `crew mem <staff> list\|add\|update\|retire\|undo\|log` | 查看和修改记忆 |
-| `crew handoff <staff> --from <文件或 ->` | 保存当前项目的交接 |
-| `crew agents` | 支持的 agent 及各自能力 |
-| `crew lint` | 检查数据目录 |
-| `crew mcp` | 以某个员工的身份提供 stdio MCP（给 claude / codex） |
-| `crew serve` | 本机网页 |
+| `crew hire` | create a staff member, or import one with `--from <directory>` |
+| `crew staff [name]` | list the staff members available in the current directory, or show one |
+| `crew run <staff>` | start: `--task` assigns to a new hc terminal, `--dry-run` only prints |
+| `crew revive` | after a machine / WSL restart, reattach stopped staff members to their original sessions |
+| `crew mem <staff> list\|add\|update\|retire\|undo\|log` | look at and change memory |
+| `crew handoff <staff> --from <file or ->` | save the handoff for the current project |
+| `crew agents` | the supported agents and what each of them can do |
+| `crew lint` | check the data directory |
+| `crew mcp` | serve stdio MCP as one staff member (for claude / codex) |
+| `crew serve` | the local web page |
 
-列表和查看类命令都支持 `--json`。退出码：`0` 成功，`1` 校验失败或拒绝，`2` 用法错误，`3` 外部命令（hc、git、agent）失败。
+List and view commands all support `--json`. Exit codes: `0` success, `1` validation failure or refusal, `2` usage error, `3` an external command (hc, git, agent) failed.
 
-## 支持的平台与 agent
+## Supported platforms and agents
 
-- 平台：Linux、Windows 原生、Windows + WSL2；macOS 走与 Linux 相同的 unix 代码路径，还没在 Mac 上实测。
-- agent：pi 是一等公民；claude、codex 尽力兼容，差异由 `crew agents` 列出（例如 codex 不支持按会话追加 skill），详见 [docs/coding_agents/](docs/coding_agents/README.md)。
+- Platforms: Linux, native Windows, Windows + WSL2; macOS uses the same unix code path as Linux and has not been measured on a Mac yet.
+- Agents: pi is a first-class citizen; claude and codex are best effort, and `crew agents` lists the differences (for example codex cannot append skills per session). Details in [docs/coding_agents/](docs/en/coding_agents/README.md).
 
-## 常见问题
+## FAQ
 
-**`hc templates` 已经能定义 reviewer 这样的角色了，为什么还要 crew？**
-模板按名字各一份，但都是全局静态文件，不分项目、不随用随长。crew 的员工另外有自己的记忆（按项目过滤）、每个项目一份交接，有可用范围和固定 skill，终端上还有身份标签，重启后能被 `crew revive` 接回原会话。非 agent 的任务（跑测试、起服务）照常用 `hc run`；agent 员工一律经 `crew run`。
+**`hc templates` can already define a role like reviewer, so why crew?**
+Templates are one file per name, but they are all global static files: not per project, and they do not grow as you use them. A crew staff member also has its own memory (filtered by project), one handoff per project, a list of available projects and pinned skills, identity labels on its terminal, and can be reattached to its original session by `crew revive` after a restart. Tasks that are not agent work (running tests, starting services) still go through `hc run`; agent staff always go through `crew run`.
 
-**为什么不直接在 AGENTS.md 里写给 agent 看？**
-AGENTS.md 是项目里一份所有 agent 共读的文件，适合写项目约定；crew 管的是 AGENTS.md 不管的三件事：
-1. 记忆归某个员工，条目可限定到项目，上岗时只注入不限项目的条目和本项目的条目（`crew mem <staff> list` 默认就只列这些）；
-2. 写入时有条数和字数上限，含凭据就拒写，每次改动记日志、可以 `crew mem <staff> undo`；
-3. 每个「员工 × 项目」一份交接，下次上岗自动带上；重启后 `crew revive` 接回原会话。
+**Why not just write it into AGENTS.md for the agent to read?**
+AGENTS.md is one file in the project that all agents read together, which suits project conventions; crew covers the three things AGENTS.md does not:
+1. Memory belongs to one staff member, entries can be limited to a project, and on start only entries not limited to a project plus this project's entries are injected (`crew mem <staff> list` lists exactly these by default);
+2. writes have limits on entries and characters, writing a secret is refused, every change is logged and `crew mem <staff> undo` undoes it;
+3. each staff × project has one handoff, picked up automatically on the next start; after a restart `crew revive` reattaches the original session.
 
-crew 不往项目里写任何文件，项目自己的 AGENTS.md 照常由 agent 读。
+crew writes no files into the project; the project's own AGENTS.md is still read by the agent as before.
 
-**和 firstmate 有什么区别？**
-按 firstmate 的 README（2026-11-25 快照，未实测）：firstmate 派出去的是任务，每个任务一个一次性 worktree，交付 PR、本地合并或调研报告；crew 派出去的是员工，任务结束后员工还在，下次带着这个项目的记忆和上次的交接上岗。firstmate 也有可选的常驻 secondmates 和自己的记忆治理，细节见附录。herdr 生态里其他工具的对照见 [docs/comparison.md](docs/comparison.md#herdr-生态内)。
+**What is the difference from firstmate?**
+From firstmate's README (snapshot 2026-11-25, not tested): firstmate dispatches tasks, one throwaway worktree per task, delivering a PR, a local merge, or a research report; crew dispatches staff members, and after the task the staff member is still there, starting next time with this project's memory and the last handoff. firstmate also has optional resident secondmates and its own memory governance; details in the appendix. For other tools in the herdr ecosystem see [docs/comparison.md](docs/en/comparison.md#inside-the-herdr-ecosystem).
 
-**和 OpenRig、claude-mem 这类不在 herdr 上的编排或记忆工具呢？**
-见 [docs/comparison.md](docs/comparison.md#herdr-生态之外)（按各产品 README 整理，未实测）。
+**What about orchestration or memory tools outside herdr, such as OpenRig or claude-mem?**
+See [docs/comparison.md](docs/en/comparison.md#outside-the-herdr-ecosystem) (put together from each product's README, not tested).
 
-**记忆层工具会自动记，crew 要员工自己写，不是倒退吗？**
-是取舍。自动捕获量大，也更容易堆成噪音；crew 只收员工主动写的、有上限的条目，每次改动都能追溯和撤销。和自动捕获类工具一起用的情况没有实测过。
+**Memory tools record automatically; crew makes the staff member write its own. Isn't that a step back?**
+It is a trade-off. Automatic capture takes in a lot and easily piles up into noise; crew only takes entries the staff member writes on purpose, with limits, and every change can be traced and undone. Using it together with automatic-capture tools has not been measured.
 
-**把 agent 叫「员工」是不是拟人化？**
-「员工」只是数据单位：`~/.crew/staff/<name>/` 下的几个文件。上面说的都是能检查的东西：上限、日志、撤销、文件。
+**Calling the agent a "staff member" — isn't that anthropomorphic?**
+"Staff member" is only a data unit: a few files under `~/.crew/staff/<name>/`. Everything above is something you can check: limits, the log, undo, files.
 
-## 文档
+## Documentation
 
-- [docs/DESIGN.md](docs/DESIGN.md)：设计决定与每条的验证方式
-- [docs/comparison.md](docs/comparison.md)：附录，和 herdr 生态内外其他工具的对照（按各产品 README，未实测）
-- [docs/PLAN.md](docs/PLAN.md)：模块、依赖选型、各阶段的验收
-- [docs/arch/](docs/arch/)：架构图（入口、数据与进程、部署、前端构建、协作图）
-- [docs/QUESTIONS.md](docs/QUESTIONS.md)：待定问题
-- [docs/coding_agents/](docs/coding_agents/README.md)：pi、claude、codex 各支持什么（MCP、skill、局限与注意事项）
-- [AGENTS.md](AGENTS.md)：参与开发的约定（提交前跑 `make check`）
+- [docs/DESIGN.md](docs/DESIGN.md) (Chinese): design decisions and how each one is verified
+- [docs/comparison.md](docs/en/comparison.md): appendix, crew compared with other tools inside and outside the herdr ecosystem (from each product's README, not tested)
+- [docs/PLAN.md](docs/PLAN.md) (Chinese): modules, dependency choices, acceptance for each phase
+- [docs/arch/](docs/arch/) (Chinese): architecture diagrams (entry, data and processes, deployment, frontend build, team flow)
+- [docs/QUESTIONS.md](docs/QUESTIONS.md) (Chinese): open questions
+- [docs/coding_agents/](docs/en/coding_agents/README.md): what pi, claude and codex each support (MCP, skills, limitations and caveats)
+- [AGENTS.md](AGENTS.md) (Chinese): the conventions for contributing (run `make check` before committing)
 
-## 许可证
+## License
 
-待定。
+TBD.

@@ -1,5 +1,7 @@
 # crew 对各 coding agent 的支持（用户手册）
 
+中文 | [English](en/README.md)
+
 > 最后核对：2026-11-26 / `e69fb05`（本机 pi 1.6.0、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。

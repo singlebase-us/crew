@@ -3,9 +3,7 @@
 #
 #   make i18n-status         列出过期的译本（只提示）
 #   make i18n-release-check  发布前必过：README.md 的译本不得过期
-#
-# README 的一对（README.zh-CN.md README.md）由 T-D1 加：现在 README.md 还是中文源，
-# 改名与英文译本一起落地，先登记会让 make check 报「源文件不存在」。
+README.zh-CN.md README.md
 docs/comparison.md docs/en/comparison.md
 docs/coding_agents/README.md docs/en/coding_agents/README.md
 docs/coding_agents/claude.md docs/en/coding_agents/claude.md

@@ -9,7 +9,9 @@
 //   node scripts/i18n.mjs import <文件.jsonl>                              写回词典（先校验占位符），再跑 check
 //   node scripts/i18n.mjs stamp [--lang en] [--area <区域>]                记录中文源哈希到 en.lock.json
 //
-// check 只判结构：头部、源文件存在、相对链接与锚点能解析、代码块与标题数同源文件一致。
+// check 只判结构：头部、源文件存在、相对链接与锚点能解析、代码块与标题数同源文件一致；
+// 代码块正文逐字同源文件，除非译本里上一行紧挨着 <!-- i18n: translated-code -->（用法见
+// docs/i18n/README.md）。
 // 源文件改了算「过期」，由 status 报告，不阻塞提交；只有 README.md 的过期卡发布
 // （make i18n-release-check）。--root 给演示和临时样例用，默认是仓库根。
 //
@@ -27,6 +29,7 @@ import { HAN_PATTERN, maskCode, maskComments } from "./i18n-scan.mjs";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = "docs/i18n/targets.txt";
 const HEADER = /^<!-- i18n: source=(\S+) source-sha256=([0-9a-f]{12}) source-commit=([0-9a-f]{7,40}) -->$/;
+const TRANSLATED_CODE = "<!-- i18n: translated-code -->";
 const LINK = /!?\[([^\]]*)\]\(([^)\s]+)\)/g;
 const USAGE = [
   "用法：",
@@ -126,12 +129,22 @@ function scanMarkdown(text) {
   const headings = [];
   const fences = [];
   const links = [];
+  const markers = [];
   let open = null;
-  text.split("\n").forEach((line, index) => {
+  const lines = text.split("\n");
+  lines.forEach((line, index) => {
     const fence = /^(`{3,}|~{3,})(.*)$/.exec(line.trimStart());
     if (fence) {
       if (open === null) {
-        open = { marker: fence[1][0], info: fence[2].trim(), body: [], line: index + 1 };
+        // 标记必须紧挨在起始行上一行（中间空一行就不算），见 checkTranslation。
+        const above = index === 0 ? "" : lines[index - 1].trim();
+        open = {
+          marker: fence[1][0],
+          info: fence[2].trim(),
+          body: [],
+          line: index + 1,
+          translated: above === TRANSLATED_CODE,
+        };
       } else if (fence[1][0] === open.marker) {
         fences.push(open);
         open = null;
@@ -142,6 +155,7 @@ function scanMarkdown(text) {
       open.body.push(line);
       return;
     }
+    if (line.trim() === TRANSLATED_CODE) markers.push({ line: index + 1 });
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) headings.push({ level: heading[1].length, text: heading[2].trim(), line: index + 1 });
     for (const match of line.matchAll(LINK)) {
@@ -150,7 +164,7 @@ function scanMarkdown(text) {
       links.push({ target: match[2], line: index + 1, after: line.slice(end, end + 12) });
     }
   });
-  return { headings, fences, links };
+  return { headings, fences, links, markers };
 }
 
 function decodeAnchor(raw) {
@@ -187,7 +201,9 @@ function checkTranslation(root, row, registry, failures) {
     );
   }
 
-  // 代码块与源文件逐字相同（起始行与正文都比）。
+  // 代码块：起始行与正文都与源文件逐字相同；译本里上一行紧挨着
+  // `<!-- i18n: translated-code -->` 的块只比起始行与块数，正文允许是英文。
+  // 标记只在译本里有效：源文件里出现就失败，免得源文件的代码块被误认为可以译。
   if (translation.fences.length !== source.fences.length) {
     failures.push(
       `${row.translation}: 代码块 ${translation.fences.length} 个，源文件 ${row.source} 有 ${source.fences.length} 个`,
@@ -201,6 +217,7 @@ function checkTranslation(root, row, registry, failures) {
         );
         return;
       }
+      if (actual.translated) return;
       const expectedBody = expected.body.join("\n");
       const actualBody = actual.body.join("\n");
       if (actualBody !== expectedBody) {
@@ -211,6 +228,20 @@ function checkTranslation(root, row, registry, failures) {
         );
       }
     });
+  }
+
+  // 代码块的翻译标记：只能在译本里、只能紧挨着代码块起始行，否则没任何作用。
+  for (const marker of source.markers) {
+    failures.push(
+      `${row.source}:${marker.line}: ${TRANSLATED_CODE} 只在译本里有效，源文件要删掉`,
+    );
+  }
+  const fenceStarts = new Set(translation.fences.map((fence) => fence.line));
+  const unusedMarkers = translation.markers.filter((marker) => !fenceStarts.has(marker.line + 1));
+  for (const marker of unusedMarkers) {
+    failures.push(
+      `${where(marker.line)}: ${TRANSLATED_CODE} 必须紧挨在代码块起始行的上一行（中间不能有空行）`,
+    );
   }
 
   // 相对链接与锚点：以译本所在目录为基准解析。

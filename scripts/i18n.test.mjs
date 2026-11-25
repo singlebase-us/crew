@@ -87,6 +87,100 @@ test("literal-diff exits 0 for literal-only edits and 1 for code edits", () => {
   }
 });
 
+// —— 文档译本 check（代码块翻译标记） ——
+
+const DOC_HEADER = "<!-- i18n: source=docs/x.md source-sha256=0123456789ab source-commit=1a2b3c4 -->";
+const MARK = "<!-- i18n: translated-code -->";
+const FENCE = "```";
+
+/** 文档译本夹具：中文源里两个代码块（mermaid 图、bash 快速开始）。 */
+function docFixture() {
+  const root = mkdtempSync(join(tmpdir(), "i18n-doc-"));
+  mkdirSync(join(root, "docs/i18n"), { recursive: true });
+  mkdirSync(join(root, "docs/en"), { recursive: true });
+  writeFileSync(join(root, "docs/i18n/targets.txt"), "docs/x.md docs/en/x.md\n");
+  writeFileSync(
+    join(root, "docs/x.md"),
+    [
+      "# Title",
+      "",
+      "See below.",
+      "",
+      `${FENCE}mermaid`,
+      "flowchart LR",
+      '    U["你 / Commander"] --> C["crew 命令行"]',
+      FENCE,
+      "",
+      `${FENCE}bash`,
+      "crew hire reviewer --title 代码评审",
+      FENCE,
+      "",
+    ].join("\n"),
+  );
+  return root;
+}
+
+/** 译本：mermaid 块上方放 `above`（未标记时传 ""），bash 块与源文件逐字相同。 */
+function translationText(above, mermaid = 'flowchart LR\n    U["You / Commander"] --> C["crew CLI"]') {
+  return [
+    DOC_HEADER,
+    "# Title",
+    "",
+    "See below.",
+    "",
+    ...(above === "" ? [] : [above]),
+    `${FENCE}mermaid`,
+    mermaid,
+    FENCE,
+    "",
+    `${FENCE}bash`,
+    "crew hire reviewer --title 代码评审",
+    FENCE,
+    "",
+  ].join("\n");
+}
+
+test("check: 紧挨着标记的代码块可以译成英文，其余块仍逐字比", () => {
+  const root = docFixture();
+  const translation = join(root, "docs/en/x.md");
+  try {
+    // 标记紧挨着起始行：正文不同也放行。
+    writeFileSync(translation, translationText(MARK));
+    let out = runScript(root, "check");
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.match(out.stdout, /i18n check 通过/);
+
+    // 没有标记：正文必须逐字照抄。
+    writeFileSync(translation, translationText(""));
+    out = runScript(root, "check");
+    assert.equal(out.status, 1);
+    assert.match(out.stdout, /docs\/en\/x\.md:6: 代码块内容应逐字照抄 docs\/x\.md:5/);
+
+    // 标记与起始行之间空一行：标记不生效，正文不同仍然失败，且报标记没紧挨着。
+    writeFileSync(translation, translationText(`${MARK}\n`));
+    out = runScript(root, "check");
+    assert.equal(out.status, 1);
+    assert.match(out.stdout, /docs\/en\/x\.md:6: .*必须紧挨在代码块起始行的上一行/);
+    assert.match(out.stdout, /代码块内容应逐字照抄/);
+
+    // 有标记但起始行的 info 不同：仍要逐字照抄。
+    writeFileSync(translation, translationText(MARK).replace(`${FENCE}mermaid`, `${FENCE}text`));
+    out = runScript(root, "check");
+    assert.equal(out.status, 1);
+    assert.match(out.stdout, /代码块起始行应逐字照抄 docs\/x\.md:5（```mermaid）/);
+
+    // 源文件里出现标记：只在译本里有效，源文件要删掉。
+    const source = join(root, "docs/x.md");
+    writeFileSync(source, `${MARK}\n${readFileSync(source, "utf8")}`);
+    writeFileSync(translation, translationText(MARK));
+    out = runScript(root, "check");
+    assert.equal(out.status, 1);
+    assert.match(out.stdout, /docs\/x\.md:1: .*只在译本里有效/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // —— 词典工具（export / import / stamp / status） ——
 
 /**
