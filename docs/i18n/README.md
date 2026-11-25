@@ -1,6 +1,8 @@
-# 对外文档的英文译本
+# 英文译本的流程
 
-中文是源（DESIGN 第 21 条，2026-11-25）。对外文档的英文译本建在中文原文旁边，一行一对登记在 `targets.txt`（`<源文件> <译本>`，路径从仓库根算起）：
+中文是源（DESIGN 第 21 条，2026-11-25）。对外文档的英文译本与人机界面的英文词典都在这里，界面词典的 `export` / `import` / `stamp` 流程见文末。
+
+对外文档的英文译本建在中文原文旁边，一行一对登记在 `targets.txt`（`<源文件> <译本>`，路径从仓库根算起）：
 
 | 中文源 | 英文译本 |
 |---|---|
@@ -35,3 +37,28 @@ node scripts/i18n.mjs status --strict   # 全部过期项都当失败，给 CI �
 `check` 只管结构，不看新旧：中文源改了内容而结构没变，`check` 照样通过，算「过期」由 `status` 报告，不阻塞普通提交。卡发布的只有 `README.md`——它是安装入口。
 
 工具是 `scripts/i18n.mjs`。`--root <目录>` 指向另一个仓库根，用来给临时样例跑 `check`（样例照仓库布局摆：`docs/i18n/targets.txt`、`docs/x.md`、`docs/en/x.md`）。
+
+## 界面的英文译文（词典）
+
+界面文案的中文是源：网页在 `web/src/i18n/zh-CN/<区域>.json`，桌面外壳（chooser、tray）在 `desktop/ui/src/i18n/zh-CN/<区域>.json`。英文译文落在同目录的 `en/<区域>.json`，**只写已翻的 key**——缺的由 `pickMessage` 回退成中文，所以可以一个区域一个区域地翻。`en.lock.json` 记每个 key 中文源的哈希，`status` 据此判过期。
+
+1. 导出待办（JSONL，一行一个 key）：
+
+   ```bash
+   node scripts/i18n.mjs export --lang en --area memory > memory.jsonl   # 一个区域
+   node scripts/i18n.mjs export --lang en --stale > todo.jsonl           # 所有区域里没翻 + 中文源改过的
+   ```
+
+   字段：`key`、`zh`（中文源）、`en`（现有译文，没有是 `null`）、`placeholders`（`{name}` 名字，按出现顺序）、`plural`（中文是 `{one, other}` 时为 true）、`short`（`_btn` / `_tab` / `_badge` / `_label` 这类短文案，控件放不下长句）、`where`（第一个使用点 `path:line`，测试文件不算）。
+
+2. 只填 `en` 字段，别改其它字段；占位符一个都不能少，短文案按控件宽度写。
+
+3. 写回：`node scripts/i18n.mjs import memory.jsonl`。先整体校验再落盘——占位符不一致、空值、只有 `one`/`other` 以外的复数形式、词典里没有的 key、中文源在导出之后又改过，一律 exit 1 且什么都不写；写回成功后自动跑一遍 `check`，不过也 exit 1。
+
+4. `node scripts/i18n.mjs stamp`：把当前中文源的哈希写进 `en.lock.json`（只给已有英文的 key 上锁；`--area` 只重刷那个区域）。**改了中文值就要重新翻，然后 `stamp`**，否则 `status` 会一直报过期。
+
+5. `node scripts/i18n.mjs status`：给每个词典报「最新 / 过期 / 未审 / 未翻译」计数，过期项带下一步命令；`status --strict` 把过期和未审都当失败（发布前用）。
+
+`check`（`make web-test` 里跑）管得住的是结构：区域名单、key 前缀、各语言占位符一致、标题与托盘字数上限、每个 key 有使用点、`en.lock.json` 与中文源对得上。语义对不对它不管。
+
+提交时 `en/<区域>.json` 与 `en.lock.json` 一起进（`make web` 不生成它们）。
