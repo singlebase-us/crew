@@ -6,7 +6,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 
 | 路径 | 内容 | 规则 |
 |---|---|---|
-| `src/lib.rs` 及其下的库模块 | 核心逻辑（crate `crew`） | 所有业务判断都写在这里 |
+| `src/lib.rs` 及其下的库模块 | 核心逻辑（crate `crew`） | 所有业务判断都写在这里；按领域分目录，层号见 `docs/PLAN.md` §1，由 `src/arch_tests.rs` 检查（新增顶层模块要登记层号） |
 | `src/main.rs`、`src/cli/` | CLI 薄壳 | 只做解析参数 → 调库 → 格式化输出，不写业务判断 |
 | `src/mcp/` | stdio MCP 薄壳 | 同上；工具实现只调用库函数 |
 | `src/serve/` | `crew serve` 的 HTTP 薄壳（PLAN §4.6–§4.9） | 同上；只做安全校验、路由、序列化，接口 JSON 复用对应命令的 `--json` 结构；每个请求先过 `serve::guard`，只绑 127.0.0.1 |

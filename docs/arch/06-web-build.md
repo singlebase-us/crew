@@ -5,7 +5,7 @@ PLAN §4.14。网页（`web/`）与桌面选择页（`desktop/ui/`）是 React +
 ```mermaid
 flowchart LR
     SRC["web/src/*.tsx<br/>desktop/ui/src/*"] -->|"make web<br/>pnpm install --frozen-lockfile + vite build"| DIST["web/dist/<br/>index.html · app.js · app.css<br/>（固定文件名，单 chunk）"]
-    DIST -->|"build.rs 检查存在<br/>缺失则报「先跑 make web」"| INC["include_str!<br/>src/serve/mod.rs"]
+    DIST -->|"build.rs 检查存在<br/>缺失则报「先跑 make web」"| INC["include_str!<br/>src/serve/reply.rs"]
     INC --> BIN["crew 二进制"]
     BIN -->|"GET / · /app.js · /app.css<br/>127.0.0.1 + token"| BROWSER["浏览器"]
     DIST2["desktop/ui/dist/"] -->|"tauri.conf.json<br/>frontendDist"| SHELL["crew-desktop 外壳<br/>WebView"]

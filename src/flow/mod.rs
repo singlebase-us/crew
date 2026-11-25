@@ -2,7 +2,7 @@
 //!
 //! 纯组装，不调 hc：hc 的结果（`instances::with_tree` 的输出、`hc ls --json --all`、
 //! `hc get` 的 label）由 `serve` 传进来。节点集合只由 [`node_set`] 算出，
-//! `/api/flow/activity`（[`activity`]）用同一个函数，两个接口的地址才能对上。
+//! `/api/flow/activity`（[`activity()`]）用同一个函数，两个接口的地址才能对上。
 
 mod activity;
 mod graph;

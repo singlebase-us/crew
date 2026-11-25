@@ -1,6 +1,6 @@
 # pi
 
-> 最后核对：2026-11-25 / `d47f3be`（本机 pi 1.6.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-25 / `0275d0f`（本机 pi 1.6.0）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -76,7 +76,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- DESIGN 第 11 条；`src/agent/mod.rs` 的 `native_skill_dirs`；`src/config/skills.rs` 的 `split_native`、`shadowed_message`；测试 `agent::tests::native_skill_dirs_per_agent`、`skills::tests::split_native_by_name`。
+- DESIGN 第 11 条；`src/agent/mod.rs` 的 `native_skill_dirs`；`src/config/skills.rs` 的 `split_native`、`shadowed_message`；测试 `agent::tests::native_skill_dirs_per_agent`、`config::skills::tests::split_native_by_name`。
 </details>
 
 ## 局限性
@@ -89,7 +89,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- `src/agent/mod.rs` 的 `session_file`、`windows_lookup`、`script_refused`；`src/agent/transcript/pi.rs` 的 `KNOWN_VERSIONS`；DESIGN「以后再说」。
+- `src/agent/session.rs` 的 `session_file`、`src/agent/binary.rs` 的 `windows_lookup`、`script_refused`；`src/agent/transcript/pi.rs` 的 `KNOWN_VERSIONS`；DESIGN「以后再说」。
 </details>
 
 ## 注意事项

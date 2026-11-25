@@ -4,7 +4,7 @@ DESIGN 第 3、20 条，PLAN §4.16（第一期：`/api/flow/graph` + 页面）�
 
 ```mermaid
 flowchart LR
-    HC["hc core<br/>父子 · 状态 · label"] -->|"src/hc/：hc ls / hc get"| FLOW["src/flow.rs<br/>node_set · graph · activity<br/>label 缓存与偏移只在进程内存"]
+    HC["hc core<br/>父子 · 状态 · label"] -->|"src/hc/：hc ls / hc get"| FLOW["src/flow/<br/>node_set · graph · activity<br/>label 缓存与偏移只在进程内存"]
     PROF["~/.crew 员工 profile<br/>头衔 · 配置的模型"] --> FLOW
     FILES["agent 会话文件（只读）<br/>~/.pi · ~/.claude · ~/.codex"] -.->|"按偏移增量读"| TR["src/agent/transcript/<br/>三种格式 → 事件"]
     TR -.-> FLOW

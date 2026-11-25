@@ -32,7 +32,7 @@
 
 原则（DESIGN 第 1 条）：业务逻辑都放在库 crate（`src/lib.rs`，crate 名 `crew`）。CLI（`src/main.rs` + `src/cli/`）和 MCP 循环只负责解析输入、调用库、格式化输出，不写业务判断。`crew serve`（`src/serve/`，§4.6）是第三层这样的壳；桌面外壳 `desktop/`（§4.12）不依赖库，只拉起 `crew serve`。
 
-> **迁移中**（2026-11-25 起，分支 `refactor/src-modules`，方案见 `/home/p3g4s/crew-rs-runs/src-modules/proposal.md`）：`src/` 正从平铺的 31 个模块改成按领域分的 15 个模块。下面的目录树和层号表是目标状态；拆大文件（`flow/`、`launch/` 的 exec / cmdline、`agent/` 子文件、`serve/` 子文件）和分层检查还没有做，完成后去掉本段。§3–§4.17 历史小节里的旧路径不改，按本节末的对照表查。
+> 2026-11-25 起 `src/` 从平铺的 31 个模块改成按领域分的 15 个模块（方案见 `/home/p3g4s/crew-rs-runs/src-modules/proposal.md`，分 S0–S8 九步完成）。§3–§4.17 历史小节里的旧路径不改，按本节末的对照表查。
 
 ```
 src/
@@ -51,7 +51,7 @@ src/
   handoff.rs         L1  交接：按段提取、清除语义、轮转、读写
   agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、transcript/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
-  launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、naming.rs、prompt.rs、promptfile.rs、revive.rs
+  launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图与动态（§4.16–§4.17）
   manage.rs          L3  网页对员工的写操作（编辑档案、带检查的招聘、归档）
   lint.rs            L3  全量检查，返回 Vec<Finding>
@@ -84,7 +84,8 @@ scripts/
 | L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
-- `hc/` 是唯一调用 `hc` 的地方，`agent/` 是唯一知道各 agent 参数名的地方，`infra/fsutil.rs` 是唯一写受管文件的地方。这三条由 `src/arch_tests.rs` 检查（`CREW_HC`、`Command::new` 白名单、写盘 API、`FORBIDDEN_ARGS` 字面量），`cargo test arch_tests` 失败即违规；层号检查在迁移最后一步加入。
+- `hc/` 是唯一调用 `hc` 的地方，`agent/` 是唯一知道各 agent 参数名的地方，`infra/fsutil.rs` 是唯一写受管文件的地方。这三条由 `src/arch_tests.rs` 检查（`CREW_HC`、`Command::new` 白名单、写盘 API、`FORBIDDEN_ARGS` 字面量），`cargo test arch_tests` 失败即违规。
+- 分层也由 `src/arch_tests.rs` 检查：层号表 `LAYERS` 登记全部顶层模块（新增模块要登记），依赖只能指向层号不高于自己的模块，`mcp` 与 `serve` 互不依赖，模块图无环；内联测试超过 300 行失败；生产代码超过 600 行的文件只在 `cargo test arch_tests -- --nocapture` 里打印。依赖只认 `crate::<模块>`（bin 里还认 `crew::<模块>`），口径同上：跳过 `tests.rs`、`tests/` 和测试块。
 - `launch::run::plan()` 是纯函数：输入 profile、cwd、任务、环境，输出完整 argv。所有参数拼接都在这里测试，测试时不启动任何进程。
 
 旧路径 → 新路径（§3–§4.17 的历史小节仍写旧路径）：
@@ -105,7 +106,14 @@ scripts/
 | `src/prompt.rs`、`promptfile.rs`、`revive.rs` | `src/launch/` 下同名文件 |
 | `src/staff_edit.rs` | `src/manage.rs` |
 | `src/markdown.rs` | `src/view/markdown.rs` |
-| `src/flow.rs` | `src/flow/`（拆分待做） |
+| `src/flow.rs` | `src/flow/`：`nodes.rs`（`node_set`）、`graph.rs`（`graph`）、`activity.rs`、`reader.rs`、`locate.rs`、`resolve.rs`，测试在 `src/flow/tests.rs` |
+| `src/agent/mod.rs` 的 `probe_version`、PATH 查找（`windows_lookup`、`is_executable`）、脚本包装拒绝 | `src/agent/binary.rs` |
+| `src/agent/mod.rs` 的 `Prompt`、`Ctx`、`Launch`、`launch()`、`ENV_PROGRAM`、`base` | `src/agent/argv.rs` |
+| `src/agent/mod.rs` 的 `FORBIDDEN_ARGS`、`ArgPart`、`arg_parts`、`forbidden_arg` | `src/agent/reserved.rs` |
+| `src/agent/mod.rs` 的 `Session`、`is_session_id`、`session_from_argv`、在目录里找会话文件（`session_file`） | `src/agent/session.rs`（`AgentKind::native_skill_dirs`、能力表仍在 `src/agent/mod.rs`） |
+| `src/run.rs` 的 `launch()`、`foreground()`、提示文件写删 | `src/launch/exec.rs` |
+| `src/run.rs` 的 Windows 命令行预算（`windows_cmdline`、`check_cmdline_budget`） | `src/launch/cmdline.rs` |
+| `src/serve/mod.rs` 的员工接口、请求体解析、`Reply` 与静态资源（`include_str!`） | `src/serve/staff_api.rs`、`src/serve/body.rs`、`src/serve/reply.rs` |
 
 超过 300 行的内联测试外置为 `<模块>/tests.rs`（`#[cfg(test)] mod tests;`），测试函数名不变。
 
@@ -149,9 +157,9 @@ scripts/
 - `cargo test` 不联网、不跑 pnpm：它只读已经构建好的 `web/dist/`。`make web` 是唯一访问 npm registry 的地方。
 - **许可证随产物一起分发**：打包器会把版权注释删掉，而 React、CodeMirror 等全是 MIT（要求随分发带上声明）。`web/vite.config.ts` 里的 `crew-licenses` 插件在 `generateBundle` 时从模块图取打进产物的包，把各自的 LICENSE 原文写进 `web/LICENSES.txt`（入库，改依赖后 `make web` 自动重写）。`tests/web_bundle.rs::licenses_cover_bundled_packages` 确认关键包在里面，防止有人去掉插件后悄悄丢掉声明。
 
-**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 现在直接报错并给提示；W1a（§4.11）在 Windows 上接 `BCryptGenRandom`（`BCRYPT_USE_SYSTEM_PREFERRED_RNG`），放进下面的 `src/sys.rs`，仍不引入 `getrandom`。
+**token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 现在直接报错并给提示；W1a（§4.11）在 Windows 上接 `BCryptGenRandom`（`BCRYPT_USE_SYSTEM_PREFERRED_RNG`），放进下面的 `src/infra/sys.rs`，仍不引入 `getrandom`。
 
-**平台系统调用不引入 crate**（W1 起）：W1 需要的系统调用只有几个，都在 Windows 上——`BCryptGenRandom`、`OpenProcess` + `GetExitCodeProcess` + `CloseHandle`（§3.6 按 pid 判断进程是否还在）、`SetConsoleCtrlHandler`（前台模式等待 agent 时忽略 Ctrl-C）。unix 代码路径不变，不新增系统调用。全部手写 `extern` 声明，集中在新模块 `src/sys.rs`（`#[cfg(windows)]`），每个函数注明安全前提并有单元测试；`src/main.rs` 已经这样声明过 `signal`。2026-11-23 用最小 crate 实测：这几个 Windows 函数在 `x86_64-pc-windows-gnu` + mingw 下链接通过（`BCryptGenRandom` 需要 `#[link(name = "bcrypt")]`），拷到 Windows 上运行正确。不选 `libc` / `windows-sys`：只用到五六个签名稳定的函数，`windows-sys` 体积大、编译慢；不选 `getrandom`：理由同上一段。系统调用超过十个、或需要结构体布局复杂的 API（例如 ACL）时，再按本节流程评估 `windows-sys`。
+**平台系统调用不引入 crate**（W1 起）：W1 需要的系统调用只有几个，都在 Windows 上——`BCryptGenRandom`、`OpenProcess` + `GetExitCodeProcess` + `CloseHandle`（§3.6 按 pid 判断进程是否还在）、`SetConsoleCtrlHandler`（前台模式等待 agent 时忽略 Ctrl-C）。unix 代码路径不变，不新增系统调用。全部手写 `extern` 声明，集中在新模块 `src/infra/sys.rs`（`#[cfg(windows)]`），每个函数注明安全前提并有单元测试；`src/main.rs` 已经这样声明过 `signal`。2026-11-23 用最小 crate 实测：这几个 Windows 函数在 `x86_64-pc-windows-gnu` + mingw 下链接通过（`BCryptGenRandom` 需要 `#[link(name = "bcrypt")]`），拷到 Windows 上运行正确。不选 `libc` / `windows-sys`：只用到五六个签名稳定的函数，`windows-sys` 体积大、编译慢；不选 `getrandom`：理由同上一段。系统调用超过十个、或需要结构体布局复杂的 API（例如 ACL）时，再按本节流程评估 `windows-sys`。
 
 **文件版本号不引入 crate**：S2 的并发冲突检测用 64 位 FNV-1a 内容哈希（约 10 行）。它只用来发现“别处改过这个文件”，不是安全边界，碰撞的后果是少报一次冲突；不选 `sha2` / `blake3`：为一个非安全用途的哈希引入 crate 不划算；不选 mtime + size：同一秒内改两次、或者改后长度相同，都会漏报。
 
@@ -455,7 +463,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 **T2.3 `crew agents` 与能力表**（S，junior-be）
 
 - 目标：在 `agent/mod.rs` 定义 `AgentKind` 和静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），`crew agents [--json]` 直接打印这张表。顺带检查二进制是否在 PATH 上，以及 `--version`。只读，不启动会话。
-- 文件：`src/agent/mod.rs`、`src/cli/agents.rs`、`tests/cli_agents.rs`
+- 文件：`src/agent/mod.rs`（能力表；PATH 查找与 `--version` 探测现在在 `src/agent/binary.rs`）、`src/cli/agents.rs`、`tests/cli_agents.rs`
 - 验收：`cli_agents::lists_three_agents`（输出含 `pi`、`claude`、`codex` 三行）、`cli_agents::json_shape`（每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`）、`cli_agents::codex_fixed_skills_false`、`cli_agents::missing_binary_reports_found_false`（`CREW_CODEX=/nonexistent`）。
 
 **P2 合并判据**：手工演示跑通，并把输出存档：`export CREW_HOME=$(mktemp -d); crew hire fe-dev --agent pi --title 前端 --scope global; crew staff; crew handoff fe-dev --from note.md; crew lint` 全部 exit 0，最后一条输出 `lint ok`。
@@ -845,7 +853,7 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
    - `src/fsutil.rs:119` 的 `symlink`（unix 专用）被 `src/agent/claude.rs:143` 调用（E0425）：Windows 上 claude 插件目录里的 skill 改为**复制**目录。不选符号链接：要开发者模式或管理员权限；不选目录联接（junction）：std 不能创建，要写 reparse point 的 FFI 或经 cmd.exe 调 `mklink`。插件目录每次上岗都重建（§3.4），复制只多一次 IO，skill 改了下次上岗自动跟上；「每个 skill 只读一次」比较的是源路径，不受影响。验证：`agent::claude::tests::plugin_dir_copies_skills_on_windows`（`#[cfg(windows)]`），unix 的软链测试不变。
 2. **环境变量**（W0：`hc run` 没有 `--env`，子进程只继承 hc core 的环境；W1c）：
    - 选定：**原生 Windows 上**派活改用 `hc connect`（stdin / stdout 上逐行 JSON-RPC），发 `hello` 和 `terminal.run`，参数 `{argv, name, cwd, labels, env}`（调用方有 `$HC_TERMINAL_ID` 时再加 `caller`，见下面 spike 第④条）；`env` 是 `{"PATH": <调用方 PATH>, "CREW_HOME": …, "CREW_STAFF": …}`，pi 再加 `"PI_PROGRAM_STATUS": "1"`；`argv` 从 agent 绝对路径开始，没有 `/usr/bin/env K=V…` 前缀。前台交互模式不经 hc，W1a 起用 `Command::envs` 设置（第 1 项）。
-   - Linux / macOS 不变：仍是 `hc run … -- /usr/bin/env K=V… <agent>`，`src/agent/mod.rs:252` 的 `ENV_PROGRAM` 保留。不选两边统一（W0 的建议）：用户决定 Linux 行为和测试期望值不动；代价是派活有两条代码路径，靠 `run::plan()` 的平台参数让两条都在 Linux 的 `cargo test` 里测到。
+   - Linux / macOS 不变：仍是 `hc run … -- /usr/bin/env K=V… <agent>`，`src/agent/argv.rs:65` 的 `ENV_PROGRAM` 保留。不选两边统一（W0 的建议）：用户决定 Linux 行为和测试期望值不动；代价是派活有两条代码路径，靠 `run::plan()` 的平台参数让两条都在 Linux 的 `cargo test` 里测到。
    - 不选：`cmd.exe /v:on /c "set K=V&& …"`——多一层 cmd 解析，整行 8191 字符上限，值要自己转义（W0 里 28 KB 的行已经报「命令行太长」）；crew 自己的隐藏启动子命令——进程树里多一层 crew，hc 识别 agent 和 Windows 上的 Ctrl-C 都会受影响，而且是 CLI 变更。
    - **W1c 第一步 spike**（在原生 Windows 上，用自己的 `HC_SESSION`，只清理自己的终端），下面全部满足才改代码：①`env` 叠加在 core 的环境上而不是替换（子进程仍能看到 core 的 `USERPROFILE`、`SystemRoot`）；②回复里有 `address`、`name`，与 `hc run --json` 的字段能对上，记下 `first_message` 是否存在；③`labels` 生效，`hc ls --json --label crew=1` 查得到；④调用方在 hc 终端里时，新终端的父终端与 `hc run` 的默认行为一致（§4.8 的父子树依赖它），不一致就显式传；⑤`cwd` 接受 `C:\…` 写法。任一条不满足：停下回报 Commander，带着 spike 记录重新评估（候选是上面的隐藏启动子命令，要先改 §3.4）。
    - **spike 结果**（hc 0.1.22，记录在 `/home/p3g4s/crew-rs-runs/w1c/spike/`）：①通过，`env` 叠加，core 的 `Path` 被请求里的 `PATH` 不分大小写地替换，子进程里只有一份；②通过，回复是完整的终端对象（含 `address`、`name`），两条通道都没有 `first_message`，`sent` 为 `null`；③通过；④不一致：`hc run` 读 `$HC_TERMINAL_ID` 当父终端，`terminal.run` 不读，不传时 `parent` 为 `null`，所以 crew 显式传 `caller`（不存在的地址被静默忽略）；⑤通过。
@@ -859,13 +867,13 @@ W1b 和 W1c 都改 `src/run.rs`，按 W1b → W1c 的顺序做。每个子任务
    - 计入的是 agent 的全部 argv：agent 路径、模型、skill 路径、MCP 配置（claude 的 `--mcp-config` JSON、codex 的 `-c mcp_servers.…`、pi 的 MCP 扩展 `-e`）、首条消息（内联任务最多 `TASK_INLINE_MAX_CHARS` = 16000 字，`src/prompt.rs:37`），codex 还有 `-c developer_instructions=<系统提示>`。pi、claude 的系统提示在文件里，只计入文件路径。各段的归属由 `agent::arg_parts` 按适配层的参数名判断（参数名连同值归到同一段，每个参数前的空格算在它所属的段里，各段之和等于整条长度），只用于报错。
    - 报错：`crew: 员工 <name> 在原生 Windows 上的启动命令行有 <n> 个 UTF-16 码元，超过预算 30000（系统提示 <a>、首条消息 <b>、MCP 配置 <c>、其他 <d>），超出 <n-30000>`，只报各段大小、不回显内容；提示按 agent 区分——codex：「在 WSL2 里运行这名员工，或精简它的记忆、交接（crew mem、交接文件）、PROFILE.md 或缩短任务文件后重试」；pi、claude：「减少这名员工的 MCP 服务器或 skill、缩短任务文件后重试，或在 WSL2 里运行」。
    - 计算写成纯函数，平台从参数传入，Linux 上也跑：`run::tests::windows_cmdline_len_counts_utf16_with_quoting`（含空格、引号、反斜杠结尾、换行和非 BMP 字符的参数）、`run::tests::windows_cmdline_budget_refuses_with_hint`、`run::tests::no_budget_check_on_linux`，另有 `agent::tests::arg_parts_follow_adapter_flags`。Linux / macOS 不做这项检查（单参数 128 KiB、总量 2 MiB，§0；Q3 的上限已经管住）。
-6. **agent 可执行文件**（W1a）：`src/agent/mod.rs:373` 的 `is_executable` 在非 unix 上直接返回 `true`，`find_in_path` 只找原名。Windows 上按 `PATHEXT` 查找，只接受 `.exe`；只找到 `.cmd` / `.bat` 时 exit 1，提示「npm 生成的 `.cmd` 包装要经 cmd.exe，传不了含换行的首条消息；用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 指向原生可执行文件」。验证：`agent::tests::windows_lookup_takes_exe_refuses_cmd`（纯函数，PATHEXT 和候选文件从参数传入，Linux 上也跑）。
+6. **agent 可执行文件**（W1a）：`src/agent/binary.rs:198` 的 `is_executable` 在非 unix 上直接返回 `true`，`find_in_path` 只找原名。Windows 上按 `PATHEXT` 查找，只接受 `.exe`；只找到 `.cmd` / `.bat` 时 exit 1，提示「npm 生成的 `.cmd` 包装要经 cmd.exe，传不了含换行的首条消息；用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 指向原生可执行文件」。验证：`agent::tests::windows_lookup_takes_exe_refuses_cmd`（纯函数，PATHEXT 和候选文件从参数传入，Linux 上也跑）。
 7. **fsutil 的其余部分**（W1a）：`sync_dir`（`src/fsutil.rs:295`）在非 unix 上是空操作——std 没有对目录 fsync 的 Windows 接口，NTFS 的元数据由日志保证，在函数注释里写明。原子替换靠 std 的 `rename`（Windows 上是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`），目标文件被其他进程占用时会失败：加 `fsutil::tests::replace_while_reader_open`（`#[cfg(windows)]`）锁定行为，报错提示「关闭占用该文件的程序后重试」。`File::lock` 在 Windows 上是 `LockFileEx`，`fsutil::tests::lock_*` 要在 Windows 上通过。
 8. **token 随机源**（W1a）：`src/serve/token.rs:41` 的非 unix 分支改调 `sys::random_bytes`（`BCryptGenRandom`，§2）。验证：`serve::token::tests::token_is_64_hex_and_differs` 在 Windows 上通过。
 9. **project-key 与路径匹配**（W1a）：§3.3 的规范化规则只定义了 unix 路径。Windows 上盘符、`\`、git 返回的 `C:/…` 写法、大小写不敏感都要定规则；这是数据格式（交接文件名、`projects` 匹配），W1a 动这部分代码之前先改 §3.3 并取得 Commander 同意。
-10. **skill 扫描目录**（W1a）：`src/agent/mod.rs:73-75`（`~/.pi/agent/skills` 等）在 Windows 上按 `%USERPROFILE%` 下的同名路径处理；W0 没装 agent，实际位置未实测（见风险）。
+10. **skill 扫描目录**（W1a）：`src/agent/mod.rs:87` 的 `AgentKind::native_skill_dirs`（`~/.pi/agent/skills` 等）在 Windows 上按 `%USERPROFILE%` 下的同名路径处理；W0 没装 agent，实际位置未实测（见风险）。
 11. **测试**（W1a）：
-    - unix 专用测试加 `#[cfg(unix)]`：W0 列出 `src/handoff.rs:591`、`src/agent/mod.rs:538`、`src/skills.rs:446`、`src/fsutil.rs:312`，以交叉 clippy 的结果为准。
+    - unix 专用测试加 `#[cfg(unix)]`：W0 列出 `src/handoff.rs:591`、`src/agent/mod.rs:538`、`src/skills.rs:446`、`src/fsutil.rs:312`（W0 时的行号；这些测试现在分别在 `src/handoff/tests.rs`、`src/agent/tests.rs`、`src/config/skills.rs`、`src/infra/fsutil.rs`），以交叉 clippy 的结果为准。
     - 假 hc、假 agent 改成 Rust：`tests/fixtures/fake_hc.rs`、`tests/fixtures/fake_agent.rs`，在 `Cargo.toml` 里声明成 `[[example]]`（`fake-hc`、`fake-agent`），两个平台共用，删掉 POSIX sh 版本；行为与 §5.3 相同，另加 `FAKE_AGENT_EXIT`（W1a）和 `connect`（W1c）。不选批处理：要经 cmd.exe，参数里的换行和引号传不全。
     - `Sandbox` 的环境白名单（§5.2）：Windows 上加 `TEMP`、`TMP` 指向沙箱、`SystemRoot`（从父进程原样传入，进程启动需要）、`USERPROFILE=<tmp>/home`、`PATHEXT`，`GIT_CONFIG_GLOBAL` 设为 `NUL`；unix 上加 `TMPDIR` 指向沙箱（W1b 的 `cli_run::linux_run_writes_no_prompt_file` 靠它检查）。
 12. **codex 在原生 Windows 上**（W1d）：
@@ -1134,7 +1142,7 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 
 | 子任务 | 内容 | 谁 | 依赖 |
 |---|---|---|---|
-| FL1a | `src/flow.rs` 的 `graph`、`src/agent/mod.rs` 的 `AgentKind::from_hc_agent`、`/api/flow/graph` 路由与测试 | senior-be | — |
+| FL1a | `src/flow/graph.rs` 的 `graph`、`src/agent/mod.rs` 的 `AgentKind::from_hc_agent`、`/api/flow/graph` 路由与测试 | senior-be | — |
 | FL1b | 页面骨架、数据 hook、`model.ts`、`ported/shapes.ts`（FL3 已删，见「布局」）、`make web-test` 与前端单元测试 | fe-dev（本次用 claude-opus-5-5 + `--thinking high`） | 按下面的 JSON 先写类型，可以和 FL1a 同时开工；**FL1a 先合并** |
 | FL1c | 视觉层：`web/src/flow/view/*`，`app.css` 的 flow 段与 `--flow-*` token | ui-designer | FL1b 的骨架提交 |
 | 评审 | FL1b、FL1c 由 senior-fe 评审；FL1a 由 architect 复核接口是否与本节一致 | senior-fe、architect | — |
@@ -1197,7 +1205,7 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 | 位置 | 内容 |
 |---|---|
 | `src/agent/mod.rs` | `AgentKind::from_hc_agent(&str) -> Option<AgentKind>`，agent 名只出现在 `src/agent/` |
-| `src/flow.rs` | `pub fn node_set(instances: &Value) -> Vec<NodeRef>` 和 `pub fn graph(instances: &Value, all: Option<&Value>, labels: &mut LabelCache, profiles: &[Profile]) -> Value`，纯组装，不调 hc |
+| `src/flow/`（`nodes.rs`、`graph.rs`） | `pub fn node_set(instances: &Value) -> Vec<NodeRef>` 和 `pub fn graph(instances: &Value, all: Option<&Value>, labels: &mut LabelCache, profiles: &[Profile]) -> Value`，纯组装，不调 hc |
 | `src/serve/mod.rs` | `(Get, "/api/flow/graph")`：调 `instances::list()` 和 `hc::list_all_terminals()`，按需调 `hc::get_terminal` 补齐 `LabelCache`，然后调 `flow::graph`，只做路由 |
 
 #### 页面
@@ -1445,7 +1453,7 @@ DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪
 
 | agent | 位置 | 文件里的 cwd | 按 ID 精确找 |
 |---|---|---|---|
-| pi | `<home>/.pi/agent/sessions/--<cwd 把 / 换成 ->--/<ISO 时间，: 和 . 换成 ->_<id>.jsonl`，例：`--home-u-crew-rs--/2026-11-25T01-58-10-892Z_01a2073a-….jsonl` | 第一行 `{"type":"session","version":3,"id":…,"cwd":…}` | `AgentKind::session_file`（`src/agent/mod.rs:368`，`sessions/*/*_<id>.jsonl`） |
+| pi | `<home>/.pi/agent/sessions/--<cwd 把 / 换成 ->--/<ISO 时间，: 和 . 换成 ->_<id>.jsonl`，例：`--home-u-crew-rs--/2026-11-25T01-58-10-892Z_01a2073a-….jsonl` | 第一行 `{"type":"session","version":3,"id":…,"cwd":…}` | `AgentKind::session_file`（`src/agent/session.rs:54`，`sessions/*/*_<id>.jsonl`） |
 | claude | `<home>/.claude/projects/<cwd 把 / 和 . 换成 ->/<id>.jsonl`，例：`-home-u--cache-proj/<id>.jsonl` | 各行的 `cwd`（另有 `sessionId`、`version`） | 同上（`projects/*/<id>.jsonl`） |
 | codex | `<home>/.codex/sessions/YYYY/MM/DD/rollout-YYYY-MM-DDTHH-MM-SS-<id>.jsonl` | 第一行 `session_meta` 的 `payload.cwd`（另有 `payload.id`、`cli_version`） | `codex::session_file`（`src/agent/codex.rs:125`） |
 
@@ -1453,7 +1461,7 @@ DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪
 
 **定位顺序**（DESIGN 第 20 条）：
 
-1. `hc get <addr> --json`（`hc::get_terminal`，与 graph 共用 `LabelCache`，终端存在期间不再调）里有 label `crew.session`，其次 argv 里的会话参数（`agent::session_from_argv`，`src/agent/mod.rs:353`，与 `crew revive` 同一顺序）→ 按 ID 找文件，`match = exact, by = label`。
+1. `hc get <addr> --json`（`hc::get_terminal`，与 graph 共用 `LabelCache`，终端存在期间不再调）里有 label `crew.session`，其次 argv 里的会话参数（`agent::session_from_argv`，`src/agent/session.rs:39`，与 `crew revive` 同一顺序）→ 按 ID 找文件，`match = exact, by = label`。
 2. agent 是 codex 且没有 label → `codex::find_session(home, cwd, created_ms)`（`src/agent/codex.rs:147`，时间窗 [−5 s, +10 min]）。窗内唯一 → `exact, by = codex_window`；`find_session` 现在多个候选时取最早的，这里要区分「唯一」和「多个」，senior-be 给它加一个返回候选数的变体，`crew revive` 的行为不变。
 3. 其余（RV 之前上岗、没有 `crew.session` 的员工，和 Commander 这类根）→ 在该 agent 的会话目录里找 mtime ≥ 终端 `created_ms − 5 s`、文件里的 cwd 等于终端 cwd 的文件。**恰好一个候选，且 `hc ls --json --all` 里该 cwd 下只有一个同 agent 的 live 终端**时采用，`guess, by = cwd`；否则 `none`。候选只按 mtime 过滤后才读文件头（每个文件最多读 64 KiB 找 cwd），目录列表本身不读内容。
 4. 定位结果（含 `none`）按地址缓存；`none` 每 60 秒重试一次（终端刚起、会话文件还没写的情况）。
@@ -1521,14 +1529,14 @@ src/agent/transcript/mod.rs    Event 类型、hc send 目标解析、提示规�
 src/agent/transcript/pi.rs     pub fn parse_line(line: &str) -> Line   （pi 格式只在这里）
 src/agent/transcript/claude.rs 同上（claude）
 src/agent/transcript/codex.rs  同上（codex）
-src/agent/mod.rs               AgentKind::transcript_line(self, line) 分派；session_file 已有
+src/agent/session.rs           AgentKind::transcript_line(self, line) 分派；session_file 已有
 src/flow.rs                    graph（FL1a）；activity：定位、偏移、读文件、计数、折叠、组装 JSON（不调 hc，hc 结果由 serve 传入）
 src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activity")：调 instances::list、hc 已有的 list_*/get_terminal，交给 flow
 ```
 
 - `Line` = `Send { to, ts } | Recv { from, ts } | Tool { name, hint, ts } | Model(String) | Meta { cwd, version } | Skip | Bad { missing: &'static str }`；`src/agent/transcript/` 不做 IO，输入一行文本，输出事件。
 - `src/flow.rs` 不出现 pi / claude / codex 的字段名（AGENTS.md：参数名和格式只在 `src/agent/`）；`src/serve/` 只路由。`src/hc.rs` 不加 `send` / `read` 封装（§4.0 S3 规定）——`hc send` 的命令解析在 `src/agent/transcript/`，它只读文本，不调用 hc。
-- 检查：`git grep -nE '"(toolCall|tool_use|function_call|exec_command|queued_command)"' -- src/ ':!src/agent/'` 无输出；`git grep -nE 'fs::write|fsutil::' -- src/flow.rs src/agent/transcript/` 无输出；`grep -n '^pub fn' src/hc.rs` 没有 `read` / `send`。
+- 检查：`git grep -nE '"(toolCall|tool_use|function_call|exec_command|queued_command)"' -- src/ ':!src/agent/'` 无输出；`git grep -nE 'fs::write|fsutil::' -- src/flow/ src/agent/transcript/` 无输出；`grep -n '^pub fn' src/hc/mod.rs` 没有 `read` / `send`。
 - 依赖：不新增 crate。JSON 用已有的 `serde_json`，时间戳用已有的 `chrono`，shell 切词手写（只要引号和分隔符，`shlex` 不处理 `&&` / `;` 分段，引入不划算）。
 
 #### 失败模式
