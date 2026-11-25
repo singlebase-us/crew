@@ -21,12 +21,13 @@ codex is **best effort** and the most limited: skills cannot be appended per ses
 
 **Measured argv** (`crew run cx-dev --task task.md --dry-run`, with `args = ["-a", "never"]` in `profile.toml`, long arguments elided):
 
+<!-- i18n: translated-code -->
 ```text
-hc run --bg --json --name cx-dev-proj --cwd <项目> \
+hc run --bg --json --name cx-dev-proj --cwd <project> \
   --label crew=1 --label crew.staff=cx-dev --label crew.project=<key> \
   -- /usr/bin/env PATH=… CREW_HOME=… CREW_STAFF=cx-dev \
-  codex -c developer_instructions="## 成员规程\n\n…（约 1600 字）" \
-     -c mcp_servers.crew.command="<crew 绝对路径>" \
+  codex -c developer_instructions="## 成员规程\n\n…（about 1600 characters）" \
+     -c mcp_servers.crew.command="<absolute path to crew>" \
      -c mcp_servers.crew.args=["mcp", "--staff", "cx-dev"] \
      -c mcp_servers.crew.env.CREW_HOME="…" \
      -c mcp_servers.crew.default_tools_approval_mode="approve" \
@@ -35,7 +36,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
      -c mcp_servers.kanzo.env.KANZO_PROFILE="dev" \
      -c mcp_servers.docs.url="http://127.0.0.1:9000/mcp" \
      -m gpt-5 --no-daemon -a never \
-     -- "任务文件：<任务文件>\n\n<任务全文>"
+     -- "任务文件：<task file>\n\n<full task text>"
 ```
 
 On reattach, `resume <id>` or `resume --last` goes before all other arguments (the `codex resume` subcommand accepts the same `-c`, `-m`, `--no-daemon`).

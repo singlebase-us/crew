@@ -52,14 +52,15 @@ The rest:
 
 ## How it works
 
+<!-- i18n: translated-code -->
 ```mermaid
 flowchart LR
-    U["你 / Commander"] -->|"crew hire / run"| CLI["crew 命令行"]
-    U -->|浏览器| WEB["crew serve 网页"]
-    CLI --> D[("~/.crew<br/>员工 · 记忆 · 交接")]
+    U["You / Commander"] -->|"crew hire / run"| CLI["crew CLI"]
+    U -->|browser| WEB["crew serve web page"]
+    CLI --> D[("~/.crew<br/>staff · memory · handoff")]
     WEB --> D
     CLI -->|"hc run"| HC["herdr hc"]
-    HC --> A["pi / claude / codex 员工"]
+    HC --> A["pi / claude / codex staff"]
     A -->|"crew mem / crew mcp"| D
 ```
 
@@ -80,10 +81,11 @@ flowchart LR
 
 ### 2. Install from source
 
+<!-- i18n: translated-code -->
 ```bash
-make web                 # pnpm install --frozen-lockfile && pnpm build，生成 web/dist/
-make release             # 可选：只构建，产物 target/release/crew
-cargo install --path .   # 装到 ~/.cargo/bin/crew
+make web                 # pnpm install --frozen-lockfile && pnpm build, produces web/dist/
+make release             # optional: build only, output target/release/crew
+cargo install --path .   # installs into ~/.cargo/bin/crew
 crew --version           # crew 0.0.1
 ```
 
@@ -95,8 +97,9 @@ If `make web` was not run first, cargo fails in the `build.rs` step with "missin
 
 Cross-compile on Linux / WSL (needs `mingw-w64` and `rustup target add x86_64-pc-windows-gnu`; without a system NSIS the script fetches it into `target/tools/nsis` with `apt-get download`, no sudo needed):
 
+<!-- i18n: translated-code -->
 ```bash
-make desktop-installer   # 产出 target/installer/crew-<版本>-x64-setup.exe
+make desktop-installer   # produces target/installer/crew-<version>-x64-setup.exe
 ```
 
 The installer installs per user into `%LOCALAPPDATA%\Programs\crew\` and brings the desktop shell plus a matching `crew.exe`; on start you choose "local machine" or one WSL distribution (the crew inside WSL you install yourself). On native Windows the data is in `%USERPROFILE%\.crew`, a separate copy from `~/.crew` inside WSL. See [docs/arch/03-deploy.md](docs/arch/03-deploy.md) (Chinese).
@@ -105,15 +108,16 @@ The installer installs per user into `%LOCALAPPDATA%\Programs\crew\` and brings 
 
 To try it out without touching `~/.crew`, run `export CREW_HOME=$(mktemp -d)` first.
 
+<!-- i18n: translated-code -->
 ```bash
-crew hire reviewer --agent pi --title 代码评审
-# 已 hire reviewer（代码评审，agent=pi，scope=global）
+crew hire reviewer --agent pi --title "Code reviewer"
+# hired reviewer (Code reviewer, agent=pi, scope=global)
 
-crew staff                                   # reviewer  代码评审  pi  global  0
-crew run reviewer --task task.md --dry-run   # 只打印完整的 hc 命令和系统提示，不启动
-crew run reviewer --task task.md             # 在新的 hc 终端里上岗，任务文件全文作首条消息
-crew run reviewer                            # 不带 --task：在当前终端开交互会话
-crew serve                                   # 打印带 token 的 http://127.0.0.1:7878/?token=… 并打开浏览器
+crew staff                                   # reviewer	Code reviewer	pi	global	0
+crew run reviewer --task task.md --dry-run   # prints the full hc command and system prompt, starts nothing
+crew run reviewer --task task.md             # starts on duty in a new hc terminal, the whole task file as the first message
+crew run reviewer                            # without --task: an interactive session in the current terminal
+crew serve                                   # prints http://127.0.0.1:7878/?token=… with a token and opens the browser
 ```
 
 `crew serve` only listens on 127.0.0.1, runs in the foreground, and Ctrl-C exits it. After that you can edit profiles, memory and handoffs, and hire and archive staff on the web page; assigning and sending messages still go through `crew run` and `hc`.

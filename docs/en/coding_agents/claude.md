@@ -20,16 +20,17 @@ claude is **best effort**: features are roughly on par with pi; the differences 
 
 **Measured argv** (`crew run cl-dev --task task.md --dry-run`, long arguments elided):
 
+<!-- i18n: translated-code -->
 ```text
-hc run --bg --json --name cl-dev-proj --cwd <项目> \
+hc run --bg --json --name cl-dev-proj --cwd <project> \
   --label crew=1 --label crew.staff=cl-dev --label crew.project=<key> --label crew.session=<uuid> \
   -- /usr/bin/env PATH=… CREW_HOME=… CREW_STAFF=cl-dev \
   claude --session-id <uuid> \
-     --append-system-prompt "## 成员规程 …（约 1500 字）" \
+     --append-system-prompt "## 成员规程 …（about 1500 characters）" \
      --model opus \
      --plugin-dir <CREW_HOME>/cache/claude-plugin/cl-dev \
      --mcp-config '{"mcpServers":{"crew":{…},"docs":{…},"kanzo":{…}}}' \
-     -- "任务文件：<任务文件>\n\n<任务全文>"
+     -- "任务文件：<task file>\n\n<full task text>"
 ```
 
 <details><summary>Evidence</summary>
@@ -43,9 +44,10 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 - **Memory and handoff**: crew uses `--mcp-config` to register `crew mcp` for this one session (name `crew`, identity fixed by the start argument `--staff <staff>`), and the staff member sees the nine tools `crew_profile`, `crew_mem_list`, `crew_mem_search`, `crew_mem_add`, `crew_mem_update`, `crew_mem_retire`, `crew_mem_undo`, `crew_mem_log`, `crew_handoff_write`. The CLI form in the system prompt (`crew mem …`) still works too.
 - **Extra MCP for a staff member** is merged into the same `--mcp-config` JSON: stdio servers use `command` / `args` / `env`, HTTP servers use `"type":"http"`, `url`, `headers`. Measured:
 
+  <!-- i18n: translated-code -->
   ```json
   {"mcpServers":{
-    "crew":{"command":"<crew 绝对路径>","args":["mcp","--staff","cl-dev"],"env":{"CREW_HOME":"…"}},
+    "crew":{"command":"<absolute path to crew>","args":["mcp","--staff","cl-dev"],"env":{"CREW_HOME":"…"}},
     "docs":{"type":"http","url":"http://127.0.0.1:9000/mcp","headers":{}},
     "kanzo":{"command":"kanzo-mcp","args":["--stdio"],"env":{"KANZO_PROFILE":"dev"}}}}
   ```

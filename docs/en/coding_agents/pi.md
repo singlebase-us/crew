@@ -21,16 +21,17 @@ pi is crew's **first-class citizen**: every feature is designed and measured on 
 
 **Measured argv** (`crew run pi-dev --task task.md --dry-run`, temporary `HOME` / `CREW_HOME`, long arguments elided):
 
+<!-- i18n: translated-code -->
 ```text
-hc run --bg --json --name pi-dev-proj --cwd <项目> \
+hc run --bg --json --name pi-dev-proj --cwd <project> \
   --label crew=1 --label crew.staff=pi-dev --label crew.project=<key> --label crew.session=<uuid> \
   -- /usr/bin/env PATH=… CREW_HOME=… CREW_STAFF=pi-dev PI_PROGRAM_STATUS=1 \
   pi --session-id <uuid> \
-     --append-system-prompt "## 成员规程 …（约 1500 字）" \
+     --append-system-prompt "## 成员规程 …（about 1500 characters）" \
      --model prov/m1 \
      --skill <CREW_HOME>/staff/pi-dev/skills/notes \
      -e <CREW_HOME>/cache/pi-extension/pi-dev.js \
-     -- "任务文件：<任务文件>\n\n<任务全文>"
+     -- "任务文件：<task file>\n\n<full task text>"
 ```
 
 Foreground interactive mode (without `--task`) starts with `/usr/bin/env` and has no `--session-id`, no `--`, and no first message.
@@ -46,16 +47,18 @@ Foreground interactive mode (without `--task`) starts with `/usr/bin/env` and ha
 
 - **Memory and handoff do not go through MCP.** pi has no start argument to register an MCP server for one session only, and a global registration would make all your pi sessions start `crew mcp`, so crew does not register `crew mcp` for pi. A staff member uses the CLI form given in the system prompt:
 
+  <!-- i18n: translated-code -->
   ```text
-  <crew 绝对路径> mem pi-dev add "<一句话>" [--project <项目根>]
-  <crew 绝对路径> handoff pi-dev --from <交接文件> [--cwd <项目目录>]
+  <absolute path to crew> mem pi-dev add "<one sentence>" [--project <project root>]
+  <absolute path to crew> handoff pi-dev --from <handoff file> [--cwd <project directory>]
   ```
 
   Identity comes from `CREW_STAFF`, injected at start.
 - **Extra MCP for a staff member** (`[mcp.*]` in `config.toml`, the staff-private `mcp.toml`, `mcp = [...]` in the profile): crew rewrites a pi extension `<CREW_HOME>/cache/pi-extension/<staff>.js` on every start and loads it with `-e`. Each server is one line `pi.registerMcpServer(...)` in the extension and only applies to this session. Measured output:
 
+  <!-- i18n: translated-code -->
   ```js
-  // crew 为员工 pi-dev 生成的额外 MCP 扩展：每次上岗重写，不要手改。
+  // extra MCP extension crew generates for the staff member pi-dev: rewritten on every start, do not edit by hand
   pi.registerMcpServer("kanzo", {"command":"kanzo-mcp","args":["--stdio"],"env":{"KANZO_PROFILE":"dev"}});
   pi.registerMcpServer("docs", {"url":"http://127.0.0.1:9000/mcp"});
   ```
