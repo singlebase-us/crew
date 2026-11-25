@@ -90,16 +90,6 @@ const PENDING_FILES: &[&str] = &[
     "desktop/src/child.rs",
     "desktop/src/launch.rs",
     "desktop/src/main.rs",
-    "src/cli/agents.rs",
-    "src/cli/handoff.rs",
-    "src/cli/hire.rs",
-    "src/cli/lint.rs",
-    "src/cli/mcp.rs",
-    "src/cli/mem.rs",
-    "src/cli/revive.rs",
-    "src/cli/run.rs",
-    "src/cli/serve.rs",
-    "src/cli/staff.rs",
 ];
 
 /// 面向 agent、本轮保持中文的字面量（用户 2026-11-25 决定 Q2）：`(文件, 原文, 理由)`。原文是源码里引号之间的
@@ -209,7 +199,7 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     (
         "src/mcp/tools.rs",
         "Write a handoff for the current project; when text contains a ## 交接 section, only that section is used, otherwise the whole plain text becomes the handoff.",
-        "工具描述里要写出交接节的解析关键字「## 交接」",
+        "工具描述里要写出交接节的解析关键字「## 交接」；整句登记，改措辞时要同步这里",
     ),
     (
         "src/mcp/tools.rs",

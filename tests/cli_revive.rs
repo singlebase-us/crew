@@ -495,7 +495,7 @@ fn already_revived_ignored() {
     let out = sb.run(&["revive"]);
     out.assert_code(0);
     assert_eq!(out.stdout, "");
-    assert!(out.stderr.contains("没有需要恢复的员工"), "{}", out.stderr);
+    assert!(out.stderr.contains("no staff to revive"), "{}", out.stderr);
 }
 
 #[test]

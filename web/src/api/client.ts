@@ -34,7 +34,7 @@ interface LocalProblem {
   readonly params?: Params;
 }
 
-/** 服务端返回了非 2xx：`message` 是 `error`，`hint` 是 `提示：…` 的后半句。 */
+/** 服务端返回了非 2xx：`message` 取 `error`，`hint` 取 `hint`（CLI 里显示成 `hint: …` 那一行）。 */
 export class HttpError extends Error {
   readonly status: number;
   readonly hint: string;
@@ -76,7 +76,7 @@ export interface Reply<T> {
 }
 
 /**
- * 界面上要显示的「出了什么问题 + 下一步」，和 CLI 的 `提示：` 对齐。
+ * 界面上要显示的「出了什么问题 + 下一步」，和 CLI 的 `hint:` 对齐。
  *
  * `hintLang` 是 hint 这段文字本身的语言，渲染时写在 `<span lang>` 上：客户端自己补的提示
  * （连接失败、token 过期、非 JSON）按当前界面语言渲染，服务端给的 `hint` 一律是英文原样

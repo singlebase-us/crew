@@ -115,7 +115,7 @@ fn list_filters_by_project_and_expiry() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("0001\t所有项目\n0002\t本仓库\t（项目 {repo}）\n")
+        format!("0001\t所有项目\n0002\t本仓库\t(project {repo})\n")
     );
 
     // worktree 里，写主仓库路径的条目照样注入（Q1）。
@@ -258,11 +258,11 @@ fn log_json_shape() {
     assert_eq!(lines[0], format!("{add_op}\tadd\t{id}\thuman\t原文"));
     assert_eq!(
         lines[1],
-        format!("{update_op}\tupdate\t{id}\thuman\t改过\t（已撤销）")
+        format!("{update_op}\tupdate\t{id}\thuman\t改过\t(undone)")
     );
     assert_eq!(
         lines[2],
-        format!("{undo_op}\tundo\t{id}\thuman\t原文\t（撤销 {update_op}）")
+        format!("{undo_op}\tundo\t{id}\thuman\t原文\t(undo of {update_op})")
     );
 }
 

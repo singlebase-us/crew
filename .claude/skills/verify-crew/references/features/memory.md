@@ -32,13 +32,13 @@ Preconditions:
 
 ## Gotchas
 
-- **`mem add` 的 id 在 stderr**：`crew: 已新增记忆 154d（op …）` 走 stderr，stdout 只有 op id。脚本里要 id 就解析 stderr，或用 `mem list --json`。
+- **`mem add` 的 id 在 stderr**：`crew: added memory 154d (op …)` 走 stderr，stdout 只有 op id。脚本里要 id 就解析 stderr，或用 `mem list --json`。
 - **`mem add` 没有 `--json`**，只有 `list`/`log` 有；要结构化结果就事后读 `list --json`。
 - 记忆表只列**当前项目注入**的条目；`--project` 限定的条目在别的目录看不到，用 `mem list --all`。
 - 撤销生成一条新日志（`undo_of` 指向被撤销的 op），不会删掉历史行。
 - 计数到上限时输入框变红、保存被服务端拒绝（`提示：` 里有怎么处理）；不要为了过验证去改上限。
 - 网页改完记忆后表会自己刷新；用 CLI 改的不会，重新点员工行或 `crew-verify web open`。
-- 记忆文本超过单条上限时服务端拒绝（`记忆有 N 字，超过单条上限 300 字（提示：改短后再写…）`），这是 `mem-limits` 的正向行为，不是缺陷。
+- 记忆文本超过单条上限时服务端拒绝（`memory is N characters, over the per-entry limit of 300`，提示行是 `shorten it, keeping only the points that change what you do next time`），这是 `mem-limits` 的正向行为，不是缺陷。
 - 编辑弹层里的输入框是 `#memory-edit`，外面包着 `.field` + `.lbl`（文案「记忆内容」）才能被 `web fill --label` 定位到。
 - 记忆编辑弹层里的改动也登记进了全局未保存检查（`useDirty`，键 `memory:<staff>:<id>`），但弹层是模态的、页面被遮住，正常操作走不到那条确认；它防的是以后把弹层改成非模态的情况。
 - 记忆写入同样要过凭据扫描：文本里出现疑似 token/密钥会被拒绝，这不是缺陷。

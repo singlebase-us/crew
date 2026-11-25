@@ -6,7 +6,7 @@
 
 - `serve-addr` stdout 只有一行 `http://127.0.0.1:<port>/?token=<hex>`；`--port 0` 由系统分配端口。
 - `serve-token` 不带 token 的 `/api/*` 返回 401；带 `X-Crew-Token` 正常。
-- `serve-stdin-eof` 带 `--exit-on-stdin-close`：stdin 关闭后停止接收新请求，以 0 退出，stderr 一行 `crew: stdin 已关闭，停止服务`；请求卡住超过 5 秒直接退出。
+- `serve-stdin-eof` 带 `--exit-on-stdin-close`：stdin 关闭后停止接收新请求，以 0 退出，stderr 一行 `crew: stdin is closed, stopping the server`；请求卡住超过 5 秒直接退出。
 - `serve-parent-killed` 持有写端的父进程被 `kill -9` 后，serve 同样退出（这就是外壳被强杀的情形）。
 - `serve-default` 不带开关时，stdin 关闭（包括 `</dev/null`）不影响运行；命令行直接用的行为不变。
 - `serve-help` `crew serve --help` 列出 `--no-open` 与 `--exit-on-stdin-close`；外壳靠这两行判断 crew 是否可用、是否带开关（旧版 crew 没有开关时外壳不传）。
@@ -22,8 +22,8 @@
 Preconditions: 一个已 `launch` 的 run（只为了借它的隔离环境；下面另起的 serve 与 run 自带的那个互不影响），在 run 目录里执行。
 
 - `serve-addr` / `serve-token` → `crew-verify doctor` → 其中「带 token 的 /api/meta」「不带 token 的 /api/staff 返回 401」两项 OK。
-- `serve-stdin-eof` → `(sleep 1) | crew-verify cli -- serve --port 0 --no-open --exit-on-stdin-close >out 2>err; echo $?` → 约 1 秒后 exit `0`；`out` 是一行地址；`err` 末行 `crew: stdin 已关闭，停止服务`。
-- `serve-parent-killed` → `( sleep 300 & echo $! > writer.pid; wait ) | crew-verify cli -- serve --port 0 --no-open --exit-on-stdin-close >out 2>err &`，等 2 秒，`kill -9 $(cat writer.pid)`（`sleep` 扮演持有写端的外壳，只杀记下的这个 PID） → 1 秒内 `err` 末行出现 `crew: stdin 已关闭，停止服务`，`ps -eo pid,args | grep '[e]xit-on-stdin-close'` 里不再有 `target/debug/crew serve` 行。
+- `serve-stdin-eof` → `(sleep 1) | crew-verify cli -- serve --port 0 --no-open --exit-on-stdin-close >out 2>err; echo $?` → 约 1 秒后 exit `0`；`out` 是一行地址；`err` 末行 `crew: stdin is closed, stopping the server`。
+- `serve-parent-killed` → `( sleep 300 & echo $! > writer.pid; wait ) | crew-verify cli -- serve --port 0 --no-open --exit-on-stdin-close >out 2>err &`，等 2 秒，`kill -9 $(cat writer.pid)`（`sleep` 扮演持有写端的外壳，只杀记下的这个 PID） → 1 秒内 `err` 末行出现 `crew: stdin is closed, stopping the server`，`ps -eo pid,args | grep '[e]xit-on-stdin-close'` 里不再有 `target/debug/crew serve` 行。
 - `serve-default` → `timeout 3 crew-verify cli -- serve --port 0 --no-open </dev/null; echo $?` → exit `124`（被 timeout 杀，说明它没因 stdin 关闭而退出）。
 - `serve-help` → `crew-verify cli -- serve --help` → 含 `--no-open` 与 `--exit-on-stdin-close` 两行。
 

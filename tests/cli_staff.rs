@@ -119,11 +119,11 @@ fn detail_reports_memory_and_current_handoff() {
     let human = sb.run(&["staff", "glob"]);
     human.assert_code(0);
     assert!(
-        human.stdout.contains("记忆：2 条 / 10 字"),
+        human.stdout.contains("memory: 2 entries / 10 characters"),
         "{}",
         human.stdout
     );
-    assert!(human.stdout.contains("交接：有"), "{}", human.stdout);
+    assert!(human.stdout.contains("handoff: yes"), "{}", human.stdout);
     assert_eq!(detail["scope"], "global");
 }
 

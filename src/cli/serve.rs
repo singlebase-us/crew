@@ -10,10 +10,10 @@ pub fn run(port: u16, no_open: bool, exit_on_stdin_close: bool) -> crew::Result<
     let home = CrewHome::from_env()?;
     let cwd = std::env::current_dir().map_err(|e| {
         crew::Error::io(
-            "读取当前目录",
+            "read the current directory",
             Path::new("."),
             e,
-            "切换到一个存在的目录后重试",
+            "change to a directory that exists and retry",
         )
     })?;
     let project = Project::detect(&cwd)?;
@@ -29,11 +29,11 @@ pub fn run(port: u16, no_open: bool, exit_on_stdin_close: bool) -> crew::Result<
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{url}")
         .and_then(|()| stdout.flush())
-        .map_err(|e| crew::Error::io("写 stdout", Path::new("-"), e, "确认 stdout 没有被关闭"))?;
+        .map_err(|e| crew::Error::io("write", Path::new("stdout"), e, "check stdout is open"))?;
     drop(stdout);
 
     eprintln!(
-        "crew: 网页已在 127.0.0.1:{} 上运行（当前项目 {}），Ctrl-C 退出",
+        "crew: web UI is running at 127.0.0.1:{} (current project {}); press Ctrl-C to quit",
         server.port(),
         cwd.display()
     );

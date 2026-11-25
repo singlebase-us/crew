@@ -37,8 +37,8 @@ pub struct RunArgs {
 pub fn run(args: RunArgs) -> crew::Result<()> {
     if args.task.is_none() && args.json && !args.dry_run {
         return Err(crew::Error::usage(
-            "交互会话会占用当前终端，没有 JSON 结果可输出",
-            "去掉 --json，或配合 --dry-run 查看启动参数",
+            "an interactive session takes over this terminal, so there is no JSON output",
+            "drop --json, or add --dry-run to print the start command",
         ));
     }
     let home = CrewHome::from_env()?;
@@ -47,10 +47,10 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         Some(cwd) => cwd,
         None => std::env::current_dir().map_err(|e| {
             crew::Error::io(
-                "读取当前目录",
+                "read the current directory",
                 std::path::Path::new("."),
                 e,
-                "用 --cwd 指定工作目录",
+                "pass the working directory with --cwd",
             )
         })?,
     };
@@ -133,7 +133,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
 
     if let Target::Foreground(launch) = &plan.target {
         eprintln!(
-            "crew: 以员工 {} 的身份在前台打开交互会话（项目 {}，系统提示 {} 字节）",
+            "crew: opening an interactive session as staff {} in the foreground (project {}, system prompt {} bytes)",
             plan.staff, plan.project_key, plan.prompt_bytes
         );
         let code = exec::foreground(&plan, launch)?;
@@ -143,7 +143,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
     let outcome = exec::launch(&plan)?;
     if outcome.sent == Some(false) {
         eprintln!(
-            "crew: hc 报告首条消息没有送达；先 hc read {} 看员工的屏幕，不要盲目重发",
+            "crew: hc reports the first message was not delivered; run hc read {} to see the staff member's screen before resending",
             outcome.address
         );
     }
@@ -161,7 +161,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
     } else {
         println!("{}\t{}", outcome.address, outcome.instance);
         eprintln!(
-            "crew: 员工 {} 已上岗：实例 {}，地址 {}，项目 {}（系统提示 {} 字节）",
+            "crew: staff {} started: instance {}, address {}, project {} (system prompt {} bytes)",
             outcome.staff,
             outcome.instance,
             outcome.address,
@@ -216,8 +216,8 @@ fn windows_quote(arg: &str) -> String {
 fn print_json(value: &serde_json::Value) -> crew::Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(|e| {
         crew::Error::invalid(
-            format!("序列化 JSON 失败：{e}"),
-            "这是 crew 的内部错误，请带上触发它的命令报告问题",
+            format!("failed to serialize JSON: {e}"),
+            "internal crew error; report it with the command you ran",
         )
     })?;
     println!("{text}");
