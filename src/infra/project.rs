@@ -25,11 +25,11 @@ impl Project {
     /// 同 [`Project::detect`]，`configure` 可以调整 git 子进程（测试用来隔离用户的 git 配置）。
     pub fn detect_with(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Self> {
         let cwd = std::path::absolute(cwd)
-            .map_err(|e| Error::io("解析路径", cwd, e, "改用绝对路径后重试"))?;
+            .map_err(|e| Error::io("resolve path", cwd, e, "use an absolute path and retry"))?;
         if !cwd.is_dir() {
             return Err(Error::not_found(
-                format!("目录 {} 不存在", cwd.display()),
-                "检查 --cwd 或当前目录是否正确",
+                format!("directory {} does not exist", cwd.display()),
+                "check that --cwd or the current directory is correct",
             ));
         }
         match git_main_root(&cwd, configure)? {
@@ -38,7 +38,7 @@ impl Project {
                 // 规范化后再算 key，避免同一目录经软链或 `..` 得到不同的 key。
                 let root = cwd
                     .canonicalize()
-                    .map_err(|e| Error::io("解析路径", &cwd, e, "检查目录是否存在且可访问"))?;
+                    .map_err(|e| Error::io("resolve path", &cwd, e, "check it is accessible"))?;
                 Ok(Self::build(cwd, root, false))
             }
         }
@@ -83,7 +83,7 @@ impl Project {
     pub fn warning(&self) -> Option<String> {
         (!self.in_git).then(|| {
             format!(
-                "crew: {} 不在 git 仓库里，按该目录本身作为项目根（project-key = {}）",
+                "crew: {} is not in a git repository, using the directory itself as the project root (project-key = {})",
                 self.cwd.display(),
                 self.key
             )
@@ -314,8 +314,8 @@ fn git_main_root(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Opt
     configure(&mut cmd);
     let out = cmd.output().map_err(|e| {
         Error::external(
-            format!("无法执行 git：{e}"),
-            "确认 git 已安装且在 PATH 上；crew 用它确定项目根",
+            format!("cannot run git: {e}"),
+            "check that git is installed and on PATH; crew uses it to find the project root",
         )
         .with_source(e)
     })?;
@@ -325,8 +325,12 @@ fn git_main_root(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Opt
             return Ok(None);
         }
         return Err(Error::external(
-            format!("git rev-parse 在 {} 失败：{}", cwd.display(), stderr.trim()),
-            "按 git 的报错处理（例如 safe.directory），或换到不在该仓库里的目录",
+            format!(
+                "git rev-parse failed in {}: {}",
+                cwd.display(),
+                stderr.trim()
+            ),
+            "fix what git reports (e.g. safe.directory), or switch to a directory outside that repository",
         ));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -345,8 +349,11 @@ fn git_main_root(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Opt
     match root {
         Some(root) => Ok(Some(root)),
         None => Err(Error::external(
-            format!("无法从 git rev-parse 的输出确定 {} 的项目根", cwd.display()),
-            "在仓库的工作树里运行（裸仓库没有工作树）",
+            format!(
+                "cannot determine the project root of {} from git rev-parse output",
+                cwd.display()
+            ),
+            "run inside a repository working tree (a bare repository has none)",
         )),
     }
 }
@@ -537,7 +544,7 @@ mod tests {
         assert_eq!(p.cwd(), dir);
         assert_eq!(p.key(), project_key(&dir));
         let warning = p.warning().unwrap();
-        assert!(warning.contains("不在 git 仓库"), "{warning}");
+        assert!(warning.contains("is not in a git repository"), "{warning}");
     }
 
     #[test]

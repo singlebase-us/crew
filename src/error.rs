@@ -59,7 +59,10 @@ pub struct Error {
 impl Error {
     pub fn new(kind: ErrorKind, message: impl Into<String>, hint: impl Into<String>) -> Self {
         let hint = hint.into();
-        debug_assert!(!hint.trim().is_empty(), "crew::Error 的 hint 不能为空");
+        debug_assert!(
+            !hint.trim().is_empty(),
+            "crew::Error hint must not be empty"
+        );
         Error {
             kind,
             message: message.into(),

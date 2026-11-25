@@ -464,7 +464,7 @@ mod tests {
         let mut bad = edit();
         bad.mcp = vec!["crew".to_owned()];
         let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert!(err.hint().contains("记忆工具"), "{}", err.hint());
+        assert!(err.hint().contains("memory tool"), "{}", err.hint());
         assert_eq!(f.read("profile.toml"), before);
 
         std::fs::write(

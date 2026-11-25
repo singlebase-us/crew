@@ -42,7 +42,7 @@ mod imp {
             // NTSTATUS：非负表示成功。
             if status < 0 {
                 return Err(std::io::Error::other(format!(
-                    "BCryptGenRandom 返回 NTSTATUS {status:#010x}"
+                    "BCryptGenRandom returned NTSTATUS {status:#010x}"
                 )));
             }
         }

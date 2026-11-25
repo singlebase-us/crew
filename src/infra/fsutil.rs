@@ -30,15 +30,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let result = (|| {
         if let Ok(meta) = std::fs::metadata(&path) {
             tmp.set_permissions(meta.permissions())
-                .map_err(|e| Error::io("设置权限", &tmp_path, e, hint_permission(dir)))?;
+                .map_err(|e| Error::io("set permissions on", &tmp_path, e, hint_permission(dir)))?;
         }
         tmp.write_all(bytes)
-            .map_err(|e| Error::io("写入", &tmp_path, e, hint_disk(dir)))?;
+            .map_err(|e| Error::io("write", &tmp_path, e, hint_disk(dir)))?;
         tmp.sync_all()
-            .map_err(|e| Error::io("同步", &tmp_path, e, hint_disk(dir)))?;
+            .map_err(|e| Error::io("sync", &tmp_path, e, hint_disk(dir)))?;
         drop(tmp);
         std::fs::rename(&tmp_path, &path)
-            .map_err(|e| Error::io("替换", &path, e, hint_replace(dir)))?;
+            .map_err(|e| Error::io("replace", &path, e, hint_replace(dir)))?;
         Ok(())
     })();
 
@@ -61,11 +61,11 @@ pub fn write_private_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .write(true)
         .create_new(true)
         .open(&path)
-        .map_err(|e| Error::io("新建", &path, e, hint_permission(dir)))?;
+        .map_err(|e| Error::io("create", &path, e, hint_permission(dir)))?;
     let result = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .map_err(|e| Error::io("写入", &path, e, hint_disk(dir)));
+        .map_err(|e| Error::io("write", &path, e, hint_disk(dir)));
     if result.is_err() {
         drop(file);
         // 半截的文件不能留给 agent 读；清理失败也不能掩盖原始错误。
@@ -82,8 +82,11 @@ pub fn write_private_new(path: &Path, bytes: &[u8]) -> Result<()> {
 pub fn append_line(path: &Path, line: &str) -> Result<()> {
     if line.contains(['\n', '\r']) {
         return Err(Error::invalid(
-            format!("要追加到 {} 的记录含换行符", path.display()),
-            "日志每条记录必须是单行；先把内容序列化成单行 JSON 再追加",
+            format!(
+                "the record to append to {} contains a newline",
+                path.display()
+            ),
+            "each log record must be a single line; serialize the value to single-line JSON before appending",
         ));
     }
     let path = absolute(path)?;
@@ -94,20 +97,20 @@ pub fn append_line(path: &Path, line: &str) -> Result<()> {
         .append(true)
         .create(true)
         .open(&path)
-        .map_err(|e| Error::io("打开", &path, e, hint_permission(dir)))?;
+        .map_err(|e| Error::io("open", &path, e, hint_permission(dir)))?;
 
     let mut buf = Vec::with_capacity(line.len() + 2);
     if !ends_with_newline_or_empty(&mut file)
-        .map_err(|e| Error::io("读取", &path, e, hint_permission(dir)))?
+        .map_err(|e| Error::io("read", &path, e, hint_permission(dir)))?
     {
         buf.push(b'\n');
     }
     buf.extend_from_slice(line.as_bytes());
     buf.push(b'\n');
     file.write_all(&buf)
-        .map_err(|e| Error::io("追加", &path, e, hint_disk(dir)))?;
+        .map_err(|e| Error::io("append to", &path, e, hint_disk(dir)))?;
     file.sync_all()
-        .map_err(|e| Error::io("同步", &path, e, hint_disk(dir)))?;
+        .map_err(|e| Error::io("sync", &path, e, hint_disk(dir)))?;
     if !existed {
         sync_dir(dir)?;
     }
@@ -119,10 +122,10 @@ pub fn create_dir_all(path: &Path) -> Result<()> {
     let path = absolute(path)?;
     std::fs::create_dir_all(&path).map_err(|e| {
         Error::io(
-            "创建目录",
+            "create directory",
             &path,
             e,
-            "检查上级目录是否存在且可写，或 CREW_HOME 是否指向正确位置",
+            "check that the parent directory exists and is writable, or that CREW_HOME points to the right place",
         )
     })
 }
@@ -133,7 +136,7 @@ pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let to = absolute(to)?;
     let (dir, _) = split_parent(&to)?;
     std::fs::rename(&from, &to).map_err(|e| {
-        Error::io("改名", &from, e, hint_replace(dir)).context(format!("→ {}", to.display()))
+        Error::io("rename", &from, e, hint_replace(dir)).context(format!("→ {}", to.display()))
     })?;
     sync_dir(dir)
 }
@@ -144,7 +147,7 @@ pub fn symlink(target: &Path, link: &Path) -> Result<()> {
     let link = absolute(link)?;
     let (dir, _) = split_parent(&link)?;
     std::os::unix::fs::symlink(target, &link).map_err(|e| {
-        Error::io("创建软链", &link, e, hint_permission(dir))
+        Error::io("create symlink", &link, e, hint_permission(dir))
             .context(format!("→ {}", target.display()))
     })
 }
@@ -155,21 +158,22 @@ pub fn symlink(target: &Path, link: &Path) -> Result<()> {
 #[cfg(windows)]
 pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     let dst = absolute(dst)?;
-    std::fs::create_dir(&dst).map_err(|e| Error::io("创建目录", &dst, e, hint_permission(&dst)))?;
+    std::fs::create_dir(&dst)
+        .map_err(|e| Error::io("create directory", &dst, e, hint_permission(&dst)))?;
     let entries = std::fs::read_dir(src)
-        .map_err(|e| Error::io("读取目录", src, e, "检查该 skill 目录是否存在且可读"))?;
+        .map_err(|e| Error::io("read", src, e, "check the directory is readable"))?;
     for entry in entries {
         let entry =
-            entry.map_err(|e| Error::io("读取目录", src, e, "检查该 skill 目录是否存在且可读"))?;
+            entry.map_err(|e| Error::io("read", src, e, "check the directory is readable"))?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
         let meta = std::fs::metadata(&from)
-            .map_err(|e| Error::io("读取", &from, e, "检查该文件是否存在且可读"))?;
+            .map_err(|e| Error::io("read", &from, e, "check the file is readable"))?;
         if meta.is_dir() {
             copy_dir(&from, &to)?;
         } else {
             std::fs::copy(&from, &to).map_err(|e| {
-                Error::io("复制", &from, e, hint_permission(&dst))
+                Error::io("copy", &from, e, hint_permission(&dst))
                     .context(format!("→ {}", to.display()))
             })?;
         }
@@ -184,10 +188,10 @@ pub fn remove_dir_all(path: &Path) -> Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(Error::io(
-            "删除目录",
+            "remove directory",
             &path,
             e,
-            "检查目录权限；这是可重建的缓存，也可以手工删除后重试",
+            "check directory permissions; this is a rebuildable cache, so you can also delete it by hand and retry",
         )),
     }
 }
@@ -199,10 +203,10 @@ pub fn remove_file(path: &Path) -> Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(Error::io(
-            "删除文件",
+            "remove file",
             &path,
             e,
-            "检查文件权限；这是可重建的缓存，也可以手工删除后重试",
+            "check file permissions; this is a rebuildable cache, so you can also delete it by hand and retry",
         )),
     }
 }
@@ -229,8 +233,8 @@ impl StaffLock {
         let paths = home.staff(staff);
         if !paths.dir().is_dir() {
             return Err(Error::not_found(
-                format!("员工 {staff} 不存在（{}）", paths.dir().display()),
-                "用 crew staff 查看已有员工，或先用 crew hire 新建",
+                format!("staff {staff} does not exist ({})", paths.dir().display()),
+                "run crew staff to list existing staff, or run crew hire to create one first",
             ));
         }
         let path = paths.lock_file();
@@ -240,7 +244,7 @@ impl StaffLock {
             .create(true)
             .truncate(false)
             .open(&path)
-            .map_err(|e| Error::io("打开锁文件", &path, e, hint_permission(paths.dir())))?;
+            .map_err(|e| Error::io("open lock file", &path, e, hint_permission(paths.dir())))?;
 
         let deadline = Instant::now() + timeout;
         loop {
@@ -248,19 +252,19 @@ impl StaffLock {
                 Ok(()) => return Ok(StaffLock { file, path }),
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(e)) => {
-                    return Err(Error::io("加锁", &path, e, hint_permission(paths.dir())));
+                    return Err(Error::io("lock", &path, e, hint_permission(paths.dir())));
                 }
             }
             let now = Instant::now();
             if now >= deadline {
                 return Err(Error::busy(
                     format!(
-                        "另一个 crew 进程正在写员工 {staff}，等待 {:.1}s 后仍未拿到锁 {}",
+                        "timed out after {:.1}s waiting for lock {}: another crew process is writing staff {staff}",
                         timeout.as_secs_f64(),
                         path.display()
                     ),
                     format!(
-                        "稍后重试；如果确认没有其他 crew 进程在运行，用 fuser {} 查看谁占着锁",
+                        "retry later; if no other crew process is running, use fuser {} to see who holds the lock",
                         path.display()
                     ),
                 ));
@@ -282,7 +286,8 @@ impl Drop for StaffLock {
 }
 
 fn absolute(path: &Path) -> Result<PathBuf> {
-    std::path::absolute(path).map_err(|e| Error::io("解析路径", path, e, "改用绝对路径后重试"))
+    std::path::absolute(path)
+        .map_err(|e| Error::io("resolve path", path, e, "use an absolute path and retry"))
 }
 
 fn split_parent(path: &Path) -> Result<(&Path, &str)> {
@@ -290,8 +295,8 @@ fn split_parent(path: &Path) -> Result<(&Path, &str)> {
     match (path.parent(), name) {
         (Some(dir), Some(name)) => Ok((dir, name)),
         _ => Err(Error::invalid(
-            format!("{} 不是可写入的文件路径", path.display()),
-            "传入指向具体文件的路径（文件名须为 UTF-8）",
+            format!("{} is not a writable file path", path.display()),
+            "pass a path that points to a file (the file name must be UTF-8)",
         )),
     }
 }
@@ -316,7 +321,7 @@ fn create_temp(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
                 return Err(Error::io(
-                    "创建临时文件",
+                    "create temporary file",
                     &tmp_path,
                     e,
                     hint_permission(dir),
@@ -341,7 +346,7 @@ fn ends_with_newline_or_empty(file: &mut File) -> std::io::Result<bool> {
 fn sync_dir(dir: &Path) -> Result<()> {
     File::open(dir)
         .and_then(|d| d.sync_all())
-        .map_err(|e| Error::io("同步目录", dir, e, hint_disk(dir)))
+        .map_err(|e| Error::io("sync directory", dir, e, hint_disk(dir)))
 }
 
 /// std 在 Windows 上没有对目录 fsync 的接口（打开目录要 `FILE_FLAG_BACKUP_SEMANTICS`），
@@ -352,7 +357,10 @@ fn sync_dir(_dir: &Path) -> Result<()> {
 }
 
 fn hint_permission(dir: &Path) -> String {
-    format!("检查 {} 是否存在且当前用户可写", dir.display())
+    format!(
+        "check that {} exists and is writable by the current user",
+        dir.display()
+    )
 }
 
 /// 原子替换失败。Windows 上 `rename` 是 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，
@@ -360,7 +368,7 @@ fn hint_permission(dir: &Path) -> String {
 fn hint_replace(dir: &Path) -> String {
     if cfg!(windows) {
         format!(
-            "关闭占用该文件的程序（编辑器、杀毒软件等）后重试；仍失败则{}",
+            "close the program holding the file (editor, antivirus, etc.) and retry; if it still fails, {}",
             hint_permission(dir)
         )
     } else {
@@ -369,7 +377,10 @@ fn hint_replace(dir: &Path) -> String {
 }
 
 fn hint_disk(dir: &Path) -> String {
-    format!("检查 {} 所在磁盘是否已满或只读", dir.display())
+    format!(
+        "check that the disk holding {} is not full or read-only",
+        dir.display()
+    )
 }
 
 #[cfg(test)]
@@ -483,7 +494,7 @@ mod tests {
         drop(locker);
         assert_eq!(err.kind(), ErrorKind::Io);
         assert!(
-            err.hint().contains("关闭占用该文件的程序"),
+            err.hint().contains("close the program holding the file"),
             "{}",
             err.hint()
         );

@@ -24,7 +24,12 @@ pub fn of_file(path: &Path) -> Result<String> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(of_bytes(&bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ABSENT.to_owned()),
-        Err(e) => Err(Error::io("读取", path, e, "检查文件是否可读")),
+        Err(e) => Err(Error::io(
+            "read",
+            path,
+            e,
+            "check that the file is readable",
+        )),
     }
 }
 
@@ -37,10 +42,10 @@ pub fn check(path: &Path, expected: &str, what: &str) -> Result<()> {
     }
     Err(Error::conflict(
         format!(
-            "{what} 在读取之后已被别处修改（{}），未写入",
+            "{what} was modified elsewhere after it was read ({}), nothing written",
             path.display()
         ),
-        "重新载入查看最新内容；确认要覆盖时，基于最新版本再保存一次",
+        "reload to see the latest content; if you still want to overwrite, save again based on the latest version",
     ))
 }
 

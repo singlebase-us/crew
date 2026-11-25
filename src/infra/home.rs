@@ -21,9 +21,9 @@ impl StaffName {
             Ok(StaffName(name.to_owned()))
         } else {
             Err(Error::invalid(
-                format!("员工名 {name:?} 不合法"),
+                format!("invalid staff name {name:?}"),
                 format!(
-                    "员工名须以小写字母开头，只含小写字母、数字、- 和 _，最长 {STAFF_NAME_MAX} 个字符，例如 fe-dev"
+                    "staff names must start with a lowercase letter, contain only lowercase letters, digits, - and _, be at most {STAFF_NAME_MAX} characters long, e.g. fe-dev"
                 ),
             ))
         }
@@ -87,8 +87,8 @@ impl CrewHome {
             None => match user_home {
                 Some(home) => Self::at(home.join(".crew")),
                 None => Err(Error::invalid(
-                    "找不到用户 home 目录，无法定位 crew 数据目录",
-                    "设置 CREW_HOME 指向数据目录，例如 CREW_HOME=$HOME/.crew",
+                    "cannot find the user home directory, so the crew data directory cannot be located",
+                    "set CREW_HOME to the data directory, e.g. CREW_HOME=$HOME/.crew",
                 )),
             },
         }
@@ -99,10 +99,10 @@ impl CrewHome {
         let root = root.as_ref();
         let root = std::path::absolute(root).map_err(|e| {
             Error::io(
-                "解析数据目录",
+                "resolve data directory",
                 root,
                 e,
-                "检查 CREW_HOME 是否为有效路径，或改用绝对路径",
+                "check that CREW_HOME is a valid path, or use an absolute path",
             )
         })?;
         Ok(CrewHome { root })
@@ -178,14 +178,15 @@ impl CrewHome {
         let entries = match std::fs::read_dir(&root) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(Error::io("读取目录", &root, e, "检查数据目录的权限")),
+            Err(e) => return Err(Error::io("read", &root, e, "check staff/ permissions")),
         };
         let mut names = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|e| Error::io("读取目录", &root, e, "检查数据目录的权限"))?;
+            let entry =
+                entry.map_err(|e| Error::io("read", &root, e, "check staff/ permissions"))?;
             let is_dir = entry
                 .file_type()
-                .map_err(|e| Error::io("读取", &entry.path(), e, "检查数据目录的权限"))?
+                .map_err(|e| Error::io("read", &entry.path(), e, "check its permissions"))?
                 .is_dir();
             if is_dir {
                 names.push(entry.file_name().to_string_lossy().into_owned());
@@ -267,8 +268,8 @@ fn checked_key(key: &str) -> Result<&str> {
         Ok(key)
     } else {
         Err(Error::invalid(
-            format!("project-key {key:?} 不合法"),
-            "project-key 只能含字母、数字、. _ -，应由 project 模块从项目根生成，不要手写",
+            format!("invalid project-key {key:?}"),
+            "project-key may only contain letters, digits and . _ -; the project module generates it from the project root, do not write it by hand",
         ))
     }
 }
@@ -288,7 +289,7 @@ mod tests {
     #[test]
     fn staff_name_rules() {
         for ok in ["a", "fe-dev", "a_1", "senior-be", "abcdefghijklmnop"] {
-            assert!(StaffName::parse(ok).is_ok(), "{ok} 应合法");
+            assert!(StaffName::parse(ok).is_ok(), "{ok} should be valid");
         }
         let too_long = "abcdefghijklmnopq";
         assert_eq!(too_long.len(), 17);
@@ -399,7 +400,7 @@ mod tests {
         let home = CrewHome::at("/c").unwrap();
         let s = home.staff(&StaffName::parse("a").unwrap());
         for bad in ["", ".", "..", "a/b", "../x", "a b"] {
-            assert!(s.handoff(bad).is_err(), "{bad:?} 应被拒绝");
+            assert!(s.handoff(bad).is_err(), "{bad:?} should be rejected");
         }
     }
 

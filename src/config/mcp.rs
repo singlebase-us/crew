@@ -57,8 +57,8 @@ impl ServerDef {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         }) {
             return Err(Error::invalid(
-                format!("{origin} 的 [mcp.{name}] 里 env / headers 的键 {key:?} 不合法"),
-                "键名只能含字母、数字、_ 和 -",
+                format!("invalid key {key:?} for env / headers in [mcp.{name}] of {origin}"),
+                "keys may only contain letters, digits, _ and -",
             ));
         }
         let stdio = self.command.is_some() || !self.args.is_empty() || !self.env.is_empty();
@@ -73,9 +73,9 @@ impl ServerDef {
         } else {
             Err(Error::invalid(
                 format!(
-                    "{origin} 的 [mcp.{name}] 必须且只能是 stdio（command/args/env）或 HTTP（url/headers）之一"
+                    "[mcp.{name}] in {origin} must be exactly one of stdio (command/args/env) or HTTP (url/headers)"
                 ),
-                "stdio 服务器写 command（可加 args、env）；HTTP 服务器写 url（可加 headers）；两组字段不要混写",
+                "write command for a stdio server (optionally with args and env); write url for an HTTP server (optionally with headers); do not mix the two sets of fields",
             ))
         }
     }
@@ -103,13 +103,13 @@ pub fn is_valid_name(name: &str) -> bool {
 fn name_error(name: &str, origin: &str) -> Error {
     if name == MCP_SERVER_NAME {
         Error::invalid(
-            format!("{origin} 用了保留的 MCP 名字 {name:?}"),
-            "crew 这个名字留给记忆工具；给服务器换一个名字",
+            format!("{origin} uses the reserved MCP name {name:?}"),
+            "the name crew is reserved for the memory tool; pick another name for the server",
         )
     } else {
         Error::invalid(
-            format!("{origin} 的 MCP 名字 {name:?} 不合法"),
-            "名字须匹配 ^[a-z0-9][a-z0-9_-]{0,31}$",
+            format!("invalid MCP name {name:?} in {origin}"),
+            "names must match ^[a-z0-9][a-z0-9_-]{0,31}$",
         )
     }
 }
@@ -128,7 +128,7 @@ pub fn validate_servers(servers: &BTreeMap<String, ServerDef>, origin: &str) -> 
 /// 校验 `profile.toml` 的 `mcp` 引用名。
 pub fn validate_refs(refs: &[String]) -> Result<()> {
     match refs.iter().find(|name| !is_valid_name(name)) {
-        Some(name) => Err(name_error(name, "profile.toml 的 mcp")),
+        Some(name) => Err(name_error(name, "mcp in profile.toml")),
         None => Ok(()),
     }
 }
@@ -148,7 +148,7 @@ pub fn parse_private(text: &str) -> Result<BTreeMap<String, ServerDef>> {
             "mcp.toml",
             text,
             &e,
-            "按 docs/PLAN.md §3.5 写成 [mcp.<名字>] 表，字段只有 command、args、env、url、headers",
+            "write a [mcp.<name>] table as described in docs/PLAN.md §3.5; the only fields are command, args, env, url, headers",
         )
     })?;
     validate_servers(&file.mcp, "mcp.toml")?;
@@ -161,10 +161,10 @@ pub fn load_private(path: &Path) -> Result<BTreeMap<String, ServerDef>> {
         Ok(text) => parse_private(&text).map_err(|e| e.context(path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(e) => Err(Error::io(
-            "读取",
+            "read",
             path,
             e,
-            "检查员工 mcp.toml 的权限，或删除它",
+            "check permissions on the staff mcp.toml, or delete it",
         )),
     }
 }
@@ -189,9 +189,11 @@ pub fn resolve(
         }
         let def = pool.get(name).ok_or_else(|| {
             Error::not_found(
-                format!("MCP 服务器 {name:?} 没有定义（已查找：员工私有 mcp.toml、config.toml 的 [mcp.*]）"),
                 format!(
-                    "在 config.toml 里加上 [mcp.{name}]，或写进员工的 mcp.toml，或从 profile.toml 的 mcp 里删掉它"
+                    "MCP server {name:?} is not defined (searched: staff-private mcp.toml, [mcp.*] in config.toml)"
+                ),
+                format!(
+                    "add [mcp.{name}] to config.toml, or write it into the staff mcp.toml, or remove it from mcp in profile.toml"
                 ),
             )
         })?;
@@ -283,6 +285,6 @@ mod tests {
         }
         assert!(is_valid_name("kanzo_2-x"));
         let err = parse_private("[mcp.crew]\ncommand = \"/bin/a\"\n").unwrap_err();
-        assert!(err.hint().contains("记忆工具"), "{}", err.hint());
+        assert!(err.hint().contains("memory tool"), "{}", err.hint());
     }
 }

@@ -373,14 +373,14 @@ fn lint_reports_unknown_mcp_and_codex_unloadable_skill_together() {
     assert!(
         messages
             .iter()
-            .any(|m| m.contains("MCP 服务器 \"ghost\" 没有定义")),
+            .any(|m| m.contains("MCP server \"ghost\" is not defined")),
         "缺少未定义 mcp 的 finding：{:?}",
         messages
     );
     assert!(
         messages
             .iter()
-            .any(|m| m.contains("codex 加载不到 skill priv")),
+            .any(|m| m.contains("codex cannot load skill")),
         "缺少 codex 加载不到私有 skill 的 finding：{:?}",
         messages
     );
