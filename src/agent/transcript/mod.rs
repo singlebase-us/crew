@@ -65,24 +65,16 @@ pub fn recv_from(text: &str) -> Option<String> {
     quoted.split_whitespace().next().map(str::to_owned)
 }
 
-/// shell 命令产生的事件：命令里每次 `hc send` 一条 `Send`，再加一条工具事件
-/// （提示：有 `hc send` 时是 `→ <第一个目标>`，否则是命令首行的前 48 个字符）。
+/// shell 命令产生的事件：命令里有 `hc send` 时每次一条 `Send`、不记工具条目；
+/// 否则一条工具事件，提示是命令首行的前 48 个字符（PLAN §4.17）。
 pub fn shell_events(tool: &str, command: &str) -> Vec<Event> {
     let targets = hc_send_targets(command);
-    let hint = match targets.first() {
-        Some(to) => Some(format!("→ {to}")),
-        None => command
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(str::to_owned),
-    };
-    let mut events: Vec<Event> = targets
-        .iter()
-        .map(|to| Event::Send { to: to.clone() })
-        .collect();
-    events.push(tool_event(tool, hint.as_deref()));
-    events
+    if !targets.is_empty() {
+        // 再记一条工具条目会和 send 交替出现，连续发送就折叠不成 ×N，还多占每节点的条数。
+        return targets.into_iter().map(|to| Event::Send { to }).collect();
+    }
+    let first = command.lines().map(str::trim).find(|l| !l.is_empty());
+    vec![tool_event(tool, first)]
 }
 
 /// 文件类工具：提示只留文件名。
@@ -273,10 +265,6 @@ mod tests {
                 Event::Send { to: "t2".into() },
                 Event::Send { to: "t3".into() },
                 Event::Send { to: "t4".into() },
-                Event::Tool {
-                    name: "bash".into(),
-                    hint: Some("→ t1".into())
-                },
             ]
         );
         // 反斜杠续行、双引号里的转义引号。

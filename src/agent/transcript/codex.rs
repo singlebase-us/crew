@@ -131,16 +131,7 @@ mod tests {
     #[test]
     fn send_from_exec_command_cmd() {
         let line = r#"{"timestamp":"2026-11-25T02:00:00.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"hc send --timeout 5 t12j \\\"SENTINEL-BODY-1\\\"\",\"workdir\":\"/p\"}"}}"#;
-        assert_eq!(
-            events(line),
-            vec![
-                Event::Send { to: "t12j".into() },
-                Event::Tool {
-                    name: "exec_command".into(),
-                    hint: Some("→ t12j".into())
-                },
-            ]
-        );
+        assert_eq!(events(line), vec![Event::Send { to: "t12j".into() },]);
         let recv = r#"{"timestamp":"2026-11-25T02:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hc from=\"t4x\">SENTINEL-BODY-2</hc>"}]}}"#;
         assert_eq!(events(recv), vec![Event::Recv { from: "t4x".into() }]);
         // 副本不算。
