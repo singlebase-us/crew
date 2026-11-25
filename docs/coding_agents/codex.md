@@ -1,5 +1,7 @@
 # codex（Codex CLI）
 
+中文 | [English](en/codex.md)
+
 > 最后核对：2026-11-26 / `e69fb05`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
 
 codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。

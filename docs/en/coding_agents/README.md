@@ -9,7 +9,7 @@
 >
 > If you change `src/agent/`, the output of `crew agents`, or how MCP or skills are wired, update this directory too (see the directory ownership table in [AGENTS.md](../../../AGENTS.md) (Chinese)).
 
-Details for each agent: [pi](../../coding_agents/pi.md) (Chinese) · [claude](../../coding_agents/claude.md) (Chinese) · [codex](../../coding_agents/codex.md) (Chinese)
+Details for each agent: [pi](pi.md) · [claude](claude.md) · [codex](codex.md)
 
 ## Differences at a glance
 
@@ -47,7 +47,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 | Column (`--json` field) | Meaning |
 |---|---|
 | `system_prompt` | whether crew can inject profile, memory, and handoff into the system prompt at start. `yes` for all three. |
-| `fixed_skills` | whether crew can **append** skills per session for a staff member (`skills` in `profile.toml`, the staff-private `skills/`). codex is `no`, see [codex.md](../../coding_agents/codex.md) (Chinese). |
+| `fixed_skills` | whether crew can **append** skills per session for a staff member (`skills` in `profile.toml`, the staff-private `skills/`). codex is `no`, see [codex.md](codex.md#skill-support). |
 | `runtime_changes` | whether the agent itself supports changing the prompt or the tools while running (pi's extension mechanism). This is the agent's capability statement; **crew currently uses it to change nothing at runtime**: injection happens once, at start. |
 | `memory_tool` | what a staff member mainly uses to write memory: `CLI (crew mem)` or `MCP (crew mcp)`. |
 | `found` | whether an executable was found in `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` (when set) or on `PATH`. In the human-readable format the path follows it directly. |
@@ -184,7 +184,7 @@ crew in WSL2 is exactly like crew on Linux; crew must run in the same system as 
 
 - **The system prompt is visible on the command line.** On Linux / macOS / WSL2 the text of the profile, memory, and handoff is in the agent's argv, and the same system user can see it through `ps`, `/proc/<pid>/cmdline`, or `hc get`. Do not put secrets into profiles, memory, or handoffs (crew scans for secrets on write, but only to prevent mistakes). On native Windows pi and claude use temp files; codex stays on the command line.
 - **Injected once, at start.** Memory, handoff, and profile changes made after starting are invisible to the running instance; to make it see them, stop it and `crew run` again.
-- **Guardrails are not a sandbox.** A staff member and crew are the same system user; `unset CREW_STAFF` or editing files directly cannot be stopped; crew's quotas, pinned entries, and secret scanning only prevent mistakes. The agent's own permissions, approvals, and sandbox are still decided by the agent's config; crew neither loosens nor tightens them (the only exception is tool approval for the `crew` MCP server on codex, see [codex.md](../../coding_agents/codex.md) (Chinese)).
+- **Guardrails are not a sandbox.** A staff member and crew are the same system user; `unset CREW_STAFF` or editing files directly cannot be stopped; crew's quotas, pinned entries, and secret scanning only prevent mistakes. The agent's own permissions, approvals, and sandbox are still decided by the agent's config; crew neither loosens nor tightens them (the only exception is tool approval for the `crew` MCP server on codex, see [codex.md](codex.md)).
 - **Depends on hc.** Assigning, `crew revive`, the on-duty list, and Team flow all need hc; only foreground interactive mode (`crew run <staff>` without `--task`) does not go through hc.
 - **Trust confirmation on the first entry into a directory.** claude and codex may stop at a "do you trust this folder" style confirmation the first time they start in a directory; crew adds no skip flag. After assigning, look with `hc read <address>` first and deal with the confirmation instead of blindly resending the task (**not measured in this check**; based on the experience entry in the teamup manual).
 - **The agent's own global config keeps working.** crew only appends skills and MCP; it does not hide what you configured in `~/.pi`, `~/.claude`, `~/.codex`; servers used by only a few staff should go into crew's `config.toml` or the staff member's `mcp.toml`, not into the agent's global config.
