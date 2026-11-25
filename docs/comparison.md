@@ -2,7 +2,7 @@
 
 中文 | [English](en/comparison.md)
 
-crew 的定位是 herdr 的团队层，见 [README](../README.md)；本页只回答「别的工具能不能做到同一件事」。先列 herdr 生态内的工具，再列 herdr 之外的编排 / 记忆工具。
+crew 的定位是 herdr 的团队层，见 [README](../README.zh-CN.md)；本页只回答「别的工具能不能做到同一件事」。先列 herdr 生态内的工具，再列 herdr 之外的编排 / 记忆工具。
 
 - **只按各产品的 README 判断，没有安装或实测任何一个产品。** 「README 没提」不等于没有。
 - 产品名在这里只用来标明出处，不评价好坏；和 crew 一起用的情况没有实测。

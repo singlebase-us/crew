@@ -1,9 +1,9 @@
-<!-- i18n: source=docs/comparison.md source-sha256=e345ea2c1cef source-commit=ceee10a -->
+<!-- i18n: source=docs/comparison.md source-sha256=f5d8c8ca2f31 source-commit=f030861 -->
 # Appendix: crew compared with other tools
 
 [中文](../comparison.md) | English
 
-crew is the team layer for herdr, see [README](../../README.md) (Chinese); this page only answers "can another tool do the same thing". It lists tools inside the herdr ecosystem first, then orchestration / memory tools outside herdr.
+crew is the team layer for herdr, see [README](../../README.md); this page only answers "can another tool do the same thing". It lists tools inside the herdr ecosystem first, then orchestration / memory tools outside herdr.
 
 - **Judged only from each product's README; no product was installed or tested.** "The README doesn't mention it" does not mean it's missing.
 - Product names here only indicate the source, not a quality judgement; using them together with crew was not tested.
