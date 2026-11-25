@@ -502,9 +502,6 @@ fn base(ctx: &Ctx) -> Result<Launch> {
     })
 }
 
-/// 按会话注册给 claude、codex 的 MCP 服务器名。
-pub const MCP_SERVER_NAME: &str = "crew";
-
 /// `crew mcp` 的启动方式：身份用 `--staff` 显式传入；`CREW_HOME` 也显式写进服务器环境，
 /// 因为 MCP 客户端不一定把自己的环境变量原样传给子进程（codex 默认只传少数几个）。
 struct McpServer {

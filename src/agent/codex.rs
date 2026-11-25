@@ -2,9 +2,9 @@
 //! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`--no-daemon`，
 //! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
-use super::{Ctx, Launch, MCP_SERVER_NAME, Prompt, Session, base, is_session_id, mcp_server};
+use super::{Ctx, Launch, Prompt, Session, base, is_session_id, mcp_server};
 use crate::error::Result;
-use crate::mcpconf::Transport;
+use crate::mcpconf::{MCP_SERVER_NAME, Transport};
 use crate::profile::Profile;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};

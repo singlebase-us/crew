@@ -4,11 +4,13 @@
 //! `staff/<name>/mcp.toml` 自动加载，`profile.toml` 的 `mcp` 按名字引用。
 //! 这些服务器追加在 agent 自己的全局 MCP 配置之上，crew 不屏蔽后者。
 
-use crate::agent::MCP_SERVER_NAME;
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// 按会话注册给 claude、codex 的 MCP 服务器名。
+pub const MCP_SERVER_NAME: &str = "crew";
 
 const NAME_MAX: usize = 32;
 
