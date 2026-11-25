@@ -224,18 +224,20 @@ button.twisty:hover { color: var(--fg); }
 .row .kids { font-family: var(--mono); font-size: 11.5px; }
 
 
-/* == flow == 协作图（PLAN §4.16）：token 在 :root 的 --flow-*；坐标只走 SVG 属性。 */
-#flow.body { max-width: none; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 16px; }
+/* == flow == 协作图（PLAN §4.16）：token 在 :root 的 --flow-*；画布是 React Flow（FL3），style 只传 CSS 变量。 */
+#flow.body { max-width: none; display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: 16px; }
 #flow.body > * { grid-column: 1 / -1; }
 #flow.body > h2 { grid-column: 1; margin: 0; }
 #flow.body > #flow-layout { grid-column: 2; }
+#flow.body > #flow-msg-mode { grid-column: 3; }
 #flow-link.on { background: var(--panel2); border-color: var(--accent); }
-#flow-layout { display: inline-flex; }
-#flow-layout .btn { border-radius: 0; color: var(--muted); }
-#flow-layout .btn + .btn { margin-left: -1px; }
-#flow-layout .btn:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-#flow-layout .btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-#flow-layout .btn.on { color: var(--fg); background: var(--panel2); border-color: var(--line2); box-shadow: inset 0 -2px 0 var(--accent); }
+#flow-layout, #flow-msg-mode { display: inline-flex; align-items: center; }
+#flow-msg-mode .lbl { margin-right: 8px; font-size: 12px; color: var(--faint); }
+:is(#flow-layout, #flow-msg-mode) .btn { border-radius: 0; color: var(--muted); }
+:is(#flow-layout, #flow-msg-mode) .btn + .btn { margin-left: -1px; }
+:is(#flow-layout, #flow-msg-mode) .btn:first-of-type { border-radius: var(--radius) 0 0 var(--radius); }
+:is(#flow-layout, #flow-msg-mode) .btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+:is(#flow-layout, #flow-msg-mode) .btn.on { color: var(--fg); background: var(--panel2); border-color: var(--line2); box-shadow: inset 0 -2px 0 var(--accent); }
 #flow .banner { margin: 12px 0 0; border: 1px solid var(--line2); border-left: 3px solid var(--flow-warn); border-radius: var(--radius); }
 
 /* 图区：不加框，画布直接铺在页面上；只在比可用宽度还宽时横向滚动。 */
@@ -248,67 +250,103 @@ button.twisty:hover { color: var(--fg); }
 .flow-legend .st { font-size: 12px; }
 .flow-legend .swatch { overflow: visible; }
 .flow-legend .gone-box { fill: none; stroke: var(--flow-gone); stroke-dasharray: 3 2; }
-.flow-legend .edge-msg-sample { fill: none; stroke: var(--flow-msg-warm); stroke-width: 1.25; stroke-dasharray: 4 3; }
+.flow-legend .edge-msg-sample { fill: none; stroke: var(--flow-msg-warm); stroke-width: 1.5; }
+.flow-legend .edge-lit-sample { fill: none; stroke: var(--flow-lit); stroke-width: 2; }
 .chip-sample { font-size: 10.5px; line-height: 14px; min-width: 18px; padding: 0 4px; text-align: center; border: 1px solid var(--line2); border-radius: 3px; }
 .chip-sample.warn { color: var(--flow-warn); border-color: var(--flow-warn); }
 .chip-sample.soft { color: var(--muted); }
 
-.flow-canvas { display: block; font-family: var(--ui); }
-.flow-canvas text { fill: var(--fg); }
+/* 画布（React Flow，FL3）：只用 base.css 的结构样式，颜色全部换成主题 token。
+   base.css 在 @layer xyflow 里，这里的规则不分权重都压得过它；它给 .react-flow 设的
+   color-scheme: light dark 会让 light-dark() 跟随系统而不是顶栏的主题按钮，所以改回继承。 */
+.flow-rf { position: relative; height: calc(var(--flow-h) * 1px); min-height: 120px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
+.flow-rf .react-flow {
+  color-scheme: inherit;
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--flow-edge); --xy-edge-stroke-width: 1.25;
+  --xy-node-color: var(--fg); --xy-node-border: 0;
+  --xy-handle-background-color: transparent;
+  --xy-attribution-background-color: transparent;
+  font-family: var(--ui);
+}
+.flow-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.flow-rf .react-flow__attribution a { color: var(--faint); }
+.flow-rf .react-flow__controls { margin: 8px; border: 1px solid var(--line2); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+.flow-rf .react-flow__controls-button { border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
+.flow-rf .react-flow__controls-button + .react-flow__controls-button { border-top: 1px solid var(--line2); }
+.flow-rf .react-flow__controls-button:hover { background: var(--panel2); color: var(--fg); }
+.flow-rf .react-flow__controls-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 变淡：焦点和一跳邻居以外的节点、边、胶囊。 */
+.flow-rf .react-flow__node, .flow-rf .react-flow__edge, .flow-rf .msg-pill { transition: opacity var(--flow-motion); }
+.flow-rf .is-dim { opacity: .18; }
+.flow-rf .react-flow__node.is-focus { z-index: 1; }
 
-/* 节点 */
-.node .box { fill: var(--flow-node); stroke: var(--flow-node-line); stroke-width: 1; pointer-events: all; transition: stroke var(--flow-motion), fill var(--flow-motion); }
-.node.root .box { fill: var(--flow-node-root); }
-.node .rail { fill: var(--i); transition: fill var(--flow-motion); }
-.node .glyph { font-family: var(--mono); font-size: 12px; fill: var(--i); transition: fill var(--flow-motion); }
-.node[data-status="working"] .rail, .node[data-status="working"] .glyph { fill: var(--w); }
-.node[data-status="blocked"] .rail, .node[data-status="blocked"] .glyph { fill: var(--b); }
-.node[data-status="done"] .rail, .node[data-status="done"] .glyph { fill: var(--d); }
-.node[data-status="blocked"] .box { stroke: color-mix(in srgb, var(--b) 55%, var(--flow-node-line)); }
-.node.lit .box { stroke: var(--flow-lit); stroke-width: 1.5; }
-.node .name { font-size: 13px; font-weight: 600; }
+/* 节点：React Flow 在节点不可拖、不可选时给外层 pointer-events: none，内容要自己打开，
+   否则悬停、点击都落到画布上（调研 R6）。 */
+.node { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 8px 0 12px; border: 1px solid var(--flow-node-line); border-radius: var(--radius); background: var(--flow-node); color: var(--fg); pointer-events: auto; line-height: 1.2; transition: border-color var(--flow-motion), background-color var(--flow-motion); }
+.node.root { background: var(--flow-node-root); }
+.node .rail { position: absolute; left: 3px; top: 7px; bottom: 7px; width: 3px; border-radius: 1.5px; background: var(--i); }
+.node .l1, .node .l2 { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.node .glyph { flex: none; width: 10px; font-family: var(--mono); font-size: 12px; color: var(--i); }
+.node .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
 .node.root .name { font-weight: 500; }
-.node .name .tail { font-weight: 400; font-size: 11.5px; fill: var(--faint); }
-.node .addr { font-family: var(--mono); font-size: 11px; fill: var(--faint); }
-.node .sub { font-size: 11.5px; fill: var(--muted); }
+.node .tail { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--faint); }
+.node .addr { flex: none; margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.node .l2 { padding-left: 0; }
+.node .sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--muted); }
 .node .sub .model { font-family: var(--mono); font-size: 11px; }
-.node.gone .box { fill: none; stroke: var(--flow-gone); stroke-dasharray: 4 3; }
-.node.gone .name, .node.gone .sub { fill: var(--flow-gone); }
+.node .chip { flex: none; font-size: 10.5px; line-height: 14px; padding: 0 4px; min-width: 18px; text-align: center; border: 1px solid var(--line2); border-radius: 3px; background: var(--flow-node); color: var(--muted); }
+.node .chip.warn { border-color: var(--flow-warn); color: var(--flow-warn); }
+.node[data-status="working"] .rail { background: var(--w); }
+.node[data-status="working"] .glyph { color: var(--w); }
+.node[data-status="blocked"] .rail { background: var(--b); }
+.node[data-status="blocked"] .glyph { color: var(--b); }
+.node[data-status="done"] .rail { background: var(--d); }
+.node[data-status="done"] .glyph { color: var(--d); }
+.node[data-status="blocked"] { border-color: color-mix(in srgb, var(--b) 55%, var(--flow-node-line)); }
+.node.lit { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }
+.node.gone { background: transparent; border-style: dashed; border-color: var(--flow-gone); }
+.node.gone .name, .node.gone .sub { color: var(--flow-gone); }
 .node.gone .rail { opacity: .45; }
 .node[role="link"] { cursor: pointer; }
-.node[role="link"]:hover .box { fill: var(--panel2); stroke: var(--muted); }
-.node.lit[role="link"]:hover .box { stroke: var(--flow-lit); }
+.node[role="link"]:hover { background: var(--panel2); border-color: var(--muted); }
+.node.lit[role="link"]:hover { border-color: var(--flow-lit); }
 .node:focus { outline: none; }
-.node:focus-visible .box { stroke: var(--accent); stroke-width: 2; }
-.node .chip rect { fill: var(--flow-node); stroke: var(--line2); }
-.node .chip text { font-size: 10.5px; fill: var(--muted); }
-.node .chip.warn rect { stroke: var(--flow-warn); }
-.node .chip.warn text { fill: var(--flow-warn); }
+.node:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* 端口不可见、不可连。消息线的端口偏上 / 偏下，和父子线（正中）错开。 */
+.flow-rf .react-flow__handle.port { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; opacity: 0; pointer-events: none; }
+.flow-rf .react-flow__handle.port.hi { top: 30%; }
+.flow-rf .react-flow__handle.port.lo { top: 70%; }
 
-/* 父子边：工作路径加粗换色；先画暗边后画亮边（FlowCanvas 排序）。 */
-.edge { fill: none; stroke: var(--flow-edge); stroke-width: 1.25; transition: stroke var(--flow-motion); }
-.edge.lit { stroke: var(--flow-lit); stroke-width: 2; }
+/* 父子边：正交折线；工作路径加粗换色，亮的后画（FlowCanvas 排序）。 */
+.flow-rf .edge.tree { stroke: var(--flow-edge); stroke-width: 1.25; transition: stroke var(--flow-motion); }
+.flow-rf .edge.tree.lit { stroke: var(--flow-lit); stroke-width: 2; }
 
-/* 阶段布局：泳道隔行底色 + 列标题。 */
-.lane { fill: none; }
-.lane.alt { fill: var(--flow-lane); }
-.col-mark { font-size: 11px; letter-spacing: .04em; fill: var(--faint) !important; }
+/* 阶段布局：每队一条泳道，隔行底色。 */
+.lane { width: 100%; height: 100%; border-radius: var(--radius); border: 1px solid var(--line); }
+.lane.alt { background: var(--flow-lane); }
 
-/* 消息连线（FL2）：虚线 + 箭头 + 次数胶囊；新近的更亮，90 秒内标「最近」。 */
-.edge.msg { stroke: none; }
-.edge.msg path { fill: none; stroke-width: 1.25; stroke-dasharray: 4 3; }
-.msg-pill .pill { stroke-width: 1; fill: var(--bg); }
-.msg-pill text { font-family: var(--mono); font-size: 10.5px; }
-.edge.msg.hot path, .msg-pill.hot .pill { stroke: var(--flow-msg-hot); }
-.edge.msg.hot path { stroke-width: 1.5; }
-.msg-pill.hot text { fill: var(--flow-msg-hot); }
-.edge.msg.warm path, .msg-pill.warm .pill { stroke: var(--flow-msg-warm); }
-.msg-pill.warm text { fill: var(--flow-msg-warm); }
-.edge.msg.cold path, .msg-pill.cold .pill { stroke: var(--flow-msg-cold); }
-.msg-pill.cold text { fill: var(--flow-msg-cold); }
+/* 消息线（FL3）：实线曲线，线宽按次数（--msg-w），颜色按新旧，箭头 + ×N 胶囊。 */
+.flow-rf .edge.msg { stroke-width: calc(var(--msg-w, 1) * 1px); }
+.flow-rf .edge.msg.hot { stroke: var(--flow-msg-hot); }
+.flow-rf .edge.msg.warm { stroke: var(--flow-msg-warm); }
+.flow-rf .edge.msg.cold { stroke: var(--flow-msg-cold); }
 .arrow.hot path { fill: var(--flow-msg-hot); }
 .arrow.warm path { fill: var(--flow-msg-warm); }
 .arrow.cold path { fill: var(--flow-msg-cold); }
+.msg-pill { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) translate(var(--x), var(--y)); pointer-events: all; cursor: default; font-family: var(--mono); font-size: 10.5px; line-height: 14px; padding: 0 5px; border: 1px solid var(--flow-msg-warm); border-radius: 7px; background: var(--bg); color: var(--flow-msg-warm); white-space: nowrap; }
+.msg-pill.hot { border-color: var(--flow-msg-hot); color: var(--flow-msg-hot); }
+.msg-pill.cold { border-color: var(--flow-msg-cold); color: var(--flow-msg-cold); }
+
+/* 「不画」模式下的消息列表（键盘、读屏也能读到谁给谁发了几条）。 */
+.flow-msg-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
+.flow-msg-list li { display: inline-flex; align-items: baseline; gap: 5px; padding: 1px 8px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); }
+.flow-msg-list .arrow { color: var(--faint); }
+.flow-msg-list .count { font-family: var(--mono); font-size: 12px; }
+.flow-msg-list .age { font-size: 11.5px; color: var(--faint); }
+.flow-msg-list li.hot .count { color: var(--fg); }
+.flow-msg-list li.warm .count { color: var(--muted); }
+.flow-msg-list li.cold .count { color: var(--faint); }
 
 /* 图下方三块：说明、活动日志、其他终端。标题与左栏 .sec 同一种小号大写。 */
 #flow .flow-messages p { margin: 6px 0 0; font-size: 12.5px; }
@@ -344,6 +382,8 @@ button.twisty:hover { color: var(--fg); }
   #flow *, #flow-link { transition: none !important; animation: none !important; }
 }
 @media (max-width: 760px) {
+  #flow.body { grid-template-columns: 1fr auto; row-gap: 8px; }
+  #flow.body > #flow-msg-mode { grid-column: 1 / -1; justify-self: start; }
   .flow-log .entry { grid-template-columns: 58px 46px 12px minmax(0, 1fr) auto; gap: 6px; }
   .flow-others .where { display: none; }
 }

@@ -4,7 +4,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowActivityReply, FlowGraphNode, FlowGraphReply } from "../api/types";
-import { HOT_MS, WARM_MS, buildFlow, edgeAge, litPath, normalizeStatus, sortByStatus, type Status } from "./model.ts";
+import {
+  HOT_MS,
+  PILL_TRIES,
+  WARM_MS,
+  buildFlow,
+  curveAt,
+  edgeAge,
+  litPath,
+  messageEdges,
+  messageWidth,
+  messagesOf,
+  msgCurve,
+  neighbours,
+  normalizeStatus,
+  parseMessageMode,
+  placePills,
+  sortByStatus,
+  type FlowMessage,
+  type Status,
+} from "./model.ts";
 
 function node(address: string, parent: string | null, status: string | null, kind: "root" | "staff" = "staff"): FlowGraphNode {
   return {
@@ -107,4 +126,111 @@ test("activity_missing_means_no_edges", () => {
     assert.equal(flow.nodes.length, 6);
     assert.equal(flow.links.length, 5);
   }
+});
+
+// ---- 消息线（FL3）----
+
+const m = (from: string, to: string, count = 1, age: FlowMessage["age"] = "hot"): FlowMessage => ({
+  from, to, count, lastMs: 0, age, seenBy: "sender",
+});
+const MSGS = { messages: [m("r", "a", 3, "cold"), m("a", "a1", 1, "hot"), m("b1", "a2", 2, "warm"), m("a2", "b", 5, "hot")] };
+const pairs = (list: { from: string; to: string }[]) => list.map((x) => `${x.from}>${x.to}`).sort();
+
+test("message_edges_off_draws_nothing", () => {
+  assert.deepEqual(messageEdges(MSGS, null, "off"), []);
+  assert.deepEqual(messageEdges(MSGS, "a", "off"), []);
+});
+
+test("message_edges_hover_only_touching_focus", () => {
+  assert.deepEqual(messageEdges(MSGS, null, "hover"), [], "没有焦点就不画");
+  assert.deepEqual(pairs(messageEdges(MSGS, "a", "hover")), ["a>a1", "r>a"]);
+  assert.deepEqual(pairs(messageEdges(MSGS, "a2", "hover")), ["a2>b", "b1>a2"]);
+  assert.deepEqual(messageEdges(MSGS, "b1-none", "hover"), []);
+  assert.ok(messageEdges(MSGS, "a", "hover").every((x) => !x.dim));
+});
+
+test("message_edges_all_draws_every_message", () => {
+  const all = messageEdges(MSGS, null, "all");
+  assert.equal(all.length, 4);
+  assert.ok(all.every((x) => !x.dim));
+  // 旧的先画、新的压在上面。
+  assert.deepEqual(all.map((x) => x.age), ["cold", "warm", "hot", "hot"]);
+  // 有焦点时不相连的变淡，并且先画。
+  const focused = messageEdges(MSGS, "a", "all");
+  assert.deepEqual(pairs(focused.filter((x) => x.dim)), ["a2>b", "b1>a2"]);
+  assert.deepEqual(focused.map((x) => x.dim), [true, true, false, false]);
+});
+
+test("message_edge_width_log_scaled_capped_at_4", () => {
+  assert.equal(messageWidth(1), 1);
+  assert.ok(Math.abs(messageWidth(2) - 1.9) < 1e-9);
+  assert.ok(Math.abs(messageWidth(4) - 2.8) < 1e-9);
+  assert.equal(messageWidth(16), 4);
+  assert.equal(messageWidth(1000), 4);
+  assert.equal(messageWidth(0), 1, "坏数据不出负宽");
+  assert.equal(messageEdges(MSGS, "a2", "hover").find((x) => x.to === "b")?.width, messageWidth(5));
+});
+
+test("message_mode_defaults_to_hover", () => {
+  assert.equal(parseMessageMode(null), "hover");
+  assert.equal(parseMessageMode("weird"), "hover");
+  assert.equal(parseMessageMode("off"), "off");
+  assert.equal(parseMessageMode("all"), "all");
+  assert.equal(parseMessageMode("hover"), "hover");
+});
+
+test("neighbours_are_parent_children_and_peers", () => {
+  const flow = { ...buildFlow(graph(), null, "disabled"), ...MSGS };
+  assert.equal(neighbours(flow, null), null);
+  assert.deepEqual([...(neighbours(flow, "a") ?? [])].sort(), ["a", "a1", "a2", "r"]);
+  assert.deepEqual([...(neighbours(flow, "a2") ?? [])].sort(), ["a", "a2", "b", "b1"]);
+  assert.deepEqual([...(neighbours(flow, "r") ?? [])].sort(), ["a", "b", "r"]);
+  assert.deepEqual(messagesOf(MSGS, "a2"), [
+    { dir: "out", peer: "b", count: 5, age: "hot" },
+    { dir: "in", peer: "b1", count: 2, age: "warm" },
+  ]);
+});
+
+// ---- 胶囊位置 ----
+
+test("pills_avoid_each_other_on_crossing_curves", () => {
+  // 两条线在同一个空隙里交叉：中点重合，第二个胶囊要沿自己的线挪开。
+  const one = msgCurve({ x: 0, y: 0 }, "right", { x: 200, y: 40 }, "left", 0.3);
+  const two = msgCurve({ x: 200, y: 0 }, "left", { x: 0, y: 40 }, "right", 0.3);
+  const at = placePills(
+    [
+      { key: "one", curve: one, w: 24, h: 16 },
+      { key: "two", curve: two, w: 24, h: 16 },
+    ],
+    [],
+  );
+  const [p, q] = [at.get("one"), at.get("two")];
+  assert.ok(p && q);
+  assert.deepEqual(p, curveAt(one, 0.5));
+  assert.ok(PILL_TRIES.some((t) => Math.abs(curveAt(two, t).x - q.x) < 0.1 && Math.abs(curveAt(two, t).y - q.y) < 0.1), "胶囊不在自己的线上");
+  const apart = Math.abs(p.x - q.x) >= 24 + 2 || Math.abs(p.y - q.y) >= 16 + 2;
+  assert.ok(apart, `胶囊重叠：${JSON.stringify([p, q])}`);
+});
+
+test("pills_take_least_overlap_when_nowhere_is_free", () => {
+  // 线太短、放不开：第二个胶囊仍要离第一个尽量远，不能叠在中点上。
+  const one = msgCurve({ x: 0, y: 0 }, "right", { x: 100, y: 40 }, "left", 0.3);
+  const two = msgCurve({ x: 100, y: 0 }, "left", { x: 0, y: 40 }, "right", 0.3);
+  const at = placePills(
+    [
+      { key: "one", curve: one, w: 24, h: 16 },
+      { key: "two", curve: two, w: 24, h: 16 },
+    ],
+    [],
+  );
+  assert.notDeepEqual(at.get("two"), at.get("one"));
+});
+
+test("pills_stay_on_their_curve_and_skip_nodes", () => {
+  const c = msgCurve({ x: 0, y: 0 }, "right", { x: 200, y: 0 }, "left", 0.3);
+  const node = { x: 90, y: -20, w: 20, h: 40 };
+  const p = placePills([{ key: "k", curve: c, w: 24, h: 16 }], [node]).get("k");
+  assert.ok(p);
+  assert.ok(PILL_TRIES.some((t) => Math.abs(curveAt(c, t).x - p.x) < 0.1 && Math.abs(curveAt(c, t).y - p.y) < 0.1), "胶囊不在线上");
+  assert.ok(p.x + 12 <= node.x || p.x - 12 >= node.x + node.w, "胶囊压在节点上");
 });

@@ -102,16 +102,14 @@ fn licenses_cover_bundled_packages() {
     }
 }
 
-/// 从 agent-flow（MIT）移植到 `web/src/flow/ported/` 的代码也要随产物带上声明（PLAN §4.16）：
-/// `licenses()` 按同目录的 `ORIGIN` + `LICENSE` 写进 `web/LICENSES.txt`。
+/// 协作图的画布与布局库（PLAN §2、§4.16 FL3）要随产物带上 MIT 声明。
+/// `@dagrejs/graphlib` 被 dagre 的 ESM 产物整个内联（同作者、同一份 MIT 原文），不单独成段。
 #[test]
-fn licenses_cover_ported_agent_flow() {
-    assert!(
-        LICENSES.contains("==== herdr-agent-flow@1201a7c"),
-        "web/LICENSES.txt 缺少 herdr-agent-flow 的段落（web/src/flow/ported/ 要有 ORIGIN 与 LICENSE，改完重新 make web）"
-    );
-    assert!(
-        LICENSES.contains("MarcozVD"),
-        "web/LICENSES.txt 里 herdr-agent-flow 的段落应含 LICENSE 原文（Copyright (c) 2026 MarcozVD）"
-    );
+fn licenses_cover_flow_libraries() {
+    for pkg in ["@xyflow/react@", "@xyflow/system@", "@dagrejs/dagre@"] {
+        assert!(
+            LICENSES.contains(&format!("==== {pkg}")),
+            "web/LICENSES.txt 缺少 {pkg} 的许可证原文（改完依赖要重新 make web）"
+        );
+    }
 }

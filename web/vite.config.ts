@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -14,9 +14,14 @@ const crewToken = process.env.CREW_TOKEN ?? "";
 // 许可证文件名各家不一：LICENSE、LICENSE.md、LICENCE、LICENSE-MIT。
 const LICENSE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENSE-MIT"];
 
+// 发包时没带 LICENSE 文件、源码头注释指向 monorepo 根目录 LICENSE 的包：用同一仓库里另一个
+// 包带的那份原文。只列核实过的（源码头注释与 package.json 的 repository 都指向同一仓库），
+// 其余缺 LICENSE 的包照样构建失败。
+// - react-compiler-runtime（@xyflow/react 的依赖）：facebook/react 仓库，MIT，与 react 包的 LICENSE 同一份。
+const LICENSE_FROM: Record<string, string> = { "react-compiler-runtime": "react" };
+
 /**
- * 把打进产物的每个 npm 包、以及 `web/src/` 里移植来的代码（见 `ported`）的许可证原文
- * 写到 `web/LICENSES.txt`（PLAN §2、§4.16）。
+ * 把打进产物的每个 npm 包的许可证原文写到 `web/LICENSES.txt`（PLAN §2）。
  *
  * 打包器会连版权注释一起删掉，而 MIT 要求随分发带上声明；包名从渲染后的 chunk 取，
  * 不会漏也不会多，改依赖后 `make web` 自动更新。产物入库、内容只取决于依赖，
@@ -47,7 +52,10 @@ function licenses(): Plugin {
           version: string;
           license?: string;
         };
-        const file = LICENSE_FILES.map((f) => join(dir, f)).find((f) => {
+        const from = LICENSE_FROM[name];
+        const home = from === undefined ? dir : dirs.get(from);
+        if (home === undefined) throw new Error(`${name} 的许可证要取自 ${from ?? "?"}，但 ${from ?? "?"} 不在产物里`);
+        const file = LICENSE_FILES.map((f) => join(home, f)).find((f) => {
           try {
             readFileSync(f);
             return true;
@@ -56,37 +64,15 @@ function licenses(): Plugin {
           }
         });
         if (file === undefined) throw new Error(`${name}@${meta.version} 没有 LICENSE 文件`);
-        return { name, version: meta.version, license: meta.license ?? "?", text: readFileSync(file, "utf8").trimEnd() };
+        const text = readFileSync(file, "utf8").trimEnd();
+        const note = from === undefined ? "" : `（包里没有 LICENSE 文件；源码声明许可证在 monorepo 根目录，原文取自同仓库的 ${from} 包）\n\n`;
+        return { name, version: meta.version, license: meta.license ?? "?", text: note + text };
       });
-      const parts = ["web/dist/app.js 打包了下列 npm 包和移植代码，各自的许可证原文如下。\n"];
+      const parts = ["web/dist/app.js 打包了下列 npm 包，各自的许可证原文如下。\n"];
       for (const e of entries) parts.push(`==== ${e.name}@${e.version}（${e.license}）====\n\n${e.text}\n`);
-      for (const p of ported(ids)) parts.push(`==== ${p.origin}====\n\n${p.url}\n\n${p.text}\n`);
       writeFileSync(join(import.meta.dirname, "LICENSES.txt"), parts.join("\n"));
     },
   };
-}
-
-/**
- * 从别的项目移植进 `web/src/` 的代码（PLAN §4.16）：模块所在目录有 `ORIGIN` 就算，
- * 同目录必须有 `LICENSE`，否则构建失败——漏了声明不靠人记。
- * `ORIGIN` 是一行 `<项目>@<commit>（<许可证>）<URL>`。
- */
-function ported(ids: string[]): { origin: string; url: string; text: string }[] {
-  const dirs = new Set<string>();
-  for (const id of ids) {
-    const path = id.replace(/\\/g, "/");
-    if (!path.includes("/web/src/")) continue;
-    const dir = dirname(path);
-    if (existsSync(join(dir, "ORIGIN"))) dirs.add(dir);
-  }
-  return [...dirs].sort().map((dir) => {
-    const line = readFileSync(join(dir, "ORIGIN"), "utf8").trim();
-    const hit = /^(\S+?（[^）]+）)\s*(\S+)$/.exec(line);
-    if (hit === null) throw new Error(`${dir}/ORIGIN 格式不对：应为一行「<项目>@<commit>（<许可证>）<URL>」`);
-    const license = join(dir, "LICENSE");
-    if (!existsSync(license)) throw new Error(`${dir} 有 ORIGIN 但没有 LICENSE 文件`);
-    return { origin: hit[1] ?? "", url: hit[2] ?? "", text: readFileSync(license, "utf8").trimEnd() };
-  });
 }
 
 export default defineConfig({
