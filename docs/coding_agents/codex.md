@@ -1,6 +1,6 @@
 # codex（Codex CLI）
 
-> 最后核对：2026-11-25 / `d47f3be`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-25 / `0275d0f`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
 
 codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。
 
@@ -83,8 +83,8 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- `src/agent/codex.rs` 的 `find_session`；`src/agent/transcript/codex.rs` 的 `KNOWN_VERSIONS`；`src/flow.rs`。
-- `src/launch/run.rs` 的 `WINDOWS_CMDLINE_BUDGET`（30_000）、`check_cmdline_budget`；测试 `run::tests::codex_prompt_over_windows_budget_refused_with_hint`、`run::tests::codex_prompt_within_windows_budget_allowed`、`agent::tests::codex_note_mentions_budget_only_on_windows`；DESIGN 第 16 条。
+- `src/agent/codex.rs` 的 `find_session`；`src/agent/transcript/codex.rs` 的 `KNOWN_VERSIONS`；`src/flow/reader.rs`（格式变化判断）。
+- `src/launch/cmdline.rs` 的 `WINDOWS_CMDLINE_BUDGET`（30_000）、`check_cmdline_budget`；测试 `launch::cmdline::tests::codex_prompt_over_windows_budget_refused_with_hint`、`launch::cmdline::tests::codex_prompt_within_windows_budget_allowed`、`agent::tests::codex_note_mentions_budget_only_on_windows`；DESIGN 第 16 条。
 </details>
 
 ## 注意事项

@@ -21,7 +21,7 @@ export interface MemoryTabProps {
   onChanged?: () => void;
 }
 
-/** 与 `src/memory.rs` 的默认上限一致；meta 拉到时以 meta 为准。 */
+/** 与 `src/memory/mod.rs` 的默认上限一致；meta 拉到时以 meta 为准。 */
 const DEFAULT_LIMITS = { entry: 300, total: 6000, entries: 40 };
 
 function chars(text: string): number {

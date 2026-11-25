@@ -1,6 +1,6 @@
 # claude（Claude Code）
 
-> 最后核对：2026-11-25 / `d47f3be`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-25 / `0275d0f`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在记忆走 MCP、skill 经插件目录追加。
 
@@ -79,7 +79,7 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- `src/agent/mod.rs` 的 `capability`、`session_file`；`src/flow.rs` 的格式变化判断；DESIGN「以后再说」。
+- `src/agent/mod.rs` 的 `capability`、`src/agent/session.rs` 的 `session_file`；`src/flow/reader.rs` 的格式变化判断；DESIGN「以后再说」。
 </details>
 
 ## 注意事项
