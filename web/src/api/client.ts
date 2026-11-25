@@ -131,14 +131,6 @@ export function resolve(n: Deferred, t: Translate, lang: Lang): Explained {
   return { message: t(n.key, n.params), hint: "", hintLang: lang };
 }
 
-/** 单行版本：有 hint 时拼成「出了什么问题（提示：下一步）」。 */
-export function describe(n: Deferred, t: Translate, lang: Lang): string {
-  const info = resolve(n, t, lang);
-  return info.hint === ""
-    ? info.message
-    : t("common.error_with_hint", { message: info.message, hint: info.hint });
-}
-
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   /** 请求体，会被 JSON 序列化；GET/DELETE 也可以带（归档要 `{confirm}`）。 */

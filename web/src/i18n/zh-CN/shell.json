@@ -2,7 +2,7 @@
   "shell.collapse_btn_title": "折叠",
   "shell.cycle_title": "父子关系成环，已在这里断开",
   "shell.document_title": "crew 员工管理",
-  "shell.error_boundary_hint": "提示：刷新页面重试；如果每次都出错，去掉地址里 # 之后的部分再打开。",
+  "shell.error_boundary_hint": "刷新页面重试；如果每次都出错，去掉地址里 # 之后的部分再打开。",
   "shell.error_boundary_message": "页面出错：{message}",
   "shell.expand_btn_title": "展开",
   "shell.flow_btn": "协作图",

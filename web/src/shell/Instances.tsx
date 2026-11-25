@@ -3,9 +3,10 @@
 // 折叠状态存在 localStorage（`crew-inst-collapsed`），和原实现一致：刷新页面不丢。
 
 import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
-import { describe, type Deferred } from "../api/client";
+import type { Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
-import { useLang, useT } from "../i18n/I18nProvider";
+import { FailureInline } from "../widgets/Failure";
+import { useT } from "../i18n/I18nProvider";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
 
@@ -61,7 +62,6 @@ export interface InstancesProps {
 
 export function InstancesPane({ instances, error, staffNames, selected, onSelect }: InstancesProps) {
   const t = useT();
-  const lang = useLang();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
 
   const toggle = useCallback((key: string) => {
@@ -200,7 +200,10 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
       </div>
       <div id="instances">
         {error === null ? null : (
-          <div className="note">{`▲ ${describe(error, t, lang)}`}</div>
+          <div className="note">
+            {"▲ "}
+            <FailureInline failure={error} />
+          </div>
         )}
         {error === null && instances && list.length === 0 ? (
           <div className="note">{t("shell.no_instances")}</div>

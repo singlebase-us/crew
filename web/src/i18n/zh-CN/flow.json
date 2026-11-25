@@ -4,8 +4,8 @@
   "flow.age_hot": "90 秒内",
   "flow.age_warm": "10 分钟内",
   "flow.arrow_aria": "发给",
-  "flow.banner_read_failed": "读取协作图失败：{error}",
-  "flow.banner_refresh_failed": "刷新协作图失败，显示的是上一次的数据：{error}",
+  "flow.banner_read_failed": "读取协作图失败：",
+  "flow.banner_refresh_failed": "刷新协作图失败，显示的是上一次的数据：",
   "flow.canvas_aria": {
     "other": "协作图：{n} 个节点"
   },
@@ -23,7 +23,7 @@
   "flow.empty_log_error": "读不到活动日志，原因见上方。",
   "flow.empty_log_ok": "还没有活动。",
   "flow.empty_others": "没有挂在节点下的其他终端。",
-  "flow.error_messages_read_failed": "读取消息连线失败：{error}",
+  "flow.error_messages_read_failed": "读取消息连线失败：",
   "flow.fit_btn": "适应窗口",
   "flow.gone": "终端已不在",
   "flow.hover_instance": "实例：{name}",

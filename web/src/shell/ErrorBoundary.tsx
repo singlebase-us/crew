@@ -34,7 +34,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <div className="body">
         <p className="finding err">{translate(lang, "shell.error_boundary_message", { message: this.state.message })}</p>
-        <p className="muted">{translate(lang, "shell.error_boundary_hint")}</p>
+        <p className="muted">
+          {translate(lang, "common.hint_label")}
+          {translate(lang, "shell.error_boundary_hint")}
+        </p>
       </div>
     );
   }
