@@ -1,6 +1,6 @@
 use clap::ValueEnum;
 use crew::hire::{HireSpec, Hired};
-use crew::home::{CrewHome, StaffName};
+use crew::infra::home::{CrewHome, StaffName};
 use crew::profile::{Agent, Scope};
 use std::path::PathBuf;
 

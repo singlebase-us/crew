@@ -1,7 +1,7 @@
-use crew::fsutil::StaffLock;
 use crew::handoff::Written;
-use crew::home::{CrewHome, StaffName};
-use crew::project::Project;
+use crew::infra::fsutil::StaffLock;
+use crew::infra::home::{CrewHome, StaffName};
+use crew::infra::project::Project;
 use std::io::Read;
 use std::path::Path;
 

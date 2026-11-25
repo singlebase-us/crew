@@ -4,10 +4,10 @@
 //! project-key，不同路径可能撞 key；读取时校验这个头部，路径对不上就拒绝注入（Q1）。
 
 use crate::error::{Error, Result};
-use crate::fsutil::{self, StaffLock};
-use crate::home::StaffPaths;
-use crate::project::Project;
-use crate::secrets;
+use crate::infra::fsutil::{self, StaffLock};
+use crate::infra::home::StaffPaths;
+use crate::infra::project::Project;
+use crate::infra::secrets;
 use std::path::{Path, PathBuf};
 
 /// 交接正文的上限（Q3、T1.6）。
@@ -144,8 +144,8 @@ pub fn save(
     save_with(paths, lock, project, source, fsutil::write_atomic)
 }
 
-/// 同 [`save`]，但先在锁内核对当前交接文件的版本号（[`crate::version`]）：与 `expected`
-/// 不同就返回 `Conflict`，什么都不写。新建交接时传 [`crate::version::ABSENT`]。
+/// 同 [`save`]，但先在锁内核对当前交接文件的版本号（[`crate::infra::version`]）：与 `expected`
+/// 不同就返回 `Conflict`，什么都不写。新建交接时传 [`crate::infra::version::ABSENT`]。
 pub fn save_if(
     paths: &StaffPaths,
     lock: &StaffLock,
@@ -154,7 +154,7 @@ pub fn save_if(
     expected: &str,
 ) -> Result<Written> {
     check_lock(paths, lock)?;
-    crate::version::check(&paths.handoff(project.key())?, expected, "交接")?;
+    crate::infra::version::check(&paths.handoff(project.key())?, expected, "交接")?;
     save(paths, lock, project, source)
 }
 
@@ -279,7 +279,7 @@ pub fn parse(text: &str, expected_root: &Path) -> Result<Handoff> {
         })?;
     let stored_root = normalize_root(Path::new(stored.trim()));
     let expected_root = normalize_root(expected_root);
-    if !crate::project::same_path(&stored_root, &expected_root) {
+    if !crate::infra::project::same_path(&stored_root, &expected_root) {
         return Err(Error::refused(
             format!(
                 "交接文件属于项目 {}，与当前项目 {} 的 key 相同；拒绝注入",
@@ -306,7 +306,7 @@ fn render(project_root: &Path, body: &str) -> String {
 fn normalize_root(path: &Path) -> PathBuf {
     let resolved = std::fs::canonicalize(path)
         .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
-    crate::project::native_root(&resolved)
+    crate::infra::project::native_root(&resolved)
 }
 
 fn is_empty_marker(line: &str) -> bool {
@@ -362,7 +362,7 @@ fn fence_marker(line: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::home::{CrewHome, StaffName};
+    use crate::infra::home::{CrewHome, StaffName};
 
     #[test]
     fn extracts_section() {
@@ -642,7 +642,7 @@ mod tests {
             &f.lock,
             &f.project,
             "第一版。",
-            crate::version::ABSENT,
+            crate::infra::version::ABSENT,
         )
         .unwrap();
         let first = std::fs::read(&current).unwrap();
@@ -652,14 +652,14 @@ mod tests {
             &f.lock,
             &f.project,
             "第二版。",
-            crate::version::ABSENT,
+            crate::infra::version::ABSENT,
         )
         .unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Conflict);
         assert_eq!(std::fs::read(&current).unwrap(), first);
         assert!(!f.paths.handoff_prev(f.project.key()).unwrap().exists());
 
-        let v1 = crate::version::of_bytes(&first);
+        let v1 = crate::infra::version::of_bytes(&first);
         let written = save_if(&f.paths, &f.lock, &f.project, "第二版。", &v1).unwrap();
         assert!(written.rotated);
     }

@@ -2,7 +2,7 @@
 
 use clap::Args;
 use crew::hc;
-use crew::home::CrewHome;
+use crew::infra::home::CrewHome;
 use crew::run::{self, DryRun, Environment, Request, Target};
 use serde_json::json;
 use std::path::PathBuf;

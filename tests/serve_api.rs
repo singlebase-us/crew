@@ -247,7 +247,7 @@ fn staff_list_matches_cli_json() {
 #[test]
 fn staff_detail_matches_cli_json() {
     let sb = sandbox();
-    let key = crew::project::project_key(sb.repo());
+    let key = crew::infra::project::project_key(sb.repo());
     let handoff = format!(
         "<!-- crew:project {} -->\n\n上次做到这里。\n",
         sb.repo().display()

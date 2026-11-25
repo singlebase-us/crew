@@ -12,14 +12,14 @@
 use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, Session, claude, pi};
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::fsutil;
 use crate::handoff;
 use crate::hc::{self, ConnectSpec, RunResult, RunSpec};
-use crate::home::{CrewHome, StaffName};
+use crate::infra::fsutil;
+use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::project::Project;
 use crate::mcpconf;
 use crate::memory::{self, Memory};
 use crate::profile::Profile;
-use crate::project::Project;
 use crate::prompt::{self, Input, Vars};
 use crate::promptfile;
 use crate::skills::{self, Resolver};
@@ -101,7 +101,7 @@ impl Environment {
         })?;
         // 规范化：员工按这个路径调用 crew mem，软链被删或改指向时不受影响。
         // Windows 上去掉 canonicalize 加的 `\\?\`：员工在 shell 里照抄这个路径，很多工具不认该前缀。
-        let crew_exe = crate::project::native_root(&exe.canonicalize().unwrap_or(exe));
+        let crew_exe = crate::infra::project::native_root(&exe.canonicalize().unwrap_or(exe));
         let agent_overrides = AgentKind::ALL
             .iter()
             .filter_map(|kind| {
@@ -369,7 +369,7 @@ pub fn plan(
     let session = match &req.resume {
         Some(resume) => Some(resume.clone()),
         None if !interactive && kind.presets_session() => {
-            Some(Session::Fresh(crate::random::uuid_v4()?))
+            Some(Session::Fresh(crate::infra::random::uuid_v4()?))
         }
         None => None,
     };
@@ -819,9 +819,9 @@ fn spawn_and_wait(cwd: &Path, launch: &Launch) -> Result<i32> {
         .spawn()
         .map_err(|e| start_failed(cwd, &launch.program, &e))?;
     // 忽略失败：没有控制台时本来也收不到 Ctrl-C。
-    let _ = crate::sys::ignore_ctrl_c(true);
+    let _ = crate::infra::sys::ignore_ctrl_c(true);
     let status = child.wait();
-    let _ = crate::sys::ignore_ctrl_c(false);
+    let _ = crate::infra::sys::ignore_ctrl_c(false);
     let status = status.map_err(|e| {
         Error::external(
             format!("等待 {} 退出失败：{e}", launch.program),

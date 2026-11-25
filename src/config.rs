@@ -4,7 +4,7 @@
 //! 显式写成空数组则表示不使用任何全局搜索路径。
 
 use crate::error::{Error, Result};
-use crate::home::CrewHome;
+use crate::infra::home::CrewHome;
 use crate::mcpconf::{self, ServerDef};
 use serde::Deserialize;
 use std::collections::BTreeMap;

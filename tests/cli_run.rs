@@ -5,8 +5,8 @@ mod common;
 
 use common::Sandbox;
 use crew::agent::codex::toml_basic_string;
+use crew::infra::project::{Project, project_key};
 use crew::memory::Memory;
-use crew::project::{Project, project_key};
 use crew::prompt::{self, Input, Vars};
 use crew::promptfile::FileName;
 use std::path::PathBuf;

@@ -8,8 +8,8 @@
 //! 文件名、清理规则这些判断因此在 Linux 的 `cargo test` 里也能测到。
 
 use crate::error::{Error, Result};
-use crate::fsutil;
-use crate::secrets;
+use crate::infra::fsutil;
+use crate::infra::secrets;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -231,14 +231,19 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
 
 /// 按 [`stale`] 删除过期文件，返回删除失败的警告（只写 stderr，不影响上岗）。
 pub fn cleanup(dir: &Path, live_names: Option<&[String]>, now: SystemTime) -> Vec<String> {
-    stale(&scan(dir), live_names, crate::sys::process_alive, now)
-        .into_iter()
-        .filter_map(|path| {
-            fsutil::remove_file(&path)
-                .err()
-                .map(|e| format!("crew: 清理过期的系统提示文件失败：{e}"))
-        })
-        .collect()
+    stale(
+        &scan(dir),
+        live_names,
+        crate::infra::sys::process_alive,
+        now,
+    )
+    .into_iter()
+    .filter_map(|path| {
+        fsutil::remove_file(&path)
+            .err()
+            .map(|e| format!("crew: 清理过期的系统提示文件失败：{e}"))
+    })
+    .collect()
 }
 
 /// 本进程这次要写的提示文件的绝对路径，不碰文件系统。先定路径、后写文件：路径要先拼进 argv

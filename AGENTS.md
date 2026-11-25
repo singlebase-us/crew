@@ -15,7 +15,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `package.json`、`pnpm-lock.yaml`、`tsconfig.json`（仓库根） | 前端的 pnpm 项目与类型检查配置 | 新增前端依赖先写 `docs/PLAN.md` §2，再改 `package.json`；`pnpm-lock.yaml` 必须和 `package.json` 一起提交；`packageManager` 锁 pnpm 版本；`node_modules/` 不入库 |
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
 | `src/hc.rs` | hc 客户端 | 只有这里可以调用 `hc` |
-| `src/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
+| `src/infra/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
 | `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `prompt.rs` 和测试 |
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |

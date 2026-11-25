@@ -5,9 +5,9 @@
 pub mod tools;
 
 use crate::error::{Error, Result};
-use crate::home::{CrewHome, StaffName};
+use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::project::Project;
 use crate::memlog::Actor;
-use crate::project::Project;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};

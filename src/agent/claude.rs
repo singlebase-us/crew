@@ -4,8 +4,8 @@
 
 use super::{Ctx, Launch, Prompt, Session, base, mcp_server, utf8};
 use crate::error::{Error, Result};
-use crate::fsutil;
-use crate::home::{CrewHome, StaffName};
+use crate::infra::fsutil;
+use crate::infra::home::{CrewHome, StaffName};
 use crate::mcpconf::{MCP_SERVER_NAME, Transport};
 use crate::profile::Profile;
 use crate::skills::{ResolvedSkill, is_valid_skill_name};

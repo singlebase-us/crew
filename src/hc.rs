@@ -4,7 +4,7 @@
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
 
 use crate::error::{Error, Result};
-use crate::home::StaffName;
+use crate::infra::home::StaffName;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader, Read, Write};

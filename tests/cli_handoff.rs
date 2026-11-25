@@ -20,7 +20,7 @@ fn source(sb: &Sandbox, name: &str, content: &str) -> PathBuf {
 }
 
 fn key(sb: &Sandbox) -> String {
-    crew::project::project_key(sb.repo())
+    crew::infra::project::project_key(sb.repo())
 }
 
 fn handoff_path(sb: &Sandbox) -> PathBuf {

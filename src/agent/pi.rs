@@ -6,8 +6,8 @@
 
 use super::{Ctx, Launch, Prompt, Session, base, utf8};
 use crate::error::{Error, Result};
-use crate::fsutil;
-use crate::home::{CrewHome, StaffName};
+use crate::infra::fsutil;
+use crate::infra::home::{CrewHome, StaffName};
 use crate::mcpconf::ResolvedServer;
 use crate::profile::Profile;
 use std::path::PathBuf;

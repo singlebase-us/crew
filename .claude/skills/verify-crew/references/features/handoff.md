@@ -38,7 +38,7 @@ Preconditions:
 - **`--replace` 会留一条 CSP console 记录**：`web type --replace` 内部是 Ctrl+A + `insertText`，等于“选中文字后输入字符”；在带 `- ` 列表/`**粗体**` 等实时预览标记的文档上，Blink 会把被选元素的 typing style 写成内联 style 属性，被 `style-src-attr` 拦掉，`web console` 里就多一条 `Applying inline style violates …`（复现与对照见 `phase1-b/logs/csp.log`）。要采“console 为 `[]`”的证据时，改用 `web press --key` 逐键输入（或先 `web stop`/`web start` 重开驱动再采）。
 - **写盘后的文件没有 `## 交接` 标题**：服务端把标题当分节标记，写入时去掉、读回时补上。所以 `cat` 出来以 `<!-- crew:project … -->` 开头，别以为保存失败。
 - 交接的“保存”按钮是 `#save-btn`，与“编辑 profile”弹层里的“保存”同名；前者用 `--selector '#save-btn'`，后者必须 `--in 'dialog[open]'`。
-- **项目 key 取主仓库根**：在 worktree 里启动 serve，交接仍落在 `home-p3g4s-crew_rs.md`（主仓库 `/home/p3g4s/crew-rs`），不是 worktree 的路径。这是 `src/project.rs` 的设计（worktree 与主仓库共用一份交接）。
+- **项目 key 取主仓库根**：在 worktree 里启动 serve，交接仍落在 `home-p3g4s-crew_rs.md`（主仓库 `/home/p3g4s/crew-rs`），不是 worktree 的路径。这是 `src/infra/project.rs` 的设计（worktree 与主仓库共用一份交接）。
 - `crew handoff` 必须给 `--from`；stdin 不行。`--cwd` 只影响项目 key 的判定，不改变写入位置。
 - 清空是改名成 `.prev.md`，不是删除；`.prev.md` 只保留最近一次。
 - 确认弹层里的按钮是 `取消` / `清空`，用 `crew-verify web click --selector 'dialog[open] button.danger'` 点最稳（`--name '清空' --exact` 偶尔会点到外层的“清空…”）。

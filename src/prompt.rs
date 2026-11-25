@@ -6,9 +6,9 @@
 
 use crate::error::{Error, Result};
 use crate::handoff::Handoff;
-use crate::home::CrewHome;
+use crate::infra::home::CrewHome;
+use crate::infra::project::Project;
 use crate::memory::Memory;
-use crate::project::Project;
 use chrono::NaiveDate;
 use std::path::Path;
 

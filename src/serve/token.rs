@@ -1,4 +1,4 @@
-//! 启动 token 和首页 style nonce。随机源在 `crate::random`（选型理由见 docs/PLAN.md §2）。
+//! 启动 token 和首页 style nonce。随机源在 `crate::infra::random`（选型理由见 docs/PLAN.md §2）。
 
 use crate::error::Result;
 
@@ -7,12 +7,12 @@ const NONCE_BYTES: usize = 16;
 
 /// 32 字节随机数的十六进制（64 个字符）。
 pub fn generate() -> Result<String> {
-    crate::random::hex::<TOKEN_BYTES>()
+    crate::infra::random::hex::<TOKEN_BYTES>()
 }
 
 /// 首页 CSP `style-src` 的 nonce（PLAN §4.9）：16 字节随机数的十六进制，每次响应一个。
 pub fn nonce() -> Result<String> {
-    crate::random::hex::<NONCE_BYTES>()
+    crate::infra::random::hex::<NONCE_BYTES>()
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use crew::home::CrewHome;
+use crew::infra::home::CrewHome;
 
 pub fn run(json: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;

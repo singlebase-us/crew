@@ -8,9 +8,9 @@
 //! 持 `StaffLock`、校验、扫描凭据、先追加日志再原子写（PLAN §3.2）。
 
 use crate::error::{Error, Result};
-use crate::home::{CrewHome, StaffName};
+use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::project::Project;
 use crate::memlog::{self, Action, Actor, Applied, Change};
-use crate::project::Project;
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashSet;

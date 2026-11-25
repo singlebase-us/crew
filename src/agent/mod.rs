@@ -9,7 +9,7 @@ pub mod pi;
 pub mod transcript;
 
 use crate::error::{Error, Result};
-use crate::home::StaffName;
+use crate::infra::home::StaffName;
 use crate::mcpconf::ResolvedServer;
 use crate::profile::{Agent, Profile};
 use crate::skills::ResolvedSkill;
@@ -82,7 +82,7 @@ impl AgentKind {
             AgentKind::Codex => &[".agents/skills", ".codex/skills"],
         };
         dirs.iter()
-            .map(|d| crate::home::under_user_home(user_home, d))
+            .map(|d| crate::infra::home::under_user_home(user_home, d))
             .collect()
     }
 
@@ -379,12 +379,12 @@ impl AgentKind {
         match self {
             // ~/.pi/agent/sessions/<cwd 编码>/<时间>_<id>.jsonl
             AgentKind::Pi => find_file_in_subdirs(
-                &crate::home::under_user_home(user_home, ".pi/agent/sessions"),
+                &crate::infra::home::under_user_home(user_home, ".pi/agent/sessions"),
                 |name| name.ends_with(&format!("_{id}.jsonl")),
             ),
             // ~/.claude/projects/<cwd 编码>/<id>.jsonl
             AgentKind::Claude => find_file_in_subdirs(
-                &crate::home::under_user_home(user_home, ".claude/projects"),
+                &crate::infra::home::under_user_home(user_home, ".claude/projects"),
                 |name| name == format!("{id}.jsonl"),
             ),
             AgentKind::Codex => codex::session_file(user_home, id),
@@ -397,7 +397,7 @@ impl AgentKind {
     /// 目录同 [`AgentKind::session_file`]；读不了的目录当作没有。
     pub fn session_files(self, user_home: &Path) -> Vec<PathBuf> {
         let in_subdirs = |rel: &str| -> Vec<PathBuf> {
-            let root = crate::home::under_user_home(user_home, rel);
+            let root = crate::infra::home::under_user_home(user_home, rel);
             list_dir(&root)
                 .into_iter()
                 .filter(|p| p.is_dir())

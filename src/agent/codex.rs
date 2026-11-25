@@ -118,7 +118,7 @@ fn extra_overrides(ctx: &Ctx) -> Vec<String> {
 
 /// codex 会话文件的根目录：`~/.codex/sessions/YYYY/MM/DD/rollout-<本地时间>-<id>.jsonl`。
 fn sessions_root(user_home: &Path) -> PathBuf {
-    crate::home::under_user_home(user_home, ".codex/sessions")
+    crate::infra::home::under_user_home(user_home, ".codex/sessions")
 }
 
 /// 会话 `id` 的文件（文件名以 `-<id>.jsonl` 结尾）。

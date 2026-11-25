@@ -13,16 +13,16 @@ const HC_HOME: &str = "hc.rs";
 
 /// 可以起子进程（`Command::new`）的文件；新增起进程的地方必须改这张表，评审时能看到。
 const SPAWN_ALLOWED: &[&str] = &[
-    "hc.rs",         // hc：唯一调用 hc 的地方
-    "project.rs",    // git
-    "sys.rs",        // cmd.exe
-    "agent/mod.rs",  // agent --version 探测
-    "run.rs",        // 前台 exec agent
-    "serve/open.rs", // 打开浏览器
+    "hc.rs",            // hc：唯一调用 hc 的地方
+    "infra/project.rs", // git
+    "infra/sys.rs",     // cmd.exe
+    "agent/mod.rs",     // agent --version 探测
+    "run.rs",           // 前台 exec agent
+    "serve/open.rs",    // 打开浏览器
 ];
 
 /// 受管写入的唯一出口。
-const WRITE_HOME: &str = "fsutil.rs";
+const WRITE_HOME: &str = "infra/fsutil.rs";
 
 /// 会写盘的标准库 API（`fs::create_dir` 同时覆盖 `create_dir_all`，`fs::remove_dir` 覆盖 `remove_dir_all`）。
 const WRITE_APIS: &[&str] = &[

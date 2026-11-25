@@ -8,12 +8,12 @@
 //! 对 add / update / retire / undo 自身一视同仁，所以 undo 也能再被 undo。
 
 use crate::error::{Error, Result};
-use crate::fsutil::{self, StaffLock};
-use crate::home::{CrewHome, StaffName, StaffPaths, is_valid_staff_name};
+use crate::infra::fsutil::{self, StaffLock};
+use crate::infra::home::{CrewHome, StaffName, StaffPaths, is_valid_staff_name};
+use crate::infra::secrets;
 use crate::memory::{
     ENTRY_MAX_CHARS, Entry, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS, is_valid_id, random_u16s,
 };
-use crate::secrets;
 use chrono::NaiveDate;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashSet;

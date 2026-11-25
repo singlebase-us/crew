@@ -5,8 +5,8 @@
 use super::Context;
 use crate::config;
 use crate::error::{Error, Result};
-use crate::fsutil::StaffLock;
 use crate::handoff;
+use crate::infra::fsutil::StaffLock;
 use crate::memlog::{self, Log};
 use crate::memory::{self, Entry, Memory, NewEntry};
 use crate::profile::Profile;
@@ -365,7 +365,7 @@ fn absolute_project(raw: &str) -> Result<String> {
         )
     })?;
     Ok(
-        crate::project::native_root(&absolute.canonicalize().unwrap_or(absolute))
+        crate::infra::project::native_root(&absolute.canonicalize().unwrap_or(absolute))
             .to_string_lossy()
             .into_owned(),
     )

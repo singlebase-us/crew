@@ -1,7 +1,7 @@
 //! `crew revive`：参数 → `crew::revive` → 输出（PLAN §4.15）。
 
 use clap::Args;
-use crew::home::CrewHome;
+use crew::infra::home::CrewHome;
 use crew::revive::{self, Options, Status};
 use crew::run::Environment;
 

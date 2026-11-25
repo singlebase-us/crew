@@ -60,7 +60,7 @@ fn ok(res: Response, status: u16) -> Value {
 }
 
 fn handoff_rel(sb: &Sandbox) -> (String, String) {
-    let key = crew::project::project_key(sb.repo());
+    let key = crew::infra::project::project_key(sb.repo());
     (
         format!("staff/glob/handoffs/{key}.md"),
         format!("staff/glob/handoffs/{key}.prev.md"),

@@ -94,7 +94,8 @@ pub fn tool_event(tool: &str, hint: Option<&str>) -> Event {
 fn clean_hint(hint: &str) -> Option<String> {
     let short: String = hint.chars().take(HINT_CHARS).collect();
     // 截断前后都扫：截断可能把凭据切成不再匹配模式的样子，但原文里有就不该留。
-    let leaked = !crate::secrets::scan(hint).is_empty() || !crate::secrets::scan(&short).is_empty();
+    let leaked = !crate::infra::secrets::scan(hint).is_empty()
+        || !crate::infra::secrets::scan(&short).is_empty();
     (!leaked && !short.is_empty()).then_some(short)
 }
 

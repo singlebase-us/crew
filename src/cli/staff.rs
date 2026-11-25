@@ -1,5 +1,5 @@
-use crew::home::{CrewHome, StaffName};
-use crew::project::Project;
+use crew::infra::home::{CrewHome, StaffName};
+use crew::infra::project::Project;
 use crew::staff::{self, agent_name, scope_name};
 
 pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {

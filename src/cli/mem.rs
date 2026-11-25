@@ -3,10 +3,10 @@
 
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
-use crew::home::{CrewHome, StaffName};
+use crew::infra::home::{CrewHome, StaffName};
+use crew::infra::project::Project;
 use crew::memlog::{self, Actor, Applied, Log};
 use crew::memory::{self, Entry, Memory, NewEntry};
-use crew::project::Project;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -172,7 +172,7 @@ fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
     };
     let absolute = std::path::absolute(&expanded)
         .map_err(|e| crew::Error::io("解析路径", &expanded, e, "改用绝对路径后重试"))?;
-    Ok(crew::project::native_root(
+    Ok(crew::infra::project::native_root(
         &absolute.canonicalize().unwrap_or(absolute),
     ))
 }

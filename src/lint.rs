@@ -5,11 +5,11 @@
 use crate::agent;
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::home::{CrewHome, StaffName, StaffPaths};
+use crate::infra::home::{CrewHome, StaffName, StaffPaths};
+use crate::infra::secrets;
 use crate::mcpconf::{self, ServerDef};
 use crate::memory::Memory;
 use crate::profile::Profile;
-use crate::secrets;
 use crate::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};

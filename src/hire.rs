@@ -1,11 +1,11 @@
 //! 新建员工：校验、渲染 PROFILE.md、原子写入三个文件；也支持从目录导入。
 
 use crate::error::{Error, Result};
-use crate::fsutil;
-use crate::home::{CrewHome, StaffName};
+use crate::infra::fsutil;
+use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::secrets;
 use crate::memory::Memory;
 use crate::profile::{Agent, Profile, Scope};
-use crate::secrets;
 use std::path::{Path, PathBuf};
 
 const PROFILE_TEMPLATE: &str = include_str!("../prompts/profile.md");
@@ -136,7 +136,7 @@ pub fn hire_from(
 }
 
 fn write_new_staff(
-    paths: &crate::home::StaffPaths,
+    paths: &crate::infra::home::StaffPaths,
     profile: &Profile,
     profile_text: &str,
     profile_md: &[u8],
