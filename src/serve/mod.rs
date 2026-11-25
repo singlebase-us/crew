@@ -136,10 +136,15 @@ impl Server {
         let http = Arc::clone(&self.http);
         std::thread::spawn(move || {
             let reason = drain(input);
-            http.unblock();
             // 父进程已死时 stderr 也可能是断的管道：写失败就算了，不能让这个线程 panic，
             // 否则后面的兜底退出也没了。
-            let _ = writeln!(std::io::stderr(), "crew: {reason}, stopping the server");
+            //
+            // 必须先写这一行、再放开主线程：`unblock` 之后 `Server::run` 可能立刻返回、main
+            // 随之退出进程，分片写 stderr 会被切断（原先 200 次里 13 次只剩 `crew: `）。整行
+            // 拼好一次 `write_all`，管道上的短写是一条 write，不会被拆开。
+            let line = format!("crew: {reason}, stopping the server\n");
+            let _ = std::io::stderr().write_all(line.as_bytes());
+            http.unblock();
             std::thread::sleep(STOP_GRACE);
             let _ = writeln!(
                 std::io::stderr(),
