@@ -4,7 +4,8 @@
 // # 部分」两条出路，因为最常见的触发点是手写/外链带来的坏 hash。
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { SOURCE_LANG, isLang, translate, type Lang } from "../i18n/core";
+import { SOURCE_LANG, isLang, type Lang } from "../i18n/core";
+import { translate } from "../i18n/messages";
 
 interface ErrorBoundaryProps {
   children: ReactNode;

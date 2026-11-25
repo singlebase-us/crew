@@ -5,8 +5,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { LANG_COOKIE, translate } from "./core";
-import type { Key, Lang, Params } from "./core";
+import { LANG_COOKIE } from "./core";
+import type { Lang, Params } from "./core";
+import { translate } from "./messages";
+import type { Key } from "./messages";
 
 export type TFn = (key: Key, params?: Params) => string;
 

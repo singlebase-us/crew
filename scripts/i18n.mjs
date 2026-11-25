@@ -2,9 +2,12 @@
 // 对外文档译本的检查与状态：中文是源，英文译本在 docs/en/（流程见 docs/i18n/README.md）。
 //
 //   node scripts/i18n.mjs check [--root <仓库根>]                          结构与链接，失败 exit 1
-//   node scripts/i18n.mjs status [--strict [<译本>…]] [--root <仓库根>]    列出过期的译本
+//   node scripts/i18n.mjs status [--strict [<译本>…]] [--root <仓库根>]    列出过期的译本与词典译文
 //   node scripts/i18n.mjs literal-diff <base> [--include-tests] [--root <仓库根>]
 //                                                   Rust 翻译只改字面量的守门检查，有代码改动 exit 1
+//   node scripts/i18n.mjs export --lang en [--area <区域>] [--stale]       导出给译员的 JSONL
+//   node scripts/i18n.mjs import <文件.jsonl>                              写回词典（先校验占位符），再跑 check
+//   node scripts/i18n.mjs stamp [--lang en] [--area <区域>]                记录中文源哈希到 en.lock.json
 //
 // check 只判结构：头部、源文件存在、相对链接与锚点能解析、代码块与标题数同源文件一致。
 // 源文件改了算「过期」，由 status 报告，不阻塞提交；只有 README.md 的过期卡发布
@@ -16,7 +19,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HAN_PATTERN, maskCode, maskComments } from "./i18n-scan.mjs";
@@ -30,6 +33,9 @@ const USAGE = [
   "  node scripts/i18n.mjs check [--root <仓库根>]",
   "  node scripts/i18n.mjs status [--strict [<译本>…]] [--root <仓库根>]",
   "  node scripts/i18n.mjs literal-diff <base> [--include-tests] [--root <仓库根>]",
+  "  node scripts/i18n.mjs export --lang en [--area <区域>] [--stale] [--root <仓库根>]",
+  "  node scripts/i18n.mjs import <文件.jsonl> [--root <仓库根>]",
+  "  node scripts/i18n.mjs stamp [--lang en] [--area <区域>] [--root <仓库根>]",
   "",
   "check 同时检查前端词典与棘轮（web/src/i18n/、scripts/i18n-scan.mjs）。",
 ].join("\n");
@@ -348,6 +354,11 @@ function runStatus(root, args) {
     fresh += 1;
   }
 
+  if (wanted.length === 0) {
+    const dictionary = dictionaryStatus(root);
+    for (const line of dictionary.lines) console.log(line);
+    problems.push(...dictionary.problems);
+  }
   for (const line of unregistered) problems.push(line);
   for (const problem of problems) console.log(problem);
   console.log(`汇总：${stale} 过期，${noHeader} 缺头部，${untranslated} 未翻译，${fresh} 最新`);
@@ -675,6 +686,7 @@ const RATCHET_DIRS = ["web/src", "desktop/ui/src"];
 
 /** 棘轮只扫这些后缀。 */
 const SOURCE_EXTENSIONS = [".js", ".jsx", ".ts", ".tsx"];
+const TEST_FILE = /\.test\.(?:js|jsx|ts|tsx)$/;
 
 /** 托盘菜单项的长度上限，和 `desktop` 侧 `set_tray_texts` 的校验一致（proposal §3.3.1）。 */
 const TRAY_MAX_CHARS = 40;
@@ -694,11 +706,11 @@ const PENDING_TO_LOCALE = new Map([]);
 
 // ── check ──────────────────────────────────────────────────────────────
 
-function runWebCheck() {
+function runWebCheck(root) {
   const problems = [];
-  const stats = checkDictionaries(problems);
-  checkRatchet(problems);
-  checkIndexHtml(problems);
+  const stats = checkDictionaries(root, problems);
+  checkRatchet(root, problems);
+  checkIndexHtml(root, problems);
 
   if (problems.length > 0) {
     for (const problem of problems) console.error(`  - ${problem}`);
@@ -714,7 +726,7 @@ function runWebCheck() {
 
 // ── 词典 ───────────────────────────────────────────────────────────────
 
-function checkDictionaries(problems) {
+function checkDictionaries(root, problems) {
   /** `${dir}|${lang}` → { key: value } */
   const merged = new Map();
   /** `${lang}|${key}` → 占位符名字数组，用来比对各语言 */
@@ -724,7 +736,7 @@ function checkDictionaries(problems) {
     const expected = dict.areas.map((area) => `${area}.json`);
     for (const lang of LANGS) {
       const dir = `${dict.dir}/${lang}`;
-      const names = listFiles(dir)
+      const names = listFiles(root, dir)
         .filter((path) => path.endsWith(".json"))
         .map((path) => path.slice(dir.length + 1));
       for (const name of expected) {
@@ -741,7 +753,7 @@ function checkDictionaries(problems) {
         if (!names.includes(name)) continue;
         const path = `${dir}/${name}`;
         const areaName = name.replace(/\.json$/, "");
-        for (const [key, value] of readDictionary(path, problems).entries()) {
+        for (const [key, value] of readDictionary(root, path, problems).entries()) {
           if (!key.startsWith(`${areaName}.`)) {
             problems.push(`${path}：key ${key} 的区域前缀应该是 ${areaName}.`);
           }
@@ -774,14 +786,15 @@ function checkDictionaries(problems) {
 
     checkTitles(dict.dir, merged, problems);
     checkTrayLengths(dict.dir, merged, problems);
-    checkUsage(dict, source, problems);
+    checkUsage(root, dict, source, problems);
+    checkLock(root, dict, source, problems);
   }
 
   return { keys: countKeys(merged) };
 }
 
-function readDictionary(path, problems) {
-  const raw = readFileSync(join(REPO_ROOT, path), "utf8");
+function readDictionary(root, path, problems) {
+  const raw = readFileSync(absPath(root, path), "utf8");
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -870,8 +883,8 @@ function checkTrayLengths(dir, merged, problems) {
 }
 
 /** key 必须有使用点：在 `web/src`、`desktop/ui/src` 里能找到 `"区域.key"` 字面量。 */
-function checkUsage(dict, source, problems) {
-  const haystack = usageText();
+function checkUsage(root, dict, source, problems) {
+  const haystack = usageText(root);
   for (const key of source.keys()) {
     // `tray.*` 由 W6 的外壳调用，W4 只先把译文献建好。
     if (key.startsWith("tray.")) continue;
@@ -881,12 +894,12 @@ function checkUsage(dict, source, problems) {
   }
 }
 
-function usageText() {
+function usageText(root) {
   const parts = [];
   for (const dir of RATCHET_DIRS) {
-    for (const path of listFiles(dir)) {
+    for (const path of listFiles(root, dir)) {
       if (!isSource(path)) continue;
-      parts.push(readFileSync(join(REPO_ROOT, path), "utf8"));
+      parts.push(readFileSync(absPath(root, path), "utf8"));
     }
   }
   return parts.join("\n");
@@ -900,10 +913,369 @@ function countKeys(merged) {
   return total;
 }
 
+// ── 词典译文工具（export / import / stamp / status） ──────────────────
+
+/** 只有英文是译本；中文是源，不用锁。 */
+const TARGET_LANG = "en";
+
+/** JSONL 里 `short` 的判定：按钮/标签/徽章类的 key，译文要短。 */
+const SHORT_KEY = /(?:_btn|_tab|_badge|_label)$/;
+
+const HASH_RE = /^[0-9a-f]{12}$/;
+
+function findDictForArea(area) {
+  return DICTS.find((dict) => dict.areas.includes(area)) ?? null;
+}
+
+function lockFile(dir) {
+  return `${dir}/en.lock.json`;
+}
+
+function messageTexts(value) {
+  return typeof value === "string"
+    ? [value]
+    : Object.values(value).filter((text) => typeof text === "string");
+}
+
+function placeholdersOf(value) {
+  const names = new Set();
+  for (const text of messageTexts(value)) {
+    for (const match of text.matchAll(PLACEHOLDER)) names.add(match[1]);
+  }
+  return [...names].sort();
+}
+
+/** 中文源值的哈希：复数只取 one/other 两个形式，挑出与文件写法无关的规范串。 */
+function sourceHash(value) {
+  const canonical =
+    typeof value === "string" ? JSON.stringify(value) : JSON.stringify({ one: value.one, other: value.other });
+  return sha256(canonical).slice(0, 12);
+}
+
+/** 读一个词典目录下某个语言的全部区域；读不到就按用法错误报，不静默跳过。 */
+function loadDict(root, dir, lang) {
+  const dict = DICTS.find((entry) => entry.dir === dir);
+  const problems = [];
+  const out = new Map();
+  for (const area of dict.areas) {
+    const path = `${dir}/${lang}/${area}.json`;
+    if (!isFile(absPath(root, path))) {
+      problems.push(`${path}：缺这个文件`);
+      continue;
+    }
+    for (const [key, value] of readDictionary(root, path, problems)) out.set(key, value);
+  }
+  if (problems.length > 0) throw new UsageError(problems.join("；"));
+  return out;
+}
+
+/** en.lock.json：key → 翻译时的中文源哈希。不存在返回 null（status 当空表，check 报缺文件）。 */
+function readLock(root, dir, problems = []) {
+  const path = lockFile(dir);
+  if (!isFile(absPath(root, path))) return null;
+  const raw = readText(absPath(root, path));
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    problems.push(`${path}：JSON 解析失败（${error.message}）`);
+    return {};
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    problems.push(`${path}：顶层必须是对象`);
+    return {};
+  }
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== "string" || !HASH_RE.test(value)) {
+      problems.push(`${path}：${key} 的值要是 12 位十六进制哈希`);
+    }
+  }
+  if (raw !== canonicalJson(parsed)) {
+    problems.push(`${path}：格式要按 key 排序、2 空格缩进、一行一条、文件末尾一个换行`);
+  }
+  return parsed;
+}
+
+function checkLock(root, dict, source, problems) {
+  const path = lockFile(dict.dir);
+  const lock = readLock(root, dict.dir, problems);
+  if (lock === null) {
+    problems.push(`${path}：缺这个文件（跑 node scripts/i18n.mjs stamp 生成）`);
+    return;
+  }
+  for (const key of Object.keys(lock)) {
+    if (!source.has(key)) problems.push(`${path}：key ${key} 在中文词典里没有（中文是源语言）`);
+  }
+}
+
+function writeJson(root, path, value) {
+  const sorted = Object.fromEntries(
+    Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+  writeFileSync(absPath(root, path), canonicalJson(sorted));
+  return Object.keys(sorted).length;
+}
+
+/**
+ * key → 第一个使用点 `path:line`；tray.* 这类没有使用点的 key 不在表里。
+ * 测试文件里的字面量一样会被扫到，但不该当翻译的落点（`where` 要给译员看真实界面位置）。
+ */
+function usageIndex(root) {
+  const index = new Map();
+  const literal = /["'`]([a-z][a-z0-9_]*\.[a-z0-9_]+)["'`]/g;
+  for (const dir of RATCHET_DIRS) {
+    for (const path of listFiles(root, dir)) {
+      if (!isSource(path) || TEST_FILE.test(path)) continue;
+      readText(absPath(root, path))
+        .split("\n")
+        .forEach((line, number) => {
+          for (const match of line.matchAll(literal)) {
+            if (!index.has(match[1])) index.set(match[1], `${path}:${number + 1}`);
+          }
+        });
+    }
+  }
+  return index;
+}
+
+/** export / import / stamp 共用的参数：只认 en，`--area` 必须在 DICTS 名单里。 */
+function parseTranslateArgs(args, { allowStale = false } = {}) {
+  let lang = TARGET_LANG;
+  let area = null;
+  let stale = false;
+  const rest = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--lang") {
+      if (args[i + 1] === undefined) throw new UsageError("--lang 需要一个语言名");
+      lang = args[(i += 1)];
+    } else if (arg.startsWith("--lang=")) {
+      lang = arg.slice("--lang=".length);
+    } else if (arg === "--area") {
+      if (args[i + 1] === undefined) throw new UsageError("--area 需要一个区域名");
+      area = args[(i += 1)];
+    } else if (arg.startsWith("--area=")) {
+      area = arg.slice("--area=".length);
+    } else if (arg === "--stale") {
+      if (!allowStale) throw new UsageError("--stale 只给 export 用");
+      stale = true;
+    } else {
+      rest.push(arg);
+    }
+  }
+  if (lang !== TARGET_LANG) throw new UsageError(`--lang 只支持 ${TARGET_LANG}（中文是源语言，不用翻译）`);
+  if (area !== null && findDictForArea(area) === null) {
+    throw new UsageError(`没有这个区域：${area}（有 ${DICTS.flatMap((dict) => dict.areas).join("、")}）`);
+  }
+  return { lang, area, stale, rest };
+}
+
+/** 导出给译员的 JSONL：一行一个 key，中文源、现有英文、占位符、是否复数、是否短文案、使用点。 */
+function runExport(root, args) {
+  const { area, stale, rest } = parseTranslateArgs(args, { allowStale: true });
+  if (rest.length > 0) throw new UsageError(`export 不认识这些参数：${rest.join(" ")}`);
+  const usage = usageIndex(root);
+  const lines = [];
+  for (const dict of area === null ? DICTS : [findDictForArea(area)]) {
+    const zh = loadDict(root, dict.dir, SOURCE_LANG);
+    const en = loadDict(root, dict.dir, TARGET_LANG);
+    const lock = readLock(root, dict.dir) ?? {};
+    for (const name of area === null ? dict.areas : [area]) {
+      const keys = [...zh.keys()].filter((key) => key.startsWith(`${name}.`)).sort();
+      for (const key of keys) {
+        const zhValue = zh.get(key);
+        const enValue = en.get(key);
+        // --stale：只出「没翻」或「翻了但中文源改过 / 没有 stamp 记录」的条目。
+        if (stale && enValue !== undefined && lock[key] === sourceHash(zhValue)) continue;
+        lines.push(
+          JSON.stringify({
+            key,
+            zh: zhValue,
+            en: enValue ?? null,
+            placeholders: placeholdersOf(zhValue),
+            plural: typeof zhValue !== "string",
+            short: SHORT_KEY.test(key),
+            where: usage.get(key) ?? "",
+          }),
+        );
+      }
+    }
+  }
+  process.stdout.write(lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+  return 0;
+}
+
+/** 英文值与中文源是否匹配：形状、非空、占位符集合。返回 null 表示通过。 */
+function checkTranslatedValue(zhValue, enValue) {
+  const mismatch = () => {
+    const a = placeholdersOf(zhValue);
+    const b = placeholdersOf(enValue);
+    return `占位符和中文不一致（中文 ${a.join(",") || "无"}，英文 ${b.join(",") || "无"}）`;
+  };
+  if (typeof zhValue === "string") {
+    if (typeof enValue !== "string") return "中文是普通文案，英文也要是字符串";
+    if (enValue.trim() === "") return "英文是空的";
+    return placeholdersOf(zhValue).join(",") === placeholdersOf(enValue).join(",") ? null : mismatch();
+  }
+  if (enValue === null || typeof enValue !== "object" || Array.isArray(enValue)) {
+    return '中文是复数对象，英文也要是 {"one": "…", "other": "…"}';
+  }
+  for (const form of Object.keys(enValue)) {
+    if (form !== "one" && form !== "other") return `复数只认 one / other，不认识 ${form}`;
+  }
+  if (typeof enValue.other !== "string") return "复数必须有 other";
+  if (messageTexts(enValue).some((text) => text.trim() === "")) return "英文里有空值";
+  return placeholdersOf(zhValue).join(",") === placeholdersOf(enValue).join(",") ? null : mismatch();
+}
+
+function findSourceKey(sources, key) {
+  for (const [dir, source] of sources) {
+    if (source.has(key)) return { dir, value: source.get(key) };
+  }
+  return null;
+}
+
+/** 写回词典：先整体校验（不改一个字），再按区域合并，最后跑一遍 check。 */
+function runImport(root, args) {
+  if (args.length !== 1) throw new UsageError("import 需要且只需要一个 JSONL 文件（export 的输出）");
+  const file = resolve(args[0]);
+  if (!isFile(file)) throw new UsageError(`文件不存在：${args[0]}`);
+  const sources = new Map();
+  for (const dict of DICTS) sources.set(dict.dir, loadDict(root, dict.dir, SOURCE_LANG));
+
+  const problems = [];
+  const groups = new Map();
+  readText(file)
+    .split("\n")
+    .forEach((line, index) => {
+      const text = line.trim();
+      if (text === "") return;
+      const at = `${args[0]}:${index + 1}`;
+      let record;
+      try {
+        record = JSON.parse(text);
+      } catch (error) {
+        problems.push(`${at}: JSON 解析失败（${error.message}）`);
+        return;
+      }
+      if (record === null || typeof record !== "object" || Array.isArray(record)) {
+        problems.push(`${at}: 每行是一个 JSON 对象`);
+        return;
+      }
+      if (typeof record.key !== "string") {
+        problems.push(`${at}: 缺 key`);
+        return;
+      }
+      const hit = findSourceKey(sources, record.key);
+      if (hit === null) {
+        problems.push(`${at}: ${record.key} 不在中文词典里`);
+        return;
+      }
+      if (record.zh !== undefined && JSON.stringify(record.zh) !== JSON.stringify(hit.value)) {
+        problems.push(`${at}: ${record.key} 的中文源在 export 之后改过，重新 export 再翻`);
+        return;
+      }
+      // en 为 null：还没翻，跳过（不要把空值写进词典）。
+      if (record.en === null || record.en === undefined) return;
+      const verdict = checkTranslatedValue(hit.value, record.en);
+      if (verdict !== null) {
+        problems.push(`${at}: ${record.key}: ${verdict}`);
+        return;
+      }
+      const area = record.key.slice(0, record.key.indexOf("."));
+      const id = `${hit.dir}|${area}`;
+      if (!groups.has(id)) groups.set(id, new Map());
+      groups.get(id).set(record.key, record.en);
+    });
+
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`  - ${problem}`);
+    console.error(`i18n import：${problems.length} 处要改，什么都没写`);
+    return 1;
+  }
+
+  for (const [id, values] of groups) {
+    const [dir, area] = id.split("|");
+    const path = `${dir}/${TARGET_LANG}/${area}.json`;
+    const current = JSON.parse(readText(absPath(root, path)));
+    for (const [key, value] of values) current[key] = value;
+    const count = writeJson(root, path, current);
+    console.log(`i18n: 写入 ${path}（${values.size} 条，共 ${count} 条英文）`);
+  }
+
+  const web = runWebCheck(root);
+  const documents = runCheck(root, []);
+  return web === 0 && documents === 0 ? 0 : 1;
+}
+
+/** 记录「翻译时的中文源哈希」：只给已经有英文的 key 上锁。 */
+function runStamp(root, args) {
+  const { area, rest } = parseTranslateArgs(args);
+  if (rest.length > 0) throw new UsageError(`stamp 不认识这些参数：${rest.join(" ")}`);
+  for (const dict of area === null ? DICTS : [findDictForArea(area)]) {
+    const zh = loadDict(root, dict.dir, SOURCE_LANG);
+    const en = loadDict(root, dict.dir, TARGET_LANG);
+    const lock = readLock(root, dict.dir) ?? {};
+    const next = {};
+    for (const [key, hash] of Object.entries(lock)) {
+      if (!zh.has(key)) continue;
+      if (area !== null && key.startsWith(`${area}.`)) continue;
+      next[key] = hash;
+    }
+    for (const key of zh.keys()) {
+      if (area !== null && !key.startsWith(`${area}.`)) continue;
+      if (!en.has(key)) continue;
+      next[key] = sourceHash(zh.get(key));
+    }
+    const count = writeJson(root, lockFile(dict.dir), next);
+    console.log(`i18n: 写入 ${lockFile(dict.dir)}（${count} 个 key）`);
+  }
+  return 0;
+}
+
+/** status 的词典部分：过期 = lock 有记录但哈希不符；未审 = 有英文但没 lock 记录。 */
+function dictionaryStatus(root) {
+  const lines = [];
+  const problems = [];
+  for (const dict of DICTS) {
+    const zh = loadDict(root, dict.dir, SOURCE_LANG);
+    const en = loadDict(root, dict.dir, TARGET_LANG);
+    const lock = readLock(root, dict.dir, problems) ?? {};
+    let fresh = 0;
+    let stale = 0;
+    let unreviewed = 0;
+    let missing = 0;
+    for (const key of zh.keys()) {
+      if (!en.has(key)) {
+        missing += 1;
+        continue;
+      }
+      if (lock[key] === undefined) {
+        unreviewed += 1;
+        problems.push(`未审：${key}（有英文但没有 stamp 记录；确认译文后跑 node scripts/i18n.mjs stamp）`);
+        continue;
+      }
+      if (lock[key] !== sourceHash(zh.get(key))) {
+        stale += 1;
+        const area = key.slice(0, key.indexOf("."));
+        problems.push(
+          `过期：${key}（中文源在翻译后改过；node scripts/i18n.mjs export --lang en --area ${area} --stale 重新导出）`,
+        );
+        continue;
+      }
+      fresh += 1;
+    }
+    lines.push(
+      `词典 ${dict.dir}：${en.size} 条已译（${fresh} 最新，${stale} 过期，${unreviewed} 未审），${missing} 条未翻译`,
+    );
+  }
+  return { lines, problems };
+}
+
 // ── 棘轮 ───────────────────────────────────────────────────────────────
 
-function checkRatchet(problems) {
-  const files = ratchetFiles();
+function checkRatchet(root, problems) {
+  const files = ratchetFiles(root);
   const pending = new Map(PENDING);
   const pendingToLocale = new Map(PENDING_TO_LOCALE);
 
@@ -915,7 +1287,7 @@ function checkRatchet(problems) {
   }
 
   for (const path of files) {
-    const source = readFileSync(join(REPO_ROOT, path), "utf8");
+    const source = readFileSync(absPath(root, path), "utf8");
     const han = hanLines(maskComments(source));
     const owner = pending.get(path);
     if (owner === undefined) {
@@ -950,10 +1322,10 @@ function dictDirFor(path) {
   return (dict ?? DICTS[0]).dir;
 }
 
-function ratchetFiles() {
+function ratchetFiles(root) {
   const out = [];
   for (const dir of RATCHET_DIRS) {
-    for (const path of listFiles(dir)) {
+    for (const path of listFiles(root, dir)) {
       if (path.includes("/i18n/") || !isSource(path)) continue;
       if (path.endsWith(".test.ts") || path.endsWith(".test.tsx")) continue;
       out.push(path);
@@ -982,10 +1354,10 @@ function noArgToLocaleLines(code) {
 
 // ── 网页骨架 ───────────────────────────────────────────────────────────
 
-function checkIndexHtml(problems) {
+function checkIndexHtml(root, problems) {
   let html;
   try {
-    html = readFileSync(join(REPO_ROOT, INDEX_HTML), "utf8");
+    html = readFileSync(absPath(root, INDEX_HTML), "utf8");
   } catch {
     problems.push(`${INDEX_HTML}：读不到这个文件`);
     return;
@@ -1002,12 +1374,12 @@ function isSource(path) {
 }
 
 /** 递归列出 `dir` 下的文件，返回相对仓库根的路径（`/` 分隔），按字典序。 */
-function listFiles(dir) {
+function listFiles(root, dir) {
   const out = [];
   const walk = (rel) => {
     let entries;
     try {
-      entries = readdirSync(join(REPO_ROOT, rel), { withFileTypes: true });
+      entries = readdirSync(absPath(root, rel), { withFileTypes: true });
     } catch {
       return;
     }
@@ -1027,12 +1399,15 @@ function main(argv) {
     const { root, rest } = parseArgs(args);
     if (command === "check") {
       // --root 指向别处时（演示、临时样例）只查那个目录里的文档，前端总是查本仓库。
-      const web = root === REPO_ROOT ? runWebCheck() : 0;
+      const web = root === REPO_ROOT ? runWebCheck(root) : 0;
       const documents = runCheck(root, rest);
       return web === 0 && documents === 0 ? 0 : 1;
     }
     if (command === "status") return runStatus(root, rest);
     if (command === "literal-diff") return runLiteralDiff(root, rest);
+    if (command === "export") return runExport(root, rest);
+    if (command === "import") return runImport(root, rest);
+    if (command === "stamp") return runStamp(root, rest);
     console.log(USAGE);
     return 2;
   } catch (error) {

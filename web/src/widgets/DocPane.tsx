@@ -9,15 +9,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
-import { HttpError, explain } from "../api/client";
+import { HttpError, explain, type Deferred, type Explained } from "../api/client";
 import { api } from "../api/endpoints";
 import type { Doc } from "../api/types";
 import { createEditor, lineSeparatorOf } from "../editor/markdown";
-import { useT } from "../i18n/I18nProvider";
+import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
 import { useDirty } from "./dirty";
+import { FailureText } from "./Failure";
 import { registerDocSaver } from "./docSave";
 
 export interface DocPaneProps {
@@ -54,13 +55,12 @@ const TEXT = {
   },
 } as const;
 
-interface Failure {
-  message: string;
-  hint: string;
-}
+/** 「出了什么问题 + 下一步」，`hintLang` 决定 hint 那段文字标哪种语言。 */
+type Failure = Explained;
 
 export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps) {
   const t = useT();
+  const lang = useLang();
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const text = TEXT[kind];
@@ -68,8 +68,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [buf, setBuf] = useState("");
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [msg, setMsg] = useState<Failure | null>(null);
+  const [loadError, setLoadError] = useState<Deferred | null>(null);
+  const [msg, setMsg] = useState<Deferred | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<Failure | null>(null);
   const [diff, setDiff] = useState<{ latest: string } | null>(null);
@@ -89,6 +89,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     aria: t(text.ariaKey),
     placeholder: t(text.placeholderKey),
   };
+  // 载入只跟文档本身（kind / staff）走，不跟界面语言走：`t` 进 `load` 的依赖会让切语言时
+  // 重新拉取磁盘正文，覆盖缓冲区并重建编辑器（未保存的编辑与撤销栈一起丢掉）。
 
   const dirty = doc !== null && buf !== doc.text;
   useDirty(`document:${kind}:${staff}`, title, dirty);
@@ -123,15 +125,10 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setLoadError(null);
       return true;
     } catch (err) {
-      const info = explain(err);
-      setLoadError(
-        info.hint === ""
-          ? info.message
-          : t("common.error_with_hint", { message: info.message, hint: info.hint }),
-      );
+      setLoadError({ err });
       return false;
     }
-  }, [fetchLatest, applyFresh, t]);
+  }, [fetchLatest, applyFresh]);
 
   useEffect(() => {
     void load();
@@ -178,15 +175,15 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setConflict({ message: err.message, hint: err.hint });
+        setConflict(explain(err, t, lang));
       } else {
-        setMsg(explain(err));
+        setMsg({ err });
       }
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [applySaved, kind, onChanged, staff, t, text.savedKey, toast]);
+  }, [applySaved, kind, lang, onChanged, staff, t, text.savedKey, toast]);
 
   const saveRef = useRef(save);
   useEffect(() => {
@@ -237,8 +234,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff({ latest: latest.doc.text });
       setConflict(null);
     } catch (err) {
-      const info = explain(err);
-      setMsg(info);
+      setMsg({ err });
     }
   };
 
@@ -258,7 +254,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       setDiff(null);
       await saveRef.current();
     } catch (err) {
-      setMsg(explain(err));
+      setMsg({ err });
     }
   };
 
@@ -279,9 +275,9 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setConflict({ message: err.message, hint: err.hint });
+        setConflict(explain(err, t, lang));
       } else {
-        setMsg(explain(err));
+        setMsg({ err });
       }
     }
   };
@@ -289,7 +285,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   if (loadError !== null) {
     return (
       <div className="doc-pane">
-        <p className="finding err">{loadError}</p>
+        <FailureText failure={loadError} />
       </div>
     );
   }
@@ -307,7 +303,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     failure.hint === "" ? null : (
       <p className="finding hint">
         {t("common.hint_label")}
-        {failure.hint}
+        <span lang={failure.hintLang}>{failure.hint}</span>
       </p>
     );
 
@@ -339,12 +335,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
         </button>
       </div>
       <div id={active ? "doc-msg" : undefined}>
-        {msg !== null ? (
-          <>
-            <p className="finding err">{msg.message}</p>
-            {hintNode(msg)}
-          </>
-        ) : null}
+        {msg === null ? null : <FailureText failure={msg} />}
       </div>
       <div className="cm-host" ref={hostRef} data-kind={kind} />
 

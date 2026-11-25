@@ -7,7 +7,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
-import { detect, translate } from "./i18n/core";
+import { detect } from "./i18n/core";
+import { translate } from "./i18n/messages";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import "./app.css";
 

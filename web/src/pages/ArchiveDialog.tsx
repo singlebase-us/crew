@@ -7,10 +7,10 @@
 // 提交前先过一遍全局未保存检查（`widgets/dirty`）：别把正在编辑、还没保存的交接丢掉。
 
 import { useState } from "react";
-import { explain } from "../api/client";
+import { explain, type Explained } from "../api/client";
 import { api } from "../api/endpoints";
 import { Modal } from "../shell/Dialog";
-import { useT } from "../i18n/I18nProvider";
+import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { confirmDiscard } from "../widgets/dirty";
 
@@ -23,9 +23,10 @@ export interface ArchiveDialogProps {
 
 export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps) {
   const t = useT();
+  const lang = useLang();
   const notify = useToast();
   const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<{ message: string; hint: string } | null>(null);
+  const [error, setError] = useState<Explained | null>(null);
   const [pending, setPending] = useState(false);
 
   const submit = async () => {
@@ -39,8 +40,7 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
       notify({ text: t("dialogs.archive_done_toast", { path: data.archived_to }) });
       onArchived(data.archived_to);
     } catch (err) {
-      const { message, hint } = explain(err, t);
-      setError({ message, hint });
+      setError(explain(err, t, lang));
       setPending(false);
     }
   };
@@ -84,7 +84,7 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
             {error.hint ? (
               <div className="hint">
                 {t("common.hint_label")}
-                <span lang="en">{error.hint}</span>
+                <span lang={error.hintLang}>{error.hint}</span>
               </div>
             ) : null}
           </div>

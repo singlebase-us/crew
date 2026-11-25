@@ -1,25 +1,8 @@
 // 前端 i18n 的核心：语言检测、查词、复数、日期格式（proposal §3.3）。
 //
-// 这里不碰 DOM、不引依赖，所以 `node --test` 能直接跑 core.test.ts；写 cookie、改
-// `<html lang>` 和 `document.title` 在 I18nProvider.tsx 与 main.tsx 里。
-//
-// 词典按「区域.键」扁平合并，中文是源语言：英文缺的 key 回退到中文（proposal §3.3
-// 「回退」），所以 W1–W3 分头抽文案时不会互相阻塞。
-
-import commonZh from "./zh-CN/common.json" with { type: "json" };
-import dialogsZh from "./zh-CN/dialogs.json" with { type: "json" };
-import docsZh from "./zh-CN/docs.json" with { type: "json" };
-import flowZh from "./zh-CN/flow.json" with { type: "json" };
-import memoryZh from "./zh-CN/memory.json" with { type: "json" };
-import shellZh from "./zh-CN/shell.json" with { type: "json" };
-import staffZh from "./zh-CN/staff.json" with { type: "json" };
-import commonEn from "./en/common.json" with { type: "json" };
-import dialogsEn from "./en/dialogs.json" with { type: "json" };
-import docsEn from "./en/docs.json" with { type: "json" };
-import flowEn from "./en/flow.json" with { type: "json" };
-import memoryEn from "./en/memory.json" with { type: "json" };
-import shellEn from "./en/shell.json" with { type: "json" };
-import staffEn from "./en/staff.json" with { type: "json" };
+// 这里不碰 DOM、不引依赖、不认识任何一本词典，所以 `node --test` 能直接跑 core.test.ts，
+// 桌面选择页也能只引这一份（网页词典在 messages.ts）。写 cookie、改 `<html lang>` 和
+// `document.title` 在 I18nProvider.tsx 与 main.tsx 里。
 
 export type Lang = "zh-CN" | "en";
 
@@ -44,39 +27,6 @@ export type Dict = Readonly<Record<string, Message>>;
 
 /** `t()` 的插值参数，对应文案里的 `{name}`。 */
 export type Params = Readonly<Record<string, string | number>>;
-
-const zhCN = {
-  ...commonZh,
-  ...dialogsZh,
-  ...docsZh,
-  ...flowZh,
-  ...memoryZh,
-  ...shellZh,
-  ...staffZh,
-};
-
-/** 所有 key 的联合类型：`t()` 的参数类型，拼错的 key 由 tsc 报错。 */
-export type Key = keyof typeof zhCN;
-
-const zhDict: Dict = zhCN;
-
-// W5 之前英文允许只翻了一部分（`Partial`），缺的 key 回退到中文；W5 收紧成 `Record`。
-// 这里写成 `Partial<Record<Key, …>>` 还有个作用：英文词典里出现中文没有的 key 时 tsc 报错。
-const enDict: Partial<Record<Key, Message>> = {
-  ...commonEn,
-  ...dialogsEn,
-  ...docsEn,
-  ...flowEn,
-  ...memoryEn,
-  ...shellEn,
-  ...staffEn,
-};
-
-/** 语言名到词典。新增语言时这里和 `Lang` 一起改。 */
-const DICTS: Readonly<Record<Lang, Readonly<Partial<Record<Key, Message>>>>> = {
-  "zh-CN": zhDict,
-  en: enDict,
-};
 
 export function isLang(value: string | null | undefined): value is Lang {
   return value === "zh-CN" || value === "en";
@@ -154,16 +104,6 @@ export function fillText(text: string, params?: Params): string {
   });
 }
 
-function render(value: Message, lang: Lang, params?: Params): string {
-  const text = typeof value === "string" ? value : selectPlural(value, lang, readN(params));
-  return fillText(text, params);
-}
-
-function readN(params?: Params): number | undefined {
-  const n = params?.["n"];
-  return typeof n === "number" ? n : undefined;
-}
-
 /**
  * 查词：先当前语言，再源语言；都没有返回 `undefined`。
  * 词典是参数而不是模块常量，这样「回退」能单独测（W1–W5 的词典缺 key 时行为不变）。
@@ -174,13 +114,6 @@ export function pickMessage(
   key: string,
 ): Message | undefined {
   return dicts[lang][key] ?? dicts[SOURCE_LANG][key];
-}
-
-/** 查词并填参数。词典里都没有就返回 key 本身（一眼看出哪里漏了）。 */
-export function translate(lang: Lang, key: Key, params?: Params): string {
-  const value = pickMessage(DICTS, lang, key);
-  if (value === undefined) return key;
-  return render(value, lang, params);
 }
 
 /**

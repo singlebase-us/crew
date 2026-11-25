@@ -3,8 +3,9 @@
 // 折叠状态存在 localStorage（`crew-inst-collapsed`），和原实现一致：刷新页面不丢。
 
 import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
+import { describe, type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
-import { useT } from "../i18n/I18nProvider";
+import { useLang, useT } from "../i18n/I18nProvider";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
 
@@ -51,7 +52,8 @@ function staffOfInstance(terminal: HcTerminal, staffNames: string[]): string | n
 
 export interface InstancesProps {
   instances: Instances | null;
-  error: string | null;
+  /** 失败存的是原始错误，渲染时才按当前语言展开。 */
+  error: Deferred | null;
   staffNames: string[];
   selected: string | null;
   onSelect: (name: string) => void;
@@ -59,6 +61,7 @@ export interface InstancesProps {
 
 export function InstancesPane({ instances, error, staffNames, selected, onSelect }: InstancesProps) {
   const t = useT();
+  const lang = useLang();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
 
   const toggle = useCallback((key: string) => {
@@ -196,14 +199,16 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
         {instances ? t("shell.on_duty_head", { n: list.length }) : t("shell.on_duty_head_plain")}
       </div>
       <div id="instances">
-        {error ? <div className="note">{`▲ ${error}`}</div> : null}
-        {!error && instances && list.length === 0 ? (
+        {error === null ? null : (
+          <div className="note">{`▲ ${describe(error, t, lang)}`}</div>
+        )}
+        {error === null && instances && list.length === 0 ? (
           <div className="note">{t("shell.no_instances")}</div>
         ) : null}
-        {!error && instances && tree === undefined
+        {error === null && instances && tree === undefined
           ? list.map((terminal) => instanceRow(terminal, 0, null))
           : null}
-        {!error && instances && tree !== undefined
+        {error === null && instances && tree !== undefined
           ? tree.length === 1 && tree[0]?.parent === null
             ? (tree[0]?.children ?? []).map((node) => renderNode(node, 0))
             : tree.map(groupHeader)
