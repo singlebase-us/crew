@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.4.5
+version: 2.4.6
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -212,6 +212,7 @@ git branch -d <分支>             # 只用 -d；未合并的分支不删，问�
 
 ```sh
 crew mem <staff> list --all       # 全部条目（含过期的、其他项目的）
+crew mem <staff> search <词>... [--all]   # 按关键词找条目（多词是 AND）；--all 连已退役、已撤销的一起搜
 crew mem <staff> log              # 改动日志
 crew mem <staff> update <id> "<新文本>"
 crew mem <staff> retire <id>
@@ -220,6 +221,7 @@ crew mem <staff> add "<一句话>" [--project <路径>] [--until YYYY-MM-DD] [--
 ```
 
 - 只留长期有用、能改变以后做法的事实；一次性进度、过期、重复的 retire 或合并。只对某个项目成立的加 `--project`。
+- 先 `search` 再 `add`：要记的事情先按关键词搜一遍（`--all` 连退役的一起看），已经有同类条目就 `update` 它，别再加一条重复的。
 - 项目约定转成项目 `AGENTS.md` 改动、能自动检查的转成 lint / 测试任务，都委派给成员；它们不进个人记忆。
 - 改了某员工的记忆而它有在岗实例时，实例看不到；与它当前工作相关就 `hc send` 告诉它（§4.1）。
 - 身份由环境变量 `CREW_STAFF` 决定：你如果是经 `crew run` 启动的员工，只能改自己的记忆。改别的员工的记忆时，`hc send` 让该员工自己改，或把建议交给用户执行；不要通过去掉 `CREW_STAFF` 绕过检查。`pinned` 条目只有人能改。

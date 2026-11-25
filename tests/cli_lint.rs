@@ -440,3 +440,123 @@ fn mcp_configs_with_tokens_not_scanned() {
     assert_eq!(out.stdout, "lint ok\n");
     assert_eq!(out.stderr, "");
 }
+
+/// 提示级问题：值得一看，但 `crew lint` 仍然 exit 0，stdout 也不变。
+fn assert_hint(out: &common::RunOutput) -> &str {
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n", "提示不该改 stdout\n{}", out.stderr);
+    assert!(
+        out.stderr.contains("note: staff/fe-dev/memory.toml: "),
+        "提示应以 note: 开头并给出路径\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("; hint: "),
+        "提示也要给下一步\n{}",
+        out.stderr
+    );
+    &out.stderr
+}
+
+#[test]
+fn hints_near_duplicate_entries() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let mut memory = String::new();
+    memory.push_str(&entry("0001", "用 command ls 绕过 lsd 别名"));
+    memory.push_str(&entry("0002", "用 command  LS 绕过 lsd 别名。"));
+    sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    assert!(
+        stderr.contains("memory 0001 and 0002 have the same text"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn hints_entry_contained_in_another() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let mut memory = String::new();
+    memory.push_str(&entry("0001", "zsh 的 ls 别名成不存在的 lsd"));
+    memory.push_str(&entry(
+        "0002",
+        "zsh 的 ls 别名成不存在的 lsd，脚本里用 command ls",
+    ));
+    sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    assert!(
+        stderr.contains("memory 0001 is contained in memory 0002"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn hints_short_entry_mentioned_in_longer_one_is_not_a_duplicate() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let mut memory = String::new();
+    memory.push_str(&entry("0001", "ls"));
+    memory.push_str(&entry(
+        "0002",
+        "zsh 的 ls 别名成不存在的 lsd，脚本里一律用 command ls",
+    ));
+    sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
+
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stderr, "", "只是提到同一个词不算重复");
+}
+
+#[test]
+fn hints_expired_entry() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        "[[entry]]\nid = \"0001\"\ntext = \"临时：这次部署用 8080 端口\"\ncreated = 2026-11-20\nuntil = 2026-11-01\n\n",
+    );
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    assert!(
+        stderr.contains("memory 0001 expired on 2026-11-01 but is still in memory.toml"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("crew mem fe-dev retire 0001"), "{stderr}");
+}
+
+#[test]
+fn hints_quota_at_ninety_percent() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let mut memory = String::new();
+    for i in 0..36 {
+        memory.push_str(&entry(&format!("{i:04x}"), &format!("经验 {i}")));
+    }
+    sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    assert!(stderr.contains("memory uses 90% of the quota"), "{stderr}");
+    assert!(stderr.contains("(36/40 entries"), "{stderr}");
+}
+
+#[test]
+fn hints_stay_out_of_json_stdout() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let mut memory = String::new();
+    memory.push_str(&entry("0001", "重复的一条"));
+    memory.push_str(&entry("0002", "重复的一条"));
+    sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
+
+    let out = sb.run(&["lint", "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json(), serde_json::json!([]));
+    assert!(out.stderr.contains("note: "), "{}", out.stderr);
+}

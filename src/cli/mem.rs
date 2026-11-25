@@ -1,11 +1,12 @@
-//! `crew mem <staff> …`：记忆的查看、写入、撤销与日志。业务规则全部在库里
-//! （`crew::memory`、`crew::memory::log`），这里只做参数 → 库调用 → 输出。
+//! `crew mem <staff> …`：记忆的查看、检索、写入、撤销与日志。业务规则全部在库里
+//! （`crew::memory`、`crew::memory::log`、`crew::memory::search`），这里只做参数 → 库调用 → 输出。
 
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
 use crew::memory::log::{self as memlog, Actor, Applied, Log};
+use crew::memory::search::{self as memsearch, Hit, Status};
 use crew::memory::{self, Entry, Memory, NewEntry};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,18 @@ enum MemAction {
     /// List memory entries injected in the current project (--all for every entry)
     List {
         /// Include expired entries and entries of other projects
+        #[arg(long)]
+        all: bool,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search entry text; every word must appear (case-insensitive substring)
+    Search {
+        /// Words to look for; all of them must appear in the text
+        #[arg(required = true, value_name = "WORD")]
+        words: Vec<String>,
+        /// Also search entries that were retired or undone, showing their status
         #[arg(long)]
         all: bool,
         /// Print machine-readable JSON
@@ -78,6 +91,25 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
             let project = current_project()?;
             let memory = Memory::load(&paths.memory_toml())?;
             list(&memory, &project, all, json)
+        }
+        MemAction::Search { words, all, json } => {
+            if words.iter().any(|word| word.trim().is_empty()) {
+                return Err(crew::Error::invalid(
+                    "search word cannot be empty",
+                    "pass at least one non-empty word, e.g. crew mem fe-dev search zsh alias",
+                ));
+            }
+            let memory = Memory::load(&paths.memory_toml())?;
+            let log = Log::load(&paths.memory_log())?;
+            if all {
+                for line in &log.bad_lines {
+                    eprintln!(
+                        "crew: {} line {line} cannot be parsed; skipped",
+                        paths.memory_log().display()
+                    );
+                }
+            }
+            show_search(&memsearch::search(&memory, &log, &words, all), json)
         }
         MemAction::Log { json, n } => {
             let log = Log::load(&paths.memory_log())?;
@@ -216,6 +248,24 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
             println!("{}\t{}", e.id, e.text);
         } else {
             println!("{}\t{}\t（{}）", e.id, e.text, tags.join("，"));
+        }
+    }
+    Ok(())
+}
+
+fn show_search(hits: &[Hit], json: bool) -> crew::Result<()> {
+    if json {
+        return print_json(&crew::view::memory_search_json(hits));
+    }
+    for hit in hits {
+        match hit.status {
+            Status::Active => println!("{}\t{}", hit.entry.id, hit.entry.text),
+            status => println!(
+                "{}\t{}\t({})",
+                hit.entry.id,
+                hit.entry.text,
+                status.as_str()
+            ),
         }
     }
     Ok(())

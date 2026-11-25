@@ -9,7 +9,7 @@ use crate::config::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::secrets;
-use crate::memory::Memory;
+use crate::memory::{self, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS};
 use crate::staff::profile::Profile;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -44,6 +44,135 @@ impl Finding {
     pub fn render(&self) -> String {
         format!("{}: {}; hint: {}", self.path, self.message, self.hint)
     }
+}
+
+/// 提示级问题（2026-11-26 增补）：值得一看，但不阻断，也不改变 `crew lint` 的退出码。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hint {
+    /// 相对 `CREW_HOME` 的路径，与 [`Finding::path`] 同一个写法。
+    pub path: String,
+    pub message: String,
+    pub hint: String,
+}
+
+impl Hint {
+    fn new(path: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Hint {
+            path: path.into(),
+            message: message.into(),
+            hint: hint.into(),
+        }
+    }
+
+    /// 一行一条，`note: ` 前缀把提示和问题分开。
+    pub fn render(&self) -> String {
+        format!("note: {}: {}; hint: {}", self.path, self.message, self.hint)
+    }
+}
+
+/// 额度用到这个百分比就提示（整数，不含小数）。
+const QUOTA_HINT_PERCENT: usize = 90;
+
+/// 全部提示级检查。读不了、解析不了的文件由 [`check`] 报，这里跳过。
+pub fn hints(home: &CrewHome) -> Result<Vec<Hint>> {
+    let mut hints = Vec::new();
+    for dir in home.staff_dir_names()? {
+        let Ok(staff) = StaffName::parse(&dir) else {
+            continue;
+        };
+        memory_hints(home, &staff, &mut hints);
+    }
+    Ok(hints)
+}
+
+fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
+    let path = home.staff(staff).memory_toml();
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(memory) = Memory::parse(&text) else {
+        return;
+    };
+    let address = relative(home, &path);
+    let today = memory::today();
+
+    let forms: Vec<String> = memory
+        .entries
+        .iter()
+        .map(|entry| normalize(&entry.text))
+        .collect();
+    for (i, a) in memory.entries.iter().enumerate() {
+        for (j, b) in memory.entries.iter().enumerate().skip(i + 1) {
+            let (x, y) = (&forms[i], &forms[j]);
+            if x.is_empty() || y.is_empty() {
+                continue;
+            }
+            let same = x == y;
+            let (x_chars, y_chars) = (x.chars().count(), y.chars().count());
+            let (shorter, longer) = if x_chars <= y_chars { (x, y) } else { (y, x) };
+            // 包含关系不算重复，除非短的那条也有长的那条一半以上的字数：
+            // 更短的多半只是提到同一个词，不是同一件事。
+            let overlap = longer.contains(shorter.as_str())
+                && shorter.chars().count() * 2 >= longer.chars().count();
+            if !same && !overlap {
+                continue;
+            }
+            let message = if same {
+                format!(
+                    "memory {} and {} have the same text after normalization",
+                    a.id, b.id
+                )
+            } else if x_chars <= y_chars {
+                format!("memory {} is contained in memory {}", a.id, b.id)
+            } else {
+                format!("memory {} is contained in memory {}", b.id, a.id)
+            };
+            out.push(Hint::new(
+                address.clone(),
+                message,
+                format!("keep one of them and retire the rest with crew mem {staff} retire <id>"),
+            ));
+        }
+    }
+
+    for entry in &memory.entries {
+        let Some(until) = entry.until.filter(|_| entry.expired(today)) else {
+            continue;
+        };
+        out.push(Hint::new(
+            address.clone(),
+            format!("memory {} expired on {until} but is still in memory.toml", entry.id),
+            format!(
+                "retire it with crew mem {staff} retire {} if it no longer changes what you do, or drop `until` to keep it",
+                entry.id
+            ),
+        ));
+    }
+
+    let quota = memory.quota();
+    if !quota.over() {
+        let percent = (quota.entries * 100 / MAX_ENTRIES).max(quota.chars * 100 / TOTAL_MAX_CHARS);
+        if percent >= QUOTA_HINT_PERCENT {
+            out.push(Hint::new(
+                address,
+                format!(
+                    "memory uses {percent}% of the quota ({}/{} entries, {}/{} characters)",
+                    quota.entries, MAX_ENTRIES, quota.chars, TOTAL_MAX_CHARS
+                ),
+                format!(
+                    "retire entries that no longer change what you do; crew mem {staff} list --all shows them all"
+                ),
+            ));
+        }
+    }
+}
+
+/// 规范化：去掉空白和标点、按 Unicode 小写，用来判断两条记忆是不是在说同一件事。
+fn normalize(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// 检查整个数据目录。文件级问题放进返回值，只有连目录都读不了时才返回 `Err`。

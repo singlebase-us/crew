@@ -102,6 +102,7 @@ fn scripted_session() {
     for expected in [
         "crew_profile",
         "crew_mem_list",
+        "crew_mem_search",
         "crew_mem_add",
         "crew_mem_update",
         "crew_mem_retire",
@@ -275,4 +276,53 @@ fn initialize_accepts_unknown_client_fields() {
     assert_eq!(responses.len(), 1);
     assert!(responses[0].get("error").is_none(), "{}", responses[0]);
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
+}
+
+#[test]
+fn mem_search_tool_only_sees_own_memory() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    write_file(
+        &sb.crew_home().join("staff/fe-dev/memory.toml"),
+        "[[entry]]\nid = \"0001\"\ntext = \"zsh 的 ls 别名成 lsd\"\ncreated = 2026-11-20\n\n\
+         [[entry]]\nid = \"0002\"\ntext = \"Rust 用 cargo fmt\"\ncreated = 2026-11-20\n",
+    );
+
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            tool_call(2, "crew_mem_search", json!({ "words": ["ZSH"] })),
+            tool_call(
+                3,
+                "crew_mem_search",
+                json!({ "words": ["cargo"], "all": true }),
+            ),
+            tool_call(4, "crew_mem_search", json!({ "words": ["nope"] })),
+            tool_call(
+                5,
+                "crew_mem_search",
+                json!({ "words": ["zsh"], "staff": "be-dev" }),
+            ),
+        ],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+
+    let hits: Value = serde_json::from_str(result_text(&responses[1])).unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1, "{hits}");
+    assert_eq!(hits[0]["id"], "0001");
+    assert_eq!(hits[0]["status"], "active");
+
+    let hits: Value = serde_json::from_str(result_text(&responses[2])).unwrap();
+    assert_eq!(hits[0]["id"], "0002");
+
+    let hits: Value = serde_json::from_str(result_text(&responses[3])).unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 0, "{hits}");
+
+    // 不接受 staff 参数：只能搜自己。
+    assert_eq!(responses[4]["result"]["isError"], true);
+    let text = result_text(&responses[4]);
+    assert!(text.contains("\nhint: "), "{text}");
 }

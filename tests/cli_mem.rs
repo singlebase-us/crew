@@ -356,3 +356,157 @@ fn credential_refused_without_echo() {
     assert!(!out.stderr.contains("sk-FAKE"), "{}", out.stderr);
     assert_eq!(memory_log(&sb), "");
 }
+
+/// 三行文本都不同的条目，用于检索测试。
+fn seed_search(sb: &Sandbox) {
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        "[[entry]]\nid = \"0001\"\ntext = \"zsh 的 ls 别名成 lsd\"\ncreated = 2026-11-20\n\n\
+         [[entry]]\nid = \"0002\"\ntext = \"Rust 用 cargo fmt\"\ncreated = 2026-11-20\n\n\
+         [[entry]]\nid = \"0003\"\ntext = \"Zsh 的 prompt 配置\"\ncreated = 2026-11-20\n",
+    );
+}
+
+#[test]
+fn search_matches_substring_case_insensitively() {
+    let sb = sandbox();
+    seed_search(&sb);
+
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        "0001\tzsh 的 ls 别名成 lsd\n0003\tZsh 的 prompt 配置\n"
+    );
+    assert_eq!(out.stderr, "");
+
+    // 子串也算命中。
+    let out = sb.run(&["mem", "fe-dev", "search", "CARGO"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "0002\tRust 用 cargo fmt\n");
+}
+
+#[test]
+fn search_requires_every_word() {
+    let sb = sandbox();
+    seed_search(&sb);
+
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh", "prompt"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "0003\tZsh 的 prompt 配置\n");
+
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh", "cargo"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "", "多个词是 AND");
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh", "cargo", "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json(), serde_json::json!([]));
+}
+
+#[test]
+fn search_json_shape() {
+    let sb = sandbox();
+    seed_search(&sb);
+
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh", "--json"]);
+    out.assert_code(0);
+    let rows = out.json();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let mut keys: Vec<&str> = rows[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "created", "id", "pinned", "project", "source", "status", "text", "until"
+        ]
+    );
+    assert_eq!(rows[0]["id"], "0001");
+    assert_eq!(rows[0]["status"], "active");
+    assert_eq!(rows[0]["created"], "2026-11-20");
+}
+
+#[test]
+fn search_all_adds_retired_and_undone_entries() {
+    let sb = sandbox();
+    op_id(&sb.run(&["mem", "fe-dev", "add", "zsh 的 ls 别名成 lsd"]));
+    op_id(&sb.run(&["mem", "fe-dev", "add", "临时记的一条"]));
+    let add_old = op_id(&sb.run(&["mem", "fe-dev", "add", "zsh 别名的旧写法"]));
+
+    let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
+    let ids: Vec<String> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 3, "{rows}");
+    op_id(&sb.run(&["mem", "fe-dev", "retire", &ids[1]]));
+    op_id(&sb.run(&["mem", "fe-dev", "undo", &add_old]));
+
+    // 默认只搜还在文件里的条目。
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, format!("{}\tzsh 的 ls 别名成 lsd\n", ids[0]));
+
+    let out = sb.run(&["mem", "fe-dev", "search", "zsh", "--all"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        format!(
+            "{}\tzsh 的 ls 别名成 lsd\n{}\tzsh 别名的旧写法\t(undone)\n",
+            ids[0], ids[2]
+        )
+    );
+
+    let out = sb.run(&["mem", "fe-dev", "search", "临时"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "");
+
+    let out = sb.run(&["mem", "fe-dev", "search", "临时", "--all"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, format!("{}\t临时记的一条\t(retired)\n", ids[1]));
+
+    let out = sb.run(&["mem", "fe-dev", "search", "临时", "--all", "--json"]);
+    out.assert_code(0);
+    let rows = out.json();
+    assert_eq!(rows[0]["status"], "retired");
+    assert_eq!(rows[0]["text"], "临时记的一条");
+}
+
+#[test]
+fn search_only_reads() {
+    let sb = sandbox();
+    seed_search(&sb);
+    let before = (memory_toml(&sb), memory_log(&sb));
+
+    sb.run(&["mem", "fe-dev", "search", "zsh", "--all"])
+        .assert_code(0);
+
+    assert_eq!((memory_toml(&sb), memory_log(&sb)), before);
+}
+
+#[test]
+fn search_unknown_staff_exits_1_with_hint() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "ghost", "search", "x"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("crew staff"), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+}
+
+#[test]
+fn search_needs_a_word() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "fe-dev", "search"]);
+    out.assert_code(2);
+
+    let out = sb.run(&["mem", "fe-dev", "search", ""]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("empty"), "{}", out.stderr);
+}
