@@ -39,6 +39,9 @@ const WRITE_APIS: &[&str] = &[
     "OpenOptions",
 ];
 
+/// 外壳（CLI、MCP、serve）：只解析参数 → 调库 → 序列化，不拿 `StaffLock`，锁由库的写入函数自己拿。
+const SHELLS: &[&str] = &["main.rs", "cli/", "mcp/", "serve/"];
+
 /// agent 参数名只能出现在这里。
 const AGENT_HOME: &str = "agent/";
 
@@ -213,6 +216,12 @@ fn spawn_outside_allowlist(sources: &[Source]) -> Vec<String> {
 
 fn write_outside_fsutil(sources: &[Source]) -> Vec<String> {
     violations(sources, WRITE_APIS, |rel| rel == WRITE_HOME)
+}
+
+fn staff_lock_in_shells(sources: &[Source]) -> Vec<String> {
+    violations(sources, &["StaffLock"], |rel| {
+        !SHELLS.iter().any(|shell| rel.starts_with(shell))
+    })
 }
 
 fn agent_args_outside_agent(sources: &[Source]) -> Vec<String> {
@@ -417,6 +426,16 @@ fn agent_arg_names_stay_in_agent() {
 }
 
 #[test]
+fn shells_do_not_take_staff_lock() {
+    let found = staff_lock_in_shells(&sources());
+    assert!(
+        found.is_empty(),
+        "外壳里出现 StaffLock：拿锁属于库的写入函数（例如 handoff::save），外壳只调用它：\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
 fn modules_depend_downward_only() {
     let found = layer_violations(&sources());
     assert!(
@@ -470,7 +489,13 @@ fn rules_flag_violations_in_production_code_only() {
             "fn a() { std::fs::write(p, b\"\").ok(); }\n\
              fn b() { std::env::var(\"CREW_HC\").ok(); }\n\
              fn c() { std::process::Command::new(\"hc\"); }\n\
-             fn d() -> &'static str { \"--model\" }\n",
+             fn d() -> &'static str { \"--model\" }\n\
+             fn e(_: &StaffLock) {}\n",
+        ),
+        sample(
+            "serve/staff_api.rs",
+            "use crate::infra::fsutil::StaffLock;\n#[cfg(test)]\nmod tests {\n\
+             fn t() { let _ = StaffLock::acquire; }\n}\n",
         ),
         sample(
             "memory.rs",
@@ -487,6 +512,10 @@ fn rules_flag_violations_in_production_code_only() {
     assert_eq!(
         agent_args_outside_agent(&bad),
         ["src/lint.rs:4: \"--model\""]
+    );
+    assert_eq!(
+        staff_lock_in_shells(&bad),
+        ["src/serve/staff_api.rs:1: StaffLock"]
     );
 }
 

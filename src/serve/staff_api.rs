@@ -7,7 +7,6 @@ use super::body::{
 };
 use super::reply::{MARKDOWN, Reply, method_not_allowed};
 use crate::error::{Error, Result};
-use crate::infra::fsutil::StaffLock;
 use crate::infra::home::StaffName;
 use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{self as memlog, Actor, Log};
@@ -213,9 +212,13 @@ impl Server {
     }
 
     fn save_handoff(&self, entry: &staff::Available, text: &str, expected: &str) -> Result<Reply> {
-        let lock = StaffLock::acquire(&self.home, entry.paths.name())?;
-        let written = handoff::save_if(&entry.paths, &lock, &self.project, text, expected)?;
-        drop(lock);
+        let written = handoff::save_if(
+            &self.home,
+            entry.paths.name(),
+            &self.project,
+            text,
+            expected,
+        )?;
         let etag = version::of_file(&entry.paths.handoff(self.project.key())?)?;
         let mut value = view::handoff_written_json(&written, self.project.key());
         if let Value::Object(map) = &mut value {

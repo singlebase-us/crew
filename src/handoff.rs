@@ -5,7 +5,7 @@
 
 use crate::error::{Error, Result};
 use crate::infra::fsutil::{self, StaffLock};
-use crate::infra::home::StaffPaths;
+use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project::Project;
 use crate::infra::secrets;
 use std::path::{Path, PathBuf};
@@ -130,12 +130,37 @@ pub fn prepare(source: &str) -> Result<Prepared> {
     Ok(Prepared { body, clear: false })
 }
 
-/// 写入交接。必须持有该员工的锁（`lock` 只用来在类型上强制这一点，并核对是同一个员工）。
+/// 写入交接：先拿该员工的 `StaffLock`，锁内读旧文件、校验、轮转、原子写，返回前释放锁。
+/// CLI、MCP、serve 都走这里，外壳里不拿锁（`arch_tests` 检查）。
 ///
 /// 有旧文件时先把它原子复制成 `.prev.md`，再原子替换当前文件：任何一步失败，
 /// 当前文件都保持原样（最坏情况只是 `.prev.md` 已经更新成当前内容的副本）。
 /// 清除写法只把当前文件改名为 `.prev.md`，rename 本身是原子的。
 pub fn save(
+    home: &CrewHome,
+    staff: &StaffName,
+    project: &Project,
+    source: &str,
+) -> Result<Written> {
+    let lock = StaffLock::acquire(home, staff)?;
+    save_locked(&home.staff(staff), &lock, project, source)
+}
+
+/// 同 [`save`]，但拿锁后先核对当前交接文件的版本号（[`crate::infra::version`]）：与 `expected`
+/// 不同就返回 `Conflict`，什么都不写。新建交接时传 [`crate::infra::version::ABSENT`]。
+pub fn save_if(
+    home: &CrewHome,
+    staff: &StaffName,
+    project: &Project,
+    source: &str,
+    expected: &str,
+) -> Result<Written> {
+    let lock = StaffLock::acquire(home, staff)?;
+    save_if_locked(&home.staff(staff), &lock, project, source, expected)
+}
+
+/// [`save`] 的锁内部分。`lock` 在类型上强制调用方已持锁，并核对是同一个员工。
+fn save_locked(
     paths: &StaffPaths,
     lock: &StaffLock,
     project: &Project,
@@ -144,9 +169,7 @@ pub fn save(
     save_with(paths, lock, project, source, fsutil::write_atomic)
 }
 
-/// 同 [`save`]，但先在锁内核对当前交接文件的版本号（[`crate::infra::version`]）：与 `expected`
-/// 不同就返回 `Conflict`，什么都不写。新建交接时传 [`crate::infra::version::ABSENT`]。
-pub fn save_if(
+fn save_if_locked(
     paths: &StaffPaths,
     lock: &StaffLock,
     project: &Project,
@@ -155,7 +178,7 @@ pub fn save_if(
 ) -> Result<Written> {
     check_lock(paths, lock)?;
     crate::infra::version::check(&paths.handoff(project.key())?, expected, "交接")?;
-    save(paths, lock, project, source)
+    save_locked(paths, lock, project, source)
 }
 
 fn check_lock(paths: &StaffPaths, lock: &StaffLock) -> Result<()> {

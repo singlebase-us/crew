@@ -209,7 +209,7 @@ scripts/
 ### 3.2 数据写入
 
 - **原子写**：`fsutil::write_atomic(path, bytes)`。在同一目录建临时文件 `.<name>.tmp-<pid>-<rand>`，写入后 `sync_all`，`rename` 覆盖，再 fsync 父目录。失败时删掉临时文件。
-- **文件锁**：`StaffLock::acquire(home, staff)` 对 `staff/<name>/.lock` 用 `File::lock()` 加独占锁，guard 析构时释放。所有写 `memory.toml`、`memory.log`、`handoffs/` 的操作都必须持锁，顺序是“读 → 校验 → 写 → 记日志”。读注入（`crew run`）不加锁，因为原子 rename 保证读到的是完整的快照。锁超时：`try_lock` 每 100ms 重试一次，最多 10s，超时报错，提示“另一个 crew 进程正在写 <staff>，稍后重试”。
+- **文件锁**：`StaffLock::acquire(home, staff)` 对 `staff/<name>/.lock` 用 `File::lock()` 加独占锁，guard 析构时释放。所有写 `memory.toml`、`memory.log`、`handoffs/` 的操作都必须持锁，顺序是“拿锁 → 读 → 校验 → 写日志 → 写文件”（交接没有日志）。拿锁在库的写入函数里（`handoff::save` / `save_if`、`memory::log::transact`、`manage` 的写操作），CLI、MCP、serve 只调用它们、不出现 `StaffLock`，由 `arch_tests::shells_do_not_take_staff_lock` 检查。读注入（`crew run`）不加锁，因为原子 rename 保证读到的是完整的快照。锁超时：`try_lock` 每 100ms 重试一次，最多 10s，超时报错，提示“另一个 crew 进程正在写 <staff>，稍后重试”。
 - **记忆日志**：`memory.log` 是 JSONL，每行一次操作：`{"op":"20261122-215834-ab12","ts":"…+08:00","by":"<staff>|human","action":"add|update|retire|undo","id":"7f3a","before":{…}|null,"after":{…}|null,"undo_of":null}`。写入顺序：先追加日志，再原子替换 `memory.toml`。崩溃时最多留下一条“有日志、没生效”的记录，undo 前会对比当前状态，所以会拒绝这条记录，不会误改。
 - **undo**：`crew mem <s> undo [<op>]`，省略 `<op>` 时撤销最近一条还没被撤销的操作。只有当条目的当前内容等于该操作的 `after` 时才执行，否则拒绝，并提示先看 `crew mem <s> log`。undo 本身也写一条日志，可以再撤销。
 - **凭据扫描**：`secrets::scan(text) -> Vec<Hit>` 沿用 teamup SPEC §4 的 7 条模式（放过 40 位 git SHA）。所有写入路径都要扫：hire 写 profile / PROFILE.md、mem add / update、handoff。lint 也扫已有文件。命中就拒绝写入，不落盘。报错只给行号和模式名，不回显命中的原文。
@@ -456,7 +456,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 **T2.2 `crew handoff`**（S，junior-be）
 
-- 目标：`crew handoff <staff> --from <file|->`，可选 `--cwd DIR`。按 cwd 算 project-key，调用 `handoff.rs`。写入前持 StaffLock；旧文件改名为 `.prev.md`；遇到清除写法就清除。
+- 目标：`crew handoff <staff> --from <file|->`，可选 `--cwd DIR`。按 cwd 算 project-key，调用 `handoff::save`（库内持 StaffLock）；旧文件改名为 `.prev.md`；遇到清除写法就清除。
 - 文件：`src/cli/handoff.rs`、`tests/cli_handoff.rs`
 - 验收：`cli_handoff::writes_key_file_with_header`（文件名是 `handoffs/<key>.md`，第一行含绝对路径）、`cli_handoff::second_write_rotates_prev`、`cli_handoff::none_clears`、`cli_handoff::over_8000_refused`、`cli_handoff::credential_refused`、`cli_handoff::stdin_dash`、`cli_handoff::worktree_same_key`。
 
