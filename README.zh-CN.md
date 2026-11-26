@@ -1,44 +1,40 @@
-# crew
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
+    <img alt="crew 的员工页：左边是员工列表，右边是一名员工的档案" src="docs/img/hero-light.png">
+  </picture>
+</p>
 
-[English](README.md) | 简体中文
+<p align="center">
+  <a href="README.md">English</a> | 简体中文
+</p>
 
-**herdr 的团队层：让 `hc` 起的每个 coding agent 都是带着档案、记忆和交接上岗的员工。**
+crew 把 herdr<!-- 链接：herdr 公开地址待用户提供 --> 起的 coding agent 变成员工：每人有档案和自己的记忆，上岗时带着这个项目上次的交接，机器重启后还能接回原来的会话。命令行、MCP 和本机网页都在同一个程序里；数据是 `~/.crew` 下的普通文件，不用账号，不用常驻服务，项目仓库里什么都不放。
 
 `0.0.1` 早期版本，命令和 `--json` 结构都可能变 · 需要 herdr-core（`hc`） · Linux / Windows / WSL2（macOS 未实测）
 
-herdr<!-- 链接：herdr 公开地址待用户提供 -->（`hc`）管终端和进程，crew 管员工：是谁、会什么、记得什么、怎么上岗。
+所有事都在这三个地方做：
 
-<!-- 截图：协作图，待重截 -->
+- **网页**，给你：看员工，改档案、记忆和交接，招聘、归档，看谁在给谁干活；
+- **`crew` 命令和 `crew mcp`**，给 agent：派活、接回，员工在这里读写自己的记忆和交接；
+- **`hc`**，管终端：crew 经它起员工，等待、发消息、读屏照常用 `hc`。
 
-## 亮点
+## 安装
 
-- **起的是员工，不是裸进程**：带着档案、固定 skill 和回报规则上岗。
-- **记忆和交接跟着员工走**：按项目注入，重启后用 `crew revive` 接回原会话。
-- **纯文件，不碰项目**：数据都在 `~/.crew`，项目仓库里不放任何文件。
-- **一个二进制，没有常驻服务**：命令行、MCP 和本机网页都在 `crew` 里。
+> [!TIP]
+> **直接告诉你的 agent：** *「照 README 从源码装好 crew，再跑一下 `crew --version`。」*
 
-和只用 `hc` 比多了什么、crew 不做什么、它怎么工作，见[常见问题](docs/faq.md)。
-
-## 快速开始
-
-### 1. 准备
-
-- herdr-core 的 `hc`：派活和接回都经它，已在 0.1.21 / 0.1.22 上验证。
-- pi、claude、codex 至少装一个：pi 是一等公民，claude、codex 尽力兼容，见 [docs/coding_agents/](docs/coding_agents/README.md)。
-- Rust ≥ 1.89，Node ≥ 22.12，pnpm 10。
-
-### 2. 从源码安装
+还没有发布页，从源码装。需要 herdr-core 的 `hc`（已在 0.1.21 / 0.1.22 上验证）、pi / claude / codex 至少一个，以及 Rust ≥ 1.89、Node ≥ 22.12、pnpm 10。
 
 ```bash
-make web                 # pnpm install --frozen-lockfile && pnpm build，生成 web/dist/
-make release             # 可选：只构建，产物 target/release/crew
+make web                 # 构建内嵌网页，生成 web/dist/
 cargo install --path .   # 装到 ~/.cargo/bin/crew
 crew --version           # crew 0.0.1
 ```
 
-PATH 上如果还有早期的 Python 版 `crew`，先移走它，或用绝对路径调用。
+只想构建、不安装：`make release`，产物在 `target/release/crew`。
 
-### 3. Windows 安装包
+### Windows 安装包
 
 在 Linux 或 WSL 里交叉编译，前置条件见[安装细节](docs/faq.md#安装细节)：
 
@@ -46,47 +42,118 @@ PATH 上如果还有早期的 Python 版 `crew`，先移走它，或用绝对路
 make desktop-installer   # 产出 target/installer/crew-<版本>-x64-setup.exe
 ```
 
-### 4. 第一个员工
+装好后是一个桌面窗口，启动时选「本机」或某个 WSL 发行版。
+
+## 第一个员工
+
+> [!TIP]
+> **直接告诉你的 agent：** *「招一个叫 reviewer 的代码评审员工，用 pi。」*
 
 想先试用、不动 `~/.crew`，就先 `export CREW_HOME=$(mktemp -d)`。
 
 ```bash
 crew hire reviewer --agent pi --title 代码评审
-# 已 hire reviewer（代码评审，agent=pi，scope=global）
+crew staff               # reviewer  代码评审  pi  global  0
+```
 
-crew staff                                   # reviewer  代码评审  pi  global  0
+- **档案**：`~/.crew/staff/reviewer/` 下，`profile.toml` 写用哪个 agent、模型、skill，`PROFILE.md` 写岗位说明。网页上也能改。
+- **在哪能用**：`--scope project --project <路径>` 让员工只在某些项目出现；`crew staff` 只列当前目录能用的员工。
+- **固定 skill 和 MCP**：`--skill`、`--mcp` 加在 agent 自己的之外，每次上岗都带上。三家 agent 的差别见 [agent 手册](docs/coding_agents/README.md)。
+
+## 派活与接回
+
+> [!TIP]
+> **直接告诉你的 agent：** *「让 reviewer 评审这个分支，做完回报给我。」* 重启之后：*「把停掉的员工都接回来。」*
+
+```bash
 crew run reviewer --task task.md --dry-run   # 只打印完整的 hc 命令和系统提示，不启动
 crew run reviewer --task task.md             # 在新的 hc 终端里上岗，任务文件全文作首条消息
 crew run reviewer                            # 不带 --task：在当前终端开交互会话
-crew serve                                   # 打印带 token 的 http://127.0.0.1:7878/?token=… 并打开浏览器
+crew revive                                  # 列出重启后停掉的员工；加 --all 全部接回
 ```
 
-## 命令一览
+- **回报**：回报规则已写进系统提示，默认回给派活的终端，`--report-to` 可改。
+- **找得到**：实例名默认是 `<员工>-<仓库>`，重名自动去重；终端带员工标签，`hc ls --label crew.staff=reviewer` 就能找到。
+- **worktree**：`--cwd <目录>` 在别的目录上岗；同一仓库的 worktree 共用一份交接和项目记忆。
+- **重启之后**：`crew revive` 按原员工、原目录、原实例名重新起 agent，系统提示按最新的档案、记忆和交接重算，再接回原会话。
 
-| 命令 | 作用 |
+## 记忆与交接
+
+> [!TIP]
+> **直接告诉你的 agent：** *「把这条记进你的记忆：测试要断言完整 argv。」* 收工前：*「写好交接，下次接着做。」*
+
+记忆和交接由员工自己写，下次在同一个项目上岗时自动带上。
+
+```bash
+crew mem reviewer add "测试要断言完整 argv" --project .
+crew mem reviewer list
+crew handoff reviewer --from handoff.md
+```
+
+- **按项目带上**：带 `--project` 的记忆只在那个项目注入，其他的到哪都带。
+- **有把关**：条数和字数有上限，含凭据就拒写；每次改动都记日志，`crew mem reviewer undo` 撤销上一次。
+- **一个项目一份交接**：员工换了 agent，带的还是同一份档案、记忆和交接。
+- **pi 用命令，claude 和 codex 用 MCP**：上岗时 crew 替它们注册好 `crew mcp`，只对这次会话生效。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.png">
+  <img alt="员工的记忆页：一条条记忆，各自标着只在哪个项目注入，顶部是新增记忆的输入框" src="docs/img/memory-light.png">
+</picture>
+
+## 网页与协作图
+
+> [!TIP]
+> **直接告诉你的 agent：** *「打开 crew 的网页。」*
+
+```bash
+crew serve               # 打印带 token 的 http://127.0.0.1:7878/?token=… 并打开浏览器
+```
+
+- **员工页**：档案、记忆、日志、交接都能直接改；招聘、归档、数据目录的问题也在这里。
+- **协作图**：按员工名画出谁起了谁、各自在忙还是闲、谁给谁发了消息、刚调了什么工具。只读 agent 的会话文件，不取正文。
+- **只给本机**：只绑 127.0.0.1，每个请求都要 token；在前台运行，Ctrl-C 退出。
+- **网页不派活**：不起终端、不发消息，这些仍走 `crew run` 和 `hc`。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/flow-dark.png">
+  <img alt="协作图：Commander 下面挂着几名员工，正在干活的那条路径高亮，节点上标着状态" src="docs/img/flow-light.png">
+</picture>
+
+## 命令
+
+| 命令 | 做什么 |
 |---|---|
-| `crew hire` | 新建员工 |
-| `crew staff [name]` | 列出或查看员工 |
-| `crew run <staff>` | 上岗 |
-| `crew revive` | 重启后接回员工 |
-| `crew mem <staff> …` | 查看和修改记忆 |
-| `crew handoff <staff>` | 保存交接 |
-| `crew agents` | 支持的 agent |
+| `crew hire <名字>` | 新建员工；`--agent`、`--title`、`--scope`、`--skill` 等写进档案，`--from <目录>` 导入 |
+| `crew staff [名字]` | 列出当前目录能用的员工，或查看一个 |
+| `crew run <员工>` | 上岗；`--task <文件>` 派活到新的 hc 终端，`--dry-run` 只打印 |
+| `crew revive [实例名…]` | 列出重启后停掉的员工；给实例名或 `--all` 就接回 |
+| `crew mem <员工> …` | 记忆：`list`、`search`、`add`、`update`、`retire`、`undo`、`log` |
+| `crew handoff <员工> --from <文件>` | 保存当前项目的交接；`--from -` 从标准输入读 |
+| `crew agents` | 支持的 agent、本机找没找到、各自能做什么 |
 | `crew lint` | 检查数据目录 |
-| `crew mcp` | stdio MCP |
-| `crew serve` | 本机网页 |
+| `crew mcp` | 以某个员工的身份提供 stdio MCP；上岗时自动注册，不用手动跑 |
+| `crew serve` | 本机网页；`--port` 换端口，`--no-open` 不打开浏览器 |
 
-参数看 `crew <命令> --help`。列表和查看类命令都支持 `--json`。退出码：`0` 成功，`1` 校验失败或拒绝，`2` 用法错误，`3` 外部命令失败。
+参数全文看 `crew <命令> --help`。列表和查看类命令都支持 `--json`。退出码：`0` 成功，`1` 校验失败或拒绝，`2` 用法错误，`3` 外部命令失败。
+
+## 小而快
+
+| | |
+|---|---|
+| 程序 | 5.7 MiB，网页编在里面 |
+| `crew staff`（20 名员工，每人 10 条记忆） | 2 ms |
+| `crew serve` 启动到打印地址 | 5 ms |
+| `crew serve` 内存 | 空闲 4.4 MB，打开网页、处理约 60 个请求后 6.7 MB |
+
+在 Intel i7-14650HX 笔记本的 WSL2 里测，`make release` 构建，2026-11-26。
 
 ## 文档
 
-- [docs/faq.md](docs/faq.md)：常见问题，和只用 `hc` 的对比
-- [docs/comparison.md](docs/comparison.md)：和其他工具的对照
-- [docs/DESIGN.md](docs/DESIGN.md)：设计决定
-- [docs/PLAN.md](docs/PLAN.md)：模块与验收
-- [docs/arch/](docs/arch/)：架构图
-- [docs/QUESTIONS.md](docs/QUESTIONS.md)：待定问题
-- [AGENTS.md](AGENTS.md)：开发约定
+- [常见问题](docs/faq.md)：和只用 `hc` 比多了什么、crew 不做什么、安装细节
+- [agent 手册](docs/coding_agents/README.md)：pi、claude、codex 各自能用什么
+- [和其他工具的对照](docs/comparison.md)
+- [设计决定](docs/DESIGN.md)、[模块与验收](docs/PLAN.md)、[架构图](docs/arch/)、[待定问题](docs/QUESTIONS.md)
+- [开发约定](AGENTS.md)
 
 ## 许可证
 

@@ -2,7 +2,7 @@
 
 crew 是 herdr 的团队层，入门见 [README](../README.zh-CN.md)。本页放 README 里放不下的背景：和只用 `hc` 比多了什么、crew 不做什么、它怎么工作、安装细节、命令参数和常见问题。
 
-## 亮点的细节
+## crew 多做了什么
 
 - **`crew run` 起的是员工，不是裸进程**：和 `hc run` 一样是在新的 hc 终端里起 agent，但起来的是有档案、可用范围和固定 skill 的员工，回报规则写进系统提示，终端带上员工标签。
 - **记忆和交接按项目跟着员工走，重启也接得回**：员工自己写的记忆按当前项目过滤后注入，每个「员工 × 项目」一份交接，下次在这个项目上岗时自动带上；机器或 WSL 重启后，`crew revive` 重新起 agent 并接回原会话（`hc keep` 只会换上一个 shell，见[下表](#为什么需要-crew)最后一行）。
@@ -59,7 +59,7 @@ flowchart LR
 | Node ≥ 22.12、pnpm 10 | 构建内嵌网页（产物不入库，编译前必须先有） |
 
 - 没先跑 `make web` 时，cargo 会在 `build.rs` 阶段报「缺少前端产物」并提示先跑它。
-- PATH 上如果还有别的 `crew`（例如早期的 Python 版），`crew serve --help` 里不会有 `--no-open`。先移走它，或用绝对路径调用。
+- 装好后 `crew --version` 应打印 `crew 0.0.1`；不是的话，PATH 上先找到的是另一个同名程序，把 `~/.cargo/bin` 放到它前面，或用绝对路径调用。
 - Windows 安装包：在 Linux / WSL 里交叉编译，需要 `mingw-w64` 和 `rustup target add x86_64-pc-windows-gnu`；没装 NSIS 时脚本用 `apt-get download` 取到 `target/tools/nsis`，不需要 sudo。
 - 安装包按用户安装到 `%LOCALAPPDATA%\Programs\crew\`，带桌面外壳和同版本的 `crew.exe`；启动时选「本机」或某个 WSL 发行版（WSL 里的 crew 需要自己装）。原生 Windows 的数据在 `%USERPROFILE%\.crew`，和 WSL 里的 `~/.crew` 是两份。见 [arch/03-deploy.md](arch/03-deploy.md)。
 - `crew serve` 只监听 127.0.0.1，前台运行，Ctrl-C 退出。之后编辑档案、记忆、交接，招聘和归档都可以在网页上做；派活、发消息仍走 `crew run` 和 `hc`。

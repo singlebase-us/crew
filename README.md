@@ -38,8 +38,6 @@ cargo install --path .   # installs into ~/.cargo/bin/crew
 crew --version           # crew 0.0.1
 ```
 
-If an early version of the Python crew is still on `PATH`, move it away first, or call crew by its absolute path.
-
 ### 3. Windows installer
 
 Cross-compile on Linux or WSL; prerequisites are in [install details](docs/en/faq.md#install-details):
@@ -59,9 +57,23 @@ crew hire reviewer --agent pi --title "Code reviewer"
 # hired reviewer (Code reviewer, agent=pi, scope=global)
 
 crew staff                                   # reviewer	Code reviewer	pi	global	0
+```
+
+<!-- i18n: translated-code -->
+```bash
 crew run reviewer --task task.md --dry-run   # prints the full hc command and system prompt, starts nothing
 crew run reviewer --task task.md             # starts on duty in a new hc terminal; the whole task file is the first message
 crew run reviewer                            # without --task: an interactive session in the current terminal
+```
+
+```bash
+crew mem reviewer add "测试要断言完整 argv" --project .
+crew mem reviewer list
+crew handoff reviewer --from handoff.md
+```
+
+<!-- i18n: translated-code -->
+```bash
 crew serve                                   # prints http://127.0.0.1:7878/?token=… with a token and opens the browser
 ```
 
