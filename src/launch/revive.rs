@@ -1,6 +1,6 @@
 //! `crew revive`（PLAN §4.15）：机器 / WSL 重启后，把 hc 里 `stopped_by_restart` 的员工用原员工、
 //! 原 cwd、原实例名重新上岗，并接回原来的会话。系统提示按当前档案、记忆、交接重新生成，
-//! 上岗走 `crew run` 的同一套 [`run::plan`]。
+//! 上岗走 `crew run` 的同一套 [`run::plan`]。只看属于当前数据目录的终端（[`TerminalInfo::belongs_to`]）。
 //!
 //! 会话 ID 来自 hc label `crew.session`（`crew run` 打的），其次是 argv；codex 不能预设，
 //! 在这里按 cwd 和终端创建时间找会话文件，找不到就 `resume --last`。
@@ -157,8 +157,11 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
     for address in stopped {
         infos.push(hc::get_terminal(&address)?);
     }
+    // 别的数据目录（如真实 home 与临时 CREW_HOME）的员工不列、不接回：同名员工会把会话接到错的档案上。
+    let (mine, others): (Vec<TerminalInfo>, Vec<TerminalInfo>) =
+        infos.into_iter().partition(|i| i.belongs_to(home));
     let live = hc::live_names()?;
-    let mut entries: Vec<Entry> = newest_per_name(infos.iter().filter_map(candidate).collect())
+    let mut entries: Vec<Entry> = newest_per_name(mine.iter().filter_map(candidate).collect())
         .into_iter()
         .map(|c| judge(home, user_home, c, &live))
         .collect();
@@ -172,6 +175,13 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
             .iter()
             .any(|e| &e.instance == name || &e.address == name)
         {
+            if let Some(other) = others
+                .iter()
+                .filter(|i| candidate(i).is_some())
+                .find(|i| i.name.as_deref() == Some(name.as_str()) || &i.address == name)
+            {
+                return Err(other_home(home, name, other));
+            }
             return Err(Error::not_found(
                 format!(
                     "{name} is not a revivable staff terminal (not a crew terminal with stopped_by_restart)"
@@ -199,6 +209,31 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
         }
     }
     Ok(Report { entries, notes })
+}
+
+/// 点名了别的数据目录的旧终端：说出它属于哪个 home（env 包装里有 `CREW_HOME=` 时）。
+fn other_home(home: &CrewHome, name: &str, info: &TerminalInfo) -> Error {
+    let staff = info.staff().unwrap_or("?");
+    match info.env_var("CREW_HOME") {
+        Some(theirs) => Error::refused(
+            format!(
+                "{name} ({}) is a terminal of staff {staff} in crew home {theirs}, not in {}",
+                info.address,
+                home.root().display()
+            ),
+            format!("revive it from its own home: CREW_HOME={theirs} crew revive {name}"),
+        ),
+        None => Error::refused(
+            format!(
+                "{name} ({}) is a terminal of staff {staff}, who does not exist in crew home {}; it belongs to another crew home",
+                info.address,
+                home.root().display()
+            ),
+            format!(
+                "revive it from the crew home that has staff {staff}: CREW_HOME=<that home> crew revive {name}"
+            ),
+        ),
+    }
 }
 
 /// `hc ls --all --json` 里本机 `stopped_by_restart` 的终端地址。

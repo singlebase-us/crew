@@ -691,3 +691,82 @@ fn project_changed_not_revived_others_are() {
     expected.push(call(&["label", OLD, "crew.revived=t9"]));
     assert_eq!(hc_calls(&sb), expected);
 }
+
+#[test]
+fn other_home_terminals_not_listed_or_revived() {
+    let mut sb = sandbox("pi");
+    pi_session_file(&sb, SID);
+    let other_home = sb.root().join("other-crew-home");
+    let env_argv = |home: &std::path::Path, staff: &str| {
+        vec![
+            "/usr/bin/env".to_owned(),
+            format!("CREW_HOME={}", home.display()),
+            format!("CREW_STAFF={staff}"),
+            "/n/pi".to_owned(),
+        ]
+    };
+    let mut mine = Stopped::crew(&sb, OLD, INSTANCE, Some(SID));
+    mine.argv = env_argv(sb.crew_home(), "fe-dev");
+    // 同名员工 fe-dev，但 env 包装里是另一个 home：最容易接错的情形。
+    let mut theirs = Stopped::crew(&sb, "t14", "fe-dev-elsewhere", Some(SID));
+    theirs.argv = env_argv(&other_home, "fe-dev");
+    // 没有 CREW_HOME（hc connect 启动的），员工在本 home 不存在。
+    let mut stranger = Stopped::crew(&sb, "t15", "be-x", Some(SID));
+    stranger.labels["crew.staff"] = "be-dev".into();
+    stranger.argv = vec!["/n/pi".to_owned()];
+    set_stopped(&mut sb, &[mine, theirs, stranger]);
+    let discovery = discovery_calls(&[OLD, "t14", "t15"]);
+    let repo = sb.repo().display().to_string();
+
+    let out = sb.run(&["revive"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        format!("{OLD}\t{INSTANCE}\tfe-dev\tpi\tready\t{repo}\n")
+    );
+    assert_eq!(hc_calls(&sb), discovery);
+
+    let out = sb.run(&["revive", "--json"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.json(),
+        json!({"terminals": [{"address": OLD, "instance": INSTANCE, "staff": "fe-dev",
+            "agent": "pi", "cwd": repo, "session": SID, "resume": "id", "status": "ready",
+            "new_address": null, "error": null}]})
+    );
+
+    let _ = std::fs::remove_file(sb.hc_log());
+    let out = sb.run(&["revive", "fe-dev-elsewhere", "--report-to", REPORT_TO]);
+    out.assert_refused_with_hint();
+    assert_eq!(
+        out.stderr,
+        format!(
+            "crew: fe-dev-elsewhere (t14) is a terminal of staff fe-dev in crew home {}, not in {}\nhint: revive it from its own home: CREW_HOME={} crew revive fe-dev-elsewhere\n",
+            other_home.display(),
+            sb.crew_home().display(),
+            other_home.display()
+        )
+    );
+    assert_eq!(hc_calls(&sb), discovery, "不 run、不 label");
+
+    let out = sb.run(&["revive", "t15", "--report-to", REPORT_TO]);
+    out.assert_refused_with_hint();
+    assert_eq!(
+        out.stderr,
+        format!(
+            "crew: t15 (t15) is a terminal of staff be-dev, who does not exist in crew home {}; it belongs to another crew home\nhint: revive it from the crew home that has staff be-dev: CREW_HOME=<that home> crew revive t15\n",
+            sb.crew_home().display()
+        )
+    );
+
+    let _ = std::fs::remove_file(sb.hc_log());
+    let out = sb.run(&["revive", "--all", "--report-to", REPORT_TO, "--json"]);
+    out.assert_code(0);
+    let v = out.json();
+    assert_eq!(v["terminals"].as_array().unwrap().len(), 1);
+    assert_eq!(v["terminals"][0]["status"], "started");
+    let mut expected = discovery;
+    expected.push(expected_pi_resume(&sb));
+    expected.push(call(&["label", OLD, "crew.revived=t9"]));
+    assert_eq!(hc_calls(&sb), expected, "只接回本 home 的");
+}

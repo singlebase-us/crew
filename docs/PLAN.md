@@ -1105,14 +1105,14 @@ desktop/ui/                同一个 pnpm 项目的第二入口
 crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--json]
 ```
 
-1. **发现**：`hc ls --json --all` 取 `reason == stopped_by_restart` 且不是远端地址（`is_remote_address`）的终端，逐个 `hc get <地址> --json`。员工名取 label `crew.staff`，没有时取 argv 里的 `CREW_STAFF=<名字>`（Linux / macOS 的 env 包装）；都没有的不是 crew 员工，忽略。带 label `crew.revived` 的已经恢复过，忽略。同一实例名有多个候选时只取 `created_ms` 最大的那个，其余忽略（它们之后又上过岗）。
+1. **发现**：`hc ls --json --all` 取 `reason == stopped_by_restart` 且不是远端地址（`is_remote_address`）的终端，逐个 `hc get <地址> --json`。员工名取 label `crew.staff`，没有时取 argv 里的 `CREW_STAFF=<名字>`（Linux / macOS 的 env 包装）；都没有的不是 crew 员工，忽略。带 label `crew.revived` 的已经恢复过，忽略。不属于当前 `CREW_HOME` 的（`TerminalInfo::belongs_to`，§4.20：env 包装里有 `CREW_HOME=` 时比它，没有时看员工是否在本 home）不列出、`--all` 不接回；先过滤再按实例名取最新，别的 home 的同名实例不会挡住本 home 的。同一实例名有多个候选时只取 `created_ms` 最大的那个，其余忽略（它们之后又上过岗）。
 2. **判定**每个候选的状态：
    - `live`：hc 里已有同名在线终端，跳过（`crew: <实例> is already running (hc has a live terminal with this name), skipping` + `hint: look at it with hc read <实例>`）；
    - `no_session`：pi、claude 没有会话 ID 或会话文件不存在 → 不能恢复（`the session file <会话 ID> for <agent> does not exist, so it cannot be resumed` 或 `the old terminal has no session ID (it most likely started before crew revive existed), so it cannot be resumed` + `hint: start a new one with crew run <员工> --cwd <cwd> --name <实例>`）；
    - `project_changed`：旧终端有 `crew.project`，但按原 cwd 现在算出的 project key 和它不同（例如 worktree 删掉后 agent 的 shell 把它重建成空目录，「不在 git 仓库里就用目录本身」算出另一个 key）→ 不接回，否则系统提示、记忆注入、MCP 记忆写入都会对到错的项目（`its cwd <cwd> now belongs to project <新 key>, but the old terminal ran in project <旧 key> (...), so it is not resumed there` + `hint: start it in a directory of project <旧 key> with crew run <员工> --cwd <directory> --task <旧终端的 crew.task，没有时 <original task file>> --name <实例>`）。旧终端没有 `crew.project`、或 cwd 识别失败（目录不存在由 `run::plan` 拒绝）时不做这一判定。判定在 `live` 之后、找会话之前；
    - `ready`：可以恢复；codex 找不到会话文件时也是 `ready`，`session` 为 `null`、`resume` 为 `last`。
 3. **不带 `--all`、也不带名字**：只列出，什么都不启动，按实例名排序。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。只列出时总是 exit 0，`no_session`、`project_changed` 的提示写 stderr（第 6 条的失败退出码只在真正上岗时适用）。
-4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗；名字（实例名或旧地址）不在候选里时 exit 1 并提示 `crew revive` 查看可恢复的列表。上岗走 `crew run` 的同一套 `run::plan`：员工、cwd 取原终端的，实例名用原名（显式 `--name`），系统提示**重新生成**（当前档案、记忆、交接；回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明：
+4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗；名字（实例名或旧地址）不在候选里时 exit 1 并提示 `crew revive` 查看可恢复的列表；点名的是别的 home 的旧终端时 exit 1，说明它属于哪个 home（argv 里有 `CREW_HOME=` 就写出来：`<名字> (<地址>) is a terminal of staff <员工> in crew home <那个 home>, not in <本 home>` + `hint: revive it from its own home: CREW_HOME=<那个 home> crew revive <名字>`；没有时说员工不在本 home，hint 写 `CREW_HOME=<that home> crew revive <名字>`）。上岗走 `crew run` 的同一套 `run::plan`：员工、cwd 取原终端的，实例名用原名（显式 `--name`），系统提示**重新生成**（当前档案、记忆、交接；回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明：
 
    > 机器或 WSL 重启后恢复上岗（crew revive）：接着之前的任务做。先 git status 看进度，回报地址以系统提示里的为准。
 
@@ -1152,7 +1152,8 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
   - `live_same_name_skipped`、`already_revived_ignored`、`unknown_name_exits_1_with_hint`、`missing_report_to_refused`；
   - `revive_dry_run_prints_argv_no_start`；
   - `revive_carries_crew_labels_to_new_terminal`（dry-run `--json` 的 argv 与真正上岗的 `hc run` 完整 argv：旧 label 排在 `crew.session` 之后、按键排序，非 `crew.` 前缀的不带）；
-  - `project_changed_not_revived_others_are`（只列出 exit 0、`--json` status `project_changed` 与完整 error/hint；`--all` 时另一条照常上岗和打 `crew.revived`，这一条不 `run`，整体 exit 1 + hint）。
+  - `project_changed_not_revived_others_are`（只列出 exit 0、`--json` status `project_changed` 与完整 error/hint；`--all` 时另一条照常上岗和打 `crew.revived`，这一条不 `run`，整体 exit 1 + hint）；
+  - `other_home_terminals_not_listed_or_revived`（另一 home 的同名员工、本 home 不存在的员工：列表、`--json` 只含本 home 的；点名它们 exit 1，stderr 全文含所属 home 与 hint，不 `run`；`--all` 的完整 `hc run` argv 只接回本 home 的）。
 - 实测（报告附证据）：私有 `HC_SESSION` 下用真实 hc + 假 agent 走一遍「上岗 → 杀 holder/core 造出 `stopped_by_restart` → `crew revive` 列出 → `--all` 上岗 → 旧终端带 `crew.revived`」；用真实 pi 验证一次「`--session-id` 上岗 → 退出 → `--session <id>` 接回后能看到上一轮对话」。
 
 #### 风险与未验证项
