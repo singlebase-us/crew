@@ -15,43 +15,14 @@ declare module "@earendil-works/pi-coding-agent" {
     killed: boolean;
   }
 
-  export type RequestAuth =
-    | { ok: true; apiKey?: string; headers?: Record<string, string>; env?: Record<string, string> }
-    | { ok: false; error: string };
-
   export interface ExtensionContext {
     cwd: string;
     hasUI: boolean;
-    model: unknown;
-    thinkingLevel: unknown;
     ui: {
       notify(message: string, type?: "info" | "warning" | "error"): void;
       setStatus(key: string, text: string | undefined): void;
     };
     sessionManager: { getBranch(): SessionEntry[] };
-    modelRegistry: { getApiKeyAndHeaders(model: unknown): Promise<RequestAuth> };
-  }
-
-  export interface CompactionPreparation {
-    firstKeptEntryId: string;
-    tokensBefore: number;
-    previousSummary?: string;
-  }
-
-  export interface CompactionResult {
-    summary: string;
-    firstKeptEntryId: string;
-    tokensBefore: number;
-    estimatedTokensAfter?: number;
-    usage?: unknown;
-    details?: unknown;
-  }
-
-  export interface BeforeCompactEvent {
-    preparation: CompactionPreparation;
-    customInstructions?: string;
-    reason: "manual" | "threshold" | "overflow";
-    signal: AbortSignal;
   }
 
   /** pi 的 NormalizedBuildSystemPromptOptions 里本扩展用到的部分。 */
@@ -68,13 +39,6 @@ declare module "@earendil-works/pi-coding-agent" {
     on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent, ctx: ExtensionContext) => unknown): void;
     on(event: "agent_settled", handler: (event: unknown, ctx: ExtensionContext) => unknown): void;
     on(event: "session_shutdown", handler: (event: { reason: string }, ctx: ExtensionContext) => unknown): void;
-    on(
-      event: "session_before_compact",
-      handler: (
-        event: BeforeCompactEvent,
-        ctx: ExtensionContext,
-      ) => Promise<{ compaction: CompactionResult } | undefined>,
-    ): void;
     registerFlag(
       name: string,
       options: { description?: string; type: "boolean" | "string"; default?: boolean | string },
@@ -85,23 +49,10 @@ declare module "@earendil-works/pi-coding-agent" {
       options: { description?: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> },
     ): void;
     appendEntry(customType: string, data?: unknown): void;
-    sendMessage(message: { customType: string; content: string; display: boolean }): void;
     exec(
       command: string,
       args: string[],
       options?: { signal?: AbortSignal; timeout?: number; cwd?: string },
     ): Promise<ExecResult>;
   }
-
-  export function compact(
-    preparation: CompactionPreparation,
-    model: unknown,
-    apiKey: string | undefined,
-    headers?: Record<string, string>,
-    customInstructions?: string,
-    signal?: AbortSignal,
-    thinkingLevel?: unknown,
-    streamFn?: undefined,
-    env?: Record<string, string>,
-  ): Promise<CompactionResult>;
 }
