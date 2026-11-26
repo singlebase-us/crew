@@ -36,6 +36,7 @@ Preconditions:
 - `desk-chooser` / `desk-native` → `PS run.ps1 -Tag n1`，`PS shot.ps1 -Title crew -Out <png>` 截选择页，`PS ui.ps1 -Name 启动` 点按钮（UI Automation 的 InvokePattern，不抢焦点），再截员工页；`%TEMP%\crew-accept\err-n1.txt` 里有 `（Bundled）`。`PS ui.ps1 -List` 可列出窗口内所有控件名。
 - `desk-reopen` → 关窗后再 `PS run.ps1 -Tag n2` → 截图直接是员工页。
 - `desk-reopen` 的窗口顺序 → `PS watch.ps1 -Tag r1 [-Mode wsl] -Seconds 6 -ShotAt 3000`：自己启动外壳、每约 15 ms 记录它的顶层窗口（标题 / 可见 / 类名）变化到 `watch-r1.txt`，按 `-ShotAt`（毫秒，逗号分隔）给可见的 `Tauri Window` 截图，结束时强杀外壳、stderr 写 `err-r1.txt`。有保存的选择时，日志里应只出现一个 `class=Tauri Window`（员工窗口）；本机模式标题同为 `crew`，靠截图区分。
+- 托盘「切换运行位置」→ `PS traychoose.ps1`：PostMessage 打开托盘菜单后用真实鼠标点第一项（PostMessage / keybd_event 发的按键选不中 TrackPopupMenu 的菜单项；会移动光标）。慢启动中点它（例如把 WSL 的 crew 路径固定为先 `sleep 4` 的包装脚本，`watch.ps1` 运行约 3 秒时点）：进度页换成表单，之后员工窗口不出现。
 - `desk-wsl-detect` / `desk-wsl-missing` → `PS run.ps1 -Tag w1 -Mode wsl`；要制造「找到」就临时放一个 crew-rs 到 `~/.local/bin/crew`（先确认原本不存在，测完删除），要制造「找不到」就保证 PATH 与常见目录里没有带 `serve` 的 crew。
 - `desk-no-orphan` → `PS procs.ps1` 记录进程 → `taskkill.exe /F /PID <crew-desktop pid>`（或 `PS shot.ps1 -Title crew -Close` 正常关窗）→ 1 秒后再 `PS procs.ps1` 只剩 `--end--`；WSL 模式再在 Linux 侧 `ps -eo pid,args | grep '[s]erve --port 0'`。
 - `desk-busy` / `desk-uninstall` → app 开着时 `PS install.ps1` 应得 `setup exit=2`；关掉后 `PS uninstall.ps1` → 三个 `exists: False`。
