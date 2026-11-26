@@ -1,5 +1,6 @@
 //! 子命令定义与分发。每个子命令一个文件，只做“参数 → 库调用 → 输出”。
 
+mod accept;
 mod agents;
 mod handoff;
 mod hire;
@@ -78,6 +79,17 @@ enum Command {
         /// Import profile.toml + PROFILE.md (+ memory.toml) from this directory
         #[arg(long)]
         from: Option<PathBuf>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accept an instance's report: save its handoff, label the terminal, and leave the instance running
+    Accept {
+        /// hc address of the instance's terminal
+        address: String,
+        /// The report file; it starts with the conclusion and unverified-items lines and has a handoff section
+        #[arg(long)]
+        report: PathBuf,
         /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
@@ -171,6 +183,14 @@ pub fn run(cli: Cli) -> crew::Result<()> {
                 from,
                 json,
             })
+        }
+        Command::Accept {
+            address,
+            report,
+            json,
+        } => {
+            session::check_write("accept")?;
+            accept::run(&address, &report, json)
         }
         Command::Handoff {
             staff,

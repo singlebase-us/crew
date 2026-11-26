@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 pub const MAX_CHARS: usize = 8000;
 const HEADER_PREFIX: &str = "<!-- crew:project ";
 const HEADER_SUFFIX: &str = " -->";
-const SECTION_TITLE: &str = "交接";
+/// 交接节的标题（`## 交接`）。
+pub const SECTION_TITLE: &str = "交接";
 
 /// 已经通过长度与凭据检查、准备写入的交接。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +100,14 @@ pub fn extract_section(text: &str) -> Result<String> {
         body.push(*line);
     }
     Ok(body.join("\n").trim().to_owned())
+}
+
+/// 文本里有没有代码围栏之外的 `## 交接` 节。
+pub fn has_section(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    lines_outside_fences(&lines)
+        .iter()
+        .any(|(line, outside)| *outside && heading(line) == Some((2, SECTION_TITLE)))
 }
 
 /// `- 无`、`- 无。`、`- （无）`、`- none` 等写法表示清除；`无法复现…` 不是。
