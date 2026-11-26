@@ -71,7 +71,7 @@ header .dot { color: var(--accent); }
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
 .st.w { color: var(--w); } .st.i { color: var(--i); } .st.b { color: var(--b); } .st.d { color: var(--d); }
 
-/* 主区域是唯一的滚动容器；flex 列让档案 / 交接的编辑区能撑满剩余高度（见下）。 */
+/* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。 */
 main { overflow: auto; display: flex; flex-direction: column; }
 .empty { padding: 28px; }
 .head { padding: 20px 28px 0; }
@@ -82,7 +82,7 @@ main { overflow: auto; display: flex; flex-direction: column; }
 .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 .body { padding: 20px 28px; max-width: calc(72ch + 56px); }
 .body h2 { font-size: 15px; margin: 0 0 8px; }
-/* 档案 / 交接：整页就是文档（类似 Notion / Obsidian），没有独立的编辑框。
+/* 档案：整页就是文档（类似 Notion / Obsidian），没有独立的编辑框。
    高度链 main → .body → .doc-pane → .cm-host → .cm-editor → .cm-scroller 都用 flex 撑满：
    内容短时编辑器仍占满标签页剩余高度（CM 基础样式给 .cm-content 的 min-height:100% 生效），
    点正文下方的空白就是点文末；内容长时整块随内容增高，滚动只发生在 main 上（单条滚动条）。

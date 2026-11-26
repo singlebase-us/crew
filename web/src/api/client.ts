@@ -1,8 +1,7 @@
 // `/api/*` 的唯一入口：带 token/写请求头、解析 `{error, hint}`、把 ETag 交回调用方。
 //
 // 安全约定（PLAN §4.6、guard）：token 走 HttpOnly cookie（首次用 `?token=` 访问后由 serve 下发），
-// 页面不自己存 token；写请求一律带 `X-Crew-Request: 1`，改文件还要带 `If-Match`（新建交接用
-// `"absent"`）。
+// 页面不自己存 token；写请求一律带 `X-Crew-Request: 1`，改文件还要带 `If-Match`。
 
 import { SOURCE_LANG } from "../i18n/core.ts";
 import type { Lang, Msg, Params } from "../i18n/core.ts";
@@ -160,7 +159,7 @@ interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   /** 请求体，会被 JSON 序列化；GET/DELETE 也可以带（归档要 `{confirm}`）。 */
   body?: unknown;
-  /** `If-Match`：改文件的版本；新建交接传 `"absent"`。 */
+  /** `If-Match`：改文件的版本。 */
   ifMatch?: string;
   signal?: AbortSignal;
 }

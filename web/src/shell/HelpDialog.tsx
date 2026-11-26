@@ -9,7 +9,7 @@ const SHORTCUTS: [string, Msg][] = [
   ["/", "Focus the search box"],
   ["j k", "Move up and down between staff"],
   ["?", "Show this help"],
-  ["Ctrl+S", "Save the profile / handoff being edited"],
+  ["Ctrl+S", "Save the profile being edited"],
   ["Esc", "Close a dialog / leave the search box"],
 ];
 

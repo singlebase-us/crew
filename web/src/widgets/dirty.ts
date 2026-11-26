@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { SOURCE_LANG, isLang, type Msg, type Params } from "../i18n/core";
 import { translate } from "../i18n/messages";
 
-/** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」「交接」）。 */
+/** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」）。 */
 const entries = new Map<string, string>();
 let unloadBound = false;
 
