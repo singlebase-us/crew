@@ -1,27 +1,35 @@
-// 协作图页（`#flow`，PLAN §4.16）：布局切换，图、活动日志、其他终端三块，加载与错误状态。
+// 协作图页（`#flow`，PLAN §4.16）：布局切换、全屏，图是主角；活动日志与其他终端收在图下方的
+// 停靠栏里（默认收起，只露一行），加载与错误状态。
 //
-// 这里只管数据与骨架；节点、连线、日志条目、标记的样子在 `web/src/flow/view/*`（ui-designer）。
-// 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-log`、`#flow-others`。
+// 这里只管数据与骨架；节点、连线、日志条目、停靠栏、标记的样子在 `web/src/flow/view/*`（ui-designer）。
+// 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-fullscreen`、`#flow-log`、`#flow-others`、
+// `.flow-dock .dock-toggle`、`.flow-dock .dock-tab[data-tab]`。
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
+import { useFullscreen } from "../flow/fullscreen";
 import {
+  DOCK_OPEN_KEY,
+  DOCK_TAB_KEY,
   LAYOUT_KEY,
   LAYOUTS,
   MESSAGE_MODE_KEY,
   MESSAGE_MODES,
   layoutFlow,
+  parseDockOpen,
+  parseDockTab,
   parseLayout,
   parseMessageMode,
   type ActivityState,
+  type DockTab,
   type LayoutName,
   type MessageMode,
 } from "../flow/model.ts";
 import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
-import { FlowLog } from "../flow/view/FlowLog";
+import { FlowDock } from "../flow/view/FlowDock";
 import { FlowMessages } from "../flow/view/FlowMessages";
-import { FlowOthers } from "../flow/view/FlowOthers";
+import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
 import type { Key } from "../i18n/messages";
 import { useI18n } from "../i18n/I18nProvider";
 import { FailureInline } from "../widgets/Failure";
@@ -62,6 +70,11 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
   const { flow, error, activityError, loading } = useFlow();
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
   const [mode, setMode] = useState<MessageMode>(() => stored(MESSAGE_MODE_KEY, parseMessageMode));
+  const [dockTab, setDockTab] = useState<DockTab>(() => stored(DOCK_TAB_KEY, parseDockTab));
+  const [dockOpen, setDockOpen] = useState<boolean>(() => stored(DOCK_OPEN_KEY, parseDockOpen));
+  const pageRef = useRef<HTMLDivElement>(null);
+  const full = useFullscreen(pageRef);
+  const isFull = full.mode !== "off";
 
   // 只有节点、父子和（阶段布局的）消息变了才重排；轮询回来同样的数据不重算。
   const nodes = flow?.nodes;
@@ -79,38 +92,62 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
     setMode(next);
     save(MESSAGE_MODE_KEY, next);
   };
+  const chooseTab = (next: DockTab) => {
+    setDockTab(next);
+    save(DOCK_TAB_KEY, next);
+  };
+  const toggleDock = () => {
+    const next = !dockOpen;
+    setDockOpen(next);
+    save(DOCK_OPEN_KEY, next ? "1" : "0");
+  };
+  const fullLabel = t(isFull ? "flow.fullscreen_exit_btn" : "flow.fullscreen_btn");
 
   return (
-    <div id="flow" className="body">
-      <h2>{t("flow.page_title")}</h2>
-      <div id="flow-layout" role="group" aria-label={t("flow.layout_aria")}>
-        {LAYOUTS.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className={name === layout ? "btn on" : "btn"}
-            data-layout={name}
-            aria-pressed={name === layout}
-            onClick={() => choose(name)}
-          >
-            {t(LAYOUT_KEY_OF[name])}
-          </button>
-        ))}
-      </div>
-      <div id="flow-msg-mode" role="group" aria-label={t("flow.mode_label")}>
-        <span className="lbl">{t("flow.mode_label")}</span>
-        {MESSAGE_MODES.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className={name === mode ? "btn on" : "btn"}
-            data-mode={name}
-            aria-pressed={name === mode}
-            onClick={() => chooseMode(name)}
-          >
-            {t(MODE_KEY_OF[name])}
-          </button>
-        ))}
+    <div id="flow" ref={pageRef} className={isFull ? `body full ${full.mode}` : "body"}>
+      <div className="flow-head">
+        <h2>{t("flow.page_title")}</h2>
+        <div id="flow-layout" role="group" aria-label={t("flow.layout_aria")}>
+          {LAYOUTS.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className={name === layout ? "btn on" : "btn"}
+              data-layout={name}
+              aria-pressed={name === layout}
+              onClick={() => choose(name)}
+            >
+              {t(LAYOUT_KEY_OF[name])}
+            </button>
+          ))}
+        </div>
+        <div id="flow-msg-mode" role="group" aria-label={t("flow.mode_label")}>
+          <span className="lbl">{t("flow.mode_label")}</span>
+          {MESSAGE_MODES.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className={name === mode ? "btn on" : "btn"}
+              data-mode={name}
+              aria-pressed={name === mode}
+              onClick={() => chooseMode(name)}
+            >
+              {t(MODE_KEY_OF[name])}
+            </button>
+          ))}
+        </div>
+        <button
+          id="flow-fullscreen"
+          type="button"
+          className={isFull ? "btn on" : "btn"}
+          aria-pressed={isFull}
+          aria-label={fullLabel}
+          title={t(isFull ? "flow.fullscreen_exit_title" : "flow.fullscreen_title")}
+          onClick={full.toggle}
+        >
+          <FullscreenGlyph exit={isFull} />
+          <span className="lbl">{fullLabel}</span>
+        </button>
       </div>
       {error === null ? null : (
         <p className="banner" role="alert">
@@ -127,7 +164,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
         ) : flow.nodes.length === 0 ? (
           <p className="muted">{t("flow.empty_graph")}</p>
         ) : (
-          <FlowCanvas flow={flow} shape={shape} onOpenStaff={onOpenStaff} mode={mode} />
+          <FlowCanvas flow={flow} shape={shape} onOpenStaff={onOpenStaff} mode={mode} fill={isFull} />
         )}
       </div>
       {flow !== null ? (
@@ -147,24 +184,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
             ) : null}
             {mode === "off" && flow.messages.length > 0 ? <FlowMessages flow={flow} /> : null}
           </section>
-          <section id="flow-log" aria-label={t("flow.activity_aria")}>
-            <h2>{t("flow.log_heading")}</h2>
-            {flow.log.length === 0 ? (
-              <p className="muted">{t(EMPTY_LOG[flow.activity])}</p>
-            ) : (
-              <FlowLog log={flow.log} />
-            )}
-          </section>
-          <section id="flow-others" aria-label={t("flow.others_heading")}>
-            <h2>{t("flow.others_heading")}</h2>
-            {flow.others === null ? (
-              <p className="muted">{t("flow.others_unknown")}</p>
-            ) : flow.others.length === 0 ? (
-              <p className="muted">{t("flow.empty_others")}</p>
-            ) : (
-              <FlowOthers others={flow.others} />
-            )}
-          </section>
+          <FlowDock flow={flow} tab={dockTab} open={dockOpen} emptyLog={EMPTY_LOG[flow.activity]} onTab={chooseTab} onToggle={toggleDock} />
         </>
       ) : null}
     </div>

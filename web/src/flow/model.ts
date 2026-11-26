@@ -476,6 +476,22 @@ export function parseMessageMode(raw: string | null): MessageMode {
   return raw === "off" || raw === "all" ? raw : "hover";
 }
 
+// ---- 图下方的停靠栏：活动日志 / 其他终端 ----
+
+/** 停靠栏显示哪一页（默认「活动」）、是否展开（默认收起，只露出最新一条，图是主角）。 */
+export type DockTab = "log" | "others";
+export const DOCK_TAB_KEY = "crew.flow.dock.tab";
+export const DOCK_OPEN_KEY = "crew.flow.dock.open";
+export const DOCK_TABS: readonly DockTab[] = ["log", "others"];
+
+export function parseDockTab(raw: string | null): DockTab {
+  return raw === "others" ? "others" : "log";
+}
+
+export function parseDockOpen(raw: string | null): boolean {
+  return raw === "1";
+}
+
 /** 线宽按次数取对数：1 次 1px，2 次 1.9px，4 次 2.8px，封顶 4px。 */
 export function messageWidth(count: number): number {
   return Math.min(1 + Math.log2(Math.max(1, count)) * 0.9, 4);
@@ -610,4 +626,49 @@ export function placePills(items: readonly { key: string; curve: Curve; w: numbe
     out.set(it.key, { x: Math.round(pick.c.x * 10) / 10, y: Math.round(pick.c.y * 10) / 10 });
   }
   return out;
+}
+
+// ---- 全屏（实现在 fullscreen.ts，这里只放可单测的判断）----
+
+/** `off` 不全屏；`api` 由 Fullscreen API 接管（Esc 由浏览器处理）；`fallback` 视口内铺满（Esc 自己接）。 */
+export type FullMode = "off" | "api" | "fallback";
+
+interface FullscreenDoc {
+  fullscreenEnabled?: boolean;
+}
+
+/** 能不能走 Fullscreen API：文档允许（iframe 没给 allowfullscreen 时为 false），元素也有这个方法。 */
+export function fullscreenApiUsable(doc: FullscreenDoc, el: object): boolean {
+  return doc.fullscreenEnabled === true && typeof (el as { requestFullscreen?: unknown }).requestFullscreen === "function";
+}
+
+/** `fullscreenchange` 之后的模式：文档的全屏元素是自己就是 `api`；退出了就回 `off`；其他情况不变。 */
+export function nextModeOnChange(current: FullMode, fullscreenElement: unknown, el: unknown): FullMode {
+  if (fullscreenElement !== null && fullscreenElement === el) return "api";
+  return current === "api" ? "off" : current;
+}
+
+export interface Viewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/**
+ * 全屏时的视口：整张图放进容器（四周留 `margin`，右侧再让出缩放按钮的 `reserve`），
+ * 不放大到超过 `maxZoom`（字不会糊），最小 `minZoom`；放得下的方向居中，放不下的从左上角起。
+ * 自己算而不用 React Flow 的 fitView：后者要排队等节点重新初始化，受控节点不变时不会执行。
+ */
+export function fillViewport(
+  box: { w: number; h: number },
+  graph: { w: number; h: number },
+  { margin, reserve, minZoom, maxZoom }: { margin: number; reserve: number; minZoom: number; maxZoom: number },
+): Viewport {
+  const availW = Math.max(1, box.w - 2 * margin - reserve);
+  const availH = Math.max(1, box.h - 2 * margin);
+  const raw = Math.min(availW / Math.max(1, graph.w), availH / Math.max(1, graph.h));
+  const zoom = Math.round(Math.max(minZoom, Math.min(maxZoom, raw)) * 1000) / 1000;
+  const x = margin + Math.max(0, (availW - graph.w * zoom) / 2);
+  const y = margin + Math.max(0, (availH - graph.h * zoom) / 2);
+  return { x: Math.round(x), y: Math.round(y), zoom };
 }
