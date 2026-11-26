@@ -351,8 +351,8 @@ fn meta_limits_follow_memory_plan() {
         crew::memory::INJECT_MAX_CHARS
     );
     assert_eq!(limits["memory_entries"], crew::memory::MAX_ENTRIES);
-    // 注入额度上线前先留着这个字段，值等于注入总额度。
-    assert_eq!(limits["memory_total_chars"], crew::memory::INJECT_MAX_CHARS);
+    // MI4 删掉了过渡字段 memory_total_chars：网页改读 memory_inject_chars。
+    assert!(limits.get("memory_total_chars").is_none(), "{limits}");
 }
 
 #[test]

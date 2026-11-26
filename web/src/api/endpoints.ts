@@ -16,6 +16,7 @@ import type {
   LintFinding,
   LogRecord,
   MemoryApplied,
+  MemoryPatch,
   MemoryRow,
   Meta,
   NewMemory,
@@ -90,10 +91,11 @@ export const api = {
     add(name: string, body: NewMemory): Promise<Reply<MemoryApplied>> {
       return request<MemoryApplied>(staffPath(name, "/memory"), { method: "POST", body });
     },
-    update(name: string, id: string, text: string, base: string): Promise<Reply<MemoryApplied>> {
+    /** `patch` 只放改了的字段；`base` 是读到时的正文，服务端拿它判断有没有被别处改过。 */
+    update(name: string, id: string, patch: MemoryPatch, base: string): Promise<Reply<MemoryApplied>> {
       return request<MemoryApplied>(staffPath(name, `/memory/${encodeURIComponent(id)}`), {
         method: "PUT",
-        body: { text, base },
+        body: { ...patch, base },
       });
     },
     retire(name: string, id: string, base: string): Promise<Reply<MemoryApplied>> {

@@ -7,6 +7,7 @@
 import { SOURCE_LANG } from "../i18n/core.ts";
 import type { Lang, Msg, Params } from "../i18n/core.ts";
 import { translate } from "../i18n/messages.ts";
+import type { SimilarCandidate } from "./types.ts";
 
 /**
  * 把英文原句变成界面文案：`useT()` 就是这个形状。不传时用源语言（英文），给没有界面
@@ -16,11 +17,32 @@ export type Translate = (msg: Msg, params?: Params) => string;
 
 const sourceText: Translate = (msg, params) => translate(SOURCE_LANG, msg, params);
 
-/** serve 的错误体：`{error, hint}`，冲突（409）另有 `conflict: true`。 */
+/**
+ * serve 的错误体：`{error, hint}`。409 有两种：版本冲突带 `conflict: true`，新增记忆与已有
+ * 条目相似带 `similar`（PLAN §4.19 MI2）。
+ */
 interface ErrorBody {
   error?: string;
   hint?: string;
   conflict?: boolean;
+  similar?: unknown;
+}
+
+/**
+ * 取出 409 里的相似候选；形状不对（不是数组、缺字段）一律当没有，免得页面拿到半截数据，
+ * 那样仍按普通错误显示服务端的 `error` / `hint`。
+ */
+export function parseSimilar(value: unknown): SimilarCandidate[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const out: SimilarCandidate[] = [];
+  for (const item of value as unknown[]) {
+    if (typeof item !== "object" || item === null) return null;
+    const { id, title, score } = item as Record<string, unknown>;
+    if (typeof id !== "string" || typeof score !== "number") return null;
+    if (title !== null && typeof title !== "string") return null;
+    out.push({ id, title, score });
+  }
+  return out;
 }
 
 /**
@@ -39,6 +61,8 @@ export class HttpError extends Error {
   readonly hint: string;
   /** 409：文件在别处改过，页面要提示重新载入。 */
   readonly conflict: boolean;
+  /** 409：新增的记忆与已有条目相似时的候选（服务端按分数从高到低排）；其余错误为 `null`。 */
+  readonly similar: SimilarCandidate[] | null;
   /** 本地的 `message` / `hint` 对应的英文原句；服务端给的文案没有它。 */
   readonly messageProblem: LocalProblem | null;
   readonly hintProblem: LocalProblem | null;
@@ -49,12 +73,14 @@ export class HttpError extends Error {
     hint: string,
     conflict = false,
     problems: { message?: LocalProblem; hint?: LocalProblem } = {},
+    similar: SimilarCandidate[] | null = null,
   ) {
     super(message);
     this.name = "HttpError";
     this.status = status;
     this.hint = hint;
     this.conflict = conflict;
+    this.similar = similar;
     this.messageProblem = problems.message ?? null;
     this.hintProblem = problems.hint ?? null;
   }
@@ -191,6 +217,7 @@ async function toHttpError(response: Response): Promise<HttpError> {
   let message = `${response.status} ${response.statusText}`;
   let hint = "";
   let conflict = false;
+  let similar: SimilarCandidate[] | null = null;
   try {
     const text = await response.text();
     if (text) {
@@ -198,6 +225,7 @@ async function toHttpError(response: Response): Promise<HttpError> {
       message = body.error ?? message;
       hint = body.hint ?? "";
       conflict = body.conflict === true;
+      similar = parseSimilar(body.similar);
     }
   } catch {
     // 不是 JSON（例如反向代理的 HTML 错误页）：保留状态码说法。
@@ -208,5 +236,5 @@ async function toHttpError(response: Response): Promise<HttpError> {
     hint = sourceText("the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again");
     problems.hint = { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" };
   }
-  return new HttpError(response.status, message, hint, conflict, problems);
+  return new HttpError(response.status, message, hint, conflict, problems, similar);
 }
