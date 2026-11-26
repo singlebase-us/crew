@@ -438,7 +438,7 @@ fn memory_section_titled_entries_as_index() {
     );
     assert!(!text.contains("lsd"), "{text}");
     assert_eq!(
-        memory_section(&f.input()).1,
+        memory_section(&f.input().parts()).1,
         chars(&["写脚本时 ls 用 command ls", "停后台服务\n用 $! 的 PID"]),
         "按标题字数计"
     );
@@ -462,7 +462,7 @@ fn untitled_entries_injected_in_full() {
         )
     );
     assert_eq!(
-        memory_section(&f.input()).1,
+        memory_section(&f.input().parts()).1,
         chars(&["旧条目\n  第二行", "有标题的", "另一条旧条目"])
     );
 }
@@ -489,7 +489,7 @@ fn pinned_entries_full_text_first() {
         "置顶在前（有标题也给全文），然后是没有标题的，组内按文件顺序"
     );
     assert_eq!(
-        memory_section(&f.input()).1,
+        memory_section(&f.input().parts()).1,
         chars(&["没有标题的", "索引里的", "置顶条目的正文", "pinned 的一条"]),
         "置顶按正文计"
     );
@@ -516,7 +516,7 @@ fn inject_quota_bounds_memory_section() {
     assert_eq!(f.memory.quota().chars, INJECT_MAX_CHARS);
     f.profile = "字".repeat(PROFILE_MAX_CHARS);
     f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS);
-    let (_, chars) = memory_section(&f.input());
+    let (_, chars) = memory_section(&f.input().parts());
     assert_eq!(chars, INJECT_MAX_CHARS);
     system_prompt(&f.input()).unwrap();
 
@@ -539,6 +539,9 @@ fn inject_quota_bounds_memory_section() {
             .collect(),
     };
     assert!(f.memory.problems().is_empty(), "{:?}", f.memory.problems());
-    assert_eq!(memory_section(&f.input()).1, MAX_ENTRIES * title_max);
+    assert_eq!(
+        memory_section(&f.input().parts()).1,
+        MAX_ENTRIES * title_max
+    );
     system_prompt(&f.input()).unwrap();
 }

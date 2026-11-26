@@ -21,7 +21,7 @@ use crate::handoff;
 use crate::hc::{self, ConnectSpec, RunSpec};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
-use crate::launch::prompt::{self, Input, Vars};
+use crate::launch::prompt::{self, PartVars, Parts};
 use crate::launch::promptfile;
 use crate::memory::{self, Memory};
 use crate::staff::profile::Profile;
@@ -329,43 +329,14 @@ pub fn plan(
         .transpose()?
         .ok_or_else(|| Error::invalid("PATH is not set", "run crew run from a login shell"))?;
 
-    let protocol = prompt::load_protocol(home)?;
-    let profile_md = match std::fs::read_to_string(paths.profile_md()) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(Error::io(
-                "read",
-                &paths.profile_md(),
-                e,
-                "check the permissions on PROFILE.md",
-            ));
-        }
-    };
-    let mem = Memory::load(&paths.memory_toml())?;
-    let handoff = handoff::load(&paths, &project)?;
     let today = env.today.unwrap_or_else(memory::today);
-    let title = if profile.title.is_empty() {
-        staff.as_str()
-    } else {
-        profile.title.as_str()
-    };
+    let sources = Sources::with_profile(home, &staff, profile, Some(&project), today)?;
+    let profile = &sources.profile;
     let system_prompt = |instance: &str| {
-        prompt::system_prompt(&Input {
-            protocol: &protocol,
-            vars: Vars {
-                staff: staff.as_str(),
-                title,
-                instance,
-                project_root: project.root(),
-                report_to: &report_to,
-                crew: &env.crew_exe,
-            },
-            profile_md: &profile_md,
-            memory: &mem,
-            today,
-            project: &project,
-            handoff: handoff.as_ref(),
+        sources.render(&RenderVars {
+            instance,
+            report_to: &report_to,
+            crew: &env.crew_exe,
             interactive,
         })
     };
@@ -430,7 +401,7 @@ pub fn plan(
             pi_commander,
             session: session.as_ref(),
         };
-        let launch = agent::launch(&profile, &prompt, &ctx)?;
+        let launch = agent::launch(profile, &prompt, &ctx)?;
         check_cmdline_budget(
             env.os,
             kind,
@@ -441,7 +412,7 @@ pub fn plan(
         Ok((prompt, launch))
     };
     // role = commander 的 pi 员工自动加载 Commander 扩展（PLAN §4.20），其他 agent、role = staff 不变。
-    let commander = kind == AgentKind::Pi && pi::wants_commander(&profile);
+    let commander = kind == AgentKind::Pi && pi::wants_commander(profile);
     // 命令行预算先按基础实例名和插件目录、扩展文件将来的路径查一次：超了就不查询 hc、
     // 不写任何文件。实例名去重后按最终的 argv 再查一次。
     if env.os == "windows" {
@@ -558,6 +529,109 @@ pub fn plan(
         os: env.os,
         session: session_id,
     })
+}
+
+/// 系统提示的全部来源：`crew run` 和 Commander 的预渲染（PLAN §4.20 第三步）共用这一份拼装。
+#[derive(Debug, Clone)]
+pub struct Sources {
+    pub staff: StaffName,
+    pub profile: Profile,
+    /// 规程模板原文（[`prompt::load_protocol`] 的结果）。
+    pub protocol: String,
+    /// PROFILE.md 原文；没有档案时是空字符串。
+    pub profile_md: String,
+    pub memory: Memory,
+    /// `None`：不带项目（预渲染的 `_.md`），记忆只取没写 `project` 的条目，没有交接。
+    pub project: Option<Project>,
+    pub handoff: Option<handoff::Handoff>,
+    pub today: NaiveDate,
+}
+
+/// 渲染时才定下来的变量（实例名去重之后才知道）。
+#[derive(Debug, Clone, Copy)]
+pub struct RenderVars<'a> {
+    pub instance: &'a str,
+    pub report_to: &'a str,
+    pub crew: &'a Path,
+    pub interactive: bool,
+}
+
+impl Sources {
+    /// 读员工的 profile.toml，再读其余来源。名字与目录是否一致、员工在项目里是否可用由调用方判断。
+    pub fn load(
+        home: &CrewHome,
+        staff: &StaffName,
+        project: Option<&Project>,
+        today: NaiveDate,
+    ) -> Result<Self> {
+        let profile = Profile::load(&home.staff(staff).profile_toml())?;
+        Self::with_profile(home, staff, profile, project, today)
+    }
+
+    /// 同 [`Sources::load`]，profile 已由调用方读好（`crew run` 先用它做校验）。
+    pub fn with_profile(
+        home: &CrewHome,
+        staff: &StaffName,
+        profile: Profile,
+        project: Option<&Project>,
+        today: NaiveDate,
+    ) -> Result<Self> {
+        let paths = home.staff(staff);
+        let protocol = prompt::load_protocol(home)?;
+        let profile_md = match std::fs::read_to_string(paths.profile_md()) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                return Err(Error::io(
+                    "read",
+                    &paths.profile_md(),
+                    e,
+                    "check the permissions on PROFILE.md",
+                ));
+            }
+        };
+        let memory = Memory::load(&paths.memory_toml())?;
+        let handoff = match project {
+            Some(project) => handoff::load(&paths, project)?,
+            None => None,
+        };
+        Ok(Sources {
+            staff: staff.clone(),
+            profile,
+            protocol,
+            profile_md,
+            memory,
+            project: project.cloned(),
+            handoff,
+            today,
+        })
+    }
+
+    /// 组装系统提示（[`prompt::system_prompt_parts`]）。
+    pub fn render(&self, vars: &RenderVars) -> Result<String> {
+        let title = if self.profile.title.is_empty() {
+            self.staff.as_str()
+        } else {
+            self.profile.title.as_str()
+        };
+        prompt::system_prompt_parts(&Parts {
+            protocol: &self.protocol,
+            vars: PartVars {
+                staff: self.staff.as_str(),
+                title,
+                instance: vars.instance,
+                project_root: self.project.as_ref().map(Project::root),
+                report_to: vars.report_to,
+                crew: vars.crew,
+            },
+            profile_md: &self.profile_md,
+            memory: &self.memory,
+            today: self.today,
+            project: self.project.as_ref(),
+            handoff: self.handoff.as_ref(),
+            interactive: vars.interactive,
+        })
+    }
 }
 
 /// 派活的终端参数（前台交互模式没有）。
