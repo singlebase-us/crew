@@ -1,11 +1,11 @@
-// 协作图页（`#flow`，PLAN §4.16）：布局切换、全屏，图是主角；活动日志与其他终端收在图下方的
+// 协作图页（`#flow`，PLAN §4.16）：布局切换、铺满页面，图是主角；活动日志与其他终端收在图下方的
 // 停靠栏里（默认收起，只露一行），加载与错误状态。
 //
 // 这里只管数据与骨架；节点、连线、日志条目、停靠栏、标记的样子在 `web/src/flow/view/*`（ui-designer）。
 // 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-fullscreen`、`#flow-log`、`#flow-others`、
 // `.flow-dock .dock-toggle`、`.flow-dock .dock-tab[data-tab]`。
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
 import { useFullscreen } from "../flow/fullscreen";
@@ -72,9 +72,8 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
   const [mode, setMode] = useState<MessageMode>(() => stored(MESSAGE_MODE_KEY, parseMessageMode));
   const [dockTab, setDockTab] = useState<DockTab>(() => stored(DOCK_TAB_KEY, parseDockTab));
   const [dockOpen, setDockOpen] = useState<boolean>(() => stored(DOCK_OPEN_KEY, parseDockOpen));
-  const pageRef = useRef<HTMLDivElement>(null);
-  const full = useFullscreen(pageRef);
-  const isFull = full.mode !== "off";
+  const full = useFullscreen();
+  const isFull = full.on;
 
   // 只有节点、父子和（阶段布局的）消息变了才重排；轮询回来同样的数据不重算。
   const nodes = flow?.nodes;
@@ -104,7 +103,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
   const fullLabel = t(isFull ? "flow.fullscreen_exit_btn" : "flow.fullscreen_btn");
 
   return (
-    <div id="flow" ref={pageRef} className={isFull ? `body full ${full.mode}` : "body"}>
+    <div id="flow" className={isFull ? "body full" : "body"}>
       <div className="flow-head">
         <h2>{t("flow.page_title")}</h2>
         <div id="flow-layout" role="group" aria-label={t("flow.layout_aria")}>

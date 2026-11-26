@@ -36,7 +36,7 @@
   "flow.fullscreen_btn": "Full screen",
   "flow.fullscreen_exit_btn": "Exit full screen",
   "flow.fullscreen_exit_title": "Exit full screen (Esc)",
-  "flow.fullscreen_title": "Show the team flow full screen; press Esc to exit",
+  "flow.fullscreen_title": "Fill the page with the team flow; press Esc to exit",
   "flow.gone": "terminal is gone",
   "flow.hover_instance": "instance: {name}",
   "flow.hover_model_profile": "model: {model} (profile)",
