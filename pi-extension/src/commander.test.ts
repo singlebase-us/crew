@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  BRIEF_CLOSE,
+  BRIEF_OPEN,
+  type Brief,
+  briefBlock,
+  canEnable,
+  composeSummary,
+  parseCommand,
+  parseRole,
+  STATE_TYPE,
+  savedState,
+  statusText,
+  stripBrief,
+  wantedOnStart,
+} from "./commander.ts";
+
+const BRIEF: Brief = {
+  on_duty: [
+    {
+      address: "t14m",
+      instance: "fe-dev-crew",
+      staff: "fe-dev",
+      status: "working",
+      cwd: "/w/fe",
+      task: "/runs/x/task.md",
+      report: "/runs/x/report.md",
+      branch: "feat-x",
+    },
+    {
+      address: "t15a",
+      instance: "be-dev-crew",
+      staff: null,
+      status: "idle",
+      cwd: null,
+      task: null,
+      report: null,
+      branch: null,
+    },
+  ],
+};
+
+test("parseRole reads role from crew staff --json and rejects anything else", () => {
+  assert.equal(parseRole('{"name":"assistant","role":"commander"}'), "commander");
+  assert.equal(parseRole('{"name":"fe-dev","role":"staff"}'), "staff");
+  assert.equal(parseRole('{"name":"x","role":"boss"}'), undefined);
+  assert.equal(parseRole("not json"), undefined);
+  assert.equal(parseRole("null"), undefined);
+});
+
+test("canEnable: plain sessions and commanders yes, staff and unknown roles no", () => {
+  assert.deepEqual(canEnable({ kind: "plain" }), { ok: true });
+  assert.deepEqual(canEnable({ kind: "staff", name: "assistant", role: "commander" }), { ok: true });
+  const staff = canEnable({ kind: "staff", name: "fe-dev", role: "staff" });
+  assert.equal(staff.ok, false);
+  assert.match(!staff.ok ? staff.reason : "", /staff member fe-dev \(role = staff\)/);
+  const unknown = canEnable({ kind: "staff", name: "ghost", role: undefined });
+  assert.equal(unknown.ok, false);
+  assert.match(!unknown.ok ? unknown.reason : "", /crew staff ghost --json/);
+});
+
+test("savedState takes the last boolean commander entry on the branch", () => {
+  assert.equal(savedState([]), undefined);
+  assert.equal(
+    savedState([
+      { type: "custom", customType: STATE_TYPE, data: { enabled: true } },
+      { type: "message" },
+      { type: "custom", customType: "other", data: { enabled: false } },
+      { type: "custom", customType: STATE_TYPE, data: { enabled: "yes" } },
+    ]),
+    true,
+  );
+  assert.equal(
+    savedState([
+      { type: "custom", customType: STATE_TYPE, data: { enabled: true } },
+      { type: "custom", customType: STATE_TYPE, data: { enabled: false } },
+    ]),
+    false,
+  );
+});
+
+test("wantedOnStart: flag, then saved state, then role = commander", () => {
+  const plain = { kind: "plain" } as const;
+  const boss = { kind: "staff", name: "assistant", role: "commander" } as const;
+  const staff = { kind: "staff", name: "fe-dev", role: "staff" } as const;
+  assert.equal(wantedOnStart(false, undefined, plain), false);
+  assert.equal(wantedOnStart(true, false, plain), true);
+  assert.equal(wantedOnStart(false, true, plain), true);
+  assert.equal(wantedOnStart(false, undefined, boss), true);
+  assert.equal(wantedOnStart(false, false, boss), false);
+  assert.equal(wantedOnStart(false, undefined, staff), false);
+});
+
+test("statusText shows the on-duty count when brief is known", () => {
+  assert.equal(statusText(BRIEF), "Commander · 2 on duty");
+  assert.equal(statusText(undefined), "Commander");
+});
+
+test("briefBlock lists every instance with task and report", () => {
+  assert.equal(
+    briefBlock(BRIEF),
+    [
+      BRIEF_OPEN,
+      "On-duty staff (crew brief): 2",
+      "- t14m fe-dev (fe-dev-crew) working, branch feat-x",
+      "  cwd: /w/fe",
+      "  task: /runs/x/task.md",
+      "  report: /runs/x/report.md",
+      "- t15a ? (be-dev-crew) idle",
+      "  task: (none)",
+      "  report: (none)",
+      BRIEF_CLOSE,
+    ].join("\n"),
+  );
+  assert.equal(
+    briefBlock(undefined, "cannot run hc"),
+    `${BRIEF_OPEN}\nOn-duty staff: unknown (crew brief failed: cannot run hc)\n${BRIEF_CLOSE}`,
+  );
+});
+
+test("composeSummary puts the current brief first and drops the old one", () => {
+  const block = briefBlock({ on_duty: [] });
+  const old = `${briefBlock(BRIEF)}\n\n## Goal\nship it`;
+  assert.equal(stripBrief(old), "## Goal\nship it");
+  assert.equal(composeSummary(block, old), `${block}\n\n## Goal\nship it`);
+  // 只认开头的块：正文里引用的标签不动。
+  const quoted = `## Goal\nmention ${BRIEF_OPEN} here ${BRIEF_CLOSE}`;
+  assert.equal(stripBrief(quoted), quoted);
+});
+
+test("parseCommand", () => {
+  assert.equal(parseCommand(""), "on");
+  assert.equal(parseCommand(" ON "), "on");
+  assert.equal(parseCommand("off"), "off");
+  assert.equal(parseCommand("status"), "status");
+  assert.equal(parseCommand("maybe"), undefined);
+});

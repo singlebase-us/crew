@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-26 / `9da90d1`（本机 pi 1.6.1）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `729597f`（本机 pi 1.6.1；Commander 模式一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -74,6 +74,21 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 <details><summary>依据</summary>
 
 - DESIGN 第 11 条；`src/agent/mod.rs` 的 `native_skill_dirs`；`src/config/skills.rs` 的 `split_native`、`shadowed_message`；测试 `agent::tests::native_skill_dirs_per_agent`、`config::skills::tests::split_native_by_name`。
+</details>
+
+## Commander 模式（crew 自带的 pi 扩展）
+
+仓库的 `pi-extension/` 是一个 pi package，给 Commander 会话用（PLAN §4.20）。它不拦截工具，也不改系统提示。
+
+- 安装：`pi install <crew 仓库>/pi-extension`（会写进你的 pi 设置），或者只在这一次加载：`pi -e <crew 仓库>/pi-extension`。`crew run` 目前不会自动带上它。扩展从 PATH 找 `crew`。
+- 开启：`/commander`（`/commander off`、`/commander status`），或启动时加 `--commander`。默认关闭。开关状态存在会话里，resume 后照旧。经 `crew run` 上岗、员工的 `role = "commander"` 时自动开启；`role = staff` 的员工会话里拒绝开启。
+- 开启后：会话开始时把 `crew brief` 的结果（在岗员工、各自的任务和报告路径）作为一条消息放进上下文；状态栏显示 `Commander · N on duty`；压缩时摘要开头固定是当时的 `crew brief`，其余是 pi 默认的摘要。拿不到模型认证时退回 pi 自己的压缩。
+- 任务和报告路径来自 Commander 给实例打的 hc label（`crew.task`、`crew.report`、`crew.branch`），没打就显示 `(none)`。
+
+<details><summary>依据</summary>
+
+- `pi-extension/src/index.ts`、`pi-extension/src/commander.ts`；`src/brief.rs`。
+- 实测：pi 1.6.1，`pi -e` 临时加载、临时 `CREW_HOME`，见核对报告。
 </details>
 
 ## 局限性

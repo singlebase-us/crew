@@ -59,6 +59,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("staff", 1),
     ("agent", 2),
     ("hc", 2),
+    ("brief", 3),
     ("flow", 3),
     ("launch", 3),
     ("lint", 3),

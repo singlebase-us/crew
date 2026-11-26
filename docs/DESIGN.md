@@ -155,6 +155,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew run <staff> [--task <file>]` | 现算系统提示，按适配层拼参数，经 `hc run` 上岗；不带 `--task` 时在当前终端前台以该员工身份启动交互会话 |
 | `crew revive [<实例>...] [--all]` | 机器 / WSL 重启后，把 `stopped_by_restart` 的员工按原员工、原 cwd、原实例名重新上岗并接回原会话（会话 ID 存在 hc label 上，PLAN §4.15） |
 | `crew mem <staff> list/search/show/add/update/retire/undo/log` | 记忆读写与只读检索（带把关）；`search` 默认搜当前有效条目，`--all` 连日志里已退役、已撤销的条目一起搜；`show <id>…` 按 id 取完整条目（只读）；`add` 必须带 `--title`，与已有条目相似时拒绝并列出候选，`--not-same-as <id>…` 确认不是同一件事；`update` 可改正文、`--title`、`--project`、`--until` |
+| `crew brief [--json]` | 只读：列出在岗实例（hc 里带 `crew=1` label 的终端）的地址、员工、实例名、状态、cwd，以及 `crew.task` / `crew.report` / `crew.branch` label（PLAN §4.20） |
 | `crew handoff <staff> --from <file>` | 保存当前项目的交接（来源文件由项目自己管） |
 | `crew lint` | 检查数据目录：字段、引用的 skill 是否存在、记忆超限、凭据；另有提示级检查（近重复条目：与写入查重同一个相似度函数、阈值更高；`until` 已过期未退役；额度用到 90%），只写 stderr、不改退出码 |
 | `crew agents` | 列出支持的 agent 与各自能力 |

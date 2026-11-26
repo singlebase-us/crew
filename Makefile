@@ -55,8 +55,8 @@ web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需�
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
 
-web-test: ## 前端纯函数单元测试与 i18n 棘轮（node --test，不经打包；web/src/**/*.test.ts、desktop/ui/src/**/*.test.ts + scripts/i18n.mjs check）
-	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts'
+web-test: ## 前端与 pi 扩展的纯函数单元测试、i18n 棘轮（node --test，不经打包；web/src、desktop/ui/src、pi-extension/src 下的 *.test.ts + scripts/i18n.mjs check）
+	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts' 'pi-extension/src/**/*.test.ts'
 	node --experimental-strip-types scripts/i18n.mjs check
 
 build: web ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）

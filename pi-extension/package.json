@@ -1,0 +1,15 @@
+{
+  "name": "crew-pi-commander",
+  "version": "0.1.0",
+  "private": true,
+  "description": "crew Commander mode for pi: on-duty staff in context and at the top of compaction summaries",
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./src/index.ts"],
+    "changelogPath": ""
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
