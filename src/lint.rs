@@ -8,6 +8,7 @@ use crate::config::mcp::{self as mcpconf, ServerDef};
 use crate::config::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
+use crate::infra::project;
 use crate::infra::secrets;
 use crate::memory::{self, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS};
 use crate::staff::profile::Profile;
@@ -144,6 +145,43 @@ fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
             format!("memory {} expired on {until} but is still in memory.toml", entry.id),
             format!(
                 "retire it with crew mem {staff} retire {} if it no longer changes what you do, or drop `until` to keep it",
+                entry.id
+            ),
+        ));
+    }
+
+    for entry in &memory.entries {
+        let Some(project) = entry.project.as_deref() else {
+            continue;
+        };
+        if !Path::new(project).exists() {
+            out.push(Hint::new(
+                address.clone(),
+                format!(
+                    "memory {} has project {project}, which does not exist",
+                    entry.id
+                ),
+                format!(
+                    "retire it with crew mem {staff} retire {} if the path is gone for good, or add it again with an existing project path",
+                    entry.id
+                ),
+            ));
+            continue;
+        }
+        let Ok(Some((worktree, root))) = project::linked_worktree(Path::new(project)) else {
+            continue;
+        };
+        out.push(Hint::new(
+            address.clone(),
+            format!(
+                "memory {} has project {project}, which is in the worktree {} of {}",
+                entry.id,
+                worktree.display(),
+                root.display()
+            ),
+            format!(
+                "add the same text again with crew mem {staff} add <text> --project {}; then run crew mem {staff} retire {}",
+                root.display(),
                 entry.id
             ),
         ));

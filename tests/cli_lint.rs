@@ -564,3 +564,52 @@ fn hints_stay_out_of_json_stdout() {
     assert_eq!(out.json(), serde_json::json!([]));
     assert!(out.stderr.contains("note: "), "{}", out.stderr);
 }
+
+#[test]
+fn hints_memory_project_that_does_not_exist() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    let project = common::toml_str(common::ELSEWHERE);
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        &format!(
+            "[[entry]]\nid = \"0001\"\ntext = \"某项目专用\"\nproject = {project}\ncreated = 2026-11-20\n\n"
+        ),
+    );
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    assert!(
+        stderr.contains(&format!(
+            "memory 0001 has project {}, which does not exist",
+            common::ELSEWHERE
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("crew mem fe-dev retire 0001"), "{stderr}");
+}
+
+#[test]
+fn hints_memory_project_inside_worktree() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.commit_all("init");
+    let wt = sb.add_worktree("feat");
+    let project = common::toml_str(wt.display());
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        &format!(
+            "[[entry]]\nid = \"0001\"\ntext = \"worktree 专用\"\nproject = {project}\ncreated = 2026-11-20\n\n"
+        ),
+    );
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    let main = common::canonical(sb.repo()).display().to_string();
+    assert!(
+        stderr.contains(&format!("memory 0001 has project {}", wt.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("is in the worktree"), "{stderr}");
+    assert!(stderr.contains(&format!("--project {main}")), "{stderr}");
+}
