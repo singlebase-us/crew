@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.8.0
+version: 2.9.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -233,17 +233,20 @@ git branch -d <分支>             # 只用 -d；未合并的分支不删，问�
 记忆平时由员工自己写。你定期，或在 `crew staff` 显示某员工记忆接近上限时检查：
 
 ```sh
-crew mem <staff> list --all       # 全部条目（含过期的、其他项目的）
-crew mem <staff> search <词>... [--all]   # 按关键词找条目（多词是 AND）；--all 连已退役、已撤销的一起搜
+crew mem <staff> list --all       # 全部条目（含过期的、其他项目的），带标题
+crew mem <staff> search <词>... [--all]   # 按关键词找标题与正文（多词是 AND）；--all 连已退役、已撤销的一起搜
+crew mem <staff> show <id>... [--json]    # 看条目的完整正文、项目、期限、来源
 crew mem <staff> log              # 改动日志
-crew mem <staff> update <id> "<新文本>"
+crew mem <staff> update <id> ["<新文本>"] [--title <标题>] [--project <路径>|""] [--until YYYY-MM-DD|""]
 crew mem <staff> retire <id>
 crew mem <staff> undo [op]        # 撤销某个 op（默认最近一个没撤销的）
-crew mem <staff> add "<一句话>" [--project <路径>] [--until YYYY-MM-DD] [--source "<谁、什么情况>"] [--pinned]
+crew mem <staff> add --title "<一行说明>" "<正文>" [--not-same-as <id>]... \
+  [--project <路径>] [--until YYYY-MM-DD] [--source "<谁、什么情况>"] [--pinned]
 ```
 
 - 只留长期有用、能改变以后做法的事实；一次性进度、过期、重复的 retire 或合并。只对某个项目成立的加 `--project`。
-- 先 `search` 再 `add`：要记的事情先按关键词搜一遍（`--all` 连退役的一起看），已经有同类条目就 `update` 它，别再加一条重复的。
+- 先 `search` 再 `add`：要记的事情先按关键词搜一遍（`--all` 连退役的一起看），已经有同类条目就 `update` 它，别再加一条重复的。`add` 自己也会查重：和已有条目太像就退出 1、列出候选 id 与分数，不对就改候选，确认是另一件事再加 `--not-same-as <id>`。
+- **标题是必填的**：一行写清「什么时候用、要做什么」（≤60 字）；正文写细节和原因（有标题最多 800 字，没标题只有 300 字）。注入时只发标题行，没有标题的条目整段发出去，额度按这个成本算，所以录入时就把标题写全；`crew lint` 会对没有标题的条目给 note。
 - 项目约定转成项目 `AGENTS.md` 改动、能自动检查的转成 lint / 测试任务，都委派给成员；它们不进个人记忆。
 - 改了某员工的记忆而它有在岗实例时，实例看不到；与它当前工作相关就 `hc send` 告诉它（§4.1）。
 - 身份看上岗终端的 hc label `crew.staff`（`CREW_STAFF` 只作提示，去掉它不会变回人），权限看该员工 `profile.toml` 的 `role`（`commander` / `staff`，缺省 `staff`）。`role = "commander"` 的会话命令行不受限，可以改别的员工的记忆；`staff` 的会话里 `crew` 的写命令（mem 写操作、handoff、hire、run、revive、serve）一律被拒，只能经 MCP 写自己的记忆和交接。你自己经 `crew run` 上岗时，确认档案里有 `role = "commander"`（由用户或你在人的终端里改 `profile.toml`，MCP 不提供改 `role` 的工具）。`pinned` 条目只有人和 Commander 能改。

@@ -1648,7 +1648,7 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 
 **MI1 只读兼容 + 相似库 + lint**（M，senior-be）
 
-- 目标：`Entry.title: Option<String>`，读写都认，但还没有任何入口会写它；`Snapshot` 的 `title` 带 `#[serde(default)]`，旧日志行照常解析和 undo；新增 `memory::similar`，`crew lint` 的近重复提示改用它。
+- 目标：`Entry.title: Option<String>`，读写都认，但还没有任何入口会写它；`Snapshot` 的 `title` 带 `#[serde(default)]` 和 `skip_serializing_if = "Option::is_none"`（没有标题的条目写日志时不带这个键，否则旧二进制的 `Snapshot` 因为 `deny_unknown_fields` 会把新日志算成坏行），旧日志行照常解析和 undo；新增 `memory::similar`，`crew lint` 的近重复提示改用它。
 - `memory::similar`（L1 纯函数，只依赖 `memory::Entry`）：分词时 ASCII 按词切（`[A-Za-z0-9_]+`，转小写），汉字按相邻两字切（单个汉字自成一词），在本员工全部有效条目和候选新条目上算 TF-IDF 余弦；比较的文本是 `title` 与 `text` 拼在一起。对外提供 `score(a, b, corpus) -> f64` 和 `candidates(new, entries, threshold) -> Vec<Candidate { id, title, score }>`，按分数从高到低排。它挡住的变化是：换算法或调阈值只改这一个文件，写入路径和 lint 同时生效。
 - lint：近重复提示改用 `similar` 和 `LINT_THRESHOLD`，替换掉现在的 `normalize` 全等或包含规则（`src/lint.rs` 的 `normalize`）。原样相同的条目分数是 1.0，照样会报出来。
 - 文件：`src/memory/mod.rs`、`src/memory/log.rs`、`src/memory/similar.rs`（新）、`src/lint.rs`；`src/arch_tests.rs`（登记子模块，不新增顶层模块）。

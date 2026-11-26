@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-11-26 / `9da90d1`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-11-26 / `fe98816`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -142,7 +142,7 @@ url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
 
 入口与权限按角色分（DESIGN 第 22 条）：员工只走 MCP，Commander 和人走命令行。crew 负责额度、凭据扫描、改动日志和撤销。
 
-- 三家都按会话注册 `crew mcp --staff <员工>`（名字 `crew`），工具是 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write`；员工只能改自己的记忆，`pinned` 条目改不了。系统提示的「记忆」一节指向 `crew_mem_add`。
+- 三家都按会话注册 `crew mcp --staff <员工>`（名字 `crew`），工具是 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write`，共十个；员工只能改自己的记忆，`pinned` 条目改不了。`crew_mem_add` 要求 `title`（一行说明什么时候用、要做什么），正文和已有条目太像时会返回候选 id 与分数，确认是另一件事再加 `not_same_as`；`crew_mem_get` 按 id 取完整正文，列表和搜索里只有标题。系统提示的「记忆」一节指向 `crew_mem_add`。
 - **员工会话里命令行只读。** 身份看上岗终端的 hc label `crew.staff`（crew 查调用进程自己和祖先进程的 `HC_TERMINAL_ID`），`CREW_STAFF` 只作提示，`env -u CREW_STAFF` 去不掉身份；终端启动时的 `CREW_HOME` 和当前数据目录不同（例如用临时目录做隔离验证）时不算这份数据里的会话。
 - 权限看该员工 `profile.toml` 的 `role`（`commander` / `staff`，缺省 `staff`）：`staff` 的会话里 `crew` 的写命令（`mem add/update/retire/undo`、`handoff`、`hire`、`run`、`revive`、`serve`）一律 exit 1，提示改用 MCP 工具；读命令照常。`commander` 的会话不受限。MCP 不提供改 `role` 的工具，`crew mcp --staff <别人>` 在 `staff` 的会话里也被拒。
 
