@@ -6,7 +6,6 @@
 
 use super::{TerminalInfo, get_terminal, same_dir};
 use crate::infra::home::CrewHome;
-use std::ffi::OsStr;
 use std::path::Path;
 
 /// 当前进程所在终端的 `crew.staff` label。不在 hc 终端里、终端不是 crew 启动的、终端启动时的
@@ -61,13 +60,17 @@ fn ancestor_terminals(_crew_home: &Path) -> Vec<String> {
 }
 
 /// 纯函数版本：`parent_of` 给父进程号（到顶返回 `None`），`env_of` 给进程的环境变量。
-/// 按由近到远返回不重复的地址。
+/// 按由近到远返回不重复的地址。只在读 `/proc` 的 Linux 构建里有调用者，所以那边之外
+/// 只在测试里编译——逻辑本身与平台无关，测试在哪个平台都跑。
+#[cfg(any(target_os = "linux", test))]
 fn find_terminals(
     start: u32,
     parent_of: impl Fn(u32) -> Option<u32>,
     env_of: impl Fn(u32) -> Option<Vec<(String, String)>>,
     crew_home: &Path,
 ) -> Vec<String> {
+    use std::ffi::OsStr;
+
     let mut found = Vec::new();
     let mut pid = start;
     // 进程树不会太深；上限防止 /proc 读到环时死循环。

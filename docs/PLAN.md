@@ -550,16 +550,16 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 **T4.2 `crew mem` CLI**（S，junior-be）
 
-- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`add <text> [--project P] [--until D] [--source S] [--pinned]`、`update <id> <text>`、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B；`search` 是 2026-11-26 的增补（见 DESIGN 第 8 条）。每个写操作都在 stdout 输出 op id。
+- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`show <id>… [--json]`（按 id 取完整条目，一次 1–10 个）、`add --title <标题> <text> [--project P] [--until D] [--source S] [--pinned] [--not-same-as <id>]…`（`--title` 必填）、`update <id> [<text>] [--title T] [--project P] [--until D]`（至少给一项；`project`、`until` 传空串表示清除，`title` 设了就不能清空）、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B；`search`、`show`、`--title`、`--not-same-as`、`update` 的可选参数是 2026-11-26 MI2 的增补（见 DESIGN 第 8 条、PLAN §4.19 MI2）。每个写操作都在 stdout 输出 op id。
 - `search` 只读：默认只搜 `memory.toml` 里还在的条目；`--all` 时再带上 `memory.log` 里已退役、已撤销的条目，并用 `status`（`active` / `retired` / `undone`）标明状态。多词是 AND，比较方式是大小写不敏感的子串；没有命中时 exit 0、不输出（`--json` 输出 `[]`）。`--json` 每行是 `mem list` 的字段加 `status`。
 - 文件：`src/memory/search.rs`、`src/cli/mem.rs`、`src/view/mod.rs`、`tests/cli_mem.rs`
 - 验收：`cli_mem::add_list_roundtrip`、`cli_mem::list_filters_by_project_and_expiry`、`cli_mem::update_unknown_id_exit1`、`cli_mem::undo_last`、`cli_mem::log_json_shape`、`cli_mem::member_mode_cannot_touch_pinned`（设置 `CREW_STAFF=fe-dev`）、`cli_mem::member_mode_cannot_write_other_staff`（按 Q7 的推荐方案）、`cli_mem::search_matches_substring_case_insensitively`、`cli_mem::search_requires_every_word`、`cli_mem::search_json_shape`、`cli_mem::search_all_adds_retired_and_undone_entries`、`cli_mem::search_only_reads`、`cli_mem::search_unknown_staff_exits_1_with_hint`、`cli_mem::search_needs_a_word`、`memory::search::tests::*`。
 
 **T4.3 并发测试**（S，senior-be）
 
-- 目标：起 8 个子进程，各 `crew mem fe-dev add` 5 次，正好写满 Q5 的 40 条额度；之后再 add 一次应被额度拒绝。（原写 20 次、160 条，与 Q5 额度冲突，2026-11-22 Commander 修订。）
+- 目标：起 8 个子进程，各 `crew mem fe-dev add --title …` 10 次（`ADDS_PER_WORKER = 10`），合计 8 × 10 = `MAX_ENTRIES` = 80 条，正好写满 Q5 的额度；之后再 add 一次应被额度拒绝。（原写 20 次、160 条，与 Q5 额度冲突，2026-11-22 按当时的 40 条改成 8 × 5；MI2 把额度提到 80 条后改成 8 × 10。）
 - 文件：`tests/cli_mem_concurrency.rs`
-- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 40 条、40 行日志、id 不重复、第 41 次 add 被拒绝且不写日志、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
+- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 80 条（`MAX_ENTRIES`）、80 行日志、id 不重复、第 81 次 add 被拒绝且不写日志、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
 
 **P4 合并判据**：上面全部通过；人工演示“add → update → undo → undo → log”并存档输出。
 
@@ -1677,7 +1677,7 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 **MI3 注入索引**（M，senior-be；在 MI2 之后，可以和 MI4 并行）
 
 - 目标：`memory_section`（`src/launch/prompt.rs`）按 DESIGN「memory.toml」一节分成「全文」和「索引」两组。两组的小标题是固定的中文字面量：`### 全文` 和 `### 索引（沾边时先取正文：MCP crew_mem_get 传 id，或 crew_mem_search 按词搜）`，登记进 `arch_tests` 的 `AGENT_FACING`。记忆段的字数仍按 crew 的口径算：有标题的条目算注入成本，小标题和 `- [id] ` 前缀不计，和现在一样。
-- **不改成员规程**（`prompts/protocol.md`）：`launch::prompt::tests::no_unrendered_placeholders` 要求内置规程不超过 1536 字节，现在已经 1486 字节，放不下方案 §3.6 的两句话。「沾边先取正文」写在上面的索引小标题里，「标题怎么写、被拒后怎么办」写在 `crew_mem_add` 的工具描述和拒绝时的 hint 里。员工每次调用都会看到这两处，比写在规程里更贴近使用的时刻。
+- **成员规程写明标题必填**（`prompts/protocol.md`）：`launch::prompt::tests::no_unrendered_placeholders` 要求内置规程不超过 1536 字节，原来 1486 字节。MI2 合并后在「记忆」一节写了两句：`crew_mem_add` 必带一行标题（何时用、做什么）；被提示相似时先 `crew_mem_update`，确认是另一件事才加 `not_same_as`（2026-11-26 追加）。为腾位把「规则要能失败」与「加规则就删或合并一条旧的」合成一条，其余只缩短措辞，规则一条没删；现在 1531 字节。「沾边先取正文」写在上面的索引小标题里；「标题怎么写、被拒后怎么办」除了规程，也写在 `crew_mem_add` 的工具描述和拒绝时的 hint 里。
 - 文件：`src/launch/prompt.rs`、`src/launch/prompt/tests.rs`、`src/arch_tests.rs`、`tests/cli_run.rs`。
 - 验收：`prompt::tests::memory_section_titled_entries_as_index`、`prompt::tests::untitled_entries_injected_in_full`、`prompt::tests::pinned_entries_full_text_first`、`prompt::tests::inject_quota_bounds_memory_section`（断言 `INJECT_MAX_CHARS <= MEMORY_MAX_CHARS`，并且最坏情况下渲染出的记忆段不超限）；没有标题的数据，`cli_run` 现有完整 argv 的期望值不变，有标题的数据另加期望值。
 - 演示（会调用模型、产生费用，用户同意后才做，不进 `cargo test`）：pi、claude、codex 各起一个员工，都经 `crew run` 上岗，用联调脚本自己的 `HC_SESSION`。员工的记忆里放一条有标题的条目，任务里提到这条标题的主题，然后检查会话文件里有没有 `crew_mem_get` 或 `crew_mem_search` 调用。三家里只要有一家没调用，就回到 ADR 0001 的「后果」一节，决定是否退回「本项目条目注入全文」。
