@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 pub const STOPPED_BY_RESTART: &str = "stopped_by_restart";
 /// 已经 revive 过的旧终端的 label，值是新终端的地址。
 pub const REVIVED_LABEL: &str = "crew.revived";
+/// `crew run` 自己打的 label：接回时按新上岗重新打，不从旧终端带。
+const RUN_LABELS: [&str; 4] = ["crew", "crew.staff", "crew.project", SESSION_LABEL];
 
 /// `crew revive` 的参数。
 #[derive(Debug, Clone, Default)]
@@ -77,6 +79,9 @@ pub struct Entry {
     plan: Option<Session>,
     #[serde(skip)]
     error_kind: Option<ErrorKind>,
+    /// 要带到新终端的旧 label（[`carried_labels`]）。
+    #[serde(skip)]
+    labels: Vec<(String, String)>,
 }
 
 /// 一次 `crew revive` 的结果。
@@ -207,6 +212,7 @@ struct Candidate {
     cwd: String,
     created_ms: i64,
     session: Option<String>,
+    labels: Vec<(String, String)>,
 }
 
 /// 员工名取 label `crew.staff`，没有时取 argv 里 env 包装的 `CREW_STAFF=`；都没有的不是 crew 员工。
@@ -232,7 +238,24 @@ fn candidate(info: &TerminalInfo) -> Option<Candidate> {
         cwd: info.cwd.clone()?,
         created_ms: info.created_ms.unwrap_or(0),
         session,
+        labels: carried_labels(info),
     })
+}
+
+/// 旧终端上要带到新终端的 label：`crew.` 前缀、值是字符串的，去掉 `crew run` 会重新打的
+/// （[`RUN_LABELS`]）和 [`REVIVED_LABEL`]，按键排序。Commander 打的 `crew.task` / `crew.report` /
+/// `crew.branch`、`crew accept` 打的 `crew.verdict` / `crew.accepted_at` 都在内。
+fn carried_labels(info: &TerminalInfo) -> Vec<(String, String)> {
+    let mut labels: Vec<(String, String)> = info
+        .labels
+        .iter()
+        .flatten()
+        .filter(|(k, _)| k.starts_with("crew.") && !RUN_LABELS.contains(&k.as_str()))
+        .filter(|(k, _)| k.as_str() != REVIVED_LABEL)
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect();
+    labels.sort();
+    labels
 }
 
 /// 同一实例名只留 `created_ms` 最大的：更早的那些之后又上过岗。结果按实例名排序。
@@ -265,6 +288,7 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
         created_ms: c.created_ms,
         plan: None,
         error_kind: None,
+        labels: c.labels,
     };
     let kind = match load_kind(home, &entry.staff) {
         Ok(kind) => kind,
@@ -347,6 +371,7 @@ fn start(
         name: Some(entry.instance.clone()),
         dry_run: opts.dry_run,
         resume: entry.plan.clone(),
+        labels: entry.labels.clone(),
     };
     let planned = if opts.dry_run {
         run::plan(home, &req, env, || Ok(Vec::new()))
@@ -479,6 +504,25 @@ mod tests {
         let mut plain = info("t6", "x", 1, serde_json::json!(null));
         plain.argv = vec!["/usr/bin/zsh".to_owned()];
         assert_eq!(candidate(&plain), None, "不是 crew 员工");
+    }
+
+    #[test]
+    fn carried_labels_skip_run_labels_and_revived() {
+        let t = info(
+            "t1",
+            "x",
+            1,
+            serde_json::json!({"crew": "1", "crew.staff": "scout", "crew.project": "k",
+                "crew.session": "s", "crew.revived": "t9", "crew.task": "/t.md",
+                "crew.branch": "b", "crew.n": 3, "other": "o"}),
+        );
+        assert_eq!(
+            carried_labels(&t),
+            [
+                ("crew.branch".to_owned(), "b".to_owned()),
+                ("crew.task".to_owned(), "/t.md".to_owned())
+            ]
+        );
     }
 
     #[test]

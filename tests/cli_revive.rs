@@ -572,3 +572,58 @@ fn revive_dry_run_prints_argv_no_start() {
         .collect();
     assert_eq!(parsed, argv[1..]);
 }
+
+/// 旧终端上 Commander / `crew accept` 打的 `crew.` label 带到新终端，排在 crew run 自己的之后、按键排序；
+/// 非 `crew.` 前缀的不带。dry-run 的 argv 与真正上岗的 argv 一致。
+#[test]
+fn revive_carries_crew_labels_to_new_terminal() {
+    let mut sb = sandbox("pi");
+    pi_session_file(&sb, SID);
+    let mut old = Stopped::crew(&sb, OLD, INSTANCE, Some(SID));
+    for (k, v) in [
+        ("crew.task", "/runs/x/task.md"),
+        ("crew.report", "/runs/x/report.md"),
+        ("crew.branch", "feat-x"),
+        ("crew.verdict", "PASS"),
+        ("crew.accepted_at", "2026-11-26T10:00:00+08:00"),
+        ("other", "kept-on-old-only"),
+    ] {
+        old.labels[k] = v.into();
+    }
+    set_stopped(&mut sb, &[old]);
+    let mut expected_run = expected_pi_resume(&sb);
+    let at = expected_run.iter().position(|a| a == "--").unwrap();
+    let carried = [
+        "crew.accepted_at=2026-11-26T10:00:00+08:00",
+        "crew.branch=feat-x",
+        "crew.report=/runs/x/report.md",
+        "crew.task=/runs/x/task.md",
+        "crew.verdict=PASS",
+    ];
+    for (i, label) in carried.iter().enumerate() {
+        expected_run.insert(at + 2 * i, "--label".to_owned());
+        expected_run.insert(at + 2 * i + 1, (*label).to_owned());
+    }
+
+    let out = sb.run(&[
+        "revive",
+        "--all",
+        "--dry-run",
+        "--json",
+        "--report-to",
+        REPORT_TO,
+    ]);
+    out.assert_code(0);
+    let mut argv = vec![common::fake_hc().display().to_string()];
+    argv.extend(expected_run.iter().cloned());
+    assert_eq!(out.json()["terminals"][0]["argv"], json!(argv));
+
+    std::fs::remove_file(sb.hc_log()).unwrap();
+    let out = sb.run(&["revive", "--all", "--report-to", REPORT_TO, "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["terminals"][0]["status"], "started");
+    let mut expected = discovery_calls(&[OLD]);
+    expected.push(expected_run);
+    expected.push(call(&["label", OLD, "crew.revived=t9"]));
+    assert_eq!(hc_calls(&sb), expected);
+}

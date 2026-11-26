@@ -1115,7 +1115,7 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 
    > 机器或 WSL 重启后恢复上岗（crew revive）：接着之前的任务做。先 git status 看进度，回报地址以系统提示里的为准。
 
-   argv 在 §3.4 的基础上把会话参数换成恢复参数（上表），新终端照常打 `crew`、`crew.staff`、`crew.project` label，会话 ID 已知时再打 `crew.session=<id>`（codex 找到的 ID 也打，下次 revive 直接用）。
+   argv 在 §3.4 的基础上把会话参数换成恢复参数（上表），新终端照常打 `crew`、`crew.staff`、`crew.project` label，会话 ID 已知时再打 `crew.session=<id>`（codex 找到的 ID 也打，下次 revive 直接用）。之后（`Request.labels`，同在 `hc run` 的 `--label` 里，`--dry-run` 可见）带上旧终端其余 `crew.` 前缀、值为字符串的 label，按键排序：Commander 打的 `crew.task` / `crew.report` / `crew.branch`、`crew accept` 打的 `crew.verdict` / `crew.accepted_at`（§4.21）都在内；不带的是 crew run 自己重新打的 `crew`、`crew.staff`、`crew.project`、`crew.session`，以及 `crew.revived`、非 `crew.` 前缀的 label（`revive::carried_labels`）。
 5. **防重复**：上岗成功后 `hc label <旧地址> crew.revived=<新地址>`。不 `hc rm` 旧终端：保留屏幕快照，出问题时还能看。打 label 失败只警告（新员工已经在岗；下次 revive 会因同名在线而跳过它）。
 6. 一个候选失败（`no_session`、plan 拒绝、hc 失败）不影响其他候选；最后有任何失败 exit 1（hc 失败时 exit 3）。`live` 跳过不算失败。`--dry-run`：照常发现和判定，打印每个候选的 `hc run` argv（同 `crew run --dry-run`），不启动、不打 label。
 
@@ -1135,13 +1135,13 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 - `src/random.rs`：`bytes::<N>()`、`uuid_v4()`；`serve::token` 改用它。
 - `src/agent/`：`Session { Fresh(id) | Resume(id) | ResumeLast }` 进 `Ctx`；pi、claude、codex 各自拼参数；`agent::session_from_argv`、`AgentKind::presets_session`、`AgentKind::session_file`、`codex::find_session`。
 - `src/hc.rs`：`get_terminal(addr)`（`hc get <addr> --json`）、`set_labels(addr, &[(k, v)])`（`hc label <addr> k=v…`）。
-- `src/run.rs`：`Request.resume: Option<Session>`（有值时是派活模式，首条消息用固定的恢复说明）；派活时为 pi、claude 生成会话 ID；`Plan`、`Outcome` 加 `session`。
+- `src/run.rs`：`Request.resume: Option<Session>`（有值时是派活模式，首条消息用固定的恢复说明）；`Request.labels`（排在 crew 自己的 label 之后，revive 带旧 label 用，`crew run` 为空）；派活时为 pi、claude 生成会话 ID；`Plan`、`Outcome` 加 `session`。
 - `src/revive.rs`：发现、判定、逐个上岗、打 label；`src/cli/revive.rs` 只做参数和输出。
 - 假 hc：`get <addr>` 输出 `$FAKE_HC_GET_DIR/<addr>.json`（没有时 exit 1）；`ls` 带 `--all` 时才输出 `$FAKE_HC_LS_ALL_REPLY`（和真实 hc 一致：不带 `--all` 只列在线终端）。
 
 #### 验收测试
 
-- 单元：`random::tests::uuid_v4_format`；`agent::pi::tests::session_args`、`agent::claude::tests::session_args`、`agent::codex::tests::resume_args`（完整 argv，含 `resume --last`）；`agent::tests::session_from_argv_reads_pi_and_claude`；`agent::tests::session_file_lookup`（pi、claude 按文件名找）；`agent::codex::tests::find_session_by_cwd_and_time`（cwd 不同、时间窗外的不算，取最早的）；`hc::tests::get_and_label_argv`；`revive::tests::newest_candidate_per_name`。
+- 单元：`random::tests::uuid_v4_format`；`agent::pi::tests::session_args`、`agent::claude::tests::session_args`、`agent::codex::tests::resume_args`（完整 argv，含 `resume --last`）；`agent::tests::session_from_argv_reads_pi_and_claude`；`agent::tests::session_file_lookup`（pi、claude 按文件名找）；`agent::codex::tests::find_session_by_cwd_and_time`（cwd 不同、时间窗外的不算，取最早的）；`hc::tests::get_and_label_argv`；`revive::tests::newest_candidate_per_name`、`revive::tests::carried_labels_skip_run_labels_and_revived`。
 - 集成（`tests/cli_revive.rs`）：
   - `run_presets_session_id`（`crew run` 的 pi / claude argv 头两个参数是 `--session-id <uuid>`，label 里有同一个 ID，`--json` 的 `session` 相同；codex 没有）；
   - `lists_stopped_crew_terminals_without_starting`（只调 `ls --all` 和 `get`，不调 `run`、`label`；人读与 `--json` 结构）；
@@ -1149,7 +1149,8 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
   - `revive_claude_and_codex_resume_args`（claude `--resume <id>`；codex 找到会话时 `resume <id>`，找不到时 `resume --last`，stderr 有说明）；
   - `missing_session_file_exits_1_with_hint`（不调 `run`，stderr 含 `hint: ` 和 `crew run`）；
   - `live_same_name_skipped`、`already_revived_ignored`、`unknown_name_exits_1_with_hint`、`missing_report_to_refused`；
-  - `revive_dry_run_prints_argv_no_start`。
+  - `revive_dry_run_prints_argv_no_start`；
+  - `revive_carries_crew_labels_to_new_terminal`（dry-run `--json` 的 argv 与真正上岗的 `hc run` 完整 argv：旧 label 排在 `crew.session` 之后、按键排序，非 `crew.` 前缀的不带）。
 - 实测（报告附证据）：私有 `HC_SESSION` 下用真实 hc + 假 agent 走一遍「上岗 → 杀 holder/core 造出 `stopped_by_restart` → `crew revive` 列出 → `--all` 上岗 → 旧终端带 `crew.revived`」；用真实 pi 验证一次「`--session-id` 上岗 → 退出 → `--session <id>` 接回后能看到上一轮对话」。
 
 #### 风险与未验证项
