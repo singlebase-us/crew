@@ -2,7 +2,7 @@
 
 中文 | [English](en/claude.md)
 
-> 最后核对：2026-11-26 / `fe98816`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill 经插件目录追加。
 
@@ -39,7 +39,7 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 
 ## MCP 支持
 
-- **记忆和交接**：crew 用 `--mcp-config` 给这一个会话注册 `crew mcp`（名字 `crew`，身份用启动参数 `--staff <员工>` 固定），员工看到 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write` 十个工具。员工会话里 `crew` 命令行只读（DESIGN 第 22 条），写记忆、交接只能用这些工具。
+- **记忆**：crew 用 `--mcp-config` 给这一个会话注册 `crew mcp`（名字 `crew`，身份用启动参数 `--staff <员工>` 固定），员工看到 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log` 九个工具。员工会话里 `crew` 命令行只读（DESIGN 第 22 条），写记忆只能用这些工具。
 - **员工额外 MCP** 并进同一份 `--mcp-config` JSON：stdio 服务器写 `command` / `args` / `env`，HTTP 服务器写 `"type":"http"`、`url`、`headers`。实测：
 
   ```json

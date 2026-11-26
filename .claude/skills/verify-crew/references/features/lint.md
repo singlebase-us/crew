@@ -1,6 +1,6 @@
 # lint
 
-lint 检查整个数据目录（profile.toml、PROFILE.md、memory.toml、交接、config.toml、mcp 引用等）的一致性：引用不存在的员工、字段超限、格式错误。它不占常驻位置：**只有出问题时才出现**——顶栏徽章 `▲ lint N`（点开弹层列全部问题）、员工详情页顶部的警告条、左栏员工行上的 `▲`。CLI 的 `crew lint` 检查同一批数据。
+lint 检查整个数据目录（profile.toml、PROFILE.md、memory.toml、config.toml、mcp 引用等）的一致性：引用不存在的员工、字段超限、格式错误。它不占常驻位置：**只有出问题时才出现**——顶栏徽章 `▲ lint N`（点开弹层列全部问题）、员工详情页顶部的警告条、左栏员工行上的 `▲`。CLI 的 `crew lint` 检查同一批数据。
 
 ## Sub-features
 

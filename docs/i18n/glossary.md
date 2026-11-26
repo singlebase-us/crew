@@ -17,7 +17,6 @@
 | 标题（记忆） | memory title | 界面原句写 `Memory title`，不和员工的 `Title`（头衔，profile.toml 的 `title`）共用一个 key：词典以英文原句为 key，共用就只能有一个中文译法，两处必有一处译错 |
 | 退役（记忆） | retire | `crew mem retire` |
 | 撤销 | undo | |
-| 交接 | handoff | `crew handoff` |
 | 成员规程 | member protocol | 即 `prompts/protocol.md` |
 | 系统提示 | system prompt | |
 | 派活 / 任务 | assign / task | |

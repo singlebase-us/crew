@@ -28,7 +28,7 @@ hint: <hint>
 - `Error::context(x)` 拼成 `<x>: <message>`，所以 message 不要再以路径开头。
 - 列举用 `, `（中文的「、」）；括号用半角 `()`，前面加空格。
 - 凭据命中时只报文件、行号和模式名，不回显原文。
-- 面向 agent、本轮保持中文的文案（规程、系统提示的段标题、交接的解析关键字）登记在 `src/arch_tests.rs` 的 `AGENT_FACING`，不翻译。
+- 面向 agent、本轮保持中文的文案（规程、系统提示的段标题）登记在 `src/arch_tests.rs` 的 `AGENT_FACING`，不翻译。
 
 ## README 译本
 

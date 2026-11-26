@@ -49,7 +49,7 @@ usage() {
   path [--run|--home|--crew-home|--evidence|--project]
       打印本次 run 的路径。
   cat <相对 CREW_HOME 的路径>
-      打印受管文件内容，用于验证副作用（例如交接文件）。
+      打印受管文件内容，用于验证副作用（例如 profile.toml）。
   status
       打印 serve / 网页驱动 / 证据目录的状态，不改任何东西。
   stop
@@ -166,7 +166,7 @@ case "$cmd" in
         die "构建失败，详情见 $RUN_DIR/build.log" "先手动跑 make build examples 看错误" 3
       fi
     fi
-    # crew 的项目根是主仓库根（src/infra/project.rs：worktree 与主仓库共用 key、交接、项目记忆），
+    # crew 的项目根是主仓库根（src/infra/project.rs：worktree 与主仓库共用 key、项目记忆），
     # 所以在 worktree 里启动时 /api/meta 的 root 不是 PROJECT，而是它所属的主仓库。
     COMMON_DIR=$(git -C "$PROJECT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git -C "$PROJECT" rev-parse --absolute-git-dir)
     MAIN_ROOT=$(dirname "$COMMON_DIR")
@@ -333,7 +333,7 @@ case "$cmd" in
 
   cat)
     load_run
-    [ $# -eq 1 ] || die "cat 需要一个相对 CREW_HOME 的路径" "例如 crew-verify cat staff/alice/handoffs/<项目key>.md" 2
+    [ $# -eq 1 ] || die "cat 需要一个相对 CREW_HOME 的路径" "例如 crew-verify cat staff/alice/profile.toml" 2
     target=$(cd "$RUN_CREW_HOME" && realpath -m -- "$1")
     case "$target/" in "$RUN_CREW_HOME/"*) ;; *) die "路径跑出 CREW_HOME：$1" "只允许读本次 run 的受管文件" ;; esac
     cat -- "$target"
