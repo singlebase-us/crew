@@ -85,7 +85,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
         type="button"
         className="twisty"
         aria-expanded={open}
-        title={open ? t("shell.collapse_btn_title") : t("shell.expand_btn_title")}
+        title={open ? t("Collapse list") : t("Expand list")}
         onClick={(event) => {
           event.stopPropagation();
           toggle(key);
@@ -142,7 +142,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
             {terminal.status ?? terminal.state ?? ""}
           </span>
           {node.cycle ? (
-            <span className="faint" title={t("shell.cycle_title")}>
+            <span className="faint" title={t("Parent-child cycle, cut here")}>
               ↺
             </span>
           ) : null}
@@ -167,7 +167,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
         {parent.where ? <span className="faint">{` · ${parent.where}`}</span> : null}
       </>
     ) : (
-      <span>{t("shell.no_parent")}</span>
+      <span>{t("No parent terminal")}</span>
     );
     return (
       <div key={key}>
@@ -176,16 +176,16 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
           title={
             parent
               ? gone
-                ? t("shell.parent_gone_title", { address: parent.address })
-                : t("shell.parent_not_crew_title", { address: parent.address })
-              : t("shell.no_parent_group_title")
+                ? t("Parent terminal {address} is gone", { address: parent.address })
+                : t("Parent terminal {address} (not a crew instance)", { address: parent.address })
+              : t("These instances have no parent terminal")
           }
           onClick={() => toggle(key)}
         >
           {twisty(key)}
           {glyph ? <span className={`st ${cls}`}>{glyph}</span> : null}
           <span className="name">{label}</span>
-          {gone ? <span className="faint">{t("shell.gone_label")}</span> : null}
+          {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countNodes(group.children))}</span>
         </div>
         {open ? group.children.map((node) => renderNode(node, 1)) : null}
@@ -196,7 +196,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
   return (
     <>
       <div className="sec" id="inst-head">
-        {instances ? t("shell.on_duty_head", { n: list.length }) : t("shell.on_duty_head_plain")}
+        {instances ? t("On duty ({n})", { n: list.length }) : t("On duty")}
       </div>
       <div id="instances">
         {error === null ? null : (
@@ -206,7 +206,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
           </div>
         )}
         {error === null && instances && list.length === 0 ? (
-          <div className="note">{t("shell.no_instances")}</div>
+          <div className="note">{t("No running instances.")}</div>
         ) : null}
         {error === null && instances && tree === undefined
           ? list.map((terminal) => instanceRow(terminal, 0, null))

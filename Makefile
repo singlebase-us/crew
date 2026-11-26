@@ -27,7 +27,7 @@ endif
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
         desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test \
-        i18n-status i18n-release-check clean
+        i18n-release-check clean
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -55,9 +55,9 @@ web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需�
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
 
-web-test: ## 前端纯函数单元测试与 i18n 检查（node --test，不经打包；web/src/**/*.test.ts、desktop/ui/src/**/*.test.ts + scripts/i18n.mjs）
-	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts' scripts/i18n.test.mjs
-	node scripts/i18n.mjs check
+web-test: ## 前端纯函数单元测试与 i18n 棘轮（node --test，不经打包；web/src/**/*.test.ts、desktop/ui/src/**/*.test.ts + scripts/i18n.mjs check）
+	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts'
+	node --experimental-strip-types scripts/i18n.mjs check
 
 build: web ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
 	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
@@ -86,12 +86,9 @@ check: web fmt-check clippy test web-check web-test ## 提交前必须通过的�
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
 
-# 对外文档的英文译本：流程见 docs/i18n/README.md。过期不阻塞提交，只有 README.md 卡发布。
-i18n-status: ## 列出过期的英文译本（只提示）
-	node scripts/i18n.mjs status
-
-i18n-release-check: ## 发布前必过：README.md 的英文译本不得过期
-	node scripts/i18n.mjs status --strict README.md
+# 对外文档只有 README 有英文译本（DESIGN 第 21 条）：过期不阻塞提交，只卡发布。流程见 docs/i18n/README.md。
+i18n-release-check: ## 发布前必过：README.md 的英文译本不得落后于 README.zh-CN.md
+	node scripts/i18n.mjs release-check
 
 win-clippy: web ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
 	$(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings

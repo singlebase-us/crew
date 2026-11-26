@@ -37,7 +37,7 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
     setPending(true);
     try {
       const { data } = await api.staff.archive(name, confirm.trim());
-      notify({ text: t("dialogs.archive_done_toast", { path: data.archived_to }) });
+      notify({ text: t("Archived to {path}", { path: data.archived_to }) });
       onArchived(data.archived_to);
     } catch (err) {
       setError(explain(err, t, lang));
@@ -47,12 +47,12 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
 
   return (
     <Modal
-      title={t("dialogs.archive_title", { name })}
+      title={t("Archive staff member {name}", { name })}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            {t("common.cancel_btn")}
+            {t("Cancel")}
           </button>
           <button
             type="button"
@@ -60,14 +60,14 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
             disabled={pending || confirm.trim() !== name}
             onClick={submit}
           >
-            {t("dialogs.archive_confirm_btn")}
+            {t("Archive")}
           </button>
         </>
       }
     >
-      <p>{t("dialogs.archive_lead")}</p>
+      <p>{t("The whole staff directory (profile, memory, log, handoff) moves to $CREW_HOME/archive/staff/; no files are deleted. Afterwards crew staff and crew lint no longer list it. Archiving is refused while the staff member has a running instance.")}</p>
       <label className="field">
-        <span className="lbl">{t("dialogs.archive_confirm_label", { name })}</span>
+        <span className="lbl">{t("Type the staff name {name} to confirm", { name })}</span>
         <input
           type="text"
           className="text mono"
@@ -83,7 +83,7 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
             <div>{error.message}</div>
             {error.hint ? (
               <div className="hint">
-                {t("common.hint_label")}
+                {t("Hint: ")}
                 <span lang={error.hintLang}>{error.hint}</span>
               </div>
             ) : null}

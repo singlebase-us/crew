@@ -14,8 +14,8 @@ const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tra
 
 test("连接失败：提示是界面自己拼的，要标当前语言", () => {
   const zhInfo = explain(new NetworkError("refused"), zh, "zh-CN");
-  assert.equal(zhInfo.message, translate("zh-CN", "common.connect_failed"));
-  assert.equal(zhInfo.hint, translate("zh-CN", "common.connect_failed_hint"));
+  assert.equal(zhInfo.message, translate("zh-CN", "cannot connect to crew serve"));
+  assert.equal(zhInfo.hint, translate("zh-CN", "check in the terminal that crew serve is still running, then reload the page"));
   assert.equal(zhInfo.hintLang, "zh-CN");
 
   const enInfo = explain(new NetworkError("refused"), en, "en");
@@ -31,32 +31,32 @@ test("服务端给了 hint：原样显示英文，标 en", () => {
 
 test("服务端没给 hint、客户端补了 auth_hint：标当前语言", () => {
   const info = explain(
-    new HttpError(401, "unauthorized", "", false, { hint: { key: "common.auth_hint" } }),
+    new HttpError(401, "unauthorized", "", false, { hint: { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" } }),
     zh,
     "zh-CN",
   );
-  assert.equal(info.hint, translate("zh-CN", "common.auth_hint"));
+  assert.equal(info.hint, translate("zh-CN", "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again"));
   assert.equal(info.hintLang, "zh-CN");
 });
 
 test("2xx 但不是 JSON：message 与 hint 都是客户端补的，标当前语言", () => {
   const info = explain(
     new HttpError(200, "not json", "", false, {
-      message: { key: "common.non_json_error", params: { status: 200 } },
-      hint: { key: "common.non_json_hint" },
+      message: { key: "the server did not return JSON (HTTP {status})", params: { status: 200 } },
+      hint: { key: "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors" },
     }),
     en,
     "en",
   );
-  assert.equal(info.message, translate("en", "common.non_json_error", { status: 200 }));
-  assert.equal(info.hint, translate("en", "common.non_json_hint"));
+  assert.equal(info.message, translate("en", "the server did not return JSON (HTTP {status})", { status: 200 }));
+  assert.equal(info.hint, translate("en", "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors"));
   assert.equal(info.hintLang, "en");
 });
 
-test("没有界面上下文时按源语言渲染（旧调用点行为不变）", () => {
+test("没有界面上下文时按源语言（英文）渲染", () => {
   const info = explain(new NetworkError("refused"));
-  assert.equal(info.message, translate("zh-CN", "common.connect_failed"));
-  assert.equal(info.hintLang, "zh-CN");
+  assert.equal(info.message, "cannot connect to crew serve");
+  assert.equal(info.hintLang, "en");
 });
 
 test("不是 HttpError 也不是 NetworkError：没有 hint，标 en", () => {
@@ -66,22 +66,15 @@ test("不是 HttpError 也不是 NetworkError：没有 hint，标 en", () => {
   assert.equal(info.hintLang, "en");
 });
 
-test("界面自己的校验提示：存 key，渲染时才取文案", () => {
-  const zhInfo = resolve({ key: "memory.add_empty" }, zh, "zh-CN");
-  assert.equal(zhInfo.message, translate("zh-CN", "memory.add_empty"));
+test("界面自己的校验提示：存英文原句，渲染时才取文案", () => {
+  const zhInfo = resolve({ key: "Write a sentence first, then click \"Add\"." }, zh, "zh-CN");
+  assert.equal(zhInfo.message, translate("zh-CN", "Write a sentence first, then click \"Add\"."));
   assert.equal(zhInfo.hint, "");
   assert.equal(zhInfo.hintLang, "zh-CN");
 });
 
 test("延迟的提示跟着界面语言走：同一个 state 换个 t 就换一段文字（review-w A3）", () => {
-  // 拿一个有英文译文的 key 证明「存 key、渲染时取文案」（错误类 key 目前还没有译文，
-  // 英文界面会回退成中文，看不出差别）。
-  const notice = { key: "shell.lang_switch_btn" } as const;
-  assert.equal(resolve(notice, zh, "zh-CN").message, translate("zh-CN", "shell.lang_switch_btn"));
-  assert.equal(resolve(notice, en, "en").message, translate("en", "shell.lang_switch_btn"));
-  assert.notEqual(
-    resolve(notice, zh, "zh-CN").message,
-    resolve(notice, en, "en").message,
-  );
+  const notice = { key: "cannot connect to crew serve" } as const;
+  assert.equal(resolve(notice, zh, "zh-CN").message, "连不上 crew serve");
+  assert.equal(resolve(notice, en, "en").message, "cannot connect to crew serve");
 });
-

@@ -29,7 +29,7 @@ function locKey(loc: Location): string {
 }
 
 function locName(t: TFn, loc: Location): string {
-  return loc.kind === "wsl" ? t("chooser.loc_wsl_label", { distro: loc.distro }) : t("chooser.loc_native_label");
+  return loc.kind === "wsl" ? t("WSL: {distro}", { distro: loc.distro }) : t("This PC");
 }
 
 function locationsOf(state: StateView): Location[] {
@@ -57,23 +57,23 @@ function crewNote(t: TFn, state: StateView, loc: Location, spot: Spot): string {
   if (loc.kind === "wsl") {
     notes.push(
       spot.found !== ""
-        ? t("chooser.crew_note_wsl_found", { found: spot.found })
-        : t("chooser.crew_note_wsl_search"),
+        ? t("When empty, crew is searched for automatically; the last match was {found}.", { found: spot.found })
+        : t("When empty, crew-rs is searched for in the distro (the login shell's PATH, ~/.cargo/bin, ~/.local/bin and so on)."),
     );
   } else if (state.bundled !== null) {
-    notes.push(t("chooser.crew_note_bundled", { bundled: state.bundled }));
+    notes.push(t("When empty, the bundled {bundled} is used.", { bundled: state.bundled }));
   } else {
-    notes.push(t("chooser.crew_note_no_bundled"));
+    notes.push(t("The bundled crew was not found (rerunning the installer fixes it); when empty, only the saved path described below is used."));
   }
   if (spot.exe !== "" && !spot.pinned) {
-    notes.push(t("chooser.crew_note_saved", { exe: spot.exe }));
+    notes.push(t("The saved path {exe} is used only when no automatic crew is found; to pin it, paste it into the box above.", { exe: spot.exe }));
   }
   return notes.join(" ");
 }
 
 function crewPlaceholder(t: TFn, state: StateView, loc: Location): string {
-  if (loc.kind === "wsl") return t("chooser.crew_placeholder_wsl");
-  return state.windows ? t("chooser.crew_placeholder_windows") : t("chooser.crew_placeholder_unix");
+  if (loc.kind === "wsl") return t("/home/you/.cargo/bin/crew");
+  return state.windows ? t("C:\\Users\\you\\…\\crew.exe") : t("/home/you/…/crew");
 }
 
 function workdirPlaceholder(state: StateView, loc: Location): string {
@@ -175,13 +175,13 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
     <main>
       <h1>crew</h1>
       {/* 只显示进度时不是在「选择」，引导语和配置路径都不出现。 */}
-      {formShown && <p className="lead">{rich("chooser.lead", { cmd: <code>crew serve</code> })}</p>}
+      {formShown && <p className="lead">{rich("Choose where {cmd} runs. Staff data stays in that system; the shell only opens its web page.", { cmd: <code>crew serve</code> })}</p>}
 
       {problem !== null && (
         <section id="error" className="error" role="alert">
           <h2 id="error-message">{problem.message}</h2>
           <p className="hint">
-            {t("chooser.hint_label")}
+            {t("Hint: ")}
             <span id="error-hint">{problem.hint}</span>
           </p>
           {problem.stderr.length > 0 && <pre id="error-stderr">{problem.stderr.join("\n")}</pre>}
@@ -190,13 +190,13 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
 
       {busy && (
         <section id="busy" className="busy">
-          {rich("chooser.busy_text", {
+          {rich("Starting {cmd}{where}…", {
             cmd: <code>crew serve</code>,
             where: (
               <span id="busy-where">
                 {target === null
                   ? ""
-                  : t(target.kind === "wsl" ? "chooser.busy_where_wsl" : "chooser.busy_where", {
+                  : t(target.kind === "wsl" ? " ({where}; the first start searches for crew in the distro, which can take a few seconds)" : " ({where})", {
                       where: locName(t, target),
                     })}
               </span>
@@ -208,7 +208,7 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
       {state !== null && formShown && (
         <form id="form" onSubmit={submit}>
           <fieldset disabled={busy}>
-            <legend>{t("chooser.location_legend")}</legend>
+            <legend>{t("Run location")}</legend>
             <div id="locations">
               {locationsOf(state).map((item) => (
                 <label className="loc" key={locKey(item)}>
@@ -229,9 +229,9 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
             open={advanced}
             onToggle={(event) => setAdvanced(event.currentTarget.open)}
           >
-            <summary>{t("chooser.advanced_summary")}</summary>
+            <summary>{t("Advanced")}</summary>
             <label>
-              {t("chooser.crew_label")}
+              {t("crew executable (empty: automatic)")}
               <input
                 id="crew"
                 type="text"
@@ -247,7 +247,7 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
               {spot === null || loc === null ? "" : crewNote(t, state, loc, spot)}
             </p>
             <label>
-              {t("chooser.workdir_label")}
+              {t("Working directory (the current project for crew serve; empty: default)")}
               <input
                 id="workdir"
                 type="text"
@@ -260,21 +260,21 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
               />
             </label>
             <p className="note" id="win-note" hidden={!nativeWin}>
-              {rich("chooser.win_note", { exe: <code>crew.exe</code> })}
+              {rich("A path you fill in is always used, instead of the bundled crew. Enter the full path to {exe} from the Windows build of crew-rs; you can paste what Explorer's \"Copy as path\" gives (quotes are fine). The working directory defaults to the user home directory.", { exe: <code>crew.exe</code> })}
             </p>
             <p className="note" id="wsl-note" hidden={loc === null || loc.kind !== "wsl"}>
-              {rich("chooser.wsl_note", { exec: <code>wsl.exe --exec</code>, home: <code>~</code> })}
+              {rich("Once you fill in a path it is used as is, with no automatic search; enter an absolute path inside the distro ({exec} does not load the shell config). The working directory may be {home} or an absolute path, {home} by default.", { exec: <code>wsl.exe --exec</code>, home: <code>~</code> })}
             </p>
           </details>
           <button id="go" type="submit" disabled={busy}>
-            {t("chooser.start_btn")}
+            {t("Start")}
           </button>
         </form>
       )}
 
       {formShown && (
         <p className="note">
-          {t("chooser.config_path_label")}
+          {t("Shell config: ")}
           <code id="config-path">{state === null ? "" : state.config_path}</code>
         </p>
       )}

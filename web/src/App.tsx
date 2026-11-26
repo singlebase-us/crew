@@ -222,7 +222,7 @@ export function App() {
       />
       {staff.error !== null ? (
         <div className="banner">
-          {t("common.staff_load_failed")}
+          {t("Failed to load staff: ")}
           <FailureInline failure={staff.error} />
         </div>
       ) : null}
@@ -261,7 +261,7 @@ export function App() {
           ) : route.kind === "flow" ? (
             <FlowPage onOpenStaff={select} />
           ) : (
-            <div className="empty muted">{t("staff.pick_staff")}</div>
+            <div className="empty muted">{t("Select a staff member on the left.")}</div>
           )}
         </main>
       </div>

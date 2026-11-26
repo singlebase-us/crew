@@ -27,7 +27,6 @@ Everything is done in one of three places:
 
 There is no release page yet, so install from source. You need herdr-core's `hc` (verified on 0.1.21 / 0.1.22), at least one of pi / claude / codex, and Rust ≥ 1.89, Node ≥ 22.12, pnpm 10.
 
-<!-- i18n: translated-code -->
 ```bash
 make web                 # build the embedded web page, produces web/dist/
 cargo install --path .   # installs into ~/.cargo/bin/crew
@@ -38,9 +37,8 @@ To build without installing: `make release`, the output is in `target/release/cr
 
 ### Windows installer
 
-Cross-compile on Linux or WSL; prerequisites are in [install details](docs/en/faq.md#install-details):
+Cross-compile on Linux or WSL; prerequisites are in [install details](docs/faq.md#安装细节) (Chinese):
 
-<!-- i18n: translated-code -->
 ```bash
 make desktop-installer   # produces target/installer/crew-<version>-x64-setup.exe
 ```
@@ -54,7 +52,6 @@ What you install is a desktop window; on start you choose "This PC" or one WSL d
 
 To try it out without touching `~/.crew`, run `export CREW_HOME=$(mktemp -d)` first.
 
-<!-- i18n: translated-code -->
 ```bash
 crew hire reviewer --agent pi --title "Code reviewer"
 crew staff               # reviewer	Code reviewer	pi	global	0
@@ -62,14 +59,13 @@ crew staff               # reviewer	Code reviewer	pi	global	0
 
 - **Profile**: under `~/.crew/staff/reviewer/`, `profile.toml` says which agent, model and skills to use, `PROFILE.md` holds the role description. You can edit both on the web page.
 - **Where it can be used**: `--scope project --project <path>` makes a staff member appear only in some projects; `crew staff` lists only the staff available in the current directory.
-- **Pinned skills and MCP**: `--skill` and `--mcp` are added on top of the agent's own and carried on every start. For the differences between the three agents, see the [agent handbook](docs/en/coding_agents/README.md).
+- **Pinned skills and MCP**: `--skill` and `--mcp` are added on top of the agent's own and carried on every start. For the differences between the three agents, see the [agent handbook](docs/coding_agents/README.md) (Chinese).
 
 ## Assign and reattach
 
 > [!TIP]
 > **Just ask your agent:** *"have reviewer review this branch and report back when done."* After a restart: *"bring back all the staff that stopped."*
 
-<!-- i18n: translated-code -->
 ```bash
 crew run reviewer --task task.md --dry-run   # only prints the full hc command and system prompt, starts nothing
 crew run reviewer --task task.md             # starts on duty in a new hc terminal; the whole task file is the first message
@@ -89,7 +85,6 @@ crew revive                                  # lists the staff stopped by a rest
 
 Staff write their own memory and handoffs, and they are carried automatically the next time they start in the same project.
 
-<!-- i18n: translated-code -->
 ```bash
 crew mem reviewer add "assert the full argv in tests" --project .
 crew mem reviewer list
@@ -111,7 +106,6 @@ crew handoff reviewer --from handoff.md
 > [!TIP]
 > **Just ask your agent:** *"open the crew web page."*
 
-<!-- i18n: translated-code -->
 ```bash
 crew serve               # prints http://127.0.0.1:7878/?token=… with a token and opens the browser
 ```
@@ -156,9 +150,9 @@ Measured on a laptop with an Intel i7-14650HX in WSL2, built with `make release`
 
 ## Documentation
 
-- [FAQ](docs/en/faq.md): what crew adds over plain `hc`, what crew does not do, install details
-- [agent handbook](docs/en/coding_agents/README.md): what pi, claude and codex can each do
-- [compared with other tools](docs/en/comparison.md)
+- [FAQ](docs/faq.md) (Chinese): what crew adds over plain `hc`, what crew does not do, install details
+- [agent handbook](docs/coding_agents/README.md) (Chinese): what pi, claude and codex can each do
+- [compared with other tools](docs/comparison.md) (Chinese)
 - [design decisions](docs/DESIGN.md) (Chinese), [modules and acceptance](docs/PLAN.md) (Chinese), [architecture diagrams](docs/arch/) (Chinese), [open questions](docs/QUESTIONS.md) (Chinese)
 - [development conventions](AGENTS.md) (Chinese)
 

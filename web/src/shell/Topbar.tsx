@@ -30,10 +30,10 @@ export function Topbar(props: TopbarProps) {
         <input
           id="search"
           type="search"
-          placeholder={t("shell.search_placeholder")}
+          placeholder={t("Search staff")}
           autoComplete="off"
           spellCheck={false}
-          aria-label={t("shell.search_label")}
+          aria-label={t("Search staff")}
           value={props.search}
           onChange={(event) => props.onSearch(event.target.value)}
         />
@@ -43,20 +43,20 @@ export function Topbar(props: TopbarProps) {
           id="flow-link"
           className={props.flowActive ? "btn on" : "btn"}
           type="button"
-          title={t("shell.flow_btn_title")}
+          title={t("Team flow: who assigns to whom, who is working")}
           aria-current={props.flowActive ? "page" : undefined}
           onClick={props.onFlow}
         >
-          {t("shell.flow_btn")}
+          {t("Team flow")}
         </button>
         <button
           id="hire"
           className="btn"
           type="button"
-          title={t("shell.hire_btn_title")}
+          title={t("Hire a new staff member")}
           onClick={props.onHire}
         >
-          {t("shell.hire_btn")}
+          {t("＋ Hire")}
         </button>
         {badge === null ? null : (
           <button
@@ -65,8 +65,8 @@ export function Topbar(props: TopbarProps) {
             type="button"
             title={
               badge === "error"
-                ? t("shell.lint_badge_error_title")
-                : t("shell.lint_count_title", { n: badge })
+                ? t("lint check failed, click to see why")
+                : t(["{n} lint problem", "{n} lint problems"], { n: badge })
             }
             onClick={props.onLint}
           >
@@ -77,7 +77,7 @@ export function Topbar(props: TopbarProps) {
           id="help"
           className="btn"
           type="button"
-          title={t("shell.help_btn_title")}
+          title={t("Keyboard shortcuts (?)")}
           onClick={props.onHelp}
         >
           ?
@@ -86,10 +86,10 @@ export function Topbar(props: TopbarProps) {
           id="theme"
           className="btn"
           type="button"
-          title={t("shell.theme_btn_title")}
+          title={t("Switch light / dark theme")}
           onClick={props.onToggleTheme}
         >
-          {props.theme === "light" ? t("shell.theme_to_dark_btn") : t("shell.theme_to_light_btn")}
+          {props.theme === "light" ? t("☾ Dark") : t("☀ Light")}
         </button>
         {/* 按钮上是目标语言的名字（写在目标语言里），所以 lang 只标这一段；title 是当前
             语言的说明，标在整个按钮上会被一起念成目标语言（review-w A2）。 */}
@@ -97,10 +97,11 @@ export function Topbar(props: TopbarProps) {
           id="lang"
           className="btn"
           type="button"
-          title={t("shell.lang_switch_title")}
+          title={t("Switch the interface language (English / Chinese)")}
           onClick={() => setLang(lang === "zh-CN" ? "en" : "zh-CN")}
         >
-          <span lang={lang === "zh-CN" ? "en" : "zh-CN"}>{t("shell.lang_switch_btn")}</span>
+          {/* 按钮写另一种语言的自称，不随界面语言翻译。 */}
+          <span lang={lang === "zh-CN" ? "en" : "zh-CN"}>{lang === "zh-CN" ? "EN" : "中文" /* i18n-allow */}</span>
         </button>
       </div>
     </header>

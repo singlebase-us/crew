@@ -33,10 +33,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const lang: Lang = isLang(document.documentElement.lang) ? document.documentElement.lang : SOURCE_LANG;
     return (
       <div className="body">
-        <p className="finding err">{translate(lang, "shell.error_boundary_message", { message: this.state.message })}</p>
+        <p className="finding err">{translate(lang, "Page error: {message}", { message: this.state.message })}</p>
         <p className="muted">
-          {translate(lang, "common.hint_label")}
-          {translate(lang, "shell.error_boundary_hint")}
+          {translate(lang, "Hint: ")}
+          {translate(lang, "reload the page and try again; if it fails every time, open the address again without the part after #")}
         </p>
       </div>
     );

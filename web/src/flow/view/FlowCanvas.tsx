@@ -56,7 +56,7 @@ import {
   type Shape,
   type Status,
 } from "../model.ts";
-import type { Key } from "../../i18n/messages";
+import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 
 /** 节点尺寸：布局按它摆位置。 */
@@ -65,7 +65,7 @@ export const NODE_H = 46;
 
 /** 状态一定和字形一起出现，不只靠颜色（同左栏实例树）。 */
 export const STATUS_GLYPH: Record<Status, string> = { working: "●", idle: "◐", blocked: "▲", done: "✓" };
-export const STATUS_KEY: Record<Status, Key> = { working: "flow.status_working", idle: "flow.status_idle", blocked: "flow.status_blocked", done: "flow.status_done" };
+export const STATUS_KEY: Record<Status, Msg> = { working: "working", idle: "idle", blocked: "blocked", done: "done" };
 
 export interface FlowCanvasProps {
   flow: FlowGraph;
@@ -87,10 +87,10 @@ const LEAVE_MS = 300;
 
 function controlsAria(t: TFn): Partial<AriaLabelConfig> {
   return {
-    "controls.ariaLabel": t("flow.zoom_label"),
-    "controls.zoomIn.ariaLabel": t("flow.zoom_in_btn"),
-    "controls.zoomOut.ariaLabel": t("flow.zoom_out_btn"),
-    "controls.fitView.ariaLabel": t("flow.fit_btn"),
+    "controls.ariaLabel": t("Canvas zoom"),
+    "controls.zoomIn.ariaLabel": t("Zoom in"),
+    "controls.zoomOut.ariaLabel": t("Zoom out"),
+    "controls.fitView.ariaLabel": t("Fit view"),
   };
 }
 
@@ -119,62 +119,62 @@ function chips(node: FlowNode, t: TFn): Chip[] {
   const out: Chip[] = [];
   const s = node.session;
   if (s !== null) {
-    if (s.location.match === "guess") out.push({ key: "guess", text: "≈", tone: "soft", title: t("flow.chip_guess_title") });
+    if (s.location.match === "guess") out.push({ key: "guess", text: "≈", tone: "soft", title: t("the session is guessed (matched by directory or window), so it may be wrong") });
     if (s.parse.status === "format_changed") {
       out.push({
         key: "format",
-        text: t("flow.chip_format"),
+        text: t("⚠ format changed"),
         tone: "warn",
-        title: t("flow.chip_format_title", { format: s.parse.format, missing: s.parse.missing.join(t("common.list_separator")) }),
+        title: t("{format} is missing fields: {missing}", { format: s.parse.format, missing: s.parse.missing.join(t(", ")) }),
       });
     }
     // 根（Commander）通常不是 crew 启动的、没有会话标记，「未定位」会常驻成噪音；原因只进悬停提示。
-    if (s.parse.status === "not_located" && node.kind !== "root") out.push({ key: "nl", text: t("flow.chip_not_located"), tone: "soft", title: s.parse.hint });
+    if (s.parse.status === "not_located" && node.kind !== "root") out.push({ key: "nl", text: t("not located"), tone: "soft", title: s.parse.hint });
   }
-  if (node.cycle) out.push({ key: "cycle", text: t("flow.chip_cycle"), tone: "warn", title: t("flow.chip_cycle_title") });
+  if (node.cycle) out.push({ key: "cycle", text: t("↺ cycle"), tone: "warn", title: t("Parent-child cycle, link cut") });
   return out;
 }
 
 function hover(node: FlowNode, t: TFn): string {
   const lines = [primary(node)];
-  if (node.name !== null && node.name !== primary(node)) lines.push(t("flow.hover_instance", { name: node.name }));
-  if (node.title !== null) lines.push(t("flow.hover_title", { title: node.title }));
+  if (node.name !== null && node.name !== primary(node)) lines.push(t("instance: {name}", { name: node.name }));
+  if (node.title !== null) lines.push(t("title: {title}", { title: node.title }));
   if (node.model !== null) {
     // 模型来源决定整句，而不是拼一个后缀：译员要能重排「（profile）」的位置。
     lines.push(
-      t(node.modelSource === "session" ? "flow.hover_model_session" : "flow.hover_model_profile", {
+      t(node.modelSource === "session" ? "model: {model} (session)" : "model: {model} (profile)", {
         model: node.model,
       }),
     );
   }
   lines.push(
-    t("flow.hover_status", { glyph: STATUS_GLYPH[node.status], text: t(STATUS_KEY[node.status]) }) +
-      (node.rawStatus !== null && node.rawStatus !== node.status ? t("flow.hover_raw_status", { raw: node.rawStatus }) : ""),
+    t("status: {glyph} {text}", { glyph: STATUS_GLYPH[node.status], text: t(STATUS_KEY[node.status]) }) +
+      (node.rawStatus !== null && node.rawStatus !== node.status ? t(" (hc: {raw})", { raw: node.rawStatus }) : ""),
   );
   lines.push([node.where, node.address].filter((p) => p !== null && p !== "").join(" · "));
-  if (node.present === false) lines.push(t("flow.gone"));
-  for (const c of chips(node, t)) lines.push(t("flow.chip_title", { text: c.text, title: c.title }));
-  if (node.kind === "root" && node.session?.parse.status === "not_located") lines.push(t("flow.hover_not_located", { hint: node.session.parse.hint }));
-  if (node.kind === "staff" && node.staff !== null) lines.push(t("flow.hover_open_staff"));
+  if (node.present === false) lines.push(t("terminal is gone"));
+  for (const c of chips(node, t)) lines.push(t("{text}: {title}", { text: c.text, title: c.title }));
+  if (node.kind === "root" && node.session?.parse.status === "not_located") lines.push(t("session not located: {hint}", { hint: node.session.parse.hint }));
+  if (node.kind === "staff" && node.staff !== null) lines.push(t("click to open the staff detail"));
   return lines.join("\n");
 }
 
 /** 读屏用的消息摘要：「收 ← Commander ×3、发 → bob ×1」。 */
 function messageSummary(flow: FlowGraph, address: string, label: (a: string) => string, t: TFn): string {
   return messagesOf(flow, address)
-    .map((s) => t(s.dir === "in" ? "flow.summary_in" : "flow.summary_out", { peer: label(s.peer), n: s.count }))
-    .join(t("common.list_separator"));
+    .map((s) => t(s.dir === "in" ? "in ← {peer} ×{n}" : "out → {peer} ×{n}", { peer: label(s.peer), n: s.count }))
+    .join(t(", "));
 }
 
-export const AGE_KEY: Record<FlowMessage["age"], Key> = { hot: "flow.age_hot", warm: "flow.age_warm", cold: "flow.age_cold" };
+export const AGE_KEY: Record<FlowMessage["age"], Msg> = { hot: "within 90 s", warm: "within 10 min", cold: "over 10 min ago" };
 
 export function messageTitle(m: FlowMessage, t: TFn, label: (a: string) => string = (a) => a): string {
-  return t("flow.message_title", {
+  return t(["{from} → {to}: {n} message, last one {age} (counted in the {by}'s session)", "{from} → {to}: {n} messages, last one {age} (counted in the {by}'s session)"], {
     from: label(m.from),
     to: label(m.to),
     n: m.count,
     age: t(AGE_KEY[m.age]),
-    by: t(m.seenBy === "sender" ? "flow.seen_by_sender" : "flow.seen_by_receiver"),
+    by: t(m.seenBy === "sender" ? "sender" : "receiver"),
   });
 }
 
@@ -270,14 +270,14 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
     }
   };
   const tail = suffix(node);
-  const title = gone ? t("flow.gone") : node.kind === "root" ? (node.where ?? "") : (node.title ?? "");
+  const title = gone ? t("terminal is gone") : node.kind === "root" ? (node.where ?? "") : (node.title ?? "");
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
   const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
   const state = t(STATUS_KEY[node.status]);
   const label = clickable
-    ? t("flow.node_open_staff", { staff: node.staff ?? "", state })
-    : t("flow.node_label", { name: primary(node), state });
+    ? t("Open staff member {staff} ({state})", { staff: node.staff ?? "", state })
+    : t("{name} ({state})", { name: primary(node), state });
   return (
     <div
       className={cls}
@@ -288,7 +288,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       title={hover(node, t)}
       tabIndex={0}
       role={clickable ? "link" : "group"}
-      aria-label={summary === "" ? label : t("flow.node_label_messages", { label, summary })}
+      aria-label={summary === "" ? label : t("{label}. Messages: {summary}", { label, summary })}
       onClick={clickable ? () => act.open(node) : undefined}
       onKeyDown={clickable ? onKey : undefined}
       onMouseEnter={() => act.enter(node.address)}
@@ -304,7 +304,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         </span>
         <span className="name">{primary(node)}</span>
         {tail !== "" ? <span className="tail">{tail}</span> : null}
-        <span className="addr">{node.kind === "root" ? t("flow.node_root_addr", { address: node.address }) : node.address}</span>
+        <span className="addr">{node.kind === "root" ? t("root {address}", { address: node.address }) : node.address}</span>
       </div>
       <div className="l2">
         <span className="sub">
@@ -447,7 +447,7 @@ function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
   // activity 出错时旧连线还留在图上，图例也要留着解释它们。
   const activity = flow.activity === "ok" || flow.messages.length > 0;
   return (
-    <ul className="flow-legend" aria-label={t("flow.legend_aria")}>
+    <ul className="flow-legend" aria-label={t("Legend")}>
       {statuses.map((s) => (
         <li key={s}>
           <span className={`st ${cls[s]}`}>{STATUS_GLYPH[s]}</span>
@@ -458,13 +458,13 @@ function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
         <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
           <path className="edge-lit-sample" d="M1,5 H21" />
         </svg>
-        {t("flow.legend_lit")}
+        {t("active path")}
       </li>
       <li>
         <svg className="swatch" width={22} height={12} viewBox="0 0 22 12" aria-hidden="true">
           <rect className="gone-box" x={1} y={1} width={20} height={10} rx={2} />
         </svg>
-        {t("flow.gone")}
+        {t("terminal is gone")}
       </li>
       {activity ? (
         <>
@@ -472,15 +472,15 @@ function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
             <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
               <path className="edge-msg-sample" d="M1,7 C8,7 14,3 21,3" />
             </svg>
-            {t(mode === "hover" ? "flow.legend_msg_hover" : mode === "off" ? "flow.legend_msg_off" : "flow.legend_msg_all")}
+            {t(mode === "hover" ? "messages (shown on node hover; number = count)" : mode === "off" ? "messages (hidden; see the list below the graph)" : "messages (number = count)")}
           </li>
           <li>
             <span className="chip-sample soft">≈</span>
-            {t("flow.legend_guessed")}
+            {t("session is guessed")}
           </li>
           <li>
             <span className="chip-sample warn">⚠</span>
-            {t("flow.legend_format_changed")}
+            {t("format changed")}
           </li>
         </>
       ) : null}
@@ -579,7 +579,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover", fill = fa
         targetHandle: "p-in",
         data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
         // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
-        ariaLabel: t(l.lit ? "flow.edge_aria_lit" : "flow.edge_aria", {
+        ariaLabel: t(l.lit ? "{from} → {to} (parent-child, active path)" : "{from} → {to} (parent-child)", {
           from: labelOf(l.from),
           to: labelOf(l.to),
         }),
@@ -670,7 +670,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover", fill = fa
         className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}${fill ? " fill" : ""}`}
         style={box}
         role="group"
-        aria-label={t("flow.canvas_aria", { n: flow.nodes.length })}
+        aria-label={t(["Team flow: {n} node", "Team flow: {n} nodes"], { n: flow.nodes.length })}
       >
         <ReactFlow
           nodes={nodes}

@@ -20,15 +20,15 @@ export function FlowOthers({ others }: FlowOthersProps) {
             className={bad ? "row bad" : "row"}
             data-kind={o.kind}
             data-address={o.address}
-            title={bad ? t("flow.others_not_crew_hint") : (o.where ?? o.address)}
+            title={bad ? t("Staff members always start via crew run; this agent terminal has no crew label. It may also be crew run running in the foreground in its own terminal (not via hc).") : (o.where ?? o.address)}
           >
             <span className={bad ? "glyph st b" : "glyph"} aria-hidden="true">
               {bad ? "▲" : "▫"}
             </span>
             <span className="addr">{o.address}</span>
-            <span className="name">{o.name ?? o.agent ?? t("flow.others_name_unnamed")}</span>
+            <span className="name">{o.name ?? o.agent ?? t("(unnamed)")}</span>
             {bad ? (
-              <span className="flow-tag warn">{t("flow.others_not_crew", { agent: o.agent ?? "?" })}</span>
+              <span className="flow-tag warn">{t("not started by crew · {agent}", { agent: o.agent ?? "?" })}</span>
             ) : o.agent !== null ? (
               <span className="flow-tag">{o.agent}</span>
             ) : null}

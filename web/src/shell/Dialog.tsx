@@ -74,7 +74,7 @@ export function useConfirm(): [ReactNode, (request: ConfirmRequest) => Promise<b
       actions={
         <>
           <button type="button" className="btn" onClick={() => settle(false)}>
-            {t("common.cancel_btn")}
+            {t("Cancel")}
           </button>
           <button
             type="button"

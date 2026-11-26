@@ -1,42 +1,24 @@
-// 桌面选择页的词典与查词（proposal §3.3「桌面选择页」）。
+// 桌面选择页的查词（DESIGN 第 21 条）。
 //
-// 语言检测、回退、复数、占位符都用 web/src/i18n/core.ts 的同一套（DESIGN 第 21 条）；
-// core.ts 不引词典，所以 desktop/ui 的产物里不会混进网页文案。这里只换词典：选择页一份
-// （chooser）+ 托盘一份（tray，经外壳的 set_tray_texts 交给 Rust，见 `trayTable`）。
+// 语言检测、回退、复数、占位符都用 web/src/i18n/core.ts 的同一套；core.ts 不引词典，
+// 所以 desktop/ui 的产物里不会混进网页文案。这里只换词典：选择页与托盘共用 zh-CN.ts，
+// 托盘两项经外壳的 set_tray_texts 交给 Rust（见 `trayTable`）。
 // 不套 React context：这页只有一个组件，语言在挂载前定好，由 main.tsx 传进 App。
 
 import { Fragment, createElement } from "react";
 import type { ReactNode } from "react";
 // 带 .ts 扩展名：index.test.ts 由 node --test 直接加载，不经打包。
-import { LANGS, detect, fillText, isLang, pickMessage, selectPlural } from "../../../../web/src/i18n/core.ts";
-import type { Lang, Message, Params } from "../../../../web/src/i18n/core.ts";
-import chooserZh from "./zh-CN/chooser.json" with { type: "json" };
-import trayZh from "./zh-CN/tray.json" with { type: "json" };
-import chooserEn from "./en/chooser.json" with { type: "json" };
-import trayEn from "./en/tray.json" with { type: "json" };
+import { detect, fillText, isLang, pickText } from "../../../../web/src/i18n/core.ts";
+import type { Lang, Msg, Params, ZhDict } from "../../../../web/src/i18n/core.ts";
+import { ZH_CN } from "./zh-CN.ts";
 
-const zhCN = { ...chooserZh, ...trayZh };
-
-/** 选择页与托盘的全部 key；拼错时 tsc 报错。 */
-export type Key = keyof typeof zhCN;
-
-// 和网页一样：英文在 W5 之前允许缺 key（回退到中文），多出中文没有的 key 时 tsc 报错。
-const enDict: Partial<Record<Key, Message>> = { ...chooserEn, ...trayEn };
-
-export type Dicts = Readonly<Record<Lang, Readonly<Partial<Record<Key, Message>>>>>;
-
-const DICTS: Dicts = {
-  "zh-CN": zhCN,
-  en: enDict,
-};
-
-export type TFn = (key: Key, params?: Params) => string;
+export type TFn = (msg: Msg, params?: Params) => string;
 
 /**
  * 文案里嵌元素（`<code>`、带 id 的 `<span>`）：`{name}` 换成 `slots[name]` 这个节点，
  * 其余按文本原样输出。这样整句话留在词典里，译文可以调整元素的位置。
  */
-export type RichFn = (key: Key, slots: Readonly<Record<string, ReactNode>>) => ReactNode[];
+export type RichFn = (msg: Msg, slots: Readonly<Record<string, ReactNode>>) => ReactNode[];
 
 export interface I18n {
   lang: Lang;
@@ -59,38 +41,32 @@ export interface TrayEntry {
   quit: string;
 }
 
-/**
- * 交给外壳的托盘译文表：只放词典里本语言确实有值的语言，不走回退链——
- * 否则英文缺译时会把中文当成 en 交出去（proposal §3.3.1）。没有的语言外壳用内置英文。
- */
-export function trayTable(dicts: Dicts = DICTS): Record<string, TrayEntry> {
-  const table: Record<string, TrayEntry> = {};
-  for (const lang of LANGS) {
-    const choose = dicts[lang]["tray.choose_label"];
-    const quit = dicts[lang]["tray.quit_label"];
-    if (typeof choose === "string" && typeof quit === "string") table[lang] = { choose, quit };
-  }
-  return table;
-}
+/** 托盘的两句英文原句；外壳自带的英文缺省与它们一致。 */
+export const TRAY_CHOOSE = "Switch location";
+export const TRAY_QUIT = "Quit";
 
-function text(lang: Lang, key: Key, params?: Params): string | undefined {
-  const value = pickMessage(DICTS, lang, key);
-  if (value === undefined) return undefined;
-  if (typeof value === "string") return value;
-  const n = params?.["n"];
-  return selectPlural(value, lang, typeof n === "number" ? n : undefined);
+/**
+ * 交给外壳的托盘译文表：英文总有；中文只在词典两项都有时才放，不回退成英文——
+ * 半中半英的托盘不如整份英文。没有的语言外壳用内置英文。
+ */
+export function trayTable(dict: ZhDict = ZH_CN): Record<string, TrayEntry> {
+  const table: Record<string, TrayEntry> = { en: { choose: TRAY_CHOOSE, quit: TRAY_QUIT } };
+  const choose = dict[TRAY_CHOOSE];
+  const quit = dict[TRAY_QUIT];
+  if (choose !== undefined && quit !== undefined) table["zh-CN"] = { choose, quit };
+  return table;
 }
 
 const SLOT = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 export function makeI18n(lang: Lang): I18n {
-  const t: TFn = (key, params) => {
-    const found = text(lang, key, params);
-    return found === undefined ? key : fillText(found, params);
+  const text = (msg: Msg, params?: Params): string => {
+    const n = params?.["n"];
+    return pickText(ZH_CN, lang, msg, typeof n === "number" ? n : undefined);
   };
-  const rich: RichFn = (key, slots) => {
-    const found = text(lang, key);
-    if (found === undefined) return [key];
+  const t: TFn = (msg, params) => fillText(text(msg, params), params);
+  const rich: RichFn = (msg, slots) => {
+    const found = text(msg);
     const out: ReactNode[] = [];
     let last = 0;
     for (const match of found.matchAll(SLOT)) {

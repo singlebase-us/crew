@@ -199,7 +199,7 @@ scripts/
 | 方案 | 不选的原因 |
 |---|---|
 | `rust-i18n` / `fluent`（Rust） | 用户决定 CLI 只要英文，Rust 不做多语言，引入只会多一层查表；`fluent` 还要带 `unic-langid` 等一串依赖 |
-| `i18next` / `react-i18next`（前端） | 词典是扁平 JSON + 一个 `t()`，手写约百行；i18next 的命名空间、后端加载、插件体系用不上，却要整份打进单 chunk；key 拼错由 `tsc` 报错（`type Key = keyof typeof zhCN`），手写也做得到 |
+| `i18next` / `react-i18next`（前端） | 英文原句写在代码里，中文词典是以英文原句为 key 的扁平对象，`t()` 加复数手写几十行（2026-11-26 起照 Kanzo 的做法）；i18next 的命名空间、后端加载、插件体系用不上，却要整份打进单 chunk |
 | 构建时生成多语言产物 | CSP 要求单 chunk、文件名固定（`app.js`），按语言拆产物要改 `include_str!` 和路由，收益只是省十几 KB |
 
 `chrono`、`serde_json`、`tempfile` 已经在本机 cargo 缓存里，离线也能构建。`regex-lite` 需要联网拉取一次。
@@ -961,8 +961,8 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - `withGlobalTauri` 会把 `window.__TAURI__` 注入所有窗口，`crew` 窗口里也有这个对象，但调用任何命令都被 ACL 拒绝（W6 在 Linux 实测：三个命令都返回 `… not allowed on window "crew" … allowed on: [windows: "main", URL: local]`）。边界是 capability，不是这个全局对象。
   - **两个窗口**：选择页是窗口 `main`（本地页面）；拿到地址后另开窗口 `crew` 直接加载该地址，再关掉 `main`，而不是让 `main` 跳转过去。原因：`crew serve` 把 `?token=` 换成 `SameSite=Strict` cookie 后 302 到 `/`，WebKitGTK 把「从 `tauri://localhost` 页面发起的跳转」当成跨站，重定向后不带这个 cookie，页面返回 401（D1 在 Linux 上实测）。新窗口的首次加载没有发起页，cookie 正常；`crew` 窗口也不在任何 capability 里。
   - 切换运行位置（托盘菜单）或 `crew serve` 中途退出时，结束子进程、重新打开 `main`、关掉 `crew`；中途退出时选择页显示退出状态和 stderr 末尾几行。
-- **托盘与界面语言**（DESIGN 第 21 条；`desktop/src/tray.rs`）：托盘两项（`choose`、`quit`）跟网页的界面语言。Rust 只带英文缺省 `Switch location` / `Quit`，译文全部来自选择页词典 `desktop/ui/src/i18n/*/tray.json`。
-  - 命令 `set_tray_texts(lang, texts)`：`texts` 是 `{语言: {choose, quit}}`，只放词典里本语言确实有值的语言（`trayTable()`，不走回退链）。选择页每次打开都在定下语言后调一次（`desktop/ui/src/main.tsx`）；之后切语言的是没有 IPC 的网页，所以整张表一次给齐。校验（`tray::validate`）：1–8 种语言、语言名 2–16 个 `[A-Za-z0-9-]`、每条 1–40 个字符（与 `scripts/i18n.mjs` 的 `TRAY_MAX_CHARS` 同口径）且不含控制字符、不认识的字段拒绝；任何一条不合格就整张表拒绝、返回英文 Problem，托盘不变，选择页只在控制台记一条。菜单文字里的 `&` 转成 `&&`，不当助记符。
+- **托盘与界面语言**（DESIGN 第 21 条；`desktop/src/tray.rs`）：托盘两项（`choose`、`quit`）跟网页的界面语言。Rust 只带英文缺省 `Switch location` / `Quit`，中文译文来自选择页词典 `desktop/ui/src/i18n/zh-CN.ts`（英文原句是 `index.ts` 的 `TRAY_CHOOSE` / `TRAY_QUIT`）。
+  - 命令 `set_tray_texts(lang, texts)`：`texts` 是 `{语言: {choose, quit}}`，英文总在，中文只在词典两项都有时才放（`trayTable()`，不拼半中半英）。选择页每次打开都在定下语言后调一次（`desktop/ui/src/main.tsx`）；之后切语言的是没有 IPC 的网页，所以整张表一次给齐。校验（`tray::validate`）：1–8 种语言、语言名 2–16 个 `[A-Za-z0-9-]`、每条 1–40 个字符（与 `scripts/i18n.mjs check` 的 `TRAY_MAX_CHARS` 同口径）且不含控制字符、不认识的字段拒绝；任何一条不合格就整张表拒绝、返回英文 Problem，托盘不变，选择页只在控制台记一条。菜单文字里的 `&` 转成 `&&`，不当助记符。
   - 跟随网页：`crew` 窗口挂 `on_document_title_changed`（网页切语言时一定改 `document.title`）和 `on_page_load(Finished)`。触发后另起线程（Windows 上在事件处理器里读 cookie 会死锁）读当前页 origin 的 cookie `crew-lang`，只认合法语言名；和托盘当前语言不同就对两个菜单项 `set_text`（表里没有该语言用英文），并把值写进外壳配置的 `ui_lang`。没有这个 cookie 时什么都不改。外壳只读这一个 cookie，取值只用来查表，不碰 `crew serve` 的会话 cookie。
   - 选择页语言：`get_state` 的 `ui_lang` > `navigator.languages` > `en`（选择页是 `tauri://localhost`，读不到网页的 cookie）。`main.tsx` 先发 `get_state` 定语言，再把同一次结果交给 `App`（不重复读外壳状态）。
   - 跨启动兜底：`crew` 窗口第一次加载完成时，如果没有 `crew-lang` 而 `ui_lang` 有值，外壳用 `set_cookie` 写回（属性同网页的 `rememberLang`：`Path=/`、`SameSite=Strict`、一年）并 reload 一次；只在每个窗口的第一次加载做，不会循环。W6 实测（2026-11-26）：Linux（WebKitGTK，cookie 存在 `app_local_data_dir` 下的文本文件 `cookies`）和 Windows（WebView2）重启外壳、换端口后 cookie 都还在，兜底平时不触发；Linux 上手动删掉 cookie 后兜底生效（页面 reload 一次、回到上次的语言）。保留它是为了 cookie 被清掉（清浏览数据、WebView 数据目录损坏）时不回落到系统语言。
@@ -1659,7 +1659,7 @@ make check-all              # 主 crate + 前端 + Windows 交叉 clippy + 桌�
 make i18n-release-check     # README.md 的英文译本不得过期（docs/i18n/README.md）
 ```
 
-`i18n-release-check` 只看 `README.md`：它是安装入口，过期就不发。`docs/` 下其他文档的英文译本过期与否由 `make i18n-status` 列出，不卡发布（英文译本由用户自行更新，不影响中文原文的准确性）。
+`i18n-release-check` 只看 `README.md` 第一行记的 `README.zh-CN.md` 哈希：它是安装入口，过期就不发。`docs/` 下只有中文，没有译本（DESIGN 第 21 条，2026-11-26）。
 
 ## 6. 与旧版 crew 的关系（已删除）
 

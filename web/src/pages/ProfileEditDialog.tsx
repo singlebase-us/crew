@@ -61,7 +61,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
     setPending(true);
     try {
       await api.staff.edit(name, profileEditBody(values), detail.etag);
-      notify({ text: t("dialogs.profile_saved_toast") });
+      notify({ text: t("profile.toml saved") });
       onChanged();
       onClose();
     } catch (err) {
@@ -79,7 +79,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
   if (conflict !== null) {
     return (
       <Modal
-        title={t("dialogs.profile_conflict_title")}
+        title={t("Changed elsewhere")}
         onClose={onClose}
         actions={
           <button
@@ -90,33 +90,33 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
               onClose();
             }}
           >
-            {t("common.reload_btn")}
+            {t("Reload")}
           </button>
         }
       >
-        <p>{t("dialogs.profile_conflict_message")}</p>
+        <p>{t("profile.toml changed after you opened the form, so this save was not written.")}</p>
         <div className="finding err">
           <div>{conflict.message}</div>
           {conflict.hint ? (
             <div className="hint">
-              {t("common.hint_label")}
+              {t("Hint: ")}
               <span lang={conflict.hintLang}>{conflict.hint}</span>
             </div>
           ) : null}
         </div>
-        <p className="muted">{t("dialogs.profile_conflict_next")}</p>
+        <p className="muted">{t("Reload, then edit again.")}</p>
       </Modal>
     );
   }
 
   return (
     <Modal
-      title={t("dialogs.profile_title", { name })}
+      title={t("Edit {name}'s profile.toml", { name })}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            {t("common.cancel_btn")}
+            {t("Cancel")}
           </button>
           <button
             type="button"
@@ -124,17 +124,17 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
             disabled={pending || values === null || detail.etag === null}
             onClick={submit}
           >
-            {t("common.save_btn")}
+            {t("Save")}
           </button>
         </>
       }
     >
       {detail.error !== null ? <FailureText failure={detail.error} /> : null}
       {data === null ? (
-        detail.error === null ? <p className="muted">{t("common.loading")}</p> : null
+        detail.error === null ? <p className="muted">{t("Loading…")}</p> : null
       ) : (
         <>
-          <p className="muted">{t("dialogs.profile_agent_note", { agent: data.agent })}</p>
+          <p className="muted">{t("agent = {agent} (cannot be changed). Saving rewrites the whole profile.toml; comments written by hand are not kept.", { agent: data.agent })}</p>
           {values === null ? null : (
             <StaffForm
               hire={false}
@@ -155,7 +155,7 @@ export function ProfileEditDialog({ name, staffNames, onClose, onChanged }: Prof
             <div>{error.message}</div>
             {error.hint ? (
               <div className="hint">
-                {t("common.hint_label")}
+                {t("Hint: ")}
                 <span lang={error.hintLang}>{error.hint}</span>
               </div>
             ) : null}

@@ -30,19 +30,19 @@ import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FlowDock } from "../flow/view/FlowDock";
 import { FlowMessages } from "../flow/view/FlowMessages";
 import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
-import type { Key } from "../i18n/messages";
+import type { Msg } from "../i18n/core";
 import { useI18n } from "../i18n/I18nProvider";
 import { FailureInline } from "../widgets/Failure";
 
-const LAYOUT_KEY_OF: Record<LayoutName, Key> = { tree: "flow.layout_tree_btn", stages: "flow.layout_stages_btn" };
-const MODE_KEY_OF: Record<MessageMode, Key> = { off: "flow.mode_off_btn", hover: "flow.mode_hover_btn", all: "flow.mode_all_btn" };
+const LAYOUT_KEY_OF: Record<LayoutName, Msg> = { tree: "Tree", stages: "Stages" };
+const MODE_KEY_OF: Record<MessageMode, Msg> = { off: "Off", hover: "On hover", all: "All" };
 
 /** 活动日志为空时的说明：按 activity 的状态分别写，加载中不能说成「未启用」。 */
-const EMPTY_LOG: Record<ActivityState, Key> = {
-  loading: "common.loading",
-  disabled: "flow.empty_log_disabled",
-  error: "flow.empty_log_error",
-  ok: "flow.empty_log_ok",
+const EMPTY_LOG: Record<ActivityState, Msg> = {
+  loading: "Loading…",
+  disabled: "The activity log is not enabled.",
+  error: "Cannot read the activity log; see above for why.",
+  ok: "No activity yet.",
 };
 
 function stored<T>(key: string, parse: (raw: string | null) => T): T {
@@ -100,13 +100,13 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
     setDockOpen(next);
     save(DOCK_OPEN_KEY, next ? "1" : "0");
   };
-  const fullLabel = t(isFull ? "flow.fullscreen_exit_btn" : "flow.fullscreen_btn");
+  const fullLabel = t(isFull ? "Exit full screen" : "Full screen");
 
   return (
     <div id="flow" className={isFull ? "body full" : "body"}>
       <div className="flow-head">
-        <h2>{t("flow.page_title")}</h2>
-        <div id="flow-layout" role="group" aria-label={t("flow.layout_aria")}>
+        <h2>{t("Team flow")}</h2>
+        <div id="flow-layout" role="group" aria-label={t("Layout")}>
           {LAYOUTS.map((name) => (
             <button
               key={name}
@@ -120,8 +120,8 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
             </button>
           ))}
         </div>
-        <div id="flow-msg-mode" role="group" aria-label={t("flow.mode_label")}>
-          <span className="lbl">{t("flow.mode_label")}</span>
+        <div id="flow-msg-mode" role="group" aria-label={t("Message links")}>
+          <span className="lbl">{t("Message links")}</span>
           {MESSAGE_MODES.map((name) => (
             <button
               key={name}
@@ -141,7 +141,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
           className={isFull ? "btn on" : "btn"}
           aria-pressed={isFull}
           aria-label={fullLabel}
-          title={t(isFull ? "flow.fullscreen_exit_title" : "flow.fullscreen_title")}
+          title={t(isFull ? "Exit full screen (Esc)" : "Fill the page with the team flow; press Esc to exit")}
           onClick={full.toggle}
         >
           <FullscreenGlyph exit={isFull} />
@@ -150,7 +150,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
       </div>
       {error === null ? null : (
         <p className="banner" role="alert">
-          {t(flow === null ? "flow.banner_read_failed" : "flow.banner_refresh_failed")}
+          {t(flow === null ? "Failed to read the team flow: " : "Failed to refresh the team flow, showing the previous data: ")}
           <FailureInline failure={error} />
         </p>
       )}
@@ -158,10 +158,10 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
         {flow === null || shape === null ? (
           // 第一次就失败时原因已在上方横幅里，这里不再重复一句。
           loading ? (
-            <p className="muted">{t("common.loading")}</p>
+            <p className="muted">{t("Loading…")}</p>
           ) : null
         ) : flow.nodes.length === 0 ? (
-          <p className="muted">{t("flow.empty_graph")}</p>
+          <p className="muted">{t("No crew instance is on duty. After you start a staff member with crew run, this graph shows who assigns to whom.")}</p>
         ) : (
           <FlowCanvas flow={flow} shape={shape} onOpenStaff={onOpenStaff} mode={mode} fill={isFull} />
         )}
@@ -169,16 +169,16 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
       {flow !== null ? (
         <>
           <section className="flow-messages">
-            {flow.activity === "disabled" ? <p className="muted">{t("flow.msg_hidden_disabled")}</p> : null}
+            {flow.activity === "disabled" ? <p className="muted">{t("Message links are not enabled.")}</p> : null}
             {activityError === null ? null : (
               <p className="muted">
-                {t("flow.error_messages_read_failed")}
+                {t("Failed to read the message links: ")}
                 <FailureInline failure={activityError} />
               </p>
             )}
             {flow.activity === "ok" ? (
               <p className="faint">
-                {t(mode === "hover" ? "flow.msg_hint_hover" : "flow.msg_hint_all")}
+                {t(mode === "hover" ? "Hover a node (or focus it with Tab) to see its messages; the number is the recent message count (since crew serve started; on the first read only the tail of each session is read)." : "The number on each link is the recent message count (since crew serve started; on the first read only the tail of each session is read).")}
               </p>
             ) : null}
             {mode === "off" && flow.messages.length > 0 ? <FlowMessages flow={flow} /> : null}

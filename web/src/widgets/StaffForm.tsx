@@ -128,7 +128,7 @@ export function StaffForm(props: StaffFormProps) {
         ))}
       </datalist>
       {props.hire ? (
-        <Field label={t("dialogs.staff_name_label")} help={t("dialogs.staff_name_help")}>
+        <Field label={t("Staff name")} help={t("Lowercase letters, digits, - and _")}>
           <input
             ref={props.nameRef}
             type="text"
@@ -155,7 +155,7 @@ export function StaffForm(props: StaffFormProps) {
           </select>
         </Field>
       ) : null}
-      <Field label={t("dialogs.staff_title_label")}>
+      <Field label={t("Title")}>
         <input
           ref={props.titleRef}
           type="text"
@@ -170,11 +170,11 @@ export function StaffForm(props: StaffFormProps) {
           value={value.scope}
           onChange={(event) => set("scope")(event.target.value as Scope)}
         >
-          <option value="global">{t("dialogs.staff_scope_global")}</option>
-          <option value="project">{t("dialogs.staff_scope_project")}</option>
+          <option value="global">{t("global (all projects)")}</option>
+          <option value="project">{t("project (only the listed projects)")}</option>
         </select>
       </Field>
-      <Field label="projects" help={t("dialogs.staff_projects_help")}>
+      <Field label="projects" help={t("One absolute path per line; required when scope = project")}>
         <textarea
           className="text mono"
           rows={2}
@@ -184,7 +184,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("projects")(event.target.value)}
         />
       </Field>
-      <Field label="model" help={t("dialogs.staff_model_help")}>
+      <Field label="model" help={t("Leave empty to use the agent's default model")}>
         <input
           type="text"
           className="text mono"
@@ -193,7 +193,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("model")(event.target.value)}
         />
       </Field>
-      <Field label="reviews_to" help={t("dialogs.staff_reviews_help")}>
+      <Field label="reviews_to" help={t("Reviews to: existing staff names, may be empty")}>
         <input
           type="text"
           className="text mono"
@@ -203,7 +203,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("reviewsTo")(event.target.value)}
         />
       </Field>
-      <Field label="skills" help={t("dialogs.staff_skills_help")}>
+      <Field label="skills" help={t("One skill name or absolute path per line")}>
         <textarea
           className="text mono"
           rows={2}
@@ -214,7 +214,7 @@ export function StaffForm(props: StaffFormProps) {
       </Field>
       <Field
         label="mcp"
-        help={t("dialogs.staff_mcp_help")}
+        help={t("One name per line, defined in the staff member's mcp.toml or in [mcp.*] of config.toml; names in the staff member's mcp.toml load automatically and need not be listed")}
       >
         <textarea
           className="text mono"
@@ -224,7 +224,7 @@ export function StaffForm(props: StaffFormProps) {
           onChange={(event) => set("mcp")(event.target.value)}
         />
       </Field>
-      <Field label="args" help={t("dialogs.staff_args_help")}>
+      <Field label="args" help={t("One extra argument per line; must not contain adapter arguments such as --model")}>
         <textarea
           className="text mono"
           rows={2}

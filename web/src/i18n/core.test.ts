@@ -1,4 +1,4 @@
-// core.ts 的单元测试（proposal §5.2 W0 的验收：detect 的优先级、复数、缺参数、回退）。
+// core.ts 的单元测试（proposal §5.2 W0 的验收：detect 的优先级、复数、缺参数、缺词回退英文）。
 // 跑法：make web-test（node --experimental-strip-types --test 'web/src/**/*.test.ts'）。
 
 import assert from "node:assert/strict";
@@ -9,11 +9,10 @@ import {
   fillText,
   fmtDateTime,
   langFromTag,
-  pickMessage,
+  localize,
   readCookie,
   selectPlural,
 } from "./core.ts";
-import type { Lang, Message } from "./core";
 
 test("detect: cookie 优先于 navigator", () => {
   assert.equal(detect({ cookie: "crew-lang=en", languages: ["zh-CN"] }), "en");
@@ -63,23 +62,18 @@ test("langFromTag: 大小写不敏感，其余返回 null", () => {
   assert.equal(langFromTag("fr"), null);
 });
 
-test("selectPlural: 英文按 n 选 one / other", () => {
-  const forms = { one: "{n} item", other: "{n} items" };
-  assert.equal(selectPlural(forms, "en", 1), "{n} item");
-  assert.equal(selectPlural(forms, "en", 2), "{n} items");
-  assert.equal(selectPlural(forms, "en", 0), "{n} items");
+test("selectPlural: 英文按 n 选单复数", () => {
+  const msg = ["{n} item", "{n} items"] as const;
+  assert.equal(selectPlural(msg, 1), "{n} item");
+  assert.equal(selectPlural(msg, 2), "{n} items");
+  assert.equal(selectPlural(msg, 0), "{n} items");
+  assert.equal(selectPlural("{n} / {max}", 1), "{n} / {max}");
 });
 
-test("selectPlural: 中文只写 other，任何 n 都用它", () => {
-  const forms = { other: "{n} 条" };
-  assert.equal(selectPlural(forms, "zh-CN", 1), "{n} 条");
-  assert.equal(selectPlural(forms, "zh-CN", 7), "{n} 条");
-});
-
-test("selectPlural: 没传 n 或 n 不是数就用 other，不抛错", () => {
-  const forms = { one: "one", other: "other" };
-  assert.equal(selectPlural(forms, "en", undefined), "other");
-  assert.equal(selectPlural(forms, "en", Number.NaN), "other");
+test("selectPlural: 没传 n 或 n 不是数就用复数形，不抛错", () => {
+  const msg = ["one", "other"] as const;
+  assert.equal(selectPlural(msg, undefined), "other");
+  assert.equal(selectPlural(msg, Number.NaN), "other");
 });
 
 test("fillText: 填上参数", () => {
@@ -92,13 +86,13 @@ test("fillText: 缺参数时原样留着占位符", () => {
   assert.equal(fillText("{a}"), "{a}");
 });
 
-test("pickMessage: 当前语言缺 key 时回退到中文", () => {
-  const dicts: Record<Lang, Record<string, Message>> = {
-    "zh-CN": { "area.key": "中文值" },
-    en: {},
-  };
-  assert.equal(pickMessage(dicts, "en", "area.key"), "中文值");
-  assert.equal(pickMessage(dicts, "en", "area.missing"), undefined);
+test("localize: 中文查词典（复数按第二项），缺的显示英文；英文界面不查词典", () => {
+  const dict = { "{n} items": "{n} 条", Save: "保存" };
+  assert.equal(localize(dict, "zh-CN", ["{n} item", "{n} items"], { n: 1 }), "1 条");
+  assert.equal(localize(dict, "zh-CN", "Save"), "保存");
+  assert.equal(localize(dict, "zh-CN", "Missing {x}", { x: "y" }), "Missing y");
+  assert.equal(localize(dict, "en", ["{n} item", "{n} items"], { n: 1 }), "1 item");
+  assert.equal(localize(dict, "en", "Save"), "Save");
 });
 
 test("fmtDateTime: 两种语言都能格式化，输出跟着语言走", () => {

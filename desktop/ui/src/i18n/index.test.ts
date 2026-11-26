@@ -3,8 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooserLang, trayTable } from "./index.ts";
-import type { Dicts } from "./index.ts";
+import { chooserLang, makeI18n, trayTable } from "./index.ts";
 
 test("chooserLang: ui_lang 优先于 navigator.languages", () => {
   assert.equal(chooserLang("zh-CN", ["en-US"]), "zh-CN");
@@ -18,13 +17,23 @@ test("chooserLang: ui_lang 为空或不认识时回落到 navigator，再回落�
   assert.equal(chooserLang(null, []), "en");
 });
 
-test("trayTable: 缺任一项的语言不出现，不走回退链", () => {
-  const dicts: Dicts = {
-    "zh-CN": { "tray.choose_label": "切换运行位置", "tray.quit_label": "退出" },
-    en: { "tray.choose_label": "Switch location" },
-  };
-  // 若走 pickMessage 回退，en 会拿到中文「退出」；这里必须整条缺席，外壳用内置英文。
-  assert.deepEqual(trayTable(dicts), { "zh-CN": { choose: "切换运行位置", quit: "退出" } });
+test("trayTable: 中文缺任一项时整条缺席，不拼半中半英", () => {
+  const en = { choose: "Switch location", quit: "Quit" };
+  assert.deepEqual(trayTable({ "Switch location": "切换运行位置" }), { en });
+  assert.deepEqual(trayTable({ "Switch location": "切换运行位置", Quit: "退出" }), {
+    en,
+    "zh-CN": { choose: "切换运行位置", quit: "退出" },
+  });
+});
+
+test("makeI18n: 中文查词典，缺的显示英文原句；rich 把占位符换成节点", () => {
+  assert.equal(makeI18n("zh-CN").t("Start"), "启动");
+  assert.equal(makeI18n("zh-CN").t("Not in the dictionary {x}", { x: 1 }), "Not in the dictionary 1");
+  assert.equal(makeI18n("en").t("Start"), "Start");
+  const parts = makeI18n("en").rich("Choose where {cmd} runs.", { cmd: "CMD" });
+  assert.equal(parts.length, 3);
+  assert.equal(parts[0], "Choose where ");
+  assert.equal(parts[2], " runs.");
 });
 
 // 与 desktop/src/tray.rs 的 validate 同口径：1–8 种语言，语言名 2–16 个 [A-Za-z0-9-]，
