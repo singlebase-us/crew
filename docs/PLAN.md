@@ -718,7 +718,7 @@ S1 的只读接口（`/profile`、`/handoff` 原文，`/memory`）保持不变�
 - 编辑区是等宽 `textarea`，支持：Tab / Shift+Tab 缩进、`Ctrl/⌘+S` 保存、`Ctrl/⌘+B` / `Ctrl/⌘+I` 加粗和斜体、列表行回车自动续写。
 - 有未保存的改动时，标题旁显示圆点；切换员工、关闭页面前都会确认。不做自动保存。
 - 保存失败时显示服务端的「错误 + 提示：」。遇到 409 冲突，弹出「文件已被别处修改」，可以「重新载入」或「查看差异」，在差异视图里可以选择「覆盖」。
-- 记忆：输入框旁显示字数计数，超过 300 字、6000 字总量或 40 条时，前端先提示；最终是否接受以服务端为准。另有日志视图，每行带「撤销」按钮。
+- 记忆：标题和正文输入框旁各显示字数计数，标题超过 60 字、正文超过 800 字（没有标题的旧条目 300 字）、注入成本超过 6000 字或超过 80 条时，前端先提示；上限取 `/api/meta` 的 `limits`，最终是否接受以服务端为准（§4.19 MI4）。另有日志视图，每行带「撤销」按钮。
 - 招聘、profile 编辑、记忆增改都用弹层表单。`mcp` 与 `skills` 一样是每行一个名字的 textarea，详情头部 meta 显示 `mcp`。retire 和撤销要二次确认；归档要输入员工名确认。
 - `?` 打开快捷键帮助。
 
@@ -1685,8 +1685,8 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 **MI4 网页**（M，fe-dev；Commander 截图验收）
 
 - 目标：记忆页加标题列，可以编辑；新增表单加标题输入框，带字数计数，上限取 `limits.memory_title_chars`；后端返回 409 并带 `similar` 时，列出候选，每个候选有「更新这条」，另有「仍然新增」按钮（把全部候选 id 作为 `not_same_as` 重新提交）；用量显示改为「条数 / 注入成本」，前端类型和后端一起删除 `memory_total_chars`。英文为源，中文写进 `web/src/i18n/zh-CN.ts`。
-- 文件：`web/src/pages/MemoryTab.tsx`、`web/src/api/types.ts`、`web/src/i18n/zh-CN.ts`、`src/serve/mod.rs`（删 `memory_total_chars`）。
-- 验收：`make web-test`（标题字数计数做成纯函数并有测试），`pnpm exec tsc --noEmit`；Commander 截图验收三张：新增、相似 409、编辑标题。
+- 文件：`web/src/pages/MemoryTab.tsx`、`web/src/pages/memoryForm.ts`（计数、注入成本、编辑时要发的字段，纯函数）、`web/src/api/types.ts`、`web/src/api/client.ts`（`HttpError.similar`）、`web/src/api/endpoints.ts`（`update` 只发改了的字段）、`web/src/i18n/zh-CN.ts`、`src/serve/mod.rs`（删 `memory_total_chars`）、`tests/serve_write.rs`。
+- 验收：`make web-test`（标题字数计数做成纯函数并有测试：`web/src/pages/memoryForm.test.ts`；409 候选解析：`web/src/api/client.test.ts` 的 `parseSimilar`），`pnpm exec tsc --noEmit`；Commander 截图验收三张：新增、相似 409、编辑标题。
 
 **MI5 数据整理**（Commander 派活，不改代码）
 
