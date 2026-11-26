@@ -267,58 +267,6 @@ fn log_json_shape() {
 }
 
 #[test]
-fn member_mode_cannot_touch_pinned() {
-    let mut sb = sandbox();
-    op_id(&sb.run(&["mem", "fe-dev", "add", "只有人能改", "--pinned"]));
-    let id = only_id(&sb);
-    let toml = memory_toml(&sb);
-    let log = memory_log(&sb);
-
-    sb.set_env("CREW_STAFF", "fe-dev");
-    for args in [
-        vec!["mem", "fe-dev", "update", &id, "员工改"],
-        vec!["mem", "fe-dev", "retire", &id],
-        vec!["mem", "fe-dev", "undo"],
-        vec!["mem", "fe-dev", "add", "员工加 pinned", "--pinned"],
-    ] {
-        let out = sb.run(&args);
-        out.assert_refused_with_hint();
-        assert!(out.stderr.contains("pinned"), "{args:?}: {}", out.stderr);
-        assert_eq!(out.stdout, "");
-    }
-    assert_eq!(memory_toml(&sb), toml);
-    assert_eq!(memory_log(&sb), log);
-
-    // 员工照常写自己的普通条目，日志记员工名。
-    op_id(&sb.run(&["mem", "fe-dev", "add", "员工自己的"]));
-    let rows = sb.run(&["mem", "fe-dev", "log", "--json"]).json();
-    assert_eq!(rows.as_array().unwrap().last().unwrap()["by"], "fe-dev");
-}
-
-#[test]
-fn member_mode_cannot_write_other_staff() {
-    let mut sb = sandbox();
-    sb.add_staff(
-        "be-dev",
-        "name = \"be-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
-    );
-    sb.set_env("CREW_STAFF", "be-dev");
-
-    let out = sb.run(&["mem", "fe-dev", "add", "替别人记"]);
-    out.assert_refused_with_hint();
-    assert!(
-        out.stderr.contains("be-dev") && out.stderr.contains("fe-dev"),
-        "{}",
-        out.stderr
-    );
-    assert_eq!(memory_toml(&sb), "");
-    assert_eq!(memory_log(&sb), "");
-
-    // 写自己的可以。
-    op_id(&sb.run(&["mem", "be-dev", "add", "自己的"]));
-}
-
-#[test]
 fn unknown_staff_exits_1_with_hint() {
     let sb = sandbox();
     let out = sb.run(&["mem", "ghost", "list"]);

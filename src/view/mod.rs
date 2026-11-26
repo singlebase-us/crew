@@ -21,6 +21,7 @@ pub fn summary_json(entry: &Available) -> Value {
     json!({
         "name": entry.profile.name,
         "title": entry.profile.title,
+        "role": entry.profile.role.as_str(),
         "agent": agent_name(entry.profile.agent),
         "scope": scope_name(entry.profile.scope),
         "memory_entries": entry.memory.entries.len(),
@@ -41,6 +42,7 @@ pub fn detail_json(home: &CrewHome, project: &Project, entry: &Available) -> Res
     Ok(json!({
         "name": profile.name,
         "title": profile.title,
+        "role": profile.role.as_str(),
         "agent": agent_name(profile.agent),
         "model": profile.model,
         "reviews_to": profile.reviews_to,

@@ -84,6 +84,7 @@ pub fn edit_profile(
     let next = Profile {
         name: current.name,
         agent: current.agent,
+        role: current.role,
         title: edit.title,
         model: edit.model,
         reviews_to: edit.reviews_to,

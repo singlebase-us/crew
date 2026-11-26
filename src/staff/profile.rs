@@ -22,12 +22,38 @@ pub enum Scope {
     Project,
 }
 
+/// 员工在团队里的角色（DESIGN 第 22 条）。`commander` 的上岗会话里 CLI 不受限；`staff`（缺省）的
+/// 会话里 CLI 只读，写自己的数据只走 MCP。只能由人或 Commander 改 profile.toml，MCP 不提供改它的工具。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Commander,
+    #[default]
+    Staff,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Commander => "commander",
+            Role::Staff => "staff",
+        }
+    }
+
+    fn is_staff(&self) -> bool {
+        *self == Role::Staff
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// 缺省 `staff`，写回时不写出缺省值，旧档案原样保持。
+    #[serde(default, skip_serializing_if = "Role::is_staff")]
+    pub role: Role,
     pub agent: Agent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -224,6 +250,32 @@ mod tests {
                 .is_err()
         );
         assert!(Profile::parse("name = \"x\"\nagent = \"cursor\"\nscope = \"global\"").is_err());
+    }
+
+    #[test]
+    fn role_defaults_to_staff_and_rejects_unknown() {
+        let base = "name = \"x\"\nagent = \"pi\"\nscope = \"global\"\n";
+        assert_eq!(Profile::parse(base).unwrap().role, Role::Staff);
+        let commander = Profile::parse(&format!("{base}role = \"commander\"\n")).unwrap();
+        assert_eq!(commander.role, Role::Commander);
+        assert_eq!(
+            Profile::parse(&format!("{base}role = \"staff\"\n"))
+                .unwrap()
+                .role,
+            Role::Staff
+        );
+        for bad in ["admin", "Commander", ""] {
+            assert!(
+                Profile::parse(&format!("{base}role = \"{bad}\"\n")).is_err(),
+                "{bad}"
+            );
+        }
+        // 缺省值不写回，commander 写在 title 之后。
+        assert_eq!(Profile::parse(base).unwrap().to_toml().unwrap(), base);
+        assert_eq!(
+            commander.to_toml().unwrap(),
+            "name = \"x\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n"
+        );
     }
 
     #[test]

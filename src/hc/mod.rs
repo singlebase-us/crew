@@ -3,10 +3,12 @@
 //! 只负责拼 `hc run` / `hc ls` 的参数、`hc connect` 的请求，执行、解析 JSON，以及把失败映射成
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
 
+mod caller;
 mod connect;
 pub mod instances;
 mod invoke;
 
+pub use caller::caller_staff;
 pub use connect::ConnectSpec;
 use connect::connect_with;
 use invoke::{
