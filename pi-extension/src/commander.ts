@@ -1,5 +1,7 @@
-// Commander 模式的纯函数（PLAN §4.20）：角色判断、开关状态恢复、状态栏文案。
+// Commander 模式的纯函数（PLAN §4.20）：角色判断、开关状态恢复、状态栏文案、读预渲染的 Commander 提示。
 // 不引 pi 的包，node --test 直接跑；pi 相关的胶水在 index.ts。
+
+import { join } from "node:path";
 
 /** appendEntry 的 customType：开关状态。 */
 export const STATE_TYPE = "crew-commander";
@@ -122,6 +124,187 @@ export function parseCommand(args: string): "on" | "off" | "status" | undefined 
 /** 系统提示里放 teamup 铁律段的 section 名（pi 按名字比对，只在内容变化时补一次）。 */
 export const TEAMUP_SECTION = "crew_teamup";
 
+/** 系统提示里放预渲染 Commander 提示的 section 名。 */
+export const COMMANDER_SECTION = "crew_commander";
+
+/** 预渲染目录 `<CREW_HOME>/cache/pi-commander/`：crew 侧 `launch::commander_prompt` 写这里。 */
+export function promptDir(crewHome: string): string {
+  return join(crewHome, "cache", "pi-commander");
+}
+
+/** 数据目录：`CREW_HOME` 优先，否则 `<家目录>/.crew`（与 crew 的 CrewHome::resolve 相同的两步）。 */
+export function crewHome(env: Record<string, string | undefined>, homeDir: () => string): string {
+  const fromEnv = env["CREW_HOME"]?.trim();
+  return fromEnv || join(homeDir(), ".crew");
+}
+
+/** `index.json` 里的一份预渲染文件；渲染失败时 `file` 为 null 并带 `error`。 */
+export interface PromptEntry {
+  root: string | null;
+  file: string | null;
+  error?: string | null;
+}
+
+export interface CommanderPrompts {
+  staff: string;
+  prompts: PromptEntry[];
+}
+
+/** crew 写出的 `prompts/index.json`（格式见 PLAN §4.20「文件布局」）。 */
+export interface PromptIndex {
+  format: number;
+  commanders: CommanderPrompts[];
+}
+
+/** 本扩展认识的 `index.json` 格式；不认识的只提示更新 crew，不猜字段。 */
+export const PROMPT_FORMAT = 1;
+
+type ParsedIndex = { ok: true; index: PromptIndex } | { ok: false; reason: string };
+
+/** 解析 `index.json` 的文本；不是 JSON、不是本扩展认识的格式、缺 commanders 都给出原因。 */
+function parseIndex(text: string, path: string): ParsedIndex {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, reason: `${path} is not valid JSON (${e instanceof Error ? e.message : String(e)})` };
+  }
+  const index = value as Partial<PromptIndex> | null;
+  if (index?.format !== PROMPT_FORMAT) {
+    return {
+      ok: false,
+      reason: `${path} has format ${String(index?.format)}; update crew (this extension reads format ${PROMPT_FORMAT})`,
+    };
+  }
+  if (!Array.isArray(index.commanders)) return { ok: false, reason: `${path} has no commanders array` };
+  return { ok: true, index: { format: index.format, commanders: index.commanders } };
+}
+
+/** 比较用的路径分量：`/` 与 `\` 等同；Windows 不区分大小写。 */
+function components(path: string, windows: boolean): string[] {
+  const parts = path.split(/[\\/]+/).filter((part) => part !== "");
+  return windows ? parts.map((part) => part.toLowerCase()) : parts;
+}
+
+/** root 等于 cwd 或是 cwd 的上级目录（按路径分量比较，不看磁盘）。 */
+function contains(root: string, cwd: string, windows: boolean): boolean {
+  const outer = components(root, windows);
+  const inner = components(cwd, windows);
+  if (outer.length > inner.length) return false;
+  return outer.every((part, i) => part === inner[i]);
+}
+
+export type PickResult = { ok: true; staff: string; entry: PromptEntry } | { ok: false; reason: string };
+
+/**
+ * 按 cwd 选该注入哪份预渲染提示（PLAN §4.20「按 cwd 选文件」）：只有一个 commander 的
+ * 项目根覆盖 cwd（或它有 root = null 的一份）时用它，取 root 最长的那条。不重写项目识别，
+ * 只做前缀比较：worktree 之类不在项目根下的目录退回 `_.md`。
+ */
+export function pickPrompt(index: PromptIndex, cwd: string, platform: string): PickResult {
+  const windows = platform === "win32";
+  const candidates: CommanderPrompts[] = [];
+  for (const commander of index.commanders) {
+    if (!Array.isArray(commander.prompts)) continue;
+    const matched = commander.prompts.some((entry) => entry.root === null || contains(entry.root, cwd, windows));
+    if (matched) candidates.push(commander);
+  }
+  if (candidates.length === 0) return { ok: false, reason: "no commander is available here" };
+  if (candidates.length > 1) {
+    const names = candidates.map((candidate) => candidate.staff).join(", ");
+    return {
+      ok: false,
+      reason: `more than one commander is available here (${names}); limit their projects in profile.toml`,
+    };
+  }
+  const [commander] = candidates as [CommanderPrompts];
+  let best: PromptEntry | undefined;
+  for (const entry of commander.prompts) {
+    if (entry.root !== null && !contains(entry.root, cwd, windows)) continue;
+    // root 最长者优先；同样是 null 时取第一条。
+    if (best === undefined || (entry.root ?? "").length > (best.root ?? "").length) best = entry;
+  }
+  if (!best) return { ok: false, reason: "no commander is available here" };
+  if (best.file === null) {
+    return { ok: false, reason: best.error ?? "no pre-rendered prompt for this directory" };
+  }
+  return { ok: true, staff: commander.staff, entry: best };
+}
+
+export interface ContextParts {
+  commander?: string;
+  teamup?: string;
+}
+
+export interface ContextFiles {
+  /** 直接 `pi --commander` 时要读的 `index.json`：读到了给文本，否则给读不出的原因。 */
+  index: { text: string } | { error: string };
+  indexPath: string;
+  /** 把条目里的相对文件名（相对 `prompts/`）变成绝对路径。 */
+  resolvePrompt: (file: string) => string;
+  teamupPath: string;
+  read: (path: string) => string;
+  /** 已 realpath 的 cwd。 */
+  cwd: string;
+  platform: string;
+}
+
+export interface ContextResult {
+  parts: ContextParts;
+  /** 给用户的提示，每条一次；调用方用 ui.notify 打 warning。 */
+  warnings: string[];
+}
+
+/**
+ * 第一次 `before_agent_start` 时算一次：经 `crew run` 上岗的会话（CREW_STAFF 非空）不读 `prompts/`，
+ * 那一份已经在 `--append-system-prompt` 里；直接 `pi --commander` 才按 cwd 选预渲染的文件。
+ * 铁律段两种会话都读。出错时只提示，不注入 `crew_commander`。
+ */
+export function commanderContext(identity: Identity, files: ContextFiles): ContextResult {
+  const parts: ContextParts = {};
+  const warnings: string[] = [];
+  const teamup = loadTeamupBrief(files.teamupPath, files.read);
+  if (teamup.error) warnings.push(`Commander rules not injected (${teamup.error})`);
+  if (teamup.brief) parts.teamup = teamup.brief;
+  if (identity.kind === "staff") return { parts, warnings };
+
+  if ("error" in files.index) {
+    warnings.push(`Commander context not injected (${files.index.error})`);
+    return { parts, warnings };
+  }
+  const parsed = parseIndex(files.index.text, files.indexPath);
+  if (!parsed.ok) {
+    warnings.push(`Commander context not injected (${parsed.reason})`);
+    return { parts, warnings };
+  }
+  const picked = pickPrompt(parsed.index, files.cwd, files.platform);
+  if (!picked.ok) {
+    warnings.push(`Commander context not injected (${picked.reason})`);
+    return { parts, warnings };
+  }
+  const path = files.resolvePrompt(picked.entry.file as string);
+  try {
+    const text = files.read(path).trim();
+    if (text === "") warnings.push(`Commander context not injected (${path} is empty)`);
+    else parts.commander = text;
+  } catch (e) {
+    warnings.push(`Commander context not injected (${e instanceof Error ? e.message : String(e)})`);
+  }
+  return { parts, warnings };
+}
+
+/** 设或删两个 section；Commander 关着时都删掉，别的 section 不动。 */
+export function applyCommanderSections(
+  options: { sections: Record<string, string> },
+  parts: ContextParts,
+  enabled: boolean,
+): void {
+  if (enabled && parts.commander) options.sections[COMMANDER_SECTION] = parts.commander;
+  else delete options.sections[COMMANDER_SECTION];
+  if (enabled && parts.teamup) options.sections[TEAMUP_SECTION] = parts.teamup;
+  else delete options.sections[TEAMUP_SECTION];
+}
+
 /** 铁律段文件的路径：`crew run` 经 CREW_TEAMUP_BRIEF 交来；手装的扩展没有它，就不注入。 */
 export function teamupBriefPath(env: Record<string, string | undefined>): string | undefined {
   return env["CREW_TEAMUP_BRIEF"]?.trim() || undefined;
@@ -135,14 +318,4 @@ export function loadTeamupBrief(path: string, read: (path: string) => string): {
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
-}
-
-/** Commander 开着且有铁律段时放进 section，否则移除；别的 section 不动。 */
-export function applyTeamupSection(
-  options: { sections: Record<string, string> },
-  brief: string | undefined,
-  enabled: boolean,
-): void {
-  if (enabled && brief) options.sections[TEAMUP_SECTION] = brief;
-  else delete options.sections[TEAMUP_SECTION];
 }

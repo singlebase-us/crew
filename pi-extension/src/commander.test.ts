@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  applyTeamupSection,
+  applyCommanderSections,
   type Brief,
   canEnable,
   claimOnce,
+  COMMANDER_SECTION,
+  commanderContext,
+  type ContextFiles,
   crewCommand,
+  crewHome,
   LOADED_KEY,
   loadTeamupBrief,
   parseCommand,
   parseRole,
+  pickPrompt,
+  type PickResult,
+  type PromptIndex,
+  PROMPT_FORMAT,
+  promptDir,
   release,
   STATE_TYPE,
   savedState,
@@ -131,20 +140,20 @@ const TEAMUP = "以下摘自 crew 自带的 teamup 手册 2.12.1\n\n## 铁律";
 
 test("commander_on_injects_the_teamup_section", () => {
   const options = { sections: { tool_guidance: "g" } as Record<string, string> };
-  applyTeamupSection(options, TEAMUP, true);
+  applyCommanderSections(options, { teamup: TEAMUP }, true);
   assert.deepEqual(options.sections, { tool_guidance: "g", [TEAMUP_SECTION]: TEAMUP });
   assert.equal(TEAMUP_SECTION, "crew_teamup");
 });
 
 test("commander_off_removes_the_teamup_section", () => {
   const options = { sections: { tool_guidance: "g", [TEAMUP_SECTION]: TEAMUP } as Record<string, string> };
-  applyTeamupSection(options, TEAMUP, false);
+  applyCommanderSections(options, { teamup: TEAMUP }, false);
   assert.deepEqual(options.sections, { tool_guidance: "g" });
 });
 
 test("plain_session_leaves_the_prompt_untouched", () => {
   const options = { sections: { tool_guidance: "g" } as Record<string, string> };
-  applyTeamupSection(options, undefined, false);
+  applyCommanderSections(options, {}, false);
   assert.deepEqual(options.sections, { tool_guidance: "g" });
   // 手装的扩展没有 CREW_TEAMUP_BRIEF：没有路径就不读文件。
   assert.equal(teamupBriefPath({}), undefined);
@@ -161,6 +170,208 @@ test("missing_brief_file_injects_nothing", () => {
   assert.deepEqual(loadTeamupBrief("/c/teamup.md", () => `${TEAMUP}\n`), { brief: TEAMUP });
 
   const options = { sections: {} as Record<string, string> };
-  applyTeamupSection(options, missing.brief, true);
+  applyCommanderSections(options, missing.brief === undefined ? {} : { teamup: missing.brief }, true);
   assert.deepEqual(options.sections, {});
+});
+
+const PROMPTS = "/h/.crew/cache/pi-commander/prompts";
+const TEAMUP_FILE = "以下摘自 crew 自带的 teamup 手册 2.13.0\n\n## 铁律\n- 派活前先跑 `crew brief`";
+const PROMPT_FILE = "## 你的档案\n\n员工 commander\n\n## 上次交接\n\n无";
+
+const INDEX: PromptIndex = {
+  format: PROMPT_FORMAT,
+  commanders: [
+    {
+      staff: "commander",
+      prompts: [
+        { root: null, file: "commander/_.md" },
+        { root: "/w/crew-rs", file: "commander/w-crew-rs.md" },
+        { root: "/w/crew-rs/app", file: "commander/w-crew-rs-app.md" },
+      ],
+    },
+  ],
+};
+
+function fileOf(result: PickResult): string {
+  return result.ok ? (result.entry.file ?? "") : `error: ${result.reason}`;
+}
+
+/** 把预渲染目录当成一盘假文件：没列到的路径读出来就是 ENOENT。 */
+function contextFiles(overrides: Partial<ContextFiles> = {}): ContextFiles {
+  const disk = new Map<string, string>([
+    [`${PROMPTS}/index.json`, JSON.stringify(INDEX)],
+    [`${PROMPTS}/commander/_.md`, PROMPT_FILE],
+    [`${PROMPTS}/commander/w-crew-rs.md`, PROMPT_FILE],
+    [`${PROMPTS}/commander/w-crew-rs-app.md`, PROMPT_FILE],
+    ["/h/.crew/cache/pi-commander/teamup.md", `${TEAMUP_FILE}\n`],
+  ]);
+  return {
+    index: { text: JSON.stringify(INDEX) },
+    indexPath: `${PROMPTS}/index.json`,
+    resolvePrompt: (file) => `${PROMPTS}/${file}`,
+    teamupPath: "/h/.crew/cache/pi-commander/teamup.md",
+    read: (path) => {
+      const text = disk.get(path);
+      if (text === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+      return text;
+    },
+    cwd: "/w/crew-rs",
+    platform: "linux",
+    ...overrides,
+  };
+}
+
+test("pick_prompt_takes_the_longest_root_then_global", () => {
+  assert.equal(fileOf(pickPrompt(INDEX, "/w/crew-rs/app/src", "linux")), "commander/w-crew-rs-app.md");
+  assert.equal(fileOf(pickPrompt(INDEX, "/w/crew-rs/docs", "linux")), "commander/w-crew-rs.md");
+  assert.equal(fileOf(pickPrompt(INDEX, "/w/crew-rs", "linux")), "commander/w-crew-rs.md");
+  // 前缀按路径分量比：/w/crew-rs2 不是 /w/crew-rs 的子目录。
+  assert.equal(fileOf(pickPrompt(INDEX, "/w/other", "linux")), "commander/_.md");
+  assert.equal(fileOf(pickPrompt(INDEX, "/w/crew-rs2", "linux")), "commander/_.md");
+});
+
+test("pick_prompt_refuses_two_commanders", () => {
+  const two: PromptIndex = {
+    format: PROMPT_FORMAT,
+    commanders: [
+      { staff: "a", prompts: [{ root: "/w/x", file: "a/x.md" }] },
+      { staff: "b", prompts: [{ root: null, file: "b/_.md" }] },
+    ],
+  };
+  const refused = pickPrompt(two, "/w/x/sub", "linux");
+  assert.equal(refused.ok, false);
+  assert.equal(
+    refused.ok ? "" : refused.reason,
+    "more than one commander is available here (a, b); limit their projects in profile.toml",
+  );
+});
+
+test("pick_prompt_without_commander", () => {
+  const elsewhere: PromptIndex = {
+    format: PROMPT_FORMAT,
+    commanders: [{ staff: "a", prompts: [{ root: "/w/x", file: "a/x.md" }] }],
+  };
+  const missing = pickPrompt(elsewhere, "/w/other", "linux");
+  assert.equal(missing.ok, false);
+  assert.equal(missing.ok ? "" : missing.reason, "no commander is available here");
+  assert.equal(pickPrompt({ format: PROMPT_FORMAT, commanders: [] }, "/w", "linux").ok, false);
+});
+
+test("pick_prompt_error_entry_injects_nothing", () => {
+  const over: PromptIndex = {
+    format: PROMPT_FORMAT,
+    commanders: [
+      {
+        staff: "commander",
+        prompts: [
+          {
+            root: "/w/big",
+            file: null,
+            error: "the handoff section of the system prompt has 9000 characters, over the limit of 8000 characters",
+          },
+          { root: null, file: "commander/_.md" },
+        ],
+      },
+    ],
+  };
+  const failed = pickPrompt(over, "/w/big", "linux");
+  assert.equal(failed.ok, false);
+  assert.equal(
+    failed.ok ? "" : failed.reason,
+    "the handoff section of the system prompt has 9000 characters, over the limit of 8000 characters",
+  );
+  // 别的目录还是退回 _.md。
+  assert.equal(fileOf(pickPrompt(over, "/w/other", "linux")), "commander/_.md");
+});
+
+test("pick_prompt_windows_paths_ignore_case", () => {
+  const win: PromptIndex = {
+    format: PROMPT_FORMAT,
+    commanders: [
+      {
+        staff: "commander",
+        prompts: [
+          { root: "C:\\Users\\U\\Crew-RS", file: "commander/c.md" },
+          { root: null, file: "commander/_.md" },
+        ],
+      },
+    ],
+  };
+  assert.equal(fileOf(pickPrompt(win, "c:/users/u/crew-rs/src", "win32")), "commander/c.md");
+  // 别的平台按大小写敏感比，匹配不上就退回 _.md。
+  assert.equal(fileOf(pickPrompt(win, "c:/users/u/crew-rs/src", "linux")), "commander/_.md");
+});
+
+test("run_session_injects_only_the_teamup_section", () => {
+  const staff = { kind: "staff", name: "commander", role: "commander" } as const;
+  const result = commanderContext(staff, contextFiles());
+  assert.deepEqual(result.parts, { teamup: TEAMUP_FILE });
+  assert.deepEqual(result.warnings, []);
+  // 员工会话不读 prompts/，所以 index 的问题也不提示。
+  const broken = commanderContext(staff, contextFiles({ index: { error: "no pre-rendered prompt at /x" } }));
+  assert.deepEqual(broken.parts, { teamup: TEAMUP_FILE });
+  assert.deepEqual(broken.warnings, []);
+  const options = { sections: { tool_guidance: "g" } as Record<string, string> };
+  applyCommanderSections(options, result.parts, true);
+  assert.deepEqual(options.sections, { tool_guidance: "g", [TEAMUP_SECTION]: TEAMUP_FILE });
+});
+
+test("direct_session_injects_commander_and_teamup", () => {
+  const result = commanderContext({ kind: "plain" }, contextFiles());
+  assert.deepEqual(result.parts, { commander: PROMPT_FILE, teamup: TEAMUP_FILE });
+  assert.deepEqual(result.warnings, []);
+  const options = { sections: { tool_guidance: "g" } as Record<string, string> };
+  applyCommanderSections(options, result.parts, true);
+  assert.deepEqual(options.sections, {
+    tool_guidance: "g",
+    [COMMANDER_SECTION]: PROMPT_FILE,
+    [TEAMUP_SECTION]: TEAMUP_FILE,
+  });
+  assert.equal(COMMANDER_SECTION, "crew_commander");
+});
+
+test("commander_off_removes_both_sections", () => {
+  const options = {
+    sections: { tool_guidance: "g", [COMMANDER_SECTION]: "c", [TEAMUP_SECTION]: "t" } as Record<string, string>,
+  };
+  applyCommanderSections(options, { commander: "c", teamup: "t" }, false);
+  assert.deepEqual(options.sections, { tool_guidance: "g" });
+});
+
+test("unknown_format_injects_nothing", () => {
+  const result = commanderContext({ kind: "plain" }, contextFiles({ index: { text: '{"format":2,"commanders":[]}' } }));
+  assert.equal(result.parts.commander, undefined);
+  // 铁律段单独判断：index 认不出也照旧注入。
+  assert.equal(result.parts.teamup, TEAMUP_FILE);
+  assert.match(
+    result.warnings.join("\n"),
+    /Commander context not injected \(.*has format 2; update crew \(this extension reads format 1\)\)/,
+  );
+
+  const notJson = commanderContext({ kind: "plain" }, contextFiles({ index: { text: "not json" } }));
+  assert.equal(notJson.parts.commander, undefined);
+  assert.match(notJson.warnings.join("\n"), /is not valid JSON/);
+
+  // 从没渲染过：给出可直接执行的下一步。
+  const never = commanderContext(
+    { kind: "plain" },
+    contextFiles({ index: { error: `no pre-rendered prompt at ${PROMPTS}/index.json; run crew prompt --write` } }),
+  );
+  assert.equal(never.parts.commander, undefined);
+  assert.match(never.warnings.join("\n"), /run crew prompt --write/);
+
+  // 文件被删：读不出来也只提示一次。
+  const gone = commanderContext(
+    { kind: "plain" },
+    contextFiles({ index: { text: JSON.stringify(INDEX) } , resolvePrompt: () => "/nowhere.md" }),
+  );
+  assert.equal(gone.parts.commander, undefined);
+  assert.match(gone.warnings.join("\n"), /ENOENT/);
+});
+
+test("crew_home_from_env_else_home_dir", () => {
+  assert.equal(crewHome({ CREW_HOME: "/t/crew" }, () => "/home/u"), "/t/crew");
+  assert.equal(crewHome({ CREW_HOME: "  " }, () => "/home/u"), "/home/u/.crew");
+  assert.equal(crewHome({}, () => "/home/u"), "/home/u/.crew");
+  assert.equal(promptDir("/home/u/.crew"), "/home/u/.crew/cache/pi-commander");
 });
