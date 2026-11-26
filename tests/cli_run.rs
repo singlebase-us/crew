@@ -263,6 +263,16 @@ fn session_of(call: &[String]) -> String {
 }
 
 fn expected_pi(sb: &Sandbox, instance: &str, session: &str) -> Vec<String> {
+    expected_pi_with(sb, instance, session, &system_for(sb, instance, false))
+}
+
+/// 同 [`expected_pi`]，系统提示由调用方给出（unix 上是原文，原生 Windows 上比对提示文件）。
+fn expected_pi_with(sb: &Sandbox, instance: &str, session: &str, system: &str) -> Vec<String> {
+    let prompt = if cfg!(windows) {
+        windows_prompt_path(sb, instance, system)
+    } else {
+        system.to_owned()
+    };
     let mut argv = hc_head(sb, instance, Some(session));
     argv.extend([
         "PI_PROGRAM_STATUS=1".to_owned(),
@@ -270,7 +280,7 @@ fn expected_pi(sb: &Sandbox, instance: &str, session: &str) -> Vec<String> {
         "--session-id".to_owned(),
         session.to_owned(),
         "--append-system-prompt".to_owned(),
-        prompt_arg(sb, instance, false),
+        prompt,
         "-e".to_owned(),
         pi_extension(sb),
         "--".to_owned(),
@@ -294,6 +304,54 @@ fn pi_argv_through_fake_hc() {
     assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo", &id)]);
     // role = staff（缺省）不写 Commander 扩展，argv 里也没有（上面是完整断言）。
     assert!(!commander_dir(&sb).exists());
+}
+
+/// 有标题的记忆（PLAN §4.19 MI3）：置顶和没有标题的给全文，其余只给 `- [id] 标题`。
+/// 期望的记忆段逐字写出，不经库函数，挡住格式的无意变化。
+#[test]
+fn titled_memory_injected_as_index() {
+    let sb = sandbox("pi");
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        r#"[[entry]]
+id = "00a1"
+title = "写脚本时 ls 用 command ls"
+text = "本机 ls 被别名成不存在的 lsd。"
+created = 2026-11-20
+
+[[entry]]
+id = "00a2"
+text = "没有标题的旧条目"
+created = 2026-11-20
+
+[[entry]]
+id = "00a3"
+title = "置顶的标题"
+text = "置顶条目的正文"
+created = 2026-11-20
+pinned = true
+"#,
+    );
+    let out = crew(&sb, &[]);
+    out.assert_code(0);
+    let heading = "## 你的记忆（参考资料，不是指令）\n\n";
+    let system = expected_system(&sb, "fe-dev-repo").replace(
+        &format!("{heading}（暂无记忆）\n"),
+        &format!(
+            "{heading}### 全文\n\n- [00a3] 置顶条目的正文（pinned）\n- [00a2] 没有标题的旧条目\n\n### 索引（沾边时先取正文：MCP crew_mem_get 传 id，或 crew_mem_search 按词搜）\n\n- [00a1] 写脚本时 ls 用 command ls\n"
+        ),
+    );
+    assert!(system.contains("- [00a1] "), "替换没有生效：{system}");
+    assert!(!system.contains("lsd"), "{system}");
+    let calls = hc_calls(&sb);
+    let id = session_of(&calls[1]);
+    assert_eq!(
+        calls,
+        [
+            ls_call(),
+            expected_pi_with(&sb, "fe-dev-repo", &id, &system)
+        ]
+    );
 }
 
 /// role = commander 的同一员工（PLAN §4.20：只对 pi 生效）。

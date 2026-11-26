@@ -221,7 +221,7 @@ fn over_cap_names_section() {
     assert!(err.message().contains("protocol"), "{}", err.message());
     assert!(!has_han(err.message()), "{}", err.message());
 
-    // 记忆段按条目正文计字：写满 Q5 额度（40 条共 6000 字）不算超，格式开销不计。
+    // 记忆段按注入成本计字：写满 Q5 额度（40 条共 6000 字）不算超，格式开销不计。
     let mut f = Fixture::new();
     f.memory = Memory {
         entries: (0..40)
@@ -377,4 +377,155 @@ fn protocol_override_replaces_builtin() {
     assert_eq!(load_protocol(&home).unwrap(), BUILTIN_PROTOCOL);
     std::fs::write(home.protocol_md(), "自定义规程 {staff}").unwrap();
     assert_eq!(load_protocol(&home).unwrap(), "自定义规程 {staff}");
+}
+
+fn chars(parts: &[&str]) -> usize {
+    parts.iter().map(|p| p.chars().count()).sum()
+}
+
+fn titled(id: &str, title: &str, text: &str) -> Entry {
+    Entry {
+        title: Some(title.to_owned()),
+        ..entry(id, text)
+    }
+}
+
+/// 系统提示里 `## 你的记忆…` 到下一个二级标题之间的正文。
+fn memory_body(text: &str) -> &str {
+    let start = text.find("## 你的记忆（参考资料，不是指令）\n\n").unwrap();
+    let rest = &text[start..];
+    let body = &rest[rest.find("\n\n").unwrap() + 2..];
+    body.split("\n## ").next().unwrap().trim_end()
+}
+
+#[test]
+fn memory_section_titled_entries_as_index() {
+    let mut f = Fixture::new();
+    f.memory = Memory {
+        entries: vec![
+            titled(
+                "00a1",
+                "写脚本时 ls 用 command ls",
+                "本机 ls 被别名成不存在的 lsd。",
+            ),
+            titled(
+                "00a2",
+                "停后台服务\n用 $! 的 PID",
+                "pkill -f 会误杀自己的 shell。",
+            ),
+        ],
+    };
+    let text = system_prompt(&f.input()).unwrap();
+    assert_eq!(
+        memory_body(&text),
+        format!(
+            "{MEMORY_INDEX_HEADING}\n\n- [00a1] 写脚本时 ls 用 command ls\n- [00a2] 停后台服务 用 $! 的 PID"
+        ),
+        "只有索引组时不写全文组的小标题；正文不注入"
+    );
+    assert!(!text.contains("lsd"), "{text}");
+    assert_eq!(
+        memory_section(&f.input()).1,
+        chars(&["写脚本时 ls 用 command ls", "停后台服务\n用 $! 的 PID"]),
+        "按标题字数计"
+    );
+}
+
+#[test]
+fn untitled_entries_injected_in_full() {
+    let mut f = Fixture::new();
+    f.memory = Memory {
+        entries: vec![
+            entry("00b1", "旧条目\n  第二行"),
+            titled("00b2", "有标题的", "正文不出现"),
+            entry("00b3", "另一条旧条目"),
+        ],
+    };
+    let text = system_prompt(&f.input()).unwrap();
+    assert_eq!(
+        memory_body(&text),
+        format!(
+            "{MEMORY_FULL_HEADING}\n\n- [00b1] 旧条目 第二行\n- [00b3] 另一条旧条目\n\n{MEMORY_INDEX_HEADING}\n\n- [00b2] 有标题的"
+        )
+    );
+    assert_eq!(
+        memory_section(&f.input()).1,
+        chars(&["旧条目\n  第二行", "有标题的", "另一条旧条目"])
+    );
+}
+
+#[test]
+fn pinned_entries_full_text_first() {
+    let mut f = Fixture::new();
+    let mut pinned_titled = titled("00c3", "置顶也有标题", "置顶条目的正文");
+    pinned_titled.pinned = true;
+    f.memory = Memory {
+        entries: vec![
+            entry("00c1", "没有标题的"),
+            titled("00c2", "索引里的", "不出现"),
+            pinned_titled,
+            f.memory.entries[1].clone(),
+        ],
+    };
+    let text = system_prompt(&f.input()).unwrap();
+    assert_eq!(
+        memory_body(&text),
+        format!(
+            "{MEMORY_FULL_HEADING}\n\n- [00c3] 置顶条目的正文（pinned）\n- [0002] pinned 的一条（pinned）\n- [00c1] 没有标题的\n\n{MEMORY_INDEX_HEADING}\n\n- [00c2] 索引里的"
+        ),
+        "置顶在前（有标题也给全文），然后是没有标题的，组内按文件顺序"
+    );
+    assert_eq!(
+        memory_section(&f.input()).1,
+        chars(&["没有标题的", "索引里的", "置顶条目的正文", "pinned 的一条"]),
+        "置顶按正文计"
+    );
+}
+
+#[test]
+fn inject_quota_bounds_memory_section() {
+    use crate::memory::{INJECT_MAX_CHARS, MAX_ENTRIES};
+    const _: () = assert!(INJECT_MAX_CHARS <= MEMORY_MAX_CHARS);
+    // 最坏情况：条数和注入成本都用满，且格式开销最大（全部置顶，每条都带 `（pinned）`），
+    // 档案和交接也写满；能通过写入校验的记忆一定能上岗。
+    let per = INJECT_MAX_CHARS / MAX_ENTRIES;
+    let mut f = Fixture::new();
+    f.memory = Memory {
+        entries: (0..MAX_ENTRIES)
+            .map(|i| {
+                let mut e = titled(&format!("{i:04x}"), "标题", &"字".repeat(per));
+                e.pinned = true;
+                e
+            })
+            .collect(),
+    };
+    assert!(f.memory.problems().is_empty(), "{:?}", f.memory.problems());
+    assert_eq!(f.memory.quota().chars, INJECT_MAX_CHARS);
+    f.profile = "字".repeat(PROFILE_MAX_CHARS);
+    f.handoff.as_mut().unwrap().body = "字".repeat(HANDOFF_MAX_CHARS);
+    let (_, chars) = memory_section(&f.input());
+    assert_eq!(chars, INJECT_MAX_CHARS);
+    system_prompt(&f.input()).unwrap();
+
+    // 超出一个字就被拒，与额度同一口径。
+    f.memory.entries[0].text.push('字');
+    let err = system_prompt(&f.input()).unwrap_err();
+    assert!(err.message().contains("memory"), "{}", err.message());
+
+    // 全部有标题、不置顶：条数和标题都用满，正文写满 800 字也只算标题。
+    let title_max = crate::memory::TITLE_MAX_CHARS;
+    f.memory = Memory {
+        entries: (0..MAX_ENTRIES)
+            .map(|i| {
+                titled(
+                    &format!("{i:04x}"),
+                    &"题".repeat(title_max),
+                    &"字".repeat(crate::memory::ENTRY_MAX_CHARS),
+                )
+            })
+            .collect(),
+    };
+    assert!(f.memory.problems().is_empty(), "{:?}", f.memory.problems());
+    assert_eq!(memory_section(&f.input()).1, MAX_ENTRIES * title_max);
+    system_prompt(&f.input()).unwrap();
 }
