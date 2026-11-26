@@ -48,7 +48,6 @@ src/
   config/            L1  config.toml（mod.rs）、员工 MCP 与 MCP_SERVER_NAME（mcp.rs）、skill 解析（skills.rs）
   staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
-  handoff.rs         L1  交接：按段提取、清除语义、轮转、读写
   report.rs          L1  成员报告首部（结论、未验证项）的解析与验收门禁规则（§4.18）
   agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、transcript/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
@@ -80,7 +79,7 @@ scripts/
 | 层 | 模块 | 允许依赖 |
 |---|---|---|
 | L0 | `error`、`infra` | `infra` → `error` |
-| L1 | `config`、`memory`、`handoff`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
+| L1 | `config`、`memory`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
 | L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
 | L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
@@ -134,7 +133,7 @@ scripts/
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
 | `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖；系统提示文件（§3.6）同样用 std 的 `temp_dir()` + `OpenOptions::create_new`，名字由 crew 自己定，不需要 `tempfile` 的随机名 |
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
-| `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md、交接渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
+| `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md 渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 
 **前端依赖（不是 crate，不进 `Cargo.toml`；pnpm 项目在仓库根，见 §4.14）**：
 
@@ -143,7 +142,7 @@ scripts/
 | `react` 19.3.1、`react-dom` 19.3.1（MIT） | 新增（§4.14） | 网页（`web/`）和桌面选择页（`desktop/ui/`）的视图层。要加 agent 协作图这类多状态的复杂视图，手写 DOM（原来的 `web/app.js`，1700 行）已经维护不动了，这是本次重写的起因 | 手写 DOM：即现状，改一个页面要在几个函数间同步状态；Preact：省几十 KB，但类型定义和生态要多绕一层，三个前端并行开发更认 React；Vue / Svelte：团队没有这套经验积累，且与 `desktop/ui` 复用组件要多配一层 |
 | `vite` 8.3.8（MIT，打包器是 `rolldown`）、`@vitejs/plugin-react` 6.3.0（MIT） | 新增 | 两个入口（`web/`、`desktop/ui/`）的构建与 dev server：`/api` 代理到正在运行的 `crew serve`（§4.14），JSX、TS、CSS 一并处理。产物固定文件名、不拆 chunk，供 `include_str!` 嵌入 | 手写 esbuild 脚本：HTML 注入、CSS 提取、dev server 都要自己补，没有 HMR；webpack：配置重、构建慢；Rollup 直连：dev server 和 JSX 还要再接两层 |
 | `typescript` 7.0.2（Apache-2.0）、`@types/react` 19.3.0、`@types/react-dom` 19.3.0 | 新增 | `tsc --noEmit` 严格模式检查（`make web-check`、`make check`）。`/api/*` 的响应类型是三个前端并行开发时的契约：谁改了字段，别人的 `tsc` 立刻报错 | 纯 JS + JSDoc：接口类型写不全，改字段名和可选性时不会报错；flow：生态已停 |
-| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md、交接的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
+| CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md 的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
 | `@xyflow/react` 13.0.3（MIT；传递依赖 `@xyflow/system`、`zustand`、`classcat`、`d3-zoom` / `d3-drag` / `d3-selection` 等，均为 MIT 或 ISC） | 新增（§4.16 FL3，用户 2026-11-25 拍板） | 协作图的画布：缩放 / 平移、节点端口（`Handle`）、正交折线边（`smoothstep`）、边标签（`EdgeLabelRenderer`）、节点可 Tab 聚焦。原来自绘 SVG 的 `FlowCanvas.tsx` 有 749 行，布局与走线没有测试覆盖，父子线和消息线混在一起，用户反馈「太乱」。上游修过严格 CSP 下的内联样式问题（PR #5151 / #5271），节点定位走 React `style`（CSSOM，CSP 不拦），不注入 `<style>`；调研实测 `default-src 'self'` 下 0 违规（`crew-rs-runs/flow-lib/artifacts/csp-results.json`）。只 import `dist/base.css`（结构样式），颜色在 `app.css` 用 `--xy-*` 覆盖成主题 token。代价：`app.js` 约 +86 KB gzip | 继续自绘 SVG：缩放、平移、键盘、标签避让都要自己补，等于重写一个小号 react-flow；`@antv/g6`：+421 KB，源码用 `innerHTML` 注入 `<style>`；`@antv/x6`：实测 2 条 CSP 违规；`cytoscape`：实测注入 `<style>`，被拦后容器退化；`mermaid`：实测 64 条违规、+1.5 MB |
 | `@dagrejs/dagre` 3.1.4（MIT；传递依赖 `@dagrejs/graphlib` 4.0.8，MIT） | 新增（§4.16 FL3） | 分层布局：「树」「阶段」两种都由它摆坐标。纯计算、不碰 DOM，`node --test` 直接测；约 +17 KB gzip。只在 `web/src/flow/model.ts` 的 `layoutFlow()` 里调用，换布局库只改这一个函数 | `elkjs`：EPL-2.0（弱 copyleft）且约 450 KB gzip，它的端口约束与绕障走线本图用不上；`d3-dag`：MIT、+30 KB，20 节点规模下分层质量看不出优势，留作备选；libavoid（绕障走线）：LGPL，且要单独的 wasm 资产，破坏单 chunk 嵌入；继续用从 agent-flow 移植的 `shapes.ts`：没有交叉最小化，40+ 节点时边交叉多 |
 
@@ -215,26 +214,26 @@ scripts/
 - stdout 只输出结果；进度、警告、错误写 stderr。列表和查看类命令（`staff`、`mem list`、`mem search`、`mem log`、`agents`、`lint`、`run`）都支持 `--json`。
 - 错误格式是 `crew: <问题>` 加一行 `hint: <下一步怎么做>`（2026-11-25 起，原来是 `提示：`；DESIGN 第 21 条）。`Error.hint` 必填，类型上强制，构造函数要求传入 hint。`Error::context` 用 `: ` 拼接；`Error::io` 拼成 `failed to <action> <path>: <err>`（`action` 写英文动词原形）；`Error::toml_parse` 拼成 `<file>: parse error at line <n>: <原因>`，仍不回显源文本。英文写法见 `docs/i18n/style.md`。
 - `--json` 和 `/api/*` 里的说明性字段（`message` / `hint` / `note` / `reason` / `error`）只给人看，取值可能随文案调整而变；机器判断只看枚举字段（`kind`、`status`、`level` 等）和结构。
-- 内部错误的 hint 分两套措辞：L3 的 `view::INTERNAL_HINT`（`this is an internal crew error; report it with the request or command that triggered it`）给 `launch`、`serve`、`mcp` 等 L3 / L4 模块用；L1 / L2 模块不能依赖 L3 的 `view`（§1 层号表），所以 `memory`、`agent` 各自维护一份措辞稍窄的常量（`memory`：`... report it together with the command that triggered it`；`agent`：`... report it with the command that triggered it`），`handoff` 另有一句专用说明。改一套不会带上另一套。
+- 内部错误的 hint 分两套措辞：L3 的 `view::INTERNAL_HINT`（`this is an internal crew error; report it with the request or command that triggered it`）给 `launch`、`serve`、`mcp` 等 L3 / L4 模块用；L1 / L2 模块不能依赖 L3 的 `view`（§1 层号表），所以 `memory`、`agent` 各自维护一份措辞稍窄的常量（`memory`：`... report it together with the command that triggered it`；`agent`：`... report it with the command that triggered it`）。改一套不会带上另一套。
 
 ### 3.2 数据写入
 
 - **原子写**：`fsutil::write_atomic(path, bytes)`。在同一目录建临时文件 `.<name>.tmp-<pid>-<rand>`，写入后 `sync_all`，`rename` 覆盖，再 fsync 父目录。失败时删掉临时文件。
-- **文件锁**：`StaffLock::acquire(home, staff)` 对 `staff/<name>/.lock` 用 `File::lock()` 加独占锁，guard 析构时释放。所有写 `memory.toml`、`memory.log`、`handoffs/` 的操作都必须持锁，顺序是“拿锁 → 读 → 校验 → 写日志 → 写文件”（交接没有日志）。拿锁在库的写入函数里（`handoff::save` / `save_if`、`memory::log::transact`、`manage` 的写操作），CLI、MCP、serve 只调用它们、不出现 `StaffLock`，由 `arch_tests::shells_do_not_take_staff_lock` 检查。读注入（`crew run`）不加锁，因为原子 rename 保证读到的是完整的快照。锁超时：`try_lock` 每 100ms 重试一次，最多 10s，超时报错，提示“另一个 crew 进程正在写 <staff>，稍后重试”。
+- **文件锁**：`StaffLock::acquire(home, staff)` 对 `staff/<name>/.lock` 用 `File::lock()` 加独占锁，guard 析构时释放。所有写 `memory.toml`、`memory.log` 的操作都必须持锁，顺序是“拿锁 → 读 → 校验 → 写日志 → 写文件”。拿锁在库的写入函数里（`memory::log::transact`、`manage` 的写操作），CLI、MCP、serve 只调用它们、不出现 `StaffLock`，由 `arch_tests::shells_do_not_take_staff_lock` 检查。读注入（`crew run`）不加锁，因为原子 rename 保证读到的是完整的快照。锁超时：`try_lock` 每 100ms 重试一次，最多 10s，超时报错，提示“另一个 crew 进程正在写 <staff>，稍后重试”。
 - **记忆日志**：`memory.log` 是 JSONL，每行一次操作：`{"op":"20261122-215834-ab12","ts":"…+08:00","by":"<staff>|human","action":"add|update|retire|undo","id":"7f3a","before":{…}|null,"after":{…}|null,"undo_of":null}`。写入顺序：先追加日志，再原子替换 `memory.toml`。崩溃时最多留下一条“有日志、没生效”的记录，undo 前会对比当前状态，所以会拒绝这条记录，不会误改。
 - **undo**：`crew mem <s> undo [<op>]`，省略 `<op>` 时撤销最近一条还没被撤销的操作。只有当条目的当前内容等于该操作的 `after` 时才执行，否则拒绝，并提示先看 `crew mem <s> log`。undo 本身也写一条日志，可以再撤销。
-- **凭据扫描**：`secrets::scan(text) -> Vec<Hit>` 沿用 teamup SPEC §4 的 7 条模式（放过 40 位 git SHA）。所有写入路径都要扫：hire 写 profile / PROFILE.md、mem add / update、handoff。lint 也扫已有文件。命中就拒绝写入，不落盘。报错只给行号和模式名，不回显命中的原文。
+- **凭据扫描**：`secrets::scan(text) -> Vec<Hit>` 沿用 teamup SPEC §4 的 7 条模式（放过 40 位 git SHA）。所有写入路径都要扫：hire 写 profile / PROFILE.md、mem add / update。lint 也扫已有文件。命中就拒绝写入，不落盘。报错只给行号和模式名，不回显命中的原文。
 
 ### 3.3 名字与项目
 
 - 员工名：`^[a-z][a-z0-9_-]{0,15}$`，必须和目录名一致。
 - 记忆 id：4 位小写 hex，同一员工内唯一，随机生成，冲突就重新生成。
-- project-key 与项目根按 Q1：`git rev-parse --path-format=absolute --git-common-dir` 取主仓库根，所以各 worktree 共用同一个 key。不在 git 仓库里时用 cwd 本身，并在 stderr 警告。规范化规则：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，分量之间用 `-` 连接。交接文件第一行写 `<!-- crew:project <绝对路径> -->`，读取时如果路径对不上（key 撞了），就拒绝注入并报错。
+- project-key 与项目根按 Q1：`git rev-parse --path-format=absolute --git-common-dir` 取主仓库根，所以各 worktree 共用同一个 key。不在 git 仓库里时用 cwd 本身，并在 stderr 警告。规范化规则：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，分量之间用 `-` 连接。（2026-11-27 前交接文件第一行还写项目根，用来发现 key 相撞；交接已取消，§4.22。）
 - **原生 Windows 上的规则**（W1a，§4.11 第 9 项）。上面的 unix 规则在 Linux / macOS（含 WSL2）上一字不变；下面只在原生 Windows 上生效。原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），两边的 key 不需要互通。
-  - **项目根的写法**：git 在 Windows 上返回 `C:/Users/u/app`，`canonicalize` 返回 `\\?\C:\Users\u\app`。项目根统一成「去掉 `\\?\` 前缀、分隔符用 `\`」的普通写法：`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share\…` → `\\srv\share\…`；盘符大写。交接文件第一行、`--json` 里的 `root` 都用这个写法。
+  - **项目根的写法**：git 在 Windows 上返回 `C:/Users/u/app`，`canonicalize` 返回 `\\?\C:\Users\u\app`。项目根统一成「去掉 `\\?\` 前缀、分隔符用 `\`」的普通写法：`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share\…` → `\\srv\share\…`；盘符大写。`--json` 里的 `root` 用这个写法。
   - **project-key**：在上面的写法上按分量计算。盘符记为一个分量（只有字母，`C:` → `c`）；UNC 路径以 `unc`、服务器名、共享名三个分量开头；之后的分量照 unix 规则换字符；`/` 和 `\` 都算分隔符；**整个 key 转成 ASCII 小写**（NTFS 默认不区分大小写，`c:\users\U\App` 与 `C:\Users\u\app` 是同一目录，必须同一个 key）。例：`C:\Users\u\my app` → `c-users-u-my_app`；`D:\` → `d`；`\\srv\share\x` → `unc-srv-share-x`。盘符 key 的第一段是单个字母、UNC 的是 `unc`，两者不会相撞；不同盘的同名目录也不会相撞（unix 规则直接套用会丢掉盘符）。`\\.\` 设备路径不是项目目录，按普通字符处理即可，不专门支持。
-  - **路径匹配**（profile 的 `projects`、记忆的 `project`、交接第一行的核对）：两边先按上面的写法规范化（去 `\\?\`、`/` 与 `\` 等价），再逐分量比较，**忽略 ASCII 大小写**；`*` 分量的含义不变。`projects` 里写 `C:/a/*`、`c:\a\*` 都可以；`/a` 这类没有盘符的路径在 Windows 上不是绝对路径，按现有校验拒绝。
-  - **与现有 unix key 的兼容**：unix 上的计算和匹配不变，已有交接文件名、hc label 不受影响。Windows 规则写成平台从参数传入的纯函数，Linux 的 `cargo test` 里也测（`project::tests::windows_key_drive_unc_and_case`、`project::tests::windows_paths_match_ignoring_case_and_separator`、`project::tests::windows_root_strips_verbatim_prefix`）。
+  - **路径匹配**（profile 的 `projects`、记忆的 `project`）：两边先按上面的写法规范化（去 `\\?\`、`/` 与 `\` 等价），再逐分量比较，**忽略 ASCII 大小写**；`*` 分量的含义不变。`projects` 里写 `C:/a/*`、`c:\a\*` 都可以；`/a` 这类没有盘符的路径在 Windows 上不是绝对路径，按现有校验拒绝。
+  - **与现有 unix key 的兼容**：unix 上的计算和匹配不变，hc label 不受影响。Windows 规则写成平台从参数传入的纯函数，Linux 的 `cargo test` 里也测（`project::tests::windows_key_drive_unc_and_case`、`project::tests::windows_paths_match_ignoring_case_and_separator`、`project::tests::windows_root_strips_verbatim_prefix`）。
 
 ### 3.4 上岗参数（`crew run`）
 
@@ -285,7 +284,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 引用：`profile.toml` 的 `mcp = ["名字", …]`。解析顺序：私有 → 共享池，找不到时 `crew run` 在调用 hc 之前拒绝（exit 1），`crew lint` 报告。私有服务器全部自动带上，同名的引用只算一次。
 - 追加，不屏蔽：agent 自己的全局 MCP 配置照常生效。
 - 适配：pi 由 crew 生成扩展文件，内容是对每个服务器调用一次 `pi.registerMcpServer(<名字>, <JSON 配置>)`；claude 并入 `--mcp-config` 的 `mcpServers`（HTTP 写 `"type": "http"`）；codex 每个字段一个 `-c mcp_servers.<名字>.<字段>=<TOML 值>`（HTTP 的 headers 写成 `http_headers`）。
-- 凭据：MCP 配置的内容 crew 不检查——`config.toml` 的 `[mcp.*]` 与员工 `mcp.toml` 都照原样交给 agent，写不写 token、怎么写由用户负责（2026-11-25 用户决定）。claude 的 `--mcp-config` JSON 在 argv 里、同用户 `ps` 可见，要保密就让服务器从自己的配置或调用方环境里取。记忆、交接、档案的写入仍然扫描凭据（§3.2）。
+- 凭据：MCP 配置的内容 crew 不检查——`config.toml` 的 `[mcp.*]` 与员工 `mcp.toml` 都照原样交给 agent，写不写 token、怎么写由用户负责（2026-11-25 用户决定）。claude 的 `--mcp-config` JSON 在 argv 里、同用户 `ps` 可见，要保密就让服务器从自己的配置或调用方环境里取。记忆、档案的写入仍然扫描凭据（§3.2）。
 - 可见与编辑：`crew staff <n> --json` 与 `GET /api/staff/<n>` 输出 `"mcp": [...]`（profile.toml 的引用名，按原顺序，没有时为 `[]`）；`crew staff` 列表不含。网页与 `skills` 同等对待：详情头部显示，招聘 / 编辑表单可改，写入前按 lint 的规则校验每个名字都能解析（§4.7）。`crew hire --mcp` 只校验名字格式，不查定义是否存在（与 `--skill` 一致，由 `crew lint` 报告）。
 - 验收：`mcpconf::tests::private_first_then_pool`、`mcpconf::tests::unknown_name_not_found`、`mcpconf::tests::def_requires_exactly_one_transport`、`mcpconf::tests::reserved_and_invalid_names_rejected`、`agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_servers`、`agent::claude::tests::extra_mcp_in_config_json`、`agent::codex::tests::extra_mcp_overrides_toml_parse`、`cli_run::extra_mcp_pi_extension`、`cli_run::unknown_mcp_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`、`cli_staff::detail_json_includes_mcp`、`staff_edit::tests::edit_profile_resolves_mcp_refs`、`serve_write::profile_edit_unknown_mcp_refused`、`serve_write::profile_edit_writes_mcp_visible_in_cli`、`serve_write::hire_with_mcp_listed_by_cli`、`serve_write::hire_unknown_mcp_refused`。
 
@@ -316,12 +315,12 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **写入顺序**（`run::plan()`，只在 `prompt_via_file` 为真时）：
 
 1. 现有校验全部通过（员工可用、skill、MCP、上限、agent 二进制、`profile.args`）。
-2. 对完整系统提示做凭据扫描（`secrets::scan`）。命中就 exit 1，只报段名（规程 / 档案 / 记忆 / 交接）和模式名，不回显原文，提示「用 crew lint 定位并改掉后重试」；不写文件、不调 hc。受管文件写入时已经扫过，这里防的是手改的文件和用户覆盖的规程模板。Linux / macOS 不落盘，不加这一步，行为不变。
+2. 对完整系统提示做凭据扫描（`secrets::scan`）。命中就 exit 1，只报段名（规程 / 档案 / 记忆）和模式名，不回显原文，提示「用 crew lint 定位并改掉后重试」；不写文件、不调 hc。受管文件写入时已经扫过，这里防的是手改的文件和用户覆盖的规程模板。Linux / macOS 不落盘，不加这一步，行为不变。
 3. 清理过期文件（下文）。
 4. 写文件，再拼 argv。
 5. 派活模式下 hc 启动失败（exit 3）或之后任何一步出错，crew 先删掉本次写的文件再返回。
 
-**清理：文件寿命等于实例寿命，由下一次 `crew run` 删**。不选「读完就删」：pi 在 `/reload` 时会重新解析 `--append-system-prompt` 的值，文件不存在时把路径字符串本身当提示文本，不报错（pi 1.6.0 源码里的 `resolvePromptInput`：路径存在就读文件，否则原样返回）；claude 的读取时机未实测；crew 也拿不到「agent 已经读过」的信号。不选「只按存活时间删」：短了会弄坏长期运行实例的 reload，长了让记忆和交接在临时目录里多留。没有常驻服务（DESIGN 第 1 条），所以由下一次原生 Windows 上的 `crew run` 顺带清理自己的目录：
+**清理：文件寿命等于实例寿命，由下一次 `crew run` 删**。不选「读完就删」：pi 在 `/reload` 时会重新解析 `--append-system-prompt` 的值，文件不存在时把路径字符串本身当提示文本，不报错（pi 1.6.0 源码里的 `resolvePromptInput`：路径存在就读文件，否则原样返回）；claude 的读取时机未实测；crew 也拿不到「agent 已经读过」的信号。不选「只按存活时间删」：短了会弄坏长期运行实例的 reload，长了让记忆在临时目录里多留。没有常驻服务（DESIGN 第 1 条），所以由下一次原生 Windows 上的 `crew run` 顺带清理自己的目录：
 
 | kind | 删除条件 | 由谁、何时删 |
 |---|---|---|
@@ -367,7 +366,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | FL1 | 网页「协作图」第一期：专用接口 `/api/flow/graph`（FL1a，senior-be）+ 页面画父子、状态与高亮路径（FL1b fe-dev、FL1c ui-designer）（§4.16，DESIGN 第 20 条） | §4.14 | FL1a 先合并；FL1b 可同时开工 |
 | FL2 | `/api/flow/activity`：只读 agent 会话文件，给出消息连线与活动日志（§4.17） | RV（复用会话定位）；FL1a 的 `flow::node_set` | 解析部分与 FL1 并行；前端遇 404 退回第一期 |
 | MI | 记忆「索引常驻、正文按需取」（§4.19，DESIGN 第 8 条，ADR 0001）：MI1 只读兼容 + 相似库 → MI2 写入路径 → MI3 注入索引 → MI4 网页 → MI5 数据整理 | P4、P5、S2 | **MI2 必须等所有在岗员工换上 MI1 的二进制后才能合并**；MI3、MI4 在 MI2 之后可以并行 |
-| AC | `crew accept`：验收时存交接、打 label，不下岗；`crew lint` 两条交接提示（§4.21） | RG（§4.18） | 与其他阶段独立 |
+| AC | `crew accept`：验收时打 label，不下岗（§4.21；存交接与两条交接提示已由 §4.22 取消） | RG（§4.18） | 与其他阶段独立 |
+| DH | 取消交接：删 handoff 模块、`crew handoff`、MCP 工具、注入段、网页页、lint 检查，`crew accept` 不再存交接（§4.22，DESIGN 第 23 条） | AC；提交 4 与 §4.20 第三步的第 1 个提交协调顺序 | 提交 1 与 2 可并行 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
 
@@ -1733,9 +1733,9 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 
 **第三步：直接 `pi --commander` 的完整上下文**（用户 2026-11-26 选方案 A；2026-11-27 改为预渲染文件、去掉开局 brief）
 
-- 要解决的问题：用户实际的用法是直接 `pi --commander`，扩展来自 `~/.pi/agent/settings.json` 的 `packages`（本地路径原地引用仓库的 `pi-extension/`），不经 `crew run`。进程里没有 `CREW_STAFF`、`CREW_TEAMUP_BRIEF`，Commander 的档案、记忆、交接和铁律段都进不了系统提示。
+- 要解决的问题：用户实际的用法是直接 `pi --commander`，扩展来自 `~/.pi/agent/settings.json` 的 `packages`（本地路径原地引用仓库的 `pi-extension/`），不经 `crew run`。进程里没有 `CREW_STAFF`、`CREW_TEAMUP_BRIEF`，Commander 的档案、记忆和铁律段都进不了系统提示。
 - 用户 2026-11-27 的两条决定：①扩展**不在运行时调用任何 crew 命令**取系统提示，改读 crew 预先渲染好的文件；②在岗状态会变，**开局不再把 `crew brief` 放进上下文，压缩摘要也不再拼在岗员工块**，Commander 需要时自己跑 `crew brief`；状态栏保留（只在界面上）。
-- 用户 2026-11-27 的第二批决定（全部按推荐）：③Commander 的系统提示不含成员规程和「本次会话」段（见下）；④直接 `pi --commander` 的写操作记成人（没有 `crew.staff` label）；⑤主仓库外的 worktree 拿不到项目交接（见「按 cwd 选文件」）；⑥**扩展不判断过期**，过期只由 crew 侧判断并提示；⑦实测按本节「实测」的开销授权，实现合并前由 tester 做。
+- 用户 2026-11-27 的第二批决定（全部按推荐）：③Commander 的系统提示不含成员规程和「本次会话」段（见下）；④直接 `pi --commander` 的写操作记成人（没有 `crew.staff` label）；⑤主仓库外的 worktree 拿不到只对该项目注入的记忆（见「按 cwd 选文件」）；⑥**扩展不判断过期**，过期只由 crew 侧判断并提示；⑦实测按本节「实测」的开销授权，实现合并前由 tester 做。
 - 做法：crew 在 Commander 的数据变化时把它的系统提示渲染到 `<CREW_HOME>/cache/pi-commander/prompts/`，每个项目一份，外加一份不带项目的；扩展在 `before_agent_start` 同步读文件，放进 section `crew_commander`，铁律段仍是第二步的 `teamup.md`、section `crew_teamup`。拼装只有一份：`crew run` 与预渲染调同一个函数。section 在系统提示里，压缩不删。
 
 备选与取舍：
@@ -1744,18 +1744,18 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 |---|---|---|---|
 | 什么都不改 | 0 | — | 用户的实际用法下没有规则和档案，正是要解决的问题 |
 | 扩展开会话时调 `crew prompt --json`（本步第一版，15681b0） | 一个只读子命令；扩展多一次 `pi.exec` 和超时、旧版 crew、PATH 等出错分支 | 删扩展里的调用 | 不选：用户 2026-11-27 否决（「不用再调用命令这么麻烦」） |
-| 扩展自己读 `~/.crew/staff/<名字>/` 原始文件拼提示 | 不加 crew 代码 | 删扩展代码 | 不选：拼装、记忆过滤、交接校验、项目识别要在 TypeScript 里再写一份，和 `crew run` 必然漂移 |
+| 扩展自己读 `~/.crew/staff/<名字>/` 原始文件拼提示 | 不加 crew 代码 | 删扩展代码 | 不选：拼装、记忆过滤、项目识别要在 TypeScript 里再写一份，和 `crew run` 必然漂移 |
 | **crew 预渲染到文件，扩展只读文件（选定）** | 一个缓存模块 + 写入路径上的刷新调用 + crew 侧过期检测 | 扩展不读就是第二步的行为；缓存目录可整个删掉 | 扩展里只有「按 cwd 选文件、放 section」两个纯函数，不判过期；内容与 `crew run` 同源 |
 
 **拼装只有一份**
 
-- 从 `run::plan` 里把「读档案 → 读规程、`PROFILE.md`、`memory.toml`、交接 → 定 `title` / `today`」抽成 `launch::run::Sources::load(home, &staff, project: Option<&Project>, env) -> Result<Sources>`，渲染是 `Sources::render(&self, vars) -> Result<String>`（内部就是现在的 `prompt::system_prompt`）。名字校验与 `available_in` 留在 `plan` 里（预渲染不经过它们）。`run::plan` 改为调用这两个函数，其余部分（agent 参数、skill、MCP、hc）不动，`cli_run::*`、`run::tests::*` 的期望值一字不改（第 1 个提交）。
-- `project = None` 只给预渲染的「不带项目」那份用：记忆只取不带 `project` 的条目，没有交接。
+- 从 `run::plan` 里把「读档案 → 读规程、`PROFILE.md`、`memory.toml`（§4.22 提交 4 合并前还有交接，保证 `cli_run::*` 不变）→ 定 `title` / `today`」抽成 `launch::run::Sources::load(home, &staff, project: Option<&Project>, env) -> Result<Sources>`，渲染是 `Sources::render(&self, vars) -> Result<String>`（内部就是现在的 `prompt::system_prompt`）。名字校验与 `available_in` 留在 `plan` 里（预渲染不经过它们）。`run::plan` 改为调用这两个函数，其余部分（agent 参数、skill、MCP、hc）不动，`cli_run::*`、`run::tests::*` 的期望值一字不改（第 1 个提交）。
+- `project = None` 只给预渲染的「不带项目」那份用：记忆只取不带 `project` 的条目。
 
 **Commander 的提示不含成员规程（用户 2026-11-27 决定）**
 
 - 问题：`prompts/protocol.md` 是给员工的（「不启动子 agent（含 `hc run`）」「完成后 `hc send` 回报」），和 Commander 的职责冲突；DESIGN 第 22 条已写明「Commander 规程只写在 teamup skill 一处」。
-- 做法：`role = "commander"` 时 `Sources::render` 只放「你的档案 → 你的记忆 → 上次交接」三段，不放「成员规程」和「本次会话」（后者说的是规程里两条不适用、交接用 MCP 工具，Commander 用 CLI）；行为规则由 `crew_teamup` 段给。`crew run commander`（任何 agent）同样生效，因为两边调同一个函数。副作用：提示里不再出现 `{project_root}`、`{instance}`，「不带项目」那份才有意义（见下）。
+- 做法：`role = "commander"` 时 `Sources::render` 只放「你的档案 → 你的记忆」两段，不放「成员规程」和「本次会话」（后者说的是规程里两条不适用，Commander 用不上）；行为规则由 `crew_teamup` 段给。`crew run commander`（任何 agent）同样生效，因为两边调同一个函数。副作用：提示里不再出现 `{project_root}`、`{instance}`，「不带项目」那份才有意义（见下）。
 - 影响的测试：`cli_run::commander_pi_loads_embedded_commander_extension`、`commander_role_leaves_claude_and_codex_argv_unchanged`、`interactive_commander_loads_commander_extension` 的期望系统提示改成 Commander 版（`with_commander` 旁加 `commander_system_prompt`）；新增 `prompt::tests::commander_prompt_has_no_protocol_or_session_section`、`staff_prompt_keeps_the_protocol`。
 
 **文件布局**（`<CREW_HOME>/cache/pi-commander/`，`index.ts`、`commander.ts`、`teamup.md` 是第二步已有的）
@@ -1780,19 +1780,19 @@ prompts/
         {"root": null, "file": "commander/_.md", "chars": 2493, "valid_until": null,
          "sources": [{"path": "/home/u/.crew/staff/commander/profile.toml", "size": 512, "mtime_ns": "…"}, "…"]},
         {"root": "/home/u/crew-rs", "file": "commander/home-u-crew_rs.md", "chars": 4100, "valid_until": "2026-12-31",
-         "sources": ["…", {"path": "/home/u/.crew/staff/commander/handoffs/home-u-crew_rs.md", "size": null, "mtime_ns": null}]},
-        {"root": "/home/u/big", "file": null, "error": "the handoff section of the system prompt has 9000 characters, …"}]}]}
+         "sources": ["…", {"path": "/home/u/.crew/staff/commander/memory.toml", "size": 2048, "mtime_ns": "…"}]},
+        {"root": "/home/u/big", "file": null, "error": "the system prompt has 25000 characters, …"}]}]}
   ```
 
-  `sources` 是渲染时读过的文件：`profile.toml`、`PROFILE.md`、`memory.toml`、该项目的交接文件（不存在时 `size`/`mtime_ns` 为 `null`，之后出现了也算过期）；Commander 的提示不含成员规程，所以没有 `<CREW_HOME>/protocol.md`。`sources`、`valid_until`、`crew_exe` 只给 crew 侧判过期用，扩展不读。`mtime_ns` 写成字符串（超出 JS 安全整数）。`valid_until` 是这份文件里注入的记忆最早的 `until`，过了这天就有条目该过期。
-- 选哪几个项目：该员工 `handoffs/*.md`（不含 `.prev.md`）头部的项目根（`handoff::header_root`）∪ 未过期记忆的 `project` ∪ `scope = "project"` 时 profile 的 `projects`；目录不存在的跳过；每个路径过一次 `Project::detect`（按项目根去重，cwd 取项目根）。`scope = "global"` 另加 `_.md`。
-- 不选的布局：一份公共文件 + 每项目只放交接的增量文件（省空间，但扩展要拼接，和 `crew run` 的「同一份」断言失效；单份约 2500–5000 字，项目数是个位数，不值得）。
+  `sources` 是渲染时读过的文件：`profile.toml`、`PROFILE.md`、`memory.toml`（不存在时 `size`/`mtime_ns` 为 `null`，之后出现了也算过期）；Commander 的提示不含成员规程，所以没有 `<CREW_HOME>/protocol.md`。`sources`、`valid_until`、`crew_exe` 只给 crew 侧判过期用，扩展不读。`mtime_ns` 写成字符串（超出 JS 安全整数）。`valid_until` 是这份文件里注入的记忆最早的 `until`，过了这天就有条目该过期。
+- 选哪几个项目：未过期记忆的 `project` ∪ `scope = "project"` 时 profile 的 `projects`；目录不存在的跳过；每个路径过一次 `Project::detect`（按项目根去重，cwd 取项目根）。`scope = "global"` 另加 `_.md`。
+- 不选的布局：一份公共文件 + 每项目只放该项目记忆的增量文件（省空间，但扩展要拼接，和 `crew run` 的「同一份」断言失效；单份约 2500–5000 字，项目数是个位数，不值得）。
 
 **按 cwd 选文件（扩展里的纯函数 `pickPrompt(index, cwd, platform)`）**
 
 - 候选员工：`prompts` 里有一条「`root` 等于 cwd 或是 cwd 的上级目录（按路径分量比较；Windows 不区分大小写、`\` 与 `/` 等同）」或 `root = null` 的员工。cwd 先 `realpathSync`。
 - 恰好一个员工：取它 `root` 最长的那条，没有就用 `root = null` 那条。多于一个：不注入 `crew_commander`，提示 `more than one commander is available here (a, b); limit their projects in profile.toml`。一个都没有：提示 `no commander is available here`。命中的条目 `file = null`：提示它的 `error`、不注入。
-- 不在扩展里重写项目识别（git 主仓库根等），只做前缀匹配。代价：主仓库目录之外的 worktree（如 `crew-rs-wt/…`）匹配不到项目，退回 `_.md`（没有该项目的交接）；teamup 的约定是 Commander 坐在主仓库根，写进 pi.md 局限。
+- 不在扩展里重写项目识别（git 主仓库根等），只做前缀匹配。代价：主仓库目录之外的 worktree（如 `crew-rs-wt/…`）匹配不到项目，退回 `_.md`（没有只对该项目注入的记忆）；teamup 的约定是 Commander 坐在主仓库根，写进 pi.md 局限。
 - 不再需要 `--commander-staff`：第一版用它在多个 commander 之间选，现在由 profile 的 `scope` / `projects` 决定谁在哪里可用；同一目录有两个可用的 commander 时让用户改 profile，不加 flag、环境变量或 `/commander use`（多一个入口就多一种优先级要测；真实数据只有一个 commander）。
 
 **什么时候渲染（crew 侧 `launch::commander_prompt`，第 3 层）**
@@ -1800,7 +1800,6 @@ prompts/
 - `refresh(home, staff) -> Vec<String>`：在 `prompts/.lock` 下（`fsutil` 文件锁，两个员工并发刷新不丢 `index.json` 的条目）读该员工最新数据 → 渲染每个项目 → 逐个 `fsutil::write_atomic` → 最后写 `index.json`；同时写 `teamup.md`（与 `write_commander` 同一个函数）。员工已不是 commander（改了 `role`、被归档）时删掉它的目录和条目。**从不返回 Err**：单个项目渲染失败（超限）写成带 `error` 的条目，IO 失败收集成警告字符串；调用方只写 stderr，原来的写入照常成功、退出码不变。
 - 调用点（写入成功、锁已释放之后）：
   - 记忆：`cli/mem.rs`、`mcp/tools.rs`、`serve/staff_api.rs` 里 `memory::add`、`update_if`、`retire` / `retire_if`、`memlog::undo` 之后。
-  - 交接：`cli/handoff.rs`、`mcp/tools.rs`、`serve/staff_api.rs` 的 `handoff::save` / `save_if` 之后；`launch::accept` 存交接后（同在 `launch`，直接调）。
   - 档案：`serve/staff_api.rs` 的 `manage::save_profile_md`、`edit_profile`、`hire_checked`、`archive` 之后；`cli/hire.rs` 之后。
   - `crew run`：`run::plan` 里员工 `role = "commander"` 时（任何 agent，`--dry-run` 也写，与 `write_commander` 一致）。
   - 只对 `role = "commander"` 的员工做事（其余员工的调用读一次 `profile.toml` 就返回）；员工经 MCP 写自己的记忆时因此什么都不写。
@@ -1817,7 +1816,7 @@ prompts/
 
 - 判据不变：`CREW_STAFF` 非空（`Identity.kind === "staff"`，经 `crew run` 上岗）时只按第二步从 `CREW_TEAMUP_BRIEF` 注入 `crew_teamup`，**不读** `prompts/`（同一份提示已在 `--append-system-prompt` 里，不重复）。`CREW_STAFF` 为空时走本步。用户在 shell 里 `export CREW_STAFF=<Commander 名>` 再直接启动会被当成经 `crew run`，只有铁律段，写进 pi.md 局限。
 - 数据目录：`CREW_HOME` 非空就用它，否则 `os.homedir()/.crew`（与 `CrewHome::resolve` 相同的两步，不算重写业务逻辑）。
-- 什么时候读：`session_start`（新会话、resume、`/reload`）清空缓存；Commander 开着时，第一次 `before_agent_start` 同步读 `index.json`、选文件、读文件（不比指纹），读 `teamup.md`（`<目录>/teamup.md`，有 `CREW_TEAMUP_BRIEF` 时以它为准），结果缓存到下一次 `session_start`。会话中途改了记忆或交接，下一次 `session_start` 才进系统提示。
+- 什么时候读：`session_start`（新会话、resume、`/reload`）清空缓存；Commander 开着时，第一次 `before_agent_start` 同步读 `index.json`、选文件、读文件（不比指纹），读 `teamup.md`（`<目录>/teamup.md`，有 `CREW_TEAMUP_BRIEF` 时以它为准），结果缓存到下一次 `session_start`。会话中途改了记忆或档案，下一次 `session_start` 才进系统提示。
 - 怎么放：`applyCommanderSections(event.systemPromptOptions, {commander, teamup}, enabled)` 设或删 `sections.crew_commander`、`sections.crew_teamup`（替代第二步的 `applyTeamupSection`，`crew_teamup` 名字不变，第二步的四个测试改调新函数）。不放 `preamble`，不返回 `systemPrompt`。
 - 出错：`index.json` 不存在（从没渲染过）、读不了、不是 JSON、`format` 不认识、选不出员工、文件读不了：各提示一次 `Commander context not injected (<原因>)`，不注入 `crew_commander`；`teamup.md` 单独判断，能读就注入。Commander 模式其余功能照常。不存在时的原因写 `no pre-rendered prompt at <路径>; run crew prompt --write`。
 - 缓存前缀：两个 section 在 pi 的 `cwd` 段之后，第一次请求就在首条 system 消息里；之后内容不变，`diffSystemPromptSections` 为空，0 开销；resume 后内容变了，pi 在会话末尾补一条 system 补丁，不改前缀。
@@ -1828,16 +1827,16 @@ prompts/
 - `commander.ts`：删 `BRIEF_TYPE`、`BRIEF_OPEN`、`BRIEF_CLOSE`、`briefBlock`、`stripBrief`、`composeSummary`；`Brief` / `OnDuty` / `statusText` 留给状态栏。
 - `commander.test.ts`：删 `briefBlock lists every instance with task and report`、`composeSummary puts the current brief first and drops the old one`；测试员工名 `"assistant"`（57/66/97 行）改 `"commander"`。
 - 旧会话里已有的 `crew-brief` 消息留在历史里，不清理。
-- teamup 手册（`skills/teamup/SKILL.md`，铁律标记内第 17 行）改成：「**发现自己刚经历过上下文压缩**（…）时，先重读本手册，再接着做。pi 的 Commander 模式会把本段铁律和你的档案、记忆、交接放进系统提示，压缩后仍在；在岗员工不在上下文里，派活、验收前先跑 `crew brief` 看当前状态。别的 agent 什么都不带。」第 51 行「经 `crew run <你的员工名>` 上岗时」改成「经 `crew run <你的员工名>` 上岗、或在 pi 上直接 `pi --commander` 时」。`version` 2.12.3 → 2.13.0（行为变了：上下文里不再有在岗员工块）。铁律段由约 656 字变成约 700 字，仍在 `teamup_brief_fits_the_budget` 的 400–800 内。
+- teamup 手册（`skills/teamup/SKILL.md`，铁律标记内第 17 行）改成：「**发现自己刚经历过上下文压缩**（…）时，先重读本手册，再接着做。pi 的 Commander 模式会把本段铁律和你的档案、记忆放进系统提示，压缩后仍在；在岗员工不在上下文里，派活、验收前先跑 `crew brief` 看当前状态。别的 agent 什么都不带。」第 51 行「经 `crew run <你的员工名>` 上岗时」改成「经 `crew run <你的员工名>` 上岗、或在 pi 上直接 `pi --commander` 时」。`version` 2.12.3 → 2.13.0（行为变了：上下文里不再有在岗员工块）。铁律段由约 656 字变成约 700 字，仍在 `teamup_brief_fits_the_budget` 的 400–800 内。
 
 **测试**
 
-- crew 侧：`run::tests::sources_render_matches_plan_system_prompt`；`commander_prompt::tests::renders_one_file_per_project_and_a_global_one`、`project_set_comes_from_handoffs_memory_and_projects`、`over_limit_project_becomes_an_error_entry`、`non_commander_is_removed_from_the_index`、`stale_when_a_source_changes_or_appears`、`stale_after_valid_until`、`stale_when_crew_exe_changes`；`tests/cli_lint.rs::lint_warns_when_commander_prompt_is_stale`；`arch_tests::commander_data_writes_refresh_prompt_cache`；`tests/cli_prompt.rs`：`prompt_file_equals_run_dry_run`（在项目根 `crew run commander --dry-run --json` 的系统提示与 `prompts/commander/<key>.md` 逐字相同，假 pi）、`mem_add_rerenders_commander_prompt`、`handoff_rerenders_commander_prompt`、`staff_mem_add_writes_no_prompt`、`render_failure_keeps_the_write_and_warns`（交接超限时 `crew handoff` 仍 exit 0，stderr 有警告，条目带 `error`）、`prompt_lists_stale_entries`、`prompt_write_refused_in_staff_session`、`prompt_json_shape`；`tests/cli_brief.rs::brief_warns_when_commander_prompt_is_stale`；serve 与 MCP 的写入各一条 `*_rerenders_commander_prompt`。
+- crew 侧：`run::tests::sources_render_matches_plan_system_prompt`；`commander_prompt::tests::renders_one_file_per_project_and_a_global_one`、`project_set_comes_from_memory_and_projects`、`over_limit_project_becomes_an_error_entry`、`non_commander_is_removed_from_the_index`、`stale_when_a_source_changes_or_appears`、`stale_after_valid_until`、`stale_when_crew_exe_changes`；`tests/cli_lint.rs::lint_warns_when_commander_prompt_is_stale`；`arch_tests::commander_data_writes_refresh_prompt_cache`；`tests/cli_prompt.rs`：`prompt_file_equals_run_dry_run`（在项目根 `crew run commander --dry-run --json` 的系统提示与 `prompts/commander/<key>.md` 逐字相同，假 pi）、`mem_add_rerenders_commander_prompt`、`staff_mem_add_writes_no_prompt`、`render_failure_keeps_the_write_and_warns`（`PROFILE.md` 超限时 `crew mem add` 仍 exit 0，stderr 有警告，条目带 `error`）、`prompt_lists_stale_entries`、`prompt_write_refused_in_staff_session`、`prompt_json_shape`；`tests/cli_brief.rs::brief_warns_when_commander_prompt_is_stale`；serve 与 MCP 的写入各一条 `*_rerenders_commander_prompt`。
 - 扩展侧（`pi-extension/src/commander.test.ts`）：`pick_prompt_takes_the_longest_root_then_global`、`pick_prompt_refuses_two_commanders`、`pick_prompt_without_commander`、`pick_prompt_error_entry_injects_nothing`、`pick_prompt_windows_paths_ignore_case`、`run_session_injects_only_the_teamup_section`、`direct_session_injects_commander_and_teamup`、`commander_off_removes_both_sections`、`unknown_format_injects_nothing`、`crew_home_from_env_else_home_dir`。
 
 **大小**（实测 2026-11-26：`~/.crew/staff/commander/` 拷到临时 `CREW_HOME`，在 `/home/p3g4s/crew-rs` 下 `crew run commander --dry-run --json`；去掉规程后的数是从同一份输出里减出来的）
 
-- 不含成员规程：2493 字 / 5470 字节（档案 2463、记忆 24；Commander 现在没有记忆、没有交接，所以只会有 `_.md` 一份）。含成员规程：3435 字 / 7494 字节。铁律段约 700 字。合计约 3200 字（含规程约 4100 字），远低于 `TOTAL_MAX_CHARS = 24000`；上限与 `crew run` 共用，不另放宽。
+- 不含成员规程：2493 字 / 5470 字节（档案 2463、记忆 24；Commander 现在没有记忆，所以只会有 `_.md` 一份）。含成员规程：3435 字 / 7494 字节。铁律段约 700 字。合计约 3200 字（含规程约 4100 字），远低于 `TOTAL_MAX_CHARS = 24000`；上限与 `crew run` 共用，不另放宽。
 
 **提交与分工**
 
@@ -1857,11 +1856,11 @@ prompts/
 - 授权：用户 2026-11-27 按下面的「预计开销」授权，实现合并前由 tester 做。
 - 前提：1–5 在分支上，`make check` exit 0，`cargo build`。不 `cargo install`、不写真实 `~/.crew`：`T=$(mktemp -d)`，把 `~/.crew/staff/commander/` 拷到 `$T/staff/commander/`，以下都带 `CREW_HOME=$T`。扩展用 `-e <wt>/pi-extension`（用户 settings 里那份照常加载，`claimOnce` 让命令行这份生效）。会话文件放 `--session-dir <报告目录>/pi-sessions`，不进 `~/.pi`。在不带 `crew=1` label 的终端里跑。
 - 步骤：
-  1. `cd /home/p3g4s/crew-rs && CREW_HOME=$T <wt>/target/debug/crew handoff commander --from <一个写了「## 交接」的临时文件>`：顺带验证写入后自动渲染，`$T/cache/pi-commander/prompts/index.json` 出现 `root = /home/p3g4s/crew-rs` 的条目。
+  1. `cd /home/p3g4s/crew-rs && CREW_HOME=$T <wt>/target/debug/crew mem commander add --title "实测：只在 crew-rs 注入" --project /home/p3g4s/crew-rs "实测用记忆"`：顺带验证写入后自动渲染，`$T/cache/pi-commander/prompts/index.json` 出现 `root = /home/p3g4s/crew-rs` 的条目。
   2. `CREW_HOME=$T CREW_BIN=<wt>/target/debug/crew pi -e <wt>/pi-extension --session-dir <报告目录>/pi-sessions --commander`（`--commander` 后面不要紧跟消息，见 pi.md 局限）；发「只回复 OK」；手动 `/compact`；再发一条；退出。
   3. 取证（`S=<报告目录>/pi-sessions/*.jsonl`）：
      - `jq -c 'select(.type=="message" and .message.role=="system") | .message.sections | keys' $S` 第一行含 `crew_commander`、`crew_teamup`，压缩前没有第二条带这两个键的补丁。
-     - 去掉首尾标签的 `crew_commander` 与 `$T/cache/pi-commander/prompts/commander/home-p3g4s-crew_rs.md` `diff` 无输出，正文含 `## 你的档案`、`## 上次交接`；`crew_teamup` 含 `## 铁律` 和「先跑 `crew brief`」。
+     - 去掉首尾标签的 `crew_commander` 与 `$T/cache/pi-commander/prompts/commander/home-p3g4s-crew_rs.md` `diff` 无输出，正文含 `## 你的档案`、`## 你的记忆` 和「实测用记忆」；`crew_teamup` 含 `## 铁律` 和「先跑 `crew brief`」。
      - `jq -c 'select(.type=="compaction") | .systemMessage.sections | keys' $S` 仍含这两个键。
      - `jq -c 'select(.type=="custom_message" and .customType=="crew-brief")' $S` 无输出；压缩条目的 `summary` 不以 `<crew-brief>` 开头。
      - 压缩后那条 assistant 消息的 `usage.cacheRead` > 0。
@@ -1875,7 +1874,9 @@ prompts/
 
 **验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启；第三步按上面「实测」一节（证据在报告目录，不进仓库）。
 
-### 4.21 AC：`crew accept`（验收存交接、打 label，不下岗）
+### 4.21 AC：`crew accept`（验收打 label，不下岗）
+
+> 2026-11-27：存交接（下面第 1 步的 `## 交接`、第 2 步的项目比对、第 3 步）和 `crew lint` 的两条交接提示由 §4.22 取消，以 §4.22 的「`crew accept`」为准；下文保留为实施记录。
 
 用户 2026-11-26 决定：任务完成后不假定员工以后不会再被派活，除非用户明确说。以前验收要手动 `crew handoff --from` 再 `hc label`，容易漏；还有过「PASS 就 kill」的做法。`crew accept` 把验收收成一条命令，实例原地待命。
 
@@ -1900,6 +1901,127 @@ label（常量在 `src/launch/accept.rs`）：`crew.report` 与派活时 Command
 - 在岗实例验收后没存交接：`hc ls --json --label crew=1` 列本机实例，逐个 `hc get` 取 label，只看属于当前 `CREW_HOME` 的（判据同 §4.20 的 `belongs_to`）；有 `crew.accepted_at`，但 `handoffs/<crew.project>.md` 不存在或 mtime 早于它 → 提示用 `crew accept` 重存。验收报告的交接本来是 `- 无`（文件被清除）不算。hc 不可用时整条跳过。
 
 验收测试：`tests/cli_accept.rs`（`accept_pass_saves_handoff_and_labels_without_kill`、`accept_json_structure`、`accept_pass_with_unverified_downgraded_to_issues`、`accept_bad_header_refused_before_anything`、`accept_without_handoff_section_refused`、`accept_missing_staff_label_refused`、`accept_project_label_mismatch_refused`、`accept_label_failure_reports_saved_handoff`）；`launch::accept::tests::*`；`tests/cli_lint_handoff.rs`（`hints_handoff_branch_that_no_longer_exists`、`hints_accepted_instance_without_handoff`、`accepted_with_cleared_handoff_is_not_hinted`、`hc_failure_does_not_break_lint`、`instances_of_another_crew_home_are_not_hinted`）；`handoff::tests::mentioned_branches_takes_quoted_or_after_colon`、`handoff::tests::header_root_reads_absolute_path`；`infra::project::tests::branches_lists_local_and_remote_names`。
+
+### 4.22 DH：取消交接（handoff）
+
+依据：DESIGN 第 23 条（用户 2026-11-27 决定）。crew 不再保存、注入、解析交接。本节取代 §4.21 里存交接的部分和那两条交接提示、§4.2 T2.2 的 `crew handoff`；§1–§3、§4.0、§4.20 已在本次同步改写，§4.1–§4.17 里提到交接的地方是当时的实施记录，不改。
+
+**方案对比**
+
+| 方案 | 代价 | 风险 | 回滚 | 结论 |
+|---|---|---|---|---|
+| 什么都不改 | 无 | 过期交接继续注入、误导；Commander 每次验收都要员工写一节没人读的 `## 交接` | — | 不选：用户已决定取消 |
+| 只停写入（protocol 不要求、accept 不存），注入与 CLI 保留 | 改 2 个文件 | 已有 30 份过期交接照旧注入；命令、MCP 工具、网页页还在，等于功能半死 | 好退 | 不选：误导的来源（注入）没去掉 |
+| **整个删掉（选定）**：模块、命令、MCP 工具、注入段、网页页、lint 检查一起删 | 4 个代码提交，删的多、加的少 | 正在跑的旧会话调 `crew_handoff_write` 会报未知工具；外部脚本调 `crew handoff` 会 exit 2 | 各提交整体 revert；crew 不删 `handoffs/`，数据原样 | 选定 |
+
+放弃了什么：用户不经 Commander 直接起员工时，员工不知道上次做到哪（DESIGN 第 23 条接受的代价）；旧交接里的凭据不再被 `crew lint` 扫到（由 Commander 手工归档时一并处理）。
+
+**要删的东西**（按 `grep -rli 'handoff\|交接' src tests prompts web/src desktop skills docs` 在 `4e70bbf` 的结果，`desktop/`、`pi-extension/` 没有命中）
+
+| 位置 | 删 / 改什么 | 提交 |
+|---|---|---|
+| `src/handoff.rs`、`src/handoff/tests.rs` | 整个模块（`MAX_CHARS`、`SECTION_TITLE`、`prepare` / `save` / `save_if` / `load` / `parse`、`mentioned_branches`、`header_root`、`.prev.md` 轮转） | 4 |
+| `src/lib.rs` | `pub mod handoff` 与模块注释里的交接 | 4 |
+| `src/arch_tests.rs` | 层号表里的 `handoff`；`AGENT_FACING` 的 `"上次交接"`、`"交接"`；`han_rules_flag_violations` 的夹具字面量 `"## 交接"`、`"交接"` 换成别的中文词（如「记忆」）；`shells_do_not_take_staff_lock` 里提到 `handoff::save` 的注释 | 4 |
+| `src/infra/home.rs` | `handoffs_dir` / `handoff` / `handoff_prev` 与测试；`project_key_cannot_escape_handoffs_dir` 改成断言 §4.20 预渲染文件路径（`prompts/<staff>/<key>.md`）不越界，§4.20 还没合并时直接删 | 4 |
+| `src/infra/project.rs` | `branches` / `branches_with`（只给 lint 的分支提示用）及测试 `branches_lists_local_and_remote_names`；注释里的交接 | 2 |
+| `src/infra/fsutil.rs`、`src/error.rs`、`src/manage.rs`、`src/launch/revive.rs`、`src/agent/codex.rs` | 只有注释提到交接，改措辞 | 4 |
+| `src/launch/prompt.rs`、`src/launch/prompt/tests.rs` | `HANDOFF_MAX_CHARS`、`Input.handoff`、「上次交接」段、`SECTION_LABELS` 的 `("上次交接", "handoff")`、超限 hint 里的 handoff；`INTERACTIVE_SESSION` 删「需要留交接时，按用户要求用 crew 的 MCP 工具 `crew_handoff_write` 保存。」一句；测试删 `handoff_at_storage_limit_still_launches`、`handoff_section_omitted_when_absent`，改 `section_order_fixed`（只剩规程 → 档案 → 记忆）、`interactive_session_section_after_protocol`、`no_unrendered_placeholders`（第 342 行断言的规程原句） | 4（规程原句在 2） |
+| `src/launch/run.rs` | 不再 `handoff::load`；§4.20 第 1 个提交合并后是 `Sources::load` 里那一处 | 4 |
+| `src/launch/cmdline.rs` | Windows 命令行超长的 hint（第 90、108、305 行）改成「精简记忆或 PROFILE.md」 | 4 |
+| `src/launch/accept.rs`、`src/launch/accept/tests.rs`、`src/cli/accept.rs` | 见下面「`crew accept`」 | 2 |
+| `src/lint.rs` | `check_handoffs`（缺头部行、交接里的凭据）、`has_project_header`、`branch_hints`、`acceptance_hints`、`live_instances`；lint 从此不调 hc | 2 |
+| `prompts/protocol.md` | 见下面「报告格式」 | 2 |
+| `src/cli/handoff.rs`、`src/cli/mod.rs` | 子命令 `Handoff`、`check_write("handoff")`；`accept`、`serve` 帮助文字里的交接 | 3 |
+| `src/cli/staff.rs`、`src/view/mod.rs` | 文本输出的 `handoff: yes/none`；`crew staff <name> --json` 的 `handoff`、`handoff_file`；`handoff_written_json`、`handoff_text` | 3 |
+| `src/mcp/tools.rs`、`src/mcp/mod.rs` | 工具 `crew_handoff_write`；`assert_eq!(tools.len(), 10)` → 9 | 3 |
+| `src/staff/session.rs` | 员工会话拒绝写入的 hint 里列的 `crew_handoff_write` | 3 |
+| `src/serve/staff_api.rs`、`src/serve/mod.rs`、`src/serve/guard.rs`、`src/serve/body.rs`、`src/cli/serve.rs` | `GET/PUT/DELETE /api/staff/<name>/docs/handoff`、`GET /api/staff/<name>/handoff`（删后落到已有的 404 分支）；`/api/meta` 的 `limits.handoff_chars`；`save_handoff`；hint 里的「PROFILE.md and the handoff」改成只说 PROFILE.md，`body.rs` 删掉「use If-Match: "absent" for a new handoff」半句 | 3 |
+| `web/src/pages/HandoffTab.tsx` | 删文件 | 1 |
+| `web/src/pages/StaffPage.tsx`、`ProfileTab.tsx`、`ArchiveDialog.tsx`、`App.tsx`、`shell/HelpDialog.tsx`、`widgets/DocPane.tsx`（`kind` 只剩 `"profile"`，删 `clearHandoff`）、`widgets/dirty.ts`、`widgets/docSave.ts`、`editor/markdown.ts`、`api/client.ts`、`api/endpoints.ts`、`api/types.ts`（`StaffDetail.handoff` / `handoff_file`、`Limits.handoff_chars`）、`app.css` | 交接标签页、接口与类型、文案 | 1 |
+| `web/src/i18n/zh-CN.ts` | 交接相关词条（`make web-test` 的 i18n check 会报多余 key 的话一并删） | 1 |
+| `tests/cli_handoff.rs`、`tests/cli_lint_handoff.rs` | 整个文件删 | 3、2 |
+| `tests/cli_accept.rs`、`tests/cli_lint.rs` | 见下面各节 | 2 |
+| `tests/cli_staff.rs`、`tests/cli_english.rs`、`tests/cli_session.rs`、`tests/cli_mcp.rs`、`tests/serve_api.rs`、`tests/serve_write.rs` | `detail_reports_memory_and_current_handoff` → `detail_reports_memory`；`cli_english` 三个测试去掉 `handoff` 的帮助、成功、拒绝用例；`cli_session` 两个测试去掉 handoff 写入；`cli_mcp::scripted_session` 去掉工具；`serve_write` 删 `handoff_put_then_clear_rotates_prev`、`handoff_stale_if_match_returns_409_and_file_unchanged`（409 已有 `profile_md_stale_if_match_returns_409_and_file_unchanged`），`handoff_put_without_if_match_returns_428` 改成 `profile_md_put_without_if_match_returns_428`（PROFILE.md 原来没有 428 的测试）；`serve_api::staff_detail_matches_cli_json` 跟随新结构 | 3 |
+| `tests/cli_run.rs`、`tests/cli_revive.rs` | `system_for`、`expected_system` 不再拼「上次交接」段 | 4 |
+| `scripts/e2e-run.sh` | 第 102–103 行（写报告再 `crew handoff`）和第 147 行检查 `## 上次交接` 的 needle | 3 |
+
+不改：`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES` 不跟着降（是保护上限，不是预算，降了会让以前能上岗的长档案 + 记忆上不了岗）；label `crew.project`（`crew revive`、`crew brief` 还在用）；project-key 的算法（§3.3，交接以外还有 label 和 §4.20 的文件名在用）。
+
+**报告格式与 `prompts/protocol.md`**
+
+- 删第 17 行「`## 交接` 写做到哪、关键决定、剩余步骤、注意点，无则 `- 无`。」，**不换成别的节**：报告写什么由任务定，crew 只解析首部两行（§4.18）。不选「改成 `## 剩余步骤`」：crew 不读它，规程里写一个 crew 不检查的固定节就是第二个 `## 交接`，规则要能失败（AGENTS 的成员规程）。
+- 第 8 行「不把凭据写进报告、交接、记忆、文件。」→「不把凭据写进报告、记忆、文件。」，`no_unrendered_placeholders` 第 342 行同步。
+- 规程从 1531 字节降到约 1440 字节，`≤ 1536` 的断言不变。
+- 用户覆盖过的 `<CREW_HOME>/protocol.md` 里如果还写着 `## 交接`，crew 不报错（它只是一段文字）；teamup 手册提醒 Commander 自己删。
+
+**`crew accept`（取代 §4.21 的第 1–4 步）**
+
+```text
+crew accept <hc 地址> --report <报告文件> [--json]
+```
+
+1. 读报告，`report::parse` 解析首部；格式错 exit 1 + hint，什么都不做。不再要求 `## 交接` 节。
+2. 远端地址拒绝；`hc get <addr> --json` 取 label `crew.staff`（缺失、为空或名字非法 → exit 1）。**不再按 cwd 算项目、不再比对 `crew.project`**：那一步只为防止交接存错地方；去掉后 worktree 已删也能验收。
+3. 取验收时间，`hc label <addr> crew.report=<报告绝对路径> crew.verdict=<结论> crew.accepted_at=<时间>`。失败 exit 3；crew 自己什么都没写，所以直接重跑即可（幂等）。
+4. 结论不是 PASS 时照样打 label，exit 1，stdout / stderr 与现在相同；员工会话里照样拒绝。
+
+- 去掉：`Accepted.project`、`Accepted.handoff`；`check_project` 与 `Conflict`「交接会存错地方」；`target()` 里建议改用 `crew handoff` 的两条 hint 改成「给终端手动打 label：`hc label <addr> crew.staff=<name>`」。
+- `--json`：`{address, staff, cwd, report, declared, verdict, pass, unverified, accepted_at, labels}`，比现在少 `project` 和 `handoff` 两个键，其余键和值不变。调用方只有 teamup 手册（随提交 5 改）；网页、pi 扩展不调。
+- 测试：`accept_pass_saves_handoff_and_labels_without_kill` → `accept_pass_labels_without_kill`（报告没有 `## 交接`，`CREW_HOME` 下没有新文件）；`accept_without_handoff_section_refused`、`accept_project_label_mismatch_refused` 删；`accept_label_failure_reports_saved_handoff` → `accept_label_failure_exits_3_and_rerun_succeeds`；`accept_json_structure` 断言新键集；`launch::accept::tests::check_report_requires_handoff_section` 删。
+
+**`crew lint` 与旧数据**
+
+- 用户的 `~/.crew/staff/*/handoffs/` 由 Commander 手工备份归档（例如整个目录打包挪走）；crew 不写迁移代码，也不删它（`crew archive` 照旧整目录搬走员工，里面有就一起搬）。
+- 删代码后 lint 不知道 `handoffs/` 是什么：**忽略，不报错、不提示**。lint 现在本来就不检查员工目录里的未知文件，删掉 `check_handoffs` 后自然如此，不加代码。新增 `cli_lint::residual_handoffs_dir_is_ignored`：员工目录里放一个 `handoffs/x.md`（内容含凭据模式、没有头部行），`crew lint` exit 0，stdout / stderr 都不含 `handoffs`。不选「提示一次可以删」：提示会一直出现到用户删掉为止，而 crew 不读这个目录，留着无害。
+- 同时删的 lint 提示：交接里的分支已不存在、验收后没存交接（§4.21 的两条）。lint 从此不调 hc，`hc_failure_does_not_break_lint` 随文件删。
+
+**与 §4.20 第三步（预渲染）的关系**
+
+- 预渲染从一开始就不按交接选项目、不在交接写入处刷新、`sources` 里没有交接文件（§4.20 已按此改写）。
+- §4.20 的第 1 个提交（`Sources::load`）要求 `cli_run::*` 期望值一字不改，所以在本节提交 4 之前它仍读交接；谁后合并谁负责：提交 4 在 §4.20 第 1 个提交之后合并，就从 `Sources::load` 删；之前合并，`Sources::load` 从一开始就没有交接（§4.20 第 1 个提交的作者 rebase 时去掉，`cli_run::*` 的期望值以届时的 main 为准）。
+- Commander 的长期知识原来存在自己的交接里（teamup 铁律 8），改成写进自己的记忆；直接 `pi --commander` 的预渲染里因此只有档案、记忆两段。
+
+**兼容矩阵**
+
+| 调用方 | 变化 | 旧数据能否读 | 处理 |
+|---|---|---|---|
+| teamup 手册、`scripts/e2e-run.sh`、`.claude/skills/verify-crew` 里的 `crew handoff` | 子命令没了，exit 2 | — | 提交 3（脚本）、提交 5（手册、skill）一起改 |
+| 在跑的旧会话里的 `crew_handoff_write` | `crew mcp` 每个会话按 `current_exe()` 起，`cargo install` 新版后新起的会话没有这个工具；已在跑的旧会话还连着旧进程，下次上岗消失 | — | 不做灰度：工具消失只让员工那一次写入失败，不丢别的数据 |
+| `crew staff --json`（teamup 读 `handoff_file`） | 少 `handoff`、`handoff_file` | — | 提交 5 改手册；网页随提交 1 改；pi 扩展不读 |
+| `crew accept --json` | 少 `project`、`handoff` | — | 同上 |
+| `/api/staff/<name>/docs/handoff`、`/handoff`、`limits.handoff_chars` | 404 / 缺键 | — | 网页与 serve 同一个二进制，提交 1 先让前端不再调用 |
+| `~/.crew/staff/*/handoffs/` | 不读、不写、不删 | 文件原样，revert 后照旧注入 | Commander 手工归档 |
+
+下线时间点：提交 1–5 合并、用户授权 `cargo install` 之后即生效，没有双写期（只有删除，没有新格式要写）。
+
+**提交与验收**（每个提交另加通用验收：`make check` exit 0；分支基于当时的 main）
+
+| # | 提交 | 分工 | 规模 | 关键检查（除 `make check`） |
+|---|---|---|---|---|
+| 1 | `refactor(web): 删交接页与交接接口调用` | fe-dev | S | `git grep -nIiE 'handoff\|交接' -- web/src` 无输出；`make web-test`（i18n check）exit 0 |
+| 2 | `refactor: crew accept 不存交接，lint 去掉交接检查，规程不要求交接节` | junior-be | M | `git grep -nIiE 'handoff\|交接' -- prompts src/lint.rs src/launch/accept.rs src/launch/accept src/cli/accept.rs src/infra/project.rs` 无输出；`tests/cli_lint_handoff.rs` 已删；`cli_accept::accept_pass_labels_without_kill`、`cli_lint::residual_handoffs_dir_is_ignored` 通过 |
+| 3 | `refactor: 删 crew handoff、MCP crew_handoff_write 与 serve 的交接接口` | junior-be | M | `git grep -lIiE 'handoff\|交接' -- src/cli src/mcp src/serve src/view src/staff scripts` 无输出；`tests/cli_handoff.rs` 已删；`mcp::tests::tools_list_has_mem_get` 断言 9 个；`crew --help` 不含 `handoff` |
+| 4 | `refactor: 系统提示去掉上次交接段并删除 handoff 模块` | senior-be（与 §4.20 第 1 个提交同一人，处理合并顺序） | M | `git grep -nIiE 'handoff\|交接' -- src prompts web/src pi-extension scripts` 无输出；`git grep -lIiE 'handoff\|交接' -- tests` 只有 `tests/cli_lint.rs`；`prompt::tests::section_order_fixed` 通过 |
+| 5 | `docs: 随取消交接同步手册与文档` | architect（`README.md` 由译员重译） | — | `git grep -lIiE 'handoff\|交接' -- docs skills .claude AGENTS.md README.zh-CN.md` 只剩 `docs/DESIGN.md`、`docs/PLAN.md`、`docs/QUESTIONS.md`、`docs/retro/`；teamup `version` 升 3.0.0 |
+
+- 1 与 2、3 可以并行；3 依赖 1（前端先不调接口）；4 依赖 2、3；5 依赖 1–4 合并（手册描述的是合并后的 CLI）。
+- 合并后由 tester 用 verify-crew 在隔离 `CREW_HOME`（放一个残留 `handoffs/`）走一遍：员工页没有交接标签、`crew lint` exit 0 无 handoffs 字样、`crew accept` 对假 hc 终端成功；证据放报告目录。
+
+**提交 5 要改的文档**（行号按 `4e70bbf`）
+
+- `AGENTS.md` 第 89–90 行：受管文件去掉 `handoffs/`，「记忆或交接」→「记忆」。
+- `docs/QUESTIONS.md`：Q1（第 11、30–35 行）、Q2（65、67）、Q3（81、84）、Q12（154、156）、附录 A 第 203 行（`.prev.md`）在原文后加「2026-11-27 起不做交接（DESIGN 第 23 条）」，不改原推荐（记录当时的决定）。
+- `docs/coding_agents/README.md` 第 20、48、72、141、145、184、185 行；`pi.md` 第 46、84–85、102、107、119 行；`claude.md` 第 42 行；`codex.md` 第 50、83、97 行：「记忆与交接」→「记忆」，系统提示组成去掉交接，MCP 工具清单去掉 `crew_handoff_write`；各文件顶部「最后核对」更新。
+- `docs/faq.md`（第 8–99 行共 14 处）、`docs/comparison.md`（16–97 行共 14 处）：删交接相关问答与对比格；comparison 的「组合」口径照旧（逐格附出处）。
+- `docs/arch/02-lib-data-process.md` 第 7、11 行：模块与数据节点去掉 handoff。
+- `docs/i18n/glossary.md` 第 20 行删「交接 / handoff」；`docs/i18n/style.md` 第 31 行删「交接的解析关键字」。
+- `README.zh-CN.md` 第 18、19、77、80–95、112、131 行改中文源；`README.md` 由译员按 i18n 流程重译（改了中文源后 `make i18n-release-check` 在重译前必然失败，提交 5 的检查不含它）。
+- `skills/teamup/SKILL.md`（2.12.3 → 3.0.0，删了命令和 JSON 键，按不兼容升主版本）：铁律 7、8（第 29–30 行：长期知识写进自己的记忆，不再「存进你自己的交接」）；第 47、49、51、56、57 行；第 58 行「一个员工在一个项目上同时最多一个实例」的理由（见报告里的拍板问题）；第 68、71 行（`handoff_file`）；§4.1 轮换第 1 步（第 81 行，改成「长期知识写进记忆」）；第 133、153 行；任务模板第 178 行删 `- ## 交接`；§6 `crew accept`（第 225–233 行：不存交接、`--json` 键、去掉 `crew handoff --cwd` 的退路）；第 254 行「kill 前确认存过交接」→「kill 前确认验收过（`crew.accepted_at`）」；第 279 行。
+- `.claude/skills/verify-crew/`：删 `references/features/handoff.md`；`SKILL.md`（第 3、9、14、92、102、130、143、202、245–247、258 行）、`references/features/README.md` 第 47 行、`staff.md`、`lint.md` 第 3 行、`scripts/crew-verify` 第 52、169、336 行。
+- `docs/retro/2026-11-26-teamup-retro-review.md` 是历史记录，不改。
+
+**验收**：DESIGN 第 23 条验证表那一行；以上 5 个提交的检查全部通过；tester 的 verify-crew 证据。
 
 ## 5. 测试策略
 
