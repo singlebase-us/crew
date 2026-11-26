@@ -12,10 +12,26 @@ use std::path::Path;
 /// `CREW_HOME` 和当前数据目录不同（例如员工用临时数据目录做隔离验证），或 hc 查不到时为 `None`；
 /// 查询失败只在 stderr 提示，不挡住命令（没有 hc 的机器上人照常用 CLI）。
 pub fn caller_staff(home: &CrewHome) -> Option<String> {
+    caller_terminal_with(home, |info| staff_of(info, home.root()))
+}
+
+/// 当前进程所在终端的地址（`crew brief` 按它判断哪些实例是自己派出去的）。找法与
+/// [`caller_staff`] 相同，也要求终端启动时的 `CREW_HOME` 和当前数据目录相同；不在 hc 终端里、
+/// 终端属于别的数据目录、或 hc 查不到时为 `None`。
+pub fn caller_terminal(home: &CrewHome) -> Option<String> {
+    caller_terminal_with(home, |info| {
+        same_crew_home(info, home.root()).then(|| info.address.clone())
+    })
+}
+
+/// 自己和每个祖先的地址都查：伪造一个不存在的 HC_TERMINAL_ID 不能盖住真正的上岗终端。
+fn caller_terminal_with(
+    home: &CrewHome,
+    pick: impl Fn(&TerminalInfo) -> Option<String>,
+) -> Option<String> {
     let own = std::env::var("HC_TERMINAL_ID")
         .ok()
         .filter(|a| !a.is_empty());
-    // 自己和每个祖先的地址都查：伪造一个不存在的 HC_TERMINAL_ID 不能盖住真正的上岗终端。
     let mut addresses: Vec<String> = own.into_iter().collect();
     for address in ancestor_terminals(home.root()) {
         if !addresses.contains(&address) {
@@ -23,7 +39,7 @@ pub fn caller_staff(home: &CrewHome) -> Option<String> {
         }
     }
     addresses.iter().find_map(|address| match get_terminal(address) {
-        Ok(info) => staff_of(&info, home.root()),
+        Ok(info) => pick(&info),
         Err(err) => {
             eprintln!(
                 "crew: warning: could not read hc terminal {address} to check for a staff session: {}",
@@ -34,13 +50,18 @@ pub fn caller_staff(home: &CrewHome) -> Option<String> {
     })
 }
 
-/// 终端的 `crew.staff`，前提是它的 env 包装里的 `CREW_HOME`（`crew run` 总会写）指向同一个数据目录。
-/// argv 里没有 `CREW_HOME=` 时（不是经 env 包装启动的）只看 label。
+/// 终端的 `crew.staff`，前提是它属于这个数据目录（[`same_crew_home`]）。
 fn staff_of(info: &TerminalInfo, crew_home: &Path) -> Option<String> {
     let staff = info.label("crew.staff")?;
+    same_crew_home(info, crew_home).then(|| staff.to_owned())
+}
+
+/// env 包装里的 `CREW_HOME`（`crew run` 总会写）指向同一个数据目录；argv 里没有 `CREW_HOME=` 时
+/// （不是经 env 包装启动的）算同一个。
+fn same_crew_home(info: &TerminalInfo, crew_home: &Path) -> bool {
     match info.env_var("CREW_HOME") {
-        Some(theirs) if !same_dir(Path::new(theirs), crew_home) => None,
-        _ => Some(staff.to_owned()),
+        Some(theirs) => same_dir(Path::new(theirs), crew_home),
+        None => true,
     }
 }
 

@@ -8,12 +8,13 @@ mod connect;
 pub mod instances;
 mod invoke;
 
-pub use caller::caller_staff;
+pub use caller::{caller_staff, caller_terminal};
 pub use connect::ConnectSpec;
 use connect::connect_with;
 use invoke::{
     find_program, get_terminal_with, list_all_terminals_with, list_crew_instances_with,
-    list_staff_instances_with, live_names_with, resolve_program, run_with, set_labels_with,
+    list_staff_instances_with, live_addresses_with, live_names_with, resolve_program, run_with,
+    set_labels_with,
 };
 
 use crate::error::Result;
@@ -108,6 +109,12 @@ pub fn program_path() -> PathBuf {
 /// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。
 pub fn live_names() -> Result<Vec<String>> {
     live_names_with(&program(), &[])
+}
+
+/// 在线（未结束）终端的地址：`hc ls --json`（不带 `--all`）里的 address，远端不算。
+/// `crew brief` 用它判断实例的 `parent` 是否还在线。
+pub fn live_addresses() -> Result<Vec<String>> {
+    live_addresses_with(&program(), &[])
 }
 
 /// crew 启动的在线终端：`hc ls --json --label crew=1` 的原样 JSON（`{"terminals": [...], …}`）。

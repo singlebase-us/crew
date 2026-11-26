@@ -115,6 +115,24 @@ pub(super) fn run_with(program: &Path, spec: &RunSpec, envs: &[(&str, &str)]) ->
 }
 
 pub(super) fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>> {
+    Ok(live_terminals_with(program, envs)?
+        .into_iter()
+        .filter(|terminal| !terminal.address.as_deref().is_some_and(is_remote_address))
+        .filter_map(|terminal| terminal.name)
+        .filter(|name| !name.is_empty())
+        .collect())
+}
+
+/// 在线（未结束）终端的地址；[`live_names_with`] 同一次调用里只要名字，`crew brief` 只要地址。
+pub(super) fn live_addresses_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>> {
+    Ok(live_terminals_with(program, envs)?
+        .into_iter()
+        .filter_map(|terminal| terminal.address)
+        .filter(|address| !is_remote_address(address))
+        .collect())
+}
+
+fn live_terminals_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<LsTerminal>> {
     let output = invoke(program, &["ls".to_owned(), "--json".to_owned()], envs)?;
     let value = parse_last_json_line(&output)?;
     let reply: LsReply = serde_json::from_value(value).map_err(|e| {
@@ -123,13 +141,7 @@ pub(super) fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<V
             "check that the hc version matches herdr-core, then look at the output of hc ls --json",
         )
     })?;
-    Ok(reply
-        .terminals
-        .into_iter()
-        .filter(|terminal| !terminal.address.as_deref().is_some_and(is_remote_address))
-        .filter_map(|terminal| terminal.name)
-        .filter(|name| !name.is_empty())
-        .collect())
+    Ok(reply.terminals)
 }
 
 #[derive(Debug, Deserialize)]

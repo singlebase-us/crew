@@ -35,6 +35,7 @@ const BRIEF: Brief = {
       task: "/runs/x/task.md",
       report: "/runs/x/report.md",
       branch: "feat-x",
+      orphan: false,
     },
     {
       address: "t15a",
@@ -45,8 +46,11 @@ const BRIEF: Brief = {
       task: null,
       report: null,
       branch: null,
+      orphan: false,
     },
   ],
+  dispatched_by: null,
+  hidden: 0,
 };
 
 test("parseRole reads role from crew staff --json and rejects anything else", () => {
@@ -128,7 +132,7 @@ test("briefBlock lists every instance with task and report", () => {
 });
 
 test("composeSummary puts the current brief first and drops the old one", () => {
-  const block = briefBlock({ on_duty: [] });
+  const block = briefBlock({ on_duty: [], dispatched_by: null, hidden: 0 });
   const old = `${briefBlock(BRIEF)}\n\n## Goal\nship it`;
   assert.equal(stripBrief(old), "## Goal\nship it");
   assert.equal(composeSummary(block, old), `${block}\n\n## Goal\nship it`);

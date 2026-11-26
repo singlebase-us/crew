@@ -4,8 +4,10 @@
 //! - `FAKE_HC_EXIT` 非空时在 stderr 打一行后按它的值退出，用来测失败映射；同时设了
 //!   `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上失败。
 //! - `run` 输出 `FAKE_HC_RUN_REPLY`，没设时输出 `{"address":"t9","name":"<--name 的值>","state":"live"}`。
-//! - `ls` 输出 `FAKE_HC_LS_REPLY`（默认 `{"terminals":[]}`）；带 `--all` 且设置了
-//!   `FAKE_HC_LS_ALL_REPLY` 时输出它（和真实 hc 一样：不带 `--all` 只列在线终端）。
+//! - `ls` 输出 `FAKE_HC_LS_REPLY`（默认 `{"terminals":[]}`）；带 `--label` 且设置了
+//!   `FAKE_HC_LS_LABEL_REPLY` 时输出它，带 `--all` 且设置了 `FAKE_HC_LS_ALL_REPLY` 时输出它
+//!   （和真实 hc 一样：不带 `--all` 只列在线终端；`crew brief` 要分别查「带 crew=1 label 的实例」
+//!   和「在线终端集合」）。
 //! - `get <addr>`（PLAN §4.15）：输出 `FAKE_HC_GET_DIR/<addr>.json` 的内容；没有这个文件时
 //!   在 stderr 打一行并 exit 1。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
@@ -58,7 +60,10 @@ fn main() {
         Some("ls") => {
             let all_flag = args.iter().any(|a| a == "--all");
             let all = non_empty("FAKE_HC_LS_ALL_REPLY").filter(|_| all_flag);
-            all.or_else(|| non_empty("FAKE_HC_LS_REPLY"))
+            let labelled =
+                non_empty("FAKE_HC_LS_LABEL_REPLY").filter(|_| args.iter().any(|a| a == "--label"));
+            all.or(labelled)
+                .or_else(|| non_empty("FAKE_HC_LS_REPLY"))
                 .map(|r| r.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "{\"terminals\":[]}".to_owned())
         }

@@ -40,12 +40,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List on-duty staff (hc terminals labeled crew=1) with their task, report and branch
-    Brief {
-        /// Print machine-readable JSON
-        #[arg(long)]
-        json: bool,
-    },
+    /// List on-duty staff with their task, report and branch (default: only instances this terminal
+    /// dispatched; --all lists every instance)
+    Brief(brief::BriefArgs),
     /// Supported coding agents and what each one can do
     Agents {
         /// Print machine-readable JSON
@@ -142,7 +139,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Staff { name, json } => staff::run(name.as_deref(), json),
         Command::Lint { json } => lint::run(json),
         Command::Agents { json } => agents::run(json),
-        Command::Brief { json } => brief::run(json),
+        Command::Brief(args) => brief::run(args),
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
         Command::Revive(args) => {
