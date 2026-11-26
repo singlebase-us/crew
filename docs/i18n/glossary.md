@@ -14,6 +14,7 @@
 | 实例 | instance | |
 | 档案 | profile | 即 PROFILE.md |
 | 记忆 / 记忆条目 | memory / memory entry | |
+| 标题（记忆） | memory title | 界面原句写 `Memory title`，不和员工的 `Title`（头衔，profile.toml 的 `title`）共用一个 key：词典以英文原句为 key，共用就只能有一个中文译法，两处必有一处译错 |
 | 退役（记忆） | retire | `crew mem retire` |
 | 撤销 | undo | |
 | 交接 | handoff | `crew handoff` |

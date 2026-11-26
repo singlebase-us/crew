@@ -83,7 +83,8 @@ export interface MemoryEntry {
   title: string | null;
   text: string;
   project: string | null;
-  source: string;
+  /** 没填来源时是 `null`（服务端 `entry_json` 原样输出 `Option`）。 */
+  source: string | null;
   created: string;
   until: string | null;
   pinned: boolean;

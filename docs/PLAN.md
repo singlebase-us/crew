@@ -669,7 +669,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 | 方法 | 路径 | 请求体 | 成功 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars:300, memory_total_chars:6000, memory_entries:40, handoff_chars:8000, profile_md_chars:6000}, agents:["pi","claude","codex"]}` | 前端提示用；限额以库常量为准 |
+| GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars:800, memory_title_chars:60, memory_untitled_chars:300, memory_inject_chars:6000, memory_entries:80, handoff_chars:8000, profile_md_chars:6000}, agents:["pi","claude","codex"]}` | 前端提示用；限额以库常量为准 |
 | GET | `/api/staff/<n>` | — | 200，同 S1；新增响应头 `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致（含 `mcp`，§3.5） |
 | PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | 编辑 profile.toml；`name`、`agent` 不可改。需 `If-Match` |
 | POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同：`{name,title,agent,scope,files}` | 招聘 |
