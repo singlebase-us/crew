@@ -308,25 +308,44 @@ fn section_hint(name: &str, input: &Input) -> String {
     }
 }
 
-/// 可注入的记忆，每条一行：`- [id] 内容`，pinned 条目加标注。返回正文和条目正文的总字数。
+/// 记忆段「全文」组的小标题：置顶条目和没有标题的条目。
+pub const MEMORY_FULL_HEADING: &str = "### 全文";
+/// 记忆段「索引」组的小标题：有标题、没有置顶的条目只给标题，正文由员工按需取（ADR 0001）。
+pub const MEMORY_INDEX_HEADING: &str =
+    "### 索引（沾边时先取正文：MCP crew_mem_get 传 id，或 crew_mem_search 按词搜）";
+
+/// 可注入的记忆（DESIGN「memory.toml」一节）：先是「全文」组（置顶在前，然后是没有标题的，
+/// 每条 `- [id] 正文`，置顶加标注），再是「索引」组（每条 `- [id] 标题`）；组内按文件顺序，
+/// 空组省略小标题。返回正文和注入成本（[`crate::memory::Entry::inject_chars`] 之和，
+/// 小标题与 `- [id] ` 前缀不计，与额度同一口径）。
 fn memory_section(input: &Input) -> (String, usize) {
     let entries = input.memory.for_injection(input.today, input.project);
     if entries.is_empty() {
         return ("（暂无记忆）".to_owned(), 0);
     }
-    let chars = entries.iter().map(|e| e.chars()).sum();
-    let body = entries
+    let chars = entries.iter().map(|e| e.inject_chars()).sum();
+    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let pinned = entries
         .iter()
-        .map(|e| {
-            let text = e.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            if e.pinned {
-                format!("- [{}] {text}（pinned）", e.id)
-            } else {
-                format!("- [{}] {text}", e.id)
-            }
-        })
+        .filter(|e| e.pinned)
+        .map(|e| format!("- [{}] {}（pinned）", e.id, one_line(&e.text)));
+    let untitled = entries
+        .iter()
+        .filter(|e| !e.pinned && e.title.is_none())
+        .map(|e| format!("- [{}] {}", e.id, one_line(&e.text)));
+    let full: Vec<String> = pinned.chain(untitled).collect();
+    let index: Vec<String> = entries
+        .iter()
+        .filter(|e| !e.pinned)
+        .filter_map(|e| Some(format!("- [{}] {}", e.id, one_line(e.title.as_deref()?))))
+        .collect();
+    let groups = [(MEMORY_FULL_HEADING, full), (MEMORY_INDEX_HEADING, index)];
+    let body = groups
+        .iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(heading, lines)| format!("{heading}\n\n{}", lines.join("\n")))
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n\n");
     (body, chars)
 }
 

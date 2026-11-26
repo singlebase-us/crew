@@ -161,8 +161,18 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     ),
     (
         "src/launch/prompt.rs",
-        "- [{}] {text}（pinned）",
+        "- [{}] {}（pinned）",
         "系统提示里的记忆条目",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "### 全文",
+        "系统提示记忆段的小标题（PLAN §4.19 MI3）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "### 索引（沾边时先取正文：MCP crew_mem_get 传 id，或 crew_mem_search 按词搜）",
+        "系统提示记忆段的小标题（PLAN §4.19 MI3）",
     ),
     (
         "src/launch/prompt.rs",
