@@ -456,7 +456,7 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 - 文件：`src/lint.rs`、`src/cli/lint.rs`、`tests/cli_lint.rs`
 - 验收：`cli_lint::clean_home_ok`（stdout 是 `lint ok`，exit 0）；以下每项 exit 1，且 stderr 含对应文件的相对路径：`reports_unknown_field`、`reports_name_dir_mismatch`、`reports_dangling_reviews_to`、`reports_codex_skill_outside_native_roots`、`reports_missing_skill`、`reports_forbidden_args`、`reports_memory_over_quota`、`reports_duplicate_id`、`reports_credential_without_echo`（stderr 不含样本 key 原文）；`reports_all_errors_not_first`（3 处错误报 3 行）。
 - 提示级检查（2026-11-26 增补，借鉴项 #3）：`crew::lint::hints` 与 `Finding` 分开，只写 stderr（每行 `note: <路径>: <说明>; hint: <下一步>`），不改 stdout、不改退出码；`--json` 的 stdout 仍然只有 findings 数组。三类提示：
-  - 近重复：条目文本去掉空白与标点、按 Unicode 小写后相同，或一条包含另一条且短的那条不少于长的那条一半字数（更短的多半只是提到同一个词，不算重复）。
+  - 近重复：`title` 与 `text` 拼接后用 `memory::similar` 算 TF-IDF 余弦，分数 ≥ `LINT_THRESHOLD`（0.30）就报；与写入时的查重（§4.19，候选阈值 0.15）是同一个模块，原样相同的分数是 1.0，照样报。
   - `until` 已过期（`today > until`）但条目还在 memory.toml 里。
   - 额度：条数或字数任一用到 90% 及以上（未超限；超限仍由 `reports_memory_over_quota` 报问题）。
 - 提示级验收：`hints_near_duplicate_entries`、`hints_entry_contained_in_another`、`hints_short_entry_mentioned_in_longer_one_is_not_a_duplicate`、`hints_expired_entry`、`hints_quota_at_ninety_percent`、`hints_stay_out_of_json_stdout`（全部 exit 0，`clean_home_ok` 的 `stderr == ""` 不变）。
