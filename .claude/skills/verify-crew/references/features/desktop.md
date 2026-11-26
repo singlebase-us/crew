@@ -1,6 +1,6 @@
 # 桌面外壳（Windows 实机）
 
-`desktop/` 是 Tauri 外壳（DESIGN 第 15 条，PLAN §4.12）：用户装一个 `setup.exe`，打开后只选运行位置（本机 / WSL 发行版）点「启动」，外壳找到 crew、启动 `crew serve --port 0 --no-open --exit-on-stdin-close`，用 WebView 打开它打印的地址。本机模式用安装目录里自带的 `crew.exe`；WSL 模式在发行版里自动探测 crew-rs（登录 shell 的 PATH，再查 `~/.cargo/bin`、`~/.local/bin`、`/usr/local/bin`、`/usr/bin`，用 `serve --help` 排除没有 `serve` 的旧版和 Python 版），结果缓存在外壳配置的 `found` 里。路径和工作目录收在默认折叠的「高级」里，手填 = 固定使用。
+`desktop/` 是 Tauri 外壳（DESIGN 第 15 条，PLAN §4.12）：用户装一个 `setup.exe`，打开后只选运行位置（本机 / WSL 发行版）点「启动」，外壳找到 crew、启动 `crew serve --port 0 --no-open --exit-on-stdin-close`，用 WebView 打开它打印的地址。本机模式用安装目录里自带的 `crew.exe`；WSL 模式在发行版里自动探测 crew-rs（登录 shell 的 PATH，再查 `~/.cargo/bin`、`~/.local/bin`、`/usr/local/bin`、`/usr/bin`，用 `serve --help` 排除没有 `serve` 的旧版和别的程序），结果缓存在外壳配置的 `found` 里。路径和工作目录收在默认折叠的「高级」里，手填 = 固定使用。
 
 这一块**不能用 `crew-verify launch` 驱动**：它要真窗口和 Windows。在 WSL2 里的 Linux 仓库上，通过 `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` 调本目录的 `scripts/windows/*.ps1` 在宿主 Windows 上操作。
 

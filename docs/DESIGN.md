@@ -22,7 +22,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 12. **人用网页，agent 用 CLI 和 MCP。** 网页覆盖人日常要做的事：查看员工、档案、记忆、交接、lint 和在岗实例，编辑记忆、档案、交接和 profile，招聘、归档。派活、看屏幕、发消息不进网页，仍由 Commander 用 `crew run` 和 hc 完成。CLI 是 Commander 和 pi 员工的接口，保持完整；`crew mcp` 只走 stdio，不提供 HTTP MCP，因为 HTTP 分不出调用者是哪个员工。
 13. **网页只监听 127.0.0.1。** 启动时生成随机 token，打印在 URL 里（首次访问后换成 HttpOnly cookie）；每个请求校验 token、`Host`、`Origin`，写请求另有同源和自定义头校验。写操作走库里已有的锁、凭据扫描和日志，命中凭据不回显原文。
 14. **crew 必须和数据、hc 在同一个系统里运行。** 浏览器或桌面外壳可以在别处（例如 Windows 上的外壳访问 WSL2 里的 `crew serve`），但不跨文件系统直接读写 `~/.crew`：9P（`\\wsl.localhost`）上文件锁和原子替换都不可靠（cc-switch 在这条路径上遇到过 `ReplaceFileW` 错误 50、SQLite 拿不到锁）。
-15. **桌面 App 只是外壳。** 放在本仓库 `desktop/`（独立 crate），负责窗口、托盘、更新、选运行位置（本机 / 某个 WSL 发行版）；启动 `crew serve --port 0 --no-open`，用 WebView 打开它在 stdout 打印的地址。外壳不含业务逻辑，不依赖库 crate `crew`，也不读写 `~/.crew`。**用户不需要填 crew 的路径**：安装包自带同版本的 crew 可执行文件，本机模式直接用它；WSL 模式自动在发行版里找 crew-rs（登录 shell 的 PATH 和常见安装目录，用 `serve --help` 排除 Python 版），找不到才提示安装。手填路径只作为「高级」选项保留。
+15. **桌面 App 只是外壳。** 放在本仓库 `desktop/`（独立 crate），负责窗口、托盘、更新、选运行位置（本机 / 某个 WSL 发行版）；启动 `crew serve --port 0 --no-open`，用 WebView 打开它在 stdout 打印的地址。外壳不含业务逻辑，不依赖库 crate `crew`，也不读写 `~/.crew`。**用户不需要填 crew 的路径**：安装包自带同版本的 crew 可执行文件，本机模式直接用它；WSL 模式自动在发行版里找 crew-rs（登录 shell 的 PATH 和常见安装目录，用 `serve --help` 排除不合格的二进制），找不到才提示安装。手填路径只作为「高级」选项保留。
 16. **支持的平台**：Linux、macOS、Windows 原生、Windows + WSL2。原生 Windows 的数据目录是 `%USERPROFILE%\.crew`；同一台机器上原生和 WSL 是两份独立数据，外壳让用户选，不做同步。**codex 员工在原生 Windows 上按长度放行**：codex 没有读提示文件的参数，系统提示只能走 argv，而 Windows 整条命令行只有 32767 个 UTF-16 码元（W0 实测单参数约 32 KB）。原生 Windows 上可以招聘 codex 员工；上岗时整条命令行在预算（30000 个 UTF-16 码元）以内就照常启动，超出就拒绝（exit 1，提示去 WSL2 里用或精简记忆、交接），**绝不截断**系统提示。`crew lint` 不检查预算：超预算在 `crew run` 调 hc 之前就失败、什么都没发生，报错已说明怎么办，lint 再算一遍只是重复，而且算不准带任务的派活。
 17. **原生 Windows 上，pi、claude 的系统提示写临时文件，argv 只传路径；其他平台仍以文本参数传。** 文件放在 `%TEMP%\crew\`，靠用户临时目录的权限只给当前用户读写；`%TEMP%` 不在用户目录下时在 stderr 警告，照常启动。写之前过凭据扫描，命中就拒绝、什么都不写。文件的寿命跟实例走：实例结束后由下一次 `crew run` 清理（前台交互模式由 crew 在 agent 退出后立即删除）。它不是上岗产物（第 10 条），也不放进 `~/.crew` 或项目目录（第 4 条）。Linux、macOS（含 WSL2）的传法、argv 和 `--dry-run` 输出都不变；codex 在所有平台都以文本参数传（第 16 条）。由 PLAN §4.11 的 W1b 实现。
 18. **crew 不安装、不管理 agent 的用户级 skill。** crew 自带的 skill（第一版是 teamup，Commander 手册）由用户自己用 skillshare 等方式安装；crew 不往 `~/.agents/skills`、`~/.claude/skills` 等目录写任何东西，也不提供安装状态查询、安装、升级或卸载的命令与网页。成员规程仍在上岗时注入系统提示（见「启动适配」），不做成全局 skill。员工的固定 skill（`profile.toml` 的 `skills`、`crew hire --skill`、员工私有 `skills/`）不受影响，仍按第 11 条只读一次。
@@ -148,7 +148,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 
 ## 与旧版 teamup 的关系
 
-旧版是 Python 的 `crew`（`/home/p3g4s/herdr-teampup`，数据在 `~/.config/teamup`）。两者命令同名，切换前不要同时放进 PATH；迁移脚本放到后续阶段。
+早期版本的 `crew` 数据在 `~/.config/teamup`。两者命令同名，不要同时放进 PATH；迁移脚本放到后续阶段。
 
 ## 以后再说
 

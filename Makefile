@@ -1,5 +1,5 @@
 # crew-rs 常用命令的入口。命令本身以 AGENTS.md 和 docs/PLAN.md 为准，这里只是简写。
-# 不提供 install：Python 版 crew 还在 PATH 上，切换前不 cargo install（AGENTS.md「与 Python 版共存」）。
+# 不提供 install：安装与放进 PATH 由用户决定（见 AGENTS.md）。
 
 CARGO ?= cargo
 WIN_TARGET := x86_64-pc-windows-gnu

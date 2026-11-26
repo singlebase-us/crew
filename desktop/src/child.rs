@@ -84,7 +84,7 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Resu
     let (message, hint) = if out.status.success() {
         (
             format!("{crew} serve --help has no --no-open"),
-            "this crew is not crew-rs, or it is too old (the crew on PATH may be the Python crew); set the absolute path to crew-rs under Advanced".to_string(),
+            "this crew is not crew-rs, or it is too old; set the absolute path to crew-rs under Advanced".to_string(),
         )
     } else {
         let hint = match loc {
