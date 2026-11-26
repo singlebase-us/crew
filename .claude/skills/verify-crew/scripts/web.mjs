@@ -86,7 +86,13 @@ async function daemon() {
   if (process.env.CHROME) launchOpts.executablePath = process.env.CHROME;
 
   const browser = await chromium.launch(launchOpts);
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, colorScheme: "dark" });
+  // 功能文件和句柄表的文案按中文写；网页按 navigator.languages 选语言（web/src/i18n/core.ts 的 detect），
+  // 不设 locale 时无头 Chromium 报 en-US，首次打开就是英文界面。
+  const context = await browser.newContext({
+    viewport: { width: 1400, height: 900 },
+    colorScheme: "dark",
+    locale: "zh-CN",
+  });
   const page = await context.newPage();
   const events = [];
   page.on("console", (m) => {
