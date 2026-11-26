@@ -7,6 +7,7 @@
 | 中文源 | 英文译本 |
 |---|---|
 | `README.zh-CN.md` | `README.md` |
+| `docs/faq.md` | `docs/en/faq.md` |
 | `docs/comparison.md` | `docs/en/comparison.md` |
 | `docs/coding_agents/README.md`、`pi.md`、`claude.md`、`codex.md` | `docs/en/coding_agents/` 下的同名文件 |
 
