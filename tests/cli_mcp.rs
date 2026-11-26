@@ -166,6 +166,35 @@ fn mem_add_normalizes_worktree_project_to_main_root() {
 }
 
 #[test]
+fn mem_add_refuses_credential() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    let path = sb.crew_home().join("staff/fe-dev/memory.toml");
+    let before = std::fs::read(&path).ok();
+
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            tool_call(
+                2,
+                "crew_mem_add",
+                json!({ "text": "token = ghp_FAKE0000000000000000" }),
+            ),
+        ],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+    assert_eq!(responses[1]["result"]["isError"], true);
+    let text = result_text(&responses[1]);
+    assert!(text.contains("looks like it contains a secret"), "{text}");
+    assert!(text.contains("\nhint: "), "{text}");
+    assert!(!text.contains("ghp_FAKE"), "{text}");
+    assert_eq!(std::fs::read(&path).ok(), before);
+}
+
+#[test]
 fn pinned_update_is_error_result() {
     let sb = Sandbox::new();
     sb.add_staff("fe-dev", PROFILE);
