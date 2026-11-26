@@ -90,6 +90,11 @@ const HAN_ROOTS: &[&str] = &["src", "desktop/src"];
 /// 文本（转义不展开），整串相等才算；以 `*` 结尾表示前缀匹配。登记了却匹配不到任何字面量时测试失败。
 const AGENT_FACING: &[(&str, &str, &str)] = &[
     (
+        "src/agent/pi.rs",
+        "以下摘自 crew 自带的 teamup 手册 *",
+        "Commander 系统提示里 teamup 铁律段的抬头（PLAN §4.20）",
+    ),
+    (
         "src/launch/prompt.rs",
         "<交互会话，没有回报地址>",
         "交互会话渲染进规程 hc send 行的占位",
