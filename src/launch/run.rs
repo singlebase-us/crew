@@ -440,8 +440,7 @@ pub fn plan(
     if env.os == "windows" {
         let plugin_dir = (kind == AgentKind::Claude && !skills.is_empty())
             .then(|| home.claude_plugin_dir(&staff));
-        let pi_extension = (kind == AgentKind::Pi && !mcp_servers.is_empty())
-            .then(|| home.pi_extension_file(&staff));
+        let pi_extension = (kind == AgentKind::Pi).then(|| home.pi_extension_file(&staff));
         assemble(
             &base,
             base_system,
@@ -478,7 +477,12 @@ pub fn plan(
         None
     };
     let pi_extension = if kind == AgentKind::Pi {
-        pi::write_extension(home, &staff, &mcp_servers)?
+        Some(pi::write_extension(
+            home,
+            &staff,
+            &env.crew_exe,
+            &mcp_servers,
+        )?)
     } else {
         None
     };
