@@ -5,7 +5,7 @@
 //! 本模块是纯函数：文件读取（PROFILE.md、memory.toml、交接）由调用方完成。
 
 use crate::error::{Error, Result};
-use crate::handoff::Handoff;
+use crate::handoff::{self, Handoff};
 use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::memory::Memory;
@@ -26,10 +26,11 @@ pub const PLACEHOLDERS: [&str; 6] = [
 ];
 
 /// 各段上限（按 Unicode 字符计，Q3）。
+/// 交接段不单独定上限：能存进交接文件的内容必须能注入上岗提示，所以直接用
+/// [`handoff::MAX_CHARS`]。
 pub const PROTOCOL_MAX_CHARS: usize = 2000;
 pub const PROFILE_MAX_CHARS: usize = 6000;
 pub const MEMORY_MAX_CHARS: usize = 6000;
-pub const HANDOFF_MAX_CHARS: usize = 8000;
 pub const TOTAL_MAX_CHARS: usize = 24000;
 /// 总字节上限：单个 argv 硬上限 128 KiB，给 hc 与其余参数留余量。
 pub const TOTAL_MAX_BYTES: usize = 96 * 1024;
@@ -153,7 +154,7 @@ pub fn system_prompt(input: &Input) -> Result<String> {
             "上次交接",
             format!("## 上次交接（{}）", handoff.project_root.display()),
             demote_headings(handoff.body.trim()),
-            HANDOFF_MAX_CHARS,
+            handoff::MAX_CHARS,
         ));
     }
 

@@ -79,7 +79,7 @@ fn compare_text_puts_title_before_text() {
 }
 
 #[test]
-fn candidates_are_sorted_and_capped() {
+fn candidates_are_sorted_and_include_every_match() {
     let entries = vec![
         entry(
             "0001",
@@ -95,7 +95,8 @@ fn candidates_are_sorted_and_capped() {
     ];
     let new = entry("0006", "Windows 托盘菜单要 PostMessage 6002 真点 #32768");
     let found = candidates(&new, &entries, CANDIDATE_THRESHOLD);
-    assert_eq!(found.len(), MAX_CANDIDATES);
+    // 四条都在阈值以上：都返回，不在这里截断（截断是展示时的事）。
+    assert_eq!(found.len(), 4);
     assert_eq!(found[0].id, "0003");
     assert_eq!(found[0].title, None);
     assert!(found.windows(2).all(|pair| pair[0].score >= pair[1].score));

@@ -210,7 +210,7 @@ fn over_cap_names_section() {
     assert!(!has_han(err.message()), "{}", err.message());
 
     let mut f = Fixture::new();
-    f.handoff.as_mut().unwrap().body = "字".repeat(HANDOFF_MAX_CHARS + 1);
+    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
     assert!(err.message().contains("handoff"), "{}", err.message());
     assert!(!has_han(err.message()), "{}", err.message());
@@ -252,6 +252,19 @@ fn over_cap_names_section() {
     );
     let err = check_total(&"😀".repeat(TOTAL_MAX_BYTES / 4 + 1), "").unwrap_err();
     assert!(err.message().contains("bytes"), "{}", err.message());
+}
+
+/// 交接段的上限就是存储上限：刚好存得进去的交接必须能上岗。
+/// 两处各自写一个 8000 时，只调大一处就会让员工存得进、上不了岗。
+#[test]
+fn handoff_at_storage_limit_still_launches() {
+    let mut f = Fixture::new();
+    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS);
+    system_prompt(&f.input()).unwrap();
+
+    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS + 1);
+    let err = system_prompt(&f.input()).unwrap_err();
+    assert!(err.message().contains("handoff"), "{}", err.message());
 }
 
 #[test]
@@ -502,7 +515,7 @@ fn inject_quota_bounds_memory_section() {
     assert!(f.memory.problems().is_empty(), "{:?}", f.memory.problems());
     assert_eq!(f.memory.quota().chars, INJECT_MAX_CHARS);
     f.profile = "字".repeat(PROFILE_MAX_CHARS);
-    f.handoff.as_mut().unwrap().body = "字".repeat(HANDOFF_MAX_CHARS);
+    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS);
     let (_, chars) = memory_section(&f.input());
     assert_eq!(chars, INJECT_MAX_CHARS);
     system_prompt(&f.input()).unwrap();

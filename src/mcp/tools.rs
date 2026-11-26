@@ -86,7 +86,10 @@ pub(crate) fn definitions() -> Value {
                     "not_same_as": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Ids of similar entries you checked and found to be a different thing; every candidate under the threshold must be listed."
+                        "description": format!(
+                            "Ids of similar entries you checked and found to be a different thing; every candidate scoring at or above {} must be listed. At most {} are shown per attempt, so call again for the rest.",
+                            memory::similar::CANDIDATE_THRESHOLD, memory::similar::MAX_CANDIDATES
+                        )
                     }
                 },
                 "required": ["title", "text"],

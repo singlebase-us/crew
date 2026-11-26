@@ -94,7 +94,7 @@ OpenRig、Paperclip、Orca、cmux、claude-mem、ai-memory、PowerContext、Team
 | 凭据拒写 | 记忆、交接、档案的写入都过 `secrets::check`（`src/memory/log.rs`、`src/handoff.rs`、`src/staff/profile.rs`、`src/manage.rs`、`src/staff/hire.rs`） |
 | 改动日志与撤销 | `memory.log`（JSONL，追加写）记每次改动的前后条目；`crew mem <staff> log` / `undo`，undo 本身也能再撤销（`src/memory/log.rs`） |
 | 员工 × 项目的交接 | `handoffs/<project-key>.md`；`crew handoff <staff> --from <文件>` 或 MCP `crew_handoff_write` 写入 |
-| 上岗一次注入 | `crew run` 现算系统提示：成员规程、档案、本项目的记忆、交接（交接上限 `HANDOFF_MAX_CHARS = 8000`，`src/launch/prompt.rs`） |
+| 上岗一次注入 | `crew run` 现算系统提示：成员规程、档案、本项目的记忆、交接（交接上限 8000 字，存储与上岗注入共用同一个常量 `handoff::MAX_CHARS`，`src/handoff.rs`） |
 | 支持的 agent | pi 是一等公民，claude、codex 尽力兼容，差异见 `crew agents`（[DESIGN 第 7 条](DESIGN.md#决定)） |
 | 没有常驻进程 | [DESIGN 第 1 条](DESIGN.md#决定)：`crew serve` 在前台运行，`crew mcp` 由 agent 按会话经 stdio 拉起 |
 | 不做沙箱 | [DESIGN 第 9 条](DESIGN.md#决定) |

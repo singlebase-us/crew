@@ -468,6 +468,9 @@ const SIMILAR_B: &str =
 const SIMILAR_C: &str =
     "改 pnpm-lock 前先跑 pnpm install --frozen-lockfile，否则 CI 报 lock 不一致，得重新装。";
 
+/// 第 4 个候选：只沾了一部分词，分数比前三条低，但仍不低于 `CANDIDATE_THRESHOLD`。
+const SIMILAR_WEAK: &str = "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，否则 CI 会报 lock 不一致；另外 rsync 备份脚本要先 dry-run 一遍。";
+
 fn similar_entry(text: &str) -> NewEntry {
     let mut new = new_entry(text);
     new.title = SIMILAR_TITLE.to_owned();
@@ -555,6 +558,65 @@ fn add_not_same_as_missing_a_candidate_refused() {
     let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, [second.id.as_str()]);
     assert_eq!(f.bytes(), before);
+}
+
+/// 放行判定要覆盖**全部** ≥ 阈值的候选：只核对被列出来的前 3 个不算数。
+#[test]
+fn add_refused_when_a_fourth_candidate_is_not_covered() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let covered: Vec<String> = [SIMILAR_A, SIMILAR_B, SIMILAR_C]
+        .iter()
+        .map(|text| f.add_with_title(&human, SIMILAR_TITLE, text).unwrap().id)
+        .collect();
+    let weakest = f
+        .add_with_title(&human, SIMILAR_TITLE, SIMILAR_WEAK)
+        .unwrap()
+        .id;
+    let before = f.bytes();
+
+    // 只核对分数最高的三条：分数最低的那条从来没被提示过，也必须拦住。
+    let AddOutcome::Similar(candidates) = add(
+        &f.home,
+        &f.staff,
+        &human,
+        similar_entry(SIMILAR_A),
+        &covered,
+    )
+    .unwrap() else {
+        panic!("a candidate that was never shown must still block the add");
+    };
+    let uncovered: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(uncovered, [weakest.as_str()], "{candidates:?}");
+    assert_eq!(f.bytes(), before);
+
+    // 把四个都核对掉才放行。
+    let mut all = covered.clone();
+    all.push(weakest);
+    let AddOutcome::Added(_) =
+        add(&f.home, &f.staff, &human, similar_entry(SIMILAR_A), &all).unwrap()
+    else {
+        panic!("covering every candidate lets the add through");
+    };
+    assert_eq!(f.memory().entries.len(), 5);
+}
+
+/// 展示仍按 `MAX_CANDIDATES` 截断：一轮看 3 个，剩下的下一轮再出现。
+#[test]
+fn add_refusal_lists_at_most_three_uncovered_candidates() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    for text in [SIMILAR_A, SIMILAR_B, SIMILAR_C, SIMILAR_WEAK] {
+        f.add_with_title(&human, SIMILAR_TITLE, text).unwrap();
+    }
+
+    let AddOutcome::Similar(candidates) =
+        add(&f.home, &f.staff, &human, similar_entry(SIMILAR_A), &[]).unwrap()
+    else {
+        panic!("expected the add to be reported as similar");
+    };
+    assert_eq!(candidates.len(), similar::MAX_CANDIDATES);
+    assert!(candidates.windows(2).all(|w| w[0].score >= w[1].score));
 }
 
 #[test]

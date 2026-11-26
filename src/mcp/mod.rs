@@ -335,6 +335,20 @@ mod tests {
             json!(["id"]),
             "text 改成可选：可以只改标题、项目或期限"
         );
+        // 描述里的数字跟着常量走：阈值是「及以上」才要列出，一轮只列这么多个。
+        let description = add["inputSchema"]["properties"]["not_same_as"]["description"]
+            .as_str()
+            .unwrap();
+        let threshold = crate::memory::similar::CANDIDATE_THRESHOLD;
+        let cap = crate::memory::similar::MAX_CANDIDATES;
+        assert!(
+            description.contains(&format!("at or above {threshold}")),
+            "{description}"
+        );
+        assert!(
+            description.contains(&format!("At most {cap} are shown")),
+            "{description}"
+        );
     }
 
     #[test]
