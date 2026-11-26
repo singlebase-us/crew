@@ -404,7 +404,8 @@ pub fn plan(
     let assemble = |instance: &str,
                     system: String,
                     plugin_dir: Option<&Path>,
-                    pi_extension: Option<&Path>|
+                    pi_extension: Option<&Path>,
+                    pi_commander: Option<&Path>|
      -> Result<(Prompt, Launch)> {
         let prompt = Prompt {
             system_file: via_file
@@ -423,6 +424,7 @@ pub fn plan(
             claude_plugin_dir: plugin_dir,
             mcp: &mcp_servers,
             pi_extension,
+            pi_commander,
             session: session.as_ref(),
         };
         let launch = agent::launch(&profile, &prompt, &ctx)?;
@@ -435,17 +437,21 @@ pub fn plan(
         )?;
         Ok((prompt, launch))
     };
+    // role = commander 的 pi 员工自动加载 Commander 扩展（PLAN §4.20），其他 agent、role = staff 不变。
+    let commander = kind == AgentKind::Pi && pi::wants_commander(&profile);
     // 命令行预算先按基础实例名和插件目录、扩展文件将来的路径查一次：超了就不查询 hc、
     // 不写任何文件。实例名去重后按最终的 argv 再查一次。
     if env.os == "windows" {
         let plugin_dir = (kind == AgentKind::Claude && !skills.is_empty())
             .then(|| home.claude_plugin_dir(&staff));
         let pi_extension = (kind == AgentKind::Pi).then(|| home.pi_extension_file(&staff));
+        let pi_commander = commander.then(|| pi::commander_entry(home));
         assemble(
             &base,
             base_system,
             plugin_dir.as_deref(),
             pi_extension.as_deref(),
+            pi_commander.as_deref(),
         )?;
     }
 
@@ -486,11 +492,17 @@ pub fn plan(
     } else {
         None
     };
+    let pi_commander = if commander {
+        Some(pi::write_commander(home)?)
+    } else {
+        None
+    };
     let (prompt, launch) = assemble(
         &instance,
         system,
         plugin_dir.as_deref(),
         pi_extension.as_deref(),
+        pi_commander.as_deref(),
     )?;
     let prompt_file = prompt.system_file.clone();
     if let Some(path) = &prompt_file {

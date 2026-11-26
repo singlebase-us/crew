@@ -10,6 +10,29 @@ export const BRIEF_CLOSE = "</crew-brief>";
 
 export type Role = "commander" | "staff";
 
+/**
+ * 同一 pi 进程里只让一份副本生效：`crew run` 给 role = commander 的员工追加的 `-e`，和用户自己
+ * `pi install` 的同一扩展会各加载一次，两份都注册 `--commander` 时 pi 1.6.1 报 flag 冲突、起不来。
+ * 命令行 `-e` 先于已安装的包加载，所以 crew 写出的那份先认领；释放在 session_shutdown（reload、换会话前都会发）。
+ */
+export const LOADED_KEY = Symbol.for("crew-pi-commander.loaded");
+
+/** 认领成功返回 true；已被另一份副本认领返回 false，调用方什么都不注册。 */
+export function claimOnce(store: Record<symbol, unknown>): boolean {
+  if (store[LOADED_KEY]) return false;
+  store[LOADED_KEY] = true;
+  return true;
+}
+
+export function release(store: Record<symbol, unknown>): void {
+  delete store[LOADED_KEY];
+}
+
+/** 调用的 crew：`crew run` 经 CREW_BIN 交来自身的绝对路径（不依赖 PATH 上是哪个 crew），没有时退回 PATH 上的 `crew`。 */
+export function crewCommand(env: Record<string, string | undefined>): string {
+  return env["CREW_BIN"]?.trim() || "crew";
+}
+
 /** `crew brief --json` 的一项；hc 没给的字段是 null。 */
 export interface OnDuty {
   address: string;

@@ -57,6 +57,7 @@ declare module "@earendil-works/pi-coding-agent" {
   export interface ExtensionAPI {
     on(event: "session_start", handler: (event: { reason: string }, ctx: ExtensionContext) => unknown): void;
     on(event: "agent_settled", handler: (event: unknown, ctx: ExtensionContext) => unknown): void;
+    on(event: "session_shutdown", handler: (event: { reason: string }, ctx: ExtensionContext) => unknown): void;
     on(
       event: "session_before_compact",
       handler: (

@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-26 / `729597f`（本机 pi 1.6.1；Commander 模式一节）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `9392d99` + 分支 `v2-commander-autoload`（本机 pi 1.6.1；Commander 模式一节：自动加载、重复加载）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -78,9 +78,11 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 ## Commander 模式（crew 自带的 pi 扩展）
 
-仓库的 `pi-extension/` 是一个 pi package，给 Commander 会话用（PLAN §4.20）。它不拦截工具，也不改系统提示。
+仓库的 `pi-extension/` 是一个 pi package，给 Commander 会话用（PLAN §4.20）。它不拦截工具，也不改系统提示。源码编进 crew 二进制，不依赖仓库 checkout。
 
-- 安装：`pi install <crew 仓库>/pi-extension`（会写进你的 pi 设置），或者只在这一次加载：`pi -e <crew 仓库>/pi-extension`。`crew run` 目前不会自动带上它。扩展从 PATH 找 `crew`。
+- 自动加载：`role = "commander"` 的 pi 员工经 `crew run`（派活、前台交互、`crew revive`）上岗时，crew 把扩展写到 `<CREW_HOME>/cache/pi-commander/`（`index.ts` + `commander.ts`，每次上岗覆盖），追加 `-e <CREW_HOME>/cache/pi-commander/index.ts`，并设 `CREW_BIN=<crew 的绝对路径>`，扩展调 `crew staff` / `crew brief` 用它。不写你的 pi 设置。`role = staff` 的员工、claude / codex 都不加。
+- 手动加载（不经 `crew run` 的 pi 会话）：`pi install <crew 仓库>/pi-extension`（会写进你的 pi 设置），或者只在这一次加载：`pi -e <crew 仓库>/pi-extension`。没有 `CREW_BIN` 时扩展从 PATH 找 `crew`。
+- 重复加载：同一进程里只有第一份生效，后加载的那份什么都不注册。命令行 `-e` 先于已安装的包加载，所以装过又经 `crew run` 上岗时用的是 crew 写出的那份。2026-11-26 前装的旧版本没有这道判断，两份都注册 `--commander`，pi 1.6.1 报 `Flag "--commander" conflicts with …` 后直接退出；把仓库更新到含这道判断的版本即可（`pi install` 本地路径是原地引用，不复制）。
 - 开启：`/commander`（`/commander off`、`/commander status`），或启动时加 `--commander`。默认关闭。开关状态存在会话里，resume 后照旧。经 `crew run` 上岗、员工的 `role = "commander"` 时自动开启；`role = staff` 的员工会话里拒绝开启。
 - 开启后：会话开始时把 `crew brief` 的结果（在岗员工、各自的任务和报告路径）作为一条消息放进上下文；状态栏显示 `Commander · N on duty`；压缩时摘要开头固定是当时的 `crew brief`，其余是 pi 默认的摘要。拿不到模型认证时退回 pi 自己的压缩。
 - 任务和报告路径来自 Commander 给实例打的 hc label（`crew.task`、`crew.report`、`crew.branch`），没打就显示 `(none)`。
@@ -88,7 +90,8 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 <details><summary>依据</summary>
 
 - `pi-extension/src/index.ts`、`pi-extension/src/commander.ts`；`src/brief.rs`。
-- 实测：pi 1.6.1，`pi -e` 临时加载、临时 `CREW_HOME`，见核对报告。
+- `src/agent/pi.rs` 的 `write_commander`、`COMMANDER_FILES`；`pi-extension/src/commander.ts` 的 `claimOnce`、`crewCommand`。
+- 实测：pi 1.6.1，`pi -e` 临时加载、临时 `CREW_HOME`；同一扩展两份副本一起 `-e` 加载（无判断时 flag 冲突退出，有判断时只一个 `/commander`、一条 brief，`/reload` 后照常）；`crew run` 真实上岗。见核对报告。
 </details>
 
 ## 局限性
