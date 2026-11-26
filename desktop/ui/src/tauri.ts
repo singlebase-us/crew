@@ -47,10 +47,20 @@ export interface StateView {
   /** 外壳旁边自带的 crew，存在时才有（本机模式的默认）。 */
   bundled: string | null;
   config_path: string;
-  /** 配置解析失败、或者上一次 `crew serve` 死掉的原因；外壳只给一次。 */
+  /** 配置解析失败、上一次启动失败、或者 `crew serve` 死掉的原因；下一次启动时外壳清掉它。 */
   error: Problem | null;
+  /** 外壳正按保存的选择启动（还没打开员工页）；这时选择页只显示进度。 */
+  starting: Location | null;
   /** 同 `config.ui_lang`：选择页读不到网页的 cookie（不同源），靠外壳转述。 */
   ui_lang: string | null;
+}
+
+/**
+ * 打开时只显示进度、不显示表单的情形：外壳正按保存的选择启动。托盘「切换运行位置」
+ * 打开的页面带 `?choose`，总是给表单。`search` 是 `window.location.search`。
+ */
+export function startingShown(state: StateView, search: string): Location | null {
+  return new URLSearchParams(search).has("choose") ? null : state.starting;
 }
 
 /** 托盘两项在一种语言下的文字（`tray::TrayTexts`）。 */

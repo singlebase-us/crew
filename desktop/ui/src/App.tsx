@@ -13,6 +13,7 @@ import {
   asProblem,
   getState,
   startServe,
+  startingShown,
   type Location,
   type Problem,
   type Spot,
@@ -79,7 +80,7 @@ function workdirPlaceholder(state: StateView, loc: Location): string {
   return loc.kind === "wsl" ? "~" : state.home;
 }
 
-/** `boot` 是 main.tsx 为定语言已经发出的那次 `get_state`：外壳的 `error` 只给一次，不能再读第二遍。 */
+/** `boot` 是 main.tsx 为定语言已经发出的那次 `get_state`，这里直接用它，不再读第二遍。 */
 export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
   const { t, rich } = i18n;
   const [state, setState] = useState<StateView | null>(null);
@@ -92,8 +93,7 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [formShown, setFormShown] = useState(true);
-  // 打开页面时读一次外壳状态、最多自动启动一次：这页没有可复用的子树，
-  // 重复的 IPC（开发模式的双调用）只会多拉一个 crew serve。
+  // 打开页面时只读一次外壳状态（开发模式的双调用不能重复处理同一份状态）。
   const booted = useRef(false);
 
   /**
@@ -141,18 +141,18 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
         setWorkdir(spot.workdir);
         setProblem(next.error);
         if (next.error?.open_advanced === true) setAdvanced(true);
-        // 有保存的选择就直接进员工页（托盘「切换运行位置」带来的 ?choose 除外）；
-        // 失败时表单再露出来，让用户改。
-        const choose = new URLSearchParams(window.location.search).has("choose");
-        const ready = last !== null && list.some((item) => locKey(item) === want);
-        if (!choose && next.error === null && ready) {
+        // 外壳按保存的选择启动、超过约 1 秒才打开这页：只显示进度，成功后外壳关掉这页，
+        // 失败时外壳重新加载这页，读到 error 再给表单。
+        const progress = startingShown(next, window.location.search);
+        if (progress !== null) {
+          setTarget(progress);
+          setBusy(true);
           setFormShown(false);
-          void startAt(chosen, crewInput(spot), spot.workdir);
         }
       },
       (err: unknown) => setProblem(asProblem(err, t)),
     );
-  }, [boot, startAt, t]);
+  }, [boot, t]);
 
   const choose = (next: Location) => {
     if (state === null) return;
@@ -174,7 +174,8 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
   return (
     <main>
       <h1>crew</h1>
-      <p className="lead">{rich("chooser.lead", { cmd: <code>crew serve</code> })}</p>
+      {/* 只显示进度时不是在「选择」，引导语和配置路径都不出现。 */}
+      {formShown && <p className="lead">{rich("chooser.lead", { cmd: <code>crew serve</code> })}</p>}
 
       {problem !== null && (
         <section id="error" className="error" role="alert">
@@ -271,10 +272,12 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
         </form>
       )}
 
-      <p className="note">
-        {t("chooser.config_path_label")}
-        <code id="config-path">{state === null ? "" : state.config_path}</code>
-      </p>
+      {formShown && (
+        <p className="note">
+          {t("chooser.config_path_label")}
+          <code id="config-path">{state === null ? "" : state.config_path}</code>
+        </p>
+      )}
     </main>
   );
 }

@@ -87,6 +87,16 @@ pub struct Config {
 }
 
 impl Config {
+    /// What to start without showing the chooser: the last location with the
+    /// inputs the chooser would prefill (a crew path only when pinned, as
+    /// the page's 「自动」). `None` when nothing was saved yet.
+    pub fn saved_start(&self) -> Option<(Location, String, String)> {
+        let loc = self.last.clone()?;
+        let spot = self.spot(&loc);
+        let crew = if spot.pinned { spot.exe } else { String::new() };
+        Some((loc, crew, spot.workdir))
+    }
+
     pub fn spot(&self, loc: &Location) -> Spot {
         match loc {
             Location::Native => self.native.clone(),
@@ -244,15 +254,22 @@ fn is_safe_distro_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// A distro name reaches `wsl.exe -d`, so it must be one `wsl.exe -l -q`
-/// listed and contain only `[A-Za-z0-9._-]`.
-pub fn check_distro(name: &str, listed: &[String]) -> Result<(), Problem> {
-    if !is_safe_distro_name(name) {
-        return Err(Problem::new(
-            format!("invalid WSL distro name: {name:?}"),
-            "a name may contain only letters, digits, dots, underscores and hyphens; pick a distro from the list again",
-        ));
+/// A distro name reaches `wsl.exe -d`, so it may contain only
+/// `[A-Za-z0-9._-]`. Checked before any `wsl.exe -d`; whether the distro is
+/// installed is [`check_distro`].
+pub fn check_distro_name(name: &str) -> Result<(), Problem> {
+    if is_safe_distro_name(name) {
+        return Ok(());
     }
+    Err(Problem::new(
+        format!("invalid WSL distro name: {name:?}"),
+        "a name may contain only letters, digits, dots, underscores and hyphens; pick a distro from the list again",
+    ))
+}
+
+/// [`check_distro_name`], plus: `wsl.exe -l -q` listed it.
+pub fn check_distro(name: &str, listed: &[String]) -> Result<(), Problem> {
+    check_distro_name(name)?;
     if !listed.iter().any(|d| d == name) {
         return Err(Problem::new(
             format!("WSL has no distro named {name}"),
@@ -813,6 +830,48 @@ mod tests {
             strings(&["Ubuntu", "kali-linux"])
         );
         assert!(decode_wsl_list(&[]).is_empty());
+    }
+
+    #[test]
+    fn saved_start_uses_last_location_and_pinned_path_only() {
+        let mut config = Config::default();
+        assert_eq!(config.saved_start(), None);
+
+        let ubuntu = Location::Wsl {
+            distro: "Ubuntu".into(),
+        };
+        config.remember(
+            &ubuntu,
+            Spot {
+                exe: "/old/crew".into(),
+                pinned: false,
+                found: "/home/u/.cargo/bin/crew".into(),
+                path: "/usr/bin".into(),
+                workdir: "~".into(),
+            },
+        );
+        assert_eq!(
+            config.saved_start(),
+            Some((ubuntu.clone(), String::new(), "~".into()))
+        );
+
+        config.remember(
+            &Location::Native,
+            Spot {
+                exe: "C:\\crew\\crew.exe".into(),
+                pinned: true,
+                workdir: "C:\\Users\\u".into(),
+                ..Spot::default()
+            },
+        );
+        assert_eq!(
+            config.saved_start(),
+            Some((
+                Location::Native,
+                "C:\\crew\\crew.exe".into(),
+                "C:\\Users\\u".into()
+            ))
+        );
     }
 
     #[test]
