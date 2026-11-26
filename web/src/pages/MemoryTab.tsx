@@ -387,7 +387,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
                 <td>{row.title ?? <span className="faint">{t("(untitled)")}</span>}</td>
                 <td>
                   {row.text}
-                  {row.source === "" ? null : <div className="faint">{row.source}</div>}
+                  {!row.source ? null : <div className="faint">{row.source}</div>}
                   {row.project === null ? null : (
                     <div className="mono faint">{t("project {project}", { project: row.project })}</div>
                   )}
