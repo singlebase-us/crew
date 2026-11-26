@@ -245,10 +245,9 @@ button.twisty:hover { color: var(--fg); }
 /* 图区：不加框，画布直接铺在页面上；只在比可用宽度还宽时横向滚动。 */
 #flow .flow-graph { margin-top: 12px; overflow-x: auto; overflow-y: hidden; }
 
-/* 全屏（PLAN §4.16）：`api` 是 Fullscreen API 的顶层元素，`fallback` 用 fixed 盖住顶栏和左栏。
-   两种都把页面排成一列：表头、图（占满剩余高度）、停靠栏；画布高度跟容器走（.flow-rf.fill）。 */
-#flow.full { height: 100%; padding: 12px 16px; background: var(--bg); overflow: hidden; }
-#flow.full.fallback { position: fixed; inset: 0; isolation: isolate; }
+/* 铺满页面（PLAN §4.16）：fixed 盖住顶栏和左栏，不走 Fullscreen API。
+   页面排成一列：表头、图（占满剩余高度）、停靠栏；画布高度跟容器走（.flow-rf.fill）。 */
+#flow.full { position: fixed; inset: 0; isolation: isolate; padding: 12px 16px; background: var(--bg); overflow: hidden; }
 #flow.full .flow-graph { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 #flow.full .flow-graph > p { flex: 1; }
 #flow.full .flow-messages > p.faint { display: none; }

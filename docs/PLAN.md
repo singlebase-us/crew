@@ -1362,7 +1362,7 @@ FL3 起新增 `@xyflow/react`、`@dagrejs/dagre`（理由与不选的替代见 �
   - `#flow-msg-mode button[data-mode="off"|"hover"|"all"]`、`#flow-msg-list`（FL3）
   - `#flow-log .entry`
   - `#flow-others .row[data-kind]`
-  - `.flow-dock .dock-tab[data-tab]`、`.flow-dock .dock-toggle`、`#flow-fullscreen`（2026-11-26：活动日志与其他终端收进图下方默认收起的停靠栏，`#flow-log`、`#flow-others` 不在当前页时 `hidden`；全屏优先 Fullscreen API，不可用时视口内铺满）
+  - `.flow-dock .dock-tab[data-tab]`、`.flow-dock .dock-toggle`、`#flow-fullscreen`（2026-11-26：活动日志与其他终端收进图下方默认收起的停靠栏，`#flow-log`、`#flow-others` 不在当前页时 `hidden`；全屏只在页面内用 fixed 铺满视口，不用 Fullscreen API——用户 2026-11-26 要求）
 
   截图至少要有：树、阶段、一个 working 员工的高亮路径、暗色和亮色主题各一张、点节点跳到员工详情、一条 `agent_not_crew`。第二期另加：消息连线、日志里的 `×N`、一个「⚠ 格式已变化」节点。
 - **审美**：ui-designer 对照 `/home/p3g4s/crew-rs-runs/gui-aesthetic/report.md` 自评，senior-fe 评审，Commander 看截图验收。

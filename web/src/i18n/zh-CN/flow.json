@@ -34,7 +34,7 @@
   "flow.fullscreen_btn": "全屏",
   "flow.fullscreen_exit_btn": "退出全屏",
   "flow.fullscreen_exit_title": "退出全屏（Esc）",
-  "flow.fullscreen_title": "让协作图铺满屏幕，按 Esc 退出",
+  "flow.fullscreen_title": "让协作图铺满页面，按 Esc 退出",
   "flow.gone": "终端已不在",
   "flow.hover_instance": "实例：{name}",
   "flow.hover_model_profile": "模型：{model}（profile）",

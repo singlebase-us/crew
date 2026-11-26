@@ -19,8 +19,6 @@ import {
   neighbours,
   normalizeStatus,
   fillViewport,
-  fullscreenApiUsable,
-  nextModeOnChange,
   parseDockOpen,
   parseDockTab,
   parseMessageMode,
@@ -194,25 +192,6 @@ test("dock_defaults_to_collapsed_log", () => {
   assert.equal(parseDockOpen("1"), true);
 });
 
-test("fullscreen_api_needs_enabled_document_and_method", () => {
-  const el = { requestFullscreen: () => Promise.resolve() };
-  assert.equal(fullscreenApiUsable({ fullscreenEnabled: true }, el), true);
-  // iframe 没给 allowfullscreen、或老 WebView 只有带前缀的版本：退到视口内铺满。
-  assert.equal(fullscreenApiUsable({ fullscreenEnabled: false }, el), false);
-  assert.equal(fullscreenApiUsable({}, el), false);
-  assert.equal(fullscreenApiUsable({ fullscreenEnabled: true }, {}), false);
-});
-
-test("fullscreen_change_tracks_own_element_only", () => {
-  const el = {};
-  assert.equal(nextModeOnChange("off", el, el), "api");
-  assert.equal(nextModeOnChange("api", null, el), "off");
-  // 别的元素进入 / 退出全屏不动视口内铺满的状态。
-  assert.equal(nextModeOnChange("fallback", null, el), "fallback");
-  assert.equal(nextModeOnChange("off", {}, el), "off");
-  assert.equal(nextModeOnChange("api", {}, el), "off");
-});
-
 test("neighbours_are_parent_children_and_peers", () => {
   const flow = { ...buildFlow(graph(), null, "disabled"), ...MSGS };
   assert.equal(neighbours(flow, null), null);
@@ -280,4 +259,9 @@ test("fill_viewport_centres_small_graph_without_upscaling", () => {
   assert.equal(wide.y, 16 + Math.round((768 - 150) / 2));
   // 缩到下限还放不下：从左上角起，不出现负偏移。
   assert.deepEqual(fillViewport({ w: 400, h: 300 }, { w: 9000, h: 9000 }, opt), { x: 16, y: 16, zoom: 0.2 });
+  // 高度是瓶颈：按高度缩小（左右留白进去、右侧仍让出 reserve），不按宽度放大。
+  const tall = fillViewport({ w: 800, h: 400 }, { w: 300, h: 1000 }, opt);
+  assert.equal(tall.zoom, 0.368);
+  assert.equal(tall.x, 16 + Math.round((800 - 32 - 44 - 300 * 0.368) / 2));
+  assert.equal(tall.y, 16);
 });

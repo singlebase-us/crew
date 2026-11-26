@@ -628,25 +628,7 @@ export function placePills(items: readonly { key: string; curve: Curve; w: numbe
   return out;
 }
 
-// ---- 全屏（实现在 fullscreen.ts，这里只放可单测的判断）----
-
-/** `off` 不全屏；`api` 由 Fullscreen API 接管（Esc 由浏览器处理）；`fallback` 视口内铺满（Esc 自己接）。 */
-export type FullMode = "off" | "api" | "fallback";
-
-interface FullscreenDoc {
-  fullscreenEnabled?: boolean;
-}
-
-/** 能不能走 Fullscreen API：文档允许（iframe 没给 allowfullscreen 时为 false），元素也有这个方法。 */
-export function fullscreenApiUsable(doc: FullscreenDoc, el: object): boolean {
-  return doc.fullscreenEnabled === true && typeof (el as { requestFullscreen?: unknown }).requestFullscreen === "function";
-}
-
-/** `fullscreenchange` 之后的模式：文档的全屏元素是自己就是 `api`；退出了就回 `off`；其他情况不变。 */
-export function nextModeOnChange(current: FullMode, fullscreenElement: unknown, el: unknown): FullMode {
-  if (fullscreenElement !== null && fullscreenElement === el) return "api";
-  return current === "api" ? "off" : current;
-}
+// ---- 铺满页面（实现在 fullscreen.ts，这里只放视口计算）----
 
 export interface Viewport {
   x: number;
@@ -655,7 +637,7 @@ export interface Viewport {
 }
 
 /**
- * 全屏时的视口：整张图放进容器（四周留 `margin`，右侧再让出缩放按钮的 `reserve`），
+ * 铺满页面时的视口：整张图放进容器（四周留 `margin`，右侧再让出缩放按钮的 `reserve`），
  * 不放大到超过 `maxZoom`（字不会糊），最小 `minZoom`；放得下的方向居中，放不下的从左上角起。
  * 自己算而不用 React Flow 的 fitView：后者要排队等节点重新初始化，受控节点不变时不会执行。
  */

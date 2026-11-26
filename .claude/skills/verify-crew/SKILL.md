@@ -153,7 +153,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 布局切换 | `#flow-layout button[data-layout="tree"]` / `[data-layout="stages"]`，当前的带 `aria-pressed="true"` |
 | 活动日志 | `#flow-log .entry`（FL2 之前为空；停靠栏收起或不在「活动」页时 `#flow-log` 带 `hidden`，条目仍在） |
 | 停靠栏 | `.flow-dock .dock-tab[data-tab="log"\|"others"]`、`.flow-dock .dock-toggle`（`aria-expanded`）；状态存在 `localStorage["crew.flow.dock.open"]`、`["crew.flow.dock.tab"]` |
-| 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full api`（Fullscreen API）或 `full fallback`（视口内铺满） |
+| 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |
 
 `--in CSS` 把 `--name` / `--label` 的查找范围限定在某个容器里，页面上有同名按钮或重复标签时用它消歧义（最常见的就是 `--in 'dialog[open]'`）。
