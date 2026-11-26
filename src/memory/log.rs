@@ -66,13 +66,14 @@ pub enum Action {
     Undo,
 }
 
-/// 日志里的条目快照。日期写成 `YYYY-MM-DD` 字符串（JSON 没有日期类型），所有字段都写出。
-/// `title` 是后加的字段：旧日志行没有它，读取时按 `null` 处理，undo 照常可用。
+/// 日志里的条目快照。日期写成 `YYYY-MM-DD` 字符串（JSON 没有日期类型）。
+/// `title` 是后加的字段：旧日志行没有它，读取时按 `null` 处理；没有标题时也不写出（
+/// 旧二进制只认 `memory.toml` 里出现过的字段名），undo 照常可用。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     text: String,
     project: Option<String>,

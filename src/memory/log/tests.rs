@@ -351,6 +351,20 @@ fn old_record_without_title_still_undoes() {
 }
 
 #[test]
+fn untitled_record_has_no_title_key() {
+    // MI1 期间旧二进制的 Snapshot 仍带 deny_unknown_fields：没有标题的条目写日志时不能多出 title 键，
+    // 否则旧会话会把这些行算成 bad_lines（PLAN §4.19「旧会话照常工作」）。
+    let f = Fixture::new();
+    f.add(&Actor::Human, "正文").unwrap();
+    let raw = std::fs::read_to_string(f.paths().memory_log()).unwrap();
+    let record: serde_json::Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+    let after = record["after"].as_object().unwrap();
+    assert!(!after.contains_key("title"), "{after:?}");
+    assert_eq!(after["text"], "正文");
+    assert_eq!(f.log().bad_lines, [] as [usize; 0]);
+}
+
+#[test]
 fn title_change_undo_restores_previous_title() {
     let f = Fixture::new();
     let human = Actor::Human;
