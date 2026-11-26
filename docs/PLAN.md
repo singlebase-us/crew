@@ -1700,9 +1700,9 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - `not_same_as` 不落盘，所以员工声明过「不是同一件事」的一对条目，分数 ≥ 0.30 时仍会出现在 lint 的近重复提示里。lint 只给提示、不改退出码，可以接受。
 - 新旧二进制混跑会失败，这是从 `deny_unknown_fields` 推出来的，没有实际跑旧二进制验证；靠上面的上线顺序规避。
 
-### 4.20 CM：`crew brief` 与 pi 的 Commander 模式（第一步）
+### 4.20 CM：`crew brief` 与 pi 的 Commander 模式
 
-依据：DESIGN 第 22 条（Commander 走 skill + CLI，pi 上另有 crew 自带的扩展增强）。要解决的问题：Commander 会话压缩后丢掉当前状态（谁在岗、各自的任务和报告在哪）。用户 2026-11-26 决定：这一步**不做工具拦截**（不拦 edit/write/bash、`hc kill`），**不注入 teamup 精简版**；扩展和 `crew brief` 都不读任何任务工具，只读 crew 自己的数据和 hc label。
+依据：DESIGN 第 22 条（Commander 走 skill + CLI，pi 上另有 crew 自带的扩展增强）。要解决的问题：Commander 会话压缩后丢掉当前状态（谁在岗、各自的任务和报告在哪）。用户 2026-11-26 决定：第一步**不做工具拦截**（不拦 edit/write/bash、`hc kill`），**不注入 teamup 精简版**；第二步（同日决定）只补 teamup 铁律段注入，工具拦截继续推迟；扩展和 `crew brief` 都不读任何任务工具，只读 crew 自己的数据和 hc label。
 
 **`crew brief [--json]`**（只读，不过 `session::check_write`）
 
@@ -1722,9 +1722,18 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - 重复加载（用户已 `pi install` 同一扩展）：实测 pi 1.6.1 对两个扩展注册同名 flag 报 `Flag "--commander" conflicts with <另一份路径>` 并退出（`/commander` 同名命令则被改名成 `/commander:1`、`/commander:2`）。处理：入口先 `claimOnce(globalThis)`，同一进程里已有副本认领就什么都不注册；认领在 `session_shutdown`（`/reload`、换会话前都会发）时释放。命令行 `-e` 先于已安装的包加载（pi `resource-loader` 的 `mergePaths(cli, 已安装)`），所以生效的是 crew 写出、与二进制同版本的那份。crew 不去读用户的 pi 设置检测是否已安装：设置可能在项目级、包可能来自 git / npm，检测不可靠。限制：没有这道判断的旧副本（本节第一步时 `pi install` 的）排在后面仍会冲突，更新仓库即可（本地路径的包原地引用）。
 - 测试：`agent::pi::tests::commander_extension_after_mcp_extension_with_crew_bin`、`commander_files_are_the_embedded_sources`、`only_commander_role_wants_the_extension`；`cli_run::commander_pi_loads_embedded_commander_extension`、`commander_role_leaves_claude_and_codex_argv_unchanged`、`interactive_commander_loads_commander_extension`（完整 argv；缓存文件与 `include_str!` 相同），`cli_run::pi_argv_through_fake_hc` 断言 staff 不写 `cache/pi-commander/`；`pi-extension/src/commander.test.ts` 的 `claimOnce`、`crewCommand`。
 
-**待定（第二步之前回报 Commander）**
+**第二步：teamup 铁律注入**（用户 2026-11-26 决定）
 
-- 工具拦截、teamup 精简版注入（用户决定推迟）。
+- 要解决的问题：Commander 会话压缩后只剩在岗员工块，铁律（不亲自写业务代码、派活不阻塞等）跟着丢了；别的 agent 靠用户自装的 teamup skill，内容可能是旧版本。
+- 来源只有一份（DESIGN 第 22 条）：`skills/teamup/SKILL.md` 里用 `<!-- crew:teamup-brief:begin -->` / `<!-- crew:teamup-brief:end -->` 两行标记圈出「压缩后先重读本手册」段和 `## 铁律` 8 条。`agent::pi` 用 `include_str!` 把手册编进二进制，`teamup_brief` 切出标记之间的原文，前面加一行抬头（只带手册的 `version`，不读用户自装的 teamup），约 650 字。标记缺失或中间为空时报错（打包错误，不静默少注入）。
+- 落盘与传递：`write_commander` 先写 `<CREW_HOME>/cache/pi-commander/teamup.md`，再写扩展源码；env 包装在 `CREW_BIN` 之后加 `CREW_TEAMUP_BRIEF=<同目录的 teamup.md 绝对路径>`。只有 `role = "commander"` 的 pi 员工有，claude / codex 的 argv 不变。
+- 注入：扩展在 `before_agent_start` 里把文件内容放进 `event.systemPromptOptions.sections.crew_teamup`（不放 `preamble`，不返回 `systemPrompt` / `message`）；Commander 关着时删掉这个 section。文件在第一次用到时读一次并缓存；读不到或是空文件时给一次 warning、不注入。手装的扩展没有 `CREW_TEAMUP_BRIEF`，什么都不注入。
+- 开销：pi 按 section 名比对（`diffSystemPromptSections`），内容是静态文本，第一次运行补一条系统补丁，之后每次 0；不破坏缓存前缀。
+- 测试：`agent::pi::tests::commander_extension_gets_the_teamup_brief_path`、`teamup_brief_is_the_marked_slice`、`teamup_brief_keeps_the_eight_rules`、`teamup_brief_fits_the_budget`、`teamup_brief_without_markers_is_an_error`、`commander_writes_the_teamup_brief`；`cli_run::commander_pi_loads_embedded_commander_extension`（`teamup.md` 的抬头与版本）、`interactive_commander_loads_commander_extension`（env 与文件）；`pi-extension/src/commander.test.ts` 的 `commander_on_injects_the_teamup_section`、`commander_off_removes_the_teamup_section`、`plain_session_leaves_the_prompt_untouched`、`missing_brief_file_injects_nothing`。
+
+**待定（做之前回报 Commander）**
+
+- 工具拦截（用户决定推迟）。
 
 **验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启、手动 `/compact` 后摘要以在岗员工开头（证据在报告目录，不进仓库）。
 
