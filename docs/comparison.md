@@ -90,7 +90,7 @@ OpenRig、Paperclip、Orca、cmux、claude-mem、ai-memory、PowerContext、Team
 |---|---|
 | 员工有档案 | `~/.crew/staff/<name>/profile.toml`、`PROFILE.md`（[DESIGN「目录」](DESIGN.md#目录)） |
 | 记忆归员工，由员工自己写 | 每个员工一份 `memory.toml`；条目可选带 `project`，注入时按当前项目过滤（[DESIGN 第 8 条](DESIGN.md#决定)，`Memory::for_injection`，`src/memory/mod.rs`）；员工通过 `crew mem` 或 `crew mcp` 的 `crew_mem_*` 工具写（`src/mcp/tools.rs`） |
-| 写入上限 | 单条 300 字、总量 6000 字、最多 40 条（`ENTRY_MAX_CHARS` / `TOTAL_MAX_CHARS` / `MAX_ENTRIES`，`src/memory/mod.rs`） |
+| 写入上限 | 标题 60 字（必填）、正文 800 字（没有标题的条目 300 字）、注入成本 6000 字、最多 80 条（`TITLE_MAX_CHARS` / `ENTRY_MAX_CHARS` / `UNTITLED_MAX_CHARS` / `INJECT_MAX_CHARS` / `MAX_ENTRIES`，`src/memory/mod.rs`） |
 | 凭据拒写 | 记忆、交接、档案的写入都过 `secrets::check`（`src/memory/log.rs`、`src/handoff.rs`、`src/staff/profile.rs`、`src/manage.rs`、`src/staff/hire.rs`） |
 | 改动日志与撤销 | `memory.log`（JSONL，追加写）记每次改动的前后条目；`crew mem <staff> log` / `undo`，undo 本身也能再撤销（`src/memory/log.rs`） |
 | 员工 × 项目的交接 | `handoffs/<project-key>.md`；`crew handoff <staff> --from <文件>` 或 MCP `crew_handoff_write` 写入 |
