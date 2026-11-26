@@ -5,7 +5,7 @@
 // 不放宽 CSP。
 //
 // 装饰/部件在 `livepreview.ts`（同样是 `web/src/editor/`），这里只负责装配状态、键位与
-// 字节保真。档案与交接共用这一个编辑器，页面通过 `DocPane` 使用它。
+// 字节保真。页面通过 `DocPane` 使用它。
 
 import { EditorSelection, EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, drawSelection, highlightSpecialChars, keymap, placeholder } from "@codemirror/view";

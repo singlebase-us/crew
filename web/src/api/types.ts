@@ -17,7 +17,7 @@ export interface StaffSummary {
   memory_entries: number;
 }
 
-/** `GET /api/staff/<name>`。`handoff_file` 是相对 `CREW_HOME` 的路径。 */
+/** `GET /api/staff/<name>`。 */
 export interface StaffDetail {
   name: string;
   title: string;
@@ -31,8 +31,6 @@ export interface StaffDetail {
   args: string[];
   memory_entries: number;
   memory_chars: number;
-  handoff: boolean;
-  handoff_file: string | null;
 }
 
 /** `POST /api/staff`（招聘）。 */
@@ -152,26 +150,10 @@ export interface Doc {
   version: string;
 }
 
-/** `GET /api/staff/<name>/docs/handoff`：多一个 `project`（项目 key）。 */
-export interface HandoffDoc extends Doc {
-  project: string;
-}
-
 /** `PUT /api/staff/<name>/docs/profile`。 */
 export interface SavedDoc {
   version: string;
   chars: number;
-}
-
-/** `PUT|DELETE /api/staff/<name>/docs/handoff`。 */
-export interface HandoffWritten {
-  project: string;
-  path: string | null;
-  prev: string | null;
-  chars: number;
-  written: boolean;
-  cleared: boolean;
-  rotated: boolean;
 }
 
 // ---- lint（§4.6）----
@@ -194,7 +176,6 @@ export interface Limits {
   /** 注入成本上限：有标题且没置顶按标题字数算，其余按正文。 */
   memory_inject_chars: number;
   memory_entries: number;
-  handoff_chars: number;
   profile_md_chars: number;
 }
 

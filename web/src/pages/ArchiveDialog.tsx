@@ -4,7 +4,7 @@
 // 按钮才可用（旧网页如此，避免手滑）。整目录移到 `archive/staff/<name>-<时间戳>`，不删文件；
 // 有在岗实例时服务端会拒绝，错误照样显示在弹层里。
 //
-// 提交前先过一遍全局未保存检查（`widgets/dirty`）：别把正在编辑、还没保存的交接丢掉。
+// 提交前先过一遍全局未保存检查（`widgets/dirty`）：别把正在编辑、还没保存的档案丢掉。
 
 import { useState } from "react";
 import { explain, type Explained } from "../api/client";
@@ -65,7 +65,7 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
         </>
       }
     >
-      <p>{t("The whole staff directory (profile, memory, log, handoff) moves to $CREW_HOME/archive/staff/; no files are deleted. Afterwards crew staff and crew lint no longer list it. Archiving is refused while the staff member has a running instance.")}</p>
+      <p>{t("The whole staff directory (profile, memory, log) moves to $CREW_HOME/archive/staff/; no files are deleted. Afterwards crew staff and crew lint no longer list it. Archiving is refused while the staff member has a running instance.")}</p>
       <label className="field">
         <span className="lbl">{t("Type the staff name {name} to confirm", { name })}</span>
         <input

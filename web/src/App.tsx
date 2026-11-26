@@ -116,7 +116,7 @@ export function App() {
   // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
   useEffect(() => setTab("profile"), [selected]);
 
-  // 详情页里的写操作（保存交接、编辑 profile、归档）之后：重取详情、员工列表与 lint。
+  // 详情页里的写操作（保存档案、编辑 profile、归档）之后：重取详情、员工列表与 lint。
   const reloadStaff = useCallback(() => {
     detail.reload();
     staff.reload();
@@ -149,7 +149,7 @@ export function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector("dialog[open]") !== null) return;
       const mod = event.ctrlKey || event.metaKey;
-      const docTab = tab === "profile" || tab === "handoff";
+      const docTab = tab === "profile";
       // Ctrl/⌘+S 是全局的：焦点在员工列表或搜索框里也保存当前文档（旧版行为）。
       // 编辑器自己处理过的 Ctrl/⌘+S 已经 preventDefault，不要再存一遍。
       if (

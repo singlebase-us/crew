@@ -1,7 +1,7 @@
 // 员工详情：头部（标题、meta、lint 警告条）、标签页、标签内容。
 //
-// 四个标签各自取数据（档案/交接共用 `widgets/DocPane`，记忆与日志直接调 `/api/*`）。
-// 档案与交接两个编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
+// 三个标签各自取数据（档案用 `widgets/DocPane`，记忆与日志直接调 `/api/*`）。
+// 档案编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
 // 也不要求放弃未保存的修改。未保存检查只在切员工、归档、关页面时做
 // （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
 
@@ -11,19 +11,17 @@ import { useT } from "../i18n/I18nProvider";
 import type { Msg } from "../i18n/core";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
-import { HandoffTab } from "./HandoffTab";
 import { LogTab } from "./LogTab";
 import { MemoryTab } from "./MemoryTab";
 import { ProfileTab } from "./ProfileTab";
 import { FailureText } from "../widgets/Failure";
 
-export type Tab = "profile" | "memory" | "log" | "handoff";
+export type Tab = "profile" | "memory" | "log";
 
 const TABS: { key: Tab; labelKey: Msg }[] = [
   { key: "profile", labelKey: "Profile" },
   { key: "memory", labelKey: "Memory" },
   { key: "log", labelKey: "Log" },
-  { key: "handoff", labelKey: "Handoff" },
 ];
 
 export interface StaffPageProps {
@@ -137,22 +135,14 @@ export function StaffPage(props: StaffPageProps) {
           ))}
         </div>
       </div>
-      {/* 两个编辑面板常驻，hidden 只切换可见性：切标签后缓冲区、焦点与撤销栈都还在。 */}
+      {/* 编辑面板常驻，hidden 只切换可见性：切标签后缓冲区、焦点与撤销栈都还在。
+          「整页就是文档」：面板要撑满标签页剩余高度（.body.doc-body 的 flex 链）。 */}
       <div className="body doc-body" hidden={props.tab !== "profile"}>
         <ProfileTab
           name={detail.name}
           limit={props.meta?.limits.profile_md_chars ?? null}
           onChanged={props.onReload}
           active={props.tab === "profile"}
-        />
-      </div>
-      {/* 档案与交接都是「整页就是文档」：两个面板都要撑满标签页剩余高度（.body.doc-body 的 flex 链）。 */}
-      <div className="body doc-body" hidden={props.tab !== "handoff"}>
-        <HandoffTab
-          detail={detail}
-          meta={props.meta}
-          onChanged={props.onReload}
-          active={props.tab === "handoff"}
         />
       </div>
       {props.tab === "memory" ? (
