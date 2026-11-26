@@ -292,28 +292,98 @@ fn pi_argv_through_fake_hc() {
     let calls = hc_calls(&sb);
     let id = session_of(&calls[1]);
     assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo", &id)]);
+    // role = staff（缺省）不写 Commander 扩展，argv 里也没有（上面是完整断言）。
+    assert!(!commander_dir(&sb).exists());
+}
+
+/// role = commander 的同一员工（PLAN §4.20：只对 pi 生效）。
+fn commander_sandbox(agent: &str) -> Sandbox {
+    let sb = sandbox(agent);
+    sb.add_staff(
+        "fe-dev",
+        &format!(
+            "name = \"fe-dev\"\ntitle = \"前端工程师\"\nrole = \"commander\"\nagent = \"{agent}\"\nscope = \"global\"\n"
+        ),
+    );
+    sb
+}
+
+fn commander_dir(sb: &Sandbox) -> PathBuf {
+    sb.crew_home().join("cache").join("pi-commander")
+}
+
+/// 在 pi 的 argv 里 MCP 扩展之后插入 Commander 扩展，env 末尾加 CREW_BIN。
+fn with_commander(sb: &Sandbox, mut argv: Vec<String>) -> Vec<String> {
+    let at = argv.iter().position(|a| *a == pi_extension(sb)).unwrap() + 1;
+    let entry = commander_dir(sb).join("index.ts").display().to_string();
+    argv.splice(at..at, ["-e".to_owned(), entry]);
+    let at = argv
+        .iter()
+        .position(|a| a == "PI_PROGRAM_STATUS=1")
+        .unwrap()
+        + 1;
+    argv.insert(at, format!("CREW_BIN={}", crew_exe()));
+    argv
 }
 
 #[test]
-fn claude_argv() {
-    let sb = sandbox("claude");
+fn commander_pi_loads_embedded_commander_extension() {
+    let sb = commander_sandbox("pi");
+    crew(&sb, &[]).assert_code(0);
+    let calls = hc_calls(&sb);
+    let id = session_of(&calls[1]);
+    assert_eq!(
+        calls,
+        [
+            ls_call(),
+            with_commander(&sb, expected_pi(&sb, "fe-dev-repo", &id))
+        ]
+    );
+    // 写出的文件就是编进二进制的扩展源码。
+    let read = |name: &str| std::fs::read_to_string(commander_dir(&sb).join(name)).unwrap();
+    assert_eq!(
+        read("index.ts"),
+        include_str!("../pi-extension/src/index.ts")
+    );
+    assert_eq!(
+        read("commander.ts"),
+        include_str!("../pi-extension/src/commander.ts")
+    );
+}
+
+#[test]
+fn commander_role_leaves_claude_and_codex_argv_unchanged() {
+    let sb = commander_sandbox("claude");
     sb.write_crew_file("staff/fe-dev/skills/alpha/SKILL.md", "# alpha\n");
     crew(&sb, &[]).assert_code(0);
     let calls = hc_calls(&sb);
     let id = session_of(&calls[1]);
+    assert_eq!(calls, [ls_call(), expected_claude(&sb, &id)]);
+    assert!(!commander_dir(&sb).exists());
 
-    let plugin = sb
-        .crew_home()
+    let sb = commander_sandbox("codex");
+    crew(&sb, &[]).assert_code(0);
+    assert_eq!(hc_calls(&sb), [ls_call(), expected_codex(&sb)]);
+    assert!(!commander_dir(&sb).exists());
+}
+
+fn claude_plugin(sb: &Sandbox) -> PathBuf {
+    sb.crew_home()
         .join("cache")
         .join("claude-plugin")
-        .join("fe-dev");
-    let mut expected = hc_head(&sb, "fe-dev-repo", Some(&id));
+        .join("fe-dev")
+}
+
+/// claude 派活的完整 argv（带一个固定 skill）。
+fn expected_claude(sb: &Sandbox, id: &str) -> Vec<String> {
+    let plugin = claude_plugin(sb);
+    let mut expected = hc_head(sb, "fe-dev-repo", Some(id));
     expected.extend([
         fake_agent().display().to_string(),
         "--session-id".to_owned(),
-        id.clone(),
+        id.to_owned(),
         claude_prompt_flag().to_owned(),
-        prompt_arg(&sb, "fe-dev-repo", false),
+        prompt_arg(sb, "fe-dev-repo", false),
         "--plugin-dir".to_owned(),
         plugin.display().to_string(),
         "--mcp-config".to_owned(),
@@ -324,9 +394,21 @@ fn claude_argv() {
         }}})
         .to_string(),
         "--".to_owned(),
-        expected_first_message(&sb),
+        expected_first_message(sb),
     ]);
-    assert_eq!(calls, [ls_call(), expected]);
+    expected
+}
+
+#[test]
+fn claude_argv() {
+    let sb = sandbox("claude");
+    sb.write_crew_file("staff/fe-dev/skills/alpha/SKILL.md", "# alpha\n");
+    crew(&sb, &[]).assert_code(0);
+    let calls = hc_calls(&sb);
+    let id = session_of(&calls[1]);
+
+    let plugin = claude_plugin(&sb);
+    assert_eq!(calls, [ls_call(), expected_claude(&sb, &id)]);
     assert!(plugin.join(".claude-plugin/plugin.json").is_file());
     let source = sb.crew_home().join("staff/fe-dev/skills/alpha");
     if cfg!(windows) {
@@ -343,17 +425,15 @@ fn claude_argv() {
     }
 }
 
-#[test]
-fn codex_argv() {
-    let sb = sandbox("codex");
-    crew(&sb, &[]).assert_code(0);
-    let mut expected = hc_head(&sb, "fe-dev-repo", None);
+/// codex 派活的完整 argv。
+fn expected_codex(sb: &Sandbox) -> Vec<String> {
+    let mut expected = hc_head(sb, "fe-dev-repo", None);
     expected.extend([
         fake_agent().display().to_string(),
         "-c".to_owned(),
         format!(
             "developer_instructions={}",
-            toml_basic_string(&expected_system(&sb, "fe-dev-repo"))
+            toml_basic_string(&expected_system(sb, "fe-dev-repo"))
         ),
         "-c".to_owned(),
         format!(
@@ -371,9 +451,16 @@ fn codex_argv() {
         "mcp_servers.crew.default_tools_approval_mode=\"approve\"".to_owned(),
         "--no-daemon".to_owned(),
         "--".to_owned(),
-        expected_first_message(&sb),
+        expected_first_message(sb),
     ]);
-    assert_eq!(hc_calls(&sb), [ls_call(), expected]);
+    expected
+}
+
+#[test]
+fn codex_argv() {
+    let sb = sandbox("codex");
+    crew(&sb, &[]).assert_code(0);
+    assert_eq!(hc_calls(&sb), [ls_call(), expected_codex(&sb)]);
 }
 
 #[test]
@@ -645,6 +732,25 @@ fn interactive_execs_agent_without_message() {
     assert!(system.contains("## 本次会话"), "{system}");
     assert!(!system.contains("t-self"), "{system}");
     assert_only_identity_lookups(&sb, 1);
+}
+
+#[test]
+fn interactive_commander_loads_commander_extension() {
+    let mut sb = commander_sandbox("pi");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    sb.set_env("HC_TERMINAL_ID", "t-self");
+    sb.run(&["run", "fe-dev"]).assert_code(0);
+    let expected = with_commander(&sb, expected_interactive_pi(&sb));
+    let program = expected
+        .iter()
+        .position(|a| *a == fake_agent().display().to_string())
+        .unwrap();
+    // 假 agent 的日志不含 argv[0]。
+    assert_eq!(agent_argv(&sb), expected[program + 1..]);
+    let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
+    let want = format!("CREW_BIN={}", crew_exe());
+    assert!(env.lines().any(|l| l == want), "{env}");
+    assert!(commander_dir(&sb).join("index.ts").is_file());
 }
 
 /// 原生 Windows 上前台交互是 spawn + wait（没有 exec），crew 要透传 agent 的退出码（PLAN §4.11 第 1 项）。

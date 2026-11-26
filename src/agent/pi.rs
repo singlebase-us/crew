@@ -4,13 +4,15 @@
 //! MCP（DESIGN 第 22 条、PLAN §3.5）：pi 没有按会话传 MCP 配置的参数，crew 每次上岗生成一个扩展文件，
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；先注册记忆工具 `crew mcp --staff <名字>`，
 //! 再注册额外 MCP。注册的服务器追加在 mcp.json 之上，不改用户的 pi 配置。
+//! Commander 扩展（PLAN §4.20）：role = commander 的员工另加一个 `-e`，加载嵌在二进制里的
+//! `pi-extension/src/`，并经 `CREW_BIN` 把 crew 自身的绝对路径交给它。
 
 use super::{Ctx, Launch, McpServer, Prompt, Session, base, utf8};
 use crate::config::mcp::{MCP_SERVER_NAME, ResolvedServer};
 use crate::error::{Error, Result};
 use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
-use crate::staff::profile::Profile;
+use crate::staff::profile::{Profile, Role};
 use std::path::{Path, PathBuf};
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
@@ -55,6 +57,13 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push("-e".to_owned());
         l.args.push(utf8(extension)?.to_owned());
     }
+    if let Some(commander) = ctx.pi_commander {
+        l.args.push("-e".to_owned());
+        l.args.push(utf8(commander)?.to_owned());
+        // 扩展调 `crew staff` / `crew brief` 用这个路径，不依赖 PATH 上是哪个 crew。
+        l.env
+            .push((CREW_BIN.to_owned(), utf8(ctx.crew_exe)?.to_owned()));
+    }
     l.args.extend(profile.args.iter().cloned());
     if let Some(message) = &prompt.first_message {
         l.args.push("--".to_owned());
@@ -65,6 +74,47 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
 
 /// pi 内置的 MCP 扩展。
 const BUILTIN_MCP: &str = "builtin:mcp";
+
+/// 交给 Commander 扩展的 crew 绝对路径（`pi-extension/src/commander.ts` 的 `crewCommand`）。
+const CREW_BIN: &str = "CREW_BIN";
+
+/// Commander 扩展的源码，编进二进制：crew 不依赖仓库 checkout（可能是 `cargo install` 的）。
+/// 入口 `index.ts` 以相对路径 `./commander.ts` 引纯函数，两者写进同一目录；pi 经 jiti 直接加载 `.ts`，
+/// `@earendil-works/pi-coding-agent` 由 pi 映射到自己的副本，不需要 node_modules。
+const COMMANDER_FILES: [(&str, &str); 2] = [
+    // 先写被引用的，再写入口：入口出现时它引用的文件已就位。
+    (
+        "commander.ts",
+        include_str!("../../pi-extension/src/commander.ts"),
+    ),
+    ("index.ts", include_str!("../../pi-extension/src/index.ts")),
+];
+
+/// 只有 role = commander 的 pi 员工自动加载 Commander 扩展。
+pub fn wants_commander(profile: &Profile) -> bool {
+    profile.role == Role::Commander
+}
+
+/// `<CREW_HOME>/cache/pi-commander/`：Commander 扩展写出的目录，所有 commander 员工共用。
+pub fn commander_dir(home: &CrewHome) -> PathBuf {
+    home.cache_dir().join("pi-commander")
+}
+
+/// `-e` 传的入口文件。
+pub fn commander_entry(home: &CrewHome) -> PathBuf {
+    commander_dir(home).join("index.ts")
+}
+
+/// 把嵌入的 Commander 扩展写到 [`commander_dir`]（逐个原子替换），返回入口路径。每次上岗都写：
+/// 内容总与当前二进制一致，crew 升级后不留旧版。
+pub fn write_commander(home: &CrewHome) -> Result<PathBuf> {
+    let dir = commander_dir(home);
+    fsutil::create_dir_all(&dir)?;
+    for (name, source) in COMMANDER_FILES {
+        fsutil::write_atomic(&dir.join(name), source.as_bytes())?;
+    }
+    Ok(commander_entry(home))
+}
 
 /// 扩展文件的内容：每个服务器一次 `pi.registerMcpServer(<名字>, <配置>)`，`crew` 在最前面。
 /// 名字和配置都用 JSON 写出，JSON 是合法的 JS 字面量，不需要另做转义。
@@ -124,261 +174,4 @@ fn json(value: &impl serde::Serialize) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::agent::tests::{ctx, profile, prompt, servers, staff};
-    use crate::config::skills::ResolvedSkill;
-    use std::path::{Path, PathBuf};
-
-    #[test]
-    fn session_args() {
-        let staff = staff();
-        let p = profile("pi", "");
-        let id = "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
-        let program = Path::new("/n/bin/pi");
-        let tail = [
-            "--append-system-prompt",
-            "## 成员规程\n\n你是 fe-dev。",
-            "--",
-            "任务文件：/w/task.md\n\n做 A。",
-        ];
-        for (session, head) in [
-            (Session::Fresh(id.to_owned()), vec!["--session-id", id]),
-            (Session::Resume(id.to_owned()), vec!["--session", id]),
-            (Session::ResumeLast, vec!["--continue"]),
-        ] {
-            let mut c = ctx(&staff, program);
-            c.session = Some(&session);
-            let l = launch(&p, &prompt(), &c).unwrap();
-            let want: Vec<&str> = head.iter().copied().chain(tail).collect();
-            assert_eq!(l.args, want, "{session:?}");
-        }
-    }
-
-    #[test]
-    fn argv_exact() {
-        let staff = staff();
-        let p = profile(
-            "pi",
-            "model = \"magpie/group/ds-group:high\"\nargs = [\"--thinking\", \"high\"]\n",
-        );
-        let l = launch(&p, &prompt(), &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
-        assert_eq!(l.program, "/n/bin/pi");
-        assert_eq!(
-            l.args,
-            [
-                "--append-system-prompt",
-                "## 成员规程\n\n你是 fe-dev。",
-                "--model",
-                "magpie/group/ds-group:high",
-                "--thinking",
-                "high",
-                "--",
-                "任务文件：/w/task.md\n\n做 A。",
-            ]
-        );
-        assert_eq!(
-            l.env,
-            [
-                (
-                    "PATH".to_owned(),
-                    "/home/u/.nvm/bin:/usr/bin:/bin".to_owned()
-                ),
-                ("CREW_HOME".to_owned(), "/home/u/.crew".to_owned()),
-                ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
-                ("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()),
-            ]
-        );
-    }
-
-    #[test]
-    fn windows_argv_uses_prompt_path() {
-        let staff = staff();
-        let p = profile("pi", "model = \"m\"\n");
-        let mut pr = prompt();
-        pr.system_file = Some(PathBuf::from("/t/crew/hc-fe-dev-x-12-1763900000000.md"));
-        let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
-        assert_eq!(
-            l.args,
-            [
-                "--append-system-prompt",
-                "/t/crew/hc-fe-dev-x-12-1763900000000.md",
-                "--model",
-                "m",
-                "--",
-                "任务文件：/w/task.md\n\n做 A。",
-            ]
-        );
-    }
-
-    #[test]
-    fn message_after_double_dash() {
-        let staff = staff();
-        for message in ["@notes.md 先读这个", "-p 不是参数", "--help"] {
-            let mut pr = prompt();
-            pr.first_message = Some(message.to_owned());
-            let p = profile("pi", "args = [\"--offline\"]\n");
-            let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
-            let n = l.args.len();
-            assert_eq!(l.args[n - 2..], ["--", message], "{message}");
-            assert_eq!(l.args.iter().filter(|a| *a == "--").count(), 1);
-            // profile.args 在 `--` 之前，仍按选项解析。
-            assert_eq!(l.args[n - 3], "--offline");
-        }
-    }
-
-    #[test]
-    fn skills_appended_as_skill_dirs() {
-        let staff = staff();
-        let skills = [
-            ResolvedSkill {
-                name: "alpha".to_owned(),
-                dir: PathBuf::from("/c/staff/fe-dev/skills/alpha"),
-            },
-            ResolvedSkill {
-                name: "commit".to_owned(),
-                dir: PathBuf::from("/home/u/.agents/skills/commit"),
-            },
-        ];
-        let mut c = ctx(&staff, Path::new("/n/bin/pi"));
-        c.skills = &skills;
-        let l = launch(&profile("pi", ""), &prompt(), &c).unwrap();
-        assert_eq!(
-            l.args[2..],
-            [
-                "--skill",
-                "/c/staff/fe-dev/skills/alpha",
-                "--skill",
-                "/home/u/.agents/skills/commit",
-                "--",
-                "任务文件：/w/task.md\n\n做 A。",
-            ]
-        );
-    }
-
-    #[test]
-    fn interactive_argv_exact() {
-        let staff = staff();
-        let p = profile("pi", "args = [\"--thinking\", \"high\"]\n");
-        let mut pr = prompt();
-        pr.first_message = None;
-        let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
-        assert_eq!(
-            l.args,
-            [
-                "--append-system-prompt",
-                "## 成员规程\n\n你是 fe-dev。",
-                "--thinking",
-                "high",
-            ]
-        );
-    }
-
-    #[test]
-    fn extension_flag_after_skills() {
-        let staff = staff();
-        let skills = vec![ResolvedSkill {
-            name: "alpha".to_owned(),
-            dir: PathBuf::from("/s/alpha"),
-        }];
-        let mut c = ctx(&staff, Path::new("/n/bin/pi"));
-        c.skills = &skills;
-        c.pi_extension = Some(Path::new("/home/u/.crew/cache/pi-extension/fe-dev.js"));
-        let mut pr = prompt();
-        pr.first_message = None;
-        let l = launch(
-            &profile("pi", "args = [\"--thinking\", \"high\"]\n"),
-            &pr,
-            &c,
-        )
-        .unwrap();
-        assert_eq!(
-            l.args,
-            [
-                "--append-system-prompt",
-                "## 成员规程\n\n你是 fe-dev。",
-                "--skill",
-                "/s/alpha",
-                "-e",
-                "/home/u/.crew/cache/pi-extension/fe-dev.js",
-                "--thinking",
-                "high",
-            ]
-        );
-    }
-
-    fn crew_server() -> McpServer {
-        McpServer {
-            command: "/opt/crew/bin/crew".to_owned(),
-            args: vec!["mcp".to_owned(), "--staff".to_owned(), "fe-dev".to_owned()],
-            crew_home: "/home/u/.crew".to_owned(),
-        }
-    }
-
-    const CREW_LINE: &str = "  pi.registerMcpServer(\"crew\", {\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"},\"exposure\":\"direct\"});\n";
-
-    #[test]
-    fn extension_file_registers_crew_then_extra_servers() {
-        let staff = staff();
-        let source = extension_source(&staff, &crew_server(), &servers()).unwrap();
-        assert_eq!(
-            source,
-            format!(
-                "// MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
-                 export default function (pi) {{\n\
-                 {CREW_LINE}  \
-                 pi.registerMcpServer(\"kanzo\", {{\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"],\"env\":{{\"KANZO_DB\":\"/d/k.db\"}}}});\n  \
-                 pi.registerMcpServer(\"jira\", {{\"url\":\"https://j.example/mcp\",\"headers\":{{\"X-Token\":\"${{JIRA_TOKEN}}\"}}}});\n\
-                 }}\n"
-            )
-        );
-    }
-
-    #[test]
-    fn extension_file_always_has_crew_server() {
-        let staff = staff();
-        let dir = tempfile::tempdir().unwrap();
-        let home = CrewHome::at(dir.path()).unwrap();
-        let exe = Path::new("/opt/crew/bin/crew");
-        let path = write_extension(&home, &staff, exe, &servers()).unwrap();
-        assert_eq!(path, home.pi_extension_file(&staff));
-        // 没有额外 MCP 时仍然写，只注册 crew；CREW_HOME 用数据目录的绝对路径。
-        let path = write_extension(&home, &staff, exe, &[]).unwrap();
-        let home_json = serde_json::to_string(home.root().to_str().unwrap()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            format!(
-                "// MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
-                 export default function (pi) {{\n  \
-                 pi.registerMcpServer(\"crew\", {{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{{\"CREW_HOME\":{home_json}}},\"exposure\":\"direct\"}});\n\
-                 }}\n"
-            )
-        );
-    }
-
-    #[test]
-    fn no_extensions_flag_loads_builtin_mcp_back() {
-        let staff = staff();
-        for flag in ["-ne", "--no-extensions"] {
-            let mut c = ctx(&staff, Path::new("/n/bin/pi"));
-            c.pi_extension = Some(Path::new("/c/cache/pi-extension/fe-dev.js"));
-            let mut pr = prompt();
-            pr.first_message = None;
-            let p = profile("pi", &format!("args = [\"{flag}\"]\n"));
-            let l = launch(&p, &pr, &c).unwrap();
-            assert_eq!(
-                l.args,
-                [
-                    "--append-system-prompt",
-                    "## 成员规程\n\n你是 fe-dev。",
-                    "-e",
-                    "builtin:mcp",
-                    "-e",
-                    "/c/cache/pi-extension/fe-dev.js",
-                    flag,
-                ],
-                "{flag}"
-            );
-        }
-    }
-}
+mod tests;

@@ -1,5 +1,6 @@
 // crew 自带的 pi 扩展：Commander 模式（PLAN §4.20）。判断与拼装都在 commander.ts，这里只接 pi 的事件。
-// 不拦工具、不改系统提示；只读 crew 自己的数据（crew staff / crew brief），crew 从 PATH 找。
+// 不拦工具、不改系统提示；只读 crew 自己的数据（crew staff / crew brief）。crew 取 CREW_BIN，没有时从 PATH 找。
+// `crew run` 给 role = commander 的 pi 员工自动加载它：源码嵌在 crew 二进制里，上岗时写到 <CREW_HOME>/cache/pi-commander/。
 
 import { compact, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -7,10 +8,13 @@ import {
   type Brief,
   briefBlock,
   canEnable,
+  claimOnce,
+  crewCommand,
   composeSummary,
   type Identity,
   parseCommand,
   parseRole,
+  release,
   STATE_TYPE,
   savedState,
   statusText,
@@ -22,6 +26,12 @@ const STATUS_KEY = "crew-commander";
 const TIMEOUT_MS = 10_000;
 
 export default function commander(pi: ExtensionAPI) {
+  // 另一份副本（pi install 的 + crew run 的 -e）已注册过：这份什么都不注册，免得 flag 冲突让 pi 起不来。
+  const store = globalThis as unknown as Record<symbol, unknown>;
+  if (!claimOnce(store)) return;
+  pi.on("session_shutdown", async () => release(store));
+
+  const crew = crewCommand(process.env);
   let enabled = false;
   let identity: Identity = { kind: "plain" };
 
@@ -34,13 +44,13 @@ export default function commander(pi: ExtensionAPI) {
   async function readIdentity(ctx: ExtensionContext): Promise<Identity> {
     const name = process.env["CREW_STAFF"]?.trim();
     if (!name) return { kind: "plain" };
-    const out = await pi.exec("crew", ["staff", name, "--json"], { timeout: TIMEOUT_MS, cwd: ctx.cwd });
+    const out = await pi.exec(crew, ["staff", name, "--json"], { timeout: TIMEOUT_MS, cwd: ctx.cwd });
     return { kind: "staff", name, role: out.code === 0 ? parseRole(out.stdout) : undefined };
   }
 
   async function readBrief(ctx: ExtensionContext, signal?: AbortSignal): Promise<{ brief?: Brief; error?: string }> {
     try {
-      const out = await pi.exec("crew", ["brief", "--json"], {
+      const out = await pi.exec(crew, ["brief", "--json"], {
         timeout: TIMEOUT_MS,
         cwd: ctx.cwd,
         ...(signal ? { signal } : {}),

@@ -6,9 +6,13 @@ import {
   type Brief,
   briefBlock,
   canEnable,
+  claimOnce,
+  crewCommand,
+  LOADED_KEY,
   composeSummary,
   parseCommand,
   parseRole,
+  release,
   STATE_TYPE,
   savedState,
   statusText,
@@ -135,4 +139,19 @@ test("parseCommand", () => {
   assert.equal(parseCommand("off"), "off");
   assert.equal(parseCommand("status"), "status");
   assert.equal(parseCommand("maybe"), undefined);
+});
+
+test("only the first copy claims the process; release lets a reload claim again", () => {
+  const store: Record<symbol, unknown> = {};
+  assert.equal(claimOnce(store), true);
+  assert.equal(claimOnce(store), false);
+  assert.equal(store[LOADED_KEY], true);
+  release(store);
+  assert.equal(claimOnce(store), true);
+});
+
+test("crew command comes from CREW_BIN, else PATH", () => {
+  assert.equal(crewCommand({ CREW_BIN: "/opt/crew/bin/crew" }), "/opt/crew/bin/crew");
+  assert.equal(crewCommand({ CREW_BIN: "  " }), "crew");
+  assert.equal(crewCommand({}), "crew");
 });
