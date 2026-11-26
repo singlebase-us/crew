@@ -12,7 +12,7 @@ use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project;
 use crate::infra::secrets;
-use crate::launch::accept;
+use crate::launch::{accept, commander_prompt};
 use crate::memory::{self, INJECT_MAX_CHARS, MAX_ENTRIES, Memory, similar};
 use crate::staff::profile::Profile;
 use serde::Serialize;
@@ -87,11 +87,23 @@ pub fn hints(home: &CrewHome) -> Result<Vec<Hint>> {
         memory_hints(home, &staff, &mut hints);
         branch_hints(home, &staff, &mut hints);
     }
+    commander_prompt_hint(home, &mut hints);
     // hc 不可用（没装、core 没起）时跳过：这只是提示，不能让 lint 因为 hc 失败。
     if let Ok(instances) = live_instances(home) {
         acceptance_hints(home, &instances, &mut hints);
     }
     Ok(hints)
+}
+
+/// 直接 `pi --commander` 读的预渲染提示过期了（判据只在 [`commander_prompt::stale`] 一处）。
+fn commander_prompt_hint(home: &CrewHome, out: &mut Vec<Hint>) {
+    if let Some(message) = commander_prompt::stale_message(&commander_prompt::stale(home)) {
+        out.push(Hint::new(
+            relative(home, &commander_prompt::index_path(home)),
+            message,
+            commander_prompt::STALE_HINT,
+        ));
+    }
 }
 
 /// 交接里提到的分支已经不在项目仓库里（多半已合并删除），交接可能还指着旧分支。

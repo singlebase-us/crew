@@ -182,6 +182,15 @@ impl Memory {
             .collect()
     }
 
+    /// 不带项目渲染时可注入的条目（Commander 的预渲染提示，PLAN §4.20 第三步）：
+    /// 未过期、且没写 `project` 的。
+    pub fn for_injection_without_project(&self, today: NaiveDate) -> Vec<&Entry> {
+        self.entries
+            .iter()
+            .filter(|e| !e.expired(today) && e.project.is_none())
+            .collect()
+    }
+
     /// 额度用量，对全部条目计算（Q5），字数按注入成本算。
     pub fn quota(&self) -> Quota {
         Quota {

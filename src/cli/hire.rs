@@ -109,6 +109,12 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
             )?
         }
     };
+    // 招来的是 commander 时，直接 `pi --commander` 要读的预渲染提示现在就写好（PLAN §4.20 第三步）。
+    if let Ok(name) = StaffName::parse(&hired.profile.name) {
+        for warning in crew::launch::commander_prompt::refresh(&home, &name) {
+            eprintln!("{warning}");
+        }
+    }
     emit(&hired, args.json)
 }
 

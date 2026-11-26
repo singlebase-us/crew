@@ -8,6 +8,7 @@ mod hire;
 mod lint;
 mod mcp;
 mod mem;
+mod prompt;
 mod revive;
 mod run;
 mod serve;
@@ -116,6 +117,15 @@ enum Command {
         #[arg(long)]
         staff: Option<String>,
     },
+    /// List the pre-rendered Commander prompts that a direct pi --commander reads (--write renders them again)
+    Prompt {
+        /// Render the prompts of every staff member with role = "commander" again
+        #[arg(long)]
+        write: bool,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// After a machine / WSL restart, list staff whose hc terminals stopped and put them back on their old sessions
     Revive(revive::ReviveArgs),
     /// Start a staff member in a new hc terminal
@@ -142,6 +152,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Brief(args) => brief::run(args),
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
+        Command::Prompt { write, json } => prompt::run(write, json),
         Command::Revive(args) => {
             session::check_write("revive")?;
             revive::run(args)

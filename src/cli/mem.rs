@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
+use crew::launch::commander_prompt;
 use crew::memory::log::{self as memlog, Actor, Applied, Log};
 use crew::memory::search::{self as memsearch, Hit, Status};
 use crew::memory::similar::Candidate;
@@ -177,6 +178,7 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
             let who = actor(&home, "mem add")?;
             match memory::add(&home, &staff, &who, new, &not_same_as)? {
                 AddOutcome::Added(applied) => {
+                    rerender(&home, &staff);
                     report(&applied, format!("added memory {}", applied.id));
                     Ok(())
                 }
@@ -213,19 +215,29 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
             };
             let applied =
                 memory::update_if(&home, &staff, &actor(&home, "mem update")?, &id, edit)?;
+            rerender(&home, &staff);
             report(&applied, format!("updated memory {}", applied.id));
             Ok(())
         }
         MemAction::Retire { id } => {
             let applied = memory::retire(&home, &staff, &actor(&home, "mem retire")?, &id)?;
+            rerender(&home, &staff);
             report(&applied, format!("retired memory {}", applied.id));
             Ok(())
         }
         MemAction::Undo { op } => {
             let applied = memlog::undo(&home, &staff, &actor(&home, "mem undo")?, op.as_deref())?;
+            rerender(&home, &staff);
             report(&applied, format!("undone; memory {} restored", applied.id));
             Ok(())
         }
+    }
+}
+
+/// 写入成功后重渲染 Commander 的预渲染提示；失败只写 stderr，不改退出码（PLAN §4.20 第三步）。
+fn rerender(home: &CrewHome, staff: &StaffName) {
+    for warning in commander_prompt::refresh(home, staff) {
+        eprintln!("{warning}");
     }
 }
 

@@ -123,14 +123,34 @@ pub fn commander_entry(home: &CrewHome) -> PathBuf {
 /// 内容总与当前二进制一致，crew 升级后不留旧版。
 pub fn write_commander(home: &CrewHome) -> Result<PathBuf> {
     let dir = commander_dir(home);
-    fsutil::create_dir_all(&dir)?;
     // 铁律段先于入口写：入口出现时它要读的文件已就位。
-    let brief = teamup_brief(TEAMUP_SKILL)?;
-    fsutil::write_atomic(&dir.join(TEAMUP_BRIEF_FILE), brief.as_bytes())?;
+    write_teamup_brief(home)?;
     for (name, source) in COMMANDER_FILES {
         fsutil::write_atomic(&dir.join(name), source.as_bytes())?;
     }
     Ok(commander_entry(home))
+}
+
+/// 写 `<commander_dir>/teamup.md`（铁律段，原子替换），返回路径。上岗与 Commander 提示的预渲染
+/// （`launch::commander_prompt`）都调它，两边写出的内容一致。
+pub fn write_teamup_brief(home: &CrewHome) -> Result<PathBuf> {
+    let dir = commander_dir(home);
+    fsutil::create_dir_all(&dir)?;
+    let path = dir.join(TEAMUP_BRIEF_FILE);
+    fsutil::write_atomic(&path, teamup_brief(TEAMUP_SKILL)?.as_bytes())?;
+    Ok(path)
+}
+
+/// 编进二进制的 teamup 手册版本（`SKILL.md` 的 `version:` 行）。
+pub fn teamup_version() -> Option<&'static str> {
+    skill_version(TEAMUP_SKILL)
+}
+
+fn skill_version(skill: &str) -> Option<&str> {
+    skill
+        .lines()
+        .find_map(|l| l.strip_prefix("version:"))
+        .map(str::trim)
 }
 
 /// 注入 Commander 系统提示的铁律段：一行抬头（带手册版本，用户自装的 teamup 可能是别的版本）
@@ -143,11 +163,7 @@ fn teamup_brief(skill: &str) -> Result<String> {
              crew:teamup-brief markers and rebuild crew",
         )
     };
-    let version = skill
-        .lines()
-        .find_map(|l| l.strip_prefix("version:"))
-        .map(str::trim)
-        .ok_or_else(|| broken("has no version line"))?;
+    let version = skill_version(skill).ok_or_else(|| broken("has no version line"))?;
     let (_, rest) = skill
         .split_once(TEAMUP_BRIEF_BEGIN)
         .ok_or_else(|| broken("has no brief begin marker"))?;

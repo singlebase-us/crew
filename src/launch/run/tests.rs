@@ -154,3 +154,80 @@ fn launch_refuses_foreground_plan() {
     let plan = sample_plan("linux", Target::Foreground(sample_launch()));
     assert_eq!(launch(&plan).unwrap_err().exit_code(), 1);
 }
+
+/// 拼装只有一份：`run::plan` 给 agent 的系统提示，就是 `Sources::load` + `render` 的结果。
+#[test]
+fn sources_render_matches_plan_system_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = CrewHome::at(tmp.path().join("crew")).unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let staff = StaffName::parse("fe-dev").unwrap();
+    let paths = home.staff(&staff);
+    std::fs::create_dir_all(paths.handoffs_dir()).unwrap();
+    std::fs::write(
+        paths.profile_toml(),
+        "name = \"fe-dev\"\ntitle = \"FE\"\nagent = \"pi\"\nscope = \"global\"\n",
+    )
+    .unwrap();
+    std::fs::write(paths.profile_md(), "# fe-dev\n\nwrites the web UI\n").unwrap();
+    std::fs::write(
+        paths.memory_toml(),
+        "[[entry]]\nid = \"7a01\"\ntext = \"use pnpm\"\ncreated = 2026-11-20\n",
+    )
+    .unwrap();
+    let project = Project::detect(&repo).unwrap();
+    std::fs::write(
+        paths.handoff(project.key()).unwrap(),
+        format!(
+            "<!-- crew:project {} -->\n- done: A\n",
+            project.root().display()
+        ),
+    )
+    .unwrap();
+
+    let program = std::env::current_exe().unwrap();
+    let env = Environment {
+        path: Some("/usr/bin:/bin".into()),
+        hc_terminal_id: None,
+        user_home: Some(tmp.path().to_path_buf()),
+        crew_exe: PathBuf::from("/opt/crew/bin/crew"),
+        agent_overrides: HashMap::from([("CREW_PI", program.into_os_string())]),
+        today: NaiveDate::from_ymd_opt(2026, 11, 27),
+        os: "linux",
+        temp_dir: tmp.path().join("tmp"),
+    };
+    let req = Request {
+        staff: "fe-dev".to_owned(),
+        task: None,
+        cwd: repo.clone(),
+        report_to: None,
+        name: None,
+        dry_run: true,
+        resume: None,
+        labels: Vec::new(),
+    };
+    let plan = plan(&home, &req, &env, || Ok(Vec::new())).unwrap();
+    let Target::Foreground(launch) = plan.target else {
+        panic!("不带 --task 是前台交互");
+    };
+    let at = launch
+        .args
+        .iter()
+        .position(|a| a == "--append-system-prompt")
+        .unwrap();
+    let from_plan = &launch.args[at + 1];
+
+    let sources = Sources::load(&home, &staff, Some(&project), env.today.unwrap()).unwrap();
+    let rendered = sources
+        .render(&RenderVars {
+            instance: &plan.instance,
+            report_to: "",
+            crew: &env.crew_exe,
+            interactive: true,
+        })
+        .unwrap();
+    assert_eq!(from_plan, &rendered);
+    assert!(rendered.contains("- done: A"), "{rendered}");
+    assert!(rendered.contains("use pnpm"), "{rendered}");
+}

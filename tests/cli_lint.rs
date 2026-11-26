@@ -655,3 +655,29 @@ fn hints_memory_project_inside_worktree() {
     assert!(stderr.contains("is in the worktree"), "{stderr}");
     assert!(stderr.contains(&format!("--project {main}")), "{stderr}");
 }
+
+#[test]
+fn lint_warns_when_commander_prompt_is_stale() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.run(&["prompt", "--write"]).assert_code(0);
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert!(!out.stderr.contains("stale"), "{}", out.stderr);
+
+    let profile_md = sb.write_crew_file("staff/boss/PROFILE.md", "# boss\n");
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n");
+    assert!(
+        out.stderr.contains(&format!(
+            "note: cache/pi-commander/prompts/index.json: the pre-rendered Commander prompt is stale ({} appeared); hint: run crew prompt --write, then /reload in pi",
+            profile_md.display()
+        )),
+        "{}",
+        out.stderr
+    );
+}

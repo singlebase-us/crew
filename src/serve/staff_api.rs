@@ -7,7 +7,8 @@ use super::body::{
 };
 use super::reply::{MARKDOWN, Reply, method_not_allowed};
 use crate::error::{Error, Result};
-use crate::infra::home::StaffName;
+use crate::infra::home::{CrewHome, StaffName};
+use crate::launch::commander_prompt;
 use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{self as memlog, Actor, Log};
 use crate::memory::{self, AddOutcome, Edit, NewEntry};
@@ -42,6 +43,7 @@ impl Server {
                     ));
                 }
                 let target = manage::archive(home, &name)?;
+                rerender(home, &name);
                 Reply::json(
                     &json!({ "name": name.as_str(), "archived_to": target.display().to_string() }),
                 )
@@ -62,6 +64,7 @@ impl Server {
                 };
                 match memory::add(home, &name, &Actor::Human, new, &body.not_same_as)? {
                     AddOutcome::Added(applied) => {
+                        rerender(home, &name);
                         Ok(Reply::json(&view::applied_json(&applied)?)?.status(201))
                     }
                     // 409 有两种：版本冲突（conflict: true）和这里的“与已有条目相似”。
@@ -97,6 +100,7 @@ impl Server {
             (Post, ["memory", "undo"]) => {
                 let body: UndoBody = parse_body(req.body)?;
                 let applied = memlog::undo(home, &name, &Actor::Human, body.op.as_deref())?;
+                rerender(home, &name);
                 Reply::json(&view::applied_json(&applied)?)
             }
             (Put, ["memory", id]) => {
@@ -114,11 +118,13 @@ impl Server {
                     base: Some(body.base),
                 };
                 let applied = memory::update_if(home, &name, &Actor::Human, id, edit)?;
+                rerender(home, &name);
                 Reply::json(&view::applied_json(&applied)?)
             }
             (Delete, ["memory", id]) => {
                 let body: BaseBody = parse_body(req.body)?;
                 let applied = memory::retire_if(home, &name, &Actor::Human, id, Some(&body.base))?;
+                rerender(home, &name);
                 Reply::json(&view::applied_json(&applied)?)
             }
             (Get, ["docs", "profile"]) => {
@@ -137,6 +143,7 @@ impl Server {
                 let expected = require_if_match(req)?;
                 let body: TextBody = parse_body(req.body)?;
                 let etag = manage::save_profile_md(home, &name, &body.text, &expected)?;
+                rerender(home, &name);
                 Ok(
                     Reply::json(&json!({ "version": etag, "chars": body.text.chars().count() }))?
                         .etag(&etag),
@@ -209,7 +216,9 @@ impl Server {
             mcp: body.mcp,
             args: body.args,
         };
+        let name = spec.name.clone();
         let hired = manage::hire_checked(&self.home, spec)?;
+        rerender(&self.home, &name);
         Ok(Reply::json(&view::hired_json(&hired))?.status(201))
     }
 
@@ -228,6 +237,7 @@ impl Server {
             args: body.args,
         };
         let profile = manage::edit_profile(&self.home, &name, edit, &expected)?;
+        rerender(&self.home, &name);
         // 改完后员工可能已不在当前项目可用（改了 scope / projects），详情照样按新 profile 返回。
         let updated = staff::Available {
             profile,
@@ -252,5 +262,12 @@ impl Server {
             map.insert("version".to_owned(), Value::String(etag.clone()));
         }
         Ok(Reply::json(&value)?.etag(&etag))
+    }
+}
+
+/// 写入成功后重渲染 Commander 的预渲染提示（PLAN §4.20 第三步）；失败只写 stderr，响应照常。
+fn rerender(home: &CrewHome, name: &StaffName) {
+    for warning in commander_prompt::refresh(home, name) {
+        eprintln!("{warning}");
     }
 }

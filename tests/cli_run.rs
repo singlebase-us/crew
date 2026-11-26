@@ -6,7 +6,7 @@ mod common;
 use common::Sandbox;
 use crew::agent::codex::toml_basic_string;
 use crew::infra::project::{Project, project_key};
-use crew::launch::prompt::{self, Input, Vars};
+use crew::launch::prompt::{self, Input, PartVars, Parts, Vars};
 use crew::launch::promptfile::FileName;
 use crew::memory::Memory;
 use std::path::PathBuf;
@@ -149,12 +149,41 @@ fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
 /// pi、claude 的系统提示参数值。unix 上是原文；原生 Windows 上是提示文件路径（PLAN §3.6），
 /// 同时断言文件内容与期望的系统提示逐字节相同。
 fn prompt_arg(sb: &Sandbox, instance: &str, interactive: bool) -> String {
-    let system = system_for(sb, instance, interactive);
+    prompt_arg_for(sb, instance, &system_for(sb, instance, interactive))
+}
+
+/// 同 [`prompt_arg`]，系统提示由调用方给出。
+fn prompt_arg_for(sb: &Sandbox, instance: &str, system: &str) -> String {
     if cfg!(windows) {
-        windows_prompt_path(sb, instance, &system)
+        windows_prompt_path(sb, instance, system)
     } else {
-        system
+        system.to_owned()
     }
+}
+
+/// Commander 的期望系统提示：没有「成员规程」和「本次会话」，只有档案、记忆、交接
+/// （PLAN §4.20 第三步）；交互与否结果相同。
+fn commander_system_prompt(sb: &Sandbox) -> String {
+    let crew_exe = common::canonical(&common::crew_bin());
+    let project = Project::new(sb.repo(), sb.repo());
+    prompt::system_prompt_parts(&Parts {
+        protocol: None,
+        vars: PartVars {
+            staff: "fe-dev",
+            title: "前端工程师",
+            instance: "fe-dev-repo",
+            project_root: Some(sb.repo()),
+            report_to: REPORT_TO,
+            crew: &crew_exe,
+        },
+        profile_md: PROFILE_MD,
+        memory: &Memory::default(),
+        today: chrono_today(),
+        project: Some(&project),
+        handoff: None,
+        interactive: false,
+    })
+    .unwrap()
 }
 
 /// claude 的系统提示参数名（原生 Windows 上读文件）。
@@ -397,11 +426,13 @@ fn commander_pi_loads_embedded_commander_extension() {
     crew(&sb, &[]).assert_code(0);
     let calls = hc_calls(&sb);
     let id = session_of(&calls[1]);
+    let system = commander_system_prompt(&sb);
+    assert!(!system.contains("## 成员规程"), "{system}");
     assert_eq!(
         calls,
         [
             ls_call(),
-            with_commander(&sb, expected_pi(&sb, "fe-dev-repo", &id))
+            with_commander(&sb, expected_pi_with(&sb, "fe-dev-repo", &id, &system))
         ]
     );
     // 写出的文件就是编进二进制的扩展源码。
@@ -428,6 +459,21 @@ fn commander_pi_loads_embedded_commander_extension() {
     assert!(brief.contains("\n## 铁律\n"), "{brief}");
 }
 
+/// claude / codex 的 Commander 不写 pi 扩展；预渲染的提示照写（PLAN §4.20 第三步：任何 agent 的
+/// `crew run` 都刷新，直接 `pi --commander` 读的是同一份）。
+fn assert_no_commander_extension(sb: &Sandbox) {
+    for name in ["index.ts", "commander.ts"] {
+        assert!(!commander_dir(sb).join(name).exists(), "{name}");
+    }
+    assert!(
+        commander_dir(sb)
+            .join("prompts")
+            .join("fe-dev")
+            .join("_.md")
+            .is_file()
+    );
+}
+
 #[test]
 fn commander_role_leaves_claude_and_codex_argv_unchanged() {
     let sb = commander_sandbox("claude");
@@ -435,13 +481,18 @@ fn commander_role_leaves_claude_and_codex_argv_unchanged() {
     crew(&sb, &[]).assert_code(0);
     let calls = hc_calls(&sb);
     let id = session_of(&calls[1]);
-    assert_eq!(calls, [ls_call(), expected_claude(&sb, &id)]);
-    assert!(!commander_dir(&sb).exists());
+    let system = commander_system_prompt(&sb);
+    assert_eq!(calls, [ls_call(), expected_claude_with(&sb, &id, &system)]);
+    assert_no_commander_extension(&sb);
 
     let sb = commander_sandbox("codex");
     crew(&sb, &[]).assert_code(0);
-    assert_eq!(hc_calls(&sb), [ls_call(), expected_codex(&sb)]);
-    assert!(!commander_dir(&sb).exists());
+    let system = commander_system_prompt(&sb);
+    assert_eq!(
+        hc_calls(&sb),
+        [ls_call(), expected_codex_with(&sb, &system)]
+    );
+    assert_no_commander_extension(&sb);
 }
 
 fn claude_plugin(sb: &Sandbox) -> PathBuf {
@@ -453,6 +504,11 @@ fn claude_plugin(sb: &Sandbox) -> PathBuf {
 
 /// claude 派活的完整 argv（带一个固定 skill）。
 fn expected_claude(sb: &Sandbox, id: &str) -> Vec<String> {
+    expected_claude_with(sb, id, &system_for(sb, "fe-dev-repo", false))
+}
+
+/// 同 [`expected_claude`]，系统提示由调用方给出。
+fn expected_claude_with(sb: &Sandbox, id: &str, system: &str) -> Vec<String> {
     let plugin = claude_plugin(sb);
     let mut expected = hc_head(sb, "fe-dev-repo", Some(id));
     expected.extend([
@@ -460,7 +516,7 @@ fn expected_claude(sb: &Sandbox, id: &str) -> Vec<String> {
         "--session-id".to_owned(),
         id.to_owned(),
         claude_prompt_flag().to_owned(),
-        prompt_arg(sb, "fe-dev-repo", false),
+        prompt_arg_for(sb, "fe-dev-repo", system),
         "--plugin-dir".to_owned(),
         plugin.display().to_string(),
         "--mcp-config".to_owned(),
@@ -504,14 +560,16 @@ fn claude_argv() {
 
 /// codex 派活的完整 argv。
 fn expected_codex(sb: &Sandbox) -> Vec<String> {
+    expected_codex_with(sb, &expected_system(sb, "fe-dev-repo"))
+}
+
+/// 同 [`expected_codex`]，系统提示由调用方给出。
+fn expected_codex_with(sb: &Sandbox, system: &str) -> Vec<String> {
     let mut expected = hc_head(sb, "fe-dev-repo", None);
     expected.extend([
         fake_agent().display().to_string(),
         "-c".to_owned(),
-        format!(
-            "developer_instructions={}",
-            toml_basic_string(&expected_system(sb, "fe-dev-repo"))
-        ),
+        format!("developer_instructions={}", toml_basic_string(system)),
         "-c".to_owned(),
         format!(
             "mcp_servers.crew.command={}",
@@ -746,6 +804,11 @@ fn worktree_cwd_shares_project_key() {
 
 /// 前台交互模式里 crew exec 成的完整 argv（pi，无 model、无 skill）。
 fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
+    expected_interactive_pi_with(sb, &prompt_arg(sb, "fe-dev-repo", true))
+}
+
+/// 同 [`expected_interactive_pi`]，系统提示参数（unix 上是原文）由调用方给出。
+fn expected_interactive_pi_with(sb: &Sandbox, prompt: &str) -> Vec<String> {
     vec![
         "/usr/bin/env".into(),
         format!("PATH={}", std::env::var("PATH").unwrap()),
@@ -754,7 +817,7 @@ fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
         "PI_PROGRAM_STATUS=1".into(),
         fake_agent().display().to_string(),
         "--append-system-prompt".into(),
-        prompt_arg(sb, "fe-dev-repo", true),
+        prompt.to_owned(),
         "-e".into(),
         pi_extension(sb),
     ]
@@ -817,7 +880,10 @@ fn interactive_commander_loads_commander_extension() {
     sb.set_env("FAKE_AGENT_NO_WAIT", "1");
     sb.set_env("HC_TERMINAL_ID", "t-self");
     sb.run(&["run", "fe-dev"]).assert_code(0);
-    let expected = with_commander(&sb, expected_interactive_pi(&sb));
+    let system = commander_system_prompt(&sb);
+    assert!(!system.contains("## 本次会话"), "{system}");
+    let prompt = prompt_arg_for(&sb, "fe-dev-repo", &system);
+    let expected = with_commander(&sb, expected_interactive_pi_with(&sb, &prompt));
     let program = expected
         .iter()
         .position(|a| *a == fake_agent().display().to_string())

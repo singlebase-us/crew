@@ -75,6 +75,63 @@ pub struct Input<'a> {
     pub interactive: bool,
 }
 
+impl<'a> Input<'a> {
+    fn parts(&self) -> Parts<'a> {
+        Parts {
+            protocol: Some(self.protocol),
+            vars: PartVars {
+                staff: self.vars.staff,
+                title: self.vars.title,
+                instance: self.vars.instance,
+                project_root: Some(self.vars.project_root),
+                report_to: self.vars.report_to,
+                crew: self.vars.crew,
+            },
+            profile_md: self.profile_md,
+            memory: self.memory,
+            today: self.today,
+            project: Some(self.project),
+            handoff: self.handoff,
+            interactive: self.interactive,
+        }
+    }
+}
+
+/// 规程模板变量（[`Parts`] 用）：`project_root` 可以没有。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartVars<'a> {
+    pub staff: &'a str,
+    pub title: &'a str,
+    pub instance: &'a str,
+    /// 不带项目渲染时为 `None`；这时模板不能用 `{project_root}`。
+    pub project_root: Option<&'a Path>,
+    pub report_to: &'a str,
+    /// crew 二进制的绝对路径（`std::env::current_exe()`），不依赖 PATH 查找。
+    pub crew: &'a Path,
+}
+
+/// 组装系统提示的输入，项目可以没有（Commander 的预渲染提示，PLAN §4.20 第三步）。
+/// 一般调用方用 [`Input`]。
+#[derive(Debug, Clone)]
+pub struct Parts<'a> {
+    /// 规程模板原文（[`load_protocol`] 的结果）。`None`：Commander 的提示，不放「成员规程」和
+    /// 「本次会话」两段（Commander 的规则只在 teamup 手册一处，DESIGN 第 22 条）。
+    pub protocol: Option<&'a str>,
+    pub vars: PartVars<'a>,
+    /// PROFILE.md 原文；员工没有档案时传空字符串。
+    pub profile_md: &'a str,
+    /// 全部记忆；按 `today` 与 `project` 过滤后只注入可注入的条目。
+    pub memory: &'a Memory,
+    pub today: NaiveDate,
+    /// 不带项目渲染（Commander 的预渲染提示）时为 `None`：记忆只取没写 `project` 的条目。
+    pub project: Option<&'a Project>,
+    /// 已按项目校验过的交接（`handoff::load` 的结果）。
+    pub handoff: Option<&'a Handoff>,
+    /// 前台交互模式（`crew run` 不带 `--task`）：加「本次会话」段，`{report_to}` 渲染成
+    /// [`INTERACTIVE_REPORT_TO`]，`vars.report_to` 被忽略。
+    pub interactive: bool,
+}
+
 /// 读取规程模板：`<CREW_HOME>/protocol.md` 存在就用它，否则用内置模板。
 pub fn load_protocol(home: &CrewHome) -> Result<String> {
     let path = home.protocol_md();
@@ -103,36 +160,44 @@ pub fn unknown_placeholders(template: &str) -> Vec<String> {
 }
 
 /// 组装系统提示。段顺序固定：成员规程 →（交互模式）本次会话 → 你的档案 → 你的记忆 →
-/// 上次交接（没有就省略）。
+/// 上次交接（没有就省略）。[`Parts::protocol`] 为 `None` 时没有前两段。
 pub fn system_prompt(input: &Input) -> Result<String> {
+    system_prompt_parts(&input.parts())
+}
+
+/// 同 [`system_prompt`]，项目可以没有：记忆只取没写 `project` 的条目；规程用到
+/// `{project_root}` 时报错。
+pub fn system_prompt_parts(input: &Parts) -> Result<String> {
     let vars = if input.interactive {
-        Vars {
+        PartVars {
             report_to: INTERACTIVE_REPORT_TO,
             ..input.vars.clone()
         }
     } else {
         input.vars.clone()
     };
-    let protocol = demote_headings(&render(input.protocol, &vars)?);
     let profile = match input.profile_md.trim() {
         "" => "（暂无档案）".to_owned(),
         text => demote_headings(text),
     };
     let (memory, memory_chars) = memory_section(input);
 
-    let mut sections = vec![Section::new(
-        "成员规程",
-        "## 成员规程".to_owned(),
-        protocol,
-        PROTOCOL_MAX_CHARS,
-    )];
-    if input.interactive {
+    let mut sections = Vec::new();
+    if let Some(template) = input.protocol {
         sections.push(Section::new(
-            "本次会话",
-            "## 本次会话".to_owned(),
-            INTERACTIVE_SESSION.to_owned(),
+            "成员规程",
+            "## 成员规程".to_owned(),
+            demote_headings(&render(template, &vars)?),
             PROTOCOL_MAX_CHARS,
         ));
+        if input.interactive {
+            sections.push(Section::new(
+                "本次会话",
+                "## 本次会话".to_owned(),
+                INTERACTIVE_SESSION.to_owned(),
+                PROTOCOL_MAX_CHARS,
+            ));
+        }
     }
     sections.extend([
         Section::new(
@@ -296,7 +361,7 @@ impl Section {
     }
 }
 
-fn section_hint(name: &str, input: &Input) -> String {
+fn section_hint(name: &str, input: &Parts) -> String {
     let staff = input.vars.staff;
     match name {
         "成员规程" => {
@@ -319,8 +384,11 @@ pub const MEMORY_INDEX_HEADING: &str =
 /// 每条 `- [id] 正文`，置顶加标注），再是「索引」组（每条 `- [id] 标题`）；组内按文件顺序，
 /// 空组省略小标题。返回正文和注入成本（[`crate::memory::Entry::inject_chars`] 之和，
 /// 小标题与 `- [id] ` 前缀不计，与额度同一口径）。
-fn memory_section(input: &Input) -> (String, usize) {
-    let entries = input.memory.for_injection(input.today, input.project);
+fn memory_section(input: &Parts) -> (String, usize) {
+    let entries = match input.project {
+        Some(project) => input.memory.for_injection(input.today, project),
+        None => input.memory.for_injection_without_project(input.today),
+    };
     if entries.is_empty() {
         return ("（暂无记忆）".to_owned(), 0);
     }
@@ -351,7 +419,7 @@ fn memory_section(input: &Input) -> (String, usize) {
 }
 
 /// 单遍替换占位符：变量值里的 `{…}` 不会被再次展开；遇到未知占位符报错。
-fn render(template: &str, vars: &Vars) -> Result<String> {
+fn render(template: &str, vars: &PartVars) -> Result<String> {
     let unknown = unknown_placeholders(template);
     if !unknown.is_empty() {
         let names = unknown
@@ -367,7 +435,16 @@ fn render(template: &str, vars: &Vars) -> Result<String> {
             ),
         ));
     }
-    let root = vars.project_root.display().to_string();
+    if vars.project_root.is_none() && placeholders(template).any(|n| n == "project_root") {
+        return Err(Error::invalid(
+            "the member protocol uses {project_root}, but this system prompt is rendered without a project",
+            "render it inside a project, or drop {project_root} from <CREW_HOME>/protocol.md",
+        ));
+    }
+    let root = vars
+        .project_root
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
     let crew = vars.crew.display().to_string();
     let mut out = String::with_capacity(template.len() + 256);
     let mut rest = template;
