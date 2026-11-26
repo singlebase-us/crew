@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=deb5fda9c11d source-commit=0babb2d -->
+<!-- i18n: source=README.zh-CN.md source-sha256=e9483d55c2e4 source-commit=29db992 -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -10,9 +10,9 @@
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-crew turns the coding agents herdr<!-- link: public herdr URL pending from the user --> starts into staff members: each one has a profile and its own memory, comes on duty with the last handoff from this project, and is reattached to its original session after a machine restart. The command line, MCP and the local web page are one program. The data is plain files under `~/.crew`: no account, no resident service, nothing put in the project repository.
+crew turns the coding agents herdr<!-- link: public herdr URL pending from the user --> starts into staff members, each with a profile, a memory, and the handoff it left in this project.
 
-`0.0.1` early release: commands and `--json` structures may still change · needs herdr-core (`hc`) · Linux / Windows / WSL2 (macOS not measured yet)
+One program, plain files in `~/.crew`, nothing added to your repo.
 
 Everything is done in one of three places:
 
