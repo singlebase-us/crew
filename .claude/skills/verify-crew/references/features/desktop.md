@@ -9,7 +9,7 @@
 - `desk-install` `setup.exe /S /D=<目录>`：exit 0；目录里有 `crew-desktop.exe`、`crew.exe`、`WebView2Loader.dll`、`uninstall.exe`；开始菜单 `crew.lnk`；HKCU 卸载项 `dev.herdrcrew.desktop`。
 - `desk-chooser` 全新配置打开：只有运行位置与「启动」，「高级」折叠。
 - `desk-native` 本机模式不填路径点「启动」→ 员工页；stderr `使用 …\crew.exe（Bundled）`。
-- `desk-reopen` 有保存的选择时再次打开直接进员工页。
+- `desk-reopen` 有保存的选择时再次打开直接进员工页：整个过程只出现员工窗口（WSL 标题 `crew (WSL: <发行版>)`），选择页窗口不出现；启动超过约 1 秒时才出现只有「正在启动…」的窗口；启动失败时出现带错误的选择页。
 - `desk-wsl-detect` WSL 模式不填路径 → 探测到 crew-rs 进员工页（stderr `（Detected）`，再开为 `（Cached）`）。
 - `desk-wsl-missing` 发行版里没有可用 crew-rs → 「在 <发行版> 里没有找到 crew-rs」+ 安装提示 + 被排除的候选及原因，「高级」自动展开；缓存失效时清空 `found` 并重新探测。
 - `desk-no-orphan` 正常关窗与 `taskkill /F` 强杀外壳后，`crew.exe` / `wsl.exe` / Linux 侧 `crew serve` 都在 1 秒内消失（依赖 `serve.md` 的 `--exit-on-stdin-close`）。
@@ -35,6 +35,7 @@ Preconditions:
 - `desk-install` → `PS install.ps1` → 打印 `setup exit=0`、四个文件、`lnk target`、卸载项字段。
 - `desk-chooser` / `desk-native` → `PS run.ps1 -Tag n1`，`PS shot.ps1 -Title crew -Out <png>` 截选择页，`PS ui.ps1 -Name 启动` 点按钮（UI Automation 的 InvokePattern，不抢焦点），再截员工页；`%TEMP%\crew-accept\err-n1.txt` 里有 `（Bundled）`。`PS ui.ps1 -List` 可列出窗口内所有控件名。
 - `desk-reopen` → 关窗后再 `PS run.ps1 -Tag n2` → 截图直接是员工页。
+- `desk-reopen` 的窗口顺序 → `PS watch.ps1 -Tag r1 [-Mode wsl] -Seconds 6 -ShotAt 3000`：自己启动外壳、每约 15 ms 记录它的顶层窗口（标题 / 可见 / 类名）变化到 `watch-r1.txt`，按 `-ShotAt`（毫秒，逗号分隔）给可见的 `Tauri Window` 截图，结束时强杀外壳、stderr 写 `err-r1.txt`。有保存的选择时，日志里应只出现一个 `class=Tauri Window`（员工窗口）；本机模式标题同为 `crew`，靠截图区分。
 - `desk-wsl-detect` / `desk-wsl-missing` → `PS run.ps1 -Tag w1 -Mode wsl`；要制造「找到」就临时放一个 crew-rs 到 `~/.local/bin/crew`（先确认原本不存在，测完删除），要制造「找不到」就保证 PATH 与常见目录里没有带 `serve` 的 crew。
 - `desk-no-orphan` → `PS procs.ps1` 记录进程 → `taskkill.exe /F /PID <crew-desktop pid>`（或 `PS shot.ps1 -Title crew -Close` 正常关窗）→ 1 秒后再 `PS procs.ps1` 只剩 `--end--`；WSL 模式再在 Linux 侧 `ps -eo pid,args | grep '[s]erve --port 0'`。
 - `desk-busy` / `desk-uninstall` → app 开着时 `PS install.ps1` 应得 `setup exit=2`；关掉后 `PS uninstall.ps1` → 三个 `exists: False`。
