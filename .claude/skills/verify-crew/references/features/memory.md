@@ -42,7 +42,7 @@ Preconditions:
 - **CLI 的 `mem add` 必须带 `--title`**，没有就是用法错误（exit 2）。
 - **`mem add` 的 id 在 stderr**：`crew: added memory 154d (op …)` 走 stderr，stdout 只有 op id。脚本里要 id 就解析 stderr，或用 `mem list --json`。
 - **`mem add` 没有 `--json`**，只有 `list`/`show`/`log` 有；要结构化结果就事后读 `list --json`。
-- **CLI 的相似拒绝**：stderr 是 `crew: memory not added: these entries look like the same thing`，下面每行一个候选 `[id] 标题 (分数)`，exit 1；确认是另一件事就对每个候选各写一次 `--not-same-as <id>` 重新 add。提示行写成 `--not-same-as e0fa 8e1e`（一个参数跟多个 id），照抄会 exit 2（`unexpected argument`），这是已知的 CLI 缺陷，不是验证步骤错了。
+- **CLI 的相似拒绝**：stderr 是 `crew: memory not added: these entries look like the same thing`，下面每行一个候选 `[id] 标题 (分数)`，exit 1；确认是另一件事就对每个候选各写一次 `--not-same-as <id>` 重新 add。提示行把每个 id 各写成一个参数（`--not-same-as e0fa --not-same-as 8e1e`），照抄就能跑。
 - **相似和超限都是 409**：浏览器把每个非 2xx 记成 console error，所以走过相似 / 超限步骤后 `web console` 里每次拒绝各有一条 `response 409 …/memory` 和 `Failed to load resource … 409`，这是预期的；要采「console 为 `[]`」的证据就在这些步骤之前采，或 `web stop` / `web start` 重开后再采。
 - **服务端的拒绝原文是英文**（DESIGN 第 21 条），中文界面里 `#mem-msg` 显示的也是英文原文加 `提示：`，例如 `title of memory <id> is 61 characters, over the limit of 60` / `提示：shorten the title …`；正文超限是 `memory is N characters, over the per-entry limit of 800`，没有标题的旧条目是 `… has no title, over the limit of 300`。这些是 `mem-limits` 的正向行为，不是缺陷。
 - 标题框和正文框的选择器靠 `aria-label`（`标题`）和 `textarea`，不靠 placeholder；切到英文后 `aria-label` 是 `Memory title`。
