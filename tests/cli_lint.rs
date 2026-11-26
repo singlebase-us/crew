@@ -474,7 +474,7 @@ fn hints_near_duplicate_entries() {
     let out = sb.run(&["lint"]);
     let stderr = assert_hint(&out);
     assert!(
-        stderr.contains("memory 0001 and 0002 have the same text"),
+        stderr.contains("memory 0001 and 0002 look like the same thing (similarity 1.00)"),
         "{stderr}"
     );
 }
@@ -494,7 +494,7 @@ fn hints_entry_contained_in_another() {
     let out = sb.run(&["lint"]);
     let stderr = assert_hint(&out);
     assert!(
-        stderr.contains("memory 0001 is contained in memory 0002"),
+        stderr.contains("memory 0001 and 0002 look like the same thing"),
         "{stderr}"
     );
 }

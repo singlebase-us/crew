@@ -27,6 +27,7 @@ pub fn add(home: &CrewHome, staff: &StaffName, actor: &Actor, new: NewEntry) -> 
             before: None,
             after: Some(Entry {
                 id,
+                title: None,
                 text: new.text.trim().to_owned(),
                 project: new.project.filter(|p| !p.is_empty()),
                 source: new.source.filter(|s| !s.is_empty()),

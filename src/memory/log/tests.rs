@@ -320,3 +320,85 @@ fn actor_from_crew_staff() {
     assert!(err.hint().contains("CREW_STAFF"));
     assert_eq!(Actor::Human.label(), "human");
 }
+
+#[test]
+fn old_record_without_title_still_undoes() {
+    // MI0 之前写的日志行没有 title 字段：照常解析，undo 把 text 换回 before。
+    let f = Fixture::new();
+    let mut memory = Memory::default();
+    memory.entries.push(Entry {
+        id: "0a1b".to_owned(),
+        title: None,
+        text: "改过".to_owned(),
+        project: None,
+        source: None,
+        created: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+        until: None,
+        pinned: false,
+    });
+    fsutil::write_atomic(
+        &f.paths().memory_toml(),
+        memory.to_toml().unwrap().as_bytes(),
+    )
+    .unwrap();
+    let line = r#"{"op":"20261120-120000-0a1b","ts":"2026-11-20T12:00:00+08:00","by":"human","action":"update","id":"0a1b","before":{"id":"0a1b","text":"原文","project":null,"source":null,"created":"2026-11-20","until":null,"pinned":false},"after":{"id":"0a1b","text":"改过","project":null,"source":null,"created":"2026-11-20","until":null,"pinned":false},"undo_of":null}"#;
+    fsutil::append_line(&f.paths().memory_log(), line).unwrap();
+
+    undo(&f.home, &f.staff, &Actor::Human, None).unwrap();
+    assert_eq!(f.memory().entries[0].text, "原文");
+    assert_eq!(f.memory().entries[0].title, None);
+    assert_eq!(f.log().bad_lines, [] as [usize; 0]);
+}
+
+#[test]
+fn title_change_undo_restores_previous_title() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let id = f.add(&human, "正文").unwrap().id;
+    let mut before = f.memory().get(&id).unwrap().clone();
+    before.title = Some("旧标题".to_owned());
+    let mut after = before.clone();
+    after.title = Some("新标题".to_owned());
+    let memory = Memory {
+        entries: vec![after.clone()],
+    };
+    fsutil::write_atomic(
+        &f.paths().memory_toml(),
+        memory.to_toml().unwrap().as_bytes(),
+    )
+    .unwrap();
+    let record = Record {
+        op: "20261122-000000-0a1b".to_owned(),
+        ts: "2026-11-22T00:00:00+08:00".to_owned(),
+        by: "human".to_owned(),
+        action: Action::Update,
+        id: id.clone(),
+        before: Some(before.clone()),
+        after: Some(after.clone()),
+        undo_of: None,
+    };
+    fsutil::append_line(
+        &f.paths().memory_log(),
+        &serde_json::to_string(&record).unwrap(),
+    )
+    .unwrap();
+
+    let undone = undo(&f.home, &f.staff, &human, None).unwrap();
+    assert_eq!(
+        f.memory().get(&id).unwrap().title.as_deref(),
+        Some("旧标题")
+    );
+    assert_eq!(
+        undone.entry.as_ref().unwrap().title.as_deref(),
+        Some("旧标题")
+    );
+    let last = f.log().records.last().unwrap().clone();
+    assert_eq!(
+        last.before.as_ref().unwrap().title.as_deref(),
+        Some("新标题")
+    );
+    assert_eq!(
+        last.after.as_ref().unwrap().title.as_deref(),
+        Some("旧标题")
+    );
+}

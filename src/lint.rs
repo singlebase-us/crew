@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project;
 use crate::infra::secrets;
-use crate::memory::{self, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS};
+use crate::memory::{self, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS, similar};
 use crate::staff::profile::Profile;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -97,43 +97,17 @@ fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
     let address = relative(home, &path);
     let today = memory::today();
 
-    let forms: Vec<String> = memory
-        .entries
-        .iter()
-        .map(|entry| normalize(&entry.text))
-        .collect();
-    for (i, a) in memory.entries.iter().enumerate() {
-        for (j, b) in memory.entries.iter().enumerate().skip(i + 1) {
-            let (x, y) = (&forms[i], &forms[j]);
-            if x.is_empty() || y.is_empty() {
-                continue;
-            }
-            let same = x == y;
-            let (x_chars, y_chars) = (x.chars().count(), y.chars().count());
-            let (shorter, longer) = if x_chars <= y_chars { (x, y) } else { (y, x) };
-            // 包含关系不算重复，除非短的那条也有长的那条一半以上的字数：
-            // 更短的多半只是提到同一个词，不是同一件事。
-            let overlap = longer.contains(shorter.as_str())
-                && shorter.chars().count() * 2 >= longer.chars().count();
-            if !same && !overlap {
-                continue;
-            }
-            let message = if same {
-                format!(
-                    "memory {} and {} have the same text after normalization",
-                    a.id, b.id
-                )
-            } else if x_chars <= y_chars {
-                format!("memory {} is contained in memory {}", a.id, b.id)
-            } else {
-                format!("memory {} is contained in memory {}", b.id, a.id)
-            };
-            out.push(Hint::new(
-                address.clone(),
-                message,
-                format!("keep one of them and retire the rest with crew mem {staff} retire <id>"),
-            ));
-        }
+    let texts: Vec<String> = memory.entries.iter().map(similar::compare_text).collect();
+    let docs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    for (i, j, score) in similar::near_duplicates(&docs, similar::LINT_THRESHOLD) {
+        out.push(Hint::new(
+            address.clone(),
+            format!(
+                "memory {} and {} look like the same thing (similarity {score:.2})",
+                memory.entries[i].id, memory.entries[j].id
+            ),
+            format!("keep one of them and retire the rest with crew mem {staff} retire <id>"),
+        ));
     }
 
     for entry in &memory.entries {
@@ -203,14 +177,6 @@ fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
             ));
         }
     }
-}
-
-/// 规范化：去掉空白和标点、按 Unicode 小写，用来判断两条记忆是不是在说同一件事。
-fn normalize(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 /// 检查整个数据目录。文件级问题放进返回值，只有连目录都读不了时才返回 `Err`。

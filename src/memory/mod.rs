@@ -10,6 +10,7 @@
 pub mod log;
 mod ops;
 pub mod search;
+pub mod similar;
 
 pub use ops::{NewEntry, add, retire, retire_if, update, update_if};
 
@@ -33,6 +34,13 @@ pub const MAX_ENTRIES: usize = 40;
 pub struct Entry {
     /// 4 位小写 hex，同一员工内唯一。
     pub id: String,
+    /// 旧条目没有标题，`None` 时不落盘；读写都认，但还没有写入入口（PLAN §4.19）。
+    #[serde(
+        default,
+        deserialize_with = "empty_str_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
     pub text: String,
     /// 只在该项目路径下注入（规则同 profile 的 `projects`）；`None` 表示所有项目。
     #[serde(

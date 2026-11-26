@@ -67,10 +67,13 @@ pub enum Action {
 }
 
 /// 日志里的条目快照。日期写成 `YYYY-MM-DD` 字符串（JSON 没有日期类型），所有字段都写出。
+/// `title` 是后加的字段：旧日志行没有它，读取时按 `null` 处理，undo 照常可用。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     id: String,
+    #[serde(default)]
+    title: Option<String>,
     text: String,
     project: Option<String>,
     source: Option<String>,
@@ -85,6 +88,7 @@ impl From<Entry> for Snapshot {
     fn from(e: Entry) -> Self {
         Snapshot {
             id: e.id,
+            title: e.title,
             text: e.text,
             project: e.project,
             source: e.source,
@@ -99,6 +103,7 @@ impl From<Snapshot> for Entry {
     fn from(s: Snapshot) -> Self {
         Entry {
             id: s.id,
+            title: s.title,
             text: s.text,
             project: s.project,
             source: s.source,

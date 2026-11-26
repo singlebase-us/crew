@@ -9,6 +9,7 @@ fn date(s: &str) -> NaiveDate {
 fn entry(id: &str, text: &str) -> Entry {
     Entry {
         id: id.to_owned(),
+        title: None,
         text: text.to_owned(),
         project: None,
         source: None,
