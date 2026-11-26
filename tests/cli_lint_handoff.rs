@@ -34,6 +34,11 @@ fn save_handoff(sb: &Sandbox, text: &str) {
 
 /// 假 hc：`ls` 列出 t7，`get t7` 给出这些 label。
 fn live_instance(sb: &mut Sandbox, accepted_at: &str, report: &Path) {
+    live_instance_argv(sb, accepted_at, report, serde_json::json!([]));
+}
+
+/// 同 [`live_instance`]，`argv` 是 `hc get` 里终端的启动命令。
+fn live_instance_argv(sb: &mut Sandbox, accepted_at: &str, report: &Path, argv: serde_json::Value) {
     sb.set_env(
         "FAKE_HC_LS_REPLY",
         serde_json::json!({ "terminals": [{ "address": "t7", "name": "fe-dev-repo" }] })
@@ -42,6 +47,7 @@ fn live_instance(sb: &mut Sandbox, accepted_at: &str, report: &Path) {
     let dir = sb.root().join("hc-get");
     let reply = serde_json::json!({
         "address": "t7",
+        "argv": argv,
         "cwd": sb.repo().display().to_string(),
         "labels": {
             "crew": "1",
@@ -139,4 +145,43 @@ fn hc_failure_does_not_break_lint() {
     let mut sb = setup();
     sb.set_env("FAKE_HC_EXIT", "1");
     assert_eq!(lint_notes(&sb).stderr, "");
+}
+
+#[test]
+fn instances_of_another_crew_home_are_not_hinted() {
+    let mut sb = setup();
+    let report = sb.root().join("report.md");
+    write_file(&report, "结论: PASS\n未验证项: 无\n\n## 交接\n做完 A。\n");
+    let at = "2026-11-26T10:00:00+08:00";
+    let other = sb.root().join("other-crew-home");
+    std::fs::create_dir_all(&other).unwrap();
+
+    // env 包装里的 CREW_HOME 是别的数据目录：不提示。
+    let wrapped = |home: &Path| {
+        serde_json::json!([
+            "/usr/bin/env",
+            format!("CREW_HOME={}", home.display()),
+            "CREW_STAFF=fe-dev",
+            "/n/pi"
+        ])
+    };
+    live_instance_argv(&mut sb, at, &report, wrapped(&other));
+    assert_eq!(lint_notes(&sb).stderr, "", "别的 CREW_HOME");
+
+    // 同一个数据目录：照常提示。
+    let mine = wrapped(sb.crew_home());
+    live_instance_argv(&mut sb, at, &report, mine);
+    assert!(
+        lint_notes(&sb).stderr.contains("but no handoff was saved"),
+        "本 CREW_HOME 的实例要提示"
+    );
+
+    // 没有 env 包装、员工不在本数据目录：不提示。
+    std::fs::rename(
+        sb.crew_home().join("staff/fe-dev"),
+        sb.root().join("fe-dev-elsewhere"),
+    )
+    .unwrap();
+    live_instance(&mut sb, at, &report);
+    assert_eq!(lint_notes(&sb).stderr, "", "员工不在本数据目录");
 }

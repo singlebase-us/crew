@@ -1702,9 +1702,10 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 
 **`crew brief [--json]`**（只读，不过 `session::check_write`）
 
-- `src/brief.rs`（第 3 层）：`collect()` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get <addr> --json` 取 label（hc 0.1.21 的 `ls` 不带 label）；`assemble(listed, get)` 是纯函数，跳过远端地址，员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。`ls` 失败是 exit 3，hint 指向 `hc --version` / `CREW_HC` / `hc ls --json`。
+- `src/brief.rs`（第 3 层）：`collect(home)` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get <addr> --json` 取 label（hc 0.1.21 的 `ls` 不带 label）；`assemble(listed, get, belongs)` 是纯函数，跳过远端地址和不属于当前数据目录的终端，员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。
+- 归属判据（`hc::TerminalInfo::belongs_to`，lint 的验收提示同用）：`hc get` 的 argv 是 env 包装（首项文件名 `env`）且其中有 `CREW_HOME=` 时，与当前 `CREW_HOME` 比 canonicalize 后的路径（`crew run` 在 unix 上总会写）；没有（`hc connect` 派活、非 env 包装启动）时看员工（label `crew.staff`，缺了取 `CREW_STAFF=`）是否有 `<CREW_HOME>/staff/<名字>/profile.toml`；员工名非法算不属于；`get` 失败或连员工名都没有时看不出归属，照列。临时 `CREW_HOME` 下验证时因此看不到真实在岗实例；身份判断 `hc::caller_staff` 用同一个 `env_var("CREW_HOME")` 读法。`ls` 失败是 exit 3，hint 指向 `hc --version` / `CREW_HC` / `hc ls --json`。
 - 字段：`address`、`instance`（终端名）、`staff`、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）；缺的是 `null`。人读格式首行 `on duty: N`，每个实例一行 `地址  员工 (实例)  状态  cwd`，下面缩进列 branch / task / report。
-- 测试：`brief::tests::*`、`tests/cli_brief.rs`（fake hc 的 `FAKE_HC_LS_REPLY` + `FAKE_HC_GET_DIR`）。
+- 测试：`brief::tests::*`（含 `terminals_of_another_crew_home_are_dropped`）、`tests/cli_brief.rs`（fake hc 的 `FAKE_HC_LS_REPLY` + `FAKE_HC_GET_DIR`；`brief_skips_instances_of_another_crew_home`），`hc::tests::env_var_reads_only_the_env_wrapper`、`belongs_to_compares_crew_home_then_staff_dir`。
 
 **pi 扩展 `pi-extension/`**（pi package `crew-pi-commander`，入口 `src/index.ts`）
 
@@ -1745,9 +1746,9 @@ label（常量在 `src/launch/accept.rs`）：`crew.report` 与派活时 Command
 **`crew lint` 两条提示**（note 级别，只写 stderr，不改退出码和 `--json` 的 stdout）：
 
 - 交接里提到的分支已不存在：`handoff::mentioned_branches` 只认「`分支`/`branch` + 反引号名字」或「关键字 + 冒号 + 名字」（中文关键字后空格也行），宁可漏报不误报；按交接头部行的项目根跑 `git for-each-ref refs/heads refs/remotes`（`infra::project::branches`，远端分支去掉远端名）比对。
-- 在岗实例验收后没存交接：`hc ls --json --label crew=1` 列本机实例，逐个 `hc get` 取 label；有 `crew.accepted_at`，但 `handoffs/<crew.project>.md` 不存在或 mtime 早于它 → 提示用 `crew accept` 重存。验收报告的交接本来是 `- 无`（文件被清除）不算。hc 不可用时整条跳过。
+- 在岗实例验收后没存交接：`hc ls --json --label crew=1` 列本机实例，逐个 `hc get` 取 label，只看属于当前 `CREW_HOME` 的（判据同 §4.20 的 `belongs_to`）；有 `crew.accepted_at`，但 `handoffs/<crew.project>.md` 不存在或 mtime 早于它 → 提示用 `crew accept` 重存。验收报告的交接本来是 `- 无`（文件被清除）不算。hc 不可用时整条跳过。
 
-验收测试：`tests/cli_accept.rs`（`accept_pass_saves_handoff_and_labels_without_kill`、`accept_json_structure`、`accept_pass_with_unverified_downgraded_to_issues`、`accept_bad_header_refused_before_anything`、`accept_without_handoff_section_refused`、`accept_missing_staff_label_refused`、`accept_project_label_mismatch_refused`、`accept_label_failure_reports_saved_handoff`）；`launch::accept::tests::*`；`tests/cli_lint_handoff.rs`（`hints_handoff_branch_that_no_longer_exists`、`hints_accepted_instance_without_handoff`、`accepted_with_cleared_handoff_is_not_hinted`、`hc_failure_does_not_break_lint`）；`handoff::tests::mentioned_branches_takes_quoted_or_after_colon`、`handoff::tests::header_root_reads_absolute_path`；`infra::project::tests::branches_lists_local_and_remote_names`。
+验收测试：`tests/cli_accept.rs`（`accept_pass_saves_handoff_and_labels_without_kill`、`accept_json_structure`、`accept_pass_with_unverified_downgraded_to_issues`、`accept_bad_header_refused_before_anything`、`accept_without_handoff_section_refused`、`accept_missing_staff_label_refused`、`accept_project_label_mismatch_refused`、`accept_label_failure_reports_saved_handoff`）；`launch::accept::tests::*`；`tests/cli_lint_handoff.rs`（`hints_handoff_branch_that_no_longer_exists`、`hints_accepted_instance_without_handoff`、`accepted_with_cleared_handoff_is_not_hinted`、`hc_failure_does_not_break_lint`、`instances_of_another_crew_home_are_not_hinted`）；`handoff::tests::mentioned_branches_takes_quoted_or_after_colon`、`handoff::tests::header_root_reads_absolute_path`；`infra::project::tests::branches_lists_local_and_remote_names`。
 
 ## 5. 测试策略
 
