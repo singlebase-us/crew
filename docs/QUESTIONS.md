@@ -137,6 +137,7 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
   - C. 第一版不给 pi 配 MCP，记忆统一通过 CLI 写：规程里给出 `{crew} mem {staff} add …` 的完整命令，pi 用 bash 工具执行。
 - **推荐 C，P5 之后再评估 A**。C 对三家 agent 都成立，零配置，不改用户的 pi 配置，身份由 env 包装可靠传递，而且记忆是否真的写进去了可以在 T3.6 试点中直接验证。A 要改用户的全局配置，环境变量能否传到子进程也未验证；B 要引入 TS 代码和 pi 扩展 API，与第一版“只做必要的”冲突。claude 和 codex 在 P5 照常按会话注册 MCP。
 - **影响**：P3（规程内容）、P5（T5.3、T5.4）。
+- **2026-11-26 改写（用户决定，DESIGN 第 22 条）**：pi 员工也改走 `crew mcp`。当初否掉 A、B 的顾虑已不存在：crew 给 pi 员工生成的 `-e` 扩展里已经用 `pi.registerMcpServer` 追加额外 MCP，按会话注册 `crew mcp` 不改用户的 pi 配置。复盘发现 C 的身份靠 `CREW_STAFF`，员工用 `env -u CREW_STAFF` 就能改别人的记忆，所以员工会话里 CLI 改为只读。
 
 ### Q12 MCP 工具清单
 

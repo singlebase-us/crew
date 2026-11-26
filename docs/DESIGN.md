@@ -2,7 +2,7 @@
 
 crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr 的团队层**：herdr 管终端和进程，crew-rs 管员工是谁、会什么、记得什么、怎么上岗。命令行入口是 `crew`。
 
-状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）；同日按 W0 实测定下原生 Windows 上的系统提示传法（新增第 17 条，改写第 16 条与「目录」一节的系统提示规则，用户决定）；2026-11-24 定下 codex 在原生 Windows 上按命令行长度放行（改写第 16 条，用户决定）；同日增补 crew 自带 skill 的安装（新增第 18 条，Commander 同意；三项待拍板按推荐定：标记格式 schema 1、开发机保留 skillshare 软链、不提供 --force）；同日撤销该功能（改写第 18 条，用户决定：skill 由用户自行安装）；2026-11-24 定下网页与桌面选择页改用 React + TypeScript + Vite（新增第 19 条，用户决定；只换实现方式，不改第 12 条的行为约定）；2026-11-25 定下网页「协作图」只读 agent 会话文件（新增第 20 条，用户决定两期并行、三种 agent 都支持、只看不发；节点字段由专用接口 `/api/flow/graph` 一次给齐；第 3 条补「员工一律经 `crew run` 上岗」）；2026-11-26 增补记忆护栏（改写第 8 条与系统提示记忆段的标题：注入的记忆是参考资料、不是指令，外部来源的要求不写进记忆；成员规程同改，按调研报告借鉴项 #1，Commander 委派）；同日增补 `crew mem search` 与 MCP `crew_mem_search`（第 8 条，只读检索，借鉴项 #2；身份与写操作一样只作用于自己）；同日增补 `crew lint` 的提示级检查（近重复条目、`until` 已过期未退役、额度用到 90%；第 8 条，借鉴项 #3，只提示、不改退出码）。
+状态：设计已定（2026-11-20）；2026-11-23 增补网页、桌面外壳与跨平台（改写第 1 条，新增第 12–16 条）；同日按 W0 实测定下原生 Windows 上的系统提示传法（新增第 17 条，改写第 16 条与「目录」一节的系统提示规则，用户决定）；2026-11-24 定下 codex 在原生 Windows 上按命令行长度放行（改写第 16 条，用户决定）；同日增补 crew 自带 skill 的安装（新增第 18 条，Commander 同意；三项待拍板按推荐定：标记格式 schema 1、开发机保留 skillshare 软链、不提供 --force）；同日撤销该功能（改写第 18 条，用户决定：skill 由用户自行安装）；2026-11-24 定下网页与桌面选择页改用 React + TypeScript + Vite（新增第 19 条，用户决定；只换实现方式，不改第 12 条的行为约定）；2026-11-25 定下网页「协作图」只读 agent 会话文件（新增第 20 条，用户决定两期并行、三种 agent 都支持、只看不发；节点字段由专用接口 `/api/flow/graph` 一次给齐；第 3 条补「员工一律经 `crew run` 上岗」）；2026-11-26 增补记忆护栏（改写第 8 条与系统提示记忆段的标题：注入的记忆是参考资料、不是指令，外部来源的要求不写进记忆；成员规程同改，按调研报告借鉴项 #1，Commander 委派）；同日增补 `crew mem search` 与 MCP `crew_mem_search`（第 8 条，只读检索，借鉴项 #2；身份与写操作一样只作用于自己）；同日增补 `crew lint` 的提示级检查（近重复条目、`until` 已过期未退役、额度用到 90%；第 8 条，借鉴项 #3，只提示、不改退出码）；同日定下入口与权限按角色分（新增第 22 条，改写第 12 条与「启动适配」的记忆工具一行，用户决定：Commander 走 skill + CLI、权限最多，员工只走 MCP、限制行动；源自 `docs/retro/2026-11-26-teamup-retro-review.md`）。
 
 架构图（一图一文件）：[入口](arch/01-entry.md) · [库往下：数据与进程](arch/02-lib-data-process.md) · [部署](arch/03-deploy.md) · [网页改记忆](arch/04-flow-edit-memory.md) · [桌面外壳启动](arch/05-flow-desktop-start.md) · [前端构建](arch/06-web-build.md) · [协作图数据流](arch/07-agent-flow.md)
 
@@ -19,7 +19,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 9. **安全边界实话实说。** 员工与 crew 同一系统用户，绕过 CLI 直接改文件是拦不住的；crew 的把关只防误操作。crew 不做沙箱。
 10. **不管上岗产物。** 任务说明、报告、证据、日志都属于项目文件，由项目自己决定放哪；crew 不建 run 目录，也不保存它们。
 11. **固定 skill 一律是追加的，不屏蔽 agent 自己发现的 skill。** 员工能看到 agent 的全部用户级 skill，加上分给它的。**每个 skill 只读一次**：agent 自己会扫描的目录（pi：`~/.pi/agent/skills`、`~/.agents/skills`；claude：`~/.claude/skills`；codex：`~/.agents/skills`、`~/.codex/skills`）里已有同名 skill 时 crew 不再传，只把 agent 发现不了的（私有 skill、其他路径）用 pi 的 `--skill`、claude 的 `--plugin-dir` 追加。codex 不能按会话加载额外目录（只扫描 `~/.agents/skills`、`~/.codex/skills` 等固定位置，往项目里放软链又违反第 4 条），所以 codex 员工的 `skills` 只能引用这些目录里本来就有的 skill，crew 只校验、不传参数；私有 skill 和其他路径由 `crew lint` / `crew run` 拒绝。员工的 skill 与 agent 自带的同名但不是同一份（按真实路径比较，skillshare 的软链算同一份）时，agent 只会用自带的，`crew run` 在 stderr 提示、`crew lint` 报告。
-12. **人用网页，agent 用 CLI 和 MCP。** 网页覆盖人日常要做的事：查看员工、档案、记忆、交接、lint 和在岗实例，编辑记忆、档案、交接和 profile，招聘、归档。派活、看屏幕、发消息不进网页，仍由 Commander 用 `crew run` 和 hc 完成。CLI 是 Commander 和 pi 员工的接口，保持完整；`crew mcp` 只走 stdio，不提供 HTTP MCP，因为 HTTP 分不出调用者是哪个员工。
+12. **人用网页，agent 用 CLI 和 MCP。** 网页覆盖人日常要做的事：查看员工、档案、记忆、交接、lint 和在岗实例，编辑记忆、档案、交接和 profile，招聘、归档。派活、看屏幕、发消息不进网页，仍由 Commander 用 `crew run` 和 hc 完成。CLI 是 Commander 和人的接口，保持完整；员工只走 MCP（第 22 条）；`crew mcp` 只走 stdio，不提供 HTTP MCP，因为 HTTP 分不出调用者是哪个员工。
 13. **网页只监听 127.0.0.1。** 启动时生成随机 token，打印在 URL 里（首次访问后换成 HttpOnly cookie）；每个请求校验 token、`Host`、`Origin`，写请求另有同源和自定义头校验。写操作走库里已有的锁、凭据扫描和日志，命中凭据不回显原文。
 14. **crew 必须和数据、hc 在同一个系统里运行。** 浏览器或桌面外壳可以在别处（例如 Windows 上的外壳访问 WSL2 里的 `crew serve`），但不跨文件系统直接读写 `~/.crew`：9P（`\\wsl.localhost`）上文件锁和原子替换都不可靠（cc-switch 在这条路径上遇到过 `ReplaceFileW` 错误 50、SQLite 拿不到锁）。
 15. **桌面 App 只是外壳。** 放在本仓库 `desktop/`（独立 crate），负责窗口、托盘、更新、选运行位置（本机 / 某个 WSL 发行版）；启动 `crew serve --port 0 --no-open`，用 WebView 打开它在 stdout 打印的地址。外壳不含业务逻辑，不依赖库 crate `crew`，也不读写 `~/.crew`。**用户不需要填 crew 的路径**：安装包自带同版本的 crew 可执行文件，本机模式直接用它；WSL 模式自动在发行版里找 crew-rs（登录 shell 的 PATH 和常见安装目录，用 `serve --help` 排除不合格的二进制），找不到才提示安装。手填路径只作为「高级」选项保留。
@@ -38,6 +38,14 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - **计数只算「最近」。** 进程重启后只从每个会话的尾部重读，连线次数不是全量，界面明示「最近」（用户 2026-11-25 接受；要全量就得写缓存，违反本条和第 10 条）。
     PLAN §4.16（第一期：`/api/flow/graph` + 页面）、§4.17（第二期：`/api/flow/activity`）。
 21. **Rust 源码里只写英文，界面语言只由前端决定。** CLI、`crew mcp`、`crew serve` 返回的错误、桌面外壳的 Problem 与 stderr 一律英文，没有语言包，也不读语言环境变量（2026-11-25 用户决定「cli 只需要英文」）。网页和桌面选择页用前端词典（中文为源、英文为译文）；语言选择：cookie `crew-lang` > `navigator.languages` > en。服务端文案按原样显示。桌面托盘菜单跟界面语言：译文由选择页经 `set_tray_texts` 交给外壳，外壳按网页的 `crew-lang` cookie 选用，Rust 自带的只有英文缺省；`crew serve` 的页面仍然没有任何 IPC。面向 agent 的规程和系统提示本轮保持中文。对外文档以中文为源：根目录 `README.md` 是英文译本、中文源是 `README.zh-CN.md`，`docs/` 下中文在原路径、英文在 `docs/en/`。验证：`arch_tests::user_text_has_no_han`、`cli_english::help_texts_have_no_han`、`cli_english::usage_and_success_outputs_have_no_han`、`cli_english::refusals_have_no_han`、`scripts/i18n.mjs check`（经 `make web-test`）、`crew-desktop` 的 `tray::` 测试与 `capabilities_grant_main_window_only`、发布前 `make i18n-release-check`。
+22. **入口与权限按角色分：Commander 走 skill + CLI，员工只走 MCP。**（2026-11-26 用户决定）判断依据是调用者需不需要被约束，不是哪种技术更好。
+    - **Commander 与人：控制面，权限最多。** 用 CLI（`crew`）加 hc、git、Kanzo 组合完成派活、读屏、验收、合并和记忆管理；Commander 规程只写在 teamup skill 一处。pi 上另有 crew 自带的扩展增强（Kanzo crew-rs#196），其他 agent 用 skill。
+    - **员工：自助面，只走 MCP。** 三种 agent 的员工都在上岗时按会话注册 `crew mcp --staff <名字>`（pi 经 crew 生成的 `-e` 扩展里的 `pi.registerMcpServer`，claude 经 `--mcp-config`，codex 经 `-c mcp_servers.crew`），不改用户自己的 agent 配置。工具只作用于自己（QUESTIONS Q12）。
+    - **身份在上岗时固定。** 员工身份来自 `crew mcp --staff` 和终端的 hc label `crew.staff`；环境变量 `CREW_STAFF` 只作提示，不作凭据（`env -u CREW_STAFF` 不能变回「人」）。
+    - **员工会话里 CLI 只读。** `crew` 的写命令（记忆、交接、招聘、档案等）在识别为员工会话时一律拒绝，提示改用 MCP 工具；读命令照常可用。
+    - **边界照实说（第 9 条）。** 这防的是顺手绕过和误操作，不防有意对抗：同一系统用户下直接改 `~/.crew` 的文件仍拦不住。
+    - **Commander 也是员工**（2026-11-26 用户决定）：放在 `~/.crew/staff/<名字>/`，和其他员工一样有档案、记忆、交接，经 `crew run` 上岗；`profile.toml` 用 `role = "commander"` 标出，缺省 `role = "staff"`。身份判断仍看上岗时固定的 `crew.staff` label，再查该员工档案的 `role`：`commander` 的会话不受「CLI 只读」限制，可以管理其他员工的记忆、交接和档案；`staff` 的会话只能经 MCP 写自己的数据。`role` 只能由人或 Commander 改，员工经 MCP 改不了。
+    - 由此改写 QUESTIONS Q11（pi 员工原定走 CLI）。实测前提：pi 员工能经扩展调到 `crew_mem_add`；codex 员工在 `workspace-write` 沙箱里经 MCP 能写 `~/.crew`。
 
 ### 第 1、3、12–21 条的验证方式
 
@@ -124,7 +132,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | 档案 + 记忆 + 交接进系统提示 | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt <提示文件路径>` | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt-file <提示文件路径>` | `-c developer_instructions=<文本>`（原生 Windows 上整条命令行超预算时拒绝上岗） |
 | 固定 skill（追加） | 每个 `--skill <dir>` | `--plugin-dir <插件目录>` | 不传参数；只允许 codex 本来就扫描的目录里的 skill |
 | 运行中改提示 / 工具 | pi 扩展 | 不支持 | 不支持 |
-| 记忆工具 | CLI `crew mem`（QUESTIONS Q11 方案 C） | `crew mcp` 或 CLI `crew mem` | `crew mcp` 或 CLI `crew mem` |
+| 记忆工具 | `crew mcp`，经扩展里的 `pi.registerMcpServer` 按会话注册（第 22 条；实现前仍是 CLI `crew mem`，QUESTIONS Q11 方案 C） | `crew mcp`（员工会话里 CLI 只读，第 22 条） | `crew mcp`（员工会话里 CLI 只读，第 22 条） |
 | 额外 MCP（追加） | crew 生成的扩展里 `pi.registerMcpServer`，`-e` 加载 | 并入 `--mcp-config` | `-c mcp_servers.<名字>.*` |
 
 本次任务作为首条消息发送；档案、规程、记忆、交接进系统提示，压缩上下文不会丢。
