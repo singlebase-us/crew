@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=e9483d55c2e4 source-commit=29db992 -->
+<!-- i18n: source=README.zh-CN.md source-sha256=571210531a8c source-commit=561f856 -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -10,14 +10,14 @@
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-crew turns the coding agents herdr<!-- link: public herdr URL pending from the user --> starts into staff members, each with a profile, a memory, and the handoff it left in this project.
+crew turns the coding agents herdr<!-- link: public herdr URL pending from the user --> starts into staff members, each with a profile and a memory that stay with it across sessions and agents.
 
 One program, plain files in `~/.crew`, nothing added to your repo.
 
 Everything is done in one of three places:
 
-- **the web page**, for you: look at staff, edit profiles, memory and handoffs, hire and archive, see who is working for whom;
-- **the `crew` command and `crew mcp`**, for agents: assign and reattach, and staff read and write their own memory and handoffs here;
+- **the web page**, for you: look at staff, edit profiles and memory, hire and archive, see who is working for whom;
+- **the `crew` command and `crew mcp`**, for agents: assign and reattach, and staff read and write their own memory here;
 - **`hc`**, for terminals: crew starts staff through it, and waiting, sending messages and reading the screen still go through `hc`.
 
 ## Install
@@ -75,25 +75,24 @@ crew revive                                  # lists the staff stopped by a rest
 
 - **Reporting**: the reporting rule is in the system prompt, and reports go to the terminal that assigned the task by default; `--report-to` changes that.
 - **Finding it**: the instance name is `<staff>-<repo>` by default, deduplicated automatically; terminals carry the staff label, so `hc ls --label crew.staff=reviewer` finds it.
-- **Worktrees**: `--cwd <directory>` starts in another directory; worktrees of the same repository share one handoff and one set of project memory.
-- **After a restart**: `crew revive` starts the agent again with the same staff, directory and instance name, recomputes the system prompt from the latest profile, memory and handoff, and reattaches it to the original session.
+- **Worktrees**: `--cwd <directory>` starts in another directory; worktrees of the same repository share one set of project memory.
+- **After a restart**: `crew revive` starts the agent again with the same staff, directory and instance name, recomputes the system prompt from the latest profile and memory, and reattaches it to the original session.
 
-## Memory and handoff
+## Memory
 
 > [!TIP]
-> **Just ask your agent:** *"remember this: tests should assert the full argv."* Before you finish: *"write the handoff so you can pick it up next time."*
+> **Just ask your agent:** *"remember this: tests should assert the full argv."*
 
-Staff write their own memory and handoffs, and they are carried automatically the next time they start in the same project.
+Staff write their own memory, and it is carried automatically the next time they start.
 
 ```bash
 crew mem reviewer add "assert the full argv in tests" --project .
 crew mem reviewer list
-crew handoff reviewer --from handoff.md
 ```
 
 - **Carried per project**: memory added with `--project` is injected only in that project; the rest comes everywhere.
 - **Checked**: there are limits on entries and characters, and a write with a secret is refused; every change is logged, and `crew mem reviewer undo` undoes the last one.
-- **One handoff per project**: when a staff member switches agents, it still carries the same profile, memory and handoff.
+- **Kept across agents**: when a staff member switches agents, it still carries the same profile and memory.
 - **pi uses the command, claude and codex use MCP**: on start crew registers `crew mcp` for them, for that session only.
 
 <picture>
@@ -110,7 +109,7 @@ crew handoff reviewer --from handoff.md
 crew serve               # prints http://127.0.0.1:7878/?token=… with a token and opens the browser
 ```
 
-- **Staff page**: profiles, memory, log and handoff can all be edited in place; hiring, archiving and data-directory problems are here too.
+- **Staff page**: profiles, memory and log can all be edited in place; hiring, archiving and data-directory problems are here too.
 - **Team flow**: by staff name, it draws who started whom, who is busy or idle, who sent a message to whom, and which tool was just called. It only reads the agent's session files and never takes body text.
 - **Local only**: it binds 127.0.0.1, every request needs the token; it runs in the foreground and Ctrl-C exits.
 - **The web page does not assign work**: it starts no terminals and sends no messages; those still go through `crew run` and `hc`.
@@ -129,7 +128,6 @@ crew serve               # prints http://127.0.0.1:7878/?token=… with a token 
 | `crew run <staff>` | start on duty; `--task <file>` assigns to a new hc terminal, `--dry-run` only prints |
 | `crew revive [instance…]` | list the staff stopped by a restart; pass instance names or `--all` to reattach |
 | `crew mem <staff> …` | memory: `list`, `search`, `add`, `update`, `retire`, `undo`, `log` |
-| `crew handoff <staff> --from <file>` | save the handoff for the current project; `--from -` reads standard input |
 | `crew agents` | supported agents, whether each was found here, and what each can do |
 | `crew lint` | check the data directory |
 | `crew mcp` | serve stdio MCP as a staff member; registered automatically on start, so you never run it by hand |

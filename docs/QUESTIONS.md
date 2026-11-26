@@ -8,7 +8,7 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
 
 | # | 问题 | 推荐 | 阶段 |
 |---|---|---|---|
-| Q1 | project-key 规范化、worktree 归属 | 用主仓库根，worktree 共享 key；交接文件头部校验路径 | P1–P3 |
+| Q1 | project-key 规范化、worktree 归属 | 用主仓库根，worktree 共享 key；交接文件头部校验路径（2026-11-27 起不做交接） | P1–P3 |
 | Q2 | 成员规程放哪（DESIGN 缺口） | 内置默认，`~/.crew/protocol.md` 可覆盖 | P3 |
 | Q3 | 系统提示结构与长度上限 | 分段上限，总计 24000 字；超限拒绝启动，不截断 | P3 |
 | Q4 | 首条消息格式 | `任务文件：<路径>` + 全文；超过 16000 字只发路径 | P3 |
@@ -34,6 +34,7 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
   - C. 每次 `crew run` 用 `--project` 手工指定（teamup 的做法）。
 - **推荐 B**。worktree 在团队里只是同一项目的并行工位，交接本来就应该连续。C 需要人记住传参，teamup 已经证明这样容易漏。规范化规则：去掉开头的 `/`，每个路径分量里 `[A-Za-z0-9._]` 以外的字符换成 `_`，分量之间用 `-` 连接，不改大小写（Linux 路径区分大小写）。为防止撞 key，交接文件第一行写入原始绝对路径，读取时校验，不一致就拒绝注入。不在 git 仓库里时用 cwd，并在 stderr 警告。记忆 `project` 的匹配同时检查 cwd 和主仓库根，命中任一个就注入，这样只写主仓库路径的条目在 worktree 里也会生效。
 - **影响**：P1（T1.3、T1.5）、P2（T2.2）、P3。
+- **2026-11-27**：不做交接（DESIGN 第 23 条），交接文件和它的头部校验都没有了；worktree 共享 key 的推荐不变（hc label `crew.project`、记忆的 `project` 仍按它算）。
 
 ### Q6 memory.toml 里“空值”的写法
 
@@ -66,6 +67,7 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
 - **方案**：A. 编译进二进制（`prompts/protocol.md` 用 `include_str!`）；B. 放在 `~/.crew/protocol.md`，由用户维护，缺失就报错；C. 以 A 为默认，存在 B 时整体覆盖。
 - **推荐 C**。开箱即用，用户又能改措辞而不必重新编译；`crew lint` 检查覆盖文件里有没有未知占位符。规程内容按 teamup 的规程瘦身，并按 pi 改版提案的方向控制在约 1.5KB 以内：只保留身份、完成判据（什么算完成、没有可跑检查时用什么证据）、边界、回报方式（`hc send {report_to}`）、记忆用法（`{crew} mem {staff} add …`）、交接写法、必须停下回报的情形。报告放哪、什么格式，写在任务正文里，由项目决定。
 - **影响**：P3（T3.1）、P1（lint）。
+- **2026-11-27**：不做交接（DESIGN 第 23 条），本条里关于交接的部分不再适用；原推荐保留为当时的决定。
 
 ### Q3 系统提示的结构与长度上限
 
@@ -83,6 +85,7 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
 
   段的顺序固定为：规程 → 档案 → 记忆 → 交接（PLAN T3.1）。lint 也按这些上限检查现有文件。
 - **影响**：P3（T3.1）、P1（lint）。
+- **2026-11-27**：不做交接（DESIGN 第 23 条），本条里关于交接的部分不再适用；原推荐保留为当时的决定。
 
 ### Q4 首条消息的格式
 
@@ -159,6 +162,7 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
 - **推荐 B**。员工写错了能自己撤回，比等人来改更省事，undo 本身也有前置检查和日志。不做 C，因为 DESIGN 的原则是分身互不感知，员工之间也不该互相读取。所有工具都只作用于当前身份（Q7），不接受 `staff` 参数。
 - **影响**：P5（T5.2）。
 - **2026-11-26 增补**：先是增加只读检索 `crew_mem_search`（DESIGN 第 8 条，借鉴项 #2）；同日为「索引常驻、正文按需取」新增 `crew_mem_get {ids}`（按 id 取完整条目，一次 1–10 个，只取自己的；[ADR 0001](adr/0001-memory-index.md)）。现在共 10 个：`crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write`。仍然不做 C，也不接受 `staff` 参数。不复用 `crew_mem_search` 按 id 取正文，原因是多个词之间是 AND，语义也混在一起。`crew_mem_add` 新增必填的 `title` 和可选的 `not_same_as`；`crew_mem_update` 能改 `text`、`title`、`project`、`until`，至少给一项（PLAN §4.19 MI2）。
+- **2026-11-27**：`crew_handoff_write` 随交接一起删除（DESIGN 第 23 条），工具共 9 个。
 
 ## 迁移
 
@@ -200,6 +204,6 @@ DESIGN 没定、但实现时必须定的点。每条包括：问题、可选方�
 - `crew mem <staff> log`：列出改动日志，方便找到要 undo 的 op。
 - 列表和查看类命令支持 `--json`。
 - `crew hire --from <dir>`：从现成目录导入员工。
-- 交接写入时把旧文件改名为 `handoffs/<key>.prev.md`，留一份给人工找回。
+- 交接写入时把旧文件改名为 `handoffs/<key>.prev.md`，留一份给人工找回。（2026-11-27 起不做交接，DESIGN 第 23 条）
 - 环境变量 `CREW_HC`、`CREW_PI`、`CREW_CLAUDE`、`CREW_CODEX`：覆盖可执行文件路径，用于测试和非标准安装。
 - `~/.crew/cache/claude-plugin/<staff>/`：claude 固定 skill 所需的生成目录，每次上岗重建。

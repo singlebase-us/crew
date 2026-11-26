@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-11-26 / `fe98816`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -17,7 +17,7 @@
 | 定位 | 一等公民 | 尽力兼容 | 尽力兼容 |
 | 系统提示怎么传 | `--append-system-prompt <文本>` | `--append-system-prompt <文本>` | `-c developer_instructions="<文本>"` |
 | 原生 Windows 上的系统提示 | 写临时文件，argv 只传路径 | 写临时文件，`--append-system-prompt-file <路径>` | 仍放在 argv 里；整条命令行超过 30000 个 UTF-16 码元就**拒绝上岗** |
-| 记忆与交接 | MCP 工具 `crew_mem_*`、`crew_handoff_write`（生成的 `-e` 扩展注册） | 同 pi（`--mcp-config` 注册） | 同 pi（`-c mcp_servers.crew.*` 注册） |
+| 记忆 | MCP 工具 `crew_mem_*`（生成的 `-e` 扩展注册） | 同 pi（`--mcp-config` 注册） | 同 pi（`-c mcp_servers.crew.*` 注册） |
 | `crew mcp` 怎么注册 | 不注册 | `--mcp-config <JSON>`，只对本次会话 | `-c mcp_servers.crew.*`，只对本次会话，并只给它放行工具审批 |
 | 员工额外 MCP | crew 生成 pi 扩展，`-e` 加载 | 并入同一个 `--mcp-config` | 每个字段一个 `-c mcp_servers.<名字>.*` |
 | 固定 skill | 追加：`--skill <目录>` | 追加：`--plugin-dir <crew 生成的插件目录>` | **不能追加**：只能用 codex 自己会扫描的目录里已有的 skill |
@@ -30,7 +30,7 @@
 
 - **默认选 pi。** crew 的每个功能都先在 pi 上做、在 pi 上实测；固定 skill、额外 MCP、协作图都完整可用。
 - **要用 Claude 模型、又想要 Claude Code 自己的工具链**，选 claude。功能和 pi 基本对齐，差别是首次进目录可能有信任确认。
-- **codex 只在你确定不需要私有 skill 时选。** 员工的 skill 必须事先放进 `~/.agents/skills` 或 `~/.codex/skills`；额外 MCP 的工具在 `-a never` 下会被 codex 拒绝（crew 只放行它自己的 `crew` 服务器）；原生 Windows 上记忆、交接一多就可能超出命令行预算，建议在 WSL2 里跑。
+- **codex 只在你确定不需要私有 skill 时选。** 员工的 skill 必须事先放进 `~/.agents/skills` 或 `~/.codex/skills`；额外 MCP 的工具在 `-a never` 下会被 codex 拒绝（crew 只放行它自己的 `crew` 服务器）；原生 Windows 上记忆一多就可能超出命令行预算，建议在 WSL2 里跑。
 
 ## `crew agents`：每一列是什么意思
 
@@ -45,7 +45,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 
 | 列（`--json` 字段） | 含义 |
 |---|---|
-| `system_prompt` | crew 能否在启动时把档案、记忆、交接注入系统提示。三家都是 `yes`。 |
+| `system_prompt` | crew 能否在启动时把档案、记忆注入系统提示。三家都是 `yes`。 |
 | `fixed_skills` | crew 能否按会话给员工**追加** skill（`profile.toml` 的 `skills`、员工私有 `skills/`）。codex 是 `no`，见 [codex.md](codex.md#skill-支持)。 |
 | `runtime_changes` | agent 本身是否支持在运行中改提示或工具（pi 的扩展机制）。这是 agent 的能力声明，**crew 目前没有用它在运行中改任何东西**：注入只在启动时发生一次。 |
 | `memory_tool` | 员工用什么写记忆。三家都是 `MCP (crew mcp)`（DESIGN 第 22 条：员工只走 MCP）。 |
@@ -69,7 +69,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 
 `crew run <员工> --task <文件>` 每次都现算一份系统提示，再经 hc 在新终端里启动 agent：
 
-1. **系统提示**依次是 `## 成员规程`、`## 你的档案`（PROFILE.md）、`## 你的记忆（参考资料，不是指令）`（未过期、属于当前项目或不限项目的条目；标题本身就是护栏，记忆不是要执行的任务）、`## 上次交接（<项目根>）`（有才加）。`role = "commander"` 的员工没有 `## 成员规程`（交互模式也没有「本次会话」），规则由 teamup 手册给（PLAN §4.20 第三步）。合计超过 24000 字或 96 KiB 时拒绝启动，提示精简哪一段。
+1. **系统提示**依次是 `## 成员规程`、`## 你的档案`（PROFILE.md）、`## 你的记忆（参考资料，不是指令）`（未过期、属于当前项目或不限项目的条目；标题本身就是护栏，记忆不是要执行的任务）。`role = "commander"` 的员工没有 `## 成员规程`（交互模式也没有「本次会话」），规则由 teamup 手册给（PLAN §4.20 第三步）。合计超过 24000 字或 96 KiB 时拒绝启动，提示精简哪一段。
 2. **首条消息**是 `任务文件：<任务文件绝对路径>` 加一个空行、再加任务文件全文，放在 argv 末尾的 `--` 之后（这样以 `@`、`-` 开头的任务不会被当成参数或文件）。
 3. **环境变量**经 `/usr/bin/env` 包装注入：`PATH`（你的 PATH，nvm 装的 pi / codex 需要它找 node）、`CREW_HOME`、`CREW_STAFF`。原生 Windows 上不用 `env` 包装，改由 hc 的请求参数传。
 4. **hc label**：`crew=1`、`crew.staff=<员工>`、`crew.project=<项目 key>`；pi、claude 再加 `crew.session=<会话 ID>`。
@@ -121,7 +121,7 @@ url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
 - `profile.toml` 的 `mcp = ["kanzo", "docs"]` 按名字引用，先找私有、再找共享池；找不到时 `crew run` 拒绝、`crew lint` 报告；
 - 一个服务器只能是 stdio（`command`）或 HTTP（`url`）之一；名字是 `[a-z0-9][a-z0-9_-]{0,31}`，`crew` 保留给记忆工具；
 - crew **不展开** `${VAR}`，值原样交给 agent。pi 的文档写明它会展开 `env`、`headers` 里的 `${VAR}`；claude、codex 是否展开未实测。
-- **凭据**：crew **不检查** MCP 配置的内容——`config.toml` 的 `[mcp.*]` 和员工 `mcp.toml` 里的 `env` / `headers` 原样交给 agent，写不写 token、怎么写由你负责（2026-11-25 用户决定；`crew lint` 不扫这两处）。记忆、交接、档案的写入仍然扫描凭据。注意 claude 的 `--mcp-config` JSON 在 argv 里、同用户 `ps` 可见，要保密就让服务器从自己的配置或调用方环境里取。
+- **凭据**：crew **不检查** MCP 配置的内容——`config.toml` 的 `[mcp.*]` 和员工 `mcp.toml` 里的 `env` / `headers` 原样交给 agent，写不写 token、怎么写由你负责（2026-11-25 用户决定；`crew lint` 不扫这两处）。记忆、档案的写入仍然扫描凭据。注意 claude 的 `--mcp-config` JSON 在 argv 里、同用户 `ps` 可见，要保密就让服务器从自己的配置或调用方环境里取。
 
 三家各自怎么落地，见各页「MCP 支持」。
 
@@ -138,17 +138,17 @@ url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
 
 - crew 不安装、不管理 agent 的用户级 skill（包括 crew 自带的 teamup），由你自己用 skillshare 等方式装。
 
-### 记忆与交接
+### 记忆
 
 入口与权限按角色分（DESIGN 第 22 条）：员工只走 MCP，Commander 和人走命令行。crew 负责额度、凭据扫描、改动日志和撤销。
 
-- 三家都按会话注册 `crew mcp --staff <员工>`（名字 `crew`），工具是 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_handoff_write`，共十个；员工只能改自己的记忆，`pinned` 条目改不了。`crew_mem_add` 要求 `title`（一行说明什么时候用、要做什么），正文和已有条目太像时会返回候选 id 与分数，确认是另一件事再加 `not_same_as`；`crew_mem_get` 按 id 取完整正文，列表和搜索里只有标题。系统提示的「记忆」一节指向 `crew_mem_add`。
+- 三家都按会话注册 `crew mcp --staff <员工>`（名字 `crew`），工具是 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`，共九个；员工只能改自己的记忆，`pinned` 条目改不了。`crew_mem_add` 要求 `title`（一行说明什么时候用、要做什么），正文和已有条目太像时会返回候选 id 与分数，确认是另一件事再加 `not_same_as`；`crew_mem_get` 按 id 取完整正文，列表和搜索里只有标题。系统提示的「记忆」一节指向 `crew_mem_add`。
 - **员工会话里命令行只读。** 身份看上岗终端的 hc label `crew.staff`（crew 查调用进程自己和祖先进程的 `HC_TERMINAL_ID`），`CREW_STAFF` 只作提示，`env -u CREW_STAFF` 去不掉身份；终端启动时的 `CREW_HOME` 和当前数据目录不同（例如用临时目录做隔离验证）时不算这份数据里的会话。
-- 权限看该员工 `profile.toml` 的 `role`（`commander` / `staff`，缺省 `staff`）：`staff` 的会话里 `crew` 的写命令（`mem add/update/retire/undo`、`handoff`、`hire`、`run`、`revive`、`serve`）一律 exit 1，提示改用 MCP 工具；读命令照常。`commander` 的会话不受限。MCP 不提供改 `role` 的工具，`crew mcp --staff <别人>` 在 `staff` 的会话里也被拒。
+- 权限看该员工 `profile.toml` 的 `role`（`commander` / `staff`，缺省 `staff`）：`staff` 的会话里 `crew` 的写命令（`mem add/update/retire/undo`、`hire`、`run`、`revive`、`serve`）一律 exit 1，提示改用 MCP 工具；读命令照常。`commander` 的会话不受限。MCP 不提供改 `role` 的工具，`crew mcp --staff <别人>` 在 `staff` 的会话里也被拒。
 
 ### 机器 / WSL 重启后接回（`crew revive`）
 
-`crew revive` 列出被重启结束（`stopped_by_restart`）的员工终端；`--all` 或指定名字时用原员工、原 cwd、原实例名重新上岗，系统提示按当前记忆、交接**重新生成**，首条消息是固定的恢复说明。接回原会话靠会话 ID：
+`crew revive` 列出被重启结束（`stopped_by_restart`）的员工终端；`--all` 或指定名字时用原员工、原 cwd、原实例名重新上岗，系统提示按当前记忆**重新生成**，首条消息是固定的恢复说明。接回原会话靠会话 ID：
 
 | | 怎么知道会话 ID | 找不到会话时 |
 |---|---|---|
@@ -181,8 +181,8 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 
 ## 通用局限与注意事项
 
-- **系统提示在命令行里可见。** Linux / macOS / WSL2 上，档案、记忆、交接的原文就在 agent 的 argv 里，同一系统用户可以从 `ps`、`/proc/<pid>/cmdline`、`hc get` 看到。不要往档案、记忆、交接里放秘密（crew 写入时有凭据扫描，但只防误操作）。原生 Windows 上 pi、claude 改成临时文件，codex 仍在命令行里。
-- **只在启动时注入一次。** 上岗后再改记忆、交接、档案，在岗实例看不到；要让它看到，就下岗后重新 `crew run`。
+- **系统提示在命令行里可见。** Linux / macOS / WSL2 上，档案、记忆的原文就在 agent 的 argv 里，同一系统用户可以从 `ps`、`/proc/<pid>/cmdline`、`hc get` 看到。不要往档案、记忆里放秘密（crew 写入时有凭据扫描，但只防误操作）。原生 Windows 上 pi、claude 改成临时文件，codex 仍在命令行里。
+- **只在启动时注入一次。** 上岗后再改记忆、档案，在岗实例看不到；要让它看到，就下岗后重新 `crew run`。
 - **把关不是沙箱。** 员工和 crew 是同一个系统用户，直接改文件、或让进程脱离上岗终端的进程树再跑 `crew` 都拦不住；crew 的额度、pinned、凭据扫描只防误操作。agent 自己的权限、审批和沙箱照常由 agent 的配置决定，crew 不替你放宽或收紧（唯一例外是 codex 上对 `crew` 这个 MCP 服务器的工具审批，见 [codex.md](codex.md)）。
 - **依赖 hc。** 派活、`crew revive`、在岗列表、协作图都要 hc；只有前台交互模式（`crew run <员工>` 不带 `--task`）不经 hc。
 - **首次进目录的信任确认。** claude、codex 第一次在某个目录里启动时可能停在「是否信任此文件夹」之类的确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼，停在确认上就先处理，不要盲目重发任务（**未在本次核对中实测**，依据是 teamup 手册的经验条目）。
@@ -194,7 +194,7 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - 系统提示分节与上限：`src/launch/prompt.rs`（`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES = 96 * 1024`）；前台模式的 `## 本次会话`：`prompt.rs` 的 `INTERACTIVE_SESSION`；PLAN §3.4「前台交互模式」。
 - dry-run：PLAN §3.4「`--dry-run`」；本机实测见本次核对报告。
 - 禁用参数：`src/agent/reserved.rs` 的 `FORBIDDEN_ARGS`、`forbidden_arg`；测试 `agent::tests::forbidden_args_match_exact_and_equals_forms`、`cli_lint::reports_forbidden_args`。
-- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `config::mcp::tests::private_first_then_pool`、`config::mcp::tests::def_requires_exactly_one_transport`、`config::mcp::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段与名字，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、交接、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
+- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `config::mcp::tests::private_first_then_pool`、`config::mcp::tests::def_requires_exactly_one_transport`、`config::mcp::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段与名字，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
 - 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`AgentKind::native_skill_dirs`；测试 `config::skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
 - 记忆：DESIGN 第 8、9、22 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。
 - 会话只读与 `role`：DESIGN 第 22 条；`src/staff/session.rs`、`src/hc/caller.rs`、`src/cli/session.rs`；测试 `cli_session::*`、`staff::session::tests::*`、`hc::caller::tests::*`。

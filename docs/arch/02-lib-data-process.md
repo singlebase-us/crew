@@ -4,11 +4,11 @@
 
 ```mermaid
 flowchart TB
-    K["库 crate crew<br/>profile · memory · handoff · prompt<br/>run · hire · lint · secrets"] --> AG["src/agent/<br/>pi / claude / codex 启动参数"]
+    K["库 crate crew<br/>profile · memory · prompt<br/>run · hire · lint · secrets"] --> AG["src/agent/<br/>pi / claude / codex 启动参数"]
     K -->|"StaffLock + 凭据扫描"| F["src/infra/fsutil.rs<br/>原子写、文件锁"]
     K --> HC["src/hc/<br/>调用 hc CLI"]
     AG --> HC
-    F --> D[("~/.crew<br/>profile · memory · handoffs")]
+    F --> D[("~/.crew<br/>profile · memory")]
     F -->|"原生 Windows"| T[("%TEMP%\crew<br/>pi / claude 的系统提示文件")]
     HC --> HD["herdr core<br/>终端 / PTY"]
     HD --> E["员工实例"]

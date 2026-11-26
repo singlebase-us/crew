@@ -86,8 +86,8 @@ Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::us
 
 ### 数据写入
 
-- 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log、handoffs/）只能通过 `fsutil` 写入：同目录临时文件 → fsync → rename → fsync 目录。不得用 `std::fs::write` 直接覆盖。
-- 修改某个员工的记忆或交接前，必须先持有该员工的 `StaffLock`，按“读 → 校验 → 写日志 → 写文件”的顺序执行。
+- 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log）只能通过 `fsutil` 写入：同目录临时文件 → fsync → rename → fsync 目录。不得用 `std::fs::write` 直接覆盖。
+- 修改某个员工的记忆前，必须先持有该员工的 `StaffLock`，按“读 → 校验 → 写日志 → 写文件”的顺序执行。
 - 所有写入路径都要先过凭据扫描，命中就拒绝，什么都不写。
 - 路径一律先取绝对路径再使用。系统提示、MCP 注册里出现的 crew 路径用 `std::env::current_exe()`，不依赖 PATH 查找（PATH 上同名的 `crew` 可能是别的程序）。
 
