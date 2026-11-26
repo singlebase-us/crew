@@ -78,7 +78,7 @@ pub struct Input<'a> {
 impl<'a> Input<'a> {
     fn parts(&self) -> Parts<'a> {
         Parts {
-            protocol: self.protocol,
+            protocol: Some(self.protocol),
             vars: PartVars {
                 staff: self.vars.staff,
                 title: self.vars.title,
@@ -114,8 +114,9 @@ pub struct PartVars<'a> {
 /// 一般调用方用 [`Input`]。
 #[derive(Debug, Clone)]
 pub struct Parts<'a> {
-    /// 规程模板原文（[`load_protocol`] 的结果）。
-    pub protocol: &'a str,
+    /// 规程模板原文（[`load_protocol`] 的结果）。`None`：Commander 的提示，不放「成员规程」和
+    /// 「本次会话」两段（Commander 的规则只在 teamup 手册一处，DESIGN 第 22 条）。
+    pub protocol: Option<&'a str>,
     pub vars: PartVars<'a>,
     /// PROFILE.md 原文；员工没有档案时传空字符串。
     pub profile_md: &'a str,
@@ -159,7 +160,7 @@ pub fn unknown_placeholders(template: &str) -> Vec<String> {
 }
 
 /// 组装系统提示。段顺序固定：成员规程 →（交互模式）本次会话 → 你的档案 → 你的记忆 →
-/// 上次交接（没有就省略）。
+/// 上次交接（没有就省略）。[`Parts::protocol`] 为 `None` 时没有前两段。
 pub fn system_prompt(input: &Input) -> Result<String> {
     system_prompt_parts(&input.parts())
 }
@@ -175,26 +176,28 @@ pub fn system_prompt_parts(input: &Parts) -> Result<String> {
     } else {
         input.vars.clone()
     };
-    let protocol = demote_headings(&render(input.protocol, &vars)?);
     let profile = match input.profile_md.trim() {
         "" => "（暂无档案）".to_owned(),
         text => demote_headings(text),
     };
     let (memory, memory_chars) = memory_section(input);
 
-    let mut sections = vec![Section::new(
-        "成员规程",
-        "## 成员规程".to_owned(),
-        protocol,
-        PROTOCOL_MAX_CHARS,
-    )];
-    if input.interactive {
+    let mut sections = Vec::new();
+    if let Some(template) = input.protocol {
         sections.push(Section::new(
-            "本次会话",
-            "## 本次会话".to_owned(),
-            INTERACTIVE_SESSION.to_owned(),
+            "成员规程",
+            "## 成员规程".to_owned(),
+            demote_headings(&render(template, &vars)?),
             PROTOCOL_MAX_CHARS,
         ));
+        if input.interactive {
+            sections.push(Section::new(
+                "本次会话",
+                "## 本次会话".to_owned(),
+                INTERACTIVE_SESSION.to_owned(),
+                PROTOCOL_MAX_CHARS,
+            ));
+        }
     }
     sections.extend([
         Section::new(

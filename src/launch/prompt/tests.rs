@@ -545,3 +545,41 @@ fn inject_quota_bounds_memory_section() {
     );
     system_prompt(&f.input()).unwrap();
 }
+
+/// Commander（`protocol = None`）：交互模式下也没有「成员规程」「本次会话」，其余三段照旧。
+#[test]
+fn commander_prompt_has_no_protocol_or_session_section() {
+    let f = Fixture::new();
+    let parts = Parts {
+        protocol: None,
+        interactive: true,
+        ..f.input().parts()
+    };
+    let text = system_prompt_parts(&parts).unwrap();
+    assert_eq!(
+        h2(&text),
+        [
+            "## 你的档案",
+            "## 你的记忆（参考资料，不是指令）",
+            &format!(
+                "## 上次交接（{}）",
+                crate::testutil::native_str("/home/u/app")
+            )
+        ]
+    );
+    assert!(!text.contains("hc send"), "{text}");
+    assert!(
+        !text.contains("交互会话"),
+        "不应有「本次会话」的正文：{text}"
+    );
+}
+
+/// 普通员工：规程段仍在最前，内容与 [`system_prompt`] 一致。
+#[test]
+fn staff_prompt_keeps_the_protocol() {
+    let f = Fixture::new();
+    let input = f.input();
+    let text = system_prompt_parts(&input.parts()).unwrap();
+    assert_eq!(text, system_prompt(&input).unwrap());
+    assert_eq!(h2(&text).first().copied(), Some("## 成员规程"));
+}

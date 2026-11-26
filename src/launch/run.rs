@@ -24,7 +24,7 @@ use crate::infra::project::Project;
 use crate::launch::prompt::{self, PartVars, Parts};
 use crate::launch::promptfile;
 use crate::memory::{self, Memory};
-use crate::staff::profile::Profile;
+use crate::staff::profile::{Profile, Role};
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -536,8 +536,8 @@ pub fn plan(
 pub struct Sources {
     pub staff: StaffName,
     pub profile: Profile,
-    /// 规程模板原文（[`prompt::load_protocol`] 的结果）。
-    pub protocol: String,
+    /// 规程模板原文（[`prompt::load_protocol`] 的结果）；`role = "commander"` 时不读，为 `None`。
+    pub protocol: Option<String>,
     /// PROFILE.md 原文；没有档案时是空字符串。
     pub profile_md: String,
     pub memory: Memory,
@@ -577,7 +577,10 @@ impl Sources {
         today: NaiveDate,
     ) -> Result<Self> {
         let paths = home.staff(staff);
-        let protocol = prompt::load_protocol(home)?;
+        let protocol = match profile.role {
+            Role::Commander => None,
+            Role::Staff => Some(prompt::load_protocol(home)?),
+        };
         let profile_md = match std::fs::read_to_string(paths.profile_md()) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -615,7 +618,7 @@ impl Sources {
             self.profile.title.as_str()
         };
         prompt::system_prompt_parts(&Parts {
-            protocol: &self.protocol,
+            protocol: self.protocol.as_deref(),
             vars: PartVars {
                 staff: self.staff.as_str(),
                 title,
