@@ -370,7 +370,7 @@ fn commander_dir(sb: &Sandbox) -> PathBuf {
     sb.crew_home().join("cache").join("pi-commander")
 }
 
-/// 在 pi 的 argv 里 MCP 扩展之后插入 Commander 扩展，env 末尾加 CREW_BIN。
+/// 在 pi 的 argv 里 MCP 扩展之后插入 Commander 扩展，env 末尾加 CREW_BIN、CREW_TEAMUP_BRIEF。
 fn with_commander(sb: &Sandbox, mut argv: Vec<String>) -> Vec<String> {
     let at = argv.iter().position(|a| *a == pi_extension(sb)).unwrap() + 1;
     let entry = commander_dir(sb).join("index.ts").display().to_string();
@@ -380,7 +380,14 @@ fn with_commander(sb: &Sandbox, mut argv: Vec<String>) -> Vec<String> {
         .position(|a| a == "PI_PROGRAM_STATUS=1")
         .unwrap()
         + 1;
-    argv.insert(at, format!("CREW_BIN={}", crew_exe()));
+    let brief = commander_dir(sb).join("teamup.md").display().to_string();
+    argv.splice(
+        at..at,
+        [
+            format!("CREW_BIN={}", crew_exe()),
+            format!("CREW_TEAMUP_BRIEF={brief}"),
+        ],
+    );
     argv
 }
 
@@ -407,6 +414,18 @@ fn commander_pi_loads_embedded_commander_extension() {
         read("commander.ts"),
         include_str!("../pi-extension/src/commander.ts")
     );
+    // 铁律段：抬头带手册版本，正文是手册里标记之间的原文（逐字核对在 agent::pi 的单测）。
+    let brief = read("teamup.md");
+    let skill = include_str!("../skills/teamup/SKILL.md");
+    let version = skill
+        .lines()
+        .find_map(|l| l.strip_prefix("version: "))
+        .unwrap();
+    assert!(
+        brief.starts_with(&format!("以下摘自 crew 自带的 teamup 手册 {version}，")),
+        "{brief}"
+    );
+    assert!(brief.contains("\n## 铁律\n"), "{brief}");
 }
 
 #[test]
@@ -808,7 +827,11 @@ fn interactive_commander_loads_commander_extension() {
     let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
     let want = format!("CREW_BIN={}", crew_exe());
     assert!(env.lines().any(|l| l == want), "{env}");
+    let brief = commander_dir(&sb).join("teamup.md");
+    let want = format!("CREW_TEAMUP_BRIEF={}", brief.display());
+    assert!(env.lines().any(|l| l == want), "{env}");
     assert!(commander_dir(&sb).join("index.ts").is_file());
+    assert!(brief.is_file());
 }
 
 /// 原生 Windows 上前台交互是 spawn + wait（没有 exec），crew 要透传 agent 的退出码（PLAN §4.11 第 1 项）。

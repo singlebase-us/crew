@@ -253,16 +253,25 @@ fn commander_extension_after_mcp_extension_with_crew_bin() {
         ]
     );
     assert_eq!(
-        l.env.last().unwrap(),
-        &(
-            "CREW_BIN".to_owned(),
-            c.crew_exe.to_str().unwrap().to_owned()
-        )
+        l.env[l.env.len() - 2..],
+        [
+            ("CREW_BIN".to_owned(), "/opt/crew/bin/crew".to_owned()),
+            (
+                "CREW_TEAMUP_BRIEF".to_owned(),
+                "/home/u/.crew/cache/pi-commander/teamup.md".to_owned()
+            ),
+        ]
     );
-    // 没有 Commander 扩展时既不加 -e 也不加 CREW_BIN。
+    // 没有 Commander 扩展时既不加 -e 也不加 CREW_BIN、CREW_TEAMUP_BRIEF。
     c.pi_commander = None;
     let l = launch(&profile("pi", ""), &pr, &c).unwrap();
-    assert!(!l.env.iter().any(|(k, _)| k == "CREW_BIN"), "{:?}", l.env);
+    assert!(
+        !l.env
+            .iter()
+            .any(|(k, _)| k == "CREW_BIN" || k == "CREW_TEAMUP_BRIEF"),
+        "{:?}",
+        l.env
+    );
     assert_eq!(l.args.iter().filter(|a| *a == "-e").count(), 1);
 }
 
@@ -323,4 +332,124 @@ fn no_extensions_flag_loads_builtin_mcp_back() {
             "{flag}"
         );
     }
+}
+
+#[test]
+fn commander_extension_gets_the_teamup_brief_path() {
+    let staff = staff();
+    let mut c = ctx(&staff, Path::new("/n/bin/pi"));
+    c.pi_extension = Some(Path::new("/d/cache/pi-extension/fe-dev.js"));
+    c.pi_commander = Some(Path::new("/d/cache/pi-commander/index.ts"));
+    let l = launch(&profile("pi", ""), &prompt(), &c).unwrap();
+    assert_eq!(
+        l.args,
+        [
+            "--append-system-prompt",
+            "## 成员规程\n\n你是 fe-dev。",
+            "-e",
+            "/d/cache/pi-extension/fe-dev.js",
+            "-e",
+            "/d/cache/pi-commander/index.ts",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ]
+    );
+    // 铁律段与入口同目录。
+    assert_eq!(
+        l.env,
+        [
+            (
+                "PATH".to_owned(),
+                "/home/u/.nvm/bin:/usr/bin:/bin".to_owned()
+            ),
+            ("CREW_HOME".to_owned(), "/home/u/.crew".to_owned()),
+            ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
+            ("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()),
+            ("CREW_BIN".to_owned(), "/opt/crew/bin/crew".to_owned()),
+            (
+                "CREW_TEAMUP_BRIEF".to_owned(),
+                "/d/cache/pi-commander/teamup.md".to_owned()
+            ),
+        ]
+    );
+}
+
+/// 独立于 `teamup_brief` 从手册原文切出标记之间的段落，用来核对它。
+fn marked_slice(skill: &str) -> &str {
+    let begin = skill.find("<!-- crew:teamup-brief:begin -->\n").unwrap();
+    let end = skill.find("\n<!-- crew:teamup-brief:end -->").unwrap();
+    skill[begin..end]
+        .strip_prefix("<!-- crew:teamup-brief:begin -->\n")
+        .unwrap()
+        .trim_end()
+}
+
+#[test]
+fn teamup_brief_is_the_marked_slice() {
+    let skill = include_str!("../../../skills/teamup/SKILL.md");
+    let version = skill
+        .lines()
+        .find_map(|l| l.strip_prefix("version: "))
+        .unwrap();
+    let brief = teamup_brief(skill).unwrap();
+    assert_eq!(
+        brief,
+        format!(
+            "以下摘自 crew 自带的 teamup 手册 {version}，完整手册见 teamup skill（下文的「本手册」指它）。\
+             你是 Commander，这些约束优先于你的直觉。\n\n{}\n",
+            marked_slice(skill)
+        )
+    );
+    // 切片从「压缩后先重读」那段开始，标记行本身不进注入内容。
+    assert!(marked_slice(skill).starts_with("**发现自己刚经历过上下文压缩**"));
+    assert!(!brief.contains("crew:teamup-brief"));
+}
+
+#[test]
+fn teamup_brief_keeps_the_eight_rules() {
+    let brief = teamup_brief(TEAMUP_SKILL).unwrap();
+    assert!(brief.contains("\n## 铁律\n"), "{brief}");
+    for n in 1..=8 {
+        assert!(brief.contains(&format!("\n{n}. **")), "rule {n}: {brief}");
+    }
+    assert!(!brief.contains("\n9. "), "{brief}");
+    assert!(!brief.contains("## 1. "), "{brief}");
+}
+
+#[test]
+fn teamup_brief_fits_the_budget() {
+    let n = teamup_brief(TEAMUP_SKILL).unwrap().chars().count();
+    assert!((400..=800).contains(&n), "{n} chars");
+}
+
+#[test]
+fn teamup_brief_without_markers_is_an_error() {
+    let skill = "---\nversion: 1.0.0\n---\n## 铁律\n1. x\n";
+    for broken in [
+        skill.to_owned(),
+        skill.replace("## 铁律", "<!-- crew:teamup-brief:begin -->\n## 铁律"),
+        format!("{skill}<!-- crew:teamup-brief:begin -->\n \n<!-- crew:teamup-brief:end -->\n"),
+        "<!-- crew:teamup-brief:begin -->\nx\n<!-- crew:teamup-brief:end -->\n".to_owned(),
+    ] {
+        let e = teamup_brief(&broken).unwrap_err();
+        assert!(
+            e.to_string().contains("embedded teamup skill"),
+            "{broken:?}: {e}"
+        );
+    }
+}
+
+#[test]
+fn commander_writes_the_teamup_brief() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = CrewHome::at(dir.path()).unwrap();
+    write_commander(&home).unwrap();
+    let path = commander_dir(&home).join("teamup.md");
+    // 再写一次（下一次上岗）照样覆盖成当前二进制里的版本。
+    std::fs::write(&path, "stale").unwrap();
+    write_commander(&home).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        teamup_brief(include_str!("../../../skills/teamup/SKILL.md")).unwrap()
+    );
 }

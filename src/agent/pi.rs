@@ -5,7 +5,8 @@
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；先注册记忆工具 `crew mcp --staff <名字>`，
 //! 再注册额外 MCP。注册的服务器追加在 mcp.json 之上，不改用户的 pi 配置。
 //! Commander 扩展（PLAN §4.20）：role = commander 的员工另加一个 `-e`，加载嵌在二进制里的
-//! `pi-extension/src/`，并经 `CREW_BIN` 把 crew 自身的绝对路径交给它。
+//! `pi-extension/src/`，并经 `CREW_BIN` 把 crew 自身的绝对路径交给它；同目录再写一份从 teamup 手册
+//! 切出的铁律段 `teamup.md`，路径经 `CREW_TEAMUP_BRIEF` 交给扩展注入系统提示。
 
 use super::{Ctx, Launch, McpServer, Prompt, Session, base, utf8};
 use crate::config::mcp::{MCP_SERVER_NAME, ResolvedServer};
@@ -63,6 +64,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         // 扩展调 `crew staff` / `crew brief` 用这个路径，不依赖 PATH 上是哪个 crew。
         l.env
             .push((CREW_BIN.to_owned(), utf8(ctx.crew_exe)?.to_owned()));
+        // 铁律段和入口同目录（[`write_commander`] 一起写），路径由入口推出，不另传。
+        let brief = commander.with_file_name(TEAMUP_BRIEF_FILE);
+        l.env
+            .push((CREW_TEAMUP_BRIEF.to_owned(), utf8(&brief)?.to_owned()));
     }
     l.args.extend(profile.args.iter().cloned());
     if let Some(message) = &prompt.first_message {
@@ -77,6 +82,15 @@ const BUILTIN_MCP: &str = "builtin:mcp";
 
 /// 交给 Commander 扩展的 crew 绝对路径（`pi-extension/src/commander.ts` 的 `crewCommand`）。
 const CREW_BIN: &str = "CREW_BIN";
+
+/// 交给 Commander 扩展的铁律段路径（`pi-extension/src/index.ts` 的 `before_agent_start`）。
+const CREW_TEAMUP_BRIEF: &str = "CREW_TEAMUP_BRIEF";
+
+/// teamup 手册编进二进制：注入的铁律段就是这份文件的切片，规程只有一份（DESIGN 第 22 条）。
+const TEAMUP_SKILL: &str = include_str!("../../skills/teamup/SKILL.md");
+const TEAMUP_BRIEF_BEGIN: &str = "<!-- crew:teamup-brief:begin -->";
+const TEAMUP_BRIEF_END: &str = "<!-- crew:teamup-brief:end -->";
+const TEAMUP_BRIEF_FILE: &str = "teamup.md";
 
 /// Commander 扩展的源码，编进二进制：crew 不依赖仓库 checkout（可能是 `cargo install` 的）。
 /// 入口 `index.ts` 以相对路径 `./commander.ts` 引纯函数，两者写进同一目录；pi 经 jiti 直接加载 `.ts`，
@@ -110,10 +124,43 @@ pub fn commander_entry(home: &CrewHome) -> PathBuf {
 pub fn write_commander(home: &CrewHome) -> Result<PathBuf> {
     let dir = commander_dir(home);
     fsutil::create_dir_all(&dir)?;
+    // 铁律段先于入口写：入口出现时它要读的文件已就位。
+    let brief = teamup_brief(TEAMUP_SKILL)?;
+    fsutil::write_atomic(&dir.join(TEAMUP_BRIEF_FILE), brief.as_bytes())?;
     for (name, source) in COMMANDER_FILES {
         fsutil::write_atomic(&dir.join(name), source.as_bytes())?;
     }
     Ok(commander_entry(home))
+}
+
+/// 注入 Commander 系统提示的铁律段：一行抬头（带手册版本，用户自装的 teamup 可能是别的版本）
+/// 加手册里两行标记之间的原文。标记缺失或中间为空是打包错误，报错而不是静默少注入。
+fn teamup_brief(skill: &str) -> Result<String> {
+    let broken = |what: &str| {
+        Error::invalid(
+            format!("the embedded teamup skill {what}"),
+            "this crew binary was built from a broken skills/teamup/SKILL.md; restore the \
+             crew:teamup-brief markers and rebuild crew",
+        )
+    };
+    let version = skill
+        .lines()
+        .find_map(|l| l.strip_prefix("version:"))
+        .map(str::trim)
+        .ok_or_else(|| broken("has no version line"))?;
+    let (_, rest) = skill
+        .split_once(TEAMUP_BRIEF_BEGIN)
+        .ok_or_else(|| broken("has no brief begin marker"))?;
+    let (body, _) = rest
+        .split_once(TEAMUP_BRIEF_END)
+        .ok_or_else(|| broken("has no brief end marker"))?;
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(broken("has an empty brief between the markers"));
+    }
+    Ok(format!(
+        "以下摘自 crew 自带的 teamup 手册 {version}，完整手册见 teamup skill（下文的「本手册」指它）。你是 Commander，这些约束优先于你的直觉。\n\n{body}\n"
+    ))
 }
 
 /// 扩展文件的内容：每个服务器一次 `pi.registerMcpServer(<名字>, <配置>)`，`crew` 在最前面。

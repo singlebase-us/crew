@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-26 / `fe98816` + `3d4143f`（本机 pi 1.6.1；Commander 模式一节：自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `de53b0f`（Commander 模式一节：teamup 铁律注入，只核对代码与单测，未用真实 pi 实测）；此前 `fe98816` + `3d4143f`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -78,26 +78,26 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 ## Commander 模式（crew 自带的 pi 扩展）
 
-仓库的 `pi-extension/` 是一个 pi package，给 Commander 会话用（PLAN §4.20）。它不拦截工具，也不改系统提示。源码编进 crew 二进制，不依赖仓库 checkout。
+仓库的 `pi-extension/` 是一个 pi package，给 Commander 会话用（PLAN §4.20）。它不拦截工具；系统提示只加一个 section `crew_teamup`，内容是 crew 从 teamup 手册切出的铁律段。源码编进 crew 二进制，不依赖仓库 checkout。
 
-- 自动加载：`role = "commander"` 的 pi 员工经 `crew run`（派活、前台交互、`crew revive`）上岗时，crew 把扩展写到 `<CREW_HOME>/cache/pi-commander/`（`index.ts` + `commander.ts`，每次上岗覆盖），追加 `-e <CREW_HOME>/cache/pi-commander/index.ts`，并设 `CREW_BIN=<crew 的绝对路径>`，扩展调 `crew staff` / `crew brief` 用它。不写你的 pi 设置。`role = staff` 的员工、claude / codex 都不加。
-- 手动加载（不经 `crew run` 的 pi 会话）：`pi install <crew 仓库>/pi-extension`（会写进你的 pi 设置），或者只在这一次加载：`pi -e <crew 仓库>/pi-extension`。没有 `CREW_BIN` 时扩展从 PATH 找 `crew`。
+- 自动加载：`role = "commander"` 的 pi 员工经 `crew run`（派活、前台交互、`crew revive`）上岗时，crew 把扩展写到 `<CREW_HOME>/cache/pi-commander/`（`index.ts` + `commander.ts` + 铁律段 `teamup.md`，每次上岗覆盖），追加 `-e <CREW_HOME>/cache/pi-commander/index.ts`，并设 `CREW_BIN=<crew 的绝对路径>`（扩展调 `crew staff` / `crew brief` 用它）和 `CREW_TEAMUP_BRIEF=<teamup.md 的绝对路径>`。不写你的 pi 设置。`role = staff` 的员工、claude / codex 都不加。
+- 手动加载（不经 `crew run` 的 pi 会话）：`pi install <crew 仓库>/pi-extension`（会写进你的 pi 设置），或者只在这一次加载：`pi -e <crew 仓库>/pi-extension`。没有 `CREW_BIN` 时扩展从 PATH 找 `crew`；没有 `CREW_TEAMUP_BRIEF`，所以不注入铁律段。
 - 重复加载：同一进程里只有第一份生效，后加载的那份什么都不注册。命令行 `-e` 先于已安装的包加载，所以装过又经 `crew run` 上岗时用的是 crew 写出的那份。2026-11-26 前装的旧版本没有这道判断，两份都注册 `--commander`，pi 1.6.1 报 `Flag "--commander" conflicts with …` 后直接退出；把仓库更新到含这道判断的版本即可（`pi install` 本地路径是原地引用，不复制）。
 - 开启：`/commander`（`/commander off`、`/commander status`），或启动时加 `--commander`。默认关闭。开关状态存在会话里，resume 后照旧。经 `crew run` 上岗、员工的 `role = "commander"` 时自动开启；`role = staff` 的员工会话里拒绝开启。
-- 开启后：会话开始时把 `crew brief` 的结果（在岗员工、各自的任务和报告路径）作为一条消息放进上下文；状态栏显示 `Commander · N on duty`；压缩时摘要开头固定是当时的 `crew brief`，其余是 pi 默认的摘要。拿不到模型认证时退回 pi 自己的压缩。
+- 开启后：会话开始时把 `crew brief` 的结果（在岗员工、各自的任务和报告路径）作为一条消息放进上下文；状态栏显示 `Commander · N on duty`；压缩时摘要开头固定是当时的 `crew brief`，其余是 pi 默认的摘要。拿不到模型认证时退回 pi 自己的压缩。系统提示里有 teamup 铁律段（「压缩后先重读本手册」和 8 条铁律，约 650 字，抬头注明手册版本）；它在系统提示里，压缩后仍在。pi 按 section 比对，只在第一次运行补一次，之后不再计费。`teamup.md` 读不到时给一次 warning、不注入；关闭 Commander 时移除。
 - 任务和报告路径来自 Commander 给实例打的 hc label（`crew.task`、`crew.report`、`crew.branch`），没打就显示 `(none)`。
 
 <details><summary>依据</summary>
 
 - `pi-extension/src/index.ts`、`pi-extension/src/commander.ts`；`src/brief.rs`。
-- `src/agent/pi.rs` 的 `write_commander`、`COMMANDER_FILES`；`pi-extension/src/commander.ts` 的 `claimOnce`、`crewCommand`。
+- `src/agent/pi.rs` 的 `write_commander`、`COMMANDER_FILES`、`teamup_brief`；`pi-extension/src/commander.ts` 的 `claimOnce`、`crewCommand`、`applyTeamupSection`；`skills/teamup/SKILL.md` 的 `crew:teamup-brief` 标记。
 - 实测：pi 1.6.1，`pi -e` 临时加载、临时 `CREW_HOME`；同一扩展两份副本一起 `-e` 加载（无判断时 flag 冲突退出，有判断时只一个 `/commander`、一条 brief，`/reload` 后照常）；`crew run` 真实上岗。见核对报告。
 </details>
 
 ## 局限性
 
 - 你在 `~/.pi/agent/mcp.json` 里配了同名 `crew` 服务器时，pi 以文件里的为准（pi 文档 `docs/mcp.md`），crew 注册的会被盖掉；装了替换内置 MCP 的扩展（如 pi-mcp-adapter）或在设置里禁用 `builtin:mcp` 时，`crew_mem_*` 不可用（**未实测**）。
-- `crew agents` 的 `runtime_changes=yes` 只说明 pi 有扩展机制；crew 没有用它在运行中改提示或工具，记忆、交接只在启动时注入一次。
+- `crew agents` 的 `runtime_changes=yes` 只说明 pi 有扩展机制；除了 Commander 的 teamup 铁律段，crew 没有用它在运行中改提示或工具，记忆、交接只在启动时注入一次。
 - 会话文件目录固定为 `~/.pi/agent/sessions/`，设置了 `PI_CODING_AGENT_SESSION_DIR` 时 `crew revive` 和协作图都找不到会话。
 - 协作图只认 `pi session v3`；pi 升级会话格式后可能显示「⚠ 格式已变化」，需要更新 crew。
 - 原生 Windows：npm 装的 `pi.cmd` 不能用，需用 `CREW_PI` 指向原生 `.exe`；真实 pi 在原生 Windows 上上岗**未实测**。

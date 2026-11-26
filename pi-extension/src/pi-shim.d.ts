@@ -54,8 +54,18 @@ declare module "@earendil-works/pi-coding-agent" {
     signal: AbortSignal;
   }
 
+  /** pi 的 NormalizedBuildSystemPromptOptions 里本扩展用到的部分。 */
+  export interface BuildSystemPromptOptions {
+    sections: Record<string, string>;
+  }
+
+  export interface BeforeAgentStartEvent {
+    systemPromptOptions: BuildSystemPromptOptions;
+  }
+
   export interface ExtensionAPI {
     on(event: "session_start", handler: (event: { reason: string }, ctx: ExtensionContext) => unknown): void;
+    on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent, ctx: ExtensionContext) => unknown): void;
     on(event: "agent_settled", handler: (event: unknown, ctx: ExtensionContext) => unknown): void;
     on(event: "session_shutdown", handler: (event: { reason: string }, ctx: ExtensionContext) => unknown): void;
     on(

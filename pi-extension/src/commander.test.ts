@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  applyTeamupSection,
   BRIEF_CLOSE,
   BRIEF_OPEN,
   type Brief,
@@ -9,6 +10,7 @@ import {
   claimOnce,
   crewCommand,
   LOADED_KEY,
+  loadTeamupBrief,
   composeSummary,
   parseCommand,
   parseRole,
@@ -17,6 +19,8 @@ import {
   savedState,
   statusText,
   stripBrief,
+  TEAMUP_SECTION,
+  teamupBriefPath,
   wantedOnStart,
 } from "./commander.ts";
 
@@ -154,4 +158,42 @@ test("crew command comes from CREW_BIN, else PATH", () => {
   assert.equal(crewCommand({ CREW_BIN: "/opt/crew/bin/crew" }), "/opt/crew/bin/crew");
   assert.equal(crewCommand({ CREW_BIN: "  " }), "crew");
   assert.equal(crewCommand({}), "crew");
+});
+
+const TEAMUP = "以下摘自 crew 自带的 teamup 手册 2.12.1\n\n## 铁律";
+
+test("commander_on_injects_the_teamup_section", () => {
+  const options = { sections: { tool_guidance: "g" } as Record<string, string> };
+  applyTeamupSection(options, TEAMUP, true);
+  assert.deepEqual(options.sections, { tool_guidance: "g", [TEAMUP_SECTION]: TEAMUP });
+  assert.equal(TEAMUP_SECTION, "crew_teamup");
+});
+
+test("commander_off_removes_the_teamup_section", () => {
+  const options = { sections: { tool_guidance: "g", [TEAMUP_SECTION]: TEAMUP } as Record<string, string> };
+  applyTeamupSection(options, TEAMUP, false);
+  assert.deepEqual(options.sections, { tool_guidance: "g" });
+});
+
+test("plain_session_leaves_the_prompt_untouched", () => {
+  const options = { sections: { tool_guidance: "g" } as Record<string, string> };
+  applyTeamupSection(options, undefined, false);
+  assert.deepEqual(options.sections, { tool_guidance: "g" });
+  // 手装的扩展没有 CREW_TEAMUP_BRIEF：没有路径就不读文件。
+  assert.equal(teamupBriefPath({}), undefined);
+  assert.equal(teamupBriefPath({ CREW_TEAMUP_BRIEF: "  " }), undefined);
+  assert.equal(teamupBriefPath({ CREW_TEAMUP_BRIEF: "/c/teamup.md" }), "/c/teamup.md");
+});
+
+test("missing_brief_file_injects_nothing", () => {
+  const missing: { brief?: string; error?: string } = loadTeamupBrief("/c/teamup.md", () => {
+    throw new Error("ENOENT: no such file or directory");
+  });
+  assert.equal(missing.error, "ENOENT: no such file or directory");
+  assert.deepEqual(loadTeamupBrief("/c/teamup.md", () => "\n"), { error: "/c/teamup.md is empty" });
+  assert.deepEqual(loadTeamupBrief("/c/teamup.md", () => `${TEAMUP}\n`), { brief: TEAMUP });
+
+  const options = { sections: {} as Record<string, string> };
+  applyTeamupSection(options, missing.brief, true);
+  assert.deepEqual(options.sections, {});
 });

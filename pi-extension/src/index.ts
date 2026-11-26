@@ -1,9 +1,12 @@
 // crew 自带的 pi 扩展：Commander 模式（PLAN §4.20）。判断与拼装都在 commander.ts，这里只接 pi 的事件。
-// 不拦工具、不改系统提示；只读 crew 自己的数据（crew staff / crew brief）。crew 取 CREW_BIN，没有时从 PATH 找。
+// 不拦工具；系统提示只加一个 section：crew 从 teamup 手册切出的铁律段（CREW_TEAMUP_BRIEF 指向的文件）。
+// 只读 crew 自己的数据（crew staff / crew brief / 铁律段文件）。crew 取 CREW_BIN，没有时从 PATH 找。
 // `crew run` 给 role = commander 的 pi 员工自动加载它：源码嵌在 crew 二进制里，上岗时写到 <CREW_HOME>/cache/pi-commander/。
 
+import { readFileSync } from "node:fs";
 import { compact, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+  applyTeamupSection,
   BRIEF_TYPE,
   type Brief,
   briefBlock,
@@ -18,7 +21,9 @@ import {
   STATE_TYPE,
   savedState,
   statusText,
+  loadTeamupBrief,
   stripBrief,
+  teamupBriefPath,
   wantedOnStart,
 } from "./commander.ts";
 
@@ -89,6 +94,24 @@ export default function commander(pi: ExtensionAPI) {
     enabled = true;
     if (saved !== true) pi.appendEntry(STATE_TYPE, { enabled: true });
     await refresh(ctx, true);
+  });
+
+  // 铁律段是上岗时写好的静态文本：第一次用到时读一次并缓存，读不到只提示一次。
+  const teamupPath = teamupBriefPath(process.env);
+  let teamup: { brief?: string } | undefined;
+  function teamupBrief(ctx: ExtensionContext): string | undefined {
+    if (!teamupPath) return undefined;
+    if (!teamup) {
+      const loaded = loadTeamupBrief(teamupPath, (path) => readFileSync(path, "utf8"));
+      if (loaded.error) ctx.ui.notify(`Commander rules not injected (${loaded.error})`, "warning");
+      teamup = loaded;
+    }
+    return teamup.brief;
+  }
+
+  // 放进 section 而不是改写整份系统提示：pi 只在内容变化时补一次，不破坏缓存前缀。
+  pi.on("before_agent_start", (event, ctx) => {
+    applyTeamupSection(event.systemPromptOptions, enabled ? teamupBrief(ctx) : undefined, enabled);
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
