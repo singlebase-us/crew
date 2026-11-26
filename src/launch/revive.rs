@@ -9,6 +9,7 @@ use crate::agent::{self, AgentKind, Session};
 use crate::error::{Error, ErrorKind, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::project::Project;
 use crate::launch::exec;
 use crate::launch::run::{self, DryRun, Environment, Request, SESSION_LABEL};
 use crate::staff::profile::Profile;
@@ -22,6 +23,8 @@ pub const STOPPED_BY_RESTART: &str = "stopped_by_restart";
 pub const REVIVED_LABEL: &str = "crew.revived";
 /// `crew run` 自己打的 label：接回时按新上岗重新打，不从旧终端带。
 const RUN_LABELS: [&str; 4] = ["crew", "crew.staff", "crew.project", SESSION_LABEL];
+/// 旧终端的 Commander 任务文件 label，项目对不上时写进 hint。
+const TASK_LABEL: &str = "crew.task";
 
 /// `crew revive` 的参数。
 #[derive(Debug, Clone, Default)]
@@ -49,6 +52,9 @@ pub enum Status {
     Live,
     /// pi、claude 没有会话 ID 或会话文件不存在。
     NoSession,
+    /// 按 cwd 现在算出的 project key 和旧终端的 `crew.project` 不同（如 worktree 删了又被重建成
+    /// 空目录）：接回会把记忆、交接、系统提示都对到错的项目，不接回。
+    ProjectChanged,
     /// 已重新上岗。
     Started,
     /// 恢复失败（员工不存在、plan 拒绝、hc 失败等），原因在 `error`。
@@ -98,7 +104,12 @@ impl Report {
         let failed: Vec<&Entry> = self
             .entries
             .iter()
-            .filter(|e| matches!(e.status, Status::Failed | Status::NoSession))
+            .filter(|e| {
+                matches!(
+                    e.status,
+                    Status::Failed | Status::NoSession | Status::ProjectChanged
+                )
+            })
             .collect();
         if failed.is_empty() {
             return None;
@@ -109,7 +120,7 @@ impl Report {
             failed.len(),
             names.join(", ")
         );
-        let hint = "work through the hint on each line above; for the ones with no session, start a new one with crew run";
+        let hint = "work through the hint on each line above; for the ones with no session or a changed project, start a new one with crew run";
         Some(
             if failed
                 .iter()
@@ -212,6 +223,8 @@ struct Candidate {
     cwd: String,
     created_ms: i64,
     session: Option<String>,
+    /// 旧终端的 `crew.project`。
+    project: Option<String>,
     labels: Vec<(String, String)>,
 }
 
@@ -238,6 +251,7 @@ fn candidate(info: &TerminalInfo) -> Option<Candidate> {
         cwd: info.cwd.clone()?,
         created_ms: info.created_ms.unwrap_or(0),
         session,
+        project: info.label("crew.project").map(str::to_owned),
         labels: carried_labels(info),
     })
 }
@@ -302,6 +316,12 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
         entry.status = Status::Live;
         return entry;
     }
+    if let Some(error) = project_changed(&entry, c.project.as_deref()) {
+        entry.status = Status::ProjectChanged;
+        entry.error = Some(error);
+        entry.error_kind = Some(ErrorKind::Conflict);
+        return entry;
+    }
     let found = entry
         .session
         .as_deref()
@@ -335,6 +355,28 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
     });
     entry.plan = Some(session);
     entry
+}
+
+/// 按 cwd 现在算出的 project key 和旧终端的 `crew.project` 不同时，返回带 hint 的说明。
+/// 旧终端没有 `crew.project`、或 cwd 识别失败（不存在等，交给 `run::plan` 报）时不拦。
+fn project_changed(entry: &Entry, old: Option<&str>) -> Option<String> {
+    let old = old.filter(|k| !k.is_empty())?;
+    let now = Project::detect(Path::new(&entry.cwd)).ok()?;
+    if now.key() == old {
+        return None;
+    }
+    let task = entry
+        .labels
+        .iter()
+        .find(|(k, _)| k == TASK_LABEL)
+        .map_or("<original task file>", |(_, v)| v.as_str());
+    Some(format!(
+        "its cwd {} now belongs to project {}, but the old terminal ran in project {old} (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project {old} with crew run {} --cwd <directory> --task {task} --name {}",
+        entry.cwd,
+        now.key(),
+        entry.staff,
+        entry.instance
+    ))
 }
 
 fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {

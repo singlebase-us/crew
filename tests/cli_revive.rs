@@ -627,3 +627,67 @@ fn revive_carries_crew_labels_to_new_terminal() {
     expected.push(call(&["label", OLD, "crew.revived=t9"]));
     assert_eq!(hc_calls(&sb), expected);
 }
+
+/// cwd 现在算出的 project key 和旧终端的 `crew.project` 不同：这一条不接回，exit 1 + hint
+/// （带旧终端的 `crew.task`），其余照常接回；`--json` 的 status 是 `project_changed`。
+#[test]
+fn project_changed_not_revived_others_are() {
+    let mut sb = sandbox("pi");
+    pi_session_file(&sb, SID);
+    let mut moved = Stopped::crew(&sb, "t13", "fe-dev-moved", Some(SID));
+    moved.labels["crew.project"] = "home-u-other_repo".into();
+    moved.labels["crew.task"] = "/runs/y/task.md".into();
+    let stopped = [Stopped::crew(&sb, OLD, INSTANCE, Some(SID)), moved];
+    set_stopped(&mut sb, &stopped);
+    let repo = sb.repo().display().to_string();
+    let key = project_key(sb.repo());
+
+    // 只列出：exit 0，stderr 说明两个 key 和下一步。
+    let out = sb.run(&["revive", "--json"]);
+    out.assert_code(0);
+    let v = out.json();
+    let moved = v["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["address"] == "t13")
+        .unwrap()
+        .clone();
+    assert_eq!(moved["status"], "project_changed");
+    assert_eq!(moved["resume"], serde_json::Value::Null);
+    assert_eq!(moved["new_address"], serde_json::Value::Null);
+    let error = moved["error"].as_str().unwrap();
+    assert_eq!(
+        error,
+        format!(
+            "its cwd {repo} now belongs to project {key}, but the old terminal ran in project home-u-other_repo (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project home-u-other_repo with crew run fe-dev --cwd <directory> --task /runs/y/task.md --name fe-dev-moved"
+        )
+    );
+    let out = sb.run(&["revive"]);
+    out.assert_code(0);
+    assert!(out.stdout.contains("\tproject_changed\t"), "{}", out.stdout);
+    assert!(out.stderr.contains("home-u-other_repo"), "{}", out.stderr);
+
+    // --all：另一条照常接回，这一条不 run，整体 exit 1 + hint。
+    std::fs::remove_file(sb.hc_log()).unwrap();
+    let out = sb.run(&["revive", "--all", "--report-to", REPORT_TO, "--json"]);
+    out.assert_refused_with_hint();
+    let v = out.json();
+    let statuses: Vec<(&str, &str)> = v["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["address"].as_str().unwrap(),
+                t["status"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(statuses, [("t13", "project_changed"), (OLD, "started")]);
+    assert!(out.stderr.contains("fe-dev-moved"), "{}", out.stderr);
+    let mut expected = discovery_calls(&[OLD, "t13"]);
+    expected.push(expected_pi_resume(&sb));
+    expected.push(call(&["label", OLD, "crew.revived=t9"]));
+    assert_eq!(hc_calls(&sb), expected);
+}
