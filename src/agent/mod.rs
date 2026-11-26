@@ -25,7 +25,7 @@ pub use reserved::{ArgPart, arg_parts, forbidden_arg, forbidden_arg_text};
 pub use session::{Session, is_session_id, session_from_argv};
 
 use crate::staff::profile::Agent;
-use argv::{base, mcp_server, utf8};
+use argv::{McpServer, base, mcp_server, utf8};
 use binary::{find_in_path, is_executable, probe_version};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -106,11 +106,9 @@ impl AgentKind {
         matches!(self, AgentKind::Pi)
     }
 
+    /// 三种 agent 的员工都只经 MCP 写自己的数据（DESIGN 第 22 条）。
     pub fn memory_tool(self) -> &'static str {
-        match self {
-            AgentKind::Pi => "CLI (crew mem)",
-            AgentKind::Claude | AgentKind::Codex => "MCP (crew mcp)",
-        }
+        "MCP (crew mcp)"
     }
 
     /// `crew agents` 的说明列。`os` 是 `std::env::consts::OS` 的取值：原生 Windows 上 codex
@@ -127,7 +125,7 @@ impl AgentKind {
     fn base_note(self) -> &'static str {
         match self {
             AgentKind::Pi => {
-                "fixed skills: only the ones pi cannot discover itself are appended with --skill; pi extensions are supported; no MCP is registered, and memory goes through the crew mem command (Q11)"
+                "fixed skills: only the ones pi cannot discover itself are appended with --skill; pi extensions are supported; crew mcp registers per session through a generated -e extension (pi.registerMcpServer, tools exposed directly)"
             }
             AgentKind::Claude => {
                 "--plugin-dir only appends skills that are not in ~/.claude/skills and does not hide user-level skills; crew mcp registers per session with --mcp-config"

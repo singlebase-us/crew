@@ -19,15 +19,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// 谁在写（Q7）：上岗会话里 env 包装注入 `CREW_STAFF`，有它就是员工模式，否则是人。
+/// 谁在写（Q7、DESIGN 第 22 条）。CLI 的身份由 `staff::session` 按上岗终端的 hc label 和档案的
+/// `role` 定出；`crew mcp` 的身份是上岗时固定的 `--staff`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     Human,
     Staff(StaffName),
+    /// `role = "commander"` 的员工在自己的上岗会话里：权限同人，日志 `by` 记它的名字。
+    Commander(StaffName),
 }
 
 impl Actor {
-    /// 从进程环境的 `CREW_STAFF` 判断身份；空值视为未设置。
+    /// 只看进程环境的 `CREW_STAFF`（提示，不是凭据）；空值视为未设置。
     pub fn from_env() -> Result<Self> {
         let value = std::env::var("CREW_STAFF").ok();
         Self::from_value(value.as_deref())
@@ -49,7 +52,7 @@ impl Actor {
     pub fn label(&self) -> &str {
         match self {
             Actor::Human => "human",
-            Actor::Staff(name) => name.as_str(),
+            Actor::Staff(name) | Actor::Commander(name) => name.as_str(),
         }
     }
 }
@@ -303,7 +306,7 @@ pub fn undo(
     })
 }
 
-/// Q7：员工模式下不能改 pinned 条目，也不能新增 pinned 条目；人不受限。
+/// Q7：员工模式下不能改 pinned 条目，也不能新增 pinned 条目；人和 Commander 不受限。
 fn check_actor(actor: &Actor, change: &Change) -> Result<()> {
     let touches_pinned = [&change.before, &change.after]
         .into_iter()

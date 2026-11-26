@@ -2,7 +2,7 @@
 
 中文 | [English](en/codex.md)
 
-> 最后核对：2026-11-26 / `e69fb05`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `9da90d1`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
 
 codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。
 
@@ -47,7 +47,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 
 ## MCP 支持
 
-- **记忆和交接**：crew 用一组 `-c mcp_servers.crew.*` 给这一个会话注册 `crew mcp`，工具和 claude 一样是 `crew_profile`、`crew_mem_*`、`crew_handoff_write`。系统提示里的命令行写法也能用，但 codex 的沙箱可能不允许命令写 `~/.crew`（**未实测**），所以优先用 MCP 工具。
+- **记忆和交接**：crew 用一组 `-c mcp_servers.crew.*` 给这一个会话注册 `crew mcp`，工具和 claude 一样是 `crew_profile`、`crew_mem_*`、`crew_handoff_write`。员工会话里 `crew` 命令行只读（DESIGN 第 22 条）。实测（codex-cli 0.169.0，`--sandbox workspace-write`，`CREW_HOME` 在可写目录外）：shell 里 `touch <CREW_HOME>/x` 报 `Read-only file system`，经 MCP 调 `crew_mem_add` 写入成功——MCP 服务器不在 codex 的命令沙箱里。
 - **审批**：员工常用 `-a never`（从不询问），而 codex 默认把 MCP 工具调用当作需要审批，结果 `crew_mem_*` 全被拒（试点时的报错：`MCP tool call requires approval, but approval policy is never`）。所以 crew 加了 `mcp_servers.crew.default_tools_approval_mode="approve"`，**只对 `crew` 这一个服务器**放行；你的全局 `approval_policy` 和其他服务器的审批不变。
 - **员工额外 MCP**：每个字段一个 `-c`。stdio 写 `command`、`args`、`env.<变量>`；HTTP 写 `url`、`http_headers.<头>`。crew **不**给额外服务器放行审批——员工用 `-a never` 时，额外服务器的工具调用会被 codex 拒绝（由上面的试点报错推断，**未对额外服务器实测**）。需要用的话，让员工在可以审批的模式下运行，或在 codex 自己的 `config.toml` 里为该服务器设审批（会对所有 codex 会话生效）。
 - `-c` 是**追加/覆盖**同名键：你在 `~/.codex/config.toml` 里配的其他 `mcp_servers` 照常加载；同名的会被 crew 的值覆盖。

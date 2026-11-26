@@ -3,6 +3,7 @@
 
 pub mod hire;
 pub mod profile;
+pub mod session;
 
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};

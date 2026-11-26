@@ -9,6 +9,7 @@ mod mem;
 mod revive;
 mod run;
 mod serve;
+mod session;
 mod staff;
 
 use clap::{Parser, Subcommand};
@@ -124,13 +125,23 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Agents { json } => agents::run(json),
         Command::Mem(args) => mem::run(args),
         Command::Mcp { staff } => mcp::run(staff.as_deref()),
-        Command::Revive(args) => revive::run(args),
-        Command::Run(args) => run::run(args),
+        Command::Revive(args) => {
+            session::check_write("revive")?;
+            revive::run(args)
+        }
+        Command::Run(args) => {
+            session::check_write("run")?;
+            run::run(args)
+        }
         Command::Serve {
             port,
             no_open,
             exit_on_stdin_close,
-        } => serve::run(port, no_open, exit_on_stdin_close),
+        } => {
+            // 网页能以「人」的身份写全部数据，员工会话里不能起。
+            session::check_write("serve")?;
+            serve::run(port, no_open, exit_on_stdin_close)
+        }
         Command::Hire {
             name,
             agent,
@@ -144,25 +155,31 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             args,
             from,
             json,
-        } => hire::run(hire::Args {
-            name,
-            agent,
-            title,
-            scope,
-            projects,
-            model,
-            reviews_to,
-            skills,
-            mcp,
-            args,
-            from,
-            json,
-        }),
+        } => {
+            session::check_write("hire")?;
+            hire::run(hire::Args {
+                name,
+                agent,
+                title,
+                scope,
+                projects,
+                model,
+                reviews_to,
+                skills,
+                mcp,
+                args,
+                from,
+                json,
+            })
+        }
         Command::Handoff {
             staff,
             from,
             cwd,
             json,
-        } => handoff::run(&staff, &from, cwd.as_deref(), json),
+        } => {
+            session::check_write("handoff")?;
+            handoff::run(&staff, &from, cwd.as_deref(), json)
+        }
     }
 }

@@ -36,7 +36,7 @@ pub struct Ctx<'a> {
     /// 数据目录绝对路径，经 env 包装传给员工（`CREW_HOME`）。
     pub crew_home: &'a Path,
     pub staff: &'a StaffName,
-    /// crew 自身的绝对路径：claude、codex 按会话注册的 `crew mcp` 用它启动，不依赖 PATH。
+    /// crew 自身的绝对路径：三种 agent 按会话注册的 `crew mcp` 都用它启动，不依赖 PATH。
     pub crew_exe: &'a Path,
     /// 调用方的 PATH：pi、codex 装在 nvm 下，脚本头是 `#!/usr/bin/env node`，需要它。
     pub path_env: &'a str,
@@ -46,7 +46,7 @@ pub struct Ctx<'a> {
     pub claude_plugin_dir: Option<&'a Path>,
     /// 额外 MCP 服务器（PLAN §3.5，`mcpconf::resolve` 的结果）。
     pub mcp: &'a [ResolvedServer],
-    /// pi 的额外 MCP 扩展文件（[`pi::write_extension`] 的结果）；没有额外 MCP 时为 `None`。
+    /// pi 的 MCP 扩展文件（[`pi::write_extension`] 的结果）；pi 上岗时总有，其他 agent 为 `None`。
     pub pi_extension: Option<&'a Path>,
     /// 会话参数（PLAN §4.15）；`None` 时不加（前台交互模式、codex 新上岗）。
     pub session: Option<&'a Session>,
@@ -118,14 +118,23 @@ pub(super) struct McpServer {
 }
 
 pub(super) fn mcp_server(ctx: &Ctx) -> Result<McpServer> {
+    mcp_server_for(ctx.crew_exe, ctx.crew_home, ctx.staff)
+}
+
+/// 同 [`mcp_server`]，给还没有 [`Ctx`] 的调用方（pi 的扩展文件在拼 argv 之前写）。
+pub(super) fn mcp_server_for(
+    crew_exe: &Path,
+    crew_home: &Path,
+    staff: &StaffName,
+) -> Result<McpServer> {
     Ok(McpServer {
-        command: utf8(ctx.crew_exe)?.to_owned(),
+        command: utf8(crew_exe)?.to_owned(),
         args: vec![
             "mcp".to_owned(),
             "--staff".to_owned(),
-            ctx.staff.as_str().to_owned(),
+            staff.as_str().to_owned(),
         ],
-        crew_home: utf8(ctx.crew_home)?.to_owned(),
+        crew_home: utf8(crew_home)?.to_owned(),
     })
 }
 

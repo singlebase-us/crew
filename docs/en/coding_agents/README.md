@@ -1,9 +1,9 @@
-<!-- i18n: source=docs/coding_agents/README.md source-sha256=a7e7e8e13eec source-commit=c4b2f73 -->
+<!-- i18n: source=docs/coding_agents/README.md source-sha256=df02ab3f7a4b source-commit=9da90d1 -->
 # crew support for each coding agent (user manual)
 
 [中文](../../coding_agents/README.md) | English
 
-> Last checked: 2026-11-26 / `e69fb05` (local pi 1.6.0, claude 2.1.329, codex-cli 0.169.0)
+> Last checked: 2026-11-26 / `9da90d1` (local pi 1.6.1, claude 2.1.329, codex-cli 0.169.0)
 >
 > This directory is for **people who use crew**: which agent to pick, what works on each of them, and what limits you will run into. The content follows the implementation; the "Evidence" block at the end of each section lists code locations, test names, or DESIGN / PLAN sections; for design trade-offs see [DESIGN](../../DESIGN.md) (Chinese) and [PLAN](../../PLAN.md) (Chinese).
 >
@@ -18,7 +18,7 @@ Details for each agent: [pi](pi.md) · [claude](claude.md) · [codex](codex.md)
 | Positioning | first-class | best effort | best effort |
 | How the system prompt is passed | `--append-system-prompt <text>` | `--append-system-prompt <text>` | `-c developer_instructions="<text>"` |
 | System prompt on native Windows | write a temp file, pass only the path in argv | write a temp file, `--append-system-prompt-file <path>` | still in argv; when the whole command line exceeds 30000 UTF-16 code units crew **refuses to start** |
-| Memory and handoff | CLI `crew mem` / `crew handoff` | MCP tools `crew_mem_*` (the CLI also works) | same as claude |
+| Memory and handoff | MCP tools `crew_mem_*`, `crew_handoff_write` (registered by the generated `-e` extension) | same as pi (registered with `--mcp-config`) | same as pi (registered with `-c mcp_servers.crew.*`) |
 | How `crew mcp` is registered | not registered | `--mcp-config <JSON>`, for this session only | `-c mcp_servers.crew.*`, for this session only, and only its tools are let through approval |
 | Extra MCP for a staff member | crew generates a pi extension, loaded with `-e` | merged into the same `--mcp-config` | one `-c mcp_servers.<name>.*` per field |
 | Pinned skills | appended: `--skill <dir>` | appended: `--plugin-dir <crew-generated plugin dir>` | **cannot be appended**: only skills already in the directories codex scans itself |
@@ -30,7 +30,7 @@ Details for each agent: [pi](pi.md) · [claude](claude.md) · [codex](codex.md)
 ### How to choose
 
 - **Pick pi by default.** Every crew feature is built and measured on pi first; pinned skills, extra MCP, and Team flow all work fully.
-- **If you want a Claude model and Claude Code's own toolchain**, pick claude. Features are roughly on par with pi; the differences are that memory goes through MCP and that the first entry into a directory may ask you to trust it.
+- **If you want a Claude model and Claude Code's own toolchain**, pick claude. Features are roughly on par with pi; the difference is that the first entry into a directory may ask you to trust it.
 - **Pick codex only when you are sure you do not need staff-private skills.** A staff member's skills must already be in `~/.agents/skills` or `~/.codex/skills`; under `-a never` codex refuses tools from extra MCP servers (crew only lets its own `crew` server through); on native Windows memory and handoff quickly exceed the command-line budget, so running in WSL2 is recommended.
 
 ## `crew agents`: what each column means
@@ -39,7 +39,7 @@ Details for each agent: [pi](pi.md) · [claude](claude.md) · [codex](codex.md)
 
 ```text
 $ crew agents
-pi	system_prompt=yes	fixed_skills=yes	runtime_changes=yes	memory_tool=CLI (crew mem)	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/pi	version=1.6.0
+pi	system_prompt=yes	fixed_skills=yes	runtime_changes=yes	memory_tool=MCP (crew mcp)	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/pi	version=1.6.1
 claude	system_prompt=yes	fixed_skills=yes	runtime_changes=no	memory_tool=MCP (crew mcp)	found=yes	/home/<u>/.local/bin/claude	version=2.1.329 (Claude Code)
 codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew mcp)	found=yes	/home/<u>/.nvm/versions/node/v24.14.0/bin/codex	version=codex-cli 0.169.0
 ```
@@ -49,7 +49,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 | `system_prompt` | whether crew can inject profile, memory, and handoff into the system prompt at start. `yes` for all three. |
 | `fixed_skills` | whether crew can **append** skills per session for a staff member (`skills` in `profile.toml`, the staff-private `skills/`). codex is `no`, see [codex.md](codex.md#skill-support). |
 | `runtime_changes` | whether the agent itself supports changing the prompt or the tools while running (pi's extension mechanism). This is the agent's capability statement; **crew currently uses it to change nothing at runtime**: injection happens once, at start. |
-| `memory_tool` | what a staff member mainly uses to write memory: `CLI (crew mem)` or `MCP (crew mcp)`. |
+| `memory_tool` | what a staff member uses to write memory. `MCP (crew mcp)` for all three (DESIGN item 22: staff only go through MCP). |
 | `found` | whether an executable was found in `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` (when set) or on `PATH`. In the human-readable format the path follows it directly. |
 | `version` | the first line of `<agent> --version`; not shown when it does not return within 2 seconds, exits non-zero, or prints nothing (the field is omitted in `--json`). Display only; crew does not change behavior by version. |
 | `note` (only in `--json`) | one sentence on what is special about this agent; on native Windows codex's note ends with an extra sentence about the command-line budget. |
@@ -144,11 +144,11 @@ How each of the three wires this is on their pages under "MCP support".
 
 ### Memory and handoff
 
-A staff member can only change its own memory; crew handles quotas, secret scanning, the change log, and undo. Identity comes from `CREW_STAFF`, injected at start (MCP uses the `--staff <staff>` start argument).
+Entry points and permissions follow the role (DESIGN item 22): staff only go through MCP; the Commander and people use the CLI. crew handles quotas, secret scanning, the change log, and undo.
 
-- The "memory" section of the system prompt gives the CLI form for **all three**: `<absolute path to crew> mem <staff> add "<one sentence>" [--project <project root>]`;
-- claude and codex additionally register `crew mcp` per session, with the tools `crew_profile`, `crew_mem_list`, `crew_mem_search`, `crew_mem_add`, `crew_mem_update`, `crew_mem_retire`, `crew_mem_undo`, `crew_mem_log`, `crew_handoff_write`;
-- pi does not register `crew mcp` (pi has no way to register MCP per session, and a global registration would start it in every pi session), so CLI only.
+- All three register `crew mcp --staff <staff>` (name `crew`) per session, with the tools `crew_profile`, `crew_mem_list`, `crew_mem_search`, `crew_mem_add`, `crew_mem_update`, `crew_mem_retire`, `crew_mem_undo`, `crew_mem_log`, `crew_handoff_write`; a staff member can only change its own memory and cannot touch `pinned` entries. The "memory" section of the system prompt points to `crew_mem_add`.
+- **The CLI is read-only in a staff session.** Identity comes from the hc label `crew.staff` of the terminal the staff member was started in (crew looks up the `HC_TERMINAL_ID` of the calling process and of its ancestors); `CREW_STAFF` is only a hint, and `env -u CREW_STAFF` does not remove the identity. A terminal started with a `CREW_HOME` different from the current data directory (for example a temp directory for isolated verification) does not count as a session of this data.
+- Permissions come from `role` in that staff member's `profile.toml` (`commander` / `staff`, default `staff`): in a `staff` session crew's write commands (`mem add/update/retire/undo`, `handoff`, `hire`, `run`, `revive`, `serve`) all exit 1 with a hint to use the MCP tools; read commands work as usual. A `commander` session is not restricted. MCP has no tool to change `role`, and `crew mcp --staff <someone else>` is refused in a `staff` session as well.
 
 ### Reattach after a machine / WSL restart (`crew revive`)
 
@@ -187,7 +187,7 @@ crew in WSL2 is exactly like crew on Linux; crew must run in the same system as 
 
 - **The system prompt is visible on the command line.** On Linux / macOS / WSL2 the text of the profile, memory, and handoff is in the agent's argv, and the same system user can see it through `ps`, `/proc/<pid>/cmdline`, or `hc get`. Do not put secrets into profiles, memory, or handoffs (crew scans for secrets on write, but only to prevent mistakes). On native Windows pi and claude use temp files; codex stays on the command line.
 - **Injected once, at start.** Memory, handoff, and profile changes made after starting are invisible to the running instance; to make it see them, stop it and `crew run` again.
-- **Guardrails are not a sandbox.** A staff member and crew are the same system user; `unset CREW_STAFF` or editing files directly cannot be stopped; crew's quotas, pinned entries, and secret scanning only prevent mistakes. The agent's own permissions, approvals, and sandbox are still decided by the agent's config; crew neither loosens nor tightens them (the only exception is tool approval for the `crew` MCP server on codex, see [codex.md](codex.md)).
+- **Guardrails are not a sandbox.** A staff member and crew are the same system user; editing files directly, or running `crew` from a process detached from the staff terminal's process tree, cannot be stopped; crew's quotas, pinned entries, and secret scanning only prevent mistakes. The agent's own permissions, approvals, and sandbox are still decided by the agent's config; crew neither loosens nor tightens them (the only exception is tool approval for the `crew` MCP server on codex, see [codex.md](codex.md)).
 - **Depends on hc.** Assigning, `crew revive`, the on-duty list, and Team flow all need hc; only foreground interactive mode (`crew run <staff>` without `--task`) does not go through hc.
 - **Trust confirmation on the first entry into a directory.** claude and codex may stop at a "do you trust this folder" style confirmation the first time they start in a directory; crew adds no skip flag. After assigning, look with `hc read <address>` first and deal with the confirmation instead of blindly resending the task (**not measured in this check**; based on the experience entry in the teamup manual).
 - **The agent's own global config keeps working.** crew only appends skills and MCP; it does not hide what you configured in `~/.pi`, `~/.claude`, `~/.codex`; servers used by only a few staff should go into crew's `config.toml` or the staff member's `mcp.toml`, not into the agent's global config.
@@ -200,7 +200,8 @@ crew in WSL2 is exactly like crew on Linux; crew must run in the same system as 
 - Forbidden arguments: `FORBIDDEN_ARGS`, `forbidden_arg` in `src/agent/reserved.rs`; tests `agent::tests::forbidden_args_match_exact_and_equals_forms`, `cli_lint::reports_forbidden_args`.
 - Extra MCP: PLAN §3.5; `src/config/mcp.rs`; tests `config::mcp::tests::private_first_then_pool`, `config::mcp::tests::def_requires_exactly_one_transport`, `config::mcp::tests::reserved_and_invalid_names_rejected`, `cli_lint::unknown_mcp_reported`, `cli_lint::mcp_configs_with_tokens_not_scanned`, `cli_run::extra_mcp_pi_extension`, `cli_run::mcp_tokens_passed_through`, `cli_run::unknown_mcp_refused_no_hc_call`. MCP configs are not scanned for secrets (`crew lint` only validates the fields and names of `[mcp.*]`, it does not read the values of `env` / `headers`); the secret pattern in `src/infra/secrets.rs` (`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`) is still used for memory, handoff, and profile. pi expanding `${VAR}`: pi 1.6's own `docs/mcp.md`.
 - Pinned skills: DESIGN items 11, 18; `src/config/skills.rs` (`DEFAULT_SKILL_DIRS`, `split_native`, `shadowed_message`), `AgentKind::native_skill_dirs`; tests `config::skills::tests::split_native_by_name`, `agent::tests::native_skill_dirs_per_agent`.
-- Memory: DESIGN items 8, 9; QUESTIONS Q7, Q11, Q12; the "memory" section of `prompts/protocol.md`; `src/mcp/tools.rs`.
+- Memory: DESIGN items 8, 9, 22; QUESTIONS Q7, Q11, Q12; the "memory" section of `prompts/protocol.md`; `src/mcp/tools.rs`.
+- Read-only sessions and `role`: DESIGN item 22; `src/staff/session.rs`, `src/hc/caller.rs`, `src/cli/session.rs`; tests `cli_session::*`, `staff::session::tests::*`, `hc::caller::tests::*`.
 - revive: PLAN §4.15; `src/launch/revive.rs`; all tests in `tests/cli_revive.rs` (such as `revive_claude_and_codex_resume_args`, `missing_session_file_exits_1_with_hint`).
 - Team flow: DESIGN item 20, PLAN §4.17; `KNOWN_VERSIONS` in `src/agent/transcript/{pi,codex}.rs`; the condition is in `src/flow/reader.rs` (`check.changed = (bad_rows >= 10 && bad_rows * 5 >= rows) || (known_format == Some(false) && missing_rows > 0)`); tests `flow::tests::format_changed_threshold`, `serve_flow::flow_format_changed_reports_missing_fields`; frontend text in `web/src/flow/view/FlowCanvas.tsx`.
 - Platforms: DESIGN items 14, 16, 17; PLAN §3.6, §4.11; `WINDOWS_CMDLINE_BUDGET`, `check_cmdline_budget` in `src/launch/cmdline.rs`; `windows_lookup`, `script_refused` in `src/agent/binary.rs`; tests `launch::cmdline::tests::windows_cmdline_budget_refuses_with_hint`, `launch::cmdline::tests::no_budget_check_on_linux`, `agent::tests::windows_lookup_takes_exe_refuses_cmd`.

@@ -41,7 +41,7 @@ pub const TASK_INLINE_MAX_CHARS: usize = 16000;
 pub const INTERACTIVE_REPORT_TO: &str = "<交互会话，没有回报地址>";
 
 /// 前台交互模式的「本次会话」段：覆盖规程里“任务在首条消息里”和“回报”两条。
-const INTERACTIVE_SESSION: &str = "这是用户在终端里直接打开的交互会话：没有首条任务消息，用户会在对话里给任务、提问题。\n\n- 规程里“任务在首条消息里”和“回报”两条不适用：结果、受阻和需要决定的事直接在对话里告诉用户，不执行 `hc send`。\n- 需要留交接时，按用户要求用 crew 的交接工具（MCP `crew_handoff_write`，或 `crew handoff`）保存。";
+const INTERACTIVE_SESSION: &str = "这是用户在终端里直接打开的交互会话：没有首条任务消息，用户会在对话里给任务、提问题。\n\n- 规程里“任务在首条消息里”和“回报”两条不适用：结果、受阻和需要决定的事直接在对话里告诉用户，不执行 `hc send`。\n- 需要留交接时，按用户要求用 crew 的 MCP 工具 `crew_handoff_write` 保存。";
 
 /// 规程模板变量。
 #[derive(Debug, Clone, PartialEq, Eq)]

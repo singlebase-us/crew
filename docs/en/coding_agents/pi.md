@@ -1,9 +1,9 @@
-<!-- i18n: source=docs/coding_agents/pi.md source-sha256=df3751eb01af source-commit=ad11052 -->
+<!-- i18n: source=docs/coding_agents/pi.md source-sha256=f16f92cde951 source-commit=9da90d1 -->
 # pi
 
 [中文](../../coding_agents/pi.md) | English
 
-> Last checked: 2026-11-26 / `e69fb05` (local pi 1.6.0). For the mechanisms shared by all three see [README](README.md).
+> Last checked: 2026-11-26 / `9da90d1` (local pi 1.6.1). For the mechanisms shared by all three see [README](README.md).
 
 pi is crew's **first-class citizen**: every feature is designed and measured on pi first. When in doubt, pick it.
 
@@ -45,32 +45,25 @@ Foreground interactive mode (without `--task`) starts with `/usr/bin/env` and ha
 
 ## MCP support
 
-- **Memory and handoff do not go through MCP.** pi has no start argument to register an MCP server for one session only, and a global registration would make all your pi sessions start `crew mcp`, so crew does not register `crew mcp` for pi. A staff member uses the CLI form given in the system prompt:
+- **Memory and handoff go through MCP** (DESIGN item 22): crew rewrites a pi extension `<CREW_HOME>/cache/pi-extension/<staff>.js` on every start and loads it with `-e`; its first line uses `pi.registerMcpServer` to register `crew mcp --staff <staff>` (name `crew`, `"exposure":"direct"`), which only applies to this session. The staff member sees tools named `mcp__crew__crew_mem_add` and so on (the same nine as claude). In a staff session the `crew` CLI is read-only.
+- **Extra MCP for a staff member** (`[mcp.*]` in `config.toml`, the staff-private `mcp.toml`, `mcp = [...]` in the profile) follows `crew`, one line per server. Example output (the format is checked verbatim by the test `cli_run::extra_mcp_pi_extension`):
 
-  <!-- i18n: translated-code -->
-  ```text
-  <absolute path to crew> mem pi-dev add "<one sentence>" [--project <project root>]
-  <absolute path to crew> handoff pi-dev --from <handoff file> [--cwd <project directory>]
-  ```
-
-  Identity comes from `CREW_STAFF`, injected at start.
-- **Extra MCP for a staff member** (`[mcp.*]` in `config.toml`, the staff-private `mcp.toml`, `mcp = [...]` in the profile): crew rewrites a pi extension `<CREW_HOME>/cache/pi-extension/<staff>.js` on every start and loads it with `-e`. Each server is one line `pi.registerMcpServer(...)` in the extension and only applies to this session. Measured output:
-
-  <!-- i18n: translated-code -->
   ```js
-  // extra MCP extension crew generates for the staff member pi-dev: rewritten on every start, do not edit by hand
-  pi.registerMcpServer("kanzo", {"command":"kanzo-mcp","args":["--stdio"],"env":{"KANZO_PROFILE":"dev"}});
-  pi.registerMcpServer("docs", {"url":"http://127.0.0.1:9000/mcp"});
+  // MCP extension crew generated for staff member pi-dev: rewritten on every start, do not edit by hand.
+  export default function (pi) {
+    pi.registerMcpServer("crew", {"args":["mcp","--staff","pi-dev"],"command":"<crew 绝对路径>","env":{"CREW_HOME":"<CREW_HOME>"},"exposure":"direct"});
+    pi.registerMcpServer("kanzo", {"command":"kanzo-mcp","args":["--stdio"]});
+  }
   ```
 
-  When a staff member has no extra MCP, `-e` is not passed and the old extension file is removed.
+- **Why `"exposure":"direct"`**: pi 1.6 hides MCP tools behind codemode by default. Measured (pi 1.6.1, `pi -p`): with the default exposure `crew_mem_add` is only reachable through codemode; when `profile.args` contains `-ne` (`--no-extensions`) neither the built-in MCP nor codemode loads and the extension reports `MCP server "crew" is registered, but no loaded extension connects MCP servers`. So crew uses `direct` and adds `-e builtin:mcp` when `args` contains `-ne` / `--no-extensions`; both cases were measured to write successfully. `--no-mcp` turns off all MCP and is on the list of forbidden `profile.args`.
 - MCP you configure in `~/.pi/agent/mcp.json` (and in a trusted project's `.pi/mcp.json`) keeps working; crew does not touch it.
 - `${VAR}` in `env` and `headers` is expanded by pi (stated in pi 1.6's docs; crew passes it through as-is).
 
 <details><summary>Evidence</summary>
 
-- DESIGN item 8, QUESTIONS Q11 (option C: pi uses the CLI); `AgentKind::memory_tool`, `base_note` in `src/agent/mod.rs`; the "memory" section of `prompts/protocol.md`.
-- Extension: `src/agent/pi.rs`; tests `agent::pi::tests::extension_flag_after_skills`, `agent::pi::tests::extension_file_registers_servers`. PLAN §3.5.
+- DESIGN items 8, 22, QUESTIONS Q11 (rewritten at the end: pi goes through MCP too); `AgentKind::memory_tool`, `base_note` in `src/agent/mod.rs`; the "memory" section of `prompts/protocol.md`.
+- Extension: `src/agent/pi.rs`; tests `agent::pi::tests::extension_flag_after_skills`, `agent::pi::tests::extension_file_registers_crew_then_extra_servers`, `agent::pi::tests::extension_file_always_has_crew_server`, `agent::pi::tests::no_extensions_flag_loads_builtin_mcp_back`. PLAN §3.5.
 - pi 1.6's own `docs/mcp.md` (`registerMcpServer` only affects the current session; `${VAR}` expansion).
 </details>
 
@@ -87,7 +80,7 @@ Foreground interactive mode (without `--task`) starts with `/usr/bin/env` and ha
 
 ## Limitations
 
-- Memory and handoff are CLI only; `crew_mem_*` does not appear in the staff member's MCP tool list.
+- If you configure a server also named `crew` in `~/.pi/agent/mcp.json`, pi uses the one from the file (pi's `docs/mcp.md`) and the one crew registers is overridden; with an extension that replaces the built-in MCP (such as pi-mcp-adapter) or with `builtin:mcp` disabled in settings, `crew_mem_*` is unavailable (**not measured**).
 - `runtime_changes=yes` in `crew agents` only says that pi has an extension mechanism; crew does not use it to change the prompt or the tools at runtime, and memory and handoff are injected once at start.
 - The session directory is fixed at `~/.pi/agent/sessions/`; when `PI_CODING_AGENT_SESSION_DIR` is set, neither `crew revive` nor Team flow can find the session.
 - Team flow only recognizes `pi session v3`; after pi changes its session format it may show "⚠ format changed" and crew needs updating.

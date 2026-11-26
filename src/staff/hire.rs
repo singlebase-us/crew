@@ -5,7 +5,7 @@ use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::memory::Memory;
-use crate::staff::profile::{Agent, Profile, Scope};
+use crate::staff::profile::{Agent, Profile, Role, Scope};
 use std::path::{Path, PathBuf};
 
 const PROFILE_TEMPLATE: &str = include_str!("../../prompts/profile.md");
@@ -53,6 +53,7 @@ pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     let profile = Profile {
         name: spec.name.as_str().to_owned(),
         title: spec.title,
+        role: Role::Staff,
         agent: spec.agent,
         model: spec.model,
         reviews_to: spec.reviews_to,

@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-26 / `e69fb05`（本机 pi 1.6.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `9da90d1`（本机 pi 1.6.1）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -43,30 +43,25 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 ## MCP 支持
 
-- **记忆和交接不走 MCP。** pi 没有「只对这一个会话注册 MCP 服务器」的启动参数，全局注册又会让你所有的 pi 会话都拉起 `crew mcp`，所以 crew 不给 pi 注册 `crew mcp`。员工按系统提示里的写法用命令行：
-
-  ```text
-  <crew 绝对路径> mem pi-dev add "<一句话>" [--project <项目根>]
-  <crew 绝对路径> handoff pi-dev --from <交接文件> [--cwd <项目目录>]
-  ```
-
-  身份来自上岗时注入的 `CREW_STAFF`。
-- **员工额外 MCP**（`config.toml` 的 `[mcp.*]`、员工私有 `mcp.toml`、profile 的 `mcp = [...]`）：crew 每次上岗重写一个 pi 扩展 `<CREW_HOME>/cache/pi-extension/<员工>.js`，用 `-e` 加载。扩展里每个服务器一行 `pi.registerMcpServer(...)`，只对这次会话生效。实测生成的内容：
+- **记忆和交接走 MCP**（DESIGN 第 22 条）：crew 每次上岗重写一个 pi 扩展 `<CREW_HOME>/cache/pi-extension/<员工>.js`，用 `-e` 加载；扩展第一行用 `pi.registerMcpServer` 注册 `crew mcp --staff <员工>`（名字 `crew`，`"exposure":"direct"`），只对这次会话生效。员工看到的工具名是 `mcp__crew__crew_mem_add` 等（和 claude 同一组九个）。员工会话里 `crew` 命令行只读。
+- **员工额外 MCP**（`config.toml` 的 `[mcp.*]`、员工私有 `mcp.toml`、profile 的 `mcp = [...]`）排在 `crew` 后面，每个服务器一行。生成内容示例（格式由测试 `cli_run::extra_mcp_pi_extension` 逐字核对）：
 
   ```js
-  // crew 为员工 pi-dev 生成的额外 MCP 扩展：每次上岗重写，不要手改。
-  pi.registerMcpServer("kanzo", {"command":"kanzo-mcp","args":["--stdio"],"env":{"KANZO_PROFILE":"dev"}});
-  pi.registerMcpServer("docs", {"url":"http://127.0.0.1:9000/mcp"});
+  // MCP extension crew generated for staff member pi-dev: rewritten on every start, do not edit by hand.
+  export default function (pi) {
+    pi.registerMcpServer("crew", {"args":["mcp","--staff","pi-dev"],"command":"<crew 绝对路径>","env":{"CREW_HOME":"<CREW_HOME>"},"exposure":"direct"});
+    pi.registerMcpServer("kanzo", {"command":"kanzo-mcp","args":["--stdio"]});
+  }
   ```
 
-  员工没有额外 MCP 时不传 `-e`，旧的扩展文件会被删掉。
+- **为什么是 `"exposure":"direct"`**：pi 1.6 默认把 MCP 工具藏在 codemode 后面。实测（pi 1.6.1，`pi -p`）：默认暴露时 `crew_mem_add` 只能经 codemode 调到；`profile.args` 里有 `-ne`（`--no-extensions`）时内置 MCP 和 codemode 都不加载，扩展报 `MCP server "crew" is registered, but no loaded extension connects MCP servers`。所以 crew 用 `direct`，并在 `args` 有 `-ne` / `--no-extensions` 时补 `-e builtin:mcp`；两种情况下都实测写入成功。`--no-mcp` 会关掉全部 MCP，列入 `profile.args` 禁用参数。
 - 你在 `~/.pi/agent/mcp.json`（和受信任项目的 `.pi/mcp.json`）里配的 MCP 照常生效，crew 不改它。
 - `env`、`headers` 里的 `${VAR}` 由 pi 展开（pi 1.6 文档写明；crew 原样传）。
 
 <details><summary>依据</summary>
 
-- DESIGN 第 8 条、QUESTIONS Q11（方案 C：pi 用 CLI）；`src/agent/mod.rs` 的 `AgentKind::memory_tool`、`base_note`；`prompts/protocol.md` 的「记忆」节。
-- 扩展：`src/agent/pi.rs`；测试 `agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_servers`。PLAN §3.5。
+- DESIGN 第 8、22 条、QUESTIONS Q11（末尾改写：pi 也走 MCP）；`src/agent/mod.rs` 的 `AgentKind::memory_tool`、`base_note`；`prompts/protocol.md` 的「记忆」节。
+- 扩展：`src/agent/pi.rs`；测试 `agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_crew_then_extra_servers`、`agent::pi::tests::extension_file_always_has_crew_server`、`agent::pi::tests::no_extensions_flag_loads_builtin_mcp_back`。PLAN §3.5。
 - pi 1.6 自带文档 `docs/mcp.md`（`registerMcpServer` 只作用于当前会话；`${VAR}` 展开）。
 </details>
 
@@ -83,7 +78,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 ## 局限性
 
-- 记忆、交接只能用命令行，员工的 MCP 工具列表里看不到 `crew_mem_*`。
+- 你在 `~/.pi/agent/mcp.json` 里配了同名 `crew` 服务器时，pi 以文件里的为准（pi 文档 `docs/mcp.md`），crew 注册的会被盖掉；装了替换内置 MCP 的扩展（如 pi-mcp-adapter）或在设置里禁用 `builtin:mcp` 时，`crew_mem_*` 不可用（**未实测**）。
 - `crew agents` 的 `runtime_changes=yes` 只说明 pi 有扩展机制；crew 没有用它在运行中改提示或工具，记忆、交接只在启动时注入一次。
 - 会话文件目录固定为 `~/.pi/agent/sessions/`，设置了 `PI_CODING_AGENT_SESSION_DIR` 时 `crew revive` 和协作图都找不到会话。
 - 协作图只认 `pi session v3`；pi 升级会话格式后可能显示「⚠ 格式已变化」，需要更新 crew。

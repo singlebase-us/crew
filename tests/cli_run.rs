@@ -108,6 +108,16 @@ fn crew_exe() -> String {
     common::canonical(&common::crew_bin()).display().to_string()
 }
 
+/// pi 每次上岗都带的 MCP 扩展文件（DESIGN 第 22 条：crew 服务器按会话注册）。
+fn pi_extension(sb: &Sandbox) -> String {
+    sb.crew_home()
+        .join("cache")
+        .join("pi-extension")
+        .join("fe-dev.js")
+        .display()
+        .to_string()
+}
+
 /// 用库函数独立算出期望的系统提示（无记忆、无交接）。
 fn expected_system(sb: &Sandbox, instance: &str) -> String {
     system_for(sb, instance, false)
@@ -261,6 +271,8 @@ fn expected_pi(sb: &Sandbox, instance: &str, session: &str) -> Vec<String> {
         session.to_owned(),
         "--append-system-prompt".to_owned(),
         prompt_arg(sb, instance, false),
+        "-e".to_owned(),
+        pi_extension(sb),
         "--".to_owned(),
         expected_first_message(sb),
     ]);
@@ -579,6 +591,8 @@ fn expected_interactive_pi(sb: &Sandbox) -> Vec<String> {
         fake_agent().display().to_string(),
         "--append-system-prompt".into(),
         prompt_arg(sb, "fe-dev-repo", true),
+        "-e".into(),
+        pi_extension(sb),
     ]
 }
 
@@ -594,6 +608,12 @@ fn agent_argv(sb: &Sandbox) -> Vec<String> {
         .filter(|p| !p.is_empty())
         .map(|p| String::from_utf8(p.to_vec()).unwrap())
         .collect()
+}
+
+/// 交互模式不起 hc 终端：hc 只被问过 `n` 次自己所在终端是不是员工会话（DESIGN 第 22 条）。
+fn assert_only_identity_lookups(sb: &Sandbox, n: usize) {
+    let get = ["get", "t-self", "--json"].map(String::from).to_vec();
+    assert_eq!(hc_calls(sb), vec![get; n], "交互模式不应起 hc 终端");
 }
 
 fn interactive_sandbox() -> Sandbox {
@@ -624,7 +644,7 @@ fn interactive_execs_agent_without_message() {
     let system = system_for(&sb, "fe-dev-repo", true);
     assert!(system.contains("## 本次会话"), "{system}");
     assert!(!system.contains("t-self"), "{system}");
-    assert!(!sb.hc_log().exists(), "交互模式不应调用 hc");
+    assert_only_identity_lookups(&sb, 1);
 }
 
 /// 原生 Windows 上前台交互是 spawn + wait（没有 exec），crew 要透传 agent 的退出码（PLAN §4.11 第 1 项）。
@@ -636,7 +656,7 @@ fn windows_foreground_passes_exit_code() {
     let out = sb.run(&["run", "fe-dev"]);
     out.assert_code(7);
     assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
-    assert!(!sb.hc_log().exists(), "交互模式不应调用 hc");
+    assert_only_identity_lookups(&sb, 1);
 }
 
 /// 原生 Windows 的形状见 windows_interactive_dry_run_prints_env_and_argv。
@@ -648,7 +668,7 @@ fn interactive_dry_run_prints_exec_argv() {
     out.assert_code(0);
     let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
     assert_eq!(argv, expected_interactive_pi(&sb));
-    assert!(!sb.hc_log().exists());
+    assert_only_identity_lookups(&sb, 1);
     assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
 }
 
@@ -664,7 +684,7 @@ fn interactive_rejects_report_to_and_name() {
         assert!(out.stderr.contains("--task"), "{}", out.stderr);
     }
     assert!(!agent_log(&sb).exists());
-    assert!(!sb.hc_log().exists());
+    assert_only_identity_lookups(&sb, 2);
 }
 
 #[test]
@@ -718,21 +738,27 @@ fn extra_mcp_pi_extension() {
         .join("pi-extension")
         .join("fe-dev.js");
     let mut expected = vec![common::fake_hc().display().to_string()];
-    let mut pi = expected_pi(&sb, "fe-dev-repo", &session_of(&argv));
-    // 固定 skill 改为追加式后不再有 --no-skills；`-e` 排在 agent 参数末尾、首条消息之前，
-    // 也就是 hc 层 `--` 之后那个 `--`（取最后一个）。
-    let at = pi.iter().rposition(|a| a == "--").unwrap();
-    pi.splice(at..at, ["-e".to_owned(), ext.display().to_string()]);
-    expected.extend(pi);
+    // 固定 skill 改为追加式后不再有 --no-skills；`-e` 排在 agent 参数末尾、首条消息之前。
+    expected.extend(expected_pi(&sb, "fe-dev-repo", &session_of(&argv)));
     assert_eq!(argv, expected);
-    // 私有的 notes 自动带上，引用的 kanzo 来自共享池，没引用的 unused 不出现。
+    // crew 自己的服务器排第一（工具直接暴露）；私有的 notes 自动带上，引用的 kanzo 来自共享池，
+    // 没引用的 unused 不出现。
+    let crew_server = serde_json::json!({
+        "args": ["mcp", "--staff", "fe-dev"],
+        "command": crew_exe(),
+        "env": {"CREW_HOME": sb.crew_home().display().to_string()},
+        "exposure": "direct",
+    });
     assert_eq!(
         std::fs::read_to_string(&ext).unwrap(),
-        "// extra MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
-         export default function (pi) {\n  \
-         pi.registerMcpServer(\"notes\", {\"url\":\"https://n.example/mcp\"});\n  \
-         pi.registerMcpServer(\"kanzo\", {\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"]});\n\
-         }\n"
+        format!(
+            "// MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
+             export default function (pi) {{\n  \
+             pi.registerMcpServer(\"crew\", {crew_server});\n  \
+             pi.registerMcpServer(\"notes\", {{\"url\":\"https://n.example/mcp\"}});\n  \
+             pi.registerMcpServer(\"kanzo\", {{\"command\":\"/opt/kanzo\",\"args\":[\"mcp\"]}});\n\
+             }}\n"
+        )
     );
     assert!(!sb.hc_log().exists());
 }
@@ -1022,6 +1048,8 @@ fn expected_connect_params(sb: &Sandbox, caller: Option<&str>, session: &str) ->
             session,
             "--append-system-prompt",
             prompt_arg(sb, "fe-dev-repo", false),
+            "-e",
+            pi_extension(sb),
             "--",
             expected_first_message(sb),
         ],
@@ -1071,9 +1099,11 @@ fn windows_connect_request_exact() {
         })
     );
     let calls = raw_hc_calls(&sb);
-    assert_eq!(calls.len(), 2, "{calls:?}");
-    assert_eq!(calls[0], ls_call());
-    let call = &calls[1];
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    // 先查调用方终端是不是员工会话（DESIGN 第 22 条）。
+    assert_eq!(calls[0], ["get", "t-caller", "--json"]);
+    assert_eq!(calls[1], ls_call());
+    let call = &calls[2];
     assert_eq!(call.len(), 3, "{call:?}");
     assert_eq!(call[0], "connect");
     let hello: serde_json::Value = serde_json::from_str(&call[1]).unwrap();
@@ -1199,6 +1229,8 @@ fn windows_interactive_dry_run_prints_env_and_argv() {
         fake_agent().display().to_string(),
         "--append-system-prompt".to_owned(),
         prompt_arg(&sb, "fe-dev-repo", true),
+        "-e".to_owned(),
+        pi_extension(&sb),
     ];
     let env = [
         ("PATH", std::env::var("PATH").unwrap()),
@@ -1229,7 +1261,7 @@ fn windows_interactive_dry_run_prints_env_and_argv() {
         std::fs::read_to_string(&last).unwrap(),
         system_for(&sb, "fe-dev-repo", true)
     );
-    assert!(!sb.hc_log().exists());
+    assert_only_identity_lookups(&sb, 1);
     assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
 }
 

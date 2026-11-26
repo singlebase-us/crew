@@ -1,9 +1,9 @@
-<!-- i18n: source=docs/coding_agents/codex.md source-sha256=464013d68a58 source-commit=ad11052 -->
+<!-- i18n: source=docs/coding_agents/codex.md source-sha256=ebed8dfffad3 source-commit=9da90d1 -->
 # codex (Codex CLI)
 
 [中文](../../coding_agents/codex.md) | English
 
-> Last checked: 2026-11-26 / `e69fb05` (local codex-cli 0.169.0). For the mechanisms shared by all three see [README](README.md).
+> Last checked: 2026-11-26 / `9da90d1` (local codex-cli 0.169.0). For the mechanisms shared by all three see [README](README.md).
 
 codex is **best effort** and the most limited: skills cannot be appended per session, the session ID cannot be preset, and native Windows is subject to a command-line length limit. Pick it only when a staff member does not need staff-private skills.
 
@@ -49,7 +49,7 @@ On reattach, `resume <id>` or `resume --last` goes before all other arguments (t
 
 ## MCP support
 
-- **Memory and handoff**: crew uses a set of `-c mcp_servers.crew.*` to register `crew mcp` for this one session, with the same tools as claude: `crew_profile`, `crew_mem_*`, `crew_handoff_write`. The CLI form in the system prompt also works, but codex's sandbox may not allow a command to write `~/.crew` (**not measured**), so prefer the MCP tools.
+- **Memory and handoff**: crew uses a set of `-c mcp_servers.crew.*` to register `crew mcp` for this one session, with the same tools as claude: `crew_profile`, `crew_mem_*`, `crew_handoff_write`. In a staff session the `crew` CLI is read-only (DESIGN item 22). Measured (codex-cli 0.169.0, `--sandbox workspace-write`, `CREW_HOME` outside the writable roots): `touch <CREW_HOME>/x` in the shell fails with `Read-only file system`, while `crew_mem_add` through MCP writes successfully — the MCP server is not inside codex's command sandbox.
 - **Approval**: staff members commonly use `-a never` (never ask), while codex treats MCP tool calls as needing approval by default, so every `crew_mem_*` call was refused (the error from the trial: `MCP tool call requires approval, but approval policy is never`). So crew adds `mcp_servers.crew.default_tools_approval_mode="approve"` and lets it through **for the `crew` server only**; your global `approval_policy` and the approval of other servers are unchanged.
 - **Extra MCP for a staff member**: one `-c` per field. stdio uses `command`, `args`, `env.<variable>`; HTTP uses `url`, `http_headers.<header>`. crew does **not** let extra servers through approval — under `-a never` codex refuses their tool calls (inferred from the trial error above, **not measured for extra servers**). If you need them, run the staff member in a mode that can approve, or set approval for that server in codex's own `config.toml` (which applies to all codex sessions).
 - `-c` **appends / overrides** same-named keys: other `mcp_servers` you configured in `~/.codex/config.toml` are still loaded; same-named ones are overridden by crew's values.

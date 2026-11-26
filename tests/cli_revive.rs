@@ -201,6 +201,13 @@ fn expected_pi_resume(sb: &Sandbox) -> Vec<String> {
         SID.to_owned(),
         "--append-system-prompt".to_owned(),
         expected_system(sb, INSTANCE),
+        "-e".to_owned(),
+        sb.crew_home()
+            .join("cache")
+            .join("pi-extension")
+            .join("fe-dev.js")
+            .display()
+            .to_string(),
         "--".to_owned(),
         REVIVE_MESSAGE.to_owned(),
     ]);

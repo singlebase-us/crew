@@ -11,6 +11,7 @@ use std::path::Path;
 pub fn run(staff: Option<&str>) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
     let staff = resolve_staff(staff)?;
+    super::session::caller(&home)?.check_mcp_staff(&staff)?;
     let paths = home.staff(&staff);
     if !paths.dir().is_dir() {
         return Err(crew::Error::not_found(
@@ -28,7 +29,7 @@ fn resolve_staff(arg: Option<&str>) -> crew::Result<StaffName> {
         return StaffName::parse(name);
     }
     match Actor::from_env()? {
-        Actor::Staff(name) => Ok(name),
+        Actor::Staff(name) | Actor::Commander(name) => Ok(name),
         Actor::Human => Err(crew::Error::invalid(
             "mcp needs a staff identity",
             "start it with --staff <staff>, or let CREW_STAFF inject it in a run session",

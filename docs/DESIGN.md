@@ -47,7 +47,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - **Commander 也是员工**（2026-11-26 用户决定）：放在 `~/.crew/staff/<名字>/`，和其他员工一样有档案、记忆、交接，经 `crew run` 上岗；`profile.toml` 用 `role = "commander"` 标出，缺省 `role = "staff"`。身份判断仍看上岗时固定的 `crew.staff` label，再查该员工档案的 `role`：`commander` 的会话不受「CLI 只读」限制，可以管理其他员工的记忆、交接和档案；`staff` 的会话只能经 MCP 写自己的数据。`role` 只能由人或 Commander 改，员工经 MCP 改不了。
     - 由此改写 QUESTIONS Q11（pi 员工原定走 CLI）。实测前提：pi 员工能经扩展调到 `crew_mem_add`；codex 员工在 `workspace-write` 沙箱里经 MCP 能写 `~/.crew`。
 
-### 第 1、3、12–21 条的验证方式
+### 第 1、3、12–22 条的验证方式
 
 | 决定 | 验证 |
 |---|---|
@@ -65,6 +65,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 19 前端用 React，构建产物不入库 | `git ls-files web/dist desktop/ui/dist node_modules` 无输出；从零构建：`git clean -xdf web desktop/ui node_modules && make check` exit 0；缺产物时 `cargo build` 报错并提示 `make web`（`build.rs`）；`tests/web_bundle.rs::index_html_has_no_inline_script`；`tests/serve_api.rs::app_js_served_with_js_content_type`（CSP 仍是 `default-src 'self'`）；`pnpm exec tsc --noEmit` exit 0 |
 | 20 协作图只读会话文件、不取正文、不写文件 | PLAN §4.17 验收：`serve_flow::flow_never_echoes_message_body`（假会话里的消息、提示词、思考、工具输出都放哨兵串，响应里一个都没有）、`serve_flow::flow_writes_no_files`（请求前后沙箱 `HOME`、`CREW_HOME`、`TMPDIR` 的文件清单一致）、`serve_flow::flow_format_changed_reports_missing_fields`（缺字段时 200 + `parse.status = "format_changed"` + `missing`）、`flow::tests::guess_only_when_single_candidate`（多个候选时 `match = "none"`）；`git grep -nE 'fs::write|fsutil::' -- src/flow/ src/agent/transcript/` 无输出 |
 | 21 Rust 只写英文，界面语言由前端决定 | `arch_tests::user_text_has_no_han`（生产代码里含汉字的字符串字面量只能出现在 `AGENT_FACING` 登记处；C7 起不再有 `PENDING_FILES`）；`cli_english` 的三个测试：`help_texts_have_no_han`、`usage_and_success_outputs_have_no_han`、`refusals_have_no_han`（C7）；`scripts/i18n.mjs check`（W0 起经 `make web-test`）；`scripts/i18n.mjs literal-diff <base>` 守住译员只改字面量；`crew-desktop` 的 `tray::` 测试与 `capabilities_grant_main_window_only`（W6）；发布前 `make i18n-release-check`（D0）。方案：`/home/p3g4s/crew-rs-runs/i18n/proposal.md` |
+| 22 入口与权限按角色分 | 员工只走 MCP：`agent::pi::tests::extension_file_always_has_crew_server`、`extension_file_registers_crew_then_extra_servers`、`no_extensions_flag_loads_builtin_mcp_back`，`cli_run::extra_mcp_pi_extension`（pi 扩展第一行注册 `crew mcp --staff <名字>`，`"exposure":"direct"`），`crew agents` 三家 `memory_tool=MCP (crew mcp)`；身份与只读：`tests/cli_session.rs` 的 `staff_session_mem_write_on_other_refused`（含自己的写命令、读命令照常）、`staff_session_refused_without_crew_staff`（只剩 hc label，`CREW_STAFF` 改成 Commander 名也被拒；hire / handoff / run / revive / serve 同拒）、`commander_session_writes_other_staff`、`staff_session_mcp_serves_only_itself`、`terminal_of_other_crew_home_is_not_a_session`、`role_defaults_to_staff_and_lint_rejects_unknown`；`hc::caller::tests::*`（祖先进程找上岗终端、伪造的近处地址盖不住真实终端）、`staff::session::tests::*`。实测前提（pi 经扩展调 `crew_mem_add`、codex `workspace-write` 下经 MCP 写 `CREW_HOME`）：`/home/p3g4s/crew-rs-runs/v2-mcp-staff/report.md` |
 
 ## 目录
 

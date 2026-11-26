@@ -2,7 +2,7 @@
 
 /// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
 /// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
-pub(crate) const FORBIDDEN_ARGS: [&str; 19] = [
+pub(crate) const FORBIDDEN_ARGS: [&str; 20] = [
     "-p",
     "--print",
     "--append-system-prompt",
@@ -16,6 +16,8 @@ pub(crate) const FORBIDDEN_ARGS: [&str; 19] = [
     "--no-skills",
     "--plugin-dir",
     "--mcp-config",
+    // pi 的记忆工具走 crew 注册的 MCP（DESIGN 第 22 条），关掉 MCP 员工就写不了记忆。
+    "--no-mcp",
     "--no-daemon",
     "developer_instructions",
     // 会话由适配层预设或恢复（PLAN §4.15）。

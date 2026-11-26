@@ -141,30 +141,33 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
                 until,
                 pinned,
             };
-            let applied = memory::add(&home, &staff, &actor()?, new)?;
+            let applied = memory::add(&home, &staff, &actor(&home, "mem add")?, new)?;
             report(&applied, format!("added memory {}", applied.id));
             Ok(())
         }
         MemAction::Update { id, text } => {
-            let applied = memory::update(&home, &staff, &actor()?, &id, &text)?;
+            let applied = memory::update(&home, &staff, &actor(&home, "mem update")?, &id, &text)?;
             report(&applied, format!("updated memory {}", applied.id));
             Ok(())
         }
         MemAction::Retire { id } => {
-            let applied = memory::retire(&home, &staff, &actor()?, &id)?;
+            let applied = memory::retire(&home, &staff, &actor(&home, "mem retire")?, &id)?;
             report(&applied, format!("retired memory {}", applied.id));
             Ok(())
         }
         MemAction::Undo { op } => {
-            let applied = memlog::undo(&home, &staff, &actor()?, op.as_deref())?;
+            let applied = memlog::undo(&home, &staff, &actor(&home, "mem undo")?, op.as_deref())?;
             report(&applied, format!("undone; memory {} restored", applied.id));
             Ok(())
         }
     }
 }
 
-fn actor() -> crew::Result<Actor> {
-    Actor::from_env()
+/// 写操作的身份：员工会话（`role = "staff"`）在这里被拒，改走 MCP（DESIGN 第 22 条）。
+fn actor(home: &CrewHome, command: &str) -> crew::Result<Actor> {
+    let caller = super::session::caller(home)?;
+    caller.check_write(command)?;
+    Ok(caller.actor())
 }
 
 /// stdout 只输出 op id（结果）；说明写到 stderr。
