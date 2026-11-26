@@ -259,15 +259,17 @@ fn similar_error(staff: &StaffName, candidates: &[Candidate]) -> crew::Error {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    // 每个 id 各写一次 `--not-same-as`：clap 的 `Vec<String>` 每次只收一个值，
+    // 写成 `--not-same-as a b` 照抄会 exit 2（unexpected argument）。
     let ids = candidates
         .iter()
-        .map(|c| c.id.as_str())
+        .map(|c| format!("--not-same-as {}", c.id))
         .collect::<Vec<_>>()
         .join(" ");
     crew::Error::refused(
         format!("memory not added: these entries look like the same thing\n{list}"),
         format!(
-            "update one of them instead (crew mem {staff} update <id>); if it really is a different thing, add again with --not-same-as {ids}"
+            "update one of them instead (crew mem {staff} update <id>); if it really is a different thing, add again with {ids}"
         ),
     )
 }

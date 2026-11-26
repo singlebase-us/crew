@@ -142,9 +142,12 @@ fn add_similar_exits_1_with_hint() {
         "{}",
         out.stderr
     );
-    assert!(
-        out.stderr.contains(&id),
-        "候选 id 要在提示里：{}",
+    assert_eq!(
+        hint_line(&out),
+        format!(
+            "hint: update one of them instead (crew mem fe-dev update <id>); if it really is a different thing, add again with --not-same-as {id}"
+        ),
+        "{}",
         out.stderr
     );
     // 被拒时什么都没写。
@@ -164,6 +167,95 @@ fn add_similar_exits_1_with_hint() {
     ]));
     let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
     assert_eq!(rows.as_array().unwrap().len(), 2);
+}
+
+/// stderr 里的 `hint:` 行（`crew::Error` 的 Display 只写一行 hint）。
+fn hint_line(out: &RunOutput) -> &str {
+    out.stderr
+        .lines()
+        .find(|line| line.starts_with("hint: "))
+        .unwrap_or_else(|| panic!("stderr 缺少 hint 行\n{}", out.stderr))
+}
+
+/// 造两条彼此相似、也与下一条相似的有效条目；第二条靠 `--not-same-as` 写进去。
+fn seed_two_similar(sb: &Sandbox) {
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "改依赖前先跑 frozen-lockfile",
+        "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，否则 CI 会报 lock 不一致。",
+    ]));
+    let first_id = only_id(sb);
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "改依赖前先跑 frozen-lockfile",
+        "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，否则 CI 会报 lock 不一致，流水线会红。",
+        "--not-same-as",
+        &first_id,
+    ]));
+}
+
+const THIRD_TITLE: &str = "改依赖前先跑 frozen-lockfile（流水线）";
+const THIRD_TEXT: &str =
+    "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，否则 CI 会报 lock 不一致，流水线会红。";
+
+#[test]
+fn similar_refusal_hint_repeats_flag_for_each_id() {
+    let sb = sandbox();
+    seed_two_similar(&sb);
+    let ids: Vec<String> = sb
+        .run(&["mem", "fe-dev", "list", "--all", "--json"])
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+
+    let out = sb.run(&["mem", "fe-dev", "add", "--title", THIRD_TITLE, THIRD_TEXT]);
+    out.assert_refused_with_hint();
+    // 候选按分数降序：第三条的正文与第二条相同，所以第二条排前面。
+    assert_eq!(
+        hint_line(&out),
+        format!(
+            "hint: update one of them instead (crew mem fe-dev update <id>); if it really is a different thing, add again with --not-same-as {} --not-same-as {}",
+            ids[1], ids[0]
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn similar_refusal_hint_works_when_pasted_verbatim() {
+    let sb = sandbox();
+    seed_two_similar(&sb);
+    let mut args = vec!["mem", "fe-dev", "add", "--title", THIRD_TITLE, THIRD_TEXT];
+
+    let out = sb.run(&args);
+    out.assert_refused_with_hint();
+    let hint = hint_line(&out);
+    let params = hint
+        .split_once("add again with ")
+        .unwrap_or_else(|| panic!("hint 里没有可照抄的参数：{hint}"))
+        .1;
+    // 照抄 hint 里的参数，一字不改。
+    args.extend(params.split_whitespace());
+    op_id(&sb.run(&args));
+
+    let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(
+        rows.iter().any(|row| row["title"] == THIRD_TITLE),
+        "第三条要写进去：{rows:?}"
+    );
 }
 
 #[test]
