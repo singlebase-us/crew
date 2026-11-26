@@ -1712,11 +1712,13 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - 开关：`--commander` flag 和 `/commander [on|off|status]`，默认关；状态用 `pi.appendEntry("crew-commander", {enabled})` 存进 session，resume 后按分支上最后一条恢复。开机顺序：flag > session 里的状态 > `CREW_STAFF` 的员工 `role = "commander"`（`crew staff <name> --json`）。`CREW_STAFF` 指向 role 不是 commander（或读不出 role）的员工时一律拒绝开启。
 - `session_start` 开启时跑 `crew brief --json`，用 `pi.sendMessage({customType: "crew-brief"})` 把 `<crew-brief>…</crew-brief>` 块放进上下文（存进 session，不触发回合）；`agent_settled` 时只刷新状态栏 `Commander · N on duty`。
 - `session_before_compact`：重跑 `crew brief`，调用 pi 导出的默认 `compact()` 生成其余摘要（上一份摘要里的旧 brief 块先去掉），再把当前 brief 块放在最前；拿不到模型认证或摘要失败时退回 pi 自己的压缩，并给 warning。
-- 安装：`pi install <仓库>/pi-extension`（写用户的 pi 设置）或单次 `pi -e <仓库>/pi-extension`。`crew run` 暂不自动加载，见下面的待定。
+- 安装：**自动加载**（用户 2026-11-26 决定，不另起 `crew setup`、不写用户的 pi 设置）。`role = "commander"` 的 pi 员工经 `crew run`（派活、前台交互、`crew revive`，都走 `run::plan`）上岗时，`agent::pi::write_commander` 把 `include_str!` 嵌进二进制的 `pi-extension/src/commander.ts`、`index.ts` 逐个经 `fsutil::write_atomic` 写到 `<CREW_HOME>/cache/pi-commander/`（先写被引用的 `commander.ts`，所有 commander 员工共用，每次上岗覆盖成当前二进制的版本），在 MCP 扩展的 `-e` 之后追加 `-e <CREW_HOME>/cache/pi-commander/index.ts`。pi 1.6.1 经 jiti 直接加载 `.ts`，入口按相对路径引 `./commander.ts`，`@earendil-works/pi-coding-agent` 由 pi 映射，不需要 `package.json` 或 `node_modules`。claude / codex、`role = staff` 的 argv 不变。不经 `crew run` 的 pi 会话仍可手动 `pi install <仓库>/pi-extension` 或单次 `pi -e <仓库>/pi-extension`。
+- crew 路径：自动加载时 env 包装另加 `CREW_BIN=<current_exe 的规范化路径>`（与 MCP 注册的 command 同源），扩展的 `crewCommand` 优先用它调 `crew staff` / `crew brief`，没有时退回 PATH 上的 `crew`。
+- 重复加载（用户已 `pi install` 同一扩展）：实测 pi 1.6.1 对两个扩展注册同名 flag 报 `Flag "--commander" conflicts with <另一份路径>` 并退出（`/commander` 同名命令则被改名成 `/commander:1`、`/commander:2`）。处理：入口先 `claimOnce(globalThis)`，同一进程里已有副本认领就什么都不注册；认领在 `session_shutdown`（`/reload`、换会话前都会发）时释放。命令行 `-e` 先于已安装的包加载（pi `resource-loader` 的 `mergePaths(cli, 已安装)`），所以生效的是 crew 写出、与二进制同版本的那份。crew 不去读用户的 pi 设置检测是否已安装：设置可能在项目级、包可能来自 git / npm，检测不可靠。限制：没有这道判断的旧副本（本节第一步时 `pi install` 的）排在后面仍会冲突，更新仓库即可（本地路径的包原地引用）。
+- 测试：`agent::pi::tests::commander_extension_after_mcp_extension_with_crew_bin`、`commander_files_are_the_embedded_sources`、`only_commander_role_wants_the_extension`；`cli_run::commander_pi_loads_embedded_commander_extension`、`commander_role_leaves_claude_and_codex_argv_unchanged`、`interactive_commander_loads_commander_extension`（完整 argv；缓存文件与 `include_str!` 相同），`cli_run::pi_argv_through_fake_hc` 断言 staff 不写 `cache/pi-commander/`；`pi-extension/src/commander.test.ts` 的 `claimOnce`、`crewCommand`。
 
 **待定（第二步之前回报 Commander）**
 
-- `crew run` 给 role = commander 的 pi 员工自动带上这个扩展：可以仿照 `cache/pi-extension/<staff>.js`（§3.5）在上岗时写出并追加 `-e`，免去手动 `pi install`；要不要做、是否另起 `crew setup`，等 Commander 决定。
 - 工具拦截、teamup 精简版注入（用户决定推迟）。
 
 **验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启、手动 `/compact` 后摘要以在岗员工开头（证据在报告目录，不进仓库）。
