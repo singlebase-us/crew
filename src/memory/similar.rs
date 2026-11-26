@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const CANDIDATE_THRESHOLD: f64 = 0.15;
 /// `crew lint` 报近重复提示的阈值；只提示、不拦截，所以比写入时宽松。
 pub const LINT_THRESHOLD: f64 = 0.30;
-/// 写入被拒时最多列出的候选数。
+/// 写入被拒时一轮最多列出的候选数。放行判定数的是全部候选，不是这一轮列出来的那些
+/// （见 `memory::ops` 的 `uncovered_candidates`）。
 pub const MAX_CANDIDATES: usize = 3;
 
 /// 一条已有条目与新条目的相似度。
@@ -62,8 +63,10 @@ pub fn near_duplicates(texts: &[&str], threshold: f64) -> Vec<(usize, usize, f64
     pairs
 }
 
-/// 找出与 `new` 相似度不低于 `threshold` 的已有条目，按分数降序、最多 [`MAX_CANDIDATES`] 条。
+/// 找出与 `new` 相似度不低于 `threshold` 的已有条目，按分数降序，不截断。
 ///
+/// 调用方要按这里的**全部**结果判「核对过了」（`not_same_as` 得覆盖全部才放行）；
+/// 只想展示前几条时再自己截到 [`MAX_CANDIDATES`]，别在这里丢尾巴。
 /// `entries` 应包含该员工的全部有效条目；与 `new` 同 id 的条目（更新自己时）跳过。
 pub fn candidates(new: &Entry, entries: &[Entry], threshold: f64) -> Vec<Candidate> {
     let mut docs: Vec<String> = entries.iter().map(compare_text).collect();
@@ -86,7 +89,6 @@ pub fn candidates(new: &Entry, entries: &[Entry], threshold: f64) -> Vec<Candida
         }
     }
     found.sort_by(|a, b| b.score.total_cmp(&a.score));
-    found.truncate(MAX_CANDIDATES);
     found
 }
 

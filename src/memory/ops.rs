@@ -243,11 +243,16 @@ pub fn get(home: &CrewHome, staff: &StaffName, ids: &[String]) -> Result<Vec<Ent
 
 /// 与 `not_same_as` 无关的相似条目：有一个没核对过，整条 add 就要拒绝。
 /// 日志里已退役的 id 不在 `memory.entries` 里，自然不算候选。
+///
+/// 过滤在截断之前：判定看的是全部候选里有没有漏网的，截断只决定这一轮给调用方看几条。
 fn uncovered_candidates(entry: &Entry, memory: &Memory, not_same_as: &[String]) -> Vec<Candidate> {
-    similar::candidates(entry, &memory.entries, similar::CANDIDATE_THRESHOLD)
-        .into_iter()
-        .filter(|c| !not_same_as.contains(&c.id))
-        .collect()
+    let mut uncovered: Vec<Candidate> =
+        similar::candidates(entry, &memory.entries, similar::CANDIDATE_THRESHOLD)
+            .into_iter()
+            .filter(|c| !not_same_as.contains(&c.id))
+            .collect();
+    uncovered.truncate(similar::MAX_CANDIDATES);
+    uncovered
 }
 
 fn check_base(current: &Entry, staff: &StaffName, base: Option<&str>) -> Result<()> {
