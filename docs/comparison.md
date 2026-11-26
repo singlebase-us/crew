@@ -28,7 +28,7 @@ crew 的定位是 herdr 的团队层，见 [README](../README.zh-CN.md)；本页
 
 - **派活和「看得见」在生态里已经很多**：`hc run` / `hc send` / `hc wait` 本身、firstmate、Shepherdr、posse，以及上面的面板和图。crew 的协作图属于这一类，不是差异点。
 - **以「员工」为单位存记忆和交接的，上表里没有**：记忆要么按项目（brunna），要么跟着任务或 space（firstmate、Shepherdr）。crew 的差异在于：员工档案，员工 × 项目的记忆与交接，上岗时一起注入，重启后 `crew revive` 接回原会话。
-- 只用 hc 时最常见的做法是自己写：AGENTS.md、状态文档、脚本，或让一个 agent 当管家。和它的区别见 README 常见问题「为什么不直接在 AGENTS.md 里写给 agent 看」。
+- 只用 hc 时最常见的做法是自己写：AGENTS.md、状态文档、脚本，或让一个 agent 当管家。和它的区别见[常见问题](faq.md#其他问题)「为什么不直接在 AGENTS.md 里写给 agent 看」。
 
 ## herdr 生态之外
 

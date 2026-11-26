@@ -13,12 +13,10 @@ You already use `hc run` to run pi, Claude Code and Codex in parallel; crew adds
 
 <!-- screenshot: team flow diagram, to be retaken -->
 
-[Highlights](#highlights) · [Why crew](#why-crew) · [Quick start](#quick-start) · [Commands](#commands) · [FAQ](#faq)
-
 ## Highlights
 
 - **`crew run` starts a staff member, not a bare process**: like `hc run` it starts an agent in a new hc terminal, but what starts is a staff member with a profile, a list of projects it is available in, and pinned skills; the reporting rule is written into the system prompt, and the terminal carries the staff labels.
-- **Memory and handoff follow the staff member per project, and a restart can reattach**: the memory a staff member writes itself is filtered by the current project and injected, and each staff × project has one handoff that is picked up automatically the next time it starts in that project; after a machine or WSL restart, `crew revive` starts the agent again and reattaches it to the original session (`hc keep` only swaps in a shell, see the last row of [the table below](#why-crew)).
+- **Memory and handoff follow the staff member per project, and a restart can reattach**: the memory a staff member writes itself is filtered by the current project and injected, and each staff × project has one handoff that is picked up automatically the next time it starts in that project; after a machine or WSL restart, `crew revive` starts the agent again and reattaches it to the original session (`hc keep` only swaps in a shell).
 
 The rest:
 
@@ -29,44 +27,6 @@ The rest:
 - **People use the web, agents use the CLI and MCP**: on the web you look at and edit profiles, memory and handoffs, and hire and archive staff; agents read and write their own memory through the `crew` command or `crew mcp`. The web page only binds 127.0.0.1 and requires a token.
 
 [Quick start](#quick-start) · [Design](docs/DESIGN.md) (Chinese) · [Architecture diagrams](docs/arch/01-entry.md) (Chinese)
-
-## Why crew
-
-`hc` lets agents run in terminals that do not drop, wait for them, send them messages, and reach them remotely; crew does not repeat any of that. What is missing with plain `hc` is the "person" layer:
-
-| With plain `hc` | With crew |
-|---|---|
-| `hc run --bg claude` starts a program; `hc templates` can write one template per role (`~/.config/herdr-core/templates/<name>.md`, one file per name), but templates are global static files: not per project, they do not grow as you use them, they carry no memory and no handoff from last time, they write no staff labels, and they cannot reattach to a session | `crew hire` creates a staff member: `profile.toml` says which agent, model, skills and projects it is available in, `PROFILE.md` holds the role profile. The terminal `crew run` starts carries the `crew.staff` and `crew.project` labels, so `hc ls --label crew.staff=reviewer` finds it |
-| Every new session starts from zero; pitfalls and project conventions have to be explained again | The staff member writes memory itself with `crew mem <staff> add` (or `crew mcp`), and the next `crew run` filters it by the current project and injects it into the system prompt. Writes have limits on entries and characters, writing a secret is refused, every change is logged, and `crew mem <staff> undo` undoes it |
-| Switch projects, switch agents, or come back the next day: where you left off is only in the scrollback of the old terminal | Each staff × project has one handoff (`crew handoff <staff> --from <file>`), picked up automatically the next time it starts in that project; when a staff member switches agents, it still carries the same profile, memory and handoff |
-| Every assignment has to spell out "when done, report back with `hc send $HC_TERMINAL_ID`" in the task | `crew run <staff> --task task.md`: the full task becomes the first message, the reporting rule and format are already in the system prompt, and it reports to `$HC_TERMINAL_ID` by default; the instance name is `<staff>-<repo>` by default, deduplicated automatically |
-| `hc ls` / `hc get` show parent-child relations and state; who sent messages to whom, and which tools were just called, only stay in each agent's session files | The team flow in `crew serve`: by staff name it draws parent-child relations and state, and reads `hc send` links and tool names out of the session files, **never taking any body text**; agents not started by `crew run` are marked "not started by crew" |
-| After a machine or WSL restart: terminals with `hc keep` survive, but the lost program is replaced by a shell instead of running the original agent again; terminals without keep are recorded as `stopped_by_restart`. Either way the agent has to be started again by hand and has to find its own session to resume | `crew revive`: finds the staff terminals hc recorded as `stopped_by_restart`, starts the agent again with the same staff, directory and instance name, recomputes the system prompt from the latest profile, memory and handoff, and reattaches to the original session (terminals started by `crew run` do not enable keep) |
-
-### What crew does not do (that goes to `hc`)
-
-- **Start terminals, wait, send messages, read the screen, reach remote machines**: all of that is `hc`. crew's web page does not assign tasks, read the screen, or send messages.
-- **Sandbox**: the check only prevents mistakes; the staff member and crew are the same system user, so editing files directly behind the CLI's back cannot be stopped.
-- **A resident service, the cloud, accounts**: `crew serve` runs in the foreground and only binds 127.0.0.1.
-- **Picking memory out of sessions automatically**: memory is written explicitly by the staff member, few and accurate, every entry traceable and undoable.
-
-## How it works
-
-<!-- i18n: translated-code -->
-```mermaid
-flowchart LR
-    U["You / Commander"] -->|"crew hire / run"| CLI["crew CLI"]
-    U -->|browser| WEB["crew serve web page"]
-    CLI --> D[("~/.crew<br/>staff · memory · handoff")]
-    WEB --> D
-    CLI -->|"hc run"| HC["herdr hc"]
-    HC --> A["pi / claude / codex staff"]
-    A -->|"crew mem / crew mcp"| D
-```
-
-- A **staff member** is a few files under `~/.crew/staff/<name>/`: `profile.toml` (which agent, model, skills, scope), `PROFILE.md` (the role profile), `memory.toml` (memory), `memory.log` (the change log), `handoffs/` (handoffs by project).
-- **Starting**: `crew run` computes the system prompt on the fly (member protocol + profile + this project's memory and handoff) and uses `hc run` to start the matching agent in a new terminal.
-- The three entry points share one library: people use the web, pi staff use the command line, claude / codex staff use `crew mcp` (stdio). Details in [docs/DESIGN.md](docs/DESIGN.md) (Chinese).
 
 ## Quick start
 
@@ -138,36 +98,6 @@ crew serve                                   # prints http://127.0.0.1:7878/?tok
 | `crew serve` | the local web page |
 
 List and view commands all support `--json`. Exit codes: `0` success, `1` validation failure or refusal, `2` usage error, `3` an external command (hc, git, agent) failed.
-
-## Supported platforms and agents
-
-- Platforms: Linux, native Windows, Windows + WSL2; macOS uses the same unix code path as Linux and has not been measured on a Mac yet.
-- Agents: pi is a first-class citizen; claude and codex are best effort, and `crew agents` lists the differences (for example codex cannot append skills per session). Details in [docs/coding_agents/](docs/en/coding_agents/README.md).
-
-## FAQ
-
-**`hc templates` can already define a role like reviewer, so why crew?**
-Templates are one file per name, but they are all global static files: not per project, and they do not grow as you use them. A crew staff member also has its own memory (filtered by project), one handoff per project, a list of available projects and pinned skills, identity labels on its terminal, and can be reattached to its original session by `crew revive` after a restart. Tasks that are not agent work (running tests, starting services) still go through `hc run`; agent staff always go through `crew run`.
-
-**Why not just write it into AGENTS.md for the agent to read?**
-AGENTS.md is one file in the project that all agents read together, which suits project conventions; crew covers the three things AGENTS.md does not:
-1. Memory belongs to one staff member, entries can be limited to a project, and on start only entries not limited to a project plus this project's entries are injected (`crew mem <staff> list` lists exactly these by default);
-2. writes have limits on entries and characters, writing a secret is refused, every change is logged and `crew mem <staff> undo` undoes it;
-3. each staff × project has one handoff, picked up automatically on the next start; after a restart `crew revive` reattaches the original session.
-
-crew writes no files into the project; the project's own AGENTS.md is still read by the agent as before.
-
-**What is the difference from firstmate?**
-From firstmate's README (snapshot 2026-11-25, not tested): firstmate dispatches tasks, one throwaway worktree per task, delivering a PR, a local merge, or a research report; crew dispatches staff members, and after the task the staff member is still there, starting next time with this project's memory and the last handoff. firstmate also has optional resident secondmates and its own memory governance; details in the appendix. For other tools in the herdr ecosystem see [docs/comparison.md](docs/en/comparison.md#inside-the-herdr-ecosystem).
-
-**What about orchestration or memory tools outside herdr, such as OpenRig or claude-mem?**
-See [docs/comparison.md](docs/en/comparison.md#outside-the-herdr-ecosystem) (put together from each product's README, not tested).
-
-**Memory tools record automatically; crew makes the staff member write its own. Isn't that a step back?**
-It is a trade-off. Automatic capture takes in a lot and easily piles up into noise; crew only takes entries the staff member writes on purpose, with limits, and every change can be traced and undone. Using it together with automatic-capture tools has not been measured.
-
-**Calling the agent a "staff member" — isn't that anthropomorphic?**
-"Staff member" is only a data unit: a few files under `~/.crew/staff/<name>/`. Everything above is something you can check: limits, the log, undo, files.
 
 ## Documentation
 
