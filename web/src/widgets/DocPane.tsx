@@ -1,8 +1,7 @@
-// 文档面板：档案（PROFILE.md）与交接共用的实时预览编辑区（PLAN §4.9）。
+// 文档面板：档案（PROFILE.md）的实时预览编辑区（PLAN §4.9）。
 //
 // 一个面板自己做完一件事：拉文档 → 编辑并标记未保存 → 保存（带 If-Match）→ 409 时给
-// 「重新载入 / 查看差异 / 覆盖」三个选择。页面只提供 limit 与「保存后刷新了什么」的回调，
-// 所以交接页和档案页用的是同一份代码，行为不会走偏。
+// 「重新载入 / 查看差异 / 覆盖」三个选择。页面只提供 limit 与「保存后刷新了什么」的回调。
 //
 // 数据自己拉（而不是从 App 的 useAsync 传下来）：保存与冲突都会拿到新的 version，
 // 面板必须能立刻把它接上，中间再经一层 props 只会让「保存后还是旧版本」的 bug 有机可乘。
@@ -14,7 +13,7 @@ import { api } from "../api/endpoints";
 import type { Doc } from "../api/types";
 import { createEditor, lineSeparatorOf } from "../editor/markdown";
 import { useLang, useT } from "../i18n/I18nProvider";
-import { Modal, useConfirm } from "../shell/Dialog";
+import { Modal } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
 import { useDirty } from "./dirty";
@@ -22,15 +21,15 @@ import { FailureText } from "./Failure";
 import { registerDocSaver } from "./docSave";
 
 export interface DocPaneProps {
-  kind: "profile" | "handoff";
+  kind: "profile";
   staff: string;
   /** 字数上限（`meta.limits.*`）；没有 meta 时传 null，只显示字数。 */
   limit: number | null;
-  /** 保存、重新载入、清空之后调用：页面拿它刷新详情里的字数与 lint。 */
+  /** 保存、重新载入之后调用：页面拿它刷新详情里的字数与 lint。 */
   onChanged: () => void;
   /**
-   * 这个面板现在是不是可见。档案与交接两个面板一直挂着（切标签只切 hidden），
-   * 浏览器里同一时刻只能有一个 `#save-btn` / `#doc-count`，所以句柄只挂在可见的那个上。
+   * 这个面板现在是不是可见。面板一直挂着（切标签只切 hidden，不丢未保存的编辑），
+   * `#save-btn` / `#doc-count` 这些句柄只在可见时挂上。
    */
   active: boolean;
 }
@@ -40,18 +39,13 @@ function chars(text: string): number {
 }
 
 /**
- * 每个面板的文案。标题不在这里：`PROFILE.md` 是文件名，不翻译；交接的标题是「Handoff」。
+ * 每个面板的文案。标题不在这里：`PROFILE.md` 是文件名，不翻译。
  */
 const TEXT = {
   profile: {
     ariaKey: "PROFILE.md editor",
     placeholderKey: "No PROFILE.md yet. Type here; saving creates it.",
     savedKey: "PROFILE.md saved",
-  },
-  handoff: {
-    ariaKey: "Handoff editor",
-    placeholderKey: "This project has no handoff yet. Type here; saving creates it.",
-    savedKey: "Handoff saved",
   },
 } as const;
 
@@ -62,9 +56,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   const t = useT();
   const lang = useLang();
   const toast = useToast();
-  const [confirmEl, confirm] = useConfirm();
   const text = TEXT[kind];
-  const title = kind === "profile" ? "PROFILE.md" : t("Handoff");
+  const title = "PROFILE.md";
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [buf, setBuf] = useState("");
@@ -96,10 +89,9 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   useDirty(`document:${kind}:${staff}`, title, dirty);
 
   const fetchLatest = useCallback(async (): Promise<{ doc: Doc; etag: string | null }> => {
-    const reply =
-      kind === "profile" ? await api.docs.profile(staff) : await api.docs.handoff(staff);
+    const reply = await api.docs.profile(staff);
     return { doc: reply.data, etag: reply.etag };
-  }, [kind, staff]);
+  }, [staff]);
 
   /** 把磁盘上的版本换进来；内容或换行符变了才重建编辑器（否则保留撤销栈）。 */
   const applyFresh = useCallback((next: Doc, etag: string | null) => {
@@ -164,13 +156,8 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     setMsg(null);
     try {
       const ifMatch = versionRef.current === "" ? current.version : versionRef.current;
-      if (kind === "profile") {
-        const reply = await api.docs.saveProfile(staff, body, ifMatch);
-        applySaved(reply.etag ?? reply.data.version, body);
-      } else {
-        const reply = await api.docs.saveHandoff(staff, body, ifMatch);
-        applySaved(reply.etag ?? current.version, body);
-      }
+      const reply = await api.docs.saveProfile(staff, body, ifMatch);
+      applySaved(reply.etag ?? reply.data.version, body);
       toast({ text: t(text.savedKey) });
       onChanged();
     } catch (err) {
@@ -183,7 +170,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       savingRef.current = false;
       setSaving(false);
     }
-  }, [applySaved, kind, lang, onChanged, staff, t, text.savedKey, toast]);
+  }, [applySaved, lang, onChanged, staff, t, text.savedKey, toast]);
 
   const saveRef = useRef(save);
   useEffect(() => {
@@ -258,30 +245,6 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     }
   };
 
-  const clearHandoff = async () => {
-    const current = docRef.current;
-    if (current === null) return;
-    const ok = await confirm({
-      title: t("Clear handoff"),
-      message: t("The current handoff is renamed to .prev.md (you can retrieve it there), and afterwards this project has no handoff. Continue?"),
-      okLabel: t("Clear"),
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api.docs.clearHandoff(staff, versionRef.current === "" ? current.version : versionRef.current);
-      toast({ text: t("Handoff cleared (old content is in .prev.md)") });
-      await load();
-      onChanged();
-    } catch (err) {
-      if (err instanceof HttpError && err.conflict) {
-        setConflict(explain(err, t, lang));
-      } else {
-        setMsg({ err });
-      }
-    }
-  };
-
   if (loadError !== null) {
     return (
       <div className="doc-pane">
@@ -319,11 +282,6 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
             ? t(["{n} character", "{n} characters"], { n: count })
             : t("{n} / {limit} characters", { n: count, limit })}
         </span>
-        {kind === "handoff" && doc.exists ? (
-          <button type="button" className="link" onClick={() => void clearHandoff()}>
-            {t("Clear…")}
-          </button>
-        ) : null}
         <button
           type="button"
           id={active ? "save-btn" : undefined}
@@ -386,8 +344,6 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
           <DiffBody latest={diff.latest} mine={buf} />
         </Modal>
       ) : null}
-
-      {confirmEl}
     </div>
   );
 }

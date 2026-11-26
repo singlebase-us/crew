@@ -18,7 +18,7 @@ export function registerDocSaver(tab: Tab, save: Saver): () => void {
   };
 }
 
-/** 这个标签是否有打开着的文档（旧的全局 Ctrl+S 只在档案/交接生效）。 */
+/** 这个标签是否有打开着的文档（全局 Ctrl+S 只在档案生效）。 */
 export function hasDocSaver(tab: Tab): boolean {
   return savers.has(tab);
 }

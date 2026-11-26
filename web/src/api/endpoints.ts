@@ -1,6 +1,6 @@
 // 每个 `/api/*` 一个函数，页面只调这里，不自己拼路径和请求头。
 //
-// 返回 `Reply<T>`：需要版本号的写操作（档案、交接）从 `etag` 拿 `If-Match`。
+// 返回 `Reply<T>`：需要版本号的写操作（档案）从 `etag` 拿 `If-Match`。
 
 import { request, type Reply } from "./client";
 import type {
@@ -8,8 +8,6 @@ import type {
   Doc,
   FlowActivityReply,
   FlowGraphReply,
-  HandoffDoc,
-  HandoffWritten,
   HireRequest,
   Hired,
   Instances,
@@ -124,26 +122,6 @@ export const api = {
       return request<SavedDoc>(staffPath(name, "/docs/profile"), {
         method: "PUT",
         body: { text },
-        ifMatch,
-      });
-    },
-    handoff(name: string, signal?: AbortSignal): Promise<Reply<HandoffDoc>> {
-      return request<HandoffDoc>(staffPath(name, "/docs/handoff"), get(signal));
-    },
-    saveHandoff(
-      name: string,
-      text: string,
-      ifMatch: string,
-    ): Promise<Reply<HandoffWritten>> {
-      return request<HandoffWritten>(staffPath(name, "/docs/handoff"), {
-        method: "PUT",
-        body: { text },
-        ifMatch,
-      });
-    },
-    clearHandoff(name: string, ifMatch: string): Promise<Reply<HandoffWritten>> {
-      return request<HandoffWritten>(staffPath(name, "/docs/handoff"), {
-        method: "DELETE",
         ifMatch,
       });
     },
