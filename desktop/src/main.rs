@@ -34,10 +34,19 @@ const REOPEN_HINT: &str = "close the window, then open it again";
 /// The window showing the crew serve page; no capability lists it.
 const CREW: &str = "crew";
 const CONFIG_FILE: &str = "config.json";
+/// How long a start from the saved choice may run with no window before the
+/// chooser shows its 「正在启动…」: a fast start shows only the crew window,
+/// a slow one (a cold WSL distro) must not look like the app did nothing.
+const QUIET_START: Duration = Duration::from_millis(1000);
 
 struct Shell {
     config_path: PathBuf,
     inner: Mutex<Inner>,
+    /// Held while a background thread opens, shows or reloads a window, so
+    /// the delayed 「正在启动…」 and the crew window cannot overtake each other
+    /// (a chooser popping up after the crew window opened would never close).
+    /// Never taken on the main thread: building a window waits for it.
+    windows: Mutex<()>,
     next_id: AtomicU64,
     tray: Mutex<Tray>,
 }
@@ -77,6 +86,9 @@ struct Inner {
     /// after the page was opened. Shown once by the chooser page.
     error: Option<Problem>,
     running: Option<Running>,
+    /// A start from the saved choice whose crew window is not open yet; the
+    /// tray's 「切换运行位置」 clears it to cancel that start.
+    starting: Option<(u64, Location)>,
 }
 
 impl Shell {
@@ -85,6 +97,24 @@ impl Shell {
         if let Some(r) = running {
             r.stop();
         }
+    }
+
+    /// Ends start `id`; `false` when it was cancelled (or already ended).
+    fn finish_start(&self, id: u64) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        if inner.starting.as_ref().is_some_and(|(s, _)| *s == id) {
+            inner.starting = None;
+            return true;
+        }
+        false
+    }
+
+    fn is_starting(&self, id: u64) -> bool {
+        self.inner
+            .lock()
+            .is_ok_and(|i| i.starting.as_ref().is_some_and(|(s, _)| *s == id))
     }
 }
 
@@ -147,7 +177,11 @@ struct StateView {
     /// The crew next to the shell, when it exists (native default).
     bundled: Option<String>,
     config_path: String,
+    /// Why the last start failed (or `crew serve` died), until the next start.
     error: Option<Problem>,
+    /// A start from the saved choice still running: the chooser shows only
+    /// its progress, not the form.
+    starting: Option<Location>,
     /// The web page's last language, for the chooser page (it cannot read
     /// the page's cookie: different origin).
     ui_lang: Option<String>,
@@ -170,7 +204,7 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
     let distros = tauri::async_runtime::spawn_blocking(child::list_distros)
         .await
         .unwrap_or_default();
-    let mut inner = shell
+    let inner = shell
         .inner
         .lock()
         .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
@@ -181,7 +215,10 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         home: home(),
         bundled: bundled_crew().filter(|b| Path::new(b).is_file()),
         config_path: shell.config_path.display().to_string(),
-        error: inner.error.take(),
+        // Kept, not taken: the page can be reloaded to show it (a failed
+        // start from the saved choice), and the next start clears it.
+        error: inner.error.clone(),
+        starting: inner.starting.as_ref().map(|(_, loc)| loc.clone()),
         ui_lang: inner.config.ui_lang.clone(),
     })
 }
@@ -212,21 +249,78 @@ async fn start(
     crew: String,
     workdir: String,
 ) -> Result<(), Problem> {
-    tauri::async_runtime::spawn_blocking(move || start_blocking(&app, location, crew, workdir))
-        .await
-        .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
+    tauri::async_runtime::spawn_blocking(move || {
+        start_blocking(&app, location, crew, workdir, None)
+    })
+    .await
+    .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
 }
 
+/// Starts the saved choice with no window showing, so the user sees only
+/// the crew window; the chooser appears after [`QUIET_START`] with the
+/// progress, or at once with the reason when the start fails.
+fn start_saved(app: AppHandle, id: u64, location: Location, crew: String, workdir: String) {
+    let timer = app.clone();
+    thread::spawn(move || {
+        thread::sleep(QUIET_START);
+        let shell = timer.state::<Shell>();
+        let Ok(_windows) = shell.windows.lock() else {
+            return;
+        };
+        if shell.is_starting(id) {
+            show_chooser(&timer, false);
+        }
+    });
+    thread::spawn(move || {
+        let Err(p) = start_blocking(&app, location, crew, workdir, Some(id)) else {
+            return;
+        };
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+        let shell = app.state::<Shell>();
+        let Ok(_windows) = shell.windows.lock() else {
+            return;
+        };
+        if !shell.finish_start(id) {
+            return;
+        }
+        if let Ok(mut inner) = shell.inner.lock() {
+            inner.error = Some(p);
+        }
+        // A chooser already showing the progress read its state before the
+        // failure; reloading makes it read the reason.
+        if let Some(w) = app.get_webview_window(MAIN) {
+            let _ = w.reload();
+        }
+        show_chooser(&app, false);
+    });
+}
+
+/// When a WSL start fails, a distro that is no longer installed is the more
+/// useful reason. Listed only on failure: `wsl.exe -l` costs about 0.1 s.
+fn explain_wsl(location: &Location, p: Problem) -> Problem {
+    match location {
+        Location::Wsl { distro } => launch::check_distro(distro, &child::list_distros())
+            .err()
+            .unwrap_or(p),
+        Location::Native => p,
+    }
+}
+
+/// `auto` is the id of a start from the saved choice ([`start_saved`]).
 fn start_blocking(
     app: &AppHandle,
     location: Location,
     crew: String,
     workdir: String,
+    auto: Option<u64>,
 ) -> Result<(), Problem> {
     let shell = app.state::<Shell>();
     shell.stop();
+    if let Ok(mut inner) = shell.inner.lock() {
+        inner.error = None;
+    }
     if let Location::Wsl { distro } = &location {
-        launch::check_distro(distro, &child::list_distros())?;
+        launch::check_distro_name(distro)?;
     }
     let os = Os::current();
     // An empty crew path means 「自动」; a typed one is pinned (PLAN §4.12).
@@ -266,6 +360,14 @@ fn start_blocking(
             r
         }
     };
+    // A distro that is gone gets no config entry.
+    let resolved = match (resolved, &location) {
+        (Err(p), Location::Wsl { distro }) => {
+            launch::check_distro(distro, &child::list_distros())?;
+            Err(p)
+        }
+        (r, _) => r,
+    };
     // Saved whatever the outcome, so a wrong path is still shown next time.
     let save_result = {
         let mut inner = shell
@@ -297,7 +399,8 @@ fn start_blocking(
         &resolved.path,
         id,
         resolved.exit_on_stdin_close,
-    )?;
+    )
+    .map_err(|p| explain_wsl(&location, p))?;
     let url = Url::parse(&running.url)
         .map_err(|e| Problem::new(format!("unexpected address: {e}"), "check crew is crew-rs"))?;
     if let Ok(mut inner) = shell.inner.lock() {
@@ -307,7 +410,22 @@ fn start_blocking(
         Location::Native => "crew".to_string(),
         Location::Wsl { distro } => format!("crew (WSL: {distro})"),
     };
-    open_crew_window(app, url, &title).inspect_err(|_| shell.stop())?;
+    let opened = {
+        let _windows = shell
+            .windows
+            .lock()
+            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+        if auto.is_some_and(|a| !shell.is_starting(a)) {
+            // The tray's 「切换运行位置」 cancelled this start.
+            shell.stop();
+            return Ok(());
+        }
+        // Ended only once the window is open, so a failure still reaches
+        // `start_saved`'s error path.
+        open_crew_window(app, url, &title)
+            .inspect(|()| auto.into_iter().for_each(|a| _ = shell.finish_start(a)))
+    };
+    opened.inspect_err(|_| shell.stop())?;
     watch(app.clone(), id);
     Ok(())
 }
@@ -520,7 +638,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "choose" => {
-                app.state::<Shell>().stop();
+                let shell = app.state::<Shell>();
+                if let Ok(mut inner) = shell.inner.lock() {
+                    inner.starting = None;
+                }
+                shell.stop();
                 show_chooser(app, true);
             }
             "quit" => app.exit(0),
@@ -581,19 +703,32 @@ fn main() {
             let dir = app.path().app_config_dir()?;
             let config_path = dir.join(CONFIG_FILE);
             let (config, error) = load_config(&config_path);
+            // The chooser window is not created from tauri.conf.json
+            // (`create: false`): with a saved choice it would flash up
+            // before the crew window replaces it.
+            let saved = error.is_none().then(|| config.saved_start()).flatten();
+            let id = 1;
             app.manage(Shell {
                 config_path,
                 inner: Mutex::new(Inner {
                     config,
                     error,
                     running: None,
+                    starting: saved.as_ref().map(|(loc, _, _)| (id, loc.clone())),
                 }),
-                next_id: AtomicU64::new(1),
+                windows: Mutex::new(()),
+                next_id: AtomicU64::new(id + 1),
                 tray: Mutex::new(Tray::default()),
             });
             if let Err(e) = setup_tray(app.handle()) {
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
                 eprintln!("crew-desktop: the tray is unavailable: {e}\nhint: closing the window quits the shell");
+            }
+            match saved {
+                Some((loc, crew, workdir)) => {
+                    start_saved(app.handle().clone(), id, loc, crew, workdir);
+                }
+                None => show_chooser(app.handle(), false),
             }
             Ok(())
         })
