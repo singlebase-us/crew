@@ -4,6 +4,7 @@
 #   make i18n-status         列出过期的译本（只提示）
 #   make i18n-release-check  发布前必过：README.md 的译本不得过期
 README.zh-CN.md README.md
+docs/faq.md docs/en/faq.md
 docs/comparison.md docs/en/comparison.md
 docs/coding_agents/README.md docs/en/coding_agents/README.md
 docs/coding_agents/claude.md docs/en/coding_agents/claude.md

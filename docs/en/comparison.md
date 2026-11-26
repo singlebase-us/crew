@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/comparison.md source-sha256=f5d8c8ca2f31 source-commit=f030861 -->
+<!-- i18n: source=docs/comparison.md source-sha256=6cb78845772a source-commit=b682d66 -->
 # Appendix: crew compared with other tools
 
 [中文](../comparison.md) | English
@@ -29,7 +29,7 @@ Summary:
 
 - **Assignment and visibility are already common in the ecosystem**: `hc run` / `hc send` / `hc wait` themselves, firstmate, Shepherdr, posse, and the panels and graphs above. crew's Team flow belongs to this group, not a point of difference.
 - **None of the tools in the table stores memory and handoff per staff member**: memory is either per project (brunna) or tied to a task or space (firstmate, Shepherdr). crew's difference is: staff profiles, staff × project memory and handoff, injected together at start, and `crew revive` reattaching the original session after a restart.
-- When using only hc, the most common approach is to write it yourself: AGENTS.md, status documents, scripts, or one agent acting as a housekeeper. For the difference, see the README FAQ "why not just write it in AGENTS.md for the agents to read".
+- When using only hc, the most common approach is to write it yourself: AGENTS.md, status documents, scripts, or one agent acting as a housekeeper. For the difference, see the [FAQ](faq.md#other-questions) "why not just write it in AGENTS.md for the agents to read".
 
 ## Outside the herdr ecosystem
 
