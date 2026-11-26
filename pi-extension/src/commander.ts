@@ -1,12 +1,8 @@
-// Commander 模式的纯函数（PLAN §4.20）：角色判断、开关状态恢复、在岗员工摘要拼装。
+// Commander 模式的纯函数（PLAN §4.20）：角色判断、开关状态恢复、状态栏文案。
 // 不引 pi 的包，node --test 直接跑；pi 相关的胶水在 index.ts。
 
 /** appendEntry 的 customType：开关状态。 */
 export const STATE_TYPE = "crew-commander";
-/** sendMessage 的 customType：放进上下文的在岗员工一览。 */
-export const BRIEF_TYPE = "crew-brief";
-export const BRIEF_OPEN = "<crew-brief>";
-export const BRIEF_CLOSE = "</crew-brief>";
 
 export type Role = "commander" | "staff";
 
@@ -113,40 +109,6 @@ export function wantedOnStart(flag: boolean, saved: boolean | undefined, identit
 /** 状态栏文字。brief 拿不到时只显示 Commander。 */
 export function statusText(brief: Brief | undefined): string {
   return brief ? `Commander · ${brief.on_duty.length} on duty` : "Commander";
-}
-
-/** 放进上下文和摘要开头的在岗员工块；error 是 crew brief 失败时的说明。 */
-export function briefBlock(brief: Brief | undefined, error?: string): string {
-  const lines = [BRIEF_OPEN];
-  if (!brief) {
-    lines.push(`On-duty staff: unknown (crew brief failed: ${error ?? "no output"})`);
-  } else {
-    lines.push(`On-duty staff (crew brief): ${brief.on_duty.length}`);
-    for (const d of brief.on_duty) {
-      const head = [d.address, d.staff ?? "?", d.instance ? `(${d.instance})` : "", d.status ?? ""]
-        .filter((part) => part !== "")
-        .join(" ");
-      lines.push(`- ${head}${d.branch ? `, branch ${d.branch}` : ""}`);
-      if (d.cwd) lines.push(`  cwd: ${d.cwd}`);
-      lines.push(`  task: ${d.task ?? "(none)"}`);
-      lines.push(`  report: ${d.report ?? "(none)"}`);
-    }
-  }
-  lines.push(BRIEF_CLOSE);
-  return lines.join("\n");
-}
-
-/** 去掉上一次摘要开头的在岗员工块，免得旧名单被当作历史再写进新摘要。 */
-export function stripBrief(summary: string): string {
-  const start = summary.indexOf(BRIEF_OPEN);
-  const end = summary.indexOf(BRIEF_CLOSE);
-  if (start !== 0 || end < 0) return summary;
-  return summary.slice(end + BRIEF_CLOSE.length).replace(/^\s+/, "");
-}
-
-/** 摘要 = 当前在岗员工块 + 其余部分（pi 默认摘要）。 */
-export function composeSummary(block: string, rest: string): string {
-  return `${block}\n\n${stripBrief(rest)}`;
 }
 
 /** /commander 的参数：空或 on 开启，off 关闭，status 只看状态。 */
