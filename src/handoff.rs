@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 pub const MAX_CHARS: usize = 8000;
 const HEADER_PREFIX: &str = "<!-- crew:project ";
 const HEADER_SUFFIX: &str = " -->";
-const SECTION_TITLE: &str = "交接";
+/// 交接节的标题（`## 交接`）。
+pub const SECTION_TITLE: &str = "交接";
 
 /// 已经通过长度与凭据检查、准备写入的交接。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +100,89 @@ pub fn extract_section(text: &str) -> Result<String> {
         body.push(*line);
     }
     Ok(body.join("\n").trim().to_owned())
+}
+
+/// 文本里有没有代码围栏之外的 `## 交接` 节。
+pub fn has_section(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    lines_outside_fences(&lines)
+        .iter()
+        .any(|(line, outside)| *outside && heading(line) == Some((2, SECTION_TITLE)))
+}
+
+/// 交接里提到分支的关键字（解析用）：`分支 \`x\``、`分支：x`、`branch \`x\``、`branch: x`。
+const BRANCH_KEYWORD: &str = "分支";
+
+/// 交接正文里提到的分支名，按出现顺序去重。只认关键字后紧跟的反引号名字，或冒号之后的名字
+/// （中文关键字后空格也行）；`分支已合并`、`branch -d` 这类不算，宁可漏报，不要误报。
+pub fn mentioned_branches(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (keyword, bare_after_space) in [(BRANCH_KEYWORD, true), ("branch", false)] {
+        let mut rest = text;
+        while let Some(pos) = rest.find(keyword) {
+            let before = &rest[..pos];
+            rest = &rest[pos + keyword.len()..];
+            // 英文关键字要是独立的词：`subbranch`、`branches` 不算。
+            if !bare_after_space
+                && (before
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+                    || rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
+            {
+                continue;
+            }
+            if let Some(name) = branch_after(rest, bare_after_space)
+                && !found.contains(&name)
+            {
+                found.push(name);
+            }
+        }
+    }
+    found
+}
+
+fn branch_after(rest: &str, bare_after_space: bool) -> Option<String> {
+    let trimmed = rest.trim_start_matches([' ', '\t']);
+    let spaced = trimmed.len() != rest.len();
+    let (after_colon, colon) = match trimmed
+        .strip_prefix(':')
+        .or_else(|| trimmed.strip_prefix('\u{ff1a}'))
+    {
+        Some(after) => (after.trim_start_matches([' ', '\t']), true),
+        None => (trimmed, false),
+    };
+    let name = if let Some(quoted) = after_colon.strip_prefix('`') {
+        quoted.split('`').next().filter(|_| quoted.contains('`'))?
+    } else if colon || (bare_after_space && spaced) {
+        let end = after_colon
+            .find(|c: char| !is_ref_char(c))
+            .unwrap_or(after_colon.len());
+        &after_colon[..end]
+    } else {
+        return None;
+    };
+    let name = name.trim_end_matches(['.', '/']);
+    let ok = !name.is_empty()
+        && name.chars().all(is_ref_char)
+        && name.chars().any(|c| c.is_ascii_alphabetic())
+        && !name.starts_with(['-', '/', '.'])
+        && !name.contains("..");
+    ok.then(|| name.to_owned())
+}
+
+fn is_ref_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')
+}
+
+/// 交接文件头部行里的项目根（`<!-- crew:project <绝对路径> -->`）；没有或不是绝对路径返回 `None`。
+pub fn header_root(text: &str) -> Option<PathBuf> {
+    let first = text.lines().next()?.trim_end_matches('\r');
+    let path = first
+        .strip_prefix(HEADER_PREFIX)?
+        .strip_suffix(HEADER_SUFFIX)?
+        .trim();
+    (!path.is_empty() && Path::new(path).is_absolute()).then(|| PathBuf::from(path))
 }
 
 /// `- 无`、`- 无。`、`- （无）`、`- none` 等写法表示清除；`无法复现…` 不是。

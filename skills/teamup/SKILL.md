@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.7.0
+version: 2.8.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -104,7 +104,7 @@ hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝�
 
 - `hc get <address>` 重新核验：地址还活着、是同一个员工（label）、cwd 对得上、状态不是 working。地址失效就用 `hc ls --json --label crew.staff=<name>` 重新找，不向旧地址盲发。
 - **它看不到启动后的变化**：`crew mem <staff> log` 和交接文件里有该实例启动之后的、与新任务相关的改动（别的实例写的交接、你按 §8 改的记忆），就把要点写进新任务的「背景」。
-- **该换实例的信号**：屏幕显示上下文用量已高（pi / claude 的状态栏，大约过了 70%）、已连续做了几个不相关的任务、或开始重复犯已纠正过的错。这时先让它写报告和 `## 交接`、按 §6 保存，再下岗、`crew run` 开新实例，让新实例从交接接上。
+- **该换实例的信号**：屏幕显示上下文用量已高（pi / claude 的状态栏，大约过了 70%）、已连续做了几个不相关的任务、或开始重复犯已纠正过的错。这时先让它写报告和 `## 交接`、按 §6 `crew accept`，再问用户是否换实例；用户同意后才按 §7 下岗、`crew run` 开新实例，让新实例从交接接上。
 
 ### 4.2 任务写法
 
@@ -192,18 +192,19 @@ hc wait <address> --timeout 180        # 只等某一个
 
 ## 6. 验收
 
-- 先看报告首部：`结论` 和 `未验证项` 两行缺了或写错，退回让成员补。**`未验证项` 不是「无」就不能当 PASS 合并**，即使成员写了 PASS：要么派人把这些项验掉，要么把未验证项原样告诉用户、由用户决定是否接受。解析规则以库函数 `crew::report::parse` 为准（PASS 加非空未验证项算 ISSUES；以后的 `crew accept` 用它）。
+- 先看报告首部：`结论` 和 `未验证项` 两行缺了或写错，退回让成员补。**`未验证项` 不是「无」就不能当 PASS 合并**，即使成员写了 PASS：要么派人把这些项验掉，要么把未验证项原样告诉用户、由用户决定是否接受。解析规则以库函数 `crew::report::parse` 为准（PASS 加非空未验证项算 ISSUES），`crew accept` 用它算结论。
 - 再看「验证证据」：跑了什么、结果、日志 / 测试输出；没有证据不算完成。必要时自己只读复跑关键命令。
 - 核对范围：只改了允许的文件；未 push、未合并；核对分支和 commit。成员没能提交时，按报告「改动」核对工作区，PASS 后在该 worktree 代提交（提交信息按仓库风格，不写成员名）。
-- **PASS 当场保存交接**，不要等到下岗，免得实例崩溃或用户迟迟不放行时丢失：
+- **每次验收都用 `crew accept`**，不论结论，当场存交接、打 label，不要等到下岗：
 
 ```sh
-crew handoff <staff> --cwd <crew run 用的目录> --from <report.md>
+crew accept <address> --report <report.md>   # --json 给机器读
 ```
 
-  - 有 `## 交接` 节时只取该节；文件有其他二级标题却没有 `## 交接` 时拒绝，免得把整份报告当交接。上限 8000 字。旧交接轮转为 `.prev.md`；下次在同一项目（含其 worktree）上岗时注入，不消费。
-  - `--cwd` 决定交接归哪个项目；用 worktree 时传 worktree 路径即可，会落到主仓库的 key。
-  - 同一实例返工后再次 PASS，用新报告覆盖即可。
+  - 它解析报告首部（格式错直接拒绝，什么都不写），从 `## 交接` 节存交接（没有该节就拒绝；旧交接轮转为 `.prev.md`，凭据检查照旧），员工和项目取自终端 label `crew.staff` / `crew.project`，再给终端打 `crew.report`、`crew.verdict`、`crew.accepted_at`。**不 kill**，实例原地待命。
+  - 结论不是 PASS（含 PASS 被未验证项降成 ISSUES）时照样存交接、打 label，但退出码 1、输出带 `NOT PASS`：不能当 PASS 合并。
+  - 不是 `crew run` 起的实例（没有 `crew.staff` label）才退回 `crew handoff <staff> --cwd <目录> --from <report.md>`。
+  - 同一实例返工后再验收，用新报告再跑一次即可。
 - **评审**：重要或高风险改动另派评审，优先派该员工 `reviews_to` 指向的人，或专门的验证员。评审任务同样用 §4.2 模板，额外写明：
   - 被评审的 worktree 路径、分支、commit 范围（`git diff <base>..<branch>`），评审员只读，不改代码；
   - 评审报告路径（工作目录 `reports/` 下，与原报告分开）和结论（PASS / ISSUES，ISSUES 逐条列文件:行号）；
@@ -213,7 +214,7 @@ crew handoff <staff> --cwd <crew run 用的目录> --from <report.md>
 
 ## 7. 下岗与清理
 
-**先等用户放行**：你验收 PASS 不等于任务结束。只有用户验收通过，或明确说任务完成、可以关掉，才下岗清理；在此之前保留实例，用户要修改时 `hc send` 给同一实例返工。汇报完成时告诉用户实例地址仍保留。
+**只在用户明确要求时下岗**：任务完成不代表这个员工以后不会再被派活。你验收 PASS、甚至用户验收通过都不等于要下岗；用户没明确说关掉，就保留实例，新任务和返工 `hc send` 给同一实例。汇报完成时告诉用户实例地址仍保留。
 
 ```sh
 crew mem <staff> log        # 看这次上岗员工自己记了什么，不合适的按 §8 处理
@@ -223,9 +224,9 @@ git worktree remove <worktree>   # 分支已合并后
 git branch -d <分支>             # 只用 -d；未合并的分支不删，问用户
 ```
 
-- 交接应已在 §6 保存；没保存的（例如任务中止）先保存再下岗。
+- **kill 前确认最近一次验收存过交接**：`hc get <address> --json` 看 `crew.accepted_at`，交接文件不早于它（`crew lint` 会对验收后没存交接的在岗实例给 note）；没有验收记录的（例如任务中止）先 `crew accept` 再下岗。
 - 只清理你自己启动的终端、worktree 和分支；不碰用户的、其他项目的，不擅自 `hc server stop` 或重启 core。
-- **防止堆积**：每次会话开始和汇报时，列出 `hc ls --label crew=1` 里已 PASS、闲置等放行的实例和未删除的已合并 worktree，提醒用户放行；用户放行后统一清理。
+- **防止堆积**：每次会话开始和汇报时，列出 `hc ls --label crew=1` 里已验收、闲置待命的实例和未删除的已合并 worktree，交用户决定是否下岗；用户明确要求后才清理。
 
 ## 8. 记忆把关
 

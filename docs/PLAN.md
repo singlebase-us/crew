@@ -367,6 +367,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | FL1 | 网页「协作图」第一期：专用接口 `/api/flow/graph`（FL1a，senior-be）+ 页面画父子、状态与高亮路径（FL1b fe-dev、FL1c ui-designer）（§4.16，DESIGN 第 20 条） | §4.14 | FL1a 先合并；FL1b 可同时开工 |
 | FL2 | `/api/flow/activity`：只读 agent 会话文件，给出消息连线与活动日志（§4.17） | RV（复用会话定位）；FL1a 的 `flow::node_set` | 解析部分与 FL1 并行；前端遇 404 退回第一期 |
 | MI | 记忆「索引常驻、正文按需取」（§4.19，DESIGN 第 8 条，ADR 0001）：MI1 只读兼容 + 相似库 → MI2 写入路径 → MI3 注入索引 → MI4 网页 → MI5 数据整理 | P4、P5、S2 | **MI2 必须等所有在岗员工换上 MI1 的二进制后才能合并**；MI3、MI4 在 MI2 之后可以并行 |
+| AC | `crew accept`：验收时存交接、打 label，不下岗；`crew lint` 两条交接提示（§4.21） | RG（§4.18） | 与其他阶段独立 |
 
 顺序和建议一致，只调整一处：**P4 不必等 P3**。记忆的读取和注入在 P1 就写完了，`crew mem` 只依赖 P1 的模型、日志和锁。并行可以缩短关键路径。
 
@@ -1612,7 +1613,7 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 
 ### 4.18 RG：报告首部与验收门禁
 
-员工报 PASS 后真实链路不通、或写着「真机未验证」仍报 PASS，所以报告开头固定两个字段，未验证项非空就不算 PASS。这次只定格式和解析函数，不接 CLI；`crew accept`（#195）以后用它。
+员工报 PASS 后真实链路不通、或写着「真机未验证」仍报 PASS，所以报告开头固定两个字段，未验证项非空就不算 PASS。这次只定格式和解析函数，不接 CLI；`crew accept`（§4.21）用它。
 
 格式（跳过开头的空行和一级标题 `# …` 后，前两个非空行；冒号半角、全角都行）：
 
@@ -1719,6 +1720,32 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - 工具拦截、teamup 精简版注入（用户决定推迟）。
 
 **验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启、手动 `/compact` 后摘要以在岗员工开头（证据在报告目录，不进仓库）。
+
+### 4.21 AC：`crew accept`（验收存交接、打 label，不下岗）
+
+用户 2026-11-26 决定：任务完成后不假定员工以后不会再被派活，除非用户明确说。以前验收要手动 `crew handoff --from` 再 `hc label`，容易漏；还有过「PASS 就 kill」的做法。`crew accept` 把验收收成一条命令，实例原地待命。
+
+```text
+crew accept <hc 地址> --report <报告文件> [--json]
+```
+
+顺序（前面任何一步失败都什么也不写）：
+
+1. 读报告，`report::parse` 解析首部（§4.18），格式错 exit 1 + hint；再要求有代码围栏之外的 `## 交接` 节（`handoff::has_section`），没有就拒绝（`crew handoff` 在没有二级标题时取全文，这里不行）。
+2. 远端地址（`hc::is_remote_address`）拒绝；`hc get <addr> --json` 取 label `crew.staff`（缺失、为空或名字非法 → exit 1）和 cwd，按 cwd 算项目；终端有 `crew.project` 且与 cwd 算出的 key 不同 → `Conflict`（cwd 被换过，交接会存错地方）。
+3. 取验收时间，`handoff::save` 存交接（旧版轮转 `.prev.md`，凭据检查、8000 字上限照旧；`- 无` 等同清除）。
+4. `hc label <addr> crew.report=<报告绝对路径> crew.verdict=<结论> crew.accepted_at=<时间>`。失败时 exit 3，错误说明交接已存；重跑会再存一次同一份交接。
+
+label（常量在 `src/launch/accept.rs`）：`crew.report` 与派活时 Commander 打的同名；`crew.verdict` 是门禁算出的结论（PASS + 非空未验证项 → `ISSUES`）；`crew.accepted_at` 是 RFC 3339、精确到秒、带本地时区，取在存交接之前，所以交接文件 mtime 不早于它。
+
+**不 kill**。结论不是 PASS 时照样存交接、打 label，但 exit 1，stdout 的结论后带 `(NOT PASS, do not merge as PASS)`，stderr 说明原因（「the report says PASS but lists N unverified item(s), so the verdict is ISSUES」或「the report verdict is …」）+ hint。`--json` 输出 `{address, staff, project, cwd, report, declared, verdict, pass, unverified, accepted_at, labels, handoff}`，`handoff` 与 `crew handoff --json` 相同；非 PASS 时 JSON 照常打印、退出码仍为 1。员工会话里（`role = staff`）和其他写命令一样被拒。
+
+**`crew lint` 两条提示**（note 级别，只写 stderr，不改退出码和 `--json` 的 stdout）：
+
+- 交接里提到的分支已不存在：`handoff::mentioned_branches` 只认「`分支`/`branch` + 反引号名字」或「关键字 + 冒号 + 名字」（中文关键字后空格也行），宁可漏报不误报；按交接头部行的项目根跑 `git for-each-ref refs/heads refs/remotes`（`infra::project::branches`，远端分支去掉远端名）比对。
+- 在岗实例验收后没存交接：`hc ls --json --label crew=1` 列本机实例，逐个 `hc get` 取 label；有 `crew.accepted_at`，但 `handoffs/<crew.project>.md` 不存在或 mtime 早于它 → 提示用 `crew accept` 重存。验收报告的交接本来是 `- 无`（文件被清除）不算。hc 不可用时整条跳过。
+
+验收测试：`tests/cli_accept.rs`（`accept_pass_saves_handoff_and_labels_without_kill`、`accept_json_structure`、`accept_pass_with_unverified_downgraded_to_issues`、`accept_bad_header_refused_before_anything`、`accept_without_handoff_section_refused`、`accept_missing_staff_label_refused`、`accept_project_label_mismatch_refused`、`accept_label_failure_reports_saved_handoff`）；`launch::accept::tests::*`；`tests/cli_lint_handoff.rs`（`hints_handoff_branch_that_no_longer_exists`、`hints_accepted_instance_without_handoff`、`accepted_with_cleared_handoff_is_not_hinted`、`hc_failure_does_not_break_lint`）；`handoff::tests::mentioned_branches_takes_quoted_or_after_colon`、`handoff::tests::header_root_reads_absolute_path`；`infra::project::tests::branches_lists_local_and_remote_names`。
 
 ## 5. 测试策略
 

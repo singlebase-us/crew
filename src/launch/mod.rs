@@ -1,5 +1,6 @@
-//! 上岗（L3，PLAN §1）：`crew run` / `crew revive` 的编排、提示组装、提示文件、实例命名。
+//! 上岗（L3，PLAN §1）：`crew run` / `crew revive` / `crew accept` 的编排、提示组装、提示文件、实例命名。
 
+pub mod accept;
 pub mod cmdline;
 pub mod exec;
 pub mod naming;

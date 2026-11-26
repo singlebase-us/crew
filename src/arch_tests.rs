@@ -184,6 +184,11 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
         "交接",
         "交接的节标题「## 交接」（解析关键字）；version::check 的标签已改成 handoff",
     ),
+    (
+        "src/handoff.rs",
+        "分支",
+        "交接里提到分支的关键字（crew lint 提示已删除的分支用，解析关键字）",
+    ),
     ("src/handoff.rs", "- 无", "交接的清除标记（解析关键字）"),
     ("src/handoff.rs", "- 无。", "交接的清除标记（解析关键字）"),
     ("src/handoff.rs", "- （无）", "交接的清除标记（解析关键字）"),

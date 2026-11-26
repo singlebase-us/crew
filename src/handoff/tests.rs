@@ -393,3 +393,31 @@ fn save_if_takes_lock_and_checks_version() {
     );
     assert!(!current.exists());
 }
+
+#[test]
+fn mentioned_branches_takes_quoted_or_after_colon() {
+    let text = "工作目录 /w，分支 `v2-accept`（基于 main）。\n\
+        分支：feat/desktop-bundle。\n\
+        merged branch `fix/a`; branch: chore-b.\n\
+        分支 v2-accept 已合并。\n\
+        分支已合并，branch -d 删掉；branches `no`；subbranch `no2`；分支 `..x`；分支：123。\n\
+        branch name 不算；未闭合 branch `oops\n";
+    assert_eq!(
+        mentioned_branches(text),
+        ["v2-accept", "feat/desktop-bundle", "fix/a", "chore-b"]
+    );
+    assert!(mentioned_branches("没有提到。").is_empty());
+}
+
+#[test]
+fn header_root_reads_absolute_path() {
+    let root = if cfg!(windows) {
+        r"C:\w\repo"
+    } else {
+        "/w/repo"
+    };
+    let text = format!("<!-- crew:project {root} -->\n\n正文\n");
+    assert_eq!(header_root(&text), Some(PathBuf::from(root)));
+    assert_eq!(header_root("<!-- crew:project rel -->\n"), None);
+    assert_eq!(header_root("正文\n"), None);
+}
