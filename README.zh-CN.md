@@ -97,7 +97,7 @@ crew handoff reviewer --from handoff.md
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.png">
-  <img alt="员工的记忆页：一条条记忆，各自标着只在哪个项目注入，顶部是新增记忆的输入框" src="docs/img/memory-light.png">
+  <img alt="员工的记忆页：顶部是新增记忆的输入框和用量，下面一条条记忆标着来源和日期" src="docs/img/memory-light.png">
 </picture>
 
 ## 网页与协作图
