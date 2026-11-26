@@ -135,6 +135,37 @@ fn scripted_session() {
 }
 
 #[test]
+fn mem_add_normalizes_worktree_project_to_main_root() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    sb.commit_all("init");
+    let wt = sb.add_worktree("feat");
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            tool_call(
+                2,
+                "crew_mem_add",
+                json!({ "text": "worktree 里记的", "project": wt.display().to_string() }),
+            ),
+        ],
+    );
+    out.assert_code(0);
+    let responses = responses(&out);
+    assert_eq!(responses[1]["result"]["isError"], false);
+
+    let main = common::canonical(sb.repo());
+    let memory = std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/memory.toml")).unwrap();
+    assert!(
+        memory.contains(&format!("project = {}\n", common::toml_str(main.display()))),
+        "{memory}"
+    );
+    assert!(!memory.contains(&*wt.to_string_lossy()), "{memory}");
+}
+
+#[test]
 fn pinned_update_is_error_result() {
     let sb = Sandbox::new();
     sb.add_staff("fe-dev", PROFILE);
