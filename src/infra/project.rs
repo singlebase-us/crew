@@ -113,6 +113,45 @@ impl Platform {
     };
 }
 
+/// 写入口的路径归一：存在的目录在 git 仓库里时取主仓库根（与 [`Project::root`] 同一规则），
+/// 所以传 worktree 路径写下的记忆，在 worktree 删除后仍然生效。
+/// 目录不存在或不在仓库里时退回规范化后的绝对路径，和改动前的写法一致。
+pub fn root_for_write(path: &Path) -> Result<PathBuf> {
+    let existing = resolve_existing(path)?;
+    if !existing.is_dir() {
+        return Ok(native_root(&existing));
+    }
+    Ok(Project::detect(&existing)?.root().to_path_buf())
+}
+
+/// 路径在 linked worktree 里时返回 `(worktree 根, 主仓库根)`。这种路径上的记忆在 worktree
+/// 删除后不再生效，`crew lint` 用它在迁移前先列出来。主仓库里的路径、子模块返回 `None`。
+pub(crate) fn linked_worktree(path: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
+    let existing = resolve_existing(path)?;
+    if !existing.is_dir() {
+        return Ok(None);
+    }
+    let Some(paths) = git_paths(&existing, |_| {})? else {
+        return Ok(None);
+    };
+    let (Some(root), Some(toplevel)) = (main_root(&paths), paths.toplevel) else {
+        return Ok(None);
+    };
+    let toplevel = native_root(&toplevel);
+    let root = native_root(&root);
+    if same_path(&toplevel, &root) {
+        return Ok(None);
+    }
+    Ok(Some((toplevel, root)))
+}
+
+/// 绝对路径，目录存在时再规范化（去掉 `.`、`..` 和软链）。
+fn resolve_existing(path: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(path)
+        .map_err(|e| Error::io("resolve", path, e, "use an absolute path and retry"))?;
+    Ok(absolute.canonicalize().unwrap_or(absolute))
+}
+
 /// 项目根的统一写法：unix 上原样返回；原生 Windows 上去掉 `\\?\` 前缀、分隔符用 `\`、
 /// 盘符大写（git 给的 `C:/…` 和 `canonicalize` 给的 `\\?\C:\…` 得到同一个写法）。
 pub fn native_root(path: &Path) -> PathBuf {
@@ -297,6 +336,40 @@ fn windows_parts(raw: &str) -> Vec<String> {
 
 /// 返回主仓库根；不在 git 仓库里返回 `None`。
 fn git_main_root(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Option<PathBuf>> {
+    let Some(paths) = git_paths(cwd, configure)? else {
+        return Ok(None);
+    };
+    match main_root(&paths) {
+        Some(root) => Ok(Some(root)),
+        None => Err(Error::external(
+            format!(
+                "cannot determine the project root of {} from git rev-parse output",
+                cwd.display()
+            ),
+            "run inside a repository working tree (a bare repository has none)",
+        )),
+    }
+}
+
+/// `git rev-parse` 给出的公共 git 目录与工作树根；不在仓库里时整体为 `None`。
+struct GitPaths {
+    common_dir: Option<PathBuf>,
+    toplevel: Option<PathBuf>,
+}
+
+/// 主仓库根：普通仓库和 worktree 的 common dir 是 `<主仓库根>/.git`；子模块的在超级仓库的
+/// `.git/modules/…` 下，上一级不是工作树，这时退回当前工作树的根。
+fn main_root(paths: &GitPaths) -> Option<PathBuf> {
+    match (&paths.common_dir, &paths.toplevel) {
+        (Some(common), _) if common.file_name().is_some_and(|n| n == ".git") => {
+            common.parent().map(Path::to_path_buf)
+        }
+        (_, Some(top)) => Some(top.clone()),
+        _ => None,
+    }
+}
+
+fn git_paths(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Option<GitPaths>> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(cwd)
@@ -335,27 +408,10 @@ fn git_main_root(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Opt
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut lines = stdout.lines();
-    let common_dir = lines.next().map(PathBuf::from);
-    let toplevel = lines.next().map(PathBuf::from);
-    // 普通仓库和 worktree 的 common dir 是 `<主仓库根>/.git`；子模块的在超级仓库的
-    // `.git/modules/…` 下，上一级不是工作树，这时退回当前工作树的根。
-    let root = match (common_dir, toplevel) {
-        (Some(common), _) if common.file_name().is_some_and(|n| n == ".git") => {
-            common.parent().map(Path::to_path_buf)
-        }
-        (_, Some(top)) => Some(top),
-        _ => None,
-    };
-    match root {
-        Some(root) => Ok(Some(root)),
-        None => Err(Error::external(
-            format!(
-                "cannot determine the project root of {} from git rev-parse output",
-                cwd.display()
-            ),
-            "run inside a repository working tree (a bare repository has none)",
-        )),
-    }
+    Ok(Some(GitPaths {
+        common_dir: lines.next().map(PathBuf::from),
+        toplevel: lines.next().map(PathBuf::from),
+    }))
 }
 
 #[cfg(test)]
@@ -530,6 +586,71 @@ mod tests {
         assert_eq!(main.key(), project_key(&repo));
         assert_eq!(side.cwd(), wt);
         assert!(main.warning().is_none());
+    }
+
+    #[test]
+    fn write_root_is_main_root_only_inside_a_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = native_root(&tmp.path().canonicalize().unwrap());
+        let plain = tmp.join("plain dir");
+        std::fs::create_dir(&plain).unwrap();
+        let repo = tmp.join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        git(&tmp, &repo, &["init", "-q", "-b", "main"]);
+        git(
+            &tmp,
+            &repo,
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        );
+        let wt = tmp.join("repo-wt/feat");
+        git(
+            &tmp,
+            &repo,
+            &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()],
+        );
+        std::fs::create_dir_all(wt.join("sub")).unwrap();
+
+        // 仓库里的任何目录（主仓库、子目录、worktree）都归一到主仓库根。
+        assert_eq!(root_for_write(&repo).unwrap(), repo);
+        assert_eq!(root_for_write(&repo.join("sub")).unwrap(), repo);
+        assert_eq!(root_for_write(&wt).unwrap(), repo);
+        assert_eq!(root_for_write(&wt.join("sub")).unwrap(), repo);
+        // 不是仓库的目录、不存在的目录保持原来的写法。
+        assert_eq!(root_for_write(&plain).unwrap(), plain);
+        let gone = tmp.join("gone");
+        assert_eq!(root_for_write(&gone).unwrap(), gone);
+    }
+
+    #[test]
+    fn linked_worktree_finds_main_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = native_root(&tmp.path().canonicalize().unwrap());
+        let plain = tmp.join("plain dir");
+        std::fs::create_dir(&plain).unwrap();
+        let repo = tmp.join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        git(&tmp, &repo, &["init", "-q", "-b", "main"]);
+        git(
+            &tmp,
+            &repo,
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        );
+        let wt = tmp.join("repo-wt/feat");
+        git(
+            &tmp,
+            &repo,
+            &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()],
+        );
+
+        assert_eq!(
+            linked_worktree(&wt).unwrap(),
+            Some((wt.clone(), repo.clone()))
+        );
+        // 主仓库本身、主仓库里的子目录都不是 worktree。
+        assert_eq!(linked_worktree(&repo).unwrap(), None);
+        assert_eq!(linked_worktree(&repo.join("sub")).unwrap(), None);
+        assert_eq!(linked_worktree(&plain).unwrap(), None);
+        assert_eq!(linked_worktree(&tmp.join("gone")).unwrap(), None);
     }
 
     #[test]

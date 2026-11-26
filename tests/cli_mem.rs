@@ -336,7 +336,7 @@ fn bad_until_is_usage_error() {
 }
 
 #[test]
-fn relative_project_resolves_against_cwd() {
+fn relative_project_resolves_to_main_repo_root() {
     let sb = sandbox();
     std::fs::create_dir_all(sb.repo().join("sub")).unwrap();
     op_id(&sb.run_in(
@@ -345,7 +345,65 @@ fn relative_project_resolves_against_cwd() {
     ));
     let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
     let project = rows[0]["project"].as_str().unwrap().to_owned();
-    assert_eq!(std::path::Path::new(&project), sb.repo().join("sub"));
+    // 读取侧的项目根是主仓库根（Q1），写入侧也要落到同一个路径。
+    assert_eq!(std::path::Path::new(&project), common::canonical(sb.repo()));
+}
+
+#[test]
+fn worktree_project_write_lands_on_main_root() {
+    let sb = sandbox();
+    sb.commit_all("init");
+    let wt = sb.add_worktree("feat");
+    let main = common::canonical(sb.repo());
+
+    // 相对路径（.）和 worktree 的绝对路径都归一到主仓库根。
+    op_id(&sb.run_in(
+        &wt,
+        &["mem", "fe-dev", "add", "worktree 里写的", "--project", "."],
+    ));
+    let wt_text = wt.display().to_string();
+    op_id(&sb.run_in(
+        &wt,
+        &[
+            "mem",
+            "fe-dev",
+            "add",
+            "worktree 绝对路径",
+            "--project",
+            &wt_text,
+        ],
+    ));
+
+    let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
+    for row in rows.as_array().unwrap() {
+        assert_eq!(
+            std::path::Path::new(row["project"].as_str().unwrap()),
+            main,
+            "{row}"
+        );
+    }
+
+    // 主仓库和 worktree 里都能读到（worktree 删掉也一样，因为记的是主仓库根）。
+    for (dir, run) in [
+        ("main repo", sb.run(&["mem", "fe-dev", "list", "--json"])),
+        (
+            "worktree",
+            sb.run_in(&wt, &["mem", "fe-dev", "list", "--json"]),
+        ),
+    ] {
+        run.assert_code(0);
+        let rows = run.json();
+        let texts: Vec<&str> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts.len(), 2, "{dir}: {rows}");
+        for text in ["worktree 里写的", "worktree 绝对路径"] {
+            assert!(texts.contains(&text), "{dir}: {rows}");
+        }
+    }
 }
 
 #[test]

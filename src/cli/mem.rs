@@ -192,18 +192,15 @@ fn current_dir() -> crew::Result<PathBuf> {
     })
 }
 
-/// `--project`：`~/` 展开成用户 home，相对路径按当前目录转成绝对路径；
-/// 目录存在时再规范化（去掉 `.`、`..` 和软链），和 git 给出的项目根写法一致。
+/// `--project`：`~/` 展开成用户 home，相对路径按当前目录转成绝对路径；存在的目录在
+/// git 仓库里时取主仓库根（worktree 路径归一到主仓库根），否则和以前一样只做规范化。
+/// 规则在 `infra::project::root_for_write`，和读取侧的项目根一致。
 fn absolute_project(raw: &str) -> crew::Result<PathBuf> {
     let expanded = match std::env::home_dir() {
         Some(home) => crew::config::expand_home(raw, &home),
         None => PathBuf::from(raw),
     };
-    let absolute = std::path::absolute(&expanded)
-        .map_err(|e| crew::Error::io("resolve", &expanded, e, "retry with an absolute path"))?;
-    Ok(crew::infra::project::native_root(
-        &absolute.canonicalize().unwrap_or(absolute),
-    ))
+    crew::infra::project::root_for_write(&expanded)
 }
 
 fn parse_date(s: &str) -> Result<NaiveDate, String> {

@@ -14,7 +14,7 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// `tools/list` 的返回项。
 pub(crate) fn definitions() -> Value {
@@ -380,25 +380,16 @@ fn parse_date(raw: &str) -> Result<NaiveDate> {
     })
 }
 
-/// 与 `crew mem --project` 保持一致：支持 `~/`，相对路径按当前目录转绝对路径。
+/// 与 `crew mem --project` 保持一致：支持 `~/`，相对路径按当前目录转绝对路径，
+/// 存在的目录在 git 仓库里时取主仓库根（规则在 `infra::project::root_for_write`）。
 fn absolute_project(raw: &str) -> Result<String> {
     let expanded = match std::env::home_dir() {
         Some(home) => config::expand_home(raw, &home),
         None => PathBuf::from(raw),
     };
-    let absolute = std::path::absolute(&expanded).map_err(|e| {
-        Error::io(
-            "resolve",
-            Path::new(raw),
-            e,
-            "use an absolute path, or call the tool from an existing directory",
-        )
-    })?;
-    Ok(
-        crate::infra::project::native_root(&absolute.canonicalize().unwrap_or(absolute))
-            .to_string_lossy()
-            .into_owned(),
-    )
+    Ok(crate::infra::project::root_for_write(&expanded)?
+        .to_string_lossy()
+        .into_owned())
 }
 
 #[derive(Debug, Deserialize)]
