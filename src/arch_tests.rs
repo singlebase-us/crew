@@ -55,6 +55,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("config", 1),
     ("handoff", 1),
     ("memory", 1),
+    ("report", 1),
     ("staff", 1),
     ("agent", 2),
     ("hc", 2),
@@ -197,6 +198,21 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
         "src/mcp/tools.rs",
         "Handoff source text; `- 无` clears the handoff.",
         "工具描述里要写出交接的清除标记「- 无」",
+    ),
+    (
+        "src/report.rs",
+        "结论",
+        "报告首部的字段名（解析关键字，验收门禁）",
+    ),
+    (
+        "src/report.rs",
+        "未验证项",
+        "报告首部的字段名（解析关键字，验收门禁）",
+    ),
+    (
+        "src/report.rs",
+        "无",
+        "报告首部「没有未验证项」的写法（解析关键字）",
     ),
     (
         "src/serve/staff_api.rs",

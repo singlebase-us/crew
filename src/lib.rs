@@ -19,6 +19,7 @@ pub mod lint;
 pub mod manage;
 pub mod mcp;
 pub mod memory;
+pub mod report;
 pub mod serve;
 pub mod staff;
 #[cfg(test)]

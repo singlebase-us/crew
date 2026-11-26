@@ -49,6 +49,7 @@ src/
   staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
   handoff.rs         L1  交接：按段提取、清除语义、轮转、读写
+  report.rs          L1  成员报告首部（结论、未验证项）的解析与验收门禁规则（§4.18）
   agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、transcript/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
@@ -79,7 +80,7 @@ scripts/
 | 层 | 模块 | 允许依赖 |
 |---|---|---|
 | L0 | `error`、`infra` | `infra` → `error` |
-| L1 | `config`、`memory`、`handoff`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
+| L1 | `config`、`memory`、`handoff`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
 | L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
 | L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
@@ -1605,6 +1606,24 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - `hc send` 失败（目标不存在、`--if` 不满足）也会计一次；要准确就得读工具输出，与「不取正文」冲突，不做。
 - 进程重启后只读尾部 2 MiB，连线次数是「最近一段」而不是全量（用户 2026-11-25 接受，界面明示「最近」）。
 - 性能数字是估算，第二期验收时在 verify-crew 报告里贴 `curl -w '%{time_total}'` 的实测值。
+
+### 4.18 RG：报告首部与验收门禁（Kanzo crew-v2#193）
+
+员工报 PASS 后真实链路不通、或写着「真机未验证」仍报 PASS，所以报告开头固定两个字段，未验证项非空就不算 PASS。这次只定格式和解析函数，不接 CLI；`crew accept`（#195）以后用它。
+
+格式（跳过开头的空行和一级标题 `# …` 后，前两个非空行；冒号半角、全角都行）：
+
+```text
+结论: PASS            # PASS / ISSUES / BLOCKED，大写
+未验证项: 无           # 或：冒号后留空，下面紧跟 `- ` 列表，到空行或非列表行为止
+```
+
+- 库：`src/report.rs`（L1，只依赖 `error`）。`report::parse(&str) -> Result<Report>`；`Report { declared, unverified }`，`verdict()` 在 `declared = PASS` 且 `unverified` 非空时返回 ISSUES，`is_pass()` 只在 verdict 为 PASS 时为真。字段名常量 `CONCLUSION_KEY`、`UNVERIFIED_KEY`、`NONE_VALUE`。
+- 格式错误一律 `ErrorKind::Invalid`，message 带行号：空报告、首行不是结论、结论不是三个大写值之一、结论后不是未验证项、未验证项为空、单值和列表同时写、列表项为空或写「无」。hint 给出两行的标准写法。
+- 只认开头，正文里的同名字段不算；`## 结论` 这类标题写法会被拒（行号指向标题）。
+- 成员规程（`prompts/protocol.md`）写首部两行的写法；`launch::prompt` 的测试断言规程里的写法由上面的常量拼成、并能被 `parse` 读成 PASS，改字段名时两边一起失败。
+
+验收测试：`report::tests::*`（8 个：PASS 与「无」、全角冒号与 BOM、PASS + 未验证项算 ISSUES、ISSUES / BLOCKED 原样、缺失或错位的结论、未知结论、缺失或空的未验证项、错误带 hint）；`launch::prompt::tests::no_unrendered_placeholders`（规程写法与解析一致、规程 ≤ 1536 字节）。
 
 ## 5. 测试策略
 

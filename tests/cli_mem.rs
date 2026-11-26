@@ -363,6 +363,32 @@ fn credential_refused_without_echo() {
     assert_eq!(memory_log(&sb), "");
 }
 
+#[test]
+fn credential_refused_on_update() {
+    let sb = sandbox();
+    op_id(&sb.run(&["mem", "fe-dev", "add", "正常的一条"]));
+    let id = only_id(&sb);
+    let memory = memory_toml(&sb);
+    let log = memory_log(&sb);
+
+    let out = sb.run(&[
+        "mem",
+        "fe-dev",
+        "update",
+        &id,
+        "token = ghp_FAKE0000000000000000",
+    ]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("looks like it contains a secret"),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stderr.contains("ghp_FAKE"), "{}", out.stderr);
+    assert_eq!(memory_toml(&sb), memory);
+    assert_eq!(memory_log(&sb), log);
+}
+
 /// 三行文本都不同的条目，用于检索测试。
 fn seed_search(sb: &Sandbox) {
     sb.write_crew_file(
