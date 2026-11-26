@@ -150,3 +150,31 @@ export function parseCommand(args: string): "on" | "off" | "status" | undefined 
   if (word === "off" || word === "status") return word;
   return undefined;
 }
+
+/** 系统提示里放 teamup 铁律段的 section 名（pi 按名字比对，只在内容变化时补一次）。 */
+export const TEAMUP_SECTION = "crew_teamup";
+
+/** 铁律段文件的路径：`crew run` 经 CREW_TEAMUP_BRIEF 交来；手装的扩展没有它，就不注入。 */
+export function teamupBriefPath(env: Record<string, string | undefined>): string | undefined {
+  return env["CREW_TEAMUP_BRIEF"]?.trim() || undefined;
+}
+
+/** 读铁律段；读不到或是空文件时给出原因，由调用方提示一次，不注入。 */
+export function loadTeamupBrief(path: string, read: (path: string) => string): { brief?: string; error?: string } {
+  try {
+    const brief = read(path).trim();
+    return brief ? { brief } : { error: `${path} is empty` };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Commander 开着且有铁律段时放进 section，否则移除；别的 section 不动。 */
+export function applyTeamupSection(
+  options: { sections: Record<string, string> },
+  brief: string | undefined,
+  enabled: boolean,
+): void {
+  if (enabled && brief) options.sections[TEAMUP_SECTION] = brief;
+  else delete options.sections[TEAMUP_SECTION];
+}
