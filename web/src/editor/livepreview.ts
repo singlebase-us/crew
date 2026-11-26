@@ -11,14 +11,14 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import { tags as t } from "@lezer/highlight";
 import { MarkdownParser, type MarkdownExtension, type InlineContext } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
-import { SOURCE_LANG, isLang, type Params } from "../i18n/core";
-import { translate, type Key } from "../i18n/messages";
+import { SOURCE_LANG, isLang, type Msg, type Params } from "../i18n/core";
+import { translate } from "../i18n/messages";
 
 /**
  * 部件里的文案（title、aria-label）在这里取：部件在 `toDOM()` 时才造 DOM，
  * 而编辑器不因换语言重建，所以按 `<html lang>`（`applyLang` 维护）现取当前语言。
  */
-function tr(key: Key, params?: Params): string {
+function tr(key: Msg, params?: Params): string {
   const tag = document.documentElement.lang;
   return translate(isLang(tag) ? tag : SOURCE_LANG, key, params);
 }
@@ -101,7 +101,7 @@ class WikiWidget extends WidgetType {
       {
         class: "wikilink cm-wikilink",
         href: `#staff/${this.name}`,
-        title: tr("docs.wikilink_title", { name: this.name }),
+        title: tr("Open staff member {name}", { name: this.name }),
       },
       this.label,
     );
@@ -127,7 +127,7 @@ class CheckboxWidget extends WidgetType {
     const box = el("input", {
       type: "checkbox",
       class: "cm-task",
-      "aria-label": tr(this.checked ? "docs.task_done" : "docs.task_todo"),
+      "aria-label": tr(this.checked ? "Done" : "Not done"),
     });
     box.checked = this.checked;
     // 只读编辑器（例如查看别人的档案）里复选框不接事件：readOnly 只拦用户输入，
@@ -312,7 +312,7 @@ function buildDecorations(state: EditorState): DecorationSet {
             close.from,
             href === ""
               ? { class: "cm-link" }
-              : { class: "cm-link", "data-href": href, title: tr("docs.link_title", { href }) },
+              : { class: "cm-link", "data-href": href, title: tr("{href} (Ctrl/⌘+click to open)", { href }) },
           );
           // 链接只显示文字：`[` `](` `)` 都藏掉；光标进来时露出标记。
           if (!touches(ref.from, ref.to)) {
@@ -440,7 +440,7 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
       e.preventDefault();
       const href = target.getAttribute("data-href") ?? "";
       if (isHttp(href)) window.open(href, "_blank", "noopener,noreferrer");
-      else notify?.(tr("docs.link_open_denied"), true);
+      else notify?.(tr("Only http / https links can be opened"), true);
       return true;
     },
   });

@@ -9,14 +9,14 @@ export function LintWarn({ findings }: { findings: LintFinding[] }) {
   const t = useT();
   if (findings.length === 0) return null;
   return (
-    <div className="lint-warn" aria-label={t("shell.lint_warn_label")}>
-      <div className="lint-warn-head">{t("shell.lint_warn_head", { n: findings.length })}</div>
+    <div className="lint-warn" aria-label={t("lint problems")}>
+      <div className="lint-warn-head">{t(["▲ This staff member has {n} lint problem", "▲ This staff member has {n} lint problems"], { n: findings.length })}</div>
       {findings.map((finding) => (
         <div key={`${finding.path}:${finding.message}`} className="finding">
           <div className="mono">{finding.path}</div>
           <div>{finding.message}</div>
           <div className="hint">
-            {t("common.hint_label")}
+            {t("Hint: ")}
             <span lang="en">{finding.hint}</span>
           </div>
         </div>

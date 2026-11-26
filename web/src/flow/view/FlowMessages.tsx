@@ -11,11 +11,11 @@ export function FlowMessages({ flow }: { flow: FlowGraph }) {
   const label = (a: string) => byAddress.get(a) ?? a;
   const list = [...flow.messages].sort((a, b) => b.lastMs - a.lastMs || b.count - a.count);
   return (
-    <ul id="flow-msg-list" className="flow-msg-list" aria-label={t("flow.msg_list_aria")}>
+    <ul id="flow-msg-list" className="flow-msg-list" aria-label={t("Messages")}>
       {list.map((m) => (
         <li key={`${m.from}>${m.to}`} className={m.age} data-from={m.from} data-to={m.to} title={messageTitle(m, t, label)}>
           <span className="who">{label(m.from)}</span>
-          <span className="arrow" aria-label={t("flow.arrow_aria")}>
+          <span className="arrow" aria-label={t("sends to")}>
             →
           </span>
           <span className="who">{label(m.to)}</span>

@@ -70,7 +70,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   // 编辑弹层里的改动也要能挡住切员工（档案编辑器在 DocPane 里自己登记）。
   useDirty(
     `memory:${name}:${editing === null ? "" : editing.id}`,
-    editing === null ? t("memory.dirty_label") : t("memory.dirty_label_id", { id: editing.id }),
+    editing === null ? t("memory") : t("memory {id}", { id: editing.id }),
     editing !== null && editText !== editing.base,
   );
 
@@ -83,14 +83,14 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     title,
     failure: { err },
     // 冲突时补一句自己的下一步，覆盖服务端给的 hint。
-    hint: { key: "memory.conflict_hint" },
+    hint: { key: "Reload, then change it again." },
     reload: true,
   });
 
   const add = async () => {
     const trimmed = text.trim();
     if (trimmed === "") {
-      setMsg({ key: "memory.add_empty" });
+      setMsg({ key: "Write a sentence first, then click \"Add\"." });
       return;
     }
     const body: NewMemory = { text: trimmed };
@@ -100,7 +100,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     if (pinned) body.pinned = true;
     try {
       const reply = await api.memory.add(name, body);
-      toast({ text: t("memory.add_done", { id: reply.data.id }) });
+      toast({ text: t("Added memory {id}", { id: reply.data.id }) });
       setText("");
       setUntil("");
       setSource("");
@@ -123,19 +123,19 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     if (editing === null) return;
     const trimmed = editText.trim();
     if (trimmed === "") {
-      setEditMsg({ key: "memory.edit_empty" });
+      setEditMsg({ key: "The text cannot be empty; use \"Retire\" to remove it." });
       return;
     }
     try {
       await api.memory.update(name, editing.id, trimmed, editing.base);
-      toast({ text: t("memory.edit_done", { id: editing.id }) });
+      toast({ text: t("Updated memory {id}", { id: editing.id }) });
       setEditing(null);
       setMsg(null);
       refresh();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
         setEditing(null);
-        setNotice(conflictNotice(t("memory.conflict_title"), err));
+        setNotice(conflictNotice(t("Memory changed elsewhere"), err));
         return;
       }
       setEditMsg({ err });
@@ -144,24 +144,24 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const retire = async (row: MemoryRow) => {
     const ok = await confirm({
-      title: t("memory.retire_confirm_title", { id: row.id }),
-      message: t("memory.retire_confirm_message", { text: row.text }),
-      okLabel: t("memory.retire_btn"),
+      title: t("Retire memory {id}", { id: row.id }),
+      message: t("\"{text}\" is removed from memory; the log keeps the original text, and you can undo it under \"Log\".", { text: row.text }),
+      okLabel: t("Retire"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.memory.retire(name, row.id, row.text);
-      toast({ text: t("memory.retire_done", { id: row.id }) });
+      toast({ text: t("Retired memory {id}", { id: row.id }) });
       setMsg(null);
       refresh();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {
-        setNotice(conflictNotice(t("memory.conflict_title"), err));
+        setNotice(conflictNotice(t("Memory changed elsewhere"), err));
         return;
       }
       setNotice({
-        title: t("memory.retire_failed_title"),
+        title: t("Retire failed"),
         failure: { err },
         hint: null,
         reload: false,
@@ -179,7 +179,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
         if (reload) memory.reload();
       }}
     >
-      {notice?.reload === true ? t("common.reload_btn") : t("common.got_it_btn")}
+      {notice?.reload === true ? t("Reload") : t("Got it")}
     </button>
   );
 
@@ -191,8 +191,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             className="text"
             type="text"
             value={text}
-            placeholder={t("memory.add_placeholder")}
-            aria-label={t("memory.add_aria")}
+            placeholder={t("One line: a lasting lesson that changes how you work")}
+            aria-label={t("New memory")}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -204,13 +204,13 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           <span
             className={addOver ? "count over" : "count"}
             title={
-              addOver ? t("memory.over_entry_limit", { n: limits.entry }) : undefined
+              addOver ? t(["Over the {n}-character limit per entry; saving will be refused", "Over the {n}-character limit per entry; saving will be refused"], { n: limits.entry }) : undefined
             }
           >
             {`${chars(text.trim())} / ${limits.entry}`}
           </span>
           <button type="button" className="btn primary" onClick={() => void add()}>
-            {t("memory.add_btn")}
+            {t("Add")}
           </button>
         </div>
         <div className="line opts">
@@ -220,10 +220,10 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
               checked={onlyProject}
               onChange={(event) => setOnlyProject(event.target.checked)}
             />{" "}
-            {t("memory.only_project_label")}
+            {t("Inject in this project only")}
           </label>
           <label>
-            {t("memory.until_label")}{" "}
+            {t("Expires")}{" "}
             <input
               className="text short"
               type="date"
@@ -235,8 +235,8 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             className="text short"
             type="text"
             value={source}
-            placeholder={t("memory.source_placeholder")}
-            aria-label={t("memory.source_aria")}
+            placeholder={t("Source (optional)")}
+            aria-label={t("Source")}
             onChange={(event) => setSource(event.target.value)}
           />
           <label>
@@ -249,10 +249,10 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           </label>
         </div>
         <div className={full ? "faint over" : "faint"}>
-          {t("memory.usage_entries", { n: rows.length, maxEntries: limits.entries })}
+          {t("{n} / {maxEntries} entries", { n: rows.length, maxEntries: limits.entries })}
           {full
-            ? t("memory.usage_chars_full", { n: used, maxChars: limits.total })
-            : t("memory.usage_chars", { n: used, maxChars: limits.total })}
+            ? t(", {n} / {maxChars} characters: at the limit, retire old entries before adding", { n: used, maxChars: limits.total })
+            : t(", {n} / {maxChars} characters", { n: used, maxChars: limits.total })}
         </div>
         <div id="mem-msg">
           {msg === null ? null : <FailureText failure={msg} />}
@@ -261,15 +261,15 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       </div>
 
       {memory.loading && rows.length === 0 ? (
-        <p className="muted">{t("common.loading")}</p>
+        <p className="muted">{t("Loading…")}</p>
       ) : rows.length === 0 ? (
-        <p className="muted">{t("memory.empty")}</p>
+        <p className="muted">{t("No memory entries.")}</p>
       ) : (
         <table>
           <thead>
             <tr>
               <th>id</th>
-              <th>{t("memory.col_text_label")}</th>
+              <th>{t("Text")}</th>
               <th />
               <th />
             </tr>
@@ -282,16 +282,16 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
                   {row.text}
                   {row.source === "" ? null : <div className="faint">{row.source}</div>}
                   {row.project === null ? null : (
-                    <div className="mono faint">{t("memory.project_tag", { project: row.project })}</div>
+                    <div className="mono faint">{t("project {project}", { project: row.project })}</div>
                   )}
                 </td>
                 <td className="faint tags">{memoryTags(row, t)}</td>
                 <td className="tags">
                   <button type="button" className="link" onClick={() => startEdit(row)}>
-                    {t("memory.edit_btn")}
+                    {t("Edit")}
                   </button>{" "}
                   <button type="button" className="link danger" onClick={() => void retire(row)}>
-                    {t("memory.retire_btn")}
+                    {t("Retire")}
                   </button>
                 </td>
               </tr>
@@ -302,22 +302,22 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
       {editing !== null ? (
         <Modal
-          title={t("memory.edit_title", { id: editing.id })}
+          title={t("Edit memory {id}", { id: editing.id })}
           onClose={() => setEditing(null)}
           actions={
             <>
               <button type="button" className="btn" onClick={() => setEditing(null)}>
-                {t("common.cancel_btn")}
+                {t("Cancel")}
               </button>
               <button type="button" className="btn primary" onClick={() => void saveEdit()}>
-                {t("common.save_btn")}
+                {t("Save")}
               </button>
             </>
           }
         >
           <div className="field">
             <label className="lbl" htmlFor="memory-edit">
-              {t("memory.edit_label")}
+              {t("Memory text")}
             </label>
             <input
               id="memory-edit"
@@ -354,7 +354,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 function memoryTags(row: MemoryRow, t: TFn): string {
   const tags: string[] = [];
   if (row.pinned) tags.push("pinned");
-  if (row.until !== null) tags.push(t("memory.tag_until", { until: row.until }));
-  if (!row.injected) tags.push(t("memory.tag_not_injected"));
+  if (row.until !== null) tags.push(t("until {until}", { until: row.until }));
+  if (!row.injected) tags.push(t("not injected in this directory"));
   return tags.join(" · ");
 }

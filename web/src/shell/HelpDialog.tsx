@@ -2,26 +2,26 @@
 
 import { Modal } from "../shell/Dialog";
 import { useT, type TFn } from "../i18n/I18nProvider";
-import type { Key } from "../i18n/messages";
+import type { Msg } from "../i18n/core";
 
-/** 键位固定，说明走词典：`[键位, key]`。 */
-const SHORTCUTS: [string, Key][] = [
-  ["/", "shell.shortcut_focus_search"],
-  ["j k", "shell.shortcut_move_staff"],
-  ["?", "shell.shortcut_show_help"],
-  ["Ctrl+S", "shell.shortcut_save"],
-  ["Esc", "shell.shortcut_close"],
+/** 键位固定，说明随界面语言：`[键位, 英文原句]`。 */
+const SHORTCUTS: [string, Msg][] = [
+  ["/", "Focus the search box"],
+  ["j k", "Move up and down between staff"],
+  ["?", "Show this help"],
+  ["Ctrl+S", "Save the profile / handoff being edited"],
+  ["Esc", "Close a dialog / leave the search box"],
 ];
 
 export function HelpDialog({ onClose }: { onClose: () => void }) {
   const t: TFn = useT();
   return (
     <Modal
-      title={t("shell.help_title")}
+      title={t("Keyboard shortcuts")}
       onClose={onClose}
       actions={
         <button type="button" className="btn primary" onClick={onClose}>
-          {t("common.close_btn")}
+          {t("Close")}
         </button>
       }
     >
@@ -39,7 +39,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           ))}
         </tbody>
       </table>
-      <p className="muted">{t("shell.help_lint_note")}</p>
+      <p className="muted">{t("The ▲ lint N in the top bar appears only when there are lint problems; click it to list them all. A staff member's problems also show at the top of their detail page.")}</p>
     </Modal>
   );
 }

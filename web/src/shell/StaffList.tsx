@@ -33,7 +33,7 @@ export function StaffList({ staff, visible, selected, lint, onSelect }: StaffLis
         <span className="mono name">{entry.name}</span>
         <span className="r faint">{entry.title || ""}</span>
         {own.length > 0 ? (
-          <span className="st b" title={t("shell.lint_count_title", { n: own.length })}>
+          <span className="st b" title={t(["{n} lint problem", "{n} lint problems"], { n: own.length })}>
             ▲
           </span>
         ) : null}
@@ -44,11 +44,11 @@ export function StaffList({ staff, visible, selected, lint, onSelect }: StaffLis
   return (
     <>
       <div className="sec" id="staff-head">
-        {t("shell.staff_head", { n: visible.length })}
+        {t("Staff ({n})", { n: visible.length })}
       </div>
       <div id="staff">
         {staff !== null && staff.length === 0 ? (
-          <div className="note">{t("shell.staff_empty")}</div>
+          <div className="note">{t("This project has no staff available. Click \"＋ Hire\" in the top right to create one.")}</div>
         ) : null}
         {rows}
       </div>

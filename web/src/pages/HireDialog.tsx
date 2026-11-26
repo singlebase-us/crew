@@ -45,8 +45,8 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
       }
       notify({
         text: available
-          ? t("dialogs.hire_done_toast", { name: data.name })
-          : t("dialogs.hire_done_unavailable_toast", { name: data.name }),
+          ? t("Hired {name}", { name: data.name })
+          : t("Hired {name}, but it is not available in this project (scope = project)", { name: data.name }),
       });
       onHired(data.name, available);
     } catch (err) {
@@ -57,15 +57,15 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
 
   return (
     <Modal
-      title={t("dialogs.hire_title")}
+      title={t("Hire a new staff member")}
       onClose={onClose}
       actions={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            {t("common.cancel_btn")}
+            {t("Cancel")}
           </button>
           <button type="button" className="btn primary" disabled={pending} onClick={submit}>
-            {t("dialogs.hire_btn")}
+            {t("Hire")}
           </button>
         </>
       }
@@ -85,7 +85,7 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
             <div>{error.message}</div>
             {error.hint ? (
               <div className="hint">
-                {t("common.hint_label")}
+                {t("Hint: ")}
                 <span lang={error.hintLang}>{error.hint}</span>
               </div>
             ) : null}

@@ -4,7 +4,7 @@
 
 import type { FlowLogEntry } from "../model.ts";
 import { fmtDateTime } from "../../i18n/core";
-import type { Key } from "../../i18n/messages";
+import type { Msg } from "../../i18n/core";
 import { useI18n } from "../../i18n/I18nProvider";
 
 export interface FlowLogProps {
@@ -15,7 +15,7 @@ export interface FlowLogProps {
 
 /** 动作字形：工具 `›`、发出 `→`、收到 `←`。 */
 const KIND_GLYPH: Record<FlowLogEntry["kind"], string> = { tool: "›", send: "→", recv: "←" };
-const KIND_KEY: Record<FlowLogEntry["kind"], Key> = { tool: "flow.log_kind_tool", send: "flow.log_kind_send", recv: "flow.log_kind_recv" };
+const KIND_KEY: Record<FlowLogEntry["kind"], Msg> = { tool: "tool", send: "sent", recv: "received" };
 
 function clock(ms: number): string {
   const d = new Date(ms);
@@ -55,7 +55,7 @@ export function FlowLog({ log, peek = false }: FlowLogProps) {
             className={peek ? "peek-entry" : "entry"}
             data-address={entry.address}
             data-kind={entry.kind}
-            title={t(entry.repeat > 1 ? "flow.log_entry_title_repeat" : "flow.log_entry_title", {
+            title={t(entry.repeat > 1 ? "{time} · {address} {kind}, repeated {n} times" : "{time} · {address} {kind}", {
               time: fmtDateTime(lang, entry.tsMs),
               address: entry.address,
               kind,

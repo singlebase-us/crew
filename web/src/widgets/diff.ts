@@ -63,7 +63,7 @@ export function foldContext(rows: DiffRow[], context: number, t: TFn): DiffRow[]
   rows.forEach((row, index) => {
     if (keep[index] === true) {
       if (folded > 0) {
-        out.push(["⋯", t("docs.diff_folded", { n: folded })]);
+        out.push(["⋯", t(["{n} identical line folded", "{n} identical lines folded"], { n: folded })]);
         folded = 0;
       }
       out.push(row);
@@ -71,6 +71,6 @@ export function foldContext(rows: DiffRow[], context: number, t: TFn): DiffRow[]
     }
     folded += 1;
   });
-  if (folded > 0) out.push(["⋯", t("docs.diff_folded", { n: folded })]);
+  if (folded > 0) out.push(["⋯", t(["{n} identical line folded", "{n} identical lines folded"], { n: folded })]);
   return out;
 }

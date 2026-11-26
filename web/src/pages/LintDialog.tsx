@@ -34,14 +34,14 @@ export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }
     <Modal
       title={
         error !== null
-          ? t("dialogs.lint_error_title")
-          : t("dialogs.lint_title", { n: findings?.length ?? 0 })
+          ? t("Failed to read lint results")
+          : t("Lint problems: {n}", { n: findings?.length ?? 0 })
       }
       wide
       onClose={onClose}
       actions={
         <button type="button" className="btn" onClick={onClose}>
-          {error !== null ? t("common.got_it_btn") : t("common.close_btn")}
+          {error !== null ? t("Got it") : t("Close")}
         </button>
       }
     >
@@ -49,7 +49,7 @@ export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }
         <FailureText failure={error} />
       ) : (
         <div className="lint-list">
-          <p className="muted">{t("dialogs.lint_lead", { n: findings?.length ?? 0 })}</p>
+          <p className="muted">{t(["{n} problem in total, including files that belong to no staff member (such as config.toml).", "{n} problems in total, including files that belong to no staff member (such as config.toml)."], { n: findings?.length ?? 0 })}</p>
           {(findings ?? []).map((finding) => {
             const name = staffName(finding.path, staffNames);
             return (
@@ -58,13 +58,13 @@ export function LintDialog({ findings, error, staffNames, onOpenStaff, onClose }
                   <span className="mono">{finding.path}</span>
                   {name === null ? null : (
                     <button type="button" className="link" onClick={() => onOpenStaff(name)}>
-                      {t("dialogs.lint_open_btn", { name })}
+                      {t("Open {name}", { name })}
                     </button>
                   )}
                 </div>
                 <div>{finding.message}</div>
                 <div className="hint">
-                  {t("common.hint_label")}
+                  {t("Hint: ")}
                   <span lang="en">{finding.hint}</span>
                 </div>
               </div>

@@ -29,7 +29,7 @@ export function FailureText({
       <p className="finding err">{info.message}</p>
       {shown.hint === "" ? null : (
         <p className="finding hint">
-          {t("common.hint_label")}
+          {t("Hint: ")}
           <span lang={shown.hintLang}>{shown.hint}</span>
         </p>
       )}
@@ -45,10 +45,10 @@ export function FailureInline({ failure }: { failure: Deferred }) {
   if (info.hint === "") return <>{info.message}</>;
   return (
     <>
-      {t("common.error_with_hint_open", { message: info.message })}
-      {t("common.hint_label")}
+      {t("{message} (", { message: info.message })}
+      {t("Hint: ")}
       <span lang={info.hintLang}>{info.hint}</span>
-      {t("common.error_with_hint_close")}
+      {t(")")}
     </>
   );
 }

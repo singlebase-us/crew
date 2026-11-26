@@ -6,7 +6,7 @@
 // `#flow-others .row[data-kind]` 不随展开状态变。只接收 props。
 
 import type { DockTab, FlowGraph } from "../model.ts";
-import type { Key } from "../../i18n/messages";
+import type { Msg } from "../../i18n/core";
 import { useT } from "../../i18n/I18nProvider";
 import { FlowLog } from "./FlowLog";
 import { FlowOthers } from "./FlowOthers";
@@ -16,12 +16,12 @@ export interface FlowDockProps {
   tab: DockTab;
   open: boolean;
   /** 活动日志为空时的说明（按 activity 状态，由页面给出）。 */
-  emptyLog: Key;
+  emptyLog: Msg;
   onTab: (tab: DockTab) => void;
   onToggle: () => void;
 }
 
-const TAB_KEY: Record<DockTab, Key> = { log: "flow.log_heading", others: "flow.others_heading" };
+const TAB_KEY: Record<DockTab, Msg> = { log: "Activity", others: "Other terminals" };
 
 export function FlowDock({ flow, tab, open, emptyLog, onTab, onToggle }: FlowDockProps) {
   const t = useT();
@@ -42,7 +42,7 @@ export function FlowDock({ flow, tab, open, emptyLog, onTab, onToggle }: FlowDoc
   return (
     <section className={open ? "flow-dock open" : "flow-dock"}>
       <div className="dock-bar">
-        <div className="dock-tabs" role="tablist" aria-label={t("flow.dock_aria")}>
+        <div className="dock-tabs" role="tablist" aria-label={t("Activity and other terminals")}>
           {(["log", "others"] as const).map((name) => (
             <button
               key={name}
@@ -58,7 +58,7 @@ export function FlowDock({ flow, tab, open, emptyLog, onTab, onToggle }: FlowDoc
               <span className="lbl">{t(TAB_KEY[name])}</span>
               <span className="n">{count[name]}</span>
               {name === "others" && bad > 0 ? (
-                <span className="bad" title={t("flow.dock_not_crew_title", { n: bad })}>
+                <span className="bad" title={t(["{n} agent not started by crew", "{n} agents not started by crew"], { n: bad })}>
                   <span aria-hidden="true">▲ </span>
                   {bad}
                 </span>
@@ -78,17 +78,17 @@ export function FlowDock({ flow, tab, open, emptyLog, onTab, onToggle }: FlowDoc
           onClick={onToggle}
         >
           <span className="chev" aria-hidden="true" />
-          {t(open ? "flow.dock_collapse_btn" : "flow.dock_expand_btn")}
+          {t(open ? "Collapse" : "Expand")}
         </button>
       </div>
-      <div id="flow-log" className="dock-panel" role="tabpanel" aria-label={t("flow.activity_aria")} hidden={!open || tab !== "log"}>
+      <div id="flow-log" className="dock-panel" role="tabpanel" aria-label={t("Activity log")} hidden={!open || tab !== "log"}>
         {flow.log.length === 0 ? <p className="muted">{t(emptyLog)}</p> : <FlowLog log={flow.log} />}
       </div>
-      <div id="flow-others" className="dock-panel" role="tabpanel" aria-label={t("flow.others_heading")} hidden={!open || tab !== "others"}>
+      <div id="flow-others" className="dock-panel" role="tabpanel" aria-label={t("Other terminals")} hidden={!open || tab !== "others"}>
         {flow.others === null ? (
-          <p className="muted">{t("flow.others_unknown")}</p>
+          <p className="muted">{t("Cannot read all terminals (hc ls --all failed), so this is unknown for now.")}</p>
         ) : flow.others.length === 0 ? (
-          <p className="muted">{t("flow.empty_others")}</p>
+          <p className="muted">{t("No other terminals are attached to the nodes.")}</p>
         ) : (
           <FlowOthers others={flow.others} />
         )}

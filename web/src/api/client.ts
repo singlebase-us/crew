@@ -5,17 +5,16 @@
 // `"absent"`）。
 
 import { SOURCE_LANG } from "../i18n/core.ts";
-import type { Lang, Params } from "../i18n/core.ts";
+import type { Lang, Msg, Params } from "../i18n/core.ts";
 import { translate } from "../i18n/messages.ts";
-import type { Key } from "../i18n/messages.ts";
 
 /**
- * 把词典 key 变成界面文案：`useT()` 就是这个形状。不传时用源语言（中文），所以没有
- * 界面上下文的调用方（这个文件里的 `request`、以及还没接入 i18n 的页面）行为不变。
+ * 把英文原句变成界面文案：`useT()` 就是这个形状。不传时用源语言（英文），给没有界面
+ * 上下文的调用方（这个文件里的 `request`）。
  */
-export type Translate = (key: Key, params?: Params) => string;
+export type Translate = (msg: Msg, params?: Params) => string;
 
-const sourceText: Translate = (key, params) => translate(SOURCE_LANG, key, params);
+const sourceText: Translate = (msg, params) => translate(SOURCE_LANG, msg, params);
 
 /** serve 的错误体：`{error, hint}`，冲突（409）另有 `conflict: true`。 */
 interface ErrorBody {
@@ -25,12 +24,12 @@ interface ErrorBody {
 }
 
 /**
- * 客户端自己补的文案（不是 JSON、token 过期）：请求发出时还不知道界面语言，所以这里存 key，
+ * 客户端自己补的文案（不是 JSON、token 过期）：请求发出时还不知道界面语言，所以这里存英文原句，
  * 由 `explain` 按当前语言渲染；`HttpError` 的 `message` / `hint` 同时保留源语言的渲染结果，
  * 给直接读字段的调用方。
  */
 interface LocalProblem {
-  readonly key: Key;
+  readonly key: Msg;
   readonly params?: Params;
 }
 
@@ -40,7 +39,7 @@ export class HttpError extends Error {
   readonly hint: string;
   /** 409：文件在别处改过，页面要提示重新载入。 */
   readonly conflict: boolean;
-  /** 本地的 `message` / `hint` 对应的 key；服务端给的文案没有它。 */
+  /** 本地的 `message` / `hint` 对应的英文原句；服务端给的文案没有它。 */
   readonly messageProblem: LocalProblem | null;
   readonly hintProblem: LocalProblem | null;
 
@@ -104,8 +103,8 @@ export function explain(
   }
   if (err instanceof NetworkError) {
     return {
-      message: t("common.connect_failed"),
-      hint: t("common.connect_failed_hint"),
+      message: t("cannot connect to crew serve"),
+      hint: t("check in the terminal that crew serve is still running, then reload the page"),
       hintLang: lang,
     };
   }
@@ -123,7 +122,7 @@ export function explain(
  */
 export type Deferred =
   | { readonly err: unknown }
-  | { readonly key: Key; readonly params?: Params };
+  | { readonly key: Msg; readonly params?: Params };
 
 /** 把 `Deferred` 按当前语言展开成 `Explained`。 */
 export function resolve(n: Deferred, t: Translate, lang: Lang): Explained {
@@ -176,12 +175,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   } catch {
     throw new HttpError(
       response.status,
-      sourceText("common.non_json_error", { status: response.status }),
-      sourceText("common.non_json_hint"),
+      sourceText("the server did not return JSON (HTTP {status})", { status: response.status }),
+      sourceText("reload the page and try again; if it keeps happening, check the crew serve terminal output for errors"),
       false,
       {
-        message: { key: "common.non_json_error", params: { status: response.status } },
-        hint: { key: "common.non_json_hint" },
+        message: { key: "the server did not return JSON (HTTP {status})", params: { status: response.status } },
+        hint: { key: "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors" },
       },
     );
   }
@@ -206,8 +205,8 @@ async function toHttpError(response: Response): Promise<HttpError> {
   // 401/403 还没给 hint：多半是 token 不对或过期，补一条下一步怎么做。
   const problems: { hint?: LocalProblem } = {};
   if (!hint && (response.status === 401 || response.status === 403)) {
-    hint = sourceText("common.auth_hint");
-    problems.hint = { key: "common.auth_hint" };
+    hint = sourceText("the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again");
+    problems.hint = { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" };
   }
   return new HttpError(response.status, message, hint, conflict, problems);
 }

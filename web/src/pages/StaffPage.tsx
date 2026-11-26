@@ -8,7 +8,7 @@
 import type { Deferred } from "../api/client";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
-import type { Key } from "../i18n/messages";
+import type { Msg } from "../i18n/core";
 import { LintWarn } from "../shell/LintWarn";
 import { lintFor } from "../shell/StaffList";
 import { HandoffTab } from "./HandoffTab";
@@ -19,11 +19,11 @@ import { FailureText } from "../widgets/Failure";
 
 export type Tab = "profile" | "memory" | "log" | "handoff";
 
-const TABS: { key: Tab; labelKey: Key }[] = [
-  { key: "profile", labelKey: "staff.profile_tab" },
-  { key: "memory", labelKey: "staff.memory_tab" },
-  { key: "log", labelKey: "staff.log_tab" },
-  { key: "handoff", labelKey: "staff.handoff_tab" },
+const TABS: { key: Tab; labelKey: Msg }[] = [
+  { key: "profile", labelKey: "Profile" },
+  { key: "memory", labelKey: "Memory" },
+  { key: "log", labelKey: "Log" },
+  { key: "handoff", labelKey: "Handoff" },
 ];
 
 export interface StaffPageProps {
@@ -56,7 +56,7 @@ export function StaffPage(props: StaffPageProps) {
     }
     return (
       <div className="empty muted">
-        {props.loading ? t("common.loading") : t("staff.pick_staff")}
+        {props.loading ? t("Loading…") : t("Select a staff member on the left.")}
       </div>
     );
   }
@@ -73,7 +73,7 @@ export function StaffPage(props: StaffPageProps) {
     ) : null,
     detail.reviews_to ? (
       <span key="reviews" className="muted">
-        {t("staff.reviews_to")}{" "}
+        {t("Reviews to")}{" "}
         <a
           className="mono wikilink"
           href={`#staff/${encodeURIComponent(detail.reviews_to)}`}
@@ -100,8 +100,8 @@ export function StaffPage(props: StaffPageProps) {
       scope <span className="mono">{detail.scope}</span>
     </span>,
     <span key="memory" className="muted">
-      {t("staff.memory_entries", { n: detail.memory_entries })}
-      {t("staff.memory_chars", { n: detail.memory_chars })}
+      {t(["{n} memory entry", "{n} memory entries"], { n: detail.memory_entries })}
+      {t([" / {n} character", " / {n} characters"], { n: detail.memory_chars })}
     </span>,
   ];
 
@@ -112,10 +112,10 @@ export function StaffPage(props: StaffPageProps) {
           <h1>{`${detail.name} · ${detail.title}`}</h1>
           <div className="actions">
             <button type="button" className="btn" onClick={props.onEditProfile}>
-              {t("staff.edit_profile_btn")}
+              {t("Edit profile")}
             </button>
             <button type="button" className="btn danger" onClick={props.onArchive}>
-              {t("staff.archive_btn")}
+              {t("Archive…")}
             </button>
           </div>
         </div>

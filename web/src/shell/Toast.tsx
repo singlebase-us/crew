@@ -42,8 +42,8 @@ export function ToastHost({ message, onClose }: { message: ToastMessage | null; 
         id="toast-close"
         className="toast-close"
         type="button"
-        aria-label={t("shell.toast_close_label")}
-        title={t("shell.toast_close_label")}
+        aria-label={t("Dismiss notification")}
+        title={t("Dismiss notification")}
         hidden={!error}
         onClick={onClose}
       >

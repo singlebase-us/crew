@@ -126,14 +126,14 @@ function isProblem(value: object): value is Problem {
 export function asProblem(value: unknown, t: TFn): Problem {
   if (value === NO_SHELL) {
     return {
-      message: t("chooser.no_shell_message"),
-      hint: t("chooser.no_shell_hint"),
+      message: t("page is not connected to the desktop shell (Tauri IPC not found)"),
+      hint: t("open crew from the Start menu or the install directory, not this page directly in a browser"),
       stderr: [],
       open_advanced: false,
     };
   }
   if (typeof value === "string") {
-    return { message: value, hint: t("chooser.reopen_hint"), stderr: [], open_advanced: false };
+    return { message: value, hint: t("close the window, then open it again"), stderr: [], open_advanced: false };
   }
   if (typeof value === "object" && value !== null && isProblem(value)) {
     return {
@@ -143,5 +143,5 @@ export function asProblem(value: unknown, t: TFn): Problem {
       open_advanced: value.open_advanced === true,
     };
   }
-  return { message: String(value), hint: t("chooser.reopen_hint"), stderr: [], open_advanced: false };
+  return { message: String(value), hint: t("close the window, then open it again"), stderr: [], open_advanced: false };
 }

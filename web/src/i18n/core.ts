@@ -1,7 +1,8 @@
-// 前端 i18n 的核心：语言检测、查词、复数、日期格式（proposal §3.3）。
+// 前端 i18n 的核心：语言检测、查词、复数、日期格式（DESIGN 第 21 条）。
 //
+// 英文是源，直接写在代码里；中文词典以英文原句为 key，缺哪条就显示英文（照 Kanzo 的做法）。
 // 这里不碰 DOM、不引依赖、不认识任何一本词典，所以 `node --test` 能直接跑 core.test.ts，
-// 桌面选择页也能只引这一份（网页词典在 messages.ts）。写 cookie、改 `<html lang>` 和
+// 桌面选择页也能只引这一份（网页词典在 zh-CN.ts）。写 cookie、改 `<html lang>` 和
 // `document.title` 在 I18nProvider.tsx 与 main.tsx 里。
 
 export type Lang = "zh-CN" | "en";
@@ -9,8 +10,8 @@ export type Lang = "zh-CN" | "en";
 /** 全部语言，顺序即 `Topbar` 切换按钮的顺序。 */
 export const LANGS: readonly Lang[] = ["zh-CN", "en"];
 
-/** 源语言（Q9）：中文。查词时找不到当前语言的值就回退到它。 */
-export const SOURCE_LANG: Lang = "zh-CN";
+/** 源语言：英文写在代码里，词典里找不到时就显示它。 */
+export const SOURCE_LANG: Lang = "en";
 
 /** 检测不到任何线索时的默认语言（Q4）。 */
 export const DEFAULT_LANG: Lang = "en";
@@ -18,12 +19,14 @@ export const DEFAULT_LANG: Lang = "en";
 /** 界面语言的选择存在这个 cookie 里（不是 localStorage：外壳每次换端口，localStorage 会丢）。 */
 export const LANG_COOKIE = "crew-lang";
 
-/** 词典里的一个值：普通文案，或按复数形式分支的对象（数值由 `n` 决定）。 */
-export type Plural = { one?: string; other: string };
-export type Message = string | Plural;
+/**
+ * 一条界面文案（英文原句）：普通文案，或 `[单数, 复数]` 两种形式（数值由参数 `n` 决定）。
+ * 中文词典按复数形（第二项）查。
+ */
+export type Msg = string | readonly [one: string, other: string];
 
-/** 扁平词典：key 带区域前缀，例如 `shell.document_title`。 */
-export type Dict = Readonly<Record<string, Message>>;
+/** 中文词典：英文原句 → 中文。 */
+export type ZhDict = Readonly<Record<string, string>>;
 
 /** `t()` 的插值参数，对应文案里的 `{name}`。 */
 export type Params = Readonly<Record<string, string | number>>;
@@ -75,15 +78,11 @@ export function detect(sources: LangSources = {}): Lang {
   return DEFAULT_LANG;
 }
 
-/**
- * 按复数形式挑一个值：`Intl.PluralRules(lang).select(n)`，没有对应形式就用 `other`
- * （中文只写 `other`）。没有传 `n` 时也退回 `other`，不抛错。
- */
-export function selectPlural(forms: Plural, lang: Lang, n: number | undefined): string {
-  if (n === undefined || !Number.isFinite(n)) return forms.other;
-  const form = new Intl.PluralRules(lang).select(n);
-  const picked = (forms as Readonly<Record<string, string | undefined>>)[form];
-  return picked ?? forms.other;
+/** 英文按 `Intl.PluralRules("en")` 挑单复数；没传 `n` 或不是数时用复数形，不抛错。 */
+export function selectPlural(msg: Msg, n: number | undefined): string {
+  if (typeof msg === "string") return msg;
+  if (n === undefined || !Number.isFinite(n)) return msg[1];
+  return new Intl.PluralRules("en").select(n) === "one" ? msg[0] : msg[1];
 }
 
 // 同一个参数名只提醒一次：一个漏传的占位符会出现在很多行里，刷屏反而没人看。
@@ -98,27 +97,30 @@ export function fillText(text: string, params?: Params): string {
     if (value !== undefined) return String(value);
     if (import.meta.env?.DEV === true && !warned.has(name)) {
       warned.add(name);
-      console.warn(`i18n: 文案缺参数 {${name}}：${text}`);
+      console.warn(`i18n: missing parameter {${name}} in: ${text}`);
     }
     return whole;
   });
 }
 
-/**
- * 查词：先当前语言，再源语言；都没有返回 `undefined`。
- * 词典是参数而不是模块常量，这样「回退」能单独测（W1–W5 的词典缺 key 时行为不变）。
- */
-export function pickMessage(
-  dicts: Readonly<Record<Lang, Readonly<Partial<Record<string, Message>>>>>,
-  lang: Lang,
-  key: string,
-): Message | undefined {
-  return dicts[lang][key] ?? dicts[SOURCE_LANG][key];
+/** 查词不填参数：中文界面查词典（复数按第二项），找不到或英文界面就用英文原句。 */
+export function pickText(dict: ZhDict, lang: Lang, msg: Msg, n?: number): string {
+  if (lang === "zh-CN") {
+    const zh = dict[typeof msg === "string" ? msg : msg[1]];
+    if (zh !== undefined) return zh;
+  }
+  return selectPlural(msg, n);
+}
+
+/** 查词并填 `{name}` 参数；复数看参数 `n`。 */
+export function localize(dict: ZhDict, lang: Lang, msg: Msg, params?: Params): string {
+  const n = params?.["n"];
+  return fillText(pickText(dict, lang, msg, typeof n === "number" ? n : undefined), params);
 }
 
 /**
  * 按界面语言格式化时刻（记忆的创建时间、协作图的日志时间）。
- * 不能用无参 `toLocale*()`：那样跟系统语言走，跟界面语言不一致，`scripts/i18n.mjs` 会拦。
+ * 不能用无参 `toLocale*()`：那样跟系统语言走，跟界面语言不一致，`scripts/i18n.mjs check` 会拦。
  */
 export function fmtDateTime(lang: Lang, ms: number): string {
   return new Intl.DateTimeFormat(lang, {

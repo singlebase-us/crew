@@ -40,18 +40,18 @@ function chars(text: string): number {
 }
 
 /**
- * 每个面板的词典 key。标题不在这里：`PROFILE.md` 是文件名，不翻译；交接用 `docs.handoff_title`。
+ * 每个面板的文案。标题不在这里：`PROFILE.md` 是文件名，不翻译；交接的标题是「Handoff」。
  */
 const TEXT = {
   profile: {
-    ariaKey: "docs.profile_aria",
-    placeholderKey: "docs.profile_placeholder",
-    savedKey: "docs.profile_saved",
+    ariaKey: "PROFILE.md editor",
+    placeholderKey: "No PROFILE.md yet. Type here; saving creates it.",
+    savedKey: "PROFILE.md saved",
   },
   handoff: {
-    ariaKey: "docs.handoff_aria",
-    placeholderKey: "docs.handoff_placeholder",
-    savedKey: "docs.handoff_saved",
+    ariaKey: "Handoff editor",
+    placeholderKey: "This project has no handoff yet. Type here; saving creates it.",
+    savedKey: "Handoff saved",
   },
 } as const;
 
@@ -64,7 +64,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const text = TEXT[kind];
-  const title = kind === "profile" ? "PROFILE.md" : t("docs.handoff_title");
+  const title = kind === "profile" ? "PROFILE.md" : t("Handoff");
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [buf, setBuf] = useState("");
@@ -156,7 +156,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     if (current === null || savingRef.current) return;
     const body = bufRef.current;
     if (body === current.text) {
-      toast({ text: t("docs.nothing_to_save") });
+      toast({ text: t("Nothing to save") });
       return;
     }
     savingRef.current = true;
@@ -225,7 +225,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     setConflict(null);
     setDiff(null);
     // 载入失败时 load() 已经把错误画进面板，不能再报「已载入」。
-    if (await load()) toast({ text: t("docs.reloaded") });
+    if (await load()) toast({ text: t("Loaded the latest version on disk") });
   };
 
   const openDiff = async () => {
@@ -262,15 +262,15 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     const current = docRef.current;
     if (current === null) return;
     const ok = await confirm({
-      title: t("docs.clear_title"),
-      message: t("docs.clear_message"),
-      okLabel: t("docs.clear_ok_btn"),
+      title: t("Clear handoff"),
+      message: t("The current handoff is renamed to .prev.md (you can retrieve it there), and afterwards this project has no handoff. Continue?"),
+      okLabel: t("Clear"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.docs.clearHandoff(staff, versionRef.current === "" ? current.version : versionRef.current);
-      toast({ text: t("docs.clear_done") });
+      toast({ text: t("Handoff cleared (old content is in .prev.md)") });
       await load();
       onChanged();
     } catch (err) {
@@ -292,7 +292,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   if (doc === null) {
     return (
       <div className="doc-pane">
-        <p className="muted">{t("common.loading")}</p>
+        <p className="muted">{t("Loading…")}</p>
       </div>
     );
   }
@@ -302,7 +302,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   const hintNode = (failure: Failure) =>
     failure.hint === "" ? null : (
       <p className="finding hint">
-        {t("common.hint_label")}
+        {t("Hint: ")}
         <span lang={failure.hintLang}>{failure.hint}</span>
       </p>
     );
@@ -311,17 +311,17 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     <div className="doc-pane">
       <div className="doc-bar">
         <h2>{title}</h2>
-        <span className="dot" data-dirty={kind} hidden={!dirty} title={t("docs.dirty_title")}>
+        <span className="dot" data-dirty={kind} hidden={!dirty} title={t("Unsaved")}>
           {" ●"}
         </span>
         <span id={active ? "doc-count" : undefined} className={over ? "count faint over" : "count faint"}>
           {limit === null
-            ? t("docs.count_chars", { n: count })
-            : t("docs.count_chars_limit", { n: count, limit })}
+            ? t(["{n} character", "{n} characters"], { n: count })
+            : t("{n} / {limit} characters", { n: count, limit })}
         </span>
         {kind === "handoff" && doc.exists ? (
           <button type="button" className="link" onClick={() => void clearHandoff()}>
-            {t("docs.clear_btn")}
+            {t("Clear…")}
           </button>
         ) : null}
         <button
@@ -331,7 +331,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
           disabled={!dirty || saving}
           onClick={() => void save()}
         >
-          {t("common.save_btn")}
+          {t("Save")}
         </button>
       </div>
       <div id={active ? "doc-msg" : undefined}>
@@ -341,44 +341,44 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
 
       {conflict !== null ? (
         <Modal
-          title={t("docs.conflict_title")}
+          title={t("Changed elsewhere")}
           onClose={() => setConflict(null)}
           actions={
             <>
               <button type="button" className="btn" onClick={() => setConflict(null)}>
-                {t("docs.keep_editing_btn")}
+                {t("Cancel (keep editing)")}
               </button>
               <button type="button" className="btn danger" onClick={() => void reload()}>
-                {t("common.reload_btn")}
+                {t("Reload")}
               </button>
               <button type="button" className="btn primary" onClick={() => void openDiff()}>
-                {t("docs.view_diff_btn")}
+                {t("View diff…")}
               </button>
             </>
           }
         >
-          <p>{t("docs.conflict_message", { title })}</p>
+          <p>{t("{title} changed elsewhere (CLI or agent) after you opened it, so this save was not written.", { title })}</p>
           <p className="finding err">{conflict.message}</p>
           {hintNode(conflict)}
-          <p className="muted">{t("docs.conflict_help")}</p>
+          <p className="muted">{t("\"Reload\" discards your changes; use \"View diff\" to compare before deciding whether to overwrite.")}</p>
         </Modal>
       ) : null}
 
       {diff !== null ? (
         <Modal
-          title={t("docs.diff_title")}
+          title={t("View diff")}
           wide
           onClose={() => setDiff(null)}
           actions={
             <>
               <button type="button" className="btn" onClick={() => setDiff(null)}>
-                {t("docs.keep_editing_btn")}
+                {t("Cancel (keep editing)")}
               </button>
               <button type="button" className="btn danger" onClick={() => void reload()}>
-                {t("docs.discard_mine_btn")}
+                {t("Discard my changes")}
               </button>
               <button type="button" className="btn primary" onClick={() => void overwrite()}>
-                {t("docs.overwrite_btn")}
+                {t("Overwrite with my version")}
               </button>
             </>
           }
@@ -405,7 +405,7 @@ function DiffBody({ latest, mine }: { latest: string; mine: string }) {
   const changed = diffLines(latest, mine).filter((row) => row[0] !== " ").length;
   return (
     <>
-      <p className="muted">{t("docs.diff_summary", { n: changed })}</p>
+      <p className="muted">{t(["− latest version on disk, + your changes, {n} different line", "− latest version on disk, + your changes, {n} different lines"], { n: changed })}</p>
       <div className="diff mono">
         {rows.map((row, index) => (
           <div
