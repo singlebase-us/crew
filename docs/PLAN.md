@@ -550,16 +550,16 @@ git grep -n 'home_dir\|"\.crew"' -- tests/   # 无输出：测试不碰真实 ho
 
 **T4.2 `crew mem` CLI**（S，junior-be）
 
-- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`add <text> [--project P] [--until D] [--source S] [--pinned]`、`update <id> <text>`、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B；`search` 是 2026-11-26 的增补（见 DESIGN 第 8 条）。每个写操作都在 stdout 输出 op id。
+- 目标：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`show <id>… [--json]`（按 id 取完整条目，一次 1–10 个）、`add --title <标题> <text> [--project P] [--until D] [--source S] [--pinned] [--not-same-as <id>]…`（`--title` 必填）、`update <id> [<text>] [--title T] [--project P] [--until D]`（至少给一项；`project`、`until` 传空串表示清除，`title` 设了就不能清空）、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。`log` 是对 DESIGN 的增补，见 QUESTIONS 附录 B；`search`、`show`、`--title`、`--not-same-as`、`update` 的可选参数是 2026-11-26 MI2 的增补（见 DESIGN 第 8 条、PLAN §4.19 MI2）。每个写操作都在 stdout 输出 op id。
 - `search` 只读：默认只搜 `memory.toml` 里还在的条目；`--all` 时再带上 `memory.log` 里已退役、已撤销的条目，并用 `status`（`active` / `retired` / `undone`）标明状态。多词是 AND，比较方式是大小写不敏感的子串；没有命中时 exit 0、不输出（`--json` 输出 `[]`）。`--json` 每行是 `mem list` 的字段加 `status`。
 - 文件：`src/memory/search.rs`、`src/cli/mem.rs`、`src/view/mod.rs`、`tests/cli_mem.rs`
 - 验收：`cli_mem::add_list_roundtrip`、`cli_mem::list_filters_by_project_and_expiry`、`cli_mem::update_unknown_id_exit1`、`cli_mem::undo_last`、`cli_mem::log_json_shape`、`cli_mem::member_mode_cannot_touch_pinned`（设置 `CREW_STAFF=fe-dev`）、`cli_mem::member_mode_cannot_write_other_staff`（按 Q7 的推荐方案）、`cli_mem::search_matches_substring_case_insensitively`、`cli_mem::search_requires_every_word`、`cli_mem::search_json_shape`、`cli_mem::search_all_adds_retired_and_undone_entries`、`cli_mem::search_only_reads`、`cli_mem::search_unknown_staff_exits_1_with_hint`、`cli_mem::search_needs_a_word`、`memory::search::tests::*`。
 
 **T4.3 并发测试**（S，senior-be）
 
-- 目标：起 8 个子进程，各 `crew mem fe-dev add` 5 次，正好写满 Q5 的 40 条额度；之后再 add 一次应被额度拒绝。（原写 20 次、160 条，与 Q5 额度冲突，2026-11-22 Commander 修订。）
+- 目标：起 8 个子进程，各 `crew mem fe-dev add --title …` 10 次（`ADDS_PER_WORKER = 10`），合计 8 × 10 = `MAX_ENTRIES` = 80 条，正好写满 Q5 的额度；之后再 add 一次应被额度拒绝。（原写 20 次、160 条，与 Q5 额度冲突，2026-11-22 按当时的 40 条改成 8 × 5；MI2 把额度提到 80 条后改成 8 × 10。）
 - 文件：`tests/cli_mem_concurrency.rs`
-- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 40 条、40 行日志、id 不重复、第 41 次 add 被拒绝且不写日志、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
+- 验收：`cli_mem_concurrency::parallel_adds_all_kept`：最终有 80 条（`MAX_ENTRIES`）、80 行日志、id 不重复、第 81 次 add 被拒绝且不写日志、memory.toml 能被解析、没有残留 `.tmp-` 文件。连续跑 `cargo test --test cli_mem_concurrency` 10 次，全部通过。
 
 **P4 合并判据**：上面全部通过；人工演示“add → update → undo → undo → log”并存档输出。
 
