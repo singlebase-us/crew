@@ -7,9 +7,12 @@ use crate::config::Config;
 use crate::config::mcp::{self as mcpconf, ServerDef};
 use crate::config::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use crate::error::{Error, Result};
+use crate::handoff;
+use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project;
 use crate::infra::secrets;
+use crate::launch::accept;
 use crate::memory::{self, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS};
 use crate::staff::profile::Profile;
 use serde::Serialize;
@@ -82,8 +85,123 @@ pub fn hints(home: &CrewHome) -> Result<Vec<Hint>> {
             continue;
         };
         memory_hints(home, &staff, &mut hints);
+        branch_hints(home, &staff, &mut hints);
+    }
+    // hc 不可用（没装、core 没起）时跳过：这只是提示，不能让 lint 因为 hc 失败。
+    if let Ok(instances) = live_instances() {
+        acceptance_hints(home, &instances, &mut hints);
     }
     Ok(hints)
+}
+
+/// 交接里提到的分支已经不在项目仓库里（多半已合并删除），交接可能还指着旧分支。
+fn branch_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
+    let Ok(entries) = std::fs::read_dir(home.staff(staff).handoffs_dir()) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".md") && !n.ends_with(".prev.md"))
+        })
+        .collect();
+    files.sort();
+    for path in files {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(root) = handoff::header_root(&text) else {
+            continue;
+        };
+        let names = handoff::mentioned_branches(&text);
+        if names.is_empty() {
+            continue;
+        }
+        let Ok(Some(existing)) = project::branches(&root) else {
+            continue;
+        };
+        for name in names.iter().filter(|n| !existing.contains(*n)) {
+            out.push(Hint::new(
+                relative(home, &path),
+                format!(
+                    "the handoff mentions branch {name}, which no longer exists in {}",
+                    root.display()
+                ),
+                format!(
+                    "if the branch was merged or dropped, update the handoff with crew handoff {staff} --cwd {} --from <file>",
+                    root.display()
+                ),
+            ));
+        }
+    }
+}
+
+/// 本机在岗的 crew 实例及其 label（`hc ls` 不带 label，逐个 `hc get`）。
+fn live_instances() -> Result<Vec<TerminalInfo>> {
+    let list = hc::list_crew_instances()?;
+    let terminals = list
+        .get("terminals")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    Ok(terminals
+        .iter()
+        .filter_map(|t| t.get("address").and_then(serde_json::Value::as_str))
+        .filter(|a| !hc::is_remote_address(a))
+        .filter_map(|a| hc::get_terminal(a).ok())
+        .collect())
+}
+
+/// 在岗实例有 `crew.accepted_at`，但对应项目的交接文件不存在或早于这个时间：验收时没存下交接
+/// （手工打的 label、交接之后被删或被旧内容覆盖）。验收报告的交接本来就是 `- 无` 时不算。
+fn acceptance_hints(home: &CrewHome, instances: &[TerminalInfo], out: &mut Vec<Hint>) {
+    for info in instances {
+        let (Some(staff), Some(key), Some(at)) = (
+            info.label(accept::STAFF_LABEL),
+            info.label(accept::PROJECT_LABEL),
+            info.label(accept::ACCEPTED_AT_LABEL),
+        ) else {
+            continue;
+        };
+        let Ok(staff) = StaffName::parse(staff) else {
+            continue;
+        };
+        let Some(accepted) = accept::parse_accepted_at(at) else {
+            continue;
+        };
+        let Ok(path) = home.staff(&staff).handoff(key) else {
+            continue;
+        };
+        let report = info.label(accept::REPORT_LABEL).filter(|r| !r.is_empty());
+        let saved = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .map(|modified| chrono::DateTime::<chrono::Utc>::from(modified) >= accepted);
+        let cleared_on_purpose = || {
+            report
+                .and_then(|r| std::fs::read_to_string(r).ok())
+                .and_then(|text| handoff::prepare(&text).ok())
+                .is_some_and(|prepared| prepared.is_clear())
+        };
+        match saved {
+            Ok(true) => continue,
+            Err(_) if cleared_on_purpose() => continue,
+            _ => {}
+        }
+        let address = &info.address;
+        let redo = match report {
+            Some(report) => format!("crew accept {address} --report {report}"),
+            None => format!("crew accept {address} --report <report>"),
+        };
+        out.push(Hint::new(
+            relative(home, &path),
+            format!(
+                "instance {address} of staff {staff} was accepted at {at}, but no handoff was saved for project {key} since then"
+            ),
+            format!("save the handoff from the report with {redo} before the instance is killed"),
+        ));
+    }
 }
 
 fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
