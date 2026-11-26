@@ -16,6 +16,12 @@
   "flow.chip_guess_title": "会话是推测的（按目录或窗口匹配），不一定准",
   "flow.chip_not_located": "未定位",
   "flow.chip_title": "{text}：{title}",
+  "flow.dock_aria": "活动与其他终端",
+  "flow.dock_collapse_btn": "收起",
+  "flow.dock_expand_btn": "展开",
+  "flow.dock_not_crew_title": {
+    "other": "{n} 个非 crew 启动的 agent"
+  },
   "flow.edge_aria": "{from} → {to}（父子）",
   "flow.edge_aria_lit": "{from} → {to}（父子，工作路径）",
   "flow.empty_graph": "没有在岗的 crew 实例。用 crew run 让员工上岗后，这里会画出谁派给谁。",
@@ -25,6 +31,10 @@
   "flow.empty_others": "没有挂在节点下的其他终端。",
   "flow.error_messages_read_failed": "读取消息连线失败：",
   "flow.fit_btn": "适应窗口",
+  "flow.fullscreen_btn": "全屏",
+  "flow.fullscreen_exit_btn": "退出全屏",
+  "flow.fullscreen_exit_title": "退出全屏（Esc）",
+  "flow.fullscreen_title": "让协作图铺满屏幕，按 Esc 退出",
   "flow.gone": "终端已不在",
   "flow.hover_instance": "实例：{name}",
   "flow.hover_model_profile": "模型：{model}（profile）",

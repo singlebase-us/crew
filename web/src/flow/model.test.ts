@@ -18,6 +18,11 @@ import {
   msgCurve,
   neighbours,
   normalizeStatus,
+  fillViewport,
+  fullscreenApiUsable,
+  nextModeOnChange,
+  parseDockOpen,
+  parseDockTab,
   parseMessageMode,
   placePills,
   sortByStatus,
@@ -179,6 +184,35 @@ test("message_mode_defaults_to_hover", () => {
   assert.equal(parseMessageMode("hover"), "hover");
 });
 
+test("dock_defaults_to_collapsed_log", () => {
+  assert.equal(parseDockTab(null), "log");
+  assert.equal(parseDockTab("weird"), "log");
+  assert.equal(parseDockTab("others"), "others");
+  assert.equal(parseDockOpen(null), false);
+  assert.equal(parseDockOpen("0"), false);
+  assert.equal(parseDockOpen("true"), false);
+  assert.equal(parseDockOpen("1"), true);
+});
+
+test("fullscreen_api_needs_enabled_document_and_method", () => {
+  const el = { requestFullscreen: () => Promise.resolve() };
+  assert.equal(fullscreenApiUsable({ fullscreenEnabled: true }, el), true);
+  // iframe 没给 allowfullscreen、或老 WebView 只有带前缀的版本：退到视口内铺满。
+  assert.equal(fullscreenApiUsable({ fullscreenEnabled: false }, el), false);
+  assert.equal(fullscreenApiUsable({}, el), false);
+  assert.equal(fullscreenApiUsable({ fullscreenEnabled: true }, {}), false);
+});
+
+test("fullscreen_change_tracks_own_element_only", () => {
+  const el = {};
+  assert.equal(nextModeOnChange("off", el, el), "api");
+  assert.equal(nextModeOnChange("api", null, el), "off");
+  // 别的元素进入 / 退出全屏不动视口内铺满的状态。
+  assert.equal(nextModeOnChange("fallback", null, el), "fallback");
+  assert.equal(nextModeOnChange("off", {}, el), "off");
+  assert.equal(nextModeOnChange("api", {}, el), "off");
+});
+
 test("neighbours_are_parent_children_and_peers", () => {
   const flow = { ...buildFlow(graph(), null, "disabled"), ...MSGS };
   assert.equal(neighbours(flow, null), null);
@@ -233,4 +267,17 @@ test("pills_stay_on_their_curve_and_skip_nodes", () => {
   assert.ok(p);
   assert.ok(PILL_TRIES.some((t) => Math.abs(curveAt(c, t).x - p.x) < 0.1 && Math.abs(curveAt(c, t).y - p.y) < 0.1), "胶囊不在线上");
   assert.ok(p.x + 12 <= node.x || p.x - 12 >= node.x + node.w, "胶囊压在节点上");
+});
+
+test("fill_viewport_centres_small_graph_without_upscaling", () => {
+  const opt = { margin: 16, reserve: 44, minZoom: 0.2, maxZoom: 1 };
+  // 小图：不放大，两个方向都居中（右侧让出 44px 给缩放按钮）。
+  assert.deepEqual(fillViewport({ w: 1368, h: 760 }, { w: 800, h: 200 }, opt), { x: 16 + (1368 - 32 - 44 - 800) / 2, y: 16 + (760 - 32 - 200) / 2, zoom: 1 });
+  // 宽图：按宽度缩小，纵向居中。
+  const wide = fillViewport({ w: 1000, h: 800 }, { w: 1848, h: 300 }, opt);
+  assert.equal(wide.zoom, 0.5);
+  assert.equal(wide.x, 16);
+  assert.equal(wide.y, 16 + Math.round((768 - 150) / 2));
+  // 缩到下限还放不下：从左上角起，不出现负偏移。
+  assert.deepEqual(fillViewport({ w: 400, h: 300 }, { w: 9000, h: 9000 }, opt), { x: 16, y: 16, zoom: 0.2 });
 });

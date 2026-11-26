@@ -9,6 +9,8 @@ import { useI18n } from "../../i18n/I18nProvider";
 
 export interface FlowLogProps {
   log: FlowLogEntry[];
+  /** 停靠栏收起时露出的最新一条：同一种行样式，但不在 `#flow-log` 里，不算进 `.entry` 句柄。 */
+  peek?: boolean;
 }
 
 /** 动作字形：工具 `›`、发出 `→`、收到 `←`。 */
@@ -41,16 +43,16 @@ function Body({ entry }: { entry: FlowLogEntry }) {
   );
 }
 
-export function FlowLog({ log }: FlowLogProps) {
+export function FlowLog({ log, peek = false }: FlowLogProps) {
   const { lang, t } = useI18n();
   return (
-    <ol className="flow-log">
+    <ol className={peek ? "flow-log peek" : "flow-log"}>
       {log.map((entry, i) => {
         const kind = t(KIND_KEY[entry.kind]);
         return (
           <li
             key={`${entry.address}:${entry.tsMs}:${i}`}
-            className="entry"
+            className={peek ? "peek-entry" : "entry"}
             data-address={entry.address}
             data-kind={entry.kind}
             title={t(entry.repeat > 1 ? "flow.log_entry_title_repeat" : "flow.log_entry_title", {

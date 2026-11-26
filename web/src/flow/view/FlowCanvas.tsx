@@ -39,6 +39,7 @@ import {
   messageEdges,
   messagesOf,
   curvePath,
+  fillViewport,
   msgCurve,
   neighbours,
   placePills,
@@ -72,6 +73,8 @@ export interface FlowCanvasProps {
   onOpenStaff: (staff: string) => void;
   /** 消息线的显示方式（FL3）；默认「悬停时」。 */
   mode?: MessageMode;
+  /** 全屏：画布高度跟容器走（CSS 撑满），视口改为 fitView，滚轮缩放。 */
+  fill?: boolean;
 }
 
 /** 画布四周的留白（屏幕像素）。右边另留出缩放按钮的宽度，按钮不压最右一列节点。 */
@@ -420,8 +423,13 @@ function pillSize(count: number): { w: number; h: number } {
   return { w: 12 + 6.5 * `×${count}`.length, h: 16 };
 }
 
+/** 全屏时视口的边距与缩放范围：不放大到超过 1 倍（字不会糊）。 */
+const FILL_OPT = { margin: PAD, reserve: CONTROLS_W, minZoom: 0.2, maxZoom: 1 };
 
-/** 布局或可用宽度变了才重设视口：轮询不会把用户拖过、缩放过的视图弹回去。 */
+/**
+ * 布局、可用尺寸或全屏状态变了才重设视口：轮询不会把用户拖过、缩放过的视图弹回去。
+ * 全屏时的视口由 `fillViewport` 按容器尺寸算好传进来，进出全屏、窗口变化都会重设。
+ */
 function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
   const { setViewport } = useReactFlow();
   useEffect(() => {
@@ -482,7 +490,7 @@ function Legend({ flow, mode }: { flow: FlowGraph; mode: MessageMode }) {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover", fill = false }: FlowCanvasProps) {
   const t = useT();
   const [focus, setFocus] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
@@ -612,10 +620,14 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
   // 自动视口：按可用宽度缩放（最小 MIN_AUTO_ZOOM），画布高度跟着缩放后的图走，页面自己滚动。
   const boxRef = useRef<HTMLDivElement>(null);
   const [boxW, setBoxW] = useState(0);
+  const [boxH, setBoxH] = useState(0);
   useEffect(() => {
     const box = boxRef.current;
     if (box === null) return;
-    const measure = () => setBoxW(Math.floor(box.clientWidth));
+    const measure = () => {
+      setBoxW(Math.floor(box.clientWidth));
+      setBoxH(Math.floor(box.clientHeight));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
@@ -625,6 +637,10 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
   const zoomQ = Math.round(zoom * 1000) / 1000;
   const height = Math.ceil(shape.height * zoomQ + 2 * PAD);
   const box = { "--flow-h": height } as CSSProperties;
+  const view =
+    fill && boxW > 0 && boxH > 0
+      ? fillViewport({ w: boxW, h: boxH }, { w: shape.width, h: shape.height }, FILL_OPT)
+      : { x: PAD, y: PAD, zoom: zoomQ };
 
   return (
     <InteractContext.Provider value={interact}>
@@ -651,7 +667,7 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
       </svg>
       <div
         ref={boxRef}
-        className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}`}
+        className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}${fill ? " fill" : ""}`}
         style={box}
         role="group"
         aria-label={t("flow.canvas_aria", { n: flow.nodes.length })}
@@ -670,14 +686,15 @@ export function FlowCanvas({ flow, shape, onOpenStaff, mode = "hover" }: FlowCan
           edgesFocusable={false}
           elementsSelectable={false}
           disableKeyboardA11y
-          zoomOnScroll={false}
+          zoomOnScroll={fill}
           zoomOnDoubleClick={false}
           panOnScroll={false}
-          preventScrolling={false}
+          preventScrolling={fill}
           ariaLabelConfig={controlsAria(t)}
           proOptions={{ hideAttribution: false }}
+          attributionPosition="bottom-left"
         >
-          <AutoView x={PAD} y={PAD} zoom={zoomQ} />
+          <AutoView {...view} />
           <Controls showInteractive={false} position="bottom-right" fitViewOptions={{ padding: 0.05, maxZoom: 1 }} />
         </ReactFlow>
       </div>
