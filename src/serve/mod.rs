@@ -1,6 +1,6 @@
 //! `crew serve`：本机网页的 HTTP 薄壳。
 //!
-//! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构、交接读取
+//! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构
 //! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::hc::instances`）。同步 `tiny_http`，单线程逐个处理请求：
 //! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.9。
 
@@ -17,7 +17,7 @@ use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
-use crate::{flow, handoff, hc, hc::instances, lint, staff, view, view::markdown};
+use crate::{flow, hc, hc::instances, lint, staff, view, view::markdown};
 use body::{Req, TextBody, parse_body, query_param};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use reply::{APP_CSS, APP_JS, Reply, index_page, method_not_allowed, rejected, status_for};
@@ -233,7 +233,7 @@ impl Server {
                 return Reply::error(
                     413,
                     "request body is over 256 KiB",
-                    "shorten the content; PROFILE.md and the handoff have smaller character limits",
+                    "shorten the content; PROFILE.md has a smaller character limit",
                 );
             }
         }
@@ -362,7 +362,6 @@ impl Server {
                 "memory_untitled_chars": memory::UNTITLED_MAX_CHARS,
                 "memory_inject_chars": memory::INJECT_MAX_CHARS,
                 "memory_entries": memory::MAX_ENTRIES,
-                "handoff_chars": handoff::MAX_CHARS,
                 "profile_md_chars": PROFILE_MAX_CHARS,
             },
             "agents": ["pi", "claude", "codex"],

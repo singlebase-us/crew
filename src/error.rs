@@ -16,7 +16,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum ErrorKind {
     /// 数据或输入不合规：未知字段、名字非法、TOML 解析失败。改正后重试。
     Invalid,
-    /// 引用的对象不存在：员工、记忆条目、skill、交接。
+    /// 引用的对象不存在：员工、记忆条目、skill。
     NotFound,
     /// 按规则拒绝：凭据命中、员工在此目录不可用、超额、undo 前置条件不满足。
     Refused,

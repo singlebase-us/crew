@@ -1,4 +1,4 @@
-//! crew 核心库：员工档案、记忆、交接、上岗参数拼接。
+//! crew 核心库：员工档案、记忆、上岗参数拼接。
 //!
 //! 所有业务判断都在这里；`crew` 二进制（`src/main.rs` + `src/cli/`）与以后的 MCP 壳只做
 //! 参数解析、调用库、格式化输出。模块依赖方向见 docs/PLAN.md §1。
@@ -12,7 +12,6 @@ pub mod brief;
 pub mod config;
 pub mod error;
 pub mod flow;
-pub mod handoff;
 pub mod hc;
 pub mod infra;
 pub mod launch;

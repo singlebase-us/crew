@@ -2,10 +2,9 @@
 //!
 //! 系统提示不落盘，只作为一个 argv 传给 agent，所以分段和总长都有上限；
 //! 超限就拒绝启动并指出是哪一段，不截断——截断会悄悄丢信息。
-//! 本模块是纯函数：文件读取（PROFILE.md、memory.toml、交接）由调用方完成。
+//! 本模块是纯函数：文件读取（PROFILE.md、memory.toml）由调用方完成。
 
 use crate::error::{Error, Result};
-use crate::handoff::{self, Handoff};
 use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::memory::Memory;
@@ -26,8 +25,6 @@ pub const PLACEHOLDERS: [&str; 6] = [
 ];
 
 /// 各段上限（按 Unicode 字符计，Q3）。
-/// 交接段不单独定上限：能存进交接文件的内容必须能注入上岗提示，所以直接用
-/// [`handoff::MAX_CHARS`]。
 pub const PROTOCOL_MAX_CHARS: usize = 2000;
 pub const PROFILE_MAX_CHARS: usize = 6000;
 pub const MEMORY_MAX_CHARS: usize = 6000;
@@ -42,7 +39,7 @@ pub const TASK_INLINE_MAX_CHARS: usize = 16000;
 pub const INTERACTIVE_REPORT_TO: &str = "<交互会话，没有回报地址>";
 
 /// 前台交互模式的「本次会话」段：覆盖规程里“任务在首条消息里”和“回报”两条。
-const INTERACTIVE_SESSION: &str = "这是用户在终端里直接打开的交互会话：没有首条任务消息，用户会在对话里给任务、提问题。\n\n- 规程里“任务在首条消息里”和“回报”两条不适用：结果、受阻和需要决定的事直接在对话里告诉用户，不执行 `hc send`。\n- 需要留交接时，按用户要求用 crew 的 MCP 工具 `crew_handoff_write` 保存。";
+const INTERACTIVE_SESSION: &str = "这是用户在终端里直接打开的交互会话：没有首条任务消息，用户会在对话里给任务、提问题。\n\n- 规程里“任务在首条消息里”和“回报”两条不适用：结果、受阻和需要决定的事直接在对话里告诉用户，不执行 `hc send`。";
 
 /// 规程模板变量。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +65,6 @@ pub struct Input<'a> {
     pub memory: &'a Memory,
     pub today: NaiveDate,
     pub project: &'a Project,
-    /// 已按项目校验过的交接（`handoff::load` 的结果）。
-    pub handoff: Option<&'a Handoff>,
     /// 前台交互模式（`crew run` 不带 `--task`）：加「本次会话」段，`{report_to}` 渲染成
     /// [`INTERACTIVE_REPORT_TO`]，`vars.report_to` 被忽略。
     pub interactive: bool,
@@ -91,7 +86,6 @@ impl<'a> Input<'a> {
             memory: self.memory,
             today: self.today,
             project: Some(self.project),
-            handoff: self.handoff,
             interactive: self.interactive,
         }
     }
@@ -125,8 +119,6 @@ pub struct Parts<'a> {
     pub today: NaiveDate,
     /// 不带项目渲染（Commander 的预渲染提示）时为 `None`：记忆只取没写 `project` 的条目。
     pub project: Option<&'a Project>,
-    /// 已按项目校验过的交接（`handoff::load` 的结果）。
-    pub handoff: Option<&'a Handoff>,
     /// 前台交互模式（`crew run` 不带 `--task`）：加「本次会话」段，`{report_to}` 渲染成
     /// [`INTERACTIVE_REPORT_TO`]，`vars.report_to` 被忽略。
     pub interactive: bool,
@@ -159,8 +151,8 @@ pub fn unknown_placeholders(template: &str) -> Vec<String> {
     out
 }
 
-/// 组装系统提示。段顺序固定：成员规程 →（交互模式）本次会话 → 你的档案 → 你的记忆 →
-/// 上次交接（没有就省略）。[`Parts::protocol`] 为 `None` 时没有前两段。
+/// 组装系统提示。段顺序固定：成员规程 →（交互模式）本次会话 → 你的档案 → 你的记忆。
+/// [`Parts::protocol`] 为 `None` 时没有前两段。
 pub fn system_prompt(input: &Input) -> Result<String> {
     system_prompt_parts(&input.parts())
 }
@@ -214,14 +206,6 @@ pub fn system_prompt_parts(input: &Parts) -> Result<String> {
         )
         .measured(memory_chars),
     ]);
-    if let Some(handoff) = input.handoff {
-        sections.push(Section::new(
-            "上次交接",
-            format!("## 上次交接（{}）", handoff.project_root.display()),
-            demote_headings(handoff.body.trim()),
-            handoff::MAX_CHARS,
-        ));
-    }
 
     for section in &sections {
         let chars = section.chars;
@@ -260,7 +244,7 @@ fn check_total(text: &str, sizes: &str) -> Result<()> {
                 "the system prompt is {chars} characters / {} bytes in total, over the limit of {TOTAL_MAX_CHARS} characters / {TOTAL_MAX_BYTES} bytes ({sizes}), so crew refuses to start it",
                 text.len()
             ),
-            "trim the longest section: PROFILE.md, memory (crew mem <staff> retire) or the handoff",
+            "trim the longest section: PROFILE.md or memory (crew mem <staff> retire)",
         ));
     }
     Ok(())
@@ -318,7 +302,6 @@ const SECTION_LABELS: &[(&str, &str)] = &[
     ("本次会话", "session"),
     ("你的档案", "profile"),
     ("你的记忆", "memory"),
-    ("上次交接", "handoff"),
 ];
 
 /// 段名或 `## ` 标题对应的英文 label；不认识的段按规程（`protocol`）处理。
@@ -364,13 +347,12 @@ impl Section {
 fn section_hint(name: &str, input: &Parts) -> String {
     let staff = input.vars.staff;
     match name {
-        "成员规程" => {
+        "你的档案" => format!("trim PROFILE.md for staff {staff}"),
+        "你的记忆" => format!("retire outdated entries with crew mem {staff} retire <id>"),
+        _ => {
             "trim the protocol override file <CREW_HOME>/protocol.md, or delete it to use the built-in protocol"
                 .to_owned()
         }
-        "你的档案" => format!("trim PROFILE.md for staff {staff}"),
-        "你的记忆" => format!("retire outdated entries with crew mem {staff} retire <id>"),
-        _ => format!("rewrite a shorter handoff with crew handoff {staff}"),
     }
 }
 

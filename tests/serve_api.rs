@@ -247,12 +247,6 @@ fn staff_list_matches_cli_json() {
 #[test]
 fn staff_detail_matches_cli_json() {
     let sb = sandbox();
-    let key = crew::infra::project::project_key(sb.repo());
-    let handoff = format!(
-        "<!-- crew:project {} -->\n\n上次做到这里。\n",
-        sb.repo().display()
-    );
-    sb.write_crew_file(format!("staff/glob/handoffs/{key}.md"), &handoff);
     let serve = Serve::start(&sb);
 
     let cli = sb.run(&["staff", "glob", "--json"]);
@@ -266,10 +260,6 @@ fn staff_detail_matches_cli_json() {
         Some("text/markdown; charset=utf-8")
     );
     assert_eq!(profile.body, "# glob\n\n全局员工的档案。\n");
-
-    let text = serve.get("/api/staff/glob/handoff");
-    assert_eq!(text.status, 200);
-    assert_eq!(text.body, handoff);
 }
 
 #[test]
@@ -312,7 +302,6 @@ fn unknown_staff_returns_404_json() {
     serve.get("/api/staff/nobody").assert_rejected(404);
     // 在当前项目不可用的员工与 crew staff <name> 一样按不存在处理。
     serve.get("/api/staff/other").assert_rejected(404);
-    serve.get("/api/staff/glob/handoff").assert_rejected(404);
     serve.get("/api/staff/Bad!").assert_rejected(400);
     serve.get("/no/such/path").assert_rejected(404);
 }

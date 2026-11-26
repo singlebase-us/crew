@@ -160,7 +160,6 @@ fn expected_system(sb: &Sandbox, instance: &str) -> String {
         memory: &Memory::default(),
         today: crew::memory::today(),
         project: &project,
-        handoff: None,
         interactive: false,
     })
     .unwrap()

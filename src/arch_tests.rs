@@ -71,7 +71,6 @@ const LAYERS: &[(&str, u8)] = &[
     ("infra", 0),
     ("testutil", 0),
     ("config", 1),
-    ("handoff", 1),
     ("memory", 1),
     ("report", 1),
     ("staff", 1),
@@ -174,16 +173,6 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     ),
     (
         "src/launch/prompt.rs",
-        "上次交接",
-        "系统提示的段标题（规程按标题分段）",
-    ),
-    (
-        "src/launch/prompt.rs",
-        "## 上次交接（{}）",
-        "系统提示的段标题（规程按标题分段）",
-    ),
-    (
-        "src/launch/prompt.rs",
         "- [{}] {}（pinned）",
         "系统提示里的记忆条目",
     ),
@@ -213,32 +202,6 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
         "crew revive 的首条消息",
     ),
     (
-        "src/handoff.rs",
-        "交接",
-        "交接的节标题「## 交接」（解析关键字）；version::check 的标签已改成 handoff",
-    ),
-    (
-        "src/handoff.rs",
-        "分支",
-        "交接里提到分支的关键字（crew lint 提示已删除的分支用，解析关键字）",
-    ),
-    ("src/handoff.rs", "- 无", "交接的清除标记（解析关键字）"),
-    ("src/handoff.rs", "- 无。", "交接的清除标记（解析关键字）"),
-    ("src/handoff.rs", "- （无）", "交接的清除标记（解析关键字）"),
-    ("src/handoff.rs", "无", "交接的清除标记（解析关键字）"),
-    ("src/handoff.rs", "无。", "交接的清除标记（解析关键字）"),
-    ("src/handoff.rs", "（无）", "交接的清除标记（解析关键字）"),
-    (
-        "src/mcp/tools.rs",
-        "Write a handoff for the current project; when text contains a ## 交接 section, only that section is used, otherwise the whole plain text becomes the handoff.",
-        "工具描述里要写出交接节的解析关键字「## 交接」；整句登记，改措辞时要同步这里",
-    ),
-    (
-        "src/mcp/tools.rs",
-        "Handoff source text; `- 无` clears the handoff.",
-        "工具描述里要写出交接的清除标记「- 无」",
-    ),
-    (
         "src/report.rs",
         "结论",
         "报告首部的字段名（解析关键字，验收门禁）",
@@ -252,11 +215,6 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
         "src/report.rs",
         "无",
         "报告首部「没有未验证项」的写法（解析关键字）",
-    ),
-    (
-        "src/serve/staff_api.rs",
-        "- 无",
-        "DELETE /api/staff/<name>/docs/handoff 传给 save_handoff 的清除标记",
     ),
 ];
 
@@ -806,7 +764,7 @@ fn shells_do_not_take_staff_lock() {
     let found = staff_lock_in_shells(&sources());
     assert!(
         found.is_empty(),
-        "外壳里出现 StaffLock：拿锁属于库的写入函数（例如 handoff::save），外壳只调用它：\n{}",
+        "外壳里出现 StaffLock：拿锁属于库的写入函数（例如 memory::add），外壳只调用它：\n{}",
         found.join("\n")
     );
 }
@@ -1048,7 +1006,7 @@ fn han_rules_flag_violations() {
         ),
         (
             "src/b.rs".to_owned(),
-            "const T: &str = \"## 交接\";\nconst U: &str = \"规程正文……\";\n".to_owned(),
+            "const T: &str = \"## 记忆\";\nconst U: &str = \"规程正文……\";\n".to_owned(),
         ),
         (
             "src/d.rs".to_owned(),
@@ -1056,16 +1014,16 @@ fn han_rules_flag_violations() {
         ),
     ];
     let agent_facing = [
-        ("src/b.rs", "## 交接", "节标题"),
+        ("src/b.rs", "## 记忆", "节标题"),
         ("src/b.rs", "规程*", "前缀匹配"),
-        ("src/b.rs", "交接", "整串相等才算，这条匹配不到"),
+        ("src/b.rs", "记忆", "整串相等才算，这条匹配不到"),
     ];
     assert_eq!(
         han_violations(&files, &agent_facing),
         [
             "src/a.rs:1: \"员工\"",
             "src/d.rs:1: \"待翻译\"",
-            "src/b.rs: AGENT_FACING 的 \"交接\" 匹配不到字面量，删掉这条",
+            "src/b.rs: AGENT_FACING 的 \"记忆\" 匹配不到字面量，删掉这条",
         ]
     );
 }

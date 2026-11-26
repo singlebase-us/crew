@@ -3,7 +3,6 @@
 mod accept;
 mod agents;
 mod brief;
-mod handoff;
 mod hire;
 mod lint;
 mod mcp;
@@ -88,24 +87,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Accept an instance's report: save its handoff, label the terminal, and leave the instance running
+    /// Accept an instance's report: label the terminal with the verdict and leave the instance running
     Accept {
         /// hc address of the instance's terminal
         address: String,
-        /// The report file; it starts with the conclusion and unverified-items lines and has a handoff section
+        /// The report file; it starts with the conclusion and unverified-items lines
         #[arg(long)]
         report: PathBuf,
         /// Print machine-readable JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Save a handoff note for the current project
-    Handoff {
-        staff: String,
-        #[arg(long)]
-        from: String,
-        #[arg(long)]
-        cwd: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -130,7 +119,7 @@ enum Command {
     Revive(revive::ReviveArgs),
     /// Start a staff member in a new hc terminal
     Run(run::RunArgs),
-    /// Serve a web UI on 127.0.0.1 to view and edit staff, memory, and handoffs; hire and archive (prints the URL with its token)
+    /// Serve a web UI on 127.0.0.1 to view and edit staff and memory; hire and archive (prints the URL with its token)
     Serve {
         /// Port to listen on; 0 lets the system pick one
         #[arg(long, default_value_t = 7878)]
@@ -207,15 +196,6 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         } => {
             session::check_write("accept")?;
             accept::run(&address, &report, json)
-        }
-        Command::Handoff {
-            staff,
-            from,
-            cwd,
-            json,
-        } => {
-            session::check_write("handoff")?;
-            handoff::run(&staff, &from, cwd.as_deref(), json)
         }
     }
 }

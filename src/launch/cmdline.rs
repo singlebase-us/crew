@@ -87,7 +87,7 @@ pub fn windows_cmdline_size(launch: &Launch, first_message: bool) -> CmdlineSize
 
 /// 原生 Windows 上整条 agent 命令行超过 [`WINDOWS_CMDLINE_BUDGET`] 就拒绝，绝不截断。
 /// Linux / macOS 不查（单参数 128 KiB、总量 2 MiB，Q3 的各段上限已经管住）。
-/// 报错只报各段大小，不回显内容：系统提示里有档案、记忆和交接。
+/// 报错只报各段大小，不回显内容：系统提示里有档案和记忆。
 pub fn check_cmdline_budget(
     os: &str,
     kind: AgentKind,
@@ -105,7 +105,7 @@ pub fn check_cmdline_budget(
     }
     let hint = match kind {
         AgentKind::Codex => {
-            "run this staff member under WSL2, or trim its memory, handoff (crew mem, the handoff file), PROFILE.md or the task file and retry"
+            "run this staff member under WSL2, or trim its memory (crew mem), PROFILE.md or the task file and retry"
         }
         AgentKind::Pi | AgentKind::Claude => {
             "cut some MCP servers or skills for this staff member, shorten the task file, or run it under WSL2"
@@ -302,7 +302,7 @@ mod tests {
         assert!(!err.message().contains(secret_like), "不回显系统提示");
         assert_eq!(
             err.hint(),
-            "run this staff member under WSL2, or trim its memory, handoff (crew mem, the handoff file), PROFILE.md or the task file and retry"
+            "run this staff member under WSL2, or trim its memory (crew mem), PROFILE.md or the task file and retry"
         );
     }
 }

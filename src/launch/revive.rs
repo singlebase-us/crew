@@ -1,5 +1,5 @@
 //! `crew revive`（PLAN §4.15）：机器 / WSL 重启后，把 hc 里 `stopped_by_restart` 的员工用原员工、
-//! 原 cwd、原实例名重新上岗，并接回原来的会话。系统提示按当前档案、记忆、交接重新生成，
+//! 原 cwd、原实例名重新上岗，并接回原来的会话。系统提示按当前档案、记忆重新生成，
 //! 上岗走 `crew run` 的同一套 [`run::plan`]。只看属于当前数据目录的终端（[`TerminalInfo::belongs_to`]）。
 //!
 //! 会话 ID 来自 hc label `crew.session`（`crew run` 打的），其次是 argv；codex 不能预设，
@@ -53,7 +53,7 @@ pub enum Status {
     /// pi、claude 没有会话 ID 或会话文件不存在。
     NoSession,
     /// 按 cwd 现在算出的 project key 和旧终端的 `crew.project` 不同（如 worktree 删了又被重建成
-    /// 空目录）：接回会把记忆、交接、系统提示都对到错的项目，不接回。
+    /// 空目录）：接回会把记忆、系统提示都对到错的项目，不接回。
     ProjectChanged,
     /// 已重新上岗。
     Started,

@@ -1,5 +1,4 @@
-//! 预渲染的 Commander 提示与 `crew prompt`（PLAN §4.20 第三步）。交接功能已取消（2026-11-27），
-//! 写交接不触发重渲染、交接文件不算来源，所以这里没有交接相关的用例。
+//! 预渲染的 Commander 提示与 `crew prompt`（PLAN §4.20 第三步）。
 
 mod common;
 

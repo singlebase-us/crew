@@ -236,46 +236,6 @@ fn linked_worktree_finds_main_root() {
 }
 
 #[test]
-fn branches_lists_local_and_remote_names() {
-    let tmp = tempfile::tempdir().unwrap();
-    let tmp = native_root(&tmp.path().canonicalize().unwrap());
-    let plain = tmp.join("plain");
-    std::fs::create_dir(&plain).unwrap();
-    let origin = tmp.join("origin");
-    std::fs::create_dir(&origin).unwrap();
-    git(&tmp, &origin, &["init", "-q", "-b", "main"]);
-    git(
-        &tmp,
-        &origin,
-        &["commit", "-q", "--allow-empty", "-m", "init"],
-    );
-    git(&tmp, &origin, &["branch", "only-remote"]);
-    let repo = tmp.join("repo");
-    git(
-        &tmp,
-        &tmp,
-        &[
-            "clone",
-            "-q",
-            origin.to_str().unwrap(),
-            repo.to_str().unwrap(),
-        ],
-    );
-    git(&tmp, &repo, &["branch", "feat/x"]);
-
-    let names = branches_with(&repo, |cmd| isolate(cmd, &tmp))
-        .unwrap()
-        .unwrap();
-    let mut names: Vec<_> = names.into_iter().collect();
-    names.sort();
-    assert_eq!(names, ["feat/x", "main", "only-remote"]);
-    assert_eq!(
-        branches_with(&plain, |cmd| isolate(cmd, &tmp)).unwrap(),
-        None
-    );
-}
-
-#[test]
 fn non_git_dir_uses_cwd() {
     let tmp = tempfile::tempdir().unwrap();
     let tmp = native_root(&tmp.path().canonicalize().unwrap());

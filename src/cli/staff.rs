@@ -41,9 +41,8 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
         Some(name) => {
             let entry = staff::find(&staff, &name, &project)?;
             if json {
-                print_json(&view::detail_json(&home, &project, entry)?)?;
+                print_json(&view::detail_json(entry))?;
             } else {
-                let handoff = entry.paths.handoff(project.key())?;
                 let profile = &entry.profile;
                 println!("name: {}", profile.name);
                 println!("title: {}", profile.title);
@@ -63,11 +62,6 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
                     entry.memory.entries.len(),
                     entry.memory.quota().chars
                 );
-                if handoff.is_file() {
-                    println!("handoff: yes ({})", home.relative(&handoff));
-                } else {
-                    println!("handoff: none");
-                }
             }
         }
     }

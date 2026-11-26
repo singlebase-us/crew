@@ -8,7 +8,7 @@
 use crate::agent::pi;
 use crate::error::{Error, Result};
 use crate::infra::fsutil::{self, FileLock};
-use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::home::{self, CrewHome, StaffName};
 use crate::infra::project::{self, Project};
 use crate::launch::run::{RenderVars, Sources};
 use crate::memory::{self, Memory};
@@ -311,7 +311,6 @@ fn render_staff(
     let dir = prompts_dir(home);
     let mut entries = Vec::new();
     for project in targets {
-        // 交接功能已取消（2026-11-27），交接文件不算来源。
         let files = [
             paths.profile_toml(),
             paths.profile_md(),
@@ -319,7 +318,7 @@ fn render_staff(
         ];
         let fingerprints = files.iter().map(|p| Fingerprint::of(p)).collect();
         let root = project.as_ref().map(|p| p.root().to_path_buf());
-        // 读来源失败（例如交接文件坏了）与渲染超限一样，只记成这一份的 `error`。
+        // 读来源失败（例如 memory.toml 坏了）与渲染超限一样，只记成这一份的 `error`。
         let rendered = Sources::with_profile(home, staff, profile.clone(), project.as_ref(), today)
             .and_then(|sources| {
                 sources.render(&RenderVars {
@@ -331,11 +330,16 @@ fn render_staff(
             });
         match rendered {
             Ok(text) => {
-                let name = match &project {
-                    Some(project) => format!("{}.md", project.key()),
-                    None => GLOBAL_FILE.to_owned(),
+                let staff_dir = dir.join(staff.as_str());
+                let file = match &project {
+                    Some(project) => home::project_file(&staff_dir, project.key())?,
+                    None => staff_dir.join(GLOBAL_FILE),
                 };
-                fsutil::write_atomic(&dir.join(staff.as_str()).join(&name), text.as_bytes())?;
+                let name = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                fsutil::write_atomic(&file, text.as_bytes())?;
                 entries.push(PromptEntry {
                     root,
                     file: Some(format!("{staff}/{name}")),
@@ -370,7 +374,7 @@ fn valid_until(memory: &Memory, project: Option<&Project>, today: NaiveDate) -> 
     entries.iter().filter_map(|e| e.until).min()
 }
 
-/// 要渲染的项目：未过期记忆的 `project` ∪ `scope = project` 时的 `projects`（交接功能已取消，不读交接头部）。
+/// 要渲染的项目：未过期记忆的 `project` ∪ `scope = project` 时的 `projects`。
 /// 带 `*` 的模式与不存在的目录跳过；每个路径过一次 [`Project::detect`]，按项目根去重；
 /// 员工在该项目不可用（`available_in`）的也跳过，与 `crew run` 的拒绝一致。
 fn projects(

@@ -113,7 +113,6 @@ fn scripted_session() {
         "crew_mem_retire",
         "crew_mem_undo",
         "crew_mem_log",
-        "crew_handoff_write",
     ] {
         assert!(names.contains(&expected), "缺少工具 {expected}: {names:?}");
     }

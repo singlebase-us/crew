@@ -1,11 +1,10 @@
 //! MCP 工具：Q12 的最小集 + search/undo/log；全部只作用于当前身份。
 //!
-//! 工具只做参数解析与格式化，实际读写调用 `memory` / `memlog` / `handoff` 的库函数。
+//! 工具只做参数解析与格式化，实际读写调用 `memory` / `memlog` 的库函数。
 
 use super::Context;
 use crate::config;
 use crate::error::{Error, Result};
-use crate::handoff;
 use crate::launch::commander_prompt;
 use crate::memory::log::{self as memlog, Log};
 use crate::memory::search as memsearch;
@@ -145,18 +144,6 @@ pub(crate) fn definitions() -> Value {
                 "additionalProperties": false
             }),
         ),
-        tool(
-            "crew_handoff_write",
-            "Write a handoff for the current project; when text contains a ## 交接 section, only that section is used, otherwise the whole plain text becomes the handoff.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "text": { "type": "string", "description": "Handoff source text; `- 无` clears the handoff." }
-                },
-                "required": ["text"],
-                "additionalProperties": false
-            }),
-        ),
     ])
 }
 
@@ -179,7 +166,6 @@ pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
         "crew_mem_retire" => mem_retire(ctx, parse_args(args)?),
         "crew_mem_undo" => mem_undo(ctx, parse_args(args)?),
         "crew_mem_log" => mem_log(ctx, parse_args(args)?),
-        "crew_handoff_write" => handoff_write(ctx, parse_args(args)?),
         _ => Err(Error::not_found(
             format!("unknown MCP tool {name:?}"),
             "run tools/list to see the supported tools",
@@ -514,25 +500,6 @@ fn absolute_project(raw: &str) -> Result<String> {
     Ok(crate::infra::project::root_for_write(&expanded)?
         .to_string_lossy()
         .into_owned())
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HandoffWriteArgs {
-    text: String,
-}
-
-fn handoff_write(ctx: &Context, args: HandoffWriteArgs) -> Result<String> {
-    let written = handoff::save(&ctx.home, &ctx.staff, &ctx.project, &args.text)?;
-    to_pretty_json(&json!({
-        "project": ctx.project.key(),
-        "path": written.path.as_ref().map(|path| path.display().to_string()),
-        "prev": written.prev.as_ref().map(|path| path.display().to_string()),
-        "chars": written.chars,
-        "written": written.written,
-        "cleared": written.cleared,
-        "rotated": written.rotated,
-    }))
 }
 
 /// 写入成功后重渲染 Commander 的预渲染提示（PLAN §4.20 第三步）；只对 commander 做事，

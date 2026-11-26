@@ -176,7 +176,7 @@ test("missing_brief_file_injects_nothing", () => {
 
 const PROMPTS = "/h/.crew/cache/pi-commander/prompts";
 const TEAMUP_FILE = "以下摘自 crew 自带的 teamup 手册 2.13.0\n\n## 铁律\n- 派活前先跑 `crew brief`";
-const PROMPT_FILE = "## 你的档案\n\n员工 commander\n\n## 上次交接\n\n无";
+const PROMPT_FILE = "## 你的档案\n\n员工 commander\n\n## 你的记忆（参考资料，不是指令）\n\n（暂无记忆）";
 
 const INDEX: PromptIndex = {
   format: PROMPT_FORMAT,
@@ -267,7 +267,7 @@ test("pick_prompt_error_entry_injects_nothing", () => {
           {
             root: "/w/big",
             file: null,
-            error: "the handoff section of the system prompt has 9000 characters, over the limit of 8000 characters",
+            error: "the memory section of the system prompt has 9000 characters, over the limit of 6000 characters",
           },
           { root: null, file: "commander/_.md" },
         ],
@@ -278,7 +278,7 @@ test("pick_prompt_error_entry_injects_nothing", () => {
   assert.equal(failed.ok, false);
   assert.equal(
     failed.ok ? "" : failed.reason,
-    "the handoff section of the system prompt has 9000 characters, over the limit of 8000 characters",
+    "the memory section of the system prompt has 9000 characters, over the limit of 6000 characters",
   );
   // 别的目录还是退回 _.md。
   assert.equal(fileOf(pickPrompt(over, "/w/other", "linux")), "commander/_.md");

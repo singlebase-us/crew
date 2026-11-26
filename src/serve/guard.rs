@@ -127,7 +127,7 @@ impl Guard {
             return Err(Reject {
                 status: 413,
                 error: "request body is over 256 KiB",
-                hint: "shorten the content; PROFILE.md and the handoff have smaller character limits",
+                hint: "shorten the content; PROFILE.md has a smaller character limit",
             });
         }
         let has_body = req.content_length.is_none_or(|n| n > 0);

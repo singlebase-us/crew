@@ -1,10 +1,9 @@
 //! 当前项目：工作目录、项目根、project-key，以及项目路径匹配。
 //!
 //! 项目根取主仓库根（Q1）：`git rev-parse --git-common-dir` 的上一级，
-//! 所以同一仓库的各个 worktree 共用一个 key、一份交接和一套项目记忆。
+//! 所以同一仓库的各个 worktree 共用一个 key 和一套项目记忆。
 
 use crate::error::{Error, Result};
-use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -71,7 +70,7 @@ impl Project {
         &self.root
     }
 
-    /// 交接文件名、hc label 用的 key，一定能通过 `home::is_valid_project_key`。
+    /// 预渲染文件名、hc label 用的 key，一定能通过 `home::is_valid_project_key`。
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -368,64 +367,6 @@ fn main_root(paths: &GitPaths) -> Option<PathBuf> {
         (_, Some(top)) => Some(top.clone()),
         _ => None,
     }
-}
-
-/// 仓库里现有的分支名：本地分支，加上远端跟踪分支去掉远端名之后的部分。不是 git 仓库返回 `None`。
-pub fn branches(repo: &Path) -> Result<Option<HashSet<String>>> {
-    branches_with(repo, |_| {})
-}
-
-fn branches_with(
-    repo: &Path,
-    configure: impl FnOnce(&mut Command),
-) -> Result<Option<HashSet<String>>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(repo)
-        .args([
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads",
-            "refs/remotes",
-        ])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env("LC_ALL", "C");
-    configure(&mut cmd);
-    let out = cmd.output().map_err(|e| {
-        Error::external(
-            format!("cannot run git: {e}"),
-            "check that git is installed and on PATH",
-        )
-        .with_source(e)
-    })?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.contains("not a git repository") {
-            return Ok(None);
-        }
-        return Err(Error::external(
-            format!(
-                "git for-each-ref failed in {}: {}",
-                repo.display(),
-                stderr.trim()
-            ),
-            "fix what git reports (e.g. safe.directory)",
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let names = stdout
-        .lines()
-        .filter_map(|line| {
-            if let Some(name) = line.strip_prefix("refs/heads/") {
-                return Some(name.to_owned());
-            }
-            let (_remote, name) = line.strip_prefix("refs/remotes/")?.split_once('/')?;
-            (name != "HEAD").then(|| name.to_owned())
-        })
-        .collect();
-    Ok(Some(names))
 }
 
 fn git_paths(cwd: &Path, configure: impl FnOnce(&mut Command)) -> Result<Option<GitPaths>> {

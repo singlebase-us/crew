@@ -117,7 +117,6 @@ fn staff_session_refused_without_crew_staff() {
             vec!["hire", "qa", "--agent", "pi", "--scope", "global"],
             "hire",
         ),
-        (vec!["handoff", "be-dev", "--from", &task], "handoff"),
         (vec!["run", "be-dev", "--task", &task, "--dry-run"], "run"),
         (vec!["revive", "t9"], "revive"),
         (vec!["serve", "--no-open"], "serve"),
@@ -161,10 +160,6 @@ fn commander_session_writes_other_staff() {
     .assert_code(0);
     let rows = sb.run(&["mem", "be-dev", "log", "--json"]).json();
     assert_eq!(rows.as_array().unwrap().last().unwrap()["by"], "boss");
-    let task = sb.root().join("task.md");
-    write_file(&task, "做 A\n");
-    sb.run(&["handoff", "be-dev", "--from", task.to_str().unwrap()])
-        .assert_code(0);
 }
 
 #[test]

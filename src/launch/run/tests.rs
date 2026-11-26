@@ -164,7 +164,7 @@ fn sources_render_matches_plan_system_prompt() {
     std::fs::create_dir_all(&repo).unwrap();
     let staff = StaffName::parse("fe-dev").unwrap();
     let paths = home.staff(&staff);
-    std::fs::create_dir_all(paths.handoffs_dir()).unwrap();
+    std::fs::create_dir_all(paths.dir()).unwrap();
     std::fs::write(
         paths.profile_toml(),
         "name = \"fe-dev\"\ntitle = \"FE\"\nagent = \"pi\"\nscope = \"global\"\n",
@@ -177,14 +177,6 @@ fn sources_render_matches_plan_system_prompt() {
     )
     .unwrap();
     let project = Project::detect(&repo).unwrap();
-    std::fs::write(
-        paths.handoff(project.key()).unwrap(),
-        format!(
-            "<!-- crew:project {} -->\n- done: A\n",
-            project.root().display()
-        ),
-    )
-    .unwrap();
 
     let program = std::env::current_exe().unwrap();
     let env = Environment {
@@ -228,6 +220,5 @@ fn sources_render_matches_plan_system_prompt() {
         })
         .unwrap();
     assert_eq!(from_plan, &rendered);
-    assert!(rendered.contains("- done: A"), "{rendered}");
     assert!(rendered.contains("use pnpm"), "{rendered}");
 }

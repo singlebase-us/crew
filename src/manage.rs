@@ -149,7 +149,7 @@ fn archive_with(
     now: chrono::NaiveDateTime,
 ) -> Result<PathBuf> {
     // 锁文件在员工目录里，持锁期间整体改名不影响已打开的描述符；这样归档不会和
-    // 正在进行的记忆 / 交接写入交错。
+    // 正在进行的记忆写入交错。
     let lock = StaffLock::acquire(home, staff)?;
     let instances = live(staff)?;
     let names: Vec<String> = instances

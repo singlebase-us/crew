@@ -49,7 +49,7 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
 ///
 /// 放行的原因：员工常用 `-a never`，而 codex 默认（`auto`）认为 MCP 工具调用需要审批，
 /// 于是 `crew_mem_*` 全被拒（试点：“MCP tool call requires approval, but approval policy
-/// is never”）。crew 的工具只改员工自己的记忆与交接，并且自带额度、凭据与日志把关，
+/// is never”）。crew 的工具只改员工自己的记忆，并且自带额度、凭据与日志把关，
 /// 所以用 codex 0.169 的 per-server 键 `default_tools_approval_mode = "approve"` 只放行它；
 /// 全局 approval_policy 和其他 server、其他工具的审批都不变。
 pub fn mcp_overrides(ctx: &Ctx) -> Result<Vec<String>> {
