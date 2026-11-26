@@ -1695,6 +1695,31 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - `not_same_as` 不落盘，所以员工声明过「不是同一件事」的一对条目，分数 ≥ 0.30 时仍会出现在 lint 的近重复提示里。lint 只给提示、不改退出码，可以接受。
 - 新旧二进制混跑会失败，这是从 `deny_unknown_fields` 推出来的，没有实际跑旧二进制验证；靠上面的上线顺序规避。
 
+### 4.20 CM：`crew brief` 与 pi 的 Commander 模式（第一步）
+
+依据：DESIGN 第 22 条（Commander 走 skill + CLI，pi 上另有 crew 自带的扩展增强）。要解决的问题：Commander 会话压缩后丢掉当前状态（谁在岗、各自的任务和报告在哪）。用户 2026-11-26 决定：这一步**不做工具拦截**（不拦 edit/write/bash、`hc kill`），**不注入 teamup 精简版**；扩展和 `crew brief` 都不读任何任务工具，只读 crew 自己的数据和 hc label。
+
+**`crew brief [--json]`**（只读，不过 `session::check_write`）
+
+- `src/brief.rs`（第 3 层）：`collect()` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get <addr> --json` 取 label（hc 0.1.21 的 `ls` 不带 label）；`assemble(listed, get)` 是纯函数，跳过远端地址，员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。`ls` 失败是 exit 3，hint 指向 `hc --version` / `CREW_HC` / `hc ls --json`。
+- 字段：`address`、`instance`（终端名）、`staff`、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）；缺的是 `null`。人读格式首行 `on duty: N`，每个实例一行 `地址  员工 (实例)  状态  cwd`，下面缩进列 branch / task / report。
+- 测试：`brief::tests::*`、`tests/cli_brief.rs`（fake hc 的 `FAKE_HC_LS_REPLY` + `FAKE_HC_GET_DIR`）。
+
+**pi 扩展 `pi-extension/`**（pi package `crew-pi-commander`，入口 `src/index.ts`）
+
+- 纯函数在 `src/commander.ts`（不引 pi 的包，`make web-test` 用 `node --test` 跑 `src/commander.test.ts`）；pi 胶水在 `src/index.ts`；根 `tsc` 用 `src/pi-shim.d.ts` 里手写的最小 pi 类型，用到新 API 时同步补。
+- 开关：`--commander` flag 和 `/commander [on|off|status]`，默认关；状态用 `pi.appendEntry("crew-commander", {enabled})` 存进 session，resume 后按分支上最后一条恢复。开机顺序：flag > session 里的状态 > `CREW_STAFF` 的员工 `role = "commander"`（`crew staff <name> --json`）。`CREW_STAFF` 指向 role 不是 commander（或读不出 role）的员工时一律拒绝开启。
+- `session_start` 开启时跑 `crew brief --json`，用 `pi.sendMessage({customType: "crew-brief"})` 把 `<crew-brief>…</crew-brief>` 块放进上下文（存进 session，不触发回合）；`agent_settled` 时只刷新状态栏 `Commander · N on duty`。
+- `session_before_compact`：重跑 `crew brief`，调用 pi 导出的默认 `compact()` 生成其余摘要（上一份摘要里的旧 brief 块先去掉），再把当前 brief 块放在最前；拿不到模型认证或摘要失败时退回 pi 自己的压缩，并给 warning。
+- 安装：`pi install <仓库>/pi-extension`（写用户的 pi 设置）或单次 `pi -e <仓库>/pi-extension`。`crew run` 暂不自动加载，见下面的待定。
+
+**待定（第二步之前回报 Commander）**
+
+- `crew run` 给 role = commander 的 pi 员工自动带上这个扩展：可以仿照 `cache/pi-extension/<staff>.js`（§3.5）在上岗时写出并追加 `-e`，免去手动 `pi install`；要不要做、是否另起 `crew setup`，等 Commander 决定。
+- 工具拦截、teamup 精简版注入（用户决定推迟）。
+
+**验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启、手动 `/compact` 后摘要以在岗员工开头（证据在报告目录，不进仓库）。
+
 ## 5. 测试策略
 
 ### 5.1 组织
