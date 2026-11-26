@@ -1,11 +1,11 @@
-<!-- i18n: source=docs/coding_agents/claude.md source-sha256=6ce2ea619713 source-commit=ad11052 -->
+<!-- i18n: source=docs/coding_agents/claude.md source-sha256=70dc149b7990 source-commit=9da90d1 -->
 # claude (Claude Code)
 
 [中文](../../coding_agents/claude.md) | English
 
-> Last checked: 2026-11-26 / `e69fb05` (local Claude Code 2.1.329). For the mechanisms shared by all three see [README](README.md).
+> Last checked: 2026-11-26 / `9da90d1` (local Claude Code 2.1.329). For the mechanisms shared by all three see [README](README.md).
 
-claude is **best effort**: features are roughly on par with pi; the differences are mainly that memory goes through MCP and that skills are appended through a plugin directory.
+claude is **best effort**: features are roughly on par with pi; the difference is mainly that skills are appended through a plugin directory.
 
 ## Support
 
@@ -41,7 +41,7 @@ hc run --bg --json --name cl-dev-proj --cwd <project> \
 
 ## MCP support
 
-- **Memory and handoff**: crew uses `--mcp-config` to register `crew mcp` for this one session (name `crew`, identity fixed by the start argument `--staff <staff>`), and the staff member sees the nine tools `crew_profile`, `crew_mem_list`, `crew_mem_search`, `crew_mem_add`, `crew_mem_update`, `crew_mem_retire`, `crew_mem_undo`, `crew_mem_log`, `crew_handoff_write`. The CLI form in the system prompt (`crew mem …`) still works too.
+- **Memory and handoff**: crew uses `--mcp-config` to register `crew mcp` for this one session (name `crew`, identity fixed by the start argument `--staff <staff>`), and the staff member sees the nine tools `crew_profile`, `crew_mem_list`, `crew_mem_search`, `crew_mem_add`, `crew_mem_update`, `crew_mem_retire`, `crew_mem_undo`, `crew_mem_log`, `crew_handoff_write`. In a staff session the `crew` CLI is read-only (DESIGN item 22), so memory and handoff can only be written through these tools.
 - **Extra MCP for a staff member** is merged into the same `--mcp-config` JSON: stdio servers use `command` / `args` / `env`, HTTP servers use `"type":"http"`, `url`, `headers`. Measured:
 
   <!-- i18n: translated-code -->
