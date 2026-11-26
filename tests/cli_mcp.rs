@@ -82,7 +82,11 @@ fn scripted_session() {
         &[
             initialize(1),
             json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
-            tool_call(3, "crew_mem_add", json!({ "text": "用 command ls" })),
+            tool_call(
+                3,
+                "crew_mem_add",
+                json!({ "title": "脚本里绕过 lsd", "text": "用 command ls" }),
+            ),
             tool_call(4, "crew_mem_list", json!({})),
         ],
     );
@@ -103,6 +107,7 @@ fn scripted_session() {
         "crew_profile",
         "crew_mem_list",
         "crew_mem_search",
+        "crew_mem_get",
         "crew_mem_add",
         "crew_mem_update",
         "crew_mem_retire",
@@ -120,13 +125,16 @@ fn scripted_session() {
     assert_eq!(responses[2]["result"]["isError"], false);
     let added: Value = serde_json::from_str(result_text(&responses[2])).unwrap();
     assert_eq!(added["action"], "add");
+    assert_eq!(added["title"], "脚本里绕过 lsd");
     assert_eq!(added["text"], "用 command ls");
 
     assert_eq!(responses[3]["result"]["isError"], false);
     let listed: Value = serde_json::from_str(result_text(&responses[3])).unwrap();
     let entries = listed.as_array().expect("list 结果是数组");
     assert!(
-        entries.iter().any(|entry| entry["text"] == "用 command ls"),
+        entries
+            .iter()
+            .any(|entry| entry["text"] == "用 command ls" && entry["title"] == "脚本里绕过 lsd"),
         "{listed}"
     );
 
@@ -148,7 +156,11 @@ fn mem_add_normalizes_worktree_project_to_main_root() {
             tool_call(
                 2,
                 "crew_mem_add",
-                json!({ "text": "worktree 里记的", "project": wt.display().to_string() }),
+                json!({
+                    "title": "worktree 里记的",
+                    "text": "worktree 里记的正文",
+                    "project": wt.display().to_string(),
+                }),
             ),
         ],
     );
@@ -180,7 +192,7 @@ fn mem_add_refuses_credential() {
             tool_call(
                 2,
                 "crew_mem_add",
-                json!({ "text": "token = ghp_FAKE0000000000000000" }),
+                json!({ "title": "凭据", "text": "token = ghp_FAKE0000000000000000" }),
             ),
         ],
     );
@@ -280,7 +292,7 @@ fn tools_call_accepts_meta() {
             tool_call_with_meta(
                 2,
                 "crew_mem_add",
-                json!({ "text": "claude 带 _meta 的调用" }),
+                json!({ "title": "带 _meta 的调用", "text": "claude 带 _meta 的调用" }),
                 json!({ "progressToken": 1 }),
             ),
             tool_call_with_meta(

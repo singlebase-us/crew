@@ -117,7 +117,14 @@ fn usage_and_success_outputs_have_no_han() {
     // 成功路径：招聘、记一条记忆、写交接，都会打印 staff 名字和文件路径。
     for args in [
         vec!["hire", "fe-dev2", "--agent", "pi", "--title", "Backend"],
-        vec!["mem", "fe-dev", "add", "run the tests before reporting"],
+        vec![
+            "mem",
+            "fe-dev",
+            "add",
+            "--title",
+            "run the checks before reporting",
+            "run the tests before reporting",
+        ],
     ] {
         let out = sb.run(&args);
         out.assert_code(0);

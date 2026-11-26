@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::handoff;
 use crate::memory::log::{self as memlog, Log};
 use crate::memory::search as memsearch;
-use crate::memory::{self, Entry, Memory, NewEntry};
+use crate::memory::{self, AddOutcome, Edit, Entry, Memory, NewEntry};
 use crate::staff::profile::Profile;
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -54,31 +54,58 @@ pub(crate) fn definitions() -> Value {
             }),
         ),
         tool(
+            "crew_mem_get",
+            "Get full memory entries by id; the same structure as crew_mem_list, for reading an entry you only saw in the index.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "ids": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "description": "Memory ids (4-character lowercase hex)."
+                    }
+                },
+                "required": ["ids"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
             "crew_mem_add",
             "Add a memory entry and return the op id.",
             json!({
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "Memory text; at most 300 characters per entry." },
+                    "title": { "type": "string", "description": "One line, at most 60 characters: when this memory applies and what to do." },
+                    "text": { "type": "string", "description": "Details and why; up to 800 characters when the entry has a title." },
                     "project": { "type": "string", "description": "Inject only under this project path; omit for all projects." },
                     "until": { "type": "string", "description": "Last valid date, YYYY-MM-DD; omit for no expiry." },
                     "source": { "type": "string", "description": "Who recorded it and in what situation." },
-                    "pinned": { "type": "boolean", "default": false, "description": "Staff cannot add or modify pinned entries." }
+                    "pinned": { "type": "boolean", "default": false, "description": "Staff cannot add or modify pinned entries." },
+                    "not_same_as": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Ids of similar entries you checked and found to be a different thing; every candidate under the threshold must be listed."
+                    }
                 },
-                "required": ["text"],
+                "required": ["title", "text"],
                 "additionalProperties": false
             }),
         ),
         tool(
             "crew_mem_update",
-            "Rewrite the text of a memory entry and return the op id.",
+            "Change text, title, project, or until of a memory entry and return the op id; give at least one field.",
             json!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "4-character lowercase hex memory id." },
-                    "text": { "type": "string" }
+                    "text": { "type": "string", "description": "New text; omit to keep it." },
+                    "title": { "type": "string", "description": "New one-line title; a title cannot be cleared once set." },
+                    "project": { "type": "string", "description": "New project path; an empty string clears it." },
+                    "until": { "type": "string", "description": "Last valid date, YYYY-MM-DD; an empty string clears it." }
                 },
-                "required": ["id", "text"],
+                "required": ["id"],
                 "additionalProperties": false
             }),
         ),
@@ -142,6 +169,7 @@ pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
         "crew_profile" => profile(ctx, parse_args(args)?),
         "crew_mem_list" => mem_list(ctx, parse_args(args)?),
         "crew_mem_search" => mem_search(ctx, parse_args(args)?),
+        "crew_mem_get" => mem_get(ctx, parse_args(args)?),
         "crew_mem_add" => mem_add(ctx, parse_args(args)?),
         "crew_mem_update" => mem_update(ctx, parse_args(args)?),
         "crew_mem_retire" => mem_retire(ctx, parse_args(args)?),
@@ -238,7 +266,35 @@ fn mem_search(ctx: &Context, args: MemSearchArgs) -> Result<String> {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct MemGetArgs {
+    ids: Vec<String>,
+}
+
+fn mem_get(ctx: &Context, args: MemGetArgs) -> Result<String> {
+    if args.ids.is_empty() || args.ids.len() > 10 {
+        return Err(Error::invalid(
+            format!("crew_mem_get takes 1 to 10 ids, got {}", args.ids.len()),
+            "pass the ids you saw in crew_mem_list or crew_mem_search",
+        ));
+    }
+    let entries = memory::get(&ctx.home, &ctx.staff, &args.ids)?;
+    let memory = Memory::load(&ctx.home.staff(&ctx.staff).memory_toml())?;
+    let injected: Vec<&str> = memory
+        .for_injection(memory::today(), &ctx.project)
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    let rows: Vec<Value> = entries
+        .iter()
+        .map(|entry| entry_json(entry, injected.contains(&entry.id.as_str())))
+        .collect();
+    to_pretty_json(&Value::Array(rows))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MemAddArgs {
+    title: String,
     text: String,
     #[serde(default)]
     project: Option<String>,
@@ -248,11 +304,17 @@ struct MemAddArgs {
     source: Option<String>,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    not_same_as: Vec<String>,
 }
 
 fn mem_add(ctx: &Context, args: MemAddArgs) -> Result<String> {
-    let until = args.until.as_deref().map(parse_date).transpose()?;
+    let until = match args.until.as_deref() {
+        Some(raw) => until_arg(raw)?,
+        None => None,
+    };
     let new = NewEntry {
+        title: args.title,
         text: args.text,
         project: args.project.as_deref().map(absolute_project).transpose()?,
         source: args.source,
@@ -260,25 +322,72 @@ fn mem_add(ctx: &Context, args: MemAddArgs) -> Result<String> {
         until,
         pinned: args.pinned,
     };
-    let applied = memory::add(&ctx.home, &ctx.staff, &ctx.actor, new)?;
-    to_pretty_json(&json!({
-        "op": applied.op,
-        "action": applied.action,
-        "id": applied.id,
-        "text": applied.entry.map(|entry| entry.text),
-    }))
+    match memory::add(&ctx.home, &ctx.staff, &ctx.actor, new, &args.not_same_as)? {
+        AddOutcome::Added(applied) => to_pretty_json(&applied_json(&applied)),
+        AddOutcome::Similar(candidates) => {
+            let list = candidates
+                .iter()
+                .map(|c| {
+                    format!(
+                        "[{}] {} ({:.2})",
+                        c.id,
+                        c.title.as_deref().unwrap_or("(no title)"),
+                        c.score
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Err(Error::refused(
+                format!("memory not added: these entries look like the same thing\n{list}"),
+                "update one of them with crew_mem_update first; if this really is a different thing, call again with not_same_as listing their ids",
+            ))
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MemUpdateArgs {
     id: String,
-    text: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
 }
 
 fn mem_update(ctx: &Context, args: MemUpdateArgs) -> Result<String> {
-    let applied = memory::update(&ctx.home, &ctx.staff, &ctx.actor, &args.id, &args.text)?;
+    let edit = Edit {
+        text: args.text,
+        title: args.title,
+        project: args.project.as_deref().map(project_arg).transpose()?,
+        until: match args.until.as_deref() {
+            Some(raw) => Some(until_arg(raw)?),
+            None => None,
+        },
+        base: None,
+    };
+    let applied = memory::update_if(&ctx.home, &ctx.staff, &ctx.actor, &args.id, edit)?;
     to_pretty_json(&applied_json(&applied))
+}
+
+/// `project` 参数：空串表示清除（Q6），非空换成写入口径的绝对路径。
+fn project_arg(raw: &str) -> Result<String> {
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
+    absolute_project(raw)
+}
+
+/// `until` 参数：空串表示清除（Q6）。
+fn until_arg(raw: &str) -> Result<Option<NaiveDate>> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_date(raw).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -305,11 +414,14 @@ fn mem_undo(ctx: &Context, args: MemUndoArgs) -> Result<String> {
 }
 
 fn applied_json(applied: &memlog::Applied) -> Value {
+    let entry = applied.entry.as_ref();
     json!({
         "op": applied.op,
         "action": applied.action,
         "id": applied.id,
-        "text": applied.entry.as_ref().map(|entry| entry.text.as_str()),
+        "title": entry.and_then(|entry| entry.title.as_deref()),
+        "text": entry.map(|entry| entry.text.as_str()),
+        "note": applied.note,
     })
 }
 
@@ -358,9 +470,11 @@ fn mem_log(ctx: &Context, args: MemLogArgs) -> Result<String> {
     to_pretty_json(&Value::Array(rows))
 }
 
+/// `crew_mem_list` / `crew_mem_get` 的条目结构（与网页同一形状，多一个 `injected`）。
 fn entry_json(entry: &Entry, injected: bool) -> Value {
     json!({
         "id": entry.id,
+        "title": entry.title,
         "text": entry.text,
         "project": entry.project,
         "source": entry.source,

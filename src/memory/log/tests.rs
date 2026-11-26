@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::{NewEntry, add, retire, update};
+use crate::memory::{AddOutcome, Edit, NewEntry, add, retire, update, update_if};
 
 pub(crate) struct Fixture {
     _tmp: tempfile::TempDir,
@@ -41,13 +41,25 @@ impl Fixture {
         )
     }
 
+    /// 测试里大多不关心相似度：把当前条目全部当作“已核对”，让 add 只受本次要测的规则约束。
     pub fn add(&self, actor: &Actor, text: &str) -> Result<Applied> {
-        add(&self.home, &self.staff, actor, new_entry(text))
+        self.add_with_title(actor, "测试标题", text)
+    }
+
+    pub fn add_with_title(&self, actor: &Actor, title: &str, text: &str) -> Result<Applied> {
+        let ids: Vec<String> = self.memory().entries.iter().map(|e| e.id.clone()).collect();
+        let mut new = new_entry(text);
+        new.title = title.to_owned();
+        match add(&self.home, &self.staff, actor, new, &ids)? {
+            AddOutcome::Added(applied) => Ok(applied),
+            AddOutcome::Similar(_) => panic!("pre-approved ids cover every candidate"),
+        }
     }
 }
 
 pub(crate) fn new_entry(text: &str) -> NewEntry {
     NewEntry {
+        title: "测试标题".to_owned(),
         text: text.to_owned(),
         project: None,
         source: Some("fe-dev, app, 2026-11-22".to_owned()),
@@ -281,7 +293,7 @@ fn staff_cannot_write_other_staff() {
 fn missing_staff_is_not_found() {
     let f = Fixture::new();
     let ghost = StaffName::parse("ghost").unwrap();
-    let err = add(&f.home, &ghost, &Actor::Human, new_entry("x")).unwrap_err();
+    let err = add(&f.home, &ghost, &Actor::Human, new_entry("x"), &[]).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::NotFound);
     assert!(!f.home.staff(&ghost).dir().exists());
 }
@@ -355,12 +367,42 @@ fn untitled_record_has_no_title_key() {
     // MI1 期间旧二进制的 Snapshot 仍带 deny_unknown_fields：没有标题的条目写日志时不能多出 title 键，
     // 否则旧会话会把这些行算成 bad_lines（PLAN §4.19「旧会话照常工作」）。
     let f = Fixture::new();
-    f.add(&Actor::Human, "正文").unwrap();
+    let entry = Entry {
+        id: "0a1b".to_owned(),
+        title: None,
+        text: "原文".to_owned(),
+        project: None,
+        source: None,
+        created: NaiveDate::from_ymd_opt(2026, 11, 22).unwrap(),
+        until: None,
+        pinned: false,
+    };
+    let memory = Memory {
+        entries: vec![entry],
+    };
+    fsutil::write_atomic(
+        &f.paths().memory_toml(),
+        memory.to_toml().unwrap().as_bytes(),
+    )
+    .unwrap();
+    update_if(
+        &f.home,
+        &f.staff,
+        &Actor::Human,
+        "0a1b",
+        Edit {
+            text: Some("正文".to_owned()),
+            ..Edit::default()
+        },
+    )
+    .unwrap();
     let raw = std::fs::read_to_string(f.paths().memory_log()).unwrap();
     let record: serde_json::Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
-    let after = record["after"].as_object().unwrap();
-    assert!(!after.contains_key("title"), "{after:?}");
-    assert_eq!(after["text"], "正文");
+    for side in ["before", "after"] {
+        let snapshot = record[side].as_object().unwrap();
+        assert!(!snapshot.contains_key("title"), "{snapshot:?}");
+    }
+    assert_eq!(record["after"]["text"], "正文");
     assert_eq!(f.log().bad_lines, [] as [usize; 0]);
 }
 

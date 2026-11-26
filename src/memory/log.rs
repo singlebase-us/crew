@@ -12,7 +12,8 @@ use crate::infra::fsutil::{self, StaffLock};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths, is_valid_staff_name};
 use crate::infra::secrets;
 use crate::memory::{
-    ENTRY_MAX_CHARS, Entry, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS, is_valid_id, random_u16s,
+    ENTRY_MAX_CHARS, Entry, INJECT_MAX_CHARS, MAX_ENTRIES, Memory, UNTITLED_MAX_CHARS, is_valid_id,
+    random_u16s, title_problem,
 };
 use chrono::NaiveDate;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -210,6 +211,8 @@ pub struct Change {
     pub before: Option<Entry>,
     pub after: Option<Entry>,
     pub undo_of: Option<String>,
+    /// 写完后要提醒调用方核对的地方（例如只改了正文没核对标题）；CLI 写 stderr，MCP 写进结果文本。
+    pub note: Option<String>,
 }
 
 /// 写操作成功后的结果。
@@ -220,6 +223,8 @@ pub struct Applied {
     pub id: String,
     /// 改动后的条目；retire（以及撤销 add）后为 `None`。
     pub entry: Option<Entry>,
+    /// 写完后要提醒调用方核对的地方，见 [`Change::note`]。
+    pub note: Option<String>,
 }
 
 /// 记忆写操作的唯一入口。`plan` 根据当前记忆和日志算出改动，其余步骤在这里统一完成。
@@ -264,6 +269,7 @@ pub fn transact(
         action: record.action,
         id: change.id,
         entry: change.after,
+        note: change.note,
     })
 }
 
@@ -308,6 +314,7 @@ pub fn undo(
             before: target.after.clone(),
             after: target.before.clone(),
             undo_of: Some(target.op.clone()),
+            note: None,
         })
     })
 }
@@ -372,11 +379,29 @@ fn check_written_entry(entry: Option<&Entry>) -> Result<()> {
         ));
     }
     let chars = e.chars();
-    if chars > ENTRY_MAX_CHARS {
-        return Err(Error::refused(
-            format!("memory is {chars} characters, over the per-entry limit of {ENTRY_MAX_CHARS}"),
-            "shorten it, keeping only the points that change what you do next time",
-        ));
+    let limit = e.max_chars();
+    if chars > limit {
+        let (message, hint) = if e.title.is_some() {
+            (
+                format!(
+                    "memory is {chars} characters, over the per-entry limit of {ENTRY_MAX_CHARS}"
+                ),
+                "shorten it, keeping only the points that change what you do next time",
+            )
+        } else {
+            (
+                format!(
+                    "memory is {chars} characters and has no title, over the limit of {UNTITLED_MAX_CHARS}"
+                ),
+                "shorten it, or give it a title (crew mem <staff> update <id> --title <title>) to allow up to 800 characters",
+            )
+        };
+        return Err(Error::refused(message, hint));
+    }
+    if let Some(title) = e.title.as_deref()
+        && let Some(problem) = title_problem(&e.id, title)
+    {
+        return Err(problem);
     }
     if let Some(project) = e.project.as_deref()
         && !Path::new(project).is_absolute()
@@ -388,6 +413,7 @@ fn check_written_entry(entry: Option<&Entry>) -> Result<()> {
     }
     let fields = [
         Some(e.text.as_str()),
+        e.title.as_deref(),
         e.project.as_deref(),
         e.source.as_deref(),
     ];
@@ -408,13 +434,13 @@ fn check_quota(before: &Memory, after: &Memory) -> Result<()> {
             "retire outdated entries with crew mem <staff> retire <id> first, then add",
         ));
     }
-    if new.chars > TOTAL_MAX_CHARS && new.chars > old.chars {
+    if new.chars > INJECT_MAX_CHARS && new.chars > old.chars {
         return Err(Error::refused(
             format!(
-                "memory would total {} characters after the write, over the limit of {TOTAL_MAX_CHARS} (currently {})",
+                "memory would total {} injected characters after the write, over the limit of {INJECT_MAX_CHARS} (currently {})",
                 new.chars, old.chars
             ),
-            "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long ones",
+            "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long titles and texts",
         ));
     }
     Ok(())

@@ -7,7 +7,8 @@ use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
 use crew::memory::log::{self as memlog, Actor, Applied, Log};
 use crew::memory::search::{self as memsearch, Hit, Status};
-use crew::memory::{self, Entry, Memory, NewEntry};
+use crew::memory::similar::Candidate;
+use crew::memory::{self, AddOutcome, Edit, Entry, Memory, NewEntry};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -42,8 +43,20 @@ enum MemAction {
         #[arg(long)]
         json: bool,
     },
+    /// Show full entries by id, including fields that are not injected
+    Show {
+        /// Ids to show (1 to 10)
+        #[arg(required = true, value_name = "ID")]
+        ids: Vec<String>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Add an entry; prints the op id
     Add {
+        /// One line saying when this entry applies and what to do (required)
+        #[arg(long, value_name = "TITLE")]
+        title: String,
         text: String,
         /// Only inject under this project path (relative paths resolve against the cwd)
         #[arg(long)]
@@ -57,9 +70,25 @@ enum MemAction {
         /// Only humans may change pinned entries
         #[arg(long)]
         pinned: bool,
+        /// Ids of similar entries you checked and found to be a different thing; repeatable
+        #[arg(long = "not-same-as", value_name = "ID")]
+        not_same_as: Vec<String>,
     },
-    /// Replace the text of an entry; prints the op id
-    Update { id: String, text: String },
+    /// Change text, title, project, or until of an entry; prints the op id
+    Update {
+        id: String,
+        /// New text; omit to keep it
+        text: Option<String>,
+        /// New one-line title; a title cannot be cleared once set
+        #[arg(long, value_name = "TITLE")]
+        title: Option<String>,
+        /// New project path; an empty string clears it
+        #[arg(long)]
+        project: Option<String>,
+        /// Last day the entry is injected (YYYY-MM-DD); an empty string clears it
+        #[arg(long)]
+        until: Option<String>,
+    },
     /// Retire (remove) an entry; prints the op id
     Retire { id: String },
     /// Undo an op (default: the latest op not yet undone); prints the op id
@@ -121,12 +150,15 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
             }
             show_log(&log, n, json)
         }
+        MemAction::Show { ids, json } => show(&home, &staff, &ids, json),
         MemAction::Add {
+            title,
             text,
             project,
             until,
             source,
             pinned,
+            not_same_as,
         } => {
             let project = project.map(|p| absolute_project(&p)).transpose()?;
             let today = memory::today();
@@ -134,6 +166,7 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
                 eprintln!("crew: --until is before today, so this entry will not be injected");
             }
             let new = NewEntry {
+                title,
                 text,
                 project: project.map(|p| p.to_string_lossy().into_owned()),
                 source,
@@ -141,12 +174,45 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
                 until,
                 pinned,
             };
-            let applied = memory::add(&home, &staff, &actor(&home, "mem add")?, new)?;
-            report(&applied, format!("added memory {}", applied.id));
-            Ok(())
+            let who = actor(&home, "mem add")?;
+            match memory::add(&home, &staff, &who, new, &not_same_as)? {
+                AddOutcome::Added(applied) => {
+                    report(&applied, format!("added memory {}", applied.id));
+                    Ok(())
+                }
+                AddOutcome::Similar(candidates) => Err(similar_error(&staff, &candidates)),
+            }
         }
-        MemAction::Update { id, text } => {
-            let applied = memory::update(&home, &staff, &actor(&home, "mem update")?, &id, &text)?;
+        MemAction::Update {
+            id,
+            text,
+            title,
+            project,
+            until,
+        } => {
+            if text.is_none() && title.is_none() && project.is_none() && until.is_none() {
+                return Err(crew::Error::usage(
+                    "update needs at least one of text, --title, --project, or --until",
+                    format!("run crew mem {staff} show {id} to see the current fields"),
+                ));
+            }
+            let edit = Edit {
+                text,
+                title,
+                project: match project {
+                    Some(raw) if raw.trim().is_empty() => Some(String::new()),
+                    Some(raw) => Some(absolute_project(&raw)?.to_string_lossy().into_owned()),
+                    None => None,
+                },
+                until: match until {
+                    Some(raw) if raw.trim().is_empty() => Some(None),
+                    Some(raw) => Some(Some(until_value(&raw)?)),
+                    None => None,
+                },
+                base: None,
+            };
+            let applied =
+                memory::update_if(&home, &staff, &actor(&home, "mem update")?, &id, edit)?;
             report(&applied, format!("updated memory {}", applied.id));
             Ok(())
         }
@@ -170,10 +236,90 @@ fn actor(home: &CrewHome, command: &str) -> crew::Result<Actor> {
     Ok(caller.actor())
 }
 
-/// stdout 只输出 op id（结果）；说明写到 stderr。
+/// stdout 只输出 op id（结果）；说明（以及写完要核对的地方）写到 stderr。
 fn report(applied: &Applied, message: String) {
     println!("{}", applied.op);
     eprintln!("crew: {message} (op {})", applied.op);
+    if let Some(note) = &applied.note {
+        eprintln!("crew: {note}");
+    }
+}
+
+/// 与已有条目相似时退出 1：正文列出候选，hint 说明下一步。
+fn similar_error(staff: &StaffName, candidates: &[Candidate]) -> crew::Error {
+    let list = candidates
+        .iter()
+        .map(|c| {
+            format!(
+                "  [{}] {} ({:.2})",
+                c.id,
+                c.title.as_deref().unwrap_or("(no title)"),
+                c.score
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ids = candidates
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    crew::Error::refused(
+        format!("memory not added: these entries look like the same thing\n{list}"),
+        format!(
+            "update one of them instead (crew mem {staff} update <id>); if it really is a different thing, add again with --not-same-as {ids}"
+        ),
+    )
+}
+
+/// `crew mem show <id>…`：只读，员工会话里也能用（MCP 出问题时的人工兜底）。
+fn show(home: &CrewHome, staff: &StaffName, ids: &[String], json: bool) -> crew::Result<()> {
+    if ids.is_empty() || ids.len() > 10 {
+        return Err(crew::Error::usage(
+            format!("show takes 1 to 10 ids, got {}", ids.len()),
+            format!("run crew mem {staff} list --all to see the ids"),
+        ));
+    }
+    let entries = memory::get(home, staff, ids)?;
+    if json {
+        let rows: Vec<Value> = entries.iter().map(crew::view::entry_json).collect();
+        return print_json(&Value::Array(rows));
+    }
+    for (i, entry) in entries.iter().enumerate() {
+        if i > 0 {
+            println!();
+        }
+        println!(
+            "{}\t{}",
+            entry.id,
+            entry.title.as_deref().unwrap_or("(no title)")
+        );
+        println!("  text: {}", entry.text);
+        if let Some(project) = &entry.project {
+            println!("  project: {project}");
+        }
+        if let Some(source) = &entry.source {
+            println!("  source: {source}");
+        }
+        println!("  created: {}", entry.created);
+        if let Some(until) = entry.until {
+            println!("  until: {until}");
+        }
+        if entry.pinned {
+            println!("  pinned: true");
+        }
+    }
+    Ok(())
+}
+
+/// `--until` 的字符串形式：空串表示清除，其余按日期解析（用法错误，退出码 2）。
+fn until_value(raw: &str) -> crew::Result<NaiveDate> {
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+        crew::Error::usage(
+            format!("--until {raw:?} is not a date in YYYY-MM-DD format"),
+            "pass --until YYYY-MM-DD, or --until \"\" to remove the expiry date",
+        )
+    })
 }
 
 fn current_project() -> crew::Result<Project> {
@@ -241,10 +387,14 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
         if all && !injected.contains(&e.id.as_str()) {
             tags.push("not injected here".to_owned());
         }
+        let head = match e.title.as_deref() {
+            Some(title) => format!("{}\t{title}\t{}", e.id, e.text),
+            None => format!("{}\t{}", e.id, e.text),
+        };
         if tags.is_empty() {
-            println!("{}\t{}", e.id, e.text);
+            println!("{head}");
         } else {
-            println!("{}\t{}\t({})", e.id, e.text, tags.join(", "));
+            println!("{head}\t({})", tags.join(", "));
         }
     }
     Ok(())
@@ -255,14 +405,13 @@ fn show_search(hits: &[Hit], json: bool) -> crew::Result<()> {
         return print_json(&crew::view::memory_search_json(hits));
     }
     for hit in hits {
+        let head = match hit.entry.title.as_deref() {
+            Some(title) => format!("{}\t{title}\t{}", hit.entry.id, hit.entry.text),
+            None => format!("{}\t{}", hit.entry.id, hit.entry.text),
+        };
         match hit.status {
-            Status::Active => println!("{}\t{}", hit.entry.id, hit.entry.text),
-            status => println!(
-                "{}\t{}\t({})",
-                hit.entry.id,
-                hit.entry.text,
-                status.as_str()
-            ),
+            Status::Active => println!("{head}"),
+            status => println!("{head}\t({})", status.as_str()),
         }
     }
     Ok(())

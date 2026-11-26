@@ -173,16 +173,16 @@ fn quota_counts_text_chars_not_bytes() {
             chars: 4
         }
     );
-    assert_eq!(q.chars_left(), TOTAL_MAX_CHARS - 4);
+    assert_eq!(q.chars_left(), INJECT_MAX_CHARS - 4);
     assert_eq!(q.entries_left(), MAX_ENTRIES - 2);
 
     // 300 个汉字是 900 字节，仍在单条上限内；301 个就超。
     let ok = Memory {
-        entries: vec![entry("0001", &"字".repeat(ENTRY_MAX_CHARS))],
+        entries: vec![entry("0001", &"字".repeat(UNTITLED_MAX_CHARS))],
     };
     assert!(ok.problems().is_empty());
     let long = Memory {
-        entries: vec![entry("0001", &"字".repeat(ENTRY_MAX_CHARS + 1))],
+        entries: vec![entry("0001", &"字".repeat(UNTITLED_MAX_CHARS + 1))],
     };
     let problems = long.problems();
     assert_eq!(problems.len(), 1);
@@ -192,12 +192,7 @@ fn quota_counts_text_chars_not_bytes() {
 #[test]
 fn total_and_count_limits_reported() {
     let entries: Vec<Entry> = (0..=MAX_ENTRIES)
-        .map(|i| {
-            entry(
-                &format!("{i:04x}"),
-                &"字".repeat(TOTAL_MAX_CHARS / MAX_ENTRIES),
-            )
-        })
+        .map(|i| entry(&format!("{i:04x}"), &"字".repeat(UNTITLED_MAX_CHARS)))
         .collect();
     let m = Memory { entries };
     let q = m.quota();
@@ -301,27 +296,36 @@ fn filled(n: usize, chars: usize) -> Memory {
 fn over_quota_add_refused_with_hint() {
     let f = Fixture::new();
     let human = Actor::Human;
+    let title = "字".repeat(TITLE_MAX_CHARS);
 
     // 条数满了。
     write_memory(&f, &filled(MAX_ENTRIES, 10));
     let before = f.bytes();
-    let err = f.add(&human, "第 41 条").unwrap_err();
+    let err = f.add_with_title(&human, &title, "第 81 条").unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
     assert!(err.hint().contains("retire"), "{}", err.hint());
     assert_eq!(f.bytes(), before);
 
-    // 字数满了：39 条 × 150 字 = 5850，再加 151 字超过 6000。
-    write_memory(&f, &filled(MAX_ENTRIES - 1, 150));
+    // 注入额度（按标题算）满了：79 条 × 76 字 = 6004，已经超出。
+    write_memory(&f, &filled(MAX_ENTRIES - 1, 76));
     let before = f.bytes();
-    let err = f.add(&human, &"字".repeat(151)).unwrap_err();
+    let err = f.add_with_title(&human, &title, "新的一条").unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
     assert!(err.hint().contains("retire"), "{}", err.hint());
     assert_eq!(f.bytes(), before);
-    f.add(&human, &"字".repeat(150)).unwrap();
 
-    // 单条超长。
+    // 刚好放得下：79 × 75 = 5925，加一条 60 字标题正好 5985。
+    write_memory(&f, &filled(MAX_ENTRIES - 1, 75));
+    f.add_with_title(&human, &title, "新的一条").unwrap();
+    // 再加一条就顶到 5985 + 60 > 6000。
+    let before = f.bytes();
+    let err = f.add_with_title(&human, &title, "又一条").unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::Refused);
+    assert_eq!(f.bytes(), before);
+
+    // 单条超长：有标题的正文上限是 800。
     let err = f
-        .add(&human, &"字".repeat(ENTRY_MAX_CHARS + 1))
+        .add_with_title(&human, &title, &"字".repeat(ENTRY_MAX_CHARS + 1))
         .unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
 
@@ -339,12 +343,14 @@ fn pinned_refused_for_staff_allowed_for_human() {
 
     let mut pinned = new_entry("只有人能改");
     pinned.pinned = true;
-    let err = add(&f.home, &f.staff, &me, pinned.clone()).unwrap_err();
+    let err = add(&f.home, &f.staff, &me, pinned.clone(), &[]).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Refused);
     assert!(err.message().contains("pinned"), "{}", err.message());
     assert!(!err.hint().is_empty());
 
-    let added = add(&f.home, &f.staff, &human, pinned).unwrap();
+    let AddOutcome::Added(added) = add(&f.home, &f.staff, &human, pinned, &[]).unwrap() else {
+        panic!("first entry cannot be similar to anything");
+    };
     let id = added.id.clone();
     let before = f.bytes();
     for err in [
@@ -378,9 +384,10 @@ fn credential_refused_nothing_written() {
     assert!(!err.render().contains("sk-FAKE"), "{}", err.render());
     assert_eq!(f.bytes(), before);
 
-    let mut in_source = new_entry("正常内容");
+    let ids: Vec<String> = f.memory().entries.iter().map(|e| e.id.clone()).collect();
+    let mut in_source = new_entry("另一个内容");
     in_source.source = Some("api_key: FAKEFAKE8".to_owned());
-    assert!(add(&f.home, &f.staff, &human, in_source).is_err());
+    assert!(add(&f.home, &f.staff, &human, in_source, &ids).is_err());
     assert_eq!(f.bytes(), before);
 
     let err = update(&f.home, &f.staff, &human, &kept.id, "token = FAKEFAKEFAKE").unwrap_err();
@@ -405,7 +412,7 @@ fn add_rejects_relative_project_and_unchanged_update() {
     let f = Fixture::new();
     let mut rel = new_entry("x");
     rel.project = Some("app".to_owned());
-    let err = add(&f.home, &f.staff, &Actor::Human, rel).unwrap_err();
+    let err = add(&f.home, &f.staff, &Actor::Human, rel, &[]).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Invalid);
 
     let added = f.add(&Actor::Human, "同样的内容").unwrap();
@@ -424,8 +431,11 @@ fn stale_base_is_conflict_and_writes_nothing() {
         &f.staff,
         &Actor::Human,
         &added.id,
-        "新文",
-        Some("旧的"),
+        Edit {
+            text: Some("新文".to_owned()),
+            base: Some("旧的".to_owned()),
+            ..Edit::default()
+        },
     )
     .unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::Conflict);
@@ -438,10 +448,256 @@ fn stale_base_is_conflict_and_writes_nothing() {
         &f.staff,
         &Actor::Human,
         &added.id,
-        "新文",
-        Some("原文"),
+        Edit {
+            text: Some("新文".to_owned()),
+            base: Some("原文".to_owned()),
+            ..Edit::default()
+        },
     )
     .unwrap();
     retire_if(&f.home, &f.staff, &Actor::Human, &added.id, Some("新文")).unwrap();
     assert!(f.memory().entries.is_empty());
+}
+
+/// 三条互相相似的门禁说明：查重测试用它造候选。
+const SIMILAR_TITLE: &str = "改依赖前先跑 frozen-lockfile 安装";
+const SIMILAR_A: &str =
+    "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，否则 CI 会报 lock 不一致。";
+const SIMILAR_B: &str =
+    "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，不然 CI 会因为 lock 不一致失败。";
+const SIMILAR_C: &str =
+    "改 pnpm-lock 前先跑 pnpm install --frozen-lockfile，否则 CI 报 lock 不一致，得重新装。";
+
+fn similar_entry(text: &str) -> NewEntry {
+    let mut new = new_entry(text);
+    new.title = SIMILAR_TITLE.to_owned();
+    new
+}
+
+#[test]
+fn add_refused_when_similar_lists_candidates() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let first = f.add_with_title(&human, SIMILAR_TITLE, SIMILAR_A).unwrap();
+    let before = f.bytes();
+
+    let AddOutcome::Similar(candidates) =
+        add(&f.home, &f.staff, &human, similar_entry(SIMILAR_B), &[]).unwrap()
+    else {
+        panic!("expected the add to be reported as similar");
+    };
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    assert_eq!(candidates[0].id, first.id);
+    assert_eq!(candidates[0].title.as_deref(), Some(SIMILAR_TITLE));
+    assert!(candidates[0].score >= similar::CANDIDATE_THRESHOLD);
+    // 被拒时什么都不写：条目和日志都没变。
+    assert_eq!(f.bytes(), before);
+}
+
+#[test]
+fn add_with_not_same_as_covering_candidates_succeeds() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let first = f.add_with_title(&human, SIMILAR_TITLE, SIMILAR_A).unwrap();
+
+    let AddOutcome::Added(added) = add(
+        &f.home,
+        &f.staff,
+        &human,
+        similar_entry(SIMILAR_B),
+        std::slice::from_ref(&first.id),
+    )
+    .unwrap() else {
+        panic!("covering every candidate lets the add through");
+    };
+    assert_ne!(added.id, first.id);
+    assert_eq!(f.memory().entries.len(), 2);
+    assert_eq!(f.log().records.len(), 2);
+    assert_eq!(
+        f.memory().get(&added.id).unwrap().title.as_deref(),
+        Some(SIMILAR_TITLE)
+    );
+}
+
+#[test]
+fn add_not_same_as_missing_a_candidate_refused() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let AddOutcome::Added(first) =
+        add(&f.home, &f.staff, &human, similar_entry(SIMILAR_A), &[]).unwrap()
+    else {
+        panic!("first entry cannot be similar to anything");
+    };
+    // 第二条自己也是候选，先把它核对掉。
+    let AddOutcome::Added(second) = add(
+        &f.home,
+        &f.staff,
+        &human,
+        similar_entry(SIMILAR_C),
+        std::slice::from_ref(&first.id),
+    )
+    .unwrap() else {
+        panic!("pre-approved ids cover every candidate");
+    };
+    let before = f.bytes();
+
+    // 只核对了第一条，第二条仍是候选，所以还是拒。
+    let AddOutcome::Similar(candidates) = add(
+        &f.home,
+        &f.staff,
+        &human,
+        similar_entry(SIMILAR_B),
+        std::slice::from_ref(&first.id),
+    )
+    .unwrap() else {
+        panic!("a candidate that was not checked must still block the add");
+    };
+    let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, [second.id.as_str()]);
+    assert_eq!(f.bytes(), before);
+}
+
+#[test]
+fn update_title_only_logs_and_undoes() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let added = f.add_with_title(&human, "旧标题", "正文").unwrap();
+
+    let applied = update_if(
+        &f.home,
+        &f.staff,
+        &human,
+        &added.id,
+        Edit {
+            title: Some("新标题".to_owned()),
+            ..Edit::default()
+        },
+    )
+    .unwrap();
+    assert!(applied.note.is_none(), "改标题时不需要再提醒核对标题");
+    let entry = f.memory().get(&added.id).unwrap().clone();
+    assert_eq!(entry.title.as_deref(), Some("新标题"));
+    assert_eq!(entry.text, "正文");
+
+    let log = f.log();
+    let record = log.get(&applied.op).unwrap();
+    assert_eq!(
+        record.before.as_ref().unwrap().title.as_deref(),
+        Some("旧标题")
+    );
+    assert_eq!(
+        record.after.as_ref().unwrap().title.as_deref(),
+        Some("新标题")
+    );
+
+    undo(&f.home, &f.staff, &human, Some(&applied.op)).unwrap();
+    assert_eq!(
+        f.memory().get(&added.id).unwrap().title.as_deref(),
+        Some("旧标题")
+    );
+    assert_eq!(f.memory().get(&added.id).unwrap().text, "正文");
+}
+
+#[test]
+fn update_project_moves_entry_without_readd() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let added = f.add_with_title(&human, "标题", "正文").unwrap();
+
+    update_if(
+        &f.home,
+        &f.staff,
+        &human,
+        &added.id,
+        Edit {
+            project: Some("/tmp/v2-mem-write-project".to_owned()),
+            ..Edit::default()
+        },
+    )
+    .unwrap();
+    let entry = f.memory().get(&added.id).unwrap().clone();
+    assert_eq!(entry.project.as_deref(), Some("/tmp/v2-mem-write-project"));
+    assert_eq!(entry.text, "正文");
+    assert_eq!(f.memory().entries.len(), 1, "没有重新 add，id 和条数都不变");
+
+    // 空串表示清除。
+    update_if(
+        &f.home,
+        &f.staff,
+        &human,
+        &added.id,
+        Edit {
+            project: Some(String::new()),
+            ..Edit::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(f.memory().get(&added.id).unwrap().project, None);
+}
+
+#[test]
+fn quota_counts_title_not_body() {
+    let mut titled = entry("0001", &"字".repeat(700));
+    titled.title = Some("一行标题".to_owned());
+    let m = Memory {
+        entries: vec![titled],
+    };
+    assert!(m.problems().is_empty(), "有标题时正文可以到 800");
+    assert_eq!(m.quota().chars, 4, "注入的是标题的 4 个字，不是正文");
+
+    let mut pinned = entry("0002", &"字".repeat(100));
+    pinned.title = Some("一行标题".to_owned());
+    pinned.pinned = true;
+    let m = Memory {
+        entries: vec![pinned],
+    };
+    assert_eq!(m.quota().chars, 100, "pinned 条目不受标题影响，整段注入");
+}
+
+#[test]
+fn untitled_body_still_capped_at_300() {
+    let m = Memory {
+        entries: vec![entry("0001", &"字".repeat(UNTITLED_MAX_CHARS))],
+    };
+    assert!(m.problems().is_empty());
+    let m = Memory {
+        entries: vec![entry("0001", &"字".repeat(UNTITLED_MAX_CHARS + 1))],
+    };
+    let problems = m.problems();
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].message().contains("without a title"),
+        "{:?}",
+        problems[0]
+    );
+}
+
+#[test]
+fn title_limits_reported() {
+    let long = "标".repeat(TITLE_MAX_CHARS + 1);
+    assert_eq!(
+        title_problem("0001", &long).unwrap().kind(),
+        crate::ErrorKind::Refused
+    );
+    for bad in ["", "两\n行"] {
+        assert_eq!(
+            title_problem("0001", bad).unwrap().kind(),
+            crate::ErrorKind::Invalid,
+            "{bad:?}"
+        );
+    }
+    assert!(title_problem("0001", &"标".repeat(TITLE_MAX_CHARS)).is_none());
+}
+
+#[test]
+fn credential_in_title_refused_nothing_written() {
+    let f = Fixture::new();
+    let human = Actor::Human;
+    let before = f.bytes();
+    let mut new = new_entry("正常内容");
+    new.title = "key sk-FAKE0000000000000000".to_owned();
+    let err = add(&f.home, &f.staff, &human, new, &[]).unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::Refused);
+    assert!(!err.render().contains("sk-FAKE"), "{}", err.render());
+    assert_eq!(f.bytes(), before);
 }

@@ -107,6 +107,7 @@ pub fn memory_search_json(hits: &[Hit]) -> Value {
 pub fn entry_json(e: &Entry) -> Value {
     json!({
         "id": e.id,
+        "title": e.title,
         "text": e.text,
         "project": e.project,
         "source": e.source,

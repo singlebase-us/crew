@@ -10,7 +10,41 @@ scope = "global"
 "#;
 
 fn entry(id: &str, text: &str) -> String {
+    format!(
+        "[[entry]]\nid = \"{id}\"\ntitle = \"标题{id}\"\ntext = \"{text}\"\ncreated = 2026-11-20\n\n"
+    )
+}
+
+fn untitled(id: &str, text: &str) -> String {
     format!("[[entry]]\nid = \"{id}\"\ntext = \"{text}\"\ncreated = 2026-11-20\n\n")
+}
+
+#[test]
+fn untitled_entries_hinted_once_per_staff() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.add_staff("be-dev", &GLOBAL.replace("fe-dev", "be-dev"));
+    sb.write_crew_file(
+        "staff/fe-dev/memory.toml",
+        &format!("{}{}", untitled("0001", "一条"), untitled("0002", "两条")),
+    );
+    sb.write_crew_file("staff/be-dev/memory.toml", &untitled("0001", "一条"));
+
+    let out = sb.run(&["lint"]);
+    let stderr = assert_hint(&out);
+    assert_eq!(
+        stderr.matches("entries have no title yet").count(),
+        2,
+        "每个员工只提示一条（不是每条记忆一条）：{stderr}"
+    );
+    assert!(
+        stderr.contains("staff/fe-dev/memory.toml: 2 of 2 entries have no title yet"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("staff/be-dev/memory.toml: 1 of 1 entries have no title yet"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -158,7 +192,7 @@ fn reports_memory_over_quota() {
     let sb = Sandbox::new();
     sb.add_staff("fe-dev", GLOBAL);
     let mut memory = String::new();
-    for i in 0..41 {
+    for i in 0..81 {
         memory.push_str(&entry(&format!("{i:04x}"), "a"));
     }
     sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
@@ -171,7 +205,7 @@ fn reports_memory_over_quota() {
         out.stderr
     );
     assert!(
-        out.stderr.contains("over the limit of 40"),
+        out.stderr.contains("over the limit of 80"),
         "{}",
         out.stderr
     );
@@ -469,12 +503,20 @@ fn hints_near_duplicate_entries() {
     let mut memory = String::new();
     memory.push_str(&entry("0001", "用 command ls 绕过 lsd 别名"));
     memory.push_str(&entry("0002", "用 command  LS 绕过 lsd 别名。"));
+    // 标题和正文都一样，分数才是 1.00；上面那条标题不同，只到 0.78。
+    memory.push_str(
+        "[[entry]]\nid = \"0003\"\ntitle = \"标题0001\"\ntext = \"用 command ls 绕过 lsd 别名\"\ncreated = 2026-11-20\n\n",
+    );
     sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
 
     let out = sb.run(&["lint"]);
     let stderr = assert_hint(&out);
     assert!(
-        stderr.contains("memory 0001 and 0002 look like the same thing (similarity 1.00)"),
+        stderr.contains("memory 0001 and 0002 look like the same thing"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("memory 0001 and 0003 look like the same thing (similarity 1.00)"),
         "{stderr}"
     );
 }
@@ -539,7 +581,7 @@ fn hints_quota_at_ninety_percent() {
     let sb = Sandbox::new();
     sb.add_staff("fe-dev", GLOBAL);
     let mut memory = String::new();
-    for i in 0..36 {
+    for i in 0..72 {
         memory.push_str(&entry(&format!("{i:04x}"), &format!("经验 {i}")));
     }
     sb.write_crew_file("staff/fe-dev/memory.toml", &memory);
@@ -547,7 +589,7 @@ fn hints_quota_at_ninety_percent() {
     let out = sb.run(&["lint"]);
     let stderr = assert_hint(&out);
     assert!(stderr.contains("memory uses 90% of the quota"), "{stderr}");
-    assert!(stderr.contains("(36/40 entries"), "{stderr}");
+    assert!(stderr.contains("(72/80 entries"), "{stderr}");
 }
 
 #[test]
