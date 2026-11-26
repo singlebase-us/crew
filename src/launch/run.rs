@@ -21,6 +21,7 @@ use crate::handoff;
 use crate::hc::{self, ConnectSpec, RunSpec};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
+use crate::launch::commander_prompt;
 use crate::launch::prompt::{self, PartVars, Parts};
 use crate::launch::promptfile;
 use crate::memory::{self, Memory};
@@ -471,6 +472,13 @@ pub fn plan(
     } else {
         None
     };
+    // 直接 `pi --commander` 读的预渲染与这次上岗同源（PLAN §4.20 第三步）；--dry-run 也写，与 write_commander 一致。
+    if profile.role == Role::Commander {
+        warnings.extend(
+            commander_prompt::refresh_with(home, &staff, &env.crew_exe, today)
+                .into_warnings(&staff),
+        );
+    }
     let (prompt, launch) = assemble(
         &instance,
         system,

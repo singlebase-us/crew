@@ -398,3 +398,29 @@ fn mem_search_tool_only_sees_own_memory() {
     let text = result_text(&responses[4]);
     assert!(text.contains("\nhint: "), "{text}");
 }
+
+#[test]
+fn mcp_mem_add_rerenders_commander_prompt() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let out = session(
+        &sb,
+        Some("boss"),
+        &[
+            initialize(1),
+            tool_call(
+                2,
+                "crew_mem_add",
+                json!({ "title": "经 MCP 记的", "text": "正文" }),
+            ),
+        ],
+    );
+    out.assert_code(0);
+    assert_eq!(responses(&out)[1]["result"]["isError"], false);
+    let text = std::fs::read_to_string(sb.crew_home().join("cache/pi-commander/prompts/boss/_.md"))
+        .expect("预渲染的 _.md");
+    assert!(text.contains("经 MCP 记的"), "{text}");
+}

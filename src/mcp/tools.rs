@@ -6,6 +6,7 @@ use super::Context;
 use crate::config;
 use crate::error::{Error, Result};
 use crate::handoff;
+use crate::launch::commander_prompt;
 use crate::memory::log::{self as memlog, Log};
 use crate::memory::search as memsearch;
 use crate::memory::{self, AddOutcome, Edit, Entry, Memory, NewEntry};
@@ -326,7 +327,10 @@ fn mem_add(ctx: &Context, args: MemAddArgs) -> Result<String> {
         pinned: args.pinned,
     };
     match memory::add(&ctx.home, &ctx.staff, &ctx.actor, new, &args.not_same_as)? {
-        AddOutcome::Added(applied) => to_pretty_json(&applied_json(&applied)),
+        AddOutcome::Added(applied) => {
+            rerender(ctx);
+            to_pretty_json(&applied_json(&applied))
+        }
         AddOutcome::Similar(candidates) => {
             let list = candidates
                 .iter()
@@ -374,6 +378,7 @@ fn mem_update(ctx: &Context, args: MemUpdateArgs) -> Result<String> {
         base: None,
     };
     let applied = memory::update_if(&ctx.home, &ctx.staff, &ctx.actor, &args.id, edit)?;
+    rerender(ctx);
     to_pretty_json(&applied_json(&applied))
 }
 
@@ -401,6 +406,7 @@ struct MemRetireArgs {
 
 fn mem_retire(ctx: &Context, args: MemRetireArgs) -> Result<String> {
     let applied = memory::retire(&ctx.home, &ctx.staff, &ctx.actor, &args.id)?;
+    rerender(ctx);
     to_pretty_json(&applied_json(&applied))
 }
 
@@ -413,6 +419,7 @@ struct MemUndoArgs {
 
 fn mem_undo(ctx: &Context, args: MemUndoArgs) -> Result<String> {
     let applied = memlog::undo(&ctx.home, &ctx.staff, &ctx.actor, args.op.as_deref())?;
+    rerender(ctx);
     to_pretty_json(&applied_json(&applied))
 }
 
@@ -526,4 +533,12 @@ fn handoff_write(ctx: &Context, args: HandoffWriteArgs) -> Result<String> {
         "cleared": written.cleared,
         "rotated": written.rotated,
     }))
+}
+
+/// 写入成功后重渲染 Commander 的预渲染提示（PLAN §4.20 第三步）；只对 commander 做事，
+/// 警告写 stderr（stdout 只写协议消息）。
+fn rerender(ctx: &Context) {
+    for warning in commander_prompt::refresh(&ctx.home, &ctx.staff) {
+        eprintln!("{warning}");
+    }
 }

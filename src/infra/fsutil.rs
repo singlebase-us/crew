@@ -246,35 +246,71 @@ impl StaffLock {
             .open(&path)
             .map_err(|e| Error::io("open lock file", &path, e, hint_permission(paths.dir())))?;
 
-        let deadline = Instant::now() + timeout;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(StaffLock { file, path }),
-                Err(TryLockError::WouldBlock) => {}
-                Err(TryLockError::Error(e)) => {
-                    return Err(Error::io("lock", &path, e, hint_permission(paths.dir())));
-                }
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(Error::busy(
-                    format!(
-                        "timed out after {:.1}s waiting for lock {}: another crew process is writing staff {staff}",
-                        timeout.as_secs_f64(),
-                        path.display()
-                    ),
-                    format!(
-                        "retry later; if no other crew process is running, use fuser {} to see who holds the lock",
-                        path.display()
-                    ),
-                ));
-            }
-            std::thread::sleep(LOCK_RETRY.min(deadline - now));
-        }
+        let what = format!("staff {staff}");
+        lock_until(&file, &path, timeout, &what, paths.dir())?;
+        Ok(StaffLock { file, path })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// 每 100ms 试一次 `file.try_lock()`，超过 `timeout` 返回 `Busy`；`what` 写进报错（「谁在写什么」）。
+fn lock_until(file: &File, path: &Path, timeout: Duration, what: &str, dir: &Path) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(e)) => {
+                return Err(Error::io("lock", path, e, hint_permission(dir)));
+            }
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(Error::busy(
+                format!(
+                    "timed out after {:.1}s waiting for lock {}: another crew process is writing {what}",
+                    timeout.as_secs_f64(),
+                    path.display()
+                ),
+                format!(
+                    "retry later; if no other crew process is running, use fuser {} to see who holds the lock",
+                    path.display()
+                ),
+            ));
+        }
+        std::thread::sleep(LOCK_RETRY.min(deadline - now));
+    }
+}
+
+/// 缓存目录里的排他锁（例如 Commander 预渲染的 `prompts/.lock`）：语义同 [`StaffLock`]，
+/// 锁文件不存在就创建，父目录必须已存在。
+#[derive(Debug)]
+pub struct FileLock {
+    file: File,
+}
+
+impl FileLock {
+    /// 最多等 [`LOCK_TIMEOUT`]；`what` 是被保护的东西，写进超时报错。
+    pub fn acquire(path: &Path, what: &str) -> Result<Self> {
+        let dir = path.parent().unwrap_or(path);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map_err(|e| Error::io("open lock file", path, e, hint_permission(dir)))?;
+        lock_until(&file, path, LOCK_TIMEOUT, what, dir)?;
+        Ok(FileLock { file })
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 

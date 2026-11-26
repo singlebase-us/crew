@@ -459,6 +459,21 @@ fn commander_pi_loads_embedded_commander_extension() {
     assert!(brief.contains("\n## 铁律\n"), "{brief}");
 }
 
+/// claude / codex 的 Commander 不写 pi 扩展；预渲染的提示照写（PLAN §4.20 第三步：任何 agent 的
+/// `crew run` 都刷新，直接 `pi --commander` 读的是同一份）。
+fn assert_no_commander_extension(sb: &Sandbox) {
+    for name in ["index.ts", "commander.ts"] {
+        assert!(!commander_dir(sb).join(name).exists(), "{name}");
+    }
+    assert!(
+        commander_dir(sb)
+            .join("prompts")
+            .join("fe-dev")
+            .join("_.md")
+            .is_file()
+    );
+}
+
 #[test]
 fn commander_role_leaves_claude_and_codex_argv_unchanged() {
     let sb = commander_sandbox("claude");
@@ -468,7 +483,7 @@ fn commander_role_leaves_claude_and_codex_argv_unchanged() {
     let id = session_of(&calls[1]);
     let system = commander_system_prompt(&sb);
     assert_eq!(calls, [ls_call(), expected_claude_with(&sb, &id, &system)]);
-    assert!(!commander_dir(&sb).exists());
+    assert_no_commander_extension(&sb);
 
     let sb = commander_sandbox("codex");
     crew(&sb, &[]).assert_code(0);
@@ -477,7 +492,7 @@ fn commander_role_leaves_claude_and_codex_argv_unchanged() {
         hc_calls(&sb),
         [ls_call(), expected_codex_with(&sb, &system)]
     );
-    assert!(!commander_dir(&sb).exists());
+    assert_no_commander_extension(&sb);
 }
 
 fn claude_plugin(sb: &Sandbox) -> PathBuf {

@@ -43,6 +43,24 @@ const WRITE_APIS: &[&str] = &[
 /// 外壳（CLI、MCP、serve）：只解析参数 → 调库 → 序列化，不拿 `StaffLock`，锁由库的写入函数自己拿。
 const SHELLS: &[&str] = &["main.rs", "cli/", "mcp/", "serve/"];
 
+/// 写 Commander 数据（记忆、档案）的库函数：外壳里调用了它们的文件，
+/// 必须同时调用 [`COMMANDER_REFRESH`]，否则直接 `pi --commander` 读到的预渲染提示会漏更新（PLAN §4.20 第三步）。
+const COMMANDER_WRITES: &[&str] = &[
+    "memory::add(",
+    "update_if(",
+    "memory::retire(",
+    "retire_if(",
+    "memlog::undo(",
+    "save_profile_md(",
+    "manage::edit_profile(",
+    "hire_checked(",
+    "manage::archive(",
+    "hire::hire(",
+    "hire::hire_from(",
+];
+const COMMANDER_REFRESH: &str = "commander_prompt::refresh(";
+const COMMANDER_WRITE_SCOPE: &[&str] = &["cli/", "mcp/", "serve/"];
+
 /// agent 参数名只能出现在这里。
 const AGENT_HOME: &str = "agent/";
 
@@ -387,6 +405,21 @@ fn staff_lock_in_shells(sources: &[Source]) -> Vec<String> {
     violations(sources, &["StaffLock"], |rel| {
         !SHELLS.iter().any(|shell| rel.starts_with(shell))
     })
+}
+
+/// 调了 [`COMMANDER_WRITES`] 却没调 [`COMMANDER_REFRESH`] 的文件，格式 `文件: 写函数`。
+fn writes_without_refresh(sources: &[Source]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|s| COMMANDER_WRITE_SCOPE.iter().any(|p| s.rel.starts_with(p)))
+        .filter(|s| !s.prod.contains(COMMANDER_REFRESH))
+        .filter_map(|s| {
+            COMMANDER_WRITES
+                .iter()
+                .find(|w| s.prod.contains(**w))
+                .map(|w| format!("src/{}: {w}", s.rel))
+        })
+        .collect()
 }
 
 fn agent_args_outside_agent(sources: &[Source]) -> Vec<String> {
@@ -775,6 +808,40 @@ fn shells_do_not_take_staff_lock() {
         found.is_empty(),
         "外壳里出现 StaffLock：拿锁属于库的写入函数（例如 handoff::save），外壳只调用它：\n{}",
         found.join("\n")
+    );
+}
+
+#[test]
+fn commander_data_writes_refresh_prompt_cache() {
+    let found = writes_without_refresh(&sources());
+    assert!(
+        found.is_empty(),
+        "写了 Commander 数据却没调 {COMMANDER_REFRESH}（PLAN §4.20 第三步）：\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn refresh_rule_flags_writes_without_refresh() {
+    let sample = Source::new;
+    let sources = [
+        sample("cli/mem.rs", "fn a() { memory::add(h, s, w, n, &[]); }\n"),
+        sample(
+            "serve/staff_api.rs",
+            "fn a() { memory::retire_if(h, n, a, i, b); commander_prompt::refresh(h, n); }\n",
+        ),
+        sample(
+            "memory/mod.rs",
+            "fn a() { memory::add(h, s, w, n, &[]); }\n",
+        ),
+        sample(
+            "mcp/tools.rs",
+            "fn ok() {}\n#[cfg(test)]\nmod tests {\n fn t() { memory::add(h, s, w, n, &[]); }\n}\n",
+        ),
+    ];
+    assert_eq!(
+        writes_without_refresh(&sources),
+        ["src/cli/mem.rs: memory::add("]
     );
 }
 

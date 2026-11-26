@@ -10,6 +10,7 @@
 use crate::error::{Error, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::CrewHome;
+use crate::launch::commander_prompt;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -75,6 +76,8 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
         caller.as_deref(),
         &live,
     );
+    // 只提示、不重渲染：brief 是只读命令，状态栏每回合都在调它（PLAN §4.20 第三步）。
+    notes.extend(commander_prompt::stale_note(home));
     Ok(Report { brief, notes })
 }
 

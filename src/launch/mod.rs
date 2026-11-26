@@ -2,6 +2,7 @@
 
 pub mod accept;
 pub mod cmdline;
+pub mod commander_prompt;
 pub mod exec;
 pub mod naming;
 pub mod prompt;

@@ -1028,3 +1028,25 @@ fn render_wikilink_points_to_staff() {
     );
     assert_eq!(html.matches("<a ").count(), 2, "{html}");
 }
+
+#[test]
+fn serve_memory_add_rerenders_commander_prompt() {
+    let sb = sandbox();
+    let profile = GLOBAL.replace(
+        "scope = \"global\"",
+        "role = \"commander\"\nscope = \"global\"",
+    );
+    sb.write_crew_file("staff/glob/profile.toml", &profile);
+    let serve = Serve::start(&sb);
+    ok(
+        serve.write(
+            "POST",
+            "/api/staff/glob/memory",
+            &json!({ "title": "网页加的一条", "text": "网页加的一条的正文" }),
+            None,
+        ),
+        201,
+    );
+    let text = read(&sb, "cache/pi-commander/prompts/glob/_.md").expect("预渲染的 _.md");
+    assert!(text.contains("网页加的一条"), "{text}");
+}

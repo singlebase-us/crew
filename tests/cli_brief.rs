@@ -303,3 +303,29 @@ fn brief_filters_by_parent_and_lists_live_terminals_once() {
         ]
     );
 }
+
+#[test]
+fn brief_warns_when_commander_prompt_is_stale() {
+    let sb = sandbox();
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.run(&["prompt", "--write"]).assert_code(0);
+    let before = sb.run(&["brief", "--json"]);
+    before.assert_code(0);
+    assert!(!before.stderr.contains("stale"), "{}", before.stderr);
+
+    let profile_md = sb.write_crew_file("staff/boss/PROFILE.md", "# boss\n");
+    let out = sb.run(&["brief", "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json(), before.json(), "--json 结构不变");
+    assert!(
+        out.stderr.contains(&format!(
+            "crew: the pre-rendered Commander prompt is stale ({} appeared)\nhint: run crew prompt --write, then /reload in pi\n",
+            profile_md.display()
+        )),
+        "{}",
+        out.stderr
+    );
+}
