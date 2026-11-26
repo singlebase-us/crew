@@ -281,27 +281,20 @@ fn reports_credentials_in_profile_md_and_memory_without_echo() {
     assert!(!out.stderr.contains(mem_secret), "{}", out.stderr);
 }
 
+/// 取消交接（PLAN §4.22）后残留的 `handoffs/`：crew 不读，lint 不报错也不提示。
 #[test]
-fn reports_handoff_missing_header_and_credential() {
-    let secret = "sk-FAKEhandoffsecret00001";
+fn residual_handoffs_dir_is_ignored() {
     let sb = Sandbox::new();
     sb.add_staff("fe-dev", GLOBAL);
-    let key = crew::infra::project::project_key(sb.repo());
     sb.write_crew_file(
-        format!("staff/fe-dev/handoffs/{key}.md"),
-        &format!("上次做到这里 {secret}\n"),
+        "staff/fe-dev/handoffs/x.md",
+        "上次做到这里 sk-FAKEhandoffsecret00001\n",
     );
 
     let out = sb.run(&["lint"]);
-    out.assert_refused_with_hint();
-    let rel = format!("staff/fe-dev/handoffs/{key}.md");
-    assert!(out.stderr.contains(&rel), "{}", out.stderr);
-    assert!(
-        out.stderr.contains("missing the project path header"),
-        "{}",
-        out.stderr
-    );
-    assert!(!out.stderr.contains(secret), "{}", out.stderr);
+    out.assert_code(0);
+    assert!(!out.stdout.contains("handoffs"), "{}", out.stdout);
+    assert!(!out.stderr.contains("handoffs"), "{}", out.stderr);
 }
 
 #[test]

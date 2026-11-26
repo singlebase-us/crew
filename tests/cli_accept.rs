@@ -1,4 +1,4 @@
-//! `crew accept`（PLAN §4.21）：解析报告首部、从 `## 交接` 存交接、给终端打验收 label，不 kill。
+//! `crew accept`（PLAN §4.21、§4.22）：解析报告首部、给终端打验收 label，不写文件、不 kill。
 //! 终端信息由假 hc 的 `get`（`FAKE_HC_GET_DIR`）提供，调用记录在 `FAKE_HC_LOG`。
 
 mod common;
@@ -8,22 +8,17 @@ use std::path::{Path, PathBuf};
 
 const PROFILE: &str = "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n";
 
-const PASS_REPORT: &str =
-    "# 报告\n\n结论: PASS\n未验证项: 无\n\n## 改动\n- a.rs\n\n## 交接\n做完 A，剩 B。\n";
+const PASS_REPORT: &str = "# 报告\n\n结论: PASS\n未验证项: 无\n\n## 改动\n- a.rs\n";
 
 fn setup() -> Sandbox {
     let mut sb = Sandbox::new();
     sb.add_staff("fe-dev", PROFILE);
-    let key = key_of(&sb);
+    let key = crew::infra::project::project_key(sb.repo());
     terminal(
         &mut sb,
         serde_json::json!({ "crew": "1", "crew.staff": "fe-dev", "crew.project": key }),
     );
     sb
-}
-
-fn key_of(sb: &Sandbox) -> String {
-    crew::infra::project::project_key(sb.repo())
 }
 
 /// 假 hc 的 `get t7`：cwd 是沙箱仓库，label 由调用方给。
@@ -46,10 +41,22 @@ fn report(sb: &Sandbox, text: &str) -> PathBuf {
     path
 }
 
-fn handoff_path(sb: &Sandbox) -> PathBuf {
-    sb.crew_home()
-        .join("staff/fe-dev/handoffs")
-        .join(format!("{}.md", key_of(sb)))
+/// `CREW_HOME` 下全部文件（相对路径，排序）：验收前后相同，说明 crew 什么都没写。
+fn crew_files(sb: &Sandbox) -> Vec<PathBuf> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                out.push(path.strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(sb.crew_home(), sb.crew_home(), &mut out);
+    out.sort();
+    out
 }
 
 fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
@@ -105,16 +112,14 @@ fn assert_get_then_label(sb: &Sandbox, report: &Path, verdict: &str) -> String {
 }
 
 #[test]
-fn accept_pass_saves_handoff_and_labels_without_kill() {
+fn accept_pass_labels_without_kill() {
     let sb = setup();
     let report = report(&sb, PASS_REPORT);
+    let before = crew_files(&sb);
     let out = accept(&sb, &report, false);
     out.assert_code(0);
     assert!(
-        out.stdout.starts_with(&format!(
-            "accepted t7 (staff fe-dev, project {}): PASS\n",
-            key_of(&sb)
-        )),
+        out.stdout.starts_with("accepted t7 (staff fe-dev): PASS\n"),
         "{}",
         out.stdout
     );
@@ -124,10 +129,7 @@ fn accept_pass_saves_handoff_and_labels_without_kill() {
         out.stdout
     );
     assert!(!out.stdout.contains("NOT PASS"), "{}", out.stdout);
-
-    let text = std::fs::read_to_string(handoff_path(&sb)).unwrap();
-    assert!(text.ends_with("做完 A，剩 B。\n"), "{text}");
-    assert!(!text.contains("a.rs"), "只取 ## 交接 节：{text}");
+    assert_eq!(crew_files(&sb), before, "crew accept 不写 CREW_HOME");
     // 只有 get 和 label，没有 kill / rm。
     assert_get_then_label(&sb, &report, "PASS");
 }
@@ -140,13 +142,11 @@ fn accept_json_structure() {
     out.assert_code(0);
     let v = out.json();
     let at = assert_get_then_label(&sb, &report, "PASS");
-    let handoff = handoff_path(&sb).display().to_string();
     assert_eq!(
         v,
         serde_json::json!({
             "address": "t7",
             "staff": "fe-dev",
-            "project": key_of(&sb),
             "cwd": sb.repo().display().to_string(),
             "report": report.display().to_string(),
             "declared": "PASS",
@@ -159,15 +159,6 @@ fn accept_json_structure() {
                 "crew.verdict": "PASS",
                 "crew.accepted_at": at,
             },
-            "handoff": {
-                "project": key_of(&sb),
-                "path": handoff,
-                "prev": null,
-                "chars": 9,
-                "written": true,
-                "cleared": false,
-                "rotated": false,
-            },
         })
     );
 }
@@ -177,7 +168,7 @@ fn accept_pass_with_unverified_downgraded_to_issues() {
     let sb = setup();
     let report = report(
         &sb,
-        "结论: PASS\n未验证项:\n- 真机走查\n- 原生 Windows\n\n## 交接\n等真机。\n",
+        "结论: PASS\n未验证项:\n- 真机走查\n- 原生 Windows\n\n## 改动\n等真机。\n",
     );
     let out = accept(&sb, &report, false);
     out.assert_refused_with_hint();
@@ -199,12 +190,7 @@ fn accept_pass_with_unverified_downgraded_to_issues() {
         "{}",
         out.stderr
     );
-    // 交接和 label 照样写了，实例不动。
-    assert!(
-        std::fs::read_to_string(handoff_path(&sb))
-            .unwrap()
-            .contains("等真机。")
-    );
+    // label 照样打了，实例不动。
     assert_get_then_label(&sb, &report, "ISSUES");
 
     let out = accept(&sb, &report, true);
@@ -217,13 +203,12 @@ fn accept_pass_with_unverified_downgraded_to_issues() {
         v["unverified"],
         serde_json::json!(["真机走查", "原生 Windows"])
     );
-    assert_eq!(v["handoff"]["rotated"], true);
 }
 
 #[test]
 fn accept_bad_header_refused_before_anything() {
     let sb = setup();
-    let report = report(&sb, "# 报告\n\n## 结论\nPASS\n\n## 交接\n做完。\n");
+    let report = report(&sb, "# 报告\n\n## 结论\nPASS\n\n## 改动\n做完。\n");
     let out = accept(&sb, &report, false);
     out.assert_refused_with_hint();
     assert!(
@@ -237,34 +222,6 @@ fn accept_bad_header_refused_before_anything() {
         out.stderr
     );
     assert_eq!(out.stdout, "");
-    assert!(!handoff_path(&sb).exists());
-    assert_eq!(hc_calls(&sb), Vec::<Vec<String>>::new());
-}
-
-#[test]
-fn accept_without_handoff_section_refused() {
-    let sb = setup();
-    // 没有任何二级标题时 crew handoff 会取全文；crew accept 要求显式的 ## 交接 节。
-    for text in [
-        "结论: PASS\n未验证项: 无\n\n## 改动\n- a.rs\n",
-        "结论: PASS\n未验证项: 无\n\n全文都是正文。\n",
-        "结论: PASS\n未验证项: 无\n\n```md\n## 交接\n围栏里的不算\n```\n",
-    ] {
-        let report = report(&sb, text);
-        let out = accept(&sb, &report, false);
-        out.assert_refused_with_hint();
-        assert!(
-            out.stderr.contains("the report has no ## 交接 section"),
-            "{text}: {}",
-            out.stderr
-        );
-        assert!(
-            out.stderr.contains("write - none under it"),
-            "{}",
-            out.stderr
-        );
-    }
-    assert!(!handoff_path(&sb).exists());
     assert_eq!(hc_calls(&sb), Vec::<Vec<String>>::new());
 }
 
@@ -280,46 +237,36 @@ fn accept_missing_staff_label_refused() {
         "{}",
         out.stderr
     );
-    assert!(!handoff_path(&sb).exists());
+    assert!(
+        out.stderr
+            .contains("label it by hand with hc label <address> crew.staff=<name>"),
+        "{}",
+        out.stderr
+    );
     assert_eq!(hc_calls(&sb), [["get", "t7", "--json"]]);
 
     // hc 根本不认识这个地址：外部命令失败，退出码 3。
     let out = sb.run(&["accept", "t99", "--report", report.to_str().unwrap()]);
     out.assert_code(3);
-    assert!(!handoff_path(&sb).exists());
 }
 
 #[test]
-fn accept_project_label_mismatch_refused() {
-    let mut sb = setup();
-    terminal(
-        &mut sb,
-        serde_json::json!({ "crew.staff": "fe-dev", "crew.project": "other-key" }),
-    );
-    let report = report(&sb, PASS_REPORT);
-    let out = accept(&sb, &report, false);
-    out.assert_refused_with_hint();
-    assert!(
-        out.stderr.contains("was started for project other-key"),
-        "{}",
-        out.stderr
-    );
-    assert!(!handoff_path(&sb).exists());
-}
-
-#[test]
-fn accept_label_failure_reports_saved_handoff() {
+fn accept_label_failure_exits_3_and_rerun_succeeds() {
     let mut sb = setup();
     sb.set_env("FAKE_HC_EXIT", "1");
     sb.set_env("FAKE_HC_EXIT_ON", "label");
     let report = report(&sb, PASS_REPORT);
+    let before = crew_files(&sb);
     let out = accept(&sb, &report, false);
     out.assert_code(3);
     assert!(
-        out.stderr
-            .contains("the handoff for staff fe-dev was saved, but labeling terminal t7 failed"),
+        out.stderr.contains("labeling terminal t7 failed"),
         "{}",
         out.stderr
     );
-    assert!(handoff_path(&sb).is_file());
+    assert_eq!(crew_files(&sb), before);
+
+    // crew 自己什么都没写：hc 恢复后直接重跑即可。
+    sb.set_env("FAKE_HC_EXIT", "");
+    accept(&sb, &report, false).assert_code(0);
 }

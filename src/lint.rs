@@ -7,12 +7,10 @@ use crate::config::Config;
 use crate::config::mcp::{self as mcpconf, ServerDef};
 use crate::config::skills::{self, Resolver, SKILL_FILE, is_valid_skill_name};
 use crate::error::{Error, Result};
-use crate::handoff;
-use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project;
 use crate::infra::secrets;
-use crate::launch::{accept, commander_prompt};
+use crate::launch::commander_prompt;
 use crate::memory::{self, INJECT_MAX_CHARS, MAX_ENTRIES, Memory, similar};
 use crate::staff::profile::Profile;
 use serde::Serialize;
@@ -85,13 +83,8 @@ pub fn hints(home: &CrewHome) -> Result<Vec<Hint>> {
             continue;
         };
         memory_hints(home, &staff, &mut hints);
-        branch_hints(home, &staff, &mut hints);
     }
     commander_prompt_hint(home, &mut hints);
-    // hc 不可用（没装、core 没起）时跳过：这只是提示，不能让 lint 因为 hc 失败。
-    if let Ok(instances) = live_instances(home) {
-        acceptance_hints(home, &instances, &mut hints);
-    }
     Ok(hints)
 }
 
@@ -102,118 +95,6 @@ fn commander_prompt_hint(home: &CrewHome, out: &mut Vec<Hint>) {
             relative(home, &commander_prompt::index_path(home)),
             message,
             commander_prompt::STALE_HINT,
-        ));
-    }
-}
-
-/// 交接里提到的分支已经不在项目仓库里（多半已合并删除），交接可能还指着旧分支。
-fn branch_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
-    let Ok(entries) = std::fs::read_dir(home.staff(staff).handoffs_dir()) else {
-        return;
-    };
-    let mut files: Vec<_> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(".md") && !n.ends_with(".prev.md"))
-        })
-        .collect();
-    files.sort();
-    for path in files {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Some(root) = handoff::header_root(&text) else {
-            continue;
-        };
-        let names = handoff::mentioned_branches(&text);
-        if names.is_empty() {
-            continue;
-        }
-        let Ok(Some(existing)) = project::branches(&root) else {
-            continue;
-        };
-        for name in names.iter().filter(|n| !existing.contains(*n)) {
-            out.push(Hint::new(
-                relative(home, &path),
-                format!(
-                    "the handoff mentions branch {name}, which no longer exists in {}",
-                    root.display()
-                ),
-                format!(
-                    "if the branch was merged or dropped, update the handoff with crew handoff {staff} --cwd {} --from <file>",
-                    root.display()
-                ),
-            ));
-        }
-    }
-}
-
-/// 本机在岗、属于这个数据目录（[`TerminalInfo::belongs_to`]）的 crew 实例及其 label
-/// （`hc ls` 不带 label，逐个 `hc get`）。
-fn live_instances(home: &CrewHome) -> Result<Vec<TerminalInfo>> {
-    let list = hc::list_crew_instances()?;
-    let terminals = list
-        .get("terminals")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    Ok(terminals
-        .iter()
-        .filter_map(|t| t.get("address").and_then(serde_json::Value::as_str))
-        .filter(|a| !hc::is_remote_address(a))
-        .filter_map(|a| hc::get_terminal(a).ok())
-        .filter(|info| info.belongs_to(home))
-        .collect())
-}
-
-/// 在岗实例有 `crew.accepted_at`，但对应项目的交接文件不存在或早于这个时间：验收时没存下交接
-/// （手工打的 label、交接之后被删或被旧内容覆盖）。验收报告的交接本来就是 `- 无` 时不算。
-fn acceptance_hints(home: &CrewHome, instances: &[TerminalInfo], out: &mut Vec<Hint>) {
-    for info in instances {
-        let (Some(staff), Some(key), Some(at)) = (
-            info.label(accept::STAFF_LABEL),
-            info.label(accept::PROJECT_LABEL),
-            info.label(accept::ACCEPTED_AT_LABEL),
-        ) else {
-            continue;
-        };
-        let Ok(staff) = StaffName::parse(staff) else {
-            continue;
-        };
-        let Some(accepted) = accept::parse_accepted_at(at) else {
-            continue;
-        };
-        let Ok(path) = home.staff(&staff).handoff(key) else {
-            continue;
-        };
-        let report = info.label(accept::REPORT_LABEL).filter(|r| !r.is_empty());
-        let saved = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .map(|modified| chrono::DateTime::<chrono::Utc>::from(modified) >= accepted);
-        let cleared_on_purpose = || {
-            report
-                .and_then(|r| std::fs::read_to_string(r).ok())
-                .and_then(|text| handoff::prepare(&text).ok())
-                .is_some_and(|prepared| prepared.is_clear())
-        };
-        match saved {
-            Ok(true) => continue,
-            Err(_) if cleared_on_purpose() => continue,
-            _ => {}
-        }
-        let address = &info.address;
-        let redo = match report {
-            Some(report) => format!("crew accept {address} --report {report}"),
-            None => format!("crew accept {address} --report <report>"),
-        };
-        out.push(Hint::new(
-            relative(home, &path),
-            format!(
-                "instance {address} of staff {staff} was accepted at {at}, but no handoff was saved for project {key} since then"
-            ),
-            format!("save the handoff from the report with {redo} before the instance is killed"),
         ));
     }
 }
@@ -500,7 +381,6 @@ fn check_staff(
     check_private_skill_names(home, paths, findings);
     check_extra_file(home, &paths.profile_md(), findings);
     check_memory(home, paths, findings);
-    check_handoffs(home, paths, findings);
 }
 
 fn check_private_skill_names(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>) {
@@ -590,71 +470,6 @@ fn check_memory(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>
     }
 }
 
-fn check_handoffs(home: &CrewHome, paths: &StaffPaths, findings: &mut Vec<Finding>) {
-    let dir = paths.handoffs_dir();
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-        Err(e) => {
-            findings.push(Finding::from_error(
-                relative(home, &dir),
-                &Error::io(
-                    "read",
-                    &dir,
-                    e,
-                    "check permissions on the handoffs directory",
-                ),
-            ));
-            return;
-        }
-    };
-
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                findings.push(Finding::from_error(
-                    relative(home, &dir),
-                    &Error::io(
-                        "read",
-                        &dir,
-                        e,
-                        "check permissions on the handoffs directory",
-                    ),
-                ));
-                continue;
-            }
-        };
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "md") && path.is_file() {
-            files.push(path);
-        }
-    }
-    files.sort();
-
-    for path in files {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) => {
-                findings.push(Finding::from_error(
-                    relative(home, &path),
-                    &Error::io("read", &path, e, "check permissions on the handoff file"),
-                ));
-                continue;
-            }
-        };
-        scan_credentials(home, &path, &text, findings);
-        if !has_project_header(&text) {
-            findings.push(Finding::new(
-                relative(home, &path),
-                "handoff file is missing the project path header",
-                "the first line should be <!-- crew:project <absolute path> -->; write it again with crew handoff",
-            ));
-        }
-    }
-}
-
 fn scan_credentials(home: &CrewHome, path: &Path, text: &str, findings: &mut Vec<Finding>) {
     for hit in secrets::scan(text) {
         findings.push(Finding::new(
@@ -663,15 +478,6 @@ fn scan_credentials(home: &CrewHome, path: &Path, text: &str, findings: &mut Vec
             "remove the secret and write again; record only how to obtain a secret, never put it into crew data files",
         ));
     }
-}
-
-fn has_project_header(text: &str) -> bool {
-    let first = text.lines().next().unwrap_or("").trim_end_matches('\r');
-    first
-        .strip_prefix("<!-- crew:project ")
-        .and_then(|rest| rest.strip_suffix(" -->"))
-        .map(str::trim)
-        .is_some_and(|path| !path.is_empty() && Path::new(path).is_absolute())
 }
 
 /// worktree 里的条目挪到主仓库根：同一个 id 改 project，不用重新 add。
@@ -705,17 +511,5 @@ mod tests {
             "{hint}"
         );
         assert!(!hint.contains("add <text>"), "不要再让人重新 add：{hint}");
-    }
-
-    #[test]
-    fn project_header_requires_absolute_path() {
-        let app = crate::testutil::native_str("/home/u/app");
-        assert!(has_project_header(&format!(
-            "<!-- crew:project {app} -->\n\nbody\n"
-        )));
-        assert!(!has_project_header("body only\n"));
-        assert!(!has_project_header("<!-- crew:project relative/path -->\n"));
-        assert!(!has_project_header("<!-- crew:project /home/u/app\n"));
-        assert!(has_project_header(&format!("<!-- crew:project {app} -->")));
     }
 }

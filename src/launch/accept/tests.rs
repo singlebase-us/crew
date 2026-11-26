@@ -49,16 +49,6 @@ fn target_with_bad_staff_name_or_no_cwd_errors() {
 }
 
 #[test]
-fn check_report_requires_handoff_section() {
-    let path = Path::new("/r.md");
-    let ok = check_report("结论: PASS\n未验证项: 无\n\n## 交接\n- 无\n", path).unwrap();
-    assert!(ok.is_pass());
-    let err = check_report("结论: PASS\n未验证项: 无\n\n正文。\n", path).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Invalid);
-    assert!(err.to_string().starts_with("/r.md: "), "{err}");
-}
-
-#[test]
 fn accepted_at_is_rfc3339_to_the_second() {
     let now = now_rfc3339();
     let parsed = parse_accepted_at(&now).unwrap();
