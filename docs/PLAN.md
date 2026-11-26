@@ -1607,7 +1607,7 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 - 进程重启后只读尾部 2 MiB，连线次数是「最近一段」而不是全量（用户 2026-11-25 接受，界面明示「最近」）。
 - 性能数字是估算，第二期验收时在 verify-crew 报告里贴 `curl -w '%{time_total}'` 的实测值。
 
-### 4.18 RG：报告首部与验收门禁（Kanzo crew-v2#193）
+### 4.18 RG：报告首部与验收门禁
 
 员工报 PASS 后真实链路不通、或写着「真机未验证」仍报 PASS，所以报告开头固定两个字段，未验证项非空就不算 PASS。这次只定格式和解析函数，不接 CLI；`crew accept`（#195）以后用它。
 
