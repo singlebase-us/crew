@@ -38,7 +38,7 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
     }
     for entry in &report.entries {
         if let Some(error) = &entry.error
-            && (opts.acts() || entry.status == Status::NoSession)
+            && (opts.acts() || matches!(entry.status, Status::NoSession | Status::ProjectChanged))
         {
             eprintln!("crew: {} ({}): {error}", entry.instance, entry.address);
         }
@@ -88,6 +88,7 @@ fn status_name(status: Status) -> &'static str {
         Status::Ready => "ready",
         Status::Live => "live",
         Status::NoSession => "no_session",
+        Status::ProjectChanged => "project_changed",
         Status::Started => "started",
         Status::Failed => "failed",
     }

@@ -47,6 +47,9 @@ pub struct Request {
     /// `crew revive`（PLAN §4.15）：接回这个会话。有值时是派活模式（`task` 必须为 `None`），
     /// 首条消息是固定的 [`REVIVE_MESSAGE`]。
     pub resume: Option<Session>,
+    /// 另加的 hc label（`key`, `value`），排在 crew 自己的 `crew` / `crew.staff` / `crew.project` /
+    /// `crew.session` 之后；`crew revive` 用它把旧终端上 Commander 打的 label 带过去（PLAN §4.15）。
+    pub labels: Vec<(String, String)>,
 }
 
 /// `crew revive` 上岗的首条消息（PLAN §4.15）。
@@ -528,6 +531,7 @@ pub fn plan(
         if let Some(id) = &session_id {
             labels.push((SESSION_LABEL.to_owned(), id.clone()));
         }
+        labels.extend(req.labels.iter().cloned());
         Dispatch {
             name: instance.clone(),
             cwd: project.cwd().to_path_buf(),

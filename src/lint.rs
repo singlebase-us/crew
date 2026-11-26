@@ -88,7 +88,7 @@ pub fn hints(home: &CrewHome) -> Result<Vec<Hint>> {
         branch_hints(home, &staff, &mut hints);
     }
     // hc 不可用（没装、core 没起）时跳过：这只是提示，不能让 lint 因为 hc 失败。
-    if let Ok(instances) = live_instances() {
+    if let Ok(instances) = live_instances(home) {
         acceptance_hints(home, &instances, &mut hints);
     }
     Ok(hints)
@@ -138,8 +138,9 @@ fn branch_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
     }
 }
 
-/// 本机在岗的 crew 实例及其 label（`hc ls` 不带 label，逐个 `hc get`）。
-fn live_instances() -> Result<Vec<TerminalInfo>> {
+/// 本机在岗、属于这个数据目录（[`TerminalInfo::belongs_to`]）的 crew 实例及其 label
+/// （`hc ls` 不带 label，逐个 `hc get`）。
+fn live_instances(home: &CrewHome) -> Result<Vec<TerminalInfo>> {
     let list = hc::list_crew_instances()?;
     let terminals = list
         .get("terminals")
@@ -151,6 +152,7 @@ fn live_instances() -> Result<Vec<TerminalInfo>> {
         .filter_map(|t| t.get("address").and_then(serde_json::Value::as_str))
         .filter(|a| !hc::is_remote_address(a))
         .filter_map(|a| hc::get_terminal(a).ok())
+        .filter(|info| info.belongs_to(home))
         .collect())
 }
 

@@ -1109,22 +1109,23 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 2. **判定**每个候选的状态：
    - `live`：hc 里已有同名在线终端，跳过（`crew: <实例> is already running (hc has a live terminal with this name), skipping` + `hint: look at it with hc read <实例>`）；
    - `no_session`：pi、claude 没有会话 ID 或会话文件不存在 → 不能恢复（`the session file <会话 ID> for <agent> does not exist, so it cannot be resumed` 或 `the old terminal has no session ID (it most likely started before crew revive existed), so it cannot be resumed` + `hint: start a new one with crew run <员工> --cwd <cwd> --name <实例>`）；
+   - `project_changed`：旧终端有 `crew.project`，但按原 cwd 现在算出的 project key 和它不同（例如 worktree 删掉后 agent 的 shell 把它重建成空目录，「不在 git 仓库里就用目录本身」算出另一个 key）→ 不接回，否则系统提示、记忆注入、MCP 记忆写入都会对到错的项目（`its cwd <cwd> now belongs to project <新 key>, but the old terminal ran in project <旧 key> (...), so it is not resumed there` + `hint: start it in a directory of project <旧 key> with crew run <员工> --cwd <directory> --task <旧终端的 crew.task，没有时 <original task file>> --name <实例>`）。旧终端没有 `crew.project`、或 cwd 识别失败（目录不存在由 `run::plan` 拒绝）时不做这一判定。判定在 `live` 之后、找会话之前；
    - `ready`：可以恢复；codex 找不到会话文件时也是 `ready`，`session` 为 `null`、`resume` 为 `last`。
-3. **不带 `--all`、也不带名字**：只列出，什么都不启动，按实例名排序。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。只列出时总是 exit 0，`no_session` 的提示写 stderr（第 6 条的失败退出码只在真正上岗时适用）。
+3. **不带 `--all`、也不带名字**：只列出，什么都不启动，按实例名排序。人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`；`--json` 见下。只列出时总是 exit 0，`no_session`、`project_changed` 的提示写 stderr（第 6 条的失败退出码只在真正上岗时适用）。
 4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗；名字（实例名或旧地址）不在候选里时 exit 1 并提示 `crew revive` 查看可恢复的列表。上岗走 `crew run` 的同一套 `run::plan`：员工、cwd 取原终端的，实例名用原名（显式 `--name`），系统提示**重新生成**（当前档案、记忆、交接；回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明：
 
    > 机器或 WSL 重启后恢复上岗（crew revive）：接着之前的任务做。先 git status 看进度，回报地址以系统提示里的为准。
 
-   argv 在 §3.4 的基础上把会话参数换成恢复参数（上表），新终端照常打 `crew`、`crew.staff`、`crew.project` label，会话 ID 已知时再打 `crew.session=<id>`（codex 找到的 ID 也打，下次 revive 直接用）。
+   argv 在 §3.4 的基础上把会话参数换成恢复参数（上表），新终端照常打 `crew`、`crew.staff`、`crew.project` label，会话 ID 已知时再打 `crew.session=<id>`（codex 找到的 ID 也打，下次 revive 直接用）。之后（`Request.labels`，同在 `hc run` 的 `--label` 里，`--dry-run` 可见）带上旧终端其余 `crew.` 前缀、值为字符串的 label，按键排序：Commander 打的 `crew.task` / `crew.report` / `crew.branch`、`crew accept` 打的 `crew.verdict` / `crew.accepted_at`（§4.21）都在内；不带的是 crew run 自己重新打的 `crew`、`crew.staff`、`crew.project`、`crew.session`，以及 `crew.revived`、非 `crew.` 前缀的 label（`revive::carried_labels`）。
 5. **防重复**：上岗成功后 `hc label <旧地址> crew.revived=<新地址>`。不 `hc rm` 旧终端：保留屏幕快照，出问题时还能看。打 label 失败只警告（新员工已经在岗；下次 revive 会因同名在线而跳过它）。
-6. 一个候选失败（`no_session`、plan 拒绝、hc 失败）不影响其他候选；最后有任何失败 exit 1（hc 失败时 exit 3）。`live` 跳过不算失败。`--dry-run`：照常发现和判定，打印每个候选的 `hc run` argv（同 `crew run --dry-run`），不启动、不打 label。
+6. 一个候选失败（`no_session`、`project_changed`、plan 拒绝、hc 失败）不影响其他候选；最后有任何失败 exit 1（hc 失败时 exit 3）。`live` 跳过不算失败。`--dry-run`：照常发现和判定，打印每个候选的 `hc run` argv（同 `crew run --dry-run`），不启动、不打 label。
 
 `--json`（列出与上岗共用一个结构，结构变化视为接口变更）：
 
 ```json
 {"terminals": [{"address": "t10n", "instance": "scout-gui", "staff": "scout", "agent": "pi",
   "cwd": "/home/u/repo", "session": "<id 或 null>", "resume": "id|last|null",
-  "status": "ready|live|no_session|started|failed",
+  "status": "ready|live|no_session|project_changed|started|failed",
   "new_address": "t12 或 null", "error": "失败原因或 null"}]}
 ```
 
@@ -1135,13 +1136,13 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
 - `src/random.rs`：`bytes::<N>()`、`uuid_v4()`；`serve::token` 改用它。
 - `src/agent/`：`Session { Fresh(id) | Resume(id) | ResumeLast }` 进 `Ctx`；pi、claude、codex 各自拼参数；`agent::session_from_argv`、`AgentKind::presets_session`、`AgentKind::session_file`、`codex::find_session`。
 - `src/hc.rs`：`get_terminal(addr)`（`hc get <addr> --json`）、`set_labels(addr, &[(k, v)])`（`hc label <addr> k=v…`）。
-- `src/run.rs`：`Request.resume: Option<Session>`（有值时是派活模式，首条消息用固定的恢复说明）；派活时为 pi、claude 生成会话 ID；`Plan`、`Outcome` 加 `session`。
+- `src/run.rs`：`Request.resume: Option<Session>`（有值时是派活模式，首条消息用固定的恢复说明）；`Request.labels`（排在 crew 自己的 label 之后，revive 带旧 label 用，`crew run` 为空）；派活时为 pi、claude 生成会话 ID；`Plan`、`Outcome` 加 `session`。
 - `src/revive.rs`：发现、判定、逐个上岗、打 label；`src/cli/revive.rs` 只做参数和输出。
 - 假 hc：`get <addr>` 输出 `$FAKE_HC_GET_DIR/<addr>.json`（没有时 exit 1）；`ls` 带 `--all` 时才输出 `$FAKE_HC_LS_ALL_REPLY`（和真实 hc 一致：不带 `--all` 只列在线终端）。
 
 #### 验收测试
 
-- 单元：`random::tests::uuid_v4_format`；`agent::pi::tests::session_args`、`agent::claude::tests::session_args`、`agent::codex::tests::resume_args`（完整 argv，含 `resume --last`）；`agent::tests::session_from_argv_reads_pi_and_claude`；`agent::tests::session_file_lookup`（pi、claude 按文件名找）；`agent::codex::tests::find_session_by_cwd_and_time`（cwd 不同、时间窗外的不算，取最早的）；`hc::tests::get_and_label_argv`；`revive::tests::newest_candidate_per_name`。
+- 单元：`random::tests::uuid_v4_format`；`agent::pi::tests::session_args`、`agent::claude::tests::session_args`、`agent::codex::tests::resume_args`（完整 argv，含 `resume --last`）；`agent::tests::session_from_argv_reads_pi_and_claude`；`agent::tests::session_file_lookup`（pi、claude 按文件名找）；`agent::codex::tests::find_session_by_cwd_and_time`（cwd 不同、时间窗外的不算，取最早的）；`hc::tests::get_and_label_argv`；`revive::tests::newest_candidate_per_name`、`revive::tests::carried_labels_skip_run_labels_and_revived`。
 - 集成（`tests/cli_revive.rs`）：
   - `run_presets_session_id`（`crew run` 的 pi / claude argv 头两个参数是 `--session-id <uuid>`，label 里有同一个 ID，`--json` 的 `session` 相同；codex 没有）；
   - `lists_stopped_crew_terminals_without_starting`（只调 `ls --all` 和 `get`，不调 `run`、`label`；人读与 `--json` 结构）；
@@ -1149,7 +1150,9 @@ crew revive [<实例名或地址>...] [--all] [--report-to ADDR] [--dry-run] [--
   - `revive_claude_and_codex_resume_args`（claude `--resume <id>`；codex 找到会话时 `resume <id>`，找不到时 `resume --last`，stderr 有说明）；
   - `missing_session_file_exits_1_with_hint`（不调 `run`，stderr 含 `hint: ` 和 `crew run`）；
   - `live_same_name_skipped`、`already_revived_ignored`、`unknown_name_exits_1_with_hint`、`missing_report_to_refused`；
-  - `revive_dry_run_prints_argv_no_start`。
+  - `revive_dry_run_prints_argv_no_start`；
+  - `revive_carries_crew_labels_to_new_terminal`（dry-run `--json` 的 argv 与真正上岗的 `hc run` 完整 argv：旧 label 排在 `crew.session` 之后、按键排序，非 `crew.` 前缀的不带）；
+  - `project_changed_not_revived_others_are`（只列出 exit 0、`--json` status `project_changed` 与完整 error/hint；`--all` 时另一条照常上岗和打 `crew.revived`，这一条不 `run`，整体 exit 1 + hint）。
 - 实测（报告附证据）：私有 `HC_SESSION` 下用真实 hc + 假 agent 走一遍「上岗 → 杀 holder/core 造出 `stopped_by_restart` → `crew revive` 列出 → `--all` 上岗 → 旧终端带 `crew.revived`」；用真实 pi 验证一次「`--session-id` 上岗 → 退出 → `--session <id>` 接回后能看到上一轮对话」。
 
 #### 风险与未验证项
@@ -1702,9 +1705,10 @@ src/serve/mod.rs               (Get, "/api/flow/graph") / (Get, "/api/flow/activ
 
 **`crew brief [--json]`**（只读，不过 `session::check_write`）
 
-- `src/brief.rs`（第 3 层）：`collect()` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get <addr> --json` 取 label（hc 0.1.21 的 `ls` 不带 label）；`assemble(listed, get)` 是纯函数，跳过远端地址，员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。`ls` 失败是 exit 3，hint 指向 `hc --version` / `CREW_HC` / `hc ls --json`。
+- `src/brief.rs`（第 3 层）：`collect(home)` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get <addr> --json` 取 label（hc 0.1.21 的 `ls` 不带 label）；`assemble(listed, get, belongs)` 是纯函数，跳过远端地址和不属于当前数据目录的终端，员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。
+- 归属判据（`hc::TerminalInfo::belongs_to`，lint 的验收提示同用）：`hc get` 的 argv 是 env 包装（首项文件名 `env`）且其中有 `CREW_HOME=` 时，与当前 `CREW_HOME` 比 canonicalize 后的路径（`crew run` 在 unix 上总会写）；没有（`hc connect` 派活、非 env 包装启动）时看员工（label `crew.staff`，缺了取 `CREW_STAFF=`）是否有 `<CREW_HOME>/staff/<名字>/profile.toml`；员工名非法算不属于；`get` 失败或连员工名都没有时看不出归属，照列。临时 `CREW_HOME` 下验证时因此看不到真实在岗实例；身份判断 `hc::caller_staff` 用同一个 `env_var("CREW_HOME")` 读法。`ls` 失败是 exit 3，hint 指向 `hc --version` / `CREW_HC` / `hc ls --json`。
 - 字段：`address`、`instance`（终端名）、`staff`、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）；缺的是 `null`。人读格式首行 `on duty: N`，每个实例一行 `地址  员工 (实例)  状态  cwd`，下面缩进列 branch / task / report。
-- 测试：`brief::tests::*`、`tests/cli_brief.rs`（fake hc 的 `FAKE_HC_LS_REPLY` + `FAKE_HC_GET_DIR`）。
+- 测试：`brief::tests::*`（含 `terminals_of_another_crew_home_are_dropped`）、`tests/cli_brief.rs`（fake hc 的 `FAKE_HC_LS_REPLY` + `FAKE_HC_GET_DIR`；`brief_skips_instances_of_another_crew_home`），`hc::tests::env_var_reads_only_the_env_wrapper`、`belongs_to_compares_crew_home_then_staff_dir`。
 
 **pi 扩展 `pi-extension/`**（pi package `crew-pi-commander`，入口 `src/index.ts`）
 
@@ -1745,9 +1749,9 @@ label（常量在 `src/launch/accept.rs`）：`crew.report` 与派活时 Command
 **`crew lint` 两条提示**（note 级别，只写 stderr，不改退出码和 `--json` 的 stdout）：
 
 - 交接里提到的分支已不存在：`handoff::mentioned_branches` 只认「`分支`/`branch` + 反引号名字」或「关键字 + 冒号 + 名字」（中文关键字后空格也行），宁可漏报不误报；按交接头部行的项目根跑 `git for-each-ref refs/heads refs/remotes`（`infra::project::branches`，远端分支去掉远端名）比对。
-- 在岗实例验收后没存交接：`hc ls --json --label crew=1` 列本机实例，逐个 `hc get` 取 label；有 `crew.accepted_at`，但 `handoffs/<crew.project>.md` 不存在或 mtime 早于它 → 提示用 `crew accept` 重存。验收报告的交接本来是 `- 无`（文件被清除）不算。hc 不可用时整条跳过。
+- 在岗实例验收后没存交接：`hc ls --json --label crew=1` 列本机实例，逐个 `hc get` 取 label，只看属于当前 `CREW_HOME` 的（判据同 §4.20 的 `belongs_to`）；有 `crew.accepted_at`，但 `handoffs/<crew.project>.md` 不存在或 mtime 早于它 → 提示用 `crew accept` 重存。验收报告的交接本来是 `- 无`（文件被清除）不算。hc 不可用时整条跳过。
 
-验收测试：`tests/cli_accept.rs`（`accept_pass_saves_handoff_and_labels_without_kill`、`accept_json_structure`、`accept_pass_with_unverified_downgraded_to_issues`、`accept_bad_header_refused_before_anything`、`accept_without_handoff_section_refused`、`accept_missing_staff_label_refused`、`accept_project_label_mismatch_refused`、`accept_label_failure_reports_saved_handoff`）；`launch::accept::tests::*`；`tests/cli_lint_handoff.rs`（`hints_handoff_branch_that_no_longer_exists`、`hints_accepted_instance_without_handoff`、`accepted_with_cleared_handoff_is_not_hinted`、`hc_failure_does_not_break_lint`）；`handoff::tests::mentioned_branches_takes_quoted_or_after_colon`、`handoff::tests::header_root_reads_absolute_path`；`infra::project::tests::branches_lists_local_and_remote_names`。
+验收测试：`tests/cli_accept.rs`（`accept_pass_saves_handoff_and_labels_without_kill`、`accept_json_structure`、`accept_pass_with_unverified_downgraded_to_issues`、`accept_bad_header_refused_before_anything`、`accept_without_handoff_section_refused`、`accept_missing_staff_label_refused`、`accept_project_label_mismatch_refused`、`accept_label_failure_reports_saved_handoff`）；`launch::accept::tests::*`；`tests/cli_lint_handoff.rs`（`hints_handoff_branch_that_no_longer_exists`、`hints_accepted_instance_without_handoff`、`accepted_with_cleared_handoff_is_not_hinted`、`hc_failure_does_not_break_lint`、`instances_of_another_crew_home_are_not_hinted`）；`handoff::tests::mentioned_branches_takes_quoted_or_after_colon`、`handoff::tests::header_root_reads_absolute_path`；`infra::project::tests::branches_lists_local_and_remote_names`。
 
 ## 5. 测试策略
 

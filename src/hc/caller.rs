@@ -4,7 +4,7 @@
 //! 就定了，员工在会话里 `env -u CREW_STAFF -u HC_TERMINAL_ID crew …` 只能去掉自己这一层。
 //! 这防的是顺手绕过，不防有意对抗（第 9 条）。
 
-use super::{TerminalInfo, get_terminal};
+use super::{TerminalInfo, get_terminal, same_dir};
 use crate::infra::home::CrewHome;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -39,28 +39,9 @@ pub fn caller_staff(home: &CrewHome) -> Option<String> {
 /// argv 里没有 `CREW_HOME=` 时（不是经 env 包装启动的）只看 label。
 fn staff_of(info: &TerminalInfo, crew_home: &Path) -> Option<String> {
     let staff = info.label("crew.staff")?;
-    let wrapped = info
-        .argv
-        .first()
-        .is_some_and(|p| Path::new(p).file_name() == Some(OsStr::new("env")));
-    let launched_home = info
-        .argv
-        .iter()
-        .skip(1)
-        .filter(|_| wrapped)
-        .take_while(|a| a.contains('=') && !a.starts_with('-'))
-        .find_map(|a| a.strip_prefix("CREW_HOME="));
-    match launched_home {
+    match info.env_var("CREW_HOME") {
         Some(theirs) if !same_dir(Path::new(theirs), crew_home) => None,
         _ => Some(staff.to_owned()),
-    }
-}
-
-/// 两边都能 canonicalize 就比真实路径（挡住 `..`、软链），否则比原样。
-fn same_dir(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
     }
 }
 

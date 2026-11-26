@@ -62,6 +62,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         name: args.name,
         dry_run: args.dry_run,
         resume: None,
+        labels: Vec::new(),
     };
 
     let plan = if args.dry_run {

@@ -470,3 +470,54 @@ fn crew_instances_reject_reply_without_terminals() {
     .unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::External);
 }
+
+fn terminal(argv: &[&str], labels: serde_json::Value) -> TerminalInfo {
+    serde_json::from_value(serde_json::json!({"address": "t1", "argv": argv, "labels": labels}))
+        .unwrap()
+}
+
+#[test]
+fn env_var_reads_only_the_env_wrapper() {
+    let t = terminal(
+        &[
+            "/usr/bin/env",
+            "CREW_HOME=/h/a",
+            "CREW_STAFF=be",
+            "/n/pi",
+            "CREW_HOME=/x",
+        ],
+        serde_json::json!(null),
+    );
+    assert_eq!(t.env_var("CREW_HOME"), Some("/h/a"));
+    assert_eq!(t.env_var("CREW_HOM"), None, "按整键匹配");
+    assert_eq!(t.staff(), Some("be"), "label 缺失时取 CREW_STAFF=");
+    let bare = terminal(&["/n/pi", "CREW_HOME=/h/a"], serde_json::json!(null));
+    assert_eq!(bare.env_var("CREW_HOME"), None, "不是 env 包装");
+}
+
+#[test]
+fn belongs_to_compares_crew_home_then_staff_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = CrewHome::at(dir.path().join("crew")).unwrap();
+    std::fs::create_dir_all(dir.path().join("crew/staff/be")).unwrap();
+    std::fs::write(dir.path().join("crew/staff/be/profile.toml"), "").unwrap();
+    let mine = format!("CREW_HOME={}", dir.path().join("crew/../crew").display());
+    let labels = serde_json::json!({"crew.staff": "be"});
+    assert!(terminal(&["/usr/bin/env", &mine, "/n/pi"], labels.clone()).belongs_to(&home));
+    assert!(
+        !terminal(
+            &["/usr/bin/env", "CREW_HOME=/elsewhere", "/n/pi"],
+            labels.clone()
+        )
+        .belongs_to(&home)
+    );
+    assert!(
+        terminal(&["/n/pi"], labels).belongs_to(&home),
+        "无包装：员工在本 home"
+    );
+    assert!(!terminal(&["/n/pi"], serde_json::json!({"crew.staff": "fe"})).belongs_to(&home));
+    assert!(
+        terminal(&["/n/pi"], serde_json::json!(null)).belongs_to(&home),
+        "看不出归属"
+    );
+}

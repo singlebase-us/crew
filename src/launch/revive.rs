@@ -9,6 +9,7 @@ use crate::agent::{self, AgentKind, Session};
 use crate::error::{Error, ErrorKind, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::project::Project;
 use crate::launch::exec;
 use crate::launch::run::{self, DryRun, Environment, Request, SESSION_LABEL};
 use crate::staff::profile::Profile;
@@ -20,6 +21,10 @@ use std::path::{Path, PathBuf};
 pub const STOPPED_BY_RESTART: &str = "stopped_by_restart";
 /// 已经 revive 过的旧终端的 label，值是新终端的地址。
 pub const REVIVED_LABEL: &str = "crew.revived";
+/// `crew run` 自己打的 label：接回时按新上岗重新打，不从旧终端带。
+const RUN_LABELS: [&str; 4] = ["crew", "crew.staff", "crew.project", SESSION_LABEL];
+/// 旧终端的 Commander 任务文件 label，项目对不上时写进 hint。
+const TASK_LABEL: &str = "crew.task";
 
 /// `crew revive` 的参数。
 #[derive(Debug, Clone, Default)]
@@ -47,6 +52,9 @@ pub enum Status {
     Live,
     /// pi、claude 没有会话 ID 或会话文件不存在。
     NoSession,
+    /// 按 cwd 现在算出的 project key 和旧终端的 `crew.project` 不同（如 worktree 删了又被重建成
+    /// 空目录）：接回会把记忆、交接、系统提示都对到错的项目，不接回。
+    ProjectChanged,
     /// 已重新上岗。
     Started,
     /// 恢复失败（员工不存在、plan 拒绝、hc 失败等），原因在 `error`。
@@ -77,6 +85,9 @@ pub struct Entry {
     plan: Option<Session>,
     #[serde(skip)]
     error_kind: Option<ErrorKind>,
+    /// 要带到新终端的旧 label（[`carried_labels`]）。
+    #[serde(skip)]
+    labels: Vec<(String, String)>,
 }
 
 /// 一次 `crew revive` 的结果。
@@ -93,7 +104,12 @@ impl Report {
         let failed: Vec<&Entry> = self
             .entries
             .iter()
-            .filter(|e| matches!(e.status, Status::Failed | Status::NoSession))
+            .filter(|e| {
+                matches!(
+                    e.status,
+                    Status::Failed | Status::NoSession | Status::ProjectChanged
+                )
+            })
             .collect();
         if failed.is_empty() {
             return None;
@@ -104,7 +120,7 @@ impl Report {
             failed.len(),
             names.join(", ")
         );
-        let hint = "work through the hint on each line above; for the ones with no session, start a new one with crew run";
+        let hint = "work through the hint on each line above; for the ones with no session or a changed project, start a new one with crew run";
         Some(
             if failed
                 .iter()
@@ -207,6 +223,9 @@ struct Candidate {
     cwd: String,
     created_ms: i64,
     session: Option<String>,
+    /// 旧终端的 `crew.project`。
+    project: Option<String>,
+    labels: Vec<(String, String)>,
 }
 
 /// 员工名取 label `crew.staff`，没有时取 argv 里 env 包装的 `CREW_STAFF=`；都没有的不是 crew 员工。
@@ -232,7 +251,25 @@ fn candidate(info: &TerminalInfo) -> Option<Candidate> {
         cwd: info.cwd.clone()?,
         created_ms: info.created_ms.unwrap_or(0),
         session,
+        project: info.label("crew.project").map(str::to_owned),
+        labels: carried_labels(info),
     })
+}
+
+/// 旧终端上要带到新终端的 label：`crew.` 前缀、值是字符串的，去掉 `crew run` 会重新打的
+/// （[`RUN_LABELS`]）和 [`REVIVED_LABEL`]，按键排序。Commander 打的 `crew.task` / `crew.report` /
+/// `crew.branch`、`crew accept` 打的 `crew.verdict` / `crew.accepted_at` 都在内。
+fn carried_labels(info: &TerminalInfo) -> Vec<(String, String)> {
+    let mut labels: Vec<(String, String)> = info
+        .labels
+        .iter()
+        .flatten()
+        .filter(|(k, _)| k.starts_with("crew.") && !RUN_LABELS.contains(&k.as_str()))
+        .filter(|(k, _)| k.as_str() != REVIVED_LABEL)
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect();
+    labels.sort();
+    labels
 }
 
 /// 同一实例名只留 `created_ms` 最大的：更早的那些之后又上过岗。结果按实例名排序。
@@ -265,6 +302,7 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
         created_ms: c.created_ms,
         plan: None,
         error_kind: None,
+        labels: c.labels,
     };
     let kind = match load_kind(home, &entry.staff) {
         Ok(kind) => kind,
@@ -276,6 +314,12 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
     entry.agent = Some(kind.name());
     if live.contains(&entry.instance) {
         entry.status = Status::Live;
+        return entry;
+    }
+    if let Some(error) = project_changed(&entry, c.project.as_deref()) {
+        entry.status = Status::ProjectChanged;
+        entry.error = Some(error);
+        entry.error_kind = Some(ErrorKind::Conflict);
         return entry;
     }
     let found = entry
@@ -313,6 +357,28 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
     entry
 }
 
+/// 按 cwd 现在算出的 project key 和旧终端的 `crew.project` 不同时，返回带 hint 的说明。
+/// 旧终端没有 `crew.project`、或 cwd 识别失败（不存在等，交给 `run::plan` 报）时不拦。
+fn project_changed(entry: &Entry, old: Option<&str>) -> Option<String> {
+    let old = old.filter(|k| !k.is_empty())?;
+    let now = Project::detect(Path::new(&entry.cwd)).ok()?;
+    if now.key() == old {
+        return None;
+    }
+    let task = entry
+        .labels
+        .iter()
+        .find(|(k, _)| k == TASK_LABEL)
+        .map_or("<original task file>", |(_, v)| v.as_str());
+    Some(format!(
+        "its cwd {} now belongs to project {}, but the old terminal ran in project {old} (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project {old} with crew run {} --cwd <directory> --task {task} --name {}",
+        entry.cwd,
+        now.key(),
+        entry.staff,
+        entry.instance
+    ))
+}
+
 fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
     let name = StaffName::parse(staff)?;
     let path = home.staff(&name).profile_toml();
@@ -347,6 +413,7 @@ fn start(
         name: Some(entry.instance.clone()),
         dry_run: opts.dry_run,
         resume: entry.plan.clone(),
+        labels: entry.labels.clone(),
     };
     let planned = if opts.dry_run {
         run::plan(home, &req, env, || Ok(Vec::new()))
@@ -479,6 +546,25 @@ mod tests {
         let mut plain = info("t6", "x", 1, serde_json::json!(null));
         plain.argv = vec!["/usr/bin/zsh".to_owned()];
         assert_eq!(candidate(&plain), None, "不是 crew 员工");
+    }
+
+    #[test]
+    fn carried_labels_skip_run_labels_and_revived() {
+        let t = info(
+            "t1",
+            "x",
+            1,
+            serde_json::json!({"crew": "1", "crew.staff": "scout", "crew.project": "k",
+                "crew.session": "s", "crew.revived": "t9", "crew.task": "/t.md",
+                "crew.branch": "b", "crew.n": 3, "other": "o"}),
+        );
+        assert_eq!(
+            carried_labels(&t),
+            [
+                ("crew.branch".to_owned(), "b".to_owned()),
+                ("crew.task".to_owned(), "/t.md".to_owned())
+            ]
+        );
     }
 
     #[test]

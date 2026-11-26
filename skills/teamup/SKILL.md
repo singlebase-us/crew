@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、管理交接与记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆、处理团队交接时使用。
-version: 2.8.0
+version: 2.9.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -53,7 +53,7 @@ crew staff <name> --json                 # 单个员工：agent、模型、skill
 - 读项目根目录及适用子目录的 `AGENTS.md`，把工程约定纳入任务约束；任务里引用这些文件，不重复抄写。
 - 以 hc 返回值为准：实例的任务、报告、分支看它的 label，再读对应的任务和报告文件（`crew.task` 是一句话而不是路径时，说明是没写文件的中档任务）；label 缺失就标「未核实」，读屏确认，不编造。`hc ls` 里同名但没有 `crew=1` label 的终端可能是用户的，不要接管。
 - 先恢复上下文再委派；不要凭记忆假设实例还活着、地址还有效。
-- **机器或 WSL 重启之后**：员工终端都会变成已结束（`reason: stopped_by_restart`），但对话记录还在。先跑 `crew revive` 列出可接回的实例（`--json` 看 `status`：`ready` 能接回、`live` 同名已在岗会跳过、`no_session` 找不到会话文件），确认后 `crew revive --all`，或 `crew revive <实例名或旧地址>...` 只接回部分；不在 hc 终端里时补 `--report-to <hc 地址>`，`--dry-run` 只打印完整 argv。接回的实例用原员工、原 cwd、原实例名，系统提示按当前记忆和交接重新生成，回报地址换成你的，首条消息让它先 `git status` 再接着做；**地址会变**，用输出里的 `new_address` 更新 COMMANDER.md。`no_session` 的用 `crew run` 新开并附上原任务文件；codex 找不到对应会话时会退到 `codex resume --last`（同 cwd），stderr 有说明，接回后读屏确认接的是对的对话。接回过的旧终端带 `crew.revived` label，不会再出现在列表里。
+- **机器或 WSL 重启之后**：员工终端都会变成已结束（`reason: stopped_by_restart`），但对话记录还在。先跑 `crew revive` 列出可接回的实例（`--json` 看 `status`：`ready` 能接回、`live` 同名已在岗会跳过、`no_session` 找不到会话文件、`project_changed` 原 cwd 现在算出的项目和旧终端的不同，不会接回），确认后 `crew revive --all`，或 `crew revive <实例名或旧地址>...` 只接回部分；不在 hc 终端里时补 `--report-to <hc 地址>`，`--dry-run` 只打印完整 argv。接回的实例用原员工、原 cwd、原实例名，系统提示按当前记忆和交接重新生成，回报地址换成你的，首条消息让它先 `git status` 再接着做；**地址会变**，用输出里的 `new_address` 更新 COMMANDER.md。`no_session` 的用 `crew run` 新开并附上原任务文件，`project_changed` 的照 hint 在原项目的目录里 `crew run --task <原任务文件>` 新开；旧终端上 `crew.` 开头的 label（任务、报告、分支、验收结果）会带到新终端；codex 找不到对应会话时会退到 `codex resume --last`（同 cwd），stderr 有说明，接回后读屏确认接的是对的对话。接回过的旧终端带 `crew.revived` label，不会再出现在列表里。
 - **你自己的上下文快满时**：把在岗实例（地址、员工、任务、报告路径、分支、状态）、已定决策、未完成项、待用户拍板的事写进 `<工作目录>/COMMANDER.md`，告诉用户路径，再换新 session。
 
 ## 4. 委派

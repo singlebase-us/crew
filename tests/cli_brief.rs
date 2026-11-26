@@ -17,6 +17,11 @@ const LS: &str = concat!(
 
 fn sandbox() -> Sandbox {
     let mut sb = Sandbox::new();
+    // t14m 没有 env 包装，按员工是否在本数据目录判归属。
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
     let dir = sb.root().join("hc-get");
     std::fs::create_dir_all(&dir).unwrap();
     let get = json!({
@@ -108,4 +113,45 @@ fn brief_hc_failure_exits_3_with_hint() {
     );
     assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
     assert!(out.stdout.is_empty(), "{}", out.stdout);
+}
+
+/// 别的 `CREW_HOME` 的实例不出现（PLAN §4.20 的归属判据）：env 包装的 `CREW_HOME=` 不同，
+/// 或没有包装且员工不在本数据目录。
+#[test]
+fn brief_skips_instances_of_another_crew_home() {
+    let mut sb = sandbox();
+    let dir = sb.root().join("hc-get");
+    let other = sb.root().join("other-crew-home");
+    std::fs::create_dir_all(&other).unwrap();
+    let mine = sb.crew_home().display().to_string();
+    let ls = json!({"terminals": [
+        {"address": "t1", "name": "mine-crew", "status": "idle"},
+        {"address": "t2", "name": "wrapped-other-crew", "status": "idle"},
+        {"address": "t3", "name": "unknown-staff-crew", "status": "idle"},
+    ]});
+    sb.set_env("FAKE_HC_LS_REPLY", ls.to_string());
+    let get = |addr: &str, staff: &str, home: Option<&str>| {
+        let mut argv = vec!["/usr/bin/env".to_owned()];
+        argv.extend(home.map(|h| format!("CREW_HOME={h}")));
+        argv.push(format!("CREW_STAFF={staff}"));
+        argv.push("/n/pi".to_owned());
+        let value =
+            json!({"address": addr, "argv": argv, "labels": {"crew": "1", "crew.staff": staff}});
+        std::fs::write(dir.join(format!("{addr}.json")), value.to_string()).unwrap();
+    };
+    get("t1", "fe-dev", Some(&mine));
+    // 同名员工，但启动时的 CREW_HOME 是别的目录。
+    get("t2", "fe-dev", Some(&other.display().to_string()));
+    // 没有 CREW_HOME=，员工 be-dev 不在本数据目录。
+    get("t3", "be-dev", None);
+    let out = sb.run(&["brief", "--json"]);
+    out.assert_code(0);
+    let addresses: Vec<String> = out.json()["on_duty"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["address"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(addresses, ["t1"]);
+    assert_eq!(sb.run(&["brief"]).stdout.lines().next(), Some("on duty: 1"));
 }

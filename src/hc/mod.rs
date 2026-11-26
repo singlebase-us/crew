@@ -17,10 +17,11 @@ use invoke::{
 };
 
 use crate::error::Result;
-use crate::infra::home::StaffName;
+use crate::infra::home::{CrewHome, StaffName};
 use serde::Deserialize;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// `hc run` 的输入。`argv` 是 `--` 之后要启动的完整命令。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +151,52 @@ pub struct TerminalInfo {
 impl TerminalInfo {
     pub fn label(&self, key: &str) -> Option<&str> {
         self.labels.as_ref()?.get(key)?.as_str()
+    }
+
+    /// 员工名：label `crew.staff`，没有时取 argv 里 env 包装的 `CREW_STAFF=`。
+    pub fn staff(&self) -> Option<&str> {
+        self.label("crew.staff")
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.env_var("CREW_STAFF"))
+    }
+
+    /// 启动时 env 包装（argv 首项是 `env`，`crew run` 在 unix 上总会这样启动）里的 `KEY=` 值。
+    /// 只看包装里 `-` 开头参数和程序名之前的 `K=V`，不会读到 agent 自己的参数。
+    pub fn env_var(&self, key: &str) -> Option<&str> {
+        let wrapped = self
+            .argv
+            .first()
+            .is_some_and(|p| Path::new(p).file_name() == Some(OsStr::new("env")));
+        if !wrapped {
+            return None;
+        }
+        self.argv
+            .iter()
+            .skip(1)
+            .take_while(|a| a.contains('=') && !a.starts_with('-'))
+            .find_map(|a| a.strip_prefix(key)?.strip_prefix('='))
+    }
+
+    /// 终端是不是这个数据目录的员工（PLAN §4.20）：env 包装里有 `CREW_HOME=` 时比它；
+    /// 没有（`hc connect` 启动的、或不是经 env 包装启动的）时看员工是否存在于这个数据目录。
+    /// 两样都看不出（hc get 失败只剩地址）时算是，宁可多列一条，不丢本 home 的实例。
+    pub fn belongs_to(&self, home: &CrewHome) -> bool {
+        if let Some(theirs) = self.env_var("CREW_HOME") {
+            return same_dir(Path::new(theirs), home.root());
+        }
+        match self.staff().map(StaffName::parse) {
+            Some(Ok(name)) => home.staff(&name).profile_toml().is_file(),
+            Some(Err(_)) => false,
+            None => true,
+        }
+    }
+}
+
+/// 两边都能 canonicalize 就比真实路径（挡住 `..`、软链），否则比原样。
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
     }
 }
 
