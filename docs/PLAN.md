@@ -370,7 +370,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc.rs` 也不为网页增加 `hc read` / `hc send` 的封装。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出；`grep -n '^pub fn' src/hc.rs` 里没有 `read` / `send`。
 
-**S 的未排期项**（草稿里列在 S1，现在没做，也不属于 W / D）：在岗状态用 SSE 推送（现在前端每 3 秒轮询 `/api/instances`）；`crew` 不带参数等同 `crew serve`（现在不带参数是用法错误，exit 2；切换到 crew-rs 之前不启用，避免和 Python 版行为混淆）。做之前先在这里写成任务。
+**S 的未排期项**（草稿里列在 S1，现在没做，也不属于 W / D）：在岗状态用 SSE 推送（现在前端每 3 秒轮询 `/api/instances`）；`crew` 不带参数等同 `crew serve`（现在不带参数是用法错误，exit 2）。做之前先在这里写成任务。
 
 **macOS**：走 unix 代码路径，目前没有机器实测，也没有排任务；有 macOS 机器时补一个只跑根目录三条检查命令和 `crew serve` 冒烟的任务。
 
@@ -932,16 +932,16 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 - **位置**：`desktop/` 是独立 crate `crew-desktop`（workspace 成员，不在 `default-members`）。选运行位置、出错提示的本地页面是 `desktop/ui/`，它是同一个 pnpm 项目里的第二个 Vite 入口（共用 `tsconfig.json` 与样式变量，页面本身第 1 阶段改成 React），产物 `desktop/ui/dist/` 不入库，`tauri.conf.json` 的 `frontendDist` 指向它；员工界面就是 `crew serve` 的网页，外壳不再做一份。
 - **选运行位置**：首次启动选本机（Linux、macOS、Windows 都列，排在第一个），或某个 WSL 发行版（`wsl.exe -l -q` 列出；它的输出是 UTF-16LE，按此解码）。发行版名字必须在这个列表里且只含 `[A-Za-z0-9._-]`，否则拒绝。记住选择（外壳自己的配置目录，不在 `~/.crew`）。
-- **crew 路径（DESIGN 第 15 条：用户不填）**：不论哪种来源，启动前都用 `<crew> serve --help` 确认它支持 `--no-open`（切换到 crew-rs 之前 PATH 上的 `crew` 是 Python 版），不支持就报错。同一份 help 里有 `--exit-on-stdin-close` 就在启动时带上（见「退出」）；旧版 crew 没有这个开关时不带、照常启动，只是没有强杀保护。按下面的顺序取第一个（`launch::resolve_crew`，纯逻辑，探测和 help 检查以闭包传入）：
+- **crew 路径（DESIGN 第 15 条：用户不填）**：不论哪种来源，启动前都用 `<crew> serve --help` 确认它支持 `--no-open`（PATH 上的 `crew` 可能是旧版或别的程序），不支持就报错。同一份 help 里有 `--exit-on-stdin-close` 就在启动时带上（见「退出」）；旧版 crew 没有这个开关时不带、照常启动，只是没有强杀保护。按下面的顺序取第一个（`launch::resolve_crew`，纯逻辑，探测和 help 检查以闭包传入）：
   1. **高级里手填的路径**（配置里 `pinned = true`）：以手填为准，校验规则同下文（绝对路径、Windows 本机必须是 `.exe` 等）；失败不再往下找，报错并展开「高级」。
   2. 本机：**外壳同目录下的 crew**。由 `std::env::current_exe()` 的父目录加 `crew.exe`（Windows）/ `crew`（Unix）得出（`launch::bundled_crew`）。安装包把同版本的 `crew.exe` 放在 `crew-desktop.exe` 旁边；开发时 `cargo run -p crew-desktop` 的产物在 `target/<profile>/`，主 crate 构建过就正好有 `target/<profile>/crew`。
-     WSL：**上次探测到的路径**（配置里 `found`）。help 检查不过（文件被删、换成了 Python 版）就清掉它、重新探测，不会卡在旧路径上。
+     WSL：**上次探测到的路径**（配置里 `found`）。help 检查不过（文件被删、换成了旧版或别的程序）就清掉它、重新探测，不会卡在旧路径上。
   3. WSL：**自动探测**（见下条），找到就写进 `found`。
   4. **已保存但未固定的手填路径**（`pinned = false` 的 `exe`）：旧版配置里的路径，或用户把高级里的路径清空后留下的那一份。只在前面都没有时用。
-  5. 都没有：报错并展开「高级」。本机提示重新运行安装包（或开发时先 `cargo build` 主 crate）、或在高级里填路径；WSL 提示在该发行版里装 crew-rs（`cargo install --path <crew-rs 仓库>` 或把 `crew` 放进 `~/.local/bin`），并列出探测到但被排除的候选（例如 Python 版）。
+  5. 都没有：报错并展开「高级」。本机提示重新运行安装包（或开发时先 `cargo build` 主 crate）、或在高级里填路径；WSL 提示在该发行版里装 crew-rs（`cargo install --path <crew-rs 仓库>` 或把 `crew` 放进 `~/.local/bin`），并列出探测到但被排除的候选（例如旧版或别的程序）。
 - **WSL 自动探测**（`launch::wsl_probe_launch`、`launch::parse_probe`）：
   - 命令：`wsl.exe -d <发行版> --cd ~ --exec /bin/sh -c <WSL_PROBE_SCRIPT>`。脚本是编译进外壳的固定常量，不拼接任何用户输入；发行版名字照旧校验。
-  - 候选顺序：用户登录 shell（`getent passwd` 的第 7 栏，取不到用 `$SHELL`，再退回 `/bin/sh`）以 `-lic` 执行 `command -v crew` 得到的路径（交互式登录 shell 才会读 `.bashrc` / `.zshrc` 里加的 PATH，同 cc-switch），然后 `~/.cargo/bin/crew`、`~/.local/bin/crew`、`/usr/local/bin/crew`、`/usr/bin/crew`。每个候选要是可执行文件，且 `<候选> serve --help` 的输出含 `--no-open`（排除 Python 版），取第一个通过的。
+  - 候选顺序：用户登录 shell（`getent passwd` 的第 7 栏，取不到用 `$SHELL`，再退回 `/bin/sh`）以 `-lic` 执行 `command -v crew` 得到的路径（交互式登录 shell 才会读 `.bashrc` / `.zshrc` 里加的 PATH，同 cc-switch），然后 `~/.cargo/bin/crew`、`~/.local/bin/crew`、`/usr/local/bin/crew`、`/usr/bin/crew`。每个候选要是可执行文件，且 `<候选> serve --help` 的输出含 `--no-open`（排除旧版和别的程序），取第一个通过的。
   - 杂讯：登录 shell 的输出只取两行标记 `@crew-path-begin` / `@crew-path-end` 之间、以 `/` 开头的行（motd、rc 文件打印、`alias crew=…` 都被丢掉）；登录 shell 的输出写临时文件而不是管道，rc 里拉起的后台进程持有输出也不会卡住。脚本对每个检查过的候选打印一行 `@crew-probe ok <路径>` 或 `@crew-probe no <路径>`，外壳只认这两种行，其余全部忽略。
   - 超时：登录 shell 10 秒、每个候选的 help 5 秒（发行版里有 `timeout` 时用它）；外壳对整个 `wsl.exe` 再设 30 秒上限（`launch::PROBE_TIMEOUT_SECS`），超时 kill 并报错。
   - 探测到的路径缓存在外壳配置的 `found` 里：下次启动先跑一次 help 确认（本来就要跑），省掉探测；失效就重新探测。
@@ -993,7 +993,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - WebView2：Windows 11 自带；安装包不内置运行时。安装时查 Evergreen 运行时的注册表项（`{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}` 的 `pv`，HKLM 32/64 位视图和 HKCU），没有就弹窗告诉用户去 https://developer.microsoft.com/microsoft-edge/webview2/ 装，照常装完（静默模式不弹）。运行时仍缺失时外壳启动失败：release 版没有控制台，外壳用系统消息框显示同一条错误和提示。
   - 不做：签名（SmartScreen 会提示「未知发布者」）、自动更新、按机器安装，留到 D2。
 - **验收**：
-  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`；两条都断言带与不带 `--exit-on-stdin-close` 的完整 argv）、`help_probe_detects_exit_on_stdin_close`、`url_line_parsed`、`bad_url_line_rejected`；Windows 本机：`windows_native_argv_keeps_spaces_and_exe`、`windows_native_paths_need_drive_or_unc`、`windows_native_crew_must_be_exe`、`windows_missing_exe_suffix_is_added_when_file_exists`、`pasted_quoted_path_is_unquoted`、`decode_console_reads_native_utf8_output`。自带 crew 与探测：`bundled_crew_sits_next_to_shell_exe`（Windows / Unix）、`native_order_pinned_then_bundled_then_saved`、`native_without_any_crew_opens_advanced`、`wsl_probe_argv_exact`、`wsl_probe_script_is_fixed`、`probe_output_tolerates_noise`、`probe_output_empty_finds_nothing`、`probe_output_python_crew_excluded`、`wsl_order_cached_then_probe_then_saved`、`stale_cached_wsl_path_is_reprobed`、`wsl_not_found_explains_install_and_opens_advanced`、`pinned_path_fails_without_fallback`；登录 PATH：`wsl_argv_with_login_path_exact`（serve 与 help 的完整 argv，含不带 PATH、crew 路径含 `=` 时不带）、`probe_output_reads_login_path`（校验与过滤）、`wsl_login_path_probed_once_when_missing`（固定路径 / 有效 `found` 但没有 `path` 时探测一次并带上，有 `path` 时不探测）、`wsl_probe_failure_still_starts_without_path`、`stale_cached_wsl_path_is_reprobed` 同时更新 `path`、`legacy_config_path_becomes_fallback`、`manual_input_pins_and_empty_unpins`、`empty_workdir_uses_default`。
+  - 纯逻辑放在不依赖 Tauri 运行时的模块里做单元测试：`wsl_list_decodes_utf16le`、`distro_name_must_be_listed_and_safe`、`native_argv_exact`、`wsl_argv_exact`（含 `--cd`、`--exec`、`--no-open`；两条都断言带与不带 `--exit-on-stdin-close` 的完整 argv）、`help_probe_detects_exit_on_stdin_close`、`url_line_parsed`、`bad_url_line_rejected`；Windows 本机：`windows_native_argv_keeps_spaces_and_exe`、`windows_native_paths_need_drive_or_unc`、`windows_native_crew_must_be_exe`、`windows_missing_exe_suffix_is_added_when_file_exists`、`pasted_quoted_path_is_unquoted`、`decode_console_reads_native_utf8_output`。自带 crew 与探测：`bundled_crew_sits_next_to_shell_exe`（Windows / Unix）、`native_order_pinned_then_bundled_then_saved`、`native_without_any_crew_opens_advanced`、`wsl_probe_argv_exact`、`wsl_probe_script_is_fixed`、`probe_output_tolerates_noise`、`probe_output_empty_finds_nothing`、`probe_output_rejected_candidates_listed`、`wsl_order_cached_then_probe_then_saved`、`stale_cached_wsl_path_is_reprobed`、`wsl_not_found_explains_install_and_opens_advanced`、`pinned_path_fails_without_fallback`；登录 PATH：`wsl_argv_with_login_path_exact`（serve 与 help 的完整 argv，含不带 PATH、crew 路径含 `=` 时不带）、`probe_output_reads_login_path`（校验与过滤）、`wsl_login_path_probed_once_when_missing`（固定路径 / 有效 `found` 但没有 `path` 时探测一次并带上，有 `path` 时不探测）、`wsl_probe_failure_still_starts_without_path`、`stale_cached_wsl_path_is_reprobed` 同时更新 `path`、`legacy_config_path_becomes_fallback`、`manual_input_pins_and_empty_unpins`、`empty_workdir_uses_default`。
   - §2 的四条依赖验证全部成立；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出。
   - Linux 本机模式、Windows + WSL 模式各实际打开一次（截图）。
   - Windows 本机模式（已完成，2026-11-24）：release 交叉编译的外壳和 `crew.exe` 拷到 Windows 临时目录，临时 `CREW_HOME`、带空格的临时工作目录；配置里写带引号、不带 `.exe` 的 crew 路径，打开后自动补成 `…\crew.exe` 并进入员工页（截图）；`taskkill` 结束 `crew.exe` 后回到选择页，显示 UTF-8 的 stderr；关闭窗口后 `tasklist | findstr /i crew` 无输出。
@@ -1003,7 +1003,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - 安装包（真实 Windows）：`make desktop-installer` exit 0；`setup.exe /S` 装到按用户目录，目录里有上述四个文件、开始菜单有 `crew.lnk`、HKCU 有卸载项；`uninstall.exe /S` 后三者都没有了。
   - 本机模式（安装后的 app，全新外壳配置）：不填任何路径，点启动进入员工页；关掉再打开，不停在选择页、直接进员工页（截图）。
   - WSL 登录 PATH（#163，真实 Windows）：hc 只在 `~/.local/bin`、不设 `CREW_HC`，装安装包后选 WSL 模式，网页不出现「无法执行 hc」，员工页 / 在岗实例能列出（截图）；把外壳配置换成没有 `path` 字段的旧格式（保留 `found`）再打开，同样正常，配置里补上了 `path`。
-  - WSL 模式：发行版 PATH 上有 Python 版 `crew`、`~/.local/bin/crew` 是 crew-rs 时，不填路径启动成功；只有 Python 版时显示「找不到 crew-rs」、列出被排除的候选并展开「高级」（截图）。
+  - WSL 模式：发行版 PATH 上有不符合条件的 `crew`、`~/.local/bin/crew` 是 crew-rs 时，不填路径启动成功；只有不符合条件的那个时显示「找不到 crew-rs」、列出被排除的候选并展开「高级」（截图）。
 
 ### 4.13 SK：安装 crew 自带的 skill（已撤销）
 
@@ -1661,13 +1661,6 @@ make i18n-release-check     # README.md 的英文译本不得过期（docs/i18n/
 
 `i18n-release-check` 只看 `README.md`：它是安装入口，过期就不发。`docs/` 下其他文档的英文译本过期与否由 `make i18n-status` 列出，不卡发布（英文译本由用户自行更新，不影响中文原文的准确性）。
 
-## 6. 与 Python 版的关系
+## 6. 与旧版 crew 的关系（已删除）
 
-两个版本的命令都叫 `crew`。DESIGN 规定“切换前不要同时放进 PATH”。验证期间约定如下：
-
-- **不执行** `cargo install`，也不把 `target/` 加进 PATH，也不在 `~/.local/bin` 建软链。PATH 上的 `crew` 在切换前一直是 Python 版。
-- 调用 crew-rs 时始终写明路径：开发时用 `cargo run -q -- <args>`，演示和联调用 `target/debug/crew <args>`（在 worktree 里用绝对路径），集成测试用 `env!("CARGO_BIN_EXE_crew")`（经 `Sandbox`）。
-- 验证时**一律**设置 `CREW_HOME=$(mktemp -d)`。真实的 `~/.crew` 在切换前不创建。
-- crew-rs 自己拼出的路径不经过 PATH 查找：系统提示里给员工的 `crew mem` 命令、MCP 注册的 `command`，都用 `std::env::current_exe()` 的绝对路径。所以即使员工的 PATH 里有 Python 版 `crew`，也不会调错。
-- 两版的数据不会混：数据目录分别是 `~/.crew` 和 `~/.config/teamup`；hc label 前缀分别是 `crew.*` 和 `teamup.*`，`hc ls --label` 互不干扰。crew-rs 不读写 `~/.config/teamup`。迁移见 Q14。
-- 切换（不在第一版范围内，需要用户决定）：T3.6 试点通过并迁移员工后，再把 crew-rs 装进 PATH，并把 Python 版改名或移除。
+旧版 `crew` 已废弃，本节不再保留。

@@ -42,7 +42,6 @@
 | 外壳内部状态损坏 | shell state is corrupted | `Mutex` 中毒；指外壳自身状态，不是 `internal state` |
 | 已排除（自动查找时跳过的 crew） | skipped | 例 `skipped /path/to/crew: serve --help has no --no-open` |
 | 登录 shell 的 PATH | login shell PATH | 例 `no login shell PATH`；与 `run crew run from a login shell` 同词 |
-| Python 版 crew | the Python crew | 不写 `the Python one` |
 | 高级（设置区） | Advanced | 选择页的设置区；`chooser.advanced_summary` |
 | 运行位置 | run location（This PC / WSL distro） | |
 | 切换运行位置（托盘） | Switch location | 托盘菜单项；也是 Rust 内置的英文缺省，两处必须一致（Q12 确认） |

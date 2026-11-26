@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、交接、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.4.6
+version: 1.4.7
 ---
 
 # 验证 crew-rs
@@ -35,7 +35,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 
 ## 硬规则（先读，别跳）
 
-1. **PATH 上的 `crew` 是 Python 版**。一律写绝对路径或走 `crew-verify`，它默认用本仓库的 `target/debug/crew`。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到本仓库 `target/`。
+1. **PATH 上的 `crew` 可能不是本仓库的构建**。一律写绝对路径或走 `crew-verify`，它默认用本仓库的 `target/debug/crew`。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到本仓库 `target/`。
 2. **只用临时 `CREW_HOME` 和临时 `HOME`**。`crew-verify launch` 会把两者都建在 run 目录里（`<run>/tmp/home`、`<run>/tmp/crew`），任何命令都通过它启动。绝不 export 真实的 `HOME` 或 `CREW_HOME` 去跑 crew：会污染 `~/.crew` 和 agent 的用户级配置目录（`~/.pi`、`~/.claude`、`~/.codex`）。
 3. **外部程序全部用假的**：`CREW_HC`、`CREW_PI`、`CREW_CLAUDE`、`CREW_CODEX` 指向 `target/debug/examples/fake-hc` / `fake-agent`。真跑 hc 会连用户的 hc core，真跑 agent 会烧模型额度。
 4. **证据写在仓库外**（DESIGN 第 4、10 条）。默认在 run 目录的 `evidence/`；任务要求交到指定目录时用 `--evidence /home/p3g4s/crew-rs-runs/<任务>/evidence`（脚本拒绝把证据或 run 目录放在仓库里）。

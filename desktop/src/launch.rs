@@ -207,7 +207,8 @@ pub fn serve_launch(
 }
 
 /// `crew serve --help`, used to make sure the binary is crew-rs and knows
-/// `--no-open` before starting it (the Python crew may be first on PATH).
+/// `--no-open` before starting it (an old build or another program may be first
+/// on PATH).
 pub fn help_launch(loc: &Location, crew: &str, workdir: &str, path: &str) -> Launch {
     crew_launch(loc, crew, workdir, path, &["serve", "--help"])
 }
@@ -488,7 +489,7 @@ pub struct Cache {
 
 /// What the WSL probe reported: the first crew-rs it found, and the
 /// candidates it rejected because their `serve --help` lacks `--no-open`
-/// (typically the Python crew).
+/// (typically an old build or another program).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Probe {
     pub found: Option<String>,
@@ -607,7 +608,7 @@ pub fn resolve_crew(
 fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
     let stderr = rejected
         .iter()
-        .map(|c| format!("skipped {c}: serve --help has no --no-open (may be the Python crew)"))
+        .map(|c| format!("skipped {c}: serve --help has no --no-open (not crew-rs, or too old)"))
         .collect();
     Problem::new(
         format!("crew-rs not found in {distro}"),
@@ -627,8 +628,9 @@ fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
 /// temp file, not a pipe, so a background process started by an rc file cannot
 /// hold the probe open, and only the lines between the two markers count, so
 /// motd and rc noise are ignored. Each executable candidate must mention
-/// `--no-open` in `serve --help`, which rules out the Python crew. The same
-/// login shell also reports its PATH, which crew serve is started with.
+/// `--no-open` in `serve --help`, which rules out old builds and other
+/// programs. The same login shell also reports its PATH, which crew serve is
+/// started with.
 pub const WSL_PROBE_SCRIPT: &str = r#"t() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
 s=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
 [ -x "$s" ] || s=$SHELL
@@ -728,7 +730,7 @@ pub fn parse_url_line(line: &str) -> Result<String, Problem> {
         let shown: String = line.chars().take(120).collect();
         Problem::new(
             format!("the first line of crew serve output is not the expected address: {shown:?}"),
-            "check the crew path points to crew-rs (not the Python crew), and that the version supports serve --port 0 --no-open",
+            "check the crew path points to crew-rs (not an old build or another program), and that the version supports serve --port 0 --no-open",
         )
     };
     let rest = line.strip_prefix("http://127.0.0.1:").ok_or_else(bad)?;
@@ -1570,7 +1572,7 @@ mod tests {
         assert!(p.open_advanced);
         assert_eq!(p.stderr.len(), 1);
         assert!(p.stderr[0].contains("/home/u/.local/bin/crew"));
-        assert!(p.stderr[0].contains("Python"));
+        assert!(p.stderr[0].contains("not crew-rs"));
         assert!(seen.borrow().is_empty());
         // A probe that failed (e.g. timed out) is reported, with 「高级」 open.
         let (r, _) = resolve_crew(
@@ -1659,7 +1661,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_output_python_crew_excluded() {
+    fn probe_output_rejected_candidates_listed() {
         let out = "@crew-probe no /home/u/.local/bin/crew\n@crew-probe no /home/u/.local/bin/crew\n@crew-probe ok /home/u/.cargo/bin/crew\n";
         assert_eq!(
             parse_probe(out),

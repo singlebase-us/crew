@@ -88,7 +88,7 @@ Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::us
 - 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log、handoffs/）只能通过 `fsutil` 写入：同目录临时文件 → fsync → rename → fsync 目录。不得用 `std::fs::write` 直接覆盖。
 - 修改某个员工的记忆或交接前，必须先持有该员工的 `StaffLock`，按“读 → 校验 → 写日志 → 写文件”的顺序执行。
 - 所有写入路径都要先过凭据扫描，命中就拒绝，什么都不写。
-- 路径一律先取绝对路径再使用。系统提示、MCP 注册里出现的 crew 路径用 `std::env::current_exe()`，不依赖 PATH 查找（PATH 上可能是 Python 版 crew）。
+- 路径一律先取绝对路径再使用。系统提示、MCP 注册里出现的 crew 路径用 `std::env::current_exe()`，不依赖 PATH 查找（PATH 上同名的 `crew` 可能是别的程序）。
 
 ### 注释
 
@@ -104,21 +104,13 @@ cargo build --examples && cargo test --test cli_run   # 单个集成测试文件
 bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 ```
 
-- **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。
+- **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。手工验证同样用 `CREW_HOME=$(mktemp -d)`，不碰真实的 `~/.crew`。
 - **前端产物**：`cargo test` 只读 `web/dist/`，不跑 pnpm、不联网。不要断言产物的哈希或字节数（它是构建出来的），要断言就和 `include_str!("../web/dist/app.js")` 比。
 - **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建为 `target/debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `\nhint: `）、`--json` 的结构（如果该命令支持）。
 - 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致。
 - 联调脚本必须使用自己的 `HC_SESSION` 和临时 XDG 目录，只清理自己启动的终端；不得 `hc server stop`，不得改 pi、claude、codex 的用户配置。
-
-### 与 Python 版共存
-
-Python 版的 `crew` 在 PATH 上。切换之前：
-
-- 不执行 `cargo install`，不把 `target/` 加进 PATH；
-- 调用 crew-rs 时写明路径：`cargo run -q -- …` 或 `target/debug/crew …`；
-- 手工验证时设置 `CREW_HOME=$(mktemp -d)`。
 
 ## 文档
 
