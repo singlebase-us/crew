@@ -8,6 +8,7 @@ fn date(s: &str) -> NaiveDate {
 fn entry(id: &str, text: &str) -> Entry {
     Entry {
         id: id.to_owned(),
+        title: None,
         text: text.to_owned(),
         project: None,
         source: None,
@@ -39,6 +40,30 @@ fn design_sample_with_empty_strings_parses() {
     assert_eq!(e.source.as_deref(), Some("fe-dev, habimotion, 2026-11-20"));
     assert_eq!(e.created, date("2026-11-20"));
     assert!(m.problems().is_empty());
+}
+
+#[test]
+fn entry_without_title_parses_and_roundtrips() {
+    let m = Memory::parse(DESIGN_SAMPLE).unwrap();
+    assert_eq!(m.entries[0].title, None);
+    let text = m.to_toml().unwrap();
+    assert!(!text.contains("title"));
+    assert_eq!(Memory::parse(&text).unwrap(), m);
+}
+
+#[test]
+fn entry_with_title_parses_and_roundtrips() {
+    let text = "[[entry]]\n\
+         id = \"0a1b\"\n\
+         title = \"写脚本\"\n\
+         text = \"正文\"\n\
+         created = 2026-11-20\n";
+    let m = Memory::parse(text).unwrap();
+    assert_eq!(m.entries[0].title.as_deref(), Some("写脚本"));
+    assert_eq!(m.to_toml().unwrap(), text);
+
+    let empty = "[[entry]]\nid = \"0a1b\"\ntitle = \"\"\ntext = \"正文\"\ncreated = 2026-11-20\n";
+    assert_eq!(Memory::parse(empty).unwrap().entries[0].title, None);
 }
 
 #[test]
@@ -260,6 +285,7 @@ fn filled(n: usize, chars: usize) -> Memory {
         entries: (0..n)
             .map(|i| Entry {
                 id: format!("{i:04x}"),
+                title: None,
                 text: "字".repeat(chars),
                 project: None,
                 source: None,
