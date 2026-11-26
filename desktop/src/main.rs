@@ -559,6 +559,15 @@ fn restore_page_lang(window: &WebviewWindow, shell: &Shell, origin: &Url) {
 /// Brings back the local chooser window (and closes the crew window).
 fn show_chooser(app: &AppHandle, choose: bool) {
     let window = match app.get_webview_window(MAIN) {
+        // `choose` needs the form: an open chooser may be showing only the
+        // progress of a start the tray just cancelled.
+        Some(w) if choose => {
+            if let Ok(mut url) = w.url() {
+                url.set_query(Some("choose=1"));
+                let _ = w.navigate(url);
+            }
+            Some(w)
+        }
         Some(w) => Some(w),
         None => app
             .config()
