@@ -77,9 +77,10 @@ export interface Archived {
 
 // ---- 记忆（§4.7）----
 
-/** 一条记忆。`until` 是 `YYYY-MM-DD`，`created` 同。 */
+/** 一条记忆。`until` 是 `YYYY-MM-DD`，`created` 同；`title` 是 MI2 之前写的旧条目才会为 `null`。 */
 export interface MemoryEntry {
   id: string;
+  title: string | null;
   text: string;
   project: string | null;
   source: string;
@@ -117,11 +118,27 @@ export interface LogRecord {
 }
 
 export interface NewMemory {
+  title: string;
   text: string;
   project?: string | null;
   until?: string | null;
   source?: string | null;
   pinned?: boolean;
+  /** 声明「不是同一件事」的已有条目 id：必须覆盖 409 里列出的全部候选。 */
+  not_same_as?: string[];
+}
+
+/** `PUT /api/staff/<name>/memory/<id>` 里可改的字段（不带 `base`）；只发改了的。 */
+export interface MemoryPatch {
+  title?: string;
+  text?: string;
+}
+
+/** `POST …/memory` 遇到相似条目时的 409：`{error, hint, similar}` 里的一项。 */
+export interface SimilarCandidate {
+  id: string;
+  title: string | null;
+  score: number;
 }
 
 // ---- 文档（§4.9、§4.10）----
@@ -168,8 +185,13 @@ export interface LintFinding {
 // ---- meta（§4.6）----
 
 export interface Limits {
+  /** 有标题的条目的正文上限。 */
   memory_entry_chars: number;
-  memory_total_chars: number;
+  memory_title_chars: number;
+  /** 没有标题的条目的正文上限。 */
+  memory_untitled_chars: number;
+  /** 注入成本上限：有标题且没置顶按标题字数算，其余按正文。 */
+  memory_inject_chars: number;
   memory_entries: number;
   handoff_chars: number;
   profile_md_chars: number;

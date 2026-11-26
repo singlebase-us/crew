@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { explain, HttpError, NetworkError, resolve } from "./client.ts";
+import { explain, HttpError, NetworkError, parseSimilar, resolve } from "./client.ts";
 import { translate } from "../i18n/messages.ts";
 
 const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -67,8 +67,8 @@ test("不是 HttpError 也不是 NetworkError：没有 hint，标 en", () => {
 });
 
 test("界面自己的校验提示：存英文原句，渲染时才取文案", () => {
-  const zhInfo = resolve({ key: "Write a sentence first, then click \"Add\"." }, zh, "zh-CN");
-  assert.equal(zhInfo.message, translate("zh-CN", "Write a sentence first, then click \"Add\"."));
+  const zhInfo = resolve({ key: "Write the details first, then click \"Add\"." }, zh, "zh-CN");
+  assert.equal(zhInfo.message, translate("zh-CN", "Write the details first, then click \"Add\"."));
   assert.equal(zhInfo.hint, "");
   assert.equal(zhInfo.hintLang, "zh-CN");
 });
@@ -77,4 +77,34 @@ test("延迟的提示跟着界面语言走：同一个 state 换个 t 就换一�
   const notice = { key: "cannot connect to crew serve" } as const;
   assert.equal(resolve(notice, zh, "zh-CN").message, "连不上 crew serve");
   assert.equal(resolve(notice, en, "en").message, "cannot connect to crew serve");
+});
+
+test("parseSimilar: 409 的相似候选按原顺序取出，title 可为 null", () => {
+  assert.deepEqual(
+    parseSimilar([
+      { id: "0003", title: "Run tsc before review", score: 0.42 },
+      { id: "0001", title: null, score: 0.17 },
+    ]),
+    [
+      { id: "0003", title: "Run tsc before review", score: 0.42 },
+      { id: "0001", title: null, score: 0.17 },
+    ],
+  );
+});
+
+test("parseSimilar: 没有、空数组或形状不对都当没有，按普通错误显示", () => {
+  assert.equal(parseSimilar(undefined), null);
+  assert.equal(parseSimilar([]), null);
+  assert.equal(parseSimilar({ id: "0001" }), null);
+  assert.equal(parseSimilar([{ id: 1, title: null, score: 0.2 }]), null);
+  assert.equal(parseSimilar([{ id: "0001", title: 3, score: 0.2 }]), null);
+  assert.equal(parseSimilar([{ id: "0001", title: null }]), null);
+  assert.equal(parseSimilar([null]), null);
+});
+
+test("HttpError: 不传 similar 时为 null，版本冲突与相似靠字段区分", () => {
+  assert.equal(new HttpError(409, "changed", "reload", true).similar, null);
+  const err = new HttpError(409, "similar", "update one", false, {}, [{ id: "0001", title: "t", score: 0.3 }]);
+  assert.equal(err.conflict, false);
+  assert.deepEqual(err.similar, [{ id: "0001", title: "t", score: 0.3 }]);
 });
