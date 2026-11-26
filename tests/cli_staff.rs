@@ -87,18 +87,10 @@ fn lists_project_staff_in_worktree_by_main_repo_path() {
 }
 
 #[test]
-fn detail_reports_memory_and_current_handoff() {
+fn detail_reports_memory() {
     let sb = Sandbox::new();
     sb.add_staff("glob", GLOBAL);
     sb.write_crew_file("staff/glob/memory.toml", MEMORY);
-    let key = crew::infra::project::project_key(sb.repo());
-    let handoff = sb.write_crew_file(
-        format!("staff/glob/handoffs/{key}.md"),
-        &format!(
-            "<!-- crew:project {} -->\n\n上次做到这里。\n",
-            sb.repo().display()
-        ),
-    );
 
     let out = sb.run(&["staff", "glob", "--json"]);
     out.assert_code(0);
@@ -106,15 +98,14 @@ fn detail_reports_memory_and_current_handoff() {
     assert_eq!(detail["name"], "glob");
     assert_eq!(detail["memory_entries"], 2);
     assert_eq!(detail["memory_chars"], 10);
-    assert_eq!(detail["handoff"], true);
-    assert_eq!(
-        detail["handoff_file"].as_str().unwrap(),
-        handoff
-            .strip_prefix(sb.crew_home())
-            .unwrap()
-            .to_str()
-            .unwrap()
-    );
+    // DESIGN 第 23 条：详情不再带交接两键。
+    let keys: Vec<&str> = detail
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(keys.iter().all(|k| !k.starts_with("hand")), "{keys:?}");
 
     let human = sb.run(&["staff", "glob"]);
     human.assert_code(0);
@@ -123,7 +114,7 @@ fn detail_reports_memory_and_current_handoff() {
         "{}",
         human.stdout
     );
-    assert!(human.stdout.contains("handoff: yes"), "{}", human.stdout);
+    assert!(!human.stdout.contains("hand"), "{}", human.stdout);
     assert_eq!(detail["scope"], "global");
 }
 

@@ -1,4 +1,4 @@
-//! `crew serve`：起本机网页（查看与编辑员工、记忆、交接，招聘、归档）。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
+//! `crew serve`：起本机网页（查看与编辑员工、记忆，招聘、归档）。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
 
 use crew::infra::home::CrewHome;
 use crew::infra::project::Project;

@@ -1,4 +1,4 @@
-//! `crew serve` 的写接口（PLAN §4.7）：写请求的安全校验、记忆 / 交接 / 档案 / profile 编辑、
+//! `crew serve` 的写接口（PLAN §4.7）：写请求的安全校验、记忆 / 档案 / profile 编辑、
 //! 招聘、归档、Markdown 渲染。每个成功路径都拿磁盘或对应 CLI 的 `--json` 输出核对。
 
 mod common;
@@ -57,14 +57,6 @@ fn etag(res: &Response) -> String {
 fn ok(res: Response, status: u16) -> Value {
     assert_eq!(res.status, status, "{}", res.body);
     res.json()
-}
-
-fn handoff_rel(sb: &Sandbox) -> (String, String) {
-    let key = crew::infra::project::project_key(sb.repo());
-    (
-        format!("staff/glob/handoffs/{key}.md"),
-        format!("staff/glob/handoffs/{key}.prev.md"),
-    )
 }
 
 fn cli_json(sb: &Sandbox, args: &[&str]) -> Value {
@@ -404,114 +396,23 @@ fn memory_secret_refused_without_echo() {
     assert_memory_untouched(&sb);
 }
 
-// ---- 交接 ----
+// ---- PROFILE.md ----
 
 #[test]
-fn handoff_put_then_clear_rotates_prev() {
+fn profile_md_put_without_if_match_returns_428() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
-    let (current, prev) = handoff_rel(&sb);
-
-    let empty = serve.get("/api/staff/glob/docs/handoff");
-    assert_eq!(etag(&empty), "absent");
-    assert_eq!(empty.json()["exists"], false);
-
-    let first = ok(
-        serve.write(
-            "PUT",
-            "/api/staff/glob/docs/handoff",
-            &json!({ "text": "- 做到第一步。" }),
-            Some("absent"),
-        ),
-        200,
-    );
-    assert_eq!(first["written"], true);
-    assert_eq!(first["rotated"], false);
-    let on_disk = read(&sb, &current).expect("交接已写入");
-    assert!(on_disk.ends_with("- 做到第一步。\n"), "{on_disk}");
-    let shown = serve.get("/api/staff/glob/docs/handoff");
-    assert_eq!(etag(&shown), first["version"].as_str().unwrap());
-    assert_eq!(
-        shown.json()["text"].as_str().unwrap().trim(),
-        "- 做到第一步。"
-    );
-    assert!(shown.json()["html"].as_str().unwrap().contains("<li>"));
-    // 与 CLI 读到的交接一致。
-    assert_eq!(
-        cli_json(&sb, &["staff", "glob", "--json"]),
-        serve.get_json("/api/staff/glob")
-    );
-
-    let second = ok(
-        serve.write(
-            "PUT",
-            "/api/staff/glob/docs/handoff",
-            &json!({ "text": "- 做到第二步。" }),
-            first["version"].as_str(),
-        ),
-        200,
-    );
-    assert_eq!(second["rotated"], true);
-    assert_eq!(read(&sb, &prev), Some(on_disk));
-
-    let version = second["version"].as_str().unwrap().to_owned();
-    let second_disk = read(&sb, &current).unwrap();
-    let host = serve.host();
-    let origin = format!("http://{host}");
-    let quoted = format!("\"{version}\"");
-    let mut headers = write_headers(&serve, &host, &origin);
-    headers.push(("If-Match", &quoted));
-    let cleared = serve.send("DELETE", "/api/staff/glob/docs/handoff", &headers, None);
-    let cleared = ok(cleared, 200);
-    assert_eq!(cleared["cleared"], true);
-    assert_eq!(read(&sb, &current), None);
-    assert_eq!(read(&sb, &prev), Some(second_disk));
-}
-
-#[test]
-fn handoff_stale_if_match_returns_409_and_file_unchanged() {
-    let sb = sandbox();
-    let serve = Serve::start(&sb);
-    let (current, _) = handoff_rel(&sb);
-    ok(
-        serve.write(
-            "PUT",
-            "/api/staff/glob/docs/handoff",
-            &json!({ "text": "- 网页写的。" }),
-            Some("absent"),
-        ),
-        200,
-    );
-    let before = read(&sb, &current);
-    // 别处（CLI / agent）已经建了交接，网页还以为不存在。
-    let res = serve.write(
-        "PUT",
-        "/api/staff/glob/docs/handoff",
-        &json!({ "text": "- 覆盖。" }),
-        Some("absent"),
-    );
-    res.assert_rejected(409);
-    assert_eq!(res.json()["conflict"], true);
-    assert_eq!(read(&sb, &current), before);
-    assert_eq!(read(&sb, &handoff_rel(&sb).1), None);
-}
-
-#[test]
-fn handoff_put_without_if_match_returns_428() {
-    let sb = sandbox();
-    let serve = Serve::start(&sb);
+    let before = read(&sb, "staff/glob/PROFILE.md");
     serve
         .write(
             "PUT",
-            "/api/staff/glob/docs/handoff",
-            &json!({ "text": "- x" }),
+            "/api/staff/glob/docs/profile",
+            &json!({ "text": "# x" }),
             None,
         )
         .assert_rejected(428);
-    assert_eq!(read(&sb, &handoff_rel(&sb).0), None);
+    assert_eq!(read(&sb, "staff/glob/PROFILE.md"), before);
 }
-
-// ---- PROFILE.md ----
 
 #[test]
 fn profile_md_put_matches_disk() {

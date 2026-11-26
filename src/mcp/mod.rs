@@ -315,7 +315,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
         );
         let tools = out[0]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10, "工具数量");
+        assert_eq!(tools.len(), 9, "工具数量");
         let get = tools
             .iter()
             .find(|tool| tool["name"] == "crew_mem_get")

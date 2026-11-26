@@ -1,4 +1,4 @@
-//! `/api/staff/…` 的路由和招聘、改档案、存交接的处理函数（`Server` 的第二个 impl 块）。
+//! `/api/staff/…` 的路由和招聘、改档案的处理函数（`Server` 的第二个 impl 块）。
 
 use super::Server;
 use super::body::{
@@ -13,8 +13,8 @@ use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{self as memlog, Actor, Log};
 use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::HireSpec;
-use crate::{handoff, infra::version, staff, view, view::markdown};
-use serde_json::{Value, json};
+use crate::{infra::version, staff, view, view::markdown};
+use serde_json::json;
 
 impl Server {
     pub(super) fn staff_route(&self, req: &Req<'_>, rest: &str) -> Result<Reply> {
@@ -28,7 +28,7 @@ impl Server {
         match (&req.method, sub.as_slice()) {
             (Get, []) => {
                 let etag = version::of_file(&entry.paths.profile_toml())?;
-                Ok(Reply::json(&view::detail_json(home, &self.project, entry)?)?.etag(&etag))
+                Ok(Reply::json(&view::detail_json(entry))?.etag(&etag))
             }
             (Put, []) => self.edit_profile(req, entry),
             (Delete, []) => {
@@ -149,36 +149,9 @@ impl Server {
                         .etag(&etag),
                 )
             }
-            (Get, ["docs", "handoff"]) => {
-                let path = entry.paths.handoff(self.project.key())?;
-                let current = handoff::load(&entry.paths, &self.project)?;
-                let etag = version::of_file(&path)?;
-                let text = current.as_ref().map(|h| h.body.as_str()).unwrap_or("");
-                Ok(Reply::json(&json!({
-                    "project": self.project.key(),
-                    "text": text,
-                    "html": markdown::render(text),
-                    "exists": current.is_some(),
-                    "version": etag,
-                }))?
-                .etag(&etag))
-            }
-            (Put, ["docs", "handoff"]) => {
-                let expected = require_if_match(req)?;
-                let body: TextBody = parse_body(req.body)?;
-                self.save_handoff(entry, &body.text, &expected)
-            }
-            (Delete, ["docs", "handoff"]) => {
-                let expected = require_if_match(req)?;
-                self.save_handoff(entry, "- 无", &expected)
-            }
             (
                 _,
-                []
-                | ["memory"]
-                | ["memory", "log" | "undo"]
-                | ["memory", _]
-                | ["docs", "profile" | "handoff"],
+                [] | ["memory"] | ["memory", "log" | "undo"] | ["memory", _] | ["docs", "profile"],
             ) => Ok(method_not_allowed(req)),
             (Get, ["profile"]) => match staff::profile_md(entry)? {
                 Some(text) => Ok(Reply::text(MARKDOWN, &text)),
@@ -187,14 +160,7 @@ impl Server {
                     "regenerate it with crew hire, or add PROFILE.md to the staff directory by hand",
                 )),
             },
-            (Get, ["handoff"]) => match view::handoff_text(entry, &self.project)? {
-                Some(text) => Ok(Reply::text(MARKDOWN, &text)),
-                None => Err(Error::not_found(
-                    format!("staff {name} has no handoff for the current project"),
-                    "save a handoff with crew handoff before the staff member stops, then look again",
-                )),
-            },
-            (_, ["profile" | "handoff"]) => Ok(method_not_allowed(req)),
+            (_, ["profile"]) => Ok(method_not_allowed(req)),
             _ => Err(Error::not_found(
                 format!("no such path: /api/staff/{rest}"),
                 "see docs/PLAN.md §4.6 and §4.7 for the staff endpoints",
@@ -245,23 +211,7 @@ impl Server {
             memory: entry.memory.clone(),
         };
         let etag = version::of_file(&entry.paths.profile_toml())?;
-        Ok(Reply::json(&view::detail_json(&self.home, &self.project, &updated)?)?.etag(&etag))
-    }
-
-    fn save_handoff(&self, entry: &staff::Available, text: &str, expected: &str) -> Result<Reply> {
-        let written = handoff::save_if(
-            &self.home,
-            entry.paths.name(),
-            &self.project,
-            text,
-            expected,
-        )?;
-        let etag = version::of_file(&entry.paths.handoff(self.project.key())?)?;
-        let mut value = view::handoff_written_json(&written, self.project.key());
-        if let Value::Object(map) = &mut value {
-            map.insert("version".to_owned(), Value::String(etag.clone()));
-        }
-        Ok(Reply::json(&value)?.etag(&etag))
+        Ok(Reply::json(&view::detail_json(&updated))?.etag(&etag))
     }
 }
 

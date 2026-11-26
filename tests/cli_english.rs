@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{RunOutput, Sandbox, write_file};
+use common::{RunOutput, Sandbox};
 
 /// 与 `src/arch_tests.rs::has_han` 同一组区间：汉字、汉字标点、全角标点。
 fn has_han(ch: char) -> bool {
@@ -76,7 +76,6 @@ fn help_texts_have_no_han() {
         &["lint", "--help"],
         &["agents", "--help"],
         &["hire", "--help"],
-        &["handoff", "--help"],
         &["mem", "--help"],
         &["mem", "add", "--help"],
         &["mcp", "--help"],
@@ -114,7 +113,7 @@ fn usage_and_success_outputs_have_no_han() {
         assert_no_han(&sb, &out, args);
     }
 
-    // 成功路径：招聘、记一条记忆、写交接，都会打印 staff 名字和文件路径。
+    // 成功路径：招聘、记一条记忆，都会打印 staff 名字和文件路径。
     for args in [
         vec!["hire", "fe-dev2", "--agent", "pi", "--title", "Backend"],
         vec![
@@ -130,11 +129,6 @@ fn usage_and_success_outputs_have_no_han() {
         out.assert_code(0);
         assert_no_han(&sb, &out, &args);
     }
-    let note = sb.repo().join("note.md");
-    write_file(&note, "finished the English pass\n");
-    let out = sb.run(&["handoff", "fe-dev", "--from", note.to_str().unwrap()]);
-    out.assert_code(0);
-    assert_no_han(&sb, &out, &["handoff", "fe-dev"]);
 }
 
 /// 拒绝路径：exit 1、stderr 有 `\nhint: `，两路输出都是英文。
@@ -148,7 +142,6 @@ fn refusals_have_no_han() {
         vec!["mem", "nosuch", "list"],
         vec!["mem", "fe-dev", "undo", "9999"],
         vec!["run", "nosuch"],
-        vec!["handoff", "nosuch", "--from", "-"],
     ] {
         let args: Vec<&str> = args;
         let out = sb.run(&args);

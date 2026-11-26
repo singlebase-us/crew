@@ -99,8 +99,6 @@ printf '# 前端工程师\n\n负责页面与组件。\n' >"$SCRATCH/crew/staff/f
 git -C "$SCRATCH/repo" -c init.defaultBranch=main init -q
 REPO=$(cd "$SCRATCH/repo" && pwd -P)
 crew_iso mem fe-dev add "联调用记忆：脚本里用 command ls" >/dev/null 2>&1
-printf '# 报告\n\n## 交接\n上次做到登录页，剩余注册页。\n' >"$SCRATCH/report.md"
-(cd "$REPO" && crew_iso handoff fe-dev --from "$SCRATCH/report.md" >/dev/null 2>&1)
 printf -- '- 以短横线开头的任务正文\n\n请实现注册页。\n' >"$SCRATCH/task.md"
 RUN_ARGS=(run fe-dev --task "$SCRATCH/task.md" --cwd "$REPO" --report-to t-e2e)
 
@@ -144,7 +142,7 @@ if got != want:
             sys.exit(f"第 {i} 个参数不同：\n收到 {g!r}\n期望 {w!r}")
     sys.exit(f"参数个数不同：收到 {len(got)}，期望 {len(want)}")
 sp = got[got.index("--append-system-prompt") + 1]
-for needle in ("## 成员规程", "## 你的档案", "## 你的记忆", "联调用记忆", "## 上次交接", "hc send t-e2e"):
+for needle in ("## 成员规程", "## 你的档案", "## 你的记忆", "联调用记忆", "hc send t-e2e"):
     assert needle in sp, f"系统提示缺少 {needle!r}"
 assert got[-2] == "--" and got[-1].startswith("任务文件："), got[-2:]
 print(f"ok：{len(got)} 个参数逐字一致；系统提示 {len(sp.encode())} 字节；首条消息首行 {got[-1].splitlines()[0]!r}")

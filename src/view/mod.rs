@@ -5,8 +5,6 @@
 pub mod markdown;
 
 use crate::error::{Error, Result};
-use crate::handoff::{self, Written};
-use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::memory::log::{Applied, Log};
 use crate::memory::search::Hit;
@@ -33,13 +31,10 @@ pub fn list_json(staff: &[Available]) -> Value {
     Value::Array(staff.iter().map(summary_json).collect())
 }
 
-/// `crew staff <name> --json`。`handoff_file` 是相对 `CREW_HOME` 的路径，没有交接时为 `null`。
-pub fn detail_json(home: &CrewHome, project: &Project, entry: &Available) -> Result<Value> {
-    let handoff = entry.paths.handoff(project.key())?;
-    let has_handoff = handoff.is_file();
-    let handoff_file = home.relative(&handoff);
+/// `crew staff <name> --json`。
+pub fn detail_json(entry: &Available) -> Value {
     let profile = &entry.profile;
-    Ok(json!({
+    json!({
         "name": profile.name,
         "title": profile.title,
         "role": profile.role.as_str(),
@@ -53,9 +48,7 @@ pub fn detail_json(home: &CrewHome, project: &Project, entry: &Available) -> Res
         "args": profile.args,
         "memory_entries": entry.memory.entries.len(),
         "memory_chars": entry.memory.quota().chars,
-        "handoff": has_handoff,
-        "handoff_file": has_handoff.then_some(handoff_file),
-    }))
+    })
 }
 
 /// `crew mem <name> list [--all] --json`：`all` 为假时只列会注入当前项目的条目。
@@ -149,19 +142,6 @@ pub fn memory_log_json(log: &Log, n: usize) -> Result<Value> {
     Ok(Value::Array(rows))
 }
 
-/// `crew handoff --json`。
-pub fn handoff_written_json(written: &Written, project_key: &str) -> Value {
-    json!({
-        "project": project_key,
-        "path": written.path.as_ref().map(|p| p.display().to_string()),
-        "prev": written.prev.as_ref().map(|p| p.display().to_string()),
-        "chars": written.chars,
-        "written": written.written,
-        "cleared": written.cleared,
-        "rotated": written.rotated,
-    })
-}
-
 /// `crew hire --json`。
 pub fn hired_json(hired: &Hired) -> Value {
     let files: Vec<String> = hired
@@ -185,12 +165,6 @@ pub const INTERNAL_HINT: &str =
 
 pub fn json_error(e: serde_json::Error) -> Error {
     Error::invalid(format!("failed to serialize JSON: {e}"), INTERNAL_HINT)
-}
-
-/// 当前项目交接文件的原文（含头部行）；没有交接返回 `None`。头部与项目不符时拒绝，
-/// 规则和注入时相同。
-pub fn handoff_text(entry: &Available, project: &Project) -> Result<Option<String>> {
-    handoff::read_raw(&entry.paths, project)
 }
 
 pub fn agent_name(agent: Agent) -> &'static str {

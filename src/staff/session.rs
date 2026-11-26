@@ -60,7 +60,7 @@ impl Caller {
                 format!(
                     "crew {command} is not allowed in a session of staff {staff}: the crew CLI is read-only for staff"
                 ),
-                "write your own memory and handoff with the crew MCP tools (crew_mem_add, crew_mem_update, crew_mem_retire, crew_mem_undo, crew_handoff_write); put anything else in your report for the Commander",
+                "write your own memory with the crew MCP tools (crew_mem_add, crew_mem_update, crew_mem_retire, crew_mem_undo); put anything else in your report for the Commander",
             )),
             _ => Ok(()),
         }
