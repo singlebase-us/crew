@@ -43,10 +43,16 @@ export interface OnDuty {
   task: string | null;
   report: string | null;
   branch: string | null;
+  /** `parent` 为空，或 parent 终端已不在线：轮换前的旧会话留下的实例。 */
+  orphan: boolean;
 }
 
 export interface Brief {
   on_duty: OnDuty[];
+  /** 按派活关系过滤时调用者终端；`--all` 时为 null。 */
+  dispatched_by: string | null;
+  /** 被派活关系滤掉的实例数（`--all` 时 0）。 */
+  hidden: number;
 }
 
 /** 从 `crew staff <name> --json` 的输出取 role；读不出来返回 undefined。缺省 role 由 crew 补成 staff。 */

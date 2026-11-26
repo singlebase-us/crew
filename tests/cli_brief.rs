@@ -43,7 +43,7 @@ fn brief_lists_on_duty_staff_with_task_and_report() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        "on duty: 2\n\
+        "on duty: 2 (all instances)\n\
          t14m  fe-dev (fe-dev-crew)  working  /w/fe\n    \
          branch feat-x\n    \
          task   /runs/x/task.md\n    \
@@ -59,12 +59,17 @@ fn brief_json_shape() {
     out.assert_code(0);
     assert_eq!(
         out.json(),
-        json!({"on_duty": [
-            {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev", "status": "working",
-             "cwd": "/w/fe", "task": "/runs/x/task.md", "report": "/runs/x/report.md", "branch": "feat-x"},
-            {"address": "t15a", "instance": "be-dev-crew", "staff": null, "status": "idle",
-             "cwd": "/w/be", "task": null, "report": null, "branch": null},
-        ]})
+        json!({
+            "on_duty": [
+                {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev",
+                 "status": "working", "cwd": "/w/fe", "task": "/runs/x/task.md",
+                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false},
+                {"address": "t15a", "instance": "be-dev-crew", "staff": null, "status": "idle",
+                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false},
+            ],
+            "dispatched_by": null,
+            "hidden": 0,
+        })
     );
 }
 
@@ -96,7 +101,7 @@ fn brief_with_nobody_on_duty() {
     let sb = Sandbox::new();
     let out = sb.run(&["brief"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, "on duty: 0\n");
+    assert_eq!(out.stdout, "on duty: 0 (all instances)\n");
 }
 
 #[test]
@@ -153,5 +158,148 @@ fn brief_skips_instances_of_another_crew_home() {
         .map(|d| d["address"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(addresses, ["t1"]);
-    assert_eq!(sb.run(&["brief"]).stdout.lines().next(), Some("on duty: 1"));
+    assert_eq!(
+        sb.run(&["brief"]).stdout.lines().next(),
+        Some("on duty: 1 (all instances)")
+    );
+}
+
+#[test]
+fn brief_outside_hc_terminal_lists_everything_with_a_note() {
+    // 沙箱清空了 HC_TERMINAL_ID，祖先的终端属于别的 CREW_HOME：找不到调用者，退回列全部。
+    let sb = sandbox();
+    let out = sb.run(&["brief"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout.lines().next(),
+        Some("on duty: 2 (all instances)")
+    );
+    assert!(
+        out.stderr.contains(
+            "crew: not inside an hc terminal of this crew home, so every on-duty instance is \
+             listed (same as --all)"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+/// 一个「调用者 t20 是 Commander」的环境：t20 自己派了 t1，t21（另一个在线 Commander）派了 t2，
+/// t3 的 parent t8 已经结束，t4 没有 parent（`hc connect` 派的）。online 是 `hc ls --json` 的
+/// 在线终端集合：t8 不在里面。
+fn dispatched_sandbox() -> Sandbox {
+    let mut sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let dir = sb.root().join("hc-get");
+    std::fs::create_dir_all(&dir).unwrap();
+    for address in ["t20", "t1", "t2", "t3", "t4"] {
+        let get = json!({"address": address, "labels": {"crew": "1", "crew.staff": "fe-dev"}});
+        std::fs::write(dir.join(format!("{address}.json")), get.to_string()).unwrap();
+    }
+    sb.set_env("FAKE_HC_GET_DIR", &dir);
+    sb.set_env("HC_TERMINAL_ID", "t20");
+    sb.set_env(
+        "FAKE_HC_LS_LABEL_REPLY",
+        json!({"terminals": [
+            {"address": "t1", "name": "mine", "parent": "t20", "status": "idle"},
+            {"address": "t2", "name": "other", "parent": "t21", "status": "idle"},
+            {"address": "t3", "name": "ended", "parent": "t8", "status": "idle"},
+            {"address": "t4", "name": "no-parent", "status": "idle"},
+        ]})
+        .to_string(),
+    );
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        json!({"terminals": [
+            {"address": "t20", "status": "working"},
+            {"address": "t21", "status": "working"},
+            {"address": "t1", "status": "idle"},
+            {"address": "t2", "status": "idle"},
+        ]})
+        .to_string(),
+    );
+    sb
+}
+
+#[test]
+fn brief_lists_own_dispatch_and_marks_orphans() {
+    let sb = dispatched_sandbox();
+    let out = sb.run(&["brief"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        "on duty: 3 (dispatched by t20; --all shows 4)\n\
+         t1  fe-dev (mine)  idle\n\
+         t3  fe-dev (ended)  idle  [orphan]\n\
+         t4  fe-dev (no-parent)  idle  [orphan]\n"
+    );
+    assert!(out.stderr.is_empty(), "{}", out.stderr);
+}
+
+#[test]
+fn brief_json_shape_with_dispatch_filter() {
+    let sb = dispatched_sandbox();
+    let out = sb.run(&["brief", "--json"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.json(),
+        json!({
+            "on_duty": [
+                {"address": "t1", "instance": "mine", "staff": "fe-dev", "status": "idle",
+                 "cwd": null, "task": null, "report": null, "branch": null, "orphan": false},
+                {"address": "t3", "instance": "ended", "staff": "fe-dev", "status": "idle",
+                 "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
+                {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "status": "idle",
+                 "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
+            ],
+            "dispatched_by": "t20",
+            "hidden": 1,
+        })
+    );
+}
+
+#[test]
+fn brief_all_lists_other_commanders_staff() {
+    let sb = dispatched_sandbox();
+    let out = sb.run(&["brief", "--all"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        "on duty: 4 (all instances)\n\
+         t1  fe-dev (mine)  idle\n\
+         t2  fe-dev (other)  idle\n\
+         t3  fe-dev (ended)  idle\n\
+         t4  fe-dev (no-parent)  idle\n"
+    );
+    assert!(out.stderr.is_empty(), "{}", out.stderr);
+}
+
+#[test]
+fn brief_filters_by_parent_and_lists_live_terminals_once() {
+    let sb = dispatched_sandbox();
+    sb.run(&["brief"]).assert_code(0);
+    let log = std::fs::read(sb.hc_log()).unwrap();
+    let calls: Vec<Vec<String>> = log
+        .split(|b| *b == 0)
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect::<Vec<_>>()
+        .split(|s| s == "__CALL__")
+        .map(|c| c.iter().filter(|s| !s.is_empty()).cloned().collect())
+        .filter(|c: &Vec<String>| !c.is_empty())
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            vec!["ls", "--json", "--label", "crew=1"],
+            vec!["get", "t20", "--json"],
+            vec!["ls", "--json"],
+            vec!["get", "t1", "--json"],
+            vec!["get", "t2", "--json"],
+            vec!["get", "t3", "--json"],
+            vec!["get", "t4", "--json"],
+        ]
+    );
 }

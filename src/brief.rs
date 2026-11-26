@@ -1,6 +1,9 @@
 //! `crew brief`（PLAN §4.20）：在岗员工一览，给 Commander 每轮放进摘要。
 //!
 //! 只读 hc：`hc ls --json --label crew=1` 给出在岗终端，label 只在 `hc get` 里有，所以逐个再查。
+//! 默认只列调用者终端派出去的实例（hc 终端的 `parent` 字段）：`parent` 是另一个还在线的终端
+//! （别的 Commander）时不列；`parent` 为空（`hc connect` 派的、手开的）或 parent 终端已不在线的
+//! 实例是孤儿，照列——Commander 会话轮换、重启之后新会话靠这一条接手这些员工。`--all` 列全部。
 //! 不读任何任务工具；任务和报告路径取 `crew run` 打的 `crew.task` / `crew.report` label。
 //! 只列当前数据目录的员工（[`TerminalInfo::belongs_to`]）：临时 `CREW_HOME` 下看不到真实在岗的实例。
 
@@ -21,21 +24,58 @@ pub struct OnDuty {
     pub task: Option<String>,
     pub report: Option<String>,
     pub branch: Option<String>,
+    /// 派活终端未知：`parent` 为空，或 parent 终端已经不在线（旧的 Commander 会话结束了）。
+    pub orphan: bool,
 }
 
+/// `crew brief` 的一览。`dispatched_by` / `hidden` 说明这次有没有按派活关系过滤。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Brief {
     pub on_duty: Vec<OnDuty>,
+    /// 调用者终端；`--all`（或不在任何 hc 终端里）时为 `null`。
+    pub dispatched_by: Option<String>,
+    /// 因派活关系被滤掉的实例数；`--all` 时为 0。人读输出用它提醒「还有 N 个别人的」。
+    pub hidden: usize,
+}
+
+/// [`collect`] 的结果：`brief` 走 stdout，`notes` 走 stderr 解释过滤情况（不是错误）。
+#[derive(Debug)]
+pub struct Report {
+    pub brief: Brief,
+    pub notes: Vec<String>,
 }
 
 /// 查 hc 组装一览。`hc ls` 失败报错；单个 `hc get` 失败（终端刚好结束）只少了 label，不报错。
-pub fn collect(home: &CrewHome) -> Result<Brief> {
+/// `all` 为真（`--all`）时不按派活关系过滤。
+pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
     let listed = hc::list_crew_instances().map_err(unavailable)?;
-    Ok(assemble(
+    let mut notes = Vec::new();
+    let caller = if all {
+        None
+    } else {
+        let caller = hc::caller_terminal(home);
+        if caller.is_none() {
+            notes.push(
+                "crew: not inside an hc terminal of this crew home, so every on-duty instance is \
+                 listed (same as --all)"
+                    .to_owned(),
+            );
+        }
+        caller
+    };
+    // 只有要按 parent 过滤时才查在线集合：一次 `hc ls --json`，不为每个 parent 单独 `hc get`。
+    let live = match &caller {
+        Some(_) => hc::live_addresses().map_err(unavailable)?,
+        None => Vec::new(),
+    };
+    let brief = assemble(
         &listed,
         |address| hc::get_terminal(address).ok(),
         |info| info.belongs_to(home),
-    ))
+        caller.as_deref(),
+        &live,
+    );
+    Ok(Report { brief, notes })
 }
 
 fn unavailable(e: Error) -> Error {
@@ -45,18 +85,23 @@ fn unavailable(e: Error) -> Error {
     )
 }
 
-/// 纯函数部分：`listed` 是 `hc ls --json --label crew=1` 的输出，`get` 取单个终端的详情。
-/// 远端机器的终端、`belongs` 判为别的数据目录的终端不算；`get` 失败的终端看不出归属，照列。顺序沿用 hc。
+/// 纯函数部分：`listed` 是 `hc ls --json --label crew=1` 的输出，`get` 取单个终端的详情，
+/// `caller` 是调用者终端地址（`None` 表示不按派活关系过滤），`live` 是在线终端地址（判 parent 是否还在）。
+/// 远端机器的终端、`belongs` 判为别的数据目录的终端不算（也不计入 `hidden`）；`get` 失败的终端看不出归属，照列。
+/// 顺序沿用 hc。
 pub fn assemble(
     listed: &Value,
     get: impl Fn(&str) -> Option<TerminalInfo>,
     belongs: impl Fn(&TerminalInfo) -> bool,
+    caller: Option<&str>,
+    live: &[String],
 ) -> Brief {
     let terminals = listed
         .get("terminals")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
+    let mut hidden = 0;
     let on_duty = terminals
         .iter()
         .filter_map(|t| {
@@ -68,6 +113,16 @@ pub fn assemble(
             if info.as_ref().is_some_and(|i| !belongs(i)) {
                 return None;
             }
+            let parent = str_field(t, "parent");
+            let orphan = match (caller, parent) {
+                (None, _) => false,
+                (Some(caller), Some(parent)) if parent == caller => false,
+                (Some(_), Some(parent)) if live.iter().any(|a| a == parent) => {
+                    hidden += 1;
+                    return None;
+                }
+                (Some(_), _) => true,
+            };
             let label = |key: &str| {
                 info.as_ref()
                     .and_then(|i| i.label(key))
@@ -92,10 +147,15 @@ pub fn assemble(
                 task: label("crew.task"),
                 report: label("crew.report"),
                 branch: label("crew.branch"),
+                orphan,
             })
         })
         .collect();
-    Brief { on_duty }
+    Brief {
+        on_duty,
+        dispatched_by: caller.map(str::to_owned),
+        hidden,
+    }
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -106,9 +166,17 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 impl Brief {
-    /// 人读文本：首行人数，每个实例一行概要，下面缩进列分支、任务、报告（有才列）。
+    /// 人读文本：首行人数与过滤说明，每个实例一行概要（孤儿标 `[orphan]`），下面缩进列分支、任务、
+    /// 报告（有才列）。
     pub fn render(&self) -> String {
-        let mut out = format!("on duty: {}\n", self.on_duty.len());
+        let shown = self.on_duty.len();
+        let mut out = match &self.dispatched_by {
+            Some(caller) => format!(
+                "on duty: {shown} (dispatched by {caller}; --all shows {})\n",
+                shown + self.hidden
+            ),
+            None => format!("on duty: {shown} (all instances)\n"),
+        };
         for d in &self.on_duty {
             let staff = d.staff.as_deref().unwrap_or("?");
             let instance = d.instance.as_deref().unwrap_or("?");
@@ -116,6 +184,9 @@ impl Brief {
             out.push_str(&format!("{}  {staff} ({instance})  {status}", d.address));
             if let Some(cwd) = &d.cwd {
                 out.push_str(&format!("  {cwd}"));
+            }
+            if d.orphan {
+                out.push_str("  [orphan]");
             }
             out.push('\n');
             for (key, value) in [
@@ -147,12 +218,16 @@ mod tests {
         .unwrap()
     }
 
+    fn unlabeled(address: &str) -> Option<TerminalInfo> {
+        Some(info(address, json!(null), &[]))
+    }
+
     #[test]
     fn labels_come_from_get_and_remote_terminals_are_dropped() {
         let listed = json!({"terminals": [
             {"address": "t1", "name": "fe-dev-crew", "status": "working", "cwd": "/w/fe"},
             {"address": "wsl/t2", "name": "far", "status": "idle"},
-            {"address": "t3", "name": "be-dev-crew", "status": "idle"},
+            {"address": "t3", "name": "be-dev-crew", "status": "idle", "parent": "t9"},
         ]});
         let brief = assemble(
             &listed,
@@ -171,6 +246,8 @@ mod tests {
                 other => panic!("unexpected hc get {other}"),
             },
             |_| true,
+            None,
+            &[],
         );
         assert_eq!(
             brief,
@@ -185,6 +262,7 @@ mod tests {
                         task: Some("/r/task.md".into()),
                         report: Some("/r/report.md".into()),
                         branch: Some("feat-x".into()),
+                        orphan: false,
                     },
                     OnDuty {
                         address: "t3".into(),
@@ -195,8 +273,11 @@ mod tests {
                         task: None,
                         report: None,
                         branch: None,
+                        orphan: false,
                     },
                 ],
+                dispatched_by: None,
+                hidden: 0,
             }
         );
     }
@@ -204,7 +285,7 @@ mod tests {
     #[test]
     fn failed_get_keeps_the_row_without_labels() {
         let listed = json!({"terminals": [{"address": "t1", "name": "x-crew", "status": "done"}]});
-        let brief = assemble(&listed, |_| None, |_| false);
+        let brief = assemble(&listed, |_| None, |_| false, None, &[]);
         assert_eq!(brief.on_duty.len(), 1);
         assert_eq!(brief.on_duty[0].staff, None);
         assert_eq!(brief.on_duty[0].task, None);
@@ -214,15 +295,66 @@ mod tests {
     fn terminals_of_another_crew_home_are_dropped() {
         let listed = json!({"terminals": [
             {"address": "t1", "name": "mine", "status": "idle"},
-            {"address": "t2", "name": "theirs", "status": "idle"},
+            {"address": "t2", "name": "theirs", "status": "idle", "parent": "t20"},
+            {"address": "t3", "name": "theirs-too", "status": "idle", "parent": "t20"},
         ]});
         let brief = assemble(
             &listed,
             |addr| Some(info(addr, json!({"crew.staff": addr}), &[])),
             |i| i.address == "t1",
+            Some("t20"),
+            &["t20".to_owned(), "t2".to_owned()],
         );
         let kept: Vec<&str> = brief.on_duty.iter().map(|d| d.address.as_str()).collect();
         assert_eq!(kept, ["t1"]);
+        // 别的数据目录的实例不算「被滤掉的我方实例」。
+        assert_eq!(brief.hidden, 0);
+    }
+
+    #[test]
+    fn own_dispatch_is_listed_others_hidden_and_orphans_marked() {
+        let listed = json!({"terminals": [
+            {"address": "t1", "parent": "t20"},
+            {"address": "t2", "parent": "t21"},
+            {"address": "t3", "parent": "t8"},
+            {"address": "t4"},
+        ]});
+        let brief = assemble(
+            &listed,
+            unlabeled,
+            |_| true,
+            Some("t20"),
+            &["t20".to_owned(), "t21".to_owned()],
+        );
+        let rows: Vec<(&str, bool)> = brief
+            .on_duty
+            .iter()
+            .map(|d| (d.address.as_str(), d.orphan))
+            .collect();
+        // t2 的 parent t21 是另一个还在线的 Commander：不列。t3 的 parent t8 已结束、t4 没有 parent：
+        // 都是孤儿，照列，好让轮换后的新会话接手。
+        assert_eq!(rows, [("t1", false), ("t3", true), ("t4", true)]);
+        assert_eq!(brief.dispatched_by.as_deref(), Some("t20"));
+        assert_eq!(brief.hidden, 1);
+    }
+
+    #[test]
+    fn all_lists_every_instance() {
+        let listed = json!({"terminals": [
+            {"address": "t1", "parent": "t20"},
+            {"address": "t2", "parent": "t21"},
+        ]});
+        let brief = assemble(
+            &listed,
+            unlabeled,
+            |_| true,
+            None,
+            &["t20".to_owned(), "t21".to_owned()],
+        );
+        assert_eq!(brief.on_duty.len(), 2);
+        assert!(brief.on_duty.iter().all(|d| !d.orphan));
+        assert_eq!(brief.dispatched_by, None);
+        assert_eq!(brief.hidden, 0);
     }
 
     #[test]
@@ -238,6 +370,7 @@ mod tests {
                     task: Some("/r/task.md".into()),
                     report: Some("/r/report.md".into()),
                     branch: None,
+                    orphan: false,
                 },
                 OnDuty {
                     address: "t3".into(),
@@ -248,16 +381,29 @@ mod tests {
                     task: None,
                     report: None,
                     branch: None,
+                    orphan: true,
                 },
             ],
+            dispatched_by: Some("t20".into()),
+            hidden: 1,
         };
         assert_eq!(
             brief.render(),
-            "on duty: 2\n\
+            "on duty: 2 (dispatched by t20; --all shows 3)\n\
              t1  fe-dev (fe-dev-crew)  working  /w/fe\n    \
              task   /r/task.md\n    \
              report /r/report.md\n\
-             t3  ? (?)  ?\n"
+             t3  ? (?)  ?  [orphan]\n"
         );
+    }
+
+    #[test]
+    fn render_says_when_nothing_is_filtered() {
+        let brief = Brief {
+            on_duty: Vec::new(),
+            dispatched_by: None,
+            hidden: 0,
+        };
+        assert_eq!(brief.render(), "on duty: 0 (all instances)\n");
     }
 }

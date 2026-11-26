@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-26 / `de53b0f`（Commander 模式一节：teamup 铁律注入，只核对代码与单测，未用真实 pi 实测）；此前 `fe98816` + `3d4143f`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `6c95c10`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `de53b0f`（teamup 铁律注入）、`fe98816` + `3d4143f`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -86,6 +86,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 - 开启：`/commander`（`/commander off`、`/commander status`），或启动时加 `--commander`。默认关闭。开关状态存在会话里，resume 后照旧。经 `crew run` 上岗、员工的 `role = "commander"` 时自动开启；`role = staff` 的员工会话里拒绝开启。
 - 开启后：会话开始时把 `crew brief` 的结果（在岗员工、各自的任务和报告路径）作为一条消息放进上下文；状态栏显示 `Commander · N on duty`；压缩时摘要开头固定是当时的 `crew brief`，其余是 pi 默认的摘要。拿不到模型认证时退回 pi 自己的压缩。系统提示里有 teamup 铁律段（「压缩后先重读本手册」和 8 条铁律，约 650 字，抬头注明手册版本）；它在系统提示里，压缩后仍在。pi 按 section 比对，只在第一次运行补一次，之后不再计费。`teamup.md` 读不到时给一次 warning、不注入；关闭 Commander 时移除。
 - 任务和报告路径来自 Commander 给实例打的 hc label（`crew.task`、`crew.report`、`crew.branch`），没打就显示 `(none)`。
+- 列哪些实例：扩展调 `crew brief --json` 时不加 `--all`，所以只列**本会话终端派出去的**实例（hc 终端的 `parent`）。`pi.exec` 不另设环境，`HC_TERMINAL_ID` 从 pi 进程继承——`crew run` 上岗的和在 hc 终端里手开的 `pi --commander` 都有。轮换会话之后，旧会话派出的实例 `parent` 已结束，`crew brief` 会把它们以 `orphan: true`（人读行尾 `[orphan]`）列出来，扩展的 brief 块照常把它们算进 `N on duty` 和列表，新会话因此能接手；需要看别人的实例时手工跑 `crew brief --all`。
 
 <details><summary>依据</summary>
 
