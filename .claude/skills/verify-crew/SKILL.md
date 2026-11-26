@@ -98,7 +98,7 @@ crew-verify doctor
 ```bash
 cd <run 目录>
 crew-verify cli -- staff --json
-crew-verify cli -- mem alice add "跨任务仍成立的结论" --project <项目根>
+crew-verify cli -- mem alice add --title "什么时候用、要做什么" "跨任务仍成立的结论" --project <项目根>
 crew-verify cli -- handoff alice --from /tmp/handoff.md --json
 crew-verify cli -- lint            # 有问题时 exit 1
 ```
@@ -138,7 +138,8 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 招聘弹层 | `--selector '#hire'` 打开；`--name '招聘' --exact --in 'dialog[open]'` 提交 |
 | 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
-| 记忆输入 | `--selector 'main .mem-add input[placeholder^="一句话"]'`，回车或点 `添加` |
+| 界面语言 | `--selector '#lang'`：驱动的浏览器首次打开是英文，本表和功能文件的文案按中文写，先点它切到中文（记在 cookie 里） |
+| 记忆输入 | 标题 `--selector 'main .mem-add input[aria-label="标题"]'`、正文 `--selector 'main .mem-add textarea'`，点 `添加`（`--in 'main .mem-add'`）或正文框 Ctrl+Enter；计数 `main .mem-add .count`（超限带 `over`）；相似 409 的候选在 `main .mem-add [role="alert"]`（`更新这条` / `仍然新增`）；编辑弹层 `#memory-edit-title`、`#memory-edit`。细节见 `references/features/memory.md` |
 | 文档编辑区 | 档案与交接两个 `DocPane` 同时挂着，选择器要带 `.cm-host[data-kind="profile"]` / `[data-kind="handoff"]` 前缀（Playwright strict 模式）；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
 | 员工页按钮 | `--name '编辑 profile' --exact`、`--name '归档…' --exact`；弹层内的 `保存` / `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮） |
