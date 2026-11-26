@@ -17,7 +17,6 @@ use crate::config::Config;
 use crate::config::mcp as mcpconf;
 use crate::config::skills::{self, Resolver};
 use crate::error::{Error, Result};
-use crate::handoff;
 use crate::hc::{self, ConnectSpec, RunSpec};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
@@ -549,9 +548,8 @@ pub struct Sources {
     /// PROFILE.md 原文；没有档案时是空字符串。
     pub profile_md: String,
     pub memory: Memory,
-    /// `None`：不带项目（预渲染的 `_.md`），记忆只取没写 `project` 的条目，没有交接。
+    /// `None`：不带项目（预渲染的 `_.md`），记忆只取没写 `project` 的条目。
     pub project: Option<Project>,
-    pub handoff: Option<handoff::Handoff>,
     pub today: NaiveDate,
 }
 
@@ -602,10 +600,6 @@ impl Sources {
             }
         };
         let memory = Memory::load(&paths.memory_toml())?;
-        let handoff = match project {
-            Some(project) => handoff::load(&paths, project)?,
-            None => None,
-        };
         Ok(Sources {
             staff: staff.clone(),
             profile,
@@ -613,7 +607,6 @@ impl Sources {
             profile_md,
             memory,
             project: project.cloned(),
-            handoff,
             today,
         })
     }
@@ -639,7 +632,6 @@ impl Sources {
             memory: &self.memory,
             today: self.today,
             project: self.project.as_ref(),
-            handoff: self.handoff.as_ref(),
             interactive: vars.interactive,
         })
     }

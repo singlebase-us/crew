@@ -1,6 +1,6 @@
 //! 受管文件的唯一写入出口：原子替换、追加一行、员工锁。
 //!
-//! 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log、handoffs/）
+//! 受管文件（profile.toml、PROFILE.md、memory.toml、memory.log）
 //! 不允许用 `std::fs::write` 直接覆盖：进程中途崩溃会留下截断的文件，
 //! 而 `crew run` 读注入时不加锁，必须总能读到完整的快照。
 
@@ -130,7 +130,7 @@ pub fn create_dir_all(path: &Path) -> Result<()> {
     })
 }
 
-/// 改名并 fsync 目标所在目录。用于交接的 `.prev.md` 轮转等需要保留旧文件的场景。
+/// 改名并 fsync 目标所在目录。用于需要保留旧文件的场景（例如归档时整体改名）。
 pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let from = absolute(from)?;
     let to = absolute(to)?;
@@ -211,7 +211,7 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
-/// 员工级排他锁：持有期间其他 crew 进程不能改该员工的记忆、日志与交接。
+/// 员工级排他锁：持有期间其他 crew 进程不能改该员工的记忆与日志。
 ///
 /// 锁文件是 `staff/<name>/.lock`，用 `File::try_lock`（Linux 上是 `flock`）。
 /// 锁跟随打开的文件描述，guard 析构或进程退出时自动释放，不会留下“死锁文件”。

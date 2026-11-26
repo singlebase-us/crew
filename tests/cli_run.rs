@@ -118,7 +118,7 @@ fn pi_extension(sb: &Sandbox) -> String {
         .to_string()
 }
 
-/// 用库函数独立算出期望的系统提示（无记忆、无交接）。
+/// 用库函数独立算出期望的系统提示（无记忆）。
 fn expected_system(sb: &Sandbox, instance: &str) -> String {
     system_for(sb, instance, false)
 }
@@ -140,7 +140,6 @@ fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
         memory: &Memory::default(),
         today: chrono_today(),
         project: &project,
-        handoff: None,
         interactive,
     })
     .unwrap()
@@ -161,7 +160,7 @@ fn prompt_arg_for(sb: &Sandbox, instance: &str, system: &str) -> String {
     }
 }
 
-/// Commander 的期望系统提示：没有「成员规程」和「本次会话」，只有档案、记忆、交接
+/// Commander 的期望系统提示：没有「成员规程」和「本次会话」，只有档案、记忆
 /// （PLAN §4.20 第三步）；交互与否结果相同。
 fn commander_system_prompt(sb: &Sandbox) -> String {
     let crew_exe = common::canonical(&common::crew_bin());
@@ -180,7 +179,6 @@ fn commander_system_prompt(sb: &Sandbox) -> String {
         memory: &Memory::default(),
         today: chrono_today(),
         project: Some(&project),
-        handoff: None,
         interactive: false,
     })
     .unwrap()

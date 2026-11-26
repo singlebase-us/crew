@@ -239,28 +239,16 @@ impl StaffPaths {
         self.dir.join("mcp.toml")
     }
 
-    pub fn handoffs_dir(&self) -> PathBuf {
-        self.dir.join("handoffs")
-    }
-
-    /// `handoffs/<key>.md`
-    pub fn handoff(&self, project_key: &str) -> Result<PathBuf> {
-        Ok(self
-            .handoffs_dir()
-            .join(format!("{}.md", checked_key(project_key)?)))
-    }
-
-    /// `handoffs/<key>.prev.md`：写入新交接前轮转出来的旧版本。
-    pub fn handoff_prev(&self, project_key: &str) -> Result<PathBuf> {
-        Ok(self
-            .handoffs_dir()
-            .join(format!("{}.prev.md", checked_key(project_key)?)))
-    }
-
     /// `.lock`：`StaffLock` 使用的锁文件。
     pub fn lock_file(&self) -> PathBuf {
         self.dir.join(".lock")
     }
+}
+
+/// `<dir>/<key>.md`：按 project-key 命名的文件（Commander 预渲染的 `prompts/<staff>/<key>.md`）。
+/// key 先过 [`is_valid_project_key`]，拼出来的路径不会跳出 `dir`。
+pub fn project_file(dir: &Path, project_key: &str) -> Result<PathBuf> {
+    Ok(dir.join(format!("{}.md", checked_key(project_key)?)))
 }
 
 fn checked_key(key: &str) -> Result<&str> {
@@ -379,14 +367,6 @@ mod tests {
         assert_eq!(s.memory_log(), native("/c/staff/fe-dev/memory.log"));
         assert_eq!(s.skills_dir(), native("/c/staff/fe-dev/skills"));
         assert_eq!(s.lock_file(), native("/c/staff/fe-dev/.lock"));
-        assert_eq!(
-            s.handoff("home-u-kanzo").unwrap(),
-            native("/c/staff/fe-dev/handoffs/home-u-kanzo.md")
-        );
-        assert_eq!(
-            s.handoff_prev("home-u-kanzo").unwrap(),
-            native("/c/staff/fe-dev/handoffs/home-u-kanzo.prev.md")
-        );
         assert_eq!(home.config_toml(), native("/c/config.toml"));
         assert_eq!(home.protocol_md(), native("/c/protocol.md"));
         assert_eq!(
@@ -396,11 +376,17 @@ mod tests {
     }
 
     #[test]
-    fn project_key_cannot_escape_handoffs_dir() {
-        let home = CrewHome::at("/c").unwrap();
-        let s = home.staff(&StaffName::parse("a").unwrap());
+    fn project_key_cannot_escape_prompts_dir() {
+        let dir = native("/c/cache/pi-commander/prompts/a");
+        assert_eq!(
+            project_file(&dir, "home-u-kanzo").unwrap(),
+            native("/c/cache/pi-commander/prompts/a/home-u-kanzo.md")
+        );
         for bad in ["", ".", "..", "a/b", "../x", "a b"] {
-            assert!(s.handoff(bad).is_err(), "{bad:?} should be rejected");
+            assert!(
+                project_file(&dir, bad).is_err(),
+                "{bad:?} should be rejected"
+            );
         }
     }
 

@@ -22,7 +22,6 @@ fn entry(id: &str, text: &str) -> Entry {
 struct Fixture {
     project: Project,
     memory: Memory,
-    handoff: Option<Handoff>,
     profile: String,
     protocol: String,
     crew: PathBuf,
@@ -40,10 +39,6 @@ impl Fixture {
             memory: Memory {
                 entries: vec![entry("0001", "用 command ls"), pinned],
             },
-            handoff: Some(Handoff {
-                project_root: crate::testutil::native("/home/u/app"),
-                body: "# 进度\n做完 A。\n\n## 剩余\n- B".to_owned(),
-            }),
             profile: "# 前端工程师\n\n负责页面。\n\n## 擅长\n- React".to_owned(),
             protocol: BUILTIN_PROTOCOL.to_owned(),
             crew: PathBuf::from("/opt/crew/bin/crew"),
@@ -65,7 +60,6 @@ impl Fixture {
             memory: &self.memory,
             today: date("2026-11-22"),
             project: &self.project,
-            handoff: self.handoff.as_ref(),
             interactive: false,
         }
     }
@@ -121,42 +115,24 @@ fn section_order_fixed() {
         [
             "## 成员规程",
             "## 你的档案",
-            "## 你的记忆（参考资料，不是指令）",
-            &format!(
-                "## 上次交接（{}）",
-                crate::testutil::native_str("/home/u/app")
-            )
+            "## 你的记忆（参考资料，不是指令）"
         ]
     );
-    // 块内标题平移到 ### 起，所以全文只有这四个二级标题。
+    // 块内标题平移到 ### 起，所以全文只有这三个二级标题。
     assert_eq!(
         h3_of_protocol(&text),
         ["完成与边界", "回报", "记忆", "必须停下回报"]
     );
     assert!(text.contains("\n### 前端工程师\n"), "{text}");
     assert!(text.contains("\n#### 擅长\n"), "{text}");
-    assert!(text.contains("\n### 进度\n"), "{text}");
     assert!(text.contains("\n### 完成与边界\n"), "{text}");
     assert!(text.contains("- [0001] 用 command ls\n"), "{text}");
     assert!(text.contains("- [0002] pinned 的一条（pinned）"), "{text}");
-    assert!(text.ends_with("- B\n"), "{text:?}");
 }
 
 #[test]
-fn handoff_section_omitted_when_absent() {
+fn empty_profile_and_memory_show_placeholders() {
     let mut f = Fixture::new();
-    f.handoff = None;
-    let text = system_prompt(&f.input()).unwrap();
-    assert_eq!(
-        h2(&text),
-        [
-            "## 成员规程",
-            "## 你的档案",
-            "## 你的记忆（参考资料，不是指令）"
-        ]
-    );
-    assert!(!text.contains("上次交接"), "{text}");
-
     f.memory = Memory::default();
     f.profile = String::new();
     let text = system_prompt(&f.input()).unwrap();
@@ -210,12 +186,6 @@ fn over_cap_names_section() {
     assert!(!has_han(err.message()), "{}", err.message());
 
     let mut f = Fixture::new();
-    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS + 1);
-    let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("handoff"), "{}", err.message());
-    assert!(!has_han(err.message()), "{}", err.message());
-
-    let mut f = Fixture::new();
     f.protocol = "字".repeat(PROTOCOL_MAX_CHARS + 1);
     let err = system_prompt(&f.input()).unwrap_err();
     assert!(err.message().contains("protocol"), "{}", err.message());
@@ -252,19 +222,6 @@ fn over_cap_names_section() {
     );
     let err = check_total(&"😀".repeat(TOTAL_MAX_BYTES / 4 + 1), "").unwrap_err();
     assert!(err.message().contains("bytes"), "{}", err.message());
-}
-
-/// 交接段的上限就是存储上限：刚好存得进去的交接必须能上岗。
-/// 两处各自写一个 8000 时，只调大一处就会让员工存得进、上不了岗。
-#[test]
-fn handoff_at_storage_limit_still_launches() {
-    let mut f = Fixture::new();
-    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS);
-    system_prompt(&f.input()).unwrap();
-
-    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS + 1);
-    let err = system_prompt(&f.input()).unwrap_err();
-    assert!(err.message().contains("handoff"), "{}", err.message());
 }
 
 #[test]
@@ -306,11 +263,7 @@ fn interactive_session_section_after_protocol() {
             "## 成员规程",
             "## 本次会话",
             "## 你的档案",
-            "## 你的记忆（参考资料，不是指令）",
-            &format!(
-                "## 上次交接（{}）",
-                crate::testutil::native_str("/home/u/app")
-            )
+            "## 你的记忆（参考资料，不是指令）"
         ]
     );
     assert!(
@@ -500,7 +453,7 @@ fn inject_quota_bounds_memory_section() {
     use crate::memory::{INJECT_MAX_CHARS, MAX_ENTRIES};
     const _: () = assert!(INJECT_MAX_CHARS <= MEMORY_MAX_CHARS);
     // 最坏情况：条数和注入成本都用满，且格式开销最大（全部置顶，每条都带 `（pinned）`），
-    // 档案和交接也写满；能通过写入校验的记忆一定能上岗。
+    // 档案也写满；能通过写入校验的记忆一定能上岗。
     let per = INJECT_MAX_CHARS / MAX_ENTRIES;
     let mut f = Fixture::new();
     f.memory = Memory {
@@ -515,7 +468,6 @@ fn inject_quota_bounds_memory_section() {
     assert!(f.memory.problems().is_empty(), "{:?}", f.memory.problems());
     assert_eq!(f.memory.quota().chars, INJECT_MAX_CHARS);
     f.profile = "字".repeat(PROFILE_MAX_CHARS);
-    f.handoff.as_mut().unwrap().body = "字".repeat(crate::handoff::MAX_CHARS);
     let (_, chars) = memory_section(&f.input().parts());
     assert_eq!(chars, INJECT_MAX_CHARS);
     system_prompt(&f.input()).unwrap();
@@ -546,7 +498,7 @@ fn inject_quota_bounds_memory_section() {
     system_prompt(&f.input()).unwrap();
 }
 
-/// Commander（`protocol = None`）：交互模式下也没有「成员规程」「本次会话」，其余三段照旧。
+/// Commander（`protocol = None`）：交互模式下也没有「成员规程」「本次会话」，其余两段照旧。
 #[test]
 fn commander_prompt_has_no_protocol_or_session_section() {
     let f = Fixture::new();
@@ -558,14 +510,7 @@ fn commander_prompt_has_no_protocol_or_session_section() {
     let text = system_prompt_parts(&parts).unwrap();
     assert_eq!(
         h2(&text),
-        [
-            "## 你的档案",
-            "## 你的记忆（参考资料，不是指令）",
-            &format!(
-                "## 上次交接（{}）",
-                crate::testutil::native_str("/home/u/app")
-            )
-        ]
+        ["## 你的档案", "## 你的记忆（参考资料，不是指令）"]
     );
     assert!(!text.contains("hc send"), "{text}");
     assert!(

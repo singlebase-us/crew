@@ -20,7 +20,7 @@ fn fixture(profile: &str) -> Fixture {
     let home = CrewHome::at(tmp.path().join("crew")).unwrap();
     let staff = StaffName::parse(BOSS).unwrap();
     let paths = home.staff(&staff);
-    std::fs::create_dir_all(paths.handoffs_dir()).unwrap();
+    std::fs::create_dir_all(paths.dir()).unwrap();
     std::fs::write(
         paths.profile_toml(),
         format!("name = \"boss\"\ntitle = \"Commander\"\nagent = \"pi\"\nrole = \"commander\"\n{profile}"),
@@ -130,12 +130,12 @@ fn renders_one_file_per_project_and_a_global_one() {
 
 #[test]
 fn project_set_comes_from_memory_and_projects() {
-    // 交接功能已取消（2026-11-27）：项目只来自记忆的 project 与 profile 的 projects，交接头部不算。
+    // 项目只来自记忆的 project 与 profile 的 projects；glob 命中但没被记忆引用的目录不渲染。
     let f = fixture("");
     let listed = f.dir("listed");
     let globbed = f.tmp.path().join("globbed");
     let by_memory = f.dir("globbed/by-memory");
-    let by_handoff = f.dir("globbed/by-handoff");
+    f.dir("globbed/unused");
     let missing = f.tmp.path().join("missing");
     let outside = f.dir("outside");
     let glob = format!("{}/*", globbed.display());
@@ -154,18 +154,6 @@ fn project_set_comes_from_memory_and_projects() {
     memory.push_str(&memory_for(&outside, None).replace("7a01", "7a02"));
     memory.push_str(&memory_for(&f.dir("expired"), Some("2026-11-01")).replace("7a01", "7a03"));
     f.memory(&memory);
-    let handoff_project = Project::detect(&by_handoff).unwrap();
-    std::fs::write(
-        f.home
-            .staff(&f.staff)
-            .handoff(handoff_project.key())
-            .unwrap(),
-        format!(
-            "<!-- crew:project {} -->\n- done\n",
-            handoff_project.root().display()
-        ),
-    )
-    .unwrap();
 
     let out = f.refresh();
     assert!(out.failures.is_empty(), "{out:?}");
@@ -218,7 +206,7 @@ fn non_commander_is_removed_from_the_index() {
     assert!(f.refresh().failures.is_empty());
     let other = StaffName::parse("aide").unwrap();
     let other_paths = f.home.staff(&other);
-    std::fs::create_dir_all(other_paths.handoffs_dir()).unwrap();
+    std::fs::create_dir_all(other_paths.dir()).unwrap();
     std::fs::write(
         other_paths.profile_toml(),
         "name = \"aide\"\ntitle = \"Aide\"\nagent = \"pi\"\nrole = \"commander\"\nscope = \"global\"\n",
@@ -259,7 +247,7 @@ fn non_commander_is_removed_from_the_index() {
     let tmp = tempfile::tempdir().unwrap();
     let home = CrewHome::at(tmp.path().join("crew")).unwrap();
     let paths = home.staff(&other);
-    std::fs::create_dir_all(paths.handoffs_dir()).unwrap();
+    std::fs::create_dir_all(paths.dir()).unwrap();
     std::fs::write(
         paths.profile_toml(),
         "name = \"aide\"\ntitle = \"Aide\"\nagent = \"pi\"\nscope = \"global\"\n",

@@ -98,14 +98,32 @@ fn detail_reports_memory() {
     assert_eq!(detail["name"], "glob");
     assert_eq!(detail["memory_entries"], 2);
     assert_eq!(detail["memory_chars"], 10);
-    // DESIGN 第 23 条：详情不再带交接两键。
-    let keys: Vec<&str> = detail
+    // 键集合固定（DESIGN 第 23 条删了两个键）。
+    let mut keys: Vec<&str> = detail
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect();
-    assert!(keys.iter().all(|k| !k.starts_with("hand")), "{keys:?}");
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "agent",
+            "args",
+            "mcp",
+            "memory_chars",
+            "memory_entries",
+            "model",
+            "name",
+            "projects",
+            "reviews_to",
+            "role",
+            "scope",
+            "skills",
+            "title"
+        ]
+    );
 
     let human = sb.run(&["staff", "glob"]);
     human.assert_code(0);
@@ -114,7 +132,6 @@ fn detail_reports_memory() {
         "{}",
         human.stdout
     );
-    assert!(!human.stdout.contains("hand"), "{}", human.stdout);
     assert_eq!(detail["scope"], "global");
 }
 

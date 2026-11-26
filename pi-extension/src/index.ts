@@ -119,7 +119,7 @@ export default function commander(pi: ExtensionAPI) {
   });
 
   // 两段都来自文件（预渲染目录与 teamup.md）：第一次 before_agent_start 时同步读一次，缓存到下一次
-  // session_start。会话中途改了记忆、交接或预渲染文件，下一次 session_start 才生效（PLAN §4.20）。
+  // session_start。会话中途改了记忆或预渲染文件，下一次 session_start 才生效（PLAN §4.20）。
   function sessionContext(ctx: ExtensionContext): ContextParts {
     if (context) return context;
     const dir = promptDir(crewHome(process.env, homedir));
