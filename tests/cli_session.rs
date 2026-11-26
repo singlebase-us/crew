@@ -61,8 +61,21 @@ fn staff_session_mem_write_on_other_refused() {
     let mut sb = sandbox();
     sb.set_env("CREW_STAFF", "fe-dev");
     for (args, command) in [
-        (vec!["mem", "be-dev", "add", "替别人记"], "mem add"),
-        (vec!["mem", "fe-dev", "add", "自己的也走 MCP"], "mem add"),
+        (
+            vec!["mem", "be-dev", "add", "--title", "替别人记", "替别人记"],
+            "mem add",
+        ),
+        (
+            vec![
+                "mem",
+                "fe-dev",
+                "add",
+                "--title",
+                "自己的也走 MCP",
+                "自己的也走 MCP",
+            ],
+            "mem add",
+        ),
         (vec!["mem", "be-dev", "update", "0001", "x"], "mem update"),
         (vec!["mem", "be-dev", "retire", "0001"], "mem retire"),
         (vec!["mem", "be-dev", "undo"], "mem undo"),
@@ -84,10 +97,16 @@ fn staff_session_refused_without_crew_staff() {
     let home = sb.crew_home().to_path_buf();
     // 相当于 `env -u CREW_STAFF crew …`：只剩终端 label。
     in_terminal(&mut sb, "fe-dev", &home);
-    assert_read_only_refusal(&sb.run(&["mem", "be-dev", "add", "替别人记"]), "mem add");
+    assert_read_only_refusal(
+        &sb.run(&["mem", "be-dev", "add", "--title", "替别人记", "替别人记"]),
+        "mem add",
+    );
     // 把 CREW_STAFF 改成 Commander 的名字也没用：label 为准。
     sb.set_env("CREW_STAFF", "boss");
-    assert_read_only_refusal(&sb.run(&["mem", "be-dev", "add", "冒充"]), "mem add");
+    assert_read_only_refusal(
+        &sb.run(&["mem", "be-dev", "add", "--title", "冒充", "冒充"]),
+        "mem add",
+    );
     assert_eq!(memory_toml(&sb, "be-dev"), "");
 
     let task = sb.root().join("task.md");
@@ -113,8 +132,15 @@ fn terminal_of_other_crew_home_is_not_a_session() {
     let mut sb = sandbox();
     // 员工用临时数据目录做隔离验证：它的终端属于另一份数据，这里按人处理。
     in_terminal(&mut sb, "fe-dev", Path::new("/home/u/.crew"));
-    sb.run(&["mem", "be-dev", "add", "隔离验证里写"])
-        .assert_code(0);
+    sb.run(&[
+        "mem",
+        "be-dev",
+        "add",
+        "--title",
+        "隔离验证里写",
+        "隔离验证里写",
+    ])
+    .assert_code(0);
     assert!(memory_toml(&sb, "be-dev").contains("隔离验证里写"));
 }
 
@@ -124,8 +150,15 @@ fn commander_session_writes_other_staff() {
     let home = sb.crew_home().to_path_buf();
     in_terminal(&mut sb, "boss", &home);
     sb.set_env("CREW_STAFF", "boss");
-    sb.run(&["mem", "be-dev", "add", "Commander 记的"])
-        .assert_code(0);
+    sb.run(&[
+        "mem",
+        "be-dev",
+        "add",
+        "--title",
+        "Commander 记的",
+        "Commander 记的",
+    ])
+    .assert_code(0);
     let rows = sb.run(&["mem", "be-dev", "log", "--json"]).json();
     assert_eq!(rows.as_array().unwrap().last().unwrap()["by"], "boss");
     let task = sb.root().join("task.md");

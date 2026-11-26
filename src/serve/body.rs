@@ -42,13 +42,21 @@ pub(super) struct UndoBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UpdateMemoryBody {
-    pub(super) text: String,
+    #[serde(default)]
+    pub(super) text: Option<String>,
+    #[serde(default)]
+    pub(super) title: Option<String>,
+    #[serde(default)]
+    pub(super) project: Option<String>,
+    #[serde(default)]
+    pub(super) until: Option<String>,
     pub(super) base: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NewMemoryBody {
+    pub(super) title: String,
     pub(super) text: String,
     #[serde(default)]
     pub(super) project: Option<String>,
@@ -58,6 +66,8 @@ pub(super) struct NewMemoryBody {
     pub(super) source: Option<String>,
     #[serde(default)]
     pub(super) pinned: bool,
+    #[serde(default)]
+    pub(super) not_same_as: Vec<String>,
 }
 
 #[derive(Deserialize)]

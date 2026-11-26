@@ -55,6 +55,8 @@ fn add_list_roundtrip() {
         "mem",
         "fe-dev",
         "add",
+        "--title",
+        "脚本里用 lsd 别名",
         "脚本里用 command ls",
         "--source",
         "fe-dev, repo, 2026-11-22",
@@ -65,7 +67,10 @@ fn add_list_roundtrip() {
     let id = only_id(&sb);
     let out = sb.run(&["mem", "fe-dev", "list"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, format!("{id}\t脚本里用 command ls\n"));
+    assert_eq!(
+        out.stdout,
+        format!("{id}\t脚本里用 lsd 别名\t脚本里用 command ls\n")
+    );
 
     let out = sb.run(&["mem", "fe-dev", "list", "--json"]);
     out.assert_code(0);
@@ -81,18 +86,145 @@ fn add_list_roundtrip() {
     assert_eq!(
         keys,
         [
-            "created", "id", "injected", "pinned", "project", "source", "text", "until"
+            "created", "id", "injected", "pinned", "project", "source", "text", "title", "until"
         ]
     );
     assert_eq!(row["text"], "脚本里用 command ls");
+    assert_eq!(row["title"], "脚本里用 lsd 别名");
     assert_eq!(row["source"], "fe-dev, repo, 2026-11-22");
     assert_eq!(row["project"], serde_json::Value::Null);
     assert_eq!(row["injected"], true);
     assert_eq!(row["pinned"], false);
 
     let toml = memory_toml(&sb);
+    assert!(toml.contains("title = \"脚本里用 lsd 别名\""), "{toml}");
     assert!(toml.contains("text = \"脚本里用 command ls\""), "{toml}");
     assert_eq!(memory_log(&sb).lines().count(), 1);
+}
+
+#[test]
+fn add_without_title_exits_2() {
+    let sb = sandbox();
+    let out = sb.run(&["mem", "fe-dev", "add", "脚本里用 command ls"]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--title"), "{}", out.stderr);
+    assert_eq!(memory_toml(&sb), "");
+    assert_eq!(memory_log(&sb), "");
+}
+
+#[test]
+fn add_similar_exits_1_with_hint() {
+    let sb = sandbox();
+    let title = "改依赖前先跑 frozen-lockfile";
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        title,
+        "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，否则 CI 会报 lock 不一致。",
+    ]));
+    let id = only_id(&sb);
+    let before = memory_toml(&sb);
+    let log_before = memory_log(&sb);
+
+    let out = sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        title,
+        "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，不然 CI 会因为 lock 不一致失败。",
+    ]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("look like the same thing"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains(&id),
+        "候选 id 要在提示里：{}",
+        out.stderr
+    );
+    // 被拒时什么都没写。
+    assert_eq!(memory_toml(&sb), before);
+    assert_eq!(memory_log(&sb), log_before);
+
+    // 核对过候选就能写进去。
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        title,
+        "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile，不然 CI 会因为 lock 不一致失败。",
+        "--not-same-as",
+        &id,
+    ]));
+    let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn show_prints_full_entries() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "绕过 lsd",
+        "脚本里用 command ls",
+        "--source",
+        "fe-dev, repo, 2026-11-22",
+    ]));
+    let id = only_id(&sb);
+    // 只改项目与期限，正文不动。
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "update",
+        &id,
+        "--project",
+        &repo,
+        "--until",
+        "2026-12-31",
+    ]));
+
+    let out = sb.run(&["mem", "fe-dev", "show", &id]);
+    out.assert_code(0);
+    for expected in [
+        id.as_str(),
+        "绕过 lsd",
+        "脚本里用 command ls",
+        repo.as_str(),
+        "fe-dev, repo, 2026-11-22",
+        "2026-12-31",
+    ] {
+        assert!(
+            out.stdout.contains(expected),
+            "{expected} 缺了：{}",
+            out.stdout
+        );
+    }
+
+    let rows = sb.run(&["mem", "fe-dev", "show", &id, "--json"]).json();
+    let row = &rows.as_array().unwrap()[0];
+    assert_eq!(row["title"], "绕过 lsd");
+    assert_eq!(row["text"], "脚本里用 command ls");
+    assert_eq!(row["project"], repo);
+    assert_eq!(row["until"], "2026-12-31");
+
+    // 未知 id 与「什么都没改」都是拒绝。
+    let out = sb.run(&["mem", "fe-dev", "show", "ffff"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("ffff"), "{}", out.stderr);
+
+    let out = sb.run(&["mem", "fe-dev", "update", &id]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--title"), "{}", out.stderr);
 }
 
 #[test]
@@ -171,14 +303,14 @@ fn update_unknown_id_exit1() {
 #[test]
 fn undo_last() {
     let sb = sandbox();
-    op_id(&sb.run(&["mem", "fe-dev", "add", "原文"]));
+    op_id(&sb.run(&["mem", "fe-dev", "add", "--title", "测试标题", "原文"]));
     let id = only_id(&sb);
     let update_op = op_id(&sb.run(&["mem", "fe-dev", "update", &id, "改过"]));
 
     let undo_op = op_id(&sb.run(&["mem", "fe-dev", "undo"]));
     assert_ne!(undo_op, update_op);
     let out = sb.run(&["mem", "fe-dev", "list"]);
-    assert_eq!(out.stdout, format!("{id}\t原文\n"));
+    assert_eq!(out.stdout, format!("{id}\t测试标题\t原文\n"));
 
     // 连续 undo 往回退：撤销 add。
     op_id(&sb.run(&["mem", "fe-dev", "undo"]));
@@ -197,7 +329,7 @@ fn undo_last() {
     op_id(&sb.run(&["mem", "fe-dev", "undo", &last_undo]));
     assert_eq!(
         sb.run(&["mem", "fe-dev", "list"]).stdout,
-        format!("{id}\t原文\n")
+        format!("{id}\t测试标题\t原文\n")
     );
     assert_eq!(memory_log(&sb).lines().count(), 5);
 }
@@ -205,7 +337,7 @@ fn undo_last() {
 #[test]
 fn log_json_shape() {
     let sb = sandbox();
-    let add_op = op_id(&sb.run(&["mem", "fe-dev", "add", "原文"]));
+    let add_op = op_id(&sb.run(&["mem", "fe-dev", "add", "--title", "测试标题", "原文"]));
     let id = only_id(&sb);
     let update_op = op_id(&sb.run(&["mem", "fe-dev", "update", &id, "改过"]));
     let undo_op = op_id(&sb.run(&["mem", "fe-dev", "undo"]));
@@ -278,7 +410,16 @@ fn unknown_staff_exits_1_with_hint() {
 #[test]
 fn bad_until_is_usage_error() {
     let sb = sandbox();
-    let out = sb.run(&["mem", "fe-dev", "add", "x", "--until", "2026-13-01"]);
+    let out = sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "测试标题",
+        "x",
+        "--until",
+        "2026-13-01",
+    ]);
     out.assert_code(2);
     assert_eq!(memory_log(&sb), "");
 }
@@ -289,7 +430,16 @@ fn relative_project_resolves_to_main_repo_root() {
     std::fs::create_dir_all(sb.repo().join("sub")).unwrap();
     op_id(&sb.run_in(
         &sb.repo().join("sub"),
-        &["mem", "fe-dev", "add", "子目录专用", "--project", "."],
+        &[
+            "mem",
+            "fe-dev",
+            "add",
+            "--title",
+            "测试标题",
+            "子目录专用",
+            "--project",
+            ".",
+        ],
     ));
     let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
     let project = rows[0]["project"].as_str().unwrap().to_owned();
@@ -307,7 +457,16 @@ fn worktree_project_write_lands_on_main_root() {
     // 相对路径（.）和 worktree 的绝对路径都归一到主仓库根。
     op_id(&sb.run_in(
         &wt,
-        &["mem", "fe-dev", "add", "worktree 里写的", "--project", "."],
+        &[
+            "mem",
+            "fe-dev",
+            "add",
+            "--title",
+            "测试标题",
+            "worktree 里写的",
+            "--project",
+            ".",
+        ],
     ));
     let wt_text = wt.display().to_string();
     op_id(&sb.run_in(
@@ -316,6 +475,8 @@ fn worktree_project_write_lands_on_main_root() {
             "mem",
             "fe-dev",
             "add",
+            "--title",
+            "worktree 绝对路径",
             "worktree 绝对路径",
             "--project",
             &wt_text,
@@ -357,7 +518,14 @@ fn worktree_project_write_lands_on_main_root() {
 #[test]
 fn credential_refused_without_echo() {
     let sb = sandbox();
-    let out = sb.run(&["mem", "fe-dev", "add", "key=sk-FAKE0000000000000000"]);
+    let out = sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "测试标题",
+        "key=sk-FAKE0000000000000000",
+    ]);
     out.assert_refused_with_hint();
     assert!(!out.stderr.contains("sk-FAKE"), "{}", out.stderr);
     assert_eq!(memory_log(&sb), "");
@@ -366,7 +534,7 @@ fn credential_refused_without_echo() {
 #[test]
 fn credential_refused_on_update() {
     let sb = sandbox();
-    op_id(&sb.run(&["mem", "fe-dev", "add", "正常的一条"]));
+    op_id(&sb.run(&["mem", "fe-dev", "add", "--title", "测试标题", "正常的一条"]));
     let id = only_id(&sb);
     let memory = memory_toml(&sb);
     let log = memory_log(&sb);
@@ -395,7 +563,8 @@ fn seed_search(sb: &Sandbox) {
         "staff/fe-dev/memory.toml",
         "[[entry]]\nid = \"0001\"\ntext = \"zsh 的 ls 别名成 lsd\"\ncreated = 2026-11-20\n\n\
          [[entry]]\nid = \"0002\"\ntext = \"Rust 用 cargo fmt\"\ncreated = 2026-11-20\n\n\
-         [[entry]]\nid = \"0003\"\ntext = \"Zsh 的 prompt 配置\"\ncreated = 2026-11-20\n",
+         [[entry]]\nid = \"0003\"\ntext = \"Zsh 的 prompt 配置\"\ncreated = 2026-11-20\n\n\
+         [[entry]]\nid = \"0004\"\ntitle = \"pnpm 的锁文件\"\ntext = \"改依赖前先跑 install\"\ncreated = 2026-11-20\n",
     );
 }
 
@@ -411,6 +580,11 @@ fn search_matches_substring_case_insensitively() {
         "0001\tzsh 的 ls 别名成 lsd\n0003\tZsh 的 prompt 配置\n"
     );
     assert_eq!(out.stderr, "");
+
+    // 只出现在标题里的词也能搜到。
+    let out = sb.run(&["mem", "fe-dev", "search", "锁文件"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "0004\tpnpm 的锁文件\t改依赖前先跑 install\n");
 
     // 子串也算命中。
     let out = sb.run(&["mem", "fe-dev", "search", "CARGO"]);
@@ -455,9 +629,10 @@ fn search_json_shape() {
     assert_eq!(
         keys,
         [
-            "created", "id", "pinned", "project", "source", "status", "text", "until"
+            "created", "id", "pinned", "project", "source", "status", "text", "title", "until"
         ]
     );
+    assert_eq!(rows[0]["title"], serde_json::Value::Null, "旧条目没有标题");
     assert_eq!(rows[0]["id"], "0001");
     assert_eq!(rows[0]["status"], "active");
     assert_eq!(rows[0]["created"], "2026-11-20");
@@ -466,9 +641,41 @@ fn search_json_shape() {
 #[test]
 fn search_all_adds_retired_and_undone_entries() {
     let sb = sandbox();
-    op_id(&sb.run(&["mem", "fe-dev", "add", "zsh 的 ls 别名成 lsd"]));
-    op_id(&sb.run(&["mem", "fe-dev", "add", "临时记的一条"]));
-    let add_old = op_id(&sb.run(&["mem", "fe-dev", "add", "zsh 别名的旧写法"]));
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "ls 别名成 lsd",
+        "zsh 的 ls 别名成 lsd",
+    ]));
+    let first = sb
+        .run(&["mem", "fe-dev", "list", "--all", "--json"])
+        .json()
+        .as_array()
+        .unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "临时记一条",
+        "临时记的一条",
+    ]));
+    // 第三条与第一条相似，先核对掉：这里只关心 search 覆盖 active / retired / undone。
+    let add_old = op_id(&sb.run(&[
+        "mem",
+        "fe-dev",
+        "add",
+        "--title",
+        "zsh 旧写法",
+        "zsh 别名的旧写法",
+        "--not-same-as",
+        &first,
+    ]));
 
     let rows = sb.run(&["mem", "fe-dev", "list", "--all", "--json"]).json();
     let ids: Vec<String> = rows
@@ -484,14 +691,17 @@ fn search_all_adds_retired_and_undone_entries() {
     // 默认只搜还在文件里的条目。
     let out = sb.run(&["mem", "fe-dev", "search", "zsh"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, format!("{}\tzsh 的 ls 别名成 lsd\n", ids[0]));
+    assert_eq!(
+        out.stdout,
+        format!("{}\tls 别名成 lsd\tzsh 的 ls 别名成 lsd\n", ids[0])
+    );
 
     let out = sb.run(&["mem", "fe-dev", "search", "zsh", "--all"]);
     out.assert_code(0);
     assert_eq!(
         out.stdout,
         format!(
-            "{}\tzsh 的 ls 别名成 lsd\n{}\tzsh 别名的旧写法\t(undone)\n",
+            "{}\tls 别名成 lsd\tzsh 的 ls 别名成 lsd\n{}\tzsh 旧写法\tzsh 别名的旧写法\t(undone)\n",
             ids[0], ids[2]
         )
     );
@@ -502,7 +712,10 @@ fn search_all_adds_retired_and_undone_entries() {
 
     let out = sb.run(&["mem", "fe-dev", "search", "临时", "--all"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, format!("{}\t临时记的一条\t(retired)\n", ids[1]));
+    assert_eq!(
+        out.stdout,
+        format!("{}\t临时记一条\t临时记的一条\t(retired)\n", ids[1])
+    );
 
     let out = sb.run(&["mem", "fe-dev", "search", "临时", "--all", "--json"]);
     out.assert_code(0);

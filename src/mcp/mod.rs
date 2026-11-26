@@ -308,6 +308,88 @@ mod tests {
     }
 
     #[test]
+    fn tools_list_has_mem_get() {
+        let (_tmp, ctx) = context();
+        let out = session(
+            &ctx,
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+        );
+        let tools = out[0]["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 10, "工具数量");
+        let get = tools
+            .iter()
+            .find(|tool| tool["name"] == "crew_mem_get")
+            .expect("crew_mem_get 必须在工具列表里");
+        assert_eq!(get["inputSchema"]["required"], json!(["ids"]));
+        let add = tools
+            .iter()
+            .find(|tool| tool["name"] == "crew_mem_add")
+            .unwrap();
+        assert_eq!(add["inputSchema"]["required"], json!(["title", "text"]));
+        let update = tools
+            .iter()
+            .find(|tool| tool["name"] == "crew_mem_update")
+            .unwrap();
+        assert_eq!(
+            update["inputSchema"]["required"],
+            json!(["id"]),
+            "text 改成可选：可以只改标题、项目或期限"
+        );
+    }
+
+    #[test]
+    fn mem_get_returns_full_entries_only_for_self() {
+        let (tmp, ctx) = context();
+        let own = ctx.home.staff(&ctx.staff).memory_toml();
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(
+            &own,
+            "[[entry]]\nid = \"0001\"\ntitle = \"绕过 lsd\"\ntext = \"脚本里用 command ls\"\nproject = \"/tmp/repo\"\ncreated = 2026-11-20\n\n",
+        )
+        .unwrap();
+        let other = StaffName::parse("be-dev").unwrap();
+        let other_path = ctx.home.staff(&other).memory_toml();
+        std::fs::create_dir_all(other_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &other_path,
+            "[[entry]]\nid = \"0002\"\ntitle = \"别人的\"\ntext = \"另一条\"\ncreated = 2026-11-20\n\n",
+        )
+        .unwrap();
+
+        let call = |id: u64, ids: Value| {
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": "crew_mem_get", "arguments": { "ids": ids } },
+            })
+        };
+        let input = format!(
+            "{}\n{}\n",
+            serde_json::to_string(&call(1, json!(["0001"]))).unwrap(),
+            serde_json::to_string(&call(2, json!(["0002"]))).unwrap()
+        );
+        let out = session(&ctx, &input);
+        assert_eq!(out.len(), 2);
+
+        assert_eq!(out[0]["result"]["isError"], false, "{}", out[0]);
+        let text = out[0]["result"]["content"][0]["text"].as_str().unwrap();
+        let entries: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(entries[0]["id"], "0001");
+        assert_eq!(entries[0]["title"], "绕过 lsd");
+        assert_eq!(entries[0]["text"], "脚本里用 command ls");
+        assert_eq!(entries[0]["project"], "/tmp/repo");
+        assert_eq!(entries[0]["injected"], true);
+
+        // 别人的条目对自己不可见。
+        assert_eq!(out[1]["result"]["isError"], true, "{}", out[1]);
+        let text = out[1]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("no memory with id 0002"), "{text}");
+        assert!(text.contains("\nhint: "), "{text}");
+        let _ = tmp;
+    }
+
+    #[test]
     fn unknown_version_falls_back() {
         let (_tmp, ctx) = context();
         let out = session(&ctx, &format!("{}\n", initialize_request(1, "2099-01-01")));

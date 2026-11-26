@@ -358,7 +358,11 @@ impl Server {
             "actor": "human",
             "limits": {
                 "memory_entry_chars": memory::ENTRY_MAX_CHARS,
-                "memory_total_chars": memory::TOTAL_MAX_CHARS,
+                "memory_title_chars": memory::TITLE_MAX_CHARS,
+                "memory_untitled_chars": memory::UNTITLED_MAX_CHARS,
+                "memory_inject_chars": memory::INJECT_MAX_CHARS,
+                // MI4 删掉这个字段：网页还在读它，值等于注入上限（PLAN §4.19）。
+                "memory_total_chars": memory::INJECT_MAX_CHARS,
                 "memory_entries": memory::MAX_ENTRIES,
                 "handoff_chars": handoff::MAX_CHARS,
                 "profile_md_chars": PROFILE_MAX_CHARS,

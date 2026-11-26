@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::infra::home::StaffName;
 use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{self as memlog, Actor, Log};
-use crate::memory::{self, NewEntry};
+use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::HireSpec;
 use crate::{handoff, infra::version, staff, view, view::markdown};
 use serde_json::{Value, json};
@@ -52,6 +52,7 @@ impl Server {
             (Post, ["memory"]) => {
                 let body: NewMemoryBody = parse_body(req.body)?;
                 let new = NewEntry {
+                    title: body.title,
                     text: body.text,
                     project: body.project,
                     source: body.source,
@@ -59,8 +60,26 @@ impl Server {
                     until: body.until.as_deref().map(parse_date).transpose()?,
                     pinned: body.pinned,
                 };
-                let applied = memory::add(home, &name, &Actor::Human, new)?;
-                Ok(Reply::json(&view::applied_json(&applied)?)?.status(201))
+                match memory::add(home, &name, &Actor::Human, new, &body.not_same_as)? {
+                    AddOutcome::Added(applied) => {
+                        Ok(Reply::json(&view::applied_json(&applied)?)?.status(201))
+                    }
+                    // 409 有两种：版本冲突（conflict: true）和这里的“与已有条目相似”。
+                    AddOutcome::Similar(candidates) => {
+                        let similar: Vec<serde_json::Value> = candidates
+                            .iter()
+                            .map(|c| {
+                                json!({ "id": &c.id, "title": c.title.as_deref(), "score": c.score })
+                            })
+                            .collect();
+                        let body = json!({
+                            "error": "memory is too similar to existing entries, nothing written",
+                            "hint": "update one of them instead, or send not_same_as with the ids if this really is a different thing",
+                            "similar": similar,
+                        });
+                        Ok(Reply::json(&body)?.status(409))
+                    }
+                }
             }
             (Get, ["memory", "log"]) => {
                 let n = match query_param(req.query, "n") {
@@ -82,14 +101,19 @@ impl Server {
             }
             (Put, ["memory", id]) => {
                 let body: UpdateMemoryBody = parse_body(req.body)?;
-                let applied = memory::update_if(
-                    home,
-                    &name,
-                    &Actor::Human,
-                    id,
-                    &body.text,
-                    Some(&body.base),
-                )?;
+                let edit = Edit {
+                    text: body.text,
+                    title: body.title,
+                    // 空串表示清除项目 / 有效期（Q6）。
+                    project: body.project,
+                    until: match body.until.as_deref() {
+                        Some(raw) if raw.trim().is_empty() => Some(None),
+                        Some(raw) => Some(Some(parse_date(raw)?)),
+                        None => None,
+                    },
+                    base: Some(body.base),
+                };
+                let applied = memory::update_if(home, &name, &Actor::Human, id, edit)?;
                 Reply::json(&view::applied_json(&applied)?)
             }
             (Delete, ["memory", id]) => {

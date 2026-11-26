@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-26 / `9392d99` + 分支 `v2-commander-autoload`（本机 pi 1.6.1；Commander 模式一节：自动加载、重复加载）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-26 / `fe98816` + `3d4143f`（本机 pi 1.6.1；Commander 模式一节：自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -43,7 +43,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 ## MCP 支持
 
-- **记忆和交接走 MCP**（DESIGN 第 22 条）：crew 每次上岗重写一个 pi 扩展 `<CREW_HOME>/cache/pi-extension/<员工>.js`，用 `-e` 加载；扩展第一行用 `pi.registerMcpServer` 注册 `crew mcp --staff <员工>`（名字 `crew`，`"exposure":"direct"`），只对这次会话生效。员工看到的工具名是 `mcp__crew__crew_mem_add` 等（和 claude 同一组九个）。员工会话里 `crew` 命令行只读。
+- **记忆和交接走 MCP**（DESIGN 第 22 条）：crew 每次上岗重写一个 pi 扩展 `<CREW_HOME>/cache/pi-extension/<员工>.js`，用 `-e` 加载；扩展第一行用 `pi.registerMcpServer` 注册 `crew mcp --staff <员工>`（名字 `crew`，`"exposure":"direct"`），只对这次会话生效。员工看到的工具名是 `mcp__crew__crew_mem_add` 等（和 claude 同一组十个）。员工会话里 `crew` 命令行只读。
 - **员工额外 MCP**（`config.toml` 的 `[mcp.*]`、员工私有 `mcp.toml`、profile 的 `mcp = [...]`）排在 `crew` 后面，每个服务器一行。生成内容示例（格式由测试 `cli_run::extra_mcp_pi_extension` 逐字核对）：
 
   ```js

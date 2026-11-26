@@ -13,7 +13,7 @@ use crate::infra::home::{CrewHome, StaffName, StaffPaths};
 use crate::infra::project;
 use crate::infra::secrets;
 use crate::launch::accept;
-use crate::memory::{self, MAX_ENTRIES, Memory, TOTAL_MAX_CHARS, similar};
+use crate::memory::{self, INJECT_MAX_CHARS, MAX_ENTRIES, Memory, similar};
 use crate::staff::profile::Profile;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -230,6 +230,25 @@ fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
         ));
     }
 
+    // 没有标题的条目整段注入，占用的额度比一行标题大得多（PLAN §4.19）。
+    let untitled = memory
+        .entries
+        .iter()
+        .filter(|entry| entry.title.is_none())
+        .count();
+    if untitled > 0 {
+        out.push(Hint::new(
+            address.clone(),
+            format!(
+                "{untitled} of {} entries have no title yet, so their whole text is injected instead of one line",
+                memory.entries.len()
+            ),
+            format!(
+                "give them one-line titles with crew mem {staff} update <id> --title <title>; crew mem {staff} list --all shows the ids"
+            ),
+        ));
+    }
+
     for entry in &memory.entries {
         let Some(until) = entry.until.filter(|_| entry.expired(today)) else {
             continue;
@@ -273,23 +292,19 @@ fn memory_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
                 worktree.display(),
                 root.display()
             ),
-            format!(
-                "add the same text again with crew mem {staff} add <text> --project {}; then run crew mem {staff} retire {}",
-                root.display(),
-                entry.id
-            ),
+            worktree_hint(staff, &entry.id, &root),
         ));
     }
 
     let quota = memory.quota();
     if !quota.over() {
-        let percent = (quota.entries * 100 / MAX_ENTRIES).max(quota.chars * 100 / TOTAL_MAX_CHARS);
+        let percent = (quota.entries * 100 / MAX_ENTRIES).max(quota.chars * 100 / INJECT_MAX_CHARS);
         if percent >= QUOTA_HINT_PERCENT {
             out.push(Hint::new(
                 address,
                 format!(
-                    "memory uses {percent}% of the quota ({}/{} entries, {}/{} characters)",
-                    quota.entries, MAX_ENTRIES, quota.chars, TOTAL_MAX_CHARS
+                    "memory uses {percent}% of the quota ({}/{} entries, {}/{} injected characters)",
+                    quota.entries, MAX_ENTRIES, quota.chars, INJECT_MAX_CHARS
                 ),
                 format!(
                     "retire entries that no longer change what you do; crew mem {staff} list --all shows them all"
@@ -647,6 +662,14 @@ fn has_project_header(text: &str) -> bool {
         .is_some_and(|path| !path.is_empty() && Path::new(path).is_absolute())
 }
 
+/// worktree 里的条目挪到主仓库根：同一个 id 改 project，不用重新 add。
+fn worktree_hint(staff: &StaffName, id: &str, root: &Path) -> String {
+    format!(
+        "move it to the main repo root with crew mem {staff} update {id} --project {}",
+        root.display()
+    )
+}
+
 fn relative(home: &CrewHome, path: &Path) -> String {
     home.relative(path)
 }
@@ -654,6 +677,23 @@ fn relative(home: &CrewHome, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_hint_suggests_update() {
+        let staff = StaffName::parse("fe-dev").unwrap();
+        let hint = worktree_hint(&staff, "0001", Path::new("/home/u/app"));
+        assert!(
+            hint.starts_with(
+                "move it to the main repo root with crew mem fe-dev update 0001 --project "
+            ),
+            "{hint}"
+        );
+        assert!(
+            hint.ends_with(&crate::testutil::native_str("/home/u/app")),
+            "{hint}"
+        );
+        assert!(!hint.contains("add <text>"), "不要再让人重新 add：{hint}");
+    }
 
     #[test]
     fn project_header_requires_absolute_path() {

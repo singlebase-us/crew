@@ -96,7 +96,7 @@ fn send_without(serve: &Serve, skip: &str, replace: Option<(&str, &str)>) -> Res
     if let Some(extra) = replace {
         headers.push(extra);
     }
-    let body = json!({ "text": "不该写进去" }).to_string();
+    let body = json!({ "text": "不该写进去", "title": "不该写进去" }).to_string();
     serve.send(
         "POST",
         "/api/staff/glob/memory",
@@ -182,7 +182,13 @@ fn memory_add_update_retire_undo_match_cli() {
         serve.write(
             "POST",
             "/api/staff/glob/memory",
-            &json!({ "text": "网页加的一条", "until": "2099-12-31", "source": "网页", "pinned": true }),
+            &json!({
+                "title": "网页加的一条",
+                "text": "网页加的一条的正文",
+                "until": "2099-12-31",
+                "source": "网页",
+                "pinned": true,
+            }),
             None,
         ),
         201,
@@ -191,6 +197,7 @@ fn memory_add_update_retire_undo_match_cli() {
     let id = added["id"].as_str().unwrap().to_owned();
     assert_eq!(cli_entry(&sb, &id).as_ref(), Some(&added["entry"]));
     assert_eq!(added["entry"]["pinned"], true);
+    assert_eq!(added["entry"]["title"], "网页加的一条");
     assert_eq!(added["entry"]["until"], "2099-12-31");
 
     // human 可以改 pinned 条目。
@@ -199,12 +206,14 @@ fn memory_add_update_retire_undo_match_cli() {
         serve.write(
             "PUT",
             &path,
-            &json!({ "text": "改过的一条", "base": "网页加的一条" }),
+            &json!({ "title": "改过的标题", "text": "改过的一条", "base": "网页加的一条的正文" }),
             None,
         ),
         200,
     );
     assert_eq!(updated["action"], "update");
+    assert_eq!(updated["entry"]["title"], "改过的标题");
+    assert_eq!(updated["entry"]["text"], "改过的一条");
     assert_eq!(cli_entry(&sb, &id).as_ref(), Some(&updated["entry"]));
 
     let retired = ok(
@@ -246,12 +255,25 @@ fn memory_add_update_retire_undo_match_cli() {
 fn memory_log_matches_cli_json() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
-    for text in ["一", "二", "三"] {
+    for (title, text) in [
+        (
+            "改依赖前先跑 install",
+            "改 pnpm-lock 之前先跑 pnpm install --frozen-lockfile",
+        ),
+        (
+            "汇报前跑检查",
+            "写完代码先跑 make check，别把失败的测试留给下一个人",
+        ),
+        (
+            "路径取绝对路径",
+            "需要路径的地方先取绝对路径再用，不依赖当前目录",
+        ),
+    ] {
         ok(
             serve.write(
                 "POST",
                 "/api/staff/glob/memory",
-                &json!({ "text": text }),
+                &json!({ "title": title, "text": text }),
                 None,
             ),
             201,
@@ -268,6 +290,69 @@ fn memory_log_matches_cli_json() {
     serve
         .get("/api/staff/glob/memory/log?n=x")
         .assert_rejected(400);
+}
+
+#[test]
+fn memory_add_similar_returns_409_with_candidates() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    // MEMORY 里的 0001 是「第一条记忆」，用几乎一样的内容再写一次。
+    let res = serve.write(
+        "POST",
+        "/api/staff/glob/memory",
+        &json!({ "title": "第一条记忆", "text": "第一条记忆" }),
+        None,
+    );
+    res.assert_rejected(409);
+    let body = res.json();
+    assert!(
+        body["error"].as_str().unwrap().contains("similar"),
+        "{body}"
+    );
+    assert!(
+        body["hint"].as_str().unwrap().contains("not_same_as"),
+        "{body}"
+    );
+    // 与版本冲突的 409 区分开：不带 conflict 标记。
+    assert_eq!(body.get("conflict"), None, "{body}");
+    let similar = body["similar"].as_array().unwrap();
+    assert_eq!(similar.len(), 1, "{body}");
+    assert_eq!(similar[0]["id"], "0001");
+    assert!(similar[0]["score"].as_f64().unwrap() >= 0.15, "{body}");
+    assert_memory_untouched(&sb);
+
+    // not_same_as 带上候选 id 就能写进去。
+    let added = ok(
+        serve.write(
+            "POST",
+            "/api/staff/glob/memory",
+            &json!({ "title": "第一条记忆", "text": "第一条记忆", "not_same_as": ["0001"] }),
+            None,
+        ),
+        201,
+    );
+    assert_eq!(added["action"], "add");
+}
+
+#[test]
+fn meta_limits_follow_memory_plan() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let meta = serve.get_json("/api/meta");
+    let limits = &meta["limits"];
+    assert_eq!(limits["memory_entry_chars"], crew::memory::ENTRY_MAX_CHARS);
+    assert_eq!(
+        limits["memory_untitled_chars"],
+        crew::memory::UNTITLED_MAX_CHARS
+    );
+    assert_eq!(limits["memory_title_chars"], crew::memory::TITLE_MAX_CHARS);
+    assert_eq!(
+        limits["memory_inject_chars"],
+        crew::memory::INJECT_MAX_CHARS
+    );
+    assert_eq!(limits["memory_entries"], crew::memory::MAX_ENTRIES);
+    // 注入额度上线前先留着这个字段，值等于注入总额度。
+    assert_eq!(limits["memory_total_chars"], crew::memory::INJECT_MAX_CHARS);
 }
 
 #[test]
@@ -291,7 +376,11 @@ fn memory_secret_refused_without_echo() {
     let serve = Serve::start(&sb);
     let text = format!("token = {FAKE_SECRET}");
     for (method, path, body) in [
-        ("POST", "/api/staff/glob/memory", json!({ "text": text })),
+        (
+            "POST",
+            "/api/staff/glob/memory",
+            json!({ "title": "带密钥的", "text": text }),
+        ),
         (
             "PUT",
             "/api/staff/glob/memory/0001",
@@ -307,7 +396,7 @@ fn memory_secret_refused_without_echo() {
     let res = serve.write(
         "POST",
         "/api/staff/glob/memory",
-        &json!({ "text": "x", "pinned": FAKE_SECRET }),
+        &json!({ "title": "x", "text": "x", "pinned": FAKE_SECRET }),
         None,
     );
     res.assert_rejected(400);

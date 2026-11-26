@@ -2,7 +2,8 @@
 //!
 //! 空值规则按 Q6：可选字段没有值就省略，有值时 `created` / `until` 用 TOML 日期；
 //! 为兼容手写文件，读取时把 `project = ""`、`until = ""` 等空字符串当作“无”。
-//! 额度按 Q5：单条 300 字、总量 6000 字、最多 40 条，对全部条目计算（含 pinned）。
+//! 额度按 PLAN §4.19：有标题的条目正文 800 字、没有标题的 300 字（正文要整段注入），
+//! 标题 60 字，最多 80 条；总量按注入成本算（有标题且没置顶的条目按标题字数，其余按正文字数）。
 //!
 //! 写操作（`add` / `update` / `retire`，以及 `memlog::undo`）都经过 `memlog::transact`：
 //! 持 `StaffLock`、校验、扫描凭据、先追加日志再原子写（PLAN §3.2）。
@@ -12,7 +13,7 @@ mod ops;
 pub mod search;
 pub mod similar;
 
-pub use ops::{NewEntry, add, retire, retire_if, update, update_if};
+pub use ops::{AddOutcome, Edit, NewEntry, add, get, retire, retire_if, update, update_if};
 
 use crate::error::{Error, Result};
 use crate::infra::project::Project;
@@ -22,19 +23,23 @@ use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 
-/// 单条记忆 `text` 的字数上限（按 Unicode 字符计）。
-pub const ENTRY_MAX_CHARS: usize = 300;
-/// 全部条目 `text` 字数之和的上限。
-pub const TOTAL_MAX_CHARS: usize = 6000;
+/// 有标题的条目 `text` 的字数上限（按 Unicode 字符计）。
+pub const ENTRY_MAX_CHARS: usize = 800;
+/// 没有标题的条目 `text` 的字数上限：正文会被整段注入，所以更短。
+pub const UNTITLED_MAX_CHARS: usize = 300;
+/// `title` 的字数上限；标题是注入时先看到的那一行。
+pub const TITLE_MAX_CHARS: usize = 60;
+/// 注入成本之和的上限：有标题且没置顶的条目按标题字数算，其余按正文字数算（PLAN §4.19）。
+pub const INJECT_MAX_CHARS: usize = 6000;
 /// 条目数上限。
-pub const MAX_ENTRIES: usize = 40;
+pub const MAX_ENTRIES: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     /// 4 位小写 hex，同一员工内唯一。
     pub id: String,
-    /// 旧条目没有标题，`None` 时不落盘；读写都认，但还没有写入入口（PLAN §4.19）。
+    /// 标题：一行说明什么时候用这条记忆、要做什么；旧条目可能没有，`None` 时不落盘。
     #[serde(
         default,
         deserialize_with = "empty_str_as_none",
@@ -71,9 +76,26 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// `text` 的字数（Unicode 字符数），额度按它计算。
+    /// `text` 的字数（Unicode 字符数），单条额度按它计算。
     pub fn chars(&self) -> usize {
         self.text.chars().count()
+    }
+
+    /// 本条正文的字数上限：有标题 800，没有标题 300。
+    pub fn max_chars(&self) -> usize {
+        if self.title.is_some() {
+            ENTRY_MAX_CHARS
+        } else {
+            UNTITLED_MAX_CHARS
+        }
+    }
+
+    /// 注入时占用的字数（额度按它算）：有标题且没置顶按标题字数，其余按正文字数。
+    pub fn inject_chars(&self) -> usize {
+        match &self.title {
+            Some(title) if !self.pinned => title.chars().count(),
+            _ => self.chars(),
+        }
     }
 
     /// `today` 是否已过有效期（`until` 当天仍有效）。
@@ -100,11 +122,11 @@ impl Quota {
     }
 
     pub fn chars_left(&self) -> usize {
-        TOTAL_MAX_CHARS.saturating_sub(self.chars)
+        INJECT_MAX_CHARS.saturating_sub(self.chars)
     }
 
     pub fn over(&self) -> bool {
-        self.entries > MAX_ENTRIES || self.chars > TOTAL_MAX_CHARS
+        self.entries > MAX_ENTRIES || self.chars > INJECT_MAX_CHARS
     }
 }
 
@@ -160,11 +182,11 @@ impl Memory {
             .collect()
     }
 
-    /// 额度用量，对全部条目计算（Q5）。
+    /// 额度用量，对全部条目计算（Q5），字数按注入成本算。
     pub fn quota(&self) -> Quota {
         Quota {
             entries: self.entries.len(),
-            chars: self.entries.iter().map(Entry::chars).sum(),
+            chars: self.entries.iter().map(Entry::inject_chars).sum(),
         }
     }
 
@@ -191,14 +213,25 @@ impl Memory {
                 ));
             }
             let chars = e.chars();
-            if chars > ENTRY_MAX_CHARS {
+            let limit = e.max_chars();
+            if chars > limit {
+                let limit_name = if e.title.is_some() {
+                    "the per-entry limit"
+                } else {
+                    "the limit for entries without a title"
+                };
                 out.push(Error::refused(
                     format!(
-                        "memory {} is {chars} characters, over the per-entry limit of {ENTRY_MAX_CHARS}",
+                        "memory {} is {chars} characters, over {limit_name} of {limit}",
                         e.id
                     ),
                     "shorten this entry, keeping only the points that change what you do next time",
                 ));
+            }
+            if let Some(title) = e.title.as_deref()
+                && let Some(problem) = title_problem(&e.id, title)
+            {
+                out.push(problem);
             }
         }
         let q = self.quota();
@@ -211,10 +244,10 @@ impl Memory {
                 "retire outdated entries with crew mem <staff> retire <id> first",
             ));
         }
-        if q.chars > TOTAL_MAX_CHARS {
+        if q.chars > INJECT_MAX_CHARS {
             out.push(Error::refused(
-                format!("memory would total {} characters across all entries, over the limit of {TOTAL_MAX_CHARS}", q.chars),
-                "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long ones",
+                format!("memory would total {} characters across all entries, over the limit of {INJECT_MAX_CHARS}", q.chars),
+                "retire outdated entries with crew mem <staff> retire <id> first, or shorten the long titles and texts",
             ));
         }
         out
@@ -259,6 +292,35 @@ pub fn is_valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// 标题写错时返回第一个问题：不能为空、不能多行、不超过 [`TITLE_MAX_CHARS`]。
+/// 写入口（`memlog::transact`）和 lint 的 `problems()` 共用这一处规则。
+pub(crate) fn title_problem(id: &str, title: &str) -> Option<Error> {
+    if title.trim().is_empty() {
+        return Some(Error::invalid(
+            format!("title of memory {id} is empty"),
+            format!(
+                "write one line, at most {TITLE_MAX_CHARS} characters, saying when this memory applies and what to do"
+            ),
+        ));
+    }
+    if title.contains('\n') {
+        return Some(Error::invalid(
+            format!("title of memory {id} spans several lines"),
+            "keep the title to one line; put the details in the text",
+        ));
+    }
+    let chars = title.chars().count();
+    if chars > TITLE_MAX_CHARS {
+        return Some(Error::refused(
+            format!(
+                "title of memory {id} is {chars} characters, over the limit of {TITLE_MAX_CHARS}"
+            ),
+            "shorten the title to a one-line summary of when to use this memory",
+        ));
+    }
+    None
 }
 
 /// 本地日期，用于 `created` 和过期判断。

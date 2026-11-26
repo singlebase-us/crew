@@ -93,7 +93,11 @@ fn history(memory: &Memory, log: &Log) -> Vec<Hit> {
 
 /// 所有词都出现在正文里（大小写不敏感的子串）。
 fn matches(entry: &Entry, words: &[String]) -> bool {
-    let text = entry.text.to_lowercase();
+    let mut text = entry.text.to_lowercase();
+    if let Some(title) = entry.title.as_deref() {
+        text.push('\n');
+        text.push_str(&title.to_lowercase());
+    }
     words.iter().all(|word| text.contains(&word.to_lowercase()))
 }
 

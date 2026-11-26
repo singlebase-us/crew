@@ -8,7 +8,7 @@ use crew::memory::{MAX_ENTRIES, Memory};
 use std::collections::HashSet;
 
 const WORKERS: usize = 8;
-const ADDS_PER_WORKER: usize = 5;
+const ADDS_PER_WORKER: usize = 10;
 
 #[test]
 fn parallel_adds_all_kept() {
@@ -31,8 +31,9 @@ fn parallel_adds_all_kept() {
                 scope.spawn(move || {
                     (0..ADDS_PER_WORKER)
                         .map(|i| {
-                            let text = format!("worker {w} 第 {i} 条");
-                            let out = sb.run(&["mem", "fe-dev", "add", &text]);
+                            // 每条内容互不相似，免得被写入查重拒绝：这个测试验的是锁，不是查重。
+                            let text = format!("worker{w}item{i}");
+                            let out = sb.run(&["mem", "fe-dev", "add", "--title", &text, &text]);
                             out.assert_code(0);
                             out.stdout.trim().to_owned()
                         })
@@ -70,10 +71,10 @@ fn parallel_adds_all_kept() {
     assert_eq!(logged_ids.len(), MAX_ENTRIES);
     assert!(ids.iter().all(|id| logged_ids.contains(*id)));
 
-    // 第 41 次被额度拒绝，两个文件的字节都不变。
+    // 第 81 次被额度拒绝，两个文件的字节都不变。
     let log_bytes = std::fs::read(&log_path).unwrap();
     let toml_bytes = std::fs::read(staff_dir.join("memory.toml")).unwrap();
-    let out = sb.run(&["mem", "fe-dev", "add", "第 41 条"]);
+    let out = sb.run(&["mem", "fe-dev", "add", "--title", "第 81 条", "第 81 条"]);
     out.assert_refused_with_hint();
     assert!(out.stderr.contains("retire"), "{}", out.stderr);
     assert_eq!(std::fs::read(&log_path).unwrap(), log_bytes);
