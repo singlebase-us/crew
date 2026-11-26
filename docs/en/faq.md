@@ -1,11 +1,11 @@
-<!-- i18n: source=docs/faq.md source-sha256=7ec84100c211 source-commit=b682d66 -->
+<!-- i18n: source=docs/faq.md source-sha256=1e4879c7670f source-commit=0babb2d -->
 # crew FAQ
 
 [中文](../faq.md) | English
 
 crew is the team layer for herdr; to get started, see the [README](../../README.md). This page holds the background the README has no room for: what crew adds over `hc` alone, what crew does not do, how it works, install details, command arguments, and common questions.
 
-## Highlights in detail
+## What crew adds
 
 - **`crew run` starts a staff member, not a bare process**: like `hc run` it starts an agent in a new hc terminal, but what starts is a staff member with a profile, a list of projects it is available in, and pinned skills; the reporting rule is written into the system prompt, and the terminal carries the staff labels.
 - **Memory and handoff follow the staff member per project, and a restart can reattach**: the memory a staff member writes itself is filtered by the current project and injected, and each staff × project has one handoff that is picked up automatically the next time it starts in that project; after a machine or WSL restart, `crew revive` starts the agent again and reattaches it to the original session (`hc keep` only swaps in a shell; see the last row of [the table below](#why-crew)).
@@ -63,6 +63,7 @@ flowchart LR
 | Node ≥ 22.12, pnpm 10 | builds the embedded web page (assets are not in the repository, they must exist before compiling) |
 
 - If `make web` was not run first, cargo fails in the `build.rs` step with "missing web assets" and tells you to run it first.
+- After installing, `crew --version` should print `crew 0.0.1`; if not, another program of the same name is found first on `PATH`: put `~/.cargo/bin` ahead of it, or call crew by its absolute path.
 - Windows installer: cross-compile on Linux / WSL; needs `mingw-w64` and `rustup target add x86_64-pc-windows-gnu`; without NSIS installed the script fetches it into `target/tools/nsis` with `apt-get download`, no sudo needed.
 - The installer installs per user into `%LOCALAPPDATA%\Programs\crew\` and brings the desktop shell plus a matching `crew.exe`; on start you choose "This PC" or one WSL distribution (the crew inside WSL you install yourself). On native Windows the data is in `%USERPROFILE%\.crew`, a separate copy from `~/.crew` inside WSL. See [arch/03-deploy.md](../arch/03-deploy.md) (Chinese).
 - `crew serve` only listens on 127.0.0.1, runs in the foreground, and Ctrl-C exits it. After that you can edit profiles, memory and handoffs, and hire and archive staff on the web page; assigning and sending messages still go through `crew run` and `hc`.
