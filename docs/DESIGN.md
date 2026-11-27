@@ -151,7 +151,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 
 本次任务作为首条消息发送；档案、规程、记忆进系统提示，压缩上下文不会丢。
 
-**额外 MCP 是追加式的，结构与 skill 对应**：`config.toml` 的 `[mcp.<名字>]` 是共享池（对应 skill 搜索路径）；员工私有的 `staff/<name>/mcp.toml`（同样写 `[mcp.<名字>]`）自动加载（对应私有 `skills/`）；`profile.toml` 的 `mcp` 按名字引用。员工最终拿到的是 agent 自己的全局配置（例如 `~/.pi/agent/mcp.json`）加上 crew 追加的这些，crew 不屏蔽前者——只给少数员工用的服务器应放进 crew 的池子，不放进 agent 的全局配置。服务器字段：stdio 写 `command`、`args`、`env`；HTTP 写 `url`、`headers`。名字 `crew` 保留给记忆工具。
+**额外 MCP 是追加式的，结构与 skill 对应**：`config.toml` 的 `[mcp.<名字>]` 是共享池（对应 skill 搜索路径）；员工私有的 `staff/<name>/mcp.toml`（同样写 `[mcp.<名字>]`）自动加载（对应私有 `skills/`）；`profile.toml` 的 `mcp` 按名字引用。员工最终拿到的是 agent 自己的全局配置（例如 `~/.pi/agent/mcp.json`）加上 crew 追加的这些，crew 不屏蔽前者——只给少数员工用的服务器应放进 crew 的池子，不放进 agent 的全局配置。服务器字段：stdio 写 `command`、`args`、`env`；HTTP 写 `url`、`headers`；两种都可选写 `exposure`（`codemode` / `deferred` / `direct` / `hidden`，对齐 pi `registerMcpServer` 的同名字段，只有 pi 用，claude、codex 忽略；2026-11-27 用户要求，是「crew 不检查 MCP 配置内容」的唯一例外：只校验取值）。名字 `crew` 保留给记忆工具。
 
 ## 命令（第一版范围）
 
