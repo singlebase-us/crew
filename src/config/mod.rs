@@ -92,6 +92,25 @@ mod tests {
     }
 
     #[test]
+    fn pool_exposure_parsed_and_checked() {
+        let config = Config::parse(
+            "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.mcp["kanzo"].exposure.as_deref(), Some("direct"));
+        let err = Config::parse(
+            "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"loud\"\n",
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+        assert_eq!(
+            err.message(),
+            "invalid exposure \"loud\" in [mcp.kanzo] of config.toml"
+        );
+        assert!(err.hint().contains("direct"), "{}", err.hint());
+    }
+
+    #[test]
     fn missing_skill_paths_means_defaults() {
         let config = Config::parse("").unwrap();
         assert_eq!(config.skill_paths, None);

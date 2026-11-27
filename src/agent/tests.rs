@@ -386,3 +386,27 @@ fn forbidden_args_match_exact_and_equals_forms() {
         assert!(forbidden_arg(arg).is_none(), "{arg}");
     }
 }
+
+#[test]
+fn claude_and_codex_ignore_exposure() {
+    // exposure 只对 pi 有意义；claude、codex 的参数和没写时逐字一致，也不因它拒绝启动。
+    let staff = staff();
+    let plain = servers();
+    let exposed: Vec<ResolvedServer> = plain
+        .iter()
+        .map(|s| {
+            let mut s = s.clone();
+            s.def.exposure = Some("direct".to_owned());
+            s
+        })
+        .collect();
+    for agent in ["claude", "codex"] {
+        let mut c = ctx(&staff, Path::new("/c"));
+        c.mcp = &plain;
+        let want = argv::launch(&profile(agent, ""), &prompt(), &c).unwrap();
+        c.mcp = &exposed;
+        let got = argv::launch(&profile(agent, ""), &prompt(), &c).unwrap();
+        assert_eq!(got.args, want.args, "{agent}");
+        assert_eq!(got.env, want.env, "{agent}");
+    }
+}

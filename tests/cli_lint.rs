@@ -422,6 +422,64 @@ fn lint_reports_unknown_mcp_and_codex_unloadable_skill_together() {
 }
 
 #[test]
+fn mcp_exposure_valid_ok_invalid_exit_1_with_hint() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"claude\"\nscope = \"global\"\nmcp = [\"kanzo\"]\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n",
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\ncommand = \"/opt/notes\"\nexposure = \"deferred\"\n",
+    );
+    // claude 员工引用带 exposure 的服务器也不报：exposure 只有 pi 用，其余 agent 忽略。
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n");
+    assert_eq!(out.stderr, "");
+
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\ncommand = \"/opt/notes\"\nexposure = \"Direct\"\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains(
+            "staff/fe-dev/mcp.toml: invalid exposure \"Direct\" in [mcp.notes] of mcp.toml"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("codemode, deferred, direct, hidden"),
+        "{}",
+        out.stderr
+    );
+
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\ncommand = \"/opt/notes\"\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"always\"\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr
+            .contains("invalid exposure \"always\" in [mcp.kanzo] of config.toml"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
 fn unknown_mcp_reported() {
     let sb = Sandbox::new();
     sb.add_staff(

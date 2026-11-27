@@ -208,6 +208,34 @@ fn extension_file_registers_crew_then_extra_servers() {
 }
 
 #[test]
+fn extension_file_passes_exposure_through() {
+    let staff = staff();
+    let parsed = crate::config::mcp::parse_private(
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n\n[mcp.jira]\ncommand = \"/opt/jira\"\nexposure = \"hidden\"\n",
+    )
+    .unwrap();
+    let servers: Vec<ResolvedServer> = ["kanzo", "jira"]
+        .iter()
+        .map(|n| ResolvedServer {
+            name: (*n).to_owned(),
+            def: parsed[*n].clone(),
+        })
+        .collect();
+    let source = extension_source(&staff, &crew_server(), &servers).unwrap();
+    assert_eq!(
+        source,
+        format!(
+            "// MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
+             export default function (pi) {{\n\
+             {CREW_LINE}  \
+             pi.registerMcpServer(\"kanzo\", {{\"url\":\"http://localhost:4242/mcp\",\"exposure\":\"direct\"}});\n  \
+             pi.registerMcpServer(\"jira\", {{\"command\":\"/opt/jira\",\"exposure\":\"hidden\"}});\n\
+             }}\n"
+        )
+    );
+}
+
+#[test]
 fn extension_file_always_has_crew_server() {
     let staff = staff();
     let dir = tempfile::tempdir().unwrap();

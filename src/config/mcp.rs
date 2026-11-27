@@ -14,7 +14,11 @@ pub const MCP_SERVER_NAME: &str = "crew";
 
 const NAME_MAX: usize = 32;
 
+/// `exposure` 的合法取值，对齐 pi `registerMcpServer` 的同名字段（pi 文档 mcp.md「Control tool exposure」）。
+pub const EXPOSURES: [&str; 4] = ["codemode", "deferred", "direct", "hidden"];
+
 /// 一个服务器的定义。stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一。
+/// `exposure` 只有 pi 用得上，原样写进 `registerMcpServer`；claude、codex 没有对应概念，适配层不读它。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerDef {
@@ -28,6 +32,9 @@ pub struct ServerDef {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
+    /// 存成字符串而不是枚举：非法值在 [`validate_servers`] 里报，错误能指明是哪个服务器、给出合法取值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<String>,
 }
 
 /// 传输方式，适配层按它决定字段写法。
@@ -48,6 +55,14 @@ impl ServerDef {
     }
 
     fn validate(&self, name: &str, origin: &str) -> Result<()> {
+        if let Some(exposure) = &self.exposure
+            && !EXPOSURES.contains(&exposure.as_str())
+        {
+            return Err(Error::invalid(
+                format!("invalid exposure {exposure:?} in [mcp.{name}] of {origin}"),
+                "exposure must be one of codemode, deferred, direct, hidden (only pi uses it); remove the field to keep the pi default codemode",
+            ));
+        }
         // 键名会拼进 codex 的 `-c mcp_servers.<名字>.env.<键>=…`，只接受 TOML 裸键字符，
         // 免得 codex 和 crew 对带引号的键路径理解不一致。
         if let Some(key) = self.env.keys().chain(self.headers.keys()).find(|k| {
@@ -148,7 +163,7 @@ pub fn parse_private(text: &str) -> Result<BTreeMap<String, ServerDef>> {
             "mcp.toml",
             text,
             &e,
-            "write a [mcp.<name>] table as described in docs/PLAN.md §3.5; the only fields are command, args, env, url, headers",
+            "write a [mcp.<name>] table as described in docs/PLAN.md §3.5; the only fields are command, args, env, url, headers, exposure",
         )
     })?;
     validate_servers(&file.mcp, "mcp.toml")?;
@@ -275,6 +290,40 @@ mod tests {
         ] {
             assert!(parse_private(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn exposure_accepts_pi_values_and_rejects_others() {
+        for value in EXPOSURES {
+            let got = parse_private(&format!(
+                "[mcp.a]\ncommand = \"/bin/a\"\nexposure = \"{value}\"\n\n[mcp.b]\nurl = \"https://h/mcp\"\nexposure = \"{value}\"\n"
+            ))
+            .unwrap();
+            assert_eq!(got["a"].exposure.as_deref(), Some(value));
+            assert_eq!(got["b"].exposure.as_deref(), Some(value));
+        }
+        assert_eq!(
+            parse_private("[mcp.a]\ncommand = \"/bin/a\"\n").unwrap()["a"].exposure,
+            None
+        );
+        for bad in ["Direct", "codemode-deferred", "", "always"] {
+            let err = parse_private(&format!(
+                "[mcp.a]\ncommand = \"/bin/a\"\nexposure = \"{bad}\"\n"
+            ))
+            .unwrap_err();
+            assert_eq!(err.exit_code(), 1, "{bad}");
+            assert_eq!(
+                err.message(),
+                format!("invalid exposure {bad:?} in [mcp.a] of mcp.toml")
+            );
+            assert!(
+                err.hint().contains("codemode, deferred, direct, hidden"),
+                "{}",
+                err.hint()
+            );
+        }
+        // 取值必须是字符串；类型错由 TOML 解析报。
+        assert!(parse_private("[mcp.a]\ncommand = \"/bin/a\"\nexposure = true\n").is_err());
     }
 
     #[test]
