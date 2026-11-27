@@ -13,7 +13,7 @@
 ## How to get to it (user POV)
 
 - 网页：顶栏 `＋ 招聘`；员工页右上“归档…”。
-- CLI：`crew hire [NAME] --agent pi|claude|codex [--title …] [--scope …] [--reviews-to …] [--json]`。
+- CLI：`crew hire [NAME] --agent pi|claude|codex --title … [--scope …] [--reviews-to …] [--json]`。
 
 ## Driving it with crew-verify
 

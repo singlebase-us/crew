@@ -86,18 +86,13 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
-            let Some(title) = args.title.as_deref() else {
-                return Err(crew::Error::usage(
-                    "hire needs --title",
-                    "for example: crew hire fe-dev --agent pi --title frontend --scope global",
-                ));
-            };
             crew::manage::hire(
                 &home,
                 HireSpec {
                     name: requested,
                     agent: agent.into(),
-                    title: title.to_owned(),
+                    // 没给和给了空串是同一件事：title 必填，由库拒绝（exit 1，DESIGN 第 24 条）。
+                    title: args.title.unwrap_or_default(),
                     scope: args.scope.unwrap_or(ScopeArg::Global).into(),
                     projects: args.projects,
                     model: args.model,
@@ -116,15 +111,10 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
     if json {
         super::print_json(&crew::view::hired_json(hired))?;
     } else {
-        let title = if hired.profile.title.is_empty() {
-            String::new()
-        } else {
-            format!("{}, ", hired.profile.title)
-        };
         println!(
-            "hired {} ({}agent={}, scope={})",
+            "hired {} ({}, agent={}, scope={})",
             hired.profile.name,
-            title,
+            hired.profile.title,
             hired.profile.agent.name(),
             scope_name(hired.profile.scope)
         );

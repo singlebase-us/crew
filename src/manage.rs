@@ -361,6 +361,10 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
 }
 
 fn normalize(edit: ProfileEdit) -> Result<ProfileEdit> {
+    hire::require_title(
+        &edit.title,
+        "fill in Title: it is the name people see for this staff member and may be written in any language",
+    )?;
     Ok(ProfileEdit {
         title: edit.title.trim().to_owned(),
         model: blank_to_none(edit.model),

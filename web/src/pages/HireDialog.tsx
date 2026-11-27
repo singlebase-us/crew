@@ -11,6 +11,7 @@ import { Modal } from "../shell/Dialog";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { emptyStaffForm, hireBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
+import { titleMissing } from "../widgets/staffTitle";
 
 export interface HireDialogProps {
   agents: AgentName[];
@@ -31,6 +32,10 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
   const [pending, setPending] = useState(false);
 
   const submit = async () => {
+    if (titleMissing(values.title)) {
+      setError({ message: t("Title is required"), hint: t("fill in Title, then try again"), hintLang: lang });
+      return;
+    }
     setError(null);
     setPending(true);
     try {

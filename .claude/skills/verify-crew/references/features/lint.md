@@ -40,5 +40,5 @@ Preconditions:
 - 徽章没有问题时整块从 DOM 里消失（不是 `hidden`），`document.querySelector('#lint-badge').hidden` 会抛 TypeError——用 `!!document.querySelector('#lint-badge')` 判断“干净”。
 - 修复要走员工页「高级」标签或直接改文件后重载页面；网页不会因为 CLI 改了文件而自动刷新，`crew-verify web open` 一次。
 - **`crew lint` 有问题时 exit 1**，`crew-verify cli -- lint` 会透传；脚本里要显式判断，别当成环境坏了。
-- 基线故意留了这个 lint 问题。修掉之后 bob 不再有问题；别的旅程需要它时用 `crew hire bob2 --agent pi --reviews-to ghost` 再种一个，或开新 run。
+- 基线故意留了这个 lint 问题。修掉之后 bob 不再有问题；别的旅程需要它时用 `crew hire bob2 --agent pi --title 'lint 样例' --reviews-to ghost` 再种一个，或开新 run。
 - 警告条在详情页头部，`main .body` 里读不到；用 `--selector 'main .lint-warn'`。

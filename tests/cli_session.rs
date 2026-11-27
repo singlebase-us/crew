@@ -6,10 +6,9 @@ mod common;
 use common::{RunOutput, Sandbox, toml_str, write_file};
 use std::path::Path;
 
-const FE_DEV: &str = "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n";
-const BE_DEV: &str = "name = \"be-dev\"\nagent = \"codex\"\nscope = \"global\"\n";
-const BOSS: &str =
-    "name = \"boss\"\nrole = \"commander\"\nagent = \"claude\"\nscope = \"global\"\n";
+const FE_DEV: &str = "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\n";
+const BE_DEV: &str = "name = \"be-dev\"\ntitle = \"T\"\nagent = \"codex\"\nscope = \"global\"\n";
+const BOSS: &str = "name = \"boss\"\ntitle = \"T\"\nrole = \"commander\"\nagent = \"claude\"\nscope = \"global\"\n";
 
 fn sandbox() -> Sandbox {
     let sb = Sandbox::new();
@@ -203,7 +202,7 @@ fn role_defaults_to_staff_and_lint_rejects_unknown() {
     sb.add_staff(
         "bad",
         &format!(
-            "name = \"bad\"\nrole = {}\nagent = \"pi\"\nscope = \"global\"\n",
+            "name = \"bad\"\nrole = {}\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\n",
             toml_str("admin")
         ),
     );

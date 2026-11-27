@@ -54,6 +54,9 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "project (only the listed projects)": "project（只在列出的项目）",
   "One skill name or absolute path per line": "每行一个 skill 名或绝对路径",
   "Title": "头衔",
+  "Required. The name people see for this staff member; any language": "必填。给人看的名字，可以用任何语言",
+  "Title is required": "头衔必填",
+  "fill in Title, then try again": "填上头衔再试",
 
   // 文档面板
   "\"Reload\" discards your changes; use \"View diff\" to compare before deciding whether to overwrite.": "「重新载入」会丢掉你的修改；「查看差异」可以比较后决定是否覆盖。",

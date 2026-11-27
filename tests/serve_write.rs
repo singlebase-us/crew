@@ -720,6 +720,33 @@ fn hire_existing_name_refused() {
     assert!(!sb.crew_home().join("staff/bad").exists());
 }
 
+/// title 必填（DESIGN 第 24 条）：招聘和改档案都拒绝空 title，什么都不写。
+#[test]
+fn hire_and_profile_edit_refuse_an_empty_title() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    for title in ["", "  "] {
+        let res = serve.write(
+            "POST",
+            "/api/staff",
+            &json!({ "name": "untitled", "agent": "pi", "title": title }),
+            None,
+        );
+        res.assert_rejected(400);
+        assert_eq!(res.json()["error"], "title is empty", "{title:?}");
+    }
+    assert!(!sb.crew_home().join("staff/untitled").exists());
+
+    let before = read(&sb, "staff/glob/profile.toml");
+    let v0 = etag(&serve.get("/api/staff/glob"));
+    let mut body = edit_body();
+    body["title"] = json!(" ");
+    let res = serve.write("PUT", "/api/staff/glob", &body, Some(&v0));
+    res.assert_rejected(400);
+    assert_eq!(res.json()["error"], "title is empty");
+    assert_eq!(read(&sb, "staff/glob/profile.toml"), before);
+}
+
 #[test]
 fn hire_with_mcp_listed_by_cli() {
     let sb = sandbox();

@@ -31,8 +31,24 @@ pub struct Hired {
     pub files: Vec<PathBuf>,
 }
 
+/// title 必填（DESIGN 第 24 条）：它是给人看的名字，网页、协作图、`crew brief` 都以它为主名。
+/// 只有空白也算没填。`hint` 由调用处给，说清在哪里补。
+pub fn require_title(title: &str, hint: impl Into<String>) -> Result<()> {
+    if title.trim().is_empty() {
+        return Err(Error::invalid("title is empty", hint));
+    }
+    Ok(())
+}
+
 /// 新建员工。先完成全部校验和凭据扫描，再创建目录，避免留下半成品。
 pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
+    require_title(
+        &spec.title,
+        format!(
+            "give staff {} a title, the name people see for it (any language), for example: crew hire {} --agent pi --title \"Frontend engineer\" --scope global",
+            spec.name, spec.name
+        ),
+    )?;
     let paths = home.staff(&spec.name);
     if paths.dir().exists() {
         return Err(Error::refused(
@@ -87,6 +103,14 @@ pub fn hire_from(
         "importing a staff needs profile.toml; check it is readable",
     )?;
     let profile = Profile::parse(&profile_text).map_err(|e| e.context(source_profile.display()))?;
+    require_title(
+        &profile.title,
+        format!(
+            "add title = \"...\" to {} (the name people see for this staff, any language) and retry",
+            source_profile.display()
+        ),
+    )
+    .map_err(|e| e.context(source_profile.display()))?;
     let name = StaffName::parse(&profile.name)?;
     if let Some(requested) = requested_name
         && requested != &name
