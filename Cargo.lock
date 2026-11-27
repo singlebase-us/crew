@@ -722,6 +722,7 @@ dependencies = [
  "regex-lite",
  "serde",
  "serde_json",
+ "sha1_smol",
  "tempfile",
  "tiny_http",
  "toml 1.2.1+spec-1.1.0",
@@ -3431,6 +3432,12 @@ checksum = "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
 dependencies = [
  "stable_deref_trait",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"

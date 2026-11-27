@@ -370,3 +370,19 @@ button.twisty:hover { color: var(--fg); }
 @media (max-width: 760px) {
   .flow-others .where { display: none; }
 }
+
+/* ---- 终端查看（PLAN §4.23）---- */
+.inst-term { flex: none; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--faint); font-size: 11px; line-height: 18px; cursor: pointer; }
+.inst-term:hover { color: var(--fg); }
+.term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.term-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.term-addr { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.term-state { font-size: 12px; }
+.term-state.live { color: var(--ok, #3a3); }
+.term-state.connecting, .term-state.idle { color: var(--faint); }
+.term-bar .spacer { flex: 1 1 auto; }
+.term-failure { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.term-stage { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px; }
+.term-host { display: inline-block; transform-origin: top left; }
+/* 只读画面：不让 xterm 自己滚动，留下的滚动区域交给外层。 */
+.term-host .xterm-viewport { overflow: hidden !important; }

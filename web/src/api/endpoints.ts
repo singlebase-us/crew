@@ -22,6 +22,7 @@ import type {
   SavedDoc,
   StaffDetail,
   StaffSummary,
+  TerminalScreen,
 } from "./types";
 
 function staffPath(name: string, sub = ""): string {
@@ -105,6 +106,16 @@ export const api = {
     },
     log(name: string, n: number, signal?: AbortSignal): Promise<Reply<LogRecord[]>> {
       return request<LogRecord[]>(staffPath(name, `/memory/log?n=${n}`), get(signal));
+    },
+  },
+
+  terminal: {
+    /**
+     * 终端画面的快照（M0）。地址原样拼：远端终端带 `/`（`wsl/t67`），转义后服务端反而认不出。
+     * 实时画面走 WebSocket（`web/src/term/TerminalView.tsx`），不经过这里。
+     */
+    screen(address: string, signal?: AbortSignal): Promise<Reply<TerminalScreen>> {
+      return request<TerminalScreen>(`/api/terminals/${address}/screen`, get(signal));
     },
   },
 

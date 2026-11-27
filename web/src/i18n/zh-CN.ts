@@ -236,4 +236,12 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Select a staff member on the left.": "从左侧选一个员工。",
   "Profile": "档案",
   "Reviews to": "评审线",
+
+  // 终端查看（PLAN §4.23）
+  "Watch the screen": "看屏幕",
+  "Live": "实时",
+  "Connecting…": "连接中…",
+  "Disconnected": "已断开",
+  "Snapshot, not live": "快照，非实时",
+  "Back": "返回",
 };

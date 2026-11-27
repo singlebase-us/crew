@@ -15,6 +15,7 @@ mod body;
 mod reply;
 mod staff_api;
 mod term;
+mod ws;
 
 use crate::error::{Error, Result};
 use crate::infra::home::CrewHome;
@@ -164,6 +165,17 @@ impl Server {
     /// 前台处理请求，直到进程被信号终止（Ctrl-C），或 [`Server::stop_on_eof`] 让它停下。
     pub fn run(self) {
         for mut request in self.http.incoming_requests() {
+            // WebSocket 要拿走 request 的所有权（`upgrade` 会消费它），所以先单独判一次。
+            if term::wants_websocket(&request) {
+                let url = request.url().to_owned();
+                let (path, _) = split_url(&url);
+                // `wants_websocket` 已经确认过能切出地址。
+                if let Some((address, _)) = term::split(path) {
+                    let address = address.to_owned();
+                    self.terminal_stream(&address, request);
+                }
+                continue;
+            }
             let reply = self.handle(&mut request);
             if let Err(e) = request.respond(reply.into_response()) {
                 eprintln!("crew: failed to write the response: {e}");
@@ -278,6 +290,10 @@ impl Server {
         if let Some((address, sub)) = term::split(req.path) {
             return match (&req.method, sub) {
                 (Get, term::Sub::Screen) => self.terminal_screen(address),
+                (Get, term::Sub::Stream) => Err(Error::invalid(
+                    "the terminal stream must be opened as a WebSocket",
+                    "the terminal page connects with `Upgrade: websocket`; nothing else is served at this path",
+                )),
                 _ => Ok(method_not_allowed(req)),
             };
         }

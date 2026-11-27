@@ -229,6 +229,18 @@ export interface Instances {
   tree: InstanceGroup[];
 }
 
+// ---- 终端查看（PLAN §4.23）----
+
+/**
+ * `GET /api/terminals/<addr>/screen`：`hc read --json` 的原样结构（M0）。
+ * `text` 是带转义序列的原始屏幕文本，解码交给终端；`complete` 为假表示 hc 只取了一部分。
+ */
+export interface TerminalScreen {
+  complete: boolean;
+  how: string;
+  text: string;
+}
+
 /** `POST /api/render`。 */
 export interface Rendered {
   html: string;

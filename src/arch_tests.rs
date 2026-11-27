@@ -19,6 +19,7 @@ const HC_HOME: &str = "hc/";
 const SPAWN_ALLOWED: &[&str] = &[
     "hc/invoke.rs",     // hc 命令行通道
     "hc/connect.rs",    // hc connect（原生 Windows）
+    "hc/stream.rs",     // hc connect 的 framed 模式（终端画面，PLAN §4.23）
     "infra/project.rs", // git
     "infra/sys.rs",     // cmd.exe
     "agent/binary.rs",  // agent --version 探测
