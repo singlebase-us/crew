@@ -102,6 +102,71 @@ fn prompt_file_equals_run_dry_run() {
     assert!(!system.contains("## 成员规程"), "{system}");
 }
 
+/// 直接 `pi --commander` 时扩展按 `index.json` 的 `mcp` 注册：必须与 `crew run` 写的扩展文件
+/// 逐个服务器相同（名字、顺序、配置，含 `exposure`），且不含 `crew` 记忆服务器。
+#[test]
+fn index_mcp_equals_run_extension_servers() {
+    let sb = sandbox();
+    sb.add_staff("boss", &format!("{BOSS}mcp = [\"kanzo\"]\n"));
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n",
+    );
+    sb.write_crew_file(
+        "staff/boss/mcp.toml",
+        "[mcp.notes]\ncommand = \"/opt/notes\"\nenv = { NOTES_DIR = \"/tmp/n\" }\n",
+    );
+    let out = sb.run(&["prompt", "--write"]);
+    out.assert_code(0);
+    let task = sb.root().join("task.md");
+    write_file(&task, "do it\n");
+    sb.run(&[
+        "run",
+        "boss",
+        "--task",
+        task.to_str().unwrap(),
+        "--report-to",
+        "t1",
+        "--dry-run",
+    ])
+    .assert_code(0);
+    let ext = sb
+        .crew_home()
+        .join("cache")
+        .join("pi-extension")
+        .join("boss.js");
+    let ext = std::fs::read_to_string(&ext).unwrap();
+    let from_run: Vec<Value> = ext
+        .lines()
+        .filter_map(|l| l.strip_prefix("  pi.registerMcpServer("))
+        .filter_map(|l| l.strip_suffix(");"))
+        .map(|args| serde_json::from_str(&format!("[{args}]")).unwrap())
+        .filter(|pair: &Value| pair[0] != "crew")
+        .collect();
+    let boss = index(&sb)["commanders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["staff"] == "boss")
+        .cloned()
+        .unwrap();
+    let from_index: Vec<Value> = boss["mcp"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| json!([s["name"], s["config"]]))
+        .collect();
+    assert_eq!(from_index, from_run, "{ext}");
+    assert_eq!(
+        from_index,
+        [
+            json!(["notes", {"command": "/opt/notes", "env": {"NOTES_DIR": "/tmp/n"}}]),
+            json!(["kanzo", {"url": "http://localhost:4242/mcp", "exposure": "direct"}]),
+        ]
+    );
+    assert!(boss.get("mcp_error").is_none(), "{boss}");
+}
+
 #[test]
 fn mem_add_rerenders_commander_prompt() {
     let sb = sandbox();
@@ -271,7 +336,7 @@ fn prompt_json_shape() {
     let staff_dir = sb.crew_home().join("staff").join("boss");
     assert_eq!(
         sources,
-        ["profile.toml", "PROFILE.md", "memory.toml"]
+        ["profile.toml", "PROFILE.md", "memory.toml", "mcp.toml"]
             .map(|f| staff_dir.join(f).display().to_string())
     );
 }
