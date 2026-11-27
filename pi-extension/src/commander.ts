@@ -9,9 +9,9 @@ export const STATE_TYPE = "crew-commander";
 export type Role = "commander" | "staff";
 
 /**
- * 同一 pi 进程里只让一份副本生效：`crew run` 给 role = commander 的员工追加的 `-e`，和用户自己
- * `pi install` 的同一扩展会各加载一次，两份都注册 `--commander` 时 pi 1.6.1 报 flag 冲突、起不来。
- * 命令行 `-e` 先于已安装的包加载，所以 crew 写出的那份先认领；释放在 session_shutdown（reload、换会话前都会发）。
+ * 同一 pi 进程里只让一份副本生效：装过扩展又手工 `-e` 一次、或 pi 从全局和项目设置各读一份时，
+ * 两份都注册 `--commander` 会让 pi 1.6.1 报 flag 冲突、起不来。先加载的那份认领，
+ * 释放在 session_shutdown（reload、换会话前都会发）。
  */
 export const LOADED_KEY = Symbol.for("crew-pi-commander.loaded");
 

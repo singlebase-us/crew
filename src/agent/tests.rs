@@ -97,7 +97,7 @@ pub(crate) fn ctx<'a>(staff: &'a StaffName, program: &'a Path) -> Ctx<'a> {
         claude_plugin_dir: None,
         mcp: &[],
         pi_extension: None,
-        pi_commander: None,
+        commander: false,
         session: None,
     }
 }

@@ -48,8 +48,8 @@ pub struct Ctx<'a> {
     pub mcp: &'a [ResolvedServer],
     /// pi 的 MCP 扩展文件（[`pi::write_extension`] 的结果）；pi 上岗时总有，其他 agent 为 `None`。
     pub pi_extension: Option<&'a Path>,
-    /// pi 的 Commander 扩展入口（[`pi::write_commander`] 的结果）；只有 role = commander 的 pi 员工有。
-    pub pi_commander: Option<&'a Path>,
+    /// 本会话是 role = commander 的 pi 员工：扩展（用户自己装进 pi 的 pi 包）经 `CREW_BIN` 找 crew。
+    pub commander: bool,
     /// 会话参数（PLAN §4.15）；`None` 时不加（前台交互模式、codex 新上岗）。
     pub session: Option<&'a Session>,
 }

@@ -184,14 +184,13 @@ pub struct Outcome {
     pub session: Option<String>,
 }
 
-/// 上岗要准备的附属文件（PLAN §3.4、§3.5、§4.20）：claude 的插件目录、pi 的 MCP 扩展、
-/// Commander 扩展入口。原生 Windows 的命令行预算要在写文件之前按「将来的路径」查一次
+/// 上岗要准备的附属文件（PLAN §3.4、§3.5）：claude 的插件目录、pi 的 MCP 扩展。
+/// 原生 Windows 的命令行预算要在写文件之前按「将来的路径」查一次
 /// （PLAN §4.11 第 5 项：超了就不留下写了一半的文件），所以算路径和写文件共用一份判断。
 #[derive(Debug, Default)]
 struct SideFiles {
     claude_plugin_dir: Option<PathBuf>,
     pi_extension: Option<PathBuf>,
-    pi_commander: Option<PathBuf>,
 }
 
 /// 附属文件怎么准备。
@@ -213,7 +212,6 @@ fn side_files(
     staff: &StaffName,
     kind: Agent,
     skills: &[ResolvedSkill],
-    commander: bool,
     mode: SideFilesMode<'_>,
 ) -> Result<SideFiles> {
     let claude_plugin_dir = match (kind, mode) {
@@ -233,15 +231,9 @@ fn side_files(
         (Agent::Pi, SideFilesMode::PathsOnly) => Some(home.pi_extension_file(staff)),
         _ => None,
     };
-    let pi_commander = match (commander, mode) {
-        (true, SideFilesMode::Write { .. }) => Some(pi::write_commander(home)?),
-        (true, SideFilesMode::PathsOnly) => Some(pi::commander_entry(home)),
-        _ => None,
-    };
     Ok(SideFiles {
         claude_plugin_dir,
         pi_extension,
-        pi_commander,
     })
 }
 
@@ -475,11 +467,13 @@ pub fn plan(
     } else {
         promptfile::Kind::Hc
     };
+    // role = commander 的 pi 员工带 `CREW_BIN`，用户自装的 Commander 扩展据此找 crew
+    // （PLAN §4.20）；其他 agent、role = staff 不变。
+    let commander = kind == Agent::Pi && pi::wants_commander(profile);
     let assemble = |instance: &str,
                     system: String,
                     plugin_dir: Option<&Path>,
-                    pi_extension: Option<&Path>,
-                    pi_commander: Option<&Path>|
+                    pi_extension: Option<&Path>|
      -> Result<(Prompt, Launch)> {
         let prompt = Prompt {
             system_file: via_file
@@ -498,7 +492,7 @@ pub fn plan(
             claude_plugin_dir: plugin_dir,
             mcp: &mcp_servers,
             pi_extension,
-            pi_commander,
+            commander,
             session: session.as_ref(),
         };
         let launch = agent::launch(profile, &prompt, &ctx)?;
@@ -511,25 +505,15 @@ pub fn plan(
         )?;
         Ok((prompt, launch))
     };
-    // role = commander 的 pi 员工自动加载 Commander 扩展（PLAN §4.20），其他 agent、role = staff 不变。
-    let commander = kind == Agent::Pi && pi::wants_commander(profile);
     // 命令行预算先按基础实例名和附属文件将来的路径查一次：超了就不查询 hc、
     // 不写任何文件。实例名去重后按最终的 argv 再查一次。
     if env.os == "windows" {
-        let files = side_files(
-            home,
-            &staff,
-            kind,
-            &skills,
-            commander,
-            SideFilesMode::PathsOnly,
-        )?;
+        let files = side_files(home, &staff, kind, &skills, SideFilesMode::PathsOnly)?;
         assemble(
             &base,
             base_system,
             files.claude_plugin_dir.as_deref(),
             files.pi_extension.as_deref(),
-            files.pi_commander.as_deref(),
         )?;
     }
 
@@ -560,13 +544,13 @@ pub fn plan(
         &staff,
         kind,
         &skills,
-        commander,
         SideFilesMode::Write {
             crew_exe: &env.crew_exe,
             servers: &mcp_servers,
         },
     )?;
-    // 直接 `pi --commander` 读的预渲染与这次上岗同源（PLAN §4.20 第三步）；--dry-run 也写，与 write_commander 一致。
+    // 直接 `pi --commander` 读的预渲染与这次上岗同源（PLAN §4.20 第三步）；--dry-run 也写，
+    // 与铁律段 `teamup.md` 一样，不让 dry-run 的机器少了文件。
     if profile.role == Role::Commander {
         warnings.extend(
             commander_prompt::refresh_with(home, &staff, &env.crew_exe, today)
@@ -578,7 +562,6 @@ pub fn plan(
         system,
         files.claude_plugin_dir.as_deref(),
         files.pi_extension.as_deref(),
-        files.pi_commander.as_deref(),
     )?;
     let prompt_file = prompt.system_file.clone();
     if let Some(path) = &prompt_file {

@@ -782,16 +782,16 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - 纯函数在 `src/commander.ts`（不引 pi 的包，`make web-test` 跑 `src/commander.test.ts`）；pi 胶水在 `src/index.ts`；`src/pi-shim.d.ts` 只放用到的 pi 类型。
 - 开关：`--commander` flag 和 `/commander [on|off|status]`，默认关；状态存进 session，resume 后恢复。开机顺序：flag > session 里的状态 > `CREW_STAFF` 的员工 `role = "commander"`。`CREW_STAFF` 指向 role 不是 commander 的员工时一律拒绝开启。
 - 状态栏：`session_start` 与 `agent_settled` 时跑 `crew brief --json`，显示 `Commander · N on duty`（只在界面上）。在岗状态不进上下文，压缩用 pi 默认摘要；Commander 需要时自己跑 `crew brief`。
-- **安装：自动加载**（用户 2026-11-26 决定）。`role = "commander"` 的 pi 员工经 `crew run` 上岗时（派活、前台交互、`crew revive`），`agent::pi::write_commander` 把嵌进二进制的 `commander.ts`、`index.ts` 写到 `<CREW_HOME>/cache/pi-commander/`，在 MCP 扩展的 `-e` 之后追加 `-e <CREW_HOME>/cache/pi-commander/index.ts`；env 包装另加 `CREW_BIN=<current_exe>`，扩展优先用它调 crew。claude / codex、`role = staff` 的 argv 不变。
-- 重复加载：用户已装同一扩展时，两份会注册同名 flag 而冲突，所以入口先 `claimOnce(globalThis)`，同一进程里已有副本认领就什么都不注册，`session_shutdown` 时释放。命令行 `-e` 先于已安装的包加载，生效的是 crew 写出的那份。
+- **安装：用户自己装**（2026-11-27 用户决定，取代 2026-11-26 的「自动加载」）。`pi install <crew 仓库>/pi-extension` 写进用户的 pi 设置，或临时 `pi -e <crew 仓库>/pi-extension`；crew **不再**把扩展副本写到 `<CREW_HOME>/cache/pi-commander/`，也不再追加 `-e`（`COMMANDER_FILES`、`write_commander` 已删）。`role = "commander"` 的 pi 员工经 `crew run` 上岗时（派活、前台交互、`crew revive`）只加 `CREW_BIN=<current_exe>`，扩展优先用它调 crew；claude / codex、`role = staff` 的 argv 不变。代价：没装扩展的机器上 `crew run commander` 没有 Commander 模式（铁律段也不注入）。
+- 重复加载：同一进程里只有第一份生效，入口先 `claimOnce(globalThis)`，已有副本认领就什么都不注册，`session_shutdown` 时释放。装过扩展又手工 `-e` 一次、或 pi 从全局和项目设置各读一份时仍靠它，两份都注册 `--commander` 会让 pi 报 flag 冲突并退出。
 
 **第二步：teamup 铁律注入**
 
 - 来源只有一份：`skills/teamup/SKILL.md` 里 `<!-- crew:teamup-brief:begin -->` / `<!-- crew:teamup-brief:end -->` 之间的原文（「压缩后先重读本手册」段和 `## 铁律`），编进二进制，前面加一行带手册 `version` 的抬头。标记缺失或中间为空时报错。
-- 落盘与传递：`<CREW_HOME>/cache/pi-commander/teamup.md`（`write_commander` 与预渲染都写）；扩展一律从 `<CREW_HOME>/cache/pi-commander/` 读它，`crew run` 不传路径（2026-11-27 删掉 env `CREW_TEAMUP_BRIEF`：env 包装总会带 `CREW_HOME`，同一个目录只有一种找法）。
+- 落盘与传递：`<CREW_HOME>/cache/pi-commander/teamup.md`（预渲染写）；扩展一律从 `<CREW_HOME>/cache/pi-commander/` 读它，`crew run` 不传路径（2026-11-27 删掉 env `CREW_TEAMUP_BRIEF`：env 包装总会带 `CREW_HOME`，同一个目录只有一种找法）。
 - 注入：扩展在 `before_agent_start` 里把内容放进 `systemPromptOptions.sections.crew_teamup`（不放 `preamble`，不返回 `systemPrompt`）；Commander 关着时删掉。读不到时提示一次、不注入。内容静态，不破坏缓存前缀。
 
-**第三步：直接 `pi --commander` 的完整上下文**（用户实际的用法；扩展来自用户 pi 设置里的包，不经 `crew run`）
+**第三步：直接 `pi --commander` 的完整上下文**（用户实际的用法；扩展来自用户 pi 设置里装的包，`crew run` 也不写副本，只带 `CREW_BIN` 与预渲染）
 
 - 用户 2026-11-27 的决定：扩展**不在运行时调用 crew 命令**取系统提示，只读 crew 预渲染的文件；**扩展不判断过期**，过期只由 crew 侧判断并提示；直接模式的写操作记成人（没有 `crew.staff` label）。
 - **拼装只有一份**：`launch::run::Sources::load` / `render` 由 `crew run` 与预渲染共用。`role = "commander"` 时提示只有「你的档案 → 你的记忆」两段，不含成员规程和「本次会话」（规程是给员工的，Commander 的规则在 `crew_teamup` 段）；`crew run commander` 同样如此。
@@ -826,7 +826,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - 不注册 `crew` 记忆服务器：直接模式的身份是人，人用 CLI 读写记忆。
 - 扩展：Commander 开着且没有 `CREW_STAFF` 时，把按 cwd 选出的那个 commander 的 `mcp` 逐个 `pi.registerMcpServer`（它的提示渲染失败也照样注册）；`CREW_STAFF` 非空时不注册。同步时机：`session_start`、`/commander on`、每次 `before_agent_start`；关掉时注销本扩展注册过的。判定是纯函数 `commanderServers` 与 `planMcp`。注册抛错提示一次，不重试。
 
-验收：`tests/cli_brief.rs`、`tests/cli_prompt.rs`、`tests/cli_run.rs`（commander 的完整 argv 与缓存文件）、`tests/cli_lint.rs`；单元测试在 `src/brief.rs`、`src/launch/commander_prompt/`、`src/agent/pi/tests.rs`、`src/arch_tests.rs`；`pi-extension/src/commander.test.ts`。
+验收：`tests/cli_brief.rs`、`tests/cli_prompt.rs`、`tests/cli_run.rs`（Commander 的 `CREW_BIN`、不写扩展副本与缓存文件）、`tests/cli_lint.rs`；单元测试在 `src/brief.rs`、`src/launch/commander_prompt/`、`src/agent/pi/tests.rs`、`src/arch_tests.rs`；`pi-extension/src/commander.test.ts`。
 
 ### 4.21 AC：`crew accept`（验收打 label，不下岗）
 

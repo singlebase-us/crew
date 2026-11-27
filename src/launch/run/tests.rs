@@ -236,20 +236,9 @@ fn side_files_paths_only_writes_nothing() {
     let mut planned_any = false;
     for kind in Agent::ALL {
         for skills in [&skills[..], &[][..]] {
-            for commander in [false, true] {
-                let files = side_files(
-                    &home,
-                    &staff,
-                    kind,
-                    skills,
-                    commander,
-                    SideFilesMode::PathsOnly,
-                )
-                .unwrap();
-                planned_any |= files.claude_plugin_dir.is_some();
-                planned_any |= files.pi_extension.is_some();
-                planned_any |= files.pi_commander.is_some();
-            }
+            let files = side_files(&home, &staff, kind, skills, SideFilesMode::PathsOnly).unwrap();
+            planned_any |= files.claude_plugin_dir.is_some();
+            planned_any |= files.pi_extension.is_some();
         }
     }
     assert!(planned_any, "至少有一种组合要用附属文件");
@@ -273,49 +262,30 @@ fn side_files_written_paths_are_the_planned_ones() {
     let servers: [ResolvedServer; 0] = [];
     for kind in Agent::ALL {
         for skills in [&skills[..], &[][..]] {
-            for commander in [false, true] {
-                let planned = side_files(
-                    &home,
-                    &staff,
-                    kind,
-                    skills,
-                    commander,
-                    SideFilesMode::PathsOnly,
-                )
-                .unwrap();
-                let written = side_files(
-                    &home,
-                    &staff,
-                    kind,
-                    skills,
-                    commander,
-                    SideFilesMode::Write {
-                        crew_exe,
-                        servers: &servers,
-                    },
-                )
-                .unwrap();
-                let case = format!(
-                    "{} skills={} commander={commander}",
-                    kind.name(),
-                    !skills.is_empty()
-                );
-                assert_eq!(
-                    planned.claude_plugin_dir, written.claude_plugin_dir,
-                    "{case}"
-                );
-                assert_eq!(planned.pi_extension, written.pi_extension, "{case}");
-                assert_eq!(planned.pi_commander, written.pi_commander, "{case}");
-                for path in [
-                    &written.claude_plugin_dir,
-                    &written.pi_extension,
-                    &written.pi_commander,
-                ]
+            let planned =
+                side_files(&home, &staff, kind, skills, SideFilesMode::PathsOnly).unwrap();
+            let written = side_files(
+                &home,
+                &staff,
+                kind,
+                skills,
+                SideFilesMode::Write {
+                    crew_exe,
+                    servers: &servers,
+                },
+            )
+            .unwrap();
+            let case = format!("{} skills={}", kind.name(), !skills.is_empty());
+            assert_eq!(
+                planned.claude_plugin_dir, written.claude_plugin_dir,
+                "{case}"
+            );
+            assert_eq!(planned.pi_extension, written.pi_extension, "{case}");
+            for path in [&written.claude_plugin_dir, &written.pi_extension]
                 .into_iter()
                 .flatten()
-                {
-                    assert!(path.exists(), "{} 没写出来（{case}）", path.display());
-                }
+            {
+                assert!(path.exists(), "{} 没写出来（{case}）", path.display());
             }
         }
     }

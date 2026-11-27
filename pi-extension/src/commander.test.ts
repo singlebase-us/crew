@@ -391,7 +391,7 @@ test("direct_session_registers_the_commander_servers", () => {
 });
 
 test("run_session_registers_no_servers", () => {
-  // CREW_STAFF 非空：crew run 写的扩展已注册，这里不读 index.json，也就不重复注册。
+  // CREW_STAFF 非空：crew run 注册的 MCP 已就位，这里不读 index.json，也就不重复注册。
   const staff = { kind: "staff", name: "commander", role: "commander" } as const;
   const result = commanderContext(staff, contextFiles({ index: indexWithMcp({ mcp: [KANZO] }) }));
   assert.equal(result.parts.servers, undefined);

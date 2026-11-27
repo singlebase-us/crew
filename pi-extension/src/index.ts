@@ -2,10 +2,10 @@
 // 不拦工具；系统提示加两段：预渲染的 Commander 提示（crew_commander，直接 pi --commander 时）
 // 和 crew 从 teamup 手册切出的铁律段（crew_teamup）。
 // 只读 crew 自己的数据与 crew 写好的文件（crew staff / crew brief / 预渲染目录）。crew 取 CREW_BIN，没有时从 PATH 找。
-// 直接 pi --commander 时还按 index.json 注册该 commander 的额外 MCP 服务器（与 crew run 的扩展相同），
+// 直接 pi --commander 时还按 index.json 注册该 commander 的额外 MCP 服务器（与 crew run 注册的相同），
 // 关掉 Commander 时注销；经 crew run 上岗的会话不注册，那边的扩展已注册过。
 // 在岗状态只进状态栏：开局和压缩摘要都不放员工块，Commander 需要时自己跑 crew brief。
-// `crew run` 给 role = commander 的 pi 员工自动加载它：源码嵌在 crew 二进制里，上岗时写到 <CREW_HOME>/cache/pi-commander/。
+// 由用户自己装进 pi（`pi install <crew 仓库>/pi-extension`）；`crew run` 不再写扩展副本，只带 CREW_BIN 与预渲染文件。
 
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -58,7 +58,7 @@ function readPromptIndex(path: string): { text: string } | { error: string } {
 }
 
 export default function commander(pi: ExtensionAPI) {
-  // 另一份副本（pi install 的 + crew run 的 -e）已注册过：这份什么都不注册，免得 flag 冲突让 pi 起不来。
+  // 另一份副本（装过又手工 -e，或全局与项目设置各读一份）已注册过：这份什么都不注册，免得 flag 冲突让 pi 起不来。
   const store = globalThis as unknown as Record<symbol, unknown>;
   if (!claimOnce(store)) return;
   pi.on("session_shutdown", async () => release(store));

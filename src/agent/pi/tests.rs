@@ -282,14 +282,15 @@ fn extension_file_always_has_crew_server() {
 }
 
 #[test]
-fn commander_extension_after_mcp_extension_with_crew_bin() {
+fn commander_session_gets_crew_bin_but_no_extension_copy() {
     let staff = staff();
     let mut c = ctx(&staff, Path::new("/n/bin/pi"));
     c.pi_extension = Some(Path::new("/home/u/.crew/cache/pi-extension/fe-dev.js"));
-    c.pi_commander = Some(Path::new("/home/u/.crew/cache/pi-commander/index.ts"));
+    c.commander = true;
     let mut pr = prompt();
     pr.first_message = None;
     let l = launch(&profile("pi", "args = [\"-ne\"]\n"), &pr, &c).unwrap();
+    // 扩展由用户自己装进 pi，crew 只给 crew 的绝对路径，不再追加 `-e` 指向缓存里的副本。
     assert_eq!(
         l.args,
         [
@@ -299,8 +300,6 @@ fn commander_extension_after_mcp_extension_with_crew_bin() {
             "builtin:mcp",
             "-e",
             "/home/u/.crew/cache/pi-extension/fe-dev.js",
-            "-e",
-            "/home/u/.crew/cache/pi-commander/index.ts",
             "-ne",
         ]
     );
@@ -308,41 +307,15 @@ fn commander_extension_after_mcp_extension_with_crew_bin() {
         l.env.last(),
         Some(&("CREW_BIN".to_owned(), "/opt/crew/bin/crew".to_owned()))
     );
-    // 没有 Commander 扩展时既不加 -e 也不加 CREW_BIN。
-    c.pi_commander = None;
+    // staff 会话不加 CREW_BIN。
+    c.commander = false;
     let l = launch(&profile("pi", ""), &pr, &c).unwrap();
     assert!(!l.env.iter().any(|(k, _)| k == "CREW_BIN"), "{:?}", l.env);
     assert_eq!(l.args.iter().filter(|a| *a == "-e").count(), 1);
 }
 
 #[test]
-fn commander_files_are_the_embedded_sources() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = CrewHome::at(dir.path()).unwrap();
-    let entry = write_commander(&home).unwrap();
-    assert_eq!(
-        entry,
-        home.cache_dir().join("pi-commander").join("index.ts")
-    );
-    assert_eq!(entry, commander_entry(&home));
-    // 再写一次（下一次上岗）照样覆盖成当前二进制里的版本。
-    std::fs::write(&entry, "stale").unwrap();
-    write_commander(&home).unwrap();
-    let read = |name: &str| std::fs::read_to_string(commander_dir(&home).join(name)).unwrap();
-    assert_eq!(
-        read("index.ts"),
-        include_str!("../../../pi-extension/src/index.ts")
-    );
-    assert_eq!(
-        read("commander.ts"),
-        include_str!("../../../pi-extension/src/commander.ts")
-    );
-    // 入口按相对路径引纯函数文件，两者必须在同一目录。
-    assert!(read("index.ts").contains("from \"./commander.ts\""));
-}
-
-#[test]
-fn only_commander_role_wants_the_extension() {
+fn only_commander_role_wants_crew_bin() {
     assert!(!wants_commander(&profile("pi", "")));
     assert!(!wants_commander(&profile("pi", "role = \"staff\"\n")));
     assert!(wants_commander(&profile("pi", "role = \"commander\"\n")));
@@ -440,14 +413,14 @@ fn teamup_brief_without_markers_is_an_error() {
 }
 
 #[test]
-fn commander_writes_the_teamup_brief() {
+fn prerender_writes_the_teamup_brief() {
     let dir = tempfile::tempdir().unwrap();
     let home = CrewHome::at(dir.path()).unwrap();
-    write_commander(&home).unwrap();
+    write_teamup_brief(&home).unwrap();
     let path = commander_dir(&home).join("teamup.md");
     // 再写一次（下一次上岗）照样覆盖成当前二进制里的版本。
     std::fs::write(&path, "stale").unwrap();
-    write_commander(&home).unwrap();
+    write_teamup_brief(&home).unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         teamup_brief(include_str!("../../../skills/teamup/SKILL.md")).unwrap()

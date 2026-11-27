@@ -395,35 +395,27 @@ fn commander_dir(sb: &Sandbox) -> PathBuf {
     sb.crew_home().join("cache").join("pi-commander")
 }
 
+/// Commander 模式靠用户自己装进 pi 的扩展（PLAN §4.20）：crew 不写扩展副本，只给 `CREW_BIN`
+/// 和铁律段。完整 argv 由 agent::pi 的单测与 pi_argv_through_fake_hc 覆盖。
 #[test]
-fn commander_pi_loads_embedded_commander_extension() {
+fn commander_pi_gets_crew_bin_without_extension_copy() {
     let sb = commander_sandbox("pi");
     crew(&sb, &[]).assert_code(0);
     let calls = hc_calls(&sb);
     assert_eq!(calls.len(), 2, "{calls:?}");
     let system = commander_system_prompt(&sb);
     assert!(!system.contains("## 成员规程"), "{system}");
-    // 完整 argv 由 agent::pi 的单测与 pi_argv_through_fake_hc 覆盖，这里只看 Commander 多出来的参数。
     let argv = &calls[1];
     let entry = commander_dir(&sb).join("index.ts").display().to_string();
     assert!(
-        argv.windows(2).any(|w| w[0] == "-e" && w[1] == entry),
+        !argv.windows(2).any(|w| w[0] == "-e" && w[1] == entry),
         "{argv:?}"
     );
     let want = format!("CREW_BIN={}", crew_exe());
     assert!(argv.contains(&want), "{want} 不在 {argv:?}");
-    // 写出的文件就是编进二进制的扩展源码。
-    let read = |name: &str| std::fs::read_to_string(commander_dir(&sb).join(name)).unwrap();
-    assert_eq!(
-        read("index.ts"),
-        include_str!("../pi-extension/src/index.ts")
-    );
-    assert_eq!(
-        read("commander.ts"),
-        include_str!("../pi-extension/src/commander.ts")
-    );
+    assert_no_commander_extension(&sb);
     // 铁律段：抬头带手册版本，正文是手册里标记之间的原文（逐字核对在 agent::pi 的单测）。
-    let brief = read("teamup.md");
+    let brief = std::fs::read_to_string(commander_dir(&sb).join("teamup.md")).unwrap();
     let skill = include_str!("../skills/teamup/SKILL.md");
     let version = skill
         .lines()
@@ -436,8 +428,8 @@ fn commander_pi_loads_embedded_commander_extension() {
     assert!(brief.contains("\n## 铁律\n"), "{brief}");
 }
 
-/// claude / codex 的 Commander 不写 pi 扩展；预渲染的提示照写（PLAN §4.20 第三步：任何 agent 的
-/// `crew run` 都刷新，直接 `pi --commander` 读的是同一份）。
+/// 任何 agent 的 Commander 上岗都不写扩展副本，只写预渲染的提示与铁律段（PLAN §4.20 第三步：
+/// 任何 agent 的 `crew run` 都刷新，直接 `pi --commander` 读的是同一份）。
 fn assert_no_commander_extension(sb: &Sandbox) {
     for name in ["index.ts", "commander.ts"] {
         assert!(!commander_dir(sb).join(name).exists(), "{name}");
@@ -452,7 +444,7 @@ fn assert_no_commander_extension(sb: &Sandbox) {
 }
 
 #[test]
-fn commander_role_writes_no_pi_extension_for_claude_and_codex() {
+fn commander_role_writes_no_extension_copy_for_claude_and_codex() {
     let sb = commander_sandbox("claude");
     sb.write_crew_file("staff/fe-dev/skills/alpha/SKILL.md", "# alpha\n");
     crew(&sb, &[]).assert_code(0);
@@ -856,7 +848,7 @@ fn interactive_commander_passes_crew_bin_and_brief() {
     let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
     let want = format!("CREW_BIN={}", crew_exe());
     assert!(env.lines().any(|l| l == want), "{env}");
-    assert!(commander_dir(&sb).join("index.ts").is_file());
+    assert!(!commander_dir(&sb).join("index.ts").exists());
     assert!(commander_dir(&sb).join("teamup.md").is_file());
 }
 
