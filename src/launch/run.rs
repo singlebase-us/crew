@@ -245,14 +245,23 @@ fn side_files(
     })
 }
 
-/// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
-/// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）；交互模式从不调用。
-pub fn plan(
-    home: &CrewHome,
-    req: &Request,
-    env: &Environment,
-    live_names: impl FnOnce() -> Result<Vec<String>>,
-) -> Result<Plan> {
+/// `plan` 的第一阶段：校验并读取输入，不碰 hc、不写文件。能拒绝的情况都在这里拒绝，
+/// 之后的步骤（解析配置、skill、MCP，拼 argv）只处理已通过校验的输入。
+struct Validated {
+    staff: StaffName,
+    profile: Profile,
+    project: Project,
+    interactive: bool,
+    /// 回报地址；交互模式为空串。
+    report_to: String,
+    /// `--name` 的校验结果；`None` 用默认实例名。
+    explicit_name: Option<String>,
+    /// 任务文件的绝对路径与原文；交互模式和 revive 都没有。
+    task: Option<(PathBuf, String)>,
+    warnings: Vec<String>,
+}
+
+fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validated> {
     let staff = StaffName::parse(&req.staff)?;
     let paths = home.staff(&staff);
     if !paths.profile_toml().is_file() {
@@ -344,6 +353,37 @@ pub fn plan(
         None => None,
     };
 
+    Ok(Validated {
+        staff,
+        profile,
+        project,
+        interactive,
+        report_to,
+        explicit_name,
+        task,
+        warnings,
+    })
+}
+
+/// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
+/// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）；交互模式从不调用。
+pub fn plan(
+    home: &CrewHome,
+    req: &Request,
+    env: &Environment,
+    live_names: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<Plan> {
+    let Validated {
+        staff,
+        profile,
+        project,
+        interactive,
+        report_to,
+        explicit_name,
+        task,
+        mut warnings,
+    } = validate(home, req, env)?;
+    let paths = home.staff(&staff);
     let user_home = env.user_home.as_deref().ok_or_else(|| {
         Error::invalid(
             "cannot find the user home, so skill search paths cannot be resolved",
@@ -368,7 +408,6 @@ pub fn plan(
     {
         return Err(skills::unloadable(kind.name(), skill, &native_dirs));
     }
-    let mut warnings = warnings;
     for (skill, native) in &split.shadowed {
         let (message, hint) = skills::shadowed_message(skill, native);
         warnings.push(format!("crew: {message}\nhint: {hint}"));
