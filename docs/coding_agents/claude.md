@@ -2,7 +2,7 @@
 
 中文 | [English](en/claude.md)
 
-> 最后核对：2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-27 / `299dd28` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill 经插件目录追加。
 
@@ -51,6 +51,7 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 
 - `--mcp-config` 是**追加**的：你在 `~/.claude.json`、项目 `.mcp.json` 里配的 MCP 照常加载。
 - crew 不改 claude 的工具权限；MCP 工具第一次调用要不要你批准，由 claude 自己的权限设置决定（**未实测**）。
+- `[mcp.*]` 的 `exposure` 是 pi 专用字段，claude 没有对应概念：crew 不写进 `--mcp-config`，也不报错（测试 `agent::tests::claude_and_codex_ignore_exposure`）。
 - `env`、`headers` 里的 `${VAR}` 是否由 claude 展开：**未实测**，crew 原样传。
 
 <details><summary>依据</summary>

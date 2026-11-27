@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-11-27 / `299dd28` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -115,11 +115,13 @@ env = { KANZO_PROFILE = "dev" }
 
 [mcp.docs]
 url = "http://127.0.0.1:9000/mcp"  # HTTP：url / headers
+exposure = "direct"              # 可选，只有 pi 用
 ```
 
 - 员工私有的 `~/.crew/staff/<员工>/mcp.toml`（同样写 `[mcp.<名字>]`）**自动加载**，不用引用；
 - `profile.toml` 的 `mcp = ["kanzo", "docs"]` 按名字引用，先找私有、再找共享池；找不到时 `crew run` 拒绝、`crew lint` 报告；
 - 一个服务器只能是 stdio（`command`）或 HTTP（`url`）之一；名字是 `[a-z0-9][a-z0-9_-]{0,31}`，`crew` 保留给记忆工具；
+- 可选 `exposure`：`codemode` / `deferred` / `direct` / `hidden`，原样写进 pi 的 `registerMcpServer`（见 [pi.md](pi.md)）；claude、codex 忽略它。取值以外的写法 `crew lint` 报错、`crew run` 拒绝——这是 crew 对 MCP 配置内容唯一的检查；
 - crew **不展开** `${VAR}`，值原样交给 agent。pi 的文档写明它会展开 `env`、`headers` 里的 `${VAR}`；claude、codex 是否展开未实测。
 - **凭据**：crew **不检查** MCP 配置的内容——`config.toml` 的 `[mcp.*]` 和员工 `mcp.toml` 里的 `env` / `headers` 原样交给 agent，写不写 token、怎么写由你负责（2026-11-25 用户决定；`crew lint` 不扫这两处）。记忆、档案的写入仍然扫描凭据。注意 claude 的 `--mcp-config` JSON 在 argv 里、同用户 `ps` 可见，要保密就让服务器从自己的配置或调用方环境里取。
 
@@ -194,7 +196,7 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - 系统提示分节与上限：`src/launch/prompt.rs`（`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES = 96 * 1024`）；前台模式的 `## 本次会话`：`prompt.rs` 的 `INTERACTIVE_SESSION`；PLAN §3.4「前台交互模式」。
 - dry-run：PLAN §3.4「`--dry-run`」；本机实测见本次核对报告。
 - 禁用参数：`src/agent/reserved.rs` 的 `FORBIDDEN_ARGS`、`forbidden_arg`；测试 `agent::tests::forbidden_args_match_exact_and_equals_forms`、`cli_lint::reports_forbidden_args`。
-- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `config::mcp::tests::private_first_then_pool`、`config::mcp::tests::def_requires_exactly_one_transport`、`config::mcp::tests::reserved_and_invalid_names_rejected`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段与名字，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
+- 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `config::mcp::tests::private_first_then_pool`、`config::mcp::tests::def_requires_exactly_one_transport`、`config::mcp::tests::reserved_and_invalid_names_rejected`、`config::mcp::tests::exposure_accepts_pi_values_and_rejects_others`、`agent::tests::claude_and_codex_ignore_exposure`、`cli_lint::mcp_exposure_valid_ok_invalid_exit_1_with_hint`、`cli_run::mcp_exposure_written_into_pi_extension`、`cli_run::invalid_mcp_exposure_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段、名字与 `exposure` 的取值，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
 - 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`AgentKind::native_skill_dirs`；测试 `config::skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
 - 记忆：DESIGN 第 8、9、22 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。
 - 会话只读与 `role`：DESIGN 第 22 条；`src/staff/session.rs`、`src/hc/caller.rs`、`src/cli/session.rs`；测试 `cli_session::*`、`staff::session::tests::*`、`hc::caller::tests::*`。

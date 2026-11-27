@@ -1015,6 +1015,64 @@ fn extra_mcp_pi_extension() {
 }
 
 #[test]
+fn mcp_exposure_written_into_pi_extension() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\"]\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n",
+    );
+    let out = crew(&sb, &["--dry-run", "--json"]);
+    out.assert_code(0);
+    let ext = sb
+        .crew_home()
+        .join("cache")
+        .join("pi-extension")
+        .join("fe-dev.js");
+    let text = std::fs::read_to_string(&ext).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[3],
+        "  pi.registerMcpServer(\"kanzo\", {\"url\":\"http://localhost:4242/mcp\",\"exposure\":\"direct\"});",
+        "{text}"
+    );
+    assert_eq!(lines.len(), 5, "{text}");
+}
+
+#[test]
+fn invalid_mcp_exposure_refused_no_hc_call() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\nurl = \"https://n.example/mcp\"\nexposure = \"loud\"\n",
+    );
+    let out = crew(&sb, &[]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr
+            .contains("invalid exposure \"loud\" in [mcp.notes] of mcp.toml"),
+        "{}",
+        out.stderr
+    );
+    assert!(!sb.hc_log().exists(), "不应调用 hc");
+    assert!(
+        !sb.crew_home()
+            .join("cache")
+            .join("pi-extension")
+            .join("fe-dev.js")
+            .exists(),
+        "拒绝时不应写扩展文件"
+    );
+}
+
+#[test]
 fn mcp_tokens_passed_through() {
     let sb = sandbox("pi");
     sb.add_staff(
