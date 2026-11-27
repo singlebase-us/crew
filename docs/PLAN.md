@@ -458,7 +458,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **Markdown 渲染**（`view::markdown`，pulldown-cmark：表格、任务列表、删除线、脚注、wikilink）：原始 HTML 一律转义显示；链接和图片只允许 `http`、`https`、相对地址和 `#` 锚点，不允许的链接只留文字，图片显示 alt；`[[员工名]]` / `[[员工名|显示文字]]` 渲染成 `<a class="wikilink" href="#staff/员工名">`，名字不合法时只输出文字。
 
-**前端**：档案编辑见 §4.9。有未保存的改动时标题旁显示圆点，切换员工、关闭页面前确认，不做自动保存。保存失败显示服务端的错误和提示；409 冲突时可以「重新载入」或「查看差异」后「覆盖」。记忆输入框旁显示字数，上限取 `/api/meta` 的 `limits`，最终以服务端为准；日志视图每行带「撤销」。招聘、profile 编辑、记忆增改用弹层表单；retire 和撤销要二次确认，归档要输入员工名。`?` 打开快捷键帮助。
+**前端**：档案编辑见 §4.9。有未保存的改动时标题旁显示圆点，切换员工、关闭页面前确认，不做自动保存。保存失败显示服务端的错误和提示；409 冲突时可以「重新载入」或「查看差异」后「覆盖」。记忆输入框旁显示字数，上限取 `/api/meta` 的 `limits`，最终以服务端为准；日志视图每行带「撤销」。招聘与记忆增改用弹层表单，profile.toml 在员工详情页的「高级」标签里改（常驻面板，切标签不丢未保存内容）；retire 和撤销要二次确认，归档要输入员工名。`?` 打开快捷键帮助。
 
 验收：`tests/serve_write.rs`、`tests/serve_api.rs`；单元测试在 `src/manage.rs`、`src/view/`、`src/serve/guard.rs`。
 
@@ -611,7 +611,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 网页（`web/`）和桌面选择页（`desktop/ui/`）用 React + TypeScript + Vite，pnpm 管理（用户 2026-11-24 决定）；不用组件库。依赖理由与构建规则见 §2。当时的三人分工见 `docs/history/FE.md`。
 
-**结构**：仓库根是单一 pnpm 项目（`package.json`、`pnpm-lock.yaml`、`tsconfig.json`：strict + noEmit，覆盖 `web/src` 与 `desktop/ui/src`），两个入口各一份 `vite.config.ts`。`web/src/`：`main.tsx`、`app.css`、`api/`（`client.ts`、`types.ts`、`endpoints.ts`）、`shell/`（顶栏、左栏、主题、toast、对话框、lint 徽章）、`pages/`、`editor/`（CodeMirror 封装 + nonce）、`flow/`（协作图，§4.16）、`i18n/`。`web/dist/` 不入库，由 `include_str!` 嵌入；`web/LICENSES.txt` 由 `make web` 生成、入库。`make web` = `pnpm install --frozen-lockfile && pnpm build`（两个入口都构建），`make web-check` = `pnpm exec tsc --noEmit`。
+**结构**：仓库根是单一 pnpm 项目（`package.json`、`pnpm-lock.yaml`、`tsconfig.json`：strict + noEmit，覆盖 `web/src` 与 `desktop/ui/src`），两个入口各一份 `vite.config.ts`。`web/src/`：`main.tsx`、`app.css`、`api/`（`client.ts`、`types.ts`、`endpoints.ts`）、`shell/`（顶栏、左栏、主题、toast、对话框、lint 徽章，以及 `collapse.ts`：左栏与「在岗」「员工」两栏共用的折叠状态，存 localStorage）、`pages/`（含 `SettingsPage.tsx` 设置页，§4.6；`AdvancedTab.tsx` 员工页「高级」标签里的 profile.toml 表单，§4.7）、`editor/`（CodeMirror 封装 + nonce）、`flow/`（协作图，§4.16）、`i18n/`。`web/dist/` 不入库，由 `include_str!` 嵌入；`web/LICENSES.txt` 由 `make web` 生成、入库。`make web` = `pnpm install --frozen-lockfile && pnpm build`（两个入口都构建），`make web-check` = `pnpm exec tsc --noEmit`。
 
 #### 约定
 
