@@ -139,6 +139,7 @@ export function AdvancedTab({ name, staffNames, onChanged, active }: AdvancedTab
           <div className="line">
             <button
               type="button"
+              id="advanced-save"
               className="btn primary"
               disabled={pending || values === null || detail.etag === null || !dirty}
               onClick={() => void submit()}
