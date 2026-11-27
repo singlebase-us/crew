@@ -1,5 +1,5 @@
 # crew-rs 常用命令的入口。命令本身以 AGENTS.md 和 docs/PLAN.md 为准，这里只是简写。
-# 不提供 install：安装与放进 PATH 由用户决定（见 AGENTS.md）。
+# make install 会覆盖本机已装的 crew（~/.cargo/bin/crew 与 Windows 上的安装），只在用户要装时跑。
 
 CARGO ?= cargo
 WIN_TARGET := x86_64-pc-windows-gnu
@@ -27,7 +27,7 @@ endif
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
         desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test \
-        i18n-release-check clean
+        i18n-release-check clean install install-linux install-windows
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -129,6 +129,37 @@ verify-stop: ## 停掉 make verify 起的环境，保留证据（RUN 同上）
 # 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 target/tools/nsis（不需要 sudo）。
 desktop-installer: web ## 构建 Windows 安装包 target/installer/crew-<版本>-x64-setup.exe
 	@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/desktop-installer.sh
+
+# 装到本机。Windows 那边只能在 WSL 里装，有 crew 在运行时拒绝（scripts/install-windows.sh）。
+# 安装路径按 cargo install 的规则算（CARGO_INSTALL_ROOT → CARGO_HOME → ~/.cargo）。
+define INSTALL_LINUX
+$(CARGO) install --path . --locked --force
+@bin="$${CARGO_INSTALL_ROOT:-$${CARGO_HOME:-$$HOME/.cargo}}/bin/crew"; \
+  if [ ! -x "$$bin" ]; then \
+    printf 'crew: %s\nhint: %s\n' "cargo install succeeded but $$bin is not there" \
+      "cargo printed the real path above (install.root in a cargo config changes it); run <that path> --version to check" >&2; \
+    exit 1; \
+  fi; \
+  echo "$$bin"; "$$bin" --version
+endef
+
+define INSTALL_WINDOWS
+@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/install-windows.sh
+endef
+
+install-linux: web ## 装到本机 Linux（cargo install --path . --locked --force），打印安装路径与 crew --version
+	$(INSTALL_LINUX)
+
+install-windows: web ## 在 WSL 里构建安装包并静默装到本机 Windows，装完校验 sha256（有 crew 在运行时拒绝）
+	$(INSTALL_WINDOWS)
+
+# 先 --check：不在 WSL 或 Windows 上有 crew 在运行时，在构建和动 Linux 这边之前就失败，不装一半。
+# web 不写成依赖：依赖先于 recipe 执行，那样 --check 就排到前端构建后面去了。
+install: ## 两边都装：本机 Linux + 本机 Windows（只能在 WSL 里；纯 Linux 用 make install-linux）
+	@bash scripts/install-windows.sh --check
+	@$(MAKE) --no-print-directory web
+	$(INSTALL_LINUX)
+	$(INSTALL_WINDOWS)
 
 clean: ## 清理构建产物（含前端 dist，不含 node_modules）
 	$(CARGO) clean

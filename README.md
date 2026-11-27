@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=571210531a8c source-commit=561f856 -->
+<!-- i18n: source=README.zh-CN.md source-sha256=cccf1073f4f8 source-commit=ef6dbdf -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -41,6 +41,7 @@ Cross-compile on Linux or WSL; prerequisites are in [install details](docs/faq.m
 
 ```bash
 make desktop-installer   # produces target/installer/crew-<version>-x64-setup.exe
+make install             # WSL only: installs on this Linux and this Windows (one side: make install-linux / make install-windows)
 ```
 
 What you install is a desktop window; on start you choose "This PC" or one WSL distribution.

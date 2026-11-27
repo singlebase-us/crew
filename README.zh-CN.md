@@ -40,6 +40,7 @@ crew --version           # crew 0.0.1
 
 ```bash
 make desktop-installer   # 产出 target/installer/crew-<版本>-x64-setup.exe
+make install             # 只在 WSL 里：装到本机 Linux 和本机 Windows（只装一边用 make install-linux / make install-windows）
 ```
 
 装好后是一个桌面窗口，启动时选「本机」或某个 WSL 发行版。
