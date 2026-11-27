@@ -480,6 +480,58 @@ fn mcp_exposure_valid_ok_invalid_exit_1_with_hint() {
 }
 
 #[test]
+fn mcp_tool_exposure_valid_ok_invalid_exit_1_with_hint() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nmcp = [\"github\"]\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.github]\nurl = \"https://api.githubcopilot.com/mcp/\"\ntoolExposure = { search_code = \"direct\", \"get_*\" = \"codemode\" }\n",
+    );
+    // codex 员工引用带 toolExposure 的服务器也不报：只有 pi 用，其余 agent 忽略。
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n");
+    assert_eq!(out.stderr, "");
+
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.github]\nurl = \"https://api.githubcopilot.com/mcp/\"\ntoolExposure = { search_code = \"direct\", \"delete_*\" = \"never\" }\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains(
+            "invalid toolExposure \"never\" for tool \"delete_*\" in [mcp.github] of config.toml"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("codemode, deferred, direct, hidden"),
+        "{}",
+        out.stderr
+    );
+
+    sb.write_crew_file("config.toml", "");
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.github]\ncommand = \"/opt/gh\"\ntoolExposure = { \"\" = \"direct\" }\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains(
+            "staff/fe-dev/mcp.toml: empty tool name in toolExposure in [mcp.github] of mcp.toml"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
 fn unknown_mcp_reported() {
     let sb = Sandbox::new();
     sb.add_staff(

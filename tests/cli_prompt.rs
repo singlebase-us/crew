@@ -167,6 +167,26 @@ fn index_mcp_equals_run_extension_servers() {
     assert!(boss.get("mcp_error").is_none(), "{boss}");
 }
 
+/// `toolExposure` 的模式按顺序首个匹配生效：`index.json` 原文必须保持声明顺序（不是字母序）。
+#[test]
+fn index_mcp_keeps_tool_exposure_order() {
+    let sb = sandbox();
+    sb.add_staff("boss", &format!("{BOSS}mcp = [\"github\"]\n"));
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.github]\nurl = \"https://api.githubcopilot.com/mcp/\"\nexposure = \"deferred\"\ntoolExposure = { search_code = \"direct\", \"get_*\" = \"codemode\", \"delete_*\" = \"hidden\" }\n",
+    );
+    sb.run(&["prompt", "--write"]).assert_code(0);
+    let text = std::fs::read_to_string(prompts_dir(&sb).join("index.json")).unwrap();
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        compact.contains(
+            r#"{"name":"github","config":{"url":"https://api.githubcopilot.com/mcp/","exposure":"deferred","toolExposure":{"search_code":"direct","get_*":"codemode","delete_*":"hidden"}}}"#
+        ),
+        "{text}"
+    );
+}
+
 #[test]
 fn mem_add_rerenders_commander_prompt() {
     let sb = sandbox();

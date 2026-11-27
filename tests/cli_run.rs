@@ -1043,6 +1043,69 @@ fn mcp_exposure_written_into_pi_extension() {
 }
 
 #[test]
+fn mcp_tool_exposure_written_into_pi_extension() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"github\"]\n",
+    );
+    sb.write_crew_file(
+        "config.toml",
+        "[mcp.github]\nurl = \"https://api.githubcopilot.com/mcp/\"\nexposure = \"deferred\"\ntoolExposure = { search_code = \"direct\", \"get_*\" = \"codemode\", \"delete_*\" = \"hidden\" }\n",
+    );
+    let out = crew(&sb, &["--dry-run", "--json"]);
+    out.assert_code(0);
+    let ext = sb
+        .crew_home()
+        .join("cache")
+        .join("pi-extension")
+        .join("fe-dev.js");
+    let text = std::fs::read_to_string(&ext).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[3],
+        "  pi.registerMcpServer(\"github\", {\"url\":\"https://api.githubcopilot.com/mcp/\",\"exposure\":\"deferred\",\"toolExposure\":{\"search_code\":\"direct\",\"get_*\":\"codemode\",\"delete_*\":\"hidden\"}});",
+        "{text}"
+    );
+    assert_eq!(lines.len(), 5, "{text}");
+}
+
+#[test]
+fn invalid_mcp_tool_exposure_refused_no_hc_call() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/mcp.toml",
+        "[mcp.notes]\nurl = \"https://n.example/mcp\"\ntoolExposure = { \"get_*\" = \"loud\" }\n",
+    );
+    let out = crew(&sb, &[]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains(
+            "invalid toolExposure \"loud\" for tool \"get_*\" in [mcp.notes] of mcp.toml"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("codemode, deferred, direct, hidden"),
+        "{}",
+        out.stderr
+    );
+    assert!(!sb.hc_log().exists(), "不应调用 hc");
+    assert!(
+        !sb.crew_home()
+            .join("cache")
+            .join("pi-extension")
+            .join("fe-dev.js")
+            .exists()
+    );
+}
+
+#[test]
 fn invalid_mcp_exposure_refused_no_hc_call() {
     let sb = sandbox("pi");
     sb.add_staff(

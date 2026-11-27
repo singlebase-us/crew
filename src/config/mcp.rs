@@ -18,7 +18,7 @@ const NAME_MAX: usize = 32;
 pub const EXPOSURES: [&str; 4] = ["codemode", "deferred", "direct", "hidden"];
 
 /// 一个服务器的定义。stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一。
-/// `exposure` 只有 pi 用得上，原样写进 `registerMcpServer`；claude、codex 没有对应概念，适配层不读它。
+/// `exposure`、`toolExposure` 只有 pi 用得上，原样写进 `registerMcpServer`；claude、codex 没有对应概念，适配层不读它们。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerDef {
@@ -35,6 +35,184 @@ pub struct ServerDef {
     /// 存成字符串而不是枚举：非法值在 [`validate_servers`] 里报，错误能指明是哪个服务器、给出合法取值。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exposure: Option<String>,
+    /// 按工具覆盖 `exposure`；键名与 pi 一致，所以不按 Rust 习惯改成蛇形。
+    #[serde(
+        rename = "toolExposure",
+        default,
+        skip_serializing_if = "ToolExposure::is_empty"
+    )]
+    pub tool_exposure: ToolExposure,
+}
+
+/// pi 的 `toolExposure`：工具名或含 `*` 的模式 → exposure。
+///
+/// 模式之间按声明顺序首个匹配生效（pi mcp.md「Control tool exposure」），所以必须端到端保序：
+/// 不能用 `BTreeMap`。`toml` 默认把表键排成字母序（保序要开 `preserve_order` feature、多一个依赖），
+/// 这里改为按键在原文里的位置（`toml::Spanned` 的 span）排回声明顺序；JSON（`index.json`）本来就按流顺序给出。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolExposure(Vec<(String, String)>);
+
+impl ToolExposure {
+    pub fn new(entries: Vec<(String, String)>) -> Self {
+        Self(entries)
+    }
+
+    pub fn entries(&self) -> &[(String, String)] {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for ToolExposure {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (tool, exposure) in &self.0 {
+            map.serialize_entry(tool, exposure)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for ToolExposure {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        deserializer.deserialize_map(ToolExposureVisitor)
+    }
+}
+
+struct ToolExposureVisitor;
+
+impl<'de> serde::de::Visitor<'de> for ToolExposureVisitor {
+    type Value = ToolExposure;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a table of tool name or pattern to exposure")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut map: A,
+    ) -> std::result::Result<ToolExposure, A::Error> {
+        let mut entries: Vec<(Option<usize>, String, String)> = Vec::new();
+        while let Some(key) = map.next_key_seed(KeySeed)? {
+            if entries.iter().any(|(_, k, _)| *k == key.name) {
+                return Err(serde::de::Error::custom(format_args!(
+                    "duplicate tool {:?} in toolExposure",
+                    key.name
+                )));
+            }
+            entries.push((key.pos, key.name, map.next_value()?));
+        }
+        // 只有全部带位置（来自 TOML 原文）才重排；稳定排序，位置缺失时保持输入顺序。
+        if entries.iter().all(|(pos, _, _)| pos.is_some()) {
+            entries.sort_by_key(|(pos, _, _)| *pos);
+        }
+        Ok(ToolExposure(
+            entries.into_iter().map(|(_, k, v)| (k, v)).collect(),
+        ))
+    }
+}
+
+/// 一个键：名字，以及（TOML 时）它在原文里的起始字节位置。
+struct Key {
+    pos: Option<usize>,
+    name: String,
+}
+
+/// 以 `toml::Spanned` 的方式请求键：toml 的键反序列化器据此交出 span；
+/// 其他格式（serde_json）把这个请求当普通字符串处理。
+struct KeySeed;
+
+impl<'de> serde::de::DeserializeSeed<'de> for KeySeed {
+    type Value = Key;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Key, D::Error> {
+        let (name, fields) = spanned_protocol();
+        deserializer.deserialize_struct(name, fields, KeyVisitor)
+    }
+}
+
+struct KeyVisitor;
+
+impl<'de> serde::de::Visitor<'de> for KeyVisitor {
+    type Value = Key;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a tool name or pattern")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Key, E> {
+        Ok(Key {
+            pos: None,
+            name: v.to_owned(),
+        })
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> std::result::Result<Key, A::Error> {
+        let spanned = toml::Spanned::<String>::deserialize(
+            serde::de::value::MapAccessDeserializer::new(map),
+        )?;
+        Ok(Key {
+            pos: Some(spanned.span().start),
+            name: spanned.into_inner(),
+        })
+    }
+}
+
+/// `toml::Spanned` 反序列化时用的 struct 名与字段（serde_spanned 的约定，名字不公开）。
+/// 让 `Spanned` 对一个只记录参数的反序列化器跑一次取得，而不是抄写私有常量。
+fn spanned_protocol() -> (&'static str, &'static [&'static str]) {
+    use std::sync::OnceLock;
+    static PROTOCOL: OnceLock<(&'static str, &'static [&'static str])> = OnceLock::new();
+    *PROTOCOL.get_or_init(|| {
+        let probe = Probe::default();
+        // 探针总是返回错误，只看它记下的参数。
+        let _ = toml::Spanned::<String>::deserialize(&probe);
+        probe.seen.get().unwrap_or(("", &[]))
+    })
+}
+
+#[derive(Default)]
+struct Probe {
+    seen: std::cell::Cell<Option<(&'static str, &'static [&'static str])>>,
+}
+
+impl<'de> serde::Deserializer<'de> for &Probe {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        _: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("probe"))
+    }
+
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        self.seen.set(Some((name, fields)));
+        Err(serde::de::Error::custom("probe"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
 }
 
 /// 传输方式，适配层按它决定字段写法。
@@ -62,6 +240,22 @@ impl ServerDef {
                 format!("invalid exposure {exposure:?} in [mcp.{name}] of {origin}"),
                 "exposure must be one of codemode, deferred, direct, hidden (only pi uses it); remove the field to keep the pi default codemode",
             ));
+        }
+        for (tool, exposure) in self.tool_exposure.entries() {
+            if tool.is_empty() {
+                return Err(Error::invalid(
+                    format!("empty tool name in toolExposure in [mcp.{name}] of {origin}"),
+                    "toolExposure keys are raw tool names of the server or patterns with *, e.g. \"get_*\"",
+                ));
+            }
+            if !EXPOSURES.contains(&exposure.as_str()) {
+                return Err(Error::invalid(
+                    format!(
+                        "invalid toolExposure {exposure:?} for tool {tool:?} in [mcp.{name}] of {origin}"
+                    ),
+                    "each toolExposure value must be one of codemode, deferred, direct, hidden (only pi uses it); remove the entry to fall back to the server's exposure",
+                ));
+            }
         }
         // 键名会拼进 codex 的 `-c mcp_servers.<名字>.env.<键>=…`，只接受 TOML 裸键字符，
         // 免得 codex 和 crew 对带引号的键路径理解不一致。
@@ -163,7 +357,7 @@ pub fn parse_private(text: &str) -> Result<BTreeMap<String, ServerDef>> {
             "mcp.toml",
             text,
             &e,
-            "write a [mcp.<name>] table as described in docs/PLAN.md §3.5; the only fields are command, args, env, url, headers, exposure",
+            "write a [mcp.<name>] table as described in docs/PLAN.md §3.5; the only fields are command, args, env, url, headers, exposure, toolExposure",
         )
     })?;
     validate_servers(&file.mcp, "mcp.toml")?;
@@ -324,6 +518,95 @@ mod tests {
         }
         // 取值必须是字符串；类型错由 TOML 解析报。
         assert!(parse_private("[mcp.a]\ncommand = \"/bin/a\"\nexposure = true\n").is_err());
+    }
+
+    fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn tool_exposure_parsed_in_declaration_order() {
+        // 声明顺序故意与字母序相反；pi 的模式按顺序首个匹配生效，排序会改变含义。
+        let expected = pairs(&[
+            ("search_code", "direct"),
+            ("get_*", "codemode"),
+            ("delete_*", "hidden"),
+            ("*", "deferred"),
+        ]);
+        let inline = parse_private(
+            "[mcp.github]\nurl = \"https://h/mcp\"\nexposure = \"deferred\"\ntoolExposure = { search_code = \"direct\", \"get_*\" = \"codemode\", \"delete_*\" = \"hidden\", \"*\" = \"deferred\" }\n",
+        )
+        .unwrap();
+        assert_eq!(inline["github"].tool_exposure.entries(), expected);
+        let table = parse_private(
+            "[mcp.github]\ncommand = \"/bin/gh\"\n\n[mcp.github.toolExposure]\nsearch_code = \"direct\"\n\"get_*\" = \"codemode\"\n\"delete_*\" = \"hidden\"\n\"*\" = \"deferred\"\n",
+        )
+        .unwrap();
+        assert_eq!(table["github"].tool_exposure.entries(), expected);
+        // 序列化与 JSON 读回（index.json）同样保序。
+        let json = serde_json::to_string(&inline["github"]).unwrap();
+        assert_eq!(
+            json,
+            r#"{"url":"https://h/mcp","exposure":"deferred","toolExposure":{"search_code":"direct","get_*":"codemode","delete_*":"hidden","*":"deferred"}}"#
+        );
+        let back: ServerDef = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, inline["github"]);
+        // 没写就是空，序列化时不出现。
+        let none = parse_private("[mcp.a]\ncommand = \"/bin/a\"\n").unwrap();
+        assert!(none["a"].tool_exposure.is_empty());
+        assert_eq!(
+            serde_json::to_string(&none["a"]).unwrap(),
+            r#"{"command":"/bin/a"}"#
+        );
+        assert!(
+            serde_json::from_str::<ServerDef>(
+                r#"{"command":"/a","toolExposure":{"x":"direct","x":"hidden"}}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tool_exposure_rejects_bad_values_and_empty_names() {
+        for bad in ["Direct", "", "always"] {
+            let err = parse_private(&format!(
+                "[mcp.a]\ncommand = \"/bin/a\"\ntoolExposure = {{ ok = \"direct\", \"get_*\" = \"{bad}\" }}\n"
+            ))
+            .unwrap_err();
+            assert_eq!(err.exit_code(), 1, "{bad}");
+            assert_eq!(
+                err.message(),
+                format!("invalid toolExposure {bad:?} for tool \"get_*\" in [mcp.a] of mcp.toml")
+            );
+            assert!(
+                err.hint().contains("codemode, deferred, direct, hidden"),
+                "{}",
+                err.hint()
+            );
+        }
+        let err =
+            parse_private("[mcp.a]\nurl = \"https://h\"\ntoolExposure = { \"\" = \"direct\" }\n")
+                .unwrap_err();
+        assert_eq!(err.exit_code(), 1);
+        assert_eq!(
+            err.message(),
+            "empty tool name in toolExposure in [mcp.a] of mcp.toml"
+        );
+        for bad in [
+            "toolExposure = { a = true }",
+            "toolExposure = \"direct\"",
+            "tool_exposure = { a = \"direct\" }",
+        ] {
+            assert!(
+                parse_private(&format!("[mcp.a]\ncommand = \"/bin/a\"\n{bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+        let err = parse_private("[mcp.a]\ncommand = \"/bin/a\"\ncwd = \"/\"\n").unwrap_err();
+        assert!(err.hint().contains("toolExposure"), "{}", err.hint());
     }
 
     #[test]

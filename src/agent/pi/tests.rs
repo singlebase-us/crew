@@ -236,6 +236,30 @@ fn extension_file_passes_exposure_through() {
 }
 
 #[test]
+fn extension_file_passes_tool_exposure_through_in_order() {
+    let staff = staff();
+    let parsed = crate::config::mcp::parse_private(
+        "[mcp.github]\nurl = \"https://api.githubcopilot.com/mcp/\"\nexposure = \"deferred\"\ntoolExposure = { search_code = \"direct\", \"get_*\" = \"codemode\", \"delete_*\" = \"hidden\" }\n",
+    )
+    .unwrap();
+    let servers = [ResolvedServer {
+        name: "github".to_owned(),
+        def: parsed["github"].clone(),
+    }];
+    let source = extension_source(&staff, &crew_server(), &servers).unwrap();
+    assert_eq!(
+        source,
+        format!(
+            "// MCP extension crew generated for staff member fe-dev: rewritten on every start, do not edit by hand.\n\
+             export default function (pi) {{\n\
+             {CREW_LINE}  \
+             pi.registerMcpServer(\"github\", {{\"url\":\"https://api.githubcopilot.com/mcp/\",\"exposure\":\"deferred\",\"toolExposure\":{{\"search_code\":\"direct\",\"get_*\":\"codemode\",\"delete_*\":\"hidden\"}}}});\n\
+             }}\n"
+        )
+    );
+}
+
+#[test]
 fn extension_file_always_has_crew_server() {
     let staff = staff();
     let dir = tempfile::tempdir().unwrap();
