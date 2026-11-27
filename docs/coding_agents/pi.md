@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-27 / `e8621fc`（Commander 模式一节补「直接 `pi --commander`」与「不再注入 brief」：标「计划」的句子是 PLAN §4.20 第三步，尚未实现，其余描述仍是现状；`--commander` 吞消息一条只读了 pi 1.6.1 源码）；此前 `6c95c10`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `de53b0f`（teamup 铁律注入）、`fe98816` + `3d4143f`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-27 / `299dd28` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-27 / `e8621fc`（Commander 模式一节补「直接 `pi --commander`」与「不再注入 brief」：标「计划」的句子是 PLAN §4.20 第三步，尚未实现，其余描述仍是现状；`--commander` 吞消息一条只读了 pi 1.6.1 源码）；此前 `6c95c10`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `de53b0f`（teamup 铁律注入）、`fe98816` + `3d4143f`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -55,6 +55,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
   ```
 
 - **为什么是 `"exposure":"direct"`**：pi 1.6 默认把 MCP 工具藏在 codemode 后面。实测（pi 1.6.1，`pi -p`）：默认暴露时 `crew_mem_add` 只能经 codemode 调到；`profile.args` 里有 `-ne`（`--no-extensions`）时内置 MCP 和 codemode 都不加载，扩展报 `MCP server "crew" is registered, but no loaded extension connects MCP servers`。所以 crew 用 `direct`，并在 `args` 有 `-ne` / `--no-extensions` 时补 `-e builtin:mcp`；两种情况下都实测写入成功。`--no-mcp` 会关掉全部 MCP，列入 `profile.args` 禁用参数。
+- **额外服务器的 `exposure`**：额外服务器默认不写 `exposure`，pi 按 codemode 处理（只能在 codemode 脚本里调）。要让模型直接看到工具，在 `[mcp.<名字>]` 写 `exposure = "direct"`（也可 `deferred` / `hidden` / `codemode`），crew 原样写进 JSON，例如 `pi.registerMcpServer("kanzo", {"url":"http://localhost:4242/mcp","exposure":"direct"});`（测试 `cli_run::mcp_exposure_written_into_pi_extension`）。pi 的 `toolExposure`（按工具覆盖）crew 不支持，要用就写进 pi 自己的 `mcp.json`。取值依据 pi 1.6 文档 `docs/mcp.md`「Control tool exposure」；未用真实 pi 实测。
 - 你在 `~/.pi/agent/mcp.json`（和受信任项目的 `.pi/mcp.json`）里配的 MCP 照常生效，crew 不改它。
 - `env`、`headers` 里的 `${VAR}` 由 pi 展开（pi 1.6 文档写明；crew 原样传）。
 
