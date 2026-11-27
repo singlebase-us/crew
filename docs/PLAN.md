@@ -1781,10 +1781,11 @@ prompts/
          "sources": [{"path": "/home/u/.crew/staff/commander/profile.toml", "size": 512, "mtime_ns": "…"}, "…"]},
         {"root": "/home/u/crew-rs", "file": "commander/home-u-crew_rs.md", "chars": 4100, "valid_until": "2026-12-31",
          "sources": ["…", {"path": "/home/u/.crew/staff/commander/memory.toml", "size": 2048, "mtime_ns": "…"}]},
-        {"root": "/home/u/big", "file": null, "error": "the system prompt has 25000 characters, …"}]}]}
+        {"root": "/home/u/big", "file": null, "error": "the system prompt has 25000 characters, …"}],
+      "mcp": [{"name": "kanzo", "config": {"url": "http://localhost:4242/mcp", "exposure": "direct"}}]}]}
   ```
 
-  `sources` 是渲染时读过的文件：`profile.toml`、`PROFILE.md`、`memory.toml`（不存在时 `size`/`mtime_ns` 为 `null`，之后出现了也算过期）；Commander 的提示不含成员规程，所以没有 `<CREW_HOME>/protocol.md`。`sources`、`valid_until`、`crew_exe` 只给 crew 侧判过期用，扩展不读。`mtime_ns` 写成字符串（超出 JS 安全整数）。`valid_until` 是这份文件里注入的记忆最早的 `until`，过了这天就有条目该过期。
+  `sources` 是渲染时读过的文件：`profile.toml`、`PROFILE.md`、`memory.toml`、员工私有 `mcp.toml`，档案 `mcp` 非空时再加 `config.toml`（第四步；不存在时 `size`/`mtime_ns` 为 `null`，之后出现了也算过期）；Commander 的提示不含成员规程，所以没有 `<CREW_HOME>/protocol.md`。`sources`、`valid_until`、`crew_exe` 只给 crew 侧判过期用，扩展不读。`mtime_ns` 写成字符串（超出 JS 安全整数）。`valid_until` 是这份文件里注入的记忆最早的 `until`，过了这天就有条目该过期。
 - 选哪几个项目：未过期记忆的 `project` ∪ `scope = "project"` 时 profile 的 `projects`；目录不存在的跳过；每个路径过一次 `Project::detect`（按项目根去重，cwd 取项目根）。`scope = "global"` 另加 `_.md`。
 - 不选的布局：一份公共文件 + 每项目只放该项目记忆的增量文件（省空间，但扩展要拼接，和 `crew run` 的「同一份」断言失效；单份约 2500–5000 字，项目数是个位数，不值得）。
 
@@ -1868,11 +1869,21 @@ prompts/
 - 预计开销：上限按两次短会话估（步骤 4 不再开 pi，实际是一次会话加一次 `/compact`）。首个请求约 1.5 万输入 token（pi 自带提示、skill 列表、`AGENTS.md`，加约 3 千 token 的 crew 段），合计约 6 万输入 token（过半命中缓存）、3 千输出 token，约 15 分钟。可以加 `--model` 换便宜模型，不影响取证。
 - 合并并 `cargo install` 之后（用户授权），用户照常直接 `pi --commander`（真实 `~/.crew`，第一次之前先 `crew prompt --write` 或任一次 Commander 写入），用同样的 `jq` 复核。
 
+**第四步：直接 `pi --commander` 也注册额外 MCP 服务器**（2026-11-27 用户要求：直接起 pi 时 `/reload` 后也没有 `mcp__kanzo__*`）
+
+- 数据：`crew prompt --write`（及第三步的全部刷新点）在 `index.json` 的 commander 条目里加 `mcp: [{name, config}]`，用与 `run::plan` 相同的 `mcpconf::resolve`（私有 `mcp.toml` 全部 + 档案 `mcp` 按引用顺序），`config` 就是 `ServerDef` 的序列化，与 `crew run` 写进 `registerMcpServer` 的逐字段相同（含 `exposure`）；没有服务器时不写这个键。解析失败（config.toml / mcp.toml 坏了、引用了未定义的服务器）写 `mcp_error`（只有 message）、`mcp` 为空，stderr 一条 `crew: the MCP servers of <员工> were not pre-rendered, so direct pi --commander will not register them: …`，提示照常渲染，`crew prompt --write` 的退出码不变。`format` 仍是 1：新键可选，旧扩展忽略、旧 index 照读。
+- 过期：每份提示的 `sources` 加员工私有 `mcp.toml`（总是），档案 `mcp` 非空时再加 `config.toml`（不引用共享池时改 `skill_paths` 不算过期）。crew 不写这两个文件，用户手改后由 `crew brief` / `lint` / `prompt` 照第三步提示 `run crew prompt --write, then /reload in pi`。
+- 不注册 `crew` 记忆服务器：直接 `pi --commander` 的会话没有 `crew.staff` label，身份是人（第三步决定 ④），人用 CLI 读写任何员工的记忆；注册 `crew mcp --staff <commander>` 会让模型以 commander 员工的身份写记忆，与日志里「人」的记法冲突。
+- 扩展：Commander 开着且身份是 plain（没有 `CREW_STAFF`）时，按 cwd 选出的那个 commander（与选提示同一判据；它这份提示渲染失败也照样注册）的 `mcp` 逐个 `pi.registerMcpServer(name, config)`；`CREW_STAFF` 非空时不读 `index.json`，不注册（`crew run` 写的扩展已注册，避免同名被另一个扩展占用而抛错）。同步时机：`session_start`（开局即注册，服务器后台连接）、`/commander on`、每次 `before_agent_start`（无变化不动）；`/commander off` 与开局未开启时 `pi.unregisterMcpServer` 撤掉本扩展注册过的。判定写成纯函数 `commanderServers`（校验条目，提示里不回显配置）与 `planMcp`（已注册 vs 想要 → 注册 / 注销）。注册抛错（名字被别的扩展占用等）提示一次 `MCP server <名字> not registered (<pi 的报错>)`，不重试。
+- 实测（pi 1.6.1，`-ne -e builtin:mcp -e <测试扩展>`，`pi -p` 让模型调 `mcp__kanzo__list_projects`）：在扩展加载时、`session_start`、第一次 `before_agent_start` 注册，三者都在本会话第一回合就出现在 `pi.getActiveTools()` 里且调用成功；在 `before_agent_start` 里 `unregisterMcpServer` 后本回合工具消失。用真实扩展再测（`pi -p` 多条消息）：会话中途 `/commander on` 注册后紧跟的那一回合还没有工具（只有开局第一次提问会等 `direct` 服务器连上），再下一回合有；`/commander off` 后下一回合没有。
+- 测试：`commander_prompt::tests::mcp_servers_written_with_the_run_order_and_config`、`no_mcp_keeps_the_index_entry_shape`、`unresolvable_mcp_is_recorded_and_warned_but_prompts_still_written`、`stale_when_mcp_sources_change`、`config_toml_is_no_source_without_mcp_refs`；`tests/cli_prompt.rs::index_mcp_equals_run_extension_servers`（与 `crew run --dry-run` 写的扩展逐个服务器相同、不含 `crew`）；`pi-extension/src/commander.test.ts` 的 `direct_session_registers_the_commander_servers`、`run_session_registers_no_servers`、`servers_follow_the_commander_even_when_its_prompt_failed`、`commander_servers_reports_errors_without_config`、`plan_mcp_registers_changes_and_unregisters_the_rest`。
+- 用户升级后：装新 crew，跑一次 `crew prompt --write`（或任一次 Commander 写入）写出 `mcp`，pi 里 `/reload`。手装的扩展（`pi install` 指向 `pi-extension/` 或 `<CREW_HOME>/cache/pi-commander/`）要换成新源码：本地路径的包原地引用，更新仓库或让 `crew run` 一个 commander 重写缓存目录即可。
+
 **待定（做之前回报 Commander）**
 
 - 工具拦截（用户决定推迟）。
 
-**验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启；第三步按上面「实测」一节（证据在报告目录，不进仓库）。
+**验收**：`make check` exit 0；真实 pi 1.6.1 实测 `/commander` 开启、staff 会话拒绝、resume 后仍开启；第三步按上面「实测」一节（证据在报告目录，不进仓库）；第四步实测直接 `pi --commander` 时模型直接看到并调用 `mcp__kanzo__*`。
 
 ### 4.21 AC：`crew accept`（验收打 label，不下岗）
 
