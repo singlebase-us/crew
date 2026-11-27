@@ -22,7 +22,7 @@ use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
-use crate::{flow, hc, hc::instances, lint, staff, view, view::markdown};
+use crate::{config, flow, hc, hc::instances, lint, staff, view, view::markdown};
 use body::{Req, TextBody, parse_body, query_param};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use reply::{APP_CSS, APP_JS, Reply, index_page, method_not_allowed, rejected, status_for};
@@ -312,6 +312,10 @@ impl Server {
             }
             (Get, "/api/instances") => Reply::json(&instances::list()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
+            // 设置页只读：`config::view` 负责把 env / headers 的值打码成键名（PLAN §4.6）。
+            (Get, "/api/config") => Reply::json(
+                &serde_json::to_value(config::view::view(&self.home)).map_err(view::json_error)?,
+            ),
             (Get, "/api/flow/graph") => Reply::json(&self.flow_graph()?),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;
@@ -328,6 +332,7 @@ impl Server {
                         | "/api/lint"
                         | "/api/instances"
                         | "/api/meta"
+                        | "/api/config"
                         | "/api/flow/graph"
                         | "/api/render"
                 ) =>

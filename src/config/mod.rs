@@ -5,6 +5,7 @@
 
 pub mod mcp;
 pub mod skills;
+pub mod view;
 
 use crate::config::mcp::{self as mcpconf, ServerDef};
 use crate::error::{Error, Result};

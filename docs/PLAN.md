@@ -390,6 +390,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | `/api/staff/<name>/profile` | PROFILE.md 原文，`text/markdown`；没有该文件时 404 | — |
 | `/api/lint` | lint 结果 | `crew lint --json` |
 | `/api/instances` | 在岗实例：`hc ls --json --label crew=1` 的原样输出，另加 `tree`（§4.8） | — |
+| `/api/config` | `config.toml` 的只读视图：`path`、`exists`、`valid`、`error`（`{message, hint}`）、`servers`（`name`、`command`、`args`、`url`、`exposure`、`tool_exposure`、`env_keys`、`header_keys`）。**`env` / `headers` 的值不出现在响应里**（只给键名，DESIGN 第 13 条）；文件不存在时 `exists: false`、`servers: []`；解析失败时 `valid: false`、`error` 带 `Config::parse` 的 `message` 与 `hint` | —（网页设置页专用，`config::view`） |
 | `/api/flow/graph` | 协作图的节点（§4.16） | —（网页专用） |
 
 员工不在当前项目可用时按不存在处理（404）。错误响应统一为 `{"error": "…", "hint": "…"}`，状态码按 `ErrorKind` 映射：`NotFound` 404，`Invalid` / `Usage` 400，`Refused` 409，`External` 502（hc 失败），`Io` / `Busy` 500。
