@@ -98,6 +98,7 @@ scripts/
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
 | `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖；系统提示文件（§3.6）同样用 std 的 `temp_dir()` + `OpenOptions::create_new`，名字由 crew 自己定，不需要 `tempfile` 的随机名 |
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
+| `sha1_smol` | 新增（§4.23 M1） | WebSocket 握手的 `Sec-WebSocket-Accept`：RFC 6455 §4.2.2 要 `base64(sha1(key + GUID))`。它约 200 行、无依赖、无 `unsafe`，比自己写 SHA-1 省一轮位运算评审 | 手写 SHA-1：位运算和填充容易写错，且要自己造测试向量；`sha1`：多 `digest` / `generic-array` 一层；`ring`、`openssl`：带 C 依赖，为一次哈希不值得 |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md 渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 
 **前端依赖（不是 crate，不进 `Cargo.toml`；pnpm 项目在仓库根，见 §4.14）**：
@@ -109,6 +110,7 @@ scripts/
 | `typescript` 7.0.2（Apache-2.0）、`@types/react` 19.3.0、`@types/react-dom` 19.3.0 | 新增 | `tsc --noEmit` 严格模式检查（`make web-check`、`make check`）。`/api/*` 的响应类型是三个前端并行开发时的契约：谁改了字段，别人的 `tsc` 立刻报错 | 纯 JS + JSDoc：接口类型写不全，改字段名和可选性时不会报错；flow：生态已停 |
 | CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md 的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
 | `@xyflow/react` 13.0.3（MIT；传递依赖 `@xyflow/system`、`zustand`、`classcat`、`d3-zoom` / `d3-drag` / `d3-selection` 等，均为 MIT 或 ISC） | 新增（§4.16 FL3，用户 2026-11-25 拍板） | 协作图的画布：缩放 / 平移、节点端口（`Handle`）、正交折线边（`smoothstep`）、节点可 Tab 聚焦。原来自绘 SVG 的 `FlowCanvas.tsx` 有 749 行，布局与走线没有测试覆盖，用户反馈「太乱」。上游修过严格 CSP 下的内联样式问题（PR #5151 / #5271），节点定位走 React `style`（CSSOM，CSP 不拦），不注入 `<style>`；调研实测 `default-src 'self'` 下 0 违规（`crew-rs-runs/flow-lib/artifacts/csp-results.json`）。只 import `dist/base.css`（结构样式），颜色在 `app.css` 用 `--xy-*` 覆盖成主题 token。代价：`app.js` 约 +86 KB gzip | 继续自绘 SVG：缩放、平移、键盘、标签避让都要自己补，等于重写一个小号 react-flow；`@antv/g6`：+421 KB，源码用 `innerHTML` 注入 `<style>`；`@antv/x6`：实测 2 条 CSP 违规；`cytoscape`：实测注入 `<style>`，被拦后容器退化；`mermaid`：实测 64 条违规、+1.5 MB |
+| `@xterm/xterm` 6.0.0（MIT）、`@xterm/addon-fit` 0.11.0（MIT） | 新增（§4.23 M1，用户 2026-11-27 拍板） | 网页里的只读终端画面：VT 转义、光标定位、颜色都由它解析，crew 这边只搬字节。两者都无传递依赖；实测 `app.js` gzip +82 KB（基线 302,674 B → 387,243 B）。`addon-fit` 只用来量面板能放多少格（`proposeDimensions()`），不改终端的行列数——画面尺寸由 hc 说了算 | 自绘 VT 解析器：转义序列、宽字符、备用屏都要自己实现，等于重写一个小号终端；`@xterm/headless`：只算屏幕不渲染，还得自己画；`@xterm/addon-webgl`：GPL 之外的渲染器要多一层 canvas，只读画面用不到；`hterm`：无 npm 包、API 是全局单例 |
 | `@dagrejs/dagre` 3.1.4（MIT；传递依赖 `@dagrejs/graphlib` 4.0.8，MIT） | 新增（§4.16 FL3） | 分层布局：「树」「阶段」两种都由它摆坐标。纯计算、不碰 DOM，`node --test` 直接测；约 +17 KB gzip。只在 `web/src/flow/model.ts` 的 `layoutFlow()` 里调用，换布局库只改这一个函数 | `elkjs`：EPL-2.0（弱 copyleft）且约 450 KB gzip，它的端口约束与绕障走线本图用不上；`d3-dag`：MIT、+30 KB，20 节点规模下分层质量看不出优势，留作备选；libavoid（绕障走线）：LGPL，且要单独的 wasm 资产，破坏单 chunk 嵌入；继续用从 agent-flow 移植的 `shapes.ts`：没有交叉最小化，40+ 节点时边交叉多 |
 
 协作图（§4.16）的画布用 `@xyflow/react`、布局用 `@dagrejs/dagre`（见上表，2026-11-25 起；此前是自绘 SVG + 从 agent-flow 移植的 `web/src/flow/ported/`，已随换库删除）。接口 JSON 用已有的 `serde_json`。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
@@ -866,6 +868,29 @@ crew accept <hc 地址> --report <报告文件> [--json]
 - Commander 的长期知识写进自己的记忆。
 
 检查：`git grep -nIiE 'handoff|交接' -- src prompts web/src pi-extension scripts` 无输出；`git grep -lIiE 'handoff|交接' -- tests` 只有 `tests/cli_lint.rs`（残留 `handoffs/` 目录被忽略的用例）。
+
+### 4.23 Term：网页查看终端（M0 快照 + M1 实时只读）
+
+依据：DESIGN 第 12、13、19 条（用户 2026-11-27 拍板选项，选型报告在 `crew-rs-runs/term-deps/report.md`）。三档拆开做：M0 只读快照、M1 实时只读画面、M2 用户点击确认后接管输入。**本期只做 M0 + M1**，M2 只留挂载点。
+
+接口（都是网页专用，没有对应的 CLI 命令）：
+
+```text
+GET /api/terminals/<address>/screen   → {complete, how, text}      # = hc read --json
+GET /api/terminals/<address>/ws       → 101 Switching Protocols    # WebSocket，只服务端→客户端
+```
+
+1. 地址里可能有 `/`（远端终端 `wsl/t67`），路由按前缀 `/api/terminals/` 切、再按最后一段认子路径（`src/serve/term.rs` 的 `split`）。未知子路径 404，已知子路径的非 GET 405（先过 §4.7 的写请求校验，和其它路径一致）。
+2. `/screen` 就是 `hc read <addr> --json`（`src/hc/read.rs`），字段原样透出。hc 把错误当 JSON 打到 **stdout** 并 exit 3，这里读它并映射：`kind = not_found` → 404，其它 → 502，hint 用 hc 给的。
+3. `/ws` 先过 `serve::guard`，另有两条更严的校验：缺 `Origin` 403、`Origin` 不等于 `http://<Host>` 403（浏览器握手必带 Origin）；token **只认 cookie**，`?token=` 能过 guard 也不接受，token 不进 WS URL（DESIGN 第 13 条）。`Sec-WebSocket-Version` 必须是 13，缺 `Sec-WebSocket-Key` 400。
+4. 握手与帧编解码在 `src/serve/ws.rs`（RFC 6455 子集：只发文本/二进制/关闭/ping，服务端不加掩码），SHA-1 用 `sha1_smol`，base64 12 行手写。验收用 RFC 6455 §1.3 的向量：`dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`。
+5. 画面来源是 `hc connect` 的 framed 模式（`src/hc/stream.rs`）：hello 带 `framed: true`，之后 `terminal.attach{observe: true, history: 0}`；帧 = `[channel u32 LE][kind u8][len u32 LE][payload]`，kind 0 数据、1 流控回执、2 关闭。`observe: true` 不改尺寸、不抢输入，回复里的 `terminal.cols/rows` 是终端自己的尺寸，前端按它建网格。
+6. 接管过的连接不占 HTTP 线程：`Request::upgrade` 之后由 `crew-term` 线程搬字节，主循环继续收请求。流控由服务端做——每写进 socket 一段就回一个 CREDIT（socket 写是阻塞的，慢客户端自然把 hc 压住）；客户端安静 20 秒发一次 ping，写失败就是客户端没了。这是 M1 的形态，不改 tiny_http 的单线程模型。
+7. **M2 挂载点**：`src/serve/term.rs` 的 `pump()` 注释。接管输入要同时读客户端帧，而 `Request::upgrade` 只给一个 ReadWrite 流、拆不成两半，到时改成「读客户端帧的线程 + 读 hc 帧的线程」或把流包进 Mutex；协议上还要把 attach 的 `observe` 换成 false。本期不实现，`POST …/claim` 也不存在。
+8. 前端：`web/src/term/TerminalView.tsx`（xterm + WS，`scrollback: 0` 让行数等于终端行数）、`web/src/term/noncePatch.ts`（`@xterm` 会插无 nonce 的 `<style>`，终端页挂载期间给 `document.createElement` 补 nonce、卸载还原，引用计数防严格模式双重挂载；CSP 指令集不变）、路由 `#term/<地址>`（`web/src/hooks.ts`），入口是左栏实例行的「▤」。实时画面断掉后退回 `/screen` 的快照。
+9. 主 crate 仍然没有异步运行时：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
+
+验收：`tests/serve_term.rs`（快照、非 GET 405、未知地址 404 带 hint、远端地址、四种握手拒绝路径、握手 + 转发 + 流控回执）；单测 `src/serve/ws.rs::tests::accept_key_matches_the_rfc_example`、`src/hc/stream.rs::tests::read_frame_round_trips_every_kind`、`src/serve/term.rs::tests::split_keeps_remote_addresses_whole`；前端 `web/src/term/size.test.ts`。假 hc 的 `connect` 支持 framed 模式、`read` 分支在 `tests/fixtures/fake_hc.rs`。
 
 ## 5. 测试策略
 
