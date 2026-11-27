@@ -1,4 +1,5 @@
-//! 架构规则检查（PLAN §1）：AGENTS.md「目录归属」的唯一出口规则、模块层号与无环、内联测试行数。
+//! 架构规则检查（PLAN §1）：AGENTS.md「目录归属」的唯一出口规则、模块层号与无环、内联测试行数、
+//! PLAN 里写明的验收测试名确实存在。
 //!
 //! 只看生产代码：每个文件在第一个内联测试模块 `#[cfg(test)] mod tests {` 处截断；外置的
 //! `#[cfg(test)] mod tests;` 声明不截断（测试代码在 `tests.rs` 里，本文件其余部分仍是生产代码），
@@ -535,6 +536,102 @@ fn oversized_inline_tests(sources: &[Source]) -> Vec<String> {
         .collect()
 }
 
+/// PLAN 里写的验收测试名对不上代码时报告它（`docs/PLAN.md:行: 名字`）。
+///
+/// 只认「反引号包着、至少两段、最后一段至少有 3 个下划线」的标识符：一段的（例如
+/// `unknown_name_exits_1_with_hint`）在文档里当示例用，不一定是 PLAN 承诺的测试名；
+/// 带 `::` 前缀的才算「某文件某模块里的那个测试」。AGENTS.md 要求测试名与 PLAN 一致，
+/// 这条规则让漂移在 `cargo test` 里失败，而不是靠读文档发现。
+fn plan_test_name_violations(plan: &str, files: &[(String, String)]) -> Vec<String> {
+    let modules: Vec<(Vec<&str>, &str)> = files
+        .iter()
+        .map(|(rel, text)| (rust_module_path(rel), text.as_str()))
+        .collect();
+    let mut found = Vec::new();
+    for (line, name) in backticked_idents(plan) {
+        let mut parts: Vec<&str> = name.split("::").collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let Some(fn_name) = parts.pop() else {
+            continue;
+        };
+        if fn_name.matches('_').count() < 3 {
+            continue;
+        }
+        // 外置测试文件可以写成 `tests/cli_run.rs::…`：前缀里的 `.rs` 去掉再比。
+        let prefix: Vec<&str> = parts
+            .iter()
+            .map(|part| part.strip_suffix(".rs").unwrap_or(part))
+            .collect();
+        // 内联测试模块里的测试，模块路径要多一段 `tests`；外置文件（`tests.rs`）已经带着。
+        let hit = modules.iter().any(|(path, text)| {
+            if !has_fn(text, fn_name) {
+                return false;
+            }
+            let mut with_tests = path.clone();
+            with_tests.push("tests");
+            suffix(path, &prefix) || suffix(&with_tests, &prefix)
+        });
+        if !hit {
+            found.push(format!("docs/PLAN.md:{line}: {name}"));
+        }
+    }
+    found
+}
+
+/// 反引号里只有一个标识符的，`(行号, 标识符)`。
+fn backticked_idents(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut line = 1;
+    let mut rest = text;
+    while let Some(at) = rest.find('`') {
+        line += rest[..at].matches('\n').count();
+        let after = &rest[at + 1..];
+        let Some(end) = after.find('`') else {
+            break;
+        };
+        let inside = &after[..end];
+        if is_ident_path(inside) {
+            out.push((line, inside.to_owned()));
+        }
+        line += inside.matches('\n').count();
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// `a::b_c`、`a::b::c` 这样的路径；`b"x"`、`a b` 不算。
+fn is_ident_path(s: &str) -> bool {
+    !s.is_empty()
+        && s.split("::").all(|part| {
+            !part.is_empty()
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !part.starts_with(|c: char| c.is_ascii_digit())
+        })
+}
+
+/// 相对仓库根的 `.rs` 路径 → 模块路径（`src/a/b/tests.rs` → `["a","b","tests"]`）。
+fn rust_module_path(rel: &str) -> Vec<&str> {
+    let rel = rel.strip_prefix("src/").unwrap_or(rel);
+    let rel = rel.strip_suffix("/mod.rs").unwrap_or(rel);
+    let rel = rel.strip_suffix(".rs").unwrap_or(rel);
+    rel.split('/').collect()
+}
+
+/// `path` 以 `prefix` 结尾。
+fn suffix(path: &[&str], prefix: &[&str]) -> bool {
+    path.len() >= prefix.len() && &path[path.len() - prefix.len()..] == prefix
+}
+
+fn has_fn(text: &str, name: &str) -> bool {
+    text.match_indices("fn ").any(|(at, _)| {
+        let rest = text[at + 3..].trim_start();
+        rest.strip_prefix(name)
+            .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
 /// 汉字（含扩展 A、兼容区）或中文标点、全角符号。
 fn has_han(s: &str) -> bool {
     s.chars().any(|ch| {
@@ -989,6 +1086,59 @@ fn literal_scanner_skips_comments_attributes_and_lifetimes() {
             (7, "、".to_owned()),
             (8, r#"\"转义\" 英文"#.to_owned()),
         ]
+    );
+}
+
+#[test]
+fn plan_test_names_exist_in_code() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plan = std::fs::read_to_string(root.join("docs/PLAN.md")).unwrap();
+    let mut files = Vec::new();
+    for dir in ["src", "tests", "desktop"] {
+        let mut paths = Vec::new();
+        collect(&root.join(dir), &mut paths);
+        for p in paths {
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            files.push((rel, std::fs::read_to_string(&p).unwrap()));
+        }
+    }
+    let found = plan_test_name_violations(&plan, &files);
+    assert!(
+        found.is_empty(),
+        "PLAN 里写的测试名在代码里找不到（改名后同步改 PLAN，或删掉这条）：\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn plan_test_names_skip_examples_and_accept_files() {
+    let files = [
+        (
+            "src/config/mcp/tests.rs".to_owned(),
+            "fn private_first_then_pool() {}\n".to_owned(),
+        ),
+        (
+            "tests/cli_run.rs".to_owned(),
+            "fn unknown_mcp_refused_no_hc_call() {}\n".to_owned(),
+        ),
+        (
+            "src/agent/pi.rs".to_owned(),
+            "fn extension_file_registers_crew_then_extra_servers() {}\n".to_owned(),
+        ),
+    ];
+    let plan = "一段：`unknown_name_exits_1_with_hint` 是示例，不查。\n\
+                模块：`config::mcp::tests::private_first_then_pool`。\n\
+                集成：`cli_run::unknown_mcp_refused_no_hc_call`。\n\
+                带文件：`tests/cli_run.rs::unknown_mcp_refused_no_hc_call`。\n\
+                内联：`agent::pi::tests::extension_file_registers_crew_then_extra_servers`。\n\
+                漂移：`config::mcp::tests::gone_after_rename_check`。\n";
+    assert_eq!(
+        plan_test_name_violations(plan, &files),
+        ["docs/PLAN.md:6: config::mcp::tests::gone_after_rename_check"]
     );
 }
 

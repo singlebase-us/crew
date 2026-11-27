@@ -110,7 +110,7 @@ bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 - **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建为 `target/debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `\nhint: `）、`--json` 的结构（如果该命令支持）。
-- 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致。
+- 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致；PLAN 里写成 `模块::tests::名字` 的名字由 `arch_tests::plan_test_names_exist_in_code` 检查，改名要同步改 PLAN。
 - 联调脚本必须使用自己的 `HC_SESSION` 和临时 XDG 目录，只清理自己启动的终端；不得 `hc server stop`，不得改 pi、claude、codex 的用户配置。
 
 ## 文档
