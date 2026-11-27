@@ -147,12 +147,9 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 协作图入口 / 页面 | `--selector '#flow-link'`（顶栏）→ 页面根 `#flow`（`location.hash` 是 `#flow`） |
 | 协作图节点 | `#flow .node[data-address="t14m"]`（React Flow 自绘节点，是 `div`，点它本身即可，不必再指定文字）；员工节点另带 `data-staff`，都带归一后的 `data-status`；点或聚焦后回车跳 `#staff/<员工名>`，`data-kind="root"` 的组头不跳 |
 | 高亮路径 | `.node.lit`、`.edge.lit`（working 员工到根） |
-| 连线 | `.edge[data-from][data-to]`；`data-kind="parent"` 是父子边，`"message"` 是消息连线（FL2，带 `data-age`）；消息线只在悬停 / 聚焦节点或「全部」模式时画出 |
-| 消息线开关 | `#flow-msg-mode button[data-mode="off"]` / `["hover"]`（默认）/ `["all"]`，当前的带 `aria-pressed="true"`；选择存在 `localStorage["crew.flow.messages"]` |
-| 消息列表（不画模式） | `--selector '#flow-msg-list li[data-from][data-to]'`：`data-mode="off"` 时图下方列出全部消息 |
+| 连线 | `.edge[data-from][data-to]`；`data-kind="parent"` 是父子边（消息连线与活动日志已在 2026-11-27 删除，PLAN §4.17） |
 | 布局切换 | `#flow-layout button[data-layout="tree"]` / `[data-layout="stages"]`，当前的带 `aria-pressed="true"` |
-| 活动日志 | `#flow-log .entry`（FL2 之前为空；停靠栏收起或不在「活动」页时 `#flow-log` 带 `hidden`，条目仍在） |
-| 停靠栏 | `.flow-dock .dock-tab[data-tab="log"\|"others"]`、`.flow-dock .dock-toggle`（`aria-expanded`）；状态存在 `localStorage["crew.flow.dock.open"]`、`["crew.flow.dock.tab"]` |
+| 停靠栏 | `.flow-dock .dock-toggle`（`aria-expanded`）、`#flow-dock-others`（标题与计数）、`#flow-others`（收起时带 `hidden`）；展开状态存在 `localStorage["crew.flow.dock.open"]` |
 | 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |
 

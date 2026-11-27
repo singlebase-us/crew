@@ -202,7 +202,7 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - 记忆：DESIGN 第 8、9、22 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。
 - 会话只读与 `role`：DESIGN 第 22 条；`src/staff/session.rs`、`src/hc/caller.rs`、`src/cli/session.rs`；测试 `cli_session::*`、`staff::session::tests::*`、`hc::caller::tests::*`。
 - revive：PLAN §4.15；`src/launch/revive.rs`；`tests/cli_revive.rs` 全部测试（如 `revive_claude_and_codex_resume_args`、`missing_session_file_exits_1_with_hint`）。
-- 协作图：DESIGN 第 20 条、PLAN §4.17；`src/agent/transcript/{pi,codex}.rs` 的 `KNOWN_VERSIONS`；判断式在 `src/flow/reader.rs`（`check.changed = (bad_rows >= 10 && bad_rows * 5 >= rows) || (known_format == Some(false) && missing_rows > 0)`）；测试 `flow::tests::format_changed_threshold`、`serve_flow::flow_format_changed_reports_missing_fields`；前端文字在 `web/src/flow/view/FlowCanvas.tsx`。
+- 协作图：DESIGN 第 20 条、PLAN §4.16；`src/flow/nodes.rs`（`node_set`）、`src/flow/graph.rs`（label 缓存、`others` 里标「非 crew 启动」）；测试 `flow::tests::*`、`serve_flow::*`；前端文字在 `web/src/flow/view/*`。不读 agent 的会话文件（PLAN §4.17 已删除）。
 - 平台：DESIGN 第 14、16、17 条；PLAN §3.6、§4.11；`src/launch/cmdline.rs` 的 `WINDOWS_CMDLINE_BUDGET`、`check_cmdline_budget`；`src/agent/binary.rs` 的 `windows_lookup`、`script_refused`；测试 `launch::cmdline::tests::windows_cmdline_budget_refuses_with_hint`、`launch::cmdline::tests::no_budget_check_on_linux`、`agent::tests::windows_lookup_takes_exe_refuses_cmd`。
 - 命令行可见：DESIGN「以后再说」、PLAN §4.11 风险。信任确认：`skills/teamup/SKILL.md`「派活之后」一节。
 </details>

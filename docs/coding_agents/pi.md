@@ -113,7 +113,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- `src/agent/session.rs` 的 `session_file`、`src/agent/binary.rs` 的 `windows_lookup`、`script_refused`；`src/agent/transcript/pi.rs` 的 `KNOWN_VERSIONS`；DESIGN「以后再说」。
+- `src/agent/session.rs` 的 `session_file`、`src/agent/binary.rs` 的 `windows_lookup`、`script_refused`；DESIGN「以后再说」。
 </details>
 
 ## 注意事项

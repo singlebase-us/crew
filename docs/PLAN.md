@@ -39,10 +39,10 @@ src/
   staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
   report.rs          L1  成员报告首部（结论、未验证项）的解析与验收门禁规则（§4.18）
-  agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、transcript/
+  agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、会话定位
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
-  flow/              L3  协作图与动态（§4.16–§4.17）
+  flow/              L3  协作图（§4.16）
   manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、归档），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
   view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）
@@ -108,10 +108,10 @@ scripts/
 | `vite` 8.3.8（MIT，打包器是 `rolldown`）、`@vitejs/plugin-react` 6.3.0（MIT） | 新增 | 两个入口（`web/`、`desktop/ui/`）的构建与 dev server：`/api` 代理到正在运行的 `crew serve`（§4.14），JSX、TS、CSS 一并处理。产物固定文件名、不拆 chunk，供 `include_str!` 嵌入 | 手写 esbuild 脚本：HTML 注入、CSS 提取、dev server 都要自己补，没有 HMR；webpack：配置重、构建慢；Rollup 直连：dev server 和 JSX 还要再接两层 |
 | `typescript` 7.0.2（Apache-2.0）、`@types/react` 19.3.0、`@types/react-dom` 19.3.0 | 新增 | `tsc --noEmit` 严格模式检查（`make web-check`、`make check`）。`/api/*` 的响应类型是三个前端并行开发时的契约：谁改了字段，别人的 `tsc` 立刻报错 | 纯 JS + JSDoc：接口类型写不全，改字段名和可选性时不会报错；flow：生态已停 |
 | CodeMirror 6：`@codemirror/state` 6.7.6、`view` 6.43.15、`commands` 6.11.1、`language` 6.13.1、`lang-markdown` 6.5.2，`@lezer/markdown` 1.8.1、`@lezer/highlight` 1.2.5、`@lezer/common` 1.5.6（MIT） | 已有，**改为 npm 依赖**（§4.9；原来由 `scripts/vendor-codemirror.sh` 生成 IIFE 单文件，现在随 `app.js` 一起打包） | 网页里 PROFILE.md 的「实时预览」编辑（类 Obsidian：直接在预览上改）。CM6 的文档就是 Markdown 源码本身，实时预览只是叠在源码上的装饰（隐藏标记、部件），保存的永远是源码，能做到字节级保真；Obsidian 的编辑器也是这么做的。只打包上面这些包，不用 `codemirror` 元包；不调用 `markdown()`（它会把 `lang-html` / `lang-css` / `lang-javascript` 一起拉进来，多约 150 KB），改用 `markdownLanguage` 的解析器自己组装。这些包由 Vite 打进 `web/dist/app.js`（单 chunk），不再单独 vendoring | 手写 `contenteditable`：光标、IME、撤销都要自己做，容易出错；ProseMirror / Milkdown / Toast UI 这类所见即所得：内部是文档树，保存时重新生成 Markdown，会改动用户没碰过的格式，破坏字节级保真，冲突差异也会失真；CDN：CSP（`default-src 'self'`）和离线使用都不允许；`codemirror` 元包：带自动补全、lint、搜索等用不到的东西 |
-| `@xyflow/react` 13.0.3（MIT；传递依赖 `@xyflow/system`、`zustand`、`classcat`、`d3-zoom` / `d3-drag` / `d3-selection` 等，均为 MIT 或 ISC） | 新增（§4.16 FL3，用户 2026-11-25 拍板） | 协作图的画布：缩放 / 平移、节点端口（`Handle`）、正交折线边（`smoothstep`）、边标签（`EdgeLabelRenderer`）、节点可 Tab 聚焦。原来自绘 SVG 的 `FlowCanvas.tsx` 有 749 行，布局与走线没有测试覆盖，父子线和消息线混在一起，用户反馈「太乱」。上游修过严格 CSP 下的内联样式问题（PR #5151 / #5271），节点定位走 React `style`（CSSOM，CSP 不拦），不注入 `<style>`；调研实测 `default-src 'self'` 下 0 违规（`crew-rs-runs/flow-lib/artifacts/csp-results.json`）。只 import `dist/base.css`（结构样式），颜色在 `app.css` 用 `--xy-*` 覆盖成主题 token。代价：`app.js` 约 +86 KB gzip | 继续自绘 SVG：缩放、平移、键盘、标签避让都要自己补，等于重写一个小号 react-flow；`@antv/g6`：+421 KB，源码用 `innerHTML` 注入 `<style>`；`@antv/x6`：实测 2 条 CSP 违规；`cytoscape`：实测注入 `<style>`，被拦后容器退化；`mermaid`：实测 64 条违规、+1.5 MB |
+| `@xyflow/react` 13.0.3（MIT；传递依赖 `@xyflow/system`、`zustand`、`classcat`、`d3-zoom` / `d3-drag` / `d3-selection` 等，均为 MIT 或 ISC） | 新增（§4.16 FL3，用户 2026-11-25 拍板） | 协作图的画布：缩放 / 平移、节点端口（`Handle`）、正交折线边（`smoothstep`）、节点可 Tab 聚焦。原来自绘 SVG 的 `FlowCanvas.tsx` 有 749 行，布局与走线没有测试覆盖，用户反馈「太乱」。上游修过严格 CSP 下的内联样式问题（PR #5151 / #5271），节点定位走 React `style`（CSSOM，CSP 不拦），不注入 `<style>`；调研实测 `default-src 'self'` 下 0 违规（`crew-rs-runs/flow-lib/artifacts/csp-results.json`）。只 import `dist/base.css`（结构样式），颜色在 `app.css` 用 `--xy-*` 覆盖成主题 token。代价：`app.js` 约 +86 KB gzip | 继续自绘 SVG：缩放、平移、键盘、标签避让都要自己补，等于重写一个小号 react-flow；`@antv/g6`：+421 KB，源码用 `innerHTML` 注入 `<style>`；`@antv/x6`：实测 2 条 CSP 违规；`cytoscape`：实测注入 `<style>`，被拦后容器退化；`mermaid`：实测 64 条违规、+1.5 MB |
 | `@dagrejs/dagre` 3.1.4（MIT；传递依赖 `@dagrejs/graphlib` 4.0.8，MIT） | 新增（§4.16 FL3） | 分层布局：「树」「阶段」两种都由它摆坐标。纯计算、不碰 DOM，`node --test` 直接测；约 +17 KB gzip。只在 `web/src/flow/model.ts` 的 `layoutFlow()` 里调用，换布局库只改这一个函数 | `elkjs`：EPL-2.0（弱 copyleft）且约 450 KB gzip，它的端口约束与绕障走线本图用不上；`d3-dag`：MIT、+30 KB，20 节点规模下分层质量看不出优势，留作备选；libavoid（绕障走线）：LGPL，且要单独的 wasm 资产，破坏单 chunk 嵌入；继续用从 agent-flow 移植的 `shapes.ts`：没有交叉最小化，40+ 节点时边交叉多 |
 
-协作图（§4.16、§4.17）的画布用 `@xyflow/react`、布局用 `@dagrejs/dagre`（见上表，2026-11-25 起；此前是自绘 SVG + 从 agent-flow 移植的 `web/src/flow/ported/`，已随换库删除）。不新增 crate：会话 JSON 用已有的 `serde_json`，shell 切词手写（理由见 §4.17）。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
+协作图（§4.16）的画布用 `@xyflow/react`、布局用 `@dagrejs/dagre`（见上表，2026-11-25 起；此前是自绘 SVG + 从 agent-flow 移植的 `web/src/flow/ported/`，已随换库删除）。接口 JSON 用已有的 `serde_json`。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
 
 **前端构建规则**（§4.14 有完整流程）：
 
@@ -659,11 +659,11 @@ Windows 或 WSL 重启会结束 hc core 下的全部进程，终端变成 `reaso
 
 ### 4.16 FL1：协作图第一期（专用接口 `/api/flow/graph` + 页面）
 
-网页里看「谁派给谁、谁在干活」（DESIGN 第 20 条）。节点字段由一个专用接口一次给齐，不逐个请求 `/api/staff/<name>`，也不改 `crew staff --json`。graph 与 activity（§4.17）是两个同族接口：成本不同、失败互不牵连；节点集合由同一个函数 `flow::node_set` 算出，地址可以直接对上。分工、移植代码的历史与当时的测试名清单见 `docs/history/FL1.md`。
+网页里看「谁派给谁、谁在干活」（DESIGN 第 20 条）。节点字段由一个专用接口一次给齐，不逐个请求 `/api/staff/<name>`，也不改 `crew staff --json`。节点集合由 `flow::node_set` 从 `/api/instances` 的树算出。分工、移植代码的历史与当时的测试名清单见 `docs/history/FL1.md`。
 
 #### 接口：`GET /api/flow/graph`
 
-FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre 并加消息线开关。无参数，先过 `serve::guard`。网页专用，没有对应的 CLI 命令；结构变化按接口变更处理。
+FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre。无参数，先过 `serve::guard`。网页专用，没有对应的 CLI 命令；结构变化按接口变更处理。
 
 ```json
 {
@@ -696,10 +696,10 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre 
 
 - 路由 `#flow`，顶栏有入口。只在 `#flow` 页且 `document.visibilityState = "visible"` 时每 3 秒请求一次，请求在途时跳过下一次。
 - 节点是 `nodes` 的每一项；`others` 列在图下方的停靠栏（`#flow-others`），不进图。点 `staff` 节点跳到 `#staff/<staff>`；根节点悬停显示 `where` 和地址。
-- **布局**（纯计算，同样的输入得到同样的输出）：`@dagrejs/dagre` 摆坐标，唯一调用点是 `web/src/flow/model.ts` 的 `layoutFlow()`。**树**：从左到右分层，只按父子边排层。**阶段**：每个团队（根下面的一棵子树）是一条泳道，同一团队内的消息连线也作为排层约束，会成环的消息和经过根或跨团队的消息不算。父子线沿 dagre 的拐点走正交折线（`treeRoute()`），不穿过中间列的节点。布局选择存 `localStorage` 键 `crew.flow.layout`（`tree` / `stages`，默认树）。
+- **布局**（纯计算，同样的输入得到同样的输出）：`@dagrejs/dagre` 摆坐标，唯一调用点是 `web/src/flow/model.ts` 的 `layoutFlow()`。**树**：从左到右分层，只按父子边排层。**阶段**：每个团队（根下面的一棵子树）是一条泳道。父子线沿 dagre 的拐点走正交折线（`treeRoute()`），不穿过中间列的节点。布局选择存 `localStorage` 键 `crew.flow.layout`（`tree` / `stages`，默认树）。
 - **高亮**：从 `status = working` 的节点所在的根到它自己的整条父链加 `lit` 类；多个节点在工作时取并集。
-- **消息线**（FL3）：三态开关 `#flow-msg-mode`：「不画」「悬停时」（默认）「全部」，存 `localStorage` 键 `crew.flow.messages`。悬停或聚焦一个节点时，它和一跳邻居保持不透明，其余变淡。消息线是曲线，线宽 `min(1 + log2(次数) × 0.9, 4)`，颜色按新旧，带箭头和 `×N` 胶囊；画哪些线由 `messageEdges(flow, focus, mode)` 决定，胶囊位置由 `placePills()` 统一算。「不画」模式下图下方列出全部消息（`#flow-msg-list`）。节点可 Tab 聚焦，`aria-label` 带消息摘要；`prefers-reduced-motion: reduce` 时去掉过渡。
-- 活动日志与其他终端收在图下方默认收起的停靠栏；全屏只在页面内用 fixed 铺满视口，不用 Fullscreen API。
+- 节点可 Tab 聚焦；`prefers-reduced-motion: reduce` 时去掉过渡。
+- 其他终端收在图下方默认收起的停靠栏（`#flow-others`），收起时标题带计数和「非 crew 启动」的 `▲ n`；全屏只在页面内用 fixed 铺满视口，不用 Fullscreen API。
 
 #### 前端代码结构
 
@@ -713,68 +713,13 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre 
 
 员工一律经 `crew run` 上岗（重启后用 `crew revive`），不用 `hc run` 直接起 pi / claude / codex；`hc run --bg` 只用于非 agent 的后台命令。这条写在 `prompts/protocol.md`、`prompts/profile.md` 和 `skills/teamup/SKILL.md` 里。
 
-验收：`tests/serve_flow.rs`、`src/flow/tests.rs`、`web/src/flow/*.test.ts`（`make web-test`）、`tests/web_bundle.rs`；稳定句柄（`#flow`、`#flow .node[data-address]`、`.node.lit`、`#flow-layout`、`#flow-msg-mode`、`#flow-others` 等）在 `.claude/skills/verify-crew/SKILL.md`。已知误报：用户在某个节点的子终端里前台运行 `crew run <staff>` 时没有 crew label，会被标成「非 crew 启动」。
+验收：`tests/serve_flow.rs`、`src/flow/tests.rs`、`web/src/flow/*.test.ts`（`make web-test`）、`tests/web_bundle.rs`；稳定句柄（`#flow`、`#flow .node[data-address]`、`.node.lit`、`#flow-layout`、`#flow-others` 等）在 `.claude/skills/verify-crew/SKILL.md`。已知误报：用户在某个节点的子终端里前台运行 `crew run <staff>` 时没有 crew label，会被标成「非 crew 启动」。
 
-### 4.17 FL2：`/api/flow/activity`（读 agent 会话文件）
+### 4.17 FL2：已删除（协作图不再读 agent 会话文件）
 
-DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪只存在 `crew serve` 进程内存里。分工、各格式的最小样例与当时的测试名清单见 `docs/history/FL2.md`。
+`/api/flow/activity`、消息连线与活动日志在 2026-11-27 按用户决定删除（DESIGN 第 20 条；此前的契约见 `docs/history/FL2.md`）：它要按三种私有格式解析会话文件，agent 一升级就失效，维护成本和误报都高，而图上的父子关系已经够用。本节号保留，其他文档里指向 §4.17 的地方表示「这项已不存在」。
 
-#### 接口
-
-`GET /api/flow/activity`，无参数，先过 `serve::guard`。节点集合与 `/api/flow/graph` 相同（`flow::node_set`）；每次返回完整快照。
-
-```json
-{
-  "generated_ms": 1764036000000,
-  "sessions": [
-    {"address": "t14m", "agent": "pi", "model": "claude-opus-5-5",
-     "session": {"match": "exact", "by": "label", "file": "/home/u/.pi/agent/sessions/--home-u-proj--/….jsonl"},
-     "parse": {"status": "ok", "format": "pi session v3", "read_bytes": 183204, "skipped_bytes": 0}}
-  ],
-  "edges": [
-    {"from": "t12j", "to": "t14m", "count": 3, "last_ms": 1764035990000, "seen_by": "sender"}
-  ],
-  "activity": [
-    {"address": "t14m", "ts_ms": 1764035995000, "kind": "tool", "tool": "edit", "hint": "DESIGN.md", "repeat": 3},
-    {"address": "t14m", "ts_ms": 1764035999000, "kind": "send", "to": "t12j", "to_address": "t12j"},
-    {"address": "t14m", "ts_ms": 1764035000000, "kind": "recv", "from": "t12j"}
-  ]
-}
-```
-
-- **`sessions`**：每个节点一条。`model` 是会话里最后一次出现的模型（前端优先显示它，`null` 时退回 graph 的 profile 模型）。`session.match`：`exact`、`guess`（界面标 `≈`）、`none`；`by`：`label`、`codex_window`、`cwd`。`parse.status`：`ok`；`format_changed`（带 `format`、最多 5 条 `missing`、`bad_rows`、`rows`）；`not_located`（带 `hint`）；`unsupported`（不是 pi、claude、codex）；`error`（带 `error`、`hint`）。一个节点出错不影响其他节点，响应仍是 200。
-- **`edges`**：一个方向一条，两端都是节点地址才成边。**同一条消息不重复计数**：发送方会话 `ok` 时只用发送方的 `send`（`seen_by: "sender"`），否则用接收方的 `recv`。
-- **`activity`**：按时间倒序，全局最多 200 条、每个节点最多 50 条；同一节点连续的同一 `(kind, tool, hint)` 折叠成一条并用 `repeat` 计数。`send.to` 是命令里的原文，`to_address` 是解析后的本机地址（解析不了或远端为 `null`）。`recv.from` 取 `<hc from="…">` 引号里的第一个词。
-- hc 调用失败时返回 502。
-
-**前端**：连线一律画出；按 `last_ms` 分三档（90 秒内高亮、10 分钟内正常、更早淡化，常量在 `web/src/flow/model.ts`）；线上只显示次数，说明里明示「最近」（重启后只从尾部重读，次数不是全量）。`format_changed` 的节点标「⚠ 格式已变化」，`not_located` 标「未定位」。收到 404 时不画连线和日志，图下方显示「消息连线未启用」。
-
-#### 定位顺序
-
-会话目录同 §4.15 的表（原生 Windows 接在 `%USERPROFILE%` 下，未实测）；不支持目录覆盖变量。
-
-1. `hc get` 里有 label `crew.session`，其次 argv 里的会话参数 → 按 ID 找文件，`exact, by = label`。
-2. codex 且没有 label → 按 cwd 加创建时间窗 [−5 s, +10 min] 找，窗内唯一 → `exact, by = codex_window`。
-3. 其余 → 在该 agent 的会话目录里找 mtime ≥ 终端 `created_ms − 5 s`、文件里的 cwd 等于终端 cwd 的文件；**恰好一个候选，且该 cwd 下只有一个同 agent 的 live 终端**时采用，`guess, by = cwd`；否则 `none`。每个文件最多读 64 KiB 找 cwd。
-4. 定位结果按地址缓存；`none` 每 60 秒重试一次。
-
-#### 解析
-
-- 各格式的字段名只在 `src/agent/transcript/{pi,claude,codex}.rs`，一行文本进、一个事件出（`Send`、`Recv`、`Tool`、`Model`、`Meta`、`Skip`、`Bad`），不做 IO。实测时的格式：pi 会话 v3、claude 2.1.329、codex 0.169.0。
-- 只认「agent 自己发出的工具调用」和「用户角色收到的消息」，各格式里的重复副本（工具输出、请求副本、队列记录、补丁原文）不算，否则一条消息会算两次。
-- **`hc send` 目标解析**（三种格式共用）：命令按 shell 规则切词并按 `&&`、`;`、`|`、换行分段，每段里第一个词的文件名是 `hc`、第二个词是 `send` 的，跳过选项（`--if`、`--timeout` 带一个值），第一个位置参数就是目标；一条命令里有几次就算几次，不管执行成功没有。
-- **提示（hint）**：文件类工具只取文件名；shell 类取命令第一行的前 48 个字符；命令含 `hc send` 时只记 send；提示过 `secrets::scan`，命中就置空。消息、提示词、思考、工具输出的正文不进内存。
-- **格式变化的判定**：一次读取里缺必要字段的行 ≥ 10 且占本次行数 ≥ 20%，或第一行的版本不在已知列表里且同时有缺字段的行。
-
-#### 性能上限
-
-- 前端只在 `#flow` 页可见时每 5 秒请求一次；后端不起后台线程。
-- 每个文件**第一次**只读尾部 2 MiB（`skipped_bytes` 报跳过了多少），之后从偏移读到文件尾；每个文件每次最多读 1 MiB，每次请求合计最多 8 MiB；一次追加超过 2 MiB 时跳到尾部。最后一行没有换行时不消费。文件变短或文件 ID 变了当作新文件。
-- 终端从 `hc ls` 里消失就删掉它的全部状态。状态放在 `Server` 的 `Mutex<flow::State>` 里，**不写任何文件**；进程重启后从尾部重来。
-
-检查：`git grep -nE '"(toolCall|tool_use|function_call|exec_command|queued_command)"' -- src/ ':!src/agent/'` 无输出；`git grep -nE 'fs::write|fsutil::' -- src/flow/ src/agent/transcript/` 无输出。
-
-验收：`tests/serve_flow.rs`（夹具 `tests/fixtures/sessions/`，正文字段放哨兵串，断言响应不回显正文、请求前后不写文件）；单元测试在 `src/agent/transcript/`、`src/flow/tests.rs`。风险：三种格式都是私有的，agent 升级后要由人看到「⚠ 格式已变化」再改解析；`hc send` 失败也会计一次。
+删掉的东西：`src/agent/transcript/`、`src/flow/{activity,reader,locate,resolve}.rs`、`src/serve/` 的活动接口、`web/src/flow/view/FlowLog.tsx` 与 `FlowMessages.tsx`、测试夹具 `tests/fixtures/sessions/`。`/api/flow/graph`（§4.16）不变。
 
 ### 4.18 RG：报告首部与验收门禁
 

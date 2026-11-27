@@ -1,19 +1,17 @@
-// layoutFlow()（dagre 适配器）的单元测试（PLAN §4.16 验收，FL3 起）。
+// layoutFlow()（dagre 适配器）的单元测试（PLAN §4.16 验收）。
 // 跑法：make web-test（node --experimental-strip-types --test 'web/src/flow/*.test.ts'）。
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { layoutFlow, treeRoute, type FlowMessage, type FlowNode, type Shape } from "./model.ts";
+import { layoutFlow, treeRoute, type FlowNode, type Shape } from "./model.ts";
 
 const SIZE = { W: 216, H: 46 };
 
 type N = Pick<FlowNode, "address" | "parent">;
 const n = (address: string, parent: string | null = null): N => ({ address, parent });
-const msg = (from: string, to: string): FlowMessage => ({ from, to, count: 1, lastMs: 0, age: "hot", seenBy: "sender" });
-
-// FlowGraph 的其余字段布局用不到；这里只给 nodes 和 messages。
-function lay(nodes: N[], layout: "tree" | "stages", messages: FlowMessage[] = []): Shape {
-  return layoutFlow({ nodes: nodes as FlowNode[], messages }, layout, SIZE);
+// FlowGraph 的其余字段布局用不到；这里只给 nodes。
+function lay(nodes: N[], layout: "tree" | "stages"): Shape {
+  return layoutFlow({ nodes: nodes as FlowNode[] }, layout, SIZE);
 }
 
 function at(shape: Shape, key: string): { x: number; y: number } {
@@ -73,8 +71,8 @@ test("tree_same_input_same_output", () => {
   assert.deepEqual([...a.pos], [...b.pos]);
   assert.equal(a.width, b.width);
   assert.equal(a.height, b.height);
-  const s1 = lay(TEAM, "stages", [msg("a1", "a2")]);
-  const s2 = lay(TEAM, "stages", [msg("a1", "a2")]);
+  const s1 = lay(TEAM, "stages");
+  const s2 = lay(TEAM, "stages");
   assert.deepEqual([...s1.pos], [...s2.pos]);
   assert.deepEqual(s1.lanes, s2.lanes);
 });
@@ -113,41 +111,9 @@ test("stages_lane_contains_its_members", () => {
   }
 });
 
-test("stages_message_puts_receiver_right_of_sender", () => {
-  const plain = lay(TEAM, "stages");
-  assert.equal(at(plain, "a1").x, at(plain, "a2").x, "没有消息时同层成员同列");
-  const shape = lay(TEAM, "stages", [msg("a1", "a2")]);
-  assert.ok(at(shape, "a1").x + SIZE.W < at(shape, "a2").x, "a2 收到 a1 的消息，排在右边");
-  // 经过根的消息、跨团队的消息都不算步骤：泳道仍从同一列开始。
-  const viaRoot = lay(TEAM, "stages", [msg("root", "a1"), msg("a2", "root")]);
-  assert.equal(at(viaRoot, "a1").x, at(viaRoot, "a2").x);
-  const cross = lay(TEAM, "stages", [msg("a2", "b"), msg("a1", "b1")]);
-  assert.equal(at(cross, "a").x, at(cross, "b").x);
-  assert.equal(at(cross, "a1").x, at(cross, "b1").x);
-});
-
-test("stages_back_message_is_not_a_step", () => {
-  // a1 → a2 → a1：第二条回头，成环，不推进列；子 → 父的消息同理。
-  const shape = lay(TEAM, "stages", [msg("a1", "a2"), msg("a2", "a1"), msg("a1", "a")]);
-  assert.ok(at(shape, "a1").x < at(shape, "a2").x);
-  assert.ok(at(shape, "a").x < at(shape, "a1").x);
-  const once = lay(TEAM, "stages", [msg("a1", "a2")]);
-  assert.deepEqual([...shape.pos], [...once.pos]);
-});
-
-function bigMessages(nodes: N[]): FlowMessage[] {
-  const messages: FlowMessage[] = [];
-  for (let i = 0; i < 60; i++) {
-    const a = (nodes[(i * 7) % 45] as N).address;
-    const b = (nodes[(i * 13 + 5) % 45] as N).address;
-    if (a !== b) messages.push(msg(a, b));
-  }
-  return messages;
-}
-
 test("stages_no_overlap_with_45_nodes", () => {
   const nodes = big();
-  const shape = lay(nodes, "stages", bigMessages(nodes));
+  const shape = lay(nodes, "stages");
   assertNoOverlap(shape, nodes.map((x) => x.address));
 });
 
@@ -173,10 +139,4 @@ function assertTreeLinesClear(shape: Shape, nodes: N[]): void {
 test("tree_lines_do_not_cross_nodes_with_45_nodes", () => {
   const nodes = big();
   assertTreeLinesClear(lay(nodes, "tree"), nodes);
-});
-
-test("stages_lines_do_not_cross_nodes_with_45_nodes", () => {
-  // 消息约束会把子节点推到很远的列，父子线要跨过中间几列。
-  const nodes = big();
-  assertTreeLinesClear(lay(nodes, "stages", bigMessages(nodes)), nodes);
 });

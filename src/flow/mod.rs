@@ -1,17 +1,11 @@
-//! 协作图（PLAN §4.16–§4.17）：`/api/flow/graph` 的组装。
+//! 协作图（PLAN §4.16）：`/api/flow/graph` 的组装。
 //!
 //! 纯组装，不调 hc：hc 的结果（`instances::with_tree` 的输出、`hc ls --json --all`、
-//! `hc get` 的 label）由 `serve` 传进来。节点集合只由 [`node_set`] 算出，
-//! `/api/flow/activity`（[`activity()`]）用同一个函数，两个接口的地址才能对上。
+//! `hc get` 的 label）由 `serve` 传进来。
 
-mod activity;
 mod graph;
-mod locate;
 mod nodes;
-mod reader;
-mod resolve;
 
-pub use activity::{ActivityInput, Limits, State, activity};
 pub use graph::{LabelCache, graph};
 pub use nodes::{NodeKind, NodeRef, node_set};
 

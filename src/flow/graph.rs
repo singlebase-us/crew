@@ -46,26 +46,6 @@ impl LabelCache {
         }
     }
 
-    /// 同 [`LabelCache::fill`]，另外也给在岗的根调：activity 要用根的 cwd 和创建时间猜会话
-    /// （PLAN §4.17 定位第 3 步）。
-    pub fn fill_present(
-        &mut self,
-        nodes: &[NodeRef],
-        mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
-    ) {
-        for node in nodes
-            .iter()
-            .filter(|n| n.kind == NodeKind::Staff || n.present == Some(true))
-        {
-            if self.map.contains_key(&node.address) {
-                continue;
-            }
-            if let Ok(info) = fetch(&node.address) {
-                self.map.insert(node.address.clone(), info);
-            }
-        }
-    }
-
     /// 删掉已经不在节点集合里的终端（从 `hc ls` 消失了）。
     pub fn retain(&mut self, nodes: &[NodeRef]) {
         let live: HashSet<&str> = nodes.iter().map(|n| n.address.as_str()).collect();

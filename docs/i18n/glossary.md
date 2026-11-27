@@ -26,8 +26,6 @@
 | 固定 skill | pinned skill | |
 | 协作图 | Team flow | 页面标题；与代码里的 `flow` 一致 |
 | 工作路径 | active path | 图上高亮的那串父/子边；图例与边的 aria 必须同一说法 |
-| 消息连线 | message links | |
-| 动态 / 活动日志 | activity log | |
 | 根终端 / 组头 | root terminal | |
 | 非 crew 启动 | not started by crew | |
 | 未定位 / ≈ 推测 | not located / ≈ guessed | |
