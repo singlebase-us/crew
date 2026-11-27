@@ -58,10 +58,27 @@ export interface InstancesProps {
   staffNames: string[];
   selected: string | null;
   onSelect: (name: string) => void;
+  /** 看这个终端的画面（PLAN §4.23）；非 crew 实例也能看，所以按地址传。 */
+  onTerminal: (address: string) => void;
 }
 
-export function InstancesPane({ instances, error, staffNames, selected, onSelect }: InstancesProps) {
+export function InstancesPane({ instances, error, staffNames, selected, onSelect, onTerminal }: InstancesProps) {
   const t = useT();
+  // 看屏幕的按钮：点行本身仍是「选中员工」，两者互不干扰。
+  const screenButton = (address: string) => (
+    <button
+      type="button"
+      className="inst-term"
+      title={t("Watch the screen")}
+      aria-label={t("Watch the screen")}
+      onClick={(event) => {
+        event.stopPropagation();
+        onTerminal(address);
+      }}
+    >
+      ▤
+    </button>
+  );
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
 
   const toggle = useCallback((key: string) => {
@@ -112,6 +129,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
         {lead}
         <span className={`st ${cls}`}>{glyph}</span>
         <span className="mono name">{terminal.name ?? terminal.address ?? "?"}</span>
+        {terminal.address ? screenButton(terminal.address) : null}
         <span className={`r st ${cls}`}>{terminal.status ?? terminal.state ?? ""}</span>
       </div>
     );
@@ -147,6 +165,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
             </span>
           ) : null}
           {open ? null : <span className="faint kids">{`+${countNodes(node.children)}`}</span>}
+          {screenButton(node.address)}
         </div>
         {open ? node.children.map((child) => renderNode(child, depth + 1)) : null}
       </div>

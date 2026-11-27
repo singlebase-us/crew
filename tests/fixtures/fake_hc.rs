@@ -14,10 +14,18 @@
 //!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回 `{}`；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
 //!   设了 `FAKE_HC_RUN_ERROR` 时改回 `{"error": <它的值>}`。
+//! - `read <addr> --json`（M0，PLAN §4.23）：输出 `FAKE_HC_READ_REPLY`，默认
+//!   `{"complete":true,"how":"screen","text":"$ fake screen\r\n"}`；设置了 `FAKE_HC_READ_ERROR`
+//!   时像真实 hc 一样把 `{"error":{…}}` 打到 **stdout** 并 exit 3。
+//! - `connect` 的 framed 模式：hello 带 `params.framed=true` 后，之后只按
+//!   `[channel u32 LE][kind u8][len u32 LE][payload]` 读帧；`terminal.attach` 回控制帧
+//!   `{"id":1,"result":{"channel":1,"terminal":{"cols":80,"rows":24}}}`（尺寸故意和请求的
+//!   120x30 不同，用来验证前端用的是 hc 报的尺寸），然后在新通道上发 `FAKE_HC_SCREEN` 的字节；
+//!   每收到一个 CREDIT 帧再发一次 `FAKE_HC_SCREEN2`（没设就不发）。
 //! - 其他子命令输出 `{}`。
 
 use std::ffi::OsString;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 
 fn main() {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -79,6 +87,23 @@ fn main() {
                 }
             }
         }
+        Some("read") => {
+            if let Some(error) = non_empty("FAKE_HC_READ_ERROR") {
+                // 真实 hc 把错误当 JSON 打到 stdout，退出码 3。
+                println!("{{\"error\":{}}}", error.to_string_lossy());
+                std::process::exit(3);
+            }
+            non_empty("FAKE_HC_READ_REPLY")
+                .map(|r| r.to_string_lossy().into_owned())
+                .unwrap_or_else(|| {
+                    serde_json::json!({
+                        "complete": true,
+                        "how": "screen",
+                        "text": "$ fake screen\r\n",
+                    })
+                    .to_string()
+                })
+        }
         _ => "{}".to_owned(),
     };
     println!("{reply}");
@@ -91,11 +116,31 @@ fn run_reply(name: &str) -> String {
     }
 }
 
-/// `hc connect`：一行一个请求，一行一个回复。
+/// `hc connect`：先一行 `hello`，之后看它要不要 framed 模式。
 fn connect(record: &mut Vec<u8>) {
     let stdin = std::io::stdin();
+    let mut input = std::io::BufReader::new(stdin.lock());
     let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
+    let mut line = String::new();
+    if input.read_line(&mut line).expect("读 stdin") == 0 {
+        return;
+    }
+    record.extend_from_slice(line.trim_end().as_bytes());
+    record.push(0);
+    let hello: serde_json::Value = serde_json::from_str(&line).expect("请求是 JSON");
+    let reply = serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": {}});
+    writeln!(out, "{reply}").expect("写 stdout");
+    out.flush().expect("写 stdout");
+    if hello["params"]["framed"].as_bool().unwrap_or(false) {
+        connect_framed(record, &mut input, &mut out);
+    } else {
+        connect_lines(record, &mut input, &mut out);
+    }
+}
+
+/// 行模式：一行一个请求，一行一个回复。
+fn connect_lines(record: &mut Vec<u8>, input: &mut impl BufRead, out: &mut impl Write) {
+    for line in input.lines() {
         let line = line.expect("读 stdin");
         record.extend_from_slice(line.as_bytes());
         record.push(0);
@@ -126,6 +171,89 @@ fn connect(record: &mut Vec<u8>) {
         writeln!(out, "{reply}").expect("写 stdout");
         out.flush().expect("写 stdout");
     }
+}
+
+/// framed 模式：`[channel u32 LE][kind u8][len u32 LE][payload]`。
+///
+/// 记日志时把控制帧的 JSON 原文记下来（测试要断言 attach 的参数），其他帧记成
+/// `kind=<n> channel=<c> len=<len>`，这样 CREDIT 往返也能断言。
+fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Write) {
+    /// 终端数据的通道；attach 回复里报给客户端的就是它。
+    const CHANNEL: u32 = 1;
+    const KIND_DATA: u8 = 0;
+    const KIND_CREDIT: u8 = 1;
+    const KIND_CLOSE: u8 = 2;
+
+    let mut queued: Option<Vec<u8>> =
+        non_empty("FAKE_HC_SCREEN2").map(|v| v.to_string_lossy().into_owned().into_bytes());
+    loop {
+        let Some((channel, kind, payload)) = read_frame(input) else {
+            return;
+        };
+        match (channel, kind) {
+            (0, KIND_DATA) => {
+                let text = String::from_utf8_lossy(&payload).into_owned();
+                record.extend_from_slice(text.as_bytes());
+                record.push(0);
+                let req: serde_json::Value = serde_json::from_str(&text).expect("请求是 JSON");
+                if req["method"].as_str() != Some("terminal.attach") {
+                    let reply =
+                        serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "result": {}});
+                    write_frame(out, 0, reply.to_string().as_bytes());
+                    continue;
+                }
+                if let Some(error) = non_empty("FAKE_HC_ATTACH_ERROR") {
+                    let error: serde_json::Value = serde_json::from_str(&error.to_string_lossy())
+                        .expect("FAKE_HC_ATTACH_ERROR 是 JSON");
+                    let reply =
+                        serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "error": error});
+                    write_frame(out, 0, reply.to_string().as_bytes());
+                    continue;
+                }
+                // 尺寸故意和请求的 120x30 不同：observe 用的就是终端自己的尺寸。
+                let reply = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "result": { "channel": CHANNEL, "terminal": { "cols": 80, "rows": 24 } },
+                });
+                write_frame(out, 0, reply.to_string().as_bytes());
+                if let Some(screen) = non_empty("FAKE_HC_SCREEN") {
+                    write_frame(out, CHANNEL, screen.to_string_lossy().as_bytes());
+                }
+            }
+            (CHANNEL, KIND_CREDIT) => {
+                let note = format!("credit len={}", payload.len());
+                record.extend_from_slice(note.as_bytes());
+                record.push(0);
+                if let Some(next) = queued.take() {
+                    write_frame(out, CHANNEL, &next);
+                }
+            }
+            (CHANNEL, KIND_CLOSE) => return,
+            _ => {}
+        }
+    }
+}
+
+/// 读一帧；EOF 回 `None`。
+fn read_frame(input: &mut impl Read) -> Option<(u32, u8, Vec<u8>)> {
+    let mut header = [0_u8; 9];
+    input.read_exact(&mut header).ok()?;
+    let channel = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let kind = header[4];
+    let len = u32::from_le_bytes([header[5], header[6], header[7], header[8]]) as usize;
+    let mut payload = vec![0_u8; len];
+    input.read_exact(&mut payload).ok()?;
+    Some((channel, kind, payload))
+}
+
+fn write_frame(out: &mut impl Write, channel: u32, payload: &[u8]) {
+    out.write_all(&channel.to_le_bytes())
+        .and_then(|()| out.write_all(&[0]))
+        .and_then(|()| out.write_all(&(payload.len() as u32).to_le_bytes()))
+        .and_then(|()| out.write_all(payload))
+        .and_then(|()| out.flush())
+        .expect("写 stdout");
 }
 
 /// 一次调用的记录（argv，connect 时再加每行请求）后接 `__CALL__`，追加到 `FAKE_HC_LOG`。

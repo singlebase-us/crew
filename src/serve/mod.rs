@@ -3,6 +3,9 @@
 //! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构
 //! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::hc::instances`）。同步 `tiny_http`，单线程逐个处理请求：
 //! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.9。
+//!
+//! 例外是终端实时画面（[`term`]，PLAN §4.23）：握手在同一线程里做完，之后这条连接交给
+//! 一个单独的线程，主循环继续处理别的请求（DESIGN 第 12 条）。
 
 pub mod guard;
 pub mod open;
@@ -11,6 +14,8 @@ pub mod token;
 mod body;
 mod reply;
 mod staff_api;
+mod term;
+mod ws;
 
 use crate::error::{Error, Result};
 use crate::infra::home::CrewHome;
@@ -57,6 +62,11 @@ pub fn drain(mut input: impl Read) -> InputClosed {
             Err(e) => return InputClosed::Error(e),
         }
     }
+}
+
+/// 把请求行里的 url 切成路径和查询串（都不带 `?`）。
+fn split_url(url: &str) -> (&str, &str) {
+    url.split_once('?').unwrap_or((url, ""))
 }
 
 pub struct Server {
@@ -155,6 +165,17 @@ impl Server {
     /// 前台处理请求，直到进程被信号终止（Ctrl-C），或 [`Server::stop_on_eof`] 让它停下。
     pub fn run(self) {
         for mut request in self.http.incoming_requests() {
+            // WebSocket 要拿走 request 的所有权（`upgrade` 会消费它），所以先单独判一次。
+            if term::wants_websocket(&request) {
+                let url = request.url().to_owned();
+                let (path, _) = split_url(&url);
+                // `wants_websocket` 已经确认过能切出地址。
+                if let Some((address, _)) = term::split(path) {
+                    let address = address.to_owned();
+                    self.terminal_stream(&address, request);
+                }
+                continue;
+            }
             let reply = self.handle(&mut request);
             if let Err(e) = request.respond(reply.into_response()) {
                 eprintln!("crew: failed to write the response: {e}");
@@ -164,7 +185,7 @@ impl Server {
 
     fn handle(&self, request: &mut tiny_http::Request) -> Reply {
         let url = request.url().to_owned();
-        let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+        let (path, query) = split_url(&url);
         let header = |name: &'static str| {
             request
                 .headers()
@@ -265,6 +286,17 @@ impl Server {
 
     fn route(&self, req: &Req<'_>) -> Result<Reply> {
         use tiny_http::Method::{Get, Post};
+        // 终端查看（PLAN §4.23）：地址里可能有 `/`（远端终端），先按前缀切，再按子路径分派。
+        if let Some((address, sub)) = term::split(req.path) {
+            return match (&req.method, sub) {
+                (Get, term::Sub::Screen) => self.terminal_screen(address),
+                (Get, term::Sub::Stream) => Err(Error::invalid(
+                    "the terminal stream must be opened as a WebSocket",
+                    "the terminal page connects with `Upgrade: websocket`; nothing else is served at this path",
+                )),
+                _ => Ok(method_not_allowed(req)),
+            };
+        }
         match (&req.method, req.path) {
             (Get, "/" | "/index.html") => index_page(),
             (Get, "/app.css") => Ok(Reply::text("text/css; charset=utf-8", APP_CSS)),

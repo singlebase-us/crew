@@ -7,6 +7,8 @@ mod caller;
 mod connect;
 pub mod instances;
 mod invoke;
+mod read;
+mod stream;
 
 pub use caller::{caller_staff, caller_terminal};
 pub use connect::ConnectSpec;
@@ -16,6 +18,8 @@ use invoke::{
     list_staff_instances_with, live_addresses_with, live_names_with, resolve_program, run_with,
     set_labels_with,
 };
+pub use read::Screen;
+pub use stream::{Attached, TermReader, TermWriter};
 
 use crate::error::Result;
 use crate::infra::home::{CrewHome, StaffName};
@@ -215,6 +219,17 @@ pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
 /// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。
 pub fn set_labels(address: &str, labels: &[(&str, &str)]) -> Result<()> {
     set_labels_with(&program(), address, labels, &[])
+}
+
+/// 终端的只读画面快照（DESIGN 第 12 条 M0）：`hc read <addr> --json`。
+pub fn screen(address: &str) -> Result<Screen> {
+    read::screen_with(&program(), address, &[])
+}
+
+/// 终端的实时只读画面（DESIGN 第 12 条 M1）：`observe: true` 的 `terminal.attach`，
+/// 返回读、写两端和终端实际尺寸。改尺寸/接管输入是 M2，不在这里。
+pub fn attach(address: &str, cols: u16, rows: u16) -> Result<Attached> {
+    stream::attach_with(&program(), address, cols, rows, &[])
 }
 
 /// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据

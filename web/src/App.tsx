@@ -18,6 +18,7 @@ import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { InstancesPane } from "./shell/Instances";
+import { TerminalView } from "./term/TerminalView";
 import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
 import { FailureInline } from "./widgets/Failure";
@@ -100,6 +101,17 @@ export function App() {
   );
 
   // 去协作图同样先过未保存检查。
+  // 看终端（PLAN §4.23）也先过未保存检查：切走会卸载编辑器。
+  const openTerminal = useCallback(
+    (address: string) => {
+      if (address === "") return;
+      void confirmDiscard().then((ok) => {
+        if (ok) go({ kind: "term", address });
+      });
+    },
+    [go],
+  );
+
   const openFlow = useCallback(() => {
     if (route.kind === "flow") return;
     void confirmDiscard().then((ok) => {
@@ -234,6 +246,7 @@ export function App() {
             staffNames={(staff.data ?? []).map((entry) => entry.name)}
             selected={selected}
             onSelect={select}
+            onTerminal={openTerminal}
           />
           <StaffList
             staff={staff.data}
@@ -260,6 +273,8 @@ export function App() {
             />
           ) : route.kind === "flow" ? (
             <FlowPage onOpenStaff={select} />
+          ) : route.kind === "term" ? (
+            <TerminalView address={route.address} onClose={() => go({ kind: "empty" })} />
           ) : (
             <div className="empty muted">{t("Select a staff member on the left.")}</div>
           )}
