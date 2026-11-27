@@ -1,10 +1,16 @@
-// 顶栏：搜索、协作图入口、招聘、lint 徽章、快捷键帮助、主题切换、界面语言切换。
+// 顶栏：左栏开关、搜索、设置页、协作图入口、招聘、lint 徽章、快捷键帮助、主题切换、界面语言切换。
 // 这些 id 是 verify-crew 的稳定句柄（PLAN §4.14），改布局不要换掉。
 
 import { useI18n } from "../i18n/I18nProvider";
 import type { Theme } from "./theme";
 
 export interface TopbarProps {
+  /** 左栏是否展开；折叠后这里留一个恢复按钮。 */
+  asideOpen: boolean;
+  onToggleAside: () => void;
+  /** 当前是否在设置页（入口按钮高亮）。 */
+  settingsActive: boolean;
+  onSettings: () => void;
   search: string;
   onSearch: (value: string) => void;
   onHire: () => void;
@@ -24,6 +30,16 @@ export function Topbar(props: TopbarProps) {
   const { lang, setLang, t } = useI18n();
   return (
     <header>
+      <button
+        id="aside-toggle"
+        className="btn"
+        type="button"
+        title={props.asideOpen ? t("Hide the sidebar") : t("Show the sidebar")}
+        aria-expanded={props.asideOpen}
+        onClick={props.onToggleAside}
+      >
+        {props.asideOpen ? "▤" : "▥"}
+      </button>
       <b>crew</b>
       <label className="search">
         <kbd>/</kbd>
@@ -39,6 +55,16 @@ export function Topbar(props: TopbarProps) {
         />
       </label>
       <div className="right">
+        <button
+          id="settings"
+          className={props.settingsActive ? "btn on" : "btn"}
+          type="button"
+          title={t("Settings: interface language, theme, config.toml")}
+          aria-current={props.settingsActive ? "page" : undefined}
+          onClick={props.onSettings}
+        >
+          {t("Settings")}
+        </button>
         <button
           id="flow-link"
           className={props.flowActive ? "btn on" : "btn"}

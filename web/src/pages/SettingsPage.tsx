@@ -1,0 +1,168 @@
+// 设置页（路由 `#settings`）：界面语言、主题、config.toml（只读）。
+//
+// 只读页：一个写请求都不发。config.toml 由 `GET /api/config` 给，`env` / `headers`
+// 只有键名（服务端已打码，见 `src/config/view.rs`）；这里也绝不拼出它们的值。
+//
+// 顶栏原有的 `#lang` / `#theme` 按钮照旧保留：设置页是第二个入口，不是替代
+// （verify-crew 与自动化拿它们当稳定句柄）。
+
+import type { ConfigServer, ConfigView } from "../api/types";
+import { api } from "../api/endpoints";
+import { useAsync } from "../hooks";
+import { useI18n } from "../i18n/I18nProvider";
+import type { Theme } from "../shell/theme";
+import { FailureText } from "../widgets/Failure";
+
+export interface SettingsPageProps {
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+  /** 回到来之前看的那个员工。 */
+  onBack: () => void;
+}
+
+export function SettingsPage({ theme, onTheme, onBack }: SettingsPageProps) {
+  const { lang, setLang, t } = useI18n();
+  const config = useAsync<ConfigView>((signal) => api.config(signal), "config");
+
+  return (
+    <>
+      <div className="head">
+        <div className="title-row">
+          <h1>{t("Settings")}</h1>
+          <div className="actions">
+            <button type="button" className="btn" onClick={onBack}>
+              {t("Back")}
+            </button>
+          </div>
+        </div>
+        <div className="meta">
+          <span className="muted">{t("This page only reads; nothing here changes the crew data.")}</span>
+        </div>
+      </div>
+      <div className="body" id="settings-body">
+        <section className="setting">
+          <h2>{t("Interface language")}</h2>
+          <div className="line opts">
+            <label>
+              <input
+                type="radio"
+                name="crew-language"
+                checked={lang === "en"}
+                onChange={() => setLang("en")}
+              />{" "}
+              English
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="crew-language"
+                checked={lang === "zh-CN"}
+                onChange={() => setLang("zh-CN")}
+              />{" "}
+              <span lang="zh-CN">中文</span> {/* i18n-allow */}
+            </label>
+          </div>
+        </section>
+        <section className="setting">
+          <h2>{t("Theme")}</h2>
+          <div className="line opts">
+            <label>
+              <input
+                type="radio"
+                name="crew-theme"
+                checked={theme === "light"}
+                onChange={() => onTheme("light")}
+              />{" "}
+              {t("Light")}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="crew-theme"
+                checked={theme === "dark"}
+                onChange={() => onTheme("dark")}
+              />{" "}
+              {t("Dark")}
+            </label>
+          </div>
+        </section>
+        <section className="setting">
+          <h2>{t("config.toml")}</h2>
+          {config.error !== null ? <FailureText failure={config.error} /> : null}
+          {config.data === null ? (
+            config.error === null && config.loading ? <p className="muted">{t("Loading…")}</p> : null
+          ) : (
+            <ConfigBody config={config.data} />
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function ConfigBody({ config }: { config: ConfigView }) {
+  const t = useI18n().t;
+  return (
+    <>
+      <p className="mono">{config.path}</p>
+      {config.exists ? null : <p className="muted">{t("There is no config.toml here yet.")}</p>}
+      {config.valid || config.error === null ? null : (
+        <div className="finding err" role="alert">
+          <div>{config.error.message}</div>
+          <div className="hint">
+            {t("Hint: ")}
+            <span>{config.error.hint}</span>
+          </div>
+        </div>
+      )}
+      {config.servers.length === 0 ? (
+        <p className="muted">{t("No MCP servers are configured.")}</p>
+      ) : (
+        <>
+          <table className="cfg">
+            <thead>
+              <tr>
+                <th>{t("Server")}</th>
+                <th>{t("Transport and exposure")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {config.servers.map((server) => (
+                <ServerRow key={server.name} server={server} />
+              ))}
+            </tbody>
+          </table>
+          <p className="faint">{t("Values of env and headers are not shown: they may hold tokens.")}</p>
+        </>
+      )}
+    </>
+  );
+}
+
+function ServerRow({ server }: { server: ConfigServer }) {
+  const t = useI18n().t;
+  const transport =
+    server.command !== null ? [server.command, ...server.args].join(" ") : (server.url ?? "");
+  return (
+    <tr>
+      <td className="mono">{server.name}</td>
+      <td>
+        <div className="mono">{transport}</div>
+        <div className="muted">
+          {t("exposure: {value}", { value: server.exposure ?? t("default") })}
+        </div>
+        {server.tool_exposure.map((entry) => (
+          <div key={entry.tool} className="muted">
+            {t("tool {tool}: {exposure}", { tool: entry.tool, exposure: entry.exposure })}
+          </div>
+        ))}
+        {server.env_keys.length === 0 ? null : (
+          <div className="muted">{t("env: {keys}", { keys: server.env_keys.join(", ") })}</div>
+        )}
+        {server.header_keys.length === 0 ? null : (
+          <div className="muted">{t("headers: {keys}", { keys: server.header_keys.join(", ") })}</div>
+        )}
+      </td>
+    </tr>
+  );
+}

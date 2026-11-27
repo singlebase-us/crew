@@ -1,6 +1,6 @@
 // 员工详情：头部（标题、meta、lint 警告条）、标签页、标签内容。
 //
-// 三个标签各自取数据（档案用 `widgets/DocPane`，记忆与日志直接调 `/api/*`）。
+// 四个标签：档案（`widgets/DocPane`）、记忆与日志（直接调 `/api/*`）、高级（编辑 profile.toml）。
 // 档案编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
 // 也不要求放弃未保存的修改。未保存检查只在切员工、归档、关页面时做
 // （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
@@ -14,14 +14,16 @@ import { lintFor } from "../shell/StaffList";
 import { LogTab } from "./LogTab";
 import { MemoryTab } from "./MemoryTab";
 import { ProfileTab } from "./ProfileTab";
+import { AdvancedTab } from "./AdvancedTab";
 import { FailureText } from "../widgets/Failure";
 
-export type Tab = "profile" | "memory" | "log";
+export type Tab = "profile" | "memory" | "log" | "advanced";
 
 const TABS: { key: Tab; labelKey: Msg }[] = [
   { key: "profile", labelKey: "Profile" },
   { key: "memory", labelKey: "Memory" },
   { key: "log", labelKey: "Log" },
+  { key: "advanced", labelKey: "Advanced" },
 ];
 
 export interface StaffPageProps {
@@ -30,11 +32,11 @@ export interface StaffPageProps {
   loading: boolean;
   meta: Meta | null;
   lint: LintFinding[];
+  /** 员工名候选（高级标签里 reviews_to 的 datalist）。 */
+  staffNames: string[];
   tab: Tab;
   onTab: (tab: Tab) => void;
   onOpenStaff: (name: string) => void;
-  /** 「编辑 profile」：打开编辑 profile.toml 的弹层。 */
-  onEditProfile: () => void;
   /** 「归档…」：打开归档确认弹层。 */
   onArchive: () => void;
   /** 这一页里的写操作成功之后，重取详情、员工列表与 lint。 */
@@ -109,9 +111,6 @@ export function StaffPage(props: StaffPageProps) {
         <div className="title-row">
           <h1>{`${detail.name} · ${detail.title}`}</h1>
           <div className="actions">
-            <button type="button" className="btn" onClick={props.onEditProfile}>
-              {t("Edit profile")}
-            </button>
             <button type="button" className="btn danger" onClick={props.onArchive}>
               {t("Archive…")}
             </button>
@@ -143,6 +142,15 @@ export function StaffPage(props: StaffPageProps) {
           limit={props.meta?.limits.profile_md_chars ?? null}
           onChanged={props.onReload}
           active={props.tab === "profile"}
+        />
+      </div>
+      {/* profile.toml 的表单同样常驻：切到记忆再切回来，填了一半的内容还在。 */}
+      <div className="body" hidden={props.tab !== "advanced"}>
+        <AdvancedTab
+          name={detail.name}
+          staffNames={props.staffNames}
+          onChanged={props.onReload}
+          active={props.tab === "advanced"}
         />
       </div>
       {props.tab === "memory" ? (

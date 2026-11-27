@@ -5,6 +5,7 @@
 import { request, type Reply } from "./client";
 import type {
   Archived,
+  ConfigView,
   Doc,
   FlowGraphReply,
   HireRequest,
@@ -50,6 +51,11 @@ export const api = {
   /** 协作图的节点（§4.16）。只有协作图页调用。 */
   flowGraph(signal?: AbortSignal): Promise<Reply<FlowGraphReply>> {
     return request<FlowGraphReply>("/api/flow/graph", get(signal));
+  },
+
+  /** config.toml 的只读视图（设置页）。`env` / `headers` 只有键名。 */
+  config(signal?: AbortSignal): Promise<Reply<ConfigView>> {
+    return request<ConfigView>("/api/config", get(signal));
   },
 
   render(text: string): Promise<Reply<Rendered>> {

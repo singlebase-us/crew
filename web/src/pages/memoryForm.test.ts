@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   addProblem,
+  buildAdd,
   DEFAULT_MEMORY_LIMITS,
   editPlan,
   injectCost,
@@ -82,4 +83,16 @@ test("notSameAs: 全部候选 id，顺序不变", () => {
     ]),
     ["0003", "0001"],
   );
+});
+
+test("buildAdd: 新增一律是全局记忆，请求体里没有 project", () => {
+  const body = buildAdd("  A title  ", "  details  ", null);
+  assert.deepEqual(body, { title: "A title", text: "details" });
+  // 后端缺省就是全局；带上 project 会把新记忆收窄到当前目录（任务 #221 第 3 条）。
+  assert.equal("project" in body, false);
+  assert.deepEqual(buildAdd("t", "x", ["abc1"]), {
+    title: "t",
+    text: "x",
+    not_same_as: ["abc1"],
+  });
 });

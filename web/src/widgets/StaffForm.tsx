@@ -1,6 +1,6 @@
 // 招聘与「编辑 profile.toml」共用的字段表单（PLAN §4.6）。
 //
-// 两处只有招聘有「员工名」「agent」两个字段（编辑时 agent 不可改，见 ProfileEditDialog 的说明）。
+// 两处只有招聘有「员工名」「agent」两个字段（编辑时 agent 不可改，见 AdvancedTab 的说明）。
 // 字段名（`.field > .lbl` 的文本）是 verify-crew 填表脚本的定位依据，改文字要同步改
 // `.claude/skills/verify-crew/references/features/{hire,lint}.md`。
 

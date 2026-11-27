@@ -81,6 +81,20 @@ export function addProblem(title: string, text: string): Msg | null {
   return null;
 }
 
+/** 新增记忆的请求体。**不带 `project`**：新增一律进全局记忆（服务端缺省就是全局）。 */
+export interface AddBody {
+  title: string;
+  text: string;
+  not_same_as?: string[];
+}
+
+/** 按新增表单的三个输入拼请求体；`notSame` 为 null 是普通新增。 */
+export function buildAdd(title: string, text: string, notSame: string[] | null = null): AddBody {
+  const body: AddBody = { title: title.trim(), text: text.trim() };
+  if (notSame !== null) body.not_same_as = notSame;
+  return body;
+}
+
 export interface EditBase {
   title: string | null;
   text: string;

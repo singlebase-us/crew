@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.4.8
+version: 1.4.9
 ---
 
 # 验证 crew-rs
@@ -11,7 +11,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 两条主线：
 
 - **CLI**（`target/debug/crew …`）是主要 surface，也是唯一能覆盖全部功能的地方。
-- **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、编辑 profile、记忆、lint 徽章在网页上都能走完整用户路径。
+- **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、profile.toml（员工页「高级」标签）、记忆、lint 徽章在网页上都能走完整用户路径。
 
 `desktop/` 的 Tauri 外壳**不经过 `crew-verify`**（要真窗口和 Windows）：在 WSL2 里通过 `powershell.exe` 调 `scripts/windows/*.ps1` 在宿主 Windows 上安装、点按钮、截图、查进程，步骤见 `references/features/desktop.md`。它依赖的 `crew serve --exit-on-stdin-close` 在 Linux 上用 CLI 验证（`references/features/serve.md`）。
 
@@ -126,7 +126,7 @@ crew-verify web console                            # 页面 console error / page
 
 playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_modules/playwright`（本机常用 `/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright`），或用 `PLAYWRIGHT_PKG` 给模块名。**不要往仓库装 `node_modules`**。浏览器可执行文件由 `launch` 从真实 home 的 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 自动找；找不到就 `CHROME=<path> crew-verify launch …`（Playwright 默认会找 `chromium_headless_shell-*`，本机没有）。
 
-**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志）、招聘、编辑 profile、归档、lint 弹层都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
+**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志 / 高级）、招聘、归档、lint 弹层都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
 
 稳定句柄（都在 `web/src/` 的 React 组件里，改 UI 时以它为准；`web/src/shell/` 与 `web/src/pages/` 各自实现）：
 
@@ -141,7 +141,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 记忆输入 | 标题 `--selector 'main .mem-add input[aria-label="标题"]'`、正文 `--selector 'main .mem-add textarea'`，点 `添加`（`--in 'main .mem-add'`）或正文框 Ctrl+Enter；计数 `main .mem-add .count`（超限带 `over`）；相似 409 的候选在 `main .mem-add [role="alert"]`（`更新这条` / `仍然新增`）；编辑弹层 `#memory-edit-title`、`#memory-edit`。细节见 `references/features/memory.md` |
 | 文档编辑区 | 档案的 `DocPane`，选择器带 `.cm-host[data-kind="profile"]` 前缀；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
-| 员工页按钮 | `--name '编辑 profile' --exact`、`--name '归档…' --exact`；弹层内的 `保存` / `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮） |
+| 员工页按钮 | `--name '归档…' --exact`；归档弹层内的 `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮）。profile.toml 在「高级」标签里改，保存用 `--selector '#advanced-save'`，字段用 `--in '#main'` |
 | lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，文本 `▲ lint N`，点开是全部问题的弹层；`/api/lint` 失败时是 `lint ?` |
 | lint 警告条 | `--selector 'main .lint-warn'`（员工详情页顶部，仅该员工有问题时出现） |
 | 协作图入口 / 页面 | `--selector '#flow-link'`（顶栏）→ 页面根 `#flow`（`location.hash` 是 `#flow`） |
