@@ -63,8 +63,9 @@ export function startingShown(state: StateView, search: string): Location | null
   return new URLSearchParams(search).has("choose") ? null : state.starting;
 }
 
-/** 托盘两项在一种语言下的文字（`tray::TrayTexts`）。 */
+/** 托盘三项在一种语言下的文字（`tray::TrayTexts`）。 */
 export interface TrayTexts {
+  open: string;
   choose: string;
   quit: string;
 }
@@ -133,7 +134,7 @@ export function asProblem(value: unknown, t: TFn): Problem {
     };
   }
   if (typeof value === "string") {
-    return { message: value, hint: t("close the window, then open it again"), stderr: [], open_advanced: false };
+    return { message: value, hint: t("quit crew from the tray menu (or close the window if there is no tray icon), then open it again"), stderr: [], open_advanced: false };
   }
   if (typeof value === "object" && value !== null && isProblem(value)) {
     return {
@@ -143,5 +144,5 @@ export function asProblem(value: unknown, t: TFn): Problem {
       open_advanced: value.open_advanced === true,
     };
   }
-  return { message: String(value), hint: t("close the window, then open it again"), stderr: [], open_advanced: false };
+  return { message: String(value), hint: t("quit crew from the tray menu (or close the window if there is no tray icon), then open it again"), stderr: [], open_advanced: false };
 }

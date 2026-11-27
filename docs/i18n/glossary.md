@@ -42,6 +42,7 @@
 | 登录 shell 的 PATH | login shell PATH | 例 `no login shell PATH`；与 `run crew run from a login shell` 同词 |
 | 高级（设置区） | Advanced | 选择页的设置区；`chooser.advanced_summary` |
 | 运行位置 | run location（This PC / WSL distro） | |
+| 打开窗口（托盘） | Open window | 托盘菜单项，恢复关窗后隐藏的窗口；也是 Rust 内置的英文缺省，两处必须一致（close-to-tray 新增，待确认） |
 | 切换运行位置（托盘） | Switch location | 托盘菜单项；也是 Rust 内置的英文缺省，两处必须一致（Q12 确认） |
 | 退出（托盘） | Quit | 同上 |
 | 提示：（标签） | Hint: | 网页标签首字母大写；CLI 里是 `hint: ` |
@@ -58,5 +59,5 @@
 |---|---|---|---|
 | 文件已被别处修改 / 记忆已被别处修改 | Changed elsewhere | `docs.conflict_title`、`dialogs.profile_conflict_title`、`memory.conflict_title` | 冲突标题统一用 `Changed elsewhere`，不写 `modified`、`edited`；被改的是文件还是记忆由上下文（弹层正文）说明，标题里不再区分 |
 | 重新载入后再改。 / 重新载入后再编辑。 | Reload, then edit again. | `memory.conflict_hint`、`dialogs.profile_conflict_next` | 两句都译成同一句：动作是 reload，之后是 edit；不用 `change`，也不用 `try again` |
-| 关闭窗口后重新打开（各种「外壳出错，重开一次」） | close the window, then open it again | `chooser.reopen_hint`、`desktop/src/main.rs` 的 `REOPEN_HINT` | 关窗即退出外壳（`RunEvent::Exit` → `shell.stop()`），所以窗/外壳不再分两种说法；不用 `reopen`、`restart` |
+| 从托盘菜单退出 crew（没有托盘图标时关闭窗口），再重新打开（各种「外壳出错，重开一次」） | quit crew from the tray menu (or close the window if there is no tray icon), then open it again | `desktop/ui/src/tauri.ts` 的 `asProblem`、`desktop/src/main.rs` 的 `REOPEN_HINT` | 有托盘时关窗只隐藏窗口（PLAN §4.12「关窗缩到托盘」），退出要走托盘「退出」；没有托盘时关窗仍即退出；不用 `reopen`、`restart` |
 | 父子关系成环，已在这里断开 / 父子关系成环，已断开 | Parent-child cycle, cut here | `shell.cycle_title`、`flow.chip_cycle_title` | `cycle` 指父子关系成环；`cut here` 只用在能指出断开位置的场合，图上的标记（`chip_cycle_title`，空间小）也用它，保持一致 |

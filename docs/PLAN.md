@@ -582,10 +582,17 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - **取地址**：读子进程 stdout 的第一行，必须匹配 `^http://127\.0\.0\.1:\d+/\?token=[0-9a-f]{64}$`；10 秒内没拿到、格式不对或子进程退出，显示错误和 stderr 的最后几行。
 - **WebView 权限**：`crew serve` 的页面是远程来源，**不给它任何 Tauri IPC 权限**。`desktop/build.rs` 声明命令 `get_state`、`start`、`set_tray_texts`，`desktop/capabilities/main.json` 只把这三项给本地窗口 `main`，不写 `remote`。
   - **两个窗口**：选择页是 `main`；拿到地址后另开窗口 `crew` 直接加载该地址再关掉 `main`（从 `tauri://` 页面跳转会被 WebKitGTK 当成跨站，`SameSite=Strict` cookie 不带，页面 401）。切换运行位置或 `crew serve` 中途退出时，结束子进程、重新打开 `main`、关掉 `crew`。
-- **托盘与界面语言**（DESIGN 第 21 条，`desktop/src/tray.rs`）：托盘两项（`choose`、`quit`）跟网页的界面语言；Rust 只带英文缺省，中文来自 `desktop/ui/src/i18n/zh-CN.ts`。选择页每次打开调 `set_tray_texts(lang, texts)` 把整张表给齐；校验（`tray::validate`）：1–8 种语言、每条 1–40 个字符、无控制字符、不认识的字段拒绝，任何一条不合格整张表拒绝。`crew` 窗口在标题变化和页面加载完成时另起线程读 cookie `crew-lang`，与当前语言不同就改菜单文字并写进配置的 `ui_lang`；外壳只读这一个 cookie。选择页语言：`ui_lang` > `navigator.languages` > `en`。cookie 丢失而 `ui_lang` 有值时，窗口第一次加载完成后写回 cookie 并 reload 一次。
+- **托盘与界面语言**（DESIGN 第 21 条，`desktop/src/tray.rs`）：托盘三项（`open`、`choose`、`quit`）跟网页的界面语言；Rust 只带英文缺省，中文来自 `desktop/ui/src/i18n/zh-CN.ts`。选择页每次打开调 `set_tray_texts(lang, texts)` 把整张表给齐；校验（`tray::validate`）：1–8 种语言、每条 1–40 个字符、无控制字符、不认识的字段拒绝，任何一条不合格整张表拒绝。`crew` 窗口在标题变化和页面加载完成时另起线程读 cookie `crew-lang`，与当前语言不同就改菜单文字并写进配置的 `ui_lang`；外壳只读这一个 cookie。选择页语言：`ui_lang` > `navigator.languages` > `en`。cookie 丢失而 `ui_lang` 有值时，窗口第一次加载完成后写回 cookie 并 reload 一次。
 - **外壳配置**：Tauri `app_config_dir()` 下的 `config.json`（标识符 `dev.herdrcrew.desktop`），内容是上次的运行位置、`ui_lang` 和每个位置的 `{exe, pinned, found, path, workdir}`。点「启动」时高级里的 crew 路径非空就写进 `exe` 并 `pinned = true`，空就 `pinned = false`、`exe` 保留作后备；不论成败都保存。旧版配置（只有 `{exe, workdir}`）照常读，缺的字段取默认值，旧路径变成后备。
 - **Windows 本机模式**：默认用安装包自带的 `crew.exe`，cwd 默认 `%USERPROFILE%`。手填路径的规则（`launch::Os`，Linux 上也测）：绝对路径指盘符、UNC 或 `\\?\` 路径；去掉首尾空白和一对包住整条路径的双引号；没有扩展名而 `<路径>.exe` 是文件时补上，补全后仍不以 `.exe` 结尾就拒绝。子进程带 `CREATE_NO_WINDOW`；`decode_console` 只在奇数位出现 0 字节时才按 UTF-16LE 解码。
-- **退出**：正常关闭、切换运行位置时 `Running::stop()` kill 子进程并 wait（WSL 模式下结束 `wsl.exe` 后发行版里的 `crew serve` 随之退出）。外壳被强杀时靠 `crew serve --exit-on-stdin-close`（§4.6）。不用 Job Object。
+- **关窗缩到托盘**（`tray::on_close`、`tray::reopen`，纯函数，单测 `close_hides_only_with_tray`、`reopen_prefers_crew_window_then_chooser`）：
+  - 托盘图标建成功（`Shell.has_tray`，在 `setup_tray` 返回 `Ok` 后才置位）时，任一窗口（`main`、`crew`）的关闭按钮都只隐藏窗口（`CloseRequested` → `prevent_close` + `hide`），托盘图标和 `crew serve` 继续运行；只有托盘「退出」真正退出。`has_tray` 用单独的 `AtomicBool` 而不是 `Tray` 的锁：关闭事件在主线程，持有 `Tray` 锁的线程可能正等主线程改菜单文字。
+  - 没有托盘（`setup_tray` 失败，例如没有 StatusNotifier 宿主）时关闭按钮照旧：最后一个窗口关掉、外壳退出、收掉子进程，不留看不见的进程。
+  - 恢复窗口：托盘「打开窗口」、Windows / macOS 上左键单击托盘图标（`show_menu_on_left_click(false)`，右键出菜单；Linux 托盘只有菜单）、再次启动外壳（single-instance）都走 `reopen_window`：有 `crew` 窗口就显示它，否则显示 `main`，两个都没有（按保存的选择启动、还在头 1 秒）就打开选择页显示进度。
+  - 隐藏期间 `crew serve` 中途退出，照旧弹出带原因的选择页。
+  - 已知局限：Linux 上托盘图标建成功但桌面没有托盘宿主（WSLg、未装扩展的 GNOME）时，关窗后看不到托盘；再次启动外壳会把窗口带回来（single-instance）。
+  - 出错提示 `REOPEN_HINT`（选择页 `asProblem` 同句）是「从托盘菜单退出 crew（没有托盘图标时关闭窗口），再重新打开」，因为有托盘时关窗不再退出。
+- **退出**：托盘「退出」、没有托盘时关闭窗口、切换运行位置时 `Running::stop()` kill 子进程并 wait（WSL 模式下结束 `wsl.exe` 后发行版里的 `crew serve` 随之退出）。外壳被强杀时靠 `crew serve --exit-on-stdin-close`（§4.6）。不用 Job Object。
 - **WSL 网络**：依赖 WSL2 把 localhost 转发到 Windows；连不上时提示检查 `.wslconfig` 的 `localhostForwarding` 或改用 mirrored 网络。
 - **不做**：不读写 `~/.crew`，不走 `\\wsl.localhost`（DESIGN 第 14 条）；不依赖主 crate；不调用 hc。自动更新、代码签名、MSVC 构建、macOS / Linux 安装包留到 D2。
 - **Windows 构建**：在 WSL 里交叉编译 `x86_64-pc-windows-gnu`（需要 mingw-w64 的 gcc 和 windres），`crew-desktop.exe` 要和 `WebView2Loader.dll` 放在一起。
