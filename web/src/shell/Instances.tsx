@@ -8,6 +8,7 @@ import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
 import { useT } from "../i18n/I18nProvider";
+import { shownInstance, staffOfInstanceName } from "../naming";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
 
@@ -24,14 +25,7 @@ function countNodes(nodes: InstanceNode[]): number {
 
 /** 实例名默认是 `<员工>-<项目>`；取能匹配上的最长员工名。 */
 function staffOfInstance(terminal: HcTerminal, staffNames: string[]): string | null {
-  const name = terminal.name ?? "";
-  let best: string | null = null;
-  for (const candidate of staffNames) {
-    if ((name === candidate || name.startsWith(`${candidate}-`)) && (best === null || candidate.length > best.length)) {
-      best = candidate;
-    }
-  }
-  return best;
+  return staffOfInstanceName(terminal.name, staffNames);
 }
 
 export interface InstancesProps {
@@ -39,13 +33,15 @@ export interface InstancesProps {
   /** 失败存的是原始错误，渲染时才按当前语言展开。 */
   error: Deferred | null;
   staffNames: string[];
+  /** 员工名 → title（DESIGN 第 24 条：在岗树以 title 为主名）。 */
+  staffTitles: ReadonlyMap<string, string>;
   selected: string | null;
   onSelect: (name: string) => void;
   /** 看这个终端的画面（PLAN §4.23）；非 crew 实例也能看，所以按地址传。 */
   onTerminal: (address: string) => void;
 }
 
-export function InstancesPane({ instances, error, staffNames, selected, onSelect, onTerminal }: InstancesProps) {
+export function InstancesPane({ instances, error, staffNames, staffTitles, selected, onSelect, onTerminal }: InstancesProps) {
   const t = useT();
   // 看屏幕的按钮：点行本身仍是「选中员工」，两者互不干扰。
   const screenButton = (address: string) => (
@@ -86,10 +82,24 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
     );
   };
 
+  // 给人看的名字：title + 实例后缀；没有 title 就是实例名。地址只进悬浮提示。
+  const nameCell = (terminal: HcTerminal) => {
+    const shown = shownInstance(terminal.name, staffNames, staffTitles);
+    if (!shown.titled) return <span className="mono name">{terminal.name ?? t("(unnamed)")}</span>;
+    return (
+      <span className="name">
+        {shown.main}
+        {shown.suffix !== "" ? <span className="faint">{` ${shown.suffix}`}</span> : null}
+      </span>
+    );
+  };
+  const tip = (terminal: HcTerminal) =>
+    [terminal.name, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+
   const instanceRow = (terminal: HcTerminal, depth: number, lead: ReactNode) => {
     const [glyph, cls] = STATUS[terminal.status ?? ""] ?? ["·", "i"];
     const owner = staffOfInstance(terminal, staffNames);
-    const title = [terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+    const title = tip(terminal);
     return (
       <div
         className={"row inst" + (owner !== null && owner === selected ? " sel" : "")}
@@ -101,7 +111,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
       >
         {lead}
         <span className={`st ${cls}`}>{glyph}</span>
-        <span className="mono name">{terminal.name ?? terminal.address ?? "?"}</span>
+        {nameCell(terminal)}
         {terminal.address ? screenButton(terminal.address) : null}
         <span className={`r st ${cls}`}>{terminal.status ?? terminal.state ?? ""}</span>
       </div>
@@ -117,7 +127,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
       <div key={key}>
         <div
           className={"row inst" + (staffOfInstance(terminal, staffNames) === selected ? " sel" : "")}
-          title={[terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ")}
+          title={tip(terminal)}
           style={{ "--depth": depth } as CSSProperties}
           onClick={() => {
             const owner = staffOfInstance(terminal, staffNames);
@@ -128,7 +138,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
           <span className={`st ${(STATUS[terminal.status ?? ""] ?? ["·", "i"])[1]}`}>
             {(STATUS[terminal.status ?? ""] ?? ["·", "i"])[0]}
           </span>
-          <span className="mono name">{terminal.name ?? terminal.address ?? "?"}</span>
+          {nameCell(terminal)}
           <span className={`r st ${(STATUS[terminal.status ?? ""] ?? ["·", "i"])[1]}`}>
             {terminal.status ?? terminal.state ?? ""}
           </span>
@@ -153,8 +163,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
     const [glyph, cls] = parent ? (STATUS[parent.status ?? ""] ?? [null, null]) : [null, null];
     const label = parent ? (
       <>
-        <span className="mono">{parent.address}</span>
-        {parent.name ? <span className="mono">{` · ${parent.name}`}</span> : null}
+        {parent.name ? <span className="mono">{parent.name}</span> : <span>{t("(unnamed)")}</span>}
         {parent.agent ? <span className="faint">{` ${parent.agent}`}</span> : null}
         {parent.where ? <span className="faint">{` · ${parent.where}`}</span> : null}
       </>

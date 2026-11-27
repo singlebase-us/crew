@@ -48,7 +48,7 @@ export function FlowDock({ flow, open, onToggle }: FlowDockProps) {
         ) : flow.others.length === 0 ? (
           <p className="muted">{t("No other terminals are attached to the nodes.")}</p>
         ) : (
-          <FlowOthers others={flow.others} />
+          <FlowOthers others={flow.others} nodes={flow.nodes} />
         )}
       </div>
     </section>

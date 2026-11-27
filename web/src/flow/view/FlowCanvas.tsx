@@ -42,6 +42,7 @@ import {
   type Shape,
   type Status,
 } from "../model.ts";
+import { primary, secondary, spoken, suffix } from "../label.ts";
 import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 
@@ -78,15 +79,11 @@ function controlsAria(t: TFn): Partial<AriaLabelConfig> {
 
 // ---- 节点内容 ----
 
-export function primary(node: FlowNode): string {
-  if (node.kind === "root") return node.name ?? node.address;
-  return node.staff ?? node.name ?? node.address;
-}
+// 节点上的名字由 `../label.ts` 的纯函数决定（DESIGN 第 24 条）：正文不出现地址。
 
-/** 实例名去掉员工名前缀后剩下的部分（`architect-agent-flow` → `agent-flow`），区分同一员工的多个实例。 */
-function suffix(node: FlowNode): string {
-  if (node.kind !== "staff" || node.staff === null || node.name === null || node.name === node.staff) return "";
-  return node.name.startsWith(`${node.staff}-`) ? node.name.slice(node.staff.length + 1) : node.name;
+/** 什么名字都没有的终端（例如已经不在的父终端）：正文写「未命名」，地址在悬浮提示里。 */
+function nameOf(node: FlowNode, t: TFn): string {
+  return spoken(node) ?? t("(unnamed)");
 }
 
 interface Chip {
@@ -104,9 +101,9 @@ function chips(node: FlowNode, t: TFn): Chip[] {
 }
 
 function hover(node: FlowNode, t: TFn): string {
-  const lines = [primary(node)];
+  const lines = [nameOf(node, t)];
+  if (node.staff !== null && node.staff !== primary(node)) lines.push(t("staff: {staff}", { staff: node.staff }));
   if (node.name !== null && node.name !== primary(node)) lines.push(t("instance: {name}", { name: node.name }));
-  if (node.title !== null) lines.push(t("title: {title}", { title: node.title }));
   if (node.model !== null) lines.push(t("model: {model}", { model: node.model }));
   lines.push(
     t("status: {glyph} {text}", { glyph: STATUS_GLYPH[node.status], text: t(STATUS_KEY[node.status]) }) +
@@ -189,14 +186,14 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
     }
   };
   const tail = suffix(node);
-  const title = gone ? t("terminal is gone") : node.kind === "root" ? (node.where ?? "") : (node.title ?? "");
+  const title = gone ? t("terminal is gone") : secondary(node);
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
   const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
   const state = t(STATUS_KEY[node.status]);
   const label = clickable
-    ? t("Open staff member {staff} ({state})", { staff: node.staff ?? "", state })
-    : t("{name} ({state})", { name: primary(node), state });
+    ? t("Open staff member {staff} ({state})", { staff: nameOf(node, t), state })
+    : t("{name} ({state})", { name: nameOf(node, t), state });
   return (
     <div
       className={cls}
@@ -221,9 +218,9 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         <span className="glyph" aria-hidden="true">
           {STATUS_GLYPH[node.status]}
         </span>
-        <span className="name">{primary(node)}</span>
+        <span className="name">{primary(node) ?? t("(unnamed)")}</span>
         {tail !== "" ? <span className="tail">{tail}</span> : null}
-        <span className="addr">{node.kind === "root" ? t("root {address}", { address: node.address }) : node.address}</span>
+        {node.kind === "root" ? <span className="kind">{t("root")}</span> : null}
       </div>
       <div className="l2">
         <span className="sub">
@@ -353,9 +350,9 @@ export function FlowCanvas({ flow, shape, onOpenStaff, fill = false }: FlowCanva
   const live = focus !== null && known.has(focus) ? focus : null;
 
   const labelOf = useMemo(() => {
-    const byAddress = new Map(flow.nodes.map((n) => [n.address, primary(n)]));
+    const byAddress = new Map(flow.nodes.map((n) => [n.address, nameOf(n, t)]));
     return (address: string) => byAddress.get(address) ?? address;
-  }, [flow.nodes]);
+  }, [flow.nodes, t]);
 
   /** 焦点和它的父母、孩子：其余节点变淡。 */
   const near = useMemo(() => {
