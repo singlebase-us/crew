@@ -228,7 +228,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
 
   // 员工页
   "Archive…": "归档…",
-  "Edit profile": "编辑 profile",
   "Log": "日志",
   " / {n} characters": " / {n} 字",
   "{n} memory entries": "记忆 {n} 条",
@@ -244,4 +243,28 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Disconnected": "已断开",
   "Snapshot, not live": "快照，非实时",
   "Back": "返回",
+  "Advanced": "高级",
+  "profile.toml": "profile.toml",
+
+  // 设置页（顶栏入口与页内三块）
+  "Settings": "设置",
+  "Settings: interface language, theme, config.toml": "设置：界面语言、主题、config.toml",
+  "Hide the sidebar": "收起左栏",
+  "Show the sidebar": "展开左栏",
+  "This page only reads; nothing here changes the crew data.": "这一页只读，不会改动 crew 的数据。",
+  "Interface language": "界面语言",
+  "Theme": "主题",
+  "Light": "浅色",
+  "Dark": "深色",
+  "config.toml": "config.toml",
+  "There is no config.toml here yet.": "这里还没有 config.toml。",
+  "No MCP servers are configured.": "没有配置 MCP 服务器。",
+  "Server": "服务器",
+  "Transport and exposure": "传输方式与暴露级别",
+  "Values of env and headers are not shown: they may hold tokens.": "env 与 headers 的值不显示：它们可能装着 token。",
+  "exposure: {value}": "暴露级别：{value}",
+  "default": "默认",
+  "tool {tool}: {exposure}": "工具 {tool}：{exposure}",
+  "env: {keys}": "env：{keys}",
+  "headers: {keys}": "headers：{keys}",
 };

@@ -13,6 +13,8 @@ import { test } from "node:test";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
+const advancedTab = read("./AdvancedTab.tsx");
+
 const staffPage = read("./StaffPage.tsx");
 const memoryTab = read("./MemoryTab.tsx");
 const logTab = read("./LogTab.tsx");
@@ -50,4 +52,32 @@ test("MemoryTab / LogTab: onChanged 是必填参数", () => {
       `${name} 的 onChanged 必须必填（不能写 ?:），漏传才编译报错`,
     );
   }
+});
+
+test("StaffPage: 第四个标签是 Advanced，profile.toml 表单常驻", () => {
+  assert.match(
+    staffPage,
+    /\{ key: "advanced", labelKey: "Advanced" \}/u,
+    "TABS 里要有 Advanced（任务 #221 第 2 条）",
+  );
+  // 与档案编辑器同样的做法：常驻 + hidden，切标签不丢未保存内容。
+  assert.match(staffPage, /hidden=\{props\.tab !== "advanced"\}/u);
+  assert.match(
+    propsOf(staffPage, "AdvancedTab"),
+    /active=\{props\.tab === "advanced"\}/u,
+    "AdvancedTab 要拿到 active，才知道什么时候第一次取详情",
+  );
+});
+
+test("StaffPage: 头部的 Edit profile 按钮已去掉，不留第二个入口", () => {
+  assert.doesNotMatch(staffPage, /Edit profile|onEditProfile/u);
+});
+
+test("AdvancedTab: 保存走 PUT /api/staff/<name> + If-Match", () => {
+  assert.match(
+    advancedTab,
+    /api\.staff\.edit\(name, profileEditBody\(values\), detail\.etag\)/u,
+  );
+  // 409 只给「重新载入」，不提供覆盖（手写的注释没法保留）。
+  assert.match(advancedTab, /err\.conflict/u);
 });

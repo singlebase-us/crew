@@ -54,6 +54,9 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
   const [nonce, setNonce] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  // 面板常驻、第一次可见才发请求（`null` → 有 loader）：`started` 变化时 key 不变，
+  // 所以把「有没有 loader」也放进依赖，否则那次切换不会触发请求。
+  const idle = load === null;
 
   useEffect(() => {
     const fn = loadRef.current;
@@ -88,7 +91,7 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
       },
     );
     return () => controller.abort();
-  }, [key, nonce]);
+  }, [key, nonce, idle]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   const set = useCallback(
@@ -128,6 +131,7 @@ export type Route =
   | { kind: "flow" }
   // 终端查看（PLAN §4.23）：按终端地址而不是员工名，非 crew 实例也能看。
   | { kind: "term"; address: string }
+  | { kind: "settings" }
   | { kind: "empty" };
 
 export function parseHash(hash: string): Route {
@@ -142,6 +146,7 @@ export function parseHash(hash: string): Route {
       return { kind: "empty" };
     }
   }
+  if (raw === "settings") return { kind: "settings" };
   const staff = /^staff\/(.+)$/.exec(raw);
   const name = staff?.[1];
   if (name === undefined) return { kind: "empty" };
@@ -163,6 +168,8 @@ export function routeHash(route: Route): string {
     case "term":
       // 地址里可能有 `/`（远端终端 `wsl/t67`），逐段编码，服务端按最后一段切子路径。
       return `#term/${route.address.split("/").map(encodeURIComponent).join("/")}`;
+    case "settings":
+      return "#settings";
     case "empty":
       return "#";
   }

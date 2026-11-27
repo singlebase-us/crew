@@ -32,8 +32,22 @@ function applyTheme(theme: Theme | null): void {
   else document.documentElement.dataset["theme"] = theme;
 }
 
-/** 返回 [当前生效的主题, 切换]；当前生效的主题 = 用户选过的，否则跟系统。 */
-export function useTheme(): [Theme, () => void] {
+/** 存下选择并生效（`null` = 回到跟随系统）。 */
+function remember(theme: Theme | null, setChosen: (theme: Theme | null) => void): void {
+  try {
+    if (theme === null) localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // 隐私模式：存不了就只管这一次。
+  }
+  setChosen(theme);
+}
+
+/**
+ * 返回 [当前生效的主题, 切换, 指定主题]；当前生效的主题 = 用户选过的，否则跟系统。
+ * 设置页用第三个直接选浅色 / 深色，顶栏按钮仍用第二个在两者间切。
+ */
+export function useTheme(): [Theme, () => void, (theme: Theme) => void] {
   const [chosen, setChosen] = useState<Theme | null>(storedTheme);
   const [system, setSystem] = useState<Theme>(systemTheme);
 
@@ -52,13 +66,10 @@ export function useTheme(): [Theme, () => void] {
 
   const toggle = useCallback(() => {
     const next: Theme = theme === "light" ? "dark" : "light";
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch {
-      // 同上，不影响本次切换。
-    }
-    setChosen(next);
+    remember(next, setChosen);
   }, [theme]);
 
-  return [theme, toggle];
+  const choose = useCallback((next: Theme) => remember(next, setChosen), []);
+
+  return [theme, toggle, choose];
 }

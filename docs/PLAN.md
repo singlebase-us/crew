@@ -402,7 +402,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 3. token：URL query 的 `token`、请求头 `X-Crew-Token`、cookie `crew_token_<port>` 三者之一与启动 token 相等（定长比较），否则 401。首次打开带 `?token=` 的 URL 时回 `302 Location: /` 并下发 `Set-Cookie: crew_token_<port>=…; HttpOnly; SameSite=Strict; Path=/`；cookie 名带端口，几个 `crew serve` 同时开不会互相覆盖。
 4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'self'`（首页另加 `style-src 'self' 'nonce-…'`，§4.9）。
 
-**前端**：见 §4.14。主题暗 / 亮，默认跟随 `prefers-color-scheme`；左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工；右侧 tab：档案 / 记忆 / 日志。员工有 lint 问题时详情页顶部显示警告条；顶栏的 lint 徽章只在有问题时出现，`/api/lint` 读取失败时显示 `lint ?`，不静默隐藏。键盘：`j` / `k` 选员工，`/` 聚焦搜索。
+**前端**：见 §4.14。主题暗 / 亮，默认跟随 `prefers-color-scheme`；左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工，左栏与这两块都能折叠（状态存 localStorage）；右侧 tab：档案 / 记忆 / 日志 / 高级（编辑 profile.toml）。顶栏的「设置」（`#settings`，路由 `#settings`）进只读设置页：界面语言、主题、`config.toml` 内容；顶栏原有的主题、语言按钮照旧保留。员工有 lint 问题时详情页顶部显示警告条；顶栏的 lint 徽章只在有问题时出现，`/api/lint` 读取失败时显示 `lint ?`，不静默隐藏。键盘：`j` / `k` 选员工，`/` 聚焦搜索。
 
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；业务判断在库里，hc 调用在 `src/hc/`。
 

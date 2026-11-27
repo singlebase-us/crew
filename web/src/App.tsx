@@ -27,7 +27,7 @@ import { StaffPage, type Tab } from "./pages/StaffPage";
 import { FlowPage } from "./pages/FlowPage";
 import { HireDialog } from "./pages/HireDialog";
 import { ArchiveDialog } from "./pages/ArchiveDialog";
-import { ProfileEditDialog } from "./pages/ProfileEditDialog";
+import { SettingsPage } from "./pages/SettingsPage";
 import { LintDialog } from "./pages/LintDialog";
 import { confirmDiscard } from "./widgets/dirty";
 import { hasDocSaver, saveDoc } from "./widgets/docSave";
@@ -35,20 +35,31 @@ import { hasDocSaver, saveDoc } from "./widgets/docSave";
 /** `/api/instances` 的轮询间隔（PLAN §4.6）。 */
 const INSTANCES_MS = 3000;
 
+/** 左栏折叠状态（localStorage，刷新不丢）。存 `"1"` 表示折叠。 */
+const ASIDE_KEY = "crew-aside-collapsed";
+
+function storedAsideOpen(): boolean {
+  try {
+    return localStorage.getItem(ASIDE_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
+
 export function App() {
   // 轮询失败只存原始错误：文案由 Instances 渲染时按当前语言展开，换语言既不会白跑一轮
   // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
   const [route, go] = useRoute();
-  const [theme, toggleTheme] = useTheme();
+  const [theme, toggleTheme, chooseTheme] = useTheme();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<Tab>("profile");
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
 
   const notify = useCallback((message: ToastMessage) => setToast(message), []);
   const closeToast = useCallback(() => setToast(null), []);
@@ -118,6 +129,35 @@ export function App() {
       if (ok) go({ kind: "flow" });
     });
   }, [go, route.kind]);
+
+  // 去设置页也一样：设置页不是「放弃编辑」的借口。
+  const openSettings = useCallback(() => {
+    if (route.kind === "settings") return;
+    void confirmDiscard().then((ok) => {
+      if (ok) go({ kind: "settings" });
+    });
+  }, [go, route.kind]);
+
+  // 从设置页返回时回到刚才那个员工（hash 里只有当前页面，所以要自己记一个）。
+  const lastStaff = useRef<string | null>(null);
+  useEffect(() => {
+    if (route.kind === "staff") lastStaff.current = route.name;
+  }, [route]);
+  const leaveSettings = useCallback(() => {
+    const name = lastStaff.current;
+    go(name === null ? { kind: "empty" } : { kind: "staff", name });
+  }, [go]);
+
+  const toggleAside = useCallback(() => {
+    setAsideOpen((open) => {
+      try {
+        localStorage.setItem(ASIDE_KEY, open ? "1" : "0");
+      } catch {
+        // 隐私模式：不记住，不影响这次折叠。
+      }
+      return !open;
+    });
+  }, []);
 
   const loadDetail = useMemo(
     () => (selected === null ? null : (signal: AbortSignal) => api.staff.get(selected, signal)),
@@ -221,6 +261,10 @@ export function App() {
   return (
     <ToastContext.Provider value={notify}>
       <Topbar
+        asideOpen={asideOpen}
+        onToggleAside={toggleAside}
+        settingsActive={route.kind === "settings"}
+        onSettings={openSettings}
         search={search}
         onSearch={setSearch}
         onHire={() => setHireOpen(true)}
@@ -238,8 +282,8 @@ export function App() {
           <FailureInline failure={staff.error} />
         </div>
       ) : null}
-      <div className="app">
-        <aside>
+      <div className={asideOpen ? "app" : "app aside-hidden"}>
+        <aside hidden={!asideOpen}>
           <InstancesPane
             instances={instances}
             error={instancesError}
@@ -264,10 +308,10 @@ export function App() {
               loading={detail.loading}
               meta={meta.data}
               lint={lint.data ?? []}
+              staffNames={(staff.data ?? []).map((entry) => entry.name)}
               tab={tab}
               onTab={setTab}
               onOpenStaff={select}
-              onEditProfile={() => setEditOpen(true)}
               onArchive={() => setArchiveOpen(true)}
               onReload={reloadStaff}
             />
@@ -275,6 +319,8 @@ export function App() {
             <FlowPage onOpenStaff={select} />
           ) : route.kind === "term" ? (
             <TerminalView address={route.address} onClose={() => go({ kind: "empty" })} />
+          ) : route.kind === "settings" ? (
+            <SettingsPage theme={theme} onTheme={chooseTheme} onBack={leaveSettings} />
           ) : (
             <div className="empty muted">{t("Select a staff member on the left.")}</div>
           )}
@@ -294,14 +340,6 @@ export function App() {
             lint.reload();
             if (available) select(name);
           }}
-        />
-      ) : null}
-      {editOpen && selected !== null ? (
-        <ProfileEditDialog
-          name={selected}
-          staffNames={(staff.data ?? []).map((entry) => entry.name)}
-          onClose={() => setEditOpen(false)}
-          onChanged={reloadStaff}
         />
       ) : null}
       {archiveOpen && selected !== null ? (

@@ -291,3 +291,39 @@ export interface FlowGraphReply {
   others: FlowGraphOther[] | null;
 }
 
+
+/** `GET /api/config`：config.toml 的只读视图。 */
+export interface ConfigError {
+  message: string;
+  hint: string;
+}
+
+/** 一条 `toolExposure`：工具名 → 取值（`"*"` 是默认）。 */
+export interface ConfigToolExposure {
+  tool: string;
+  exposure: string;
+}
+
+/**
+ * 一个 MCP 服务器。`env` / `headers` 只给键名，值永远不出现在响应里（可能装着 token）。
+ */
+export interface ConfigServer {
+  name: string;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  exposure: string | null;
+  tool_exposure: ConfigToolExposure[];
+  env_keys: string[];
+  header_keys: string[];
+}
+
+/** `GET /api/config`。文件不存在时 `exists: false`、`servers: []`。 */
+export interface ConfigView {
+  path: string;
+  exists: boolean;
+  valid: boolean;
+  /** 解析失败时的 `{message, hint}`；成功时为 `null`。 */
+  error: ConfigError | null;
+  servers: ConfigServer[];
+}
