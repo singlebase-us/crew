@@ -8,7 +8,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { HttpError, type Deferred } from "../api/client";
 import { api } from "../api/endpoints";
-import type { MemoryRow, Meta, NewMemory, SimilarCandidate } from "../api/types";
+import type { MemoryRow, Meta, SimilarCandidate } from "../api/types";
 import { useAsync } from "../hooks";
 import { useT, type TFn } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
@@ -17,6 +17,7 @@ import { useDirty } from "../widgets/dirty";
 import { FailureText } from "../widgets/Failure";
 import {
   addProblem,
+  buildAdd,
   DEFAULT_MEMORY_LIMITS,
   editPlan,
   memoryUsage,
@@ -63,10 +64,6 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
 
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
-  const [onlyProject, setOnlyProject] = useState(false);
-  const [until, setUntil] = useState("");
-  const [source, setSource] = useState("");
-  const [pinned, setPinned] = useState(false);
 
   const limits: MemoryLimits =
     meta === null
@@ -107,10 +104,6 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const clearDraft = () => {
     setTitle("");
     setText("");
-    setUntil("");
-    setSource("");
-    setPinned(false);
-    setOnlyProject(false);
     setSimilar(null);
     setMsg(null);
   };
@@ -122,12 +115,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
       setMsg({ key: problem });
       return;
     }
-    const body: NewMemory = { title: title.trim(), text: text.trim() };
-    if (onlyProject && meta !== null) body.project = meta.project.root;
-    if (until !== "") body.until = until;
-    if (source.trim() !== "") body.source = source.trim();
-    if (pinned) body.pinned = true;
-    if (notSame !== null) body.not_same_as = notSame;
+    const body = buildAdd(title, text, notSame);
     try {
       const reply = await api.memory.add(name, body);
       toast({ text: t("Added memory {id}", { id: reply.data.id }) });
@@ -280,41 +268,6 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
           <button type="button" className="btn primary" onClick={() => void add()}>
             {t("Add")}
           </button>
-        </div>
-        <div className="line opts">
-          <label>
-            <input
-              type="checkbox"
-              checked={onlyProject}
-              onChange={(event) => setOnlyProject(event.target.checked)}
-            />{" "}
-            {t("Inject in this project only")}
-          </label>
-          <label>
-            {t("Expires")}{" "}
-            <input
-              className="text short"
-              type="date"
-              value={until}
-              onChange={(event) => setUntil(event.target.value)}
-            />
-          </label>
-          <input
-            className="text short"
-            type="text"
-            value={source}
-            placeholder={t("Source (optional)")}
-            aria-label={t("Source")}
-            onChange={(event) => setSource(event.target.value)}
-          />
-          <label>
-            <input
-              type="checkbox"
-              checked={pinned}
-              onChange={(event) => setPinned(event.target.checked)}
-            />{" "}
-            pinned
-          </label>
         </div>
         <div
           className={usage.full ? "faint over" : "faint"}

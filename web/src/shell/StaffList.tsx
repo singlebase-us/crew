@@ -4,6 +4,10 @@
 
 import type { LintFinding, StaffSummary } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
+import { useCollapsed } from "./collapse";
+
+/** 员工栏整栏折叠（与在岗栏一样存 localStorage，各用各的 key）。 */
+const COLLAPSE_KEY = "crew-staff-collapsed";
 
 export interface StaffListProps {
   staff: StaffSummary[] | null;
@@ -21,6 +25,8 @@ export function lintFor(lint: LintFinding[], name: string): LintFinding[] {
 
 export function StaffList({ staff, visible, selected, lint, onSelect }: StaffListProps) {
   const t = useT();
+  const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
+  const open = !collapsed.has("sec");
   const rows = visible.map((entry) => {
     const own = lintFor(lint, entry.name);
     return (
@@ -44,9 +50,18 @@ export function StaffList({ staff, visible, selected, lint, onSelect }: StaffLis
   return (
     <>
       <div className="sec" id="staff-head">
+        <button
+          type="button"
+          className="twisty"
+          aria-expanded={open}
+          title={open ? t("Collapse list") : t("Expand list")}
+          onClick={() => toggle("sec")}
+        >
+          {open ? "▾" : "▸"}
+        </button>
         {t("Staff ({n})", { n: visible.length })}
       </div>
-      <div id="staff">
+      <div id="staff" hidden={!open}>
         {staff !== null && staff.length === 0 ? (
           <div className="note">{t("This project has no staff available. Click \"＋ Hire\" in the top right to create one.")}</div>
         ) : null}

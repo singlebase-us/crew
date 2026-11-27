@@ -44,7 +44,8 @@ header b { font-family: var(--mono); letter-spacing: .02em; }
 .search { flex: 0 1 320px; height: 28px; border: 1px solid var(--line2); border-radius: var(--radius); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
 .search input::placeholder { color: var(--faint); opacity: 1; }
-.right { margin-left: auto; display: flex; gap: 14px; align-items: center; }
+/* 窗口窄到放不下所有按钮时横向滚动，而不是把页面撑出横向滚动条（桌面外壳里见不到，但别让整页跟着溢出）。 */
+.right { margin-left: auto; display: flex; gap: 14px; align-items: center; min-width: 0; overflow-x: auto; }
 kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: var(--radius); padding: 0 5px; color: var(--muted); }
 .keys kbd { margin-right: 2px; }
 .btn { display: inline-block; border: 1px solid var(--line2); border-radius: var(--radius); padding: 2px 10px; font-size: 12px; color: var(--fg); }
@@ -58,7 +59,9 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px 1fr; }
 aside { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; }
-.sec { padding: 12px 16px 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.sec { padding: 12px 16px 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+/* 左栏折叠：grid 只剩主区域，主区域自动占满。 */
+.app.aside-hidden { grid-template-columns: 1fr; }
 header .dot { color: var(--accent); }
 .row { height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 16px; cursor: pointer; border-left: 2px solid transparent; white-space: nowrap; }
 .row:hover { background: var(--panel2); }
@@ -386,3 +389,30 @@ button.twisty:hover { color: var(--fg); }
 .term-host { display: inline-block; transform-origin: top left; }
 /* 只读画面：不让 xterm 自己滚动，留下的滚动区域交给外层。 */
 .term-host .xterm-viewport { overflow: hidden !important; }
+
+/* 设置页（PLAN §4.6）：每块一个小标题，中间用细线分隔。 */
+.setting { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.setting:last-child { border-bottom: 0; }
+.setting h2 { font-size: 14px; margin: 0 0 8px; }
+.setting .line.opts { align-items: center; }
+.cfg th, .cfg td { text-align: left; vertical-align: top; padding: 6px 8px; }
+.cfg th { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.cfg td:first-child { width: 26%; }
+
+/* 自定义滚动条：只在这里定义，颜色跟主题变量走（深浅色各一套）。
+   webkit 与标准属性都写：Chromium 用前者，Firefox 用后者；不影响布局与焦点。 */
+:root { --scroll-thumb: #2E3238; }
+:root[data-theme="light"] { --scroll-thumb: #CDD3DA; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) { --scroll-thumb: #CDD3DA; }
+}
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }

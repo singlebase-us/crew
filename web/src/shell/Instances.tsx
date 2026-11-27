@@ -2,10 +2,11 @@
 //
 // 折叠状态存在 localStorage（`crew-inst-collapsed`），和原实现一致：刷新页面不丢。
 
-import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import type { Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
+import { useCollapsed } from "./collapse";
 import { useT } from "../i18n/I18nProvider";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
@@ -16,24 +17,6 @@ const STATUS: Record<string, [string, string]> = {
   blocked: ["▲", "b"],
   done: ["✓", "d"],
 };
-
-function loadCollapsed(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COLLAPSE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveCollapsed(collapsed: Set<string>): void {
-  try {
-    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed]));
-  } catch {
-    // 隐私模式：折叠状态不记住，不影响功能。
-  }
-}
 
 function countNodes(nodes: InstanceNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
@@ -79,17 +62,7 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
       ▤
     </button>
   );
-  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
-
-  const toggle = useCallback((key: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      saveCollapsed(next);
-      return next;
-    });
-  }, []);
+  const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
 
   const list = instances?.terminals ?? [];
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
@@ -215,9 +188,10 @@ export function InstancesPane({ instances, error, staffNames, selected, onSelect
   return (
     <>
       <div className="sec" id="inst-head">
+        {twisty("sec")}
         {instances ? t("On duty ({n})", { n: list.length }) : t("On duty")}
       </div>
-      <div id="instances">
+      <div id="instances" hidden={collapsed.has("sec")}>
         {error === null ? null : (
           <div className="note">
             {"▲ "}
