@@ -2,7 +2,7 @@
 //!
 //! 会话 ID 的形状在 `session`，程序路径的解析在 `binary`。
 
-use super::{AgentKind, Session, claude, codex, pi};
+use super::{Agent, Session, claude, codex, pi};
 use crate::config::mcp::ResolvedServer;
 use crate::config::skills::ResolvedSkill;
 use crate::error::{Error, Result};
@@ -23,15 +23,15 @@ pub struct Prompt {
 
 /// 系统提示是否写成文件、argv 只传路径（PLAN §3.6）：只有 pi、claude 且 `os`
 /// （`std::env::consts::OS` 的取值）是原生 Windows 时为真。
-pub fn prompt_via_file(kind: AgentKind, os: &str) -> bool {
-    os == "windows" && matches!(kind, AgentKind::Pi | AgentKind::Claude)
+pub fn prompt_via_file(kind: Agent, os: &str) -> bool {
+    os == "windows" && matches!(kind, Agent::Pi | Agent::Claude)
 }
 
 /// 拼参数需要、但不在 profile 里的上下文。全部由调用方（`run`）事先解析好，
 /// 适配层因此是纯函数。
 #[derive(Debug, Clone)]
 pub struct Ctx<'a> {
-    /// agent 二进制的绝对路径（[`AgentKind::program`]）。
+    /// agent 二进制的绝对路径（[`Agent::program`]）。
     pub program: &'a Path,
     /// 数据目录绝对路径，经 env 包装传给员工（`CREW_HOME`）。
     pub crew_home: &'a Path,
@@ -91,10 +91,10 @@ impl Launch {
 
 /// 按 profile 的 agent 分派到对应适配层。
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
-    match AgentKind::from(profile.agent) {
-        AgentKind::Pi => pi::launch(profile, prompt, ctx),
-        AgentKind::Claude => claude::launch(profile, prompt, ctx),
-        AgentKind::Codex => codex::launch(profile, prompt, ctx),
+    match profile.agent {
+        Agent::Pi => pi::launch(profile, prompt, ctx),
+        Agent::Claude => claude::launch(profile, prompt, ctx),
+        Agent::Codex => codex::launch(profile, prompt, ctx),
     }
 }
 

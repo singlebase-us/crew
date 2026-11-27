@@ -1,7 +1,7 @@
 //! 会话文件增量读取：FileState/Check/Item/file_id/head_record
 
 use super::activity::Limits;
-use crate::agent::AgentKind;
+use crate::agent::Agent;
 use crate::agent::transcript::{Event, Line, Record};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
@@ -98,7 +98,7 @@ impl FileState {
     /// 读新增的部分。`budget` 是这次请求还能读的字节数，读了多少就扣多少。
     pub(super) fn read(
         &mut self,
-        agent: AgentKind,
+        agent: Agent,
         limits: &Limits,
         budget: &mut u64,
     ) -> std::io::Result<()> {
@@ -198,7 +198,7 @@ impl FileState {
     fn read_header(
         &mut self,
         file: &mut std::fs::File,
-        agent: AgentKind,
+        agent: Agent,
         head: u64,
     ) -> std::io::Result<()> {
         if let Some(record) = head_record(file, agent, head, |r| r.format.is_some())? {
@@ -262,7 +262,7 @@ fn bump(map: &mut HashMap<String, (u64, i64)>, key: &str, ts: i64) {
 /// 文件头（最多 `head` 字节）里第一条满足 `want` 的记录；只看完整的行。
 pub(super) fn head_record(
     file: &mut std::fs::File,
-    agent: AgentKind,
+    agent: Agent,
     head: u64,
     want: impl Fn(&Record) -> bool,
 ) -> std::io::Result<Option<Record>> {

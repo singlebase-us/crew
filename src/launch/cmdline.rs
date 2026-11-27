@@ -1,6 +1,6 @@
 //! 原生 Windows 的命令行预算（PLAN §4.11 第 5 项）：按 `CreateProcessW` 的规则拼命令行并按段计数，超预算就拒绝。
 
-use crate::agent::{self, AgentKind, Launch};
+use crate::agent::{self, Agent, Launch};
 use crate::error::{Error, Result};
 use crate::infra::home::StaffName;
 
@@ -90,7 +90,7 @@ pub fn windows_cmdline_size(launch: &Launch, first_message: bool) -> CmdlineSize
 /// 报错只报各段大小，不回显内容：系统提示里有档案和记忆。
 pub fn check_cmdline_budget(
     os: &str,
-    kind: AgentKind,
+    kind: Agent,
     staff: &StaffName,
     launch: &Launch,
     first_message: bool,
@@ -104,10 +104,10 @@ pub fn check_cmdline_budget(
         return Ok(());
     }
     let hint = match kind {
-        AgentKind::Codex => {
+        Agent::Codex => {
             "run this staff member under WSL2, or trim its memory (crew mem), PROFILE.md or the task file and retry"
         }
-        AgentKind::Pi | AgentKind::Claude => {
+        Agent::Pi | Agent::Claude => {
             "cut some MCP servers or skills for this staff member, shorten the task file, or run it under WSL2"
         }
     };
@@ -192,7 +192,7 @@ mod tests {
     fn windows_cmdline_budget_refuses_with_hint() {
         let staff = StaffName::parse("fe-dev").unwrap();
         let message = "任".repeat(WINDOWS_CMDLINE_BUDGET);
-        for kind in AgentKind::ALL {
+        for kind in Agent::ALL {
             let launch = Launch {
                 program: r"C:\a\agent.exe".to_owned(),
                 args: args(&[
@@ -230,7 +230,7 @@ mod tests {
             assert!(!err.message().contains("任任"), "不回显内容");
             let hint = err.hint();
             assert!(hint.contains("WSL2"), "{hint}");
-            if kind == AgentKind::Codex {
+            if kind == Agent::Codex {
                 assert!(hint.contains("crew mem"), "{hint}");
             } else {
                 assert!(hint.contains("MCP servers or skills"), "{hint}");
@@ -243,9 +243,9 @@ mod tests {
         let staff = StaffName::parse("fe-dev").unwrap();
         let launch = codex_launch("长".repeat(100_000), Some("x".repeat(50_000)));
         for os in ["linux", "macos"] {
-            assert!(check_cmdline_budget(os, AgentKind::Codex, &staff, &launch, true).is_ok());
+            assert!(check_cmdline_budget(os, Agent::Codex, &staff, &launch, true).is_ok());
         }
-        assert!(check_cmdline_budget("windows", AgentKind::Codex, &staff, &launch, true).is_err());
+        assert!(check_cmdline_budget("windows", Agent::Codex, &staff, &launch, true).is_err());
     }
 
     #[test]
@@ -255,7 +255,7 @@ mod tests {
         let small = codex_launch("## 成员规程\n\n你是 fe-dev。".to_owned(), message.clone());
         let size = windows_cmdline_size(&small, true);
         assert!(size.system_prompt > 0 && size.first_message > 0 && size.mcp > 0);
-        assert!(check_cmdline_budget("windows", AgentKind::Codex, &staff, &small, true).is_ok());
+        assert!(check_cmdline_budget("windows", Agent::Codex, &staff, &small, true).is_ok());
 
         // 恰好等于预算的仍然放行：边界是「超过」才拒绝。
         let fixed = size.total() - size.system_prompt;
@@ -270,15 +270,13 @@ mod tests {
             let missing = WINDOWS_CMDLINE_BUDGET - total;
             system.push_str(&"记".repeat(missing));
         };
-        assert!(
-            check_cmdline_budget("windows", AgentKind::Codex, &staff, &at_budget, true).is_ok()
-        );
+        assert!(check_cmdline_budget("windows", Agent::Codex, &staff, &at_budget, true).is_ok());
         let over = codex_launch(format!("{system}记"), message);
         assert_eq!(
             windows_cmdline_size(&over, true).total(),
             WINDOWS_CMDLINE_BUDGET + 1
         );
-        assert!(check_cmdline_budget("windows", AgentKind::Codex, &staff, &over, true).is_err());
+        assert!(check_cmdline_budget("windows", Agent::Codex, &staff, &over, true).is_err());
     }
 
     #[test]
@@ -291,7 +289,7 @@ mod tests {
         assert_eq!(size.first_message, 0);
         assert!(size.system_prompt > WINDOWS_CMDLINE_BUDGET);
         let err =
-            check_cmdline_budget("windows", AgentKind::Codex, &staff, &launch, false).unwrap_err();
+            check_cmdline_budget("windows", Agent::Codex, &staff, &launch, false).unwrap_err();
         assert_eq!(err.exit_code(), 1);
         assert!(
             err.message()

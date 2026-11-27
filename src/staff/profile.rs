@@ -15,6 +15,19 @@ pub enum Agent {
     Codex,
 }
 
+impl Agent {
+    pub const ALL: [Agent; 3] = [Agent::Pi, Agent::Claude, Agent::Codex];
+
+    /// profile.toml 的 `agent` 取值，也是二进制名和各处输出里的名字；启动适配的方法在 `crate::agent`。
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::Pi => "pi",
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {

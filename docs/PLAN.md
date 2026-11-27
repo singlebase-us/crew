@@ -74,6 +74,7 @@ scripts/
 | L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
+- agent 种类只有一个枚举 `staff::profile::Agent`（L1，带 `name()`；`agent` 模块原样导出并给它加启动适配的方法）。CLI 的 `AgentArg` 只是 clap 的参数类型。验证：`grep -rn "enum AgentKind" src` 无输出。
 - `hc/` 是唯一调用 `hc` 的地方，`agent/` 是唯一知道各 agent 参数名的地方，`infra/fsutil.rs` 是唯一写受管文件的地方。这三条由 `src/arch_tests.rs` 检查（`CREW_HC`、`Command::new` 白名单、写盘 API、`FORBIDDEN_ARGS` 字面量），`cargo test arch_tests` 失败即违规。
 - 分层也由 `src/arch_tests.rs` 检查：层号表 `LAYERS` 登记全部顶层模块（新增模块要登记），依赖只能指向层号不高于自己的模块，`mcp` 与 `serve` 互不依赖，模块图无环；内联测试超过 300 行失败；生产代码超过 600 行的文件只在 `cargo test arch_tests -- --nocapture` 里打印。依赖只认 `crate::<模块>`（bin 里还认 `crew::<模块>`），口径同上：跳过 `tests.rs`、`tests/` 和测试块。
 - `launch::run::plan()` 是纯函数：输入 profile、cwd、任务、环境，输出完整 argv。所有参数拼接都在这里测试，测试时不启动任何进程。

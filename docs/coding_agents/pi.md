@@ -61,7 +61,7 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- DESIGN 第 8、22 条、QUESTIONS Q11（末尾改写：pi 也走 MCP）；`src/agent/mod.rs` 的 `AgentKind::memory_tool`、`base_note`；`prompts/protocol.md` 的「记忆」节。
+- DESIGN 第 8、22 条、QUESTIONS Q11（末尾改写：pi 也走 MCP）；`src/agent/mod.rs` 的 `Agent::memory_tool`、`base_note`；`prompts/protocol.md` 的「记忆」节。
 - 扩展：`src/agent/pi.rs`；测试 `agent::pi::tests::extension_flag_after_skills`、`agent::pi::tests::extension_file_registers_crew_then_extra_servers`、`agent::pi::tests::extension_file_always_has_crew_server`、`agent::pi::tests::no_extensions_flag_loads_builtin_mcp_back`。PLAN §3.5。
 - pi 1.6 自带文档 `docs/mcp.md`（`registerMcpServer` 只作用于当前会话；`${VAR}` 展开）。
 </details>

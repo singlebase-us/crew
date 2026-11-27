@@ -12,7 +12,7 @@
 use super::cmdline::check_cmdline_budget;
 use super::exec::{remove_prompt_file, write_prompt_file};
 use super::naming::{check_name, dedupe, default_instance};
-use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, Session, claude, pi};
+use crate::agent::{self, Agent, Ctx, Launch, Prompt, Session, claude, pi};
 use crate::config::Config;
 use crate::config::mcp as mcpconf;
 use crate::config::skills::{self, Resolver};
@@ -103,7 +103,7 @@ impl Environment {
         // 规范化：员工按这个路径调用 crew mem，软链被删或改指向时不受影响。
         // Windows 上去掉 canonicalize 加的 `\\?\`：员工在 shell 里照抄这个路径，很多工具不认该前缀。
         let crew_exe = crate::infra::project::native_root(&exe.canonicalize().unwrap_or(exe));
-        let agent_overrides = AgentKind::ALL
+        let agent_overrides = Agent::ALL
             .iter()
             .filter_map(|kind| {
                 std::env::var_os(kind.env_override()).map(|v| (kind.env_override(), v))
@@ -298,7 +298,7 @@ pub fn plan(
         &profile.mcp,
     )?;
 
-    let kind = AgentKind::from(profile.agent);
+    let kind = profile.agent;
     // agent 自己能发现的 skill 不再传（DESIGN 第 11 条：每个 skill 只读一次）。
     let native_dirs = kind.native_skill_dirs(user_home);
     let split = skills::split_native(&skills, &native_dirs);
@@ -412,13 +412,13 @@ pub fn plan(
         Ok((prompt, launch))
     };
     // role = commander 的 pi 员工自动加载 Commander 扩展（PLAN §4.20），其他 agent、role = staff 不变。
-    let commander = kind == AgentKind::Pi && pi::wants_commander(profile);
+    let commander = kind == Agent::Pi && pi::wants_commander(profile);
     // 命令行预算先按基础实例名和插件目录、扩展文件将来的路径查一次：超了就不查询 hc、
     // 不写任何文件。实例名去重后按最终的 argv 再查一次。
     if env.os == "windows" {
-        let plugin_dir = (kind == AgentKind::Claude && !skills.is_empty())
-            .then(|| home.claude_plugin_dir(&staff));
-        let pi_extension = (kind == AgentKind::Pi).then(|| home.pi_extension_file(&staff));
+        let plugin_dir =
+            (kind == Agent::Claude && !skills.is_empty()).then(|| home.claude_plugin_dir(&staff));
+        let pi_extension = (kind == Agent::Pi).then(|| home.pi_extension_file(&staff));
         let pi_commander = commander.then(|| pi::commander_entry(home));
         assemble(
             &base,
@@ -451,12 +451,12 @@ pub fn plan(
     let system = system_prompt(&instance)?;
     let prompt_bytes = system.len();
 
-    let plugin_dir = if kind == AgentKind::Claude {
+    let plugin_dir = if kind == Agent::Claude {
         claude::write_plugin_dir(home, &staff, &skills)?
     } else {
         None
     };
-    let pi_extension = if kind == AgentKind::Pi {
+    let pi_extension = if kind == Agent::Pi {
         Some(pi::write_extension(
             home,
             &staff,

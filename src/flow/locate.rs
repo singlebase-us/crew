@@ -4,7 +4,7 @@ use super::activity::{ActivityInput, Limits};
 use super::nodes::NodeRef;
 use super::reader::head_record;
 use super::{list, str_field};
-use crate::agent::AgentKind;
+use crate::agent::Agent;
 use crate::hc::TerminalInfo;
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,7 @@ pub(super) enum Location {
 
 /// 定位会话文件（PLAN §4.17「定位顺序」）。
 pub(super) fn locate(
-    agent: AgentKind,
+    agent: Agent,
     node: &NodeRef,
     info: Option<&TerminalInfo>,
     input: &ActivityInput<'_>,
@@ -72,7 +72,7 @@ pub(super) fn locate(
         );
     };
     let name = agent.name();
-    if agent == AgentKind::Codex {
+    if agent == Agent::Codex {
         let ids = crate::agent::codex::find_sessions(home, Path::new(cwd), created_ms);
         match ids.as_slice() {
             [id] => {
@@ -111,7 +111,7 @@ pub(super) fn locate(
     let same_dir = list(all, "terminals")
         .iter()
         .filter(|t| str_field(t, "state") == Some("live"))
-        .filter(|t| str_field(t, "agent").and_then(AgentKind::from_hc_agent) == Some(agent))
+        .filter(|t| str_field(t, "agent").and_then(Agent::from_hc_agent) == Some(agent))
         .filter(|t| str_field(t, "cwd").is_some_and(|c| Path::new(c) == Path::new(cwd)))
         .count();
     match (candidates.as_slice(), same_dir) {
@@ -140,7 +140,7 @@ pub(super) fn modified_ms(path: &Path) -> Option<i64> {
 }
 
 /// 会话文件头里记录的 cwd；读不了当作没有。
-fn head_cwd(path: &Path, agent: AgentKind, head: u64) -> Option<String> {
+fn head_cwd(path: &Path, agent: Agent, head: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     head_record(&mut file, agent, head, |r| r.cwd.is_some())
         .ok()

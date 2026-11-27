@@ -189,18 +189,10 @@ fn absolute_project(project: &str) -> Result<String> {
 
 fn render_profile_md(profile: &Profile) -> String {
     PROFILE_TEMPLATE
-        .replace("{agent}", agent_name(profile.agent))
+        .replace("{agent}", profile.agent.name())
         .replace("{name}", &profile.name)
         // 标题最后替换：它是唯一可以包含任意文本的字段，避免其中的占位符被再次展开。
         .replace("{title}", &profile.title)
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Pi => "pi",
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-    }
 }
 
 #[cfg(test)]

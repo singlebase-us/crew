@@ -5,7 +5,7 @@
 //! 会话 ID 来自 hc label `crew.session`（`crew run` 打的），其次是 argv；codex 不能预设，
 //! 在这里按 cwd 和终端创建时间找会话文件，找不到就 `resume --last`。
 
-use crate::agent::{self, AgentKind, Session};
+use crate::agent::{self, Agent, Session};
 use crate::error::{Error, ErrorKind, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName};
@@ -363,7 +363,7 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
         .and_then(|id| kind.session_file(user_home, id).map(|_| id.to_owned()));
     let session = match (kind, found) {
         (_, Some(id)) => Session::Resume(id),
-        (AgentKind::Codex, None) => {
+        (Agent::Codex, None) => {
             match agent::codex::find_session(user_home, Path::new(&entry.cwd), entry.created_ms) {
                 Some(id) => Session::Resume(id),
                 None => Session::ResumeLast,
@@ -414,7 +414,7 @@ fn project_changed(entry: &Entry, old: Option<&str>) -> Option<String> {
     ))
 }
 
-fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
+fn load_kind(home: &CrewHome, staff: &str) -> Result<Agent> {
     let name = StaffName::parse(staff)?;
     let path = home.staff(&name).profile_toml();
     if !path.is_file() {
@@ -423,7 +423,7 @@ fn load_kind(home: &CrewHome, staff: &str) -> Result<AgentKind> {
             "list existing staff with crew staff; archived staff cannot be revived",
         ));
     }
-    Ok(AgentKind::from(Profile::load(&path)?.agent))
+    Ok(Profile::load(&path)?.agent)
 }
 
 fn fail(entry: &mut Entry, e: &Error) {

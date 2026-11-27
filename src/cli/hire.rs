@@ -133,7 +133,7 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
             "hired {} ({}agent={}, scope={})",
             hired.profile.name,
             title,
-            agent_name(hired.profile.agent),
+            hired.profile.agent.name(),
             scope_name(hired.profile.scope)
         );
         for path in &hired.files {
@@ -141,14 +141,6 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
         }
     }
     Ok(())
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Pi => "pi",
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-    }
 }
 
 fn scope_name(scope: Scope) -> &'static str {

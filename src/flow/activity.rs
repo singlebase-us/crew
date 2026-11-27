@@ -6,7 +6,7 @@ use super::nodes::{NodeRef, node_set};
 use super::reader::FileState;
 use super::resolve::{Resolver, activity_items, edges};
 use super::str_field;
-use crate::agent::AgentKind;
+use crate::agent::Agent;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -76,7 +76,7 @@ impl State {
 
 #[derive(Debug)]
 pub(super) struct NodeState {
-    pub(super) agent: AgentKind,
+    pub(super) agent: Agent,
     pub(super) location: Option<Location>,
     pub(super) file: Option<FileState>,
     /// 最近一次读文件的错误（`error`、`hint`）；读成功就清掉。
@@ -108,7 +108,7 @@ pub fn activity(state: &mut State, input: ActivityInput<'_>) -> Value {
     let mut sessions = Vec::new();
     for node in &nodes {
         let agent_name = str_field(&node.terminal, "agent");
-        let Some(agent) = agent_name.and_then(AgentKind::from_hc_agent) else {
+        let Some(agent) = agent_name.and_then(Agent::from_hc_agent) else {
             state.nodes.remove(&node.address);
             sessions.push(session_json(
                 node,

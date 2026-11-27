@@ -11,7 +11,7 @@ use crate::memory::search::Hit;
 use crate::memory::{self, Entry, Memory};
 use crate::staff::Available;
 use crate::staff::hire::Hired;
-use crate::staff::profile::{Agent, Scope};
+use crate::staff::profile::Scope;
 use serde_json::{Value, json};
 
 /// `crew staff --json` 的一行。
@@ -20,7 +20,7 @@ pub fn summary_json(entry: &Available) -> Value {
         "name": entry.profile.name,
         "title": entry.profile.title,
         "role": entry.profile.role.as_str(),
-        "agent": agent_name(entry.profile.agent),
+        "agent": entry.profile.agent.name(),
         "scope": scope_name(entry.profile.scope),
         "memory_entries": entry.memory.entries.len(),
     })
@@ -38,7 +38,7 @@ pub fn detail_json(entry: &Available) -> Value {
         "name": profile.name,
         "title": profile.title,
         "role": profile.role.as_str(),
-        "agent": agent_name(profile.agent),
+        "agent": profile.agent.name(),
         "model": profile.model,
         "reviews_to": profile.reviews_to,
         "scope": scope_name(profile.scope),
@@ -152,7 +152,7 @@ pub fn hired_json(hired: &Hired) -> Value {
     json!({
         "name": hired.profile.name,
         "title": hired.profile.title,
-        "agent": agent_name(hired.profile.agent),
+        "agent": hired.profile.agent.name(),
         "scope": scope_name(hired.profile.scope),
         "files": files,
     })
@@ -165,14 +165,6 @@ pub const INTERNAL_HINT: &str =
 
 pub fn json_error(e: serde_json::Error) -> Error {
     Error::invalid(format!("failed to serialize JSON: {e}"), INTERNAL_HINT)
-}
-
-pub fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Pi => "pi",
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-    }
 }
 
 pub fn scope_name(scope: Scope) -> &'static str {

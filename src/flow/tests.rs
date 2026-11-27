@@ -4,7 +4,7 @@ use super::locate::*;
 use super::nodes::*;
 use super::reader::*;
 use super::*;
-use crate::agent::AgentKind;
+use crate::agent::Agent;
 use crate::error::Error;
 use crate::hc::TerminalInfo;
 use crate::hc::instances;
@@ -290,7 +290,7 @@ fn big() -> Limits {
 
 fn read(fs: &mut FileState, limits: &Limits) {
     let mut budget = limits.per_request;
-    fs.read(AgentKind::Pi, limits, &mut budget).unwrap();
+    fs.read(Agent::Pi, limits, &mut budget).unwrap();
 }
 
 fn sends(fs: &FileState, to: &str) -> u64 {
@@ -445,8 +445,8 @@ fn per_request_byte_cap() {
     };
     let (mut fa, mut fb) = (FileState::new(a), FileState::new(b));
     let mut budget = limits.per_request;
-    fa.read(AgentKind::Pi, &limits, &mut budget).unwrap();
-    fb.read(AgentKind::Pi, &limits, &mut budget).unwrap();
+    fa.read(Agent::Pi, &limits, &mut budget).unwrap();
+    fb.read(Agent::Pi, &limits, &mut budget).unwrap();
     // 第一个文件用完了这次的预算：只读到一半，第二个文件这次一个字节都没读。
     assert_eq!(budget, 0);
     assert!(fa.offset > 0 && fa.offset < text.len() as u64);
@@ -454,8 +454,8 @@ fn per_request_byte_cap() {
     // 下次请求接着读，不丢不重。
     for _ in 0..4 {
         let mut budget = limits.per_request;
-        fa.read(AgentKind::Pi, &limits, &mut budget).unwrap();
-        fb.read(AgentKind::Pi, &limits, &mut budget).unwrap();
+        fa.read(Agent::Pi, &limits, &mut budget).unwrap();
+        fb.read(Agent::Pi, &limits, &mut budget).unwrap();
     }
     for i in 0..10 {
         assert_eq!(sends(&fa, &format!("t{i}")), 1);
@@ -468,7 +468,7 @@ fn per_request_byte_cap() {
         ..big()
     };
     let mut budget = per_file.per_request;
-    fc.read(AgentKind::Pi, &per_file, &mut budget).unwrap();
+    fc.read(Agent::Pi, &per_file, &mut budget).unwrap();
     assert_eq!(budget, per_file.per_request - 100);
 }
 
@@ -622,7 +622,7 @@ fn locate_in(home: &Path, all: &Value, info: &TerminalInfo) -> Location {
         user_home: Some(home),
         now_ms: 0,
     };
-    locate(AgentKind::Pi, &node, Some(info), &input, &Limits::default())
+    locate(Agent::Pi, &node, Some(info), &input, &Limits::default())
 }
 
 #[test]

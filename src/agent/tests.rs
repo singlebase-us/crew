@@ -6,29 +6,29 @@ use crate::staff::profile::Profile;
 
 #[test]
 fn from_hc_agent_recognizes_three_agents() {
-    assert_eq!(AgentKind::from_hc_agent("pi"), Some(AgentKind::Pi));
-    assert_eq!(AgentKind::from_hc_agent("claude"), Some(AgentKind::Claude));
-    assert_eq!(AgentKind::from_hc_agent("codex"), Some(AgentKind::Codex));
+    assert_eq!(Agent::from_hc_agent("pi"), Some(Agent::Pi));
+    assert_eq!(Agent::from_hc_agent("claude"), Some(Agent::Claude));
+    assert_eq!(Agent::from_hc_agent("codex"), Some(Agent::Codex));
     // 本机实测：Commander 外壳报 zsh，已结束的 crew 实例报 env。
     for other in ["zsh", "env", "bash", "", "Pi", "node"] {
-        assert_eq!(AgentKind::from_hc_agent(other), None, "{other}");
+        assert_eq!(Agent::from_hc_agent(other), None, "{other}");
     }
 }
 
 #[test]
 fn native_skill_dirs_per_agent() {
     let home = Path::new("/h");
-    let dirs = |k: AgentKind| k.native_skill_dirs(home);
+    let dirs = |k: Agent| k.native_skill_dirs(home);
     assert_eq!(
-        dirs(AgentKind::Pi),
+        dirs(Agent::Pi),
         [
             Path::new("/h/.pi/agent/skills"),
             Path::new("/h/.agents/skills")
         ]
     );
-    assert_eq!(dirs(AgentKind::Claude), [Path::new("/h/.claude/skills")]);
+    assert_eq!(dirs(Agent::Claude), [Path::new("/h/.claude/skills")]);
     assert_eq!(
-        dirs(AgentKind::Codex),
+        dirs(Agent::Codex),
         [
             Path::new("/h/.agents/skills"),
             Path::new("/h/.codex/skills")
@@ -39,19 +39,15 @@ fn native_skill_dirs_per_agent() {
 #[test]
 fn prompt_file_only_for_pi_claude_on_windows() {
     for os in ["windows", "linux", "macos"] {
-        assert_eq!(prompt_via_file(AgentKind::Pi, os), os == "windows", "{os}");
-        assert_eq!(
-            prompt_via_file(AgentKind::Claude, os),
-            os == "windows",
-            "{os}"
-        );
-        assert!(!prompt_via_file(AgentKind::Codex, os), "{os}");
+        assert_eq!(prompt_via_file(Agent::Pi, os), os == "windows", "{os}");
+        assert_eq!(prompt_via_file(Agent::Claude, os), os == "windows", "{os}");
+        assert!(!prompt_via_file(Agent::Codex, os), "{os}");
     }
 }
 
 #[test]
 fn table_marks_codex_without_fixed_skills() {
-    let codex = AgentKind::Codex;
+    let codex = Agent::Codex;
     assert_eq!(codex.name(), "codex");
     assert!(codex.system_prompt());
     assert!(!codex.fixed_skills());
@@ -146,7 +142,7 @@ fn session_file_lookup() {
     let home = tmp.path();
     let id = "0b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
     let other = "1b7c2a4e-3f1d-4c5b-9a8e-1d2c3b4a5f60";
-    assert_eq!(AgentKind::Pi.session_file(home, id), None, "目录不存在");
+    assert_eq!(Agent::Pi.session_file(home, id), None, "目录不存在");
     let pi_dir = home.join(".pi/agent/sessions/--w-repo--");
     std::fs::create_dir_all(&pi_dir).unwrap();
     let pi_file = pi_dir.join(format!("2026-11-24T09-00-00-000Z_{id}.jsonl"));
@@ -156,18 +152,18 @@ fn session_file_lookup() {
         "{}\n",
     )
     .unwrap();
-    assert_eq!(AgentKind::Pi.session_file(home, id), Some(pi_file));
+    assert_eq!(Agent::Pi.session_file(home, id), Some(pi_file));
     let claude_dir = home.join(".claude/projects/-w-repo");
     std::fs::create_dir_all(&claude_dir).unwrap();
     let claude_file = claude_dir.join(format!("{id}.jsonl"));
-    assert_eq!(AgentKind::Claude.session_file(home, id), None);
+    assert_eq!(Agent::Claude.session_file(home, id), None);
     std::fs::write(&claude_file, "{}\n").unwrap();
-    assert_eq!(AgentKind::Claude.session_file(home, id), Some(claude_file));
-    assert_eq!(AgentKind::Claude.session_file(home, other), None);
-    assert_eq!(AgentKind::Pi.session_file(home, "*"), None);
-    assert!(AgentKind::Pi.presets_session());
-    assert!(AgentKind::Claude.presets_session());
-    assert!(!AgentKind::Codex.presets_session());
+    assert_eq!(Agent::Claude.session_file(home, id), Some(claude_file));
+    assert_eq!(Agent::Claude.session_file(home, other), None);
+    assert_eq!(Agent::Pi.session_file(home, "*"), None);
+    assert!(Agent::Pi.presets_session());
+    assert!(Agent::Claude.presets_session());
+    assert!(!Agent::Codex.presets_session());
 }
 
 /// 一个 stdio、一个 HTTP 的额外 MCP 服务器。
@@ -187,20 +183,20 @@ pub(crate) fn servers() -> Vec<ResolvedServer> {
 
 #[test]
 fn codex_note_mentions_budget_only_on_windows() {
-    let windows = AgentKind::Codex.note("windows");
+    let windows = Agent::Codex.note("windows");
     assert_eq!(
         windows,
         format!(
             "{}; on native Windows, crew refuses to start the staff member when the command line exceeds 30000 UTF-16 units and nothing is truncated; WSL2 has no such limit",
-            AgentKind::Codex.base_note()
+            Agent::Codex.base_note()
         )
     );
     for os in ["linux", "macos"] {
-        for kind in AgentKind::ALL {
+        for kind in Agent::ALL {
             assert_eq!(kind.note(os), kind.base_note(), "{os} {kind:?}");
         }
     }
-    for kind in [AgentKind::Pi, AgentKind::Claude] {
+    for kind in [Agent::Pi, Agent::Claude] {
         assert_eq!(kind.note("windows"), kind.base_note());
     }
 }
@@ -302,18 +298,15 @@ fn program_override_then_path_else_external() {
     std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path_env = std::env::join_paths([tmp.path().join("empty"), bin.clone()]).unwrap();
 
-    assert_eq!(AgentKind::Pi.program(None, Some(&path_env)).unwrap(), pi);
-    assert_eq!(
-        AgentKind::Pi.program(Some(pi.as_os_str()), None).unwrap(),
-        pi
-    );
+    assert_eq!(Agent::Pi.program(None, Some(&path_env)).unwrap(), pi);
+    assert_eq!(Agent::Pi.program(Some(pi.as_os_str()), None).unwrap(), pi);
 
-    let err = AgentKind::Codex.program(None, Some(&path_env)).unwrap_err();
+    let err = Agent::Codex.program(None, Some(&path_env)).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::External);
     assert!(err.hint().contains("CREW_CODEX"), "{}", err.hint());
 
     let missing = tmp.path().join("nope");
-    let err = AgentKind::Pi
+    let err = Agent::Pi
         .program(Some(missing.as_os_str()), Some(&path_env))
         .unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::External);
@@ -359,7 +352,7 @@ fn windows_lookup_takes_exe_refuses_cmd() {
         Lookup::ScriptOnly(PathBuf::from("/a/pi.cmd"))
     );
 
-    let err = script_refused(AgentKind::Pi, Path::new("/a/pi.cmd"));
+    let err = script_refused(Agent::Pi, Path::new("/a/pi.cmd"));
     assert_eq!(err.exit_code(), 1);
     assert!(err.hint().contains("CREW_PI"), "{}", err.hint());
     assert!(err.hint().contains(".cmd"), "{}", err.hint());

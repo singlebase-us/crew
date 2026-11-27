@@ -24,18 +24,11 @@ pub(crate) use reserved::FORBIDDEN_ARGS;
 pub use reserved::{ArgPart, arg_parts, forbidden_arg, forbidden_arg_text};
 pub use session::{Session, is_session_id, session_from_argv};
 
-use crate::staff::profile::Agent;
+pub use crate::staff::profile::Agent;
 use argv::{McpServer, base, mcp_server, utf8};
 use binary::{find_in_path, is_executable, probe_version};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentKind {
-    Pi,
-    Claude,
-    Codex,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Capability {
@@ -52,29 +45,19 @@ pub struct Capability {
     pub version: Option<String>,
 }
 
-impl AgentKind {
-    pub const ALL: [AgentKind; 3] = [AgentKind::Pi, AgentKind::Claude, AgentKind::Codex];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            AgentKind::Pi => "pi",
-            AgentKind::Claude => "claude",
-            AgentKind::Codex => "codex",
-        }
-    }
-
+impl Agent {
     /// hc 在终端里检测到的前台程序名（`hc ls --json` 的 `agent`）对应哪个 agent；
     /// 不是这三个的（shell、`env` 等）返回 `None`。hc 报的是程序名，不是 argv（PLAN §4.16）。
-    pub fn from_hc_agent(agent: &str) -> Option<AgentKind> {
-        AgentKind::ALL.into_iter().find(|k| k.name() == agent)
+    pub fn from_hc_agent(agent: &str) -> Option<Agent> {
+        Agent::ALL.into_iter().find(|k| k.name() == agent)
     }
 
     /// 覆盖二进制路径的环境变量名（测试和非标准安装用）。
     pub fn env_override(self) -> &'static str {
         match self {
-            AgentKind::Pi => "CREW_PI",
-            AgentKind::Claude => "CREW_CLAUDE",
-            AgentKind::Codex => "CREW_CODEX",
+            Agent::Pi => "CREW_PI",
+            Agent::Claude => "CREW_CLAUDE",
+            Agent::Codex => "CREW_CODEX",
         }
     }
 
@@ -86,9 +69,9 @@ impl AgentKind {
     /// crew 不再传参，免得 agent 读两遍；codex 只能用这里的 skill。
     pub fn native_skill_dirs(self, user_home: &Path) -> Vec<PathBuf> {
         let dirs: &[&str] = match self {
-            AgentKind::Pi => &[".pi/agent/skills", ".agents/skills"],
-            AgentKind::Claude => &[".claude/skills"],
-            AgentKind::Codex => &[".agents/skills", ".codex/skills"],
+            Agent::Pi => &[".pi/agent/skills", ".agents/skills"],
+            Agent::Claude => &[".claude/skills"],
+            Agent::Codex => &[".agents/skills", ".codex/skills"],
         };
         dirs.iter()
             .map(|d| crate::infra::home::under_user_home(user_home, d))
@@ -97,13 +80,13 @@ impl AgentKind {
 
     pub fn fixed_skills(self) -> bool {
         match self {
-            AgentKind::Pi | AgentKind::Claude => true,
-            AgentKind::Codex => false,
+            Agent::Pi | Agent::Claude => true,
+            Agent::Codex => false,
         }
     }
 
     pub fn runtime_changes(self) -> bool {
-        matches!(self, AgentKind::Pi)
+        matches!(self, Agent::Pi)
     }
 
     /// 三种 agent 的员工都只经 MCP 写自己的数据（DESIGN 第 22 条）。
@@ -115,7 +98,7 @@ impl AgentKind {
     /// 追加命令行预算的说明（PLAN §4.11 第 12 项），其他平台不变。
     pub fn note(self, os: &str) -> String {
         let note = self.base_note();
-        if self == AgentKind::Codex && os == "windows" {
+        if self == Agent::Codex && os == "windows" {
             format!("{note}; {CODEX_WINDOWS_NOTE}")
         } else {
             note.to_owned()
@@ -124,13 +107,13 @@ impl AgentKind {
 
     fn base_note(self) -> &'static str {
         match self {
-            AgentKind::Pi => {
+            Agent::Pi => {
                 "fixed skills: only the ones pi cannot discover itself are appended with --skill; pi extensions are supported; crew mcp registers per session through a generated -e extension (pi.registerMcpServer, tools exposed directly)"
             }
-            AgentKind::Claude => {
+            Agent::Claude => {
                 "--plugin-dir only appends skills that are not in ~/.claude/skills and does not hide user-level skills; crew mcp registers per session with --mcp-config"
             }
-            AgentKind::Codex => {
+            Agent::Codex => {
                 "skills cannot be loaded per session: skills may only reference the ones in the directories codex scans itself (~/.agents/skills, ~/.codex/skills) and crew only checks them; the system prompt goes through -c developer_instructions; crew mcp registers per session with -c mcp_servers.crew and only lets it through tool approval"
             }
         }
@@ -153,16 +136,6 @@ impl AgentKind {
             found,
             path: program.map(|path| path.display().to_string()),
             version,
-        }
-    }
-}
-
-impl From<Agent> for AgentKind {
-    fn from(agent: Agent) -> Self {
-        match agent {
-            Agent::Pi => AgentKind::Pi,
-            Agent::Claude => AgentKind::Claude,
-            Agent::Codex => AgentKind::Codex,
         }
     }
 }

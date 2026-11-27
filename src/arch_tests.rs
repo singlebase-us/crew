@@ -903,7 +903,7 @@ fn layer_rules_flag_violations() {
     let sources = [
         Source::new(
             "infra/home.rs",
-            "use crate::agent::AgentKind;\nuse crate::Result;\n",
+            "use crate::agent::Agent;\nuse crate::Result;\n",
         ),
         Source::new(
             "config/mod.rs",

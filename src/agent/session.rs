@@ -1,6 +1,6 @@
 //! 会话：ID 的形状、从 hc 记录的 argv 取 ID、在用户数据目录里找会话文件（PLAN §4.15、§4.17）。
 
-use super::{AgentKind, codex, transcript};
+use super::{Agent, codex, transcript};
 use std::path::{Path, PathBuf};
 
 /// 上岗时怎么处理 agent 的会话（PLAN §4.15）。
@@ -43,10 +43,10 @@ pub fn session_from_argv(argv: &[String]) -> Option<String> {
         .filter(|id| is_session_id(id))
 }
 
-impl AgentKind {
+impl Agent {
     /// 能否在上岗时预设会话 ID：codex 不能（PLAN §4.15）。
     pub fn presets_session(self) -> bool {
-        matches!(self, AgentKind::Pi | AgentKind::Claude)
+        matches!(self, Agent::Pi | Agent::Claude)
     }
 
     /// 会话 `id` 在磁盘上的文件；没有时返回 `None`。目录写死在用户 home 下（同 DESIGN 第 11 条），
@@ -57,23 +57,23 @@ impl AgentKind {
         }
         match self {
             // ~/.pi/agent/sessions/<cwd 编码>/<时间>_<id>.jsonl
-            AgentKind::Pi => find_file_in_subdirs(
+            Agent::Pi => find_file_in_subdirs(
                 &crate::infra::home::under_user_home(user_home, ".pi/agent/sessions"),
                 |name| name.ends_with(&format!("_{id}.jsonl")),
             ),
             // ~/.claude/projects/<cwd 编码>/<id>.jsonl
-            AgentKind::Claude => find_file_in_subdirs(
+            Agent::Claude => find_file_in_subdirs(
                 &crate::infra::home::under_user_home(user_home, ".claude/projects"),
                 |name| name == format!("{id}.jsonl"),
             ),
-            AgentKind::Codex => codex::session_file(user_home, id),
+            Agent::Codex => codex::session_file(user_home, id),
         }
     }
 }
 
-impl AgentKind {
+impl Agent {
     /// 这个 agent 的全部会话文件（协作图按 cwd 猜会话时的候选，PLAN §4.17），不读内容。
-    /// 目录同 [`AgentKind::session_file`]；读不了的目录当作没有。
+    /// 目录同 [`Agent::session_file`]；读不了的目录当作没有。
     pub fn session_files(self, user_home: &Path) -> Vec<PathBuf> {
         let in_subdirs = |rel: &str| -> Vec<PathBuf> {
             let root = crate::infra::home::under_user_home(user_home, rel);
@@ -85,18 +85,18 @@ impl AgentKind {
                 .collect()
         };
         match self {
-            AgentKind::Pi => in_subdirs(".pi/agent/sessions"),
-            AgentKind::Claude => in_subdirs(".claude/projects"),
-            AgentKind::Codex => codex::session_files(user_home),
+            Agent::Pi => in_subdirs(".pi/agent/sessions"),
+            Agent::Claude => in_subdirs(".claude/projects"),
+            Agent::Codex => codex::session_files(user_home),
         }
     }
 
     /// 会话文件的一行交给对应格式的解析（PLAN §4.17）。
     pub fn transcript_line(self, line: &str) -> transcript::Line {
         match self {
-            AgentKind::Pi => transcript::pi::parse_line(line),
-            AgentKind::Claude => transcript::claude::parse_line(line),
-            AgentKind::Codex => transcript::codex::parse_line(line),
+            Agent::Pi => transcript::pi::parse_line(line),
+            Agent::Claude => transcript::claude::parse_line(line),
+            Agent::Codex => transcript::codex::parse_line(line),
         }
     }
 }

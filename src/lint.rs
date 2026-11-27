@@ -351,7 +351,7 @@ fn check_staff(
         // 每个 skill 只读一次（DESIGN 第 11 条）：被 agent 自带同名 skill 覆盖的要报；
         // codex 传不了参数，它自己发现不了的 skill 也要报。私有 skill 也算在内。
         if let Ok(resolved) = resolver.resolve_all(&profile.skills) {
-            let kind = agent::AgentKind::from(profile.agent);
+            let kind = profile.agent;
             let native_dirs = kind.native_skill_dirs(user_home);
             let split = skills::split_native(&resolved, &native_dirs);
             for (skill, native) in &split.shadowed {

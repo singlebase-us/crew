@@ -1,7 +1,7 @@
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
 use crew::staff;
-use crew::view::{self, agent_name, scope_name};
+use crew::view::{self, scope_name};
 
 pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
@@ -31,7 +31,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
                         "{}\t{}\t{}\t{}\t{}",
                         entry.profile.name,
                         entry.profile.title,
-                        agent_name(entry.profile.agent),
+                        entry.profile.agent.name(),
                         scope_name(entry.profile.scope),
                         entry.memory.entries.len()
                     );
@@ -46,7 +46,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
                 let profile = &entry.profile;
                 println!("name: {}", profile.name);
                 println!("title: {}", profile.title);
-                println!("agent: {}", agent_name(profile.agent));
+                println!("agent: {}", profile.agent.name());
                 if let Some(model) = &profile.model {
                     println!("model: {model}");
                 }

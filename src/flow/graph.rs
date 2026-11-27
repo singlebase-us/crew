@@ -2,7 +2,7 @@
 
 use super::nodes::{NodeKind, NodeRef, node_set};
 use super::{list, now_ms, str_field, text};
-use crate::agent::AgentKind;
+use crate::agent::Agent;
 use crate::error::Result;
 use crate::hc::{self, TerminalInfo};
 use crate::staff::profile::Profile;
@@ -142,7 +142,7 @@ pub(super) fn others(nodes: &[NodeRef], all: &Value) -> Value {
             {
                 return None;
             }
-            let agent_like = str_field(t, "agent").and_then(AgentKind::from_hc_agent);
+            let agent_like = str_field(t, "agent").and_then(Agent::from_hc_agent);
             let kind = if agent_like.is_some() {
                 "agent_not_crew"
             } else {
