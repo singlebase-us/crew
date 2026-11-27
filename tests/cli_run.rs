@@ -410,13 +410,8 @@ fn commander_pi_loads_embedded_commander_extension() {
         argv.windows(2).any(|w| w[0] == "-e" && w[1] == entry),
         "{argv:?}"
     );
-    let brief = commander_dir(&sb).join("teamup.md").display().to_string();
-    for want in [
-        format!("CREW_BIN={}", crew_exe()),
-        format!("CREW_TEAMUP_BRIEF={brief}"),
-    ] {
-        assert!(argv.contains(&want), "{want} 不在 {argv:?}");
-    }
+    let want = format!("CREW_BIN={}", crew_exe());
+    assert!(argv.contains(&want), "{want} 不在 {argv:?}");
     // 写出的文件就是编进二进制的扩展源码。
     let read = |name: &str| std::fs::read_to_string(commander_dir(&sb).join(name)).unwrap();
     assert_eq!(
@@ -861,11 +856,8 @@ fn interactive_commander_passes_crew_bin_and_brief() {
     let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
     let want = format!("CREW_BIN={}", crew_exe());
     assert!(env.lines().any(|l| l == want), "{env}");
-    let brief = commander_dir(&sb).join("teamup.md");
-    let want = format!("CREW_TEAMUP_BRIEF={}", brief.display());
-    assert!(env.lines().any(|l| l == want), "{env}");
     assert!(commander_dir(&sb).join("index.ts").is_file());
-    assert!(brief.is_file());
+    assert!(commander_dir(&sb).join("teamup.md").is_file());
 }
 
 /// 原生 Windows 上前台交互是 spawn + wait（没有 exec），crew 要透传 agent 的退出码（PLAN §4.11 第 1 项）。

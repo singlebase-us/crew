@@ -305,25 +305,13 @@ fn commander_extension_after_mcp_extension_with_crew_bin() {
         ]
     );
     assert_eq!(
-        l.env[l.env.len() - 2..],
-        [
-            ("CREW_BIN".to_owned(), "/opt/crew/bin/crew".to_owned()),
-            (
-                "CREW_TEAMUP_BRIEF".to_owned(),
-                "/home/u/.crew/cache/pi-commander/teamup.md".to_owned()
-            ),
-        ]
+        l.env.last(),
+        Some(&("CREW_BIN".to_owned(), "/opt/crew/bin/crew".to_owned()))
     );
-    // 没有 Commander 扩展时既不加 -e 也不加 CREW_BIN、CREW_TEAMUP_BRIEF。
+    // 没有 Commander 扩展时既不加 -e 也不加 CREW_BIN。
     c.pi_commander = None;
     let l = launch(&profile("pi", ""), &pr, &c).unwrap();
-    assert!(
-        !l.env
-            .iter()
-            .any(|(k, _)| k == "CREW_BIN" || k == "CREW_TEAMUP_BRIEF"),
-        "{:?}",
-        l.env
-    );
+    assert!(!l.env.iter().any(|(k, _)| k == "CREW_BIN"), "{:?}", l.env);
     assert_eq!(l.args.iter().filter(|a| *a == "-e").count(), 1);
 }
 
@@ -384,46 +372,6 @@ fn no_extensions_flag_loads_builtin_mcp_back() {
             "{flag}"
         );
     }
-}
-
-#[test]
-fn commander_extension_gets_the_teamup_brief_path() {
-    let staff = staff();
-    let mut c = ctx(&staff, Path::new("/n/bin/pi"));
-    c.pi_extension = Some(Path::new("/d/cache/pi-extension/fe-dev.js"));
-    c.pi_commander = Some(Path::new("/d/cache/pi-commander/index.ts"));
-    let l = launch(&profile("pi", ""), &prompt(), &c).unwrap();
-    assert_eq!(
-        l.args,
-        [
-            "--append-system-prompt",
-            "## 成员规程\n\n你是 fe-dev。",
-            "-e",
-            "/d/cache/pi-extension/fe-dev.js",
-            "-e",
-            "/d/cache/pi-commander/index.ts",
-            "--",
-            "任务文件：/w/task.md\n\n做 A。",
-        ]
-    );
-    // 铁律段与入口同目录。
-    assert_eq!(
-        l.env,
-        [
-            (
-                "PATH".to_owned(),
-                "/home/u/.nvm/bin:/usr/bin:/bin".to_owned()
-            ),
-            ("CREW_HOME".to_owned(), "/home/u/.crew".to_owned()),
-            ("CREW_STAFF".to_owned(), "fe-dev".to_owned()),
-            ("PI_PROGRAM_STATUS".to_owned(), "1".to_owned()),
-            ("CREW_BIN".to_owned(), "/opt/crew/bin/crew".to_owned()),
-            (
-                "CREW_TEAMUP_BRIEF".to_owned(),
-                "/d/cache/pi-commander/teamup.md".to_owned()
-            ),
-        ]
-    );
 }
 
 /// 独立于 `teamup_brief` 从手册原文切出标记之间的段落，用来核对它。

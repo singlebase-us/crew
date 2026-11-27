@@ -26,7 +26,6 @@ import {
   savedState,
   statusText,
   TEAMUP_SECTION,
-  teamupBriefPath,
   wantedOnStart,
 } from "./commander.ts";
 
@@ -157,10 +156,6 @@ test("plain_session_leaves_the_prompt_untouched", () => {
   const options = { sections: { tool_guidance: "g" } as Record<string, string> };
   applyCommanderSections(options, {}, false);
   assert.deepEqual(options.sections, { tool_guidance: "g" });
-  // 手装的扩展没有 CREW_TEAMUP_BRIEF：没有路径就不读文件。
-  assert.equal(teamupBriefPath({}), undefined);
-  assert.equal(teamupBriefPath({ CREW_TEAMUP_BRIEF: "  " }), undefined);
-  assert.equal(teamupBriefPath({ CREW_TEAMUP_BRIEF: "/c/teamup.md" }), "/c/teamup.md");
 });
 
 test("missing_brief_file_injects_nothing", () => {

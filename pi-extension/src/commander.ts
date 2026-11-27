@@ -374,11 +374,6 @@ export function applyCommanderSections(
   else delete options.sections[TEAMUP_SECTION];
 }
 
-/** 铁律段文件的路径：`crew run` 经 CREW_TEAMUP_BRIEF 交来；手装的扩展没有它，就不注入。 */
-export function teamupBriefPath(env: Record<string, string | undefined>): string | undefined {
-  return env["CREW_TEAMUP_BRIEF"]?.trim() || undefined;
-}
-
 /** 读铁律段；读不到或是空文件时给出原因，由调用方提示一次，不注入。 */
 export function loadTeamupBrief(path: string, read: (path: string) => string): { brief?: string; error?: string } {
   try {

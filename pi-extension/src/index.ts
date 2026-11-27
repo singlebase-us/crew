@@ -30,7 +30,6 @@ import {
   STATE_TYPE,
   savedState,
   statusText,
-  teamupBriefPath,
   wantedOnStart,
 } from "./commander.ts";
 
@@ -172,8 +171,8 @@ export default function commander(pi: ExtensionAPI) {
           : readPromptIndex(indexPath),
       indexPath,
       resolvePrompt: (file) => join(dir, "prompts", file),
-      // `crew run` 写上来的会话用 CREW_TEAMUP_BRIEF，手装扩展读同一个目录里的 teamup.md。
-      teamupPath: teamupBriefPath(process.env) ?? join(dir, "teamup.md"),
+      // `crew run` 写出来的与手装的扩展读同一个文件（PLAN §4.20 第二步）。
+      teamupPath: join(dir, "teamup.md"),
       read: (path) => readFileSync(path, "utf8"),
       cwd: realCwd(ctx.cwd),
       platform: process.platform,

@@ -6,7 +6,7 @@
 //! 再注册额外 MCP。注册的服务器追加在 mcp.json 之上，不改用户的 pi 配置。
 //! Commander 扩展（PLAN §4.20）：role = commander 的员工另加一个 `-e`，加载嵌在二进制里的
 //! `pi-extension/src/`，并经 `CREW_BIN` 把 crew 自身的绝对路径交给它；同目录再写一份从 teamup 手册
-//! 切出的铁律段 `teamup.md`，路径经 `CREW_TEAMUP_BRIEF` 交给扩展注入系统提示。
+//! 切出的铁律段 `teamup.md` 与入口同目录，扩展从那里读它注入系统提示。
 
 use super::{Ctx, Launch, McpServer, Prompt, Session, base, utf8};
 use crate::config::mcp::{MCP_SERVER_NAME, ResolvedServer};
@@ -64,10 +64,6 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         // 扩展调 `crew staff` / `crew brief` 用这个路径，不依赖 PATH 上是哪个 crew。
         l.env
             .push((CREW_BIN.to_owned(), utf8(ctx.crew_exe)?.to_owned()));
-        // 铁律段和入口同目录（[`write_commander`] 一起写），路径由入口推出，不另传。
-        let brief = commander.with_file_name(TEAMUP_BRIEF_FILE);
-        l.env
-            .push((CREW_TEAMUP_BRIEF.to_owned(), utf8(&brief)?.to_owned()));
     }
     l.args.extend(profile.args.iter().cloned());
     if let Some(message) = &prompt.first_message {
@@ -82,9 +78,6 @@ const BUILTIN_MCP: &str = "builtin:mcp";
 
 /// 交给 Commander 扩展的 crew 绝对路径（`pi-extension/src/commander.ts` 的 `crewCommand`）。
 const CREW_BIN: &str = "CREW_BIN";
-
-/// 交给 Commander 扩展的铁律段路径（`pi-extension/src/index.ts` 的 `before_agent_start`）。
-const CREW_TEAMUP_BRIEF: &str = "CREW_TEAMUP_BRIEF";
 
 /// teamup 手册编进二进制：注入的铁律段就是这份文件的切片，规程只有一份（DESIGN 第 22 条）。
 const TEAMUP_SKILL: &str = include_str!("../../skills/teamup/SKILL.md");

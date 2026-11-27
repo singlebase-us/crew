@@ -843,7 +843,7 @@ DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪
 **第二步：teamup 铁律注入**
 
 - 来源只有一份：`skills/teamup/SKILL.md` 里 `<!-- crew:teamup-brief:begin -->` / `<!-- crew:teamup-brief:end -->` 之间的原文（「压缩后先重读本手册」段和 `## 铁律`），编进二进制，前面加一行带手册 `version` 的抬头。标记缺失或中间为空时报错。
-- 落盘与传递：`<CREW_HOME>/cache/pi-commander/teamup.md`（`write_commander` 与预渲染都写）；经 `crew run` 上岗时 env 包装加 `CREW_TEAMUP_BRIEF=<该文件的绝对路径>`，没有这个变量时扩展读 `<CREW_HOME>/cache/pi-commander/teamup.md`。
+- 落盘与传递：`<CREW_HOME>/cache/pi-commander/teamup.md`（`write_commander` 与预渲染都写）；扩展一律从 `<CREW_HOME>/cache/pi-commander/` 读它，`crew run` 不传路径（2026-11-27 删掉 env `CREW_TEAMUP_BRIEF`：env 包装总会带 `CREW_HOME`，同一个目录只有一种找法）。
 - 注入：扩展在 `before_agent_start` 里把内容放进 `systemPromptOptions.sections.crew_teamup`（不放 `preamble`，不返回 `systemPrompt`）；Commander 关着时删掉。读不到时提示一次、不注入。内容静态，不破坏缓存前缀。
 
 **第三步：直接 `pi --commander` 的完整上下文**（用户实际的用法；扩展来自用户 pi 设置里的包，不经 `crew run`）
