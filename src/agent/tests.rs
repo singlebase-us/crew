@@ -1,6 +1,6 @@
 use super::binary::{Lookup, is_executable, probe_version, script_refused, windows_lookup};
 use super::*;
-use crate::config::mcp::ResolvedServer;
+use crate::config::mcp::{ResolvedServer, ToolExposure};
 use crate::infra::home::StaffName;
 use crate::staff::profile::Profile;
 
@@ -389,7 +389,7 @@ fn forbidden_args_match_exact_and_equals_forms() {
 
 #[test]
 fn claude_and_codex_ignore_exposure() {
-    // exposure 只对 pi 有意义；claude、codex 的参数和没写时逐字一致，也不因它拒绝启动。
+    // exposure、toolExposure 只对 pi 有意义；claude、codex 的参数和没写时逐字一致，也不因它拒绝启动。
     let staff = staff();
     let plain = servers();
     let exposed: Vec<ResolvedServer> = plain
@@ -397,6 +397,10 @@ fn claude_and_codex_ignore_exposure() {
         .map(|s| {
             let mut s = s.clone();
             s.def.exposure = Some("direct".to_owned());
+            s.def.tool_exposure = ToolExposure::new(vec![
+                ("search".to_owned(), "direct".to_owned()),
+                ("get_*".to_owned(), "hidden".to_owned()),
+            ]);
             s
         })
         .collect();
