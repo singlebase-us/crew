@@ -158,12 +158,22 @@ struct LsTerminal {
     name: Option<String>,
 }
 
-fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {
-    let output = Command::new(program)
+/// 执行并把原始输出交回调用方：`hc read --json` 失败时也把错误写成 JSON 打到 **stdout**
+/// （实测 exit 3 + `{"error":{…}}`），只看 stderr 会丢掉 hc 给的 hint。
+pub(super) fn invoke_output(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+) -> Result<std::process::Output> {
+    Command::new(program)
         .args(args)
         .envs(envs.iter().copied())
         .output()
-        .map_err(|e| spawn_failed(program, &e))?;
+        .map_err(|e| spawn_failed(program, &e))
+}
+
+fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {
+    let output = invoke_output(program, args, envs)?;
     if !output.status.success() {
         let code = output
             .status
