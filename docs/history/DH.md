@@ -1,4 +1,4 @@
-> PLAN §4.22 在 2026-11-27 瘦身前的原文（基于 `0d7c74e`），原样保留作历史记录：不再维护，里面的路径、测试名、行号可能已经过时。现行契约见 `docs/PLAN.md` §4.22。
+> PLAN §4.22 在 2026-11-27 瘦身前的原文（基于 `bbd4ddd`），原样保留作历史记录：不再维护，里面的路径、测试名、行号可能已经过时。现行契约见 `docs/PLAN.md` §4.22。
 
 ### 4.22 DH：取消交接（handoff）
 
@@ -14,7 +14,7 @@
 
 放弃了什么：用户不经 Commander 直接起员工时，员工不知道上次做到哪（DESIGN 第 23 条接受的代价）；旧交接里的凭据不再被 `crew lint` 扫到（由 Commander 手工归档时一并处理）。
 
-**要删的东西**（按 `grep -rli 'handoff\|交接' src tests prompts web/src desktop skills docs` 在 `4e70bbf` 的结果，`desktop/`、`pi-extension/` 没有命中）
+**要删的东西**（按 `grep -rli 'handoff\|交接' src tests prompts web/src desktop skills docs` 在 `df601c8` 的结果，`desktop/`、`pi-extension/` 没有命中）
 
 | 位置 | 删 / 改什么 | 提交 |
 |---|---|---|
@@ -106,7 +106,7 @@ crew accept <hc 地址> --report <报告文件> [--json]
 - 1 与 2、3 可以并行；3 依赖 1（前端先不调接口）；4 依赖 2、3；5 依赖 1–4 合并（手册描述的是合并后的 CLI）。
 - 合并后由 tester 用 verify-crew 在隔离 `CREW_HOME`（放一个残留 `handoffs/`）走一遍：员工页没有交接标签、`crew lint` exit 0 无 handoffs 字样、`crew accept` 对假 hc 终端成功；证据放报告目录。
 
-**提交 5 要改的文档**（行号按 `4e70bbf`）
+**提交 5 要改的文档**（行号按 `df601c8`）
 
 - `AGENTS.md` 第 89–90 行：受管文件去掉 `handoffs/`，「记忆或交接」→「记忆」。
 - `docs/QUESTIONS.md`：Q1（第 11、30–35 行）、Q2（65、67）、Q3（81、84）、Q12（154、156）、附录 A 第 203 行（`.prev.md`）在原文后加「2026-11-27 起不做交接（DESIGN 第 23 条）」，不改原推荐（记录当时的决定）。

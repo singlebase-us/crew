@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-11-27 / `fe501a1` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `299dd28` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `561f856`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `fe98816`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >

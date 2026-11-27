@@ -154,7 +154,7 @@ scripts/
 - `desktop/` 不依赖主 crate（DESIGN 第 15 条），和 `crew` 只通过子进程的 stdout 与 HTTP 交互。
 - workspace 共用一个 `Cargo.lock`，Tauri 的传递依赖会出现在里面；主 crate 是否干净只看 `cargo tree`，不看锁文件。
 - 验证（D1 及之后每次改依赖）：
-  - `cargo tree -p crew-rs -e normal | grep tokio` 无输出（主 crate 仍不引入 tokio；2026-11-23 在 `91ad269` 上实测为空）。
+  - `cargo tree -p crew-rs -e normal | grep tokio` 无输出（主 crate 仍不引入 tokio；2026-11-23 在 `7696a66` 上实测为空）。
   - `cargo tree -p crew-desktop -e normal --prefix none --format '{p}' | grep '^crew-rs '` 无输出（外壳不依赖主 crate）。不用 `grep -w crew-rs`：`crew-desktop` 那一行带着它的路径，而仓库目录本身叫 `crew-rs`（或 `crew-rs-wt`），`-w` 把短横线当词边界，会误报（D1 实测）。
   - `cargo metadata --no-deps --format-version 1` 的 `workspace_default_members` 只有主 crate。
   - 在没有 webkit2gtk 开发包的 Linux 上，根目录三条检查命令仍全部 exit 0。

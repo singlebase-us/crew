@@ -1,4 +1,4 @@
-> PLAN §0 在 2026-11-27 瘦身前的原文（基于 `0d7c74e`），原样保留作历史记录：不再维护，里面的路径、测试名、行号可能已经过时。现行契约见 `docs/PLAN.md` §0。
+> PLAN §0 在 2026-11-27 瘦身前的原文（基于 `bbd4ddd`），原样保留作历史记录：不再维护，里面的路径、测试名、行号可能已经过时。现行契约见 `docs/PLAN.md` §0。
 
 ## 0. 现状与前提
 
@@ -23,5 +23,5 @@
 - **claude**：有 `--append-system-prompt <prompt>`、`--append-system-prompt-file <path>`（2.1.329 二进制的参数表里有，读取时机未实测，§3.6）、`--model`、`--plugin-dir <path>`（可多次）、`--mcp-config <json或文件>`、`--strict-mcp-config`；**没有**屏蔽用户级 skill 的参数，只有 `--disable-slash-commands`（会把所有 skill 都关掉）。
 - **codex**：`-c key=value` 的值先按 TOML 解析，解析失败才当原文；`-m` 指定模型。0.169 二进制里能找到 `developer_instructions` 和 `mcp_servers` 两个配置键（`artifacts/env-facts.txt`）。
 - **Linux**：单个 argv 字符串上限 `MAX_ARG_STRLEN` = 32 × 4096 = 131072 字节，总量 `ARG_MAX` = 2 MiB。只有原生 Windows 上的 pi、claude 把系统提示写成文件（§3.6），其余情况仍走 argv，所以必须设上限（Q3）。
-- **原生 Windows**（W0 报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`）：整条命令行 32767 个 UTF-16 码元，单参数实测 CLI 32524 字符、`hc connect` 的 `terminal.run` 32648 字符，两条通道一样受限；`hc run` 没有 `--env`，子进程只继承 hc core 的环境、不继承调用 hc 的客户端，`hc connect` 的 `terminal.run` 能带 `env` 对象；`hc kill` 后 Linux 是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`；`hc ls --json` 多一个顶层 `machines` 字段，连上 WSL core 后还会列出 `address` 为 `wsl/…` 的远端终端；npm 装的 agent 是 `.cmd` 包装，要经 cmd.exe（命令行 8191 字符、参数不能含换行）；codex 没有读提示文件的参数。交叉 `cargo check --target x86_64-pc-windows-gnu` 在 `15bef30` 和 `06a096b` 上都是同样 3 个编译错误（§4.11）。
+- **原生 Windows**（W0 报告 `/home/p3g4s/crew-rs-runs/w0-windows-hc/report.md`）：整条命令行 32767 个 UTF-16 码元，单参数实测 CLI 32524 字符、`hc connect` 的 `terminal.run` 32648 字符，两条通道一样受限；`hc run` 没有 `--env`，子进程只继承 hc core 的环境、不继承调用 hc 的客户端，`hc connect` 的 `terminal.run` 能带 `env` 对象；`hc kill` 后 Linux 是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`；`hc ls --json` 多一个顶层 `machines` 字段，连上 WSL core 后还会列出 `address` 为 `wsl/…` 的远端终端；npm 装的 agent 是 `.cmd` 包装，要经 cmd.exe（命令行 8191 字符、参数不能含换行）；codex 没有读提示文件的参数。交叉 `cargo check --target x86_64-pc-windows-gnu` 在 `a30ca0b` 和 `1d8008e` 上都是同样 3 个编译错误（§4.11）。
 - **Rust**：`std::fs::File::lock` / `try_lock` 在 1.89 稳定，和 `Cargo.toml` 的 `rust-version = "1.89"` 一致，文件锁不需要额外 crate。
