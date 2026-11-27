@@ -370,15 +370,13 @@ pinned = true
     );
     assert!(system.contains("- [00a1] "), "替换没有生效：{system}");
     assert!(!system.contains("lsd"), "{system}");
-    let calls = hc_calls(&sb);
-    let id = session_of(&calls[1]);
-    assert_eq!(
-        calls,
-        [
-            ls_call(),
-            expected_pi_with(&sb, "fe-dev-repo", &id, &system)
-        ]
-    );
+    // 记忆段是这条用例关心的事；完整 argv 由 pi_argv_through_fake_hc 覆盖。
+    let argv = &hc_calls(&sb)[1];
+    let at = argv
+        .iter()
+        .position(|a| a == "--append-system-prompt")
+        .unwrap();
+    assert_eq!(argv[at + 1], prompt_arg_for(&sb, "fe-dev-repo", &system));
 }
 
 /// role = commander 的同一员工（PLAN §4.20：只对 pi 生效）。
@@ -397,54 +395,27 @@ fn commander_dir(sb: &Sandbox) -> PathBuf {
     sb.crew_home().join("cache").join("pi-commander")
 }
 
-/// 在 pi 的 argv 里 MCP 扩展之后插入 Commander 扩展，env 末尾加 CREW_BIN、CREW_TEAMUP_BRIEF。
-fn with_commander(sb: &Sandbox, mut argv: Vec<String>) -> Vec<String> {
-    let at = argv.iter().position(|a| *a == pi_extension(sb)).unwrap() + 1;
-    let entry = commander_dir(sb).join("index.ts").display().to_string();
-    argv.splice(at..at, ["-e".to_owned(), entry]);
-    let at = argv
-        .iter()
-        .position(|a| a == "PI_PROGRAM_STATUS=1")
-        .unwrap()
-        + 1;
-    let brief = commander_dir(sb).join("teamup.md").display().to_string();
-    argv.splice(
-        at..at,
-        [
-            format!("CREW_BIN={}", crew_exe()),
-            format!("CREW_TEAMUP_BRIEF={brief}"),
-        ],
-    );
-    argv
-}
-
+/// Commander 模式靠用户自己装进 pi 的扩展（PLAN §4.20）：crew 不写扩展副本，只给 `CREW_BIN`
+/// 和铁律段。完整 argv 由 agent::pi 的单测与 pi_argv_through_fake_hc 覆盖。
 #[test]
-fn commander_pi_loads_embedded_commander_extension() {
+fn commander_pi_gets_crew_bin_without_extension_copy() {
     let sb = commander_sandbox("pi");
     crew(&sb, &[]).assert_code(0);
     let calls = hc_calls(&sb);
-    let id = session_of(&calls[1]);
+    assert_eq!(calls.len(), 2, "{calls:?}");
     let system = commander_system_prompt(&sb);
     assert!(!system.contains("## 成员规程"), "{system}");
-    assert_eq!(
-        calls,
-        [
-            ls_call(),
-            with_commander(&sb, expected_pi_with(&sb, "fe-dev-repo", &id, &system))
-        ]
+    let argv = &calls[1];
+    let entry = commander_dir(&sb).join("index.ts").display().to_string();
+    assert!(
+        !argv.windows(2).any(|w| w[0] == "-e" && w[1] == entry),
+        "{argv:?}"
     );
-    // 写出的文件就是编进二进制的扩展源码。
-    let read = |name: &str| std::fs::read_to_string(commander_dir(&sb).join(name)).unwrap();
-    assert_eq!(
-        read("index.ts"),
-        include_str!("../pi-extension/src/index.ts")
-    );
-    assert_eq!(
-        read("commander.ts"),
-        include_str!("../pi-extension/src/commander.ts")
-    );
+    let want = format!("CREW_BIN={}", crew_exe());
+    assert!(argv.contains(&want), "{want} 不在 {argv:?}");
+    assert_no_commander_extension(&sb);
     // 铁律段：抬头带手册版本，正文是手册里标记之间的原文（逐字核对在 agent::pi 的单测）。
-    let brief = read("teamup.md");
+    let brief = std::fs::read_to_string(commander_dir(&sb).join("teamup.md")).unwrap();
     let skill = include_str!("../skills/teamup/SKILL.md");
     let version = skill
         .lines()
@@ -457,8 +428,8 @@ fn commander_pi_loads_embedded_commander_extension() {
     assert!(brief.contains("\n## 铁律\n"), "{brief}");
 }
 
-/// claude / codex 的 Commander 不写 pi 扩展；预渲染的提示照写（PLAN §4.20 第三步：任何 agent 的
-/// `crew run` 都刷新，直接 `pi --commander` 读的是同一份）。
+/// 任何 agent 的 Commander 上岗都不写扩展副本，只写预渲染的提示与铁律段（PLAN §4.20 第三步：
+/// 任何 agent 的 `crew run` 都刷新，直接 `pi --commander` 读的是同一份）。
 fn assert_no_commander_extension(sb: &Sandbox) {
     for name in ["index.ts", "commander.ts"] {
         assert!(!commander_dir(sb).join(name).exists(), "{name}");
@@ -473,23 +444,16 @@ fn assert_no_commander_extension(sb: &Sandbox) {
 }
 
 #[test]
-fn commander_role_leaves_claude_and_codex_argv_unchanged() {
+fn commander_role_writes_no_extension_copy_for_claude_and_codex() {
     let sb = commander_sandbox("claude");
     sb.write_crew_file("staff/fe-dev/skills/alpha/SKILL.md", "# alpha\n");
     crew(&sb, &[]).assert_code(0);
-    let calls = hc_calls(&sb);
-    let id = session_of(&calls[1]);
-    let system = commander_system_prompt(&sb);
-    assert_eq!(calls, [ls_call(), expected_claude_with(&sb, &id, &system)]);
+    assert_eq!(hc_calls(&sb).len(), 2);
     assert_no_commander_extension(&sb);
 
     let sb = commander_sandbox("codex");
     crew(&sb, &[]).assert_code(0);
-    let system = commander_system_prompt(&sb);
-    assert_eq!(
-        hc_calls(&sb),
-        [ls_call(), expected_codex_with(&sb, &system)]
-    );
+    assert_eq!(hc_calls(&sb).len(), 2);
     assert_no_commander_extension(&sb);
 }
 
@@ -873,29 +837,19 @@ fn interactive_execs_agent_without_message() {
 }
 
 #[test]
-fn interactive_commander_loads_commander_extension() {
+fn interactive_commander_passes_crew_bin_and_brief() {
     let mut sb = commander_sandbox("pi");
     sb.set_env("FAKE_AGENT_NO_WAIT", "1");
     sb.set_env("HC_TERMINAL_ID", "t-self");
     sb.run(&["run", "fe-dev"]).assert_code(0);
     let system = commander_system_prompt(&sb);
     assert!(!system.contains("## 本次会话"), "{system}");
-    let prompt = prompt_arg_for(&sb, "fe-dev-repo", &system);
-    let expected = with_commander(&sb, expected_interactive_pi_with(&sb, &prompt));
-    let program = expected
-        .iter()
-        .position(|a| *a == fake_agent().display().to_string())
-        .unwrap();
-    // 假 agent 的日志不含 argv[0]。
-    assert_eq!(agent_argv(&sb), expected[program + 1..]);
+    // 完整 argv 由 interactive_execs_agent_without_message 与 agent::pi 的单测覆盖。
     let env = std::fs::read_to_string(agent_log(&sb).with_extension("log.env")).unwrap();
     let want = format!("CREW_BIN={}", crew_exe());
     assert!(env.lines().any(|l| l == want), "{env}");
-    let brief = commander_dir(&sb).join("teamup.md");
-    let want = format!("CREW_TEAMUP_BRIEF={}", brief.display());
-    assert!(env.lines().any(|l| l == want), "{env}");
-    assert!(commander_dir(&sb).join("index.ts").is_file());
-    assert!(brief.is_file());
+    assert!(!commander_dir(&sb).join("index.ts").exists());
+    assert!(commander_dir(&sb).join("teamup.md").is_file());
 }
 
 /// 原生 Windows 上前台交互是 spawn + wait（没有 exec），crew 要透传 agent 的退出码（PLAN §4.11 第 1 项）。

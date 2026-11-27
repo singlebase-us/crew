@@ -12,10 +12,10 @@
 use super::cmdline::check_cmdline_budget;
 use super::exec::{remove_prompt_file, write_prompt_file};
 use super::naming::{check_name, dedupe, default_instance};
-use crate::agent::{self, AgentKind, Ctx, Launch, Prompt, Session, claude, pi};
+use crate::agent::{self, Agent, Ctx, Launch, Prompt, Session, claude, pi};
 use crate::config::Config;
-use crate::config::mcp as mcpconf;
-use crate::config::skills::{self, Resolver};
+use crate::config::mcp::{self as mcpconf, ResolvedServer};
+use crate::config::skills::{self, ResolvedSkill, Resolver};
 use crate::error::{Error, Result};
 use crate::hc::{self, ConnectSpec, RunSpec};
 use crate::infra::home::{CrewHome, StaffName};
@@ -103,7 +103,7 @@ impl Environment {
         // 规范化：员工按这个路径调用 crew mem，软链被删或改指向时不受影响。
         // Windows 上去掉 canonicalize 加的 `\\?\`：员工在 shell 里照抄这个路径，很多工具不认该前缀。
         let crew_exe = crate::infra::project::native_root(&exe.canonicalize().unwrap_or(exe));
-        let agent_overrides = AgentKind::ALL
+        let agent_overrides = Agent::ALL
             .iter()
             .filter_map(|kind| {
                 std::env::var_os(kind.env_override()).map(|v| (kind.env_override(), v))
@@ -184,14 +184,76 @@ pub struct Outcome {
     pub session: Option<String>,
 }
 
-/// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
-/// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）；交互模式从不调用。
-pub fn plan(
+/// 上岗要准备的附属文件（PLAN §3.4、§3.5）：claude 的插件目录、pi 的 MCP 扩展。
+/// 原生 Windows 的命令行预算要在写文件之前按「将来的路径」查一次
+/// （PLAN §4.11 第 5 项：超了就不留下写了一半的文件），所以算路径和写文件共用一份判断。
+#[derive(Debug, Default)]
+struct SideFiles {
+    claude_plugin_dir: Option<PathBuf>,
+    pi_extension: Option<PathBuf>,
+}
+
+/// 附属文件怎么准备。
+#[derive(Debug, Clone, Copy)]
+enum SideFilesMode<'a> {
+    /// 只算将来的路径，不碰磁盘（原生 Windows 的命令行预算预查）。
+    PathsOnly,
+    /// 写出来（每次上岗都重建，内容与当前二进制、profile 一致）。
+    Write {
+        crew_exe: &'a Path,
+        servers: &'a [ResolvedServer],
+    },
+}
+
+/// 按 agent 准备附属文件，返回它们的路径。[`SideFilesMode::PathsOnly`] 与
+/// [`SideFilesMode::Write`] 走同一份判断，预查用的路径和实际写出的路径因此不会对不上。
+fn side_files(
     home: &CrewHome,
-    req: &Request,
-    env: &Environment,
-    live_names: impl FnOnce() -> Result<Vec<String>>,
-) -> Result<Plan> {
+    staff: &StaffName,
+    kind: Agent,
+    skills: &[ResolvedSkill],
+    mode: SideFilesMode<'_>,
+) -> Result<SideFiles> {
+    let claude_plugin_dir = match (kind, mode) {
+        // 没有 skill 时也要调：`write_plugin_dir` 会删掉上一次留下的旧目录并返回 `None`。
+        (Agent::Claude, SideFilesMode::Write { .. }) => {
+            claude::write_plugin_dir(home, staff, skills)?
+        }
+        (Agent::Claude, SideFilesMode::PathsOnly) if !skills.is_empty() => {
+            Some(home.claude_plugin_dir(staff))
+        }
+        _ => None,
+    };
+    let pi_extension = match (kind, mode) {
+        (Agent::Pi, SideFilesMode::Write { crew_exe, servers }) => {
+            Some(pi::write_extension(home, staff, crew_exe, servers)?)
+        }
+        (Agent::Pi, SideFilesMode::PathsOnly) => Some(home.pi_extension_file(staff)),
+        _ => None,
+    };
+    Ok(SideFiles {
+        claude_plugin_dir,
+        pi_extension,
+    })
+}
+
+/// `plan` 的第一阶段：校验并读取输入，不碰 hc、不写文件。能拒绝的情况都在这里拒绝，
+/// 之后的步骤（解析配置、skill、MCP，拼 argv）只处理已通过校验的输入。
+struct Validated {
+    staff: StaffName,
+    profile: Profile,
+    project: Project,
+    interactive: bool,
+    /// 回报地址；交互模式为空串。
+    report_to: String,
+    /// `--name` 的校验结果；`None` 用默认实例名。
+    explicit_name: Option<String>,
+    /// 任务文件的绝对路径与原文；交互模式和 revive 都没有。
+    task: Option<(PathBuf, String)>,
+    warnings: Vec<String>,
+}
+
+fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validated> {
     let staff = StaffName::parse(&req.staff)?;
     let paths = home.staff(&staff);
     if !paths.profile_toml().is_file() {
@@ -283,6 +345,37 @@ pub fn plan(
         None => None,
     };
 
+    Ok(Validated {
+        staff,
+        profile,
+        project,
+        interactive,
+        report_to,
+        explicit_name,
+        task,
+        warnings,
+    })
+}
+
+/// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
+/// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）；交互模式从不调用。
+pub fn plan(
+    home: &CrewHome,
+    req: &Request,
+    env: &Environment,
+    live_names: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<Plan> {
+    let Validated {
+        staff,
+        profile,
+        project,
+        interactive,
+        report_to,
+        explicit_name,
+        task,
+        mut warnings,
+    } = validate(home, req, env)?;
+    let paths = home.staff(&staff);
     let user_home = env.user_home.as_deref().ok_or_else(|| {
         Error::invalid(
             "cannot find the user home, so skill search paths cannot be resolved",
@@ -298,7 +391,7 @@ pub fn plan(
         &profile.mcp,
     )?;
 
-    let kind = AgentKind::from(profile.agent);
+    let kind = profile.agent;
     // agent 自己能发现的 skill 不再传（DESIGN 第 11 条：每个 skill 只读一次）。
     let native_dirs = kind.native_skill_dirs(user_home);
     let split = skills::split_native(&skills, &native_dirs);
@@ -307,7 +400,6 @@ pub fn plan(
     {
         return Err(skills::unloadable(kind.name(), skill, &native_dirs));
     }
-    let mut warnings = warnings;
     for (skill, native) in &split.shadowed {
         let (message, hint) = skills::shadowed_message(skill, native);
         warnings.push(format!("crew: {message}\nhint: {hint}"));
@@ -375,11 +467,13 @@ pub fn plan(
     } else {
         promptfile::Kind::Hc
     };
+    // role = commander 的 pi 员工带 `CREW_BIN`，用户自装的 Commander 扩展据此找 crew
+    // （PLAN §4.20）；其他 agent、role = staff 不变。
+    let commander = kind == Agent::Pi && pi::wants_commander(profile);
     let assemble = |instance: &str,
                     system: String,
                     plugin_dir: Option<&Path>,
-                    pi_extension: Option<&Path>,
-                    pi_commander: Option<&Path>|
+                    pi_extension: Option<&Path>|
      -> Result<(Prompt, Launch)> {
         let prompt = Prompt {
             system_file: via_file
@@ -398,7 +492,7 @@ pub fn plan(
             claude_plugin_dir: plugin_dir,
             mcp: &mcp_servers,
             pi_extension,
-            pi_commander,
+            commander,
             session: session.as_ref(),
         };
         let launch = agent::launch(profile, &prompt, &ctx)?;
@@ -411,21 +505,15 @@ pub fn plan(
         )?;
         Ok((prompt, launch))
     };
-    // role = commander 的 pi 员工自动加载 Commander 扩展（PLAN §4.20），其他 agent、role = staff 不变。
-    let commander = kind == AgentKind::Pi && pi::wants_commander(profile);
-    // 命令行预算先按基础实例名和插件目录、扩展文件将来的路径查一次：超了就不查询 hc、
+    // 命令行预算先按基础实例名和附属文件将来的路径查一次：超了就不查询 hc、
     // 不写任何文件。实例名去重后按最终的 argv 再查一次。
     if env.os == "windows" {
-        let plugin_dir = (kind == AgentKind::Claude && !skills.is_empty())
-            .then(|| home.claude_plugin_dir(&staff));
-        let pi_extension = (kind == AgentKind::Pi).then(|| home.pi_extension_file(&staff));
-        let pi_commander = commander.then(|| pi::commander_entry(home));
+        let files = side_files(home, &staff, kind, &skills, SideFilesMode::PathsOnly)?;
         assemble(
             &base,
             base_system,
-            plugin_dir.as_deref(),
-            pi_extension.as_deref(),
-            pi_commander.as_deref(),
+            files.claude_plugin_dir.as_deref(),
+            files.pi_extension.as_deref(),
         )?;
     }
 
@@ -451,27 +539,18 @@ pub fn plan(
     let system = system_prompt(&instance)?;
     let prompt_bytes = system.len();
 
-    let plugin_dir = if kind == AgentKind::Claude {
-        claude::write_plugin_dir(home, &staff, &skills)?
-    } else {
-        None
-    };
-    let pi_extension = if kind == AgentKind::Pi {
-        Some(pi::write_extension(
-            home,
-            &staff,
-            &env.crew_exe,
-            &mcp_servers,
-        )?)
-    } else {
-        None
-    };
-    let pi_commander = if commander {
-        Some(pi::write_commander(home)?)
-    } else {
-        None
-    };
-    // 直接 `pi --commander` 读的预渲染与这次上岗同源（PLAN §4.20 第三步）；--dry-run 也写，与 write_commander 一致。
+    let files = side_files(
+        home,
+        &staff,
+        kind,
+        &skills,
+        SideFilesMode::Write {
+            crew_exe: &env.crew_exe,
+            servers: &mcp_servers,
+        },
+    )?;
+    // 直接 `pi --commander` 读的预渲染与这次上岗同源（PLAN §4.20 第三步）；--dry-run 也写，
+    // 与铁律段 `teamup.md` 一样，不让 dry-run 的机器少了文件。
     if profile.role == Role::Commander {
         warnings.extend(
             commander_prompt::refresh_with(home, &staff, &env.crew_exe, today)
@@ -481,9 +560,8 @@ pub fn plan(
     let (prompt, launch) = assemble(
         &instance,
         system,
-        plugin_dir.as_deref(),
-        pi_extension.as_deref(),
-        pi_commander.as_deref(),
+        files.claude_plugin_dir.as_deref(),
+        files.pi_extension.as_deref(),
     )?;
     let prompt_file = prompt.system_file.clone();
     if let Some(path) = &prompt_file {

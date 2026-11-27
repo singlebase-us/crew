@@ -222,3 +222,71 @@ fn sources_render_matches_plan_system_prompt() {
     assert_eq!(from_plan, &rendered);
     assert!(rendered.contains("use pnpm"), "{rendered}");
 }
+
+/// 预算预查（`PathsOnly`）只算路径：不建目录、不写文件，claude 的插件名检查也不在那里跑。
+#[test]
+fn side_files_paths_only_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = CrewHome::at(tmp.path().join("crew")).unwrap();
+    let staff = StaffName::parse("fe-dev").unwrap();
+    let skills = [ResolvedSkill {
+        name: "tidy".to_owned(),
+        dir: tmp.path().join("skills/tidy"),
+    }];
+    let mut planned_any = false;
+    for kind in Agent::ALL {
+        for skills in [&skills[..], &[][..]] {
+            let files = side_files(&home, &staff, kind, skills, SideFilesMode::PathsOnly).unwrap();
+            planned_any |= files.claude_plugin_dir.is_some();
+            planned_any |= files.pi_extension.is_some();
+        }
+    }
+    assert!(planned_any, "至少有一种组合要用附属文件");
+    assert!(!home.cache_dir().exists(), "只算路径不能碰磁盘");
+}
+
+/// 预查的路径与真正写出来的是同一批（PLAN §4.11 第 5 项：预查超限就一个文件都不写）。
+#[test]
+fn side_files_written_paths_are_the_planned_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = CrewHome::at(tmp.path().join("crew")).unwrap();
+    let staff = StaffName::parse("fe-dev").unwrap();
+    let skill_dir = tmp.path().join("skills/tidy");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: tidy\n---\n").unwrap();
+    let skills = [ResolvedSkill {
+        name: "tidy".to_owned(),
+        dir: skill_dir,
+    }];
+    let crew_exe = Path::new("/opt/crew/bin/crew");
+    let servers: [ResolvedServer; 0] = [];
+    for kind in Agent::ALL {
+        for skills in [&skills[..], &[][..]] {
+            let planned =
+                side_files(&home, &staff, kind, skills, SideFilesMode::PathsOnly).unwrap();
+            let written = side_files(
+                &home,
+                &staff,
+                kind,
+                skills,
+                SideFilesMode::Write {
+                    crew_exe,
+                    servers: &servers,
+                },
+            )
+            .unwrap();
+            let case = format!("{} skills={}", kind.name(), !skills.is_empty());
+            assert_eq!(
+                planned.claude_plugin_dir, written.claude_plugin_dir,
+                "{case}"
+            );
+            assert_eq!(planned.pi_extension, written.pi_extension, "{case}");
+            for path in [&written.claude_plugin_dir, &written.pi_extension]
+                .into_iter()
+                .flatten()
+            {
+                assert!(path.exists(), "{} 没写出来（{case}）", path.display());
+            }
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 use super::nodes::{NodeKind, NodeRef, node_set};
 use super::{list, now_ms, str_field, text};
-use crate::agent::AgentKind;
+use crate::agent::Agent;
 use crate::error::Result;
 use crate::hc::{self, TerminalInfo};
 use crate::staff::profile::Profile;
@@ -37,26 +37,6 @@ impl LabelCache {
     /// 失败的这次跳过，不缓存。
     pub fn fill(&mut self, nodes: &[NodeRef], mut fetch: impl FnMut(&str) -> Result<TerminalInfo>) {
         for node in nodes.iter().filter(|n| n.kind == NodeKind::Staff) {
-            if self.map.contains_key(&node.address) {
-                continue;
-            }
-            if let Ok(info) = fetch(&node.address) {
-                self.map.insert(node.address.clone(), info);
-            }
-        }
-    }
-
-    /// 同 [`LabelCache::fill`]，另外也给在岗的根调：activity 要用根的 cwd 和创建时间猜会话
-    /// （PLAN §4.17 定位第 3 步）。
-    pub fn fill_present(
-        &mut self,
-        nodes: &[NodeRef],
-        mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
-    ) {
-        for node in nodes
-            .iter()
-            .filter(|n| n.kind == NodeKind::Staff || n.present == Some(true))
-        {
             if self.map.contains_key(&node.address) {
                 continue;
             }
@@ -142,7 +122,7 @@ pub(super) fn others(nodes: &[NodeRef], all: &Value) -> Value {
             {
                 return None;
             }
-            let agent_like = str_field(t, "agent").and_then(AgentKind::from_hc_agent);
+            let agent_like = str_field(t, "agent").and_then(Agent::from_hc_agent);
             let kind = if agent_like.is_some() {
                 "agent_not_crew"
             } else {

@@ -85,7 +85,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 
 <details><summary>依据</summary>
 
-- `src/agent/codex.rs` 的 `find_session`；`src/agent/transcript/codex.rs` 的 `KNOWN_VERSIONS`；`src/flow/reader.rs`（格式变化判断）。
+- `src/agent/codex.rs` 的 `find_session`、`session_file`（会话定位，PLAN §4.15）。
 - `src/launch/cmdline.rs` 的 `WINDOWS_CMDLINE_BUDGET`（30_000）、`check_cmdline_budget`；测试 `launch::cmdline::tests::codex_prompt_over_windows_budget_refused_with_hint`、`launch::cmdline::tests::codex_prompt_within_windows_budget_allowed`、`agent::tests::codex_note_mentions_budget_only_on_windows`；DESIGN 第 16 条。
 </details>
 

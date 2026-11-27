@@ -57,7 +57,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 
 <details><summary>依据</summary>
 
-- 能力表：`src/agent/mod.rs` 的 `AgentKind::{system_prompt, fixed_skills, runtime_changes, memory_tool, note, capability}`；输出：`src/cli/agents.rs`。
+- 能力表：`src/agent/mod.rs` 的 `Agent::{system_prompt, fixed_skills, runtime_changes, memory_tool, note, capability}`；输出：`src/cli/agents.rs`。
 - `--version` 超时 2 秒：`src/agent/binary.rs` 的 `VERSION_TIMEOUT`、`probe_version`。
 - 测试：`agent::tests::table_marks_codex_without_fixed_skills`、`agent::tests::codex_note_mentions_budget_only_on_windows`、`agent::tests::missing_override_reports_not_found`。
 - DESIGN 第 7 条（pi 是一等公民，缺的能力在 `crew agents` 标明）、「启动适配」表。
@@ -198,11 +198,11 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - dry-run：PLAN §3.4「`--dry-run`」；本机实测见本次核对报告。
 - 禁用参数：`src/agent/reserved.rs` 的 `FORBIDDEN_ARGS`、`forbidden_arg`；测试 `agent::tests::forbidden_args_match_exact_and_equals_forms`、`cli_lint::reports_forbidden_args`。
 - 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `config::mcp::tests::private_first_then_pool`、`config::mcp::tests::def_requires_exactly_one_transport`、`config::mcp::tests::reserved_and_invalid_names_rejected`、`config::mcp::tests::exposure_accepts_pi_values_and_rejects_others`、`agent::tests::claude_and_codex_ignore_exposure`、`cli_lint::mcp_exposure_valid_ok_invalid_exit_1_with_hint`、`cli_run::mcp_exposure_written_into_pi_extension`、`cli_run::invalid_mcp_exposure_refused_no_hc_call`、`config::mcp::tests::tool_exposure_parsed_in_declaration_order`、`config::mcp::tests::tool_exposure_rejects_bad_values_and_empty_names`、`cli_lint::mcp_tool_exposure_valid_ok_invalid_exit_1_with_hint`、`cli_run::mcp_tool_exposure_written_into_pi_extension`、`cli_run::invalid_mcp_tool_exposure_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段、名字与 `exposure` / `toolExposure` 的取值，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
-- 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`AgentKind::native_skill_dirs`；测试 `config::skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
+- 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`Agent::native_skill_dirs`；测试 `config::skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
 - 记忆：DESIGN 第 8、9、22 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。
 - 会话只读与 `role`：DESIGN 第 22 条；`src/staff/session.rs`、`src/hc/caller.rs`、`src/cli/session.rs`；测试 `cli_session::*`、`staff::session::tests::*`、`hc::caller::tests::*`。
 - revive：PLAN §4.15；`src/launch/revive.rs`；`tests/cli_revive.rs` 全部测试（如 `revive_claude_and_codex_resume_args`、`missing_session_file_exits_1_with_hint`）。
-- 协作图：DESIGN 第 20 条、PLAN §4.17；`src/agent/transcript/{pi,codex}.rs` 的 `KNOWN_VERSIONS`；判断式在 `src/flow/reader.rs`（`check.changed = (bad_rows >= 10 && bad_rows * 5 >= rows) || (known_format == Some(false) && missing_rows > 0)`）；测试 `flow::tests::format_changed_threshold`、`serve_flow::flow_format_changed_reports_missing_fields`；前端文字在 `web/src/flow/view/FlowCanvas.tsx`。
+- 协作图：DESIGN 第 20 条、PLAN §4.16；`src/flow/nodes.rs`（`node_set`）、`src/flow/graph.rs`（label 缓存、`others` 里标「非 crew 启动」）；测试 `flow::tests::*`、`serve_flow::*`；前端文字在 `web/src/flow/view/*`。不读 agent 的会话文件（PLAN §4.17 已删除）。
 - 平台：DESIGN 第 14、16、17 条；PLAN §3.6、§4.11；`src/launch/cmdline.rs` 的 `WINDOWS_CMDLINE_BUDGET`、`check_cmdline_budget`；`src/agent/binary.rs` 的 `windows_lookup`、`script_refused`；测试 `launch::cmdline::tests::windows_cmdline_budget_refuses_with_hint`、`launch::cmdline::tests::no_budget_check_on_linux`、`agent::tests::windows_lookup_takes_exe_refuses_cmd`。
 - 命令行可见：DESIGN「以后再说」、PLAN §4.11 风险。信任确认：`skills/teamup/SKILL.md`「派活之后」一节。
 </details>

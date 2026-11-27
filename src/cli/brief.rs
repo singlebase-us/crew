@@ -20,8 +20,7 @@ pub fn run(args: BriefArgs) -> crew::Result<()> {
         eprintln!("{note}");
     }
     if args.json {
-        let text = serde_json::to_string_pretty(&report.brief).map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&report.brief)?;
     } else {
         print!("{}", report.brief.render());
     }

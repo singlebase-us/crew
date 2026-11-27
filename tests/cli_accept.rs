@@ -104,10 +104,7 @@ fn assert_get_then_label(sb: &Sandbox, report: &Path, verdict: &str) -> String {
             format!("crew.accepted_at={at}"),
         ]
     );
-    assert!(
-        crew::launch::accept::parse_accepted_at(&at).is_some(),
-        "{at}"
-    );
+    assert!(chrono::DateTime::parse_from_rfc3339(&at).is_ok(), "{at}");
     at
 }
 

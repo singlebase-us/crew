@@ -1,7 +1,7 @@
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
 use crew::staff;
-use crew::view::{self, agent_name, scope_name};
+use crew::view::{self, scope_name};
 
 pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
@@ -24,14 +24,14 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     match requested {
         None => {
             if json {
-                print_json(&view::list_json(&staff))?;
+                super::print_json(&view::list_json(&staff))?;
             } else {
                 for entry in &staff {
                     println!(
                         "{}\t{}\t{}\t{}\t{}",
                         entry.profile.name,
                         entry.profile.title,
-                        agent_name(entry.profile.agent),
+                        entry.profile.agent.name(),
                         scope_name(entry.profile.scope),
                         entry.memory.entries.len()
                     );
@@ -41,12 +41,12 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
         Some(name) => {
             let entry = staff::find(&staff, &name, &project)?;
             if json {
-                print_json(&view::detail_json(entry))?;
+                super::print_json(&view::detail_json(entry))?;
             } else {
                 let profile = &entry.profile;
                 println!("name: {}", profile.name);
                 println!("title: {}", profile.title);
-                println!("agent: {}", agent_name(profile.agent));
+                println!("agent: {}", profile.agent.name());
                 if let Some(model) = &profile.model {
                     println!("model: {model}");
                 }
@@ -74,10 +74,4 @@ fn join_or_none(items: &[String]) -> String {
     } else {
         items.join(", ")
     }
-}
-
-fn print_json(value: &serde_json::Value) -> crew::Result<()> {
-    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
-    println!("{text}");
-    Ok(())
 }

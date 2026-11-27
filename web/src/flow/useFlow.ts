@@ -1,5 +1,4 @@
-// 协作图的数据 hook（PLAN §4.16、§4.17）：轮询 `/api/flow/graph`（3 秒）和
-// `/api/flow/activity`（5 秒），合成 `FlowGraph`。
+// 协作图的数据 hook（PLAN §4.16）：轮询 `/api/flow/graph`（3 秒），合成 `FlowGraph`。
 //
 // 只在协作图页挂载、并且 `document.visibilityState = "visible"` 时请求；上一次还没回来就
 // 跳过这一轮（同 App.tsx 的 instancesInFlight）。失败时保留上一次的数据，只报错误。
@@ -7,20 +6,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
-import { HttpError, type Deferred } from "../api/client";
-import type { FlowActivityReply, FlowGraphReply } from "../api/types";
-import { buildFlow, type ActivityState, type FlowGraph } from "./model.ts";
+import type { Deferred } from "../api/client";
+import type { FlowGraphReply } from "../api/types";
+import { buildFlow, type FlowGraph } from "./model.ts";
 
 export const GRAPH_MS = 3000;
-export const ACTIVITY_MS = 5000;
 
 export interface FlowData {
   /** 第一次成功之前为 `null`。 */
   flow: FlowGraph | null;
-  /** `/api/flow/graph` 最近一次失败的原始错误；成功后清空。渲染时再按当前语言展开。 */
+  /** 最近一次失败的原始错误；成功后清空。渲染时再按当前语言展开。 */
   error: Deferred | null;
-  /** `/api/flow/activity` 最近一次失败的原始错误（404 不算错，记为 `disabled`）。 */
-  activityError: Deferred | null;
   loading: boolean;
 }
 
@@ -57,9 +53,6 @@ function busy(inFlight: { current: AbortSignal | null }): boolean {
 export function useFlow(): FlowData {
   const [graph, setGraph] = useState<FlowGraphReply | null>(null);
   const [error, setError] = useState<Deferred | null>(null);
-  const [activity, setActivity] = useState<FlowActivityReply | null>(null);
-  const [activityState, setActivityState] = useState<ActivityState>("loading");
-  const [activityError, setActivityError] = useState<Deferred | null>(null);
   const [loading, setLoading] = useState(true);
 
   const graphInFlight = useRef<AbortSignal | null>(null);
@@ -84,45 +77,8 @@ export function useFlow(): FlowData {
       });
   }, []);
 
-  // 404 = FL2 还没合并：这次进页面不再请求，免得每 5 秒在 console 里留一条 404。
-  const activityOff = useRef(false);
-  const activityInFlight = useRef<AbortSignal | null>(null);
-  const refreshActivity = useCallback((signal: AbortSignal) => {
-    if (activityOff.current || busy(activityInFlight)) return;
-    activityInFlight.current = signal;
-    api
-      .flowActivity(signal)
-      .then(
-        (reply) => {
-          if (signal.aborted) return;
-          setActivity(reply.data);
-          setActivityState("ok");
-          setActivityError(null);
-        },
-        (err: unknown) => {
-          if (signal.aborted) return;
-          if (err instanceof HttpError && err.status === 404) {
-            activityOff.current = true;
-            setActivity(null);
-            setActivityState("disabled");
-            setActivityError(null);
-            return;
-          }
-          setActivityState("error");
-          setActivityError({ err });
-        },
-      )
-      .finally(() => {
-        if (activityInFlight.current === signal) activityInFlight.current = null;
-      });
-  }, []);
-
   useVisiblePoll(refreshGraph, GRAPH_MS);
-  useVisiblePoll(refreshActivity, ACTIVITY_MS);
 
-  const flow = useMemo(
-    () => (graph === null ? null : buildFlow(graph, activity, activityState)),
-    [graph, activity, activityState],
-  );
-  return { flow, error, activityError, loading };
+  const flow = useMemo(() => (graph === null ? null : buildFlow(graph)), [graph]);
+  return { flow, error, loading };
 }

@@ -1,6 +1,6 @@
 //! 二进制解析：PATH / PATHEXT 查找、脚本包装拒绝、`--version` 探测（PLAN §3.4）。
 
-use super::AgentKind;
+use super::Agent;
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 /// `--version` 只用来展示，不能让一个卡住的二进制拖住 `crew agents`。
 const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 
-impl AgentKind {
+impl Agent {
     /// 上岗用的二进制绝对路径：`CREW_PI` 等覆盖变量优先，否则在 `path_env`（调用方的 PATH）里找。
     /// 找不到或不可执行时返回 `External`（exit 3），在调用 hc 之前就拒绝。
     pub fn program(
@@ -181,7 +181,7 @@ fn is_script_wrapper(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
 }
 
-pub(super) fn script_refused(kind: AgentKind, script: &Path) -> Error {
+pub(super) fn script_refused(kind: Agent, script: &Path) -> Error {
     Error::refused(
         format!(
             "{} is an npm-generated .cmd / .bat wrapper, so crew will not launch {} with it on native Windows",

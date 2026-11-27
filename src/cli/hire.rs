@@ -71,7 +71,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     "with --from DIR, pass only DIR (and an optional <name> to check the name)",
                 ));
             }
-            crew::staff::hire::hire_from(&home, requested.as_ref(), source)?
+            crew::manage::hire_from(&home, requested.as_ref(), source)?
         }
         None => {
             let Some(requested) = requested else {
@@ -92,7 +92,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     "for example: crew hire fe-dev --agent pi --title frontend --scope global",
                 ));
             };
-            crew::staff::hire::hire(
+            crew::manage::hire(
                 &home,
                 HireSpec {
                     name: requested,
@@ -109,20 +109,12 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
             )?
         }
     };
-    // 招来的是 commander 时，直接 `pi --commander` 要读的预渲染提示现在就写好（PLAN §4.20 第三步）。
-    if let Ok(name) = StaffName::parse(&hired.profile.name) {
-        for warning in crew::launch::commander_prompt::refresh(&home, &name) {
-            eprintln!("{warning}");
-        }
-    }
     emit(&hired, args.json)
 }
 
 fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
     if json {
-        let value = crew::view::hired_json(hired);
-        let text = serde_json::to_string_pretty(&value).map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&crew::view::hired_json(hired))?;
     } else {
         let title = if hired.profile.title.is_empty() {
             String::new()
@@ -133,7 +125,7 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
             "hired {} ({}agent={}, scope={})",
             hired.profile.name,
             title,
-            agent_name(hired.profile.agent),
+            hired.profile.agent.name(),
             scope_name(hired.profile.scope)
         );
         for path in &hired.files {
@@ -141,14 +133,6 @@ fn emit(hired: &Hired, json: bool) -> crew::Result<()> {
         }
     }
     Ok(())
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Pi => "pi",
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-    }
 }
 
 fn scope_name(scope: Scope) -> &'static str {

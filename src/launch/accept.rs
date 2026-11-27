@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::StaffName;
 use crate::report::{self, Conclusion, Report};
-use chrono::{DateTime, FixedOffset, Local, Timelike};
+use chrono::{Local, Timelike};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -176,11 +176,6 @@ pub fn now_rfc3339() -> String {
     let now = Local::now();
     let now = now.with_nanosecond(0).unwrap_or(now);
     now.fixed_offset().to_rfc3339()
-}
-
-/// 解析 `crew.accepted_at`；格式不对返回 `None`。
-pub fn parse_accepted_at(value: &str) -> Option<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(value).ok()
 }
 
 #[cfg(test)]

@@ -1,13 +1,9 @@
-use crew::agent::AgentKind;
+use crew::agent::Agent;
 
 pub fn run(json: bool) -> crew::Result<()> {
-    let rows: Vec<_> = AgentKind::ALL
-        .iter()
-        .map(|agent| agent.capability())
-        .collect();
+    let rows: Vec<_> = Agent::ALL.iter().map(|agent| agent.capability()).collect();
     if json {
-        let text = serde_json::to_string_pretty(&rows).map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&rows)?;
         return Ok(());
     }
     for row in rows {

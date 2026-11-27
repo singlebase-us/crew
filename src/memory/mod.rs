@@ -117,14 +117,6 @@ pub struct Quota {
 }
 
 impl Quota {
-    pub fn entries_left(&self) -> usize {
-        MAX_ENTRIES.saturating_sub(self.entries)
-    }
-
-    pub fn chars_left(&self) -> usize {
-        INJECT_MAX_CHARS.saturating_sub(self.chars)
-    }
-
     pub fn over(&self) -> bool {
         self.entries > MAX_ENTRIES || self.chars > INJECT_MAX_CHARS
     }

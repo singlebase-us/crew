@@ -4,9 +4,9 @@
 //! MCP（DESIGN 第 22 条、PLAN §3.5）：pi 没有按会话传 MCP 配置的参数，crew 每次上岗生成一个扩展文件，
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；先注册记忆工具 `crew mcp --staff <名字>`，
 //! 再注册额外 MCP。注册的服务器追加在 mcp.json 之上，不改用户的 pi 配置。
-//! Commander 扩展（PLAN §4.20）：role = commander 的员工另加一个 `-e`，加载嵌在二进制里的
-//! `pi-extension/src/`，并经 `CREW_BIN` 把 crew 自身的绝对路径交给它；同目录再写一份从 teamup 手册
-//! 切出的铁律段 `teamup.md`，路径经 `CREW_TEAMUP_BRIEF` 交给扩展注入系统提示。
+//! Commander 扩展（PLAN §4.20）：role = commander 的员工不写扩展副本，扩展由用户自己装进 pi；
+//! crew 只经 `CREW_BIN` 把自身的绝对路径交给它。`/cache/pi-commander/` 下写的是预渲染的 Commander
+//! 提示（`launch::commander_prompt`）与从 teamup 手册切出的铁律段 `teamup.md`，扩展从那里读。
 
 use super::{Ctx, Launch, McpServer, Prompt, Session, base, utf8};
 use crate::config::mcp::{MCP_SERVER_NAME, ResolvedServer};
@@ -58,16 +58,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push("-e".to_owned());
         l.args.push(utf8(extension)?.to_owned());
     }
-    if let Some(commander) = ctx.pi_commander {
-        l.args.push("-e".to_owned());
-        l.args.push(utf8(commander)?.to_owned());
-        // 扩展调 `crew staff` / `crew brief` 用这个路径，不依赖 PATH 上是哪个 crew。
+    if ctx.commander {
+        // 用户自装的扩展调 `crew staff` / `crew brief` 用这个路径，不依赖 PATH 上是哪个 crew。
         l.env
             .push((CREW_BIN.to_owned(), utf8(ctx.crew_exe)?.to_owned()));
-        // 铁律段和入口同目录（[`write_commander`] 一起写），路径由入口推出，不另传。
-        let brief = commander.with_file_name(TEAMUP_BRIEF_FILE);
-        l.env
-            .push((CREW_TEAMUP_BRIEF.to_owned(), utf8(&brief)?.to_owned()));
     }
     l.args.extend(profile.args.iter().cloned());
     if let Some(message) = &prompt.first_message {
@@ -83,28 +77,13 @@ const BUILTIN_MCP: &str = "builtin:mcp";
 /// 交给 Commander 扩展的 crew 绝对路径（`pi-extension/src/commander.ts` 的 `crewCommand`）。
 const CREW_BIN: &str = "CREW_BIN";
 
-/// 交给 Commander 扩展的铁律段路径（`pi-extension/src/index.ts` 的 `before_agent_start`）。
-const CREW_TEAMUP_BRIEF: &str = "CREW_TEAMUP_BRIEF";
-
 /// teamup 手册编进二进制：注入的铁律段就是这份文件的切片，规程只有一份（DESIGN 第 22 条）。
 const TEAMUP_SKILL: &str = include_str!("../../skills/teamup/SKILL.md");
 const TEAMUP_BRIEF_BEGIN: &str = "<!-- crew:teamup-brief:begin -->";
 const TEAMUP_BRIEF_END: &str = "<!-- crew:teamup-brief:end -->";
 const TEAMUP_BRIEF_FILE: &str = "teamup.md";
 
-/// Commander 扩展的源码，编进二进制：crew 不依赖仓库 checkout（可能是 `cargo install` 的）。
-/// 入口 `index.ts` 以相对路径 `./commander.ts` 引纯函数，两者写进同一目录；pi 经 jiti 直接加载 `.ts`，
-/// `@earendil-works/pi-coding-agent` 由 pi 映射到自己的副本，不需要 node_modules。
-const COMMANDER_FILES: [(&str, &str); 2] = [
-    // 先写被引用的，再写入口：入口出现时它引用的文件已就位。
-    (
-        "commander.ts",
-        include_str!("../../pi-extension/src/commander.ts"),
-    ),
-    ("index.ts", include_str!("../../pi-extension/src/index.ts")),
-];
-
-/// 只有 role = commander 的 pi 员工自动加载 Commander 扩展。
+/// 只有 role = commander 的 pi 员工带 `CREW_BIN`（用户自装的 Commander 扩展据此找 crew）。
 pub fn wants_commander(profile: &Profile) -> bool {
     profile.role == Role::Commander
 }
@@ -114,25 +93,8 @@ pub fn commander_dir(home: &CrewHome) -> PathBuf {
     home.cache_dir().join("pi-commander")
 }
 
-/// `-e` 传的入口文件。
-pub fn commander_entry(home: &CrewHome) -> PathBuf {
-    commander_dir(home).join("index.ts")
-}
-
-/// 把嵌入的 Commander 扩展写到 [`commander_dir`]（逐个原子替换），返回入口路径。每次上岗都写：
-/// 内容总与当前二进制一致，crew 升级后不留旧版。
-pub fn write_commander(home: &CrewHome) -> Result<PathBuf> {
-    let dir = commander_dir(home);
-    // 铁律段先于入口写：入口出现时它要读的文件已就位。
-    write_teamup_brief(home)?;
-    for (name, source) in COMMANDER_FILES {
-        fsutil::write_atomic(&dir.join(name), source.as_bytes())?;
-    }
-    Ok(commander_entry(home))
-}
-
-/// 写 `<commander_dir>/teamup.md`（铁律段，原子替换），返回路径。上岗与 Commander 提示的预渲染
-/// （`launch::commander_prompt`）都调它，两边写出的内容一致。
+/// 写 `<commander_dir>/teamup.md`（铁律段，原子替换），返回路径。Commander 提示的预渲染
+/// （`launch::commander_prompt`）调它，扩展从同一目录读。
 pub fn write_teamup_brief(home: &CrewHome) -> Result<PathBuf> {
     let dir = commander_dir(home);
     fsutil::create_dir_all(&dir)?;

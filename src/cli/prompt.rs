@@ -17,9 +17,7 @@ pub fn run(write: bool, json: bool) -> crew::Result<()> {
     }
     let listed = commander_prompt::list(&home)?;
     if json {
-        let text = serde_json::to_string_pretty(&json!({ "prompts": listed }))
-            .map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&json!({ "prompts": listed }))?;
     } else if listed.is_empty() {
         eprintln!(
             "crew: no pre-rendered Commander prompt in {}\nhint: run crew prompt --write; only staff with role = \"commander\" get one",

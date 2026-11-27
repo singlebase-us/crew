@@ -26,7 +26,6 @@ import {
   savedState,
   statusText,
   TEAMUP_SECTION,
-  teamupBriefPath,
   wantedOnStart,
 } from "./commander.ts";
 
@@ -157,10 +156,6 @@ test("plain_session_leaves_the_prompt_untouched", () => {
   const options = { sections: { tool_guidance: "g" } as Record<string, string> };
   applyCommanderSections(options, {}, false);
   assert.deepEqual(options.sections, { tool_guidance: "g" });
-  // 手装的扩展没有 CREW_TEAMUP_BRIEF：没有路径就不读文件。
-  assert.equal(teamupBriefPath({}), undefined);
-  assert.equal(teamupBriefPath({ CREW_TEAMUP_BRIEF: "  " }), undefined);
-  assert.equal(teamupBriefPath({ CREW_TEAMUP_BRIEF: "/c/teamup.md" }), "/c/teamup.md");
 });
 
 test("missing_brief_file_injects_nothing", () => {
@@ -396,7 +391,7 @@ test("direct_session_registers_the_commander_servers", () => {
 });
 
 test("run_session_registers_no_servers", () => {
-  // CREW_STAFF 非空：crew run 写的扩展已注册，这里不读 index.json，也就不重复注册。
+  // CREW_STAFF 非空：crew run 注册的 MCP 已就位，这里不读 index.json，也就不重复注册。
   const staff = { kind: "staff", name: "commander", role: "commander" } as const;
   const result = commanderContext(staff, contextFiles({ index: indexWithMcp({ mcp: [KANZO] }) }));
   assert.equal(result.parts.servers, undefined);

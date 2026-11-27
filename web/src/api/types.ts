@@ -234,7 +234,7 @@ export interface Rendered {
   html: string;
 }
 
-// ---- 协作图（§4.16、§4.17）----
+// ---- 协作图（§4.16）----
 //
 // 网页专用的视图，没有对应的 CLI 命令；字段是 hc 的原样值，归一在 `web/src/flow/model.ts` 做。
 
@@ -279,47 +279,3 @@ export interface FlowGraphReply {
   others: FlowGraphOther[] | null;
 }
 
-export interface FlowSessionLocation {
-  match: "exact" | "guess" | "none";
-  by: "label" | "codex_window" | "cwd" | null;
-  file: string | null;
-}
-
-export type FlowParse =
-  | { status: "ok"; format: string; read_bytes: number; skipped_bytes: number }
-  | { status: "format_changed"; format: string; missing: string[]; bad_rows: number; rows: number }
-  | { status: "not_located"; hint: string }
-  | { status: "unsupported" }
-  | { status: "error"; error: string; hint: string };
-
-/** `/api/flow/activity` 的 `sessions[]`：每个节点一条。 */
-export interface FlowActivitySession {
-  address: string;
-  agent: string | null;
-  /** 会话里最后一次出现的模型；读不出时为 `null`。 */
-  model: string | null;
-  session: FlowSessionLocation;
-  parse: FlowParse;
-}
-
-/** 一个方向一条消息连线；`count` 是已读部分里的次数。 */
-export interface FlowActivityEdge {
-  from: string;
-  to: string;
-  count: number;
-  last_ms: number;
-  seen_by: "sender" | "receiver";
-}
-
-export type FlowActivityItem =
-  | { address: string; ts_ms: number; kind: "tool"; tool: string; hint: string | null; repeat?: number }
-  | { address: string; ts_ms: number; kind: "send"; to: string; to_address: string | null; repeat?: number }
-  | { address: string; ts_ms: number; kind: "recv"; from: string; repeat?: number };
-
-/** `GET /api/flow/activity`（FL2）；没合并时是 404。 */
-export interface FlowActivityReply {
-  generated_ms: number;
-  sessions: FlowActivitySession[];
-  edges: FlowActivityEdge[];
-  activity: FlowActivityItem[];
-}

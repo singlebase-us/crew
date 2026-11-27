@@ -28,6 +28,18 @@ pub struct Candidate {
     pub score: f64,
 }
 
+impl Candidate {
+    /// 拒绝消息里的一行：`[id] 标题 (分数)`。
+    pub fn line(&self) -> String {
+        format!(
+            "[{}] {} ({:.2})",
+            self.id,
+            self.title.as_deref().unwrap_or("(no title)"),
+            self.score
+        )
+    }
+}
+
 /// 参与相似度比较的文本：`title`（去掉首尾空白）与 `text` 拼起来。
 pub fn compare_text(entry: &Entry) -> String {
     match entry.title.as_deref().map(str::trim) {
