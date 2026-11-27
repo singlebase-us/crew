@@ -20,7 +20,7 @@ fn sandbox() -> Sandbox {
     // t14m 没有 env 包装，按员工是否在本数据目录判归属。
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\n",
     );
     let dir = sb.root().join("hc-get");
     std::fs::create_dir_all(&dir).unwrap();
@@ -44,11 +44,11 @@ fn brief_lists_on_duty_staff_with_task_and_report() {
     assert_eq!(
         out.stdout,
         "on duty: 2 (all instances)\n\
-         t14m  fe-dev (fe-dev-crew)  working  /w/fe\n    \
+         前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe  t14m\n    \
          branch feat-x\n    \
          task   /runs/x/task.md\n    \
          report /runs/x/report.md\n\
-         t15a  ? (be-dev-crew)  idle  /w/be\n"
+         ? (be-dev-crew)  idle  /w/be  t15a\n"
     );
 }
 
@@ -62,9 +62,10 @@ fn brief_json_shape() {
         json!({
             "on_duty": [
                 {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev",
-                 "status": "working", "cwd": "/w/fe", "task": "/runs/x/task.md",
+                 "title": "前端工程师", "status": "working", "cwd": "/w/fe", "task": "/runs/x/task.md",
                  "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false},
-                {"address": "t15a", "instance": "be-dev-crew", "staff": null, "status": "idle",
+                {"address": "t15a", "instance": "be-dev-crew", "staff": null, "title": null,
+                 "status": "idle",
                  "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false},
             ],
             "dispatched_by": null,
@@ -232,9 +233,9 @@ fn brief_lists_own_dispatch_and_marks_orphans() {
     assert_eq!(
         out.stdout,
         "on duty: 3 (dispatched by t20; --all shows 4)\n\
-         t1  fe-dev (mine)  idle\n\
-         t3  fe-dev (ended)  idle  [orphan]\n\
-         t4  fe-dev (no-parent)  idle  [orphan]\n"
+         fe-dev (mine)  idle  t1\n\
+         fe-dev (ended)  idle  [orphan]  t3\n\
+         fe-dev (no-parent)  idle  [orphan]  t4\n"
     );
     assert!(out.stderr.is_empty(), "{}", out.stderr);
 }
@@ -248,12 +249,12 @@ fn brief_json_shape_with_dispatch_filter() {
         out.json(),
         json!({
             "on_duty": [
-                {"address": "t1", "instance": "mine", "staff": "fe-dev", "status": "idle",
-                 "cwd": null, "task": null, "report": null, "branch": null, "orphan": false},
-                {"address": "t3", "instance": "ended", "staff": "fe-dev", "status": "idle",
-                 "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
-                {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "status": "idle",
-                 "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
+                {"address": "t1", "instance": "mine", "staff": "fe-dev", "title": null,
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false},
+                {"address": "t3", "instance": "ended", "staff": "fe-dev", "title": null,
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
+                {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "title": null,
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
             ],
             "dispatched_by": "t20",
             "hidden": 1,
@@ -269,10 +270,10 @@ fn brief_all_lists_other_commanders_staff() {
     assert_eq!(
         out.stdout,
         "on duty: 4 (all instances)\n\
-         t1  fe-dev (mine)  idle\n\
-         t2  fe-dev (other)  idle\n\
-         t3  fe-dev (ended)  idle\n\
-         t4  fe-dev (no-parent)  idle\n"
+         fe-dev (mine)  idle  t1\n\
+         fe-dev (other)  idle  t2\n\
+         fe-dev (ended)  idle  t3\n\
+         fe-dev (no-parent)  idle  t4\n"
     );
     assert!(out.stderr.is_empty(), "{}", out.stderr);
 }
