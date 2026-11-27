@@ -7,6 +7,7 @@ import {
   claimOnce,
   COMMANDER_SECTION,
   commanderContext,
+  commanderServers,
   type ContextFiles,
   crewCommand,
   crewHome,
@@ -15,6 +16,7 @@ import {
   parseCommand,
   parseRole,
   pickPrompt,
+  planMcp,
   type PickResult,
   type PromptIndex,
   PROMPT_FORMAT,
@@ -374,4 +376,74 @@ test("crew_home_from_env_else_home_dir", () => {
   assert.equal(crewHome({ CREW_HOME: "  " }, () => "/home/u"), "/home/u/.crew");
   assert.equal(crewHome({}, () => "/home/u"), "/home/u/.crew");
   assert.equal(promptDir("/home/u/.crew"), "/home/u/.crew/cache/pi-commander");
+});
+
+const KANZO = { name: "kanzo", config: { url: "http://localhost:4242/mcp", exposure: "direct" } };
+const NOTES = { name: "notes", config: { command: "/opt/notes", args: ["--stdio"] } };
+
+/** INDEX 的 commander 带上服务器（crew prompt --write 写的 `mcp`）。 */
+function indexWithMcp(extra: Record<string, unknown>): ContextFiles["index"] {
+  const [commander] = INDEX.commanders;
+  return { text: JSON.stringify({ ...INDEX, commanders: [{ ...commander, ...extra }] }) };
+}
+
+test("direct_session_registers_the_commander_servers", () => {
+  const result = commanderContext({ kind: "plain" }, contextFiles({ index: indexWithMcp({ mcp: [NOTES, KANZO] }) }));
+  assert.deepEqual(result.parts, { commander: PROMPT_FILE, teamup: TEAMUP_FILE, servers: [NOTES, KANZO] });
+  assert.deepEqual(result.warnings, []);
+  // 原样交给 pi：键和值都不改（exposure 在内）。
+  assert.equal(JSON.stringify(result.parts.servers?.[1]?.config), '{"url":"http://localhost:4242/mcp","exposure":"direct"}');
+});
+
+test("run_session_registers_no_servers", () => {
+  // CREW_STAFF 非空：crew run 写的扩展已注册，这里不读 index.json，也就不重复注册。
+  const staff = { kind: "staff", name: "commander", role: "commander" } as const;
+  const result = commanderContext(staff, contextFiles({ index: indexWithMcp({ mcp: [KANZO] }) }));
+  assert.equal(result.parts.servers, undefined);
+  assert.deepEqual(result.warnings, []);
+});
+
+test("servers_follow_the_commander_even_when_its_prompt_failed", () => {
+  const failed = indexWithMcp({ mcp: [KANZO], prompts: [{ root: null, file: null, error: "over the limit" }] });
+  const result = commanderContext({ kind: "plain" }, contextFiles({ index: failed }));
+  assert.deepEqual(result.parts, { teamup: TEAMUP_FILE, servers: [KANZO] });
+  assert.deepEqual(result.warnings, ["Commander context not injected (over the limit)"]);
+  // 两个 commander 都覆盖 cwd：不知道该用谁的，提示和服务器都不要。
+  const two = { text: JSON.stringify({ ...INDEX, commanders: [INDEX.commanders[0], { ...INDEX.commanders[0], staff: "other", mcp: [KANZO] }] }) };
+  assert.equal(commanderContext({ kind: "plain" }, contextFiles({ index: two })).parts.servers, undefined);
+});
+
+test("commander_servers_reports_errors_without_config", () => {
+  const base = { staff: "commander", prompts: [] };
+  assert.deepEqual(commanderServers(base), { servers: [], warnings: [] });
+  assert.deepEqual(commanderServers({ ...base, mcp_error: 'MCP server "kanzo" is not defined' }), {
+    servers: [],
+    warnings: [
+      'MCP servers of commander not registered (MCP server "kanzo" is not defined); fix it, run crew prompt --write, then /reload',
+    ],
+  });
+  const secret = { name: 7, config: { url: "https://x", headers: { Authorization: "Bearer s3cr3t" } } };
+  const mixed = commanderServers({ ...base, mcp: [secret, KANZO, { name: "bad", config: [] }] });
+  assert.deepEqual(mixed.servers, [KANZO]);
+  assert.equal(mixed.warnings.length, 2);
+  assert.ok(mixed.warnings.every((w) => !w.includes("s3cr3t")), mixed.warnings.join("\n"));
+  assert.deepEqual(commanderServers({ ...base, mcp: {} }).warnings, [
+    "MCP servers of commander not registered (mcp in index.json is not an array); run crew prompt --write",
+  ]);
+});
+
+test("plan_mcp_registers_changes_and_unregisters_the_rest", () => {
+  const none = new Map<string, string>();
+  assert.deepEqual(planMcp(none, [NOTES, KANZO]), { register: [NOTES, KANZO], unregister: [] });
+  const both = new Map([
+    ["notes", JSON.stringify(NOTES.config)],
+    ["kanzo", JSON.stringify(KANZO.config)],
+  ]);
+  // 没变：什么都不做（before_agent_start 每轮都同步一次）。
+  assert.deepEqual(planMcp(both, [NOTES, KANZO]), { register: [], unregister: [] });
+  // /commander off：全部注销。
+  assert.deepEqual(planMcp(both, []), { register: [], unregister: ["notes", "kanzo"] });
+  // 配置变了（crew prompt --write 后新会话）：同名重新注册即替换；不再需要的注销。
+  const changed = { name: "kanzo", config: { url: "http://localhost:4242/mcp" } };
+  assert.deepEqual(planMcp(both, [changed]), { register: [changed], unregister: ["notes"] });
 });

@@ -148,6 +148,16 @@ export interface PromptEntry {
 export interface CommanderPrompts {
   staff: string;
   prompts: PromptEntry[];
+  /** 解析好的额外 MCP 服务器（不含 `crew` 记忆服务器）；旧 crew 写的 index.json 没有这个字段。 */
+  mcp?: unknown;
+  /** crew 解析服务器失败的原因；此时没有 `mcp`。 */
+  mcp_error?: string | null;
+}
+
+/** 一个要注册的服务器：`config` 原样交给 `pi.registerMcpServer`，与 `crew run` 写的扩展相同。 */
+export interface McpServerEntry {
+  name: string;
+  config: Record<string, unknown>;
 }
 
 /** crew 写出的 `prompts/index.json`（格式见 PLAN §4.20「文件布局」）。 */
@@ -203,6 +213,26 @@ export type PickResult = { ok: true; staff: string; entry: PromptEntry } | { ok:
  */
 export function pickPrompt(index: PromptIndex, cwd: string, platform: string): PickResult {
   const windows = platform === "win32";
+  const matched = matchCommander(index, cwd, windows);
+  if (!matched.ok) return matched;
+  const { commander } = matched;
+  let best: PromptEntry | undefined;
+  for (const entry of commander.prompts) {
+    if (entry.root !== null && !contains(entry.root, cwd, windows)) continue;
+    // root 最长者优先；同样是 null 时取第一条。
+    if (best === undefined || (entry.root ?? "").length > (best.root ?? "").length) best = entry;
+  }
+  if (!best) return { ok: false, reason: "no commander is available here" };
+  if (best.file === null) {
+    return { ok: false, reason: best.error ?? "no pre-rendered prompt for this directory" };
+  }
+  return { ok: true, staff: commander.staff, entry: best };
+}
+
+type Matched = { ok: true; commander: CommanderPrompts } | { ok: false; reason: string };
+
+/** cwd 下唯一可用的 commander（有一份 root 为 null 或覆盖 cwd 的提示）。 */
+function matchCommander(index: PromptIndex, cwd: string, windows: boolean): Matched {
   const candidates: CommanderPrompts[] = [];
   for (const commander of index.commanders) {
     if (!Array.isArray(commander.prompts)) continue;
@@ -217,23 +247,55 @@ export function pickPrompt(index: PromptIndex, cwd: string, platform: string): P
       reason: `more than one commander is available here (${names}); limit their projects in profile.toml`,
     };
   }
-  const [commander] = candidates as [CommanderPrompts];
-  let best: PromptEntry | undefined;
-  for (const entry of commander.prompts) {
-    if (entry.root !== null && !contains(entry.root, cwd, windows)) continue;
-    // root 最长者优先；同样是 null 时取第一条。
-    if (best === undefined || (entry.root ?? "").length > (best.root ?? "").length) best = entry;
+  return { ok: true, commander: candidates[0] as CommanderPrompts };
+}
+
+/** 一个 commander 要注册的服务器；格式不对的条目跳过并提示（不回显配置：里面可能有 headers）。 */
+export function commanderServers(commander: CommanderPrompts): { servers: McpServerEntry[]; warnings: string[] } {
+  const warnings: string[] = [];
+  if (commander.mcp_error) {
+    warnings.push(
+      `MCP servers of ${commander.staff} not registered (${commander.mcp_error}); fix it, run crew prompt --write, then /reload`,
+    );
+    return { servers: [], warnings };
   }
-  if (!best) return { ok: false, reason: "no commander is available here" };
-  if (best.file === null) {
-    return { ok: false, reason: best.error ?? "no pre-rendered prompt for this directory" };
+  if (commander.mcp === undefined) return { servers: [], warnings };
+  if (!Array.isArray(commander.mcp)) {
+    warnings.push(`MCP servers of ${commander.staff} not registered (mcp in index.json is not an array); run crew prompt --write`);
+    return { servers: [], warnings };
   }
-  return { ok: true, staff: commander.staff, entry: best };
+  const servers: McpServerEntry[] = [];
+  for (const item of commander.mcp as unknown[]) {
+    const entry = item as Partial<McpServerEntry> | null;
+    const config = entry?.config;
+    if (typeof entry?.name !== "string" || typeof config !== "object" || config === null || Array.isArray(config)) {
+      warnings.push(`an MCP server of ${commander.staff} was skipped (malformed entry in index.json); run crew prompt --write`);
+      continue;
+    }
+    servers.push({ name: entry.name, config: config as Record<string, unknown> });
+  }
+  return { servers, warnings };
+}
+
+/**
+ * 已注册的（名字 → 配置的 JSON）对比想要的，算出要注销和要（重新）注册的。配置变了就重新注册：
+ * pi 对同名再注册是替换。
+ */
+export function planMcp(
+  registered: ReadonlyMap<string, string>,
+  wanted: readonly McpServerEntry[],
+): { register: McpServerEntry[]; unregister: string[] } {
+  const names = new Set(wanted.map((server) => server.name));
+  const unregister = [...registered.keys()].filter((name) => !names.has(name));
+  const register = wanted.filter((server) => registered.get(server.name) !== JSON.stringify(server.config));
+  return { register, unregister };
 }
 
 export interface ContextParts {
   commander?: string;
   teamup?: string;
+  /** 直接 `pi --commander` 时要注册的额外 MCP 服务器；经 `crew run` 上岗时没有（那边的扩展已注册）。 */
+  servers?: McpServerEntry[];
 }
 
 export interface ContextFiles {
@@ -276,6 +338,13 @@ export function commanderContext(identity: Identity, files: ContextFiles): Conte
   if (!parsed.ok) {
     warnings.push(`Commander context not injected (${parsed.reason})`);
     return { parts, warnings };
+  }
+  // 服务器跟着 commander 走，不跟着这一份提示：提示渲染失败（超限）时照样注册。
+  const matched = matchCommander(parsed.index, files.cwd, files.platform === "win32");
+  if (matched.ok) {
+    const { servers, warnings: skipped } = commanderServers(matched.commander);
+    warnings.push(...skipped);
+    if (servers.length > 0) parts.servers = servers;
   }
   const picked = pickPrompt(parsed.index, files.cwd, files.platform);
   if (!picked.ok) {

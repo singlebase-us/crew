@@ -49,6 +49,9 @@ declare module "@earendil-works/pi-coding-agent" {
       options: { description?: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> },
     ): void;
     appendEntry(customType: string, data?: unknown): void;
+    /** 本会话注册 MCP 服务器；名字被别的扩展占用、名字或配置非法时抛错。 */
+    registerMcpServer(name: string, config: Record<string, unknown>): void;
+    unregisterMcpServer(name: string): void;
     exec(
       command: string,
       args: string[],

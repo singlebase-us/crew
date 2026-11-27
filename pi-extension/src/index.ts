@@ -2,6 +2,8 @@
 // 不拦工具；系统提示加两段：预渲染的 Commander 提示（crew_commander，直接 pi --commander 时）
 // 和 crew 从 teamup 手册切出的铁律段（crew_teamup）。
 // 只读 crew 自己的数据与 crew 写好的文件（crew staff / crew brief / 预渲染目录）。crew 取 CREW_BIN，没有时从 PATH 找。
+// 直接 pi --commander 时还按 index.json 注册该 commander 的额外 MCP 服务器（与 crew run 的扩展相同），
+// 关掉 Commander 时注销；经 crew run 上岗的会话不注册，那边的扩展已注册过。
 // 在岗状态只进状态栏：开局和压缩摘要都不放员工块，Commander 需要时自己跑 crew brief。
 // `crew run` 给 role = commander 的 pi 员工自动加载它：源码嵌在 crew 二进制里，上岗时写到 <CREW_HOME>/cache/pi-commander/。
 
@@ -20,7 +22,9 @@ import {
   crewHome,
   type Identity,
   parseCommand,
+  type McpServerEntry,
   parseRole,
+  planMcp,
   promptDir,
   release,
   STATE_TYPE,
@@ -65,6 +69,8 @@ export default function commander(pi: ExtensionAPI) {
   let identity: Identity = { kind: "plain" };
   /** 本会话要注入的两段（第一次 before_agent_start 时读，session_start 清空）。 */
   let context: ContextParts | undefined;
+  /** 本扩展注册过的服务器：名字 → 配置的 JSON。注册失败的也记下，免得每轮重试、重复提示。 */
+  const registered = new Map<string, string>();
 
   pi.registerFlag("commander", {
     description: "Start in crew Commander mode (Commander rules and context in the system prompt)",
@@ -99,6 +105,38 @@ export default function commander(pi: ExtensionAPI) {
   function turnOff(ctx: ExtensionContext) {
     enabled = false;
     ctx.ui.setStatus(STATUS_KEY, undefined);
+    syncServers(ctx, []);
+  }
+
+  /**
+   * 让本会话的额外 MCP 服务器与想要的一致。实测（pi 1.6.1）：session_start 注册的，第一次提问前
+   * direct 工具已就绪；会话中途（/commander on）注册的在连上后的回合才有；注销后工具即不可达。提示里只写名字和 pi 的报错，不写配置（可能有 headers）。
+   */
+  function syncServers(ctx: ExtensionContext, wanted: McpServerEntry[]) {
+    const plan = planMcp(registered, wanted);
+    for (const name of plan.unregister) {
+      registered.delete(name);
+      try {
+        pi.unregisterMcpServer(name);
+      } catch {
+        // 当初就没注册成（已提示过），或已被 pi 清掉：没有要撤的。
+      }
+    }
+    for (const server of plan.register) {
+      registered.set(server.name, JSON.stringify(server.config));
+      try {
+        pi.registerMcpServer(server.name, server.config);
+      } catch (e) {
+        ctx.ui.notify(
+          `MCP server ${server.name} not registered (${e instanceof Error ? e.message : String(e)})`,
+          "warning",
+        );
+      }
+    }
+  }
+
+  function wantedServers(ctx: ExtensionContext): McpServerEntry[] {
+    return enabled ? (sessionContext(ctx).servers ?? []) : [];
   }
 
   pi.on("session_start", async (_event, ctx) => {
@@ -115,11 +153,13 @@ export default function commander(pi: ExtensionAPI) {
     }
     enabled = true;
     if (saved !== true) pi.appendEntry(STATE_TYPE, { enabled: true });
+    // 开局就注册：服务器在后台连接，第一次提问前 direct 工具已就绪。
+    syncServers(ctx, wantedServers(ctx));
     await refresh(ctx);
   });
 
-  // 两段都来自文件（预渲染目录与 teamup.md）：第一次 before_agent_start 时同步读一次，缓存到下一次
-  // session_start。会话中途改了记忆或预渲染文件，下一次 session_start 才生效（PLAN §4.20）。
+  // 两段和服务器清单都来自文件（预渲染目录与 teamup.md）：Commander 开着时第一次用到（session_start、
+  // /commander on 或 before_agent_start）同步读一次，缓存到下一次 session_start。会话中途改了记忆或预渲染文件，下一次 session_start 才生效（PLAN §4.20）。
   function sessionContext(ctx: ExtensionContext): ContextParts {
     if (context) return context;
     const dir = promptDir(crewHome(process.env, homedir));
@@ -145,6 +185,7 @@ export default function commander(pi: ExtensionAPI) {
 
   // 放进 section 而不是改写整份系统提示：pi 只在内容变化时补一次，不破坏缓存前缀。
   pi.on("before_agent_start", (event, ctx) => {
+    syncServers(ctx, wantedServers(ctx));
     applyCommanderSections(event.systemPromptOptions, enabled ? sessionContext(ctx) : {}, enabled);
   });
 
@@ -177,6 +218,7 @@ export default function commander(pi: ExtensionAPI) {
       }
       if (!enabled) pi.appendEntry(STATE_TYPE, { enabled: true });
       enabled = true;
+      syncServers(ctx, wantedServers(ctx));
       await refresh(ctx);
       ctx.ui.notify("Commander mode is on", "info");
     },
