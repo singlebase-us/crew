@@ -4,8 +4,13 @@
 //! 的数据变化时把提示渲染到 `<CREW_HOME>/cache/pi-commander/prompts/`：每个项目一份，`scope = global`
 //! 的另有一份不带项目的 `_.md`，目录写在 `index.json`。渲染走 [`Sources`]，与 `crew run` 同一份拼装。
 //! 过期只在这里判断（[`stale`]），扩展不判断。
+//!
+//! 同一份 `index.json` 还带着每个 commander 解析好的额外 MCP 服务器（`mcp`）：直接模式没有
+//! `crew run` 写的扩展文件，扩展照这份清单 `registerMcpServer`，配置与 `crew run` 的逐字段相同。
 
 use crate::agent::pi;
+use crate::config::Config;
+use crate::config::mcp::{self as mcpconf, ServerDef};
 use crate::error::{Error, Result};
 use crate::infra::fsutil::{self, FileLock};
 use crate::infra::home::{self, CrewHome, StaffName};
@@ -89,6 +94,19 @@ pub struct PromptEntry {
 pub struct CommanderEntry {
     pub staff: String,
     pub prompts: Vec<PromptEntry>,
+    /// 额外 MCP 服务器（不含 `crew` 记忆服务器），顺序与 `crew run` 的扩展文件相同。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<McpEntry>,
+    /// 解析服务器失败（config.toml / mcp.toml 坏了、引用了不存在的服务器）的原因；此时 `mcp` 为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_error: Option<String>,
+}
+
+/// 一个要注册的服务器：`config` 就是 `crew run` 写进 `registerMcpServer` 的那份（含 `exposure`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpEntry {
+    pub name: String,
+    pub config: ServerDef,
 }
 
 /// `index.json`：扩展唯一的入口。
@@ -257,11 +275,20 @@ fn update(
         Some(profile) => {
             pi::write_teamup_brief(home)?;
             fsutil::create_dir_all(&staff_dir)?;
+            let (mcp, mcp_error) = match servers(home, staff, &profile) {
+                Ok(servers) => (servers, None),
+                Err(e) => {
+                    out.warnings.push(mcp_warning(staff, &e));
+                    (Vec::new(), Some(e.message().to_owned()))
+                }
+            };
             let prompts = render_staff(home, staff, profile, crew_exe, today, out)?;
             remove_unlisted(&staff_dir, &prompts)?;
             index.commanders.push(CommanderEntry {
                 staff: staff.as_str().to_owned(),
                 prompts,
+                mcp,
+                mcp_error,
             });
             index.commanders.sort_by(|a, b| a.staff.cmp(&b.staff));
         }
@@ -281,6 +308,31 @@ fn update(
         )
     })?;
     fsutil::write_atomic(&dir.join(INDEX_FILE), format!("{text}\n").as_bytes())
+}
+
+/// 与 `run::plan` 同一套解析：私有 `mcp.toml` 全部 + 档案 `mcp` 引用的（先私有、再共享池）。
+fn servers(home: &CrewHome, staff: &StaffName, profile: &Profile) -> Result<Vec<McpEntry>> {
+    let private = mcpconf::load_private(&home.staff(staff).mcp_toml())?;
+    let pool = if profile.mcp.is_empty() {
+        Default::default()
+    } else {
+        Config::load(home)?.mcp
+    };
+    Ok(mcpconf::resolve(&private, &pool, &profile.mcp)?
+        .into_iter()
+        .map(|s| McpEntry {
+            name: s.name,
+            config: s.def,
+        })
+        .collect())
+}
+
+fn mcp_warning(staff: &StaffName, e: &Error) -> String {
+    format!(
+        "crew: the MCP servers of {staff} were not pre-rendered, so direct pi --commander will not register them: {}\nhint: {}; then run crew prompt --write",
+        e.message(),
+        e.hint()
+    )
 }
 
 fn teamup() -> Teamup {
@@ -311,11 +363,16 @@ fn render_staff(
     let dir = prompts_dir(home);
     let mut entries = Vec::new();
     for project in targets {
-        let files = [
+        // mcp.toml 与（引用了共享池时的）config.toml 决定 `mcp`，也算来源：改了服务器就提示重写。
+        let mut files = vec![
             paths.profile_toml(),
             paths.profile_md(),
             paths.memory_toml(),
+            paths.mcp_toml(),
         ];
+        if !profile.mcp.is_empty() {
+            files.push(home.config_toml());
+        }
         let fingerprints = files.iter().map(|p| Fingerprint::of(p)).collect();
         let root = project.as_ref().map(|p| p.root().to_path_buf());
         // 读来源失败（例如 memory.toml 坏了）与渲染超限一样，只记成这一份的 `error`。

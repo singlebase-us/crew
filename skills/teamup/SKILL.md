@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.0.1
+version: 3.0.2
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -71,7 +71,7 @@ crew prompt --write                      # 重新渲染（员工会话里被拒�
 ```
 
 - 你的档案和记忆已在上岗时注入系统提示（直接 `pi --commander` 时由 Commander 模式注入）；都没有时用 `crew mem <你的员工名> list` 读一遍。
-- 直接 `pi --commander` 时，`crew brief` 的 stderr 出现 `the pre-rendered Commander prompt is stale` 说明你在编辑器里改过档案、记忆到期或 crew 升级了：跑 `crew prompt --write`，再在 pi 里 `/reload`。
+- 直接 `pi --commander` 时，你档案里的额外 MCP 服务器（`mcp = [...]` 与私有 `mcp.toml`）也会注册，和 `crew run` 上岗时一样；`crew` 记忆工具不注册（直接模式下你按人的身份用 CLI）。`crew brief` 的 stderr 出现 `the pre-rendered Commander prompt is stale` 说明你在编辑器里改过档案或 MCP 配置、记忆到期或 crew 升级了：跑 `crew prompt --write`，再在 pi 里 `/reload`。
 - 读项目根目录及适用子目录的 `AGENTS.md`，把工程约定纳入任务约束；任务里引用这些文件，不重复抄写。
 - 以 hc 返回值为准：实例的任务、报告、分支看它的 label，再读对应的任务和报告文件（`crew.task` 是一句话而不是路径时，说明是没写文件的中档任务）；label 缺失就标「未核实」，读屏确认，不编造。`hc ls` 里同名但没有 `crew=1` label 的终端可能是用户的，不要接管。
 - 先恢复上下文再委派；不要凭记忆假设实例还活着、地址还有效。

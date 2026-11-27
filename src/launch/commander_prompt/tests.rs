@@ -362,3 +362,126 @@ fn index_without_known_format_reads_as_missing() {
     assert!(f.refresh().failures.is_empty());
     assert_eq!(f.index().format, INDEX_FORMAT);
 }
+
+#[test]
+fn mcp_servers_written_with_the_run_order_and_config() {
+    let f = fixture("scope = \"global\"\nmcp = [\"kanzo\"]\n");
+    std::fs::write(
+        f.home.config_toml(),
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n\n[mcp.unused]\ncommand = \"/opt/unused\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        f.home.staff(&f.staff).mcp_toml(),
+        "[mcp.notes]\ncommand = \"/opt/notes\"\nargs = [\"--stdio\"]\nexposure = \"hidden\"\n",
+    )
+    .unwrap();
+    let out = f.refresh();
+    assert!(
+        out.warnings.is_empty() && out.failures.is_empty(),
+        "{out:?}"
+    );
+    let entry = &f.index().commanders[0];
+    assert_eq!(entry.mcp_error, None);
+    // 私有的在前、再按引用顺序，与 `crew run` 的扩展文件相同；没引用的池中服务器不带。
+    let configs: Vec<(String, String)> = entry
+        .mcp
+        .iter()
+        .map(|s| (s.name.clone(), serde_json::to_string(&s.config).unwrap()))
+        .collect();
+    assert_eq!(
+        configs,
+        [
+            (
+                "notes".to_owned(),
+                r#"{"command":"/opt/notes","args":["--stdio"],"exposure":"hidden"}"#.to_owned()
+            ),
+            (
+                "kanzo".to_owned(),
+                r#"{"url":"http://localhost:4242/mcp","exposure":"direct"}"#.to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn no_mcp_keeps_the_index_entry_shape() {
+    let f = fixture("scope = \"global\"\n");
+    assert!(f.refresh().failures.is_empty());
+    let entry = &f.index().commanders[0];
+    assert_eq!((entry.mcp.as_slice(), &entry.mcp_error), (&[][..], &None));
+    let text = std::fs::read_to_string(index_path(&f.home)).unwrap();
+    assert!(!text.contains("\"mcp"), "没有服务器时不写 mcp 字段：{text}");
+    // 旧 crew 写的条目（没有 mcp 字段）照样能读。
+    let old: CommanderEntry = serde_json::from_str(r#"{"staff":"boss","prompts":[]}"#).unwrap();
+    assert_eq!((old.mcp.len(), old.mcp_error), (0, None));
+}
+
+#[test]
+fn unresolvable_mcp_is_recorded_and_warned_but_prompts_still_written() {
+    let f = fixture("scope = \"global\"\nmcp = [\"kanzo\"]\n");
+    let out = f.refresh();
+    assert!(out.failures.is_empty(), "{out:?}");
+    assert_eq!(out.warnings.len(), 1, "{out:?}");
+    assert!(
+        out.warnings[0].starts_with(
+            "crew: the MCP servers of boss were not pre-rendered, so direct pi --commander will not register them: MCP server \"kanzo\" is not defined"
+        ),
+        "{}",
+        out.warnings[0]
+    );
+    assert!(
+        out.warnings[0].contains("\nhint: add [mcp.kanzo] to config.toml"),
+        "{}",
+        out.warnings[0]
+    );
+    let entry = &f.index().commanders[0];
+    assert!(entry.mcp.is_empty());
+    assert!(
+        entry
+            .mcp_error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("MCP server \"kanzo\" is not defined")),
+        "{entry:?}"
+    );
+    assert!(entry.prompts[0].file.is_some(), "提示照样写出");
+}
+
+#[test]
+fn stale_when_mcp_sources_change() {
+    let f = fixture("scope = \"global\"\nmcp = [\"kanzo\"]\n");
+    std::fs::write(
+        f.home.config_toml(),
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\n",
+    )
+    .unwrap();
+    assert!(f.refresh().warnings.is_empty());
+    assert_eq!(stale_with(&f.home, &f.exe, today()), []);
+
+    std::fs::write(
+        f.home.config_toml(),
+        "[mcp.kanzo]\nurl = \"http://localhost:4242/mcp\"\nexposure = \"direct\"\n",
+    )
+    .unwrap();
+    let config = f.home.config_toml();
+    assert_eq!(
+        stale_with(&f.home, &f.exe, today())[0].reasons,
+        [format!("{} changed", config.display())]
+    );
+
+    assert!(f.refresh().warnings.is_empty());
+    let mcp_toml = f.home.staff(&f.staff).mcp_toml();
+    std::fs::write(&mcp_toml, "[mcp.notes]\ncommand = \"/opt/notes\"\n").unwrap();
+    assert_eq!(
+        stale_with(&f.home, &f.exe, today())[0].reasons,
+        [format!("{} appeared", mcp_toml.display())]
+    );
+}
+
+#[test]
+fn config_toml_is_no_source_without_mcp_refs() {
+    let f = fixture("scope = \"global\"\n");
+    assert!(f.refresh().failures.is_empty());
+    std::fs::write(f.home.config_toml(), "skill_paths = []\n").unwrap();
+    assert_eq!(stale_with(&f.home, &f.exe, today()), []);
+}
