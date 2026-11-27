@@ -6,8 +6,7 @@ pub fn run(json: bool) -> crew::Result<()> {
     let hints = crew::lint::hints(&home)?;
 
     if json {
-        let text = serde_json::to_string_pretty(&findings).map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&findings)?;
     } else if findings.is_empty() {
         println!("lint ok");
     } else {

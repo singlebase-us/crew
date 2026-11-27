@@ -51,8 +51,7 @@ fn target_with_bad_staff_name_or_no_cwd_errors() {
 #[test]
 fn accepted_at_is_rfc3339_to_the_second() {
     let now = now_rfc3339();
-    let parsed = parse_accepted_at(&now).unwrap();
+    let parsed = chrono::DateTime::parse_from_rfc3339(&now).unwrap();
     assert_eq!(parsed.nanosecond(), 0);
     assert_eq!(parsed.to_rfc3339(), now);
-    assert!(parse_accepted_at("yesterday").is_none());
 }

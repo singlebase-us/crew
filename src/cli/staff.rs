@@ -24,7 +24,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
     match requested {
         None => {
             if json {
-                print_json(&view::list_json(&staff))?;
+                super::print_json(&view::list_json(&staff))?;
             } else {
                 for entry in &staff {
                     println!(
@@ -41,7 +41,7 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
         Some(name) => {
             let entry = staff::find(&staff, &name, &project)?;
             if json {
-                print_json(&view::detail_json(entry))?;
+                super::print_json(&view::detail_json(entry))?;
             } else {
                 let profile = &entry.profile;
                 println!("name: {}", profile.name);
@@ -74,10 +74,4 @@ fn join_or_none(items: &[String]) -> String {
     } else {
         items.join(", ")
     }
-}
-
-fn print_json(value: &serde_json::Value) -> crew::Result<()> {
-    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
-    println!("{text}");
-    Ok(())
 }

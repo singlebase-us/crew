@@ -85,7 +85,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         match run::dry_run(&plan, &hc_path)? {
             DryRun::Argv(argv) => {
                 if args.json {
-                    print_json(&json!(argv))?;
+                    super::print_json(&json!(argv))?;
                 } else {
                     let line: Vec<String> = argv.iter().map(|a| shell_quote(a)).collect();
                     println!("{}", line.join(" "));
@@ -98,7 +98,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
             } => {
                 let hc = hc.to_string_lossy().into_owned();
                 if args.json {
-                    print_json(&json!({
+                    super::print_json(&json!({
                         "hc": [hc, "connect"],
                         "method": "terminal.run",
                         "params": params,
@@ -114,7 +114,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
                         .into_iter()
                         .map(|(k, v)| (k, serde_json::Value::String(v)))
                         .collect();
-                    print_json(&json!({
+                    super::print_json(&json!({
                         "argv": argv,
                         "env": env,
                         "cwd": cwd.to_string_lossy(),
@@ -149,7 +149,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         );
     }
     if args.json {
-        print_json(&json!({
+        super::print_json(&json!({
             "staff": outcome.staff,
             "instance": outcome.instance,
             "address": outcome.address,
@@ -212,10 +212,4 @@ fn windows_quote(arg: &str) -> String {
     out.extend(std::iter::repeat_n('\\', backslashes * 2));
     out.push('"');
     out
-}
-
-fn print_json(value: &serde_json::Value) -> crew::Result<()> {
-    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
-    println!("{text}");
-    Ok(())
 }

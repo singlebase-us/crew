@@ -13,9 +13,7 @@ pub fn run(address: &str, report: &Path, json: bool) -> crew::Result<()> {
 
 fn emit(accepted: &Accepted, json: bool) -> crew::Result<()> {
     if json {
-        let value = accepted.json();
-        let text = serde_json::to_string_pretty(&value).map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&accepted.json())?;
         return Ok(());
     }
     let verdict = accepted.verdict().as_str();

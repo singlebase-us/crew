@@ -44,10 +44,7 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
         }
     }
     if args.json {
-        let text =
-            serde_json::to_string_pretty(&serde_json::json!({ "terminals": report.entries }))
-                .map_err(crew::view::json_error)?;
-        println!("{text}");
+        super::print_json(&serde_json::json!({ "terminals": report.entries }))?;
     } else if opts.dry_run && opts.acts() {
         for argv in report.entries.iter().filter_map(|e| e.argv.as_ref()) {
             let line: Vec<String> = argv.iter().map(|a| super::run::shell_quote(a)).collect();

@@ -65,13 +65,6 @@ impl State {
     pub fn new() -> Self {
         Self::default()
     }
-
-    pub fn with_limits(limits: Limits) -> Self {
-        State {
-            limits,
-            nodes: HashMap::new(),
-        }
-    }
 }
 
 #[derive(Debug)]

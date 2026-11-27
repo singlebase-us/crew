@@ -17,6 +17,13 @@ mod staff;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+/// 打印 `--json` 的结果：缩进格式 + stdout 换行。各子命令都只经这里输出 JSON。
+fn print_json<T: serde::Serialize>(value: &T) -> crew::Result<()> {
+    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
+    println!("{text}");
+    Ok(())
+}
+
 /// crew: self-hosted agent staff manager, the team layer of herdr.
 #[derive(Parser)]
 #[command(name = "crew", version)]

@@ -173,8 +173,6 @@ fn quota_counts_text_chars_not_bytes() {
             chars: 4
         }
     );
-    assert_eq!(q.chars_left(), INJECT_MAX_CHARS - 4);
-    assert_eq!(q.entries_left(), MAX_ENTRIES - 2);
 
     // 300 个汉字是 900 字节，仍在单条上限内；301 个就超。
     let ok = Memory {

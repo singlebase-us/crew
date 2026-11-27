@@ -281,7 +281,7 @@ fn show(home: &CrewHome, staff: &StaffName, ids: &[String], json: bool) -> crew:
     let entries = memory::get(home, staff, ids)?;
     if json {
         let rows: Vec<Value> = entries.iter().map(crew::view::entry_json).collect();
-        return print_json(&Value::Array(rows));
+        return super::print_json(&Value::Array(rows));
     }
     for (i, entry) in entries.iter().enumerate() {
         if i > 0 {
@@ -369,7 +369,7 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
         .collect();
 
     if json {
-        return print_json(&crew::view::memory_json(memory, project, all));
+        return super::print_json(&crew::view::memory_json(memory, project, all));
     }
     for e in shown {
         let mut tags = Vec::new();
@@ -400,7 +400,7 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
 
 fn show_search(hits: &[Hit], json: bool) -> crew::Result<()> {
     if json {
-        return print_json(&crew::view::memory_search_json(hits));
+        return super::print_json(&crew::view::memory_search_json(hits));
     }
     for hit in hits {
         let head = match hit.entry.title.as_deref() {
@@ -417,7 +417,7 @@ fn show_search(hits: &[Hit], json: bool) -> crew::Result<()> {
 
 fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
     if json {
-        return print_json(&crew::view::memory_log_json(log, n)?);
+        return super::print_json(&crew::view::memory_log_json(log, n)?);
     }
     let undone = log.undone();
     let skip = if n == 0 {
@@ -444,11 +444,5 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
         }
         println!("{line}");
     }
-    Ok(())
-}
-
-fn print_json(value: &Value) -> crew::Result<()> {
-    let text = serde_json::to_string_pretty(value).map_err(crew::view::json_error)?;
-    println!("{text}");
     Ok(())
 }
