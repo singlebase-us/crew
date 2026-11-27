@@ -3,6 +3,9 @@
 //! `set_tray_texts`; the language comes from the page's `crew-lang` cookie.
 //! Rust itself only carries the English default, and only looks values up:
 //! nothing read from the cookie is shown or executed.
+//!
+//! Also the close-to-tray decisions (`on_close`, `reopen`), kept free of
+//! Tauri so they can be unit tested.
 
 use std::collections::BTreeMap;
 
@@ -18,10 +21,11 @@ pub const LANG_COOKIE: &str = "crew-lang";
 pub const MAX_CHARS: usize = 40;
 pub const MAX_LANGS: usize = 8;
 
-/// The two tray items in one language.
+/// The three tray items in one language.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrayTexts {
+    pub open: String,
     pub choose: String,
     pub quit: String,
 }
@@ -31,6 +35,7 @@ impl TrayTexts {
     /// language has no entry in it (Q12).
     pub fn english() -> Self {
         TrayTexts {
+            open: "Open window".to_string(),
             choose: "Switch location".to_string(),
             quit: "Quit".to_string(),
         }
@@ -71,7 +76,11 @@ pub fn validate(lang: &str, texts: &Table) -> Result<(), Problem> {
                 hint,
             ));
         }
-        for (field, text) in [("choose", &entry.choose), ("quit", &entry.quit)] {
+        for (field, text) in [
+            ("open", &entry.open),
+            ("choose", &entry.choose),
+            ("quit", &entry.quit),
+        ] {
             let chars = text.chars().count();
             if chars == 0 || chars > MAX_CHARS || text.chars().any(char::is_control) {
                 return Err(Problem::new(
@@ -110,6 +119,50 @@ pub fn menu_label(text: &str) -> String {
     text.replace('&', "&&")
 }
 
+/// What a window's close button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnClose {
+    /// Hide the window; the tray icon and `crew serve` keep running, and the
+    /// tray (or a second launch) brings the window back. Only the tray's
+    /// 「退出」 ends the shell.
+    Hide,
+    /// Let the window close. With no tray this is the last window, so the
+    /// shell exits and stops `crew serve`: a hidden window with no tray icon
+    /// would be a process the user cannot see or end.
+    Close,
+}
+
+/// `has_tray`: the tray icon was actually built (not merely attempted).
+pub fn on_close(has_tray: bool) -> OnClose {
+    if has_tray {
+        OnClose::Hide
+    } else {
+        OnClose::Close
+    }
+}
+
+/// Which window the tray's 「打开窗口」, a left click on the tray icon, or a
+/// second launch brings back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reopen {
+    /// The crew serve page (hidden or minimized).
+    Crew,
+    /// The chooser window that already exists.
+    Chooser,
+    /// No window yet (a start from the saved choice within its quiet second,
+    /// or a window that failed to open): open the chooser, which shows the
+    /// progress or the form.
+    NewChooser,
+}
+
+pub fn reopen(crew_open: bool, chooser_open: bool) -> Reopen {
+    match (crew_open, chooser_open) {
+        (true, _) => Reopen::Crew,
+        (false, true) => Reopen::Chooser,
+        (false, false) => Reopen::NewChooser,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +172,7 @@ mod tests {
         t.insert(
             "zh-CN".into(),
             TrayTexts {
+                open: "打开窗口".into(),
                 choose: "切换运行位置".into(),
                 quit: "退出".into(),
             },
@@ -130,6 +184,7 @@ mod tests {
     #[test]
     fn pick_falls_back_to_english() {
         let english = TrayTexts {
+            open: "Open window".into(),
             choose: "Switch location".into(),
             quit: "Quit".into(),
         };
@@ -154,6 +209,7 @@ mod tests {
             t.insert(
                 tag.into(),
                 TrayTexts {
+                    open: "Open window".into(),
                     choose: choose.into(),
                     quit: "Quit".into(),
                 },
@@ -183,6 +239,7 @@ mod tests {
         t.insert(
             "fr".into(),
             TrayTexts {
+                open: "Open window".into(),
                 choose: at_limit.clone(),
                 quit: "Quit".into(),
             },
@@ -195,6 +252,7 @@ mod tests {
         t.insert(
             "fr".into(),
             TrayTexts {
+                open: "Open window".into(),
                 choose: format!("{at_limit}x"),
                 quit: "Quit".into(),
             },
@@ -209,11 +267,16 @@ mod tests {
 
     #[test]
     fn table_rejects_unknown_fields() {
-        let ok: Table = serde_json::from_str(r#"{"en":{"choose":"a","quit":"b"}}"#).unwrap();
+        let ok: Table =
+            serde_json::from_str(r#"{"en":{"open":"o","choose":"a","quit":"b"}}"#).unwrap();
+        assert_eq!(ok["en"].open, "o");
         assert_eq!(ok["en"].quit, "b");
         assert!(
-            serde_json::from_str::<Table>(r#"{"en":{"choose":"a","quit":"b","x":"c"}}"#).is_err()
+            serde_json::from_str::<Table>(r#"{"en":{"open":"o","choose":"a","quit":"b","x":"c"}}"#)
+                .is_err()
         );
+        // A chooser page from before close-to-tray sends no `open`.
+        assert!(serde_json::from_str::<Table>(r#"{"en":{"choose":"a","quit":"b"}}"#).is_err());
     }
 
     #[test]
@@ -223,6 +286,37 @@ mod tests {
         assert_eq!(lang_from_cookies([("crew-langx", "en")]), None);
         assert_eq!(lang_from_cookies([("crew-lang", "<script>")]), None);
         assert_eq!(lang_from_cookies([]), None);
+    }
+
+    #[test]
+    fn validate_checks_open_text() {
+        let mut t = table();
+        t.insert(
+            "fr".into(),
+            TrayTexts {
+                open: String::new(),
+                ..TrayTexts::english()
+            },
+        );
+        let err = validate("fr", &t).expect_err("empty open");
+        assert_eq!(
+            err.message,
+            "set_tray_texts: fr.open must be 1 to 40 characters without control characters, got 0"
+        );
+    }
+
+    #[test]
+    fn close_hides_only_with_tray() {
+        assert_eq!(on_close(true), OnClose::Hide);
+        assert_eq!(on_close(false), OnClose::Close);
+    }
+
+    #[test]
+    fn reopen_prefers_crew_window_then_chooser() {
+        assert_eq!(reopen(true, false), Reopen::Crew);
+        assert_eq!(reopen(true, true), Reopen::Crew);
+        assert_eq!(reopen(false, true), Reopen::Chooser);
+        assert_eq!(reopen(false, false), Reopen::NewChooser);
     }
 
     #[test]

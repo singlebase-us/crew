@@ -1,6 +1,7 @@
 //! crew desktop shell (DESIGN 15, PLAN §4.12): pick where to run, start
-//! `crew serve --port 0 --no-open`, open the printed address in the window,
-//! stop the child when the window closes. No business logic lives here.
+//! `crew serve --port 0 --no-open`, open the printed address in the window.
+//! Closing the window hides it to the tray; the tray's Quit (or closing the
+//! window when there is no tray) stops the child. No business logic lives here.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -17,20 +18,22 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{Cookie, PageLoadEvent};
 use tauri::{
     AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
 
 use child::Running;
 use launch::{Config, Location, Os, Problem};
-use tray::TrayTexts;
+use tray::{OnClose, Reopen, TrayTexts};
 
 const MAIN: &str = "main";
-/// The one recovery step the chooser page also offers (`chooser.reopen_hint`):
-/// closing the window stops the shell, so the same sentence works for both.
-const REOPEN_HINT: &str = "close the window, then open it again";
+/// The one recovery step the chooser page also offers (`asProblem` in
+/// `desktop/ui/src/tauri.ts`). Closing the window only hides it while there
+/// is a tray, so the sentence names both ways of quitting.
+const REOPEN_HINT: &str = "quit crew from the tray menu (or close the window if there is no tray icon), then open it again";
 /// The window showing the crew serve page; no capability lists it.
 const CREW: &str = "crew";
 const CONFIG_FILE: &str = "config.json";
@@ -49,13 +52,24 @@ struct Shell {
     windows: Mutex<()>,
     next_id: AtomicU64,
     tray: Mutex<Tray>,
+    /// Set once the tray icon is built. Its own flag rather than `Tray`'s
+    /// lock: the close handler runs on the main thread, and a thread holding
+    /// that lock may be waiting for the main thread to change a menu text.
+    has_tray: AtomicBool,
+}
+
+/// The tray's menu items, in menu order.
+struct TrayItems {
+    open: MenuItem<tauri::Wry>,
+    choose: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
 }
 
 /// What the tray shows and what it can switch to (proposal §3.3.1).
 #[derive(Default)]
 struct Tray {
-    /// The two menu items; `None` when the platform has no tray.
-    items: Option<(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>)>,
+    /// The menu items; `None` when the platform has no tray.
+    items: Option<TrayItems>,
     /// Every translation the chooser page sent; empty until it does.
     texts: tray::Table,
     /// The language the items were last set for.
@@ -66,9 +80,13 @@ impl Tray {
     /// Shows `lang`'s texts (English when the table lacks it).
     fn show(&mut self, lang: &str) {
         self.lang = Some(lang.to_string());
-        let TrayTexts { choose, quit } = tray::pick(&self.texts, Some(lang));
-        if let Some((choose_item, quit_item)) = &self.items {
-            for (item, text) in [(choose_item, choose), (quit_item, quit)] {
+        let TrayTexts { open, choose, quit } = tray::pick(&self.texts, Some(lang));
+        if let Some(items) = &self.items {
+            for (item, text) in [
+                (&items.open, open),
+                (&items.choose, choose),
+                (&items.quit, quit),
+            ] {
                 if let Err(e) = item.set_text(tray::menu_label(&text)) {
                     eprintln!(
                         "crew-desktop: cannot change the tray menu text: {e}\nhint: the tray keeps its previous language until the next page load"
@@ -599,6 +617,34 @@ fn show_chooser(app: &AppHandle, choose: bool) {
     }
 }
 
+/// Brings the shell's window back (the tray's 「打开窗口」, a left click on
+/// the tray icon, a second launch). Runs on its own thread under `windows`,
+/// like the delayed chooser, so it cannot race a crew window being opened.
+fn reopen_window(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let shell = app.state::<Shell>();
+        let Ok(_windows) = shell.windows.lock() else {
+            return;
+        };
+        let crew = app.get_webview_window(CREW);
+        let chooser = app.get_webview_window(MAIN);
+        let window = match tray::reopen(crew.is_some(), chooser.is_some()) {
+            Reopen::Crew => crew,
+            Reopen::Chooser => chooser,
+            Reopen::NewChooser => {
+                show_chooser(&app, false);
+                return;
+            }
+        };
+        if let Some(w) = window {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
+}
+
 /// Notices a `crew serve` that dies while its page is open and brings the
 /// chooser back with the reason instead of leaving a dead page.
 fn watch(app: AppHandle, id: u64) {
@@ -635,17 +681,36 @@ fn watch(app: AppHandle, id: u64) {
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     // Built-in English until the chooser page sends its translations (Q12).
-    let TrayTexts { choose, quit } = TrayTexts::english();
+    let TrayTexts { open, choose, quit } = TrayTexts::english();
+    let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
     let choose = MenuItem::with_id(app, "choose", choose, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&choose, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &choose, &quit])?;
     if let Ok(mut t) = app.state::<Shell>().tray.lock() {
-        t.items = Some((choose.clone(), quit.clone()));
+        t.items = Some(TrayItems {
+            open: open.clone(),
+            choose: choose.clone(),
+            quit: quit.clone(),
+        });
     }
     let mut tray = TrayIconBuilder::with_id("crew")
         .tooltip("crew")
         .menu(&menu)
+        // Left click brings the window back, right click opens the menu
+        // (Windows, macOS; Linux trays only have the menu, hence 「打开窗口」).
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|icon, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                reopen_window(icon.app_handle());
+            }
+        })
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => reopen_window(app),
             "choose" => {
                 let shell = app.state::<Shell>();
                 if let Ok(mut inner) = shell.inner.lock() {
@@ -698,15 +763,18 @@ fn alert(_text: &str) {}
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let w = app
-                .get_webview_window(CREW)
-                .or_else(|| app.get_webview_window(MAIN));
-            if let Some(w) = w {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            reopen_window(app);
         }))
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            let has_tray = window.state::<Shell>().has_tray.load(Ordering::Relaxed);
+            if tray::on_close(has_tray) == OnClose::Hide {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .invoke_handler(tauri::generate_handler![get_state, start, set_tray_texts])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -728,10 +796,12 @@ fn main() {
                 windows: Mutex::new(()),
                 next_id: AtomicU64::new(id + 1),
                 tray: Mutex::new(Tray::default()),
+                has_tray: AtomicBool::new(false),
             });
-            if let Err(e) = setup_tray(app.handle()) {
+            match setup_tray(app.handle()) {
+                Ok(()) => app.state::<Shell>().has_tray.store(true, Ordering::Relaxed),
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
-                eprintln!("crew-desktop: the tray is unavailable: {e}\nhint: closing the window quits the shell");
+                Err(e) => eprintln!("crew-desktop: the tray is unavailable: {e}\nhint: closing the window quits the shell"),
             }
             match saved {
                 Some((loc, crew, workdir)) => {
