@@ -28,7 +28,14 @@ function applyScale(host: HTMLElement, fit: FitAddon, size: Size | null): void {
   host.style.transform = scale < 1 ? `scale(${scale})` : "";
 }
 
-export function TerminalView({ address, onClose }: { address: string; onClose: () => void }) {
+export interface TerminalViewProps {
+  address: string;
+  /** 给人看的名字（title + 实例后缀，DESIGN 第 24 条）；还不知道是谁时为 `null`。地址只进悬浮提示。 */
+  label: string | null;
+  onClose: () => void;
+}
+
+export function TerminalView({ address, label, onClose }: TerminalViewProps) {
   const t = useT();
   const stageRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -121,8 +128,8 @@ export function TerminalView({ address, onClose }: { address: string; onClose: (
   return (
     <div className="term-page">
       <div className="term-bar">
-        <span className="mono term-addr" title={address}>
-          {address}
+        <span className="term-addr" title={address}>
+          {label ?? t("Terminal")}
         </span>
         <span className={`term-state ${state}`}>{stateText}</span>
         {snapshot ? <span className="faint">{t("Snapshot, not live")}</span> : null}

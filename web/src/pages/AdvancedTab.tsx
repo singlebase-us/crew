@@ -16,6 +16,7 @@ import { useToast } from "../shell/Toast";
 import { FailureText } from "../widgets/Failure";
 import { useDirty } from "../widgets/dirty";
 import { formFromDetail, profileEditBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
+import { titleMissing } from "../widgets/staffTitle";
 
 export interface AdvancedTabProps {
   name: string;
@@ -76,6 +77,10 @@ export function AdvancedTab({ name, staffNames, onChanged, active }: AdvancedTab
 
   const submit = async () => {
     if (values === null || data === null || detail.etag === null) return;
+    if (titleMissing(values.title)) {
+      setError({ message: t("Title is required"), hint: t("fill in Title, then try again"), hintLang: lang });
+      return;
+    }
     setError(null);
     setPending(true);
     try {

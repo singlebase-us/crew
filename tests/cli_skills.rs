@@ -16,7 +16,7 @@ fn sandbox(agent: &str, skills: &str) -> Sandbox {
     sb.add_staff(
         "fe-dev",
         &format!(
-            "name = \"fe-dev\"\nagent = \"{agent}\"\nscope = \"global\"\nskills = [{skills}]\n"
+            "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"{agent}\"\nscope = \"global\"\nskills = [{skills}]\n"
         ),
     );
     let var = match agent {

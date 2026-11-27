@@ -339,10 +339,10 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 4.2 P2 `crew hire`、`crew handoff`、`crew agents`
 
-- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--reviews-to X] [--skill S]... [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。
+- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--reviews-to X] [--skill S]... [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
 - **`crew handoff`**：已删除（§4.22）。
 - **`crew agents [--json]`**：打印 `agent` 模块的静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），并检查各 agent 二进制是否找得到及其 `--version`（`src/agent/binary.rs`）。只读，不启动会话。`--json` 每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`。
-- 验收：`tests/cli_hire.rs`、`tests/cli_agents.rs`。
+- 验收：`tests/cli_hire.rs`（title 必填：`missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`）、`tests/cli_agents.rs`；`tests/cli_lint.rs` 的 `reports_empty_title`。
 
 ### 4.3 P3 启动适配与 `crew run`
 
@@ -450,6 +450,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **校验规则**：
 
+- title 必填（DESIGN 第 24 条）：`POST /api/staff` 与 `PUT /api/staff/<n>` 的 title 为空或只有空白时返回 400、什么都不写（`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`）；招聘弹层和「高级」标签提交前先查一遍（`web/src/widgets/staffTitle.ts`）。
 - 招聘：先做 `crew hire` 的全部校验，再加 `crew lint` 会报的四条：`args` 不得含适配层参数、`reviews_to` 必须是现有员工、`skills` 每项都能解析、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析。网页上 `projects` 必须是绝对路径。
 - 编辑 profile.toml：同上四条，再加 `Profile` 自身的校验和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**。
 - PROFILE.md：凭据扫描、字数上限。
@@ -482,7 +483,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 组头的名字来自第二次调用 `hc ls --json --all`；它失败不影响接口：组头只有地址，`present: null`。第一次调用失败返回 502。
 - 只看本机终端：`address` 含 `/` 的远端终端排除（§4.11 第 4 项）。
 - 分层：树的组装是纯函数 `hc::instances::tree(crew, all)`，`hc::instances::list()` 调两次 hc 并组装，`src/serve/` 只调 `list()`。
-- 前端：左栏「在岗」按组显示，组头和有子节点的实例可折叠，折叠状态存 `localStorage`，轮询刷新后保持。
+- 前端：左栏「在岗」按组显示，组头和有子节点的实例可折叠，折叠状态存 `localStorage`，轮询刷新后保持。实例行的名字是员工的 title 加实例后缀（按实例名匹配最长的员工名，title 取自 `/api/staff`；没有 title 时显示实例名），组头显示父终端的名字；地址不进正文，只在行的悬浮提示里（DESIGN 第 24 条；`web/src/naming.ts`，`web/src/naming.test.ts`）。接口不变。
 
 验收：`src/hc/tests.rs`、`tests/serve_api.rs`。
 
@@ -611,7 +612,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 网页（`web/`）和桌面选择页（`desktop/ui/`）用 React + TypeScript + Vite，pnpm 管理（用户 2026-11-24 决定）；不用组件库。依赖理由与构建规则见 §2。当时的三人分工见 `docs/history/FE.md`。
 
-**结构**：仓库根是单一 pnpm 项目（`package.json`、`pnpm-lock.yaml`、`tsconfig.json`：strict + noEmit，覆盖 `web/src` 与 `desktop/ui/src`），两个入口各一份 `vite.config.ts`。`web/src/`：`main.tsx`、`app.css`、`api/`（`client.ts`、`types.ts`、`endpoints.ts`）、`shell/`（顶栏、左栏、主题、toast、对话框、lint 徽章，以及 `collapse.ts`：左栏与「在岗」「员工」两栏共用的折叠状态，存 localStorage）、`pages/`（含 `SettingsPage.tsx` 设置页，§4.6；`AdvancedTab.tsx` 员工页「高级」标签里的 profile.toml 表单，§4.7）、`editor/`（CodeMirror 封装 + nonce）、`flow/`（协作图，§4.16）、`i18n/`。`web/dist/` 不入库，由 `include_str!` 嵌入；`web/LICENSES.txt` 由 `make web` 生成、入库。`make web` = `pnpm install --frozen-lockfile && pnpm build`（两个入口都构建），`make web-check` = `pnpm exec tsc --noEmit`。
+**结构**：仓库根是单一 pnpm 项目（`package.json`、`pnpm-lock.yaml`、`tsconfig.json`：strict + noEmit，覆盖 `web/src` 与 `desktop/ui/src`），两个入口各一份 `vite.config.ts`。`web/src/`：`main.tsx`、`app.css`、`api/`（`client.ts`、`types.ts`、`endpoints.ts`）、`shell/`（顶栏、左栏、主题、toast、对话框、lint 徽章，以及 `collapse.ts`：左栏与「在岗」「员工」两栏共用的折叠状态，存 localStorage）、`pages/`（含 `SettingsPage.tsx` 设置页，§4.6；`AdvancedTab.tsx` 员工页「高级」标签里的 profile.toml 表单，§4.7）、`editor/`（CodeMirror 封装 + nonce）、`flow/`（协作图，§4.16）、`i18n/`，以及 `naming.ts`（给人看的名字怎么取：title → 员工名 → 实例名，不返回地址；DESIGN 第 24 条）。`web/dist/` 不入库，由 `include_str!` 嵌入；`web/LICENSES.txt` 由 `make web` 生成、入库。`make web` = `pnpm install --frozen-lockfile && pnpm build`（两个入口都构建），`make web-check` = `pnpm exec tsc --noEmit`。
 
 #### 约定
 
@@ -705,7 +706,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 #### 页面
 
 - 路由 `#flow`，顶栏有入口。只在 `#flow` 页且 `document.visibilityState = "visible"` 时每 3 秒请求一次，请求在途时跳过下一次。
-- 节点是 `nodes` 的每一项；`others` 列在图下方的停靠栏（`#flow-others`），不进图。点 `staff` 节点跳到 `#staff/<staff>`；根节点悬停显示 `where` 和地址。
+- 节点是 `nodes` 的每一项；`others` 列在图下方的停靠栏（`#flow-others`），不进图。点 `staff` 节点跳到 `#staff/<staff>`。节点文字（DESIGN 第 24 条；纯函数在 `web/src/flow/label.ts`）：员工节点第一行是 title（没有就退到员工名、实例名）加实例后缀，第二行是员工名 · 模型；根节点第一行是终端名加「根」标记，第二行是 `where`；`aria-label` 用同一个名字。地址不进节点正文，只在悬浮提示和 `data-address` 里；停靠栏的行同样把地址放进悬浮提示，父终端按名字显示。
 - **布局**（纯计算，同样的输入得到同样的输出）：`@dagrejs/dagre` 摆坐标，唯一调用点是 `web/src/flow/model.ts` 的 `layoutFlow()`。**树**：从左到右分层，只按父子边排层。**阶段**：每个团队（根下面的一棵子树）是一条泳道。父子线沿 dagre 的拐点走正交折线（`treeRoute()`），不穿过中间列的节点。布局选择存 `localStorage` 键 `crew.flow.layout`（`tree` / `stages`，默认树）。
 - **高亮**：从 `status = working` 的节点所在的根到它自己的整条父链加 `lit` 类；多个节点在工作时取并集。
 - 节点可 Tab 聚焦；`prefers-reduced-motion: reduce` 时去掉过渡。
@@ -785,7 +786,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - `collect(home, all)` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get` 取 label；`assemble` 是纯函数。跳过远端地址和不属于当前数据目录的终端；员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。`ls` 失败是 exit 3。
 - 默认只列**调用者自己派出去的**实例：调用者终端取 `HC_TERMINAL_ID`，没有就沿祖先进程找（`hc::caller_terminal`）；实例的 `parent` 等于调用者地址时列。`parent` 是另一个还在线的终端时不列，计入 `hidden`。`parent` 为空或已不在线的实例是**孤儿**，照列并标 `orphan: true`（Commander 轮换会话后靠它接手旧员工）。调用者不在任何 hc 终端里时退回列全部，stderr 写一行说明。`--all` 跳过派活过滤。
 - 归属判据（`hc::TerminalInfo::belongs_to`，`crew revive` 同用）：argv 是 env 包装且有 `CREW_HOME=` 时，与当前 `CREW_HOME` 比 canonicalize 后的路径；没有时看员工是否有 `<CREW_HOME>/staff/<名字>/profile.toml`；`get` 失败或连员工名都没有时照列。
-- 字段：`address`、`instance`、`staff`、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）、`orphan`；缺的是 `null`。另有 `dispatched_by` 与 `hidden`。人读格式首行 `on duty: N (dispatched by t12j; --all shows N)` 或 `on duty: N (all instances)`，每个实例一行，孤儿行尾加 `[orphan]`，下面缩进列 branch / task / report。
+- 字段：`address`、`instance`、`staff`、`title`（员工 profile 的 title；为空或员工不在本数据目录时是 `null`）、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）、`orphan`；缺的是 `null`。另有 `dispatched_by` 与 `hidden`。人读格式首行 `on duty: N (dispatched by t12j; --all shows N)` 或 `on duty: N (all instances)`，每个实例一行：`<title> · <员工> (<实例名>)  <状态>  <cwd>  [orphan]  <地址>`，没有 title 时以员工名开头；地址总在行尾（DESIGN 第 24 条：title 给人看，地址留给 `hc send`、`crew accept`），下面缩进列 branch / task / report。验收：`brief::tests::render_lists_paths_under_each_instance`（整行）、`tests/cli_brief.rs`。
 
 **pi 扩展 `pi-extension/`**（pi package `crew-pi-commander`）
 
@@ -888,7 +889,7 @@ GET /api/terminals/<address>/ws       → 101 Switching Protocols    # WebSocket
 5. 画面来源是 `hc connect` 的 framed 模式（`src/hc/stream.rs`）：hello 带 `framed: true`，之后 `terminal.attach{observe: true, history: 0}`；帧 = `[channel u32 LE][kind u8][len u32 LE][payload]`，kind 0 数据、1 流控回执、2 关闭。`observe: true` 不改尺寸、不抢输入，回复里的 `terminal.cols/rows` 是终端自己的尺寸，前端按它建网格。
 6. 接管过的连接不占 HTTP 线程：`Request::upgrade` 之后由 `crew-term` 线程搬字节，主循环继续收请求。流控由服务端做——每写进 socket 一段就回一个 CREDIT（socket 写是阻塞的，慢客户端自然把 hc 压住）；客户端安静 20 秒发一次 ping，写失败就是客户端没了。这是 M1 的形态，不改 tiny_http 的单线程模型。
 7. **M2 挂载点**：`src/serve/term.rs` 的 `pump()` 注释。接管输入要同时读客户端帧，而 `Request::upgrade` 只给一个 ReadWrite 流、拆不成两半，到时改成「读客户端帧的线程 + 读 hc 帧的线程」或把流包进 Mutex；协议上还要把 attach 的 `observe` 换成 false。本期不实现，`POST …/claim` 也不存在。
-8. 前端：`web/src/term/TerminalView.tsx`（xterm + WS，`scrollback: 0` 让行数等于终端行数）、`web/src/term/noncePatch.ts`（`@xterm` 会插无 nonce 的 `<style>`，终端页挂载期间给 `document.createElement` 补 nonce、卸载还原，引用计数防严格模式双重挂载；CSP 指令集不变）、路由 `#term/<地址>`（`web/src/hooks.ts`），入口是左栏实例行的「▤」。实时画面断掉后退回 `/screen` 的快照。
+8. 前端：`web/src/term/TerminalView.tsx`（xterm + WS，`scrollback: 0` 让行数等于终端行数）、`web/src/term/noncePatch.ts`（`@xterm` 会插无 nonce 的 `<style>`，终端页挂载期间给 `document.createElement` 补 nonce、卸载还原，引用计数防严格模式双重挂载；CSP 指令集不变）、路由 `#term/<地址>`（`web/src/hooks.ts`），入口是左栏实例行的「▤」。顶栏显示实例给人看的名字（title 加实例后缀，取法同左栏；还不知道是谁时写「终端」），地址在悬浮提示里（DESIGN 第 24 条）。实时画面断掉后退回 `/screen` 的快照。
 9. 主 crate 仍然没有异步运行时：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
 
 验收：`tests/serve_term.rs`（快照、非 GET 405、未知地址 404 带 hint、远端地址、四种握手拒绝路径、握手 + 转发 + 流控回执）；单测 `src/serve/ws.rs::tests::accept_key_matches_the_rfc_example`、`src/hc/stream.rs::tests::read_frame_round_trips_every_kind`、`src/serve/term.rs::tests::split_keeps_remote_addresses_whole`；前端 `web/src/term/size.test.ts`。假 hc 的 `connect` 支持 framed 模式、`read` 分支在 `tests/fixtures/fake_hc.rs`。

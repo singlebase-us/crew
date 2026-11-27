@@ -311,6 +311,13 @@ fn check_staff(
                 "set name in profile.toml to the directory name, or rename the staff directory; staff commands locate staff by directory name",
             ));
         }
+        if profile.title.trim().is_empty() {
+            findings.push(Finding::new(
+                relative(home, &profile_path),
+                "title is empty",
+                "set title = \"...\" in profile.toml (or edit the staff member in crew serve); it is the name people see for this staff and may be written in any language",
+            ));
+        }
         if let Some(target) = &profile.reviews_to
             && !known.contains(target)
         {

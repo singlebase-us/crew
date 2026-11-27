@@ -6,13 +6,16 @@
 //! 实例是孤儿，照列——Commander 会话轮换、重启之后新会话靠这一条接手这些员工。`--all` 列全部。
 //! 不读任何任务工具；任务和报告路径取 `crew run` 打的 `crew.task` / `crew.report` label。
 //! 只列当前数据目录的员工（[`TerminalInfo::belongs_to`]）：临时 `CREW_HOME` 下看不到真实在岗的实例。
+//! 名字分层（DESIGN 第 24 条）：title 从员工的 profile 取，人读输出以它开头，hc 地址放在行尾。
 
 use crate::error::{Error, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::CrewHome;
 use crate::launch::commander_prompt;
+use crate::staff::profile::Profile;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// 一个在岗实例。hc 没给的字段为 `None`（JSON 里是 `null`）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -20,6 +23,8 @@ pub struct OnDuty {
     pub address: String,
     pub instance: Option<String>,
     pub staff: Option<String>,
+    /// 员工 profile 的 `title`，给人看的名字；员工不在本数据目录或 title 为空时是 `None`。
+    pub title: Option<String>,
     pub status: Option<String>,
     pub cwd: Option<String>,
     pub task: Option<String>,
@@ -69,16 +74,32 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
         Some(_) => hc::live_addresses().map_err(unavailable)?,
         None => Vec::new(),
     };
+    let titles = titles(home);
     let brief = assemble(
         &listed,
         |address| hc::get_terminal(address).ok(),
         |info| info.belongs_to(home),
+        |staff| titles.get(staff).cloned(),
         caller.as_deref(),
         &live,
     );
     // 只提示、不重渲染：brief 是只读命令，状态栏每回合都在调它（PLAN §4.20 第三步）。
     notes.extend(commander_prompt::stale_note(home));
     Ok(Report { brief, notes })
+}
+
+/// 员工名 → title。读不了的档案只是少了 title（人读输出回退到员工名），不让只读的 brief 失败；
+/// 档案本身的问题由 `crew lint` 报。
+fn titles(home: &CrewHome) -> HashMap<String, String> {
+    Profile::load_all(home)
+        .map(|all| {
+            all.into_iter()
+                .filter_map(|(_, profile)| profile.ok())
+                .filter(|profile| !profile.title.trim().is_empty())
+                .map(|profile| (profile.name, profile.title))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn unavailable(e: Error) -> Error {
@@ -89,13 +110,14 @@ fn unavailable(e: Error) -> Error {
 }
 
 /// 纯函数部分：`listed` 是 `hc ls --json --label crew=1` 的输出，`get` 取单个终端的详情，
-/// `caller` 是调用者终端地址（`None` 表示不按派活关系过滤），`live` 是在线终端地址（判 parent 是否还在）。
+/// `title_of` 按员工名取 title，`caller` 是调用者终端地址（`None` 表示不按派活关系过滤），`live` 是在线终端地址（判 parent 是否还在）。
 /// 远端机器的终端、`belongs` 判为别的数据目录的终端不算（也不计入 `hidden`）；`get` 失败的终端看不出归属，照列。
 /// 顺序沿用 hc。
 pub fn assemble(
     listed: &Value,
     get: impl Fn(&str) -> Option<TerminalInfo>,
     belongs: impl Fn(&TerminalInfo) -> bool,
+    title_of: impl Fn(&str) -> Option<String>,
     caller: Option<&str>,
     live: &[String],
 ) -> Brief {
@@ -139,10 +161,12 @@ pub fn assemble(
                     .find_map(|a| a.strip_prefix("CREW_STAFF="))
                     .map(str::to_owned)
             });
+            let title = staff.as_deref().and_then(&title_of);
             Some(OnDuty {
                 address: address.to_owned(),
                 instance: str_field(t, "name").map(str::to_owned),
                 staff,
+                title,
                 status: str_field(t, "status").map(str::to_owned),
                 cwd: str_field(t, "cwd")
                     .map(str::to_owned)
@@ -169,8 +193,9 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 impl Brief {
-    /// 人读文本：首行人数与过滤说明，每个实例一行概要（孤儿标 `[orphan]`），下面缩进列分支、任务、
-    /// 报告（有才列）。
+    /// 人读文本：首行人数与过滤说明，每个实例一行概要，下面缩进列分支、任务、报告（有才列）。
+    /// 概要行以给人看的名字开头（`<title> · <员工名> (<实例名>)`，没有 title 时只有员工名），
+    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]` 在它前面），`hc send`、`crew accept` 从那里取。
     pub fn render(&self) -> String {
         let shown = self.on_duty.len();
         let mut out = match &self.dispatched_by {
@@ -184,14 +209,17 @@ impl Brief {
             let staff = d.staff.as_deref().unwrap_or("?");
             let instance = d.instance.as_deref().unwrap_or("?");
             let status = d.status.as_deref().unwrap_or("?");
-            out.push_str(&format!("{}  {staff} ({instance})  {status}", d.address));
+            match &d.title {
+                Some(title) => out.push_str(&format!("{title} · {staff} ({instance})  {status}")),
+                None => out.push_str(&format!("{staff} ({instance})  {status}")),
+            }
             if let Some(cwd) = &d.cwd {
                 out.push_str(&format!("  {cwd}"));
             }
             if d.orphan {
                 out.push_str("  [orphan]");
             }
-            out.push('\n');
+            out.push_str(&format!("  {}\n", d.address));
             for (key, value) in [
                 ("branch", &d.branch),
                 ("task", &d.task),
@@ -249,6 +277,7 @@ mod tests {
                 other => panic!("unexpected hc get {other}"),
             },
             |_| true,
+            |staff| (staff == "fe-dev").then(|| "前端工程师".to_owned()),
             None,
             &[],
         );
@@ -260,6 +289,7 @@ mod tests {
                         address: "t1".into(),
                         instance: Some("fe-dev-crew".into()),
                         staff: Some("fe-dev".into()),
+                        title: Some("前端工程师".into()),
                         status: Some("working".into()),
                         cwd: Some("/w/fe".into()),
                         task: Some("/r/task.md".into()),
@@ -271,6 +301,7 @@ mod tests {
                         address: "t3".into(),
                         instance: Some("be-dev-crew".into()),
                         staff: Some("be-dev".into()),
+                        title: None,
                         status: Some("idle".into()),
                         cwd: Some("/from/get".into()),
                         task: None,
@@ -288,9 +319,18 @@ mod tests {
     #[test]
     fn failed_get_keeps_the_row_without_labels() {
         let listed = json!({"terminals": [{"address": "t1", "name": "x-crew", "status": "done"}]});
-        let brief = assemble(&listed, |_| None, |_| false, None, &[]);
+        // 没有员工名就不查 title：查了也对不上人。
+        let brief = assemble(
+            &listed,
+            |_| None,
+            |_| false,
+            |staff| panic!("unexpected title lookup for {staff}"),
+            None,
+            &[],
+        );
         assert_eq!(brief.on_duty.len(), 1);
         assert_eq!(brief.on_duty[0].staff, None);
+        assert_eq!(brief.on_duty[0].title, None);
         assert_eq!(brief.on_duty[0].task, None);
     }
 
@@ -305,6 +345,7 @@ mod tests {
             &listed,
             |addr| Some(info(addr, json!({"crew.staff": addr}), &[])),
             |i| i.address == "t1",
+            |_| None,
             Some("t20"),
             &["t20".to_owned(), "t2".to_owned()],
         );
@@ -326,6 +367,7 @@ mod tests {
             &listed,
             unlabeled,
             |_| true,
+            |_| None,
             Some("t20"),
             &["t20".to_owned(), "t21".to_owned()],
         );
@@ -351,6 +393,7 @@ mod tests {
             &listed,
             unlabeled,
             |_| true,
+            |_| None,
             None,
             &["t20".to_owned(), "t21".to_owned()],
         );
@@ -368,6 +411,7 @@ mod tests {
                     address: "t1".into(),
                     instance: Some("fe-dev-crew".into()),
                     staff: Some("fe-dev".into()),
+                    title: Some("前端工程师".into()),
                     status: Some("working".into()),
                     cwd: Some("/w/fe".into()),
                     task: Some("/r/task.md".into()),
@@ -376,9 +420,22 @@ mod tests {
                     orphan: false,
                 },
                 OnDuty {
+                    address: "t2".into(),
+                    instance: Some("be-dev-crew".into()),
+                    staff: Some("be-dev".into()),
+                    title: None,
+                    status: Some("idle".into()),
+                    cwd: Some("/w/be".into()),
+                    task: None,
+                    report: None,
+                    branch: None,
+                    orphan: true,
+                },
+                OnDuty {
                     address: "t3".into(),
                     instance: None,
                     staff: None,
+                    title: None,
                     status: None,
                     cwd: None,
                     task: None,
@@ -392,11 +449,12 @@ mod tests {
         };
         assert_eq!(
             brief.render(),
-            "on duty: 2 (dispatched by t20; --all shows 3)\n\
-             t1  fe-dev (fe-dev-crew)  working  /w/fe\n    \
+            "on duty: 3 (dispatched by t20; --all shows 4)\n\
+             前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe  t1\n    \
              task   /r/task.md\n    \
              report /r/report.md\n\
-             t3  ? (?)  ?  [orphan]\n"
+             be-dev (be-dev-crew)  idle  /w/be  [orphan]  t2\n\
+             ? (?)  ?  [orphan]  t3\n"
         );
     }
 

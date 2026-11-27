@@ -74,6 +74,53 @@ fn project_scope_requires_project() {
     assert!(!sb.crew_home().join("staff/fe-dev").exists());
 }
 
+/// title 必填（DESIGN 第 24 条）：没给和给了空白都是校验失败（exit 1），不是用法错误。
+#[test]
+fn missing_title_exits_1_with_hint() {
+    let sb = Sandbox::new();
+    for args in [
+        &["hire", "fe-dev", "--agent", "pi"][..],
+        &["hire", "fe-dev", "--agent", "pi", "--title", ""][..],
+        &["hire", "fe-dev", "--agent", "pi", "--title", "  "][..],
+    ] {
+        let out = sb.run(args);
+        out.assert_refused_with_hint();
+        assert_eq!(
+            out.stderr,
+            "crew: title is empty\n\
+             hint: give staff fe-dev a title, the name people see for it (any language), for \
+             example: crew hire fe-dev --agent pi --title \"Frontend engineer\" --scope global\n",
+            "{args:?}"
+        );
+        assert!(!sb.crew_home().join("staff/fe-dev").exists(), "{args:?}");
+    }
+}
+
+#[test]
+fn from_dir_without_title_exits_1_with_hint() {
+    let sb = Sandbox::new();
+    let source = sb.root().join("import-untitled");
+    write_file(
+        &source.join("profile.toml"),
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    write_file(&source.join("PROFILE.md"), "# fe-dev\n");
+
+    let out = sb.run(&["hire", "--from", source.to_str().unwrap()]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("profile.toml: title is empty"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("\nhint: add title = "),
+        "{}",
+        out.stderr
+    );
+    assert!(!sb.crew_home().join("staff/fe-dev").exists());
+}
+
 #[test]
 fn credential_in_title_refused_nothing_written() {
     let secret = "sk-FAKEnotarealsecret0001";
@@ -139,7 +186,7 @@ fn from_dir_name_mismatch_refused() {
     let source = sb.root().join("import-other");
     write_file(
         &source.join("profile.toml"),
-        "name = \"other\"\nagent = \"pi\"\nscope = \"global\"\n",
+        "name = \"other\"\ntitle = \"别人\"\nagent = \"pi\"\nscope = \"global\"\n",
     );
     write_file(&source.join("PROFILE.md"), "# other\n");
 

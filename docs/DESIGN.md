@@ -51,8 +51,9 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - **替代**：上下文满了靠 agent 自己的压缩；会话断了用 `crew revive` 接回原会话；派活靠任务文件；汇报靠报告 + `hc send`；长期教训写记忆（第 8 条）；当前状态用 `crew brief` 现查。
     - **代价（接受）**：用户不经 Commander 直接启动员工时，员工不知道上次做到哪，要让它读上次的报告。
     - **旧数据**：已有的 `staff/<name>/handoffs/` 由 Commander 手工备份归档，crew 不写迁移代码、不删这个目录，也不读它：`crew lint` 遇到残留目录不报错、不提示。删代码的提交整个 revert 就能恢复功能，数据不受影响。
+24. **名字分层：地址给机器，员工名给数据，title 给人。**（2026-11-27 用户决定）一个在岗实例有四个名字：hc 地址（`t1hf`，hc 分配，重启后会变）、实例名（`crew run --name`，即 hc 终端名，用来区分同一员工的多个实例）、员工名（profile 的 `name`，`[a-z0-9-]`，用在命令参数、label、路径里）、title（profile 的 `title`，可以用用户的语言写，是给人看的名字）。给人看的地方（网页、协作图、`crew brief` 的人读输出、Commander 对用户的汇报）以 title 为主名，同一员工有多个实例时用实例名区分；员工名只作次要信息；地址只出现在悬浮提示、`--json` 里，或者用户需要亲自敲命令的时候（`crew brief` 的人读输出把它放在行尾，Commander 要拿它去 `hc send`）。title 必填：招聘时缺了就拒绝，`crew lint` 对空 title 报错；旧档案没有 title 仍然读得出来，由 lint 报出。
 
-### 第 1、3、8、12–23 条的验证方式
+### 第 1、3、8、12–24 条的验证方式
 
 | 决定 | 验证 |
 |---|---|
@@ -73,6 +74,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 21 Rust 只写英文，界面语言由前端决定 | `arch_tests::user_text_has_no_han`（生产代码里含汉字的字符串字面量只能出现在 `AGENT_FACING` 登记处；C7 起不再有 `PENDING_FILES`）；`cli_english` 的三个测试：`help_texts_have_no_han`、`usage_and_success_outputs_have_no_han`、`refusals_have_no_han`（C7）；`scripts/i18n.mjs check`（经 `make web-test`；2026-11-26 起只查界面代码不新增写死的汉字、托盘文案长度）；`crew-desktop` 的 `tray::` 测试与 `capabilities_grant_main_window_only`；发布前 `make i18n-release-check`（只查 README 英文译本是否过期）。方案：`/home/p3g4s/crew-rs-runs/i18n/proposal.md` |
 | 22 入口与权限按角色分 | 员工只走 MCP：`agent::pi::tests::extension_file_always_has_crew_server`、`extension_file_registers_crew_then_extra_servers`、`no_extensions_flag_loads_builtin_mcp_back`，`cli_run::extra_mcp_pi_extension`（pi 扩展第一行注册 `crew mcp --staff <名字>`，`"exposure":"direct"`），`crew agents` 三家 `memory_tool=MCP (crew mcp)`；工具清单为 9 个：`mcp::tests::tools_list_has_mem_get`、`mcp::tests::mem_get_returns_full_entries_only_for_self`（PLAN §4.19 MI2）；身份与只读：`tests/cli_session.rs` 的 `staff_session_mem_write_on_other_refused`（含自己的写命令、读命令照常）、`staff_session_refused_without_crew_staff`（只剩 hc label，`CREW_STAFF` 改成 Commander 名也被拒；hire / run / revive / serve 同拒）、`commander_session_writes_other_staff`、`staff_session_mcp_serves_only_itself`、`terminal_of_other_crew_home_is_not_a_session`、`role_defaults_to_staff_and_lint_rejects_unknown`；`hc::caller::tests::*`（祖先进程找上岗终端、伪造的近处地址盖不住真实终端）、`staff::session::tests::*`；直接 `pi --commander`（PLAN §4.20 第三步）：`cli_prompt::prompt_file_equals_run_dry_run`、`arch_tests::commander_data_writes_refresh_prompt_cache`。实测前提（pi 经扩展调 `crew_mem_add`、codex `workspace-write` 下经 MCP 写 `CREW_HOME`）：`/home/p3g4s/crew-rs-runs/v2-mcp-staff/report.md` |
 | 23 不做交接 | PLAN §4.22 各提交的验收：`git grep -nIiE 'handoff\|交接' -- src prompts web/src pi-extension` 无输出；`tests/` 里只剩 `cli_lint::residual_handoffs_dir_is_ignored`；`crew --help` 没有 `handoff`；`mcp::tests::tools_list_has_mem_get` 断言 9 个工具；`cli_accept::accept_pass_labels_without_kill`（报告没有 `## 交接` 也能验收，什么文件都不写）；`prompt::tests::section_order_fixed` 只有规程 → 档案 → 记忆 |
+| 24 名字分层，title 必填 | `crew brief`：`brief::tests::render_lists_paths_under_each_instance`（整行：title 在前、地址在行尾）、`tests/cli_brief.rs` 的 `brief_json_shape`（`--json` 含 `title`）；title 必填：`tests/cli_hire.rs` 的 `missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`，`tests/cli_lint.rs` 的 `reports_empty_title`，`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`；网页：`web/src/naming.test.ts`、`web/src/flow/label.test.ts`（节点文字不含地址）、`web/src/widgets/staffTitle.test.ts`（`make web-test`） |
 
 ## 目录
 
@@ -160,7 +162,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew run <staff> [--task <file>]` | 现算系统提示，按适配层拼参数，经 `hc run` 上岗；不带 `--task` 时在当前终端前台以该员工身份启动交互会话 |
 | `crew revive [<实例>...] [--all]` | 机器 / WSL 重启后，把 `stopped_by_restart` 的员工按原员工、原 cwd、原实例名重新上岗并接回原会话（会话 ID 存在 hc label 上，PLAN §4.15） |
 | `crew mem <staff> list/search/show/add/update/retire/undo/log` | 记忆读写与只读检索（带把关）；`search` 默认搜当前有效条目，`--all` 连日志里已退役、已撤销的条目一起搜；`show <id>…` 按 id 取完整条目（只读）；`add` 必须带 `--title`，与已有条目相似时拒绝并列出候选，`--not-same-as <id>…` 确认不是同一件事；`update` 可改正文、`--title`、`--project`、`--until` |
-| `crew brief [--all] [--json]` | 只读：列出在岗实例（hc 里带 `crew=1` label 的终端）的地址、员工、实例名、状态、cwd、`orphan` 标记，以及 `crew.task` / `crew.report` / `crew.branch` label；默认只列本终端派出去的实例（hc 终端的 `parent`），`--all` 列全部（PLAN §4.20） |
+| `crew brief [--all] [--json]` | 只读：列出在岗实例（hc 里带 `crew=1` label 的终端）的 title、员工、实例名、状态、cwd、`orphan` 标记、地址（人读输出以 title 开头、地址在行尾，第 24 条），以及 `crew.task` / `crew.report` / `crew.branch` label；默认只列本终端派出去的实例（hc 终端的 `parent`），`--all` 列全部（PLAN §4.20） |
 | `crew prompt [--write] [--json]` | Commander 的预渲染系统提示：不带 `--write` 只读，列出 `<CREW_HOME>/cache/pi-commander/prompts/` 里每份文件的员工、项目根、字数和是否过期；`--write` 按当前数据重新渲染全部 `role = "commander"` 员工（PLAN §4.20） |
 | `crew lint` | 检查数据目录：字段、引用的 skill 是否存在、记忆超限、凭据；另有提示级检查（近重复条目：与写入查重同一个相似度函数、阈值更高；`until` 已过期未退役；额度用到 90%），只写 stderr、不改退出码 |
 | `crew agents` | 列出支持的 agent 与各自能力 |

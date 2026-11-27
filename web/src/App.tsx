@@ -19,6 +19,7 @@ import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { InstancesPane } from "./shell/Instances";
 import { TerminalView } from "./term/TerminalView";
+import { shownInstance, spokenName } from "./naming";
 import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
 import { FailureInline } from "./widgets/Failure";
@@ -110,6 +111,17 @@ export function App() {
     },
     [go, selected],
   );
+
+  // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
+  const staffNames = useMemo(() => (staff.data ?? []).map((entry) => entry.name), [staff.data]);
+  const staffTitles = useMemo(
+    () => new Map((staff.data ?? []).map((entry) => [entry.name, entry.title])),
+    [staff.data],
+  );
+  const terminalLabel = (address: string): string | null => {
+    const terminal = instances?.terminals.find((entry) => entry.address === address);
+    return terminal === undefined ? null : spokenName(shownInstance(terminal.name, staffNames, staffTitles));
+  };
 
   // 去协作图同样先过未保存检查。
   // 看终端（PLAN §4.23）也先过未保存检查：切走会卸载编辑器。
@@ -287,7 +299,8 @@ export function App() {
           <InstancesPane
             instances={instances}
             error={instancesError}
-            staffNames={(staff.data ?? []).map((entry) => entry.name)}
+            staffNames={staffNames}
+            staffTitles={staffTitles}
             selected={selected}
             onSelect={select}
             onTerminal={openTerminal}
@@ -318,7 +331,11 @@ export function App() {
           ) : route.kind === "flow" ? (
             <FlowPage onOpenStaff={select} />
           ) : route.kind === "term" ? (
-            <TerminalView address={route.address} onClose={() => go({ kind: "empty" })} />
+            <TerminalView
+              address={route.address}
+              label={terminalLabel(route.address)}
+              onClose={() => go({ kind: "empty" })}
+            />
           ) : route.kind === "settings" ? (
             <SettingsPage theme={theme} onTheme={chooseTheme} onBack={leaveSettings} />
           ) : (

@@ -74,12 +74,39 @@ fn reports_unknown_field() {
     assert!(out.stderr.contains("commands"), "{}", out.stderr);
 }
 
+/// 旧档案没有 title 仍然读得出来（不是解析失败），由 lint 报出来（DESIGN 第 24 条）。
+#[test]
+fn reports_empty_title() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.add_staff(
+        "be-dev",
+        "name = \"be-dev\"\ntitle = \"  \"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.run(&["staff", "fe-dev"]).assert_code(0);
+
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    for dir in ["be-dev", "fe-dev"] {
+        assert!(
+            out.stderr.contains(&format!(
+                "staff/{dir}/profile.toml: title is empty; hint: set title = "
+            )),
+            "{}",
+            out.stderr
+        );
+    }
+}
+
 #[test]
 fn reports_name_dir_mismatch() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"be-dev\"\nagent = \"pi\"\nscope = \"global\"\n",
+        "name = \"be-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\n",
     );
 
     let out = sb.run(&["lint"]);
@@ -97,7 +124,7 @@ fn reports_dangling_reviews_to() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"ghost\"\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"ghost\"\n",
     );
 
     let out = sb.run(&["lint"]);
@@ -115,7 +142,7 @@ fn reports_codex_skill_outside_native_roots() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"commit\", \"code-review\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"codex\"\nscope = \"global\"\nskills = [\"commit\", \"code-review\"]\n",
     );
     common::write_file(
         &sb.home().join(".agents/skills/commit/SKILL.md"),
@@ -142,7 +169,7 @@ fn reports_missing_skill() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nskills = [\"ghost\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nskills = [\"ghost\"]\n",
     );
 
     let out = sb.run(&["lint"]);
@@ -160,7 +187,7 @@ fn reports_forbidden_args() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nargs = [\"--no-daemon\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nargs = [\"--no-daemon\"]\n",
     );
 
     let out = sb.run(&["lint"]);
@@ -177,7 +204,7 @@ fn reports_forbidden_args() {
         sb.add_staff(
             "fe-dev",
             &format!(
-                "name = \"fe-dev\"\nagent = \"claude\"\nscope = \"global\"\nargs = [\"{arg}\"]\n"
+                "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"claude\"\nscope = \"global\"\nargs = [\"{arg}\"]\n"
             ),
         );
         let out = sb.run(&["lint"]);
@@ -303,11 +330,11 @@ fn reports_all_errors_not_first() {
     sb.add_staff("alpha", &format!("{GLOBAL}\nunknown = 1\n"));
     sb.add_staff(
         "beta",
-        "name = \"not-beta\"\nagent = \"pi\"\nscope = \"global\"\n",
+        "name = \"not-beta\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\n",
     );
     sb.add_staff(
         "gamma",
-        "name = \"gamma\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"ghost\"\n",
+        "name = \"gamma\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"ghost\"\n",
     );
 
     let out = sb.run(&["lint"]);
@@ -365,7 +392,7 @@ fn reports_invalid_absolute_skill_basename() {
     sb.add_staff(
         "fe-dev",
         &format!(
-            "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nskills = [{}]\n",
+            "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nskills = [{}]\n",
             common::toml_str(skill.display())
         ),
     );
@@ -386,7 +413,7 @@ fn lint_reports_unknown_mcp_and_codex_unloadable_skill_together() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nmcp = [\"ghost\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"codex\"\nscope = \"global\"\nmcp = [\"ghost\"]\n",
     );
     // codex 不传 skill 参数，私有 skill 又不在 ~/.agents/skills、~/.codex/skills 里。
     sb.write_crew_file("staff/fe-dev/skills/priv/SKILL.md", "# priv\n");
@@ -426,7 +453,7 @@ fn mcp_exposure_valid_ok_invalid_exit_1_with_hint() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"claude\"\nscope = \"global\"\nmcp = [\"kanzo\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"claude\"\nscope = \"global\"\nmcp = [\"kanzo\"]\n",
     );
     sb.write_crew_file(
         "config.toml",
@@ -484,7 +511,7 @@ fn mcp_tool_exposure_valid_ok_invalid_exit_1_with_hint() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"codex\"\nscope = \"global\"\nmcp = [\"github\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"codex\"\nscope = \"global\"\nmcp = [\"github\"]\n",
     );
     sb.write_crew_file(
         "config.toml",
@@ -536,7 +563,7 @@ fn unknown_mcp_reported() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\", \"ghost\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\", \"ghost\"]\n",
     );
     sb.write_crew_file(
         "config.toml",
@@ -564,7 +591,7 @@ fn mcp_configs_with_tokens_not_scanned() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
-        "name = \"fe-dev\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\", \"notes\"]\n",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nmcp = [\"kanzo\", \"notes\"]\n",
     );
     // 用户 2026-11-25 决定：MCP 配置怎么写由用户负责，crew 不扫凭据。
     sb.write_crew_file(
@@ -764,7 +791,7 @@ fn lint_warns_when_commander_prompt_is_stale() {
     let sb = Sandbox::new();
     sb.add_staff(
         "boss",
-        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+        "name = \"boss\"\ntitle = \"T\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
     );
     sb.run(&["prompt", "--write"]).assert_code(0);
     let out = sb.run(&["lint"]);

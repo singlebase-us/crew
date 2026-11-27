@@ -155,11 +155,13 @@ export function StaffForm(props: StaffFormProps) {
           </select>
         </Field>
       ) : null}
-      <Field label={t("Title")}>
+      <Field label={t("Title")} help={t("Required. The name people see for this staff member; any language")}>
         <input
           ref={props.titleRef}
           type="text"
           className="text"
+          required
+          aria-required="true"
           value={value.title}
           onChange={(event) => set("title")(event.target.value)}
         />

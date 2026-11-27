@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.0.3
+version: 3.0.4
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -62,7 +62,7 @@ crew lint         # 数据目录健康检查，有错先修
 ## 3. 会话开始 / 恢复
 
 ```sh
-crew brief [--all] [--json]             # 在岗实例：地址、员工、实例名、状态、cwd、orphan 标记，以及 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，--all 列全部）
+crew brief [--all] [--json]             # 在岗实例：title · 员工 (实例名)、状态、cwd、orphan 标记，地址在行尾；以及 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，--all 列全部）
 hc get <address>                         # 要派活或接管某个实例时再单独核验
 crew staff                               # 当前目录可用的员工（scope = project 的只在其项目里出现）
 crew staff <name> --json                 # 单个员工：agent、模型、skill、mcp、评审线、记忆条数
@@ -244,7 +244,7 @@ crew accept <address> --report <report.md>   # --json 给机器读
 
 ## 7. 下岗与清理
 
-**只在用户明确要求时下岗**：任务完成不代表这个员工以后不会再被派活。你验收 PASS、甚至用户验收通过都不等于要下岗；用户没明确说关掉，就保留实例，新任务和返工 `hc send` 给同一实例。汇报完成时告诉用户实例地址仍保留。
+**只在用户明确要求时下岗**：任务完成不代表这个员工以后不会再被派活。你验收 PASS、甚至用户验收通过都不等于要下岗；用户没明确说关掉，就保留实例，新任务和返工 `hc send` 给同一实例。汇报完成时告诉用户实例仍保留。
 
 ```sh
 crew mem <staff> log        # 看这次上岗员工自己记了什么，不合适的按 §8 处理
@@ -314,6 +314,7 @@ crew lint
 
 以下情况停下来问用户，不要自行决定：权限 / 审批、花钱、无法解决的资源冲突、员工之间职责边界不清、作者与评审意见僵持；不可逆的事按 §4 的决策级别办，没拿到用户确认就不派活。
 汇报先给 exec summary：完成了什么、证据是什么、还剩什么、哪些实例在等放行；只列需要用户拍板的事。
+**对用户说员工时用 title**（`crew brief` 每行开头、`crew staff` 的 title 列，如「高级前端工程师」）；同一员工有多个实例时带上实例名（「高级前端工程师（senior-fe-term-view）」）。员工名（`senior-fe`）只作补充；hc 地址（`t1hf`）是给 `hc`、`crew accept` 用的，重启后会变，只在用户需要亲自敲命令时给出。
 
 ## 13. 用户自己开会话
 
