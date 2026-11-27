@@ -1,8 +1,10 @@
-//! 网页（`crew serve`）对员工的写操作：PROFILE.md、profile.toml 字段编辑、带 lint 规则的招聘、
-//! 归档员工（PLAN §4.7）。
+//! 外壳（CLI、MCP、`crew serve`）对员工数据的写操作都从这里进：记忆的增改删撤销、招聘、
+//! PROFILE.md、profile.toml 字段编辑、归档（PLAN §4.7）。
 //!
-//! 每个写操作都先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::infra::version`]），
-//! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。
+//! 档案类写操作先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::infra::version`]），
+//! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。记忆类写操作的锁和日志在 `crate::memory` 里。
+//! 每个入口在写入成功、锁释放之后刷新 Commander 的预渲染提示（PLAN §4.20 第三步）：外壳不直接调
+//! 底层写函数，所以不会漏刷（`arch_tests::shells_write_staff_data_through_manage`）。
 
 use crate::agent;
 use crate::config::mcp as mcpconf;
@@ -14,11 +16,14 @@ use crate::infra::fsutil::{self, StaffLock};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::infra::version;
+use crate::launch::commander_prompt;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
+use crate::memory::log::{self as memlog, Actor, Applied};
+use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::{self, HireSpec, Hired};
 use crate::staff::profile::{Profile, Scope};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 网页可编辑的 profile.toml 字段。`name`、`agent` 不可改：改名等于换员工，换 agent 会让
 /// args、skills 的含义全变，都应走招聘新员工。
@@ -51,10 +56,12 @@ pub fn save_profile_md(
         ));
     }
     secrets::check(text, "PROFILE.md")?;
-    let _lock = StaffLock::acquire(home, staff)?;
+    let lock = StaffLock::acquire(home, staff)?;
     let path = home.staff(staff).profile_md();
     version::check(&path, expected, "PROFILE.md")?;
     fsutil::write_atomic(&path, text.as_bytes())?;
+    drop(lock);
+    refresh(home, staff);
     Ok(version::of_bytes(text.as_bytes()))
 }
 
@@ -66,7 +73,7 @@ pub fn edit_profile(
     edit: ProfileEdit,
     expected: &str,
 ) -> Result<Profile> {
-    let _lock = StaffLock::acquire(home, staff)?;
+    let lock = StaffLock::acquire(home, staff)?;
     let path = home.staff(staff).profile_toml();
     version::check(&path, expected, "profile.toml")?;
     let current = Profile::load(&path)?;
@@ -95,6 +102,8 @@ pub fn edit_profile(
         args: edit.args,
     };
     next.save(&path)?;
+    drop(lock);
+    refresh(home, staff);
     Ok(next)
 }
 
@@ -116,7 +125,7 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
             args: &args,
         },
     )?;
-    hire::hire(
+    hire(
         home,
         HireSpec {
             title: spec.title.trim().to_owned(),
@@ -134,12 +143,97 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
 /// 归档员工：整个目录移到 `archive/staff/<name>-<YYYYmmdd-HHMMSS>/`，返回新路径。
 /// 有在岗实例、hc 查询失败、或其他员工的 `reviews_to` 指向它时拒绝。
 pub fn archive(home: &CrewHome, staff: &StaffName) -> Result<PathBuf> {
-    archive_with(
+    let target = archive_with(
         home,
         staff,
         hc::list_staff_instances,
         chrono::Local::now().naive_local(),
-    )
+    )?;
+    refresh(home, staff);
+    Ok(target)
+}
+
+/// `crew hire`：新建员工（[`hire::hire`]）。
+pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
+    hired(home, hire::hire(home, spec)?)
+}
+
+/// `crew hire --from <dir>`：从已有目录导入（[`hire::hire_from`]）。
+pub fn hire_from(
+    home: &CrewHome,
+    requested_name: Option<&StaffName>,
+    source: &Path,
+) -> Result<Hired> {
+    hired(home, hire::hire_from(home, requested_name, source)?)
+}
+
+fn hired(home: &CrewHome, hired: Hired) -> Result<Hired> {
+    // 招来的是 commander 时，直接 `pi --commander` 要读的预渲染提示现在就写好。
+    if let Ok(name) = StaffName::parse(&hired.profile.name) {
+        refresh(home, &name);
+    }
+    Ok(hired)
+}
+
+/// 加一条记忆（[`memory::add`]）；与已有条目相似时什么都没写，也不刷新。
+pub fn mem_add(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    new: NewEntry,
+    not_same_as: &[String],
+) -> Result<AddOutcome> {
+    let outcome = memory::add(home, staff, actor, new, not_same_as)?;
+    if matches!(outcome, AddOutcome::Added(_)) {
+        refresh(home, staff);
+    }
+    Ok(outcome)
+}
+
+/// 改一条记忆（[`memory::update_if`]，`edit.base` 为 `None` 时不核对版本）。
+pub fn mem_update(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    id: &str,
+    edit: Edit,
+) -> Result<Applied> {
+    let applied = memory::update_if(home, staff, actor, id, edit)?;
+    refresh(home, staff);
+    Ok(applied)
+}
+
+/// 退役一条记忆（[`memory::retire_if`]，`base` 为 `None` 时不核对版本）。
+pub fn mem_retire(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    id: &str,
+    base: Option<&str>,
+) -> Result<Applied> {
+    let applied = memory::retire_if(home, staff, actor, id, base)?;
+    refresh(home, staff);
+    Ok(applied)
+}
+
+/// 撤销一次记忆操作（[`memlog::undo`]）。
+pub fn mem_undo(
+    home: &CrewHome,
+    staff: &StaffName,
+    actor: &Actor,
+    op: Option<&str>,
+) -> Result<Applied> {
+    let applied = memlog::undo(home, staff, actor, op)?;
+    refresh(home, staff);
+    Ok(applied)
+}
+
+/// 写入成功后重渲染 Commander 的预渲染提示；只对 commander 做事，从不失败。警告写 stderr，
+/// 不改调用方的结果（三个外壳的 stdout 都只放结果或协议消息）。
+fn refresh(home: &CrewHome, staff: &StaffName) {
+    for warning in commander_prompt::refresh(home, staff) {
+        eprintln!("{warning}");
+    }
 }
 
 fn archive_with(

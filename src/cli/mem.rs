@@ -5,8 +5,8 @@ use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use crew::infra::home::{CrewHome, StaffName};
 use crew::infra::project::Project;
-use crew::launch::commander_prompt;
-use crew::memory::log::{self as memlog, Actor, Applied, Log};
+use crew::manage;
+use crew::memory::log::{Actor, Applied, Log};
 use crew::memory::search::{self as memsearch, Hit, Status};
 use crew::memory::similar::Candidate;
 use crew::memory::{self, AddOutcome, Edit, Entry, Memory, NewEntry};
@@ -176,9 +176,8 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
                 pinned,
             };
             let who = actor(&home, "mem add")?;
-            match memory::add(&home, &staff, &who, new, &not_same_as)? {
+            match manage::mem_add(&home, &staff, &who, new, &not_same_as)? {
                 AddOutcome::Added(applied) => {
-                    rerender(&home, &staff);
                     report(&applied, format!("added memory {}", applied.id));
                     Ok(())
                 }
@@ -214,30 +213,22 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
                 base: None,
             };
             let applied =
-                memory::update_if(&home, &staff, &actor(&home, "mem update")?, &id, edit)?;
-            rerender(&home, &staff);
+                manage::mem_update(&home, &staff, &actor(&home, "mem update")?, &id, edit)?;
             report(&applied, format!("updated memory {}", applied.id));
             Ok(())
         }
         MemAction::Retire { id } => {
-            let applied = memory::retire(&home, &staff, &actor(&home, "mem retire")?, &id)?;
-            rerender(&home, &staff);
+            let applied =
+                manage::mem_retire(&home, &staff, &actor(&home, "mem retire")?, &id, None)?;
             report(&applied, format!("retired memory {}", applied.id));
             Ok(())
         }
         MemAction::Undo { op } => {
-            let applied = memlog::undo(&home, &staff, &actor(&home, "mem undo")?, op.as_deref())?;
-            rerender(&home, &staff);
+            let applied =
+                manage::mem_undo(&home, &staff, &actor(&home, "mem undo")?, op.as_deref())?;
             report(&applied, format!("undone; memory {} restored", applied.id));
             Ok(())
         }
-    }
-}
-
-/// 写入成功后重渲染 Commander 的预渲染提示；失败只写 stderr，不改退出码（PLAN §4.20 第三步）。
-fn rerender(home: &CrewHome, staff: &StaffName) {
-    for warning in commander_prompt::refresh(home, staff) {
-        eprintln!("{warning}");
     }
 }
 
@@ -261,14 +252,7 @@ fn report(applied: &Applied, message: String) {
 fn similar_error(staff: &StaffName, candidates: &[Candidate]) -> crew::Error {
     let list = candidates
         .iter()
-        .map(|c| {
-            format!(
-                "  [{}] {} ({:.2})",
-                c.id,
-                c.title.as_deref().unwrap_or("(no title)"),
-                c.score
-            )
-        })
+        .map(|c| format!("  {}", c.line()))
         .collect::<Vec<_>>()
         .join("\n");
     // 每个 id 各写一次 `--not-same-as`：clap 的 `Vec<String>` 每次只收一个值，

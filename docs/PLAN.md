@@ -43,7 +43,7 @@ src/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图与动态（§4.16–§4.17）
-  manage.rs          L3  网页对员工的写操作（编辑档案、带检查的招聘、归档）
+  manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、归档），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
   view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）
   mcp/               L4  JSON-RPC stdio 壳（mod.rs 循环、tools.rs 工具分发）
@@ -71,7 +71,7 @@ scripts/
 | L0 | `error`、`infra` | `infra` → `error` |
 | L1 | `config`、`memory`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
 | L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
-| L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS`） |
+| L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
 - agent 种类只有一个枚举 `staff::profile::Agent`（L1，带 `name()`；`agent` 模块原样导出并给它加启动适配的方法）。CLI 的 `AgentArg` 只是 clap 的参数类型。验证：`grep -rn "enum AgentKind" src` 无输出。
@@ -868,7 +868,7 @@ DESIGN 第 20 条。只读、不取正文、不写文件；会话文件读到哪
 - **按 cwd 选文件**（扩展的纯函数 `pickPrompt(index, cwd, platform)`）：候选员工是有一条 `root` 等于 cwd 或是 cwd 上级目录（按路径分量比较；Windows 不区分大小写和斜杠方向）、或有 `root = null` 条目的员工。恰好一个：取 `root` 最长的那条，没有就用 `root = null`；多于一个或一个都没有：不注入并提示；命中的条目渲染失败：提示它的 `error`。只做前缀匹配，所以主仓库目录之外的 worktree 退回 `_.md`。
 - **什么时候渲染**（`launch::commander_prompt`）：`refresh(home, staff)` 在 `prompts/.lock` 下渲染该员工的每个项目、原子写文件、最后写 `index.json` 和 `teamup.md`；员工已不是 commander 时删掉它的目录和条目。**从不返回 Err**：渲染失败写成带 `error` 的条目，IO 失败收集成警告，调用方只写 stderr，原来的写入照常成功。
   - 调用点（写入成功、锁已释放之后）：记忆的 add / update / retire / undo，档案的保存、编辑、招聘、归档，以及 `crew run` 一个 commander 时。只对 `role = "commander"` 的员工做事。
-  - 防漏：`arch_tests::commander_data_writes_refresh_prompt_cache`——`src/cli`、`src/mcp`、`src/serve` 里出现上述写函数调用的文件必须同时出现 `commander_prompt::refresh(`。
+  - 防漏：刷新由 `manage` 的入口负责（`mem_add` / `mem_update` / `mem_retire` / `mem_undo`、`hire` / `hire_from` / `hire_checked`、`save_profile_md`、`edit_profile`、`archive`），警告由它写 stderr；外壳不直接调底层写函数。`arch_tests::shells_write_staff_data_through_manage` 检查 `src/cli`、`src/mcp`、`src/serve` 里不出现 `memory::add(`、`update_if(`、`retire_if(`、`memlog::undo(`、`hire::hire(`、`commander_prompt::refresh(` 这些调用。
   - 过期判据只在 Rust 侧（`commander_prompt::stale`）：`sources` 里任一文件的 `size` / `mtime_ns` 变了（含不存在 ↔ 存在），或今天晚于 `valid_until`，或 `crew_exe` 变了。`crew brief` 过期时 stderr 一行 `crew: the pre-rendered Commander prompt is stale (<原因>)` + `hint: run crew prompt --write, then /reload in pi`，不改 JSON 和退出码，也不顺手重渲染；`crew lint` 用同一判据报一条提示。
 - **`crew prompt [--write] [--json]`**：不带 `--write` 只读，列出每份文件的员工、项目根、字数、是否过期及原因（`--json` 是 `{"prompts": [{"staff", "root", "file", "chars", "error", "stale": [<原因>]}]}`）。`--write` 对全部 commander 员工刷新，员工会话里拒绝。有条目渲染失败时 exit 1。
 - **注入**（扩展）：`CREW_STAFF` 非空（经 `crew run` 上岗）时只注入 `crew_teamup`，不读 `prompts/`（同一份提示已在系统提示参数里）；为空时走本步。数据目录取 `CREW_HOME`，否则 `~/.crew`。`session_start` 清空缓存；Commander 开着时第一次 `before_agent_start` 同步读 `index.json`、选文件、读 `teamup.md`，由 `applyCommanderSections` 设或删 `sections.crew_commander`、`sections.crew_teamup`。任何一步读不出：提示一次 `Commander context not injected (<原因>)`，其余功能照常。会话中途改了记忆或档案，下一次 `session_start` 才进系统提示。
