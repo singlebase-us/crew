@@ -14,8 +14,8 @@ use super::exec::{remove_prompt_file, write_prompt_file};
 use super::naming::{check_name, dedupe, default_instance};
 use crate::agent::{self, Agent, Ctx, Launch, Prompt, Session, claude, pi};
 use crate::config::Config;
-use crate::config::mcp as mcpconf;
-use crate::config::skills::{self, Resolver};
+use crate::config::mcp::{self as mcpconf, ResolvedServer};
+use crate::config::skills::{self, ResolvedSkill, Resolver};
 use crate::error::{Error, Result};
 use crate::hc::{self, ConnectSpec, RunSpec};
 use crate::infra::home::{CrewHome, StaffName};
@@ -182,6 +182,67 @@ pub struct Outcome {
     pub prompt_bytes: usize,
     /// 同 [`Plan::session`]。
     pub session: Option<String>,
+}
+
+/// 上岗要准备的附属文件（PLAN §3.4、§3.5、§4.20）：claude 的插件目录、pi 的 MCP 扩展、
+/// Commander 扩展入口。原生 Windows 的命令行预算要在写文件之前按「将来的路径」查一次
+/// （PLAN §4.11 第 5 项：超了就不留下写了一半的文件），所以算路径和写文件共用一份判断。
+#[derive(Debug, Default)]
+struct SideFiles {
+    claude_plugin_dir: Option<PathBuf>,
+    pi_extension: Option<PathBuf>,
+    pi_commander: Option<PathBuf>,
+}
+
+/// 附属文件怎么准备。
+#[derive(Debug, Clone, Copy)]
+enum SideFilesMode<'a> {
+    /// 只算将来的路径，不碰磁盘（原生 Windows 的命令行预算预查）。
+    PathsOnly,
+    /// 写出来（每次上岗都重建，内容与当前二进制、profile 一致）。
+    Write {
+        crew_exe: &'a Path,
+        servers: &'a [ResolvedServer],
+    },
+}
+
+/// 按 agent 准备附属文件，返回它们的路径。[`SideFilesMode::PathsOnly`] 与
+/// [`SideFilesMode::Write`] 走同一份判断，预查用的路径和实际写出的路径因此不会对不上。
+fn side_files(
+    home: &CrewHome,
+    staff: &StaffName,
+    kind: Agent,
+    skills: &[ResolvedSkill],
+    commander: bool,
+    mode: SideFilesMode<'_>,
+) -> Result<SideFiles> {
+    let claude_plugin_dir = match (kind, mode) {
+        // 没有 skill 时也要调：`write_plugin_dir` 会删掉上一次留下的旧目录并返回 `None`。
+        (Agent::Claude, SideFilesMode::Write { .. }) => {
+            claude::write_plugin_dir(home, staff, skills)?
+        }
+        (Agent::Claude, SideFilesMode::PathsOnly) if !skills.is_empty() => {
+            Some(home.claude_plugin_dir(staff))
+        }
+        _ => None,
+    };
+    let pi_extension = match (kind, mode) {
+        (Agent::Pi, SideFilesMode::Write { crew_exe, servers }) => {
+            Some(pi::write_extension(home, staff, crew_exe, servers)?)
+        }
+        (Agent::Pi, SideFilesMode::PathsOnly) => Some(home.pi_extension_file(staff)),
+        _ => None,
+    };
+    let pi_commander = match (commander, mode) {
+        (true, SideFilesMode::Write { .. }) => Some(pi::write_commander(home)?),
+        (true, SideFilesMode::PathsOnly) => Some(pi::commander_entry(home)),
+        _ => None,
+    };
+    Ok(SideFiles {
+        claude_plugin_dir,
+        pi_extension,
+        pi_commander,
+    })
 }
 
 /// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
@@ -413,19 +474,23 @@ pub fn plan(
     };
     // role = commander 的 pi 员工自动加载 Commander 扩展（PLAN §4.20），其他 agent、role = staff 不变。
     let commander = kind == Agent::Pi && pi::wants_commander(profile);
-    // 命令行预算先按基础实例名和插件目录、扩展文件将来的路径查一次：超了就不查询 hc、
+    // 命令行预算先按基础实例名和附属文件将来的路径查一次：超了就不查询 hc、
     // 不写任何文件。实例名去重后按最终的 argv 再查一次。
     if env.os == "windows" {
-        let plugin_dir =
-            (kind == Agent::Claude && !skills.is_empty()).then(|| home.claude_plugin_dir(&staff));
-        let pi_extension = (kind == Agent::Pi).then(|| home.pi_extension_file(&staff));
-        let pi_commander = commander.then(|| pi::commander_entry(home));
+        let files = side_files(
+            home,
+            &staff,
+            kind,
+            &skills,
+            commander,
+            SideFilesMode::PathsOnly,
+        )?;
         assemble(
             &base,
             base_system,
-            plugin_dir.as_deref(),
-            pi_extension.as_deref(),
-            pi_commander.as_deref(),
+            files.claude_plugin_dir.as_deref(),
+            files.pi_extension.as_deref(),
+            files.pi_commander.as_deref(),
         )?;
     }
 
@@ -451,26 +516,17 @@ pub fn plan(
     let system = system_prompt(&instance)?;
     let prompt_bytes = system.len();
 
-    let plugin_dir = if kind == Agent::Claude {
-        claude::write_plugin_dir(home, &staff, &skills)?
-    } else {
-        None
-    };
-    let pi_extension = if kind == Agent::Pi {
-        Some(pi::write_extension(
-            home,
-            &staff,
-            &env.crew_exe,
-            &mcp_servers,
-        )?)
-    } else {
-        None
-    };
-    let pi_commander = if commander {
-        Some(pi::write_commander(home)?)
-    } else {
-        None
-    };
+    let files = side_files(
+        home,
+        &staff,
+        kind,
+        &skills,
+        commander,
+        SideFilesMode::Write {
+            crew_exe: &env.crew_exe,
+            servers: &mcp_servers,
+        },
+    )?;
     // 直接 `pi --commander` 读的预渲染与这次上岗同源（PLAN §4.20 第三步）；--dry-run 也写，与 write_commander 一致。
     if profile.role == Role::Commander {
         warnings.extend(
@@ -481,9 +537,9 @@ pub fn plan(
     let (prompt, launch) = assemble(
         &instance,
         system,
-        plugin_dir.as_deref(),
-        pi_extension.as_deref(),
-        pi_commander.as_deref(),
+        files.claude_plugin_dir.as_deref(),
+        files.pi_extension.as_deref(),
+        files.pi_commander.as_deref(),
     )?;
     let prompt_file = prompt.system_file.clone();
     if let Some(path) = &prompt_file {
