@@ -11,6 +11,8 @@
 - `term-input` 打开就能键入：键入的字节作为通道上的 DATA 帧到 hc；Ctrl+\ 不发。
 - `term-settings` 顶栏「终端设置」→ `#settings/terminal`（焦点落在「终端」标题上）；改字号 / 配色后回到终端页立刻生效、行列重算并发 RESIZE；设置存 cookie `crew-term`（只存和默认不同的项），刷新、换端口后还在；「恢复默认」清空。配色照 VS Code：勾选 `#term-theme-auto`（默认）时跟随界面明暗，分 `#term-theme-dark` / `#term-theme-light` 两个下拉框（首选暗 / 亮主题，默认 `crew-dark` / `crew-light`）；取消勾选后是一个 `#term-theme` 下拉框按主题名选。下拉框选中即生效；`.term-stage[data-theme-id]` 是实际用的主题 id（= `web/src/term/themes/` 下的文件名）。
 - `term-zoom` 终端页里 Ctrl+`=`（或 Ctrl+Shift+`=`）放大、Ctrl+`-` 缩小、Ctrl+`0` 复位、Ctrl+滚轮缩放：字号每次 1、范围 6–100，顶栏出现 `.term-zoom`「字号 N」，行列重算；这些按键 `defaultPrevented`，不发给终端，整页不缩放（`devicePixelRatio`、`visualViewport.scale` 不变）。
+- `term-switch` 在左栏连续切换实例：始终同一个 xterm、同一个 WebGL 上下文（切换不新建画布），换的是 WS 连接；新画面到达的那一帧替换旧画面，背景一直是主题色，`.xterm-screen` 尺寸不跳；离开终端页时 WebGL 上下文被释放（`WEBGL_lose_context`）。
+- `aside-width` 左栏与主区域之间的拖动条 `.aside-handle`（`role="separator"`、`aria-orientation="vertical"`、`aria-valuenow` / `aria-valuemin` 180 / `aria-valuemax` 视口一半）：拖动改宽度，拖动中页面带 `aside-dragging` 类、不选字、终端不收鼠标事件，松手后终端只发一次尺寸；方向键 ±16 px（Shift ±64）、Home / End 到最小 / 最大、Enter 或双击回 280；宽度存 cookie `crew-aside-w`（默认宽度不存），刷新后还在；收起再展开仍是拖过的宽度；视口变窄时显示宽度被夹到视口一半，cookie 不变。
 - `term-close` 离开终端页（点「返回」）后 hc 收到 CLOSE。
 
 ## How to get to it (user POV)
@@ -29,6 +31,8 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`（左栏才有�
 - `term-input` → `crew-verify web type --selector '.term-host' --value 'ls 中'` → `crew-verify web press --key Control+Backslash` → `crew-verify web shot --out term/typed.png`。
 - `term-zoom` → `crew-verify web press --key Control+Equal`（两次）→ `.term-zoom` 是「字号 15」、`data-cols` 变小 → `crew-verify web press --key Control+0` → `.term-zoom` 消失、`data-cols` 回原值；`crew-verify web eval --js 'document.cookie'` 里 `crew-term` 随之变化。
 - `term-settings` → `crew-verify web click --selector '#term-settings'` → `#settings/terminal`；`crew-verify web shot --out term/settings.png`；改字号后点「返回」回到终端页，`data-cols` 跟着变；`crew-verify web select --selector '#term-theme-dark' --value rose-pine`（暗色界面下）后回终端页，`data-theme-id` 是 `rose-pine`；最后点 `#term-settings-reset`。
+- `term-switch` → 页面开始前注入计数（`crew-verify web eval` 只能读状态，所以用 `.term-host canvas` 的数量代替）：在 `#instances .row[data-address=…] .inst-open` 之间来回点 20 次以上，每次后 `crew-verify web eval --js "document.querySelectorAll('.term-host canvas').length"` 不变、`.term-stage[data-theme-id]` 不变；要逐帧证明不闪，参照 2026-11-29 的 CDP screencast 采样脚本（`crew-rs-runs/term-fit/evidence-3/flicker/flick.js` + `anaflick.py`，在仓库外）。
+- `aside-width` → `crew-verify web click --selector '.aside-handle'`（不移动的点击只给它焦点，宽度不变）→ `crew-verify web press --key Shift+ArrowRight` → `aria-valuenow` 344，`document.cookie` 含 `crew-aside-w=344` → `crew-verify web press --key Enter` → 280、cookie 清掉（`web press` 不认 `--selector`，按给有焦点的元素）。拖动过程 crew-verify 驱动不了，要测拖动参照 2026-11-29 的 Playwright 脚本 `crew-rs-runs/term-fit/evidence-3/drag.js`（仓库外）。
 - `term-close` → `crew-verify web click --name '返回' --exact` → `tr '\0' '\n' < hc.log | sed -n '/^connect$/,/__CALL__/p'` 里 attach 之后有 `input 6c7320e4b8ad`（`ls 中` 的 UTF-8），**没有** `1c`，也没有缩放键（`3d`、`2d`、`30` 单独成帧），最后一条是 `close`。
 
 真实环境（只在任务明确授权时做）：hc 用绝对路径 `CREW_HC=$(command -v hc)`，起 serve 前 `env -u CREW_STAFF -u HC_TERMINAL_ID`；只往**自己用 `hc run --bg --name …` 起的 shell 终端**里键入。要让它出现在左栏，给它打 `hc label <t> crew=1 crew.staff=<临时 CREW_HOME 里的员工>`（`/api/instances` 只列带 `crew=1` 的终端）。看别人的终端也会改它的尺寸（DESIGN 第 12 条的代价），打开 Commander 这类终端只读查看，不按键。对照：`hc get <t> --json` 的 `cols` / `rows` 等于 `data-cols` / `data-rows`，缩放、改字体后跟着变；关掉网页后回到其它 viewer 的尺寸或默认尺寸；网页里键入的命令出现在 `hc read <t>` 里。
@@ -41,4 +45,4 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`（左栏才有�
 - `web type` 用 `insertText`，一次进一段；逐键行为（Enter、方向键、Ctrl 组合、缩放键）用 `web press`。
 - hc.log 里 `connect` 那一段在连接结束（点「返回」或关页面）后才落盘，读之前先离开终端页。
 - 两个标签页看同一终端时最后发尺寸的说了算；两边都能键入，按到达顺序交错。
-- 终端设置存 cookie，验证前后都点一次「恢复默认」，免得上一轮的字号影响 `data-cols` 的期望值。
+- 终端设置存 cookie，验证前后都点一次「恢复默认」，免得上一轮的字号影响 `data-cols` 的期望值；左栏宽度同理（对拖动条按 Enter 复位），否则 `data-cols` 也会差。
