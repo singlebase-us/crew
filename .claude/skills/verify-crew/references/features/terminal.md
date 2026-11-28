@@ -1,37 +1,44 @@
 # 终端页
 
-在岗实例行的「▤」打开 `#term/<地址>`：实时画面（WebSocket + xterm，WebGL 渲染，拿不到就退回 DOM 渲染），终端按面板尺寸排版；点「接管输入」后在网页里键入会发进终端，点「释放输入」或按 Ctrl+\ 回到只看（PLAN §4.23，DESIGN 第 12 条）。
+点左栏「在岗」的实例行（或组头的上级终端、协作图上的节点）打开 `#term/<地址>`：实时画面（WebSocket + xterm，WebGL 渲染，拿不到就退回 DOM 渲染），终端按面板尺寸排版；打开就能在网页里键入，没有接管 / 释放这一步。终端的字体、字号、行高、字间距、字重、光标与配色在设置页「终端」一节，终端页里 Ctrl+`=` / `-` / `0` 和 Ctrl+滚轮缩放字号（PLAN §4.23，DESIGN 第 12 条）。
 
 ## Sub-features
 
-- `term-live` 握手成功后顶栏状态是「实时」，画面出现假 hc 的 `fake terminal`。
+- `term-open` 点实例行（`.inst-open`，整行都可点、Tab 可达）进 `#term/<地址>`，不再进员工档案；档案从行尾 `.inst-prof`（ⓘ，只在认得出员工时出现）或终端页顶栏「档案」（`#term-profile`）进。组头（上级终端，通常是 Commander）点开它的终端，展开 / 收起只由行首 `.twisty`（`aria-expanded`）负责。
+- `term-live` 握手成功后顶栏状态是「实时」，画面出现假 hc 的 `fake terminal`，焦点在终端里。
 - `term-size` 面板多大终端多大：attach 的 `cols` / `rows` 等于 `.term-host` 的 `data-cols` / `data-rows`；视口变化后发一条尺寸消息，hc 收到 RESIZE 帧；画布上没有 `transform: scale`。
 - `term-renderer` `.term-host[data-renderer]` 是 `webgl`；页面拿不到 WebGL 时是 `dom`，画面照常。
-- `term-claim` 默认只看：没接管时键入不到 hc；点「接管输入」后按钮变「释放输入」（`aria-pressed="true"`）、画面描一圈强调色，键入的字节作为通道上的 DATA 帧到 hc；Ctrl+\ 释放，且不会发到 hc。
+- `term-input` 打开就能键入：键入的字节作为通道上的 DATA 帧到 hc；Ctrl+\ 不发。
+- `term-settings` 顶栏「终端设置」→ `#settings/terminal`（焦点落在「终端」标题上）；改字号 / 配色后回到终端页立刻生效、行列重算并发 RESIZE；设置存 cookie `crew-term`（只存和默认不同的项），刷新、换端口后还在；「恢复默认」清空。配色默认跟随界面明暗（`.term-stage[data-theme-id]` 是 `crew-light` / `crew-dark`）。
+- `term-zoom` 终端页里 Ctrl+`=`（或 Ctrl+Shift+`=`）放大、Ctrl+`-` 缩小、Ctrl+`0` 复位、Ctrl+滚轮缩放：字号每次 1、范围 6–100，顶栏出现 `.term-zoom`「字号 N」，行列重算；这些按键 `defaultPrevented`，不发给终端，整页不缩放（`devicePixelRatio`、`visualViewport.scale` 不变）。
 - `term-close` 离开终端页（点「返回」）后 hc 收到 CLOSE。
 
 ## How to get to it (user POV)
 
-- 网页：左栏在岗实例行的「▤」→ `#term/<地址>`；顶栏「接管输入」/「释放输入」、「返回」。
+- 网页：左栏实例行 → `#term/<地址>`；顶栏「档案」、「终端设置」、「返回」；设置页「终端」一节。
 - CLI：没有对应命令（网页专用）。真实终端里的效果用 `hc get <t> --json` 的 `cols` / `rows` 和 `hc read <t>` 看。
 
 ## Driving it with crew-verify
 
-Preconditions: `launch --hc-fixture references/hc-fixtures/flow`（左栏才有实例行，地址如 `t14m`）、`web start`。serve 的假 hc 记日志到 `<run>/hc.log`（NUL 分隔，一次 `connect` 在连接结束时才整段写入），attach 后先发一行 `fake terminal`；收到尺寸和输入时假 hc 也会把 `resize <hex>` / `input <hex>` 回显到画面上。
+Preconditions: `launch --hc-fixture references/hc-fixtures/flow`（左栏才有实例行，`t14m` 是 alice，组头 `t12j` 是 commander）、`web start`。serve 的假 hc 记日志到 `<run>/hc.log`（NUL 分隔，一次 `connect` 在连接结束时才整段写入），attach 后先发一行 `fake terminal`；收到尺寸和输入时假 hc 也会把 `resize <hex>` / `input <hex>` 回显到画面上。
 
-- `term-live` → `source ./run.env; crew-verify web open --url "$URL#term/t14m"` → `crew-verify web wait --selector '.term-state.live'` → `crew-verify web text --selector '.term-bar'` 含「实时」与「接管输入」。
+- `term-open` → `crew-verify web click --selector '#instances .row[data-address="t14m"] .inst-open'` → `location.hash` 是 `#term/t14m`；`crew-verify web click --selector '#term-profile'` → `#staff/alice`；回左栏点 `.inst-prof`（ⓘ）同样到 `#staff/alice`。组头：`crew-verify web click --selector '#instances .row.grp .inst-open'` → `#term/t12j`；点 `#instances .row.grp .twisty` 实例行消失、`aria-expanded="false"`，再点恢复。
+- `term-live` → `source ./run.env; crew-verify web open --url "$URL#term/t14m"` → `crew-verify web wait --selector '.term-state.live'` → `crew-verify web text --selector '.term-bar'` 含「实时」「档案」「终端设置」，没有「接管输入」。
 - `term-size` → `crew-verify web eval --js "(()=>{const h=document.querySelector('.term-host');return [h.dataset.cols,h.dataset.rows,getComputedStyle(document.querySelector('.xterm-screen')).transform]})()"` → 两个数字、`none`；离开页面后 `tr '\0' '\n' < hc.log | grep -m1 terminal.attach` 里的 `cols` / `rows` 与这两个数字相同，`observe` 是 `false`。
 - `term-renderer` → 上面的 `data-renderer` 是 `webgl`；`crew-verify web shot --out term/live.png`。
-- `term-claim` → `crew-verify web type --selector '.term-host' --value nope`（没接管）→ `crew-verify web click --name '接管输入' --exact` → `crew-verify web eval --js "document.querySelector('.term-bar button').getAttribute('aria-pressed')"` 是 `"true"` → `crew-verify web type --selector '.term-host' --value 'ls 中'` → `crew-verify web press --key Control+Backslash` → 按钮回到「接管输入」→ `crew-verify web shot --out term/claimed.png`（在释放前截）。
-- `term-close` → `crew-verify web click --name '返回' --exact` → `tr '\0' '\n' < hc.log | sed -n '/^connect$/,/__CALL__/p'` 里 attach 之后有 `input 6c7320e4b8ad`（`ls 中` 的 UTF-8），**没有** `6e6f7065`（`nope`）也没有 `1c`，最后一条是 `close`。
+- `term-input` → `crew-verify web type --selector '.term-host' --value 'ls 中'` → `crew-verify web press --key Control+Backslash` → `crew-verify web shot --out term/typed.png`。
+- `term-zoom` → `crew-verify web press --key Control+Equal`（两次）→ `.term-zoom` 是「字号 15」、`data-cols` 变小 → `crew-verify web press --key Control+0` → `.term-zoom` 消失、`data-cols` 回原值；`crew-verify web eval --js 'document.cookie'` 里 `crew-term` 随之变化。
+- `term-settings` → `crew-verify web click --selector '#term-settings'` → `#settings/terminal`；`crew-verify web shot --out term/settings.png`；改字号或配色后点「返回」回到终端页，`data-theme-id`、`data-cols` 跟着变；最后点 `#term-settings-reset`。
+- `term-close` → `crew-verify web click --name '返回' --exact` → `tr '\0' '\n' < hc.log | sed -n '/^connect$/,/__CALL__/p'` 里 attach 之后有 `input 6c7320e4b8ad`（`ls 中` 的 UTF-8），**没有** `1c`，也没有缩放键（`3d`、`2d`、`30` 单独成帧），最后一条是 `close`。
 
-真实环境（只在任务明确授权时做）：hc 用绝对路径 `CREW_HC=$(command -v hc)`，起 serve 前 `env -u CREW_STAFF -u HC_TERMINAL_ID`；只对**自己用 `hc run --bg --name …` 起的 shell 终端**接管输入，看别人的终端也会改它的尺寸（DESIGN 第 12 条的代价）。对照：`hc get <t> --json` 的 `cols` / `rows` 等于 `data-cols` / `data-rows`；关掉网页后回到其它 viewer 的尺寸或默认尺寸；网页里键入的命令出现在 `hc read <t>` 里。
+真实环境（只在任务明确授权时做）：hc 用绝对路径 `CREW_HC=$(command -v hc)`，起 serve 前 `env -u CREW_STAFF -u HC_TERMINAL_ID`；只往**自己用 `hc run --bg --name …` 起的 shell 终端**里键入。要让它出现在左栏，给它打 `hc label <t> crew=1 crew.staff=<临时 CREW_HOME 里的员工>`（`/api/instances` 只列带 `crew=1` 的终端）。看别人的终端也会改它的尺寸（DESIGN 第 12 条的代价），打开 Commander 这类终端只读查看，不按键。对照：`hc get <t> --json` 的 `cols` / `rows` 等于 `data-cols` / `data-rows`，缩放、改字体后跟着变；关掉网页后回到其它 viewer 的尺寸或默认尺寸；网页里键入的命令出现在 `hc read <t>` 里。
 
 ## Gotchas
 
 - WebGL 渲染时画面在画布里，`web text` 读不到终端内容；判断内容用 hc.log（假 hc）或 `hc read`（真实 hc），或给页面禁掉 WebGL 改用 DOM 渲染再读 `.xterm-rows`。
 - 浏览器拿不到 WebGL（无 GPU、被禁用）时 `data-renderer` 是 `dom`，这不算缺陷，但要在报告里写明测的是哪条渲染路径；2026-11-28 本机 `launch` 起的 headless Chromium 是 `webgl`。
 - `web open` 不认 `--wait`（帮助里写了但没实现），等终端页用单独的 `web wait --selector '.term-state.live'`。
-- `web type` 用 `insertText`，一次进一段；逐键行为（Enter、方向键、Ctrl 组合）用 `web press`。
+- `web type` 用 `insertText`，一次进一段；逐键行为（Enter、方向键、Ctrl 组合、缩放键）用 `web press`。
 - hc.log 里 `connect` 那一段在连接结束（点「返回」或关页面）后才落盘，读之前先离开终端页。
-- 两个标签页看同一终端时最后发尺寸的说了算；都接管时都能键入（不互斥），按到达顺序交错。
+- 两个标签页看同一终端时最后发尺寸的说了算；两边都能键入，按到达顺序交错。
+- 终端设置存 cookie，验证前后都点一次「恢复默认」，免得上一轮的字号影响 `data-cols` 的期望值。

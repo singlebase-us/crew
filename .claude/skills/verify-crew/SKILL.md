@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.5.0
+version: 1.6.0
 ---
 
 # 验证 crew-rs
@@ -145,13 +145,13 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，文本 `▲ lint N`，点开是全部问题的弹层；`/api/lint` 失败时是 `lint ?` |
 | lint 警告条 | `--selector 'main .lint-warn'`（员工详情页顶部，仅该员工有问题时出现） |
 | 协作图入口 / 页面 | `--selector '#flow-link'`（顶栏）→ 页面根 `#flow`（`location.hash` 是 `#flow`） |
-| 协作图节点 | `#flow .node[data-address="t14m"]`（React Flow 自绘节点，是 `div`，点它本身即可，不必再指定文字）；员工节点另带 `data-staff`，都带归一后的 `data-status`；点或聚焦后回车跳 `#staff/<员工名>`，`data-kind="root"` 的组头不跳 |
+| 协作图节点 | `#flow .node[data-address="t14m"]`（React Flow 自绘节点，是 `div`，点它本身即可，不必再指定文字）；员工节点另带 `data-staff`，都带归一后的 `data-status`；点或聚焦后回车跳 `#term/<地址>`（组头 `data-kind="root"` 也是） |
 | 高亮路径 | `.node.lit`、`.edge.lit`（working 员工到根） |
 | 连线 | `.edge[data-from][data-to]`；`data-kind="parent"` 是父子边（消息连线与活动日志已在 2026-11-27 删除，PLAN §4.17） |
 | 布局切换 | `#flow-layout button[data-layout="tree"]` / `[data-layout="stages"]`，当前的带 `aria-pressed="true"` |
 | 停靠栏 | `.flow-dock .dock-toggle`（`aria-expanded`）、`#flow-dock-others`（标题与计数）、`#flow-others`（收起时带 `hidden`）；展开状态存在 `localStorage["crew.flow.dock.open"]` |
 | 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
-| 终端页 | 入口 `.inst-term`（实例行的 ▤，`aria-label` 是「看屏幕」）→ `#term/<地址>`；状态 `.term-state`（实时时带 `live`）、画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）；接管 `--name '接管输入' --exact` / `--name '释放输入' --exact`（`aria-pressed`），释放也可 `press --key Control+Backslash`。细节见 `references/features/terminal.md` |
+| 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；档案入口 `.inst-prof`（行尾 ⓘ）与终端页 `#term-profile`；状态 `.term-state`（实时时带 `live`）、画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；顶栏 `#term-settings` → `#settings/terminal`（`#settings-terminal` 一节，`#term-settings-reset` 恢复默认）；缩放后顶栏有 `.term-zoom`。打开就能键入，没有接管按钮。细节见 `references/features/terminal.md` |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |
 
 `--in CSS` 把 `--name` / `--label` 的查找范围限定在某个容器里，页面上有同名按钮或重复标签时用它消歧义（最常见的就是 `--in 'dialog[open]'`）。
