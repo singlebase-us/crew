@@ -9,7 +9,7 @@
 - `term-size` 面板多大终端多大：attach 的 `cols` / `rows` 等于 `.term-host` 的 `data-cols` / `data-rows`；视口变化后发一条尺寸消息，hc 收到 RESIZE 帧；画布上没有 `transform: scale`。
 - `term-renderer` `.term-host[data-renderer]` 是 `webgl`；页面拿不到 WebGL 时是 `dom`，画面照常。
 - `term-input` 打开就能键入：键入的字节作为通道上的 DATA 帧到 hc；Ctrl+\ 不发。
-- `term-settings` 顶栏「终端设置」→ `#settings/terminal`（焦点落在「终端」标题上）；改字号 / 配色后回到终端页立刻生效、行列重算并发 RESIZE；设置存 cookie `crew-term`（只存和默认不同的项），刷新、换端口后还在；「恢复默认」清空。配色默认跟随界面明暗（`.term-stage[data-theme-id]` 是 `crew-light` / `crew-dark`）。
+- `term-settings` 顶栏「终端设置」→ `#settings/terminal`（焦点落在「终端」标题上）；改字号 / 配色后回到终端页立刻生效、行列重算并发 RESIZE；设置存 cookie `crew-term`（只存和默认不同的项），刷新、换端口后还在；「恢复默认」清空。配色照 VS Code：勾选 `#term-theme-auto`（默认）时跟随界面明暗，分 `#term-theme-dark` / `#term-theme-light` 两个下拉框（首选暗 / 亮主题，默认 `crew-dark` / `crew-light`）；取消勾选后是一个 `#term-theme` 下拉框按主题名选。下拉框选中即生效；`.term-stage[data-theme-id]` 是实际用的主题 id（= `web/src/term/themes/` 下的文件名）。
 - `term-zoom` 终端页里 Ctrl+`=`（或 Ctrl+Shift+`=`）放大、Ctrl+`-` 缩小、Ctrl+`0` 复位、Ctrl+滚轮缩放：字号每次 1、范围 6–100，顶栏出现 `.term-zoom`「字号 N」，行列重算；这些按键 `defaultPrevented`，不发给终端，整页不缩放（`devicePixelRatio`、`visualViewport.scale` 不变）。
 - `term-close` 离开终端页（点「返回」）后 hc 收到 CLOSE。
 
@@ -28,7 +28,7 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`（左栏才有�
 - `term-renderer` → 上面的 `data-renderer` 是 `webgl`；`crew-verify web shot --out term/live.png`。
 - `term-input` → `crew-verify web type --selector '.term-host' --value 'ls 中'` → `crew-verify web press --key Control+Backslash` → `crew-verify web shot --out term/typed.png`。
 - `term-zoom` → `crew-verify web press --key Control+Equal`（两次）→ `.term-zoom` 是「字号 15」、`data-cols` 变小 → `crew-verify web press --key Control+0` → `.term-zoom` 消失、`data-cols` 回原值；`crew-verify web eval --js 'document.cookie'` 里 `crew-term` 随之变化。
-- `term-settings` → `crew-verify web click --selector '#term-settings'` → `#settings/terminal`；`crew-verify web shot --out term/settings.png`；改字号或配色后点「返回」回到终端页，`data-theme-id`、`data-cols` 跟着变；最后点 `#term-settings-reset`。
+- `term-settings` → `crew-verify web click --selector '#term-settings'` → `#settings/terminal`；`crew-verify web shot --out term/settings.png`；改字号后点「返回」回到终端页，`data-cols` 跟着变；`crew-verify web select --selector '#term-theme-dark' --value rose-pine`（暗色界面下）后回终端页，`data-theme-id` 是 `rose-pine`；最后点 `#term-settings-reset`。
 - `term-close` → `crew-verify web click --name '返回' --exact` → `tr '\0' '\n' < hc.log | sed -n '/^connect$/,/__CALL__/p'` 里 attach 之后有 `input 6c7320e4b8ad`（`ls 中` 的 UTF-8），**没有** `1c`，也没有缩放键（`3d`、`2d`、`30` 单独成帧），最后一条是 `close`。
 
 真实环境（只在任务明确授权时做）：hc 用绝对路径 `CREW_HC=$(command -v hc)`，起 serve 前 `env -u CREW_STAFF -u HC_TERMINAL_ID`；只往**自己用 `hc run --bg --name …` 起的 shell 终端**里键入。要让它出现在左栏，给它打 `hc label <t> crew=1 crew.staff=<临时 CREW_HOME 里的员工>`（`/api/instances` 只列带 `crew=1` 的终端）。看别人的终端也会改它的尺寸（DESIGN 第 12 条的代价），打开 Commander 这类终端只读查看，不按键。对照：`hc get <t> --json` 的 `cols` / `rows` 等于 `data-cols` / `data-rows`，缩放、改字体后跟着变；关掉网页后回到其它 viewer 的尺寸或默认尺寸；网页里键入的命令出现在 `hc read <t>` 里。
