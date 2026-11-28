@@ -247,9 +247,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Disconnected": "已断开",
   "Snapshot, not live": "快照，非实时",
   "Back": "返回",
-  "Take over input": "接管输入",
-  "Release input": "释放输入",
-  "Typing goes to the terminal; {key} releases it": "键入会发到终端；按 {key} 释放",
   "Advanced": "高级",
   "profile.toml": "profile.toml",
 

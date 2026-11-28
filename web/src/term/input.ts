@@ -1,30 +1,14 @@
-// 接管输入（M2，PLAN §4.23）：在同一条 WS 上发接管 / 释放消息，接管期间把按键编码成二进制帧。
+// 终端页的键入（PLAN §4.23）：把 xterm 交来的按键编码成 WS 二进制帧。
 // 单独一个纯函数模块：`web-test` 用 node 跑，不碰 DOM。
 
-/** Ctrl+\：herdr 窗口里 `hc attach` 的「离开」键。网页里它用来释放输入，不发进终端（服务端也会挡）。 */
+/**
+ * Ctrl+\：`hc attach` 在客户端拦下当「离开」键，终端里的程序平时收不到；转发过去会变成 SIGQUIT。
+ * 网页里不发（服务端也会挡）。
+ */
 export const DETACH_KEY = 0x1c;
 
 /** 服务端每帧客户端帧的上限（`src/serve/ws.rs` 的 `MAX_CLIENT_PAYLOAD`），超了会断开连接。 */
 export const MAX_FRAME_BYTES = 1024;
-
-/** `{"claim":true}` 接管、`{"claim":false}` 释放；只有这一个键。 */
-export function claimMessage(claim: boolean): string {
-  return JSON.stringify({ claim });
-}
-
-/** 服务端的确认 `{"claimed":<bool>}`；别的文本帧（尺寸帧）返回 `null`。 */
-export function parseClaimed(text: string): boolean | null {
-  try {
-    const value: unknown = JSON.parse(text);
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-      const { claimed } = value as { claimed?: unknown };
-      if (typeof claimed === "boolean" && Object.keys(value).length === 1) return claimed;
-    }
-  } catch {
-    // 不是 JSON：不是确认。
-  }
-  return null;
-}
 
 /**
  * xterm 交来的按键（`onData` 的字符串）→ 要发的二进制帧：UTF-8 编码、去掉 Ctrl+\、

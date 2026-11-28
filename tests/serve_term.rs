@@ -92,7 +92,10 @@ fn stream_needs_the_cookie_not_the_query_token() {
     let serve = Serve::start(&sb);
     let host = serve.host();
     let origin = format!("http://{host}");
-    let path = format!("/api/terminals/t1/ws?token={}", serve.token);
+    let path = format!(
+        "/api/terminals/t1/ws?cols=132&rows=43&token={}",
+        serve.token
+    );
     let res = serve.request(
         "GET",
         &path,
@@ -106,6 +109,7 @@ fn stream_needs_the_cookie_not_the_query_token() {
         ],
     );
     res.assert_rejected(403);
+    assert!(!sb.hc_log().exists(), "握手被拒就不该去 attach");
 }
 
 #[test]
@@ -116,7 +120,7 @@ fn stream_needs_an_origin() {
     let cookie = format!("crew_token_{}={}", serve.port, serve.token);
     let res = serve.request(
         "GET",
-        "/api/terminals/t1/ws",
+        "/api/terminals/t1/ws?cols=132&rows=43",
         &[
             ("Host", &host),
             ("Cookie", &cookie),
@@ -142,7 +146,7 @@ fn stream_rejects_a_cross_origin_handshake() {
     let cookie = format!("crew_token_{}={}", serve.port, serve.token);
     let res = serve.request(
         "GET",
-        "/api/terminals/t1/ws",
+        "/api/terminals/t1/ws?cols=132&rows=43",
         &[
             ("Host", &host),
             ("Origin", "http://evil.example"),
@@ -154,6 +158,7 @@ fn stream_rejects_a_cross_origin_handshake() {
         ],
     );
     res.assert_rejected(403);
+    assert!(!sb.hc_log().exists(), "握手被拒就不该去 attach");
 }
 
 #[test]
@@ -243,12 +248,12 @@ fn stream_drops_out_of_range_sizes_and_frames_that_are_not_sizes() {
     let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
     let (opcode, _) = ws.read_frame();
     assert_eq!(opcode, 0x1);
-    // 越界尺寸、按键形状的文本、二进制帧：都不该到 hc。
+    // 越界尺寸、按键形状的文本、以前的接管消息：都不该到 hc（按键只认二进制帧）。
     ws.send(0x1, br#"{"cols":19,"rows":30}"#);
     ws.send(0x1, br#"{"cols":100,"rows":301}"#);
     ws.send(0x1, br#"{"input":"ls\r"}"#);
     ws.send(0x1, b"ls\r");
-    ws.send(0x2, b"ls\r");
+    ws.send(0x1, br#"{"claim":true}"#);
     // 帧是按序处理的：后面这条合法尺寸的回声先到，就说明前面几帧都被丢了。
     ws.send(0x1, br#"{"cols":90,"rows":25}"#);
     let (_, echoed) = ws.read_frame();
@@ -267,37 +272,60 @@ fn stream_drops_out_of_range_sizes_and_frames_that_are_not_sizes() {
 }
 
 #[test]
-fn stream_forwards_input_only_while_claimed() {
+fn stream_forwards_keys_to_hc_right_after_the_handshake() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
     let (opcode, _) = ws.read_frame();
     assert_eq!(opcode, 0x1);
-    // 没接管：按键帧丢弃。
-    ws.send(0x2, b"no\r");
-    ws.send(0x1, br#"{"claim":true}"#);
-    let (opcode, ack) = ws.read_frame();
-    assert_eq!((opcode, ack.as_slice()), (0x1, &br#"{"claimed":true}"#[..]));
-    // 接管中：UTF-8 原样到 hc，Ctrl+\ 被去掉。
+    // 不用先发任何消息：握手之后的按键帧直接到 hc。UTF-8 原样，Ctrl+\ 被去掉。
     ws.send(0x2, "ls 中\x1c\r".as_bytes());
     let (opcode, echoed) = ws.read_frame();
     assert_eq!(opcode, 0x2);
     assert_eq!(String::from_utf8_lossy(&echoed), "input 6c7320e4b8ad0d\r\n");
-    ws.send(0x1, br#"{"claim":false}"#);
-    let (opcode, ack) = ws.read_frame();
-    assert_eq!(
-        (opcode, ack.as_slice()),
-        (0x1, &br#"{"claimed":false}"#[..])
-    );
-    // 释放之后又丢弃。
-    ws.send(0x2, b"after\r");
+    // 方向键、Ctrl+C 这类控制序列也原样到。
+    ws.send(0x2, b"\x1b[A\x03");
+    let (opcode, echoed) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(String::from_utf8_lossy(&echoed), "input 1b5b4103\r\n");
     ws.send(0x8, &1000_u16.to_be_bytes());
     let call = wait_for_connect_call(&sb);
     assert_eq!(
         call[3..],
-        ["input 6c7320e4b8ad0d", "credit len=4", "close"],
-        "hello、attach 之后只有接管期间那一次输入、它的回声的流控回执和收尾：{call:?}"
+        [
+            "input 6c7320e4b8ad0d",
+            "credit len=4",
+            "input 1b5b4103",
+            "credit len=4",
+            "close"
+        ],
+        "hello、attach 之后是两次输入、各自回声的流控回执和收尾：{call:?}"
     );
+}
+
+#[test]
+fn stream_without_a_valid_cookie_is_a_401_and_never_attaches() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let host = serve.host();
+    let origin = format!("http://{host}");
+    for cookie in [None, Some(format!("crew_token_{}=wrong", serve.port))] {
+        let mut headers = vec![
+            ("Host", host.as_str()),
+            ("Origin", origin.as_str()),
+            ("Upgrade", "websocket"),
+            ("Connection", "Upgrade"),
+            ("Sec-WebSocket-Key", RFC_KEY),
+            ("Sec-WebSocket-Version", "13"),
+        ];
+        if let Some(cookie) = &cookie {
+            headers.push(("Cookie", cookie.as_str()));
+        }
+        let res = serve.request("GET", "/api/terminals/t1/ws?cols=132&rows=43", &headers);
+        // 没有 token 是 401（和其它接口一样），不是 403。
+        res.assert_rejected(401);
+    }
+    assert!(!sb.hc_log().exists(), "握手被拒就不该去 attach");
 }
 
 #[test]

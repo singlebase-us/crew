@@ -1,6 +1,5 @@
 use super::{
-    Client, Control, Forward, Sub, initial_size, input_bytes, parse_control, poll_client, pump,
-    split,
+    Client, Forward, Sub, initial_size, input_bytes, parse_size, poll_client, pump, split,
 };
 use crate::hc::TermSize;
 use std::collections::VecDeque;
@@ -98,16 +97,9 @@ fn pong(sequence: u32) -> Vec<u8> {
     client(0x8a, &sequence.to_be_bytes())
 }
 
-/// 服务端的文本帧（不加掩码）。
-fn server_text(payload: &str) -> Vec<u8> {
-    let mut out = vec![0x81, payload.len() as u8];
-    out.extend_from_slice(payload.as_bytes());
-    out
-}
-
-fn poll(wire: &mut Wire, sequence: u32, claimed: &mut bool) -> (Client, Vec<Event>) {
+fn poll(wire: &mut Wire, sequence: u32) -> (Client, Vec<Event>) {
     let mut sent = Sent::default();
-    let state = poll_client(wire, sequence, claimed, &mut sent);
+    let state = poll_client(wire, sequence, &mut sent);
     (state, sent.events)
 }
 
@@ -119,7 +111,7 @@ fn poll_sends_a_numbered_ping_and_forwards_sizes_until_its_pong() {
         pong(7),
         text(r#"{"cols":90,"rows":20}"#),
     ]);
-    let (state, seen) = poll(&mut wire, 7, &mut false);
+    let (state, seen) = poll(&mut wire, 7);
     assert_eq!(state, Client::Alive);
     assert_eq!(
         seen,
@@ -130,55 +122,49 @@ fn poll_sends_a_numbered_ping_and_forwards_sizes_until_its_pong() {
 }
 
 #[test]
-fn poll_drops_input_without_a_claim_and_every_frame_that_is_not_a_message() {
+fn poll_drops_every_frame_that_is_not_a_size_or_keys() {
     let mut wire = Wire::new(&[
         // 越界尺寸。
         text(r#"{"cols":19,"rows":30}"#),
         text(r#"{"cols":100,"rows":301}"#),
-        // 不是控制消息的文本帧：输入形状、多余的键、小数、字符串、claim 不是布尔、不是 JSON。
+        // 不是尺寸的文本帧：输入形状、多余的键、小数、字符串、旧的接管消息、不是 JSON。
         text(r#"{"input":"rm -rf /"}"#),
         text(r#"{"cols":100,"rows":30,"input":"x"}"#),
         text(r#"{"cols":100.5,"rows":30}"#),
         text(r#"{"cols":"100","rows":"30"}"#),
-        text(r#"{"claim":"yes"}"#),
-        text(r#"{"claim":true,"input":"x"}"#),
+        text(r#"{"claim":true}"#),
         text("ls\r"),
-        // 没接管时的二进制帧（按键）、分片的文本帧与它的后续帧、客户端 ping、序号不对的 pong。
-        binary(b"ls\r"),
+        // 分片的文本帧与它的后续帧、分片的二进制帧、客户端 ping、序号不对的 pong。
         client(0x01, br#"{"cols":100,"#),
         client(0x80, br#""rows":30}"#),
+        client(0x02, b"ls"),
         client(0x89, b""),
         pong(2),
         pong(3),
     ]);
-    let mut claimed = false;
-    let (state, seen) = poll(&mut wire, 3, &mut claimed);
+    let (state, seen) = poll(&mut wire, 3);
     assert_eq!(state, Client::Alive);
     assert_eq!(seen, [], "没有一帧该转给 hc");
-    assert!(!claimed);
     assert_eq!(
         wire.written,
         [0x89, 0x04, 0, 0, 0, 3],
-        "只发了 ping，没有确认"
+        "只发了 ping，不回任何确认"
     );
 }
 
 #[test]
-fn poll_forwards_input_only_between_claim_and_release_in_order() {
+fn poll_forwards_keys_and_sizes_in_the_order_they_were_sent() {
     let mut wire = Wire::new(&[
-        binary(b"before"),
-        text(r#"{"claim":true}"#),
         binary("ls 中文\r".as_bytes()),
         text(r#"{"cols":90,"rows":25}"#),
         // Ctrl+\ 夹在中间：去掉它，其余照转；只有它的帧整帧不转。
         binary(b"a\x1cb"),
         binary(b"\x1c"),
-        text(r#"{"claim":false}"#),
-        binary(b"after"),
+        binary(b"\x1b[A\x03"),
         pong(9),
+        binary(b"next"),
     ]);
-    let mut claimed = false;
-    let (state, seen) = poll(&mut wire, 9, &mut claimed);
+    let (state, seen) = poll(&mut wire, 9);
     assert_eq!(state, Client::Alive);
     assert_eq!(
         seen,
@@ -186,42 +172,20 @@ fn poll_forwards_input_only_between_claim_and_release_in_order() {
             Event::Input("ls 中文\r".as_bytes().to_vec()),
             Event::Resize(90, 25),
             Event::Input(b"ab".to_vec()),
-        ]
+            Event::Input(b"\x1b[A\x03".to_vec()),
+        ],
+        "pong 之后的按键留给下一轮"
     );
-    assert!(!claimed, "释放之后回到只看");
-    let mut expected = vec![0x89, 0x04, 0, 0, 0, 9];
-    expected.extend(server_text(r#"{"claimed":true}"#));
-    expected.extend(server_text(r#"{"claimed":false}"#));
-    assert_eq!(wire.written, expected, "ping 之后是两句确认");
-}
-
-#[test]
-fn a_claim_lasts_across_polls_until_released() {
-    let mut claimed = false;
-    let mut wire = Wire::new(&[text(r#"{"claim":true}"#), pong(0)]);
-    let (_, seen) = poll(&mut wire, 0, &mut claimed);
-    assert_eq!(seen, []);
-    assert!(claimed);
-    let mut wire = Wire::new(&[binary(b"x"), pong(1)]);
-    let (_, seen) = poll(&mut wire, 1, &mut claimed);
-    assert_eq!(seen, [Event::Input(b"x".to_vec())], "下一轮仍在接管中");
+    assert_eq!(wire.written, [0x89, 0x04, 0, 0, 0, 9]);
 }
 
 #[test]
 fn poll_reports_gone_on_close_eof_unmasked_or_forward_failure() {
-    let (state, _) = poll(
-        &mut Wire::new(&[client(0x88, &1001_u16.to_be_bytes())]),
-        0,
-        &mut false,
-    );
+    let (state, _) = poll(&mut Wire::new(&[client(0x88, &1001_u16.to_be_bytes())]), 0);
     assert_eq!(state, Client::Gone, "close 帧");
-    let (state, _) = poll(&mut Wire::new(&[]), 0, &mut false);
+    let (state, _) = poll(&mut Wire::new(&[]), 0);
     assert_eq!(state, Client::Gone, "流断了");
-    let (state, _) = poll(
-        &mut Wire::new(&[vec![0x81, 0x02, b'h', b'i']]),
-        0,
-        &mut false,
-    );
+    let (state, _) = poll(&mut Wire::new(&[vec![0x81, 0x02, b'h', b'i']]), 0);
     assert_eq!(state, Client::Gone, "没加掩码");
     for frames in [
         vec![text(r#"{"cols":100,"rows":30}"#), pong(0)],
@@ -231,40 +195,32 @@ fn poll_reports_gone_on_close_eof_unmasked_or_forward_failure() {
             fail: true,
             ..Sent::default()
         };
-        let state = poll_client(&mut Wire::new(&frames), 0, &mut true, &mut sent);
+        let state = poll_client(&mut Wire::new(&frames), 0, &mut sent);
         assert_eq!(state, Client::Gone, "hc 那头写不进去");
     }
 }
 
 #[test]
-fn parse_control_accepts_only_the_documented_shapes() {
+fn parse_size_accepts_only_the_documented_shape() {
     assert_eq!(
-        parse_control(br#"{"rows":24,"cols":80}"#),
-        Some(Control::Size(TermSize::new(80, 24).expect("in range")))
+        parse_size(br#"{"rows":24,"cols":80}"#),
+        Some(TermSize::new(80, 24).expect("in range"))
     );
     assert_eq!(
-        parse_control(br#"{"cols":500,"rows":300}"#),
-        Some(Control::Size(TermSize::new(500, 300).expect("in range")))
-    );
-    assert_eq!(
-        parse_control(br#"{"claim":true}"#),
-        Some(Control::Claim(true))
-    );
-    assert_eq!(
-        parse_control(br#"{"claim":false}"#),
-        Some(Control::Claim(false))
+        parse_size(br#"{"cols":500,"rows":300}"#),
+        Some(TermSize::new(500, 300).expect("in range"))
     );
     for bad in [
         &br#"{"cols":501,"rows":300}"#[..],
         br#"{"cols":80}"#,
         br#"{"cols":80,"rows":-1}"#,
-        br#"{"claim":1}"#,
+        br#"{"claim":true}"#,
         br#"{"claim":true,"cols":80}"#,
-        br#"{"release":true}"#,
+        br#"{"cols":80,"rows":24,"claim":true}"#,
         br#"[80,24]"#,
         b"",
     ] {
-        assert_eq!(parse_control(bad), None, "{}", String::from_utf8_lossy(bad));
+        assert_eq!(parse_size(bad), None, "{}", String::from_utf8_lossy(bad));
     }
 }
 

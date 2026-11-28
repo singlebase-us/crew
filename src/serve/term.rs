@@ -1,18 +1,16 @@
 //! 终端查看（DESIGN 第 12 条）：M0 只读快照 `GET /api/terminals/<addr>/screen`，
 //! M1 实时画面 `GET /api/terminals/<addr>/ws?cols=&rows=`（WebSocket：服务端把 hc 的字节搬给
-//! 浏览器，浏览器回尺寸），M2 在同一条连接上接管输入。
+//! 浏览器，浏览器回尺寸与键入）。
 //!
 //! 两条路都先过 [`guard`](super::guard)：`Host` 白名单、`Origin` 同源、token 只认 cookie
 //! （WS 的地址里不放 token，避免留在日志和历史的 URL 里）。
 //!
-//! 客户端→服务端只有三种帧，别的一律丢弃：
+//! 客户端→服务端只有两种帧，别的一律丢弃：
 //! - 文本 `{"cols":<n>,"rows":<n>}`：面板尺寸，转成 hc 的 RESIZE 帧；
-//! - 文本 `{"claim":true}` / `{"claim":false}`：接管 / 释放输入，服务端回 `{"claimed":<bool>}`；
-//! - 二进制：用户敲的字节，**只在本连接接管期间**转成通道上的 DATA 帧。
+//! - 二进制：用户敲的字节，转成通道上的 DATA 帧（去掉 Ctrl+\，见 [`DETACH_KEY`]）。
 //!
-//! 接管不另发票据：能走到这条连接已经过了 cookie + 同源 Origin，和一个写请求同等；
-//! 再加一次性票据只是把同一份身份转一道手。默认只看，输入要用户点「接管输入」；
-//! 连接断了（关页面、离开终端页、网络断）接管就随之结束。
+//! 输入不另设开关或票据：能走到这条连接已经过了 cookie + 同源 Origin，和一个写请求同等；
+//! 终端页就是用来输入的（用户 2026-11-28）。
 
 use super::guard::{RequestMeta, Via};
 use super::reply::{Reply, rejected};
@@ -24,16 +22,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// 每隔这么久问一次客户端有没有话说（见 [`poll_client`]）。尺寸变化最多晚这么久生效，
-/// 浏览器关掉标签页也在这么久之内发现。
-const POLL_EVERY: Duration = Duration::from_millis(100);
-/// 接管输入期间的问询间隔：按键最多晚这么久到终端（本机一次 ping/pong 不到 1 ms），
-/// 低于一帧画面，打字时感觉不到。
-const POLL_CLAIMED: Duration = Duration::from_millis(15);
+/// 每隔这么久问一次客户端有没有话说（见 [`poll_client`]）。按键、尺寸变化最多晚这么久到 hc：
+/// 低于一帧画面，打字时感觉不到；本机一次 ping/pong 不到 1 ms。
+const POLL_EVERY: Duration = Duration::from_millis(15);
 /// 这么久没收到 pong 就当客户端没了，丢掉 hc 那一端（见 [`Watchdog`]）。正常每次问询都有
 /// pong，后台标签页也由浏览器网络栈照回；只有连接半开、客户端卡死才会到这条线。
 const PONG_TIMEOUT: Duration = Duration::from_secs(30);
-/// Ctrl+\：herdr 窗口里 `hc attach` 的「离开」键；发进终端会变成 SIGQUIT，网页里不转发。
+/// Ctrl+\：`hc attach` 在客户端自己拦下当「离开」键，从不送进终端，所以终端里的程序平时收不到它；
+/// 网页若转发，它会在终端里变成 SIGQUIT，误按一下就能让 agent 退出并留 core。网页里不转发。
 const DETACH_KEY: u8 = 0x1c;
 
 /// `/api/terminals/<address>/<sub>` 的子路径。
@@ -195,28 +191,17 @@ fn initial_size(query: &str) -> crate::error::Result<hc::TermSize> {
     }
 }
 
-/// 客户端的控制消息（文本帧）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Control {
-    /// `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
-    Size(hc::TermSize),
-    /// `{"claim":true}` / `{"claim":false}`：只有这一个键、值是布尔。
-    Claim(bool),
-}
-
-/// 别的一律不是控制消息（`None`），调用方丢弃。
-fn parse_control(payload: &[u8]) -> Option<Control> {
+/// 客户端唯一的文本消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
+/// 别的一律不是（`None`），调用方丢弃。
+fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     let object = value.as_object()?;
-    match object.len() {
-        1 => object.get("claim")?.as_bool().map(Control::Claim),
-        2 => {
-            let cols = object.get("cols")?.as_u64()?;
-            let rows = object.get("rows")?.as_u64()?;
-            hc::TermSize::new(cols, rows).ok().map(Control::Size)
-        }
-        _ => None,
+    if object.len() != 2 {
+        return None;
     }
+    let cols = object.get("cols")?.as_u64()?;
+    let rows = object.get("rows")?.as_u64()?;
+    hc::TermSize::new(cols, rows).ok()
 }
 
 /// 网页敲的字节里去掉 [`DETACH_KEY`]；前端也不发它，这里再挡一道，不靠页面自觉。
@@ -258,13 +243,11 @@ enum Client {
 /// 每次读定一个终点——浏览器收到 ping 一定回 pong（由网络栈回，页面在后台也回），而且按序排在
 /// 它此前发的帧后面，所以读到 pong 时客户端已发的尺寸消息都处理完了。
 ///
-/// 认的帧见模块注释；其它帧（分片、客户端 ping、序号不对的 pong、没接管时的二进制）一律丢弃。
-/// 按键也走这一条读路，所以和尺寸、接管消息严格按客户端发出的顺序处理；接管期间把问询
-/// 间隔缩到 [`POLL_CLAIMED`]。
+/// 认的帧见模块注释；其它帧（分片、客户端 ping、序号不对的 pong）一律丢弃。
+/// 按键也走这一条读路，所以和尺寸消息严格按客户端发出的顺序处理。
 fn poll_client<S: std::io::Read + Write + ?Sized>(
     socket: &mut S,
     sequence: u32,
-    claimed: &mut bool,
     target: &mut impl Forward,
 ) -> Client {
     let token = sequence.to_be_bytes();
@@ -283,26 +266,14 @@ fn poll_client<S: std::io::Read + Write + ?Sized>(
         match frame.opcode {
             super::ws::OPCODE_PONG if frame.payload == token => return Client::Alive,
             super::ws::OPCODE_CLOSE => return Client::Gone,
-            super::ws::OPCODE_TEXT if frame.fin => match parse_control(&frame.payload) {
-                Some(Control::Size(size)) => {
-                    if target.resize(size).is_err() {
-                        return Client::Gone;
-                    }
+            super::ws::OPCODE_TEXT if frame.fin => {
+                if let Some(size) = parse_size(&frame.payload)
+                    && target.resize(size).is_err()
+                {
+                    return Client::Gone;
                 }
-                Some(Control::Claim(claim)) => {
-                    *claimed = claim;
-                    // 回一句确认：页面以它为准切换按钮，而不是以自己发没发。
-                    let ack = format!("{{\"claimed\":{claim}}}");
-                    let written = socket
-                        .write_all(&super::ws::frame(super::ws::OPCODE_TEXT, ack.as_bytes()))
-                        .and_then(|()| socket.flush());
-                    if written.is_err() {
-                        return Client::Gone;
-                    }
-                }
-                None => {}
-            },
-            super::ws::OPCODE_BINARY if frame.fin && *claimed => {
+            }
+            super::ws::OPCODE_BINARY if frame.fin => {
                 let bytes = input_bytes(&frame.payload);
                 if !bytes.is_empty() && target.input(&bytes).is_err() {
                     return Client::Gone;
@@ -486,10 +457,8 @@ fn pump_frames(
     });
     let mut polled = Instant::now();
     let mut sequence = 0_u32;
-    let mut claimed = false;
     loop {
-        let every = if claimed { POLL_CLAIMED } else { POLL_EVERY };
-        match rx.recv_timeout(every.saturating_sub(polled.elapsed())) {
+        match rx.recv_timeout(POLL_EVERY.saturating_sub(polled.elapsed())) {
             Ok(Some(payload)) => {
                 if write_frame(socket, super::ws::OPCODE_BINARY, &payload).is_err() {
                     break;
@@ -505,8 +474,8 @@ fn pump_frames(
             Err(RecvTimeoutError::Timeout) => {}
         }
         // 输出不停时也要按时问：不能等到 hc 安静下来才发现面板变了、标签页关了。
-        if polled.elapsed() >= every {
-            if poll_client(&mut **socket, sequence, &mut claimed, &mut &*watchdog) == Client::Gone {
+        if polled.elapsed() >= POLL_EVERY {
+            if poll_client(&mut **socket, sequence, &mut &*watchdog) == Client::Gone {
                 break;
             }
             watchdog.ponged();

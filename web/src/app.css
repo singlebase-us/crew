@@ -392,8 +392,6 @@ button.twisty:hover { color: var(--fg); }
 .term-stage { flex: 1 1 auto; display: flex; min-height: 0; overflow: hidden; padding: 8px 12px; }
 .term-host { flex: 1 1 auto; min-width: 0; min-height: 0; }
 /* 接管输入时给画面描一圈强调色：一眼看出键入会进终端。用 inset 阴影，不占布局、不改行列。 */
-.term-stage.claimed { box-shadow: inset 0 0 0 2px var(--accent); }
-.term-typing { font-size: 12px; color: var(--accent); }
 
 /* 设置页（PLAN §4.6）：每块一个小标题，中间用细线分隔。 */
 .setting { padding: 14px 0; border-bottom: 1px solid var(--line); }

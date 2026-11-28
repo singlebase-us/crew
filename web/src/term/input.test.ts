@@ -1,22 +1,8 @@
-// 接管输入的纯函数：消息形状要和服务端认的一字不差，按键不能丢字节、不能把 Ctrl+\ 发出去、
-// 不能发超过服务端上限的帧。
+// 键入的纯函数：按键不能丢字节、不能把 Ctrl+\ 发出去、不能发超过服务端上限的帧。
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { binaryFrames, claimMessage, inputFrames, MAX_FRAME_BYTES, parseClaimed } from "./input.ts";
-
-test("claimMessage is the exact shape the server accepts", () => {
-  assert.equal(claimMessage(true), '{"claim":true}');
-  assert.equal(claimMessage(false), '{"claim":false}');
-});
-
-test("parseClaimed reads only the server acknowledgement", () => {
-  assert.equal(parseClaimed('{"claimed":true}'), true);
-  assert.equal(parseClaimed('{"claimed":false}'), false);
-  for (const text of ['{"cols":80,"rows":24}', '{"claimed":1}', '{"claimed":true,"x":1}', "[true]", "null", "", "true"]) {
-    assert.equal(parseClaimed(text), null, text);
-  }
-});
+import { binaryFrames, inputFrames, MAX_FRAME_BYTES } from "./input.ts";
 
 test("inputFrames encodes UTF-8 and drops only Ctrl+backslash", () => {
   assert.deepEqual(inputFrames("ls 中\x1c\r\x1b[A\x03"), [
