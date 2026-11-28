@@ -31,7 +31,7 @@ toml = { version = "1.1.8", default-features = false, features = ["std", "parse"
 tiny_http = { version = "0.12.0", default-features = false }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 
-# 测试用的假 hc、假 agent（PLAN §5.3）：Rust 写，Linux 与原生 Windows 共用。
+# 测试用的假 hc、假 agent、假浏览器打开器（PLAN §5.3）：Rust 写，Linux 与原生 Windows 共用。
 # cargo test 不带过滤时会顺带构建 examples，测试按 target/<…>/examples/ 找到它们。
 [[example]]
 name = "fake-hc"
@@ -40,6 +40,10 @@ path = "tests/fixtures/fake_hc.rs"
 [[example]]
 name = "fake-agent"
 path = "tests/fixtures/fake_agent.rs"
+
+[[example]]
+name = "fake-opener"
+path = "tests/fixtures/fake_opener.rs"
 
 [dev-dependencies]
 tempfile = "3.27.0"

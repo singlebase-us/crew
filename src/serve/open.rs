@@ -82,7 +82,7 @@ pub fn spawn(url: String) {
             }
         }
         eprintln!(
-            "crew: could not open a browser automatically: {}\nhint: open the address printed on stdout in the browser yourself; pass --no-open to skip opening it",
+            "crew: could not open a browser automatically: {}\nhint: open the address printed on stdout in the browser yourself",
             tried.join(", ")
         );
     });

@@ -371,11 +371,13 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 4.6 S1 demo：`crew serve`
 
-**命令**：`crew serve [--port N] [--no-open] [--exit-on-stdin-close]`
+**命令**：`crew serve [--port N] [--open] [--no-open] [--exit-on-stdin-close]`
 
+- 网页只给桌面外壳用（DESIGN 第 25 条）：正常入口是外壳的 WebView，`serve` 只负责监听并把地址打在 stdout。
 - 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。
 - 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>` 并立即 flush；其余信息写 stderr。
-- 不带 `--no-open` 时尝试打开默认浏览器（`src/serve/open.rs`）：Linux `xdg-open`；WSL 优先 `wslview`，再退回 `rundll32.exe url.dll,FileProtocolHandler <URL>`（不在 PATH 上时按 `/etc/wsl.conf` 的 automount 根找 `Windows/System32/rundll32.exe`）；macOS `open`；Windows 用 `rundll32.exe`（不用 `explorer.exe`）。打开器的输出丢弃，失败只在 stderr 警告，服务继续运行。
+- **默认不打开浏览器。** 传 `--open` 时才尝试打开默认浏览器（`src/serve/open.rs`），供开发和 verify-crew 调试时手动看页面：Linux `xdg-open`；WSL 优先 `wslview`，再退回 `rundll32.exe url.dll,FileProtocolHandler <URL>`（不在 PATH 上时按 `/etc/wsl.conf` 的 automount 根找 `Windows/System32/rundll32.exe`）；macOS `open`；Windows 用 `rundll32.exe`（不用 `explorer.exe`）。打开器的输出丢弃，失败只在 stderr 警告，服务继续运行。
+- `--no-open` 保留但不再起作用：桌面外壳靠 `serve --help` 里有没有它来识别 crew（§4.12），help 文案写明它现在是默认行为。`--open` 与 `--no-open` 一起传是用法错误（exit 2）。
 - 前台运行，Ctrl-C 退出；请求在单线程里逐个处理。「当前项目」= 启动时的 cwd，启动时探测一次。
 - `--exit-on-stdin-close`：给拉起 `crew serve` 的父进程（桌面外壳，§4.12）用。父进程持有 stdin 管道的写端、不写任何东西；父进程无论怎么结束，写端都会被关闭。读到 EOF 或读出错时 stderr 写一行原因，停止接收新请求，当前请求做完后 exit 0；当前请求 5 秒内没做完就直接 exit 0。默认不开（`/dev/null` 会立刻 EOF，所以必须是显式开关）。判断与线程在库里（`crew::serve::Server::stop_on_eof`）。
 
@@ -406,7 +408,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；业务判断在库里，hc 调用在 `src/hc/`。
 
-验收：`tests/serve_api.rs`、`tests/web_bundle.rs`；单元测试在 `src/serve/`（guard、token、stdin EOF）。
+验收：`tests/serve_api.rs`、`tests/web_bundle.rs`、`tests/cli_serve.rs`（浏览器开关：默认不打开、`--open` 的完整 argv、`--open --no-open` exit 2、help 仍列 `--no-open`）；单元测试在 `src/serve/`（guard、token、stdin EOF）。
 
 ### 4.7 S2：`crew serve` 写入
 

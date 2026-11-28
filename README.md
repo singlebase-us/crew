@@ -104,11 +104,13 @@ crew mem reviewer list
 ## Web page and team flow
 
 > [!TIP]
-> **Just ask your agent:** *"open the crew web page."*
+> **Start with the desktop app:** open **crew** from the Start menu or your applications menu. `crew serve` is its backend; opening the page in a browser yourself is only for debugging.
 
 ```bash
-crew serve               # prints http://127.0.0.1:7878/?token=… with a token and opens the browser
+crew serve               # the desktop app's backend; prints http://127.0.0.1:7878/?token=… with a token, no browser is opened
 ```
+
+- **The desktop app is the main entry point**: `crew serve` is its backend, and the page is only meant for the desktop shell's WebView; no browser is opened by default. Add `--open` to look at it in a browser yourself, which is a debugging use.
 
 - **Staff page**: profiles, memory and log can all be edited in place; hiring, archiving and data-directory problems are here too.
 - **Team flow**: by staff name, it draws who started whom, who is busy or idle, who sent a message to whom, and which tool was just called. It only reads the agent's session files and never takes body text.
@@ -132,7 +134,7 @@ crew serve               # prints http://127.0.0.1:7878/?token=… with a token 
 | `crew agents` | supported agents, whether each was found here, and what each can do |
 | `crew lint` | check the data directory |
 | `crew mcp` | serve stdio MCP as a staff member; registered automatically on start, so you never run it by hand |
-| `crew serve` | the local web page; `--port` changes the port, `--no-open` does not open the browser |
+| `crew serve` | the desktop app's local web page; `--port` changes the port, no browser is opened by default (`--open` opens one, for debugging) |
 
 For all arguments, see `crew <command> --help`. List and view commands all support `--json`. Exit codes: `0` success, `1` validation failure or refusal, `2` usage error, `3` an external command failed.
 
