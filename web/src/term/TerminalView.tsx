@@ -1,31 +1,59 @@
-// 终端查看页（PLAN §4.23 M1）：把 `/api/terminals/<addr>/ws` 推来的字节写进 xterm。
+// 终端查看页（PLAN §4.23）：把 `/api/terminals/<addr>/ws` 推来的字节写进 xterm。
 //
-// 只读：xterm 关掉了输入（`disableStdin`），WS 上也不发任何帧（M2 才做接管）。
-// 画面尺寸由 hc 说了算（`observe: true` 时它忽略请求的 cols/rows），所以这里不改终端的
-// cols/rows，只用 FitAddon 量出面板能放多少格，必要时整体缩小显示。
+// 面板多大终端就多大：FitAddon 量出面板能放多少行列，终端本地排成这个尺寸，并把它告诉服务端
+// （握手时放在地址里，之后每次变化发一条尺寸消息），hc 那边的终端跟着排版。不做 CSS 缩放，
+// 字号不随面板变。
+//
+// 仍然不接输入：xterm 关掉了输入（`disableStdin`），WS 上只发尺寸消息，服务端别的也不认
+// （M2 才做接管）。
 //
 // 实时画面断掉之后退回到 M0 的快照（`/api/terminals/<addr>/screen`），免得只剩一块空屏。
 
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { type ITheme, Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import { api } from "../api/endpoints";
 import { useT } from "../i18n/I18nProvider";
 import { FailureText } from "../widgets/Failure";
 import { patchStyleNonce } from "./noncePatch";
-import { parseSize, type Size } from "./size";
+import { clampSize, parseSize, sameSize, type Size, sizeMessage, streamPath } from "./size";
+import { type BatchTimers, WriteBatcher } from "./writeBatch";
 import "@xterm/xterm/css/xterm.css";
 
-/** 面板放不下整块画面时等比缩小；放得下就按原尺寸显示（不改终端的行列数）。 */
-function applyScale(host: HTMLElement, fit: FitAddon, size: Size | null): void {
-  if (size === null) {
-    host.style.transform = "";
-    return;
-  }
-  const panel = fit.proposeDimensions();
-  const scale = panel === undefined ? 1 : Math.min(1, panel.cols / size.cols, panel.rows / size.rows);
-  host.style.transform = scale < 1 ? `scale(${scale})` : "";
+// 写实际的字体名：WebGL 渲染器把字形画进画布，读不了 `var(--mono)` 这种 CSS 变量。
+const FONT_FAMILY = "'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace";
+const FONT_SIZE = 13;
+// attach 不带历史（`history: 0`），这里留的是打开页面之后滚出屏幕的内容。
+const SCROLLBACK = 5000;
+// 拖动面板边框时等它停下来再排版：每发一次尺寸，终端里的程序就要整屏重排一次。
+const REFIT_DELAY_MS = 80;
+// 终端里的程序按深色背景配色，所以亮色主题下这块也保持深色；底色取暗色主题的 `--bg`，
+// 画布周围不满一格的余量用同一个颜色填上。
+const THEME: ITheme = {
+  background: "#0B0C0E",
+  foreground: "#E7E9EC",
+  cursor: "#E7E9EC",
+  cursorAccent: "#0B0C0E",
+  selectionBackground: "#2E3238",
+};
+
+const timers: BatchTimers = {
+  frame(callback) {
+    const id = requestAnimationFrame(callback);
+    return () => cancelAnimationFrame(id);
+  },
+  timeout(callback, ms) {
+    const id = window.setTimeout(callback, ms);
+    return () => window.clearTimeout(id);
+  },
+};
+
+function atBottom(terminal: Terminal): boolean {
+  const buffer = terminal.buffer.active;
+  return buffer.viewportY >= buffer.baseY;
 }
 
 export interface TerminalViewProps {
@@ -37,12 +65,14 @@ export interface TerminalViewProps {
 
 export function TerminalView({ address, label, onClose }: TerminalViewProps) {
   const t = useT();
-  const stageRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const [state, setState] = useState<"connecting" | "live" | "idle">("connecting");
   const [snapshot, setSnapshot] = useState(false);
   const [failure, setFailure] = useState<Deferred | null>(null);
+  // 给验证用的把手（`data-renderer` / `data-cols` / `data-rows`）：WebGL 渲染时 DOM 里没有逐行的元素可数。
+  const [renderer, setRenderer] = useState<"webgl" | "dom" | null>(null);
+  const [grid, setGrid] = useState<Size | null>(null);
 
   // 实时画面断掉之后取一次快照，写进同一个终端（替换掉残留画面）。
   const showSnapshot = useCallback(
@@ -51,9 +81,13 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
         (reply) => {
           const terminal = terminalRef.current;
           if (signal.aborted || terminal === null) return;
-          terminal.reset();
-          terminal.write(reply.data.text.replace(/\r?\n/g, "\r\n"));
-          setSnapshot(true);
+          // 排在还没解析完的实时字节后面再清屏，否则它们会落在快照上。
+          terminal.write("", () => {
+            if (signal.aborted || terminalRef.current !== terminal) return;
+            terminal.reset();
+            terminal.write(reply.data.text.replace(/\r?\n/g, "\r\n"));
+            setSnapshot(true);
+          });
         },
         (err: unknown) => {
           if (signal.aborted) return;
@@ -69,54 +103,133 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
     if (host === null) return;
     const restore = patchStyleNonce();
     const terminal = new Terminal({
+      // `unicode.activeVersion` 是 proposed API，字素簇插件要用。
+      allowProposedApi: true,
       convertEol: true,
       cursorBlink: false,
       disableStdin: true,
-      // 只读画面：不留滚动历史，行数就等于终端行数。
-      scrollback: 0,
-      fontFamily: "var(--mono)",
-      fontSize: 13,
+      scrollback: SCROLLBACK,
+      fontFamily: FONT_FAMILY,
+      fontSize: FONT_SIZE,
+      theme: THEME,
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
+    // 按 Unicode 15 的字素簇算宽度（插件加载时自己切到 `15-graphemes`）：中文、emoji 占的格数
+    // 和终端里的程序算的一致。
+    terminal.loadAddon(new UnicodeGraphemesAddon());
     terminal.open(host);
     terminalRef.current = terminal;
-    let size: Size | null = null;
-    const rescale = () => applyScale(host, fit, size);
-    rescale();
-    window.addEventListener("resize", rescale);
+    const resized = terminal.onResize(({ cols, rows }) => setGrid({ cols, rows }));
+    setGrid({ cols: terminal.cols, rows: terminal.rows });
 
+    // WebGL 要等 `open()` 之后（要有挂在文档里的元素）。拿不到上下文会抛出来，上下文丢了会通知：
+    // 两种情况都留给 xterm 自带的 DOM 渲染。
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        webgl.dispose();
+        setRenderer("dom");
+      });
+      terminal.loadAddon(webgl);
+      setRenderer("webgl");
+    } catch {
+      setRenderer("dom");
+    }
+
+    const batcher = new WriteBatcher((data) => terminal.write(data), timers);
     const abort = new AbortController();
     let closed = false;
-    const socket = new WebSocket(`ws://${location.host}/api/terminals/${address}/ws`);
-    socket.binaryType = "arraybuffer";
-    socket.addEventListener("open", () => {
-      if (!closed) setState("live");
-    });
-    socket.addEventListener("message", (event: MessageEvent<ArrayBuffer | string>) => {
-      if (closed) return;
-      if (typeof event.data === "string") {
-        const next = parseSize(event.data);
-        if (next !== null) {
-          size = next;
-          terminal.resize(next.cols, next.rows);
-          rescale();
+    let socket: WebSocket | null = null;
+    // 最近一次告诉服务端的尺寸；一样的不重发。
+    let sent: Size | null = null;
+
+    const apply = (size: Size) => {
+      if (terminal.cols === size.cols && terminal.rows === size.rows) return;
+      const pinned = atBottom(terminal);
+      terminal.resize(size.cols, size.rows);
+      if (pinned) terminal.scrollToBottom();
+    };
+
+    const report = (size: Size, again: boolean) => {
+      if (socket === null || socket.readyState !== WebSocket.OPEN) return;
+      if (!again && sameSize(sent, size)) return;
+      socket.send(sizeMessage(size));
+      sent = size;
+    };
+
+    const connect = (size: Size) => {
+      const opened = new WebSocket(`ws://${location.host}${streamPath(address, size)}`);
+      opened.binaryType = "arraybuffer";
+      socket = opened;
+      sent = size;
+      opened.addEventListener("open", () => {
+        if (closed) return;
+        setState("live");
+        // 握手期间面板可能又变了。
+        refit(false);
+      });
+      opened.addEventListener("message", (event: MessageEvent<ArrayBuffer | string>) => {
+        if (closed) return;
+        if (typeof event.data === "string") {
+          // 第一帧是 hc 实际给的尺寸：正常就是握手时要的那个，不一样时以它为准。
+          const actual = parseSize(event.data);
+          if (actual !== null && !sameSize(actual, sent)) apply(actual);
+          return;
         }
-        return;
-      }
-      terminal.write(new Uint8Array(event.data));
-    });
-    socket.addEventListener("close", () => {
+        batcher.push(new Uint8Array(event.data));
+      });
+      opened.addEventListener("close", () => {
+        if (closed) return;
+        setState("idle");
+        batcher.flush();
+        showSnapshot(abort.signal);
+      });
+    };
+
+    // 量面板 → 本地排版 → 告诉服务端。`again`：尺寸没变也再说一遍（见下面的 `reclaim`）。
+    const refit = (again: boolean) => {
       if (closed) return;
-      setState("idle");
-      showSnapshot(abort.signal);
+      const size = clampSize(fit.proposeDimensions());
+      // 面板还没排版（隐藏、宽高为 0）时量不出数，等 ResizeObserver 再叫。
+      if (size === null) return;
+      apply(size);
+      if (socket === null) connect(size);
+      else report(size, again);
+    };
+
+    let frame = requestAnimationFrame(() => refit(false));
+    let delay: number | undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(delay);
+      delay = window.setTimeout(() => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => refit(false));
+      }, REFIT_DELAY_MS);
     });
+    observer.observe(host);
+
+    // 同一个终端别人也在看时（herdr 窗口、另一个标签页），最后发尺寸的说了算，而且 hc 不通知
+    // 其它观看者。回到这一页时把自己的尺寸再说一遍，画面才和这里的行列对得上。
+    const reclaim = () => {
+      if (document.visibilityState !== "visible") return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => refit(true));
+    };
+    window.addEventListener("focus", reclaim);
+    document.addEventListener("visibilitychange", reclaim);
 
     return () => {
       closed = true;
       abort.abort();
-      socket.close();
-      window.removeEventListener("resize", rescale);
+      cancelAnimationFrame(frame);
+      window.clearTimeout(delay);
+      observer.disconnect();
+      window.removeEventListener("focus", reclaim);
+      document.removeEventListener("visibilitychange", reclaim);
+      socket?.close();
+      batcher.dispose();
+      resized.dispose();
       terminalRef.current = null;
       terminal.dispose();
       restore();
@@ -143,8 +256,14 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
           <FailureText failure={failure} />
         </div>
       )}
-      <div className="term-stage" ref={stageRef}>
-        <div className="term-host" ref={hostRef} />
+      <div className="term-stage" style={{ background: THEME.background }}>
+        <div
+          className="term-host"
+          ref={hostRef}
+          data-renderer={renderer ?? undefined}
+          data-cols={grid?.cols}
+          data-rows={grid?.rows}
+        />
       </div>
     </div>
   );

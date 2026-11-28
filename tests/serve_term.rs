@@ -9,7 +9,7 @@ use common::Sandbox;
 use common::serve::Serve;
 use std::io::{BufWriter, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// RFC 6455 §1.3 的示例 key 与它对应的 Accept。
 const RFC_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
@@ -170,13 +170,11 @@ fn stream_handshakes_and_forwards_the_screen() {
     sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
     sb.set_env("FAKE_HC_SCREEN2", "second\r\n");
     let serve = Serve::start(&sb);
-    let mut ws = handshake(&serve, "/api/terminals/t1/ws");
-    // 先是一帧文本：hc 报的终端尺寸（请求的是 120x30，observe 用的是终端自己的 80x24）。
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    // 先是一帧文本：hc 报的终端尺寸，就是握手时面板要的那个。
     let (opcode, size) = ws.read_frame();
     assert_eq!(opcode, 0x1, "第一帧应是文本帧");
-    let size: serde_json::Value = serde_json::from_slice(&size).expect("尺寸是 JSON");
-    assert_eq!(size["cols"], 80, "{size}");
-    assert_eq!(size["rows"], 24, "{size}");
+    assert_eq!(String::from_utf8_lossy(&size), r#"{"cols":132,"rows":43}"#);
     // 然后是屏幕字节。
     let (opcode, screen) = ws.read_frame();
     assert_eq!(opcode, 0x2, "屏幕数据应是二进制帧");
@@ -185,6 +183,164 @@ fn stream_handshakes_and_forwards_the_screen() {
     let (opcode, second) = ws.read_frame();
     assert_eq!(opcode, 0x2);
     assert_eq!(second, b"second\r\n");
+}
+
+#[test]
+fn stream_attaches_at_the_panel_size_without_observe_and_closes_the_channel() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    ws.send(0x8, &1000_u16.to_be_bytes());
+    // 假 hc 在 `connect` 结束时才落日志：等到它出现，就说明关页面之后 hc 那头也收了尾。
+    let call = wait_for_connect_call(&sb);
+    let attach: serde_json::Value = serde_json::from_str(&call[2]).expect("attach 请求是 JSON");
+    assert_eq!(
+        attach,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "terminal.attach",
+            "params": {
+                "terminal": "t1",
+                "cols": 132,
+                "rows": 43,
+                "observe": false,
+                "history": 0,
+                "resize_notifications": false,
+            },
+        })
+    );
+    assert_eq!(
+        call.last().map(String::as_str),
+        Some("close"),
+        "关页面要在通道上发 CLOSE，终端才回到其它 viewer 的尺寸：{call:?}"
+    );
+}
+
+#[test]
+fn stream_turns_a_size_message_into_a_resize_frame() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    ws.send(0x1, br#"{"cols":100,"rows":30}"#);
+    // 假 hc 把收到的 RESIZE 整帧按十六进制回在通道上：通道 1、kind 3、长度 4、cols 100、rows 30（小端）。
+    let (opcode, echoed) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(
+        String::from_utf8_lossy(&echoed),
+        "resize 01000000030400000064001e00\r\n"
+    );
+}
+
+#[test]
+fn stream_drops_out_of_range_sizes_and_frames_that_are_not_sizes() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    // 越界尺寸、按键形状的文本、二进制帧：都不该到 hc。
+    ws.send(0x1, br#"{"cols":19,"rows":30}"#);
+    ws.send(0x1, br#"{"cols":100,"rows":301}"#);
+    ws.send(0x1, br#"{"input":"ls\r"}"#);
+    ws.send(0x1, b"ls\r");
+    ws.send(0x2, b"ls\r");
+    // 帧是按序处理的：后面这条合法尺寸的回声先到，就说明前面几帧都被丢了。
+    ws.send(0x1, br#"{"cols":90,"rows":25}"#);
+    let (_, echoed) = ws.read_frame();
+    assert_eq!(
+        String::from_utf8_lossy(&echoed),
+        "resize 0100000003040000005a001900\r\n"
+    );
+    ws.send(0x8, &1000_u16.to_be_bytes());
+    let call = wait_for_connect_call(&sb);
+    // hello、attach 之后，hc 只收到那一条合法尺寸、它的回声的流控回执、和收尾的 CLOSE。
+    assert_eq!(
+        call[3..],
+        ["resize 0100000003040000005a001900", "credit len=4", "close"],
+        "{call:?}"
+    );
+}
+
+#[test]
+fn stream_without_a_size_or_with_one_out_of_range_is_a_400() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    for (path, error) in [
+        (
+            "/api/terminals/t1/ws",
+            "the terminal stream needs cols and rows in the query string",
+        ),
+        (
+            "/api/terminals/t1/ws?cols=132",
+            "the terminal stream needs cols and rows in the query string",
+        ),
+        (
+            "/api/terminals/t1/ws?cols=19&rows=43",
+            "terminal size 19x43 is out of range",
+        ),
+        (
+            "/api/terminals/t1/ws?cols=132&rows=301",
+            "terminal size 132x301 is out of range",
+        ),
+    ] {
+        let res = upgrade_request(&serve, path);
+        res.assert_rejected(400);
+        assert_eq!(res.json()["error"], error, "{path}");
+    }
+    assert!(
+        !sb.hc_log().exists(),
+        "尺寸不对时不该去 attach：{:?}",
+        std::fs::read_to_string(sb.hc_log())
+    );
+}
+
+/// 一次完整握手形状的请求（同源、带 cookie），用来看握手被拒时的 HTTP 回复。
+fn upgrade_request(serve: &Serve, path: &str) -> common::serve::Response {
+    let host = serve.host();
+    let origin = format!("http://{host}");
+    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
+    serve.request(
+        "GET",
+        path,
+        &[
+            ("Host", &host),
+            ("Origin", &origin),
+            ("Cookie", &cookie),
+            ("Upgrade", "websocket"),
+            ("Connection", "Upgrade"),
+            ("Sec-WebSocket-Key", RFC_KEY),
+            ("Sec-WebSocket-Version", "13"),
+        ],
+    )
+}
+
+/// 假 hc 的 `connect` 调用记录（argv 之后是每条请求与通道上的记号）；最多等 10 秒。
+fn wait_for_connect_call(sb: &Sandbox) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let raw = std::fs::read(sb.hc_log()).unwrap_or_default();
+        let parts: Vec<String> = raw
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .collect();
+        let call = parts
+            .split(|part| part == "__CALL__")
+            .find(|call| call.first().map(String::as_str) == Some("connect"));
+        if let Some(call) = call {
+            return call.to_vec();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "假 hc 的 connect 没有结束：{parts:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// 打开一条 WS 连接，校验 101 与 `Sec-WebSocket-Accept`。
@@ -230,13 +386,36 @@ fn handshake(serve: &Serve, path: &str) -> Ws {
     }
 }
 
-/// 只读的 WS 客户端：服务端帧不加掩码，按 RFC 6455 §5.2 解。
+/// 最小的 WS 客户端：服务端帧不加掩码，按 RFC 6455 §5.2 解；自己发的帧加掩码。
 struct Ws {
     stream: BufWriter<TcpStream>,
 }
 
 impl Ws {
+    /// 下一帧数据或关闭帧。服务端的 ping 像浏览器那样原样回 pong，不交给调用方。
     fn read_frame(&mut self) -> (u8, Vec<u8>) {
+        loop {
+            let (opcode, payload) = self.read_any_frame();
+            if opcode != 0x9 {
+                return (opcode, payload);
+            }
+            self.send(0xA, &payload);
+        }
+    }
+
+    /// 发一帧不分片的客户端帧（payload 不超过 125 字节）。
+    fn send(&mut self, opcode: u8, payload: &[u8]) {
+        let mask = [0x37, 0xfa, 0x21, 0x3d];
+        let len = u8::try_from(payload.len()).expect("测试帧都是短帧");
+        assert!(len <= 125, "测试帧都是短帧");
+        let mut frame = vec![0x80 | opcode, 0x80 | len];
+        frame.extend_from_slice(&mask);
+        frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        self.stream.write_all(&frame).expect("写 WS 帧");
+        self.stream.flush().expect("写 WS 帧");
+    }
+
+    fn read_any_frame(&mut self) -> (u8, Vec<u8>) {
         let mut header = [0_u8; 2];
         self.read_exact(&mut header);
         let opcode = header[0] & 0x0f;

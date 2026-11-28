@@ -19,7 +19,7 @@ use invoke::{
     set_labels_with,
 };
 pub use read::Screen;
-pub use stream::{Attached, TermReader, TermWriter};
+pub use stream::{Attached, TermReader, TermSize, TermWriter};
 
 use crate::error::Result;
 use crate::infra::home::{CrewHome, StaffName};
@@ -226,10 +226,10 @@ pub fn screen(address: &str) -> Result<Screen> {
     read::screen_with(&program(), address, &[])
 }
 
-/// 终端的实时只读画面（DESIGN 第 12 条 M1）：`observe: true` 的 `terminal.attach`，
-/// 返回读、写两端和终端实际尺寸。改尺寸/接管输入是 M2，不在这里。
-pub fn attach(address: &str, cols: u16, rows: u16) -> Result<Attached> {
-    stream::attach_with(&program(), address, cols, rows, &[])
+/// 终端的实时画面（DESIGN 第 12 条 M1）：`observe: false` 的 `terminal.attach`，终端按 `size` 重排；
+/// 返回读、写两端和 hc 回复的尺寸。写端只能发流控回执、尺寸和关闭，接管输入是 M2，不在这里。
+pub fn attach(address: &str, size: TermSize) -> Result<Attached> {
+    stream::attach_with(&program(), address, size, &[])
 }
 
 /// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
