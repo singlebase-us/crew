@@ -3,7 +3,7 @@
 // 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`），
 // 刷新和后退都还成立。每个页面自己的状态留在页面组件里。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import type { Deferred } from "./api/client";
 import type {
@@ -17,6 +17,7 @@ import { type Route, useAsync, useInterval, useRoute } from "./hooks";
 import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
+import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { InstancesPane } from "./shell/Instances";
 import { TerminalView } from "./term/TerminalView";
 import { shownInstance, spokenName, staffOfInstanceName } from "./naming";
@@ -61,6 +62,8 @@ export function App() {
   const [lintOpen, setLintOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
+  // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
+  const [asideWidth, setAsideWidth] = useAsideWidth();
 
   const notify = useCallback((message: ToastMessage) => setToast(message), []);
   const closeToast = useCallback(() => setToast(null), []);
@@ -304,8 +307,11 @@ export function App() {
           <FailureInline failure={staff.error} />
         </div>
       ) : null}
-      <div className={asideOpen ? "app" : "app aside-hidden"}>
-        <aside hidden={!asideOpen}>
+      <div
+        className={asideOpen ? "app" : "app aside-hidden"}
+        style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
+      >
+        <aside id="aside" hidden={!asideOpen}>
           <InstancesPane
             instances={instances}
             error={instancesError}
@@ -323,6 +329,7 @@ export function App() {
             onSelect={select}
           />
         </aside>
+        {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
         <main id="main">
           {route.kind === "staff" ? (
             <StaffPage

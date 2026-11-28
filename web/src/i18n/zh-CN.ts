@@ -280,6 +280,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Settings: interface language, theme, terminal, config.toml": "设置：界面语言、主题、终端、config.toml",
   "Hide the sidebar": "收起左栏",
   "Show the sidebar": "展开左栏",
+  "Sidebar width": "左栏宽度",
+  "Drag to resize the sidebar; double-click restores {width} px": "拖动调整左栏宽度；双击恢复 {width} px",
   "This page only reads; nothing here changes the crew data.": "这一页只读，不会改动 crew 的数据。",
   "Interface language": "界面语言",
   "Theme": "主题",
