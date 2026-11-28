@@ -126,13 +126,16 @@ enum Command {
     Revive(revive::ReviveArgs),
     /// Start a staff member in a new hc terminal
     Run(run::RunArgs),
-    /// Serve a web UI on 127.0.0.1 to view and edit staff and memory; hire and archive (prints the URL with its token)
+    /// Serve the web UI that the desktop app embeds on 127.0.0.1 to view and edit staff and memory; hire and archive (prints the URL with its token)
     Serve {
         /// Port to listen on; 0 lets the system pick one
         #[arg(long, default_value_t = 7878)]
         port: u16,
-        /// Do not try to open a browser
+        /// Open the web UI in the default browser (for debugging; the desktop app is the normal entry point)
         #[arg(long)]
+        open: bool,
+        /// Kept for compatibility; a browser is not opened by default any more
+        #[arg(long, conflicts_with = "open")]
         no_open: bool,
         /// Exit (code 0) when stdin reaches EOF; for a parent that holds a stdin pipe, so crew serve ends even if the parent is killed
         #[arg(long)]
@@ -159,12 +162,13 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         }
         Command::Serve {
             port,
-            no_open,
+            open,
+            no_open: _,
             exit_on_stdin_close,
         } => {
             // 网页能以「人」的身份写全部数据，员工会话里不能起。
             session::check_write("serve")?;
-            serve::run(port, no_open, exit_on_stdin_close)
+            serve::run(port, open, exit_on_stdin_close)
         }
         Command::Hire {
             name,

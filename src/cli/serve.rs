@@ -1,4 +1,5 @@
 //! `crew serve`：起本机网页（查看与编辑员工、记忆，招聘、归档）。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
+//! 网页只给桌面外壳用（DESIGN 第 25 条），默认不打开浏览器；`--open` 只为开发和验证时手动看页面。
 
 use crew::infra::home::CrewHome;
 use crew::infra::project::Project;
@@ -6,7 +7,7 @@ use crew::serve::{Server, open};
 use std::io::Write;
 use std::path::Path;
 
-pub fn run(port: u16, no_open: bool, exit_on_stdin_close: bool) -> crew::Result<()> {
+pub fn run(port: u16, open_browser: bool, exit_on_stdin_close: bool) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
     let cwd = std::env::current_dir().map_err(|e| {
         crew::Error::io(
@@ -37,7 +38,7 @@ pub fn run(port: u16, no_open: bool, exit_on_stdin_close: bool) -> crew::Result<
         server.port(),
         cwd.display()
     );
-    if !no_open {
+    if open_browser {
         open::spawn(url);
     }
     server.run();
