@@ -119,6 +119,22 @@ export class WriteBatcher {
   }
 }
 
+// RIS：整个终端复位（画面、回滚区、模式），等于一个新建的终端，但不重建 xterm。
+export const RESET = "\x1bc";
+const encoder = new TextEncoder();
+// 清屏和新画面放进同一段同步输出（xterm 6 支持 `?2026`）：中间那一帧不会被画出来。
+const REPLACE_BEGIN = encoder.encode(`${RESET}\x1b[?2026h`);
+const REPLACE_END = encoder.encode("\x1b[?2026l");
+
+/** 换到另一个终端后，新连接的第一批字节：复位终端再画，整段一次写入（PLAN §4.23 第 11 条）。 */
+export function replacing(data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(REPLACE_BEGIN.length + data.length + REPLACE_END.length);
+  out.set(REPLACE_BEGIN, 0);
+  out.set(data, REPLACE_BEGIN.length);
+  out.set(REPLACE_END, REPLACE_BEGIN.length + data.length);
+  return out;
+}
+
 function concat(chunks: Uint8Array[], total: number): Uint8Array {
   const [only] = chunks;
   if (only !== undefined && chunks.length === 1) return only;

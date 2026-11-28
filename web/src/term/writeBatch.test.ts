@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type BatchTimers, MAX_PENDING_BYTES, SYNC_HOLD_MS, WriteBatcher } from "./writeBatch.ts";
+import { type BatchTimers, MAX_PENDING_BYTES, replacing, SYNC_HOLD_MS, WriteBatcher } from "./writeBatch.ts";
 
 /** 假定时器：手动触发，记下还挂着几个。 */
 class Clock implements BatchTimers {
@@ -131,4 +131,14 @@ test("dispose drops pending bytes, cancels the timers and ignores later chunks",
   batcher.flush();
   clock.nextFrame();
   assert.deepEqual(written, []);
+});
+
+test("replacing wraps the first bytes of a new terminal in a reset and one synchronized update", () => {
+  const out = replacing(new TextEncoder().encode("hi"));
+  assert.deepEqual(Array.from(out), [
+    0x1b, 0x63, // RIS
+    0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x68, // ESC[?2026h
+    0x68, 0x69, // hi
+    0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x6c, // ESC[?2026l
+  ]);
 });
