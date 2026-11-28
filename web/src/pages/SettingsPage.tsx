@@ -1,4 +1,4 @@
-// 设置页（路由 `#settings`）：界面语言、主题、config.toml（只读）。
+// 设置页（路由 `#settings`）：界面语言、主题、运行位置（只在桌面 app 里）、config.toml（只读）。
 //
 // 只读页：一个写请求都不发。config.toml 由 `GET /api/config` 给，`env` / `headers`
 // 只有键名（服务端已打码，见 `src/config/view.rs`）；这里也绝不拼出它们的值。
@@ -12,6 +12,7 @@ import { useAsync } from "../hooks";
 import { useI18n } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
 import { FailureText } from "../widgets/Failure";
+import { RunLocationSection } from "./RunLocationSection";
 
 export interface SettingsPageProps {
   theme: Theme;
@@ -86,6 +87,7 @@ export function SettingsPage({ theme, onTheme, onBack }: SettingsPageProps) {
             </label>
           </div>
         </section>
+        <RunLocationSection />
         <section className="setting">
           <h2>{t("config.toml")}</h2>
           {config.error !== null ? <FailureText failure={config.error} /> : null}

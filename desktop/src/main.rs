@@ -7,6 +7,7 @@
 
 mod child;
 mod launch;
+mod page;
 mod tray;
 
 use std::path::{Path, PathBuf};
@@ -61,7 +62,6 @@ struct Shell {
 /// The tray's menu items, in menu order.
 struct TrayItems {
     open: MenuItem<tauri::Wry>,
-    choose: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -80,13 +80,9 @@ impl Tray {
     /// Shows `lang`'s texts (English when the table lacks it).
     fn show(&mut self, lang: &str) {
         self.lang = Some(lang.to_string());
-        let TrayTexts { open, choose, quit } = tray::pick(&self.texts, Some(lang));
+        let TrayTexts { open, quit } = tray::pick(&self.texts, Some(lang));
         if let Some(items) = &self.items {
-            for (item, text) in [
-                (&items.open, open),
-                (&items.choose, choose),
-                (&items.quit, quit),
-            ] {
+            for (item, text) in [(&items.open, open), (&items.quit, quit)] {
                 if let Err(e) = item.set_text(tray::menu_label(&text)) {
                     eprintln!(
                         "crew-desktop: cannot change the tray menu text: {e}\nhint: the tray keeps its previous language until the next page load"
@@ -105,7 +101,7 @@ struct Inner {
     error: Option<Problem>,
     running: Option<Running>,
     /// A start from the saved choice whose crew window is not open yet; the
-    /// tray's 「切换运行位置」 clears it to cancel that start.
+    /// chooser shows its progress instead of the form while it is set.
     starting: Option<(u64, Location)>,
 }
 
@@ -433,14 +429,9 @@ fn start_blocking(
             .windows
             .lock()
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
-        if auto.is_some_and(|a| !shell.is_starting(a)) {
-            // The tray's 「切换运行位置」 cancelled this start.
-            shell.stop();
-            return Ok(());
-        }
         // Ended only once the window is open, so a failure still reaches
         // `start_saved`'s error path.
-        open_crew_window(app, url, &title)
+        open_crew_window(app, url, &title, &location)
             .inspect(|()| auto.into_iter().for_each(|a| _ = shell.finish_start(a)))
     };
     opened.inspect_err(|_| shell.stop())?;
@@ -456,14 +447,32 @@ fn start_blocking(
 /// so the cookie would be withheld and the page would answer 401. A first
 /// load has no initiator. It also keeps the remote page in a window that no
 /// capability mentions.
-fn open_crew_window(app: &AppHandle, url: Url, title: &str) -> Result<(), Problem> {
+///
+/// The page learns `location` and the switch address from [`page::script`],
+/// and switches by navigating there ([`page::is_switch`]); see `page`.
+fn open_crew_window(
+    app: &AppHandle,
+    url: Url,
+    title: &str,
+    location: &Location,
+) -> Result<(), Problem> {
     if let Some(old) = app.get_webview_window(CREW) {
         let _ = old.destroy();
     }
     // The page changes its title whenever it switches language, so a title
     // change or a finished load is the cue to re-read `crew-lang`.
     let restored = AtomicBool::new(false);
+    let script = page::script(location, &url);
+    let (handle, origin) = (app.clone(), url.clone());
     let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::External(url))
+        .initialization_script(script)
+        .on_navigation(move |target| {
+            if !page::is_switch(target, &origin) {
+                return true;
+            }
+            switch_location(&handle);
+            false
+        })
         .title(title)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
@@ -574,11 +583,26 @@ fn restore_page_lang(window: &WebviewWindow, shell: &Shell, origin: &Url) {
     }
 }
 
+/// The settings page's 「Switch location…」: stops crew serve and shows the
+/// chooser's form. On its own thread under `windows`: it is called from the
+/// crew window's navigation handler, and it destroys that window.
+fn switch_location(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let shell = app.state::<Shell>();
+        let Ok(_windows) = shell.windows.lock() else {
+            return;
+        };
+        shell.stop();
+        show_chooser(&app, true);
+    });
+}
+
 /// Brings back the local chooser window (and closes the crew window).
 fn show_chooser(app: &AppHandle, choose: bool) {
     let window = match app.get_webview_window(MAIN) {
-        // `choose` needs the form: an open chooser may be showing only the
-        // progress of a start the tray just cancelled.
+        // `choose` needs the form: an open chooser may still be showing the
+        // progress of an earlier start.
         Some(w) if choose => {
             if let Ok(mut url) = w.url() {
                 url.set_query(Some("choose=1"));
@@ -681,15 +705,15 @@ fn watch(app: AppHandle, id: u64) {
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     // Built-in English until the chooser page sends its translations (Q12).
-    let TrayTexts { open, choose, quit } = TrayTexts::english();
+    // The run location is switched from the web page's settings, not here
+    // (PLAN §4.12).
+    let TrayTexts { open, quit } = TrayTexts::english();
     let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
-    let choose = MenuItem::with_id(app, "choose", choose, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &choose, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
     if let Ok(mut t) = app.state::<Shell>().tray.lock() {
         t.items = Some(TrayItems {
             open: open.clone(),
-            choose: choose.clone(),
             quit: quit.clone(),
         });
     }
@@ -711,14 +735,6 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => reopen_window(app),
-            "choose" => {
-                let shell = app.state::<Shell>();
-                if let Ok(mut inner) = shell.inner.lock() {
-                    inner.starting = None;
-                }
-                shell.stop();
-                show_chooser(app, true);
-            }
             "quit" => app.exit(0),
             _ => {}
         });

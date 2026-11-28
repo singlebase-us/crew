@@ -33,6 +33,5 @@ export const ZH_CN: Readonly<Record<string, string>> = {
 
   // 托盘（经 set_tray_texts 交给外壳）
   "Open window": "打开窗口",
-  "Switch location": "切换运行位置",
   "Quit": "退出",
 };
