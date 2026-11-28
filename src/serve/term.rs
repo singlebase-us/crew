@@ -1,11 +1,18 @@
 //! 终端查看（DESIGN 第 12 条）：M0 只读快照 `GET /api/terminals/<addr>/screen`，
 //! M1 实时画面 `GET /api/terminals/<addr>/ws?cols=&rows=`（WebSocket：服务端把 hc 的字节搬给
-//! 浏览器，浏览器只能回尺寸）。
+//! 浏览器，浏览器回尺寸），M2 在同一条连接上接管输入。
 //!
 //! 两条路都先过 [`guard`](super::guard)：`Host` 白名单、`Origin` 同源、token 只认 cookie
 //! （WS 的地址里不放 token，避免留在日志和历史的 URL 里）。
 //!
-//! 接管输入（M2）不实现，挂载点写在 [`poll_client`] 的注释里。
+//! 客户端→服务端只有三种帧，别的一律丢弃：
+//! - 文本 `{"cols":<n>,"rows":<n>}`：面板尺寸，转成 hc 的 RESIZE 帧；
+//! - 文本 `{"claim":true}` / `{"claim":false}`：接管 / 释放输入，服务端回 `{"claimed":<bool>}`；
+//! - 二进制：用户敲的字节，**只在本连接接管期间**转成通道上的 DATA 帧。
+//!
+//! 接管不另发票据：能走到这条连接已经过了 cookie + 同源 Origin，和一个写请求同等；
+//! 再加一次性票据只是把同一份身份转一道手。默认只看，输入要用户点「接管输入」；
+//! 连接断了（关页面、离开终端页、网络断）接管就随之结束。
 
 use super::guard::{RequestMeta, Via};
 use super::reply::{Reply, rejected};
@@ -19,6 +26,11 @@ use std::time::{Duration, Instant};
 /// 每隔这么久问一次客户端有没有话说（见 [`poll_client`]）。尺寸变化最多晚这么久生效，
 /// 浏览器关掉标签页也在这么久之内发现。
 const POLL_EVERY: Duration = Duration::from_millis(100);
+/// 接管输入期间的问询间隔：按键最多晚这么久到终端（本机一次 ping/pong 不到 1 ms），
+/// 低于一帧画面，打字时感觉不到。
+const POLL_CLAIMED: Duration = Duration::from_millis(15);
+/// Ctrl+\：herdr 窗口里 `hc attach` 的「离开」键；发进终端会变成 SIGQUIT，网页里不转发。
+const DETACH_KEY: u8 = 0x1c;
 
 /// `/api/terminals/<address>/<sub>` 的子路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,17 +191,53 @@ fn initial_size(query: &str) -> crate::error::Result<hc::TermSize> {
     }
 }
 
-/// 尺寸消息：文本帧 `{"cols":<n>,"rows":<n>}`，只有这两个键、都是范围内的整数。
-/// 别的一律不是尺寸消息（`None`），调用方丢弃。
-fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
+/// 客户端的控制消息（文本帧）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    /// `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
+    Size(hc::TermSize),
+    /// `{"claim":true}` / `{"claim":false}`：只有这一个键、值是布尔。
+    Claim(bool),
+}
+
+/// 别的一律不是控制消息（`None`），调用方丢弃。
+fn parse_control(payload: &[u8]) -> Option<Control> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     let object = value.as_object()?;
-    if object.len() != 2 {
-        return None;
+    match object.len() {
+        1 => object.get("claim")?.as_bool().map(Control::Claim),
+        2 => {
+            let cols = object.get("cols")?.as_u64()?;
+            let rows = object.get("rows")?.as_u64()?;
+            hc::TermSize::new(cols, rows).ok().map(Control::Size)
+        }
+        _ => None,
     }
-    let cols = object.get("cols")?.as_u64()?;
-    let rows = object.get("rows")?.as_u64()?;
-    hc::TermSize::new(cols, rows).ok()
+}
+
+/// 网页敲的字节里去掉 [`DETACH_KEY`]；前端也不发它，这里再挡一道，不靠页面自觉。
+fn input_bytes(payload: &[u8]) -> Vec<u8> {
+    payload
+        .iter()
+        .copied()
+        .filter(|byte| *byte != DETACH_KEY)
+        .collect()
+}
+
+/// 问询时要转给 hc 的两件事；单测用假的实现记下来。
+trait Forward {
+    fn resize(&mut self, size: hc::TermSize) -> crate::error::Result<()>;
+    fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()>;
+}
+
+impl Forward for hc::TermWriter {
+    fn resize(&mut self, size: hc::TermSize) -> crate::error::Result<()> {
+        hc::TermWriter::resize(self, size)
+    }
+
+    fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()> {
+        hc::TermWriter::input(self, bytes)
+    }
 }
 
 /// 这一轮问询之后连接还在不在。
@@ -206,14 +254,14 @@ enum Client {
 /// 每次读定一个终点——浏览器收到 ping 一定回 pong（由网络栈回，页面在后台也回），而且按序排在
 /// 它此前发的帧后面，所以读到 pong 时客户端已发的尺寸消息都处理完了。
 ///
-/// 只认尺寸消息，其它帧（二进制、分片、客户端 ping、序号不对的 pong）一律丢弃。
-///
-/// M2 的挂载点：接管输入时在这里多认一种帧，转成通道上的 DATA 帧；那时问询间隔要缩短，
-/// 或者换成能拆流的服务器。本期不认任何输入帧。
+/// 认的帧见模块注释；其它帧（分片、客户端 ping、序号不对的 pong、没接管时的二进制）一律丢弃。
+/// 按键也走这一条读路，所以和尺寸、接管消息严格按客户端发出的顺序处理；接管期间把问询
+/// 间隔缩到 [`POLL_CLAIMED`]。
 fn poll_client<S: std::io::Read + Write + ?Sized>(
     socket: &mut S,
     sequence: u32,
-    mut resize: impl FnMut(hc::TermSize) -> crate::error::Result<()>,
+    claimed: &mut bool,
+    target: &mut impl Forward,
 ) -> Client {
     let token = sequence.to_be_bytes();
     let ping = super::ws::frame(super::ws::OPCODE_PING, &token);
@@ -231,10 +279,28 @@ fn poll_client<S: std::io::Read + Write + ?Sized>(
         match frame.opcode {
             super::ws::OPCODE_PONG if frame.payload == token => return Client::Alive,
             super::ws::OPCODE_CLOSE => return Client::Gone,
-            super::ws::OPCODE_TEXT if frame.fin => {
-                if let Some(size) = parse_size(&frame.payload)
-                    && resize(size).is_err()
-                {
+            super::ws::OPCODE_TEXT if frame.fin => match parse_control(&frame.payload) {
+                Some(Control::Size(size)) => {
+                    if target.resize(size).is_err() {
+                        return Client::Gone;
+                    }
+                }
+                Some(Control::Claim(claim)) => {
+                    *claimed = claim;
+                    // 回一句确认：页面以它为准切换按钮，而不是以自己发没发。
+                    let ack = format!("{{\"claimed\":{claim}}}");
+                    let written = socket
+                        .write_all(&super::ws::frame(super::ws::OPCODE_TEXT, ack.as_bytes()))
+                        .and_then(|()| socket.flush());
+                    if written.is_err() {
+                        return Client::Gone;
+                    }
+                }
+                None => {}
+            },
+            super::ws::OPCODE_BINARY if frame.fin && *claimed => {
+                let bytes = input_bytes(&frame.payload);
+                if !bytes.is_empty() && target.input(&bytes).is_err() {
                     return Client::Gone;
                 }
             }
@@ -281,8 +347,10 @@ fn pump(mut socket: Box<dyn tiny_http::ReadWrite + Send>, attached: hc::Attached
     });
     let mut polled = Instant::now();
     let mut sequence = 0_u32;
+    let mut claimed = false;
     loop {
-        match rx.recv_timeout(POLL_EVERY.saturating_sub(polled.elapsed())) {
+        let every = if claimed { POLL_CLAIMED } else { POLL_EVERY };
+        match rx.recv_timeout(every.saturating_sub(polled.elapsed())) {
             Ok(Some(payload)) => {
                 if write_frame(&mut socket, super::ws::OPCODE_BINARY, &payload).is_err() {
                     break;
@@ -298,8 +366,8 @@ fn pump(mut socket: Box<dyn tiny_http::ReadWrite + Send>, attached: hc::Attached
             Err(RecvTimeoutError::Timeout) => {}
         }
         // 输出不停时也要按时问：不能等到 hc 安静下来才发现面板变了、标签页关了。
-        if polled.elapsed() >= POLL_EVERY {
-            if poll_client(&mut socket, sequence, |size| writer.resize(size)) == Client::Gone {
+        if polled.elapsed() >= every {
+            if poll_client(&mut socket, sequence, &mut claimed, &mut writer) == Client::Gone {
                 break;
             }
             sequence = sequence.wrapping_add(1);
@@ -347,177 +415,4 @@ fn upgrade_header(name: &'static str, value: &str) -> tiny_http::Header {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Client, Sub, initial_size, parse_size, poll_client, split};
-    use crate::hc::TermSize;
-    use std::io::{Cursor, Read, Write};
-
-    /// 假 socket：读的是事先排好的客户端帧，写的都记下来。
-    struct Wire {
-        input: Cursor<Vec<u8>>,
-        written: Vec<u8>,
-    }
-
-    impl Wire {
-        fn new(frames: &[Vec<u8>]) -> Wire {
-            Wire {
-                input: Cursor::new(frames.concat()),
-                written: Vec::new(),
-            }
-        }
-    }
-
-    impl Read for Wire {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            self.input.read(buf)
-        }
-    }
-
-    impl Write for Wire {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.written.extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// 掩码过的客户端帧（payload 不超过 125 字节）。
-    fn client(first: u8, payload: &[u8]) -> Vec<u8> {
-        let mask = [0x11, 0x22, 0x33, 0x44];
-        let mut out = vec![first, 0x80 | payload.len() as u8];
-        out.extend_from_slice(&mask);
-        out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-        out
-    }
-
-    fn text(payload: &str) -> Vec<u8> {
-        client(0x81, payload.as_bytes())
-    }
-
-    fn pong(sequence: u32) -> Vec<u8> {
-        client(0x8a, &sequence.to_be_bytes())
-    }
-
-    fn sizes(wire: &mut Wire, sequence: u32) -> (Client, Vec<(u16, u16)>) {
-        let mut seen = Vec::new();
-        let state = poll_client(wire, sequence, |size| {
-            seen.push((size.cols(), size.rows()));
-            Ok(())
-        });
-        (state, seen)
-    }
-
-    #[test]
-    fn poll_sends_a_numbered_ping_and_forwards_sizes_until_its_pong() {
-        let mut wire = Wire::new(&[
-            text(r#"{"cols":100,"rows":30}"#),
-            text(r#"{"cols":132,"rows":43}"#),
-            pong(7),
-            text(r#"{"cols":90,"rows":20}"#),
-        ]);
-        let (state, seen) = sizes(&mut wire, 7);
-        assert_eq!(state, Client::Alive);
-        assert_eq!(seen, [(100, 30), (132, 43)], "pong 之后的帧留给下一轮");
-        assert_eq!(wire.written, [0x89, 0x04, 0, 0, 0, 7], "ping 带序号");
-    }
-
-    #[test]
-    fn poll_drops_every_frame_that_is_not_a_size_message() {
-        let mut wire = Wire::new(&[
-            // 越界尺寸。
-            text(r#"{"cols":19,"rows":30}"#),
-            text(r#"{"cols":100,"rows":301}"#),
-            // 不是尺寸消息的文本帧：输入、多余的键、小数、字符串、不是 JSON。
-            text(r#"{"input":"rm -rf /"}"#),
-            text(r#"{"cols":100,"rows":30,"input":"x"}"#),
-            text(r#"{"cols":100.5,"rows":30}"#),
-            text(r#"{"cols":"100","rows":"30"}"#),
-            text("ls\r"),
-            // 二进制帧、分片的文本帧与它的后续帧、客户端 ping、序号不对的 pong。
-            client(0x82, b"ls\r"),
-            client(0x01, br#"{"cols":100,"#),
-            client(0x80, br#""rows":30}"#),
-            client(0x89, b""),
-            pong(2),
-            pong(3),
-        ]);
-        let (state, seen) = sizes(&mut wire, 3);
-        assert_eq!(state, Client::Alive);
-        assert_eq!(seen, [], "没有一帧该转给 hc");
-    }
-
-    #[test]
-    fn poll_reports_gone_on_close_eof_unmasked_or_resize_failure() {
-        let (state, _) = sizes(&mut Wire::new(&[client(0x88, &1001_u16.to_be_bytes())]), 0);
-        assert_eq!(state, Client::Gone, "close 帧");
-        let (state, _) = sizes(&mut Wire::new(&[]), 0);
-        assert_eq!(state, Client::Gone, "流断了");
-        let (state, _) = sizes(&mut Wire::new(&[vec![0x81, 0x02, b'h', b'i']]), 0);
-        assert_eq!(state, Client::Gone, "没加掩码");
-        let mut wire = Wire::new(&[text(r#"{"cols":100,"rows":30}"#), pong(0)]);
-        let state = poll_client(&mut wire, 0, |_| {
-            Err(crate::error::Error::external("hc is gone", "retry"))
-        });
-        assert_eq!(state, Client::Gone, "hc 那头写不进去");
-    }
-
-    #[test]
-    fn parse_size_accepts_only_the_two_integer_keys_in_range() {
-        assert_eq!(
-            parse_size(br#"{"rows":24,"cols":80}"#),
-            Some(TermSize::new(80, 24).expect("in range"))
-        );
-        assert_eq!(
-            parse_size(br#"{"cols":500,"rows":300}"#).map(TermSize::cols),
-            Some(500)
-        );
-        for bad in [
-            &br#"{"cols":501,"rows":300}"#[..],
-            br#"{"cols":80}"#,
-            br#"{"cols":80,"rows":-1}"#,
-            br#"[80,24]"#,
-            b"",
-        ] {
-            assert_eq!(parse_size(bad), None, "{}", String::from_utf8_lossy(bad));
-        }
-    }
-
-    #[test]
-    fn initial_size_needs_both_numbers_in_range() {
-        let size = initial_size("cols=132&rows=43").expect("in range");
-        assert_eq!((size.cols(), size.rows()), (132, 43));
-        for query in ["", "cols=132", "cols=wide&rows=43", "rows=43"] {
-            let error = initial_size(query).expect_err(query);
-            assert!(error.message().contains("needs cols and rows"), "{query}");
-            assert!(error.hint().contains("?cols=<n>&rows=<n>"), "{query}");
-        }
-        let error = initial_size("cols=9999&rows=43").expect_err("out of range");
-        assert_eq!(error.message(), "terminal size 9999x43 is out of range");
-    }
-
-    #[test]
-    fn split_accepts_both_sub_paths() {
-        assert_eq!(split("/api/terminals/t1/screen"), Some(("t1", Sub::Screen)));
-        assert_eq!(split("/api/terminals/t1/ws"), Some(("t1", Sub::Stream)));
-    }
-
-    #[test]
-    fn split_keeps_remote_addresses_whole() {
-        assert_eq!(
-            split("/api/terminals/wsl/t67/screen"),
-            Some(("wsl/t67", Sub::Screen))
-        );
-    }
-
-    #[test]
-    fn split_rejects_other_paths() {
-        assert_eq!(split("/api/terminals"), None);
-        assert_eq!(split("/api/terminals/t1"), None);
-        assert_eq!(split("/api/terminals/t1/other"), None);
-        assert_eq!(split("/api/terminals//screen"), None);
-        assert_eq!(split("/api/terminals/../screen"), None);
-    }
-}
+mod tests;

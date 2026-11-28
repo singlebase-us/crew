@@ -47,7 +47,7 @@ export function sameSize(a: Size | null, b: Size | null): boolean {
   return a !== null && b !== null && a.cols === b.cols && a.rows === b.rows;
 }
 
-/** 客户端唯一会发的消息：只有这两个键，服务端别的一律不认。 */
+/** 尺寸消息：只有这两个键（接管消息见 `input.ts`），服务端别的一律不认。 */
 export function sizeMessage(size: Size): string {
   return JSON.stringify({ cols: size.cols, rows: size.rows });
 }

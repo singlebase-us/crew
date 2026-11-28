@@ -1,7 +1,8 @@
 //! 手写的 RFC 6455 服务端子集（DESIGN 第 13、19 条：不加依赖、CSP 指令集不变）。
 //!
 //! 服务端帧只发文本 / 二进制 / 关闭 / ping；客户端帧只读小帧（[`read_client_frame`]）：
-//! 终端页只会发尺寸消息，外加浏览器自动回的 pong 和关页面时的 close。流控回执（CREDIT）
+//! 终端页只发尺寸、接管 / 释放消息和接管期间的按键（页面按 [`MAX_CLIENT_PAYLOAD`] 切块），
+//! 外加浏览器自动回的 pong 和关页面时的 close。流控回执（CREDIT）
 //! 由服务端按已写字节数直接回给 hc，不经过浏览器。
 
 use sha1_smol::Sha1;
@@ -16,7 +17,8 @@ pub(super) const OPCODE_BINARY: u8 = 0x2;
 pub(super) const OPCODE_CLOSE: u8 = 0x8;
 pub(super) const OPCODE_PING: u8 = 0x9;
 pub(super) const OPCODE_PONG: u8 = 0xA;
-/// 客户端帧的 payload 上限。尺寸消息只有二十几个字节，控制帧按 RFC 不超过 125；
+/// 客户端帧的 payload 上限。尺寸消息只有二十几个字节，控制帧按 RFC 不超过 125，
+/// 按键帧由页面切成不超过这么大（`web/src/term/input.ts` 的 `MAX_FRAME_BYTES`）；
 /// 更大的帧不是终端页发的，不为它分配内存，直接断开。
 pub(super) const MAX_CLIENT_PAYLOAD: usize = 1024;
 /// 16 位长度编码的上限；再长用 64 位。

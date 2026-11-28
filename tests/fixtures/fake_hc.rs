@@ -24,6 +24,7 @@
 //!   `observe: true` 时回终端自己的 80x24），然后在新通道上发 `FAKE_HC_SCREEN` 的字节；
 //!   每收到一个 CREDIT 帧再发一次 `FAKE_HC_SCREEN2`（没设就不发）；收到 RESIZE 帧（kind 3）
 //!   记一条 `resize <整帧的十六进制>`，并在通道上回同样一行文本，测试不必等日志落盘；
+//!   通道上的 DATA 帧（网页输入）同样记一条 `input <payload 的十六进制>` 并回显；
 //!   收到 CLOSE 帧记一条 `close` 后结束。
 //! - 其他子命令输出 `{}`。
 
@@ -247,6 +248,14 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 whole.extend_from_slice(&payload);
                 let hex: String = whole.iter().map(|byte| format!("{byte:02x}")).collect();
                 let note = format!("resize {hex}");
+                record.extend_from_slice(note.as_bytes());
+                record.push(0);
+                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+            }
+            (CHANNEL, KIND_DATA) => {
+                // 网页接管后敲的字：按十六进制记下，测试断言完整字节。
+                let hex: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
+                let note = format!("input {hex}");
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
                 write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());

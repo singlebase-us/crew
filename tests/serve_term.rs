@@ -267,6 +267,40 @@ fn stream_drops_out_of_range_sizes_and_frames_that_are_not_sizes() {
 }
 
 #[test]
+fn stream_forwards_input_only_while_claimed() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    // 没接管：按键帧丢弃。
+    ws.send(0x2, b"no\r");
+    ws.send(0x1, br#"{"claim":true}"#);
+    let (opcode, ack) = ws.read_frame();
+    assert_eq!((opcode, ack.as_slice()), (0x1, &br#"{"claimed":true}"#[..]));
+    // 接管中：UTF-8 原样到 hc，Ctrl+\ 被去掉。
+    ws.send(0x2, "ls 中\x1c\r".as_bytes());
+    let (opcode, echoed) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(String::from_utf8_lossy(&echoed), "input 6c7320e4b8ad0d\r\n");
+    ws.send(0x1, br#"{"claim":false}"#);
+    let (opcode, ack) = ws.read_frame();
+    assert_eq!(
+        (opcode, ack.as_slice()),
+        (0x1, &br#"{"claimed":false}"#[..])
+    );
+    // 释放之后又丢弃。
+    ws.send(0x2, b"after\r");
+    ws.send(0x8, &1000_u16.to_be_bytes());
+    let call = wait_for_connect_call(&sb);
+    assert_eq!(
+        call[3..],
+        ["input 6c7320e4b8ad0d", "credit len=4", "close"],
+        "hello、attach 之后只有接管期间那一次输入、它的回声的流控回执和收尾：{call:?}"
+    );
+}
+
+#[test]
 fn stream_without_a_size_or_with_one_out_of_range_is_a_400() {
     let sb = sandbox();
     let serve = Serve::start(&sb);

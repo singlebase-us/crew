@@ -8,8 +8,10 @@
 //! `observe: false`：网页面板多大，终端就排成多大（[`TermWriter::resize`]）。`observe: true` 改不了
 //! 尺寸，只能把 200×120 的画面整体缩小着看。代价是终端真的变了尺寸，别的 viewer（herdr 窗口）
 //! 看到的也是这个尺寸；关掉 attach 后 hc 把尺寸还给仍在场的上一个 viewer。实测（hc 0.1.21）另一个
-//! viewer 的键入照常生效，这里不抢输入。本模块不提供发按键的方法：按键是通道上的 DATA 帧，
-//! M2 才做。
+//! viewer 的键入照常生效，这里不抢输入。
+//!
+//! 输入（M2）：按键就是通道上的 DATA 帧（实测 hc 0.1.21：`echo …\r` 原样出现在终端里，UTF-8 不变）。
+//! 什么时候允许发由 `serve::term` 决定（用户点了「接管输入」才发），这里只管编码。
 
 use super::invoke::spawn_failed;
 use crate::error::{Error, Result};
@@ -198,6 +200,11 @@ impl TermWriter {
     /// 把终端排成 `size`。同一个终端有几个 viewer 时，最后发尺寸的那个说了算。
     pub fn resize(&mut self, size: TermSize) -> Result<()> {
         self.write(&resize_frame(self.channel, size))
+    }
+
+    /// 把用户在网页里敲的字节交给终端，和在终端窗口里键入一样（另一个 viewer 的键入照常并存）。
+    pub fn input(&mut self, bytes: &[u8]) -> Result<()> {
+        self.send(KIND_DATA, bytes)
     }
 
     /// 结束 attach：只退掉这个 viewer，终端本身不动；尺寸回到仍在场的上一个 viewer 的。
