@@ -13,13 +13,13 @@ import type {
   StaffDetail,
   StaffSummary,
 } from "./api/types";
-import { useAsync, useInterval, useRoute } from "./hooks";
+import { type Route, useAsync, useInterval, useRoute } from "./hooks";
 import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { InstancesPane } from "./shell/Instances";
 import { TerminalView } from "./term/TerminalView";
-import { shownInstance, spokenName } from "./naming";
+import { shownInstance, spokenName, staffOfInstanceName } from "./naming";
 import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
 import { FailureInline } from "./widgets/Failure";
@@ -120,7 +120,16 @@ export function App() {
   );
   const terminalLabel = (address: string): string | null => {
     const terminal = instances?.terminals.find((entry) => entry.address === address);
-    return terminal === undefined ? null : spokenName(shownInstance(terminal.name, staffNames, staffTitles));
+    if (terminal !== undefined) return spokenName(shownInstance(terminal.name, staffNames, staffTitles));
+    // 不是 crew 实例、而是某组的上级（通常是 Commander）：和左栏组头一样，名字 · agent · 位置。
+    const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent;
+    if (parent === undefined || parent === null) return null;
+    return [parent.name ?? t("(unnamed)"), parent.agent, parent.where].filter((part) => part).join(" · ");
+  };
+  // 终端页顶栏的「档案」：认得出是哪个员工的实例才有。
+  const terminalOwner = (address: string): string | null => {
+    const terminal = instances?.terminals.find((entry) => entry.address === address);
+    return terminal === undefined ? null : staffOfInstanceName(terminal.name, staffNames);
   };
 
   // 去协作图同样先过未保存检查。
@@ -149,15 +158,16 @@ export function App() {
       if (ok) go({ kind: "settings" });
     });
   }, [go, route.kind]);
+  // 终端页里没有编辑器，不用过未保存检查。
+  const openTerminalSettings = useCallback(() => go({ kind: "settings", section: "terminal" }), [go]);
 
-  // 从设置页返回时回到刚才那个员工（hash 里只有当前页面，所以要自己记一个）。
-  const lastStaff = useRef<string | null>(null);
+  // 从设置页返回时回到刚才那一页：员工或终端（hash 里只有当前页面，所以要自己记一个）。
+  const lastPage = useRef<Route | null>(null);
   useEffect(() => {
-    if (route.kind === "staff") lastStaff.current = route.name;
+    if (route.kind === "staff" || route.kind === "term") lastPage.current = route;
   }, [route]);
   const leaveSettings = useCallback(() => {
-    const name = lastStaff.current;
-    go(name === null ? { kind: "empty" } : { kind: "staff", name });
+    go(lastPage.current ?? { kind: "empty" });
   }, [go]);
 
   const toggleAside = useCallback(() => {
@@ -329,15 +339,26 @@ export function App() {
               onReload={reloadStaff}
             />
           ) : route.kind === "flow" ? (
-            <FlowPage onOpenStaff={select} />
+            <FlowPage onOpenTerminal={openTerminal} />
           ) : route.kind === "term" ? (
             <TerminalView
               address={route.address}
               label={terminalLabel(route.address)}
+              uiTheme={theme}
               onClose={() => go({ kind: "empty" })}
+              onSettings={openTerminalSettings}
+              onProfile={(() => {
+                const owner = terminalOwner(route.address);
+                return owner === null ? null : () => select(owner);
+              })()}
             />
           ) : route.kind === "settings" ? (
-            <SettingsPage theme={theme} onTheme={chooseTheme} onBack={leaveSettings} />
+            <SettingsPage
+              theme={theme}
+              onTheme={chooseTheme}
+              section={route.section ?? null}
+              onBack={leaveSettings}
+            />
           ) : (
             <div className="empty muted">{t("Select a staff member on the left.")}</div>
           )}

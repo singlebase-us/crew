@@ -33,7 +33,7 @@ export interface FlowNode {
   status: Status;
   /** hc 的原样 status，悬停提示用。 */
   rawStatus: string | null;
-  /** 员工名（`kind = staff` 才可能有）；点节点跳 `#staff/<staff>`。 */
+  /** 员工名（`kind = staff` 才可能有）；左栏和悬浮提示用它；点节点开的是终端（`#term/<address>`）。 */
   staff: string | null;
   title: string | null;
   /** profile 配置的模型；没写时为 `null`。 */

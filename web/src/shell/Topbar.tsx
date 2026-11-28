@@ -59,7 +59,7 @@ export function Topbar(props: TopbarProps) {
           id="settings"
           className={props.settingsActive ? "btn on" : "btn"}
           type="button"
-          title={t("Settings: interface language, theme, config.toml")}
+          title={t("Settings: interface language, theme, terminal, config.toml")}
           aria-current={props.settingsActive ? "page" : undefined}
           onClick={props.onSettings}
         >

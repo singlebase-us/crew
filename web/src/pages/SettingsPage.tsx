@@ -1,6 +1,6 @@
-// 设置页（路由 `#settings`）：界面语言、主题、config.toml（只读）。
+// 设置页（路由 `#settings`，`#settings/terminal` 直接跳到终端一节）：界面语言、主题、终端、config.toml（只读）。
 //
-// 只读页：一个写请求都不发。config.toml 由 `GET /api/config` 给，`env` / `headers`
+// 一个写请求都不发：语言和终端设置写的是浏览器 cookie，不是 crew 的数据。config.toml 由 `GET /api/config` 给，`env` / `headers`
 // 只有键名（服务端已打码，见 `src/config/view.rs`）；这里也绝不拼出它们的值。
 //
 // 顶栏原有的 `#lang` / `#theme` 按钮照旧保留：设置页是第二个入口，不是替代
@@ -11,16 +11,19 @@ import { api } from "../api/endpoints";
 import { useAsync } from "../hooks";
 import { useI18n } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
+import { TermSettingsSection } from "../term/TermSettingsSection";
 import { FailureText } from "../widgets/Failure";
 
 export interface SettingsPageProps {
   theme: Theme;
   onTheme: (theme: Theme) => void;
-  /** 回到来之前看的那个员工。 */
+  /** 进来时要滚到的那一节；`null` = 从头看。 */
+  section: "terminal" | null;
+  /** 回到来之前看的那一页（员工或终端）。 */
   onBack: () => void;
 }
 
-export function SettingsPage({ theme, onTheme, onBack }: SettingsPageProps) {
+export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPageProps) {
   const { lang, setLang, t } = useI18n();
   const config = useAsync<ConfigView>((signal) => api.config(signal), "config");
 
@@ -86,6 +89,7 @@ export function SettingsPage({ theme, onTheme, onBack }: SettingsPageProps) {
             </label>
           </div>
         </section>
+        <TermSettingsSection uiTheme={theme} focus={section === "terminal"} />
         <section className="setting">
           <h2>{t("config.toml")}</h2>
           {config.error !== null ? <FailureText failure={config.error} /> : null}

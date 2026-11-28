@@ -7,39 +7,61 @@
 // 终端就是用来输入的：连上之后焦点放进终端，`onData` 的字节作为二进制帧发出，服务端转成 hc 的输入。
 // 没有「接管 / 释放」这一步（用户 2026-11-28）；Ctrl+\ 不发（见 `input.ts` 的 `DETACH_KEY`）。
 //
+// 字体、光标、配色来自终端设置（`settings.ts`，设置页里改）；改了立刻套到开着的终端上，重新量行列、
+// 发尺寸。`Ctrl+=` / `Ctrl+-` / `Ctrl+0` 和 `Ctrl+滚轮`（macOS 用 Cmd）缩放终端字号：在捕获阶段拦下，
+// 不让 WebView 整页缩放，也不发给终端。
+//
 // 实时画面断掉之后退回到 M0 的快照（`/api/terminals/<addr>/screen`），免得只剩一块空屏。
 
 import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { type ITheme, Terminal } from "@xterm/xterm";
+import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import { api } from "../api/endpoints";
 import { useT } from "../i18n/I18nProvider";
+import type { Theme } from "../shell/theme";
 import { FailureText } from "../widgets/Failure";
 import { binaryFrames, inputFrames } from "./input";
 import { patchStyleNonce } from "./noncePatch";
+import {
+  effectiveFontSize,
+  type TermSettings,
+  wheelZoom,
+  xtermCursorStyle,
+  zoomAction,
+  zoomed,
+} from "./settings";
 import { clampSize, parseSize, sameSize, type Size, sizeMessage, streamPath } from "./size";
+import { resolveTheme, type TermTheme } from "./themes";
+import { useTermSettings } from "./useTermSettings";
 import { type BatchTimers, WriteBatcher } from "./writeBatch";
 import "@xterm/xterm/css/xterm.css";
 
-// 写实际的字体名：WebGL 渲染器把字形画进画布，读不了 `var(--mono)` 这种 CSS 变量。
-const FONT_FAMILY = "'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace";
-const FONT_SIZE = 13;
 // attach 不带历史（`history: 0`），这里留的是打开页面之后滚出屏幕的内容。
 const SCROLLBACK = 5000;
 // 拖动面板边框时等它停下来再排版：每发一次尺寸，终端里的程序就要整屏重排一次。
 const REFIT_DELAY_MS = 80;
-// 终端里的程序按深色背景配色，所以亮色主题下这块也保持深色；底色取暗色主题的 `--bg`，
-// 画布周围不满一格的余量用同一个颜色填上。
-const THEME: ITheme = {
-  background: "#0B0C0E",
-  foreground: "#E7E9EC",
-  cursor: "#E7E9EC",
-  cursorAccent: "#0B0C0E",
-  selectionBackground: "#2E3238",
-};
+
+/** 设置 + 配色 → xterm 的选项。 */
+function termOptions(settings: TermSettings, palette: TermTheme): ITerminalOptions {
+  return {
+    fontFamily: settings.fontFamily,
+    fontSize: effectiveFontSize(settings),
+    lineHeight: settings.lineHeight,
+    letterSpacing: settings.letterSpacing,
+    fontWeight: settings.fontWeight,
+    fontWeightBold: settings.fontWeightBold,
+    cursorStyle: xtermCursorStyle(settings.cursorStyle),
+    cursorBlink: settings.cursorBlink,
+    theme: palette.colors,
+  };
+}
+
+function isMac(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform);
+}
 
 const timers: BatchTimers = {
   frame(callback) {
@@ -61,13 +83,26 @@ export interface TerminalViewProps {
   address: string;
   /** 给人看的名字（title + 实例后缀，DESIGN 第 24 条）；还不知道是谁时为 `null`。地址只进悬浮提示。 */
   label: string | null;
+  /** 界面明暗：配色选「跟随界面」时用来挑亮 / 暗终端配色。 */
+  uiTheme: Theme;
   onClose: () => void;
+  /** 去设置页的「终端」一节。 */
+  onSettings: () => void;
+  /** 这个终端是某个员工的实例时，打开员工档案；不是时为 `null`（按钮不出现）。 */
+  onProfile: (() => void) | null;
 }
 
-export function TerminalView({ address, label, onClose }: TerminalViewProps) {
+export function TerminalView({ address, label, uiTheme, onClose, onSettings, onProfile }: TerminalViewProps) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
+  const [settings, updateSettings] = useTermSettings();
+  const palette = resolveTheme(settings.theme, uiTheme);
+  // 建终端时用的初始选项；之后的变化由下面单独的 effect 套上去，不重建终端、不断开连接。
+  const optionsRef = useRef(termOptions(settings, palette));
+  optionsRef.current = termOptions(settings, palette);
+  // 主 effect 里的「量面板 → 排版 → 发尺寸」，给换字体后重排用。
+  const refitRef = useRef<(() => void) | null>(null);
   const [state, setState] = useState<"connecting" | "live" | "idle">("connecting");
   const [snapshot, setSnapshot] = useState(false);
   const [failure, setFailure] = useState<Deferred | null>(null);
@@ -109,9 +144,7 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
       convertEol: true,
       cursorBlink: false,
       scrollback: SCROLLBACK,
-      fontFamily: FONT_FAMILY,
-      fontSize: FONT_SIZE,
-      theme: THEME,
+      ...optionsRef.current,
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -213,6 +246,11 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
     };
 
     let frame = requestAnimationFrame(() => refit(false));
+    // 字体变了：格子大小跟着变，下一帧重新量（xterm 换字体后要重新测一次字宽）。
+    refitRef.current = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => refit(false));
+    };
     let delay: number | undefined;
     const observer = new ResizeObserver(() => {
       window.clearTimeout(delay);
@@ -235,6 +273,7 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
 
     return () => {
       closed = true;
+      refitRef.current = null;
       abort.abort();
       cancelAnimationFrame(frame);
       window.clearTimeout(delay);
@@ -252,6 +291,53 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
     };
   }, [address, showSnapshot]);
 
+  // 设置改了（设置页、热键缩放、界面换明暗）：套到开着的终端上，再重新量行列。
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (terminal === null) return;
+    const next = termOptions(settings, palette);
+    // 逐项比较再赋值：xterm 对每个改动的选项都会重排或重画。
+    const options = terminal.options as Record<string, unknown>;
+    for (const [key, value] of Object.entries(next)) {
+      if (options[key] !== value) options[key] = value;
+    }
+    refitRef.current?.();
+  }, [settings, palette]);
+
+  // 缩放热键。捕获阶段挂在 window 上：比 xterm 的文本框和 App 的全局快捷键都早，拦下后它们收不到；
+  // `preventDefault` 让 WebView（WebView2 / WebKitGTK / Chromium）不做整页缩放。
+  useEffect(() => {
+    const mac = isMac();
+    const onKey = (event: KeyboardEvent) => {
+      const action = zoomAction(event, mac);
+      if (action === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      updateSettings((previous) => zoomed(previous, action));
+    };
+    let carry = 0;
+    const onWheel = (event: WheelEvent) => {
+      // macOS 触控板的双指捏合也是带 ctrlKey 的滚轮事件，一并当缩放。
+      if (!(event.ctrlKey || (mac && event.metaKey))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = wheelZoom(carry, event.deltaY, event.deltaMode);
+      carry = step.carry;
+      if (step.steps === 0) return;
+      updateSettings((previous) => {
+        let next = previous;
+        for (let i = 0; i < Math.abs(step.steps); i++) next = zoomed(next, step.steps > 0 ? "in" : "out");
+        return next;
+      });
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("wheel", onWheel, { capture: true });
+    };
+  }, [updateSettings]);
+
   const stateText = state === "live" ? t("Live") : state === "connecting" ? t("Connecting…") : t("Disconnected");
 
   return (
@@ -263,6 +349,19 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
         <span className={`term-state ${state}`}>{stateText}</span>
         {snapshot ? <span className="faint">{t("Snapshot, not live")}</span> : null}
         <span className="spacer" />
+        {settings.zoom !== 0 ? (
+          <span className="faint term-zoom" title={t("{key} resets the zoom", { key: isMac() ? "Cmd+0" : "Ctrl+0" })}>
+            {t("Font {size}", { size: effectiveFontSize(settings) })}
+          </span>
+        ) : null}
+        {onProfile === null ? null : (
+          <button type="button" className="btn" id="term-profile" onClick={onProfile}>
+            {t("Profile")}
+          </button>
+        )}
+        <button type="button" className="btn" id="term-settings" onClick={onSettings}>
+          {t("Terminal settings")}
+        </button>
         <button type="button" className="btn" onClick={onClose}>
           {t("Back")}
         </button>
@@ -272,7 +371,7 @@ export function TerminalView({ address, label, onClose }: TerminalViewProps) {
           <FailureText failure={failure} />
         </div>
       )}
-      <div className="term-stage" style={{ background: THEME.background }}>
+      <div className="term-stage" data-theme-id={palette.id} style={{ background: palette.colors.background }}>
         <div
           className="term-host"
           ref={hostRef}
