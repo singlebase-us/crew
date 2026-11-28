@@ -18,12 +18,13 @@ test("chooserLang: ui_lang 为空或不认识时回落到 navigator，再回落�
 });
 
 test("trayTable: 中文缺任一项时整条缺席，不拼半中半英", () => {
-  const en = { open: "Open window", choose: "Switch location", quit: "Quit" };
-  assert.deepEqual(trayTable({ "Switch location": "切换运行位置" }), { en });
-  assert.deepEqual(trayTable({ "Switch location": "切换运行位置", Quit: "退出" }), { en });
+  const en = { open: "Open window", quit: "Quit" };
+  assert.deepEqual(trayTable({ Quit: "退出" }), { en });
+  assert.deepEqual(trayTable({ "Open window": "打开窗口" }), { en });
+  // 旧的第三项即使还在词典里，也不进托盘表（外壳会拒绝带 choose 的表）。
   assert.deepEqual(trayTable({ "Open window": "打开窗口", "Switch location": "切换运行位置", Quit: "退出" }), {
     en,
-    "zh-CN": { open: "打开窗口", choose: "切换运行位置", quit: "退出" },
+    "zh-CN": { open: "打开窗口", quit: "退出" },
   });
 });
 
@@ -46,8 +47,8 @@ test("trayTable: 真实词典的输出满足外壳 validate 的约束", () => {
   assert.deepEqual(langs.sort(), ["en", "zh-CN"]);
   for (const [lang, entry] of Object.entries(table)) {
     assert.match(lang, /^[A-Za-z0-9-]{2,16}$/);
-    assert.deepEqual(Object.keys(entry).sort(), ["choose", "open", "quit"]);
-    for (const text of [entry.open, entry.choose, entry.quit]) {
+    assert.deepEqual(Object.keys(entry).sort(), ["open", "quit"]);
+    for (const text of [entry.open, entry.quit]) {
       const chars = [...text].length;
       assert.ok(chars >= 1 && chars <= 40, `${lang}: ${JSON.stringify(text)} 有 ${chars} 个字符`);
       assert.doesNotMatch(text, /\p{Cc}/u);

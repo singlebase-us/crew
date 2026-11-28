@@ -21,12 +21,13 @@ pub const LANG_COOKIE: &str = "crew-lang";
 pub const MAX_CHARS: usize = 40;
 pub const MAX_LANGS: usize = 8;
 
-/// The three tray items in one language.
+/// The two tray items in one language. Unknown fields are rejected, a
+/// `choose` from the old three-item menu included: the chooser page ships
+/// in the same binary, so such a table can only be a bug.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrayTexts {
     pub open: String,
-    pub choose: String,
     pub quit: String,
 }
 
@@ -36,7 +37,6 @@ impl TrayTexts {
     pub fn english() -> Self {
         TrayTexts {
             open: "Open window".to_string(),
-            choose: "Switch location".to_string(),
             quit: "Quit".to_string(),
         }
     }
@@ -76,11 +76,7 @@ pub fn validate(lang: &str, texts: &Table) -> Result<(), Problem> {
                 hint,
             ));
         }
-        for (field, text) in [
-            ("open", &entry.open),
-            ("choose", &entry.choose),
-            ("quit", &entry.quit),
-        ] {
+        for (field, text) in [("open", &entry.open), ("quit", &entry.quit)] {
             let chars = text.chars().count();
             if chars == 0 || chars > MAX_CHARS || text.chars().any(char::is_control) {
                 return Err(Problem::new(
@@ -173,7 +169,6 @@ mod tests {
             "zh-CN".into(),
             TrayTexts {
                 open: "打开窗口".into(),
-                choose: "切换运行位置".into(),
                 quit: "退出".into(),
             },
         );
@@ -185,7 +180,6 @@ mod tests {
     fn pick_falls_back_to_english() {
         let english = TrayTexts {
             open: "Open window".into(),
-            choose: "Switch location".into(),
             quit: "Quit".into(),
         };
         assert_eq!(TrayTexts::english(), english);
@@ -204,14 +198,13 @@ mod tests {
 
     #[test]
     fn validate_rejects_bad_table() {
-        let with = |tag: &str, choose: &str| {
+        let with = |tag: &str, quit: &str| {
             let mut t = table();
             t.insert(
                 tag.into(),
                 TrayTexts {
                     open: "Open window".into(),
-                    choose: choose.into(),
-                    quit: "Quit".into(),
+                    quit: quit.into(),
                 },
             );
             t
@@ -240,8 +233,7 @@ mod tests {
             "fr".into(),
             TrayTexts {
                 open: "Open window".into(),
-                choose: at_limit.clone(),
-                quit: "Quit".into(),
+                quit: at_limit.clone(),
             },
         );
         assert_eq!(
@@ -253,30 +245,31 @@ mod tests {
             "fr".into(),
             TrayTexts {
                 open: "Open window".into(),
-                choose: format!("{at_limit}x"),
-                quit: "Quit".into(),
+                quit: format!("{at_limit}x"),
             },
         );
         let err = validate("fr", &t).expect_err("41 characters");
         assert_eq!(
             err.message,
-            "set_tray_texts: fr.choose must be 1 to 40 characters without control characters, got 41"
+            "set_tray_texts: fr.quit must be 1 to 40 characters without control characters, got 41"
         );
         assert!(err.hint.contains("scripts/i18n.mjs check"));
     }
 
     #[test]
     fn table_rejects_unknown_fields() {
-        let ok: Table =
-            serde_json::from_str(r#"{"en":{"open":"o","choose":"a","quit":"b"}}"#).unwrap();
+        let ok: Table = serde_json::from_str(r#"{"en":{"open":"o","quit":"b"}}"#).unwrap();
         assert_eq!(ok["en"].open, "o");
         assert_eq!(ok["en"].quit, "b");
         assert!(
-            serde_json::from_str::<Table>(r#"{"en":{"open":"o","choose":"a","quit":"b","x":"c"}}"#)
+            serde_json::from_str::<Table>(r#"{"en":{"open":"o","quit":"b","x":"c"}}"#).is_err()
+        );
+        // The old three-item table: the menu no longer has 「切换运行位置」.
+        assert!(
+            serde_json::from_str::<Table>(r#"{"en":{"open":"o","choose":"a","quit":"b"}}"#)
                 .is_err()
         );
-        // A chooser page from before close-to-tray sends no `open`.
-        assert!(serde_json::from_str::<Table>(r#"{"en":{"choose":"a","quit":"b"}}"#).is_err());
+        assert!(serde_json::from_str::<Table>(r#"{"en":{"quit":"b"}}"#).is_err());
     }
 
     #[test]
