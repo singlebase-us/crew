@@ -19,7 +19,7 @@ import {
   LINE_HEIGHT,
   type TermSettings,
 } from "./settings";
-import { ANSI_KEYS, AUTO_THEME, CREW_DARK, CREW_LIGHT, resolveTheme, THEMES } from "./themes";
+import { ANSI_KEYS, resolveTheme, THEMES } from "./themes";
 import { useTermSettings } from "./useTermSettings";
 
 interface Range {
@@ -104,7 +104,6 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
   const headRef = useRef<HTMLHeadingElement>(null);
   const fontId = useId();
   const listId = useId();
-  const themeId = useId();
   const [fontDraft, setFontDraft] = useState(settings.fontFamily);
   const fontFocused = useRef(false);
   useEffect(() => {
@@ -119,7 +118,7 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
   }, [focus]);
 
   const set = (patch: Partial<TermSettings>) => update((previous) => ({ ...previous, ...patch }));
-  const palette = resolveTheme(settings.theme, uiTheme);
+  const palette = resolveTheme(settings, uiTheme);
   const cursorLabel: Record<CursorStyle, string> = {
     block: t("Block"),
     line: t("Line"),
@@ -201,24 +200,41 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
             </label>
           </div>
         </fieldset>
-        <label className="field wide" htmlFor={themeId}>
-          <span className="lbl">{t("Color theme")}</span>
-          <select id={themeId} className="text short" value={settings.theme} onChange={(event) => set({ theme: event.target.value })}>
-            <option value={AUTO_THEME}>
-              {t("Follow the interface ({light} / {dark})", { light: CREW_LIGHT.name, dark: CREW_DARK.name })}
-            </option>
-            {THEMES.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-          <span className="term-swatches" aria-hidden="true" style={{ background: palette.colors.background }}>
+        <fieldset className="field wide">
+          <legend className="lbl">{t("Color theme")}</legend>
+          <label className="line">
+            <input
+              type="checkbox"
+              id="term-theme-auto"
+              checked={settings.autoDetectColorScheme}
+              onChange={(event) => set({ autoDetectColorScheme: event.target.checked })}
+            />{" "}
+            {t("Follow the interface light / dark")}
+          </label>
+          {settings.autoDetectColorScheme ? (
+            <>
+              <ThemeSelect
+                id="term-theme-dark"
+                label={t("Preferred dark theme")}
+                value={settings.preferredDarkColorTheme}
+                onChange={(preferredDarkColorTheme) => set({ preferredDarkColorTheme })}
+              />
+              <ThemeSelect
+                id="term-theme-light"
+                label={t("Preferred light theme")}
+                value={settings.preferredLightColorTheme}
+                onChange={(preferredLightColorTheme) => set({ preferredLightColorTheme })}
+              />
+            </>
+          ) : (
+            <ThemeSelect id="term-theme" label={t("Theme")} value={settings.colorTheme} onChange={(colorTheme) => set({ colorTheme })} />
+          )}
+          <span className="term-swatches" aria-hidden="true" title={palette.name} style={{ background: palette.colors.background }}>
             {ANSI_KEYS.map((key) => (
               <span key={key} className="term-swatch" style={{ background: palette.colors[key] }} />
             ))}
           </span>
-        </label>
+        </fieldset>
       </div>
       <div className="line term-settings-foot">
         <span className="faint">
@@ -239,5 +255,33 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
         </button>
       </div>
     </section>
+  );
+}
+
+/**
+ * 按主题名选，分暗 / 亮两组（照 VS Code 的主题选择器）。选中立刻写进设置，开着的终端跟着换，
+ * 用方向键在下拉框里移动也是逐个预览。
+ */
+function ThemeSelect({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (id: string) => void }) {
+  const t = useT();
+  const groups: [string, boolean][] = [
+    [t("Dark themes"), true],
+    [t("Light themes"), false],
+  ];
+  return (
+    <label className="line term-theme" htmlFor={id}>
+      <span className="lbl">{label}</span>
+      <select id={id} className="text short" value={value} onChange={(event) => onChange(event.target.value)}>
+        {groups.map(([group, dark]) => (
+          <optgroup key={group} label={group}>
+            {THEMES.filter((entry) => entry.dark === dark).map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
   );
 }

@@ -1,0 +1,32 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "Rosé Pine Dawn",
+  "type": "light",
+  "$source": "https://github.com/rose-pine/vscode/blob/d8f5ebe8e096fa833e997c07eb7685ee1677a4ba/themes/rose-pine-dawn-color-theme.json",
+  "license": "MIT",
+  "colors": {
+    "terminal.foreground": "#575279",
+    "terminalCursor.foreground": "#9893a5",
+    "terminalCursor.background": "#575279",
+    "terminal.selectionBackground": "#6e6a8614",
+    "terminal.ansiBlack": "#f2e9e1",
+    "terminal.ansiRed": "#b4637a",
+    "terminal.ansiGreen": "#286983",
+    "terminal.ansiYellow": "#ea9d34",
+    "terminal.ansiBlue": "#56949f",
+    "terminal.ansiMagenta": "#907aa9",
+    "terminal.ansiCyan": "#d7827e",
+    "terminal.ansiWhite": "#575279",
+    "terminal.ansiBrightBlack": "#797593",
+    "terminal.ansiBrightRed": "#b4637a",
+    "terminal.ansiBrightGreen": "#286983",
+    "terminal.ansiBrightYellow": "#ea9d34",
+    "terminal.ansiBrightBlue": "#56949f",
+    "terminal.ansiBrightMagenta": "#907aa9",
+    "terminal.ansiBrightCyan": "#d7827e",
+    "terminal.ansiBrightWhite": "#575279",
+    "panel.background": "#fffaf3",
+    "editor.background": "#faf4ed",
+    "editor.selectionBackground": "#6e6a8614"
+  }
+}

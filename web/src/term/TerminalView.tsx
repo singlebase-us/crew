@@ -97,7 +97,7 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const [settings, updateSettings] = useTermSettings();
-  const palette = resolveTheme(settings.theme, uiTheme);
+  const palette = resolveTheme(settings, uiTheme);
   // 建终端时用的初始选项；之后的变化由下面单独的 effect 套上去，不重建终端、不断开连接。
   const optionsRef = useRef(termOptions(settings, palette));
   optionsRef.current = termOptions(settings, palette);

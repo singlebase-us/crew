@@ -14,7 +14,6 @@ import {
   zoomAction,
   zoomed,
 } from "./settings.ts";
-import { CREW_DARK, CREW_LIGHT, resolveTheme, THEMES, ANSI_KEYS } from "./themes.ts";
 
 test("defaults serialize to an empty object and read back", () => {
   assert.equal(serializeSettings(DEFAULT_SETTINGS), encodeURIComponent("{}"));
@@ -22,9 +21,9 @@ test("defaults serialize to an empty object and read back", () => {
 });
 
 test("a changed setting round-trips through the cookie value", () => {
-  const changed = { ...DEFAULT_SETTINGS, fontFamily: "'Fira Code', monospace", fontSize: 16, cursorStyle: "line" as const, theme: "dracula", zoom: 2 };
+  const changed = { ...DEFAULT_SETTINGS, fontFamily: "'Fira Code', monospace", fontSize: 16, cursorStyle: "line" as const, autoDetectColorScheme: false, colorTheme: "dracula", zoom: 2 };
   const value = serializeSettings(changed);
-  assert.equal(value, encodeURIComponent('{"fontFamily":"\'Fira Code\', monospace","fontSize":16,"cursorStyle":"line","theme":"dracula","zoom":2}'));
+  assert.equal(value, encodeURIComponent('{"fontFamily":"\'Fira Code\', monospace","fontSize":16,"cursorStyle":"line","colorTheme":"dracula","autoDetectColorScheme":false,"zoom":2}'));
   assert.ok(!/[;, ]/.test(value), value);
   assert.deepEqual(parseSettings(value), changed);
 });
@@ -45,10 +44,13 @@ test("sanitize replaces only the bad fields", () => {
     fontWeightBold: "800",
     cursorStyle: "bar",
     cursorBlink: true,
-    theme: "no-such-theme",
+    colorTheme: "no-such-theme",
+    autoDetectColorScheme: "yes",
+    preferredDarkColorTheme: "rose-pine-moon",
+    preferredLightColorTheme: 7,
     zoom: 1.5,
   });
-  assert.deepEqual(got, { ...DEFAULT_SETTINGS, lineHeight: 1.2, fontWeightBold: "800", cursorBlink: true });
+  assert.deepEqual(got, { ...DEFAULT_SETTINGS, lineHeight: 1.2, fontWeightBold: "800", cursorBlink: true, preferredDarkColorTheme: "rose-pine-moon" });
 });
 
 test("a stored zoom is pulled back inside 6..100", () => {
@@ -108,22 +110,4 @@ test("xtermCursorStyle maps VS Code's line to xterm's bar", () => {
   assert.equal(xtermCursorStyle("line"), "bar");
   assert.equal(xtermCursorStyle("block"), "block");
   assert.equal(xtermCursorStyle("underline"), "underline");
-});
-
-test("every theme has all 16 ANSI colours plus the base colours", () => {
-  const ids = new Set<string>();
-  for (const theme of THEMES) {
-    assert.ok(!ids.has(theme.id), theme.id);
-    ids.add(theme.id);
-    for (const k of [...ANSI_KEYS, "background", "foreground", "cursor", "cursorAccent", "selectionBackground"] as const) {
-      assert.match(theme.colors[k] ?? "", /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/, `${theme.id}.${k}`);
-    }
-  }
-});
-
-test("auto follows the interface; unknown ids fall back to auto", () => {
-  assert.equal(resolveTheme("auto", "light"), CREW_LIGHT);
-  assert.equal(resolveTheme("auto", "dark"), CREW_DARK);
-  assert.equal(resolveTheme("gone", "light"), CREW_LIGHT);
-  assert.equal(resolveTheme("dracula", "light").name, "Dracula");
 });

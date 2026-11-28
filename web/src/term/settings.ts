@@ -4,7 +4,7 @@
 // 存在 cookie 里而不是 localStorage：桌面外壳每次 `--port 0` 换端口，localStorage 跟着源走会丢，
 // cookie 不分端口（和界面语言 `crew-lang` 同一个道理）。不写服务端、不写 `~/.crew`。
 
-import { AUTO_THEME, isThemeChoice } from "./themes.ts";
+import { isThemeId, type ThemeChoice } from "./themes.ts";
 
 export type CursorStyle = "block" | "line" | "underline";
 
@@ -14,7 +14,7 @@ export type FontWeight = (typeof FONT_WEIGHTS)[number];
 
 export const CURSOR_STYLES: readonly CursorStyle[] = ["block", "line", "underline"];
 
-export interface TermSettings {
+export interface TermSettings extends ThemeChoice {
   fontFamily: string;
   /** 设置里的字号；热键缩放不改它，改 `zoom`。 */
   fontSize: number;
@@ -24,8 +24,6 @@ export interface TermSettings {
   fontWeightBold: FontWeight;
   cursorStyle: CursorStyle;
   cursorBlink: boolean;
-  /** 配色 id，或 `auto`（跟随界面明暗）。 */
-  theme: string;
   /** 热键缩放的增量（字号的磅数）；`Ctrl+0` 归零，回到 `fontSize`。 */
   zoom: number;
 }
@@ -65,7 +63,10 @@ export const DEFAULT_SETTINGS: TermSettings = {
   fontWeightBold: "bold",
   cursorStyle: "block",
   cursorBlink: false,
-  theme: AUTO_THEME,
+  colorTheme: "crew-dark",
+  autoDetectColorScheme: true,
+  preferredDarkColorTheme: "crew-dark",
+  preferredLightColorTheme: "crew-light",
   zoom: 0,
 };
 
@@ -102,7 +103,10 @@ export function sanitize(value: unknown): TermSettings {
     fontWeightBold: isWeight(raw["fontWeightBold"]) ? raw["fontWeightBold"] : d.fontWeightBold,
     cursorStyle: CURSOR_STYLES.includes(raw["cursorStyle"] as CursorStyle) ? (raw["cursorStyle"] as CursorStyle) : d.cursorStyle,
     cursorBlink: typeof raw["cursorBlink"] === "boolean" ? raw["cursorBlink"] : d.cursorBlink,
-    theme: isThemeChoice(raw["theme"]) ? raw["theme"] : d.theme,
+    colorTheme: isThemeId(raw["colorTheme"]) ? raw["colorTheme"] : d.colorTheme,
+    autoDetectColorScheme: typeof raw["autoDetectColorScheme"] === "boolean" ? raw["autoDetectColorScheme"] : d.autoDetectColorScheme,
+    preferredDarkColorTheme: isThemeId(raw["preferredDarkColorTheme"]) ? raw["preferredDarkColorTheme"] : d.preferredDarkColorTheme,
+    preferredLightColorTheme: isThemeId(raw["preferredLightColorTheme"]) ? raw["preferredLightColorTheme"] : d.preferredLightColorTheme,
     zoom: clampZoom(fontSize, zoom),
   };
 }

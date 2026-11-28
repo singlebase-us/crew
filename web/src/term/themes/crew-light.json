@@ -1,0 +1,29 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "crew Light",
+  "type": "light",
+  "$source": "https://github.com/microsoft/vscode/blob/adf84acb33e978b8c78cb4c9d2f7343766b1d315/src/vs/workbench/contrib/terminal/common/terminalColorRegistry.ts",
+  "license": "MIT",
+  "$comment": "16 ANSI colours are VS Code's built-in terminal defaults from $source; selection is VS Code's default editor.selectionBackground; background and foreground are crew's own --bg / --fg (web/src/app.css), so the terminal blends into the interface.",
+  "colors": {
+    "terminal.background": "#F6F7F9",
+    "terminal.foreground": "#1F2328",
+    "terminal.selectionBackground": "#ADD6FF",
+    "terminal.ansiBlack": "#000000",
+    "terminal.ansiRed": "#cd3131",
+    "terminal.ansiGreen": "#107C10",
+    "terminal.ansiYellow": "#949800",
+    "terminal.ansiBlue": "#0451a5",
+    "terminal.ansiMagenta": "#bc05bc",
+    "terminal.ansiCyan": "#0598bc",
+    "terminal.ansiWhite": "#555555",
+    "terminal.ansiBrightBlack": "#666666",
+    "terminal.ansiBrightRed": "#f14c4c",
+    "terminal.ansiBrightGreen": "#14CE14",
+    "terminal.ansiBrightYellow": "#b5ba00",
+    "terminal.ansiBrightBlue": "#3b8eea",
+    "terminal.ansiBrightMagenta": "#d670d6",
+    "terminal.ansiBrightCyan": "#29b8db",
+    "terminal.ansiBrightWhite": "#a5a5a5"
+  }
+}

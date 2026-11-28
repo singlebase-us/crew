@@ -1,0 +1,32 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "Rosé Pine Moon",
+  "type": "dark",
+  "$source": "https://github.com/rose-pine/vscode/blob/d8f5ebe8e096fa833e997c07eb7685ee1677a4ba/themes/rose-pine-moon-color-theme.json",
+  "license": "MIT",
+  "colors": {
+    "terminal.foreground": "#e0def4",
+    "terminalCursor.foreground": "#6e6a86",
+    "terminalCursor.background": "#e0def4",
+    "terminal.selectionBackground": "#817c9c26",
+    "terminal.ansiBlack": "#393552",
+    "terminal.ansiRed": "#eb6f92",
+    "terminal.ansiGreen": "#3e8fb0",
+    "terminal.ansiYellow": "#f6c177",
+    "terminal.ansiBlue": "#9ccfd8",
+    "terminal.ansiMagenta": "#c4a7e7",
+    "terminal.ansiCyan": "#ea9a97",
+    "terminal.ansiWhite": "#e0def4",
+    "terminal.ansiBrightBlack": "#908caa",
+    "terminal.ansiBrightRed": "#eb6f92",
+    "terminal.ansiBrightGreen": "#3e8fb0",
+    "terminal.ansiBrightYellow": "#f6c177",
+    "terminal.ansiBrightBlue": "#9ccfd8",
+    "terminal.ansiBrightMagenta": "#c4a7e7",
+    "terminal.ansiBrightCyan": "#ea9a97",
+    "terminal.ansiBrightWhite": "#e0def4",
+    "panel.background": "#2a273f",
+    "editor.background": "#232136",
+    "editor.selectionBackground": "#817c9c26"
+  }
+}
