@@ -1,8 +1,14 @@
 use super::{
-    Client, Control, Forward, Sub, initial_size, input_bytes, parse_control, poll_client, split,
+    Client, Control, Forward, Sub, initial_size, input_bytes, parse_control, poll_client, pump,
+    split,
 };
 use crate::hc::TermSize;
+use std::collections::VecDeque;
 use std::io::{Cursor, Read, Write};
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// 假 socket：读的是事先排好的客户端帧，写的都记下来。
 struct Wire {
@@ -302,4 +308,171 @@ fn split_rejects_other_paths() {
     assert_eq!(split("/api/terminals/t1/other"), None);
     assert_eq!(split("/api/terminals//screen"), None);
     assert_eq!(split("/api/terminals/../screen"), None);
+}
+
+/// 活的假浏览器：读会阻塞到有帧可读或被挂断；`answer` 时每收到一个 ping 就回对应的 pong，
+/// 否则一声不吭（连接半开、客户端卡死）。
+#[derive(Clone)]
+struct Peer {
+    state: Arc<(Mutex<PeerState>, Condvar)>,
+    answer: bool,
+}
+
+#[derive(Default)]
+struct PeerState {
+    inbox: VecDeque<u8>,
+    written: Vec<u8>,
+    hung_up: bool,
+}
+
+impl Peer {
+    fn new(answer: bool) -> Peer {
+        Peer {
+            state: Arc::default(),
+            answer,
+        }
+    }
+
+    fn hang_up(&self) {
+        self.state.0.lock().unwrap().hung_up = true;
+        self.state.1.notify_all();
+    }
+
+    fn written(&self) -> Vec<u8> {
+        self.state.0.lock().unwrap().written.clone()
+    }
+}
+
+impl Read for Peer {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let (lock, wake) = &*self.state;
+        let mut state = lock.lock().unwrap();
+        loop {
+            if !state.inbox.is_empty() {
+                let n = buf.len().min(state.inbox.len());
+                for (slot, byte) in buf.iter_mut().zip(state.inbox.drain(..n)) {
+                    *slot = byte;
+                }
+                return Ok(n);
+            }
+            if state.hung_up {
+                return Ok(0);
+            }
+            state = wake.wait(state).unwrap();
+        }
+    }
+}
+
+impl Write for Peer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let (lock, wake) = &*self.state;
+        let mut state = lock.lock().unwrap();
+        state.written.extend_from_slice(buf);
+        // 服务端一帧一次 write_all：ping 是 `89 04` 加 4 字节序号。挂断之后不再回。
+        if self.answer && !state.hung_up && buf.len() == 6 && buf[..2] == [0x89, 0x04] {
+            let sequence = u32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
+            state.inbox.extend(pong(sequence));
+            wake.notify_all();
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 假 hc 的 connect 记录（NUL 分隔，`hc connect` 退出时才落盘）；超时还没有就是空。
+fn wait_for_connect_log(log: &Path, within: Duration) -> Vec<String> {
+    let deadline = Instant::now() + within;
+    loop {
+        let text = std::fs::read(log).unwrap_or_default();
+        if text.windows(8).any(|w| w == b"__CALL__") || Instant::now() >= deadline {
+            return String::from_utf8(text)
+                .unwrap()
+                .split('\0')
+                .map(str::to_owned)
+                .collect();
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 一次 100x30 的 attach 从头到尾的完整记录。
+fn connect_record(tail: &[&str]) -> Vec<String> {
+    let mut lines = vec![
+        "connect".to_owned(),
+        r#"{"id":0,"jsonrpc":"2.0","method":"hello","params":{"framed":true,"generation":1}}"#.to_owned(),
+        r#"{"id":1,"jsonrpc":"2.0","method":"terminal.attach","params":{"cols":100,"history":0,"observe":false,"resize_notifications":false,"rows":30,"terminal":"t1"}}"#.to_owned(),
+    ];
+    lines.extend(tail.iter().map(|line| (*line).to_owned()));
+    lines.extend(["__CALL__".to_owned(), String::new()]);
+    lines
+}
+
+fn start_pump(peer: &Peer, log: &Path, timeout: Duration) -> thread::JoinHandle<()> {
+    let log = log.to_str().unwrap();
+    let attached = crate::hc::attach_fake(
+        "t1",
+        TermSize::new(100, 30).unwrap(),
+        &[("FAKE_HC_LOG", log)],
+    )
+    .unwrap();
+    let socket = Box::new(peer.clone());
+    thread::spawn(move || pump(socket, attached, timeout))
+}
+
+#[test]
+fn pump_detaches_from_hc_when_the_client_stops_answering_pings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("hc.log");
+    let peer = Peer::new(false);
+    let started = Instant::now();
+    let pumping = start_pump(&peer, &log, Duration::from_millis(300));
+
+    assert_eq!(
+        wait_for_connect_log(&log, Duration::from_secs(10)),
+        connect_record(&["close"]),
+        "客户端不回 pong：超时后 hc 收到 CLOSE、hc connect 退出"
+    );
+    assert!(
+        started.elapsed() >= Duration::from_millis(300),
+        "不早于超时"
+    );
+    // 问询线程仍卡在读上（拿不到底层 socket，没法打断），但已经不再拿着 hc。
+    assert!(!pumping.is_finished());
+
+    peer.hang_up();
+    pumping.join().unwrap();
+    let written = peer.written();
+    assert_eq!(written[..2], [0x81, 0x16], "第一帧是尺寸文本帧");
+    assert_eq!(written[2..24], *br#"{"cols":100,"rows":30}"#);
+    assert_eq!(
+        written[24..30],
+        [0x89, 0x04, 0, 0, 0, 0],
+        "只问了一次就卡住"
+    );
+    assert_eq!(written[30..], [0x88, 0x02, 0x03, 0xe8], "最后回 WS 关闭帧");
+}
+
+#[test]
+fn pump_keeps_hc_while_the_client_answers_pings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("hc.log");
+    let peer = Peer::new(true);
+    let pumping = start_pump(&peer, &log, Duration::from_millis(500));
+
+    thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !log.exists(),
+        "一直回 pong 的客户端过了三倍超时也还连着（hc connect 没退出，记录还没落盘）"
+    );
+
+    peer.hang_up();
+    pumping.join().unwrap();
+    assert_eq!(
+        wait_for_connect_log(&log, Duration::from_secs(10)),
+        connect_record(&["close"]),
+        "客户端挂断后照常 CLOSE"
+    );
 }
