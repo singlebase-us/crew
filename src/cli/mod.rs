@@ -143,6 +143,13 @@ enum Command {
     },
 }
 
+impl Cli {
+    /// 是不是 `crew serve`：它是常驻进程，`main` 要给它换 SIGPIPE 的处置。
+    pub fn is_serve(&self) -> bool {
+        matches!(self.command, Command::Serve { .. })
+    }
+}
+
 pub fn run(cli: Cli) -> crew::Result<()> {
     match cli.command {
         Command::Staff { name, json } => staff::run(name.as_deref(), json),

@@ -415,6 +415,12 @@ fn pump(
     }
     pump_frames(&mut socket, reader, &watchdog, cols, rows);
     watchdog.finish();
+    // 先放掉 hc 再告诉浏览器：浏览器收到关闭帧就会重连，这时旧连接已经不占终端尺寸了。
+    let _ = write_frame(
+        &mut socket,
+        super::ws::OPCODE_CLOSE,
+        &1000_u16.to_be_bytes(),
+    );
     if let Ok(watcher) = watcher {
         let _ = watcher.join();
     }
@@ -483,7 +489,6 @@ fn pump_frames(
             polled = Instant::now();
         }
     }
-    let _ = write_frame(socket, super::ws::OPCODE_CLOSE, &1000_u16.to_be_bytes());
 }
 
 fn write_frame(

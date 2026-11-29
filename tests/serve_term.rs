@@ -304,6 +304,28 @@ fn stream_forwards_keys_to_hc_right_after_the_handshake() {
 }
 
 #[test]
+fn serve_survives_hc_connect_dying_and_keeps_answering() {
+    let sb = sandbox();
+    let mut serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    // 假 hc 的 connect 收到这串输入就立即退出；serve 之后往它的 stdin 写 CLOSE 会遇到断管道。
+    ws.send(0x2, b"fake-hc:exit");
+    // serve 先放掉 hc（往已经退出的 connect 写 CLOSE）再发 WS 关闭帧：收到关闭帧说明那一步已经走完。
+    assert!(
+        ws.read_until_close_frame(),
+        "serve 没发关闭帧就断开了：多半是被 SIGPIPE 杀掉"
+    );
+    assert!(
+        serve.child.try_wait().expect("查询 serve 状态").is_none(),
+        "hc connect 退出后 serve 不应跟着退出（SIGPIPE）"
+    );
+    let body = serve.get_json("/api/terminals/t1/screen");
+    assert_eq!(body["text"], "$ fake screen\r\n", "{body}");
+}
+
+#[test]
 fn stream_without_a_valid_cookie_is_a_401_and_never_attaches() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
@@ -462,6 +484,37 @@ impl Ws {
                 return (opcode, payload);
             }
             self.send(0xA, &payload);
+        }
+    }
+
+    /// 读到服务端的关闭帧为止，中间的数据帧不看、ping 照回；连接先断（进程没了）返回 `false`。
+    fn read_until_close_frame(&mut self) -> bool {
+        loop {
+            let mut header = [0_u8; 2];
+            if self.stream.get_mut().read_exact(&mut header).is_err() {
+                return false;
+            }
+            let opcode = header[0] & 0x0f;
+            let len = match header[1] & 0x7f {
+                126 => {
+                    let mut ext = [0_u8; 2];
+                    self.read_exact(&mut ext);
+                    usize::from(u16::from_be_bytes(ext))
+                }
+                127 => {
+                    let mut ext = [0_u8; 8];
+                    self.read_exact(&mut ext);
+                    usize::try_from(u64::from_be_bytes(ext)).expect("帧长")
+                }
+                n => usize::from(n),
+            };
+            let mut payload = vec![0_u8; len];
+            self.read_exact(&mut payload);
+            match opcode {
+                0x8 => return true,
+                0x9 => self.send(0xA, &payload),
+                _ => {}
+            }
         }
     }
 
