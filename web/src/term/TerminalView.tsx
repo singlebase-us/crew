@@ -13,14 +13,17 @@
 //
 // 换实例不重建终端，只换连接（见 `drop`），切换时不闪、不跳尺寸、不多开 WebGL 上下文。
 //
-// 实时画面断掉之后退回到 M0 的快照（`/api/terminals/<addr>/screen`），免得只剩一块空屏。
+// 页面上只有终端，没有顶栏（用户 2026-11-29）：连接正常时什么都不显示。断开、连不上、实例已退出时
+// 才在终端区域上盖一层提示（`TermNotice`），说明原因和下一步，恢复后自动消失。断开后先用
+// `/api/terminals/<addr>/screen` 判断原因：读得到画面 → 终端还在，马上重连（重连握手失败就是终端已退出，
+// 画面换成它最后的快照）；连不上 serve → 退避重试；别的错误照原样显示 hint。
 
 import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
-import { type Deferred } from "../api/client";
+import { type Deferred, NetworkError } from "../api/client";
 import { api } from "../api/endpoints";
 import { useT } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
@@ -48,6 +51,25 @@ const REFIT_DELAY_MS = 80;
 
 // 新连接一直没有输出时，等这么久就清掉上一个终端的画面。
 const STALE_PICTURE_MS = 400;
+// 实时画面断了、终端还在：隔这么久重连（给服务端一点时间放掉旧连接）。
+const RECONNECT_MS = 300;
+// 连上不到这么久又断，算一次「刚连上就断」；连续 `MAX_QUICK_DROPS` 次就不再自动重连，免得来回闪。
+const STABLE_MS = 3000;
+const MAX_QUICK_DROPS = 3;
+// 连不上 serve 时的重试间隔：1 s 起翻倍，最多 10 s。
+const OFFLINE_RETRY_MS = 1000;
+const OFFLINE_RETRY_MAX_MS = 10_000;
+
+/** 盖在终端上的提示；连接正常时为 `null`，什么都不显示。 */
+type Notice =
+  /** 实时画面断了、终端还在。`retrying` 为假：刚连上就断了好几次，不再自动重连。 */
+  | { kind: "lost"; retrying: boolean }
+  /** 连不上 crew serve（关掉了，或者网络断了），在退避重试。 */
+  | { kind: "offline" }
+  /** 终端已经结束：画面是它最后的快照。 */
+  | { kind: "exited" }
+  /** 别的错误（终端不存在、cookie 失效…）：照原样显示 hint，不自动重试。 */
+  | { kind: "failed"; failure: Deferred };
 
 /**
  * 卸载时主动交还 WebGL 上下文。WebGL 插件 dispose 只摘掉画布，上下文要等垃圾回收；浏览器对同时存在的
@@ -80,6 +102,8 @@ interface Connection {
   /** 已经换掉或卸载：之后的事件都不理。 */
   done: boolean;
   blank: number | undefined;
+  /** 握手成功的时刻（`performance.now()`）；握手没成功为 `null`。 */
+  opened: number | null;
 }
 
 interface Controller {
@@ -131,19 +155,13 @@ function atBottom(terminal: Terminal): boolean {
 
 export interface TerminalViewProps {
   address: string;
-  /** 给人看的名字（title + 实例后缀，DESIGN 第 24 条）；还不知道是谁时为 `null`。地址只进悬浮提示。 */
+  /** 给人看的名字（title + 实例后缀，DESIGN 第 24 条），只用在提示层里；还不知道是谁时为 `null`。 */
   label: string | null;
   /** 界面明暗：配色选「跟随界面」时用来挑亮 / 暗终端配色。 */
   uiTheme: Theme;
-  onClose: () => void;
-  /** 去设置页的「终端」一节。 */
-  onSettings: () => void;
-  /** 这个终端是某个员工的实例时，打开员工档案；不是时为 `null`（按钮不出现）。 */
-  onProfile: (() => void) | null;
 }
 
-export function TerminalView({ address, label, uiTheme, onClose, onSettings, onProfile }: TerminalViewProps) {
-  const t = useT();
+export function TerminalView({ address, label, uiTheme }: TerminalViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const [settings, updateSettings] = useTermSettings();
@@ -153,9 +171,13 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
   optionsRef.current = termOptions(settings, palette);
   // 建终端的 effect 交出来的操作：换实例、换字体后重排。
   const controllerRef = useRef<Controller | null>(null);
+  // 连接状态不显示，只作为 `.term-stage[data-state]` 给验证用。
   const [state, setState] = useState<"connecting" | "live" | "idle">("connecting");
-  const [snapshot, setSnapshot] = useState(false);
-  const [failure, setFailure] = useState<Deferred | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  // 实例退出后左栏不再列出它、`label` 变回 `null`：提示里沿用这个地址最后一次知道的名字。
+  const known = useRef<{ address: string; label: string } | null>(null);
+  if (label !== null) known.current = { address, label };
+  const name = label ?? (known.current?.address === address ? known.current.label : address);
   // 给验证用的把手（`data-renderer` / `data-cols` / `data-rows`）：WebGL 渲染时 DOM 里没有逐行的元素可数。
   const [renderer, setRenderer] = useState<"webgl" | "dom" | null>(null);
   const [grid, setGrid] = useState<Size | null>(null);
@@ -203,6 +225,10 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
     // 要看的终端；换实例时由下面的 `show` 改。
     let wanted: string | null = null;
     let conn: Connection | null = null;
+    // 连续「刚连上就断」的次数、连不上 serve 的连续次数、排着的重连。
+    let quickDrops = 0;
+    let offline = 0;
+    let retry: number | undefined;
 
     const apply = (size: Size) => {
       if (terminal.cols === size.cols && terminal.rows === size.rows) return;
@@ -233,6 +259,7 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
     // 上下文）：同一个终端换一条连接，新连接的第一批字节到了才在同一次写入里清屏 + 画新画面，
     // 中间一直留着旧画面。
     const drop = () => {
+      window.clearTimeout(retry);
       if (conn === null) return;
       conn.done = true;
       conn.abort.abort();
@@ -249,21 +276,55 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
       terminal.write(RESET);
     };
 
-    const showSnapshot = (c: Connection) => {
+    // 丢掉这条连接，`ms` 之后对同一个终端重连（新连接的第一批字节到了才换掉现在的画面）。
+    const reconnect = (c: Connection, ms: number) => {
+      window.clearTimeout(retry);
+      retry = window.setTimeout(() => {
+        if (unmounted || conn !== c) return;
+        drop();
+        refitSoon(false);
+      }, ms);
+    };
+
+    // 连接断了或握手没成：读一次 `/screen` 判断原因（见文件头），决定提示和要不要重连。
+    const diagnose = (c: Connection) => {
+      const lived = c.opened === null ? null : performance.now() - c.opened;
       api.terminal.screen(c.address, c.abort.signal).then(
         (reply) => {
           if (c.done) return;
-          // 排在还没解析完的实时字节后面再清屏，否则它们会落在快照上。
-          terminal.write("", () => {
-            if (c.done) return;
-            terminal.reset();
-            terminal.write(reply.data.text.replace(/\r?\n/g, "\r\n"));
-            setSnapshot(true);
-          });
+          offline = 0;
+          const snapshot = () =>
+            // 排在还没解析完的实时字节后面再清屏，否则它们会落在快照上。
+            terminal.write("", () => {
+              if (c.done) return;
+              terminal.reset();
+              terminal.write(reply.data.text.replace(/\r?\n/g, "\r\n"));
+            });
+          // 握手没成、画面却读得到：hc 不让 attach，终端已经结束了。
+          if (lived === null) {
+            snapshot();
+            setNotice({ kind: "exited" });
+            return;
+          }
+          quickDrops = lived < STABLE_MS ? quickDrops + 1 : 0;
+          if (quickDrops >= MAX_QUICK_DROPS) {
+            snapshot();
+            setNotice({ kind: "lost", retrying: false });
+            return;
+          }
+          // 马上重连：留着刚才的实时画面（快照不带颜色，换上去反而闪一下）。
+          setNotice({ kind: "lost", retrying: true });
+          reconnect(c, RECONNECT_MS);
         },
         (err: unknown) => {
           if (c.done) return;
-          setFailure({ err });
+          if (err instanceof NetworkError) {
+            setNotice({ kind: "offline" });
+            reconnect(c, Math.min(OFFLINE_RETRY_MS * 2 ** offline, OFFLINE_RETRY_MAX_MS));
+            offline += 1;
+            return;
+          }
+          setNotice({ kind: "failed", failure: { err } });
         },
       );
     };
@@ -288,11 +349,16 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
         fresh: true,
         done: false,
         blank: undefined,
+        opened: null,
       };
       conn = c;
       socket.addEventListener("open", () => {
         if (c.done) return;
+        c.opened = performance.now();
+        offline = 0;
         setState("live");
+        // 恢复了：提示自动消失。
+        setNotice(null);
         // 终端里一直没有输出时，不能一直挂着上一个终端的画面。
         c.blank = window.setTimeout(() => clearStale(c), STALE_PICTURE_MS);
         // 点实例进来就是要打字：焦点直接进终端。刚点过的实例按钮也让出焦点，只有页面别处的输入框
@@ -317,7 +383,7 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
         c.batcher.flush();
         window.clearTimeout(c.blank);
         clearStale(c);
-        showSnapshot(c);
+        diagnose(c);
       });
     };
 
@@ -343,8 +409,9 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
         drop();
         wanted = address;
         setState("connecting");
-        setSnapshot(false);
-        setFailure(null);
+        setNotice(null);
+        quickDrops = 0;
+        offline = 0;
         refitSoon(false);
       },
       // 字体变了：格子大小跟着变，下一帧重新量（xterm 换字体后要重新测一次字宽）。
@@ -437,40 +504,14 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
     };
   }, [updateSettings]);
 
-  const stateText = state === "live" ? t("Live") : state === "connecting" ? t("Connecting…") : t("Disconnected");
-
   return (
     <div className="term-page">
-      <div className="term-bar">
-        <span className="term-addr" title={address}>
-          {label ?? t("Terminal")}
-        </span>
-        <span className={`term-state ${state}`}>{stateText}</span>
-        {snapshot ? <span className="faint">{t("Snapshot, not live")}</span> : null}
-        <span className="spacer" />
-        {settings.zoom !== 0 ? (
-          <span className="faint term-zoom" title={t("{key} resets the zoom", { key: isMac() ? "Cmd+0" : "Ctrl+0" })}>
-            {t("Font {size}", { size: effectiveFontSize(settings) })}
-          </span>
-        ) : null}
-        {onProfile === null ? null : (
-          <button type="button" className="btn" id="term-profile" onClick={onProfile}>
-            {t("Profile")}
-          </button>
-        )}
-        <button type="button" className="btn" id="term-settings" onClick={onSettings}>
-          {t("Terminal settings")}
-        </button>
-        <button type="button" className="btn" onClick={onClose}>
-          {t("Back")}
-        </button>
-      </div>
-      {failure === null ? null : (
-        <div className="term-failure">
-          <FailureText failure={failure} />
-        </div>
-      )}
-      <div className="term-stage" data-theme-id={palette.id} style={{ background: palette.colors.background }}>
+      <div
+        className="term-stage"
+        data-theme-id={palette.id}
+        data-state={state}
+        style={{ background: palette.colors.background }}
+      >
         <div
           className="term-host"
           ref={hostRef}
@@ -478,7 +519,51 @@ export function TerminalView({ address, label, uiTheme, onClose, onSettings, onP
           data-cols={grid?.cols}
           data-rows={grid?.rows}
         />
+        {notice === null ? null : (
+          <TermNotice
+            notice={notice}
+            name={name}
+            onReconnect={() => controllerRef.current?.show(address)}
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+/** 盖在终端上方的提示：原因 + 下一步。不抢焦点；「重新连接」从头连一次。 */
+function TermNotice({ notice, name, onReconnect }: { notice: Notice; name: string; onReconnect: () => void }) {
+  const t = useT();
+  const urgent = notice.kind === "exited" || notice.kind === "failed";
+  return (
+    <div className={`term-notice ${notice.kind}`} role={urgent ? "alert" : "status"}>
+      {notice.kind === "failed" ? (
+        <FailureText failure={notice.failure} />
+      ) : (
+        <>
+          <p className="term-notice-title">
+            {notice.kind === "lost"
+              ? t("Lost the live view of {name}", { name })
+              : notice.kind === "offline"
+                ? t("Cannot reach crew serve")
+                : t("{name} has exited", { name })}
+          </p>
+          <p className="term-notice-hint">
+            {notice.kind === "lost"
+              ? notice.retrying
+                ? t("Reconnecting…")
+                : t("It dropped several times right after connecting; this is its last screen.")
+              : notice.kind === "offline"
+                ? t("Retrying in a few seconds. If crew serve or the desktop app was closed, start it again.")
+                : t("This is its last screen. Pick another instance in the sidebar.")}
+          </p>
+        </>
+      )}
+      {notice.kind === "lost" && notice.retrying ? null : (
+        <button type="button" className="btn" onClick={onReconnect}>
+          {t("Reconnect")}
+        </button>
+      )}
     </div>
   );
 }

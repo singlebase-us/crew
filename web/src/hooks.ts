@@ -131,7 +131,7 @@ export type Route =
   | { kind: "flow" }
   // 终端查看（PLAN §4.23）：按终端地址而不是员工名，非 crew 实例也能看。
   | { kind: "term"; address: string }
-  // `section`：直接跳到设置页的某一节（终端页顶栏的「终端设置」用 `#settings/terminal`）。
+  // `section`：直接跳到设置页的某一节（`#settings/terminal` 直接跳到「终端」一节）。
   | { kind: "settings"; section?: "terminal" }
   | { kind: "empty" };
 
