@@ -158,7 +158,6 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
               <option key={font} value={font} />
             ))}
           </datalist>
-          <span className="help faint">{t("A CSS font list; the first font installed on this machine is used.")}</span>
         </label>
         <NumberField
           label={t("Font size")}

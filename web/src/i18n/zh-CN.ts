@@ -252,7 +252,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Open the terminal of {name} ({state})": "打开 {name} 的终端（{state}）",
   "click to open its terminal": "点击打开它的终端",
   "Font family": "字体",
-  "A CSS font list; the first font installed on this machine is used.": "CSS 字体列表；用这台机器上装了的第一个字体。",
   "Font size": "字号",
   "Line height": "行高",
   "Letter spacing": "字间距",
