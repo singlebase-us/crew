@@ -275,7 +275,7 @@ button.twisty:hover { color: var(--fg); }
 
 /* 画布（React Flow，FL3）：只用 base.css 的结构样式，颜色全部换成主题 token。
    base.css 在 @layer xyflow 里，这里的规则不分权重都压得过它；它给 .react-flow 设的
-   color-scheme: light dark 会让 light-dark() 跟随系统而不是顶栏的主题按钮，所以改回继承。 */
+   color-scheme: light dark 会让 light-dark() 跟随系统而不是界面主题（设置页里选），所以改回继承。 */
 .flow-rf { position: relative; height: calc(var(--flow-h) * 1px); min-height: 120px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .flow-rf .react-flow {
   color-scheme: inherit;

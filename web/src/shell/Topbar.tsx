@@ -1,8 +1,8 @@
-// 顶栏：左栏开关、搜索、设置页、协作图入口、招聘、lint 徽章、快捷键帮助、主题切换、界面语言切换。
+// 顶栏：左栏开关、搜索、设置页、协作图入口、招聘、lint 徽章、快捷键帮助。界面语言和主题只在设置页里改
+// （用户 2026-11-29：「亮色暗色和语言的设置按钮不要放在 topbar，收敛到设置里面去」）。
 // 这些 id 是 verify-crew 的稳定句柄（PLAN §4.14），改布局不要换掉。
 
 import { useI18n } from "../i18n/I18nProvider";
-import type { Theme } from "./theme";
 
 export interface TopbarProps {
   /** 左栏是否展开；折叠后这里留一个恢复按钮。 */
@@ -21,13 +21,11 @@ export interface TopbarProps {
   lintBadge: number | "error" | null;
   onLint: () => void;
   onHelp: () => void;
-  theme: Theme;
-  onToggleTheme: () => void;
 }
 
 export function Topbar(props: TopbarProps) {
   const badge = props.lintBadge;
-  const { lang, setLang, t } = useI18n();
+  const { t } = useI18n();
   return (
     <header>
       <button
@@ -107,27 +105,6 @@ export function Topbar(props: TopbarProps) {
           onClick={props.onHelp}
         >
           ?
-        </button>
-        <button
-          id="theme"
-          className="btn"
-          type="button"
-          title={t("Switch light / dark theme")}
-          onClick={props.onToggleTheme}
-        >
-          {props.theme === "light" ? t("☾ Dark") : t("☀ Light")}
-        </button>
-        {/* 按钮上是目标语言的名字（写在目标语言里），所以 lang 只标这一段；title 是当前
-            语言的说明，标在整个按钮上会被一起念成目标语言（review-w A2）。 */}
-        <button
-          id="lang"
-          className="btn"
-          type="button"
-          title={t("Switch the interface language (English / Chinese)")}
-          onClick={() => setLang(lang === "zh-CN" ? "en" : "zh-CN")}
-        >
-          {/* 按钮写另一种语言的自称，不随界面语言翻译。 */}
-          <span lang={lang === "zh-CN" ? "en" : "zh-CN"}>{lang === "zh-CN" ? "EN" : "中文" /* i18n-allow */}</span>
         </button>
       </div>
     </header>

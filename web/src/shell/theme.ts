@@ -44,10 +44,10 @@ function remember(theme: Theme | null, setChosen: (theme: Theme | null) => void)
 }
 
 /**
- * 返回 [当前生效的主题, 切换, 指定主题]；当前生效的主题 = 用户选过的，否则跟系统。
- * 设置页用第三个直接选浅色 / 深色，顶栏按钮仍用第二个在两者间切。
+ * 返回 [当前生效的主题, 指定主题]；当前生效的主题 = 用户选过的，否则跟系统。
+ * 只有设置页用第二个直接选浅色 / 深色（顶栏的切换按钮已删，用户 2026-11-29）。
  */
-export function useTheme(): [Theme, () => void, (theme: Theme) => void] {
+export function useTheme(): [Theme, (theme: Theme) => void] {
   const [chosen, setChosen] = useState<Theme | null>(storedTheme);
   const [system, setSystem] = useState<Theme>(systemTheme);
 
@@ -64,12 +64,7 @@ export function useTheme(): [Theme, () => void, (theme: Theme) => void] {
     applyTheme(chosen);
   }, [chosen]);
 
-  const toggle = useCallback(() => {
-    const next: Theme = theme === "light" ? "dark" : "light";
-    remember(next, setChosen);
-  }, [theme]);
-
   const choose = useCallback((next: Theme) => remember(next, setChosen), []);
 
-  return [theme, toggle, choose];
+  return [theme, choose];
 }

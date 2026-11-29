@@ -212,7 +212,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "The ▲ lint N in the top bar appears only when there are lint problems; click it to list them all. A staff member's problems also show at the top of their detail page.": "顶栏的 ▲ lint N 只在有 lint 问题时出现，点开列出全部问题；员工的问题同时显示在他的详情页顶部。",
   "Keyboard shortcuts": "快捷键",
   "＋ Hire": "＋ 招聘",
-  "Switch the interface language (English / Chinese)": "切换界面语言（中文 / English）",
   "lint check failed, click to see why": "lint 检查失败，点开看原因",
   "▲ This staff member has {n} lint problems": "▲ 这个员工有 {n} 个 lint 问题",
   "lint problems": "lint 问题",
@@ -231,9 +230,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Show this help": "显示这个帮助",
   "This project has no staff available. Click \"＋ Hire\" in the top right to create one.": "当前项目没有可用的员工。点右上角「＋ 招聘」新建。",
   "Staff ({n})": "员工 ({n})",
-  "Switch light / dark theme": "切换亮色 / 暗色",
-  "☾ Dark": "☾ 暗色",
-  "☀ Light": "☀ 亮色",
   "Dismiss notification": "关闭提示",
 
   // 员工页

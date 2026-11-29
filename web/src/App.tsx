@@ -53,7 +53,7 @@ export function App() {
   // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
   const [route, go] = useRoute();
-  const [theme, toggleTheme, chooseTheme] = useTheme();
+  const [theme, chooseTheme] = useTheme();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<Tab>("profile");
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -291,8 +291,6 @@ export function App() {
         lintBadge={lintBadge}
         onLint={() => setLintOpen(true)}
         onHelp={() => setHelpOpen(true)}
-        theme={theme}
-        onToggleTheme={toggleTheme}
       />
       {staff.error !== null ? (
         <div className="banner">
