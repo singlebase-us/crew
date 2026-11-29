@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.8.1
+version: 1.10.1
 ---
 
 # 验证 crew-rs
@@ -137,7 +137,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 招聘弹层 | `--selector '#hire'` 打开；`--name '招聘' --exact --in 'dialog[open]'` 提交 |
 | 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
-| 界面语言 | 默认中文（驱动的浏览器 `locale` 是 `zh-CN`，本表和功能文件的文案按中文写）；要看英文界面点 `--selector '#lang'`，选择记在 cookie 里，同一次驱动会话内一直有效，再点一次切回中文 |
+| 界面语言 | 默认中文（驱动的浏览器 `locale` 是 `zh-CN`，本表和功能文件的文案按中文写）；要看英文界面到设置页（顶栏 `#settings`）点 `--selector 'input[name="crew-language"][value="en"]'`，选择记在 cookie 里，同一次驱动会话内一直有效，点 `[value="zh-CN"]` 切回中文。顶栏没有语言 / 主题按钮（用户 2026-11-29），主题同样在设置页：`input[name="crew-theme"][value="light"|"dark"]` |
 | 记忆输入 | 标题 `--selector 'main .mem-add input[aria-label="标题"]'`、正文 `--selector 'main .mem-add textarea'`，点 `添加`（`--in 'main .mem-add'`）或正文框 Ctrl+Enter；计数 `main .mem-add .count`（超限带 `over`）；相似 409 的候选在 `main .mem-add [role="alert"]`（`更新这条` / `仍然新增`）；编辑弹层 `#memory-edit-title`、`#memory-edit`。细节见 `references/features/memory.md` |
 | 文档编辑区 | 档案的 `DocPane`，选择器带 `.cm-host[data-kind="profile"]` 前缀；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
@@ -151,7 +151,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 布局切换 | `#flow-layout button[data-layout="tree"]` / `[data-layout="stages"]`，当前的带 `aria-pressed="true"` |
 | 停靠栏 | `.flow-dock .dock-toggle`（`aria-expanded`）、`#flow-dock-others`（标题与计数）、`#flow-others`（收起时带 `hidden`）；展开状态存在 `localStorage["crew.flow.dock.open"]` |
 | 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
-| 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；档案入口 `.inst-prof`（行尾 ⓘ）与终端页 `#term-profile`；状态 `.term-state`（实时时带 `live`）、画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；顶栏 `#term-settings` → `#settings/terminal`（`#settings-terminal` 一节，配色 `#term-theme-auto` 勾选框与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）；缩放后顶栏有 `.term-zoom`。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布。细节见 `references/features/terminal.md` |
+| 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；档案入口 `.inst-prof`（行尾 ⓘ）；终端页没有顶栏，状态在 `.term-stage[data-state]`（`connecting` / `live` / `idle`），断开 / 连不上 / 已退出时才有 `.term-notice`（`.lost` / `.offline` / `.exited` / `.failed`）；画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；终端设置在全局顶栏 `#settings` 的设置页，`#settings/terminal` 直接跳到（`#settings-terminal` 一节，配色 `#term-theme-auto` 勾选框与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布。细节见 `references/features/terminal.md` |
 | 左栏宽度 | 拖动条 `.aside-handle`（`role="separator"`，`aria-valuenow` 是当前宽度 px；方向键 / Home / End / Enter 可调，双击复位）；宽度 cookie `crew-aside-w`；收起左栏时拖动条不渲染 |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |
 

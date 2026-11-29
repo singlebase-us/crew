@@ -20,7 +20,7 @@ import { Topbar } from "./shell/Topbar";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { InstancesPane } from "./shell/Instances";
 import { TerminalView } from "./term/TerminalView";
-import { shownInstance, spokenName, staffOfInstanceName } from "./naming";
+import { shownInstance, spokenName } from "./naming";
 import { StaffList } from "./shell/StaffList";
 import { HelpDialog } from "./shell/HelpDialog";
 import { FailureInline } from "./widgets/Failure";
@@ -53,7 +53,7 @@ export function App() {
   // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
   const [route, go] = useRoute();
-  const [theme, toggleTheme, chooseTheme] = useTheme();
+  const [theme, chooseTheme] = useTheme();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<Tab>("profile");
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -129,11 +129,6 @@ export function App() {
     if (parent === undefined || parent === null) return null;
     return [parent.name ?? t("(unnamed)"), parent.agent, parent.where].filter((part) => part).join(" · ");
   };
-  // 终端页顶栏的「档案」：认得出是哪个员工的实例才有。
-  const terminalOwner = (address: string): string | null => {
-    const terminal = instances?.terminals.find((entry) => entry.address === address);
-    return terminal === undefined ? null : staffOfInstanceName(terminal.name, staffNames);
-  };
 
   // 去协作图同样先过未保存检查。
   // 看终端（PLAN §4.23）也先过未保存检查：切走会卸载编辑器。
@@ -161,8 +156,6 @@ export function App() {
       if (ok) go({ kind: "settings" });
     });
   }, [go, route.kind]);
-  // 终端页里没有编辑器，不用过未保存检查。
-  const openTerminalSettings = useCallback(() => go({ kind: "settings", section: "terminal" }), [go]);
 
   // 从设置页返回时回到刚才那一页：员工或终端（hash 里只有当前页面，所以要自己记一个）。
   const lastPage = useRef<Route | null>(null);
@@ -298,8 +291,6 @@ export function App() {
         lintBadge={lintBadge}
         onLint={() => setLintOpen(true)}
         onHelp={() => setHelpOpen(true)}
-        theme={theme}
-        onToggleTheme={toggleTheme}
       />
       {staff.error !== null ? (
         <div className="banner">
@@ -352,12 +343,6 @@ export function App() {
               address={route.address}
               label={terminalLabel(route.address)}
               uiTheme={theme}
-              onClose={() => go({ kind: "empty" })}
-              onSettings={openTerminalSettings}
-              onProfile={(() => {
-                const owner = terminalOwner(route.address);
-                return owner === null ? null : () => select(owner);
-              })()}
             />
           ) : route.kind === "settings" ? (
             <SettingsPage

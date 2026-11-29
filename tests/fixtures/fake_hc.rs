@@ -25,6 +25,7 @@
 //!   每收到一个 CREDIT 帧再发一次 `FAKE_HC_SCREEN2`（没设就不发）；收到 RESIZE 帧（kind 3）
 //!   记一条 `resize <整帧的十六进制>`，并在通道上回同样一行文本，测试不必等日志落盘；
 //!   通道上的 DATA 帧（网页输入）同样记一条 `input <payload 的十六进制>` 并回显；
+//!   输入正好是 `fake-hc:exit` 时什么都不记、立即退出，模拟 `hc connect` 意外死掉；
 //!   收到 CLOSE 帧记一条 `close` 后结束。
 //! - 其他子命令输出 `{}`。
 
@@ -252,8 +253,9 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 record.push(0);
                 write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
             }
+            (CHANNEL, KIND_DATA) if payload == b"fake-hc:exit" => std::process::exit(0),
             (CHANNEL, KIND_DATA) => {
-                // 网页接管后敲的字：按十六进制记下，测试断言完整字节。
+                // 网页里敲的字：按十六进制记下，测试断言完整字节。
                 let hex: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
                 let note = format!("input {hex}");
                 record.extend_from_slice(note.as_bytes());

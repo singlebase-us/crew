@@ -95,8 +95,8 @@ fn smoke_broken_pipe_exits_quietly() {
 
     assert_eq!(stderr, "", "broken pipe 不应输出任何错误");
     assert!(
-        out.status.signal() == Some(13) || out.status.code() == Some(0),
-        "应被 SIGPIPE 安静终止或正常退出，实际 {:?}",
+        out.status.signal() == Some(13),
+        "应被 SIGPIPE 安静终止（只有 crew serve 忽略 SIGPIPE），实际 {:?}",
         out.status
     );
 }

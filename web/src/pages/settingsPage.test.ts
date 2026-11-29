@@ -14,11 +14,18 @@ const hooks = read("../hooks.ts");
 const settings = read("./SettingsPage.tsx");
 
 test("顶栏的稳定句柄都还在（verify-crew 靠它们）", () => {
-  for (const id of ["lang", "theme", "hire", "help", "lint-badge", "flow-link"]) {
+  for (const id of ["settings", "hire", "help", "lint-badge", "flow-link"]) {
     assert.match(topbar, new RegExp(`id="${id}"`, "u"), `顶栏少了 #${id}`);
   }
-  // 设置页是第二个入口，不是替代：语言按钮还是直接切。
-  assert.match(topbar, /setLang\(lang === "zh-CN" \? "en" : "zh-CN"\)/u);
+});
+
+test("界面语言和主题只在设置页里改，顶栏没有它们的按钮", () => {
+  for (const id of ["lang", "theme"]) {
+    assert.doesNotMatch(topbar, new RegExp(`id="${id}"`, "u"), `顶栏不该再有 #${id}`);
+  }
+  assert.equal(topbar.includes("setLang"), false, "顶栏不该切语言");
+  assert.match(settings, /name="crew-language"/u);
+  assert.match(settings, /name="crew-theme"/u);
 });
 
 test("顶栏的设置按钮与 #settings 路由接上", () => {

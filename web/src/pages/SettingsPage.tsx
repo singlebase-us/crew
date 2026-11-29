@@ -3,8 +3,7 @@
 // 一个写请求都不发：语言和终端设置写的是浏览器 cookie，不是 crew 的数据。config.toml 由 `GET /api/config` 给，`env` / `headers`
 // 只有键名（服务端已打码，见 `src/config/view.rs`）；这里也绝不拼出它们的值。
 //
-// 顶栏原有的 `#lang` / `#theme` 按钮照旧保留：设置页是第二个入口，不是替代
-// （verify-crew 与自动化拿它们当稳定句柄）。
+// 界面语言和主题只在这里改：顶栏原来的 `#lang` / `#theme` 按钮已经删掉（用户 2026-11-29）。
 
 import type { ConfigServer, ConfigView } from "../api/types";
 import { api } from "../api/endpoints";
@@ -51,6 +50,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
               <input
                 type="radio"
                 name="crew-language"
+                value="en"
                 checked={lang === "en"}
                 onChange={() => setLang("en")}
               />{" "}
@@ -60,6 +60,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
               <input
                 type="radio"
                 name="crew-language"
+                value="zh-CN"
                 checked={lang === "zh-CN"}
                 onChange={() => setLang("zh-CN")}
               />{" "}
@@ -74,6 +75,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
               <input
                 type="radio"
                 name="crew-theme"
+                value="light"
                 checked={theme === "light"}
                 onChange={() => onTheme("light")}
               />{" "}
@@ -83,6 +85,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
               <input
                 type="radio"
                 name="crew-theme"
+                value="dark"
                 checked={theme === "dark"}
                 onChange={() => onTheme("dark")}
               />{" "}
