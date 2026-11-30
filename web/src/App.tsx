@@ -309,7 +309,6 @@ export function App() {
             staffNames={staffNames}
             staffTitles={staffTitles}
             selected={selected}
-            onSelect={select}
             onTerminal={openTerminal}
           />
           <StaffList

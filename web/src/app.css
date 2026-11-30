@@ -228,13 +228,18 @@ textarea.text { resize: vertical; }
 
 /* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0) + 1) * var(--tree-step)); gap: 6px; }
 aside .note { padding-left: calc(2px + var(--tree-indent) + var(--tree-step)); }
-/* 名字是 title（DESIGN 第 24 条），比实例名长：让名字省略，状态完整显示。 */
-.row.inst .name { min-width: 0; }
-.row.inst .r { flex: none; }
+/* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行并省略，右边的状态图标不被挤走。 */
+.row.inst .name, .row.grp .name { flex: 1 1 auto; min-width: 0; }
+/* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
+.inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
+/* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），
+   所以再用 CSS 说一遍；文字同时留在 aria-label 里给读屏软件。文字只在悬停时生成，
+   平时不放内容，免得读屏软件把它当正文再读一遍。 */
+.inst-st::after { content: ""; position: absolute; right: 0; top: calc(100% + 6px); z-index: 4; padding: 2px 7px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; white-space: nowrap; opacity: 0; pointer-events: none; }
+.inst-st:hover::after { content: attr(data-status); opacity: 1; }
 .twisty { flex: 0 0 14px; width: 14px; text-align: center; color: var(--faint); font-size: 11px; }
 button.twisty:hover { color: var(--fg); }
 .row.grp { color: var(--muted); font-size: 12.5px; }
-.row.grp .name { overflow: hidden; text-overflow: ellipsis; }
 .row.grp.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 .row .kids { font-family: var(--mono); font-size: 11.5px; }
 
@@ -389,8 +394,6 @@ button.twisty:hover { color: var(--fg); }
 
 /* ---- 终端查看（PLAN §4.23）---- */
 .inst-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.inst-prof { flex: none; width: 18px; height: 18px; color: var(--faint); font-size: 12px; line-height: 18px; }
-.inst-prof:hover { color: var(--fg); }
 .row.grp.gone { cursor: default; }
 .term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* 断开 / 连不上 / 已退出时才出现，盖在终端上方、不占布局（终端行列不变）；平时不渲染。 */

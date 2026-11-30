@@ -3,24 +3,20 @@
 // 折叠状态存在 localStorage（`crew-inst-collapsed`），和原实现一致：刷新页面不丢。
 //
 // 点一行就打开那个终端（`#term/<地址>`，用户 2026-11-28）：实例行和组头的上级行（Commander）都是。
-// 名字本身是按钮，键盘用 Tab 到它再回车；员工档案走行尾的「档案」按钮；展开 / 收起只由行首箭头负责。
+// 名字本身是按钮，键盘用 Tab 到它再回车；展开 / 收起只由行首箭头负责。
+// 行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只用行尾的图标表示，文字进
+// `title` / `aria-label`，图标列在实例行和组头之间对齐。员工档案从左栏「员工」一节进。
 
 import { type CSSProperties, type ReactNode } from "react";
 import type { Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
+import { statusIconOf } from "./instStatus";
 import { useT } from "../i18n/I18nProvider";
 import { shownInstance, spokenName, staffOfInstanceName } from "../naming";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
-
-const STATUS: Record<string, [string, string]> = {
-  working: ["●", "w"],
-  idle: ["◐", "i"],
-  blocked: ["▲", "b"],
-  done: ["✓", "d"],
-};
 
 function countNodes(nodes: InstanceNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
@@ -39,13 +35,11 @@ export interface InstancesProps {
   /** 员工名 → title（DESIGN 第 24 条：在岗树以 title 为主名）。 */
   staffTitles: ReadonlyMap<string, string>;
   selected: string | null;
-  /** 打开员工档案。 */
-  onSelect: (name: string) => void;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
   onTerminal: (address: string) => void;
 }
 
-export function InstancesPane({ instances, error, staffNames, staffTitles, selected, onSelect, onTerminal }: InstancesProps) {
+export function InstancesPane({ instances, error, staffNames, staffTitles, selected, onTerminal }: InstancesProps) {
   const t = useT();
   // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口（行本身不可聚焦）。
   const openButton = (address: string, spoken: string, content: ReactNode) => (
@@ -61,22 +55,6 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
       {content}
     </button>
   );
-  // 员工档案的入口：只有认得出是哪个员工的实例才有。
-  const profileButton = (owner: string | null, spoken: string) =>
-    owner === null ? null : (
-      <button
-        type="button"
-        className="inst-prof"
-        title={t("Open the profile of {name}", { name: spoken })}
-        aria-label={t("Open the profile of {name}", { name: spoken })}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect(owner);
-        }}
-      >
-        ⓘ
-      </button>
-    );
   const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
 
   const list = instances?.terminals ?? [];
@@ -119,9 +97,25 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
   };
   const tip = (terminal: HcTerminal) =>
     [terminal.name, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+  // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
+  // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
+  const statusIcon = (raw: string | null | undefined) => {
+    const icon = statusIconOf(raw);
+    const label = t(icon.label);
+    return (
+      <span
+        className={`st inst-st ${icon.cls}`}
+        role="img"
+        data-status={label}
+        title={label}
+        aria-label={label}
+      >
+        {icon.glyph}
+      </span>
+    );
+  };
 
   const instanceRow = (terminal: HcTerminal, depth: number, lead: ReactNode) => {
-    const [glyph, cls] = STATUS[terminal.status ?? ""] ?? ["·", "i"];
     const owner = staffOfInstance(terminal, staffNames);
     const title = tip(terminal);
     return (
@@ -135,10 +129,8 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
         }}
       >
         {lead}
-        <span className={`st ${cls}`}>{glyph}</span>
         {nameCell(terminal)}
-        {profileButton(owner, spokenOf(terminal))}
-        <span className={`r st ${cls}`}>{terminal.status ?? terminal.state ?? ""}</span>
+        {statusIcon(terminal.status ?? terminal.state)}
       </div>
     );
   };
@@ -159,20 +151,14 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
           onClick={() => onTerminal(node.address)}
         >
           {lead}
-          <span className={`st ${(STATUS[terminal.status ?? ""] ?? ["·", "i"])[1]}`}>
-            {(STATUS[terminal.status ?? ""] ?? ["·", "i"])[0]}
-          </span>
           {nameCell(terminal)}
-          <span className={`r st ${(STATUS[terminal.status ?? ""] ?? ["·", "i"])[1]}`}>
-            {terminal.status ?? terminal.state ?? ""}
-          </span>
           {node.cycle ? (
             <span className="faint" title={t("Parent-child cycle, cut here")}>
               ↺
             </span>
           ) : null}
           {open ? null : <span className="faint kids">{`+${countNodes(node.children)}`}</span>}
-          {profileButton(owner, spokenOf(terminal))}
+          {statusIcon(terminal.status ?? terminal.state)}
         </div>
         {open ? node.children.map((child) => renderNode(child, depth + 1)) : null}
       </div>
@@ -184,7 +170,6 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
     const key = `g:${parent ? parent.address : "-"}`;
     const open = !collapsed.has(key);
     const gone = parent !== null && parent.present === false;
-    const [glyph, cls] = parent ? (STATUS[parent.status ?? ""] ?? [null, null]) : [null, null];
     // 上级（通常是 Commander 的终端）也能开；已经不在的不可点。
     const openable = parent !== null && !gone;
     const parentName = parent?.name ?? t("(unnamed)");
@@ -218,10 +203,11 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
           onClick={openable && parent !== null ? () => onTerminal(parent.address) : undefined}
         >
           {twisty(key)}
-          {glyph ? <span className={`st ${cls}`}>{glyph}</span> : null}
           {label}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countNodes(group.children))}</span>
+          {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
+          {parent === null ? <span className="inst-st" /> : statusIcon(parent.status ?? parent.state)}
         </div>
         {open ? group.children.map((node) => renderNode(node, 1)) : null}
       </div>

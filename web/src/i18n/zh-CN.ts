@@ -136,6 +136,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "done": "完成",
   "idle": "空闲",
   "working": "工作中",
+  "Status unknown": "状态未知",
   "Zoom in": "放大",
   "Canvas zoom": "画布缩放",
   "Zoom out": "缩小",
@@ -244,7 +245,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
 
   // 终端查看（PLAN §4.23）
   "Open the terminal of {name}": "打开 {name} 的终端",
-  "Open the profile of {name}": "打开 {name} 的档案",
   "Open the terminal of {name} ({state})": "打开 {name} 的终端（{state}）",
   "click to open its terminal": "点击打开它的终端",
   "Font family": "字体",
