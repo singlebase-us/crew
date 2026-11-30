@@ -61,6 +61,7 @@ tests/
   fixtures/         fake_hc.rs、fake_agent.rs（[[example]]，构建为 target/debug/examples/fake-hc 等）、样例员工
 scripts/
   e2e-run.sh        真实 hc + 假 agent 联调（T3.5）
+  e2e-history.sh    `terminal.attach` 的 `history` 语义实测（WB2，§4.26）
   win-test.sh       交叉编译的测试二进制拷到 Windows 运行（W1a，§4.11）
   win-e2e.sh        真实 hc.exe + 假 agent 联调（W1b，§3.6）
 ```
@@ -1252,10 +1253,20 @@ GET  /api/instances  → 多一个键 "shells": [hc ls 的终端行…] | null
 GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺省 0（与现在相同）
 ```
 
-- `history` 是 0–5000 的整数（上限 = 前端 `scrollback`），不是整数或越界 400、不 attach（与 `cols` / `rows` 同一处校验）。原样放进 `terminal.attach` 的 `history`；`hc::attach(address, size, history)`。
+- `history` 是 0–5000 的整数（上限 = 前端 `scrollback`），不是整数或越界 400、不 attach（在 `serve::term::initial_history` 校验，与 `cols` / `rows` 同一处、同在 101 之前）。原样放进 `terminal.attach` 的 `history`；`hc::attach(address, size, history)`，`history` 是 `u32`。上限放在 serve 而不是 `src/hc/`：它是前端 `scrollback` 的策略，hc 本身不设上限（实测见下）。
 - 前端每次连接（首次打开、停放后恢复、断线重连）都带 `history=5000`，新连接的第一批字节照旧以 RIS 开头整屏替换（§4.23 第 11 条），所以不会重复。
-- hc 对 `history: n` 的语义（行数？是否包含当前屏幕？流控回执怎么算）**未实测**：WB2 先用真实 hc 跑一个联调脚本 `scripts/e2e-history.sh`（自己的 `HC_SESSION`、临时 XDG，只清理自己起的终端），确认 attach 后先收到 n 行历史再收到屏幕；不成立就停下回报，不改前端。
 - 验收（短名）：`src/hc/` 单测 `attach_request_carries_history`；`tests/serve_term.rs` 的 `stream_passes_history_to_attach`、`stream_rejects_a_bad_history_without_attaching`、`stream_without_history_attaches_with_zero`。
+
+**hc 的 `history` 语义（实测，hc 0.1.21，2026-11-30）**：`scripts/e2e-history.sh` 用自己的 `HC_SESSION` 和临时 XDG 起一个隔离 core，在终端里跑一个打印固定行数再长睡的假程序，再按 §4.23 第 5 条的 framed 协议自己 attach（脚本里的 python 部分，不进 `cargo test`）。结果：
+
+- **单位是行**，不是字节：终端滚出 400 行后，`history: 10` 与 `history: 100` 分别多收到正好 10 / 100 行（`\r\n` 计数 28+10、28+100）；`history: 1000` 时只有 400 行可给，就只给 400 行，不补空行。
+- **历史在前、含当前屏幕**：整段第一批字节仍以 RIS（`\x18\x1b[!p`）开头，接着是从最老的一行开始的历史（`line001…`），最后是当前屏幕；总行数 = 历史行数 + 屏幕行数，不重复。
+- **历史按握手时的 `cols` 重排成行**：`history` 数的是重排后的行。终端 B 是 209 字符的逻辑行，`history: 300` 在 `cols=100` 与 `cols=200` 都是 328 行（300 行历史 + 28 行屏幕），但 `cols=100` 时每行只装得下 1/3 个逻辑行、同样 300 行只覆盖到 `big04892`，`cols=200` 覆盖到 `big04837`。所以前端按行（`scrollback`）算上限是对的，字节数会随 `cols` 变化。
+- **走同一条 DATA 通道，受流控，回执能续上**：每帧最多 16 KiB；不回执时停在正好 262144 字节（256 KiB 窗口），逐帧回执能拿到全部 323891 字节（最后一批是屏幕）；中途停 4 秒不回执、再逐帧回执，照样能拿到全部——hc 不会因为窗口耗尽就永久停掉这段重放。`pump_frames` 每收到一帧就按字节数发回执，所以历史不用额外处理。
+- **可用历史有上限**：hc 按行留滚动历史（实测约 4 千行，`scrollback` 语义）。终端 B 是 5000 行 209 字符，在 `cols=100` 下重排成上万行，`history: 5000` 实际只给到最老 `big03496` 起的 4515 行（323891 字节；最早一行顶部被截断，最后一帧是 `READY`）。所以前端 `history=5000` 拿到的就是这段可用历史，不会补、也不会报错。
+- **重复 attach 不叠加**：同一终端连两次，字节完全相同（终端 A、`history: 100`、`cols=200` 时两次都是 `6302` 字节 / 118 行）。
+- 大于可用历史或荒谬大值（`5001`、`100000`、`4294967295`）都不报错，按可用行数给；`history: 0` 与不传一致，即现在的输出。
+- 备用屏不在历史里（`hc schema` 写的是 main screen only；未实测，前端用 xterm 的备用屏，`history` 对它无影响）。
 
 **WB3（有条件）握手移出主线程**：今天 `hc::attach` 在 serve 主线程上同步完成才回 101（§4.23 第 10 条）。WK2 验收实测「恢复 8 个面板时 `/api/instances` 的最长响应」，超过 500 ms 才做：`terminal_stream` 整个交给新线程（`tiny_http::Request` 是 `Send`）。验收：`tests/serve_term.rs` 加「一个慢 attach 不挡 `/api/instances`」。
 
@@ -1314,7 +1325,7 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | 集成测试 | `tests/cli_<命令>.rs`、`tests/serve_*.rs` | 编译出来的 `crew` 二进制：参数、退出码、stdout/stderr、`--json` 的结构、文件副作用 | 只能通过 `tests/common` 的 `Sandbox` 启动 |
 | 并发测试 | `tests/cli_mem_concurrency.rs` | 多进程写同一员工 | 同上 |
 | 前端单元测试 | `web/src`、`desktop/ui/src`、`pi-extension/src` 下的 `*.test.ts` | 纯函数 | `make web-test`（`node --test`，不经打包） |
-| 联调 | `scripts/e2e-run.sh`、`scripts/e2e-mcp.sh` | 真实 hc + 假 agent | 独立的 HC_SESSION，不进 `cargo test` |
+| 联调 | `scripts/e2e-run.sh`、`scripts/e2e-mcp.sh`、`scripts/e2e-history.sh`（只验 hc 的 `history` 语义，§4.26） | 真实 hc + 假 agent | 独立的 HC_SESSION，不进 `cargo test` |
 | Windows 测试 | `scripts/win-test.sh`、`scripts/win-e2e.sh`（§4.11） | 交叉编译的测试二进制、真实 hc.exe + 假 agent | 在 WSL 里运行；不进 `cargo test`；只删自己建的目录和终端 |
 | 试点 | 人工 | 真实 agent + 模型 | 用户批准后才做 |
 

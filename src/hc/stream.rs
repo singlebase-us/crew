@@ -89,9 +89,9 @@ pub(super) fn resize_frame(channel: u32, size: TermSize) -> Vec<u8> {
     encode(channel, KIND_RESIZE, &payload)
 }
 
-/// `terminal.attach` 的请求。`history: 0` 只要当前屏幕；`resize_notifications` 不要：
-/// 实测可改尺寸的 viewer 要了也拿不到（回复里是 false）。
-pub(super) fn attach_request(address: &str, size: TermSize) -> Value {
+/// `terminal.attach` 的请求。`history` 是重放多少行滚动历史（0 只要当前屏幕，PLAN §4.26 WB2）；
+/// `resize_notifications` 不要：实测可改尺寸的 viewer 要了也拿不到（回复里是 false）。
+pub(super) fn attach_request(address: &str, size: TermSize, history: u32) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": ATTACH_ID,
@@ -101,7 +101,7 @@ pub(super) fn attach_request(address: &str, size: TermSize) -> Value {
             "cols": size.cols,
             "rows": size.rows,
             "observe": false,
-            "history": 0,
+            "history": history,
             "resize_notifications": false,
         },
     })
@@ -261,6 +261,7 @@ pub(super) fn attach_with(
     program: &Path,
     address: &str,
     size: TermSize,
+    history: u32,
     envs: &[(&str, &str)],
 ) -> Result<Attached> {
     let mut child = Command::new(program)
@@ -286,8 +287,9 @@ pub(super) fn attach_with(
             let _ = std::io::copy(&mut err, &mut sink);
         });
     }
-    let handshake =
-        stdin.and_then(|stdin| stdout.and_then(|stdout| handshake(stdin, stdout, address, size)));
+    let handshake = stdin.and_then(|stdin| {
+        stdout.and_then(|stdout| handshake(stdin, stdout, address, size, history))
+    });
     match handshake {
         Ok((reader, inp, cols, rows)) => {
             let channel = reader.channel;
@@ -316,6 +318,7 @@ fn handshake(
     out: ChildStdout,
     address: &str,
     size: TermSize,
+    history: u32,
 ) -> Result<(TermReader, ChildStdin, u16, u16)> {
     let mut out = BufReader::new(out);
 
@@ -338,7 +341,7 @@ fn handshake(
     check_hello(&reply)?;
 
     // attach：控制通道上的一帧 JSON-RPC。
-    let payload = serde_json::to_vec(&attach_request(address, size))
+    let payload = serde_json::to_vec(&attach_request(address, size, history))
         .map_err(|e| broken(format!("cannot encode the terminal.attach request: {e}")))?;
     inp.write_all(&encode(CHANNEL_CONTROL, KIND_DATA, &payload))
         .and_then(|()| inp.flush())
@@ -494,10 +497,10 @@ mod tests {
     }
 
     #[test]
-    fn attach_request_is_not_observe_and_carries_the_size() {
+    fn attach_request_carries_history() {
         let size = TermSize::new(132, 43).expect("in range");
         assert_eq!(
-            attach_request("wsl/t67", size),
+            attach_request("wsl/t67", size, 5000),
             serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -507,7 +510,7 @@ mod tests {
                     "cols": 132,
                     "rows": 43,
                     "observe": false,
-                    "history": 0,
+                    "history": 5000,
                     "resize_notifications": false,
                 },
             })

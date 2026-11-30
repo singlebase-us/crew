@@ -224,6 +224,69 @@ fn stream_attaches_at_the_panel_size_without_observe_and_closes_the_channel() {
     );
 }
 
+/// 握手、读第一帧、关页面，返回 hc 收到的 `terminal.attach` 请求的 `params`。
+fn attach_params(sb: &Sandbox, path: &str) -> serde_json::Value {
+    let serve = Serve::start(sb);
+    let mut ws = handshake(&serve, path);
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1, "{path}");
+    ws.send(0x8, &1000_u16.to_be_bytes());
+    let call = wait_for_connect_call(sb);
+    let attach: serde_json::Value = serde_json::from_str(&call[2]).expect("attach 请求是 JSON");
+    attach["params"].clone()
+}
+
+#[test]
+fn stream_without_history_attaches_with_zero() {
+    let sb = sandbox();
+    let params = attach_params(&sb, "/api/terminals/t1/ws?cols=132&rows=43");
+    assert_eq!(
+        params["history"], 0,
+        "不带 history 时与以前的输出一致：{params}"
+    );
+}
+
+#[test]
+fn stream_passes_history_to_attach() {
+    let sb = sandbox();
+    let params = attach_params(&sb, "/api/terminals/t1/ws?cols=132&rows=43&history=5000");
+    assert_eq!(
+        params,
+        serde_json::json!({
+            "terminal": "t1",
+            "cols": 132,
+            "rows": 43,
+            "observe": false,
+            "history": 5000,
+            "resize_notifications": false,
+        })
+    );
+}
+
+#[test]
+fn stream_rejects_a_bad_history_without_attaching() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    for path in [
+        "/api/terminals/t1/ws?cols=132&rows=43&history=5001",
+        "/api/terminals/t1/ws?cols=132&rows=43&history=-1",
+        "/api/terminals/t1/ws?cols=132&rows=43&history=lots",
+    ] {
+        let res = upgrade_request(&serve, path);
+        res.assert_rejected(400);
+        assert_eq!(
+            res.json()["error"],
+            "the history in the query string is not a number between 0 and 5000",
+            "{path}"
+        );
+    }
+    assert!(
+        !sb.hc_log().exists(),
+        "history 不对时不该 attach：{:?}",
+        std::fs::read_to_string(sb.hc_log())
+    );
+}
+
 #[test]
 fn stream_turns_a_size_message_into_a_resize_frame() {
     let sb = sandbox();
