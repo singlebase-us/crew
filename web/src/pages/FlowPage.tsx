@@ -82,7 +82,7 @@ export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded }: FlowPagePro
     const ended = endingWithParents(node.address, flow?.nodes ?? []);
     const items = rowMenuItems(
       { staff: node.staff, address: node.present === false ? null : node.address },
-      { openProfile: onOpenProfile, end: (address) => void end(address, ended, spokenName) },
+      { openProfile: onOpenProfile, end: (address) => void end(address, ended) },
     );
     if (items.length === 0) return;
     setMenu({ x, y, label: t("Actions for {name}", { name: spokenName }), items });

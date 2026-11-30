@@ -138,7 +138,7 @@ export function InstancesPane({
       { staff: options.owner, address },
       {
         openProfile: (owner) => onOpenProfile(owner),
-        end: (target) => void end(target, options.ended, options.spoken),
+        end: (target) => void end(target, options.ended),
       },
     );
     if (items.length === 0) return;

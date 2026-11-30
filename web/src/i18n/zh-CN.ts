@@ -237,7 +237,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Delete…": "删除…",
   "Open profile": "打开档案",
   "End terminal": "退出",
-  "Ended terminal {name}": "已结束终端 {name}",
   "Could not end the terminal: {message}": "结束终端失败：{message}",
   "Could not end the terminal: {message} (hint: {hint})": "结束终端失败：{message}（提示：{hint}）",
   "Moved {name} to position {n}": "已把 {name} 移到第 {n} 位",
