@@ -258,6 +258,32 @@ fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
+/// 前端测试文件的扩展名（`make web-test` 用 `node --test` 跑的那些）。
+fn is_ts_test(path: &str) -> bool {
+    path.ends_with(".test.ts") || path.ends_with(".test.tsx")
+}
+
+/// `web/`、`desktop/ui/`、`pi-extension/` 下的前端测试文件。只给 PLAN 的测试名检查用：
+/// 其他规则只看 Rust，`node_modules/` 和打包产物 `dist/` 里没有测试。
+fn collect_ts_tests(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if !path
+                .file_name()
+                .is_some_and(|n| n == "node_modules" || n == "dist")
+            {
+                collect_ts_tests(&path, out);
+            }
+        } else if path
+            .file_name()
+            .is_some_and(|n| is_ts_test(&n.to_string_lossy()))
+        {
+            out.push(path);
+        }
+    }
+}
+
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -539,7 +565,8 @@ fn oversized_inline_tests(sources: &[Source]) -> Vec<String> {
 
 /// PLAN 里写的验收测试名对不上代码时报告它（`docs/PLAN.md:行: 名字`）。
 ///
-/// 只认「反引号包着、至少两段、最后一段至少有 3 个下划线」的标识符：一段的（例如
+/// 只认「反引号包着、至少两段、最后一段至少有 3 个下划线」的 Rust 标识符（前端那半套在
+/// `plan_ts_test_violations`）：一段的（例如
 /// `unknown_name_exits_1_with_hint`）在文档里当示例用，不一定是 PLAN 承诺的测试名；
 /// 带 `::` 前缀的才算「某文件某模块里的那个测试」。AGENTS.md 要求测试名与 PLAN 一致，
 /// 这条规则让漂移在 `cargo test` 里失败，而不是靠读文档发现。
@@ -581,8 +608,44 @@ fn plan_test_name_violations(plan: &str, files: &[(String, String)]) -> Vec<Stri
     found
 }
 
-/// 反引号里只有一个标识符的，`(行号, 标识符)`。
-fn backticked_idents(text: &str) -> Vec<(usize, String)> {
+/// PLAN 里写的前端测试名对不上代码时报告它（`docs/PLAN.md:行: 文件::标题`）。
+///
+/// 写法是 `web/src/naming.test.ts::shownName falls back to the staff name`：路径可以是
+/// 相对仓库根的完整路径，也可以是唯一的一个 `*.test.ts` 文件名（PLAN 的散文里常用短名）；
+/// 标题必须是那个文件里 `test("…")`（或单引号）的原句，逐字一致。前端测试的标题是自然语言
+/// 整句，没有下划线，所以不能和 Rust 那套「至少 3 个下划线」的规则合用一套切法。
+fn plan_ts_test_violations(plan: &str, files: &[(String, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (line, span) in backticked_spans(plan) {
+        let Some((path, title)) = span.rsplit_once("::") else {
+            continue;
+        };
+        if !is_ts_test(path) || title.trim().is_empty() {
+            continue;
+        }
+        // 短文件名只在仓库里唯一时才成立：两个同名测试文件时不猜，直接报。
+        let mut named = files.iter().filter(|(rel, _)| {
+            if path.contains('/') {
+                rel == path
+            } else {
+                rel.rsplit('/').next() == Some(path)
+            }
+        });
+        let hit = match (named.next(), named.next()) {
+            (Some((_, text)), None) => {
+                text.contains(&format!("\"{title}\"")) || text.contains(&format!("'{title}'"))
+            }
+            _ => false,
+        };
+        if !hit {
+            found.push(format!("docs/PLAN.md:{line}: {path}::{title}"));
+        }
+    }
+    found
+}
+
+/// 反引号里的全部内容，`(行号, 内容)`。
+fn backticked_spans(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut line = 1;
     let mut rest = text;
@@ -593,13 +656,19 @@ fn backticked_idents(text: &str) -> Vec<(usize, String)> {
             break;
         };
         let inside = &after[..end];
-        if is_ident_path(inside) {
-            out.push((line, inside.to_owned()));
-        }
+        out.push((line, inside.to_owned()));
         line += inside.matches('\n').count();
         rest = &after[end + 1..];
     }
     out
+}
+
+/// 反引号里只有一个标识符的，`(行号, 标识符)`。
+fn backticked_idents(text: &str) -> Vec<(usize, String)> {
+    backticked_spans(text)
+        .into_iter()
+        .filter(|(_, span)| is_ident_path(span))
+        .collect()
 }
 
 /// `a::b_c`、`a::b::c` 这样的路径；`b"x"`、`a b` 不算。
@@ -1107,11 +1176,68 @@ fn plan_test_names_exist_in_code() {
             files.push((rel, std::fs::read_to_string(&p).unwrap()));
         }
     }
-    let found = plan_test_name_violations(&plan, &files);
+    // 前端测试在 `web/`、`desktop/ui/`、`pi-extension/`：PLAN 也去引用那几个文件里的 `test("…")`。
+    for dir in ["web", "desktop/ui", "pi-extension"] {
+        let mut paths = Vec::new();
+        collect_ts_tests(&root.join(dir), &mut paths);
+        for p in paths {
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            files.push((rel, std::fs::read_to_string(&p).unwrap()));
+        }
+    }
+    let mut found = plan_test_name_violations(&plan, &files);
+    found.extend(plan_ts_test_violations(&plan, &files));
     assert!(
         found.is_empty(),
         "PLAN 里写的测试名在代码里找不到（改名后同步改 PLAN，或删掉这条）：\n{}",
         found.join("\n")
+    );
+}
+
+#[test]
+fn plan_ts_test_names_need_the_exact_title_in_that_file() {
+    let files = [
+        (
+            "web/src/naming.test.ts".to_owned(),
+            "test(\"shownName leads with the title\", () => {});\n".to_owned(),
+        ),
+        (
+            "pi-extension/src/commander.test.ts".to_owned(),
+            "test('marks a brief turn', () => {});\n".to_owned(),
+        ),
+    ];
+    let plan = "好：`naming.test.ts::shownName leads with the title`。\n\
+                单引号也认：`pi-extension/src/commander.test.ts::marks a brief turn`。\n\
+                标题漂移：`naming.test.ts::shownName leads with the title and keeps the suffix`。\n\
+                文件不存在：`web/src/gone.test.ts::anything at all`。\n\
+                Rust 那套不归它管：`tests/cli_run.rs::unknown_mcp_refused_no_hc_call`。\n";
+    assert_eq!(
+        plan_ts_test_violations(plan, &files),
+        [
+            "docs/PLAN.md:3: naming.test.ts::shownName leads with the title and keeps the suffix",
+            "docs/PLAN.md:4: web/src/gone.test.ts::anything at all",
+        ]
+    );
+    // 短文件名不唯一时不猜是哪一个文件：写全路径就成立。
+    let twins = [
+        (
+            "web/src/naming.test.ts".to_owned(),
+            "test(\"shownName leads with the title\", () => {});\n".to_owned(),
+        ),
+        (
+            "desktop/ui/src/naming.test.ts".to_owned(),
+            "test(\"shownName leads with the title\", () => {});\n".to_owned(),
+        ),
+    ];
+    let plan = "短名有歧义：`naming.test.ts::shownName leads with the title`。\n\
+                写全路径：`desktop/ui/src/naming.test.ts::shownName leads with the title`。\n";
+    assert_eq!(
+        plan_ts_test_violations(plan, &twins),
+        ["docs/PLAN.md:1: naming.test.ts::shownName leads with the title"]
     );
 }
 
