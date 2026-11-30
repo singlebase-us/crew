@@ -8,7 +8,7 @@
 - 所有命令都在 run 目录里执行；下面用 `$VERIFY` 代表 `<仓库根>/.claude/skills/verify-crew/scripts/crew-verify`。
 - `crew-verify doctor` 必须全绿才驱动。**不要驱动不是本次 run 启动的实例**（看 `run.env` 里的 `SERVE_PID`）。
 - 网页驱动要先 `crew-verify web start`（需要 `PLAYWRIGHT_DIR`，见 SKILL.md）。一次 run 一个浏览器会话，跑完 `crew-verify web stop`。
-- **网页与 CLI 两个入口都可用**：网页是第 1 阶段落地后的真实界面（员工列表、员工详情四个标签——含「高级」里的 profile.toml、招聘、归档、lint 弹层），功能文件里的网页步骤可直接驱动；变更类旅程仍要用 CLI/`cat` 作为只读第二视角确认落盘。
+- **网页与 CLI 两个入口都可用**：网页是第 1 阶段落地后的真实界面（员工列表、员工详情四个标签——含「高级」里的 profile.toml、招聘、删除员工、lint 弹层），功能文件里的网页步骤可直接驱动；变更类旅程仍要用 CLI/`cat` 作为只读第二视角确认落盘。
 
 ## 驱动约定
 
@@ -42,7 +42,7 @@
 | 功能 | 文件 | 主要入口 | 状态 |
 |---|---|---|---|
 | 员工列表与员工页 | `staff.md` | 网页左侧列表 / `crew staff` | 已驱动 |
-| 招聘与归档 | `hire.md` | 网页 `＋ 招聘` / `crew hire` | 网页、CLI 均已驱动 |
+| 招聘与删除员工 | `hire.md` | 网页 `＋ 招聘`、“删除…” / `crew hire`、`crew delete` | 网页、CLI 均已驱动 |
 | 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 网页、CLI 均已驱动 |
 | lint | `lint.md` | 顶栏 `#lint-badge`（有问题才出现）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
 | 协作图 | `flow.md` | 顶栏 `#flow-link` → `#flow`（需 `launch --hc-fixture`） | 网页已驱动（FL1b；消息连线待 FL2） |

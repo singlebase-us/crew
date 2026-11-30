@@ -126,7 +126,7 @@ crew-verify web console                            # 页面 console error / page
 
 playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_modules/playwright`（本机常用 `/home/p3g4s/habimotion/browser-acceptance/node_modules/playwright`），或用 `PLAYWRIGHT_PKG` 给模块名。**不要往仓库装 `node_modules`**。浏览器可执行文件由 `launch` 从真实 home 的 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 自动找；找不到就 `CHROME=<path> crew-verify launch …`（Playwright 默认会找 `chromium_headless_shell-*`，本机没有）。
 
-**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志 / 高级）、招聘、归档、lint 弹层都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
+**网页已按第 1 阶段落地**：员工列表、员工详情（档案 / 记忆 / 日志 / 高级）、招聘、删除员工、lint 弹层都有真实网页入口，功能文件里的网页步骤可以直接驱动，CLI 入口仍是变更落盘的独立第二视角。
 
 稳定句柄（都在 `web/src/` 的 React 组件里，改 UI 时以它为准；`web/src/shell/` 与 `web/src/pages/` 各自实现）：
 
@@ -141,7 +141,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 记忆输入 | 标题 `--selector 'main .mem-add input[aria-label="标题"]'`、正文 `--selector 'main .mem-add textarea'`，点 `添加`（`--in 'main .mem-add'`）或正文框 Ctrl+Enter；计数 `main .mem-add .count`（超限带 `over`）；相似 409 的候选在 `main .mem-add [role="alert"]`（`更新这条` / `仍然新增`）；编辑弹层 `#memory-edit-title`、`#memory-edit`。细节见 `references/features/memory.md` |
 | 文档编辑区 | 档案的 `DocPane`，选择器带 `.cm-host[data-kind="profile"]` 前缀；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
-| 员工页按钮 | `--name '归档…' --exact`；归档弹层内的 `归档` 要加 `--in 'dialog[open]'`（页面上另有同名按钮）。profile.toml 在「高级」标签里改，保存用 `--selector '#advanced-save'`，字段用 `--in '#main'` |
+| 员工页按钮 | `--name '删除…' --exact`；删除弹层内的 `删除` 要加 `--in 'dialog[open]'`（页面上另有同名按钮）。profile.toml 在「高级」标签里改，保存用 `--selector '#advanced-save'`，字段用 `--in '#main'` |
 | lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，文本 `▲ lint N`，点开是全部问题的弹层；`/api/lint` 失败时是 `lint ?` |
 | lint 警告条 | `--selector 'main .lint-warn'`（员工详情页顶部，仅该员工有问题时出现） |
 | 协作图入口 / 页面 | `--selector '#flow-link'`（顶栏）→ 页面根 `#flow`（`location.hash` 是 `#flow`） |
@@ -193,7 +193,7 @@ crew-verify web eval --js '(window.scrollTo(0, 9999), {scrollTop: window.scrollY
 1. **动作**：每条驱动命令本身（命令、选择器、输入值）。跑的时候把 `crew-verify` 的 stdout 一并 `tee` 到 `evidence/logs/<功能>.log`。
 2. **可见结果**：`web shot --out <功能>/after.png`（关键状态一张），必要时 `web aria --out <功能>/after.txt`；CLI 用 `--json` 输出存档。
 3. **副作用**（最容易被跳过，也最能证明真的写盘了）：
-   - 招聘 / 归档：`crew-verify cli -- staff --json`，以及 `crew-verify cat staff/<name>/profile.toml`；
+   - 招聘 / 删除员工：`crew-verify cli -- staff --json`，以及 `crew-verify cat staff/<name>/profile.toml`；
    - 记忆：`crew-verify cli -- mem <name> list --json` 与 `crew-verify cli -- mem <name> log --json`（日志里有 `op`/`action`/`by`/`ts`/`undone`）；
    - lint：`crew-verify cli -- lint` 的退出码和 stderr（有问题 exit 1）；
 4. **干净度**：`crew-verify web console` 应为 `[]`（见下面“已知噪声”）。
@@ -249,7 +249,7 @@ crew-verify stop
 
 ## Feature Map
 
-`references/features/README.md` 是索引：员工页、招聘/归档、记忆、lint，各一个文件，写明用户视角的入口、驱动命令、可观察的终态和坑。**地图列了多个入口时，只驱动一个不算完整证明**；没有对应入口的证据就在报告里写“未驱动”。
+`references/features/README.md` 是索引：员工页、招聘/删除员工、记忆、lint，各一个文件，写明用户视角的入口、驱动命令、可观察的终态和坑。**地图列了多个入口时，只驱动一个不算完整证明**；没有对应入口的证据就在报告里写“未驱动”。
 
 `desktop.md` 是 Windows 实机步骤，不走 `crew-verify`；`serve.md` 覆盖外壳依赖的 serve 生命周期（token、`--exit-on-stdin-close`、父进程被 `kill -9`）。
 
