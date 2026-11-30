@@ -507,7 +507,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **字节级保真**：保存的是 `EditorState.doc` 的原文。全文换行都是 `\r\n` 时 `lineSeparator` 用 `\r\n`，否则用 `\n`（混用时 `\r` 作为普通字符留在行尾），读出的文本和原文逐字节相同。没有改动时不发请求。
 
-**编辑行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行、Backspace 删除列表标记、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、**切员工 / 归档 / 关页面先提示**、409 冲突时「重新载入」/「**查看差异**」/「覆盖」、显示服务端的错误和提示、不自动保存。
+**编辑行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行、Backspace 删除列表标记、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、**切员工 / 删除员工 / 关页面先提示**、409 冲突时「重新载入」/「**查看差异**」/「覆盖」、显示服务端的错误和提示、不自动保存。
 
 验收：`tests/web_bundle.rs`（首页没有内联脚本和 `style=` 属性）、`tests/serve_api.rs`（nonce、静态资源）；网页侧走 verify-crew 的档案旅程（`.claude/skills/verify-crew/references/features/staff.md`）。
 
@@ -538,7 +538,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
    - Windows 上的 `--dry-run`：派活模式 stdout 两行——`<hc 绝对路径> connect` 和 `terminal.run` 请求的单行 JSON；`--dry-run --json` 为 `{"hc": [<hc 绝对路径>, "connect"], "method": "terminal.run", "params": {…}}`。前台模式 `--dry-run` 为一行 `K=V … <argv…>`；`--json` 为 `{"argv": […], "env": {…}, "cwd": "…"}`。成功输出在所有平台都不变。
    - 假 hc 的 `connect`：逐行读请求，原样追加到 `FAKE_HC_LOG`，对 `terminal.run` 回 `FAKE_HC_RUN_REPLY`；设了 `FAKE_HC_RUN_ERROR` 时回 JSON-RPC 错误。
 3. **kill 语义**：Linux `hc kill` 后是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`。crew 不调用 `hc kill`、不解析终端的 `signal`；判断实例是否结束只看 `state`。
-4. **`machines` 字段与远端终端**：`hc ls --json` 多出的字段能解析。Windows core 连上 WSL core 后会出现 `address` 为 `wsl/…` 的远端终端；原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），所以在岗实例、实例名去重、归档前的在岗检查都只看本机终端：`address` 含 `/` 的排除（所有平台）。
+4. **`machines` 字段与远端终端**：`hc ls --json` 多出的字段能解析。Windows core 连上 WSL core 后会出现 `address` 为 `wsl/…` 的远端终端；原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），所以在岗实例、实例名去重、删除员工前的在岗检查都只看本机终端：`address` 含 `/` 的排除（所有平台）。
 5. **命令行预算**（只在原生 Windows 上，所有 agent；`src/launch/cmdline.rs`）：`windows_cmdline` 按 std 在 Windows 上拼命令行的规则（`CommandLineToArgvW` 的逆过程）拼出 agent 的整条 argv，按 UTF-16 码元计数，超过 **30000**（`WINDOWS_CMDLINE_BUDGET`；W0 实测整条上限 32767，留约 2700 余量）就 exit 1，**绝不截断**。
    - 时机（`run::plan()`）：系统提示组装、凭据扫描之后、查询 `hc ls` 之前，按基础实例名和附属文件将来的路径查一次，超了就不调 hc、不写任何文件；实例名去重后按最终 argv 再查一次。提示文件先定路径（`promptfile::path`）、过了预算再写。`--dry-run` 同样检查。
    - 计入 agent 的全部 argv：路径、模型、skill、MCP 配置、首条消息，codex 还有 `-c developer_instructions=<系统提示>`；pi、claude 的系统提示在文件里，只计入路径。
@@ -909,20 +909,22 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 - 输出：人读一行 `deleted staff <name> (<目录>)`；`--json` 与接口相同：`{"name": "<员工名>", "dir": "<已删除的员工目录绝对路径>"}`。
 - **库**（`manage::delete(home, staff, confirm)`，外壳只解析参数和序列化）。顺序：
   1. `confirm` 不等于员工名 → `invalid`（exit 1 / 400），什么都不碰。
-  2. 持 `<CREW_HOME>/cache/delete.lock`（`FileLock`，所有删除串行）→ 持该员工的 `StaffLock`（员工不存在时 `not_found`，exit 1 / 404）。全局锁是为了第 5 步：两个进程同时删最后两个 commander 时，只按员工锁各自都会看到「还有另一个」。
+  2. `staff/<name>` 本身是符号链接（Windows 上含 junction，按 `symlink_metadata` 判断）→ `refused`，hint 让手工处理链接和它的目标。在加锁之前判断：员工锁会把 `.lock` 建进链接目标，而改名和删除只动链接本身，会报「已删除」但数据还在。
+  2a. 持 `<CREW_HOME>/cache/delete.lock`（`FileLock`，所有删除串行）→ 持该员工的 `StaffLock`（员工不存在时 `not_found`，exit 1 / 404）。全局锁是为了第 5 步：两个进程同时删最后两个 commander 时，只按员工锁各自都会看到「还有另一个」。
   3. `hc ls --json --label crew.staff=<name>` 有在岗实例 → `refused`（exit 1 / 409，hint 让先下岗）；hc 失败 → 原样报 `External`（exit 3 / 502）。其他机器上的终端不算（同 `hc::list_staff_instances`）。
   4. 其他员工的 `reviews_to` 指向它 → `refused`。
+  4a. 第 4、5 步的员工身份一律按**目录名**（`Profile::load_all` 返回路径的上级目录名），不按 profile 里的 `name`：两者不符时 lint 会报错，但删除不能因此绕过「至少留一个 commander」。
   5. 它的 profile 是 `role = "commander"`，且全部能读出的 profile 里只有它一个 commander → `refused`（hint：先把另一个员工的 role 改成 commander）。自己的 profile 读不出时按非 commander 处理：读不出的档案本来就上不了岗。
   6. 员工目录取绝对路径，核对 `parent() == <CREW_HOME>/staff` 的绝对路径、文件名等于员工名；不符 → `refused`，什么都不删。名字本身由 `StaffName::parse` 拒绝 `..`、`/` 等，这一步是第二道防线。
-  7. 改名到 `<CREW_HOME>/cache/deleting/<name>-<pid>-<纳秒>`（`fsutil::rename`），再 `fsutil::remove_dir_all`。改名失败什么都没变；删除失败时员工已经不在 `staff/` 下，返回 io 错误并在 hint 里给出残余路径（可以手工删）。Windows 不能改名含已打开文件的目录，锁文件就在员工目录里，所以 Windows 上改名前先放员工锁（全局锁仍持有），放锁后有写入方抢到锁也只会让改名失败、什么都不丢；其他平台持锁改名。
-  8. 放锁后刷新 Commander 预渲染提示（`commander_prompt::refresh` 发现 profile 已不在，就删掉该员工的那份）。
+  7. 改名到 `<CREW_HOME>/cache/deleting/<name>-<pid>-<纳秒>`（`fsutil::rename`），再 `fsutil::remove_dir_all`。改名失败什么都没变；删除失败时员工已经不在 `staff/` 下，返回 io 错误（exit 1），message 说明「员工已删除」，hint 给出残余路径、让手工删掉它即可、不必重试（重试只会得到 `not_found`）。Windows 不能改名含已打开文件的目录，锁文件就在员工目录里，所以 Windows 上改名前先放员工锁（全局锁仍持有），放锁后有写入方抢到锁也只会让改名失败、什么都不丢；其他平台持锁改名。
+  8. 成功、或删到一半失败（员工目录已不在 `staff/`）时，放锁后刷新 Commander 预渲染提示（`commander_prompt::refresh` 发现 profile 已不在，就删掉该员工的那份）。
 - 不清理该员工在 `cache/` 下的其他生成物（claude 插件目录、pi 扩展文件）：每次上岗都会重建，同名员工以后再招聘也会覆盖。
 - **旧的 `<CREW_HOME>/archive/`**：crew 不读、不写、不删，`crew lint` 不报错不提示（与 §4.22 的 `handoffs/` 相同）。
 - CLI 的确认用必填参数，不做交互提问：调用方多是 agent，非终端里没人能答；`--confirm` 缺省是用法错误（exit 2）。员工会话里拒绝（`session::check_write`）。不按当前目录的 scope 过滤：删除按名字指定、又要再写一遍名字，和 `crew hire` 一样不看 scope；网页的路由沿用 `staff::find`（只能删当前项目可见的员工）。
-- 网页：`web/src/pages/DeleteDialog.tsx`（输入员工名才能提交），接口封装 `api.deleteStaff(name, confirm)`；员工列表的右键菜单由前端另做，调用这个组件。
+- 网页：`web/src/pages/DeleteDialog.tsx`（输入员工名才能提交），接口封装 `api.staff.remove(name, confirm)`（`web/src/api/endpoints.ts`）；员工列表的右键菜单由前端另做，调用这个组件。
 - MCP 没有删除工具（员工不能删员工）。
 
-验收：`tests/cli_delete.rs` 的 `delete_removes_the_staff_dir`、`delete_refuses_with_live_instance`、`delete_refuses_the_last_commander`、`delete_one_of_two_commanders`、`delete_refuses_a_wrong_confirmation`、`delete_refuses_a_bad_name`、`delete_json_shape`、`delete_ignores_old_archive_dir`；`tests/serve_write.rs` 的 `delete_*`；`src/manage.rs` 的单测 `delete_refuses_a_dir_outside_staff_root`。检查：`git grep -nIi 'archive' -- src web/src` 无输出。
+验收：`tests/cli_delete.rs` 的 `delete_removes_the_staff_dir`、`delete_refuses_with_live_instance`、`delete_refuses_the_last_commander`、`delete_one_of_two_commanders`、`delete_refuses_a_wrong_confirmation`、`delete_refuses_a_bad_name`、`delete_json_shape`、`delete_ignores_old_archive_dir`、`delete_refuses_the_last_commander_with_mismatched_name`、`delete_refuses_a_symlinked_staff_dir`、`delete_leftover_failure_says_no_retry_and_refreshes_prompt`（后两个只在 unix）；`tests/serve_write.rs` 的 `delete_*`；`src/manage.rs` 的单测 `delete_refuses_a_dir_outside_staff_root`。检查：`git grep -nIi 'archive' -- src web/src` 无输出。
 
 ## 5. 测试策略
 

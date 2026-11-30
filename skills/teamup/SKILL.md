@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.1.0
+version: 3.1.1
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -306,7 +306,8 @@ crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可�
 ```
 
 - 先和用户确认：档案、记忆、日志一起删掉，crew 不留副本（没有「归档」）。
-- 拒绝（exit 1，什么都没删）：还有在岗实例（先让它下岗，`hc ls --label crew.staff=<name>`）；它是最后一个 `role = "commander"` 的员工；别的员工的 `reviews_to` 指向它；`--confirm` 与名字不符。
+- 拒绝（exit 1，什么都没删）：还有在岗实例（先让它下岗，`hc ls --label crew.staff=<name>`）；它是最后一个 `role = "commander"` 的员工；别的员工的 `reviews_to` 指向它；`--confirm` 与名字不符；`staff/<name>` 是符号链接（手工处理）。hc 查询失败时 exit 3（同样什么都没删），先让 hc 恢复再删。
+- 删到一半失败（exit 1，message 说员工已删除）：员工已经删了，按 hint 手工删掉 `cache/deleting/` 下的残余目录即可，不要重跑 `crew delete`。
 - 旧的 `<CREW_HOME>/archive/` 目录 crew 不再读，要不要留由用户决定。
 
 ## 10. 并行与冲突

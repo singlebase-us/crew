@@ -59,7 +59,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - 验证方式见下节。
 26. **删除员工就是真删除，没有「归档」。**（2026-11-30 用户决定，原话：「真删除，而且"归档"这个概念也废弃，直接就是删除」）`crew delete` 和网页的删除对话框把 `staff/<name>/` 整个删掉（档案、记忆、日志、私有 skill 与 mcp.toml），不可恢复，crew 不留副本、不提供恢复命令。取代原来「移到 `archive/staff/`」的归档。
     - **确认**：必须再输入一遍员工名。网页是对话框里的输入框；CLI 是必填的 `--confirm <员工名>`（不做交互提问：调用方多是 agent，交互提问在非终端里没法答）。名字不符就拒绝、什么都不删。
-    - **拒绝的情形**（exit 1 + hint，什么都不删）：还有在岗实例（先让它下岗）；hc 查询失败（判断不了是否在岗）；它是最后一个 `role = "commander"` 的员工（Commander 可以删，但至少留一个，以后会有多个 Commander）；其他员工的 `reviews_to` 指向它（删了 `crew lint` 会报错）。
+    - **拒绝的情形**（什么都不删；exit 1 + hint，hc 查询失败是 exit 3 + hint）：还有在岗实例（先让它下岗）；hc 查询失败（判断不了是否在岗，exit 3）；员工目录是符号链接或 junction；它是最后一个 `role = "commander"` 的员工（Commander 可以删，但至少留一个，以后会有多个 Commander）；其他员工的 `reviews_to` 指向它（删了 `crew lint` 会报错）。
     - **只删员工目录**：路径先取绝对路径并核对它的上级就是 `<CREW_HOME>/staff/`。先把目录整体改名进 `<CREW_HOME>/cache/deleting/` 再删：改名是原子的，删到一半失败（例如 Windows 上有文件被占用）也不会在 `staff/` 下留半个员工，残余只在可随时清掉的缓存区。员工目录以外，只按其他写操作的做法刷新 Commander 预渲染提示（删掉该员工在 `cache/` 下的那份）。
     - **旧的归档目录**：已有的 `<CREW_HOME>/archive/` 是旧数据，crew 不读、不删、不迁移，`crew lint` 不报错不提示（同第 23 条交接的旧数据）。
 
@@ -86,7 +86,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 23 不做交接 | PLAN §4.22 各提交的验收：`git grep -nIiE 'handoff\|交接' -- src prompts web/src pi-extension` 无输出；`tests/` 里只剩 `cli_lint::residual_handoffs_dir_is_ignored`；`crew --help` 没有 `handoff`；`mcp::tests::tools_list_has_mem_get` 断言 9 个工具；`cli_accept::accept_pass_labels_without_kill`（报告没有 `## 交接` 也能验收，什么文件都不写）；`prompt::tests::section_order_fixed` 只有规程 → 档案 → 记忆 |
 | 24 名字分层，title 必填 | `crew brief`：`brief::tests::render_lists_paths_under_each_instance`（整行：title 在前、地址在行尾）、`tests/cli_brief.rs` 的 `brief_json_shape`（`--json` 含 `title`）；title 必填：`tests/cli_hire.rs` 的 `missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`，`tests/cli_lint.rs` 的 `reports_empty_title`，`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`；网页：`web/src/naming.test.ts`、`web/src/flow/label.test.ts`（节点文字不含地址）、`web/src/widgets/staffTitle.test.ts`（`make web-test`） |
 | 25 网页只给桌面外壳用 | 浏览器开关：`tests/cli_serve.rs` 的 `serve_without_flags_does_not_open_a_browser`（默认不调用打开器，stdout 一行地址）、`serve_open_spawns_the_opener_with_the_url`（`--open` 时打开器的完整 argv）、`serve_open_with_no_open_is_a_usage_error`（exit 2）、`serve_help_lists_open_and_no_open`（`--no-open` 仍在，外壳的探测不变）；安全措施照第 13、19 条验证，不因本条放宽 |
-| 26 删除员工是真删除 | PLAN §4.24 验收：`tests/cli_delete.rs`（成功、在岗拒绝、最后一个 commander 拒绝、两个 commander 删其一、确认名不符、越界名字、`--json`）、`tests/serve_write.rs` 的 `delete_*`；`git grep -nIi 'archive' -- src web/src` 无输出 |
+| 26 删除员工是真删除 | PLAN §4.24 验收：`tests/cli_delete.rs`（成功、在岗拒绝、最后一个 commander 拒绝（含 profile 的 name 与目录名不符）、符号链接拒绝、两个 commander 删其一、确认名不符、越界名字、`--json`）、`tests/serve_write.rs` 的 `delete_*`；`git grep -nIi 'archive' -- src web/src` 无输出 |
 
 ## 目录
 
