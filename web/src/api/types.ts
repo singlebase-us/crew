@@ -242,6 +242,11 @@ export interface TerminalScreen {
   text: string;
 }
 
+/** `POST /api/terminals/<addr>/kill`：结束时回显被结束的地址（PLAN §4.23 第 16 项）。 */
+export interface Ended {
+  address: string;
+}
+
 /** `POST /api/render`。 */
 export interface Rendered {
   html: string;

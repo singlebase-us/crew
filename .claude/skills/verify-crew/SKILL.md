@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.13.1
+version: 1.13.2
 ---
 
 # 验证 crew-rs
@@ -153,7 +153,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 停靠栏 | `.flow-dock .dock-toggle`（`aria-expanded`）、`#flow-dock-others`（标题与计数）、`#flow-others`（收起时带 `hidden`）；展开状态存在 `localStorage["crew.flow.dock.open"]` |
 | 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
 | 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；行的内容是「名称 + 任务 → 状态图标」（`.inst-st`，状态文字只在 `title` / `aria-label` 里，行尾不再有 ⓘ 和状态文字；档案从左栏「员工」一节 `#staff .row[data-name]` 进）；终端页没有顶栏，状态在 `.term-stage[data-state]`（`connecting` / `live` / `idle`），断开 / 连不上 / 已退出时才有 `.term-notice`（`.lost` / `.offline` / `.exited` / `.failed`）；画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；终端设置在全局顶栏 `#settings` 的设置页，`#settings/terminal` 直接跳到（`#settings-terminal` 一节，配色 `#term-theme-auto` 勾选框与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布；画面里的 OSC 8 链接 Ctrl+单击直接开（`web click --mod Control`），不弹确认框。细节见 `references/features/terminal.md` |
-| 右键菜单 | `#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」），项是 `#ctx-menu [data-id="edit"|"delete"|"profile"]`；用 `crew-verify web rightclick --selector …` 打开，Esc / ↑↓ / Enter / 点外面关 |
+| 右键菜单 | `#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」），项是 `#ctx-menu [data-id="edit"|"delete"|"profile"|"stop"]`（实例行 / 组头的「退出」，组头先弹 `dialog[open]` 确认）；用 `crew-verify web rightclick --selector …` 打开，Esc / ↑↓ / Enter / 点外面关 |
 | 行的拖动调序 | 员工行 `#staff .row[data-name]` 与实例行 `#instances .row[data-address]` 都可拖：`crew-verify web drag --from CSS --to CSS [--pos x,y]`（`--pos` 是落点在 `--to` 内的偏移，上半 → 插到它前面）；顺序 cookie `crew-staff-order` / `crew-inst-order`（在岗树只能在同一上级内调序）；键盘 Alt+↑/↓，拖动的行带 `.dragging`、落点带 `.drop-before` / `.drop-after` |
 | 左栏宽度 | 拖动条 `.aside-handle`（`role="separator"`，`aria-valuenow` 是当前宽度 px；方向键 / Home / End / Enter 可调，双击复位）；宽度 cookie `crew-aside-w`；收起左栏时拖动条不渲染 |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |

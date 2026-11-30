@@ -6,28 +6,29 @@
 // 名字本身是按钮，键盘用 Tab 到它再回车；展开 / 收起只由行首箭头负责。
 // 行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只用行尾的图标表示，文字进
 // `title` / `aria-label`，图标列在实例行和组头之间对齐。
-// 右键行弹自己的菜单（打开档案；用户 2026-11-30），拖动或 Alt+↑/↓ 在同一上级下调序，
+// 右键行弹自己的菜单（打开档案、退出；用户 2026-11-30），拖动或 Alt+↑/↓ 在同一上级下调序，
 // 顺序存 cookie（`rowOrder.ts`）。
+// 退出（#249）走 `POST /api/terminals/<地址>/kill`：员工实例行点了就退，组头先弹确认，因为 hc
+// 会连带结束它下面的实例。
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef } from "react";
-import type { Deferred } from "../api/client";
+import { explain, type Deferred } from "../api/client";
+import { api } from "../api/endpoints";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
-import { type MenuRequest } from "./ContextMenu";
+import { type MenuItem, type MenuRequest } from "./ContextMenu";
+import { useConfirm } from "./Dialog";
 import { statusIconOf } from "./instStatus";
+import { countInstances, groupStopMessage, stopFailure } from "./instTree";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
-import { useT } from "../i18n/I18nProvider";
+import { useLang, useT } from "../i18n/I18nProvider";
 import { shownInstance, spokenName, staffOfInstanceName } from "../naming";
 import { useToast } from "./Toast";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
-
-function countNodes(nodes: InstanceNode[]): number {
-  return nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
-}
 
 /** 实例名默认是 `<员工>-<项目>`；取能匹配上的最长员工名。 */
 function staffOfInstance(terminal: HcTerminal, staffNames: string[]): string | null {
@@ -52,6 +53,8 @@ export interface InstancesProps {
   order: ReadonlyMap<string, string[]>;
   /** 拖动 / Alt+↑↓ 之后写回新顺序。 */
   onMove: InstMove;
+  /** 结束了一个终端之后立刻重读一次在岗列表（不等 3 秒轮询）。 */
+  onKilled: () => void;
 }
 
 export function InstancesPane({
@@ -65,10 +68,13 @@ export function InstancesPane({
   onMenu,
   order,
   onMove,
+  onKilled,
 }: InstancesProps) {
   const t = useT();
+  const lang = useLang();
   const notify = useToast();
   const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
+  const [confirmEl, confirm] = useConfirm();
 
   const list = instances?.terminals ?? [];
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
@@ -111,21 +117,80 @@ export function InstancesPane({
     return drag.drop.after ? " drop-after" : " drop-before";
   };
 
-  /** 右键菜单：认得出员工才有（没有对应员工的实例不弹菜单）。 */
-  const openMenu = (owner: string | null, spoken: string, x: number, y: number) => {
-    if (owner === null) return;
+  /**
+   * 结束一个终端（#249）：员工实例行直接退；组头先确认，因为 hc 默认 `die_with_parent`，会连带
+   * 结束它下面的实例。成功 / 失败都只发一条提示，不跳转（开着的终端页靠它自己的断开提示收尾）。
+   */
+  const stop = async (address: string, spoken: string, dependents: number) => {
+    if (dependents > 0) {
+      const ask = groupStopMessage(dependents);
+      const ok = await confirm({
+        title: t("End terminal {name}", { name: spoken }),
+        message: t(ask.msg, ask.params),
+        okLabel: t("End"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.terminal.kill(address);
+      notify({ text: t("Ended terminal {name}", { name: spoken }) });
+      onKilled();
+    } catch (err) {
+      const problem = stopFailure(explain(err, t, lang));
+      notify({ text: t(problem.msg, problem.params), error: true });
+    }
+  };
+
+  /**
+   * 右键菜单：「打开档案」（认得出员工时）和「退出」（有地址、且不是已在的组头时）。
+   * 菜单本体挂在 Aside 上，员工行和实例行共用同一个。
+   */
+  const openMenu = (options: {
+    owner: string | null;
+    address: string | null;
+    spoken: string;
+    /** 组头：若它被结束，会连带结束几个实例；员工实例行是 0（不弹确认）。 */
+    dependents: number;
+    x: number;
+    y: number;
+  }) => {
+    const items: MenuItem[] = [];
+    const owner = options.owner;
+    if (owner !== null) {
+      items.push({ id: "profile", label: "Open profile", onSelect: () => onOpenProfile(owner) });
+    }
+    const address = options.address;
+    const { spoken, dependents } = options;
+    if (address !== null) {
+      items.push({
+        id: "stop",
+        label: "End terminal",
+        danger: true,
+        onSelect: () => void stop(address, spoken, dependents),
+      });
+    }
+    if (items.length === 0) return;
     onMenu({
-      x,
-      y,
+      x: options.x,
+      y: options.y,
       label: t("Actions for {name}", { name: spoken }),
-      items: [{ id: "profile", label: "Open profile", onSelect: () => onOpenProfile(owner) }],
+      items,
     });
   };
 
   /** 行上的键盘：Alt+↑/↓ 在同一上级下调序，菜单键 / Shift+F10 弹同一个菜单。 */
   const onRowKeyDown = (
     event: KeyboardEvent<HTMLElement>,
-    options: { key: string; group: string; present: string[]; spoken: string; owner: string | null },
+    options: {
+      key: string;
+      group: string;
+      present: string[];
+      spoken: string;
+      owner: string | null;
+      address: string | null;
+      dependents: number;
+    },
   ) => {
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
@@ -141,7 +206,14 @@ export function InstancesPane({
       event.preventDefault();
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
-      openMenu(options.owner, options.spoken, rect.left + 24, rect.top + rect.height);
+      openMenu({
+        owner: options.owner,
+        address: options.address,
+        spoken: options.spoken,
+        dependents: options.dependents,
+        x: rect.left + 24,
+        y: rect.top + rect.height,
+      });
     }
   };
 
@@ -242,9 +314,15 @@ export function InstancesPane({
         }}
         onContextMenu={(event) => {
           event.preventDefault();
-          if (owner === null) return;
           event.stopPropagation();
-          openMenu(owner, spoken, event.clientX, event.clientY);
+          openMenu({
+            owner,
+            address: terminal.address,
+            spoken,
+            dependents: 0,
+            x: event.clientX,
+            y: event.clientY,
+          });
         }}
         onKeyDown={(event) =>
           onRowKeyDown(event, {
@@ -253,6 +331,8 @@ export function InstancesPane({
             present: options.present,
             spoken,
             owner,
+            address: terminal.address,
+            dependents: 0,
           })
         }
         {...drag.row(options.key, options.group, options.present)}
@@ -284,7 +364,7 @@ export function InstancesPane({
                   ↺
                 </span>
               ) : null}
-              {open ? null : <span className="faint kids">{`+${countNodes(node.children)}`}</span>}
+              {open ? null : <span className="faint kids">{`+${countInstances(node.children)}`}</span>}
             </>
           ),
         })}
@@ -304,6 +384,8 @@ export function InstancesPane({
     const owner = parent === null ? null : staffOfInstance(parent, staffNames);
     const gk = groupKey(parent);
     const kids = orderedChildren(gk, group.children);
+    /** 结束这一行会连带结束几个实例（hc 的 `die_with_parent`）：确认框要说出来。 */
+    const dependents = countInstances(group.children);
     const content = parent ? (
       <>
         {parent.name ? <span className="mono">{parent.name}</span> : <span>{t("(unnamed)")}</span>}
@@ -334,23 +416,38 @@ export function InstancesPane({
           onClick={openable && parent !== null ? () => onTerminal(parent.address) : undefined}
           onContextMenu={(event) => {
             event.preventDefault();
-            if (owner === null) return;
+            if (parent === null || gone) return;
             event.stopPropagation();
-            openMenu(owner, parentName, event.clientX, event.clientY);
+            openMenu({
+              owner,
+              address: parent.address,
+              spoken: parentName,
+              dependents,
+              x: event.clientX,
+              y: event.clientY,
+            });
           }}
           onKeyDown={(event) => {
             if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
               event.preventDefault();
+              if (parent === null || gone) return;
               event.stopPropagation();
               const rect = event.currentTarget.getBoundingClientRect();
-              openMenu(owner, parentName, rect.left + 24, rect.top + rect.height);
+              openMenu({
+                owner,
+                address: parent.address,
+                spoken: parentName,
+                dependents,
+                x: rect.left + 24,
+                y: rect.top + rect.height,
+              });
             }
           }}
         >
           {twisty(key)}
           {label}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
-          <span className="r faint">{String(countNodes(group.children))}</span>
+          <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
           {parent === null ? <span className="inst-st" /> : statusIcon(parent.status ?? parent.state)}
         </div>
@@ -406,6 +503,7 @@ export function InstancesPane({
             : tree.map(groupHeader)
           : null}
       </div>
+      {confirmEl}
     </>
   );
 }

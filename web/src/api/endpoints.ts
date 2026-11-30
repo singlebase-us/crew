@@ -6,6 +6,7 @@ import { request, type Reply } from "./client";
 import type {
   Deleted,
   ConfigView,
+  Ended,
   Doc,
   FlowGraphReply,
   HireRequest,
@@ -122,6 +123,13 @@ export const api = {
      */
     screen(address: string, signal?: AbortSignal): Promise<Reply<TerminalScreen>> {
       return request<TerminalScreen>(`/api/terminals/${address}/screen`, get(signal));
+    },
+    /**
+     * 结束这个终端（PLAN §4.23 第 16 项）：只认左栏列得出的地址，组头的上级终端会连带结束
+     * 它下面的实例。不在列表里 / 已经结束 → 409，未知地址 → 404，`hc kill` 失败 → 502。
+     */
+    kill(address: string): Promise<Reply<Ended>> {
+      return request<Ended>(`/api/terminals/${address}/kill`, { method: "POST", body: {} });
     },
   },
 

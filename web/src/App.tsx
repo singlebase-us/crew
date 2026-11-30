@@ -342,6 +342,7 @@ export function App() {
             onDelete={setDeleteTarget}
             order={staffOrder}
             onMove={moveStaffOrder}
+            onKilled={refreshInstances}
           />
         </aside>
         {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
