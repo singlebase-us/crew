@@ -131,6 +131,16 @@ PY
 probe() {
   iso python3 "$SCRATCH/probe.py" "$1" "$2" "$3" "$4" "$5" "$6" "$SCRATCH/last.txt"
 }
+# 有界等待终端打出某段文字：`hc wait --output` 只认等待开始之后打印的文本，所以先看屏幕上有没有，
+# 已经有就不等（免得白等到超时），没有就等到上限；等不到算失败。比固定 sleep 稳，也不依赖机器的快慢。
+wait_output() { # wait_output <地址> <文本>
+  local screen
+  screen=$(iso hc read "$1" 2>/dev/null || true)
+  if printf '%s' "$screen" | grep -qF "$2"; then return 0; fi
+  iso hc wait "$1" --output "$2" --timeout 60 >/dev/null ||
+    fail "等不到 $2：终端 $1 没有打出它"
+}
+
 field() { jq -r ".$1" <<<"$2"; }
 expect() { # expect <名称> <jq 表达式> <实际 JSON>
   local name=$1 expr=$2 json=$3
@@ -145,15 +155,15 @@ say "== 终端 A：400 行 48 字符 + READY，再长睡"
 iso hc run --bg --json --name lines --cwd "$SCRATCH" -- bash -c \
   'i=1; while [ $i -le 400 ]; do printf "line%03d_%s\n" "$i" "0123456789012345678901234567890123456789"; i=$((i+1)); done; echo READY; sleep 900' \
   | jq -r .address > "$SCRATCH/a"
-sleep 3
 A=$(cat "$SCRATCH/a")
+wait_output "$A" READY
 
 say "== 终端 B：5000 行 209 字符 + READY，再长睡"
 iso hc run --bg --json --name big --cwd "$SCRATCH" -- bash -c \
   'i=1; while [ $i -le 5000 ]; do printf "big%05d_%s\n" "$i" "$(printf "%0200d" 0 | tr 0 x)"; i=$((i+1)); done; echo READY; sleep 900' \
   | jq -r .address > "$SCRATCH/b"
-sleep 6
 B=$(cat "$SCRATCH/b")
+wait_output "$B" READY
 say "   A=$A B=$B"
 
 say "== 单位是行：A 有 400 行可给，屏幕 30 行时一次重画 28 行"
