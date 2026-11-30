@@ -77,6 +77,12 @@ header .dot { color: var(--accent); }
 .row.sel { background: var(--panel2); border-left-color: var(--accent); }
 .row .r { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .row .name { overflow: hidden; text-overflow: ellipsis; }
+/* 行可以聚焦（Alt+↑/↓ 调序、回车打开、Shift+F10 开右键菜单）：焦点要看得见。 */
+.row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* 拖动排序（用户 2026-11-30）：被拖的行淡出，落点画在目标行的上沿或下沿。 */
+.row.dragging { opacity: .5; }
+.row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .note { padding: 4px 16px 8px; font-size: 12.5px; color: var(--muted); }
 
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
@@ -186,6 +192,14 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 .dlg p { margin: 0 0 10px; }
 .dlg-err:not(:empty) { margin-top: 10px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+/* 右键菜单（用户 2026-11-30）：替掉浏览器菜单（返回 / 刷新 / 另存为），只放行相关的几项。
+   位置在 ContextMenu.tsx 里算好（夹在视口内），这里只管样子。z-index 高于拖动条（5）。 */
+#ctx-menu { position: fixed; z-index: 20; min-width: 152px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+#ctx-menu button { display: block; width: 100%; padding: 6px 10px; text-align: left; font-size: 13px; color: var(--fg); border-radius: var(--radius); }
+#ctx-menu button:hover:not(:disabled) { background: var(--panel2); }
+#ctx-menu button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+#ctx-menu button.danger { color: var(--b); }
+#ctx-menu button:disabled { color: var(--faint); cursor: default; }
 .finding.err { border-left-color: var(--b); }
 
 /* 员工详情的 lint 警告条：只在有问题的员工身上出现（PLAN §4.6）。 */

@@ -33,6 +33,8 @@ function usage(code = 2) {
   stop                       停掉会话
   open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
   click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y]
+  rightclick --selector CSS [--pos x,y]   右键点一下（测自定义右键菜单）
+  drag --from CSS --to CSS [--pos x,y]    把 --from 拖到 --to（HTML5 拖放；--pos 是落点在 --to 内的偏移）
   hover --selector CSS [--pos x,y]   把鼠标移到元素上（测悬停才出现的界面，例如协作图的消息线）
   fill --label 字段标签 --value 值 [--in 'dialog[open]'] | --selector CSS --value 值
   select --label 字段标签 --value 值 | --selector CSS --value 值
@@ -146,6 +148,17 @@ async function daemon() {
         // --pos 是元素内的偏移：用来点「文档下方的空白」这类只有位置能区分的地方。
         await locator(a).click(a.pos ? { position: posArg(a.pos), timeout } : { timeout });
         return null;
+      case "rightclick":
+        await locator(a).click({ button: "right", timeout, ...(a.pos ? { position: posArg(a.pos) } : {}) });
+        return null;
+      case "drag": {
+        // HTML5 拖放：Playwright 的 dragTo 会按真实鼠标事件走一遍（mousedown → mousemove → mouseup），
+        // Chromium 因此派发 dragstart / dragover / drop，和用户拖一样。
+        const from = a.from || die("drag 需要 --from", "例如 --from '#staff .row[data-name=\"bob\"]'");
+        const to = a.to || die("drag 需要 --to", "落点用行选择器，例如 --to '#staff .row[data-name=\"alice\"]'");
+        await page.locator(from).dragTo(page.locator(to), a.pos ? { targetPosition: posArg(a.pos), timeout } : { timeout });
+        return null;
+      }
       case "hover":
         await locator(a).hover(a.pos ? { position: posArg(a.pos), timeout } : { timeout });
         return null;
@@ -354,6 +367,8 @@ async function client(argv) {
   a.replace = take("--replace", { bool: true });
   a.js = take("--js");
   a.pos = take("--pos");
+  a.from = take("--from");
+  a.to = take("--to");
   const t = take("--timeout");
   if (t !== undefined) a.timeout = Number(t);
   if (rest.length) die(`多余的参数：${rest.join(" ")}`, "检查有没有把值拆成两个词；带空格的值要加引号");
@@ -361,8 +376,8 @@ async function client(argv) {
   if (sub === "shot" && !a.out) die("shot 需要 --out", "例如 --out hire/after.png");
   const needHandle = new Set(["click", "fill", "select", "type"]);
   if (needHandle.has(sub) && !a.selector && !a.name && !a.label) die(`${sub} 需要 --selector / --name / --label`, "用稳定句柄，别用坐标或 tab 顺序");
-  if (a.pos !== undefined && sub !== "click") die("--pos 只用于 click", "其他动作请用 --selector / --label");
-  if (a.pos !== undefined && !a.selector) die("--pos 需要配合 --selector", "偏移是相对元素算的");
+  if (a.pos !== undefined && sub !== "click" && sub !== "rightclick" && sub !== "drag") die("--pos 只用于 click / rightclick / drag", "其他动作请用 --selector / --label");
+  if (a.pos !== undefined && !a.selector && sub !== "drag") die("--pos 需要配合 --selector", "偏移是相对元素算的");
   if ((sub === "fill" || sub === "select" || sub === "type") && a.value === undefined) die(`${sub} 需要 --value`, "看 web --help");
   if (sub === "wait" && !a.selector && !a.text) die("wait 需要 --selector 或 --text", "等可见状态，不要 sleep");
   if (sub === "eval" && !a.js) die("eval 需要 --js", "优先用稳定动作；eval 只用于读状态");
