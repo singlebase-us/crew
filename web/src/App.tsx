@@ -18,10 +18,10 @@ import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
-import { InstancesPane } from "./shell/Instances";
+import { Aside } from "./shell/Aside";
 import { TerminalView } from "./term/TerminalView";
 import { shownInstance, spokenName } from "./naming";
-import { StaffList } from "./shell/StaffList";
+import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { FailureInline } from "./widgets/Failure";
 import { useTheme } from "./shell/theme";
@@ -115,6 +115,15 @@ export function App() {
     [go, selected],
   );
 
+  // 右键「编辑档案」：先切到档案标签再选中，这样选中同一个员工时标签也会回来。
+  const editStaff = useCallback(
+    (name: string) => {
+      setTab("profile");
+      select(name);
+    },
+    [select],
+  );
+
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
   const staffNames = useMemo(() => (staff.data ?? []).map((entry) => entry.name), [staff.data]);
   const staffTitles = useMemo(
@@ -165,6 +174,18 @@ export function App() {
   const leaveSettings = useCallback(() => {
     go(lastPage.current ?? { kind: "empty" });
   }, [go]);
+
+  // 右键：浏览器自己的菜单（返回 / 刷新 / 另存为）在应用界面上没有用，换成行自己的菜单
+  // （用户 2026-11-30）；输入框、编辑器、终端保留系统菜单，否则复制粘贴就没了。行自己的
+  // `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，所以这里只需要管空白处。
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      if (wantsNativeMenu(event.target as Element | null)) return;
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   const toggleAside = useCallback(() => {
     setAsideOpen((open) => {
@@ -303,21 +324,18 @@ export function App() {
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
       >
         <aside id="aside" hidden={!asideOpen}>
-          <InstancesPane
+          <Aside
             instances={instances}
             error={instancesError}
             staffNames={staffNames}
             staffTitles={staffTitles}
             selected={selected}
-            onSelect={select}
-            onTerminal={openTerminal}
-          />
-          <StaffList
             staff={staff.data}
             visible={visible}
-            selected={selected}
             lint={lint.data ?? []}
-            onSelect={select}
+            onTerminal={openTerminal}
+            onOpenProfile={select}
+            onEdit={editStaff}
           />
         </aside>
         {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}

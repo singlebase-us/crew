@@ -9,7 +9,7 @@
 - `flow-stages` 阶段布局：按队分泳道，每队成员排成一列。选择存在 `localStorage["crew.flow.layout"]`，刷新后保留。
 - `flow-status` 节点的 `data-status` 是归一后的 `working|idle|blocked|done`；hc 的其他取值（如 `starting`）和 `null` 都按 idle 画，原值在悬停提示里。
 - `flow-lit` 每个 working 节点到根的整条路径：节点带 `.lit`，边带 `.edge.lit`。
-- `flow-open-terminal` 在场的节点（员工节点和组头 `kind=root`，即上级终端）可点、可 Tab 聚焦后回车，跳 `#term/<地址>`（用户 2026-11-28：点实例直接开终端）；`aria-label` 是「打开 <名字> 的终端（<状态>）」。员工档案从左栏实例行尾的「ⓘ」进（终端页没有顶栏）。
+- `flow-open-terminal` 在场的节点（员工节点和组头 `kind=root`，即上级终端）可点、可 Tab 聚焦后回车，跳 `#term/<地址>`（用户 2026-11-28：点实例直接开终端）；`aria-label` 是「打开 <名字> 的终端（<状态>）」。员工档案从左栏「员工」一节进（终端页没有顶栏；实例行尾的 ⓘ 已在 2026-11-30 去掉）。
 - `flow-dock` 停靠栏 `.flow-dock`：默认收起，只露一行——标题 `#flow-dock-others`「其他终端」带计数（有 `agent_not_crew` 时带 `▲ n`），右侧是 `.dock-toggle`（`aria-expanded`、「展开」/「收起」）。展开与否存在 `localStorage["crew.flow.dock.open"]`（`"1"` 展开），刷新后保留。`#flow-others` 一直在 DOM 里，收起时带 `hidden`：数 `.row` 不受影响，但读文字要用 `textContent`（`innerText` 是空的）或先展开。
 - `flow-fullscreen` `#flow-fullscreen`（`aria-label`「全屏」/「退出全屏」，`aria-pressed`）：点开时 `#flow` 类 `body full`（fixed 铺满视口，盖住顶栏和左栏），`document.fullscreenElement` 始终为 `null`——不走 Fullscreen API，也不用 Tauri 窗口 API。图占满剩余高度并重新适配视图（不放大超过 1 倍，放得下就居中）、滚轮可缩放；Esc 或再点按钮退出，退出后回到原视图。
 - `flow-others` `#flow-others .row[data-kind]`：`agent_not_crew` 在前，再按地址；已结束的终端不出现；`hc ls --all` 失败时显示「暂时未知」。
@@ -33,8 +33,8 @@ Preconditions:
 - **其他终端。** `[...document.querySelectorAll('#flow-others .row[data-kind]')].map(r => [r.dataset.address, r.dataset.kind])` → `[["t21b","agent_not_crew"],["t20a","terminal"]]`。
 - **不再有活动日志与消息线。** 页面里没有 `#flow-msg-mode`、`#flow-log`、`#flow-msg-list`；`window.fetch` 里不出现 `/api/flow/activity`。
 - **阶段布局。** `crew-verify web click --selector '#flow-layout button[data-layout="stages"]'` → 节点 `transform` 变化、`localStorage.getItem("crew.flow.layout")` 是 `"stages"`；`crew-verify web open --url "<URL 去掉 ?token=…>#flow"` 后 `aria-pressed=true` 仍是 `stages`。用完点回 `tree`。
-- **开终端（键盘）。** `crew-verify web eval --js 'document.querySelector("#flow .node[data-staff=\"alice\"]").focus()'`，`crew-verify web press --key Enter` → `#term/t14m`；左栏 `#instances .row[data-address="t14m"] .inst-prof`（ⓘ）到 `#staff/alice`。
-- **开终端（鼠标）。** `crew-verify web click --selector '#flow .node[data-address="t15a"]'` → `#term/t15a`；点组头 `t12j` → `#term/t12j`（上级终端没有员工，它那一行没有 ⓘ）。
+- **开终端（键盘）。** `crew-verify web eval --js 'document.querySelector("#flow .node[data-staff=\"alice\"]").focus()'`，`crew-verify web press --key Enter` → `#term/t14m`；左栏 `#staff .row[data-name="alice"]` 到 `#staff/alice`（实例行尾的 ⓘ 已在 2026-11-30 去掉）。
+- **开终端（鼠标）。** `crew-verify web click --selector '#flow .node[data-address="t15a"]'` → `#term/t15a`；点组头 `t12j` → `#term/t12j`（上级终端没有员工，它那一行也不再有档案入口）。
 - **主题。** `crew-verify web click --name '亮色'` 截一张，再 `--name '暗色'` 点回。
 - **刷新失败。** 先 `web open` 到 `#flow`，再 `web eval` 把 `window.fetch` 换成对 `/api/flow/graph` 回 502 `{error, hint}`；4 秒后 `#flow [role=alert]` 是「刷新协作图失败，显示的是上一次的数据：…（提示：…）」，节点仍是 6 个。
 - **空状态。** 同样把 `/api/flow/graph` 换成 `{generated_ms, nodes: [], others: []}` → `.flow-graph` 文本「没有在岗的 crew 实例。…」，`#flow-others` 的 `textContent`「没有挂在节点下的其他终端。」（收起时 `hidden`）。

@@ -3,24 +3,27 @@
 // 折叠状态存在 localStorage（`crew-inst-collapsed`），和原实现一致：刷新页面不丢。
 //
 // 点一行就打开那个终端（`#term/<地址>`，用户 2026-11-28）：实例行和组头的上级行（Commander）都是。
-// 名字本身是按钮，键盘用 Tab 到它再回车；员工档案走行尾的「档案」按钮；展开 / 收起只由行首箭头负责。
+// 名字本身是按钮，键盘用 Tab 到它再回车；展开 / 收起只由行首箭头负责。
+// 行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只用行尾的图标表示，文字进
+// `title` / `aria-label`，图标列在实例行和组头之间对齐。
+// 右键行弹自己的菜单（打开档案；用户 2026-11-30），拖动或 Alt+↑/↓ 在同一上级下调序，
+// 顺序存 cookie（`rowOrder.ts`）。
 
-import { type CSSProperties, type ReactNode } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef } from "react";
 import type { Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
+import { type MenuRequest } from "./ContextMenu";
+import { statusIconOf } from "./instStatus";
+import { arrange, itemKey, groupKey } from "./rowOrder";
+import { type InstMove } from "./useRowOrder";
+import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
 import { shownInstance, spokenName, staffOfInstanceName } from "../naming";
+import { useToast } from "./Toast";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
-
-const STATUS: Record<string, [string, string]> = {
-  working: ["●", "w"],
-  idle: ["◐", "i"],
-  blocked: ["▲", "b"],
-  done: ["✓", "d"],
-};
 
 function countNodes(nodes: InstanceNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
@@ -39,49 +42,108 @@ export interface InstancesProps {
   /** 员工名 → title（DESIGN 第 24 条：在岗树以 title 为主名）。 */
   staffTitles: ReadonlyMap<string, string>;
   selected: string | null;
-  /** 打开员工档案。 */
-  onSelect: (name: string) => void;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
   onTerminal: (address: string) => void;
+  /** 右键菜单的「打开档案」：认得出员工时才有。 */
+  onOpenProfile: (name: string) => void;
+  /** 打开左栏的自定义右键菜单（菜单本体挂在 Aside 上，员工栏共用同一个）。 */
+  onMenu: (menu: MenuRequest) => void;
+  /** 记下的组顺序（`rowOrder.ts`）：组键 → 实例名。 */
+  order: ReadonlyMap<string, string[]>;
+  /** 拖动 / Alt+↑↓ 之后写回新顺序。 */
+  onMove: InstMove;
 }
 
-export function InstancesPane({ instances, error, staffNames, staffTitles, selected, onSelect, onTerminal }: InstancesProps) {
+export function InstancesPane({
+  instances,
+  error,
+  staffNames,
+  staffTitles,
+  selected,
+  onTerminal,
+  onOpenProfile,
+  onMenu,
+  order,
+  onMove,
+}: InstancesProps) {
   const t = useT();
-  // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口（行本身不可聚焦）。
-  const openButton = (address: string, spoken: string, content: ReactNode) => (
-    <button
-      type="button"
-      className="inst-open name"
-      aria-label={t("Open the terminal of {name}", { name: spoken })}
-      onClick={(event) => {
-        event.stopPropagation();
-        onTerminal(address);
-      }}
-    >
-      {content}
-    </button>
-  );
-  // 员工档案的入口：只有认得出是哪个员工的实例才有。
-  const profileButton = (owner: string | null, spoken: string) =>
-    owner === null ? null : (
-      <button
-        type="button"
-        className="inst-prof"
-        title={t("Open the profile of {name}", { name: spoken })}
-        aria-label={t("Open the profile of {name}", { name: spoken })}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect(owner);
-        }}
-      >
-        ⓘ
-      </button>
-    );
+  const notify = useToast();
   const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
 
   const list = instances?.terminals ?? [];
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
   const tree = instances?.tree;
+
+  // 这一轮渲染里见过的组键：写回顺序时用它清掉已经不存在的组。
+  const liveGroups = useRef<Set<string>>(new Set()).current;
+  liveGroups.clear();
+
+  const nodeKey = (node: { address: string }): string =>
+    itemKey(byAddress.get(node.address) ?? { address: node.address });
+
+  /** 一组兄弟按记下的顺序排；没记过的（新出现的）保持接口给的顺序排在后面。 */
+  const orderedChildren = <T extends { address: string }>(group: string, nodes: T[]): T[] => {
+    liveGroups.add(group);
+    const keys = nodes.map(nodeKey);
+    const byKey = new Map(keys.flatMap((key, at) => {
+      const node = nodes[at];
+      return node === undefined ? [] : [[key, node] as const];
+    }));
+    return keys.length === 0
+      ? []
+      : arrange(order.get(group) ?? [], keys)
+          .map((key) => byKey.get(key))
+          .filter((node): node is T => node !== undefined);
+  };
+
+  const drag: RowDrag = useRowDrag((group, present, moving, target, after) => {
+    onMove(group, present, moving, target, after, [...liveGroups]);
+  });
+
+  const announce = (spoken: string, position: number) => {
+    notify({ text: t("Moved {name} to position {n}", { name: spoken, n: position }) });
+  };
+
+  /** 拖动落点 / 正在拖 的类名。 */
+  const dragClass = (key: string): string => {
+    if (drag.dragging === key) return " dragging";
+    if (drag.drop === null || drag.drop.key !== key) return "";
+    return drag.drop.after ? " drop-after" : " drop-before";
+  };
+
+  /** 右键菜单：认得出员工才有（没有对应员工的实例不弹菜单）。 */
+  const openMenu = (owner: string | null, spoken: string, x: number, y: number) => {
+    if (owner === null) return;
+    onMenu({
+      x,
+      y,
+      label: t("Actions for {name}", { name: spoken }),
+      items: [{ id: "profile", label: "Open profile", onSelect: () => onOpenProfile(owner) }],
+    });
+  };
+
+  /** 行上的键盘：Alt+↑/↓ 在同一上级下调序，菜单键 / Shift+F10 弹同一个菜单。 */
+  const onRowKeyDown = (
+    event: KeyboardEvent<HTMLElement>,
+    options: { key: string; group: string; present: string[]; spoken: string; owner: string | null },
+  ) => {
+    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      event.stopPropagation();
+      const at = options.present.indexOf(options.key);
+      const next = options.present[at + (event.key === "ArrowUp" ? -1 : 1)];
+      if (at < 0 || next === undefined) return;
+      onMove(options.group, options.present, options.key, next, event.key === "ArrowDown", [...liveGroups]);
+      announce(options.spoken, at + (event.key === "ArrowDown" ? 2 : 0));
+      return;
+    }
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = event.currentTarget.getBoundingClientRect();
+      openMenu(options.owner, options.spoken, rect.left + 24, rect.top + rect.height);
+    }
+  };
 
   const twisty = (key: string) => {
     const open = !collapsed.has(key);
@@ -102,6 +164,21 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
     );
   };
 
+  // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口。
+  const openButton = (address: string, spoken: string, content: ReactNode) => (
+    <button
+      type="button"
+      className="inst-open name"
+      aria-label={t("Open the terminal of {name}", { name: spoken })}
+      onClick={(event) => {
+        event.stopPropagation();
+        onTerminal(address);
+      }}
+    >
+      {content}
+    </button>
+  );
+
   // 给人看的名字：title + 实例后缀；没有 title 就是实例名。地址只进悬浮提示。
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownInstance(terminal.name, staffNames, staffTitles)) ?? terminal.name ?? t("(unnamed)");
@@ -115,66 +192,103 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
         {shown.suffix !== "" ? <span className="faint">{` ${shown.suffix}`}</span> : null}
       </>
     );
-    return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : <span className="name">{content}</span>;
+    return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : (
+      <span className="name">{content}</span>
+    );
   };
   const tip = (terminal: HcTerminal) =>
     [terminal.name, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+  // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
+  // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
+  const statusIcon = (raw: string | null | undefined) => {
+    const icon = statusIconOf(raw);
+    const label = t(icon.label);
+    return (
+      <span
+        className={`st inst-st ${icon.cls}`}
+        role="img"
+        data-status={label}
+        title={label}
+        aria-label={label}
+      >
+        {icon.glyph}
+      </span>
+    );
+  };
 
-  const instanceRow = (terminal: HcTerminal, depth: number, lead: ReactNode) => {
-    const [glyph, cls] = STATUS[terminal.status ?? ""] ?? ["·", "i"];
+  /** 实例行（树的叶子和节点、以及没有树时的平铺列表共用）。 */
+  const instanceRow = (
+    terminal: HcTerminal,
+    depth: number,
+    options: {
+      key: string;
+      group: string;
+      present: string[];
+      extra: ReactNode;
+    },
+  ) => {
     const owner = staffOfInstance(terminal, staffNames);
-    const title = tip(terminal);
+    const spoken = spokenOf(terminal);
     return (
       <div
-        className={"row inst" + (owner !== null && owner === selected ? " sel" : "")}
-        title={title}
+        className={"row inst" + (owner !== null && owner === selected ? " sel" : "") + dragClass(options.key)}
+        title={tip(terminal)}
         style={{ "--depth": depth } as CSSProperties}
         data-address={terminal.address}
+        tabIndex={0}
+        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
         onClick={() => {
           if (terminal.address) onTerminal(terminal.address);
         }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (owner === null) return;
+          event.stopPropagation();
+          openMenu(owner, spoken, event.clientX, event.clientY);
+        }}
+        onKeyDown={(event) =>
+          onRowKeyDown(event, {
+            key: options.key,
+            group: options.group,
+            present: options.present,
+            spoken,
+            owner,
+          })
+        }
+        {...drag.row(options.key, options.group, options.present)}
       >
-        {lead}
-        <span className={`st ${cls}`}>{glyph}</span>
+        {options.extra}
         {nameCell(terminal)}
-        {profileButton(owner, spokenOf(terminal))}
-        <span className={`r st ${cls}`}>{terminal.status ?? terminal.state ?? ""}</span>
+        {statusIcon(terminal.status ?? terminal.state)}
       </div>
     );
   };
 
-  const renderNode = (node: InstanceNode, depth: number): ReactNode => {
+  const renderNode = (node: InstanceNode, depth: number, group: string, present: string[]): ReactNode => {
     const terminal: HcTerminal = byAddress.get(node.address) ?? { address: node.address };
     const key = `n:${node.address}`;
     const open = !collapsed.has(key);
     const lead = node.children.length > 0 ? twisty(key) : <span className="twisty" />;
-    const owner = staffOfInstance(terminal, staffNames);
+    const kids = orderedChildren(nodeKey(node), node.children);
     return (
       <div key={key}>
-        <div
-          className={"row inst" + (owner !== null && owner === selected ? " sel" : "")}
-          title={tip(terminal)}
-          style={{ "--depth": depth } as CSSProperties}
-          data-address={node.address}
-          onClick={() => onTerminal(node.address)}
-        >
-          {lead}
-          <span className={`st ${(STATUS[terminal.status ?? ""] ?? ["·", "i"])[1]}`}>
-            {(STATUS[terminal.status ?? ""] ?? ["·", "i"])[0]}
-          </span>
-          {nameCell(terminal)}
-          <span className={`r st ${(STATUS[terminal.status ?? ""] ?? ["·", "i"])[1]}`}>
-            {terminal.status ?? terminal.state ?? ""}
-          </span>
-          {node.cycle ? (
-            <span className="faint" title={t("Parent-child cycle, cut here")}>
-              ↺
-            </span>
-          ) : null}
-          {open ? null : <span className="faint kids">{`+${countNodes(node.children)}`}</span>}
-          {profileButton(owner, spokenOf(terminal))}
-        </div>
-        {open ? node.children.map((child) => renderNode(child, depth + 1)) : null}
+        {instanceRow(terminal, depth, {
+          key: nodeKey(node),
+          group,
+          present,
+          extra: (
+            <>
+              {lead}
+              {node.cycle ? (
+                <span className="faint" title={t("Parent-child cycle, cut here")}>
+                  ↺
+                </span>
+              ) : null}
+              {open ? null : <span className="faint kids">{`+${countNodes(node.children)}`}</span>}
+            </>
+          ),
+        })}
+        {open ? kids.map((child) => renderNode(child, depth + 1, nodeKey(node), kids.map(nodeKey))) : null}
       </div>
     );
   };
@@ -184,10 +298,12 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
     const key = `g:${parent ? parent.address : "-"}`;
     const open = !collapsed.has(key);
     const gone = parent !== null && parent.present === false;
-    const [glyph, cls] = parent ? (STATUS[parent.status ?? ""] ?? [null, null]) : [null, null];
     // 上级（通常是 Commander 的终端）也能开；已经不在的不可点。
     const openable = parent !== null && !gone;
     const parentName = parent?.name ?? t("(unnamed)");
+    const owner = parent === null ? null : staffOfInstance(parent, staffNames);
+    const gk = groupKey(parent);
+    const kids = orderedChildren(gk, group.children);
     const content = parent ? (
       <>
         {parent.name ? <span className="mono">{parent.name}</span> : <span>{t("(unnamed)")}</span>}
@@ -203,30 +319,56 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
       ) : (
         <span className="name">{content}</span>
       );
+    const rowTitle = parent
+      ? gone
+        ? t("Parent terminal {address} is gone", { address: parent.address })
+        : t("Parent terminal {address} (not a crew instance)", { address: parent.address })
+      : t("These instances have no parent terminal");
     return (
       <div key={key}>
         <div
           className={"row grp" + (gone ? " gone" : "")}
-          title={
-            parent
-              ? gone
-                ? t("Parent terminal {address} is gone", { address: parent.address })
-                : t("Parent terminal {address} (not a crew instance)", { address: parent.address })
-              : t("These instances have no parent terminal")
-          }
+          title={rowTitle}
           data-address={parent?.address}
+          tabIndex={0}
           onClick={openable && parent !== null ? () => onTerminal(parent.address) : undefined}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            if (owner === null) return;
+            event.stopPropagation();
+            openMenu(owner, parentName, event.clientX, event.clientY);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              openMenu(owner, parentName, rect.left + 24, rect.top + rect.height);
+            }
+          }}
         >
           {twisty(key)}
-          {glyph ? <span className={`st ${cls}`}>{glyph}</span> : null}
           {label}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countNodes(group.children))}</span>
+          {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
+          {parent === null ? <span className="inst-st" /> : statusIcon(parent.status ?? parent.state)}
         </div>
-        {open ? group.children.map((node) => renderNode(node, 1)) : null}
+        {open ? kids.map((node) => renderNode(node, 1, gk, kids.map(nodeKey))) : null}
       </div>
     );
   };
+
+  // 平铺列表（接口还没给 tree）和「只有一个没有上级的组」也是同一套顺序：组键按「没有上级」算。
+  const flatGroup = groupKey(null);
+  const flat = orderedChildren(
+    flatGroup,
+    list.map((terminal) => ({ address: terminal.address })),
+  ).flatMap((node) => {
+    const terminal = byAddress.get(node.address);
+    return terminal === undefined ? [] : [terminal];
+  });
+  const flatKeys = flat.map((terminal) => itemKey(terminal));
 
   return (
     <>
@@ -245,11 +387,22 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
           <div className="note">{t("No running instances.")}</div>
         ) : null}
         {error === null && instances && tree === undefined
-          ? list.map((terminal) => instanceRow(terminal, 0, <span className="twisty" />))
+          ? flat.map((terminal) =>
+              instanceRow(terminal, 0, {
+                key: itemKey(terminal),
+                group: flatGroup,
+                present: flatKeys,
+                extra: <span className="twisty" />,
+              }),
+            )
           : null}
         {error === null && instances && tree !== undefined
           ? tree.length === 1 && tree[0]?.parent === null
-            ? (tree[0]?.children ?? []).map((node) => renderNode(node, 0))
+            ? (() => {
+                const kids = orderedChildren(flatGroup, tree[0]?.children ?? []);
+                const keys = kids.map(nodeKey);
+                return kids.map((node) => renderNode(node, 0, flatGroup, keys));
+              })()
             : tree.map(groupHeader)
           : null}
       </div>

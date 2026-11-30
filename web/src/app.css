@@ -64,9 +64,9 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 /* 拖动期间：不选字，光标一直是左右箭头（指针移到终端上也不变）。 */
 html.aside-dragging, html.aside-dragging * { user-select: none; cursor: col-resize !important; }
 aside { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; }
-/* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）是第 -1 层，
-   组头、实例、员工行从第 0 层起每层右移 --tree-step；行有 2px 的左边框，节标题补上这 2px，
-   所以每层的箭头（.twisty）列上下对齐。 */
+/* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）与第 0 层
+   的行左边对齐（用户同日改主意，撤回「标题是第 -1 层」），第 1 层起每层再右移 --tree-step；
+   行有 2px 的左边框，节标题补上这 2px，所以箭头（.twisty）列上下对齐。 */
 aside { --tree-indent: 8px; --tree-step: 14px; }
 .sec { padding: 12px 16px 4px calc(2px + var(--tree-indent)); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 /* 左栏折叠：grid 只剩主区域，主区域自动占满。 */
@@ -77,6 +77,12 @@ header .dot { color: var(--accent); }
 .row.sel { background: var(--panel2); border-left-color: var(--accent); }
 .row .r { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .row .name { overflow: hidden; text-overflow: ellipsis; }
+/* 行可以聚焦（Alt+↑/↓ 调序、回车打开、Shift+F10 开右键菜单）：焦点要看得见。 */
+.row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* 拖动排序（用户 2026-11-30）：被拖的行淡出，落点画在目标行的上沿或下沿。 */
+.row.dragging { opacity: .5; }
+.row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .note { padding: 4px 16px 8px; font-size: 12.5px; color: var(--muted); }
 
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
@@ -186,6 +192,14 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 .dlg p { margin: 0 0 10px; }
 .dlg-err:not(:empty) { margin-top: 10px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+/* 右键菜单（用户 2026-11-30）：替掉浏览器菜单（返回 / 刷新 / 另存为），只放行相关的几项。
+   位置在 ContextMenu.tsx 里算好（夹在视口内），这里只管样子。z-index 高于拖动条（5）。 */
+#ctx-menu { position: fixed; z-index: 20; min-width: 152px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+#ctx-menu button { display: block; width: 100%; padding: 6px 10px; text-align: left; font-size: 13px; color: var(--fg); border-radius: var(--radius); }
+#ctx-menu button:hover:not(:disabled) { background: var(--panel2); }
+#ctx-menu button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+#ctx-menu button.danger { color: var(--b); }
+#ctx-menu button:disabled { color: var(--faint); cursor: default; }
 .finding.err { border-left-color: var(--b); }
 
 /* 员工详情的 lint 警告条：只在有问题的员工身上出现（PLAN §4.6）。 */
@@ -226,15 +240,20 @@ textarea.text { resize: vertical; }
 .toast-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; line-height: 1; font-size: 16px; color: var(--muted); border-radius: var(--radius); }
 .toast-close:hover { color: var(--fg); background: var(--panel2); }
 
-/* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0) + 1) * var(--tree-step)); gap: 6px; }
-aside .note { padding-left: calc(2px + var(--tree-indent) + var(--tree-step)); }
-/* 名字是 title（DESIGN 第 24 条），比实例名长：让名字省略，状态完整显示。 */
-.row.inst .name { min-width: 0; }
-.row.inst .r { flex: none; }
+/* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0)) * var(--tree-step)); gap: 6px; }
+aside .note { padding-left: calc(2px + var(--tree-indent)); }
+/* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行并省略，右边的状态图标不被挤走。 */
+.row.inst .name, .row.grp .name { flex: 1 1 auto; min-width: 0; }
+/* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
+.inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
+/* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），
+   所以再用 CSS 说一遍；文字同时留在 aria-label 里给读屏软件。文字只在悬停时生成，
+   平时不放内容，免得读屏软件把它当正文再读一遍。 */
+.inst-st::after { content: ""; position: absolute; right: 0; top: calc(100% + 6px); z-index: 4; padding: 2px 7px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; white-space: nowrap; opacity: 0; pointer-events: none; }
+.inst-st:hover::after { content: attr(data-status); opacity: 1; }
 .twisty { flex: 0 0 14px; width: 14px; text-align: center; color: var(--faint); font-size: 11px; }
 button.twisty:hover { color: var(--fg); }
 .row.grp { color: var(--muted); font-size: 12.5px; }
-.row.grp .name { overflow: hidden; text-overflow: ellipsis; }
 .row.grp.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 .row .kids { font-family: var(--mono); font-size: 11.5px; }
 
@@ -389,8 +408,6 @@ button.twisty:hover { color: var(--fg); }
 
 /* ---- 终端查看（PLAN §4.23）---- */
 .inst-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.inst-prof { flex: none; width: 18px; height: 18px; color: var(--faint); font-size: 12px; line-height: 18px; }
-.inst-prof:hover { color: var(--fg); }
 .row.grp.gone { cursor: default; }
 .term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* 断开 / 连不上 / 已退出时才出现，盖在终端上方、不占布局（终端行列不变）；平时不渲染。 */

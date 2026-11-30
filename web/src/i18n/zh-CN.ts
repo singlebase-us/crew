@@ -136,6 +136,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "done": "完成",
   "idle": "空闲",
   "working": "工作中",
+  "Status unknown": "状态未知",
   "Zoom in": "放大",
   "Canvas zoom": "画布缩放",
   "Zoom out": "缩小",
@@ -230,6 +231,11 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Show this help": "显示这个帮助",
   "This project has no staff available. Click \"＋ Hire\" in the top right to create one.": "当前项目没有可用的员工。点右上角「＋ 招聘」新建。",
   "Staff ({n})": "员工 ({n})",
+  "Actions for {name}": "{name} 的操作",
+  "Edit profile": "编辑档案",
+  "Delete…": "删除…",
+  "Open profile": "打开档案",
+  "Moved {name} to position {n}": "已把 {name} 移到第 {n} 位",
   "Dismiss notification": "关闭提示",
 
   // 员工页
@@ -244,7 +250,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
 
   // 终端查看（PLAN §4.23）
   "Open the terminal of {name}": "打开 {name} 的终端",
-  "Open the profile of {name}": "打开 {name} 的档案",
   "Open the terminal of {name} ({state})": "打开 {name} 的终端（{state}）",
   "click to open its terminal": "点击打开它的终端",
   "Font family": "字体",
