@@ -58,12 +58,42 @@ export function spokenName(shown: Shown): string | null {
   return shown.suffix === "" ? shown.main : `${shown.main} (${shown.suffix})`;
 }
 
-/** 在岗实例给人看的名字：按实例名找到员工，再取它的 title（左栏在岗树、终端页）。 */
+/** 在岗实例的名：终端名（可能有）和 `crew.staff` label 补出来的员工名。 */
+export interface InstanceNames {
+  /** 实例名（hc 终端名）；没有名字时为 `null`（前台 `crew run` 的终端）。 */
+  instance: string | null | undefined;
+  /** 服务端从 `crew.staff` label 读到的员工名（PLAN §4.8）；没有这个字段时是 `undefined`。 */
+  staff?: string | null | undefined;
+}
+
+/**
+ * 在岗实例给人看的名字：员工名优先用 `crew.staff`（前台 `crew run` 的终端没有名字，
+ * hc 不能改名，只能加 label），其次按实例名推；再取它的 title（左栏在岗树、组头、终端页）。
+ */
+export function shownTerminal(
+  names: InstanceNames,
+  staffNames: readonly string[],
+  titles: ReadonlyMap<string, string>,
+): Shown {
+  const staff = filled(names.staff) ?? staffOfInstanceName(names.instance, staffNames);
+  return shownName({ title: staff === null ? null : titles.get(staff), staff, instance: names.instance });
+}
+
+/**
+ * 行上跟在主名后面的小字：实例后缀；终端没有名字时用员工名（`crew.staff`）——前台 `crew run`
+ * 的终端没有实例名，光有 title 认不出是谁的。主名已经是员工名（没有 title）时不重复。
+ */
+export function shownNote(shown: Shown, names: InstanceNames): string {
+  if (shown.suffix !== "") return shown.suffix;
+  if (!shown.titled || filled(names.instance) !== null) return "";
+  return filled(names.staff) ?? "";
+}
+
+/** 只有实例名可推时的 `shownTerminal`（例如协作图的其它终端）。 */
 export function shownInstance(
   instance: string | null | undefined,
   staffNames: readonly string[],
   titles: ReadonlyMap<string, string>,
 ): Shown {
-  const staff = staffOfInstanceName(instance, staffNames);
-  return shownName({ title: staff === null ? null : titles.get(staff), staff, instance });
+  return shownTerminal({ instance, staff: null }, staffNames, titles);
 }

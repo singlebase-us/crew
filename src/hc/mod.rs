@@ -8,6 +8,7 @@ mod connect;
 pub mod instances;
 mod invoke;
 mod kill;
+pub mod labels;
 mod read;
 mod stream;
 
@@ -19,6 +20,7 @@ use invoke::{
     list_staff_instances_with, live_addresses_with, live_names_with, resolve_program, run_with,
     set_labels_with,
 };
+pub use labels::LabelCache;
 pub use read::Screen;
 pub use stream::{Attached, TermReader, TermSize, TermWriter};
 

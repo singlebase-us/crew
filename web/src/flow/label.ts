@@ -7,8 +7,8 @@ import { shownName, spokenName, type Shown } from "../naming.ts";
 import type { FlowNode } from "./model.ts";
 
 function shown(node: FlowNode): Shown {
-  // 根节点不是员工：只有 hc 终端名。
-  if (node.kind === "root") return shownName({ title: null, staff: null, instance: node.name });
+  // 根节点通常只有 hc 终端名；前台 `crew run` 的终端没有名字时，服务端用 `crew.staff` label
+  // 补出 `staff` / `title`（PLAN §4.8），和员工节点走同一条名字分层。
   return shownName({ title: node.title, staff: node.staff, instance: node.name });
 }
 
@@ -28,10 +28,10 @@ export function spoken(node: FlowNode): string | null {
 }
 
 /**
- * 第二行左侧的文字：员工节点是员工名（第一行已经是员工名时不重复），根节点是 hc 的 `where`。
- * 模型另由视图接在后面。
+ * 第二行左侧的文字：有 title 时是员工名（第一行已经是员工名时不重复）；根节点没有员工名时
+ * 是 hc 的 `where`。模型另由视图接在后面。
  */
 export function secondary(node: FlowNode): string {
-  if (node.kind === "root") return node.where ?? "";
-  return shown(node).titled ? (node.staff ?? "") : "";
+  if (shown(node).titled) return node.staff ?? "";
+  return node.kind === "root" ? (node.where ?? "") : "";
 }

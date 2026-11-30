@@ -23,7 +23,7 @@ import { Aside } from "./shell/Aside";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { useStaffOrder } from "./shell/useRowOrder";
 import { TerminalView } from "./term/TerminalView";
-import { shownInstance, spokenName } from "./naming";
+import { shownTerminal, spokenName } from "./naming";
 import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
@@ -156,11 +156,15 @@ export function App() {
   const [staffOrder, moveStaffOrder, forgetStaffOrder] = useStaffOrder(staffNames);
   const terminalLabel = (address: string): string | null => {
     const terminal = instances?.terminals.find((entry) => entry.address === address);
-    if (terminal !== undefined) return spokenName(shownInstance(terminal.name, staffNames, staffTitles));
+    if (terminal !== undefined)
+      return spokenName(shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles));
     // 不是 crew 实例、而是某组的上级（通常是 Commander）：和左栏组头一样，名字 · agent · 位置。
     const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent;
     if (parent === undefined || parent === null) return null;
-    return [parent.name ?? t("(unnamed)"), parent.agent, parent.where].filter((part) => part).join(" · ");
+    const name =
+      spokenName(shownTerminal({ instance: parent.name, staff: parent.staff }, staffNames, staffTitles)) ??
+      t("(unnamed)");
+    return [name, parent.agent, parent.where].filter((part) => part).join(" · ");
   };
 
   // 去协作图同样先过未保存检查。

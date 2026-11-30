@@ -201,6 +201,11 @@ export interface Meta {
 export interface HcTerminal {
   address: string;
   name?: string | null;
+  /**
+   * 终端没有名字时的员工名（`crew.staff` label）：前台 `crew run` 跑在已有终端里，
+   * hc 不能改终端名，只能加 label（PLAN §4.8）。有名字时服务端不加这个字段。
+   */
+  staff?: string | null;
   agent?: string | null;
   status?: string | null;
   state?: string | null;
@@ -212,6 +217,8 @@ export interface HcTerminal {
 export interface InstanceParent {
   address: string;
   name: string | null;
+  /** 同 `HcTerminal.staff`：组头没有终端名时，`crew.staff` label 说它属于哪个员工。 */
+  staff?: string | null;
   agent: string | null;
   status: string | null;
   state: string | null;

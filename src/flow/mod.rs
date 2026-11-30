@@ -1,12 +1,13 @@
 //! 协作图（PLAN §4.16）：`/api/flow/graph` 的组装。
 //!
 //! 纯组装，不调 hc：hc 的结果（`instances::with_tree` 的输出、`hc ls --json --all`、
-//! `hc get` 的 label）由 `serve` 传进来。
+//! `hc get` 的 label 缓存）由 `serve` 传进来。
 
 mod graph;
 mod nodes;
 
-pub use graph::{LabelCache, graph};
+pub use crate::hc::LabelCache;
+pub use graph::graph;
 pub use nodes::{NodeKind, NodeRef, node_set};
 
 use serde_json::Value;

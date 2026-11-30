@@ -109,12 +109,37 @@ fn flow_graph_full_json() {
         [
             "ls\0--json\0--label\0crew=1\0",
             "ls\0--json\0--all\0",
+            // 根节点没有终端名：问一次 label（这里没有回复，失败不缓存，下次再问）。
+            "get\0t12j\0--json\0",
             "get\0t14m\0--json\0",
             "get\0t15a\0--json\0",
             "ls\0--json\0--label\0crew=1\0",
             "ls\0--json\0--all\0",
+            "get\0t12j\0--json\0",
         ]
     );
+}
+
+#[test]
+fn flow_graph_root_shows_the_staff_of_a_nameless_terminal() {
+    // 前台 `crew run` 跑在 Commander 的终端里：根节点没有终端名，只有 `crew.staff` label。
+    let (sb, _, _) = sandbox();
+    put_labels(&sb, "t12j", "fe-dev");
+    let serve = Serve::start(&sb);
+    let api = without_time(serve.get_json("/api/flow/graph"));
+    let root = &api["nodes"][0];
+    assert_eq!(root["kind"], "root", "{api}");
+    assert_eq!(root["name"], Value::Null, "{api}");
+    assert_eq!(root["staff"], "fe-dev", "{api}");
+    assert_eq!(root["title"], "前端工程师", "{api}");
+    // label 缓存住了：第二次请求不再问根节点。
+    serve.get_json("/api/flow/graph");
+    let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
+    let root_gets = log
+        .split("__CALL__\0")
+        .filter(|call| *call == "get\0t12j\0--json\0")
+        .count();
+    assert_eq!(root_gets, 1, "{log}");
 }
 
 #[test]

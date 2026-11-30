@@ -17,11 +17,23 @@ fn info(address: &str, staff: Option<&str>) -> TerminalInfo {
     serde_json::from_value(json!({ "address": address, "labels": labels })).unwrap()
 }
 
+/// 需要问 `crew.staff` 的节点地址（和 serve 传进缓存的那批一致）。
+fn wanted(instances: &Value) -> Vec<String> {
+    node_set(instances)
+        .iter()
+        .filter(|n| n.wants_staff())
+        .map(|n| n.address.clone())
+        .collect()
+}
+
 fn fill(cache: &mut LabelCache, instances: &Value, staff: &[(&str, &str)]) {
     let map: HashMap<&str, &str> = staff.iter().copied().collect();
-    cache.fill(&node_set(instances), |addr| match map.get(addr) {
-        Some(s) => Ok(info(addr, Some(s))),
-        None => Err(Error::external("no such terminal", "test")),
+    let addresses = wanted(instances);
+    cache.fill(addresses.iter().map(String::as_str), |addr| {
+        match map.get(addr) {
+            Some(s) => Ok(info(addr, Some(s))),
+            None => Err(Error::external("no such terminal", "test")),
+        }
     });
 }
 
@@ -179,8 +191,9 @@ fn labels_cached_per_address() {
     let inst = instances::with_tree(two, None);
     let mut cache = LabelCache::new();
     let mut calls = Vec::new();
+    let addresses = wanted(&inst);
     // 第一次：t1 成功，t2 失败（不缓存）。
-    cache.fill(&node_set(&inst), |a| {
+    cache.fill(addresses.iter().map(String::as_str), |a| {
         calls.push(a.to_owned());
         if a == "t1" {
             Ok(info(a, Some("x")))
@@ -189,7 +202,7 @@ fn labels_cached_per_address() {
         }
     });
     // 第二次：只重试 t2。
-    cache.fill(&node_set(&inst), |a| {
+    cache.fill(addresses.iter().map(String::as_str), |a| {
         calls.push(a.to_owned());
         Ok(info(a, Some("y")))
     });
@@ -210,15 +223,54 @@ fn labels_cached_per_address() {
     graph(&one, None, &mut cache, &[]);
     assert_eq!(cache.len(), 1);
     assert!(cache.get("t2").is_none());
-    // 根节点不问 hc get。
-    let rooted = instances::with_tree(
+}
+
+#[test]
+fn only_a_nameless_terminal_asks_hc_get_for_its_label() {
+    let crew = json!({ "terminals": [crew_term("t1", "a", Some("t0"), "idle")] });
+    // 组头没有终端名（前台 `crew run` 的终端）：要问它，才认得出员工。
+    let nameless = instances::with_tree(crew, None);
+    assert_eq!(wanted(&nameless), ["t0", "t1"]);
+    // 组头在 `hc ls --all` 里有名字：不问。
+    let all = json!({ "terminals": [{ "address": "t0", "name": "kanzo", "state": "live" }] });
+    let named = instances::with_tree(
         json!({ "terminals": [crew_term("t1", "a", Some("t0"), "idle")] }),
-        None,
+        Some(&all),
     );
-    let mut asked = Vec::new();
-    LabelCache::new().fill(&node_set(&rooted), |a| {
-        asked.push(a.to_owned());
-        Ok(info(a, None))
+    assert_eq!(wanted(&named), ["t1"]);
+}
+
+#[test]
+fn graph_root_shows_the_staff_behind_a_nameless_terminal() {
+    // 前台 `crew run fe-dev` 在 Commander 的终端里跑：终端没有名字，label 说它是 fe-dev。
+    let crew = json!({ "terminals": [crew_term("t1", "fe-dev-x", Some("t0"), "working")] });
+    let inst = instances::with_tree(crew, None);
+    let mut cache = LabelCache::new();
+    let addresses = wanted(&inst);
+    cache.fill(addresses.iter().map(String::as_str), |a| {
+        Ok(info(a, Some("fe-dev")))
     });
-    assert_eq!(asked, ["t1"]);
+    let profiles = [profile(
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\n",
+    )];
+    let g = graph(&inst, None, &mut cache, &profiles);
+    assert_eq!(g["nodes"][0]["kind"], "root");
+    assert_eq!(g["nodes"][0]["staff"], "fe-dev");
+    assert_eq!(g["nodes"][0]["title"], "前端工程师");
+}
+
+#[test]
+fn graph_root_with_a_terminal_name_keeps_no_staff() {
+    // 有名字的组头（Commander 自己的终端）照旧只显示终端名。
+    let crew = json!({ "terminals": [crew_term("t1", "a", Some("t0"), "idle")] });
+    let all = json!({ "terminals": [{ "address": "t0", "name": "kanzo", "state": "live" }] });
+    let inst = instances::with_tree(crew, Some(&all));
+    let mut cache = LabelCache::new();
+    let addresses = wanted(&inst);
+    cache.fill(addresses.iter().map(String::as_str), |a| {
+        Ok(info(a, Some("fe-dev")))
+    });
+    let g = graph(&inst, Some(&all), &mut cache, &[]);
+    assert_eq!(g["nodes"][0]["name"], "kanzo");
+    assert!(g["nodes"][0]["staff"].is_null());
 }

@@ -35,6 +35,21 @@ test("a staff node with no label falls back to the instance name", () => {
   assert.equal(secondary(n), "");
 });
 
+test("a nameless root shows the staff behind the label, title first", () => {
+  // 前台 `crew run fe-dev` 在 Commander 的终端里：终端没有名字，label 补出员工和 title。
+  const n = node({ kind: "root", address: "t12j", parent: null, name: null, staff: "senior-fe", title: "高级前端工程师", where: "crew-rs / Leader" });
+  assert.equal(primary(n), "高级前端工程师");
+  assert.equal(suffix(n), "");
+  assert.equal(secondary(n), "senior-fe");
+  assert.equal(spoken(n), "高级前端工程师");
+});
+
+test("a nameless root without a title leads with the staff name and keeps where", () => {
+  const n = node({ kind: "root", address: "t12j", parent: null, name: null, staff: "senior-fe", title: null, where: "crew-rs / Leader" });
+  assert.equal(primary(n), "senior-fe");
+  assert.equal(secondary(n), "crew-rs / Leader");
+});
+
 test("a root node shows the terminal name and where, never a title", () => {
   const n = node({ kind: "root", address: "t12j", parent: null, name: "commander", staff: null, title: null, model: null });
   assert.equal(primary(n), "commander");
