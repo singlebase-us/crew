@@ -325,7 +325,7 @@ fn pi_argv_through_fake_hc() {
     let sb = sandbox("pi");
     let out = crew(&sb, &[]);
     out.assert_code(0);
-    assert_eq!(out.stdout, "t9\tfe-dev-repo\n");
+    assert_eq!(out.stdout, "t9  fe-dev-repo\n");
     let calls = hc_calls(&sb);
     let id = session_of(&calls[1]);
     assert_eq!(calls, [ls_call(), expected_pi(&sb, "fe-dev-repo", &id)]);

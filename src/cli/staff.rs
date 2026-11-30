@@ -26,16 +26,17 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
             if json {
                 super::print_json(&view::list_json(&staff))?;
             } else {
+                let mut table = crew::view::table::Table::new();
                 for entry in &staff {
-                    println!(
-                        "{}\t{}\t{}\t{}\t{}",
-                        entry.profile.name,
-                        entry.profile.title,
-                        entry.profile.agent.name(),
-                        scope_name(entry.profile.scope),
-                        entry.memory.entries.len()
-                    );
+                    table.push([
+                        entry.profile.name.to_string(),
+                        entry.profile.title.clone(),
+                        entry.profile.agent.name().to_owned(),
+                        scope_name(entry.profile.scope).to_owned(),
+                        entry.memory.entries.len().to_string(),
+                    ]);
                 }
+                print!("{}", table.render());
             }
         }
         Some(name) => {

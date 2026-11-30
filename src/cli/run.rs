@@ -160,7 +160,9 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
             "session": outcome.session,
         }))?;
     } else {
-        println!("{}\t{}", outcome.address, outcome.instance);
+        let mut table = crew::view::table::Table::new();
+        table.push([outcome.address.clone(), outcome.instance.clone()]);
+        print!("{}", table.render());
         eprintln!(
             "crew: staff {} started: instance {}, address {}, project {} (system prompt {} bytes)",
             outcome.staff,

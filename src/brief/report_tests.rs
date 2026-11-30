@@ -133,7 +133,7 @@ fn render_marks_waiting_reports_before_the_address() {
         "on duty: 2 (all instances)\n\
          be-dev (t1-crew)  done  /w/be  [orphan]  [report waiting]  t1\n    \
          report /r/t1.md\n\
-         be-dev (t2-crew)  idle  /w/be  t2\n    \
+         be-dev (t2-crew)  idle  /w/be                              t2\n    \
          report /r/t2.md\n"
     );
 }

@@ -285,7 +285,7 @@ fn lists_stopped_crew_terminals_without_starting() {
     assert_eq!(
         out.stdout,
         format!(
-            "t13\tfe-dev-nosess\tfe-dev\tpi\tno_session\t{repo}\n{OLD}\t{INSTANCE}\tfe-dev\tpi\tready\t{repo}\n"
+            "t13  fe-dev-nosess  fe-dev  pi  no_session  {repo}\n{OLD}  {INSTANCE}     fe-dev  pi  ready       {repo}\n"
         )
     );
     assert!(out.stderr.contains("crew run"), "{}", out.stderr);
@@ -664,7 +664,7 @@ fn project_changed_not_revived_others_are() {
     );
     let out = sb.run(&["revive"]);
     out.assert_code(0);
-    assert!(out.stdout.contains("\tproject_changed\t"), "{}", out.stdout);
+    assert!(out.stdout.contains("  project_changed  "), "{}", out.stdout);
     assert!(out.stderr.contains("home-u-other_repo"), "{}", out.stderr);
 
     // --all：另一条照常接回，这一条不 run，整体 exit 1 + hint。
@@ -721,7 +721,7 @@ fn other_home_terminals_not_listed_or_revived() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("{OLD}\t{INSTANCE}\tfe-dev\tpi\tready\t{repo}\n")
+        format!("{OLD}  {INSTANCE}  fe-dev  pi  ready  {repo}\n")
     );
     assert_eq!(hc_calls(&sb), discovery);
 

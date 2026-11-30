@@ -44,11 +44,11 @@ fn brief_lists_on_duty_staff_with_task_and_report() {
     assert_eq!(
         out.stdout,
         "on duty: 2 (all instances)\n\
-         前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe  t14m\n    \
+         前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe    t14m\n    \
          branch feat-x\n    \
          task   /runs/x/task.md\n    \
          report /runs/x/report.md\n\
-         ? (be-dev-crew)  idle  /w/be  t15a\n"
+         ? (be-dev-crew)                    idle     /w/be    t15a\n"
     );
 }
 
@@ -233,9 +233,9 @@ fn brief_lists_own_dispatch_and_marks_orphans() {
     assert_eq!(
         out.stdout,
         "on duty: 3 (dispatched by t20; --all shows 4)\n\
-         fe-dev (mine)  idle  t1\n\
-         fe-dev (ended)  idle  [orphan]  t3\n\
-         fe-dev (no-parent)  idle  [orphan]  t4\n"
+         fe-dev (mine)       idle              t1\n\
+         fe-dev (ended)      idle    [orphan]  t3\n\
+         fe-dev (no-parent)  idle    [orphan]  t4\n"
     );
     assert!(out.stderr.is_empty(), "{}", out.stderr);
 }
@@ -270,10 +270,10 @@ fn brief_all_lists_other_commanders_staff() {
     assert_eq!(
         out.stdout,
         "on duty: 4 (all instances)\n\
-         fe-dev (mine)  idle  t1\n\
-         fe-dev (other)  idle  t2\n\
-         fe-dev (ended)  idle  t3\n\
-         fe-dev (no-parent)  idle  t4\n"
+         fe-dev (mine)       idle      t1\n\
+         fe-dev (other)      idle      t2\n\
+         fe-dev (ended)      idle      t3\n\
+         fe-dev (no-parent)  idle      t4\n"
     );
     assert!(out.stderr.is_empty(), "{}", out.stderr);
 }
@@ -383,11 +383,11 @@ fn brief_flags_reports_waiting_for_acceptance() {
         out.stdout,
         format!(
             "on duty: 5 (all instances)\n\
-             be-dev (new-report)  done  [report waiting]  t1\n    report {w}\n\
-             be-dev (accepted)  idle  t2\n    report {w}\n\
-             be-dev (busy)  working  t3\n    report {w}\n\
-             be-dev (no-file)  done  t4\n    report {m}\n\
-             be-dev (reworked)  idle  [report waiting]  t5\n    report {w}\n"
+             be-dev (new-report)  done       [report waiting]  t1\n    report {w}\n\
+             be-dev (accepted)    idle                         t2\n    report {w}\n\
+             be-dev (busy)        working                      t3\n    report {w}\n\
+             be-dev (no-file)     done                         t4\n    report {m}\n\
+             be-dev (reworked)    idle       [report waiting]  t5\n    report {w}\n"
         )
     );
 

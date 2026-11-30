@@ -1,8 +1,10 @@
-//! 壳共用的输出（L3，PLAN §1）：`crew staff` / `crew mem list` 等的 JSON 结构，以及 Markdown → HTML。
+//! 壳共用的输出（L3，PLAN §1）：`crew staff` / `crew mem list` 等的 JSON 结构、Markdown → HTML，
+//! 以及人读输出的表格（`table`）。
 //!
 //! CLI 与 `crew serve` 共用这里的函数，保证网页接口和 `--json` 输出是同一份结构。
 
 pub mod markdown;
+pub mod table;
 
 use crate::error::{Error, Result};
 use crate::infra::home::StaffName;

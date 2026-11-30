@@ -2,6 +2,7 @@
 
 use crew::infra::home::CrewHome;
 use crew::launch::commander_prompt::{self, Listed};
+use crew::view::table::Table;
 use serde_json::json;
 
 pub fn run(write: bool, json: bool) -> crew::Result<()> {
@@ -24,9 +25,11 @@ pub fn run(write: bool, json: bool) -> crew::Result<()> {
             commander_prompt::prompts_dir(&home).display()
         );
     } else {
+        let mut table = Table::new();
         for item in &listed {
-            println!("{}", line(item));
+            table.push([item.staff.clone(), root(item), state(item)]);
         }
+        print!("{}", table.render());
     }
     // 渲染失败的条目已写进 index.json；退出码 1，错误与 crew run 的拒绝同文（指向超限的那一段）。
     let mut failures = failures.into_iter();
@@ -41,13 +44,15 @@ pub fn run(write: bool, json: bool) -> crew::Result<()> {
     }
 }
 
-/// 一份一行：`<员工> <项目根或 (no project)> <状态>`。
-fn line(item: &Listed) -> String {
-    let root = item
-        .root
+/// 一份一行三列：员工、项目根（没有时 `(no project)`）、状态。
+fn root(item: &Listed) -> String {
+    item.root
         .as_ref()
-        .map_or_else(|| "(no project)".to_owned(), |r| r.display().to_string());
-    let state = match (&item.error, item.chars) {
+        .map_or_else(|| "(no project)".to_owned(), |r| r.display().to_string())
+}
+
+fn state(item: &Listed) -> String {
+    match (&item.error, item.chars) {
         (Some(error), _) => format!("not rendered: {error}"),
         (None, Some(chars)) if item.stale.is_empty() => format!("{chars} chars"),
         (None, chars) => format!(
@@ -55,6 +60,5 @@ fn line(item: &Listed) -> String {
             chars.unwrap_or(0),
             item.stale.join("; ")
         ),
-    };
-    format!("{}  {root}  {state}", item.staff)
+    }
 }
