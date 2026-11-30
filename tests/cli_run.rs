@@ -62,7 +62,11 @@ fn crew(sb: &Sandbox, extra: &[&str]) -> common::RunOutput {
 
 /// 假 hc 的原始调用记录：每次调用一个 argv（`connect` 时后接每行请求）。
 fn raw_hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
-    let raw = std::fs::read(sb.hc_log()).expect("假 hc 应被调用过");
+    calls_of(&std::fs::read(sb.hc_log()).expect("假 hc 应被调用过"))
+}
+
+/// 把假 hc 日志（或它的快照）的字节拆成一次次调用。
+fn calls_of(raw: &[u8]) -> Vec<Vec<String>> {
     let mut calls = vec![Vec::new()];
     for part in raw.split(|b| *b == 0).filter(|p| !p.is_empty()) {
         let s = String::from_utf8(part.to_vec()).unwrap();
@@ -871,8 +875,73 @@ fn agent_argv(sb: &Sandbox) -> Vec<String> {
 
 /// 交互模式不起 hc 终端：hc 只被问过 `n` 次自己所在终端是不是员工会话（DESIGN 第 22 条）。
 fn assert_only_identity_lookups(sb: &Sandbox, n: usize) {
-    let get = ["get", "t-self", "--json"].map(String::from).to_vec();
-    assert_eq!(hc_calls(sb), vec![get; n], "交互模式不应起 hc 终端");
+    assert_eq!(
+        hc_calls(sb),
+        vec![get_self_call(); n],
+        "交互模式不应起 hc 终端"
+    );
+}
+
+fn get_self_call() -> Vec<String> {
+    ["get", "t-self", "--json"].map(String::from).to_vec()
+}
+
+#[cfg(target_os = "linux")]
+fn label_call(pairs: &[String]) -> Vec<String> {
+    let mut argv: Vec<String> = vec!["label".into(), "t-self".into()];
+    argv.extend(pairs.iter().cloned());
+    argv
+}
+
+/// 启动前打在当前终端上的 label：派活给新终端的那一套，再加 `crew.interactive=1`（PLAN §3.4、§4.20）。
+#[cfg(target_os = "linux")]
+fn label_set_call(sb: &Sandbox) -> Vec<String> {
+    label_call(&[
+        "crew=1".into(),
+        "crew.staff=fe-dev".into(),
+        format!("crew.project={}", project_key(sb.repo())),
+        "crew.interactive=1".into(),
+    ])
+}
+
+/// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。
+#[cfg(target_os = "linux")]
+fn label_clear_call() -> Vec<String> {
+    label_call(&[
+        "crew=".into(),
+        "crew.staff=".into(),
+        "crew.project=".into(),
+        "crew.interactive=".into(),
+    ])
+}
+
+/// 在 hc 终端（有 TTY）里前台启动：问身份、认领前再看一次终端（已带 `crew.staff` 就不认领），
+/// 启动前打 label，agent 退出后摘掉。
+#[cfg(target_os = "linux")]
+fn claimed_calls(sb: &Sandbox) -> Vec<Vec<String>> {
+    vec![
+        get_self_call(),
+        get_self_call(),
+        label_set_call(sb),
+        label_clear_call(),
+    ]
+}
+
+/// 有 TTY 的前台会话：stdin / stdout 接 pty，`t-self` 是一个没有 label 的 hc 终端。
+#[cfg(target_os = "linux")]
+fn tty_sandbox() -> Sandbox {
+    let mut sb = interactive_sandbox();
+    self_terminal(&mut sb, serde_json::json!(null));
+    sb
+}
+
+/// 让假 hc 的 `get t-self` 返回带这些 label 的终端。
+fn self_terminal(sb: &mut Sandbox, labels: serde_json::Value) {
+    let dir = sb.root().join("hc-get");
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = serde_json::json!({"address": "t-self", "labels": labels});
+    std::fs::write(dir.join("t-self.json"), body.to_string()).unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", &dir);
 }
 
 fn interactive_sandbox() -> Sandbox {
@@ -903,6 +972,7 @@ fn interactive_execs_agent_without_message() {
     let system = system_for(&sb, "fe-dev-repo", true);
     assert!(system.contains("## 本次会话"), "{system}");
     assert!(!system.contains("t-self"), "{system}");
+    // stdio 是管道，不认领终端（interactive_without_tty_does_not_claim_the_terminal）。
     assert_only_identity_lookups(&sb, 1);
 }
 
@@ -931,7 +1001,153 @@ fn windows_foreground_passes_exit_code() {
     let out = sb.run(&["run", "fe-dev"]);
     out.assert_code(7);
     assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
+    // 测试里 stdio 是管道：不认领终端，只有身份查询。
     assert_only_identity_lookups(&sb, 1);
+}
+
+/// 在 hc 终端里要摘 label，unix 上也不能 exec 替换进程：改成 spawn + wait，退出码照传。
+#[cfg(target_os = "linux")]
+#[test]
+fn unix_foreground_labeled_passes_exit_code() {
+    let mut sb = tty_sandbox();
+    sb.set_env("FAKE_AGENT_EXIT", "7");
+    let out = sb.run_tty(&["run", "fe-dev"]);
+    out.assert_code(7);
+    assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+}
+
+/// label 必须在 agent 启动之前就打完：假 agent 一起步就把 hc 的调用日志复制成快照，
+/// 快照里的调用序列正好是「问身份、看终端、打 label」，还没有摘。
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_labels_own_terminal_before_starting_agent() {
+    let mut sb = tty_sandbox();
+    let snapshot_target = sb.hc_log().display().to_string();
+    sb.set_env("FAKE_AGENT_SNAPSHOT", snapshot_target);
+    sb.run_tty(&["run", "fe-dev"]).assert_code(0);
+    let snapshot =
+        std::fs::read(agent_log(&sb).with_extension("log.snapshot")).expect("假 agent 应留下快照");
+    assert_eq!(
+        calls_of(&snapshot),
+        vec![get_self_call(), get_self_call(), label_set_call(&sb)]
+    );
+}
+
+/// stdin / stdout 不是终端（agent 的 bash 工具、管道里误跑前台 `crew run`）时不认领：
+/// 否则工具超时杀掉 crew 后，员工身份留在调用者的终端上。照常启动，stderr 说明原因。
+#[test]
+fn interactive_without_tty_does_not_claim_the_terminal() {
+    let mut sb = interactive_sandbox();
+    self_terminal(&mut sb, serde_json::json!(null));
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
+    assert!(
+        out.stderr.contains(
+            "crew: hc terminal t-self is not marked as staff fe-dev: stdin or stdout of this crew run is not a terminal\nhint: "
+        ),
+        "{}",
+        out.stderr
+    );
+    assert_only_identity_lookups(&sb, 1);
+}
+
+/// 终端已经带 `crew.staff`（Commander 经 `crew run <commander>` 前台上岗后又前台启动别人）：
+/// 不覆盖、退出时也不摘，外层身份保持不变。
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_leaves_an_already_labeled_terminal_alone() {
+    let mut sb = commander_sandbox("pi");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    sb.set_env("HC_TERMINAL_ID", "t-self");
+    self_terminal(
+        &mut sb,
+        serde_json::json!({"crew": "1", "crew.staff": "fe-dev", "crew.interactive": "1"}),
+    );
+    let out = sb.run_tty(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(
+        out.stderr.contains(
+            "crew: hc terminal t-self already counts as staff fe-dev, so this session of fe-dev leaves its labels alone\nhint: "
+        ),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(hc_calls(&sb), vec![get_self_call(), get_self_call()]);
+}
+
+/// 认领它的 `crew run` 被杀后 label 留在人的终端上：写命令照样拒绝，但 hint 给出整条摘 label 的命令。
+#[test]
+fn refusal_in_a_claimed_terminal_prints_the_clear_command() {
+    let mut sb = interactive_sandbox();
+    self_terminal(
+        &mut sb,
+        serde_json::json!({"crew": "1", "crew.staff": "fe-dev", "crew.project": "x-repo",
+                           "crew.interactive": "1"}),
+    );
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains(
+            "hint: this terminal was claimed by a foreground crew run of fe-dev; if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, remove the labels with `hc label t-self crew= crew.interactive= crew.project= crew.staff=` and retry"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert!(!agent_log(&sb).exists(), "被拒时不应启动 agent");
+}
+
+/// hc 打 label 失败不拦住这次会话：照常启动，stderr 给一行 hint。
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_hc_label_failure_still_starts_with_hint() {
+    let mut sb = tty_sandbox();
+    sb.set_env("FAKE_HC_EXIT", "1");
+    sb.set_env("FAKE_HC_EXIT_ON", "label");
+    let out = sb.run_tty(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(agent_log(&sb).is_file(), "label 失败也要照常启动 agent");
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("could not label hc terminal t-self"),
+        "{}",
+        out.stderr
+    );
+    // 没打上就没有要摘的：只有身份查询、认领前的查看和那一次失败的 label。
+    assert_eq!(
+        hc_calls(&sb),
+        vec![get_self_call(), get_self_call(), label_set_call(&sb)]
+    );
+}
+
+/// 摘不掉 label 时 stderr 给出能手动执行的 `hc label` 命令，退出码照常是 agent 的。
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_label_clear_failure_prints_manual_command() {
+    let mut sb = tty_sandbox();
+    sb.set_env("FAKE_HC_EXIT", "1");
+    sb.set_env("FAKE_HC_EXIT_ON", "label-clear");
+    let out = sb.run_tty(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(
+        out.stderr
+            .contains("hc label t-self crew= crew.staff= crew.project= crew.interactive="),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+}
+
+/// 不在 hc 终端里（没有 HC_TERMINAL_ID）：不碰 hc，照常前台启动。
+#[test]
+fn interactive_outside_hc_does_not_call_hc() {
+    let mut sb = sandbox("pi");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert_eq!(agent_argv(&sb), expected_interactive_pi(&sb)[6..]);
+    assert!(!sb.hc_log().exists(), "不在 hc 里不应调用 hc");
 }
 
 /// 原生 Windows 的形状见 windows_interactive_dry_run_prints_env_and_argv。
@@ -1760,5 +1976,174 @@ fn codex_over_budget_refused_on_windows_no_hc_call() {
         assert!(out.stdout.is_empty(), "{extra:?}: {}", out.stdout);
         assert!(!sb.hc_log().exists(), "不应调用 hc");
         assert!(prompt_files(&sb).is_empty());
+    }
+}
+
+/// 前台会话里的信号与作业控制（PLAN §3.4）：crew 夹在 shell 和 agent 之间，要做 exec 时 shell
+/// 直接对 agent 做的那些事。crew 放进自己的进程组，测试进程扮演 shell。
+#[cfg(target_os = "linux")]
+mod job_control {
+    use super::*;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::ExitStatus;
+    use std::time::{Duration, Instant};
+
+    unsafe extern "C" {
+        fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+        fn kill(pid: i32, sig: i32) -> i32;
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    const SIGHUP: i32 = 1;
+    const SIGQUIT: i32 = 3;
+    const SIGTSTP: i32 = 20;
+    const WNOHANG: i32 = 1;
+    const WUNTRACED: i32 = 2;
+    const SIGINT: i32 = 2;
+    const SIGKILL: i32 = 9;
+    const SIGTERM: i32 = 15;
+    const SIGCONT: i32 = 18;
+
+    /// 有 TTY、在 hc 终端里、agent 一直挂着的前台会话。
+    fn long_sandbox() -> Sandbox {
+        let mut sb = sandbox("pi");
+        sb.set_env("HC_TERMINAL_ID", "t-self");
+        self_terminal(&mut sb, serde_json::json!(null));
+        sb
+    }
+
+    /// 像 shell 一样等 crew（`WUNTRACED`），最多 20 秒；超时就杀掉整个进程组再失败，不挂住测试。
+    fn wait_shell(pgid: i32, what: &str) -> ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let mut raw = 0;
+            // SAFETY: 等自己 spawn 的 crew。
+            let got = unsafe { waitpid(pgid, &mut raw, WUNTRACED | WNOHANG) };
+            if got == pgid {
+                return ExitStatus::from_raw(raw);
+            }
+            if Instant::now() > deadline {
+                // SAFETY: 只杀测试自己建的进程组。
+                unsafe { kill(-pgid, SIGKILL) };
+                panic!("20 秒内没等到 crew {what}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// 像交互 shell 起前台作业那样起 crew：自己的进程组，作业控制相关信号设回默认处置——
+    /// 结果不能取决于 `cargo test` 自己继承了什么（后台作业、nohup 下 SIGINT 是忽略的）。
+    /// `ignore_int` 为真时改成让 crew 一启动就忽略 SIGINT，模拟 nohup / 后台作业里的 crew。
+    fn start_with(sb: &Sandbox, ignore_int: bool) -> (i32, common::pty::Pty, std::process::Child) {
+        let (child, pty) = sb.spawn_tty(&["run", "fe-dev"], |cmd| {
+            cmd.process_group(0);
+            // SAFETY: pre_exec 里只调 signal()（不分配、不加锁）。
+            unsafe {
+                cmd.pre_exec(move || {
+                    for sig in [SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGTSTP] {
+                        signal(sig, SIG_DFL);
+                    }
+                    if ignore_int {
+                        signal(SIGINT, SIG_IGN);
+                    }
+                    Ok(())
+                });
+            }
+        });
+        (child.id() as i32, pty, child)
+    }
+
+    fn start(sb: &Sandbox) -> (i32, common::pty::Pty, std::process::Child) {
+        start_with(sb, false)
+    }
+
+    /// 等假 agent 起来（它先写日志再挂起）。
+    fn wait_agent_started(sb: &Sandbox, pgid: i32) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !agent_log(sb).is_file() {
+            if Instant::now() > deadline {
+                // SAFETY: 只杀测试自己建的进程组。
+                unsafe { kill(-pgid, SIGKILL) };
+                panic!("20 秒内假 agent 没起来");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// agent 只停自己（`kill(getpid(), SIGTSTP)`）：crew 也得停下，shell 才拿得回终端；
+    /// `fg`（给进程组发 SIGCONT）之后 agent 接着跑完，crew 摘掉 label 退出。
+    #[test]
+    fn self_stopping_agent_stops_crew_and_fg_resumes_both() {
+        let mut sb = interactive_sandbox();
+        self_terminal(&mut sb, serde_json::json!(null));
+        sb.set_env("FAKE_AGENT_SELF_TSTP", "1");
+        let (pgid, _pty, _child) = start(&sb);
+        let stopped = wait_shell(pgid, "停下");
+        assert!(
+            stopped.stopped_signal().is_some(),
+            "crew 应被报告为停下：{stopped:?}"
+        );
+        // SAFETY: 模拟 shell 的 fg：给整个作业发 SIGCONT。
+        unsafe { kill(-pgid, SIGCONT) };
+        let ended = wait_shell(pgid, "退出");
+        assert_eq!(ended.code(), Some(0), "{ended:?}");
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+    }
+
+    /// 只有 crew 收到 SIGTERM（`timeout`、`kill <pid>`）：转给 agent，等它结束、摘掉 label，
+    /// crew 再以同一个信号结束。以前 crew 直接死掉，label 留在仍在运行的终端上。
+    #[test]
+    fn sigterm_to_crew_reaches_the_agent_and_labels_are_removed() {
+        let sb = long_sandbox();
+        let (pgid, _pty, _child) = start(&sb);
+        wait_agent_started(&sb, pgid);
+        // SAFETY: 只给 crew 本身发。
+        unsafe { kill(pgid, SIGTERM) };
+        let ended = wait_shell(pgid, "结束");
+        assert_eq!(ended.signal(), Some(SIGTERM), "{ended:?}");
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+    }
+
+    /// 终端里的 Ctrl-C 打到整个前台进程组：agent 按默认处置结束（crew 起它之前就装好了忽略，
+    /// 但在 exec 前给它放回了原处置），crew 摘掉 label 后也以 SIGINT 结束，shell 看到「被信号杀死」。
+    #[test]
+    fn ctrl_c_ends_agent_and_crew_by_sigint_after_clearing_labels() {
+        let sb = long_sandbox();
+        let (pgid, _pty, _child) = start(&sb);
+        wait_agent_started(&sb, pgid);
+        // SAFETY: 模拟终端的 Ctrl-C：发给整个作业。
+        unsafe { kill(-pgid, SIGINT) };
+        let ended = wait_shell(pgid, "结束");
+        assert_eq!(ended.signal(), Some(SIGINT), "{ended:?}");
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+    }
+
+    /// crew 被启动时 SIGINT 就是忽略的（nohup、非交互 shell 的后台作业）：agent 也照样忽略，
+    /// 和 exec 时一样。进程组收到 Ctrl-C 后两者都还在；再给 crew 发 SIGTERM 才一起结束。
+    #[test]
+    fn ignored_sigint_stays_ignored_for_the_agent() {
+        let sb = long_sandbox();
+        let (pgid, _pty, _child) = start_with(&sb, true);
+        wait_agent_started(&sb, pgid);
+        // SAFETY: 发给测试自己建的进程组。
+        unsafe { kill(-pgid, SIGINT) };
+        std::thread::sleep(Duration::from_millis(500));
+        let mut raw = 0;
+        // SAFETY: 等自己 spawn 的 crew，不阻塞。
+        let got = unsafe { waitpid(pgid, &mut raw, WNOHANG) };
+        if got != 0 {
+            // SAFETY: 只杀测试自己建的进程组。
+            unsafe { kill(-pgid, SIGKILL) };
+            panic!(
+                "SIGINT 是忽略的，crew 不该结束：{:?}",
+                ExitStatus::from_raw(raw)
+            );
+        }
+        // SAFETY: 只给 crew 本身发。
+        unsafe { kill(pgid, SIGTERM) };
+        let ended = wait_shell(pgid, "结束");
+        assert_eq!(ended.signal(), Some(SIGTERM), "{ended:?}");
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
     }
 }

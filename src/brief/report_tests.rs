@@ -19,6 +19,7 @@ fn row(address: &str, status: &str, report: Option<&str>) -> OnDuty {
         report: report.map(str::to_owned),
         branch: None,
         orphan: false,
+        interactive: false,
         report_waiting: false,
     }
 }

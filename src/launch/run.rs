@@ -58,6 +58,10 @@ pub const REVIVE_MESSAGE: &str = "机器或 WSL 重启后恢复上岗（crew rev
 /// hc label：预设或接回的会话 ID（PLAN §4.15）。
 pub const SESSION_LABEL: &str = "crew.session";
 
+/// hc label：前台交互用的终端（PLAN §3.4、§4.20）。这种会话没有派活终端，`crew brief` 靠它
+/// 不把会话当孤儿。值定义在 `hc`，身份判断和 `crew brief` 也要读它。
+pub const INTERACTIVE_LABEL: &str = crate::hc::INTERACTIVE_LABEL;
+
 /// 上岗方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -88,6 +92,9 @@ pub struct Environment {
     pub os: &'static str,
     /// `std::env::temp_dir()`：原生 Windows 上系统提示文件放在它下面的 `crew` 目录。
     pub temp_dir: PathBuf,
+    /// stdin 和 stdout 都是终端。前台交互只在这时认领 hc 终端：agent 的 bash 工具、管道里误跑的
+    /// 前台 `crew run` 没有终端，被工具超时杀掉后会把员工身份留在调用者的终端上。
+    pub stdio_tty: bool,
 }
 
 impl Environment {
@@ -120,6 +127,10 @@ impl Environment {
             today: None,
             os: std::env::consts::OS,
             temp_dir: std::env::temp_dir(),
+            stdio_tty: {
+                use std::io::IsTerminal;
+                std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+            },
         })
     }
 }
@@ -143,6 +154,18 @@ pub struct Plan {
     pub os: &'static str,
     /// 预设或接回的会话 ID（PLAN §4.15）；前台交互、codex 新上岗、`resume --last` 时为 `None`。
     pub session: Option<String>,
+    /// 前台交互时当前所在的 hc 终端和要打的 label（DESIGN 第 22 条）；不在 hc 终端里或
+    /// `--dry-run` 时为 `None`。
+    pub terminal: Option<TerminalClaim>,
+}
+
+/// 前台交互要认成员工的终端：地址加上和派活同一套 label。agent 退出后 crew 把这些键摘掉，
+/// 终端回到用户的 shell 上时不能继续算成该员工的会话。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalClaim {
+    pub address: String,
+    /// 完整的 `键 → 值`；摘的时候写成空值（hc 的 `key=` 就是删除）。
+    pub labels: Vec<(String, String)>,
 }
 
 /// `--dry-run` 要打印的内容（PLAN §3.4、§4.11 第 2 项）；CLI 只负责格式化。
@@ -586,22 +609,40 @@ pub fn plan(
         )?;
     }
     let session_id = session.as_ref().and_then(Session::id).map(str::to_owned);
-    let dispatch = (!interactive).then(|| {
-        let mut labels = vec![
-            ("crew".to_owned(), "1".to_owned()),
-            ("crew.staff".to_owned(), staff.to_string()),
-            ("crew.project".to_owned(), project.key().to_owned()),
-        ];
-        if let Some(id) = &session_id {
-            labels.push((SESSION_LABEL.to_owned(), id.clone()));
+    // 派活时打在新终端上，前台交互时打在用户这个终端上：身份（DESIGN 第 22 条）看的是同一套键。
+    let mut labels = vec![
+        ("crew".to_owned(), "1".to_owned()),
+        ("crew.staff".to_owned(), staff.to_string()),
+        ("crew.project".to_owned(), project.key().to_owned()),
+    ];
+    if let Some(id) = &session_id {
+        labels.push((SESSION_LABEL.to_owned(), id.clone()));
+    }
+    labels.extend(req.labels.iter().cloned());
+    // `--dry-run` 不碰 hc，所以只给真正要启动的那一次；不在 hc 终端里就没有可打的终端。
+    let terminal = (interactive && !req.dry_run)
+        .then(|| env.hc_terminal_id.clone())
+        .flatten();
+    let terminal = match terminal {
+        Some(address) if !env.stdio_tty => {
+            warnings.push(format!(
+                "crew: hc terminal {address} is not marked as staff {staff}: stdin or stdout of this crew run is not a terminal\n\
+                 hint: run crew run {staff} directly in a terminal to work with the agent there; to give staff a task from a script or an agent tool, use crew run {staff} --task <file>"
+            ));
+            None
         }
-        labels.extend(req.labels.iter().cloned());
-        Dispatch {
-            name: instance.clone(),
-            cwd: project.cwd().to_path_buf(),
-            labels,
-            caller: env.hc_terminal_id.clone(),
-        }
+        other => other,
+    };
+    let terminal = terminal.map(|address| {
+        let mut labels = labels.clone();
+        labels.push((INTERACTIVE_LABEL.to_owned(), "1".to_owned()));
+        TerminalClaim { address, labels }
+    });
+    let dispatch = (!interactive).then(|| Dispatch {
+        name: instance.clone(),
+        cwd: project.cwd().to_path_buf(),
+        labels,
+        caller: env.hc_terminal_id.clone(),
     });
     let target = match target(env.os, dispatch, launch) {
         Ok(target) => target,
@@ -621,6 +662,7 @@ pub fn plan(
         prompt_file,
         os: env.os,
         session: session_id,
+        terminal,
     })
 }
 

@@ -235,8 +235,8 @@ pub fn run(args: MemArgs) -> crew::Result<()> {
 
 /// 写操作的身份：员工会话（`role = "staff"`）在这里被拒，改走 MCP（DESIGN 第 22 条）。
 fn actor(home: &CrewHome, command: &str) -> crew::Result<Actor> {
-    let caller = super::session::caller(home)?;
-    caller.check_write(command)?;
+    let (caller, clear) = super::session::identify(home)?;
+    caller.check_write_in(command, clear.as_deref())?;
     Ok(caller.actor())
 }
 

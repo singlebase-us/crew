@@ -6,6 +6,10 @@
 //!   工作目录（规范化后）写到 `<日志>.cwd`。日志最后改名生成：观察方看到它时 env、cwd 都已写好。
 //! - 然后挂起 600 秒，像真实 agent 一样占住终端，等测试脚本 kill。`FAKE_AGENT_NO_WAIT`
 //!   非空时记录完就退出（前台交互模式），退出码取 `FAKE_AGENT_EXIT`（默认 0）。
+//! - `FAKE_AGENT_SELF_TSTP` 非空（unix）：记录完后只给自己发 SIGTSTP（`kill(getpid(), SIGTSTP)`，
+//!   raw 模式 TUI 处理 Ctrl-Z 的常见写法），被继续后再按上一条退出或挂起。
+//! - 快照（前台交互的 label 要在启动前打完）：`FAKE_AGENT_SNAPSHOT` 指向的文件当时的内容
+//!   复制到 `<日志>.snapshot`，测试据此断言 agent 起步时 crew 已经做过哪些事。
 //! - 系统提示文件（原生 Windows，PLAN §3.6）：`--append-system-prompt` 或
 //!   `--append-system-prompt-file` 后面的参数是已存在的文件时，把内容复制到 `<日志>.prompt`，
 //!   并在 stderr 打一行 `fake-agent: prompt <字节数> bytes fnv1a64=<十六进制>`（联调脚本用 `hc read` 核对）。
@@ -44,6 +48,10 @@ fn main() {
         );
     }
     if let Some(log) = log {
+        if let Some(watch) = non_empty("FAKE_AGENT_SNAPSHOT") {
+            let seen = std::fs::read(PathBuf::from(&watch)).unwrap_or_default();
+            std::fs::write(with_suffix(&log, ".snapshot"), seen).expect("写 <日志>.snapshot");
+        }
         if let Some(prompt) = &prompt {
             std::fs::write(with_suffix(&log, ".prompt"), prompt).expect("写 <日志>.prompt");
         }
@@ -73,6 +81,10 @@ fn main() {
         std::fs::rename(&tmp, &log).expect("改名成日志");
     }
 
+    #[cfg(unix)]
+    if non_empty("FAKE_AGENT_SELF_TSTP").is_some() {
+        stop_self();
+    }
     if non_empty("FAKE_AGENT_NO_WAIT").is_some() {
         let code = non_empty("FAKE_AGENT_EXIT")
             .map(|c| {
@@ -156,4 +168,19 @@ fn bytes(arg: &OsString) -> Vec<u8> {
     {
         arg.to_string_lossy().into_owned().into_bytes()
     }
+}
+
+/// 只停自己（不是整个进程组）：前台包装进程要能看见、并把自己也停下（PLAN §3.4）。
+#[cfg(unix)]
+fn stop_self() {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+        fn getpid() -> i32;
+    }
+    #[cfg(target_os = "linux")]
+    const SIGTSTP: i32 = 20;
+    #[cfg(not(target_os = "linux"))]
+    const SIGTSTP: i32 = 18;
+    // SAFETY: 只给本进程发信号。
+    unsafe { kill(getpid(), SIGTSTP) };
 }

@@ -12,23 +12,35 @@ use std::path::Path;
 /// `CREW_HOME` 和当前数据目录不同（例如员工用临时数据目录做隔离验证），或 hc 查不到时为 `None`；
 /// 查询失败只在 stderr 提示，不挡住命令（没有 hc 的机器上人照常用 CLI）。
 pub fn caller_staff(home: &CrewHome) -> Option<String> {
-    caller_terminal_with(home, |info| staff_of(info, home.root()))
+    caller_staff_terminal(home).and_then(|info| staff_of(&info, home.root()))
+}
+
+/// 给出 [`caller_staff`] 的那个终端的详情（拒绝写命令时要看它是不是前台会话认领的终端）。
+pub fn caller_staff_terminal(home: &CrewHome) -> Option<TerminalInfo> {
+    caller_terminal_with(home, |info| {
+        staff_of(info, home.root()).map(|_| info.clone())
+    })
 }
 
 /// 当前进程所在终端的地址（`crew brief` 按它判断哪些实例是自己派出去的）。找法与
 /// [`caller_staff`] 相同，也要求终端启动时的 `CREW_HOME` 和当前数据目录相同；不在 hc 终端里、
 /// 终端属于别的数据目录、或 hc 查不到时为 `None`。
 pub fn caller_terminal(home: &CrewHome) -> Option<String> {
+    caller_terminal_info(home).map(|info| info.address)
+}
+
+/// 同 [`caller_terminal`]，但给出整份详情（`crew brief` 要看它带没带前台会话的 label）。
+pub fn caller_terminal_info(home: &CrewHome) -> Option<TerminalInfo> {
     caller_terminal_with(home, |info| {
-        same_crew_home(info, home.root()).then(|| info.address.clone())
+        same_crew_home(info, home.root()).then(|| info.clone())
     })
 }
 
 /// 自己和每个祖先的地址都查：伪造一个不存在的 HC_TERMINAL_ID 不能盖住真正的上岗终端。
-fn caller_terminal_with(
+fn caller_terminal_with<T>(
     home: &CrewHome,
-    pick: impl Fn(&TerminalInfo) -> Option<String>,
-) -> Option<String> {
+    pick: impl Fn(&TerminalInfo) -> Option<T>,
+) -> Option<T> {
     let own = std::env::var("HC_TERMINAL_ID")
         .ok()
         .filter(|a| !a.is_empty());

@@ -11,7 +11,7 @@ mod kill;
 mod read;
 mod stream;
 
-pub use caller::{caller_staff, caller_terminal};
+pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
 pub use connect::ConnectSpec;
 use connect::connect_with;
 use invoke::{
@@ -189,6 +189,24 @@ impl TerminalInfo {
             .find_map(|a| a.strip_prefix(key)?.strip_prefix('='))
     }
 
+    /// 带 `crew.interactive=1`（前台 `crew run` 认领的用户终端，PLAN §3.4）时，返回摘掉它身上
+    /// 全部 crew label 的命令。认领它的 `crew run` 被杀、或作业被 Ctrl-Z 挂起时 label 会留着，
+    /// 这个终端里的写命令都会被拒；拒绝和 `crew brief` 的提示里给出这条命令，人能自己恢复。
+    pub fn foreground_clear_command(&self) -> Option<String> {
+        if self.label(INTERACTIVE_LABEL) != Some("1") {
+            return None;
+        }
+        let labels = self.labels.as_ref()?;
+        let keys = labels
+            .iter()
+            .filter(|(key, value)| {
+                (key.as_str() == "crew" || key.starts_with("crew."))
+                    && value.as_str().is_some_and(|v| !v.is_empty())
+            })
+            .map(|(key, _)| key.as_str());
+        Some(label_clear_command(&self.address, keys))
+    }
+
     /// 终端是不是这个数据目录的员工（PLAN §4.20）：env 包装里有 `CREW_HOME=` 时比它；
     /// 没有（`hc connect` 启动的、或不是经 env 包装启动的）时看员工是否存在于这个数据目录。
     /// 两样都看不出（hc get 失败只剩地址）时算是，宁可多列一条，不丢本 home 的实例。
@@ -202,6 +220,18 @@ impl TerminalInfo {
             None => true,
         }
     }
+}
+
+/// hc label：前台交互认领的用户终端（PLAN §3.4、§4.20）。
+pub const INTERACTIVE_LABEL: &str = "crew.interactive";
+
+/// 删除 `keys` 这些 label 的 hc 命令（值写空就是删除），给人照抄。
+pub fn label_clear_command<'a>(address: &str, keys: impl IntoIterator<Item = &'a str>) -> String {
+    let mut line = format!("hc label {address}");
+    for key in keys {
+        line.push_str(&format!(" {key}="));
+    }
+    line
 }
 
 /// 两边都能 canonicalize 就比真实路径（挡住 `..`、软链），否则比原样。

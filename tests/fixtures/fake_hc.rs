@@ -2,7 +2,8 @@
 //!
 //! - argv 用 NUL 分隔追加到 `FAKE_HC_LOG`，每次调用后写分隔标记 `__CALL__`。
 //! - `FAKE_HC_EXIT` 非空时在 stderr 打一行后按它的值退出，用来测失败映射；同时设了
-//!   `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上失败。
+//!   `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上失败；`FAKE_HC_EXIT_ON=label-clear` 时只在
+//!   带了 `key=`（删除）的 `label` 调用上失败。
 //! - `run` 输出 `FAKE_HC_RUN_REPLY`，没设时输出 `{"address":"t9","name":"<--name 的值>","state":"live"}`。
 //! - `ls` 输出 `FAKE_HC_LS_REPLY`（默认 `{"terminals":[]}`）；带 `--label` 且设置了
 //!   `FAKE_HC_LS_LABEL_REPLY` 时输出它，带 `--all` 且设置了 `FAKE_HC_LS_ALL_REPLY` 时输出它
@@ -56,6 +57,17 @@ fn main() {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    // FAKE_HC_EXIT_ON=label-clear：只让「摘 label」那一次失败（参数里有 `key=`），用来测 agent
+    // 退出后摘不掉时 stderr 里那条能手动执行的命令。
+    let clear_here = non_empty("FAKE_HC_EXIT_ON").is_some_and(|sub| sub == "label-clear")
+        && args.first().map(String::as_str) == Some("label")
+        && args.iter().skip(2).any(|a| a.ends_with('='));
+    if let Some(code) = non_empty("FAKE_HC_EXIT").filter(|_| clear_here) {
+        let code = code.to_string_lossy().into_owned();
+        eprintln!("fake-hc: forced exit {code}");
+        log(record);
+        std::process::exit(code.trim().parse().expect("FAKE_HC_EXIT 是整数"));
+    }
     if args.first().map(String::as_str) == Some("connect") {
         connect(&mut record);
         log(record);
