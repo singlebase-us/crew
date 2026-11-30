@@ -22,6 +22,8 @@ export interface AsideProps {
   visible: StaffSummary[];
   lint: LintFinding[];
   onTerminal: (address: string) => void;
+  /** 右键「向右 / 向下分屏打开」。 */
+  onSplit: (address: string, where: "right" | "down") => void;
   /** 右键「打开档案」：选中这个员工。 */
   onOpenProfile: (name: string) => void;
   /** 右键「编辑档案」：选中并切到档案标签。 */
@@ -52,6 +54,7 @@ export function Aside({
   visible,
   lint,
   onTerminal,
+  onSplit,
   onOpenProfile,
   onEdit,
   onDelete,
@@ -73,6 +76,7 @@ export function Aside({
         staffTitles={staffTitles}
         selected={selected}
         onTerminal={onTerminal}
+        onSplit={onSplit}
         onOpenProfile={onOpenProfile}
         onMenu={setMenu}
         order={instOrder}

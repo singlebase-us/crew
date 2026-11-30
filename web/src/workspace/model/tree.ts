@@ -62,3 +62,115 @@ export function removeLeaf<C>(node: PaneNode<C>, id: string): PaneNode<C> | null
   if (b === null) return a;
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
+
+// ---- 拆分、比例、矩形、邻居（WK2 阶段 B）----
+
+/** `"a" | "b"` 的序列：从根走到某个拆分节点的路径（分隔条用它说「改哪一个」）。 */
+export type SplitPath = readonly ("a" | "b")[];
+
+export const MIN_RATIO = 0.1;
+export const MAX_RATIO = 0.9;
+
+/** 比例夹取：`[max(0.1, min), min(0.9, 1 − min)]`；`min` 是视图按像素算出的下限，下限大到两边放不下时取 0.5。 */
+export function clampRatio(ratio: number, min = 0): number {
+  const low = Math.max(MIN_RATIO, min);
+  const high = Math.min(MAX_RATIO, 1 - min);
+  if (!Number.isFinite(ratio)) return 0.5;
+  if (low > high) return 0.5;
+  return Math.min(high, Math.max(low, ratio));
+}
+
+/**
+ * 把叶子 `id` 一分为二：`dir` 为 `r` 时新叶子在右，为 `c` 时在下；各占一半。没有这个叶子时原样返回。
+ */
+export function splitLeaf<C>(node: PaneNode<C>, id: string, dir: "r" | "c", leaf: Leaf<C>): PaneNode<C> {
+  if (node.type === "leaf") return node.id === id ? { type: "split", dir, ratio: 0.5, a: node, b: leaf } : node;
+  const a = splitLeaf(node.a, id, dir, leaf);
+  const b = splitLeaf(node.b, id, dir, leaf);
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/** 改某个拆分节点的比例（夹过）；路径不指向拆分节点时原样返回。 */
+export function setRatio<C>(node: PaneNode<C>, path: SplitPath, ratio: number, min = 0): PaneNode<C> {
+  if (node.type === "leaf") return node;
+  const [step, ...rest] = path;
+  if (step === undefined) {
+    const next = clampRatio(ratio, min);
+    return next === node.ratio ? node : { ...node, ratio: next };
+  }
+  const child = setRatio(node[step], rest, ratio, min);
+  return child === node[step] ? node : { ...node, [step]: child };
+}
+
+/** 一个矩形，按整块的比例（0–1）。 */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const WHOLE: Rect = { x: 0, y: 0, w: 1, h: 1 };
+
+function halves(dir: "r" | "c", ratio: number, box: Rect): [Rect, Rect] {
+  if (dir === "r") {
+    const w = box.w * ratio;
+    return [
+      { ...box, w },
+      { ...box, x: box.x + w, w: box.w - w },
+    ];
+  }
+  const h = box.h * ratio;
+  return [
+    { ...box, h },
+    { ...box, y: box.y + h, h: box.h - h },
+  ];
+}
+
+/** 每个叶子占的矩形（相对整块）。面积之和等于整块。 */
+export function rects<C>(node: PaneNode<C>, box: Rect = WHOLE): { id: string; rect: Rect }[] {
+  if (node.type === "leaf") return [{ id: node.id, rect: box }];
+  const [a, b] = halves(node.dir, node.ratio, box);
+  return [...rects(node.a, a), ...rects(node.b, b)];
+}
+
+/** 每个拆分节点：路径、方向、比例、它整块的矩形（分隔条画在 `a` 和 `b` 的交界上）。 */
+export function splits<C>(
+  node: PaneNode<C>,
+  box: Rect = WHOLE,
+  path: SplitPath = [],
+): { path: SplitPath; dir: "r" | "c"; ratio: number; box: Rect }[] {
+  if (node.type === "leaf") return [];
+  const [a, b] = halves(node.dir, node.ratio, box);
+  return [{ path, dir: node.dir, ratio: node.ratio, box }, ...splits(node.a, a, [...path, "a"]), ...splits(node.b, b, [...path, "b"])];
+}
+
+const EPS = 1e-9;
+
+/**
+ * 某个叶子在某个方向上的邻居：贴着它那条边、并且在那条边上重叠最多的叶子；没有时为 `null`。
+ */
+export function neighbor<C>(node: PaneNode<C>, id: string, side: "left" | "right" | "up" | "down"): string | null {
+  const all = rects(node);
+  const me = all.find((entry) => entry.id === id)?.rect;
+  if (me === undefined) return null;
+  let best: { id: string; overlap: number } | null = null;
+  for (const { id: other, rect } of all) {
+    if (other === id) continue;
+    const touches =
+      side === "left"
+        ? Math.abs(rect.x + rect.w - me.x) < EPS
+        : side === "right"
+          ? Math.abs(me.x + me.w - rect.x) < EPS
+          : side === "up"
+            ? Math.abs(rect.y + rect.h - me.y) < EPS
+            : Math.abs(me.y + me.h - rect.y) < EPS;
+    if (!touches) continue;
+    const overlap =
+      side === "left" || side === "right"
+        ? Math.min(me.y + me.h, rect.y + rect.h) - Math.max(me.y, rect.y)
+        : Math.min(me.x + me.w, rect.x + rect.w) - Math.max(me.x, rect.x);
+    if (overlap > EPS && (best === null || overlap > best.overlap)) best = { id: other, overlap };
+  }
+  return best?.id ?? null;
+}

@@ -319,4 +319,12 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "tool {tool}: {exposure}": "工具 {tool}：{exposure}",
   "env: {keys}": "env：{keys}",
   "headers: {keys}": "headers：{keys}",
+
+  // 工作区分屏（PLAN §4.26）：左栏与面板标题栏的右键菜单、恢复布局时接不回的终端
+  "Open to the right": "向右分屏打开",
+  "Open below": "向下分屏打开",
+  "Open team flow to the right": "向右分屏打开协作图",
+  "Open team flow below": "向下分屏打开协作图",
+  "Close pane": "关闭面板",
+  "This terminal is no longer there": "这个终端已经不在了",
 };

@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findLeaf, leaves, type PaneNode, removeLeaf, removeLeafWithHeir, replaceContent } from "./tree.ts";
+import {
+  clampRatio,
+  findLeaf,
+  leaves,
+  neighbor,
+  type PaneNode,
+  rects,
+  removeLeaf,
+  removeLeafWithHeir,
+  replaceContent,
+  setRatio,
+  splitLeaf,
+  splits,
+} from "./tree.ts";
 
 const leaf = (id: string) => ({ type: "leaf" as const, id, content: id.toUpperCase() });
 // a | (b / c)
@@ -49,4 +62,51 @@ test("the heir of a closed pane is the first pane of the sibling that takes its 
   assert.deepEqual(removeLeafWithHeir(deep, "d").root, removeLeaf(deep, "d"));
   assert.deepEqual(removeLeafWithHeir(deep, "x"), { root: deep, heir: null });
   assert.deepEqual(removeLeafWithHeir(leaf("a"), "a"), { root: null, heir: null });
+});
+
+test("splitting a pane puts the new pane to the right or below, half and half", () => {
+  const right = splitLeaf(leaf("a"), "a", "r", leaf("b"));
+  assert.deepEqual(right, { type: "split", dir: "r", ratio: 0.5, a: leaf("a"), b: leaf("b") });
+  const down = splitLeaf(right, "b", "c", leaf("c"));
+  assert.deepEqual(leaves(down).map((entry) => entry.id), ["a", "b", "c"]);
+  assert.equal(splitLeaf(right, "x", "r", leaf("z")), right);
+});
+
+test("ratios are clamped to 0.1-0.9 and to the minimum the view asks for", () => {
+  assert.equal(clampRatio(0.05), 0.1);
+  assert.equal(clampRatio(0.95), 0.9);
+  assert.equal(clampRatio(0.3, 0.35), 0.35);
+  assert.equal(clampRatio(0.8, 0.35), 0.65);
+  assert.equal(clampRatio(0.2, 0.6), 0.5);
+  assert.equal(clampRatio(Number.NaN), 0.5);
+  const next = setRatio(tree, ["b"], 0.95);
+  assert.equal(next.type === "split" && next.b.type === "split" ? next.b.ratio : null, 0.9);
+  assert.equal(setRatio(tree, ["a"], 0.3), tree);
+});
+
+test("pane rectangles tile the whole sheet", () => {
+  const all = rects(tree);
+  const area = all.reduce((sum, { rect }) => sum + rect.w * rect.h, 0);
+  assert.ok(Math.abs(area - 1) < 1e-9);
+  assert.deepEqual(
+    all.map(({ id, rect }) => [id, rect.x, rect.y, rect.w, Number(rect.h.toFixed(3))]),
+    [
+      ["a", 0, 0, 0.5, 1],
+      ["b", 0.5, 0, 0.5, 0.3],
+      ["c", 0.5, 0.3, 0.5, 0.7],
+    ],
+  );
+  assert.deepEqual(splits(tree).map((entry) => [entry.path.join(""), entry.dir, entry.ratio]), [
+    ["", "r", 0.5],
+    ["b", "c", 0.3],
+  ]);
+});
+
+test("neighbours are found by the edge they share", () => {
+  assert.equal(neighbor(tree, "a", "right"), "c");
+  assert.equal(neighbor(tree, "b", "left"), "a");
+  assert.equal(neighbor(tree, "b", "down"), "c");
+  assert.equal(neighbor(tree, "c", "up"), "b");
+  assert.equal(neighbor(tree, "a", "left"), null);
+  assert.equal(neighbor(tree, "a", "up"), null);
 });

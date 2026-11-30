@@ -1068,7 +1068,7 @@ type Content = { kind: "term"; address: string; name: string | null }  // name�
              | { kind: "flow" } | { kind: "staff"; name: string } | { kind: "settings"; section: "terminal" | null };
 interface Sheet { id: string; root: PaneNode<Content>; focus: string }  // 每个标签页记自己聚焦的面板
 interface Workspace { sheets: Sheet[]; active: string | null; recent: string[]; seq: number }  // 聚焦 = 当前标签页的 focus；recent 最近用过的在前
-interface OpenIntent { content: Content; where: "replace" }   // 阶段 B 加 "right" | "down" | "tab"
+interface OpenIntent { content: Content; where: "replace" | "right" | "down" }   // 新标签页（"tab"）随 WK3
 // open(replace)：已开着 → 切过去；整页内容（placementOf = "sheet"）→ 自己的标签页（没有就新建）；
 //               分屏内容 → 当前或最近用过的分屏标签页的聚焦面板（没有就新建）。面板 id 换内容时不变。
 // removedContents(before, after)：从模型里消失的内容 → 工作区对它们调 PaneKind.dispose（会话生命周期由模型驱动）
@@ -1083,7 +1083,9 @@ interface PaneEnv {                             // 工作区交给内容的全�
   open(intent: OpenIntent): void;               // 打开别的内容（左栏、协作图节点都发意图）
   closeSelf(): void;
   setTitle(title: PaneTitle): void;             // 名字、cwd、状态图标
+  setActions(actions: readonly PaneAction[]): void;  // 标题栏右键里内容自己的项（终端：「退出」），视图打开菜单时读
 }
+interface PaneAction { id: string; label: string; danger?: boolean; run(): void }  // label 是 t() 的英文原句
 interface PaneTitle {                           // 内容算好、标题栏只管画（view 不 import shell/）
   name: string; hint: string | null; cwd: string | null;
   status: { glyph: string; cls: "w" | "i" | "b" | "d"; label: string } | null;  // 同左栏 statusIconOf，label 已翻译
@@ -1146,7 +1148,7 @@ interface DividerProps {
 // DOM 句柄：.pane-divider[data-dir]
 ```
 
-- **比例怎么夹**（架构评审 A6）：模型是纯函数，不知道像素和字格大小，所以不保证「不小于 20 列 × 5 行」。模型提供 `setRatio(ws, sheetId, path, ratio, min)`：`path` 是从根到这个拆分节点的 `"a" | "b"` 序列，`min` 是视图按容器像素和一个固定的最小面板像素换算出来的比例下限，结果夹在 `[max(0.1, min), min(0.9, 1 − min)]`。20 列 × 5 行由 `term/size.ts` 的 `clampSize` 兜底：面板太小时终端按最小值排版，超出部分被裁掉。`Divider` 仍然只传原值。
+- **比例怎么夹**（架构评审 A6）：模型是纯函数，不知道像素和字格大小，所以不保证「不小于 20 列 × 5 行」。模型提供 `setSplitRatio(ws, sheetId, path, ratio, min)`：`path` 是从根到这个拆分节点的 `"a" | "b"` 序列，`min` 是视图按容器像素和一个固定的最小面板像素换算出来的比例下限，结果夹在 `[max(0.1, min), min(0.9, 1 − min)]`。20 列 × 5 行由 `term/size.ts` 的 `clampSize` 兜底：面板太小时终端按最小值排版，超出部分被裁掉。`Divider` 仍然只传原值。
 - **所有标签页都渲染**（架构评审 B1）：工作区视图把每个标签页的面板都渲染出来，不是当前标签页的整页 `hidden`，面板的 `env.visible` 为假。终端的停放（关 WS、交还 WebGL、保留画面）只由 `visible` 驱动，组件卸载只发生在面板真的移动时，所以「移动不断连接」和「看不见就停放」不会互相打架。验收：切走的标签页里 `.term-stage[data-state="idle"]`，并且 hc 日志里那条连接已经 `close`；切回来后重新 `live`、画面不空白。
 
 - **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点（`host.appendChild`），连接不断。
@@ -1162,9 +1164,20 @@ interface DividerProps {
 - **WK1 的工作区跟着 hash 走**（阶段 A 仍是这样）：`App` 把 hash 换算成 `Content`（终端带上在岗列表里的终端名）交给 `useWorkspace`，模型的 `follow` 算出下一份工作区：hash 指向一个内容 = 一次 `replace` 意图，然后只留当前标签页；hash 空了 = 关掉聚焦面板。为什么只留当前标签页：视图现在只画当前标签页，留着别的就是看不见却还连着的终端。去掉它们，离开终端页时会话由工作区结束，和改之前一样。`.sheet` / `.pane` 包装是 `display: contents`，外观不变。阶段 B 换成左栏、协作图直接发意图，hash 只做镜像，`follow` 删掉。
 - **员工页从内容取名字**（WK2 阶段 A，架构评审 W3）：员工页渲染 `{kind: "staff", name}` 里的名字；`PaneDeps.staff.detailOf(name)` 按名字给详情，`App` 按 `staffIn(ws)` 的名字去取，不看 hash；删除也用内容里的名字。以后员工页在后台常驻时，hash 跟着聚焦变成 `#term/…`，员工页的数据和未保存的编辑都不跟着换。
 - 阶段 A 的验收测试：
-  - 模型：`sheets.test.ts::each sheet remembers its own focused pane`、`sheets.test.ts::whole-page content gets its own sheet; opening it again switches to that sheet`、`sheets.test.ts::a terminal opened from a page sheet goes to the most recently used split sheet`、`sheets.test.ts::a terminal replaces the focused pane of the split sheet and keeps the pane id`、`sheets.test.ts::a terminal's name is filled in but never dropped`、`sheets.test.ts::removedContents lists what left the model, which is what the workspace disposes`、`sheets.test.ts::the staff page is whichever staff content is in the workspace, not the address bar`、`sheets.test.ts::following the address bar keeps only the current sheet, so leaving a terminal ends it`；
+  - 模型：`sheets.test.ts::each sheet remembers its own focused pane`、`sheets.test.ts::whole-page content gets its own sheet; opening it again switches to that sheet`、`sheets.test.ts::a terminal opened from a page sheet goes to the most recently used split sheet`、`sheets.test.ts::a terminal replaces the focused pane of the split sheet and keeps the pane id`、`sheets.test.ts::a terminal's name is filled in but never dropped`、`sheets.test.ts::removedContents lists what left the model, which is what the workspace disposes`、`sheets.test.ts::the staff page is whichever staff content is in the workspace, not the address bar`；
   - 接法守卫：`lifecycle.test.ts::the workspace ends what leaves the model: useWorkspace disposes removedContents`、`lifecycle.test.ts::TermPane only mounts and unmounts; its handle cannot end the session`、`lifecycle.test.ts::the staff page takes its name from the content, not from the address bar`。
 - 阶段 A 评审的跟进（WK2 阶段 B 开头）：格子登记抽成纯函数 `term/session/slots.ts`。会话换格子时，旧格子的登记不再指着它；交出 xterm 前核对它确实还在这个格子里，所以两个面板对换内容时谁也拿不走对方的 xterm（`slots.test.ts::two panes swapping their terminals both keep their own xterm`、`slots.test.ts::a session that moved away is never a donor for its old pane`）。关闭聚焦的面板后，焦点给补位那棵子树的第一个面板（`tree.test.ts::the heir of a closed pane is the first pane of the sibling that takes its place`）。
+- **阶段 B 的落地**（WK2，2026-11-30）：
+  - 工作区为准，地址栏是镜像：左栏、协作图、标题栏都直接发 `OpenIntent`；外部改 hash（直达链接、后退、verify-crew）= 对它的内容发一次 `replace`。`follow` 已删。cookie 读完之前不处理地址栏的初始内容，处理完之后才开始写镜像，所以直达链接不会被恢复出来的布局盖掉，也不会一上来被清掉。
+  - 布局 cookie v1 的实际格式：`{"v":1,"active","mru":[标签页 id，最近用过的在前],"sheets":[{"id","f":聚焦的面板 id,"n":节点}]}`；节点同上文。超过 3000 字节时按 `mru` 从后往前丢，当前标签页留着。读的时候重复的面板 id、两页开同一个终端、空地址、超过 8 格的整页都不要，别的照常（`workspace/model/serialize.ts`）。
+  - 恢复后按名接回：要等恢复出来的布局真正生效（`restored`）、在岗列表也回来之后才做，在这之前恢复出来的终端面板一律等着、不握手。按名接不回的显示「这个终端已经不在了」+「关闭面板」，不握手。
+  - 视图是平铺的：分屏标签页的每个面板按 `rects` 绝对定位，都是标签页容器的直接子元素、按面板 id 作 key。拆分只是多一个兄弟，原来的面板不重新挂载，连接也不断（实测拆分后原面板收到的是一条 resize，不是重连）。分隔条外面包一层盖住整个拆分节点的 `.pane-split-box`（不接指针），`Divider` 按它的尺寸换算比例。
+  - 所有标签页都渲染（B1）。WK2 还没有标签栏，所以员工页、设置离开就关（`dropInactivePages`，未保存检查照旧在离开前问）；分屏标签页留着、看不见时停放。WK3 加标签栏后去掉这一步。
+  - 标题栏的分屏按钮在 WK4（WB1 新开 shell）之前改为在新格子里打开协作图；标题栏右键是「向右 / 向下分屏打开协作图」、内容自己的项（终端：「退出」，和左栏同一个动作、不确认）、「关闭面板」。左栏实例行 / 组头右键多「向右分屏打开」「向下分屏打开」。
+  - 握手闸门：同一时刻只握手一个，上一个 open 或失败后再连下一个；排队的会话里等着拿焦点的排在前面。同一帧里谁先量出尺寸谁先拿到闸门，所以「先连聚焦面板」是近似的。
+  - Ctrl+Shift+W 提前到 WK2：只在有聚焦的格子时在捕获阶段拦下，关闭聚焦格子（查看格只断开；员工页先过未保存检查）；Ctrl+W 照常发给程序。
+  - 验收测试：`tree.test.ts::splitting a pane puts the new pane to the right or below, half and half`、`tree.test.ts::ratios are clamped to 0.1-0.9 and to the minimum the view asks for`、`tree.test.ts::pane rectangles tile the whole sheet`、`tree.test.ts::neighbours are found by the edge they share`、`sheets.test.ts::opening to the right or below splits the focused pane and focuses the new one`、`sheets.test.ts::a full sheet of 8 panes replaces instead of splitting`、`sheets.test.ts::clicking a pane focuses it and makes its sheet current`、`sheets.test.ts::divider ratios are set through the model and clamped`、`sheets.test.ts::whole pages are not kept once you leave them (WK2), split sheets are`、`sheets.test.ts::restoring rebinds terminals by name and reports the ones that are gone`、`sheets.test.ts::at most 12 sheets: a new one closes the least recently used`、`serialize.test.ts::a workspace round-trips through the cookie value`、`serialize.test.ts::12 sheets of 8 panes stay within the 3000-byte budget, keeping the current sheet`、`serialize.test.ts::a broken, unknown or hostile cookie gives an empty workspace`、`serialize.test.ts::the cookie name is crew-ws- plus the FNV-1a hash of the project root`、`bindings.test.ts::Ctrl+Shift+W closes the focused pane, Ctrl+W still reaches the program`、`rowActions.test.ts::row_menu_items_offer_splits_before_stop_when_the_sidebar_asks`。
+  - 8 个面板同时恢复（flow 夹具里的 8 个终端）：`/api/instances` 最长 6 ms，用的是假 hc；真实 hc 下的数字还没量，WB3 要不要做等真实环境量过再定。
 - **协作图铺满时的 Esc**：铺满状态从组件挪到 `flow/fullscreen.ts` 的模块里（`exitFullscreen()`），`keys/` 算出 `escape` 命令，经注册表交给协作图内容；离开协作图时复位（同改之前）。
 
 依赖方向（`web/src` 内的相对 import；箭头 = 可以 import）：

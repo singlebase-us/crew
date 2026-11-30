@@ -84,3 +84,23 @@ test("ending_with_parents_walks_the_flat_table", () => {
   assert.deepEqual(endingWithParents("t15a", nodes), ["t15a"]);
   assert.deepEqual(endingWithParents("t12j", nodes), ["t12j", "t14m", "t17c", "t15a", "t16b", "t18d"]);
 });
+
+test("row_menu_items_offer_splits_before_stop_when_the_sidebar_asks", () => {
+  const calls = recorder();
+  const items = rowMenuItems(
+    { staff: "alice", address: "t14m" },
+    { ...calls.actions, split: (address, where) => calls.ids.push(`${where}:${address}`) },
+  );
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ["profile", "split-right", "split-down", "stop"],
+  );
+  items[1]?.onSelect();
+  items[2]?.onSelect();
+  assert.deepEqual(calls.ids, ["right:t14m", "down:t14m"]);
+  // 没有地址（已经不在的组头）就没有分屏项。
+  assert.deepEqual(
+    rowMenuItems({ staff: "alice", address: null }, { ...calls.actions, split: () => {} }).map((item) => item.id),
+    ["profile"],
+  );
+});

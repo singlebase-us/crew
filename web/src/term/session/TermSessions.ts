@@ -373,6 +373,16 @@ class Session {
     this.service.forget(this);
   }
 
+  /** 工作区要它聚焦（等着拿焦点）：排队握手时排在前面。 */
+  get eager(): boolean {
+    return this.wantFocus;
+  }
+
+  /** 轮到它握手了：量一次尺寸就连（没挂载、停放着、已结束时什么都不做，闸门交给下一个）。 */
+  resume(): void {
+    this.refit(false);
+  }
+
   /** 同一格子的新会话要接手 xterm：断开自己的连接，把引擎交出去。 */
   giveUpEngine(): Engine | null {
     const engine = this.engine;
@@ -465,6 +475,7 @@ class Session {
   /** 丢掉当前连接（新连接的第一批字节到了才换掉现在的画面）。 */
   private drop(): void {
     window.clearTimeout(this.retryTimer);
+    this.service.handshakeDone(this);
     const conn = this.conn;
     if (conn === null) return;
     conn.done = true;
@@ -485,6 +496,8 @@ class Session {
   private connect(size: Size): void {
     const terminal = this.engine?.terminal;
     if (terminal === undefined) return;
+    // 一次只握手一个（§4.26 失败模式「同时恢复多个面板」）：轮不到就排队，上一个 open 或失败后再连。
+    if (!this.service.claimHandshake(this)) return;
     const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size)}`);
     socket.binaryType = "arraybuffer";
     const conn: Connection = {
@@ -507,6 +520,7 @@ class Session {
     };
     this.conn = conn;
     socket.addEventListener("open", () => {
+      this.service.handshakeDone(this);
       if (conn.done) return;
       conn.opened = performance.now();
       this.retry = { ...this.retry, offline: 0 };
@@ -529,6 +543,7 @@ class Session {
       conn.batcher.push(new Uint8Array(event.data));
     });
     socket.addEventListener("close", () => {
+      this.service.handshakeDone(this);
       if (conn.done) return;
       this.patch({ phase: "idle" });
       conn.batcher.flush();
@@ -576,6 +591,9 @@ export class TermSessions {
   private readonly sessions = new Map<string, Session>();
   /** 格子 → 现在拿着这个格子 xterm 的会话。 */
   private readonly slots = new Map<string, Session>();
+  /** 正在握手的会话（同一时刻最多一个）与排队的会话。 */
+  private handshaking: Session | null = null;
+  private waiting: Session[] = [];
   private watching = false;
 
   /**
@@ -632,6 +650,36 @@ export class TermSessions {
   forget(session: Session): void {
     if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
     vacate(this.slots, session);
+    this.waiting = this.waiting.filter((entry) => entry !== session);
+    this.handshakeDone(session);
+  }
+
+  /**
+   * 握手闸门（§4.26 失败模式「同时恢复多个面板」）：恢复 8 个面板时不一下子发 8 个握手（serve 在主线程上
+   * 同步 attach，会挡住 `/api/instances`）。拿到闸门就连；拿不到就排队，聚焦面板排在前面。
+   */
+  claimHandshake(session: Session): boolean {
+    if (this.handshaking === null || this.handshaking === session || this.handshaking.released) {
+      this.handshaking = session;
+      this.waiting = this.waiting.filter((entry) => entry !== session);
+      return true;
+    }
+    if (!this.waiting.includes(session)) this.waiting.push(session);
+    return false;
+  }
+
+  /** 握手结束（open、失败、被丢掉）：闸门交给下一个——先给等着拿焦点的，再按先来后到。 */
+  handshakeDone(session: Session): void {
+    if (this.handshaking !== session) return;
+    this.handshaking = null;
+    while (this.handshaking === null && this.waiting.length > 0) {
+      const eager = this.waiting.find((entry) => entry.eager);
+      const next = eager ?? this.waiting[0];
+      if (next === undefined) return;
+      this.waiting = this.waiting.filter((entry) => entry !== next);
+      // 它连得上就会拿走闸门；连不上（没挂载、停放、已结束）就接着给下一个。
+      next.resume();
+    }
   }
 
   /**

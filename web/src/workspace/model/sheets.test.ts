@@ -6,17 +6,23 @@ import { test } from "node:test";
 import {
   close,
   closeTerminals,
+  dropInactivePages,
+  focusPane,
+  MAX_PANES,
+  MAX_SHEETS,
+  rebind,
+  setSplitRatio,
   type Content,
   contentKey,
   EMPTY_WORKSPACE,
   focused,
-  follow,
   isPageSheet,
   locate,
   open,
   placementOf,
   removedContents,
   staffIn,
+  contents,
   type Workspace,
 } from "./sheets.ts";
 import type { PaneNode } from "./tree.ts";
@@ -151,17 +157,6 @@ test("ending terminals closes the panes that show them and nothing else", () => 
   assert.equal(closeTerminals(flow, ["t1"]), flow);
 });
 
-test("following the address bar keeps only the current sheet, so leaving a terminal ends it", () => {
-  const ws = follow(follow(EMPTY_WORKSPACE, term("t1")), term("t2"));
-  assert.equal(ws.sheets.length, 1);
-  assert.deepEqual(focused(ws)?.leaf.content, term("t2"));
-  const toStaff = follow(ws, staff("alice"));
-  assert.equal(toStaff.sheets.length, 1);
-  assert.deepEqual(removedContents(ws, toStaff), [term("t2")]);
-  assert.deepEqual(follow(toStaff, null).sheets, []);
-  assert.equal(follow(EMPTY_WORKSPACE, null), EMPTY_WORKSPACE);
-});
-
 test("a terminal's name is filled in but never dropped", () => {
   const named = replace(replace(EMPTY_WORKSPACE, term("t1")), term("t1", "alice-crew"));
   assert.deepEqual(focused(named)?.leaf.content, term("t1", "alice-crew"));
@@ -169,4 +164,91 @@ test("a terminal's name is filled in but never dropped", () => {
   assert.deepEqual(focused(replace(named, term("t1")))?.leaf.content, term("t1", "alice-crew"));
   // 换成别的终端时照新的来。
   assert.deepEqual(focused(replace(named, term("t2")))?.leaf.content, term("t2"));
+});
+
+const openAt = (ws: Workspace, content: Content, where: "replace" | "right" | "down") => open(ws, { content, where });
+
+test("opening to the right or below splits the focused pane and focuses the new one", () => {
+  const one = replace(EMPTY_WORKSPACE, term("t1"));
+  const two = openAt(one, term("t2"), "right");
+  assert.equal(two.sheets.length, 1);
+  assert.deepEqual(focused(two)?.leaf.content, term("t2"));
+  const three = openAt(two, { kind: "flow" }, "down");
+  const root = three.sheets[0]?.root;
+  assert.equal(root?.type, "split");
+  assert.deepEqual(focused(three)?.leaf.content, { kind: "flow" });
+  // 已经开着的内容：只切过去，不再拆。
+  const again = openAt(three, term("t1"), "right");
+  assert.deepEqual(focused(again)?.leaf.content, term("t1"));
+  assert.deepEqual(again.sheets[0]?.root, three.sheets[0]?.root);
+});
+
+test("a full sheet of 8 panes replaces instead of splitting", () => {
+  let ws = replace(EMPTY_WORKSPACE, term("t0"));
+  for (let i = 1; i < MAX_PANES; i++) ws = openAt(ws, term(`t${i}`), i % 2 === 0 ? "right" : "down");
+  const ninth = openAt(ws, term("t9"), "right");
+  const panes = ninth.sheets[0]?.root;
+  assert.ok(panes !== undefined);
+  assert.equal(contents(ninth).length, MAX_PANES);
+  assert.deepEqual(focused(ninth)?.leaf.content, term("t9"));
+});
+
+test("clicking a pane focuses it and makes its sheet current", () => {
+  const ws = openAt(replace(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
+  const first = locate(ws, "term:t1")?.leaf.id ?? "";
+  const clicked = focusPane(ws, first);
+  assert.equal(focused(clicked)?.leaf.id, first);
+  assert.equal(focusPane(clicked, first), clicked);
+  assert.equal(focusPane(clicked, "nope"), clicked);
+});
+
+test("divider ratios are set through the model and clamped", () => {
+  const ws = openAt(replace(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
+  const sheet = ws.sheets[0];
+  assert.ok(sheet !== undefined);
+  const wide = setSplitRatio(ws, sheet.id, [], 0.99);
+  const root = wide.sheets[0]?.root;
+  assert.equal(root?.type === "split" ? root.ratio : null, 0.9);
+  const min = setSplitRatio(ws, sheet.id, [], 0.2, 0.3);
+  const r2 = min.sheets[0]?.root;
+  assert.equal(r2?.type === "split" ? r2.ratio : null, 0.3);
+});
+
+test("whole pages are not kept once you leave them (WK2), split sheets are", () => {
+  const ws = replace(replace(EMPTY_WORKSPACE, term("t1")), staff("alice"));
+  assert.equal(ws.sheets.length, 2);
+  const back = dropInactivePages(replace(ws, term("t1")));
+  assert.equal(back.sheets.length, 1);
+  assert.equal(staffIn(back), null);
+  assert.deepEqual(removedContents(ws, back), [staff("alice")]);
+  // 在员工页上时它是当前标签页，不关。
+  assert.equal(dropInactivePages(ws).sheets.length, 2);
+});
+
+test("restoring rebinds terminals by name and reports the ones that are gone", () => {
+  let ws = replace(EMPTY_WORKSPACE, term("t1", "alice-crew"));
+  ws = openAt(ws, term("t2", "bob-crew"), "right");
+  ws = openAt(ws, term("t3", null), "down");
+  const { ws: next, gone } = rebind(ws, [
+    { address: "t1", name: "alice-crew" },
+    { address: "t9", name: "bob-crew" },
+  ]);
+  assert.deepEqual(locate(next, "term:t9")?.leaf.content, term("t9", "bob-crew"));
+  assert.equal(locate(next, "term:t2"), null);
+  assert.deepEqual(gone, ["t3"]);
+  // 同名的终端已经在别处开着：这一格关掉，不出现两份。
+  const dup = rebind(openAt(ws, term("t9", null), "right"), [{ address: "t9", name: "bob-crew" }]);
+  assert.equal(contents(dup.ws).filter((c) => c.kind === "term" && c.address === "t9").length, 1);
+});
+
+test("at most 12 sheets: a new one closes the least recently used", () => {
+  let ws = EMPTY_WORKSPACE;
+  // 用设置 / 员工以外的方式造满：每个分屏标签页都是新开的（手工造 12 个标签页）。
+  for (let i = 0; i < MAX_SHEETS; i++) {
+    ws = { ...ws, sheets: [...ws.sheets, { id: `s${100 + i}`, root: { type: "leaf", id: `p${200 + i}`, content: term(`t${i}`) }, focus: `p${200 + i}` }], recent: [`s${100 + i}`, ...ws.recent], active: `s${100 + i}`, seq: 400 };
+  }
+  const next = replace(ws, staff("alice"));
+  assert.equal(next.sheets.length, MAX_SHEETS);
+  assert.equal(locate(next, "term:t0"), null);
+  assert.deepEqual(removedContents(ws, next), [term("t0")]);
 });

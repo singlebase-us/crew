@@ -53,9 +53,11 @@ export interface TermPaneProps {
   visible: boolean;
   /** 所在格子（面板 id）：同一格子换终端时，新会话接手这个格子的 xterm。 */
   slot: string;
+  /** 实例自己退出后，提示层多一个「关闭面板」（PLAN §4.26「乐观退出」）。 */
+  onClosePane?: () => void;
 }
 
-export function TermPane({ address, label, uiTheme, focused, visible, slot }: TermPaneProps) {
+export function TermPane({ address, label, uiTheme, focused, visible, slot, onClosePane }: TermPaneProps) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<TermHandle | null>(null);
@@ -121,6 +123,7 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
           <TermNotice
             notice={state.notice}
             name={name}
+            onClosePane={onClosePane}
             onReconnect={() => {
               handleRef.current?.reconnect();
               if (focused) handleRef.current?.focus();
@@ -133,7 +136,17 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
 }
 
 /** 盖在终端上方的提示：原因 + 下一步。不抢焦点；「重新连接」从头连一次。 */
-function TermNotice({ notice, name, onReconnect }: { notice: Notice; name: string; onReconnect: () => void }) {
+function TermNotice({
+  notice,
+  name,
+  onReconnect,
+  onClosePane,
+}: {
+  notice: Notice;
+  name: string;
+  onReconnect: () => void;
+  onClosePane: (() => void) | undefined;
+}) {
   const t = useT();
   const urgent = notice.kind === "exited" || notice.kind === "failed";
   return (
@@ -165,6 +178,11 @@ function TermNotice({ notice, name, onReconnect }: { notice: Notice; name: strin
           {t("Reconnect")}
         </button>
       )}
+      {notice.kind === "exited" && onClosePane !== undefined ? (
+        <button type="button" className="btn" onClick={onClosePane}>
+          {t("Close pane")}
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -7,7 +7,21 @@
 // 页面（`pages/`、`flow/`、`shell/`）可以 import 这里的意图类型，把「要打开什么」交给工作区；它们不
 // import 工作区的视图与注册表（arch.test.ts 检查）。
 
-import { findLeaf, leaves, type Leaf, type PaneNode, removeLeafWithHeir, replaceContent } from "./tree.ts";
+import {
+  findLeaf,
+  leaves,
+  type Leaf,
+  type PaneNode,
+  removeLeafWithHeir,
+  replaceContent,
+  setRatio,
+  type SplitPath,
+  splitLeaf,
+} from "./tree.ts";
+
+/** 上限（§4.26「布局持久化」）：标签页 12 个、每个分屏标签页 8 格。 */
+export const MAX_SHEETS = 12;
+export const MAX_PANES = 8;
 
 /** 面板或整页里放的内容。 */
 export type Content =
@@ -52,10 +66,11 @@ export const EMPTY_WORKSPACE: Workspace = { sheets: [], active: null, recent: []
 export interface OpenIntent {
   content: Content;
   /**
-   * `replace`：已开着就切过去；没开着时按内容分流——整页内容去自己的标签页（没有就新建），分屏内容换掉
-   * 「当前或最近用过的分屏标签页」的聚焦面板（一个都没有就新建）。向右 / 向下分屏、新标签页随 WK2 阶段 B 加。
+   * 已开着就切过去（内容键全工作区唯一）；没开着时按内容分流：整页内容去自己的标签页（没有就新建）；分屏内容
+   * 去「当前或最近用过的分屏标签页」——`replace` 换掉它的聚焦面板，`right` / `down` 把聚焦面板一分为二、
+   * 新内容在右 / 下（这一页已经满 8 格时退回 `replace`）；一个分屏标签页都没有就新建。新标签页随 WK3 加。
    */
-  where: "replace";
+  where: "replace" | "right" | "down";
 }
 
 export interface Located {
@@ -135,9 +150,19 @@ function show(ws: Workspace, at: Located, content: Content): Workspace {
 }
 
 function newSheet(ws: Workspace, content: Content): Workspace {
-  const leaf: Leaf<Content> = { type: "leaf", id: `p${ws.seq + 1}`, content };
-  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id };
-  return { sheets: [...ws.sheets, sheet], active: sheet.id, recent: touch(ws.recent, sheet.id), seq: ws.seq + 2 };
+  // 满 12 个：先关掉最久没看的那个（它里面的内容随之由工作区结束）。
+  const full = ws.sheets.length >= MAX_SHEETS ? ws.recent[ws.recent.length - 1] : undefined;
+  const base = full === undefined ? ws : closeSheet(ws, full);
+  const leaf: Leaf<Content> = { type: "leaf", id: `p${base.seq + 1}`, content };
+  const sheet: Sheet = { id: `s${base.seq}`, root: leaf, focus: leaf.id };
+  return { sheets: [...base.sheets, sheet], active: sheet.id, recent: touch(base.recent, sheet.id), seq: base.seq + 2 };
+}
+
+function closeSheet(ws: Workspace, sheetId: string): Workspace {
+  const sheets = ws.sheets.filter((sheet) => sheet.id !== sheetId);
+  const recent = ws.recent.filter((id) => id !== sheetId);
+  const active = ws.active === sheetId ? (recent[0] ?? sheets[0]?.id ?? null) : ws.active;
+  return { ...ws, sheets, recent, active };
 }
 
 /** 打开一个内容（见 `OpenIntent.where`）。 */
@@ -152,7 +177,86 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
     .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
   if (target === undefined) return newSheet(ws, content);
   const leaf = findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
-  return leaf === undefined ? newSheet(ws, content) : show(ws, { sheet: target, leaf }, content);
+  if (leaf === undefined) return newSheet(ws, content);
+  if (intent.where === "replace" || leaves(target.root).length >= MAX_PANES) return show(ws, { sheet: target, leaf }, content);
+  const added: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
+  const root = splitLeaf(target.root, leaf.id, intent.where === "right" ? "r" : "c", added);
+  return {
+    ...ws,
+    sheets: withRoot(ws, target.id, root, added.id),
+    active: target.id,
+    recent: touch(ws.recent, target.id),
+    seq: ws.seq + 1,
+  };
+}
+
+/** 点了某个面板：它所在的标签页成为当前标签页，它成为那一页的焦点。 */
+export function focusPane(ws: Workspace, leafId: string): Workspace {
+  const sheet = ws.sheets.find((entry) => findLeaf(entry.root, leafId) !== null);
+  if (sheet === undefined || (ws.active === sheet.id && sheet.focus === leafId)) return ws;
+  return {
+    ...ws,
+    sheets: ws.sheets.map((entry) => (entry === sheet ? { ...entry, focus: leafId } : entry)),
+    active: sheet.id,
+    recent: touch(ws.recent, sheet.id),
+  };
+}
+
+/** 拖分隔条：改某个标签页里某个拆分节点的比例（夹过，见 `tree.ts` 的 `clampRatio`）。 */
+export function setSplitRatio(ws: Workspace, sheetId: string, path: SplitPath, ratio: number, min = 0): Workspace {
+  const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+  if (sheet === undefined) return ws;
+  const root = setRatio(sheet.root, path, ratio, min);
+  return root === sheet.root ? ws : { ...ws, sheets: ws.sheets.map((entry) => (entry === sheet ? { ...entry, root } : entry)) };
+}
+
+/**
+ * WK2：员工页、设置还不常驻（WK3 才有标签栏和常驻）。离开它们（当前标签页换成别的）时关掉，页面照旧卸载，
+ * 未保存检查也照旧在离开前问。
+ */
+export function dropInactivePages(ws: Workspace): Workspace {
+  let next = ws;
+  for (const sheet of ws.sheets) {
+    if (sheet.id !== ws.active && isPageSheet(sheet)) next = closeSheet(next, sheet.id);
+  }
+  return next;
+}
+
+/** 在线的终端（`/api/instances` 里的实例、组头上级）：恢复布局时按它接回。 */
+export interface LiveTerminal {
+  address: string;
+  name: string | null;
+}
+
+/**
+ * 恢复布局之后对一遍在线终端（§4.26「布局持久化」）：地址还在的不动；地址不在了、但有同名的在线终端
+ * （`crew revive` 用原实例名接回）就换成新地址；同名终端已经在别的面板里开着时，这一格关掉（内容唯一）。
+ * 都对不上的地址交给调用方显示「这个终端已经不在了」，不去握手。
+ */
+export function rebind(ws: Workspace, live: readonly LiveTerminal[]): { ws: Workspace; gone: string[] } {
+  const addresses = new Set(live.map((entry) => entry.address));
+  let next = ws;
+  const gone: string[] = [];
+  for (const content of contents(ws)) {
+    if (content.kind !== "term" || addresses.has(content.address)) continue;
+    const match = content.name === null ? undefined : live.find((entry) => entry.name === content.name);
+    const at = locate(next, contentKey(content));
+    if (at === null) continue;
+    if (match === undefined) {
+      gone.push(content.address);
+      continue;
+    }
+    const moved: Content = { kind: "term", address: match.address, name: content.name };
+    if (locate(next, contentKey(moved)) !== null) {
+      next = close(next, at.leaf.id);
+      continue;
+    }
+    next = {
+      ...next,
+      sheets: next.sheets.map((sheet) => (sheet === at.sheet ? { ...sheet, root: replaceContent(sheet.root, at.leaf.id, moved) } : sheet)),
+    };
+  }
+  return { ws: next, gone };
 }
 
 /**
@@ -181,22 +285,4 @@ export function closeTerminals(ws: Workspace, addresses: readonly string[]): Wor
     if (at !== null) next = close(next, at.leaf.id);
   }
   return next;
-}
-
-/**
- * 跟着地址栏走（WK1 的桥，WK2 阶段 B 换成左栏直接发意图、hash 只做镜像）：hash 指向一个内容 = 对它发
- * 一次「打开」，然后只留下当前标签页——视图现在只画当前标签页，留着别的标签页就是看不见却还连着的
- * 终端；去掉它们，被去掉的内容由工作区结束（离开终端页即断开，同改之前）。hash 空了 = 关掉聚焦面板。
- */
-export function follow(ws: Workspace, content: Content | null): Workspace {
-  if (content === null) {
-    const at = focused(ws);
-    return at === null ? ws : close(ws, at.leaf.id);
-  }
-  const next = open(ws, { content, where: "replace" });
-  return {
-    ...next,
-    sheets: next.sheets.filter((sheet) => sheet.id === next.active),
-    recent: next.active === null ? [] : [next.active],
-  };
 }

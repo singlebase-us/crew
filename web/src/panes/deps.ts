@@ -8,6 +8,7 @@ import type { FlowPageProps } from "../pages/FlowPage";
 import type { SettingsPageProps } from "../pages/SettingsPage";
 import type { StaffPageProps } from "../pages/StaffPage";
 import type { Theme } from "../shell/theme";
+import type { PaneTitle } from "../workspace/registry";
 
 export interface PaneDeps {
   /**
@@ -24,6 +25,15 @@ export interface PaneDeps {
     /** 地址 → 给人看的名字（DESIGN 第 24 条）；认不出时为 `null`。 */
     label(address: string): string | null;
     uiTheme: Theme;
+    /** 标题栏：名字、地址提示、cwd、状态图标（同左栏）。 */
+    titleOf(address: string): PaneTitle;
+    /**
+     * 能不能连：`wait` = 恢复布局后在岗列表还没回来；`gone` = 恢复时按名也接不回（不握手，显示「不在了」）；
+     * `live` = 照常连。
+     */
+    state(address: string): "wait" | "gone" | "live";
+    /** 右键「退出」：结束这个终端（不确认，和左栏同一个动作）。 */
+    end(address: string): void;
   };
   settings: Omit<SettingsPageProps, "section">;
 }

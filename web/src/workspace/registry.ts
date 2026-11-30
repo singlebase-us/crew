@@ -32,6 +32,17 @@ export interface PaneTitle {
   closes: "detach" | "end";
 }
 
+/**
+ * 内容自己往标题栏右键菜单里加的项（终端：「退出」）。只有结构，不引 `widgets/` 的菜单类型：视图把它们
+ * 和自己的项（分屏打开协作图、关闭面板）拼成一个菜单。`label` 是 `t()` 的英文原句（已在词典里）。
+ */
+export interface PaneAction {
+  id: string;
+  label: string;
+  danger?: boolean;
+  run(): void;
+}
+
 /** 工作区交给内容的全部能力。 */
 export interface PaneEnv {
   /** 面板 id（叶子 id）。在整个工作区唯一、换内容时不变：终端会话按它把 xterm 留在这个格子里。 */
@@ -44,6 +55,8 @@ export interface PaneEnv {
   open(intent: OpenIntent): void;
   closeSelf(): void;
   setTitle(title: PaneTitle): void;
+  /** 标题栏右键菜单里内容自己的项（终端：「退出」）；和标题一样由内容交出来，视图打开菜单时读。 */
+  setActions(actions: readonly PaneAction[]): void;
 }
 
 type Of<K extends ContentKind> = Extract<Content, { kind: K }>;

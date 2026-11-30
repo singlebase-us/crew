@@ -14,7 +14,7 @@ import {
 } from "./bindings.ts";
 
 function key(over: Partial<KeyLike>): KeyLike {
-  return { key: "", code: "", ctrlKey: false, metaKey: false, altKey: false, defaultPrevented: false, ...over };
+  return { key: "", code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, ...over };
 }
 
 test("zoomAction knows Ctrl (Cmd on macOS) with = + - 0 and the keypad", () => {
@@ -54,6 +54,7 @@ const ctx = (over: Partial<KeyContext> = {}): KeyContext => ({
   dialogOpen: false,
   target: "other",
   zoomActive: true,
+  paneActive: true,
   ...over,
 });
 
@@ -118,4 +119,15 @@ test("wheel zoom needs Ctrl, or Cmd on macOS", () => {
   assert.equal(wheelZooms({ ctrlKey: false, metaKey: true }, false), false);
   assert.equal(wheelZooms({ ctrlKey: false, metaKey: true }, true), true);
   assert.equal(wheelZooms({ ctrlKey: false, metaKey: false }, true), false);
+});
+
+test("Ctrl+Shift+W closes the focused pane, Ctrl+W still reaches the program", () => {
+  const close = key({ ctrlKey: true, shiftKey: true, key: "W", code: "KeyW" });
+  assert.deepEqual(captureCommand(close, ctx()), { kind: "close-pane" });
+  assert.deepEqual(captureCommand(close, ctx({ target: "field" })), { kind: "close-pane" });
+  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "w", code: "KeyW" }), ctx({ mac: true })), { kind: "close-pane" });
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "w", code: "KeyW" }), ctx()), null);
+  // 没有聚焦的格子时留给浏览器。
+  assert.equal(captureCommand(close, ctx({ paneActive: false })), null);
+  assert.equal(prevents({ kind: "close-pane" }), true);
 });

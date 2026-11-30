@@ -18,9 +18,14 @@ export interface RowTarget {
 export interface RowActions {
   openProfile: (staff: string) => void;
   end: (address: string) => void;
+  /** 向右 / 向下分屏打开这个终端（PLAN §4.26「左栏」）；不给就没有这两项（协作图的节点）。 */
+  split?: (address: string, where: "right" | "down") => void;
 }
 
-/** 「打开档案」（认得出员工时）和「退出」（有在线地址时）；两个都没有就是空数组，不弹菜单。 */
+/**
+ * 「打开档案」（认得出员工时）、「向右分屏打开」「向下分屏打开」（有在线地址且给了 `split` 时）、「退出」
+ * （有在线地址时）；都没有就是空数组，不弹菜单。
+ */
 export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[] {
   const items: MenuItem[] = [];
   const staff = target.staff;
@@ -28,6 +33,11 @@ export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[]
     items.push({ id: "profile", label: "Open profile", onSelect: () => actions.openProfile(staff) });
   }
   const address = target.address;
+  const split = actions.split;
+  if (address !== null && split !== undefined) {
+    items.push({ id: "split-right", label: "Open to the right", onSelect: () => split(address, "right") });
+    items.push({ id: "split-down", label: "Open below", onSelect: () => split(address, "down") });
+  }
   if (address !== null) {
     items.push({ id: "stop", label: "End terminal", danger: true, onSelect: () => actions.end(address) });
   }
