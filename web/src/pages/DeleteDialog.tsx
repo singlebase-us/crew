@@ -1,8 +1,8 @@
-// 归档员工弹层（员工页右上「归档…」）。
+// 删除员工弹层（员工页右上「删除…」；员工列表的右键菜单也用它）。
 //
-// `DELETE /api/staff/<name>` 的 body 要 `{confirm: 员工名}`：手工把自己要归档的名字输对，
-// 按钮才可用（旧网页如此，避免手滑）。整目录移到 `archive/staff/<name>-<时间戳>`，不删文件；
-// 有在岗实例时服务端会拒绝，错误照样显示在弹层里。
+// `DELETE /api/staff/<name>` 的 body 要 `{confirm: 员工名}`：手工把要删的名字输对，按钮才可用，
+// 避免手滑。整个员工目录真删除、不可恢复（DESIGN 第 26 条）；有在岗实例、是最后一个 commander
+// 等情形服务端会拒绝，错误照样显示在弹层里。
 //
 // 提交前先过一遍全局未保存检查（`widgets/dirty`）：别把正在编辑、还没保存的档案丢掉。
 
@@ -14,14 +14,14 @@ import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { confirmDiscard } from "../widgets/dirty";
 
-export interface ArchiveDialogProps {
+export interface DeleteDialogProps {
   name: string;
   onClose: () => void;
-  /** 归档成功，`archived_to` 是服务端给的绝对路径。 */
-  onArchived: (archivedTo: string) => void;
+  /** 删除成功，`dir` 是服务端删掉的员工目录（绝对路径）。 */
+  onDeleted: (dir: string) => void;
 }
 
-export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps) {
+export function DeleteDialog({ name, onClose, onDeleted }: DeleteDialogProps) {
   const t = useT();
   const lang = useLang();
   const notify = useToast();
@@ -31,14 +31,14 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
 
   const submit = async () => {
     if (confirm.trim() !== name) return;
-    // 有未保存的编辑时先问：归档会把这些改动一起移走。
+    // 有未保存的编辑时先问：删除会把这些改动一起丢掉。
     if (!(await confirmDiscard())) return;
     setError(null);
     setPending(true);
     try {
-      const { data } = await api.staff.archive(name, confirm.trim());
-      notify({ text: t("Archived to {path}", { path: data.archived_to }) });
-      onArchived(data.archived_to);
+      const { data } = await api.staff.remove(name, confirm.trim());
+      notify({ text: t("Deleted staff member {name}", { name: data.name }) });
+      onDeleted(data.dir);
     } catch (err) {
       setError(explain(err, t, lang));
       setPending(false);
@@ -47,7 +47,7 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
 
   return (
     <Modal
-      title={t("Archive staff member {name}", { name })}
+      title={t("Delete staff member {name}", { name })}
       onClose={onClose}
       actions={
         <>
@@ -60,12 +60,12 @@ export function ArchiveDialog({ name, onClose, onArchived }: ArchiveDialogProps)
             disabled={pending || confirm.trim() !== name}
             onClick={submit}
           >
-            {t("Archive")}
+            {t("Delete")}
           </button>
         </>
       }
     >
-      <p>{t("The whole staff directory (profile, memory, log) moves to $CREW_HOME/archive/staff/; no files are deleted. Afterwards crew staff and crew lint no longer list it. Archiving is refused while the staff member has a running instance.")}</p>
+      <p>{t("The whole staff directory (profile, memory, log) is deleted and cannot be recovered. Deleting is refused while the staff member has a running instance, or when it is the last commander.")}</p>
       <label className="field">
         <span className="lbl">{t("Type the staff name {name} to confirm", { name })}</span>
         <input

@@ -128,7 +128,7 @@ pub struct Refreshed {
 
 /// 按员工最新数据重渲染它的 Commander 提示，返回给 stderr 的警告。**从不失败**：调用方的写入
 /// 已经成功，这里出错只提示（DESIGN：缓存可以重建）。员工不是 commander 时只读一次 `profile.toml`；
-/// 已不是 commander（改了 `role`、被归档）但还留着旧文件时删掉它的目录和条目。
+/// 已不是 commander（改了 `role`、被删除）但还留着旧文件时删掉它的目录和条目。
 pub fn refresh(home: &CrewHome, staff: &StaffName) -> Vec<String> {
     refresh_detailed(home, staff).into_warnings(staff)
 }
@@ -143,7 +143,7 @@ impl Refreshed {
 }
 
 /// 对全部员工跑 [`refresh`]（`crew prompt --write`）：`staff/` 下的目录，加上 `index.json` 里
-/// 已不在 `staff/` 下的（被归档的要删掉）。
+/// 已不在 `staff/` 下的（被删除的要删掉）。
 pub fn refresh_all(home: &CrewHome) -> Refreshed {
     let mut names = match home.staff_dir_names() {
         Ok(names) => names,
@@ -208,7 +208,7 @@ pub fn refresh_with(
 ) -> Refreshed {
     let mut out = Refreshed::default();
     let profile_toml = home.staff(staff).profile_toml();
-    // 不在了（被归档）：按「已不是 commander」处理。
+    // 不在了（被删除）：按「已不是 commander」处理。
     let loaded = if profile_toml.is_file() {
         Profile::load(&profile_toml).map(Some)
     } else {

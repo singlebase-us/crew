@@ -5,6 +5,7 @@
 pub mod markdown;
 
 use crate::error::{Error, Result};
+use crate::infra::home::StaffName;
 use crate::infra::project::Project;
 use crate::memory::log::{Applied, Log};
 use crate::memory::search::Hit;
@@ -13,6 +14,7 @@ use crate::staff::Available;
 use crate::staff::hire::Hired;
 use crate::staff::profile::Scope;
 use serde_json::{Value, json};
+use std::path::Path;
 
 /// `crew staff --json` 的一行。
 pub fn summary_json(entry: &Available) -> Value {
@@ -108,6 +110,12 @@ pub fn entry_json(e: &Entry) -> Value {
         "until": e.until.map(|d| d.to_string()),
         "pinned": e.pinned,
     })
+}
+
+/// 删除员工的结果（`crew delete --json` 与 `DELETE /api/staff/<n>`，PLAN §4.24）：`{name, dir}`，
+/// `dir` 是已删掉的员工目录。
+pub fn deleted_json(name: &StaffName, dir: &Path) -> Value {
+    json!({ "name": name.as_str(), "dir": dir.display().to_string() })
 }
 
 /// 一次记忆写操作的结果：`{op, action, id, entry}`，retire 后 `entry` 为 `null`。

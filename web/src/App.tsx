@@ -27,7 +27,7 @@ import { useTheme } from "./shell/theme";
 import { StaffPage, type Tab } from "./pages/StaffPage";
 import { FlowPage } from "./pages/FlowPage";
 import { HireDialog } from "./pages/HireDialog";
-import { ArchiveDialog } from "./pages/ArchiveDialog";
+import { DeleteDialog } from "./pages/DeleteDialog";
 import { SettingsPage } from "./pages/SettingsPage";
 import { LintDialog } from "./pages/LintDialog";
 import { confirmDiscard } from "./widgets/dirty";
@@ -59,7 +59,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
-  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
 
   const notify = useCallback((message: ToastMessage) => setToast(message), []);
@@ -180,7 +180,7 @@ export function App() {
   // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
   useEffect(() => setTab("profile"), [selected]);
 
-  // 详情页里的写操作（保存档案、编辑 profile、归档）之后：重取详情、员工列表与 lint。
+  // 详情页里的写操作（保存档案、编辑 profile、删除员工）之后：重取详情、员工列表与 lint。
   const reloadStaff = useCallback(() => {
     detail.reload();
     staff.reload();
@@ -325,7 +325,7 @@ export function App() {
               tab={tab}
               onTab={setTab}
               onOpenStaff={select}
-              onArchive={() => setArchiveOpen(true)}
+              onDelete={() => setDeleteOpen(true)}
               onReload={reloadStaff}
             />
           ) : route.kind === "flow" ? (
@@ -359,17 +359,17 @@ export function App() {
           }}
         />
       ) : null}
-      {archiveOpen && selected !== null ? (
-        <ArchiveDialog
+      {deleteOpen && selected !== null ? (
+        <DeleteDialog
           name={selected}
-          onClose={() => setArchiveOpen(false)}
-          onArchived={() => {
-            setArchiveOpen(false);
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={() => {
+            setDeleteOpen(false);
             staff.reload();
             lint.reload();
             const next = (staff.data ?? []).find((entry) => entry.name !== selected);
-            // ArchiveDialog 提交前已经问过「放弃未保存的修改」，这里直接跳转。
-            // 再走 select() 会问第二遍，第二次取消还会停在已归档员工的白页上。
+            // DeleteDialog 提交前已经问过「放弃未保存的修改」，这里直接跳转。
+            // 再走 select() 会问第二遍，第二次取消还会停在已删除员工的白页上。
             if (next === undefined) go({ kind: "empty" });
             else go({ kind: "staff", name: next.name });
           }}

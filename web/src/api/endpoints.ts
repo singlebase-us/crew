@@ -4,7 +4,7 @@
 
 import { request, type Reply } from "./client";
 import type {
-  Archived,
+  Deleted,
   ConfigView,
   Doc,
   FlowGraphReply,
@@ -77,9 +77,9 @@ export const api = {
     edit(name: string, body: ProfileEdit, ifMatch: string): Promise<Reply<StaffDetail>> {
       return request<StaffDetail>(staffPath(name), { method: "PUT", body, ifMatch });
     },
-    /** `DELETE /api/staff/<name>`：归档，`confirm` 必须等于员工名。 */
-    archive(name: string, confirm: string): Promise<Reply<Archived>> {
-      return request<Archived>(staffPath(name), { method: "DELETE", body: { confirm } });
+    /** `DELETE /api/staff/<name>`：删除员工（不可恢复），`confirm` 必须等于员工名。 */
+    remove(name: string, confirm: string): Promise<Reply<Deleted>> {
+      return request<Deleted>(staffPath(name), { method: "DELETE", body: { confirm } });
     },
   },
 

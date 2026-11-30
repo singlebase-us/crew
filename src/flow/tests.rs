@@ -74,7 +74,7 @@ fn graph_missing_profile_keeps_staff_null_title() {
         ] });
     let inst = instances::with_tree(crew, None);
     let mut cache = LabelCache::new();
-    // t1 的员工已归档（没有 profile）；t2 的 hc get 失败。
+    // t1 的员工已删除（没有 profile）；t2 的 hc get 失败。
     fill(&mut cache, &inst, &[("t1", "gone")]);
     let profiles = [profile(
         "name = \"other\"\ntitle = \"别人\"\nagent = \"pi\"\nmodel = \"m\"\nscope = \"global\"\n",

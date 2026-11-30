@@ -67,10 +67,11 @@ export interface ProfileEdit {
   args: string[];
 }
 
-/** `DELETE /api/staff/<name>`（归档）。 */
-export interface Archived {
+/** `DELETE /api/staff/<name>`（删除员工），与 `crew delete --json` 相同。 */
+export interface Deleted {
   name: string;
-  archived_to: string;
+  /** 已删掉的员工目录（绝对路径）。 */
+  dir: string;
 }
 
 // ---- 记忆（§4.7）----
@@ -268,7 +269,7 @@ export interface FlowGraphNode {
   /** hc label `crew.staff`；`hc get` 失败时为 `null`。 */
   staff: string | null;
   title: string | null;
-  /** profile 配置的模型；没写或员工已归档时为 `null`。 */
+  /** profile 配置的模型；没写或员工已删除时为 `null`。 */
   model: string | null;
 }
 
