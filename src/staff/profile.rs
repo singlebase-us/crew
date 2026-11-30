@@ -28,6 +28,39 @@ impl Agent {
     }
 }
 
+/// 推理强度（profile.toml 的 `effort`）：统一档位，由 `crate::agent` 按 agent 翻成各自的参数。
+/// 缺省不传，用 agent 自己的默认。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Effort; 5] = [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::Xhigh,
+        Effort::Max,
+    ];
+
+    /// profile.toml 与 JSON 里的取值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
@@ -70,6 +103,8 @@ pub struct Profile {
     pub agent: Agent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviews_to: Option<String>,
     pub scope: Scope,
@@ -337,10 +372,11 @@ name = "fe-dev"
 title = "前端工程师"
 agent = "pi"
 model = "magpie/group/ds-group"
+effort = "xhigh"
 reviews_to = "senior-be"
 scope = "project"
 {}skills = ["code-review", "/home/u/.agents/skills/commit"]
-args = ["--thinking", "high"]
+args = ["--offline"]
 "#,
             projects_toml(&["/home/u/habimotion", "/home/u/habimotion-wt/*"])
         );
@@ -354,6 +390,7 @@ args = ["--thinking", "high"]
             "title =",
             "agent =",
             "model =",
+            "effort =",
             "reviews_to =",
             "scope =",
             "projects =",
@@ -377,6 +414,29 @@ args = ["--thinking", "high"]
             "name = \"a\"\nagent = \"codex\"\nscope = \"global\"\n"
         );
         assert_eq!(Profile::parse(&serialized).unwrap(), minimal);
+    }
+
+    #[test]
+    fn effort_accepts_five_levels_only() {
+        let base = "name = \"x\"\nagent = \"claude\"\nscope = \"global\"\n";
+        assert_eq!(Profile::parse(base).unwrap().effort, None);
+        for effort in Effort::ALL {
+            let text = format!("{base}effort = \"{}\"\n", effort.as_str());
+            let p = Profile::parse(&text).unwrap();
+            assert_eq!(p.effort, Some(effort));
+            // 写回时 effort 在 agent / model 之后、scope 之前。
+            assert_eq!(
+                p.to_toml().unwrap(),
+                format!(
+                    "name = \"x\"\nagent = \"claude\"\neffort = \"{}\"\nscope = \"global\"\n",
+                    effort.as_str()
+                )
+            );
+        }
+        for bad in ["off", "minimal", "High", "ultra", ""] {
+            let err = Profile::parse(&format!("{base}effort = \"{bad}\"\n")).unwrap_err();
+            assert_eq!(err.kind(), crate::ErrorKind::Invalid, "{bad}");
+        }
     }
 
     #[test]

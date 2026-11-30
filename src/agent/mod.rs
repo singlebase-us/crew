@@ -20,10 +20,10 @@ pub use argv::{Ctx, ENV_PROGRAM, Launch, Prompt, launch, prompt_via_file};
 // 这张表只有 arch_tests（unix 上的测试构建）读。
 #[cfg(all(test, unix))]
 pub(crate) use reserved::FORBIDDEN_ARGS;
-pub use reserved::{ArgPart, arg_parts, forbidden_arg, forbidden_arg_text};
+pub use reserved::{ArgPart, arg_parts, forbidden_arg, forbidden_arg_hint, forbidden_arg_text};
 pub use session::{Session, is_session_id, session_from_argv};
 
-pub use crate::staff::profile::Agent;
+pub use crate::staff::profile::{Agent, Effort};
 use argv::{McpServer, base, mcp_server, utf8};
 use binary::{find_in_path, is_executable, probe_version};
 use serde::Serialize;
@@ -137,6 +137,33 @@ impl Agent {
             version,
         }
     }
+}
+
+/// effort 与 profile 其他字段冲突时的文案（message 与 hint）；`None` 表示没有冲突。
+/// 现在只有一种：pi 的 `model` 带 `:<thinking>` 后缀，又写了 effort，两处都在定 thinking 档位。
+/// 三种 agent 都接受 effort 的全部五档（PLAN §4.25 的核对表），所以不按档位拒绝。
+/// `crew lint` 报告它，`crew run` 拒绝启动，网页招聘与改档案拒绝写入。
+pub fn effort_conflict(
+    agent: Agent,
+    model: Option<&str>,
+    effort: Option<Effort>,
+) -> Option<(String, String)> {
+    let effort = effort?;
+    let model = model?;
+    if agent != Agent::Pi {
+        return None;
+    }
+    let suffix = pi::model_thinking(model)?;
+    Some((
+        format!(
+            "model = {model:?} already sets the pi thinking level with :{suffix}, which conflicts with effort = \"{}\"",
+            effort.as_str()
+        ),
+        format!(
+            "keep one in profile.toml: drop the :{suffix} suffix from model, or remove effort (values: {})",
+            reserved::EFFORT_VALUES
+        ),
+    ))
 }
 
 /// 原生 Windows 上 codex 的 `crew agents` 说明末尾追加的话。

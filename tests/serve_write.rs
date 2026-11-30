@@ -490,7 +490,9 @@ fn profile_md_secret_refused_without_echo() {
 fn edit_body() -> Value {
     json!({
         "title": "改过的头衔",
+        "agent": "pi",
         "model": "some-model",
+        "effort": null,
         "scope": "global",
         "projects": [],
         "reviews_to": null,
@@ -657,6 +659,110 @@ fn profile_edit_writes_mcp_visible_in_cli() {
     );
 }
 
+#[test]
+fn profile_edit_changes_agent_and_effort() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob"));
+    let mut body = edit_body();
+    body["agent"] = json!("claude");
+    body["effort"] = json!("max");
+    let res = serve.write("PUT", "/api/staff/glob", &body, Some(&v0));
+    let v1 = etag(&res);
+    let detail = ok(res, 200);
+    assert_eq!(detail["agent"], "claude");
+    assert_eq!(detail["effort"], "max");
+    assert_eq!(detail, cli_json(&sb, &["staff", "glob", "--json"]));
+    let toml = read(&sb, "staff/glob/profile.toml").unwrap();
+    assert!(
+        toml.contains("agent = \"claude\"\nmodel = \"some-model\"\neffort = \"max\"\n"),
+        "{toml}"
+    );
+    sb.run(&["lint"]).assert_code(0);
+
+    // effort 为 null（或缺省）：清掉，详情回到 null。
+    body["agent"] = json!("codex");
+    body["effort"] = json!(null);
+    let detail = ok(serve.write("PUT", "/api/staff/glob", &body, Some(&v1)), 200);
+    assert_eq!(detail["agent"], "codex");
+    assert_eq!(detail["effort"], Value::Null);
+    assert!(
+        !read(&sb, "staff/glob/profile.toml")
+            .unwrap()
+            .contains("effort")
+    );
+}
+
+#[test]
+fn profile_edit_effort_conflicts_refused() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob"));
+    let before = read(&sb, "staff/glob/profile.toml");
+    let refused = |body: &Value| {
+        let res = serve.write("PUT", "/api/staff/glob", body, Some(&v0));
+        res.assert_rejected(400);
+        res.json()
+    };
+
+    // args 里的同类参数：hint 指向 effort 字段。
+    for (agent, args) in [
+        ("pi", json!(["--thinking", "high"])),
+        ("claude", json!(["--effort", "high"])),
+        ("codex", json!(["-c", "model_reasoning_effort=high"])),
+    ] {
+        let mut body = edit_body();
+        body["agent"] = json!(agent);
+        body["args"] = args;
+        let res = refused(&body);
+        assert!(
+            res["hint"].as_str().unwrap().contains("set effort = "),
+            "{agent}: {res}"
+        );
+    }
+    // pi 的 model 带 :<thinking> 后缀，又设了 effort。
+    let mut body = edit_body();
+    body["model"] = json!("magpie/ds:high");
+    body["effort"] = json!("low");
+    let res = refused(&body);
+    assert!(res["error"].as_str().unwrap().contains(":high"), "{res}");
+    // 不认识的档位、缺 agent：请求体错误。
+    for (field, value) in [("effort", Some(json!("ultra"))), ("agent", None)] {
+        let mut body = edit_body();
+        match value {
+            Some(v) => body[field] = v,
+            None => {
+                body.as_object_mut().unwrap().remove(field);
+            }
+        }
+        refused(&body);
+    }
+    // 换成 codex：它只能用自己扫描的目录里的 skill，skill_paths 里的那个上不了岗（与 crew run 同一条）。
+    let skills = sb.home().join("my-skills");
+    std::fs::create_dir_all(skills.join("commit")).unwrap();
+    std::fs::write(skills.join("commit/SKILL.md"), "# commit\n").unwrap();
+    std::fs::write(
+        sb.crew_home().join("config.toml"),
+        format!(
+            "skill_paths = [{}]\n{CONFIG_MCP}",
+            common::toml_str(skills.display())
+        ),
+    )
+    .unwrap();
+    let mut body = edit_body();
+    body["agent"] = json!("codex");
+    body["skills"] = json!(["commit"]);
+    let res = refused(&body);
+    assert!(
+        res["error"]
+            .as_str()
+            .unwrap()
+            .contains("codex cannot load skill commit"),
+        "{res}"
+    );
+    assert_eq!(read(&sb, "staff/glob/profile.toml"), before);
+}
+
 // ---- 招聘 ----
 
 #[test]
@@ -692,6 +798,35 @@ fn hire_creates_staff_listed_by_cli() {
         "glob"
     );
     sb.run(&["lint"]).assert_code(0);
+}
+
+#[test]
+fn hire_with_effort_listed_by_cli() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    ok(
+        serve.write(
+            "POST",
+            "/api/staff",
+            &json!({ "name": "deep", "agent": "codex", "title": "深思", "effort": "xhigh" }),
+            None,
+        ),
+        201,
+    );
+    let cli = cli_json(&sb, &["staff", "deep", "--json"]);
+    assert_eq!(cli["effort"], "xhigh");
+    assert_eq!(serve.get_json("/api/staff/deep"), cli);
+    sb.run(&["lint"]).assert_code(0);
+
+    // 与 pi 的 model 后缀冲突：拒绝，什么都不写。
+    let res = serve.write(
+        "POST",
+        "/api/staff",
+        &json!({ "name": "clash", "agent": "pi", "title": "冲突", "model": "p/id:high", "effort": "low" }),
+        None,
+    );
+    res.assert_rejected(400);
+    assert!(!sb.crew_home().join("staff/clash").exists());
 }
 
 #[test]

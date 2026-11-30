@@ -1,7 +1,7 @@
 use clap::ValueEnum;
 use crew::infra::home::{CrewHome, StaffName};
 use crew::staff::hire::{HireSpec, Hired};
-use crew::staff::profile::{Agent, Scope};
+use crew::staff::profile::{Agent, Effort, Scope};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -17,6 +17,27 @@ impl From<AgentArg> for Agent {
             AgentArg::Pi => Agent::Pi,
             AgentArg::Claude => Agent::Claude,
             AgentArg::Codex => Agent::Codex,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum EffortArg {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl From<EffortArg> for Effort {
+    fn from(value: EffortArg) -> Self {
+        match value {
+            EffortArg::Low => Effort::Low,
+            EffortArg::Medium => Effort::Medium,
+            EffortArg::High => Effort::High,
+            EffortArg::Xhigh => Effort::Xhigh,
+            EffortArg::Max => Effort::Max,
         }
     }
 }
@@ -43,6 +64,7 @@ pub(super) struct Args {
     pub scope: Option<ScopeArg>,
     pub projects: Vec<String>,
     pub model: Option<String>,
+    pub effort: Option<EffortArg>,
     pub reviews_to: Option<String>,
     pub skills: Vec<String>,
     pub mcp: Vec<String>,
@@ -61,13 +83,14 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                 || args.scope.is_some()
                 || !args.projects.is_empty()
                 || args.model.is_some()
+                || args.effort.is_some()
                 || args.reviews_to.is_some()
                 || !args.skills.is_empty()
                 || !args.mcp.is_empty()
                 || !args.args.is_empty()
             {
                 return Err(crew::Error::usage(
-                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--reviews-to/--skill/--mcp/--arg",
+                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--effort/--reviews-to/--skill/--mcp/--arg",
                     "with --from DIR, pass only DIR (and an optional <name> to check the name)",
                 ));
             }
@@ -96,6 +119,7 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     scope: args.scope.unwrap_or(ScopeArg::Global).into(),
                     projects: args.projects,
                     model: args.model,
+                    effort: args.effort.map(Effort::from),
                     reviews_to: args.reviews_to,
                     skills: args.skills,
                     mcp: args.mcp,

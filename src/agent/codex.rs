@@ -1,5 +1,5 @@
 //! codex 的启动参数（`codex --help`，codex-cli 0.169）：
-//! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`--no-daemon`，
+//! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`-c model_reasoning_effort=<level>`（effort）、`--no-daemon`，
 //! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
 use super::{Ctx, Launch, Prompt, Session, base, is_session_id, mcp_server};
@@ -31,6 +31,15 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     if let Some(model) = &profile.model {
         l.args.push("-m".to_owned());
         l.args.push(model.clone());
+    }
+    // codex 0.169 内置模型目录里的档位是 low..max（多数模型还有 ultra，gpt-5.5 只到 xhigh）；
+    // 某个模型不支持时由 codex 自己报错，crew 不知道 codex 最终用哪个模型，不在这里拦。
+    if let Some(effort) = profile.effort {
+        l.args.push("-c".to_owned());
+        l.args.push(format!(
+            "model_reasoning_effort={}",
+            toml_basic_string(effort.as_str())
+        ));
     }
     // 不连共享后台服务：每个员工是独立进程，hc 才能按终端跟踪它。
     l.args.push("--no-daemon".to_owned());

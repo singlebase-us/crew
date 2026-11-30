@@ -50,6 +50,9 @@ pub fn run(name: Option<&str>, json: bool) -> crew::Result<()> {
                 if let Some(model) = &profile.model {
                     println!("model: {model}");
                 }
+                if let Some(effort) = profile.effort {
+                    println!("effort: {}", effort.as_str());
+                }
                 if let Some(reviews_to) = &profile.reviews_to {
                     println!("reviews_to: {reviews_to}");
                 }

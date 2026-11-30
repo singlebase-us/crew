@@ -367,12 +367,15 @@ fn forbidden_args_match_exact_and_equals_forms() {
         "-m",
         "--no-daemon",
         "developer_instructions=hello",
+        "--thinking",
+        "--effort=max",
+        "model_reasoning_effort=high",
     ] {
         assert!(forbidden_arg(arg).is_some(), "{arg}");
     }
     for arg in [
-        "--thinking",
         "high",
+        "model_reasoning_summary=auto",
         "--allowed-tools",
         "developer_instructions_x",
     ] {
@@ -406,4 +409,140 @@ fn claude_and_codex_ignore_exposure() {
         assert_eq!(got.args, want.args, "{agent}");
         assert_eq!(got.env, want.env, "{agent}");
     }
+}
+
+#[test]
+fn effort_maps_to_each_agent_flag() {
+    // effort 紧跟 model：pi `--thinking`、claude `--effort`、codex `-c model_reasoning_effort="…"`。
+    let staff = staff();
+    let c = ctx(&staff, Path::new("/c"));
+    let extra = "model = \"m\"\neffort = \"xhigh\"\nargs = [\"--verbose\"]\n";
+    let pi = argv::launch(&profile("pi", extra), &prompt(), &c).unwrap();
+    assert_eq!(
+        pi.args,
+        [
+            "--append-system-prompt",
+            "## 成员规程\n\n你是 fe-dev。",
+            "--model",
+            "m",
+            "--thinking",
+            "xhigh",
+            "--verbose",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ]
+    );
+    let claude = argv::launch(&profile("claude", extra), &prompt(), &c).unwrap();
+    assert_eq!(
+        claude.args,
+        [
+            "--append-system-prompt",
+            "## 成员规程\n\n你是 fe-dev。",
+            "--model",
+            "m",
+            "--effort",
+            "xhigh",
+            "--mcp-config",
+            "{\"mcpServers\":{\"crew\":{\"args\":[\"mcp\",\"--staff\",\"fe-dev\"],\"command\":\"/opt/crew/bin/crew\",\"env\":{\"CREW_HOME\":\"/home/u/.crew\"}}}}",
+            "--verbose",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ]
+    );
+    let codex = argv::launch(&profile("codex", extra), &prompt(), &c).unwrap();
+    assert_eq!(
+        codex.args,
+        [
+            "-c",
+            "developer_instructions=\"## 成员规程\\n\\n你是 fe-dev。\"",
+            "-c",
+            "mcp_servers.crew.command=\"/opt/crew/bin/crew\"",
+            "-c",
+            "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
+            "-c",
+            "mcp_servers.crew.env.CREW_HOME=\"/home/u/.crew\"",
+            "-c",
+            "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
+            "-m",
+            "m",
+            "-c",
+            "model_reasoning_effort=\"xhigh\"",
+            "--no-daemon",
+            "--verbose",
+            "--",
+            "任务文件：/w/task.md\n\n做 A。",
+        ]
+    );
+    // 五档原样传给三种 agent（PLAN §4.25 的核对表：三家都接受 low..max）。
+    for effort in Effort::ALL {
+        let extra = format!("effort = \"{}\"\n", effort.as_str());
+        for (agent, flag, value) in [
+            ("pi", "--thinking", effort.as_str().to_owned()),
+            ("claude", "--effort", effort.as_str().to_owned()),
+            (
+                "codex",
+                "-c",
+                format!("model_reasoning_effort=\"{}\"", effort.as_str()),
+            ),
+        ] {
+            let l = argv::launch(&profile(agent, &extra), &prompt(), &c).unwrap();
+            let at = l.args.iter().position(|a| *a == value).unwrap();
+            assert_eq!(l.args[at - 1], flag, "{agent} {effort:?}");
+        }
+    }
+}
+
+#[test]
+fn effort_conflict_only_for_pi_model_suffix() {
+    let hit = effort_conflict(Agent::Pi, Some("magpie/ds:high"), Some(Effort::Max)).unwrap();
+    assert_eq!(
+        hit,
+        (
+            "model = \"magpie/ds:high\" already sets the pi thinking level with :high, which conflicts with effort = \"max\"".to_owned(),
+            "keep one in profile.toml: drop the :high suffix from model, or remove effort (values: low|medium|high|xhigh|max)".to_owned(),
+        )
+    );
+    for suffix in ["off", "minimal", "low", "medium", "xhigh", "max"] {
+        let model = format!("p/id:{suffix}");
+        assert!(
+            effort_conflict(Agent::Pi, Some(&model), Some(Effort::Low)).is_some(),
+            "{suffix}"
+        );
+    }
+    // 不是 thinking 档位的冒号（如带端口或版本的模型名）、没写 effort、非 pi 都不算冲突。
+    assert_eq!(
+        effort_conflict(Agent::Pi, Some("host:8080/m"), Some(Effort::Low)),
+        None
+    );
+    assert_eq!(
+        effort_conflict(Agent::Pi, Some("p/id:v2"), Some(Effort::Low)),
+        None
+    );
+    assert_eq!(effort_conflict(Agent::Pi, Some("p/id:high"), None), None);
+    assert_eq!(effort_conflict(Agent::Pi, None, Some(Effort::High)), None);
+    for agent in [Agent::Claude, Agent::Codex] {
+        assert_eq!(
+            effort_conflict(agent, Some("p/id:high"), Some(Effort::High)),
+            None
+        );
+    }
+}
+
+#[test]
+fn effort_args_hint_points_to_effort_field() {
+    for name in ["--thinking", "--effort", "model_reasoning_effort"] {
+        let (message, hint) = forbidden_arg_text(name);
+        assert_eq!(
+            message,
+            format!("args contain {name}, which the adapter controls")
+        );
+        assert_eq!(
+            hint,
+            format!(
+                "remove {name} and its value from args in profile.toml and set effort = \"<low|medium|high|xhigh|max>\" instead"
+            )
+        );
+    }
+    let (_, hint) = forbidden_arg_text("--model");
+    assert!(hint.contains("use the model field"), "{hint}");
 }

@@ -159,6 +159,7 @@ impl Server {
             scope: body.scope,
             projects: body.projects,
             model: body.model,
+            effort: body.effort,
             reviews_to: body.reviews_to,
             skills: body.skills,
             mcp: body.mcp,
@@ -175,7 +176,9 @@ impl Server {
         let name = entry.paths.name().clone();
         let edit = ProfileEdit {
             title: body.title,
+            agent: body.agent,
             model: body.model,
+            effort: body.effort,
             scope: body.scope,
             projects: body.projects,
             reviews_to: body.reviews_to,

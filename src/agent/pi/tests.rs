@@ -33,7 +33,7 @@ fn argv_exact() {
     let staff = staff();
     let p = profile(
         "pi",
-        "model = \"magpie/group/ds-group:high\"\nargs = [\"--thinking\", \"high\"]\n",
+        "model = \"magpie/group/ds-group\"\neffort = \"high\"\n",
     );
     let l = launch(&p, &prompt(), &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
     assert_eq!(l.program, "/n/bin/pi");
@@ -43,7 +43,7 @@ fn argv_exact() {
             "--append-system-prompt",
             "## 成员规程\n\n你是 fe-dev。",
             "--model",
-            "magpie/group/ds-group:high",
+            "magpie/group/ds-group",
             "--thinking",
             "high",
             "--",
@@ -132,7 +132,7 @@ fn skills_appended_as_skill_dirs() {
 #[test]
 fn interactive_argv_exact() {
     let staff = staff();
-    let p = profile("pi", "args = [\"--thinking\", \"high\"]\n");
+    let p = profile("pi", "args = [\"--verbose\"]\n");
     let mut pr = prompt();
     pr.first_message = None;
     let l = launch(&p, &pr, &ctx(&staff, Path::new("/n/bin/pi"))).unwrap();
@@ -141,8 +141,7 @@ fn interactive_argv_exact() {
         [
             "--append-system-prompt",
             "## 成员规程\n\n你是 fe-dev。",
-            "--thinking",
-            "high",
+            "--verbose",
         ]
     );
 }
@@ -160,7 +159,7 @@ fn extension_flag_after_skills() {
     let mut pr = prompt();
     pr.first_message = None;
     let l = launch(
-        &profile("pi", "args = [\"--thinking\", \"high\"]\n"),
+        &profile("pi", "effort = \"max\"\nargs = [\"--verbose\"]\n"),
         &pr,
         &c,
     )
@@ -170,12 +169,13 @@ fn extension_flag_after_skills() {
         [
             "--append-system-prompt",
             "## 成员规程\n\n你是 fe-dev。",
+            "--thinking",
+            "max",
             "--skill",
             "/s/alpha",
             "-e",
             "/home/u/.crew/cache/pi-extension/fe-dev.js",
-            "--thinking",
-            "high",
+            "--verbose",
         ]
     );
 }

@@ -383,6 +383,15 @@ fn check_staff(
                 ));
             }
         }
+        if let Some((message, hint)) =
+            agent::effort_conflict(profile.agent, profile.model.as_deref(), profile.effort)
+        {
+            findings.push(Finding::new(
+                relative(home, &profile_path),
+                message,
+                format!("{hint}, then run crew lint"),
+            ));
+        }
     }
 
     check_private_skill_names(home, paths, findings);

@@ -42,6 +42,7 @@ pub fn detail_json(entry: &Available) -> Value {
         "role": profile.role.as_str(),
         "agent": profile.agent.name(),
         "model": profile.model,
+        "effort": profile.effort.map(|e| e.as_str()),
         "reviews_to": profile.reviews_to,
         "scope": scope_name(profile.scope),
         "projects": profile.projects,
