@@ -1127,11 +1127,14 @@ interface TermHandle {
 | `App.tsx`、`main.tsx` | 全部 | — |
 
 **检查**：`web/src/arch.test.ts`（`make web-test` 里跑，`node --test`）读 `web/src/**/*.{ts,tsx}` 的相对 import（不含测试文件），按上表判定，另查：
-- `keys/` 以外出现 `addEventListener("keydown"` / `addEventListener("wheel"` 失败；`term/session/` 以外出现 `new WebSocket(` / `new Terminal(` 失败。
+- 入口（先去掉注释再查）：
+  - `keys/` 以外不许出现 `addEventListener("keydown" | "keyup" | "keypress" | "wheel"`、`.onkeydown =` 这类属性赋值，也不许写事件名算出来的 `addEventListener(变量…)`（查不了，一律不许）；
+  - `term/session/` 以外不许出现 `WebSocket`，`new window.WebSocket`、取别名都算；`term/session/` 以外对 `@xterm/*` 只许 `import type`，`import { Terminal as X }` 也算违规；
+  - 任何地方都不许动态 `import()`（AGENTS.md 不拆 chunk；它也会躲过方向检查）。
+- 传递：`workspace/*`、`keys/`、`term/session/` 按文件追传递依赖，走到的每个模块都要在它自己的白名单里。经别的模块转手（re-export、再 import）走到禁区也算违规。
 - 目录之间成环失败。成环按目录算，`term/session/` 算在 `term/` 里（表里是同一行）；方向仍分开判定（页面可以 import `term/`，不能 import `term/session/`）。
-- 现有的三条环边写进测试里的**例外表**，每条带理由：`widgets → pages`（`docSave.ts` 用 `StaffPage` 的 `Tab` 类型）、`widgets → shell`（`DocPane.tsx` 用 `Dialog`、`Toast`）、`rowActions.ts → shell`（右键菜单项的类型）。
-- 例外表只能删不能加：表里的边在代码里没了就失败（提醒删表）；条数超过 `FROZEN`（3）也失败。
-- 判定逻辑是纯函数，测试里先用造出来的文件表单测（违规、例外、成环、过期例外、入口检查、解析不了的 import），再对真实代码跑。
+- 例外表（只豁免成环，不豁免方向规则；`arch.test.ts` 的 `EXCEPTIONS` 必须与这一行逐条一致，测试会读这里比对；要加一条先改这里，按 AGENTS.md 要 Commander 同意）：`widgets → pages`（`docSave.ts` 用 `StaffPage` 的 `Tab` 类型）、`widgets → shell`（`DocPane.tsx` 用 `Dialog`、`Toast`）、`rowActions.ts → shell`（右键菜单项的类型）。表里的边在代码里没了，测试失败，两边一起删。
+- 判定逻辑是纯函数，测试里先用造出来的文件表单测（违规、例外、成环、过期例外、入口检查、解析不了的 import，以及动态 import、re-export 转手、靠加例外放行、属性赋值等绕过写法各一条），再对真实代码跑。
 - WK1 的验收测试是 TS 测试，`arch_tests::plan_test_names_exist_in_code` 只查 Rust 的 `fn`，所以下面按「文件 + 测试标题」写，不写成 `a::b` 形式（写成那样会被当成 Rust 测试名、查不到而失败）：
   - `web/src/arch.test.ts` 的「web/src follows the dependency directions of PLAN §4.26」与判定函数的单测；
   - `web/src/keys/bindings.test.ts`（每个组合键；「Ctrl+S is never captured, so it still reaches a focused terminal's program」）；
