@@ -10,6 +10,11 @@
 //! Neither grants the page anything: the script only carries values the page
 //! could not misuse (crew serve knows its own platform anyway), and the
 //! navigation does what the tray's 「切换运行位置」 used to do.
+//!
+//! Links out of the page (PLAN §4.12「外部链接」): a `window.open` or a
+//! navigation away from the crew serve origin never loads in the window; an
+//! `http` / `https` one goes to the system browser ([`crate::browser`]),
+//! anything else (`file:`, `javascript:`, custom schemes) is dropped.
 
 use serde::Serialize;
 use tauri::Url;
@@ -50,6 +55,47 @@ pub fn is_switch(target: &Url, origin: &Url) -> bool {
     target.origin() == origin.origin() && target.path() == SWITCH_PATH
 }
 
+/// What the crew window does with a navigation.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Navigation {
+    /// Same origin as the crew serve page: load it.
+    Stay,
+    /// The page asks to switch location ([`is_switch`]).
+    Switch,
+    /// An `http` / `https` page elsewhere: open it in the system browser and
+    /// keep the crew page.
+    Browser,
+    /// Anything else: keep the crew page and do nothing.
+    Ignore,
+}
+
+/// Decides a navigation of the crew window opened at `origin`. Only the
+/// crew serve origin itself ever loads in the window.
+pub fn navigation(target: &Url, origin: &Url) -> Navigation {
+    if is_switch(target, origin) {
+        Navigation::Switch
+    } else if target.origin() == origin.origin() {
+        Navigation::Stay
+    } else if is_web(target) {
+        Navigation::Browser
+    } else {
+        Navigation::Ignore
+    }
+}
+
+/// Whether a new-window request (`window.open`, `target="_blank"`) goes to
+/// the system browser. The window itself is never created either way: the
+/// crew page has no use for a second in-app window. Same-origin `http`
+/// links go too (a crew serve URL with `?token=` signs in there; without it
+/// the browser shows crew serve's own 401 hint).
+pub fn new_window(target: &Url) -> bool {
+    is_web(target)
+}
+
+fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.host().is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +123,50 @@ mod tests {
         };
         let s = script(&odd, &origin());
         assert!(s.contains(r#""distro":"a\"};alert(1);//""#), "{s}");
+    }
+
+    #[test]
+    fn only_the_crew_origin_loads_and_only_http_goes_to_the_browser() {
+        let at = |s: &str| Url::parse(s).unwrap();
+        let nav = |s: &str| navigation(&at(s), &origin());
+        assert_eq!(nav("http://127.0.0.1:4317/"), Navigation::Stay);
+        assert_eq!(nav("http://127.0.0.1:4317/#term/t1"), Navigation::Stay);
+        assert_eq!(
+            nav("http://127.0.0.1:4317/.crew-desktop/switch-location"),
+            Navigation::Switch
+        );
+        assert_eq!(nav("https://example.com/a?b=1"), Navigation::Browser);
+        assert_eq!(nav("http://127.0.0.1:5173/"), Navigation::Browser);
+        assert_eq!(nav("http://localhost:4317/"), Navigation::Browser);
+        assert_eq!(nav("https://127.0.0.1:4317/"), Navigation::Browser);
+        for other in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "about:blank",
+            "vscode://file/x",
+            "ms-settings:display",
+            "ftp://example.com/",
+            "mailto:a@example.com",
+        ] {
+            assert_eq!(nav(other), Navigation::Ignore, "{other}");
+        }
+    }
+
+    #[test]
+    fn new_windows_go_to_the_browser_only_for_http() {
+        let at = |s: &str| Url::parse(s).unwrap();
+        assert!(new_window(&at("https://example.com/")));
+        assert!(new_window(&at("http://127.0.0.1:4317/?token=abc")));
+        for other in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "about:blank",
+            "vscode://file/x",
+            "blob:http://127.0.0.1:4317/1234",
+        ] {
+            assert!(!new_window(&at(other)), "{other}");
+        }
     }
 
     #[test]
