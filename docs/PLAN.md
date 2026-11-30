@@ -990,15 +990,21 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 #### 界面与行为
 
 - **外框（前提 FS，用户 2026-11-30）**：左栏占满窗口整个高度（像 herdr），crew 标识与折叠按钮 `#aside-toggle` 在左栏顶部；顶栏只在主区上方。这一步由 senior-fe 在 `feat/full-height-sidebar` 先做、先合并（见「里程碑」的 FS 行），它的结构、样式与左栏折叠后展开按钮的位置以那个分支为准；本节只依赖两点：顶栏只覆盖主区，左栏顶部放标识和折叠按钮。
-- **主区上方一行顶栏**：`[标签…] [+] ……… [招聘] [协作图] [lint] [?] [设置]`——标签栏并进这一行，行宽只是主区的宽度。员工搜索框 `#search` 移到左栏「员工」一节的顶部（id 不变，`/` 照旧聚焦它），把顶栏的宽度留给标签。
+- **主区上方一行顶栏**：`[标签…] [+] ……… [招聘] [协作图] [lint] [?] [设置]`——标签栏并进这一行，行宽只是主区的宽度。员工搜索框 `#search` 移到左栏**底部**（用户 2026-11-30 对话框；id 不变，`/` 照旧聚焦它），把顶栏的宽度留给标签。
 - **标签页两类**：
   - 分屏标签页：一棵分屏树，叶子是**面板**，面板内容是终端或协作图。向右 / 向下任意嵌套拆分；分隔条可拖，双击回到对半；面板最小 20 列 × 5 行（与 §4.23 第 3 条的下限一致）。
   - 整页标签页：员工页、设置，各最多一个，不分屏、没有面板标题栏（标签本身就是标题）。员工页里换员工仍走未保存检查。
 - **内容唯一**：内容键 `term:<地址>`、`flow`、`staff`、`settings` 在整个工作区里各最多一个。打开已存在的内容 = 切到它所在的标签页并聚焦，不新建。
-- **面板标题栏**（每个分屏面板都有）：名字（DESIGN 第 24 条：title 为主名、实例名区分，地址只进悬浮提示；shell 显示 shell 名）· cwd（`/api/instances` 的 `cwd`）· 状态图标（同左栏 `statusIconOf`）· 「向右分屏」「向下分屏」「关闭」。分屏按钮在新面板里新开一个 shell，起点目录是本面板终端的 cwd（协作图面板用项目根）。标题栏右键：向右 / 向下分屏打开协作图、移到新标签页、关闭面板、退出（终端面板，同 §4.23 第 16 项）。
+- **面板标题栏**（每个分屏面板都有）：名字（DESIGN 第 24 条：title 为主名、实例名区分，地址只进悬浮提示；shell 显示 shell 名）· cwd（`/api/instances` 的 `cwd`）· 状态图标（同左栏 `statusIconOf`）· 「向右分屏」「向下分屏」· 关闭按钮。整页标签页（员工页、设置）没有标题栏，标签就是标题（用户 2026-11-30 对话框确认）。分屏按钮在新面板里新开一个 shell，起点目录是本面板终端的 cwd（协作图面板用项目根）。标题栏右键：向右 / 向下分屏打开协作图、移到新标签页、关闭面板、退出（终端面板，同 §4.23 第 16 项）。
+- **两种格子、两种关闭**（用户 2026-11-30 对话框：网页新开的 shell 关掉它所在格子时一起结束）：
+  - **shell 格**：内容是 `crew.shell=1` 的终端（按 `/api/instances` 的 `shells` 判断，不管是哪次打开的）。关闭 = 结束这个 shell：面板立刻移除，后台走 `POST /api/terminals/<地址>/kill`（§4.23 第 16 项，WB1 已放行 shell）。
+  - **查看格**：员工实例、组头上级、其它终端、协作图。关闭 = 只断开查看（WS 关闭），终端照常运行、左栏照常列出；要结束只有右键「退出」。
+  - **看得出区别**：shell 格的标题栏名字前有「shell」标签（`.pane-kind`），关闭按钮是「结束」图标（电源符号），悬浮提示与 `aria-label` 为「关闭并结束这个 shell」；查看格的关闭按钮是「×」，提示「关闭（终端继续运行）」。按钮带 `data-closes="end"` / `"detach"` 给验证用。Ctrl+Shift+W 跟随聚焦格子的类型，帮助弹层两种都列出。
+  - **确认**：关一个 shell 格（按钮、Ctrl+Shift+W、右键）**不确认**，与右键「退出」不确认一致（用户 2026-11-30 12:34）。关闭一个**标签页**时，如果里面有 shell 格，先弹应用内确认框，列出会一起结束的 shell 名字（标签上的 × 看不出里面有几个 shell，一次点击会结束多个）；只有查看格的标签页直接关。
+  - 只有「关闭」才结束 shell：在 shell 格里换成别的终端（点左栏）、把格子移到别的标签页、停放，都不结束；被换下来的 shell 仍列在左栏「Shell」一组。shell 已经自己退出（格子显示「已退出」提示层）时关闭只移除格子，不再调 kill。
 - **左栏**：点实例行或组头 = 切到这个终端（已开着就聚焦过去；否则当前是分屏标签页就在聚焦面板里替换，当前是整页标签页就切到最近用过的分屏标签页再替换；一个都没有就新建）。右键实例行 / 组头多三项：新标签页打开、向右分屏打开、向下分屏打开。在岗树下新增「Shell」一组，列出 `crew.shell=1` 的终端（名字 · cwd），点击、右键同实例行。已在工作区开着的行带「已打开」标记。点员工行 = 打开 / 切到员工标签页。
 - **「+」与 Ctrl+Shift+T**：新建一个分屏标签页，里面是一个新 shell（起点目录 = 聚焦终端的 cwd，没有时省略、由服务端用项目根）。
-- **关闭只是不看**：关闭面板 / 标签页只断开查看（WS 关闭），终端继续运行，左栏照常列出；结束终端只有右键「退出」。关闭员工标签页前走未保存检查。
+- **关闭**：查看格只断开、shell 格一起结束（见上条）。关闭员工标签页前走未保存检查。
 - **乐观退出**（§4.8）：被结束的地址（含组头连带结束的下级）所在面板直接移除，兄弟面板补位；标签页空了就关；全部关完回空状态（提示「从左栏选一个终端，或按 Ctrl+Shift+T 新开 shell」）。实例自己退出时面板保留提示层（§4.23 第 11 条），提示层多一个「关闭面板」。
 - **未保存检查**只在两处：员工标签页里换员工、关闭员工标签页。切标签页、开终端、去协作图、去设置都不再问（员工页常驻，不卸载）。
 - **路由**：hash 表示「当前聚焦的内容」——`#term/<地址>`、`#flow`、`#staff/<名字>`、`#settings`、`#settings/terminal`，格式不变（`web/src/hooks.ts` 的 `parseHash` / `routeHash` 不改）。外部改 hash（直达链接、verify-crew）= 对该内容发一次「打开」意图。
@@ -1008,7 +1014,7 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
   |---|---|---|
   | Ctrl+Shift+T（Cmd+Shift+T） | 新标签页 + 新 shell | 拦下。传统编码里 Ctrl+Shift+T 与 Ctrl+T 是同一个字节，Ctrl+T 照常发给程序；只有开了 kitty 键盘协议、自己区分 Shift 的程序会收不到它 |
   | Ctrl+Tab / Ctrl+Shift+Tab（同） | 下一个 / 上一个标签页 | 拦下（传统编码里与 Tab / Shift+Tab 无区别） |
-  | Ctrl+Shift+W（Cmd+Shift+W） | 关闭聚焦面板（只断开） | 拦下（Ctrl+W 照常发给程序） |
+  | Ctrl+Shift+W（Cmd+Shift+W） | 关闭聚焦格子（查看格只断开，shell 格一起结束，见「两种格子」） | 拦下（Ctrl+W 照常发给程序） |
   | Ctrl+`=` / `-` / `0`、Ctrl+滚轮（Cmd） | 缩放全部终端的字号（§4.23 第 13 条） | 拦下（同今天） |
   | Ctrl+S（Cmd+S） | 交给当前内容：员工页保存文档；终端不处理 | **不拦**，发给程序 |
   | `/` `?` `j` `k` | 搜索、帮助、选员工 | 焦点在终端或输入框时不处理（同今天） |
@@ -1128,6 +1134,9 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | 恢复时地址已不在 | 按实例名接回；接不回显示占位，不握手 |
 | cookie 解析失败 / 版本不认识 / 超预算 | 空工作区 / 裁掉最久没看的标签页；不报错 |
 | 新开 shell 失败 | 不建标签页，错误 toast 显示 message 与 hint |
+| 关闭 shell 格时 kill 失败（hc 失败 502 等） | 格子已移除、不恢复；常驻错误 toast 显示 message 与 hint；shell 仍列在左栏「Shell」一组，可右键「退出」重试 |
+| 关闭 shell 格时它已经结束（kill 得 409 / 404） | 当作成功，不提示 |
+| 关闭含 shell 的标签页时取消确认框 | 什么都不变 |
 | `shells` 读不到 | 左栏「Shell」一组显示读不到，其余照常 |
 | WebGL 上下文用尽 | 最早的丢失 → 该会话退回 DOM 渲染（§4.23 第 11 条已有）；停放时交还上下文 |
 
@@ -1138,10 +1147,10 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | FS 左栏占满高度（工作区之前的一步） | 左栏占满窗口高度、顶栏只在主区上方、crew 标识与折叠按钮移进左栏顶部；不改路由和内容 | 以 `feat/full-height-sidebar` 的任务与报告为准（不在本节）；对本节的要求：顶栏只覆盖主区、`#aside-toggle` / `#search` 等 verify-crew 句柄仍可用 | senior-fe 估 | senior-fe | **所有 WK 期都在 FS 合并之后开工**：FS 改 `App.tsx` 外框、`shell/Topbar.tsx`、`shell/Aside.tsx` 与 `app.css` 的布局，和 WK1（`App.tsx`）、WK3（顶栏并入标签栏）改同一批文件；WB1–WB3 只改 `src/`、`tests/`，不受影响 |
 | WK1 基座（外观不变） | `keys/`、`term/session/` + `TermPane`（从 `TerminalView` 拆出，修抢焦点、缩放成倍）、`workspace/model/` + `registry.ts` + `panes/`（一个标签页、一个面板）、`web/src/arch.test.ts`；搬 `terminal.element` 的 spike | `make check` 全绿；arch 测试的判定函数单测（违规、例外、成环）；verify-crew 终端功能清单（`references/features/terminal.md`）原样通过；spike 结论写进本节 | 4 人日 | senior-fe；architect 评审边界 | FS 合并之后；与 WB1、WB2 并行（文件不重叠） |
 | WK2 分屏 | 分屏树视图、分隔条、面板标题栏、协作图面板、左栏点击 = 切换、右键分屏、cookie v1 与按名接回、乐观退出移除面板 | `workspace/model/*.test.ts`（内容键唯一、补位、比例夹紧、矩形之和、邻居、序列化往返、12×8 上限 ≤ 3000 字节、按名接回）；verify-crew：3 个面板 `data-cols` / `data-rows` 与各自面板尺寸一致、拆分后原面板 `.term-stage[data-state]` 一直是 `live`、只在聚焦面板键入有效、关闭面板后 `hc ls` 里终端仍在、刷新后布局还原；开 8 个面板量 `/api/instances` 最长响应（决定 WB3） | 4–5 人日 | senior-fe（model、view）+ fe-dev（标题栏、分隔条、样式、文案） | WK1 之后 |
-| WK3 标签页 | 标签栏并入顶栏、`#search` 移到左栏、员工 / 设置整页标签页常驻、停放与恢复、Ctrl+Tab、Ctrl+Shift+W、未保存检查收窄、hash 同步 | `keys/bindings.test.ts`（每个组合键、终端聚焦时 Ctrl+S 不拦）；verify-crew：切走的标签页里 `.term-stage[data-state="idle"]` 且 serve 记下连接关闭，切回不空白；员工页改了不保存 → 切到终端再切回内容还在、没弹确认；四种旧 hash 直达；退出一个开着的终端后面板消失 | 3–4 人日 | fe-dev 主做、senior-fe 评审；ui-designer 先出顶栏 + 标签 + 标题栏视觉稿（以 FS 的外框为底） | WK2 之后；标签栏放进 FS 留下的主区顶栏 |
+| WK3 标签页 | 标签栏并入顶栏、`#search` 移到左栏底部、员工 / 设置整页标签页常驻、停放与恢复、Ctrl+Tab、Ctrl+Shift+W、未保存检查收窄、hash 同步 | `keys/bindings.test.ts`（每个组合键、终端聚焦时 Ctrl+S 不拦）；verify-crew：切走的标签页里 `.term-stage[data-state="idle"]` 且 serve 记下连接关闭，切回不空白；员工页改了不保存 → 切到终端再切回内容还在、没弹确认；四种旧 hash 直达；退出一个开着的终端后面板消失 | 3–4 人日 | fe-dev 主做、senior-fe 评审；ui-designer 先出顶栏 + 标签 + 标题栏视觉稿（以 FS 的外框为底） | WK2 之后；标签栏放进 FS 留下的主区顶栏 |
 | WB2 history | 见上 | 见上（含真实 hc 联调） | 1 人日 | junior-be，senior-be 评审 | 现在就能做；先于 WB1（两者都改 `src/hc/mod.rs`、`src/serve/term.rs`） |
 | WB1 新开 shell | 见上 | 见上；architect 评审安全边界 | 2 人日 | senior-be | WB2 之后；与 WK1–WK3 并行 |
-| WK4 接 shell 与历史 | 「+」/ Ctrl+Shift+T / 分屏按钮新开 shell、左栏「Shell」一组、连接带 `history` | verify-crew：Ctrl+Shift+T（终端聚焦时）新建标签页且终端没收到按键；新 shell 的 cwd 等于聚焦终端的 cwd；切回停放的标签页能向上滚到切走前的输出 | 2 人日 | fe-dev | WK3、WB1、WB2 之后 |
+| WK4 接 shell 与历史 | 「+」/ Ctrl+Shift+T / 分屏按钮新开 shell、左栏「Shell」一组、shell 格的「结束」关闭按钮与标签页确认框、连接带 `history` | verify-crew：Ctrl+Shift+T（终端聚焦时）新建标签页且终端没收到按键；关 shell 格后 `hc ls --label crew.shell=1` 里没有它、关员工格后 `hc ls` 里员工终端仍在；两种关闭按钮的 `data-closes` 分别是 `end` / `detach`；关含 shell 的标签页先出确认框、取消后什么都不变；新 shell 的 cwd 等于聚焦终端的 cwd；切回停放的标签页能向上滚到切走前的输出 | 2 人日 | fe-dev | WK3、WB1、WB2 之后 |
 | WK5 拖拽 | 左栏行拖到面板边缘拆分、标签拖动重排、拖标题栏换位置 / 移到别的标签页；每个拖拽都有右键或键盘等价操作 | verify-crew：拖到右边缘只新建一条 WS；重排后刷新顺序保留 | 2 人日 | fe-dev | WK3 之后，可与 WK4 前后任意（都改 `workspace/view/`，不同时做） |
 | WB3 | 见上 | 见上 | 1 人日 | senior-be | 仅当 WK2 实测超标 |
 
@@ -1153,7 +1162,7 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 
 | herdr app | crew |
 |---|---|
-| 关闭面板 / 标签页会结束终端 | 只断开查看；结束只有右键「退出」 |
+| 关闭面板 / 标签页会结束终端 | 只有网页新开的 shell 随格子结束（标题栏用「结束」图标标明）；员工和其它终端只断开查看，结束只有右键「退出」 |
 | 新标签页可以起任意程序、agent 与首条消息 | 只起登录 shell，请求里没有 argv（DESIGN 第 29 条） |
 | 左栏 Spaces（文件夹 / 机器） | 没有；左栏是员工与在岗树 |
 | pane zoom、peek、settle、mod 面板、`layout.*` 布局文件 | 不做 |
