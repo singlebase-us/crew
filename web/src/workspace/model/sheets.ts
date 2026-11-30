@@ -7,7 +7,7 @@
 // 页面（`pages/`、`flow/`、`shell/`）可以 import 这里的意图类型，把「要打开什么」交给工作区；它们不
 // import 工作区的视图与注册表（arch.test.ts 检查）。
 
-import { findLeaf, leaves, type Leaf, type PaneNode, removeLeaf, replaceContent } from "./tree.ts";
+import { findLeaf, leaves, type Leaf, type PaneNode, removeLeafWithHeir, replaceContent } from "./tree.ts";
 
 /** 面板或整页里放的内容。 */
 export type Content =
@@ -162,9 +162,9 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
 export function close(ws: Workspace, leafId: string): Workspace {
   const sheet = ws.sheets.find((entry) => findLeaf(entry.root, leafId) !== null);
   if (sheet === undefined) return ws;
-  const root = removeLeaf(sheet.root, leafId);
+  const { root, heir } = removeLeafWithHeir(sheet.root, leafId);
   if (root !== null) {
-    const focus = sheet.focus === leafId ? (leaves(root)[0]?.id ?? sheet.focus) : sheet.focus;
+    const focus = sheet.focus === leafId ? (heir ?? leaves(root)[0]?.id ?? sheet.focus) : sheet.focus;
     return { ...ws, sheets: withRoot(ws, sheet.id, root, focus) };
   }
   const sheets = ws.sheets.filter((entry) => entry !== sheet);

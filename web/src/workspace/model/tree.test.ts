@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findLeaf, leaves, type PaneNode, removeLeaf, replaceContent } from "./tree.ts";
+import { findLeaf, leaves, type PaneNode, removeLeaf, removeLeafWithHeir, replaceContent } from "./tree.ts";
 
 const leaf = (id: string) => ({ type: "leaf" as const, id, content: id.toUpperCase() });
 // a | (b / c)
@@ -32,4 +32,21 @@ test("removing a leaf lets its sibling take the parent's place", () => {
   assert.deepEqual(removeLeaf(tree, "a"), (tree as { b: PaneNode<string> }).b);
   assert.equal(removeLeaf(leaf("a"), "a"), null);
   assert.equal(removeLeaf(tree, "x"), tree);
+});
+
+test("the heir of a closed pane is the first pane of the sibling that takes its place", () => {
+  // a | (b / (c | d))：关掉最深的 d，焦点给 c，而不是整页第一格 a。
+  const deep: PaneNode<string> = {
+    type: "split",
+    dir: "r",
+    ratio: 0.5,
+    a: leaf("a"),
+    b: { type: "split", dir: "c", ratio: 0.5, a: leaf("b"), b: { type: "split", dir: "r", ratio: 0.5, a: leaf("c"), b: leaf("d") } },
+  };
+  assert.equal(removeLeafWithHeir(deep, "d").heir, "c");
+  assert.equal(removeLeafWithHeir(deep, "b").heir, "c");
+  assert.equal(removeLeafWithHeir(deep, "a").heir, "b");
+  assert.deepEqual(removeLeafWithHeir(deep, "d").root, removeLeaf(deep, "d"));
+  assert.deepEqual(removeLeafWithHeir(deep, "x"), { root: deep, heir: null });
+  assert.deepEqual(removeLeafWithHeir(leaf("a"), "a"), { root: null, heir: null });
 });

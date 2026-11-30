@@ -39,6 +39,20 @@ export function replaceContent<C>(node: PaneNode<C>, id: string, content: C): Pa
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
+/**
+ * 去掉一个叶子，兄弟补上它父节点的位置；`heir` 是补位那棵子树的第一个叶子（焦点交给它，评审 A4）。
+ * 去掉的是唯一的叶子时 `root` 为 `null`；没有这个叶子时原样返回、`heir` 为 `null`。
+ */
+export function removeLeafWithHeir<C>(node: PaneNode<C>, id: string): { root: PaneNode<C> | null; heir: string | null } {
+  if (node.type === "leaf") return { root: node.id === id ? null : node, heir: null };
+  const a = removeLeafWithHeir(node.a, id);
+  if (a.root === null) return { root: node.b, heir: leaves(node.b)[0]?.id ?? null };
+  const b = removeLeafWithHeir(node.b, id);
+  if (b.root === null) return { root: node.a, heir: leaves(node.a)[0]?.id ?? null };
+  if (a.root === node.a && b.root === node.b) return { root: node, heir: null };
+  return { root: { ...node, a: a.root, b: b.root }, heir: a.heir ?? b.heir };
+}
+
 /** 去掉一个叶子，兄弟补上它父节点的位置；去掉的是唯一的叶子时返回 `null`。 */
 export function removeLeaf<C>(node: PaneNode<C>, id: string): PaneNode<C> | null {
   if (node.type === "leaf") return node.id === id ? null : node;

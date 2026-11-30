@@ -11,9 +11,11 @@ import { test } from "node:test";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("the workspace ends what leaves the model: useWorkspace disposes removedContents", () => {
+  // 结构性地查（评审 A8）：改个变量名、换种写法不该让它失败，少了这一环才该失败。
   const hook = read("../workspace/view/useWorkspace.ts");
-  assert.match(hook, /for \(const gone of removedContents\(before, ws\)\) paneDispose\(gone\);/u);
-  assert.match(read("./term.tsx"), /dispose: \(content\) => termSessions\.release\(content\.address\)/u);
+  assert.match(hook, /removedContents\(/u, "useWorkspace must diff the model");
+  assert.match(hook, /paneDispose\(/u, "useWorkspace must dispose what left the model");
+  assert.match(read("./term.tsx"), /dispose[\s\S]{0,80}\.release\(/u, "the terminal pane's dispose must release its session");
 });
 
 test("TermPane only mounts and unmounts; its handle cannot end the session", () => {
@@ -27,8 +29,8 @@ test("TermPane only mounts and unmounts; its handle cannot end the session", () 
 
 test("the staff page takes its name from the content, not from the address bar", () => {
   const staff = read("./staff.tsx");
-  assert.match(staff, /render: \(content\) => <StaffContent name=\{content\.name\} \/>/u);
-  assert.match(staff, /detailOf\(name\)/u);
+  assert.match(staff, /render[\s\S]{0,60}content\.name/u, "the staff page must be rendered with the content's name");
+  assert.match(staff, /detailOf\(/u, "the staff page must ask for the detail by name");
   // App 不再把按路由算好的详情整份塞给员工页。
   assert.doesNotMatch(read("./deps.ts"), /^\s*staff: StaffPageProps;/mu);
 });

@@ -17,7 +17,10 @@
 // xterm 跟着格子走（`slot` = 面板 id，架构评审 W4）：同一个格子里换终端（左栏点另一个实例）时，新会话
 // 挂上去就直接接手这个格子里上一个会话的 xterm 与 WebGL 上下文，不重建——重建会先露出空白、默认 80x24
 // 的终端再跳回面板尺寸，还要新开一个 WebGL 上下文。新连接的第一批字节到了才在同一次写入里清屏 + 画
-// 新画面，中间一直留着旧画面。被接手的旧会话随后由工作区结束；接手不靠计时器，也不靠 effect 的先后。
+// 新画面，中间一直留着旧画面。被接手的旧会话随后由工作区结束。接手不靠计时器；「不闪」依赖 React
+// 在同一次提交里先跑子组件（面板）的 effect、再跑父组件（App 的 `dispose`）的 effect，这是 React
+// 保证的顺序；顺序不对时结果仍然正确，只是多建一个 xterm（评审 A7）。格子的登记见 `slots.ts`：会话
+// 搬到别的格子后，旧格子不会再把它的 xterm 交给别人（评审 A3）。
 //
 // 断开后的处理见 `sessionState.ts`。
 
@@ -34,6 +37,7 @@ import { patchStyleNonce } from "../noncePatch";
 import { clampSize, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
 import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
 import { afterDrop, INITIAL_STATE, NO_RETRIES, type Probe, type RetryCount, type SessionState } from "./sessionState";
+import { donorFor, moveSlot, occupy, vacate } from "./slots";
 import "@xterm/xterm/css/xterm.css";
 
 // attach 不带历史（`history: 0`），这里留的是打开之后滚出屏幕的内容。
@@ -585,7 +589,7 @@ export class TermSessions {
       this.sessions.set(address, session);
       this.watch();
     } else {
-      session.slot = options.slot;
+      moveSlot(this.slots, session, options.slot);
     }
     const s = session;
     return {
@@ -614,20 +618,20 @@ export class TermSessions {
 
   /** 这个格子里另一个会话的 xterm（要被接手了）；格子是空的或就是自己时为 `null`。 */
   takeFromSlot(session: Session): Engine | null {
-    const holder = this.slots.get(session.slot);
-    if (holder === undefined || holder === session) return null;
+    const holder = donorFor(this.slots, session);
+    if (holder === null) return null;
     const engine = holder.giveUpEngine();
     engine?.apply(this.look.options);
     return engine;
   }
 
   occupy(session: Session): void {
-    this.slots.set(session.slot, session);
+    occupy(this.slots, session);
   }
 
   forget(session: Session): void {
     if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
-    if (this.slots.get(session.slot) === session) this.slots.delete(session.slot);
+    vacate(this.slots, session);
   }
 
   /**
