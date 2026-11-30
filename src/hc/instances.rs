@@ -5,18 +5,92 @@
 
 use crate::error::{Error, Result};
 use crate::hc;
+use crate::hc::{LabelCache, TerminalInfo};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// `/api/instances` 的结果：`hc ls --json --label crew=1` 的输出去掉远端终端
-/// （[`hc::is_remote_address`]），其余字段原样保留，另加 `tree`。
+/// （[`hc::is_remote_address`]），其余字段原样保留，另加 `tree`；没有终端名的对象再加
+/// `staff`（[`with_staff`]）。
 ///
 /// 第二次调用（`hc ls --json --all`，给非 crew 父终端找名字）失败时不报错，
 /// 组头只剩地址、`present` 为 `null`，因为树本身只依赖第一次调用。
-pub fn list() -> Result<Value> {
+pub fn list(labels: &mut LabelCache) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
-    Ok(with_tree(crew, all.as_ref()))
+    Ok(with_staff(
+        with_tree(crew, all.as_ref()),
+        labels,
+        hc::get_terminal,
+    ))
+}
+
+/// 给没有终端名的终端补 `staff`（PLAN §4.8、DESIGN 第 24 条）。
+///
+/// 前台 `crew run` 给正在跑的终端打 `crew.staff` label，但 hc 不能改终端名，所以那个终端的
+/// `name` 是 `null`：`terminals[]` 和 `tree[].parent` 里 `name` 为空的对象用这个字段带上员工名，
+/// 界面才显示得出 title 而不是「未命名」。有名字的终端不加字段，也不为它调 `hc get`。
+pub fn with_staff(
+    mut crew: Value,
+    labels: &mut LabelCache,
+    mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
+) -> Value {
+    let addresses = nameless(&crew);
+    labels.fill(addresses.iter().map(String::as_str), &mut fetch);
+    let lookup = |address: &str| labels.staff(address).map_or(Value::Null, |s| json!(s));
+    let stamp = |value: &mut Value| {
+        let Some(address) = str_field(value, "address").map(str::to_owned) else {
+            return;
+        };
+        if str_field(value, "name").is_some() {
+            return;
+        }
+        if let Some(map) = value.as_object_mut() {
+            map.insert("staff".to_owned(), lookup(&address));
+        }
+    };
+    if let Some(terms) = crew.get_mut("terminals").and_then(Value::as_array_mut) {
+        for terminal in terms.iter_mut() {
+            stamp(terminal);
+        }
+    }
+    if let Some(groups) = crew.get_mut("tree").and_then(Value::as_array_mut) {
+        for group in groups.iter_mut() {
+            if let Some(parent) = group.get_mut("parent").filter(|p| !p.is_null()) {
+                stamp(parent);
+            }
+        }
+    }
+    crew
+}
+
+/// 没有终端名、需要问 `crew.staff` 的地址（去重，保持出现顺序）。
+fn nameless(crew: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |value: &Value| {
+        if str_field(value, "name").is_some() {
+            return;
+        }
+        if let Some(address) = str_field(value, "address")
+            && !out.iter().any(|seen| seen == address)
+        {
+            out.push(address.to_owned());
+        }
+    };
+    for terminal in terminals(crew) {
+        push(terminal);
+    }
+    for group in crew
+        .get("tree")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(parent) = group.get("parent").filter(|p| !p.is_null()) {
+            push(parent);
+        }
+    }
+    out
 }
 
 /// 去掉 `crew` 里的远端终端，再加上 `tree` 字段，其余字段原样保留。
@@ -358,6 +432,70 @@ mod tests {
                 { "address": "t8", "cycle": true, "children": [] }
             ] }])
         );
+    }
+
+    fn info(address: &str, staff: Option<&str>) -> TerminalInfo {
+        let labels = staff.map(|s| json!({ "crew": "1", "crew.staff": s }));
+        serde_json::from_value(json!({ "address": address, "labels": labels })).unwrap()
+    }
+
+    #[test]
+    fn nameless_terminals_get_their_staff_and_named_ones_are_never_asked() {
+        // t2 是前台 `crew run` 的终端（没有名字），父 t1 是 Commander 的终端（也没有名字）；
+        // t3 有名字，左栏按名字显示，不需要 label。
+        let crew = ls(vec![
+            json!({ "address": "t2", "state": "live", "parent": "t1" }),
+            t("t3", Some("t2")),
+        ]);
+        let all = json!({ "terminals": [{ "address": "t1", "state": "live", "agent": "zsh" }] });
+        let mut cache = LabelCache::new();
+        let mut asked = Vec::new();
+        let out = with_staff(with_tree(crew, Some(&all)), &mut cache, |address| {
+            asked.push(address.to_owned());
+            let staff = if address == "t1" {
+                "architect"
+            } else {
+                "fe-dev"
+            };
+            Ok(info(address, Some(staff)))
+        });
+        assert_eq!(asked, ["t2", "t1"], "只问没有终端名的终端");
+        assert_eq!(out["terminals"][0]["staff"], "fe-dev");
+        assert!(
+            out["terminals"][1].get("staff").is_none(),
+            "有名字的终端不加 staff 字段"
+        );
+        assert_eq!(out["tree"][0]["parent"]["staff"], "architect");
+    }
+
+    #[test]
+    fn a_nameless_terminal_without_a_staff_label_says_null() {
+        // label 是后打的（前台 `crew run`），这会儿还没有：字段在，值是 null，界面显示「未命名」。
+        let crew = ls(vec![
+            json!({ "address": "t2", "state": "live", "parent": "t1" }),
+        ]);
+        let mut cache = LabelCache::new();
+        let out = with_staff(with_tree(crew, None), &mut cache, |address| {
+            Ok(info(address, None))
+        });
+        assert_eq!(out["terminals"][0]["staff"], Value::Null);
+        assert_eq!(out["tree"][0]["parent"]["staff"], Value::Null);
+    }
+
+    #[test]
+    fn staff_field_is_reused_from_the_shared_cache() {
+        // 协作图先问过一次（同名缓存），`/api/instances` 不再调 hc get。
+        let crew = ls(vec![t("t2", None)]);
+        let mut cache = LabelCache::new();
+        with_staff(with_tree(crew.clone(), None), &mut cache, |address| {
+            Ok(info(address, Some("fe-dev")))
+        });
+        let mut asked = 0;
+        with_staff(with_tree(crew, None), &mut cache, |address| {
+            asked += 1;
+            Ok(info(address, Some("fe-dev")))
+        });
+        assert_eq!(asked, 0, "缓存里有这个地址的 label");
     }
 
     #[test]

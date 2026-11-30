@@ -110,7 +110,7 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
     state: n.state,
     status: normalizeStatus(n.status),
     rawStatus: n.status,
-    staff: n.kind === "staff" ? n.staff : null,
+    staff: n.staff,
     title: n.title,
     model: n.model,
     lit: false,

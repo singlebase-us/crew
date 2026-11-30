@@ -3,56 +3,10 @@
 use super::nodes::{NodeKind, NodeRef, node_set};
 use super::{list, now_ms, str_field, text};
 use crate::agent::Agent;
-use crate::error::Result;
-use crate::hc::{self, TerminalInfo};
+use crate::hc::{self, LabelCache};
 use crate::staff::profile::Profile;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-
-/// `hc get` 的结果按地址缓存在 `crew serve` 进程内存里：hc 不会改已有终端的 label，
-/// 所以终端存在期间只问一次。`hc get` 失败的不缓存，下次请求重试。
-#[derive(Debug, Default)]
-pub struct LabelCache {
-    map: HashMap<String, TerminalInfo>,
-}
-
-impl LabelCache {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn get(&self, address: &str) -> Option<&TerminalInfo> {
-        self.map.get(address)
-    }
-
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
-    }
-
-    /// 给 `nodes` 里还没缓存的员工节点调 `fetch`（serve 传 `hc::get_terminal`）。
-    /// 失败的这次跳过，不缓存。
-    pub fn fill(&mut self, nodes: &[NodeRef], mut fetch: impl FnMut(&str) -> Result<TerminalInfo>) {
-        for node in nodes.iter().filter(|n| n.kind == NodeKind::Staff) {
-            if self.map.contains_key(&node.address) {
-                continue;
-            }
-            if let Ok(info) = fetch(&node.address) {
-                self.map.insert(node.address.clone(), info);
-            }
-        }
-    }
-
-    /// 删掉已经不在节点集合里的终端（从 `hc ls` 消失了）。
-    pub fn retain(&mut self, nodes: &[NodeRef]) {
-        let live: HashSet<&str> = nodes.iter().map(|n| n.address.as_str()).collect();
-        self.map
-            .retain(|address, _| live.contains(address.as_str()));
-    }
-}
 
 /// `/api/flow/graph` 的 JSON（PLAN §4.16）。`all` 为 `None` 表示 `hc ls --json --all` 失败，
 /// `others` 为 `null`。`labels` 里不在节点集合中的地址会被删掉。
@@ -63,7 +17,8 @@ pub fn graph(
     profiles: &[Profile],
 ) -> Value {
     let nodes = node_set(instances);
-    labels.retain(&nodes);
+    let live: HashSet<&str> = nodes.iter().map(|n| n.address.as_str()).collect();
+    labels.retain(|address| live.contains(address));
     let by_name: HashMap<&str, &Profile> = profiles.iter().map(|p| (p.name.as_str(), p)).collect();
     let node_json: Vec<Value> = nodes
         .iter()
@@ -79,10 +34,12 @@ pub fn graph(
 
 fn node_json(node: &NodeRef, labels: &LabelCache, profiles: &HashMap<&str, &Profile>) -> Value {
     let staff = match node.kind {
-        NodeKind::Staff => labels
-            .get(&node.address)
-            .and_then(|info| info.label("crew.staff"))
-            .filter(|s| !s.is_empty()),
+        NodeKind::Staff => labels.staff(&node.address),
+        // 根节点有终端名就按名字显示；没有名字（前台 `crew run` 的终端，hc 不能改名）时靠
+        // `crew.staff` label 认出员工（PLAN §4.8）。
+        NodeKind::Root if str_field(&node.terminal, "name").is_none() => {
+            labels.staff(&node.address)
+        }
         NodeKind::Root => None,
     };
     let profile = staff.and_then(|s| profiles.get(s).copied());

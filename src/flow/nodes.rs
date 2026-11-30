@@ -35,6 +35,17 @@ pub struct NodeRef {
     pub terminal: Value,
 }
 
+impl NodeRef {
+    /// 要看 `crew.staff` label 才能显示员工名的节点：员工节点，和没有终端名的根节点
+    /// （前台 `crew run` 在当前终端打 label，hc 不能改终端名，所以 `name` 是空的）。
+    pub fn wants_staff(&self) -> bool {
+        match self.kind {
+            NodeKind::Staff => true,
+            NodeKind::Root => str_field(&self.terminal, "name").is_none(),
+        }
+    }
+}
+
 /// 把 `instances::with_tree` 的结果展平成节点：按树的顺序，每组先放组头（有地址时），
 /// 再按先序放员工。父子关系、组头、`present`、断环都沿用 `instances::tree`，这里不重算。
 pub fn node_set(instances: &Value) -> Vec<NodeRef> {

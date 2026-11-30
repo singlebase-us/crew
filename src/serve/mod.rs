@@ -311,7 +311,7 @@ impl Server {
                 let findings = lint::check(&self.home)?;
                 Reply::json(&serde_json::to_value(findings).map_err(view::json_error)?)
             }
-            (Get, "/api/instances") => Reply::json(&instances::list()?),
+            (Get, "/api/instances") => Reply::json(&self.instances()?),
             (Get, "/api/meta") => Reply::json(&self.meta()),
             // 设置页只读：`config::view` 负责把 env / headers 的值打码成键名（PLAN §4.6）。
             (Get, "/api/config") => Reply::json(
@@ -348,6 +348,13 @@ impl Server {
         }
     }
 
+    /// `/api/instances`：`hc ls` 的两次调用 + 没有终端名的终端补 `staff`（前台 `crew run`），
+    /// label 缓存与协作图共用（PLAN §4.8）。
+    fn instances(&self) -> Result<Value> {
+        let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
+        instances::list(&mut labels)
+    }
+
     /// `/api/flow/graph`：与 `instances::list()` 相同的两次 `hc ls`（`--all` 的结果同时给
     /// `others` 用，不再多调一次），按需 `hc get` 补齐 label，再交给 `flow::graph`。
     fn flow_graph(&self) -> Result<Value> {
@@ -359,7 +366,13 @@ impl Server {
             .filter_map(|(_, p)| p.ok())
             .collect();
         let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
-        labels.fill(&flow::node_set(&tree), hc::get_terminal);
+        let nodes = flow::node_set(&tree);
+        let wanted: Vec<&str> = nodes
+            .iter()
+            .filter(|n| n.wants_staff())
+            .map(|n| n.address.as_str())
+            .collect();
+        labels.fill(wanted, hc::get_terminal);
         Ok(flow::graph(&tree, all.as_ref(), &mut labels, &profiles))
     }
 

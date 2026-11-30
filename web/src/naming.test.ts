@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { instanceSuffix, shownInstance, shownName, spokenName, staffOfInstanceName } from "./naming.ts";
+import { instanceSuffix, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
 
 test("shownName leads with the title and keeps the instance suffix", () => {
   const shown = shownName({ title: "高级前端工程师", staff: "senior-fe", instance: "senior-fe-term-view" });
@@ -57,4 +57,59 @@ test("shownInstance resolves the title through the instance name", () => {
   assert.deepEqual(shownInstance("fe-dev-crew", names, titles), { main: "fe-dev", suffix: "crew", titled: false });
   assert.deepEqual(shownInstance("scratch", names, titles), { main: "scratch", suffix: "", titled: false });
   assert.deepEqual(shownInstance(null, names, titles), { main: null, suffix: "", titled: false });
+});
+
+test("shownTerminal uses the crew.staff label when the terminal has no name", () => {
+  // 前台 `crew run fe-dev` 跑在 Commander 的终端里：hc 不能改终端名，只有 label。
+  const titles = new Map([["fe-dev", "前端工程师"]]);
+  assert.deepEqual(shownTerminal({ instance: null, staff: "fe-dev" }, ["fe-dev"], titles), {
+    main: "前端工程师",
+    suffix: "",
+    titled: true,
+  });
+});
+
+test("shownTerminal falls back to the staff name when the profile has no title", () => {
+  const titles = new Map([["fe-dev", ""]]);
+  assert.deepEqual(shownTerminal({ instance: null, staff: "fe-dev" }, ["fe-dev"], titles), {
+    main: "fe-dev",
+    suffix: "",
+    titled: false,
+  });
+});
+
+test("shownTerminal keeps the terminal name when the label is missing", () => {
+  // 终端有名字、也没有 label：照旧按实例名推员工。
+  const titles = new Map([["senior-fe", "高级前端工程师"]]);
+  assert.deepEqual(shownTerminal({ instance: "senior-fe-term-view", staff: null }, ["senior-fe"], titles), {
+    main: "高级前端工程师",
+    suffix: "term-view",
+    titled: true,
+  });
+  // 既没有名字也没有 label：什么都不知道。
+  assert.deepEqual(shownTerminal({ instance: null, staff: null }, ["senior-fe"], titles), {
+    main: null,
+    suffix: "",
+    titled: false,
+  });
+});
+
+test("shownNote puts the staff name after the title when the terminal has no name", () => {
+  const titles = new Map([["fe-dev", "前端工程师"]]);
+  const names = { instance: null, staff: "fe-dev" };
+  const shown = shownTerminal(names, ["fe-dev"], titles);
+  assert.equal(shownNote(shown, names), "fe-dev");
+});
+
+test("shownNote keeps the instance suffix when there is one", () => {
+  const titles = new Map([["senior-fe", "高级前端工程师"]]);
+  const names = { instance: "senior-fe-term-view", staff: "senior-fe" };
+  assert.equal(shownNote(shownTerminal(names, ["senior-fe"], titles), names), "term-view");
+});
+
+test("shownNote does not repeat the staff name when it is the main name", () => {
+  const titles = new Map([["fe-dev", ""]]);
+  const names = { instance: null, staff: "fe-dev" };
+  assert.equal(shownNote(shownTerminal(names, ["fe-dev"], titles), names), "");
+  assert.equal(shownNote(shownTerminal({ instance: null, staff: null }, [], titles), { instance: null, staff: null }), "");
 });

@@ -373,10 +373,52 @@ fn instances_tree_groups_by_parent() {
                 {"address": "t10", "children": [{"address": "t11", "children": []}]},
                 {"address": "t12", "children": []}
              ]},
-            {"parent": {"address": "t99", "name": null, "agent": null, "status": null, "state": null, "where": null, "present": false},
+            {"parent": {"address": "t99", "name": null, "staff": null, "agent": null, "status": null, "state": null, "where": null, "present": false},
              "children": [{"address": "t13", "children": []}]}
         ])
     );
+}
+
+#[test]
+fn nameless_terminals_get_their_staff_from_hc_get() {
+    // 前台 `crew run fe-dev` 跑在 Commander 的终端（t1）里：两个都没有终端名，只有 `crew.staff`。
+    let mut sb = sandbox();
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"hidden_finished":0,"terminals":[{"address":"t20","parent":"t1","state":"live"},{"address":"t21","name":"fe-dev-x","parent":"t1","state":"live"}]}"#,
+    );
+    sb.set_env(
+        "FAKE_HC_LS_ALL_REPLY",
+        r#"{"hidden_finished":0,"terminals":[{"address":"t1","agent":"zsh","state":"live"}]}"#,
+    );
+    let get = sb.root().join("hc-get");
+    std::fs::create_dir_all(&get).unwrap();
+    std::fs::write(
+        get.join("t20.json"),
+        r#"{"address":"t20","labels":{"crew":"1","crew.staff":"fe-dev"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        get.join("t1.json"),
+        r#"{"address":"t1","labels":{"crew":"1","crew.staff":"architect"}}"#,
+    )
+    .unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", get);
+    let serve = Serve::start(&sb);
+
+    let api = serve.get_json("/api/instances");
+    assert_eq!(api["terminals"][0]["staff"], "fe-dev", "{api}");
+    assert_eq!(api["tree"][0]["parent"]["staff"], "architect", "{api}");
+    // 有名字的 t21 不问 hc get。
+    let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
+    assert!(!log.contains("get\0t21"), "{log}");
+    assert!(log.contains("get\0t20\0--json\0"), "{log}");
+    assert!(log.contains("get\0t1\0--json\0"), "{log}");
+
+    // 第二次请求：label 已缓存，不再问。
+    serve.get_json("/api/instances");
+    let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
+    assert_eq!(log.matches("get\0t20\0--json\0").count(), 1, "{log}");
 }
 
 #[test]

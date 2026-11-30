@@ -28,14 +28,17 @@ import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
-import { shownInstance, spokenName, staffOfInstanceName } from "../naming";
+import { shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
 import { useToast } from "./Toast";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
 
-/** 实例名默认是 `<员工>-<项目>`；取能匹配上的最长员工名。 */
-function staffOfInstance(terminal: HcTerminal, staffNames: string[]): string | null {
-  return staffOfInstanceName(terminal.name, staffNames);
+/**
+ * 这一行属于哪个员工：终端上没有名字时服务端用 `crew.staff` label 补了 `staff`
+ * （前台 `crew run`，PLAN §4.8）；否则按实例名 `<员工>-<项目>` 推。
+ */
+function staffOfInstance(terminal: { name?: string | null; staff?: string | null }, staffNames: string[]): string | null {
+  return terminal.staff ?? staffOfInstanceName(terminal.name, staffNames);
 }
 
 export interface InstancesProps {
@@ -231,17 +234,21 @@ export function InstancesPane({
     </button>
   );
 
-  // 给人看的名字：title + 实例后缀；没有 title 就是实例名。地址只进悬浮提示。
+  // 给人看的名字：title + 实例后缀；没有 title 就是员工名、实例名。地址只进悬浮提示。
+  const shownOf = (terminal: { name?: string | null; staff?: string | null }) =>
+    shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles);
   const spokenOf = (terminal: HcTerminal): string =>
-    spokenName(shownInstance(terminal.name, staffNames, staffTitles)) ?? terminal.name ?? t("(unnamed)");
+    spokenName(shownOf(terminal)) ?? t("(unnamed)");
   const nameCell = (terminal: HcTerminal) => {
-    const shown = shownInstance(terminal.name, staffNames, staffTitles);
+    const names = { instance: terminal.name, staff: terminal.staff };
+    const shown = shownOf(terminal);
+    const note = shownNote(shown, names);
     const content = !shown.titled ? (
-      <span className="mono">{terminal.name ?? t("(unnamed)")}</span>
+      <span className="mono">{shown.main ?? t("(unnamed)")}</span>
     ) : (
       <>
         {shown.main}
-        {shown.suffix !== "" ? <span className="faint">{` ${shown.suffix}`}</span> : null}
+        {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
       </>
     );
     return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : (
@@ -249,7 +256,7 @@ export function InstancesPane({
     );
   };
   const tip = (terminal: HcTerminal) =>
-    [terminal.name, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+    [terminal.name, terminal.staff, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
   // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
   // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
   const statusIcon = (raw: string | null | undefined) => {
@@ -365,16 +372,27 @@ export function InstancesPane({
     const gone = parent !== null && parent.present === false;
     // 上级（通常是 Commander 的终端）也能开；已经不在的不可点。
     const openable = parent !== null && !gone;
-    const parentName = parent?.name ?? t("(unnamed)");
+    const shown = parent === null ? null : shownOf(parent);
+    const parentName = (shown === null ? null : spokenName(shown)) ?? t("(unnamed)");
     const owner = parent === null ? null : staffOfInstance(parent, staffNames);
     const gk = groupKey(parent);
     const kids = orderedChildren(gk, group.children);
     /** 结束组头会连带结束它下面所有实例（hc 的 `die_with_parent`）。 */
     const ended =
       parent === null ? [] : [parent.address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
-    const content = parent ? (
+    // 组头是根终端（通常是 Commander）：有终端名就照旧显示；没有名字时（前台 `crew run` 的
+    // 终端）以 title 为主名、员工名跟在后面（DESIGN 第 24 条）。
+    const note = shown === null ? "" : shownNote(shown, { instance: parent?.name, staff: parent?.staff });
+    const content = parent && shown ? (
       <>
-        {parent.name ? <span className="mono">{parent.name}</span> : <span>{t("(unnamed)")}</span>}
+        {shown.titled ? (
+          <>
+            {shown.main}
+            {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
+          </>
+        ) : (
+          <span className="mono">{shown.main ?? t("(unnamed)")}</span>
+        )}
         {parent.agent ? <span className="faint">{` ${parent.agent}`}</span> : null}
         {parent.where ? <span className="faint">{` · ${parent.where}`}</span> : null}
       </>
