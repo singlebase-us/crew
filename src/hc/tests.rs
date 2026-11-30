@@ -515,3 +515,57 @@ fn belongs_to_compares_crew_home_then_staff_dir() {
         "看不出归属"
     );
 }
+
+fn logged_calls(log: &Path) -> Vec<Vec<String>> {
+    let bytes = std::fs::read(log).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    let mut calls = vec![Vec::new()];
+    for token in text.split('\0').filter(|token| !token.is_empty()) {
+        if token == "__CALL__" {
+            calls.push(Vec::new());
+        } else {
+            calls.last_mut().unwrap().push(token.to_owned());
+        }
+    }
+    calls.pop();
+    calls
+}
+
+#[test]
+fn kill_argv_is_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    super::kill::kill_with(&fake_hc(), "t7", &[("FAKE_HC_LOG", log.to_str().unwrap())]).unwrap();
+    assert_eq!(logged_calls(&log), [["kill", "t7", "--json"]]);
+}
+
+#[test]
+fn kill_maps_the_hc_json_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let not_found =
+        r#"{"kind":"not_found","message":"no terminal \"t404\"","hint":"see `hc ls --all`"}"#;
+    let err = super::kill::kill_with(
+        &fake_hc(),
+        "t404",
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_KILL_ERROR", not_found),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::NotFound);
+    assert_eq!(err.hint(), "see `hc ls --all`");
+
+    let err = super::kill::kill_with(
+        &fake_hc(),
+        "t7",
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_EXIT", "3"),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::External);
+    assert_eq!(err.message(), "hc kill t7 failed: fake-hc: forced exit 3");
+}

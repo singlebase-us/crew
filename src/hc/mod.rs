@@ -1,12 +1,13 @@
 //! herdr-core 客户端：唯一调用 `hc` 的地方。
 //!
-//! 只负责拼 `hc run` / `hc ls` 的参数、`hc connect` 的请求，执行、解析 JSON，以及把失败映射成
+//! 只负责拼 `hc run` / `hc ls` / `hc kill` 等的参数、`hc connect` 的请求，执行、解析 JSON，以及把失败映射成
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
 
 mod caller;
 mod connect;
 pub mod instances;
 mod invoke;
+mod kill;
 mod read;
 mod stream;
 
@@ -219,6 +220,12 @@ pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
 /// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。
 pub fn set_labels(address: &str, labels: &[(&str, &str)]) -> Result<()> {
     set_labels_with(&program(), address, labels, &[])
+}
+
+/// 结束一个终端（网页右键「退出」，DESIGN 第 12 条）：`hc kill <addr> --json`。
+/// 只管调用与错误映射；哪些终端允许结束由 [`instances::stop`] 判断。
+pub fn kill(address: &str) -> Result<()> {
+    kill::kill_with(&program(), address, &[])
 }
 
 /// 终端的只读画面快照（DESIGN 第 12 条 M0）：`hc read <addr> --json`。

@@ -17,6 +17,9 @@
 //! - `read <addr> --json`（M0，PLAN §4.23）：输出 `FAKE_HC_READ_REPLY`，默认
 //!   `{"complete":true,"how":"screen","text":"$ fake screen\r\n"}`；设置了 `FAKE_HC_READ_ERROR`
 //!   时像真实 hc 一样把 `{"error":{…}}` 打到 **stdout** 并 exit 3。
+//! - `kill <addr> --json`（网页「退出」，PLAN §4.23 第 16 项）：输出
+//!   `{"address":"<addr>","state":"finished","reason":"killed"}`；设置了 `FAKE_HC_KILL_ERROR`
+//!   时同 `read`，把 `{"error":{…}}` 打到 stdout 并 exit 3。
 //! - `connect` 的 framed 模式：hello 带 `params.framed=true` 后，之后只按
 //!   `[channel u32 LE][kind u8][len u32 LE][payload]` 读帧；`terminal.attach` 回控制帧
 //!   `{"id":1,"result":{"channel":1,"terminal":{"cols":<c>,"rows":<r>}}}`（尺寸照请求的
@@ -108,6 +111,15 @@ fn main() {
                     })
                     .to_string()
                 })
+        }
+        Some("kill") => {
+            if let Some(error) = non_empty("FAKE_HC_KILL_ERROR") {
+                println!("{{\"error\":{}}}", error.to_string_lossy());
+                std::process::exit(3);
+            }
+            let addr = args.get(1).map(String::as_str).unwrap_or("");
+            serde_json::json!({"address": addr, "state": "finished", "reason": "killed"})
+                .to_string()
         }
         _ => "{}".to_owned(),
     };

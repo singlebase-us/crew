@@ -557,3 +557,174 @@ impl Ws {
         self.stream.get_mut().read_exact(buf).expect("读 WS 帧");
     }
 }
+
+// —— 右键「退出」：POST /api/terminals/<addr>/kill（PLAN §4.23 第 16 项）——
+
+/// 左栏里的一组：Commander 终端 t1（不是 crew 实例）下挂员工实例 t2；远端实例 wsl/t5 的父 t9 不在左栏。
+const CREW_LS: &str = r#"{"terminals":[{"address":"t2","name":"fe-dev-repo","parent":"t1","labels":{"crew":"1"}},{"address":"wsl/t5","name":"far","parent":"t9"}]}"#;
+/// `hc ls --all`：多了用户自己的 zsh t3（不是实例，也不是谁的父）。
+const ALL_LS: &str = r#"{"terminals":[{"address":"t1","name":"commander"},{"address":"t2","name":"fe-dev-repo","parent":"t1"},{"address":"t3","name":"zsh"},{"address":"t9","name":"far-parent"}]}"#;
+
+fn kill_sandbox() -> Sandbox {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_LS_LABEL_REPLY", CREW_LS);
+    sb.set_env("FAKE_HC_LS_ALL_REPLY", ALL_LS);
+    sb
+}
+
+/// 浏览器 `fetch(…, {method: "POST", headers: {"X-Crew-Request": "1"}})`：同源、没有请求体。
+fn kill(serve: &Serve, address: &str) -> common::serve::Response {
+    let (host, token) = (serve.host(), serve.token.clone());
+    let origin = format!("http://{host}");
+    serve.request(
+        "POST",
+        &format!("/api/terminals/{address}/kill"),
+        &[
+            ("Host", &host),
+            ("X-Crew-Token", &token),
+            ("Origin", &origin),
+            ("X-Crew-Request", "1"),
+            ("Content-Length", "0"),
+        ],
+    )
+}
+
+fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
+    let bytes = std::fs::read(sb.hc_log()).unwrap_or_default();
+    let mut calls = vec![Vec::new()];
+    for token in String::from_utf8_lossy(&bytes).split('\0') {
+        match token {
+            "" => {}
+            "__CALL__" => calls.push(Vec::new()),
+            _ => calls.last_mut().unwrap().push(token.to_owned()),
+        }
+    }
+    calls.pop();
+    calls
+}
+
+const CREW_CALL: [&str; 4] = ["ls", "--json", "--label", "crew=1"];
+const ALL_CALL: [&str; 3] = ["ls", "--json", "--all"];
+
+#[test]
+fn kill_ends_a_staff_instance_with_hc_kill() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = kill(&serve, "t2");
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(res.json(), serde_json::json!({"address": "t2"}));
+    assert_eq!(
+        hc_calls(&sb),
+        [CREW_CALL.to_vec(), vec!["kill", "t2", "--json"]]
+    );
+}
+
+#[test]
+fn kill_ends_the_parent_terminal_of_a_group() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = kill(&serve, "t1");
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(res.json(), serde_json::json!({"address": "t1"}));
+    assert_eq!(
+        hc_calls(&sb),
+        [CREW_CALL.to_vec(), vec!["kill", "t1", "--json"]]
+    );
+}
+
+#[test]
+fn kill_refuses_a_terminal_the_page_does_not_list() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    // t3：用户自己的 zsh；t9：只是远端实例的父，左栏不列它。
+    for address in ["t3", "t9"] {
+        let res = kill(&serve, address);
+        res.assert_rejected(409);
+        let body = res.json();
+        assert!(body["error"].as_str().unwrap().contains(address), "{body}");
+        assert!(body["hint"].as_str().unwrap().contains("hc kill"), "{body}");
+    }
+    assert_eq!(
+        hc_calls(&sb),
+        [
+            CREW_CALL.to_vec(),
+            ALL_CALL.to_vec(),
+            CREW_CALL.to_vec(),
+            ALL_CALL.to_vec()
+        ],
+        "拒绝时不调 hc kill"
+    );
+}
+
+#[test]
+fn kill_refuses_a_remote_address_without_calling_hc() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = kill(&serve, "wsl/t5");
+    res.assert_rejected(409);
+    assert!(!sb.hc_log().exists(), "远端地址不查 hc、更不 kill");
+}
+
+#[test]
+fn kill_unknown_address_is_404_with_hint() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = kill(&serve, "t404");
+    res.assert_rejected(404);
+    assert!(res.body.contains("t404"), "{}", res.body);
+    assert_eq!(hc_calls(&sb), [CREW_CALL.to_vec(), ALL_CALL.to_vec()]);
+}
+
+#[test]
+fn kill_needs_x_crew_request_and_same_origin() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let (host, token) = (serve.host(), serve.token.clone());
+    let origin = format!("http://{host}");
+    let no_marker = serve.request(
+        "POST",
+        "/api/terminals/t2/kill",
+        &[
+            ("Host", &host),
+            ("X-Crew-Token", &token),
+            ("Origin", &origin),
+            ("Content-Length", "0"),
+        ],
+    );
+    no_marker.assert_rejected(403);
+    assert!(
+        no_marker.body.contains("X-Crew-Request"),
+        "{}",
+        no_marker.body
+    );
+    let cross = serve.request(
+        "POST",
+        "/api/terminals/t2/kill",
+        &[
+            ("Host", &host),
+            ("X-Crew-Token", &token),
+            ("Origin", "http://evil.example"),
+            ("X-Crew-Request", "1"),
+            ("Content-Length", "0"),
+        ],
+    );
+    cross.assert_rejected(403);
+    let get = serve.get("/api/terminals/t2/kill");
+    get.assert_rejected(405);
+    assert!(!sb.hc_log().exists(), "被拒的请求不调 hc");
+}
+
+#[test]
+fn kill_maps_an_hc_failure_to_502() {
+    let mut sb = kill_sandbox();
+    sb.set_env("FAKE_HC_EXIT", "3");
+    sb.set_env("FAKE_HC_EXIT_ON", "kill");
+    let serve = Serve::start(&sb);
+    let res = kill(&serve, "t2");
+    res.assert_rejected(502);
+    assert!(res.body.contains("hc kill t2 failed"), "{}", res.body);
+    assert_eq!(
+        hc_calls(&sb),
+        [CREW_CALL.to_vec(), vec!["kill", "t2", "--json"]]
+    );
+}

@@ -23,6 +23,7 @@ pub(super) fn screen_with(program: &Path, address: &str, envs: &[(&str, &str)]) 
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         return Err(failed(
+            "read",
             address,
             &stdout,
             &String::from_utf8_lossy(&output.stderr),
@@ -37,10 +38,11 @@ pub(super) fn screen_with(program: &Path, address: &str, envs: &[(&str, &str)]) 
     })
 }
 
-/// hc 把错误也写成 JSON 打到 **stdout**（实测 `hc read t999999 --json` → exit 3 +
-/// `{"error":{"hint":"…","kind":"not_found","message":…}}`）。取里面的 `message` / `hint`，
-/// `kind` 是 `not_found` 时映射成 404，别把「地址不存在」当成 502。
-fn failed(address: &str, stdout: &str, stderr: &str) -> Error {
+/// hc 把错误也写成 JSON 打到 **stdout**（实测 `hc read t999999 --json`、`hc kill t99999 --json`
+/// → exit 3 + `{"error":{"hint":"…","kind":"not_found","message":…}}`）。取里面的 `message` /
+/// `hint`，`kind` 是 `not_found` 时映射成 404，别把「地址不存在」当成 502。`verb` 是 hc 子命令名，
+/// 只进错误信息。
+pub(super) fn failed(verb: &str, address: &str, stdout: &str, stderr: &str) -> Error {
     let error = parse_last_json_line(stdout)
         .ok()
         .and_then(|value| value.get("error").cloned());
@@ -61,8 +63,8 @@ fn failed(address: &str, stdout: &str, stderr: &str) -> Error {
         return Error::not_found(message, hint);
     }
     let message = match message {
-        Some(message) => format!("hc read {address} failed: {message}"),
-        None => format!("hc read {address} failed{}", last_line_detail(stderr)),
+        Some(message) => format!("hc {verb} {address} failed: {message}"),
+        None => format!("hc {verb} {address} failed{}", last_line_detail(stderr)),
     };
     Error::external(message, hint)
 }
@@ -82,7 +84,7 @@ mod tests {
     #[test]
     fn json_error_on_stdout_maps_not_found_to_404() {
         let stdout = r#"{"error":{"hint":"see `hc ls --all`","kind":"not_found","message":"no terminal \"t999999\""}}"#;
-        let error = failed("t999999", stdout, "");
+        let error = failed("read", "t999999", stdout, "");
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(error.hint(), "see `hc ls --all`");
         assert!(error.message().contains("t999999"));
@@ -92,16 +94,19 @@ mod tests {
     fn other_hc_errors_stay_external_with_their_hint() {
         let stdout =
             r#"{"error":{"hint":"retry later","kind":"busy","message":"the terminal is busy"}}"#;
-        let error = failed("t1", stdout, "");
+        let error = failed("read", "t1", stdout, "");
         assert_eq!(error.kind(), ErrorKind::External);
         assert_eq!(error.hint(), "retry later");
     }
 
     #[test]
     fn no_json_error_falls_back_to_stderr_and_a_default_hint() {
-        let error = failed("t1", "", "hc: core is not running\n");
+        let error = failed("kill", "t1", "", "hc: core is not running\n");
         assert_eq!(error.kind(), ErrorKind::External);
-        assert!(error.message().contains("core is not running"));
+        assert_eq!(
+            error.message(),
+            "hc kill t1 failed: hc: core is not running"
+        );
         assert!(error.hint().contains("t1"));
     }
 }

@@ -3,7 +3,7 @@
 //! hc 只给出每个终端的 `parent` 地址；这里把 crew 实例按父子关系组装成树，
 //! 父不是 crew 实例时按父终端分组。组装是纯函数，hc 调用都在 `crate::hc`。
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::hc;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -29,6 +29,53 @@ pub fn with_tree(mut crew: Value, all: Option<&Value>) -> Value {
         map.insert("tree".to_owned(), tree);
     }
     crew
+}
+
+/// 网页右键「退出」（DESIGN 第 12 条）：只结束网页左栏列得出的本机终端——crew 实例
+/// （`hc ls --label crew=1` 里的本机终端），或某个这样的实例的 `parent`（组头，通常是 Commander）。
+/// 别的终端（用户自己的 shell、没被员工引用的终端）都拒绝，网页不能用来结束任意终端。
+///
+/// 判断用的是此刻的 `hc ls`，和左栏同一来源；不在里面时再查 `hc ls --all` 分出「没有这个终端」
+/// （404）和「有但不归网页管」（409）。结束组头时 hc 会连带结束以它为 parent 的实例
+/// （`hc run` 默认 `die_with_parent`），这是 hc 的语义，这里不拦（PLAN §4.23 第 16 项）。
+pub fn stop(address: &str) -> Result<()> {
+    if hc::is_remote_address(address) {
+        return Err(Error::refused(
+            format!("terminal {address} is on another machine"),
+            "end it from the crew serve of that machine; this page only ends terminals on this machine",
+        ));
+    }
+    let crew = hc::list_crew_instances()?;
+    if !stoppable(&crew, address) {
+        let all = hc::list_all_terminals()?;
+        let known = terminals(&all)
+            .iter()
+            .any(|t| str_field(t, "address") == Some(address));
+        if !known {
+            return Err(Error::not_found(
+                format!("hc has no terminal {address}"),
+                "reload the page; the instance list shows the addresses that can be ended",
+            ));
+        }
+        return Err(Error::refused(
+            format!(
+                "terminal {address} is neither a staff instance nor the parent of one, so the page will not end it"
+            ),
+            "only the instances and group headers listed under On duty can be ended here; end other terminals with hc kill",
+        ));
+    }
+    eprintln!("crew: ending terminal {address} (hc kill, requested from the page)");
+    hc::kill(address)
+}
+
+/// `address` 是不是左栏里的一行：本机 crew 实例，或本机 crew 实例的 `parent`。
+pub fn stoppable(crew: &Value, address: &str) -> bool {
+    terminals(crew)
+        .iter()
+        .filter(|t| !str_field(t, "address").is_some_and(hc::is_remote_address))
+        .any(|t| {
+            str_field(t, "address") == Some(address) || str_field(t, "parent") == Some(address)
+        })
 }
 
 fn terminals(value: &Value) -> &[Value] {
@@ -183,6 +230,31 @@ mod tests {
 
     fn leaf(address: &str) -> Value {
         json!({ "address": address, "children": [] })
+    }
+
+    #[test]
+    fn stoppable_matches_the_rows_the_page_lists() {
+        // t1 是组头（本机实例 t2 的父），t9 只是远端实例的父：左栏不列它，也就不能结束。
+        let crew = ls(vec![
+            t("t2", Some("t1")),
+            t("t3", Some("t2")),
+            t("t4", None),
+            t("wsl/t5", Some("t9")),
+        ]);
+        for listed in ["t1", "t2", "t3", "t4"] {
+            assert!(stoppable(&crew, listed), "{listed} 在左栏里");
+        }
+        for unlisted in ["t9", "wsl/t5", "t7", "", "t"] {
+            assert!(!stoppable(&crew, unlisted), "{unlisted} 不在左栏里");
+        }
+        let listed = with_tree(crew.clone(), None);
+        let groups: Vec<&str> = listed["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|g| g["parent"]["address"].as_str())
+            .collect();
+        assert_eq!(groups, ["t1"], "组头和左栏一致");
     }
 
     #[test]
