@@ -14,7 +14,7 @@ import { useAsync } from "../hooks";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { FailureText } from "../widgets/Failure";
-import { useDirty } from "../widgets/dirty";
+import { useDirty } from "../widgets/useDirty";
 import { formFromDetail, profileEditBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
 import { titleMissing } from "../widgets/staffTitle";
 

@@ -2,8 +2,8 @@
 //
 // 四个标签：档案（`widgets/DocPane`）、记忆与日志（直接调 `/api/*`）、高级（编辑 profile.toml）。
 // 档案编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
-// 也不要求放弃未保存的修改。未保存检查只在切员工、删除员工、关页面时做
-// （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
+// 也不要求放弃未保存的修改。未保存检查只在切员工、删除员工、切页面时做
+// （`widgets/dirty` 的 confirmDiscard，弹应用内确认框）；关窗口不拦（用户 2026-11-30：不要浏览器原生框）。
 
 import type { Deferred } from "../api/client";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";

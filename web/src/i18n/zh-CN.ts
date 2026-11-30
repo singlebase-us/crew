@@ -67,6 +67,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "− latest version on disk, + your changes, {n} different lines": "− 磁盘上的最新版本　+ 你的修改　共 {n} 行不同",
   "View diff": "查看差异",
   "Unsaved": "未保存",
+  "Unsaved changes": "未保存的修改",
   "Unsaved changes in {labels}. Discard them?": "{labels} 有未保存的修改，确定放弃吗？",
   "Discard my changes": "放弃我的修改",
   "Cancel (keep editing)": "取消（继续编辑）",

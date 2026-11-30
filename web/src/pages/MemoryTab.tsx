@@ -13,7 +13,7 @@ import { useAsync } from "../hooks";
 import { useT, type TFn } from "../i18n/I18nProvider";
 import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
-import { useDirty } from "../widgets/dirty";
+import { useDirty } from "../widgets/useDirty";
 import { FailureText } from "../widgets/Failure";
 import {
   addProblem,
