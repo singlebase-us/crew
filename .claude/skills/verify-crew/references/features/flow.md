@@ -44,6 +44,7 @@ Preconditions:
 - **空状态。** 同样把 `/api/flow/graph` 换成 `{generated_ms, nodes: [], others: []}` → `.flow-graph` 文本「没有在岗的 crew 实例。…」，`#flow-others` 的 `textContent`「没有挂在节点下的其他终端。」（收起时 `hidden`）。
 - **停靠栏。** 打开后 `.flow-dock .dock-toggle` 的 `aria-expanded` 是 `"false"`、`#flow-others` 带 `hidden`；`crew-verify web click --selector '.flow-dock .dock-toggle'` → 展开、`#flow-others` 不再 `hidden`、`localStorage["crew.flow.dock.open"]` 是 `"1"`；`web open` 整页导航后仍展开。用完再点一次 `.dock-toggle` 收起。
 - **全屏。** `crew-verify web click --selector '#flow-fullscreen'` → `document.fullscreenElement` 仍为 `null`、`#flow` 类含 `full`、`.flow-rf` 高度接近视口、`header` 被盖住；`crew-verify web press --key Escape` → 类回到 `body`，焦点仍在 `#flow-fullscreen`（点击后焦点没动过）。键盘：聚焦 `#flow-layout` 最后一个按钮后 Tab 落在 `#flow-fullscreen`。
+- **署名角标。** 画布右下角没有 xyflow 的「React Flow」链接（用户 2026-11-30 要求隐藏）：`crew-verify web eval --js '(()=>[document.querySelectorAll(".react-flow__attribution").length, document.querySelector("#flow").textContent.includes("React Flow")])()'` → `[0, false]`；全屏下再查一次同上。许可证说明仍在 `web/LICENSES.txt`（`make web` 生成，`grep -c xyflow web/LICENSES.txt` 不为 0），隐藏角标不影响 MIT 要求。
 - **轮询。** 包一层 `window.fetch` 计数：可见时 7 秒内 `/api/flow/graph` ≥ 2 次；`Object.defineProperty(document, "visibilityState", {get: () => "hidden"})` 并派发 `visibilitychange` 后 7 秒内 0 次；离开 `#flow`（点左栏员工）后 0 次。
 - **证据。** `web shot --out flow/tree-dark.png`、`flow/stages-dark.png`、`flow/tree-light.png`、`flow/node-to-staff.png`、`flow/error.png`、`flow/empty.png`、`flow/dock-open.png`、`flow/fullscreen.png`。console 证据单独起一个 run，只做「打开 → 切布局 → 点节点」后 `web console` 应为空。
 
