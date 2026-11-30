@@ -4,6 +4,7 @@ use clap::Args;
 use crew::infra::home::CrewHome;
 use crew::launch::revive::{self, Options, Status};
 use crew::launch::run::Environment;
+use crew::view::table::Table;
 
 #[derive(Args)]
 pub struct ReviveArgs {
@@ -51,20 +52,21 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
             println!("{}", line.join(" "));
         }
     } else {
+        let mut table = Table::new();
         for e in &report.entries {
-            println!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                e.address,
-                e.instance,
-                e.staff,
-                e.agent.unwrap_or("-"),
-                status_name(e.status),
-                e.cwd
-            );
+            table.push([
+                e.address.clone(),
+                e.instance.clone(),
+                e.staff.clone(),
+                e.agent.unwrap_or("-").to_owned(),
+                status_name(e.status).to_owned(),
+                e.cwd.clone(),
+            ]);
             if let Some(new) = &e.new_address {
                 eprintln!("crew: {} is back on duty: new address {new}", e.instance);
             }
         }
+        print!("{}", table.render());
         if report.entries.is_empty() {
             eprintln!("crew: no staff to revive (hc has none stopped by a restart)");
         } else if !opts.acts() {

@@ -40,6 +40,24 @@ fn lists_three_agents() {
             out.stdout
         );
     }
+    // 列数固定，同一个字段在三行里从同一列开始（这里全是 ASCII，比字节位置就够）。
+    for field in [
+        "system_prompt=",
+        "fixed_skills=",
+        "runtime_changes=",
+        "memory_tool=",
+        "found=",
+    ] {
+        let at: Vec<usize> = lines
+            .iter()
+            .map(|line| line.find(field).expect(field))
+            .collect();
+        assert!(
+            at.windows(2).all(|pair| pair[0] == pair[1]),
+            "{field} 没对齐：\n{}",
+            out.stdout
+        );
+    }
 }
 
 #[test]

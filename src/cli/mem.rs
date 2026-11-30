@@ -10,6 +10,7 @@ use crew::memory::log::{Actor, Applied, Log};
 use crew::memory::search::{self as memsearch, Hit, Status};
 use crew::memory::similar::Candidate;
 use crew::memory::{self, AddOutcome, Edit, Entry, Memory, NewEntry};
+use crew::view::table::Table;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -287,11 +288,15 @@ fn show(home: &CrewHome, staff: &StaffName, ids: &[String], json: bool) -> crew:
         if i > 0 {
             println!();
         }
-        println!(
-            "{}\t{}",
-            entry.id,
-            entry.title.as_deref().unwrap_or("(no title)")
-        );
+        let mut table = Table::new();
+        table.push([
+            entry.id.clone(),
+            entry
+                .title
+                .clone()
+                .unwrap_or_else(|| "(no title)".to_owned()),
+        ]);
+        print!("{}", table.render());
         println!("  text: {}", entry.text);
         if let Some(project) = &entry.project {
             println!("  project: {project}");
@@ -371,6 +376,7 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
     if json {
         return super::print_json(&crew::view::memory_json(memory, project, all));
     }
+    let mut table = Table::new();
     for e in shown {
         let mut tags = Vec::new();
         if let Some(p) = &e.project {
@@ -385,16 +391,13 @@ fn list(memory: &Memory, project: &Project, all: bool, json: bool) -> crew::Resu
         if all && !injected.contains(&e.id.as_str()) {
             tags.push("not injected here".to_owned());
         }
-        let head = match e.title.as_deref() {
-            Some(title) => format!("{}\t{title}\t{}", e.id, e.text),
-            None => format!("{}\t{}", e.id, e.text),
-        };
-        if tags.is_empty() {
-            println!("{head}");
-        } else {
-            println!("{head}\t({})", tags.join(", "));
+        let mut tail = e.text.clone();
+        if !tags.is_empty() {
+            tail.push_str(&format!("  ({})", tags.join(", ")));
         }
+        table.push([e.id.clone(), e.title.clone().unwrap_or_default(), tail]);
     }
+    print!("{}", table.render());
     Ok(())
 }
 
@@ -402,16 +405,21 @@ fn show_search(hits: &[Hit], json: bool) -> crew::Result<()> {
     if json {
         return super::print_json(&crew::view::memory_search_json(hits));
     }
+    let mut table = Table::new();
     for hit in hits {
-        let head = match hit.entry.title.as_deref() {
-            Some(title) => format!("{}\t{title}\t{}", hit.entry.id, hit.entry.text),
-            None => format!("{}\t{}", hit.entry.id, hit.entry.text),
-        };
-        match hit.status {
-            Status::Active => println!("{head}"),
-            status => println!("{head}\t({})", status.as_str()),
+        let mut tail = hit.entry.text.clone();
+        if let Status::Active = hit.status {
+            // 在用的条目不加标记。
+        } else {
+            tail.push_str(&format!("  ({})", hit.status.as_str()));
         }
+        table.push([
+            hit.entry.id.clone(),
+            hit.entry.title.clone().unwrap_or_default(),
+            tail,
+        ]);
     }
+    print!("{}", table.render());
     Ok(())
 }
 
@@ -426,6 +434,7 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
         log.records.len().saturating_sub(n)
     };
     let records = &log.records[skip..];
+    let mut table = Table::new();
     for r in records {
         let action = serde_json::to_value(r.action).map_err(crew::view::json_error)?;
         let action = action.as_str().unwrap_or("?");
@@ -435,14 +444,21 @@ fn show_log(log: &Log, n: usize, json: bool) -> crew::Result<()> {
             .or(r.before.as_ref())
             .map(|e| e.text.as_str())
             .unwrap_or("");
-        let mut line = format!("{}\t{action}\t{}\t{}\t{text}", r.op, r.id, r.by);
+        let mut tail = text.to_owned();
         if let Some(target) = &r.undo_of {
-            line.push_str(&format!("\t(undo of {target})"));
+            tail.push_str(&format!("  (undo of {target})"));
         }
         if undone.contains(r.op.as_str()) {
-            line.push_str("\t(undone)");
+            tail.push_str("  (undone)");
         }
-        println!("{line}");
+        table.push([
+            r.op.clone(),
+            action.to_owned(),
+            r.id.clone(),
+            r.by.clone(),
+            tail,
+        ]);
     }
+    print!("{}", table.render());
     Ok(())
 }

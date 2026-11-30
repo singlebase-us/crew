@@ -69,7 +69,7 @@ fn add_list_roundtrip() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("{id}\t脚本里用 lsd 别名\t脚本里用 command ls\n")
+        format!("{id}  脚本里用 lsd 别名  脚本里用 command ls\n")
     );
 
     let out = sb.run(&["mem", "fe-dev", "list", "--json"]);
@@ -339,7 +339,7 @@ fn list_filters_by_project_and_expiry() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("0001\t所有项目\n0002\t本仓库\t(project {repo})\n")
+        format!("0001    所有项目\n0002    本仓库  (project {repo})\n")
     );
 
     // worktree 里，写主仓库路径的条目照样注入（Q1）。
@@ -402,7 +402,7 @@ fn undo_last() {
     let undo_op = op_id(&sb.run(&["mem", "fe-dev", "undo"]));
     assert_ne!(undo_op, update_op);
     let out = sb.run(&["mem", "fe-dev", "list"]);
-    assert_eq!(out.stdout, format!("{id}\t测试标题\t原文\n"));
+    assert_eq!(out.stdout, format!("{id}  测试标题  原文\n"));
 
     // 连续 undo 往回退：撤销 add。
     op_id(&sb.run(&["mem", "fe-dev", "undo"]));
@@ -421,7 +421,7 @@ fn undo_last() {
     op_id(&sb.run(&["mem", "fe-dev", "undo", &last_undo]));
     assert_eq!(
         sb.run(&["mem", "fe-dev", "list"]).stdout,
-        format!("{id}\t测试标题\t原文\n")
+        format!("{id}  测试标题  原文\n")
     );
     assert_eq!(memory_log(&sb).lines().count(), 5);
 }
@@ -479,14 +479,14 @@ fn log_json_shape() {
     out.assert_code(0);
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(lines.len(), 3);
-    assert_eq!(lines[0], format!("{add_op}\tadd\t{id}\thuman\t原文"));
+    assert_eq!(lines[0], format!("{add_op}  add     {id}  human  原文"));
     assert_eq!(
         lines[1],
-        format!("{update_op}\tupdate\t{id}\thuman\t改过\t(undone)")
+        format!("{update_op}  update  {id}  human  改过  (undone)")
     );
     assert_eq!(
         lines[2],
-        format!("{undo_op}\tundo\t{id}\thuman\t原文\t(undo of {update_op})")
+        format!("{undo_op}  undo    {id}  human  原文  (undo of {update_op})")
     );
 }
 
@@ -669,19 +669,19 @@ fn search_matches_substring_case_insensitively() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        "0001\tzsh 的 ls 别名成 lsd\n0003\tZsh 的 prompt 配置\n"
+        "0001    zsh 的 ls 别名成 lsd\n0003    Zsh 的 prompt 配置\n"
     );
     assert_eq!(out.stderr, "");
 
     // 只出现在标题里的词也能搜到。
     let out = sb.run(&["mem", "fe-dev", "search", "锁文件"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, "0004\tpnpm 的锁文件\t改依赖前先跑 install\n");
+    assert_eq!(out.stdout, "0004  pnpm 的锁文件  改依赖前先跑 install\n");
 
     // 子串也算命中。
     let out = sb.run(&["mem", "fe-dev", "search", "CARGO"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, "0002\tRust 用 cargo fmt\n");
+    assert_eq!(out.stdout, "0002    Rust 用 cargo fmt\n");
 }
 
 #[test]
@@ -691,7 +691,7 @@ fn search_requires_every_word() {
 
     let out = sb.run(&["mem", "fe-dev", "search", "zsh", "prompt"]);
     out.assert_code(0);
-    assert_eq!(out.stdout, "0003\tZsh 的 prompt 配置\n");
+    assert_eq!(out.stdout, "0003    Zsh 的 prompt 配置\n");
 
     let out = sb.run(&["mem", "fe-dev", "search", "zsh", "cargo"]);
     out.assert_code(0);
@@ -785,7 +785,7 @@ fn search_all_adds_retired_and_undone_entries() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("{}\tls 别名成 lsd\tzsh 的 ls 别名成 lsd\n", ids[0])
+        format!("{}  ls 别名成 lsd  zsh 的 ls 别名成 lsd\n", ids[0])
     );
 
     let out = sb.run(&["mem", "fe-dev", "search", "zsh", "--all"]);
@@ -793,7 +793,7 @@ fn search_all_adds_retired_and_undone_entries() {
     assert_eq!(
         out.stdout,
         format!(
-            "{}\tls 别名成 lsd\tzsh 的 ls 别名成 lsd\n{}\tzsh 旧写法\tzsh 别名的旧写法\t(undone)\n",
+            "{}  ls 别名成 lsd  zsh 的 ls 别名成 lsd\n{}  zsh 旧写法     zsh 别名的旧写法  (undone)\n",
             ids[0], ids[2]
         )
     );
@@ -806,7 +806,7 @@ fn search_all_adds_retired_and_undone_entries() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("{}\t临时记一条\t临时记的一条\t(retired)\n", ids[1])
+        format!("{}  临时记一条  临时记的一条  (retired)\n", ids[1])
     );
 
     let out = sb.run(&["mem", "fe-dev", "search", "临时", "--all", "--json"]);

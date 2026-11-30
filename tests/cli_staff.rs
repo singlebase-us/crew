@@ -37,6 +37,28 @@ fn lists_only_available_in_cwd() {
 }
 
 #[test]
+fn list_aligns_rows_with_mixed_width_titles() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "be-dev",
+        "name = \"be-dev\"\ntitle = \"后端\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    sb.add_staff(
+        "scout",
+        "name = \"scout\"\ntitle = \"情报侦察兵\"\nagent = \"claude\"\nscope = \"global\"\n",
+    );
+
+    let out = sb.run(&["staff"]);
+    out.assert_code(0);
+    // 中文头衔占两列，英文列不能被它挤歪；末列不补空格。
+    assert_eq!(
+        out.stdout,
+        "be-dev  后端        pi      global  0\n\
+         scout   情报侦察兵  claude  global  0\n"
+    );
+}
+
+#[test]
 fn json_shape() {
     let sb = Sandbox::new();
     sb.add_staff("glob", GLOBAL);

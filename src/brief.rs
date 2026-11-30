@@ -17,6 +17,7 @@ use crate::infra::home::CrewHome;
 use crate::launch::accept::ACCEPTED_AT_LABEL;
 use crate::launch::commander_prompt;
 use crate::staff::profile::Profile;
+use crate::view::table::Table;
 use serde::Serialize;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -268,34 +269,45 @@ impl Brief {
             ),
             None => format!("on duty: {shown} (all instances)\n"),
         };
+        // 概要行五列对齐：名字、状态、cwd、标记、地址；地址固定在最后，`hc send`、`crew accept` 从那取。
+        let mut table = Table::new();
         for d in &self.on_duty {
             let staff = d.staff.as_deref().unwrap_or("?");
             let instance = d.instance.as_deref().unwrap_or("?");
             let status = d.status.as_deref().unwrap_or("?");
-            match &d.title {
-                Some(title) => out.push_str(&format!("{title} · {staff} ({instance})  {status}")),
-                None => out.push_str(&format!("{staff} ({instance})  {status}")),
-            }
-            if let Some(cwd) = &d.cwd {
-                out.push_str(&format!("  {cwd}"));
-            }
-            if d.orphan {
-                out.push_str("  [orphan]");
-            }
-            if d.report_waiting {
-                out.push_str("  [report waiting]");
-            }
-            out.push_str(&format!("  {}\n", d.address));
-            for (key, value) in [
+            let name = match &d.title {
+                Some(title) => format!("{title} · {staff} ({instance})"),
+                None => format!("{staff} ({instance})"),
+            };
+            // 两个标记都放在同一列，`[orphan]` 在前；都没有时留空，地址仍然从同一列开始。
+            let mark = [
+                d.orphan.then_some("[orphan]"),
+                d.report_waiting.then_some("[report waiting]"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  ");
+            let notes: Vec<String> = [
                 ("branch", &d.branch),
                 ("task", &d.task),
                 ("report", &d.report),
-            ] {
-                if let Some(value) = value {
-                    out.push_str(&format!("    {key:<6} {value}\n"));
-                }
-            }
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| value.as_ref().map(|value| format!("    {key:<6} {value}")))
+            .collect();
+            table.push_with_notes(
+                [
+                    name,
+                    status.to_owned(),
+                    d.cwd.clone().unwrap_or_default(),
+                    mark,
+                    d.address.clone(),
+                ],
+                notes,
+            );
         }
+        out.push_str(&table.render());
         out
     }
 }
@@ -524,11 +536,11 @@ mod tests {
         assert_eq!(
             brief.render(),
             "on duty: 3 (dispatched by t20; --all shows 4)\n\
-             前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe  t1\n    \
+             前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe            t1\n    \
              task   /r/task.md\n    \
              report /r/report.md\n\
-             be-dev (be-dev-crew)  idle  /w/be  [orphan]  t2\n\
-             ? (?)  ?  [orphan]  t3\n"
+             be-dev (be-dev-crew)               idle     /w/be  [orphan]  t2\n\
+             ? (?)                              ?               [orphan]  t3\n"
         );
     }
 

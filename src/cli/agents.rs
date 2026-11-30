@@ -1,4 +1,5 @@
 use crew::agent::Agent;
+use crew::view::table::Table;
 
 pub fn run(json: bool) -> crew::Result<()> {
     let rows: Vec<_> = Agent::ALL.iter().map(|agent| agent.capability()).collect();
@@ -6,27 +7,23 @@ pub fn run(json: bool) -> crew::Result<()> {
         super::print_json(&rows)?;
         return Ok(());
     }
+    // 列数固定：路径或版本探测不到时留空列，后面的列仍然对得齐。
+    let mut table = Table::new();
     for row in rows {
-        let version = row
-            .version
-            .as_deref()
-            .map(|version| format!("\tversion={version}"))
-            .unwrap_or_default();
-        println!(
-            "{}\tsystem_prompt={}\tfixed_skills={}\truntime_changes={}\tmemory_tool={}\tfound={}{}{}",
-            row.name,
-            yes_no(row.system_prompt),
-            yes_no(row.fixed_skills),
-            yes_no(row.runtime_changes),
-            row.memory_tool,
-            yes_no(row.found),
-            row.path
-                .as_deref()
-                .map(|path| format!("\t{path}"))
+        table.push([
+            row.name.to_owned(),
+            format!("system_prompt={}", yes_no(row.system_prompt)),
+            format!("fixed_skills={}", yes_no(row.fixed_skills)),
+            format!("runtime_changes={}", yes_no(row.runtime_changes)),
+            format!("memory_tool={}", row.memory_tool),
+            format!("found={}", yes_no(row.found)),
+            row.path.unwrap_or_default(),
+            row.version
+                .map(|version| format!("version={version}"))
                 .unwrap_or_default(),
-            version
-        );
+        ]);
     }
+    print!("{}", table.render());
     Ok(())
 }
 

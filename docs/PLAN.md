@@ -45,7 +45,7 @@ src/
   flow/              L3  协作图（§4.16）
   manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、删除员工），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
-  view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）
+  view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）、人读表格对齐（table.rs）
   mcp/               L4  JSON-RPC stdio 壳（mod.rs 循环、tools.rs 工具分发）
   serve/             L4  HTTP 壳（§4.6–§4.9）：校验、路由、序列化，只调库
   main.rs、cli/      L4  bin：clap 定义、退出码映射、各子命令薄壳
@@ -78,6 +78,7 @@ scripts/
 - `hc/` 是唯一调用 `hc` 的地方，`agent/` 是唯一知道各 agent 参数名的地方，`infra/fsutil.rs` 是唯一写受管文件的地方。这三条由 `src/arch_tests.rs` 检查（`CREW_HC`、`Command::new` 白名单、写盘 API、`FORBIDDEN_ARGS` 字面量），`cargo test arch_tests` 失败即违规。
 - 验收测试名也对得上：PLAN 里写成 `模块::tests::测试名`（或 `cli_run::测试名`、`tests/cli_run.rs::测试名`）的名字，`arch_tests::plan_test_names_exist_in_code` 要求代码里真有这个 `fn`；一段的短名当示例、不查。
 - 分层也由 `src/arch_tests.rs` 检查：层号表 `LAYERS` 登记全部顶层模块（新增模块要登记），依赖只能指向层号不高于自己的模块，`mcp` 与 `serve` 互不依赖，模块图无环；内联测试超过 300 行失败；生产代码超过 600 行的文件只在 `cargo test arch_tests -- --nocapture` 里打印。依赖只认 `crate::<模块>`（bin 里还认 `crew::<模块>`），口径同上：跳过 `tests.rs`、`tests/` 和测试块。
+- 人读输出的表格统一走 `src/view/table.rs`（`Table::push` / `push_with_notes` / `render`；宽度按显示宽度算：CJK 与全角 2 列、组合字符 0 列，列间两个空格，末列不补空格，行尾不留空白）。`crew staff`、`crew agents`、`crew mem list/search/show/log`、`crew run`、`crew revive` 的列表、`crew brief` 和 `crew prompt` 都用它；`--json` 不变。单测：`view::table::tests::render_aligns_mixed_width_columns`、`view::table::tests::render_keeps_empty_columns_in_place`、`view::table::tests::render_does_not_pad_the_last_column`、`view::table::tests::width_counts_cjk_as_two_and_combining_as_zero`。
 - `launch::run::plan()` 是纯函数：输入 profile、cwd、任务、环境，输出完整 argv。所有参数拼接都在这里测试，测试时不启动任何进程。
 
 超过 300 行的内联测试外置为 `<模块>/tests.rs`（`#[cfg(test)] mod tests;`），测试函数名不变。
@@ -97,6 +98,7 @@ scripts/
 | `regex-lite` | 新增（T1.6） | 凭据模式（沿用 teamup 的 7 条） | `regex`：体积大，Unicode 表用不到；手写匹配器：7 条模式容易写漏 |
 | `chrono`（`default-features = false`，`clock`+`std`） | 新增（T1.5） | 本地日期：`created`、`until` 过期判断、日志时间戳 | `time`：多线程下拿本地偏移会报错；shell 调 `date`：不可测 |
 | `tempfile` | 新增，**只做 dev-dependency** | 测试里的临时目录 | 运行时原子写用 std 手写（约 30 行），不引入运行时依赖；系统提示文件（§3.6）同样用 std 的 `temp_dir()` + `OpenOptions::create_new`，名字由 crew 自己定，不需要 `tempfile` 的随机名 |
+| ~~`unicode-width`~~ | **不加（2026-11-30）** | 人读表格按显示宽度补空格，宽度表（EastAsianWidth W/F、组合字符、零宽、变体选择器、Hangul 中声）写在 `src/view/table.rs`。不选的理由：只需要“这个字符占几列”，范围表不到 40 行，且不需要 emoji 序列合并（ZWJ 组合按各字符宽度相加，文档里写明）；同时遵守“能手写正确就不加依赖” |
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
 | `sha1_smol` | 新增（§4.23 M1） | WebSocket 握手的 `Sec-WebSocket-Accept`：RFC 6455 §4.2.2 要 `base64(sha1(key + GUID))`。它约 200 行、无依赖、无 `unsafe`，比自己写 SHA-1 省一轮位运算评审 | 手写 SHA-1：位运算和填充容易写错，且要自己造测试向量；`sha1`：多 `digest` / `generic-array` 一层；`ring`、`openssl`：带 C 依赖，为一次哈希不值得 |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md 渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
@@ -336,7 +338,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 ### 4.1 P1 数据层、`crew staff`、`crew lint`
 
 - **数据层**：`infra::home`（`CREW_HOME`、各路径、名字校验）、`infra::fsutil`（`write_atomic`、`append_line`、`StaffLock`，§3.2）、`infra::project`（git 根、project-key、路径匹配，§3.3）、`infra::secrets`（7 条凭据模式，只报行号和模式名）、`staff::profile`（读写互逆，未知字段报错）、`config`（`skill_paths`、skill 解析顺序：员工私有 → `skill_paths`；绝对路径必须含 `SKILL.md`）、`memory`（memory.toml 读写、id、`for_injection(today, project)`、额度按字符数算）。
-- **`crew staff [<name>] [--json]`**：列出 cwd 下可用的员工（姓名、头衔、agent、scope、记忆条数）；带名字时显示 profile、记忆条数与字数。`--json` 列表每项含 `name`、`title`、`agent`、`scope`、`memory_entries`。不可用或不存在的名字 exit 1。
+- **`crew staff [<name>] [--json]`**：列出 cwd 下可用的员工（姓名、头衔、agent、scope、记忆条数）；带名字时显示 profile、记忆条数与字数。`--json` 列表每项含 `name`、`title`、`agent`、`scope`、`memory_entries`。不可用或不存在的名字 exit 1。人读列表是 `view::table` 的列对齐表格：按终端显示宽度补齐（CJK 算两列），末列不补空格。验收 `tests/cli_staff.rs::list_aligns_rows_with_mixed_width_titles`。
 - **`crew lint [--json]`**：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）；stdout 无问题时是 `lint ok`。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 的 skill 不在 codex 自己扫描的目录里、skill 找不到、`args` 含适配层参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（不回显原文）。
 - **提示级检查**（`crew::lint::hints`，与 `Finding` 分开）：只写 stderr，每行 `note: <路径>: <说明>; hint: <下一步>`，不改 stdout、不改退出码，`--json` 的 stdout 仍只有 findings 数组。三类：记忆近重复（`memory::similar` 的 TF-IDF 余弦 ≥ `LINT_THRESHOLD` 0.30）、`until` 已过期但条目还在、额度用到 90% 及以上。验收门禁的提示见 §4.18，Commander 预渲染过期的提示见 §4.20。
 - 验收：`tests/cli_staff.rs`、`tests/cli_lint.rs`、`tests/cli_smoke.rs`，以及上述各模块的单元测试。
@@ -345,7 +347,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--effort low|medium|high|xhigh|max] [--reviews-to X] [--skill S]... [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
 - **`crew handoff`**：已删除（§4.22）。
-- **`crew agents [--json]`**：打印 `agent` 模块的静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），并检查各 agent 二进制是否找得到及其 `--version`（`src/agent/binary.rs`）。只读，不启动会话。`--json` 每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`。
+- **`crew agents [--json]`**：打印 `agent` 模块的静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），并检查各 agent 二进制是否找得到及其 `--version`（`src/agent/binary.rs`）。只读，不启动会话。`--json` 每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`。人读表固定八列（多出 `path`、`version`），缺值留空列，后面的列不会前移；验收 `tests/cli_agents.rs::lists_three_agents` 断言各字段从同一列开始。
 - 验收：`tests/cli_hire.rs`（title 必填：`missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`）、`tests/cli_agents.rs`；`tests/cli_lint.rs` 的 `reports_empty_title`。
 
 ### 4.3 P3 启动适配与 `crew run`
@@ -360,7 +362,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 ### 4.4 P4 `crew mem`：把关、日志、撤销
 
 - **库**（`memory::ops`、`memory::log`）：`add`、`update`、`retire`、`undo` 每个操作都是：持 `StaffLock` → 读 → 校验（单条长度、总额度、凭据、pinned 规则）→ 追加日志 → 原子写。校验不过时 memory.toml 和 memory.log 的字节都不变。身份 `by` 取自 `CREW_STAFF`，没有就是 `human`；员工身份不能增改 pinned 条目。`undo` 在条目此后被改过时拒绝；撤销本身也记日志，可以再撤销。
-- **T4.2 CLI**：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`show <id>… [--json]`（一次 1–10 个）、`add --title <标题> <text> [--project P] [--until D] [--source S] [--pinned] [--not-same-as <id>]…`、`update <id> [<text>] [--title T] [--project P] [--until D]`（至少给一项；`project`、`until` 传空串表示清除，`title` 设了就不能清空）、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。每个写操作都在 stdout 输出 op id。标题、查重与额度的规则见 §4.19。
+- **T4.2 CLI**：`crew mem <staff> list [--all] [--json]`（默认只列在当前项目可注入的条目）、`search <词…> [--all] [--json]`、`show <id>… [--json]`（一次 1–10 个）、`add --title <标题> <text> [--project P] [--until D] [--source S] [--pinned] [--not-same-as <id>]…`、`update <id> [<text>] [--title T] [--project P] [--until D]`（至少给一项；`project`、`until` 传空串表示清除，`title` 设了就不能清空）、`retire <id>`、`undo [<op>]`、`log [--json] [-n N]`。每个写操作都在 stdout 输出 op id。`list` / `search` / `show` / `log` 的人读输出是 `view::table` 的列对齐表格：`id`、`title`、`text` 三列（标题为空时留空列），状态与标签（`(project …)`、`(undone)` 等）接在 `text` 后面，`log` 是 `op`、`action`、`id`、`by`、`text` 五列。标题、查重与额度的规则见 §4.19。
 - **`search`** 只读：默认只搜 memory.toml 里还在的条目；`--all` 再带上 memory.log 里已退役、已撤销的条目，用 `status`（`active` / `retired` / `undone`）标明。多词是 AND，大小写不敏感的子串比较；没有命中时 exit 0、不输出（`--json` 输出 `[]`）。`--json` 每项是 `mem list` 的字段加 `status`。
 - **员工会话里 CLI 只读**（DESIGN 第 22 条）：设了 `CREW_STAFF` 时写子命令被拒绝，员工写记忆只走 MCP（§4.5）。
 - **并发**：8 个进程各 add 10 次，正好写满 `MAX_ENTRIES` = 80；第 81 次被额度拒绝且不写日志，id 不重复，没有残留 `.tmp-` 文件。
@@ -664,7 +666,7 @@ Windows 或 WSL 重启会结束 hc core 下的全部进程，终端变成 `reaso
 
 1. **发现**：`hc ls --json --all` 取 `reason == stopped_by_restart` 且不是远端地址的终端，逐个 `hc get`。员工名取 label `crew.staff`，没有时取 argv 里的 `CREW_STAFF=<名字>`；都没有的忽略。带 `crew.revived` 的忽略。不属于当前 `CREW_HOME` 的（`TerminalInfo::belongs_to`，§4.20）不列出、不接回。同一实例名只取 `created_ms` 最大的。
 2. **判定**：`live`（hc 里已有同名在线终端，跳过）；`no_session`（pi、claude 没有会话 ID 或会话文件不存在）；`project_changed`（旧终端有 `crew.project`，但按原 cwd 现在算出的 project key 不同，接回会让提示、记忆对到错的项目）；`ready`（codex 找不到会话文件时也是 `ready`，`session` 为 `null`、`resume` 为 `last`）。
-3. **不带 `--all`、也不带名字**：只列出，按实例名排序，总是 exit 0；人读格式每行 `<旧地址>\t<实例名>\t<员工>\t<agent>\t<状态>\t<cwd>`，不能恢复的原因写 stderr。
+3. **不带 `--all`、也不带名字**：只列出，按实例名排序，总是 exit 0；人读格式每行 `<旧地址>  <实例名>  <员工>  <agent>  <状态>  <cwd>`（`view::table`，列按显示宽度对齐，`cwd` 是末列不补空格），不能恢复的原因写 stderr。
 4. **`--all` 或指定名字**：对选中的 `ready` 候选逐个上岗。名字不在候选里 exit 1；点名的是别的 home 的旧终端时 exit 1 并说明它属于哪个 home。上岗走 `crew run` 的同一套 `run::plan`：原员工、原 cwd、原实例名，系统提示**重新生成**（回报地址取 `--report-to`，否则 `$HC_TERMINAL_ID`，都没有就拒绝），首条消息是固定的恢复说明；argv 把会话参数换成恢复参数。新终端照常打 `crew`、`crew.staff`、`crew.project`、`crew.session`，之后带上旧终端其余 `crew.` 前缀、值为字符串的 label，按键排序（`revive::carried_labels`；不带 `crew.revived` 和非 `crew.` 前缀的）。
 5. **防重复**：上岗成功后 `hc label <旧地址> crew.revived=<新地址>`；不 `hc rm` 旧终端。打 label 失败只警告。
 6. 一个候选失败不影响其他候选；最后有任何失败 exit 1（hc 失败时 exit 3），`live` 跳过不算失败。`--dry-run` 照常发现和判定，打印每个候选的 argv，不启动、不打 label。
@@ -803,10 +805,9 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - `collect(home, all)` 先 `hc ls --json --label crew=1`，再对每个终端 `hc get` 取 label；`assemble` 是纯函数。跳过远端地址和不属于当前数据目录的终端；员工名取 label `crew.staff`，缺了取 argv 里的 `CREW_STAFF=`；单个 `get` 失败只丢 label，不丢这一行。`ls` 失败是 exit 3。
 - 默认只列**调用者自己派出去的**实例：调用者终端取 `HC_TERMINAL_ID`，没有就沿祖先进程找（`hc::caller_terminal`）；实例的 `parent` 等于调用者地址时列。`parent` 是另一个还在线的终端时不列，计入 `hidden`。`parent` 为空或已不在线的实例是**孤儿**，照列并标 `orphan: true`（Commander 轮换会话后靠它接手旧员工）。调用者不在任何 hc 终端里时退回列全部，stderr 写一行说明。`--all` 跳过派活过滤。
 - 归属判据（`hc::TerminalInfo::belongs_to`，`crew revive` 同用）：argv 是 env 包装且有 `CREW_HOME=` 时，与当前 `CREW_HOME` 比 canonicalize 后的路径；没有时看员工是否有 `<CREW_HOME>/staff/<名字>/profile.toml`；`get` 失败或连员工名都没有时照列。
-- 字段：`address`、`instance`、`staff`、`title`（员工 profile 的 title；为空或员工不在本数据目录时是 `null`）、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）、`orphan`、`report_waiting`；缺的是 `null`。另有 `dispatched_by` 与 `hidden`。人读格式首行 `on duty: N (dispatched by t12j; --all shows N)` 或 `on duty: N (all instances)`，每个实例一行：`<title> · <员工> (<实例名>)  <状态>  <cwd>  [orphan]  [report waiting]  <地址>`，没有 title 时以员工名开头；地址总在行尾（DESIGN 第 24 条：title 给人看，地址留给 `hc send`、`crew accept`），下面缩进列 branch / task / report。验收：`brief::tests::render_lists_paths_under_each_instance`（整行）、`tests/cli_brief.rs`。
+- 字段：`address`、`instance`、`staff`、`title`（员工 profile 的 title；为空或员工不在本数据目录时是 `null`）、`status`、`cwd`、`task` / `report` / `branch`（label `crew.task` / `crew.report` / `crew.branch`，由 Commander 用 `hc label` 打）、`orphan`、`report_waiting`；缺的是 `null`。另有 `dispatched_by` 与 `hidden`。人读格式首行 `on duty: N (dispatched by t12j; --all shows N)` 或 `on duty: N (all instances)`，每个实例一行：`<title> · <员工> (<实例名>)  <状态>  <cwd>  [orphan]  [report waiting]  <地址>`，没有 title 时以员工名开头；五列按显示宽度对齐（`view::table`），两个标记都在第 4 列（`[orphan]` 在前，用两个空格隔开），缺值的列留空但占位，所以各行的状态、地址仍从同一列开始；地址总在行尾（DESIGN 第 24 条：title 给人看，地址留给 `hc send`、`crew accept`），下面缩进列 branch / task / report（跟在各自那一行下面，不参与对齐）。验收：`brief::tests::render_lists_paths_under_each_instance`（整行）、`tests/cli_brief.rs`。
 - **待验收的报告**（`report_waiting` / `[report waiting]`，`brief::mark_report_waiting`）：要解决的是回报丢失——Commander 开着提问对话框时它的终端是 `blocked`，员工的 `hc send` 被拒（exit 9，`kind: blocked`），员工按规程不加 `--force`，消息就没了。所以不靠消息，靠 Commander 每轮必跑的 `crew brief`：状态是 `done` / `idle`、有 `crew.report` label（相对路径按实例 cwd 解析）、报告文件存在，且没有 `crew.accepted_at` 或报告修改时间晚于它（按整秒比，`accepted_at` 只精确到秒；解析不了按没验收算）时为 `true`。`working` / `blocked` 不标（报告可能只写了一半）。验收时间取自同一次 `hc get`，不多查 hc。验收：`brief::report_tests::settled_instance_with_unaccepted_report_is_waiting`、`brief::report_tests::working_blocked_missing_or_accepted_reports_are_not_waiting`、`brief::report_tests::render_marks_waiting_reports_before_the_address`、`tests/cli_brief.rs` 的 `brief_flags_reports_waiting_for_acceptance`。
 - **员工侧的重发**（`prompts/protocol.md`「回报」行）：被拒为 blocked 时不 `--force`，每 30 秒重发、最多 10 次（约 5 分钟），仍失败就停，报告文件即交付（由上一条兜底）。不用 `hc wait <回报地址>` 等对方离开 blocked：hc 0.1.21 实测（私有 `HC_SESSION`，假程序发 OSC 7501 `state=blocked:kind=question` 25 秒后转 `idle`），`hc wait <t>` 对 blocked 终端立即返回 `{"ended":true,"reason":"status","status":"blocked"}`、exit 0，等不到解除；`hc send --if idle` 同样 exit 9；按 10 秒间隔重发，第 4 次（blocked 解除后）exit 0 且对方收到原文。
-
 **pi 扩展 `pi-extension/`**（pi package `crew-pi-commander`）
 
 - 纯函数在 `src/commander.ts`（不引 pi 的包，`make web-test` 跑 `src/commander.test.ts`）；pi 胶水在 `src/index.ts`；`src/pi-shim.d.ts` 只放用到的 pi 类型。
