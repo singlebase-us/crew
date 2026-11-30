@@ -1,0 +1,102 @@
+// 分屏面板的标题栏（PLAN §4.26）：名字 · cwd · 状态图标 · 分屏 / 关闭。标签页里的每个格子都有，包括
+// 没有分屏的那一个（用户 2026-11-30）。
+//
+// 只接收 props：内容把 `PaneTitle` 算好交过来，所以这里不认识终端、shell、页面（arch.test.ts 检查）。
+// 关闭按钮的样子由 `title.closes` 决定，写进 `data-closes`（架构评审 A5）。右键 / Shift+F10 只报坐标，
+// 菜单项由工作区的视图给（`widgets/ContextMenu`）。
+//
+// 句柄：`.pane-title[data-pane]`、`.pane-kind`（只在 shell 上）、`button[data-split]`、`button[data-closes]`。
+
+import { type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useT } from "../../i18n/I18nProvider";
+import type { PaneTitle } from "../registry.ts";
+import { closeAffordance } from "./paneChrome.ts";
+
+export interface PaneTitleBarProps {
+  paneId: string;
+  title: PaneTitle;
+  focused: boolean;
+  onFocus(): void;
+  onSplit(direction: "right" | "down"): void;
+  onClose(): void;
+  /** 菜单打开的位置（视口坐标）：鼠标在哪就在哪，键盘打开时放在标题栏的左下角。 */
+  onMenu(at: { x: number; y: number }): void;
+}
+
+export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose, onMenu }: PaneTitleBarProps) {
+  const t = useT();
+  const close = closeAffordance(title.closes);
+
+  // 点标题栏先把这一格变成聚焦格（键盘快捷键看的是聚焦格）。
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button === 0) onFocus();
+  };
+  const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    // 浏览器自己的菜单在应用界面上没有用，换成这一格的菜单。
+    event.preventDefault();
+    onMenu({ x: event.clientX, y: event.clientY });
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // 键盘打开菜单：Shift+F10（Windows / Linux）或菜单键。
+    if (!(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    onMenu({ x: rect.left, y: rect.bottom });
+  };
+
+  return (
+    <div
+      className={focused ? "pane-title focused" : "pane-title"}
+      data-pane={paneId}
+      title={title.hint ?? undefined}
+      onPointerDown={onPointerDown}
+      onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
+    >
+      {title.shell ? <span className="pane-kind">{t("shell")}</span> : null}
+      <span className="pane-name">{title.name}</span>
+      {title.cwd === null ? null : (
+        <span className="pane-cwd" title={title.cwd}>
+          {title.cwd}
+        </span>
+      )}
+      {title.status === null ? null : (
+        <span className={`st ${title.status.cls}`} role="img" aria-label={title.status.label} title={title.status.label}>
+          {title.status.glyph}
+        </span>
+      )}
+      <span className="pane-acts">
+        <button
+          type="button"
+          className="pane-btn"
+          data-split="right"
+          title={t("Split right")}
+          aria-label={t("Split right")}
+          onClick={() => onSplit("right")}
+        >
+          <span aria-hidden="true">▥</span>
+        </button>
+        <button
+          type="button"
+          className="pane-btn"
+          data-split="down"
+          title={t("Split down")}
+          aria-label={t("Split down")}
+          onClick={() => onSplit("down")}
+        >
+          <span aria-hidden="true">▤</span>
+        </button>
+        <button
+          type="button"
+          className="pane-btn pane-close"
+          data-closes={title.closes}
+          title={t(close.label)}
+          aria-label={t(close.label)}
+          onClick={onClose}
+        >
+          <span aria-hidden="true">{close.glyph}</span>
+        </button>
+      </span>
+    </div>
+  );
+}
