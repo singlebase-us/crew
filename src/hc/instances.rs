@@ -5,7 +5,7 @@
 
 use crate::error::{Error, Result};
 use crate::hc;
-use crate::hc::{LabelCache, TerminalInfo};
+use crate::hc::{LabelCache, ShellCache, TerminalInfo};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -15,14 +15,15 @@ use std::collections::HashMap;
 ///
 /// 第二次调用（`hc ls --json --all`，给非 crew 父终端找名字）失败时不报错，
 /// 组头只剩地址、`present` 为 `null`，因为树本身只依赖第一次调用。
-pub fn list(labels: &mut LabelCache) -> Result<Value> {
+pub fn list(labels: &mut LabelCache, shell_cache: &mut ShellCache) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
     let mut out = with_staff(with_tree(crew, all.as_ref()), labels, hc::get_terminal);
-    // 网页新开的 shell（PLAN §4.26 WB1）：读不到只让这一组是 null，其余照常。
+    // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
+    // 读不到只让这一组是 null，其余照常。
     let shells = hc::list_shells()
         .ok()
-        .and_then(|v| v.get("terminals").cloned())
+        .map(|listed| page_shells(&listed, shell_cache, hc::get_terminal))
         .unwrap_or(Value::Null);
     if let Some(object) = out.as_object_mut() {
         object.insert("shells".to_owned(), shells);
@@ -126,9 +127,11 @@ pub fn stop(address: &str) -> Result<()> {
     }
     let crew = hc::list_crew_instances()?;
     // 先看员工实例与组头；不是再问一次网页新开的 shell（多数「退出」不必多一次 hc ls）。
+    // shell 还要核对这一个地址的 argv：现查、不用缓存，结束终端的判断不靠可能过期的数据。
     let allowed = stoppable(&crew, None, address) || {
         let shells = hc::list_shells()?;
         stoppable(&crew, Some(&shells), address)
+            && hc::get_terminal(address).is_ok_and(|info| hc::is_page_shell(&info))
     };
     if !allowed {
         let all = hc::list_all_terminals()?;
@@ -153,6 +156,32 @@ pub fn stop(address: &str) -> Result<()> {
 }
 
 /// `address` 是不是左栏里的一行：本机 crew 实例，或本机 crew 实例的 `parent`。
+/// `hc ls --label crew.shell=1` 的本机终端里，argv 也对得上的那些（[`hc::is_page_shell`]）；
+/// 结果按地址缓存，不在这次列表里的地址从缓存里清掉。
+pub fn page_shells(
+    listed: &Value,
+    cache: &mut ShellCache,
+    mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
+) -> Value {
+    let rows: Vec<&Value> = terminals(listed)
+        .iter()
+        .filter(|t| !str_field(t, "address").is_some_and(hc::is_remote_address))
+        .collect();
+    let live: Vec<&str> = rows
+        .iter()
+        .filter_map(|t| str_field(t, "address"))
+        .collect();
+    cache.retain(|address| live.contains(&address));
+    Value::Array(
+        rows.into_iter()
+            .filter(|t| {
+                str_field(t, "address").is_some_and(|address| cache.verified(address, &mut fetch))
+            })
+            .cloned()
+            .collect(),
+    )
+}
+
 pub fn stoppable(crew: &Value, shells: Option<&Value>, address: &str) -> bool {
     let local = |t: &&Value| !str_field(t, "address").is_some_and(hc::is_remote_address);
     let staff_row = terminals(crew).iter().filter(local).any(|t| {
@@ -345,6 +374,63 @@ mod tests {
             .filter_map(|g| g["parent"]["address"].as_str())
             .collect();
         assert_eq!(groups, ["t1"], "组头和左栏一致");
+    }
+
+    fn shell_row(address: &str) -> Value {
+        json!({ "address": address, "name": "shell-1", "state": "live" })
+    }
+
+    fn shell_info(address: &str, argv: Vec<String>) -> TerminalInfo {
+        serde_json::from_value(json!({
+            "address": address, "argv": argv, "labels": { "crew.shell": "1" },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn page_shells_keep_only_the_wrapper_argv() {
+        // t20 是网页起的（argv 是包装命令）；t22 只打了 label（argv 是 bash）；wsl/t23 是远端的。
+        let listed = ls(vec![
+            shell_row("t20"),
+            shell_row("t22"),
+            shell_row("wsl/t23"),
+        ]);
+        let mut cache = ShellCache::new();
+        let mut asked = Vec::new();
+        let mut fetch = |address: &str| {
+            asked.push(address.to_owned());
+            let argv = if address == "t20" {
+                hc::shell_command()
+            } else {
+                vec!["bash".to_owned()]
+            };
+            Ok(shell_info(address, argv))
+        };
+        let out = page_shells(&listed, &mut cache, &mut fetch);
+        assert_eq!(out, json!([shell_row("t20")]));
+        page_shells(&listed, &mut cache, &mut fetch);
+        assert_eq!(asked, ["t20", "t22"], "远端不问；第二次全走缓存");
+    }
+
+    #[test]
+    fn is_page_shell_needs_label_local_address_and_exact_argv() {
+        assert!(hc::is_page_shell(&shell_info("t20", hc::shell_command())));
+        assert!(!hc::is_page_shell(&shell_info(
+            "t20",
+            vec!["bash".to_owned()]
+        )));
+        assert!(!hc::is_page_shell(&shell_info(
+            "wsl/t20",
+            hc::shell_command()
+        )));
+        let mut extra = hc::shell_command();
+        extra.push("x".to_owned());
+        assert!(!hc::is_page_shell(&shell_info("t20", extra)));
+        let unlabeled: TerminalInfo = serde_json::from_value(
+            json!({ "address": "t20", "argv": hc::shell_command(), "labels": null }),
+        )
+        .unwrap();
+        assert!(!hc::is_page_shell(&unlabeled), "argv 对但没有 label");
     }
 
     #[test]

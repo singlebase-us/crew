@@ -558,7 +558,12 @@ fn shell_argv_is_exact() {
             "--cwd",
             cwd,
             "--label",
-            "crew.shell=1"
+            "crew.shell=1",
+            "--",
+            "/bin/sh",
+            "-c",
+            "unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec \"${SHELL:-/bin/sh}\"",
+            "crew-shell"
         ]]
     );
 }

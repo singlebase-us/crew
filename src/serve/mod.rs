@@ -77,6 +77,8 @@ pub struct Server {
     project: Project,
     /// `hc get` 的 label 缓存（PLAN §4.16）。tiny_http 单线程逐个处理请求，锁只为保持 `&self`。
     labels: Mutex<flow::LabelCache>,
+    /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），`/api/instances` 每次轮询复用。
+    shells: Mutex<hc::ShellCache>,
 }
 
 impl Server {
@@ -116,6 +118,7 @@ impl Server {
             home,
             project,
             labels: Mutex::new(flow::LabelCache::new()),
+            shells: Mutex::new(hc::ShellCache::new()),
         })
     }
 
@@ -354,7 +357,8 @@ impl Server {
     /// label 缓存与协作图共用（PLAN §4.8）。
     fn instances(&self) -> Result<Value> {
         let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
-        instances::list(&mut labels)
+        let mut shells = self.shells.lock().unwrap_or_else(|e| e.into_inner());
+        instances::list(&mut labels, &mut shells)
     }
 
     /// `POST /api/terminals`：网页新开 shell（DESIGN 第 29 条）。写请求校验已在 `handle` 里过了；

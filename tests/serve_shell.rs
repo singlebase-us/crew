@@ -31,10 +31,11 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// `hc run` 的完整参数：不带 `--` 和程序，hc 起登录 shell；没有父终端；只有 `crew.shell=1`。
+/// `hc run` 的完整参数：没有父终端；只有 `crew.shell=1`；`--` 之后是服务端写死的包装命令
+/// （逐字见 `hc::tests::shell_argv_is_exact`）。
 #[cfg(not(windows))]
 fn shell_run_call(name: &str, cwd: &Path) -> Vec<String> {
-    strings(&[
+    let mut call = strings(&[
         "run",
         "--bg",
         "--json",
@@ -45,7 +46,23 @@ fn shell_run_call(name: &str, cwd: &Path) -> Vec<String> {
         cwd.to_str().unwrap(),
         "--label",
         "crew.shell=1",
-    ])
+        "--",
+    ]);
+    call.extend(crew::hc::shell_command());
+    call
+}
+
+/// 假 hc 的 `get <地址>`：带 `crew.shell=1`，argv 由调用方给（包装命令，或伪造者的 `bash`）。
+fn shell_terminal(sb: &mut Sandbox, address: &str, argv: Vec<String>) {
+    let dir = sb.root().join("hc-get");
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = json!({ "address": address, "argv": argv, "labels": { "crew.shell": "1" } });
+    std::fs::write(dir.join(format!("{address}.json")), body.to_string()).unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", &dir);
+}
+
+fn get_call(address: &str) -> Vec<String> {
+    strings(&["get", address, "--json"])
 }
 
 #[cfg(not(windows))]
@@ -276,18 +293,30 @@ fn open_shell_is_refused_on_native_windows() {
 #[test]
 fn instances_lists_shells_and_survives_a_failed_shell_listing() {
     let mut sb = Sandbox::new();
+    // t20：网页起的（argv 是包装命令）；t22：事后只打了 label 的终端；wsl/t21：远端的。
     let shells = json!({ "terminals": [
         { "address": "t20", "name": "shell-1", "cwd": "/w", "state": "live", "status": "idle" },
+        { "address": "t22", "name": "commander", "state": "live" },
         { "address": "wsl/t21", "name": "shell-1", "state": "live" },
     ]});
     sb.set_env("FAKE_HC_LS_SHELL_REPLY", shells.to_string());
+    shell_terminal(&mut sb, "t20", crew::hc::shell_command());
+    shell_terminal(&mut sb, "t22", strings(&["/usr/bin/bash"]));
     let serve = Serve::start(&sb);
-    let api = serve.get_json("/api/instances");
-    assert_eq!(
-        api["shells"],
-        json!([{ "address": "t20", "name": "shell-1", "cwd": "/w", "state": "live", "status": "idle" }]),
-        "远端的 shell 不列"
-    );
+    for _ in 0..2 {
+        let api = serve.get_json("/api/instances");
+        assert_eq!(
+            api["shells"],
+            json!([{ "address": "t20", "name": "shell-1", "cwd": "/w", "state": "live", "status": "idle" }]),
+            "只打 label 的、远端的都不列"
+        );
+    }
+    // 每个本机 shell 只 hc get 一次（argv 不会变，按地址缓存）；远端不问。
+    let gets: Vec<Vec<String>> = hc_calls(&sb)
+        .into_iter()
+        .filter(|call| call[0] == "get")
+        .collect();
+    assert_eq!(gets, [get_call("t20"), get_call("t22")]);
     drop(serve);
 
     sb.set_env("FAKE_HC_EXIT", "1");
@@ -306,6 +335,7 @@ fn kill_ends_a_shell_opened_from_the_page() {
         "FAKE_HC_LS_SHELL_REPLY",
         r#"{"terminals":[{"address":"t20","name":"shell-1"}]}"#,
     );
+    shell_terminal(&mut sb, "t20", crew::hc::shell_command());
     // t3 是用户自己的终端：hc 认得，但不是网页的 shell，照旧 409。
     sb.set_env(
         "FAKE_HC_LS_ALL_REPLY",
@@ -329,10 +359,46 @@ fn kill_ends_a_shell_opened_from_the_page() {
         [
             CREW_CALL.map(String::from).to_vec(),
             SHELL_CALL.map(String::from).to_vec(),
+            get_call("t20"),
             strings(&["kill", "t20", "--json"]),
             CREW_CALL.map(String::from).to_vec(),
             SHELL_CALL.map(String::from).to_vec(),
             ALL_CALL.map(String::from).to_vec(),
-        ]
+        ],
+        "argv 现查：get 在 kill 之前；t3 不在 shell 列表里，不必 get"
+    );
+}
+
+/// 只打了 `crew.shell=1` 的终端（例如员工事后给 Commander 的终端打上）：argv 对不上包装命令，
+/// 网页不结束它（409），也不调 hc kill。
+#[test]
+fn kill_refuses_a_terminal_that_only_carries_the_shell_label() {
+    let mut sb = Sandbox::new();
+    sb.set_env(
+        "FAKE_HC_LS_SHELL_REPLY",
+        r#"{"terminals":[{"address":"t22","name":"commander"}]}"#,
+    );
+    sb.set_env(
+        "FAKE_HC_LS_ALL_REPLY",
+        r#"{"terminals":[{"address":"t22","name":"commander"}]}"#,
+    );
+    shell_terminal(&mut sb, "t22", strings(&["/usr/bin/pi", "--commander"]));
+    let serve = Serve::start(&sb);
+    let res = serve.write("POST", "/api/terminals/t22/kill", &json!({}), None);
+    res.assert_rejected(409);
+    assert!(
+        res.body.contains("nor a shell opened from the page"),
+        "{}",
+        res.body
+    );
+    assert_eq!(
+        hc_calls(&sb),
+        [
+            CREW_CALL.map(String::from).to_vec(),
+            SHELL_CALL.map(String::from).to_vec(),
+            get_call("t22"),
+            ALL_CALL.map(String::from).to_vec(),
+        ],
+        "没有 hc kill"
     );
 }

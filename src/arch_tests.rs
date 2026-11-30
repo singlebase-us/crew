@@ -374,6 +374,30 @@ fn crew_hc_outside_hc(sources: &[Source]) -> Vec<String> {
     violations(sources, &["\"CREW_HC\""], |rel| rel.starts_with(HC_HOME))
 }
 
+/// 生产代码里每个 `"CREW_…"` 字面量都要在 `hc::CREW_ENV_VARS` 里：网页 shell 的包装命令按这份
+/// 清单 unset，漏一个就会带进人的 shell（PLAN §4.26 WB1）。
+fn crew_env_literals_unlisted(sources: &[Source], listed: &[&str]) -> Vec<String> {
+    let mut found = Vec::new();
+    for src in sources {
+        for (no, line) in src.prod.lines().enumerate() {
+            let mut rest = line;
+            while let Some(at) = rest.find("\"CREW_") {
+                let tail = &rest[at + 1..];
+                let name: String = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                    .collect();
+                let closed = tail[name.len()..].starts_with('"');
+                if closed && !listed.contains(&name.as_str()) {
+                    found.push(format!("src/{}:{}: \"{name}\"", src.rel, no + 1));
+                }
+                rest = &tail[name.len()..];
+            }
+        }
+    }
+    found
+}
+
 fn spawn_outside_allowlist(sources: &[Source]) -> Vec<String> {
     violations(sources, &["Command::new"], |rel| {
         SPAWN_ALLOWED.contains(&rel)
@@ -1058,6 +1082,34 @@ fn rules_flag_violations_in_production_code_only() {
     assert_eq!(
         staff_lock_in_shells(&bad),
         ["src/serve/staff_api.rs:1: StaffLock"]
+    );
+}
+
+#[test]
+fn crew_env_literals_are_listed() {
+    let found = crew_env_literals_unlisted(&sources(), &crate::hc::CREW_ENV_VARS);
+    assert!(
+        found.is_empty(),
+        "新的 CREW_ 环境变量要加进 hc::CREW_ENV_VARS（网页 shell 会按它 unset）：\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn crew_env_rule_flags_unlisted_names_in_production_code_only() {
+    let sources = [Source::new(
+        "launch/run.rs",
+        "fn a() { env(\"CREW_HOME\"); env(\"CREW_NEW\"); }\n\
+             fn b() -> &'static str { \"CREW_NEW_TOO\" }\n\
+             fn c() { fmt!(\"CREW_HOME={}\", x); }\n\
+             #[cfg(test)]\nmod tests {\n    fn t() { env(\"CREW_TEST_ONLY\"); }\n}\n",
+    )];
+    assert_eq!(
+        crew_env_literals_unlisted(&sources, &["CREW_HOME"]),
+        [
+            "src/launch/run.rs:1: \"CREW_NEW\"",
+            "src/launch/run.rs:2: \"CREW_NEW_TOO\""
+        ]
     );
 }
 

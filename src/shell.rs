@@ -4,8 +4,10 @@
 //! 没有程序、参数、环境变量和任务，所以网页不能借它上岗或派活（第 3、12 条）。终端只带
 //! `crew.shell=1`、没有父终端；不写任何受管文件。调用 hc 只在 `crate::hc`。
 //!
-//! 新终端的环境来自 hc core（core 起程序时用它自己的环境，再加 hc 的 `HC_*`、`TERM` 等），
-//! 不经过 `crew serve`：serve 进程的 `CREW_*` 等变量不会带进去（WB1 用真实 hc 实测）。
+//! 新终端的环境 = hc core 的环境，再加 hc 自己的 `HC_*`、`TERM` 等；`hc run` 调用方（serve）的
+//! 环境不传过去。但 core 的环境来自第一个拉起它的进程，可能就是 `crew serve`（DESIGN 第 29 条），
+//! 所以程序是服务端写死的包装命令（`hc::shell_command`）：先 unset crew 自己的变量，再 exec
+//! `$SHELL`；其它变量照留。是不是网页 shell 看 label 加创建时的 argv（`hc::is_page_shell`）。
 
 use crate::error::{Error, Result};
 use crate::hc;
