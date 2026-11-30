@@ -58,8 +58,10 @@ export function flowPresent(flow: FlowGraph): Set<string> {
 }
 
 /**
- * 两侧数据都确认已经不再列出的地址才算结束：一侧刷过了、另一侧还没刷，不能提前放出来，
- * 否则另一侧会把行 / 节点画回来。某一侧没有数据（协作图页没挂载）时只看有数据的那侧。
+ * 两侧数据任一还在列出这些地址就算「还在」：两侧都不再列出才算结束。
+ * 一侧刷过了、另一侧还没刷时不能提前放出来，否则另一侧会把行 / 节点画回来；反过来，
+ * 另一侧挂载着却不列这个地址（协作图里没有终端行）也不能算它结束——并集，§4.8。
+ * 某一侧没有数据（协作图页没挂载）时只看有数据的那侧。
  */
 export function stillShown(
   instances: ReadonlySet<string> | null,
@@ -67,8 +69,8 @@ export function stillShown(
 ): Set<string> {
   if (instances === null) return flow === null ? new Set() : new Set(flow);
   if (flow === null) return new Set(instances);
-  const seen = new Set<string>();
-  for (const address of flow) if (instances.has(address)) seen.add(address);
+  const seen = new Set(instances);
+  for (const address of flow) seen.add(address);
   return seen;
 }
 
@@ -91,21 +93,26 @@ export function visibleTree(
   pending: PendingEnds,
 ): readonly InstanceGroup[] {
   if (pending.size === 0) return tree;
+  // 剪没剪过按「孩子都还是原来的对象」判断：嵌套的节点被剪掉后，上一层的孩子数量没变，
+  // 只看数量会把剪过的子树当成没变、丢掉。
+  const children = (nodes: readonly InstanceNode[]): InstanceNode[] | null => {
+    const shown = nodes.flatMap((child) => {
+      const kept = walk(child);
+      return kept === null ? [] : [kept];
+    });
+    return shown.length === nodes.length && shown.every((node, at) => node === nodes[at])
+      ? null
+      : shown;
+  };
   const walk = (node: InstanceNode): InstanceNode | null => {
     if (pending.has(node.address)) return null;
-    const children = node.children.flatMap((child) => {
-      const shown = walk(child);
-      return shown === null ? [] : [shown];
-    });
-    return children.length === node.children.length ? node : { ...node, children };
+    const kept = children(node.children);
+    return kept === null ? node : { ...node, children: kept };
   };
   const groups = tree.flatMap((group) => {
     if (group.parent !== null && pending.has(group.parent.address)) return [];
-    const children = group.children.flatMap((node) => {
-      const shown = walk(node);
-      return shown === null ? [] : [shown];
-    });
-    return children.length === group.children.length ? [group] : [{ ...group, children }];
+    const kept = children(group.children);
+    return kept === null ? [group] : [{ ...group, children: kept }];
   });
   return groups.length === tree.length && groups.every((group, at) => group === tree[at])
     ? tree

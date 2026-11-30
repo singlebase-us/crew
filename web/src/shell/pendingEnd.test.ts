@@ -111,6 +111,23 @@ test("a_refresh_that_still_lists_an_ending_address_does_not_bring_it_back", () =
   assert.deepEqual(visibleFlow(flow(), pending).nodes.map((n) => n.address), ["p", "d"]);
 });
 
+test("a_nested_node_is_pruned_even_when_its_parent_keeps_its_children_count", () => {
+  // 结束 alice 下面的 t15a：t14m 只有一个孩子变了，孩子数量却没变。
+  const groups: InstanceGroup[] = [
+    {
+      parent: { address: "p", name: "p", agent: "pi", status: "idle", state: "idle", where: "", present: true },
+      children: [
+        { address: "a", children: [{ address: "b", children: [{ address: "c", children: [] }] }, { address: "e", children: [] }] },
+        { address: "d", children: [] },
+      ],
+    },
+  ];
+  assert.deepEqual(addresses(visibleTree(groups, beginEnd(NO_ENDS, ["c"]))), ["p", "a", "b", "e", "d"]);
+  assert.deepEqual(addresses(visibleTree(groups, beginEnd(NO_ENDS, ["b", "c"]))), ["p", "a", "e", "d"]);
+  // 组头本身没变、里面的孩子变了，也要换掉组。
+  assert.deepEqual(addresses(visibleTree(groups, beginEnd(NO_ENDS, ["d"]))), ["p", "a", "b", "c", "e"]);
+});
+
 test("confirm_keeps_only_the_addresses_the_fresh_data_still_lists", () => {
   const pending = beginEnd(NO_ENDS, ["a", "d"]);
   assert.deepEqual([...confirmEnds(pending, new Set(["d"]))], ["d"]);
@@ -128,11 +145,25 @@ test("both_sides_must_stop_listing_an_address_before_it_counts_as_ended", () => 
   // 协作图先刷新（新数据没有 a），左栏还是旧数据：还在集合里，免得协作图页先放出来。
   const afterFlow = confirmEnds(pending, stillShown(presentAddresses(instances(["a"], tree())), flowPresent(flow())));
   assert.deepEqual([...afterFlow], ["a"]);
-  // 左栏也刷新了：两侧都没有 a，结束确认。
-  const fresh = instances(["d"], tree());
+  // 左栏也刷新了（树里已经没有 a）：两侧都没有 a，结束确认。
+  const fresh = instances(["d"], []);
   const afterBoth = confirmEnds(afterFlow, stillShown(presentAddresses(fresh), new Set(["p", "d"])));
   assert.equal(afterBoth.size, 0);
   // 某一侧没挂载（`null`）时只看有数据的那侧。
   assert.deepEqual([...stillShown(new Set(["d"]), null)], ["d"]);
-  assert.deepEqual([...stillShown(new Set(["a"]), new Set())], []);
+  // 协作图挂载着、但没列这个地址：并集，左栏还列着就继续藏（§4.8）。
+  assert.deepEqual([...stillShown(new Set(["a"]), new Set())], ["a"]);
+  assert.deepEqual([...stillShown(new Set(), new Set(["a"]))], ["a"]);
+});
+
+test("a_mounted_flow_graph_that_does_not_list_the_address_keeps_it_hidden", () => {
+  // 协作图挂载着（`flow` 不是 `null`）但不列 a（例如 a 是终端行，不在图里）：
+  // 并集语义下左栏还列着 a，集合里就得留着，否则左栏的行会提前放出来。
+  const pending = beginEnd(NO_ENDS, ["a"]);
+  const left = presentAddresses(instances(["a"], tree()));
+  const afterFlow = confirmEnds(pending, stillShown(left, new Set(["p", "d"])));
+  assert.deepEqual([...afterFlow], ["a"]);
+  // 左栏也不再列 a 了才放出来。
+  const afterBoth = confirmEnds(afterFlow, stillShown(presentAddresses(instances(["d"], [])), new Set(["p", "d"])));
+  assert.equal(afterBoth.size, 0);
 });
