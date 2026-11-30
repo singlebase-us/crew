@@ -1,13 +1,17 @@
-// 顶栏：左栏开关、搜索、设置页、协作图入口、招聘、lint 徽章、快捷键帮助。界面语言和主题只在设置页里改
+// 顶栏：只盖主区（左栏占满左侧整个高度，用户 2026-11-30）。搜索、设置页、协作图入口、招聘、
+// lint 徽章、快捷键帮助。界面语言和主题只在设置页里改
 // （用户 2026-11-29：「亮色暗色和语言的设置按钮不要放在 topbar，收敛到设置里面去」）。
 // 这些 id 是 verify-crew 的稳定句柄（PLAN §4.14），改布局不要换掉。
+//
+// 它只负责主区，不引左栏的组件：左栏收起时左端多一个展开按钮和应用名（左栏展开时这两样在
+// `AsideHead` 里），要知道的只有「左栏开没开」。
 
 import { useI18n } from "../i18n/I18nProvider";
 
 export interface TopbarProps {
-  /** 左栏是否展开；折叠后这里留一个恢复按钮。 */
+  /** 左栏是否展开；收起后左端出现展开按钮和应用名。 */
   asideOpen: boolean;
-  onToggleAside: () => void;
+  onShowAside: () => void;
   /** 当前是否在设置页（入口按钮高亮）。 */
   settingsActive: boolean;
   onSettings: () => void;
@@ -28,17 +32,23 @@ export function Topbar(props: TopbarProps) {
   const { t } = useI18n();
   return (
     <header>
-      <button
-        id="aside-toggle"
-        className="btn"
-        type="button"
-        title={props.asideOpen ? t("Hide the sidebar") : t("Show the sidebar")}
-        aria-expanded={props.asideOpen}
-        onClick={props.onToggleAside}
-      >
-        {props.asideOpen ? "▤" : "▥"}
-      </button>
-      <b>crew</b>
+      {props.asideOpen ? null : (
+        <>
+          <button
+            id="aside-toggle"
+            className="btn"
+            type="button"
+            title={t("Show the sidebar")}
+            aria-label={t("Show the sidebar")}
+            aria-expanded={false}
+            aria-controls="aside"
+            onClick={props.onShowAside}
+          >
+            ▥
+          </button>
+          <b className="brand">crew</b>
+        </>
+      )}
       <label className="search">
         <kbd>/</kbd>
         <input

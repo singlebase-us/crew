@@ -155,6 +155,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；行的内容是「名称 + 任务 → 状态图标」（`.inst-st`，状态文字只在 `title` / `aria-label` 里，行尾不再有 ⓘ 和状态文字；档案从左栏「员工」一节 `#staff .row[data-name]` 进）；终端页没有顶栏，状态在 `.term-stage[data-state]`（`connecting` / `live` / `idle`），断开 / 连不上 / 已退出时才有 `.term-notice`（`.lost` / `.offline` / `.exited` / `.failed`）；画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；终端设置在全局顶栏 `#settings` 的设置页，`#settings/terminal` 直接跳到（`#settings-terminal` 一节，配色 `#term-theme-auto` 勾选框与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布；画面里的 OSC 8 链接 Ctrl+单击直接开（`web click --mod Control`），不弹确认框。细节见 `references/features/terminal.md` |
 | 右键菜单 | `#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」），项是 `#ctx-menu [data-id="edit"|"delete"|"profile"|"stop"]`（实例行 / 组头 / 协作图节点的「退出」，**任何一行都不弹确认、成功也不弹 toast**，用户 2026-11-30 12:34 / 追加 B）；用 `crew-verify web rightclick --selector …` 或聚焦后 Shift+F10 打开，Esc / ↑↓ / Enter / 点外面关 |
 | 行的拖动调序 | 员工行 `#staff .row[data-name]` 与实例行 `#instances .row[data-address]` 都可拖：`crew-verify web drag --from CSS --to CSS [--pos x,y]`（`--pos` 是落点在 `--to` 内的偏移，上半 → 插到它前面）；顺序 cookie `crew-staff-order` / `crew-inst-order`（在岗树只能在同一上级内调序）；键盘 Alt+↑/↓，拖动的行带 `.dragging`、落点带 `.drop-before` / `.drop-after` |
+| 左栏收起 / 展开 | `--selector '#aside-toggle'`：左栏展开时在左栏顶部 `.aside-head`（`aria-expanded="true"`），收起后在顶栏左端（`"false"`）；同一时刻只有一个。左栏占满左侧整个高度，顶栏 `header` 只盖主区（`staff.md` 的 `staff-layout`） |
 | 左栏宽度 | 拖动条 `.aside-handle`（`role="separator"`，`aria-valuenow` 是当前宽度 px；方向键 / Home / End / Enter 可调，双击复位）；宽度 cookie `crew-aside-w`；收起左栏时拖动条不渲染 |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |
 
@@ -191,7 +192,7 @@ crew-verify web eval --js '({viewport: innerHeight, rootDisplay: getComputedStyl
 crew-verify web eval --js '(window.scrollTo(0, 9999), {scrollTop: window.scrollY, headerTop: document.querySelector("header").getBoundingClientRect().top})'
 ```
 
-判据：`mainScrollable` 为 `true`（内容确实在内容区里滚），`window.scrollY` 与 `headerTop` 保持 `0`；若 `scrollY > 0` 且 `headerTop < 0`，说明外层容器没接住高度（典型原因：React 的 `#root` 插在 `body` 和 `header`/`.app` 之间，把 `body` 的 flex 链断开了）。短页面再查一次左栏高度是否撑满视口。
+判据：`mainScrollable` 为 `true`（内容确实在内容区里滚），`window.scrollY` 与 `headerTop` 保持 `0`；若 `scrollY > 0` 且 `headerTop < 0`，说明外层容器没接住高度（典型原因：React 的 `#root` 插在 `body` 和 `.app` 之间，把 `body` 的 flex 链断开了；`header` 现在在 `.app` 右列的 `.main-col` 里）。短页面再查一次左栏：`aside` 的 `top` 为 0、高度等于视口（左栏占满左侧，顶栏不再压在它上面）。
 
 ## Evidence
 
