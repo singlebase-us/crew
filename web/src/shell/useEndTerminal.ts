@@ -4,6 +4,9 @@
 // 成功时也不弹提示（用户 2026-11-30，追加 B：界面上看得见的变化就是行/节点没了），
 // 只通知调用方刷新；失败用常驻错误提示显示 message 与 hint，不吞错。
 // `ended` 是这次会一起结束的地址（子树），调用方拿它判断正开着的终端页要不要离开。
+//
+// 乐观退出（用户 2026-11-30）：点下去先在 `ending` 里记下这些地址，同一帧就从左栏和协作图
+// 消失，kill 在后台跑；失败再放出来并弹常驻错误提示。
 
 import { useCallback } from "react";
 import { explain } from "../api/client";
@@ -11,23 +14,30 @@ import { api } from "../api/endpoints";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { stopFailure } from "./instTree";
 import { useToast } from "./Toast";
+import type { Ending } from "./useOptimisticEnds";
 
 export function useEndTerminal(
+  ending: Pick<Ending, "begin" | "fail">,
   onEnded: (ended: readonly string[]) => void,
 ): (address: string, ended: readonly string[]) => Promise<void> {
   const t = useT();
   const lang = useLang();
   const notify = useToast();
+  const { begin, fail } = ending;
   return useCallback(
     async (address: string, ended: readonly string[]) => {
+      // `ended` 按约定含 address；兜底再补一次，保证点的那一行自己也藏起来。
+      const hidden = ended.includes(address) ? ended : [address, ...ended];
+      begin(hidden);
       try {
         await api.terminal.kill(address);
         onEnded(ended);
       } catch (err) {
+        fail(hidden);
         const problem = stopFailure(explain(err, t, lang));
         notify({ text: t(problem.msg, problem.params), error: true });
       }
     },
-    [notify, t, lang, onEnded],
+    [begin, fail, notify, t, lang, onEnded],
   );
 }

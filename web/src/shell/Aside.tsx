@@ -10,6 +10,7 @@ import { ContextMenu, type MenuRequest } from "./ContextMenu";
 import { InstancesPane } from "./Instances";
 import { StaffList } from "./StaffList";
 import { useInstOrder, type StaffMove } from "./useRowOrder";
+import type { Ending } from "./useOptimisticEnds";
 
 export interface AsideProps {
   instances: Instances | null;
@@ -37,6 +38,8 @@ export interface AsideProps {
    * 列表，并在正开着这些终端页时回空状态。
    */
   onEnded: (ended: readonly string[]) => void;
+  /** 正在结束的终端（用户 2026-11-30）：左栏渲染时把它们的行 / 子树过滤掉。 */
+  ending: Ending;
 }
 
 export function Aside({
@@ -55,6 +58,7 @@ export function Aside({
   order,
   onMove,
   onEnded,
+  ending,
 }: AsideProps): ReactNode {
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -74,6 +78,7 @@ export function Aside({
         order={instOrder}
         onMove={moveInst}
         onEnded={onEnded}
+        ending={ending}
       />
       <StaffList
         staff={staff}

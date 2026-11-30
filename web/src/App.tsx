@@ -19,6 +19,7 @@ import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
+import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { useStaffOrder } from "./shell/useRowOrder";
 import { TerminalView } from "./term/TerminalView";
 import { shownInstance, spokenName } from "./naming";
@@ -74,6 +75,9 @@ export function App() {
   const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
   const lint = useAsync<LintFinding[]>((signal) => api.lint(signal), "lint");
 
+  // 「正在结束」的终端（用户 2026-11-30）：左栏和协作图共用，点下去同一帧先藏起来。
+  const optimisticEnds = useOptimisticEnds();
+
   // 在岗实例每 3 秒刷新；失败时保留上一次的数据、只显示错误，下一次成功就把树画回来
   // （Instances 在 error 非空时暂时不画实例树，旧网页也是这样）。
   const [instances, setInstances] = useState<Instances | null>(null);
@@ -88,6 +92,8 @@ export function App() {
         (reply) => {
           setInstances(reply.data);
           setInstancesError(null);
+          // 数据里已经没有的「正在结束」地址才算结束；刷新回来还列着的不放出来。
+          optimisticEnds.instancesShown(reply.data);
         },
         (err: unknown) => {
           setInstancesError({ err });
@@ -96,7 +102,7 @@ export function App() {
       .finally(() => {
         instancesInFlight.current = false;
       });
-  }, []);
+  }, [optimisticEnds.instancesShown]);
   useEffect(refreshInstances, [refreshInstances]);
   useInterval(refreshInstances, INSTANCES_MS);
 
@@ -357,6 +363,7 @@ export function App() {
             order={staffOrder}
             onMove={moveStaffOrder}
             onEnded={endedTerminal}
+            ending={optimisticEnds.ending}
           />
         </aside>
         {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
@@ -382,6 +389,8 @@ export function App() {
               onOpenTerminal={openTerminal}
               onOpenProfile={select}
               onEnded={endedTerminal}
+              ending={optimisticEnds.ending}
+              onFlowShown={optimisticEnds.flowShown}
             />
           ) : route.kind === "term" ? (
             <TerminalView

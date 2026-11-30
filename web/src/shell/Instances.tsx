@@ -10,7 +10,7 @@
 // 顺序存 cookie（`rowOrder.ts`）。
 // 退出（#249）走 `POST /api/terminals/<地址>/kill`：每一行（含组头）点了就退，不弹确认
 // （用户 2026-11-30 12:34）。hc 会连带结束下级，所以菜单项算好这次一起结束的地址，
-// 由 `App` 判断正开着的终端页要不要回空状态。
+// 由 `App` 判断正开着的终端页要不要回空状态。点了同一帧先藏起来（`ending`），kill 在后台跑。
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef } from "react";
 import { type Deferred } from "../api/client";
@@ -22,6 +22,8 @@ import { statusIconOf } from "./instStatus";
 import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
+import { visibleTerminals, visibleTree } from "./pendingEnd";
+import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
@@ -59,6 +61,11 @@ export interface InstancesProps {
    * 列表，并在正开着这些终端页时回空状态。
    */
   onEnded: (ended: readonly string[]) => void;
+  /**
+   * 正在结束的终端（用户 2026-11-30）：点下去先藏起来，kill 在后台跑；渲染时把集合里的
+   * 地址连同子树过滤掉，刷新回来还带着它们也不画。
+   */
+  ending: Ending;
 }
 
 export function InstancesPane({
@@ -73,15 +80,17 @@ export function InstancesPane({
   order,
   onMove,
   onEnded,
+  ending,
 }: InstancesProps) {
   const t = useT();
   const notify = useToast();
   const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
-  const end = useEndTerminal(onEnded);
+  const end = useEndTerminal(ending, onEnded);
 
-  const list = instances?.terminals ?? [];
+  // 正在结束的行 / 子树先不画（用户 2026-11-30）：同一帧消失，kill 在后台跑。
+  const list = visibleTerminals(instances?.terminals ?? [], ending.pending);
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
-  const tree = instances?.tree;
+  const tree = instances === null ? undefined : visibleTree(instances.tree, ending.pending);
 
   // 这一轮渲染里见过的组键：写回顺序时用它清掉已经不存在的组。
   const liveGroups = useRef<Set<string>>(new Set()).current;
