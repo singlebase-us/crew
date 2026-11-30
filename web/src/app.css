@@ -64,7 +64,11 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 /* 拖动期间：不选字，光标一直是左右箭头（指针移到终端上也不变）。 */
 html.aside-dragging, html.aside-dragging * { user-select: none; cursor: col-resize !important; }
 aside { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; }
-.sec { padding: 12px 16px 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+/* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）是第 -1 层，
+   组头、实例、员工行从第 0 层起每层右移 --tree-step；行有 2px 的左边框，节标题补上这 2px，
+   所以每层的箭头（.twisty）列上下对齐。 */
+aside { --tree-indent: 8px; --tree-step: 14px; }
+.sec { padding: 12px 16px 4px calc(2px + var(--tree-indent)); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 /* 左栏折叠：grid 只剩主区域，主区域自动占满。 */
 .app.aside-hidden { grid-template-columns: 1fr; }
 header .dot { color: var(--accent); }
@@ -222,7 +226,8 @@ textarea.text { resize: vertical; }
 .toast-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; line-height: 1; font-size: 16px; color: var(--muted); border-radius: var(--radius); }
 .toast-close:hover { color: var(--fg); background: var(--panel2); }
 
-/* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp { padding-left: calc(8px + var(--depth, 0) * 14px); gap: 6px; }
+/* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0) + 1) * var(--tree-step)); gap: 6px; }
+aside .note { padding-left: calc(2px + var(--tree-indent) + var(--tree-step)); }
 /* 名字是 title（DESIGN 第 24 条），比实例名长：让名字省略，状态完整显示。 */
 .row.inst .name { min-width: 0; }
 .row.inst .r { flex: none; }

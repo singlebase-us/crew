@@ -245,7 +245,7 @@ export function InstancesPane({ instances, error, staffNames, staffTitles, selec
           <div className="note">{t("No running instances.")}</div>
         ) : null}
         {error === null && instances && tree === undefined
-          ? list.map((terminal) => instanceRow(terminal, 0, null))
+          ? list.map((terminal) => instanceRow(terminal, 0, <span className="twisty" />))
           : null}
         {error === null && instances && tree !== undefined
           ? tree.length === 1 && tree[0]?.parent === null
