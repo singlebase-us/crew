@@ -5,12 +5,12 @@
 // 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-fullscreen`、`#flow-others`、
 // `.flow-dock .dock-toggle`。
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
 import { useFullscreen } from "../flow/fullscreen";
 import { spoken } from "../flow/label.ts";
-import { DOCK_OPEN_KEY, LAYOUT_KEY, LAYOUTS, layoutFlow, parseDockOpen, parseLayout, type FlowNode, type LayoutName } from "../flow/model.ts";
+import { DOCK_OPEN_KEY, LAYOUT_KEY, LAYOUTS, layoutFlow, parseDockOpen, parseLayout, type FlowGraph, type FlowNode, type LayoutName } from "../flow/model.ts";
 import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FlowDock } from "../flow/view/FlowDock";
 import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
@@ -18,7 +18,9 @@ import type { Msg } from "../i18n/core";
 import { useI18n } from "../i18n/I18nProvider";
 import { endingWithParents, rowMenuItems } from "../rowActions";
 import { ContextMenu, type MenuRequest } from "../shell/ContextMenu";
+import { visibleFlow } from "../shell/pendingEnd";
 import { useEndTerminal } from "../shell/useEndTerminal";
+import type { Ending } from "../shell/useOptimisticEnds";
 import { FailureInline } from "../widgets/Failure";
 
 const LAYOUT_KEY_OF: Record<LayoutName, Msg> = { tree: "Tree", stages: "Stages" };
@@ -45,14 +47,21 @@ export interface FlowPageProps {
   onOpenProfile: (name: string) => void;
   /** 节点的右键「退出」成功：`App` 重读在岗列表，并处理正开着的终端页。 */
   onEnded: (ended: readonly string[]) => void;
+  /** 正在结束的终端（用户 2026-11-30）：节点、连到它的边、停靠栏里的条目都过滤掉。 */
+  ending: Ending;
+  /**
+   * 把每次到手的图交给 `App`（「正在结束」集合据此确认哪些地址真的没了）；卸载时传 `null`，
+   * 之后只看左栏的数据。
+   */
+  onFlowShown: (flow: FlowGraph | null) => void;
 }
 
-export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded }: FlowPageProps) {
+export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
   const { t } = useI18n();
   const { flow, error, loading, refresh } = useFlow();
   const [menu, setMenu] = useState<MenuRequest | null>(null);
-  // 结束一个终端（和左栏同一个动作）：成功后先刷新协作图，再交给 `App`。
-  const end = useEndTerminal((ended) => {
+  // 结束一个终端（和左栏同一个动作）：点下去同一帧先从图上藏起来，成功后刷新协作图再交给 `App`。
+  const end = useEndTerminal(ending, (ended) => {
     refresh();
     onEnded(ended);
   });
@@ -61,8 +70,19 @@ export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded }: FlowPagePro
   const full = useFullscreen();
   const isFull = full.on;
 
+  // 正在结束的节点先不画（用户 2026-11-30）；确认结束前轮询带回来的旧图也过滤。
+  const shown = useMemo(
+    () => (flow === null ? null : visibleFlow(flow, ending.pending)),
+    [flow, ending.pending],
+  );
+  // 每次到手的图都告诉 `App`：某一侧的数据不再列出这些地址，才算结束确认。
+  useEffect(() => {
+    onFlowShown(flow);
+  }, [flow, onFlowShown]);
+  useEffect(() => () => onFlowShown(null), [onFlowShown]);
+
   // 只有节点变了才重排；轮询回来同样的数据不重算。
-  const nodes = flow?.nodes;
+  const nodes = shown?.nodes;
   const shape = useMemo(
     () => (nodes === undefined ? null : layoutFlow({ nodes }, layout, { W: NODE_W, H: NODE_H })),
     [nodes, layout],
@@ -132,16 +152,16 @@ export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded }: FlowPagePro
         </p>
       )}
       <div className="flow-graph">
-        {flow === null || shape === null ? (
+        {shown === null || shape === null ? (
           // 第一次就失败时原因已在上方横幅里，这里不再重复一句。
           loading ? (
             <p className="muted">{t("Loading…")}</p>
           ) : null
-        ) : flow.nodes.length === 0 ? (
+        ) : shown.nodes.length === 0 ? (
           <p className="muted">{t("No crew instance is on duty. After you start a staff member with crew run, this graph shows who assigns to whom.")}</p>
         ) : (
           <FlowCanvas
-            flow={flow}
+            flow={shown}
             shape={shape}
             onOpenTerminal={onOpenTerminal}
             onMenu={nodeMenu}
@@ -149,7 +169,7 @@ export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded }: FlowPagePro
           />
         )}
       </div>
-      {flow !== null ? <FlowDock flow={flow} open={dockOpen} onToggle={toggleDock} /> : null}
+      {shown !== null ? <FlowDock flow={shown} open={dockOpen} onToggle={toggleDock} /> : null}
       {menu === null ? null : <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );
