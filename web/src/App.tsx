@@ -3,7 +3,7 @@
 // 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`），
 // 刷新和后退都还成立。每个页面自己的状态留在页面组件里。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import type { Deferred } from "./api/client";
 import type {
@@ -13,10 +13,11 @@ import type {
   StaffDetail,
   StaffSummary,
 } from "./api/types";
-import { useAsync, useInterval, useRoute } from "./hooks";
+import { type Route, useAsync, useInterval, useRoute } from "./hooks";
 import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
+import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { InstancesPane } from "./shell/Instances";
 import { TerminalView } from "./term/TerminalView";
 import { shownInstance, spokenName } from "./naming";
@@ -52,7 +53,7 @@ export function App() {
   // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
   const [route, go] = useRoute();
-  const [theme, toggleTheme, chooseTheme] = useTheme();
+  const [theme, chooseTheme] = useTheme();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<Tab>("profile");
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -61,6 +62,8 @@ export function App() {
   const [lintOpen, setLintOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
+  // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
+  const [asideWidth, setAsideWidth] = useAsideWidth();
 
   const notify = useCallback((message: ToastMessage) => setToast(message), []);
   const closeToast = useCallback(() => setToast(null), []);
@@ -120,7 +123,11 @@ export function App() {
   );
   const terminalLabel = (address: string): string | null => {
     const terminal = instances?.terminals.find((entry) => entry.address === address);
-    return terminal === undefined ? null : spokenName(shownInstance(terminal.name, staffNames, staffTitles));
+    if (terminal !== undefined) return spokenName(shownInstance(terminal.name, staffNames, staffTitles));
+    // 不是 crew 实例、而是某组的上级（通常是 Commander）：和左栏组头一样，名字 · agent · 位置。
+    const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent;
+    if (parent === undefined || parent === null) return null;
+    return [parent.name ?? t("(unnamed)"), parent.agent, parent.where].filter((part) => part).join(" · ");
   };
 
   // 去协作图同样先过未保存检查。
@@ -150,14 +157,13 @@ export function App() {
     });
   }, [go, route.kind]);
 
-  // 从设置页返回时回到刚才那个员工（hash 里只有当前页面，所以要自己记一个）。
-  const lastStaff = useRef<string | null>(null);
+  // 从设置页返回时回到刚才那一页：员工或终端（hash 里只有当前页面，所以要自己记一个）。
+  const lastPage = useRef<Route | null>(null);
   useEffect(() => {
-    if (route.kind === "staff") lastStaff.current = route.name;
+    if (route.kind === "staff" || route.kind === "term") lastPage.current = route;
   }, [route]);
   const leaveSettings = useCallback(() => {
-    const name = lastStaff.current;
-    go(name === null ? { kind: "empty" } : { kind: "staff", name });
+    go(lastPage.current ?? { kind: "empty" });
   }, [go]);
 
   const toggleAside = useCallback(() => {
@@ -285,8 +291,6 @@ export function App() {
         lintBadge={lintBadge}
         onLint={() => setLintOpen(true)}
         onHelp={() => setHelpOpen(true)}
-        theme={theme}
-        onToggleTheme={toggleTheme}
       />
       {staff.error !== null ? (
         <div className="banner">
@@ -294,8 +298,11 @@ export function App() {
           <FailureInline failure={staff.error} />
         </div>
       ) : null}
-      <div className={asideOpen ? "app" : "app aside-hidden"}>
-        <aside hidden={!asideOpen}>
+      <div
+        className={asideOpen ? "app" : "app aside-hidden"}
+        style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
+      >
+        <aside id="aside" hidden={!asideOpen}>
           <InstancesPane
             instances={instances}
             error={instancesError}
@@ -313,6 +320,7 @@ export function App() {
             onSelect={select}
           />
         </aside>
+        {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
         <main id="main">
           {route.kind === "staff" ? (
             <StaffPage
@@ -329,15 +337,20 @@ export function App() {
               onReload={reloadStaff}
             />
           ) : route.kind === "flow" ? (
-            <FlowPage onOpenStaff={select} />
+            <FlowPage onOpenTerminal={openTerminal} />
           ) : route.kind === "term" ? (
             <TerminalView
               address={route.address}
               label={terminalLabel(route.address)}
-              onClose={() => go({ kind: "empty" })}
+              uiTheme={theme}
             />
           ) : route.kind === "settings" ? (
-            <SettingsPage theme={theme} onTheme={chooseTheme} onBack={leaveSettings} />
+            <SettingsPage
+              theme={theme}
+              onTheme={chooseTheme}
+              section={route.section ?? null}
+              onBack={leaveSettings}
+            />
           ) : (
             <div className="empty muted">{t("Select a staff member on the left.")}</div>
           )}

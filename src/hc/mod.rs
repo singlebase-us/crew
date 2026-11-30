@@ -19,7 +19,7 @@ use invoke::{
     set_labels_with,
 };
 pub use read::Screen;
-pub use stream::{Attached, TermReader, TermWriter};
+pub use stream::{Attached, TermReader, TermSize, TermWriter};
 
 use crate::error::Result;
 use crate::infra::home::{CrewHome, StaffName};
@@ -226,16 +226,37 @@ pub fn screen(address: &str) -> Result<Screen> {
     read::screen_with(&program(), address, &[])
 }
 
-/// 终端的实时只读画面（DESIGN 第 12 条 M1）：`observe: true` 的 `terminal.attach`，
-/// 返回读、写两端和终端实际尺寸。改尺寸/接管输入是 M2，不在这里。
-pub fn attach(address: &str, cols: u16, rows: u16) -> Result<Attached> {
-    stream::attach_with(&program(), address, cols, rows, &[])
+/// 终端的实时画面（DESIGN 第 12 条 M1）：`observe: false` 的 `terminal.attach`，终端按 `size` 重排；
+/// 返回读、写两端和 hc 回复的尺寸。写端发流控回执、尺寸、关闭，以及网页里的键入（M2，鉴权即可输入）。
+pub fn attach(address: &str, size: TermSize) -> Result<Attached> {
+    stream::attach_with(&program(), address, size, &[])
 }
 
 /// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
 /// （DESIGN 第 16 条），远端终端即使带 crew 的 label 也不是本机的在岗实例，实例名也不和它们去重。
 pub fn is_remote_address(address: &str) -> bool {
     address.contains('/')
+}
+
+/// 单测里的假 hc：在 `<target>/examples/`，测试二进制在 `<target>/deps/`。
+/// 不用 `env!("CARGO_MANIFEST_DIR")`：测试二进制会被拷到原生 Windows 上运行（PLAN §4.11）。
+#[cfg(test)]
+pub(crate) fn fake_program() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let target = exe.parent().and_then(Path::parent).unwrap();
+    target
+        .join("examples")
+        .join(format!("fake-hc{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// 单测用的 [`attach`]：连假 hc 并给它环境变量（serve 的看门狗测试要一条真的 `hc connect`）。
+#[cfg(test)]
+pub(crate) fn attach_fake(
+    address: &str,
+    size: TermSize,
+    envs: &[(&str, &str)],
+) -> Result<Attached> {
+    stream::attach_with(&fake_program(), address, size, envs)
 }
 
 #[cfg(test)]

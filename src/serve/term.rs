@@ -1,10 +1,16 @@
 //! 终端查看（DESIGN 第 12 条）：M0 只读快照 `GET /api/terminals/<addr>/screen`，
-//! M1 实时只读画面 `GET /api/terminals/<addr>/ws`（WebSocket，服务端把 hc 的字节搬给浏览器）。
+//! M1 实时画面 `GET /api/terminals/<addr>/ws?cols=&rows=`（WebSocket：服务端把 hc 的字节搬给
+//! 浏览器，浏览器回尺寸与键入）。
 //!
 //! 两条路都先过 [`guard`](super::guard)：`Host` 白名单、`Origin` 同源、token 只认 cookie
 //! （WS 的地址里不放 token，避免留在日志和历史的 URL 里）。
 //!
-//! 接管输入（M2）不实现，挂载点写在 [`pump`] 的注释里。
+//! 客户端→服务端只有两种帧，别的一律丢弃：
+//! - 文本 `{"cols":<n>,"rows":<n>}`：面板尺寸，转成 hc 的 RESIZE 帧；
+//! - 二进制：用户敲的字节，转成通道上的 DATA 帧（去掉 Ctrl+\，见 [`DETACH_KEY`]）。
+//!
+//! 输入不另设开关或票据：能走到这条连接已经过了 cookie + 同源 Origin，和一个写请求同等；
+//! 终端页就是用来输入的（用户 2026-11-28）。
 
 use super::guard::{RequestMeta, Via};
 use super::reply::{Reply, rejected};
@@ -12,16 +18,19 @@ use super::{Server, query_param, split_url};
 use crate::hc;
 use std::io::Write;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// 客户端安静时最多这么久发一次 ping：浏览器关掉标签页后，写失败是这条单向通道上
-/// 唯一能发现断线的信号。
-const PING_EVERY: Duration = Duration::from_secs(20);
-/// attach 时报给 hc 的窗口大小。`observe: true` 的 viewer 改不了尺寸，hc 会忽略这两个数，
-/// 真正用的是终端自己的大小（见 [`hc::Attached`]）。
-const REQUEST_COLS: u16 = 120;
-const REQUEST_ROWS: u16 = 30;
+/// 每隔这么久问一次客户端有没有话说（见 [`poll_client`]）。按键、尺寸变化最多晚这么久到 hc：
+/// 低于一帧画面，打字时感觉不到；本机一次 ping/pong 不到 1 ms。
+const POLL_EVERY: Duration = Duration::from_millis(15);
+/// 这么久没收到 pong 就当客户端没了，丢掉 hc 那一端（见 [`Watchdog`]）。正常每次问询都有
+/// pong，后台标签页也由浏览器网络栈照回；只有连接半开、客户端卡死才会到这条线。
+const PONG_TIMEOUT: Duration = Duration::from_secs(30);
+/// Ctrl+\：`hc attach` 在客户端自己拦下当「离开」键，从不送进终端，所以终端里的程序平时收不到它；
+/// 网页若转发，它会在终端里变成 SIGQUIT，误按一下就能让 agent 退出并留 core。网页里不转发。
+const DETACH_KEY: u8 = 0x1c;
 
 /// `/api/terminals/<address>/<sub>` 的子路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,8 +146,16 @@ impl Server {
             );
             return;
         }
+        // 面板尺寸跟着握手来：attach 必须在 101 之前（失败时还能回 HTTP 错误），那时还读不到帧。
+        let size = match initial_size(query) {
+            Ok(size) => size,
+            Err(e) => {
+                respond(request, Reply::from_error(&e));
+                return;
+            }
+        };
         // 先把 attach 建起来：失败时还能回一份带 hint 的 HTTP 错误，而不是一个空的 101。
-        let attached = match hc::attach(address, REQUEST_COLS, REQUEST_ROWS) {
+        let attached = match hc::attach(address, size) {
             Ok(attached) => attached,
             Err(e) => {
                 eprintln!("crew: {e}");
@@ -155,32 +172,274 @@ impl Server {
         let socket = request.upgrade("websocket", response);
         let spawned = thread::Builder::new()
             .name("crew-term".to_owned())
-            .spawn(move || pump(socket, attached));
+            .spawn(move || pump(socket, attached, PONG_TIMEOUT));
         if let Err(e) = spawned {
             eprintln!("crew: cannot start the terminal stream thread: {e}");
         }
     }
 }
 
-/// 把 hc 的字节搬进 WebSocket，直到一端断掉。
+/// 握手地址里的 `cols` / `rows`：缺了、不是数字、越界都是 400。
+fn initial_size(query: &str) -> crate::error::Result<hc::TermSize> {
+    let number = |key: &str| query_param(query, key).and_then(|value| value.parse::<u64>().ok());
+    match (number("cols"), number("rows")) {
+        (Some(cols), Some(rows)) => hc::TermSize::new(cols, rows),
+        _ => Err(crate::error::Error::invalid(
+            "the terminal stream needs cols and rows in the query string",
+            "connect to /api/terminals/<address>/ws?cols=<n>&rows=<n>; the terminal page computes them from the panel size",
+        )),
+    }
+}
+
+/// 客户端唯一的文本消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
+/// 别的一律不是（`None`），调用方丢弃。
+fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
+    let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    let object = value.as_object()?;
+    if object.len() != 2 {
+        return None;
+    }
+    let cols = object.get("cols")?.as_u64()?;
+    let rows = object.get("rows")?.as_u64()?;
+    hc::TermSize::new(cols, rows).ok()
+}
+
+/// 网页敲的字节里去掉 [`DETACH_KEY`]；前端也不发它，这里再挡一道，不靠页面自觉。
+fn input_bytes(payload: &[u8]) -> Vec<u8> {
+    payload
+        .iter()
+        .copied()
+        .filter(|byte| *byte != DETACH_KEY)
+        .collect()
+}
+
+/// 问询时要转给 hc 的两件事；单测用假的实现记下来。
+trait Forward {
+    fn resize(&mut self, size: hc::TermSize) -> crate::error::Result<()>;
+    fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()>;
+}
+
+impl Forward for hc::TermWriter {
+    fn resize(&mut self, size: hc::TermSize) -> crate::error::Result<()> {
+        hc::TermWriter::resize(self, size)
+    }
+
+    fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()> {
+        hc::TermWriter::input(self, bytes)
+    }
+}
+
+/// 这一轮问询之后连接还在不在。
+#[derive(Debug, PartialEq, Eq)]
+enum Client {
+    Alive,
+    Gone,
+}
+
+/// 问一次客户端：发一个带序号的 ping，然后读客户端帧，读到对应的 pong 为止。
 ///
-/// M2 的挂载点：接管输入要同时读客户端帧（`{"input":…}` / `{"credit":…}`）并在 attach 之后
-/// 切到 `observe: false`。tiny_http 的 `upgrade` 只给一个 ReadWrite 流、拆不成两半，
-/// 那时需要改成「一个线程读客户端帧、一个线程读 hc 帧」，或者把流包进 Mutex 交错读写。
-fn pump(mut socket: Box<dyn tiny_http::ReadWrite + Send>, attached: hc::Attached) {
+/// `Request::upgrade` 只给一个 ReadWrite 流，拆不成读写两半，读又是阻塞的：两个线程抢一把锁时，
+/// 读的那个会在客户端沉默期间一直占着，画面就写不出去。所以读写都留在这一个线程里，用 ping 给
+/// 每次读定一个终点——浏览器收到 ping 一定回 pong（由网络栈回，页面在后台也回），而且按序排在
+/// 它此前发的帧后面，所以读到 pong 时客户端已发的尺寸消息都处理完了。
+///
+/// 认的帧见模块注释；其它帧（分片、客户端 ping、序号不对的 pong）一律丢弃。
+/// 按键也走这一条读路，所以和尺寸消息严格按客户端发出的顺序处理。
+fn poll_client<S: std::io::Read + Write + ?Sized>(
+    socket: &mut S,
+    sequence: u32,
+    target: &mut impl Forward,
+) -> Client {
+    let token = sequence.to_be_bytes();
+    let ping = super::ws::frame(super::ws::OPCODE_PING, &token);
+    if socket
+        .write_all(&ping)
+        .and_then(|()| socket.flush())
+        .is_err()
+    {
+        return Client::Gone;
+    }
+    loop {
+        let Ok(frame) = super::ws::read_client_frame(&mut *socket) else {
+            return Client::Gone;
+        };
+        match frame.opcode {
+            super::ws::OPCODE_PONG if frame.payload == token => return Client::Alive,
+            super::ws::OPCODE_CLOSE => return Client::Gone,
+            super::ws::OPCODE_TEXT if frame.fin => {
+                if let Some(size) = parse_size(&frame.payload)
+                    && target.resize(size).is_err()
+                {
+                    return Client::Gone;
+                }
+            }
+            super::ws::OPCODE_BINARY if frame.fin => {
+                let bytes = input_bytes(&frame.payload);
+                if !bytes.is_empty() && target.input(&bytes).is_err() {
+                    return Client::Gone;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// hc 写端由问询线程和看门狗共管：问询线程卡在 socket 的读或写上时，看门狗照样能把它丢掉。
+///
+/// `Request::upgrade` 给的流拿不到底层 `TcpStream`，没法设读超时或 shutdown；卡住的那条线程
+/// 要等客户端那头真正断开（或内核的重传超时）才回来。在那之前它不再持有 hc 的任何东西：
+/// 写端一丢，hc 收到 CLOSE，终端尺寸就还给别的 viewer。
+struct Watchdog {
+    state: Mutex<Watched>,
+    wake: Condvar,
+}
+
+struct Watched {
+    /// `None`：已经丢掉（超时或 pump 结束），之后转给 hc 的一律当作 hc 断了。
+    writer: Option<hc::TermWriter>,
+    last_pong: Instant,
+    finished: bool,
+}
+
+impl Watchdog {
+    fn new(writer: hc::TermWriter) -> Arc<Watchdog> {
+        Arc::new(Watchdog {
+            state: Mutex::new(Watched {
+                writer: Some(writer),
+                last_pong: Instant::now(),
+                finished: false,
+            }),
+            wake: Condvar::new(),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Watched> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 看门狗线程：等到 pump 结束，或距上一个 pong 超过 `timeout`。
+    fn watch(&self, timeout: Duration) {
+        let mut state = self.lock();
+        loop {
+            if state.finished {
+                return;
+            }
+            let left = timeout.saturating_sub(state.last_pong.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            state = self
+                .wake
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        let writer = state.writer.take();
+        drop(state);
+        if writer.is_some() {
+            eprintln!(
+                "crew: a terminal page stopped answering for {} s; detached it from hc so the terminal goes back to its other viewers' size",
+                timeout.as_secs()
+            );
+        }
+        // drop 在锁外：它要等 `hc connect` 退出，最多半秒。
+        drop(writer);
+    }
+
+    fn ponged(&self) {
+        self.lock().last_pong = Instant::now();
+    }
+
+    fn with_writer(
+        &self,
+        f: impl FnOnce(&mut hc::TermWriter) -> crate::error::Result<()>,
+    ) -> crate::error::Result<()> {
+        match self.lock().writer.as_mut() {
+            Some(writer) => f(writer),
+            None => Err(crate::error::Error::external(
+                "the terminal stream was detached from hc",
+                "reopen the terminal page",
+            )),
+        }
+    }
+
+    fn credit(&self, bytes: u32) -> crate::error::Result<()> {
+        self.with_writer(|writer| writer.credit(bytes))
+    }
+
+    /// pump 结束：叫醒看门狗让它退出，然后丢写端（drop 里发 CLOSE 并结束 `hc connect`）。
+    fn finish(&self) {
+        let writer = {
+            let mut state = self.lock();
+            state.finished = true;
+            state.writer.take()
+        };
+        self.wake.notify_all();
+        drop(writer);
+    }
+}
+
+impl Forward for &Watchdog {
+    fn resize(&mut self, size: hc::TermSize) -> crate::error::Result<()> {
+        self.with_writer(|writer| writer.resize(size))
+    }
+
+    fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()> {
+        self.with_writer(|writer| writer.input(bytes))
+    }
+}
+
+/// 把 hc 的字节搬进 WebSocket，并把浏览器报来的面板尺寸转给 hc，直到一端断掉，
+/// 或客户端 `pong_timeout` 内没回 pong。
+fn pump(
+    mut socket: Box<dyn tiny_http::ReadWrite + Send>,
+    attached: hc::Attached,
+    pong_timeout: Duration,
+) {
     let hc::Attached {
-        mut reader,
-        mut writer,
+        reader,
+        writer,
         cols,
         rows,
     } = attached;
-    // 第一帧是文本帧：终端实际尺寸。前端按它建网格（M1 不改尺寸，所以不能按面板宽度重排）。
+    let watchdog = Watchdog::new(writer);
+    // 第一帧之前就开始计时：连第一帧都写不进去的客户端也要放掉 hc。
+    let watcher = {
+        let watchdog = Arc::clone(&watchdog);
+        thread::Builder::new()
+            .name("crew-term-watchdog".to_owned())
+            .spawn(move || watchdog.watch(pong_timeout))
+    };
+    if let Err(e) = &watcher {
+        eprintln!("crew: cannot start the terminal watchdog thread: {e}");
+    }
+    pump_frames(&mut socket, reader, &watchdog, cols, rows);
+    watchdog.finish();
+    // 先放掉 hc 再告诉浏览器：浏览器收到关闭帧就会重连，这时旧连接已经不占终端尺寸了。
+    let _ = write_frame(
+        &mut socket,
+        super::ws::OPCODE_CLOSE,
+        &1000_u16.to_be_bytes(),
+    );
+    if let Ok(watcher) = watcher {
+        let _ = watcher.join();
+    }
+}
+
+fn pump_frames(
+    socket: &mut Box<dyn tiny_http::ReadWrite + Send>,
+    mut reader: hc::TermReader,
+    watchdog: &Watchdog,
+    cols: u16,
+    rows: u16,
+) {
+    // 第一帧是文本帧：hc 回复的终端尺寸（正常就是握手时要的那个），前端以它为准建网格。
     let size = format!("{{\"cols\":{cols},\"rows\":{rows}}}");
-    if write_frame(&mut socket, super::ws::OPCODE_TEXT, size.as_bytes()).is_err() {
+    if write_frame(socket, super::ws::OPCODE_TEXT, size.as_bytes()).is_err() {
         return;
     }
     let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
-    // hc 那一头单独一条线程读：主循环要能超时发 ping。读线程在 `writer` 被丢弃
+    // hc 那一头单独一条线程读：主循环要能按时问询客户端。读线程在写端被丢弃
     // （`Drop` 杀 `hc connect`）之后读到 EOF，自己退出。
     thread::spawn(move || {
         loop {
@@ -202,35 +461,34 @@ fn pump(mut socket: Box<dyn tiny_http::ReadWrite + Send>, attached: hc::Attached
             }
         }
     });
+    let mut polled = Instant::now();
+    let mut sequence = 0_u32;
     loop {
-        match rx.recv_timeout(PING_EVERY) {
+        match rx.recv_timeout(POLL_EVERY.saturating_sub(polled.elapsed())) {
             Ok(Some(payload)) => {
-                if write_frame(&mut socket, super::ws::OPCODE_BINARY, &payload).is_err() {
+                if write_frame(socket, super::ws::OPCODE_BINARY, &payload).is_err() {
                     break;
                 }
                 // 回执按已经写进 socket 的字节数给：socket 写是阻塞的，慢客户端自然把 hc 压住，
                 // 落后最多一个 socket 缓冲区，不会无限堆积在进程里。
                 let bytes = u32::try_from(payload.len()).unwrap_or(u32::MAX);
-                if writer.credit(bytes).is_err() {
+                if watchdog.credit(bytes).is_err() {
                     break;
                 }
             }
-            Ok(None) => break,
-            Err(RecvTimeoutError::Timeout) => {
-                if write_frame(&mut socket, super::ws::OPCODE_PING, &[]).is_err() {
-                    break;
-                }
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        // 输出不停时也要按时问：不能等到 hc 安静下来才发现面板变了、标签页关了。
+        if polled.elapsed() >= POLL_EVERY {
+            if poll_client(&mut **socket, sequence, &mut &*watchdog) == Client::Gone {
+                break;
             }
-            Err(RecvTimeoutError::Disconnected) => break,
+            watchdog.ponged();
+            sequence = sequence.wrapping_add(1);
+            polled = Instant::now();
         }
     }
-    let _ = write_frame(
-        &mut socket,
-        super::ws::OPCODE_CLOSE,
-        &1000_u16.to_be_bytes(),
-    );
-    // 丢 `writer`：drop 里发 CLOSE 帧并杀掉 `hc connect`，读线程随之读到 EOF。
-    drop(writer);
 }
 
 fn write_frame(
@@ -265,29 +523,4 @@ fn upgrade_header(name: &'static str, value: &str) -> tiny_http::Header {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Sub, split};
-
-    #[test]
-    fn split_accepts_both_sub_paths() {
-        assert_eq!(split("/api/terminals/t1/screen"), Some(("t1", Sub::Screen)));
-        assert_eq!(split("/api/terminals/t1/ws"), Some(("t1", Sub::Stream)));
-    }
-
-    #[test]
-    fn split_keeps_remote_addresses_whole() {
-        assert_eq!(
-            split("/api/terminals/wsl/t67/screen"),
-            Some(("wsl/t67", Sub::Screen))
-        );
-    }
-
-    #[test]
-    fn split_rejects_other_paths() {
-        assert_eq!(split("/api/terminals"), None);
-        assert_eq!(split("/api/terminals/t1"), None);
-        assert_eq!(split("/api/terminals/t1/other"), None);
-        assert_eq!(split("/api/terminals//screen"), None);
-        assert_eq!(split("/api/terminals/../screen"), None);
-    }
-}
+mod tests;

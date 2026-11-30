@@ -57,7 +57,8 @@ export const STATUS_KEY: Record<Status, Msg> = { working: "working", idle: "idle
 export interface FlowCanvasProps {
   flow: FlowGraph;
   shape: Shape;
-  onOpenStaff: (staff: string) => void;
+  /** 点节点打开它的终端（PLAN §4.23）；员工和根（Commander）都一样，终端已经不在的节点不可点。 */
+  onOpenTerminal: (address: string) => void;
   /** 全屏：画布高度跟容器走（CSS 撑满），视口改为 fitView，滚轮缩放。 */
   fill?: boolean;
 }
@@ -112,11 +113,11 @@ function hover(node: FlowNode, t: TFn): string {
   lines.push([node.where, node.address].filter((p) => p !== null && p !== "").join(" · "));
   if (node.present === false) lines.push(t("terminal is gone"));
   for (const c of chips(node, t)) lines.push(t("{text}: {title}", { text: c.text, title: c.title }));
-  if (node.kind === "staff" && node.staff !== null) lines.push(t("click to open the staff detail"));
+  if (node.present !== false) lines.push(t("click to open its terminal"));
   return lines.join("\n");
 }
 
-// ---- 交互：焦点（悬停 / 键盘）与打开员工 ----
+// ---- 交互：焦点（悬停 / 键盘）与打开终端 ----
 
 interface Interact {
   enter: (address: string) => void;
@@ -177,8 +178,8 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const t = useT();
   const { node } = data;
   const act = useContext(InteractContext);
-  const clickable = node.kind === "staff" && node.staff !== null;
   const gone = node.present === false;
+  const clickable = !gone;
   const onKey = (event: KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -192,7 +193,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
   const state = t(STATUS_KEY[node.status]);
   const label = clickable
-    ? t("Open staff member {staff} ({state})", { staff: nameOf(node, t), state })
+    ? t("Open the terminal of {name} ({state})", { name: nameOf(node, t), state })
     : t("{name} ({state})", { name: nameOf(node, t), state });
   return (
     <div
@@ -330,7 +331,7 @@ function Legend() {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, onOpenStaff, fill = false }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, onOpenTerminal, fill = false }: FlowCanvasProps) {
   const t = useT();
   const [focus, setFocus] = useState<string | null>(null);
 
@@ -339,10 +340,10 @@ export function FlowCanvas({ flow, shape, onOpenStaff, fill = false }: FlowCanva
       enter: (address) => setFocus(address),
       leave: () => setFocus(null),
       open: (node) => {
-        if (node.kind === "staff" && node.staff !== null) onOpenStaff(node.staff);
+        if (node.present !== false) onOpenTerminal(node.address);
       },
     }),
-    [onOpenStaff],
+    [onOpenTerminal],
   );
 
   // 焦点节点在轮询之间消失了：放掉焦点，免得全图一直是淡的。

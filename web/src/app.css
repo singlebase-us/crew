@@ -57,9 +57,18 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 /* React 的挂载点也是布局的一层：header 与 .app 都在 #root 里，这里不接力的话
    .app 的 flex:1 没有高度参照，main 就不是独立滚动区（整页一起滚，header 会滚走）。 */
 #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px 1fr; }
+/* 左栏宽度由拖动条改（`--aside-w`，见 shell/AsideHandle.tsx）；拖动条绝对定位在两栏交界，不占网格。 */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aside-w, 280px) 1fr; position: relative; }
+.aside-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--aside-w, 280px) - 3px); width: 6px; z-index: 5; cursor: col-resize; touch-action: none; }
+.aside-handle:hover, .aside-handle.dragging, .aside-handle:focus-visible { background: var(--accent); opacity: .5; outline: none; }
+/* 拖动期间：不选字，光标一直是左右箭头（指针移到终端上也不变）。 */
+html.aside-dragging, html.aside-dragging * { user-select: none; cursor: col-resize !important; }
 aside { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; }
-.sec { padding: 12px 16px 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+/* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）是第 -1 层，
+   组头、实例、员工行从第 0 层起每层右移 --tree-step；行有 2px 的左边框，节标题补上这 2px，
+   所以每层的箭头（.twisty）列上下对齐。 */
+aside { --tree-indent: 8px; --tree-step: 14px; }
+.sec { padding: 12px 16px 4px calc(2px + var(--tree-indent)); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 /* 左栏折叠：grid 只剩主区域，主区域自动占满。 */
 .app.aside-hidden { grid-template-columns: 1fr; }
 header .dot { color: var(--accent); }
@@ -217,7 +226,8 @@ textarea.text { resize: vertical; }
 .toast-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; line-height: 1; font-size: 16px; color: var(--muted); border-radius: var(--radius); }
 .toast-close:hover { color: var(--fg); background: var(--panel2); }
 
-/* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp { padding-left: calc(8px + var(--depth, 0) * 14px); gap: 6px; }
+/* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0) + 1) * var(--tree-step)); gap: 6px; }
+aside .note { padding-left: calc(2px + var(--tree-indent) + var(--tree-step)); }
 /* 名字是 title（DESIGN 第 24 条），比实例名长：让名字省略，状态完整显示。 */
 .row.inst .name { min-width: 0; }
 .row.inst .r { flex: none; }
@@ -270,7 +280,7 @@ button.twisty:hover { color: var(--fg); }
 
 /* 画布（React Flow，FL3）：只用 base.css 的结构样式，颜色全部换成主题 token。
    base.css 在 @layer xyflow 里，这里的规则不分权重都压得过它；它给 .react-flow 设的
-   color-scheme: light dark 会让 light-dark() 跟随系统而不是顶栏的主题按钮，所以改回继承。 */
+   color-scheme: light dark 会让 light-dark() 跟随系统而不是界面主题（设置页里选），所以改回继承。 */
 .flow-rf { position: relative; height: calc(var(--flow-h) * 1px); min-height: 120px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .flow-rf .react-flow {
   color-scheme: inherit;
@@ -378,26 +388,37 @@ button.twisty:hover { color: var(--fg); }
 }
 
 /* ---- 终端查看（PLAN §4.23）---- */
-.inst-term { flex: none; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--faint); font-size: 11px; line-height: 18px; cursor: pointer; }
-.inst-term:hover { color: var(--fg); }
+.inst-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.inst-prof { flex: none; width: 18px; height: 18px; color: var(--faint); font-size: 12px; line-height: 18px; }
+.inst-prof:hover { color: var(--fg); }
+.row.grp.gone { cursor: default; }
 .term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.term-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
-.term-addr { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-.term-state { font-size: 12px; }
-.term-state.live { color: var(--ok, #3a3); }
-.term-state.connecting, .term-state.idle { color: var(--faint); }
-.term-bar .spacer { flex: 1 1 auto; }
-.term-failure { padding: 8px 12px; border-bottom: 1px solid var(--line); }
-.term-stage { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px; }
-.term-host { display: inline-block; transform-origin: top left; }
-/* 只读画面：不让 xterm 自己滚动，留下的滚动区域交给外层。 */
-.term-host .xterm-viewport { overflow: hidden !important; }
+/* 断开 / 连不上 / 已退出时才出现，盖在终端上方、不占布局（终端行列不变）；平时不渲染。 */
+.term-notice { position: absolute; top: 16px; left: 16px; right: 16px; margin: 0 auto; width: fit-content; max-width: 560px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 14px; background: var(--panel); color: var(--fg); border: 1px solid var(--line2); border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); font-size: 13px; }
+.term-notice p, .term-notice .finding { margin: 0; padding: 0; border: 0; background: none; }
+.term-notice-title { font-weight: 600; }
+.term-notice-hint, .term-notice .finding.hint { color: var(--muted); }
+.term-notice.exited, .term-notice.failed { border-left: 3px solid var(--b); }
+/* 终端占满面板：FitAddon 按 .term-host 的宽高算行列，所以它要有确定的尺寸、自己不滚动。 */
+.term-stage { position: relative; flex: 1 1 auto; display: flex; min-height: 0; overflow: hidden; padding: 8px 12px; }
+.term-host { flex: 1 1 auto; min-width: 0; min-height: 0; }
+/* 接管输入时给画面描一圈强调色：一眼看出键入会进终端。用 inset 阴影，不占布局、不改行列。 */
 
 /* 设置页（PLAN §4.6）：每块一个小标题，中间用细线分隔。 */
 .setting { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .setting:last-child { border-bottom: 0; }
 .setting h2 { font-size: 14px; margin: 0 0 8px; }
 .setting .line.opts { align-items: center; }
+.setting h2:focus { outline: 0; }
+.term-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; align-items: start; max-width: 720px; }
+.term-settings .wide { grid-column: 1 / -1; }
+.term-settings fieldset { border: 0; margin: 0; padding: 0; grid-column: 1 / -1; }
+.term-swatches { display: inline-flex; gap: 3px; padding: 4px; margin-top: 4px; border: 1px solid var(--line2); border-radius: var(--radius); width: max-content; }
+.term-swatch { width: 14px; height: 14px; border-radius: 2px; }
+.term-theme { gap: 8px; margin-top: 6px; }
+.term-theme .lbl { min-width: 9em; }
+.term-settings-foot { margin-top: 12px; max-width: 720px; font-size: 12.5px; }
+.term-settings-foot .spacer { flex: 1 1 auto; }
 .cfg th, .cfg td { text-align: left; vertical-align: top; padding: 6px 8px; }
 .cfg th { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
 .cfg td:first-child { width: 26%; }

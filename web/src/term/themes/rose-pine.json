@@ -1,0 +1,32 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "Rosé Pine",
+  "type": "dark",
+  "$source": "https://github.com/rose-pine/vscode/blob/d8f5ebe8e096fa833e997c07eb7685ee1677a4ba/themes/rose-pine-color-theme.json",
+  "license": "MIT",
+  "colors": {
+    "terminal.foreground": "#e0def4",
+    "terminalCursor.foreground": "#6e6a86",
+    "terminalCursor.background": "#e0def4",
+    "terminal.selectionBackground": "#6e6a8633",
+    "terminal.ansiBlack": "#26233a",
+    "terminal.ansiRed": "#eb6f92",
+    "terminal.ansiGreen": "#31748f",
+    "terminal.ansiYellow": "#f6c177",
+    "terminal.ansiBlue": "#9ccfd8",
+    "terminal.ansiMagenta": "#c4a7e7",
+    "terminal.ansiCyan": "#ebbcba",
+    "terminal.ansiWhite": "#e0def4",
+    "terminal.ansiBrightBlack": "#908caa",
+    "terminal.ansiBrightRed": "#eb6f92",
+    "terminal.ansiBrightGreen": "#31748f",
+    "terminal.ansiBrightYellow": "#f6c177",
+    "terminal.ansiBrightBlue": "#9ccfd8",
+    "terminal.ansiBrightMagenta": "#c4a7e7",
+    "terminal.ansiBrightCyan": "#ebbcba",
+    "terminal.ansiBrightWhite": "#e0def4",
+    "panel.background": "#1f1d2e",
+    "editor.background": "#191724",
+    "editor.selectionBackground": "#6e6a8633"
+  }
+}

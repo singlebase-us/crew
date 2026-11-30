@@ -32,10 +32,12 @@ export function StaffList({ staff, visible, selected, lint, onSelect }: StaffLis
     return (
       <div
         key={entry.name}
-        className={"row" + (entry.name === selected ? " sel" : "")}
+        className={"row staff" + (entry.name === selected ? " sel" : "")}
         data-name={entry.name}
         onClick={() => onSelect(entry.name)}
       >
+        {/* 空的箭头列：员工没有子行，但名字和在岗实例的状态列对齐（树的第 0 层）。 */}
+        <span className="twisty" />
         <span className="mono name">{entry.name}</span>
         <span className="r faint">{entry.title || ""}</span>
         {own.length > 0 ? (

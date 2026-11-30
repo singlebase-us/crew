@@ -131,7 +131,8 @@ export type Route =
   | { kind: "flow" }
   // 终端查看（PLAN §4.23）：按终端地址而不是员工名，非 crew 实例也能看。
   | { kind: "term"; address: string }
-  | { kind: "settings" }
+  // `section`：直接跳到设置页的某一节（`#settings/terminal` 直接跳到「终端」一节）。
+  | { kind: "settings"; section?: "terminal" }
   | { kind: "empty" };
 
 export function parseHash(hash: string): Route {
@@ -147,6 +148,7 @@ export function parseHash(hash: string): Route {
     }
   }
   if (raw === "settings") return { kind: "settings" };
+  if (raw === "settings/terminal") return { kind: "settings", section: "terminal" };
   const staff = /^staff\/(.+)$/.exec(raw);
   const name = staff?.[1];
   if (name === undefined) return { kind: "empty" };
@@ -169,6 +171,7 @@ export function routeHash(route: Route): string {
       // 地址里可能有 `/`（远端终端 `wsl/t67`），逐段编码，服务端按最后一段切子路径。
       return `#term/${route.address.split("/").map(encodeURIComponent).join("/")}`;
     case "settings":
+      if (route.section === "terminal") return "#settings/terminal";
       return "#settings";
     case "empty":
       return "#";

@@ -46,6 +46,7 @@
 | 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 网页、CLI 均已驱动 |
 | lint | `lint.md` | 顶栏 `#lint-badge`（有问题才出现）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
 | 协作图 | `flow.md` | 顶栏 `#flow-link` → `#flow`（需 `launch --hc-fixture`） | 网页已驱动（FL1b；消息连线待 FL2） |
+| 终端页 | `terminal.md` | 点左栏实例行（`.inst-open`）或协作图节点 → `#term/<地址>`；终端设置 `#settings/terminal`；切换实例不闪、左栏拖动条 `.aside-handle`（需 `launch --hc-fixture`） | 网页已驱动（假 hc；真实 hc 另见文件内说明） |
 | serve 生命周期 | `serve.md` | `crew serve`（token、`--exit-on-stdin-close`） | 已驱动（Linux CLI） |
 | 桌面外壳 | `desktop.md` | `setup.exe` → 选择页 → 「启动」 | Windows 实机，`crew-verify` 不驱动，用 `scripts/windows/*.ps1` |
 

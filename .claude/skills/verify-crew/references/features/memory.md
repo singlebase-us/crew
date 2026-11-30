@@ -22,7 +22,7 @@
 Preconditions:
 
 - `crew-verify doctor` 全绿；网页驱动已启动；`alice` 至少可再加两条。
-- **界面是中文。** 驱动的浏览器默认中文，下面的文案都按中文写。确认方法：`crew-verify web eval --js 'document.documentElement.lang'` 是 `"zh-CN"`；不是的话说明本次会话里点过 `#lang`（选择记在 cookie 里），再点一次切回中文。
+- **界面是中文。** 驱动的浏览器默认中文，下面的文案都按中文写。确认方法：`crew-verify web eval --js 'document.documentElement.lang'` 是 `"zh-CN"`；不是的话说明本次会话里在设置页切过英文（选择记在 cookie 里），到设置页点 `input[name="crew-language"][value="zh-CN"]` 切回中文。
 
 - **打开记忆页。** 跑 `crew-verify web click --selector '#staff .row[data-name="alice"]'` 与 `crew-verify web click --role tab --name '记忆'`。`crew-verify web text --selector 'main .mem-add'` 里有两个计数 `0 / 60`（标题）、`0 / 800`（正文）和用量 `共 0 / 80 条，注入成本 0 / 6000 字`。
 - **新增。** 跑 `crew-verify web fill --selector 'main .mem-add input[aria-label="标题"]' --value '网页验证：提交前先跑 make check'`、`crew-verify web fill --selector 'main .mem-add textarea' --value '提交前在后台终端跑 make check，全部 exit 0 再提交。'`，再 `crew-verify web click --name '添加' --exact --in 'main .mem-add'`（或点正文框后 `crew-verify web press --key Control+Enter`）。toast 是 `已新增记忆 <id>`，表里多一行（id / 标题 / 内容 / 标签 / `编辑 退役`），用量变成 `共 1 / 80 条，注入成本 <标题字数> / 6000 字`（有标题、没置顶的条目只算标题）。

@@ -208,11 +208,14 @@ case "$cmd" in
     run_crew hire bob --agent pi --title 'lint 样例员工' --scope global --reviews-to ghost --json >"$EVIDENCE/seed-bob.json" \
       || die "基线招聘 bob 失败" "看上面的 stderr"
 
+    # serve 用的假 hc 另记调用日志（hc.log，NUL 分隔）、终端页 attach 时先发一行画面：
+    # 终端页的尺寸、接管输入只能从这份日志里确认（features/terminal.md）。
     ( cd "$PROJECT" && exec env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" \
         CREW_HOME="$RUN_CREW_HOME" CREW_HC="$EXAMPLES_DIR/fake-hc" \
         CREW_PI="$EXAMPLES_DIR/fake-agent" CREW_CLAUDE="$EXAMPLES_DIR/fake-agent" \
         CREW_CODEX="$EXAMPLES_DIR/fake-agent" GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$RUN_DIR/tmp" \
-        "${HC_ENV[@]}" "$CREW_BIN" serve --port 0 --no-open ) >"$RUN_DIR/serve.out" 2>"$RUN_DIR/serve.err" &
+        "${HC_ENV[@]}" FAKE_HC_LOG="$RUN_DIR/hc.log" FAKE_HC_SCREEN=$'fake terminal\r\n' \
+        "$CREW_BIN" serve --port 0 --no-open ) >"$RUN_DIR/serve.out" 2>"$RUN_DIR/serve.err" &
     SERVE_PID=$!
 
     URL=""

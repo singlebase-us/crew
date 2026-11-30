@@ -19,9 +19,14 @@
 //!   时像真实 hc 一样把 `{"error":{…}}` 打到 **stdout** 并 exit 3。
 //! - `connect` 的 framed 模式：hello 带 `params.framed=true` 后，之后只按
 //!   `[channel u32 LE][kind u8][len u32 LE][payload]` 读帧；`terminal.attach` 回控制帧
-//!   `{"id":1,"result":{"channel":1,"terminal":{"cols":80,"rows":24}}}`（尺寸故意和请求的
-//!   120x30 不同，用来验证前端用的是 hc 报的尺寸），然后在新通道上发 `FAKE_HC_SCREEN` 的字节；
-//!   每收到一个 CREDIT 帧再发一次 `FAKE_HC_SCREEN2`（没设就不发）。
+//!   `{"id":1,"result":{"channel":1,"terminal":{"cols":<c>,"rows":<r>}}}`（尺寸照请求的
+//!   `params.cols` / `params.rows` 回，和真实 hc 对非 observe 的 viewer 一样；请求里是
+//!   `observe: true` 时回终端自己的 80x24），然后在新通道上发 `FAKE_HC_SCREEN` 的字节；
+//!   每收到一个 CREDIT 帧再发一次 `FAKE_HC_SCREEN2`（没设就不发）；收到 RESIZE 帧（kind 3）
+//!   记一条 `resize <整帧的十六进制>`，并在通道上回同样一行文本，测试不必等日志落盘；
+//!   通道上的 DATA 帧（网页输入）同样记一条 `input <payload 的十六进制>` 并回显；
+//!   输入正好是 `fake-hc:exit` 时什么都不记、立即退出，模拟 `hc connect` 意外死掉；
+//!   收到 CLOSE 帧记一条 `close` 后结束。
 //! - 其他子命令输出 `{}`。
 
 use std::ffi::OsString;
@@ -183,6 +188,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
     const KIND_DATA: u8 = 0;
     const KIND_CREDIT: u8 = 1;
     const KIND_CLOSE: u8 = 2;
+    const KIND_RESIZE: u8 = 3;
 
     let mut queued: Option<Vec<u8>> =
         non_empty("FAKE_HC_SCREEN2").map(|v| v.to_string_lossy().into_owned().into_bytes());
@@ -210,11 +216,17 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                     write_frame(out, 0, reply.to_string().as_bytes());
                     continue;
                 }
-                // 尺寸故意和请求的 120x30 不同：observe 用的就是终端自己的尺寸。
+                // 非 observe 的 viewer 拿到的是它要的尺寸；observe 只能看终端自己的尺寸。
+                let params = &req["params"];
+                let (cols, rows) = if params["observe"] == false {
+                    (params["cols"].clone(), params["rows"].clone())
+                } else {
+                    (serde_json::json!(80), serde_json::json!(24))
+                };
                 let reply = serde_json::json!({
                     "jsonrpc": "2.0",
                     "id": req["id"],
-                    "result": { "channel": CHANNEL, "terminal": { "cols": 80, "rows": 24 } },
+                    "result": { "channel": CHANNEL, "terminal": { "cols": cols, "rows": rows } },
                 });
                 write_frame(out, 0, reply.to_string().as_bytes());
                 if let Some(screen) = non_empty("FAKE_HC_SCREEN") {
@@ -229,7 +241,31 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                     write_frame(out, CHANNEL, &next);
                 }
             }
-            (CHANNEL, KIND_CLOSE) => return,
+            (CHANNEL, KIND_RESIZE) => {
+                let mut whole = Vec::with_capacity(9 + payload.len());
+                whole.extend_from_slice(&channel.to_le_bytes());
+                whole.push(kind);
+                whole.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                whole.extend_from_slice(&payload);
+                let hex: String = whole.iter().map(|byte| format!("{byte:02x}")).collect();
+                let note = format!("resize {hex}");
+                record.extend_from_slice(note.as_bytes());
+                record.push(0);
+                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+            }
+            (CHANNEL, KIND_DATA) if payload == b"fake-hc:exit" => std::process::exit(0),
+            (CHANNEL, KIND_DATA) => {
+                // 网页里敲的字：按十六进制记下，测试断言完整字节。
+                let hex: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
+                let note = format!("input {hex}");
+                record.extend_from_slice(note.as_bytes());
+                record.push(0);
+                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+            }
+            (CHANNEL, KIND_CLOSE) => {
+                record.extend_from_slice(b"close\0");
+                return;
+            }
             _ => {}
         }
     }

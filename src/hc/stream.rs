@@ -1,11 +1,17 @@
-//! 终端实时画面：`hc connect` 的 framed 模式，`terminal.attach` 之后只读转发（DESIGN 第 12 条 M1）。
+//! 终端实时画面：`hc connect` 的 framed 模式，`terminal.attach` 之后转发画面（DESIGN 第 12 条 M1）。
 //!
 //! 帧 = `[channel u32 LE][kind u8][len u32 LE][payload]`；`hello` 用行模式并带 `framed: true`，
 //! 之后只能发帧（再发一行 JSON，`hc connect` 会静默 exit 0）。channel 0 是 JSON-RPC 控制通道，
 //! attach 成功后终端字节走回复里给的新通道。协议实测见
 //! `/home/p3g4s/crew-rs-runs/term-deps/report.md`（§Q4）。
 //!
-//! 这里只读：`observe: true` 既不改尺寸也不抢输入，M2 的输入转发不在这条路上。
+//! `observe: false`：网页面板多大，终端就排成多大（[`TermWriter::resize`]）。`observe: true` 改不了
+//! 尺寸，只能把 200×120 的画面整体缩小着看。代价是终端真的变了尺寸，别的 viewer（herdr 窗口）
+//! 看到的也是这个尺寸；关掉 attach 后 hc 把尺寸还给仍在场的上一个 viewer。实测（hc 0.1.21）另一个
+//! viewer 的键入照常生效，这里不抢输入。
+//!
+//! 输入（M2）：按键就是通道上的 DATA 帧（实测 hc 0.1.21：`echo …\r` 原样出现在终端里，UTF-8 不变）。
+//! 输入不设开关：`serve::term` 对过了鉴权（cookie + 同源 Origin）的连接直接转发键入，这里只管编码。
 
 use super::invoke::spawn_failed;
 use crate::error::{Error, Result};
@@ -14,17 +20,92 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// JSON-RPC 控制通道；attach 的回复以 DATA 帧出现在这里。
 const CHANNEL_CONTROL: u32 = 0;
 pub(super) const KIND_DATA: u8 = 0;
 pub(super) const KIND_CREDIT: u8 = 1;
 pub(super) const KIND_CLOSE: u8 = 2;
+pub(super) const KIND_RESIZE: u8 = 3;
+/// 网页能要的终端尺寸范围。下限：再小 TUI 排不出东西；上限：挡住算错的面板尺寸把终端撑到没法用。
+pub const MIN_COLS: u16 = 20;
+pub const MAX_COLS: u16 = 500;
+pub const MIN_ROWS: u16 = 5;
+pub const MAX_ROWS: u16 = 300;
 /// 协议上限 16 MiB；越界说明流已经不同步，继续读只会读到错位的内容。
 const MAX_FRAME: u32 = 16 * 1024 * 1024;
 const FRAME_HEADER: usize = 9;
+/// 发出 CLOSE 之后给 `hc connect` 自己退出的时间。
+const EXIT_GRACE: Duration = Duration::from_millis(500);
+const EXIT_POLL: Duration = Duration::from_millis(5);
 const HELLO_ID: u64 = 0;
 const ATTACH_ID: u64 = 1;
+
+/// 校验过范围的终端尺寸；只能经 [`TermSize::new`] 得到，所以发给 hc 的尺寸一定在范围内。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TermSize {
+    cols: u16,
+    rows: u16,
+}
+
+impl TermSize {
+    /// 越界就拒绝，不悄悄夹到边界：调用方（网页）算错了应该看得见。
+    pub fn new(cols: u64, rows: u64) -> Result<TermSize> {
+        let within = |value: u64, min: u16, max: u16| {
+            u16::try_from(value)
+                .ok()
+                .filter(|value| (min..=max).contains(value))
+        };
+        match (
+            within(cols, MIN_COLS, MAX_COLS),
+            within(rows, MIN_ROWS, MAX_ROWS),
+        ) {
+            (Some(cols), Some(rows)) => Ok(TermSize { cols, rows }),
+            _ => Err(Error::invalid(
+                format!("terminal size {cols}x{rows} is out of range"),
+                format!(
+                    "use {MIN_COLS}-{MAX_COLS} columns and {MIN_ROWS}-{MAX_ROWS} rows; the terminal page computes them from the panel size"
+                ),
+            )),
+        }
+    }
+
+    pub fn cols(self) -> u16 {
+        self.cols
+    }
+
+    pub fn rows(self) -> u16 {
+        self.rows
+    }
+}
+
+/// RESIZE 帧：payload 是 `<HH`（cols, rows，各 u16 LE）。
+pub(super) fn resize_frame(channel: u32, size: TermSize) -> Vec<u8> {
+    let mut payload = [0_u8; 4];
+    payload[..2].copy_from_slice(&size.cols.to_le_bytes());
+    payload[2..].copy_from_slice(&size.rows.to_le_bytes());
+    encode(channel, KIND_RESIZE, &payload)
+}
+
+/// `terminal.attach` 的请求。`history: 0` 只要当前屏幕；`resize_notifications` 不要：
+/// 实测可改尺寸的 viewer 要了也拿不到（回复里是 false）。
+pub(super) fn attach_request(address: &str, size: TermSize) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": ATTACH_ID,
+        "method": "terminal.attach",
+        "params": {
+            "terminal": address,
+            "cols": size.cols,
+            "rows": size.rows,
+            "observe": false,
+            "history": 0,
+            "resize_notifications": false,
+        },
+    })
+}
 
 /// 一帧 hc 帧。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +184,7 @@ impl TermReader {
     }
 }
 
-/// 写的一端：CREDIT（流控回执）与 CLOSE。`Drop` 时关 attach 并结束 `hc connect`。
+/// 写的一端：CREDIT（流控回执）、RESIZE 与 CLOSE。`Drop` 时关 attach 并结束 `hc connect`。
 pub struct TermWriter {
     inp: ChildStdin,
     child: Child,
@@ -116,29 +197,59 @@ impl TermWriter {
         self.send(KIND_CREDIT, &bytes.to_le_bytes())
     }
 
-    /// 结束 attach：只退掉这个 viewer，终端本身不动。
+    /// 把终端排成 `size`。同一个终端有几个 viewer 时，最后发尺寸的那个说了算。
+    pub fn resize(&mut self, size: TermSize) -> Result<()> {
+        self.write(&resize_frame(self.channel, size))
+    }
+
+    /// 把用户在网页里敲的字节交给终端，和在终端窗口里键入一样（另一个 viewer 的键入照常并存）。
+    pub fn input(&mut self, bytes: &[u8]) -> Result<()> {
+        self.send(KIND_DATA, bytes)
+    }
+
+    /// 结束 attach：只退掉这个 viewer，终端本身不动；尺寸回到仍在场的上一个 viewer 的。
     pub fn close(&mut self) -> Result<()> {
         self.send(KIND_CLOSE, &[])
     }
 
     fn send(&mut self, kind: u8, payload: &[u8]) -> Result<()> {
+        self.write(&encode(self.channel, kind, payload))
+    }
+
+    fn write(&mut self, frame: &[u8]) -> Result<()> {
         self.inp
-            .write_all(&encode(self.channel, kind, payload))
+            .write_all(frame)
             .and_then(|()| self.inp.flush())
             .map_err(|e| broken(format!("cannot write to hc connect: {e}")))
+    }
+
+    /// 等 `hc connect` 自己退出，最多 [`EXIT_GRACE`]。
+    fn exited_on_its_own(&mut self) -> bool {
+        let deadline = Instant::now() + EXIT_GRACE;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return true,
+                Ok(None) if Instant::now() < deadline => thread::sleep(EXIT_POLL),
+                _ => return false,
+            }
+        }
     }
 }
 
 impl Drop for TermWriter {
     fn drop(&mut self) {
-        let _ = self.close();
+        // 先让 CLOSE 走到 hc：马上 kill 的话，这一帧可能还在 `hc connect` 手里没转出去，
+        // 终端尺寸就只能等 hc 发现连接断了才还给别的 viewer。CLOSE 之后 hc 关通道，
+        // `hc connect` 随之退出；等不到再 kill。
+        if self.close().is_ok() && self.exited_on_its_own() {
+            return;
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-/// 一次只读附身的两端，加上终端实际尺寸（`observe: true` 时 hc 忽略请求的 `cols`/`rows`，
-/// 回的是终端自己的尺寸；前端按它建网格）。
+/// 一次 attach 的两端，加上 hc 回复里的终端尺寸（正常就是请求的那个；前端以它为准建网格）。
 pub struct Attached {
     pub reader: TermReader,
     pub writer: TermWriter,
@@ -149,8 +260,7 @@ pub struct Attached {
 pub(super) fn attach_with(
     program: &Path,
     address: &str,
-    cols: u16,
-    rows: u16,
+    size: TermSize,
     envs: &[(&str, &str)],
 ) -> Result<Attached> {
     let mut child = Command::new(program)
@@ -176,8 +286,8 @@ pub(super) fn attach_with(
             let _ = std::io::copy(&mut err, &mut sink);
         });
     }
-    let handshake = stdin
-        .and_then(|stdin| stdout.and_then(|stdout| handshake(stdin, stdout, address, cols, rows)));
+    let handshake =
+        stdin.and_then(|stdin| stdout.and_then(|stdout| handshake(stdin, stdout, address, size)));
     match handshake {
         Ok((reader, inp, cols, rows)) => {
             let channel = reader.channel;
@@ -205,8 +315,7 @@ fn handshake(
     mut inp: ChildStdin,
     out: ChildStdout,
     address: &str,
-    cols: u16,
-    rows: u16,
+    size: TermSize,
 ) -> Result<(TermReader, ChildStdin, u16, u16)> {
     let mut out = BufReader::new(out);
 
@@ -228,21 +337,8 @@ fn handshake(
     }
     check_hello(&reply)?;
 
-    // attach：控制通道上的一帧 JSON-RPC。`history: 0` 只要当前屏幕。
-    let attach = json!({
-        "jsonrpc": "2.0",
-        "id": ATTACH_ID,
-        "method": "terminal.attach",
-        "params": {
-            "terminal": address,
-            "cols": cols,
-            "rows": rows,
-            "observe": true,
-            "history": 0,
-            "resize_notifications": false,
-        },
-    });
-    let payload = serde_json::to_vec(&attach)
+    // attach：控制通道上的一帧 JSON-RPC。
+    let payload = serde_json::to_vec(&attach_request(address, size))
         .map_err(|e| broken(format!("cannot encode the terminal.attach request: {e}")))?;
     inp.write_all(&encode(CHANNEL_CONTROL, KIND_DATA, &payload))
         .and_then(|()| inp.flush())
@@ -272,7 +368,7 @@ fn handshake(
                     .and_then(Value::as_u64)
                     .and_then(|channel| u32::try_from(channel).ok())
                     .unwrap_or(1);
-                let size = |name: &str, fallback: u16| {
+                let dimension = |name: &str, fallback: u16| {
                     result
                         .and_then(|result| result.get("terminal"))
                         .and_then(|terminal| terminal.get(name))
@@ -280,7 +376,11 @@ fn handshake(
                         .and_then(|value| u16::try_from(value).ok())
                         .unwrap_or(fallback)
                 };
-                break (channel, size("cols", cols), size("rows", rows));
+                break (
+                    channel,
+                    dimension("cols", size.cols),
+                    dimension("rows", size.rows),
+                );
             }
             (_, KIND_DATA) => pending.push_back(frame.payload),
             (_, KIND_CLOSE) => {
@@ -373,7 +473,72 @@ fn broken(message: String) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, KIND_CLOSE, KIND_CREDIT, KIND_DATA, encode, read_frame};
+    use super::{
+        Frame, KIND_CLOSE, KIND_CREDIT, KIND_DATA, TermSize, attach_request, encode, read_frame,
+        resize_frame,
+    };
+
+    #[test]
+    fn resize_frame_is_kind_3_with_cols_then_rows_little_endian() {
+        let size = TermSize::new(300, 40).expect("in range");
+        assert_eq!(
+            resize_frame(7, size),
+            vec![
+                0x07, 0x00, 0x00, 0x00, // channel
+                0x03, // RESIZE
+                0x04, 0x00, 0x00, 0x00, // payload length
+                0x2c, 0x01, // cols = 300
+                0x28, 0x00, // rows = 40
+            ]
+        );
+    }
+
+    #[test]
+    fn attach_request_is_not_observe_and_carries_the_size() {
+        let size = TermSize::new(132, 43).expect("in range");
+        assert_eq!(
+            attach_request("wsl/t67", size),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "terminal.attach",
+                "params": {
+                    "terminal": "wsl/t67",
+                    "cols": 132,
+                    "rows": 43,
+                    "observe": false,
+                    "history": 0,
+                    "resize_notifications": false,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn term_size_accepts_the_bounds_and_rejects_outside_with_hint() {
+        for (cols, rows) in [(20, 5), (500, 300), (80, 24)] {
+            let size = TermSize::new(cols, rows).expect("in range");
+            assert_eq!(
+                (u64::from(size.cols()), u64::from(size.rows())),
+                (cols, rows)
+            );
+        }
+        for (cols, rows) in [
+            (19, 24),
+            (501, 24),
+            (80, 4),
+            (80, 301),
+            (0, 0),
+            (70_000, 24),
+        ] {
+            let error = TermSize::new(cols, rows).expect_err("out of range");
+            assert_eq!(
+                error.message(),
+                format!("terminal size {cols}x{rows} is out of range")
+            );
+            assert!(error.hint().contains("20-500 columns and 5-300 rows"));
+        }
+    }
 
     #[test]
     fn encode_writes_the_documented_header() {

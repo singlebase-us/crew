@@ -36,10 +36,10 @@ function save(key: string, value: string): void {
 }
 
 export interface FlowPageProps {
-  onOpenStaff: (staff: string) => void;
+  onOpenTerminal: (address: string) => void;
 }
 
-export function FlowPage({ onOpenStaff }: FlowPageProps) {
+export function FlowPage({ onOpenTerminal }: FlowPageProps) {
   const { t } = useI18n();
   const { flow, error, loading } = useFlow();
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
@@ -111,7 +111,7 @@ export function FlowPage({ onOpenStaff }: FlowPageProps) {
         ) : flow.nodes.length === 0 ? (
           <p className="muted">{t("No crew instance is on duty. After you start a staff member with crew run, this graph shows who assigns to whom.")}</p>
         ) : (
-          <FlowCanvas flow={flow} shape={shape} onOpenStaff={onOpenStaff} fill={isFull} />
+          <FlowCanvas flow={flow} shape={shape} onOpenTerminal={onOpenTerminal} fill={isFull} />
         )}
       </div>
       {flow !== null ? <FlowDock flow={flow} open={dockOpen} onToggle={toggleDock} /> : null}
