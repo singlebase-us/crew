@@ -7,15 +7,22 @@
 //! 不读任何任务工具；任务和报告路径取 `crew run` 打的 `crew.task` / `crew.report` label。
 //! 只列当前数据目录的员工（[`TerminalInfo::belongs_to`]）：临时 `CREW_HOME` 下看不到真实在岗的实例。
 //! 名字分层（DESIGN 第 24 条）：title 从员工的 profile 取，人读输出以它开头，hc 地址放在行尾。
+//! 回报可能丢：Commander 开着提问对话框时 `hc send` 被拒（blocked），员工按规程有限次重发后就停。
+//! 所以报告文件已写好、还没 `crew accept` 过的实例标 `report_waiting`（[`mark_report_waiting`]），
+//! Commander 每轮 `crew brief` 都能看到，不靠那条消息。
 
 use crate::error::{Error, Result};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::CrewHome;
+use crate::launch::accept::ACCEPTED_AT_LABEL;
 use crate::launch::commander_prompt;
 use crate::staff::profile::Profile;
 use serde::Serialize;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 一个在岗实例。hc 没给的字段为 `None`（JSON 里是 `null`）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -32,6 +39,9 @@ pub struct OnDuty {
     pub branch: Option<String>,
     /// 派活终端未知：`parent` 为空，或 parent 终端已经不在线（旧的 Commander 会话结束了）。
     pub orphan: bool,
+    /// 报告文件在、比 `crew.accepted_at` 新（或没验收过），实例已 done / idle：该读报告验收了，
+    /// 哪怕回报消息没到（PLAN §4.20）。
+    pub report_waiting: bool,
 }
 
 /// `crew brief` 的一览。`dispatched_by` / `hidden` 说明这次有没有按派活关系过滤。
@@ -75,13 +85,30 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
         None => Vec::new(),
     };
     let titles = titles(home);
-    let brief = assemble(
+    // `assemble` 不认验收 label；验收时间顺手从同一次 `hc get` 里记下，不为它再查一遍 hc。
+    let accepted = RefCell::new(HashMap::new());
+    let get = |address: &str| {
+        let info = hc::get_terminal(address).ok()?;
+        if let Some(at) = info.label(ACCEPTED_AT_LABEL) {
+            accepted
+                .borrow_mut()
+                .insert(address.to_owned(), at.to_owned());
+        }
+        Some(info)
+    };
+    let mut brief = assemble(
         &listed,
-        |address| hc::get_terminal(address).ok(),
+        get,
         |info| info.belongs_to(home),
         |staff| titles.get(staff).cloned(),
         caller.as_deref(),
         &live,
+    );
+    let accepted = accepted.into_inner();
+    mark_report_waiting(
+        &mut brief,
+        |address| accepted.get(address).map(String::as_str),
+        modified,
     );
     // 只提示、不重渲染：brief 是只读命令，状态栏每回合都在调它（PLAN §4.20 第三步）。
     notes.extend(commander_prompt::stale_note(home));
@@ -100,6 +127,40 @@ fn titles(home: &CrewHome) -> HashMap<String, String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// 给「报告已写好、还没验收」的实例置 `report_waiting`。条件全满足才置：
+/// 状态是 `done` 或 `idle`（还在干活、卡在弹窗的不算）；有 `crew.report` label（相对路径按实例 cwd 解析）；
+/// `modified` 取得到文件修改时间；没有 `crew.accepted_at`，或报告修改时间晚于它。
+/// `crew.accepted_at` 只精确到秒，所以按整秒比较（同一秒内先写报告后验收不算等待）；
+/// 解析不了的验收时间当没验收过——宁可多提示一次，也不漏掉一份报告。
+pub fn mark_report_waiting<'a>(
+    brief: &mut Brief,
+    accepted_at: impl Fn(&str) -> Option<&'a str>,
+    modified: impl Fn(&Path) -> Option<SystemTime>,
+) {
+    for d in &mut brief.on_duty {
+        let settled = matches!(d.status.as_deref(), Some("done" | "idle"));
+        let Some(report) = d.report.as_deref().filter(|_| settled) else {
+            continue;
+        };
+        let path = match (Path::new(report).is_absolute(), d.cwd.as_deref()) {
+            (false, Some(cwd)) => Path::new(cwd).join(report),
+            _ => Path::new(report).to_path_buf(),
+        };
+        let Some(written) = modified(&path).and_then(|t| t.duration_since(UNIX_EPOCH).ok()) else {
+            continue;
+        };
+        let accepted = accepted_at(&d.address)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp());
+        d.report_waiting =
+            accepted.is_none_or(|at| i64::try_from(written.as_secs()).is_ok_and(|w| w > at));
+    }
 }
 
 fn unavailable(e: Error) -> Error {
@@ -175,6 +236,7 @@ pub fn assemble(
                 report: label("crew.report"),
                 branch: label("crew.branch"),
                 orphan,
+                report_waiting: false,
             })
         })
         .collect();
@@ -195,7 +257,8 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 impl Brief {
     /// 人读文本：首行人数与过滤说明，每个实例一行概要，下面缩进列分支、任务、报告（有才列）。
     /// 概要行以给人看的名字开头（`<title> · <员工名> (<实例名>)`，没有 title 时只有员工名），
-    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]` 在它前面），`hc send`、`crew accept` 从那里取。
+    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、待验收的 `[report waiting]` 在它前面），
+    /// `hc send`、`crew accept` 从那里取。
     pub fn render(&self) -> String {
         let shown = self.on_duty.len();
         let mut out = match &self.dispatched_by {
@@ -219,6 +282,9 @@ impl Brief {
             if d.orphan {
                 out.push_str("  [orphan]");
             }
+            if d.report_waiting {
+                out.push_str("  [report waiting]");
+            }
             out.push_str(&format!("  {}\n", d.address));
             for (key, value) in [
                 ("branch", &d.branch),
@@ -233,6 +299,9 @@ impl Brief {
         out
     }
 }
+
+#[cfg(test)]
+mod report_tests;
 
 #[cfg(test)]
 mod tests {
@@ -296,6 +365,7 @@ mod tests {
                         report: Some("/r/report.md".into()),
                         branch: Some("feat-x".into()),
                         orphan: false,
+                        report_waiting: false,
                     },
                     OnDuty {
                         address: "t3".into(),
@@ -308,6 +378,7 @@ mod tests {
                         report: None,
                         branch: None,
                         orphan: false,
+                        report_waiting: false,
                     },
                 ],
                 dispatched_by: None,
@@ -418,6 +489,7 @@ mod tests {
                     report: Some("/r/report.md".into()),
                     branch: None,
                     orphan: false,
+                    report_waiting: false,
                 },
                 OnDuty {
                     address: "t2".into(),
@@ -430,6 +502,7 @@ mod tests {
                     report: None,
                     branch: None,
                     orphan: true,
+                    report_waiting: false,
                 },
                 OnDuty {
                     address: "t3".into(),
@@ -442,6 +515,7 @@ mod tests {
                     report: None,
                     branch: None,
                     orphan: true,
+                    report_waiting: false,
                 },
             ],
             dispatched_by: Some("t20".into()),
