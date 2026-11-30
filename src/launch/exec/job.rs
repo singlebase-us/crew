@@ -109,6 +109,15 @@ impl Drop for Dispositions {
     }
 }
 
+/// agent 起来之前收到的 SIGTERM / SIGHUP（打 label 的那段时间）：取走它，调用方据此不再启动 agent，
+/// 摘掉 label 后以这个信号结束。
+pub(super) fn take_pending() -> Option<i32> {
+    match PENDING.swap(0, Ordering::SeqCst) {
+        0 => None,
+        sig => Some(sig),
+    }
+}
+
 /// 等 `pid` 结束（退出或被信号杀死）。期间它停下时 crew 也停下（见模块说明）。
 pub(super) fn wait(pid: u32) -> io::Result<ExitStatus> {
     let pid = i32::try_from(pid).map_err(|_| io::Error::other("pid out of range"))?;
@@ -184,4 +193,10 @@ pub(super) mod probe {
     pub(in crate::launch::exec) const KEYS: [i32; 2] = [SIGINT, SIGQUIT];
     pub(in crate::launch::exec) const FORWARDED: [i32; 2] = [SIGTERM, SIGHUP];
     pub(in crate::launch::exec) const IGNORED: usize = SIG_IGN;
+
+    /// 给本进程发一个信号（测试 SIGTERM 在 agent 起来前被记下）。
+    pub(in crate::launch::exec) fn raise_here(sig: i32) {
+        // SAFETY: 只给本进程发；调用方已装好处理函数。
+        unsafe { raise(sig) };
+    }
 }

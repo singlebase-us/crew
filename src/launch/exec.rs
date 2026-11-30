@@ -83,8 +83,14 @@ struct Ended {
 /// 摘 label 的代码得等到 agent 退出之后才跑，所以这时 unix 上也不能用 exec 替换进程；作业控制
 /// 与信号的处理见 `exec/job.rs`。agent 被信号结束时，摘完 label 后 crew 以同一个信号结束。
 pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
+    // 要认领终端时，信号处置在打 label **之前**就装好：打 label 的 hc 调用期间收到的 Ctrl-C 被忽略、
+    // SIGTERM / SIGHUP 被记下，crew 不会在 label 打上之后、agent 起来之前直接退出。
+    #[cfg(unix)]
+    let guard = plan.terminal.as_ref().map(|_| job::Dispositions::install());
+    #[cfg(not(unix))]
+    let guard = ();
     let claimed = claim_terminal(plan);
-    let ended = start_agent(plan, launch, claimed.is_some());
+    let ended = start_agent(plan, launch, claimed.is_some(), guard);
     release_terminal(claimed);
     let ended = ended?;
     #[cfg(unix)]
@@ -199,13 +205,26 @@ fn split_argv(argv: &[String]) -> Result<(&str, &[String])> {
 
 /// 启动 agent：没有 label 要摘时在 unix 上用 [`Launch::wrapped_argv`] 替换当前进程，
 /// 只在失败时返回（exit 3）；有 label 要摘时改成 spawn + wait，返回 agent 怎么结束的。
+/// 认领期间已经收到 SIGTERM / SIGHUP 时不启动 agent，按这个信号结束（label 由调用方摘）。
 #[cfg(unix)]
-fn start_agent(plan: &Plan, launch: &Launch, claimed: bool) -> Result<Ended> {
+fn start_agent(
+    plan: &Plan,
+    launch: &Launch,
+    claimed: bool,
+    guard: Option<job::Dispositions>,
+) -> Result<Ended> {
+    if let Some(signal) = guard.as_ref().and_then(|_| job::take_pending()) {
+        return Ok(Ended {
+            code: 128 + signal,
+            signal: Some(signal),
+        });
+    }
     let cwd = plan.cwd.as_path();
     let argv = launch.wrapped_argv()?;
-    if claimed {
-        return wait_agent(cwd, &argv);
+    if let Some(dispositions) = guard.filter(|_| claimed) {
+        return wait_agent(cwd, &argv, dispositions);
     }
+    // 没认领（打 label 失败、终端已有身份）：处置已在上面放回，照旧 exec。
     let (program, args) = split_argv(&argv)?;
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new(program)
@@ -217,12 +236,11 @@ fn start_agent(plan: &Plan, launch: &Launch, claimed: bool) -> Result<Ended> {
 
 /// 等 agent 退出。退出码按 shell 的惯例：被信号结束时是 128 + 信号号。
 #[cfg(unix)]
-fn wait_agent(cwd: &Path, argv: &[String]) -> Result<Ended> {
+fn wait_agent(cwd: &Path, argv: &[String], dispositions: job::Dispositions) -> Result<Ended> {
     use std::os::unix::process::ExitStatusExt;
     let (program, args) = split_argv(argv)?;
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).current_dir(cwd);
-    let dispositions = job::Dispositions::install();
     dispositions.restore_in_child(&mut cmd);
     let child = cmd.spawn().map_err(|e| start_failed(cwd, program, &e))?;
     let status = job::wait(child.id()).map_err(|e| {
@@ -244,7 +262,7 @@ fn wait_agent(cwd: &Path, argv: &[String]) -> Result<Ended> {
 /// 等待期间 crew 忽略它，交给 agent 自己处理，crew 不先于 agent 退出。
 /// agent 退出（或没能启动）后删掉本次的提示文件。
 #[cfg(windows)]
-fn start_agent(plan: &Plan, launch: &Launch, _claimed: bool) -> Result<Ended> {
+fn start_agent(plan: &Plan, launch: &Launch, _claimed: bool, _guard: ()) -> Result<Ended> {
     let result = spawn_and_wait(&plan.cwd, launch);
     remove_prompt_file(plan.prompt_file.as_deref());
     result.map(|code| Ended { code, signal: None })
@@ -292,6 +310,10 @@ mod tests {
     use super::*;
     use crate::launch::run::TerminalClaim;
 
+    /// 改信号处置的测试共用整个进程：串行跑，免得一个放回默认处置时另一个正好发信号。
+    #[cfg(unix)]
+    static SIGNAL_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn claim() -> TerminalClaim {
         TerminalClaim {
             address: "t7".to_owned(),
@@ -326,6 +348,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn signals_are_handled_while_waiting_and_restored_after() {
+        let _serial = SIGNAL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         use job::probe::{FORWARDED, IGNORED, KEYS, disposition};
         let before: Vec<usize> = KEYS
             .iter()
@@ -353,6 +376,21 @@ mod tests {
             .map(|s| disposition(*s))
             .collect();
         assert_eq!(after, before);
+    }
+
+    /// 打 label 期间（agent 还没起来）收到的 SIGTERM 被记下而不是让 crew 直接退出，
+    /// 调用方取走后不再启动 agent。
+    #[cfg(unix)]
+    #[test]
+    fn terminating_signal_before_the_agent_starts_is_kept() {
+        let _serial = SIGNAL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        use job::probe::{FORWARDED, raise_here};
+        let installed = job::Dispositions::install();
+        assert_eq!(job::take_pending(), None);
+        raise_here(FORWARDED[0]);
+        assert_eq!(job::take_pending(), Some(FORWARDED[0]));
+        assert_eq!(job::take_pending(), None, "取走一次就清掉");
+        drop(installed);
     }
 
     /// 摘 label 时写的是空值：hc 的 `key=` 就是删除这一个键。断言的是 release_terminal 实际用的函数。

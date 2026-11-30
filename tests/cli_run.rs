@@ -1991,7 +1991,13 @@ mod job_control {
     unsafe extern "C" {
         fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
         fn kill(pid: i32, sig: i32) -> i32;
+        fn signal(signum: i32, handler: usize) -> usize;
     }
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    const SIGHUP: i32 = 1;
+    const SIGQUIT: i32 = 3;
+    const SIGTSTP: i32 = 20;
     const WNOHANG: i32 = 1;
     const WUNTRACED: i32 = 2;
     const SIGINT: i32 = 2;
@@ -2026,11 +2032,30 @@ mod job_control {
         }
     }
 
-    fn start(sb: &Sandbox) -> (i32, common::pty::Pty, std::process::Child) {
+    /// 像交互 shell 起前台作业那样起 crew：自己的进程组，作业控制相关信号设回默认处置——
+    /// 结果不能取决于 `cargo test` 自己继承了什么（后台作业、nohup 下 SIGINT 是忽略的）。
+    /// `ignore_int` 为真时改成让 crew 一启动就忽略 SIGINT，模拟 nohup / 后台作业里的 crew。
+    fn start_with(sb: &Sandbox, ignore_int: bool) -> (i32, common::pty::Pty, std::process::Child) {
         let (child, pty) = sb.spawn_tty(&["run", "fe-dev"], |cmd| {
             cmd.process_group(0);
+            // SAFETY: pre_exec 里只调 signal()（不分配、不加锁）。
+            unsafe {
+                cmd.pre_exec(move || {
+                    for sig in [SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGTSTP] {
+                        signal(sig, SIG_DFL);
+                    }
+                    if ignore_int {
+                        signal(SIGINT, SIG_IGN);
+                    }
+                    Ok(())
+                });
+            }
         });
         (child.id() as i32, pty, child)
+    }
+
+    fn start(sb: &Sandbox) -> (i32, common::pty::Pty, std::process::Child) {
+        start_with(sb, false)
     }
 
     /// 等假 agent 起来（它先写日志再挂起）。
@@ -2091,6 +2116,34 @@ mod job_control {
         unsafe { kill(-pgid, SIGINT) };
         let ended = wait_shell(pgid, "结束");
         assert_eq!(ended.signal(), Some(SIGINT), "{ended:?}");
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+    }
+
+    /// crew 被启动时 SIGINT 就是忽略的（nohup、非交互 shell 的后台作业）：agent 也照样忽略，
+    /// 和 exec 时一样。进程组收到 Ctrl-C 后两者都还在；再给 crew 发 SIGTERM 才一起结束。
+    #[test]
+    fn ignored_sigint_stays_ignored_for_the_agent() {
+        let sb = long_sandbox();
+        let (pgid, _pty, _child) = start_with(&sb, true);
+        wait_agent_started(&sb, pgid);
+        // SAFETY: 发给测试自己建的进程组。
+        unsafe { kill(-pgid, SIGINT) };
+        std::thread::sleep(Duration::from_millis(500));
+        let mut raw = 0;
+        // SAFETY: 等自己 spawn 的 crew，不阻塞。
+        let got = unsafe { waitpid(pgid, &mut raw, WNOHANG) };
+        if got != 0 {
+            // SAFETY: 只杀测试自己建的进程组。
+            unsafe { kill(-pgid, SIGKILL) };
+            panic!(
+                "SIGINT 是忽略的，crew 不该结束：{:?}",
+                ExitStatus::from_raw(raw)
+            );
+        }
+        // SAFETY: 只给 crew 本身发。
+        unsafe { kill(pgid, SIGTERM) };
+        let ended = wait_shell(pgid, "结束");
+        assert_eq!(ended.signal(), Some(SIGTERM), "{ended:?}");
         assert_eq!(hc_calls(&sb), claimed_calls(&sb));
     }
 }
