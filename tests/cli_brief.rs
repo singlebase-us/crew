@@ -278,7 +278,14 @@ fn brief_marks_foreground_session_interactive_and_skips_the_callers_own_terminal
         "on duty: 1 (dispatched by t20; --all shows 2)\n\
          fe-dev (fe-dev-fg)  idle    [interactive]  t5\n"
     );
-    assert!(out.stderr.is_empty(), "{}", out.stderr);
+    // 调用者自己的终端（t20）也是前台会话认领的：不列，但提示怎么摘
+    // （brief_notes_a_claimed_own_terminal_with_the_clear_command）。
+    assert!(
+        out.stderr
+            .starts_with("crew: this terminal (t20) still counts as staff fe-dev"),
+        "{}",
+        out.stderr
+    );
 
     let all = sb.run(&["brief", "--all"]);
     all.assert_code(0);
@@ -464,6 +471,33 @@ fn brief_flags_reports_waiting_for_acceptance() {
     assert_eq!(
         flags,
         expect.map(|(a, w)| (a.to_owned(), w)),
+        "{}",
+        out.stdout
+    );
+}
+
+/// 调用者自己的终端还带着前台会话的 label（认领它的 `crew run` 被杀或被挂起）：这一行照旧不列，
+/// stderr 说明它仍算员工、给出摘 label 的整条命令；stdout 不变。
+#[test]
+fn brief_notes_a_claimed_own_terminal_with_the_clear_command() {
+    let sb = dispatched_sandbox();
+    let dir = sb.root().join("hc-get");
+    let claimed = json!({"address": "t20", "labels": {"crew": "1", "crew.staff": "fe-dev",
+                         "crew.project": "w-repo", "crew.interactive": "1"}});
+    std::fs::write(dir.join("t20.json"), claimed.to_string()).unwrap();
+    let out = sb.run(&["brief"]);
+    out.assert_code(0);
+    assert!(
+        out.stderr.contains(
+            "crew: this terminal (t20) still counts as staff fe-dev from a foreground crew run, so it is not listed\n\
+             hint: if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, run `hc label t20 crew= crew.interactive= crew.project= crew.staff=`"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(out.stdout, sb.run(&["brief"]).stdout);
+    assert!(
+        out.stdout.starts_with("on duty: 3 (dispatched by t20;"),
         "{}",
         out.stdout
     );

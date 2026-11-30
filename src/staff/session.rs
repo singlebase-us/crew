@@ -52,18 +52,32 @@ impl Caller {
 
     /// `staff` 角色的会话里拒绝写命令；`command` 是给人看的命令名，例如 `mem add`。
     pub fn check_write(&self, command: &str) -> Result<()> {
-        match self {
-            Caller::Session {
-                staff,
-                role: Role::Staff,
-            } => Err(Error::refused(
-                format!(
-                    "crew {command} is not allowed in a session of staff {staff}: the crew CLI is read-only for staff"
-                ),
-                "write your own memory with the crew MCP tools (crew_mem_add, crew_mem_update, crew_mem_retire, crew_mem_undo); put anything else in your report for the Commander",
-            )),
-            _ => Ok(()),
-        }
+        self.check_write_in(command, None)
+    }
+
+    /// 同 [`Caller::check_write`]。`foreground_clear` 是身份来源终端由前台 `crew run` 认领时
+    /// 摘掉其 label 的命令（`hc::TerminalInfo::foreground_clear_command`）：那可能是人自己的 shell，
+    /// 认领它的 `crew run` 被杀或被 Ctrl-Z 挂起后 label 留着，hint 要先告诉人怎么恢复。
+    pub fn check_write_in(&self, command: &str, foreground_clear: Option<&str>) -> Result<()> {
+        let Caller::Session {
+            staff,
+            role: Role::Staff,
+        } = self
+        else {
+            return Ok(());
+        };
+        let hint = match foreground_clear {
+            Some(clear) => format!(
+                "this terminal was claimed by a foreground crew run of {staff}; if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, remove the labels with `{clear}` and retry (a staff agent writes its memory with the crew MCP tools instead)"
+            ),
+            None => "write your own memory with the crew MCP tools (crew_mem_add, crew_mem_update, crew_mem_retire, crew_mem_undo); put anything else in your report for the Commander".to_owned(),
+        };
+        Err(Error::refused(
+            format!(
+                "crew {command} is not allowed in a session of staff {staff}: the crew CLI is read-only for staff"
+            ),
+            hint,
+        ))
     }
 
     /// `crew mcp --staff <名字>`：`staff` 角色的会话只能起自己的服务器，不能借它写别人的数据。
@@ -158,6 +172,25 @@ mod tests {
             .check_write("mem add")
             .unwrap();
         Caller::Human.check_write("mem add").unwrap();
+    }
+
+    /// 身份来自前台 `crew run` 认领的终端时，hint 先给人恢复的办法（`fg` 或摘 label 的整条命令）。
+    #[test]
+    fn refusal_in_a_claimed_terminal_tells_how_to_clear_it() {
+        let clear = "hc label t7 crew= crew.interactive= crew.project= crew.staff=";
+        let err = session("be", Role::Staff)
+            .check_write_in("run", Some(clear))
+            .unwrap_err();
+        assert_eq!(
+            err.hint(),
+            "this terminal was claimed by a foreground crew run of be; if that session is suspended, \
+             resume it with fg and exit it; if no staff agent runs here any more, remove the labels \
+             with `hc label t7 crew= crew.interactive= crew.project= crew.staff=` and retry (a staff \
+             agent writes its memory with the crew MCP tools instead)"
+        );
+        session("boss", Role::Commander)
+            .check_write_in("run", Some(clear))
+            .unwrap();
     }
 
     #[test]

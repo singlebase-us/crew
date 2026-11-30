@@ -189,6 +189,7 @@ fn sources_render_matches_plan_system_prompt() {
         today: NaiveDate::from_ymd_opt(2026, 11, 27),
         os: "linux",
         temp_dir: tmp.path().join("tmp"),
+        stdio_tty: false,
     };
     let req = Request {
         staff: "fe-dev".to_owned(),

@@ -330,3 +330,64 @@ fn render_says_when_nothing_is_filtered() {
     };
     assert_eq!(brief.render(), "on duty: 0 (all instances)\n");
 }
+
+/// 前台会话照常按 parent 过滤（PLAN §4.20）：parent 是另一个在线的 Commander 时归它看、计入
+/// `hidden`；parent 是调用者自己或已不在线时列出，但不算孤儿。
+#[test]
+fn interactive_sessions_follow_the_parent_filter_but_are_never_orphans() {
+    let listed = json!({"terminals": [
+        {"address": "t1", "name": "mine", "parent": "t20"},
+        {"address": "t2", "name": "other-commanders", "parent": "t21"},
+        {"address": "t3", "name": "ended-parent", "parent": "t8"},
+        {"address": "t4", "name": "no-parent"},
+    ]});
+    let brief = assemble(
+        &listed,
+        |addr| {
+            Some(info(
+                addr,
+                json!({"crew": "1", "crew.staff": "fe-dev", "crew.interactive": "1"}),
+                &[],
+            ))
+        },
+        |_| true,
+        |_| None,
+        Some("t20"),
+        &["t20".to_owned(), "t21".to_owned()],
+    );
+    let rows: Vec<(&str, bool, bool)> = brief
+        .on_duty
+        .iter()
+        .map(|d| (d.address.as_str(), d.interactive, d.orphan))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("t1", true, false),
+            ("t3", true, false),
+            ("t4", true, false)
+        ]
+    );
+    assert_eq!(brief.hidden, 1);
+}
+
+/// 调用者自己的终端带着前台会话的 label（认领它的 `crew run` 被杀或挂起）：不列出，
+/// 但 stderr 给出摘 label 的整条命令；没有 `crew.interactive=1` 的不提示。
+#[test]
+fn own_claimed_terminal_gets_a_clear_command_note() {
+    let claimed = info(
+        "t20",
+        json!({"crew": "1", "crew.staff": "fe-dev", "crew.project": "w-repo",
+               "crew.interactive": "1", "other": "x"}),
+        &[],
+    );
+    assert_eq!(
+        own_claim_note(&claimed).as_deref(),
+        Some(
+            "crew: this terminal (t20) still counts as staff fe-dev from a foreground crew run, so it is not listed\n\
+             hint: if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, run `hc label t20 crew= crew.interactive= crew.project= crew.staff=`"
+        )
+    );
+    let dispatched = info("t20", json!({"crew": "1", "crew.staff": "fe-dev"}), &[]);
+    assert_eq!(own_claim_note(&dispatched), None);
+}

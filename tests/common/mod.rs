@@ -20,6 +20,8 @@
 #![expect(dead_code, reason = "共享测试辅助，各测试文件只用其中一部分")]
 
 pub mod connect;
+#[cfg(target_os = "linux")]
+pub mod pty;
 pub mod serve;
 
 use std::ffi::{OsStr, OsString};
@@ -288,6 +290,41 @@ impl Sandbox {
     /// 在仓库根运行 `crew <args>`。
     pub fn run(&self, args: &[&str]) -> RunOutput {
         self.run_in(&self.repo, args)
+    }
+
+    /// 在仓库根运行 `crew <args>`，stdin / stdout 是一个 pty（前台 `crew run` 只在这时认领 hc 终端）。
+    /// `stdout` 是从 pty 读到的内容（换行是 `\r\n`）。
+    #[cfg(target_os = "linux")]
+    pub fn run_tty(&self, args: &[&str]) -> RunOutput {
+        let (child, pty) = self.spawn_tty(args, |_| {});
+        let reader = pty.drain();
+        let out = child.wait_with_output().expect("等 crew 结束");
+        drop(pty);
+        let stdout = reader.join().expect("读 pty");
+        RunOutput {
+            code: out.status.code(),
+            stdout: String::from_utf8(stdout).expect("stdout 是 UTF-8"),
+            stderr: String::from_utf8(out.stderr).expect("stderr 是 UTF-8"),
+        }
+    }
+
+    /// 在仓库根启动 `crew <args>`，stdin / stdout 接 pty、stderr 走管道，不等它结束；
+    /// `configure` 可再改命令（例如放进自己的进程组）。返回的 pty 要活到子进程结束。
+    #[cfg(target_os = "linux")]
+    pub fn spawn_tty(
+        &self,
+        args: &[&str],
+        configure: impl FnOnce(&mut Command),
+    ) -> (std::process::Child, pty::Pty) {
+        let pty = pty::Pty::open();
+        let mut cmd = self.command();
+        cmd.args(args);
+        pty.attach(&mut cmd);
+        configure(&mut cmd);
+        let child = cmd.spawn().expect("启动 crew");
+        // cmd 手里还有从端：drop 掉，子进程结束后读主端才会结束。
+        drop(cmd);
+        (child, pty)
     }
 
     /// 在指定目录运行 `crew <args>`。

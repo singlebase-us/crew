@@ -4,9 +4,10 @@
 //! 默认只列调用者终端派出去的实例（hc 终端的 `parent` 字段）：`parent` 是另一个还在线的终端
 //! （别的 Commander）时不列；`parent` 为空（`hc connect` 派的、手开的）或 parent 终端已不在线的
 //! 实例是孤儿，照列——Commander 会话轮换、重启之后新会话靠这一条接手这些员工。`--all` 列全部。
-//! 两种例外：调用者自己的终端不列（前台 `crew run` 把用户的终端标成员工，那一行就是调用者本身）；
-//! 带 `crew.interactive=1` 的实例（前台 `crew run`）不是孤儿——它没有派活终端，谁也不用接手，
-//! 行尾标 `[interactive]` 而不是 `[orphan]`（PLAN §3.4、§4.20）。
+//! 两种例外：调用者自己的终端不列（前台 `crew run` 把用户的终端标成员工，那一行就是调用者本身；
+//! 它带着前台会话的 label 时 stderr 提示怎么摘）；带 `crew.interactive=1` 的实例（前台 `crew run`）
+//! 照常按 parent 过滤，但不是孤儿——它没有派活终端，谁也不用接手，行尾标 `[interactive]` 而不是
+//! `[orphan]`（PLAN §3.4、§4.20）。
 //! 不读任何任务工具；任务和报告路径取 `crew run` 打的 `crew.task` / `crew.report` label。
 //! 只列当前数据目录的员工（[`TerminalInfo::belongs_to`]）：临时 `CREW_HOME` 下看不到真实在岗的实例。
 //! 名字分层（DESIGN 第 24 条）：title 从员工的 profile 取，人读输出以它开头，hc 地址放在行尾。
@@ -76,7 +77,11 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
     let caller = if all {
         None
     } else {
-        let caller = hc::caller_terminal(home);
+        let info = hc::caller_terminal_info(home);
+        if let Some(note) = info.as_ref().and_then(own_claim_note) {
+            notes.push(note);
+        }
+        let caller = info.map(|i| i.address);
         if caller.is_none() {
             notes.push(
                 "crew: not inside an hc terminal of this crew home, so every on-duty instance is \
@@ -170,6 +175,18 @@ pub fn mark_report_waiting<'a>(
     }
 }
 
+/// 调用者自己的终端被前台 `crew run` 认领着（label 还在）时的提示：这一行不会列出来，
+/// 人得知道这个终端仍算员工、以及怎么摘掉（认领它的 `crew run` 被杀或作业被 Ctrl-Z 挂起时会这样）。
+fn own_claim_note(info: &TerminalInfo) -> Option<String> {
+    let clear = info.foreground_clear_command()?;
+    let staff = info.label("crew.staff").unwrap_or("?");
+    Some(format!(
+        "crew: this terminal ({}) still counts as staff {staff} from a foreground crew run, so it is not listed\n\
+         hint: if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, run `{clear}`",
+        info.address
+    ))
+}
+
 fn unavailable(e: Error) -> Error {
     Error::external(
         format!("cannot list on-duty staff from hc: {}", e.message()),
@@ -215,20 +232,18 @@ pub fn assemble(
             let parent = str_field(t, "parent");
             let interactive = info
                 .as_ref()
-                .and_then(|i| i.label("crew.interactive"))
+                .and_then(|i| i.label(hc::INTERACTIVE_LABEL))
                 .is_some_and(|v| v == "1");
-            let orphan = if interactive {
-                false
-            } else {
-                match (caller, parent) {
-                    (None, _) => false,
-                    (Some(caller), Some(parent)) if parent == caller => false,
-                    (Some(_), Some(parent)) if live.iter().any(|a| a == parent) => {
-                        hidden += 1;
-                        return None;
-                    }
-                    (Some(_), _) => true,
+            // 前台会话也按 parent 过滤（parent 是另一个在线的 Commander 时归它看），只是永远不算孤儿：
+            // 它不是谁派出去的，不需要接手。
+            let orphan = match (caller, parent) {
+                (None, _) => false,
+                (Some(caller), Some(parent)) if parent == caller => false,
+                (Some(_), Some(parent)) if live.iter().any(|a| a == parent) => {
+                    hidden += 1;
+                    return None;
                 }
+                (Some(_), _) => !interactive,
             };
             let label = |key: &str| {
                 info.as_ref()

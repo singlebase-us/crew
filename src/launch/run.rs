@@ -59,8 +59,8 @@ pub const REVIVE_MESSAGE: &str = "机器或 WSL 重启后恢复上岗（crew rev
 pub const SESSION_LABEL: &str = "crew.session";
 
 /// hc label：前台交互用的终端（PLAN §3.4、§4.20）。这种会话没有派活终端，`crew brief` 靠它
-/// 不把会话当孤儿，也不把它算成「自己派出去的」实例。
-pub const INTERACTIVE_LABEL: &str = "crew.interactive";
+/// 不把会话当孤儿。值定义在 `hc`，身份判断和 `crew brief` 也要读它。
+pub const INTERACTIVE_LABEL: &str = crate::hc::INTERACTIVE_LABEL;
 
 /// 上岗方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +92,9 @@ pub struct Environment {
     pub os: &'static str,
     /// `std::env::temp_dir()`：原生 Windows 上系统提示文件放在它下面的 `crew` 目录。
     pub temp_dir: PathBuf,
+    /// stdin 和 stdout 都是终端。前台交互只在这时认领 hc 终端：agent 的 bash 工具、管道里误跑的
+    /// 前台 `crew run` 没有终端，被工具超时杀掉后会把员工身份留在调用者的终端上。
+    pub stdio_tty: bool,
 }
 
 impl Environment {
@@ -124,6 +127,10 @@ impl Environment {
             today: None,
             os: std::env::consts::OS,
             temp_dir: std::env::temp_dir(),
+            stdio_tty: {
+                use std::io::IsTerminal;
+                std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+            },
         })
     }
 }
@@ -615,12 +622,22 @@ pub fn plan(
     // `--dry-run` 不碰 hc，所以只给真正要启动的那一次；不在 hc 终端里就没有可打的终端。
     let terminal = (interactive && !req.dry_run)
         .then(|| env.hc_terminal_id.clone())
-        .flatten()
-        .map(|address| {
-            let mut labels = labels.clone();
-            labels.push((INTERACTIVE_LABEL.to_owned(), "1".to_owned()));
-            TerminalClaim { address, labels }
-        });
+        .flatten();
+    let terminal = match terminal {
+        Some(address) if !env.stdio_tty => {
+            warnings.push(format!(
+                "crew: hc terminal {address} is not marked as staff {staff}: stdin or stdout of this crew run is not a terminal\n\
+                 hint: run crew run {staff} directly in a terminal to work with the agent there; to give staff a task from a script or an agent tool, use crew run {staff} --task <file>"
+            ));
+            None
+        }
+        other => other,
+    };
+    let terminal = terminal.map(|address| {
+        let mut labels = labels.clone();
+        labels.push((INTERACTIVE_LABEL.to_owned(), "1".to_owned()));
+        TerminalClaim { address, labels }
+    });
     let dispatch = (!interactive).then(|| Dispatch {
         name: instance.clone(),
         cwd: project.cwd().to_path_buf(),

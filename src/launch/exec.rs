@@ -68,22 +68,69 @@ pub fn launch(plan: &Plan) -> Result<Outcome> {
     })
 }
 
+/// agent 怎么结束的：退出码，以及（unix）结束它的信号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ended {
+    /// 被信号结束时按 shell 的惯例是 128 + 信号号。
+    code: i32,
+    signal: Option<i32>,
+}
+
 /// 前台交互：在 `plan.cwd` 下启动 agent，返回它的退出码。
 ///
 /// 在 hc 终端里时，启动前先给当前终端打上和派活同一套 label（DESIGN 第 22 条），agent 退出后
 /// 再摘掉：终端回到用户的 shell 上时不能继续算成该员工的会话（`role = staff` 的会话里 CLI 只读）。
-/// 摘 label 的代码得等到 agent 退出之后才跑，所以这时 unix 上也不能用 exec 替换进程。
+/// 摘 label 的代码得等到 agent 退出之后才跑，所以这时 unix 上也不能用 exec 替换进程；作业控制
+/// 与信号的处理见 `exec/job.rs`。agent 被信号结束时，摘完 label 后 crew 以同一个信号结束。
 pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
     let claimed = claim_terminal(plan);
-    let code = start_agent(plan, launch, claimed.is_some());
+    let ended = start_agent(plan, launch, claimed.is_some());
     release_terminal(claimed);
-    code
+    let ended = ended?;
+    #[cfg(unix)]
+    if let Some(signal) = ended.signal {
+        job::reraise(signal);
+    }
+    Ok(ended.code)
 }
 
 /// 启动前给当前终端打 label。失败只在 stderr 提示后照常启动：认成员工是界面和身份判断上的
-/// 增强，不该挡住这次会话。不在 hc 终端里（没有 `$HC_TERMINAL_ID`）时什么都不做、也不提示。
+/// 增强，不该挡住这次会话。不在 hc 终端里、或 stdin / stdout 不是终端时 `plan.terminal` 为空
+/// （[`super::run::plan`] 已提示），什么都不做。
+///
+/// 终端已经带 `crew.staff`（例如 Commander 经 `crew run <commander>` 前台上岗后，在会话里又前台
+/// 启动别人）时不认领：覆盖后退出时会把外层的身份一起摘掉。
 fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
     let claim = plan.terminal.as_ref()?;
+    match hc::get_terminal(&claim.address) {
+        Ok(info) => {
+            if let Some(outer) = info.label("crew.staff").filter(|s| !s.is_empty()) {
+                eprintln!(
+                    "crew: hc terminal {} already counts as staff {outer}, so this session of {} leaves its labels alone",
+                    claim.address, plan.staff
+                );
+                eprintln!(
+                    "hint: to have {} count as staff in the web UI and crew brief, start it from a terminal without crew labels (for example a new hc terminal)",
+                    plan.staff
+                );
+                return None;
+            }
+        }
+        Err(e) => {
+            eprintln!(
+                "crew: warning: could not read hc terminal {} before labeling it as staff {}: {}",
+                claim.address,
+                plan.staff,
+                e.message()
+            );
+            eprintln!(
+                "hint: {}; this interactive session starts anyway, but crew and the web UI will not see it as staff {}",
+                e.hint(),
+                plan.staff
+            );
+            return None;
+        }
+    }
     match hc::set_labels(&claim.address, &pairs(&claim.labels)) {
         Ok(()) => Some(claim),
         Err(e) => {
@@ -107,24 +154,27 @@ fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
 /// 命令打到 stderr：留着的话用户的 shell 会被当成员工，写命令都会被拒。
 fn release_terminal(claim: Option<&TerminalClaim>) {
     let Some(claim) = claim else { return };
-    let cleared: Vec<(&str, &str)> = claim
-        .labels
-        .iter()
-        .map(|(key, _)| (key.as_str(), ""))
-        .collect();
+    let cleared = cleared(claim);
     if let Err(e) = hc::set_labels(&claim.address, &cleared) {
         eprintln!(
             "crew: warning: could not remove the staff labels from hc terminal {}: {}",
             claim.address,
             e.message()
         );
-        let keys: Vec<String> = cleared.iter().map(|(key, _)| format!("{key}=")).collect();
         eprintln!(
-            "hint: run `hc label {} {}` by hand; until it succeeds this terminal counts as staff and its write commands are refused",
-            claim.address,
-            keys.join(" ")
+            "hint: run `{}` by hand; until it succeeds this terminal counts as staff and its write commands are refused",
+            hc::label_clear_command(&claim.address, cleared.iter().map(|(key, _)| *key))
         );
     }
+}
+
+/// 摘 label 用的键值：每个打过的键写成空值（hc 的 `key=` 就是删除）。
+fn cleared(claim: &TerminalClaim) -> Vec<(&str, &str)> {
+    claim
+        .labels
+        .iter()
+        .map(|(key, _)| (key.as_str(), ""))
+        .collect()
 }
 
 fn pairs(labels: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -148,9 +198,9 @@ fn split_argv(argv: &[String]) -> Result<(&str, &[String])> {
 }
 
 /// 启动 agent：没有 label 要摘时在 unix 上用 [`Launch::wrapped_argv`] 替换当前进程，
-/// 只在失败时返回（exit 3）；有 label 要摘时改成 spawn + wait，返回 agent 的退出码。
+/// 只在失败时返回（exit 3）；有 label 要摘时改成 spawn + wait，返回 agent 怎么结束的。
 #[cfg(unix)]
-fn start_agent(plan: &Plan, launch: &Launch, claimed: bool) -> Result<i32> {
+fn start_agent(plan: &Plan, launch: &Launch, claimed: bool) -> Result<Ended> {
     let cwd = plan.cwd.as_path();
     let argv = launch.wrapped_argv()?;
     if claimed {
@@ -167,26 +217,26 @@ fn start_agent(plan: &Plan, launch: &Launch, claimed: bool) -> Result<i32> {
 
 /// 等 agent 退出。退出码按 shell 的惯例：被信号结束时是 128 + 信号号。
 #[cfg(unix)]
-fn wait_agent(cwd: &Path, argv: &[String]) -> Result<i32> {
+fn wait_agent(cwd: &Path, argv: &[String]) -> Result<Ended> {
     use std::os::unix::process::ExitStatusExt;
     let (program, args) = split_argv(argv)?;
-    let mut child = std::process::Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .spawn()
-        .map_err(|e| start_failed(cwd, program, &e))?;
-    // 同一个终端里的 Ctrl-C / Ctrl-\ 也会打到 crew：等待期间忽略它们，crew 得活到 agent 退出、
-    // 摘掉 label 之后。忽略的处置会被子进程继承，所以要在 spawn 之后才设。
-    let _keys = IgnoreKeys::on();
-    let status = child.wait().map_err(|e| {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args).current_dir(cwd);
+    let dispositions = job::Dispositions::install();
+    dispositions.restore_in_child(&mut cmd);
+    let child = cmd.spawn().map_err(|e| start_failed(cwd, program, &e))?;
+    let status = job::wait(child.id()).map_err(|e| {
         Error::external(
             format!("failed to wait for {program} to exit: {e}"),
             "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project= crew.interactive=)",
         )
     })?;
-    Ok(status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
+    drop(dispositions);
+    let signal = status.signal();
+    Ok(Ended {
+        code: status.code().unwrap_or_else(|| 128 + signal.unwrap_or(0)),
+        signal,
+    })
 }
 
 /// 前台交互：原生 Windows 没有 exec，改成 spawn + wait，返回 agent 的退出码。
@@ -194,10 +244,10 @@ fn wait_agent(cwd: &Path, argv: &[String]) -> Result<i32> {
 /// 等待期间 crew 忽略它，交给 agent 自己处理，crew 不先于 agent 退出。
 /// agent 退出（或没能启动）后删掉本次的提示文件。
 #[cfg(windows)]
-fn start_agent(plan: &Plan, launch: &Launch, _claimed: bool) -> Result<i32> {
+fn start_agent(plan: &Plan, launch: &Launch, _claimed: bool) -> Result<Ended> {
     let result = spawn_and_wait(&plan.cwd, launch);
     remove_prompt_file(plan.prompt_file.as_deref());
-    result
+    result.map(|code| Ended { code, signal: None })
 }
 
 #[cfg(windows)]
@@ -234,45 +284,8 @@ fn start_failed(cwd: &Path, program: &str, err: &std::io::Error) -> Error {
     )
 }
 
-/// 等待 agent 期间忽略的按键信号：Ctrl-C（SIGINT）和 Ctrl-\（SIGQUIT）。它们本来就属于同一
-/// 进程组的 agent；crew 若按默认动作一起退出，label 就摘不掉，用户的 shell 会继续被当成员工。
 #[cfg(unix)]
-struct IgnoreKeys([(i32, usize); 2]);
-
-#[cfg(unix)]
-const SIGINT: i32 = 2;
-#[cfg(unix)]
-const SIGQUIT: i32 = 3;
-/// `signal()` 的 `SIG_IGN`；Linux 和 macOS 上都是 1。
-#[cfg(unix)]
-const SIG_IGN: usize = 1;
-
-#[cfg(unix)]
-unsafe extern "C" {
-    fn signal(signum: i32, handler: usize) -> usize;
-}
-
-#[cfg(unix)]
-impl IgnoreKeys {
-    fn on() -> Self {
-        let mut old = [(SIGINT, 0), (SIGQUIT, 0)];
-        for (signum, previous) in &mut old {
-            // SAFETY: signal() 只改本进程的信号处置，SIG_IGN 是标准写法；读到的旧处置在 drop 时放回。
-            *previous = unsafe { signal(*signum, SIG_IGN) };
-        }
-        Self(old)
-    }
-}
-
-#[cfg(unix)]
-impl Drop for IgnoreKeys {
-    fn drop(&mut self) {
-        for (signum, previous) in self.0 {
-            // SAFETY: 放回 on() 时读到的处置。
-            unsafe { signal(signum, previous) };
-        }
-    }
-}
+mod job;
 
 #[cfg(test)]
 mod tests {
@@ -308,41 +321,46 @@ mod tests {
         assert!(split_argv(&[]).is_err());
     }
 
-    /// 等待 agent 期间 Ctrl-C 被忽略（否则 crew 先于 agent 退出，label 就摘不掉），
-    /// 等待结束后把原来的处置放回去。
+    /// 等待 agent 期间：Ctrl-C / Ctrl-\ 忽略（否则 crew 先于 agent 退出，label 就摘不掉），
+    /// SIGTERM / SIGHUP 换成转发给 agent 的处理函数；等待结束后都放回原来的处置。
     #[cfg(unix)]
     #[test]
-    fn ctrl_c_is_ignored_while_waiting_and_restored_after() {
+    fn signals_are_handled_while_waiting_and_restored_after() {
+        use job::probe::{FORWARDED, IGNORED, KEYS, disposition};
+        let before: Vec<usize> = KEYS
+            .iter()
+            .chain(&FORWARDED)
+            .map(|s| disposition(*s))
+            .collect();
+        let installed = job::Dispositions::install();
+        for key in KEYS {
+            assert_eq!(disposition(key), IGNORED);
+        }
+        for sig in FORWARDED {
+            let handler = disposition(sig);
+            assert!(handler > IGNORED, "{sig} 应换成处理函数，实际 {handler}");
+        }
+        // 真的发一次 SIGINT：忽略的话测试继续跑；默认处置会让整个测试进程直接被杀。
         unsafe extern "C" {
             fn raise(sig: i32) -> i32;
         }
-        let keys = IgnoreKeys::on();
-        // 把 SIGINT 再设成 SIG_IGN 并读回旧值：on() 之后它就是 SIG_IGN。
-        // SAFETY: 只改本进程的信号处置。
-        let current = unsafe { signal(SIGINT, SIG_IGN) };
-        assert_eq!(current, SIG_IGN);
-        // 真的发一次：忽略的话测试继续跑；默认处置会让整个测试进程直接被杀。
         // SAFETY: raise 只给本进程发 SIGINT。
-        unsafe { raise(SIGINT) };
-        drop(keys);
-        // SAFETY: 读回 drop 后的处置，再把它设回去，不影响同一个测试进程里的其他测试。
-        let restored = unsafe { signal(SIGINT, SIG_IGN) };
-        assert_ne!(restored, SIG_IGN);
-        // SAFETY: 还原成读到的处置。
-        unsafe { signal(SIGINT, restored) };
+        unsafe { raise(KEYS[0]) };
+        drop(installed);
+        let after: Vec<usize> = KEYS
+            .iter()
+            .chain(&FORWARDED)
+            .map(|s| disposition(*s))
+            .collect();
+        assert_eq!(after, before);
     }
 
-    /// 摘 label 时写的是空值：hc 的 `key=` 就是删除这一个键。
+    /// 摘 label 时写的是空值：hc 的 `key=` 就是删除这一个键。断言的是 release_terminal 实际用的函数。
     #[test]
-    fn pairs_of_cleared_labels_are_empty_strings() {
+    fn cleared_labels_are_empty_strings_for_every_claimed_key() {
         let claim = claim();
-        let cleared: Vec<(&str, &str)> = claim
-            .labels
-            .iter()
-            .map(|(key, _)| (key.as_str(), ""))
-            .collect();
         assert_eq!(
-            cleared,
+            cleared(&claim),
             [("crew", ""), ("crew.staff", ""), ("crew.project", "")]
         );
     }
