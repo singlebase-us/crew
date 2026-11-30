@@ -39,13 +39,18 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.6 var(--
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-header { flex: 0 0 48px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-header b { font-family: var(--mono); letter-spacing: .02em; }
-.search { flex: 0 1 320px; height: 28px; border: 1px solid var(--line2); border-radius: var(--radius); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
+/* 顶栏只盖主区；左栏顶部（.aside-head）和它同高、同一条下边线，看上去是一条横线穿过两栏。 */
+header, .aside-head { flex: 0 0 48px; height: 48px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.brand { font-family: var(--mono); letter-spacing: .02em; }
+/* 顶栏只剩主区那么宽（左栏展开的窄窗口里不到 500px）：搜索框的 basis 是 0，只吃按钮区放下之后
+   剩的空间（96–320px）；它缩到 96px 还放不下，按钮区才横向滚动。 */
+.search { flex: 1 1 0; min-width: 96px; max-width: 320px; height: 28px; border: 1px solid var(--line2); border-radius: var(--radius); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
 .search input::placeholder { color: var(--faint); opacity: 1; }
 /* 窗口窄到放不下所有按钮时横向滚动，而不是把页面撑出横向滚动条（桌面外壳里见不到，但别让整页跟着溢出）。 */
 .right { margin-left: auto; display: flex; gap: 14px; align-items: center; min-width: 0; overflow-x: auto; }
+/* 按钮不跟着挤：挤压会把「协作图」折成一字一行，把顶栏撑高、和左栏顶部的下边线错开。 */
+.right > * { flex-shrink: 0; white-space: nowrap; }
 kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: var(--radius); padding: 0 5px; color: var(--muted); }
 .keys kbd { margin-right: 2px; }
 .btn { display: inline-block; border: 1px solid var(--line2); border-radius: var(--radius); padding: 2px 10px; font-size: 12px; color: var(--fg); }
@@ -54,16 +59,24 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 .banner { padding: 8px 16px; border-bottom: 1px solid var(--b); color: var(--fg); background: var(--panel); }
 .banner::before { content: "▲ "; color: var(--b); }
 
-/* React 的挂载点也是布局的一层：header 与 .app 都在 #root 里，这里不接力的话
-   .app 的 flex:1 没有高度参照，main 就不是独立滚动区（整页一起滚，header 会滚走）。 */
+/* React 的挂载点也是布局的一层：.app 在 #root 里，这里不接力的话 .app 的 flex:1 没有高度参照，
+   main 就不是独立滚动区（整页一起滚，header 会滚走）。 */
 #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* 左栏宽度由拖动条改（`--aside-w`，见 shell/AsideHandle.tsx）；拖动条绝对定位在两栏交界，不占网格。 */
-.app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aside-w, 280px) 1fr; position: relative; }
+/* 两列都从窗口顶端到底端（用户 2026-11-30：左栏占满左侧，像 herdr app）：左列是左栏（顶部
+   .aside-head + 可滚动的 .aside-body），右列 .main-col 是顶栏 + 提示条 + main。 */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aside-w, 280px) 1fr; grid-template-rows: minmax(0, 1fr); position: relative; }
+.main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main-col > main { flex: 1; min-height: 0; }
 .aside-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--aside-w, 280px) - 3px); width: 6px; z-index: 5; cursor: col-resize; touch-action: none; }
 .aside-handle:hover, .aside-handle.dragging, .aside-handle:focus-visible { background: var(--accent); opacity: .5; outline: none; }
 /* 拖动期间：不选字，光标一直是左右箭头（指针移到终端上也不变）。 */
 html.aside-dragging, html.aside-dragging * { user-select: none; cursor: col-resize !important; }
-aside { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; }
+aside { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+/* 上面的 display: flex 会盖过 hidden 属性，折叠时要显式藏起来。 */
+aside[hidden] { display: none; }
+/* 左栏顶部不随列表滚动，只有下面这块滚。 */
+.aside-body { flex: 1; min-height: 0; overflow: auto; }
 /* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）与第 0 层
    的行左边对齐（用户同日改主意，撤回「标题是第 -1 层」），第 1 层起每层再右移 --tree-step；
    行有 2px 的左边框，节标题补上这 2px，所以箭头（.twisty）列上下对齐。 */

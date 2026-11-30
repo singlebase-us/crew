@@ -17,6 +17,7 @@ import { type Route, useAsync, useInterval, useRoute } from "./hooks";
 import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
+import { AsideHead } from "./shell/AsideHead";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
@@ -210,7 +211,11 @@ export function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
+  // 收起按钮在左栏顶部、展开按钮在顶栏左端，按完的那个随即卸载：焦点原来在按钮上的话，
+  // 跟到另一个上，键盘用户不至于掉回 body。
+  const focusToggle = useRef(false);
   const toggleAside = useCallback(() => {
+    focusToggle.current = document.activeElement?.id === "aside-toggle";
     setAsideOpen((open) => {
       try {
         localStorage.setItem(ASIDE_KEY, open ? "1" : "0");
@@ -220,6 +225,11 @@ export function App() {
       return !open;
     });
   }, []);
+  useEffect(() => {
+    if (!focusToggle.current) return;
+    focusToggle.current = false;
+    document.getElementById("aside-toggle")?.focus();
+  }, [asideOpen]);
 
   const loadDetail = useMemo(
     () => (selected === null ? null : (signal: AbortSignal) => api.staff.get(selected, signal)),
@@ -322,93 +332,100 @@ export function App() {
 
   return (
     <ToastContext.Provider value={notify}>
-      <Topbar
-        asideOpen={asideOpen}
-        onToggleAside={toggleAside}
-        settingsActive={route.kind === "settings"}
-        onSettings={openSettings}
-        search={search}
-        onSearch={setSearch}
-        onHire={() => setHireOpen(true)}
-        flowActive={route.kind === "flow"}
-        onFlow={openFlow}
-        lintBadge={lintBadge}
-        onLint={() => setLintOpen(true)}
-        onHelp={() => setHelpOpen(true)}
-      />
-      {staff.error !== null ? (
-        <div className="banner">
-          {t("Failed to load staff: ")}
-          <FailureInline failure={staff.error} />
-        </div>
-      ) : null}
       <div
         className={asideOpen ? "app" : "app aside-hidden"}
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
       >
+        {/* 左栏占满左侧整个高度（用户 2026-11-30，像 herdr app）：顶部是收起按钮和应用名，
+            顶栏只在右侧主区上方。收起时面板仍挂着（只是 hidden），在岗树的展开状态不丢。 */}
         <aside id="aside" hidden={!asideOpen}>
-          <Aside
-            instances={instances}
-            error={instancesError}
-            staffNames={staffNames}
-            staffTitles={staffTitles}
-            selected={selected}
-            staff={staff.data}
-            visible={visible}
-            lint={lint.data ?? []}
-            onTerminal={openTerminal}
-            onOpenProfile={select}
-            onEdit={editStaff}
-            onDelete={setDeleteTarget}
-            order={staffOrder}
-            onMove={moveStaffOrder}
-            onEnded={endedTerminal}
-            ending={optimisticEnds.ending}
-          />
-        </aside>
-        {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
-        <main id="main">
-          {route.kind === "staff" ? (
-            <StaffPage
-              detail={detail.data}
-              error={detail.error}
-              loading={detail.loading}
-              meta={meta.data}
+          {asideOpen ? <AsideHead onCollapse={toggleAside} /> : null}
+          <div className="aside-body">
+            <Aside
+              instances={instances}
+              error={instancesError}
+              staffNames={staffNames}
+              staffTitles={staffTitles}
+              selected={selected}
+              staff={staff.data}
+              visible={visible}
               lint={lint.data ?? []}
-              staffNames={(staff.data ?? []).map((entry) => entry.name)}
-              tab={tab}
-              onTab={setTab}
-              onOpenStaff={select}
-              onDelete={() => {
-                if (selected !== null) setDeleteTarget(selected);
-              }}
-              onReload={reloadStaff}
-            />
-          ) : route.kind === "flow" ? (
-            <FlowPage
-              onOpenTerminal={openTerminal}
+              onTerminal={openTerminal}
               onOpenProfile={select}
+              onEdit={editStaff}
+              onDelete={setDeleteTarget}
+              order={staffOrder}
+              onMove={moveStaffOrder}
               onEnded={endedTerminal}
               ending={optimisticEnds.ending}
-              onFlowShown={optimisticEnds.flowShown}
             />
-          ) : route.kind === "term" ? (
-            <TerminalView
-              address={route.address}
-              label={terminalLabel(route.address)}
-              uiTheme={theme}
-            />
-          ) : route.kind === "settings" ? (
-            <SettingsPage
-              theme={theme}
-              onTheme={chooseTheme}
-              section={route.section ?? null}
-              onBack={leaveSettings}
-            />
-          ) : (
-            <div className="empty muted">{t("Select a staff member on the left.")}</div>
-          )}
-        </main>
+          </div>
+        </aside>
+        {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
+        <div className="main-col">
+          <Topbar
+            asideOpen={asideOpen}
+            onShowAside={toggleAside}
+            settingsActive={route.kind === "settings"}
+            onSettings={openSettings}
+            search={search}
+            onSearch={setSearch}
+            onHire={() => setHireOpen(true)}
+            flowActive={route.kind === "flow"}
+            onFlow={openFlow}
+            lintBadge={lintBadge}
+            onLint={() => setLintOpen(true)}
+            onHelp={() => setHelpOpen(true)}
+          />
+          {staff.error !== null ? (
+            <div className="banner">
+              {t("Failed to load staff: ")}
+              <FailureInline failure={staff.error} />
+            </div>
+          ) : null}
+          <main id="main">
+            {route.kind === "staff" ? (
+              <StaffPage
+                detail={detail.data}
+                error={detail.error}
+                loading={detail.loading}
+                meta={meta.data}
+                lint={lint.data ?? []}
+                staffNames={(staff.data ?? []).map((entry) => entry.name)}
+                tab={tab}
+                onTab={setTab}
+                onOpenStaff={select}
+                onDelete={() => {
+                  if (selected !== null) setDeleteTarget(selected);
+                }}
+                onReload={reloadStaff}
+              />
+            ) : route.kind === "flow" ? (
+              <FlowPage
+                onOpenTerminal={openTerminal}
+                onOpenProfile={select}
+                onEnded={endedTerminal}
+                ending={optimisticEnds.ending}
+                onFlowShown={optimisticEnds.flowShown}
+              />
+            ) : route.kind === "term" ? (
+              <TerminalView
+                address={route.address}
+                label={terminalLabel(route.address)}
+                uiTheme={theme}
+              />
+            ) : route.kind === "settings" ? (
+              <SettingsPage
+                theme={theme}
+                onTheme={chooseTheme}
+                section={route.section ?? null}
+                onBack={leaveSettings}
+              />
+            ) : (
+              <div className="empty muted">{t("Select a staff member on the left.")}</div>
+            )}
+          </main>
+        </div>
       </div>
       <ToastHost message={toast} onClose={closeToast} />
       {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}

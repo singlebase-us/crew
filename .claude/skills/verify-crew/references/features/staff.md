@@ -5,6 +5,7 @@
 ## Sub-features
 
 - `staff-list` 左侧列出可用员工（名字 + 头衔），并显示“在岗 (N)”的实例数。
+- `staff-layout` 左栏占满左侧整个高度（用户 2026-11-30，像 herdr app）：顶部 `.aside-head` 是收起按钮 `#aside-toggle` 和应用名 `crew`，顶栏 `header` 只盖右侧主区（搜索、设置、协作图、招聘、lint、帮助）。两者都是 48 px 高、下边线连成一条。收起后左栏 `hidden`，`#aside-toggle` 和 `crew` 换到顶栏左端（页面上始终只有一个 `#aside-toggle`，`aria-expanded` 分别是 `true` / `false`）；用键盘按的话焦点跟到另一个按钮上；收起状态存 `localStorage["crew-aside-collapsed"]`，刷新后还在。判据：`aside` 的 `top` 是 0、高度等于视口，`header` 的 `left` 等于左栏宽度，`.aside-head` 与 `header` 的 `bottom` 相等；`crew-verify web click --selector '#aside-toggle'` 后 `header` 的 `left` 变成 0。驱动的视口固定 1400×900，要量 1280×800 / 窄窗口参照 2026-11-30 的脚本 `crew-rs-runs/2026-11-30-senior-fe-full-height-sidebar/evidence/logs/shots.mjs`（仓库外）。窄窗口里左栏展开时搜索框先缩（最窄 96 px），再放不下顶栏按钮区横向滚动，顶栏高度不变。
 - `staff-search` 顶栏搜索框按名字/头衔过滤列表。
 - `staff-select` 点一行进入员工页，地址变成 `#staff/<name>`。
 - `staff-tabs` 员工页有档案、记忆、日志、高级四个标签（不带计数；「高级」里是 profile.toml 表单）；lint 不占标签，有问题时详情页顶部出警告条（见 `lint.md`）。
