@@ -111,7 +111,7 @@ bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `\nhint: `）、`--json` 的结构（如果该命令支持）。
 - 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致；PLAN 里写成 `模块::tests::名字`、`tests/<文件>.rs::名字` 的名字由 `arch_tests::plan_test_names_exist_in_code` 检查。前端测试写成 `naming.test.ts::shownName leads with the title and keeps the instance suffix`（路径也可写全成 `web/src/naming.test.ts`），`::` 后半截必须是文件里 `test("…")` 的原句、逐字一致（单引号也认；文件名短写时仓库里只能有一个同名文件，否则报），同一条检查在 `cargo test arch_tests` 里跑；改名要同步改 PLAN。
-- 联调脚本必须使用自己的 `HC_SESSION` 和临时 XDG 目录，只清理自己启动的终端；不得 `hc server stop`，不得改 pi、claude、codex 的用户配置。
+- 联调脚本必须使用自己的 `HC_SESSION` 和临时 XDG 目录，只清理自己启动的终端；**不得停用户的 core**：`hc server stop` 只允许停脚本自己用隔离 `HC_SESSION` 起的那个 core（`scripts/e2e-run.sh` 的 `cleanup` 就是这样，只看自己设的 `HC_SESSION`／`TEST_SOCKET`，不碰默认 session 和用户的终端；新加联调脚本照这个写），不确定这个 socket 是不是自己的就不停；不得改 pi、claude、codex 的用户配置。
 
 ## 文档
 
