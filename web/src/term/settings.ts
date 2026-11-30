@@ -139,50 +139,14 @@ export function effectiveFontSize(settings: TermSettings): number {
   return settings.fontSize + settings.zoom;
 }
 
+/** 和 `keys/bindings.ts` 的同名类型一致；热键与滚轮怎么算成缩放在那边（全应用唯一的按键分发）。 */
 export type ZoomAction = "in" | "out" | "reset";
-
-/** 判断热键要的那几个键盘事件字段（`KeyboardEvent` 天然满足）。 */
-export interface KeyLike {
-  key: string;
-  code: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-}
-
-/**
- * 缩放热键：`Ctrl+=` / `Ctrl++` 放大、`Ctrl+-` 缩小、`Ctrl+0` 复位；macOS 上是 Cmd。小键盘的
- * `+` `-` `0` 也算。按 `key` 和 `code` 都认：`Ctrl++` 在美式键盘上是 `Shift+=`，别的布局 `code` 会变。
- */
-export function zoomAction(event: KeyLike, mac: boolean): ZoomAction | null {
-  const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (!mod || event.altKey) return null;
-  if (event.key === "=" || event.key === "+" || event.code === "Equal" || event.code === "NumpadAdd") return "in";
-  if (event.key === "-" || event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract") return "out";
-  if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") return "reset";
-  return null;
-}
 
 /** 按一次缩放之后的设置；到了 6 或 100 就停在那里。 */
 export function zoomed(settings: TermSettings, action: ZoomAction): TermSettings {
   const step = action === "in" ? FONT_SIZE.step : action === "out" ? -FONT_SIZE.step : null;
   const zoom = step === null ? 0 : clampZoom(settings.fontSize, settings.zoom + step);
   return zoom === settings.zoom ? settings : { ...settings, zoom };
-}
-
-/** 滚轮多少像素算缩放一步：鼠标滚一格约 100 px（Chromium），触控板的小步累积起来再算。 */
-export const WHEEL_STEP_PX = 100;
-const WHEEL_LINE_PX = 40;
-
-/**
- * `Ctrl+滚轮` 的累积：返回新的累积量和这次要缩放几步（正 = 放大，即向上滚）。
- * `deltaMode` 1 是按行（Firefox 式），折成像素再算；2（按页）当一步。
- */
-export function wheelZoom(carry: number, deltaY: number, deltaMode: number): { carry: number; steps: number } {
-  if (deltaMode === 2) return { carry: 0, steps: deltaY < 0 ? 1 : deltaY > 0 ? -1 : 0 };
-  const total = carry - deltaY * (deltaMode === 1 ? WHEEL_LINE_PX : 1);
-  const steps = Math.trunc(total / WHEEL_STEP_PX);
-  return { carry: total - steps * WHEEL_STEP_PX, steps };
 }
 
 /** 设置里的光标样式 → xterm 的写法（VS Code 叫 `line`，xterm 叫 `bar`）。 */

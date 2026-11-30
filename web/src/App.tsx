@@ -22,21 +22,54 @@ import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { useStaffOrder } from "./shell/useRowOrder";
-import { TerminalView } from "./term/TerminalView";
 import { shownTerminal, spokenName } from "./naming";
 import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
 import { useTheme } from "./shell/theme";
-import { StaffPage, type Tab } from "./pages/StaffPage";
-import { FlowPage } from "./pages/FlowPage";
+import type { Tab } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
 import { DeleteDialog } from "./pages/DeleteDialog";
-import { SettingsPage } from "./pages/SettingsPage";
 import { LintDialog } from "./pages/LintDialog";
 import { confirmDiscard } from "./widgets/dirty";
-import { hasDocSaver, saveDoc } from "./widgets/docSave";
+import { useKeyDispatch } from "./keys/useKeyDispatch";
+import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
+import { zoomed } from "./term/settings";
+import { useTermSettings } from "./term/useTermSettings";
+import { type Content, focused } from "./workspace/model/sheets";
+import { paneCommand } from "./workspace/registry";
+import { useWorkspace } from "./workspace/view/useWorkspace";
+import { WorkspaceView } from "./workspace/view/Workspace";
+
+// 工作区的内容（终端、协作图、员工页、设置）经注册表渲染（PLAN §4.26）。
+registerPanes();
+
+/** 地址栏 hash → 工作区内容（WK1：hash 指向什么，唯一的面板就显示什么）。 */
+function contentOf(route: Route): Content | null {
+  switch (route.kind) {
+    case "staff":
+      return { kind: "staff", name: route.name };
+    case "flow":
+      return { kind: "flow" };
+    case "term":
+      return { kind: "term", address: route.address };
+    case "settings":
+      return { kind: "settings", section: route.section ?? null };
+    case "empty":
+      return null;
+  }
+}
+
+/** 工作区内容 → 地址栏 hash（`contentOf` 的反方向）。 */
+function routeOf(content: Content): Route {
+  switch (content.kind) {
+    case "settings":
+      return content.section === null ? { kind: "settings" } : { kind: "settings", section: content.section };
+    default:
+      return content;
+  }
+}
 
 /** `/api/instances` 的轮询间隔（PLAN §4.6）。 */
 const INSTANCES_MS = 3000;
@@ -272,67 +305,89 @@ export function App() {
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
   const lintBadge = lint.error !== null ? "error" : lint.data !== null && lint.data.length > 0 ? lint.data.length : null;
 
-  // 全局快捷键（PLAN §4.6）：弹层打开时全让给弹层。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]") !== null) return;
-      const mod = event.ctrlKey || event.metaKey;
-      const docTab = tab === "profile";
-      // Ctrl/⌘+S 是全局的：焦点在员工列表或搜索框里也保存当前文档（旧版行为）。
-      // 编辑器自己处理过的 Ctrl/⌘+S 已经 preventDefault，不要再存一遍。
-      if (
-        mod &&
-        !event.altKey &&
-        !event.defaultPrevented &&
-        (event.key === "s" || event.key === "S") &&
-        docTab &&
-        hasDocSaver(tab)
-      ) {
-        event.preventDefault();
-        saveDoc(tab);
-        return;
-      }
-      if (mod || event.altKey) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && target.isContentEditable) return;
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement
-      ) {
-        if (target.id === "search") {
-          // 搜索框里的 Enter 直接进第一个可见员工并让出焦点，这样 j / k 立刻可用。
-          if (event.key === "Escape") target.blur();
-          else if (event.key === "Enter") {
-            const first = visible[0];
-            if (first !== undefined) {
-              select(first.name);
-              target.blur();
-            }
-          }
+  // 工作区：WK1 只有一个面板，跟着 hash 走（PLAN §4.26）。
+  const ws = useWorkspace(contentOf(route));
+  const current = focused(ws)?.leaf.content ?? null;
+
+  // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
+  // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
+  const [, updateTermSettings] = useTermSettings();
+  useKeyDispatch({
+    zoomActive: current?.kind === "term",
+    searchId: "search",
+    run(command, steps = 1) {
+      switch (command.kind) {
+        case "zoom":
+          updateTermSettings((previous) => {
+            let next = previous;
+            for (let i = 0; i < steps; i++) next = zoomed(next, command.action);
+            return next;
+          });
+          return true;
+        // Ctrl/⌘+S 交给当前内容（员工页保存文档），只在档案标签上（旧版行为）。
+        case "save":
+          return tab === "profile" && current !== null && paneCommand(current, { kind: "save" });
+        case "escape":
+          return current !== null && paneCommand(current, { kind: "escape" });
+        case "focus-search":
+          document.getElementById("search")?.focus();
+          return true;
+        case "search-escape":
+          document.getElementById("search")?.blur();
+          return true;
+        // 搜索框里的 Enter 直接进第一个可见员工并让出焦点，这样 j / k 立刻可用。
+        case "search-enter": {
+          const first = visible[0];
+          if (first === undefined) return false;
+          select(first.name);
+          document.getElementById("search")?.blur();
+          return true;
         }
-        return;
+        case "help":
+          setHelpOpen(true);
+          return true;
+        case "staff-step": {
+          if (visible.length === 0) return false;
+          const at = visible.findIndex((entry) => entry.name === selected);
+          // 没有选中时 j 从第一个开始、k 从最后一个开始；选中后到哪一头就停在哪一头。
+          const next =
+            at < 0
+              ? visible[command.step > 0 ? 0 : visible.length - 1]
+              : visible[Math.min(Math.max(at + command.step, 0), visible.length - 1)];
+          if (next !== undefined) select(next.name);
+          return true;
+        }
       }
-      if (event.key === "/") {
-        event.preventDefault();
-        document.getElementById("search")?.focus();
-      } else if (event.key === "?") {
-        setHelpOpen(true);
-      } else if (event.key === "j" || event.key === "k") {
-        if (visible.length === 0) return;
-        const at = visible.findIndex((entry) => entry.name === selected);
-        const step = event.key === "j" ? 1 : -1;
-        // 没有选中时 j 从第一个开始、k 从最后一个开始；选中后到哪一头就停在哪一头。
-        const next =
-          at < 0
-            ? visible[step > 0 ? 0 : visible.length - 1]
-            : visible[Math.min(Math.max(at + step, 0), visible.length - 1)];
-        if (next !== undefined) select(next.name);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selected, select, tab, visible]);
+    },
+  });
+
+  // 面板内容要用的应用数据（`panes/deps.ts`）。
+  const paneDeps: PaneDeps = {
+    staff: {
+      detail: detail.data,
+      error: detail.error,
+      loading: detail.loading,
+      meta: meta.data,
+      lint: lint.data ?? [],
+      staffNames: (staff.data ?? []).map((entry) => entry.name),
+      tab,
+      onTab: setTab,
+      onOpenStaff: select,
+      onDelete: () => {
+        if (selected !== null) setDeleteTarget(selected);
+      },
+      onReload: reloadStaff,
+    },
+    flow: {
+      onOpenTerminal: openTerminal,
+      onOpenProfile: select,
+      onEnded: endedTerminal,
+      ending: optimisticEnds.ending,
+      onFlowShown: optimisticEnds.flowShown,
+    },
+    term: { label: terminalLabel, uiTheme: theme },
+    settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
+  };
 
   return (
     <ToastContext.Provider value={notify}>
@@ -388,46 +443,14 @@ export function App() {
             </div>
           ) : null}
           <main id="main">
-            {route.kind === "staff" ? (
-              <StaffPage
-                detail={detail.data}
-                error={detail.error}
-                loading={detail.loading}
-                meta={meta.data}
-                lint={lint.data ?? []}
-                staffNames={(staff.data ?? []).map((entry) => entry.name)}
-                tab={tab}
-                onTab={setTab}
-                onOpenStaff={select}
-                onDelete={() => {
-                  if (selected !== null) setDeleteTarget(selected);
-                }}
-                onReload={reloadStaff}
+            <PaneDepsContext.Provider value={paneDeps}>
+              <WorkspaceView
+                ws={ws}
+                empty={<div className="empty muted">{t("Select a staff member on the left.")}</div>}
+                onOpen={(intent) => go(routeOf(intent.content))}
+                onClose={() => go({ kind: "empty" })}
               />
-            ) : route.kind === "flow" ? (
-              <FlowPage
-                onOpenTerminal={openTerminal}
-                onOpenProfile={select}
-                onEnded={endedTerminal}
-                ending={optimisticEnds.ending}
-                onFlowShown={optimisticEnds.flowShown}
-              />
-            ) : route.kind === "term" ? (
-              <TerminalView
-                address={route.address}
-                label={terminalLabel(route.address)}
-                uiTheme={theme}
-              />
-            ) : route.kind === "settings" ? (
-              <SettingsPage
-                theme={theme}
-                onTheme={chooseTheme}
-                section={route.section ?? null}
-                onBack={leaveSettings}
-              />
-            ) : (
-              <div className="empty muted">{t("Select a staff member on the left.")}</div>
-            )}
+            </PaneDepsContext.Provider>
           </main>
         </div>
       </div>

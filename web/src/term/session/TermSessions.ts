@@ -1,0 +1,633 @@
+// 终端会话服务（PLAN §4.26）：每个地址一个会话，持有 xterm、WebGL、WebSocket、尺寸与重连。
+// 会话不属于 React 组件：面板（`TermPane`）只拿一个句柄，给它一个挂载点、画提示层；面板卸载再挂到
+// 别处时，服务把 `terminal.element` 搬过去，连接不断。全应用只有这里 `new WebSocket` / `new Terminal`
+// （`web/src/arch.test.ts` 检查）。
+//
+// 面板多大终端就多大：FitAddon 量出挂载点能放多少行列，终端本地排成这个尺寸，并把它告诉服务端
+// （握手时放在地址里，之后每次变化发一条尺寸消息），hc 那边的终端跟着排版。不做 CSS 缩放。
+//
+// 终端就是用来输入的：`onData` 的字节作为二进制帧发出，服务端转成 hc 的输入。没有「接管 / 释放」
+// （用户 2026-11-28）；Ctrl+\ 不发（见 `input.ts` 的 `DETACH_KEY`）。焦点只在工作区要求时给
+// （`TermHandle.focus`）：改之前每个终端连上就抢焦点，多开几个就互相抢（D2）。
+//
+// 引擎复用：同一个面板里换终端（左栏点另一个实例）时，旧会话结束、新会话开始；新会话接手旧会话的
+// xterm 与 WebGL 上下文（`spare`），不重建——重建会先露出空白、默认 80x24 的终端再跳回面板尺寸，还要
+// 新开一个 WebGL 上下文。新连接的第一批字节到了才在同一次写入里清屏 + 画新画面，中间一直留着旧画面。
+// 没人接手的引擎在下一个任务里销毁，并主动交还 WebGL 上下文。
+//
+// 断开后的处理见 `sessionState.ts`。
+
+import { FitAddon } from "@xterm/addon-fit";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { type IDisposable, type ITerminalOptions, Terminal } from "@xterm/xterm";
+import { NetworkError } from "../../api/client";
+import { api } from "../../api/endpoints";
+import { binaryFrames, inputFrames } from "../input";
+import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
+import { openableUrl, opensLink } from "../links";
+import { patchStyleNonce } from "../noncePatch";
+import { clampSize, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
+import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
+import { afterDrop, INITIAL_STATE, NO_RETRIES, type Probe, type RetryCount, type SessionState } from "./sessionState";
+import "@xterm/xterm/css/xterm.css";
+
+// attach 不带历史（`history: 0`），这里留的是打开之后滚出屏幕的内容。
+const SCROLLBACK = 5000;
+// 拖动面板边框时等它停下来再排版：每发一次尺寸，终端里的程序就要整屏重排一次。
+const REFIT_DELAY_MS = 80;
+// 新连接一直没有输出时，等这么久就清掉上一个终端的画面。
+const STALE_PICTURE_MS = 400;
+
+/** 面板手里的句柄。会话不随组件卸载而结束，只有 `release` 结束它。 */
+export interface TermHandle {
+  readonly address: string;
+  /** 把终端挂到这个元素里（第一次挂时才建 xterm）；面板尺寸由它量。 */
+  mount(host: HTMLElement): void;
+  /** 面板卸载：停止量尺寸；终端和连接都留着。 */
+  unmount(): void;
+  /** `false` = 停放：关 WS、交还 WebGL，保留 xterm 和画面；`true` 时重连。 */
+  setVisible(visible: boolean): void;
+  /** 工作区把这个面板标为聚焦：现在连着就给终端焦点，否则连上时给。别处的输入框正在用时不抢。 */
+  focus(): void;
+  /** 订阅状态；订阅时立刻推一次当前状态。返回退订函数。 */
+  subscribe(listener: (state: SessionState) => void): () => void;
+  /** 「重新连接」：从头连一次，清掉重试计数。 */
+  reconnect(): void;
+  /** 面板关闭（或换了别的终端）：结束会话、关 WS；xterm 留给下一个会话接手，没人接手就销毁。 */
+  release(): void;
+}
+
+/** 全部终端共用的外观设置（终端设置 + 配色）与悬停链接的提示。 */
+export interface TermLook {
+  options: ITerminalOptions;
+  /** `.term-host[title]`：悬停在 OSC 8 链接上时的提示（跟界面语言）。 */
+  linkTitle: string;
+}
+
+const timers: BatchTimers = {
+  frame(callback) {
+    const id = requestAnimationFrame(callback);
+    return () => cancelAnimationFrame(id);
+  },
+  timeout(callback, ms) {
+    const id = window.setTimeout(callback, ms);
+    return () => window.clearTimeout(id);
+  },
+};
+
+function isMac(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform);
+}
+
+/** 焦点在终端以外的可输入控件里（输入框、下拉框、可编辑区域）。 */
+function typingElsewhere(host: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || (host !== null && host.contains(active))) return false;
+  return active.isContentEditable || active.matches("input, textarea, select");
+}
+
+/**
+ * WebGL 插件 dispose 只摘掉画布，上下文要等垃圾回收；浏览器对同时存在的上下文数有上限（Chromium 16
+ * 个），反复开关终端会把最早的挤掉。所以交还时主动 `loseContext`。`before` 是加载插件之前已有的画布：
+ * 之后多出来的都已经有上下文，这里 `getContext("webgl2")` 只会拿到已有的那个，不会新建。
+ */
+function glReleaser(root: HTMLElement, before: Set<HTMLCanvasElement>): () => void {
+  const lose: WEBGL_lose_context[] = [];
+  for (const canvas of root.querySelectorAll("canvas")) {
+    if (before.has(canvas)) continue;
+    const extension = canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context");
+    if (extension) lose.push(extension);
+  }
+  return () => {
+    for (const extension of lose) extension.loseContext();
+  };
+}
+
+function atBottom(terminal: Terminal): boolean {
+  const buffer = terminal.buffer.active;
+  return buffer.viewportY >= buffer.baseY;
+}
+
+/** 一个 xterm 及其插件；属于某个会话（`owner`），会话结束后可以交给下一个会话。 */
+class Engine {
+  readonly terminal: Terminal;
+  readonly fit = new FitAddon();
+  renderer: "webgl" | "dom" = "dom";
+  owner: Session | null = null;
+  private readonly disposables: IDisposable[] = [];
+  private webgl: WebglAddon | null = null;
+  private releaseGl: () => void = () => {};
+  private readonly restoreNonce: () => void;
+
+  constructor(host: HTMLElement, look: TermLook) {
+    this.restoreNonce = patchStyleNonce();
+    const mac = isMac();
+    const terminal = new Terminal({
+      // `unicode.activeVersion` 是 proposed API，字素簇插件要用。
+      allowProposedApi: true,
+      convertEol: true,
+      cursorBlink: false,
+      scrollback: SCROLLBACK,
+      // OSC 8 链接：不设时 xterm 先弹 confirm 再开；这里按 VS Code 的习惯 Ctrl/Cmd+单击直接开，
+      // 只开 http / https（见 links.ts）。下划线和手形指针是 xterm 自带的悬停样式。
+      linkHandler: {
+        activate: (event, text) => {
+          if (!opensLink(event, mac)) return;
+          const url = openableUrl(text);
+          if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
+        },
+        hover: () => {
+          const owner = this.owner;
+          owner?.host?.setAttribute("title", owner.service.look.linkTitle);
+        },
+        leave: () => this.owner?.host?.removeAttribute("title"),
+      },
+      ...look.options,
+    });
+    this.terminal = terminal;
+    terminal.loadAddon(this.fit);
+    // 按 Unicode 15 的字素簇算宽度（插件加载时自己切到 `15-graphemes`）：中文、emoji 占的格数
+    // 和终端里的程序算的一致。
+    terminal.loadAddon(new UnicodeGraphemesAddon());
+    terminal.open(host);
+
+    this.disposables.push(
+      terminal.onResize(() => this.owner?.publish()),
+      terminal.onData((data) => this.owner?.send(inputFrames(data))),
+      terminal.onBinary((data) => this.owner?.send(binaryFrames(data))),
+    );
+    // 终端里程序的键盘模式（kitty 键盘协议、modifyOtherKeys），hc 原样转来，见 keyboard.ts。
+    // 只记不拦（返回 false）：xterm 自己不处理这些序列。RIS（换终端时也写）回到默认。
+    const keyboard = new KeyboardMode();
+    this.disposables.push(
+      terminal.parser.registerCsiHandler({ prefix: "=", final: "u" }, (params) => {
+        keyboard.set(csiParam(params, 0, 0), csiParam(params, 1, 1));
+        return false;
+      }),
+      terminal.parser.registerCsiHandler({ prefix: ">", final: "u" }, (params) => {
+        keyboard.push(csiParam(params, 0, 0));
+        return false;
+      }),
+      terminal.parser.registerCsiHandler({ prefix: "<", final: "u" }, (params) => {
+        keyboard.pop(csiParam(params, 0, 1));
+        return false;
+      }),
+      terminal.parser.registerCsiHandler({ prefix: ">", final: "m" }, (params) => {
+        if (csiParam(params, 0, 0) === 4) keyboard.otherKeys = csiParam(params, 1, 0);
+        return false;
+      }),
+      terminal.parser.registerEscHandler({ final: "c" }, () => {
+        keyboard.reset();
+        return false;
+      }),
+    );
+    terminal.attachCustomKeyEventHandler((event) => {
+      // Ctrl+\ 在 herdr 窗口里是「离开」，终端里的程序收不到；这里也不发。
+      if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === "Backslash") return false;
+      // Shift+Enter 等：xterm 一律发 \r，程序分不出换行和提交；按 hc 的编码发（用户 2026-11-30）。
+      const enter = modifiedEnter(event, keyboard);
+      if (enter === null) return true;
+      if (event.type === "keydown") {
+        event.preventDefault();
+        terminal.input(enter, true);
+      }
+      return false;
+    });
+    this.loadGl();
+  }
+
+  /** WebGL 要等 `open()` 之后（要有挂在文档里的元素）。拿不到上下文、上下文丢了：都留给 DOM 渲染。 */
+  loadGl(): void {
+    if (this.webgl !== null) return;
+    const root = this.terminal.element;
+    if (root === undefined) return;
+    try {
+      const before = new Set(root.querySelectorAll("canvas"));
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        webgl.dispose();
+        if (this.webgl === webgl) this.webgl = null;
+        this.renderer = "dom";
+        this.owner?.publish();
+      });
+      this.terminal.loadAddon(webgl);
+      this.webgl = webgl;
+      this.releaseGl = glReleaser(root, before);
+      this.renderer = "webgl";
+    } catch {
+      this.renderer = "dom";
+    }
+  }
+
+  /** 停放：交还 WebGL 上下文，画面退回 DOM 渲染（看不见，所以不在乎）。 */
+  dropGl(): void {
+    if (this.webgl === null) return;
+    this.webgl.dispose();
+    this.webgl = null;
+    this.releaseGl();
+    this.releaseGl = () => {};
+    this.renderer = "dom";
+  }
+
+  /** 把画面挂到 `host` 里（已经在里面就不动）。 */
+  attach(host: HTMLElement): void {
+    const element = this.terminal.element;
+    if (element !== undefined && element.parentElement !== host) host.appendChild(element);
+  }
+
+  apply(options: ITerminalOptions): void {
+    // 逐项比较再赋值：xterm 对每个改动的选项都会重排或重画。
+    const current = this.terminal.options as Record<string, unknown>;
+    for (const [key, value] of Object.entries(options)) {
+      if (current[key] !== value) current[key] = value;
+    }
+  }
+
+  dispose(): void {
+    for (const disposable of this.disposables) disposable.dispose();
+    this.webgl = null;
+    this.terminal.dispose();
+    this.releaseGl();
+    this.restoreNonce();
+  }
+}
+
+/** 一条到某个终端的实时连接。 */
+interface Connection {
+  socket: WebSocket;
+  /** 最近一次告诉服务端的尺寸；一样的不重发。 */
+  sent: Size | null;
+  batcher: WriteBatcher;
+  abort: AbortController;
+  /** 还没画过这条连接的内容（屏上可能还是上一个终端的画面）。 */
+  fresh: boolean;
+  /** 已经换掉或结束：之后的事件都不理。 */
+  done: boolean;
+  blank: number | undefined;
+  /** 握手成功的时刻（`performance.now()`）；握手没成功为 `null`。 */
+  opened: number | null;
+}
+
+class Session {
+  host: HTMLElement | null = null;
+  private engine: Engine | null = null;
+  private conn: Connection | null = null;
+  private retry: RetryCount = NO_RETRIES;
+  private retryTimer: number | undefined;
+  private state: SessionState = INITIAL_STATE;
+  private readonly listeners = new Set<(state: SessionState) => void>();
+  private observer: ResizeObserver | null = null;
+  private delay: number | undefined;
+  private frame = 0;
+  private visible = true;
+  private wantFocus = false;
+  released = false;
+
+  constructor(
+    readonly address: string,
+    readonly service: TermSessions,
+  ) {}
+
+  // ---- 给句柄用 ----
+
+  mount(host: HTMLElement): void {
+    if (this.released) return;
+    this.host = host;
+    if (this.engine === null) {
+      this.engine = this.service.takeSpare() ?? new Engine(host, this.service.look);
+      this.engine.owner = this;
+    }
+    this.engine.attach(host);
+    this.observer?.disconnect();
+    this.observer = new ResizeObserver(() => {
+      window.clearTimeout(this.delay);
+      this.delay = window.setTimeout(() => this.refitSoon(false), REFIT_DELAY_MS);
+    });
+    this.observer.observe(host);
+    this.publish();
+    this.refitSoon(false);
+  }
+
+  unmount(): void {
+    this.observer?.disconnect();
+    this.observer = null;
+    window.clearTimeout(this.delay);
+    cancelAnimationFrame(this.frame);
+    this.host = null;
+  }
+
+  setVisible(visible: boolean): void {
+    if (this.released || visible === this.visible) return;
+    this.visible = visible;
+    if (!visible) {
+      this.drop();
+      this.engine?.dropGl();
+      this.patch({ phase: "idle", notice: null });
+      return;
+    }
+    this.engine?.loadGl();
+    this.retry = NO_RETRIES;
+    this.patch({ phase: "connecting", notice: null });
+    this.refitSoon(false);
+  }
+
+  focus(): void {
+    this.wantFocus = true;
+    if (this.conn !== null && this.conn.opened !== null) this.takeFocus();
+  }
+
+  subscribe(listener: (state: SessionState) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => this.listeners.delete(listener);
+  }
+
+  reconnect(): void {
+    if (this.released) return;
+    this.drop();
+    this.retry = NO_RETRIES;
+    this.patch({ phase: "connecting", notice: null });
+    this.refitSoon(false);
+  }
+
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+    this.drop();
+    this.unmount();
+    this.listeners.clear();
+    const engine = this.engine;
+    this.engine = null;
+    if (engine !== null) {
+      engine.owner = null;
+      this.service.keepSpare(engine);
+    }
+    this.service.forget(this);
+  }
+
+  // ---- 给引擎和服务用 ----
+
+  /** 推一次最新状态（渲染器、行列可能变了）。 */
+  publish(): void {
+    const terminal = this.engine?.terminal;
+    this.patch({
+      renderer: this.engine?.renderer ?? null,
+      grid: terminal === undefined ? null : { cols: terminal.cols, rows: terminal.rows },
+    });
+  }
+
+  send(frames: Uint8Array<ArrayBuffer>[]): void {
+    const conn = this.conn;
+    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) return;
+    for (const frame of frames) conn.socket.send(frame);
+  }
+
+  /** 外观变了（字体、配色）：套上去，下一帧重新量（xterm 换字体后要重新测一次字宽）。 */
+  restyle(options: ITerminalOptions): void {
+    this.engine?.apply(options);
+    this.refitSoon(false);
+  }
+
+  /** `again`：尺寸没变也再告诉服务端一遍（见 `TermSessions` 的 `reclaim`）。 */
+  refitSoon(again: boolean): void {
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => this.refit(again));
+  }
+
+  // ---- 内部 ----
+
+  private patch(change: Partial<SessionState>): void {
+    const next = { ...this.state, ...change };
+    if (
+      next.phase === this.state.phase &&
+      next.notice === this.state.notice &&
+      next.renderer === this.state.renderer &&
+      sameSize(next.grid, this.state.grid)
+    ) {
+      return;
+    }
+    this.state = next;
+    for (const listener of this.listeners) listener(next);
+  }
+
+  private takeFocus(): void {
+    this.wantFocus = false;
+    // 刚点过的实例按钮也让出焦点；只有页面别处的输入框正在用时不抢。
+    if (this.engine !== null && !typingElsewhere(this.host)) this.engine.terminal.focus();
+  }
+
+  private apply(size: Size): void {
+    const terminal = this.engine?.terminal;
+    if (terminal === undefined || (terminal.cols === size.cols && terminal.rows === size.rows)) return;
+    const pinned = atBottom(terminal);
+    terminal.resize(size.cols, size.rows);
+    if (pinned) terminal.scrollToBottom();
+  }
+
+  private report(size: Size, again: boolean): void {
+    const conn = this.conn;
+    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) return;
+    if (!again && sameSize(conn.sent, size)) return;
+    conn.socket.send(sizeMessage(size));
+    conn.sent = size;
+  }
+
+  /** 量挂载点 → 本地排版 → 告诉服务端（还没连上就带着这个尺寸去连）。 */
+  private refit(again: boolean): void {
+    if (this.released || this.engine === null || this.host === null || !this.visible) return;
+    const size = clampSize(this.engine.fit.proposeDimensions());
+    // 挂载点还没排版（隐藏、宽高为 0）时量不出数，等 ResizeObserver 再叫。
+    if (size === null) return;
+    this.apply(size);
+    if (this.conn !== null) this.report(size, again);
+    else this.connect(size);
+  }
+
+  /** 丢掉当前连接（新连接的第一批字节到了才换掉现在的画面）。 */
+  private drop(): void {
+    window.clearTimeout(this.retryTimer);
+    const conn = this.conn;
+    if (conn === null) return;
+    conn.done = true;
+    conn.abort.abort();
+    window.clearTimeout(conn.blank);
+    conn.socket.close();
+    conn.batcher.dispose();
+    this.conn = null;
+  }
+
+  /** 清掉上一个终端留下的画面（还没清过时）。 */
+  private clearStale(conn: Connection): void {
+    if (!conn.fresh) return;
+    conn.fresh = false;
+    this.engine?.terminal.write(RESET);
+  }
+
+  private connect(size: Size): void {
+    const terminal = this.engine?.terminal;
+    if (terminal === undefined) return;
+    const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size)}`);
+    socket.binaryType = "arraybuffer";
+    const conn: Connection = {
+      socket,
+      sent: size,
+      batcher: new WriteBatcher((data) => {
+        if (!conn.fresh) {
+          terminal.write(data);
+          return;
+        }
+        conn.fresh = false;
+        window.clearTimeout(conn.blank);
+        terminal.write(replacing(data));
+      }, timers),
+      abort: new AbortController(),
+      fresh: true,
+      done: false,
+      blank: undefined,
+      opened: null,
+    };
+    this.conn = conn;
+    socket.addEventListener("open", () => {
+      if (conn.done) return;
+      conn.opened = performance.now();
+      this.retry = { ...this.retry, offline: 0 };
+      // 恢复了：提示自动消失。
+      this.patch({ phase: "live", notice: null });
+      // 终端里一直没有输出时，不能一直挂着上一个终端的画面。
+      conn.blank = window.setTimeout(() => this.clearStale(conn), STALE_PICTURE_MS);
+      if (this.wantFocus) this.takeFocus();
+      // 握手期间面板可能又变了。
+      this.refit(false);
+    });
+    socket.addEventListener("message", (event: MessageEvent<ArrayBuffer | string>) => {
+      if (conn.done) return;
+      if (typeof event.data === "string") {
+        // 第一帧是 hc 实际给的尺寸：正常就是握手时要的那个，不一样时以它为准。
+        const actual = parseSize(event.data);
+        if (actual !== null && !sameSize(actual, conn.sent)) this.apply(actual);
+        return;
+      }
+      conn.batcher.push(new Uint8Array(event.data));
+    });
+    socket.addEventListener("close", () => {
+      if (conn.done) return;
+      this.patch({ phase: "idle" });
+      conn.batcher.flush();
+      window.clearTimeout(conn.blank);
+      this.clearStale(conn);
+      this.diagnose(conn);
+    });
+  }
+
+  /** 连接断了或握手没成：读一次 `/screen` 判断原因，决定提示和要不要重连（`afterDrop`）。 */
+  private diagnose(conn: Connection): void {
+    const lived = conn.opened === null ? null : performance.now() - conn.opened;
+    const decide = (probe: Probe, screen: string | null) => {
+      if (conn.done) return;
+      const next = afterDrop(lived, probe, this.retry);
+      this.retry = next.retry;
+      const terminal = this.engine?.terminal;
+      if (next.snapshot && screen !== null && terminal !== undefined) {
+        // 排在还没解析完的实时字节后面再清屏，否则它们会落在快照上。
+        terminal.write("", () => {
+          if (conn.done) return;
+          terminal.reset();
+          terminal.write(screen.replace(/\r?\n/g, "\r\n"));
+        });
+      }
+      this.patch({ notice: next.notice });
+      if (next.reconnectMs === null) return;
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = window.setTimeout(() => {
+        if (this.released || this.conn !== conn) return;
+        this.drop();
+        this.refitSoon(false);
+      }, next.reconnectMs);
+    };
+    api.terminal.screen(this.address, conn.abort.signal).then(
+      (reply) => decide({ kind: "screen" }, reply.data.text),
+      (err: unknown) => decide(err instanceof NetworkError ? { kind: "network" } : { kind: "error", err }, null),
+    );
+  }
+}
+
+/** 会话服务。全应用一个（`termSessions`）。 */
+export class TermSessions {
+  look: TermLook = { options: {}, linkTitle: "" };
+  private readonly sessions = new Map<string, Session>();
+  private spare: Engine | null = null;
+  private spareTimer: number | undefined;
+  private watching = false;
+
+  /** 打开（或拿到已开着的）某个地址的会话。同一个地址在网页里只开一次（PLAN §4.26「内容唯一」）。 */
+  open(address: string): TermHandle {
+    let session = this.sessions.get(address);
+    if (session === undefined) {
+      session = new Session(address, this);
+      this.sessions.set(address, session);
+      this.watch();
+    }
+    const s = session;
+    return {
+      address,
+      mount: (host) => s.mount(host),
+      unmount: () => s.unmount(),
+      setVisible: (visible) => s.setVisible(visible),
+      focus: () => s.focus(),
+      subscribe: (listener) => s.subscribe(listener),
+      reconnect: () => s.reconnect(),
+      release: () => s.release(),
+    };
+  }
+
+  /** 终端设置或配色变了：套到所有开着的终端上，重新量行列。 */
+  configure(look: TermLook): void {
+    const changed = JSON.stringify(look.options) !== JSON.stringify(this.look.options);
+    this.look = look;
+    if (!changed) return;
+    this.spare?.apply(look.options);
+    for (const session of this.sessions.values()) session.restyle(look.options);
+  }
+
+  takeSpare(): Engine | null {
+    const engine = this.spare;
+    this.spare = null;
+    window.clearTimeout(this.spareTimer);
+    if (engine !== null) engine.apply(this.look.options);
+    return engine;
+  }
+
+  keepSpare(engine: Engine): void {
+    this.spare?.dispose();
+    this.spare = engine;
+    // React 在同一次提交里先跑旧 effect 的清理、再跑新 effect：同一面板换终端时，新会话在这之前就接手了。
+    window.clearTimeout(this.spareTimer);
+    this.spareTimer = window.setTimeout(() => {
+      if (this.spare !== engine) return;
+      this.spare = null;
+      engine.dispose();
+    }, 0);
+  }
+
+  forget(session: Session): void {
+    if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
+  }
+
+  /**
+   * 同一个终端别人也在看时（herdr 窗口、另一个浏览器标签页），最后发尺寸的说了算，而且 hc 不通知
+   * 其它观看者。回到这一页时把自己的尺寸再说一遍，画面才和这里的行列对得上。监听只挂一份。
+   */
+  private watch(): void {
+    if (this.watching) return;
+    this.watching = true;
+    const reclaim = () => {
+      if (document.visibilityState !== "visible") return;
+      for (const session of this.sessions.values()) session.refitSoon(true);
+    };
+    window.addEventListener("focus", reclaim);
+    document.addEventListener("visibilitychange", reclaim);
+  }
+}
+
+export const termSessions = new TermSessions();
