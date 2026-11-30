@@ -1310,7 +1310,7 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | herdr app | crew |
 |---|---|
 | 关闭面板 / 标签页会结束终端 | 只有网页新开的 shell 随格子结束（标题栏用「结束」图标标明）；员工和其它终端只断开查看，结束只有右键「退出」 |
-| 新标签页可以起任意程序、agent 与首条消息 | 只起登录 shell，请求里没有 argv（DESIGN 第 29 条） |
+| 新标签页可以起任意程序、agent 与首条消息 | 只起 `$SHELL`：程序是服务端写死的包装命令（先去掉 `CREW_*` 再 exec `$SHELL`），请求里没有 argv（DESIGN 第 29 条） |
 | 左栏 Spaces（文件夹 / 机器） | 没有；左栏是员工与在岗树 |
 | pane zoom、peek、settle、mod 面板、`layout.*` 布局文件 | 不做 |
 | 同一终端可在多个 viewer 同时看 | 网页里同一终端只开一次 |
