@@ -1054,41 +1054,64 @@ web/src/
                  sessionState.ts（连接状态机纯函数 + test）
     TermPane.tsx 视图：向服务要句柄、给它一个挂载点、画提示层；不碰 WebSocket
     settings.ts themes.ts size.ts input.ts keyboard.ts links.ts writeBatch.ts noncePatch.ts …（保留）
-  keys/          bindings.ts（按键 → 命令的纯函数 + test）、useKeyDispatch.ts（全应用唯一的 keydown / wheel 捕获监听）
+  keys/          bindings.ts（按键 → 命令的纯函数 + test）、useKeyDispatch.ts（全应用唯一的 keydown / wheel 监听：
+                 捕获阶段拦终端也要让出的组合键，冒泡阶段给应用快捷键）
+  panes/deps.ts  面板内容要的应用数据（员工详情、界面明暗…），App 经 context 提供；工作区只传 PaneEnv
   shell/ pages/ flow/ editor/ widgets/ api/ i18n/   现有目录
 ```
 
 接口（TypeScript，实现以此为准，改动先改本节）：
 
 ```ts
+// workspace/model/sheets.ts
+type Content = { kind: "term"; address: string } | { kind: "flow" }
+             | { kind: "staff"; name: string } | { kind: "settings"; section: "terminal" | null };
+interface OpenIntent { content: Content; where: "replace" }   // WK1 只有 replace；WK2 起加 "tab" | "right" | "down"
 // workspace/registry.ts
-type ContentKey = string;                       // "term:t12" | "flow" | "staff" | "settings"
+type ContentKey = string;                       // "term:t12" | "flow" | "staff" | "settings"（model 的 contentKey）
+type PaneCommand = { kind: "save" } | { kind: "escape" };  // 全局按键里要由当前内容处理的（App 从 keys/ 的 Command 换过来）
 interface PaneEnv {                             // 工作区交给内容的全部能力
   focused: boolean; visible: boolean;
   open(intent: OpenIntent): void;               // 打开别的内容（左栏、协作图节点都发意图）
   closeSelf(): void;
   setTitle(title: PaneTitle): void;             // 名字、cwd、状态图标
 }
-interface PaneKind<P> {
-  kind: "term" | "flow" | "staff" | "settings";
-  placement: "pane" | "sheet";                  // pane：进分屏树；sheet：整页单例
+interface PaneKind<K extends Content["kind"]> {  // P = Extract<Content, { kind: K }>
+  kind: K;
+  placement: "pane" | "sheet";                  // pane：进分屏树；sheet：整页单例（须与 model 的 placementOf 一致）
   key(props: P): ContentKey;
   render(props: P, env: PaneEnv): ReactNode;
-  command?(cmd: Command, props: P): boolean;    // 全局命令（save…），返回是否处理了
+  command?(cmd: PaneCommand, props: P): boolean; // 全局命令（save、escape），返回是否处理了
   canClose?(props: P): Promise<boolean>;        // 关闭前确认（员工页：未保存检查）
 }
-// term/session/TermSessions.ts
+// 视图只调 renderPane(content, env) / paneCommand(content, cmd) / paneCanClose(content)，不按内容种类分支
+// term/session/TermSessions.ts（全应用一个 termSessions）
+interface TermSessions {
+  open(address: string): TermHandle;                 // 同一地址已开着就拿到同一个会话
+  configure(look: { options: ITerminalOptions; linkTitle: string }): void;  // 终端设置、配色、链接提示：套到所有会话
+}
 interface TermHandle {
+  readonly address: string;
   mount(host: HTMLElement): void; unmount(): void;   // 只挂 DOM；会话不随组件卸载而结束
   setVisible(visible: boolean): void;                // false = 停放：关 WS、交还 WebGL，保留 xterm
-  focus(): void;
-  subscribe(listener: (s: SessionState) => void): () => void;
-  release(): void;                                   // 面板关闭：结束会话、关 WS、dispose xterm
+  focus(): void;                                     // 连着就给焦点，否则连上时给；别处输入框正在用时不抢
+  subscribe(listener: (s: SessionState) => void): () => void;  // 订阅时立刻推一次当前状态
+  reconnect(): void;                                 // 提示层的「重新连接」：从头连、清重试计数
+  release(): void;                                   // 结束会话、关 WS；xterm 交给下一个会话接手，没人接手就 dispose
 }
 ```
 
-- **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点，连接不断。WK1 的 spike 先验证「搬 `terminal.element` 后 WebGL 画面与输入照常」（WebView2、webkit2gtk 各一次）；不成立时退回「同一标签页内平铺渲染、面板换标签页时重建会话」，并在本节写明。
-- **只有获得焦点的面板在连上时 `focus()`**（修 `TerminalView.tsx` 里每个终端连上就抢焦点的问题）；**缩放监听只有一份**（今天每个 `TerminalView` 各挂一份 `window` 捕获监听，多开 N 个时按一次放大 N 级）。
+- **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点（`host.appendChild`），连接不断。
+- **spike 结论（WK1，2026-11-30，成立，不走退路）**：把开着的终端的 `terminal.element` 搬到新建的挂载点（换位置、换尺寸）后——
+  - Chromium（Playwright headless，`data-renderer="webgl"`）：WebGL 上下文没丢（`isContextLost()` 为假），画布数不变；之后逐键键入的字节到了 hc（假 hc 的 `input 73 70 69 6b 65`），回显画在新位置上（截图）。
+  - webkit2gtk 2.52（python gi + Xvfb，`data-renderer="webgl"`）：上下文没丢；用粘贴事件走 xterm 的输入路径，字节到了 hc（`input 776b`）。本机截不了 WebKitGTK 的画面（缺 pycairo、x11grab 是黑屏），**像素未核对**。
+  - WebView2：本机没有 Windows，**未测**；它与 Chromium 同一个渲染引擎，WK2 在桌面外壳实机补一次。
+  - 注意：元素离开文档再插回时文本框失焦。所以面板挂到新位置后，聚焦的面板要再调一次 `focus()`（`TermPane` 在挂载与换终端时都会调）。
+  - 证据在仓库外：`crew-rs-runs/2026-11-30-senior-fe-wk1/evidence/spike/`。
+- **引擎复用**（WK1 起）：同一个面板换终端（左栏点另一个实例）= 旧会话 `release`、新会话 `open`。新会话接手旧会话的 xterm 与 WebGL 上下文（服务里留一个 `spare`，同一次 React 提交里先清理、后挂载，所以一定接得上），新连接的第一批字节到了才在同一次写入里清屏 + 画新画面。这样保住 §4.23 的「切换实例不闪、不跳尺寸、不多开 WebGL 上下文」。没人接手的引擎在下一个任务里 dispose，并 `loseContext` 交还上下文。
+- **只有获得焦点的面板在连上时 `focus()`**（修 `TerminalView.tsx` 里每个终端连上就抢焦点的问题；断线自动重连也不再抢）；**缩放监听只有一份**（`keys/useKeyDispatch.ts`；改之前每个 `TerminalView` 各挂一份 `window` 捕获监听，多开 N 个时按一次放大 N 级）。缩放热键与 Ctrl+滚轮只在聚焦内容是终端时拦（别的页面上 Ctrl+= 仍是浏览器的整页缩放，同改之前），Ctrl+滚轮的监听也只在这时挂。
+- **WK1 的工作区跟着 hash 走**：`App` 把 hash 换算成 `Content` 交给 `useWorkspace`，模型的 `follow` 算出下一份工作区（hash 指向一个内容 = 一次 `replace` 意图；hash 空了 = 关掉聚焦面板）。`.sheet` / `.pane` 包装是 `display: contents`，外观与改之前相同。WK2 起改成工作区为准、hash 是它的镜像。
+- **协作图铺满时的 Esc**：铺满状态从组件挪到 `flow/fullscreen.ts` 的模块里（`exitFullscreen()`），`keys/` 算出 `escape` 命令，经注册表交给协作图内容；离开协作图时复位（同改之前）。
 
 依赖方向（`web/src` 内的相对 import；箭头 = 可以 import）：
 
@@ -1100,10 +1123,20 @@ interface TermHandle {
 | `panes/` | `workspace/registry.ts`、`workspace/model/`（类型）、`pages/`、`term/`、`flow/`、`api/`、`i18n/`、`widgets/`、`shell/` | `workspace/view/` |
 | `term/`（含 `session/`） | `api/`、`i18n/`、`widgets/`、`editor/`、`shell/theme.ts` | `workspace/`、`panes/`、`pages/`、`flow/`、`keys/` |
 | `keys/` | 只有自己 | 其它一切 |
-| `pages/`、`flow/`、`shell/`、`widgets/`、`editor/` | 现有依赖（例外表）+ `workspace/model/` 的意图类型 | `workspace/view/`、`workspace/registry.ts`、`panes/`、`term/session/` |
+| `pages/`、`flow/`、`shell/`、`widgets/`、`editor/`、`api/`、`i18n/`、根目录的文件（`hooks.ts` 等） | 现有依赖照旧（只禁右列）+ `workspace/model/` 的意图类型；目录之间的环只许是例外表里那几条 | `workspace/view/`、`workspace/registry.ts`、`panes/`、`term/session/`、`keys/` |
 | `App.tsx`、`main.tsx` | 全部 | — |
 
-**检查**：`web/src/arch.test.ts`（`make web-test` 里跑，`node --test`）读 `web/src/**/*.{ts,tsx}` 的相对 import，按上表判定，另查：`keys/` 以外出现 `addEventListener("keydown"` / `addEventListener("wheel"` 失败；`term/session/` 以外出现 `new WebSocket(` / `new Terminal(` 失败；目录之间成环失败。现有目录之间已有的边（例如 `widgets → pages`、`shell ↔ rowActions.ts`）写进测试里的**例外表**，每条带理由；例外表只能删不能加（测试断言例外表里的边都还存在，删掉了代码里的边却没删表也失败）。判定逻辑是纯函数，用造出来的文件表单测（违规、例外、成环各一条）。
+**检查**：`web/src/arch.test.ts`（`make web-test` 里跑，`node --test`）读 `web/src/**/*.{ts,tsx}` 的相对 import（不含测试文件），按上表判定，另查：
+- `keys/` 以外出现 `addEventListener("keydown"` / `addEventListener("wheel"` 失败；`term/session/` 以外出现 `new WebSocket(` / `new Terminal(` 失败。
+- 目录之间成环失败。成环按目录算，`term/session/` 算在 `term/` 里（表里是同一行）；方向仍分开判定（页面可以 import `term/`，不能 import `term/session/`）。
+- 现有的三条环边写进测试里的**例外表**，每条带理由：`widgets → pages`（`docSave.ts` 用 `StaffPage` 的 `Tab` 类型）、`widgets → shell`（`DocPane.tsx` 用 `Dialog`、`Toast`）、`rowActions.ts → shell`（右键菜单项的类型）。
+- 例外表只能删不能加：表里的边在代码里没了就失败（提醒删表）；条数超过 `FROZEN`（3）也失败。
+- 判定逻辑是纯函数，测试里先用造出来的文件表单测（违规、例外、成环、过期例外、入口检查、解析不了的 import），再对真实代码跑。
+- WK1 的验收测试是 TS 测试，`arch_tests::plan_test_names_exist_in_code` 只查 Rust 的 `fn`，所以下面按「文件 + 测试标题」写，不写成 `a::b` 形式（写成那样会被当成 Rust 测试名、查不到而失败）：
+  - `web/src/arch.test.ts` 的「web/src follows the dependency directions of PLAN §4.26」与判定函数的单测；
+  - `web/src/keys/bindings.test.ts`（每个组合键；「Ctrl+S is never captured, so it still reaches a focused terminal's program」）；
+  - `web/src/term/session/sessionState.test.ts`（断开后的重连、退避、快照、放弃）；
+  - `web/src/workspace/model/sheets.test.ts`、`tree.test.ts`（打开即替换、内容键唯一、关闭补位、跟着 hash 走）。
 
 #### 后端
 
