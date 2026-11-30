@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.4.9
+version: 1.4.10
 ---
 
 # 验证 crew-rs
@@ -10,7 +10,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 
 两条主线：
 
-- **CLI**（`target/debug/crew …`）是主要 surface，也是唯一能覆盖全部功能的地方。
+- **CLI**（cargo 的 target 目录下 `debug/crew …`）是主要 surface，也是唯一能覆盖全部功能的地方。
 - **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、profile.toml（员工页「高级」标签）、记忆、lint 徽章在网页上都能走完整用户路径。
 
 `desktop/` 的 Tauri 外壳**不经过 `crew-verify`**（要真窗口和 Windows）：在 WSL2 里通过 `powershell.exe` 调 `scripts/windows/*.ps1` 在宿主 Windows 上安装、点按钮、截图、查进程，步骤见 `references/features/desktop.md`。它依赖的 `crew serve --exit-on-stdin-close` 在 Linux 上用 CLI 验证（`references/features/serve.md`）。
@@ -35,9 +35,9 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 
 ## 硬规则（先读，别跳）
 
-1. **PATH 上的 `crew` 可能不是本仓库的构建**。一律写绝对路径或走 `crew-verify`，它默认用本仓库的 `target/debug/crew`。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到本仓库 `target/`。
+1. **PATH 上的 `crew` 可能不是本仓库的构建**。一律写绝对路径或走 `crew-verify`，它默认用本仓库构建出的 `debug/crew`（在 cargo 的实际输出目录里，即 `cargo metadata` 的 `target_directory`，同时认 `CARGO_TARGET_DIR` 与 `.cargo/config.toml`）。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到那个目录。
 2. **只用临时 `CREW_HOME` 和临时 `HOME`**。`crew-verify launch` 会把两者都建在 run 目录里（`<run>/tmp/home`、`<run>/tmp/crew`），任何命令都通过它启动。绝不 export 真实的 `HOME` 或 `CREW_HOME` 去跑 crew：会污染 `~/.crew` 和 agent 的用户级配置目录（`~/.pi`、`~/.claude`、`~/.codex`）。
-3. **外部程序全部用假的**：`CREW_HC`、`CREW_PI`、`CREW_CLAUDE`、`CREW_CODEX` 指向 `target/debug/examples/fake-hc` / `fake-agent`。真跑 hc 会连用户的 hc core，真跑 agent 会烧模型额度。
+3. **外部程序全部用假的**：`CREW_HC`、`CREW_PI`、`CREW_CLAUDE`、`CREW_CODEX` 指向 cargo 的 target 目录下 `debug/examples/fake-hc` / `fake-agent`。真跑 hc 会连用户的 hc core，真跑 agent 会烧模型额度。
 4. **证据写在仓库外**（DESIGN 第 4、10 条）。默认在 run 目录的 `evidence/`；任务要求交到指定目录时用 `--evidence /home/p3g4s/crew-rs-runs/<任务>/evidence`（脚本拒绝把证据或 run 目录放在仓库里）。
 5. **cleanup 只杀自己启动的进程**：`crew-verify stop` 按 `run.env` 里记录的 PID + `/proc/<pid>/stat` 的 starttime + `CREW_HOME` 三重校验；不按进程名杀。
 6. 发现产品缺陷：**不要改代码**，把复现步骤和截图写进证据与报告，交 Commander 决定。
@@ -102,7 +102,7 @@ crew-verify cli -- mem alice add --title "什么时候用、要做什么" "跨�
 crew-verify cli -- lint            # 有问题时 exit 1
 ```
 
-`cli --` 之后的参数原样交给 `target/debug/crew`，工作目录是 `PROJECT`（默认本仓库根），环境与 launch 相同。退出码就是 crew 的退出码（0 成功 / 1 校验失败 / 2 用法 / 3 外部命令）。**参数拼错不会退化成别的命令**，直接看 stderr。
+`cli --` 之后的参数原样交给这个 run 的 `CREW_BIN`（默认是 cargo 的 target 目录下 `debug/crew`），工作目录是 `PROJECT`（默认本仓库根），环境与 launch 相同。退出码就是 crew 的退出码（0 成功 / 1 校验失败 / 2 用法 / 3 外部命令）。**参数拼错不会退化成别的命令**，直接看 stderr。
 
 ### 网页
 
@@ -257,5 +257,5 @@ crew-verify stop
 
 - `make check`：提交前六条（`web`、`web-check`、`web-test`、`fmt-check`、`clippy`、`test`；`clippy` 与 `test` 也会先跑 `make web`）；`make check-all`：再加两边的 Windows 交叉 clippy 和桌面外壳三条，合并前用。
 - `make verify` / `make verify-stop`：见 Launch。
-- `make desktop-installer`：出 `target/installer/crew-<版本>-x64-setup.exe`，`desktop.md` 的输入。
+- `make desktop-installer`：出 cargo 的 target 目录下 `installer/crew-<版本>-x64-setup.exe`，`desktop.md` 的输入。
 - `make desktop-win MODE=release`：只要外壳 exe、不要安装包时用（release 不弹控制台窗口）。

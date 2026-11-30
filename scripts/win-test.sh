@@ -11,6 +11,8 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=x86_64-pc-windows-gnu
+# cargo 的实际输出目录：认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir。
+. "$ROOT/scripts/lib/target-dir.sh"
 
 say() { printf '%s\n' "$*" >&2; }
 fail() { say "win-test: $*"; exit 1; }
@@ -38,7 +40,7 @@ for line in sys.stdin:
 ' <<<"$JSON")
 [ "${#ARTIFACTS[@]}" -gt 0 ] || fail "cargo 没有报告任何可执行文件"
 
-DEBUG_DIR="$ROOT/target/$TARGET/debug"
+DEBUG_DIR="$(cargo_target_dir "$ROOT")/$TARGET/debug"
 WIN_TEMP=$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')
 [ -n "$WIN_TEMP" ] || fail "取不到 Windows 的 %TEMP%"
 WORK="$(wslpath -u "$WIN_TEMP")/crew-wintest-$(date +%Y%m%d-%H%M%S)-$$"

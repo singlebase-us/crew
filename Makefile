@@ -103,8 +103,8 @@ e2e: examples ## Linux 上真实 hc + 假 agent 联调
 	bash scripts/e2e-run.sh
 
 # 用临时 CREW_HOME，不碰真实的 ~/.crew。
-serve: build ## 用临时 CREW_HOME 起本地网页
-	CREW_HOME=$$(mktemp -d) target/debug/crew serve
+serve: build ## 用临时 CREW_HOME 起本地网页（cargo run，跟随 cargo 的 target 目录）
+	CREW_HOME=$$(mktemp -d) $(CARGO) run -q --bin crew -- serve
 
 desktop-check: web ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
 	$(CARGO) fmt --check -p crew-desktop
@@ -126,8 +126,8 @@ verify: ## 起 verify-crew 隔离环境并自检（RUN=<仓库外目录>，默�
 verify-stop: ## 停掉 make verify 起的环境，保留证据（RUN 同上）
 	$(VERIFY) stop --run-dir "$(RUN)"
 
-# 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 target/tools/nsis（不需要 sudo）。
-desktop-installer: web ## 构建 Windows 安装包 target/installer/crew-<版本>-x64-setup.exe
+# 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 cargo 的 target 目录下的 tools/nsis（不需要 sudo）。
+desktop-installer: web ## 构建 Windows 安装包 <cargo 的 target 目录>/installer/crew-<版本>-x64-setup.exe
 	@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/desktop-installer.sh
 
 # 装到本机。Windows 那边只能在 WSL 里装，有 crew 在运行时拒绝（scripts/install-windows.sh）。

@@ -14,6 +14,8 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# cargo 的实际输出目录：认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir。
+. "$root/scripts/lib/target-dir.sh"
 
 # 与 desktop/installer/crew.nsi 的 APPID、InstallDir 一致。
 uninst_key='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.herdrcrew.desktop'
@@ -167,7 +169,7 @@ main() {
   local version planned=$installer
   if [ -z "$planned" ]; then
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/desktop/Cargo.toml" | head -n 1)
-    planned="${CARGO_TARGET_DIR:-$root/target}/installer/crew-${version:-<版本>}-x64-setup.exe"
+    planned="$(cargo_target_dir "$root")/installer/crew-${version:-<版本>}-x64-setup.exe"
   fi
 
   if [ "$mode" = dry-run ]; then

@@ -107,7 +107,7 @@ bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 
 - **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。手工验证同样用 `CREW_HOME=$(mktemp -d)`，不碰真实的 `~/.crew`。
 - **前端产物**：`cargo test` 只读 `web/dist/`，不跑 pnpm、不联网。不要断言产物的哈希或字节数（它是构建出来的），要断言就和 `include_str!("../web/dist/app.js")` 比。
-- **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建为 `target/debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
+- **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建到 cargo 的实际输出目录（`cargo metadata` 的 `target_directory`，同时认 `CARGO_TARGET_DIR` 与 `.cargo/config.toml`）下 `debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `\nhint: `）、`--json` 的结构（如果该命令支持）。
 - 测试名要描述行为（`unknown_name_exits_1_with_hint`），并与 PLAN 中写明的验收测试名一致；PLAN 里写成 `模块::tests::名字` 的名字由 `arch_tests::plan_test_names_exist_in_code` 检查，改名要同步改 PLAN。

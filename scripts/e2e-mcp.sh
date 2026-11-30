@@ -14,8 +14,11 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-CREW="$ROOT/target/debug/crew"
-FAKE_AGENT="$ROOT/target/debug/examples/fake-agent"
+# cargo 的实际输出目录：认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir。
+. "$ROOT/scripts/lib/target-dir.sh"
+TARGET_DIR=$(cargo_target_dir "$ROOT")
+CREW="$TARGET_DIR/debug/crew"
+FAKE_AGENT="$TARGET_DIR/debug/examples/fake-agent"
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/crew-mcp.XXXXXX")
 H="$SCRATCH/home"
 mkdir -p "$H" "$SCRATCH/crew/staff/fe-dev" "$SCRATCH/crew/staff/be-dev" "$SCRATCH/work"

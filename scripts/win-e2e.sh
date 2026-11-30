@@ -24,6 +24,8 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=x86_64-pc-windows-gnu
+# cargo 的实际输出目录：认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir。
+. "$ROOT/scripts/lib/target-dir.sh"
 HC_WIN='C:\Users\'"$(cd /mnt/c && cmd.exe /c 'echo %USERNAME%' 2>/dev/null | tr -d '\r')"'\AppData\Local\Programs\herdr-core\hc.exe'
 HC=$(wslpath -u "$HC_WIN")
 
@@ -40,7 +42,7 @@ hcw() { (cd /mnt/c && "$HC" "$@"); }
 
 say "== 交叉编译 crew.exe 与 fake-agent.exe（$TARGET）"
 (cd "$ROOT" && cargo build -q --target "$TARGET" --bin crew --examples) || fail "交叉编译失败"
-DEBUG_DIR="$ROOT/target/$TARGET/debug"
+DEBUG_DIR="$(cargo_target_dir "$ROOT")/$TARGET/debug"
 
 WIN_TEMP=$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')
 [ -n "$WIN_TEMP" ] || fail "取不到 Windows 的 %TEMP%"

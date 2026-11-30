@@ -4,7 +4,7 @@
 #
 # 设计约束（改之前先读）：
 # - 一个 run 的全部可变状态（HOME、CREW_HOME、serve 进程）都在 RUN_DIR/tmp 下，RUN_DIR 必须在仓库外。
-# - 外部程序只用假货：CREW_HC / CREW_PI / CREW_CLAUDE / CREW_CODEX 指向 target/debug/examples/。
+# - 外部程序只用假货：CREW_HC / CREW_PI / CREW_CLAUDE / CREW_CODEX 指向 cargo 的 target 目录下 debug/examples/。
 # - 不按进程名杀；只杀 run.env 里记录、且 /proc 里仍是同一个进程（starttime 一致）的 PID。
 # - stop 只删 RUN_DIR/tmp 与 run.env/web.env，evidence/ 与日志保留。
 
@@ -12,9 +12,13 @@ set -euo pipefail
 
 SKILL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SKILL_REPO=$(git -C "$SKILL_DIR" rev-parse --show-toplevel 2>/dev/null || true)
-DEFAULT_CREW_BIN=${SKILL_REPO:+$SKILL_REPO/target/debug/crew}
-CREW_BIN=${CREW_BIN:-${DEFAULT_CREW_BIN:-crew}}
-EXAMPLES_DIR=$(dirname "$CREW_BIN")/examples
+# cargo 的实际输出目录（认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir）；
+# skill 被拷到别的仓库时没有这个 helper，launch 会退回旧的 target/ 路径。
+TARGET_LIB=${SKILL_REPO:+$SKILL_REPO/scripts/lib/target-dir.sh}
+if [ -n "$TARGET_LIB" ] && [ -f "$TARGET_LIB" ]; then
+  # shellcheck source=../../../../scripts/lib/target-dir.sh
+  . "$TARGET_LIB"
+fi
 NODE_BIN=$(command -v node || true)
 
 # 假 hc 的夹具（--hc-fixture）：serve 与 cli 用同一份，免得两边看到的终端不一样。
@@ -43,7 +47,7 @@ usage() {
   doctor
       只读检查当前 run 是否值得驱动。任何一项 FAIL 就别继续。
   cli -- <crew 参数…>
-      用这个 run 的 HOME/CREW_HOME/假外部程序 运行 target/debug/crew，cwd 是项目根。
+      用这个 run 的 HOME/CREW_HOME/假外部程序 运行这个 run 的 CREW_BIN（默认 cargo 的 target 目录下 debug/crew），cwd 是项目根。
   web <动作…>
       驱动网页；动作列表见 web.mjs --help。首次先 `web start`，结束用 `web stop`。
   path [--run|--home|--crew-home|--evidence|--project]
@@ -122,6 +126,19 @@ case "$cmd" in
     PROJECT=${PROJECT_ARG:-$SKILL_REPO}
     PROJECT=$(cd "$PROJECT" 2>/dev/null && pwd) || die "项目目录不存在：$PROJECT" "检查 --project"
     git -C "$PROJECT" rev-parse --show-toplevel >/dev/null 2>&1 || die "项目不是 git 仓库：$PROJECT" "crew 的「当前项目」需要 git；先 git init 或用仓库里的目录"
+
+    # 默认的 crew 与假程序在 cargo 的实际输出目录里（认 CARGO_TARGET_DIR / .cargo/config.toml）。
+    # CREW_BIN 显式给出时照旧用它，EXAMPLES_DIR 从它旁边推。
+    if [ -z "${CREW_BIN:-}" ]; then
+      if declare -F cargo_target_dir >/dev/null 2>&1; then
+        DEFAULT_CREW_BIN="$(cargo_target_dir "$SKILL_REPO")/debug/crew" || \
+          die "取不到 cargo 的 target 目录" "在 $SKILL_REPO 里跑 cargo metadata --format-version 1 --no-deps 看错误；或用 CREW_BIN 指定已构建的 crew" 3
+      else
+        DEFAULT_CREW_BIN=$SKILL_REPO/target/debug/crew
+      fi
+      CREW_BIN=$DEFAULT_CREW_BIN
+    fi
+    EXAMPLES_DIR=$(dirname "$CREW_BIN")/examples
 
     RUN_DIR=${RUN_DIR_ARG:-${TMPDIR:-/tmp}/crew-verify/$(date -u +%Y%m%dT%H%M%SZ)}
     RUN_DIR=$(mkdir -p "$RUN_DIR" && cd "$RUN_DIR" && pwd) || die "建不了 run 目录：$RUN_DIR" "检查父目录是否可写"

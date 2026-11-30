@@ -15,7 +15,10 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-FAKE_AGENT="$ROOT/target/debug/examples/fake-agent"
+# cargo 的实际输出目录：认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir。
+. "$ROOT/scripts/lib/target-dir.sh"
+TARGET_DIR=$(cargo_target_dir "$ROOT")
+FAKE_AGENT="$TARGET_DIR/debug/examples/fake-agent"
 SESSION="crew-e2e-$$"
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/crew-e2e.XXXXXX")
 TEST_SOCKET="$SCRATCH/run/herdr-core/$SESSION.sock"
@@ -35,7 +38,7 @@ iso() {
 }
 
 # crew 也在隔离环境里跑：它调用的 hc 因此连到测试 core。
-CREW="$ROOT/target/debug/crew"
+CREW="$TARGET_DIR/debug/crew"
 crew_iso() {
   iso env CREW_HOME="$SCRATCH/crew" CREW_PI="$FAKE_AGENT" \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$CREW" "$@"

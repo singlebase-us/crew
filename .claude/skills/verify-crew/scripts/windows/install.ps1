@@ -1,5 +1,5 @@
 ﻿$T = "$env:TEMP\crew-accept"
-# 安装包先拷到 $T（make desktop-installer 的产物 target/installer/crew-<版本>-x64-setup.exe）。
+# 安装包先拷到 $T（make desktop-installer 的产物在 cargo 的 target 目录下 installer/crew-<版本>-x64-setup.exe）。
 $setup = Get-ChildItem "$T\crew-*-x64-setup.exe" | Select-Object -First 1
 if (-not $setup) { "no setup in $T"; exit 4 }
 $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$T\app" -Wait -PassThru
