@@ -43,6 +43,7 @@ src/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图（§4.16）
+  shell.rs           L3  网页新开 shell（§4.26 WB1）：cwd 校验、起名、审计行；调用 hc 走 hc/
   manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、删除员工），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
   view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）、人读表格对齐（table.rs）
@@ -71,7 +72,7 @@ scripts/
 | L0 | `error`、`infra` | `infra` → `error` |
 | L1 | `config`、`memory`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
 | L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
-| L3 | `launch`、`flow`、`manage`、`lint`、`view` | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`） |
+| L3 | `launch`、`flow`、`manage`、`lint`、`view`、`shell`（§4.26 WB1 新增，实现时登记进 `LAYERS`） | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
 - agent 种类只有一个枚举 `staff::profile::Agent`（L1，带 `name()`；`agent` 模块原样导出并给它加启动适配的方法）。CLI 的 `AgentArg` 只是 clap 的参数类型。验证：`grep -rn "enum AgentKind" src` 无输出。
@@ -140,6 +141,7 @@ scripts/
 - `thiserror`：错误类型只有一个结构体加一个枚举，手写 `Display` 就够了。
 - `assert_cmd` / `insta`：集成测试用 `std::process::Command` 加 `env!("CARGO_BIN_EXE_crew")`，期望值直接写在测试里。
 - `git2`：项目根只需要调一次 `git rev-parse`，直接调 git 可执行文件。
+- 分屏 / 停靠布局库（前端；`react-resizable-panels`、`allotment`、`dockview`）（§4.26，2026-11-30）：前两个用嵌套 DOM，在面板上再拆分会换掉终端组件的父节点、把它卸载重建（WS 重连、闪屏、WebGL 重开）；`dockview` 自带数据模型、标签 UI 和序列化格式，会成为工作区模型本身，内容唯一、停放、按名接回都要绕着它的事件写。分屏树是纯数据 + 纯函数（可 `node --test`），分隔条照 `web/src/shell/AsideHandle.tsx` 的指针捕获写法手写。
 
 **桌面外壳的依赖（只在 `desktop/`，D1 引入）**：
 
@@ -328,8 +330,9 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | DH | 取消交接 | §4.22 | `history/DH.md` |
 | SD | 删除员工（取代归档） | §4.24 | — |
 | EF | 推理强度 `effort`，网页可改 agent | §4.25 | — |
+| WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB3） | §4.26 | — |
 
-**S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
+**S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。网页新开 shell（DESIGN 第 29 条，§4.26 WB1）不是上岗：请求里没有程序和任务，serve 调的是库的 `shell::open`，不是 `hc::run`。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
 **未排期**：在岗状态用 SSE 推送（现在前端每 3 秒轮询 `/api/instances`）；`crew` 不带参数等同 `crew serve`（现在是用法错误，exit 2）；macOS 走 unix 代码路径，没有实测。做之前先在这里写成任务。
 
@@ -397,7 +400,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | `/api/staff/<name>/memory` | 全部记忆条目（含 `injected`） | `crew mem <name> list --all --json` |
 | `/api/staff/<name>/profile` | PROFILE.md 原文，`text/markdown`；没有该文件时 404 | — |
 | `/api/lint` | lint 结果 | `crew lint --json` |
-| `/api/instances` | 在岗实例：`hc ls --json --label crew=1` 的原样输出，另加 `tree`（§4.8） | — |
+| `/api/instances` | 在岗实例：`hc ls --json --label crew=1` 的原样输出，另加 `tree`（§4.8）；WB1 起另加 `shells`（`crew.shell=1` 的终端，读不到为 `null`，§4.26） | — |
 | `/api/config` | `config.toml` 的只读视图：`path`、`exists`、`valid`、`error`（`{message, hint}`）、`servers`（`name`、`command`、`args`、`url`、`exposure`、`tool_exposure`、`env_keys`、`header_keys`）。**`env` / `headers` 的值不出现在响应里**（只给键名，DESIGN 第 13 条）；文件不存在时 `exists: false`、`servers: []`；解析失败时 `valid: false`、`error` 带 `Config::parse` 的 `message` 与 `hint` | —（网页设置页专用，`config::view`） |
 | `/api/flow/graph` | 协作图的节点（§4.16） | —（网页专用） |
 
@@ -905,16 +908,16 @@ POST /api/terminals/<address>/kill             → {address}               # hc 
 
 1. 地址里可能有 `/`（远端终端 `wsl/t67`），路由按前缀 `/api/terminals/` 切、再按最后一段认子路径（`src/serve/term.rs` 的 `split`）。未知子路径 404，已知子路径的非 GET 405（先过 §4.7 的写请求校验，和其它路径一致）。
 2. `/screen` 就是 `hc read <addr> --json`（`src/hc/read.rs`），字段原样透出。hc 把错误当 JSON 打到 **stdout** 并 exit 3，这里读它并映射：`kind = not_found` → 404，其它 → 502，hint 用 hc 给的。
-3. `/ws` 先过 `serve::guard`，另有两条更严的校验：缺 `Origin` 403、`Origin` 不等于 `http://<Host>` 403（浏览器握手必带 Origin）；token **只认 cookie**，`?token=` 能过 guard 也不接受，token 不进 WS URL（DESIGN 第 13 条）。`Sec-WebSocket-Version` 必须是 13，缺 `Sec-WebSocket-Key` 400；缺 `cols` / `rows` 或越界（cols 20–500、rows 5–300）400，且不去 attach。
+3. `/ws` 先过 `serve::guard`，另有两条更严的校验：缺 `Origin` 403、`Origin` 不等于 `http://<Host>` 403（浏览器握手必带 Origin）；token **只认 cookie**，`?token=` 能过 guard 也不接受，token 不进 WS URL（DESIGN 第 13 条）。`Sec-WebSocket-Version` 必须是 13，缺 `Sec-WebSocket-Key` 400；缺 `cols` / `rows` 或越界（cols 20–500、rows 5–300）400，且不去 attach；可选的 `history` 不是 0–5000 的整数也 400（§4.26 WB2）。
 4. 握手与帧编解码在 `src/serve/ws.rs`（RFC 6455 子集：服务端只发文本/二进制/关闭/ping、不加掩码；客户端帧只读不超过 1024 字节的，超了断开），SHA-1 用 `sha1_smol`，base64 12 行手写。验收用 RFC 6455 §1.3 的向量：`dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`。
-5. 画面来源是 `hc connect` 的 framed 模式（`src/hc/stream.rs`）：hello 带 `framed: true`，之后 `terminal.attach{terminal, cols, rows, observe: false, history: 0, resize_notifications: false}`；帧 = `[channel u32 LE][kind u8][len u32 LE][payload]`，kind 0 数据、1 流控回执、2 关闭、3 改尺寸（payload = cols u16 LE + rows u16 LE）。服务端发给页面的第一帧是文本 `{"cols":…,"rows":…}`（hc 实际给的尺寸），之后是二进制的屏幕字节。
+5. 画面来源是 `hc connect` 的 framed 模式（`src/hc/stream.rs`）：hello 带 `framed: true`，之后 `terminal.attach{terminal, cols, rows, observe: false, history, resize_notifications: false}`（`history` 取握手的 `?history=`，缺省 0；§4.26 WB2，用户 2026-11-30 要求切回标签页保留滚动历史）；帧 = `[channel u32 LE][kind u8][len u32 LE][payload]`，kind 0 数据、1 流控回执、2 关闭、3 改尺寸（payload = cols u16 LE + rows u16 LE）。服务端发给页面的第一帧是文本 `{"cols":…,"rows":…}`（hc 实际给的尺寸），之后是二进制的屏幕字节。
 6. **尺寸跟随**：页面用 `FitAddon.proposeDimensions()` 量面板能放多少格，握手时放进 `?cols=&rows=`，之后面板变化（ResizeObserver，停 80 ms 再量）发文本帧 `{"cols":…,"rows":…}`，服务端转成 RESIZE 帧。不做 CSS 缩放：字体、字号、行高、字间距改的是 xterm 的选项，改完重新量面板、发尺寸（见第 12、13 条）。同一终端有多个非 observe 的 viewer 时**最后发尺寸的说了算**，hc 不通知其它 viewer；页面在重新获得焦点或变为可见时把自己的尺寸再发一次。
-7. **已知代价**（用户 2026-11-28 接受）：网页打开期间，herdr 窗口里的同一个终端也按网页面板的尺寸排版；关掉网页（通道上发 CLOSE）后回到其它 viewer 的尺寸，没有 viewer 时回到终端默认尺寸。`observe: false` 只影响尺寸，不抢输入：herdr 窗口里的键入照常到达。WS 连接数不设上限：只有过了 cookie + 同源 Origin 的客户端能开，暂不限制（senior-be 2026-11-28 评审，P2 不修）。
+7. **已知代价**（用户 2026-11-28 接受）：网页打开期间，herdr 窗口里的同一个终端也按网页面板的尺寸排版；关掉网页（通道上发 CLOSE）后回到其它 viewer 的尺寸，没有 viewer 时回到终端默认尺寸。`observe: false` 只影响尺寸，不抢输入：herdr 窗口里的键入照常到达。WS 连接数不设上限：只有过了 cookie + 同源 Origin 的客户端能开，暂不限制（senior-be 2026-11-28 评审，P2 不修）。工作区（§4.26）里每个**可见**的终端面板各开一条 WS、各按自己的面板尺寸排版；停放（看不见的标签页）的面板关掉 WS，尺寸还给其它 viewer。
 8. **键入（M2）**：同一条 WS 上，客户端→服务端只认两种帧，别的一律丢弃——文本 `{"cols":<n>,"rows":<n>}`（尺寸）；二进制（按键字节，去掉 `0x1c` 后转成通道上的 DATA 帧）。没有接管 / 释放这一步，`{"claim":…}` 不是协议的一部分（用户 2026-11-28：「终端就是要用来输入的」）：过了握手（`Host` 白名单、同源 `Origin`、只认 cookie）的连接就能输入，和一个写请求同等。问询间隔 15 ms，键入的回显不等 100 ms。`0x1c`（Ctrl+\）照旧丢：`hc attach` 在客户端把它当「离开」键拦下，终端里的程序平时收不到，转发过去会变成 SIGQUIT；前端也不发。带修饰键的回车（Shift / Alt / Ctrl+Enter）照 hc 自己的按键编码发（`web/src/term/keyboard.ts`，用户 2026-11-30：Shift+Enter 要换行）：xterm.js 6 不实现 kitty 键盘协议，带修饰的回车一律发 `\r`，程序分不出换行和提交。终端里的程序开了 kitty 键盘协议时发 `CSI 13 ; <修饰> u`（Shift+Enter = `ESC [ 13 ; 2 u`），没开时发 modifyOtherKeys 写法 `CSI 27 ; <修饰> ; 13 ~`（只按 Alt 且没开 modifyOtherKeys 时 `ESC CR`）；程序的模式由 hc 转给页面（attach 时先给 `CSI = flags ; 1 u` 和 `CSI > 4 ; n m`，之后程序的 set / push / pop 原样转来），前端用 `parser.registerCsiHandler` 只记不拦。不针对某个 agent。
 9. 多个网页连接都能键入，和两个 herdr viewer 同时键入一样，按字节到达的顺序交错，各自不丢不乱。
 10. 升级后的连接不占 HTTP 线程：`Request::upgrade` 之后由 `crew-term` 线程搬字节，主循环继续收请求。`Request::upgrade` 的流拆不成读写两半，所以同一个线程轮流做两件事：hc 的字节写给页面并按写出字节数回 CREDIT；每个问询间隔发一个带序号的 ping、读客户端帧直到对应的 pong。按键和尺寸消息都在这一条读路上，按客户端发出的顺序处理。hc 那头结束时先放掉 `hc connect`（CLOSE、等它退出），再给页面发 WS 关闭帧，页面重连时旧连接已经不占终端尺寸。**SIGPIPE**：`src/main.rs` 对所有子命令恢复 SIGPIPE 的默认处置（`crew … | head` 安静退出），只有 `crew serve` 在起线程之前改回忽略——它要往 `hc connect` 子进程的 stdin 写帧，子进程意外退出时默认处置会杀掉整个 serve、断掉所有网页连接；忽略后写断管道得到 `EPIPE`，只结束那一条连接，网页走断开提示（第 11 条）。
    **看门狗**：读是阻塞的，升级后的流又拿不到底层 `TcpStream`（设不了读超时、也不能 shutdown），客户端连接半开或卡死时问询线程会一直卡在读上。所以 hc 写端放在 `Watchdog` 里由问询线程和 `crew-term-watchdog` 线程共管：每收到一个 pong 记一次时间，**超过 30 秒（`PONG_TIMEOUT`）没收到 pong**，看门狗把写端丢掉——drop 里发 CLOSE、结束 `hc connect`，终端尺寸回到其它 viewer 的或默认尺寸，herdr 窗口不再被卡在网页面板的尺寸上。卡住的问询线程等客户端真正断开（或内核重传超时）才回来，那时它已经不持有 hc 的任何东西，之后的 CREDIT / RESIZE / 输入一律当作 hc 已断开、退出。正常客户端每个问询间隔都回 pong（后台标签页由浏览器网络栈照回），碰不到这条线。
-11. 前端：`web/src/term/TerminalView.tsx`（xterm + WS；WebGL 渲染，拿不到上下文或上下文丢失时退回 DOM 渲染；Unicode 15 字素簇算宽度；`scrollback` 5000；`.term-host` 上的 `data-renderer` / `data-cols` / `data-rows` 给验证用）、`web/src/term/size.ts`（尺寸消息）、`web/src/term/input.ts`（按键编码与 1024 字节切块）、`web/src/term/writeBatch.ts`（按动画帧合并写入）、`web/src/term/noncePatch.ts`（`@xterm` 会插无 nonce 的 `<style>`，终端页挂载期间给 `document.createElement` 补 nonce、卸载还原，引用计数防严格模式双重挂载；CSP 指令集不变）、路由 `#term/<地址>`（`web/src/hooks.ts`）。入口（用户 2026-11-28 第三轮）：左栏「在岗」的实例行整行点开终端（`Instances.tsx` 的 `.inst-open` 按钮，键盘可达）；组头的上级终端（不是 crew 实例，通常是 Commander）同样点开终端，展开 / 收起只由行首箭头负责；协作图上在场的节点（员工与根节点）点开终端。员工档案从左栏「员工」一节进（用户 2026-11-30 去掉了实例行尾的 ⓘ；行的顺序是名称 + 任务 → 状态图标）；右键实例行或组头弹出「打开档案」（认得出员工时）/「退出」，右键员工行弹「编辑档案 / 删除…」，协作图上的节点也是同一个菜单（自定义右键菜单，§4.8；退出见第 16 项）。**终端页没有顶栏**（用户 2026-11-29）：右侧只有终端，连接正常时不显示任何状态；原顶栏的入口各有替代——档案从左栏「员工」进，终端设置用全局顶栏「设置」的「终端」一节，返回用左栏或全局顶栏，字号用热键（第 13 条）。连接状态只作为 `.term-stage[data-state]`（`connecting` / `live` / `idle`）给验证用。断开、连不上或实例已退出时，在终端区域上方盖一层提示 `.term-notice`（绝对定位、不占布局、终端行列不变；恢复后自动消失），用实例给人看的名字（DESIGN 第 24 条；实例退出后左栏不再列出它，沿用最后知道的名字）。断开后先读一次 `/screen` 判断原因：读得到 → 终端还在，提示「实时画面断开了 / 正在重新连接…」并在 300 ms 后重连，保留刚才的实时画面；重连握手失败而 `/screen` 读得到 → 实例已退出，换上它最后的快照并提示（`role="alert"`）；连上不到 3 s 又断、连续 3 次 → 不再自动重连，换上快照；`/screen` 也连不上（serve 关了）→ 提示「连不上 crew serve」，1 s 起翻倍、最多 10 s 退避重试；其它错误（cookie 失效、终端不存在）照原样显示错误和 hint，不自动重试。除自动重连中以外，提示里都有「重新连接」按钮。**切换实例不闪**（用户 2026-11-29）：`TerminalView` 只在挂载时建一个 xterm（和一个 WebGL 上下文），换地址只换 WS 连接；新连接的第一批字节写成「RIS `ESC c` + `ESC[?2026h` + 数据 + `ESC[?2026l`」一次写入，旧画面在新画面到达的同一帧被换掉，背景一直是主题色、行列不跳；新连接 400 ms 没有字节才清掉旧画面。卸载时对 WebGL 上下文调 `WEBGL_lose_context.loseContext()`（`@xterm/addon-webgl` 0.19 的 dispose 只移走 canvas，不释放上下文）。拖左栏宽度时终端靠自己的 ResizeObserver（停 80 ms 再量）重新排版，拖动中不逐像素发 RESIZE。
+11. 前端：`web/src/term/TerminalView.tsx`（xterm + WS；WebGL 渲染，拿不到上下文或上下文丢失时退回 DOM 渲染；Unicode 15 字素簇算宽度；`scrollback` 5000；`.term-host` 上的 `data-renderer` / `data-cols` / `data-rows` 给验证用）、`web/src/term/size.ts`（尺寸消息）、`web/src/term/input.ts`（按键编码与 1024 字节切块）、`web/src/term/writeBatch.ts`（按动画帧合并写入）、`web/src/term/noncePatch.ts`（`@xterm` 会插无 nonce 的 `<style>`，终端页挂载期间给 `document.createElement` 补 nonce、卸载还原，引用计数防严格模式双重挂载；CSP 指令集不变）、路由 `#term/<地址>`（`web/src/hooks.ts`）。入口（用户 2026-11-28 第三轮）：左栏「在岗」的实例行整行点开终端（`Instances.tsx` 的 `.inst-open` 按钮，键盘可达）；组头的上级终端（不是 crew 实例，通常是 Commander）同样点开终端，展开 / 收起只由行首箭头负责；协作图上在场的节点（员工与根节点）点开终端。员工档案从左栏「员工」一节进（用户 2026-11-30 去掉了实例行尾的 ⓘ；行的顺序是名称 + 任务 → 状态图标）；右键实例行或组头弹出「打开档案」（认得出员工时）/「退出」，右键员工行弹「编辑档案 / 删除…」，协作图上的节点也是同一个菜单（自定义右键菜单，§4.8；退出见第 16 项）。**工作区（§4.26，2026-11-30）改写本项的入口与外框**：点实例行 = 切到这个终端（已开着就聚焦，否则在聚焦面板里替换）；每个面板上方有标题栏（取代下面「终端页没有顶栏」）；`TerminalView.tsx` 拆成 `term/session/`（会话服务）与 `TermPane.tsx`（视图）。下面的提示层、重连、换实例不闪等规则不变，按面板各自生效。以下是工作区之前的原文：**终端页没有顶栏**（用户 2026-11-29）：右侧只有终端，连接正常时不显示任何状态；原顶栏的入口各有替代——档案从左栏「员工」进，终端设置用全局顶栏「设置」的「终端」一节，返回用左栏或全局顶栏，字号用热键（第 13 条）。连接状态只作为 `.term-stage[data-state]`（`connecting` / `live` / `idle`）给验证用。断开、连不上或实例已退出时，在终端区域上方盖一层提示 `.term-notice`（绝对定位、不占布局、终端行列不变；恢复后自动消失），用实例给人看的名字（DESIGN 第 24 条；实例退出后左栏不再列出它，沿用最后知道的名字）。断开后先读一次 `/screen` 判断原因：读得到 → 终端还在，提示「实时画面断开了 / 正在重新连接…」并在 300 ms 后重连，保留刚才的实时画面；重连握手失败而 `/screen` 读得到 → 实例已退出，换上它最后的快照并提示（`role="alert"`）；连上不到 3 s 又断、连续 3 次 → 不再自动重连，换上快照；`/screen` 也连不上（serve 关了）→ 提示「连不上 crew serve」，1 s 起翻倍、最多 10 s 退避重试；其它错误（cookie 失效、终端不存在）照原样显示错误和 hint，不自动重试。除自动重连中以外，提示里都有「重新连接」按钮。**切换实例不闪**（用户 2026-11-29）：`TerminalView` 只在挂载时建一个 xterm（和一个 WebGL 上下文），换地址只换 WS 连接；新连接的第一批字节写成「RIS `ESC c` + `ESC[?2026h` + 数据 + `ESC[?2026l`」一次写入，旧画面在新画面到达的同一帧被换掉，背景一直是主题色、行列不跳；新连接 400 ms 没有字节才清掉旧画面。卸载时对 WebGL 上下文调 `WEBGL_lose_context.loseContext()`（`@xterm/addon-webgl` 0.19 的 dispose 只移走 canvas，不释放上下文）。拖左栏宽度时终端靠自己的 ResizeObserver（停 80 ms 再量）重新排版，拖动中不逐像素发 RESIZE。
 12. **终端设置**（参考 VS Code 的 `terminal.integrated.*`）：`fontFamily`（自由输入 + 建议，默认原来的等宽回退列表）、`fontSize`（6–100）、`lineHeight`（1–3）、`letterSpacing`（-5–20）、`fontWeight` / `fontWeightBold`、`cursorStyle`（block / line / underline）、`cursorBlink`、配色。配色照 VS Code：预装主题放在 `web/src/term/themes/`，一个主题一个 VS Code 颜色主题格式的 JSON（`name`、`type`、`colors` 里的 `terminal.background` / `terminal.foreground` / `terminalCursor.*` / `terminal.selectionBackground` / `terminal.ansi*` 16 色），每个文件带 `$source`（固定到 commit 的上游 URL）与 `license`，出处和许可证全文在同目录 `README.md`（`web/LICENSES.txt` 由 npm 模块图生成，管不到这些文件）；`web/src/term/themes.ts` 静态 import（打进单 chunk，不在运行时 fetch），纯函数 `toXtermTheme` 转成 xterm 配色，缺键按 VS Code 的回退顺序（`panel.background` → `editor.background`、光标 → 前景、`editor.selectionBackground`）再回退到 VS Code 默认值。预装 crew Dark / crew Light（16 色取 VS Code 默认终端色，前景 / 背景是界面的 `--fg` / `--bg`）、Rosé Pine / Moon / Dawn、Tango Dark、Atom Dark、Solarized Dark / Light、Dracula。选择照 VS Code：`colorTheme`（`workbench.colorTheme`）按主题名选；`autoDetectColorScheme` 打开时（默认）跟随界面明暗，分别用 `preferredDarkColorTheme` / `preferredLightColorTheme`（默认 crew Dark / crew Light）；下拉框选中即生效。不做 `workbench.colorCustomizations` 式的逐色覆盖和用户自定义主题文件（cookie 约 4 KB 上限）。设置在设置页「终端」一节（全局顶栏「设置」进设置页；`#settings/terminal` 直接跳到这一节），改了立刻作用到开着的终端。存 cookie `crew-term`（只存和默认不同的项，`Path=/; SameSite=Strict; Max-Age=31536000`），与界面语言同法：桌面外壳每次 `--port 0` 换源，localStorage 会丢；cookie 按主机不按端口。不新增服务端接口、不写 `~/.crew`。
 13. **热键缩放**（终端页内）：Ctrl+`=` / Ctrl+`+` 放大、Ctrl+`-` 缩小、Ctrl+`0` 复位、Ctrl+滚轮（macOS 用 Cmd），步长 1、范围与字号相同；缩放量另存（`zoom`），复位回到设置里的字号，改设置里的字号会清掉缩放。监听挂在 `window` 的捕获阶段并 `preventDefault` + `stopPropagation`：WebView2 / Chromium 的整页缩放不响应，这些组合键也不发给终端；滚轮监听 `passive: false`，不按 Ctrl 的滚轮照常滚屏。
 14. 主 crate 仍然没有异步运行时：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
@@ -982,6 +985,191 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 - **迁移**：已有员工 `args` 里的 `--thinking` / `--effort` 合并后会被 lint 报、run 拒绝，由人手改成 `effort = "…"`（crew 不自动迁移数据）。
 
 验收：`agent::tests::effort_maps_to_each_agent_flag`（三家完整 argv + 五档）、`agent::tests::effort_conflict_only_for_pi_model_suffix`、`agent::tests::effort_args_hint_points_to_effort_field`、`agent::tests::forbidden_args_match_exact_and_equals_forms`、`staff::profile::tests::effort_accepts_five_levels_only`、`manage::tests::edit_profile_changes_agent_and_effort`、`manage::tests::edit_profile_rejects_effort_conflicts`、`cli_lint::reports_effort_args_and_model_suffix_conflict`、`cli_run::effort_args_refused_no_hc_call`、`cli_run::effort_conflict_refused_no_hc_call`、`cli_run::effort_reaches_dry_run_argv`、`cli_hire::effort_written_and_shown`、`cli_staff::detail_reports_memory`（键集合含 `effort`）、`serve_write::profile_edit_changes_agent_and_effort`、`serve_write::profile_edit_effort_conflicts_refused`、`serve_write::hire_with_effort_listed_by_cli`。
+
+### 4.26 WK：工作区（标签页 + 分屏）与网页新开 shell
+
+依据：DESIGN 第 28、29 条（用户 2026-11-30 逐条拍板，原话见 DESIGN）；方案对比与可行性分析在 `crew-rs-work/reports/2026-11-30-architect-term-workspace.md`（仓库外）。本节是现行契约；前提是左栏占满高度的 FS（`feat/full-height-sidebar`），前端各期为 WK1–WK5，后端为 WB1–WB3。本节写的验收测试名都是**尚未实现**的短名（只写函数名，不写 `模块::tests::` 前缀，`arch_tests::plan_test_names_exist_in_code` 不查）；实现时改成 `模块::tests::名字` 或 `tests/文件.rs::名字` 的完整写法，让检查生效。
+
+#### 界面与行为
+
+- **外框（前提 FS，用户 2026-11-30）**：左栏占满窗口整个高度（像 herdr），crew 标识与折叠按钮 `#aside-toggle` 在左栏顶部；顶栏只在主区上方。这一步由 senior-fe 在 `feat/full-height-sidebar` 先做、先合并（见「里程碑」的 FS 行），它的结构、样式与左栏折叠后展开按钮的位置以那个分支为准；本节只依赖两点：顶栏只覆盖主区，左栏顶部放标识和折叠按钮。
+- **主区上方一行顶栏**：`[标签…] [+] ……… [招聘] [协作图] [lint] [?] [设置]`——标签栏并进这一行，行宽只是主区的宽度。员工搜索框 `#search` 移到左栏**底部**（用户 2026-11-30 对话框；id 不变，`/` 照旧聚焦它），把顶栏的宽度留给标签。
+- **标签页两类**：
+  - 分屏标签页：一棵分屏树，叶子是**面板**，面板内容是终端或协作图。向右 / 向下任意嵌套拆分；分隔条可拖，双击回到对半；面板最小 20 列 × 5 行（与 §4.23 第 3 条的下限一致）。
+  - 整页标签页：员工页、设置，各最多一个，不分屏、没有面板标题栏（标签本身就是标题）。员工页里换员工仍走未保存检查。
+- **内容唯一**：内容键 `term:<地址>`、`flow`、`staff`、`settings` 在整个工作区里各最多一个。打开已存在的内容 = 切到它所在的标签页并聚焦，不新建。
+- **面板标题栏**（每个分屏面板都有）：名字（DESIGN 第 24 条：title 为主名、实例名区分，地址只进悬浮提示；shell 显示 shell 名）· cwd（`/api/instances` 的 `cwd`）· 状态图标（同左栏 `statusIconOf`）· 「向右分屏」「向下分屏」· 关闭按钮。整页标签页（员工页、设置）没有标题栏，标签就是标题（用户 2026-11-30 对话框确认）。分屏按钮在新面板里新开一个 shell，起点目录是本面板终端的 cwd（协作图面板用项目根）。标题栏右键：向右 / 向下分屏打开协作图、移到新标签页、关闭面板、退出（终端面板，同 §4.23 第 16 项）。
+- **两种格子、两种关闭**（用户 2026-11-30 对话框：网页新开的 shell 关掉它所在格子时一起结束）：
+  - **shell 格**：内容是 `crew.shell=1` 的终端（按 `/api/instances` 的 `shells` 判断，不管是哪次打开的）。关闭 = 结束这个 shell：面板立刻移除，后台走 `POST /api/terminals/<地址>/kill`（§4.23 第 16 项，WB1 已放行 shell）。
+  - **查看格**：员工实例、组头上级、其它终端、协作图。关闭 = 只断开查看（WS 关闭），终端照常运行、左栏照常列出；要结束只有右键「退出」。
+  - **看得出区别**：shell 格的标题栏名字前有「shell」标签（`.pane-kind`），关闭按钮是「结束」图标（电源符号），悬浮提示与 `aria-label` 为「关闭并结束这个 shell」；查看格的关闭按钮是「×」，提示「关闭（终端继续运行）」。按钮带 `data-closes="end"` / `"detach"` 给验证用。Ctrl+Shift+W 跟随聚焦格子的类型，帮助弹层两种都列出。
+  - **确认**：关一个 shell 格（按钮、Ctrl+Shift+W、右键）**不确认**，与右键「退出」不确认一致（用户 2026-11-30 12:34）。关闭一个**标签页**时，如果里面有 shell 格，先弹应用内确认框，列出会一起结束的 shell 名字（标签上的 × 看不出里面有几个 shell，一次点击会结束多个）；只有查看格的标签页直接关。
+  - 只有「关闭」才结束 shell：在 shell 格里换成别的终端（点左栏）、把格子移到别的标签页、停放，都不结束；被换下来的 shell 仍列在左栏「Shell」一组。shell 已经自己退出（格子显示「已退出」提示层）时关闭只移除格子，不再调 kill。
+- **左栏**：点实例行或组头 = 切到这个终端（已开着就聚焦过去；否则当前是分屏标签页就在聚焦面板里替换，当前是整页标签页就切到最近用过的分屏标签页再替换；一个都没有就新建）。右键实例行 / 组头多三项：新标签页打开、向右分屏打开、向下分屏打开。在岗树下新增「Shell」一组，列出 `crew.shell=1` 的终端（名字 · cwd），点击、右键同实例行。已在工作区开着的行带「已打开」标记。点员工行 = 打开 / 切到员工标签页。
+- **「+」与 Ctrl+Shift+T**：新建一个分屏标签页，里面是一个新 shell（起点目录 = 聚焦终端的 cwd，没有时省略、由服务端用项目根）。
+- **关闭**：查看格只断开、shell 格一起结束（见上条）。关闭员工标签页前走未保存检查。
+- **乐观退出**（§4.8）：被结束的地址（含组头连带结束的下级）所在面板直接移除，兄弟面板补位；标签页空了就关；全部关完回空状态（提示「从左栏选一个终端，或按 Ctrl+Shift+T 新开 shell」）。实例自己退出时面板保留提示层（§4.23 第 11 条），提示层多一个「关闭面板」。
+- **未保存检查**只在两处：员工标签页里换员工、关闭员工标签页。切标签页、开终端、去协作图、去设置都不再问（员工页常驻，不卸载）。
+- **路由**：hash 表示「当前聚焦的内容」——`#term/<地址>`、`#flow`、`#staff/<名字>`、`#settings`、`#settings/terminal`，格式不变（`web/src/hooks.ts` 的 `parseHash` / `routeHash` 不改）。外部改 hash（直达链接、verify-crew）= 对该内容发一次「打开」意图。
+- **快捷键**：工作区的组合键在 `window` 捕获阶段拦下、`preventDefault`，不发给终端里的程序；其余按键照旧。
+
+  | 按键（macOS） | 命令 | 终端聚焦时 |
+  |---|---|---|
+  | Ctrl+Shift+T（Cmd+Shift+T） | 新标签页 + 新 shell | 拦下。传统编码里 Ctrl+Shift+T 与 Ctrl+T 是同一个字节，Ctrl+T 照常发给程序；只有开了 kitty 键盘协议、自己区分 Shift 的程序会收不到它 |
+  | Ctrl+Tab / Ctrl+Shift+Tab（同） | 下一个 / 上一个标签页 | 拦下（传统编码里与 Tab / Shift+Tab 无区别） |
+  | Ctrl+Shift+W（Cmd+Shift+W） | 关闭聚焦格子（查看格只断开，shell 格一起结束，见「两种格子」） | 拦下（Ctrl+W 照常发给程序） |
+  | Ctrl+`=` / `-` / `0`、Ctrl+滚轮（Cmd） | 缩放全部终端的字号（§4.23 第 13 条） | 拦下（同今天） |
+  | Ctrl+S（Cmd+S） | 交给当前内容：员工页保存文档；终端不处理 | **不拦**，发给程序 |
+  | `/` `?` `j` `k` | 搜索、帮助、选员工 | 焦点在终端或输入框时不处理（同今天） |
+
+  面板之间切焦点用鼠标，本期不设快捷键（Ctrl+Alt+方向键在 Linux 桌面常被系统占用，Alt / Shift+方向键是程序的常用键）。
+- **布局持久化**：cookie `crew-ws-<项目根的 FNV-1a 32 位十六进制>`（`Path=/; SameSite=Strict; Max-Age=31536000`，同 `crew-term` 的写法；按项目根分开，本机与 WSL 里的 crew 不串地址）。内容：`{"v":1, "active", "sheets":[…]}`，分屏节点 `{"d":"r"|"c","r":<0.1–0.9>,"a":…,"b":…}`，叶子 `{"id","c":"t","addr","name"}` 或 `{"id","c":"flow"}`，整页 `{"id","c":"staff","name"}` / `{"id","c":"settings"}`。上限 12 个标签页、每页 8 个面板；序列化超过 3000 字节时从最久没看的标签页起不存（内存里照常）。`v` 不认识或解析失败 → 空工作区，不报错；以后改格式写 `migrate(v1 → v2)` 纯函数。恢复时地址不在在岗列表（实例、组头上级、Shell）里、但有同名在线终端（`crew revive` 用原实例名接回）→ 换成新地址；都没有 → 面板显示「这个终端已经不在了」+「关闭面板」，不去握手。
+
+#### 前端模块边界（耦合是重点）
+
+```text
+web/src/
+  workspace/
+    model/       纯数据 + 纯函数：tree.ts（拆分、关闭补位、替换、移动、算矩形、按方向找邻居、规范化）、
+                 sheets.ts（标签页、聚焦、内容键唯一、意图 → 新状态）、serialize.ts（v1、migrate、预算裁剪、按名接回）
+                 + *.test.ts。不 import React、DOM、api，也不 import model/ 以外的任何文件
+    registry.ts  PaneKind 接口与注册表（只有类型和一个 Map）；不 import 具体页面
+    view/        Workspace.tsx、SheetBar.tsx（顶栏里的标签）、PaneFrame.tsx（标题栏 + 内容槽）、Divider.tsx、
+                 useWorkspace.ts（状态 + cookie 适配）；只经 registry 渲染内容
+  panes/         term.tsx、flow.tsx、staff.tsx、settings.tsx、index.ts：把具体页面注册成 PaneKind。
+                 唯一同时 import workspace/registry 与具体页面的地方
+  term/
+    session/     TermSessions.ts（服务：每个地址一个会话，持有 xterm、WebGL、WS、尺寸、停放、history）、
+                 sessionState.ts（连接状态机纯函数 + test）
+    TermPane.tsx 视图：向服务要句柄、给它一个挂载点、画提示层；不碰 WebSocket
+    settings.ts themes.ts size.ts input.ts keyboard.ts links.ts writeBatch.ts noncePatch.ts …（保留）
+  keys/          bindings.ts（按键 → 命令的纯函数 + test）、useKeyDispatch.ts（全应用唯一的 keydown / wheel 捕获监听）
+  shell/ pages/ flow/ editor/ widgets/ api/ i18n/   现有目录
+```
+
+接口（TypeScript，实现以此为准，改动先改本节）：
+
+```ts
+// workspace/registry.ts
+type ContentKey = string;                       // "term:t12" | "flow" | "staff" | "settings"
+interface PaneEnv {                             // 工作区交给内容的全部能力
+  focused: boolean; visible: boolean;
+  open(intent: OpenIntent): void;               // 打开别的内容（左栏、协作图节点都发意图）
+  closeSelf(): void;
+  setTitle(title: PaneTitle): void;             // 名字、cwd、状态图标
+}
+interface PaneKind<P> {
+  kind: "term" | "flow" | "staff" | "settings";
+  placement: "pane" | "sheet";                  // pane：进分屏树；sheet：整页单例
+  key(props: P): ContentKey;
+  render(props: P, env: PaneEnv): ReactNode;
+  command?(cmd: Command, props: P): boolean;    // 全局命令（save…），返回是否处理了
+  canClose?(props: P): Promise<boolean>;        // 关闭前确认（员工页：未保存检查）
+}
+// term/session/TermSessions.ts
+interface TermHandle {
+  mount(host: HTMLElement): void; unmount(): void;   // 只挂 DOM；会话不随组件卸载而结束
+  setVisible(visible: boolean): void;                // false = 停放：关 WS、交还 WebGL，保留 xterm
+  focus(): void;
+  subscribe(listener: (s: SessionState) => void): () => void;
+  release(): void;                                   // 面板关闭：结束会话、关 WS、dispose xterm
+}
+```
+
+- **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点，连接不断。WK1 的 spike 先验证「搬 `terminal.element` 后 WebGL 画面与输入照常」（WebView2、webkit2gtk 各一次）；不成立时退回「同一标签页内平铺渲染、面板换标签页时重建会话」，并在本节写明。
+- **只有获得焦点的面板在连上时 `focus()`**（修 `TerminalView.tsx` 里每个终端连上就抢焦点的问题）；**缩放监听只有一份**（今天每个 `TerminalView` 各挂一份 `window` 捕获监听，多开 N 个时按一次放大 N 级）。
+
+依赖方向（`web/src` 内的相对 import；箭头 = 可以 import）：
+
+| 模块 | 可以 import | 不可以 |
+|---|---|---|
+| `workspace/model/` | 只有自己 | 其它一切（含 React） |
+| `workspace/registry.ts` | `workspace/model/`（类型） | `pages/`、`term/`、`flow/`、`panes/`、`api/` |
+| `workspace/view/` | `workspace/model/`、`workspace/registry.ts`、`keys/`（命令类型）、`i18n/`、`widgets/` | `pages/`、`term/`、`flow/`、`panes/`、`api/` |
+| `panes/` | `workspace/registry.ts`、`workspace/model/`（类型）、`pages/`、`term/`、`flow/`、`api/`、`i18n/`、`widgets/`、`shell/` | `workspace/view/` |
+| `term/`（含 `session/`） | `api/`、`i18n/`、`widgets/`、`editor/`、`shell/theme.ts` | `workspace/`、`panes/`、`pages/`、`flow/`、`keys/` |
+| `keys/` | 只有自己 | 其它一切 |
+| `pages/`、`flow/`、`shell/`、`widgets/`、`editor/` | 现有依赖（例外表）+ `workspace/model/` 的意图类型 | `workspace/view/`、`workspace/registry.ts`、`panes/`、`term/session/` |
+| `App.tsx`、`main.tsx` | 全部 | — |
+
+**检查**：`web/src/arch.test.ts`（`make web-test` 里跑，`node --test`）读 `web/src/**/*.{ts,tsx}` 的相对 import，按上表判定，另查：`keys/` 以外出现 `addEventListener("keydown"` / `addEventListener("wheel"` 失败；`term/session/` 以外出现 `new WebSocket(` / `new Terminal(` 失败；目录之间成环失败。现有目录之间已有的边（例如 `widgets → pages`、`shell ↔ rowActions.ts`）写进测试里的**例外表**，每条带理由；例外表只能删不能加（测试断言例外表里的边都还存在，删掉了代码里的边却没删表也失败）。判定逻辑是纯函数，用造出来的文件表单测（违规、例外、成环各一条）。
+
+#### 后端
+
+**WB1 新开 shell**（DESIGN 第 29 条）：
+
+```text
+POST /api/terminals  {"cwd": "<绝对路径>" | null}   → 201 {"address":"t9","name":"shell-2","cwd":"/abs/dir"}
+GET  /api/instances  → 多一个键 "shells": [hc ls 的终端行…] | null
+```
+
+- 归属：`src/serve/` 只做路由、§4.7 写请求校验（同源 `Origin`、`X-Crew-Request: 1`、`Content-Type: application/json`、256 KiB）、反序列化（`deny_unknown_fields`：带 `argv`、`env` 等字段 400）、序列化；判断在新的库模块 `src/shell.rs`（L3，可依赖 `infra`、`hc`）；调用 hc 只在 `src/hc/`。`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 仍无输出。
+- `shell::open(project, cwd)`：`cwd` 缺省或 `null` → `project.root`；给了就必须是绝对路径、存在、是目录（`canonicalize` 后的路径用于启动和回显），否则 `invalid`（400，什么都不调）。名字取 `shell-<n>`，n 从 1 起取 `hc::live_names()` 里没有的最小值（serve 主循环单线程，不会两个请求抢同一个名字）。
+- `hc::shell_args` 的完整 argv：`run --bg --json --no-parent --name shell-<n> --cwd <dir> --label crew.shell=1`（不带 `--` 和程序，hc 起这台机器的登录 shell）。原生 Windows 走 `hc connect` 的 `terminal.run`（同 `hc::run_connect`），不带 argv 是否起 shell 要在 `scripts/win-e2e.sh` 里实测；不成立时 Windows 上返回 `refused`（409）+ hint「在 herdr 里新开终端」，Linux / WSL 不受影响。
+- 成功在 stderr 记一行 `crew: opened shell <address> in <cwd> (hc run, requested from the page)`。不写受管文件，所以不过凭据扫描、不持锁。
+- 错误：cwd 不合格 400（hint：`pass an absolute path of an existing directory, or omit cwd to start in <项目根>`）；写请求校验 403 / 415 / 413；`GET /api/terminals` 405；hc 失败 502（hint 用 hc 给的）。
+- `/api/instances` 的 `shells`：`hc ls --json --label crew.shell=1` 的 `terminals`，去掉远端地址；这一次调用失败时 `shells: null`，其余键照常（左栏「Shell」一组显示「读不到」）。
+- 结束 shell：§4.23 第 16 项的「左栏列得出」扩成「crew 实例、它们的上级、`crew.shell=1` 的本机终端」；判断仍在 `crate::hc::instances::stoppable`。
+- 不加 CLI、不加 MCP 工具。
+- 验收（短名，实现时补全路径）：`src/hc/` 单测 `shell_argv_is_exact`；`src/shell.rs` 单测 `open_refuses_a_relative_cwd`、`open_refuses_a_missing_or_non_directory_cwd`、`next_shell_name_skips_live_names`；`tests/serve_shell.rs` 的 `open_shell_runs_hc_with_exact_argv_and_logs_to_stderr`、`open_shell_without_cwd_starts_in_the_project_root`、`open_shell_needs_x_crew_request_and_same_origin`、`open_shell_rejects_unknown_fields_without_calling_hc`、`open_shell_maps_an_hc_failure_to_502`、`instances_lists_shells_and_survives_a_failed_shell_listing`、`kill_ends_a_shell_opened_from_the_page`；`src/hc/instances.rs` 单测 `stoppable_includes_local_shells`。
+
+**WB2 终端流带滚动历史**（§4.23 第 5 条）：
+
+```text
+GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺省 0（与现在相同）
+```
+
+- `history` 是 0–5000 的整数（上限 = 前端 `scrollback`），不是整数或越界 400、不 attach（与 `cols` / `rows` 同一处校验）。原样放进 `terminal.attach` 的 `history`；`hc::attach(address, size, history)`。
+- 前端每次连接（首次打开、停放后恢复、断线重连）都带 `history=5000`，新连接的第一批字节照旧以 RIS 开头整屏替换（§4.23 第 11 条），所以不会重复。
+- hc 对 `history: n` 的语义（行数？是否包含当前屏幕？流控回执怎么算）**未实测**：WB2 先用真实 hc 跑一个联调脚本 `scripts/e2e-history.sh`（自己的 `HC_SESSION`、临时 XDG，只清理自己起的终端），确认 attach 后先收到 n 行历史再收到屏幕；不成立就停下回报，不改前端。
+- 验收（短名）：`src/hc/` 单测 `attach_request_carries_history`；`tests/serve_term.rs` 的 `stream_passes_history_to_attach`、`stream_rejects_a_bad_history_without_attaching`、`stream_without_history_attaches_with_zero`。
+
+**WB3（有条件）握手移出主线程**：今天 `hc::attach` 在 serve 主线程上同步完成才回 101（§4.23 第 10 条）。WK2 验收实测「恢复 8 个面板时 `/api/instances` 的最长响应」，超过 500 ms 才做：`terminal_stream` 整个交给新线程（`tiny_http::Request` 是 `Send`）。验收：`tests/serve_term.rs` 加「一个慢 attach 不挡 `/api/instances`」。
+
+#### 失败模式
+
+| 情况 | 行为 |
+|---|---|
+| 同时恢复多个面板 | 先连聚焦面板，其余可见面板逐个连（上一个 open 或失败后再连下一个）；停放的不连 |
+| 面板的终端自己结束 | 提示层 + 最后快照 + 「关闭面板」；不自动移除 |
+| 右键「退出」 | 面板移除、兄弟补位、空标签页关闭 |
+| WS 断开 / serve 连不上 | 每个会话各自走 §4.23 第 11 条的重连与退避 |
+| 恢复时地址已不在 | 按实例名接回；接不回显示占位，不握手 |
+| cookie 解析失败 / 版本不认识 / 超预算 | 空工作区 / 裁掉最久没看的标签页；不报错 |
+| 新开 shell 失败 | 不建标签页，错误 toast 显示 message 与 hint |
+| 关闭 shell 格时 kill 失败（hc 失败 502 等） | 格子已移除、不恢复；常驻错误 toast 显示 message 与 hint；shell 仍列在左栏「Shell」一组，可右键「退出」重试 |
+| 关闭 shell 格时它已经结束（kill 得 409 / 404） | 当作成功，不提示 |
+| 关闭含 shell 的标签页时取消确认框 | 什么都不变 |
+| `shells` 读不到 | 左栏「Shell」一组显示读不到，其余照常 |
+| WebGL 上下文用尽 | 最早的丢失 → 该会话退回 DOM 渲染（§4.23 第 11 条已有）；停放时交还上下文 |
+
+#### 里程碑
+
+| 期 | 内容 | 验收 | 估算 | 派谁 | 依赖 / 并行 |
+|---|---|---|---|---|---|
+| FS 左栏占满高度（工作区之前的一步） | 左栏占满窗口高度、顶栏只在主区上方、crew 标识与折叠按钮移进左栏顶部；不改路由和内容 | 以 `feat/full-height-sidebar` 的任务与报告为准（不在本节）；对本节的要求：顶栏只覆盖主区、`#aside-toggle` / `#search` 等 verify-crew 句柄仍可用 | senior-fe 估 | senior-fe | **所有 WK 期都在 FS 合并之后开工**：FS 改 `App.tsx` 外框、`shell/Topbar.tsx`、`shell/Aside.tsx` 与 `app.css` 的布局，和 WK1（`App.tsx`）、WK3（顶栏并入标签栏）改同一批文件；WB1–WB3 只改 `src/`、`tests/`，不受影响 |
+| WK1 基座（外观不变） | `keys/`、`term/session/` + `TermPane`（从 `TerminalView` 拆出，修抢焦点、缩放成倍）、`workspace/model/` + `registry.ts` + `panes/`（一个标签页、一个面板）、`web/src/arch.test.ts`；搬 `terminal.element` 的 spike | `make check` 全绿；arch 测试的判定函数单测（违规、例外、成环）；verify-crew 终端功能清单（`references/features/terminal.md`）原样通过；spike 结论写进本节 | 4 人日 | senior-fe；architect 评审边界 | FS 合并之后；与 WB1、WB2 并行（文件不重叠） |
+| WK2 分屏 | 分屏树视图、分隔条、面板标题栏、协作图面板、左栏点击 = 切换、右键分屏、cookie v1 与按名接回、乐观退出移除面板 | `workspace/model/*.test.ts`（内容键唯一、补位、比例夹紧、矩形之和、邻居、序列化往返、12×8 上限 ≤ 3000 字节、按名接回）；verify-crew：3 个面板 `data-cols` / `data-rows` 与各自面板尺寸一致、拆分后原面板 `.term-stage[data-state]` 一直是 `live`、只在聚焦面板键入有效、关闭面板后 `hc ls` 里终端仍在、刷新后布局还原；开 8 个面板量 `/api/instances` 最长响应（决定 WB3） | 4–5 人日 | senior-fe（model、view）+ fe-dev（标题栏、分隔条、样式、文案） | WK1 之后 |
+| WK3 标签页 | 标签栏并入顶栏、`#search` 移到左栏底部、员工 / 设置整页标签页常驻、停放与恢复、Ctrl+Tab、Ctrl+Shift+W、未保存检查收窄、hash 同步 | `keys/bindings.test.ts`（每个组合键、终端聚焦时 Ctrl+S 不拦）；verify-crew：切走的标签页里 `.term-stage[data-state="idle"]` 且 serve 记下连接关闭，切回不空白；员工页改了不保存 → 切到终端再切回内容还在、没弹确认；四种旧 hash 直达；退出一个开着的终端后面板消失 | 3–4 人日 | fe-dev 主做、senior-fe 评审；ui-designer 先出顶栏 + 标签 + 标题栏视觉稿（以 FS 的外框为底） | WK2 之后；标签栏放进 FS 留下的主区顶栏 |
+| WB2 history | 见上 | 见上（含真实 hc 联调） | 1 人日 | junior-be，senior-be 评审 | 现在就能做；先于 WB1（两者都改 `src/hc/mod.rs`、`src/serve/term.rs`） |
+| WB1 新开 shell | 见上 | 见上；architect 评审安全边界 | 2 人日 | senior-be | WB2 之后；与 WK1–WK3 并行 |
+| WK4 接 shell 与历史 | 「+」/ Ctrl+Shift+T / 分屏按钮新开 shell、左栏「Shell」一组、shell 格的「结束」关闭按钮与标签页确认框、连接带 `history` | verify-crew：Ctrl+Shift+T（终端聚焦时）新建标签页且终端没收到按键；关 shell 格后 `hc ls --label crew.shell=1` 里没有它、关员工格后 `hc ls` 里员工终端仍在；两种关闭按钮的 `data-closes` 分别是 `end` / `detach`；关含 shell 的标签页先出确认框、取消后什么都不变；新 shell 的 cwd 等于聚焦终端的 cwd；切回停放的标签页能向上滚到切走前的输出 | 2 人日 | fe-dev | WK3、WB1、WB2 之后 |
+| WK5 拖拽 | 左栏行拖到面板边缘拆分、标签拖动重排、拖标题栏换位置 / 移到别的标签页；每个拖拽都有右键或键盘等价操作 | verify-crew：拖到右边缘只新建一条 WS；重排后刷新顺序保留 | 2 人日 | fe-dev | WK3 之后，可与 WK4 前后任意（都改 `workspace/view/`，不同时做） |
+| WB3 | 见上 | 见上 | 1 人日 | senior-be | 仅当 WK2 实测超标 |
+
+每期都改 `.claude/skills/verify-crew/` 的 Feature Map 与句柄（`.sheet[data-sheet]`、`.pane[data-pane][data-content][data-focused]`、`.pane-divider`；`.term-host` 从唯一变成每面板一个），由 tester 按它跑一遍。估算都是估算，未拆任务卡复核。
+
+#### 与 herdr app 的刻意不同
+
+只学交互形态（标签、分屏、面板路径条、焦点），不复刻外观、图标、命令名和布局文件格式。
+
+| herdr app | crew |
+|---|---|
+| 关闭面板 / 标签页会结束终端 | 只有网页新开的 shell 随格子结束（标题栏用「结束」图标标明）；员工和其它终端只断开查看，结束只有右键「退出」 |
+| 新标签页可以起任意程序、agent 与首条消息 | 只起登录 shell，请求里没有 argv（DESIGN 第 29 条） |
+| 左栏 Spaces（文件夹 / 机器） | 没有；左栏是员工与在岗树 |
+| pane zoom、peek、settle、mod 面板、`layout.*` 布局文件 | 不做 |
+| 同一终端可在多个 viewer 同时看 | 网页里同一终端只开一次 |
 
 ## 5. 测试策略
 
