@@ -227,7 +227,7 @@ pub fn screen(address: &str) -> Result<Screen> {
 }
 
 /// 终端的实时画面（DESIGN 第 12 条 M1）：`observe: false` 的 `terminal.attach`，终端按 `size` 重排；
-/// 返回读、写两端和 hc 回复的尺寸。写端发流控回执、尺寸、关闭，以及网页接管后的输入（M2）。
+/// 返回读、写两端和 hc 回复的尺寸。写端发流控回执、尺寸、关闭，以及网页里的键入（M2，鉴权即可输入）。
 pub fn attach(address: &str, size: TermSize) -> Result<Attached> {
     stream::attach_with(&program(), address, size, &[])
 }
