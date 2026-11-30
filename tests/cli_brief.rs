@@ -63,10 +63,10 @@ fn brief_json_shape() {
             "on_duty": [
                 {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev",
                  "title": "前端工程师", "status": "working", "cwd": "/w/fe", "task": "/runs/x/task.md",
-                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false},
+                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false, "report_waiting": false},
                 {"address": "t15a", "instance": "be-dev-crew", "staff": null, "title": null,
                  "status": "idle",
-                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false},
+                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false, "report_waiting": false},
             ],
             "dispatched_by": null,
             "hidden": 0,
@@ -250,11 +250,11 @@ fn brief_json_shape_with_dispatch_filter() {
         json!({
             "on_duty": [
                 {"address": "t1", "instance": "mine", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false},
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false, "report_waiting": false},
                 {"address": "t3", "instance": "ended", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "report_waiting": false},
                 {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true},
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "report_waiting": false},
             ],
             "dispatched_by": "t20",
             "hidden": 1,
@@ -328,5 +328,93 @@ fn brief_warns_when_commander_prompt_is_stale() {
         )),
         "{}",
         out.stderr
+    );
+}
+
+/// 回报可能因为 Commander 开着提问对话框被拒（hc send blocked）而丢：报告文件已写好、
+/// 没验收过或验收后又改过的 done / idle 实例标 `[report waiting]`（PLAN §4.20）。
+#[test]
+fn brief_flags_reports_waiting_for_acceptance() {
+    let mut sb = Sandbox::new();
+    sb.add_staff(
+        "be-dev",
+        "name = \"be-dev\"\ntitle = \"\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let reports = sb.root().join("reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let written = reports.join("written.md");
+    std::fs::write(&written, "结论: PASS\n未验证项: 无\n").unwrap();
+    let missing = reports.join("missing.md");
+    let ls = json!({"terminals": [
+        // 报告在、没验收过：标。
+        {"address": "t1", "name": "new-report", "status": "done"},
+        // 报告在、验收时间比它新：不标。
+        {"address": "t2", "name": "accepted", "status": "idle"},
+        // 还在干活：报告可能只写了一半，不标。
+        {"address": "t3", "name": "busy", "status": "working"},
+        // 报告还没写：不标。
+        {"address": "t4", "name": "no-file", "status": "done"},
+        // 验收过、之后又改了报告（返工）：标。
+        {"address": "t5", "name": "reworked", "status": "idle"},
+    ]});
+    sb.set_env("FAKE_HC_LS_REPLY", ls.to_string());
+    let dir = sb.root().join("hc-get");
+    std::fs::create_dir_all(&dir).unwrap();
+    let get = |addr: &str, report: &std::path::Path, accepted_at: Option<&str>| {
+        let mut labels = json!({"crew": "1", "crew.staff": "be-dev",
+                                "crew.report": report.display().to_string()});
+        if let Some(at) = accepted_at {
+            labels["crew.accepted_at"] = json!(at);
+        }
+        let body = json!({"address": addr, "labels": labels});
+        std::fs::write(dir.join(format!("{addr}.json")), body.to_string()).unwrap();
+    };
+    get("t1", &written, None);
+    get("t2", &written, Some("2999-01-01T00:00:00+08:00"));
+    get("t3", &written, None);
+    get("t4", &missing, None);
+    get("t5", &written, Some("2000-01-01T00:00:00+08:00"));
+    sb.set_env("FAKE_HC_GET_DIR", &dir);
+
+    let out = sb.run(&["brief"]);
+    out.assert_code(0);
+    let (w, m) = (written.display(), missing.display());
+    assert_eq!(
+        out.stdout,
+        format!(
+            "on duty: 5 (all instances)\n\
+             be-dev (new-report)  done  [report waiting]  t1\n    report {w}\n\
+             be-dev (accepted)  idle  t2\n    report {w}\n\
+             be-dev (busy)  working  t3\n    report {w}\n\
+             be-dev (no-file)  done  t4\n    report {m}\n\
+             be-dev (reworked)  idle  [report waiting]  t5\n    report {w}\n"
+        )
+    );
+
+    let out = sb.run(&["brief", "--json"]);
+    out.assert_code(0);
+    let flags: Vec<(String, bool)> = out.json()["on_duty"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["address"].as_str().unwrap().to_owned(),
+                d["report_waiting"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let expect = [
+        ("t1", true),
+        ("t2", false),
+        ("t3", false),
+        ("t4", false),
+        ("t5", true),
+    ];
+    assert_eq!(
+        flags,
+        expect.map(|(a, w)| (a.to_owned(), w)),
+        "{}",
+        out.stdout
     );
 }
