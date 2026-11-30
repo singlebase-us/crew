@@ -532,6 +532,38 @@ fn logged_calls(log: &Path) -> Vec<Vec<String>> {
 }
 
 #[test]
+fn shell_argv_is_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let cwd = dir.path().join("work");
+    let result = super::invoke::run_shell_with(
+        &fake_hc(),
+        "shell-2",
+        &cwd,
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    assert_eq!(result.address, "t9");
+    assert_eq!(result.name.as_deref(), Some("shell-2"));
+    let cwd = cwd.to_str().unwrap();
+    assert_eq!(
+        logged_calls(&log),
+        [[
+            "run",
+            "--bg",
+            "--json",
+            "--no-parent",
+            "--name",
+            "shell-2",
+            "--cwd",
+            cwd,
+            "--label",
+            "crew.shell=1"
+        ]]
+    );
+}
+
+#[test]
 fn kill_argv_is_exact() {
     let dir = tempfile::tempdir().unwrap();
     let log = log_path(&dir);

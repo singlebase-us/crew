@@ -23,7 +23,7 @@ use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
 use crate::{config, flow, hc, hc::instances, lint, staff, view, view::markdown};
-use body::{Req, TextBody, parse_body, query_param};
+use body::{Req, ShellBody, TextBody, parse_body, query_param};
 use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
 use reply::{APP_CSS, APP_JS, Reply, index_page, method_not_allowed, rejected, status_for};
 use serde_json::{Value, json};
@@ -312,6 +312,7 @@ impl Server {
                 Reply::json(&serde_json::to_value(findings).map_err(view::json_error)?)
             }
             (Get, "/api/instances") => Reply::json(&self.instances()?),
+            (Post, "/api/terminals") => self.open_shell(req),
             (Get, "/api/meta") => Reply::json(&self.meta()),
             // 设置页只读：`config::view` 负责把 env / headers 的值打码成键名（PLAN §4.6）。
             (Get, "/api/config") => Reply::json(
@@ -332,6 +333,7 @@ impl Server {
                         | "/api/staff"
                         | "/api/lint"
                         | "/api/instances"
+                        | "/api/terminals"
                         | "/api/meta"
                         | "/api/config"
                         | "/api/flow/graph"
@@ -353,6 +355,14 @@ impl Server {
     fn instances(&self) -> Result<Value> {
         let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
         instances::list(&mut labels)
+    }
+
+    /// `POST /api/terminals`：网页新开 shell（DESIGN 第 29 条）。写请求校验已在 `handle` 里过了；
+    /// 判断在 `crate::shell`。
+    fn open_shell(&self, req: &Req<'_>) -> Result<Reply> {
+        let body: ShellBody = parse_body(req.body)?;
+        let opened = crate::shell::open(self.project.root(), body.cwd.as_deref())?;
+        Ok(Reply::json(&serde_json::to_value(opened).map_err(view::json_error)?)?.status(201))
     }
 
     /// `/api/flow/graph`：与 `instances::list()` 相同的两次 `hc ls`（`--all` 的结果同时给

@@ -17,8 +17,8 @@ pub use connect::ConnectSpec;
 use connect::connect_with;
 use invoke::{
     find_program, get_terminal_with, list_all_terminals_with, list_crew_instances_with,
-    list_staff_instances_with, live_addresses_with, live_names_with, resolve_program, run_with,
-    set_labels_with,
+    list_shells_with, list_staff_instances_with, live_addresses_with, live_names_with,
+    resolve_program, run_shell_with, run_with, set_labels_with,
 };
 pub use labels::LabelCache;
 pub use read::Screen;
@@ -111,6 +111,36 @@ pub fn program_path() -> PathBuf {
         std::env::var_os("PATH").as_deref(),
         std::env::consts::EXE_SUFFIX,
     )
+}
+
+/// 网页新开 shell 的 label（PLAN §4.26 WB1）：只有这一个，不带 `crew=1` / `crew.staff`，所以不是员工。
+pub const SHELL_LABEL: &str = "crew.shell";
+
+/// 网页新开 shell 的 `hc` 参数（PLAN §4.26 WB1）。没有 `--` 和程序：hc 起这台机器的登录 shell；
+/// `--no-parent`：不挂在 `crew serve` 所在的终端下，不随它结束；label 只有 `crew.shell=1`。
+pub fn shell_args(name: &str, cwd: &Path) -> Vec<String> {
+    vec![
+        "run".to_owned(),
+        "--bg".to_owned(),
+        "--json".to_owned(),
+        "--no-parent".to_owned(),
+        "--name".to_owned(),
+        name.to_owned(),
+        "--cwd".to_owned(),
+        cwd.to_string_lossy().into_owned(),
+        "--label".to_owned(),
+        format!("{SHELL_LABEL}=1"),
+    ]
+}
+
+/// 按 [`shell_args`] 起一个 shell。是否允许、起在哪、叫什么由 `crate::shell` 决定。
+pub fn run_shell(name: &str, cwd: &Path) -> Result<RunResult> {
+    run_shell_with(&program(), name, cwd, &[])
+}
+
+/// 网页新开的 shell：`hc ls --json --label crew.shell=1`，去掉远端地址（那边是另一台机器的 crew）。
+pub fn list_shells() -> Result<Value> {
+    list_shells_with(&program(), &[])
 }
 
 /// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。

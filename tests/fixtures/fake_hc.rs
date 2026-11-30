@@ -3,12 +3,14 @@
 //! - argv 用 NUL 分隔追加到 `FAKE_HC_LOG`，每次调用后写分隔标记 `__CALL__`。
 //! - `FAKE_HC_EXIT` 非空时在 stderr 打一行后按它的值退出，用来测失败映射；同时设了
 //!   `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上失败；`FAKE_HC_EXIT_ON=label-clear` 时只在
-//!   带了 `key=`（删除）的 `label` 调用上失败。
+//!   带了 `key=`（删除）的 `label` 调用上失败；`FAKE_HC_EXIT_ON=ls-shell` 时只在
+//!   `ls --label crew.shell=1`（网页新开的 shell，PLAN §4.26 WB1）上失败。
 //! - `run` 输出 `FAKE_HC_RUN_REPLY`，没设时输出 `{"address":"t9","name":"<--name 的值>","state":"live"}`。
 //! - `ls` 输出 `FAKE_HC_LS_REPLY`（默认 `{"terminals":[]}`）；带 `--label` 且设置了
 //!   `FAKE_HC_LS_LABEL_REPLY` 时输出它，带 `--all` 且设置了 `FAKE_HC_LS_ALL_REPLY` 时输出它
 //!   （和真实 hc 一样：不带 `--all` 只列在线终端；`crew brief` 要分别查「带 crew=1 label 的实例」
-//!   和「在线终端集合」）。
+//!   和「在线终端集合」）。`--label crew.shell=1` 单独输出 `FAKE_HC_LS_SHELL_REPLY`（默认
+//!   `{"terminals":[]}`），不和员工实例的回复混在一起。
 //! - `get <addr>`（PLAN §4.15）：输出 `FAKE_HC_GET_DIR/<addr>.json` 的内容；没有这个文件时
 //!   在 stderr 打一行并 exit 1。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
@@ -62,6 +64,10 @@ fn main() {
     let clear_here = non_empty("FAKE_HC_EXIT_ON").is_some_and(|sub| sub == "label-clear")
         && args.first().map(String::as_str) == Some("label")
         && args.iter().skip(2).any(|a| a.ends_with('='));
+    let shells =
+        args.first().map(String::as_str) == Some("ls") && args.iter().any(|a| a == "crew.shell=1");
+    let clear_here =
+        clear_here || (shells && non_empty("FAKE_HC_EXIT_ON").is_some_and(|sub| sub == "ls-shell"));
     if let Some(code) = non_empty("FAKE_HC_EXIT").filter(|_| clear_here) {
         let code = code.to_string_lossy().into_owned();
         eprintln!("fake-hc: forced exit {code}");
@@ -85,6 +91,9 @@ fn main() {
                 .unwrap_or("");
             run_reply(name)
         }
+        Some("ls") if shells => non_empty("FAKE_HC_LS_SHELL_REPLY")
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "{\"terminals\":[]}".to_owned()),
         Some("ls") => {
             let all_flag = args.iter().any(|a| a == "--all");
             let all = non_empty("FAKE_HC_LS_ALL_REPLY").filter(|_| all_flag);

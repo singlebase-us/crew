@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod memory;
 pub mod report;
 pub mod serve;
+pub mod shell;
 pub mod staff;
 #[cfg(test)]
 mod testutil;

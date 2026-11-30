@@ -18,11 +18,16 @@ use std::collections::HashMap;
 pub fn list(labels: &mut LabelCache) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
-    Ok(with_staff(
-        with_tree(crew, all.as_ref()),
-        labels,
-        hc::get_terminal,
-    ))
+    let mut out = with_staff(with_tree(crew, all.as_ref()), labels, hc::get_terminal);
+    // 网页新开的 shell（PLAN §4.26 WB1）：读不到只让这一组是 null，其余照常。
+    let shells = hc::list_shells()
+        .ok()
+        .and_then(|v| v.get("terminals").cloned())
+        .unwrap_or(Value::Null);
+    if let Some(object) = out.as_object_mut() {
+        object.insert("shells".to_owned(), shells);
+    }
+    Ok(out)
 }
 
 /// 给没有终端名的终端补 `staff`（PLAN §4.8、DESIGN 第 24 条）。
@@ -120,7 +125,12 @@ pub fn stop(address: &str) -> Result<()> {
         ));
     }
     let crew = hc::list_crew_instances()?;
-    if !stoppable(&crew, address) {
+    // 先看员工实例与组头；不是再问一次网页新开的 shell（多数「退出」不必多一次 hc ls）。
+    let allowed = stoppable(&crew, None, address) || {
+        let shells = hc::list_shells()?;
+        stoppable(&crew, Some(&shells), address)
+    };
+    if !allowed {
         let all = hc::list_all_terminals()?;
         let known = terminals(&all)
             .iter()
@@ -133,9 +143,9 @@ pub fn stop(address: &str) -> Result<()> {
         }
         return Err(Error::refused(
             format!(
-                "terminal {address} is neither a staff instance nor the parent of one, so the page will not end it"
+                "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not end it"
             ),
-            "only the instances and group headers listed under On duty can be ended here; end other terminals with hc kill",
+            "only the instances, group headers and shells listed in the sidebar can be ended here; end other terminals with hc kill",
         ));
     }
     eprintln!("crew: ending terminal {address} (hc kill, requested from the page)");
@@ -143,13 +153,19 @@ pub fn stop(address: &str) -> Result<()> {
 }
 
 /// `address` 是不是左栏里的一行：本机 crew 实例，或本机 crew 实例的 `parent`。
-pub fn stoppable(crew: &Value, address: &str) -> bool {
-    terminals(crew)
-        .iter()
-        .filter(|t| !str_field(t, "address").is_some_and(hc::is_remote_address))
-        .any(|t| {
-            str_field(t, "address") == Some(address) || str_field(t, "parent") == Some(address)
-        })
+pub fn stoppable(crew: &Value, shells: Option<&Value>, address: &str) -> bool {
+    let local = |t: &&Value| !str_field(t, "address").is_some_and(hc::is_remote_address);
+    let staff_row = terminals(crew).iter().filter(local).any(|t| {
+        str_field(t, "address") == Some(address) || str_field(t, "parent") == Some(address)
+    });
+    // 网页新开的 shell 只认它自己，不认它的父终端（它本来就没有父终端）。
+    let shell_row = shells.is_some_and(|shells| {
+        terminals(shells)
+            .iter()
+            .filter(local)
+            .any(|t| str_field(t, "address") == Some(address))
+    });
+    staff_row || shell_row
 }
 
 fn terminals(value: &Value) -> &[Value] {
@@ -316,10 +332,10 @@ mod tests {
             t("wsl/t5", Some("t9")),
         ]);
         for listed in ["t1", "t2", "t3", "t4"] {
-            assert!(stoppable(&crew, listed), "{listed} 在左栏里");
+            assert!(stoppable(&crew, None, listed), "{listed} 在左栏里");
         }
         for unlisted in ["t9", "wsl/t5", "t7", "", "t"] {
-            assert!(!stoppable(&crew, unlisted), "{unlisted} 不在左栏里");
+            assert!(!stoppable(&crew, None, unlisted), "{unlisted} 不在左栏里");
         }
         let listed = with_tree(crew.clone(), None);
         let groups: Vec<&str> = listed["tree"]
@@ -329,6 +345,19 @@ mod tests {
             .filter_map(|g| g["parent"]["address"].as_str())
             .collect();
         assert_eq!(groups, ["t1"], "组头和左栏一致");
+    }
+
+    #[test]
+    fn stoppable_includes_local_shells() {
+        // t20 是网页新开的 shell；wsl/t21 是远端的 shell（另一台机器的 crew 管）；t30 是用户自己的终端。
+        let crew = ls(vec![t("t2", Some("t1"))]);
+        let shells = ls(vec![t("t20", None), t("wsl/t21", None)]);
+        assert!(stoppable(&crew, Some(&shells), "t20"));
+        assert!(!stoppable(&crew, None, "t20"), "没查 shell 时不认");
+        for not_listed in ["wsl/t21", "t30", ""] {
+            assert!(!stoppable(&crew, Some(&shells), not_listed), "{not_listed}");
+        }
+        assert!(stoppable(&crew, Some(&shells), "t1"), "组头照旧");
     }
 
     #[test]
