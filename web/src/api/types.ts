@@ -5,6 +5,8 @@
 
 export type AgentName = "pi" | "claude" | "codex";
 export type Scope = "global" | "project";
+/** 推理强度（profile.toml 的 `effort`）；`null` = 不传，用 agent 自己的默认。 */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 // ---- 员工（§4.6）----
 
@@ -23,6 +25,7 @@ export interface StaffDetail {
   title: string;
   agent: AgentName;
   model: string | null;
+  effort: Effort | null;
   reviews_to: string | null;
   scope: Scope;
   projects: string[];
@@ -41,6 +44,8 @@ export interface HireRequest {
   scope?: Scope;
   projects?: string[];
   model?: string | null;
+  /** 不传 = 用 agent 自己的默认。 */
+  effort?: Effort;
   reviews_to?: string | null;
   skills?: string[];
   mcp?: string[];
@@ -57,8 +62,11 @@ export interface Hired {
 
 /** `PUT /api/staff/<name>`（编辑 profile.toml）。 */
 export interface ProfileEdit {
+  agent: AgentName;
   title: string;
   model: string | null;
+  /** `null` = 删掉这一项，用 agent 自己的默认。 */
+  effort: Effort | null;
   scope: Scope;
   projects: string[];
   reviews_to: string | null;

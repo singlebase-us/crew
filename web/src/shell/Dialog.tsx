@@ -47,6 +47,8 @@ export interface ConfirmRequest {
   title: string;
   message: ReactNode;
   okLabel: string;
+  /** 取消按钮的文字；不给就是「取消」。 */
+  cancelLabel?: string;
   danger?: boolean;
 }
 
@@ -74,7 +76,7 @@ export function useConfirm(): [ReactNode, (request: ConfirmRequest) => Promise<b
       actions={
         <>
           <button type="button" className="btn" onClick={() => settle(false)}>
-            {t("Cancel")}
+            {pending.request.cancelLabel ?? t("Cancel")}
           </button>
           <button
             type="button"

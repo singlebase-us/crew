@@ -16,7 +16,7 @@ import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
-import { useDirty } from "./dirty";
+import { useDirty } from "./useDirty";
 import { FailureText } from "./Failure";
 import { registerDocSaver } from "./docSave";
 

@@ -9,17 +9,20 @@
 import { useEffect, useRef, useState } from "react";
 import { explain, type Explained, HttpError } from "../api/client";
 import { api } from "../api/endpoints";
-import type { StaffDetail } from "../api/types";
+import type { AgentName, StaffDetail } from "../api/types";
 import { useAsync } from "../hooks";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
 import { FailureText } from "../widgets/Failure";
-import { useDirty } from "../widgets/dirty";
-import { formFromDetail, profileEditBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
+import { useDirty } from "../widgets/useDirty";
+import { StaffForm } from "../widgets/StaffForm";
+import { formFromDetail, profileEditBody, type StaffFormValues } from "../widgets/staffFormValues";
 import { titleMissing } from "../widgets/staffTitle";
 
 export interface AdvancedTabProps {
   name: string;
+  /** agent 下拉框的选项（`meta.agents`）；员工当前的 agent 不在里面时也会补上。 */
+  agents: AgentName[];
   /** 员工名候选（reviews_to 的 datalist）。 */
   staffNames: string[];
   /** 保存成功或重新载入后：刷新员工、lint 与详情。 */
@@ -28,7 +31,7 @@ export interface AdvancedTabProps {
   active: boolean;
 }
 
-export function AdvancedTab({ name, staffNames, onChanged, active }: AdvancedTabProps) {
+export function AdvancedTab({ name, agents, staffNames, onChanged, active }: AdvancedTabProps) {
   const t = useT();
   const lang = useLang();
   const notify = useToast();
@@ -124,15 +127,12 @@ export function AdvancedTab({ name, staffNames, onChanged, active }: AdvancedTab
       ) : (
         <>
           <p className="muted">
-            {t(
-              "agent = {agent} (cannot be changed). Saving rewrites the whole profile.toml; comments written by hand are not kept.",
-              { agent: data.agent },
-            )}
+            {t("Saving rewrites the whole profile.toml; comments written by hand are not kept.")}
           </p>
           {values === null ? null : (
             <StaffForm
               hire={false}
-              agents={[data.agent]}
+              agents={agents.includes(data.agent) ? agents : [data.agent, ...agents]}
               names={staffNames}
               projectRoot={null}
               value={values}

@@ -24,6 +24,7 @@ import { TerminalView } from "./term/TerminalView";
 import { shownInstance, spokenName } from "./naming";
 import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
+import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
 import { useTheme } from "./shell/theme";
 import { StaffPage, type Tab } from "./pages/StaffPage";
@@ -445,6 +446,8 @@ export function App() {
           onClose={() => setLintOpen(false)}
         />
       ) : null}
+      {/* 放在最后：从删除弹层里再问「放弃修改吗」时，确认框叠在删除弹层上面。 */}
+      <DiscardConfirmHost />
     </ToastContext.Provider>
   );
 }
