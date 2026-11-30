@@ -290,6 +290,7 @@ impl Server {
         if let Some((address, sub)) = term::split(req.path) {
             return match (&req.method, sub) {
                 (Get, term::Sub::Screen) => self.terminal_screen(address),
+                (Post, term::Sub::Kill) => self.terminal_kill(address),
                 (Get, term::Sub::Stream) => Err(Error::invalid(
                     "the terminal stream must be opened as a WebSocket",
                     "the terminal page connects with `Upgrade: websocket`; nothing else is served at this path",

@@ -244,9 +244,10 @@ fn initial_size_needs_both_numbers_in_range() {
 }
 
 #[test]
-fn split_accepts_both_sub_paths() {
+fn split_accepts_every_sub_path() {
     assert_eq!(split("/api/terminals/t1/screen"), Some(("t1", Sub::Screen)));
     assert_eq!(split("/api/terminals/t1/ws"), Some(("t1", Sub::Stream)));
+    assert_eq!(split("/api/terminals/t1/kill"), Some(("t1", Sub::Kill)));
 }
 
 #[test]
