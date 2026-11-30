@@ -2,7 +2,7 @@
 //
 // 语言检测、回退、复数、占位符都用 web/src/i18n/core.ts 的同一套；core.ts 不引词典，
 // 所以 desktop/ui 的产物里不会混进网页文案。这里只换词典：选择页与托盘共用 zh-CN.ts，
-// 托盘三项经外壳的 set_tray_texts 交给 Rust（见 `trayTable`）。
+// 托盘两项经外壳的 set_tray_texts 交给 Rust（见 `trayTable`）。
 // 不套 React context：这页只有一个组件，语言在挂载前定好，由 main.tsx 传进 App。
 
 import { Fragment, createElement } from "react";
@@ -35,28 +35,28 @@ export function chooserLang(uiLang: string | null, languages: readonly string[])
   return detect({ languages });
 }
 
-/** 托盘一种语言的三项（与 `desktop/src/tray.rs` 的 `TrayTexts` 同形）。 */
+/**
+ * 托盘一种语言的两项（与 `desktop/src/tray.rs` 的 `TrayTexts` 同形）。
+ * 运行位置在网页的设置页里切换，托盘不再有这一项（PLAN §4.12）。
+ */
 export interface TrayEntry {
   open: string;
-  choose: string;
   quit: string;
 }
 
-/** 托盘的三句英文原句；外壳自带的英文缺省与它们一致。 */
+/** 托盘的两句英文原句；外壳自带的英文缺省与它们一致。 */
 export const TRAY_OPEN = "Open window";
-export const TRAY_CHOOSE = "Switch location";
 export const TRAY_QUIT = "Quit";
 
 /**
- * 交给外壳的托盘译文表：英文总有；中文只在词典三项都有时才放，不回退成英文——
+ * 交给外壳的托盘译文表：英文总有；中文只在词典两项都有时才放，不回退成英文——
  * 半中半英的托盘不如整份英文。没有的语言外壳用内置英文。
  */
 export function trayTable(dict: ZhDict = ZH_CN): Record<string, TrayEntry> {
-  const table: Record<string, TrayEntry> = { en: { open: TRAY_OPEN, choose: TRAY_CHOOSE, quit: TRAY_QUIT } };
+  const table: Record<string, TrayEntry> = { en: { open: TRAY_OPEN, quit: TRAY_QUIT } };
   const open = dict[TRAY_OPEN];
-  const choose = dict[TRAY_CHOOSE];
   const quit = dict[TRAY_QUIT];
-  if (open !== undefined && choose !== undefined && quit !== undefined) table["zh-CN"] = { open, choose, quit };
+  if (open !== undefined && quit !== undefined) table["zh-CN"] = { open, quit };
   return table;
 }
 

@@ -56,17 +56,16 @@ export interface StateView {
 }
 
 /**
- * 打开时只显示进度、不显示表单的情形：外壳正按保存的选择启动。托盘「切换运行位置」
+ * 打开时只显示进度、不显示表单的情形：外壳正按保存的选择启动。网页设置里「切换运行位置」
  * 打开的页面带 `?choose`，总是给表单。`search` 是 `window.location.search`。
  */
 export function startingShown(state: StateView, search: string): Location | null {
   return new URLSearchParams(search).has("choose") ? null : state.starting;
 }
 
-/** 托盘三项在一种语言下的文字（`tray::TrayTexts`）。 */
+/** 托盘两项在一种语言下的文字（`tray::TrayTexts`）。 */
 export interface TrayTexts {
   open: string;
-  choose: string;
   quit: string;
 }
 
