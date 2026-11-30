@@ -1,4 +1,4 @@
-// 终端设置的纯函数：cookie 读坏了不能炸、每项单独校验、缩放到边上就停、热键只认那几个组合。
+// 终端设置的纯函数：cookie 读坏了不能炸、每项单独校验、缩放到边上就停（热键本身在 keys/bindings.test.ts）。
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,10 +8,7 @@ import {
   parseSettings,
   sanitize,
   serializeSettings,
-  type KeyLike,
-  wheelZoom,
   xtermCursorStyle,
-  zoomAction,
   zoomed,
 } from "./settings.ts";
 
@@ -68,42 +65,6 @@ test("zoom steps by 1 and stops at the limits; reset goes back to the set size",
   assert.equal(effectiveFontSize(zoomed(s, "reset")), 99);
   const small = { ...DEFAULT_SETTINGS, fontSize: 6 };
   assert.equal(zoomed(small, "out"), small);
-});
-
-function key(over: Partial<KeyLike>): KeyLike {
-  return { key: "", code: "", ctrlKey: false, metaKey: false, altKey: false, ...over };
-}
-
-test("zoomAction knows Ctrl (Cmd on macOS) with = + - 0 and the keypad", () => {
-  assert.equal(zoomAction(key({ ctrlKey: true, key: "=", code: "Equal" }), false), "in");
-  assert.equal(zoomAction(key({ ctrlKey: true, key: "+", code: "Equal" }), false), "in");
-  assert.equal(zoomAction(key({ ctrlKey: true, key: "+", code: "NumpadAdd" }), false), "in");
-  assert.equal(zoomAction(key({ ctrlKey: true, key: "-", code: "Minus" }), false), "out");
-  assert.equal(zoomAction(key({ ctrlKey: true, key: "-", code: "NumpadSubtract" }), false), "out");
-  assert.equal(zoomAction(key({ ctrlKey: true, key: "0", code: "Digit0" }), false), "reset");
-  assert.equal(zoomAction(key({ metaKey: true, key: "=", code: "Equal" }), true), "in");
-});
-
-test("zoomAction ignores everything else", () => {
-  for (const [event, mac] of [
-    [key({ key: "=", code: "Equal" }), false],
-    [key({ ctrlKey: true, altKey: true, key: "=", code: "Equal" }), false],
-    [key({ metaKey: true, key: "=", code: "Equal" }), false],
-    [key({ ctrlKey: true, key: "=", code: "Equal" }), true],
-    [key({ ctrlKey: true, key: "c", code: "KeyC" }), false],
-    [key({ ctrlKey: true, key: "1", code: "Digit1" }), false],
-  ] as const) {
-    assert.equal(zoomAction(event, mac), null, JSON.stringify(event));
-  }
-});
-
-test("wheelZoom makes one step per notch and carries trackpad remainders", () => {
-  assert.deepEqual(wheelZoom(0, -100, 0), { carry: 0, steps: 1 });
-  assert.deepEqual(wheelZoom(0, 100, 0), { carry: 0, steps: -1 });
-  assert.deepEqual(wheelZoom(0, -30, 0), { carry: 30, steps: 0 });
-  assert.deepEqual(wheelZoom(90, -30, 0), { carry: 20, steps: 1 });
-  assert.deepEqual(wheelZoom(0, -3, 1), { carry: 20, steps: 1 });
-  assert.deepEqual(wheelZoom(50, 5, 2), { carry: 0, steps: -1 });
 });
 
 test("xtermCursorStyle maps VS Code's line to xterm's bar", () => {

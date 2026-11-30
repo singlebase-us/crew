@@ -103,6 +103,9 @@ header .dot { color: var(--accent); }
 
 /* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。 */
 main { overflow: auto; display: flex; flex-direction: column; }
+/* 工作区的包装（PLAN §4.26）：WK1 只有一个标签页、一个面板，包装不参与排版，页面照旧是 main 的直接
+   内容（滚动、撑满都不变）；只给验证留句柄。分屏随 WK2 在这里换成真正的布局。 */
+.sheet, .pane { display: contents; }
 .empty { padding: 28px; }
 .head { padding: 20px 28px 0; }
 .head h1 { margin: 0; font-size: 20px; font-weight: 600; }
