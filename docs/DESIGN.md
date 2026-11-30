@@ -62,8 +62,12 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - **拒绝的情形**（什么都不删；exit 1 + hint，hc 查询失败是 exit 3 + hint）：还有在岗实例（先让它下岗）；hc 查询失败（判断不了是否在岗，exit 3）；员工目录是符号链接或 junction；它是最后一个 `role = "commander"` 的员工（Commander 可以删，但至少留一个，以后会有多个 Commander）；其他员工的 `reviews_to` 指向它（删了 `crew lint` 会报错）。
     - **只删员工目录**：路径先取绝对路径并核对它的上级就是 `<CREW_HOME>/staff/`。先把目录整体改名进 `<CREW_HOME>/cache/deleting/` 再删：改名是原子的，删到一半失败（例如 Windows 上有文件被占用）也不会在 `staff/` 下留半个员工，残余只在可随时清掉的缓存区。员工目录以外，只按其他写操作的做法刷新 Commander 预渲染提示（删掉该员工在 `cache/` 下的那份）。
     - **旧的归档目录**：已有的 `<CREW_HOME>/archive/` 是旧数据，crew 不读、不删、不迁移，`crew lint` 不报错不提示（同第 23 条交接的旧数据）。
+27. **推理强度是员工的一等字段 `effort`，统一五档。**（2026-11-30 用户决定：「推理强度怎么表示？」选「统一档位 effort」；「设置在哪」选员工页的设置与招聘对话框）`profile.toml` 可选写 `effort = "low" | "medium" | "high" | "xhigh" | "max"`，缺省不传、用 agent 自己的默认；适配层按 agent 翻成 pi `--thinking`、claude `--effort`、codex `-c model_reasoning_effort`（见「启动适配」）。
+    - **档位核对**（2026-11-30，本机）：pi 1.6 接受 off..max，claude 2.1 接受 low..max，codex-cli 0.169 内置模型目录里 11/12 个模型支持 low..max（gpt-5.5 只到 xhigh）。三家都接受五档，所以 crew 不按 agent 拒绝档位；某个模型不支持时由 agent 自己报错（Commander 2026-11-30 同意 codex 五档全放行）。以后某家不支持某档时，在 `src/agent/` 加按 agent 的拒绝。
+    - **一处定档**：`args` 里写 pi `--thinking`、claude `--effort`、codex `model_reasoning_effort` 按「适配层控制的参数」拒绝（`crew lint` 报、`crew run` 拒绝、网页招聘与改档案拒绝写入），hint 指向 `effort`；pi 的 `model = "<模型>:<thinking>"` 后缀与 `effort` 同时出现也拒绝。
+    - **网页能改 agent**：员工页的设置可以改 `agent` 与 `effort`（取代原来「agent 不可改，换 agent 走招聘」）；换 agent 后 skills、args、model 与 effort 的组合按新 agent 重新校验（codex 发现不了的 skill 拒绝，与 `crew run` 同一条），不成立就什么都不写。
 
-### 第 1、3、8、12–26 条的验证方式
+### 第 1、3、8、12–27 条的验证方式
 
 | 决定 | 验证 |
 |---|---|
@@ -86,6 +90,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 23 不做交接 | PLAN §4.22 各提交的验收：`git grep -nIiE 'handoff\|交接' -- src prompts web/src pi-extension` 无输出；`tests/` 里只剩 `cli_lint::residual_handoffs_dir_is_ignored`；`crew --help` 没有 `handoff`；`mcp::tests::tools_list_has_mem_get` 断言 9 个工具；`cli_accept::accept_pass_labels_without_kill`（报告没有 `## 交接` 也能验收，什么文件都不写）；`prompt::tests::section_order_fixed` 只有规程 → 档案 → 记忆 |
 | 24 名字分层，title 必填 | `crew brief`：`brief::tests::render_lists_paths_under_each_instance`（整行：title 在前、地址在行尾）、`tests/cli_brief.rs` 的 `brief_json_shape`（`--json` 含 `title`）；title 必填：`tests/cli_hire.rs` 的 `missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`，`tests/cli_lint.rs` 的 `reports_empty_title`，`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`；网页：`web/src/naming.test.ts`、`web/src/flow/label.test.ts`（节点文字不含地址）、`web/src/widgets/staffTitle.test.ts`（`make web-test`） |
 | 25 网页只给桌面外壳用 | 浏览器开关：`tests/cli_serve.rs` 的 `serve_without_flags_does_not_open_a_browser`（默认不调用打开器，stdout 一行地址）、`serve_open_spawns_the_opener_with_the_url`（`--open` 时打开器的完整 argv）、`serve_open_with_no_open_is_a_usage_error`（exit 2）、`serve_help_lists_open_and_no_open`（`--no-open` 仍在，外壳的探测不变）；安全措施照第 13、19 条验证，不因本条放宽 |
+| 27 推理强度 `effort` | PLAN §4.25 验收：适配完整 argv `agent::tests::effort_maps_to_each_agent_flag`；冲突 `agent::tests::effort_conflict_only_for_pi_model_suffix`、`agent::tests::effort_args_hint_points_to_effort_field`；lint / run 拒绝 `cli_lint::reports_effort_args_and_model_suffix_conflict`、`cli_run::effort_args_refused_no_hc_call`、`cli_run::effort_conflict_refused_no_hc_call`；网页改 agent 与 effort `serve_write::profile_edit_changes_agent_and_effort`、`serve_write::profile_edit_effort_conflicts_refused` |
 | 26 删除员工是真删除 | PLAN §4.24 验收：`tests/cli_delete.rs`（成功、在岗拒绝、最后一个 commander 拒绝（含 profile 的 name 与目录名不符）、符号链接拒绝、两个 commander 删其一、确认名不符、越界名字、`--json`）、`tests/serve_write.rs` 的 `delete_*`；`git grep -nIi 'archive' -- src web/src` 无输出 |
 
 ## 目录
@@ -115,6 +120,7 @@ name = "fe-dev"
 title = "前端工程师"
 agent = "pi"                      # 必填：pi | claude | codex
 model = "magpie/group/ds-group"   # 可选，交给适配层翻译成对应 agent 的参数
+effort = "high"                   # 可选：推理强度 low | medium | high | xhigh | max；缺省用 agent 自己的默认（第 27 条）
 reviews_to = "senior-be"          # 可选：评审线，不是指挥线
 scope = "project"                 # global | project
 projects = [                      # scope = "project" 时必填；某一级写 * 匹配任意目录名
@@ -156,6 +162,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | 能力 | pi | claude | codex |
 |---|---|---|---|
 | 档案 + 记忆进系统提示 | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt <提示文件路径>` | `--append-system-prompt <文本>`；原生 Windows：`--append-system-prompt-file <提示文件路径>` | `-c developer_instructions=<文本>`（原生 Windows 上整条命令行超预算时拒绝上岗） |
+| 推理强度 `effort`（第 27 条） | `--thinking <档位>` | `--effort <档位>` | `-c model_reasoning_effort="<档位>"` |
 | 固定 skill（追加） | 每个 `--skill <dir>` | `--plugin-dir <插件目录>` | 不传参数；只允许 codex 本来就扫描的目录里的 skill |
 | 运行中改提示 / 工具 | pi 扩展 | 不支持 | 不支持 |
 | 记忆工具 | `crew mcp`，经扩展里的 `pi.registerMcpServer` 按会话注册（第 22 条；实现前仍是 CLI `crew mem`，QUESTIONS Q11 方案 C） | `crew mcp`（员工会话里 CLI 只读，第 22 条） | `crew mcp`（员工会话里 CLI 只读，第 22 条） |
