@@ -6,7 +6,7 @@
 import { type ReactNode, useCallback, useState } from "react";
 import type { Deferred } from "../api/client";
 import type { Instances, LintFinding, StaffSummary } from "../api/types";
-import { ContextMenu, type MenuRequest } from "./ContextMenu";
+import { ContextMenu, type MenuRequest } from "../widgets/ContextMenu";
 import { InstancesPane } from "./Instances";
 import { StaffList } from "./StaffList";
 import { useInstOrder, type StaffMove } from "./useRowOrder";

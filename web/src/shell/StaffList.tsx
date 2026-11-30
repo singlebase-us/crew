@@ -9,7 +9,7 @@ import { type KeyboardEvent } from "react";
 import type { LintFinding, StaffSummary } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
 import { useCollapsed } from "./collapse";
-import { type MenuRequest } from "./ContextMenu";
+import { type MenuRequest } from "../widgets/ContextMenu";
 import { arrange } from "./rowOrder";
 import { useToast } from "./Toast";
 import { useRowDrag } from "./useRowDrag";

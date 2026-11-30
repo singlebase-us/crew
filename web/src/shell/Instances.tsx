@@ -17,7 +17,7 @@ import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
-import { type MenuRequest } from "./ContextMenu";
+import { type MenuRequest } from "../widgets/ContextMenu";
 import { statusIconOf } from "./instStatus";
 import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";

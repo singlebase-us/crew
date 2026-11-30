@@ -65,7 +65,6 @@ const TRANSITIVE: readonly string[] = ["workspace/model", "workspace/registry", 
 const EXCEPTIONS: Readonly<Record<string, string>> = {
   "widgets -> pages": "widgets/docSave.ts 用 pages/StaffPage 的 Tab 类型给全局保存登记（PLAN §4.14 的分工之前就有）",
   "widgets -> shell": "widgets/DocPane.tsx 用 shell 的 Dialog 与 Toast；shell 又用 widgets 的 Failure、dirty",
-  "rowActions.ts -> shell": "rowActions.ts 组装右键菜单项，用 shell/ContextMenu 的类型；shell/Instances 又调 rowActions",
 };
 
 interface Source {

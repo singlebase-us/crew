@@ -6,7 +6,7 @@
 // 结束终端不弹确认（用户 2026-11-30 12:34：直接退出就好），但 hc 默认 `die_with_parent`，结束父
 // 终端会连带结束下级——「退出后要不要离开终端页」得按整棵子树判断，这里也算出来。
 
-import type { MenuItem } from "./shell/ContextMenu";
+import type { MenuItem } from "./widgets/ContextMenu";
 
 export interface RowTarget {
   /** 认得出的员工名；`null` 表示认不出（例如 Commander 的上级终端）。 */
