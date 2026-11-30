@@ -4,6 +4,9 @@
 //! 默认只列调用者终端派出去的实例（hc 终端的 `parent` 字段）：`parent` 是另一个还在线的终端
 //! （别的 Commander）时不列；`parent` 为空（`hc connect` 派的、手开的）或 parent 终端已不在线的
 //! 实例是孤儿，照列——Commander 会话轮换、重启之后新会话靠这一条接手这些员工。`--all` 列全部。
+//! 两种例外：调用者自己的终端不列（前台 `crew run` 把用户的终端标成员工，那一行就是调用者本身）；
+//! 带 `crew.interactive=1` 的实例（前台 `crew run`）不是孤儿——它没有派活终端，谁也不用接手，
+//! 行尾标 `[interactive]` 而不是 `[orphan]`（PLAN §3.4、§4.20）。
 //! 不读任何任务工具；任务和报告路径取 `crew run` 打的 `crew.task` / `crew.report` label。
 //! 只列当前数据目录的员工（[`TerminalInfo::belongs_to`]）：临时 `CREW_HOME` 下看不到真实在岗的实例。
 //! 名字分层（DESIGN 第 24 条）：title 从员工的 profile 取，人读输出以它开头，hc 地址放在行尾。
@@ -39,7 +42,10 @@ pub struct OnDuty {
     pub report: Option<String>,
     pub branch: Option<String>,
     /// 派活终端未知：`parent` 为空，或 parent 终端已经不在线（旧的 Commander 会话结束了）。
+    /// 前台会话（`crew.interactive=1`）不是孤儿，这个字段为 `false`。
     pub orphan: bool,
+    /// 前台交互的会话（用户在 hc 终端里手跑 `crew run`）：没有派活终端，也不该被接手。
+    pub interactive: bool,
     /// 报告文件在、比 `crew.accepted_at` 新（或没验收过），实例已 done / idle：该读报告验收了，
     /// 哪怕回报消息没到（PLAN §4.20）。
     pub report_waiting: bool,
@@ -51,7 +57,7 @@ pub struct Brief {
     pub on_duty: Vec<OnDuty>,
     /// 调用者终端；`--all`（或不在任何 hc 终端里）时为 `null`。
     pub dispatched_by: Option<String>,
-    /// 因派活关系被滤掉的实例数；`--all` 时为 0。人读输出用它提醒「还有 N 个别人的」。
+    /// 因派活关系被滤掉的实例数（含调用者自己的终端）；`--all` 时为 0。人读输出用它提醒「还有 N 个别人的」。
     pub hidden: usize,
 }
 
@@ -196,19 +202,33 @@ pub fn assemble(
             if hc::is_remote_address(address) {
                 return None;
             }
+            // 调用者自己的终端：前台 `crew run` 把它标成了员工，列出来等于把调用者自己当在岗实例，
+            // 更容易误导接管。`--all` 时不跳（调用者为 `None`），`hidden` 里照样计数。
+            if caller == Some(address) {
+                hidden += 1;
+                return None;
+            }
             let info = get(address);
             if info.as_ref().is_some_and(|i| !belongs(i)) {
                 return None;
             }
             let parent = str_field(t, "parent");
-            let orphan = match (caller, parent) {
-                (None, _) => false,
-                (Some(caller), Some(parent)) if parent == caller => false,
-                (Some(_), Some(parent)) if live.iter().any(|a| a == parent) => {
-                    hidden += 1;
-                    return None;
+            let interactive = info
+                .as_ref()
+                .and_then(|i| i.label("crew.interactive"))
+                .is_some_and(|v| v == "1");
+            let orphan = if interactive {
+                false
+            } else {
+                match (caller, parent) {
+                    (None, _) => false,
+                    (Some(caller), Some(parent)) if parent == caller => false,
+                    (Some(_), Some(parent)) if live.iter().any(|a| a == parent) => {
+                        hidden += 1;
+                        return None;
+                    }
+                    (Some(_), _) => true,
                 }
-                (Some(_), _) => true,
             };
             let label = |key: &str| {
                 info.as_ref()
@@ -237,6 +257,7 @@ pub fn assemble(
                 report: label("crew.report"),
                 branch: label("crew.branch"),
                 orphan,
+                interactive,
                 report_waiting: false,
             })
         })
@@ -258,7 +279,8 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 impl Brief {
     /// 人读文本：首行人数与过滤说明，每个实例一行概要，下面缩进列分支、任务、报告（有才列）。
     /// 概要行以给人看的名字开头（`<title> · <员工名> (<实例名>)`，没有 title 时只有员工名），
-    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、待验收的 `[report waiting]` 在它前面），
+    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、前台会话的 `[interactive]`、待验收的
+    /// `[report waiting]` 依次在它前面），
     /// `hc send`、`crew accept` 从那里取。
     pub fn render(&self) -> String {
         let shown = self.on_duty.len();
@@ -279,9 +301,11 @@ impl Brief {
                 Some(title) => format!("{title} · {staff} ({instance})"),
                 None => format!("{staff} ({instance})"),
             };
-            // 两个标记都放在同一列，`[orphan]` 在前；都没有时留空，地址仍然从同一列开始。
+            // 标记都放在同一列，依次是 `[orphan]`、`[interactive]`、`[report waiting]`；都没有时留空，
+            // 地址仍然从同一列开始。
             let mark = [
                 d.orphan.then_some("[orphan]"),
+                d.interactive.then_some("[interactive]"),
                 d.report_waiting.then_some("[report waiting]"),
             ]
             .into_iter()
@@ -316,241 +340,4 @@ impl Brief {
 mod report_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn info(address: &str, labels: Value, argv: &[&str]) -> TerminalInfo {
-        serde_json::from_value(json!({
-            "address": address,
-            "argv": argv,
-            "cwd": "/from/get",
-            "labels": labels,
-        }))
-        .unwrap()
-    }
-
-    fn unlabeled(address: &str) -> Option<TerminalInfo> {
-        Some(info(address, json!(null), &[]))
-    }
-
-    #[test]
-    fn labels_come_from_get_and_remote_terminals_are_dropped() {
-        let listed = json!({"terminals": [
-            {"address": "t1", "name": "fe-dev-crew", "status": "working", "cwd": "/w/fe"},
-            {"address": "wsl/t2", "name": "far", "status": "idle"},
-            {"address": "t3", "name": "be-dev-crew", "status": "idle", "parent": "t9"},
-        ]});
-        let brief = assemble(
-            &listed,
-            |addr| match addr {
-                "t1" => Some(info(
-                    "t1",
-                    json!({"crew": "1", "crew.staff": "fe-dev", "crew.task": "/r/task.md",
-                       "crew.report": "/r/report.md", "crew.branch": "feat-x"}),
-                    &[],
-                )),
-                "t3" => Some(info(
-                    "t3",
-                    json!(null),
-                    &["/usr/bin/env", "CREW_STAFF=be-dev"],
-                )),
-                other => panic!("unexpected hc get {other}"),
-            },
-            |_| true,
-            |staff| (staff == "fe-dev").then(|| "前端工程师".to_owned()),
-            None,
-            &[],
-        );
-        assert_eq!(
-            brief,
-            Brief {
-                on_duty: vec![
-                    OnDuty {
-                        address: "t1".into(),
-                        instance: Some("fe-dev-crew".into()),
-                        staff: Some("fe-dev".into()),
-                        title: Some("前端工程师".into()),
-                        status: Some("working".into()),
-                        cwd: Some("/w/fe".into()),
-                        task: Some("/r/task.md".into()),
-                        report: Some("/r/report.md".into()),
-                        branch: Some("feat-x".into()),
-                        orphan: false,
-                        report_waiting: false,
-                    },
-                    OnDuty {
-                        address: "t3".into(),
-                        instance: Some("be-dev-crew".into()),
-                        staff: Some("be-dev".into()),
-                        title: None,
-                        status: Some("idle".into()),
-                        cwd: Some("/from/get".into()),
-                        task: None,
-                        report: None,
-                        branch: None,
-                        orphan: false,
-                        report_waiting: false,
-                    },
-                ],
-                dispatched_by: None,
-                hidden: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn failed_get_keeps_the_row_without_labels() {
-        let listed = json!({"terminals": [{"address": "t1", "name": "x-crew", "status": "done"}]});
-        // 没有员工名就不查 title：查了也对不上人。
-        let brief = assemble(
-            &listed,
-            |_| None,
-            |_| false,
-            |staff| panic!("unexpected title lookup for {staff}"),
-            None,
-            &[],
-        );
-        assert_eq!(brief.on_duty.len(), 1);
-        assert_eq!(brief.on_duty[0].staff, None);
-        assert_eq!(brief.on_duty[0].title, None);
-        assert_eq!(brief.on_duty[0].task, None);
-    }
-
-    #[test]
-    fn terminals_of_another_crew_home_are_dropped() {
-        let listed = json!({"terminals": [
-            {"address": "t1", "name": "mine", "status": "idle"},
-            {"address": "t2", "name": "theirs", "status": "idle", "parent": "t20"},
-            {"address": "t3", "name": "theirs-too", "status": "idle", "parent": "t20"},
-        ]});
-        let brief = assemble(
-            &listed,
-            |addr| Some(info(addr, json!({"crew.staff": addr}), &[])),
-            |i| i.address == "t1",
-            |_| None,
-            Some("t20"),
-            &["t20".to_owned(), "t2".to_owned()],
-        );
-        let kept: Vec<&str> = brief.on_duty.iter().map(|d| d.address.as_str()).collect();
-        assert_eq!(kept, ["t1"]);
-        // 别的数据目录的实例不算「被滤掉的我方实例」。
-        assert_eq!(brief.hidden, 0);
-    }
-
-    #[test]
-    fn own_dispatch_is_listed_others_hidden_and_orphans_marked() {
-        let listed = json!({"terminals": [
-            {"address": "t1", "parent": "t20"},
-            {"address": "t2", "parent": "t21"},
-            {"address": "t3", "parent": "t8"},
-            {"address": "t4"},
-        ]});
-        let brief = assemble(
-            &listed,
-            unlabeled,
-            |_| true,
-            |_| None,
-            Some("t20"),
-            &["t20".to_owned(), "t21".to_owned()],
-        );
-        let rows: Vec<(&str, bool)> = brief
-            .on_duty
-            .iter()
-            .map(|d| (d.address.as_str(), d.orphan))
-            .collect();
-        // t2 的 parent t21 是另一个还在线的 Commander：不列。t3 的 parent t8 已结束、t4 没有 parent：
-        // 都是孤儿，照列，好让轮换后的新会话接手。
-        assert_eq!(rows, [("t1", false), ("t3", true), ("t4", true)]);
-        assert_eq!(brief.dispatched_by.as_deref(), Some("t20"));
-        assert_eq!(brief.hidden, 1);
-    }
-
-    #[test]
-    fn all_lists_every_instance() {
-        let listed = json!({"terminals": [
-            {"address": "t1", "parent": "t20"},
-            {"address": "t2", "parent": "t21"},
-        ]});
-        let brief = assemble(
-            &listed,
-            unlabeled,
-            |_| true,
-            |_| None,
-            None,
-            &["t20".to_owned(), "t21".to_owned()],
-        );
-        assert_eq!(brief.on_duty.len(), 2);
-        assert!(brief.on_duty.iter().all(|d| !d.orphan));
-        assert_eq!(brief.dispatched_by, None);
-        assert_eq!(brief.hidden, 0);
-    }
-
-    #[test]
-    fn render_lists_paths_under_each_instance() {
-        let brief = Brief {
-            on_duty: vec![
-                OnDuty {
-                    address: "t1".into(),
-                    instance: Some("fe-dev-crew".into()),
-                    staff: Some("fe-dev".into()),
-                    title: Some("前端工程师".into()),
-                    status: Some("working".into()),
-                    cwd: Some("/w/fe".into()),
-                    task: Some("/r/task.md".into()),
-                    report: Some("/r/report.md".into()),
-                    branch: None,
-                    orphan: false,
-                    report_waiting: false,
-                },
-                OnDuty {
-                    address: "t2".into(),
-                    instance: Some("be-dev-crew".into()),
-                    staff: Some("be-dev".into()),
-                    title: None,
-                    status: Some("idle".into()),
-                    cwd: Some("/w/be".into()),
-                    task: None,
-                    report: None,
-                    branch: None,
-                    orphan: true,
-                    report_waiting: false,
-                },
-                OnDuty {
-                    address: "t3".into(),
-                    instance: None,
-                    staff: None,
-                    title: None,
-                    status: None,
-                    cwd: None,
-                    task: None,
-                    report: None,
-                    branch: None,
-                    orphan: true,
-                    report_waiting: false,
-                },
-            ],
-            dispatched_by: Some("t20".into()),
-            hidden: 1,
-        };
-        assert_eq!(
-            brief.render(),
-            "on duty: 3 (dispatched by t20; --all shows 4)\n\
-             前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe            t1\n    \
-             task   /r/task.md\n    \
-             report /r/report.md\n\
-             be-dev (be-dev-crew)               idle     /w/be  [orphan]  t2\n\
-             ? (?)                              ?               [orphan]  t3\n"
-        );
-    }
-
-    #[test]
-    fn render_says_when_nothing_is_filtered() {
-        let brief = Brief {
-            on_duty: Vec::new(),
-            dispatched_by: None,
-            hidden: 0,
-        };
-        assert_eq!(brief.render(), "on duty: 0 (all instances)\n");
-    }
-}
+mod tests;

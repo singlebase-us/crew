@@ -58,6 +58,10 @@ pub const REVIVE_MESSAGE: &str = "机器或 WSL 重启后恢复上岗（crew rev
 /// hc label：预设或接回的会话 ID（PLAN §4.15）。
 pub const SESSION_LABEL: &str = "crew.session";
 
+/// hc label：前台交互用的终端（PLAN §3.4、§4.20）。这种会话没有派活终端，`crew brief` 靠它
+/// 不把会话当孤儿，也不把它算成「自己派出去的」实例。
+pub const INTERACTIVE_LABEL: &str = "crew.interactive";
+
 /// 上岗方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -612,9 +616,10 @@ pub fn plan(
     let terminal = (interactive && !req.dry_run)
         .then(|| env.hc_terminal_id.clone())
         .flatten()
-        .map(|address| TerminalClaim {
-            address,
-            labels: labels.clone(),
+        .map(|address| {
+            let mut labels = labels.clone();
+            labels.push((INTERACTIVE_LABEL.to_owned(), "1".to_owned()));
+            TerminalClaim { address, labels }
         });
     let dispatch = (!interactive).then(|| Dispatch {
         name: instance.clone(),

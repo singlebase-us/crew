@@ -888,18 +888,24 @@ fn label_call(pairs: &[String]) -> Vec<String> {
     argv
 }
 
-/// 启动前打在当前终端上的 label：和派活给新终端时同一套（PLAN §3.4）。
+/// 启动前打在当前终端上的 label：派活给新终端的那一套，再加 `crew.interactive=1`（PLAN §3.4、§4.20）。
 fn label_set_call(sb: &Sandbox) -> Vec<String> {
     label_call(&[
         "crew=1".into(),
         "crew.staff=fe-dev".into(),
         format!("crew.project={}", project_key(sb.repo())),
+        "crew.interactive=1".into(),
     ])
 }
 
 /// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。
 fn label_clear_call() -> Vec<String> {
-    label_call(&["crew=".into(), "crew.staff=".into(), "crew.project=".into()])
+    label_call(&[
+        "crew=".into(),
+        "crew.staff=".into(),
+        "crew.project=".into(),
+        "crew.interactive=".into(),
+    ])
 }
 
 /// 在 hc 终端里前台启动：先问身份 `n` 次，启动前打 label，agent 退出后摘掉。
@@ -1032,7 +1038,7 @@ fn interactive_label_clear_failure_prints_manual_command() {
     out.assert_code(0);
     assert!(
         out.stderr
-            .contains("hc label t-self crew= crew.staff= crew.project="),
+            .contains("hc label t-self crew= crew.staff= crew.project= crew.interactive="),
         "{}",
         out.stderr
     );

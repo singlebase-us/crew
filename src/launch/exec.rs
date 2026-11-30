@@ -181,7 +181,7 @@ fn wait_agent(cwd: &Path, argv: &[String]) -> Result<i32> {
     let status = child.wait().map_err(|e| {
         Error::external(
             format!("failed to wait for {program} to exit: {e}"),
-            "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project=)",
+            "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project= crew.interactive=)",
         )
     })?;
     Ok(status

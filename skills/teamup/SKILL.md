@@ -62,7 +62,7 @@ crew lint         # 数据目录健康检查，有错先修
 ## 3. 会话开始 / 恢复
 
 ```sh
-crew brief [--all] [--json]             # 在岗实例：title · 员工 (实例名)、状态、cwd、orphan / report waiting 标记，地址在行尾；以及 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，--all 列全部）
+crew brief [--all] [--json]             # 在岗实例：title · 员工 (实例名)、状态、cwd、[orphan] / [interactive] / [report waiting] 标记，地址在行尾；以及 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，不列你自己的终端，--all 列全部）
 hc get <address>                         # 要派活或接管某个实例时再单独核验
 crew staff                               # 当前目录可用的员工（scope = project 的只在其项目里出现）
 crew staff <name> --json                 # 单个员工：agent、模型、skill、mcp、评审线、记忆条数
@@ -82,7 +82,7 @@ crew prompt --write                      # 重新渲染（员工会话里被拒�
 Commander 会话按天或按里程碑（一批任务验收、合并完）新开一个；上下文用量过了约 70% 也提前轮换。轮换前：
 
 1. **记长期知识**：把这段会话里新得到的长期知识按 §8 写进你自己的记忆（先 `search`，有同类就 `update`，没有再 `add`），不记流水账和当前状态。
-2. **当前状态不落文件**：在岗实例新会话用 `crew brief` 现查。它默认只列你自己派出去的实例，但** `parent` 终端已结束或没有 `parent` 的实例（`[orphan]`）也会列出来**——那是旧会话派出的员工，新会话 `hc get` 核验后直接接管（该派的派、该验收的验收），不要因为换了会话就重新 `crew run` 开重复实例。待用户拍板的事、还没派出去的打算，轮换前汇报给用户，不写进记忆。
+2. **当前状态不落文件**：在岗实例新会话用 `crew brief` 现查。它默认只列你自己派出去的实例，不列你自己的终端；但** `parent` 终端已结束或没有 `parent` 的实例（`[orphan]`）也会列出来**——那是旧会话派出的员工，新会话 `hc get` 核验后直接接管（该派的派、该验收的验收），不要因为换了会话就重新 `crew run` 开重复实例。`[interactive]` 是用户在自己终端里开的 `crew run`（§13），不是孤儿，不要接手。待用户拍板的事、还没派出去的打算，轮换前汇报给用户，不写进记忆。
 3. **回报地址**：成员回报发往派活时的 `$HC_TERMINAL_ID`。在同一个 hc 终端里退出旧会话、再 `crew run <你的员工名>`，地址不变；换了终端就逐个 `hc send` 告诉在岗实例新的回报地址。
 4. 告诉用户在项目目录里 `crew run <你的员工名>` 开新会话；新会话从 §3 开头开始。
 
@@ -329,7 +329,7 @@ crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可�
 
 ## 13. 用户自己开会话
 
-用户想直接和某个员工对话时，让他在自己的终端里运行 `crew run <staff>`（不带 `--task`）：以该员工身份在前台打开交互会话，档案、记忆、skill 照常注入，不发首条消息、不新建 hc 终端。在 hc 终端里这样启动时，crew 会先给当前终端打上 `crew=1`、`crew.staff`、`crew.project`（和派活时同一套），agent 退出后再摘掉；会话期间 `crew brief`、协作图会把它当成该员工的实例。这个终端没有实例名（hc 不能给已存在终端改名），网页左栏仍可能显示「（未命名）」，以协作图 / `crew brief` 的员工名为准。不要在**自己的**终端里这样启动员工（会把自己的终端认成员工，直到 agent 退出）。
+用户想直接和某个员工对话时，让他在自己的终端里运行 `crew run <staff>`（不带 `--task`）：以该员工身份在前台打开交互会话，档案、记忆、skill 照常注入，不发首条消息、不新建 hc 终端。在 hc 终端里这样启动时，crew 会先给当前终端打上 `crew=1`、`crew.staff`、`crew.project` 和 `crew.interactive=1`（前三个与派活时同一套），agent 退出后再摘掉；会话期间 `crew brief`、协作图会把它当成该员工的实例，`crew brief` 行尾标 `[interactive]`（不是 `[orphan]`，也**不会**列在你自己终端的那一行）。这个终端没有实例名（hc 不能给已存在终端改名），网页左栏仍可能显示「（未命名）」，以协作图 / `crew brief` 的员工名为准。不要在**自己的**终端里这样启动员工（会把自己的终端认成员工，直到 agent 退出）。
 
 ## 14. herdr-app tab 命名
 
