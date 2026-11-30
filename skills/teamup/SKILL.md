@@ -329,7 +329,7 @@ crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可�
 
 ## 13. 用户自己开会话
 
-用户想直接和某个员工对话时，让他在自己的终端里运行 `crew run <staff>`（不带 `--task`）：以该员工身份在前台打开交互会话，档案、记忆、skill 照常注入，不发首条消息、不新建 hc 终端。在 hc 终端里这样启动时，crew 会先给当前终端打上 `crew=1`、`crew.staff`、`crew.project` 和 `crew.interactive=1`（前三个与派活时同一套），agent 退出后再摘掉；会话期间 `crew brief`、协作图会把它当成该员工的实例，`crew brief` 行尾标 `[interactive]`（不是 `[orphan]`，也**不会**列在你自己终端的那一行）。这个终端没有实例名（hc 不能给已存在终端改名），网页左栏仍可能显示「（未命名）」，以协作图 / `crew brief` 的员工名为准。不要在**自己的**终端里这样启动员工（会把自己的终端认成员工，直到 agent 退出）。
+用户想直接和某个员工对话时，让他在自己的终端里运行 `crew run <staff>`（不带 `--task`）：以该员工身份在前台打开交互会话，档案、记忆、skill 照常注入，不发首条消息、不新建 hc 终端。在 hc 终端里这样启动时，crew 会先给当前终端打上 `crew=1`、`crew.staff`、`crew.project` 和 `crew.interactive=1`（前三个与派活时同一套），agent 退出后再摘掉；会话期间 `crew brief`、协作图会把它当成该员工的实例，`crew brief` 行尾标 `[interactive]`（不是 `[orphan]`，也**不会**列在你自己终端的那一行）。这个终端没有实例名（hc 不能给已存在终端改名），网页左栏仍可能显示「（未命名）」，以协作图 / `crew brief` 的员工名为准。只有 stdin、stdout 都是终端时才认领，所以你用工具误跑也不会把自己的终端认成员工，但仍不要在**自己的**终端里这样启动员工。用户按 Ctrl-Z 挂起会话期间，那个终端仍算该员工、写命令被拒：`fg` 回去退出即可；crew 被强杀后 label 留下时，被拒的 hint 和 `crew brief` 的提示里有整条 `hc label <地址> crew= …` 命令，照抄执行就恢复。
 
 ## 14. herdr-app tab 命名
 
