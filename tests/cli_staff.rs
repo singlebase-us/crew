@@ -98,6 +98,7 @@ fn detail_reports_memory() {
     assert_eq!(detail["name"], "glob");
     assert_eq!(detail["memory_entries"], 2);
     assert_eq!(detail["memory_chars"], 10);
+    assert_eq!(detail["effort"], serde_json::Value::Null);
     // 键集合固定（DESIGN 第 23 条删了两个键）。
     let mut keys: Vec<&str> = detail
         .as_object()
@@ -111,6 +112,7 @@ fn detail_reports_memory() {
         [
             "agent",
             "args",
+            "effort",
             "mcp",
             "memory_chars",
             "memory_entries",

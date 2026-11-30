@@ -233,6 +233,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 |---|---|---|---|
 | 系统提示 | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt <提示文件路径>`（§3.6） | `--append-system-prompt <SP>`；**原生 Windows** `--append-system-prompt-file <提示文件路径>`（§3.6） | `-c developer_instructions=<TOML 基本字符串>`（crew 自己转义，不让 codex 去猜值的类型）；原生 Windows 上整条命令行超过 30000 个 UTF-16 码元时拒绝，不截断（§4.11 第 5 项） |
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
+| 推理强度 `effort`（§4.25，紧跟模型） | `--thinking <档位>` | `--effort <档位>` | `-c model_reasoning_effort="<档位>"`（TOML 基本字符串） |
 | 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
 | 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
@@ -242,7 +243,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
 - claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
-- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）；所有平台还拒绝 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
+- `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）、推理强度的 `--thinking` / `--effort` / `model_reasoning_effort`（hint 改用 `effort = "…"`，§4.25）；所有平台还拒绝 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
 - `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。`cache/` 下的 claude 插件目录和 pi 扩展文件仍照常生成（没有要传的 skill 或额外 MCP 时删掉旧的），以便 argv 里的路径真实存在。Linux / macOS 上输出形状不变。原生 Windows 上：dry-run 也写提示文件（§3.6），打印出的内容里是它的路径；派活模式的 stdout 为两行——`<hc 绝对路径> connect` 和 `terminal.run` 请求的单行 JSON（就是 crew 实际发出的那一行），`--json` 为 `{"hc": [<hc 绝对路径>, "connect"], "method": "terminal.run", "params": {…}}`；前台模式为一行 `K=V … <argv…>`（按 Windows 命令行规则加引号），`--json` 为 `{"argv": […], "env": {…}, "cwd": "…"}`。hc 绝对路径取 `CREW_HC`，否则在 PATH 上找 `hc.exe`。
 - 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes, session}`（`session` 是预设的会话 ID，codex 为 `null`；§4.15 新增）。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。
 
@@ -324,6 +325,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | AC | `crew accept` | §4.21 | `history/AC.md` |
 | DH | 取消交接 | §4.22 | `history/DH.md` |
 | SD | 删除员工（取代归档） | §4.24 | — |
+| EF | 推理强度 `effort`，网页可改 agent | §4.25 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
@@ -341,7 +343,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 4.2 P2 `crew hire`、`crew handoff`、`crew agents`
 
-- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--reviews-to X] [--skill S]... [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
+- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--effort low|medium|high|xhigh|max] [--reviews-to X] [--skill S]... [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
 - **`crew handoff`**：已删除（§4.22）。
 - **`crew agents [--json]`**：打印 `agent` 模块的静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），并检查各 agent 二进制是否找得到及其 `--version`（`src/agent/binary.rs`）。只读，不启动会话。`--json` 每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`。
 - 验收：`tests/cli_hire.rs`（title 必填：`missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`）、`tests/cli_agents.rs`；`tests/cli_lint.rs` 的 `reports_empty_title`。
@@ -438,8 +440,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 |---|---|---|---|---|
 | GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars, memory_title_chars, memory_untitled_chars, memory_inject_chars, memory_entries, profile_md_chars}, agents:["pi","claude","codex"]}` | 限额以库常量为准 |
 | GET | `/api/staff/<n>` | — | 200 + `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致 |
-| PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name`、`agent` 不可改。需 `If-Match` |
-| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同 | 招聘 |
+| PUT | `/api/staff/<n>` | `{title, agent, model, effort, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `effort` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name` 不可改；`agent` 可改（§4.25）。需 `If-Match` |
+| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, effort?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同 | 招聘 |
 | DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200，与 `crew delete <n> --confirm <n> --json` 相同 | 删除员工（§4.24）；`confirm` 必须等于员工名，否则 400 |
 | GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
 | PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 `PROFILE_MAX_CHARS` |
@@ -455,8 +457,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **校验规则**：
 
 - title 必填（DESIGN 第 24 条）：`POST /api/staff` 与 `PUT /api/staff/<n>` 的 title 为空或只有空白时返回 400、什么都不写（`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`）；招聘弹层和「高级」标签提交前先查一遍（`web/src/widgets/staffTitle.ts`）。
-- 招聘：先做 `crew hire` 的全部校验，再加 `crew lint` 会报的四条：`args` 不得含适配层参数、`reviews_to` 必须是现有员工、`skills` 每项都能解析、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析。网页上 `projects` 必须是绝对路径。
-- 编辑 profile.toml：同上四条，再加 `Profile` 自身的校验和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**。
+- 招聘：先做 `crew hire` 的全部校验，再加 `crew lint` 会报的几条：`args` 不得含适配层参数、`effort` 不与 pi 的 model 后缀冲突（§4.25）、`reviews_to` 必须是现有员工、`skills` 每项都能解析且 codex 能发现（与 `crew run` 同一条）、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析。网页上 `projects` 必须是绝对路径。
+- 编辑 profile.toml：同上几条（按请求里的 `agent` 校验），再加 `Profile` 自身的校验和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**。
 - PROFILE.md：凭据扫描、字数上限。
 
 **删除员工**：见 §4.24。
@@ -953,7 +955,29 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 - 网页：`web/src/pages/DeleteDialog.tsx`（输入员工名才能提交），接口封装 `api.staff.remove(name, confirm)`（`web/src/api/endpoints.ts`）；员工页右上「删除…」和左栏员工行的右键菜单（§4.8）都调这个组件。
 - MCP 没有删除工具（员工不能删员工）。
 
-验收：`tests/cli_delete.rs` 的 `delete_removes_the_staff_dir`、`delete_refuses_with_live_instance`、`delete_refuses_the_last_commander`、`delete_one_of_two_commanders`、`delete_refuses_a_wrong_confirmation`、`delete_refuses_a_bad_name`、`delete_json_shape`、`delete_ignores_old_archive_dir`、`delete_refuses_the_last_commander_with_mismatched_name`、`delete_refuses_a_symlinked_staff_dir`、`delete_leftover_failure_says_no_retry_and_refreshes_prompt`（后两个只在 unix）；`tests/serve_write.rs` 的 `delete_*`；`src/manage.rs` 的单测 `delete_refuses_a_dir_outside_staff_root`。检查：`git grep -nIi 'archive' -- src web/src` 无输出。
+验收：`tests/cli_delete.rs` 的 `delete_removes_the_staff_dir`、`delete_refuses_with_live_instance`、`delete_refuses_the_last_commander`、`delete_one_of_two_commanders`、`delete_refuses_a_wrong_confirmation`、`delete_refuses_a_bad_name`、`delete_json_shape`、`delete_ignores_old_archive_dir`、`delete_refuses_the_last_commander_with_mismatched_name`、`delete_refuses_a_symlinked_staff_dir`、`delete_leftover_failure_says_no_retry_and_refreshes_prompt`（后两个只在 unix）；`tests/serve_write.rs` 的 `delete_*`；`src/manage/tests.rs` 的单测 `delete_refuses_a_dir_outside_staff_root`。检查：`git grep -nIi 'archive' -- src web/src` 无输出。
+
+### 4.25 EF：推理强度 `effort`，网页可改 agent
+
+依据：DESIGN 第 27 条（用户 2026-11-30）。前端（员工页设置、招聘对话框）由 senior-fe 按本节的接口另做，不在本节。
+
+- **数据**：`profile.toml` 可选字段 `effort`，取值 `low | medium | high | xhigh | max`（`staff::profile::Effort`），写在 `model` 之后、`reviews_to` 之前；缺省不写、不传参数。其他取值是 profile 解析错误（`crew lint` 报、`crew run` 拒绝）。
+- **适配**（只在 `src/agent/`，紧跟模型参数）：pi `--thinking <档位>`；claude `--effort <档位>`；codex `-c model_reasoning_effort="<档位>"`。
+- **档位核对**（2026-11-30 本机）：
+
+  | agent | 版本 | 依据 | 接受的档位 | crew 放行 |
+  |---|---|---|---|---|
+  | pi | 1.6 | `pi --help`：`--thinking <level>  off, minimal, low, medium, high, xhigh, max`；`--model` 也认 `:<thinking>` 后缀 | off..max | 五档 |
+  | claude | Claude Code 2.1 | `claude --help`：`--effort <level>  (low, medium, high, xhigh, max)` | low..max | 五档 |
+  | codex | codex-cli 0.169.0 | `--help` 只有通用的 `-c key=value`；二进制内置模型目录的 `supported_reasoning_efforts`：12 个模型里 11 个含 low..max（多数还有 `ultra`），**`gpt-5.5` 只到 xhigh** | 依模型，low..max | 五档（Commander 2026-11-30 同意；某个模型不支持时由 codex 自己报错，crew 不知道 codex 最终用哪个模型） |
+
+  三家都接受五档，所以没有「某 agent 不支持某档」的拒绝；以后有了，在 `agent::effort_conflict` 里按 agent 加。
+- **一处定档**：`args` 里的 `--thinking`、`--effort`、`model_reasoning_effort` 进 `FORBIDDEN_ARGS`（三家共用一张表），hint 为 `remove <参数> and its value from args in profile.toml and set effort = "<low|medium|high|xhigh|max>" instead`；pi 的 `model` 以 `:<pi thinking 档位>` 结尾且写了 `effort` 时 `agent::effort_conflict` 报冲突（claude、codex 不认这个后缀，不报）。`crew lint` 报告、`crew run` 拒绝（exit 1 + hint，不调 hc）、网页招聘与改档案拒绝（400，什么都不写）。`crew hire`（CLI）和以前一样不查适配层参数，由 lint 报。
+- **CLI**：`crew hire --effort <low|medium|high|xhigh|max>`（取值错误 exit 2；不能和 `--from` 同用）；`crew staff <name>` 人读输出多一行 `effort: <档位>`（没写时不显示）；`crew staff <name> --json` 与 `GET /api/staff/<n>` 多键 `effort`（字符串或 `null`）。`crew hire --json` 不变。
+- **serve**（§4.7 表）：`POST /api/staff` 可选 `effort`；`PUT /api/staff/<n>` 加必填 `agent` 和 `effort`（可为 `null`，`null` 即删掉这一行）。换 agent 后按新 agent 校验：codex 发现不了的 skill 拒绝（与 `crew run` 同一条）、适配层参数与 effort 冲突照上；`role` 仍只能手改。
+- **迁移**：已有员工 `args` 里的 `--thinking` / `--effort` 合并后会被 lint 报、run 拒绝，由人手改成 `effort = "…"`（crew 不自动迁移数据）。
+
+验收：`agent::tests::effort_maps_to_each_agent_flag`（三家完整 argv + 五档）、`agent::tests::effort_conflict_only_for_pi_model_suffix`、`agent::tests::effort_args_hint_points_to_effort_field`、`agent::tests::forbidden_args_match_exact_and_equals_forms`、`staff::profile::tests::effort_accepts_five_levels_only`、`manage::tests::edit_profile_changes_agent_and_effort`、`manage::tests::edit_profile_rejects_effort_conflicts`、`cli_lint::reports_effort_args_and_model_suffix_conflict`、`cli_run::effort_args_refused_no_hc_call`、`cli_run::effort_conflict_refused_no_hc_call`、`cli_run::effort_reaches_dry_run_argv`、`cli_hire::effort_written_and_shown`、`cli_staff::detail_reports_memory`（键集合含 `effort`）、`serve_write::profile_edit_changes_agent_and_effort`、`serve_write::profile_edit_effort_conflicts_refused`、`serve_write::hire_with_effort_listed_by_cli`。
 
 ## 5. 测试策略
 

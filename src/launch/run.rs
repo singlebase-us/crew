@@ -295,7 +295,15 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
             format!(
                 "args in profile.toml for staff {staff} contain {name}, which the adapter controls, so crew refuses to start the staff member"
             ),
-            "remove it from args (use the model field for the model and the skills field for skills), then run crew lint",
+            format!("{}, then run crew lint", agent::forbidden_arg_hint(name)),
+        ));
+    }
+    if let Some((message, hint)) =
+        agent::effort_conflict(profile.agent, profile.model.as_deref(), profile.effort)
+    {
+        return Err(Error::refused(
+            format!("staff {staff}: {message}, so crew refuses to start the staff member"),
+            format!("{hint}, then run crew lint"),
         ));
     }
     if req.resume.is_some() && req.task.is_some() {

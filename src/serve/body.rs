@@ -1,7 +1,7 @@
 //! 请求一侧：已通过校验的请求、各接口的 JSON 请求体，以及请求体、`If-Match`、日期、查询参数的解析。
 
 use crate::error::{Error, Result};
-use crate::staff::profile::{Agent, Scope};
+use crate::staff::profile::{Agent, Effort, Scope};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -83,6 +83,8 @@ pub(super) struct HireBody {
     #[serde(default)]
     pub(super) model: Option<String>,
     #[serde(default)]
+    pub(super) effort: Option<Effort>,
+    #[serde(default)]
     pub(super) reviews_to: Option<String>,
     #[serde(default)]
     pub(super) skills: Vec<String>,
@@ -100,7 +102,10 @@ fn global() -> Scope {
 #[serde(deny_unknown_fields)]
 pub(super) struct EditBody {
     pub(super) title: String,
+    pub(super) agent: Agent,
     pub(super) model: Option<String>,
+    /// `null` 或缺省：不设，用 agent 自己的默认。
+    pub(super) effort: Option<Effort>,
     pub(super) scope: Scope,
     pub(super) projects: Vec<String>,
     pub(super) reviews_to: Option<String>,

@@ -2,7 +2,7 @@
 
 中文 | [English](en/codex.md)
 
-> 最后核对：2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `3b1f13d`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `3b1f13d`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
 
 codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。
 
@@ -13,6 +13,7 @@ codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能�
 | 系统提示 | ✅ | `-c developer_instructions="<文本>"`（TOML 字符串转义）；原生 Windows 上**也**放在 argv 里 |
 | 首条消息（派活） | ✅ | argv 末尾 `-- "任务文件：<路径>\n\n<全文>"`（`-i/--image` 可接多个值，必须用 `--` 隔开） |
 | 模型 | ✅ | `model` → `-m <值>` |
+| 推理强度 | ✅ 依模型 | `effort` → `-c model_reasoning_effort="<档位>"`（紧跟 `-m`）；codex-cli 0.169.0 内置模型目录里 11/12 个模型支持 low..max，gpt-5.5 只到 xhigh，crew 五档都放行，模型不支持时由 codex 自己报错 |
 | 会话 ID | ❌ 不能预设 | codex 没有指定会话 ID 的参数；hc label 里没有 `crew.session` |
 | `crew revive` 接回 | ⚠ 部分 | 按 cwd + 时间在 `~/.codex/sessions/` 找到会话就 `codex resume <id>`；找不到就 `codex resume --last` |
 | 独立进程 | ✅ | 总是加 `--no-daemon`，让 codex 作为独立进程跑，hc 才能跟踪它 |
@@ -92,6 +93,6 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 ## 注意事项
 
 - **首次进目录的信任确认**：codex 第一次在某个项目目录启动时可能停在信任确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼（**未在本次核对中实测**，依据是 teamup 手册「派活之后」的经验条目）。
-- `-a never` 这类审批 / 沙箱参数可以写在 `profile.toml` 的 `args` 里（crew 不管）；`--model`、`-m`、`--no-daemon`、`developer_instructions`、`--resume` 等由 crew 控制，写了会被拒绝启动。用 `crew hire` 加以 `-` 开头的参数时要写成 `--arg=-a --arg=never`（`--arg -a` 会被当成另一个选项）。
+- `-a never` 这类审批 / 沙箱参数可以写在 `profile.toml` 的 `args` 里（crew 不管）；`--model`、`-m`、`--no-daemon`、`developer_instructions`、`model_reasoning_effort`（用 `effort` 字段）、`--resume` 等由 crew 控制，写了会被拒绝启动。用 `crew hire` 加以 `-` 开头的参数时要写成 `--arg=-a --arg=never`（`--arg -a` 会被当成另一个选项）。
 - 系统提示和 MCP 配置都在 argv 里，任何平台上都可以用 `ps` 看到。
 - 别指望在岗的 codex 员工看到你刚改的记忆：只在启动时注入一次。

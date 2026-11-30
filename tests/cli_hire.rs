@@ -217,6 +217,36 @@ fn json_shape() {
     }
 }
 
+#[test]
+fn effort_written_and_shown() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire", "deep", "--agent", "codex", "--title", "深思", "--effort", "max",
+    ]);
+    out.assert_code(0);
+    let profile = std::fs::read_to_string(sb.crew_home().join("staff/deep/profile.toml")).unwrap();
+    assert_eq!(
+        profile,
+        "name = \"deep\"\ntitle = \"深思\"\nagent = \"codex\"\neffort = \"max\"\nscope = \"global\"\n"
+    );
+    let detail = sb.run(&["staff", "deep", "--json"]);
+    detail.assert_code(0);
+    assert_eq!(detail.json()["effort"], "max");
+    let text = sb.run(&["staff", "deep"]);
+    assert!(text.stdout.contains("\neffort: max\n"), "{}", text.stdout);
+    sb.run(&["lint"]).assert_code(0);
+
+    // 不认识的档位是用法错误；--from 不能和 --effort 一起用。
+    let out = sb.run(&[
+        "hire", "x", "--agent", "pi", "--title", "x", "--effort", "ultra",
+    ]);
+    out.assert_code(2);
+    let out = sb.run(&["hire", "--from", "/nowhere", "--effort", "low"]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--effort"), "{}", out.stderr);
+    assert!(!sb.crew_home().join("staff/x").exists());
+}
+
 /// 原生 Windows 上招聘 codex 不受限制：命令行预算只在 `crew run` 时检查（PLAN §4.11 第 12 项）。
 #[cfg(windows)]
 #[test]

@@ -1,5 +1,5 @@
 //! pi 的启动参数（`pi --help`，pi 1.6）：
-//! `--append-system-prompt <text 或文件路径>`、`--model <pattern>`、`--skill <path>`，
+//! `--append-system-prompt <text 或文件路径>`、`--model <pattern>`、`--thinking <level>`（effort）、`--skill <path>`，
 //! `--` 之后是消息（否则以 `@` 开头的消息会被当成文件）。
 //! MCP（DESIGN 第 22 条、PLAN §3.5）：pi 没有按会话传 MCP 配置的参数，crew 每次上岗生成一个扩展文件，
 //! 在里面调用 `pi.registerMcpServer`，用 `-e` 加载；先注册记忆工具 `crew mcp --staff <名字>`，
@@ -40,6 +40,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push("--model".to_owned());
         l.args.push(model.clone());
     }
+    if let Some(effort) = profile.effort {
+        l.args.push("--thinking".to_owned());
+        l.args.push(effort.as_str().to_owned());
+    }
     // 固定 skill（Q10、DESIGN 第 11 条）：追加在 pi 自动发现的 skill 之上，不加 --no-skills。
     for skill in ctx.skills {
         l.args.push("--skill".to_owned());
@@ -69,6 +73,16 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
         l.args.push(message.clone());
     }
     Ok(l)
+}
+
+/// pi 的 thinking 档位（`pi --help`，pi 1.6：off, minimal, low, medium, high, xhigh, max）；
+/// `--model` 的 `:<thinking>` 后缀也认这些。crew 的 effort 五档都在里面。
+const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// `model` 末尾的 `:<thinking>` 后缀（如 `provider/id:high` 的 `high`）；没有时返回 `None`。
+pub(super) fn model_thinking(model: &str) -> Option<&str> {
+    let (_, suffix) = model.rsplit_once(':')?;
+    THINKING_LEVELS.contains(&suffix).then_some(suffix)
 }
 
 /// pi 内置的 MCP 扩展。

@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-27 / refactor/slim（B3b：`crew run commander` 不再写嵌进二进制的扩展副本，Commander 模式只靠你装进 pi 的包；扩展本身没改，按 PLAN §4.20 与单测/集成测试核对，没跑真实 agent）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `3a0a374` + feat/commander-mode-mcp（直接 `pi --commander` 注册 commander 的额外 MCP 服务器：本机 pi 1.6.1 实测，见下文 Commander 模式一节）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-27 / `ea7030b`（Commander 模式一节补「直接 `pi --commander`」与「不再注入 brief」：标「计划」的句子是 PLAN §4.20 第三步，尚未实现，其余描述仍是现状；`--commander` 吞消息一条只读了 pi 1.6.1 源码）；此前 `faf88ee`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `f6d14a6`（teamup 铁律注入）、`8367dbf` + `079dd2c`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / refactor/slim（B3b：`crew run commander` 不再写嵌进二进制的扩展副本，Commander 模式只靠你装进 pi 的包；扩展本身没改，按 PLAN §4.20 与单测/集成测试核对，没跑真实 agent）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `3a0a374` + feat/commander-mode-mcp（直接 `pi --commander` 注册 commander 的额外 MCP 服务器：本机 pi 1.6.1 实测，见下文 Commander 模式一节）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-27 / `ea7030b`（Commander 模式一节补「直接 `pi --commander`」与「不再注入 brief」：标「计划」的句子是 PLAN §4.20 第三步，尚未实现，其余描述仍是现状；`--commander` 吞消息一条只读了 pi 1.6.1 源码）；此前 `faf88ee`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `f6d14a6`（teamup 铁律注入）、`8367dbf` + `079dd2c`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -13,6 +13,7 @@ pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。
 | 系统提示 | ✅ | `--append-system-prompt <文本>`；原生 Windows 上传临时文件路径（pi 发现参数是已存在的文件就读文件） |
 | 首条消息（派活） | ✅ | argv 末尾 `-- "任务文件：<路径>\n\n<全文>"` |
 | 模型 | ✅ | `profile.toml` 的 `model` → `--model <值>` |
+| 推理强度 | ✅ | `effort` → `--thinking <档位>`（紧跟 `--model`）；pi 1.6 接受 off..max，crew 只放 low..max 五档；`model` 带 `:<thinking>` 后缀时不能再写 `effort` |
 | 会话 ID | ✅ crew 预设 | `--session-id <uuid>`，同时写进 hc label `crew.session` |
 | `crew revive` 接回 | ✅ | `--session <id>` |
 | 状态上报 | ✅ | 额外注入环境变量 `PI_PROGRAM_STATUS=1`，pi 会向 hc 报告「工作中 / 空闲」，`hc wait` 才能等到它空闲 |
@@ -119,6 +120,6 @@ hc run --bg --json --name pi-dev-proj --cwd <项目> \
 ## 注意事项
 
 - 系统提示在 argv 里，`ps` / `/proc/<pid>/cmdline` 可见，别往档案、记忆里放秘密。
-- 别把 `--model`、`--skill`、`--session-id`、`--append-system-prompt` 等写进 `profile.toml` 的 `args`，会被拒绝启动（完整列表见 [README](README.md#profileargs-里不能写的参数)）。
+- 别把 `--model`、`--thinking`（用 `effort` 字段）、`--skill`、`--session-id`、`--append-system-prompt` 等写进 `profile.toml` 的 `args`，会被拒绝启动（完整列表见 [README](README.md#profileargs-里不能写的参数)）。
 - 不要在 pi 的全局 MCP 配置里放只给某个员工用的服务器，放进 crew 的 `config.toml` 或员工的 `mcp.toml`。
 - 不要手改 `<CREW_HOME>/cache/pi-extension/` 下的文件，每次上岗都会重写。

@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.1.1
+version: 3.2.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -284,12 +284,12 @@ crew mem <staff> add --title "<一行说明>" "<正文>" [--not-same-as <id>]...
 
 ## 9. 招聘
 
-1. 和用户确认头衔、职责、coding agent（`pi` / `claude` / `codex`，看 `crew agents`）、模型、范围（`global` 或限定项目路径）、固定 skill、额外 MCP、评审线。
+1. 和用户确认头衔、职责、coding agent（`pi` / `claude` / `codex`，看 `crew agents`）、模型、推理强度、范围（`global` 或限定项目路径）、固定 skill、额外 MCP、评审线。
 2. 新建，然后补写 `PROFILE.md` 的职责、不做什么、工作方式、验收习惯：
 
 ```sh
 crew hire <name> --agent pi --title "<头衔>" [--scope project --project <路径>]... \
-  [--model <模型>] [--reviews-to <员工>] [--skill <名字或绝对路径>]... [--mcp <名字>]... [--arg <原样参数>]...
+  [--model <模型>] [--effort low|medium|high|xhigh|max] [--reviews-to <员工>] [--skill <名字或绝对路径>]... [--mcp <名字>]... [--arg <原样参数>]...
 crew hire --from <dir>      # 从已有目录导入 profile.toml + PROFILE.md（+ memory.toml）
 crew lint
 ```
@@ -297,7 +297,7 @@ crew lint
 - 同名员工已存在会拒绝。
 - **固定 skill 是追加的**：员工能看到 agent 自己的全部用户级 skill，再加上分给它的；agent 自己已经能发现的不会重复传，每个 skill 只读一次。codex 只能用它自己会扫描的目录（`~/.agents/skills`、`~/.codex/skills`）里的 skill。员工的私有 skill 放 `staff/<name>/skills/`，自动加载；与全局同名会被覆盖，`crew lint` 会报。
 - **额外 MCP 是追加的**：agent 自己的全局 MCP 配置照常生效，crew 不屏蔽。员工私有的 `staff/<name>/mcp.toml` 自动加载，不用写进 profile；`--mcp <名字>`（即 profile.toml 的 `mcp = [...]`）按名字引用，先找私有 `mcp.toml`，再找 `config.toml` 的 `[mcp.*]` 共享池。两处都写 `[mcp.<名字>]`，stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一；可选 `exposure = "codemode|deferred|direct|hidden"` 只对 pi 员工生效（原样写进 `registerMcpServer`，要模型直接看到工具就写 `direct`），还可写 `toolExposure = { search_code = "direct", "get_*" = "codemode" }` 按工具覆盖（模式按书写顺序首个匹配，crew 保序），claude/codex 忽略，非法值 `crew lint` 报、`crew run` 拒绝。需要 token 的服务器让它从自己的配置或调用方环境里取；crew 不检查 MCP 配置的内容（2026-11-25 用户决定），怎么写由你负责，但 claude 的 `--mcp-config` 在 argv 里、`ps` 可见。名字 `crew` 保留给记忆工具。`crew hire` 只查名字格式，定义缺失由 `crew lint` 报、`crew run` 拒绝；网页招聘 / 编辑在写入前就拒绝。
-- `args` 是逃生口：适配层控制的参数（`--model`、`--append-system-prompt`、`--skill` 等）写进去会被 lint 和 run 拒绝。
+- `args` 是逃生口：适配层控制的参数（`--model`、`--append-system-prompt`、`--skill` 等）写进去会被 lint 和 run 拒绝；推理强度用 `--effort`（profile 的 `effort`，crew 翻成 pi `--thinking` / claude `--effort` / codex `model_reasoning_effort`），不写进 `args`，pi 的 `model` 也不再带 `:high` 这类后缀。
 
 ### 删除员工
 

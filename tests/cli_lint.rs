@@ -811,3 +811,59 @@ fn lint_warns_when_commander_prompt_is_stale() {
         out.stderr
     );
 }
+
+#[test]
+fn reports_effort_args_and_model_suffix_conflict() {
+    let sb = Sandbox::new();
+    for (agent, extra, needle) in [
+        ("pi", "args = [\"--thinking\", \"high\"]\n", "--thinking"),
+        ("claude", "args = [\"--effort\", \"max\"]\n", "--effort"),
+        (
+            "codex",
+            "args = [\"-c\", \"model_reasoning_effort=high\"]\n",
+            "model_reasoning_effort",
+        ),
+        (
+            "pi",
+            "model = \"p/id:high\"\neffort = \"low\"\n",
+            "already sets the pi thinking level",
+        ),
+    ] {
+        sb.add_staff(
+            "fe-dev",
+            &format!(
+                "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"{agent}\"\nscope = \"global\"\n{extra}"
+            ),
+        );
+        let out = sb.run(&["lint"]);
+        out.assert_refused_with_hint();
+        assert!(out.stderr.contains(needle), "{agent}: {}", out.stderr);
+        assert!(out.stderr.contains("effort"), "{agent}: {}", out.stderr);
+        assert!(out.stderr.contains("then run crew lint"), "{}", out.stderr);
+    }
+
+    // 只写 effort（五档任一，三种 agent 都接受）：lint 通过。
+    for agent in ["pi", "claude", "codex"] {
+        sb.add_staff(
+            "fe-dev",
+            &format!(
+                "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"{agent}\"\nscope = \"global\"\nmodel = \"p/id\"\neffort = \"max\"\n"
+            ),
+        );
+        sb.run(&["lint"]).assert_code(0);
+    }
+    // 不认识的档位：profile 解析失败，lint 报出来。
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"codex\"\nscope = \"global\"\neffort = \"ultra\"\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains(
+            "unknown variant `ultra`, expected one of `low`, `medium`, `high`, `xhigh`, `max`"
+        ),
+        "{}",
+        out.stderr
+    );
+}

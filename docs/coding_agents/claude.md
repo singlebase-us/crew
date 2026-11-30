@@ -2,7 +2,7 @@
 
 中文 | [English](en/claude.md)
 
-> 最后核对：2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill 经插件目录追加。
 
@@ -13,6 +13,7 @@ claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill �
 | 系统提示 | ✅ | `--append-system-prompt <文本>`；原生 Windows 上改用 `--append-system-prompt-file <临时文件>` |
 | 首条消息（派活） | ✅ | argv 末尾 `-- "任务文件：<路径>\n\n<全文>"`（`--mcp-config` 等参数可接多个值，必须用 `--` 隔开） |
 | 模型 | ✅ | `model` → `--model <值>` |
+| 推理强度 | ✅ | `effort` → `--effort <档位>`（紧跟 `--model`）；Claude Code 2.1 接受 low..max，正是 crew 的五档 |
 | 会话 ID | ✅ crew 预设 | `--session-id <uuid>`，同时写进 hc label `crew.session` |
 | `crew revive` 接回 | ✅ | `--resume <id>`（真实 claude 上的接回**未实测**，只有假 agent 的 argv 测试） |
 | 协作图 | ✅ | 不维护版本名单，只在坏行比例过高时报「⚠ 格式已变化」 |
@@ -89,5 +90,5 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 
 - **首次进目录的信任确认**：claude 第一次在某个项目目录启动时可能停在「是否信任此文件夹」的确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼，停在确认上就处理掉，别重发任务（**未在本次核对中实测**，依据是 teamup 手册「派活之后」的经验条目）。
 - 系统提示和 `--mcp-config` 的 JSON 都在 argv 里，`ps` 可见；MCP 配置里的 token 会原样出现，crew 不检查也不拦（2026-11-25 用户决定），要保密就让服务器从自己的配置或调用方环境里取。
-- 别把 `--model`、`--plugin-dir`、`--mcp-config`、`--resume`、`--continue` 等写进 `profile.toml` 的 `args`，会被拒绝启动。
+- 别把 `--model`、`--effort`（用 `effort` 字段）、`--plugin-dir`、`--mcp-config`、`--resume`、`--continue` 等写进 `profile.toml` 的 `args`，会被拒绝启动。
 - 不要手改 `<CREW_HOME>/cache/claude-plugin/` 下的内容，每次上岗都会重建。

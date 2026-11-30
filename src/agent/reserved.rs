@@ -2,7 +2,7 @@
 
 /// 适配层自己控制的参数，不允许出现在 `profile.args` 里（PLAN §3.4）。
 /// `lint` 报告它们，`run` 在调用 hc 之前拒绝它们。
-pub(crate) const FORBIDDEN_ARGS: [&str; 20] = [
+pub(crate) const FORBIDDEN_ARGS: [&str; 23] = [
     "-p",
     "--print",
     "--append-system-prompt",
@@ -26,7 +26,14 @@ pub(crate) const FORBIDDEN_ARGS: [&str; 20] = [
     "--resume",
     "--continue",
     "--no-session",
+    // 推理强度由 profile 的 effort 字段控制（pi、claude、codex 各自的参数）。
+    "--thinking",
+    "--effort",
+    "model_reasoning_effort",
 ];
+
+/// 由 effort 字段代替的那几个参数。
+const EFFORT_ARGS: [&str; 3] = ["--thinking", "--effort", "model_reasoning_effort"];
 
 /// argv 里一个参数属于哪一段：原生 Windows 的命令行预算超了时按段报大小（PLAN §4.11 第 5 项）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +84,22 @@ pub fn forbidden_arg(arg: &str) -> Option<&'static str> {
 pub fn forbidden_arg_text(name: &str) -> (String, String) {
     (
         format!("args contain {name}, which the adapter controls"),
-        "remove it in profile.toml (use the model field for the model and the skills field for skills)"
-            .to_owned(),
+        forbidden_arg_hint(name),
     )
 }
+
+/// 该参数的替代写法；`crew run` 的拒绝也用它。
+pub fn forbidden_arg_hint(name: &str) -> String {
+    if EFFORT_ARGS.contains(&name) {
+        format!(
+            "remove {name} and its value from args in profile.toml and set effort = \"<{}>\" instead",
+            EFFORT_VALUES
+        )
+    } else {
+        "remove it in profile.toml (use the model field for the model and the skills field for skills)"
+            .to_owned()
+    }
+}
+
+/// effort 的可选值，写进 hint。
+pub(super) const EFFORT_VALUES: &str = "low|medium|high|xhigh|max";

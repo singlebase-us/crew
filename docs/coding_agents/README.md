@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -25,6 +25,7 @@
 | `crew revive` 接回 | `--session <id>` | `--resume <id>` | `codex resume <id>`，找不到时 `resume --last` |
 | 协作图认得的会话格式 | `pi session v3` | 不按版本判断（只看坏行比例） | `codex 0.169.x`、`0.170.x` |
 | 额外的固定参数 | 环境变量 `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
+| 推理强度 `effort` | `--thinking <档位>` | `--effort <档位>` | `-c model_reasoning_effort="<档位>"` |
 
 ### 怎么选
 
@@ -90,16 +91,34 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 
 `args` 是追加给 agent 的原样参数（逃生口），但下面这些由 crew 控制，写了会被 `crew lint` 报告、被 `crew run` 拒绝（exit 1）：
 
-`-p` `--print` `--append-system-prompt` `--system-prompt` `--append-system-prompt-file` `--system-prompt-file` `--model` `-m` `--skill` `--no-skills` `--plugin-dir` `--mcp-config` `--no-daemon` `developer_instructions` `--session-id` `--session` `--resume` `--continue` `--no-session`
+`-p` `--print` `--append-system-prompt` `--system-prompt` `--append-system-prompt-file` `--system-prompt-file` `--model` `-m` `--skill` `--no-skills` `--plugin-dir` `--mcp-config` `--no-daemon` `developer_instructions` `--session-id` `--session` `--resume` `--continue` `--no-session` `--thinking` `--effort` `model_reasoning_effort`
 
-`--name=value` 形式也算。模型用 `model` 字段，skill 用 `skills` 字段。实测：
+`--name=value` 形式也算。模型用 `model` 字段，skill 用 `skills` 字段，推理强度用 `effort` 字段。实测：
 
 ```text
 $ crew lint
 staff/cx-bad/profile.toml: args contain --model, which the adapter controls; hint: remove it in profile.toml (use the model field for the model and the skills field for skills), then run crew lint
 $ crew run cx-bad --task task.md --dry-run      # exit 1
 crew: args in profile.toml for staff cx-bad contain --model, which the adapter controls, so crew refuses to start the staff member
-hint: remove it from args (use the model field for the model and the skills field for skills), then run crew lint
+hint: remove it in profile.toml (use the model field for the model and the skills field for skills), then run crew lint
+```
+
+### 推理强度 `effort`
+
+`profile.toml` 写 `effort = "low" | "medium" | "high" | "xhigh" | "max"`（`crew hire --effort <档位>`，网页的招聘对话框和员工页设置也能改），crew 按 agent 翻成上表的参数；不写就不传，用 agent 自己的默认。2026-11-30 本机核对的档位：
+
+| agent | 版本 | agent 接受的档位 | crew 放行 |
+|---|---|---|---|
+| pi | 1.6（`pi --help`） | off、minimal、low、medium、high、xhigh、max | 五档 |
+| claude | Claude Code 2.1（`claude --help`） | low、medium、high、xhigh、max | 五档 |
+| codex | codex-cli 0.169.0（内置模型目录，`--help` 不列） | 依模型：12 个模型里 11 个是 low..max（多数另有 ultra），**gpt-5.5 只到 xhigh** | 五档；模型不支持时由 codex 自己报错 |
+
+以前写在 `args` 里的同类参数（pi `--thinking`、claude `--effort`、codex `-c model_reasoning_effort=…`）现在会被拒绝，改成 `effort` 字段。pi 的 `model = "<模型>:high"` 这种后缀也在定 thinking 档位，和 `effort` 同时写会被拒绝，二选一。实测（临时 `HOME` / `CREW_HOME`）：
+
+```text
+$ crew lint
+staff/pi-a/profile.toml: args contain --thinking, which the adapter controls; hint: remove --thinking and its value from args in profile.toml and set effort = "<low|medium|high|xhigh|max>" instead, then run crew lint
+staff/pi-b/profile.toml: model = "prov/m:high" already sets the pi thinking level with :high, which conflicts with effort = "max"; hint: keep one in profile.toml: drop the :high suffix from model, or remove effort (values: low|medium|high|xhigh|max), then run crew lint
 ```
 
 ### 员工额外 MCP（三家共用的配置）
@@ -197,6 +216,7 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - 系统提示分节与上限：`src/launch/prompt.rs`（`TOTAL_MAX_CHARS = 24000`、`TOTAL_MAX_BYTES = 96 * 1024`）；前台模式的 `## 本次会话`：`prompt.rs` 的 `INTERACTIVE_SESSION`；PLAN §3.4「前台交互模式」。
 - dry-run：PLAN §3.4「`--dry-run`」；本机实测见本次核对报告。
 - 禁用参数：`src/agent/reserved.rs` 的 `FORBIDDEN_ARGS`、`forbidden_arg`；测试 `agent::tests::forbidden_args_match_exact_and_equals_forms`、`cli_lint::reports_forbidden_args`。
+- 推理强度：DESIGN 第 27 条、PLAN §4.25；`src/agent/mod.rs` 的 `effort_conflict`；测试 `agent::tests::effort_maps_to_each_agent_flag`、`cli_lint::reports_effort_args_and_model_suffix_conflict`、`cli_run::effort_args_refused_no_hc_call`。
 - 额外 MCP：PLAN §3.5；`src/config/mcp.rs`；测试 `config::mcp::tests::private_first_then_pool`、`config::mcp::tests::def_requires_exactly_one_transport`、`config::mcp::tests::reserved_and_invalid_names_rejected`、`config::mcp::tests::exposure_accepts_pi_values_and_rejects_others`、`agent::tests::claude_and_codex_ignore_exposure`、`cli_lint::mcp_exposure_valid_ok_invalid_exit_1_with_hint`、`cli_run::mcp_exposure_written_into_pi_extension`、`cli_run::invalid_mcp_exposure_refused_no_hc_call`、`config::mcp::tests::tool_exposure_parsed_in_declaration_order`、`config::mcp::tests::tool_exposure_rejects_bad_values_and_empty_names`、`cli_lint::mcp_tool_exposure_valid_ok_invalid_exit_1_with_hint`、`cli_run::mcp_tool_exposure_written_into_pi_extension`、`cli_run::invalid_mcp_tool_exposure_refused_no_hc_call`、`cli_lint::unknown_mcp_reported`、`cli_lint::mcp_configs_with_tokens_not_scanned`、`cli_run::extra_mcp_pi_extension`、`cli_run::mcp_tokens_passed_through`、`cli_run::unknown_mcp_refused_no_hc_call`。MCP 配置不扫凭据（`crew lint` 只校验 `[mcp.*]` 的字段、名字与 `exposure` / `toolExposure` 的取值，不读 `env` / `headers` 的值）；凭据模式 `src/infra/secrets.rs`（`(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}`）仍用于记忆、档案。pi 展开 `${VAR}`：pi 1.6 自带文档 `docs/mcp.md`。
 - 固定 skill：DESIGN 第 11、18 条；`src/config/skills.rs`（`DEFAULT_SKILL_DIRS`、`split_native`、`shadowed_message`）、`Agent::native_skill_dirs`；测试 `config::skills::tests::split_native_by_name`、`agent::tests::native_skill_dirs_per_agent`。
 - 记忆：DESIGN 第 8、9、22 条；QUESTIONS Q7、Q11、Q12；`prompts/protocol.md` 的「记忆」节；`src/mcp/tools.rs`。

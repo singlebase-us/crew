@@ -76,6 +76,9 @@ enum Command {
         /// Model passed to the agent, e.g. provider/id
         #[arg(long)]
         model: Option<String>,
+        /// Reasoning effort; crew passes it as pi --thinking, claude --effort or codex model_reasoning_effort (default: the agent's own)
+        #[arg(long, value_enum)]
+        effort: Option<hire::EffortArg>,
         /// Staff member who reviews this one's work
         #[arg(long = "reviews-to")]
         reviews_to: Option<String>,
@@ -196,6 +199,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             scope,
             projects,
             model,
+            effort,
             reviews_to,
             skills,
             mcp,
@@ -211,6 +215,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
                 scope,
                 projects,
                 model,
+                effort,
                 reviews_to,
                 skills,
                 mcp,

@@ -8,7 +8,7 @@
 
 use crate::agent;
 use crate::config::mcp as mcpconf;
-use crate::config::skills::Resolver;
+use crate::config::skills::{self, Resolver};
 use crate::config::{Config, expand_home};
 use crate::error::{Error, Result};
 use crate::hc;
@@ -21,16 +21,19 @@ use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory::log::{self as memlog, Actor, Applied};
 use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::{self, HireSpec, Hired};
-use crate::staff::profile::{Profile, Role, Scope};
+use crate::staff::profile::{Agent, Effort, Profile, Role, Scope};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// 网页可编辑的 profile.toml 字段。`name`、`agent` 不可改：改名等于换员工，换 agent 会让
-/// args、skills 的含义全变，都应走招聘新员工。
+/// 网页可编辑的 profile.toml 字段。`name` 不可改：改名等于换员工，应走招聘新员工。
+/// `agent` 可改：换了之后 skills、args、model 与 effort 的组合按新 agent 重新校验（[`check_refs`]），
+/// 不成立就拒绝、什么都不写。`role` 只能手改 profile.toml（DESIGN 第 22 条）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileEdit {
     pub title: String,
+    pub agent: Agent,
     pub model: Option<String>,
+    pub effort: Option<Effort>,
     pub scope: Scope,
     pub projects: Vec<String>,
     pub reviews_to: Option<String>,
@@ -82,6 +85,9 @@ pub fn edit_profile(
         home,
         staff,
         Refs {
+            agent: edit.agent,
+            model: edit.model.as_deref(),
+            effort: edit.effort,
             reviews_to: edit.reviews_to.as_deref(),
             skills: &edit.skills,
             mcp: &edit.mcp,
@@ -90,10 +96,11 @@ pub fn edit_profile(
     )?;
     let next = Profile {
         name: current.name,
-        agent: current.agent,
+        agent: edit.agent,
         role: current.role,
         title: edit.title,
         model: edit.model,
+        effort: edit.effort,
         reviews_to: edit.reviews_to,
         scope: edit.scope,
         projects: edit.projects,
@@ -107,7 +114,8 @@ pub fn edit_profile(
     Ok(next)
 }
 
-/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的四条（适配层参数、reviews_to、skills、mcp）。
+/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的几条（适配层参数、effort 冲突、reviews_to、
+/// skills、mcp，见 [`check_refs`]）。
 /// 网页没有可参照的当前目录，`projects` 必须是绝对路径（或 `~/…`）。
 pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     let projects = absolute_projects(spec.projects)?;
@@ -115,10 +123,14 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     let mcp = non_empty(spec.mcp);
     let args = non_empty(spec.args);
     let reviews_to = blank_to_none(spec.reviews_to);
+    let model = blank_to_none(spec.model);
     check_refs(
         home,
         &spec.name,
         Refs {
+            agent: spec.agent,
+            model: model.as_deref(),
+            effort: spec.effort,
             reviews_to: reviews_to.as_deref(),
             skills: &skills,
             mcp: &mcp,
@@ -129,7 +141,7 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
         home,
         HireSpec {
             title: spec.title.trim().to_owned(),
-            model: blank_to_none(spec.model),
+            model,
             projects,
             reviews_to,
             skills,
@@ -393,15 +405,21 @@ fn inside_staff_root(home: &CrewHome, dir: &Path, staff: &StaffName) -> Result<P
 
 /// 要按 lint 规则核对的引用；已去掉空行。
 struct Refs<'a> {
+    agent: Agent,
+    model: Option<&'a str>,
+    effort: Option<Effort>,
     reviews_to: Option<&'a str>,
     skills: &'a [String],
     mcp: &'a [String],
     args: &'a [String],
 }
 
-/// lint 会报、但 `crew hire` 本身不查的四条规则。
+/// lint 会报（`crew run` 也会拒绝）、但 `crew hire` 本身不查的规则。
 fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> {
     let Refs {
+        agent: kind,
+        model,
+        effort,
         reviews_to,
         skills,
         mcp,
@@ -412,6 +430,9 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
             let (message, hint) = agent::forbidden_arg_text(name);
             return Err(Error::invalid(message, hint));
         }
+    }
+    if let Some((message, hint)) = agent::effort_conflict(kind, model, effort) {
+        return Err(Error::invalid(message, hint));
     }
     if let Some(target) = reviews_to
         && !home.staff_dir_names()?.iter().any(|dir| dir == target)
@@ -425,12 +446,24 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
         let config = Config::load(home)?;
         let user_home = user_home()?;
         let resolver = Resolver::from_config(home.staff(staff).skills_dir(), &config, &user_home);
+        let mut resolved = Vec::with_capacity(skills.len());
         for entry in skills {
             // 与 mcp 同理：库里“没有定义”归为 NotFound，但在网页请求里它是请求体写错了
             // 名字，按 400 报，不让前端误以为员工本身不存在（404）。CLI 仍用 NotFound。
-            resolver
-                .resolve(entry)
-                .map_err(|e| Error::invalid(e.message(), e.hint()))?;
+            resolved.push(
+                resolver
+                    .resolve(entry)
+                    .map_err(|e| Error::invalid(e.message(), e.hint()))?,
+            );
+        }
+        // 与 `crew run` 同一条：codex 不能按会话加载 skill，它自己发现不了的 skill 上不了岗
+        // （换成 codex 的改档案最容易撞上）。
+        if !kind.fixed_skills() {
+            let native_dirs = kind.native_skill_dirs(&user_home);
+            if let Some(skill) = skills::split_native(&resolved, &native_dirs).pass.first() {
+                let err = skills::unloadable(kind.name(), skill, &native_dirs);
+                return Err(Error::invalid(err.message(), err.hint()));
+            }
         }
     }
     if !mcp.is_empty() {
@@ -452,7 +485,9 @@ fn normalize(edit: ProfileEdit) -> Result<ProfileEdit> {
     )?;
     Ok(ProfileEdit {
         title: edit.title.trim().to_owned(),
+        agent: edit.agent,
         model: blank_to_none(edit.model),
+        effort: edit.effort,
         scope: edit.scope,
         projects: absolute_projects(edit.projects)?,
         reviews_to: blank_to_none(edit.reviews_to),
@@ -505,273 +540,4 @@ fn user_home() -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::ErrorKind;
-    use crate::staff::profile::Agent;
-    use serde_json::json;
-
-    struct Fixture {
-        _tmp: tempfile::TempDir,
-        home: CrewHome,
-    }
-
-    fn fixture() -> Fixture {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = CrewHome::at(tmp.path().canonicalize().unwrap()).unwrap();
-        let f = Fixture { _tmp: tmp, home };
-        f.hire("fe-dev", None);
-        f
-    }
-
-    impl Fixture {
-        fn hire(&self, name: &str, reviews_to: Option<&str>) {
-            hire::hire(
-                &self.home,
-                HireSpec {
-                    name: StaffName::parse(name).unwrap(),
-                    agent: Agent::Pi,
-                    title: "前端".to_owned(),
-                    scope: Scope::Global,
-                    projects: Vec::new(),
-                    model: None,
-                    reviews_to: reviews_to.map(str::to_owned),
-                    skills: Vec::new(),
-                    mcp: Vec::new(),
-                    args: Vec::new(),
-                },
-            )
-            .unwrap();
-        }
-
-        fn name(&self) -> StaffName {
-            StaffName::parse("fe-dev").unwrap()
-        }
-
-        fn read(&self, file: &str) -> String {
-            std::fs::read_to_string(self.home.staff(&self.name()).dir().join(file)).unwrap()
-        }
-    }
-
-    fn edit() -> ProfileEdit {
-        ProfileEdit {
-            title: " 资深前端 ".to_owned(),
-            model: Some(" ".to_owned()),
-            scope: Scope::Project,
-            projects: vec![crate::testutil::native_str("/home/u/app"), " ".to_owned()],
-            reviews_to: None,
-            skills: Vec::new(),
-            mcp: Vec::new(),
-            args: vec!["--verbose".to_owned()],
-        }
-    }
-
-    #[test]
-    fn profile_md_save_checks_version_secret_and_length() {
-        let f = fixture();
-        let path = f.home.staff(&f.name()).profile_md();
-        let v0 = version::of_file(&path).unwrap();
-        let before = f.read("PROFILE.md");
-
-        let err = save_profile_md(&f.home, &f.name(), "新档案", version::ABSENT).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Conflict);
-        let err = save_profile_md(&f.home, &f.name(), "api_key = FAKEFAKEFAKE", &v0).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Refused);
-        assert!(!err.render().contains("FAKEFAKEFAKE"), "{}", err.render());
-        let long = "字".repeat(PROFILE_MAX_CHARS + 1);
-        let err = save_profile_md(&f.home, &f.name(), &long, &v0).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Invalid);
-        assert_eq!(f.read("PROFILE.md"), before);
-
-        let v1 = save_profile_md(&f.home, &f.name(), "# 新档案\n", &v0).unwrap();
-        assert_eq!(f.read("PROFILE.md"), "# 新档案\n");
-        assert_eq!(v1, version::of_file(&path).unwrap());
-    }
-
-    #[test]
-    fn edit_profile_normalizes_and_keeps_name_and_agent() {
-        let f = fixture();
-        let path = f.home.staff(&f.name()).profile_toml();
-        let v0 = version::of_file(&path).unwrap();
-        let saved = edit_profile(&f.home, &f.name(), edit(), &v0).unwrap();
-        assert_eq!(saved.name, "fe-dev");
-        assert_eq!(saved.agent, Agent::Pi);
-        assert_eq!(saved.title, "资深前端");
-        assert_eq!(saved.model, None);
-        assert_eq!(
-            saved.projects,
-            vec![crate::testutil::native_str("/home/u/app")]
-        );
-        assert_eq!(Profile::load(&path).unwrap(), saved);
-
-        let err = edit_profile(&f.home, &f.name(), edit(), &v0).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Conflict);
-    }
-
-    #[test]
-    fn edit_profile_applies_lint_rules() {
-        let f = fixture();
-        let path = f.home.staff(&f.name()).profile_toml();
-        let v0 = version::of_file(&path).unwrap();
-        let before = f.read("profile.toml");
-
-        let mut bad = edit();
-        bad.args = vec!["--model=x".to_owned()];
-        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert!(
-            err.message().contains("adapter controls"),
-            "{}",
-            err.message()
-        );
-
-        let mut bad = edit();
-        bad.reviews_to = Some("nobody".to_owned());
-        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert!(err.message().contains("reviews_to"), "{}", err.message());
-
-        let mut bad = edit();
-        bad.projects = vec!["relative/app".to_owned()];
-        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Invalid);
-        assert_eq!(f.read("profile.toml"), before);
-    }
-
-    #[test]
-    fn edit_profile_resolves_mcp_refs() {
-        let f = fixture();
-        let path = f.home.staff(&f.name()).profile_toml();
-        let v0 = version::of_file(&path).unwrap();
-        let before = f.read("profile.toml");
-
-        let mut bad = edit();
-        bad.mcp = vec!["jira".to_owned()];
-        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Invalid);
-        assert!(err.message().contains("jira"), "{}", err.message());
-        assert!(err.hint().contains("[mcp.jira]"), "{}", err.hint());
-        let mut bad = edit();
-        bad.mcp = vec!["crew".to_owned()];
-        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert!(err.hint().contains("memory tool"), "{}", err.hint());
-        assert_eq!(f.read("profile.toml"), before);
-
-        std::fs::write(
-            f.home.config_toml(),
-            "[mcp.jira]\ncommand = \"/opt/jira\"\n",
-        )
-        .unwrap();
-        std::fs::write(
-            f.home.staff(&f.name()).mcp_toml(),
-            "[mcp.notes]\nurl = \"https://notes.example/mcp\"\n",
-        )
-        .unwrap();
-        let mut good = edit();
-        good.mcp = vec![" notes ".to_owned(), String::new(), "jira".to_owned()];
-        let saved = edit_profile(&f.home, &f.name(), good, &v0).unwrap();
-        assert_eq!(saved.mcp, vec!["notes".to_owned(), "jira".to_owned()]);
-        assert_eq!(Profile::load(&path).unwrap().mcp, saved.mcp);
-    }
-
-    #[test]
-    fn edit_profile_unknown_skill_is_invalid() {
-        let f = fixture();
-        let path = f.home.staff(&f.name()).profile_toml();
-        let v0 = version::of_file(&path).unwrap();
-        let before = f.read("profile.toml");
-        // 只搜员工私有 skills/，不落到真实的 home。
-        std::fs::write(f.home.config_toml(), "skill_paths = []\n").unwrap();
-
-        let mut bad = edit();
-        bad.skills = vec!["ghost".to_owned()];
-        let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Invalid);
-        assert!(err.message().contains("ghost"), "{}", err.message());
-        assert!(err.hint().contains("SKILL.md"), "{}", err.hint());
-        assert_eq!(f.read("profile.toml"), before);
-
-        let private = f.home.staff(&f.name()).skills_dir().join("alpha");
-        std::fs::create_dir_all(&private).unwrap();
-        std::fs::write(private.join("SKILL.md"), "# alpha\n").unwrap();
-        let mut good = edit();
-        good.skills = vec!["alpha".to_owned()];
-        let saved = edit_profile(&f.home, &f.name(), good, &v0).unwrap();
-        assert_eq!(saved.skills, vec!["alpha".to_owned()]);
-    }
-
-    fn none(_: &StaffName) -> Result<Value> {
-        Ok(json!({"terminals": []}))
-    }
-
-    fn make_commander(f: &Fixture, name: &str) {
-        let path = f
-            .home
-            .staff(&StaffName::parse(name).unwrap())
-            .profile_toml();
-        let text = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, format!("role = \"commander\"\n{text}")).unwrap();
-    }
-
-    #[test]
-    fn delete_refuses_live_instances_referrers_and_wrong_confirmation() {
-        let f = fixture();
-        let err = delete_with(&f.home, &f.name(), "fe-de", none).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Invalid);
-
-        let live = |_: &StaffName| Ok(json!({"terminals": [{"name": "fe-dev-app"}]}));
-        let err = delete_with(&f.home, &f.name(), "fe-dev", live).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Refused);
-        assert!(err.message().contains("fe-dev-app"), "{}", err.message());
-
-        let hc_down = |_: &StaffName| Err(Error::external("hc 不在", "启动 hc"));
-        let err = delete_with(&f.home, &f.name(), "fe-dev", hc_down).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::External);
-
-        f.hire("lead", Some("fe-dev"));
-        let err = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap_err();
-        assert!(err.message().contains("lead"), "{}", err.message());
-        assert!(f.home.staff(&f.name()).dir().join("profile.toml").is_file());
-    }
-
-    #[test]
-    fn delete_removes_the_dir_and_keeps_one_commander() {
-        let f = fixture();
-        make_commander(&f, "fe-dev");
-        let err = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Refused);
-        assert!(
-            err.message().contains("only commander"),
-            "{}",
-            err.message()
-        );
-
-        f.hire("boss", None);
-        make_commander(&f, "boss");
-        let dir = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap();
-        assert_eq!(dir, f.home.staff(&f.name()).dir());
-        assert!(!dir.exists());
-        assert_eq!(f.home.staff_dir_names().unwrap(), vec!["boss".to_owned()]);
-        let leftovers = std::fs::read_dir(f.home.cache_dir().join("deleting")).unwrap();
-        assert_eq!(leftovers.count(), 0);
-    }
-
-    #[test]
-    fn delete_refuses_a_dir_outside_staff_root() {
-        let f = fixture();
-        let name = f.name();
-        let outside = f.home.root().join("fe-dev");
-        let err = inside_staff_root(&f.home, &outside, &name).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Refused);
-        let nested = f
-            .home
-            .staff_root()
-            .join("x")
-            .join("..")
-            .join("..")
-            .join("fe-dev");
-        assert!(inside_staff_root(&f.home, &nested, &name).is_err());
-        let other = f.home.staff_root().join("boss");
-        assert!(inside_staff_root(&f.home, &other, &name).is_err());
-        let own = f.home.staff(&name).dir().to_path_buf();
-        assert_eq!(inside_staff_root(&f.home, &own, &name).unwrap(), own);
-    }
-}
+mod tests;

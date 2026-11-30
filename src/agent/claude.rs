@@ -1,5 +1,5 @@
 //! claude 的启动参数（`claude --help`，Claude Code 2.1）：
-//! `--append-system-prompt <prompt>`（原生 Windows 上 `--append-system-prompt-file <path>`）、`--model <model>`、`--plugin-dir <path>`，末尾 `[prompt]`。
+//! `--append-system-prompt <prompt>`（原生 Windows 上 `--append-system-prompt-file <path>`）、`--model <model>`、`--effort <level>`、`--plugin-dir <path>`，末尾 `[prompt]`。
 //! claude 没有屏蔽用户级 skill 的参数，`--plugin-dir` 只能追加（Q10，`crew agents` 已注明）。
 
 use super::{Ctx, Launch, Prompt, Session, base, mcp_server, utf8};
@@ -34,6 +34,11 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     if let Some(model) = &profile.model {
         l.args.push("--model".to_owned());
         l.args.push(model.clone());
+    }
+    // `--effort <level>`：Claude Code 2.1 接受 low、medium、high、xhigh、max，正是 effort 的五档。
+    if let Some(effort) = profile.effort {
+        l.args.push("--effort".to_owned());
+        l.args.push(effort.as_str().to_owned());
     }
     if let Some(dir) = ctx.claude_plugin_dir {
         l.args.push("--plugin-dir".to_owned());

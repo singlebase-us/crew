@@ -741,6 +741,76 @@ fn forbidden_args_refused_no_hc_call() {
 }
 
 #[test]
+fn effort_args_refused_no_hc_call() {
+    for (agent, args) in [
+        ("pi", "[\"--thinking\", \"high\"]"),
+        ("claude", "[\"--effort=max\"]"),
+        ("codex", "[\"-c\", \"model_reasoning_effort=high\"]"),
+    ] {
+        let sb = sandbox(agent);
+        sb.add_staff(
+            "fe-dev",
+            &format!(
+                "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"{agent}\"\nscope = \"global\"\nargs = {args}\n"
+            ),
+        );
+        let out = crew(&sb, &[]);
+        out.assert_refused_with_hint();
+        assert!(out.stderr.contains("adapter controls"), "{}", out.stderr);
+        assert!(
+            out.stderr
+                .contains("set effort = \"<low|medium|high|xhigh|max>\" instead"),
+            "{agent}: {}",
+            out.stderr
+        );
+        assert!(!sb.hc_log().exists(), "不应调用 hc");
+    }
+}
+
+#[test]
+fn effort_conflict_refused_no_hc_call() {
+    let sb = sandbox("pi");
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"pi\"\nscope = \"global\"\nmodel = \"p/id:high\"\neffort = \"max\"\n",
+    );
+    let out = crew(&sb, &[]);
+    out.assert_refused_with_hint();
+    assert!(
+        out.stderr.contains("already sets the pi thinking level"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("remove effort"), "{}", out.stderr);
+    assert!(!sb.hc_log().exists(), "不应调用 hc");
+}
+
+#[test]
+fn effort_reaches_dry_run_argv() {
+    for (agent, pair) in [
+        ("pi", ["--thinking", "xhigh"]),
+        ("claude", ["--effort", "xhigh"]),
+        ("codex", ["-c", "model_reasoning_effort=\"xhigh\""]),
+    ] {
+        let sb = sandbox(agent);
+        sb.add_staff(
+            "fe-dev",
+            &format!(
+                "name = \"fe-dev\"\ntitle = \"T\"\nagent = \"{agent}\"\nscope = \"global\"\neffort = \"xhigh\"\n"
+            ),
+        );
+        let out = crew(&sb, &["--dry-run", "--json"]);
+        out.assert_code(0);
+        let argv = dry_run_argv(&out);
+        assert_eq!(
+            argv.windows(2).filter(|w| w == &pair).count(),
+            1,
+            "{agent}: {argv:?}"
+        );
+    }
+}
+
+#[test]
 fn missing_agent_binary_exit3_no_hc_call() {
     let mut sb = sandbox("pi");
     sb.set_env("CREW_PI", "/definitely/not/here/pi");
