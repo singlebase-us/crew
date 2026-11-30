@@ -32,8 +32,11 @@ export interface AsideProps {
    */
   order: string[];
   onMove: StaffMove;
-  /** 结束了一个终端：立刻重读在岗列表（`App` 的 `refreshInstances`），不等 3 秒轮询。 */
-  onKilled: () => void;
+  /**
+   * 结束了一个终端：`ended` 是这次一起结束的地址（含被连带结束的下级），`App` 用它重读在岗
+   * 列表，并在正开着这些终端页时回空状态。
+   */
+  onEnded: (ended: readonly string[]) => void;
 }
 
 export function Aside({
@@ -51,7 +54,7 @@ export function Aside({
   onDelete,
   order,
   onMove,
-  onKilled,
+  onEnded,
 }: AsideProps): ReactNode {
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -70,7 +73,7 @@ export function Aside({
         onMenu={setMenu}
         order={instOrder}
         onMove={moveInst}
-        onKilled={onKilled}
+        onEnded={onEnded}
       />
       <StaffList
         staff={staff}

@@ -9,12 +9,16 @@ import { useMemo, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
 import { useFullscreen } from "../flow/fullscreen";
-import { DOCK_OPEN_KEY, LAYOUT_KEY, LAYOUTS, layoutFlow, parseDockOpen, parseLayout, type LayoutName } from "../flow/model.ts";
+import { spoken } from "../flow/label.ts";
+import { DOCK_OPEN_KEY, LAYOUT_KEY, LAYOUTS, layoutFlow, parseDockOpen, parseLayout, type FlowNode, type LayoutName } from "../flow/model.ts";
 import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FlowDock } from "../flow/view/FlowDock";
 import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
 import type { Msg } from "../i18n/core";
 import { useI18n } from "../i18n/I18nProvider";
+import { endingWithParents, rowMenuItems } from "../rowActions";
+import { ContextMenu, type MenuRequest } from "../shell/ContextMenu";
+import { useEndTerminal } from "../shell/useEndTerminal";
 import { FailureInline } from "../widgets/Failure";
 
 const LAYOUT_KEY_OF: Record<LayoutName, Msg> = { tree: "Tree", stages: "Stages" };
@@ -37,11 +41,21 @@ function save(key: string, value: string): void {
 
 export interface FlowPageProps {
   onOpenTerminal: (address: string) => void;
+  /** 节点的右键「打开档案」：选中这个员工（和左栏的同一个入口）。 */
+  onOpenProfile: (name: string) => void;
+  /** 节点的右键「退出」成功：`App` 重读在岗列表，并处理正开着的终端页。 */
+  onEnded: (ended: readonly string[]) => void;
 }
 
-export function FlowPage({ onOpenTerminal }: FlowPageProps) {
+export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded }: FlowPageProps) {
   const { t } = useI18n();
-  const { flow, error, loading } = useFlow();
+  const { flow, error, loading, refresh } = useFlow();
+  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  // 结束一个终端（和左栏同一个动作）：成功后先刷新协作图，再交给 `App`。
+  const end = useEndTerminal((ended) => {
+    refresh();
+    onEnded(ended);
+  });
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
   const [dockOpen, setDockOpen] = useState<boolean>(() => stored(DOCK_OPEN_KEY, parseDockOpen));
   const full = useFullscreen();
@@ -57,6 +71,21 @@ export function FlowPage({ onOpenTerminal }: FlowPageProps) {
   const choose = (next: LayoutName) => {
     setLayout(next);
     save(LAYOUT_KEY, next);
+  };
+
+  /**
+   * 节点的右键菜单（用户 2026-11-30 追加）：和左栏的行用同一份菜单项（`rowActions.ts`）。
+   * 员工节点有「打开档案」和「退出」；根节点（Commander）只有「退出」；已退出的节点不可结束。
+   */
+  const nodeMenu = (node: FlowNode, x: number, y: number) => {
+    const spokenName = spoken(node) ?? t("(unnamed)");
+    const ended = endingWithParents(node.address, flow?.nodes ?? []);
+    const items = rowMenuItems(
+      { staff: node.staff, address: node.present === false ? null : node.address },
+      { openProfile: onOpenProfile, end: (address) => void end(address, ended, spokenName) },
+    );
+    if (items.length === 0) return;
+    setMenu({ x, y, label: t("Actions for {name}", { name: spokenName }), items });
   };
   const toggleDock = () => {
     const next = !dockOpen;
@@ -111,10 +140,17 @@ export function FlowPage({ onOpenTerminal }: FlowPageProps) {
         ) : flow.nodes.length === 0 ? (
           <p className="muted">{t("No crew instance is on duty. After you start a staff member with crew run, this graph shows who assigns to whom.")}</p>
         ) : (
-          <FlowCanvas flow={flow} shape={shape} onOpenTerminal={onOpenTerminal} fill={isFull} />
+          <FlowCanvas
+            flow={flow}
+            shape={shape}
+            onOpenTerminal={onOpenTerminal}
+            onMenu={nodeMenu}
+            fill={isFull}
+          />
         )}
       </div>
       {flow !== null ? <FlowDock flow={flow} open={dockOpen} onToggle={toggleDock} /> : null}
+      {menu === null ? null : <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );
 }

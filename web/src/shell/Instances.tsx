@@ -8,23 +8,24 @@
 // `title` / `aria-label`，图标列在实例行和组头之间对齐。
 // 右键行弹自己的菜单（打开档案、退出；用户 2026-11-30），拖动或 Alt+↑/↓ 在同一上级下调序，
 // 顺序存 cookie（`rowOrder.ts`）。
-// 退出（#249）走 `POST /api/terminals/<地址>/kill`：员工实例行点了就退，组头先弹确认，因为 hc
-// 会连带结束它下面的实例。
+// 退出（#249）走 `POST /api/terminals/<地址>/kill`：每一行（含组头）点了就退，不弹确认
+// （用户 2026-11-30 12:34）。hc 会连带结束下级，所以菜单项算好这次一起结束的地址，
+// 由 `App` 判断正开着的终端页要不要回空状态。
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef } from "react";
-import { explain, type Deferred } from "../api/client";
-import { api } from "../api/endpoints";
+import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
-import { type MenuItem, type MenuRequest } from "./ContextMenu";
-import { useConfirm } from "./Dialog";
+import { type MenuRequest } from "./ContextMenu";
 import { statusIconOf } from "./instStatus";
-import { countInstances, groupStopMessage, stopFailure } from "./instTree";
+import { countInstances } from "./instTree";
+import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
+import { useEndTerminal } from "./useEndTerminal";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
-import { useLang, useT } from "../i18n/I18nProvider";
+import { useT } from "../i18n/I18nProvider";
 import { shownInstance, spokenName, staffOfInstanceName } from "../naming";
 import { useToast } from "./Toast";
 
@@ -53,8 +54,11 @@ export interface InstancesProps {
   order: ReadonlyMap<string, string[]>;
   /** 拖动 / Alt+↑↓ 之后写回新顺序。 */
   onMove: InstMove;
-  /** 结束了一个终端之后立刻重读一次在岗列表（不等 3 秒轮询）。 */
-  onKilled: () => void;
+  /**
+   * 结束了一个终端：`ended` 是这次一起结束的地址（含被连带结束的下级），`App` 用它重读在岗
+   * 列表，并在正开着这些终端页时回空状态。
+   */
+  onEnded: (ended: readonly string[]) => void;
 }
 
 export function InstancesPane({
@@ -68,13 +72,12 @@ export function InstancesPane({
   onMenu,
   order,
   onMove,
-  onKilled,
+  onEnded,
 }: InstancesProps) {
   const t = useT();
-  const lang = useLang();
   const notify = useToast();
   const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
-  const [confirmEl, confirm] = useConfirm();
+  const end = useEndTerminal(onEnded);
 
   const list = instances?.terminals ?? [];
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
@@ -118,63 +121,31 @@ export function InstancesPane({
   };
 
   /**
-   * 结束一个终端（#249）：员工实例行直接退；组头先确认，因为 hc 默认 `die_with_parent`，会连带
-   * 结束它下面的实例。成功 / 失败都只发一条提示，不跳转（开着的终端页靠它自己的断开提示收尾）。
-   */
-  const stop = async (address: string, spoken: string, dependents: number) => {
-    if (dependents > 0) {
-      const ask = groupStopMessage(dependents);
-      const ok = await confirm({
-        title: t("End terminal {name}", { name: spoken }),
-        message: t(ask.msg, ask.params),
-        okLabel: t("End"),
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    try {
-      await api.terminal.kill(address);
-      notify({ text: t("Ended terminal {name}", { name: spoken }) });
-      onKilled();
-    } catch (err) {
-      const problem = stopFailure(explain(err, t, lang));
-      notify({ text: t(problem.msg, problem.params), error: true });
-    }
-  };
-
-  /**
-   * 右键菜单：「打开档案」（认得出员工时）和「退出」（有地址、且不是已在的组头时）。
-   * 菜单本体挂在 Aside 上，员工行和实例行共用同一个。
+   * 右键菜单：「打开档案」（认得出员工时）和「退出」（有地址时）。菜单项和协作图上的节点共用
+   * `rowActions.ts` 的 `rowMenuItems`；菜单本体挂在 Aside 上，员工行和实例行共用同一个。
    */
   const openMenu = (options: {
     owner: string | null;
     address: string | null;
     spoken: string;
-    /** 组头：若它被结束，会连带结束几个实例；员工实例行是 0（不弹确认）。 */
-    dependents: number;
+    /** 这次结束会一起结束的地址（子树，hc 的 `die_with_parent`）。 */
+    ended: readonly string[];
     x: number;
     y: number;
   }) => {
-    const items: MenuItem[] = [];
-    const owner = options.owner;
-    if (owner !== null) {
-      items.push({ id: "profile", label: "Open profile", onSelect: () => onOpenProfile(owner) });
-    }
     const address = options.address;
-    const { spoken, dependents } = options;
-    if (address !== null) {
-      items.push({
-        id: "stop",
-        label: "End terminal",
-        danger: true,
-        onSelect: () => void stop(address, spoken, dependents),
-      });
-    }
+    const items = rowMenuItems(
+      { staff: options.owner, address },
+      {
+        openProfile: (owner) => onOpenProfile(owner),
+        end: (target) => void end(target, options.ended, options.spoken),
+      },
+    );
     if (items.length === 0) return;
     onMenu({
       x: options.x,
       y: options.y,
-      label: t("Actions for {name}", { name: spoken }),
+      label: t("Actions for {name}", { name: options.spoken }),
       items,
     });
   };
@@ -189,7 +160,7 @@ export function InstancesPane({
       spoken: string;
       owner: string | null;
       address: string | null;
-      dependents: number;
+      ended: readonly string[];
     },
   ) => {
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -210,7 +181,7 @@ export function InstancesPane({
         owner: options.owner,
         address: options.address,
         spoken: options.spoken,
-        dependents: options.dependents,
+        ended: options.ended,
         x: rect.left + 24,
         y: rect.top + rect.height,
       });
@@ -296,6 +267,8 @@ export function InstancesPane({
       key: string;
       group: string;
       present: string[];
+      /** 这次结束会一起结束的地址（子树）；平铺列表里的叶子就是它自己。 */
+      ended: readonly string[];
       extra: ReactNode;
     },
   ) => {
@@ -319,7 +292,7 @@ export function InstancesPane({
             owner,
             address: terminal.address,
             spoken,
-            dependents: 0,
+            ended: options.ended,
             x: event.clientX,
             y: event.clientY,
           });
@@ -332,7 +305,7 @@ export function InstancesPane({
             spoken,
             owner,
             address: terminal.address,
-            dependents: 0,
+            ended: options.ended,
           })
         }
         {...drag.row(options.key, options.group, options.present)}
@@ -350,12 +323,15 @@ export function InstancesPane({
     const open = !collapsed.has(key);
     const lead = node.children.length > 0 ? twisty(key) : <span className="twisty" />;
     const kids = orderedChildren(nodeKey(node), node.children);
+    // 结束这一行会连带结束它的下级（hc 的 `die_with_parent`）。
+    const ended = endingWith(node.address, [node]);
     return (
       <div key={key}>
         {instanceRow(terminal, depth, {
           key: nodeKey(node),
           group,
           present,
+          ended,
           extra: (
             <>
               {lead}
@@ -384,8 +360,9 @@ export function InstancesPane({
     const owner = parent === null ? null : staffOfInstance(parent, staffNames);
     const gk = groupKey(parent);
     const kids = orderedChildren(gk, group.children);
-    /** 结束这一行会连带结束几个实例（hc 的 `die_with_parent`）：确认框要说出来。 */
-    const dependents = countInstances(group.children);
+    /** 结束组头会连带结束它下面所有实例（hc 的 `die_with_parent`）。 */
+    const ended =
+      parent === null ? [] : [parent.address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
     const content = parent ? (
       <>
         {parent.name ? <span className="mono">{parent.name}</span> : <span>{t("(unnamed)")}</span>}
@@ -422,7 +399,7 @@ export function InstancesPane({
               owner,
               address: parent.address,
               spoken: parentName,
-              dependents,
+              ended,
               x: event.clientX,
               y: event.clientY,
             });
@@ -437,7 +414,7 @@ export function InstancesPane({
                 owner,
                 address: parent.address,
                 spoken: parentName,
-                dependents,
+                ended,
                 x: rect.left + 24,
                 y: rect.top + rect.height,
               });
@@ -466,6 +443,10 @@ export function InstancesPane({
     return terminal === undefined ? [] : [terminal];
   });
   const flatKeys = flat.map((terminal) => itemKey(terminal));
+  // 平铺列表没有树可走，按 `parent` 指针算子树：结束一个实例也会带走它的下级。
+  const parents = list.flatMap((terminal) =>
+    terminal.address === undefined ? [] : [{ address: terminal.address, parent: terminal.parent ?? null }],
+  );
 
   return (
     <>
@@ -489,6 +470,7 @@ export function InstancesPane({
                 key: itemKey(terminal),
                 group: flatGroup,
                 present: flatKeys,
+                ended: endingWithParents(terminal.address ?? "", parents),
                 extra: <span className="twisty" />,
               }),
             )
@@ -503,7 +485,6 @@ export function InstancesPane({
             : tree.map(groupHeader)
           : null}
       </div>
-      {confirmEl}
     </>
   );
 }

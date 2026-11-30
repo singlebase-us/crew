@@ -99,6 +99,19 @@ export function App() {
   useEffect(refreshInstances, [refreshInstances]);
   useInterval(refreshInstances, INSTANCES_MS);
 
+  /**
+   * 右键「退出」成功（左栏的行或协作图上的节点，`useEndTerminal`）：立刻重读在岗列表；如果正
+   * 开着被结束的终端页（含被组头连带结束的实例），直接回主区空状态，不留最后画面、不盖提示层
+   * （用户 2026-11-30 12:34）。实例自己退出 / 连接断开时的提示层不变。
+   */
+  const endedTerminal = useCallback(
+    (ended: readonly string[]) => {
+      refreshInstances();
+      if (route.kind === "term" && ended.includes(route.address)) go({ kind: "empty" });
+    },
+    [refreshInstances, route, go],
+  );
+
   const selected = route.kind === "staff" ? route.name : null;
   // 切员工之前先过未保存检查：正在编辑、还没保存的内容不要静默丢掉（旧网页行为）。
   const select = useCallback(
@@ -342,7 +355,7 @@ export function App() {
             onDelete={setDeleteTarget}
             order={staffOrder}
             onMove={moveStaffOrder}
-            onKilled={refreshInstances}
+            onEnded={endedTerminal}
           />
         </aside>
         {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
@@ -364,7 +377,11 @@ export function App() {
               onReload={reloadStaff}
             />
           ) : route.kind === "flow" ? (
-            <FlowPage onOpenTerminal={openTerminal} />
+            <FlowPage
+              onOpenTerminal={openTerminal}
+              onOpenProfile={select}
+              onEnded={endedTerminal}
+            />
           ) : route.kind === "term" ? (
             <TerminalView
               address={route.address}

@@ -18,16 +18,21 @@ export interface FlowData {
   /** 最近一次失败的原始错误；成功后清空。渲染时再按当前语言展开。 */
   error: Deferred | null;
   loading: boolean;
+  /** 立刻重读一次（结束一个实例之后用，不等下一轮轮询）。 */
+  refresh: () => void;
 }
 
 const visible = (): boolean => document.visibilityState === "visible";
 
-/** 定时调用 `fn`，页面不可见时停；重新可见时立刻补一次。卸载时 abort 传给 `fn` 的 signal。 */
-function useVisiblePoll(fn: (signal: AbortSignal) => void, ms: number): void {
+/** 定时调用 `fn`，页面不可见时停；重新可见时立刻补一次。卸载时 abort 传给 `fn` 的 signal。
+ * 返回的函数可以立刻补一次（用户动作之后不必等下一轮）。 */
+function useVisiblePoll(fn: (signal: AbortSignal) => void, ms: number): () => void {
   const fnRef = useRef(fn);
   fnRef.current = fn;
+  const signalRef = useRef<AbortSignal | null>(null);
   useEffect(() => {
     const controller = new AbortController();
+    signalRef.current = controller.signal;
     const tick = () => {
       if (visible()) fnRef.current(controller.signal);
     };
@@ -37,9 +42,14 @@ function useVisiblePoll(fn: (signal: AbortSignal) => void, ms: number): void {
     return () => {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
+      signalRef.current = null;
       controller.abort();
     };
   }, [ms]);
+  return useCallback(() => {
+    const signal = signalRef.current;
+    if (signal !== null && visible()) fnRef.current(signal);
+  }, []);
 }
 
 /**
@@ -77,8 +87,8 @@ export function useFlow(): FlowData {
       });
   }, []);
 
-  useVisiblePoll(refreshGraph, GRAPH_MS);
+  const refresh = useVisiblePoll(refreshGraph, GRAPH_MS);
 
   const flow = useMemo(() => (graph === null ? null : buildFlow(graph)), [graph]);
-  return { flow, error, loading };
+  return { flow, error, loading, refresh };
 }

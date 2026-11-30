@@ -59,6 +59,8 @@ export interface FlowCanvasProps {
   shape: Shape;
   /** 点节点打开它的终端（PLAN §4.23）；员工和根（Commander）都一样，终端已经不在的节点不可点。 */
   onOpenTerminal: (address: string) => void;
+  /** 右键 / 菜单键节点：交给页面弹同一个菜单（PLAN §4.8）；画布自己不发请求。 */
+  onMenu: (node: FlowNode, x: number, y: number) => void;
   /** 全屏：画布高度跟容器走（CSS 撑满），视口改为 fitView，滚轮缩放。 */
   fill?: boolean;
 }
@@ -123,9 +125,15 @@ interface Interact {
   enter: (address: string) => void;
   leave: () => void;
   open: (node: FlowNode) => void;
+  menu: (node: FlowNode, x: number, y: number) => void;
 }
 
-const InteractContext = createContext<Interact>({ enter: () => {}, leave: () => {}, open: () => {} });
+const InteractContext = createContext<Interact>({
+  enter: () => {},
+  leave: () => {},
+  open: () => {},
+  menu: () => {},
+});
 
 interface StaffData extends Record<string, unknown> {
   node: FlowNode;
@@ -184,6 +192,14 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       act.open(node);
+      return;
+    }
+    // 菜单键 / Shift+F10：和鼠标右键同一个菜单，位置用节点的左上角（键盘没有鼠标点）。
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = event.currentTarget.getBoundingClientRect();
+      act.menu(node, rect.left + 24, rect.top + rect.height);
     }
   };
   const tail = suffix(node);
@@ -207,7 +223,12 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       role={clickable ? "link" : "group"}
       aria-label={label}
       onClick={clickable ? () => act.open(node) : undefined}
-      onKeyDown={clickable ? onKey : undefined}
+      onKeyDown={onKey}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        act.menu(node, event.clientX, event.clientY);
+      }}
       onMouseEnter={() => act.enter(node.address)}
       onMouseLeave={act.leave}
       onFocus={() => act.enter(node.address)}
@@ -331,7 +352,7 @@ function Legend() {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, onOpenTerminal, fill = false }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, onOpenTerminal, onMenu, fill = false }: FlowCanvasProps) {
   const t = useT();
   const [focus, setFocus] = useState<string | null>(null);
 
@@ -342,8 +363,9 @@ export function FlowCanvas({ flow, shape, onOpenTerminal, fill = false }: FlowCa
       open: (node) => {
         if (node.present !== false) onOpenTerminal(node.address);
       },
+      menu: (node, x, y) => onMenu(node, x, y),
     }),
-    [onOpenTerminal],
+    [onOpenTerminal, onMenu],
   );
 
   // 焦点节点在轮询之间消失了：放掉焦点，免得全图一直是淡的。
