@@ -9,7 +9,9 @@ cd "$root"
 
 target=x86_64-pc-windows-gnu
 cargo=${CARGO:-cargo}
-target_dir=${CARGO_TARGET_DIR:-$root/target}
+# cargo 的实际输出目录：认 CARGO_TARGET_DIR 与 .cargo/config.toml 的 build.target-dir。
+. "$root/scripts/lib/target-dir.sh"
+target_dir=$(cargo_target_dir "$root")
 src=$target_dir/$target/release
 stage=$target_dir/installer/stage
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' desktop/Cargo.toml | head -n 1)
@@ -30,7 +32,7 @@ echo "== 构建 crew.exe、crew-desktop.exe（release，$target）" >&2
 # tauri/custom-protocol 与 tauri build 一致：页面从嵌入的资源加载，不走开发服务器。
 "$cargo" build --release --target "$target" -p crew-desktop --features tauri/custom-protocol
 
-# makensis：$MAKENSIS → PATH → target/tools/nsis（apt-get download 解包，不需要 sudo）。
+# makensis：$MAKENSIS → PATH → <cargo 的 target 目录>/tools/nsis（apt-get download 解包，不需要 sudo）。
 makensis=${MAKENSIS:-}
 if [ -z "$makensis" ] && command -v makensis >/dev/null; then
   makensis=$(command -v makensis)

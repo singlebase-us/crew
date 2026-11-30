@@ -19,7 +19,7 @@
 
 ## How to get to it (user POV)
 
-- 开发机上出安装包：`make desktop-installer` → `target/installer/crew-<版本>-x64-setup.exe`（`makensis` 自动解包到 `target/tools/nsis`，不需要 sudo）。
+- 开发机上出安装包：`make desktop-installer` → cargo 的 target 目录下 `installer/crew-<版本>-x64-setup.exe`（`makensis` 自动解包到同一目录下的 `tools/nsis`，不需要 sudo）。
 - 用户：双击 `setup.exe` → 开始菜单「crew」→ 选择页 → 「启动」；托盘菜单可切换运行位置。
 
 ## Driving it with crew-verify
@@ -27,7 +27,7 @@
 Preconditions:
 - Windows 11 宿主 + WSL2；`make desktop-installer` 成功。
 - 先记下外壳配置 `%APPDATA%\dev.herdrcrew.desktop\config.json` 是否存在，存在就备份，测完恢复（它是用户的真实配置）。
-- 测试目录固定 `%TEMP%\crew-accept`，把安装包拷进去：`cp target/installer/crew-*-x64-setup.exe /mnt/c/Users/<用户>/AppData/Local/Temp/crew-accept/`。
+- 测试目录固定 `%TEMP%\crew-accept`，把安装包拷进去：`cp <cargo 的 target 目录>/installer/crew-*-x64-setup.exe /mnt/c/Users/<用户>/AppData/Local/Temp/crew-accept/`。
 - 下面 `PS` 指 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <Windows 路径>\<脚本>.ps1`；脚本先拷到 Windows 侧目录（PowerShell 不认 `\\wsl.localhost` 下脚本的执行策略时最省事）。
 - **数据隔离**：`run.ps1` 给外壳设临时 `CREW_HOME`（本机 `%TEMP%\crew-accept\crewhome`；WSL 用 `WSLENV=CREW_HOME/u` 传 `/tmp/crew-accept-wslhome`），不碰真实 `~/.crew` 与 `%USERPROFILE%\.crew`。
 
