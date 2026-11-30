@@ -1,5 +1,5 @@
 //! 外壳（CLI、MCP、`crew serve`）对员工数据的写操作都从这里进：记忆的增改删撤销、招聘、
-//! PROFILE.md、profile.toml 字段编辑、归档（PLAN §4.7）。
+//! PROFILE.md、profile.toml 字段编辑、删除员工（PLAN §4.7、§4.24）。
 //!
 //! 档案类写操作先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::infra::version`]），
 //! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。记忆类写操作的锁和日志在 `crate::memory` 里。
@@ -12,7 +12,7 @@ use crate::config::skills::Resolver;
 use crate::config::{Config, expand_home};
 use crate::error::{Error, Result};
 use crate::hc;
-use crate::infra::fsutil::{self, StaffLock};
+use crate::infra::fsutil::{self, FileLock, StaffLock};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::infra::version;
@@ -21,7 +21,7 @@ use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory::log::{self as memlog, Actor, Applied};
 use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::{self, HireSpec, Hired};
-use crate::staff::profile::{Profile, Scope};
+use crate::staff::profile::{Profile, Role, Scope};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -140,17 +140,16 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     )
 }
 
-/// 归档员工：整个目录移到 `archive/staff/<name>-<YYYYmmdd-HHMMSS>/`，返回新路径。
-/// 有在岗实例、hc 查询失败、或其他员工的 `reviews_to` 指向它时拒绝。
-pub fn archive(home: &CrewHome, staff: &StaffName) -> Result<PathBuf> {
-    let target = archive_with(
-        home,
-        staff,
-        hc::list_staff_instances,
-        chrono::Local::now().naive_local(),
-    )?;
-    refresh(home, staff);
-    Ok(target)
+/// 删除员工（DESIGN 第 26 条，PLAN §4.24）：整个 `staff/<name>/` 删掉，不可恢复；返回删掉的
+/// 目录（绝对路径）。`confirm` 必须等于员工名。有在岗实例、hc 查询失败、其他员工的 `reviews_to`
+/// 指向它、或它是最后一个 commander 时拒绝，什么都不删。
+pub fn delete(home: &CrewHome, staff: &StaffName, confirm: &str) -> Result<PathBuf> {
+    let result = delete_with(home, staff, confirm, hc::list_staff_instances);
+    // 删到一半失败时员工已不在 staff/ 下，预渲染提示同样要去掉它。
+    if result.is_ok() || !home.staff(staff).dir().exists() {
+        refresh(home, staff);
+    }
+    result
 }
 
 /// `crew hire`：新建员工（[`hire::hire`]）。
@@ -236,14 +235,38 @@ fn refresh(home: &CrewHome, staff: &StaffName) {
     }
 }
 
-fn archive_with(
+fn delete_with(
     home: &CrewHome,
     staff: &StaffName,
+    confirm: &str,
     live: impl FnOnce(&StaffName) -> Result<Value>,
-    now: chrono::NaiveDateTime,
 ) -> Result<PathBuf> {
-    // 锁文件在员工目录里，持锁期间整体改名不影响已打开的描述符；这样归档不会和
-    // 正在进行的记忆写入交错。
+    if confirm != staff.as_str() {
+        return Err(Error::invalid(
+            format!(
+                "the confirmation name {confirm:?} does not match staff name {staff}, nothing deleted"
+            ),
+            "type the full staff name as the confirmation and try again",
+        ));
+    }
+    // 员工目录是符号链接（Windows 上含 junction）时，下面的员工锁会把 `.lock` 建进链接目标，
+    // 而改名和删除只动链接本身：报「已删除」但档案和记忆还在。所以加锁前就拒绝。
+    let link = home.staff(staff).dir().to_path_buf();
+    if std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(Error::refused(
+            format!(
+                "{} is a symbolic link or junction, not a staff directory, nothing deleted",
+                link.display()
+            ),
+            "crew only deletes real staff/<name>/ directories; handle the link and the directory it points to by hand",
+        ));
+    }
+    // 删除一律串行：「至少留一个 commander」要看全体员工，只持各自的员工锁时，两个进程同时删
+    // 最后两个 commander 会都看到「还有另一个」。
+    let cache = home.cache_dir();
+    fsutil::create_dir_all(&cache)?;
+    let _serial = FileLock::acquire(&cache.join("delete.lock"), "staff deletion")?;
+    // 持员工锁再删，不会和正在进行的记忆写入交错；等锁的写入方拿到锁时目录已不在，写入失败而不是复活。
     let lock = StaffLock::acquire(home, staff)?;
     let instances = live(staff)?;
     let names: Vec<String> = instances
@@ -262,48 +285,110 @@ fn archive_with(
     if !names.is_empty() {
         return Err(Error::refused(
             format!(
-                "staff {staff} still has {} running instance(s) ({}), so the staff member cannot be archived",
+                "staff {staff} still has {} running instance(s) ({}), so the staff member cannot be deleted",
                 names.len(),
                 names.join(", ")
             ),
             format!(
-                "stop these instances first (see hc ls --label crew.staff={staff}), then archive"
+                "stop these instances first (see hc ls --label crew.staff={staff}), then delete again"
             ),
         ));
     }
-    let referrers: Vec<String> = Profile::load_all(home)?
+    // 身份一律按员工目录名：profile 里的 name 可能和目录名不符（lint 会报，但删除不能被它绕过）。
+    // 读不出的档案不算：它本来就上不了岗，也挡不住 lint 之外的任何事。
+    let profiles: Vec<(String, Profile)> = Profile::load_all(home)?
         .into_iter()
-        .filter_map(|(_, profile)| profile.ok())
-        .filter(|p| p.name != staff.as_str() && p.reviews_to.as_deref() == Some(staff.as_str()))
-        .map(|p| p.name)
+        .filter_map(|(path, profile)| {
+            let dir = path.parent()?.file_name()?.to_str()?.to_owned();
+            Some((dir, profile.ok()?))
+        })
+        .collect();
+    let referrers: Vec<&str> = profiles
+        .iter()
+        .filter(|(dir, p)| dir != staff.as_str() && p.reviews_to.as_deref() == Some(staff.as_str()))
+        .map(|(dir, _)| dir.as_str())
         .collect();
     if !referrers.is_empty() {
         return Err(Error::refused(
             format!(
-                "reviews_to in {} points to {staff}, so crew lint would fail after archiving",
+                "reviews_to in {} points to {staff}, so crew lint would fail after deleting it",
                 referrers.join(", ")
             ),
-            "point reviews_to at another staff member or remove it in these profiles, then archive",
+            "point reviews_to at another staff member or remove it in these profiles, then delete again",
+        ));
+    }
+    let commanders: Vec<&str> = profiles
+        .iter()
+        .filter(|(_, p)| p.role == Role::Commander)
+        .map(|(dir, _)| dir.as_str())
+        .collect();
+    let is_commander = commanders.contains(&staff.as_str());
+    let others = commanders.iter().any(|dir| *dir != staff.as_str());
+    if is_commander && !others {
+        return Err(Error::refused(
+            format!(
+                "staff {staff} is the only commander (role = \"commander\"), and at least one must stay"
+            ),
+            format!(
+                "set role = \"commander\" in another staff member's profile.toml first, then delete {staff}"
+            ),
         ));
     }
 
-    let root = home.archive_staff_root();
-    fsutil::create_dir_all(&root)?;
-    let stamp = now.format("%Y%m%d-%H%M%S");
-    let mut target = root.join(format!("{staff}-{stamp}"));
-    let mut n = 2;
-    while target.exists() {
-        target = root.join(format!("{staff}-{stamp}-{n}"));
-        n += 1;
-    }
+    let dir = inside_staff_root(home, home.staff(staff).dir(), staff)?;
+    // 先整体改名出 staff/ 再删：改名是原子的，删到一半失败也不会在 staff/ 下留半个员工。
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let staging = cache
+        .join("deleting")
+        .join(format!("{staff}-{}-{nanos}", std::process::id()));
+    fsutil::create_dir_all(&cache.join("deleting"))?;
     // Windows 不允许改名含已打开文件的目录，锁文件就在员工目录里，只能先放锁再改名。
-    // 放锁后若有写入方抢到锁，它打开的文件同样挡住改名：归档报错、什么都不丢，重试即可。
+    // 放锁后若有写入方抢到锁，它打开的文件同样挡住改名：删除报错、什么都不丢，重试即可。
     #[cfg(windows)]
     drop(lock);
-    fsutil::rename(home.staff(staff).dir(), &target)?;
+    fsutil::rename(&dir, &staging)?;
     #[cfg(not(windows))]
     drop(lock);
-    Ok(target)
+    fsutil::remove_dir_all(&staging).map_err(|e| {
+        Error::new(
+            e.kind(),
+            format!(
+                "staff {staff} is deleted, but removing the leftover copy failed: {}",
+                e.message()
+            ),
+            format!(
+                "delete {} by hand; there is no need to run crew delete again",
+                staging.display()
+            ),
+        )
+    })?;
+    Ok(dir)
+}
+
+/// 要删的目录取绝对路径后，上级必须正是 `<CREW_HOME>/staff/`、文件名必须是员工名；
+/// 名字本身已由 [`StaffName::parse`] 挡住 `..` 与分隔符，这里是第二道防线。
+fn inside_staff_root(home: &CrewHome, dir: &Path, staff: &StaffName) -> Result<PathBuf> {
+    let resolve = |p: &Path| {
+        std::path::absolute(p)
+            .map_err(|e| Error::io("resolve path", p, e, "use an absolute CREW_HOME and retry"))
+    };
+    let dir = resolve(dir)?;
+    let root = resolve(&home.staff_root())?;
+    let name_ok = dir.file_name().and_then(|n| n.to_str()) == Some(staff.as_str());
+    if dir.parent() != Some(root.as_path()) || !name_ok {
+        return Err(Error::refused(
+            format!(
+                "{} is not the directory of staff {staff} under {}, nothing deleted",
+                dir.display(),
+                root.display()
+            ),
+            "check CREW_HOME and the staff name; only staff/<name>/ can be deleted",
+        ));
+    }
+    Ok(dir)
 }
 
 /// 要按 lint 规则核对的引用；已去掉空行。
@@ -613,52 +698,80 @@ mod tests {
         assert_eq!(saved.skills, vec!["alpha".to_owned()]);
     }
 
+    fn none(_: &StaffName) -> Result<Value> {
+        Ok(json!({"terminals": []}))
+    }
+
+    fn make_commander(f: &Fixture, name: &str) {
+        let path = f
+            .home
+            .staff(&StaffName::parse(name).unwrap())
+            .profile_toml();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("role = \"commander\"\n{text}")).unwrap();
+    }
+
     #[test]
-    fn archive_refuses_live_instances_and_referrers() {
+    fn delete_refuses_live_instances_referrers_and_wrong_confirmation() {
         let f = fixture();
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23)
-            .unwrap()
-            .and_hms_opt(9, 8, 7)
-            .unwrap();
+        let err = delete_with(&f.home, &f.name(), "fe-de", none).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+
         let live = |_: &StaffName| Ok(json!({"terminals": [{"name": "fe-dev-app"}]}));
-        let err = archive_with(&f.home, &f.name(), live, now).unwrap_err();
+        let err = delete_with(&f.home, &f.name(), "fe-dev", live).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Refused);
         assert!(err.message().contains("fe-dev-app"), "{}", err.message());
 
         let hc_down = |_: &StaffName| Err(Error::external("hc 不在", "启动 hc"));
-        let err = archive_with(&f.home, &f.name(), hc_down, now).unwrap_err();
+        let err = delete_with(&f.home, &f.name(), "fe-dev", hc_down).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::External);
 
         f.hire("lead", Some("fe-dev"));
-        let none = |_: &StaffName| Ok(json!({"terminals": []}));
-        let err = archive_with(&f.home, &f.name(), none, now).unwrap_err();
+        let err = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap_err();
         assert!(err.message().contains("lead"), "{}", err.message());
-        assert!(f.home.staff(&f.name()).dir().is_dir());
+        assert!(f.home.staff(&f.name()).dir().join("profile.toml").is_file());
     }
 
     #[test]
-    fn archive_moves_dir_with_timestamp_and_suffix() {
+    fn delete_removes_the_dir_and_keeps_one_commander() {
         let f = fixture();
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23)
-            .unwrap()
-            .and_hms_opt(9, 8, 7)
-            .unwrap();
-        let none = |_: &StaffName| Ok(json!({"terminals": []}));
-        let target = archive_with(&f.home, &f.name(), none, now).unwrap();
-        assert_eq!(
-            target,
-            f.home.root().join("archive/staff/fe-dev-20261123-090807")
-        );
-        assert!(target.join("profile.toml").is_file());
-        assert!(!f.home.staff(&f.name()).dir().exists());
-        assert_eq!(f.home.staff_dir_names().unwrap(), Vec::<String>::new());
-
-        f.hire("fe-dev", None);
-        let target = archive_with(&f.home, &f.name(), none, now).unwrap();
+        make_commander(&f, "fe-dev");
+        let err = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Refused);
         assert!(
-            target.ends_with("fe-dev-20261123-090807-2"),
+            err.message().contains("only commander"),
             "{}",
-            target.display()
+            err.message()
         );
+
+        f.hire("boss", None);
+        make_commander(&f, "boss");
+        let dir = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap();
+        assert_eq!(dir, f.home.staff(&f.name()).dir());
+        assert!(!dir.exists());
+        assert_eq!(f.home.staff_dir_names().unwrap(), vec!["boss".to_owned()]);
+        let leftovers = std::fs::read_dir(f.home.cache_dir().join("deleting")).unwrap();
+        assert_eq!(leftovers.count(), 0);
+    }
+
+    #[test]
+    fn delete_refuses_a_dir_outside_staff_root() {
+        let f = fixture();
+        let name = f.name();
+        let outside = f.home.root().join("fe-dev");
+        let err = inside_staff_root(&f.home, &outside, &name).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Refused);
+        let nested = f
+            .home
+            .staff_root()
+            .join("x")
+            .join("..")
+            .join("..")
+            .join("fe-dev");
+        assert!(inside_staff_root(&f.home, &nested, &name).is_err());
+        let other = f.home.staff_root().join("boss");
+        assert!(inside_staff_root(&f.home, &other, &name).is_err());
+        let own = f.home.staff(&name).dir().to_path_buf();
+        assert_eq!(inside_staff_root(&f.home, &own, &name).unwrap(), own);
     }
 }

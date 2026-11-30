@@ -236,7 +236,7 @@ fn non_commander_is_removed_from_the_index() {
     );
     assert!(!prompts_dir(&f.home).join(BOSS).exists());
 
-    // 归档（profile.toml 不在了）同样删。
+    // 删除员工（profile.toml 不在了）同样删。
     std::fs::remove_dir_all(f.home.staff(&other).profile_toml().parent().unwrap()).unwrap();
     let out = refresh_with(&f.home, &other, &f.exe, today());
     assert!(out.warnings.is_empty(), "{out:?}");

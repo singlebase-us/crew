@@ -420,7 +420,7 @@ fn load_kind(home: &CrewHome, staff: &str) -> Result<Agent> {
     if !path.is_file() {
         return Err(Error::not_found(
             format!("staff {name} does not exist ({})", path.display()),
-            "list existing staff with crew staff; archived staff cannot be revived",
+            "list existing staff with crew staff; deleted staff cannot be revived",
         ));
     }
     Ok(Profile::load(&path)?.agent)

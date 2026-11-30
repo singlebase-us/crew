@@ -43,7 +43,7 @@ src/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图（§4.16）
-  manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、归档），写完刷新 Commander 提示
+  manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、删除员工），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
   view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）
   mcp/               L4  JSON-RPC stdio 壳（mod.rs 循环、tools.rs 工具分发）
@@ -322,6 +322,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | CM | `crew brief`、pi 的 Commander 模式、提示预渲染 | §4.20 | `history/CM.md` |
 | AC | `crew accept` | §4.21 | `history/AC.md` |
 | DH | 取消交接 | §4.22 | `history/DH.md` |
+| SD | 删除员工（取代归档） | §4.24 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
@@ -438,7 +439,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | GET | `/api/staff/<n>` | — | 200 + `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致 |
 | PUT | `/api/staff/<n>` | `{title, model, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name`、`agent` 不可改。需 `If-Match` |
 | POST | `/api/staff` | `{name, agent, title, scope, projects, model?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同 | 招聘 |
-| DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200 `{name, archived_to}` | 归档；`confirm` 必须等于员工名，否则 400 |
+| DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200，与 `crew delete <n> --confirm <n> --json` 相同 | 删除员工（§4.24）；`confirm` 必须等于员工名，否则 400 |
 | GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
 | PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 `PROFILE_MAX_CHARS` |
 | GET | `/api/staff/<n>/memory/log[?n=N]` | — | 200，与 `crew mem <n> log --json -n N` 相同 | 默认 20，`0` 为全部 |
@@ -457,11 +458,11 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 编辑 profile.toml：同上四条，再加 `Profile` 自身的校验和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**。
 - PROFILE.md：凭据扫描、字数上限。
 
-**归档员工**：整个员工目录原样 rename 到 `$CREW_HOME/archive/staff/<name>-<YYYYmmdd-HHMMSS>/`（本地时间；同一秒重名加 `-2`、`-3`…），不删除任何文件；恢复方法是手工移回 `staff/<name>`。顺序：持锁 → `hc ls --json --label crew.staff=<name>`，有在岗实例就拒绝（409），hc 调用失败也拒绝（502）→ 其他员工的 `reviews_to` 指向它时拒绝（409）→ rename。`cache` 里该员工的生成物不动。
+**删除员工**：见 §4.24。
 
 **Markdown 渲染**（`view::markdown`，pulldown-cmark：表格、任务列表、删除线、脚注、wikilink）：原始 HTML 一律转义显示；链接和图片只允许 `http`、`https`、相对地址和 `#` 锚点，不允许的链接只留文字，图片显示 alt；`[[员工名]]` / `[[员工名|显示文字]]` 渲染成 `<a class="wikilink" href="#staff/员工名">`，名字不合法时只输出文字。
 
-**前端**：档案编辑见 §4.9。有未保存的改动时标题旁显示圆点，切换员工、关闭页面前确认，不做自动保存。保存失败显示服务端的错误和提示；409 冲突时可以「重新载入」或「查看差异」后「覆盖」。记忆输入框旁显示字数，上限取 `/api/meta` 的 `limits`，最终以服务端为准；日志视图每行带「撤销」。招聘与记忆增改用弹层表单，profile.toml 在员工详情页的「高级」标签里改（常驻面板，切标签不丢未保存内容）；retire 和撤销要二次确认，归档要输入员工名。`?` 打开快捷键帮助。
+**前端**：档案编辑见 §4.9。有未保存的改动时标题旁显示圆点，切换员工、关闭页面前确认，不做自动保存。保存失败显示服务端的错误和提示；409 冲突时可以「重新载入」或「查看差异」后「覆盖」。记忆输入框旁显示字数，上限取 `/api/meta` 的 `limits`，最终以服务端为准；日志视图每行带「撤销」。招聘与记忆增改用弹层表单，profile.toml 在员工详情页的「高级」标签里改（常驻面板，切标签不丢未保存内容）；retire 和撤销要二次确认，删除员工要输入员工名。`?` 打开快捷键帮助。
 
 验收：`tests/serve_write.rs`、`tests/serve_api.rs`；单元测试在 `src/manage.rs`、`src/view/`、`src/serve/guard.rs`。
 
@@ -506,7 +507,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **字节级保真**：保存的是 `EditorState.doc` 的原文。全文换行都是 `\r\n` 时 `lineSeparator` 用 `\r\n`，否则用 `\n`（混用时 `\r` 作为普通字符留在行尾），读出的文本和原文逐字节相同。没有改动时不发请求。
 
-**编辑行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行、Backspace 删除列表标记、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、**切员工 / 归档 / 关页面先提示**、409 冲突时「重新载入」/「**查看差异**」/「覆盖」、显示服务端的错误和提示、不自动保存。
+**编辑行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行、Backspace 删除列表标记、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、**切员工 / 删除员工 / 关页面先提示**、409 冲突时「重新载入」/「**查看差异**」/「覆盖」、显示服务端的错误和提示、不自动保存。
 
 验收：`tests/web_bundle.rs`（首页没有内联脚本和 `style=` 属性）、`tests/serve_api.rs`（nonce、静态资源）；网页侧走 verify-crew 的档案旅程（`.claude/skills/verify-crew/references/features/staff.md`）。
 
@@ -537,7 +538,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
    - Windows 上的 `--dry-run`：派活模式 stdout 两行——`<hc 绝对路径> connect` 和 `terminal.run` 请求的单行 JSON；`--dry-run --json` 为 `{"hc": [<hc 绝对路径>, "connect"], "method": "terminal.run", "params": {…}}`。前台模式 `--dry-run` 为一行 `K=V … <argv…>`；`--json` 为 `{"argv": […], "env": {…}, "cwd": "…"}`。成功输出在所有平台都不变。
    - 假 hc 的 `connect`：逐行读请求，原样追加到 `FAKE_HC_LOG`，对 `terminal.run` 回 `FAKE_HC_RUN_REPLY`；设了 `FAKE_HC_RUN_ERROR` 时回 JSON-RPC 错误。
 3. **kill 语义**：Linux `hc kill` 后是 `signal: 1, exit_code: null`，Windows 是 `signal: null, exit_code: 1`。crew 不调用 `hc kill`、不解析终端的 `signal`；判断实例是否结束只看 `state`。
-4. **`machines` 字段与远端终端**：`hc ls --json` 多出的字段能解析。Windows core 连上 WSL core 后会出现 `address` 为 `wsl/…` 的远端终端；原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），所以在岗实例、实例名去重、归档前的在岗检查都只看本机终端：`address` 含 `/` 的排除（所有平台）。
+4. **`machines` 字段与远端终端**：`hc ls --json` 多出的字段能解析。Windows core 连上 WSL core 后会出现 `address` 为 `wsl/…` 的远端终端；原生 Windows 和 WSL 是两份数据（DESIGN 第 16 条），所以在岗实例、实例名去重、删除员工前的在岗检查都只看本机终端：`address` 含 `/` 的排除（所有平台）。
 5. **命令行预算**（只在原生 Windows 上，所有 agent；`src/launch/cmdline.rs`）：`windows_cmdline` 按 std 在 Windows 上拼命令行的规则（`CommandLineToArgvW` 的逆过程）拼出 agent 的整条 argv，按 UTF-16 码元计数，超过 **30000**（`WINDOWS_CMDLINE_BUDGET`；W0 实测整条上限 32767，留约 2700 余量）就 exit 1，**绝不截断**。
    - 时机（`run::plan()`）：系统提示组装、凭据扫描之后、查询 `hc ls` 之前，按基础实例名和附属文件将来的路径查一次，超了就不调 hc、不写任何文件；实例名去重后按最终 argv 再查一次。提示文件先定路径（`promptfile::path`）、过了预算再写。`--dry-run` 同样检查。
    - 计入 agent 的全部 argv：路径、模型、skill、MCP 配置、首条消息，codex 还有 `-c developer_instructions=<系统提示>`；pi、claude 的系统提示在文件里，只计入路径。
@@ -699,7 +700,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - **`nodes`** 由 `/api/instances` 的同一份数据展平而来，父子、组头、`present`、防环都复用 §4.8 的树。`kind = "staff"` 是每个 crew 实例；`kind = "root"` 是地址非空的组头（如 Commander 的终端），`staff`、`title`、`model` 为 `null`，`present: false` 时除 `address` 外的终端字段都是 `null`。
 - `name`、`where`、`agent`、`state`、`status` 是 hc 的原样值；`status` 不做归一，前端把 `working`、`blocked`、`done`、`idle` 以外的值和 `null` 按 `idle` 画。
 - `staff` 取自 hc label `crew.staff`（`hc get`），不按实例名推断；按地址缓存在 `crew serve` 进程内存里（`LabelCache`），终端消失后删除，`hc get` 失败的不缓存。
-- `title`、`model` 按员工名查 profile，**不按当前项目的 scope 过滤**；profile 里没写模型或员工已归档时 `model` 为 `null`。profile 每次请求重新读。
+- `title`、`model` 按员工名查 profile，**不按当前项目的 scope 过滤**；profile 里没写模型或员工已删除时 `model` 为 `null`。profile 每次请求重新读。
 - **`others`**：`hc ls --json --all` 里 `parent` 是某个节点且 `state = live` 的终端。`kind = "agent_not_crew"`：hc 的 `agent` 能识别为 pi、claude、codex 但没有 `crew=1`——员工一律经 `crew run` 上岗（DESIGN 第 3 条），所以这是**违规提示**，界面标「非 crew 启动」；其余是 `kind = "terminal"`。只看直接子终端。
 - `hc ls --json --all` 失败时 `others` 为 `null`、组头的 `present` 为 `null`，`nodes` 照常返回；`hc ls --json --label crew=1` 失败时返回 502。
 - `/api/instances`、`/api/staff`、`crew staff --json` 都不变；左栏仍轮询 `/api/instances`。
@@ -826,8 +827,8 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - 选哪几个项目：未过期记忆的 `project` ∪ `scope = "project"` 时 profile 的 `projects`，按项目根去重，目录不存在的跳过。
 - **按 cwd 选文件**（扩展的纯函数 `pickPrompt(index, cwd, platform)`）：候选员工是有一条 `root` 等于 cwd 或是 cwd 上级目录（按路径分量比较；Windows 不区分大小写和斜杠方向）、或有 `root = null` 条目的员工。恰好一个：取 `root` 最长的那条，没有就用 `root = null`；多于一个或一个都没有：不注入并提示；命中的条目渲染失败：提示它的 `error`。只做前缀匹配，所以主仓库目录之外的 worktree 退回 `_.md`。
 - **什么时候渲染**（`launch::commander_prompt`）：`refresh(home, staff)` 在 `prompts/.lock` 下渲染该员工的每个项目、原子写文件、最后写 `index.json` 和 `teamup.md`；员工已不是 commander 时删掉它的目录和条目。**从不返回 Err**：渲染失败写成带 `error` 的条目，IO 失败收集成警告，调用方只写 stderr，原来的写入照常成功。
-  - 调用点（写入成功、锁已释放之后）：记忆的 add / update / retire / undo，档案的保存、编辑、招聘、归档，以及 `crew run` 一个 commander 时。只对 `role = "commander"` 的员工做事。
-  - 防漏：刷新由 `manage` 的入口负责（`mem_add` / `mem_update` / `mem_retire` / `mem_undo`、`hire` / `hire_from` / `hire_checked`、`save_profile_md`、`edit_profile`、`archive`），警告由它写 stderr；外壳不直接调底层写函数。`arch_tests::shells_write_staff_data_through_manage` 检查 `src/cli`、`src/mcp`、`src/serve` 里不出现 `memory::add(`、`update_if(`、`retire_if(`、`memlog::undo(`、`hire::hire(`、`commander_prompt::refresh(` 这些调用。
+  - 调用点（写入成功、锁已释放之后）：记忆的 add / update / retire / undo，档案的保存、编辑、招聘、删除员工，以及 `crew run` 一个 commander 时。只对 `role = "commander"` 的员工做事。
+  - 防漏：刷新由 `manage` 的入口负责（`mem_add` / `mem_update` / `mem_retire` / `mem_undo`、`hire` / `hire_from` / `hire_checked`、`save_profile_md`、`edit_profile`、`delete`），警告由它写 stderr；外壳不直接调底层写函数。`arch_tests::shells_write_staff_data_through_manage` 检查 `src/cli`、`src/mcp`、`src/serve` 里不出现 `memory::add(`、`update_if(`、`retire_if(`、`memlog::undo(`、`hire::hire(`、`commander_prompt::refresh(` 这些调用。
   - 过期判据只在 Rust 侧（`commander_prompt::stale`）：`sources` 里任一文件的 `size` / `mtime_ns` 变了（含不存在 ↔ 存在），或今天晚于 `valid_until`，或 `crew_exe` 变了。`crew brief` 过期时 stderr 一行 `crew: the pre-rendered Commander prompt is stale (<原因>)` + `hint: run crew prompt --write, then /reload in pi`，不改 JSON 和退出码，也不顺手重渲染；`crew lint` 用同一判据报一条提示。
 - **`crew prompt [--write] [--json]`**：不带 `--write` 只读，列出每份文件的员工、项目根、字数、是否过期及原因（`--json` 是 `{"prompts": [{"staff", "root", "file", "chars", "error", "stale": [<原因>]}]}`）。`--write` 对全部 commander 员工刷新，员工会话里拒绝。有条目渲染失败时 exit 1。
 - **注入**（扩展）：`CREW_STAFF` 非空（经 `crew run` 上岗）时只注入 `crew_teamup`，不读 `prompts/`（同一份提示已在系统提示参数里）；为空时走本步。数据目录取 `CREW_HOME`，否则 `~/.crew`。`session_start` 清空缓存；Commander 开着时第一次 `before_agent_start` 同步读 `index.json`、选文件、读 `teamup.md`，由 `applyCommanderSections` 设或删 `sections.crew_commander`、`sections.crew_teamup`。任何一步读不出：提示一次 `Commander context not injected (<原因>)`，其余功能照常。会话中途改了记忆或档案，下一次 `session_start` 才进系统提示。
@@ -866,7 +867,7 @@ crew accept <hc 地址> --report <报告文件> [--json]
 现行约定：
 
 - 报告写什么由任务定，crew 只解析首部两行（§4.18）；成员规程不要求任何固定的节。
-- 用户的 `<CREW_HOME>/staff/*/handoffs/` 是旧数据：crew 不读、不写、不删，`crew lint` 忽略它（不报错、不提示）；归档员工时随整个目录一起搬走。
+- 用户的 `<CREW_HOME>/staff/*/handoffs/` 是旧数据：crew 不读、不写、不删，`crew lint` 忽略它（不报错、不提示）；删除员工时随整个目录一起删掉。
 - `crew lint` 不调 hc。
 - 不跟着改的：`TOTAL_MAX_CHARS`、`TOTAL_MAX_BYTES`（是保护上限，不是预算）；label `crew.project`（`crew revive`、`crew brief` 在用）；project-key 的算法（§3.3）。
 - Commander 的长期知识写进自己的记忆。
@@ -895,6 +896,35 @@ GET /api/terminals/<address>/ws       → 101 Switching Protocols    # WebSocket
 9. 主 crate 仍然没有异步运行时：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
 
 验收：`tests/serve_term.rs`（快照、非 GET 405、未知地址 404 带 hint、远端地址、四种握手拒绝路径、握手 + 转发 + 流控回执）；单测 `src/serve/ws.rs::tests::accept_key_matches_the_rfc_example`、`src/hc/stream.rs::tests::read_frame_round_trips_every_kind`、`src/serve/term.rs::tests::split_keeps_remote_addresses_whole`；前端 `web/src/term/size.test.ts`。假 hc 的 `connect` 支持 framed 模式、`read` 分支在 `tests/fixtures/fake_hc.rs`。
+
+### 4.24 SD：删除员工（取代归档）
+
+依据：DESIGN 第 26 条（用户 2026-11-30 逐条确认）。「归档」整个废弃：库的 `manage::archive`、`CrewHome::archive_staff_root`、接口返回的 `archived_to`、网页的 `ArchiveDialog` 都删掉，换成真删除。
+
+```text
+crew delete <staff> --confirm <staff> [--json]
+DELETE /api/staff/<staff>  {confirm: "<staff>"}
+```
+
+- 输出：人读一行 `deleted staff <name> (<目录>)`；`--json` 与接口相同：`{"name": "<员工名>", "dir": "<已删除的员工目录绝对路径>"}`。
+- **库**（`manage::delete(home, staff, confirm)`，外壳只解析参数和序列化）。顺序：
+  1. `confirm` 不等于员工名 → `invalid`（exit 1 / 400），什么都不碰。
+  2. `staff/<name>` 本身是符号链接（Windows 上含 junction，按 `symlink_metadata` 判断）→ `refused`，hint 让手工处理链接和它的目标。在加锁之前判断：员工锁会把 `.lock` 建进链接目标，而改名和删除只动链接本身，会报「已删除」但数据还在。
+  2a. 持 `<CREW_HOME>/cache/delete.lock`（`FileLock`，所有删除串行）→ 持该员工的 `StaffLock`（员工不存在时 `not_found`，exit 1 / 404）。全局锁是为了第 5 步：两个进程同时删最后两个 commander 时，只按员工锁各自都会看到「还有另一个」。
+  3. `hc ls --json --label crew.staff=<name>` 有在岗实例 → `refused`（exit 1 / 409，hint 让先下岗）；hc 失败 → 原样报 `External`（exit 3 / 502）。其他机器上的终端不算（同 `hc::list_staff_instances`）。
+  4. 其他员工的 `reviews_to` 指向它 → `refused`。
+  4a. 第 4、5 步的员工身份一律按**目录名**（`Profile::load_all` 返回路径的上级目录名），不按 profile 里的 `name`：两者不符时 lint 会报错，但删除不能因此绕过「至少留一个 commander」。
+  5. 它的 profile 是 `role = "commander"`，且全部能读出的 profile 里只有它一个 commander → `refused`（hint：先把另一个员工的 role 改成 commander）。自己的 profile 读不出时按非 commander 处理：读不出的档案本来就上不了岗。
+  6. 员工目录取绝对路径，核对 `parent() == <CREW_HOME>/staff` 的绝对路径、文件名等于员工名；不符 → `refused`，什么都不删。名字本身由 `StaffName::parse` 拒绝 `..`、`/` 等，这一步是第二道防线。
+  7. 改名到 `<CREW_HOME>/cache/deleting/<name>-<pid>-<纳秒>`（`fsutil::rename`），再 `fsutil::remove_dir_all`。改名失败什么都没变；删除失败时员工已经不在 `staff/` 下，返回 io 错误（exit 1），message 说明「员工已删除」，hint 给出残余路径、让手工删掉它即可、不必重试（重试只会得到 `not_found`）。Windows 不能改名含已打开文件的目录，锁文件就在员工目录里，所以 Windows 上改名前先放员工锁（全局锁仍持有），放锁后有写入方抢到锁也只会让改名失败、什么都不丢；其他平台持锁改名。
+  8. 成功、或删到一半失败（员工目录已不在 `staff/`）时，放锁后刷新 Commander 预渲染提示（`commander_prompt::refresh` 发现 profile 已不在，就删掉该员工的那份）。
+- 不清理该员工在 `cache/` 下的其他生成物（claude 插件目录、pi 扩展文件）：每次上岗都会重建，同名员工以后再招聘也会覆盖。
+- **旧的 `<CREW_HOME>/archive/`**：crew 不读、不写、不删，`crew lint` 不报错不提示（与 §4.22 的 `handoffs/` 相同）。
+- CLI 的确认用必填参数，不做交互提问：调用方多是 agent，非终端里没人能答；`--confirm` 缺省是用法错误（exit 2）。员工会话里拒绝（`session::check_write`）。不按当前目录的 scope 过滤：删除按名字指定、又要再写一遍名字，和 `crew hire` 一样不看 scope；网页的路由沿用 `staff::find`（只能删当前项目可见的员工）。
+- 网页：`web/src/pages/DeleteDialog.tsx`（输入员工名才能提交），接口封装 `api.staff.remove(name, confirm)`（`web/src/api/endpoints.ts`）；员工列表的右键菜单由前端另做，调用这个组件。
+- MCP 没有删除工具（员工不能删员工）。
+
+验收：`tests/cli_delete.rs` 的 `delete_removes_the_staff_dir`、`delete_refuses_with_live_instance`、`delete_refuses_the_last_commander`、`delete_one_of_two_commanders`、`delete_refuses_a_wrong_confirmation`、`delete_refuses_a_bad_name`、`delete_json_shape`、`delete_ignores_old_archive_dir`、`delete_refuses_the_last_commander_with_mismatched_name`、`delete_refuses_a_symlinked_staff_dir`、`delete_leftover_failure_says_no_retry_and_refreshes_prompt`（后两个只在 unix）；`tests/serve_write.rs` 的 `delete_*`；`src/manage.rs` 的单测 `delete_refuses_a_dir_outside_staff_root`。检查：`git grep -nIi 'archive' -- src web/src` 无输出。
 
 ## 5. 测试策略
 

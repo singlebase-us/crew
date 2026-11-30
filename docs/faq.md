@@ -10,7 +10,7 @@ crew 是 herdr 的团队层，入门见 [README](../README.zh-CN.md)。本页放
 - **协作图**：在网页上按员工名看父子关系、状态、谁给谁 `hc send` 了、刚调了什么工具。只读 agent 的会话文件，不取任何正文。
 - **纯文件，项目零侵入**：员工数据都在 `~/.crew`（TOML + Markdown），可以直接读、diff、备份；项目仓库里不放任何文件。
 - **一个二进制，没有常驻服务**：CLI、stdio MCP、本机网页都在同一个 `crew` 里，网页资源编进二进制；`crew serve` 在前台跑，Ctrl-C 就退出。
-- **人用网页，agent 用 CLI 和 MCP**：在网页上看、改档案、记忆，招聘、归档；agent 通过 `crew` 命令或 `crew mcp` 读写自己的记忆。网页只绑 127.0.0.1，并且要带 token。
+- **人用网页，agent 用 CLI 和 MCP**：在网页上看、改档案、记忆，招聘、删除员工；agent 通过 `crew` 命令或 `crew mcp` 读写自己的记忆。网页只绑 127.0.0.1，并且要带 token。
 
 ## 为什么需要 crew
 
@@ -52,7 +52,7 @@ flowchart LR
 
 | 依赖 | 用途 |
 |---|---|
-| herdr-core 的 `hc` | crew 派活和接回都经它：`crew run --task`、`crew revive`，网页上的在岗实例、协作图和归档。没有它时只能招聘、改记忆、在当前终端开交互会话（`crew run` 不带 `--task`）。已在 hc 0.1.21 / 0.1.22 上验证 |
+| herdr-core 的 `hc` | crew 派活和接回都经它：`crew run --task`、`crew revive`，网页上的在岗实例、协作图和删除员工（删除前要查在岗）。没有它时只能招聘、改记忆、在当前终端开交互会话（`crew run` 不带 `--task`）。已在 hc 0.1.21 / 0.1.22 上验证 |
 | pi / claude / codex 至少一个 | 员工实际运行的 coding agent（`crew agents` 查看是否找到） |
 | Rust ≥ 1.89 | 编译 `crew` |
 | Node ≥ 22.12、pnpm 10 | 构建内嵌网页（产物不入库，编译前必须先有） |
@@ -61,7 +61,7 @@ flowchart LR
 - 装好后 `crew --version` 应打印 `crew 0.0.1`；不是的话，PATH 上先找到的是另一个同名程序，把 `~/.cargo/bin` 放到它前面，或用绝对路径调用。
 - Windows 安装包：在 Linux / WSL 里交叉编译，需要 `mingw-w64` 和 `rustup target add x86_64-pc-windows-gnu`；没装 NSIS 时脚本用 `apt-get download` 取到 `target/tools/nsis`，不需要 sudo。
 - 安装包按用户安装到 `%LOCALAPPDATA%\Programs\crew\`，带桌面外壳和同版本的 `crew.exe`；启动时选「本机」或某个 WSL 发行版（WSL 里的 crew 需要自己装）。原生 Windows 的数据在 `%USERPROFILE%\.crew`，和 WSL 里的 `~/.crew` 是两份。见 [arch/03-deploy.md](arch/03-deploy.md)。
-- `crew serve` 只监听 127.0.0.1，前台运行，Ctrl-C 退出。之后编辑档案、记忆，招聘和归档都可以在网页上做；派活、发消息仍走 `crew run` 和 `hc`。
+- `crew serve` 只监听 127.0.0.1，前台运行，Ctrl-C 退出。之后编辑档案、记忆，招聘和删除员工都可以在网页上做；派活、发消息仍走 `crew run` 和 `hc`。
 - 平台：macOS 走与 Linux 相同的 unix 代码路径，还没在 Mac 上实测。agent 的差异由 `crew agents` 列出（例如 codex 不支持按会话追加 skill），详见 [coding_agents/](coding_agents/README.md)。
 
 ## 命令的常用参数

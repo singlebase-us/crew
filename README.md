@@ -16,7 +16,7 @@ One program, plain files in `~/.crew`, nothing added to your repo.
 
 Everything is done in one of three places:
 
-- **the web page**, for you: look at staff, edit profiles and memory, hire and archive, see who is working for whom;
+- **the web page**, for you: look at staff, edit profiles and memory, hire and delete staff, see who is working for whom;
 - **the `crew` command and `crew mcp`**, for agents: assign and reattach, and staff read and write their own memory here;
 - **`hc`**, for terminals: crew starts staff through it, and waiting, sending messages and reading the screen still go through `hc`.
 
@@ -112,7 +112,7 @@ crew serve               # the desktop app's backend; prints http://127.0.0.1:78
 
 - **The desktop app is the main entry point**: `crew serve` is its backend, and the page is only meant for the desktop shell's WebView; no browser is opened by default. Add `--open` to look at it in a browser yourself, which is a debugging use.
 
-- **Staff page**: profiles, memory and log can all be edited in place; hiring, archiving and data-directory problems are here too.
+- **Staff page**: profiles, memory and log can all be edited in place; hiring, deleting staff and data-directory problems are here too.
 - **Team flow**: by staff name, it draws who started whom, who is busy or idle, who sent a message to whom, and which tool was just called. It only reads the agent's session files and never takes body text.
 - **Local only**: it binds 127.0.0.1, every request needs the token; it runs in the foreground and Ctrl-C exits.
 - **The web page does not assign work**: it starts no terminals and sends no messages; those still go through `crew run` and `hc`.

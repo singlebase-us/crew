@@ -32,19 +32,8 @@ impl Server {
             (Put, []) => self.edit_profile(req, entry),
             (Delete, []) => {
                 let body: ConfirmBody = parse_body(req.body)?;
-                if body.confirm != name.as_str() {
-                    return Err(Error::invalid(
-                        format!(
-                            "the confirmation name {:?} does not match staff name {name}, nothing archived",
-                            body.confirm
-                        ),
-                        "type the full staff name into the confirmation field and submit again",
-                    ));
-                }
-                let target = manage::archive(home, &name)?;
-                Reply::json(
-                    &json!({ "name": name.as_str(), "archived_to": target.display().to_string() }),
-                )
+                let dir = manage::delete(home, &name, &body.confirm)?;
+                Reply::json(&view::deleted_json(&name, &dir))
             }
             (Get, ["memory"]) => {
                 Reply::json(&view::memory_json(&entry.memory, &self.project, true))

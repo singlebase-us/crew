@@ -157,7 +157,7 @@ export function resolve(n: Deferred, t: Translate, lang: Lang): Explained {
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
-  /** 请求体，会被 JSON 序列化；GET/DELETE 也可以带（归档要 `{confirm}`）。 */
+  /** 请求体，会被 JSON 序列化；GET/DELETE 也可以带（删除员工要 `{confirm}`）。 */
   body?: unknown;
   /** `If-Match`：改文件的版本。 */
   ifMatch?: string;

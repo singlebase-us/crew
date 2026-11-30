@@ -130,7 +130,7 @@ pub fn create_dir_all(path: &Path) -> Result<()> {
     })
 }
 
-/// 改名并 fsync 目标所在目录。用于需要保留旧文件的场景（例如归档时整体改名）。
+/// 改名并 fsync 目标所在目录。用于整体搬走一个目录（例如删除员工前先把目录移出 `staff/`）。
 pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let from = absolute(from)?;
     let to = absolute(to)?;
@@ -181,7 +181,8 @@ pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 删除整个目录树；不存在不报错。只用于 crew 自己生成、可随时重建的缓存目录。
+/// 删除整个目录树；不存在不报错。只用于 `cache/` 下的目录：可随时重建的生成物，以及删除员工时
+/// 先移进 `cache/deleting/` 的员工目录（PLAN §4.24）。
 pub fn remove_dir_all(path: &Path) -> Result<()> {
     let path = absolute(path)?;
     match std::fs::remove_dir_all(&path) {

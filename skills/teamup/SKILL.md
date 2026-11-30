@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.0.4
+version: 3.1.1
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -279,7 +279,7 @@ crew mem <staff> add --title "<一行说明>" "<正文>" [--not-same-as <id>]...
 - **标题是必填的**：一行写清「什么时候用、要做什么」（≤60 字）；正文写细节和原因（有标题最多 800 字，没标题只有 300 字）。注入时只发标题行，没有标题的条目整段发出去，额度按这个成本算，所以录入时就把标题写全；`crew lint` 会对没有标题的条目给 note。
 - 项目约定转成项目 `AGENTS.md` 改动、能自动检查的转成 lint / 测试任务，都委派给成员；它们不进个人记忆。
 - 改了某员工的记忆而它有在岗实例时，实例看不到；与它当前工作相关就 `hc send` 告诉它（§4.1）。
-- 身份看上岗终端的 hc label `crew.staff`（`CREW_STAFF` 只作提示，去掉它不会变回人），权限看该员工 `profile.toml` 的 `role`（`commander` / `staff`，缺省 `staff`）。`role = "commander"` 的会话命令行不受限，可以改别的员工的记忆；`staff` 的会话里 `crew` 的写命令（mem 写操作、hire、run、revive、serve、`prompt --write`）一律被拒，只能经 MCP 写自己的记忆。你自己经 `crew run` 上岗时，确认档案里有 `role = "commander"`（由用户或你在人的终端里改 `profile.toml`，MCP 不提供改 `role` 的工具）。`pinned` 条目只有人和 Commander 能改。
+- 身份看上岗终端的 hc label `crew.staff`（`CREW_STAFF` 只作提示，去掉它不会变回人），权限看该员工 `profile.toml` 的 `role`（`commander` / `staff`，缺省 `staff`）。`role = "commander"` 的会话命令行不受限，可以改别的员工的记忆；`staff` 的会话里 `crew` 的写命令（mem 写操作、hire、delete、run、revive、serve、`prompt --write`）一律被拒，只能经 MCP 写自己的记忆。你自己经 `crew run` 上岗时，确认档案里有 `role = "commander"`（由用户或你在人的终端里改 `profile.toml`，MCP 不提供改 `role` 的工具）。`pinned` 条目只有人和 Commander 能改。
 - 撤销只在条目当前内容等于该 op 的结果时执行；之后又被改过就会拒绝。
 
 ## 9. 招聘
@@ -298,6 +298,17 @@ crew lint
 - **固定 skill 是追加的**：员工能看到 agent 自己的全部用户级 skill，再加上分给它的；agent 自己已经能发现的不会重复传，每个 skill 只读一次。codex 只能用它自己会扫描的目录（`~/.agents/skills`、`~/.codex/skills`）里的 skill。员工的私有 skill 放 `staff/<name>/skills/`，自动加载；与全局同名会被覆盖，`crew lint` 会报。
 - **额外 MCP 是追加的**：agent 自己的全局 MCP 配置照常生效，crew 不屏蔽。员工私有的 `staff/<name>/mcp.toml` 自动加载，不用写进 profile；`--mcp <名字>`（即 profile.toml 的 `mcp = [...]`）按名字引用，先找私有 `mcp.toml`，再找 `config.toml` 的 `[mcp.*]` 共享池。两处都写 `[mcp.<名字>]`，stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一；可选 `exposure = "codemode|deferred|direct|hidden"` 只对 pi 员工生效（原样写进 `registerMcpServer`，要模型直接看到工具就写 `direct`），还可写 `toolExposure = { search_code = "direct", "get_*" = "codemode" }` 按工具覆盖（模式按书写顺序首个匹配，crew 保序），claude/codex 忽略，非法值 `crew lint` 报、`crew run` 拒绝。需要 token 的服务器让它从自己的配置或调用方环境里取；crew 不检查 MCP 配置的内容（2026-11-25 用户决定），怎么写由你负责，但 claude 的 `--mcp-config` 在 argv 里、`ps` 可见。名字 `crew` 保留给记忆工具。`crew hire` 只查名字格式，定义缺失由 `crew lint` 报、`crew run` 拒绝；网页招聘 / 编辑在写入前就拒绝。
 - `args` 是逃生口：适配层控制的参数（`--model`、`--append-system-prompt`、`--skill` 等）写进去会被 lint 和 run 拒绝。
+
+### 删除员工
+
+```sh
+crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可恢复；--confirm 再写一遍名字
+```
+
+- 先和用户确认：档案、记忆、日志一起删掉，crew 不留副本（没有「归档」）。
+- 拒绝（exit 1，什么都没删）：还有在岗实例（先让它下岗，`hc ls --label crew.staff=<name>`）；它是最后一个 `role = "commander"` 的员工；别的员工的 `reviews_to` 指向它；`--confirm` 与名字不符；`staff/<name>` 是符号链接（手工处理）。hc 查询失败时 exit 3（同样什么都没删），先让 hc 恢复再删。
+- 删到一半失败（exit 1，message 说员工已删除）：员工已经删了，按 hint 手工删掉 `cache/deleting/` 下的残余目录即可，不要重跑 `crew delete`。
+- 旧的 `<CREW_HOME>/archive/` 目录 crew 不再读，要不要留由用户决定。
 
 ## 10. 并行与冲突
 

@@ -128,8 +128,8 @@ pub fn list_crew_instances() -> Result<Value> {
 }
 
 /// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
-/// 归档员工前用它确认没有在岗实例。
-/// 远端机器的终端不算（[`is_remote_address`]）：那边是另一份数据，不挡本机的归档。
+/// 删除员工前用它确认没有在岗实例。
+/// 远端机器的终端不算（[`is_remote_address`]）：那边是另一份数据，不挡本机的删除。
 pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
     list_staff_instances_with(&program(), staff, &[])
 }

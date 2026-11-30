@@ -22,11 +22,11 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Failed to load staff: ": "读取员工失败：",
 
   // 弹层
-  "Archive": "归档",
+  "Delete": "删除",
   "Type the staff name {name} to confirm": "输入员工名 {name} 确认",
-  "Archived to {path}": "已归档到 {path}",
-  "The whole staff directory (profile, memory, log) moves to $CREW_HOME/archive/staff/; no files are deleted. Afterwards crew staff and crew lint no longer list it. Archiving is refused while the staff member has a running instance.": "整个员工目录（档案、记忆、日志）会移到 $CREW_HOME/archive/staff/，不删除任何文件；之后 crew staff 和 crew lint 不再列出它。有在岗实例时会被拒绝。",
-  "Archive staff member {name}": "归档员工 {name}",
+  "Deleted staff member {name}": "已删除员工 {name}",
+  "The whole staff directory (profile, memory, log) is deleted and cannot be recovered. Deleting is refused while the staff member has a running instance, or when it is the last commander.": "整个员工目录（档案、记忆、日志）会被删除，无法恢复。员工还有在岗实例、或它是最后一个 Commander 时会被拒绝。",
+  "Delete staff member {name}": "删除员工 {name}",
   "Hire": "招聘",
   "Hired {name}": "已招聘 {name}",
   "Hired {name}, but it is not available in this project (scope = project)": "已招聘 {name}，但它在当前项目不可用（scope = project）",
@@ -231,7 +231,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Dismiss notification": "关闭提示",
 
   // 员工页
-  "Archive…": "归档…",
+  "Delete…": "删除…",
   "Log": "日志",
   " / {n} characters": " / {n} 字",
   "{n} memory entries": "记忆 {n} 条",

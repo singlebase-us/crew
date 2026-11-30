@@ -1,5 +1,5 @@
 //! `crew serve` 的写接口（PLAN §4.7）：写请求的安全校验、记忆 / 档案 / profile 编辑、
-//! 招聘、归档、Markdown 渲染。每个成功路径都拿磁盘或对应 CLI 的 `--json` 输出核对。
+//! 招聘、删除员工、Markdown 渲染。每个成功路径都拿磁盘或对应 CLI 的 `--json` 输出核对。
 
 mod common;
 
@@ -804,19 +804,10 @@ fn hire_unknown_skill_refused_400() {
     assert!(!sb.crew_home().join("staff/ops").exists());
 }
 
-// ---- 归档 ----
-
-fn archived_dirs(sb: &Sandbox) -> Vec<String> {
-    match std::fs::read_dir(sb.crew_home().join("archive/staff")) {
-        Ok(entries) => entries
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect(),
-        Err(_) => Vec::new(),
-    }
-}
+// ---- 删除员工（PLAN §4.24）----
 
 #[test]
-fn archive_refused_with_live_instance() {
+fn delete_refused_with_live_instance() {
     let mut sb = sandbox();
     sb.set_env(
         "FAKE_HC_LS_REPLY",
@@ -832,7 +823,6 @@ fn archive_refused_with_live_instance() {
     res.assert_rejected(409);
     assert!(res.body.contains("glob-repo"), "{}", res.body);
     assert!(sb.crew_home().join("staff/glob/profile.toml").is_file());
-    assert_eq!(archived_dirs(&sb), Vec::<String>::new());
     let log = std::fs::read(sb.hc_log()).expect("假 hc 有调用记录");
     assert_eq!(
         String::from_utf8_lossy(&log),
@@ -841,9 +831,9 @@ fn archive_refused_with_live_instance() {
 }
 
 /// 远端机器（`address` 含 `/`，例如连上的 WSL core）的同名员工实例是另一份数据，
-/// 不挡本机的归档（PLAN §4.11 第 4 项）。
+/// 不挡本机的删除（PLAN §4.11 第 4 项）。
 #[test]
-fn archive_ignores_remote_machine_instance() {
+fn delete_ignores_remote_machine_instance() {
     let mut sb = sandbox();
     sb.set_env(
         "FAKE_HC_LS_REPLY",
@@ -859,12 +849,11 @@ fn archive_ignores_remote_machine_instance() {
         ),
         200,
     );
-    assert_eq!(archived_dirs(&sb).len(), 1);
     assert!(!sb.crew_home().join("staff/glob").exists());
 }
 
 #[test]
-fn archive_moves_dir_and_hides_from_list() {
+fn delete_removes_dir_and_hides_from_list() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let res = ok(
@@ -876,22 +865,13 @@ fn archive_moves_dir_and_hides_from_list() {
         ),
         200,
     );
-    let dirs = archived_dirs(&sb);
-    assert_eq!(dirs.len(), 1, "{dirs:?}");
-    let dir = &dirs[0];
-    let stamp = dir.strip_prefix("glob-").expect("目录名以 glob- 开头");
-    assert_eq!(stamp.len(), "YYYYmmdd-HHMMSS".len(), "{dir}");
-    assert!(
-        stamp.chars().all(|c| c.is_ascii_digit() || c == '-'),
-        "{dir}"
-    );
-    let archived = sb.crew_home().join("archive").join("staff").join(dir);
-    assert_eq!(res["archived_to"], archived.display().to_string());
+    let dir = sb.crew_home().join("staff").join("glob");
     assert_eq!(
-        std::fs::read_to_string(archived.join("memory.toml")).unwrap(),
-        MEMORY
+        res,
+        json!({ "name": "glob", "dir": dir.display().to_string() })
     );
-    assert!(!sb.crew_home().join("staff/glob").exists());
+    assert!(!dir.exists());
+    assert!(!sb.crew_home().join("archive").exists());
 
     assert_eq!(cli_json(&sb, &["staff", "--json"]), json!([]));
     assert_eq!(serve.get_json("/api/staff"), json!([]));
@@ -900,7 +880,7 @@ fn archive_moves_dir_and_hides_from_list() {
 }
 
 #[test]
-fn archive_requires_typed_name() {
+fn delete_requires_typed_name() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     for body in [json!({ "confirm": "glo" }), json!({})] {
@@ -909,7 +889,6 @@ fn archive_requires_typed_name() {
             .assert_rejected(400);
     }
     assert!(sb.crew_home().join("staff/glob/profile.toml").is_file());
-    assert_eq!(archived_dirs(&sb), Vec::<String>::new());
 }
 
 // ---- 渲染 ----

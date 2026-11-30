@@ -1,4 +1,4 @@
-//! `crew serve`：起本机网页（查看与编辑员工、记忆，招聘、归档）。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
+//! `crew serve`：起本机网页（查看与编辑员工、记忆，招聘、删除员工）。stdout 只打印一行地址（外壳靠它拿地址），其余写 stderr。
 //! 网页只给桌面外壳用（DESIGN 第 25 条），默认不打开浏览器；`--open` 只为开发和验证时手动看页面。
 
 use crew::infra::home::CrewHome;

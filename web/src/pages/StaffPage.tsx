@@ -2,7 +2,7 @@
 //
 // 四个标签：档案（`widgets/DocPane`）、记忆与日志（直接调 `/api/*`）、高级（编辑 profile.toml）。
 // 档案编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
-// 也不要求放弃未保存的修改。未保存检查只在切员工、归档、关页面时做
+// 也不要求放弃未保存的修改。未保存检查只在切员工、删除员工、关页面时做
 // （`widgets/dirty` 的 confirmDiscard 与 beforeunload）。
 
 import type { Deferred } from "../api/client";
@@ -37,8 +37,8 @@ export interface StaffPageProps {
   tab: Tab;
   onTab: (tab: Tab) => void;
   onOpenStaff: (name: string) => void;
-  /** 「归档…」：打开归档确认弹层。 */
-  onArchive: () => void;
+  /** 「删除…」：打开删除确认弹层。 */
+  onDelete: () => void;
   /** 这一页里的写操作成功之后，重取详情、员工列表与 lint。 */
   onReload: () => void;
 }
@@ -111,8 +111,8 @@ export function StaffPage(props: StaffPageProps) {
         <div className="title-row">
           <h1>{`${detail.name} · ${detail.title}`}</h1>
           <div className="actions">
-            <button type="button" className="btn danger" onClick={props.onArchive}>
-              {t("Archive…")}
+            <button type="button" className="btn danger" onClick={props.onDelete}>
+              {t("Delete…")}
             </button>
           </div>
         </div>

@@ -21,7 +21,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 9. **安全边界实话实说。** 员工与 crew 同一系统用户，绕过 CLI 直接改文件是拦不住的；crew 的把关只防误操作。crew 不做沙箱。
 10. **不管上岗产物。** 任务说明、报告、证据、日志都属于项目文件，由项目自己决定放哪；crew 不建 run 目录，也不保存它们。
 11. **固定 skill 一律是追加的，不屏蔽 agent 自己发现的 skill。** 员工能看到 agent 的全部用户级 skill，加上分给它的。**每个 skill 只读一次**：agent 自己会扫描的目录（pi：`~/.pi/agent/skills`、`~/.agents/skills`；claude：`~/.claude/skills`；codex：`~/.agents/skills`、`~/.codex/skills`）里已有同名 skill 时 crew 不再传，只把 agent 发现不了的（私有 skill、其他路径）用 pi 的 `--skill`、claude 的 `--plugin-dir` 追加。codex 不能按会话加载额外目录（只扫描 `~/.agents/skills`、`~/.codex/skills` 等固定位置，往项目里放软链又违反第 4 条），所以 codex 员工的 `skills` 只能引用这些目录里本来就有的 skill，crew 只校验、不传参数；私有 skill 和其他路径由 `crew lint` / `crew run` 拒绝。员工的 skill 与 agent 自带的同名但不是同一份（按真实路径比较，skillshare 的软链算同一份）时，agent 只会用自带的，`crew run` 在 stderr 提示、`crew lint` 报告。
-12. **人用网页，agent 用 CLI 和 MCP。** 网页覆盖人日常要做的事：查看员工、档案、记忆、lint 和在岗实例，编辑记忆、档案和 profile，招聘、归档。网页可以**看**在岗终端的画面，但**不做**派活与发消息；终端查看分三档——M0 只读快照（`hc read`）、M1 实时只读画面（WebSocket + xterm）、M2 用户点击确认后接管输入；M3（网页上岗）不在本期。CLI 是 Commander 和人的接口，保持完整；员工只走 MCP（第 22 条）；`crew mcp` 只走 stdio，不提供 HTTP MCP，因为 HTTP 分不出调用者是哪个员工。设置页可以查看 config.toml 的内容（只读，env / headers 的值打码）与切换界面语言、主题。
+12. **人用网页，agent 用 CLI 和 MCP。** 网页覆盖人日常要做的事：查看员工、档案、记忆、lint 和在岗实例，编辑记忆、档案和 profile，招聘、删除员工。网页可以**看**在岗终端的画面，但**不做**派活与发消息；终端查看分三档——M0 只读快照（`hc read`）、M1 实时只读画面（WebSocket + xterm）、M2 用户点击确认后接管输入；M3（网页上岗）不在本期。CLI 是 Commander 和人的接口，保持完整；员工只走 MCP（第 22 条）；`crew mcp` 只走 stdio，不提供 HTTP MCP，因为 HTTP 分不出调用者是哪个员工。设置页可以查看 config.toml 的内容（只读，env / headers 的值打码）与切换界面语言、主题。
 13. **网页只监听 127.0.0.1。** 启动时生成随机 token，打印在 URL 里（首次访问后换成 HttpOnly cookie）；每个请求校验 token、`Host`、`Origin`，写请求另有同源和自定义头校验。写操作走库里已有的锁、凭据扫描和日志，命中凭据不回显原文。终端画面的 WebSocket 握手沿用同一套校验（Host + Origin + cookie）：浏览器握手必带 Origin，缺 Origin 或与原 Host 不同源一律 403；token 不进 WS URL。
 14. **crew 必须和数据、hc 在同一个系统里运行。** 浏览器或桌面外壳可以在别处（例如 Windows 上的外壳访问 WSL2 里的 `crew serve`），但不跨文件系统直接读写 `~/.crew`：9P（`\\wsl.localhost`）上文件锁和原子替换都不可靠（cc-switch 在这条路径上遇到过 `ReplaceFileW` 错误 50、SQLite 拿不到锁）。
 15. **桌面 App 只是外壳。** 放在本仓库 `desktop/`（独立 crate），负责窗口、托盘、更新、选运行位置（本机 / 某个 WSL 发行版）；启动 `crew serve --port 0 --no-open`，用 WebView 打开它在 stdout 打印的地址。外壳不含业务逻辑，不依赖库 crate `crew`，也不读写 `~/.crew`。**用户不需要填 crew 的路径**：安装包自带同版本的 crew 可执行文件，本机模式直接用它；WSL 模式自动在发行版里找 crew-rs（登录 shell 的 PATH 和常见安装目录，用 `serve --help` 排除不合格的二进制），找不到才提示安装。手填路径只作为「高级」选项保留。
@@ -57,8 +57,13 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
     - **默认不打开浏览器。** `crew serve` 把带 token 的地址打在 stdout，由外壳的 WebView 加载；`--open` 只为开发和验证时手动看一眼页面。`--no-open` 保留但不再起作用，只为桌面外壳靠 `serve --help` 里有没有它来识别 crew（第 15 条）。两个一起传是用法错误（exit 2）。
     - **安全措施不在可以放弃的范围里。** 只绑 127.0.0.1、token / HttpOnly cookie、Host 与 Origin 校验、写请求的 `X-Crew-Request`、CSP、不拆 chunk、产物文件名固定（第 13、19 条）全部照旧：本机任何进程和任何浏览器标签都能访问这个端口，浏览器不再是主入口并不改变这个威胁模型。
     - 验证方式见下节。
+26. **删除员工就是真删除，没有「归档」。**（2026-11-30 用户决定，原话：「真删除，而且"归档"这个概念也废弃，直接就是删除」）`crew delete` 和网页的删除对话框把 `staff/<name>/` 整个删掉（档案、记忆、日志、私有 skill 与 mcp.toml），不可恢复，crew 不留副本、不提供恢复命令。取代原来「移到 `archive/staff/`」的归档。
+    - **确认**：必须再输入一遍员工名。网页是对话框里的输入框；CLI 是必填的 `--confirm <员工名>`（不做交互提问：调用方多是 agent，交互提问在非终端里没法答）。名字不符就拒绝、什么都不删。
+    - **拒绝的情形**（什么都不删；exit 1 + hint，hc 查询失败是 exit 3 + hint）：还有在岗实例（先让它下岗）；hc 查询失败（判断不了是否在岗，exit 3）；员工目录是符号链接或 junction；它是最后一个 `role = "commander"` 的员工（Commander 可以删，但至少留一个，以后会有多个 Commander）；其他员工的 `reviews_to` 指向它（删了 `crew lint` 会报错）。
+    - **只删员工目录**：路径先取绝对路径并核对它的上级就是 `<CREW_HOME>/staff/`。先把目录整体改名进 `<CREW_HOME>/cache/deleting/` 再删：改名是原子的，删到一半失败（例如 Windows 上有文件被占用）也不会在 `staff/` 下留半个员工，残余只在可随时清掉的缓存区。员工目录以外，只按其他写操作的做法刷新 Commander 预渲染提示（删掉该员工在 `cache/` 下的那份）。
+    - **旧的归档目录**：已有的 `<CREW_HOME>/archive/` 是旧数据，crew 不读、不删、不迁移，`crew lint` 不报错不提示（同第 23 条交接的旧数据）。
 
-### 第 1、3、8、12–25 条的验证方式
+### 第 1、3、8、12–26 条的验证方式
 
 | 决定 | 验证 |
 |---|---|
@@ -81,6 +86,7 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 | 23 不做交接 | PLAN §4.22 各提交的验收：`git grep -nIiE 'handoff\|交接' -- src prompts web/src pi-extension` 无输出；`tests/` 里只剩 `cli_lint::residual_handoffs_dir_is_ignored`；`crew --help` 没有 `handoff`；`mcp::tests::tools_list_has_mem_get` 断言 9 个工具；`cli_accept::accept_pass_labels_without_kill`（报告没有 `## 交接` 也能验收，什么文件都不写）；`prompt::tests::section_order_fixed` 只有规程 → 档案 → 记忆 |
 | 24 名字分层，title 必填 | `crew brief`：`brief::tests::render_lists_paths_under_each_instance`（整行：title 在前、地址在行尾）、`tests/cli_brief.rs` 的 `brief_json_shape`（`--json` 含 `title`）；title 必填：`tests/cli_hire.rs` 的 `missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`，`tests/cli_lint.rs` 的 `reports_empty_title`，`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`；网页：`web/src/naming.test.ts`、`web/src/flow/label.test.ts`（节点文字不含地址）、`web/src/widgets/staffTitle.test.ts`（`make web-test`） |
 | 25 网页只给桌面外壳用 | 浏览器开关：`tests/cli_serve.rs` 的 `serve_without_flags_does_not_open_a_browser`（默认不调用打开器，stdout 一行地址）、`serve_open_spawns_the_opener_with_the_url`（`--open` 时打开器的完整 argv）、`serve_open_with_no_open_is_a_usage_error`（exit 2）、`serve_help_lists_open_and_no_open`（`--no-open` 仍在，外壳的探测不变）；安全措施照第 13、19 条验证，不因本条放宽 |
+| 26 删除员工是真删除 | PLAN §4.24 验收：`tests/cli_delete.rs`（成功、在岗拒绝、最后一个 commander 拒绝（含 profile 的 name 与目录名不符）、符号链接拒绝、两个 commander 删其一、确认名不符、越界名字、`--json`）、`tests/serve_write.rs` 的 `delete_*`；`git grep -nIi 'archive' -- src web/src` 无输出 |
 
 ## 目录
 
@@ -165,6 +171,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 |---|---|
 | `crew staff [name]` | 列出当前目录可用的员工 / 看单个员工 |
 | `crew hire` | 新建员工（生成 profile.toml 与 PROFILE.md） |
+| `crew delete <staff> --confirm <staff> [--json]` | 删除员工：整个员工目录删掉，不可恢复（第 26 条）；`--confirm` 必须再写一遍员工名 |
 | `crew run <staff> [--task <file>]` | 现算系统提示，按适配层拼参数，经 `hc run` 上岗；不带 `--task` 时在当前终端前台以该员工身份启动交互会话 |
 | `crew revive [<实例>...] [--all]` | 机器 / WSL 重启后，把 `stopped_by_restart` 的员工按原员工、原 cwd、原实例名重新上岗并接回原会话（会话 ID 存在 hc label 上，PLAN §4.15） |
 | `crew mem <staff> list/search/show/add/update/retire/undo/log` | 记忆读写与只读检索（带把关）；`search` 默认搜当前有效条目，`--all` 连日志里已退役、已撤销的条目一起搜；`show <id>…` 按 id 取完整条目（只读）；`add` 必须带 `--title`，与已有条目相似时拒绝并列出候选，`--not-same-as <id>…` 确认不是同一件事；`update` 可改正文、`--title`、`--project`、`--until` |
@@ -173,7 +180,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew lint` | 检查数据目录：字段、引用的 skill 是否存在、记忆超限、凭据；另有提示级检查（近重复条目：与写入查重同一个相似度函数、阈值更高；`until` 已过期未退役；额度用到 90%），只写 stderr、不改退出码 |
 | `crew agents` | 列出支持的 agent 与各自能力 |
 | `crew mcp` | stdio MCP：员工读自己的档案 / 记忆，检索自己的记忆，按 id 取记忆正文，写记忆（9 个工具，第 22 条） |
-| `crew serve [--port N] [--open] [--no-open] [--exit-on-stdin-close]` | 本机网页（只绑 127.0.0.1，默认端口 7878，`--port 0` 由系统分配）：网页只给桌面外壳用（第 25 条），stdout 只打印一行带 token 的地址；默认不打开浏览器（`--open` 只供调试手动查看，`--no-open` 保留但不再起作用，供外壳探测）；`--exit-on-stdin-close` 时 stdin 关闭即退出（桌面外壳用，防止外壳被强杀后残留）；人在网页上查看与编辑员工、记忆、档案，招聘、归档 |
+| `crew serve [--port N] [--open] [--no-open] [--exit-on-stdin-close]` | 本机网页（只绑 127.0.0.1，默认端口 7878，`--port 0` 由系统分配）：网页只给桌面外壳用（第 25 条），stdout 只打印一行带 token 的地址；默认不打开浏览器（`--open` 只供调试手动查看，`--no-open` 保留但不再起作用，供外壳探测）；`--exit-on-stdin-close` 时 stdin 关闭即退出（桌面外壳用，防止外壳被强杀后残留）；人在网页上查看与编辑员工、记忆、档案，招聘、删除员工 |
 
 ## 与旧版 teamup 的关系
 
