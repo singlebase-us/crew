@@ -500,8 +500,7 @@ export function FlowCanvas({ flow, shape, onOpenTerminal, onMenu, fill = false }
           panOnScroll={false}
           preventScrolling={fill}
           ariaLabelConfig={controlsAria(t)}
-          proOptions={{ hideAttribution: false }}
-          attributionPosition="bottom-left"
+          proOptions={{ hideAttribution: true }}
         >
           <AutoView {...view} />
           <Controls showInteractive={false} position="bottom-right" fitViewOptions={{ padding: 0.05, maxZoom: 1 }} />
