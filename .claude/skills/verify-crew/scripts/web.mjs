@@ -32,7 +32,7 @@ function usage(code = 2) {
   start [--headless=false]   起常驻浏览器会话（同一次 run 只起一个）
   stop                       停掉会话
   open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
-  click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y]
+  click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y] [--mod Control,Shift]
   rightclick --selector CSS [--pos x,y]   右键点一下（测自定义右键菜单）
   drag --from CSS --to CSS [--pos x,y]    把 --from 拖到 --to（HTML5 拖放；--pos 是落点在 --to 内的偏移）
   hover --selector CSS [--pos x,y]   把鼠标移到元素上（测悬停才出现的界面，例如协作图的消息线）
@@ -46,6 +46,7 @@ function usage(code = 2) {
            页面上有同名按钮时用它消歧义。
   --pos x,y 在元素内部按偏移点一下（不传就是元素中心）。测「点编辑区下方的空白」这类
            位置相关行为时用它，不要自己算页面绝对坐标。
+  --mod 键,… 点击时按住的修饰键（Control、Meta、Shift、Alt，逗号分隔），例如终端里 Ctrl+单击链接。
   text [--selector CSS]       打印可见文本（默认整页）
   aria [--selector CSS] [--out 文件]   打印 ARIA 快照，可同时写进证据目录
   toast                       打印 #toast-msg 的文本/class/role/hidden
@@ -136,6 +137,14 @@ async function daemon() {
     return { x, y };
   };
 
+  const modArg = (v) => {
+    const mods = String(v).split(",").map((m) => m.trim());
+    for (const m of mods) {
+      if (!["Control", "Meta", "Shift", "Alt", "ControlOrMeta"].includes(m)) die(`--mod 不认 ${m}`, "可用 Control、Meta、Shift、Alt、ControlOrMeta，逗号分隔");
+    }
+    return mods;
+  };
+
   async function act(a) {
     const timeout = Number(a.timeout || DEFAULT_TIMEOUT);
     switch (a.action) {
@@ -146,7 +155,11 @@ async function daemon() {
       }
       case "click":
         // --pos 是元素内的偏移：用来点「文档下方的空白」这类只有位置能区分的地方。
-        await locator(a).click(a.pos ? { position: posArg(a.pos), timeout } : { timeout });
+        await locator(a).click({
+          timeout,
+          ...(a.pos ? { position: posArg(a.pos) } : {}),
+          ...(a.mod ? { modifiers: modArg(a.mod) } : {}),
+        });
         return null;
       case "rightclick":
         await locator(a).click({ button: "right", timeout, ...(a.pos ? { position: posArg(a.pos) } : {}) });
@@ -369,6 +382,7 @@ async function client(argv) {
   a.pos = take("--pos");
   a.from = take("--from");
   a.to = take("--to");
+  a.mod = take("--mod");
   const t = take("--timeout");
   if (t !== undefined) a.timeout = Number(t);
   if (rest.length) die(`多余的参数：${rest.join(" ")}`, "检查有没有把值拆成两个词；带空格的值要加引号");
@@ -376,7 +390,8 @@ async function client(argv) {
   if (sub === "shot" && !a.out) die("shot 需要 --out", "例如 --out hire/after.png");
   const needHandle = new Set(["click", "fill", "select", "type"]);
   if (needHandle.has(sub) && !a.selector && !a.name && !a.label) die(`${sub} 需要 --selector / --name / --label`, "用稳定句柄，别用坐标或 tab 顺序");
-  if (a.pos !== undefined && sub !== "click" && sub !== "rightclick" && sub !== "drag") die("--pos 只用于 click / rightclick / drag", "其他动作请用 --selector / --label");
+  if (a.pos !== undefined && !["click", "hover", "rightclick", "drag"].includes(sub)) die("--pos 只用于 click / hover / rightclick / drag", "其他动作请用 --selector / --label");
+  if (a.mod !== undefined && sub !== "click") die("--mod 只用于 click", "按键组合用 press --key，例如 Control+Equal");
   if (a.pos !== undefined && !a.selector && sub !== "drag") die("--pos 需要配合 --selector", "偏移是相对元素算的");
   if ((sub === "fill" || sub === "select" || sub === "type") && a.value === undefined) die(`${sub} 需要 --value`, "看 web --help");
   if (sub === "wait" && !a.selector && !a.text) die("wait 需要 --selector 或 --text", "等可见状态，不要 sleep");

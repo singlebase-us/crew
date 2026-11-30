@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod child;
 mod launch;
 mod page;
@@ -20,7 +21,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{Cookie, PageLoadEvent};
+use tauri::webview::{Cookie, NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
@@ -450,6 +451,8 @@ fn start_blocking(
 ///
 /// The page learns `location` and the switch address from [`page::script`],
 /// and switches by navigating there ([`page::is_switch`]); see `page`.
+/// Links out of the page open in the system browser, never in this window
+/// ([`page::navigation`], [`page::new_window`]).
 fn open_crew_window(
     app: &AppHandle,
     url: Url,
@@ -466,12 +469,23 @@ fn open_crew_window(
     let (handle, origin) = (app.clone(), url.clone());
     let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::External(url))
         .initialization_script(script)
-        .on_navigation(move |target| {
-            if !page::is_switch(target, &origin) {
-                return true;
+        .on_navigation(move |target| match page::navigation(target, &origin) {
+            page::Navigation::Stay => true,
+            page::Navigation::Switch => {
+                switch_location(&handle);
+                false
             }
-            switch_location(&handle);
-            false
+            page::Navigation::Browser => {
+                open_in_browser(target);
+                false
+            }
+            page::Navigation::Ignore => false,
+        })
+        .on_new_window(|target, _features| {
+            if page::new_window(&target) {
+                open_in_browser(&target);
+            }
+            NewWindowResponse::Deny
         })
         .title(title)
         .inner_size(1200.0, 800.0)
@@ -495,6 +509,18 @@ fn open_crew_window(
         let _ = chooser.destroy();
     }
     Ok(())
+}
+
+/// Hands a link to the system browser; a failure only goes to stderr, the
+/// crew page stays as it is.
+fn open_in_browser(url: &Url) {
+    if let Err(e) = browser::open(url) {
+        // Only the origin: the query may carry a crew serve `?token=`.
+        let site = url.origin().ascii_serialization();
+        eprintln!(
+            "crew-desktop: cannot open a link to {site} in the system browser: {e}\nhint: copy the link from the terminal into a browser"
+        );
+    }
 }
 
 /// Reads the page's `crew-lang` cookie on its own thread (on Windows,
