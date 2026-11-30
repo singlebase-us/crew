@@ -7,15 +7,17 @@ import { contentKey } from "../workspace/model/sheets";
 import type { PaneKind } from "../workspace/registry";
 import { usePaneDeps } from "./deps";
 
-function StaffContent() {
+function StaffContent({ name }: { name: string }) {
   const { staff } = usePaneDeps();
-  return <StaffPage {...staff} />;
+  const { detailOf, onDelete, ...rest } = staff;
+  return <StaffPage {...rest} {...detailOf(name)} onDelete={() => onDelete(name)} />;
 }
 
 export const staffPane: PaneKind<"staff"> = {
   kind: "staff",
   placement: "sheet",
   key: contentKey,
-  render: () => <StaffContent />,
+  // 员工名从内容里取，不从地址栏取（架构评审 W3）。
+  render: (content) => <StaffContent name={content.name} />,
   command: (command) => command.kind === "save" && saveDoc("profile"),
 };

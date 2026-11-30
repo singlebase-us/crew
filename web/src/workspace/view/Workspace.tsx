@@ -1,7 +1,7 @@
 // 工作区视图（PLAN §4.26）：画当前标签页的分屏树，每个面板的内容经注册表渲染（`renderPane`），
 // 这里不 import 具体页面（arch.test.ts 检查）。
 //
-// WK1 外观不变：只有一个标签页、一个面板，包装元素 `.sheet` / `.pane` 是 `display: contents`，不参与
+// 现在只画当前标签页（WK1 的外观）：一个标签页、一个面板，包装元素 `.sheet` / `.pane` 是 `display: contents`，不参与
 // 排版，只给验证留句柄（`.sheet[data-sheet]`、`.pane[data-pane][data-content][data-focused]`）。
 // 面板按 id 作 key：换内容时 id 不变，终端面板换终端不重新挂载（不闪）。
 
@@ -39,7 +39,8 @@ function SheetView({
     <div className="sheet" data-sheet={sheet.id}>
       {leaves(sheet.root).map((leaf) => {
         const env: PaneEnv = {
-          focused: ws.focus === leaf.id,
+          paneId: leaf.id,
+          focused: ws.active === sheet.id && sheet.focus === leaf.id,
           visible: true,
           open: onOpen,
           closeSelf: () => onClose(leaf.id),

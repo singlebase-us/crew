@@ -19,7 +19,7 @@
 - `term-input` 打开就能键入：键入的字节作为通道上的 DATA 帧到 hc；Ctrl+\ 不发；Shift+Enter 发 `ESC [ 27 ; 2 ; 13 ~`（假 hc 不转程序的键盘模式，走传统写法；真实 hc 下程序开了 kitty 协议时是 `ESC [ 13 ; 2 u`），不再是 `\r`。
 - `term-settings` 全局顶栏「设置」→ 设置页「终端」一节（`#settings/terminal` 直接跳到这一节，焦点落在「终端」标题上）；改字号 / 配色后回到终端页立刻生效、行列重算并发 RESIZE；设置存 cookie `crew-term`（只存和默认不同的项），刷新、换端口后还在；「恢复默认」清空。配色照 VS Code：勾选 `#term-theme-auto`（默认）时跟随界面明暗，分 `#term-theme-dark` / `#term-theme-light` 两个下拉框（首选暗 / 亮主题，默认 `crew-dark` / `crew-light`）；取消勾选后是一个 `#term-theme` 下拉框按主题名选。下拉框选中即生效；`.term-stage[data-theme-id]` 是实际用的主题 id（= `web/src/term/themes/` 下的文件名）。
 - `term-zoom` 终端页里 Ctrl+`=`（或 Ctrl+Shift+`=`）放大、Ctrl+`-` 缩小、Ctrl+`0` 复位、Ctrl+滚轮缩放：字号每次 1、范围 6–100，行列重算（页面上不显示字号）；这些按键 `defaultPrevented`，不发给终端，整页不缩放（`devicePixelRatio`、`visualViewport.scale` 不变）。按一次只走一级（WK1 修 D1：监听全应用一份，在 `web/src/keys/`），`crew-term` 的 `zoom` 是 1；不在终端页时不拦（Ctrl+= 是浏览器的整页缩放）。
-- `term-switch` 在左栏连续切换实例：始终同一个 xterm、同一个 WebGL 上下文（切换不新建画布；WK1 起是新会话接手旧会话的 xterm，见 PLAN §4.26「引擎复用」），换的是 WS 连接；新画面到达的那一帧替换旧画面，背景一直是主题色，`.xterm-screen` 尺寸不跳；离开终端页时 WebGL 上下文被释放（`WEBGL_lose_context`）。
+- `term-switch` 在左栏连续切换实例：始终同一个 xterm、同一个 WebGL 上下文（切换不新建画布；新会话接手同一格子里上一个会话的 xterm，见 PLAN §4.26「xterm 跟着格子走」），换的是 WS 连接；新画面到达的那一帧替换旧画面，背景一直是主题色，`.xterm-screen` 尺寸不跳；离开终端页时 WebGL 上下文被释放（`WEBGL_lose_context`）。
 - `aside-width` 左栏与主区域之间的拖动条 `.aside-handle`（`role="separator"`、`aria-orientation="vertical"`、`aria-valuenow` / `aria-valuemin` 180 / `aria-valuemax` 视口一半）：拖动改宽度，拖动中页面带 `aside-dragging` 类、不选字、终端不收鼠标事件，松手后终端只发一次尺寸；方向键 ±16 px（Shift ±64）、Home / End 到最小 / 最大、Enter 或双击回 280；宽度存 cookie `crew-aside-w`（默认宽度不存），刷新后还在；收起再展开仍是拖过的宽度；视口变窄时显示宽度被夹到视口一半，cookie 不变。
 - `term-close` 离开终端页（点左栏员工或全局顶栏的入口）后 hc 收到 CLOSE。
 

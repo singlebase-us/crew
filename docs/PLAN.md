@@ -1064,17 +1064,30 @@ web/src/
 
 ```ts
 // workspace/model/sheets.ts
-type Content = { kind: "term"; address: string } | { kind: "flow" }
-             | { kind: "staff"; name: string } | { kind: "settings"; section: "terminal" | null };
-interface OpenIntent { content: Content; where: "replace" }   // WK1 只有 replace；WK2 起加 "tab" | "right" | "down"
+type Content = { kind: "term"; address: string; name: string | null }  // name：hc 终端名，按名接回用；只补不丢
+             | { kind: "flow" } | { kind: "staff"; name: string } | { kind: "settings"; section: "terminal" | null };
+interface Sheet { id: string; root: PaneNode<Content>; focus: string }  // 每个标签页记自己聚焦的面板
+interface Workspace { sheets: Sheet[]; active: string | null; recent: string[]; seq: number }  // 聚焦 = 当前标签页的 focus；recent 最近用过的在前
+interface OpenIntent { content: Content; where: "replace" }   // 阶段 B 加 "right" | "down" | "tab"
+// open(replace)：已开着 → 切过去；整页内容（placementOf = "sheet"）→ 自己的标签页（没有就新建）；
+//               分屏内容 → 当前或最近用过的分屏标签页的聚焦面板（没有就新建）。面板 id 换内容时不变。
+// removedContents(before, after)：从模型里消失的内容 → 工作区对它们调 PaneKind.dispose（会话生命周期由模型驱动）
+// staffIn(ws)：员工页的内容（员工页是哪个员工以它为准，不看地址栏）
 // workspace/registry.ts
 type ContentKey = string;                       // "term:t12" | "flow" | "staff" | "settings"（model 的 contentKey）
 type PaneCommand = { kind: "save" } | { kind: "escape" };  // 全局按键里要由当前内容处理的（App 从 keys/ 的 Command 换过来）
 interface PaneEnv {                             // 工作区交给内容的全部能力
-  focused: boolean; visible: boolean;
+  paneId: string;                               // 面板 id：换内容不变；终端拿它当 slot
+  focused: boolean;                             // 当前标签页、且是它的 focus
+  visible: boolean;                             // 所在标签页是当前标签页；为假 = 停放
   open(intent: OpenIntent): void;               // 打开别的内容（左栏、协作图节点都发意图）
   closeSelf(): void;
   setTitle(title: PaneTitle): void;             // 名字、cwd、状态图标
+}
+interface PaneTitle {                           // 内容算好、标题栏只管画（view 不 import shell/）
+  name: string; hint: string | null; cwd: string | null;
+  status: { glyph: string; cls: "w" | "i" | "b" | "d"; label: string } | null;  // 同左栏 statusIconOf，label 已翻译
+  shell: boolean;                               // 网页新开的 shell：名字前加「shell」标签（WK4）
 }
 interface PaneKind<K extends Content["kind"]> {  // P = Extract<Content, { kind: K }>
   kind: K;
@@ -1083,11 +1096,14 @@ interface PaneKind<K extends Content["kind"]> {  // P = Extract<Content, { kind:
   render(props: P, env: PaneEnv): ReactNode;
   command?(cmd: PaneCommand, props: P): boolean; // 全局命令（save、escape），返回是否处理了
   canClose?(props: P): Promise<boolean>;        // 关闭前确认（员工页：未保存检查）
+  dispose?(props: P): void;                     // 内容离开模型（关了、被换掉、标签页关了）：结束它占的资源。组件卸载不算
 }
-// 视图只调 renderPane(content, env) / paneCommand(content, cmd) / paneCanClose(content)，不按内容种类分支
+// 视图只调 renderPane / paneCommand / paneCanClose / paneDispose，不按内容种类分支
 // term/session/TermSessions.ts（全应用一个 termSessions）
 interface TermSessions {
-  open(address: string): TermHandle;                 // 同一地址已开着就拿到同一个会话
+  open(address: string, options: { slot: string }): TermHandle;  // 同一地址已开着就拿到同一个会话；slot = 面板 id
+  release(address: string): void;                    // 结束会话、关 WS；xterm 没被同一格子的新会话接手就 dispose
+                                                     // 只由 panes/term.tsx 的 dispose 调（工作区按模型差异驱动）
   configure(look: { options: ITerminalOptions; linkTitle: string }): void;  // 终端设置、配色、链接提示：套到所有会话
 }
 interface TermHandle {
@@ -1097,8 +1113,35 @@ interface TermHandle {
   focus(): void;                                     // 连着就给焦点，否则连上时给；别处输入框正在用时不抢
   subscribe(listener: (s: SessionState) => void): () => void;  // 订阅时立刻推一次当前状态
   reconnect(): void;                                 // 提示层的「重新连接」：从头连、清重试计数
-  release(): void;                                   // 结束会话、关 WS；xterm 交给下一个会话接手，没人接手就 dispose
+}                                                    // 句柄上没有 release：面板结束不了会话
+```
+
+给 fe-dev 的两个组件（阶段 B，放在 `workspace/view/`，只 import `workspace/model`、`registry.ts`、`i18n/`、`widgets/`；不认识终端、shell、页面）：
+
+```ts
+// workspace/view/PaneTitleBar.tsx：每个分屏面板上方一条（整页标签页没有）
+interface PaneTitleBarProps {
+  paneId: string;
+  title: PaneTitle;                 // 内容经 PaneEnv.setTitle 交出来的；还没交时视图给 { name: 内容键, … }
+  focused: boolean;                 // 聚焦格子的标题栏高亮
+  closes: "detach" | "end";         // detach：「×」，提示与 aria-label「关闭（终端继续运行）」；end：电源图标，「关闭并结束这个 shell」（WK4 前都是 detach）
+  onFocus(): void;                  // 点标题栏空白 = 聚焦这一格
+  onSplit(direction: "right" | "down"): void;   // 「向右分屏」「向下分屏」按钮
+  onClose(): void;
+  onMenu(at: { x: number; y: number }): void;   // 右键或 Shift+F10；菜单项由视图给（向右 / 向下分屏打开协作图、移到新标签页、关闭面板、退出）
 }
+// DOM 句柄：.pane-title[data-pane]、.pane-kind（title.shell 为真时的「shell」标签）、button[data-closes]、button[data-split="right"|"down"]
+
+// workspace/view/Divider.tsx：分屏树里两块之间的分隔条
+interface DividerProps {
+  direction: "r" | "c";             // r：左右两块之间的竖条；c：上下两块之间的横条
+  ratio: number;                    // a 占的比例（模型已夹在 0.1–0.9，并保证两边都不小于 20 列 × 5 行）
+  onRatio(ratio: number, done: boolean): void;  // 拖动中 done = false（只改内存），松手 done = true（写 cookie）；传原值，夹取在模型里
+  onReset(): void;                  // 双击回到 0.5
+}
+// role="separator"、aria-orientation、aria-valuenow = round(ratio × 100)、aria-valuemin 10、aria-valuemax 90；
+// 方向键 ±0.05（Shift ±0.2）、Home / End 到 0.1 / 0.9、Enter 回 0.5；拖动用指针捕获、拖动中 html 加 pane-dragging（同 AsideHandle）。
+// DOM 句柄：.pane-divider[data-dir]
 ```
 
 - **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点（`host.appendChild`），连接不断。
@@ -1108,9 +1151,14 @@ interface TermHandle {
   - WebView2：本机没有 Windows，**未测**；它与 Chromium 同一个渲染引擎，WK2 在桌面外壳实机补一次。
   - 注意：元素离开文档再插回时文本框失焦。所以面板挂到新位置后，聚焦的面板要再调一次 `focus()`（`TermPane` 在挂载与换终端时都会调）。
   - 证据在仓库外：`crew-rs-runs/2026-11-30-senior-fe-wk1/evidence/spike/`。
-- **引擎复用**（WK1 起）：同一个面板换终端（左栏点另一个实例）= 旧会话 `release`、新会话 `open`。新会话接手旧会话的 xterm 与 WebGL 上下文（服务里留一个 `spare`，同一次 React 提交里先清理、后挂载，所以一定接得上），新连接的第一批字节到了才在同一次写入里清屏 + 画新画面。这样保住 §4.23 的「切换实例不闪、不跳尺寸、不多开 WebGL 上下文」。没人接手的引擎在下一个任务里 dispose，并 `loseContext` 交还上下文。
+- **会话生命周期由模型驱动**（WK2 阶段 A，架构评审 W1）：`useWorkspace` 每次提交后比较上一份和这一份工作区，`removedContents` 里的内容交给 `PaneKind.dispose`；终端的 `dispose` 调 `termSessions.release(address)`。`TermPane` 卸载只 `unmount`，句柄上没有 `release`。面板移动、标签页停放时组件会卸载再挂载，那不是结束。
+- **xterm 跟着格子走**（WK2 阶段 A，架构评审 W4，取代 WK1 的 `spare` 槽）：`open(address, { slot: 面板 id })`。同一个格子里挂上新会话时，直接接手这个格子里上一个会话的 xterm 与 WebGL 上下文（旧会话断开连接、交出引擎），之后旧会话由工作区 `release`，那时它已经没有引擎可销毁。接手不靠计时器和 effect 先后，几个格子同时换终端也各接各的。新连接的第一批字节到了才在同一次写入里清屏 + 画新画面，保住 §4.23 的「切换实例不闪、不跳尺寸、不多开 WebGL 上下文」。没被接手的会话 `release` 时销毁 xterm，并 `loseContext` 交还上下文。
 - **只有获得焦点的面板在连上时 `focus()`**（修 `TerminalView.tsx` 里每个终端连上就抢焦点的问题；断线自动重连也不再抢）；**缩放监听只有一份**（`keys/useKeyDispatch.ts`；改之前每个 `TerminalView` 各挂一份 `window` 捕获监听，多开 N 个时按一次放大 N 级）。缩放热键与 Ctrl+滚轮只在聚焦内容是终端时拦（别的页面上 Ctrl+= 仍是浏览器的整页缩放，同改之前），Ctrl+滚轮的监听也只在这时挂。
-- **WK1 的工作区跟着 hash 走**：`App` 把 hash 换算成 `Content` 交给 `useWorkspace`，模型的 `follow` 算出下一份工作区（hash 指向一个内容 = 一次 `replace` 意图；hash 空了 = 关掉聚焦面板）。`.sheet` / `.pane` 包装是 `display: contents`，外观与改之前相同。WK2 起改成工作区为准、hash 是它的镜像。
+- **WK1 的工作区跟着 hash 走**（阶段 A 仍是这样）：`App` 把 hash 换算成 `Content`（终端带上在岗列表里的终端名）交给 `useWorkspace`，模型的 `follow` 算出下一份工作区：hash 指向一个内容 = 一次 `replace` 意图，然后只留当前标签页；hash 空了 = 关掉聚焦面板。为什么只留当前标签页：视图现在只画当前标签页，留着别的就是看不见却还连着的终端。去掉它们，离开终端页时会话由工作区结束，和改之前一样。`.sheet` / `.pane` 包装是 `display: contents`，外观不变。阶段 B 换成左栏、协作图直接发意图，hash 只做镜像，`follow` 删掉。
+- **员工页从内容取名字**（WK2 阶段 A，架构评审 W3）：员工页渲染 `{kind: "staff", name}` 里的名字；`PaneDeps.staff.detailOf(name)` 按名字给详情，`App` 按 `staffIn(ws)` 的名字去取，不看 hash；删除也用内容里的名字。以后员工页在后台常驻时，hash 跟着聚焦变成 `#term/…`，员工页的数据和未保存的编辑都不跟着换。
+- 阶段 A 的验收测试：
+  - 模型：`sheets.test.ts::each sheet remembers its own focused pane`、`sheets.test.ts::whole-page content gets its own sheet; opening it again switches to that sheet`、`sheets.test.ts::a terminal opened from a page sheet goes to the most recently used split sheet`、`sheets.test.ts::a terminal replaces the focused pane of the split sheet and keeps the pane id`、`sheets.test.ts::a terminal's name is filled in but never dropped`、`sheets.test.ts::removedContents lists what left the model, which is what the workspace disposes`、`sheets.test.ts::the staff page is whichever staff content is in the workspace, not the address bar`、`sheets.test.ts::following the address bar keeps only the current sheet, so leaving a terminal ends it`；
+  - 接法守卫：`lifecycle.test.ts::the workspace ends what leaves the model: useWorkspace disposes removedContents`、`lifecycle.test.ts::TermPane only mounts and unmounts; its handle cannot end the session`、`lifecycle.test.ts::the staff page takes its name from the content, not from the address bar`。
 - **协作图铺满时的 Esc**：铺满状态从组件挪到 `flow/fullscreen.ts` 的模块里（`exitFullscreen()`），`keys/` 算出 `escape` 命令，经注册表交给协作图内容；离开协作图时复位（同改之前）。
 
 依赖方向（`web/src` 内的相对 import；箭头 = 可以 import）：

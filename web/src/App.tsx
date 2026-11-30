@@ -37,7 +37,7 @@ import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
 import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
-import { type Content, focused } from "./workspace/model/sheets";
+import { type Content, focused, staffIn } from "./workspace/model/sheets";
 import { paneCommand } from "./workspace/registry";
 import { useWorkspace } from "./workspace/view/useWorkspace";
 import { WorkspaceView } from "./workspace/view/Workspace";
@@ -45,15 +45,18 @@ import { WorkspaceView } from "./workspace/view/Workspace";
 // 工作区的内容（终端、协作图、员工页、设置）经注册表渲染（PLAN §4.26）。
 registerPanes();
 
-/** 地址栏 hash → 工作区内容（WK1：hash 指向什么，唯一的面板就显示什么）。 */
-function contentOf(route: Route): Content | null {
+/**
+ * 地址栏 hash → 工作区内容（WK1 的桥：hash 指向什么，就打开什么）。终端内容带上 hc 的终端名
+ * （`nameOf`，查不到为 `null`；布局恢复时按名接回）。
+ */
+function contentOf(route: Route, nameOf: (address: string) => string | null): Content | null {
   switch (route.kind) {
     case "staff":
       return { kind: "staff", name: route.name };
     case "flow":
       return { kind: "flow" };
     case "term":
-      return { kind: "term", address: route.address };
+      return { kind: "term", address: route.address, name: nameOf(route.address) };
     case "settings":
       return { kind: "settings", section: route.section ?? null };
     case "empty":
@@ -66,6 +69,8 @@ function routeOf(content: Content): Route {
   switch (content.kind) {
     case "settings":
       return content.section === null ? { kind: "settings" } : { kind: "settings", section: content.section };
+    case "term":
+      return { kind: "term", address: content.address };
     default:
       return content;
   }
@@ -153,7 +158,19 @@ export function App() {
     [refreshInstances, route, go],
   );
 
-  const selected = route.kind === "staff" ? route.name : null;
+  // 工作区：跟着 hash 走（PLAN §4.26）。终端内容带上 hc 的终端名。
+  const terminalName = (address: string): string | null =>
+    instances?.terminals.find((entry) => entry.address === address)?.name ??
+    instances?.tree?.find((group) => group.parent?.address === address)?.parent?.name ??
+    null;
+  const ws = useWorkspace(contentOf(route, terminalName));
+  const current = focused(ws)?.leaf.content ?? null;
+  // 员工页是哪个员工，以工作区里的员工内容为准（架构评审 W3），不看地址栏：以后员工页在后台常驻时，
+  // hash 跟着聚焦变成 `#term/…`，员工页的数据也不跟着换。
+  const staffName = staffIn(ws)?.name ?? null;
+
+  // 左栏高亮、j / k 的起点：聚焦的是员工页时，就是它的员工。
+  const selected = current?.kind === "staff" ? current.name : null;
   // 切员工之前先过未保存检查：正在编辑、还没保存的内容不要静默丢掉（旧网页行为）。
   const select = useCallback(
     (name: string) => {
@@ -269,13 +286,13 @@ export function App() {
   }, [asideOpen]);
 
   const loadDetail = useMemo(
-    () => (selected === null ? null : (signal: AbortSignal) => api.staff.get(selected, signal)),
-    [selected],
+    () => (staffName === null ? null : (signal: AbortSignal) => api.staff.get(staffName, signal)),
+    [staffName],
   );
-  const detail = useAsync<StaffDetail>(loadDetail, `staff:${selected ?? ""}`);
-  // 换了员工，标签回到档案。只跟选中的名字：数据到达时不要再重置一次，
+  const detail = useAsync<StaffDetail>(loadDetail, `staff:${staffName ?? ""}`);
+  // 换了员工，标签回到档案。只跟员工页的名字：数据到达时不要再重置一次，
   // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
-  useEffect(() => setTab("profile"), [selected]);
+  useEffect(() => setTab("profile"), [staffName]);
 
   // 详情页里的写操作（保存档案、编辑 profile、删除员工）之后：重取详情、员工列表与 lint。
   const reloadStaff = useCallback(() => {
@@ -304,10 +321,6 @@ export function App() {
 
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
   const lintBadge = lint.error !== null ? "error" : lint.data !== null && lint.data.length > 0 ? lint.data.length : null;
-
-  // 工作区：WK1 只有一个面板，跟着 hash 走（PLAN §4.26）。
-  const ws = useWorkspace(contentOf(route));
-  const current = focused(ws)?.leaf.content ?? null;
 
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
@@ -364,18 +377,18 @@ export function App() {
   // 面板内容要用的应用数据（`panes/deps.ts`）。
   const paneDeps: PaneDeps = {
     staff: {
-      detail: detail.data,
-      error: detail.error,
-      loading: detail.loading,
+      // 只取着员工页那一个员工的详情；名字对不上（刚换员工、请求还没发）就是加载中。
+      detailOf: (name) =>
+        name === staffName
+          ? { detail: detail.data, error: detail.error, loading: detail.loading }
+          : { detail: null, error: null, loading: true },
       meta: meta.data,
       lint: lint.data ?? [],
       staffNames: (staff.data ?? []).map((entry) => entry.name),
       tab,
       onTab: setTab,
       onOpenStaff: select,
-      onDelete: () => {
-        if (selected !== null) setDeleteTarget(selected);
-      },
+      onDelete: (name) => setDeleteTarget(name),
       onReload: reloadStaff,
     },
     flow: {

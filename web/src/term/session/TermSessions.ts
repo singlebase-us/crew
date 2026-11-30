@@ -10,10 +10,14 @@
 // （用户 2026-11-28）；Ctrl+\ 不发（见 `input.ts` 的 `DETACH_KEY`）。焦点只在工作区要求时给
 // （`TermHandle.focus`）：改之前每个终端连上就抢焦点，多开几个就互相抢（D2）。
 //
-// 引擎复用：同一个面板里换终端（左栏点另一个实例）时，旧会话结束、新会话开始；新会话接手旧会话的
-// xterm 与 WebGL 上下文（`spare`），不重建——重建会先露出空白、默认 80x24 的终端再跳回面板尺寸，还要
-// 新开一个 WebGL 上下文。新连接的第一批字节到了才在同一次写入里清屏 + 画新画面，中间一直留着旧画面。
-// 没人接手的引擎在下一个任务里销毁，并主动交还 WebGL 上下文。
+// 会话什么时候结束由工作区决定（PLAN §4.26，架构评审 W1）：内容从模型里消失时，`panes/term.tsx` 的
+// `dispose` 调 `release(address)`。面板组件卸载只 `unmount`——面板移动、标签页停放都会卸载再挂载，
+// 那不是结束。所以句柄上没有 `release`，面板想结束也结束不了。
+//
+// xterm 跟着格子走（`slot` = 面板 id，架构评审 W4）：同一个格子里换终端（左栏点另一个实例）时，新会话
+// 挂上去就直接接手这个格子里上一个会话的 xterm 与 WebGL 上下文，不重建——重建会先露出空白、默认 80x24
+// 的终端再跳回面板尺寸，还要新开一个 WebGL 上下文。新连接的第一批字节到了才在同一次写入里清屏 + 画
+// 新画面，中间一直留着旧画面。被接手的旧会话随后由工作区结束；接手不靠计时器，也不靠 effect 的先后。
 //
 // 断开后的处理见 `sessionState.ts`。
 
@@ -39,10 +43,10 @@ const REFIT_DELAY_MS = 80;
 // 新连接一直没有输出时，等这么久就清掉上一个终端的画面。
 const STALE_PICTURE_MS = 400;
 
-/** 面板手里的句柄。会话不随组件卸载而结束，只有 `release` 结束它。 */
+/** 面板手里的句柄。会话不随组件卸载而结束；结束它的是工作区（`TermSessions.release`）。 */
 export interface TermHandle {
   readonly address: string;
-  /** 把终端挂到这个元素里（第一次挂时才建 xterm）；面板尺寸由它量。 */
+  /** 把终端挂到这个元素里；面板尺寸由它量。这个格子里有上一个会话的 xterm 就接手，否则新建。 */
   mount(host: HTMLElement): void;
   /** 面板卸载：停止量尺寸；终端和连接都留着。 */
   unmount(): void;
@@ -54,8 +58,6 @@ export interface TermHandle {
   subscribe(listener: (state: SessionState) => void): () => void;
   /** 「重新连接」：从头连一次，清掉重试计数。 */
   reconnect(): void;
-  /** 面板关闭（或换了别的终端）：结束会话、关 WS；xterm 留给下一个会话接手，没人接手就销毁。 */
-  release(): void;
 }
 
 /** 全部终端共用的外观设置（终端设置 + 配色）与悬停链接的提示。 */
@@ -287,6 +289,8 @@ class Session {
   constructor(
     readonly address: string,
     readonly service: TermSessions,
+    /** 所在格子（面板 id）：xterm 归格子。 */
+    public slot: string,
   ) {}
 
   // ---- 给句柄用 ----
@@ -295,9 +299,10 @@ class Session {
     if (this.released) return;
     this.host = host;
     if (this.engine === null) {
-      this.engine = this.service.takeSpare() ?? new Engine(host, this.service.look);
+      this.engine = this.service.takeFromSlot(this) ?? new Engine(host, this.service.look);
       this.engine.owner = this;
     }
+    this.service.occupy(this);
     this.engine.attach(host);
     this.observer?.disconnect();
     this.observer = new ResizeObserver(() => {
@@ -359,11 +364,20 @@ class Session {
     this.listeners.clear();
     const engine = this.engine;
     this.engine = null;
-    if (engine !== null) {
-      engine.owner = null;
-      this.service.keepSpare(engine);
-    }
+    // 还拿着 xterm（没被同一格子的新会话接手）：销毁并交还 WebGL 上下文。
+    engine?.dispose();
     this.service.forget(this);
+  }
+
+  /** 同一格子的新会话要接手 xterm：断开自己的连接，把引擎交出去。 */
+  giveUpEngine(): Engine | null {
+    const engine = this.engine;
+    if (engine === null) return null;
+    this.drop();
+    this.unmount();
+    this.engine = null;
+    engine.owner = null;
+    return engine;
   }
 
   // ---- 给引擎和服务用 ----
@@ -556,17 +570,22 @@ class Session {
 export class TermSessions {
   look: TermLook = { options: {}, linkTitle: "" };
   private readonly sessions = new Map<string, Session>();
-  private spare: Engine | null = null;
-  private spareTimer: number | undefined;
+  /** 格子 → 现在拿着这个格子 xterm 的会话。 */
+  private readonly slots = new Map<string, Session>();
   private watching = false;
 
-  /** 打开（或拿到已开着的）某个地址的会话。同一个地址在网页里只开一次（PLAN §4.26「内容唯一」）。 */
-  open(address: string): TermHandle {
+  /**
+   * 打开（或拿到已开着的）某个地址的会话。同一个地址在网页里只开一次（PLAN §4.26「内容唯一」）。
+   * `slot` 是放它的面板 id：xterm 归格子，见文件头。
+   */
+  open(address: string, options: { slot: string }): TermHandle {
     let session = this.sessions.get(address);
     if (session === undefined) {
-      session = new Session(address, this);
+      session = new Session(address, this, options.slot);
       this.sessions.set(address, session);
       this.watch();
+    } else {
+      session.slot = options.slot;
     }
     const s = session;
     return {
@@ -577,8 +596,12 @@ export class TermSessions {
       focus: () => s.focus(),
       subscribe: (listener) => s.subscribe(listener),
       reconnect: () => s.reconnect(),
-      release: () => s.release(),
     };
+  }
+
+  /** 结束某个地址的会话：关 WS，xterm 没被接手就销毁（工作区在内容离开模型时调，经 `PaneKind.dispose`）。 */
+  release(address: string): void {
+    this.sessions.get(address)?.release();
   }
 
   /** 终端设置或配色变了：套到所有开着的终端上，重新量行列。 */
@@ -586,32 +609,25 @@ export class TermSessions {
     const changed = JSON.stringify(look.options) !== JSON.stringify(this.look.options);
     this.look = look;
     if (!changed) return;
-    this.spare?.apply(look.options);
     for (const session of this.sessions.values()) session.restyle(look.options);
   }
 
-  takeSpare(): Engine | null {
-    const engine = this.spare;
-    this.spare = null;
-    window.clearTimeout(this.spareTimer);
-    if (engine !== null) engine.apply(this.look.options);
+  /** 这个格子里另一个会话的 xterm（要被接手了）；格子是空的或就是自己时为 `null`。 */
+  takeFromSlot(session: Session): Engine | null {
+    const holder = this.slots.get(session.slot);
+    if (holder === undefined || holder === session) return null;
+    const engine = holder.giveUpEngine();
+    engine?.apply(this.look.options);
     return engine;
   }
 
-  keepSpare(engine: Engine): void {
-    this.spare?.dispose();
-    this.spare = engine;
-    // React 在同一次提交里先跑旧 effect 的清理、再跑新 effect：同一面板换终端时，新会话在这之前就接手了。
-    window.clearTimeout(this.spareTimer);
-    this.spareTimer = window.setTimeout(() => {
-      if (this.spare !== engine) return;
-      this.spare = null;
-      engine.dispose();
-    }, 0);
+  occupy(session: Session): void {
+    this.slots.set(session.slot, session);
   }
 
   forget(session: Session): void {
     if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
+    if (this.slots.get(session.slot) === session) this.slots.delete(session.slot);
   }
 
   /**

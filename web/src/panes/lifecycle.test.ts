@@ -1,0 +1,34 @@
+// 架构评审 W1、W3 的接法守卫（PLAN §4.26）。仓库没有 DOM 测试环境（PLAN §2 不为测试引入 jsdom），
+// 逻辑在 `workspace/model/sheets.test.ts`（`removedContents`、`staffIn`）里测，这里守住源码里「谁调谁」：
+// - W1：会话的结束由工作区按模型差异驱动（`useWorkspace` → `paneDispose` → 终端的 `dispose`），
+//   `TermPane` 只 mount / unmount，句柄上也没有 `release`；
+// - W3：员工页是哪个员工，从内容 `{kind: "staff", name}` 里取，不从 App 按地址栏算好的 props 里取。
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("the workspace ends what leaves the model: useWorkspace disposes removedContents", () => {
+  const hook = read("../workspace/view/useWorkspace.ts");
+  assert.match(hook, /for \(const gone of removedContents\(before, ws\)\) paneDispose\(gone\);/u);
+  assert.match(read("./term.tsx"), /dispose: \(content\) => termSessions\.release\(content\.address\)/u);
+});
+
+test("TermPane only mounts and unmounts; its handle cannot end the session", () => {
+  const pane = read("../term/TermPane.tsx");
+  assert.doesNotMatch(pane, /\.release\(/u, "TermPane must not end sessions; the workspace does, through dispose");
+  const service = read("../term/session/TermSessions.ts");
+  const handle = /export interface TermHandle \{([\s\S]*?)\n\}/u.exec(service);
+  assert.ok(handle !== null, "TermHandle not found; update this guard");
+  assert.doesNotMatch(handle[1] ?? "", /\brelease\(/u, "TermHandle must not offer release()");
+});
+
+test("the staff page takes its name from the content, not from the address bar", () => {
+  const staff = read("./staff.tsx");
+  assert.match(staff, /render: \(content\) => <StaffContent name=\{content\.name\} \/>/u);
+  assert.match(staff, /detailOf\(name\)/u);
+  // App 不再把按路由算好的详情整份塞给员工页。
+  assert.doesNotMatch(read("./deps.ts"), /^\s*staff: StaffPageProps;/mu);
+});
