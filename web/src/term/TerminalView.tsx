@@ -29,6 +29,7 @@ import { useT } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
 import { FailureText } from "../widgets/Failure";
 import { binaryFrames, inputFrames } from "./input";
+import { csiParam, KeyboardMode, modifiedEnter } from "./keyboard";
 import { patchStyleNonce } from "./noncePatch";
 import {
   effectiveFontSize,
@@ -250,10 +251,43 @@ export function TerminalView({ address, label, uiTheme }: TerminalViewProps) {
     };
     const typed = terminal.onData((data) => sendFrames(inputFrames(data)));
     const typedBinary = terminal.onBinary((data) => sendFrames(binaryFrames(data)));
-    // Ctrl+\ 在 herdr 窗口里是「离开」，终端里的程序收不到；这里也不发。
-    terminal.attachCustomKeyEventHandler(
-      (event) => !(event.ctrlKey && !event.altKey && !event.metaKey && event.code === "Backslash"),
-    );
+    // 终端里程序的键盘模式（kitty 键盘协议、modifyOtherKeys），hc 原样转来，见 keyboard.ts。
+    // 只记不拦（返回 false）：xterm 自己不处理这些序列。RIS（换终端时也写）回到默认。
+    const keyboard = new KeyboardMode();
+    const modeHandlers = [
+      terminal.parser.registerCsiHandler({ prefix: "=", final: "u" }, (params) => {
+        keyboard.set(csiParam(params, 0, 0), csiParam(params, 1, 1));
+        return false;
+      }),
+      terminal.parser.registerCsiHandler({ prefix: ">", final: "u" }, (params) => {
+        keyboard.push(csiParam(params, 0, 0));
+        return false;
+      }),
+      terminal.parser.registerCsiHandler({ prefix: "<", final: "u" }, (params) => {
+        keyboard.pop(csiParam(params, 0, 1));
+        return false;
+      }),
+      terminal.parser.registerCsiHandler({ prefix: ">", final: "m" }, (params) => {
+        if (csiParam(params, 0, 0) === 4) keyboard.otherKeys = csiParam(params, 1, 0);
+        return false;
+      }),
+      terminal.parser.registerEscHandler({ final: "c" }, () => {
+        keyboard.reset();
+        return false;
+      }),
+    ];
+    terminal.attachCustomKeyEventHandler((event) => {
+      // Ctrl+\ 在 herdr 窗口里是「离开」，终端里的程序收不到；这里也不发。
+      if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === "Backslash") return false;
+      // Shift+Enter 等：xterm 一律发 \r，程序分不出换行和提交；按 hc 的编码发（用户 2026-11-30）。
+      const enter = modifiedEnter(event, keyboard);
+      if (enter === null) return true;
+      if (event.type === "keydown") {
+        event.preventDefault();
+        terminal.input(enter, true);
+      }
+      return false;
+    });
 
     // 换实例不重建 xterm（重建会先露出空白、默认 80x24 的终端，再跳回面板尺寸，还要新开一个 WebGL
     // 上下文）：同一个终端换一条连接，新连接的第一批字节到了才在同一次写入里清屏 + 画新画面，
@@ -444,6 +478,7 @@ export function TerminalView({ address, label, uiTheme }: TerminalViewProps) {
       document.removeEventListener("visibilitychange", reclaim);
       typed.dispose();
       typedBinary.dispose();
+      for (const handler of modeHandlers) handler.dispose();
       resized.dispose();
       terminalRef.current = null;
       terminal.dispose();
