@@ -148,6 +148,7 @@ export function StaffPage(props: StaffPageProps) {
       <div className="body" hidden={props.tab !== "advanced"}>
         <AdvancedTab
           name={detail.name}
+          agents={props.meta?.agents ?? ["pi", "claude", "codex"]}
           staffNames={props.staffNames}
           onChanged={props.onReload}
           active={props.tab === "advanced"}

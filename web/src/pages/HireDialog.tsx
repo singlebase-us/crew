@@ -10,7 +10,8 @@ import type { AgentName, Meta, StaffSummary } from "../api/types";
 import { Modal } from "../shell/Dialog";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
-import { emptyStaffForm, hireBody, StaffForm, type StaffFormValues } from "../widgets/StaffForm";
+import { StaffForm } from "../widgets/StaffForm";
+import { emptyStaffForm, hireBody, type StaffFormValues } from "../widgets/staffFormValues";
 import { titleMissing } from "../widgets/staffTitle";
 
 export interface HireDialogProps {
