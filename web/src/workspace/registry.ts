@@ -25,6 +25,11 @@ export interface PaneTitle {
   status: { glyph: string; cls: "w" | "i" | "b" | "d"; label: string } | null;
   /** 网页新开的 shell：名字前加「shell」标签（WK4 起才会为真）。 */
   shell: boolean;
+  /**
+   * 关闭这一格的后果，由内容决定、视图只管画（架构评审 A5：工作区不认识 shell）：`detach` 只断开查看
+   * （「×」），`end` 连终端一起结束（电源图标，网页新开的 shell，WK4）。写进按钮的 `data-closes`。
+   */
+  closes: "detach" | "end";
 }
 
 /** 工作区交给内容的全部能力。 */

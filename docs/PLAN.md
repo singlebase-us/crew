@@ -1088,6 +1088,7 @@ interface PaneTitle {                           // 内容算好、标题栏只�
   name: string; hint: string | null; cwd: string | null;
   status: { glyph: string; cls: "w" | "i" | "b" | "d"; label: string } | null;  // 同左栏 statusIconOf，label 已翻译
   shell: boolean;                               // 网页新开的 shell：名字前加「shell」标签（WK4）
+  closes: "detach" | "end";                     // 关闭这一格的后果，由内容决定（工作区不认识 shell）；写进 data-closes
 }
 interface PaneKind<K extends Content["kind"]> {  // P = Extract<Content, { kind: K }>
   kind: K;
@@ -1122,9 +1123,10 @@ interface TermHandle {
 // workspace/view/PaneTitleBar.tsx：每个分屏面板上方一条（整页标签页没有）
 interface PaneTitleBarProps {
   paneId: string;
-  title: PaneTitle;                 // 内容经 PaneEnv.setTitle 交出来的；还没交时视图给 { name: 内容键, … }
+  title: PaneTitle;                 // 内容经 PaneEnv.setTitle 交出来的；还没交时视图给 { name: 内容键, closes: "detach", … }
+                                    // title.closes：detach 画「×」，提示与 aria-label「关闭（终端继续运行）」；
+                                    // end 画电源图标，「关闭并结束这个 shell」（WK4 前都是 detach）
   focused: boolean;                 // 聚焦格子的标题栏高亮
-  closes: "detach" | "end";         // detach：「×」，提示与 aria-label「关闭（终端继续运行）」；end：电源图标，「关闭并结束这个 shell」（WK4 前都是 detach）
   onFocus(): void;                  // 点标题栏空白 = 聚焦这一格
   onSplit(direction: "right" | "down"): void;   // 「向右分屏」「向下分屏」按钮
   onClose(): void;
@@ -1135,7 +1137,7 @@ interface PaneTitleBarProps {
 // workspace/view/Divider.tsx：分屏树里两块之间的分隔条
 interface DividerProps {
   direction: "r" | "c";             // r：左右两块之间的竖条；c：上下两块之间的横条
-  ratio: number;                    // a 占的比例（模型已夹在 0.1–0.9，并保证两边都不小于 20 列 × 5 行）
+  ratio: number;                    // a 占的比例（模型已夹在 0.1–0.9）
   onRatio(ratio: number, done: boolean): void;  // 拖动中 done = false（只改内存），松手 done = true（写 cookie）；传原值，夹取在模型里
   onReset(): void;                  // 双击回到 0.5
 }
@@ -1143,6 +1145,9 @@ interface DividerProps {
 // 方向键 ±0.05（Shift ±0.2）、Home / End 到 0.1 / 0.9、Enter 回 0.5；拖动用指针捕获、拖动中 html 加 pane-dragging（同 AsideHandle）。
 // DOM 句柄：.pane-divider[data-dir]
 ```
+
+- **比例怎么夹**（架构评审 A6）：模型是纯函数，不知道像素和字格大小，所以不保证「不小于 20 列 × 5 行」。模型提供 `setRatio(ws, sheetId, path, ratio, min)`：`path` 是从根到这个拆分节点的 `"a" | "b"` 序列，`min` 是视图按容器像素和一个固定的最小面板像素换算出来的比例下限，结果夹在 `[max(0.1, min), min(0.9, 1 − min)]`。20 列 × 5 行由 `term/size.ts` 的 `clampSize` 兜底：面板太小时终端按最小值排版，超出部分被裁掉。`Divider` 仍然只传原值。
+- **所有标签页都渲染**（架构评审 B1）：工作区视图把每个标签页的面板都渲染出来，不是当前标签页的整页 `hidden`，面板的 `env.visible` 为假。终端的停放（关 WS、交还 WebGL、保留画面）只由 `visible` 驱动，组件卸载只发生在面板真的移动时，所以「移动不断连接」和「看不见就停放」不会互相打架。验收：切走的标签页里 `.term-stage[data-state="idle"]`，并且 hc 日志里那条连接已经 `close`；切回来后重新 `live`、画面不空白。
 
 - **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点（`host.appendChild`），连接不断。
 - **spike 结论（WK1，2026-11-30，成立，不走退路）**：把开着的终端的 `terminal.element` 搬到新建的挂载点（换位置、换尺寸）后——
