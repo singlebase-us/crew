@@ -486,7 +486,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 组头的名字来自第二次调用 `hc ls --json --all`；它失败不影响接口：组头只有地址，`present: null`。第一次调用失败返回 502。
 - 只看本机终端：`address` 含 `/` 的远端终端排除（§4.11 第 4 项）。
 - 分层：树的组装是纯函数 `hc::instances::tree(crew, all)`，`hc::instances::list()` 调两次 hc 并组装，`src/serve/` 只调 `list()`。
-- 前端：左栏「在岗」按组显示，组头和有子节点的实例可折叠，折叠状态存 `localStorage`，轮询刷新后保持。实例行的名字是员工的 title 加实例后缀（按实例名匹配最长的员工名，title 取自 `/api/staff`；没有 title 时显示实例名），组头显示父终端的名字；行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只有行尾一个图标（字形与颜色同协作图，`web/src/shell/instStatus.ts`，`instStatus.test.ts`），状态文字进图标的 `title` / `aria-label`，图标列在实例行和组头之间右对齐；地址不进正文，只在行的悬浮提示里（DESIGN 第 24 条；`web/src/naming.ts`，`web/src/naming.test.ts`）。
+- 前端：左栏「在岗」按组显示，组头和有子节点的实例可折叠，折叠状态存 `localStorage`，轮询刷新后保持。实例行的名字是员工的 title 加实例后缀（按实例名匹配最长的员工名，title 取自 `/api/staff`；没有 title 时显示实例名），组头显示父终端的名字；行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只有行尾一个图标（字形与颜色同协作图，`web/src/shell/instStatus.ts`，`instStatus.test.ts`），状态文字进图标的 `title` / `aria-label`，图标列在实例行和组头之间右对齐；节标题（「在岗」）与第 0 层的行左边对齐（用户 2026-11-30，撤回 2061235 的多缩一级），第 1 层起每层右移 `--tree-step`（`web/src/app.css` 的 `--tree-indent` / `--tree-step`）；地址不进正文，只在行的悬浮提示里（DESIGN 第 24 条；`web/src/naming.ts`，`web/src/naming.test.ts`）。
 - 左栏的行可以拖动调序，顺序存 cookie（用户 2026-11-30）：「员工」整列表一个 cookie（`crew-staff-order`），「在岗」树按上级分组、只能在同一上级内调序（`crew-inst-order`）；记的是实例名（没有名字用地址兜底），新出现的实例排在已记录项之后，已不存在的条目在写回时清掉，超过 4 KB 从尾部截断。纯逻辑在 `web/src/shell/rowOrder.ts`（`rowOrder.test.ts`），读写 cookie 的 hook 在 `useRowOrder.ts`，HTML5 拖放在 `useRowDrag.ts`。键盘等价：行可聚焦，Alt+↑/↓ 调序并用 toast 播报新位置（`aria-keyshortcuts`）。
 
 验收：`src/hc/tests.rs`、`tests/serve_api.rs`。
