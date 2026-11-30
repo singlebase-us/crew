@@ -144,9 +144,12 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
 /// 目录（绝对路径）。`confirm` 必须等于员工名。有在岗实例、hc 查询失败、其他员工的 `reviews_to`
 /// 指向它、或它是最后一个 commander 时拒绝，什么都不删。
 pub fn delete(home: &CrewHome, staff: &StaffName, confirm: &str) -> Result<PathBuf> {
-    let dir = delete_with(home, staff, confirm, hc::list_staff_instances)?;
-    refresh(home, staff);
-    Ok(dir)
+    let result = delete_with(home, staff, confirm, hc::list_staff_instances);
+    // 删到一半失败时员工已不在 staff/ 下，预渲染提示同样要去掉它。
+    if result.is_ok() || !home.staff(staff).dir().exists() {
+        refresh(home, staff);
+    }
+    result
 }
 
 /// `crew hire`：新建员工（[`hire::hire`]）。
@@ -246,6 +249,18 @@ fn delete_with(
             "type the full staff name as the confirmation and try again",
         ));
     }
+    // 员工目录是符号链接（Windows 上含 junction）时，下面的员工锁会把 `.lock` 建进链接目标，
+    // 而改名和删除只动链接本身：报「已删除」但档案和记忆还在。所以加锁前就拒绝。
+    let link = home.staff(staff).dir().to_path_buf();
+    if std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(Error::refused(
+            format!(
+                "{} is a symbolic link or junction, not a staff directory, nothing deleted",
+                link.display()
+            ),
+            "crew only deletes real staff/<name>/ directories; handle the link and the directory it points to by hand",
+        ));
+    }
     // 删除一律串行：「至少留一个 commander」要看全体员工，只持各自的员工锁时，两个进程同时删
     // 最后两个 commander 会都看到「还有另一个」。
     let cache = home.cache_dir();
@@ -279,15 +294,19 @@ fn delete_with(
             ),
         ));
     }
+    // 身份一律按员工目录名：profile 里的 name 可能和目录名不符（lint 会报，但删除不能被它绕过）。
     // 读不出的档案不算：它本来就上不了岗，也挡不住 lint 之外的任何事。
-    let profiles: Vec<Profile> = Profile::load_all(home)?
+    let profiles: Vec<(String, Profile)> = Profile::load_all(home)?
         .into_iter()
-        .filter_map(|(_, profile)| profile.ok())
+        .filter_map(|(path, profile)| {
+            let dir = path.parent()?.file_name()?.to_str()?.to_owned();
+            Some((dir, profile.ok()?))
+        })
         .collect();
     let referrers: Vec<&str> = profiles
         .iter()
-        .filter(|p| p.name != staff.as_str() && p.reviews_to.as_deref() == Some(staff.as_str()))
-        .map(|p| p.name.as_str())
+        .filter(|(dir, p)| dir != staff.as_str() && p.reviews_to.as_deref() == Some(staff.as_str()))
+        .map(|(dir, _)| dir.as_str())
         .collect();
     if !referrers.is_empty() {
         return Err(Error::refused(
@@ -298,15 +317,13 @@ fn delete_with(
             "point reviews_to at another staff member or remove it in these profiles, then delete again",
         ));
     }
-    let commander = |p: &&Profile| p.role == Role::Commander;
-    let is_commander = profiles
+    let commanders: Vec<&str> = profiles
         .iter()
-        .filter(commander)
-        .any(|p| p.name == staff.as_str());
-    let others = profiles
-        .iter()
-        .filter(commander)
-        .any(|p| p.name != staff.as_str());
+        .filter(|(_, p)| p.role == Role::Commander)
+        .map(|(dir, _)| dir.as_str())
+        .collect();
+    let is_commander = commanders.contains(&staff.as_str());
+    let others = commanders.iter().any(|dir| *dir != staff.as_str());
     if is_commander && !others {
         return Err(Error::refused(
             format!(
@@ -336,9 +353,17 @@ fn delete_with(
     #[cfg(not(windows))]
     drop(lock);
     fsutil::remove_dir_all(&staging).map_err(|e| {
-        e.context(format!(
-            "staff {staff} is already gone from staff/, only the leftover copy remains"
-        ))
+        Error::new(
+            e.kind(),
+            format!(
+                "staff {staff} is deleted, but removing the leftover copy failed: {}",
+                e.message()
+            ),
+            format!(
+                "delete {} by hand; there is no need to run crew delete again",
+                staging.display()
+            ),
+        )
     })?;
     Ok(dir)
 }

@@ -184,3 +184,85 @@ fn delete_refused_in_a_staff_session() {
     );
     assert!(exists(&sb, "boss"));
 }
+
+#[test]
+fn delete_refuses_the_last_commander_with_mismatched_name() {
+    // profile 里的 name 和目录名不符（lint 会报），身份仍按目录名：boss 仍是唯一的 commander。
+    let sb = sandbox();
+    sb.write_crew_file("staff/boss/profile.toml", &profile("chief", "commander"));
+    let out = sb.run(&["delete", "boss", "--confirm", "boss"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("only commander"), "{}", out.stderr);
+    assert!(exists(&sb, "boss"));
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_refuses_a_symlinked_staff_dir() {
+    let sb = sandbox();
+    let target = sb.root().join("outside");
+    write_file(&target.join("profile.toml"), &profile("evil", "staff"));
+    let link = sb.crew_home().join("staff").join("evil");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let out = sb.run(&["delete", "evil", "--confirm", "evil"]);
+    out.assert_refused_with_hint();
+    assert!(out.stderr.contains("symbolic link"), "{}", out.stderr);
+    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+    assert!(target.join("profile.toml").is_file());
+    // 加锁之前就拒绝，链接目标里不留 `.lock`。
+    let names: Vec<_> = std::fs::read_dir(&target)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("profile.toml")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_leftover_failure_says_no_retry_and_refreshes_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+    let sb = sandbox();
+    sb.add_staff("boss-2", &profile("boss-2", "commander"));
+    sb.run(&["prompt", "--write"]).assert_code(0);
+    let index = sb.crew_home().join("cache/pi-commander/prompts/index.json");
+    assert!(
+        std::fs::read_to_string(&index)
+            .unwrap()
+            .contains("\"boss\"")
+    );
+    // 只读子目录里有文件：整体改名能成，删除会在半路失败。
+    let locked = sb.write_crew_file("staff/boss/skills/x/SKILL.md", "s\n");
+    let locked = locked.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let out = sb.run(&["delete", "boss", "--confirm", "boss"]);
+    let leftovers: Vec<_> = std::fs::read_dir(sb.crew_home().join("cache/deleting"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    for dir in &leftovers {
+        let x = dir.join("skills/x");
+        std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    out.assert_code(1);
+    assert!(
+        out.stderr.contains("staff boss is deleted"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .contains("there is no need to run crew delete again"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(leftovers.len(), 1);
+    assert!(
+        out.stderr.contains(&leftovers[0].display().to_string()),
+        "{}",
+        out.stderr
+    );
+    assert!(!exists(&sb, "boss"));
+    let text = std::fs::read_to_string(&index).unwrap();
+    assert!(!text.contains("\"boss\""), "{text}");
+    assert!(text.contains("\"boss-2\""), "{text}");
+}
