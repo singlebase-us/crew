@@ -127,6 +127,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "{name} has exited": "{name} 已退出",
   "This is its last screen. Pick another instance in the sidebar.": "下面是它最后的画面。可以在左栏另选一个实例。",
   "Reconnect": "重新连接",
+  "Follow link ({key} + click)": "打开链接（{key} + 单击）",
   "(unnamed)": "（未命名）",
   "not started by crew · {agent}": "非 crew 启动 · {agent}",
   "Staff members always start via crew run; this agent terminal has no crew label. It may also be crew run running in the foreground in its own terminal (not via hc).": "员工一律经 crew run 上岗；这个 agent 终端没有 crew 标签。也可能是在自己的终端里前台运行的 crew run（不经 hc）",

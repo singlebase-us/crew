@@ -29,6 +29,7 @@ import { useT } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
 import { FailureText } from "../widgets/Failure";
 import { binaryFrames, inputFrames } from "./input";
+import { linkModifierLabel, openableUrl, opensLink } from "./links";
 import { patchStyleNonce } from "./noncePatch";
 import {
   effectiveFontSize,
@@ -164,7 +165,11 @@ export interface TerminalViewProps {
 export function TerminalView({ address, label, uiTheme }: TerminalViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
+  const t = useT();
   const [settings, updateSettings] = useTermSettings();
+  // 悬停链接时的提示；放 ref 里，换语言不用重建终端。
+  const linkHint = useRef("");
+  linkHint.current = t("Follow link ({key} + click)", { key: linkModifierLabel(isMac()) });
   const palette = resolveTheme(settings, uiTheme);
   // 建终端时用的初始选项；之后的变化由下面单独的 effect 套上去，不重建终端、不断开连接。
   const optionsRef = useRef(termOptions(settings, palette));
@@ -186,12 +191,24 @@ export function TerminalView({ address, label, uiTheme }: TerminalViewProps) {
     const host = hostRef.current;
     if (host === null) return;
     const restore = patchStyleNonce();
+    const mac = isMac();
     const terminal = new Terminal({
       // `unicode.activeVersion` 是 proposed API，字素簇插件要用。
       allowProposedApi: true,
       convertEol: true,
       cursorBlink: false,
       scrollback: SCROLLBACK,
+      // OSC 8 链接：不设时 xterm 先弹 confirm 再开；这里按 VS Code 的习惯 Ctrl/Cmd+单击直接开，
+      // 只开 http / https（见 links.ts）。下划线和手形指针是 xterm 自带的悬停样式。
+      linkHandler: {
+        activate: (event, text) => {
+          if (!opensLink(event, mac)) return;
+          const url = openableUrl(text);
+          if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
+        },
+        hover: () => host.setAttribute("title", linkHint.current),
+        leave: () => host.removeAttribute("title"),
+      },
       ...optionsRef.current,
     });
     const fit = new FitAddon();
