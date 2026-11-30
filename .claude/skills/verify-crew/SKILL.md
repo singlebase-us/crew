@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.10.0
+version: 1.10.1
 ---
 
 # 验证 crew-rs
