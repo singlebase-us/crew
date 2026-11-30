@@ -6,6 +6,8 @@
 //!   工作目录（规范化后）写到 `<日志>.cwd`。日志最后改名生成：观察方看到它时 env、cwd 都已写好。
 //! - 然后挂起 600 秒，像真实 agent 一样占住终端，等测试脚本 kill。`FAKE_AGENT_NO_WAIT`
 //!   非空时记录完就退出（前台交互模式），退出码取 `FAKE_AGENT_EXIT`（默认 0）。
+//! - 快照（前台交互的 label 要在启动前打完）：`FAKE_AGENT_SNAPSHOT` 指向的文件当时的内容
+//!   复制到 `<日志>.snapshot`，测试据此断言 agent 起步时 crew 已经做过哪些事。
 //! - 系统提示文件（原生 Windows，PLAN §3.6）：`--append-system-prompt` 或
 //!   `--append-system-prompt-file` 后面的参数是已存在的文件时，把内容复制到 `<日志>.prompt`，
 //!   并在 stderr 打一行 `fake-agent: prompt <字节数> bytes fnv1a64=<十六进制>`（联调脚本用 `hc read` 核对）。
@@ -44,6 +46,10 @@ fn main() {
         );
     }
     if let Some(log) = log {
+        if let Some(watch) = non_empty("FAKE_AGENT_SNAPSHOT") {
+            let seen = std::fs::read(PathBuf::from(&watch)).unwrap_or_default();
+            std::fs::write(with_suffix(&log, ".snapshot"), seen).expect("写 <日志>.snapshot");
+        }
         if let Some(prompt) = &prompt {
             std::fs::write(with_suffix(&log, ".prompt"), prompt).expect("写 <日志>.prompt");
         }

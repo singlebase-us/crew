@@ -44,6 +44,7 @@ fn sample_plan(os: &'static str, target: Target) -> Plan {
         prompt_file: None,
         os,
         session: None,
+        terminal: None,
     }
 }
 

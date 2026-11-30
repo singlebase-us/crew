@@ -212,7 +212,8 @@ crew run <staff> --task <file> [--cwd DIR] [--report-to ADDR] [--name N] [--dry-
 crew run <staff> [--cwd DIR] [--dry-run] [--json]      # 前台交互模式
 ```
 
-- **前台交互模式**（不带 `--task`）：校验、系统提示、skill、MCP 注册都和派活模式一样，区别是：不发首条消息（适配层省略末尾的 `-- <msg>`）；不经过 hc，在 `--cwd` 下直接 exec `env PATH=… CREW_HOME=… CREW_STAFF=… <agent> <适配层参数…> <profile.args…>`，员工占用当前终端；系统提示在「成员规程」之后多一段 `## 本次会话`，说明任务由用户在对话里给、结果直接在对话里回复、不执行 `hc send`。不读 `$HC_TERMINAL_ID`：前台启动时它是员工自己所在的终端，当回报地址会发给自己。`--report-to`、`--name` 只在派活模式下有意义，不带 `--task` 时是用法错误（exit 2）；`--json` 只能和 `--dry-run` 一起用。实例名（规程里的 `{instance}`）取默认的 `<staff>-<项目根 basename>`，不查 hc 去重。`--dry-run` 输出 exec 的完整 argv（以 `/usr/bin/env` 开头）。exec 失败时 exit 3。Linux / macOS 不变。原生 Windows 上（W1a 起）不经 `/usr/bin/env`，crew 用 `Command::envs` 设环境，没有 exec，改成 spawn + wait（§4.11 第 1 项）。
+- **前台交互模式**（不带 `--task`）：校验、系统提示、skill、MCP 注册都和派活模式一样，区别是：不发首条消息（适配层省略末尾的 `-- <msg>`）；在 `--cwd` 下启动 `env PATH=… CREW_HOME=… CREW_STAFF=… <agent> <适配层参数…> <profile.args…>`，员工占用当前终端；系统提示在「成员规程」之后多一段 `## 本次会话`，说明任务由用户在对话里给、结果直接在对话里回复、不执行 `hc send`。**在 hc 终端里**（`$HC_TERMINAL_ID` 非空，DESIGN 第 22 条）：启动 agent 前先给当前终端打上和派活同一套 label（`crew=1`、`crew.staff=<s>`、`crew.project=<key>`，以及 `--label` 追加的键），crew 的身份判断、协作图和 `crew brief` 因此把它当成该员工的会话；agent 退出后（含非零退出、被 Ctrl-C 打断）再把同一批键摘掉（值写成空串，hc 的 `key=` 就是删除），终端回到用户的 shell 上时不再算成员工（`role = staff` 的会话里写命令会被拒）。为此在 hc 终端里启动时 unix 上也不 exec 替换进程，改成 spawn + wait，等待期间忽略 Ctrl-C / Ctrl-\，把 agent 的退出码（被信号结束时按 128 + 信号号）传给调用方。hc 打 label 失败不拦住这次会话：照常启动，stderr 一行 hint；摘不掉时 stderr 给出能手动执行的 `hc label <address> crew= crew.staff= crew.project=`。不在 hc 里时不调 hc、不提示。hc 没有给已存在终端改名的能力，所以这个终端没有实例名（左栏按终端名显示，仍会显示「（未命名）」；协作图按 `crew.staff` label 显示员工）。`$HC_TERMINAL_ID` 仍然不能当回报地址（会发给自己），`--report-to`、`--name` 不带 `--task` 时是用法错误（exit 2）；`--json` 只能和 `--dry-run` 一起用。实例名（规程里的 `{instance}`）取默认的 `<staff>-<项目根 basename>`，不查 hc 去重。`--dry-run` 不碰 hc，输出 exec 的完整 argv（以 `/usr/bin/env` 开头）。启动失败时 exit 3。原生 Windows 上（W1a 起）不经 `/usr/bin/env`，crew 用 `Command::envs` 设环境，没有 exec，一直是 spawn + wait（§4.11 第 1 项）。
+- 验收（前台交互在 hc 终端里认成员工，DESIGN 第 22 条）：`cli_run::interactive_labels_own_terminal_before_starting_agent`（假 agent 起步时 hc 日志里已有 `crew.staff` label，且还没摘）、`cli_run::interactive_execs_agent_without_message`（完整 hc argv 序列：身份查询 → 打 label → agent 退出后摘 label）、`cli_run::interactive_hc_label_failure_still_starts_with_hint`（`FAKE_HC_EXIT=1` + `FAKE_HC_EXIT_ON=label`，仍 exit 0 且 stderr 有 hint）、`cli_run::interactive_label_clear_failure_prints_manual_command`（`FAKE_HC_EXIT_ON=label-clear` 时 stderr 给出能手动执行的 `hc label` 命令）、`cli_run::interactive_outside_hc_does_not_call_hc`（没有 `HC_TERMINAL_ID` 时不碰 hc）、`cli_run::unix_foreground_labeled_passes_exit_code`、`cli_run::windows_foreground_passes_exit_code`、`cli_run::interactive_dry_run_prints_exec_argv`（dry-run 不调 hc）。
 
 - `--cwd` 默认当前目录，用来指定 worktree。`--report-to` 默认取 `$HC_TERMINAL_ID`，两者都没有时拒绝。
 - 员工在 cwd 不可用、引用的 skill 不存在、系统提示超过上限（Q3）、agent 二进制找不到，都在调 hc 之前拒绝。
@@ -225,7 +226,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
   <agent 绝对路径> <适配层参数...> <profile.args...> [--] <首条消息>
 ```
 
-- **会话 ID**（§4.15）：派活模式下 pi、claude 由 crew 预先生成一个 UUID v4，作为 argv 的头两个参数 `--session-id <id>` 传给 agent，并打 label `crew.session=<id>`；`crew revive` 靠它把员工接回原会话。codex 不能预设会话 ID，不加参数也不打这个 label。前台交互模式不加（员工就在用户眼前，不经 hc，revive 也管不到）。
+- **会话 ID**（§4.15）：派活模式下 pi、claude 由 crew 预先生成一个 UUID v4，作为 argv 的头两个参数 `--session-id <id>` 传给 agent，并打 label `crew.session=<id>`；`crew revive` 靠它把员工接回原会话。codex 不能预设会话 ID，不加参数也不打这个 label。前台交互模式不加、也不打这个 label（revive 管不到前台会话）。
 
 - `<instance>` 默认是 `<staff>-<项目根 basename>`，把字符规整成 `[a-z0-9_-]` 后截到 32 个字符。如果和 `hc ls --json` 里在线终端的名字重复，就依次追加 `-2`、`-3`。
 - agent 二进制按调用方的 PATH 解析成绝对路径。测试和联调时可以用 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 覆盖，hc 用 `CREW_HC` 覆盖。

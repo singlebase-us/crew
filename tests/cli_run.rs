@@ -871,8 +871,43 @@ fn agent_argv(sb: &Sandbox) -> Vec<String> {
 
 /// 交互模式不起 hc 终端：hc 只被问过 `n` 次自己所在终端是不是员工会话（DESIGN 第 22 条）。
 fn assert_only_identity_lookups(sb: &Sandbox, n: usize) {
-    let get = ["get", "t-self", "--json"].map(String::from).to_vec();
-    assert_eq!(hc_calls(sb), vec![get; n], "交互模式不应起 hc 终端");
+    assert_eq!(
+        hc_calls(sb),
+        vec![get_self_call(); n],
+        "交互模式不应起 hc 终端"
+    );
+}
+
+fn get_self_call() -> Vec<String> {
+    ["get", "t-self", "--json"].map(String::from).to_vec()
+}
+
+fn label_call(pairs: &[String]) -> Vec<String> {
+    let mut argv: Vec<String> = vec!["label".into(), "t-self".into()];
+    argv.extend(pairs.iter().cloned());
+    argv
+}
+
+/// 启动前打在当前终端上的 label：和派活给新终端时同一套（PLAN §3.4）。
+fn label_set_call(sb: &Sandbox) -> Vec<String> {
+    label_call(&[
+        "crew=1".into(),
+        "crew.staff=fe-dev".into(),
+        format!("crew.project={}", project_key(sb.repo())),
+    ])
+}
+
+/// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。
+fn label_clear_call() -> Vec<String> {
+    label_call(&["crew=".into(), "crew.staff=".into(), "crew.project=".into()])
+}
+
+/// 在 hc 终端里前台启动：先问身份 `n` 次，启动前打 label，agent 退出后摘掉。
+fn assert_identity_lookups_and_labels(sb: &Sandbox, n: usize) {
+    let mut want = vec![get_self_call(); n];
+    want.push(label_set_call(sb));
+    want.push(label_clear_call());
+    assert_eq!(hc_calls(sb), want);
 }
 
 fn interactive_sandbox() -> Sandbox {
@@ -903,7 +938,7 @@ fn interactive_execs_agent_without_message() {
     let system = system_for(&sb, "fe-dev-repo", true);
     assert!(system.contains("## 本次会话"), "{system}");
     assert!(!system.contains("t-self"), "{system}");
-    assert_only_identity_lookups(&sb, 1);
+    assert_identity_lookups_and_labels(&sb, 1);
 }
 
 #[test]
@@ -931,7 +966,91 @@ fn windows_foreground_passes_exit_code() {
     let out = sb.run(&["run", "fe-dev"]);
     out.assert_code(7);
     assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
-    assert_only_identity_lookups(&sb, 1);
+    assert_identity_lookups_and_labels(&sb, 1);
+}
+
+/// 在 hc 终端里要摘 label，unix 上也不能 exec 替换进程：改成 spawn + wait，退出码照传。
+#[cfg(unix)]
+#[test]
+fn unix_foreground_labeled_passes_exit_code() {
+    let mut sb = interactive_sandbox();
+    sb.set_env("FAKE_AGENT_EXIT", "7");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(7);
+    assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
+    assert_identity_lookups_and_labels(&sb, 1);
+}
+
+/// label 必须在 agent 启动之前就打完：假 agent 一起步就把 hc 的调用日志复制成快照。
+#[test]
+fn interactive_labels_own_terminal_before_starting_agent() {
+    let mut sb = interactive_sandbox();
+    let snapshot_target = sb.hc_log().display().to_string();
+    sb.set_env("FAKE_AGENT_SNAPSHOT", snapshot_target);
+    sb.run(&["run", "fe-dev"]).assert_code(0);
+    let snapshot =
+        std::fs::read(agent_log(&sb).with_extension("log.snapshot")).expect("假 agent 应留下快照");
+    let parts: Vec<String> = snapshot
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8(p.to_vec()).unwrap())
+        .collect();
+    assert!(parts.iter().any(|p| p == "crew.staff=fe-dev"), "{parts:?}");
+    assert!(parts.iter().any(|p| p == "crew=1"), "{parts:?}");
+    assert!(
+        !parts.iter().any(|p| p == "crew.staff="),
+        "启动前不应已经摘 label: {parts:?}"
+    );
+}
+
+/// hc 打 label 失败不拦住这次会话：照常启动，stderr 给一行 hint。
+#[test]
+fn interactive_hc_label_failure_still_starts_with_hint() {
+    let mut sb = interactive_sandbox();
+    sb.set_env("FAKE_HC_EXIT", "1");
+    sb.set_env("FAKE_HC_EXIT_ON", "label");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(agent_log(&sb).is_file(), "label 失败也要照常启动 agent");
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("could not label hc terminal t-self"),
+        "{}",
+        out.stderr
+    );
+    // 没打上就没有要摘的：只有身份查询和那一次失败的 label。
+    assert_eq!(hc_calls(&sb), vec![get_self_call(), label_set_call(&sb)]);
+}
+
+/// 摘不掉 label 时 stderr 给出能手动执行的 `hc label` 命令，退出码照常是 agent 的。
+#[test]
+fn interactive_label_clear_failure_prints_manual_command() {
+    let mut sb = interactive_sandbox();
+    sb.set_env("FAKE_HC_EXIT", "1");
+    sb.set_env("FAKE_HC_EXIT_ON", "label-clear");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(
+        out.stderr
+            .contains("hc label t-self crew= crew.staff= crew.project="),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        hc_calls(&sb),
+        vec![get_self_call(), label_set_call(&sb), label_clear_call()]
+    );
+}
+
+/// 不在 hc 终端里（没有 HC_TERMINAL_ID）：不碰 hc，照常前台启动。
+#[test]
+fn interactive_outside_hc_does_not_call_hc() {
+    let mut sb = sandbox("pi");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert_eq!(agent_argv(&sb), expected_interactive_pi(&sb)[6..]);
+    assert!(!sb.hc_log().exists(), "不在 hc 里不应调用 hc");
 }
 
 /// 原生 Windows 的形状见 windows_interactive_dry_run_prints_env_and_argv。
