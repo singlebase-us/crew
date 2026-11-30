@@ -8,6 +8,7 @@ import {
   INST_ORDER_COOKIE,
   STAFF_ORDER_COOKIE,
   arrange,
+  dropFromOrder,
   moveRelative,
   parseGroups,
   parseOrder,
@@ -23,11 +24,17 @@ function storeCookie(name: string, value: string | null): void {
 }
 
 /** 员工列表的顺序（已按 cookie 排好）和「把 `moving` 挪到 `target` 前后」的函数。 */
+export type StaffMove = (moving: string, target: string, after: boolean) => void;
+
+/**
+ * 员工列表的顺序（已按 cookie 排好）、「把 `moving` 挪到 `target` 前后」的函数，以及
+ * `forget(name)`（员工被删除后清掉 cookie 里的残留）。
+ */
 export function useStaffOrder(
   present: readonly string[],
-): [string[], (moving: string, target: string, after: boolean) => void] {
+): [string[], StaffMove, (name: string) => void] {
   const [order, setOrder] = useState(() => parseOrder(readCookie(document.cookie, STAFF_ORDER_COOKIE)));
-  const move = useCallback(
+  const move = useCallback<StaffMove>(
     (moving: string, target: string, after: boolean) => {
       setOrder((previous) => {
         const next = moveRelative(previous, present, moving, target, after);
@@ -37,7 +44,16 @@ export function useStaffOrder(
     },
     [present],
   );
-  return [arrange(order, present), move];
+  const forget = useCallback((name: string) => {
+    setOrder((previous) => {
+      const next = dropFromOrder(previous, name);
+      // 本来就没记过：不白写一次 cookie。
+      if (next.length === previous.length) return previous;
+      storeCookie(STAFF_ORDER_COOKIE, serializeOrder(next));
+      return next;
+    });
+  }, []);
+  return [arrange(order, present), move, forget];
 }
 
 export type InstMove = (

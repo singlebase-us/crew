@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   ORDER_MAX,
   arrange,
+  dropFromOrder,
   groupKey,
   itemKey,
   moveRelative,
@@ -51,6 +52,12 @@ test("把一项挪到另一项前后，落点不在列表里就不动", () => {
   assert.deepEqual(moveRelative([], present, "a", "c", true), ["b", "c", "a"]);
   assert.deepEqual(moveRelative([], present, "a", "a", true), present);
   assert.deepEqual(moveRelative([], present, "a", "nope", false), present);
+});
+
+test("记录里删掉一项，其余顺序不变；再写回时 cookie 里没有它", () => {
+  assert.deepEqual(dropFromOrder(["b", "a", "c"], "a"), ["b", "c"]);
+  assert.deepEqual(dropFromOrder(["b", "a"], "nope"), ["b", "a"]);
+  assert.equal(serializeOrder(dropFromOrder(["b", "a", "c"], "a")), "b,c");
 });
 
 test("在岗树的键：有名字用名字，没有用地址", () => {

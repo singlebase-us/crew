@@ -9,7 +9,7 @@ import type { Instances, LintFinding, StaffSummary } from "../api/types";
 import { ContextMenu, type MenuRequest } from "./ContextMenu";
 import { InstancesPane } from "./Instances";
 import { StaffList } from "./StaffList";
-import { useInstOrder, useStaffOrder } from "./useRowOrder";
+import { useInstOrder, type StaffMove } from "./useRowOrder";
 
 export interface AsideProps {
   instances: Instances | null;
@@ -25,6 +25,13 @@ export interface AsideProps {
   onOpenProfile: (name: string) => void;
   /** 右键「编辑档案」：选中并切到档案标签。 */
   onEdit: (name: string) => void;
+  /** 右键「删除…」：打开删除确认弹层（`DeleteDialog` 由 `App` 渲染，员工页用同一个）。 */
+  onDelete: (name: string) => void;
+  /**
+   * 「员工」一节的顺序（`useStaffOrder` 在 `App` 里：删除成功后要顺手清掉 cookie 里的名字）。
+   */
+  order: string[];
+  onMove: StaffMove;
 }
 
 export function Aside({
@@ -39,11 +46,13 @@ export function Aside({
   onTerminal,
   onOpenProfile,
   onEdit,
+  onDelete,
+  order,
+  onMove,
 }: AsideProps): ReactNode {
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [instOrder, moveInst] = useInstOrder();
-  const [staffOrder, moveStaff] = useStaffOrder((staff ?? []).map((entry) => entry.name));
 
   return (
     <>
@@ -66,8 +75,9 @@ export function Aside({
         lint={lint}
         onSelect={onOpenProfile}
         onEdit={onEdit}
-        order={staffOrder}
-        onMove={moveStaff}
+        onDelete={onDelete}
+        order={order}
+        onMove={onMove}
         onMenu={setMenu}
       />
       {menu === null ? null : <ContextMenu menu={menu} onClose={closeMenu} />}

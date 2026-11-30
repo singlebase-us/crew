@@ -28,8 +28,8 @@ export interface StaffListProps {
   onSelect: (name: string) => void;
   /** 右键「编辑档案」：选中这个员工并切到档案标签。 */
   onEdit: (name: string) => void;
-  /** 右键「删除」：等 #245 的删除对话框与接口，现在不传（菜单项禁用）。 */
-  onDelete?: (name: string) => void;
+  /** 右键「删除…」：弹删除确认弹层（`DeleteDialog`，员工页的「删除…」用同一个）。 */
+  onDelete: (name: string) => void;
   /** 记下的顺序（整列表，含被搜索过滤掉的名字）。 */
   order: string[];
   onMove: (moving: string, target: string, after: boolean) => void;
@@ -119,8 +119,7 @@ export function StaffList({
                 id: "delete",
                 label: "Delete…",
                 danger: true,
-                disabled: onDelete === undefined,
-                onSelect: () => onDelete?.(entry.name),
+                onSelect: () => onDelete(entry.name),
               },
             ],
           });

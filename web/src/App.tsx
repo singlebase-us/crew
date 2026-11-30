@@ -19,6 +19,7 @@ import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
+import { useStaffOrder } from "./shell/useRowOrder";
 import { TerminalView } from "./term/TerminalView";
 import { shownInstance, spokenName } from "./naming";
 import { wantsNativeMenu } from "./shell/nativeMenu";
@@ -60,7 +61,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
   // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
   const [asideWidth, setAsideWidth] = useAsideWidth();
@@ -130,6 +131,8 @@ export function App() {
     () => new Map((staff.data ?? []).map((entry) => [entry.name, entry.title])),
     [staff.data],
   );
+  // 「员工」一节的顺序放在这里而不是 `Aside`：删除成功后要顺手把名字从 cookie 里去掉。
+  const [staffOrder, moveStaffOrder, forgetStaffOrder] = useStaffOrder(staffNames);
   const terminalLabel = (address: string): string | null => {
     const terminal = instances?.terminals.find((entry) => entry.address === address);
     if (terminal !== undefined) return spokenName(shownInstance(terminal.name, staffNames, staffTitles));
@@ -336,6 +339,9 @@ export function App() {
             onTerminal={openTerminal}
             onOpenProfile={select}
             onEdit={editStaff}
+            onDelete={setDeleteTarget}
+            order={staffOrder}
+            onMove={moveStaffOrder}
           />
         </aside>
         {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
@@ -351,7 +357,9 @@ export function App() {
               tab={tab}
               onTab={setTab}
               onOpenStaff={select}
-              onDelete={() => setDeleteOpen(true)}
+              onDelete={() => {
+                if (selected !== null) setDeleteTarget(selected);
+              }}
               onReload={reloadStaff}
             />
           ) : route.kind === "flow" ? (
@@ -390,22 +398,23 @@ export function App() {
           }}
         />
       ) : null}
-      {deleteOpen && selected !== null ? (
+      {deleteTarget === null ? null : (
         <DeleteDialog
-          name={selected}
-          onClose={() => setDeleteOpen(false)}
+          name={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
           onDeleted={() => {
-            setDeleteOpen(false);
+            const name = deleteTarget;
+            setDeleteTarget(null);
+            forgetStaffOrder(name);
             staff.reload();
             lint.reload();
-            const next = (staff.data ?? []).find((entry) => entry.name !== selected);
             // DeleteDialog 提交前已经问过「放弃未保存的修改」，这里直接跳转。
             // 再走 select() 会问第二遍，第二次取消还会停在已删除员工的白页上。
-            if (next === undefined) go({ kind: "empty" });
-            else go({ kind: "staff", name: next.name });
+            // 删掉的正是当前打开的：主区域回到空状态，从左侧再选一个（用户 2026-11-30）。
+            if (selected === name) go({ kind: "empty" });
           }}
         />
-      ) : null}
+      )}
       {lintOpen ? (
         <LintDialog
           findings={lint.data}

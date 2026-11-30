@@ -103,6 +103,14 @@ export function moveRelative(
   return rest;
 }
 
+/**
+ * 从记录里删掉一项（员工被删除后顺手清掉 cookie 里的残留）：其余项的顺序不变。
+ * 不改也能用（`arrange` 会跳过不存在的项），但残留会一直占着 cookie 的空间。
+ */
+export function dropFromOrder(order: readonly string[], name: string): string[] {
+  return order.filter((item) => item !== name);
+}
+
 /** 在岗树里一条实例的键：有名字用名字，没有用地址（地址在重启后会变，所以只是兜底）。 */
 export function itemKey(terminal: { name?: string | null; address?: string | null }): string {
   return terminal.name ?? terminal.address ?? "";

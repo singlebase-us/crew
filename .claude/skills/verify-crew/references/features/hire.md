@@ -13,7 +13,7 @@
 
 ## How to get to it (user POV)
 
-- 网页：顶栏 `＋ 招聘`；员工页右上“删除…”。
+- 网页：顶栏 `＋ 招聘`；员工页右上“删除…”，与左栏员工行右键「删除…」是同一个确认弹层（`staff.md` 的 `staff-row-menu`）。
 - CLI：`crew hire [NAME] --agent pi|claude|codex --title … [--scope …] [--reviews-to …] [--json]`；`crew delete <name> --confirm <name> [--json]`。
 
 ## Driving it with crew-verify

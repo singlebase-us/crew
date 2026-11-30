@@ -489,6 +489,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 分层：树的组装是纯函数 `hc::instances::tree(crew, all)`，`hc::instances::list()` 调两次 hc 并组装，`src/serve/` 只调 `list()`。
 - 前端：左栏「在岗」按组显示，组头和有子节点的实例可折叠，折叠状态存 `localStorage`，轮询刷新后保持。实例行的名字是员工的 title 加实例后缀（按实例名匹配最长的员工名，title 取自 `/api/staff`；没有 title 时显示实例名），组头显示父终端的名字；行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只有行尾一个图标（字形与颜色同协作图，`web/src/shell/instStatus.ts`，`instStatus.test.ts`），状态文字进图标的 `title` / `aria-label`，图标列在实例行和组头之间右对齐；节标题（「在岗」）与第 0 层的行左边对齐（用户 2026-11-30，撤回 2061235 的多缩一级），第 1 层起每层右移 `--tree-step`（`web/src/app.css` 的 `--tree-indent` / `--tree-step`）；地址不进正文，只在行的悬浮提示里（DESIGN 第 24 条；`web/src/naming.ts`，`web/src/naming.test.ts`）。
 - 左栏的行可以拖动调序，顺序存 cookie（用户 2026-11-30）：「员工」整列表一个 cookie（`crew-staff-order`），「在岗」树按上级分组、只能在同一上级内调序（`crew-inst-order`）；记的是实例名（没有名字用地址兜底），新出现的实例排在已记录项之后，已不存在的条目在写回时清掉，超过 4 KB 从尾部截断。纯逻辑在 `web/src/shell/rowOrder.ts`（`rowOrder.test.ts`），读写 cookie 的 hook 在 `useRowOrder.ts`，HTML5 拖放在 `useRowDrag.ts`。键盘等价：行可聚焦，Alt+↑/↓ 调序并用 toast 播报新位置（`aria-keyshortcuts`）。
+- 员工行的右键「删除…」打开 `web/src/pages/DeleteDialog.tsx`（与员工页右上「删除…」同一个组件，输入员工名才能提交）：删除成功后左栏与员工列表刷新；当前打开的正是这个员工时主区回到空状态（「从左侧选一个员工。」）；`crew-staff-order` 里这一项顺手去掉（`useRowOrder.ts` 的 `forget`，用户 2026-11-30）。删除被拒（在岗实例、最后一个 Commander、被 `reviews_to` 引用）时弹层不关，显示服务端的 message 与 hint。
 
 验收：`src/hc/tests.rs`、`tests/serve_api.rs`。
 
@@ -936,7 +937,7 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 - 不清理该员工在 `cache/` 下的其他生成物（claude 插件目录、pi 扩展文件）：每次上岗都会重建，同名员工以后再招聘也会覆盖。
 - **旧的 `<CREW_HOME>/archive/`**：crew 不读、不写、不删，`crew lint` 不报错不提示（与 §4.22 的 `handoffs/` 相同）。
 - CLI 的确认用必填参数，不做交互提问：调用方多是 agent，非终端里没人能答；`--confirm` 缺省是用法错误（exit 2）。员工会话里拒绝（`session::check_write`）。不按当前目录的 scope 过滤：删除按名字指定、又要再写一遍名字，和 `crew hire` 一样不看 scope；网页的路由沿用 `staff::find`（只能删当前项目可见的员工）。
-- 网页：`web/src/pages/DeleteDialog.tsx`（输入员工名才能提交），接口封装 `api.staff.remove(name, confirm)`（`web/src/api/endpoints.ts`）；员工列表的右键菜单由前端另做，调用这个组件。
+- 网页：`web/src/pages/DeleteDialog.tsx`（输入员工名才能提交），接口封装 `api.staff.remove(name, confirm)`（`web/src/api/endpoints.ts`）；员工页右上「删除…」和左栏员工行的右键菜单（§4.8）都调这个组件。
 - MCP 没有删除工具（员工不能删员工）。
 
 验收：`tests/cli_delete.rs` 的 `delete_removes_the_staff_dir`、`delete_refuses_with_live_instance`、`delete_refuses_the_last_commander`、`delete_one_of_two_commanders`、`delete_refuses_a_wrong_confirmation`、`delete_refuses_a_bad_name`、`delete_json_shape`、`delete_ignores_old_archive_dir`、`delete_refuses_the_last_commander_with_mismatched_name`、`delete_refuses_a_symlinked_staff_dir`、`delete_leftover_failure_says_no_retry_and_refreshes_prompt`（后两个只在 unix）；`tests/serve_write.rs` 的 `delete_*`；`src/manage.rs` 的单测 `delete_refuses_a_dir_outside_staff_root`。检查：`git grep -nIi 'archive' -- src web/src` 无输出。
