@@ -11,7 +11,7 @@
 //! viewer 的键入照常生效，这里不抢输入。
 //!
 //! 输入（M2）：按键就是通道上的 DATA 帧（实测 hc 0.1.21：`echo …\r` 原样出现在终端里，UTF-8 不变）。
-//! 什么时候允许发由 `serve::term` 决定（用户点了「接管输入」才发），这里只管编码。
+//! 输入不设开关：`serve::term` 对过了鉴权（cookie + 同源 Origin）的连接直接转发键入，这里只管编码。
 
 use super::invoke::spawn_failed;
 use crate::error::{Error, Result};
