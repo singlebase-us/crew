@@ -356,7 +356,7 @@ fn checked_drops_stale_claims_and_promotes_live_ones() {
         Ok(claimed(address, if address == "t1" { 7120 } else { 100 }))
     };
     let out = with_staff(
-        checked(crew, None, &mut cache, &mut fetch),
+        checked(crew, None, None, &mut cache, &mut fetch),
         &mut cache,
         &mut fetch,
     );
@@ -384,6 +384,6 @@ fn checked_drops_stale_claims_and_promotes_live_ones() {
     assert_eq!(*asked.borrow(), ["t1", "t8", "t9"], "只问没有名字的终端");
     // 认领是否有效每次都重新看：第二次请求再问一遍认领过的地址。
     let crew = ls(vec![nameless("t1", None)]);
-    checked(crew, None, &mut cache, &mut fetch);
+    checked(crew, None, None, &mut cache, &mut fetch);
     assert_eq!(*asked.borrow(), ["t1", "t8", "t9", "t1"]);
 }

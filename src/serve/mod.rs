@@ -370,18 +370,25 @@ impl Server {
         Ok(Reply::json(&serde_json::to_value(opened).map_err(view::json_error)?)?.status(201))
     }
 
-    /// `/api/flow/graph`：与 `instances::list()` 相同的两次 `hc ls`（`--all` 的结果同时给
-    /// `others` 用，不再多调一次），按需 `hc get` 补齐 label，再交给 `flow::graph`。
+    /// `/api/flow/graph`：与 `instances::list()` 相同的三次 `hc ls`（实例、`--all`、前台认领；
+    /// `--all` 的结果同时给 `others` 用，不再多调一次），按需 `hc get` 补齐 label，再交给 `flow::graph`。
     fn flow_graph(&self) -> Result<Value> {
         let crew = hc::list_crew_instances()?;
         let all = hc::list_all_terminals().ok();
+        let claimed = hc::list_claimed().ok();
         let profiles: Vec<_> = crate::staff::profile::Profile::load_all(&self.home)?
             .into_iter()
             .filter_map(|(_, p)| p.ok())
             .collect();
         let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
         // 与左栏同一套：失效的前台认领不算实例，有效的自己当组头（`instances::checked`）。
-        let tree = instances::checked(crew, all.as_ref(), &mut labels, hc::get_terminal);
+        let tree = instances::checked(
+            crew,
+            all.as_ref(),
+            claimed.as_ref(),
+            &mut labels,
+            hc::get_terminal,
+        );
         let nodes = flow::node_set(&tree);
         let wanted: Vec<&str> = nodes
             .iter()

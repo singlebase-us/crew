@@ -1,5 +1,6 @@
 //! 前台 Commander 自当组头、失效的前台认领不算实例（报告 2026-12-01 orphan-commanders §5 A、B；
-//! PLAN §4.8）。假 hc 给出 `hc ls` 两次的结果和每个没有终端名的终端的 `hc get`，记下完整 argv。
+//! PLAN §4.8）。假 hc 给出 `hc ls` 三次（实例、`--all`、`--label crew.interactive=1`）的结果和
+//! 要核对的终端的 `hc get`，记下完整 argv。
 
 mod common;
 
@@ -10,7 +11,9 @@ use serde_json::{Value, json};
 /// t1mk：有效的前台 Commander（`crew.pid` 与前台进程组对得上），下面挂 t2；
 /// t12q：旧认领（没有 `crew.pid`），前台是 `crew run commander`，下面挂 t3；
 /// t30：失效认领（crew 被杀，前台回到 zsh），没人挂在下面；
-/// t40：失效认领（core 重启后 herdr 换成的新 shell），下面还挂着 t41。
+/// t40：失效认领（core 重启后 herdr 换成的新 shell），下面还挂着 t41；
+/// t50：有终端名（`hc run --name work` 起的）的有效认领，下面挂 t51；
+/// t60：有终端名的失效认领，没人挂在下面（评审 2026-12-01 judge-review-commander-groups G2）。
 fn crew_ls() -> Value {
     json!({ "hidden_finished": 0, "terminals": [
         { "address": "t1mk", "name": null, "parent": null, "state": "live", "status": "working" },
@@ -20,7 +23,22 @@ fn crew_ls() -> Value {
         { "address": "t30", "name": null, "parent": null, "state": "live", "status": "idle" },
         { "address": "t40", "name": null, "parent": null, "state": "live", "status": "idle" },
         { "address": "t41", "name": "scout-z", "parent": "t40", "state": "live", "status": "idle" },
+        { "address": "t50", "name": "work", "parent": null, "state": "live", "status": "working" },
+        { "address": "t51", "name": "qa-w", "parent": "t50", "state": "live", "status": "idle" },
+        { "address": "t60", "name": "work2", "parent": null, "state": "live", "status": "idle" },
     ] })
+}
+
+/// `hc ls --label crew.interactive=1`：带前台认领标记的终端，有没有终端名都在里面。
+fn claimed_ls() -> Value {
+    let mut claimed = crew_ls();
+    claimed["terminals"].as_array_mut().unwrap().retain(|t| {
+        matches!(
+            t["address"].as_str(),
+            Some("t1mk" | "t12q" | "t30" | "t40" | "t50" | "t60")
+        )
+    });
+    claimed
 }
 
 fn all_ls() -> Value {
@@ -49,6 +67,7 @@ fn sandbox() -> Sandbox {
     sb.set_env("FAKE_HC_LS_REPLY", crew_ls().to_string());
     sb.set_env("FAKE_HC_LS_LABEL_REPLY", crew_ls().to_string());
     sb.set_env("FAKE_HC_LS_ALL_REPLY", all_ls().to_string());
+    sb.set_env("FAKE_HC_LS_CLAIMED_REPLY", claimed_ls().to_string());
     let dir = sb.root().join("hc-get");
     std::fs::create_dir_all(&dir).unwrap();
     let gets = [
@@ -64,6 +83,12 @@ fn sandbox() -> Sandbox {
         ),
         claim("t30", Some("7300"), zsh()),
         claim("t40", Some("7400"), zsh()),
+        claim(
+            "t50",
+            Some("7500"),
+            json!({ "pid": 7500, "argv": ["crew", "run", "commander"], "name": "crew", "cwd": "/w" }),
+        ),
+        claim("t60", Some("7600"), zsh()),
     ];
     for get in gets {
         let address = get["address"].as_str().unwrap().to_owned();
@@ -96,13 +121,19 @@ fn header(address: &str, staff: Value, status: &str) -> Value {
             "where": "crew-rs / Crew", "present": true, "staff": staff })
 }
 
+/// 有终端名的组头：界面用名字，不补 `staff`（PLAN §4.8）。
+fn named_header(address: &str, name: &str, status: &str) -> Value {
+    json!({ "address": address, "name": name, "agent": "claude", "status": status, "state": "live",
+            "where": "crew-rs / Crew", "present": true })
+}
+
 #[test]
 fn live_foreground_commanders_head_their_own_groups() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let api = serve.get_json("/api/instances");
     let mut terminals = crew_ls()["terminals"].as_array().unwrap().clone();
-    terminals.retain(|t| !matches!(t["address"].as_str(), Some("t30" | "t40")));
+    terminals.retain(|t| !matches!(t["address"].as_str(), Some("t30" | "t40" | "t60")));
     for t in &mut terminals {
         if t["name"].is_null() {
             t["staff"] = json!("commander");
@@ -121,6 +152,9 @@ fn live_foreground_commanders_head_their_own_groups() {
                 // 失效认领的终端只是人自己的 shell：下面有实例时当普通组头，不报员工名。
                 { "parent": header("t40", Value::Null, "idle"),
                   "children": [{ "address": "t41", "children": [] }] },
+                // 有终端名的有效认领也自当组头；失效的 t60 不见了（G2）。
+                { "parent": named_header("t50", "work", "working"),
+                  "children": [{ "address": "t51", "children": [] }] },
             ],
             "shells": [],
         })
@@ -128,10 +162,13 @@ fn live_foreground_commanders_head_their_own_groups() {
     let first = vec![
         call(&["ls", "--json", "--label", "crew=1"]),
         call(&["ls", "--json", "--all"]),
+        call(&["ls", "--json", "--label", "crew.interactive=1"]),
         call(&["get", "t1mk", "--json"]),
         call(&["get", "t12q", "--json"]),
         call(&["get", "t30", "--json"]),
         call(&["get", "t40", "--json"]),
+        call(&["get", "t50", "--json"]),
+        call(&["get", "t60", "--json"]),
         call(&["ls", "--json", "--label", "crew.shell=1"]),
     ];
     assert_eq!(hc_calls(&sb), first);
@@ -169,8 +206,16 @@ fn stale_claimed_terminal_cannot_be_ended_or_read_from_the_page() {
         call(&["get", "t30", "--json"]),
         call(&["ls", "--json", "--all"]),
     ];
+    // 有终端名的失效认领同样拒绝（G2）。
+    let named = serve.write("POST", "/api/terminals/t60/kill", &json!({}), None);
+    assert_eq!(named.status, 409, "{}", named.body);
     let mut expected = refused.clone();
     expected.extend(refused);
+    expected.extend([
+        call(&["ls", "--json", "--label", "crew=1"]),
+        call(&["get", "t60", "--json"]),
+        call(&["ls", "--json", "--all"]),
+    ]);
     assert_eq!(hc_calls(&sb), expected, "失效认领：不读目录、不 kill");
 }
 
@@ -226,6 +271,8 @@ fn flow_graph_uses_the_same_groups() {
             s("t3", "staff", Value::Null),
             s("t40", "root", Value::Null),
             s("t41", "staff", Value::Null),
+            s("t50", "root", Value::Null),
+            s("t51", "staff", Value::Null),
         ]
     );
 }

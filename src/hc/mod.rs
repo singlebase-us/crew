@@ -312,6 +312,20 @@ pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
     list_staff_instances_with(&program(), staff, &[])
 }
 
+/// 带前台认领标记的本机终端：`hc ls --json --label crew.interactive=1`，远端去掉。在岗列表用它
+/// 找出要核对认领的终端，不管有没有终端名（[`Claim`]，PLAN §4.8）。
+pub fn list_claimed() -> Result<Value> {
+    let mut value = invoke::list_labeled_with(&program(), &format!("{INTERACTIVE_LABEL}=1"), &[])?;
+    if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| {
+            !t.get("address")
+                .and_then(Value::as_str)
+                .is_some_and(is_remote_address)
+        });
+    }
+    Ok(value)
+}
+
 /// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
 /// 在岗实例树用它给非 crew 的父终端找名字。
 pub fn list_all_terminals() -> Result<Value> {

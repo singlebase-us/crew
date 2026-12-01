@@ -10,7 +10,8 @@
 //!   `FAKE_HC_LS_LABEL_REPLY` 时输出它，带 `--all` 且设置了 `FAKE_HC_LS_ALL_REPLY` 时输出它
 //!   （和真实 hc 一样：不带 `--all` 只列在线终端；`crew brief` 要分别查「带 crew=1 label 的实例」
 //!   和「在线终端集合」）。`--label crew.shell=1` 单独输出 `FAKE_HC_LS_SHELL_REPLY`（默认
-//!   `{"terminals":[]}`），不和员工实例的回复混在一起。
+//!   `{"terminals":[]}`），不和员工实例的回复混在一起；`--label crew.interactive=1`（前台认领的
+//!   终端）同样单独输出 `FAKE_HC_LS_CLAIMED_REPLY`（默认 `{"terminals":[]}`）。
 //! - `get <addr>`（PLAN §4.15）：输出 `FAKE_HC_GET_DIR/<addr>.json` 的内容；没有这个文件时
 //!   在 stderr 打一行并 exit 1。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
@@ -66,6 +67,8 @@ fn main() {
         && args.iter().skip(2).any(|a| a.ends_with('='));
     let shells =
         args.first().map(String::as_str) == Some("ls") && args.iter().any(|a| a == "crew.shell=1");
+    let claimed = args.first().map(String::as_str) == Some("ls")
+        && args.iter().any(|a| a == "crew.interactive=1");
     let clear_here =
         clear_here || (shells && non_empty("FAKE_HC_EXIT_ON").is_some_and(|sub| sub == "ls-shell"));
     if let Some(code) = non_empty("FAKE_HC_EXIT").filter(|_| clear_here) {
@@ -92,6 +95,9 @@ fn main() {
             run_reply(name)
         }
         Some("ls") if shells => non_empty("FAKE_HC_LS_SHELL_REPLY")
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "{\"terminals\":[]}".to_owned()),
+        Some("ls") if claimed => non_empty("FAKE_HC_LS_CLAIMED_REPLY")
             .map(|r| r.to_string_lossy().into_owned())
             .unwrap_or_else(|| "{\"terminals\":[]}".to_owned()),
         Some("ls") => {

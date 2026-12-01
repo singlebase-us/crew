@@ -18,7 +18,14 @@ use std::collections::HashMap;
 pub fn list(labels: &mut LabelCache, shell_cache: &mut ShellCache) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
-    let checked = checked(crew, all.as_ref(), labels, hc::get_terminal);
+    let claimed = hc::list_claimed().ok();
+    let checked = checked(
+        crew,
+        all.as_ref(),
+        claimed.as_ref(),
+        labels,
+        hc::get_terminal,
+    );
     let mut out = with_staff(checked, labels, hc::get_terminal);
     // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
     // 读不到只让这一组是 null，其余照常。
@@ -107,16 +114,33 @@ fn nameless(crew: &Value) -> Vec<String> {
 /// - 认领有效、没有 `parent` 的终端（前台 `crew run`，通常是 Commander）自己当组头，它的实例
 ///   挂在下面，不再挤进 `parent: null` 组；它仍留在 `terminals[]` 里。
 ///
-/// 前台认领的终端都没有终端名（hc 不能改名），所以只为没有名字的终端 `hc get`，和补 `staff`
-/// （[`with_staff`]）共用缓存；认领过的地址每次重新问，前台会变（[`LabelCache::refresh`]）。
+/// 要核对的是 `claimed`（`hc ls --label crew.interactive=1`，[`hc::list_claimed`]）里的地址，
+/// 不管有没有终端名（`hc run --name` 起的终端里也能前台 `crew run`），再加上没有名字的终端
+/// （补 `staff` 本来就要问，[`with_staff`]；`claimed` 拿不到时靠它兜底）。和补 `staff` 共用缓存；
+/// 认领过的地址每次重新问，前台会变（[`LabelCache::refresh`]）。
 pub fn checked(
     mut crew: Value,
     all: Option<&Value>,
+    claimed: Option<&Value>,
     labels: &mut LabelCache,
     fetch: impl FnMut(&str) -> Result<TerminalInfo>,
 ) -> Value {
     drop_remote(&mut crew);
-    let addresses = nameless(&crew);
+    let mut addresses = nameless(&crew);
+    let rows: Vec<&str> = terminals(&crew)
+        .iter()
+        .filter_map(|t| str_field(t, "address"))
+        .collect();
+    for address in claimed
+        .map(terminals)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| str_field(t, "address"))
+    {
+        if rows.contains(&address) && !addresses.iter().any(|a| a == address) {
+            addresses.push(address.to_owned());
+        }
+    }
     labels.refresh(addresses.iter().map(String::as_str), fetch);
     let claim = |address: &str| {
         labels
@@ -227,12 +251,13 @@ pub fn sidebar_terminal(address: &str, access: Access) -> Result<Option<Terminal
         if !claimable_row(&crew, address) {
             return Ok(None);
         }
-        // 没有终端名、也没人挂在下面：可能是前台认领的终端，现查认领还在不在（[`checked`]）。
-        let info = hc::get_terminal(address)?;
-        if info.claim() != hc::Claim::Stale {
-            return Ok(Some(info));
+        // 没人挂在下面的实例：可能是前台认领的终端（有没有终端名都可能），现查认领还在不在（[`checked`]）。
+        // 查不到时照左栏的做法当它还在（[`checked`] 对 get 失败的地址照列）。
+        match hc::get_terminal(address) {
+            Ok(info) if info.claim() == hc::Claim::Stale => stale = true,
+            Ok(info) => return Ok(Some(info)),
+            Err(_) => return Ok(None),
         }
-        stale = true;
     }
     if !stale {
         let shells = hc::list_shells()?;
@@ -302,13 +327,13 @@ pub fn page_shells(
     )
 }
 
-/// `address` 在 `crew` 里是一行没有终端名的实例、又不是谁的 `parent`：左栏列不列它要看前台
-/// 认领是否有效（失效时左栏不列，[`checked`]）。
+/// `address` 在 `crew` 里是一行实例、又不是谁的 `parent`：左栏列不列它要看前台认领是否有效
+/// （失效时左栏不列，[`checked`]）。
 fn claimable_row(crew: &Value, address: &str) -> bool {
     let rows = terminals(crew);
     let own = rows
         .iter()
-        .any(|t| str_field(t, "address") == Some(address) && str_field(t, "name").is_none());
+        .any(|t| str_field(t, "address") == Some(address));
     own && !rows.iter().any(|t| str_field(t, "parent") == Some(address))
 }
 
