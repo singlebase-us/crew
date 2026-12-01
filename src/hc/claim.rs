@@ -3,7 +3,7 @@
 //! 前台 `crew run <员工>` 给自己所在的 hc 终端打 `crew.interactive=1` 等 label，agent 退出后摘掉。
 //! crew 被 SIGKILL、或 core / WSL 重启后 herdr 把 tab（`keep`）换成新 shell 时，label 会留在用户的
 //! shell 上。所以读的一方不只看 label，还要核对认领它的 `crew run` 还在不在前台：认领时记下
-//! `crew.pid`（unix 上是 crew 的进程组号，原生 Windows 上是 crew 的 pid），`hc get` 的
+//! `crew.pid`（crew 自己的 pid；unix 上只在 crew 是自己进程组的组长时才认领），`hc get` 的
 //! `foreground.pid`（unix 上是前台进程组的组长，Windows 上是 shell 的直接子进程）对得上才算数。
 //! 只读 hc 给的字段，不读 `/proc`：原生 Windows 的 serve 读 `wsl/` 终端时也判得出。
 
@@ -102,9 +102,10 @@ mod tests {
             info(claimed(Some("4242")), crew.clone()).claim(),
             Claim::Live
         );
-        // 包一层脚本：前台是脚本（进程组组长），crew 记的是进程组号，也对得上。
-        let wrapped = fg(4242, &["/bin/bash", "/home/u/bin/cr"]);
-        assert_eq!(info(claimed(Some("4242")), wrapped).claim(), Claim::Live);
+        // 前台组长是别的进程（例如包一层的脚本）：crew 只在自己是组长时认领、记自己的 pid，
+        // 对不上就是失效，不因为外层还活着而一直算有效。
+        let wrapped = fg(4241, &["/bin/bash", "/home/u/bin/cr"]);
+        assert_eq!(info(claimed(Some("4242")), wrapped).claim(), Claim::Stale);
         // SIGKILL / 重启后：前台回到 shell。
         let shell = fg(100, &["/usr/bin/zsh"]);
         assert_eq!(

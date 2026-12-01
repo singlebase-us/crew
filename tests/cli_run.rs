@@ -894,7 +894,7 @@ fn label_call(pairs: &[String]) -> Vec<String> {
 }
 
 /// 启动前打在当前终端上的 label：派活给新终端的那一套，再加 `crew.interactive=1` 和
-/// `crew.pid=<crew 的进程组号>`（PLAN §3.4、§4.20；hc 的 `foreground.pid` 是前台进程组的组长）。
+/// `crew.pid=<crew 的 pid>`（PLAN §3.4、§4.20；crew 是自己进程组的组长，hc 的 `foreground.pid` 就是它）。
 #[cfg(target_os = "linux")]
 fn label_set_call(sb: &Sandbox, pgid: i32) -> Vec<String> {
     label_call(&[
@@ -919,7 +919,7 @@ fn label_clear_call() -> Vec<String> {
 }
 
 /// 在 hc 终端（有 TTY）里前台启动：问身份、认领前再看一次终端（已带有效认领就不认领），
-/// 启动前打 label，agent 退出后摘掉。`pgid` 是 crew 所在的进程组。
+/// 启动前打 label，agent 退出后摘掉。`pgid` 是 crew 的 pid（也是它所在进程组的组号）。
 #[cfg(target_os = "linux")]
 fn claimed_calls(sb: &Sandbox, pgid: i32) -> Vec<Vec<String>> {
     vec![
@@ -930,14 +930,26 @@ fn claimed_calls(sb: &Sandbox, pgid: i32) -> Vec<Vec<String>> {
     ]
 }
 
-/// `run_tty` 起的 crew 留在测试进程的进程组里：它记进 `crew.pid` 的就是这个号。
+/// 像作业控制 shell 那样把 `crew <args>` 当作一个作业启动：放进自己的进程组（组长就是 crew），
+/// stdin / stdout 接 pty。返回输出和 crew 的 pid（它记进 `crew.pid` 的就是这个号）。
+/// `sb.run_tty` 不分组，crew 留在测试进程的组里，相当于在 `bash -c '…'`、包装脚本里启动。
 #[cfg(target_os = "linux")]
-fn test_pgid() -> i32 {
-    unsafe extern "C" {
-        fn getpgrp() -> i32;
-    }
-    // SAFETY: getpgrp 没有参数，总会成功。
-    unsafe { getpgrp() }
+fn run_job(sb: &Sandbox, args: &[&str]) -> (common::RunOutput, i32) {
+    use std::os::unix::process::CommandExt;
+    let (child, pty) = sb.spawn_tty(args, |cmd| {
+        cmd.process_group(0);
+    });
+    let pid = i32::try_from(child.id()).unwrap();
+    let reader = pty.drain();
+    let out = child.wait_with_output().expect("等 crew 结束");
+    drop(pty);
+    let stdout = reader.join().expect("读 pty");
+    let out = common::RunOutput {
+        code: out.status.code(),
+        stdout: String::from_utf8(stdout).expect("stdout 是 UTF-8"),
+        stderr: String::from_utf8(out.stderr).expect("stderr 是 UTF-8"),
+    };
+    (out, pid)
 }
 
 /// 有 TTY 的前台会话：stdin / stdout 接 pty，`t-self` 是一个没有 label 的 hc 终端。
@@ -1037,10 +1049,10 @@ fn windows_foreground_passes_exit_code() {
 fn unix_foreground_labeled_passes_exit_code() {
     let mut sb = tty_sandbox();
     sb.set_env("FAKE_AGENT_EXIT", "7");
-    let out = sb.run_tty(&["run", "fe-dev"]);
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
     out.assert_code(7);
     assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb, test_pgid()));
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb, pid));
 }
 
 /// label 必须在 agent 启动之前就打完：假 agent 一起步就把 hc 的调用日志复制成快照，
@@ -1051,16 +1063,13 @@ fn interactive_labels_own_terminal_before_starting_agent() {
     let mut sb = tty_sandbox();
     let snapshot_target = sb.hc_log().display().to_string();
     sb.set_env("FAKE_AGENT_SNAPSHOT", snapshot_target);
-    sb.run_tty(&["run", "fe-dev"]).assert_code(0);
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
+    out.assert_code(0);
     let snapshot =
         std::fs::read(agent_log(&sb).with_extension("log.snapshot")).expect("假 agent 应留下快照");
     assert_eq!(
         calls_of(&snapshot),
-        vec![
-            get_self_call(),
-            get_self_call(),
-            label_set_call(&sb, test_pgid())
-        ]
+        vec![get_self_call(), get_self_call(), label_set_call(&sb, pid)]
     );
 }
 
@@ -1083,6 +1092,28 @@ fn interactive_without_tty_does_not_claim_the_terminal() {
     assert_only_identity_lookups(&sb, 1);
 }
 
+/// 有 TTY，但 crew 不是自己进程组的组长（`bash -c 'crew run …; exec bash'`、包装脚本里启动，
+/// 没有作业控制）：hc 的 `foreground.pid` 是外层的组长，crew 被杀后它还在，`crew.pid` 会一直
+/// 对得上、残留永远算有效（评审 2026-12-01 judge-review-commander-groups G1）。所以不认领：
+/// 照常启动，stderr 说明原因，hc 只有身份查询、没有 `label`。
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_without_its_own_process_group_does_not_claim_the_terminal() {
+    let sb = tty_sandbox();
+    let out = sb.run_tty(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
+    assert!(
+        out.stderr.contains(
+            "crew: hc terminal t-self is not marked as staff fe-dev: this crew run is not its own job (started from bash -c, sh -c or a wrapper script), so crew could not tell later whether it still runs\n\
+             hint: type crew run fe-dev directly at an interactive shell prompt (or exec it from the wrapper) to have the terminal marked as staff fe-dev\n"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert_only_identity_lookups(&sb, 1);
+}
+
 /// 终端已经带 `crew.staff`（Commander 经 `crew run <commander>` 前台上岗后又前台启动别人）：
 /// 不覆盖、退出时也不摘，外层身份保持不变。
 #[cfg(target_os = "linux")]
@@ -1095,7 +1126,7 @@ fn interactive_leaves_an_already_labeled_terminal_alone() {
         &mut sb,
         serde_json::json!({"crew": "1", "crew.staff": "fe-dev", "crew.interactive": "1"}),
     );
-    let out = sb.run_tty(&["run", "fe-dev"]);
+    let (out, _) = run_job(&sb, &["run", "fe-dev"]);
     out.assert_code(0);
     assert!(
         out.stderr.contains(
@@ -1159,7 +1190,7 @@ fn stale_claim_does_not_make_the_shell_a_staff_session() {
 fn stale_claim_is_replaced_by_a_new_foreground_crew_run() {
     let mut sb = interactive_sandbox();
     stale_self_terminal(&mut sb);
-    let out = sb.run_tty(&["run", "fe-dev"]);
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
     out.assert_code(0);
     assert!(out.stderr.contains(STALE_NOTE), "{}", out.stderr);
     assert!(
@@ -1169,7 +1200,7 @@ fn stale_claim_is_replaced_by_a_new_foreground_crew_run() {
         "{}",
         out.stderr
     );
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb, test_pgid()));
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb, pid));
 }
 
 /// hc 打 label 失败不拦住这次会话：照常启动，stderr 给一行 hint。
@@ -1179,7 +1210,7 @@ fn interactive_hc_label_failure_still_starts_with_hint() {
     let mut sb = tty_sandbox();
     sb.set_env("FAKE_HC_EXIT", "1");
     sb.set_env("FAKE_HC_EXIT_ON", "label");
-    let out = sb.run_tty(&["run", "fe-dev"]);
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
     out.assert_code(0);
     assert!(agent_log(&sb).is_file(), "label 失败也要照常启动 agent");
     assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
@@ -1191,11 +1222,7 @@ fn interactive_hc_label_failure_still_starts_with_hint() {
     // 没打上就没有要摘的：只有身份查询、认领前的查看和那一次失败的 label。
     assert_eq!(
         hc_calls(&sb),
-        vec![
-            get_self_call(),
-            get_self_call(),
-            label_set_call(&sb, test_pgid())
-        ]
+        vec![get_self_call(), get_self_call(), label_set_call(&sb, pid)]
     );
 }
 
@@ -1206,7 +1233,7 @@ fn interactive_label_clear_failure_prints_manual_command() {
     let mut sb = tty_sandbox();
     sb.set_env("FAKE_HC_EXIT", "1");
     sb.set_env("FAKE_HC_EXIT_ON", "label-clear");
-    let out = sb.run_tty(&["run", "fe-dev"]);
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
     out.assert_code(0);
     assert!(
         out.stderr.contains(
@@ -1215,7 +1242,7 @@ fn interactive_label_clear_failure_prints_manual_command() {
         "{}",
         out.stderr
     );
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb, test_pgid()));
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb, pid));
 }
 
 /// 不在 hc 终端里（没有 HC_TERMINAL_ID）：不碰 hc，照常前台启动。

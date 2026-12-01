@@ -110,15 +110,16 @@ impl Drop for Dispositions {
     }
 }
 
-/// agent 起来之前收到的 SIGTERM / SIGHUP（打 label 的那段时间）：取走它，调用方据此不再启动 agent，
-/// 摘掉 label 后以这个信号结束。
-/// 自己的进程组号：hc 的 `foreground.pid` 是前台进程组的组长，前台 `crew run` 把它记进
-/// `crew.pid`。shell 直接起 crew 时就是 crew 的 pid；脚本包一层时是脚本的 pid。
-pub(super) fn process_group() -> i32 {
-    // SAFETY: getpgrp 没有参数，总会成功。
-    unsafe { getpgrp() }
+/// crew 是不是自己进程组的组长（被作业控制 shell 当作一个作业直接启动）。hc 的 `foreground.pid`
+/// 是前台进程组的组长：只有这时它在 crew 死后会变，认领才能被读的一方核对（[`crate::hc::Claim`]）。
+/// `bash -c '…'`、包装脚本里的 crew 和外层同组，外层在 crew 被杀后仍是组长，残留会一直被认成有效。
+pub(super) fn leads_own_group() -> bool {
+    // SAFETY: getpgrp、getpid 没有参数，总会成功。
+    unsafe { getpgrp() == getpid() }
 }
 
+/// agent 起来之前收到的 SIGTERM / SIGHUP（打 label 的那段时间）：取走它，调用方据此不再启动 agent，
+/// 摘掉 label 后以这个信号结束。
 pub(super) fn take_pending() -> Option<i32> {
     match PENDING.swap(0, Ordering::SeqCst) {
         0 => None,

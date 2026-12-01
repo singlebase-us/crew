@@ -130,6 +130,9 @@ pub struct Environment {
     /// stdin 和 stdout 都是终端。前台交互只在这时认领 hc 终端：agent 的 bash 工具、管道里误跑的
     /// 前台 `crew run` 没有终端，被工具超时杀掉后会把员工身份留在调用者的终端上。
     pub stdio_tty: bool,
+    /// 前台认领要记进 `crew.pid` 的值（[`hc::Claim`]）；`None` 表示读的一方没法核对（unix 上 crew
+    /// 不是自己进程组的组长：`bash -c '…'`、包装脚本里启动），这时不认领。
+    pub claim_pid: Option<u32>,
 }
 
 impl Environment {
@@ -166,6 +169,7 @@ impl Environment {
                 use std::io::IsTerminal;
                 std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
             },
+            claim_pid: super::exec::claim_pid(),
         })
     }
 }
@@ -674,16 +678,20 @@ pub fn plan(
             ));
             None
         }
+        Some(address) if env.claim_pid.is_none() => {
+            warnings.push(format!(
+                "crew: hc terminal {address} is not marked as staff {staff}: this crew run is not its own job (started from bash -c, sh -c or a wrapper script), so crew could not tell later whether it still runs\n\
+                 hint: type crew run {staff} directly at an interactive shell prompt (or exec it from the wrapper) to have the terminal marked as staff {staff}"
+            ));
+            None
+        }
         other => other,
     };
-    let terminal = terminal.map(|address| {
+    let terminal = terminal.zip(env.claim_pid).map(|(address, pid)| {
         let mut labels = labels.clone();
         labels.push((INTERACTIVE_LABEL.to_owned(), "1".to_owned()));
         // 读的一方拿它核对认领的 crew run 还在不在前台（`hc::Claim`）。
-        labels.push((
-            hc::PID_LABEL.to_owned(),
-            super::exec::claim_pid().to_string(),
-        ));
+        labels.push((hc::PID_LABEL.to_owned(), pid.to_string()));
         TerminalClaim { address, labels }
     });
     let dispatch = (!interactive).then(|| Dispatch {

@@ -314,13 +314,14 @@ fn start_failed(cwd: &Path, program: &str, err: &std::io::Error) -> Error {
 #[cfg(unix)]
 mod job;
 
-/// 前台认领记进 `crew.pid` 的值（[`hc::Claim`]）：hc 的 `foreground.pid` 在 unix 上是前台进程组的
-/// 组长，所以记进程组号；原生 Windows 上是 shell 的直接子进程，就是 crew 自己。
-pub(super) fn claim_pid() -> i64 {
+/// 前台认领记进 `crew.pid` 的值（[`hc::Claim`]）：crew 自己的 pid。hc 的 `foreground.pid` 在 unix
+/// 上是前台进程组的组长，所以只有 crew 自己是组长时才给值（[`job::leads_own_group`]），否则 `None`、
+/// 不认领；原生 Windows 上它是 shell 的直接子进程，就是 crew 自己。
+pub(super) fn claim_pid() -> Option<u32> {
     #[cfg(unix)]
-    return i64::from(job::process_group());
+    return job::leads_own_group().then(std::process::id);
     #[cfg(not(unix))]
-    return i64::from(std::process::id());
+    return Some(std::process::id());
 }
 
 #[cfg(test)]
