@@ -272,6 +272,17 @@ export interface OpenedShell {
   cwd: string;
 }
 
+/**
+ * `GET /api/terminals/<addr>/cwd`（PLAN §4.26 WK4-cwd）：终端此刻的目录。
+ * `source` 说这个目录是哪来的：`foreground` 是前台进程的实时目录（`hc get` 的 `foreground.cwd`，随 `cd` 变），
+ * `launch` 是回退到启动目录（`hc ls` 的 `cwd`）。
+ */
+export interface TerminalCwd {
+  address: string;
+  cwd: string;
+  source: "foreground" | "launch";
+}
+
 /** `POST /api/terminals/<addr>/kill`：结束时回显被结束的地址（PLAN §4.23 第 16 项）。 */
 export interface Ended {
   address: string;

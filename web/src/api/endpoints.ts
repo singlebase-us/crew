@@ -25,6 +25,7 @@ import type {
   SavedDoc,
   StaffDetail,
   StaffSummary,
+  TerminalCwd,
   TerminalScreen,
 } from "./types";
 
@@ -131,6 +132,14 @@ export const api = {
      */
     screen(address: string, signal?: AbortSignal): Promise<Reply<TerminalScreen>> {
       return request<TerminalScreen>(`/api/terminals/${address}/screen`, get(signal));
+    },
+    /**
+     * 终端此刻的目录（PLAN §4.26 WK4-cwd）：`/api/instances` 的 `cwd` 只是启动目录，这里读前台进程的
+     * 实时目录（随 `cd` 变）。只认左栏列得出的地址，别的 409、未知 404。调用方按需取（开新 shell 前一次、
+     * 标题栏跟着焦点和轮询），取失败退回启动目录、不报错。
+     */
+    cwd(address: string, signal?: AbortSignal): Promise<Reply<TerminalCwd>> {
+      return request<TerminalCwd>(`/api/terminals/${address}/cwd`, get(signal));
     },
     /**
      * 结束这个终端（PLAN §4.23 第 16 项）：只认左栏列得出的地址，组头的上级终端会连带结束

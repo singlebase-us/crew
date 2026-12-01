@@ -34,6 +34,8 @@ import {
   withOpenedShells,
 } from "./shell/shells";
 import { useConfirm } from "./shell/Dialog";
+import { cwdFor } from "./shell/liveCwd";
+import { useLiveCwd } from "./shell/useLiveCwd";
 import { isMac } from "./shell/platform";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
@@ -190,6 +192,13 @@ export function App() {
   const workspace = useWorkspace(meta.data?.project.root ?? (meta.error !== null ? null : undefined));
   const ws = workspace.ws;
   const current = focused(ws)?.leaf.content ?? null;
+  // 标题栏的目录和新 shell 的起点目录用终端「此刻」的目录（看板 #275）：焦点换了立刻读，其余终端慢轮询，
+  // 开新 shell 前再读一次。读不到就退回 `/api/instances` 里的启动目录（`cwdFor` 的兜底）。
+  const openTerminals = useMemo(
+    () => contents(ws).flatMap((content) => (content.kind === "term" ? [content.address] : [])),
+    [ws],
+  );
+  const liveCwd = useLiveCwd(openTerminals, current !== null && current.kind === "term" ? current.address : null);
   // 员工页是哪个员工，以工作区里的员工内容为准（架构评审 W3），不看地址栏。
   const staffName = staffIn(ws)?.name ?? null;
   // 左栏高亮、j / k 的起点：聚焦的是员工页时，就是它的员工。
@@ -410,12 +419,20 @@ export function App() {
   const openShell = (where: OpenIntent["where"], from: Content | null = current) => {
     if (openingShell.current) return;
     openingShell.current = true;
-    api.terminal
-      .open(startDir(from, instances))
+    // 起点目录取那个终端「此刻」的目录（看板 #275）：用户可能刚在里面 `cd` 过，`/api/instances` 的 `cwd`
+    // 只是启动目录。读不到就用启动目录（`null` 时服务端用项目根）。
+    const launch = startDir(from, instances);
+    const source = from !== null && from.kind === "term" ? from.address : null;
+    const startDirNow =
+      source === null ? Promise.resolve(launch) : liveCwd.read(source).then((live) => live ?? launch);
+    startDirNow
+      .then((cwd) => api.terminal.open(cwd))
       .then(
         (reply) => {
           const shell = reply.data;
           setOpenedShells((prev) => (prev.some((entry) => entry.address === shell.address) ? prev : [...prev, shell]));
+          // 回复里带着起点目录，直接记下来：新格子不用再问一次 `/cwd`（看板 #275）。
+          liveCwd.remember(shell.address, shell.cwd);
           workspace.open({ content: { kind: "term", address: shell.address, name: shell.name }, where });
           // 左栏「Shell」一组也立刻列出它，不等下一次 3 秒轮询。
           refreshInstances();
@@ -500,11 +517,15 @@ export function App() {
     return {
       name: terminalLabel(address) ?? address,
       hint: address,
-      cwd:
+      // 目录用终端此刻的目录（看板 #275）：读到了显示读到的，没读到（还没读 / 读失败）退回启动目录。
+      cwd: cwdFor(
+        liveCwd.dirs,
+        address,
         terminal?.cwd ??
-        openedShells.find((entry) => entry.address === address)?.cwd ??
-        instances?.shells?.find((entry) => entry.address === address)?.cwd ??
-        null,
+          openedShells.find((entry) => entry.address === address)?.cwd ??
+          instances?.shells?.find((entry) => entry.address === address)?.cwd ??
+          null,
+      ),
       status: icon === null ? null : { glyph: icon.glyph, cls: icon.cls, label: t(icon.label) },
       // 网页新开的 shell：名字前加「shell」标签，关闭按钮是电源图标（关闭 = 结束这个 shell）。
       shell: shells.has(address),
