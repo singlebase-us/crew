@@ -5,6 +5,10 @@
 //
 // 捕获阶段挂在 window 上：比 xterm 的文本框早，拦下后它收不到；`preventDefault` 让 WebView
 // （WebView2 / WebKitGTK / Chromium）不做整页缩放。冒泡阶段给应用快捷键，编辑器、弹层先处理。
+//
+// 捕获阶段的命令一律吞掉，不看 `run` 的返回值：`captureCommand` 只返回应用自己占用的组合键（缩放、
+// Ctrl+Shift+W、Ctrl+Tab、Ctrl+Shift+T），处理得了处理不了都不该漏给终端——漏了 `Ctrl+Tab` 会作为
+// 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。
 
 import { useEffect, useRef } from "react";
 import {
@@ -13,6 +17,7 @@ import {
   type Command,
   type KeyContext,
   prevents,
+  captureAction,
   wheelZoom,
   wheelZooms,
 } from "./bindings";
@@ -56,8 +61,8 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       paneActive: latest.current.paneActive,
     });
     const onCapture = (event: KeyboardEvent) => {
-      const command = captureCommand(event, context(event));
-      if (command === null || !latest.current.run(command)) return;
+      const swallow = captureAction(captureCommand(event, context(event)), (command) => latest.current.run(command));
+      if (!swallow) return;
       event.preventDefault();
       event.stopPropagation();
     };

@@ -86,7 +86,7 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   // 重新拉取磁盘正文，覆盖缓冲区并重建编辑器（未保存的编辑与撤销栈一起丢掉）。
 
   const dirty = doc !== null && buf !== doc.text;
-  useDirty(`document:${kind}:${staff}`, title, dirty);
+  useDirty(`document:${kind}:${staff}`, title, dirty, staff);
 
   const fetchLatest = useCallback(async (): Promise<{ doc: Doc; etag: string | null }> => {
     const reply = await api.docs.profile(staff);

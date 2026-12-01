@@ -9,9 +9,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readCookie } from "../../i18n/core";
 import { cookieName as nameFor, deserialize, serialize } from "../model/serialize.ts";
 import {
+  activate,
   close,
+  closeSheet,
   closeTerminals,
-  dropInactivePages,
+  cycle,
   EMPTY_WORKSPACE,
   focusPane,
   type LiveTerminal,
@@ -34,6 +36,12 @@ export interface WorkspaceApi {
   open(intent: OpenIntent): void;
   focus(leafId: string): void;
   close(leafId: string): void;
+  /** 关掉整个标签页（标签上的 ×）：里面的内容由 `removedContents` → `dispose` 结束。 */
+  closeSheet(sheetId: string): void;
+  /** 点标签：它成为当前标签页。 */
+  activate(sheetId: string): void;
+  /** `Ctrl+Tab` / `Ctrl+Shift+Tab`。 */
+  cycle(step: 1 | -1): void;
   closeTerminals(addresses: readonly string[]): void;
   /** 拖分隔条：`done` 为假时只改内存，为真（松手）时才写 cookie。 */
   setRatio(sheetId: string, path: SplitPath, ratio: number, min: number, done: boolean): void;
@@ -76,8 +84,11 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
     for (const gone of removedContents(before, ws)) paneDispose(gone);
   }, [ws]);
 
-  const openIntent = useCallback((intent: OpenIntent) => setWs((prev) => dropInactivePages(open(prev, intent))), []);
-  const focus = useCallback((leafId: string) => setWs((prev) => dropInactivePages(focusPane(prev, leafId))), []);
+  const openIntent = useCallback((intent: OpenIntent) => setWs((prev) => open(prev, intent)), []);
+  const focus = useCallback((leafId: string) => setWs((prev) => focusPane(prev, leafId)), []);
+  const closeSheetById = useCallback((sheetId: string) => setWs((prev) => closeSheet(prev, sheetId)), []);
+  const activateSheet = useCallback((sheetId: string) => setWs((prev) => activate(prev, sheetId)), []);
+  const cycleSheet = useCallback((step: 1 | -1) => setWs((prev) => cycle(prev, step)), []);
   const closeLeaf = useCallback((leafId: string) => setWs((prev) => close(prev, leafId)), []);
   const closeTerms = useCallback((addresses: readonly string[]) => setWs((prev) => closeTerminals(prev, addresses)), []);
   const setRatio = useCallback((sheetId: string, path: SplitPath, ratio: number, min: number, done: boolean) => {
@@ -102,10 +113,13 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       open: openIntent,
       focus,
       close: closeLeaf,
+      closeSheet: closeSheetById,
+      activate: activateSheet,
+      cycle: cycleSheet,
       closeTerminals: closeTerms,
       setRatio,
       rebind: rebindLive,
     }),
-    [ws, ready, restored, openIntent, focus, closeLeaf, closeTerms, setRatio, rebindLive],
+    [ws, ready, restored, openIntent, focus, closeLeaf, closeSheetById, activateSheet, cycleSheet, closeTerms, setRatio, rebindLive],
   );
 }

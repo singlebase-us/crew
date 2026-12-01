@@ -1,6 +1,6 @@
-# 工作区（分屏）
+# 工作区（标签页 + 分屏）
 
-主区是一个工作区（PLAN §4.26，DESIGN 第 28 条）：分屏标签页里的每个格子放一个终端或协作图，每格上方有一条标题栏；员工页、设置是整页（WK2 还没有标签栏，离开就关）。工作区为准，地址栏是聚焦内容的镜像；布局存 cookie `crew-ws-<项目根的 FNV-1a>`，刷新后还原。
+主区是一个工作区（PLAN §4.26，DESIGN 第 28 条）：分屏标签页里的每个格子放一个终端或协作图，每格上方有一条标题栏；员工页、设置是整页标签页（WK3 起常驻）。标签栏在主区顶栏里（`.sheet-tabs` + 滚动区外的 `#new-tab`），员工搜索框 `#search` 与设置 / 协作图 / lint / 帮助四个图标在左栏底部。工作区为准，地址栏是聚焦内容的镜像；布局存 cookie `crew-ws-<项目根的 FNV-1a>`，刷新后还原。
 
 ## Sub-features
 
@@ -12,6 +12,12 @@
 - `ws-end` 标题栏右键「退出」：同一帧移除这一格，`hc.log` 有 `kill <地址> --json`，没有确认框、没有 toast。
 - `ws-divider` 分隔条 `.pane-divider[data-dir="r"|"c"]`（`role="separator"`、`aria-valuenow` 百分比）：拖动改比例，松手写 cookie；双击回一半；方向键、Home / End / Enter 见 `PLAN §4.26`。
 - `ws-park` 去员工页 / 设置：分屏标签页 `hidden`，里面的终端停放（`.term-stage[data-state="idle"]`，`hc.log` 里那条连接 `close`）；回来重新 `live`。
+- `ws-tabs` 顶栏的标签栏 `.sheet-tabs`（视觉稿 2026-12-01：26px 高、贴顶栏下沿，顶栏 40px）：每个标签页是 `.sheet-tab[data-sheet][data-active][data-dirty]`（选中的带 `on`，下沿 2px 强调色），里面是 `.sheet-tab-glyph`（`❯` 终端 / `❏` 员工页 / `◇` 协作图 / `⚙` 设置）、`button.sheet-tab-name`（名字：员工页 title 加员工名、终端用左栏的叫法、协作图 / 设置是界面文案）和 `button.sheet-tab-close`（槽位里是 `×`；有未保存修改时是 `.sheet-tab-dot` 圆点，悬停 / 选中让位给 `×`），末尾（滚动区外）是 `#new-tab`（＋）。点名字切标签页，点槽位关标签页。
+- `ws-tab-keys` Ctrl+Tab / Ctrl+Shift+Tab 按标签栏顺序切、到头绕回；这两个组合键在任何平台都用 Ctrl（macOS 上 Cmd+Tab 归系统），捕获阶段一律吞掉——只有一个标签页时也不漏给终端（漏下去会变成 `0x09`，等于替用户按了 Tab）；Ctrl+Shift+T 与 ＋ 现在只弹一句「新开 shell 随 WK4 来」（`.toast`，`#new-tab` 的 `aria-label` 是「新建标签页（新 shell）」）；Ctrl+T、单按 Tab 照旧发给终端里的程序。
+- `ws-tab-unsaved` 员工标签页改了不保存 → 切到别的标签页再切回，内容还在、没有确认框（员工页常驻）；只有在员工标签页里换员工、或者关掉员工标签页时才问。
+- `ws-open-tab` 左栏行右键「新标签页打开」（`#ctx-menu [data-id="open-tab"]`）新开一个标签页放这个终端；已经在工作区里的终端只切过去。
+- `ws-open-mark` 已经在工作区里的终端，左栏行上有 `data-open="1"` 与小圆点 `.open-mark`，行的 `title` 末尾是「已打开」。
+- `ws-icons` 设置、协作图、lint、帮助四个 26px 图标常驻左栏底部（`.aside-foot .aside-acts`，`#settings` / `#flow-link` / `#lint-badge` / `#help` 全页各一个）；左栏收起时跟着收起，顶栏只剩展开按钮、`crew`、标签、招聘。lint 槽位三态同宽：`▲ N` / `✓` / `▲ ?`。
 - `ws-restore` 刷新后布局、比例、焦点都还原；cookie 里的地址不在了但同名终端在（`crew revive` 接回）→ 换成新地址；都对不上 → 格子显示「这个终端已经不在了」+「关闭面板」，不握手。
 
 ## Driving it with crew-verify
@@ -22,10 +28,19 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 - `ws-close` → `web click --selector '.split-pane[data-pane="p3"] button[data-closes]'`；Ctrl+Shift+W：先点一格的 `.term-host` 再 `web press --key Control+Shift+KeyW`；`tr '\0' '\n' < hc.log | grep -c '^kill$'` 不变。
 - `ws-divider` → `web drag --from '.pane-divider[data-dir="r"]' --to '<另一格的 .term-host>' --pos 280,300`，之后 `aria-valuenow` 变了、cookie `crew-ws-*` 里根节点的 `r` 跟着变；`web open --url "$URL"` 刷新后 `aria-valuenow` 不变。
 - `ws-restore` → 用 `web eval` 写一个 cookie（`{"v":1,"active":"s1","mru":["s1"],"sheets":[{"id":"s1","f":"p2","n":{"d":"r","r":0.5,"a":{"id":"p2","c":"t","addr":"t99x","name":"alice-crew-rs"},"b":{"id":"p3","c":"t","addr":"t98y","name":"ghost"}}}]}`，名字 `crew-ws-` + 项目根的 FNV-1a）再刷新：`p2` 变成 `term:t14m` 且 `live`，`p3` 有 `.term-notice.gone`，`hc.log` 里没有 `t98y`。
+- `ws-tabs` → 点 `#staff .row[data-name="alice"]`（员工页标签页）→ 点 `#instances .row[data-address="t14m"] .inst-open`（终端标签页）→ `web eval --js 'Array.from(document.querySelectorAll(".sheet-tab")).map(t=>[t.dataset.sheet, t.dataset.active, t.querySelector(".sheet-tab-name").textContent])'` 得两行，选中那行的 `data-active` 是 `"1"`、名字分别是 `验证样例员工`（title + 员工名）和 `alice-crew-rs`；点第一个 `.sheet-tab-name` 回到员工页（`.sheet.page[data-sheet]` 不再 `hidden`）。
+- `ws-tab-keys` → 先确认「只有一个标签页时也不漏」：只开一个终端标签页、点一下 `.term-host`（焦点落到 `.xterm-helper-textarea`），数 `hc.log` 里 `input ` 的行数，`web press --key 'Control+Tab'` 与 `'Control+Shift+Tab'` 各按一次后行数不变；再按一次裸 `Tab`，新增一行 `input 09`（说明 Tab 本身照常发给程序）。假 hc 只在这场 attach 结束时才写 `input` 行，所以要在关掉标签页之后再读日志。开两个以上标签页后 `web press --key Control+Tab`（Playwright 的 `Control+Tab` 会被浏览器抢，实测用 `web eval` 派发 `keydown` 或直接 `web press --key 'Control+Tab'` 看 `document.activeElement` 也行；最稳的是 `web press --key 'Control+Shift+KeyT'` 看 `.toast` 文本是「新开 shell 随 WK4 来…」）；`web press --key 'Control+KeyT'` 之后终端里出现 `input 14`（Ctrl+T = 0x14，照常发给程序；`0x17` 是 Ctrl+W）。
+- `ws-tab-unsaved` → 进员工页、在档案编辑器里输入一个字（`web press` 逐键），再点终端标签页、点回员工标签页：编辑器里的字还在、`document.querySelectorAll('dialog[open]').length` 是 0。
+- `ws-open-tab` → `web rightclick --selector '#instances .row[data-address="t15a"]'` → `web click --selector '#ctx-menu [data-id="open-tab"]'` → `.sheet-tab` 数量加一、新标签页里是 bob 的终端；再对同一行做一次，标签页数量不变（只切过去）。
+- `ws-open-mark` → `web eval --js 'document.querySelector("#instances .row[data-address=\"t15a\"]").dataset.open'` 是 `"1"`，`.open-mark` 存在；关掉那个标签页后变成 `undefined`。
+- `ws-icons` → `web eval --js 'document.querySelectorAll("#settings").length'` 是 1，父元素是 `.aside-foot .aside-acts`；点 `#aside-toggle` 收起左栏后 `#settings` 不可见（`aside[hidden]`），顶栏里没有它——再展开就回来。
 - 8 格同时恢复时量 `performance.getEntriesByType("resource")` 里 `/api/instances` 的最长 `duration`（WB3 的判据：超过 500 ms 才做）。
 
 ## Gotchas
 
 - `web open` 会整页刷新，布局从 cookie 还原；要从空工作区开始，先 `web eval` 清掉 `crew-ws-*` cookie 再刷新（旧页面在卸载前可能又写一次，清完立刻刷新）。
 - 点一格里的按钮也会先聚焦这一格（`pointerdown` 捕获），所以点「×」关掉的格子就是聚焦格，焦点随后交给补位的那一格。
-- WK2 没有标签栏：员工页、设置离开就关，Ctrl+Tab 等随 WK3。
+- 标签页是「整页 / 分屏」两类：员工页与设置各最多一个，切走不关；上 WK2 的 `dropInactivePages`（离开即关）已经删掉。
+- 关标签页的确认（里面有 shell 格时先问）随 WK4；现在只有员工页的未保存检查会拦住关闭。
+- `.tabs`（员工页里的档案 / 记忆 / 日志 / 高级）和顶栏的标签栏 `.sheet-tabs` 不是一回事，selector 别写错；标签右端槽位永远是 `button.sheet-tab-close`（圆点与 `×` 是它里面的两个 span）。
+- `ws-mock` 视觉稿对照（2026-12-01 稿子 `/home/p3g4s/crew-rs-runs/wk3-visual/`）：`web size --size 1280x800` → `header` 高 40、`.aside-head` 高 40 且两者 `bottom` 相等；`.sheet-tab` 高 26、选中那条的 `getComputedStyle(el, "::after").height` 是 `2px` 且颜色等于 `--accent`；`#new-tab` 是 26×26 且在 `.sheet-tabs` 之外；左栏底部 `.icon-btn` 26×26、`#search` 高 30；标签多于可视宽度时 `.sheet-tabs[data-over="1"]`、`mask-image` 非 `none`。再 `web size --size 760x640` 看同样几项不变（标签横向滚动、不换行）；`web click --selector '#aside-toggle'` 后 `header` 里没有 `#settings`（图标行跟着左栏一起收起），只有 `#aside-toggle`、`.brand`、标签、`#hire`。

@@ -10,8 +10,8 @@
 //
 // 这个文件不引 React（登记用的 hook 在 `useDirty.ts`），好让 `make web-test` 直接跑它的单测。
 
-/** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」）。 */
-const entries = new Map<string, string>();
+/** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」）与所属员工。 */
+const entries = new Map<string, { label: string; owner: string }>();
 
 /** 真正弹框的函数，由 `DiscardConfirmHost` 挂载时登记；返回 `true` = 放弃修改。 */
 export type DiscardAsker = (labels: string[]) => Promise<boolean>;
@@ -25,18 +25,54 @@ export function setDiscardAsker(next: DiscardAsker | null): void {
   asker = next;
 }
 
-/** 登记一个有未保存修改的编辑器；同一个 key 重复登记以最后一次为准。组件里用 `useDirty`。 */
-export function markDirty(key: string, label: string): void {
-  entries.set(key, label);
+/**
+ * 登记一个有未保存修改的编辑器；同一个 key 重复登记以最后一次为准。组件里用 `useDirty`。
+ *
+ * `owner` 是这份修改属于哪个员工：标签页上的圆点靠它认人，不靠 key 的拼写（key 里带员工名只是
+ * 顺带，`memory:<员工>:<条目>` 的最后一段就不是员工名）。没有所属员工的编辑器传空串。
+ */
+export function markDirty(key: string, label: string, owner: string): void {
+  const previous = entries.get(key);
+  if (previous !== undefined && previous.label === label && previous.owner === owner) return;
+  entries.set(key, { label, owner });
+  announce();
 }
 
 export function clearDirty(key: string): void {
-  entries.delete(key);
+  if (!entries.delete(key)) return;
+  announce();
 }
 
 /** 当前有未保存修改的那些名字。 */
 export function dirtyLabels(): string[] {
-  return [...entries.values()];
+  return [...entries.values()].map((entry) => entry.label);
+}
+
+/** 当前有未保存修改的员工（去重；没有所属员工的空串不出现）。 */
+export function dirtyOwners(): string[] {
+  const owners = new Set<string>();
+  for (const entry of entries.values()) if (entry.owner !== "") owners.add(entry.owner);
+  return [...owners];
+}
+
+/** 当前有未保存修改的那些 key（标签页靠它判断自己那一页有没有圆点）。 */
+export function dirtyKeys(): string[] {
+  return [...entries.keys()];
+}
+
+/** 登记 / 注销时通知订阅者：标签栏在顶栏里，编辑发生在页面里，靠这条线把「有未保存修改」传上去。 */
+type Listener = () => void;
+const listeners = new Set<Listener>();
+
+export function subscribeDirty(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function announce(): void {
+  for (const listener of listeners) listener();
 }
 
 /** 有未保存修改吗。 */

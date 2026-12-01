@@ -18,13 +18,15 @@ export interface RowTarget {
 export interface RowActions {
   openProfile: (staff: string) => void;
   end: (address: string) => void;
+  /** 在分屏标签页里新开一个标签页打开这个终端（PLAN §4.26「左栏」）；不给就没有这一项。 */
+  openTab?: (address: string) => void;
   /** 向右 / 向下分屏打开这个终端（PLAN §4.26「左栏」）；不给就没有这两项（协作图的节点）。 */
   split?: (address: string, where: "right" | "down") => void;
 }
 
 /**
- * 「打开档案」（认得出员工时）、「向右分屏打开」「向下分屏打开」（有在线地址且给了 `split` 时）、「退出」
- * （有在线地址时）；都没有就是空数组，不弹菜单。
+ * 「打开档案」（认得出员工时）、「新标签页打开」（有在线地址且给了 `openTab` 时）、「向右分屏打开」
+ * 「向下分屏打开」（有在线地址且给了 `split` 时）、「退出」（有在线地址时）；都没有就是空数组，不弹菜单。
  */
 export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[] {
   const items: MenuItem[] = [];
@@ -33,6 +35,10 @@ export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[]
     items.push({ id: "profile", label: "Open profile", onSelect: () => actions.openProfile(staff) });
   }
   const address = target.address;
+  const openTab = actions.openTab;
+  if (address !== null && openTab !== undefined) {
+    items.push({ id: "open-tab", label: "Open in a new tab", onSelect: () => openTab(address) });
+  }
   const split = actions.split;
   if (address !== null && split !== undefined) {
     items.push({ id: "split-right", label: "Open to the right", onSelect: () => split(address, "right") });

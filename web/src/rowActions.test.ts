@@ -104,3 +104,32 @@ test("row_menu_items_offer_splits_before_stop_when_the_sidebar_asks", () => {
     ["profile"],
   );
 });
+
+test("row_menu_items_put_the_new_tab_before_the_splits_when_the_sidebar_asks", () => {
+  const calls = recorder();
+  const items = rowMenuItems(
+    { staff: "alice", address: "t14m" },
+    {
+      ...calls.actions,
+      openTab: (address) => calls.ids.push(`tab:${address}`),
+      split: (address, where) => calls.ids.push(`${where}:${address}`),
+    },
+  );
+  assert.deepEqual(
+    items.map((item) => [item.id, item.label]),
+    [
+      ["profile", "Open profile"],
+      ["open-tab", "Open in a new tab"],
+      ["split-right", "Open to the right"],
+      ["split-down", "Open below"],
+      ["stop", "End terminal"],
+    ],
+  );
+  items[1]?.onSelect();
+  assert.deepEqual(calls.ids, ["tab:t14m"]);
+  // 没有在线地址时没有「新标签页打开」。
+  assert.deepEqual(
+    rowMenuItems({ staff: null, address: null }, { ...calls.actions, openTab: () => {} }).map((item) => item.id),
+    [],
+  );
+});

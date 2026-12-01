@@ -24,6 +24,10 @@ export interface AsideProps {
   onTerminal: (address: string) => void;
   /** 右键「向右 / 向下分屏打开」。 */
   onSplit: (address: string, where: "right" | "down") => void;
+  /** 右键「新标签页打开」。 */
+  onOpenTab: (address: string) => void;
+  /** 工作区里已经打开的终端（内容键 `term:<地址>`）：行上打「已打开」标记。 */
+  openKeys: ReadonlySet<string>;
   /** 右键「打开档案」：选中这个员工。 */
   onOpenProfile: (name: string) => void;
   /** 右键「编辑档案」：选中并切到档案标签。 */
@@ -55,6 +59,8 @@ export function Aside({
   lint,
   onTerminal,
   onSplit,
+  onOpenTab,
+  openKeys,
   onOpenProfile,
   onEdit,
   onDelete,
@@ -77,6 +83,8 @@ export function Aside({
         selected={selected}
         onTerminal={onTerminal}
         onSplit={onSplit}
+        onOpenTab={onOpenTab}
+        openKeys={openKeys}
         onOpenProfile={onOpenProfile}
         onMenu={setMenu}
         order={instOrder}

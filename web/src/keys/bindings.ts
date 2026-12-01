@@ -2,7 +2,8 @@
 //
 // 分两个阶段，和改之前各处监听的阶段一致：
 // - 捕获阶段（`captureCommand`）：要从终端手里抢下来的组合键，比 xterm 的文本框早，拦下后它收不到。
-//   现在只有缩放（Ctrl/Cmd + = - 0），工作区的 Ctrl+Shift+T 等以后也放这里。
+//   缩放（Ctrl/Cmd + = - 0）、Ctrl+Shift+W（关闭聚焦格子）、Ctrl+Tab / Ctrl+Shift+Tab（换标签页）、
+//   Ctrl+Shift+T（新标签页 + 新 shell）。
 // - 冒泡阶段（`bubbleCommands`）：应用的快捷键（保存、`/` `?` `j` `k`、Esc），编辑器、弹层、右键菜单
 //   先处理过的（`defaultPrevented`）不抢。
 //
@@ -29,7 +30,11 @@ export type Command =
   /** 没被别处处理的 Esc：交给当前内容（协作图退出铺满）。 */
   | { kind: "escape" }
   /** Ctrl+Shift+W（Cmd+Shift+W）：关闭聚焦的格子（查看格只断开，PLAN §4.26）。 */
-  | { kind: "close-pane" };
+  | { kind: "close-pane" }
+  /** Ctrl+Shift+T（Cmd+Shift+T）：新标签页 + 新 shell（PLAN §4.26 快捷键表；shell 由 WB1 提供）。 */
+  | { kind: "new-tab" }
+  /** Ctrl+Tab / Ctrl+Shift+Tab：下一个 / 上一个标签页。 */
+  | { kind: "cycle-tab"; step: 1 | -1 };
 
 /** 判断要用的键盘事件字段（`KeyboardEvent` 天然满足）。 */
 export interface KeyLike {
@@ -75,12 +80,33 @@ export function zoomAction(event: Omit<KeyLike, "defaultPrevented" | "shiftKey">
  */
 export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null {
   const mod = ctx.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (ctx.paneActive && mod && event.shiftKey && !event.altKey && (event.code === "KeyW" || event.key.toLowerCase() === "w")) {
+  if (!ctx.dialogOpen && ctx.paneActive && mod && event.shiftKey && !event.altKey && (event.code === "KeyW" || event.key.toLowerCase() === "w")) {
     return { kind: "close-pane" };
+  }
+  // 标签页的两个组合键也是在捕获阶段拦下、不发给终端（§4.26「快捷键」）。弹层开着时让给弹层：
+  // 弹层里 Ctrl+Tab 不该悄悄换掉下面的标签页。
+  if (!ctx.dialogOpen && !event.altKey) {
+    // `Ctrl+Tab` 两个平台都是 Ctrl（表上写「同」）：macOS 上 `Cmd+Tab` 被系统的应用切换器拿走，
+    // 网页根本收不到，所以这里不能跟 `mod` 走。`Ctrl+Shift+T` 在 macOS 上是 `Cmd+Shift+T`，用 `mod`。
+    const ctrl = event.ctrlKey && !event.metaKey;
+    if (ctx.paneActive && ctrl && event.key === "Tab") return { kind: "cycle-tab", step: event.shiftKey ? -1 : 1 };
+    // 新建标签页不看 `paneActive`：工作区空着时按它也不该让浏览器「重新打开刚关的标签页」（§4.26）。
+    if (mod && event.shiftKey && (event.code === "KeyT" || event.key.toLowerCase() === "t")) return { kind: "new-tab" };
   }
   if (!ctx.zoomActive) return null;
   const action = zoomAction(event, ctx.mac);
   return action === null ? null : { kind: "zoom", action };
+}
+
+/**
+ * 捕获阶段处理一条命令：执行它，再决定吞不吞——看的是「这是不是应用占用的组合键」，不是执行结果。
+ * `captureCommand` 只会返回应用自己占用的键，所以处理不了也不能漏给终端：漏了 `Ctrl+Tab` 没有可切的
+ * 标签页时，`Tab` 会作为 0x09 发给 shell 触发补全（评审 I2 就是这么漏的）。
+ */
+export function captureAction(command: Command | null, run: (command: Command) => boolean): boolean {
+  if (command === null) return false;
+  run(command);
+  return true;
 }
 
 /** 冒泡阶段的命令，按顺序执行；可能有两条（搜索框里的 Esc 同时也是 `escape`）。 */
@@ -116,7 +142,14 @@ export function bubbleCommands(event: KeyLike, ctx: KeyContext): Command[] {
  * 刚聚焦的搜索框；保存不拦的话浏览器会弹「另存为」。
  */
 export function prevents(command: Command): boolean {
-  return command.kind === "save" || command.kind === "focus-search" || command.kind === "zoom" || command.kind === "close-pane";
+  return (
+    command.kind === "save" ||
+    command.kind === "focus-search" ||
+    command.kind === "zoom" ||
+    command.kind === "close-pane" ||
+    command.kind === "new-tab" ||
+    command.kind === "cycle-tab"
+  );
 }
 
 /** 滚轮带这个修饰键才算缩放。macOS 触控板的双指捏合也是带 ctrlKey 的滚轮事件，一并当缩放。 */

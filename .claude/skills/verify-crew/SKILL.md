@@ -120,6 +120,8 @@ crew-verify web click --selector '.cm-host[data-kind="profile"] .cm-content' --p
 crew-verify web click --selector '.xterm-screen' --pos 20,22 --mod Control  # 按住修饰键点（终端里 Ctrl+单击链接）
 crew-verify web hover --selector '#flow .node[data-staff="alice"]'  # 悬停才出现的界面（协作图消息线）
 crew-verify web shot --out hire/after.png         # 相对路径落在 evidence/
+crew-verify web size --size 1280x800              # 改视口（默认 1400x900；窄窗口对照用 760x640）
+                                                  # 也可以 `web start --size 760x640` 一开始就用窄视口
 crew-verify web console                            # 页面 console error / pageerror / 4xx，应为 []
 ```
 

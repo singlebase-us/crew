@@ -47,6 +47,33 @@ header, .aside-head { flex: 0 0 48px; height: 48px; display: flex; align-items: 
 .search { flex: 1 1 0; min-width: 96px; max-width: 320px; height: 28px; border: 1px solid var(--line2); border-radius: var(--radius); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
 .search input::placeholder { color: var(--faint); opacity: 1; }
+/* WK3 标签栏（PLAN §4.26）：并进顶栏这一行，标签贴下沿；挤到 88px 就横向滚动，别把顶栏撑破。
+   视觉（40px 顶栏、26px 标签、下沿强调边、字形、未保存圆点、mask 渐隐）在后面的提交里。 */
+header { align-items: stretch; gap: 8px; padding: 0 12px 0 8px; }
+.tb-left { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 4px; }
+.tb-right { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.sheet-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.sheet-tabs::-webkit-scrollbar { display: none; }
+.sheet-tab { flex: 0 0 auto; min-width: 88px; max-width: 200px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 4px 4px 0 0; color: var(--muted); font-size: 12.5px; }
+.sheet-tab:hover { background: var(--panel2); color: var(--fg); }
+.sheet-tab.on { background: var(--panel2); color: var(--fg); }
+.sheet-tab-name { flex: 0 1 auto; min-width: 0; max-width: 132px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet-tab-close { flex: none; width: 20px; height: 20px; margin-left: auto; display: grid; place-items: center; border-radius: 3px; color: var(--muted); font: 13px/1 var(--mono); }
+.sheet-tab-close:hover { background: var(--line); color: var(--fg); }
+#new-tab { flex: none; align-self: flex-end; width: 26px; height: 26px; margin-left: 2px; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
+#new-tab:hover { background: var(--panel2); color: var(--fg); }
+#hire { flex: none; white-space: nowrap; }
+/* 搜索框搬到左栏底部（PLAN §4.26）：宽度跟着左栏走。 */
+.aside-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.aside-acts { display: flex; align-items: center; gap: 6px; }
+.aside-foot .search { flex: 1 1 auto; max-width: none; }
+/* 左栏底部的四个入口按钮：行为提交只给最小可用的样式，视觉稿的尺寸与三态在后面的提交里。 */
+.nav-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; border-radius: var(--radius); color: var(--muted); font-size: 13px; line-height: 1; padding: 2px 4px; }
+.nav-btn:hover { background: var(--panel2); color: var(--fg); }
+.nav-btn.on { background: var(--panel2); color: var(--fg); }
+.nav-btn.badge { font: 11.5px/1 var(--mono); }
+/* 左栏行尾的「已打开」标记（§4.26「左栏」）：小圆点，不和状态图标抢位置。 */
+.open-mark { flex: none; color: var(--accent); font-size: 9px; line-height: 1; }
 /* 窗口窄到放不下所有按钮时横向滚动，而不是把页面撑出横向滚动条（桌面外壳里见不到，但别让整页跟着溢出）。 */
 .right { margin-left: auto; display: flex; gap: 14px; align-items: center; min-width: 0; overflow-x: auto; }
 /* 按钮不跟着挤：挤压会把「协作图」折成一字一行，把顶栏撑高、和左栏顶部的下边线错开。 */

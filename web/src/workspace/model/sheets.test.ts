@@ -4,10 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  activate,
   close,
+  closeSheet,
   closeTerminals,
-  dropInactivePages,
+  cycle,
+  cycleTarget,
   focusPane,
+  sheetContent,
   MAX_PANES,
   MAX_SHEETS,
   rebind,
@@ -214,15 +218,64 @@ test("divider ratios are set through the model and clamped", () => {
   assert.equal(r2?.type === "split" ? r2.ratio : null, 0.3);
 });
 
-test("whole pages are not kept once you leave them (WK2), split sheets are", () => {
+test("whole pages stay open once you leave them (WK3), and switching back keeps them", () => {
   const ws = replace(replace(EMPTY_WORKSPACE, term("t1")), staff("alice"));
   assert.equal(ws.sheets.length, 2);
-  const back = dropInactivePages(replace(ws, term("t1")));
-  assert.equal(back.sheets.length, 1);
-  assert.equal(staffIn(back), null);
-  assert.deepEqual(removedContents(ws, back), [staff("alice")]);
-  // 在员工页上时它是当前标签页，不关。
-  assert.equal(dropInactivePages(ws).sheets.length, 2);
+  // 切到终端标签页：员工标签页还在（WK3 起常驻，未保存检查只在换员工、关标签页两处问）。
+  const back = replace(ws, term("t1"));
+  assert.equal(back.sheets.length, 2);
+  assert.deepEqual(staffIn(back), staff("alice"));
+  assert.equal(back.active, ws.sheets[0]?.id);
+  assert.deepEqual(removedContents(ws, back), []);
+  // 切回员工标签页：还是同一个员工，不新建。
+  assert.deepEqual(locate(back, "staff")?.leaf.content, staff("alice"));
+});
+
+test("opening in a new tab always adds a sheet, even with a split sheet to reuse", () => {
+  const ws = replace(EMPTY_WORKSPACE, term("t1"));
+  const two = open(ws, { content: term("t2"), where: "tab" });
+  assert.equal(two.sheets.length, 2);
+  assert.deepEqual(focused(two)?.leaf.content, term("t2"));
+  // 第二个标签页只开了一个面板，没有把第一个标签页的聚焦面板换掉。
+  assert.deepEqual(contents(two), [term("t1"), term("t2")]);
+  // 已经开着的内容再点「新标签页打开」= 切过去，不新建。
+  const again = open(open(two, { content: term("t3"), where: "tab" }), { content: term("t1"), where: "tab" });
+  assert.equal(again.sheets.length, 3);
+  assert.equal(again.active, two.sheets[0]?.id);
+});
+
+test("clicking a tab activates it and Ctrl+Tab walks the tab order and wraps", () => {
+  let ws = replace(EMPTY_WORKSPACE, term("t1"));
+  ws = open(ws, { content: term("t2"), where: "tab" });
+  ws = open(ws, { content: { kind: "flow" }, where: "tab" });
+  assert.equal(ws.sheets.length, 3);
+  const [one, two, three] = ws.sheets;
+  // 点第一个标签页：它成为当前标签页，焦点面板照它的。
+  assert.equal(activate(ws, one?.id ?? "").active, one?.id);
+  // 从第一个往后：第二、第三，再绕回第一；往前从第一个绕到最后一个。
+  let next = activate(ws, one?.id ?? "");
+  next = cycle(next, 1);
+  assert.equal(next.active, two?.id);
+  next = cycle(next, 1);
+  assert.equal(next.active, three?.id);
+  next = cycle(next, 1);
+  assert.equal(next.active, one?.id);
+  next = cycle(next, -1);
+  assert.equal(next.active, three?.id);
+  // 没有标签页时没有可换的，原样返回。
+  assert.equal(cycle(EMPTY_WORKSPACE, 1), EMPTY_WORKSPACE);
+});
+
+test("closing a tab removes its panes and remembers which content is on its tab label", () => {
+  const ws = open(replace(EMPTY_WORKSPACE, term("t1")), { content: { kind: "flow" }, where: "tab" });
+  const first = ws.sheets[0]?.id ?? "";
+  const closed = closeSheet(ws, first);
+  assert.equal(closed.sheets.length, 1);
+  assert.equal(closed.active, ws.sheets[1]?.id);
+  assert.deepEqual(removedContents(ws, closed), [term("t1")]);
+  const second = ws.sheets[1];
+  assert.ok(second !== undefined);
+  assert.deepEqual(sheetContent(second), { kind: "flow" });
 });
 
 test("restoring rebinds terminals by name and reports the ones that are gone", () => {
@@ -266,4 +319,19 @@ test("a page-opened shell is matched by address only, never rebound by name", ()
   assert.equal(locate(next, "term:t40"), null);
   // 地址还在的 shell 照常留着。
   assert.deepEqual(locate(next, "term:t6")?.leaf.content, term("t6", "shell-2"));
+});
+
+test("cycleTarget has nowhere to go with a single tab, and names the neighbour otherwise", () => {
+  const one = open(EMPTY_WORKSPACE, { content: { kind: "flow" }, where: "replace" });
+  // 一个标签页时没有下一个：按键照样要吞（`keys/bindings.test.ts` 的 `swallowsCapture`），模型不该乱跳。
+  assert.equal(cycleTarget(one, 1), null);
+  assert.equal(cycle(one, 1), one);
+
+  const two = open(one, { content: term("t1"), where: "tab" });
+  const three = open(two, { content: term("t2"), where: "tab" });
+  const [first, second, third] = three.sheets;
+  assert.equal(three.active, third?.id);
+  // 按标签栏顺序：到头绕回。
+  assert.equal(cycleTarget(three, 1), first?.id);
+  assert.equal(cycleTarget(three, -1), second?.id);
 });

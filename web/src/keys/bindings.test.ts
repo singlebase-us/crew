@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bubbleCommands,
+  captureAction,
   captureCommand,
   type KeyContext,
   type KeyLike,
@@ -127,7 +128,76 @@ test("Ctrl+Shift+W closes the focused pane, Ctrl+W still reaches the program", (
   assert.deepEqual(captureCommand(close, ctx({ target: "field" })), { kind: "close-pane" });
   assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "w", code: "KeyW" }), ctx({ mac: true })), { kind: "close-pane" });
   assert.equal(captureCommand(key({ ctrlKey: true, key: "w", code: "KeyW" }), ctx()), null);
-  // 没有聚焦的格子时留给浏览器。
+  // 没有聚焦的格子时留给浏览器；弹层开着时让给弹层（和 Ctrl+Tab 一样，不该关掉弹层下面的格子）。
   assert.equal(captureCommand(close, ctx({ paneActive: false })), null);
+  assert.equal(captureCommand(close, ctx({ dialogOpen: true })), null);
   assert.equal(prevents({ kind: "close-pane" }), true);
+});
+
+test("Ctrl+Tab and Ctrl+Shift+Tab cycle tabs, and Ctrl+Tab still reaches the program", () => {
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "Tab", code: "Tab" }), ctx()), { kind: "cycle-tab", step: 1 });
+  assert.deepEqual(
+    captureCommand(key({ ctrlKey: true, shiftKey: true, key: "Tab", code: "Tab" }), ctx()),
+    { kind: "cycle-tab", step: -1 },
+  );
+  // 终端聚焦时也拦（传统编码里 Ctrl+Tab 与 Tab 没有区别，程序收不到）。
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "Tab", code: "Tab" }), ctx({ target: "field" })), {
+    kind: "cycle-tab",
+    step: 1,
+  });
+  // 没有聚焦的格子、弹层开着时都让出去。
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "Tab", code: "Tab" }), ctx({ paneActive: false })), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "Tab", code: "Tab" }), ctx({ dialogOpen: true })), null);
+  // 单按 Tab（没有修饰键）是终端里的补全，不拦。
+  assert.equal(captureCommand(key({ key: "Tab", code: "Tab" }), ctx()), null);
+});
+
+test("Ctrl+Tab is Ctrl on macOS too, because Cmd+Tab belongs to the system", () => {
+  const mac = { mac: true };
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "Tab", code: "Tab" }), ctx(mac)), { kind: "cycle-tab", step: 1 });
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "Tab", code: "Tab" }), ctx(mac)), {
+    kind: "cycle-tab",
+    step: -1,
+  });
+  // Cmd+Tab 被系统的应用切换器拿走，网页收不到；万一收到也不当成切标签页。
+  assert.equal(captureCommand(key({ metaKey: true, key: "Tab", code: "Tab" }), ctx(mac)), null);
+  // 新建标签页在 macOS 上仍是 Cmd+Shift+T（§4.26 快捷键表）。
+  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "T", code: "KeyT" }), ctx(mac)), {
+    kind: "new-tab",
+  });
+  assert.equal(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "T", code: "KeyT" }), ctx(mac)), null);
+});
+
+test("Ctrl+Shift+T asks for a new tab, Ctrl+T reaches the program", () => {
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "T", code: "KeyT" }), ctx()), {
+    kind: "new-tab",
+  });
+  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "t", code: "KeyT" }), ctx({ mac: true })), {
+    kind: "new-tab",
+  });
+  // 传统编码里 Ctrl+Shift+T 与 Ctrl+T 是同一个字节：不按 Shift 就不拦，发给程序。
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "t", code: "KeyT" }), ctx()), null);
+  // 新建标签页不看有没有聚焦的格子：工作区空着时按它也不该让浏览器「重新打开刚关的标签页」，弹层除外。
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "T", code: "KeyT" }), ctx({ paneActive: false })), {
+    kind: "new-tab",
+  });
+  assert.equal(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "T", code: "KeyT" }), ctx({ dialogOpen: true })), null);
+  assert.equal(prevents({ kind: "new-tab" }), true);
+  assert.equal(prevents({ kind: "cycle-tab", step: 1 }), true);
+});
+
+test("一条捕获阶段的命令照样吞掉，就算执行方说自己没处理", () => {
+  // 评审 I2：只有一个标签页时 Ctrl+Tab 没有可切的标签页，`run` 会返回 false；键照样要吞，否则
+  // `Tab` 作为 0x09 发给 shell 触发补全。吞不吞跟着「是不是应用占用的键」，不跟着执行结果。
+  const ran: unknown[] = [];
+  const ignored = (command: unknown) => {
+    ran.push(command);
+    return false;
+  };
+  assert.equal(captureAction({ kind: "cycle-tab", step: 1 }, ignored), true);
+  assert.equal(captureAction({ kind: "new-tab" }, ignored), true);
+  assert.deepEqual(ran, [{ kind: "cycle-tab", step: 1 }, { kind: "new-tab" }]);
+  // 不是应用占用的键（`captureCommand` 返回 null）不拦：Ctrl+T、裸 Tab 照常发给程序。
+  assert.equal(captureAction(null, ignored), false);
+  assert.equal(ran.length, 2);
 });

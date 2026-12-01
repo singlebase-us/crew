@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { clearDirty, confirmDiscard, markDirty, setDiscardAsker } from "./dirty.ts";
+import { clearDirty, confirmDiscard, dirtyKeys, dirtyOwners, markDirty, setDiscardAsker, subscribeDirty } from "./dirty.ts";
 
 afterEach(() => {
   clearDirty("a");
@@ -23,8 +23,8 @@ test("nothing dirty: passes without asking", async () => {
 });
 
 test("dirty: asks with every label and returns the answer", async () => {
-  markDirty("a", "PROFILE.md");
-  markDirty("b", "profile.toml");
+  markDirty("a", "PROFILE.md", "alice");
+  markDirty("b", "profile.toml", "bob");
   let seen: string[] = [];
   setDiscardAsker(async (labels) => {
     seen = labels;
@@ -37,12 +37,12 @@ test("dirty: asks with every label and returns the answer", async () => {
 });
 
 test("dirty with no dialog host mounted: keeps the edits", async () => {
-  markDirty("a", "PROFILE.md");
+  markDirty("a", "PROFILE.md", "alice");
   assert.equal(await confirmDiscard(), false);
 });
 
 test("a second request while one is open is treated as keep editing", async () => {
-  markDirty("a", "PROFILE.md");
+  markDirty("a", "PROFILE.md", "alice");
   let answer: (value: boolean) => void = () => {};
   setDiscardAsker(() => new Promise<boolean>((resolve) => (answer = resolve)));
   const first = confirmDiscard();
@@ -52,6 +52,41 @@ test("a second request while one is open is treated as keep editing", async () =
   // 前一问答完之后可以再问。
   setDiscardAsker(async () => true);
   assert.equal(await confirmDiscard(), true);
+});
+
+test("dirty keys are announced once per change, and the tab dot can read them", () => {
+  let calls = 0;
+  const stop = subscribeDirty(() => {
+    calls += 1;
+  });
+  markDirty("a", "PROFILE.md", "alice");
+  assert.deepEqual(dirtyKeys(), ["a"]);
+  assert.equal(calls, 1);
+  // 同一个 key 登记同一份文案（每次渲染都会调）不该再通知，否则顶栏每敲一个键都重画一遍。
+  markDirty("a", "PROFILE.md", "alice");
+  assert.equal(calls, 1);
+  clearDirty("a");
+  assert.deepEqual(dirtyKeys(), []);
+  assert.equal(calls, 2);
+  clearDirty("a");
+  assert.equal(calls, 2);
+  stop();
+  markDirty("b", "profile.toml", "bob");
+  assert.equal(calls, 2);
+});
+
+test("dirty owners name the staff whose page is open, not a slice of the key", () => {
+  // 标签页上的圆点是按 owner 认人的：key 里带员工名只是顺带，`memory:<员工>:<条目>` 的最后一段是条目 id。
+  markDirty("document:profile:alice", "PROFILE.md", "alice");
+  markDirty("memory:alice:m3", "memory m3", "alice");
+  markDirty("advanced:alice", "profile.toml", "alice");
+  markDirty("draft", "somewhere else", "");
+  assert.deepEqual(dirtyOwners(), ["alice"]);
+  clearDirty("document:profile:alice");
+  clearDirty("memory:alice:m3");
+  clearDirty("advanced:alice");
+  clearDirty("draft");
+  assert.deepEqual(dirtyOwners(), []);
 });
 
 test("web/src has no native confirm / alert / prompt dialogs and no unload guard", async () => {
