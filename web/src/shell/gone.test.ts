@@ -15,10 +15,11 @@ const parent = (address: string, present: boolean | null = true) => ({
   present,
 });
 
-const poll = (terminals: string[], tree: InstanceGroup[] = [], shells: string[] = []): Instances => ({
+/** `shells` 为 `null` = 服务端这一组读不到（`hc ls --label crew.shell=1` 失败），`"absent"` = WB1 之前的 serve 没有这个键。 */
+const poll = (terminals: string[], tree: InstanceGroup[] = [], shells: string[] | null | "absent" = []): Instances => ({
   terminals: terminals.map((address) => ({ address })),
   tree,
-  shells: shells.map((address) => ({ address, name: `shell-${address}` })),
+  ...(shells === "absent" ? {} : { shells: shells === null ? null : shells.map((address) => ({ address, name: `shell-${address}` })) }),
 });
 
 test("an address listed before and missing from a successful poll is gone", () => {
@@ -44,7 +45,7 @@ test("a shell opened from the page is not gone before it was ever listed", () =>
   const first = afterPoll(NOTHING_SEEN, poll(["t1"]));
   const second = afterPoll(first.seen, poll(["t1"]));
   assert.deepEqual(second.gone, []);
-  assert.ok(!second.seen.has("s9"));
+  assert.ok(!second.seen.all.has("s9"));
   // 列出来以后再消失才算。
   const listed = afterPoll(second.seen, poll(["t1"], [], ["s9"]));
   assert.deepEqual(afterPoll(listed.seen, poll(["t1"])).gone, ["s9"]);
@@ -68,4 +69,20 @@ test("a group head whose own terminal is gone counts as not listed", () => {
   // 全量列表拿不到（`null`）时不知道，照列出算。
   const unknown = afterPoll(first.seen, poll([], [{ parent: parent("c1", null), children: [{ address: "t5", children: [] }] }]));
   assert.deepEqual(unknown.gone, []);
+});
+
+test("an unreadable shell list keeps the shells it listed before instead of counting them as gone", () => {
+  // 评审 P1：`shells: null` 是「这一组读不到」，不是「一个 shell 都没有」；当成空会把所有 shell 格静默删掉。
+  const first = afterPoll(NOTHING_SEEN, poll(["t1"], [], ["s9", "s8"]));
+  const unreadable = afterPoll(first.seen, poll(["t1"], [], null));
+  assert.deepEqual(unreadable.gone, []);
+  // 读不到持续好几次也一样；实例那一半照常判定。
+  const again = afterPoll(unreadable.seen, poll([], [], null));
+  assert.deepEqual(again.gone, ["t1"]);
+  // 再读得到时，按读到的列表判定：s8 不在了才算没了。
+  const readable = afterPoll(again.seen, poll([], [], ["s9"]));
+  assert.deepEqual(readable.gone, ["s8"]);
+  // 没有 `shells` 键（WB1 之前的 serve）同样是「不知道」。
+  const old = afterPoll(first.seen, poll(["t1"], [], "absent"));
+  assert.deepEqual(old.gone, []);
 });

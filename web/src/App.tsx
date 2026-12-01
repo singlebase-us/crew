@@ -33,7 +33,7 @@ import {
   startDir,
   withOpenedShells,
 } from "./shell/shells";
-import { afterPoll, NOTHING_SEEN } from "./shell/gone";
+import { afterPoll, NOTHING_SEEN, type Seen } from "./shell/gone";
 import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
 import { cwdFor } from "./shell/liveCwd";
 import { useLiveCwd } from "./shell/useLiveCwd";
@@ -256,8 +256,8 @@ export function App() {
   );
 
   // 停放的标签页没有实时连接，终端退出了只能靠轮询发现（X4）：上一次成功的轮询列过、这一次不再列的地址
-  // 就是没了。只在 `instances` 变了（成功的轮询）时比，失败的轮询不动它。
-  const seenAddresses = useRef<ReadonlySet<string>>(NOTHING_SEEN);
+  // 就是没了。只在 `instances` 变了（成功的轮询）时比，失败的轮询不动它；`shells` 读不到时 shell 那一组沿用上一次。
+  const seenAddresses = useRef<Seen>(NOTHING_SEEN);
   useEffect(() => {
     const next = afterPoll(seenAddresses.current, instances);
     seenAddresses.current = next.seen;
