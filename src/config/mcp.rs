@@ -365,9 +365,13 @@ pub fn parse_private(text: &str) -> Result<BTreeMap<String, ServerDef>> {
 }
 
 /// 读取员工私有 `mcp.toml`；文件不存在表示没有私有服务器。
+///
+/// 这里不加文件路径：`parse_private` 的消息里已经写了 `mcp.toml`，调用方各用自己的写法
+/// （`crew lint` 用相对 `CREW_HOME` 的路径，`crew run` 等用同一个写法）补前缀，
+/// 免得同一条消息里出现两个路径——原生 Windows 上还是反斜杠。
 pub fn load_private(path: &Path) -> Result<BTreeMap<String, ServerDef>> {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse_private(&text).map_err(|e| e.context(path.display())),
+        Ok(text) => parse_private(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(e) => Err(Error::io(
             "read",

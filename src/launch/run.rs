@@ -457,8 +457,9 @@ pub fn plan(
     let config = Config::load(home)?;
     let skills = Resolver::from_config(paths.skills_dir(), &config, user_home)
         .resolve_all(&profile.skills)?;
+    let mcp_toml = paths.mcp_toml();
     let mcp_servers = mcpconf::resolve(
-        &mcpconf::load_private(&paths.mcp_toml())?,
+        &mcpconf::load_private(&mcp_toml).map_err(|e| e.context(home.relative(&mcp_toml)))?,
         &config.mcp,
         &profile.mcp,
     )?;
