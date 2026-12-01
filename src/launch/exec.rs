@@ -298,7 +298,7 @@ fn spawn_and_wait(cwd: &Path, launch: &Launch) -> Result<i32> {
 fn start_failed(cwd: &Path, program: &str, err: &std::io::Error) -> Error {
     Error::external(
         format!("failed to start {program} in {}: {err}", cwd.display()),
-        "see the full argv with crew run <staff> --dry-run and check that the agent binary and the working directory work",
+        "check that the agent binary (or CREW_PI / CREW_CLAUDE / CREW_CODEX) and the working directory work; crew dispatch <staff> --task <file> --dry-run prints the full argv crew would use",
     )
 }
 

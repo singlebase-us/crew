@@ -99,6 +99,7 @@ pub(crate) fn ctx<'a>(staff: &'a StaffName, program: &'a Path) -> Ctx<'a> {
         pi_extension: None,
         commander: false,
         session: None,
+        agent_args: &[],
     }
 }
 

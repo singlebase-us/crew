@@ -81,6 +81,7 @@ fn help_texts_have_no_han() {
         &["mcp", "--help"],
         &["revive", "--help"],
         &["run", "--help"],
+        &["dispatch", "--help"],
         &["serve", "--help"],
     ];
     for args in helps {

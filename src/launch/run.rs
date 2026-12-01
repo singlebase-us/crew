@@ -50,6 +50,41 @@ pub struct Request {
     /// 另加的 hc label（`key`, `value`），排在 crew 自己的 `crew` / `crew.staff` / `crew.project` /
     /// `crew.session` 之后；`crew revive` 用它把旧终端上 Commander 打的 label 带过去（PLAN §4.15）。
     pub labels: Vec<(String, String)>,
+    /// `crew run <员工> [参数…]` 透传给 agent 的参数（PLAN §3.4），只用于前台交互模式。
+    pub agent_args: Vec<String>,
+}
+
+/// 2026-12-01 之前 `crew run` 自己的选项。`crew run` 现在把员工名之后的参数全部交给 agent，
+/// 但第一个参数是这些之一时，几乎一定是照旧用法派活（或旧的前台选项），交给 agent 只会让它报
+/// 一个看不懂的错。所以只看第一个参数：命中就按用法错误拒绝，并指向 `crew dispatch`。
+pub const OLD_RUN_FLAGS: [&str; 6] = [
+    "--task",
+    "--report-to",
+    "--name",
+    "--cwd",
+    "--dry-run",
+    "--json",
+];
+
+/// [`OLD_RUN_FLAGS`] 的判断：`args` 是员工名之后的参数。
+pub fn refuse_old_run_flags(staff: &str, args: &[String]) -> Result<()> {
+    let Some(first) = args.first() else {
+        return Ok(());
+    };
+    let flag = first
+        .split_once('=')
+        .map_or(first.as_str(), |(flag, _)| flag);
+    if !OLD_RUN_FLAGS.contains(&flag) {
+        return Ok(());
+    }
+    Err(Error::usage(
+        format!(
+            "crew run passes every argument after the staff name to the agent, but {flag} looks like an option of the old crew run"
+        ),
+        format!(
+            "to assign a task in a new hc terminal use crew dispatch {staff} --task <file> [--cwd <dir>] [--report-to <address>] [--name <name>] [--dry-run] [--json]; to talk to the agent in another directory, cd there and run crew run {staff}"
+        ),
+    ))
 }
 
 /// `crew revive` 上岗的首条消息（PLAN §4.15）。
@@ -192,7 +227,7 @@ pub fn via_connect(os: &str) -> bool {
     os == "windows"
 }
 
-/// 上岗结果，`crew run --json` 原样输出这些字段。
+/// 上岗结果，`crew dispatch --json` 原样输出这些字段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub staff: String,
@@ -336,6 +371,12 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
         ));
     }
     let interactive = req.task.is_none() && req.resume.is_none();
+    if !interactive && !req.agent_args.is_empty() {
+        return Err(Error::usage(
+            "agent arguments only apply to an interactive crew run, not to assigning a task",
+            "put arguments the staff member always needs into args in profile.toml",
+        ));
+    }
     if interactive && (req.report_to.is_some() || req.name.is_some()) {
         return Err(Error::usage(
             "--report-to and --name only apply when assigning a task; the foreground interactive mode without --task does not take them",
@@ -353,7 +394,7 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
             .ok_or_else(|| {
                 Error::refused(
                     "no report address: --report-to was not given and HC_TERMINAL_ID is not set",
-                    "add --report-to <hc address>, or run crew run inside an hc terminal (it reads $HC_TERMINAL_ID)",
+                    "add --report-to <hc address>, or run crew dispatch inside an hc terminal (it reads $HC_TERMINAL_ID)",
                 )
             })?
     };
@@ -525,6 +566,7 @@ pub fn plan(
             pi_extension,
             commander,
             session: session.as_ref(),
+            agent_args: &req.agent_args,
         };
         let launch = agent::launch(profile, &prompt, &ctx)?;
         check_cmdline_budget(
@@ -627,7 +669,7 @@ pub fn plan(
         Some(address) if !env.stdio_tty => {
             warnings.push(format!(
                 "crew: hc terminal {address} is not marked as staff {staff}: stdin or stdout of this crew run is not a terminal\n\
-                 hint: run crew run {staff} directly in a terminal to work with the agent there; to give staff a task from a script or an agent tool, use crew run {staff} --task <file>"
+                 hint: run crew run {staff} directly in a terminal to work with the agent there; to give staff a task from a script or an agent tool, use crew dispatch {staff} --task <file>"
             ));
             None
         }

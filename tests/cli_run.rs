@@ -44,7 +44,7 @@ fn task_path(sb: &Sandbox) -> PathBuf {
 
 fn run_args(sb: &Sandbox) -> Vec<String> {
     vec![
-        "run".to_owned(),
+        "dispatch".to_owned(),
         "fe-dev".to_owned(),
         "--task".to_owned(),
         task_path(sb).display().to_string(),
@@ -613,7 +613,7 @@ fn unavailable_staff_refused_no_hc_call() {
 fn missing_report_to_refused() {
     let sb = sandbox("pi");
     let task = task_path(&sb).display().to_string();
-    let out = sb.run(&["run", "fe-dev", "--task", &task]);
+    let out = sb.run(&["dispatch", "fe-dev", "--task", &task]);
     out.assert_refused_with_hint();
     assert!(out.stderr.contains("--report-to"), "{}", out.stderr);
     assert!(!sb.hc_log().exists(), "不应调用 hc");
@@ -1150,17 +1150,114 @@ fn interactive_outside_hc_does_not_call_hc() {
     assert!(!sb.hc_log().exists(), "不在 hc 里不应调用 hc");
 }
 
-/// 原生 Windows 的形状见 windows_interactive_dry_run_prints_env_and_argv。
-#[cfg(unix)]
+/// `crew run <员工> <参数…>`：员工名之后的参数原样排在 agent argv 的最后（`profile.args` 之后），
+/// 不写 `--`，crew 不解析也不拦（用户 2026-11-30）。完整 argv：适配层的部分 + 透传参数。
 #[test]
-fn interactive_dry_run_prints_exec_argv() {
+fn run_passes_every_arg_after_staff_to_agent() {
     let sb = interactive_sandbox();
-    let out = sb.run(&["run", "fe-dev", "--dry-run", "--json"]);
+    sb.run(&["run", "fe-dev", "-c", "--foo", "bar"])
+        .assert_code(0);
+    let mut want = expected_interactive_pi(&sb)[6..].to_vec();
+    want.extend(["-c", "--foo", "bar"].map(String::from));
+    assert_eq!(agent_argv(&sb), want);
+}
+
+/// 用户的痛点（2026-12-01）：`crew run commander -r` 曾报 unexpected argument。`-r`（pi / claude 的
+/// `--resume`）照样交给 agent；commander 的其余 argv 与不带参数时逐项相同。
+#[test]
+fn run_passes_resume_short_flag_to_a_commander() {
+    let mut sb = commander_sandbox("pi");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    sb.run(&["run", "fe-dev"]).assert_code(0);
+    let mut want = agent_argv(&sb);
+    sb.run(&["run", "fe-dev", "-r"]).assert_code(0);
+    want.push("-r".to_owned());
+    assert_eq!(agent_argv(&sb), want);
+    assert_eq!(
+        want.first().map(String::as_str),
+        Some("--append-system-prompt")
+    );
+}
+
+/// claude：看起来和适配层参数重复的（`-r`、`--resume=`、`--model`）也原样交出去，由 claude 自己处理。
+#[test]
+fn run_passes_reserved_looking_args_to_claude() {
+    let mut sb = sandbox("claude");
+    sb.set_env("FAKE_AGENT_NO_WAIT", "1");
+    sb.run(&["run", "fe-dev"]).assert_code(0);
+    let mut want = agent_argv(&sb);
+    let extra = ["-r", "--resume=abc", "--model", "opus", "--help"];
+    let mut args = vec!["run", "fe-dev"];
+    args.extend(extra);
+    sb.run(&args).assert_code(0);
+    want.extend(extra.map(String::from));
+    assert_eq!(agent_argv(&sb), want);
+    assert!(want.contains(&"--mcp-config".to_owned()), "{want:?}");
+}
+
+/// 第一个参数是旧 `crew run` 的选项（`--task`、`--cwd`、`--dry-run`…）：多半是照旧用法派活，
+/// 按用法错误拒绝（exit 2），hint 指向 `crew dispatch`，不启动 agent。只看第一个参数。
+#[test]
+fn run_refuses_old_crew_run_flags_with_a_dispatch_hint() {
+    let sb = interactive_sandbox();
+    for first in [
+        "--task",
+        "--task=t.md",
+        "--cwd",
+        "--dry-run",
+        "--json",
+        "--report-to",
+        "--name",
+    ] {
+        let out = sb.run(&["run", "fe-dev", first, "x"]);
+        out.assert_code(2);
+        let flag = first.split('=').next().unwrap();
+        assert!(
+            out.stderr.contains(&format!(
+                "crew: crew run passes every argument after the staff name to the agent, but {flag} looks like an option of the old crew run\nhint: to assign a task in a new hc terminal use crew dispatch fe-dev --task <file>"
+            )),
+            "{first}: {}",
+            out.stderr
+        );
+    }
+    assert!(!agent_log(&sb).exists(), "被拒时不启动 agent");
+    // 不在第一位的照样透传。
+    sb.run(&["run", "fe-dev", "-x", "--task", "t.md"])
+        .assert_code(0);
+    let mut want = expected_interactive_pi(&sb)[6..].to_vec();
+    want.extend(["-x", "--task", "t.md"].map(String::from));
+    assert_eq!(agent_argv(&sb), want);
+}
+
+/// `crew run --help`（参数在员工名前）仍是 crew 自己的帮助；`crew dispatch --help` 列派活的选项。
+#[test]
+fn run_and_dispatch_help() {
+    let sb = Sandbox::new();
+    let out = sb.run(&["run", "--help"]);
     out.assert_code(0);
-    let argv: Vec<String> = serde_json::from_value(out.json()).unwrap();
-    assert_eq!(argv, expected_interactive_pi(&sb));
-    assert_only_identity_lookups(&sb, 1);
-    assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
+    assert!(
+        out.stdout.contains("Usage: crew run <STAFF> [ARGS]..."),
+        "{}",
+        out.stdout
+    );
+    for gone in ["--task", "--dry-run", "--cwd", "--json"] {
+        assert!(!out.stdout.contains(gone), "{gone}: {}", out.stdout);
+    }
+    let out = sb.run(&["dispatch", "--help"]);
+    out.assert_code(0);
+    for flag in [
+        "--task <TASK>",
+        "--cwd <CWD>",
+        "--report-to <REPORT_TO>",
+        "--name <NAME>",
+        "--dry-run",
+        "--json",
+    ] {
+        assert!(out.stdout.contains(flag), "{flag}: {}", out.stdout);
+    }
+    let out = sb.run(&["dispatch", "fe-dev"]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--task <TASK>"), "{}", out.stderr);
 }
 
 #[test]
@@ -1442,7 +1539,7 @@ fn codex_skill_outside_native_roots_refused() {
     assert!(!sb.hc_log().exists(), "不应调用 hc");
 }
 
-/// Linux / macOS 上系统提示只走 argv（PLAN §3.6）：派活、前台、dry-run 都不在临时目录里写东西。
+/// Linux / macOS 上系统提示只走 argv（PLAN §3.6）：派活、派活的 dry-run、前台都不在临时目录里写东西。
 #[cfg(unix)]
 #[test]
 fn linux_run_writes_no_prompt_file() {
@@ -1451,7 +1548,6 @@ fn linux_run_writes_no_prompt_file() {
     crew(&sb, &["--dry-run", "--json"]).assert_code(0);
     let fg = interactive_sandbox();
     fg.run(&["run", "fe-dev"]).assert_code(0);
-    fg.run(&["run", "fe-dev", "--dry-run"]).assert_code(0);
     for sb in [&sb, &fg] {
         assert!(sb.tmp_dir().is_dir());
         assert!(
@@ -1784,97 +1880,6 @@ fn windows_dry_run_prints_connect_request() {
         })
     );
     assert!(!sb.hc_log().exists(), "--dry-run 不应调用 hc");
-}
-
-/// 按 `CommandLineToArgvW` 的规则切开一行命令（独立于 crew 的转义实现，用来做往返校验）。
-#[cfg(windows)]
-fn split_windows_cmdline(line: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut chars = line.chars().peekable();
-    loop {
-        while chars.peek().is_some_and(|c| *c == ' ' || *c == '\t') {
-            chars.next();
-        }
-        if chars.peek().is_none() {
-            return args;
-        }
-        let mut arg = String::new();
-        let mut quoted = false;
-        while let Some(&c) = chars.peek() {
-            if !quoted && (c == ' ' || c == '\t') {
-                break;
-            }
-            chars.next();
-            match c {
-                '\\' => {
-                    let mut n = 1;
-                    while chars.peek() == Some(&'\\') {
-                        chars.next();
-                        n += 1;
-                    }
-                    if chars.peek() == Some(&'"') {
-                        arg.extend(std::iter::repeat_n('\\', n / 2));
-                        if n % 2 == 1 {
-                            chars.next();
-                            arg.push('"');
-                        }
-                    } else {
-                        arg.extend(std::iter::repeat_n('\\', n));
-                    }
-                }
-                '"' => quoted = !quoted,
-                _ => arg.push(c),
-            }
-        }
-        args.push(arg);
-    }
-}
-
-/// 原生 Windows：前台模式的 `--dry-run` 是一行 `K=V … <argv…>`，`--json` 是 `{argv, env, cwd}`。
-#[cfg(windows)]
-#[test]
-fn windows_interactive_dry_run_prints_env_and_argv() {
-    let sb = interactive_sandbox();
-    let out = sb.run(&["run", "fe-dev", "--dry-run", "--json"]);
-    out.assert_code(0);
-    let argv = vec![
-        fake_agent().display().to_string(),
-        "--append-system-prompt".to_owned(),
-        prompt_arg(&sb, "fe-dev-repo", true),
-        "-e".to_owned(),
-        pi_extension(&sb),
-    ];
-    let env = [
-        ("PATH", std::env::var("PATH").unwrap()),
-        ("CREW_HOME", sb.crew_home().display().to_string()),
-        ("CREW_STAFF", "fe-dev".to_owned()),
-        ("PI_PROGRAM_STATUS", "1".to_owned()),
-    ];
-    assert_eq!(
-        out.json(),
-        serde_json::json!({
-            "argv": argv,
-            "env": env.iter().map(|(k, v)| ((*k).to_owned(), serde_json::Value::from(v.as_str()))).collect::<serde_json::Map<_, _>>(),
-            "cwd": sb.repo().display().to_string(),
-        })
-    );
-
-    let out = sb.run(&["run", "fe-dev", "--dry-run"]);
-    out.assert_code(0);
-    assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
-    let mut expected: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    expected.extend(argv);
-    // 按前台的两次 dry-run 各写一份提示文件，路径不同：只核对最后一个参数是新的提示文件。
-    let printed = split_windows_cmdline(out.stdout.trim_end());
-    assert_eq!(printed[..printed.len() - 1], expected[..expected.len() - 1]);
-    let last = PathBuf::from(printed.last().unwrap());
-    assert!(last.is_file(), "{}", last.display());
-    assert_eq!(
-        std::fs::read_to_string(&last).unwrap(),
-        system_for(&sb, "fe-dev-repo", true)
-    );
-    assert_only_identity_lookups(&sb, 1);
-    assert!(!agent_log(&sb).exists(), "--dry-run 不应启动 agent");
 }
 
 /// 原生 Windows：codex 的整条命令行在预算以内照常派活，`terminal.run` 请求逐字核对

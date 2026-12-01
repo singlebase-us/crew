@@ -1,4 +1,4 @@
-//! `crew revive` 与 `crew run` 预设会话 ID 的集成测试（PLAN §4.15）。假 hc 用
+//! `crew revive` 与 `crew dispatch` 预设会话 ID 的集成测试（PLAN §4.15）。假 hc 用
 //! `FAKE_HC_LS_ALL_REPLY` 模拟 `stopped_by_restart` 的终端，用 `FAKE_HC_GET_DIR` 模拟 `hc get`。
 //!
 //! 只在 unix 上跑：完整 argv 里有系统提示原文和 env 包装；原生 Windows 上派活走 `hc connect`、
@@ -221,7 +221,7 @@ fn run_presets_session_id() {
         std::fs::write(&task, "做 A\n").unwrap();
         let task = task.display().to_string();
         let out = sb.run(&[
-            "run",
+            "dispatch",
             "fe-dev",
             "--task",
             &task,
@@ -288,7 +288,7 @@ fn lists_stopped_crew_terminals_without_starting() {
             "t13  fe-dev-nosess  fe-dev  pi  no_session  {repo}\n{OLD}  {INSTANCE}     fe-dev  pi  ready       {repo}\n"
         )
     );
-    assert!(out.stderr.contains("crew run"), "{}", out.stderr);
+    assert!(out.stderr.contains("crew dispatch"), "{}", out.stderr);
     assert_eq!(hc_calls(&sb), discovery_calls(&[OLD, "t13", "t11"]));
 
     let out = sb.run(&["revive", "--json"]);
@@ -465,7 +465,7 @@ fn missing_session_file_exits_1_with_hint() {
     set_stopped(&mut sb, &stopped);
     let out = sb.run(&["revive", "--all", "--report-to", REPORT_TO]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("crew run"), "{}", out.stderr);
+    assert!(out.stderr.contains("crew dispatch"), "{}", out.stderr);
     assert!(out.stderr.contains(SID), "{}", out.stderr);
     assert_eq!(hc_calls(&sb), discovery_calls(&[OLD]), "不调 run、label");
 }
@@ -659,7 +659,7 @@ fn project_changed_not_revived_others_are() {
     assert_eq!(
         error,
         format!(
-            "its cwd {repo} now belongs to project {key}, but the old terminal ran in project home-u-other_repo (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project home-u-other_repo with crew run fe-dev --cwd <directory> --task /runs/y/task.md --name fe-dev-moved"
+            "its cwd {repo} now belongs to project {key}, but the old terminal ran in project home-u-other_repo (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project home-u-other_repo with crew dispatch fe-dev --cwd <directory> --task /runs/y/task.md --name fe-dev-moved"
         )
     );
     let out = sb.run(&["revive"]);

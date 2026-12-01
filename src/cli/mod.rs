@@ -4,6 +4,7 @@ mod accept;
 mod agents;
 mod brief;
 mod delete;
+mod dispatch;
 mod hire;
 mod lint;
 mod mcp;
@@ -139,8 +140,10 @@ enum Command {
     },
     /// After a machine / WSL restart, list staff whose hc terminals stopped and put them back on their old sessions
     Revive(revive::ReviveArgs),
-    /// Start a staff member in a new hc terminal
+    /// Open a staff member's agent in this terminal; every argument after the staff name goes to the agent
     Run(run::RunArgs),
+    /// Assign a task file to a staff member in a new hc terminal
+    Dispatch(dispatch::DispatchArgs),
     /// Serve the web UI that the desktop app embeds on 127.0.0.1 to view and edit staff and memory; hire and delete staff (prints the URL with its token)
     Serve {
         /// Port to listen on; 0 lets the system pick one
@@ -181,6 +184,10 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Run(args) => {
             session::check_write("run")?;
             run::run(args)
+        }
+        Command::Dispatch(args) => {
+            session::check_write("dispatch")?;
+            dispatch::run(args)
         }
         Command::Serve {
             port,

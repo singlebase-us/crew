@@ -48,7 +48,10 @@ pub fn run(args: ReviveArgs) -> crew::Result<()> {
         super::print_json(&serde_json::json!({ "terminals": report.entries }))?;
     } else if opts.dry_run && opts.acts() {
         for argv in report.entries.iter().filter_map(|e| e.argv.as_ref()) {
-            let line: Vec<String> = argv.iter().map(|a| super::run::shell_quote(a)).collect();
+            let line: Vec<String> = argv
+                .iter()
+                .map(|a| super::dispatch::shell_quote(a))
+                .collect();
             println!("{}", line.join(" "));
         }
     } else {

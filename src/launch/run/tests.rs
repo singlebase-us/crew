@@ -192,6 +192,7 @@ fn sources_render_matches_plan_system_prompt() {
         stdio_tty: false,
     };
     let req = Request {
+        agent_args: Vec::new(),
         staff: "fe-dev".to_owned(),
         task: None,
         cwd: repo.clone(),

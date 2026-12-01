@@ -101,14 +101,14 @@ TOML
 printf '# 前端工程师\n\n负责页面与组件。\n' >"$SCRATCH/crew/staff/fe-dev/PROFILE.md"
 git -C "$SCRATCH/repo" -c init.defaultBranch=main init -q
 REPO=$(cd "$SCRATCH/repo" && pwd -P)
-crew_iso mem fe-dev add "联调用记忆：脚本里用 command ls" >/dev/null 2>&1
+crew_iso mem fe-dev add --title "联调用记忆" "联调用记忆：脚本里用 command ls" >/dev/null 2>&1
 printf -- '- 以短横线开头的任务正文\n\n请实现注册页。\n' >"$SCRATCH/task.md"
-RUN_ARGS=(run fe-dev --task "$SCRATCH/task.md" --cwd "$REPO" --report-to t-e2e)
+RUN_ARGS=(dispatch fe-dev --task "$SCRATCH/task.md" --cwd "$REPO" --report-to t-e2e)
 
-say "== crew run --dry-run --json（不调用 hc）"
+say "== crew dispatch --dry-run --json（不调用 hc）"
 crew_iso "${RUN_ARGS[@]}" --dry-run --json >"$SCRATCH/dry.json"
 
-say "== crew run --json"
+say "== crew dispatch --json"
 crew_iso "${RUN_ARGS[@]}" --json >"$SCRATCH/run.json"
 ADDRESS=$(jq -r .address "$SCRATCH/run.json")
 INSTANCE=$(jq -r .instance "$SCRATCH/run.json")
@@ -131,14 +131,21 @@ N=$(iso hc ls --json --label crew=1 --label "crew.project=$KEY" | jq '.terminals
 [ "$N" = 1 ] || fail "按 crew=1 + crew.project=$KEY 应找到 1 个终端，实际 $N"
 say "ok：实例 $INSTANCE，cwd $REPO，label crew=1 / crew.staff=fe-dev / crew.project=$KEY"
 
-say "== 检查 fake-agent 收到的 argv 与 --dry-run 逐字一致"
-python3 - "$SCRATCH/dry.json" "$LOG" "$FAKE_AGENT" <<'PY'
+say "== 检查 fake-agent 收到的 argv 与 --dry-run 逐字一致（会话 ID 与 --json 的 session 一致）"
+python3 - "$SCRATCH/dry.json" "$LOG" "$FAKE_AGENT" "$SCRATCH/run.json" <<'PY'
 import json, sys
 dry = json.load(open(sys.argv[1]))
 got = open(sys.argv[2], "rb").read().split(b"\0")
 assert got[-1] == b"", "argv 日志应以 NUL 结尾"
 got = [a.decode() for a in got[:-1]]
 want = dry[dry.index(sys.argv[3]) + 1:]
+# 会话 ID 每次上岗现生成（PLAN §4.15），dry-run 和真实派活各是一个：这一项改为和
+# `crew dispatch --json` 的 session 字段比，其余逐字比较。
+session = json.load(open(sys.argv[4]))["session"]
+if "--session-id" in want:
+    i = want.index("--session-id") + 1
+    assert got[i - 1] == "--session-id" and got[i] == session, (got[i - 1 : i + 1], session)
+    want[i] = session
 if got != want:
     for i, (g, w) in enumerate(zip(got, want)):
         if g != w:
@@ -170,7 +177,7 @@ for agent in pi claude codex; do
   say "$agent 直接启动：$(jq -c '{agent, first_message}' "$SCRATCH/q13-$agent-direct.json")"
   say "$agent 套 env：  $(jq -c '{agent, first_message}' "$SCRATCH/q13-$agent-env.json")"
 done
-say "crew run（套 env 的 pi）：$(jq -c '{sent}' "$SCRATCH/run.json")"
+say "crew dispatch（套 env 的 pi）：$(jq -c '{sent}' "$SCRATCH/run.json")"
 sleep 3
 for agent in pi claude codex; do
   for mode in direct env; do
