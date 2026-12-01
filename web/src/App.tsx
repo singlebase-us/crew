@@ -469,8 +469,16 @@ export function App() {
   }, [selected]);
 
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
-  const lintBadge: number | "error" | null =
-    lint.error !== null ? "error" : lint.data === null || lint.data.length === 0 ? null : lint.data.length;
+  // lint 徽章三态（视觉稿 2026-12-01）：还没读到 → 不出现；读到且干净 → `ok`（✓）；
+  // 有问题 → 数字；读取失败 → `error`。
+  const lintBadge =
+    lint.error !== null
+      ? "error"
+      : lint.data === null
+        ? null
+        : lint.data.length > 0
+          ? lint.data.length
+          : "ok";
 
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
