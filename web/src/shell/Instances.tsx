@@ -24,6 +24,7 @@ import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
 import { shellName, shellRows } from "./shells";
+import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
@@ -354,7 +355,7 @@ export function InstancesPane({
             ended: options.ended,
           })
         }
-        {...drag.row(options.key, options.group, options.present)}
+        {...drag.row(options.key, options.group, options.present, true, terminal.address === undefined ? null : { address: terminal.address })}
       >
         {options.extra}
         {nameCell(terminal)}
@@ -539,6 +540,12 @@ export function InstancesPane({
                 data-address={shell.address}
                 data-open={openKeys.has(`term:${shell.address}`) ? "1" : undefined}
                 tabIndex={0}
+                draggable
+                onDragStart={(event) => {
+                  // 拖到工作区的面板上就在那儿打开这个 shell（WK5）；shell 没有调序，只带这一份载荷。
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData(ROW_TYPE, encodeDrag({ kind: "row", address: shell.address }));
+                }}
                 onClick={() => onTerminal(shell.address)}
                 onContextMenu={(event) => {
                   event.preventDefault();

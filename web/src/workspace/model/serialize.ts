@@ -10,7 +10,7 @@
 
 import type { Content, Sheet, Workspace } from "./sheets.ts";
 import { EMPTY_WORKSPACE, MAX_PANES, MAX_SHEETS } from "./sheets.ts";
-import { clampRatio, leaves, type PaneNode } from "./tree.ts";
+import { clampRatio, keepLeaves, leaves, type PaneNode } from "./tree.ts";
 
 /** 序列化后超过这么多字节，就从最久没看的标签页起不存（内存里照常）。 */
 export const COOKIE_BUDGET = 3000;
@@ -119,14 +119,31 @@ export function migrate(raw: unknown): Workspace | null {
     const id = str(entry["id"]);
     const root = readNode(entry["n"], ids);
     if (id === null || sheetIds.has(id) || root === null) continue;
+    // 恢复时把这一页截到能要的格子，而不是整页丢掉（WK5 评审：一页 9 格时丢掉它，只有一页的工作区就空了）。
+    // 整页标签页（员工页 / 设置）只留那一格——拆分把它和终端混在一起是坏掉的布局，恢复时修回来；
+    // 分屏页最多 8 格，和前面撞了内容键的格子（同一终端全工作区只开一次）不要。
     const panes = leaves(root);
-    // 超过 8 格、或者和前面的标签页撞了内容键（同一终端只开一次）：这一页不要。
-    const contentKeys = panes.map((leaf) => (leaf.content.kind === "term" ? `term:${leaf.content.address}` : leaf.content.kind));
-    if (panes.length > MAX_PANES || contentKeys.some((key) => keys.has(key)) || new Set(contentKeys).size !== contentKeys.length) continue;
-    for (const key of contentKeys) keys.add(key);
+    const keysOf = (leaf: (typeof panes)[number]) => (leaf.content.kind === "term" ? `term:${leaf.content.address}` : leaf.content.kind);
+    const first = panes[0];
+    const page = first !== undefined && (first.content.kind === "staff" || first.content.kind === "settings");
+    const keep = new Set<string>();
+    for (const leaf of panes) {
+      if (page) {
+        if (keep.size === 0 && !keys.has(keysOf(leaf)) && (leaf.content.kind === "staff" || leaf.content.kind === "settings")) keep.add(leaf.id);
+        continue;
+      }
+      const key = keysOf(leaf);
+      if (keep.size >= MAX_PANES || keys.has(key)) continue;
+      if ([...keep].some((leafId) => keysOf(panes.find((candidate) => candidate.id === leafId) ?? leaf) === key)) continue;
+      keep.add(leaf.id);
+    }
+    const kept = panes.filter((leaf) => keep.has(leaf.id));
+    const pruned = keepLeaves(root, keep);
+    if (pruned === null || kept.length === 0) continue;
+    for (const leaf of kept) keys.add(keysOf(leaf));
     sheetIds.add(id);
     const focus = str(entry["f"]);
-    sheets.push({ id, root, focus: focus !== null && panes.some((leaf) => leaf.id === focus) ? focus : (panes[0]?.id ?? id) });
+    sheets.push({ id, root: pruned, focus: focus !== null && kept.some((leaf) => leaf.id === focus) ? focus : (kept[0]?.id ?? id) });
   }
   if (sheets.length === 0) return EMPTY_WORKSPACE;
   const mru = Array.isArray(raw["mru"]) ? raw["mru"].filter((id): id is string => typeof id === "string" && sheetIds.has(id)) : [];

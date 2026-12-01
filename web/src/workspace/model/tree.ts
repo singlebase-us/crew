@@ -63,6 +63,19 @@ export function removeLeaf<C>(node: PaneNode<C>, id: string): PaneNode<C> | null
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
+/**
+ * 只留这组叶子，其它摘掉（兄弟补位、都摘掉时为 `null`）。cookie 恢复时用它把一页截到能要的格子，
+ * 而不是整页丢掉（WK5 评审：一页 9 格时丢掉那一页会把只有一页的工作区清空）。
+ */
+export function keepLeaves<C>(node: PaneNode<C>, keep: ReadonlySet<string>): PaneNode<C> | null {
+  if (node.type === "leaf") return keep.has(node.id) ? node : null;
+  const a = keepLeaves(node.a, keep);
+  const b = keepLeaves(node.b, keep);
+  if (a === null) return b;
+  if (b === null) return a;
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
 // ---- 拆分、比例、矩形、邻居（WK2 阶段 B）----
 
 /** `"a" | "b"` 的序列：从根走到某个拆分节点的路径（分隔条用它说「改哪一个」）。 */
@@ -173,4 +186,48 @@ export function neighbor<C>(node: PaneNode<C>, id: string, side: "left" | "right
     if (overlap > EPS && (best === null || overlap > best.overlap)) best = { id: other, overlap };
   }
   return best?.id ?? null;
+}
+
+// ---- 换位置（WK5 拖拽）----
+
+/** 相对某一格的方向：拖到它的左边 / 右边 / 上面 / 下面（`left` / `right` 左右分，`up` / `down` 上下分）。 */
+export type Side = "left" | "right" | "up" | "down";
+
+/** 这个方向是左右分还是上下分。 */
+export function splitDirection(side: Side): "r" | "c" {
+  return side === "left" || side === "right" ? "r" : "c";
+}
+
+/** 在这个方向上，搬过去的那一格是不是排在前（左 / 上）。 */
+export function landsFirst(side: Side): boolean {
+  return side === "left" || side === "up";
+}
+
+/** 把 `leaf` 放到 `into` 的 `side` 那侧：`into` 一分为二，比例各半，`leaf` 在前或后由方向决定。 */
+export function placeBeside<C>(node: PaneNode<C>, into: string, side: Side, leaf: Leaf<C>): PaneNode<C> {
+  if (node.type === "leaf") {
+    if (node.id !== into) return node;
+    const dir = splitDirection(side);
+    return landsFirst(side)
+      ? { type: "split", dir, ratio: 0.5, a: leaf, b: node }
+      : { type: "split", dir, ratio: 0.5, a: node, b: leaf };
+  }
+  const a = placeBeside(node.a, into, side, leaf);
+  const b = placeBeside(node.b, into, side, leaf);
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/**
+ * 把叶子 `id` 搬到叶子 `into` 的 `side` 那侧（WK5 把面板拖到另一格上）。先把它从树上摘下来（兄弟补位），
+ * 再放到目标旁边：目标本来就是它、目标不在树上、或者摘完只剩它自己时原样返回。
+ *
+ * 叶子的 id 不变，所以搬完还是同一个面板（视图按 id 保留挂载点，终端不重建）。
+ */
+export function moveLeaf<C>(node: PaneNode<C>, id: string, into: string, side: Side): PaneNode<C> {
+  if (id === into) return node;
+  const moving = findLeaf(node, id);
+  if (moving === null || findLeaf(node, into) === null) return node;
+  const without = removeLeaf(node, id);
+  if (without === null) return node;
+  return placeBeside(without, into, side, moving);
 }

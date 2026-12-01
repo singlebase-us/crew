@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COOKIE_BUDGET, cookieName, deserialize, fnv1a32, migrate, serialize } from "./serialize.ts";
+import { leaves } from "./tree.ts";
 import { type Content, EMPTY_WORKSPACE, focused, MAX_PANES, MAX_SHEETS, open, type Workspace } from "./sheets.ts";
 
 const term = (address: string, name: string | null = null): Content => ({ kind: "term", address, name });
@@ -63,6 +64,41 @@ test("a broken, unknown or hostile cookie gives an empty workspace", () => {
   const ws = deserialize(value);
   assert.deepEqual(ws.sheets.map((sheet) => sheet.id), ["s1"]);
   assert.ok(ws.seq > 4);
+});
+
+test("a cookie that holds nine panes keeps the first eight instead of emptying the workspace", () => {
+  // 一页 9 格（9 > MAX_PANES）是坏掉的布局：以前整页不要，只有一页时工作区就空了。
+  let node: Record<string, unknown> = { id: "p1", c: "t", addr: "t1", name: "one" };
+  for (let n = 2; n <= MAX_PANES + 1; n++) {
+    node = { d: "r", r: 0.5, a: node, b: { id: `p${n}`, c: "t", addr: `t${n}`, name: `s${n}` } };
+  }
+  const ws = migrate({ v: 1, active: "s1", sheets: [{ id: "s1", f: "p1", n: node }] });
+  assert.notEqual(ws, null);
+  if (ws === null) return;
+  assert.deepEqual(ws.sheets.map((sheet) => sheet.id), ["s1"]);
+  assert.equal(ws.sheets.length, 1);
+  const only = ws.sheets[0];
+  assert.equal(only === undefined ? -1 : leaves(only.root).length, MAX_PANES);
+});
+
+test("a cookie that mixes a terminal into a staff page comes back as the staff page alone", () => {
+  // 拖格子到员工页标签上会把它变成「员工页 + 终端」的分屏（WK5 评审 P0）：恢复时修回整页。
+  const ws = migrate({
+    v: 1,
+    active: "s2",
+    sheets: [
+      { id: "s1", f: "p1", n: { id: "p1", c: "t", addr: "t1", name: "one" } },
+      { id: "s2", f: "p2", n: { d: "r", r: 0.5, a: { id: "p2", c: "staff", name: "alice" }, b: { id: "p3", c: "t", addr: "t2", name: "two" } } },
+    ],
+  });
+  assert.notEqual(ws, null);
+  if (ws === null) return;
+  assert.equal(ws.sheets.length, 2);
+  const page = ws.sheets[1];
+  if (page === undefined) return;
+  assert.equal(page.root.type, "leaf");
+  assert.deepEqual(page.root, { type: "leaf", id: "p2", content: { kind: "staff", name: "alice" } });
+  assert.equal(page.focus, "p2");
 });
 
 test("the cookie name is crew-ws- plus the FNV-1a hash of the project root", () => {

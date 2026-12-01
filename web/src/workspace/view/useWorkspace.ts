@@ -17,14 +17,18 @@ import {
   EMPTY_WORKSPACE,
   focusPane,
   type LiveTerminal,
+  movePane,
+  movePaneToSheet,
+  moveSheet,
   open,
   type OpenIntent,
   rebind,
   removedContents,
   setSplitRatio,
+  shiftPane,
   type Workspace,
 } from "../model/sheets.ts";
-import type { SplitPath } from "../model/tree.ts";
+import type { Side, SplitPath } from "../model/tree.ts";
 import { paneDispose } from "../registry.ts";
 
 export interface WorkspaceApi {
@@ -47,6 +51,14 @@ export interface WorkspaceApi {
   setRatio(sheetId: string, path: SplitPath, ratio: number, min: number, done: boolean): void;
   /** 恢复之后对一遍在线终端：按名接回，返回接不回的地址。 */
   rebind(live: readonly LiveTerminal[]): string[];
+  /** 拖标题栏落到另一格上（WK5）：同一页内是换位置，跨页是搬过去。 */
+  movePane(leafId: string, toSheetId: string, intoLeafId: string, side: Side): void;
+  /** 把一格挪进另一个标签页（拖到标签上、右键「移到上一个 / 下一个标签页」）。 */
+  movePaneToTab(leafId: string, sheetId: string): void;
+  /** 拖标签页、右键或 `Alt+←/→`：把它放到第 `at` 位。 */
+  moveSheet(sheetId: string, at: number): void;
+  /** 与左 / 右邻格交换（右键菜单与键盘的等价操作）。 */
+  shiftPane(leafId: string, side: Side): void;
 }
 
 /**
@@ -99,6 +111,18 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       return done && next === prev ? { ...prev } : next;
     });
   }, []);
+  const movePaneTo = useCallback((leafId: string, toSheetId: string, intoLeafId: string, side: Side) => {
+    setWs((prev) => movePane(prev, leafId, toSheetId, intoLeafId, side));
+  }, []);
+  const movePaneTab = useCallback((leafId: string, sheetId: string) => {
+    setWs((prev) => movePaneToSheet(prev, leafId, sheetId));
+  }, []);
+  const moveSheetTo = useCallback((sheetId: string, at: number) => {
+    setWs((prev) => moveSheet(prev, sheetId, at));
+  }, []);
+  const shiftPaneBy = useCallback((leafId: string, side: Side) => {
+    setWs((prev) => shiftPane(prev, leafId, side));
+  }, []);
   const rebindLive = useCallback((live: readonly LiveTerminal[]) => {
     const result = rebind(latest.current, live);
     if (result.ws !== latest.current) setWs(result.ws);
@@ -119,6 +143,10 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       closeTerminals: closeTerms,
       setRatio,
       rebind: rebindLive,
+      movePane: movePaneTo,
+      movePaneToTab: movePaneTab,
+      moveSheet: moveSheetTo,
+      shiftPane: shiftPaneBy,
     }),
     [ws, ready, restored, openIntent, focus, closeLeaf, closeSheetById, activateSheet, cycleSheet, closeTerms, setRatio, rebindLive],
   );

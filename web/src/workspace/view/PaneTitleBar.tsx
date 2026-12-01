@@ -6,8 +6,10 @@
 // 菜单项由工作区的视图给（`widgets/ContextMenu`）。
 //
 // 句柄：`.pane-title[data-pane]`、`.pane-kind`（只在 shell 上）、`button[data-split]`、`button[data-closes]`。
+//
+// WK5：标题栏本身可以拖（`draggable`），载荷与落点由工作区的视图给；这里只管把事件报上去。
 
-import { type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useT } from "../../i18n/I18nProvider";
 import type { PaneTitle } from "../registry.ts";
 import { closeAffordance } from "./paneChrome.ts";
@@ -21,9 +23,13 @@ export interface PaneTitleBarProps {
   onClose(): void;
   /** 菜单打开的位置（视口坐标）：鼠标在哪就在哪，键盘打开时放在标题栏的左下角。 */
   onMenu(at: { x: number; y: number }): void;
+  /** 开始拖这一格（WK5）：交给工作区往 `dataTransfer` 里放载荷。 */
+  onDragStart(event: DragEvent<HTMLDivElement>): void;
+  /** 拖完了（成功或取消都来一次）：落点高亮要收掉。 */
+  onDragEnd(): void;
 }
 
-export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose, onMenu }: PaneTitleBarProps) {
+export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose, onMenu, onDragStart, onDragEnd }: PaneTitleBarProps) {
   const t = useT();
   const close = closeAffordance(title.closes);
 
@@ -49,6 +55,9 @@ export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose
       className={focused ? "pane-title focused" : "pane-title"}
       data-pane={paneId}
       title={title.hint ?? undefined}
+      draggable
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onPointerDown={onPointerDown}
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}

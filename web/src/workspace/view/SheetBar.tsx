@@ -10,9 +10,15 @@
 //
 // 键盘用户不需要额外的 tab 语义：每个标签页是两个普通的 `<button>`（选中、关闭），Tab 键能走到，
 // `Ctrl+Tab` 由 `App` 的命令处理。
+//
+// WK5：标签可以拖着换位置（`SHEET_TYPE`），也可以接住从面板拖过来的那一格（`PANE_TYPE`，落进来就搬进这一页）。
+// 等价操作是标签上的右键菜单（左移 / 右移）和 `Alt+←/→`，三个入口都走同一个 `onMove` / `onDropPane`。
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
+import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
+import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
+import { canTakePane } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
@@ -26,15 +32,76 @@ export interface SheetBarProps {
   dirty: (content: Content) => boolean;
   onActivate: (sheetId: string) => void;
   onClose: (sheetId: string) => void;
-  /** 新建标签页（WK4 接上新 shell；现在由 `App` 提示）。 */
+  /** 新建标签页（WK4 起是新 shell）。 */
   onNew: () => void;
+  /** 把标签页挪到第 `at` 位（拖拽、右键菜单、`Alt+←/→` 共用，WK5）。 */
+  onMove: (sheetId: string, at: number) => void;
+  /** 一格面板被拖到这一页的标签上：搬进这一页（WK5）。 */
+  onDropPane: (leafId: string, sheetId: string) => void;
 }
 
-export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew }: SheetBarProps) {
+export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove, onDropPane }: SheetBarProps) {
   const t = useT();
   const strip = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState(false);
   const [shifted, setShifted] = useState(false);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  // 右键菜单：左移 / 右移就是 `Alt+←/→` 的同一件事，到头了置灰。
+  const openMenu = (sheetId: string, name: string, index: number, at: { x: number; y: number }) => {
+    setMenu({
+      x: at.x,
+      y: at.y,
+      label: t("Actions for {name}", { name }),
+      items: [
+        { id: "move-tab-left", label: t("Move tab left"), disabled: index === 0, onSelect: () => onMove(sheetId, index - 1) },
+        { id: "move-tab-right", label: t("Move tab right"), disabled: index === ws.sheets.length - 1, onSelect: () => onMove(sheetId, index + 1) },
+      ],
+    });
+  };
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, sheetId: string, index: number) => {
+    if (!event.altKey) return;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      onMove(sheetId, index - 1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      onMove(sheetId, index + 1);
+    }
+  };
+  // 拖动中的 `dragover` 只读得到类型：标签页认标签页，标签也认面板（落进来就搬进这一页）。
+  // 面板能不能落进这一页由模型的 `canTakePane` 回答（整页标签页、已满 8 格的不接）：这里只是不
+  // 调 `preventDefault`，浏览器就画「不可放下」；真正的拒绝在 `movePane` 那一侧。
+  const onTabDragOver = (event: DragEvent<HTMLDivElement>, sheetId: string) => {
+    const types = Array.from(event.dataTransfer.types);
+    const tab = carries(types, SHEET_TYPE);
+    const pane = carries(types, PANE_TYPE);
+    if (!tab && !pane) return;
+    // 拖一格进来时，这一页接不接由模型说；拖的是标签页时照旧只调顺序。
+    if (pane && !tab && !canTakePane(ws, sheetId)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setOver((prev) => (prev === sheetId ? prev : sheetId));
+  };
+  const onTabDrop = (event: DragEvent<HTMLDivElement>, sheetId: string, index: number) => {
+    const pane = decodeDrag(event.dataTransfer.getData(PANE_TYPE));
+    const from = event.dataTransfer.getData(SHEET_TYPE);
+    setOver(null);
+    setDrag(null);
+    if (pane !== null && pane.kind === "pane") {
+      event.preventDefault();
+      onDropPane(pane.leafId, sheetId);
+      return;
+    }
+    const source = ws.sheets.findIndex((sheet) => sheet.id === from);
+    if (source < 0) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    onMove(from, dropIndex(source, index, event.clientX > rect.left + rect.width / 2));
+  };
 
   // 溢出与「左边还藏着标签」：两者都用 mask 渐隐表示（`data-over` / `data-shift`）。
   const measure = useCallback(() => {
@@ -73,7 +140,7 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew }: Sheet
         data-shift={shifted ? "1" : "0"}
         onScroll={measure}
       >
-        {ws.sheets.map((sheet) => {
+        {ws.sheets.map((sheet, index) => {
           const content = sheetContent(sheet);
           const name = content === null ? sheet.id : label(content);
           const active = sheet.id === ws.active;
@@ -84,7 +151,27 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew }: Sheet
               data-sheet={sheet.id}
               data-active={active ? "1" : "0"}
               data-dirty={edited ? "1" : "0"}
+              data-drag={drag === sheet.id ? "1" : "0"}
+              data-drop={over === sheet.id ? "1" : "0"}
               key={sheet.id}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData(SHEET_TYPE, sheet.id);
+                event.dataTransfer.setData("text/plain", name);
+                setDrag(sheet.id);
+              }}
+              onDragEnd={() => {
+                setDrag(null);
+                setOver(null);
+              }}
+              onDragOver={(event) => onTabDragOver(event, sheet.id)}
+              onDragLeave={() => setOver((prev) => (prev === sheet.id ? null : prev))}
+              onDrop={(event) => onTabDrop(event, sheet.id, index)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                openMenu(sheet.id, name, index, { x: event.clientX, y: event.clientY });
+              }}
             >
               <span className="sheet-tab-glyph" aria-hidden="true">
                 {content === null ? "" : GLYPH[content.kind]}
@@ -93,8 +180,10 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew }: Sheet
                 className="sheet-tab-name"
                 type="button"
                 title={name}
+                aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                 aria-current={active ? "page" : undefined}
                 onClick={() => onActivate(sheet.id)}
+                onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}
               >
                 {name}
               </button>
@@ -116,6 +205,7 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew }: Sheet
           );
         })}
       </div>
+      {menu === null ? null : <ContextMenu menu={menu} onClose={closeMenu} />}
       <button
         id="new-tab"
         className="icon-btn"

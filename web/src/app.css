@@ -71,6 +71,9 @@ header { gap: 8px; padding: 0 12px 0 8px; align-items: stretch; }
 .sheet-tab-dot { display: none; font-size: 9px; line-height: 1; color: var(--accent); }
 .sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-x { display: none; }
 .sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-dot { display: block; }
+/* WK5 拖拽：拖起来的那一页淡一点，指针停住的那一页左沿亮一条——松手它就排在这儿。 */
+.sheet-tab[data-drag="1"] { opacity: 0.5; }
+.sheet-tab[data-drop="1"] { box-shadow: inset 2px 0 0 var(--accent); }
 /* 「+」在滚动区之外，紧贴最后一个标签，26px 方形。 */
 #new-tab { flex: none; align-self: flex-end; width: var(--icon); height: var(--icon); margin: 0 0 0 2px; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
 #new-tab:hover { background: var(--panel2); color: var(--fg); }
@@ -188,6 +191,12 @@ main { overflow: auto; display: flex; flex-direction: column; }
 .pane-btn:hover { background: var(--line); color: var(--fg); }
 .pane-close[data-closes="end"] { color: var(--b); }
 .pane-close[data-closes="end"]:hover { background: color-mix(in srgb, var(--b) 22%, transparent); }
+/* WK5 拖拽落点：要落进去的那一半亮起来，边上一条强调线——松手就是拆在这儿。 */
+.pane-drop { position: absolute; z-index: 4; pointer-events: none; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.pane-drop[data-side="left"] { left: 0; top: 0; bottom: 0; width: 50%; border-left: 2px solid var(--accent); }
+.pane-drop[data-side="right"] { right: 0; top: 0; bottom: 0; width: 50%; border-right: 2px solid var(--accent); }
+.pane-drop[data-side="up"] { left: 0; right: 0; top: 0; height: 50%; border-top: 2px solid var(--accent); }
+.pane-drop[data-side="down"] { left: 0; right: 0; bottom: 0; height: 50%; border-bottom: 2px solid var(--accent); }
 .pane-divider { flex: none; background: var(--line); }
 .pane-divider[data-dir="r"] { width: 5px; cursor: col-resize; }
 .pane-divider[data-dir="c"] { height: 5px; cursor: row-resize; }

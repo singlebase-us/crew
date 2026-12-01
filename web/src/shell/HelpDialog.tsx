@@ -10,6 +10,8 @@ const SHORTCUTS: [string, Msg][] = [
   ["Ctrl+Tab", "Next tab"],
   ["Ctrl+Shift+Tab", "Previous tab"],
   ["Ctrl+Shift+W", "Close the focused pane"],
+  ["Alt+← →", "Move a tab left or right"],
+  ["Shift+F10", "Menu for a tab or a pane"],
   ["/", "Focus the search box"],
   ["j k", "Move up and down between staff"],
   ["?", "Show this help"],
