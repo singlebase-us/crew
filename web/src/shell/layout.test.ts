@@ -31,3 +31,10 @@ test("only one #aside-toggle is rendered at a time", () => {
   assert.match(read("../App.tsx"), /\{asideOpen \? <AsideHead /u);
   assert.match(read("./Topbar.tsx"), /\{props\.asideOpen \? null : \(/u);
 });
+
+test("a collapsed sidebar leaves the top bar with just the expand button", () => {
+  // 用户 2026-12-01：收起后顶栏不再显示 crew 名字，标识只留在左栏顶部（`AsideHead`）。
+  const topbar = read("./Topbar.tsx");
+  assert.doesNotMatch(topbar, /className="brand"/u);
+  assert.match(read("./AsideHead.tsx"), /className="brand"/u);
+});
