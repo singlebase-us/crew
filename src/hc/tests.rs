@@ -606,3 +606,107 @@ fn kill_maps_the_hc_json_error() {
     assert_eq!(err.kind(), crate::ErrorKind::External);
     assert_eq!(err.message(), "hc kill t7 failed: fake-hc: forced exit 3");
 }
+
+const WINPS: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+const REMOVE: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue";
+
+#[test]
+fn powershell_shell_request_is_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let cwd = Path::new(r"C:\Users\u\带 空格");
+    let result = run_powershell_with(
+        &fake_hc(),
+        WINPS,
+        "shell-2",
+        cwd,
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    assert_eq!(result.address, "t9");
+    assert_eq!(result.name.as_deref(), Some("shell-2"));
+    let tokens = connect_log(&log);
+    assert_eq!(tokens.len(), 3, "{tokens:?}");
+    let run: Value = serde_json::from_str(&tokens[2]).unwrap();
+    // 没有 caller（没有父终端）；env 为空；label 只有 crew.shell=1。
+    assert_eq!(
+        run,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "terminal.run",
+            "params": {
+                "argv": [WINPS, "-NoLogo", "-NoExit", "-Command", REMOVE],
+                "name": "shell-2",
+                "cwd": r"C:\Users\u\带 空格",
+                "labels": {"crew.shell": "1"},
+                "env": {},
+            },
+        })
+    );
+}
+
+#[test]
+fn powershell_shell_failure_hints_at_the_shell() {
+    let error = r#"{"code":-32000,"message":"cannot start","data":{"kind":"spawn_failed"}}"#;
+    let err = run_powershell_with(
+        &fake_hc(),
+        WINPS,
+        "shell-1",
+        Path::new(r"C:\w"),
+        &[("FAKE_HC_RUN_ERROR", error)],
+    )
+    .unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert_eq!(
+        err.message(),
+        "hc terminal.run failed (spawn_failed): cannot start"
+    );
+    assert_eq!(
+        err.hint(),
+        format!(
+            "check that hc core is running (hc ls) and that {WINPS} starts in C:\\w; or open a new terminal in herdr"
+        )
+    );
+}
+
+#[test]
+fn page_shell_argv_accepts_both_powershells_on_windows() {
+    let argv = |exe: &str| powershell_command(exe);
+    for exe in [
+        WINPS,
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        r"D:\Tools\PowerShell\8\PWSH.EXE",
+        r"\\server\share\PowerShell.exe",
+    ] {
+        assert!(page_shell_argv(Platform::Windows, &argv(exe)), "{exe}");
+    }
+    for exe in [
+        "pwsh.exe",
+        r"PowerShell\7\pwsh.exe",
+        r"C:\Windows\System32\cmd.exe",
+        r"C:\x\pwsh.exe.bat",
+        "",
+    ] {
+        assert!(!page_shell_argv(Platform::Windows, &argv(exe)), "{exe:?}");
+    }
+    let mut extra = argv(WINPS);
+    extra.push("-NoProfile".to_owned());
+    let mut changed = argv(WINPS);
+    changed[4] = changed[4].replace("Env:CREW_STAFF", "Env:CREW_X");
+    let short = argv(WINPS)[..4].to_vec();
+    let hc_default = vec!["powershell.exe".to_owned(), "-NoExit".to_owned()];
+    for bad in [
+        extra,
+        changed,
+        short,
+        hc_default,
+        Vec::new(),
+        shell_command(),
+    ] {
+        assert!(!page_shell_argv(Platform::Windows, &bad), "{bad:?}");
+    }
+    // 两个平台的规则互不通用。
+    assert!(page_shell_argv(Platform::Unix, &shell_command()));
+    assert!(!page_shell_argv(Platform::Unix, &argv(WINPS)));
+}

@@ -376,6 +376,15 @@ mod tests {
         assert_eq!(groups, ["t1"], "组头和左栏一致");
     }
 
+    /// 本平台网页 shell 的 argv（`hc::page_shell_argv` 按编译目标的规则认）。
+    fn page_argv() -> Vec<String> {
+        if cfg!(windows) {
+            hc::powershell_command(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        } else {
+            hc::shell_command()
+        }
+    }
+
     fn shell_row(address: &str) -> Value {
         json!({ "address": address, "name": "shell-1", "state": "live" })
     }
@@ -400,7 +409,7 @@ mod tests {
         let mut fetch = |address: &str| {
             asked.push(address.to_owned());
             let argv = if address == "t20" {
-                hc::shell_command()
+                page_argv()
             } else {
                 vec!["bash".to_owned()]
             };
@@ -414,20 +423,17 @@ mod tests {
 
     #[test]
     fn is_page_shell_needs_label_local_address_and_exact_argv() {
-        assert!(hc::is_page_shell(&shell_info("t20", hc::shell_command())));
+        assert!(hc::is_page_shell(&shell_info("t20", page_argv())));
         assert!(!hc::is_page_shell(&shell_info(
             "t20",
             vec!["bash".to_owned()]
         )));
-        assert!(!hc::is_page_shell(&shell_info(
-            "wsl/t20",
-            hc::shell_command()
-        )));
-        let mut extra = hc::shell_command();
+        assert!(!hc::is_page_shell(&shell_info("wsl/t20", page_argv())));
+        let mut extra = page_argv();
         extra.push("x".to_owned());
         assert!(!hc::is_page_shell(&shell_info("t20", extra)));
         let unlabeled: TerminalInfo = serde_json::from_value(
-            json!({ "address": "t20", "argv": hc::shell_command(), "labels": null }),
+            json!({ "address": "t20", "argv": page_argv(), "labels": null }),
         )
         .unwrap();
         assert!(!hc::is_page_shell(&unlabeled), "argv 对但没有 label");

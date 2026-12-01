@@ -24,8 +24,9 @@ pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
 pub use stream::{Attached, TermReader, TermSize, TermWriter};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName};
+use crate::infra::project::Platform;
 use serde::Deserialize;
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -146,13 +147,103 @@ pub fn shell_command() -> Vec<String> {
     ]
 }
 
-/// 网页起的 shell：本机、带 `crew.shell=1`、**并且** hc 记下的 argv 就是 [`shell_command`]。
-/// 只打了 label 的终端（例如事后给 Commander 的终端打上 `crew.shell=1`）不算：网页不列、不结束它
-/// （参考 VS Code 只结束自己 pty host 起的进程）。
+/// 原生 Windows 上网页 shell 的程序（DESIGN 第 29 条）：`<exe> -NoLogo -NoExit -Command <删变量>`。
+/// Windows 没有 `exec`，`-NoExit -Command` 在同一个 PowerShell 进程里先删 [`CREW_ENV_VARS`]
+/// 再停在提示符，不多一层父进程。`Env:` 不分大小写，与 Windows 的环境变量语义一致。
+/// 命令里没有引号：hc 怎么拼命令行都不会拆坏它（`-Command` 会把其后的参数拼回一条命令）。
+pub fn powershell_command(exe: &str) -> Vec<String> {
+    let mut argv = vec![exe.to_owned()];
+    argv.extend(powershell_tail());
+    argv
+}
+
+/// [`powershell_command`] 里程序之后的 4 项；认网页 shell 时逐字比较这一段。
+fn powershell_tail() -> [String; 4] {
+    let vars: Vec<String> = CREW_ENV_VARS.iter().map(|v| format!("Env:{v}")).collect();
+    [
+        "-NoLogo".to_owned(),
+        "-NoExit".to_owned(),
+        "-Command".to_owned(),
+        format!(
+            "Remove-Item -Path {} -ErrorAction SilentlyContinue",
+            vars.join(",")
+        ),
+    ]
+}
+
+/// hc 记下的 argv 是不是 crew 的网页 shell 包装命令。unix：逐字等于 [`shell_command`]。
+/// Windows：程序是 `pwsh.exe` / `powershell.exe` 的绝对路径（文件名不分大小写），其余参数逐字等于
+/// [`powershell_command`] 的尾巴——PowerShell 升级或新装后路径会变，旧的网页 shell 照样认得；
+/// argv 创建后不变，所以事后打 label 的终端仍然对不上。写成带平台参数的纯函数，Linux 上也能测。
+pub fn page_shell_argv(platform: Platform, argv: &[String]) -> bool {
+    match platform {
+        Platform::Unix => argv == shell_command().as_slice(),
+        Platform::Windows => match argv.split_first() {
+            Some((exe, tail)) => is_powershell_exe(exe) && tail == powershell_tail().as_slice(),
+            None => false,
+        },
+    }
+}
+
+/// `X:\…\pwsh.exe` 或 `\\server\…\powershell.exe`；按 Windows 规则判断，与运行平台无关。
+fn is_powershell_exe(exe: &str) -> bool {
+    let bytes = exe.as_bytes();
+    let absolute = exe.starts_with("\\\\")
+        || (bytes.len() > 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'));
+    let file = exe.rsplit(['\\', '/']).next().unwrap_or("");
+    absolute
+        && (file.eq_ignore_ascii_case("pwsh.exe") || file.eq_ignore_ascii_case("powershell.exe"))
+}
+
+/// 网页起的 shell：本机、带 `crew.shell=1`、**并且** hc 记下的 argv 是 crew 的包装命令
+/// （[`page_shell_argv`]）。只打了 label 的终端（例如事后给 Commander 的终端打上 `crew.shell=1`）
+/// 不算：网页不列、不结束它（参考 VS Code 只结束自己 pty host 起的进程）。
 pub fn is_page_shell(info: &TerminalInfo) -> bool {
     !is_remote_address(&info.address)
         && info.label(SHELL_LABEL) == Some("1")
-        && info.argv == shell_command()
+        && page_shell_argv(Platform::NATIVE, &info.argv)
+}
+
+/// 原生 Windows 上起网页 shell 的 `terminal.run`（PLAN §4.26 WB1-Win）：程序是
+/// [`powershell_command`]；`env` 为空（core 的环境原样，`CREW_*` 由包装命令删）；不传 `caller`，
+/// 所以没有父终端（同 unix 的 `--no-parent`）；label 只有 `crew.shell=1`。
+pub fn powershell_spec(exe: &str, name: &str, cwd: &Path) -> ConnectSpec {
+    ConnectSpec {
+        name: name.to_owned(),
+        cwd: cwd.to_path_buf(),
+        labels: vec![(SHELL_LABEL.to_owned(), "1".to_owned())],
+        argv: powershell_command(exe),
+        env: Vec::new(),
+        caller: None,
+    }
+}
+
+/// 按 [`powershell_spec`] 经 `hc connect` 起网页 shell。`hc connect` 失败时的提示原本面向派活，
+/// 这里换成面向网页 shell 的下一步（kind 与消息不变）。
+pub fn run_powershell(exe: &str, name: &str, cwd: &Path) -> Result<RunResult> {
+    run_powershell_with(&program(), exe, name, cwd, &[])
+}
+
+fn run_powershell_with(
+    program: &Path,
+    exe: &str,
+    name: &str,
+    cwd: &Path,
+    envs: &[(&str, &str)],
+) -> Result<RunResult> {
+    connect_with(program, &powershell_spec(exe, name, cwd), envs).map_err(|e| {
+        Error::new(
+            e.kind(),
+            e.message(),
+            format!(
+                "check that hc core is running (hc ls) and that {exe} starts in {}; or open a new terminal in herdr",
+                cwd.display()
+            ),
+        )
+    })
 }
 
 /// 网页新开 shell 的 `hc` 参数（PLAN §4.26 WB1）：`--` 之后是 [`shell_command`]；
