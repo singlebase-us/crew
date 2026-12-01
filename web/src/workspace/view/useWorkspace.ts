@@ -1,17 +1,111 @@
-// 工作区状态（WK1）：跟着地址栏走。hash 指向的内容由 `App` 换算成 `Content` 交进来，这里用模型的
-// `follow` 算出下一份工作区。按 React 的「由 props 派生 state」写法在渲染时同步更新：hash 一变，
-// 同一次渲染里画的就是新内容，不会先画一帧旧的。
+// 工作区状态（PLAN §4.26）：工作区为准，地址栏只是它的镜像（`App` 负责两边同步）。左栏、协作图、地址栏
+// 都发「打开」意图；布局存 cookie `crew-ws-<项目根的 FNV-1a>`，刷新后还原。
 //
-// 布局写 cookie、分屏与标签页的意图随 WK2、WK3 加在这里。
+// 会话的生命周期由模型驱动（架构评审 W1）：每次提交之后比较上一份和这一份工作区，从模型里消失的内容交给
+// 它的 `PaneKind.dispose`。放在 effect 里，所以在子组件（面板）的 effect 之后跑：同一个格子换终端时，
+// 新会话先挂上、接手 xterm，旧会话才被结束。
 
-import { useState } from "react";
-import { type Content, EMPTY_WORKSPACE, follow, type Workspace } from "../model/sheets.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readCookie } from "../../i18n/core";
+import { cookieName as nameFor, deserialize, serialize } from "../model/serialize.ts";
+import {
+  close,
+  closeTerminals,
+  dropInactivePages,
+  EMPTY_WORKSPACE,
+  focusPane,
+  type LiveTerminal,
+  open,
+  type OpenIntent,
+  rebind,
+  removedContents,
+  setSplitRatio,
+  type Workspace,
+} from "../model/sheets.ts";
+import type { SplitPath } from "../model/tree.ts";
+import { paneDispose } from "../registry.ts";
 
-export function useWorkspace(content: Content | null): Workspace {
-  const signature = content === null ? "" : JSON.stringify(content);
-  const [state, setState] = useState(() => ({ signature, ws: follow(EMPTY_WORKSPACE, content) }));
-  if (state.signature === signature) return state.ws;
-  const ws = follow(state.ws, content);
-  setState({ signature, ws });
-  return ws;
+export interface WorkspaceApi {
+  ws: Workspace;
+  /** cookie 读过了（或者确定读不到）：地址栏的初始内容这时才打开，免得被恢复出来的布局盖掉。 */
+  ready: boolean;
+  /** 恢复出来的布局已经生效（没有 cookie 时也为真）：按名接回要等到这时，不然对的是空工作区。 */
+  restored: boolean;
+  open(intent: OpenIntent): void;
+  focus(leafId: string): void;
+  close(leafId: string): void;
+  closeTerminals(addresses: readonly string[]): void;
+  /** 拖分隔条：`done` 为假时只改内存，为真（松手）时才写 cookie。 */
+  setRatio(sheetId: string, path: SplitPath, ratio: number, min: number, done: boolean): void;
+  /** 恢复之后对一遍在线终端：按名接回，返回接不回的地址。 */
+  rebind(live: readonly LiveTerminal[]): string[];
+}
+
+/**
+ * `projectRoot`：`undefined` = 还不知道（/api/meta 没回来），`null` = 拿不到（不读写 cookie，照常用）。
+ */
+export function useWorkspace(projectRoot: string | null | undefined): WorkspaceApi {
+  const [ws, setWs] = useState<Workspace>(EMPTY_WORKSPACE);
+  const latest = useRef(ws);
+  latest.current = ws;
+  const cookie = projectRoot === undefined || projectRoot === null ? null : nameFor(projectRoot);
+  const ready = projectRoot !== undefined;
+
+  // 第一次知道项目根：从 cookie 恢复。`restored` 和恢复出来的工作区在同一次更新里生效。
+  const restoring = useRef(false);
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (!ready || restoring.current) return;
+    restoring.current = true;
+    const saved = cookie === null ? EMPTY_WORKSPACE : deserialize(readCookie(document.cookie, cookie));
+    if (saved.sheets.length > 0) setWs(saved);
+    setRestored(true);
+  }, [ready, cookie]);
+
+  // 写 cookie：拖分隔条的过程中不写，松手时写。
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (cookie === null || !restored || dragging.current) return;
+    document.cookie = `${cookie}=${serialize(ws)}; Path=/; SameSite=Strict; Max-Age=31536000`;
+  }, [ws, cookie, restored]);
+
+  const committed = useRef<Workspace>(EMPTY_WORKSPACE);
+  useEffect(() => {
+    const before = committed.current;
+    committed.current = ws;
+    for (const gone of removedContents(before, ws)) paneDispose(gone);
+  }, [ws]);
+
+  const openIntent = useCallback((intent: OpenIntent) => setWs((prev) => dropInactivePages(open(prev, intent))), []);
+  const focus = useCallback((leafId: string) => setWs((prev) => dropInactivePages(focusPane(prev, leafId))), []);
+  const closeLeaf = useCallback((leafId: string) => setWs((prev) => close(prev, leafId)), []);
+  const closeTerms = useCallback((addresses: readonly string[]) => setWs((prev) => closeTerminals(prev, addresses)), []);
+  const setRatio = useCallback((sheetId: string, path: SplitPath, ratio: number, min: number, done: boolean) => {
+    dragging.current = !done;
+    setWs((prev) => {
+      const next = setSplitRatio(prev, sheetId, path, ratio, min);
+      // 松手时比例没变（点了一下没拖）也要写一次 cookie：拖动中跳过的那几次。
+      return done && next === prev ? { ...prev } : next;
+    });
+  }, []);
+  const rebindLive = useCallback((live: readonly LiveTerminal[]) => {
+    const result = rebind(latest.current, live);
+    if (result.ws !== latest.current) setWs(result.ws);
+    return result.gone;
+  }, []);
+
+  return useMemo(
+    () => ({
+      ws,
+      ready,
+      restored,
+      open: openIntent,
+      focus,
+      close: closeLeaf,
+      closeTerminals: closeTerms,
+      setRatio,
+      rebind: rebindLive,
+    }),
+    [ws, ready, restored, openIntent, focus, closeLeaf, closeTerms, setRatio, rebindLive],
+  );
 }

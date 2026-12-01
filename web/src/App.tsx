@@ -13,7 +13,7 @@ import type {
   StaffDetail,
   StaffSummary,
 } from "./api/types";
-import { type Route, useAsync, useInterval, useRoute } from "./hooks";
+import { type Route, routeHash, useAsync, useInterval, useRoute } from "./hooks";
 import { useT } from "./i18n/I18nProvider";
 import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
@@ -21,6 +21,9 @@ import { AsideHead } from "./shell/AsideHead";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
+import { useEndTerminal } from "./shell/useEndTerminal";
+import { statusIconOf } from "./shell/instStatus";
+import { endingWith } from "./rowActions";
 import { useStaffOrder } from "./shell/useRowOrder";
 import { shownTerminal, spokenName } from "./naming";
 import { wantsNativeMenu } from "./shell/nativeMenu";
@@ -37,23 +40,26 @@ import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
 import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
-import { type Content, focused } from "./workspace/model/sheets";
-import { paneCommand } from "./workspace/registry";
+import { type Content, contentKey, focused, locate, type OpenIntent, staffIn } from "./workspace/model/sheets";
+import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
 import { useWorkspace } from "./workspace/view/useWorkspace";
 import { WorkspaceView } from "./workspace/view/Workspace";
 
 // 工作区的内容（终端、协作图、员工页、设置）经注册表渲染（PLAN §4.26）。
 registerPanes();
 
-/** 地址栏 hash → 工作区内容（WK1：hash 指向什么，唯一的面板就显示什么）。 */
-function contentOf(route: Route): Content | null {
+/**
+ * 地址栏 hash → 工作区内容（WK1 的桥：hash 指向什么，就打开什么）。终端内容带上 hc 的终端名
+ * （`nameOf`，查不到为 `null`；布局恢复时按名接回）。
+ */
+function contentOf(route: Route, nameOf: (address: string) => string | null): Content | null {
   switch (route.kind) {
     case "staff":
       return { kind: "staff", name: route.name };
     case "flow":
       return { kind: "flow" };
     case "term":
-      return { kind: "term", address: route.address };
+      return { kind: "term", address: route.address, name: nameOf(route.address) };
     case "settings":
       return { kind: "settings", section: route.section ?? null };
     case "empty":
@@ -61,11 +67,21 @@ function contentOf(route: Route): Content | null {
   }
 }
 
+/** 地址栏要的内容是不是已经聚焦着（终端名不算：它只补不丢）。 */
+function sameTarget(wanted: Content, current: Content | null): boolean {
+  if (current === null || contentKey(wanted) !== contentKey(current)) return false;
+  if (wanted.kind === "staff" && current.kind === "staff") return wanted.name === current.name;
+  if (wanted.kind === "settings" && current.kind === "settings") return wanted.section === current.section;
+  return true;
+}
+
 /** 工作区内容 → 地址栏 hash（`contentOf` 的反方向）。 */
 function routeOf(content: Content): Route {
   switch (content.kind) {
     case "settings":
       return content.section === null ? { kind: "settings" } : { kind: "settings", section: content.section };
+    case "term":
+      return { kind: "term", address: content.address };
     default:
       return content;
   }
@@ -140,44 +156,44 @@ export function App() {
   useEffect(refreshInstances, [refreshInstances]);
   useInterval(refreshInstances, INSTANCES_MS);
 
+  // 工作区（PLAN §4.26）：工作区为准，地址栏是它的镜像。布局按项目根存 cookie，`/api/meta` 回来之前还不知道
+  // 项目根（`undefined`），拿不到时（`null`）照常用、不存。
+  const workspace = useWorkspace(meta.data?.project.root ?? (meta.error !== null ? null : undefined));
+  const ws = workspace.ws;
+  const current = focused(ws)?.leaf.content ?? null;
+  // 员工页是哪个员工，以工作区里的员工内容为准（架构评审 W3），不看地址栏。
+  const staffName = staffIn(ws)?.name ?? null;
+  // 左栏高亮、j / k 的起点：聚焦的是员工页时，就是它的员工。
+  const selected = current?.kind === "staff" ? current.name : null;
+
   /**
-   * 右键「退出」成功（左栏的行或协作图上的节点，`useEndTerminal`）：立刻重读在岗列表；如果正
-   * 开着被结束的终端页（含被组头连带结束的实例），直接回主区空状态，不留最后画面、不盖提示层
-   * （用户 2026-11-30 12:34）。实例自己退出 / 连接断开时的提示层不变。
+   * 右键「退出」成功（左栏的行、协作图上的节点、面板标题栏，`useEndTerminal`）：立刻重读在岗列表；显示
+   * 被结束的终端（含被组头连带结束的实例）的面板直接移除，兄弟补位，不留最后画面、不盖提示层（用户
+   * 2026-11-30 12:34，§4.26「乐观退出」）。实例自己退出 / 连接断开时的提示层不变。
    */
   const endedTerminal = useCallback(
     (ended: readonly string[]) => {
       refreshInstances();
-      if (route.kind === "term" && ended.includes(route.address)) go({ kind: "empty" });
+      workspace.closeTerminals(ended);
     },
-    [refreshInstances, route, go],
+    [refreshInstances, workspace.closeTerminals],
   );
 
-  const selected = route.kind === "staff" ? route.name : null;
-  // 切员工之前先过未保存检查：正在编辑、还没保存的内容不要静默丢掉（旧网页行为）。
-  const select = useCallback(
-    (name: string) => {
-      if (name === "") return;
-      if (name === selected) {
-        go({ kind: "staff", name });
-        return;
-      }
-      // 确认框要等用户点，所以这里不阻塞调用方：选了「继续编辑」就不动路由。
-      void confirmDiscard().then((ok) => {
-        if (ok) go({ kind: "staff", name });
-      });
-    },
-    [go, selected],
-  );
+  // 终端内容带上 hc 的终端名（恢复布局时按名接回）。
+  const terminalName = (address: string): string | null =>
+    instances?.terminals.find((entry) => entry.address === address)?.name ??
+    instances?.tree?.find((group) => group.parent?.address === address)?.parent?.name ??
+    null;
 
-  // 右键「编辑档案」：先切到档案标签再选中，这样选中同一个员工时标签也会回来。
-  const editStaff = useCallback(
-    (name: string) => {
-      setTab("profile");
-      select(name);
-    },
-    [select],
-  );
+  /**
+   * 打开一个内容。离开员工页（它会卸载）之前先过未保存检查；别的情况下没有脏文档，直接放行。
+   * `where`：`replace` 换掉聚焦面板，`right` / `down` 把聚焦面板一分为二（§4.26）。
+   */
+  const openContent = (content: Content, where: OpenIntent["where"] = "replace") => {
+    void confirmDiscard().then((ok) => {
+      if (ok) workspace.open({ content, where });
+    });
+  };
 
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
   const staffNames = useMemo(() => (staff.data ?? []).map((entry) => entry.name), [staff.data]);
@@ -200,41 +216,123 @@ export function App() {
     return [name, parent.agent, parent.where].filter((part) => part).join(" · ");
   };
 
-  // 去协作图同样先过未保存检查。
-  // 看终端（PLAN §4.23）也先过未保存检查：切走会卸载编辑器。
-  const openTerminal = useCallback(
-    (address: string) => {
-      if (address === "") return;
-      void confirmDiscard().then((ok) => {
-        if (ok) go({ kind: "term", address });
-      });
-    },
-    [go],
-  );
+  // 切员工之前先过未保存检查：正在编辑、还没保存的内容不要静默丢掉（旧网页行为）。
+  const select = (name: string) => {
+    if (name === "") return;
+    if (name === selected) {
+      workspace.open({ content: { kind: "staff", name }, where: "replace" });
+      return;
+    }
+    openContent({ kind: "staff", name });
+  };
 
-  const openFlow = useCallback(() => {
-    if (route.kind === "flow") return;
-    void confirmDiscard().then((ok) => {
-      if (ok) go({ kind: "flow" });
-    });
-  }, [go, route.kind]);
+  // 右键「编辑档案」：先切到档案标签再选中，这样选中同一个员工时标签也会回来。
+  const editStaff = (name: string) => {
+    setTab("profile");
+    select(name);
+  };
+
+  // 点实例行 = 切到这个终端（已开着就聚焦过去，否则在聚焦面板里换成它，§4.26「左栏」）。
+  const openTerminal = (address: string, where: OpenIntent["where"] = "replace") => {
+    if (address === "") return;
+    openContent({ kind: "term", address, name: terminalName(address) }, where);
+  };
+
+  const openFlow = () => {
+    if (current?.kind === "flow") return;
+    openContent({ kind: "flow" });
+  };
 
   // 去设置页也一样：设置页不是「放弃编辑」的借口。
-  const openSettings = useCallback(() => {
-    if (route.kind === "settings") return;
-    void confirmDiscard().then((ok) => {
-      if (ok) go({ kind: "settings" });
-    });
-  }, [go, route.kind]);
+  const openSettings = () => {
+    if (current?.kind === "settings") return;
+    openContent({ kind: "settings", section: null });
+  };
 
-  // 从设置页返回时回到刚才那一页：员工或终端（hash 里只有当前页面，所以要自己记一个）。
-  const lastPage = useRef<Route | null>(null);
+  // 从设置页返回时回到刚才那一页：员工或终端（工作区里只有当前页面的焦点，所以要自己记一个）。
+  const lastPage = useRef<Content | null>(null);
   useEffect(() => {
-    if (route.kind === "staff" || route.kind === "term") lastPage.current = route;
-  }, [route]);
-  const leaveSettings = useCallback(() => {
-    go(lastPage.current ?? { kind: "empty" });
-  }, [go]);
+    if (current?.kind === "staff" || current?.kind === "term" || current?.kind === "flow") lastPage.current = current;
+  }, [current]);
+  const leaveSettings = () => {
+    const back = lastPage.current;
+    if (back === null) {
+      const at = focused(ws);
+      if (at !== null) workspace.close(at.leaf.id);
+      return;
+    }
+    workspace.open({ content: back, where: "replace" });
+  };
+
+  /**
+   * 地址栏与工作区同步（§4.26「路由」）：地址栏是聚焦内容的镜像；外部改了地址栏（直达链接、后退、
+   * verify-crew）= 对它的内容发一次「打开」。cookie 读完（`ready`）才处理地址栏的初始内容，免得被恢复
+   * 出来的布局盖掉；初始内容处理过之后才开始写镜像，免得一上来就把直达链接清掉。
+   */
+  const [mirroring, setMirroring] = useState(false);
+  useEffect(() => {
+    if (!workspace.ready) return;
+    if (!mirroring) setMirroring(true);
+    const wanted = contentOf(route, terminalName);
+    if (wanted === null || sameTarget(wanted, current)) return;
+    workspace.open({ content: wanted, where: "replace" });
+    // 只跟地址栏走：工作区自己变了由下面的镜像写回地址栏，不在这里再打开一遍。
+  }, [route, workspace.ready]);
+  useEffect(() => {
+    if (!mirroring) return;
+    const target: Route = current === null ? { kind: "empty" } : routeOf(current);
+    if (routeHash(target) !== routeHash(route)) go(target);
+  }, [current, mirroring]);
+
+  // 恢复布局之后，在岗列表第一次回来时对一遍：按名接回，接不回的显示「不在了」、不握手（§4.26）。
+  const [goneAddresses, setGoneAddresses] = useState<ReadonlySet<string>>(new Set());
+  const rebound = useRef(false);
+  useEffect(() => {
+    if (rebound.current || !workspace.restored || (instances === null && instancesError === null)) return;
+    rebound.current = true;
+    if (instances === null) return;
+    const live = [
+      ...instances.terminals.map((entry) => ({ address: entry.address, name: entry.name ?? null, shell: false })),
+      ...instances.tree.flatMap((group) =>
+        group.parent === null ? [] : [{ address: group.parent.address, name: group.parent.name, shell: false }],
+      ),
+      // 网页 shell 只按地址接回：它们也进在线列表（地址还在就不动），但标成 shell、不参与按名接回（评审 R1）。
+      ...(instances.shells ?? []).map((entry) => ({ address: entry.address, name: entry.name ?? null, shell: true })),
+    ];
+    setGoneAddresses(new Set(workspace.rebind(live)));
+  }, [instances, instancesError, workspace.restored]);
+  // 接回做完之前，恢复出来的终端面板都等着，不握手（接不回的地址一旦连过就晚了）。
+  const instancesKnown = rebound.current && (instances !== null || instancesError !== null);
+
+  // 面板标题栏与右键「退出」：和左栏行、协作图节点同一个动作。
+  const endTerminal = useEndTerminal(optimisticEnds.ending, endedTerminal);
+  const instanceTree = instances?.tree ?? [];
+  const endFromPane = useCallback(
+    (address: string) => {
+      // 组头（上级终端）会连带结束整组；实例连带结束它的子树（hc 的 die_with_parent）。和左栏一样先藏起来。
+      const group = instanceTree.find((entry) => entry.parent?.address === address);
+      const ended =
+        group === undefined
+          ? endingWith(address, instanceTree.flatMap((entry) => entry.children))
+          : [address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
+      void endTerminal(address, ended);
+    },
+    [endTerminal, instanceTree],
+  );
+  const terminalTitle = (address: string): PaneTitle => {
+    const terminal = instances?.terminals.find((entry) => entry.address === address);
+    const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent ?? null;
+    const raw = terminal?.status ?? terminal?.state ?? parent?.status ?? parent?.state ?? null;
+    const icon = terminal === undefined && parent === null ? null : statusIconOf(raw);
+    return {
+      name: terminalLabel(address) ?? address,
+      hint: address,
+      cwd: terminal?.cwd ?? null,
+      status: icon === null ? null : { glyph: icon.glyph, cls: icon.cls, label: t(icon.label) },
+      shell: false,
+      closes: "detach",
+    };
+  };
 
   // 右键：浏览器自己的菜单（返回 / 刷新 / 另存为）在应用界面上没有用，换成行自己的菜单
   // （用户 2026-11-30）；输入框、编辑器、终端保留系统菜单，否则复制粘贴就没了。行自己的
@@ -269,13 +367,13 @@ export function App() {
   }, [asideOpen]);
 
   const loadDetail = useMemo(
-    () => (selected === null ? null : (signal: AbortSignal) => api.staff.get(selected, signal)),
-    [selected],
+    () => (staffName === null ? null : (signal: AbortSignal) => api.staff.get(staffName, signal)),
+    [staffName],
   );
-  const detail = useAsync<StaffDetail>(loadDetail, `staff:${selected ?? ""}`);
-  // 换了员工，标签回到档案。只跟选中的名字：数据到达时不要再重置一次，
+  const detail = useAsync<StaffDetail>(loadDetail, `staff:${staffName ?? ""}`);
+  // 换了员工，标签回到档案。只跟员工页的名字：数据到达时不要再重置一次，
   // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
-  useEffect(() => setTab("profile"), [selected]);
+  useEffect(() => setTab("profile"), [staffName]);
 
   // 详情页里的写操作（保存档案、编辑 profile、删除员工）之后：重取详情、员工列表与 lint。
   const reloadStaff = useCallback(() => {
@@ -305,15 +403,12 @@ export function App() {
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
   const lintBadge = lint.error !== null ? "error" : lint.data !== null && lint.data.length > 0 ? lint.data.length : null;
 
-  // 工作区：WK1 只有一个面板，跟着 hash 走（PLAN §4.26）。
-  const ws = useWorkspace(contentOf(route));
-  const current = focused(ws)?.leaf.content ?? null;
-
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
   const [, updateTermSettings] = useTermSettings();
   useKeyDispatch({
     zoomActive: current?.kind === "term",
+    paneActive: current !== null,
     searchId: "search",
     run(command, steps = 1) {
       switch (command.kind) {
@@ -329,6 +424,16 @@ export function App() {
           return tab === "profile" && current !== null && paneCommand(current, { kind: "save" });
         case "escape":
           return current !== null && paneCommand(current, { kind: "escape" });
+        // 关闭聚焦的格子：查看格只断开（终端照常运行），员工页先过未保存检查（§4.26）。
+        case "close-pane": {
+          const at = focused(ws);
+          if (at === null) return false;
+          const leafId = at.leaf.id;
+          void paneCanClose(at.leaf.content).then((ok) => {
+            if (ok) workspace.close(leafId);
+          });
+          return true;
+        }
         case "focus-search":
           document.getElementById("search")?.focus();
           return true;
@@ -364,18 +469,18 @@ export function App() {
   // 面板内容要用的应用数据（`panes/deps.ts`）。
   const paneDeps: PaneDeps = {
     staff: {
-      detail: detail.data,
-      error: detail.error,
-      loading: detail.loading,
+      // 只取着员工页那一个员工的详情；名字对不上（刚换员工、请求还没发）就是加载中。
+      detailOf: (name) =>
+        name === staffName
+          ? { detail: detail.data, error: detail.error, loading: detail.loading }
+          : { detail: null, error: null, loading: true },
       meta: meta.data,
       lint: lint.data ?? [],
       staffNames: (staff.data ?? []).map((entry) => entry.name),
       tab,
       onTab: setTab,
       onOpenStaff: select,
-      onDelete: () => {
-        if (selected !== null) setDeleteTarget(selected);
-      },
+      onDelete: (name) => setDeleteTarget(name),
       onReload: reloadStaff,
     },
     flow: {
@@ -385,7 +490,14 @@ export function App() {
       ending: optimisticEnds.ending,
       onFlowShown: optimisticEnds.flowShown,
     },
-    term: { label: terminalLabel, uiTheme: theme },
+    term: {
+      label: terminalLabel,
+      uiTheme: theme,
+      titleOf: terminalTitle,
+      // 恢复出来的面板等在岗列表回来再连；接不回的不握手。
+      state: (address) => (goneAddresses.has(address) ? "gone" : instancesKnown ? "live" : "wait"),
+      end: endFromPane,
+    },
     settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
   };
 
@@ -409,7 +521,8 @@ export function App() {
               staff={staff.data}
               visible={visible}
               lint={lint.data ?? []}
-              onTerminal={openTerminal}
+              onTerminal={(address) => openTerminal(address)}
+              onSplit={(address, where) => openTerminal(address, where)}
               onOpenProfile={select}
               onEdit={editStaff}
               onDelete={setDeleteTarget}
@@ -447,8 +560,10 @@ export function App() {
               <WorkspaceView
                 ws={ws}
                 empty={<div className="empty muted">{t("Select a staff member on the left.")}</div>}
-                onOpen={(intent) => go(routeOf(intent.content))}
-                onClose={() => go({ kind: "empty" })}
+                open={workspace.open}
+                focus={workspace.focus}
+                close={workspace.close}
+                setRatio={workspace.setRatio}
               />
             </PaneDepsContext.Provider>
           </main>
@@ -482,8 +597,9 @@ export function App() {
             lint.reload();
             // DeleteDialog 提交前已经问过「放弃未保存的修改」，这里直接跳转。
             // 再走 select() 会问第二遍，第二次取消还会停在已删除员工的白页上。
-            // 删掉的正是当前打开的：主区域回到空状态，从左侧再选一个（用户 2026-11-30）。
-            if (selected === name) go({ kind: "empty" });
+            // 删掉的正是员工页上的那个：关掉员工页（用户 2026-11-30：回到空状态，从左侧再选一个）。
+            const page = locate(ws, "staff");
+            if (page !== null && staffName === name) workspace.close(page.leaf.id);
           }}
         />
       )}

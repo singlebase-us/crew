@@ -289,6 +289,14 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Hide the sidebar": "收起左栏",
   "Show the sidebar": "展开左栏",
   "Sidebar width": "左栏宽度",
+  // 分屏面板的标题栏与拖动条（PLAN §4.26）；`shell` 标签中英文一样，不放进词典，回退到英文原句。
+  "Close (the terminal keeps running)": "关闭（终端继续运行）",
+  "Close and end this shell": "关闭并结束这个 shell",
+  "Split right": "向右分屏",
+  "Split down": "向下分屏",
+  "Pane width": "面板宽度",
+  "Pane height": "面板高度",
+  "Drag to resize; double-click restores the even split": "拖动改比例；双击恢复一半",
   "Drag to resize the sidebar; double-click restores {width} px": "拖动调整左栏宽度；双击恢复 {width} px",
   "This page only reads; nothing here changes the crew data.": "这一页只读，不会改动 crew 的数据。",
   "Interface language": "界面语言",
@@ -311,4 +319,12 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "tool {tool}: {exposure}": "工具 {tool}：{exposure}",
   "env: {keys}": "env：{keys}",
   "headers: {keys}": "headers：{keys}",
+
+  // 工作区分屏（PLAN §4.26）：左栏与面板标题栏的右键菜单、恢复布局时接不回的终端
+  "Open to the right": "向右分屏打开",
+  "Open below": "向下分屏打开",
+  "Open team flow to the right": "向右分屏打开协作图",
+  "Open team flow below": "向下分屏打开协作图",
+  "Close pane": "关闭面板",
+  "This terminal is no longer there": "这个终端已经不在了",
 };

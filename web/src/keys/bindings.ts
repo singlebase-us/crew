@@ -27,7 +27,9 @@ export type Command =
   /** `j` / `k`：选下一个 / 上一个员工。 */
   | { kind: "staff-step"; step: 1 | -1 }
   /** 没被别处处理的 Esc：交给当前内容（协作图退出铺满）。 */
-  | { kind: "escape" };
+  | { kind: "escape" }
+  /** Ctrl+Shift+W（Cmd+Shift+W）：关闭聚焦的格子（查看格只断开，PLAN §4.26）。 */
+  | { kind: "close-pane" };
 
 /** 判断要用的键盘事件字段（`KeyboardEvent` 天然满足）。 */
 export interface KeyLike {
@@ -36,6 +38,7 @@ export interface KeyLike {
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  shiftKey: boolean;
   defaultPrevented: boolean;
 }
 
@@ -49,13 +52,15 @@ export interface KeyContext {
   target: "search" | "field" | "editable" | "other";
   /** 有终端在显示：只有这时才拦缩放热键（别的页面上 Ctrl+= 仍是浏览器的整页缩放）。 */
   zoomActive: boolean;
+  /** 工作区里有聚焦的格子：只有这时才拦 Ctrl+Shift+W（否则留给浏览器关标签页）。 */
+  paneActive: boolean;
 }
 
 /**
  * 缩放热键：`Ctrl+=` / `Ctrl++` 放大、`Ctrl+-` 缩小、`Ctrl+0` 复位；macOS 上是 Cmd。小键盘的
  * `+` `-` `0` 也算。按 `key` 和 `code` 都认：`Ctrl++` 在美式键盘上是 `Shift+=`，别的布局 `code` 会变。
  */
-export function zoomAction(event: Omit<KeyLike, "defaultPrevented">, mac: boolean): ZoomAction | null {
+export function zoomAction(event: Omit<KeyLike, "defaultPrevented" | "shiftKey">, mac: boolean): ZoomAction | null {
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!mod || event.altKey) return null;
   if (event.key === "=" || event.key === "+" || event.code === "Equal" || event.code === "NumpadAdd") return "in";
@@ -64,8 +69,15 @@ export function zoomAction(event: Omit<KeyLike, "defaultPrevented">, mac: boolea
   return null;
 }
 
-/** 捕获阶段的命令：拦下后不再发给终端，也不让 WebView 做整页缩放。 */
+/**
+ * 捕获阶段的命令：拦下后不再发给终端，也不让 WebView 做整页缩放 / 关标签页。传统编码里 Ctrl+Shift+W 与
+ * Ctrl+W 是同一个字节，Ctrl+W 照常发给程序（§4.26 快捷键表）。
+ */
 export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null {
+  const mod = ctx.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (ctx.paneActive && mod && event.shiftKey && !event.altKey && (event.code === "KeyW" || event.key.toLowerCase() === "w")) {
+    return { kind: "close-pane" };
+  }
   if (!ctx.zoomActive) return null;
   const action = zoomAction(event, ctx.mac);
   return action === null ? null : { kind: "zoom", action };
@@ -104,7 +116,7 @@ export function bubbleCommands(event: KeyLike, ctx: KeyContext): Command[] {
  * 刚聚焦的搜索框；保存不拦的话浏览器会弹「另存为」。
  */
 export function prevents(command: Command): boolean {
-  return command.kind === "save" || command.kind === "focus-search" || command.kind === "zoom";
+  return command.kind === "save" || command.kind === "focus-search" || command.kind === "zoom" || command.kind === "close-pane";
 }
 
 /** 滚轮带这个修饰键才算缩放。macOS 触控板的双指捏合也是带 ctrlKey 的滚轮事件，一并当缩放。 */

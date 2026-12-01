@@ -103,9 +103,50 @@ header .dot { color: var(--accent); }
 
 /* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。 */
 main { overflow: auto; display: flex; flex-direction: column; }
-/* 工作区的包装（PLAN §4.26）：WK1 只有一个标签页、一个面板，包装不参与排版，页面照旧是 main 的直接
-   内容（滚动、撑满都不变）；只给验证留句柄。分屏随 WK2 在这里换成真正的布局。 */
-.sheet, .pane { display: contents; }
+/* 工作区（PLAN §4.26）。整页标签页（员工页、设置）不参与排版：页面照旧是 main 的直接内容，在 main 里滚动。
+   分屏标签页占满 main，每个面板按模型算出的矩形绝对定位（平铺：拆分不会让已有的面板换父节点、重新挂载）；
+   分隔条外面的 .pane-split-box 盖住整个拆分节点、不接指针，分隔条按 --ratio 定位在交界上（它按父元素的
+   尺寸换算比例）。不是当前标签页的整页隐藏，终端据此停放。 */
+.workspace, .sheet.page, .sheet.page > .pane { display: contents; }
+.sheet[hidden] { display: none; }
+.sheet.split { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.split-pane { position: absolute; overflow: hidden; }
+.pane-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.pane-body > .term-page { flex: 1 1 auto; height: auto; }
+.pane-body > #flow { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.pane-split-box { position: absolute; pointer-events: none; z-index: 3; }
+.pane-split-box > .pane-divider { position: absolute; pointer-events: auto; }
+.pane-split-box[data-dir="r"] > .pane-divider { top: 0; bottom: 0; left: calc(var(--ratio) * 100% - 2.5px); }
+.pane-split-box[data-dir="c"] > .pane-divider { left: 0; right: 0; top: calc(var(--ratio) * 100% - 2.5px); }
+
+/* 分屏面板（PLAN §4.26，WK2）：每个格子永远有标题栏 —— 名字 · cwd · 状态图标 · 分屏 / 关闭。
+   标题栏和内容是普通的 flex 列（`.pane-frame`），分屏容器 `.pane-split` 只负责把两格并排；一格最小
+   多大由模型按容器像素算（`setRatio`），这里不再给 min-width / min-height，免得两处夹取打架。
+   句柄：`.pane-title[data-pane]`、`.pane-kind`、`button[data-split]`、`button[data-closes]`、
+   `.pane-divider[data-dir]`。 */
+.pane-frame { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
+.pane-split { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
+.pane-split[data-dir="c"] { flex-direction: column; }
+.pane-title { display: flex; align-items: center; gap: 6px; flex: none; min-height: 30px; padding: 0 6px 0 10px;
+  background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12.5px; user-select: none; }
+.pane-title.focused { background: var(--panel2); color: var(--fg); box-shadow: inset 0 2px 0 var(--accent); }
+.pane-kind { flex: none; padding: 1px 5px; border: 1px solid var(--line2); border-radius: 3px; color: var(--faint); font: 10.5px/1.5 var(--mono); }
+.pane-name { flex: none; max-width: 42%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pane-title.focused .pane-name { color: var(--fg); font-weight: 600; }
+.pane-cwd { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--faint); font: 11.5px/1.5 var(--mono); }
+.pane-acts { flex: none; margin-left: auto; display: flex; gap: 2px; opacity: .75; }
+.pane-title:hover .pane-acts, .pane-title.focused .pane-acts, .pane-acts:focus-within { opacity: 1; }
+.pane-btn { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; color: var(--muted); font-size: 13px; line-height: 1; }
+.pane-btn:hover { background: var(--line); color: var(--fg); }
+.pane-close[data-closes="end"] { color: var(--b); }
+.pane-close[data-closes="end"]:hover { background: color-mix(in srgb, var(--b) 22%, transparent); }
+.pane-divider { flex: none; background: var(--line); }
+.pane-divider[data-dir="r"] { width: 5px; cursor: col-resize; }
+.pane-divider[data-dir="c"] { height: 5px; cursor: row-resize; }
+.pane-divider:hover, .pane-divider:focus-visible, .pane-divider.dragging { background: var(--accent); }
+html.pane-dragging { user-select: none; }
+html.pane-dragging[data-pane-drag="r"] { cursor: col-resize; }
+html.pane-dragging[data-pane-drag="c"] { cursor: row-resize; }
 .empty { padding: 28px; }
 .head { padding: 20px 28px 0; }
 .head h1 { margin: 0; font-size: 20px; font-weight: 600; }

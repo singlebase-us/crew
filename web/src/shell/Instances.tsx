@@ -17,7 +17,7 @@ import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
-import { type MenuRequest } from "./ContextMenu";
+import { type MenuRequest } from "../widgets/ContextMenu";
 import { statusIconOf } from "./instStatus";
 import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
@@ -51,6 +51,8 @@ export interface InstancesProps {
   selected: string | null;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
   onTerminal: (address: string) => void;
+  /** 右键「向右 / 向下分屏打开」（PLAN §4.26）。 */
+  onSplit: (address: string, where: "right" | "down") => void;
   /** 右键菜单的「打开档案」：认得出员工时才有。 */
   onOpenProfile: (name: string) => void;
   /** 打开左栏的自定义右键菜单（菜单本体挂在 Aside 上，员工栏共用同一个）。 */
@@ -78,6 +80,7 @@ export function InstancesPane({
   staffTitles,
   selected,
   onTerminal,
+  onSplit,
   onOpenProfile,
   onMenu,
   order,
@@ -151,6 +154,7 @@ export function InstancesPane({
       {
         openProfile: (owner) => onOpenProfile(owner),
         end: (target) => void end(target, options.ended),
+        split: onSplit,
       },
     );
     if (items.length === 0) return;

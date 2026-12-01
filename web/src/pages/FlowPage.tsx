@@ -17,7 +17,7 @@ import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
 import type { Msg } from "../i18n/core";
 import { useI18n } from "../i18n/I18nProvider";
 import { endingWithParents, rowMenuItems } from "../rowActions";
-import { ContextMenu, type MenuRequest } from "../shell/ContextMenu";
+import { ContextMenu, type MenuRequest } from "../widgets/ContextMenu";
 import { visibleFlow } from "../shell/pendingEnd";
 import { useEndTerminal } from "../shell/useEndTerminal";
 import type { Ending } from "../shell/useOptimisticEnds";

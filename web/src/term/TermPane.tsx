@@ -7,7 +7,8 @@
 // 字体、光标、配色来自终端设置（`settings.ts`，设置页里改）；改了交给服务，套到所有开着的终端上。
 // 缩放热键不在这里：全应用一份监听，在 `keys/`。
 //
-// WK1 只有一个面板：面板卸载或换了终端就结束会话（`release`）；分屏以后由工作区决定什么时候结束。
+// 会话什么时候结束不归这里管（PLAN §4.26，架构评审 W1）：内容离开工作区模型时由工作区结束（经
+// `panes/term.tsx` 的 `dispose`）。这里卸载只 `unmount`——面板移动、标签页停放也会卸载再挂载。
 
 import type { ITerminalOptions } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
@@ -48,9 +49,15 @@ export interface TermPaneProps {
   uiTheme: Theme;
   /** 工作区把这个面板标为聚焦：只有它在连上时拿焦点（改之前每个终端连上都抢）。 */
   focused: boolean;
+  /** 所在标签页可见；为假时停放（关 WS、交还 WebGL，保留画面）。 */
+  visible: boolean;
+  /** 所在格子（面板 id）：同一格子换终端时，新会话接手这个格子的 xterm。 */
+  slot: string;
+  /** 实例自己退出后，提示层多一个「关闭面板」（PLAN §4.26「乐观退出」）。 */
+  onClosePane?: () => void;
 }
 
-export function TermPane({ address, label, uiTheme, focused }: TermPaneProps) {
+export function TermPane({ address, label, uiTheme, focused, visible, slot, onClosePane }: TermPaneProps) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<TermHandle | null>(null);
@@ -71,21 +78,26 @@ export function TermPane({ address, label, uiTheme, focused }: TermPaneProps) {
     // `options` 每次渲染都是新对象，按内容（`optionsKey`）决定要不要再套一次。
   }, [optionsKey, linkTitle]);
 
-  // 换终端：结束旧会话、打开新会话。新会话接手旧会话的 xterm（见 TermSessions 的「引擎复用」），不闪。
+  // 挂上这个地址的会话。换终端时新会话接手这个格子的 xterm（见 TermSessions 的文件头），不闪；旧会话
+  // 由工作区在它离开模型后结束。
   useEffect(() => {
     const host = hostRef.current;
     if (host === null) return;
-    const handle = termSessions.open(address);
+    const handle = termSessions.open(address, { slot });
     handleRef.current = handle;
     const unsubscribe = handle.subscribe(setState);
     handle.mount(host);
     return () => {
       unsubscribe();
       handle.unmount();
-      handle.release();
       handleRef.current = null;
     };
-  }, [address]);
+  }, [address, slot]);
+
+  // 标签页停放与恢复。
+  useEffect(() => {
+    handleRef.current?.setVisible(visible);
+  }, [visible, address, slot]);
 
   // 聚焦：打开时、换终端后、工作区重新把焦点给它时。
   useEffect(() => {
@@ -111,6 +123,7 @@ export function TermPane({ address, label, uiTheme, focused }: TermPaneProps) {
           <TermNotice
             notice={state.notice}
             name={name}
+            onClosePane={onClosePane}
             onReconnect={() => {
               handleRef.current?.reconnect();
               if (focused) handleRef.current?.focus();
@@ -123,7 +136,17 @@ export function TermPane({ address, label, uiTheme, focused }: TermPaneProps) {
 }
 
 /** 盖在终端上方的提示：原因 + 下一步。不抢焦点；「重新连接」从头连一次。 */
-function TermNotice({ notice, name, onReconnect }: { notice: Notice; name: string; onReconnect: () => void }) {
+function TermNotice({
+  notice,
+  name,
+  onReconnect,
+  onClosePane,
+}: {
+  notice: Notice;
+  name: string;
+  onReconnect: () => void;
+  onClosePane: (() => void) | undefined;
+}) {
   const t = useT();
   const urgent = notice.kind === "exited" || notice.kind === "failed";
   return (
@@ -155,6 +178,11 @@ function TermNotice({ notice, name, onReconnect }: { notice: Notice; name: strin
           {t("Reconnect")}
         </button>
       )}
+      {notice.kind === "exited" && onClosePane !== undefined ? (
+        <button type="button" className="btn" onClick={onClosePane}>
+          {t("Close pane")}
+        </button>
+      ) : null}
     </div>
   );
 }

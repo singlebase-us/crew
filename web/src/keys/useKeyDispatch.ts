@@ -20,6 +20,8 @@ import {
 export interface KeyDispatch {
   /** 有终端在显示：缩放热键与 Ctrl+滚轮只在这时拦下（滚轮监听也只在这时挂，免得别的页面滚动变慢）。 */
   zoomActive: boolean;
+  /** 工作区里有聚焦的格子：Ctrl+Shift+W 只在这时拦。 */
+  paneActive: boolean;
   /** 员工搜索框的 id：焦点在它上面时 Esc / Enter 另有意思。 */
   searchId: string;
   /** 执行命令；返回是否处理了（没处理的不拦）。`steps` 只给滚轮缩放：一次滚动可能是好几步。 */
@@ -51,6 +53,7 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       dialogOpen: document.querySelector("dialog[open]") !== null,
       target: targetKind(event.target, latest.current.searchId),
       zoomActive: latest.current.zoomActive,
+      paneActive: latest.current.paneActive,
     });
     const onCapture = (event: KeyboardEvent) => {
       const command = captureCommand(event, context(event));

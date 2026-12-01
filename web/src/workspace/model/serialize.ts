@@ -1,0 +1,150 @@
+// 工作区布局的 cookie（PLAN §4.26「布局持久化」）：v1 格式、读坏了回空工作区、超预算从最久没看的标签页
+// 起不存。纯函数；读写 `document.cookie` 在视图（`workspace/view/useWorkspace.ts`）里。
+//
+// v1：
+//   {"v":1,"active":"s1","mru":["s1","s3"],"sheets":[{"id":"s1","f":"p2","n":<节点>}, …]}
+//   节点：拆分 {"d":"r"|"c","r":0.1–0.9,"a":<节点>,"b":<节点>}
+//         叶子 {"id","c":"t","addr","name"} | {"id","c":"flow"} | {"id","c":"staff","name"} | {"id","c":"settings"}
+// `f` 是这个标签页聚焦的面板，`mru` 是最近用过的标签页（预算不够时按它从后往前丢）。设置跳到的那一节不存。
+// 以后改格式：加 `migrate` 的分支（v1 → v2），旧 cookie 照样读得出来。
+
+import type { Content, Sheet, Workspace } from "./sheets.ts";
+import { EMPTY_WORKSPACE, MAX_PANES, MAX_SHEETS } from "./sheets.ts";
+import { clampRatio, leaves, type PaneNode } from "./tree.ts";
+
+/** 序列化后超过这么多字节，就从最久没看的标签页起不存（内存里照常）。 */
+export const COOKIE_BUDGET = 3000;
+
+/** FNV-1a 32 位，十六进制：cookie 名按项目根分开，本机与 WSL 里的 crew 不串地址。 */
+export function fnv1a32(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+export function cookieName(projectRoot: string): string {
+  return `crew-ws-${fnv1a32(projectRoot)}`;
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+function nodeJson(node: PaneNode<Content>): Json {
+  if (node.type === "split") return { d: node.dir, r: Math.round(node.ratio * 1000) / 1000, a: nodeJson(node.a), b: nodeJson(node.b) };
+  const c = node.content;
+  switch (c.kind) {
+    case "term":
+      return { id: node.id, c: "t", addr: c.address, name: c.name };
+    case "flow":
+      return { id: node.id, c: "flow" };
+    case "staff":
+      return { id: node.id, c: "staff", name: c.name };
+    case "settings":
+      return { id: node.id, c: "settings" };
+  }
+}
+
+function sheetJson(sheet: Sheet): Json {
+  return { id: sheet.id, f: sheet.focus, n: nodeJson(sheet.root) };
+}
+
+/**
+ * 序列化成 cookie 值（已经 `encodeURIComponent`）。超过 `COOKIE_BUDGET` 时按「最近用过」从最久没看的
+ * 标签页起去掉，当前标签页总留着；当前标签页自己都放不下时返回空工作区的值。
+ */
+export function serialize(ws: Workspace): string {
+  let kept = ws.recent.filter((id) => ws.sheets.some((sheet) => sheet.id === id));
+  for (const sheet of ws.sheets) if (!kept.includes(sheet.id)) kept.push(sheet.id);
+  for (;;) {
+    const sheets = ws.sheets.filter((sheet) => kept.includes(sheet.id));
+    const active = sheets.some((sheet) => sheet.id === ws.active) ? ws.active : (kept[0] ?? null);
+    const value = encodeURIComponent(JSON.stringify({ v: 1, active, mru: kept, sheets: sheets.map(sheetJson) }));
+    if (value.length <= COOKIE_BUDGET || kept.length === 0) return value;
+    const drop = [...kept].reverse().find((id) => id !== ws.active) ?? kept[kept.length - 1];
+    kept = kept.filter((id) => id !== drop);
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+/** 读一个节点；任何一处不对就整页不要（返回 `null`），不去猜。 */
+function readNode(value: unknown, ids: Set<string>): PaneNode<Content> | null {
+  if (!isRecord(value)) return null;
+  if (value["d"] === "r" || value["d"] === "c") {
+    const a = readNode(value["a"], ids);
+    const b = readNode(value["b"], ids);
+    if (a === null || b === null) return null;
+    const ratio = typeof value["r"] === "number" ? clampRatio(value["r"]) : 0.5;
+    return { type: "split", dir: value["d"], ratio, a, b };
+  }
+  const id = str(value["id"]);
+  if (id === null || ids.has(id)) return null;
+  ids.add(id);
+  let content: Content | null = null;
+  switch (value["c"]) {
+    case "t": {
+      const address = str(value["addr"]);
+      if (address !== null) content = { kind: "term", address, name: str(value["name"]) };
+      break;
+    }
+    case "flow":
+      content = { kind: "flow" };
+      break;
+    case "staff": {
+      const name = str(value["name"]);
+      if (name !== null) content = { kind: "staff", name };
+      break;
+    }
+    case "settings":
+      content = { kind: "settings", section: null };
+      break;
+  }
+  return content === null ? null : { type: "leaf", id, content };
+}
+
+/** 各版本 → 当前的工作区；不认识的版本返回 `null`。 */
+export function migrate(raw: unknown): Workspace | null {
+  if (!isRecord(raw) || raw["v"] !== 1 || !Array.isArray(raw["sheets"])) return null;
+  const ids = new Set<string>();
+  const sheetIds = new Set<string>();
+  const keys = new Set<string>();
+  const sheets: Sheet[] = [];
+  for (const entry of raw["sheets"].slice(0, MAX_SHEETS)) {
+    if (!isRecord(entry)) continue;
+    const id = str(entry["id"]);
+    const root = readNode(entry["n"], ids);
+    if (id === null || sheetIds.has(id) || root === null) continue;
+    const panes = leaves(root);
+    // 超过 8 格、或者和前面的标签页撞了内容键（同一终端只开一次）：这一页不要。
+    const contentKeys = panes.map((leaf) => (leaf.content.kind === "term" ? `term:${leaf.content.address}` : leaf.content.kind));
+    if (panes.length > MAX_PANES || contentKeys.some((key) => keys.has(key)) || new Set(contentKeys).size !== contentKeys.length) continue;
+    for (const key of contentKeys) keys.add(key);
+    sheetIds.add(id);
+    const focus = str(entry["f"]);
+    sheets.push({ id, root, focus: focus !== null && panes.some((leaf) => leaf.id === focus) ? focus : (panes[0]?.id ?? id) });
+  }
+  if (sheets.length === 0) return EMPTY_WORKSPACE;
+  const mru = Array.isArray(raw["mru"]) ? raw["mru"].filter((id): id is string => typeof id === "string" && sheetIds.has(id)) : [];
+  const recent = [...new Set([...mru, ...sheets.map((sheet) => sheet.id)])];
+  const wanted = str(raw["active"]);
+  const active = wanted !== null && sheetIds.has(wanted) ? wanted : (recent[0] ?? null);
+  // 新 id 接着最大的序号往后排，不和恢复出来的撞。
+  const numbers = [...sheetIds, ...ids].map((id) => Number(id.slice(1))).filter((n) => Number.isInteger(n));
+  const seq = Math.max(0, ...numbers) + 1;
+  return { sheets, active, recent: active === null ? recent : [active, ...recent.filter((id) => id !== active)], seq };
+}
+
+/** 读 cookie 值（没解码的）：坏了、版本不认识都回空工作区，不报错。 */
+export function deserialize(value: string | null): Workspace {
+  if (value === null || value === "") return EMPTY_WORKSPACE;
+  try {
+    return migrate(JSON.parse(decodeURIComponent(value))) ?? EMPTY_WORKSPACE;
+  } catch {
+    return EMPTY_WORKSPACE;
+  }
+}

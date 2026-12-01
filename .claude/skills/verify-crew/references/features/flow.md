@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `flow-entry` 顶栏 `#flow-link` → `#flow`；直接打开 `…/#flow` 也能到。离开前同样过「未保存」检查。
+- `flow-entry` 顶栏 `#flow-link` → `#flow`；直接打开 `…/#flow` 也能到。离开员工页时同样过「未保存」检查。WK2 起协作图是分屏内容（用户 2026-11-30 Q2=B）：在聚焦的格子里打开（`.split-pane[data-content="flow"]`，标题栏名字「协作图」），也可以从终端标题栏右键「向右 / 向下分屏打开协作图」与终端并排（见 `workspace.md`）。
 - `flow-tree` 树布局（默认）：父在左、子在右，父节点纵向居于第一个和最后一个子节点之间。
 - `flow-stages` 阶段布局：按队分泳道，每队成员排成一列。选择存在 `localStorage["crew.flow.layout"]`，刷新后保留。
 - `flow-status` 节点的 `data-status` 是归一后的 `working|idle|blocked|done`；hc 的其他取值（如 `starting`）和 `null` 都按 idle 画，原值在悬停提示里。
