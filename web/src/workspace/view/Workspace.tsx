@@ -41,12 +41,12 @@ export interface WorkspaceViewProps {
   onSplit(leafId: string, direction: "right" | "down"): void;
   /** 拖拽的落点（WK5）：左栏的行、面板的标题栏。 */
   drag: WorkspaceDrag;
-  /** 右键菜单里的「与左格 / 右格交换」能不能点（到头了就是不能，WK5）。 */
-  shiftSteps(leafId: string): { left: boolean; right: boolean };
+  /** 右键菜单里的「与某个方向的邻格交换」能不能点（到头了就是不能，WK5）。 */
+  shiftSteps(leafId: string): { left: boolean; right: boolean; up: boolean; down: boolean };
   /** 右键菜单里的「移到上一个 / 下一个标签页」能不能点（WK5）。 */
   tabSteps(leafId: string): { prev: boolean; next: boolean };
-  /** 与左 / 右邻格交换位置（拖拽的等价操作）。 */
-  onShiftPane(leafId: string, step: -1 | 1): void;
+  /** 与某个方向的邻格交换位置（拖拽的等价操作，四个方向都有）。 */
+  onShiftPane(leafId: string, side: Side): void;
   /** 挪进上一个 / 下一个标签页（拖到标签上的等价操作）。 */
   onMoveToTab(leafId: string, step: -1 | 1): void;
 }
@@ -121,8 +121,10 @@ export function WorkspaceView(props: WorkspaceViewProps) {
     // WK5：拖标题栏的等价操作——与邻格交换、挪进相邻的标签页。做不到就置灰，不留一个点了没反应的项。
     const shift = props.shiftSteps(leafId);
     const tabs = props.tabSteps(leafId);
-    items.push({ id: "move-left", label: "Swap with the pane on the left", disabled: !shift.left, onSelect: () => props.onShiftPane(leafId, -1) });
-    items.push({ id: "move-right", label: "Swap with the pane on the right", disabled: !shift.right, onSelect: () => props.onShiftPane(leafId, 1) });
+    items.push({ id: "move-left", label: "Swap with the pane on the left", disabled: !shift.left, onSelect: () => props.onShiftPane(leafId, "left") });
+    items.push({ id: "move-right", label: "Swap with the pane on the right", disabled: !shift.right, onSelect: () => props.onShiftPane(leafId, "right") });
+    items.push({ id: "move-up", label: "Swap with the pane above", disabled: !shift.up, onSelect: () => props.onShiftPane(leafId, "up") });
+    items.push({ id: "move-down", label: "Swap with the pane below", disabled: !shift.down, onSelect: () => props.onShiftPane(leafId, "down") });
     items.push({ id: "tab-prev", label: "Move to the previous tab", disabled: !tabs.prev, onSelect: () => props.onMoveToTab(leafId, -1) });
     items.push({ id: "tab-next", label: "Move to the next tab", disabled: !tabs.next, onSelect: () => props.onMoveToTab(leafId, 1) });
     items.push({ id: "close", label: "Close pane", onSelect: () => props.close(leafId) });

@@ -16,6 +16,7 @@ import {
   moveSheet,
   sheetContent,
   shiftPane,
+  canTakePane,
   tabStepTarget,
   MAX_PANES,
   MAX_SHEETS,
@@ -408,13 +409,13 @@ test("keyboard equivalents swap a pane with its neighbour and move it into the n
   if (sheet === undefined) return;
   const [left, right] = paneLeaves(sheet.root);
   if (left === undefined || right === undefined) return;
-  const swapped = shiftPane(ws, right.id, -1);
+  const swapped = shiftPane(ws, right.id, "left");
   const afterSwap = swapped.sheets[0];
   if (afterSwap === undefined) return;
   assert.deepEqual(paneLeaves(afterSwap.root).map((leaf) => leaf.id), [right.id, left.id]);
   // 最左边再往左、最右边再往右：到头了，原样返回。
-  assert.equal(shiftPane(swapped, right.id, -1), swapped);
-  assert.equal(shiftPane(swapped, left.id, 1), swapped);
+  assert.equal(shiftPane(swapped, right.id, "left"), swapped);
+  assert.equal(shiftPane(swapped, left.id, "right"), swapped);
   const other = open(ws, { content: { kind: "flow" }, where: "tab" });
   const page = other.sheets[1];
   if (page === undefined) return;
@@ -450,4 +451,53 @@ test("moving to the previous or next tab skips whole-page tabs and tabs that are
   if (filled === undefined) return;
   assert.equal(paneLeaves(filled.root).length, 8);
   assert.equal(tabStepTarget(full, leaf.id, 1), null);
+});
+
+test("a pane dropped on or above/below its neighbour swaps too, so the keyboard can do every drag", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "down" });
+  const sheet = ws.sheets[0];
+  if (sheet === undefined) return;
+  const [top, bottom] = paneLeaves(sheet.root);
+  if (top === undefined || bottom === undefined) return;
+  const swapped = shiftPane(ws, bottom.id, "up");
+  const after = swapped.sheets[0];
+  if (after === undefined) return;
+  assert.deepEqual(paneLeaves(after.root).map((leaf) => leaf.id), [bottom.id, top.id]);
+  assert.equal(shiftPane(swapped, bottom.id, "up"), swapped);
+  assert.equal(shiftPane(swapped, top.id, "down"), swapped);
+});
+
+test("a pane cannot be dragged onto a whole-page tab, and the workspace comes back untouched", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "tab" });
+  const [source, page] = ws.sheets;
+  if (source === undefined || page === undefined) return;
+  assert.equal(canTakePane(ws, page.id), false);
+  assert.equal(isPageSheet(page), true);
+  const leaf = paneLeaves(source.root)[0];
+  if (leaf === undefined) return;
+  assert.equal(movePane(ws, leaf.id, page.id, page.focus, "right"), ws);
+  assert.equal(movePaneToSheet(ws, leaf.id, page.id), ws);
+  assert.equal(moveSheet(ws, source.id, 1).sheets.length, 2);
+});
+
+test("a pane cannot be dragged into a tab that already holds eight panes", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let n = 1;
+  for (let pane = 1; pane < MAX_PANES; pane++) {
+    ws = open(ws, { content: { kind: "term", address: `t${++n}`, name: `s${n}` }, where: "right" });
+  }
+  const full = ws.sheets[0];
+  if (full === undefined) return;
+  assert.equal(paneLeaves(full.root).length, MAX_PANES);
+  assert.equal(canTakePane(ws, full.id), false);
+  ws = open(ws, { content: { kind: "term", address: "t9x", name: "nine" }, where: "tab" });
+  const [packed, fresh] = ws.sheets;
+  if (packed === undefined || fresh === undefined) return;
+  const leaf = paneLeaves(fresh.root)[0];
+  if (leaf === undefined) return;
+  assert.equal(movePane(ws, leaf.id, packed.id, packed.focus, "right"), ws);
+  assert.equal(movePaneToSheet(ws, leaf.id, packed.id), ws);
+  assert.equal(tabStepTarget(ws, leaf.id, -1), null);
 });

@@ -18,6 +18,7 @@ import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, use
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
+import { canTakePane } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
@@ -72,9 +73,15 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
     }
   };
   // 拖动中的 `dragover` 只读得到类型：标签页认标签页，标签也认面板（落进来就搬进这一页）。
+  // 面板能不能落进这一页由模型的 `canTakePane` 回答（整页标签页、已满 8 格的不接）：这里只是不
+  // 调 `preventDefault`，浏览器就画「不可放下」；真正的拒绝在 `movePane` 那一侧。
   const onTabDragOver = (event: DragEvent<HTMLDivElement>, sheetId: string) => {
     const types = Array.from(event.dataTransfer.types);
-    if (!carries(types, SHEET_TYPE) && !carries(types, PANE_TYPE)) return;
+    const tab = carries(types, SHEET_TYPE);
+    const pane = carries(types, PANE_TYPE);
+    if (!tab && !pane) return;
+    // 拖一格进来时，这一页接不接由模型说；拖的是标签页时照旧只调顺序。
+    if (pane && !tab && !canTakePane(ws, sheetId)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     setOver((prev) => (prev === sheetId ? prev : sheetId));
@@ -173,6 +180,7 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
                 className="sheet-tab-name"
                 type="button"
                 title={name}
+                aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                 aria-current={active ? "page" : undefined}
                 onClick={() => onActivate(sheet.id)}
                 onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}

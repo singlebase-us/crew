@@ -815,10 +815,12 @@ export function App() {
                 }}
                 shiftSteps={(leafId) => {
                   const sheet = sheetOf(ws, leafId);
-                  if (sheet === null) return { left: false, right: false };
+                  if (sheet === null) return { left: false, right: false, up: false, down: false };
                   return {
                     left: neighbor(sheet.root, leafId, "left") !== null,
                     right: neighbor(sheet.root, leafId, "right") !== null,
+                    up: neighbor(sheet.root, leafId, "up") !== null,
+                    down: neighbor(sheet.root, leafId, "down") !== null,
                   };
                 }}
                 tabSteps={(leafId) => ({

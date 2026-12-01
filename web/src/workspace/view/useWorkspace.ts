@@ -58,7 +58,7 @@ export interface WorkspaceApi {
   /** 拖标签页、右键或 `Alt+←/→`：把它放到第 `at` 位。 */
   moveSheet(sheetId: string, at: number): void;
   /** 与左 / 右邻格交换（右键菜单与键盘的等价操作）。 */
-  shiftPane(leafId: string, step: -1 | 1): void;
+  shiftPane(leafId: string, side: Side): void;
 }
 
 /**
@@ -120,8 +120,8 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
   const moveSheetTo = useCallback((sheetId: string, at: number) => {
     setWs((prev) => moveSheet(prev, sheetId, at));
   }, []);
-  const shiftPaneBy = useCallback((leafId: string, step: -1 | 1) => {
-    setWs((prev) => shiftPane(prev, leafId, step));
+  const shiftPaneBy = useCallback((leafId: string, side: Side) => {
+    setWs((prev) => shiftPane(prev, leafId, side));
   }, []);
   const rebindLive = useCallback((live: readonly LiveTerminal[]) => {
     const result = rebind(latest.current, live);

@@ -63,6 +63,19 @@ export function removeLeaf<C>(node: PaneNode<C>, id: string): PaneNode<C> | null
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
+/**
+ * 只留这组叶子，其它摘掉（兄弟补位、都摘掉时为 `null`）。cookie 恢复时用它把一页截到能要的格子，
+ * 而不是整页丢掉（WK5 评审：一页 9 格时丢掉那一页会把只有一页的工作区清空）。
+ */
+export function keepLeaves<C>(node: PaneNode<C>, keep: ReadonlySet<string>): PaneNode<C> | null {
+  if (node.type === "leaf") return keep.has(node.id) ? node : null;
+  const a = keepLeaves(node.a, keep);
+  const b = keepLeaves(node.b, keep);
+  if (a === null) return b;
+  if (b === null) return a;
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
 // ---- 拆分、比例、矩形、邻居（WK2 阶段 B）----
 
 /** `"a" | "b"` 的序列：从根走到某个拆分节点的路径（分隔条用它说「改哪一个」）。 */

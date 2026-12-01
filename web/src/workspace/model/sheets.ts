@@ -324,11 +324,10 @@ export function closeTerminals(ws: Workspace, addresses: readonly string[]): Wor
 
 // ---- 拖拽（WK5）----
 
-/** 与左 / 右邻格交换位置（拖拽的右键菜单与键盘等价操作）。 */
-export function shiftPane(ws: Workspace, leafId: string, step: -1 | 1): Workspace {
+/** 与某个方向的邻格交换位置（拖拽的右键菜单与键盘等价操作；四个方向都有，WK5 评审 P2-1）。 */
+export function shiftPane(ws: Workspace, leafId: string, side: Side): Workspace {
   const sheet = ws.sheets.find((entry) => findLeaf(entry.root, leafId) !== null);
   if (sheet === undefined) return ws;
-  const side = step < 0 ? "left" : "right";
   const other = neighbor(sheet.root, leafId, side);
   if (other === null) return ws;
   const root = moveLeaf(sheet.root, leafId, other, side);
@@ -357,6 +356,8 @@ export function movePane(ws: Workspace, leafId: string, toSheetId: string, intoL
   const to = ws.sheets.find((sheet) => sheet.id === toSheetId);
   const leaf = from === undefined ? null : findLeaf(from.root, leafId);
   if (from === undefined || to === undefined || leaf === null || findLeaf(to.root, intoLeafId) === null) return ws;
+  // 跨页搬的守卫放在这里而不是视图里：整页标签页不接、满 8 格的不接，否则布局会写坏进 cookie。
+  if (from.id !== to.id && !canTakePane(ws, to.id)) return ws;
   if (from.id === to.id) {
     const root = moveLeaf(from.root, leafId, intoLeafId, side);
     return root === from.root ? ws : { ...ws, sheets: withRoot(ws, from.id, root, leafId) };
@@ -390,16 +391,27 @@ export function sheetOf(ws: Workspace, leafId: string): Sheet | null {
 }
 
 /**
- * 「移到上一个 / 下一个标签页」落到哪一页（右键菜单的等价操作，WK5）：按标签栏顺序往后 / 往前找第一个分屏
- * 标签页，它还有空位（不足 8 格）且不是这一格自己所在的页；找不到就是 `null`（菜单置灰）。
+ * 这一页能不能再接一格（WK5 拖拽的守卫）：整页标签页（员工页、设置）不接，已经满 8 格的也不接。
+ * 拖到标签上的视图、右键「移到上一个 / 下一个标签页」、模型里的 `movePane` 都用这一个判断——
+ * 视图只负责「不显示可以放下」，真正的拒绝在模型里（不然拖错了会写进 cookie：整页标签页变成分屏、
+ * 一页 9 格，刷新时那一页被丢掉）。
+ */
+export function canTakePane(ws: Workspace, sheetId: string): boolean {
+  const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+  if (sheet === undefined || isPageSheet(sheet)) return false;
+  return leaves(sheet.root).length < MAX_PANES;
+}
+
+/**
+ * 「移到上一个 / 下一个标签页」落到哪一页（右键菜单的等价操作，WK5）：按标签栏顺序往后 / 往前找第一个
+ * 还能接一格的标签页（`canTakePane`）；找不到就是 `null`（菜单置灰）。
  */
 export function tabStepTarget(ws: Workspace, leafId: string, step: -1 | 1): string | null {
   const from = ws.sheets.findIndex((sheet) => findLeaf(sheet.root, leafId) !== null);
   if (from < 0) return null;
   for (let at = from + step; at >= 0 && at < ws.sheets.length; at += step) {
     const sheet = ws.sheets[at];
-    if (sheet === undefined || isPageSheet(sheet)) continue;
-    if (leaves(sheet.root).length >= MAX_PANES) continue;
+    if (sheet === undefined || !canTakePane(ws, sheet.id)) continue;
     return sheet.id;
   }
   return null;
@@ -408,6 +420,6 @@ export function tabStepTarget(ws: Workspace, leafId: string, step: -1 | 1): stri
 /** 把一格挪进另一个标签页（拖到标签上、右键 / 键盘的「移到上一个 / 下一个标签页」）：放到那一页聚焦格的右边。 */
 export function movePaneToSheet(ws: Workspace, leafId: string, sheetId: string): Workspace {
   const to = ws.sheets.find((sheet) => sheet.id === sheetId);
-  if (to === undefined) return ws;
+  if (to === undefined || !canTakePane(ws, sheetId)) return ws;
   return movePane(ws, leafId, sheetId, to.focus, "right");
 }
