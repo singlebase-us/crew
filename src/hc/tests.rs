@@ -608,7 +608,9 @@ fn kill_maps_the_hc_json_error() {
 }
 
 const WINPS: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
-const REMOVE: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue";
+const REMOVE: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
+/// 加 prompt 钩子之前（WB1-Win 复审前，未合并）的尾巴：不再认。
+const REMOVE_WITHOUT_HOOK: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue";
 
 #[test]
 fn powershell_shell_request_is_exact() {
@@ -695,6 +697,8 @@ fn page_shell_argv_accepts_both_powershells_on_windows() {
     let mut changed = argv(WINPS);
     changed[4] = changed[4].replace("Env:CREW_STAFF", "Env:CREW_X");
     let short = argv(WINPS)[..4].to_vec();
+    let mut no_hook = argv(WINPS);
+    no_hook[4] = REMOVE_WITHOUT_HOOK.to_owned();
     let hc_default = vec!["powershell.exe".to_owned(), "-NoExit".to_owned()];
     for bad in [
         extra,

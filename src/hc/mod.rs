@@ -147,7 +147,7 @@ pub fn shell_command() -> Vec<String> {
     ]
 }
 
-/// 原生 Windows 上网页 shell 的程序（DESIGN 第 29 条）：`<exe> -NoLogo -NoExit -Command <删变量>`。
+/// 原生 Windows 上网页 shell 的程序（DESIGN 第 29 条）：`<exe> -NoLogo -NoExit -Command <删变量; 装钩子>`。
 /// Windows 没有 `exec`，`-NoExit -Command` 在同一个 PowerShell 进程里先删 [`CREW_ENV_VARS`]
 /// 再停在提示符，不多一层父进程。`Env:` 不分大小写，与 Windows 的环境变量语义一致。
 /// 命令里没有引号：hc 怎么拼命令行都不会拆坏它（`-Command` 会把其后的参数拼回一条命令）。
@@ -158,6 +158,11 @@ pub fn powershell_command(exe: &str) -> Vec<String> {
 }
 
 /// [`powershell_command`] 里程序之后的 4 项；认网页 shell 时逐字比较这一段。
+///
+/// `-Command` 先删变量，再装一个 crew 自己的 prompt 钩子：PowerShell 的 `cd` 不改进程的当前目录，
+/// 不装钩子时 `[IO.File]::…('相对路径')` 这类 .NET 调用一直按起点目录解析；hc 自己起的 PowerShell
+/// 也装了同类钩子（WB1-Win T0、T3b 实测）。钩子在每次显示提示符前把 .NET 的当前目录同步到当前位置，
+/// 再调原来的 prompt（用户 profile 定义的也照常生效）。没有引号，理由同上。
 fn powershell_tail() -> [String; 4] {
     let vars: Vec<String> = CREW_ENV_VARS.iter().map(|v| format!("Env:{v}")).collect();
     [
@@ -165,11 +170,14 @@ fn powershell_tail() -> [String; 4] {
         "-NoExit".to_owned(),
         "-Command".to_owned(),
         format!(
-            "Remove-Item -Path {} -ErrorAction SilentlyContinue",
+            "Remove-Item -Path {} -ErrorAction SilentlyContinue; {POWERSHELL_PROMPT_HOOK}",
             vars.join(",")
         ),
     ]
 }
+
+/// 网页 shell 的 prompt 钩子（见 [`powershell_tail`]）。
+const POWERSHELL_PROMPT_HOOK: &str = "$global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
 
 /// hc 记下的 argv 是不是 crew 的网页 shell 包装命令。unix：逐字等于 [`shell_command`]。
 /// Windows：程序是 `pwsh.exe` / `powershell.exe` 的绝对路径（文件名不分大小写），其余参数逐字等于
