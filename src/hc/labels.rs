@@ -181,7 +181,7 @@ mod tests {
             cache.verified(address, |a| {
                 asked.push(a.to_owned());
                 let argv = if a == "t20" {
-                    crate::hc::shell_command()
+                    crate::hc::native_page_shell_argv()
                 } else {
                     vec!["bash".to_owned()]
                 };
@@ -197,6 +197,9 @@ mod tests {
         assert_eq!(asked, ["t20", "t22", "t20"]);
         // hc get 失败不缓存。
         assert!(!cache.verified("t30", |_| Err(crate::error::Error::external("x", "y"))));
-        assert!(cache.verified("t30", |a| Ok(shell_terminal(a, crate::hc::shell_command()))));
+        assert!(cache.verified("t30", |a| Ok(shell_terminal(
+            a,
+            crate::hc::native_page_shell_argv()
+        ))));
     }
 }

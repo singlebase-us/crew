@@ -52,6 +52,21 @@ fn shell_run_call(name: &str, cwd: &Path) -> Vec<String> {
     call
 }
 
+/// 本平台网页 shell 的 argv：unix 是 `/bin/sh` 包装命令，原生 Windows 是系统自带 PowerShell 的
+/// 包装命令（`Sandbox` 留着 `SystemRoot`，crew 找到的就是它）。
+fn page_argv() -> Vec<String> {
+    if cfg!(windows) {
+        crew::hc::powershell_command(&windows_powershell())
+    } else {
+        crew::hc::shell_command()
+    }
+}
+
+fn windows_powershell() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_default();
+    format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+}
+
 /// 假 hc 的 `get <地址>`：带 `crew.shell=1`，argv 由调用方给（包装命令，或伪造者的 `bash`）。
 fn shell_terminal(sb: &mut Sandbox, address: &str, argv: Vec<String>) {
     let dir = sb.root().join("hc-get");
@@ -273,21 +288,46 @@ fn open_shell_maps_an_hc_failure_to_502() {
     assert_eq!(hc_calls(&sb).len(), 2, "ls 之后的 run 失败");
 }
 
-/// 原生 Windows 上 `terminal.run` 不带程序会不会起 shell 还没实测：先 409 + hint，不调 hc
-/// （PLAN §4.26 WB1 的 Windows 退路）。
+/// 原生 Windows：经 `hc connect` 发 `terminal.run`，程序是系统自带 PowerShell 的包装命令，
+/// 没有 `caller`（没有父终端），label 只有 `crew.shell=1`（PLAN §4.26 WB1-Win）。
 #[cfg(windows)]
 #[test]
-fn open_shell_is_refused_on_native_windows() {
+fn open_shell_on_native_windows_runs_powershell_through_hc_connect() {
     let sb = Sandbox::new();
+    let root = common::canonical(sb.repo());
     let serve = Serve::start(&sb);
     let res = open(&serve, &json!({}));
-    res.assert_rejected(409);
-    assert!(
-        res.body.contains("open a new terminal in herdr"),
-        "{}",
-        res.body
+    assert_eq!(res.status, 201, "{}", res.body);
+    assert_eq!(
+        res.json(),
+        json!({ "address": "t9", "name": "shell-1", "cwd": root.to_str().unwrap() })
     );
-    assert!(!sb.hc_log().exists(), "Windows 上不调 hc");
+    let calls = hc_calls(&sb);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0], strings(&["ls", "--json"]));
+    assert_eq!(
+        calls[1].len(),
+        3,
+        "connect + hello + terminal.run：{:?}",
+        calls[1]
+    );
+    assert_eq!(calls[1][0], "connect");
+    let run: Value = serde_json::from_str(&calls[1][2]).unwrap();
+    assert_eq!(
+        run,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "terminal.run",
+            "params": {
+                "argv": page_argv(),
+                "name": "shell-1",
+                "cwd": root.to_str().unwrap(),
+                "labels": { "crew.shell": "1" },
+                "env": {},
+            },
+        })
+    );
 }
 
 #[test]
@@ -300,7 +340,7 @@ fn instances_lists_shells_and_survives_a_failed_shell_listing() {
         { "address": "wsl/t21", "name": "shell-1", "state": "live" },
     ]});
     sb.set_env("FAKE_HC_LS_SHELL_REPLY", shells.to_string());
-    shell_terminal(&mut sb, "t20", crew::hc::shell_command());
+    shell_terminal(&mut sb, "t20", page_argv());
     shell_terminal(&mut sb, "t22", strings(&["/usr/bin/bash"]));
     let serve = Serve::start(&sb);
     for _ in 0..2 {
@@ -335,7 +375,7 @@ fn kill_ends_a_shell_opened_from_the_page() {
         "FAKE_HC_LS_SHELL_REPLY",
         r#"{"terminals":[{"address":"t20","name":"shell-1"}]}"#,
     );
-    shell_terminal(&mut sb, "t20", crew::hc::shell_command());
+    shell_terminal(&mut sb, "t20", page_argv());
     // t3 是用户自己的终端：hc 认得，但不是网页的 shell，照旧 409。
     sb.set_env(
         "FAKE_HC_LS_ALL_REPLY",

@@ -1,6 +1,7 @@
 //! 网页新开 shell（DESIGN 第 29 条，PLAN §4.26 WB1）：起点目录校验、起名、审计行。
 //!
-//! 起的是 hc core 环境里 `$SHELL` 指定的 shell（经 `hc::shell_command` 的包装命令），不是员工也不是帮手：请求里只有一个目录，
+//! 起的是 hc core 环境里 `$SHELL` 指定的 shell（经 `hc::shell_command` 的包装命令；原生 Windows 上是
+//! PowerShell，经 `hc::powershell_command`），不是员工也不是帮手：请求里只有一个目录，
 //! 没有程序、参数、环境变量和任务，所以网页不能借它上岗或派活（第 3、12 条）。终端只带
 //! `crew.shell=1`、没有父终端；不写任何受管文件。调用 hc 只在 `crate::hc`。
 //!
@@ -23,18 +24,24 @@ pub struct Opened {
     pub cwd: String,
 }
 
-/// 在 `cwd`（缺省为 `project_root`）起一个 shell。目录不合格时什么都不调；原生 Windows 上
-/// 还没实测 `terminal.run` 不带程序会不会起 shell，先拒绝（PLAN §4.26 WB1 的 Windows 退路）。
+/// 在 `cwd`（缺省为 `project_root`）起一个 shell。目录不合格、或原生 Windows 上找不到 PowerShell 时
+/// 什么都不调。unix 走 `hc run`；原生 Windows 走 `hc connect` 的 `terminal.run`（PLAN §4.26 WB1-Win）。
 pub fn open(project_root: &Path, cwd: Option<&str>) -> Result<Opened> {
     let dir = start_dir(project_root, cwd)?;
-    if cfg!(windows) {
-        return Err(Error::refused(
-            "opening a shell from the page is not available on native Windows yet",
-            "open a new terminal in herdr instead; on WSL the page can open shells",
-        ));
-    }
+    let powershell = if cfg!(windows) {
+        Some(windows_shell(
+            |key| std::env::var(key).ok().filter(|v| !v.is_empty()),
+            dir_names,
+            |path| std::fs::symlink_metadata(path).is_ok(),
+        )?)
+    } else {
+        None
+    };
     let name = next_shell_name(&hc::live_names()?);
-    let started = hc::run_shell(&name, &dir)?;
+    let started = match &powershell {
+        Some(exe) => hc::run_powershell(exe, &name, &dir)?,
+        None => hc::run_shell(&name, &dir)?,
+    };
     eprintln!("{}", audit_line(&started.address, &dir));
     Ok(Opened {
         name: started.name.unwrap_or(name),
@@ -73,6 +80,67 @@ pub fn start_dir(project_root: &Path, cwd: Option<&str>) -> Result<PathBuf> {
             hint(),
         )),
     }
+}
+
+/// 原生 Windows 上起哪个 PowerShell（DESIGN 第 29 条，照 VS Code；不查 PATH）：
+/// 1. `%ProgramFiles%\PowerShell\<N>\pwsh.exe`，只认目录名是整数的正式版，取最大的 N；
+/// 2. `%LOCALAPPDATA%\Microsoft\WindowsApps\Microsoft.PowerShell_*\pwsh.exe`（应用商店版）；
+/// 3. `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`（系统自带）。
+///
+/// 都没有就拒绝（409）。环境变量、列目录、文件是否存在都由参数给，路径按 Windows 写法拼字符串，
+/// Linux 上的 `cargo test` 也能测。serve 和 hc core 在同一个系统里（DESIGN 第 14 条），这里找到的
+/// 路径就是 core 能起的路径。
+pub fn windows_shell(
+    env: impl Fn(&str) -> Option<String>,
+    list: impl Fn(&str) -> Vec<String>,
+    exists: impl Fn(&str) -> bool,
+) -> Result<String> {
+    let pwsh7 = env("ProgramFiles").and_then(|pf| {
+        let base = format!("{pf}\\PowerShell");
+        list(&base)
+            .into_iter()
+            .filter_map(|dir| dir.parse::<u32>().ok().map(|n| (n, dir)))
+            .map(|(n, dir)| (n, format!("{base}\\{dir}\\pwsh.exe")))
+            .filter(|(_, exe)| exists(exe))
+            .max_by_key(|(n, _)| *n)
+            .map(|(_, exe)| exe)
+    });
+    let store = || {
+        env("LOCALAPPDATA").and_then(|local| {
+            let base = format!("{local}\\Microsoft\\WindowsApps");
+            let mut dirs: Vec<String> = list(&base)
+                .into_iter()
+                .filter(|dir| dir.starts_with("Microsoft.PowerShell_"))
+                .collect();
+            dirs.sort();
+            dirs.into_iter()
+                .map(|dir| format!("{base}\\{dir}\\pwsh.exe"))
+                .find(|exe| exists(exe))
+        })
+    };
+    let windows = || {
+        env("SystemRoot")
+            .map(|root| format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
+            .filter(|exe| exists(exe))
+    };
+    pwsh7.or_else(store).or_else(windows).ok_or_else(|| {
+        Error::refused(
+            "cannot open a shell from the page: PowerShell is not installed in any of the places crew looks",
+            "install PowerShell (Windows PowerShell ships with Windows under %SystemRoot%\\System32\\WindowsPowerShell), or open a new terminal in herdr",
+        )
+    })
+}
+
+/// 目录下的条目名；读不了（不存在、没权限）就当空，交给下一个位置。
+fn dir_names(dir: &str) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `shell-<n>`：n 从 1 起，取在线终端名字里没有的最小值。serve 主循环单线程处理请求，
@@ -150,6 +218,77 @@ mod tests {
             start_dir(&real, Some(dotted.to_str().unwrap())).unwrap(),
             sub
         );
+    }
+
+    /// 假的 Windows 文件系统：`files` 里的路径存在，列目录取其中以 `<dir>\\` 开头的下一级名字。
+    fn find(env: &[(&str, &str)], files: &[&str]) -> Result<String> {
+        windows_shell(
+            |key| {
+                env.iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| (*v).to_owned())
+            },
+            |dir| {
+                let prefix = format!("{dir}\\");
+                let mut names: Vec<String> = files
+                    .iter()
+                    .filter_map(|f| f.strip_prefix(&prefix))
+                    .filter_map(|rest| rest.split('\\').next())
+                    .map(str::to_owned)
+                    .collect();
+                names.dedup();
+                names
+            },
+            |path| files.contains(&path),
+        )
+    }
+
+    const ENV: [(&str, &str); 3] = [
+        ("ProgramFiles", "C:\\Program Files"),
+        ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+        ("SystemRoot", "C:\\Windows"),
+    ];
+    const WINPS: &str = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    const STORE: &str = "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\Microsoft.PowerShell_8wekyb3d8bbwe\\pwsh.exe";
+
+    #[test]
+    fn windows_shell_prefers_pwsh_then_windows_powershell() {
+        // 正式版取最大的整数目录；7-preview 不算；目录在但没有 pwsh.exe 的 8 不算。
+        let files = [
+            "C:\\Program Files\\PowerShell\\6\\pwsh.exe",
+            "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+            "C:\\Program Files\\PowerShell\\7-preview\\pwsh.exe",
+            "C:\\Program Files\\PowerShell\\8\\README.md",
+            STORE,
+            WINPS,
+        ];
+        assert_eq!(
+            find(&ENV, &files).unwrap(),
+            "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+        );
+        // 没有 Program Files 版：应用商店版；预览版的商店包名不算。
+        let preview = "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\Microsoft.PowerShellPreview_8wekyb3d8bbwe\\pwsh.exe";
+        assert_eq!(find(&ENV, &[preview, STORE, WINPS]).unwrap(), STORE);
+        // 只有系统自带的；缺 ProgramFiles、LOCALAPPDATA 变量也照样找到它。
+        assert_eq!(find(&ENV, &[preview, WINPS]).unwrap(), WINPS);
+        assert_eq!(find(&ENV[2..], &[WINPS]).unwrap(), WINPS);
+    }
+
+    #[test]
+    fn windows_shell_without_powershell_is_refused() {
+        for (env, files) in [(&ENV[..], &[][..]), (&ENV[..2], &[WINPS][..])] {
+            let err = find(env, files).unwrap_err();
+            assert_eq!(err.kind(), crate::error::ErrorKind::Refused);
+            assert_eq!(
+                err.message(),
+                "cannot open a shell from the page: PowerShell is not installed in any of the places crew looks"
+            );
+            assert!(
+                err.hint().ends_with("or open a new terminal in herdr"),
+                "{}",
+                err.hint()
+            );
+        }
     }
 
     #[test]

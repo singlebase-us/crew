@@ -400,7 +400,7 @@ mod tests {
         let mut fetch = |address: &str| {
             asked.push(address.to_owned());
             let argv = if address == "t20" {
-                hc::shell_command()
+                hc::native_page_shell_argv()
             } else {
                 vec!["bash".to_owned()]
             };
@@ -414,20 +414,23 @@ mod tests {
 
     #[test]
     fn is_page_shell_needs_label_local_address_and_exact_argv() {
-        assert!(hc::is_page_shell(&shell_info("t20", hc::shell_command())));
+        assert!(hc::is_page_shell(&shell_info(
+            "t20",
+            hc::native_page_shell_argv()
+        )));
         assert!(!hc::is_page_shell(&shell_info(
             "t20",
             vec!["bash".to_owned()]
         )));
         assert!(!hc::is_page_shell(&shell_info(
             "wsl/t20",
-            hc::shell_command()
+            hc::native_page_shell_argv()
         )));
-        let mut extra = hc::shell_command();
+        let mut extra = hc::native_page_shell_argv();
         extra.push("x".to_owned());
         assert!(!hc::is_page_shell(&shell_info("t20", extra)));
         let unlabeled: TerminalInfo = serde_json::from_value(
-            json!({ "address": "t20", "argv": hc::shell_command(), "labels": null }),
+            json!({ "address": "t20", "argv": hc::native_page_shell_argv(), "labels": null }),
         )
         .unwrap();
         assert!(!hc::is_page_shell(&unlabeled), "argv 对但没有 label");

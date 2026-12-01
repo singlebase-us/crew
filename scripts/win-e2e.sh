@@ -4,8 +4,9 @@
 #
 # 隔离：
 # - hc.exe 一律带本脚本专用的 HC_SESSION（经 WSLENV 传给 Windows 进程），连到（并自动启动）
-#   专用的测试 core；只 kill / rm 这个 core 里本脚本启动的终端。不执行 hc server stop
-#   （任务约定），测试 core 会留着，结尾打印它的 pid。第 4 步另用 `<HC_SESSION>-broken` 的 core（见该步）。
+#   专用的测试 core。先确认 core 是本脚本新起的（scripts/lib/win-hc-session.sh），确认后才 kill / rm
+#   其中的终端、结束时 hc server stop 停掉它；确认不了就什么都不 kill，只打印手工清理命令。
+#   第 4 步另用 `<HC_SESSION>-broken` 的 core（见该步），同样先认领。
 # - crew.exe 的 CREW_HOME、TEMP、TMP 都指向工作目录，提示文件写在工作目录的 tmp\crew 里，
 #   不碰真实 %TEMP%\crew（那里可能有用户自己的提示文件，派活时的清理会删掉不在测试 core 里的实例的文件）。
 #
@@ -38,7 +39,9 @@ command -v jq >/dev/null || fail "找不到 jq"
 
 export HC_SESSION="crew-wine2e-$$"
 export WSLENV="HC_SESSION${WSLENV:+:$WSLENV}"
-hcw() { (cd /mnt/c && "$HC" "$@"); }
+# 认领 / 清理 / 停掉测试 core（先确认是自己的）；演练开关 CREW_E2E_DRILL_DROP_SESSION=1 见该文件。
+. "$ROOT/scripts/lib/win-hc-session.sh"
+hcw() { win_hc "$@"; }
 
 say "== 交叉编译 crew.exe 与 fake-agent.exe（$TARGET）"
 (cd "$ROOT" && cargo build -q --target "$TARGET" --bin crew --examples) || fail "交叉编译失败"
@@ -52,19 +55,9 @@ STARTED=()
 cleanup() {
   local rc=$?
   set +e
-  for t in "${STARTED[@]}"; do
-    hcw kill "$t" >/dev/null 2>&1
-    hcw rm "$t" >/dev/null 2>&1
-  done
-  # crew 派活失败时 hc 可能也留下了终端：只扫本脚本的测试 core。
-  for t in $(hcw ls --json --all 2>/dev/null | jq -r '.terminals[].address' 2>/dev/null); do
-    hcw kill "$t" >/dev/null 2>&1
-    hcw rm "$t" >/dev/null 2>&1
-  done
-  say "测试 core（HC_SESSION=$HC_SESSION）未停止（不执行 hc server stop）：pid=$(hcw server status --json 2>/dev/null | jq -r .pid 2>/dev/null)"
-  if [ -n "${BROKEN_SESSION:-}" ]; then
-    say "第 4 步的测试 core（HC_SESSION=$BROKEN_SESSION）未停止：pid=$(HC_SESSION=$BROKEN_SESSION hcw server status --json 2>/dev/null | jq -r .pid 2>/dev/null)"
-  fi
+  # 只在确认是本脚本的测试 core 之后，才 kill / rm 其中全部终端（crew 派活失败时 hc 可能也留下了终端）
+  # 并停掉它；否则只打印手工命令。
+  win_hc_release
   # 被 kill 的进程退出前，Windows 不让删它的 exe 和 cwd：重试一会儿。
   case "$WORK" in
     */crew-wine2e-*)
@@ -79,11 +72,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# server status 不会自动启动 core（ls 等才会），先显式 start 本脚本的测试 core。
-hcw server start >/dev/null 2>&1
-STATUS=$(hcw server status --json) || fail "启动测试 core 失败"
-[ "$(jq .live <<<"$STATUS")" = 0 ] || fail "测试 core 不是空的：$STATUS"
-say "测试 core：pid=$(jq -r .pid <<<"$STATUS") HC_SESSION=$HC_SESSION"
+# server status 不会自动启动 core（ls 等才会）：认领时先确认连不上，再显式 start。
+win_hc_claim "$HC_SESSION" || fail "不能确认测试 core 是本脚本的，什么都不做"
 
 mkdir -p "$WORK"/{bin,crew/staff/e2e-pi,repo,tmp}
 cp "$DEBUG_DIR/crew.exe" "$DEBUG_DIR/examples/fake-agent.exe" "$WORK/bin/" || fail "拷贝可执行文件失败"
@@ -152,7 +142,7 @@ say "== 1. 真实派活经 hc connect"
 crew "${RUN[@]}" --name "$N-a" --json >"$WORK/run-a.json" 2>"$WORK/run-a.err" \
   || fail "派活失败：$(cat "$WORK/run-a.err")"
 STARTED+=("$N-a")
-jq -e '(keys == ["address","cwd","instance","project_key","prompt_bytes","sent","staff"])
+jq -e '(keys == ["address","cwd","instance","project_key","prompt_bytes","sent","session","staff"]) and (.session | length > 0)
   and .instance == "'"$N-a"'" and .staff == "e2e-pi" and .sent == null' "$WORK/run-a.json" >/dev/null \
   || fail "成功输出的字段不对：$(cat "$WORK/run-a.json")"
 ADDR_A=$(jq -r .address "$WORK/run-a.json")
@@ -177,7 +167,8 @@ for k in SystemRoot USERPROFILE PATH; do
 done
 [ "$(grep -ci '^PATH=' "$WORK/agent-env.txt")" = 1 ] || fail "agent 的环境里 PATH 不止一份"
 hcw get "$ADDR_A" >"$WORK/get-a.json" || fail "hc get $ADDR_A 失败"
-jq -e --arg cwd "$(w "$WORK/repo")" '.labels == {"crew":"1","crew.staff":"e2e-pi","crew.project":.labels["crew.project"]}
+jq -e --arg cwd "$(w "$WORK/repo")" --arg session "$(jq -r .session "$WORK/run-a.json")" \
+  '.labels == {"crew":"1","crew.staff":"e2e-pi","crew.project":.labels["crew.project"],"crew.session":$session}
   and (.labels["crew.project"] | length > 0) and .cwd == $cwd and .parent == null' "$WORK/get-a.json" >/dev/null \
   || fail "终端的 labels / cwd / parent 不对：$(jq -c '{labels,cwd,parent}' "$WORK/get-a.json")"
 [ "$(hcw ls --json --label crew.staff=e2e-pi | jq -r '[.terminals[].name] | join(",")')" = "$N-a" ] \
@@ -238,7 +229,7 @@ say "ok：$ADDR_D 的父终端是 $BOSS，系统提示里的回报地址是 $BOS
 say "== 4. hc 启动终端失败：exit 3，删掉本次的提示文件"
 printf 'not a program\n' >"$WORK/bin/broken.exe"
 BROKEN_SESSION="$HC_SESSION-broken"
-HC_SESSION=$BROKEN_SESSION hcw server start >/dev/null 2>&1
+win_hc_claim "$BROKEN_SESSION" || fail "不能确认第 4 步的测试 core 是本脚本的"
 HC_SESSION=$BROKEN_SESSION CREW_PI=$(w "$WORK/bin/broken.exe") \
   crew "${RUN[@]}" --name "$N-c" --json >"$WORK/run-c.json" 2>"$WORK/run-c.err"
 CODE=$?
