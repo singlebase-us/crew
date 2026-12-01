@@ -333,7 +333,7 @@ case "$cmd" in
     fi
     set +e
     env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" TMPDIR="$RUN_DIR/tmp" \
-      RUN_DIR="$RUN_DIR" URL="$URL" EVIDENCE="$EVIDENCE" CHROME="${CHROME:-}" \
+      RUN_DIR="$RUN_DIR" URL="$URL" EVIDENCE="$EVIDENCE" CHROME="${CHROME:-}" SIZE="${SIZE:-}" \
       PLAYWRIGHT_DIR="${PLAYWRIGHT_DIR:-}" PLAYWRIGHT_PKG="${PLAYWRIGHT_PKG:-}" \
       "$NODE_BIN" "$SKILL_DIR/scripts/web.mjs" "$@"
     code=$?

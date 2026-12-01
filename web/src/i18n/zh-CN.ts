@@ -287,6 +287,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Settings": "设置",
   "Settings: interface language, theme, terminal, config.toml": "设置：界面语言、主题、终端、config.toml",
   "Hide the sidebar": "收起左栏",
+  "No lint problems": "没有 lint 问题",
   "Show the sidebar": "展开左栏",
   "Sidebar width": "左栏宽度",
   // 分屏面板的标题栏与拖动条（PLAN §4.26）；`shell` 标签中英文一样，不放进词典，回退到英文原句。
@@ -327,4 +328,16 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Open team flow below": "向下分屏打开协作图",
   "Close pane": "关闭面板",
   "This terminal is no longer there": "这个终端已经不在了",
+
+  // 工作区标签页（PLAN §4.26 的 WK3）：顶栏里的标签栏与 ＋、左栏右键「新标签页打开」
+  "Open in a new tab": "新标签页打开",
+  "Close tab": "关闭标签页",
+  "Close {name}": "关闭 {name}",
+  "Close {name} (unsaved changes)": "关闭 {name}（有未保存的修改）",
+  "New tab with a shell": "新建标签页（新 shell）",
+  "A new shell arrives with WK4; pick a terminal on the left for now.": "新开 shell 随 WK4 来；现在请从左栏选一个终端。",
+  "Next tab": "下一个标签页",
+  "Previous tab": "上一个标签页",
+  "Close the focused pane": "关闭聚焦的面板",
+  "Open in the workspace": "已打开",
 };

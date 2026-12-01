@@ -53,6 +53,10 @@ export interface InstancesProps {
   onTerminal: (address: string) => void;
   /** 右键「向右 / 向下分屏打开」（PLAN §4.26）。 */
   onSplit: (address: string, where: "right" | "down") => void;
+  /** 右键「新标签页打开」（PLAN §4.26「左栏」）。 */
+  onOpenTab: (address: string) => void;
+  /** 工作区里已经打开的终端（内容键 `term:<地址>`）：行尾打「已打开」标记（§4.26「左栏」）。 */
+  openKeys: ReadonlySet<string>;
   /** 右键菜单的「打开档案」：认得出员工时才有。 */
   onOpenProfile: (name: string) => void;
   /** 打开左栏的自定义右键菜单（菜单本体挂在 Aside 上，员工栏共用同一个）。 */
@@ -81,6 +85,8 @@ export function InstancesPane({
   selected,
   onTerminal,
   onSplit,
+  onOpenTab,
+  openKeys,
   onOpenProfile,
   onMenu,
   order,
@@ -155,6 +161,7 @@ export function InstancesPane({
         openProfile: (owner) => onOpenProfile(owner),
         end: (target) => void end(target, options.ended),
         split: onSplit,
+        openTab: onOpenTab,
       },
     );
     if (items.length === 0) return;
@@ -279,6 +286,17 @@ export function InstancesPane({
     );
   };
 
+  /**
+   * 「已打开」标记（§4.26「左栏」）：工作区里已经有这个终端。点这个终端会切到那个面板，所以标记是
+   * 提示而不是按钮；`aria-hidden` 让屏幕阅读器不重复念，信息同时在行的 `title` 里。
+   */
+  const openMark = (address: string | null | undefined) =>
+    address && openKeys.has(`term:${address}`) ? (
+      <span className="open-mark" title={t("Open in the workspace")} aria-hidden="true">
+        ●
+      </span>
+    ) : null;
+
   /** 实例行（树的叶子和节点、以及没有树时的平铺列表共用）。 */
   const instanceRow = (
     terminal: HcTerminal,
@@ -297,9 +315,14 @@ export function InstancesPane({
     return (
       <div
         className={"row inst" + (owner !== null && owner === selected ? " sel" : "") + dragClass(options.key)}
-        title={tip(terminal)}
+        title={
+          terminal.address && openKeys.has(`term:${terminal.address}`)
+            ? `${tip(terminal)} · ${t("Open in the workspace")}`
+            : tip(terminal)
+        }
         style={{ "--depth": depth } as CSSProperties}
         data-address={terminal.address}
+        data-open={terminal.address && openKeys.has(`term:${terminal.address}`) ? "1" : undefined}
         tabIndex={0}
         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
         onClick={() => {
@@ -332,6 +355,7 @@ export function InstancesPane({
       >
         {options.extra}
         {nameCell(terminal)}
+        {openMark(terminal.address)}
         {statusIcon(terminal.status ?? terminal.state)}
       </div>
     );
@@ -418,8 +442,13 @@ export function InstancesPane({
       <div key={key}>
         <div
           className={"row grp" + (gone ? " gone" : "")}
-          title={rowTitle}
+          title={
+            parent !== null && openKeys.has(`term:${parent.address}`)
+              ? `${rowTitle} · ${t("Open in the workspace")}`
+              : rowTitle
+          }
           data-address={parent?.address}
+          data-open={parent !== null && openKeys.has(`term:${parent.address}`) ? "1" : undefined}
           tabIndex={0}
           onClick={openable && parent !== null ? () => onTerminal(parent.address) : undefined}
           onContextMenu={(event) => {
@@ -454,6 +483,7 @@ export function InstancesPane({
         >
           {twisty(key)}
           {label}
+          {parent === null ? null : openMark(parent.address)}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}

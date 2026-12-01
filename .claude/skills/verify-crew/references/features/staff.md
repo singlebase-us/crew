@@ -5,9 +5,10 @@
 ## Sub-features
 
 - `staff-list` 左侧列出可用员工（名字 + 头衔），并显示“在岗 (N)”的实例数。
-- `staff-layout` 左栏占满左侧整个高度（用户 2026-11-30，像 herdr app）：顶部 `.aside-head` 是收起按钮 `#aside-toggle` 和应用名 `crew`，顶栏 `header` 只盖右侧主区（搜索、设置、协作图、招聘、lint、帮助）。两者都是 48 px 高、下边线连成一条。收起后左栏 `hidden`，`#aside-toggle` 和 `crew` 换到顶栏左端（页面上始终只有一个 `#aside-toggle`，`aria-expanded` 分别是 `true` / `false`）；用键盘按的话焦点跟到另一个按钮上；收起状态存 `localStorage["crew-aside-collapsed"]`，刷新后还在。判据：`aside` 的 `top` 是 0、高度等于视口，`header` 的 `left` 等于左栏宽度，`.aside-head` 与 `header` 的 `bottom` 相等；`crew-verify web click --selector '#aside-toggle'` 后 `header` 的 `left` 变成 0。驱动的视口固定 1400×900，要量 1280×800 / 窄窗口参照 2026-11-30 的脚本 `crew-rs-runs/2026-11-30-senior-fe-full-height-sidebar/evidence/logs/shots.mjs`（仓库外）。窄窗口里左栏展开时搜索框先缩（最窄 96 px），再放不下顶栏按钮区横向滚动，顶栏高度不变。
-- `staff-search` 顶栏搜索框按名字/头衔过滤列表。
-- `staff-select` 点一行进入员工页，地址变成 `#staff/<name>`。
+- `staff-layout` 左栏占满左侧整个高度（用户 2026-11-30，像 herdr app）：顶部 `.aside-head` 是收起按钮 `#aside-toggle` 和应用名 `crew`，顶栏 `header` 只盖右侧主区（标签栏、＋、招聘）。两者都是 40 px 高（视觉稿 2026-12-01，原 48 px）、下边线连成一条。设置、协作图、lint、帮助四个图标与搜索框一起在左栏底部，左栏收起时跟着收起（用户 2026-12-01：不挪到顶栏，入口靠展开左栏或快捷键）。收起后左栏 `hidden`，`#aside-toggle` 和 `crew` 换到顶栏左端（页面上始终只有一个 `#aside-toggle`，`aria-expanded` 分别是 `true` / `false`）；用键盘按的话焦点跟到另一个按钮上；收起状态存 `localStorage["crew-aside-collapsed"]`，刷新后还在。判据：`aside` 的 `top` 是 0、高度等于视口，`header` 的 `left` 等于左栏宽度，`.aside-head` 与 `header` 的 `bottom` 相等；`crew-verify web click --selector '#aside-toggle'` 后 `header` 的 `left` 变成 0。驱动的视口固定 1400×900，要量 1280×800 / 窄窗口参照 2026-11-30 的脚本 `crew-rs-runs/2026-11-30-senior-fe-full-height-sidebar/evidence/logs/shots.mjs`（仓库外）。顶栏高度固定 40 px，不随窗口宽度变化；标签挤到 88 px 就横向滚动（两端 `mask` 渐隐）。
+- `staff-search` 左栏底部的搜索框 `#search` 按名字/头衔过滤列表（WK3 起从顶栏挪下来，id 不变；顶栏的宽度留给标签页）。左栏收起时按 `/` 会先展开左栏再聚焦它。
+- `staff-select` 点一行进入员工页；员工页是常驻的整页标签页（WK3），已经有了就切过去，地址变成 `#staff/<name>`。
+- `staff-unsaved-tabs` 改了不保存 → 切到终端标签页再切回员工标签页，内容还在、不弹确认（未保存检查只在员工页里换员工、关员工标签页两处）。
 - `staff-tabs` 员工页有档案、记忆、日志、高级四个标签（不带计数；「高级」里是 profile.toml 表单）；lint 不占标签，有问题时详情页顶部出警告条（见 `lint.md`）。
 - `staff-keys` 键盘：`j` / `k` 选下一个 / 上一个员工（没有选中时 `j` 从第一个、`k` 从最后一个开始），`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档。
 - `staff-bad-hash` 地址里的 `#staff/<坏转义>`（例如 `#staff/%E0`）当作没有选中员工，页面照常可用。
@@ -20,7 +21,7 @@
 
 ## How to get to it (user POV)
 
-- 网页：打开 serve 地址，左侧“员工 (N)”列表；顶栏搜索框；点行进入员工页。
+- 网页：打开 serve 地址，左侧“员工 (N)”列表；左栏底部的搜索框；点行进入员工页。
 - CLI：`crew staff`、`crew staff <name> --json`。
 
 ## Driving it with crew-verify
@@ -54,7 +55,7 @@ Preconditions:
   - **字节保真（LF）。** `crew-verify web click --name '保存' --exact`（有脏才可点）；先在 run 目录 `md5sum crew/staff/alice/PROFILE.md` 记下来：不改内容直接刷新页面再保存不该发请求，文件 md5 不变；改一个字保存后，`cmp` 出来的差异只有那一处。
   - **字节保真（CRLF）。** 用 `printf` 写一个全 CRLF 的 PROFILE.md（`sed -i 's/$/\r/'` 之类），重新加载后只加一行并保存，`od -c crew/staff/alice/PROFILE.md | head -3` 里每个换行仍是 `\r \n`。
   - **409 冲突。** 在编辑器里改一行但不保存，另开终端 `printf -- '\n- 别处加的一行\n' >> crew/staff/alice/PROFILE.md`，再点「保存」。`crew-verify web text --selector 'dialog[open]'` 里是 `文件已被别处修改` + serve 的原文 + `提示：`；磁盘上仍是别处改的那版（`grep -c '别处加的一行' crew/staff/alice/PROFILE.md` 为 1）。点「查看差异」，`.diff` 里出现 `− 磁盘上的最新版本` 与折叠行；点「用我的版本覆盖」→ toast `PROFILE.md 已保存`、`grep -c '别处加的一行'` 变成 0。
-  - **切语言不丢未保存内容（review-w S1 回归）。** 顶栏的 `#lang` 已删（用户 2026-11-29），语言只能在设置页改；有未保存内容时点顶栏 `#settings` 会先弹「未保存」确认，所以在网页上已经走不到「编辑器开着时切语言」。这条回归现在由 `web/src/widgets/docPane.test.ts` 守住（载入不依赖 `t`）。网页上只验证入口：在档案编辑器里改一段不保存 → `crew-verify web click --selector '#settings'` → `crew-verify web console` 里有一条 `dialog(confirm): PROFILE.md 有未保存的修改，确定放弃吗？`（驱动对确认框一律点「确定」，所以随后到了 `#settings`，改动被放弃；用户点「取消」会留在原页）。
+  - **切语言不丢未保存内容（review-w S1 回归）。** 顶栏的 `#lang` 已删（用户 2026-11-29），语言只能在设置页改；有未保存内容时点左栏底部的 `#settings` 会先弹「未保存」确认，所以在网页上已经走不到「编辑器开着时切语言」。这条回归现在由 `web/src/widgets/docPane.test.ts` 守住（载入不依赖 `t`）。网页上只验证入口：在档案编辑器里改一段不保存 → `crew-verify web click --selector '#settings'` → `crew-verify web console` 里有一条 `dialog(confirm): PROFILE.md 有未保存的修改，确定放弃吗？`（驱动对确认框一律点「确定」，所以随后到了 `#settings`，改动被放弃；用户点「取消」会留在原页）。
   - **控制台。** `crew-verify web console` 为 `[]`（含没有 CSP 违规）。改完记得把 PROFILE.md 复原，免得影响后面的旅程。
 - **lint 标记（顺带确认）。** `bob` 行末有 `▲`、`alice` 没有：跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\"bob\"]').innerText"`。
 - **改档案字段。** 点「高级」标签、改头衔、保存。跑 `crew-verify web click --role tab --name '高级'`、`crew-verify web fill --label '头衔' --value '验证样例员工（改）' --in '#main'`、`crew-verify web click --selector '#advanced-save'`。toast 是 `profile.toml 已保存`。

@@ -61,7 +61,7 @@ export function AdvancedTab({ name, agents, staffNames, onChanged, active }: Adv
     values !== null &&
     baseline !== null &&
     JSON.stringify(profileEditBody(values)) !== JSON.stringify(profileEditBody(baseline));
-  useDirty(`advanced:${name}`, t("profile.toml"), dirty);
+  useDirty(`advanced:${name}`, t("profile.toml"), dirty, name);
 
   // 焦点先落在头衔上（与旧弹层一致），但只在表单第一次出现时抢一次：
   // values 每次按键都是新对象，依赖 [values] 会在打字时把焦点抢回来。

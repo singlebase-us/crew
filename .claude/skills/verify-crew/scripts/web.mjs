@@ -26,10 +26,18 @@ function die(msg, hint, code = 1) {
   process.stderr.write(`web: ${msg}\n提示：${hint}\n`);
   process.exit(code);
 }
+/** `WxH` → Playwright 的 viewport；给了但不合法就退出（宁可报错也不静默用默认值）。 */
+function sizeArg(value) {
+  if (!value) return null;
+  const m = /^(\d{2,5})x(\d{2,5})$/u.exec(String(value).trim());
+  if (!m) die(`--size 要写成 宽x高：${value}`, "例如 --size 1280x800");
+  return { width: Number(m[1]), height: Number(m[2]) };
+}
+
 function usage(code = 2) {
   process.stderr.write(`用法：crew-verify web <动作> [选项]
 
-  start [--headless=false]   起常驻浏览器会话（同一次 run 只起一个）
+  start [--headless=false] [--size WxH]   起常驻浏览器会话（同一次 run 只起一个）；--size 改视口，默认 1400x900
   stop                       停掉会话
   open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
   click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y] [--mod Control,Shift]
@@ -52,6 +60,7 @@ function usage(code = 2) {
   toast                       打印 #toast-msg 的文本/class/role/hidden
   console                     打印页面 console error / pageerror（应为空）
   shot --out 文件 [--full]     截图；相对路径落在证据目录
+  size --size WxH            改视口尺寸（测窄窗口、1280×800 与 760×640 的对照）
   eval --js '表达式'           逃生口：返回 JSON；优先用上面的稳定动作
   url                         打印当前地址（token 已遮掉）
 
@@ -92,7 +101,7 @@ async function daemon() {
   // 功能文件和句柄表的文案按中文写；网页按 navigator.languages 选语言（web/src/i18n/core.ts 的 detect），
   // 不设 locale 时无头 Chromium 报 en-US，首次打开就是英文界面。
   const context = await browser.newContext({
-    viewport: { width: 1400, height: 900 },
+    viewport: sizeArg(process.env.SIZE) || { width: 1400, height: 900 },
     colorScheme: "dark",
     locale: "zh-CN",
   });
@@ -199,6 +208,12 @@ async function daemon() {
         return await locator(a.selector ? a : { selector: "body" }).innerText({ timeout });
       case "aria":
         return await locator(a.selector ? a : { selector: "body" }).ariaSnapshot({ timeout });
+      case "size": {
+        const next = sizeArg(a.size);
+        if (next === null) die("size 需要 --size 宽x高", "例如 --size 760x640");
+        await page.setViewportSize(next);
+        return { ok: true, size: next };
+      }
       case "shot": {
         const file = outPath(a.out || die("shot 需要 --out", "例如 --out hire/after.png"));
         await page.screenshot({ path: file, fullPage: Boolean(a.full) });
@@ -302,16 +317,22 @@ async function client(argv) {
     }
     const args = [];
     let headless = true;
+    let size = process.env.SIZE || "";
     for (let i = 0; i < rest.length; i++) {
       if (rest[i] === "--headless=false") headless = false;
-      else args.push(rest[i]);
+      else if (rest[i] === "--size") {
+        size = rest[i + 1] ?? "";
+        i += 1;
+      } else args.push(rest[i]);
     }
     if (args.length) usage();
+    // 视口在 daemon 启动时定（`size` 动作可以中途改），所以这里把它带进 daemon 的环境。
+    if (size) sizeArg(size);
     const log = fs.openSync(path.join(RUN_DIR, "web.log"), "a");
     const child = spawn(process.execPath, [SELF, "daemon"], {
       detached: true,
       stdio: ["ignore", log, log],
-      env: { ...process.env, HEADLESS: headless ? "true" : "false" },
+      env: { ...process.env, HEADLESS: headless ? "true" : "false", SIZE: size },
     });
     child.unref();
     const deadline = Date.now() + 20_000;
@@ -383,6 +404,7 @@ async function client(argv) {
   a.from = take("--from");
   a.to = take("--to");
   a.mod = take("--mod");
+  a.size = take("--size");
   const t = take("--timeout");
   if (t !== undefined) a.timeout = Number(t);
   if (rest.length) die(`多余的参数：${rest.join(" ")}`, "检查有没有把值拆成两个词；带空格的值要加引号");

@@ -86,6 +86,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
     `memory:${name}:${editing === null ? "" : editing.id}`,
     editing === null ? t("memory") : t("memory {id}", { id: editing.id }),
     editing !== null && editPlan(editing.base, editTitle, editText).kind !== "unchanged",
+    name,
   );
 
   const refresh = () => {

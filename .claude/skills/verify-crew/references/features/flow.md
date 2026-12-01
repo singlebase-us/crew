@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `flow-entry` 顶栏 `#flow-link` → `#flow`；直接打开 `…/#flow` 也能到。离开员工页时同样过「未保存」检查。WK2 起协作图是分屏内容（用户 2026-11-30 Q2=B）：在聚焦的格子里打开（`.split-pane[data-content="flow"]`，标题栏名字「协作图」），也可以从终端标题栏右键「向右 / 向下分屏打开协作图」与终端并排（见 `workspace.md`）。
+- `flow-entry` 左栏底部的 `#flow-link`（WK3 起从顶栏挪下来；左栏收起时先展开）→ `#flow`；直接打开 `…/#flow` 也能到。离开员工页时同样过「未保存」检查。WK2 起协作图是分屏内容（用户 2026-11-30 Q2=B）：在聚焦的格子里打开（`.split-pane[data-content="flow"]`，标题栏名字「协作图」），也可以从终端标题栏右键「向右 / 向下分屏打开协作图」与终端并排（见 `workspace.md`）。
 - `flow-tree` 树布局（默认）：父在左、子在右，父节点纵向居于第一个和最后一个子节点之间。
 - `flow-stages` 阶段布局：按队分泳道，每队成员排成一列。选择存在 `localStorage["crew.flow.layout"]`，刷新后保留。
 - `flow-status` 节点的 `data-status` 是归一后的 `working|idle|blocked|done`；hc 的其他取值（如 `starting`）和 `null` 都按 idle 画，原值在悬停提示里。
@@ -20,7 +20,7 @@
 
 ## How to get to it (user POV)
 
-- 网页：顶栏「协作图」按钮；地址栏 `#flow`。
+- 网页：左栏底部的「协作图」图标；地址栏 `#flow`。
 - 没有 CLI 入口；同一份 hc 数据的另一视角是网页左栏的「在岗」实例树（`/api/instances`）。
 
 ## Driving it with crew-verify

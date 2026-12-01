@@ -20,12 +20,13 @@ import { Topbar } from "./shell/Topbar";
 import { AsideHead } from "./shell/AsideHead";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
+import { AsideFoot } from "./shell/AsideFoot";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { useEndTerminal } from "./shell/useEndTerminal";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
 import { useStaffOrder } from "./shell/useRowOrder";
-import { shownTerminal, spokenName } from "./naming";
+import { shownName, shownTerminal, spokenName } from "./naming";
 import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
@@ -36,13 +37,16 @@ import { HireDialog } from "./pages/HireDialog";
 import { DeleteDialog } from "./pages/DeleteDialog";
 import { LintDialog } from "./pages/LintDialog";
 import { confirmDiscard } from "./widgets/dirty";
+import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
 import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
-import { type Content, contentKey, focused, locate, type OpenIntent, staffIn } from "./workspace/model/sheets";
+import { type Content, contentKey, contents, focused, locate, type OpenIntent, staffIn } from "./workspace/model/sheets";
 import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
+import { leaves } from "./workspace/model/tree";
 import { useWorkspace } from "./workspace/view/useWorkspace";
+import { SheetBar } from "./workspace/view/SheetBar";
 import { WorkspaceView } from "./workspace/view/Workspace";
 
 // 工作区的内容（终端、协作图、员工页、设置）经注册表渲染（PLAN §4.26）。
@@ -186,13 +190,12 @@ export function App() {
     null;
 
   /**
-   * 打开一个内容。离开员工页（它会卸载）之前先过未保存检查；别的情况下没有脏文档，直接放行。
-   * `where`：`replace` 换掉聚焦面板，`right` / `down` 把聚焦面板一分为二（§4.26）。
+   * 打开一个内容。未保存检查只在两处（§4.26）：员工标签页里换员工（`select`）、关掉员工标签页
+   * （`closeTab`）。切标签页、开终端、去协作图、去设置都不问——员工页常驻，不再卸载，脏文档还在。
+   * `where`：`replace` 换掉聚焦面板，`right` / `down` 把聚焦面板一分为二，`tab` 新开一个标签页。
    */
   const openContent = (content: Content, where: OpenIntent["where"] = "replace") => {
-    void confirmDiscard().then((ok) => {
-      if (ok) workspace.open({ content, where });
-    });
+    workspace.open({ content, where });
   };
 
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
@@ -216,14 +219,18 @@ export function App() {
     return [name, parent.agent, parent.where].filter((part) => part).join(" · ");
   };
 
-  // 切员工之前先过未保存检查：正在编辑、还没保存的内容不要静默丢掉（旧网页行为）。
+  // 员工标签页里换员工：先过未保存检查（§4.26 里仅有的两处之一），正在编辑、还没保存的内容不要静默丢掉。
+  // 员工页是常驻的，所以「换」要看工作区里那个员工页现在是谁（`staffIn`），不看是否聚焦着它。
   const select = (name: string) => {
     if (name === "") return;
-    if (name === selected) {
-      workspace.open({ content: { kind: "staff", name }, where: "replace" });
+    const page = staffIn(ws);
+    if (page !== null && page.name !== name) {
+      void confirmDiscard().then((ok) => {
+        if (ok) workspace.open({ content: { kind: "staff", name }, where: "replace" });
+      });
       return;
     }
-    openContent({ kind: "staff", name });
+    workspace.open({ content: { kind: "staff", name }, where: "replace" });
   };
 
   // 右键「编辑档案」：先切到档案标签再选中，这样选中同一个员工时标签也会回来。
@@ -249,19 +256,55 @@ export function App() {
     openContent({ kind: "settings", section: null });
   };
 
-  // 从设置页返回时回到刚才那一页：员工或终端（工作区里只有当前页面的焦点，所以要自己记一个）。
-  const lastPage = useRef<Content | null>(null);
-  useEffect(() => {
-    if (current?.kind === "staff" || current?.kind === "term" || current?.kind === "flow") lastPage.current = current;
-  }, [current]);
+  // 从设置页返回：回到最近用过的另一个标签页（设置页现在常驻，不再靠「替掉它的那个内容」记着）。
   const leaveSettings = () => {
-    const back = lastPage.current;
-    if (back === null) {
-      const at = focused(ws);
-      if (at !== null) workspace.close(at.leaf.id);
+    const back = ws.recent.find((id) => id !== ws.active);
+    if (back !== undefined) {
+      workspace.activate(back);
       return;
     }
-    workspace.open({ content: back, where: "replace" });
+    const at = focused(ws);
+    if (at !== null) workspace.close(at.leaf.id);
+  };
+
+  /**
+   * 标签栏上显示什么名字（§4.26「标签页两类」）：整页标签页就是那一页的标题，分屏标签页看它聚焦的面板。
+   * 员工页按 DESIGN 第 24 条给 title 加员工名；终端沿用左栏的叫法。
+   */
+  const tabLabel = (content: Content): string => {
+    switch (content.kind) {
+      case "staff": {
+        const shown = shownName({ title: staffTitles.get(content.name) ?? null, staff: content.name, instance: null });
+        return spokenName(shown) ?? content.name;
+      }
+      case "flow":
+        return t("Team flow");
+      case "settings":
+        return t("Settings");
+      case "term":
+        return terminalLabel(content.address) ?? content.address;
+    }
+  };
+
+  /** 标签上的 ×：关掉整个标签页。员工页先过未保存检查（§4.26 里仅有的两处之一）。 */
+  const closeTab = (sheetId: string) => {
+    const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+    if (sheet === undefined) return;
+    const inside = leaves(sheet.root).map((leaf) => leaf.content);
+    void (async () => {
+      for (const content of inside) {
+        if (!(await paneCanClose(content))) return;
+      }
+      workspace.closeSheet(sheetId);
+    })();
+  };
+
+  /**
+   * 「＋」与 Ctrl+Shift+T：新标签页 + 新 shell（§4.26）。网页新开 shell 的后端（WB1）还没合并，所以现在
+   * 只提示一句，WK4 接上时把这里换成「新开 shell」的意图。
+   */
+  const newTab = () => {
+    notify({ text: t("A new shell arrives with WK4; pick a terminal on the left for now."), error: false });
   };
 
   /**
@@ -349,22 +392,47 @@ export function App() {
   // 收起按钮在左栏顶部、展开按钮在顶栏左端，按完的那个随即卸载：焦点原来在按钮上的话，
   // 跟到另一个上，键盘用户不至于掉回 body。
   const focusToggle = useRef(false);
-  const toggleAside = useCallback(() => {
+  const setAside = useCallback((next: boolean) => {
     focusToggle.current = document.activeElement?.id === "aside-toggle";
-    setAsideOpen((open) => {
-      try {
-        localStorage.setItem(ASIDE_KEY, open ? "1" : "0");
-      } catch {
-        // 隐私模式：不记住，不影响这次折叠。
-      }
-      return !open;
-    });
+    setAsideOpen(next);
+    try {
+      localStorage.setItem(ASIDE_KEY, next ? "0" : "1");
+    } catch {
+      // 隐私模式：不记住，不影响这次折叠。
+    }
   }, []);
+  const toggleAside = () => setAside(!asideOpen);
   useEffect(() => {
     if (!focusToggle.current) return;
     focusToggle.current = false;
     document.getElementById("aside-toggle")?.focus();
   }, [asideOpen]);
+
+  // 员工搜索框在左栏底部（§4.26）：`/` 要先展开左栏再聚焦它，否则焦点落在 hidden 的输入框上，什么也不会发生。
+  const wantSearch = useRef(false);
+  const focusSearch = () => {
+    const input = document.getElementById("search");
+    if (input !== null && !input.closest("[hidden]")) {
+      input.focus();
+      return;
+    }
+    wantSearch.current = true;
+    setAside(true);
+  };
+  useEffect(() => {
+    if (!wantSearch.current) return;
+    wantSearch.current = false;
+    document.getElementById("search")?.focus();
+  }, [asideOpen]);
+
+  // 左栏的「已打开」标记：工作区里已经有这个终端（§4.26「左栏」）。用内容键，`term:<地址>`。
+  const openKeys = useMemo(() => new Set(contents(ws).map((content) => contentKey(content))), [ws]);
+
+  // 标签上的未保存圆点（视觉稿 2026-12-01）：哪个员工有未保存的修改。key 的格式由 `widgets/dirty.ts`
+  // 约定（最后一段是员工名），这里不再自己切字符串。
+  const dirtyOwners = useDirtyOwners();
+  const dirtyStaff = useMemo(() => new Set(dirtyOwners), [dirtyOwners]);
+  const tabDirty = useCallback((content: Content) => content.kind === "staff" && dirtyStaff.has(content.name), [dirtyStaff]);
 
   const loadDetail = useMemo(
     () => (staffName === null ? null : (signal: AbortSignal) => api.staff.get(staffName, signal)),
@@ -401,7 +469,16 @@ export function App() {
   }, [selected]);
 
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
-  const lintBadge = lint.error !== null ? "error" : lint.data !== null && lint.data.length > 0 ? lint.data.length : null;
+  // lint 徽章三态（视觉稿 2026-12-01）：还没读到 → 不出现；读到且干净 → `ok`（✓）；
+  // 有问题 → 数字；读取失败 → `error`。
+  const lintBadge =
+    lint.error !== null
+      ? "error"
+      : lint.data === null
+        ? null
+        : lint.data.length > 0
+          ? lint.data.length
+          : "ok";
 
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
@@ -435,7 +512,7 @@ export function App() {
           return true;
         }
         case "focus-search":
-          document.getElementById("search")?.focus();
+          focusSearch();
           return true;
         case "search-escape":
           document.getElementById("search")?.blur();
@@ -448,6 +525,14 @@ export function App() {
           document.getElementById("search")?.blur();
           return true;
         }
+        // Ctrl+Shift+T：新标签页 + 新 shell（后端 WB1 还没合并，先只提示一句）。
+        case "new-tab":
+          newTab();
+          return true;
+        case "cycle-tab":
+          // 只有一个标签页时没有可切的，但按键仍然算处理了：不吞掉的话 `Tab` 会作为 0x09 发给终端（§4.26）。
+          if (ws.sheets.length >= 2) workspace.cycle(command.step);
+          return true;
         case "help":
           setHelpOpen(true);
           return true;
@@ -523,6 +608,8 @@ export function App() {
               lint={lint.data ?? []}
               onTerminal={(address) => openTerminal(address)}
               onSplit={(address, where) => openTerminal(address, where)}
+              onOpenTab={(address) => openTerminal(address, "tab")}
+              openKeys={openKeys}
               onOpenProfile={select}
               onEdit={editStaff}
               onDelete={setDeleteTarget}
@@ -532,22 +619,34 @@ export function App() {
               ending={optimisticEnds.ending}
             />
           </div>
-        </aside>
-        {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
-        <div className="main-col">
-          <Topbar
-            asideOpen={asideOpen}
-            onShowAside={toggleAside}
+          <AsideFoot
             settingsActive={route.kind === "settings"}
             onSettings={openSettings}
-            search={search}
-            onSearch={setSearch}
-            onHire={() => setHireOpen(true)}
             flowActive={route.kind === "flow"}
             onFlow={openFlow}
             lintBadge={lintBadge}
             onLint={() => setLintOpen(true)}
             onHelp={() => setHelpOpen(true)}
+            search={search}
+            onSearch={setSearch}
+          />
+        </aside>
+        {asideOpen ? <AsideHandle width={asideWidth} onWidth={setAsideWidth} /> : null}
+        <div className="main-col">
+          <Topbar
+            asideOpen={asideOpen}
+            onShowAside={() => setAside(true)}
+            tabs={
+              <SheetBar
+                ws={ws}
+                label={tabLabel}
+                dirty={tabDirty}
+                onActivate={workspace.activate}
+                onClose={closeTab}
+                onNew={newTab}
+              />
+            }
+            onHire={() => setHireOpen(true)}
           />
           {staff.error !== null ? (
             <div className="banner">

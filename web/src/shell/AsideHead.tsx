@@ -16,7 +16,7 @@ export function AsideHead({ onCollapse }: AsideHeadProps) {
     <div className="aside-head">
       <button
         id="aside-toggle"
-        className="btn"
+        className="icon-btn"
         type="button"
         title={t("Hide the sidebar")}
         aria-label={t("Hide the sidebar")}

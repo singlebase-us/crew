@@ -68,9 +68,10 @@ export interface OpenIntent {
   /**
    * 已开着就切过去（内容键全工作区唯一）；没开着时按内容分流：整页内容去自己的标签页（没有就新建）；分屏内容
    * 去「当前或最近用过的分屏标签页」——`replace` 换掉它的聚焦面板，`right` / `down` 把聚焦面板一分为二、
-   * 新内容在右 / 下（这一页已经满 8 格时退回 `replace`）；一个分屏标签页都没有就新建。新标签页随 WK3 加。
+   * 新内容在右 / 下（这一页已经满 8 格时退回 `replace`）；一个分屏标签页都没有就新建。
+   * `tab` 不管有没有分屏标签页，都新开一个（WK3 的左栏右键「新标签页打开」）。
    */
-  where: "replace" | "right" | "down";
+  where: "replace" | "right" | "down" | "tab";
 }
 
 export interface Located {
@@ -158,7 +159,7 @@ function newSheet(ws: Workspace, content: Content): Workspace {
   return { sheets: [...base.sheets, sheet], active: sheet.id, recent: touch(base.recent, sheet.id), seq: base.seq + 2 };
 }
 
-function closeSheet(ws: Workspace, sheetId: string): Workspace {
+export function closeSheet(ws: Workspace, sheetId: string): Workspace {
   const sheets = ws.sheets.filter((sheet) => sheet.id !== sheetId);
   const recent = ws.recent.filter((id) => id !== sheetId);
   const active = ws.active === sheetId ? (recent[0] ?? sheets[0]?.id ?? null) : ws.active;
@@ -170,7 +171,7 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
   const { content } = intent;
   const existing = locate(ws, contentKey(content));
   if (existing !== null) return show(ws, existing, content);
-  if (placementOf(content.kind) === "sheet") return newSheet(ws, content);
+  if (placementOf(content.kind) === "sheet" || intent.where === "tab") return newSheet(ws, content);
   // 分屏内容：当前是分屏标签页就用它，否则用最近用过的分屏标签页（`recent` 的第一个就是当前标签页）。
   const target = ws.recent
     .map((id) => ws.sheets.find((sheet) => sheet.id === id))
@@ -210,16 +211,37 @@ export function setSplitRatio(ws: Workspace, sheetId: string, path: SplitPath, r
   return root === sheet.root ? ws : { ...ws, sheets: ws.sheets.map((entry) => (entry === sheet ? { ...entry, root } : entry)) };
 }
 
+/** 点到某个标签页：它成为当前标签页（页内焦点不动）。 */
+export function activate(ws: Workspace, sheetId: string): Workspace {
+  if (ws.active === sheetId || !ws.sheets.some((sheet) => sheet.id === sheetId)) return ws;
+  return { ...ws, active: sheetId, recent: touch(ws.recent, sheetId) };
+}
+
 /**
- * WK2：员工页、设置还不常驻（WK3 才有标签栏和常驻）。离开它们（当前标签页换成别的）时关掉，页面照旧卸载，
- * 未保存检查也照旧在离开前问。
+ * `Ctrl+Tab` / `Ctrl+Shift+Tab` 切到哪：按标签栏的顺序下一个 / 上一个，到头绕回。只有一个标签页
+ * （或找不到当前标签页）时没有可切的，返回 `null`——按键仍然要吞掉（不吞 `Tab` 会作为 0x09 发给
+ * 终端，§4.26「快捷键」），所以「有没有可切的」与「拦不拦」是两件事，调用方都按拦下处理。
  */
-export function dropInactivePages(ws: Workspace): Workspace {
-  let next = ws;
-  for (const sheet of ws.sheets) {
-    if (sheet.id !== ws.active && isPageSheet(sheet)) next = closeSheet(next, sheet.id);
-  }
-  return next;
+export function cycleTarget(ws: Workspace, step: 1 | -1): string | null {
+  if (ws.sheets.length < 2) return null;
+  const at = ws.sheets.findIndex((sheet) => sheet.id === ws.active);
+  if (at < 0) return null;
+  return ws.sheets[(at + step + ws.sheets.length) % ws.sheets.length]?.id ?? null;
+}
+
+/** `Ctrl+Tab` / `Ctrl+Shift+Tab`：切到 `cycleTarget` 指的标签页（没有可切的就原样返回）。 */
+export function cycle(ws: Workspace, step: 1 | -1): Workspace {
+  const target = cycleTarget(ws, step);
+  return target === null ? ws : activate(ws, target);
+}
+
+/**
+ * 标签页上显示哪个内容：分屏标签页看它聚焦的面板，整页标签页就是那个叶子。标签栏用它决定名字
+ * （名字怎么取由调用方给，视图层不认员工和终端）。
+ */
+export function sheetContent(sheet: Sheet): Content | null {
+  const leaf = findLeaf(sheet.root, sheet.focus) ?? leaves(sheet.root)[0];
+  return leaf === undefined ? null : leaf.content;
 }
 
 /** 在线的终端（`/api/instances` 里的实例、组头上级、网页新开的 shell）：恢复布局时按它接回。 */
@@ -276,10 +298,7 @@ export function close(ws: Workspace, leafId: string): Workspace {
     const focus = sheet.focus === leafId ? (heir ?? leaves(root)[0]?.id ?? sheet.focus) : sheet.focus;
     return { ...ws, sheets: withRoot(ws, sheet.id, root, focus) };
   }
-  const sheets = ws.sheets.filter((entry) => entry !== sheet);
-  const recent = ws.recent.filter((id) => id !== sheet.id);
-  const active = ws.active === sheet.id ? (recent[0] ?? sheets[0]?.id ?? null) : ws.active;
-  return { ...ws, sheets, recent, active };
+  return closeSheet(ws, sheet.id);
 }
 
 /** 关闭显示某些终端的面板（右键「退出」结束了它们，含组头连带结束的下级）。 */

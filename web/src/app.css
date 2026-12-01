@@ -5,6 +5,9 @@
   --fg: #E7E9EC; --muted: #9BA1A9; --faint: #80868F; --accent: #E5A44C;
   --w: #58A6FF; --i: #8B949E; --b: #F0883E; --d: #3FB950;
   --radius: 5px; --row: 32px;
+  /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸，颜色全部沿用上面的变量，不新增颜色。 */
+  --topbar-h: 40px; --tab-h: 26px; --tab-min: 88px; --tab-max: 200px; --tab-slot: 20px;
+  --rail: 2px; --icon: 26px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
   /* 协作图（PLAN §4.16）：只从上面的主题变量派生，亮色自动跟随，不另造一套颜色。 */
@@ -39,12 +42,42 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.6 var(--
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* 顶栏只盖主区；左栏顶部（.aside-head）和它同高、同一条下边线，看上去是一条横线穿过两栏。 */
-header, .aside-head { flex: 0 0 48px; height: 48px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+/* 顶栏只盖主区；左栏顶部（.aside-head）和它同高、同一条下边线，看上去是一条横线穿过两栏。
+   WK3 视觉稿（用户 2026-12-01）：48px → 40px，标签 26px 贴下沿，两条线才对得上。 */
+header, .aside-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header { gap: 8px; padding: 0 12px 0 8px; align-items: stretch; }
+.tb-left { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 4px; }
+.tb-right { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .brand { font-family: var(--mono); letter-spacing: .02em; }
-/* 顶栏只剩主区那么宽（左栏展开的窄窗口里不到 500px）：搜索框的 basis 是 0，只吃按钮区放下之后
-   剩的空间（96–320px）；它缩到 96px 还放不下，按钮区才横向滚动。 */
-.search { flex: 1 1 0; min-width: 96px; max-width: 320px; height: 28px; border: 1px solid var(--line2); border-radius: var(--radius); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
+/* 标签栏并进顶栏（PLAN §4.26，WK3）：标签贴顶栏下沿；选中 = panel2 底 + 下沿 2px 强调色（与左栏行的
+   左边、格子标题栏的顶边同一套语言）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
+   （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。 */
+.sheet-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.sheet-tabs::-webkit-scrollbar { display: none; }
+.sheet-tabs[data-over="1"] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent 100%); }
+.sheet-tabs[data-shift="1"] { mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); }
+.sheet-tab { flex: 0 0 auto; min-width: var(--tab-min); max-width: var(--tab-max); height: var(--tab-h); display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px 4px 0 0; color: var(--muted); font-size: 12.5px; position: relative; }
+.sheet-tab:hover { background: var(--panel2); color: var(--fg); }
+.sheet-tab.on { background: var(--panel2); color: var(--fg); font-weight: 600; }
+.sheet-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: var(--rail); background: var(--accent); }
+.sheet-tab-glyph { flex: none; width: 12px; text-align: center; font: 11px/1 var(--mono); color: var(--faint); }
+.sheet-tab.on .sheet-tab-glyph, .sheet-tab:hover .sheet-tab-glyph { color: var(--muted); }
+.sheet-tab-name { flex: 0 1 auto; min-width: 0; max-width: 132px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 右端槽位：常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×（同一个位置，不并排两个图标）。 */
+.sheet-tab-close { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--muted); font: 13px/1 var(--mono); }
+.sheet-tab.on .sheet-tab-close, .sheet-tab:hover .sheet-tab-close { color: var(--fg); }
+.sheet-tab-close:hover { background: var(--line); }
+.sheet-tab-x { line-height: 1; }
+.sheet-tab-dot { display: none; font-size: 9px; line-height: 1; color: var(--accent); }
+.sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-x { display: none; }
+.sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-dot { display: block; }
+/* 「+」在滚动区之外，紧贴最后一个标签，26px 方形。 */
+#new-tab { flex: none; align-self: flex-end; width: var(--icon); height: var(--icon); margin: 0 0 0 2px; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
+#new-tab:hover { background: var(--panel2); color: var(--fg); }
+#hire { flex: none; height: 26px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* 搜索框在左栏底部：宽度跟着左栏走，聚焦时边框换强调色（视觉稿 2026-12-01）。 */
+.search { flex: 1 1 auto; min-width: 96px; max-width: 320px; height: 30px; border: 1px solid var(--line2); border-radius: var(--radius); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
+.search:focus-within { border-color: var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
 .search input::placeholder { color: var(--faint); opacity: 1; }
 /* 窗口窄到放不下所有按钮时横向滚动，而不是把页面撑出横向滚动条（桌面外壳里见不到，但别让整页跟着溢出）。 */
@@ -77,6 +110,18 @@ aside { border-right: 1px solid var(--line); background: var(--panel); display: 
 aside[hidden] { display: none; }
 /* 左栏顶部不随列表滚动，只有下面这块滚。 */
 .aside-body { flex: 1; min-height: 0; overflow: auto; }
+/* 左栏行尾的「已打开」标记（§4.26「左栏」）：小圆点，不和状态图标抢位置。 */
+.open-mark { flex: none; color: var(--accent); font-size: 9px; line-height: 1; }
+/* 左栏底部（PLAN §4.26，WK3）：搜索框常驻；窄窗口时顶栏放不下的设置、协作图、lint、帮助也在这里。 */
+.aside-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.aside-acts { display: flex; align-items: center; gap: 6px; }
+/* 左栏底部的图标行（视觉稿 2026-12-01）：设置 / 协作图 / lint / 帮助。26px 方形；lint 槽位三态同宽，
+   图标行不会左右跳；`.on` 用 panel2 底 + 下沿强调边，与标签选中共用一套。 */
+.icon-btn { flex: none; width: var(--icon); height: var(--icon); display: inline-flex; align-items: center; justify-content: center; gap: 3px; border-radius: var(--radius); color: var(--muted); font-size: 13px; line-height: 1; }
+.icon-btn:hover { background: var(--panel2); color: var(--fg); }
+.icon-btn.on { background: var(--panel2); color: var(--fg); box-shadow: inset 0 calc(var(--rail) * -1) 0 var(--accent); }
+.icon-btn.badge { width: auto; min-width: var(--icon); padding: 0 6px; font: 11.5px/1 var(--mono); }
+.aside-foot .search { max-width: none; }
 /* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）与第 0 层
    的行左边对齐（用户同日改主意，撤回「标题是第 -1 层」），第 1 层起每层再右移 --tree-step；
    行有 2px 的左边框，节标题补上这 2px，所以箭头（.twisty）列上下对齐。 */

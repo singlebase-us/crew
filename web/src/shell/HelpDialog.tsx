@@ -6,6 +6,10 @@ import type { Msg } from "../i18n/core";
 
 /** 键位固定，说明随界面语言：`[键位, 英文原句]`。 */
 const SHORTCUTS: [string, Msg][] = [
+  ["Ctrl+Shift+T", "New tab with a shell"],
+  ["Ctrl+Tab", "Next tab"],
+  ["Ctrl+Shift+Tab", "Previous tab"],
+  ["Ctrl+Shift+W", "Close the focused pane"],
   ["/", "Focus the search box"],
   ["j k", "Move up and down between staff"],
   ["?", "Show this help"],
