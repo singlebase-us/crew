@@ -635,6 +635,48 @@ fn page_shell_argv_accepts_the_plain_and_the_integrated_wrapper() {
     }
 }
 
+/// 已发布过的包装命令原文（argv 创建后不变）：以后改 `CREW_ENV_VARS` 或钩子，只能加新版本，
+/// 这些旧原文必须一直认得（评审 2026-12-01 architect-review-v4 R1）。原文写死在这里，不现算。
+const RELEASED_UNIX_V1: &str = r#"unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec "${SHELL:-/bin/sh}""#;
+
+#[test]
+fn page_shell_argv_keeps_recognizing_every_released_wrapper() {
+    let owned = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let unix = [
+        owned(&["/bin/sh", "-c", RELEASED_UNIX_V1, "crew-shell"]),
+        owned(&["/bin/sh", "-c", WRAPPER_V2, "crew-shell", INTEGRATION_DIR]),
+    ];
+    for argv in &unix {
+        assert!(page_shell_argv(Platform::Unix, argv), "{argv:?}");
+    }
+    for tail in [REMOVE_V1, REMOVE] {
+        let argv = owned(&[WINPS, "-NoLogo", "-NoExit", "-Command", tail]);
+        assert!(page_shell_argv(Platform::Windows, &argv), "{tail}");
+    }
+}
+
+/// 新起的 shell 用的最后一版包装命令要删掉 `CREW_ENV_VARS` 里的每一个变量。这条失败时（变量清单变了）
+/// 在 `UNIX_PLAIN_WRAPPERS` / `UNIX_INTEGRATED_WRAPPERS` / `POWERSHELL_COMMANDS` 末尾**加**一版，
+/// 不要改旧版（`page_shell_argv_keeps_recognizing_every_released_wrapper`）。
+#[test]
+fn latest_wrappers_unset_every_crew_env_var() {
+    let unset = format!("unset {}; ", CREW_ENV_VARS.join(" "));
+    assert!(
+        shell_command()[2].starts_with(&unset),
+        "{:?}",
+        shell_command()
+    );
+    let v2 = shell_command_with(INTEGRATION_DIR);
+    assert!(v2[2].starts_with(&unset), "{v2:?}");
+    let vars: Vec<String> = CREW_ENV_VARS.iter().map(|v| format!("Env:{v}")).collect();
+    let remove = format!(
+        "Remove-Item -Path {} -ErrorAction SilentlyContinue; ",
+        vars.join(",")
+    );
+    let ps = powershell_command(WINPS);
+    assert!(ps[4].starts_with(&remove), "{ps:?}");
+}
+
 #[test]
 fn page_shell_argv_refuses_an_integration_dir_outside_the_cache_shape() {
     for dir in [
