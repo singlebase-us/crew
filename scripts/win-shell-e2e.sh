@@ -4,7 +4,8 @@
 #
 # 隔离（同 scripts/win-e2e.sh）：
 # - hc.exe 一律带本脚本专用的 HC_SESSION（经 WSLENV 传给 Windows 进程），连到（并自动启动）专用的
-#   测试 core；只 kill / rm 这个 core 里的终端。不执行 hc server stop，结尾打印测试 core 的 pid。
+#   测试 core。先确认 core 是本脚本新起的（scripts/lib/win-hc-session.sh），确认后才 kill / rm 其中的终端、
+#   结束时 hc server stop 停掉它；确认不了就什么都不 kill，只打印手工清理命令。
 # - 测试 core 由一个带 CREW_HOME、CREW_HC、CREW_STAFF、MARK_KEEP 的客户端拉起：模拟最坏情况
 #   （core 的环境里有 crew 的变量），检查网页 shell 里删掉了 CREW_*、别的变量照留。
 # - crew.exe、CREW_HOME、仓库都在 %TEMP%\crew-winshell-<时间戳>-<pid>\；crew serve 带
@@ -41,7 +42,9 @@ export HC_SESSION="crew-winshell-$$"
 export CREW_HOME CREW_HC MARK_KEEP=1
 unset CREW_STAFF
 export WSLENV="HC_SESSION:CREW_HOME:CREW_HC:CREW_STAFF:MARK_KEEP${WSLENV:+:$WSLENV}"
-hcw() { (cd /mnt/c && "$HC" "$@"); }
+# 认领 / 清理 / 停掉测试 core（先确认是自己的）；演练开关 CREW_E2E_DRILL_DROP_SESSION=1 见该文件。
+. "$ROOT/scripts/lib/win-hc-session.sh"
+hcw() { win_hc "$@"; }
 # 读 Windows 进程是否在：tasklist 的 CSV 里有没有这个 pid。
 alive() { "$SYS32/tasklist.exe" /FI "PID eq $1" /NH /FO CSV 2>/dev/null | tr -d '\r' | grep -c "\"$1\""; }
 # 在 Windows PowerShell 里查一个进程的 pid：命令走 -EncodedCommand（经 interop 传参时引号会被吃掉），
@@ -69,10 +72,6 @@ CHILD_PIDS=()
 cleanup() {
   local rc=$?
   set +e
-  for t in $(hcw ls --json --all 2>/dev/null | jq -r '.terminals[].address' 2>/dev/null); do
-    hcw kill "$t" >/dev/null 2>&1
-    hcw rm "$t" >/dev/null 2>&1
-  done
   # 关掉 crew serve 的 stdin（--exit-on-stdin-close），再按 Windows pid 兜底。
   exec 9>&- 2>/dev/null
   [ -n "$SERVE_PID" ] && { for _ in $(seq 1 30); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 0.2; done; }
@@ -83,7 +82,8 @@ cleanup() {
   for p in "${CHILD_PIDS[@]}"; do
     [ "$(alive "$p")" != 0 ] && "$SYS32/taskkill.exe" /PID "$p" /F >/dev/null 2>&1
   done
-  say "测试 core（HC_SESSION=$HC_SESSION）未停止（不执行 hc server stop）：pid=$(hcw server status --json 2>/dev/null | jq -r .pid 2>/dev/null)"
+  # 只在确认是本脚本的测试 core 之后才 kill / rm 其中的终端并停掉它；否则只打印手工命令。
+  win_hc_release
   case "$WORK" in
     */crew-winshell-*)
       for _ in $(seq 1 30); do rm -rf -- "$WORK" 2>/dev/null && break; sleep 1; done
@@ -103,10 +103,7 @@ START_DIR=$(w "$WORK/带 空格 和 中文")
 
 # 测试 core 由本脚本带着 CREW_* 的第一次调用拉起（server status 不会自动启动 core）。CREW_STAFF 只给
 # core：crew serve 带着它会把自己当成员工会话而拒绝启动。
-CREW_STAFF=be hcw server start >/dev/null 2>&1
-STATUS=$(hcw server status --json) || fail "启动测试 core 失败"
-[ "$(jq .live <<<"$STATUS")" = 0 ] || fail "测试 core 不是空的：$STATUS"
-say "测试 core：pid=$(jq -r .pid <<<"$STATUS") HC_SESSION=$HC_SESSION"
+CREW_STAFF=be win_hc_claim "$HC_SESSION" || fail "不能确认测试 core 是本脚本的，什么都不做"
 
 # hc connect：发 hello 和一个请求，打印该请求的整条回复。
 cat >"$WORK/rpc.py" <<'PY'
@@ -192,7 +189,8 @@ say "== T2 argv 原样回读"
 jq -c .argv "$WORK/get-a.json"
 EXE=$(jq -r '.argv[0]' "$WORK/get-a.json")
 [[ $EXE =~ ^[A-Za-z]:\\.*\\(pwsh|powershell)\.exe$ ]] || fail "程序应是 PowerShell 的绝对路径：$EXE"
-REMOVE='Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue'
+# 包装命令的尾巴（hc::powershell_command）：删 CREW_*，再装 crew 的 prompt 钩子（T3b）。
+REMOVE='Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }'
 jq -e --arg exe "$EXE" --arg rm "$REMOVE" '.argv == [$exe, "-NoLogo", "-NoExit", "-Command", $rm]' "$WORK/get-a.json" >/dev/null \
   || fail "argv 与包装命令不一致"
 say "ok：程序 $EXE，其余 4 项逐字一致"
@@ -202,6 +200,15 @@ jq -e --arg cwd "$START_DIR" '.cwd == $cwd' "$WORK/get-a.json" >/dev/null || fai
 hcw send "$SHELL_A" 'echo "loc=[$((Get-Location).Path)]"' >/dev/null
 screen_has "$SHELL_A" "loc=[$START_DIR]" || fail "Get-Location 不对：$(hcw read "$SHELL_A" | tr -d '\r' | grep loc= | tail -1)"
 say "ok：hc get 与 Get-Location 都是 $START_DIR"
+
+say "== T3b cd 之后：.NET 的当前目录跟着走（crew 的 prompt 钩子），hc get 的 cwd 只记录"
+mkdir -p "$WORK/带 空格 和 中文/sub dir"
+SUB_DIR="$START_DIR\\sub dir"
+hcw send "$SHELL_A" "Set-Location '$SUB_DIR'" >/dev/null
+screen_has "$SHELL_A" "PS $SUB_DIR>" || fail "Set-Location 没生效"
+hcw send "$SHELL_A" "echo \"net=[\$([IO.Path]::GetFullPath('x'))]\"" >/dev/null
+screen_has "$SHELL_A" "net=[$SUB_DIR\\x]" || fail ".NET 的当前目录没跟上 cd：$(hcw read "$SHELL_A" | tr -d '\r' | grep net= | tail -1)"
+say "ok：net=[$SUB_DIR\\x]；hc get 的 cwd=$(hcw get "$SHELL_A" --json | jq -r .cwd)（hc 只记起点目录，Linux 上同样）"
 
 say "== T4 label 与父终端"
 jq -e '.labels == {"crew.shell":"1"} and .parent == null' "$WORK/get-a.json" >/dev/null \
@@ -230,6 +237,11 @@ RB=$(rpc terminal.run "$(jq -nc --arg cwd "$START_DIR" --arg ps "$PS_EXE" '{argv
 FORGED=$(jq -r '.result.address // empty' <<<"$RB")
 [ -n "$FORGED" ] || fail "起伪造终端失败：$RB"
 hcw label "$FORGED" crew.shell=1 >/dev/null || fail "hc label 失败"
+# T1 的正对照：不经包装命令的 PowerShell 里看得到 core 环境里的 CREW_*，说明 T1 的「空」是包装命令删的。
+screen_has "$FORGED" "PS " || fail "伪造终端没起来"
+hcw send "$FORGED" 'echo "ctl=[$env:CREW_HOME][$env:CREW_STAFF][$env:MARK_KEEP]"' >/dev/null
+screen_has "$FORGED" "ctl=[$CREW_HOME][be][1]" || fail "正对照不成立（core 环境里没有 CREW_*）：$(hcw read "$FORGED" | tr -d '\r' | grep ctl= | tail -1)"
+say "ok：正对照 ctl=[$CREW_HOME][be][1]（不经包装命令时 CREW_* 都在）"
 CODE=$(api GET /api/instances)
 [ "$CODE" = 200 ] || fail "GET /api/instances 应 200，实际 $CODE"
 jq -e --arg a "$SHELL_A" '[.shells[].address] == [$a]' "$WORK/resp.json" >/dev/null \
