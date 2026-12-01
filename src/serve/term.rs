@@ -36,6 +36,9 @@ const DETACH_KEY: u8 = 0x1c;
 const CLOSE_NORMAL: u16 = 1000;
 /// hc 关了通道、而且终端确实结束了（`state = finished`）：reason 带退出码（PLAN §4.26 V2-be）。
 const CLOSE_FINISHED: u16 = 4000;
+/// CLOSE 帧之后查终端状态的期限：core 正在停止或重启时 `hc get` 会等它起来，不能无限期地
+/// 把关闭帧压着（浏览器这时还停在「已连接」）。到期按读不到处理，关闭码回到 1000。
+const LOOKUP_DEADLINE: Duration = Duration::from_secs(2);
 
 /// `/api/terminals/<address>/<sub>` 的子路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -573,7 +576,7 @@ fn pump_frames(
 
 /// hc 发了 CLOSE 帧之后问一次终端状态：真的结束了就把退出码带回去，否则 `None`。
 fn finished_exit_code(address: &str) -> Option<Option<i64>> {
-    match hc::get_terminal(address) {
+    match hc::get_terminal_within(address, LOOKUP_DEADLINE) {
         Ok(info) if info.state.as_deref() == Some("finished") => Some(info.exit_code),
         Ok(_) => None,
         Err(e) => {

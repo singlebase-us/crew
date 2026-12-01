@@ -13,7 +13,8 @@
 //!   `{"terminals":[]}`），不和员工实例的回复混在一起；`--label crew.interactive=1`（前台认领的
 //!   终端）同样单独输出 `FAKE_HC_LS_CLAIMED_REPLY`（默认 `{"terminals":[]}`）。
 //! - `get <addr>`（PLAN §4.15）：输出 `FAKE_HC_GET_DIR/<addr>.json` 的内容；没有这个文件时
-//!   在 stderr 打一行并 exit 1。
+//!   在 stderr 打一行并 exit 1。设了 `FAKE_HC_GET_REPLY` 时直接输出它（已结束的终端，
+//!   PLAN §4.26 V2-be）；设了 `FAKE_HC_GET_SLEEP_MS` 时先睡这么久再回，用来测期限。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
 //!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回 `{}`；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
@@ -83,6 +84,18 @@ fn main() {
         return;
     }
     log(record);
+    // FAKE_HC_GET_SLEEP_MS：`get` 先睡这么久再回，用来测 CLOSE 帧之后那次查询的期限。
+    // 先落日志再睡，所以被 serve 杀掉时调用记录仍然在。
+    if args.first().map(String::as_str) == Some("get")
+        && let Some(ms) = non_empty("FAKE_HC_GET_SLEEP_MS")
+    {
+        let ms: u64 = ms
+            .to_string_lossy()
+            .trim()
+            .parse()
+            .expect("FAKE_HC_GET_SLEEP_MS 是整数");
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
     let reply = match args.first().map(String::as_str) {
         Some("run") => {
             let opts = args.split(|a| a == "--").next().unwrap_or(&[]);

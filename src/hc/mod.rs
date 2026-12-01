@@ -20,9 +20,9 @@ pub use connect::ConnectSpec;
 use connect::connect_with;
 pub use cwd::{CwdSource, TerminalCwd};
 use invoke::{
-    find_program, get_terminal_with, list_all_terminals_with, list_crew_instances_with,
-    list_shells_with, list_staff_instances_with, live_addresses_with, live_names_with,
-    resolve_program, run_shell_with, run_with, set_labels_with,
+    find_program, get_terminal_with, get_terminal_within_with, list_all_terminals_with,
+    list_crew_instances_with, list_shells_with, list_staff_instances_with, live_addresses_with,
+    live_names_with, resolve_program, run_shell_with, run_with, set_labels_with,
 };
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
@@ -458,6 +458,12 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// 一个终端的详情（含已结束的）：`hc get <addr> --json`。
 pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
     get_terminal_with(&program(), address, &[])
+}
+
+/// 带期限的终端详情（`hc get <addr> --json`）：CLOSE 帧之后只有 serve 会用到，这时 core 可能
+/// 正在停止或重启，`hc` 会等它起来，不能把 serve 的线程无限期挂住。
+pub fn get_terminal_within(address: &str, deadline: std::time::Duration) -> Result<TerminalInfo> {
+    get_terminal_within_with(&program(), address, &[], deadline)
 }
 
 /// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。

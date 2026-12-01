@@ -9,6 +9,7 @@ use common::Sandbox;
 use common::serve::Serve;
 use std::io::{BufWriter, Read, Write};
 use std::net::TcpStream;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// RFC 6455 §1.3 的示例 key 与它对应的 Accept。
@@ -285,8 +286,104 @@ fn stream_closed_by_the_client_still_closes_with_1000() {
     assert_eq!((code, reason.as_str()), (1000, ""));
 }
 
+/// 起一个把 stderr 收进缓冲区的 serve：读取前先结束它，管道才到 EOF。
+fn serve_stderr(mut serve: Serve) -> String {
+    let _ = serve.child.kill();
+    let _ = serve.child.wait();
+    let mut text = String::new();
+    serve
+        .child
+        .stderr
+        .take()
+        .expect("stderr 接了管道")
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
 #[test]
-fn stream_of_a_terminal_hc_detached_but_still_running_closes_with_1000() {
+fn stream_closed_by_hc_while_the_terminal_still_runs_closes_with_1000() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
+    // CLOSE 帧到了，但 hc get 说终端还在跑：不能冒充「终端结束」的 4000。
+    sb.set_env("FAKE_HC_CLOSE", "1");
+    sb.set_env("FAKE_HC_GET_REPLY", r#"{"address":"t1","state":"live"}"#);
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    let (opcode, screen) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(screen, b"$ hello\r\n");
+    let (code, reason) = ws.read_close_frame();
+    assert_eq!(
+        (code, reason.as_str()),
+        (1000, ""),
+        "还在跑的终端不能发 4000"
+    );
+    assert_eq!(
+        hc_calls(&sb).iter().filter(|call| call[0] == "get").count(),
+        1,
+        "CLOSE 帧之后恰好问一次 hc get：{:?}",
+        hc_calls(&sb)
+    );
+}
+
+#[test]
+fn stream_closed_by_hc_when_hc_get_fails_closes_with_1000() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
+    sb.set_env("FAKE_HC_CLOSE", "1");
+    sb.set_env("FAKE_HC_EXIT", "1");
+    sb.set_env("FAKE_HC_EXIT_ON", "get");
+    let serve = Serve::start_with(&sb, &[], Stdio::null(), Stdio::piped());
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    let (opcode, screen) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(screen, b"$ hello\r\n");
+    let (code, reason) = ws.read_close_frame();
+    assert_eq!((code, reason.as_str()), (1000, ""), "读不到状态就回到 1000");
+    let stderr = serve_stderr(serve);
+    assert!(
+        stderr.contains("cannot read the state of terminal t1 after hc closed the stream"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn stream_closed_by_hc_waits_no_longer_than_the_lookup_deadline() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
+    sb.set_env("FAKE_HC_CLOSE", "1");
+    // hc get 卡住（这里睡 5 秒，超过 2 秒期限）：关闭帧不能一直等着它。
+    sb.set_env("FAKE_HC_GET_SLEEP_MS", "5000");
+    sb.set_env(
+        "FAKE_HC_GET_REPLY",
+        r#"{"address":"t1","state":"finished","exit_code":4}"#,
+    );
+    let serve = Serve::start_with(&sb, &[], Stdio::null(), Stdio::piped());
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    let (opcode, screen) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(screen, b"$ hello\r\n");
+    let started = std::time::Instant::now();
+    let (code, reason) = ws.read_close_frame();
+    let elapsed = started.elapsed();
+    assert_eq!((code, reason.as_str()), (1000, ""), "查不到就不报退出码");
+    assert!(
+        elapsed < std::time::Duration::from_secs(4),
+        "关闭帧要按期限发出，实际等了 {elapsed:?}"
+    );
+    let stderr = serve_stderr(serve);
+    assert!(stderr.contains("did not answer within 2 s"), "{stderr}");
+}
+
+#[test]
+fn stream_of_a_terminal_whose_hc_connect_died_closes_with_1000() {
     let mut sb = sandbox();
     sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
     // `hc connect` 自己死了（EOF），没有 CLOSE 帧：终端可能还开着，不能报 4000。
