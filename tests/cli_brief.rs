@@ -374,7 +374,8 @@ fn brief_warns_when_commander_prompt_is_stale() {
     before.assert_code(0);
     assert!(!before.stderr.contains("stale"), "{}", before.stderr);
 
-    let profile_md = sb.write_crew_file("staff/boss/PROFILE.md", "# boss\n");
+    let boss = sb.crew_home().join("staff").join("boss");
+    let profile_md = sb.write_crew_file(boss.join("PROFILE.md"), "# boss\n");
     let out = sb.run(&["brief", "--json"]);
     out.assert_code(0);
     assert_eq!(out.json(), before.json(), "--json 结构不变");

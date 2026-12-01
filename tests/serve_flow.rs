@@ -7,14 +7,25 @@ use common::serve::Serve;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-const ARCHITECT: &str = r#"
+/// `projects` 必须是当前平台认的绝对路径：没有盘符的 `/somewhere/else` 在原生 Windows 上不是，
+/// 档案会被 `Profile::parse` 拒绝，员工节点就没有 title / model（跟 Linux 上的断言不同）。
+fn architect() -> String {
+    let elsewhere = if cfg!(windows) {
+        "C:/somewhere/else"
+    } else {
+        "/somewhere/else"
+    };
+    format!(
+        r#"
 name = "architect"
 title = "架构师"
 agent = "pi"
 model = "claude-opus-5-5"
 scope = "project"
-projects = ["/somewhere/else"]
-"#;
+projects = ["{elsewhere}"]
+"#
+    )
+}
 
 const FE: &str = r#"
 name = "fe-dev"
@@ -38,7 +49,7 @@ fn put_labels(sb: &Sandbox, address: &str, staff: &str) {
 /// 一个根（t12j）、两层员工（t14m → t15a）、一个普通终端、一个非 crew 启动的 agent。
 fn sandbox() -> (Sandbox, Value, Value) {
     let mut sb = Sandbox::new();
-    sb.add_staff("architect", ARCHITECT);
+    sb.add_staff("architect", &architect());
     sb.add_staff("fe-dev", FE);
     let crew = json!({ "hidden_finished": 0, "terminals": [
         { "address": "t14m", "name": "architect-agent-flow", "parent": "t12j", "agent": "pi",

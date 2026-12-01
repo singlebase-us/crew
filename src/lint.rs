@@ -515,17 +515,15 @@ mod tests {
     #[test]
     fn worktree_hint_suggests_update() {
         let staff = StaffName::parse("fe-dev").unwrap();
-        let hint = worktree_hint(&staff, "0001", Path::new("/home/u/app"));
+        let root = crate::testutil::native("/home/u/app");
+        let hint = worktree_hint(&staff, "0001", &root);
         assert!(
             hint.starts_with(
                 "move it to the main repo root with crew mem fe-dev update 0001 --project "
             ),
             "{hint}"
         );
-        assert!(
-            hint.ends_with(&crate::testutil::native_str("/home/u/app")),
-            "{hint}"
-        );
+        assert!(hint.ends_with(&root.display().to_string()), "{hint}");
         assert!(!hint.contains("add <text>"), "不要再让人重新 add：{hint}");
     }
 }

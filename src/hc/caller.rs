@@ -167,11 +167,21 @@ mod tests {
     type Env = Vec<(String, String)>;
     type Tree = (HashMap<u32, u32>, HashMap<u32, Env>);
 
+    /// 测试里的 `/home/u`：原生 Windows 上要带盘符才算绝对路径，否则
+    /// `CrewHome::at` 和 `find_terminals` 比的是两个不同的写法。
+    fn home() -> String {
+        crate::testutil::native_str("/home/u")
+    }
+
+    fn crew_home() -> String {
+        crate::testutil::native_str("/home/u/.crew")
+    }
+
     /// 进程树：100（crew）← 90（env -u 之后的 shell）← 80（agent，带 HC_TERMINAL_ID）← 1。
     fn tree(agent_env: Env) -> Tree {
         let parents = HashMap::from([(100, 90), (90, 80), (80, 1)]);
         let envs = HashMap::from([
-            (90, env(&[("HOME", "/home/u"), ("PATH", "/bin")])),
+            (90, env(&[("HOME", &home()), ("PATH", "/bin")])),
             (80, agent_env),
         ]);
         (parents, envs)
@@ -191,28 +201,28 @@ mod tests {
     fn ancestor_terminal_found_after_env_unset() {
         let t = tree(env(&[
             ("HC_TERMINAL_ID", "t18t"),
-            ("CREW_HOME", "/home/u/.crew"),
+            ("CREW_HOME", &crew_home()),
             ("CREW_STAFF", "be"),
         ]));
-        assert_eq!(find(&t, "/home/u/.crew"), ["t18t"]);
+        assert_eq!(find(&t, &crew_home()), ["t18t"]);
         // 没有 CREW_HOME 的祖先按 HOME/.crew 比较。
-        let t = tree(env(&[("HC_TERMINAL_ID", "t3"), ("HOME", "/home/u")]));
-        assert_eq!(find(&t, "/home/u/.crew"), ["t3"]);
+        let t = tree(env(&[("HC_TERMINAL_ID", "t3"), ("HOME", &home())]));
+        assert_eq!(find(&t, &crew_home()), ["t3"]);
     }
 
     #[test]
     fn forged_nearer_terminal_does_not_hide_the_real_one() {
         // 员工在 shell 里 `HC_TERMINAL_ID=bogus bash -c 'crew …'`：近处的假地址和远处的上岗终端都要查。
-        let (mut parents, mut envs) = tree(env(&[("HC_TERMINAL_ID", "t18t"), ("HOME", "/home/u")]));
+        let (mut parents, mut envs) = tree(env(&[("HC_TERMINAL_ID", "t18t"), ("HOME", &home())]));
         parents.insert(95, 90);
-        envs.insert(95, env(&[("HC_TERMINAL_ID", "bogus"), ("HOME", "/home/u")]));
+        envs.insert(95, env(&[("HC_TERMINAL_ID", "bogus"), ("HOME", &home())]));
         let t = (parents, envs);
         let (parents, envs) = &t;
         let found = find_terminals(
             95,
             |p| parents.get(&p).copied(),
             |p| envs.get(&p).cloned(),
-            Path::new("/home/u/.crew"),
+            &crate::testutil::native("/home/u/.crew"),
         );
         assert_eq!(found, ["bogus", "t18t"]);
     }
@@ -221,15 +231,15 @@ mod tests {
     fn ancestor_with_other_crew_home_is_not_the_caller() {
         let t = tree(env(&[
             ("HC_TERMINAL_ID", "t18t"),
-            ("CREW_HOME", "/home/u/.crew"),
+            ("CREW_HOME", &crew_home()),
         ]));
-        assert!(find(&t, "/tmp/sandbox/crew").is_empty());
+        assert!(find(&t, &crate::testutil::native_str("/tmp/sandbox/crew")).is_empty());
     }
 
     #[test]
     fn no_terminal_in_ancestry_is_none() {
-        let t = tree(env(&[("HOME", "/home/u")]));
-        assert!(find(&t, "/home/u/.crew").is_empty());
+        let t = tree(env(&[("HOME", &home())]));
+        assert!(find(&t, &crew_home()).is_empty());
     }
 
     fn info(argv: &[&str], staff: Option<&str>) -> TerminalInfo {

@@ -312,7 +312,9 @@ fn update(
 
 /// 与 `run::plan` 同一套解析：私有 `mcp.toml` 全部 + 档案 `mcp` 引用的（先私有、再共享池）。
 fn servers(home: &CrewHome, staff: &StaffName, profile: &Profile) -> Result<Vec<McpEntry>> {
-    let private = mcpconf::load_private(&home.staff(staff).mcp_toml())?;
+    let mcp_toml = home.staff(staff).mcp_toml();
+    let private =
+        mcpconf::load_private(&mcp_toml).map_err(|e| e.context(home.relative(&mcp_toml)))?;
     let pool = if profile.mcp.is_empty() {
         Default::default()
     } else {

@@ -132,6 +132,29 @@ fn edit_profile_applies_lint_rules() {
 }
 
 #[test]
+fn edit_profile_reports_a_bad_private_mcp_toml_with_its_relative_path() {
+    let f = fixture();
+    let path = f.home.staff(&f.name()).profile_toml();
+    let v0 = version::of_file(&path).unwrap();
+    let before = f.read("profile.toml");
+    std::fs::write(
+        f.home.staff(&f.name()).mcp_toml(),
+        "[mcp.notes]\ncommand = \"/opt/notes\"\nexposure = \"Direct\"\n",
+    )
+    .unwrap();
+
+    let mut bad = edit();
+    bad.mcp = vec!["notes".to_owned()];
+    let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
+    // 只报相对 CREW_HOME 的路径：绝对路径既不便于阅读，Windows 上还是反斜杠。
+    assert_eq!(
+        err.message(),
+        "staff/fe-dev/mcp.toml: invalid exposure \"Direct\" in [mcp.notes] of mcp.toml"
+    );
+    assert_eq!(f.read("profile.toml"), before);
+}
+
+#[test]
 fn edit_profile_changes_agent_and_effort() {
     let f = fixture();
     let path = f.home.staff(&f.name()).profile_toml();

@@ -468,7 +468,9 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
     }
     if !mcp.is_empty() {
         mcpconf::validate_refs(mcp)?;
-        let private = mcpconf::load_private(&home.staff(staff).mcp_toml())?;
+        let mcp_toml = home.staff(staff).mcp_toml();
+        let private =
+            mcpconf::load_private(&mcp_toml).map_err(|e| e.context(home.relative(&mcp_toml)))?;
         let config = Config::load(home)?;
         // 库里“没有定义”归为 NotFound；在网页请求里它是请求体写错了名字，按 400 报，
         // 不让前端误以为员工本身不存在（404）。
