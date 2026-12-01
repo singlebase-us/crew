@@ -2,7 +2,7 @@
 
 中文 | [English](en/pi.md)
 
-> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / refactor/slim（B3b：`crew run commander` 不再写嵌进二进制的扩展副本，Commander 模式只靠你装进 pi 的包；扩展本身没改，按 PLAN §4.20 与单测/集成测试核对，没跑真实 agent）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `3a0a374` + feat/commander-mode-mcp（直接 `pi --commander` 注册 commander 的额外 MCP 服务器：本机 pi 1.6.1 实测，见下文 Commander 模式一节）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-27 / `ea7030b`（Commander 模式一节补「直接 `pi --commander`」与「不再注入 brief」：标「计划」的句子是 PLAN §4.20 第三步，尚未实现，其余描述仍是现状；`--commander` 吞消息一条只读了 pi 1.6.1 源码）；此前 `faf88ee`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `f6d14a6`（teamup 铁律注入）、`8367dbf` + `079dd2c`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / refactor/slim（B3b：`crew run commander` 不再写嵌进二进制的扩展副本，Commander 模式只靠你装进 pi 的包；扩展本身没改，按 PLAN §4.20 与单测/集成测试核对，没跑真实 agent）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `3a0a374` + feat/commander-mode-mcp（直接 `pi --commander` 注册 commander 的额外 MCP 服务器：本机 pi 1.6.1 实测，见下文 Commander 模式一节）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-27 / `ea7030b`（Commander 模式一节补「直接 `pi --commander`」与「不再注入 brief」：标「计划」的句子是 PLAN §4.20 第三步，尚未实现，其余描述仍是现状；`--commander` 吞消息一条只读了 pi 1.6.1 源码）；此前 `faf88ee`（Commander 模式一节：`crew brief` 按派活关系过滤、`--all`、`orphan`，只核对代码与单测，未用真实 pi 实测）；此前 `f6d14a6`（teamup 铁律注入）、`8367dbf` + `079dd2c`（本机 pi 1.6.1；自动加载、重复加载；记忆工具一节）。三家共通的机制见 [README](README.md)。
 
 pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。拿不准就选它。
 
@@ -19,7 +19,7 @@ pi 是 crew 的**一等公民**：每个功能都先在 pi 上设计和实测。
 | 状态上报 | ✅ | 额外注入环境变量 `PI_PROGRAM_STATUS=1`，pi 会向 hc 报告「工作中 / 空闲」，`hc wait` 才能等到它空闲 |
 | 协作图 | ✅ | 认得 `pi session v3` |
 
-**实测 argv**（`crew run pi-dev --task task.md --dry-run`，临时 `HOME` / `CREW_HOME`，长参数已省略）：
+**实测 argv**（`crew dispatch pi-dev --task task.md --dry-run`，临时 `HOME` / `CREW_HOME`，长参数已省略）：
 
 ```text
 hc run --bg --json --name pi-dev-proj --cwd <项目> \
