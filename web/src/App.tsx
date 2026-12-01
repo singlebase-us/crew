@@ -54,9 +54,19 @@ import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
 import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
-import { type Content, contentKey, contents, focused, locate, type OpenIntent, staffIn } from "./workspace/model/sheets";
+import {
+  type Content,
+  contentKey,
+  contents,
+  focused,
+  locate,
+  type OpenIntent,
+  sheetOf,
+  staffIn,
+  tabStepTarget,
+} from "./workspace/model/sheets";
 import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
-import { leaves } from "./workspace/model/tree";
+import { leaves, neighbor } from "./workspace/model/tree";
 import { useWorkspace } from "./workspace/view/useWorkspace";
 import { SheetBar } from "./workspace/view/SheetBar";
 import { WorkspaceView } from "./workspace/view/Workspace";
@@ -237,10 +247,11 @@ export function App() {
   /**
    * 打开一个内容。未保存检查只在两处（§4.26）：员工标签页里换员工（`select`）、关掉员工标签页
    * （`closeTab`）。切标签页、开终端、去协作图、去设置都不问——员工页常驻，不再卸载，脏文档还在。
-   * `where`：`replace` 换掉聚焦面板，`right` / `down` 把聚焦面板一分为二，`tab` 新开一个标签页。
+   * `where`：`replace` 换掉聚焦面板，`left` / `right` / `up` / `down` 把那一格一分为二，`tab` 新开一个标签页。
+   * `at`（叶子 id）只在拖拽时给：拆那一格、用它所在的标签页（WK5）。
    */
-  const openContent = (content: Content, where: OpenIntent["where"] = "replace") => {
-    workspace.open({ content, where });
+  const openContent = (content: Content, where: OpenIntent["where"] = "replace", at?: string) => {
+    workspace.open(at === undefined ? { content, where } : { content, where, at });
   };
 
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
@@ -768,6 +779,8 @@ export function App() {
                 onActivate={workspace.activate}
                 onClose={closeTab}
                 onNew={newTab}
+                onMove={workspace.moveSheet}
+                onDropPane={workspace.movePaneToTab}
               />
             }
             onHire={() => setHireOpen(true)}
@@ -794,6 +807,28 @@ export function App() {
                   const from = splitFrom(ws, leafId);
                   workspace.focus(leafId);
                   openShell(direction, from);
+                }}
+                drag={{
+                  // 左栏的一行拖到某一格上 = 在那儿打开它（§4.26 WK5）：`where` 就是落点那一侧。
+                  dropRow: (address, at, side) => openContent({ kind: "term", address, name: terminalName(address) }, side, at.leafId),
+                  movePane: (leafId, at, side) => workspace.movePane(leafId, at.sheetId, at.leafId, side),
+                }}
+                shiftSteps={(leafId) => {
+                  const sheet = sheetOf(ws, leafId);
+                  if (sheet === null) return { left: false, right: false };
+                  return {
+                    left: neighbor(sheet.root, leafId, "left") !== null,
+                    right: neighbor(sheet.root, leafId, "right") !== null,
+                  };
+                }}
+                tabSteps={(leafId) => ({
+                  prev: tabStepTarget(ws, leafId, -1) !== null,
+                  next: tabStepTarget(ws, leafId, 1) !== null,
+                })}
+                onShiftPane={workspace.shiftPane}
+                onMoveToTab={(leafId, step) => {
+                  const target = tabStepTarget(ws, leafId, step);
+                  if (target !== null) workspace.movePaneToTab(leafId, target);
                 }}
               />
             </PaneDepsContext.Provider>

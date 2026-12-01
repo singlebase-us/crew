@@ -11,7 +11,12 @@ import {
   cycle,
   cycleTarget,
   focusPane,
+  movePane,
+  movePaneToSheet,
+  moveSheet,
   sheetContent,
+  shiftPane,
+  tabStepTarget,
   MAX_PANES,
   MAX_SHEETS,
   rebind,
@@ -29,6 +34,7 @@ import {
   contents,
   type Workspace,
 } from "./sheets.ts";
+import { leaves as paneLeaves } from "./tree.ts";
 import type { PaneNode } from "./tree.ts";
 
 const term = (address: string, name: string | null = null): Content => ({ kind: "term", address, name });
@@ -334,4 +340,114 @@ test("cycleTarget has nowhere to go with a single tab, and names the neighbour o
   // 按标签栏顺序：到头绕回。
   assert.equal(cycleTarget(three, 1), first?.id);
   assert.equal(cycleTarget(three, -1), second?.id);
+});
+
+test("dragging a tab to another slot reorders the sheet list, and an out-of-range slot clamps", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "flow" }, where: "replace" });
+  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "replace" });
+  ws = open(ws, { content: { kind: "settings", section: null }, where: "replace" });
+  const ids = ws.sheets.map((sheet) => sheet.id);
+  assert.equal(ids.length, 3);
+  const [first, second, third] = ids;
+  if (first === undefined || second === undefined || third === undefined) return;
+  assert.deepEqual(moveSheet(ws, third, 0).sheets.map((sheet) => sheet.id), [third, first, second]);
+  assert.equal(moveSheet(ws, first, 99).sheets.at(-1)?.id, first);
+  assert.equal(moveSheet(ws, first, 0), ws);
+  assert.equal(moveSheet(ws, "s99", 0), ws);
+});
+
+test("dragging a pane onto another pane's edge moves the content and leaves the pane ids unique", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "right" });
+  ws = open(ws, { content: { kind: "term", address: "t3", name: "three" }, where: "tab" });
+  const target = ws.sheets[0];
+  const other = ws.sheets[1];
+  assert.equal(target !== undefined && other !== undefined, true);
+  if (target === undefined || other === undefined) return;
+  const source = locate(ws, "term:t3");
+  assert.equal(source !== null, true);
+  if (source === null) return;
+  // 目标页的聚焦格是 `t2`（右分屏时聚焦新格）：把 `t3` 放到它左边，就是 t1 | (t3 | t2)。
+  const moved = movePane(ws, source.leaf.id, target.id, target.focus, "left");
+  assert.deepEqual(
+    contents(moved).map((content) => (content.kind === "term" ? content.address : content.kind)),
+    ["t1", "t3", "t2"],
+  );
+  assert.equal(moved.sheets.length, 1);
+  assert.equal(moved.active, target.id);
+  const leaves = moved.sheets.flatMap((sheet) => paneLeaves(sheet.root).map((leaf) => leaf.id));
+  assert.equal(new Set(leaves).size, leaves.length);
+  // 搬空的那一页关掉；搬到自己身上、目标页不存在：原样返回。
+  assert.equal(moved.sheets.some((sheet) => sheet.id === other.id), false);
+  assert.equal(movePane(ws, source.leaf.id, target.id, source.leaf.id, "left"), ws);
+  assert.equal(movePane(ws, source.leaf.id, "s99", target.focus, "left"), ws);
+});
+
+test("dragging a pane inside its own sheet reorders the tree without changing ids", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "right" });
+  const sheet = ws.sheets[0];
+  assert.equal(sheet !== undefined, true);
+  if (sheet === undefined) return;
+  const [left, right] = paneLeaves(sheet.root);
+  assert.equal(left !== undefined && right !== undefined, true);
+  if (left === undefined || right === undefined) return;
+  const moved = movePane(ws, left.id, sheet.id, right.id, "down");
+  const after = moved.sheets[0];
+  assert.equal(after !== undefined, true);
+  if (after === undefined) return;
+  assert.deepEqual(paneLeaves(after.root).map((leaf) => leaf.id), [right.id, left.id]);
+  assert.equal(movePane(ws, left.id, sheet.id, left.id, "down"), ws);
+});
+
+test("keyboard equivalents swap a pane with its neighbour and move it into the next tab", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "right" });
+  const sheet = ws.sheets[0];
+  assert.equal(sheet !== undefined, true);
+  if (sheet === undefined) return;
+  const [left, right] = paneLeaves(sheet.root);
+  if (left === undefined || right === undefined) return;
+  const swapped = shiftPane(ws, right.id, -1);
+  const afterSwap = swapped.sheets[0];
+  if (afterSwap === undefined) return;
+  assert.deepEqual(paneLeaves(afterSwap.root).map((leaf) => leaf.id), [right.id, left.id]);
+  // 最左边再往左、最右边再往右：到头了，原样返回。
+  assert.equal(shiftPane(swapped, right.id, -1), swapped);
+  assert.equal(shiftPane(swapped, left.id, 1), swapped);
+  const other = open(ws, { content: { kind: "flow" }, where: "tab" });
+  const page = other.sheets[1];
+  if (page === undefined) return;
+  const moved = movePaneToSheet(other, left.id, page.id);
+  assert.equal(moved.sheets.length, 2);
+  assert.equal(moved.active, page.id);
+  const tabs = moved.sheets.map((entry: { root: PaneNode<Content> }) => paneLeaves(entry.root).map((leaf) => leaf.content));
+  assert.deepEqual(tabs[0]?.map((content) => (content.kind === "term" ? content.address : content.kind)), ["t2"]);
+  assert.deepEqual(tabs[1]?.map((content) => (content.kind === "term" ? content.address : content.kind)), ["flow", "t1"]);
+});
+
+test("moving to the previous or next tab skips whole-page tabs and tabs that are already full", () => {
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  const first = ws.sheets[0];
+  if (first === undefined) return;
+  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "replace" });
+  const page = ws.sheets[1];
+  ws = open(ws, { content: { kind: "flow" }, where: "tab" });
+  const last = ws.sheets[2];
+  if (page === undefined || last === undefined) return;
+  const leaf = paneLeaves(first.root)[0];
+  if (leaf === undefined) return;
+  // 第一个标签页往后看：紧挨着的是员工页（整页，不能放面板），再往后才是协作图。
+  assert.equal(tabStepTarget(ws, leaf.id, 1), last.id);
+  assert.equal(tabStepTarget(ws, leaf.id, -1), null);
+  const lastLeaf = paneLeaves(last.root)[0];
+  if (lastLeaf === undefined) return;
+  assert.equal(tabStepTarget(ws, lastLeaf.id, -1), first.id);
+  // 目标页塞满 8 格就不再是候选。
+  let full = ws;
+  for (let i = 2; i <= 8; i += 1) full = open(full, { content: { kind: "term", address: `t${i}`, name: `t${i}` }, where: "right" });
+  const filled = full.sheets[2];
+  if (filled === undefined) return;
+  assert.equal(paneLeaves(filled.root).length, 8);
+  assert.equal(tabStepTarget(full, leaf.id, 1), null);
 });

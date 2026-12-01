@@ -4,7 +4,9 @@ import {
   clampRatio,
   findLeaf,
   leaves,
+  moveLeaf,
   neighbor,
+  placeBeside,
   type PaneNode,
   rects,
   removeLeaf,
@@ -109,4 +111,37 @@ test("neighbours are found by the edge they share", () => {
   assert.equal(neighbor(tree, "c", "up"), "b");
   assert.equal(neighbor(tree, "a", "left"), null);
   assert.equal(neighbor(tree, "a", "up"), null);
+});
+
+test("placing a leaf beside another one splits that leaf in the direction the side asks for", () => {
+  // a | (b / c)；把 x 放到 c 的右边：a | (b / (c | x))。
+  const placed = placeBeside(tree, "c", "right", leaf("x"));
+  assert.deepEqual(leaves(placed).map((entry) => entry.id), ["a", "b", "c", "x"]);
+  const root = placed as Extract<PaneNode<string>, { type: "split" }>;
+  const inner = root.b as Extract<PaneNode<string>, { type: "split" }>;
+  const right = inner.b as Extract<PaneNode<string>, { type: "split" }>;
+  assert.equal(right.dir, "r");
+  assert.equal(right.ratio, 0.5);
+  // 放到上面：新的在前（`up` = 上下分、新格在上）。
+  const above = placeBeside(tree, "c", "up", leaf("y"));
+  assert.deepEqual(leaves(above).map((entry) => entry.id), ["a", "b", "y", "c"]);
+  // 找不到目标、目标是自己：原样返回。
+  assert.equal(placeBeside(tree, "zz", "left", leaf("x")), tree);
+});
+
+test("moving a leaf keeps its id and the sibling takes over where it was", () => {
+  // a | (b / c)：把 b 搬到 a 下面 → (a / b) | c。
+  const moved = moveLeaf(tree, "b", "a", "down");
+  assert.deepEqual(leaves(moved).map((entry) => entry.id), ["a", "b", "c"]);
+  const root = moved as Extract<PaneNode<string>, { type: "split" }>;
+  assert.equal(root.dir, "r");
+  const left = root.a as Extract<PaneNode<string>, { type: "split" }>;
+  assert.equal(left.dir, "c");
+  // 搬到自己身上、目标不在、只此一格：原样返回。
+  assert.equal(moveLeaf(tree, "b", "b", "down"), tree);
+  assert.equal(moveLeaf(tree, "b", "zz", "down"), tree);
+  const single = leaf("only");
+  assert.equal(moveLeaf(single, "only", "x", "down"), single);
+  // 搬走 a 以后树是 (b / c)；把 a 放到 c 左边 → b | (a | c)。
+  assert.deepEqual(leaves(moveLeaf(tree, "a", "c", "left")).map((entry) => entry.id), ["b", "a", "c"]);
 });

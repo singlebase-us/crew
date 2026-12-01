@@ -4,8 +4,12 @@
 // 限制跨组：在岗树只能在同一上级下调序，组不同就既不画落点、也不允许放下。
 //
 // 键盘调序（Alt+↑/↓）不走这里：它直接调 `onMove`，见 Instances / StaffList 的行。
+//
+// WK5：同一行还能拖到工作区的面板上（在那儿打开这个终端）。调序的键在 React 状态里，所以另放一份
+// `ROW_TYPE` 载荷到 `dataTransfer`，让工作区那边的落点读得到；拖出去时本组的落点自然没有。
 
 import { type DragEvent, useRef, useState } from "react";
+import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 
 export interface DragRowHandlers {
   draggable: boolean;
@@ -23,9 +27,16 @@ export interface RowDrag {
   drop: { key: string; after: boolean } | null;
   /**
    * 这一行该挂的拖放属性。`present` 是同一组当前的键（写回 cookie 时用它清掉失效的名字）；
-   * `enabled` 为假的行（例如「没有上级终端」的组头）不可拖。
+   * `enabled` 为假的行（例如「没有上级终端」的组头）不可拖；`open` 是要拖到工作区时带的地址
+   * （组头、员工行没有地址，就不带）。
    */
-  row: (key: string, group: string, present: readonly string[], enabled?: boolean) => DragRowHandlers;
+  row: (
+    key: string,
+    group: string,
+    present: readonly string[],
+    enabled?: boolean,
+    open?: { address: string } | null,
+  ) => DragRowHandlers;
 }
 
 export type DragMove = (
@@ -56,7 +67,13 @@ export function useRowDrag(onMove: DragMove): RowDrag {
     return event.clientY > rect.top + rect.height / 2;
   };
 
-  const row = (key: string, group: string, present: readonly string[], enabled = true): DragRowHandlers => ({
+  const row = (
+    key: string,
+    group: string,
+    present: readonly string[],
+    enabled = true,
+    open: { address: string } | null = null,
+  ): DragRowHandlers => ({
     draggable: enabled,
     onDragStart: (event) => {
       current.current = { key, group, present };
@@ -64,6 +81,7 @@ export function useRowDrag(onMove: DragMove): RowDrag {
       event.dataTransfer.effectAllowed = "move";
       // Firefox 不设数据就不开始拖；内容本身不用（键在 React 状态里）。
       event.dataTransfer.setData("text/plain", key);
+      if (open !== null) event.dataTransfer.setData(ROW_TYPE, encodeDrag({ kind: "row", address: open.address }));
       event.stopPropagation();
     },
     onDragOver: (event) => {

@@ -327,6 +327,13 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Open team flow to the right": "向右分屏打开协作图",
   "Open team flow below": "向下分屏打开协作图",
   "Close pane": "关闭面板",
+  // WK5：拖拽的等价操作（面板右键菜单、标签页右键菜单）。
+  "Swap with the pane on the left": "与左格交换",
+  "Swap with the pane on the right": "与右格交换",
+  "Move to the previous tab": "移到上一个标签页",
+  "Move to the next tab": "移到下一个标签页",
+  "Move tab left": "标签页左移",
+  "Move tab right": "标签页右移",
   "This terminal is no longer there": "这个终端已经不在了",
 
   // 工作区标签页（PLAN §4.26 的 WK3）：顶栏里的标签栏与 ＋、左栏右键「新标签页打开」

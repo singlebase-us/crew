@@ -8,12 +8,16 @@
 // - 整页标签页（员工页、设置）没有标题栏，包装是 `display: contents`，页面照旧在 `main` 里滚动。
 // 标题栏（`PaneTitleBar`）与分隔条（`Divider`）是前端工程师在 `feat/wk2-chrome` 做的展示组件。分隔条
 // 按父元素的尺寸换算比例，所以它外面包一层覆盖整个拆分节点的 `.pane-split-box`（不接指针事件）。
+//
+// WK5：面板既接「左栏的行拖过来」（在那儿打开），也接「另一格的面板拖过来」（搬过去 / 换位置）。落点在
+// 哪一侧由 `model/drag.ts` 的 `dropSide` 算；这里只画高亮、把载荷报给 `App`，改状态是 `App` 的事。
 
-import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, useCallback, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuItem, type MenuRequest } from "../../widgets/ContextMenu";
+import { carries, decodeDrag, dropSide, encodeDrag, PANE_TYPE, ROW_TYPE } from "../model/drag.ts";
 import { type Content, contentKey, isPageSheet, type OpenIntent, type Sheet, type Workspace } from "../model/sheets.ts";
-import { leaves, rects, type SplitPath, splits } from "../model/tree.ts";
+import { leaves, rects, type Side, type SplitPath, splits } from "../model/tree.ts";
 import { type PaneAction, type PaneEnv, type PaneTitle, renderPane } from "../registry.ts";
 import { Divider } from "./Divider";
 import { PaneTitleBar } from "./PaneTitleBar";
@@ -35,7 +39,36 @@ export interface WorkspaceViewProps {
    * 起点目录由 `App` 从聚焦终端的 cwd 算。视图层只报告「往哪边拆」。
    */
   onSplit(leafId: string, direction: "right" | "down"): void;
+  /** 拖拽的落点（WK5）：左栏的行、面板的标题栏。 */
+  drag: WorkspaceDrag;
+  /** 右键菜单里的「与左格 / 右格交换」能不能点（到头了就是不能，WK5）。 */
+  shiftSteps(leafId: string): { left: boolean; right: boolean };
+  /** 右键菜单里的「移到上一个 / 下一个标签页」能不能点（WK5）。 */
+  tabSteps(leafId: string): { prev: boolean; next: boolean };
+  /** 与左 / 右邻格交换位置（拖拽的等价操作）。 */
+  onShiftPane(leafId: string, step: -1 | 1): void;
+  /** 挪进上一个 / 下一个标签页（拖到标签上的等价操作）。 */
+  onMoveToTab(leafId: string, step: -1 | 1): void;
 }
+
+/** 拖拽落点报告（WK5）：视图只报「谁落到哪一格的哪一侧」，怎么改工作区由 `App` 决定。 */
+export interface WorkspaceDrag {
+  /** 左栏的一行（终端 / shell）落到某一格上：在那儿打开它，`where` 就是那一侧。 */
+  dropRow(address: string, at: { sheetId: string; leafId: string }, side: Side): void;
+  /** 一格面板落到另一格上：搬到那一侧（同一页内就是换位置）。 */
+  movePane(leafId: string, at: { sheetId: string; leafId: string }, side: Side): void;
+}
+
+/** 拖动中的落点高亮：哪一格、哪一侧。 */
+interface PaneDrop {
+  leafId: string;
+  side: Side;
+}
+
+const boxOf = (element: Element) => {
+  const rect = element.getBoundingClientRect();
+  return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+};
 
 function defaultTitle(content: Content): PaneTitle {
   return { name: contentKey(content), hint: null, cwd: null, status: null, shell: false, closes: "detach" };
@@ -85,6 +118,13 @@ export function WorkspaceView(props: WorkspaceViewProps) {
     for (const action of actions.current.get(leafId) ?? []) {
       items.push({ id: action.id, label: action.label, danger: action.danger ?? false, onSelect: action.run });
     }
+    // WK5：拖标题栏的等价操作——与邻格交换、挪进相邻的标签页。做不到就置灰，不留一个点了没反应的项。
+    const shift = props.shiftSteps(leafId);
+    const tabs = props.tabSteps(leafId);
+    items.push({ id: "move-left", label: "Swap with the pane on the left", disabled: !shift.left, onSelect: () => props.onShiftPane(leafId, -1) });
+    items.push({ id: "move-right", label: "Swap with the pane on the right", disabled: !shift.right, onSelect: () => props.onShiftPane(leafId, 1) });
+    items.push({ id: "tab-prev", label: "Move to the previous tab", disabled: !tabs.prev, onSelect: () => props.onMoveToTab(leafId, -1) });
+    items.push({ id: "tab-next", label: "Move to the next tab", disabled: !tabs.next, onSelect: () => props.onMoveToTab(leafId, 1) });
     items.push({ id: "close", label: "Close pane", onSelect: () => props.close(leafId) });
     setMenu({ x: at.x, y: at.y, label: t("Actions for {name}", { name: title.name }), items });
   };
@@ -140,7 +180,29 @@ function SplitSheet({
   onMenu: (leafId: string, content: Content, title: PaneTitle, at: { x: number; y: number }) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const [drop, setDrop] = useState<PaneDrop | null>(null);
   const contentOf = new Map(leaves(sheet.root).map((leaf) => [leaf.id, leaf.content]));
+  // 拖动中的 `dragover` 只能看类型、读不到数据：先认类型决定接不接，落点坐标决定拆哪一侧。
+  const overPane = (event: DragEvent<HTMLDivElement>, leafId: string) => {
+    const types = Array.from(event.dataTransfer.types);
+    if (!carries(types, ROW_TYPE) && !carries(types, PANE_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const side = dropSide(boxOf(event.currentTarget), { x: event.clientX, y: event.clientY });
+    setDrop((prev) => (prev !== null && prev.leafId === leafId && prev.side === side ? prev : { leafId, side }));
+  };
+  const dropOnPane = (event: DragEvent<HTMLDivElement>, leafId: string) => {
+    const row = decodeDrag(event.dataTransfer.getData(ROW_TYPE));
+    const pane = decodeDrag(event.dataTransfer.getData(PANE_TYPE));
+    if (row === null && pane === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const side = dropSide(boxOf(event.currentTarget), { x: event.clientX, y: event.clientY });
+    setDrop(null);
+    const at = { sheetId: sheet.id, leafId };
+    if (row !== null && row.kind === "row") props.drag.dropRow(row.address, at, side);
+    else if (pane !== null && pane.kind === "pane") props.drag.movePane(pane.leafId, at, side);
+  };
   // 比例下限按容器像素算：拆分节点整块有多宽（多高），最小面板就占它的多少。
   const minFor = (dir: "r" | "c", size: number) => {
     const el = box.current;
@@ -164,6 +226,9 @@ function SplitSheet({
             data-focused={paneEnv.focused}
             style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h) }}
             onPointerDownCapture={() => props.focus(id)}
+            onDragOver={(event) => overPane(event, id)}
+            onDragLeave={() => setDrop((prev) => (prev !== null && prev.leafId === id ? null : prev))}
+            onDrop={(event) => dropOnPane(event, id)}
           >
             <PaneTitleBar
               paneId={id}
@@ -173,8 +238,15 @@ function SplitSheet({
               onSplit={(direction) => props.onSplit(id, direction)}
               onClose={() => props.close(id)}
               onMenu={(at) => onMenu(id, content, title, at)}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData(PANE_TYPE, encodeDrag({ kind: "pane", sheetId: sheet.id, leafId: id }));
+                event.dataTransfer.setData("text/plain", title.name);
+              }}
+              onDragEnd={() => setDrop(null)}
             />
             <div className="pane-body">{renderPane(content, paneEnv)}</div>
+            {drop !== null && drop.leafId === id ? <div className="pane-drop" data-side={drop.side} aria-hidden="true" /> : null}
           </div>
         );
       })}

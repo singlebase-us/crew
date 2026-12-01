@@ -11,12 +11,16 @@ import {
   findLeaf,
   leaves,
   type Leaf,
+  moveLeaf,
+  neighbor,
   type PaneNode,
+  placeBeside,
+  removeLeaf,
   removeLeafWithHeir,
   replaceContent,
   setRatio,
+  type Side,
   type SplitPath,
-  splitLeaf,
 } from "./tree.ts";
 
 /** 上限（§4.26「布局持久化」）：标签页 12 个、每个分屏标签页 8 格。 */
@@ -67,11 +71,14 @@ export interface OpenIntent {
   content: Content;
   /**
    * 已开着就切过去（内容键全工作区唯一）；没开着时按内容分流：整页内容去自己的标签页（没有就新建）；分屏内容
-   * 去「当前或最近用过的分屏标签页」——`replace` 换掉它的聚焦面板，`right` / `down` 把聚焦面板一分为二、
-   * 新内容在右 / 下（这一页已经满 8 格时退回 `replace`）；一个分屏标签页都没有就新建。
+   * 去「当前或最近用过的分屏标签页」——`replace` 换掉它的聚焦面板，`left` / `right` / `up` / `down` 把那一格
+   * 一分为二、新内容在那一侧（这一页已经满 8 格时退回 `replace`）；一个分屏标签页都没有就新建。
    * `tab` 不管有没有分屏标签页，都新开一个（WK3 的左栏右键「新标签页打开」）。
+   *
+   * `at` 是叶子 id（WK5 把左栏的行拖到某一格上）：拆那一格、用它所在的标签页；它不在树上时才按上面的规则找。
    */
-  where: "replace" | "right" | "down" | "tab";
+  where: "replace" | "left" | "right" | "up" | "down" | "tab";
+  at?: string;
 }
 
 export interface Located {
@@ -172,16 +179,20 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
   const existing = locate(ws, contentKey(content));
   if (existing !== null) return show(ws, existing, content);
   if (placementOf(content.kind) === "sheet" || intent.where === "tab") return newSheet(ws, content);
-  // 分屏内容：当前是分屏标签页就用它，否则用最近用过的分屏标签页（`recent` 的第一个就是当前标签页）。
-  const target = ws.recent
-    .map((id) => ws.sheets.find((sheet) => sheet.id === id))
-    .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
+  // 分屏内容：拖到的那一页优先；否则当前是分屏标签页就用它，再否则用最近用过的分屏标签页。
+  const at = intent.at;
+  const wanted = at === undefined ? undefined : ws.sheets.find((sheet) => findLeaf(sheet.root, at) !== null);
+  const target =
+    wanted ??
+    ws.recent
+      .map((id) => ws.sheets.find((sheet) => sheet.id === id))
+      .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
   if (target === undefined) return newSheet(ws, content);
-  const leaf = findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
+  const leaf = (at === undefined ? null : findLeaf(target.root, at)) ?? findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
   if (leaf === undefined) return newSheet(ws, content);
   if (intent.where === "replace" || leaves(target.root).length >= MAX_PANES) return show(ws, { sheet: target, leaf }, content);
   const added: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
-  const root = splitLeaf(target.root, leaf.id, intent.where === "right" ? "r" : "c", added);
+  const root = placeBeside(target.root, leaf.id, intent.where, added);
   return {
     ...ws,
     sheets: withRoot(ws, target.id, root, added.id),
@@ -309,4 +320,94 @@ export function closeTerminals(ws: Workspace, addresses: readonly string[]): Wor
     if (at !== null) next = close(next, at.leaf.id);
   }
   return next;
+}
+
+// ---- 拖拽（WK5）----
+
+/** 与左 / 右邻格交换位置（拖拽的右键菜单与键盘等价操作）。 */
+export function shiftPane(ws: Workspace, leafId: string, step: -1 | 1): Workspace {
+  const sheet = ws.sheets.find((entry) => findLeaf(entry.root, leafId) !== null);
+  if (sheet === undefined) return ws;
+  const side = step < 0 ? "left" : "right";
+  const other = neighbor(sheet.root, leafId, side);
+  if (other === null) return ws;
+  const root = moveLeaf(sheet.root, leafId, other, side);
+  return root === sheet.root ? ws : { ...ws, sheets: withRoot(ws, sheet.id, root, leafId) };
+}
+
+/** 把标签页挪到 `at`（`ws.sheets` 的下标）：标签栏的顺序就是 `sheets` 的顺序，所以挪完刷新还是这个顺序。 */
+export function moveSheet(ws: Workspace, sheetId: string, at: number): Workspace {
+  const from = ws.sheets.findIndex((sheet) => sheet.id === sheetId);
+  const to = Math.max(0, Math.min(ws.sheets.length - 1, Math.trunc(at)));
+  if (from < 0 || from === to) return ws;
+  const sheets = [...ws.sheets];
+  const [moved] = sheets.splice(from, 1);
+  if (moved === undefined) return ws;
+  sheets.splice(to, 0, moved);
+  return { ...ws, sheets };
+}
+
+/**
+ * 把一格搬到另一个标签页里某一格的 `side` 那侧（拖标题栏）：内容键全工作区唯一，所以只搬内容、不复制。
+ * 搬空的那一页直接关掉。目标页 / 目标格不存在、搬到自己身上时原样返回；跨页搬时给叶子发一个新 id
+ * （`ws.seq`），免得两页里撞 id。
+ */
+export function movePane(ws: Workspace, leafId: string, toSheetId: string, intoLeafId: string, side: Side): Workspace {
+  const from = ws.sheets.find((sheet) => findLeaf(sheet.root, leafId) !== null);
+  const to = ws.sheets.find((sheet) => sheet.id === toSheetId);
+  const leaf = from === undefined ? null : findLeaf(from.root, leafId);
+  if (from === undefined || to === undefined || leaf === null || findLeaf(to.root, intoLeafId) === null) return ws;
+  if (from.id === to.id) {
+    const root = moveLeaf(from.root, leafId, intoLeafId, side);
+    return root === from.root ? ws : { ...ws, sheets: withRoot(ws, from.id, root, leafId) };
+  }
+  const moved: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content: leaf.content };
+  const targetRoot = placeBeside(to.root, intoLeafId, side, moved);
+  if (targetRoot === to.root) return ws;
+  const sourceRoot = removeLeaf(from.root, leafId);
+  const sheets: Sheet[] = [];
+  for (const sheet of ws.sheets) {
+    if (sheet.id === to.id) sheets.push({ ...sheet, root: targetRoot, focus: moved.id });
+    else if (sheet.id === from.id) {
+      if (sourceRoot !== null) {
+        const focus = sheet.focus === leafId ? (leaves(sourceRoot)[0]?.id ?? sheet.focus) : sheet.focus;
+        sheets.push({ ...sheet, root: sourceRoot, focus });
+      }
+    } else sheets.push(sheet);
+  }
+  return {
+    ...ws,
+    sheets,
+    active: to.id,
+    recent: touch(ws.recent.filter((id) => id !== from.id || sourceRoot !== null), to.id),
+    seq: ws.seq + 1,
+  };
+}
+
+/** 这一格在哪一页（拖拽菜单要按它算邻格和相邻标签页；不在任何一页就是 `null`）。 */
+export function sheetOf(ws: Workspace, leafId: string): Sheet | null {
+  return ws.sheets.find((sheet) => findLeaf(sheet.root, leafId) !== null) ?? null;
+}
+
+/**
+ * 「移到上一个 / 下一个标签页」落到哪一页（右键菜单的等价操作，WK5）：按标签栏顺序往后 / 往前找第一个分屏
+ * 标签页，它还有空位（不足 8 格）且不是这一格自己所在的页；找不到就是 `null`（菜单置灰）。
+ */
+export function tabStepTarget(ws: Workspace, leafId: string, step: -1 | 1): string | null {
+  const from = ws.sheets.findIndex((sheet) => findLeaf(sheet.root, leafId) !== null);
+  if (from < 0) return null;
+  for (let at = from + step; at >= 0 && at < ws.sheets.length; at += step) {
+    const sheet = ws.sheets[at];
+    if (sheet === undefined || isPageSheet(sheet)) continue;
+    if (leaves(sheet.root).length >= MAX_PANES) continue;
+    return sheet.id;
+  }
+  return null;
+}
+
+/** 把一格挪进另一个标签页（拖到标签上、右键 / 键盘的「移到上一个 / 下一个标签页」）：放到那一页聚焦格的右边。 */
+export function movePaneToSheet(ws: Workspace, leafId: string, sheetId: string): Workspace {
+  const to = ws.sheets.find((sheet) => sheet.id === sheetId);
+  if (to === undefined) return ws;
+  return movePane(ws, leafId, sheetId, to.focus, "right");
 }
