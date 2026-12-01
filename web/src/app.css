@@ -112,6 +112,9 @@ aside[hidden] { display: none; }
 .aside-body { flex: 1; min-height: 0; overflow: auto; }
 /* 左栏行尾的「已打开」标记（§4.26「左栏」）：小圆点，不和状态图标抢位置。 */
 .open-mark { flex: none; color: var(--accent); font-size: 9px; line-height: 1; }
+/* 左栏「Shell」一组（PLAN §4.26 WK4）：名字用等宽字（它就是 hc 的终端名），cwd 淡色、省略号收尾。 */
+.row.shell .mono { flex: none; }
+.shell-cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 /* 左栏底部（PLAN §4.26，WK3）：搜索框常驻；窄窗口时顶栏放不下的设置、协作图、lint、帮助也在这里。 */
 .aside-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .aside-acts { display: flex; align-items: center; gap: 6px; }

@@ -30,6 +30,11 @@ export interface WorkspaceViewProps {
   focus(leafId: string): void;
   close(leafId: string): void;
   setRatio(sheetId: string, path: SplitPath, ratio: number, min: number, done: boolean): void;
+  /**
+   * 标题栏的「向右 / 向下分屏」：WK4 起是「在这个格子里新开一个 shell」（PLAN §4.26），
+   * 起点目录由 `App` 从聚焦终端的 cwd 算。视图层只报告「往哪边拆」。
+   */
+  onSplit(leafId: string, direction: "right" | "down"): void;
 }
 
 function defaultTitle(content: Content): PaneTitle {
@@ -165,11 +170,7 @@ function SplitSheet({
               title={title}
               focused={paneEnv.focused}
               onFocus={() => props.focus(id)}
-              // 新开 shell 要等 WK4（WB1）；在那之前，分屏按钮在新格子里打开协作图。
-              onSplit={(direction) => {
-                props.focus(id);
-                props.open({ content: { kind: "flow" }, where: direction });
-              }}
+              onSplit={(direction) => props.onSplit(id, direction)}
               onClose={() => props.close(id)}
               onMenu={(at) => onMenu(id, content, title, at)}
             />

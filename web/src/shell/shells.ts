@@ -1,0 +1,107 @@
+// 网页新开的 shell（PLAN §4.26 WB1/WK4）：左栏「Shell」一组、格子的关闭语义、新 shell 的起点目录。
+//
+// 「是不是 shell」只有一个来源：`/api/instances` 的 `shells`（服务端按 `crew.shell=1` + 包装命令的 argv
+// 认的，不管是哪一次打开的）。界面不自己猜，也不看终端名：`shell-<n>` 会被下一次开 shell 复用（评审 R1），
+// 接回只按地址。
+//
+// 这里的纯函数只做数据形状的运算（要不要藏、关掉这个标签页会结束哪些 shell、从哪个目录起），
+// 好让 `make web-test` 直接跑；`App` 只负责把结果交给 `api.terminal.open` / `kill`。
+
+import type { HcTerminal, Instances } from "../api/types.ts";
+import type { Msg, Params } from "../i18n/core.ts";
+import { leaves } from "../workspace/model/tree.ts";
+import type { Content, Sheet } from "../workspace/model/sheets.ts";
+import type { PendingEnds } from "./pendingEnd.ts";
+
+/** 开 shell 失败的提示文案：和「结束终端失败」同一套写法（message + hint），hint 为空就不带括号。 */
+export function openFailure(explained: { message: string; hint: string }): { msg: Msg; params: Params } {
+  return explained.hint === ""
+    ? { msg: "Could not open a shell: {message}", params: { message: explained.message } }
+    : {
+        msg: "Could not open a shell: {message} (hint: {hint})",
+        params: { message: explained.message, hint: explained.hint },
+      };
+}
+
+/** 结束一个终端时界面上怎么表现（与 `PaneTitle.closes` 同值）。 */
+export type Closes = "detach" | "end";
+
+/** 一个终端是不是网页新开的 shell（不在 `shells` 里、或读不到 `shells` 时为否）。 */
+export function isShell(shells: ReadonlySet<string>, address: string): boolean {
+  return shells.has(address);
+}
+
+const EMPTY: ReadonlySet<string> = new Set<string>();
+
+/**
+ * 「是不是 shell」的地址集合：服务端列的 `shells` 加上这次刚开出来的那几个。
+ * 为什么要并上「刚开出来的」：`POST /api/terminals` 一回来用户就能看见这个格子，但 `/api/instances`
+ * 要等下一次刷新（最多 3 秒）才把它算进 `shells`；这段空窗里格子会画成查看格（×、只断开），
+ * 用户一点就把一个 shell 留在身后。开成功的那一段是我们自己知道的，没有猜的成分。
+ */
+export function withOpenedShells(listed: ReadonlySet<string>, opened: readonly string[]): ReadonlySet<string> {
+  if (opened.length === 0 || opened.every((address) => listed.has(address))) return listed;
+  return new Set([...listed, ...opened]);
+}
+
+/** `/api/instances` 的 `shells` → 地址集合；读不到（`null`）时是空集合。 */
+export function shellAddresses(instances: Instances | null): ReadonlySet<string> {
+  const shells = instances?.shells ?? null;
+  if (shells === null) return EMPTY;
+  return new Set(shells.map((terminal) => terminal.address));
+}
+
+/** shell 格关闭 = 结束这个 shell；查看格关闭 = 只断开（PLAN §4.26「两种格子」）。 */
+export function closesFor(shell: boolean): Closes {
+  return shell ? "end" : "detach";
+}
+
+/** shell 在左栏与标题栏里的名字：终端名（`shell-<n>`），没有名字时退回地址。 */
+export function shellName(terminal: { address: string; name?: string | null | undefined }): string {
+  const name = terminal.name ?? null;
+  return name === null || name === "" ? terminal.address : name;
+}
+
+/**
+ * 左栏「Shell」一组的行：正在结束的（乐观退出）先不画；`shells` 读不到时返回 `null`（调用方画「读不到」）。
+ * 没有要藏的地址时返回原数组，免得每次轮询都重排。
+ */
+export function shellRows(
+  shells: readonly HcTerminal[] | null,
+  pending: PendingEnds,
+): readonly HcTerminal[] | null {
+  if (shells === null) return null;
+  if (pending.size === 0) return shells;
+  const shown = shells.filter((terminal) => !pending.has(terminal.address));
+  return shown.length === shells.length ? shells : shown;
+}
+
+/**
+ * 新 shell 的起点目录：聚焦的终端格子的 cwd（`/api/instances` 给的值）；聚焦的是协作图、员工页、
+ * 设置或没有内容时返回 `null`，由服务端用项目根（PLAN §4.26「面板标题栏」）。
+ */
+export function startDir(content: Content | null, instances: Instances | null): string | null {
+  if (content === null || content.kind !== "term" || instances === null) return null;
+  const address = content.address;
+  const terminal =
+    instances.terminals.find((entry) => entry.address === address) ??
+    (instances.shells ?? []).find((entry) => entry.address === address);
+  return terminal?.cwd ?? null;
+}
+
+/**
+ * 关掉这个标签页会一起结束的 shell（PLAN §4.26「确认」）：只有 shell 格算，查看格不算。
+ * 顺序按面板在标签页里的顺序，名字给人看（「关闭并结束这些 shell？」里列出来）。
+ */
+export function shellsInSheet(
+  sheet: Sheet,
+  shells: ReadonlySet<string>,
+): { address: string; name: string }[] {
+  const out: { address: string; name: string }[] = [];
+  for (const leaf of leaves(sheet.root)) {
+    const content = leaf.content;
+    if (content.kind !== "term" || !shells.has(content.address)) continue;
+    out.push({ address: content.address, name: shellName({ address: content.address, name: content.name }) });
+  }
+  return out;
+}

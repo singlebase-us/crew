@@ -37,7 +37,10 @@ export function confirmEnds(pending: PendingEnds, shown: ReadonlySet<string>): P
   return next.size === pending.size ? pending : next;
 }
 
-/** 左栏数据里的全部地址：实例、树节点、组头的上级地址。 */
+/**
+ * 左栏数据里的全部地址：实例、树节点、组头的上级地址、网页新开的 shell（`shells`）。
+ * 少了 shell 这一半，刚点了「结束」的 shell 会被当成「数据里已经不在了」立刻放出来。
+ */
 export function presentAddresses(instances: Instances): Set<string> {
   const seen = new Set<string>();
   const walk = (node: InstanceNode) => {
@@ -49,6 +52,7 @@ export function presentAddresses(instances: Instances): Set<string> {
     if (group.parent !== null) seen.add(group.parent.address);
     for (const node of group.children) walk(node);
   }
+  for (const shell of instances.shells ?? []) seen.add(shell.address);
   return seen;
 }
 

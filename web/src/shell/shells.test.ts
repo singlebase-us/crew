@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { HcTerminal, Instances } from "../api/types.ts";
+import type { Leaf } from "../workspace/model/tree.ts";
+import type { Content, Sheet } from "../workspace/model/sheets.ts";
+import { NO_ENDS } from "./pendingEnd.ts";
+import {
+  closesFor,
+  openFailure,
+  shellAddresses,
+  shellName,
+  shellRows,
+  shellsInSheet,
+  startDir,
+  withOpenedShells,
+} from "./shells.ts";
+
+function instances(shells: HcTerminal[] | null): Instances {
+  return { terminals: [], tree: [], shells };
+}
+
+function term(address: string, cwd: string | null, name: string | null = null): HcTerminal {
+  return { address, cwd, name };
+}
+
+test("a page shell closes its pane, everything else only detaches", () => {
+  assert.equal(closesFor(true), "end");
+  assert.equal(closesFor(false), "detach");
+});
+
+test("shellRows hides a shell that is being ended and keeps the list object when nothing is hidden", () => {
+  const rows = [term("t9", "/tmp", "shell-1"), term("t8", "/tmp", "shell-2")];
+  assert.equal(shellRows(rows, NO_ENDS), rows);
+  const hidden = shellRows(rows, new Set(["t9"]));
+  assert.deepEqual(
+    hidden?.map((row) => row.address),
+    ["t8"],
+  );
+  // 读不到 `shells` 时是 `null`：左栏要画「读不到」，不是「没有」。
+  assert.equal(shellRows(null, NO_ENDS), null);
+});
+
+test("a shell is recognised by the address list, and its name falls back to the address", () => {
+  const shells = shellAddresses(instances([term("t9", "/tmp", "shell-1"), term("t8", "/tmp")]));
+  assert.deepEqual([...shells], ["t9", "t8"]);
+  assert.equal(shellName({ address: "t9", name: "shell-1" }), "shell-1");
+  assert.equal(shellName({ address: "t8", name: null }), "t8");
+  assert.equal(shellAddresses(instances(null)).size, 0);
+});
+
+test("a new shell starts in the cwd of the terminal the page is looking at", () => {
+  const data: Instances = {
+    terminals: [term("t1", "/home/u/crew-rs")],
+    tree: [],
+    shells: [term("t9", "/tmp/deep", "shell-1")],
+  };
+  assert.equal(startDir({ kind: "term", address: "t1", name: null }, data), "/home/u/crew-rs");
+  assert.equal(startDir({ kind: "term", address: "t9", name: "shell-1" }, data), "/tmp/deep");
+  // 协作图、员工页、设置、空工作区都没有 cwd 可言：让服务端用项目根。
+  assert.equal(startDir({ kind: "flow" }, data), null);
+  assert.equal(startDir({ kind: "staff", name: "alice" }, data), null);
+  assert.equal(startDir({ kind: "settings", section: null }, data), null);
+  assert.equal(startDir(null, data), null);
+  // 列表还没回来时也不猜。
+  assert.equal(startDir({ kind: "term", address: "t1", name: null }, null), null);
+});
+
+test("closing a tab names only the shells it would end, in pane order", () => {
+  const at = (id: string, content: Content): Leaf<Content> => ({ type: "leaf", id, content });
+  const sheet: Sheet = {
+    id: "s1",
+    focus: "p1",
+    root: {
+      type: "split",
+      dir: "r",
+      ratio: 0.5,
+      a: at("p1", { kind: "term", address: "t1", name: null }),
+      b: {
+        type: "split",
+        dir: "c",
+        ratio: 0.5,
+        a: at("p2", { kind: "term", address: "t9", name: "shell-1" }),
+        b: at("p3", { kind: "term", address: "t8", name: null }),
+      },
+    },
+  };
+  const shells = new Set(["t9", "t8"]);
+  assert.deepEqual(shellsInSheet(sheet, shells), [
+    { address: "t9", name: "shell-1" },
+    { address: "t8", name: "t8" },
+  ]);
+  // 只看 shell：关掉这个标签页不会结束员工的终端。
+  assert.deepEqual(shellsInSheet(sheet, new Set()), []);
+});
+
+test("a shell that would not open says why and what to try, like the other terminal failures", () => {
+  assert.deepEqual(openFailure({ message: "cwd is not a directory", hint: "pass an absolute path" }), {
+    msg: "Could not open a shell: {message} (hint: {hint})",
+    params: { message: "cwd is not a directory", hint: "pass an absolute path" },
+  });
+  assert.deepEqual(openFailure({ message: "hc is not reachable", hint: "" }), {
+    msg: "Could not open a shell: {message}",
+    params: { message: "hc is not reachable" },
+  });
+});
+
+test("a shell opened from the page counts as a shell before /api/instances catches up", () => {
+  const listed = shellAddresses(instances([term("t30s", "/tmp", "shell-1")]));
+  // 刚开出来的 `t9` 还不在 `shells` 里：也得按 shell 画（⏻、关闭 = 结束）。
+  const before = withOpenedShells(listed, ["t9"]);
+  assert.deepEqual([...before].sort(), ["t30s", "t9"]);
+  // 服务端列进来了就回到原集合，免得每次轮询都造新对象。
+  assert.equal(withOpenedShells(listed, ["t30s"]), listed);
+  assert.equal(withOpenedShells(listed, []), listed);
+});

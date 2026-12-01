@@ -19,6 +19,7 @@ import type {
   MemoryRow,
   Meta,
   NewMemory,
+  OpenedShell,
   ProfileEdit,
   Rendered,
   SavedDoc,
@@ -117,6 +118,13 @@ export const api = {
   },
 
   terminal: {
+    /**
+     * 网页新开一个 shell（PLAN §4.26 WB1）：`cwd` 为 `null` 时由服务端用项目根。返回它的地址与名字；
+     * 关掉它所在格子就结束它（`kill`），接回只按地址。
+     */
+    open(cwd: string | null): Promise<Reply<OpenedShell>> {
+      return request<OpenedShell>("/api/terminals", { method: "POST", body: { cwd } });
+    },
     /**
      * 终端画面的快照（M0）。地址原样拼：远端终端带 `/`（`wsl/t67`），转义后服务端反而认不出。
      * 实时画面走 WebSocket（`web/src/term/session/TermSessions.ts`），不经过这里。
