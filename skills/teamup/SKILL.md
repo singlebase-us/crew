@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.5.1
+version: 3.5.2
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -329,7 +329,7 @@ crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可�
 
 ## 13. 用户自己开会话
 
-用户想直接和某个员工对话时，让他在自己的终端里运行 `crew run <staff> [agent 参数…]`：员工名之后的参数原样交给 agent（例如 `crew run <staff> -r` 接回自己的会话），crew 不解析；以该员工身份在前台打开交互会话，档案、记忆、skill 照常注入，不发首条消息、不新建 hc 终端。在 hc 终端里这样启动时，crew 会先给当前终端打上 `crew=1`、`crew.staff`、`crew.project`、`crew.interactive=1` 和 `crew.pid`（前三个与派活时同一套），agent 退出后再摘掉；会话期间 `crew brief`、协作图会把它当成该员工的实例，`crew brief` 行尾标 `[interactive]`（不是 `[orphan]`，也**不会**列在你自己终端的那一行）。这个终端没有实例名（hc 不能给已存在终端改名），网页左栏仍可能显示「（未命名）」，以协作图 / `crew brief` 的员工名为准。只有 stdin、stdout 都是终端时才认领，所以你用工具误跑也不会把自己的终端认成员工，但仍不要在**自己的**终端里这样启动员工。没有父终端的前台会话（例如用户自己 `crew run <commander>`）在网页左栏和协作图里自己当组头，它派出的实例挂在下面。crew 只在认领它的 `crew run` 还在前台时才认这批 label（`crew.pid` 对 `hc get` 的 `foreground.pid`）：crew 被强杀、hc 或 WSL 重启后 label 留在用户 shell 上，或会话被 Ctrl-Z 挂起时，crew 不再把那个终端当员工（不列进 `crew brief`、网页，写命令不拒），stderr 给出整条 `hc label <地址> crew= …` 命令，照抄执行可清掉；挂起的用 `fg` 回去。在同一终端里再 `crew run` 会直接覆盖残留。
+用户想直接和某个员工对话时，让他在自己的终端里运行 `crew run <staff> [agent 参数…]`：员工名之后的参数原样交给 agent（例如 `crew run <staff> -r` 接回自己的会话），crew 不解析；以该员工身份在前台打开交互会话，档案、记忆、skill 照常注入，不发首条消息、不新建 hc 终端。在 hc 终端里这样启动时，crew 会先给当前终端打上 `crew=1`、`crew.staff`、`crew.project`、`crew.interactive=1` 和 `crew.pid`（前三个与派活时同一套），agent 退出后再摘掉；会话期间 `crew brief`、协作图会把它当成该员工的实例，`crew brief` 行尾标 `[interactive]`（不是 `[orphan]`，也**不会**列在你自己终端的那一行）。这个终端没有实例名（hc 不能给已存在终端改名），网页左栏仍可能显示「（未命名）」，以协作图 / `crew brief` 的员工名为准。只有 stdin、stdout 都是终端、且是在交互 shell 提示符下直接运行（不经 `bash -c`、包装脚本；包装脚本里要 `exec crew run …`）时才认领，所以你用工具误跑也不会把自己的终端认成员工，但仍不要在**自己的**终端里这样启动员工。没有父终端的前台会话（例如用户自己 `crew run <commander>`）在网页左栏和协作图里自己当组头，它派出的实例挂在下面。crew 只在认领它的 `crew run` 还在前台时才认这批 label（`crew.pid` 对 `hc get` 的 `foreground.pid`）：crew 被强杀、hc 或 WSL 重启后 label 留在用户 shell 上，或会话被 Ctrl-Z 挂起时，crew 不再把那个终端当员工（不列进 `crew brief`、网页，写命令不拒），stderr 给出整条 `hc label <地址> crew= …` 命令，照抄执行可清掉；挂起的用 `fg` 回去。在同一终端里再 `crew run` 会直接覆盖残留。
 
 ## 14. herdr-app tab 命名
 
