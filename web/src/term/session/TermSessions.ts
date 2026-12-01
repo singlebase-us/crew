@@ -37,6 +37,7 @@ import { patchStyleNonce } from "../noncePatch";
 import { clampSize, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
 import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
 import { afterDrop, INITIAL_STATE, NO_RETRIES, type Probe, type RetryCount, type SessionState } from "./sessionState";
+import { HandshakeGate } from "./gate";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
 import "@xterm/xterm/css/xterm.css";
 
@@ -591,9 +592,13 @@ export class TermSessions {
   private readonly sessions = new Map<string, Session>();
   /** 格子 → 现在拿着这个格子 xterm 的会话。 */
   private readonly slots = new Map<string, Session>();
-  /** 正在握手的会话（同一时刻最多一个）与排队的会话。 */
-  private handshaking: Session | null = null;
-  private waiting: Session[] = [];
+  /** 握手闸门：一次一个、聚焦的先放、卡住 3 秒就放下一个（`gate.ts`）。 */
+  private readonly gate = new HandshakeGate<Session>(
+    (session) => session.resume(),
+    (session) => session.eager,
+    (session) => session.released,
+    { set: (callback, ms) => window.setTimeout(callback, ms), clear: (handle) => window.clearTimeout(handle) },
+  );
   private watching = false;
 
   /**
@@ -650,36 +655,17 @@ export class TermSessions {
   forget(session: Session): void {
     if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
     vacate(this.slots, session);
-    this.waiting = this.waiting.filter((entry) => entry !== session);
-    this.handshakeDone(session);
+    this.gate.forget(session);
   }
 
-  /**
-   * 握手闸门（§4.26 失败模式「同时恢复多个面板」）：恢复 8 个面板时不一下子发 8 个握手（serve 在主线程上
-   * 同步 attach，会挡住 `/api/instances`）。拿到闸门就连；拿不到就排队，聚焦面板排在前面。
-   */
+  /** 握手前拿闸门（§4.26 失败模式「同时恢复多个面板」）；拿不到就排队，轮到时 `resume`。 */
   claimHandshake(session: Session): boolean {
-    if (this.handshaking === null || this.handshaking === session || this.handshaking.released) {
-      this.handshaking = session;
-      this.waiting = this.waiting.filter((entry) => entry !== session);
-      return true;
-    }
-    if (!this.waiting.includes(session)) this.waiting.push(session);
-    return false;
+    return this.gate.claim(session);
   }
 
-  /** 握手结束（open、失败、被丢掉）：闸门交给下一个——先给等着拿焦点的，再按先来后到。 */
+  /** 握手有结果了（open、失败、被丢掉）：闸门交给下一个。 */
   handshakeDone(session: Session): void {
-    if (this.handshaking !== session) return;
-    this.handshaking = null;
-    while (this.handshaking === null && this.waiting.length > 0) {
-      const eager = this.waiting.find((entry) => entry.eager);
-      const next = eager ?? this.waiting[0];
-      if (next === undefined) return;
-      this.waiting = this.waiting.filter((entry) => entry !== next);
-      // 它连得上就会拿走闸门；连不上（没挂载、停放、已结束）就接着给下一个。
-      next.resume();
-    }
+    this.gate.done(session);
   }
 
   /**
