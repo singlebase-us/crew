@@ -1468,9 +1468,15 @@ fn invalid_mcp_exposure_refused_no_hc_call() {
     );
     let out = crew(&sb, &[]);
     out.assert_refused_with_hint();
-    assert!(
-        out.stderr
-            .contains("invalid exposure \"loud\" in [mcp.notes] of mcp.toml"),
+    // 整行断言：文件用相对 CREW_HOME 的写法，消息里不能再叠一个绝对路径
+    // （叠上去旧写法也含后半段，`contains` 拦不住），也不能没有前缀。
+    assert_eq!(
+        out.stderr,
+        concat!(
+            "crew: staff/fe-dev/mcp.toml: invalid exposure \"loud\" in [mcp.notes] of mcp.toml\n",
+            "hint: exposure must be one of codemode, deferred, direct, hidden (only pi uses it); ",
+            "remove the field to keep the pi default codemode\n",
+        ),
         "{}",
         out.stderr
     );

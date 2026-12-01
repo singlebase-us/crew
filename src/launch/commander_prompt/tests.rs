@@ -448,6 +448,29 @@ fn unresolvable_mcp_is_recorded_and_warned_but_prompts_still_written() {
 }
 
 #[test]
+fn a_bad_private_mcp_toml_is_recorded_with_its_relative_path() {
+    let f = fixture("scope = \"global\"\nmcp = [\"notes\"]\n");
+    std::fs::write(
+        f.home.staff(&f.staff).mcp_toml(),
+        "[mcp.notes]\ncommand = \"/opt/notes\"\nexposure = \"Direct\"\n",
+    )
+    .unwrap();
+    let out = f.refresh();
+    assert!(out.failures.is_empty(), "{out:?}");
+    assert_eq!(out.warnings.len(), 1, "{out:?}");
+    let message = "staff/boss/mcp.toml: invalid exposure \"Direct\" in [mcp.notes] of mcp.toml";
+    assert!(out.warnings[0].contains(message), "{}", out.warnings[0]);
+    assert!(
+        !out.warnings[0].contains(&f.home.root().display().to_string()),
+        "警告里不应出现绝对路径：{}",
+        out.warnings[0]
+    );
+    let entry = &f.index().commanders[0];
+    assert_eq!(entry.mcp_error.as_deref(), Some(message));
+    assert!(entry.prompts[0].file.is_some(), "提示照样写出");
+}
+
+#[test]
 fn stale_when_mcp_sources_change() {
     let f = fixture("scope = \"global\"\nmcp = [\"kanzo\"]\n");
     std::fs::write(

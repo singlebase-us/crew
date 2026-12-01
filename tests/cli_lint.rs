@@ -475,16 +475,21 @@ fn mcp_exposure_valid_ok_invalid_exit_1_with_hint() {
     );
     let out = sb.run(&["lint"]);
     out.assert_refused_with_hint();
+    // 整行断言：路径只出现一次、用相对 CREW_HOME 的写法。
+    // 旧写法把绝对路径叠在前面时这一行也含同样的后半段，`contains` 拦不住。
     assert!(
-        out.stderr.contains(
-            "staff/fe-dev/mcp.toml: invalid exposure \"Direct\" in [mcp.notes] of mcp.toml"
-        ),
+        out.stderr.lines().any(|line| line
+            == concat!(
+                "staff/fe-dev/mcp.toml: invalid exposure \"Direct\" in [mcp.notes] of mcp.toml; ",
+                "hint: exposure must be one of codemode, deferred, direct, hidden (only pi uses it); ",
+                "remove the field to keep the pi default codemode",
+            )),
         "{}",
         out.stderr
     );
     assert!(
-        out.stderr.contains("codemode, deferred, direct, hidden"),
-        "{}",
+        !out.stderr.contains(&sb.crew_home().display().to_string()),
+        "消息里不应出现绝对路径：{}",
         out.stderr
     );
 
