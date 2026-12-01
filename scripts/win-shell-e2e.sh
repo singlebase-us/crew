@@ -201,14 +201,20 @@ hcw send "$SHELL_A" 'echo "loc=[$((Get-Location).Path)]"' >/dev/null
 screen_has "$SHELL_A" "loc=[$START_DIR]" || fail "Get-Location 不对：$(hcw read "$SHELL_A" | tr -d '\r' | grep loc= | tail -1)"
 say "ok：hc get 与 Get-Location 都是 $START_DIR"
 
-say "== T3b cd 之后：.NET 的当前目录跟着走（crew 的 prompt 钩子），hc get 的 cwd 只记录"
+say "== T3b cd 之后：.NET 的当前目录与 hc 的 foreground.cwd 跟着走（crew 的 prompt 钩子），/cwd 接口给出它"
 mkdir -p "$WORK/带 空格 和 中文/sub dir"
 SUB_DIR="$START_DIR\\sub dir"
 hcw send "$SHELL_A" "Set-Location '$SUB_DIR'" >/dev/null
 screen_has "$SHELL_A" "PS $SUB_DIR>" || fail "Set-Location 没生效"
 hcw send "$SHELL_A" "echo \"net=[\$([IO.Path]::GetFullPath('x'))]\"" >/dev/null
 screen_has "$SHELL_A" "net=[$SUB_DIR\\x]" || fail ".NET 的当前目录没跟上 cd：$(hcw read "$SHELL_A" | tr -d '\r' | grep net= | tail -1)"
-say "ok：net=[$SUB_DIR\\x]；hc get 的 cwd=$(hcw get "$SHELL_A" --json | jq -r .cwd)（hc 只记起点目录，Linux 上同样）"
+say "ok：net=[$SUB_DIR\\x]；hc get 的 cwd=$(hcw get "$SHELL_A" --json | jq -r .cwd)（启动目录）"
+# hc 的实时目录在 foreground.cwd：PowerShell 的 cd 不改进程目录，靠 crew 的钩子同步后才跟上（PLAN §4.26 WK4-cwd）。
+CODE=$(api GET "/api/terminals/$SHELL_A/cwd")
+[ "$CODE" = 200 ] || fail "GET /api/terminals/$SHELL_A/cwd 应 200，实际 $CODE：$(cat "$WORK/resp.json")"
+jq -e --arg a "$SHELL_A" --arg cwd "$SUB_DIR" '. == {address: $a, cwd: $cwd, source: "foreground"}' "$WORK/resp.json" >/dev/null \
+  || fail "当前目录接口应给 cd 之后的目录：$(cat "$WORK/resp.json")"
+say "ok：GET /api/terminals/$SHELL_A/cwd → $(cat "$WORK/resp.json")"
 
 say "== T4 label 与父终端"
 jq -e '.labels == {"crew.shell":"1"} and .parent == null' "$WORK/get-a.json" >/dev/null \
