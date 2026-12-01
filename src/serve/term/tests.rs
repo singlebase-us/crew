@@ -372,6 +372,7 @@ fn start_pump(peer: &Peer, log: &Path, timeout: Duration) -> thread::JoinHandle<
     let attached = crate::hc::attach_fake(
         "t1",
         TermSize::new(100, 30).unwrap(),
+        0,
         &[("FAKE_HC_LOG", log)],
     )
     .unwrap();

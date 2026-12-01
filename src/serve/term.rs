@@ -164,8 +164,15 @@ impl Server {
                 return;
             }
         };
+        let history = match initial_history(query) {
+            Ok(history) => history,
+            Err(e) => {
+                respond(request, Reply::from_error(&e));
+                return;
+            }
+        };
         // 先把 attach 建起来：失败时还能回一份带 hint 的 HTTP 错误，而不是一个空的 101。
-        let attached = match hc::attach(address, size) {
+        let attached = match hc::attach(address, size, history) {
             Ok(attached) => attached,
             Err(e) => {
                 eprintln!("crew: {e}");
@@ -199,6 +206,27 @@ fn initial_size(query: &str) -> crate::error::Result<hc::TermSize> {
             "connect to /api/terminals/<address>/ws?cols=<n>&rows=<n>; the terminal page computes them from the panel size",
         )),
     }
+}
+
+/// 前端 xterm 的 `scrollback`：一次连接最多往回要这么多行历史（PLAN §4.26 WB2）。
+const MAX_HISTORY: u32 = 5000;
+
+/// 握手里的 `history`：省了就是 0（只给当前屏幕，与以前的输出一致）；
+/// 有值就必须是 0–[`MAX_HISTORY`] 的整数，否则 400，不 attach。
+fn initial_history(query: &str) -> crate::error::Result<u32> {
+    let Some(value) = query_param(query, "history") else {
+        return Ok(0);
+    };
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|value| *value <= MAX_HISTORY)
+        .ok_or_else(|| {
+            crate::error::Error::invalid(
+                format!("the history in the query string is not a number between 0 and {MAX_HISTORY}"),
+                format!("connect to /api/terminals/<address>/ws?cols=<n>&rows=<n>&history=<0-{MAX_HISTORY}>, or leave history out to show only the screen"),
+            )
+        })
 }
 
 /// 客户端唯一的文本消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。

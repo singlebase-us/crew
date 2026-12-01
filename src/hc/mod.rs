@@ -266,9 +266,10 @@ pub fn screen(address: &str) -> Result<Screen> {
 }
 
 /// 终端的实时画面（DESIGN 第 12 条 M1）：`observe: false` 的 `terminal.attach`，终端按 `size` 重排；
+/// `history` 是重放多少行滚动历史（0 只要当前屏幕，PLAN §4.26 WB2）。
 /// 返回读、写两端和 hc 回复的尺寸。写端发流控回执、尺寸、关闭，以及网页里的键入（M2，鉴权即可输入）。
-pub fn attach(address: &str, size: TermSize) -> Result<Attached> {
-    stream::attach_with(&program(), address, size, &[])
+pub fn attach(address: &str, size: TermSize, history: u32) -> Result<Attached> {
+    stream::attach_with(&program(), address, size, history, &[])
 }
 
 /// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
@@ -293,9 +294,10 @@ pub(crate) fn fake_program() -> PathBuf {
 pub(crate) fn attach_fake(
     address: &str,
     size: TermSize,
+    history: u32,
     envs: &[(&str, &str)],
 ) -> Result<Attached> {
-    stream::attach_with(&fake_program(), address, size, envs)
+    stream::attach_with(&fake_program(), address, size, history, envs)
 }
 
 #[cfg(test)]
