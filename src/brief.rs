@@ -175,16 +175,20 @@ pub fn mark_report_waiting<'a>(
     }
 }
 
-/// 调用者自己的终端被前台 `crew run` 认领着（label 还在）时的提示：这一行不会列出来，
-/// 人得知道这个终端仍算员工、以及怎么摘掉（认领它的 `crew run` 被杀或作业被 Ctrl-Z 挂起时会这样）。
+/// 调用者自己的终端带着前台 `crew run` 的认领 label 时的提示。认领有效：这一行不列，说明原因，
+/// 不教人摘（摘了正在跑的会话就没了身份）；认领失效（crew run 被杀、重启后换成新 shell、被 Ctrl-Z
+/// 挂起）：crew 不再当它是员工，给出摘 label 的命令（[`TerminalInfo::stale_claim_note`]）。
 fn own_claim_note(info: &TerminalInfo) -> Option<String> {
-    let clear = info.foreground_clear_command()?;
-    let staff = info.label("crew.staff").unwrap_or("?");
-    Some(format!(
-        "crew: this terminal ({}) still counts as staff {staff} from a foreground crew run, so it is not listed\n\
-         hint: if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, run `{clear}`",
-        info.address
-    ))
+    match info.claim() {
+        hc::Claim::Stale => info.stale_claim_note(),
+        hc::Claim::Live => Some(format!(
+            "crew: this terminal ({}) counts as staff {} from a foreground crew run, so it is not listed\n\
+             hint: crew brief --all lists it too",
+            info.address,
+            info.label("crew.staff").unwrap_or("?")
+        )),
+        hc::Claim::Absent => None,
+    }
 }
 
 fn unavailable(e: Error) -> Error {
@@ -229,11 +233,13 @@ pub fn assemble(
             if info.as_ref().is_some_and(|i| !belongs(i)) {
                 return None;
             }
+            // 失效的前台认领（认领它的 crew run 已不在前台）：那是人自己的 shell，不是在岗实例。
+            let claim = info.as_ref().map_or(hc::Claim::Absent, TerminalInfo::claim);
+            if claim == hc::Claim::Stale {
+                return None;
+            }
             let parent = str_field(t, "parent");
-            let interactive = info
-                .as_ref()
-                .and_then(|i| i.label(hc::INTERACTIVE_LABEL))
-                .is_some_and(|v| v == "1");
+            let interactive = claim == hc::Claim::Live;
             // 前台会话也按 parent 过滤（parent 是另一个在线的 Commander 时归它看），只是永远不算孤儿：
             // 它不是谁派出去的，不需要接手。
             let orphan = match (caller, parent) {

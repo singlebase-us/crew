@@ -4,6 +4,7 @@
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
 
 mod caller;
+mod claim;
 mod connect;
 mod cwd;
 pub mod instances;
@@ -14,6 +15,7 @@ mod read;
 mod stream;
 
 pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
+pub use claim::{Claim, PID_LABEL};
 pub use connect::ConnectSpec;
 use connect::connect_with;
 pub use cwd::{CwdSource, TerminalCwd};
@@ -310,6 +312,20 @@ pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
     list_staff_instances_with(&program(), staff, &[])
 }
 
+/// 带前台认领标记的本机终端：`hc ls --json --label crew.interactive=1`，远端去掉。在岗列表用它
+/// 找出要核对认领的终端，不管有没有终端名（[`Claim`]，PLAN §4.8）。
+pub fn list_claimed() -> Result<Value> {
+    let mut value = invoke::list_labeled_with(&program(), &format!("{INTERACTIVE_LABEL}=1"), &[])?;
+    if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| {
+            !t.get("address")
+                .and_then(Value::as_str)
+                .is_some_and(is_remote_address)
+        });
+    }
+    Ok(value)
+}
+
 /// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
 /// 在岗实例树用它给非 crew 的父终端找名字。
 pub fn list_all_terminals() -> Result<Value> {
@@ -338,11 +354,17 @@ pub struct TerminalInfo {
     pub foreground: Option<Foreground>,
 }
 
-/// `hc get` 的 `foreground`：只取用到的 `cwd`（前台进程此刻的目录，随 `cd` 变；`cwd` 字段才是启动目录）。
+/// `hc get` 的 `foreground`：前台进程组的组长（unix；原生 Windows 上是 shell 的直接子进程）。
+/// `cwd` 是它此刻的目录（随 `cd` 变；`TerminalInfo::cwd` 才是启动目录），`pid` / `argv` 用来核对
+/// 前台 `crew run` 的认领还在不在（[`Claim`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Foreground {
     #[serde(default)]
     pub cwd: Option<String>,
+    #[serde(default)]
+    pub pid: Option<i64>,
+    #[serde(default)]
+    pub argv: Vec<String>,
 }
 
 impl TerminalInfo {

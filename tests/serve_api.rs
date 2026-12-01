@@ -342,6 +342,7 @@ fn instances_come_from_fake_hc() {
     assert_eq!(
         String::from_utf8_lossy(&log),
         "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0\
+         ls\0--json\0--label\0crew.interactive=1\0__CALL__\0\
          ls\0--json\0--label\0crew.shell=1\0__CALL__\0"
     );
 }

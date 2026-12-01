@@ -190,6 +190,7 @@ fn sources_render_matches_plan_system_prompt() {
         os: "linux",
         temp_dir: tmp.path().join("tmp"),
         stdio_tty: false,
+        claim_pid: Some(4242),
     };
     let req = Request {
         agent_args: Vec::new(),

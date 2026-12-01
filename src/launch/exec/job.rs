@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn getpid() -> i32;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn raise(sig: i32) -> i32;
+    fn getpgrp() -> i32;
 }
 
 /// 正在等的 agent 的 pid；0 表示还没起来。信号处理函数只读它、只调 `kill`（异步信号安全）。
@@ -107,6 +108,14 @@ impl Drop for Dispositions {
             unsafe { signal(signum, handler) };
         }
     }
+}
+
+/// crew 是不是自己进程组的组长（被作业控制 shell 当作一个作业直接启动）。hc 的 `foreground.pid`
+/// 是前台进程组的组长：只有这时它在 crew 死后会变，认领才能被读的一方核对（[`crate::hc::Claim`]）。
+/// `bash -c '…'`、包装脚本里的 crew 和外层同组，外层在 crew 被杀后仍是组长，残留会一直被认成有效。
+pub(super) fn leads_own_group() -> bool {
+    // SAFETY: getpgrp、getpid 没有参数，总会成功。
+    unsafe { getpgrp() == getpid() }
 }
 
 /// agent 起来之前收到的 SIGTERM / SIGHUP（打 label 的那段时间）：取走它，调用方据此不再启动 agent，

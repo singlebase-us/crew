@@ -680,7 +680,11 @@ fn kill_ends_a_staff_instance_with_hc_kill() {
     assert_eq!(res.json(), serde_json::json!({"address": "t2"}));
     assert_eq!(
         hc_calls(&sb),
-        [CREW_CALL.to_vec(), vec!["kill", "t2", "--json"]]
+        [
+            CREW_CALL.to_vec(),
+            vec!["get", "t2", "--json"],
+            vec!["kill", "t2", "--json"]
+        ]
     );
 }
 
@@ -795,6 +799,10 @@ fn kill_maps_an_hc_failure_to_502() {
     assert!(res.body.contains("hc kill t2 failed"), "{}", res.body);
     assert_eq!(
         hc_calls(&sb),
-        [CREW_CALL.to_vec(), vec!["kill", "t2", "--json"]]
+        [
+            CREW_CALL.to_vec(),
+            vec!["get", "t2", "--json"],
+            vec!["kill", "t2", "--json"]
+        ]
     );
 }

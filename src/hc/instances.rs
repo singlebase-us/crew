@@ -18,7 +18,15 @@ use std::collections::HashMap;
 pub fn list(labels: &mut LabelCache, shell_cache: &mut ShellCache) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
-    let mut out = with_staff(with_tree(crew, all.as_ref()), labels, hc::get_terminal);
+    let claimed = hc::list_claimed().ok();
+    let checked = checked(
+        crew,
+        all.as_ref(),
+        claimed.as_ref(),
+        labels,
+        hc::get_terminal,
+    );
+    let mut out = with_staff(checked, labels, hc::get_terminal);
     // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
     // 读不到只让这一组是 null，其余照常。
     let shells = hc::list_shells()
@@ -99,12 +107,72 @@ fn nameless(crew: &Value) -> Vec<String> {
     out
 }
 
-/// 去掉 `crew` 里的远端终端，再加上 `tree` 字段，其余字段原样保留。
-pub fn with_tree(mut crew: Value, all: Option<&Value>) -> Value {
+/// 核对过前台认领的在岗列表与树（左栏和协作图共用，PLAN §4.8）：
+///
+/// - 前台认领已失效的终端（[`hc::Claim::Stale`]：认领它的 crew run 已不在前台，label 是残留）
+///   从 `terminals[]` 里去掉，挂在它下面的实例照「父不是 crew 实例」分组；
+/// - 认领有效、没有 `parent` 的终端（前台 `crew run`，通常是 Commander）自己当组头，它的实例
+///   挂在下面，不再挤进 `parent: null` 组；它仍留在 `terminals[]` 里。
+///
+/// 要核对的是 `claimed`（`hc ls --label crew.interactive=1`，[`hc::list_claimed`]）里的地址，
+/// 不管有没有终端名（`hc run --name` 起的终端里也能前台 `crew run`），再加上没有名字的终端
+/// （补 `staff` 本来就要问，[`with_staff`]；`claimed` 拿不到时靠它兜底）。和补 `staff` 共用缓存；
+/// 认领过的地址每次重新问，前台会变（[`LabelCache::refresh`]）。
+pub fn checked(
+    mut crew: Value,
+    all: Option<&Value>,
+    claimed: Option<&Value>,
+    labels: &mut LabelCache,
+    fetch: impl FnMut(&str) -> Result<TerminalInfo>,
+) -> Value {
+    drop_remote(&mut crew);
+    let mut addresses = nameless(&crew);
+    let rows: Vec<&str> = terminals(&crew)
+        .iter()
+        .filter_map(|t| str_field(t, "address"))
+        .collect();
+    for address in claimed
+        .map(terminals)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| str_field(t, "address"))
+    {
+        if rows.contains(&address) && !addresses.iter().any(|a| a == address) {
+            addresses.push(address.to_owned());
+        }
+    }
+    labels.refresh(addresses.iter().map(String::as_str), fetch);
+    let claim = |address: &str| {
+        labels
+            .get(address)
+            .map_or(hc::Claim::Absent, TerminalInfo::claim)
+    };
+    if let Some(terms) = crew.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| !str_field(t, "address").is_some_and(|a| claim(a) == hc::Claim::Stale));
+    }
+    let headers: Vec<&str> = addresses
+        .iter()
+        .map(String::as_str)
+        .filter(|a| claim(a) == hc::Claim::Live)
+        .collect();
+    let tree = tree(&crew, all, &headers);
+    if let Value::Object(map) = &mut crew {
+        map.insert("tree".to_owned(), tree);
+    }
+    crew
+}
+
+fn drop_remote(crew: &mut Value) {
     if let Some(terms) = crew.get_mut("terminals").and_then(Value::as_array_mut) {
         terms.retain(|t| !str_field(t, "address").is_some_and(hc::is_remote_address));
     }
-    let tree = tree(&crew, all);
+}
+
+/// 去掉 `crew` 里的远端终端，再加上 `tree` 字段，其余字段原样保留。不核对前台认领
+/// （没有组头要提升）；网页接口用 [`checked`]。
+pub fn with_tree(mut crew: Value, all: Option<&Value>) -> Value {
+    drop_remote(&mut crew);
+    let tree = tree(&crew, all, &[]);
     if let Value::Object(map) = &mut crew {
         map.insert("tree".to_owned(), tree);
     }
@@ -178,15 +246,27 @@ pub fn sidebar_terminal(address: &str, access: Access) -> Result<Option<Terminal
     let crew = hc::list_crew_instances()?;
     // 先看员工实例与组头；不是再问一次网页新开的 shell（多数请求不必多一次 hc ls）。
     // shell 还要核对这一个地址的 argv：现查、不用缓存，判断不靠可能过期的数据。
+    let mut stale = false;
     if stoppable(&crew, None, address) {
-        return Ok(None);
+        if !claimable_row(&crew, address) {
+            return Ok(None);
+        }
+        // 没人挂在下面的实例：可能是前台认领的终端（有没有终端名都可能），现查认领还在不在（[`checked`]）。
+        // 查不到时照左栏的做法当它还在（[`checked`] 对 get 失败的地址照列）。
+        match hc::get_terminal(address) {
+            Ok(info) if info.claim() == hc::Claim::Stale => stale = true,
+            Ok(info) => return Ok(Some(info)),
+            Err(_) => return Ok(None),
+        }
     }
-    let shells = hc::list_shells()?;
-    if stoppable(&crew, Some(&shells), address)
-        && let Ok(info) = hc::get_terminal(address)
-        && hc::is_page_shell(&info)
-    {
-        return Ok(Some(info));
+    if !stale {
+        let shells = hc::list_shells()?;
+        if stoppable(&crew, Some(&shells), address)
+            && let Ok(info) = hc::get_terminal(address)
+            && hc::is_page_shell(&info)
+        {
+            return Ok(Some(info));
+        }
     }
     let all = hc::list_all_terminals()?;
     let known = terminals(&all)
@@ -247,6 +327,16 @@ pub fn page_shells(
     )
 }
 
+/// `address` 在 `crew` 里是一行实例、又不是谁的 `parent`：左栏列不列它要看前台认领是否有效
+/// （失效时左栏不列，[`checked`]）。
+fn claimable_row(crew: &Value, address: &str) -> bool {
+    let rows = terminals(crew);
+    let own = rows
+        .iter()
+        .any(|t| str_field(t, "address") == Some(address));
+    own && !rows.iter().any(|t| str_field(t, "parent") == Some(address))
+}
+
 pub fn stoppable(crew: &Value, shells: Option<&Value>, address: &str) -> bool {
     let local = |t: &&Value| !str_field(t, "address").is_some_and(hc::is_remote_address);
     let staff_row = terminals(crew).iter().filter(local).any(|t| {
@@ -277,8 +367,9 @@ fn str_field<'a>(terminal: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// 组装树。`all` 为 `None` 表示全量列表拿不到（父终端是否存在未知）。
-pub fn tree(crew: &Value, all: Option<&Value>) -> Value {
+/// 组装树。`all` 为 `None` 表示全量列表拿不到（父终端是否存在未知）。`headers` 里的实例
+/// （有效的前台认领）没有 crew 父时自己当组头，子树挂在组下，自己不再作为节点出现。
+pub fn tree(crew: &Value, all: Option<&Value>, headers: &[&str]) -> Value {
     // 没有地址的终端没法被引用，也没法挂到树上；hc 正常输出不会出现。
     let nodes: Vec<&str> = terminals(crew)
         .iter()
@@ -309,6 +400,10 @@ pub fn tree(crew: &Value, all: Option<&Value>) -> Value {
     let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
     for i in 0..nodes.len() {
         if crew_parent[i].is_some() {
+            continue;
+        }
+        if !cycle[i] && parents[i].is_none() && headers.contains(&nodes[i]) {
+            groups.push((Some(nodes[i]), children[i].clone()));
             continue;
         }
         let key = if cycle[i] { None } else { parents[i] };
@@ -397,299 +492,4 @@ fn break_cycles(nodes: &[&str], crew_parent: &mut [Option<usize>], cycle: &mut [
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn t(address: &str, parent: Option<&str>) -> Value {
-        let mut v = json!({ "address": address, "name": format!("n-{address}"), "state": "live" });
-        if let Some(p) = parent {
-            v["parent"] = json!(p);
-        }
-        v
-    }
-
-    fn ls(terms: Vec<Value>) -> Value {
-        json!({ "hidden_finished": 0, "terminals": terms })
-    }
-
-    fn leaf(address: &str) -> Value {
-        json!({ "address": address, "children": [] })
-    }
-
-    #[test]
-    fn stoppable_matches_the_rows_the_page_lists() {
-        // t1 是组头（本机实例 t2 的父），t9 只是远端实例的父：左栏不列它，也就不能结束。
-        let crew = ls(vec![
-            t("t2", Some("t1")),
-            t("t3", Some("t2")),
-            t("t4", None),
-            t("wsl/t5", Some("t9")),
-        ]);
-        for listed in ["t1", "t2", "t3", "t4"] {
-            assert!(stoppable(&crew, None, listed), "{listed} 在左栏里");
-        }
-        for unlisted in ["t9", "wsl/t5", "t7", "", "t"] {
-            assert!(!stoppable(&crew, None, unlisted), "{unlisted} 不在左栏里");
-        }
-        let listed = with_tree(crew.clone(), None);
-        let groups: Vec<&str> = listed["tree"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|g| g["parent"]["address"].as_str())
-            .collect();
-        assert_eq!(groups, ["t1"], "组头和左栏一致");
-    }
-
-    fn shell_row(address: &str) -> Value {
-        json!({ "address": address, "name": "shell-1", "state": "live" })
-    }
-
-    fn shell_info(address: &str, argv: Vec<String>) -> TerminalInfo {
-        serde_json::from_value(json!({
-            "address": address, "argv": argv, "labels": { "crew.shell": "1" },
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn page_shells_keep_only_the_wrapper_argv() {
-        // t20 是网页起的（argv 是包装命令）；t22 只打了 label（argv 是 bash）；wsl/t23 是远端的。
-        let listed = ls(vec![
-            shell_row("t20"),
-            shell_row("t22"),
-            shell_row("wsl/t23"),
-        ]);
-        let mut cache = ShellCache::new();
-        let mut asked = Vec::new();
-        let mut fetch = |address: &str| {
-            asked.push(address.to_owned());
-            let argv = if address == "t20" {
-                hc::native_page_shell_argv()
-            } else {
-                vec!["bash".to_owned()]
-            };
-            Ok(shell_info(address, argv))
-        };
-        let out = page_shells(&listed, &mut cache, &mut fetch);
-        assert_eq!(out, json!([shell_row("t20")]));
-        page_shells(&listed, &mut cache, &mut fetch);
-        assert_eq!(asked, ["t20", "t22"], "远端不问；第二次全走缓存");
-    }
-
-    #[test]
-    fn is_page_shell_needs_label_local_address_and_exact_argv() {
-        assert!(hc::is_page_shell(&shell_info(
-            "t20",
-            hc::native_page_shell_argv()
-        )));
-        assert!(!hc::is_page_shell(&shell_info(
-            "t20",
-            vec!["bash".to_owned()]
-        )));
-        assert!(!hc::is_page_shell(&shell_info(
-            "wsl/t20",
-            hc::native_page_shell_argv()
-        )));
-        let mut extra = hc::native_page_shell_argv();
-        extra.push("x".to_owned());
-        assert!(!hc::is_page_shell(&shell_info("t20", extra)));
-        let unlabeled: TerminalInfo = serde_json::from_value(
-            json!({ "address": "t20", "argv": hc::native_page_shell_argv(), "labels": null }),
-        )
-        .unwrap();
-        assert!(!hc::is_page_shell(&unlabeled), "argv 对但没有 label");
-    }
-
-    #[test]
-    fn stoppable_includes_local_shells() {
-        // t20 是网页新开的 shell；wsl/t21 是远端的 shell（另一台机器的 crew 管）；t30 是用户自己的终端。
-        let crew = ls(vec![t("t2", Some("t1"))]);
-        let shells = ls(vec![t("t20", None), t("wsl/t21", None)]);
-        assert!(stoppable(&crew, Some(&shells), "t20"));
-        assert!(!stoppable(&crew, None, "t20"), "没查 shell 时不认");
-        for not_listed in ["wsl/t21", "t30", ""] {
-            assert!(!stoppable(&crew, Some(&shells), not_listed), "{not_listed}");
-        }
-        assert!(stoppable(&crew, Some(&shells), "t1"), "组头照旧");
-    }
-
-    #[test]
-    fn remote_machine_terminals_excluded() {
-        let crew = json!({
-            "machines": [{ "name": "wsl", "state": "connected" }],
-            "terminals": [t("t1", None), t("wsl/t2", Some("t1")), t("wsl/t3", None)],
-        });
-        let out = with_tree(crew, None);
-        assert_eq!(out["terminals"], json!([t("t1", None)]));
-        assert_eq!(
-            out["machines"],
-            json!([{ "name": "wsl", "state": "connected" }])
-        );
-        assert_eq!(
-            out["tree"],
-            json!([{ "parent": null, "children": [leaf("t1")] }])
-        );
-    }
-
-    #[test]
-    fn child_nests_under_crew_parent() {
-        let crew = ls(vec![
-            t("t2", Some("t1")),
-            t("t1", None),
-            t("t3", Some("t2")),
-        ]);
-        let tree = tree(&crew, Some(&crew));
-        assert_eq!(
-            tree,
-            json!([{ "parent": null, "children": [
-                { "address": "t1", "children": [
-                    { "address": "t2", "children": [leaf("t3")] }
-                ] }
-            ] }])
-        );
-    }
-
-    #[test]
-    fn non_crew_parent_becomes_group_header() {
-        let crew = ls(vec![t("t5", Some("t0")), t("t6", Some("t0"))]);
-        let all = ls(vec![
-            json!({ "address": "t0", "agent": "pi", "status": "working", "state": "live" }),
-            t("t5", Some("t0")),
-            t("t6", Some("t0")),
-        ]);
-        assert_eq!(
-            tree(&crew, Some(&all)),
-            json!([{
-                "parent": { "address": "t0", "name": null, "agent": "pi", "status": "working", "state": "live", "where": null, "present": true },
-                "children": [leaf("t5"), leaf("t6")]
-            }])
-        );
-    }
-
-    #[test]
-    fn missing_parent_marked_not_present() {
-        let crew = ls(vec![t("t5", Some("t9"))]);
-        assert_eq!(
-            tree(&crew, Some(&crew)),
-            json!([{
-                "parent": { "address": "t9", "name": null, "agent": null, "status": null, "state": null, "where": null, "present": false },
-                "children": [leaf("t5")]
-            }])
-        );
-    }
-
-    #[test]
-    fn no_parent_goes_to_null_group() {
-        let crew = ls(vec![
-            t("t5", Some("t0")),
-            t("t7", None),
-            t("t6", Some("t0")),
-        ]);
-        let groups = tree(&crew, Some(&crew));
-        let keys: Vec<Value> = groups
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|g| g["parent"]["address"].clone())
-            .collect();
-        assert_eq!(keys, vec![json!("t0"), Value::Null]);
-        assert_eq!(groups[0]["children"], json!([leaf("t5"), leaf("t6")]));
-        assert_eq!(groups[1]["children"], json!([leaf("t7")]));
-    }
-
-    #[test]
-    fn cycle_is_broken_at_smallest_address() {
-        let crew = ls(vec![
-            t("t3", Some("t2")),
-            t("t2", Some("t1")),
-            t("t1", Some("t3")),
-            t("t8", Some("t8")),
-        ]);
-        assert_eq!(
-            tree(&crew, Some(&crew)),
-            json!([{ "parent": null, "children": [
-                { "address": "t1", "cycle": true, "children": [
-                    { "address": "t2", "children": [leaf("t3")] }
-                ] },
-                { "address": "t8", "cycle": true, "children": [] }
-            ] }])
-        );
-    }
-
-    fn info(address: &str, staff: Option<&str>) -> TerminalInfo {
-        let labels = staff.map(|s| json!({ "crew": "1", "crew.staff": s }));
-        serde_json::from_value(json!({ "address": address, "labels": labels })).unwrap()
-    }
-
-    #[test]
-    fn nameless_terminals_get_their_staff_and_named_ones_are_never_asked() {
-        // t2 是前台 `crew run` 的终端（没有名字），父 t1 是 Commander 的终端（也没有名字）；
-        // t3 有名字，左栏按名字显示，不需要 label。
-        let crew = ls(vec![
-            json!({ "address": "t2", "state": "live", "parent": "t1" }),
-            t("t3", Some("t2")),
-        ]);
-        let all = json!({ "terminals": [{ "address": "t1", "state": "live", "agent": "zsh" }] });
-        let mut cache = LabelCache::new();
-        let mut asked = Vec::new();
-        let out = with_staff(with_tree(crew, Some(&all)), &mut cache, |address| {
-            asked.push(address.to_owned());
-            let staff = if address == "t1" {
-                "architect"
-            } else {
-                "fe-dev"
-            };
-            Ok(info(address, Some(staff)))
-        });
-        assert_eq!(asked, ["t2", "t1"], "只问没有终端名的终端");
-        assert_eq!(out["terminals"][0]["staff"], "fe-dev");
-        assert!(
-            out["terminals"][1].get("staff").is_none(),
-            "有名字的终端不加 staff 字段"
-        );
-        assert_eq!(out["tree"][0]["parent"]["staff"], "architect");
-    }
-
-    #[test]
-    fn a_nameless_terminal_without_a_staff_label_says_null() {
-        // label 是后打的（前台 `crew run`），这会儿还没有：字段在，值是 null，界面显示「未命名」。
-        let crew = ls(vec![
-            json!({ "address": "t2", "state": "live", "parent": "t1" }),
-        ]);
-        let mut cache = LabelCache::new();
-        let out = with_staff(with_tree(crew, None), &mut cache, |address| {
-            Ok(info(address, None))
-        });
-        assert_eq!(out["terminals"][0]["staff"], Value::Null);
-        assert_eq!(out["tree"][0]["parent"]["staff"], Value::Null);
-    }
-
-    #[test]
-    fn staff_field_is_reused_from_the_shared_cache() {
-        // 协作图先问过一次（同名缓存），`/api/instances` 不再调 hc get。
-        let crew = ls(vec![t("t2", None)]);
-        let mut cache = LabelCache::new();
-        with_staff(with_tree(crew.clone(), None), &mut cache, |address| {
-            Ok(info(address, Some("fe-dev")))
-        });
-        let mut asked = 0;
-        with_staff(with_tree(crew, None), &mut cache, |address| {
-            asked += 1;
-            Ok(info(address, Some("fe-dev")))
-        });
-        assert_eq!(asked, 0, "缓存里有这个地址的 label");
-    }
-
-    #[test]
-    fn unknown_parents_when_all_list_unavailable() {
-        let crew = ls(vec![t("t5", Some("t0"))]);
-        let out = with_tree(crew.clone(), None);
-        assert_eq!(out["terminals"], crew["terminals"]);
-        assert_eq!(out["hidden_finished"], 0);
-        assert_eq!(
-            out["tree"][0]["parent"],
-            json!({ "address": "t0", "name": null, "agent": null, "status": null, "state": null, "where": null, "present": null })
-        );
-    }
-}
+mod tests;

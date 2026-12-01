@@ -120,12 +120,14 @@ fn flow_graph_full_json() {
         [
             "ls\0--json\0--label\0crew=1\0",
             "ls\0--json\0--all\0",
+            "ls\0--json\0--label\0crew.interactive=1\0",
             // 根节点没有终端名：问一次 label（这里没有回复，失败不缓存，下次再问）。
             "get\0t12j\0--json\0",
             "get\0t14m\0--json\0",
             "get\0t15a\0--json\0",
             "ls\0--json\0--label\0crew=1\0",
             "ls\0--json\0--all\0",
+            "ls\0--json\0--label\0crew.interactive=1\0",
             "get\0t12j\0--json\0",
         ]
     );
