@@ -16,10 +16,26 @@ export interface ModalProps {
 /** 弹层内容。只在 `open` 时挂载，所以 `dialog[open]` 选择器始终成立。 */
 export function Modal({ title, onClose, children, actions, wide }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  // 打开前焦点在哪：`showModal()` 会把焦点挪进弹层，关掉时浏览器只还给「打开它的」那个元素——
+  // 可弹层常常是删掉节点关的，这条路不可靠（WK4 评审 P2-5）。自己记下来，关的时候亲手还回去。
+  const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const dialog = ref.current;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) opener.current = active;
     if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  // 卸载前先 `close()` 再把焦点还给打开它的那个元素：直接摘掉节点焦点就掉回 `<body>`，键盘用户得从
+  // 页面开头重新 Tab（WK4 评审 P2-5）。
+  useEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog?.open === true) dialog.close();
+      const back = opener.current;
+      if (back !== null && back !== document.body && back.isConnected) back.focus();
+    };
   }, []);
 
   // Esc：原生 dialog 会触发 cancel，我们把它变成 onClose，让调用方清掉自己的 open 状态。

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HcTerminal, Instances } from "../api/types.ts";
 import type { Leaf } from "../workspace/model/tree.ts";
-import type { Content, Sheet } from "../workspace/model/sheets.ts";
+import type { Content, Sheet, Workspace } from "../workspace/model/sheets.ts";
 import { NO_ENDS } from "./pendingEnd.ts";
 import {
   closesFor,
@@ -11,6 +11,7 @@ import {
   shellName,
   shellRows,
   shellsInSheet,
+  splitFrom,
   startDir,
   withOpenedShells,
 } from "./shells.ts";
@@ -63,6 +64,40 @@ test("a new shell starts in the cwd of the terminal the page is looking at", () 
   assert.equal(startDir(null, data), null);
   // 列表还没回来时也不猜。
   assert.equal(startDir({ kind: "term", address: "t1", name: null }, null), null);
+});
+
+test("a split takes the cwd of the pane that was split, not of the pane focused before it", () => {
+  // 评审 I2：键盘按「向右分屏」时焦点还在别的格子上，`workspace.focus` 要下一次渲染才生效。
+  const at = (id: string, content: Content): Leaf<Content> => ({ type: "leaf", id, content });
+  const ws: Workspace = {
+    sheets: [
+      {
+        id: "s1",
+        focus: "p1",
+        root: {
+          type: "split",
+          dir: "r",
+          ratio: 0.5,
+          a: at("p1", { kind: "term", address: "t1", name: null }),
+          b: at("p2", { kind: "term", address: "t3", name: "shell-2" }),
+        },
+      },
+    ],
+    active: "s1",
+    recent: ["s1"],
+    seq: 4,
+  };
+  const data: Instances = {
+    terminals: [term("t1", "/home/u/crew-rs")],
+    tree: [],
+    shells: [term("t3", "/tmp", "shell-2")],
+  };
+  // 焦点在 t1，但分的是 t3 那一格：起点目录必须是 /tmp。
+  assert.equal(startDir(splitFrom(ws, "p2"), data), "/tmp");
+  assert.equal(startDir(splitFrom(ws, "p1"), data), "/home/u/crew-rs");
+  // 找不到的格子（刚被关掉）不猜，让服务端用项目根。
+  assert.equal(splitFrom(ws, "p9"), null);
+  assert.equal(startDir(splitFrom(ws, "p9"), data), null);
 });
 
 test("closing a tab names only the shells it would end, in pane order", () => {

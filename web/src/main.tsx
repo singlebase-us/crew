@@ -9,6 +9,7 @@ import { App } from "./App";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
 import { detect } from "./i18n/core";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
+import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
 
 // 语言在首帧之前定下来：index.html 里不写死 lang（proposal §3.3），标题也在这里先设好，
@@ -23,9 +24,13 @@ if (root === null) throw new Error("index.html is missing #root");
 createRoot(root).render(
   <StrictMode>
     <I18nProvider initialLang={lang}>
-      <ErrorBoundary>
-        <App />
-      </ErrorBoundary>
+      {/* toast 的持有者在 `App` 外面：`App` 自己也要弹「结束失败」（WK4 评审 I1），组件读不到自己
+          返回值里才提供的 context。 */}
+      <ToastProvider>
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+      </ToastProvider>
     </I18nProvider>
   </StrictMode>,
 );

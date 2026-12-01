@@ -10,7 +10,7 @@
 import type { HcTerminal, Instances } from "../api/types.ts";
 import type { Msg, Params } from "../i18n/core.ts";
 import { leaves } from "../workspace/model/tree.ts";
-import type { Content, Sheet } from "../workspace/model/sheets.ts";
+import type { Content, Sheet, Workspace } from "../workspace/model/sheets.ts";
 import type { PendingEnds } from "./pendingEnd.ts";
 
 /** 开 shell 失败的提示文案：和「结束终端失败」同一套写法（message + hint），hint 为空就不带括号。 */
@@ -87,6 +87,20 @@ export function startDir(content: Content | null, instances: Instances | null): 
     instances.terminals.find((entry) => entry.address === address) ??
     (instances.shells ?? []).find((entry) => entry.address === address);
   return terminal?.cwd ?? null;
+}
+
+/**
+ * 分屏时「按哪个内容取起点目录」：被点的那一格自己的内容，不是当前聚焦的内容。
+ *
+ * `workspace.focus(leafId)` 要下一次渲染才生效，分屏按钮的回调里读「当前聚焦的内容」拿到的是上一个聚焦格
+ * ——键盘操作时尤其明显（鼠标按下时 `onPointerDownCapture` 已经先聚焦了，所以鼠标看不出来，WK4 评审 I2）。
+ */
+export function splitFrom(ws: Workspace, leafId: string): Content | null {
+  for (const sheet of ws.sheets) {
+    const leaf = leaves(sheet.root).find((entry) => entry.id === leafId);
+    if (leaf !== undefined) return leaf.content;
+  }
+  return null;
 }
 
 /**

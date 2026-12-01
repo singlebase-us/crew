@@ -339,7 +339,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Previous tab": "上一个标签页",
   "Close the focused pane": "关闭聚焦的面板",
   "Open in the workspace": "已打开",
-  "Select a terminal on the left, or press Ctrl+Shift+T for a new shell.": "从左栏选一个终端，或按 Ctrl+Shift+T 新开 shell。",
+  "Select a terminal on the left, or press {keys} for a new shell.": "从左栏选一个终端，或按 {keys} 新开 shell。",
 
   // 工作区标签页（PLAN §4.26 的 WK4）：网页新开的 shell、「shell」标签与电源图标的关闭按钮
   "Shells": "Shell",
