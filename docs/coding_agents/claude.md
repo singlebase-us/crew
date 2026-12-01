@@ -2,7 +2,7 @@
 
 中文 | [English](en/claude.md)
 
-> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill 经插件目录追加。
 
@@ -18,7 +18,7 @@ claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill �
 | `crew revive` 接回 | ✅ | `--resume <id>`（真实 claude 上的接回**未实测**，只有假 agent 的 argv 测试） |
 | 协作图 | ✅ | 不维护版本名单，只在坏行比例过高时报「⚠ 格式已变化」 |
 
-**实测 argv**（`crew run cl-dev --task task.md --dry-run`，长参数已省略）：
+**实测 argv**（`crew dispatch cl-dev --task task.md --dry-run`，长参数已省略）：
 
 ```text
 hc run --bg --json --name cl-dev-proj --cwd <项目> \

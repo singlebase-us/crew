@@ -52,6 +52,10 @@ pub struct Ctx<'a> {
     pub commander: bool,
     /// 会话参数（PLAN §4.15）；`None` 时不加（前台交互模式、codex 新上岗）。
     pub session: Option<&'a Session>,
+    /// `crew run <员工> [agent 参数…]` 透传的参数（PLAN §3.4）：原样排在 argv 最后（`profile.args`
+    /// 之后）。crew 不解析含义、也不过黑名单（用户 2026-11-30：「run 就只有一个功能就是运行 agent，
+    /// 你直接把参数位给 agent 用」）。只用于前台交互，派活没有这个入口。
+    pub agent_args: &'a [String],
 }
 
 /// 一次上岗的完整启动方式：`env` 包装之前的程序、参数和额外环境变量。
@@ -89,13 +93,22 @@ impl Launch {
     }
 }
 
-/// 按 profile 的 agent 分派到对应适配层。
+/// 按 profile 的 agent 分派到对应适配层，再把透传参数（[`Ctx::agent_args`]）原样接在最后。
+/// 透传参数只出现在前台交互（没有首条消息）：派活的 `-- <消息>` 必须是 argv 的最后一段。
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
-    match profile.agent {
+    if !ctx.agent_args.is_empty() && prompt.first_message.is_some() {
+        return Err(Error::invalid(
+            "agent arguments were given together with a first message",
+            "this is a crew bug: only crew run passes agent arguments, and it never sends a first message",
+        ));
+    }
+    let mut launch = match profile.agent {
         Agent::Pi => pi::launch(profile, prompt, ctx),
         Agent::Claude => claude::launch(profile, prompt, ctx),
         Agent::Codex => codex::launch(profile, prompt, ctx),
-    }
+    }?;
+    launch.args.extend(ctx.agent_args.iter().cloned());
+    Ok(launch)
 }
 
 /// 三家共用的部分：程序路径和基础环境变量。

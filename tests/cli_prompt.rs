@@ -72,7 +72,7 @@ fn prompt_file_equals_run_dry_run() {
     let task = sb.root().join("task.md");
     write_file(&task, "do it\n");
     let out = sb.run(&[
-        "run",
+        "dispatch",
         "boss",
         "--task",
         task.to_str().unwrap(),
@@ -121,7 +121,7 @@ fn index_mcp_equals_run_extension_servers() {
     let task = sb.root().join("task.md");
     write_file(&task, "do it\n");
     sb.run(&[
-        "run",
+        "dispatch",
         "boss",
         "--task",
         task.to_str().unwrap(),
@@ -251,10 +251,10 @@ fn render_failure_keeps_the_write_and_warns() {
     assert_eq!(entry["file"], Value::Null);
     assert!(entry["error"].as_str().unwrap().contains("characters"));
 
-    // crew prompt --write：条目渲染失败时 exit 1，错误与 crew run 的拒绝同文。
+    // crew prompt --write：条目渲染失败时 exit 1，错误与 crew run 的拒绝同文（渲染在启动 agent 之前就失败）。
     let out = sb.run(&["prompt", "--write"]);
     out.assert_refused_with_hint();
-    let run = sb.run(&["run", "boss", "--dry-run"]);
+    let run = sb.run(&["run", "boss"]);
     run.assert_refused_with_hint();
     let first = run.stderr.lines().next().unwrap();
     assert!(

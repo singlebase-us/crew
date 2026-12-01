@@ -32,7 +32,7 @@ fn sandbox(agent: &str, skills: &str) -> Sandbox {
 fn dry_run(sb: &Sandbox) -> (Vec<String>, String) {
     let task = sb.root().join("task.md").display().to_string();
     let out = sb.run(&[
-        "run",
+        "dispatch",
         "fe-dev",
         "--task",
         &task,

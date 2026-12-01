@@ -106,7 +106,7 @@ TEMP=$(w "$WORK/tmp")
 TMP=$TEMP
 WSLENV="$WSLENV:CREW_HOME:CREW_PI:CREW_HC:TEMP:TMP"
 crew() { (cd "$WORK/repo" && "$WORK/bin/crew.exe" "$@"); }
-RUN=(run e2e-pi --task "$(w "$WORK/task.md")" --cwd "$(w "$WORK/repo")" --report-to t-e2e)
+RUN=(dispatch e2e-pi --task "$(w "$WORK/task.md")" --cwd "$(w "$WORK/repo")" --report-to t-e2e)
 PROMPT_DIR="$WORK/tmp/crew"
 
 # 每一步的员工实例名带这个前缀，便于在测试 core 里辨认。
@@ -212,7 +212,7 @@ set CREW_PI=$CREW_PI
 set CREW_HC=$CREW_HC
 set TEMP=$TEMP
 set TMP=$TMP
-"$(w "$WORK/bin/crew.exe")" run e2e-pi --task "$(w "$WORK/task.md")" --cwd "$(w "$WORK/repo")" --name $N-d --json > "$(w "$WORK/run-d.json")" 2> "$(w "$WORK/run-d.err")"
+"$(w "$WORK/bin/crew.exe")" dispatch e2e-pi --task "$(w "$WORK/task.md")" --cwd "$(w "$WORK/repo")" --name $N-d --json > "$(w "$WORK/run-d.json")" 2> "$(w "$WORK/run-d.err")"
 echo %ERRORLEVEL% > "$(w "$WORK/run-d.code")"
 ping -n 600 127.0.0.1 > nul
 CMD
@@ -222,7 +222,7 @@ hcw run --bg --json --name "$N-boss" --cwd "$(w "$WORK/repo")" -- cmd.exe /d /c 
 STARTED+=("$N-boss")
 BOSS=$(jq -r .address "$WORK/run-boss.json")
 for _ in $(seq 1 150); do [ -s "$WORK/run-d.code" ] && break; sleep 0.1; done
-[ "$(tr -d '\r ' <"$WORK/run-d.code" 2>/dev/null)" = 0 ] || fail "终端里的 crew run 失败：$(cat "$WORK/run-d.err" 2>/dev/null)"
+[ "$(tr -d '\r ' <"$WORK/run-d.code" 2>/dev/null)" = 0 ] || fail "终端里的 crew dispatch 失败：$(cat "$WORK/run-d.err" 2>/dev/null)"
 STARTED+=("$N-d")
 ADDR_D=$(jq -r .address "$WORK/run-d.json")
 PARENT=$(hcw get "$ADDR_D" | jq -r .parent)
@@ -242,7 +242,7 @@ HC_SESSION=$BROKEN_SESSION hcw server start >/dev/null 2>&1
 HC_SESSION=$BROKEN_SESSION CREW_PI=$(w "$WORK/bin/broken.exe") \
   crew "${RUN[@]}" --name "$N-c" --json >"$WORK/run-c.json" 2>"$WORK/run-c.err"
 CODE=$?
-say "crew run exit $CODE：$(tr '\n' ' ' <"$WORK/run-c.err" | cut -c1-240)"
+say "crew dispatch exit $CODE：$(tr '\n' ' ' <"$WORK/run-c.err" | cut -c1-240)"
 [ "$CODE" = 3 ] || fail "期望 exit 3，实际 $CODE"
 grep -q '^hint: ' "$WORK/run-c.err" || fail "失败信息应带提示"
 if compgen -G "$PROMPT_DIR/hc-$N-c-*.md" >/dev/null; then

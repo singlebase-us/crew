@@ -76,7 +76,7 @@ pub struct Entry {
     pub status: Status,
     pub new_address: Option<String>,
     pub error: Option<String>,
-    /// 只在 `--dry-run` 时有：同 `crew run --dry-run --json` 的 argv。
+    /// 只在 `--dry-run` 时有：同 `crew dispatch --dry-run --json` 的 argv。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub argv: Option<Vec<String>>,
     #[serde(skip)]
@@ -120,7 +120,7 @@ impl Report {
             failed.len(),
             names.join(", ")
         );
-        let hint = "work through the hint on each line above; for the ones with no session or a changed project, start a new one with crew run";
+        let hint = "work through the hint on each line above; for the ones with no session or a changed project, start a new one with crew dispatch";
         Some(
             if failed
                 .iter()
@@ -376,7 +376,7 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
             };
             entry.status = Status::NoSession;
             entry.error = Some(format!(
-                "{what}, so it cannot be resumed\nhint: start a new one with crew run {} --cwd {} --name {}",
+                "{what}, so it cannot be resumed\nhint: start a new one with crew dispatch {} --cwd {} --task <task file> --name {}",
                 entry.staff, entry.cwd, entry.instance
             ));
             entry.error_kind = Some(ErrorKind::NotFound);
@@ -406,7 +406,7 @@ fn project_changed(entry: &Entry, old: Option<&str>) -> Option<String> {
         .find(|(k, _)| k == TASK_LABEL)
         .map_or("<original task file>", |(_, v)| v.as_str());
     Some(format!(
-        "its cwd {} now belongs to project {}, but the old terminal ran in project {old} (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project {old} with crew run {} --cwd <directory> --task {task} --name {}",
+        "its cwd {} now belongs to project {}, but the old terminal ran in project {old} (the directory was probably recreated after its worktree was removed), so it is not resumed there\nhint: start it in a directory of project {old} with crew dispatch {} --cwd <directory> --task {task} --name {}",
         entry.cwd,
         now.key(),
         entry.staff,
@@ -441,6 +441,7 @@ fn start(
     notes: &mut Vec<String>,
 ) {
     let req = Request {
+        agent_args: Vec::new(),
         staff: entry.staff.clone(),
         task: None,
         cwd: PathBuf::from(&entry.cwd),

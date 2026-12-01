@@ -116,7 +116,11 @@ fn staff_session_refused_without_crew_staff() {
             vec!["hire", "qa", "--agent", "pi", "--scope", "global"],
             "hire",
         ),
-        (vec!["run", "be-dev", "--task", &task, "--dry-run"], "run"),
+        (vec!["run", "be-dev"], "run"),
+        (
+            vec!["dispatch", "be-dev", "--task", &task, "--dry-run"],
+            "dispatch",
+        ),
         (vec!["revive", "t9"], "revive"),
         (vec!["serve", "--no-open"], "serve"),
     ] {

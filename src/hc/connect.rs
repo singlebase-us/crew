@@ -103,7 +103,7 @@ pub(super) fn connect_with(
             return Err(Error::external(
                 format!("hc {method} failed ({kind}): {}", truncate(&message, 300)),
                 format!(
-                    "{hc_hint}look at the request with crew run <staff> --dry-run and check that the agent path and --cwd work; crew does not start the staff member when this fails"
+                    "{hc_hint}look at the request with crew dispatch <staff> --task <file> --dry-run and check that the agent path and --cwd work; crew does not start the staff member when this fails"
                 ),
             ));
         }
@@ -133,7 +133,7 @@ pub(super) fn connect_with(
     serde_json::from_value(value).map_err(|e| {
         Error::external(
             format!("cannot parse the hc terminal.run result: {e}"),
-            "check that the hc version matches herdr-core, see the request with crew run <staff> --dry-run, then retry",
+            "check that the hc version matches herdr-core, see the request with crew dispatch <staff> --task <file> --dry-run, then retry",
         )
     })
 }

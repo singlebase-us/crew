@@ -65,7 +65,7 @@ pub struct Input<'a> {
     pub memory: &'a Memory,
     pub today: NaiveDate,
     pub project: &'a Project,
-    /// 前台交互模式（`crew run` 不带 `--task`）：加「本次会话」段，`{report_to}` 渲染成
+    /// 前台交互模式（`crew run`，派活是 `crew dispatch`）：加「本次会话」段，`{report_to}` 渲染成
     /// [`INTERACTIVE_REPORT_TO`]，`vars.report_to` 被忽略。
     pub interactive: bool,
 }
@@ -119,7 +119,7 @@ pub struct Parts<'a> {
     pub today: NaiveDate,
     /// 不带项目渲染（Commander 的预渲染提示）时为 `None`：记忆只取没写 `project` 的条目。
     pub project: Option<&'a Project>,
-    /// 前台交互模式（`crew run` 不带 `--task`）：加「本次会话」段，`{report_to}` 渲染成
+    /// 前台交互模式（`crew run`，派活是 `crew dispatch`）：加「本次会话」段，`{report_to}` 渲染成
     /// [`INTERACTIVE_REPORT_TO`]，`vars.report_to` 被忽略。
     pub interactive: bool,
 }

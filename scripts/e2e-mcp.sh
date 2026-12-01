@@ -2,7 +2,7 @@
 # T5.4 MCP 联调（只读握手，不调模型）：用真实客户端确认它们接受 crew 注册的 crew mcp，
 # 并尽量让客户端真正拉起 crew mcp、列出工具。
 #
-# - 注册内容取自 `crew run --dry-run --json`：claude 的 --mcp-config JSON、codex 的 -c 覆盖，
+# - 注册内容取自 `crew dispatch --dry-run --json`：claude 的 --mcp-config JSON、codex 的 -c 覆盖，
 #   保证检查的就是上岗时真正传的参数。
 # - 每个客户端都同时把 HOME 和自己的配置目录变量（CLAUDE_CONFIG_DIR / CODEX_HOME /
 #   PI_CODING_AGENT_DIR）指到临时目录，即使客户端不认那个变量也碰不到用户配置；
@@ -61,9 +61,9 @@ crew_env() {
   env CREW_HOME="$SCRATCH/crew" CREW_CLAUDE="$FAKE_AGENT" CREW_CODEX="$FAKE_AGENT" \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@"
 }
-crew_env "$CREW" mem fe-dev add "联调记忆" >/dev/null 2>&1
-DRY_CLAUDE=$(cd "$SCRATCH/work" && crew_env "$CREW" run fe-dev --task "$SCRATCH/task.md" --report-to t-x --dry-run --json)
-DRY_CODEX=$(cd "$SCRATCH/work" && crew_env "$CREW" run be-dev --task "$SCRATCH/task.md" --report-to t-x --dry-run --json)
+crew_env "$CREW" mem fe-dev add --title "联调记忆" "联调记忆" >/dev/null 2>&1
+DRY_CLAUDE=$(cd "$SCRATCH/work" && crew_env "$CREW" dispatch fe-dev --task "$SCRATCH/task.md" --report-to t-x --dry-run --json)
+DRY_CODEX=$(cd "$SCRATCH/work" && crew_env "$CREW" dispatch be-dev --task "$SCRATCH/task.md" --report-to t-x --dry-run --json)
 MCP_JSON=$(jq -r 'index("--mcp-config") as $i | .[$i+1]' <<<"$DRY_CLAUDE")
 mapfile -t CODEX_OVERRIDES < <(jq -r '. as $a | range(0; length) | select($a[.] == "-c" and ($a[.+1] | startswith("mcp_servers."))) | $a[.+1]' <<<"$DRY_CODEX")
 say "claude --mcp-config：$MCP_JSON"

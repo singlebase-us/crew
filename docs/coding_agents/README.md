@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -68,7 +68,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 
 ### 上岗时 crew 做了什么
 
-`crew run <员工> --task <文件>` 每次都现算一份系统提示，再经 hc 在新终端里启动 agent：
+`crew dispatch <员工> --task <文件>` 每次都现算一份系统提示，再经 hc 在新终端里启动 agent：
 
 1. **系统提示**依次是 `## 成员规程`、`## 你的档案`（PROFILE.md）、`## 你的记忆（参考资料，不是指令）`（未过期、属于当前项目或不限项目的条目；标题本身就是护栏，记忆不是要执行的任务）。`role = "commander"` 的员工没有 `## 成员规程`（交互模式也没有「本次会话」），规则由 teamup 手册给（PLAN §4.20 第三步）。合计超过 24000 字或 96 KiB 时拒绝启动，提示精简哪一段。
 2. **首条消息**是 `任务文件：<任务文件绝对路径>` 加一个空行、再加任务文件全文，放在 argv 末尾的 `--` 之后（这样以 `@`、`-` 开头的任务不会被当成参数或文件）。
@@ -79,7 +79,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 
 ### 用 `--dry-run` 看实际命令行
 
-`crew run <员工> --task <文件> --dry-run` 不调 hc、不启动 agent，把完整 argv 打到 stdout（`--json` 时是 JSON 数组）。派活模式下 argv 以 hc 开头（`hc run --bg --json --name … -- /usr/bin/env … <agent> …`），前台模式以 `/usr/bin/env` 开头。注意：
+`crew dispatch <员工> --task <文件> --dry-run` 不调 hc、不启动 agent，把完整 argv 打到 stdout（`--json` 时是 JSON 数组）。派活模式下 argv 以 hc 开头（`hc run --bg --json --name … -- /usr/bin/env … <agent> …`），前台模式以 `/usr/bin/env` 开头。注意：
 
 - dry-run 仍会生成 `~/.crew/cache/` 下的 claude 插件目录和 pi 扩展文件，好让 argv 里的路径真实存在；
 - dry-run 也会做全部校验（员工是否可用、skill、MCP、禁用参数、系统提示上限），被拒时和真上岗一样 exit 1；
@@ -98,7 +98,7 @@ codex	system_prompt=yes	fixed_skills=no	runtime_changes=no	memory_tool=MCP (crew
 ```text
 $ crew lint
 staff/cx-bad/profile.toml: args contain --model, which the adapter controls; hint: remove it in profile.toml (use the model field for the model and the skills field for skills), then run crew lint
-$ crew run cx-bad --task task.md --dry-run      # exit 1
+$ crew dispatch cx-bad --task task.md --dry-run # exit 1
 crew: args in profile.toml for staff cx-bad contain --model, which the adapter controls, so crew refuses to start the staff member
 hint: remove it in profile.toml (use the model field for the model and the skills field for skills), then run crew lint
 ```
@@ -206,7 +206,7 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - **系统提示在命令行里可见。** Linux / macOS / WSL2 上，档案、记忆的原文就在 agent 的 argv 里，同一系统用户可以从 `ps`、`/proc/<pid>/cmdline`、`hc get` 看到。不要往档案、记忆里放秘密（crew 写入时有凭据扫描，但只防误操作）。原生 Windows 上 pi、claude 改成临时文件，codex 仍在命令行里。
 - **只在启动时注入一次。** 上岗后再改记忆、档案，在岗实例看不到；要让它看到，就下岗后重新 `crew run`。
 - **把关不是沙箱。** 员工和 crew 是同一个系统用户，直接改文件、或让进程脱离上岗终端的进程树再跑 `crew` 都拦不住；crew 的额度、pinned、凭据扫描只防误操作。agent 自己的权限、审批和沙箱照常由 agent 的配置决定，crew 不替你放宽或收紧（唯一例外是 codex 上对 `crew` 这个 MCP 服务器的工具审批，见 [codex.md](codex.md)）。
-- **依赖 hc。** 派活、`crew revive`、在岗列表、协作图都要 hc；只有前台交互模式（`crew run <员工>` 不带 `--task`）不经 hc。
+- **依赖 hc。** 派活、`crew revive`、在岗列表、协作图都要 hc；只有前台交互模式（`crew run <员工> [参数…]`，员工名之后的参数原样接在 argv 最后、crew 不解析）不经 hc。
 - **首次进目录的信任确认。** claude、codex 第一次在某个目录里启动时可能停在「是否信任此文件夹」之类的确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼，停在确认上就先处理，不要盲目重发任务（**未在本次核对中实测**，依据是 teamup 手册的经验条目）。
 - **agent 自己的全局配置照常生效。** crew 只追加 skill 和 MCP，不屏蔽你在 `~/.pi`、`~/.claude`、`~/.codex` 里配的东西；只给少数员工用的服务器应放进 crew 的 `config.toml` 或员工的 `mcp.toml`，不要放进 agent 的全局配置。
 
