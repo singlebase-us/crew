@@ -1,0 +1,14 @@
+# crew shell integration for zsh (crew-rs PLAN §4.26 V4): zsh starts with ZDOTDIR pointing here.
+# Load the user's .zshenv from the user's ZDOTDIR (empty = unset = $HOME), keep any ZDOTDIR it sets,
+# then point ZDOTDIR back here so zsh reads crew's .zshrc next. As VS Code's shellIntegration-env.zsh.
+__crew_zdotdir=$ZDOTDIR
+if [[ -n ${CREWSH_USER_ZDOTDIR-} ]]; then
+	ZDOTDIR=$CREWSH_USER_ZDOTDIR
+else
+	unset ZDOTDIR
+fi
+if [[ ${ZDOTDIR:-$HOME} != $__crew_zdotdir && -r ${ZDOTDIR:-$HOME}/.zshenv ]]; then
+	source ${ZDOTDIR:-$HOME}/.zshenv
+fi
+export CREWSH_USER_ZDOTDIR=${ZDOTDIR-}
+export ZDOTDIR=$__crew_zdotdir

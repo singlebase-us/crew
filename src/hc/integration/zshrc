@@ -1,0 +1,45 @@
+# crew shell integration for zsh (crew-rs PLAN §4.26 V4), read after crew's .zshenv.
+# Give ZDOTDIR back to the user (unset if they had none), keep history in the user's directory,
+# load the user's .zshrc, then report the working directory before each prompt as
+# OSC 633 ; P ; Cwd (escaping as in VS Code's shellIntegration-rc.zsh). Nothing else.
+if [[ -n ${CREWSH_USER_ZDOTDIR-} ]]; then
+	export ZDOTDIR=$CREWSH_USER_ZDOTDIR
+else
+	unset ZDOTDIR
+fi
+unset CREWSH_USER_ZDOTDIR
+# A global zshrc may already have pointed HISTFILE at ${ZDOTDIR:-$HOME}, which was crew's directory.
+if [[ -n ${HISTFILE-} && $HISTFILE == $__crew_zdotdir/* ]]; then
+	HISTFILE=${ZDOTDIR:-$HOME}/${HISTFILE:t}
+fi
+if [[ -o rcs && -r ${ZDOTDIR:-$HOME}/.zshrc ]]; then
+	source ${ZDOTDIR:-$HOME}/.zshrc
+fi
+unset __crew_zdotdir
+
+# \ -> \\, ; -> \x3b, bytes below 0x20 -> \xHH. The result is in __crew_escaped.
+__crew_escape() {
+	local s=${1//\\/\\\\}
+	s=${s//;/\\x3b}
+	if [[ $s == *[$'\001'-$'\037']* ]]; then
+		local out='' c
+		for c in ${(s::)s}; do
+			if [[ $c == [$'\001'-$'\037'] ]]; then
+				c=$(builtin printf '\\x%02x' "'$c")
+			fi
+			out+=$c
+		done
+		s=$out
+	fi
+	__crew_escaped=$s
+}
+
+__crew_cwd() {
+	local ret=$?
+	__crew_escape "$PWD"
+	builtin printf '\e]633;P;Cwd=%s\a' "$__crew_escaped"
+	return $ret
+}
+
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd __crew_cwd

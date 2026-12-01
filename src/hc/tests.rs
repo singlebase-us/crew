@@ -540,6 +540,7 @@ fn shell_argv_is_exact() {
         &fake_hc(),
         "shell-2",
         &cwd,
+        None,
         &[("FAKE_HC_LOG", log.to_str().unwrap())],
     )
     .unwrap();
@@ -566,6 +567,95 @@ fn shell_argv_is_exact() {
             "crew-shell"
         ]]
     );
+}
+
+/// 包装命令 v2（PLAN §4.26 V4）：`$1` 是脚本目录，按 `$SHELL` 的文件名选注入方式，否则同 v1。
+const WRAPPER_V2: &str = r#"unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; s="${SHELL:-/bin/sh}"; case "${s##*/}" in bash) [ -r "$1/crew.bash" ] && exec "$s" --init-file "$1/crew.bash";; zsh) [ -r "$1/zsh/.zshenv" ] && [ -r "$1/zsh/.zshrc" ] && export CREWSH_USER_ZDOTDIR="${ZDOTDIR-}" ZDOTDIR="$1/zsh" && exec "$s" -i;; fish) [ -r "$1/crew.fish" ] && exec "$s" --init-command "source \"$1/crew.fish\"";; esac; exec "$s""#;
+const INTEGRATION_DIR: &str = "/home/u/.crew/cache/shell-integration/0123456789abcdef";
+
+#[test]
+fn shell_argv_with_integration_is_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let cwd = dir.path().join("work");
+    super::invoke::run_shell_with(
+        &fake_hc(),
+        "shell-3",
+        &cwd,
+        Some(INTEGRATION_DIR),
+        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+    )
+    .unwrap();
+    let cwd = cwd.to_str().unwrap();
+    assert_eq!(
+        logged_calls(&log),
+        [[
+            "run",
+            "--bg",
+            "--json",
+            "--no-parent",
+            "--name",
+            "shell-3",
+            "--cwd",
+            cwd,
+            "--label",
+            "crew.shell=1",
+            "--",
+            "/bin/sh",
+            "-c",
+            WRAPPER_V2,
+            "crew-shell",
+            INTEGRATION_DIR,
+        ]]
+    );
+}
+
+#[test]
+fn page_shell_argv_accepts_the_plain_and_the_integrated_wrapper() {
+    assert!(page_shell_argv(Platform::Unix, &shell_command()));
+    assert!(page_shell_argv(
+        Platform::Unix,
+        &shell_command_with(INTEGRATION_DIR)
+    ));
+    // 别的 CREW_HOME 写的目录（换过数据目录后还开着的 shell）也认。
+    assert!(page_shell_argv(
+        Platform::Unix,
+        &shell_command_with("/tmp/other home/cache/shell-integration/fedcba9876543210")
+    ));
+    // v1 后面多带一项、v2 少了目录、常量被改过：都不认。
+    let mut v1_extra = shell_command();
+    v1_extra.push(INTEGRATION_DIR.to_owned());
+    let v2_short = shell_command_with(INTEGRATION_DIR)[..4].to_vec();
+    let mut v2_changed = shell_command_with(INTEGRATION_DIR);
+    v2_changed[2] = v2_changed[2].replace("CREW_STAFF", "CREW_X");
+    let mut v2_extra = shell_command_with(INTEGRATION_DIR);
+    v2_extra.push("x".to_owned());
+    for bad in [v1_extra, v2_short, v2_changed, v2_extra] {
+        assert!(!page_shell_argv(Platform::Unix, &bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn page_shell_argv_refuses_an_integration_dir_outside_the_cache_shape() {
+    for dir in [
+        "",
+        "relative/cache/shell-integration/0123456789abcdef",
+        "/home/u/.crew/cache/shell-integration/0123456789ABCDEF",
+        "/home/u/.crew/cache/shell-integration/0123456789abcdef0",
+        "/home/u/.crew/cache/shell-integration/",
+        "/home/u/.crew/shell-integration/0123456789abcdef",
+        "/etc",
+        "/home/$(id)/cache/shell-integration/0123456789abcdef",
+        "/home/u\\/cache/shell-integration/0123456789abcdef",
+        "/home/u\"/cache/shell-integration/0123456789abcdef",
+        "/home/`id`/cache/shell-integration/0123456789abcdef",
+        "/home/u\n/cache/shell-integration/0123456789abcdef",
+    ] {
+        assert!(
+            !page_shell_argv(Platform::Unix, &shell_command_with(dir)),
+            "{dir:?}"
+        );
+    }
 }
 
 #[test]
@@ -608,7 +698,10 @@ fn kill_maps_the_hc_json_error() {
 }
 
 const WINPS: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
-const REMOVE: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
+/// 钩子 v1（V4 之前）的尾巴：仍认。
+const REMOVE_V1: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
+/// 钩子 v2（PLAN §4.26 V4）：提示符前带 `OSC 633 ; P ; Cwd`。
+const REMOVE: &str = r"Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\','\\').Replace(';','\x3b') + [char]7 + (& $global:__crew_prompt) }";
 /// 加 prompt 钩子之前（WB1-Win 复审前，未合并）的尾巴：不再认。
 const REMOVE_WITHOUT_HOOK: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue";
 
@@ -670,6 +763,24 @@ fn powershell_shell_failure_hints_at_the_shell() {
             "check that hc core is running (hc ls) and that {WINPS} starts in C:\\w; or open a new terminal in herdr"
         )
     );
+}
+
+#[test]
+fn powershell_tail_reports_the_directory_and_keeps_net_in_step() {
+    let argv = powershell_command(WINPS);
+    assert_eq!(argv, [WINPS, "-NoLogo", "-NoExit", "-Command", REMOVE]);
+    // 只有单引号：Windows 命令行拼接引号时拆不坏它。
+    assert!(!REMOVE.contains('"'));
+}
+
+#[test]
+fn page_shell_argv_accepts_both_powershell_hooks() {
+    for tail in [REMOVE_V1, REMOVE] {
+        let argv: Vec<String> = [WINPS, "-NoLogo", "-NoExit", "-Command", tail]
+            .map(str::to_owned)
+            .to_vec();
+        assert!(page_shell_argv(Platform::Windows, &argv), "{tail}");
+    }
 }
 
 #[test]

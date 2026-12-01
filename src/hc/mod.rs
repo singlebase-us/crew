@@ -8,6 +8,7 @@ mod claim;
 mod connect;
 mod cwd;
 pub mod instances;
+pub mod integration;
 mod invoke;
 mod kill;
 pub mod labels;
@@ -136,9 +137,10 @@ pub const CREW_ENV_VARS: [&str; 7] = [
     "CREW_STAFF",
 ];
 
-/// 网页 shell 的程序：服务端写死的包装命令，不来自请求。先 unset [`CREW_ENV_VARS`]，再 exec
-/// core 环境里 `$SHELL` 指定的 shell（没有时 `/bin/sh`）。末项 `crew-shell` 是 `$0`。
-/// hc 记下的 argv 创建后不变，所以它同时是「这是网页起的 shell」的凭据（[`is_page_shell`]）。
+/// 网页 shell 的程序 v1（不注入，V4 之前的样子；V4 起只在脚本目录写不出来时用）：服务端写死的
+/// 包装命令，不来自请求。先 unset [`CREW_ENV_VARS`]，再 exec core 环境里 `$SHELL` 指定的 shell
+/// （没有时 `/bin/sh`）。末项 `crew-shell` 是 `$0`。hc 记下的 argv 创建后不变，所以它同时是「这是
+/// 网页起的 shell」的凭据（[`is_page_shell`]）。
 pub fn shell_command() -> Vec<String> {
     vec![
         "/bin/sh".to_owned(),
@@ -151,6 +153,32 @@ pub fn shell_command() -> Vec<String> {
     ]
 }
 
+/// 网页 shell 的程序 v2（PLAN §4.26 V4）：`/bin/sh -c <W2> crew-shell <dir>`，`dir` 是
+/// [`integration`] 脚本所在的绝对路径（调用方已用 [`integration::check_dir`] 查过）。`<W2>` 是常量：
+/// 先 unset [`CREW_ENV_VARS`]，再按 `$SHELL` 的文件名选注入方式（bash `--init-file`、zsh `ZDOTDIR`、
+/// fish `--init-command`），对应的脚本不可读或是别的 shell 就和 v1 一样 `exec "$SHELL"`。
+/// `CREWSH_` 前缀的变量不是 crew 的配置，不进 [`CREW_ENV_VARS`]。
+pub fn shell_command_with(dir: &str) -> Vec<String> {
+    vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        integrated_wrapper(),
+        "crew-shell".to_owned(),
+        dir.to_owned(),
+    ]
+}
+
+fn integrated_wrapper() -> String {
+    format!(
+        "unset {}; s=\"${{SHELL:-/bin/sh}}\"; case \"${{s##*/}}\" in \
+         bash) [ -r \"$1/crew.bash\" ] && exec \"$s\" --init-file \"$1/crew.bash\";; \
+         zsh) [ -r \"$1/zsh/.zshenv\" ] && [ -r \"$1/zsh/.zshrc\" ] && export CREWSH_USER_ZDOTDIR=\"${{ZDOTDIR-}}\" ZDOTDIR=\"$1/zsh\" && exec \"$s\" -i;; \
+         fish) [ -r \"$1/crew.fish\" ] && exec \"$s\" --init-command \"source \\\"$1/crew.fish\\\"\";; \
+         esac; exec \"$s\"",
+        CREW_ENV_VARS.join(" ")
+    )
+}
+
 /// 原生 Windows 上网页 shell 的程序（DESIGN 第 29 条）：`<exe> -NoLogo -NoExit -Command <删变量; 装钩子>`。
 /// Windows 没有 `exec`，`-NoExit -Command` 在同一个 PowerShell 进程里先删 [`CREW_ENV_VARS`]
 /// 再停在提示符，不多一层父进程。`Env:` 不分大小写，与 Windows 的环境变量语义一致。
@@ -161,37 +189,63 @@ pub fn powershell_command(exe: &str) -> Vec<String> {
     argv
 }
 
-/// [`powershell_command`] 里程序之后的 4 项；认网页 shell 时逐字比较这一段。
+/// [`powershell_command`] 里程序之后的 4 项（钩子 v2）；认网页 shell 时逐字比较这一段。
 ///
 /// `-Command` 先删变量，再装一个 crew 自己的 prompt 钩子：PowerShell 的 `cd` 不改进程的当前目录，
 /// 不装钩子时 `[IO.File]::…('相对路径')` 这类 .NET 调用一直按起点目录解析；hc 自己起的 PowerShell
 /// 也装了同类钩子（WB1-Win T0、T3b 实测）。钩子在每次显示提示符前把 .NET 的当前目录同步到当前位置，
-/// 再调原来的 prompt（用户 profile 定义的也照常生效）。没有引号，理由同上。
+/// 再调原来的 prompt（用户 profile 定义的也照常生效）。v2（PLAN §4.26 V4）还在提示符前面带上
+/// `OSC 633 ; P ; Cwd`，报当前目录（转义同 VS Code：`\` → `\\`、`;` → `\x3b`）。
 fn powershell_tail() -> [String; 4] {
+    powershell_tail_with(POWERSHELL_PROMPT_HOOK_V2)
+}
+
+/// 包装命令的历代版本只增不删：argv 创建后不变，删了就认不出还开着的旧 shell（[`page_shell_argv`]）。
+const POWERSHELL_HOOKS: [&str; 2] = [POWERSHELL_PROMPT_HOOK_V1, POWERSHELL_PROMPT_HOOK_V2];
+
+fn powershell_tail_with(hook: &str) -> [String; 4] {
     let vars: Vec<String> = CREW_ENV_VARS.iter().map(|v| format!("Env:{v}")).collect();
     [
         "-NoLogo".to_owned(),
         "-NoExit".to_owned(),
         "-Command".to_owned(),
         format!(
-            "Remove-Item -Path {} -ErrorAction SilentlyContinue; {POWERSHELL_PROMPT_HOOK}",
+            "Remove-Item -Path {} -ErrorAction SilentlyContinue; {hook}",
             vars.join(",")
         ),
     ]
 }
 
-/// 网页 shell 的 prompt 钩子（见 [`powershell_tail`]）。
-const POWERSHELL_PROMPT_HOOK: &str = "$global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
+/// 钩子 v1（V4 之前）：只同步 .NET 的当前目录。没有引号。
+const POWERSHELL_PROMPT_HOOK_V1: &str = "$global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
 
-/// hc 记下的 argv 是不是 crew 的网页 shell 包装命令。unix：逐字等于 [`shell_command`]。
+/// 钩子 v2：再报目录。只用单引号、不出现双引号，Windows 命令行拼接引号时不会拆坏它。
+const POWERSHELL_PROMPT_HOOK_V2: &str = "$global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\\','\\\\').Replace(';','\\x3b') + [char]7 + (& $global:__crew_prompt) }";
+
+/// hc 记下的 argv 是不是 crew 的网页 shell 包装命令，历代版本都认（只增不删）。unix：逐字等于
+/// [`shell_command`]（v1），或前 4 项逐字等于 [`shell_command_with`]、第 5 项是
+/// [`integration::is_integration_dir`] 那种目录（v2；不管是哪个 `CREW_HOME` 的）。
 /// Windows：程序是 `pwsh.exe` / `powershell.exe` 的绝对路径（文件名不分大小写），其余参数逐字等于
-/// [`powershell_command`] 的尾巴——PowerShell 升级或新装后路径会变，旧的网页 shell 照样认得；
+/// 某一版钩子的尾巴（[`powershell_tail`]）——PowerShell 升级或新装后路径会变，旧的网页 shell 照样认得；
 /// argv 创建后不变，所以事后打 label 的终端仍然对不上。写成带平台参数的纯函数，Linux 上也能测。
 pub fn page_shell_argv(platform: Platform, argv: &[String]) -> bool {
     match platform {
-        Platform::Unix => argv == shell_command().as_slice(),
+        Platform::Unix => {
+            if argv == shell_command().as_slice() {
+                return true;
+            }
+            let v2 = shell_command_with("");
+            argv.len() == v2.len()
+                && argv[..4] == v2[..4]
+                && integration::is_integration_dir(&argv[4])
+        }
         Platform::Windows => match argv.split_first() {
-            Some((exe, tail)) => is_powershell_exe(exe) && tail == powershell_tail().as_slice(),
+            Some((exe, tail)) => {
+                is_powershell_exe(exe)
+                    && POWERSHELL_HOOKS
+                        .iter()
+                        .any(|hook| tail == powershell_tail_with(hook).as_slice())
+            }
             None => false,
         },
     }
@@ -258,9 +312,10 @@ fn run_powershell_with(
     })
 }
 
-/// 网页新开 shell 的 `hc` 参数（PLAN §4.26 WB1）：`--` 之后是 [`shell_command`]；
+/// 网页新开 shell 的 `hc` 参数（PLAN §4.26 WB1）：`--` 之后是包装命令——有 `integration`（脚本目录，
+/// PLAN §4.26 V4）时是 v2（[`shell_command_with`]），没有时是 v1（[`shell_command`]）；
 /// `--no-parent`：不挂在 `crew serve` 所在的终端下，不随它结束；label 只有 `crew.shell=1`。
-pub fn shell_args(name: &str, cwd: &Path) -> Vec<String> {
+pub fn shell_args(name: &str, cwd: &Path, integration: Option<&str>) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--bg".to_owned(),
@@ -274,13 +329,16 @@ pub fn shell_args(name: &str, cwd: &Path) -> Vec<String> {
         format!("{SHELL_LABEL}=1"),
         "--".to_owned(),
     ];
-    args.extend(shell_command());
+    args.extend(match integration {
+        Some(dir) => shell_command_with(dir),
+        None => shell_command(),
+    });
     args
 }
 
-/// 按 [`shell_args`] 起一个 shell。是否允许、起在哪、叫什么由 `crate::shell` 决定。
-pub fn run_shell(name: &str, cwd: &Path) -> Result<RunResult> {
-    run_shell_with(&program(), name, cwd, &[])
+/// 按 [`shell_args`] 起一个 shell。是否允许、起在哪、叫什么、注不注入由 `crate::shell` 决定。
+pub fn run_shell(name: &str, cwd: &Path, integration: Option<&str>) -> Result<RunResult> {
+    run_shell_with(&program(), name, cwd, integration, &[])
 }
 
 /// 网页新开的 shell：`hc ls --json --label crew.shell=1`，去掉远端地址（那边是另一台机器的 crew）。

@@ -9,9 +9,15 @@
 //! 环境不传过去。但 core 的环境来自第一个拉起它的进程，可能就是 `crew serve`（DESIGN 第 29 条），
 //! 所以程序是服务端写死的包装命令（`hc::shell_command`）：先 unset crew 自己的变量，再 exec
 //! `$SHELL`；其它变量照留。是不是网页 shell 看 label 加创建时的 argv（`hc::is_page_shell`）。
+//!
+//! unix 上起 shell 前先把 shell integration 脚本写到 `<CREW_HOME>/cache/shell-integration/<h>/`
+//! （[`prepare_integration`]，PLAN §4.26 V4），包装命令用 v2；写不出来就用 v1（不注入），不拒绝请求。
 
 use crate::error::{Error, Result};
 use crate::hc;
+use crate::hc::integration;
+use crate::infra::fsutil;
+use crate::infra::home::CrewHome;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -26,7 +32,8 @@ pub struct Opened {
 
 /// 在 `cwd`（缺省为 `project_root`）起一个 shell。目录不合格、或原生 Windows 上找不到 PowerShell 时
 /// 什么都不调。unix 走 `hc run`；原生 Windows 走 `hc connect` 的 `terminal.run`（PLAN §4.26 WB1-Win）。
-pub fn open(project_root: &Path, cwd: Option<&str>) -> Result<Opened> {
+/// unix 上脚本目录写不出来时 stderr 记一行 `crew: shell integration is off for <地址>: <原因>`。
+pub fn open(home: &CrewHome, project_root: &Path, cwd: Option<&str>) -> Result<Opened> {
     let dir = start_dir(project_root, cwd)?;
     let powershell = if cfg!(windows) {
         Some(windows_shell(
@@ -38,16 +45,62 @@ pub fn open(project_root: &Path, cwd: Option<&str>) -> Result<Opened> {
         None
     };
     let name = next_shell_name(&hc::live_names()?);
-    let started = match &powershell {
-        Some(exe) => hc::run_powershell(exe, &name, &dir)?,
-        None => hc::run_shell(&name, &dir)?,
+    let (started, off) = match &powershell {
+        Some(exe) => (hc::run_powershell(exe, &name, &dir)?, None),
+        None => {
+            let prepared = prepare_integration(&home.cache_dir());
+            let integration = prepared.as_deref().ok();
+            (hc::run_shell(&name, &dir, integration)?, prepared.err())
+        }
     };
     eprintln!("{}", audit_line(&started.address, &dir));
+    if let Some(reason) = off {
+        eprintln!(
+            "crew: shell integration is off for {}: {reason}",
+            started.address
+        );
+    }
     Ok(Opened {
         name: started.name.unwrap_or(name),
         address: started.address,
         cwd: dir.display().to_string(),
     })
+}
+
+/// 确保 shell integration 脚本在 `<cache>/shell-integration/<h>/`（[`integration::dir_name`]）：目录
+/// 0700；文件已存在且内容相同就不写，否则经 `fsutil` 原子写。返回给包装命令 v2 的目录；做不到时返回
+/// 原因（目录名会被 shell 解释、不是包装命令认得的形状、写盘失败），调用方退回 v1。
+pub fn prepare_integration(cache: &Path) -> std::result::Result<String, String> {
+    let dir = cache
+        .join(integration::CACHE_SUBDIR)
+        .join(integration::dir_name());
+    let text = dir
+        .to_str()
+        .ok_or_else(|| format!("the path {} is not valid UTF-8", dir.display()))?;
+    integration::check_dir(text)?;
+    if !hc::page_shell_argv(
+        crate::infra::project::Platform::Unix,
+        &hc::shell_command_with(text),
+    ) {
+        return Err(format!(
+            "the path {text} does not end in cache/{}/<hash>",
+            integration::CACHE_SUBDIR
+        ));
+    }
+    for (relative, body) in integration::FILES {
+        let path = dir.join(relative);
+        if std::fs::read(&path).is_ok_and(|old| old == body.as_bytes()) {
+            continue;
+        }
+        let write = || -> Result<()> {
+            if let Some(parent) = path.parent() {
+                fsutil::create_private_dir_all(parent)?;
+            }
+            fsutil::write_atomic(&path, body.as_bytes())
+        };
+        write().map_err(|e| e.message().to_owned())?;
+    }
+    Ok(text.to_owned())
 }
 
 /// 起点目录：省了就是项目根；给了必须是已存在目录的绝对路径，返回规范化后的路径
@@ -163,6 +216,75 @@ pub fn audit_line(address: &str, cwd: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 第一次写四个文件（目录 0700）；第二次内容相同，一个都不重写（inode 不变）；被改过的那个
+    /// 重写回常量。
+    #[cfg(unix)]
+    #[test]
+    fn integration_scripts_are_written_once_and_reused() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dir = prepare_integration(&cache).unwrap();
+        assert_eq!(
+            Path::new(&dir),
+            cache
+                .join("shell-integration")
+                .join(integration::dir_name())
+        );
+        let inode = |relative: &str| {
+            std::fs::metadata(Path::new(&dir).join(relative))
+                .unwrap()
+                .ino()
+        };
+        let before: Vec<u64> = integration::FILES.iter().map(|(r, _)| inode(r)).collect();
+        for (relative, body) in integration::FILES {
+            assert_eq!(
+                std::fs::read_to_string(Path::new(&dir).join(relative)).unwrap(),
+                body
+            );
+        }
+        for d in [Path::new(&dir).to_path_buf(), Path::new(&dir).join("zsh")] {
+            let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", d.display());
+        }
+        assert_eq!(prepare_integration(&cache).unwrap(), dir);
+        let after: Vec<u64> = integration::FILES.iter().map(|(r, _)| inode(r)).collect();
+        assert_eq!(before, after, "内容相同不重写");
+
+        let tampered = Path::new(&dir).join("crew.bash");
+        std::fs::write(&tampered, "echo hi\n").unwrap();
+        prepare_integration(&cache).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&tampered).unwrap(),
+            integration::FILES[0].1
+        );
+    }
+
+    /// 数据目录的路径里有 shell 会解释的字符：不写文件、不注入（调用方用 v1）。原生 Windows 不注入，
+    /// 不走这条路。
+    #[cfg(unix)]
+    #[test]
+    fn shell_argv_falls_back_to_the_plain_wrapper_when_the_dir_has_unsafe_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        for weird in ["a$b", "a\"b", "a`b", "a\\b", "a\nb"] {
+            let cache = tmp.path().join(weird).join("cache");
+            let reason = prepare_integration(&cache).unwrap_err();
+            assert!(
+                reason.contains("which the shell would interpret"),
+                "{reason}"
+            );
+            assert!(!cache.exists(), "{weird:?}: nothing is written");
+        }
+        let reason = prepare_integration(Path::new("relative/cache")).unwrap_err();
+        assert_eq!(
+            reason,
+            format!(
+                "\"relative/cache/shell-integration/{}\" is not an absolute path",
+                integration::dir_name()
+            )
+        );
+    }
 
     fn invalid_message(project: &Path, cwd: &str) -> String {
         let err = start_dir(project, Some(cwd)).unwrap_err();

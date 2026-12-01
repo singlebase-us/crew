@@ -366,7 +366,7 @@ impl Server {
     /// 判断在 `crate::shell`。
     fn open_shell(&self, req: &Req<'_>) -> Result<Reply> {
         let body: ShellBody = parse_body(req.body)?;
-        let opened = crate::shell::open(self.project.root(), body.cwd.as_deref())?;
+        let opened = crate::shell::open(&self.home, self.project.root(), body.cwd.as_deref())?;
         Ok(Reply::json(&serde_json::to_value(opened).map_err(view::json_error)?)?.status(201))
     }
 
