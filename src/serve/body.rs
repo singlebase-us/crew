@@ -70,6 +70,15 @@ pub(super) struct NewMemoryBody {
     pub(super) not_same_as: Vec<String>,
 }
 
+/// `POST /api/terminals`（PLAN §4.26 WB1）：只有起点目录。没有程序、参数、环境变量的字段，
+/// 带了就 400（`deny_unknown_fields`），所以这条路起不了员工、也派不了活。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShellBody {
+    #[serde(default)]
+    pub(super) cwd: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HireBody {

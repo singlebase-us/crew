@@ -78,6 +78,18 @@ pub(super) fn set_labels_with(
     invoke(program, &args, envs).map(|_| ())
 }
 
+pub(super) fn list_shells_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
+    let mut value = list_labeled_with(program, &format!("{}=1", super::SHELL_LABEL), envs)?;
+    if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
+        terms.retain(|t| {
+            !t.get("address")
+                .and_then(Value::as_str)
+                .is_some_and(is_remote_address)
+        });
+    }
+    Ok(value)
+}
+
 pub(super) fn list_crew_instances_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
     list_labeled_with(program, "crew=1", envs)
 }
@@ -104,7 +116,20 @@ fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Res
 }
 
 pub(super) fn run_with(program: &Path, spec: &RunSpec, envs: &[(&str, &str)]) -> Result<RunResult> {
-    let output = invoke(program, &args(spec), envs)?;
+    run_args_with(program, &args(spec), envs)
+}
+
+pub(super) fn run_shell_with(
+    program: &Path,
+    name: &str,
+    cwd: &Path,
+    envs: &[(&str, &str)],
+) -> Result<RunResult> {
+    run_args_with(program, &super::shell_args(name, cwd), envs)
+}
+
+fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<RunResult> {
+    let output = invoke(program, args, envs)?;
     let value = parse_last_json_line(&output)?;
     serde_json::from_value(value).map_err(|e| {
         Error::external(

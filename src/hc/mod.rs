@@ -17,10 +17,10 @@ pub use connect::ConnectSpec;
 use connect::connect_with;
 use invoke::{
     find_program, get_terminal_with, list_all_terminals_with, list_crew_instances_with,
-    list_staff_instances_with, live_addresses_with, live_names_with, resolve_program, run_with,
-    set_labels_with,
+    list_shells_with, list_staff_instances_with, live_addresses_with, live_names_with,
+    resolve_program, run_shell_with, run_with, set_labels_with,
 };
-pub use labels::LabelCache;
+pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
 pub use stream::{Attached, TermReader, TermSize, TermWriter};
 
@@ -111,6 +111,78 @@ pub fn program_path() -> PathBuf {
         std::env::var_os("PATH").as_deref(),
         std::env::consts::EXE_SUFFIX,
     )
+}
+
+/// 网页新开 shell 的 label（PLAN §4.26 WB1）：只有这一个，不带 `crew=1` / `crew.staff`，所以不是员工。
+pub const SHELL_LABEL: &str = "crew.shell";
+
+/// crew 自己读的环境变量（PLAN §4.26 WB1）。网页 shell 的包装命令在 exec 用户的 shell 之前把它们
+/// unset：hc core 的环境来自第一个拉起它的进程，可能就是 `crew serve`，这些变量不能带进人的 shell。
+/// 其它变量（PATH、密钥等）不碰，和 VS Code 的 `sanitizeProcessEnvironment` 一样只去掉自己的。
+/// `arch_tests::crew_env_literals_are_listed` 检查生产代码里出现的每个 `"CREW_…"` 都在这里。
+/// 放在 `hc` 而不是 `infra`：`"CREW_HC"` 这个字面量只许出现在 `src/hc/`（`only_hc_module_reads_crew_hc`）。
+pub const CREW_ENV_VARS: [&str; 7] = [
+    "CREW_BIN",
+    "CREW_CLAUDE",
+    "CREW_CODEX",
+    "CREW_HC",
+    "CREW_HOME",
+    "CREW_PI",
+    "CREW_STAFF",
+];
+
+/// 网页 shell 的程序：服务端写死的包装命令，不来自请求。先 unset [`CREW_ENV_VARS`]，再 exec
+/// core 环境里 `$SHELL` 指定的 shell（没有时 `/bin/sh`）。末项 `crew-shell` 是 `$0`。
+/// hc 记下的 argv 创建后不变，所以它同时是「这是网页起的 shell」的凭据（[`is_page_shell`]）。
+pub fn shell_command() -> Vec<String> {
+    vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        format!(
+            "unset {}; exec \"${{SHELL:-/bin/sh}}\"",
+            CREW_ENV_VARS.join(" ")
+        ),
+        "crew-shell".to_owned(),
+    ]
+}
+
+/// 网页起的 shell：本机、带 `crew.shell=1`、**并且** hc 记下的 argv 就是 [`shell_command`]。
+/// 只打了 label 的终端（例如事后给 Commander 的终端打上 `crew.shell=1`）不算：网页不列、不结束它
+/// （参考 VS Code 只结束自己 pty host 起的进程）。
+pub fn is_page_shell(info: &TerminalInfo) -> bool {
+    !is_remote_address(&info.address)
+        && info.label(SHELL_LABEL) == Some("1")
+        && info.argv == shell_command()
+}
+
+/// 网页新开 shell 的 `hc` 参数（PLAN §4.26 WB1）：`--` 之后是 [`shell_command`]；
+/// `--no-parent`：不挂在 `crew serve` 所在的终端下，不随它结束；label 只有 `crew.shell=1`。
+pub fn shell_args(name: &str, cwd: &Path) -> Vec<String> {
+    let mut args = vec![
+        "run".to_owned(),
+        "--bg".to_owned(),
+        "--json".to_owned(),
+        "--no-parent".to_owned(),
+        "--name".to_owned(),
+        name.to_owned(),
+        "--cwd".to_owned(),
+        cwd.to_string_lossy().into_owned(),
+        "--label".to_owned(),
+        format!("{SHELL_LABEL}=1"),
+        "--".to_owned(),
+    ];
+    args.extend(shell_command());
+    args
+}
+
+/// 按 [`shell_args`] 起一个 shell。是否允许、起在哪、叫什么由 `crate::shell` 决定。
+pub fn run_shell(name: &str, cwd: &Path) -> Result<RunResult> {
+    run_shell_with(&program(), name, cwd, &[])
+}
+
+/// 网页新开的 shell：`hc ls --json --label crew.shell=1`，去掉远端地址（那边是另一台机器的 crew）。
+pub fn list_shells() -> Result<Value> {
+    list_shells_with(&program(), &[])
 }
 
 /// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。

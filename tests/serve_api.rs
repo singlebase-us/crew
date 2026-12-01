@@ -333,14 +333,16 @@ fn instances_come_from_fake_hc() {
 
     let api = serve.get_json("/api/instances");
     let expected: Value = serde_json::from_str(reply).unwrap();
-    // 旧字段原样保留，只新增 tree（PLAN §4.8）。
+    // 旧字段原样保留，只新增 tree（PLAN §4.8）与 shells（PLAN §4.26 WB1，假 hc 默认没有 shell）。
     let mut rest = api.as_object().unwrap().clone();
     assert!(rest.remove("tree").is_some(), "缺少 tree 字段：{api}");
+    assert_eq!(rest.remove("shells"), Some(serde_json::json!([])), "{api}");
     assert_eq!(Value::Object(rest), expected);
     let log = std::fs::read(sb.hc_log()).expect("假 hc 有调用记录");
     assert_eq!(
         String::from_utf8_lossy(&log),
-        "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0"
+        "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0\
+         ls\0--json\0--label\0crew.shell=1\0__CALL__\0"
     );
 }
 

@@ -65,6 +65,43 @@ impl LabelCache {
     }
 }
 
+/// 网页 shell 的核对结果（PLAN §4.26 WB1）：地址 → argv 是不是 crew 的包装命令。argv 创建后不变，
+/// 所以查到一次就一直有效；地址从 `hc ls` 里消失时要 [`ShellCache::retain`] 掉，免得 hc 回收地址后
+/// 给了另一个终端。`hc get` 失败的不缓存，下次再问。
+#[derive(Debug, Default)]
+pub struct ShellCache {
+    map: HashMap<String, bool>,
+}
+
+impl ShellCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `address` 是不是网页起的 shell；没缓存时调 `fetch`（serve 传 [`super::get_terminal`]）。
+    pub fn verified(
+        &mut self,
+        address: &str,
+        fetch: impl FnOnce(&str) -> Result<TerminalInfo>,
+    ) -> bool {
+        if let Some(known) = self.map.get(address) {
+            return *known;
+        }
+        match fetch(address) {
+            Ok(info) => {
+                let yes = super::is_page_shell(&info);
+                self.map.insert(address.to_owned(), yes);
+                yes
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn retain(&mut self, live: impl Fn(&str) -> bool) {
+        self.map.retain(|address, _| live(address));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,5 +164,39 @@ mod tests {
         cache.retain(|address| address == "t5");
         assert_eq!(cache.len(), 1);
         assert!(cache.staff("t6").is_none());
+    }
+
+    fn shell_terminal(address: &str, argv: Vec<String>) -> TerminalInfo {
+        serde_json::from_value(
+            json!({ "address": address, "argv": argv, "labels": { "crew.shell": "1" } }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn shell_cache_asks_hc_once_per_address_and_forgets_gone_ones() {
+        let mut cache = ShellCache::new();
+        let mut asked = Vec::new();
+        let mut ask = |cache: &mut ShellCache, address: &str| {
+            cache.verified(address, |a| {
+                asked.push(a.to_owned());
+                let argv = if a == "t20" {
+                    crate::hc::shell_command()
+                } else {
+                    vec!["bash".to_owned()]
+                };
+                Ok(shell_terminal(a, argv))
+            })
+        };
+        assert!(ask(&mut cache, "t20"));
+        assert!(!ask(&mut cache, "t22"), "只打了 label 的终端");
+        assert!(ask(&mut cache, "t20"));
+        assert!(!ask(&mut cache, "t22"));
+        cache.retain(|a| a == "t22");
+        assert!(ask(&mut cache, "t20"), "t20 消失过，重新问");
+        assert_eq!(asked, ["t20", "t22", "t20"]);
+        // hc get 失败不缓存。
+        assert!(!cache.verified("t30", |_| Err(crate::error::Error::external("x", "y"))));
+        assert!(cache.verified("t30", |a| Ok(shell_terminal(a, crate::hc::shell_command()))));
     }
 }

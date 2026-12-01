@@ -668,6 +668,8 @@ fn hc_calls(sb: &Sandbox) -> Vec<Vec<String>> {
 
 const CREW_CALL: [&str; 4] = ["ls", "--json", "--label", "crew=1"];
 const ALL_CALL: [&str; 3] = ["ls", "--json", "--all"];
+/// 不是员工实例或组头时，再问一次网页新开的 shell（PLAN §4.26 WB1）。
+const SHELL_CALL: [&str; 4] = ["ls", "--json", "--label", "crew.shell=1"];
 
 #[test]
 fn kill_ends_a_staff_instance_with_hc_kill() {
@@ -711,8 +713,10 @@ fn kill_refuses_a_terminal_the_page_does_not_list() {
         hc_calls(&sb),
         [
             CREW_CALL.to_vec(),
+            SHELL_CALL.to_vec(),
             ALL_CALL.to_vec(),
             CREW_CALL.to_vec(),
+            SHELL_CALL.to_vec(),
             ALL_CALL.to_vec()
         ],
         "拒绝时不调 hc kill"
@@ -735,7 +739,10 @@ fn kill_unknown_address_is_404_with_hint() {
     let res = kill(&serve, "t404");
     res.assert_rejected(404);
     assert!(res.body.contains("t404"), "{}", res.body);
-    assert_eq!(hc_calls(&sb), [CREW_CALL.to_vec(), ALL_CALL.to_vec()]);
+    assert_eq!(
+        hc_calls(&sb),
+        [CREW_CALL.to_vec(), SHELL_CALL.to_vec(), ALL_CALL.to_vec()]
+    );
 }
 
 #[test]
