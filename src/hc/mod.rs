@@ -441,6 +441,17 @@ pub fn is_remote_address(address: &str) -> bool {
     address.contains('/')
 }
 
+/// 单测用：本平台网页 shell 的 argv（[`page_shell_argv`] 按编译目标的规则认；Windows 上用系统自带
+/// PowerShell 的路径）。
+#[cfg(test)]
+pub(crate) fn native_page_shell_argv() -> Vec<String> {
+    if cfg!(windows) {
+        powershell_command(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+    } else {
+        shell_command()
+    }
+}
+
 /// 单测里的假 hc：在 `<target>/examples/`，测试二进制在 `<target>/deps/`。
 /// 不用 `env!("CARGO_MANIFEST_DIR")`：测试二进制会被拷到原生 Windows 上运行（PLAN §4.11）。
 #[cfg(test)]
