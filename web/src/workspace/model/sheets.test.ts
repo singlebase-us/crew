@@ -230,14 +230,14 @@ test("restoring rebinds terminals by name and reports the ones that are gone", (
   ws = openAt(ws, term("t2", "bob-crew"), "right");
   ws = openAt(ws, term("t3", null), "down");
   const { ws: next, gone } = rebind(ws, [
-    { address: "t1", name: "alice-crew" },
-    { address: "t9", name: "bob-crew" },
+    { address: "t1", name: "alice-crew", shell: false },
+    { address: "t9", name: "bob-crew", shell: false },
   ]);
   assert.deepEqual(locate(next, "term:t9")?.leaf.content, term("t9", "bob-crew"));
   assert.equal(locate(next, "term:t2"), null);
   assert.deepEqual(gone, ["t3"]);
   // 同名的终端已经在别处开着：这一格关掉，不出现两份。
-  const dup = rebind(openAt(ws, term("t9", null), "right"), [{ address: "t9", name: "bob-crew" }]);
+  const dup = rebind(openAt(ws, term("t9", null), "right"), [{ address: "t9", name: "bob-crew", shell: false }]);
   assert.equal(contents(dup.ws).filter((c) => c.kind === "term" && c.address === "t9").length, 1);
 });
 
@@ -251,4 +251,19 @@ test("at most 12 sheets: a new one closes the least recently used", () => {
   assert.equal(next.sheets.length, MAX_SHEETS);
   assert.equal(locate(next, "term:t0"), null);
   assert.deepEqual(removedContents(ws, next), [term("t0")]);
+});
+
+test("a page-opened shell is matched by address only, never rebound by name", () => {
+  // hc 重启后新开的 shell 又叫 shell-1：恢复出来的那一格不能接到它上面（关闭即结束，会把它结束掉）。
+  let ws = replace(EMPTY_WORKSPACE, term("t5", "shell-1"));
+  ws = openAt(ws, term("t6", "shell-2"), "right");
+  const { ws: next, gone } = rebind(ws, [
+    { address: "t40", name: "shell-1", shell: true },
+    { address: "t6", name: "shell-2", shell: true },
+  ]);
+  assert.deepEqual(gone, ["t5"]);
+  assert.deepEqual(locate(next, "term:t5")?.leaf.content, term("t5", "shell-1"));
+  assert.equal(locate(next, "term:t40"), null);
+  // 地址还在的 shell 照常留着。
+  assert.deepEqual(locate(next, "term:t6")?.leaf.content, term("t6", "shell-2"));
 });

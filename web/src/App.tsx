@@ -292,8 +292,12 @@ export function App() {
     rebound.current = true;
     if (instances === null) return;
     const live = [
-      ...instances.terminals.map((entry) => ({ address: entry.address, name: entry.name ?? null })),
-      ...instances.tree.flatMap((group) => (group.parent === null ? [] : [{ address: group.parent.address, name: group.parent.name }])),
+      ...instances.terminals.map((entry) => ({ address: entry.address, name: entry.name ?? null, shell: false })),
+      ...instances.tree.flatMap((group) =>
+        group.parent === null ? [] : [{ address: group.parent.address, name: group.parent.name, shell: false }],
+      ),
+      // 网页 shell 只按地址接回：它们也进在线列表（地址还在就不动），但标成 shell、不参与按名接回（评审 R1）。
+      ...(instances.shells ?? []).map((entry) => ({ address: entry.address, name: entry.name ?? null, shell: true })),
     ];
     setGoneAddresses(new Set(workspace.rebind(live)));
   }, [instances, instancesError, workspace.restored]);

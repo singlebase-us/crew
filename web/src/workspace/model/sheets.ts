@@ -222,16 +222,21 @@ export function dropInactivePages(ws: Workspace): Workspace {
   return next;
 }
 
-/** 在线的终端（`/api/instances` 里的实例、组头上级）：恢复布局时按它接回。 */
+/** 在线的终端（`/api/instances` 里的实例、组头上级、网页新开的 shell）：恢复布局时按它接回。 */
 export interface LiveTerminal {
   address: string;
   name: string | null;
+  /** 网页新开的 shell（`/api/instances` 的 `shells`）：它的名字 `shell-<n>` 会被重复使用，不按名接回。 */
+  shell: boolean;
 }
 
 /**
  * 恢复布局之后对一遍在线终端（§4.26「布局持久化」）：地址还在的不动；地址不在了、但有同名的在线终端
  * （`crew revive` 用原实例名接回）就换成新地址；同名终端已经在别的面板里开着时，这一格关掉（内容唯一）。
  * 都对不上的地址交给调用方显示「这个终端已经不在了」，不去握手。
+ *
+ * 网页 shell 只按地址、不按名接回（架构评审 R1）：`shell-<n>` 取最小的空号，hc 重启后新开的 shell 又叫
+ * `shell-1`；接到它上面，用户一关格子（shell 格关闭即结束）就把别人的 shell 结束了。
  */
 export function rebind(ws: Workspace, live: readonly LiveTerminal[]): { ws: Workspace; gone: string[] } {
   const addresses = new Set(live.map((entry) => entry.address));
@@ -239,7 +244,7 @@ export function rebind(ws: Workspace, live: readonly LiveTerminal[]): { ws: Work
   const gone: string[] = [];
   for (const content of contents(ws)) {
     if (content.kind !== "term" || addresses.has(content.address)) continue;
-    const match = content.name === null ? undefined : live.find((entry) => entry.name === content.name);
+    const match = content.name === null ? undefined : live.find((entry) => entry.name === content.name && !entry.shell);
     const at = locate(next, contentKey(content));
     if (at === null) continue;
     if (match === undefined) {

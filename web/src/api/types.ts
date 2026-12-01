@@ -243,6 +243,11 @@ export interface InstanceGroup {
 export interface Instances {
   terminals: HcTerminal[];
   tree: InstanceGroup[];
+  /**
+   * 网页新开的 shell（`hc ls --label crew.shell=1`，PLAN §4.26 WB1）；读不到时为 `null`，WB1 之前的 serve
+   * 没有这个键。
+   */
+  shells?: HcTerminal[] | null;
 }
 
 // ---- 终端查看（PLAN §4.23）----
