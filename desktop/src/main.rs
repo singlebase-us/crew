@@ -468,6 +468,15 @@ fn open_crew_window(
     let script = page::script(location, &url);
     let (handle, origin) = (app.clone(), url.clone());
     let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::External(url))
+        // Tauri installs its own drag-and-drop handler on every webview by
+        // default, to report dropped files as `DragDropEvent`s. That handler
+        // replaces WebView2's on Windows and connects GTK's on Linux, and it
+        // swallows the page's own HTML5 drag and drop: the workspace lets you
+        // drag a sidebar row or a tab with the mouse, and without this the
+        // drag never starts (user report 2026-12-01, tab drags dead in the
+        // desktop app). No `DragDropEvent` is handled anywhere in this shell,
+        // so nothing is lost.
+        .disable_drag_drop_handler()
         .initialization_script(script)
         .on_navigation(move |target| match page::navigation(target, &origin) {
             page::Navigation::Stay => true,
@@ -913,5 +922,27 @@ mod tests {
         // Capabilities can also be inlined in tauri.conf.json; there must be none.
         let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert!(conf["app"]["security"].get("capabilities").is_none());
+    }
+
+    /// The workspace drags rows, tabs and panes with the page's own HTML5 drag
+    /// and drop (PLAN §4.26 WK5). Tauri installs a drag-and-drop handler on
+    /// every webview by default and that handler swallows the page's drags —
+    /// on Windows it replaces WebView2's, on Linux it connects GTK's (user
+    /// report 2026-12-01: tab drags dead in the desktop app, fine in a
+    /// browser). The crew window is built in code, so `tauri.conf.json` cannot
+    /// turn it off for it; this guards the builder call.
+    #[test]
+    fn the_crew_window_leaves_html5_drag_and_drop_to_the_page() {
+        let source = include_str!("main.rs");
+        let start = source
+            .find("fn open_crew_window")
+            .expect("the crew window builder moved; update this test");
+        let rest = &source[start..];
+        let end = rest[1..].find("\nfn ").map_or(rest.len(), |at| at + 1);
+        let builder = &rest[..end];
+        assert!(
+            builder.contains(".disable_drag_drop_handler()"),
+            "the crew window must disable Tauri's drag-and-drop handler, or the workspace cannot drag anything"
+        );
     }
 }
