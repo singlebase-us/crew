@@ -224,6 +224,91 @@ fn stream_attaches_at_the_panel_size_without_observe_and_closes_the_channel() {
     );
 }
 
+#[test]
+fn stream_of_a_finished_terminal_closes_with_4000_and_the_exit_code() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ exit 3\r\n");
+    sb.set_env("FAKE_HC_CLOSE", "1");
+    sb.set_env(
+        "FAKE_HC_GET_REPLY",
+        r#"{"address":"t1","state":"finished","exit_code":3}"#,
+    );
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1, "第一帧是尺寸");
+    let (opcode, screen) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(screen, b"$ exit 3\r\n");
+    let (code, reason) = ws.read_close_frame();
+    assert_eq!(
+        (code, reason.as_str()),
+        (4000, r#"{"exit_code":3}"#),
+        "终端结束要把退出码带给前端（PLAN §4.26 V2-be）"
+    );
+    // 被信号杀掉时 hc 记的退出码是 null：关闭码一样是 4000，reason 里的值是 null。
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ killed\r\n");
+    sb.set_env("FAKE_HC_CLOSE", "1");
+    sb.set_env(
+        "FAKE_HC_GET_REPLY",
+        r#"{"address":"t1","state":"finished","exit_code":null}"#,
+    );
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    let (code, reason) = ws.read_close_frame();
+    assert_eq!((code, reason.as_str()), (4000, r#"{"exit_code":null}"#));
+}
+
+#[test]
+fn stream_closed_by_the_client_still_closes_with_1000() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
+    // 终端其实是结束状态，但关页面的是客户端自己：不该冒充「终端结束」的 4000。
+    sb.set_env(
+        "FAKE_HC_GET_REPLY",
+        r#"{"address":"t1","state":"finished","exit_code":3}"#,
+    );
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    let (opcode, screen) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(screen, b"$ hello\r\n");
+    ws.send(0x8, &1000_u16.to_be_bytes());
+    let (code, reason) = ws.read_close_frame();
+    assert_eq!((code, reason.as_str()), (1000, ""));
+}
+
+#[test]
+fn stream_of_a_terminal_hc_detached_but_still_running_closes_with_1000() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
+    // `hc connect` 自己死了（EOF），没有 CLOSE 帧：终端可能还开着，不能报 4000。
+    sb.set_env("FAKE_HC_EOF_AFTER_SCREEN", "1");
+    sb.set_env("FAKE_HC_GET_REPLY", r#"{"address":"t1","state":"live"}"#);
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    let (opcode, screen) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(screen, b"$ hello\r\n");
+    let (code, reason) = ws.read_close_frame();
+    assert_eq!((code, reason.as_str()), (1000, ""));
+    // 没有 CLOSE 帧就不该问 hc 要退出码：`live` 的终端根本没有退出码。
+    assert!(
+        !hc_calls(&sb).iter().any(|call| call[0] == "get"),
+        "EOF 不该触发 hc get：{:?}",
+        hc_calls(&sb)
+    );
+}
+
 /// 握手、读第一帧、关页面，返回 hc 收到的 `terminal.attach` 请求的 `params`。
 fn attach_params(sb: &Sandbox, path: &str) -> serde_json::Value {
     let serve = Serve::start(sb);
@@ -547,6 +632,20 @@ impl Ws {
                 return (opcode, payload);
             }
             self.send(0xA, &payload);
+        }
+    }
+
+    /// 读到服务端的关闭帧：返回关闭码与 reason 文本（RFC 6455 §5.5.1）。
+    fn read_close_frame(&mut self) -> (u16, String) {
+        loop {
+            let (opcode, payload) = self.read_frame();
+            if opcode != 0x8 {
+                continue;
+            }
+            assert!(payload.len() >= 2, "关闭帧至少带两字节关闭码");
+            let code = u16::from_be_bytes([payload[0], payload[1]]);
+            let reason = String::from_utf8(payload[2..].to_vec()).expect("reason 是 UTF-8");
+            return (code, reason);
         }
     }
 

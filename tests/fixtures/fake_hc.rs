@@ -110,6 +110,9 @@ fn main() {
                 .map(|r| r.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "{\"terminals\":[]}".to_owned())
         }
+        Some("get") if non_empty("FAKE_HC_GET_REPLY").is_some() => non_empty("FAKE_HC_GET_REPLY")
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap(),
         Some("get") => {
             let addr = args.get(1).map(String::as_str).unwrap_or("");
             let file = non_empty("FAKE_HC_GET_DIR")
@@ -244,7 +247,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 if req["method"].as_str() != Some("terminal.attach") {
                     let reply =
                         serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "result": {}});
-                    write_frame(out, 0, reply.to_string().as_bytes());
+                    write_frame(out, 0, KIND_DATA, reply.to_string().as_bytes());
                     continue;
                 }
                 if let Some(error) = non_empty("FAKE_HC_ATTACH_ERROR") {
@@ -252,7 +255,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                         .expect("FAKE_HC_ATTACH_ERROR 是 JSON");
                     let reply =
                         serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "error": error});
-                    write_frame(out, 0, reply.to_string().as_bytes());
+                    write_frame(out, 0, KIND_DATA, reply.to_string().as_bytes());
                     continue;
                 }
                 // 非 observe 的 viewer 拿到的是它要的尺寸；observe 只能看终端自己的尺寸。
@@ -267,9 +270,18 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                     "id": req["id"],
                     "result": { "channel": CHANNEL, "terminal": { "cols": cols, "rows": rows } },
                 });
-                write_frame(out, 0, reply.to_string().as_bytes());
+                write_frame(out, 0, KIND_DATA, reply.to_string().as_bytes());
                 if let Some(screen) = non_empty("FAKE_HC_SCREEN") {
-                    write_frame(out, CHANNEL, screen.to_string_lossy().as_bytes());
+                    write_frame(out, CHANNEL, KIND_DATA, screen.to_string_lossy().as_bytes());
+                }
+                // 终端结束：真实 hc 在通道上发 CLOSE 帧（PLAN §4.26 V2-be）。
+                if non_empty("FAKE_HC_CLOSE").is_some() {
+                    write_frame(out, CHANNEL, KIND_CLOSE, b"");
+                    let _ = out.flush();
+                }
+                // 只死掉 `hc connect`、不发 CLOSE 帧：用来区分「终端结束」与「连接断了」。
+                if non_empty("FAKE_HC_EOF_AFTER_SCREEN").is_some() {
+                    return;
                 }
             }
             (CHANNEL, KIND_CREDIT) => {
@@ -277,7 +289,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
                 if let Some(next) = queued.take() {
-                    write_frame(out, CHANNEL, &next);
+                    write_frame(out, CHANNEL, KIND_DATA, &next);
                 }
             }
             (CHANNEL, KIND_RESIZE) => {
@@ -290,7 +302,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 let note = format!("resize {hex}");
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
-                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+                write_frame(out, CHANNEL, KIND_DATA, format!("{note}\r\n").as_bytes());
             }
             (CHANNEL, KIND_DATA) if payload == b"fake-hc:exit" => std::process::exit(0),
             (CHANNEL, KIND_DATA) => {
@@ -299,7 +311,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 let note = format!("input {hex}");
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
-                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+                write_frame(out, CHANNEL, KIND_DATA, format!("{note}\r\n").as_bytes());
             }
             (CHANNEL, KIND_CLOSE) => {
                 record.extend_from_slice(b"close\0");
@@ -322,9 +334,9 @@ fn read_frame(input: &mut impl Read) -> Option<(u32, u8, Vec<u8>)> {
     Some((channel, kind, payload))
 }
 
-fn write_frame(out: &mut impl Write, channel: u32, payload: &[u8]) {
+fn write_frame(out: &mut impl Write, channel: u32, kind: u8, payload: &[u8]) {
     out.write_all(&channel.to_le_bytes())
-        .and_then(|()| out.write_all(&[0]))
+        .and_then(|()| out.write_all(&[kind]))
         .and_then(|()| out.write_all(&(payload.len() as u32).to_le_bytes()))
         .and_then(|()| out.write_all(payload))
         .and_then(|()| out.flush())

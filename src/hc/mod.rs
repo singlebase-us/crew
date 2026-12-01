@@ -26,7 +26,7 @@ use invoke::{
 };
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
-pub use stream::{Attached, TermReader, TermSize, TermWriter};
+pub use stream::{Attached, Payload, TermReader, TermSize, TermWriter};
 
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName};
@@ -352,6 +352,12 @@ pub struct TerminalInfo {
     /// 前台进程（`hc get` 才有，`hc ls` 没有）；终端结束后是 `null`。
     #[serde(default)]
     pub foreground: Option<Foreground>,
+    /// `live` / `finished`，`hc get` 才有（PLAN §4.26 V2-be 用它判断终端是不是真的结束了）。
+    #[serde(default)]
+    pub state: Option<String>,
+    /// 结束时的退出码；没结束、或被信号杀掉时是 `null`。
+    #[serde(default)]
+    pub exit_code: Option<i64>,
 }
 
 /// `hc get` 的 `foreground`：前台进程组的组长（unix；原生 Windows 上是 shell 的直接子进程）。

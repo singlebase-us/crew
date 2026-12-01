@@ -378,7 +378,8 @@ fn start_pump(peer: &Peer, log: &Path, timeout: Duration) -> thread::JoinHandle<
     )
     .unwrap();
     let socket = Box::new(peer.clone());
-    thread::spawn(move || pump(socket, attached, timeout))
+    // 单测不发 CLOSE 帧，也就问不到退出码：`lookup` 只被 CLOSE 帧路径调用。
+    thread::spawn(move || pump(socket, attached, "t1", timeout, |_| None))
 }
 
 #[test]
