@@ -274,7 +274,7 @@ fn prompt_lists_stale_entries() {
     let chars = entry_for(&sb, None)["chars"].as_u64().unwrap();
     assert_eq!(out.stdout, format!("boss  (no project)  {chars} chars\n"));
 
-    let profile_md = sb.crew_home().join("staff/boss/PROFILE.md");
+    let profile_md = sb.crew_home().join("staff").join("boss").join("PROFILE.md");
     write_file(&profile_md, "# boss\n\nruns the whole team\n");
     let out = sb.run(&["prompt"]);
     out.assert_code(0);

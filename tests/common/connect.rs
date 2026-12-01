@@ -7,10 +7,20 @@
 
 use serde_json::{Value, json};
 
-/// labels 在 `hc run` 里的顺序（`run::plan` 的顺序）。
-const LABELS: [&str; 3] = ["crew", "crew.staff", "crew.project"];
-/// env 包装里变量的顺序；`PI_PROGRAM_STATUS` 只有 pi 有。
-const ENV: [&str; 4] = ["PATH", "CREW_HOME", "CREW_STAFF", "PI_PROGRAM_STATUS"];
+/// labels 在 `hc run` 里的顺序（`run::plan` 的顺序）；`crew.session` 只在员工有会话 id 时出现。
+const LABELS: [&str; 4] = ["crew", "crew.staff", "crew.project", "crew.session"];
+/// env 包装里变量的顺序（`pi::launch` 的顺序）；后两个只在部分员工上出现。
+const ENV: [&str; 5] = [
+    "PATH",
+    "CREW_HOME",
+    "CREW_STAFF",
+    "PI_PROGRAM_STATUS",
+    "CREW_BIN",
+];
+
+/// 只在部分员工上出现的变量：pi 有 `PI_PROGRAM_STATUS`，role = commander 的 pi 还有 `CREW_BIN`。
+/// 其余三个每次都必须有。
+const OPTIONAL_ENV: [&str; 2] = ["PI_PROGRAM_STATUS", "CREW_BIN"];
 
 fn text(v: &Value, what: &str) -> String {
     v.as_str()
@@ -42,12 +52,21 @@ pub fn run_argv(params: &Value) -> Vec<String> {
     argv.push(text(&params["cwd"], "cwd"));
 
     let labels = &params["labels"];
-    let mut sorted = LABELS.map(str::to_owned).to_vec();
+    let label_keys = keys(labels, "labels");
+    let present = |key: &str| label_keys.iter().any(|k| k == key);
+    let mut sorted: Vec<String> = LABELS
+        .iter()
+        .filter(|k| **k != "crew.session" || present(k))
+        .map(|k| (*k).to_owned())
+        .collect();
     sorted.sort();
-    assert_eq!(keys(labels, "labels"), sorted, "labels：{labels}");
-    for key in LABELS {
+    assert_eq!(label_keys, sorted, "labels：{labels}");
+    for key in LABELS
+        .iter()
+        .filter(|k| **k != "crew.session" || present(k))
+    {
         argv.push("--label".to_owned());
-        argv.push(format!("{key}={}", text(&labels[key], key)));
+        argv.push(format!("{key}={}", text(&labels[*key], key)));
     }
 
     argv.push("--".to_owned());
@@ -56,7 +75,7 @@ pub fn run_argv(params: &Value) -> Vec<String> {
     let env_keys = keys(env, "env");
     let mut expected: Vec<String> = ENV
         .iter()
-        .filter(|k| **k != "PI_PROGRAM_STATUS" || env_keys.iter().any(|e| e == *k))
+        .filter(|k| !OPTIONAL_ENV.contains(k) || env_keys.iter().any(|e| e == *k))
         .map(|k| (*k).to_owned())
         .collect();
     expected.sort();

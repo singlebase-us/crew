@@ -663,6 +663,8 @@ fn update_project_moves_entry_without_readd() {
     let f = Fixture::new();
     let human = Actor::Human;
     let added = f.add_with_title(&human, "标题", "正文").unwrap();
+    // 记忆的 `project` 必须是绝对路径：unix 写法在原生 Windows 上没有盘符。
+    let project = crate::testutil::native_str("/tmp/v2-mem-write-project");
 
     update_if(
         &f.home,
@@ -670,13 +672,13 @@ fn update_project_moves_entry_without_readd() {
         &human,
         &added.id,
         Edit {
-            project: Some("/tmp/v2-mem-write-project".to_owned()),
+            project: Some(project.clone()),
             ..Edit::default()
         },
     )
     .unwrap();
     let entry = f.memory().get(&added.id).unwrap().clone();
-    assert_eq!(entry.project.as_deref(), Some("/tmp/v2-mem-write-project"));
+    assert_eq!(entry.project.as_deref(), Some(project.as_str()));
     assert_eq!(entry.text, "正文");
     assert_eq!(f.memory().entries.len(), 1, "没有重新 add，id 和条数都不变");
 

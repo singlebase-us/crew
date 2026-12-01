@@ -70,9 +70,11 @@ fn graph_model_from_profile_regardless_of_project_scope() {
     let inst = instances::with_tree(crew, None);
     let mut cache = LabelCache::new();
     fill(&mut cache, &inst, &[("t1", "fe")]);
-    let profiles = [profile(
-        "name = \"fe\"\ntitle = \"前端\"\nagent = \"claude\"\nmodel = \"claude-opus-5-5\"\nscope = \"project\"\nprojects = [\"/somewhere/else\"]\n",
-    )];
+    // 项目列表用当前平台能认的绝对路径：没有盘符的 `/somewhere/else` 在原生 Windows 上不是绝对路径。
+    let profiles = [profile(&format!(
+        "name = \"fe\"\ntitle = \"前端\"\nagent = \"claude\"\nmodel = \"claude-opus-5-5\"\nscope = \"project\"\nprojects = [{}]\n",
+        crate::testutil::toml_str(&crate::testutil::native_str("/somewhere/else"))
+    ))];
     let g = graph(&inst, None, &mut cache, &profiles);
     assert_eq!(g["nodes"][0]["model"], "claude-opus-5-5");
     assert_eq!(g["nodes"][0]["title"], "前端");

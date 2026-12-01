@@ -798,7 +798,8 @@ fn lint_warns_when_commander_prompt_is_stale() {
     out.assert_code(0);
     assert!(!out.stderr.contains("stale"), "{}", out.stderr);
 
-    let profile_md = sb.write_crew_file("staff/boss/PROFILE.md", "# boss\n");
+    let boss = sb.crew_home().join("staff").join("boss");
+    let profile_md = sb.write_crew_file(boss.join("PROFILE.md"), "# boss\n");
     let out = sb.run(&["lint"]);
     out.assert_code(0);
     assert_eq!(out.stdout, "lint ok\n");

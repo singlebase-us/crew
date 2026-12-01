@@ -1172,7 +1172,10 @@ fn run_passes_resume_short_flag_to_a_commander() {
     let mut want = agent_argv(&sb);
     sb.run(&["run", "fe-dev", "-r"]).assert_code(0);
     want.push("-r".to_owned());
-    assert_eq!(agent_argv(&sb), want);
+    assert_eq!(
+        without_prompt_stamp(&agent_argv(&sb)),
+        without_prompt_stamp(&want)
+    );
     assert_eq!(
         want.first().map(String::as_str),
         Some("--append-system-prompt")
@@ -1191,7 +1194,10 @@ fn run_passes_reserved_looking_args_to_claude() {
     args.extend(extra);
     sb.run(&args).assert_code(0);
     want.extend(extra.map(String::from));
-    assert_eq!(agent_argv(&sb), want);
+    assert_eq!(
+        without_prompt_stamp(&agent_argv(&sb)),
+        without_prompt_stamp(&want)
+    );
     assert!(want.contains(&"--mcp-config".to_owned()), "{want:?}");
 }
 
@@ -1235,8 +1241,15 @@ fn run_and_dispatch_help() {
     let sb = Sandbox::new();
     let out = sb.run(&["run", "--help"]);
     out.assert_code(0);
+    // clap 用 argv[0] 的文件名：原生 Windows 上是 `crew.exe`。
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_crew"))
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert!(
-        out.stdout.contains("Usage: crew run <STAFF> [ARGS]..."),
+        out.stdout
+            .contains(&format!("Usage: {exe} run <STAFF> [ARGS]...")),
         "{}",
         out.stdout
     );
@@ -1564,7 +1577,11 @@ fn windows_pi_prompt_file_matches_system_prompt() {
     let sb = sandbox("pi");
     let out = crew(&sb, &[]);
     out.assert_code(0);
-    assert!(!out.stderr.contains("临时目录"), "{}", out.stderr);
+    assert!(
+        !out.stderr.contains("is not under the user profile"),
+        "{}",
+        out.stderr
+    );
     let calls = hc_calls(&sb);
     // expected_pi 经 prompt_arg 逐字节核对文件内容。
     let id = session_of(&calls[1]);
@@ -1611,7 +1628,8 @@ fn windows_secret_in_prompt_refused_no_file_no_hc_call() {
     );
     let out = crew(&sb, &[]);
     out.assert_refused_with_hint();
-    assert!(out.stderr.contains("档案"), "{}", out.stderr);
+    // 用户可见文案是英文（DESIGN 第 21 条）；命中时只报段名和模式名。
+    assert!(out.stderr.contains("the profile section"), "{}", out.stderr);
     assert!(out.stderr.contains("GitHub token"), "{}", out.stderr);
     assert!(out.stderr.contains("crew lint"), "{}", out.stderr);
     assert!(!out.stderr.contains(&token), "不回显原文：{}", out.stderr);
@@ -1709,7 +1727,7 @@ fn windows_temp_outside_profile_warns_and_starts() {
     out.assert_code(0);
     assert!(
         out.stderr.contains(&format!(
-            "crew: 临时目录 {} 不在用户目录下，系统提示文件可能被其他用户读到",
+            "crew: the temp directory {} is not under the user profile, so other users may be able to read the system prompt file",
             outside.display()
         )),
         "{}",
@@ -1717,11 +1735,26 @@ fn windows_temp_outside_profile_warns_and_starts() {
     );
     assert!(
         out.stderr
-            .contains("hint: 把 TEMP、TMP 设回 %USERPROFILE%\\AppData\\Local\\Temp"),
+            .contains("hint: point TEMP and TMP back at %USERPROFILE%\\AppData\\Local\\Temp"),
         "{}",
         out.stderr
     );
     assert_eq!(std::fs::read_dir(outside.join("crew")).unwrap().count(), 1);
+}
+
+/// 原生 Windows 上前台启动把系统提示写成文件，文件名带 pid 和毫秒，两次运行必然不同：
+/// 比较两次运行的 argv 时把这块换成占位符。Linux 上提示本身在 argv 里，原样比较。
+fn without_prompt_stamp(argv: &[String]) -> Vec<String> {
+    let mut argv = argv.to_vec();
+    if cfg!(windows)
+        && let Some(at) = argv
+            .iter()
+            .position(|a| a == "--append-system-prompt" || a == "--append-system-prompt-file")
+        && let Some(arg) = argv.get_mut(at + 1)
+    {
+        *arg = "<prompt-file>".to_owned();
+    }
+    argv
 }
 
 /// 原生 Windows：前台 agent 退出后 crew 删掉提示文件，并透传退出码（PLAN §4.11 第 1 项）。
@@ -1734,13 +1767,19 @@ fn windows_foreground_deletes_prompt_file_after_exit() {
     out.assert_code(7);
     let argv = agent_argv(&sb);
     assert_eq!(argv, expected_interactive_pi(&sb)[6..]);
-    let path = PathBuf::from(argv.last().unwrap());
+    // pi 的 argv 最后是 `-e <pi 扩展>`，提示文件是 `--append-system-prompt` 后面那个。
+    let at = argv
+        .iter()
+        .position(|a| a == "--append-system-prompt" || a == "--append-system-prompt-file")
+        .expect("前台启动带提示文件参数");
+    let path = PathBuf::from(&argv[at + 1]);
     assert!(
         path.file_name()
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with("fg-fe-dev-repo-")
+            .starts_with("fg-fe-dev-repo-"),
+        "{path:?}"
     );
     assert!(!path.exists(), "agent 退出后提示文件应被删掉");
     assert!(prompt_files(&sb).is_empty());
@@ -1959,17 +1998,20 @@ fn codex_over_budget_refused_on_windows_no_hc_call() {
         out.assert_refused_with_hint();
         assert!(
             out.stderr
-                .contains("员工 fe-dev 在原生 Windows 上的启动命令行有 "),
+                .contains("launch command line for staff fe-dev is "),
             "{extra:?}\n{}",
             out.stderr
         );
         assert!(
-            out.stderr.contains("超过预算 30000（系统提示 "),
+            out.stderr.contains(
+                "UTF-16 units on native Windows, over the budget of 30000 (system prompt "
+            ),
             "{}",
             out.stderr
         );
         assert!(
-            out.stderr.contains("hint: 在 WSL2 里运行这名员工"),
+            out.stderr
+                .contains("hint: run this staff member under WSL2"),
             "{}",
             out.stderr
         );
