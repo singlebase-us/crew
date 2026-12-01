@@ -22,7 +22,9 @@
 // 保证的顺序；顺序不对时结果仍然正确，只是多建一个 xterm（评审 A7）。格子的登记见 `slots.ts`：会话
 // 搬到别的格子后，旧格子不会再把它的 xterm 交给别人（评审 A3）。
 //
-// 断开后的处理见 `sessionState.ts`。
+// 断开后的处理见 `sessionState.ts`。终端结束了（关闭码 4000，或握手被拒而画面读得到）时会话不再重连，
+// 通知 `onEnded` 的订阅者（`panes/term.tsx`），由工作区移除格子（§4.26 交互模型 v2 X1）；这里不留最后
+// 画面、不盖提示。
 
 import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
@@ -36,7 +38,17 @@ import { openableUrl, opensLink } from "../links";
 import { patchStyleNonce } from "../noncePatch";
 import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
 import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
-import { afterDrop, INITIAL_STATE, NO_RETRIES, type Probe, type RetryCount, type SessionState } from "./sessionState";
+import {
+  afterDrop,
+  exitOf,
+  INITIAL_STATE,
+  NO_RETRIES,
+  type Notice,
+  noticeDelayMs,
+  type Probe,
+  type RetryCount,
+  type SessionState,
+} from "./sessionState";
 import { HandshakeGate } from "./gate";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
 import "@xterm/xterm/css/xterm.css";
@@ -290,6 +302,11 @@ class Session {
   private frame = 0;
   private visible = true;
   private wantFocus = false;
+  /** 这一轮第一次断开的时刻（`performance.now()`）；连着时为 `null`。「正在重新连接」从这里算满 1 秒才显示。 */
+  private droppedAt: number | null = null;
+  private noticeTimer: number | undefined;
+  /** 终端已经结束（X1）：不再连，等工作区移除格子后 `release`。 */
+  private ended = false;
   released = false;
 
   constructor(
@@ -333,6 +350,7 @@ class Session {
     this.visible = visible;
     if (!visible) {
       this.drop();
+      this.calm();
       this.engine?.dropGl();
       this.patch({ phase: "idle", notice: null });
       return;
@@ -355,8 +373,9 @@ class Session {
   }
 
   reconnect(): void {
-    if (this.released) return;
+    if (this.released || this.ended) return;
     this.drop();
+    this.calm();
     this.retry = NO_RETRIES;
     this.patch({ phase: "connecting", notice: null });
     this.refitSoon(false);
@@ -366,6 +385,7 @@ class Session {
     if (this.released) return;
     this.released = true;
     this.drop();
+    this.calm();
     this.unmount();
     this.listeners.clear();
     const engine = this.engine;
@@ -465,7 +485,7 @@ class Session {
 
   /** 量挂载点 → 本地排版 → 告诉服务端（还没连上就带着这个尺寸去连）。 */
   private refit(again: boolean): void {
-    if (this.released || this.engine === null || this.host === null || !this.visible) return;
+    if (this.released || this.ended || this.engine === null || this.host === null || !this.visible) return;
     const size = clampSize(this.engine.fit.proposeDimensions());
     // 挂载点还没排版（隐藏、宽高为 0）时量不出数，等 ResizeObserver 再叫。
     if (size === null) return;
@@ -486,6 +506,36 @@ class Session {
     conn.socket.close();
     conn.batcher.dispose();
     this.conn = null;
+  }
+
+  /** 不再等着显示「正在重新连接」：连上了、停放、结束、手动重连。 */
+  private calm(): void {
+    window.clearTimeout(this.noticeTimer);
+    this.droppedAt = null;
+  }
+
+  /** 显示一条提示；自动重连中的「实时画面断开了」等断开满 1 秒再显示（X5），这期间连上了就不显示。 */
+  private show(notice: Notice): void {
+    window.clearTimeout(this.noticeTimer);
+    const since = this.droppedAt === null ? Number.POSITIVE_INFINITY : performance.now() - this.droppedAt;
+    const wait = noticeDelayMs(notice, since);
+    if (wait === 0) {
+      this.patch({ notice });
+      return;
+    }
+    this.noticeTimer = window.setTimeout(() => {
+      if (!this.released && !this.ended && this.state.phase !== "live") this.patch({ notice });
+    }, wait);
+  }
+
+  /** 终端结束了：断开、不再重连，告诉订阅者（工作区移除格子，非零退出码时弹提示）。 */
+  private end(exitCode: number | null): void {
+    if (this.released || this.ended) return;
+    this.ended = true;
+    this.drop();
+    this.calm();
+    this.patch({ phase: "idle", notice: null });
+    this.service.ended(this, exitCode);
   }
 
   /** 清掉上一个终端留下的画面（还没清过时）。 */
@@ -526,7 +576,8 @@ class Session {
       if (conn.done) return;
       conn.opened = performance.now();
       this.retry = { ...this.retry, offline: 0 };
-      // 恢复了：提示自动消失。
+      // 恢复了：提示自动消失，还没显示的也不显示了。
+      this.calm();
       this.patch({ phase: "live", notice: null });
       // 终端里一直没有输出时，不能一直挂着上一个终端的画面。
       conn.blank = window.setTimeout(() => this.clearStale(conn), STALE_PICTURE_MS);
@@ -544,9 +595,16 @@ class Session {
       }
       conn.batcher.push(new Uint8Array(event.data));
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       this.service.handshakeDone(this);
       if (conn.done) return;
+      // 服务端已经知道终端结束了（4000）：不用再读画面、重连一次才知道。
+      const exit = exitOf(event.code, event.reason);
+      if (exit !== null) {
+        this.end(exit.exitCode);
+        return;
+      }
+      this.droppedAt ??= performance.now();
       this.patch({ phase: "idle" });
       conn.batcher.flush();
       window.clearTimeout(conn.blank);
@@ -561,6 +619,11 @@ class Session {
     const decide = (probe: Probe, screen: string | null) => {
       if (conn.done) return;
       const next = afterDrop(lived, probe, this.retry);
+      // 握手被拒、画面读得到：终端结束了，退出码不知道（不弹提示）。
+      if (next.ended) {
+        this.end(null);
+        return;
+      }
       this.retry = next.retry;
       const terminal = this.engine?.terminal;
       if (next.snapshot && screen !== null && terminal !== undefined) {
@@ -571,7 +634,7 @@ class Session {
           terminal.write(screen.replace(/\r?\n/g, "\r\n"));
         });
       }
-      this.patch({ notice: next.notice });
+      this.show(next.notice);
       if (next.reconnectMs === null) return;
       window.clearTimeout(this.retryTimer);
       this.retryTimer = window.setTimeout(() => {
@@ -601,6 +664,8 @@ export class TermSessions {
     { set: (callback, ms) => window.setTimeout(callback, ms), clear: (handle) => window.clearTimeout(handle) },
   );
   private watching = false;
+  /** 地址 → 「这个终端结束了」的订阅者（`onEnded`）。 */
+  private readonly endListeners = new Map<string, Set<(exitCode: number | null) => void>>();
 
   /**
    * 打开（或拿到已开着的）某个地址的会话。同一个地址在网页里只开一次（PLAN §4.26「内容唯一」）。
@@ -630,6 +695,30 @@ export class TermSessions {
   /** 结束某个地址的会话：关 WS，xterm 没被接手就销毁（工作区在内容离开模型时调，经 `PaneKind.dispose`）。 */
   release(address: string): void {
     this.sessions.get(address)?.release();
+  }
+
+  /**
+   * 订阅某个地址的终端结束（X1：程序自己退出、别处 `hc kill`）。`exitCode` 来自关闭码 4000 的 reason，
+   * 不知道时为 `null`。返回退订函数。会话被工作区 `release` 之后不再通知（那是关闭，不是退出）。
+   */
+  onEnded(address: string, listener: (exitCode: number | null) => void): () => void {
+    let listeners = this.endListeners.get(address);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.endListeners.set(address, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.endListeners.get(address);
+      current?.delete(listener);
+      if (current?.size === 0) this.endListeners.delete(address);
+    };
+  }
+
+  /** 会话发现终端结束了。 */
+  ended(session: Session, exitCode: number | null): void {
+    if (this.sessions.get(session.address) !== session) return;
+    for (const listener of [...(this.endListeners.get(session.address) ?? [])]) listener(exitCode);
   }
 
   /** 终端设置或配色变了：套到所有开着的终端上，重新量行列。 */

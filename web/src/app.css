@@ -529,7 +529,7 @@ button.twisty:hover { color: var(--fg); }
 .term-notice p, .term-notice .finding { margin: 0; padding: 0; border: 0; background: none; }
 .term-notice-title { font-weight: 600; }
 .term-notice-hint, .term-notice .finding.hint { color: var(--muted); }
-.term-notice.exited, .term-notice.failed { border-left: 3px solid var(--b); }
+.term-notice.failed { border-left: 3px solid var(--b); }
 /* 终端占满面板：FitAddon 按 .term-host 的宽高算行列，所以它要有确定的尺寸、自己不滚动。 */
 .term-stage { position: relative; flex: 1 1 auto; display: flex; min-height: 0; overflow: hidden; padding: 8px 12px; }
 .term-host { flex: 1 1 auto; min-width: 0; min-height: 0; }

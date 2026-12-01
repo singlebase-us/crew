@@ -28,12 +28,14 @@ export interface PaneDeps {
     /** 标题栏：名字、地址提示、cwd、状态图标（同左栏）。 */
     titleOf(address: string): PaneTitle;
     /**
-     * 能不能连：`wait` = 恢复布局后在岗列表还没回来；`gone` = 恢复时按名也接不回（不握手，显示「不在了」）；
-     * `live` = 照常连。
+     * 能不能连：为假 = 恢复布局后在岗列表还没回来，先不握手。按名也接不回的地址由 `App` 直接去掉那一格
+     * （§4.26 交互模型 v2 X3），不会走到这里。
      */
-    state(address: string): "wait" | "gone" | "live";
+    ready: boolean;
     /** 右键「退出」：结束这个终端（不确认，和左栏同一个动作）。 */
     end(address: string): void;
+    /** 终端自己结束了（X1）：移除它的格子；`exitCode` 非零时弹提示。要是稳定的引用（面板按它订阅）。 */
+    ended(address: string, exitCode: number | null): void;
   };
   settings: Omit<SettingsPageProps, "section">;
 }
