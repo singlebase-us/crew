@@ -16,8 +16,14 @@ pub fn caller_staff(home: &CrewHome) -> Option<String> {
 }
 
 /// 给出 [`caller_staff`] 的那个终端的详情（拒绝写命令时要看它是不是前台会话认领的终端）。
+/// 失效的前台认领（[`super::Claim::Stale`]：认领它的 crew run 已不在前台）不算员工身份，
+/// stderr 说明并给出摘 label 的命令。
 pub fn caller_staff_terminal(home: &CrewHome) -> Option<TerminalInfo> {
     caller_terminal_with(home, |info| {
+        if let Some(note) = info.stale_claim_note() {
+            eprintln!("{note}");
+            return None;
+        }
         staff_of(info, home.root()).map(|_| info.clone())
     })
 }

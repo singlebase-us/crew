@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn getpid() -> i32;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn raise(sig: i32) -> i32;
+    fn getpgrp() -> i32;
 }
 
 /// 正在等的 agent 的 pid；0 表示还没起来。信号处理函数只读它、只调 `kill`（异步信号安全）。
@@ -111,6 +112,13 @@ impl Drop for Dispositions {
 
 /// agent 起来之前收到的 SIGTERM / SIGHUP（打 label 的那段时间）：取走它，调用方据此不再启动 agent，
 /// 摘掉 label 后以这个信号结束。
+/// 自己的进程组号：hc 的 `foreground.pid` 是前台进程组的组长，前台 `crew run` 把它记进
+/// `crew.pid`。shell 直接起 crew 时就是 crew 的 pid；脚本包一层时是脚本的 pid。
+pub(super) fn process_group() -> i32 {
+    // SAFETY: getpgrp 没有参数，总会成功。
+    unsafe { getpgrp() }
+}
+
 pub(super) fn take_pending() -> Option<i32> {
     match PENDING.swap(0, Ordering::SeqCst) {
         0 => None,

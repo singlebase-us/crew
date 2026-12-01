@@ -4,6 +4,7 @@
 //! `External`（退出码 3）。业务判断（实例名、label、agent argv、走哪条通道）留在 `run.rs`。
 
 mod caller;
+mod claim;
 mod connect;
 mod cwd;
 pub mod instances;
@@ -14,6 +15,7 @@ mod read;
 mod stream;
 
 pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
+pub use claim::{Claim, PID_LABEL};
 pub use connect::ConnectSpec;
 use connect::connect_with;
 pub use cwd::{CwdSource, TerminalCwd};
@@ -338,11 +340,17 @@ pub struct TerminalInfo {
     pub foreground: Option<Foreground>,
 }
 
-/// `hc get` 的 `foreground`：只取用到的 `cwd`（前台进程此刻的目录，随 `cd` 变；`cwd` 字段才是启动目录）。
+/// `hc get` 的 `foreground`：前台进程组的组长（unix；原生 Windows 上是 shell 的直接子进程）。
+/// `cwd` 是它此刻的目录（随 `cd` 变；`TerminalInfo::cwd` 才是启动目录），`pid` / `argv` 用来核对
+/// 前台 `crew run` 的认领还在不在（[`Claim`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Foreground {
     #[serde(default)]
     pub cwd: Option<String>,
+    #[serde(default)]
+    pub pid: Option<i64>,
+    #[serde(default)]
+    pub argv: Vec<String>,
 }
 
 impl TerminalInfo {

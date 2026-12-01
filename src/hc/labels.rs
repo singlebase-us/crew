@@ -36,9 +36,14 @@ impl LabelCache {
         self.map.is_empty()
     }
 
-    /// 缓存的员工名（`crew.staff` label）；没查到过时为 `None`。
+    /// 缓存的员工名（`crew.staff` label）；没查到过时为 `None`。前台认领已失效的终端
+    /// （[`super::Claim::Stale`]）是人自己的 shell，也是 `None`：左栏组头和协作图根节点都不报员工名。
     pub fn staff(&self, address: &str) -> Option<&str> {
-        self.get(address)?.label(STAFF).filter(|s| !s.is_empty())
+        let info = self.get(address)?;
+        if info.claim() == super::Claim::Stale {
+            return None;
+        }
+        info.label(STAFF).filter(|s| !s.is_empty())
     }
 
     /// 给还没缓存的地址调 `fetch`（serve 传 [`super::get_terminal`]），只缓存查到员工名的。
@@ -57,6 +62,25 @@ impl LabelCache {
                 self.map.insert(address.to_owned(), info);
             }
         }
+    }
+
+    /// 同 [`LabelCache::fill`]，但缓存过的前台认领终端（`crew.interactive=1`）也重新问：认领是否
+    /// 有效看此刻的前台进程（[`super::Claim`]），不能用旧结果。重新问失败或员工名没了就丢掉缓存。
+    pub fn refresh<'a>(
+        &mut self,
+        addresses: impl IntoIterator<Item = &'a str>,
+        mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
+    ) {
+        let addresses: Vec<&str> = addresses.into_iter().collect();
+        for address in &addresses {
+            let claimed = self
+                .get(address)
+                .is_some_and(|info| info.label(super::INTERACTIVE_LABEL) == Some("1"));
+            if claimed {
+                self.map.remove(*address);
+            }
+        }
+        self.fill(addresses, &mut fetch);
     }
 
     /// 删掉已经不在这批地址里的终端（从 `hc ls` 消失了）。
@@ -144,6 +168,29 @@ mod tests {
         assert_eq!(asked, 2, "没有 staff label 的地址不缓存");
         assert_eq!(cache.staff("t3"), None);
         assert!(cache.is_empty());
+    }
+
+    /// 前台认领（`crew.interactive=1`）是否有效看此刻的前台：缓存过也要重新问；别的照旧用缓存。
+    #[test]
+    fn refresh_asks_again_for_claimed_terminals_only() {
+        let mut cache = LabelCache::new();
+        let mut asked = Vec::new();
+        let mut fetch = |address: &str| {
+            asked.push(address.to_owned());
+            let mut v =
+                json!({ "address": address, "labels": { "crew": "1", "crew.staff": "fe-dev" } });
+            if address == "t1" {
+                v["labels"]["crew.interactive"] = json!("1");
+            }
+            Ok(serde_json::from_value(v).unwrap())
+        };
+        cache.refresh(["t1", "t2"], &mut fetch);
+        cache.refresh(["t1", "t2"], &mut fetch);
+        assert_eq!(asked, ["t1", "t2", "t1"]);
+        // t1 没有前台（认领失效）：仍在缓存里，但不报员工名。
+        assert!(cache.get("t1").is_some());
+        assert_eq!(cache.staff("t1"), None);
+        assert_eq!(cache.staff("t2"), Some("fe-dev"));
     }
 
     #[test]

@@ -252,8 +252,10 @@ fn brief_marks_foreground_session_interactive_and_skips_the_callers_own_terminal
     let dir = sb.root().join("hc-get");
     std::fs::create_dir_all(&dir).unwrap();
     for address in ["t20", "t5"] {
+        // 前台是认领它的 crew run（旧认领没有 crew.pid，按 argv 认）：认领有效。
         let get = json!({"address": address,
-                         "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.interactive": "1"}});
+                         "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.interactive": "1"},
+                         "foreground": {"pid": 4242, "argv": ["crew", "run", "fe-dev"]}});
         std::fs::write(dir.join(format!("{address}.json")), get.to_string()).unwrap();
     }
     sb.set_env("FAKE_HC_GET_DIR", &dir);
@@ -278,11 +280,10 @@ fn brief_marks_foreground_session_interactive_and_skips_the_callers_own_terminal
         "on duty: 1 (dispatched by t20; --all shows 2)\n\
          fe-dev (fe-dev-fg)  idle    [interactive]  t5\n"
     );
-    // 调用者自己的终端（t20）也是前台会话认领的：不列，但提示怎么摘
-    // （brief_notes_a_claimed_own_terminal_with_the_clear_command）。
+    // 调用者自己的终端（t20）也是前台会话认领的：不列，只说明原因（认领有效，不教人摘）。
     assert!(
         out.stderr
-            .starts_with("crew: this terminal (t20) still counts as staff fe-dev"),
+            .starts_with("crew: this terminal (t20) counts as staff fe-dev from a foreground crew run, so it is not listed\nhint: crew brief --all lists it too\n"),
         "{}",
         out.stderr
     );
@@ -477,21 +478,22 @@ fn brief_flags_reports_waiting_for_acceptance() {
     );
 }
 
-/// 调用者自己的终端还带着前台会话的 label（认领它的 `crew run` 被杀或被挂起）：这一行照旧不列，
-/// stderr 说明它仍算员工、给出摘 label 的整条命令；stdout 不变。
+/// 调用者自己的终端还带着前台会话的 label，但认领它的 `crew run` 已不在前台（被杀、重启后换成
+/// 新 shell、被挂起）：crew 不再当它是员工，stderr 给出摘 label 的整条命令；stdout 不变。
 #[test]
 fn brief_notes_a_claimed_own_terminal_with_the_clear_command() {
     let sb = dispatched_sandbox();
     let dir = sb.root().join("hc-get");
     let claimed = json!({"address": "t20", "labels": {"crew": "1", "crew.staff": "fe-dev",
-                         "crew.project": "w-repo", "crew.interactive": "1"}});
+                         "crew.project": "w-repo", "crew.interactive": "1", "crew.pid": "4242"},
+                         "foreground": {"pid": 100, "argv": ["/usr/bin/zsh"]}});
     std::fs::write(dir.join("t20.json"), claimed.to_string()).unwrap();
     let out = sb.run(&["brief"]);
     out.assert_code(0);
     assert!(
         out.stderr.contains(
-            "crew: this terminal (t20) still counts as staff fe-dev from a foreground crew run, so it is not listed\n\
-             hint: if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, run `hc label t20 crew= crew.interactive= crew.project= crew.staff=`"
+            "crew: hc terminal t20 still carries the labels of a foreground crew run of fe-dev, but that crew run is no longer in the foreground, so crew ignores them\n\
+             hint: if that crew run is only suspended (Ctrl-Z), resume it with fg; otherwise remove the labels with `hc label t20 crew= crew.interactive= crew.pid= crew.project= crew.staff=`"
         ),
         "{}",
         out.stderr

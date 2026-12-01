@@ -3,14 +3,37 @@
 use super::*;
 use serde_json::json;
 
+/// 前台是认领它的 `crew run`（没有 `crew.pid` 的旧认领按 argv 认，[`hc::Claim`]）：带
+/// `crew.interactive=1` 的都是有效认领。
 fn info(address: &str, labels: Value, argv: &[&str]) -> TerminalInfo {
+    with_foreground(
+        address,
+        labels,
+        argv,
+        json!({"pid": 4242, "argv": ["crew", "run", "fe-dev"]}),
+    )
+}
+
+fn with_foreground(address: &str, labels: Value, argv: &[&str], foreground: Value) -> TerminalInfo {
     serde_json::from_value(json!({
         "address": address,
         "argv": argv,
         "cwd": "/from/get",
         "labels": labels,
+        "foreground": foreground,
     }))
     .unwrap()
+}
+
+/// 认领它的 crew run 已不在前台（被杀、重启后换成新 shell）：前台是 shell。
+fn stale(address: &str) -> TerminalInfo {
+    with_foreground(
+        address,
+        json!({"crew": "1", "crew.staff": "commander", "crew.project": "w-repo",
+               "crew.interactive": "1", "crew.pid": "4242"}),
+        &[],
+        json!({"pid": 100, "argv": ["/usr/bin/zsh"]}),
+    )
 }
 
 fn unlabeled(address: &str) -> Option<TerminalInfo> {
@@ -371,8 +394,9 @@ fn interactive_sessions_follow_the_parent_filter_but_are_never_orphans() {
     assert_eq!(brief.hidden, 1);
 }
 
-/// 调用者自己的终端带着前台会话的 label（认领它的 `crew run` 被杀或挂起）：不列出，
-/// 但 stderr 给出摘 label 的整条命令；没有 `crew.interactive=1` 的不提示。
+/// 调用者自己的终端被前台 `crew run` 认领着：认领有效时只说明为什么不列（不教人摘 label，
+/// 摘了会把正在跑的会话的身份一起摘掉）；认领失效（crew run 被杀、重启后的新 shell）时给出
+/// 摘 label 的整条命令；没有 `crew.interactive=1` 的不提示。
 #[test]
 fn own_claimed_terminal_gets_a_clear_command_note() {
     let claimed = info(
@@ -384,10 +408,55 @@ fn own_claimed_terminal_gets_a_clear_command_note() {
     assert_eq!(
         own_claim_note(&claimed).as_deref(),
         Some(
-            "crew: this terminal (t20) still counts as staff fe-dev from a foreground crew run, so it is not listed\n\
-             hint: if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, run `hc label t20 crew= crew.interactive= crew.project= crew.staff=`"
+            "crew: this terminal (t20) counts as staff fe-dev from a foreground crew run, so it is not listed\n\
+             hint: crew brief --all lists it too"
+        )
+    );
+    assert_eq!(
+        own_claim_note(&stale("t20")).as_deref(),
+        Some(
+            "crew: hc terminal t20 still carries the labels of a foreground crew run of commander, but that crew run is no longer in the foreground, so crew ignores them\n\
+             hint: if that crew run is only suspended (Ctrl-Z), resume it with fg; otherwise remove the labels with `hc label t20 crew= crew.interactive= crew.pid= crew.project= crew.staff=`"
         )
     );
     let dispatched = info("t20", json!({"crew": "1", "crew.staff": "fe-dev"}), &[]);
     assert_eq!(own_claim_note(&dispatched), None);
+}
+
+/// 失效的前台认领（报告 2026-12-01 orphan-commanders §5 B）：不是在岗实例，不列、不算进 hidden；
+/// 挂在它下面的实例照常按 parent 过滤。
+#[test]
+fn stale_foreground_claims_are_not_listed() {
+    let listed = json!({"terminals": [
+        {"address": "t1mk"},
+        {"address": "t2", "name": "fe-dev-x", "parent": "t1mk"},
+    ]});
+    let get = |addr: &str| match addr {
+        "t1mk" => Some(stale("t1mk")),
+        _ => Some(info(
+            addr,
+            json!({"crew": "1", "crew.staff": "fe-dev"}),
+            &[],
+        )),
+    };
+    let all = assemble(&listed, get, |_| true, |_| None, None, &[]);
+    let rows: Vec<&str> = all.on_duty.iter().map(|d| d.address.as_str()).collect();
+    assert_eq!(rows, ["t2"]);
+    assert_eq!(all.hidden, 0);
+    // 在 t1mk 里重新前台上岗的 Commander 看自己派出的实例：t2 照常归它。
+    let mine = assemble(
+        &listed,
+        get,
+        |_| true,
+        |_| None,
+        Some("t1mk"),
+        &["t1mk".to_owned()],
+    );
+    let rows: Vec<(&str, bool)> = mine
+        .on_duty
+        .iter()
+        .map(|d| (d.address.as_str(), d.orphan))
+        .collect();
+    assert_eq!(rows, [("t2", false)]);
+    assert_eq!(mine.hidden, 1);
 }

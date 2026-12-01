@@ -105,10 +105,19 @@ pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
 /// （[`super::run::plan`] 已提示），什么都不做。
 ///
 /// 终端已经带 `crew.staff`（例如 Commander 经 `crew run <commander>` 前台上岗后，在会话里又前台
-/// 启动别人）时不认领：覆盖后退出时会把外层的身份一起摘掉。
+/// 启动别人）时不认领：覆盖后退出时会把外层的身份一起摘掉。例外是失效的前台认领
+/// （[`hc::Claim::Stale`]：认领它的 crew run 已经不在前台）：那是残留，直接覆盖。
 fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
     let claim = plan.terminal.as_ref()?;
     match hc::get_terminal(&claim.address) {
+        Ok(info) if info.claim() == hc::Claim::Stale => {
+            eprintln!(
+                "crew: hc terminal {} still carried the labels of a foreground crew run of {} that no longer runs; this session of {} replaces them",
+                claim.address,
+                info.label("crew.staff").unwrap_or("?"),
+                plan.staff
+            );
+        }
         Ok(info) => {
             if let Some(outer) = info.label("crew.staff").filter(|s| !s.is_empty()) {
                 eprintln!(
@@ -246,7 +255,7 @@ fn wait_agent(cwd: &Path, argv: &[String], dispositions: job::Dispositions) -> R
     let status = job::wait(child.id()).map_err(|e| {
         Error::external(
             format!("failed to wait for {program} to exit: {e}"),
-            "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project= crew.interactive=)",
+            "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project= crew.interactive= crew.pid=)",
         )
     })?;
     drop(dispositions);
@@ -304,6 +313,15 @@ fn start_failed(cwd: &Path, program: &str, err: &std::io::Error) -> Error {
 
 #[cfg(unix)]
 mod job;
+
+/// 前台认领记进 `crew.pid` 的值（[`hc::Claim`]）：hc 的 `foreground.pid` 在 unix 上是前台进程组的
+/// 组长，所以记进程组号；原生 Windows 上是 shell 的直接子进程，就是 crew 自己。
+pub(super) fn claim_pid() -> i64 {
+    #[cfg(unix)]
+    return i64::from(job::process_group());
+    #[cfg(not(unix))]
+    return i64::from(std::process::id());
+}
 
 #[cfg(test)]
 mod tests {

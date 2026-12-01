@@ -893,14 +893,16 @@ fn label_call(pairs: &[String]) -> Vec<String> {
     argv
 }
 
-/// 启动前打在当前终端上的 label：派活给新终端的那一套，再加 `crew.interactive=1`（PLAN §3.4、§4.20）。
+/// 启动前打在当前终端上的 label：派活给新终端的那一套，再加 `crew.interactive=1` 和
+/// `crew.pid=<crew 的进程组号>`（PLAN §3.4、§4.20；hc 的 `foreground.pid` 是前台进程组的组长）。
 #[cfg(target_os = "linux")]
-fn label_set_call(sb: &Sandbox) -> Vec<String> {
+fn label_set_call(sb: &Sandbox, pgid: i32) -> Vec<String> {
     label_call(&[
         "crew=1".into(),
         "crew.staff=fe-dev".into(),
         format!("crew.project={}", project_key(sb.repo())),
         "crew.interactive=1".into(),
+        format!("crew.pid={pgid}"),
     ])
 }
 
@@ -912,19 +914,30 @@ fn label_clear_call() -> Vec<String> {
         "crew.staff=".into(),
         "crew.project=".into(),
         "crew.interactive=".into(),
+        "crew.pid=".into(),
     ])
 }
 
-/// 在 hc 终端（有 TTY）里前台启动：问身份、认领前再看一次终端（已带 `crew.staff` 就不认领），
-/// 启动前打 label，agent 退出后摘掉。
+/// 在 hc 终端（有 TTY）里前台启动：问身份、认领前再看一次终端（已带有效认领就不认领），
+/// 启动前打 label，agent 退出后摘掉。`pgid` 是 crew 所在的进程组。
 #[cfg(target_os = "linux")]
-fn claimed_calls(sb: &Sandbox) -> Vec<Vec<String>> {
+fn claimed_calls(sb: &Sandbox, pgid: i32) -> Vec<Vec<String>> {
     vec![
         get_self_call(),
         get_self_call(),
-        label_set_call(sb),
+        label_set_call(sb, pgid),
         label_clear_call(),
     ]
+}
+
+/// `run_tty` 起的 crew 留在测试进程的进程组里：它记进 `crew.pid` 的就是这个号。
+#[cfg(target_os = "linux")]
+fn test_pgid() -> i32 {
+    unsafe extern "C" {
+        fn getpgrp() -> i32;
+    }
+    // SAFETY: getpgrp 没有参数，总会成功。
+    unsafe { getpgrp() }
 }
 
 /// 有 TTY 的前台会话：stdin / stdout 接 pty，`t-self` 是一个没有 label 的 hc 终端。
@@ -935,11 +948,24 @@ fn tty_sandbox() -> Sandbox {
     sb
 }
 
-/// 让假 hc 的 `get t-self` 返回带这些 label 的终端。
+/// 让假 hc 的 `get t-self` 返回带这些 label 的终端；前台是 shell。
 fn self_terminal(sb: &mut Sandbox, labels: serde_json::Value) {
+    let shell = serde_json::json!({"pid": 100, "argv": ["/usr/bin/zsh"], "name": "zsh"});
+    self_terminal_with(sb, labels, shell);
+}
+
+/// 前台正被认领它的 `crew run fe-dev` 占着（进程组 4242，和 `crew.pid` 对得上）的终端。
+fn claimed_self_terminal(sb: &mut Sandbox, labels: serde_json::Value) {
+    let mut labels = labels;
+    labels["crew.pid"] = serde_json::json!("4242");
+    let crew = serde_json::json!({"pid": 4242, "argv": ["crew", "run", "fe-dev"], "name": "crew"});
+    self_terminal_with(sb, labels, crew);
+}
+
+fn self_terminal_with(sb: &mut Sandbox, labels: serde_json::Value, foreground: serde_json::Value) {
     let dir = sb.root().join("hc-get");
     std::fs::create_dir_all(&dir).unwrap();
-    let body = serde_json::json!({"address": "t-self", "labels": labels});
+    let body = serde_json::json!({"address": "t-self", "pid": 100, "labels": labels, "foreground": foreground});
     std::fs::write(dir.join("t-self.json"), body.to_string()).unwrap();
     sb.set_env("FAKE_HC_GET_DIR", &dir);
 }
@@ -1014,7 +1040,7 @@ fn unix_foreground_labeled_passes_exit_code() {
     let out = sb.run_tty(&["run", "fe-dev"]);
     out.assert_code(7);
     assert!(agent_log(&sb).is_file(), "假 agent 应被启动");
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb, test_pgid()));
 }
 
 /// label 必须在 agent 启动之前就打完：假 agent 一起步就把 hc 的调用日志复制成快照，
@@ -1030,7 +1056,11 @@ fn interactive_labels_own_terminal_before_starting_agent() {
         std::fs::read(agent_log(&sb).with_extension("log.snapshot")).expect("假 agent 应留下快照");
     assert_eq!(
         calls_of(&snapshot),
-        vec![get_self_call(), get_self_call(), label_set_call(&sb)]
+        vec![
+            get_self_call(),
+            get_self_call(),
+            label_set_call(&sb, test_pgid())
+        ]
     );
 }
 
@@ -1061,7 +1091,7 @@ fn interactive_leaves_an_already_labeled_terminal_alone() {
     let mut sb = commander_sandbox("pi");
     sb.set_env("FAKE_AGENT_NO_WAIT", "1");
     sb.set_env("HC_TERMINAL_ID", "t-self");
-    self_terminal(
+    claimed_self_terminal(
         &mut sb,
         serde_json::json!({"crew": "1", "crew.staff": "fe-dev", "crew.interactive": "1"}),
     );
@@ -1077,11 +1107,12 @@ fn interactive_leaves_an_already_labeled_terminal_alone() {
     assert_eq!(hc_calls(&sb), vec![get_self_call(), get_self_call()]);
 }
 
-/// 认领它的 `crew run` 被杀后 label 留在人的终端上：写命令照样拒绝，但 hint 给出整条摘 label 的命令。
+/// 前台 `crew run` 正认领着的终端里（例如员工会话里）再跑写命令：照样拒绝，hint 给出整条摘
+/// label 的命令。
 #[test]
 fn refusal_in_a_claimed_terminal_prints_the_clear_command() {
     let mut sb = interactive_sandbox();
-    self_terminal(
+    claimed_self_terminal(
         &mut sb,
         serde_json::json!({"crew": "1", "crew.staff": "fe-dev", "crew.project": "x-repo",
                            "crew.interactive": "1"}),
@@ -1090,12 +1121,55 @@ fn refusal_in_a_claimed_terminal_prints_the_clear_command() {
     out.assert_refused_with_hint();
     assert!(
         out.stderr.contains(
-            "hint: this terminal was claimed by a foreground crew run of fe-dev; if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, remove the labels with `hc label t-self crew= crew.interactive= crew.project= crew.staff=` and retry"
+            "hint: this terminal was claimed by a foreground crew run of fe-dev; if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, remove the labels with `hc label t-self crew= crew.interactive= crew.pid= crew.project= crew.staff=` and retry"
         ),
         "{}",
         out.stderr
     );
     assert!(!agent_log(&sb).exists(), "被拒时不应启动 agent");
+}
+
+/// 认领它的 `crew run` 已不在前台（被 SIGKILL、core / WSL 重启后 herdr 把 tab 换成新 shell）：
+/// label 还在，但前台是 shell。这个终端不再算员工会话（写命令不拒），stderr 说明并给出摘 label
+/// 的命令（报告 2026-12-01 orphan-commanders §5 B）。
+fn stale_self_terminal(sb: &mut Sandbox) {
+    self_terminal(
+        sb,
+        serde_json::json!({"crew": "1", "crew.staff": "fe-dev", "crew.project": "x-repo",
+                           "crew.interactive": "1", "crew.pid": "4242"}),
+    );
+}
+
+const STALE_NOTE: &str = "crew: hc terminal t-self still carries the labels of a foreground crew run of fe-dev, but that crew run is no longer in the foreground, so crew ignores them\n\
+     hint: if that crew run is only suspended (Ctrl-Z), resume it with fg; otherwise remove the labels with `hc label t-self crew= crew.interactive= crew.pid= crew.project= crew.staff=`";
+
+#[test]
+fn stale_claim_does_not_make_the_shell_a_staff_session() {
+    let mut sb = interactive_sandbox();
+    stale_self_terminal(&mut sb);
+    let out = sb.run(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(out.stderr.contains(STALE_NOTE), "{}", out.stderr);
+    assert!(agent_log(&sb).is_file(), "不再当员工会话，照常启动");
+}
+
+/// 同一终端里再前台 `crew run`：失效的认领直接被覆盖，退出时摘掉。
+#[cfg(target_os = "linux")]
+#[test]
+fn stale_claim_is_replaced_by_a_new_foreground_crew_run() {
+    let mut sb = interactive_sandbox();
+    stale_self_terminal(&mut sb);
+    let out = sb.run_tty(&["run", "fe-dev"]);
+    out.assert_code(0);
+    assert!(out.stderr.contains(STALE_NOTE), "{}", out.stderr);
+    assert!(
+        out.stderr.contains(
+            "crew: hc terminal t-self still carried the labels of a foreground crew run of fe-dev that no longer runs; this session of fe-dev replaces them\n"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb, test_pgid()));
 }
 
 /// hc 打 label 失败不拦住这次会话：照常启动，stderr 给一行 hint。
@@ -1117,7 +1191,11 @@ fn interactive_hc_label_failure_still_starts_with_hint() {
     // 没打上就没有要摘的：只有身份查询、认领前的查看和那一次失败的 label。
     assert_eq!(
         hc_calls(&sb),
-        vec![get_self_call(), get_self_call(), label_set_call(&sb)]
+        vec![
+            get_self_call(),
+            get_self_call(),
+            label_set_call(&sb, test_pgid())
+        ]
     );
 }
 
@@ -1131,12 +1209,13 @@ fn interactive_label_clear_failure_prints_manual_command() {
     let out = sb.run_tty(&["run", "fe-dev"]);
     out.assert_code(0);
     assert!(
-        out.stderr
-            .contains("hc label t-self crew= crew.staff= crew.project= crew.interactive="),
+        out.stderr.contains(
+            "hc label t-self crew= crew.staff= crew.project= crew.interactive= crew.pid="
+        ),
         "{}",
         out.stderr
     );
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+    assert_eq!(hc_calls(&sb), claimed_calls(&sb, test_pgid()));
 }
 
 /// 不在 hc 终端里（没有 HC_TERMINAL_ID）：不碰 hc，照常前台启动。
@@ -2141,7 +2220,7 @@ mod job_control {
         unsafe { kill(-pgid, SIGCONT) };
         let ended = wait_shell(pgid, "退出");
         assert_eq!(ended.code(), Some(0), "{ended:?}");
-        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb, pgid));
     }
 
     /// 只有 crew 收到 SIGTERM（`timeout`、`kill <pid>`）：转给 agent，等它结束、摘掉 label，
@@ -2155,7 +2234,7 @@ mod job_control {
         unsafe { kill(pgid, SIGTERM) };
         let ended = wait_shell(pgid, "结束");
         assert_eq!(ended.signal(), Some(SIGTERM), "{ended:?}");
-        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb, pgid));
     }
 
     /// 终端里的 Ctrl-C 打到整个前台进程组：agent 按默认处置结束（crew 起它之前就装好了忽略，
@@ -2169,7 +2248,7 @@ mod job_control {
         unsafe { kill(-pgid, SIGINT) };
         let ended = wait_shell(pgid, "结束");
         assert_eq!(ended.signal(), Some(SIGINT), "{ended:?}");
-        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb, pgid));
     }
 
     /// crew 被启动时 SIGINT 就是忽略的（nohup、非交互 shell 的后台作业）：agent 也照样忽略，
@@ -2197,6 +2276,6 @@ mod job_control {
         unsafe { kill(pgid, SIGTERM) };
         let ended = wait_shell(pgid, "结束");
         assert_eq!(ended.signal(), Some(SIGTERM), "{ended:?}");
-        assert_eq!(hc_calls(&sb), claimed_calls(&sb));
+        assert_eq!(hc_calls(&sb), claimed_calls(&sb, pgid));
     }
 }

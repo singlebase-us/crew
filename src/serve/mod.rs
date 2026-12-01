@@ -375,12 +375,13 @@ impl Server {
     fn flow_graph(&self) -> Result<Value> {
         let crew = hc::list_crew_instances()?;
         let all = hc::list_all_terminals().ok();
-        let tree = instances::with_tree(crew, all.as_ref());
         let profiles: Vec<_> = crate::staff::profile::Profile::load_all(&self.home)?
             .into_iter()
             .filter_map(|(_, p)| p.ok())
             .collect();
         let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
+        // 与左栏同一套：失效的前台认领不算实例，有效的自己当组头（`instances::checked`）。
+        let tree = instances::checked(crew, all.as_ref(), &mut labels, hc::get_terminal);
         let nodes = flow::node_set(&tree);
         let wanted: Vec<&str> = nodes
             .iter()

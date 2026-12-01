@@ -679,6 +679,11 @@ pub fn plan(
     let terminal = terminal.map(|address| {
         let mut labels = labels.clone();
         labels.push((INTERACTIVE_LABEL.to_owned(), "1".to_owned()));
+        // 读的一方拿它核对认领的 crew run 还在不在前台（`hc::Claim`）。
+        labels.push((
+            hc::PID_LABEL.to_owned(),
+            super::exec::claim_pid().to_string(),
+        ));
         TerminalClaim { address, labels }
     });
     let dispatch = (!interactive).then(|| Dispatch {
