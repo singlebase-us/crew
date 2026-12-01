@@ -1,6 +1,7 @@
 //! 终端查看（DESIGN 第 12 条）：M0 只读快照 `GET /api/terminals/<addr>/screen`，
 //! M1 实时画面 `GET /api/terminals/<addr>/ws?cols=&rows=`（WebSocket：服务端把 hc 的字节搬给
-//! 浏览器，浏览器回尺寸与键入），以及右键「退出」`POST /api/terminals/<addr>/kill`。
+//! 浏览器，浏览器回尺寸与键入），右键「退出」`POST /api/terminals/<addr>/kill`，以及当前目录
+//! `GET /api/terminals/<addr>/cwd`（PLAN §4.26 WK4-cwd）。
 //!
 //! 两条路都先过 [`guard`](super::guard)：`Host` 白名单、`Origin` 同源、token 只认 cookie
 //! （WS 的地址里不放 token，避免留在日志和历史的 URL 里）。
@@ -41,6 +42,8 @@ pub(super) enum Sub {
     Stream,
     /// 结束终端（右键「退出」，`POST`）。
     Kill,
+    /// 当前目录（`GET`，只读）。
+    Cwd,
 }
 
 /// 切出终端地址与子路径。地址里可能有 `/`（远端终端 `wsl/t67`），所以从最后一段切。
@@ -51,6 +54,7 @@ pub(super) fn split(path: &str) -> Option<(&str, Sub)> {
         "screen" => Sub::Screen,
         "ws" => Sub::Stream,
         "kill" => Sub::Kill,
+        "cwd" => Sub::Cwd,
         _ => return None,
     };
     if address.is_empty() || address.contains("..") {
@@ -84,6 +88,13 @@ impl Server {
     pub(super) fn terminal_kill(&self, address: &str) -> crate::error::Result<Reply> {
         hc::instances::stop(address)?;
         Reply::json(&serde_json::json!({ "address": address }))
+    }
+
+    /// `GET /api/terminals/<addr>/cwd`：放不放行、目录从哪来都由库判断
+    /// （[`crate::hc::instances::current_dir`]），这里只序列化。
+    pub(super) fn terminal_cwd(&self, address: &str) -> crate::error::Result<Reply> {
+        let cwd = hc::instances::current_dir(address)?;
+        Reply::json(&serde_json::to_value(cwd).map_err(crate::view::json_error)?)
     }
 
     /// M1：先校验、再 attach、最后才写 101；中间任何一步失败都还是一份正常的 HTTP 错误。

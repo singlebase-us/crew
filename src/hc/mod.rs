@@ -5,6 +5,7 @@
 
 mod caller;
 mod connect;
+mod cwd;
 pub mod instances;
 mod invoke;
 mod kill;
@@ -15,6 +16,7 @@ mod stream;
 pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
 pub use connect::ConnectSpec;
 use connect::connect_with;
+pub use cwd::{CwdSource, TerminalCwd};
 use invoke::{
     find_program, get_terminal_with, list_all_terminals_with, list_crew_instances_with,
     list_shells_with, list_staff_instances_with, live_addresses_with, live_names_with,
@@ -331,6 +333,16 @@ pub struct TerminalInfo {
     /// hc 0.1.21 的 `hc get` 给出 `{键: 值}`；没有 label 时可能是 `null`。
     #[serde(default)]
     pub labels: Option<serde_json::Map<String, Value>>,
+    /// 前台进程（`hc get` 才有，`hc ls` 没有）；终端结束后是 `null`。
+    #[serde(default)]
+    pub foreground: Option<Foreground>,
+}
+
+/// `hc get` 的 `foreground`：只取用到的 `cwd`（前台进程此刻的目录，随 `cd` 变；`cwd` 字段才是启动目录）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Foreground {
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 impl TerminalInfo {
