@@ -111,48 +111,113 @@ pub fn with_tree(mut crew: Value, all: Option<&Value>) -> Value {
     crew
 }
 
-/// 网页右键「退出」（DESIGN 第 12 条）：只结束网页左栏列得出的本机终端——crew 实例
-/// （`hc ls --label crew=1` 里的本机终端），或某个这样的实例的 `parent`（组头，通常是 Commander）。
-/// 别的终端（用户自己的 shell、没被员工引用的终端）都拒绝，网页不能用来结束任意终端。
+/// 网页要对一个终端做的事。哪些终端放行对两者相同（左栏列得出的本机终端），只有拒绝时的文案不同。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// 右键「退出」：`hc kill`（PLAN §4.23 第 16 项）。
+    End,
+    /// 读当前目录：`hc get` 的 `foreground.cwd`（PLAN §4.26 WK4-cwd）。
+    ReadCwd,
+}
+
+impl Access {
+    fn remote_hint(self) -> &'static str {
+        match self {
+            Access::End => {
+                "end it from the crew serve of that machine; this page only ends terminals on this machine"
+            }
+            Access::ReadCwd => {
+                "ask the crew serve of that machine; this page only reads terminals on this machine"
+            }
+        }
+    }
+
+    fn unknown_hint(self) -> &'static str {
+        match self {
+            Access::End => {
+                "reload the page; the instance list shows the addresses that can be ended"
+            }
+            Access::ReadCwd => {
+                "reload the page; the instance list shows the addresses whose directory can be read"
+            }
+        }
+    }
+
+    fn refused(self, address: &str) -> Error {
+        match self {
+            Access::End => Error::refused(
+                format!(
+                    "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not end it"
+                ),
+                "only the instances, group headers and shells listed in the sidebar can be ended here; end other terminals with hc kill",
+            ),
+            Access::ReadCwd => Error::refused(
+                format!(
+                    "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not read its directory"
+                ),
+                "only the instances, group headers and shells listed in the sidebar are available here; read other terminals with hc get",
+            ),
+        }
+    }
+}
+
+/// 网页只碰左栏列得出的本机终端——crew 实例（`hc ls --label crew=1` 里的本机终端）、某个这样的
+/// 实例的 `parent`（组头，通常是 Commander）、或网页新开的 shell（label 加 argv，[`hc::is_page_shell`]）。
+/// 别的终端（用户自己的 shell、没被员工引用的终端）都拒绝，网页不能用来结束或查看任意终端。
 ///
 /// 判断用的是此刻的 `hc ls`，和左栏同一来源；不在里面时再查 `hc ls --all` 分出「没有这个终端」
-/// （404）和「有但不归网页管」（409）。结束组头时 hc 会连带结束以它为 parent 的实例
-/// （`hc run` 默认 `die_with_parent`），这是 hc 的语义，这里不拦（PLAN §4.23 第 16 项）。
-pub fn stop(address: &str) -> Result<()> {
+/// （404）和「有但不归网页管」（409）。远端地址一律 409，不调 hc。放行网页 shell 时已经 `hc get`
+/// 过这个地址，结果一并返回，调用方不必再查一次。
+pub fn sidebar_terminal(address: &str, access: Access) -> Result<Option<TerminalInfo>> {
     if hc::is_remote_address(address) {
         return Err(Error::refused(
             format!("terminal {address} is on another machine"),
-            "end it from the crew serve of that machine; this page only ends terminals on this machine",
+            access.remote_hint(),
         ));
     }
     let crew = hc::list_crew_instances()?;
-    // 先看员工实例与组头；不是再问一次网页新开的 shell（多数「退出」不必多一次 hc ls）。
-    // shell 还要核对这一个地址的 argv：现查、不用缓存，结束终端的判断不靠可能过期的数据。
-    let allowed = stoppable(&crew, None, address) || {
-        let shells = hc::list_shells()?;
-        stoppable(&crew, Some(&shells), address)
-            && hc::get_terminal(address).is_ok_and(|info| hc::is_page_shell(&info))
-    };
-    if !allowed {
-        let all = hc::list_all_terminals()?;
-        let known = terminals(&all)
-            .iter()
-            .any(|t| str_field(t, "address") == Some(address));
-        if !known {
-            return Err(Error::not_found(
-                format!("hc has no terminal {address}"),
-                "reload the page; the instance list shows the addresses that can be ended",
-            ));
-        }
-        return Err(Error::refused(
-            format!(
-                "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not end it"
-            ),
-            "only the instances, group headers and shells listed in the sidebar can be ended here; end other terminals with hc kill",
+    // 先看员工实例与组头；不是再问一次网页新开的 shell（多数请求不必多一次 hc ls）。
+    // shell 还要核对这一个地址的 argv：现查、不用缓存，判断不靠可能过期的数据。
+    if stoppable(&crew, None, address) {
+        return Ok(None);
+    }
+    let shells = hc::list_shells()?;
+    if stoppable(&crew, Some(&shells), address)
+        && let Ok(info) = hc::get_terminal(address)
+        && hc::is_page_shell(&info)
+    {
+        return Ok(Some(info));
+    }
+    let all = hc::list_all_terminals()?;
+    let known = terminals(&all)
+        .iter()
+        .any(|t| str_field(t, "address") == Some(address));
+    if !known {
+        return Err(Error::not_found(
+            format!("hc has no terminal {address}"),
+            access.unknown_hint(),
         ));
     }
+    Err(access.refused(address))
+}
+
+/// 网页右键「退出」（DESIGN 第 12 条）：只结束左栏列得出的本机终端（[`sidebar_terminal`]）。
+/// 结束组头时 hc 会连带结束以它为 parent 的实例（`hc run` 默认 `die_with_parent`），这是 hc 的
+/// 语义，这里不拦（PLAN §4.23 第 16 项）。
+pub fn stop(address: &str) -> Result<()> {
+    sidebar_terminal(address, Access::End)?;
     eprintln!("crew: ending terminal {address} (hc kill, requested from the page)");
     hc::kill(address)
+}
+
+/// 网页读终端的当前目录（PLAN §4.26 WK4-cwd）：放行规则同「退出」（[`sidebar_terminal`]），
+/// 目录取 `hc get` 的 `foreground.cwd`，没有时回退启动目录（[`hc::TerminalCwd::from_info`]）。
+pub fn current_dir(address: &str) -> Result<hc::TerminalCwd> {
+    let info = match sidebar_terminal(address, Access::ReadCwd)? {
+        Some(info) => info,
+        None => hc::get_terminal(address)?,
+    };
+    hc::TerminalCwd::from_info(&info)
 }
 
 /// `address` 是不是左栏里的一行：本机 crew 实例，或本机 crew 实例的 `parent`。
