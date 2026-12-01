@@ -14,8 +14,10 @@
 # 步骤（编号同 crew-rs-work/reports/2026-12-01-architect-windows-shell.md §3）：
 # T0 不带 argv 的 terminal.run 起什么（只记录）；T7 起 crew serve，POST /api/terminals 起网页 shell
 # （起点目录带空格和中文），在这个 shell 上测 T1 删变量、T2 argv 回读、T3 cwd、T4 label 与父终端；
+# T3c（PLAN §4.26 V4）钩子 v2：Set-Location 后 attach 的原始输出里有 OSC 633 ; P ; Cwd；
 # T5 terminal.run 的 env 取 "" / null（只记录）；T7 /api/instances 只列网页 shell，伪造 label 的终端
-# kill 409 且仍在线；T6 网页 shell 里起的子进程随「退出」（hc kill）一起结束，kill 网页 shell 200。
+# kill 409 且仍在线；T8 钩子 v1 起的旧网页 shell 仍列在 shells 里、能结束；
+# T6 网页 shell 里起的子进程随「退出」（hc kill）一起结束，kill 网页 shell 200。
 #
 # 用法：bash scripts/win-shell-e2e.sh；成功时最后一行是 `win-shell-e2e ok`。不进入 cargo test。
 set -uo pipefail
@@ -127,6 +129,41 @@ p.wait()
 PY
 rpc() { python3 -I "$WORK/rpc.py" "$HC" "$@"; }
 
+# hc connect 的 framed attach（同 src/hc/stream.rs）：收 <秒> 秒画面的原始字节写进 <文件>，
+# 每收一帧回一个 CREDIT，hc 才会接着发。
+cat >"$WORK/attach.py" <<'PY'
+import json, struct, subprocess, sys, threading, time
+hc, address, seconds, out = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
+p = subprocess.Popen([hc, "connect"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd="/mnt/c")
+def frame(channel, kind, payload):
+    return struct.pack("<IBI", channel, kind, len(payload)) + payload
+p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"generation": 1, "framed": True}}) + "\n").encode())
+p.stdin.flush()
+p.stdout.readline()
+attach = {"jsonrpc": "2.0", "id": 2, "method": "terminal.attach", "params": {"terminal": address, "cols": 120, "rows": 30, "observe": True, "history": 0, "resize_notifications": False}}
+p.stdin.write(frame(0, 0, json.dumps(attach).encode()))
+p.stdin.flush()
+data = bytearray()
+def pump():
+    while True:
+        head = p.stdout.read(9)
+        if len(head) < 9:
+            return
+        channel, kind, length = struct.unpack("<IBI", head)
+        payload = p.stdout.read(length)
+        if channel != 0 and kind == 0:
+            data.extend(payload)
+            try:
+                p.stdin.write(frame(channel, 1, struct.pack("<I", len(payload))))
+                p.stdin.flush()
+            except OSError:
+                return
+threading.Thread(target=pump, daemon=True).start()
+time.sleep(seconds)
+open(out, "wb").write(bytes(data))
+p.kill()
+PY
+
 # 等屏幕上出现某段文字（PowerShell 提示符、echo 的结果）。
 screen_has() {
   for _ in $(seq 1 100); do
@@ -190,7 +227,9 @@ jq -c .argv "$WORK/get-a.json"
 EXE=$(jq -r '.argv[0]' "$WORK/get-a.json")
 [[ $EXE =~ ^[A-Za-z]:\\.*\\(pwsh|powershell)\.exe$ ]] || fail "程序应是 PowerShell 的绝对路径：$EXE"
 # 包装命令的尾巴（hc::powershell_command）：删 CREW_*，再装 crew 的 prompt 钩子（T3b）。
-REMOVE='Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }'
+# 钩子 v2（PLAN §4.26 V4）：提示符前带 OSC 633 ; P ; Cwd。v1 只同步 .NET 的当前目录（T8 用）。
+REMOVE='Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + '"']633;P;Cwd='"' + $p.Replace('"'\\','\\\\'"').Replace('"';','\\x3b'"') + [char]7 + (& $global:__crew_prompt) }'
+REMOVE_V1='Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }'
 jq -e --arg exe "$EXE" --arg rm "$REMOVE" '.argv == [$exe, "-NoLogo", "-NoExit", "-Command", $rm]' "$WORK/get-a.json" >/dev/null \
   || fail "argv 与包装命令不一致"
 say "ok：程序 $EXE，其余 4 项逐字一致"
@@ -215,6 +254,21 @@ CODE=$(api GET "/api/terminals/$SHELL_A/cwd")
 jq -e --arg a "$SHELL_A" --arg cwd "$SUB_DIR" '. == {address: $a, cwd: $cwd, source: "foreground"}' "$WORK/resp.json" >/dev/null \
   || fail "当前目录接口应给 cd 之后的目录：$(cat "$WORK/resp.json")"
 say "ok：GET /api/terminals/$SHELL_A/cwd → $(cat "$WORK/resp.json")"
+
+say "== T3c 钩子 v2：Set-Location 后 attach 的原始输出里有 OSC 633 ; P ; Cwd（\\ → \\\\，; → \\x3b）"
+mkdir -p "$WORK/带 空格 和 中文/a;b"
+SEMI_DIR="$START_DIR\\a;b"
+python3 -I "$WORK/attach.py" "$HC" "$SHELL_A" 4 "$WORK/attach.raw" &
+ATTACH_PID=$!
+sleep 1.5
+hcw send "$SHELL_A" "Set-Location '$SEMI_DIR'" >/dev/null
+wait "$ATTACH_PID"
+WANT=$(printf '%s' "$SEMI_DIR" | sed -e 's/\\/\\\\/g' -e 's/;/\\x3b/g')
+grep -aqF $'\e]633;P;Cwd='"$WANT"$'\a' "$WORK/attach.raw" \
+  || fail "attach 输出里没有 OSC 633 Cwd=$WANT：$(grep -ao $'\e]633;[^\a]*' "$WORK/attach.raw" | od -c | head -5)"
+say "ok：ESC]633;P;Cwd=$WANT BEL"
+hcw send "$SHELL_A" "Set-Location '$SUB_DIR'" >/dev/null
+screen_has "$SHELL_A" "PS $SUB_DIR>" || fail "回到 $SUB_DIR 失败"
 
 say "== T4 label 与父终端"
 jq -e '.labels == {"crew.shell":"1"} and .parent == null' "$WORK/get-a.json" >/dev/null \
@@ -257,6 +311,19 @@ CODE=$(api POST "/api/terminals/$FORGED/kill" '{}')
 [ "$CODE" = 409 ] || fail "kill 伪造终端应 409，实际 $CODE：$(cat "$WORK/resp.json")"
 [ "$(hcw get "$FORGED" --json | jq -r .state)" = live ] || fail "伪造终端被结束了"
 say "ok：kill $FORGED → 409，仍 live"
+
+say "== T8 钩子 v1 起的旧网页 shell 仍认（PLAN §4.26 V4：包装命令的旧版本只增不删）"
+R8=$(rpc terminal.run "$(jq -nc --arg cwd "$START_DIR" --arg ps "$EXE" --arg rm "$REMOVE_V1" \
+  '{argv:[$ps,"-NoLogo","-NoExit","-Command",$rm],name:"old-shell",cwd:$cwd,labels:{"crew.shell":"1"},env:{}}')")
+OLD=$(jq -r '.result.address // empty' <<<"$R8")
+[ -n "$OLD" ] || fail "起旧 shell 失败：$R8"
+screen_has "$OLD" "PS " || fail "旧 shell 没起来"
+CODE=$(api GET /api/instances)
+jq -e --arg a "$SHELL_A" --arg o "$OLD" '[.shells[].address] == [$a, $o]' "$WORK/resp.json" >/dev/null \
+  || fail "shells 应有 $SHELL_A 和 $OLD：$(jq -c .shells "$WORK/resp.json")"
+CODE=$(api POST "/api/terminals/$OLD/kill" '{}')
+[ "$CODE" = 200 ] || fail "kill 旧 shell 应 200，实际 $CODE：$(cat "$WORK/resp.json")"
+say "ok：钩子 v1 的 $OLD 列在 shells 里，kill → 200"
 
 say "== T6 网页 shell 里的子进程随「退出」一起结束"
 PIDF="$WORK/ping.pid"
