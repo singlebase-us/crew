@@ -69,7 +69,12 @@ pub fn open(home: &CrewHome, project_root: &Path, cwd: Option<&str>) -> Result<O
 
 /// 确保 shell integration 脚本在 `<cache>/shell-integration/<h>/`（[`integration::dir_name`]）：目录
 /// 0700；文件已存在且内容相同就不写，否则经 `fsutil` 原子写。返回给包装命令 v2 的目录；做不到时返回
-/// 原因（目录名会被 shell 解释、不是包装命令认得的形状、写盘失败），调用方退回 v1。
+/// 原因（目录名会被 shell 解释、不是包装命令认得的形状、目录不是只归自己、写盘失败），调用方退回 v1。
+///
+/// 脚本会被用户的 shell 执行，所以已存在的目录也要查（照 ssh 的 StrictModes，评审 R3）：这个功能自己
+/// 建的三层（`shell-integration/`、`<h>/`、`<h>/zsh/`，新建时 0700）都得是真目录（不是链接）、属于本
+/// 用户、组和其他人不可写；否则别人能在比对之后、shell 读之前换掉脚本。`<cache>` 本身不查：它由别的
+/// 功能按 umask 建（umask 002 的发行版上是 0775），查它会让这些用户永远注入不了。
 pub fn prepare_integration(cache: &Path) -> std::result::Result<String, String> {
     let dir = cache
         .join(integration::CACHE_SUBDIR)
@@ -87,20 +92,55 @@ pub fn prepare_integration(cache: &Path) -> std::result::Result<String, String> 
             integration::CACHE_SUBDIR
         ));
     }
+    fsutil::create_private_dir_all(&dir.join("zsh")).map_err(|e| e.message().to_owned())?;
+    for checked in [
+        cache.join(integration::CACHE_SUBDIR),
+        dir.clone(),
+        dir.join("zsh"),
+    ] {
+        private_dir(&checked)?;
+    }
     for (relative, body) in integration::FILES {
         let path = dir.join(relative);
         if std::fs::read(&path).is_ok_and(|old| old == body.as_bytes()) {
             continue;
         }
-        let write = || -> Result<()> {
-            if let Some(parent) = path.parent() {
-                fsutil::create_private_dir_all(parent)?;
-            }
-            fsutil::write_atomic(&path, body.as_bytes())
-        };
-        write().map_err(|e| e.message().to_owned())?;
+        fsutil::write_atomic(&path, body.as_bytes()).map_err(|e| e.message().to_owned())?;
     }
     Ok(text.to_owned())
+}
+
+/// `dir` 是真目录、属于本用户、组和其他人不可写（[`prepare_integration`]）。
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> std::result::Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a directory", dir.display()));
+    }
+    let me = crate::infra::sys::effective_uid();
+    if meta.uid() != me {
+        return Err(format!(
+            "{} belongs to uid {}, not to this user (uid {me})",
+            dir.display(),
+            meta.uid()
+        ));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(format!(
+            "{} is writable by group or others (mode {:o})",
+            dir.display(),
+            meta.mode() & 0o7777
+        ));
+    }
+    Ok(())
+}
+
+/// 原生 Windows 不注入（钩子内联在 `-Command` 里），不走 [`prepare_integration`]。
+#[cfg(not(unix))]
+fn private_dir(_dir: &Path) -> std::result::Result<(), String> {
+    Ok(())
 }
 
 /// 起点目录：省了就是项目根；给了必须是已存在目录的绝对路径，返回规范化后的路径
@@ -258,6 +298,49 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&tampered).unwrap(),
             integration::FILES[0].1
+        );
+    }
+
+    /// 已存在的脚本目录别人能写、或被换成了链接：不用它（调用方退回 v1），也不往里写；`cache/` 本身
+    /// 是 0775（umask 002 的发行版）不影响（评审 2026-12-01 architect-review-v4 R3）。
+    #[cfg(unix)]
+    #[test]
+    fn integration_dir_that_others_can_write_is_not_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dir = PathBuf::from(prepare_integration(&cache).unwrap());
+        let chmod = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        chmod(&cache, 0o775);
+        assert!(prepare_integration(&cache).is_ok(), "cache/ 本身不查");
+
+        let parent = cache.join("shell-integration");
+        for (path, mode) in [(&dir, 0o775), (&dir.join("zsh"), 0o720), (&parent, 0o777)] {
+            chmod(path, mode);
+            let tampered = dir.join("crew.bash");
+            assert_eq!(
+                prepare_integration(&cache).unwrap_err(),
+                format!(
+                    "{} is writable by group or others (mode {mode:o})",
+                    path.display()
+                )
+            );
+            chmod(path, 0o700);
+            assert_eq!(
+                std::fs::read_to_string(&tampered).unwrap(),
+                integration::FILES[0].1
+            );
+        }
+
+        // <h> 被换成指向别处（同样 0700、同样内容）的链接：也不用。
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::rename(&dir, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+        assert_eq!(
+            prepare_integration(&cache).unwrap_err(),
+            format!("{} is not a directory", dir.display())
         );
     }
 
