@@ -5,17 +5,18 @@
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
-import type { Deferred } from "./api/client";
+import { type Deferred, explain } from "./api/client";
 import type {
   Instances,
+  OpenedShell,
   LintFinding,
   Meta,
   StaffDetail,
   StaffSummary,
 } from "./api/types";
 import { type Route, routeHash, useAsync, useInterval, useRoute } from "./hooks";
-import { useT } from "./i18n/I18nProvider";
-import { ToastContext, ToastHost, type ToastMessage } from "./shell/Toast";
+import { useLang, useT } from "./i18n/I18nProvider";
+import { useToast } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { AsideHead } from "./shell/AsideHead";
 import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
@@ -23,6 +24,17 @@ import { Aside } from "./shell/Aside";
 import { AsideFoot } from "./shell/AsideFoot";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { useEndTerminal } from "./shell/useEndTerminal";
+import {
+  openFailure,
+  shellAddresses,
+  shellName,
+  shellsInSheet,
+  splitFrom,
+  startDir,
+  withOpenedShells,
+} from "./shell/shells";
+import { useConfirm } from "./shell/Dialog";
+import { isMac } from "./shell/platform";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
 import { useStaffOrder } from "./shell/useRowOrder";
@@ -109,11 +121,11 @@ export function App() {
   // 轮询失败只存原始错误：文案由 Instances 渲染时按当前语言展开，换语言既不会白跑一轮
   // 请求，已经显示的提示也会跟着变（review-w A3）。
   const t = useT();
+  const lang = useLang();
   const [route, go] = useRoute();
   const [theme, chooseTheme] = useTheme();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<Tab>("profile");
-  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
@@ -122,8 +134,11 @@ export function App() {
   // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
   const [asideWidth, setAsideWidth] = useAsideWidth();
 
-  const notify = useCallback((message: ToastMessage) => setToast(message), []);
-  const closeToast = useCallback(() => setToast(null), []);
+  // toast 的状态在 `main.tsx` 的 `ToastProvider` 里（WK4 评审 I1）：`App` 自己也要弹「结束失败」，
+  // 而组件读不到自己返回值里才提供的 context，所以持有者提到了 `App` 外面。
+  const notify = useToast();
+  // 关含 shell 的标签页先问一次（PLAN §4.26「确认」）：应用内确认框，不用浏览器原生框。
+  const [confirmElement, confirm] = useConfirm();
 
   const meta = useAsync<Meta>((signal) => api.meta(signal), "meta");
   const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
@@ -183,8 +198,38 @@ export function App() {
     [refreshInstances, workspace.closeTerminals],
   );
 
-  // 终端内容带上 hc 的终端名（恢复布局时按名接回）。
+  // 恢复布局时按名也接不回的地址（`gone`）。放在 `openedShells` 的清理之前：那份清理要看它（评审 P2-3）。
+  const [goneAddresses, setGoneAddresses] = useState<ReadonlySet<string>>(new Set());
+
+  // 网页新开的 shell（`crew.shell=1`）：格的关闭语义、左栏「Shell」一组、标签页确认都看它。
+  // 加上这次页面里刚开出来的地址：`/api/instances` 最多 3 秒后才把它们算进 `shells`，这段空窗里
+  // 格子不能画成查看格（否则一关就把 shell 留在身后）。
+  const [openedShells, setOpenedShells] = useState<readonly OpenedShell[]>([]);
+  const shells = useMemo(
+    () => withOpenedShells(shellAddresses(instances), openedShells.map((entry) => entry.address)),
+    [instances, openedShells],
+  );
+
+  useEffect(() => {
+    if (openedShells.length === 0 || instances === null) return;
+    // 只留服务端还没列出来的那些：一旦 `/api/instances` 把它列进 `shells` 或 `terminals`，它就归服务端管，
+    // 这里不必再补。自己已经退出的也丢掉（见 `rebind` 的 `gone`）：留在表里会让下一次关格子对着一个死地址
+    // 发 `kill`，白白弹一次 404（WK4 评审 P2-3）。
+    const live = new Set(instances.shells?.map((entry) => entry.address) ?? []);
+    const known = (address: string) =>
+      live.has(address) ||
+      goneAddresses.has(address) ||
+      instances.terminals.some((terminal) => terminal.address === address);
+    setOpenedShells((prev) => {
+      const kept = prev.filter((entry) => !known(entry.address));
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [instances, openedShells, goneAddresses]);
+
+  // 终端内容带上 hc 的终端名（恢复布局时按名接回）。shell 在 `shells` 里，不在在岗列表里。
   const terminalName = (address: string): string | null =>
+    openedShells.find((entry) => entry.address === address)?.name ??
+    instances?.shells?.find((entry) => entry.address === address)?.name ??
     instances?.terminals.find((entry) => entry.address === address)?.name ??
     instances?.tree?.find((group) => group.parent?.address === address)?.parent?.name ??
     null;
@@ -207,6 +252,11 @@ export function App() {
   // 「员工」一节的顺序放在这里而不是 `Aside`：删除成功后要顺手把名字从 cookie 里去掉。
   const [staffOrder, moveStaffOrder, forgetStaffOrder] = useStaffOrder(staffNames);
   const terminalLabel = (address: string): string | null => {
+    // shell 的名字就是 hc 的终端名（`shell-1`），标签栏和标题栏都用它；查不到退回地址。
+    const shell =
+      openedShells.find((entry) => entry.address === address) ??
+      instances?.shells?.find((entry) => entry.address === address);
+    if (shell !== undefined) return shellName({ address, name: shell.name });
     const terminal = instances?.terminals.find((entry) => entry.address === address);
     if (terminal !== undefined)
       return spokenName(shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles));
@@ -286,25 +336,95 @@ export function App() {
     }
   };
 
-  /** 标签上的 ×：关掉整个标签页。员工页先过未保存检查（§4.26 里仅有的两处之一）。 */
+  /**
+   * 关掉一个面板（PLAN §4.26「两种格子」）：右上是 × 的查看格只断开（终端照常运行），电源图标的 shell
+   * 格一起结束——面板立刻移除，`kill` 在后台跑。已经自己退出的 shell 只移除格子，不再调 kill。
+   */
+  const closePane = (leafId: string) => {
+    const leaf = ws.sheets.flatMap((sheet) => leaves(sheet.root)).find((entry) => entry.id === leafId);
+    const content = leaf?.content;
+    workspace.close(leafId);
+    if (content === undefined || content.kind !== "term") return;
+    if (!shells.has(content.address) || goneAddresses.has(content.address)) return;
+    void endTerminal(content.address, [content.address]);
+  };
+
+  /**
+   * 标签上的 ×：关掉整个标签页。员工页先过未保存检查（§4.26 里仅有的两处之一）；里面还有网页新开的
+   * shell 时再问一次，把会一起结束的 shell 名字列出来（标签上的 × 看不出里面有几个 shell）。
+   * 只有查看格的标签页直接关。
+   */
   const closeTab = (sheetId: string) => {
     const sheet = ws.sheets.find((entry) => entry.id === sheetId);
     if (sheet === undefined) return;
     const inside = leaves(sheet.root).map((leaf) => leaf.content);
+    const closing = shellsInSheet(sheet, shells).filter((shell) => !goneAddresses.has(shell.address));
     void (async () => {
       for (const content of inside) {
         if (!(await paneCanClose(content))) return;
       }
+      if (closing.length > 0) {
+        const names = closing.map((shell) => shell.name);
+        const ok = await confirm({
+          title: t("Close this tab?"),
+          message: t(
+            [
+              "Closing this tab will end the shell opened from the page: {names}.",
+              "Closing this tab will end {n} shells opened from the page: {names}.",
+            ],
+            { n: names.length, names: names.join(t(", ")) },
+          ),
+          okLabel: t("Close and end them"),
+          cancelLabel: t("Cancel"),
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      for (const shell of closing) void endTerminal(shell.address, [shell.address]);
       workspace.closeSheet(sheetId);
     })();
   };
 
+  // 正在开 shell：双击「＋」、连点两个分屏按钮时不并发发两个 `POST /api/terminals`。
+  const openingShell = useRef(false);
+
   /**
-   * 「＋」与 Ctrl+Shift+T：新标签页 + 新 shell（§4.26）。网页新开 shell 的后端（WB1）还没合并，所以现在
-   * 只提示一句，WK4 接上时把这里换成「新开 shell」的意图。
+   * 新开一个 shell（PLAN §4.26 WB1）：起点目录是聚焦终端的 cwd（协作图、员工页、设置、空工作区时
+   * 省略，由服务端用项目根）。成功后把它当终端内容打开——内容唯一键是 `term:<地址>`，所以连开两次
+   * 不会互相顶掉。失败用常驻错误提示（message + hint），不弹确认。
+   *
+   * `from` 是「按哪个内容取起点目录」：默认是当前聚焦的内容，分屏时传那一格自己的内容——`workspace.focus`
+   * 要下一次渲染才生效，这里读 `current` 会拿到上一个聚焦格（WK4 评审 I2）。
+   */
+  const openShell = (where: OpenIntent["where"], from: Content | null = current) => {
+    if (openingShell.current) return;
+    openingShell.current = true;
+    api.terminal
+      .open(startDir(from, instances))
+      .then(
+        (reply) => {
+          const shell = reply.data;
+          setOpenedShells((prev) => (prev.some((entry) => entry.address === shell.address) ? prev : [...prev, shell]));
+          workspace.open({ content: { kind: "term", address: shell.address, name: shell.name }, where });
+          // 左栏「Shell」一组也立刻列出它，不等下一次 3 秒轮询。
+          refreshInstances();
+        },
+        (err: unknown) => {
+          const problem = openFailure(explain(err, t, lang));
+          notify({ text: t(problem.msg, problem.params), error: true });
+        },
+      )
+      .finally(() => {
+        openingShell.current = false;
+      });
+  };
+
+  /**
+   * 「＋」与 Ctrl+Shift+T：新标签页 + 新 shell（§4.26）。为什么不是新开一个「空标签页」：标签页里
+   * 没有 shell 就只是一个空面板，用户要的是能敲字的终端。
    */
   const newTab = () => {
-    notify({ text: t("A new shell arrives with WK4; pick a terminal on the left for now."), error: false });
+    openShell("tab");
   };
 
   /**
@@ -328,7 +448,6 @@ export function App() {
   }, [current, mirroring]);
 
   // 恢复布局之后，在岗列表第一次回来时对一遍：按名接回，接不回的显示「不在了」、不握手（§4.26）。
-  const [goneAddresses, setGoneAddresses] = useState<ReadonlySet<string>>(new Set());
   const rebound = useRef(false);
   useEffect(() => {
     if (rebound.current || !workspace.restored || (instances === null && instancesError === null)) return;
@@ -370,10 +489,15 @@ export function App() {
     return {
       name: terminalLabel(address) ?? address,
       hint: address,
-      cwd: terminal?.cwd ?? null,
+      cwd:
+        terminal?.cwd ??
+        openedShells.find((entry) => entry.address === address)?.cwd ??
+        instances?.shells?.find((entry) => entry.address === address)?.cwd ??
+        null,
       status: icon === null ? null : { glyph: icon.glyph, cls: icon.cls, label: t(icon.label) },
-      shell: false,
-      closes: "detach",
+      // 网页新开的 shell：名字前加「shell」标签，关闭按钮是电源图标（关闭 = 结束这个 shell）。
+      shell: shells.has(address),
+      closes: shells.has(address) ? "end" : "detach",
     };
   };
 
@@ -507,7 +631,7 @@ export function App() {
           if (at === null) return false;
           const leafId = at.leaf.id;
           void paneCanClose(at.leaf.content).then((ok) => {
-            if (ok) workspace.close(leafId);
+            if (ok) closePane(leafId);
           });
           return true;
         }
@@ -587,7 +711,7 @@ export function App() {
   };
 
   return (
-    <ToastContext.Provider value={notify}>
+    <>
       <div
         className={asideOpen ? "app" : "app aside-hidden"}
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
@@ -658,17 +782,25 @@ export function App() {
             <PaneDepsContext.Provider value={paneDeps}>
               <WorkspaceView
                 ws={ws}
-                empty={<div className="empty muted">{t("Select a staff member on the left.")}</div>}
+                empty={
+                  <div className="empty muted">{t("Select a terminal on the left, or press {keys} for a new shell.", { keys: isMac() ? "Cmd+Shift+T" : "Ctrl+Shift+T" })}</div>
+                }
                 open={workspace.open}
                 focus={workspace.focus}
-                close={workspace.close}
+                close={closePane}
                 setRatio={workspace.setRatio}
+                onSplit={(leafId, direction) => {
+                  // 分屏 = 在这个格子里新开一个 shell（§4.26 WK4）：起点目录取这个终端自己的 cwd。
+                  const from = splitFrom(ws, leafId);
+                  workspace.focus(leafId);
+                  openShell(direction, from);
+                }}
               />
             </PaneDepsContext.Provider>
           </main>
         </div>
       </div>
-      <ToastHost message={toast} onClose={closeToast} />
+      {confirmElement}
       {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}
       {hireOpen ? (
         <HireDialog
@@ -716,6 +848,6 @@ export function App() {
       ) : null}
       {/* 放在最后：从删除弹层里再问「放弃修改吗」时，确认框叠在删除弹层上面。 */}
       <DiscardConfirmHost />
-    </ToastContext.Provider>
+    </>
   );
 }

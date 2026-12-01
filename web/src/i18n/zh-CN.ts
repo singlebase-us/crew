@@ -335,9 +335,21 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Close {name}": "关闭 {name}",
   "Close {name} (unsaved changes)": "关闭 {name}（有未保存的修改）",
   "New tab with a shell": "新建标签页（新 shell）",
-  "A new shell arrives with WK4; pick a terminal on the left for now.": "新开 shell 随 WK4 来；现在请从左栏选一个终端。",
   "Next tab": "下一个标签页",
   "Previous tab": "上一个标签页",
   "Close the focused pane": "关闭聚焦的面板",
   "Open in the workspace": "已打开",
+  "Select a terminal on the left, or press {keys} for a new shell.": "从左栏选一个终端，或按 {keys} 新开 shell。",
+
+  // 工作区标签页（PLAN §4.26 的 WK4）：网页新开的 shell、「shell」标签与电源图标的关闭按钮
+  "Shells": "Shell",
+  "Shells ({n})": "Shell（{n}）",
+  "The shell list could not be read.": "读不到 Shell 列表。",
+  "No shells opened from the page.": "还没有从网页新开的 shell。",
+  "Could not open a shell: {message}": "没能新开 shell：{message}",
+  "Could not open a shell: {message} (hint: {hint})": "没能新开 shell：{message}（提示：{hint}）",
+  "Close this tab?": "关闭这个标签页？",
+  "Closing this tab will end the shell opened from the page: {names}.": "关闭这个标签页会结束从网页新开的 shell：{names}。",
+  "Closing this tab will end {n} shells opened from the page: {names}.": "关闭这个标签页会结束 {n} 个从网页新开的 shell：{names}。",
+  "Close and end them": "关闭并结束",
 };

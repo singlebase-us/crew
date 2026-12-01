@@ -262,6 +262,16 @@ export interface TerminalScreen {
   text: string;
 }
 
+/**
+ * `POST /api/terminals`：网页新开的 shell（PLAN §4.26 WB1）。`cwd` 是服务端校验并 canonicalize 之后的
+ * 起点目录（省略时为项目根）；`name` 是 `shell-<n>` 形式的名字，只用于显示，接回只按地址（评审 R1）。
+ */
+export interface OpenedShell {
+  address: string;
+  name: string;
+  cwd: string;
+}
+
 /** `POST /api/terminals/<addr>/kill`：结束时回显被结束的地址（PLAN §4.23 第 16 项）。 */
 export interface Ended {
   address: string;

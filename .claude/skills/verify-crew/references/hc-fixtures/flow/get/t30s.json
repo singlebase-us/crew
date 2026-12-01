@@ -1,0 +1,1 @@
+{"address": "t30s", "name": "shell-1", "cwd": "/tmp", "labels": {"crew.shell": "1"}, "argv": ["/bin/sh", "-c", "unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec \"${SHELL:-/bin/sh}\"", "crew-shell"]}

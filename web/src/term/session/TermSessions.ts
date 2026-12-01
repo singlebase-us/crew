@@ -34,15 +34,16 @@ import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
 import { openableUrl, opensLink } from "../links";
 import { patchStyleNonce } from "../noncePatch";
-import { clampSize, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
+import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
 import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
 import { afterDrop, INITIAL_STATE, NO_RETRIES, type Probe, type RetryCount, type SessionState } from "./sessionState";
 import { HandshakeGate } from "./gate";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
 import "@xterm/xterm/css/xterm.css";
 
-// attach 不带历史（`history: 0`），这里留的是打开之后滚出屏幕的内容。
-const SCROLLBACK = 5000;
+// 终端保留多少行滚动内容，也是每次握手带的 `history`（PLAN §4.26 WB2）：切回停放的标签页、断线重连
+// 都重新 attach，服务端把这段历史一起重放，所以走开再回来还能往上滚到切走前的输出。
+const SCROLLBACK = HISTORY_LINES;
 // 拖动面板边框时等它停下来再排版：每发一次尺寸，终端里的程序就要整屏重排一次。
 const REFIT_DELAY_MS = 80;
 // 新连接一直没有输出时，等这么久就清掉上一个终端的画面。
@@ -499,7 +500,7 @@ class Session {
     if (terminal === undefined) return;
     // 一次只握手一个（§4.26 失败模式「同时恢复多个面板」）：轮不到就排队，上一个 open 或失败后再连。
     if (!this.service.claimHandshake(this)) return;
-    const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size)}`);
+    const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size, SCROLLBACK)}`);
     socket.binaryType = "arraybuffer";
     const conn: Connection = {
       socket,

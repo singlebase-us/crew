@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clampSize, parseSize, sameSize, sizeMessage, streamPath } from "./size.ts";
+import { clampSize, HISTORY_LINES, MAX_HISTORY, parseSize, sameSize, sizeMessage, streamPath } from "./size.ts";
 
 test("parseSize reads the size frame", () => {
   assert.deepEqual(parseSize('{"cols":80,"rows":24}'), { cols: 80, rows: 24 });
@@ -45,6 +45,15 @@ test("sizeMessage is exactly the two keys the server accepts", () => {
 });
 
 test("streamPath carries the panel size and keeps a remote address whole", () => {
-  assert.equal(streamPath("t1", { cols: 132, rows: 43 }), "/api/terminals/t1/ws?cols=132&rows=43");
-  assert.equal(streamPath("wsl/t67", { cols: 80, rows: 24 }), "/api/terminals/wsl/t67/ws?cols=80&rows=24");
+  assert.equal(streamPath("t1", { cols: 132, rows: 43 }), "/api/terminals/t1/ws?cols=132&rows=43&history=5000");
+  assert.equal(
+    streamPath("wsl/t67", { cols: 80, rows: 24 }),
+    "/api/terminals/wsl/t67/ws?cols=80&rows=24&history=5000",
+  );
+});
+
+test("every connection asks for the terminal's scrollback as history, which the server caps", () => {
+  // 每次连接（首次、停放后恢复、断线重连）都走这一条路径，所以都带 `history`。
+  assert.equal(HISTORY_LINES, MAX_HISTORY);
+  assert.equal(streamPath("t1", { cols: 80, rows: 24 }, 0), "/api/terminals/t1/ws?cols=80&rows=24&history=0");
 });

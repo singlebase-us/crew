@@ -52,7 +52,15 @@ export function sizeMessage(size: Size): string {
   return JSON.stringify({ cols: size.cols, rows: size.rows });
 }
 
-/** 实时画面的地址：面板尺寸跟着握手走，attach 一开始就是这个尺寸。 */
-export function streamPath(address: string, size: Size): string {
-  return `/api/terminals/${address}/ws?cols=${size.cols}&rows=${size.rows}`;
+/** 服务端接受的 `history` 上限（PLAN §4.26 WB2）：超过它的、非整数的握手是 400。 */
+export const MAX_HISTORY = 5000;
+/** 每次连接都带上的滚动历史行数：与终端的 `scrollback` 一致，切回停放的标签页能往上滚（用户 2026-11-30）。 */
+export const HISTORY_LINES = MAX_HISTORY;
+
+/**
+ * 实时画面的地址：面板尺寸跟着握手走，attach 一开始就是这个尺寸；`history` 让 hc 把滚出屏幕的内容
+ * 一并重放（单位是行，按握手的 `cols` 重排，见 PLAN §4.26 WB2 的实测）。
+ */
+export function streamPath(address: string, size: Size, history: number = HISTORY_LINES): string {
+  return `/api/terminals/${address}/ws?cols=${size.cols}&rows=${size.rows}&history=${history}`;
 }

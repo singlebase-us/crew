@@ -23,6 +23,7 @@ import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
+import { shellName, shellRows } from "./shells";
 import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
@@ -101,6 +102,8 @@ export function InstancesPane({
 
   // 正在结束的行 / 子树先不画（用户 2026-11-30）：同一帧消失，kill 在后台跑。
   const list = visibleTerminals(instances?.terminals ?? [], ending.pending);
+  // 网页新开的 shell 单独一组（PLAN §4.26「左栏」）：读不到时是 `null`，画「读不到」而不是「没有」。
+  const shells = shellRows(instances?.shells ?? null, ending.pending);
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
   const tree = instances === null ? undefined : visibleTree(instances.tree, ending.pending);
 
@@ -509,6 +512,73 @@ export function InstancesPane({
     terminal.address === undefined ? [] : [{ address: terminal.address, parent: terminal.parent ?? null }],
   );
 
+  /**
+   * 网页新开的 shell（PLAN §4.26「左栏」）：列在在岗树下面，名字 · cwd；点击、右键和实例行一样
+   * （右键没有「打开档案」——shell 不属于任何员工）。读不到 `shells` 时只画一行「读不到」。
+   */
+  const shellSection = () => {
+    const open = !collapsed.has("shells");
+    const rows = shells ?? [];
+    return (
+      <>
+        <div className="sec" id="shell-head">
+          {twisty("shells")}
+          {shells === null ? t("Shells") : t("Shells ({n})", { n: rows.length })}
+        </div>
+        <div id="shells" hidden={!open}>
+          {shells === null ? <div className="note">{t("The shell list could not be read.")}</div> : null}
+          {shells !== null && rows.length === 0 ? <div className="note">{t("No shells opened from the page.")}</div> : null}
+          {rows.map((shell) => {
+            const name = shellName(shell);
+            const cwd = shell.cwd ?? null;
+            return (
+              <div
+                key={shell.address}
+                className={"row inst shell" + (openKeys.has(`term:${shell.address}`) ? " open" : "")}
+                title={cwd === null ? shell.address : `${shell.address} · ${cwd}`}
+                data-address={shell.address}
+                data-open={openKeys.has(`term:${shell.address}`) ? "1" : undefined}
+                tabIndex={0}
+                onClick={() => onTerminal(shell.address)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openMenu({
+                    owner: null,
+                    address: shell.address,
+                    spoken: name,
+                    ended: [shell.address],
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  openMenu({
+                    owner: null,
+                    address: shell.address,
+                    spoken: name,
+                    ended: [shell.address],
+                    x: rect.left + 24,
+                    y: rect.top + rect.height,
+                  });
+                }}
+              >
+                <span className="twisty" />
+                <span className="mono">{name}</span>
+                {openMark(shell.address)}
+                {cwd === null ? null : <span className="faint shell-cwd">{cwd}</span>}
+              </div>
+            );
+          })}
+        </div>
+      </>
+    );
+  };
+
   return (
     <>
       <div className="sec" id="inst-head">
@@ -546,6 +616,7 @@ export function InstancesPane({
             : tree.map(groupHeader)
           : null}
       </div>
+      {instances === null ? null : shellSection()}
     </>
   );
 }

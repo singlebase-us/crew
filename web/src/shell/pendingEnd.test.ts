@@ -167,3 +167,16 @@ test("a_mounted_flow_graph_that_does_not_list_the_address_keeps_it_hidden", () =
   const afterBoth = confirmEnds(afterFlow, stillShown(presentAddresses(instances(["d"], [])), new Set(["p", "d"])));
   assert.equal(afterBoth.size, 0);
 });
+
+test("a page shell counts as listed, so ending it is not confirmed until the shell list drops it", () => {
+  const withShell = (has: boolean): Instances => ({
+    terminals: [],
+    tree: [],
+    shells: has ? [terminal("t9")] : [],
+  });
+  const pending = beginEnd(NO_ENDS, ["t9"]);
+  // 刚点下去：`shells` 里还列着，集合不能放它出来（左栏「Shell」一组要继续藏）。
+  assert.deepEqual([...confirmEnds(pending, presentAddresses(withShell(true)))], ["t9"]);
+  // 真结束了：`shells` 里没有了，集合可以清掉。
+  assert.equal(confirmEnds(pending, presentAddresses(withShell(false))).size, 0);
+});
