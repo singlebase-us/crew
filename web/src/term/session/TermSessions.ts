@@ -36,6 +36,7 @@ import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
 import { openableUrl, opensLink } from "../links";
 import { patchStyleNonce } from "../noncePatch";
+import { cwdFromOsc } from "../osc";
 import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
 import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
 import {
@@ -178,7 +179,12 @@ class Engine {
 
     this.disposables.push(
       terminal.onResize(() => this.owner?.publish()),
-      terminal.onData((data) => this.owner?.send(inputFrames(data))),
+      terminal.onData((data) => {
+        this.owner?.send(inputFrames(data));
+        // 用户提交了一行（回车）：`useLiveCwd` 据此在 150 ms 后读一次 `/cwd`（V3）。不装 integration 的终端
+        // 也能在 `cd` 之后立刻纠正标题栏，不用等 2 秒轮询。
+        if (data.includes("\r")) this.owner?.submit();
+      }),
       terminal.onBinary((data) => this.owner?.send(binaryFrames(data))),
     );
     // 终端里程序的键盘模式（kitty 键盘协议、modifyOtherKeys），hc 原样转来，见 keyboard.ts。
@@ -203,6 +209,20 @@ class Engine {
       }),
       terminal.parser.registerEscHandler({ final: "c" }, () => {
         keyboard.reset();
+        return false;
+      }),
+    );
+    // 终端自己报的目录（V3）：OSC 633 `P;Cwd=` 与 OSC 7 `file://`。只读不吞（返回 false），
+    // xterm 与终端里的程序看到的序列与没装处理器时一样。解析在 `../osc.ts`。
+    this.disposables.push(
+      terminal.parser.registerOscHandler(633, (data) => {
+        const cwd = cwdFromOsc(633, data);
+        if (cwd !== null) this.owner?.reportCwd(cwd);
+        return false;
+      }),
+      terminal.parser.registerOscHandler(7, (data) => {
+        const cwd = cwdFromOsc(7, data);
+        if (cwd !== null) this.owner?.reportCwd(cwd);
         return false;
       }),
     );
@@ -446,7 +466,17 @@ class Session {
     for (const frame of frames) conn.socket.send(frame);
   }
 
-  /** 外观变了（字体、配色）：套上去，下一帧重新量（xterm 换字体后要重新测一次字宽）。 */
+  /** 用户提交了一行（回车）：告诉订阅者，`useLiveCwd` 会在去抖之后读一次 `/cwd`。 */
+  submit(): void {
+    this.service.submitted(this);
+  }
+
+  /** 终端自己报了目录（OSC 633 / OSC 7）：标题栏当场换，不用等轮询。 */
+  reportCwd(cwd: string): void {
+    this.service.reportCwd(this, cwd);
+  }
+
+  /** 外观变了（字体、配色）：套上去，下一帧重新量（xterm 换字体后要重新测字宽）。 */
   restyle(options: ITerminalOptions): void {
     this.engine?.apply(options);
     this.refitSoon(false);
@@ -601,6 +631,8 @@ class Session {
       if (conn.done) return;
       conn.opened = performance.now();
       this.retry = { ...this.retry, offline: 0 };
+      // 接上了（含重连）：attach 的重绘不重放 OSC，`useLiveCwd` 要让焦点那一格立刻重读 `/cwd`（V3）。
+      this.service.attached(this);
       // 恢复了：提示自动消失，还没显示的也不显示了。
       this.calm();
       this.patch({ phase: "live", notice: null });
@@ -692,6 +724,12 @@ export class TermSessions {
   private watching = false;
   /** 地址 → 「这个终端结束了」的订阅者（`onEnded`）。 */
   private readonly endListeners = new Map<string, Set<(exitCode: number | null) => void>>();
+  /** 地址 → 「用户提交了一行」的订阅者（`onSubmitted`，V3）。 */
+  private readonly submitListeners = new Map<string, Set<() => void>>();
+  /** 地址 → 「终端报了自己的目录」的订阅者（`onCwd`，V3）。 */
+  private readonly cwdListeners = new Map<string, Set<(cwd: string) => void>>();
+  /** 地址 → 「接上了（含重连）」的订阅者（`onAttached`，V3）。 */
+  private readonly attachListeners = new Map<string, Set<() => void>>();
 
   /**
    * 打开（或拿到已开着的）某个地址的会话。同一个地址在网页里只开一次（PLAN §4.26「内容唯一」）。
@@ -741,6 +779,78 @@ export class TermSessions {
     };
   }
 
+  /**
+   * 订阅某个地址「用户提交了一行」（回车，V3）：`useLiveCwd` 据此在 150 ms 后读一次 `/cwd`。
+   * 返回退订函数。会话被 `release` 之后不再通知。
+   */
+  onSubmitted(address: string, listener: () => void): () => void {
+    let listeners = this.submitListeners.get(address);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.submitListeners.set(address, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.submitListeners.get(address);
+      current?.delete(listener);
+      if (current?.size === 0) this.submitListeners.delete(address);
+    };
+  }
+
+  /**
+   * 订阅某个地址「终端自己报了目录」（OSC 633 / OSC 7，V3）：标题栏当场换。
+   * 返回退订函数。会话被 `release` 之后不再通知。
+   */
+  onCwd(address: string, listener: (cwd: string) => void): () => void {
+    let listeners = this.cwdListeners.get(address);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.cwdListeners.set(address, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.cwdListeners.get(address);
+      current?.delete(listener);
+      if (current?.size === 0) this.cwdListeners.delete(address);
+    };
+  }
+
+  /**
+   * 订阅某个地址「接上了」（首次握手或重连成功，V3）：`useLiveCwd` 用它让焦点那一格立刻重读 `/cwd`，
+   * 因为 attach 的重绘不会再报一次 OSC。返回退订函数。
+   */
+  onAttached(address: string, listener: () => void): () => void {
+    let listeners = this.attachListeners.get(address);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.attachListeners.set(address, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.attachListeners.get(address);
+      current?.delete(listener);
+      if (current?.size === 0) this.attachListeners.delete(address);
+    };
+  }
+
+  /** 会话接上了（`Session.connect` 的 open 回调）。 */
+  attached(session: Session): void {
+    if (this.sessions.get(session.address) !== session) return;
+    for (const listener of [...(this.attachListeners.get(session.address) ?? [])]) listener();
+  }
+
+  /** 会话里用户按了回车（`Session.submit`）。 */
+  submitted(session: Session): void {
+    if (this.sessions.get(session.address) !== session) return;
+    for (const listener of [...(this.submitListeners.get(session.address) ?? [])]) listener();
+  }
+
+  /** 会话里终端报了自己的目录（`Session.reportCwd`）。 */
+  reportCwd(session: Session, cwd: string): void {
+    if (this.sessions.get(session.address) !== session) return;
+    for (const listener of [...(this.cwdListeners.get(session.address) ?? [])]) listener(cwd);
+  }
+
   /** 会话发现终端结束了。 */
   ended(session: Session, exitCode: number | null): void {
     if (this.sessions.get(session.address) !== session) return;
@@ -770,6 +880,9 @@ export class TermSessions {
 
   forget(session: Session): void {
     if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
+    this.submitListeners.delete(session.address);
+    this.cwdListeners.delete(session.address);
+    this.attachListeners.delete(session.address);
     vacate(this.slots, session);
     this.gate.forget(session);
   }

@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { LIVE_CWD_MS, cwdFor, cwdWanted, readCwd, withCwd, withoutCwd } from "./liveCwd.ts";
+import {
+  FOCUSED_CWD_MS,
+  LIVE_CWD_MS,
+  SUBMIT_DEBOUNCE_MS,
+  cwdFor,
+  cwdWanted,
+  dueSubmits,
+  readCwd,
+  replyIsOld,
+  requestCwd,
+  settleCwd,
+  withCwd,
+  withoutCwd,
+} from "./liveCwd.ts";
 
 test("the focused pane's directory is read first, then the rest on a slow timer", () => {
   const last = new Map<string, number>();
@@ -10,8 +23,8 @@ test("the focused pane's directory is read first, then the rest on a slow timer"
   // 刚问过的不再问；只有到点的才问。
   last.set("t1", 1_000);
   last.set("t2", 1_000);
-  assert.deepEqual(cwdWanted("t1", ["t1", "t2"], last, 1_000 + LIVE_CWD_MS - 1), []);
-  assert.deepEqual(cwdWanted("t1", ["t1", "t2"], last, 1_000 + LIVE_CWD_MS), ["t1", "t2"]);
+  assert.deepEqual(cwdWanted("t1", ["t1", "t2"], last, 1_000 + LIVE_CWD_MS - 1, LIVE_CWD_MS, false, LIVE_CWD_MS), []);
+  assert.deepEqual(cwdWanted("t1", ["t1", "t2"], last, 1_000 + LIVE_CWD_MS, LIVE_CWD_MS, false, LIVE_CWD_MS), ["t1", "t2"]);
 });
 
 test("switching focus reads that terminal right away even if it was just read", () => {
@@ -20,11 +33,11 @@ test("switching focus reads that terminal right away even if it was just read", 
     ["t2", 1_000],
   ]);
   // t2 刚问过，但用户刚切到它——立刻再问一次，标题栏不能停在旧目录上。
-  assert.deepEqual(cwdWanted("t2", ["t1"], last, 1_500, 60_000, true), ["t2"]);
-  // 焦点没变时它照常按慢轮询走，不因为「聚焦着」就每轮都问。
-  assert.deepEqual(cwdWanted("t2", ["t1"], last, 1_500, 60_000), []);
+  assert.deepEqual(cwdWanted("t2", ["t1"], last, 1_500, 60_000, true, 60_000), ["t2"]);
+  // 焦点没变时它照常按慢轮询走，不因为「聚焦着」就每轮都问（间隔由调用方给，见下一条测试）。
+  assert.deepEqual(cwdWanted("t2", ["t1"], last, 1_500, 60_000, false, 60_000), []);
   // 聚焦的那一格不在开着的终端里（空工作区 / 协作图）时只问开着的那些。
-  assert.deepEqual(cwdWanted(null, ["t1"], last, 1_500, 60_000, true), []);
+  assert.deepEqual(cwdWanted(null, ["t1"], last, 1_500, 60_000, true, 60_000), []);
 });
 
 test("a directory read back is kept per address, and a failed read changes nothing", () => {
@@ -61,4 +74,80 @@ test("the live directory wins, and the launch directory is the fallback when the
   assert.equal(cwdFor(list, "t2", "/w/repo"), "/w/repo");
   // 两者都没有：标题栏不显示目录，新 shell 交给服务端用项目根。
   assert.equal(cwdFor(list, "t3", null), null);
+});
+
+test("the focused pane is read every 2 s and the others every 10 s", () => {
+  const last = new Map([
+    ["t1", 1_000],
+    ["t2", 1_000],
+  ]);
+  // 1.9 秒后：谁都还没到点。
+  assert.deepEqual(cwdWanted("t1", ["t1", "t2"], last, 1_000 + FOCUSED_CWD_MS - 100), []);
+  // 2 秒后：只有聚焦的 t1 到点；t2 还要等 10 秒。
+  assert.deepEqual(cwdWanted("t1", ["t1", "t2"], last, 1_000 + FOCUSED_CWD_MS), ["t1"]);
+  // 焦点换到 t2：轮询间隔跟着换，t1 退回 10 秒。
+  assert.deepEqual(cwdWanted("t2", ["t1", "t2"], last, 1_000 + FOCUSED_CWD_MS + 1), ["t2"]);
+  // 10 秒后：两个都到点（t1 按 10 秒、t2 按 2 秒）。
+  assert.deepEqual(cwdWanted("t2", ["t1", "t2"], last, 1_000 + LIVE_CWD_MS), ["t1", "t2"]);
+  // 聚焦的格子不在开着的终端里时，开着的那些照旧按 10 秒走。
+  assert.deepEqual(cwdWanted("t9", ["t1", "t2"], last, 1_000 + LIVE_CWD_MS), ["t1", "t2", "t9"]);
+});
+
+test("a submitted line asks once after the debounce", () => {
+  const submits = new Map([["t1", 1_000]]);
+  const asked = new Map<string, number>();
+  // 还没到 150 ms：不问。
+  assert.deepEqual(dueSubmits(submits, asked, 1_000 + SUBMIT_DEBOUNCE_MS - 1), []);
+  assert.deepEqual(dueSubmits(submits, asked, 1_000 + SUBMIT_DEBOUNCE_MS), ["t1"]);
+  // 问过之后（记在 `asked` 里）就不再问。
+  asked.set("t1", 1_000 + SUBMIT_DEBOUNCE_MS);
+  assert.deepEqual(dueSubmits(submits, asked, 1_000 + 5_000), []);
+  // 一次 `cd` 里连按三次回车：只按最后一次算，一次只问一次。
+  submits.set("t1", 2_000);
+  submits.set("t1", 2_050);
+  submits.set("t1", 2_100);
+  assert.deepEqual(dueSubmits(submits, asked, 2_100 + SUBMIT_DEBOUNCE_MS), ["t1"]);
+  asked.set("t1", 2_100 + SUBMIT_DEBOUNCE_MS);
+  assert.deepEqual(dueSubmits(submits, asked, 2_100 + 5_000), []);
+});
+
+test("a second Enter while in flight asks again when the first answer arrives", () => {
+  const inFlight = new Set<string>();
+  const again = new Set<string>();
+  // 第一次回车：现在发。
+  assert.equal(requestCwd(inFlight, again, "t1"), true);
+  assert.equal(inFlight.has("t1"), true);
+  // 读还在路上又来一次回车：记下来，不并发发第二个。
+  assert.equal(requestCwd(inFlight, again, "t1"), false);
+  assert.equal(again.has("t1"), true);
+  // 答复回来：要求再问一次。
+  assert.equal(settleCwd(inFlight, again, "t1"), true);
+  assert.equal(inFlight.has("t1"), false);
+  // 再问一次之后答复回来：不用再问。
+  assert.equal(requestCwd(inFlight, again, "t1"), true);
+  assert.equal(settleCwd(inFlight, again, "t1"), false);
+});
+
+test("a directory reported by the terminal is shown at once", () => {
+  let list: readonly { address: string; cwd: string }[] = [];
+  list = withCwd(list, { address: "t1", cwd: "/w/repo" });
+  // OSC 报上来的目录不用问接口，当场换掉标题栏。
+  list = withCwd(list, { address: "t1", cwd: "/w/repo/src" });
+  assert.deepEqual(list, [{ address: "t1", cwd: "/w/repo/src" }]);
+  assert.equal(cwdFor(list, "t1", "/w/repo"), "/w/repo/src");
+  // 报的是同一个目录：对象不变，免得白白重渲染。
+  assert.equal(withCwd(list, { address: "t1", cwd: "/w/repo/src" }), list);
+});
+
+test("a directory reported around a read wins over the read's answer", () => {
+  // 从没报过目录（0 表示「没报过」）：答复照用。
+  assert.equal(replyIsOld(10_000, 0), false);
+  // 问出去之后 300 ms 终端报了目录：这次答复可能是报告之前的快照，丢掉。
+  assert.equal(replyIsOld(10_000, 10_300), true);
+  // 问出去之前 400 ms 报的：`hc` 那时还没跟上，答复照样可能是旧的。
+  assert.equal(replyIsOld(10_000, 9_600), true);
+  // 问出去之前 1 秒以上报的：答复不会比它旧，照用。
+  assert.equal(replyIsOld(10_000, 8_500, 1_000), false);
+  // 窗口可以调（测试里收紧到 300 ms）。
+  assert.equal(replyIsOld(10_000, 9_600, 300), false);
 });

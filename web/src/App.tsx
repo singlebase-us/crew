@@ -763,6 +763,11 @@ export function App() {
       ready: rebound,
       end: endFromPane,
       ended: sessionEnded,
+      // 目录（V3）：终端报的 OSC 当场换；回车 150 ms 后读一次；重连上了焦点格立刻读一次。
+      // 三个都是 `useLiveCwd` 里稳定的 `useCallback`，面板按它们订阅，不会每次渲染都重订。
+      cwdReported: liveCwd.reported,
+      lineSubmitted: liveCwd.submitted,
+      reattached: liveCwd.reattached,
     },
     settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
   };
