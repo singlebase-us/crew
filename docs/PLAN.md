@@ -1446,24 +1446,26 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 
 ### 4.27 SC：`crew serve` 并发分发与 hc 调用期限
 
-依据：`docs/adr/0002-serve-concurrency-and-hc-deadlines.md`（2026-12-02 用户选「A–E 全做」的 A；取代 §4.26 的 WB3）。本节写的验收测试名都是**尚未实现**的短名，实现时改成 `模块::tests::名字` 或 `tests/文件.rs::名字` 的写法。
+依据：`docs/adr/0002-serve-concurrency-and-hc-deadlines.md`（2026-12-02 用户选「A–E 全做」的 A；取代 §4.26 的 WB3）。2026-12-02 已实现（`feat/serve-concurrency`），验收测试名已换成完整写法。
 
 - **分发**：
   - 主循环只做鉴权（`serve::guard`）、静态资源和分发；
   - 读请求（`GET`，静态资源以外）进读线程池（4 个线程，有界队列 64，满了回 503，hint 为 `crew serve is busy; retry in a moment`）；
-  - 写请求（`POST` / `PUT` / `DELETE`）进唯一的写线程，按到达顺序逐个执行；
+  - 写请求（`POST` / `PUT` / `DELETE`）进唯一的写线程，按到达顺序逐个执行（写队列同样有界 64，满了同样回 503）；
+  - 鉴权（`serve::guard` 的 `check`）在主循环里先做一次，没过的直接回、不进队列；静态资源（`/`、`/index.html`、`/app.css`、`/app.js`）和不认识的方法也在主循环里直接回；线程池与「忙」的回复在 `src/serve/dispatch.rs`；
   - WebSocket 每条连接一个线程，attach 在这个线程里做。握手失败照旧回带 hint 的 HTTP 错误，成功才回 101（§4.23 第 10 条不变）。
 - **期限**：
   - `src/hc/invoke.rs` 的 `invoke_output` 本身带 5 秒期限（`HC_CALL_DEADLINE`），不保留没有期限的版本；超时就结束子进程，返回 `Error::external`，message 为 `hc did not answer within 5 s (hc <子命令>)`，hint 为 `check that the hc core is running (hc server status) and retry; if WSL is starting, wait a few seconds`。CLI 超时 exit 3，serve 回 502。
-  - `hc connect` 握手（hello + attach，以及原生 Windows 的 `terminal.run`）带 10 秒期限（`ATTACH_DEADLINE`），超时同样处理。
+  - `hc connect` 握手（hello + attach，以及原生 Windows 的 `terminal.run`）带 10 秒期限（`ATTACH_DEADLINE`），超时同样处理，message 是 `hc did not answer within 10 s (hc connect, terminal.attach)` / `(hc connect, terminal.run)`。做法：握手在另一条线程里读写，到期就结束 `hc connect`，那条线程读到 EOF 自己退出（`hc::invoke::within`、`abandon`）。
+  - CLI 调用的 stdout、stderr 各由一条线程读到 EOF，再等进程结束（只等进程不读管道的话，输出超过管道缓冲区时 hc 卡在写上，会被误判成超时）；到期只 `kill`、另起线程收尸，不让调用方等一个杀不掉的进程。
   - 泵线程里的数据流不加期限（§4.23 的看门狗管）。
-- **缓存锁**：`labels`、`shells` 两个缓存采用「锁内取快照 → 锁外调 hc → 锁内合并」，不在持锁时调用 hc（今天 `instances()` 在调 hc 的整个过程中都持锁，`src/serve/mod.rs:360-362`）。
+- **缓存锁**：`labels`、`shells` 两个缓存采用「锁内取快照 → 锁外调 hc → 锁内换上用过的快照」（`Server::with_caches`，`/api/instances` 与 `/api/flow/graph` 共用），不在持锁时调用 hc。两个并发请求各自填自己的快照，后写回的那份留下；少掉的条目下次轮询再问 hc（缓存只省调用，不影响结果）。
 - **退出**：`--exit-on-stdin-close` 读到 EOF 后不再接新请求，最多等 `STOP_GRACE` 让在途的读、写请求完成，然后退出。
 - **不新增 `CREW_*` 变量**：期限是库里的常量，单测调带 deadline 参数的内部函数（用短期限测）；新增 `CREW_*` 会改变网页 shell 包装命令里 unset 的清单，旧 shell 就会失认（V4 评审 R1）。
-- **假 hc**：`FAKE_HC_HANG_ON=<键>`（键的写法同 `FAKE_HC_EXIT_ON`：`ls`、`ls-shell`、`get`、`kill`、`run`、`hello`、`attach`），命中就睡 600 秒、不输出。
+- **假 hc**：`FAKE_HC_HANG_ON=<键>`（键的写法同 `FAKE_HC_EXIT_ON`：`ls`、`ls-shell`、`get`、`kill`、`run`、`hello`、`attach`），命中就睡 600 秒、不输出（connect 里的 `hello` / `attach` / `run` 改成读 stdin 到 EOF，调用方没了它就退出，测试不留睡眠进程；睡之前把 pid 写到 `<FAKE_HC_LOG>.hang.pid`，测试据此确认进程被结束）；另加 `FAKE_HC_SLEEP_ON=<子命令>` + `FAKE_HC_SLEEP_MS`（先记日志、再睡、照常回，测写请求串行与停下时等在途请求）。
 - **验收**：
-  - 集成测试：`hung_hc_ls_does_not_block_other_requests`（`/api/staff` 1 秒内 200）、`instances_time_out_with_502_and_hint`（真实 5 秒）、`hung_attach_does_not_block_other_requests`、`writes_run_one_at_a_time_in_arrival_order`、`concurrent_instances_polls_do_not_wait_on_each_other`、`stdin_eof_waits_for_in_flight_requests_then_exits`、`brief_times_out_with_exit_3_and_hint`；
-  - 单测：`invoke_gives_up_after_the_deadline_and_kills_the_child`、`attach_handshake_gives_up_after_the_deadline`、`connect_run_gives_up_after_the_deadline`、`full_read_queue_is_503_with_hint`；
+  - 集成测试：`tests/serve_concurrency.rs::hung_hc_ls_does_not_block_other_requests`（`/api/staff` 1 秒内 200）、`tests/serve_concurrency.rs::instances_time_out_with_502_and_hint`（真实 5 秒）、`tests/serve_concurrency.rs::hung_attach_does_not_block_other_requests`、`tests/serve_concurrency.rs::writes_run_one_at_a_time_in_arrival_order`、`tests/serve_concurrency.rs::concurrent_instances_polls_do_not_wait_on_each_other`、`tests/serve_concurrency.rs::stdin_eof_waits_for_in_flight_requests_then_exits`、`tests/cli_brief.rs::brief_times_out_with_exit_3_and_hint`；
+  - 单测：`hc::tests::invoke_gives_up_after_the_deadline_and_kills_the_child`、`hc::tests::attach_handshake_gives_up_after_the_deadline`、`hc::tests::connect_run_gives_up_after_the_deadline`、`serve::dispatch::tests::full_read_queue_is_503_with_hint`、`serve::dispatch::tests::single_worker_runs_jobs_in_order_without_overlap`；
   - `arch_tests::crew_env_literals_are_listed`、`hc::tests::shell_argv_is_exact` 的期望值不变；
   - 真实 hc 复现（隔离 core 加 SIGSTOP）：`/api/staff` 不受影响，`/api/instances` 5 秒左右回 502，`SIGCONT` 后下一次轮询恢复 200。
 - 派谁：senior-be，architect 评审；估算 2 人日。之后的 C（attach 带 `display`）、D（hc 协议小修）都改 `src/serve/term.rs` / `src/hc/stream.rs`，排在本节之后。
