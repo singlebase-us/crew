@@ -75,7 +75,7 @@ test("a split takes the cwd of the pane that was split, not of the pane focused 
         id: "s1",
         focus: "p1",
         title: null,
-        pinned: false,
+        pinned: false, preview: false,
         root: {
           type: "split",
           dir: "r",
@@ -108,7 +108,7 @@ test("closing a tab with shells asks nothing and ends exactly those shells", () 
     id: "s1",
     focus: "p1",
     title: null,
-    pinned: false,
+    pinned: false, preview: false,
     root: {
       type: "split",
       dir: "r",

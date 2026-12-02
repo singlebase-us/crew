@@ -5,6 +5,8 @@
 //   {"v":1,"active":"s1","mru":["s1","s3"],"sheets":[{"id":"s1","f":"p2","n":<节点>}, …]}
 //   标签页可以带 `t`：用户起的名字（用户 2026-12-02）；没有这个键就是自动名字（旧 cookie 照样读得出来）。
 //   标签页可以带 `p: true`：固定在标签栏最左边（同一天，照 VS Code）；没有这个键就是没固定。
+//   标签页可以带 `pv: true`：预览标签（用户 2026-12-02，同 VS Code 的 enablePreview）；没有这个键就是常驻
+//   （旧 cookie 一样读得出来）。恢复时全局最多留一个预览。
 //   节点：拆分 {"d":"r"|"c","r":0.1–0.9,"a":<节点>,"b":<节点>}
 //         叶子 {"id","c":"t","addr","name"} | {"id","c":"flow"} | {"id","c":"staff","name"} | {"id","c":"settings"}
 //         （员工页每个员工一个，同一份 cookie 里可以有多个 staff 叶子；旧版 crew 读到多个时按它的旧内容键去重、留第一个）
@@ -55,6 +57,8 @@ function sheetJson(sheet: Sheet): Json {
   if (sheet.title !== null) json["t"] = sheet.title;
   // `p` 是固定（用户 2026-12-02）：没有这个键就是没固定。
   if (sheet.pinned) json["p"] = true;
+  // `pv` 是预览标签（用户 2026-12-02）：没有这个键就是常驻。
+  if (sheet.preview) json["pv"] = true;
   return json;
 }
 
@@ -162,12 +166,21 @@ export function migrate(raw: unknown): Workspace | null {
       focus: focus !== null && kept.some((leaf) => leaf.id === focus) ? focus : (kept[0]?.id ?? id),
       title: title === null ? null : cleanTitle(title),
       pinned: entry["p"] === true,
+      preview: entry["pv"] === true,
     });
   }
   if (sheets.length === 0) return EMPTY_WORKSPACE;
+  // 预览标签全局最多一个（`open` 维护这个不变式）：手改的 cookie 里有两个，只留第一个。
+  let seenPreview = false;
+  const single = sheets.map((sheet) => {
+    if (!sheet.preview) return sheet;
+    if (seenPreview) return { ...sheet, preview: false };
+    seenPreview = true;
+    return sheet;
+  });
   // 固定页必须排在 `sheets` 最前面（`canMoveSheet` / `pinnedCount` 按「前 N 个是固定页」算）：应用自己
   // 维护得住，只有手改 cookie 会破，恢复时按稳定排序修回来（评审 P3）。
-  const ordered = [...sheets.filter((sheet) => sheet.pinned), ...sheets.filter((sheet) => !sheet.pinned)];
+  const ordered = [...single.filter((sheet) => sheet.pinned), ...single.filter((sheet) => !sheet.pinned)];
   const mru = Array.isArray(raw["mru"]) ? raw["mru"].filter((id): id is string => typeof id === "string" && sheetIds.has(id)) : [];
   const recent = [...new Set([...mru, ...ordered.map((sheet) => sheet.id)])];
   const wanted = str(raw["active"]);

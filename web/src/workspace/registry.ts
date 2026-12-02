@@ -57,6 +57,11 @@ export interface PaneEnv {
   setTitle(title: PaneTitle): void;
   /** 标题栏右键菜单里内容自己的项（终端：「退出」）；和标题一样由内容交出来，视图打开菜单时读。 */
   setActions(actions: readonly PaneAction[]): void;
+  /**
+   * 用户动过这一页，把它从预览标签转成常驻（VS Code 的 `enablePreview`，用户 2026-12-02）：终端在真的发键给
+   * hc 时、内容里有输入/改动时调。已经不是预览就当没发生（模型里 `commitPreview` 保证）。
+   */
+  commitPreview(): void;
 }
 
 type Of<K extends ContentKind> = Extract<Content, { kind: K }>;

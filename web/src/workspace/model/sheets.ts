@@ -2,6 +2,10 @@
 //
 // 两类标签页：分屏标签页（一棵分屏树，叶子里放终端或协作图）与整页标签页（员工页每个员工一个、设置一个，
 // 根就是那一个叶子）。打开不替换（§4.26 交互模型 v2 O1–O6）：开着就跳过去，没开就新开标签页或按位置拆一格。哪一类由根里的内容决定（`placementOf`），不另存一个字段，免得两处说法不一致。
+//
+// 例外是「预览标签」（VS Code 的 `workbench.editor.enablePreview`，用户 2026-12-02）：单击打开的员工页 / 终端 /
+// 协作图 / 设置先是预览（标题斜体），再打开别的就替换它（全局最多一个）；一有编辑、键盘输入、双击、固定、
+// 重命名、拖动、拆格就转常驻。网页 shell 永远常驻。
 // 每个标签页记住自己聚焦的面板：切回来时回到上次聚焦的那个。
 //
 // 页面（`pages/`、`flow/`、`shell/`）可以 import 这里的意图类型，把「要打开什么」交给工作区；它们不
@@ -66,6 +70,12 @@ export interface Sheet {
    * 非固定页不能排到它们前面。只存在 cookie 里。
    */
   pinned: boolean;
+  /**
+   * 预览标签（用户 2026-12-02，照 VS Code `workbench.editor.enablePreview`）：单击打开、还没被编辑/输入的
+   * 内容，标签名用斜体；再打开别的就会替换它，全局最多一个。固定、重命名、拖动、拆格、编辑、键盘输入都把它
+   * 转成常驻（`commitPreview`）。存在 cookie 里；旧布局没有这一项，一律当常驻。
+   */
+  preview: boolean;
 }
 
 /** 自定义标签名的最长长度：再长截断（cookie 预算有限，标签栏也放不下）。 */
@@ -86,6 +96,11 @@ export const EMPTY_WORKSPACE: Workspace = { sheets: [], active: null, recent: []
 /** 「打开」意图：左栏、协作图节点、地址栏 hash 都发这个。 */
 export interface OpenIntent {
   content: Content;
+  /**
+   * 要开成预览标签（单击链路：左栏行、协作图节点、搜索、地址栏 hash）。默认常驻；网页 shell 一律常驻
+   * （`open` 的调用方给假）。已经开着的、放在分屏里的、放不下的都不看这个标志。
+   */
+  preview?: boolean;
   /**
    * 已开着就切到它所在的标签页并聚焦那一格（内容键全工作区唯一，O1；位置参数不起作用，不复制、不搬，O6）。
    * 没开着：`tab` 新开一个只有它的标签页；`left` / `right` / `up` / `down` 把「当前或最近用过的分屏标签页」的
@@ -179,9 +194,9 @@ function show(ws: Workspace, at: Located, content: Content): Workspace {
 }
 
 /** 新开一个只有这一格的标签页。不设上限，也不关别的标签页（S2，取代「满 12 个关最久没看的」）。 */
-function newSheet(ws: Workspace, content: Content): Workspace {
+function newSheet(ws: Workspace, content: Content, preview: boolean): Workspace {
   const leaf: Leaf<Content> = { type: "leaf", id: `p${ws.seq + 1}`, content };
-  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id, title: null, pinned: false };
+  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id, title: null, pinned: false, preview };
   return { sheets: [...ws.sheets, sheet], active: sheet.id, recent: touch(ws.recent, sheet.id), seq: ws.seq + 2 };
 }
 
@@ -195,10 +210,10 @@ export function cleanTitle(title: string): string | null {
   return [...one].slice(0, TAB_TITLE_MAX).join("");
 }
 
-/** 给标签页改名（用户 2026-12-02）：空名字回到自动名字。只有 `Sheet.title` 变，布局其余部分不动。 */
+/** 给标签页改名（用户 2026-12-02）：空名字回到自动名字。只有 `Sheet.title` 变，布局其余部分不动。改名把它转常驻。 */
 export function renameSheet(ws: Workspace, sheetId: string, title: string | null): Workspace {
   const clean = title === null ? null : cleanTitle(title);
-  const sheets = ws.sheets.map((sheet) => (sheet.id === sheetId ? { ...sheet, title: clean } : sheet));
+  const sheets = ws.sheets.map((sheet) => (sheet.id === sheetId ? { ...sheet, title: clean, preview: false } : sheet));
   return { ...ws, sheets };
 }
 
@@ -211,7 +226,7 @@ export function setPinned(ws: Workspace, sheetId: string, pinned: boolean): Work
   const sheet = ws.sheets.find((entry) => entry.id === sheetId);
   if (sheet === undefined || sheet.pinned === pinned) return ws;
   const rest = ws.sheets.filter((entry) => entry.id !== sheetId);
-  const updated: Sheet = { ...sheet, pinned };
+  const updated: Sheet = { ...sheet, pinned, preview: false };
   const lastPinned = rest.reduce((at, entry, index) => (entry.pinned ? index : at), -1);
   const at = pinned ? lastPinned + 1 : rest.findIndex((entry) => !entry.pinned);
   const sheets = [...rest];
@@ -268,12 +283,44 @@ export function closeSheet(ws: Workspace, sheetId: string): Workspace {
   return { ...ws, sheets, recent, active };
 }
 
+/** 工作区里唯一的预览标签页（全局最多一个）；没有就是 `null`。 */
+export function previewSheet(ws: Workspace): Sheet | null {
+  return ws.sheets.find((sheet) => sheet.preview) ?? null;
+}
+
+/**
+ * 把预览标签转成常驻（编辑、键盘输入、双击、固定、重命名、拖动、拆格都调它）。已经不是预览就原样返回。
+ * 调用方由 `PaneEnv.commitPreview` 与标签栏 / 模型自己的几个动作组成。
+ */
+export function commitPreview(ws: Workspace, sheetId: string): Workspace {
+  const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+  if (sheet === undefined || !sheet.preview) return ws;
+  return { ...ws, sheets: ws.sheets.map((entry) => (entry.id === sheetId ? { ...entry, preview: false } : entry)) };
+}
+
+/** 标签页 `sheetId` 里的内容换成新的（预览标签被下一条打开替换时用）：只有一个面板，焦点跟着走。 */
+function replaceContentOf(ws: Workspace, sheet: Sheet, content: Content): Workspace {
+  const leaf: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
+  return {
+    ...ws,
+    sheets: ws.sheets.map((entry) => (entry.id === sheet.id ? { ...entry, root: leaf, focus: leaf.id, preview: true } : entry)),
+    active: sheet.id,
+    recent: touch(ws.recent, sheet.id),
+    seq: ws.seq + 1,
+  };
+}
+
 /** 打开一个内容（见 `OpenIntent.where`）。 */
 export function open(ws: Workspace, intent: OpenIntent): Workspace {
   const { content } = intent;
   const existing = locate(ws, contentKey(content));
   if (existing !== null) return show(ws, existing, content);
-  if (placementOf(content.kind) === "sheet" || intent.where === "tab") return newSheet(ws, content);
+  if (placementOf(content.kind) === "sheet" || intent.where === "tab") {
+    // 有预览标签就换掉它的内容（VS Code 的预览行为，用户 2026-12-02），没有才新开。
+    const preview = previewSheet(ws);
+    if (preview !== null) return replaceContentOf(ws, preview, content);
+    return newSheet(ws, content, intent.preview === true);
+  }
   // 分屏内容：拖到的那一页优先；否则当前是分屏标签页就用它，再否则用最近用过的分屏标签页。
   const at = intent.at;
   const wanted = at === undefined ? undefined : ws.sheets.find((sheet) => findLeaf(sheet.root, at) !== null);
@@ -282,14 +329,15 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
     ws.recent
       .map((id) => ws.sheets.find((sheet) => sheet.id === id))
       .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
-  if (target === undefined) return newSheet(ws, content);
+  if (target === undefined) return newSheet(ws, content, intent.preview === true);
   const leaf = (at === undefined ? null : findLeaf(target.root, at)) ?? findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
-  if (leaf === undefined || leaves(target.root).length >= MAX_PANES) return newSheet(ws, content);
+  if (leaf === undefined || leaves(target.root).length >= MAX_PANES) return newSheet(ws, content, intent.preview === true);
   const added: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
   const root = placeBeside(target.root, leaf.id, intent.where, added);
   return {
     ...ws,
-    sheets: withRoot(ws, target.id, root, added.id),
+    // 拆格也算「用户动过这一页」（VS Code 同样把预览转常驻）。
+    sheets: withRoot(commitPreview(ws, target.id), target.id, root, added.id),
     active: target.id,
     recent: touch(ws.recent, target.id),
     seq: ws.seq + 1,
@@ -426,7 +474,9 @@ export function shiftPane(ws: Workspace, leafId: string, side: Side): Workspace 
   const other = neighbor(sheet.root, leafId, side);
   if (other === null) return ws;
   const root = moveLeaf(sheet.root, leafId, other, side);
-  return root === sheet.root ? ws : { ...ws, sheets: withRoot(ws, sheet.id, root, leafId) };
+  return root === sheet.root
+    ? ws
+    : { ...ws, sheets: withRoot(commitPreview(ws, sheet.id), sheet.id, root, leafId) };
 }
 
 /** 把标签页挪到 `at`（`ws.sheets` 的下标）：标签栏的顺序就是 `sheets` 的顺序，所以挪完刷新还是这个顺序。 */
@@ -435,7 +485,11 @@ export function moveSheet(ws: Workspace, sheetId: string, at: number): Workspace
   const to = Math.max(0, Math.min(ws.sheets.length - 1, Math.trunc(at)));
   // 固定页与非固定页不能互相跨过去（用户 2026-12-02）：拖错、右键点错都当没发生，cookie 不写坏。
   if (!canMoveSheet(ws, sheetId, to)) return ws;
+  const movedSheet = ws.sheets[from];
+  if (movedSheet === undefined) return ws;
   const sheets = [...ws.sheets];
+  // 拖动重排把它转常驻（VS Code 同样）。
+  sheets[from] = { ...movedSheet, preview: false };
   const [moved] = sheets.splice(from, 1);
   if (moved === undefined) return ws;
   sheets.splice(to, 0, moved);
@@ -456,15 +510,18 @@ export function movePane(ws: Workspace, leafId: string, toSheetId: string, intoL
   if (from.id !== to.id && !canTakePane(ws, to.id)) return ws;
   if (from.id === to.id) {
     const root = moveLeaf(from.root, leafId, intoLeafId, side);
-    return root === from.root ? ws : { ...ws, sheets: withRoot(ws, from.id, root, leafId) };
+    return root === from.root
+      ? ws
+      : { ...ws, sheets: withRoot(commitPreview(ws, from.id), from.id, root, leafId) };
   }
   const moved: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content: leaf.content };
   const targetRoot = placeBeside(to.root, intoLeafId, side, moved);
   if (targetRoot === to.root) return ws;
   const sourceRoot = removeLeaf(from.root, leafId);
+  const base = commitPreview(ws, from.id);
   const sheets: Sheet[] = [];
-  for (const sheet of ws.sheets) {
-    if (sheet.id === to.id) sheets.push({ ...sheet, root: targetRoot, focus: moved.id });
+  for (const sheet of base.sheets) {
+    if (sheet.id === to.id) sheets.push({ ...sheet, root: targetRoot, focus: moved.id, preview: false });
     else if (sheet.id === from.id) {
       if (sourceRoot !== null) {
         const focus = sheet.focus === leafId ? (leaves(sourceRoot)[0]?.id ?? sheet.focus) : sheet.focus;
@@ -473,11 +530,11 @@ export function movePane(ws: Workspace, leafId: string, toSheetId: string, intoL
     } else sheets.push(sheet);
   }
   return {
-    ...ws,
+    ...base,
     sheets,
     active: to.id,
-    recent: touch(ws.recent.filter((id) => id !== from.id || sourceRoot !== null), to.id),
-    seq: ws.seq + 1,
+    recent: touch(base.recent.filter((id) => id !== from.id || sourceRoot !== null), to.id),
+    seq: base.seq + 1,
   };
 }
 

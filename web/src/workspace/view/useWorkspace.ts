@@ -22,6 +22,7 @@ import {
   moveSheet,
   open,
   type OpenIntent,
+  commitPreview,
   renameSheet,
   rebind,
   setPinned,
@@ -48,6 +49,8 @@ export interface WorkspaceApi {
   renameSheet(sheetId: string, title: string | null): void;
   /** 固定 / 取消固定（用户 2026-12-02）：固定页排到最左一组、不能被关掉。 */
   setPinned(sheetId: string, pinned: boolean): void;
+  /** 这一页被编辑/输入过：预览标签转常驻（用户 2026-12-02）。 */
+  commitPreview(sheetId: string): void;
   /** 点标签：它成为当前标签页。 */
   activate(sheetId: string): void;
   /** `Ctrl+Tab` / `Ctrl+Shift+Tab`。 */
@@ -107,6 +110,7 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
   const closeSheetById = useCallback((sheetId: string) => setWs((prev) => closeSheet(prev, sheetId)), []);
   const renameSheetById = useCallback((sheetId: string, title: string | null) => setWs((prev) => renameSheet(prev, sheetId, title)), []);
   const setPinnedById = useCallback((sheetId: string, pinned: boolean) => setWs((prev) => setPinned(prev, sheetId, pinned)), []);
+  const commitPreviewById = useCallback((sheetId: string) => setWs((prev) => commitPreview(prev, sheetId)), []);
   const activateSheet = useCallback((sheetId: string) => setWs((prev) => activate(prev, sheetId)), []);
   const cycleSheet = useCallback((step: 1 | -1) => setWs((prev) => cycle(prev, step)), []);
   const closeLeaf = useCallback((leafId: string) => setWs((prev) => close(prev, leafId)), []);
@@ -148,6 +152,7 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       closeSheet: closeSheetById,
       renameSheet: renameSheetById,
       setPinned: setPinnedById,
+      commitPreview: commitPreviewById,
       activate: activateSheet,
       cycle: cycleSheet,
       closeTerminals: closeTerms,
@@ -158,6 +163,22 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       moveSheet: moveSheetTo,
       shiftPane: shiftPaneBy,
     }),
-    [ws, ready, restored, openIntent, focus, closeLeaf, closeSheetById, renameSheetById, setPinnedById, activateSheet, cycleSheet, closeTerms, setRatio, rebindLive],
+    [
+      ws,
+      ready,
+      restored,
+      openIntent,
+      focus,
+      closeLeaf,
+      closeSheetById,
+      renameSheetById,
+      setPinnedById,
+      commitPreviewById,
+      activateSheet,
+      cycleSheet,
+      closeTerms,
+      setRatio,
+      rebindLive,
+    ],
   );
 }

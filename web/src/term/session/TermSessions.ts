@@ -181,7 +181,11 @@ class Engine {
     this.disposables.push(
       terminal.onResize(() => this.owner?.publish()),
       terminal.onData((data) => {
-        this.owner?.send(inputFrames(data));
+        const frames = inputFrames(data);
+        this.owner?.send(frames);
+        // 真的发给了 hc 才算「有键盘输入」：Ctrl+\ 之类的快捷键被 `inputFrames` 滤掉，不算
+        // （预览标签据此转常驻，PLAN §4.26「预览标签」）。
+        if (frames.length > 0) this.owner?.typed();
         // 用户提交了一行（回车）：`useLiveCwd` 据此在 150 ms 后读一次 `/cwd`（V3）。不装 integration 的终端
         // 也能在 `cd` 之后立刻纠正标题栏，不用等 2 秒轮询。
         if (data.includes("\r")) this.owner?.submit();
@@ -476,6 +480,11 @@ class Session {
     this.service.submitted(this);
   }
 
+  /** 有一个按键真的发给了 hc（预览标签转常驻，见 `onTyped`）。 */
+  typed(): void {
+    this.service.typed(this);
+  }
+
   /** 终端自己报了目录（OSC 633 / OSC 7）：标题栏当场换，不用等轮询。 */
   reportCwd(cwd: string): void {
     this.service.reportCwd(this, cwd);
@@ -757,6 +766,8 @@ export class TermSessions {
   private readonly endListeners = new Map<string, Set<(exitCode: number | null) => void>>();
   /** 地址 → 「用户提交了一行」的订阅者（`onSubmitted`，V3）。 */
   private readonly submitListeners = new Map<string, Set<() => void>>();
+  /** 地址 → 「有按键发给了 hc」的订阅者（`onTyped`，预览标签）。 */
+  private readonly typedListeners = new Map<string, Set<() => void>>();
   /** 地址 → 「终端报了自己的目录」的订阅者（`onCwd`，V3）。 */
   private readonly cwdListeners = new Map<string, Set<(cwd: string) => void>>();
   /** 地址 → 「接上了（含重连）」的订阅者（`onAttached`，V3）。 */
@@ -807,6 +818,24 @@ export class TermSessions {
       const current = this.endListeners.get(address);
       current?.delete(listener);
       if (current?.size === 0) this.endListeners.delete(address);
+    };
+  }
+
+  /**
+   * 订阅某个地址「有按键发给了 hc」（预览标签转常驻，用户 2026-12-02）：快捷键、Ctrl+\ 不算。
+   * 返回退订函数。会话被 `release` 之后不再通知。
+   */
+  onTyped(address: string, listener: () => void): () => void {
+    let listeners = this.typedListeners.get(address);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.typedListeners.set(address, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.typedListeners.get(address);
+      current?.delete(listener);
+      if (current?.size === 0) this.typedListeners.delete(address);
     };
   }
 
@@ -871,6 +900,11 @@ export class TermSessions {
   }
 
   /** 会话里用户按了回车（`Session.submit`）。 */
+  typed(session: Session): void {
+    if (this.sessions.get(session.address) !== session) return;
+    for (const listener of [...(this.typedListeners.get(session.address) ?? [])]) listener();
+  }
+
   submitted(session: Session): void {
     if (this.sessions.get(session.address) !== session) return;
     for (const listener of [...(this.submitListeners.get(session.address) ?? [])]) listener();
