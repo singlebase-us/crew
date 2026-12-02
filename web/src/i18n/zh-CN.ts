@@ -72,6 +72,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Unsaved": "未保存",
   "Unsaved changes": "未保存的修改",
   "Unsaved changes in {labels}. Discard them?": "{labels} 有未保存的修改，确定放弃吗？",
+  "Unsaved changes in {labels} of {owner}. Discard them?": "{owner} 的 {labels} 有未保存的修改，确定放弃吗？",
   "Discard my changes": "放弃我的修改",
   "Cancel (keep editing)": "取消（继续编辑）",
   "Only http / https links can be opened": "只能打开 http / https 链接",

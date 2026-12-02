@@ -21,6 +21,6 @@ export const staffPane: PaneKind<"staff"> = {
   // 员工名从内容里取，不从地址栏取（架构评审 W3）。
   render: (content, env) => <StaffContent name={content.name} visible={env.visible} />,
   command: (command, content) => command.kind === "save" && saveDoc("profile", content.name),
-  // 关闭员工页前问一句：有未保存的修改时确认放弃（§4.26「关闭」）。
-  canClose: () => confirmDiscard(),
+  // 关闭员工页前问一句：只问这个员工的未保存修改（§4.26「关闭」；每个员工一个员工页，V1 评审 U1）。
+  canClose: (content) => confirmDiscard(content.name),
 };
