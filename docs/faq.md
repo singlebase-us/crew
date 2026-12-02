@@ -8,7 +8,7 @@ crew 是 herdr 的团队层，入门见 [README](../README.zh-CN.md)。本页放
 - **记忆跟着员工走，重启也接得回**：员工自己写的记忆按当前项目过滤后注入，下次上岗时自动带上；机器或 WSL 重启后，`crew revive` 重新起 agent 并接回原会话（`hc keep` 只会换上一个 shell，见[下表](#为什么需要-crew)最后一行）。
 - **记忆由员工自己写，crew 负责把关**：条数和字数有上限（[DESIGN 第 8 条](DESIGN.md#决定)），含凭据就拒写，每次改动都记日志，可以撤销。把关只防误操作，不是沙箱（员工和 crew 是同一个系统用户）。
 - **协作图**：在网页上按员工名看父子关系、状态、谁给谁 `hc send` 了、刚调了什么工具。只读 agent 的会话文件，不取任何正文。
-- **纯文件，项目零侵入**：员工数据都在 `~/.crew`（TOML + Markdown），可以直接读、diff、备份；项目仓库里不放任何文件。
+- **纯文件，项目里只多一个被忽略的 `.crew/`**：员工数据都在 `~/.crew`（TOML + Markdown），可以直接读、diff、备份；项目仓库里只有项目根的 `.crew/`（被 `.gitignore` 忽略，只放 git worktree，[DESIGN 第 4 条](DESIGN.md#决定)）。
 - **一个二进制，没有常驻服务**：CLI、stdio MCP、本机网页都在同一个 `crew` 里，网页资源编进二进制；`crew serve` 在前台跑，Ctrl-C 就退出。
 - **人用网页，agent 用 CLI 和 MCP**：在网页上看、改档案、记忆，招聘、删除员工；agent 通过 `crew` 命令或 `crew mcp` 读写自己的记忆。网页只绑 127.0.0.1，并且要带 token。
 

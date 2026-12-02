@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.6.0
+version: 3.7.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -57,7 +57,7 @@ crew lint         # 数据目录健康检查，有错先修
 - **敏感信息不落盘**：尽量不取用户的凭据；必须用时只留在对话/会话里，不写进任务文件、报告、记忆、scratchpad（用户明确要求的除外）。派活时任务文件里只写凭据的名字，不写值；要员工用某个凭据，让它在会话里问你或自己取，不要抄进文件。
 - **需要并行时优先派不同员工**：同一员工在同一项目上可以开多个实例（实例名自动加 `-2`），但它们共用档案和记忆、互相看不到对方在做什么，容易改到同一处。
 - **复用在岗员工，不为派活而开人**：派任务前先查在岗实例（§3）。同员工、同项目已有实例时，新任务和返工都 `hc send` 给它（按 §4 的分档，小事不写文件）；只有没有合适实例、现有员工不擅长、或实例该换了（§4.1）时，才 `crew dispatch` 开新实例或换人。
-- 每个开发成员一个 git worktree + 分支；成员只在自己的分支提交；由你合并，push 前问用户。
+- 每个开发成员一个 git worktree + 分支（位置与命名见 §4）；成员只在自己的分支提交；由你合并，push 前问用户。
 
 ## 3. 会话开始 / 恢复
 
@@ -111,20 +111,29 @@ Commander 会话按天或按里程碑（一批任务验收、合并完）新开�
 1. 先查在岗实例：有擅长这个任务的同员工、同项目实例，就按 §4.1 判断能否复用；能就 `hc send` 派新任务，跳过 `crew dispatch`。
 2. 没有合适实例时，用 `crew staff` 选员工；看 title、agent、skill、`reviews_to`（评审线，不是指挥线）。
 3. 按 §4.2 写任务文件，放进工作目录的 `tasks/`，命名 `<日期>-<员工>-<简述>.md`。不写凭据。
-4. 需要隔离时先建 git worktree 和分支，用 `--cwd` 指向 worktree。
+4. 需要隔离时建 worktree，位置固定在项目根的 `.crew/worktrees/<slug>`（DESIGN 第 4 条、AGENTS.md「Git · worktree」）；分支 `<type>/<slug>`、实例名 `<staff>-<slug>`，三处用同一个 slug。这是参考 Zed Delta 的「worktree 与 agent 线程配对」：一个 worktree 只跟一个实例、一份报告走，回溯时三者对得上。slug 只用小写字母、数字、`-`，且 `<staff>-<slug>` 不超过 32 个字符（hc 终端名上限）；超长就缩短 slug，不要只截实例名。
+
+   ```sh
+   git check-ignore -q .crew   # 退出非 0 就先在项目的 .gitignore 里加一行 .crew/，再往下
+   git worktree add -b feat/<slug> .crew/worktrees/<slug> main   # 基于 main，不基于当前分支
+   ```
+
+   只读检查、单文件小改可以不建（`--cwd` 指向项目根）；要改代码、可能和别人并行时一律建。worktree 检出时自带 `main` 的 `.cargo/config.toml`（`BUILD_WORKTREE_ROOT` 按 worktree 取不同值）；没有这份文件的项目要在 worktree 里补一份，否则共用编译缓存时可能拿到别的 worktree 的产物（AGENTS.md「构建与磁盘」）。
 5. 启动，再给实例打上任务 label（换任务、换分支时同步改）：
 
 ```sh
-crew dispatch <staff> --cwd <项目或 worktree> --task <task.md> --json
-# 不在 hc 终端里时补 --report-to <hc 地址>；可选 --name <实例名>、--dry-run（只打印完整 argv）
+crew dispatch <staff> --cwd <项目或 .crew/worktrees/<slug>> --task <task.md> --json --name <staff>-<slug>
+# 不在 hc 终端里时补 --report-to <hc 地址>；--name 省略时默认 <staff>-<repo>；--dry-run（只打印完整 argv）
 # 原生 Windows 上派活经 hc connect：--dry-run 打印两行（<hc 绝对路径> connect + terminal.run 请求 JSON），
 # --dry-run --json 为 {hc, method, params}；成功输出的字段与 Linux 相同
 hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝对路径> crew.branch=<分支>
+# worktree 的绝对路径就是终端的 cwd（`hc get` 可看），不另打 label；按分支找终端用 crew.branch（crew brief 显示）
 ```
 
 输出字段：`staff`、`instance`、`address`、`project_key`、`cwd`、`sent`、`prompt_bytes`。
 
 - **确认员工真的开工了**：crew 把任务作为 agent 的启动参数传入，hc 不知道有首条任务，`sent` 通常是 `null`，而且 hc 会把启动时的 idle 当作「已停下」。所以启动后先 `hc read <address>` 看屏幕，确认 agent 已读到任务、正在干活，再按 §5 结束本轮；不要用 `hc wait` 判断是否开工。
+- **同名 slug 接回**：实例死了但 worktree 在（重启、`hc kill`），用 `crew dispatch <staff> --cwd <worktree 绝对路径> --task <新任务文件> --name <staff>-<slug>` 在原 worktree 接着做，不重建、不 `git clean`；原任务没完时先让它 `git status` 再继续。`crew revive` 的 `project_changed` 也是没找到原 cwd，按 hint 在原目录重新 `dispatch` 并附原任务文件。
 - `sent: false` 或屏幕停在信任弹窗、登录、报错上时，先解决就绪问题，再决定是否重发；不要盲目重发，也不要再开一个实例。
 - 员工在当前目录不可用、skill 找不到、系统提示超限、agent 找不到时，crew 在启动前就拒绝（exit 1 / 3），按 stderr 的 `hint: ` 那行处理。
 
@@ -239,7 +248,7 @@ crew accept <address> --report <report.md>   # --json 给机器读
   - 被评审的 worktree 路径、分支、commit 范围（`git diff <base>..<branch>`），评审员只读，不改代码；
   - 评审报告路径（工作目录 `reports/` 下，与原报告分开）和结论（PASS / ISSUES，ISSUES 逐条列文件:行号）；
   - ISSUES 由你转给原实例返工；作者与评审意见不一致、各有道理时，你汇总双方理由交用户裁决，不自行和稀泥。
-- **合并**：PASS（且评审通过）后由你合并成员分支。多个分支时先合改动小、被依赖的；合并有冲突时不自己改业务代码，把冲突交给后合并那条分支的成员在其 worktree 里 rebase 解决，再验收一次。push 前必须问用户。
+- **合并**：PASS（且评审通过）后由你合并成员分支。多个分支时先合改动小、被依赖的；合并有冲突时不自己改业务代码，把冲突交给后合并那条分支的成员在其 worktree 里 rebase 解决，再验收一次。合并后在当次会话里删它的 worktree（§7），别等下次——`git clean -ffdx` 不能拿来清。push 前必须问用户。
 - 验收失败就把具体缺口写回任务，`hc send` 给同一实例返工。
 
 ## 7. 下岗与清理
@@ -250,13 +259,14 @@ crew accept <address> --report <report.md>   # --json 给机器读
 crew mem <staff> log        # 看这次上岗员工自己记了什么，不合适的按 §8 处理
 hc kill <address>
 hc rm <address>
-git worktree remove <worktree>   # 分支已合并后
+git worktree remove .crew/worktrees/<slug>   # 分支已合并后；不加 --force，有改动 git 会拒绝
 git branch -d <分支>             # 只用 -d；未合并的分支不删，问用户
 ```
 
 - **kill 前确认验收过**：`hc get <address> --json` 看 `crew.accepted_at`；没有验收记录的（例如任务中止）先 `crew accept` 再下岗。
 - 只清理你自己启动的终端、worktree 和分支；不碰用户的、其他项目的，不擅自 `hc server stop` 或重启 core。
-- **防止堆积**：每次会话开始和汇报时，列出 `hc ls --label crew=1` 里已验收、闲置待命的实例和未删除的已合并 worktree，交用户决定是否下岗；用户明确要求后才清理。
+- **防止堆积**：每次会话开始和汇报时，列出 `hc ls --label crew=1` 里已验收、闲置待命的实例和未删除的已合并 worktree（`make gc-worktrees` 能列出可删的），交用户决定是否下岗；用户明确要求后才清理。
+- **禁止 `git clean -ffdx`**：`-fdx` 会跳过嵌套仓库（worktree 安全），`-ff` 会删掉整个 `.crew/`，worktree 全变 `prunable`、未提交改动丢失。清理构建产物用 `make clean-cache`。
 
 ## 8. 记忆把关
 
@@ -313,7 +323,7 @@ crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可�
 
 ## 10. 并行与冲突
 
-- 并行的成员各用自己的 worktree，并且**范围不重叠**：派活时就按文件 / 目录划分，两个任务必须改同一文件时串行做，不并行。
+- 并行的成员各用自己的 worktree（`.crew/worktrees/<slug>`，slug 与实例名一致，§4），并且**范围不重叠**：派活时就按文件 / 目录划分，两个任务必须改同一文件时串行做，不并行。
 - 共享的东西（`Cargo.lock`、生成文件、公共接口）指定由一个成员改，其他人等合并后再基于新 main 继续。
 - 合并顺序和冲突处理见 §6。
 

@@ -4,3 +4,6 @@
 node_modules/
 web/dist/
 desktop/ui/dist/
+
+# 项目内的 worktree：`.crew/worktrees/<slug>`（DESIGN 第 4 条，AGENTS.md「Git · worktree」）。
+.crew/

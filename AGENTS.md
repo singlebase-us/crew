@@ -26,8 +26,9 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `.claude/skills/verify-crew/` | 项目内验证 skill：启动隔离的 crew、按 Feature Map 驱动 CLI 与网页、留证据（不进二进制，也不由 crew 安装） | 验证步骤随 UI 变化维护；证据一律写仓库外；pi 读它要显式 `--skill`（见其 `SKILL.md`） |
 | `docs/` | DESIGN、PLAN、QUESTIONS、`arch/`（架构图，一图一文件）与以后的 ADR | 定稿后的 DESIGN 只能由用户或 Commander 修改 |
 | `docs/coding_agents/` | 面向用户的 agent 支持手册：总览 `README.md` 与 `pi.md`、`claude.md`、`codex.md`（支持情况、MCP、skill、局限、注意事项） | 改 `src/agent/`、`crew agents` 的输出、MCP 或 skill 的落地方式时同步修改，并更新各文件顶部的「最后核对：<日期> / <commit>」 |
+| `.crew/`（项目根的，不入库） | git worktree 的存放处：`.crew/worktrees/<slug>`（DESIGN 第 4 条） | 只放 worktree，不放任务、报告、证据、日志或员工数据（DESIGN 第 10 条）；必须写在项目的 `.gitignore` 里 |
 
-只改分配给你的文件；需要改别的目录时，先回报 Commander。数据目录（`~/.crew`）和项目仓库里都不能放 crew 的运行产物（DESIGN 第 4、10 条）。
+只改分配给你的文件；需要改别的目录时，先回报 Commander。员工数据与运行产物只能在 `~/.crew`；项目仓库里只有 `.crew/worktrees/`（DESIGN 第 4、10 条）。
 
 ## 代码
 
@@ -102,6 +103,7 @@ Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::us
 
 - **所有 worktree 共用一个编译缓存**：`CARGO_TARGET_DIR` 默认 `$HOME/.cache/cargo-target/crew-rs`。`make` 与 `scripts/lib/target-dir.sh`（各联调脚本、verify-crew）都自动用它；直接敲 `cargo` 前先 `export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/crew-rs`，否则会在 worktree 里另建 `target/`。不再给分支开私有 target。
 - **共用是安全的**：`.cargo/config.toml` 给每个 worktree 一个不同的 `BUILD_WORKTREE_ROOT`，`build.rs`、`desktop/build.rs` 盯住它，换 worktree 就重编本仓库的 crate（第三方依赖照常共用）。没有它时，cargo 会把别的 worktree 刚编好的产物当成本 worktree 的「已是最新」——不只 `web/dist`，Rust 代码也一样。检查：`make shared-target-check`（在 `make check` 里）。
+- **worktree 放在 `<项目>/.crew/worktrees/<slug>`**（DESIGN 第 4 条，流程见「Git · worktree」），并确认它有自己的 `.cargo/config.toml`：仓库里这份已入库，worktree 基于 `main` 检出时自带，`relative = true` 指向它自己的根；只有 worktree 里缺这份时才会继承主仓库的，`relative = true` 解出的 `BUILD_WORKTREE_ROOT` 与主仓库相同，上面那条防护就静默失效（2026-12-02 实测：没有 `.cargo/` 的 worktree 拿到 `<主仓库>/./`）。检查：在该 worktree 里跑 `make shared-target-check`。编辑器与搜索排除 `.crew/`（VS Code：`files.exclude`、`search.exclude`、`files.watcherExclude`；rust-analyzer：`files.excludeDirs`），否则索引和文件监听随 worktree 数量翻倍。
 - **编译和测试都用 make 目标，不直接敲 `cargo build` / `cargo test`**：`target/debug/crew`、假程序、测试二进制是各 worktree 共用的同一个文件，别的 worktree 在你编完、还没用完时重编，就会把它换成别的分支的（2026-12-02 实测两次：一次 `make check` 的 `serve_api` 拿到 desktop-wsl 编的 crew，一次网页验证测到旧前端）。make 里每条 cargo 命令都拿同一把锁（`flock`，`$CARGO_TARGET_DIR/.crew-build.lock`），「编」和「用」在同一次加锁里；直接敲 cargo 不拿锁，既可能被别人换掉，也可能换掉别人的。
 - **要用 crew 二进制时用本 worktree 的副本**：`make cli` / `make examples` 编完在锁内把 crew 与假程序复制到 `$CARGO_TARGET_DIR/by-worktree/<worktree 名>-<路径 cksum>/`（`make cli` 打印路径；脚本里用 `scripts/lib/target-dir.sh` 的 `worktree_bin_dir`）。`make serve`、`make dev-install`、verify-crew 默认都用这份；不要直接用 `target/debug/crew`。
 - **开发中只编用到的**（`make help` 列出全部）：
@@ -148,3 +150,19 @@ make e2e                          # 真实 hc + 假 agent 联调（scripts/e2e-r
 - Conventional commit 风格（`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`）。**提交信息一律用英文**（标题与正文都是），面向英文社区；只有路径、标识符、`PLAN §N` 这类原文才保留汉字。**不要添加 Co-Authored-By 行**。
 - 一个提交只做一件事；交付的分支上每个提交都必须能通过“格式与静态检查”里的命令（交付前用 `make check` 验最后一个提交；改动跨了 Rust 与前端时，中间提交至少过 `make cli`、所改部分的 `make test-file` / `test-lib` / `check-web`）。
 - 沙箱里 `.git` 只读、无法提交时，不要重试，也不要扩大权限：把改动留在工作区，在报告里列出文件，由 Commander 代为提交。
+
+### worktree（标准流程）
+
+一个 worktree 配一个实例、一条分支、一份报告，三处名字用同一个 slug（参考 Zed Delta 的「worktree 与 agent 线程配对」）：分支 `<type>/<slug>`、目录 `.crew/worktrees/<slug>`、实例名 `<staff>-<slug>`。Commander 的操作细节见 `skills/teamup/SKILL.md` §4；下面是所有人必须遵守的规则。
+
+1. **建**：`git worktree add -b feat/<slug> .crew/worktrees/<slug> main`（在别的目录跑时写成 `git -C <主仓库根> worktree add …`）。基于 `main`，不基于当前分支；建之前先 `git check-ignore -q .crew` 确认 `.crew/` 被忽略（没被忽略就先在 `.gitignore` 里加）。路径必须落在 `<项目>/.crew/worktrees/` 下，不再往 `../<项目>-wt/` 放。slug 只用小写字母、数字、`-`（hc 终端名只收 `[a-z0-9_-]`）；`<staff>-<slug>` 超过 32 个字符时缩短 slug，三处一起改，不要只截实例名。
+2. **派**：`crew dispatch <staff> --cwd <worktree 绝对路径> --task <任务文件绝对路径> --name <staff>-<slug>`。任务的「工作目录」写这个绝对路径；label 用 `crew.branch=<分支>`（`crew brief` 显示它，按分支找回终端也用这个）。worktree 的绝对路径就是终端的 cwd，不另打 label。
+3. **交接 / 重启**：`crew revive` 按 cwd 接回原实例与分支；接不回时按 hint 用 `--cwd` + `--name` 重新派。worktree 被删了就别 revive：分支还在时 `git worktree add .crew/worktrees/<slug> <分支>` 重建同名目录再派。
+4. **验收**：`crew accept <地址> --report <绝对路径>`。它不看 cwd，worktree 删了也能验收。
+5. **合并**：Commander 合并分支；冲突由后合并的那条分支的成员在自己的 worktree 里 rebase，不在别人的 worktree 里改。
+6. **清理**：合并后当次就删，别等下次——`git worktree remove .crew/worktrees/<slug>`（不加 `--force`：有未提交改动时 git 会拒绝，这是想要的），分支 `git branch -d <分支>`（只用 `-d`；未合并的先问 Commander）。不确定哪些能删时先 `make gc-worktrees` 列出「分支已合并、工作区干净」的，再 `CONFIRM=1 make gc-worktrees` 删目录（不删分支）。
+7. **失败 / 中途放弃**：worktree 与分支都留着，不改不删；在任务文件里写明原因，交接给 Commander 决定。
+
+- **禁止 `git clean -ffdx`**：`-fdx` 会跳过嵌套仓库，worktree 安全；`-ff` 会删掉整个 `.crew/`，worktree 全变 `prunable`、未提交改动丢失。清理构建产物用 `make clean-cache`，或进各自的 worktree 里删 `target/`。
+- **不嵌套**：worktree 里不再建 worktree；一个实例只在自己那一个 worktree 里改。
+- 别人的 worktree 只读：要改就派回它的实例，或等它合并后在自己的 worktree 里改。
