@@ -1,8 +1,8 @@
 # {name}
 
-- 头衔：{title}
-- 使用的 agent：`{agent}`
 - 一句话职责：（待补：用一两句话说明这个员工负责什么）
+
+头衔、agent、模型、skills、MCP 都是 `profile.toml` 的字段，由 crew 在上岗提示里自动生成，这里不要抄。
 
 ## 职责
 

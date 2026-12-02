@@ -127,9 +127,16 @@ fn expected_system(sb: &Sandbox, instance: &str) -> String {
     system_for(sb, instance, false)
 }
 
+/// 沙箱里 fe-dev 的配置：期望的「关于你」段也从这份现算（DESIGN 第 30 条）。
+fn sandbox_profile(sb: &Sandbox) -> crew::staff::profile::Profile {
+    let text = std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/profile.toml")).unwrap();
+    crew::staff::profile::Profile::parse(&text).unwrap()
+}
+
 fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
     let crew_exe = common::canonical(&common::crew_bin());
     let project = Project::new(sb.repo(), sb.repo());
+    let profile = sandbox_profile(sb);
     prompt::system_prompt(&Input {
         protocol: prompt::BUILTIN_PROTOCOL,
         vars: Vars {
@@ -141,6 +148,7 @@ fn system_for(sb: &Sandbox, instance: &str, interactive: bool) -> String {
             crew: &crew_exe,
         },
         profile_md: PROFILE_MD,
+        profile: Some(&profile),
         memory: &Memory::default(),
         today: chrono_today(),
         project: &project,
@@ -169,6 +177,8 @@ fn prompt_arg_for(sb: &Sandbox, instance: &str, system: &str) -> String {
 fn commander_system_prompt(sb: &Sandbox) -> String {
     let crew_exe = common::canonical(&common::crew_bin());
     let project = Project::new(sb.repo(), sb.repo());
+    // 「关于你」段由 crew 从 profile.toml 现算，所以期望也用沙箱里那份配置。
+    let profile = sandbox_profile(sb);
     prompt::system_prompt_parts(&Parts {
         protocol: None,
         vars: PartVars {
@@ -180,6 +190,7 @@ fn commander_system_prompt(sb: &Sandbox) -> String {
             crew: &crew_exe,
         },
         profile_md: PROFILE_MD,
+        profile: Some(&profile),
         memory: &Memory::default(),
         today: chrono_today(),
         project: Some(&project),

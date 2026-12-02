@@ -18,7 +18,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
 | `src/hc/` | hc 客户端 | 只有这里可以调用 `hc` |
 | `src/infra/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
-| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `src/launch/prompt.rs` 和测试 |
+| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `src/launch/prompt.rs` 和测试；`profile.md` 模板只许 `{name}` 一个占位符：头衔、agent、模型、推理强度、评审线、skill、MCP 由 crew 从 `profile.toml` 现算成「关于你」段（DESIGN 第 30 条），模板与 `PROFILE.md` 里都不许再写一份 |
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |
 | `pi-extension/` | crew 自带的 pi 扩展（pi package）：Commander 模式（PLAN §4.20） | 只读 crew 自己的数据（`crew staff`、`crew brief`，以及 crew 从 teamup 手册切出的铁律段），不调用 hc、不读写 `~/.crew`、不拦截工具；判断写成 `src/commander.ts` 里的纯函数并在 `make web-test` 里测；`src/pi-shim.d.ts` 只放用到的 pi 类型 |

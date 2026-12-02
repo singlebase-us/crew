@@ -13,6 +13,7 @@ use crate::infra::secrets;
 use crate::launch::commander_prompt;
 use crate::memory::{self, INJECT_MAX_CHARS, MAX_ENTRIES, Memory, similar};
 use crate::staff::profile::Profile;
+use crate::staff::profile_md;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -83,9 +84,34 @@ pub fn hints(home: &CrewHome) -> Result<Vec<Hint>> {
             continue;
         };
         memory_hints(home, &staff, &mut hints);
+        profile_md_hints(home, &staff, &mut hints);
     }
     commander_prompt_hint(home, &mut hints);
     Ok(hints)
+}
+
+/// PROFILE.md 里重复了 profile.toml 的字段（DESIGN 第 30 条）：结构化配置只有一个来源，档案里再抄
+/// 一份就会漂移。判据只在 [`profile_md::drift`] 一处，网页保存时的提示也用它。
+fn profile_md_hints(home: &CrewHome, staff: &StaffName, out: &mut Vec<Hint>) {
+    let paths = home.staff(staff);
+    let Ok(text) = std::fs::read_to_string(paths.profile_toml()) else {
+        return;
+    };
+    let Ok(profile) = Profile::parse(&text) else {
+        return;
+    };
+    let md_path = paths.profile_md();
+    let Ok(md) = std::fs::read_to_string(&md_path) else {
+        return;
+    };
+    let path = relative(home, &md_path);
+    for drift in profile_md::drift(&profile, &md) {
+        out.push(Hint::new(
+            path.clone(),
+            format!("line {}: {}", drift.line, drift.message),
+            drift.hint,
+        ));
+    }
 }
 
 /// 直接 `pi --commander` 读的预渲染提示过期了（判据只在 [`commander_prompt::stale`] 一处）。

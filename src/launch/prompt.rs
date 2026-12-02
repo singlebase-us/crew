@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::memory::Memory;
+use crate::staff::profile::Profile;
 use chrono::NaiveDate;
 use std::path::Path;
 
@@ -27,6 +28,8 @@ pub const PLACEHOLDERS: [&str; 6] = [
 /// 各段上限（按 Unicode 字符计，Q3）。
 pub const PROTOCOL_MAX_CHARS: usize = 2000;
 pub const PROFILE_MAX_CHARS: usize = 6000;
+/// 「关于你」段的上限：几行配置，正常不到 300 字。
+pub const FACTS_MAX_CHARS: usize = 800;
 pub const MEMORY_MAX_CHARS: usize = 6000;
 pub const TOTAL_MAX_CHARS: usize = 24000;
 /// 总字节上限：单个 argv 硬上限 128 KiB，给 hc 与其余参数留余量。
@@ -61,6 +64,11 @@ pub struct Input<'a> {
     pub vars: Vars<'a>,
     /// PROFILE.md 原文；员工没有档案时传空字符串。
     pub profile_md: &'a str,
+    /// profile.toml 解析结果：渲染「关于你」段（头衔、agent、模型、skills、MCP）。
+    ///
+    /// 结构化配置只有一个来源 `profile.toml`（DESIGN 第 30 条），所以 agent 要知道的这些值由 crew
+    /// 现算，不从 PROFILE.md 里读。
+    pub profile: Option<&'a Profile>,
     /// 全部记忆；按 `today` 与 `project` 过滤后只注入可注入的条目。
     pub memory: &'a Memory,
     pub today: NaiveDate,
@@ -83,6 +91,7 @@ impl<'a> Input<'a> {
                 crew: self.vars.crew,
             },
             profile_md: self.profile_md,
+            profile: self.profile,
             memory: self.memory,
             today: self.today,
             project: Some(self.project),
@@ -114,6 +123,8 @@ pub struct Parts<'a> {
     pub vars: PartVars<'a>,
     /// PROFILE.md 原文；员工没有档案时传空字符串。
     pub profile_md: &'a str,
+    /// profile.toml 解析结果，见 [`Input::profile`]；`None` 时不渲染「关于你」段。
+    pub profile: Option<&'a Profile>,
     /// 全部记忆；按 `today` 与 `project` 过滤后只注入可注入的条目。
     pub memory: &'a Memory,
     pub today: NaiveDate,
@@ -191,6 +202,17 @@ pub fn system_prompt_parts(input: &Parts) -> Result<String> {
             ));
         }
     }
+    if let Some(profile) = input.profile {
+        let facts = facts_section(profile);
+        if !facts.is_empty() {
+            sections.push(Section::new(
+                "关于你",
+                "## 关于你（来自 profile.toml，自动生成）".to_owned(),
+                facts,
+                FACTS_MAX_CHARS,
+            ));
+        }
+    }
     sections.extend([
         Section::new(
             "你的档案",
@@ -232,6 +254,53 @@ pub fn system_prompt_parts(input: &Parts) -> Result<String> {
         .join(", ");
     check_total(&text, &sizes)?;
     Ok(text)
+}
+
+/// 「关于你」段：profile.toml 里 agent 需要知道的字段，用中文写成人读的几行。
+///
+/// 这一段是 PROFILE.md 不许重复结构化配置的配套（DESIGN 第 30 条）：档案只写职责与工作方式，
+/// 头衔、agent、模型、推理强度、评审线、skills、MCP 由 crew 从 profile.toml 现算。
+pub fn facts_section(profile: &Profile) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let title = profile.title.trim();
+    if !title.is_empty() {
+        lines.push(format!("- 头衔：{title}"));
+    }
+    let mut agent = format!("- agent：{}", profile.agent.name());
+    if let Some(model) = profile.model.as_deref() {
+        agent.push_str(&format!("（模型 {model}"));
+        if let Some(effort) = profile.effort {
+            agent.push_str(&format!("，推理强度 {}", effort.as_str()));
+        }
+        agent.push('）');
+    } else if let Some(effort) = profile.effort {
+        agent.push_str(&format!("（推理强度 {}）", effort.as_str()));
+    }
+    lines.push(agent);
+    if profile.role != crate::staff::profile::Role::Commander
+        && let Some(reviews) = profile.reviews_to.as_deref()
+    {
+        lines.push(format!("- 评审线：{reviews}"));
+    }
+    if !profile.skills.is_empty() {
+        lines.push(format!(
+            "- 上岗时自动加载的 skills：{}",
+            profile.skills.join("、")
+        ));
+    }
+    if !profile.mcp.is_empty() {
+        lines.push(format!(
+            "- 额外 MCP 服务器：{}（在 config.toml 或 mcp.toml 里配置）",
+            profile.mcp.join("、")
+        ));
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "这一段由 crew 从 profile.toml 生成，改它请改 profile.toml；PROFILE.md 里不要再抄一份。\n\n{}",
+        lines.join("\n")
+    )
 }
 
 /// 总长兜底。各段上限之和（22000 字）本身低于总上限，这道检查防的是以后调高分段上限、

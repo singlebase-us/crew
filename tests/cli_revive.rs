@@ -146,6 +146,9 @@ fn discovery_calls(addresses: &[&str]) -> Vec<Vec<String>> {
 fn expected_system(sb: &Sandbox, instance: &str) -> String {
     let crew_exe = common::canonical(&common::crew_bin());
     let project = Project::new(sb.repo(), sb.repo());
+    // 「关于你」段由 crew 从 profile.toml 现算（DESIGN 第 30 条），期望也用沙箱里那份。
+    let text = std::fs::read_to_string(sb.crew_home().join("staff/fe-dev/profile.toml")).unwrap();
+    let profile = crew::staff::profile::Profile::parse(&text).unwrap();
     prompt::system_prompt(&Input {
         protocol: prompt::BUILTIN_PROTOCOL,
         vars: Vars {
@@ -157,6 +160,7 @@ fn expected_system(sb: &Sandbox, instance: &str) -> String {
             crew: &crew_exe,
         },
         profile_md: PROFILE_MD,
+        profile: Some(&profile),
         memory: &Memory::default(),
         today: crew::memory::today(),
         project: &project,

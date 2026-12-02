@@ -414,6 +414,51 @@ fn profile_md_put_without_if_match_returns_428() {
     assert_eq!(read(&sb, "staff/glob/PROFILE.md"), before);
 }
 
+/// 档案里又抄了 profile.toml 的字段：存下来了，但响应里带行号提示（DESIGN 第 26 条，只提示不拒绝）。
+#[test]
+fn profile_md_put_reports_lines_that_repeat_profile_toml() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob/docs/profile"));
+    let text = "# glob\n\n- 使用的 agent：`claude`\n\n## 常用 skill\n";
+    let saved = ok(
+        serve.write(
+            "PUT",
+            "/api/staff/glob/docs/profile",
+            &json!({ "text": text }),
+            Some(&v0),
+        ),
+        200,
+    );
+    assert_eq!(read(&sb, "staff/glob/PROFILE.md").as_deref(), Some(text));
+    assert_eq!(
+        saved["warnings"],
+        json!([
+            { "line": 3, "message": "PROFILE.md says agent is claude, but profile.toml says pi" },
+            { "line": 5, "message": "this section lists skills, which profile.toml already loads" },
+        ])
+    );
+}
+
+/// 没有重复时 `warnings` 是空数组，老前端读到也不会多弹东西。
+#[test]
+fn profile_md_put_without_repeats_has_no_warnings() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let v0 = etag(&serve.get("/api/staff/glob/docs/profile"));
+    let text = "# glob\n\n负责全局配置。\n";
+    let saved = ok(
+        serve.write(
+            "PUT",
+            "/api/staff/glob/docs/profile",
+            &json!({ "text": text }),
+            Some(&v0),
+        ),
+        200,
+    );
+    assert_eq!(saved["warnings"], json!([]));
+}
+
 #[test]
 fn profile_md_put_matches_disk() {
     let sb = sandbox();

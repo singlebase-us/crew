@@ -873,3 +873,56 @@ fn reports_effort_args_and_model_suffix_conflict() {
         out.stderr
     );
 }
+
+/// PROFILE.md 重复了 profile.toml 的字段（DESIGN 第 26 条）：只提示、不改退出码。
+#[test]
+fn hints_profile_md_that_repeats_profile_toml() {
+    let sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        r#"
+name = "fe-dev"
+title = "前端"
+agent = "pi"
+scope = "global"
+"#,
+    );
+    sb.write_crew_file(
+        "staff/fe-dev/PROFILE.md",
+        "# fe-dev\n\n- 头衔：前端\n- 使用的 agent：`claude`\n\n## 常用 skill\n\n- `commit`：提交。\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stdout, "lint ok\n", "{}", out.stderr);
+    let err = &out.stderr;
+    assert!(
+        err.contains("note: staff/fe-dev/PROFILE.md: line 3: PROFILE.md repeats the title from profile.toml (前端)"),
+        "{err}"
+    );
+    assert!(
+        err.contains("line 4: PROFILE.md says agent is claude, but profile.toml says pi"),
+        "{err}"
+    );
+    assert!(
+        err.contains("line 6: this section lists skills, which profile.toml already loads"),
+        "{err}"
+    );
+    assert!(
+        err.contains("; hint: delete the line from PROFILE.md and set the value in profile.toml"),
+        "{err}"
+    );
+}
+
+/// 正文里顺口提到的词不算漂移：误报比漏报更烦人。
+#[test]
+fn hints_leave_profile_md_prose_alone() {
+    let sb = Sandbox::new();
+    sb.add_staff("fe-dev", GLOBAL);
+    sb.write_crew_file(
+        "staff/fe-dev/PROFILE.md",
+        "# fe-dev\n\n## 擅长\n\n- **前端框架**：组件模型、状态管理与打包。\n- 把经验沉淀到自己的记忆或 skill。\n",
+    );
+    let out = sb.run(&["lint"]);
+    out.assert_code(0);
+    assert_eq!(out.stderr, "", "{}", out.stderr);
+}

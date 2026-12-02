@@ -3,6 +3,7 @@
 
 pub mod hire;
 pub mod profile;
+pub mod profile_md;
 pub mod session;
 
 use crate::error::{Error, Result};

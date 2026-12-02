@@ -323,6 +323,34 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ## 4. 分阶段任务
 
+### 3.7 档案不重复配置（DESIGN 第 30 条）
+
+用户 2026-12-02 定的规则：「在 config.toml 里能编辑的东西，不要出现在员工的 PROFILE.md，避免数据漂移」。结构化字段（`title`、`agent`、`model`、`effort`、`reviews_to`、`skills`、`mcp` 与 `config.toml` 的 `[mcp.*]`）只写在配置里；`PROFILE.md` 写职责、擅长、工作方式、验收习惯。
+
+**模板与系统提示**
+
+- `prompts/profile.md` 只剩 `{name}` 一个占位符，模板里不再出现头衔与 agent；`staff::hire::render_profile_md` 只替换 `{name}`。招聘出来的档案因此不会再抄配置。
+- 系统提示新增「关于你（来自 profile.toml，自动生成）」段（`launch::prompt` 的 `facts_section`，上限 `FACTS_MAX_CHARS = 800`），位置在「本次会话」之后、「你的档案」之前；内容按 `profile.toml` 现算：头衔、agent（带模型与推理强度）、评审线（`role = "commander"` 不写）、上岗时自动加载的 skills、额外 MCP 服务器（注明在 `config.toml` 或 `mcp.toml` 里配置）。首行写明这一段是生成的、改配置而不是改档案。`Input::profile` 为 `None` 时不渲染该段（工具与测试用）。
+- 因此 `crew run` / `crew dispatch` 的系统提示比原来多一段；Commander 预渲染的提示文件会因为 `profile.toml` 参与渲染而变化，`crew prompt --write` 会重写一次（`crew lint` 的过期提示按既有判据报）。
+
+**判定规则（`staff::profile_md::drift(profile, text) -> Vec<Drift>`，L1，纯函数）**
+
+只认三种形状，宁可漏报（误报比漏报更烦人）：
+
+1. 行首的字段标签：`- 头衔：…`、`**title**：…`、`使用的 agent：…`、`模型：…`、`推理强度：…`、`评审线：…`（中英标签、`：` / `:` / `=` 都认，标签限于行首 24 字符内）。与 `profile.toml` 比首词：一致 → `PROFILE.md repeats the {field} from profile.toml ({值})`；不一致 → `PROFILE.md says {field} is {said}, but profile.toml says {expected}`；配置里没有 → `PROFILE.md names the {field} ({said}), which profile.toml does not set`。同一行顺带写的模型（`- 使用的 agent：\`pi\`（模型 …）`）也参与比较，避免只改 agent 时留下过期模型名。
+2. 标题（`##` / `###`）里含 skill / 技能 / mcp 的段落：整段在讲自动加载的东西，报「this section lists skills, which profile.toml already loads」。
+3. 段落里单独列 `profile.toml` 里某个 skill 或 mcp 名字的条目（`- \`commit\`：…`、`- kanzo：…`）：报「\`commit\` comes from profile.toml, so PROFILE.md should not list it」。
+
+正文里顺口提到的「模型」「skill」不报（单测 `prose_that_mentions_the_same_words_is_left_alone` 固定这一点）。
+
+**出口**
+
+- `crew lint`：每员工读 `profile.toml` + `PROFILE.md`，每条 drift 一条提示级 note（`staff/<name>/PROFILE.md: line N: <message>` + `hint: delete the line from PROFILE.md and set the value in profile.toml (crew staff shows it); profile.toml is the only source, so the two cannot drift apart`），不改退出码、不改 stdout。
+- 网页保存 `PROFILE.md`：`PUT /api/staff/<name>/docs/profile` 的响应加 `"warnings": [{"line", "message"}]`（保存照旧落盘，只提示）。前端 `widgets/driftNotice.ts::driftLines` 把行号压成一段（最多 5 个），有提示时用它顶掉「已保存」toast。
+- 旧数据不自动改写：报告里按员工列出建议删掉的行。
+
+验收：`staff::profile_md::tests::*`（含上面误报边界与模型比较）、`staff::hire::tests::the_template_has_no_structured_fields`、`launch::prompt::tests::the_facts_section_is_generated_from_profile_toml` 与 `the_facts_section_skips_what_profile_toml_does_not_set`、`tests/cli_lint.rs::hints_profile_md_that_repeats_profile_toml`、`tests/cli_lint.rs::hints_leave_profile_md_prose_alone`、`tests/serve_write.rs::profile_md_put_reports_lines_that_repeat_profile_toml`、`tests/serve_write.rs::profile_md_put_without_repeats_has_no_warnings`、`web/src/widgets/driftNotice.test.ts`。
+
 ### 4.0 总览
 
 所有阶段都已合并。各节只写**现行契约**和验收测试所在的文件；当时的任务拆分、分工、提交表、实测步骤和备选方案对比在 `docs/history/<阶段代号>.md`（原文照搬，不再维护，也不受测试名检查约束）。
