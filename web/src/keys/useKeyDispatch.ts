@@ -9,6 +9,9 @@
 // 捕获阶段的命令一律吞掉，不看 `run` 的返回值：`captureCommand` 只返回应用自己占用的组合键（缩放、
 // Ctrl+Shift+W、Ctrl+Tab、Ctrl+Shift+T），处理得了处理不了都不该漏给终端——漏了 `Ctrl+Tab` 会作为
 // 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。
+//
+// 应用没接走的宿主行为也在这里拦（`browser.ts`）：整页缩放、刷新、后退、Backspace 后退、文件拖放、
+// 拖链接 / 图片。桌面外壳里的 WebView 不会自己「像浏览器」，但网页驱动和 Linux 的 WebKitGTK 仍会。
 
 import { useEffect, useRef } from "react";
 import { focusInRow, noteKeyInput } from "./inputModality";
@@ -22,9 +25,10 @@ import {
   wheelZoom,
   wheelZooms,
 } from "./bindings";
+import { captureOutcome, dragsBrowserPayload, isFileDrag } from "./browser";
 
 export interface KeyDispatch {
-  /** 有终端在显示：缩放热键与 Ctrl+滚轮只在这时拦下（滚轮监听也只在这时挂，免得别的页面滚动变慢）。 */
+  /** 有终端在显示：缩放热键与 Ctrl+滚轮在这时缩放终端；其余时候同样的键要拦掉整页缩放。 */
   zoomActive: boolean;
   /** 工作区里有聚焦的格子：Ctrl+Shift+W 只在这时拦。 */
   paneActive: boolean;
@@ -67,10 +71,21 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       // 这次交互是键盘（`keys/inputModality.ts`）：应用快捷键在这里就被吞掉，别处的 keydown
       // 监听收不到，所以「输入方式」必须在这里记（复审 2-4）。
       noteKeyInput(focusInRow());
-      const swallow = captureAction(captureCommand(event, context(event)), (command) => latest.current.run(command));
-      if (!swallow) return;
-      event.preventDefault();
-      event.stopPropagation();
+      const ctx = context(event);
+      const swallow = captureAction(captureCommand(event, ctx), (command) => latest.current.run(command));
+      // 应用命令吞掉；宿主行为（缩放 / 刷新 / 后退 / Backspace 后退）只 preventDefault，事件继续
+      // 往终端和编辑器传——它们在同一个 keydown 里要拿到 Ctrl+R、Alt+←、F5。
+      switch (captureOutcome(swallow, event, ctx)) {
+        case "swallow":
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        case "prevent":
+          event.preventDefault();
+          return;
+        case "pass":
+          return;
+      }
     };
     const onBubble = (event: KeyboardEvent) => {
       for (const command of bubbleCommands(event, context(event))) {
@@ -85,15 +100,16 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
     };
   }, []);
 
-  const zoomActive = dispatch.zoomActive;
+  // 滚轮一直挂：Ctrl+滚轮在终端里是终端缩放，别处要拦掉整页缩放（macOS 的捏合也带 ctrlKey）。
+  // `passive: false` 才能 preventDefault；不按 Ctrl 的滚轮原样放行，滚动不受影响。
   useEffect(() => {
-    if (!zoomActive) return;
     const mac = isMac();
     let carry = 0;
     const onWheel = (event: WheelEvent) => {
       if (!wheelZooms(event, mac)) return;
       event.preventDefault();
       event.stopPropagation();
+      if (!latest.current.zoomActive) return;
       const step = wheelZoom(carry, event.deltaY, event.deltaMode);
       carry = step.carry;
       if (step.steps === 0) return;
@@ -101,5 +117,35 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: false });
     return () => window.removeEventListener("wheel", onWheel, { capture: true });
-  }, [zoomActive]);
+  }, []);
+
+  // 拖放：带文件的拖放会让 WebView 打开文件、离开 crew，拦掉；应用自己的行 / 标签页 / 面板拖放
+  // 不带 Files，照常。拖图片 / 链接是浏览器的行为，也不让它开始。
+  useEffect(() => {
+    const dropped = (event: DragEvent): boolean => isFileDrag(typesOf(event));
+    const onDragOver = (event: DragEvent) => {
+      if (dropped(event)) event.preventDefault();
+    };
+    const onDrop = (event: DragEvent) => {
+      if (!dropped(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const onDragStart = (event: DragEvent) => {
+      if (dragsBrowserPayload(event.target instanceof Element ? event.target : null)) event.preventDefault();
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("dragstart", onDragStart, true);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("dragstart", onDragStart, true);
+    };
+  }, []);
+}
+
+/** `DataTransfer.types` 是只读列表；拿不到（合成的拖放事件）当没有。 */
+function typesOf(event: DragEvent): readonly string[] {
+  return event.dataTransfer === null ? [] : Array.from(event.dataTransfer.types);
 }

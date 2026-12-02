@@ -1098,7 +1098,7 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
   | Ctrl+Shift+T（Cmd+Shift+T） | 新标签页 + 新 shell | 拦下。传统编码里 Ctrl+Shift+T 与 Ctrl+T 是同一个字节，Ctrl+T 照常发给程序；只有开了 kitty 键盘协议、自己区分 Shift 的程序会收不到它 |
   | Ctrl+Tab / Ctrl+Shift+Tab（同） | 下一个 / 上一个标签页 | 拦下（传统编码里与 Tab / Shift+Tab 无区别） |
   | Ctrl+Shift+W（Cmd+Shift+W） | 关闭聚焦格子（查看格只断开，shell 格一起结束，见「两种格子」） | 拦下（Ctrl+W 照常发给程序） |
-  | Ctrl+`=` / `-` / `0`、Ctrl+滚轮（Cmd） | 缩放全部终端的字号（§4.23 第 13 条） | 拦下（同今天） |
+  | Ctrl+`=` / `-` / `0`、Ctrl+滚轮（Cmd） | 缩放全部终端的字号（§4.23 第 13 条）；不在终端时这些键也不让浏览器整页缩放（§4.29） | 拦下（同今天） |
   | Ctrl+S（Cmd+S） | 交给当前内容：员工页保存文档；终端不处理 | **不拦**，发给程序 |
   | `/` `?` `j` `k` | 搜索、帮助、选员工 | 焦点在终端或输入框时不处理（同今天） |
 
@@ -1282,7 +1282,7 @@ interface DividerProps {
   - 证据在仓库外：`crew-rs-runs/2026-11-30-senior-fe-wk1/evidence/spike/`。
 - **会话生命周期由模型驱动**（WK2 阶段 A，架构评审 W1）：`useWorkspace` 每次提交后比较上一份和这一份工作区，`removedContents` 里的内容交给 `PaneKind.dispose`；终端的 `dispose` 调 `termSessions.release(address)`。`TermPane` 卸载只 `unmount`，句柄上没有 `release`。面板移动、标签页停放时组件会卸载再挂载，那不是结束。
 - **xterm 跟着格子走**（WK2 阶段 A，架构评审 W4，取代 WK1 的 `spare` 槽）：`open(address, { slot: 面板 id })`。同一个格子里挂上新会话时，直接接手这个格子里上一个会话的 xterm 与 WebGL 上下文（旧会话断开连接、交出引擎），之后旧会话由工作区 `release`，那时它已经没有引擎可销毁。接手不靠计时器和 effect 先后，几个格子同时换终端也各接各的。新连接的第一批字节到了才在同一次写入里清屏 + 画新画面，保住 §4.23 的「切换实例不闪、不跳尺寸、不多开 WebGL 上下文」。没被接手的会话 `release` 时销毁 xterm，并 `loseContext` 交还上下文。
-- **只有获得焦点的面板在连上时 `focus()`**（修 `TerminalView.tsx` 里每个终端连上就抢焦点的问题；断线自动重连也不再抢）；**缩放监听只有一份**（`keys/useKeyDispatch.ts`；改之前每个 `TerminalView` 各挂一份 `window` 捕获监听，多开 N 个时按一次放大 N 级）。缩放热键与 Ctrl+滚轮只在聚焦内容是终端时拦（别的页面上 Ctrl+= 仍是浏览器的整页缩放，同改之前），Ctrl+滚轮的监听也只在这时挂。
+- **只有获得焦点的面板在连上时 `focus()`**（修 `TerminalView.tsx` 里每个终端连上就抢焦点的问题；断线自动重连也不再抢）；**缩放监听只有一份**（`keys/useKeyDispatch.ts`；改之前每个 `TerminalView` 各挂一份 `window` 捕获监听，多开 N 个时按一次放大 N 级）。缩放热键与 Ctrl+滚轮只在聚焦内容是终端时用来缩放终端；别的页面上同样的键不再交给浏览器做整页缩放，而是拦下（§4.29），Ctrl+滚轮的监听一直挂着（否则滚动事件已被终端接走，整页缩放拦不住）。
 - **WK1 的工作区跟着 hash 走**（阶段 A 仍是这样）：`App` 把 hash 换算成 `Content`（终端带上在岗列表里的终端名）交给 `useWorkspace`，模型的 `follow` 算出下一份工作区：hash 指向一个内容 = 一次 `replace` 意图，然后只留当前标签页；hash 空了 = 关掉聚焦面板。为什么只留当前标签页：视图现在只画当前标签页，留着别的就是看不见却还连着的终端。去掉它们，离开终端页时会话由工作区结束，和改之前一样。`.sheet` / `.pane` 包装是 `display: contents`，外观不变。阶段 B 换成左栏、协作图直接发意图，hash 只做镜像，`follow` 删掉。
 - **员工页从内容取名字**（WK2 阶段 A，架构评审 W3）：员工页渲染 `{kind: "staff", name}` 里的名字；`PaneDeps.staff.detailOf(name)` 按名字给详情，`App` 按 `staffIn(ws)` 的名字去取，不看 hash；删除也用内容里的名字。以后员工页在后台常驻时，hash 跟着聚焦变成 `#term/…`，员工页的数据和未保存的编辑都不跟着换。
 - 阶段 A 的验收测试：
@@ -1529,6 +1529,22 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
   - `arch_tests::crew_env_literals_are_listed`、`hc::tests::shell_argv_is_exact` 的期望值不变；
   - 真实 hc 复现（隔离 core 加 SIGSTOP）：`/api/staff` 不受影响，`/api/instances` 5 秒左右回 502，`SIGCONT` 后下一次轮询恢复 200。
 - 派谁：senior-be，architect 评审；估算 2 人日。之后的 C（attach 带 `display`）、D（hc 协议小修）都改 `src/serve/term.rs` / `src/hc/stream.rs`，排在本节之后。
+
+### 4.29 BF：去浏览器味（整页滚动 / 缩放 / 刷新 / 后退 / 拖放）
+
+依据：用户 2026-12-02 原话「当我用我的触控板在app二指往下拉的时候，我居然可以把整个内部窗口移动。这更像是“没有把浏览器的味道去掉”」。桌面外壳用的是 WebView2（Windows）/ WebKitGTK（Linux），宿主自己的手势与快捷键会漏进来。
+
+- **整页不是滚动容器**：`html` / `body` / `#root` 固定高度（`height:100%`）+ `overflow:hidden` + `overscroll-behavior:none`；真正要滚的容器（`main`、`.aside-body`、标签栏、正文、对话框、终端以外的表格等）加 `overscroll-behavior: contain`，滚到边缘不再把滚动链交给页面。实测（verify-crew，1400×900）：页面里没有任何元素撑宽 / 撑高 `documentElement`（`scrollHeight == clientHeight`、`scrollWidth == clientWidth`，`#staff/bob` 页里 1047 的内容全在 `main` 里）；二指下拉时整窗移动是宿主的弹性回弹 / 下拉刷新，不是页面滚动。
+- **宿主行为一律在 `keys/` 拦**（`web/src/keys/browser.ts`，纯函数 `browserGesture`）：
+  - 整页缩放：`Ctrl/Cmd + = - 0`，终端聚焦时由 `captureCommand` 先接走，其余时候拦下；Ctrl+滚轮一直挂着监听、`preventDefault`。网页与桌面外壳两个界面都拦，只有终端区保留自己的字号缩放（用户 2026-12-02 经 Commander 拍板，第 2 条）。
+  - 刷新：F5、`Ctrl+R` / `Ctrl+Shift+R`（macOS `Cmd+R`）拦下。桌面外壳没有地址栏，刷新会丢掉整个工作区状态且没有替代的恢复入口；不改用别的恢复入口，要刷新就重开 app（用户 2026-12-02 经 Commander 拍板，问题清单第 1 条）。
+  - **只 `preventDefault`，不 `stopPropagation`**（复审 2026-12-02 P0）：拦的是宿主，不是按键本身。终端（xterm 的 textarea）仍要收到 `Ctrl+R` / `F5` / `Alt+←/→` 并发成 `\x12` / `\x1b[15~` / `\x1b[1;3D`；可编辑区里的 `Alt+←/→` 不归宿主管，交给 CodeMirror 的按词移动（它自己 `preventDefault`，宿主不会后退）。应用自己的命令（§4.26 的表）仍然吞掉，因为那些是 crew 自己占用的组合键。
+  - 后退：`Alt+←` / `Alt+→` 拦下（用户 2026-12-02 经 Commander 拍板，第 3 条）。`hooks.ts` 只用 `replaceState` 写 hash，历史里没有应用的页面，后退只会离开当前内容。
+  - Backspace 后退：焦点不在输入 / 文本域 / 搜索框 / 可编辑区时拦下，输入区照常编辑。
+- **拖放**：`isFileDrag(types)`（`dataTransfer.types` 里有 `Files` 或 `application/x-moz-file`）为真的 `dragover` / `drop` 在 window 上 `preventDefault`，文件拖进窗口不再让 WebView 打开文件；`dragsBrowserPayload(target)`（`a[href]` / `img`）为真的 `dragstart` 拦下，拖链接 / 图片不拖出浏览器那一套。应用自己的行、标签页、面板标题栏拖放带自定义 MIME，不受影响（`desktop/main.rs` 的 `.disable_drag_drop_handler()` 仍是要的，理由见 §4.12）。
+- **选中与右键**：非输入区文字不选中（`body { user-select: none }`，输入框、文本域、可编辑区、`.cm-content`、`.xterm`、`.diff`、`pre`、`table`、`.body`、`.finding`、弹层段落、`.setting`、`.term-notice` 例外——错误提示里的 `crew: … hint: …`、lint 结果、设置页路径都要能复制），`img, a { -webkit-user-drag: none }`；系统右键菜单只留在输入框 / 编辑器 / 终端（`shell/nativeMenu.ts`，已有，2026-12-02 之前就实现；用户 2026-12-02 经 Commander 确认按这个计划）。
+- **桌面外壳侧**：不调 `zoom_hotkeys_enabled(true)`；刷新 / 后退是否还会被 WebView2 自己吃掉（`AreBrowserAcceleratorKeysEnabled` Tauri 不暴露）要在 Windows 实机验证，未验证前记在报告。
+- **验收**：`web/src/keys/browser.test.ts::page zoom is the browser's when no terminal takes the keys, and left alone when one does`、`web/src/keys/browser.test.ts::reload keys are always the browser's, in every focus target`、`web/src/keys/browser.test.ts::history on Alt+arrow is blocked outside editors, Backspace only outside text editing`、`web/src/keys/browser.test.ts::a file drop carries Files; an in-app row or text drag does not`、`web/src/keys/browser.test.ts::dragging a link or an image is the browser's, dragging an app row is not`、`web/src/keys/browser.test.ts::host gestures are only default-prevented so the terminal still receives the key`；页面级：`documentElement.scrollHeight == clientHeight` 且二指下拉 / Ctrl+滚轮 / F5 / 拖文件进窗口后工作区不移动、不刷新、不跳页（verify-crew 的 `web` 驱动只能在 Chromium 里验证前半截，宿主手势在 Windows 实机补）。
 
 ## 5. 测试策略
 
