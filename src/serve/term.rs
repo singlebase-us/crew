@@ -194,17 +194,20 @@ impl Server {
             Ok(attached) => attached,
             Err(e) => {
                 eprintln!("crew: {e}");
-                respond(request, Reply::from_error(&e));
+                // 终端已经结束（例如从 `#term/<地址>` 打开、早就退出了的终端）：照样接受升级，马上用
+                // 4000 带上退出码关掉，和流里看到 CLOSE 帧时一样，前端不用再猜（PLAN §4.26 V2-be）。
+                // 查不到或还在跑：回原来的错误。hc 说没有这个终端时不用再问。
+                let finished = (e.kind() != crate::error::ErrorKind::NotFound)
+                    .then(|| finished_exit_code_when(address, "after hc refused to attach it"))
+                    .flatten();
+                match finished {
+                    Some(exit_code) => close_right_away(request, &key, &exit_reason(exit_code)),
+                    None => respond(request, Reply::from_error(&e)),
+                }
                 return;
             }
         };
-        let accept = super::ws::accept_key(key.as_str());
-        let response = tiny_http::Response::empty(tiny_http::StatusCode(101))
-            .with_header(upgrade_header("Upgrade", "websocket"))
-            .with_header(upgrade_header("Connection", "Upgrade"))
-            .with_header(upgrade_header("Sec-WebSocket-Accept", &accept))
-            .with_header(upgrade_header("Cache-Control", "no-store"));
-        let socket = request.upgrade("websocket", response);
+        let socket = upgrade(request, &key);
         let owned = address.to_owned();
         let spawned = thread::Builder::new()
             .name("crew-term".to_owned())
@@ -213,6 +216,25 @@ impl Server {
             eprintln!("crew: cannot start the terminal stream thread: {e}");
         }
     }
+}
+
+/// 接受 WebSocket 升级（101）。
+fn upgrade(request: tiny_http::Request, key: &str) -> Box<dyn tiny_http::ReadWrite + Send> {
+    let accept = super::ws::accept_key(key);
+    let response = tiny_http::Response::empty(tiny_http::StatusCode(101))
+        .with_header(upgrade_header("Upgrade", "websocket"))
+        .with_header(upgrade_header("Connection", "Upgrade"))
+        .with_header(upgrade_header("Sec-WebSocket-Accept", &accept))
+        .with_header(upgrade_header("Cache-Control", "no-store"));
+    request.upgrade("websocket", response)
+}
+
+/// 升级后立刻发关闭码 [`CLOSE_FINISHED`]（attach 之前终端就已经结束了）。
+fn close_right_away(request: tiny_http::Request, key: &str, reason: &str) {
+    let mut socket = upgrade(request, key);
+    let mut payload = CLOSE_FINISHED.to_be_bytes().to_vec();
+    payload.extend_from_slice(reason.as_bytes());
+    let _ = write_frame(&mut socket, super::ws::OPCODE_CLOSE, &payload);
 }
 
 /// 握手地址里的 `cols` / `rows`：缺了、不是数字、越界都是 400。
@@ -576,13 +598,16 @@ fn pump_frames(
 
 /// hc 发了 CLOSE 帧之后问一次终端状态：真的结束了就把退出码带回去，否则 `None`。
 fn finished_exit_code(address: &str) -> Option<Option<i64>> {
+    finished_exit_code_when(address, "after hc closed the stream")
+}
+
+/// 同 [`finished_exit_code`]；`when` 写进读不到状态时的那行 stderr（哪一步之后查的）。
+fn finished_exit_code_when(address: &str, when: &str) -> Option<Option<i64>> {
     match hc::get_terminal_within(address, LOOKUP_DEADLINE) {
         Ok(info) if info.state.as_deref() == Some("finished") => Some(info.exit_code),
         Ok(_) => None,
         Err(e) => {
-            eprintln!(
-                "crew: cannot read the state of terminal {address} after hc closed the stream: {e}"
-            );
+            eprintln!("crew: cannot read the state of terminal {address} {when}: {e}");
             None
         }
     }

@@ -265,6 +265,99 @@ fn stream_of_a_finished_terminal_closes_with_4000_and_the_exit_code() {
     assert_eq!((code, reason.as_str()), (4000, r#"{"exit_code":null}"#));
 }
 
+/// hc 拒绝 attach 时的回复（终端已经结束：hc 0.1.21 的 `data.kind` 是 `finished`）。
+const ATTACH_FINISHED: &str = r#"{"code":-32000,"message":"finished","data":{"kind":"finished"}}"#;
+
+/// 除 `connect` 以外的 hc 调用（假 hc 在 connect 结束时才写它那一条，握手失败时 crew 直接杀掉
+/// `hc connect`，那一条不一定写得出来）。
+fn calls_besides_connect(sb: &Sandbox) -> Vec<Vec<String>> {
+    hc_calls(sb)
+        .into_iter()
+        .filter(|call| call.first().map(String::as_str) != Some("connect"))
+        .collect()
+}
+
+/// attach 被拒、而终端已经结束（例如从 `#term/<地址>` 打开、早就退出了的终端）：照样升级，
+/// 马上用 4000 带退出码关掉，前端和流里看到 CLOSE 帧时走同一条路（PLAN §4.26 V2-be）。
+#[test]
+fn stream_of_a_terminal_that_ended_before_attaching_closes_with_4000() {
+    for (exit_code, reason) in [
+        ("5", r#"{"exit_code":5}"#),
+        ("null", r#"{"exit_code":null}"#),
+    ] {
+        let mut sb = sandbox();
+        sb.set_env("FAKE_HC_ATTACH_ERROR", ATTACH_FINISHED);
+        sb.set_env(
+            "FAKE_HC_GET_REPLY",
+            format!(r#"{{"address":"t1","state":"finished","exit_code":{exit_code}}}"#),
+        );
+        let serve = Serve::start(&sb);
+        let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+        let (opcode, payload) = ws.read_frame();
+        assert_eq!(
+            opcode, 0x8,
+            "升级后的第一帧就是关闭帧（没有尺寸帧、没有画面）"
+        );
+        assert_eq!(u16::from_be_bytes([payload[0], payload[1]]), 4000);
+        assert_eq!(std::str::from_utf8(&payload[2..]).unwrap(), reason);
+        assert_eq!(calls_besides_connect(&sb), [["get", "t1", "--json"]]);
+    }
+}
+
+/// attach 被拒、终端还在跑，或 `hc get` 也失败：照旧回 attach 的 HTTP 错误，不升级。
+#[test]
+fn stream_attach_failure_keeps_the_http_error_unless_the_terminal_finished() {
+    let expected = serde_json::json!({
+        "error": "hc refused to attach the terminal view of t1: finished (code -32000)",
+        "hint": "run hc ls --all to list the terminals, then check the address",
+    });
+    // 终端还在跑（attach 因别的原因失败）。
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_ATTACH_ERROR", ATTACH_FINISHED);
+    sb.set_env("FAKE_HC_GET_REPLY", r#"{"address":"t1","state":"live"}"#);
+    let serve = Serve::start(&sb);
+    let res = upgrade_request(&serve, "/api/terminals/t1/ws?cols=80&rows=24");
+    res.assert_rejected(502);
+    assert_eq!(res.json(), expected);
+    assert_eq!(calls_besides_connect(&sb), [["get", "t1", "--json"]]);
+    // hc get 也失败。
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_ATTACH_ERROR", ATTACH_FINISHED);
+    sb.set_env("FAKE_HC_EXIT", "1");
+    sb.set_env("FAKE_HC_EXIT_ON", "get");
+    let serve = Serve::start_with(&sb, &[], Stdio::null(), Stdio::piped());
+    let res = upgrade_request(&serve, "/api/terminals/t1/ws?cols=80&rows=24");
+    res.assert_rejected(502);
+    assert_eq!(res.json(), expected);
+    let stderr = serve_stderr(serve);
+    assert!(
+        stderr
+            .contains("crew: cannot read the state of terminal t1 after hc refused to attach it: "),
+        "{stderr}"
+    );
+    // 地址不存在：仍是 404。
+    let mut sb = sandbox();
+    sb.set_env(
+        "FAKE_HC_ATTACH_ERROR",
+        r#"{"code":-32000,"message":"no terminal t9","data":{"kind":"not_found"}}"#,
+    );
+    let serve = Serve::start(&sb);
+    let res = upgrade_request(&serve, "/api/terminals/t9/ws?cols=80&rows=24");
+    res.assert_rejected(404);
+    assert_eq!(
+        calls_besides_connect(&sb),
+        Vec::<Vec<String>>::new(),
+        "hc 说没有这个终端：不再 get"
+    );
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "error": "hc refused to attach the terminal view of t9: no terminal t9 (code -32000)",
+            "hint": "run hc ls --all to list the terminals, then check the address",
+        })
+    );
+}
+
 #[test]
 fn stream_closed_by_the_client_still_closes_with_1000() {
     let mut sb = sandbox();
