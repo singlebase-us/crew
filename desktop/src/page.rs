@@ -55,6 +55,14 @@ pub fn is_switch(target: &Url, origin: &Url) -> bool {
     target.origin() == origin.origin() && target.path() == SWITCH_PATH
 }
 
+/// Whether the crew window, currently on `current`, must be sent to `next`
+/// (W5, PLAN §4.12「serve 退出后自动重启」). A restarted `crew serve` binds a
+/// new `--port 0` port and mints a new token, so the page left on the old
+/// address can only fail; the window follows the new address instead.
+pub fn follows_restart(current: Option<&Url>, next: &Url) -> bool {
+    current.is_none_or(|c| c.as_str() != next.as_str())
+}
+
 /// What the crew window does with a navigation.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Navigation {
@@ -123,6 +131,17 @@ mod tests {
         };
         let s = script(&odd, &origin());
         assert!(s.contains(r#""distro":"a\"};alert(1);//""#), "{s}");
+    }
+
+    #[test]
+    fn a_restarted_serve_needs_a_new_window() {
+        let old = Url::parse("http://127.0.0.1:4317/?token=abc").unwrap();
+        // A restart binds a new port and mints a new token, so the page left
+        // on the old address cannot connect (D1).
+        let next = Url::parse("http://127.0.0.1:4318/?token=def").unwrap();
+        assert!(follows_restart(Some(&old), &next));
+        assert!(follows_restart(None, &next));
+        assert!(!follows_restart(Some(&old), &old));
     }
 
     #[test]

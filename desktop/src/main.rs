@@ -13,10 +13,9 @@ mod tray;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -36,6 +35,11 @@ const MAIN: &str = "main";
 /// `desktop/ui/src/tauri.ts`). Closing the window only hides it while there
 /// is a tray, so the sentence names both ways of quitting.
 const REOPEN_HINT: &str = "quit crew from the tray menu (or close the window if there is no tray icon), then open it again";
+
+/// Set while the crew window is being replaced after a restart. The window
+/// list is empty for a moment, and the shell must not read that as the user
+/// closing everything.
+static RESTARTING: AtomicBool = AtomicBool::new(false);
 /// The window showing the crew serve page; no capability lists it.
 const CREW: &str = "crew";
 const CONFIG_FILE: &str = "config.json";
@@ -94,7 +98,18 @@ impl Tray {
     }
 }
 
-#[derive(Default)]
+/// What a `crew serve` that died can be started again with (W5): the same
+/// resolved binary, working directory, login PATH and session.
+#[derive(Clone)]
+struct Restart {
+    location: Location,
+    crew: String,
+    workdir: String,
+    path: String,
+    env: Vec<(String, String)>,
+    exit_on_stdin_close: bool,
+}
+
 struct Inner {
     config: Config,
     /// Problem from reading the config file, or from a `crew serve` that died
@@ -104,6 +119,8 @@ struct Inner {
     /// A start from the saved choice whose crew window is not open yet; the
     /// chooser shows its progress instead of the form while it is set.
     starting: Option<(u64, Location)>,
+    /// Set for a WSL start: how to bring `crew serve` back by itself.
+    restart: Option<Restart>,
 }
 
 impl Shell {
@@ -209,6 +226,19 @@ fn home() -> String {
 }
 
 /// `launch::bundled_crew` for this process's own executable.
+/// The host's `HC_SESSION`, passed on when the shell itself runs in an
+/// isolated session (W8): WSL does not inherit the host's variables, so
+/// without this a shell that started inside `HC_SESSION=crew-x` would serve
+/// the default session instead.
+fn session_env() -> Vec<(String, String)> {
+    match std::env::var("HC_SESSION") {
+        Ok(raw) => launch::usable_session(&raw)
+            .map(|v| vec![("HC_SESSION".to_string(), v)])
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
 fn bundled_crew() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     launch::bundled_crew(exe.to_str()?, Os::current())
@@ -216,9 +246,15 @@ fn bundled_crew() -> Option<String> {
 
 #[tauri::command]
 async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
-    let distros = tauri::async_runtime::spawn_blocking(child::list_distros)
+    let listing = tauri::async_runtime::spawn_blocking(child::list_distros_within)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| {
+            Err(Problem::new(
+                format!("cannot ask WSL for its distributions: {e}"),
+                REOPEN_HINT,
+            ))
+        });
+    let distros = listing.clone().unwrap_or_default();
     let inner = shell
         .inner
         .lock()
@@ -231,8 +267,10 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         bundled: bundled_crew().filter(|b| Path::new(b).is_file()),
         config_path: shell.config_path.display().to_string(),
         // Kept, not taken: the page can be reloaded to show it (a failed
-        // start from the saved choice), and the next start clears it.
-        error: inner.error.clone(),
+        // start from the saved choice), and the next start clears it. A WSL
+        // that does not answer takes that slot rather than leaving the
+        // chooser loading forever (W4).
+        error: inner.error.clone().or_else(|| listing.err()),
         starting: inner.starting.as_ref().map(|(_, loc)| loc.clone()),
         ui_lang: inner.config.ui_lang.clone(),
     })
@@ -336,6 +374,11 @@ fn start_blocking(
     }
     if let Location::Wsl { distro } = &location {
         launch::check_distro_name(distro)?;
+        // A cold Windows boot has no distro running yet: starting it here,
+        // with its own 60 s budget, keeps the 10 s address deadline for
+        // `crew serve` itself (W3). The chooser shows its usual progress.
+        eprintln!("crew-desktop: starting WSL ({distro})");
+        child::prewarm(distro).map_err(|p| explain_wsl(&location, p))?;
     }
     let os = Os::current();
     // An empty crew path means 「自动」; a typed one is pinned (PLAN §4.12).
@@ -384,13 +427,19 @@ fn start_blocking(
         (r, _) => r,
     };
     // Saved whatever the outcome, so a wrong path is still shown next time.
-    let save_result = {
+    // The location saved before this start says whether WSL is being left
+    // (D3: only the switch away from WSL stops the keep-awake client).
+    let (previous_last, save_result) = {
         let mut inner = shell
             .inner
             .lock()
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+        let previous_last = inner.config.last.clone();
         inner.config.remember(&location, spot.clone());
-        save_config(&shell.config_path, &inner.config)
+        (
+            previous_last,
+            save_config(&shell.config_path, &inner.config),
+        )
     };
     if let Err(p) = save_result {
         eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
@@ -406,12 +455,14 @@ fn start_blocking(
         );
     }
 
+    let env = session_env();
     let id = shell.next_id.fetch_add(1, Ordering::Relaxed);
     let running = child::start(
         &location,
         &resolved.exe,
         &spot.workdir,
         &resolved.path,
+        &env,
         id,
         resolved.exit_on_stdin_close,
     )
@@ -420,6 +471,37 @@ fn start_blocking(
         .map_err(|e| Problem::new(format!("unexpected address: {e}"), "check crew is crew-rs"))?;
     if let Ok(mut inner) = shell.inner.lock() {
         inner.running = Some(running);
+        // Only WSL restarts by itself (W5); native starts stay as they were.
+        inner.restart = match &location {
+            Location::Wsl { .. } => Some(Restart {
+                location: location.clone(),
+                crew: resolved.exe.clone(),
+                workdir: spot.workdir.clone(),
+                path: resolved.path.clone(),
+                env: env.clone(),
+                exit_on_stdin_close: resolved.exit_on_stdin_close,
+            }),
+            Location::Native => None,
+        };
+    }
+    match &location {
+        // One keep-awake client per distro, so closing the shell does not let
+        // WSL idle the distro (and hc core with it) out from under the agents
+        // (W1). It outlives this process on purpose; a native start stops it.
+        Location::Wsl { distro } => {
+            if let Err(p) = child::ensure_keep_awake(distro) {
+                eprintln!(
+                    "crew-desktop: {}\nhint: closing the shell may let WSL stop the distribution after about 15 seconds and end the staff terminals; run `wsl.exe -d {distro} --exec sh -c 'tail -f /dev/null'` by hand to keep it up",
+                    p.message
+                );
+            }
+            refresh_login_path(app, &location, &resolved.path);
+        }
+        Location::Native => {
+            if let Some(distro) = keep_awake_to_stop(previous_last.as_ref(), &location) {
+                stop_keep_awake(&distro);
+            }
+        }
     }
     let title = match &location {
         Location::Native => "crew".to_string(),
@@ -432,7 +514,7 @@ fn start_blocking(
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
         // Ended only once the window is open, so a failure still reaches
         // `start_saved`'s error path.
-        open_crew_window(app, url, &title, &location)
+        open_crew_window(app, url, &title, &location, true)
             .inspect(|()| auto.into_iter().for_each(|a| _ = shell.finish_start(a)))
     };
     opened.inspect_err(|_| shell.stop())?;
@@ -458,6 +540,7 @@ fn open_crew_window(
     url: Url,
     title: &str,
     location: &Location,
+    visible: bool,
 ) -> Result<(), Problem> {
     if let Some(old) = app.get_webview_window(CREW) {
         let _ = old.destroy();
@@ -499,6 +582,9 @@ fn open_crew_window(
         .title(title)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
+        // A window the user sent to the tray stays there: a serve restart in
+        // the background must not pop it back up.
+        .visible(visible)
         .on_document_title_changed(|window, _title| follow_page_lang(window, false))
         .on_page_load(move |window, payload| {
             if payload.event() == PageLoadEvent::Finished {
@@ -520,8 +606,67 @@ fn open_crew_window(
     Ok(())
 }
 
-/// Hands a link to the system browser; a failure only goes to stderr, the
-/// crew page stays as it is.
+/// Sends the crew window to a restarted `crew serve` (W5): the new address
+/// has a new port and a new token, so the page left on the old one can only
+/// fail. Navigating the old window would keep its init script bound to the
+/// old origin, so the window is reopened on the new address instead.
+fn follow_restart(app: &AppHandle, url: &str, location: &Location) {
+    let Ok(url) = Url::parse(url) else {
+        eprintln!("crew-desktop: crew serve reported an unexpected address: {url}");
+        return;
+    };
+    let title = match location {
+        Location::Native => "crew".to_string(),
+        Location::Wsl { distro } => format!("crew (WSL: {distro})"),
+    };
+    let old = app.get_webview_window(CREW);
+    let current = old.as_ref().and_then(|w| w.url().ok());
+    if !page::follows_restart(current.as_ref(), &url) {
+        return;
+    }
+    // Closing the window only hides it while there is a tray, so a restart
+    // has to bring it back the way the user left it.
+    let visible = old
+        .as_ref()
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
+    // A webview is destroyed on the event loop, and its label only frees up
+    // once that happened, so the old window goes out first and this thread
+    // waits for it before opening the new one. The shell would exit on an
+    // empty window list, hence the flag.
+    RESTARTING.store(true, Ordering::SeqCst);
+    let closers = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(old) = closers.get_webview_window(CREW) {
+            let _ = old.destroy();
+        }
+    });
+    for _ in 0..50 {
+        if app.get_webview_window(CREW).is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let mut last = None;
+    let mut opened = false;
+    for _ in 0..50 {
+        match open_crew_window(app, url.clone(), &title, location, visible) {
+            Ok(()) => {
+                opened = true;
+                break;
+            }
+            Err(p) => {
+                last = Some(p);
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    RESTARTING.store(false, Ordering::SeqCst);
+    if let Some(p) = last.filter(|_| !opened) {
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+    }
+}
+
 fn open_in_browser(url: &Url) {
     if let Err(e) = browser::open(url) {
         // Only the origin: the query may carry a crew serve `?token=`.
@@ -704,12 +849,106 @@ fn reopen_window(app: &AppHandle) {
     });
 }
 
-/// Notices a `crew serve` that dies while its page is open and brings the
-/// chooser back with the reason instead of leaving a dead page.
-fn watch(app: AppHandle, id: u64) {
+/// Probes the login shell PATH again in the background (W2) and saves what it
+/// finds for the next start. The cached PATH stays in use now, so the start is
+/// not delayed and a slow or broken login shell cannot block it.
+fn refresh_login_path(app: &AppHandle, location: &Location, cached: &str) {
+    let Location::Wsl { distro } = location else {
+        return;
+    };
+    let (app, location, distro, cached) = (
+        app.clone(),
+        location.clone(),
+        distro.clone(),
+        cached.to_string(),
+    );
+    thread::spawn(move || {
+        let Ok(probe) = child::probe_wsl(&distro) else {
+            return;
+        };
+        if !launch::login_path_changed(&cached, probe.path.as_deref()) {
+            return;
+        }
+        let Some(fresh) = probe.path else {
+            return;
+        };
+        let shell = app.state::<Shell>();
+        let saved = {
+            let Ok(mut inner) = shell.inner.lock() else {
+                return;
+            };
+            let mut spot = inner.config.spot(&location);
+            spot.path = fresh;
+            inner.config.remember(&location, spot);
+            inner.config.clone()
+        };
+        if let Err(p) = save_config(&shell.config_path, &saved) {
+            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+            return;
+        }
+        eprintln!(
+            "crew-desktop: the login shell PATH in {distro} changed; the next start will use it"
+        );
+    });
+}
+
+/// The distro whose keep-awake client a start must stop: only the switch
+/// away from WSL gets here (W1, D3). `wsl.exe -d <distro> --exec` boots a
+/// distro that is not running, so a native start must not walk every distro
+/// the shell once tried just to find no client in them.
+fn keep_awake_to_stop(previous_last: Option<&Location>, next: &Location) -> Option<String> {
+    match (previous_last, next) {
+        (Some(Location::Wsl { distro }), Location::Native) => Some(distro.clone()),
+        _ => None,
+    }
+}
+
+/// Stops crew's keep-awake client when a WSL start is replaced by a native
+/// one (W1): from then on WSL may idle out like any other time.
+fn stop_keep_awake(distro: &str) {
+    let distro = distro.to_owned();
+    thread::spawn(move || {
+        if let Err(p) = child::stop_keep_awake(&distro) {
+            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+        }
+    });
+}
+
+/// Delays before each automatic restart of `crew serve` in WSL mode (W5);
+/// three failed attempts bring the chooser back with the reason.
+const RESTART_DELAYS_MS: [u64; 3] = [1000, 2000, 5000];
+
+/// How long a restarted `crew serve` has to keep running before the retry
+/// count is forgotten (D4): three failures in a row still stop the retries,
+/// but a serve that survived this long earns a fresh set of three.
+const RESTART_STABLE: Duration = Duration::from_secs(60);
+
+/// The retry count a restarted serve has earned back: a serve that kept
+/// running for [`RESTART_STABLE`] starts over with three tries (D4), while
+/// quick repeated exits still run out.
+fn tries_after_uptime(tries: usize, ran: Duration) -> usize {
+    if ran >= RESTART_STABLE { 0 } else { tries }
+}
+
+/// The wait before restart attempt `tries` (0-based), or `None` when the
+/// shell has tried enough and should show the chooser instead.
+fn restart_delay(tries: usize) -> Option<Duration> {
+    RESTART_DELAYS_MS
+        .get(tries)
+        .map(|ms| Duration::from_millis(*ms))
+}
+
+/// Notices a `crew serve` that dies while its page is open. In WSL mode it
+/// brings the child back by itself a few times — the distro may have been
+/// restarted under it — and only then shows the chooser with the reason.
+fn watch(app: AppHandle, first: u64) {
+    let mut id = first;
+    let mut tries = 0usize;
+    let mut restarted = Instant::now();
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_millis(500));
+            tries = tries_after_uptime(tries, restarted.elapsed());
             let shell = app.state::<Shell>();
             let Ok(mut inner) = shell.inner.lock() else {
                 return;
@@ -722,15 +961,77 @@ fn watch(app: AppHandle, id: u64) {
             }
             if let Some(status) = running.exited() {
                 let tail = running.stderr_tail();
+                let restart = inner.restart.clone();
                 inner.running = None;
-                inner.error = Some(
-                    Problem::new(
-                        format!("crew serve exited ({status})"),
-                        "read the stderr below, fix it, then press Start to try again",
-                    )
-                    .with_stderr(tail),
-                );
                 drop(inner);
+                if let (Some(delay), Some(r)) = (restart_delay(tries), restart) {
+                    eprintln!("crew-desktop: crew serve exited ({status}); restarting it");
+                    thread::sleep(delay);
+                    tries += 1;
+                    let shell = app.state::<Shell>();
+                    let Ok(inner) = shell.inner.lock() else {
+                        return;
+                    };
+                    // Someone pressed Start or switched location meanwhile.
+                    if inner.running.is_some() {
+                        return;
+                    }
+                    drop(inner);
+                    let shell = app.state::<Shell>();
+                    let next = shell.next_id.fetch_add(1, Ordering::Relaxed);
+                    match child::start(
+                        &r.location,
+                        &r.crew,
+                        &r.workdir,
+                        &r.path,
+                        &r.env,
+                        next,
+                        r.exit_on_stdin_close,
+                    ) {
+                        Ok(running) => {
+                            let url = running.url.clone();
+                            if let Ok(mut inner) = shell.inner.lock() {
+                                if inner.running.is_some() {
+                                    running.stop();
+                                    return;
+                                }
+                                inner.running = Some(running);
+                            }
+                            // The new serve bound a new port and minted a new
+                            // token: the window left on the old address shows
+                            // a page that cannot connect (D1).
+                            follow_restart(&app, &url, &r.location);
+                            restarted = Instant::now();
+                            id = next;
+                            continue;
+                        }
+                        Err(p) => {
+                            let shell = app.state::<Shell>();
+                            if let Ok(mut inner) = shell.inner.lock() {
+                                inner.error = Some(Problem::new(
+                                    format!(
+                                        "crew serve exited ({status}) and could not be restarted: {}",
+                                        p.message
+                                    ),
+                                    p.hint,
+                                )
+                                .with_stderr(p.stderr.into_iter().chain(tail).take(20).collect()));
+                            }
+                            show_chooser(&app, false);
+                            return;
+                        }
+                    }
+                }
+                let shell = app.state::<Shell>();
+                if let Ok(mut inner) = shell.inner.lock() {
+                    inner.error = Some(
+                        Problem::new(
+                            format!("crew serve exited ({status})"),
+                            "read the stderr below, fix it, then press Start to try again",
+                        )
+                        .with_stderr(tail),
+                    );
+                }
                 show_chooser(&app, false);
                 return;
             }
@@ -843,6 +1144,7 @@ fn main() {
                     error,
                     running: None,
                     starting: saved.as_ref().map(|(loc, _, _)| (id, loc.clone())),
+                    restart: None,
                 }),
                 windows: Mutex::new(()),
                 next_id: AtomicU64::new(id + 1),
@@ -874,10 +1176,12 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<Shell>().stop();
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } if RESTARTING.load(Ordering::SeqCst) => {
+            api.prevent_exit();
         }
+        RunEvent::Exit => app.state::<Shell>().stop(),
+        _ => {}
     });
 }
 
@@ -885,7 +1189,50 @@ fn main() {
 mod tests {
     use std::path::Path;
 
+    use std::time::Duration;
+
+    use super::{Location, RESTART_STABLE, keep_awake_to_stop, restart_delay, tries_after_uptime};
+
     use serde_json::Value;
+
+    /// W5: three attempts, 1 s then 2 s then 5 s, and no more; the fourth
+    /// failure brings the chooser back with the reason.
+    #[test]
+    fn restart_delay_grows_to_five_seconds_and_stops_after_three() {
+        let delays: Vec<u64> = (0..5)
+            .map(|t| restart_delay(t).map(|d| d.as_millis() as u64).unwrap_or(0))
+            .collect();
+        assert_eq!(delays, vec![1000, 2000, 5000, 0, 0]);
+    }
+
+    #[test]
+    fn a_serve_that_kept_running_earns_its_retries_back() {
+        assert_eq!(tries_after_uptime(3, Duration::from_secs(59)), 3);
+        assert_eq!(tries_after_uptime(3, RESTART_STABLE), 0);
+        assert_eq!(tries_after_uptime(1, Duration::from_secs(120)), 0);
+        assert_eq!(tries_after_uptime(0, Duration::ZERO), 0);
+    }
+
+    #[test]
+    fn the_keep_awake_client_is_stopped_only_when_wsl_is_left() {
+        let ubuntu = Location::Wsl {
+            distro: "Ubuntu".into(),
+        };
+        assert_eq!(
+            keep_awake_to_stop(Some(&ubuntu), &Location::Native),
+            Some("Ubuntu".to_string())
+        );
+        // A native start that follows another native start boots nothing
+        // (D3: `wsl.exe -d <distro> --exec` would start the distro).
+        assert_eq!(
+            keep_awake_to_stop(Some(&Location::Native), &Location::Native),
+            None
+        );
+        assert_eq!(keep_awake_to_stop(None, &Location::Native), None);
+        // A WSL start keeps the client running on purpose (W1).
+        assert_eq!(keep_awake_to_stop(Some(&ubuntu), &ubuntu), None);
+        assert_eq!(keep_awake_to_stop(Some(&Location::Native), &ubuntu), None);
+    }
 
     /// PLAN §4.12: only the local chooser window `main` gets IPC, and only the
     /// shell's own commands; the crew serve page stays without any.
@@ -943,6 +1290,30 @@ mod tests {
         assert!(
             builder.contains(".disable_drag_drop_handler()"),
             "the crew window must disable Tauri's drag-and-drop handler, or the workspace cannot drag anything"
+        );
+        assert!(
+            builder.contains(".visible(visible)"),
+            "the crew window must honour the visibility it is opened with, or a restart pops a hidden window back up"
+        );
+    }
+
+    #[test]
+    fn a_restart_opens_the_window_with_the_visibility_it_had() {
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+            .expect("the shell source");
+        let start = source
+            .find("fn follow_restart")
+            .expect("follow_restart moved; update this test");
+        let rest = &source[start..];
+        let end = rest[1..].find("\nfn ").map_or(rest.len(), |at| at + 1);
+        let body = &rest[..end];
+        assert!(
+            body.contains("is_visible()"),
+            "a restart must read the visibility of the window it replaces"
+        );
+        assert!(
+            body.contains("open_crew_window(app, url.clone(), &title, location, visible)"),
+            "a restart must pass the old visibility to the new window"
         );
     }
 }

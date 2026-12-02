@@ -16,6 +16,10 @@
 - `desk-serve-died` `crew serve` 自己退出时外壳回到选择页，显示退出码与 stderr。
 - `desk-busy` app 运行中再运行安装包 → exit 2，安装目录不变；运行中运行卸载程序 → 什么都不删。
 - `desk-uninstall` 关掉 app 后 `uninstall.exe /S` → 安装目录、`crew.lnk`、卸载项都删除；外壳配置与 `~/.crew` 保留。
+- `desk-wsl-keepawake` WSL 模式启动后 Linux 侧 `ps -eo pid=,args= | grep '[c]rew-keep-awake'` 恰好一行；关掉窗口、托盘退出外壳后仍是那一行（记录 pid 不变）；`wsl.exe --list --running` 在 30 秒后仍列出该发行版；在设置页切到本机模式「启动」后该进程消失（`config.json` 的 `last` 变成本机，属正常）。
+- `desk-wsl-restart` WSL 模式员工页打开时 Linux 侧 `kill <crew serve pid>` → 约 1 秒后页面自己恢复（标签与终端 attach 重连），`err-<Tag>.txt` 有 `crew serve exited (` 与 `restarting it`，不出现选择页。
+- `desk-wsl-path` 在发行版 `~/.bashrc` 末尾 `export PATH="$HOME/.crew-path-probe:$PATH"` 并放一个可执行 `crew-path-probe`；点「启动」进员工页后 `err-<Tag>.txt` 有 `the login shell PATH in <发行版> changed`；再启动一次，员工页的 `crew run` 能查到该工具（`which crew-path-probe`）——第一次启动不生效是设计（下次启动才用新 PATH）。测完删掉那两行。
+- `desk-wsl-coldstart` `wsl.exe --shutdown` 后立刻打开外壳（保存的 WSL 选择）→ 不出现「10 秒内没拿到地址」；`wsl.exe --list --running` 在启动过程中就列出发行版。WSL 服务本身卡住时（难以稳定复现）选择页应显示「WSL 没有响应」，而不是一直加载。
 
 ## How to get to it (user POV)
 
@@ -42,6 +46,9 @@ Preconditions:
 - `desk-busy` / `desk-uninstall` → app 开着时 `PS install.ps1` 应得 `setup exit=2`；关掉后 `PS uninstall.ps1` → 三个 `exists: False`。
 
 证据：每张截图、每个脚本的输出、外壳 stderr（`err-<Tag>.txt`），写进仓库外的证据目录。清理：卸载、删 `%TEMP%\crew-accept`、`/tmp/crew-accept-wslhome`、临时放的 `~/.local/bin/crew`，恢复外壳配置。
+
+- WSL 模式下的保活进程与自动重启都要看完 `err-<Tag>.txt`，判「没生效」不要只看窗口。
+- 测 `desk-wsl-path` 之后一定要删掉 `~/.bashrc` 里加的两行，否则会污染用户的下一次登录 shell（外壳只读它、不改它）。
 
 ## Gotchas
 

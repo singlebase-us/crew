@@ -22,6 +22,7 @@ fn command(l: &Launch) -> Command {
     if let Some(cwd) = &l.cwd {
         cmd.current_dir(cwd);
     }
+    cmd.envs(l.env.iter().map(|(k, v)| (k, v)));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -168,10 +169,11 @@ pub fn start(
     crew: &str,
     workdir: &str,
     path: &str,
+    env: &[(String, String)],
     id: u64,
     exit_on_stdin_close: bool,
 ) -> Result<Running, Problem> {
-    let l = launch::serve_launch(loc, crew, workdir, path, exit_on_stdin_close);
+    let l = launch::serve_launch(loc, crew, workdir, path, env, exit_on_stdin_close);
     let mut child = command(&l)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -246,11 +248,10 @@ pub fn start(
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         if TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_err() {
             let hint = match loc {
-                Location::Wsl { .. } => {
-                    "WSL2 did not forward localhost to Windows: check localhostForwarding=true in [wsl2] of %USERPROFILE%\\.wslconfig, or switch to networkingMode=mirrored, then run wsl --shutdown and try again"
-                }
+                Location::Wsl { distro } => launch::forward_hint(distro),
                 Location::Native => {
                     "check that the firewall or security software allows this local port"
+                        .to_string()
                 }
             };
             let p = Problem::new(format!("cannot reach {}", addr), hint);
@@ -366,18 +367,136 @@ pub fn probe_wsl(distro: &str) -> Result<launch::Probe, Problem> {
     }
 }
 
-/// `wsl.exe -l -q`; empty when WSL is missing or this is not Windows.
-pub fn list_distros() -> Vec<String> {
+/// How long `wsl.exe -l -q` may take before the chooser treats WSL as
+/// unresponsive (W4, PLAN §4.12「WSL 冷启动」). It used to be unbounded, so a
+/// stuck WSL service left the chooser loading forever.
+pub const LIST_TIMEOUT_SECS: u64 = 10;
+
+/// `wsl.exe -l -q`, bounded. `Err` explains a WSL that does not answer, which
+/// the chooser shows instead of loading forever.
+pub fn list_distros_within() -> Result<Vec<String>, Problem> {
     if !cfg!(windows) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let l = Launch {
         program: launch::WSL_EXE.into(),
         args: vec!["-l".into(), "-q".into()],
         cwd: None,
+        env: Vec::new(),
     };
-    match command(&l).stdin(Stdio::null()).output() {
-        Ok(out) if out.status.success() => launch::decode_wsl_list(&out.stdout),
-        _ => Vec::new(),
+    match output_within(&l, Duration::from_secs(LIST_TIMEOUT_SECS)) {
+        Ok((status, stdout, _)) if status.success() => Ok(launch::decode_wsl_list(&stdout)),
+        Ok((status, _, stderr)) => Err(Problem::new(
+            format!("wsl.exe -l -q failed ({status})"),
+            "check that WSL is installed and running (run wsl.exe -l -q in PowerShell), then reopen crew",
+        )
+        .with_stderr(launch::tail_lines(
+            &launch::decode_console(&stderr),
+            STDERR_LINES,
+        ))),
+        Err(None) => Err(Problem::new(
+            format!("WSL did not answer wsl.exe -l -q within {LIST_TIMEOUT_SECS} seconds"),
+            "WSL is not responding: check that it is installed and running, then reopen crew",
+        )),
+        Err(Some(e)) => Err(spawn_problem(
+            &l,
+            &Location::Wsl {
+                distro: String::new(),
+            },
+            &e,
+        )),
+    }
+}
+
+/// [`list_distros_within`] for callers that only need the names.
+pub fn list_distros() -> Vec<String> {
+    list_distros_within().unwrap_or_default()
+}
+
+/// Starts the distro without a shell (W3). Its own budget, so a cold boot
+/// does not eat the address deadline [`start`] keeps.
+pub fn prewarm(distro: &str) -> Result<(), Problem> {
+    let l = launch::prewarm_launch(distro);
+    let secs = launch::PREWARM_TIMEOUT_SECS;
+    match output_within(&l, Duration::from_secs(secs)) {
+        Ok((status, _, _)) if status.success() => Ok(()),
+        Ok((status, _, stderr)) => Err(Problem::new(
+            format!("{distro} did not finish starting ({status})"),
+            "run wsl.exe -d <distro> in PowerShell to see why the distro fails to start",
+        )
+        .with_stderr(launch::tail_lines(
+            &launch::decode_console(&stderr),
+            STDERR_LINES,
+        ))),
+        Err(None) => Err(Problem::new(
+            format!("{distro} did not start within {secs} seconds"),
+            "WSL may be updating or stuck: run wsl --shutdown in PowerShell, then press Start again",
+        )),
+        Err(Some(e)) => Err(spawn_problem(
+            &l,
+            &Location::Wsl {
+                distro: distro.into(),
+            },
+            &e,
+        )),
+    }
+}
+
+/// Pids of crew's keep-awake clients in the distro (W1). Empty also when WSL
+/// could not be asked; the caller then starts one more instead of failing the
+/// start over a keep-awake.
+pub fn keep_awake_pids(distro: &str) -> Vec<u32> {
+    let l = launch::distro_script_launch(distro, &launch::keep_awake_status_script());
+    match output_within(&l, Duration::from_secs(LIST_TIMEOUT_SECS)) {
+        Ok((_, stdout, _)) => launch::parse_keep_awake_pids(&String::from_utf8_lossy(&stdout)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Makes sure one keep-awake client runs for `distro`: at most one per distro,
+/// never more, and existing ones are left alone. Spawned detached, so closing
+/// the shell does not end it (that is the point); it is stopped only when the
+/// user switches to native Windows.
+pub fn ensure_keep_awake(distro: &str) -> Result<(), Problem> {
+    if !keep_awake_pids(distro).is_empty() {
+        return Ok(());
+    }
+    let l = launch::keep_awake_launch(distro);
+    command(&l)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| {
+            spawn_problem(
+                &l,
+                &Location::Wsl {
+                    distro: distro.into(),
+                },
+                &e,
+            )
+        })
+}
+
+/// Stops crew's keep-awake clients in `distro` (switching to native Windows).
+/// Only processes whose argv ends with crew's marker are touched.
+pub fn stop_keep_awake(distro: &str) -> Result<(), Problem> {
+    let l = launch::distro_script_launch(distro, &launch::keep_awake_kill_script());
+    match output_within(&l, Duration::from_secs(LIST_TIMEOUT_SECS)) {
+        Ok(_) => Ok(()),
+        Err(None) => Err(Problem::new(
+            format!(
+                "{distro} did not answer within {LIST_TIMEOUT_SECS} seconds while stopping the keep-awake"
+            ),
+            "the keep-awake may still be running: run wsl.exe -d <distro> --exec sh -c 'ps -eo pid=,args= | grep crew-keep-awake' to look, and kill it by hand",
+        )),
+        Err(Some(e)) => Err(spawn_problem(
+            &l,
+            &Location::Wsl {
+                distro: distro.into(),
+            },
+            &e,
+        )),
     }
 }
