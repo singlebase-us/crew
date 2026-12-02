@@ -25,7 +25,7 @@ export interface Config {
   last: Location | null;
   native: Spot;
   wsl: Record<string, Spot>;
-  /** 网页上次的 `crew-lang`，外壳从网页 cookie 里记下（proposal §3.3.1）。 */
+  /** 网页上次的界面语言，网页换语言时经 `set_ui_lang` 告诉外壳（PLAN §4.31.1）。 */
   ui_lang: string | null;
 }
 
@@ -51,7 +51,7 @@ export interface StateView {
   error: Problem | null;
   /** 外壳正按保存的选择启动（还没打开员工页）；这时选择页只显示进度。 */
   starting: Location | null;
-  /** 同 `config.ui_lang`：选择页读不到网页的 cookie（不同源），靠外壳转述。 */
+  /** 同 `config.ui_lang`：网页的语言由外壳转述给选择页。 */
   ui_lang: string | null;
 }
 
@@ -107,8 +107,8 @@ export async function startServe(
 }
 
 /**
- * 把各语言的托盘文字交给外壳。之后切语言的是没有 IPC 的网页，所以整张表一次给齐；
- * 外壳按网页的 `crew-lang` cookie 选用，`lang` 是选择页自己的语言。
+ * 把各语言的托盘文字交给外壳。之后网页换语言只经 `set_ui_lang` 报一个语言名（网页不带托盘词典），
+ * 所以整张表一次给齐；`lang` 是选择页自己的语言。
  */
 export async function setTrayTexts(lang: string, texts: Record<string, TrayTexts>): Promise<void> {
   await ipc().invoke("set_tray_texts", { lang, texts });

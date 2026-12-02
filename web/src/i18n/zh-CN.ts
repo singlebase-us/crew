@@ -4,7 +4,6 @@
 
 export const ZH_CN: Readonly<Record<string, string>> = {
   // 通用
-  "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again": "token 不对或过期：重新打开 crew serve 打印的地址（带 ?token=）再试",
   "Cancel": "取消",
   "Close": "关闭",
   "Minimize": "最小化",
@@ -12,7 +11,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Restore": "还原",
   "Window controls": "窗口按钮",
   "cannot connect to crew serve": "连不上 crew serve",
-  "check in the terminal that crew serve is still running, then reload the page": "确认 crew serve 还在运行（终端里看它的输出），然后刷新页面",
+  "crew starts crew serve again by itself; if this keeps happening, quit crew from the tray and open it again": "crew 会自己重新启动 crew serve；如果一直这样，从托盘退出 crew 再重新打开",
   ")": "）",
   "{message} (": "{message}（",
   "Got it": "知道了",
@@ -20,7 +19,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   ", ": "、",
   "Loading…": "加载中…",
   "the server did not return JSON (HTTP {status})": "服务端返回的不是 JSON（HTTP {status}）",
-  "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors": "刷新页面重试；如果反复出现，看 crew serve 的终端输出有没有报错",
+  "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again": "按 F5 刷新后重试；如果反复出现，从托盘退出 crew 再重新打开",
   "Reload": "重新载入",
   "Save": "保存",
   "Failed to load staff: ": "读取员工失败：",
@@ -221,7 +220,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
 
   // 外框
   "crew staff management": "crew 员工管理",
-  "reload the page and try again; if it fails every time, open the address again without the part after #": "刷新页面重试；如果每次都出错，去掉地址里 # 之后的部分再打开。",
+  "press F5 to reload and try again; if it fails every time, quit crew from the tray and open it again": "按 F5 刷新后重试；如果每次都出错，从托盘退出 crew 再重新打开。",
   "Page error: {message}": "页面出错：{message}",
   "Team flow: who assigns to whom, who is working": "协作图：谁派给谁、谁在干活",
   "Gone": "已不在",

@@ -183,8 +183,9 @@ case "$cmd" in
     fi
 
     if [ "$DO_BUILD" = 1 ]; then
-      printf 'crew-verify: 构建（make cli examples）…\n' >&2
-      if ! ( cd "$PROJECT" && make cli examples ) >"$RUN_DIR/build.log" 2>&1; then
+      # 页面不再嵌进 crew（PLAN §4.31）：另外构建 crew app 的页面产物 desktop/ui/dist，网页驱动的测试替身从那里读。
+      printf 'crew-verify: 构建（make cli examples desktop/ui/dist/.built）…\n' >&2
+      if ! ( cd "$PROJECT" && make cli examples desktop/ui/dist/.built ) >"$RUN_DIR/build.log" 2>&1; then
         tail -n 20 "$RUN_DIR/build.log" >&2
         die "构建失败，详情见 $RUN_DIR/build.log" "先手动跑 make cli examples 看错误" 3
       fi
@@ -352,7 +353,7 @@ case "$cmd" in
     fi
     set +e
     env -i PATH="$RUN_PATH" HOME="$RUN_HOME" USERPROFILE="$RUN_HOME" TMPDIR="$RUN_DIR/tmp" \
-      RUN_DIR="$RUN_DIR" URL="$URL" EVIDENCE="$EVIDENCE" CHROME="${CHROME:-}" SIZE="${SIZE:-}" \
+      RUN_DIR="$RUN_DIR" URL="$URL" EVIDENCE="$EVIDENCE" CHROME="${CHROME:-}" SIZE="${SIZE:-}" APP_DIST="$PROJECT/desktop/ui/dist" \
       PLAYWRIGHT_DIR="${PLAYWRIGHT_DIR:-}" PLAYWRIGHT_PKG="${PLAYWRIGHT_PKG:-}" \
       "$NODE_BIN" "$SKILL_DIR/scripts/web.mjs" "$@"
     code=$?

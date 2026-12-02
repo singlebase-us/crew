@@ -25,10 +25,11 @@ COPY_CREW = mkdir -p "$(BIN_DIR)" && cp "$(CARGO_TARGET_DIR)/debug/crew" "$(BIN_
 COPY_EXAMPLES = mkdir -p "$(BIN_DIR)/examples" && for f in fake-hc fake-agent; do \
   cp "$(CARGO_TARGET_DIR)/debug/examples/$$f" "$(BIN_DIR)/examples/.$$f.tmp" && mv -f "$(BIN_DIR)/examples/.$$f.tmp" "$(BIN_DIR)/examples/$$f" || exit 1; done
 
-# 前端产物按需构建：web/dist 比任何前端源码新就不重跑 pnpm（重跑会刷新 dist 的 mtime，进而重编整个 crew）。
-WEB_SOURCES := $(shell find web/src desktop/ui/src -type f 2>/dev/null) $(wildcard web/index.html desktop/ui/index.html \
+# 前端产物按需构建：desktop/ui/dist 比任何前端源码新就不重跑 pnpm（重跑会刷新产物的 mtime，进而重编整个
+# crew-desktop）。网页与选择页都构建进这一个目录，由 crew app 打包（PLAN §4.31）。
+WEB_SOURCES := $(shell find web/src desktop/ui/src -type f 2>/dev/null) $(wildcard web/app.html desktop/ui/index.html \
   vite.config.ts web/vite.config.ts desktop/ui/vite.config.ts package.json pnpm-lock.yaml tsconfig.json)
-WEB_STAMP := web/dist/.built
+WEB_STAMP := desktop/ui/dist/.built
 WIN_TARGET := x86_64-pc-windows-gnu
 WIN_LINKER := x86_64-w64-mingw32-gcc
 
@@ -74,8 +75,8 @@ RUN ?= $${TMPDIR:-/tmp}/crew-verify/make
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
-# 前端产物不入库（.gitignore 里是 web/dist/ 与 desktop/ui/dist/），cargo 编译前必须有它：
-# src/serve/ 用 include_str! 嵌入 web/dist/，build.rs 缺失时报错并提示 make web。
+# 前端产物不入库（.gitignore 里是 desktop/ui/dist/）：crew app（crew-desktop）编译前必须有它，
+# tauri.conf.json 的 frontendDist 指向它；crew 本身不再嵌网页（PLAN §4.31）。
 web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需要 Node ≥ 22.12 + pnpm 10）
 	pnpm install --frozen-lockfile
 	pnpm build

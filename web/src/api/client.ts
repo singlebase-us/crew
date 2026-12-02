@@ -5,6 +5,7 @@ import { SOURCE_LANG } from "../i18n/core.ts";
 import type { Lang, Msg, Params } from "../i18n/core.ts";
 import { translate } from "../i18n/messages.ts";
 import type { SimilarCandidate } from "./types.ts";
+import { ipcSend } from "./ipc.ts";
 import type { Method, Send, WireReply, WireRequest } from "./wire.ts";
 
 /**
@@ -44,7 +45,7 @@ export function parseSimilar(value: unknown): SimilarCandidate[] | null {
 }
 
 /**
- * 客户端自己补的文案（不是 JSON、token 过期）：请求发出时还不知道界面语言，所以这里存英文原句，
+ * 客户端自己补的文案（连不上、不是 JSON）：请求发出时还不知道界面语言，所以这里存英文原句，
  * 由 `explain` 按当前语言渲染；`HttpError` 的 `message` / `hint` 同时保留源语言的渲染结果，
  * 给直接读字段的调用方。
  */
@@ -102,7 +103,7 @@ export interface Reply<T> {
  * 界面上要显示的「出了什么问题 + 下一步」，和 CLI 的 `hint:` 对齐。
  *
  * `hintLang` 是 hint 这段文字本身的语言，渲染时写在 `<span lang>` 上：客户端自己补的提示
- * （连接失败、token 过期、非 JSON）按当前界面语言渲染，服务端给的 `hint` 一律是英文原样
+ * （连接失败、非 JSON）按当前界面语言渲染，服务端给的 `hint` 一律是英文原样
  * 显示。不区分来源就一律标 `en`，中文界面下会把中文提示念成英文（review-w A1）。
  */
 export interface Explained {
@@ -128,7 +129,7 @@ export function explain(
   if (err instanceof NetworkError) {
     return {
       message: t("cannot connect to crew serve"),
-      hint: t("check in the terminal that crew serve is still running, then reload the page"),
+      hint: t("crew starts crew serve again by itself; if this keeps happening, quit crew from the tray and open it again"),
       hintLang: lang,
     };
   }
@@ -164,28 +165,10 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
-/**
- * 经 HTTP 发给页面所在的 `crew serve`（PLAN §4.6）。页面打进 app 后改走 IPC（§4.31），见 `setSend`。
- * token 走 HttpOnly cookie；写请求带 `X-Crew-Request: 1` 和 JSON 的 Content-Type（serve 的写入校验）。
- */
-const httpSend: Send = async (wire) => {
-  const headers: Record<string, string> = { "X-Crew-Request": "1" };
-  if (wire.ifMatch !== undefined) headers["If-Match"] = wire.ifMatch;
-  if (wire.body !== undefined) headers["Content-Type"] = "application/json";
-  const init: RequestInit = { method: wire.method, headers, credentials: "same-origin" };
-  if (wire.body !== undefined) init.body = wire.body;
-  const response = await fetch(wire.path, init);
-  return {
-    status: response.status,
-    etag: response.headers.get("ETag"),
-    contentType: response.headers.get("Content-Type") ?? "",
-    body: await response.text(),
-  };
-};
+/** 经外壳转给 serve（PLAN §4.31.1 `api`）；不在 app 里时每个请求都是 `NetworkError`。 */
+let send: Send = ipcSend;
 
-let send: Send = httpSend;
-
-/** 换掉传输（启动时选一次；测试里换成假的）。 */
+/** 换掉传输（测试里换成假的）。 */
 export function setSend(next: Send): void {
   send = next;
 }
@@ -203,8 +186,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const method = options.method ?? "GET";
   const wire: WireRequest = { method, path };
   if (options.ifMatch !== undefined) wire.ifMatch = options.ifMatch;
-  // 写请求一律带上 JSON 请求体（没参数就 `{}`）：serve 按 JSON 读写请求的体，无体的 DELETE 在 HTTP 下
-  // 会被判成 415。旧网页也是这样发的。
+  // 写请求一律带上 JSON 请求体（没参数就 `{}`）：serve 按 JSON 读写请求的体（HTTP 调试口下无体的
+  // DELETE 还会被判成 415），旧网页也是这样发的。
   if (method !== "GET") wire.body = JSON.stringify(options.body ?? {});
 
   const signal = options.signal;
@@ -231,11 +214,11 @@ export function fromWire<T>(reply: WireReply): Reply<T> {
     throw new HttpError(
       reply.status,
       sourceText("the server did not return JSON (HTTP {status})", { status: reply.status }),
-      sourceText("reload the page and try again; if it keeps happening, check the crew serve terminal output for errors"),
+      sourceText("press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again"),
       false,
       {
         message: { key: "the server did not return JSON (HTTP {status})", params: { status: reply.status } },
-        hint: { key: "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors" },
+        hint: { key: "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again" },
       },
     );
   }
@@ -258,11 +241,5 @@ function toHttpError(reply: WireReply): HttpError {
   } catch {
     // 不是 JSON（例如反向代理的 HTML 错误页）：保留状态码说法。
   }
-  // 401/403 还没给 hint：多半是 token 不对或过期，补一条下一步怎么做。
-  const problems: { hint?: LocalProblem } = {};
-  if (!hint && (reply.status === 401 || reply.status === 403)) {
-    hint = sourceText("the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again");
-    problems.hint = { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" };
-  }
-  return new HttpError(reply.status, message, hint, conflict, problems, similar);
+  return new HttpError(reply.status, message, hint, conflict, {}, similar);
 }
