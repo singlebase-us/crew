@@ -35,6 +35,8 @@ import {
 import { afterPoll, NOTHING_SEEN, type Seen } from "./shell/gone";
 import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
 import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd } from "./shell/useLiveCwd";
+import { staffOfInstanceName } from "./naming.ts";
+import { useRootDirs } from "./shell/useRootDirs";
 import { isMac } from "./shell/platform";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
@@ -63,6 +65,7 @@ import {
   locate,
   type OpenIntent,
   sheetOf,
+  sheetsToClose,
   tabStepTarget,
 } from "./workspace/model/sheets";
 import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
@@ -181,6 +184,15 @@ export function App() {
   }, [optimisticEnds.instancesShown]);
   useEffect(refreshInstances, [refreshInstances]);
   useInterval(refreshInstances, INSTANCES_MS);
+
+  // 组头（根节点，通常是 Commander）的目录（用户 2026-12-02）：`/api/instances` 的 `parent` 只带 `where`，
+  // 没有 `cwd`，所以照标题栏的办法问 `/cwd`；30 秒一次，只问根节点。
+  const rootAddresses = useMemo(
+    () =>
+      (instances?.tree ?? []).flatMap((group) => (group.parent === null ? [] : [group.parent.address])),
+    [instances],
+  );
+  const rootDirs = useRootDirs(rootAddresses);
 
   // 工作区（PLAN §4.26）：工作区为准，地址栏是它的镜像。布局按项目根存 cookie，`/api/meta` 回来之前还不知道
   // 项目根（`undefined`），拿不到时（`null`）照常用、不存。
@@ -307,6 +319,20 @@ export function App() {
     () => new Map((staff.data ?? []).map((entry) => [entry.name, entry.title])),
     [staff.data],
   );
+  // 协作图的根节点也要「title · 所在目录」：协作图拿不到员工档案，这里按实例名 / `crew.staff` 认员工、
+  // 从员工档案的 title 取主名（认不出就用终端名）。左栏自己有一份同样的查找（`staffTitles` 就在手边）。
+  const rootTitles = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const group of instances?.tree ?? []) {
+      const parent = group.parent;
+      if (parent === null) continue;
+      const staff = staffOfInstanceName(parent.name, staffNames) ?? parent.staff ?? null;
+      const title = staff === null ? null : staffTitles.get(staff);
+      const name = title ?? parent.name;
+      if (name !== null) out.set(parent.address, name);
+    }
+    return out;
+  }, [instances, staffNames, staffTitles]);
   // 「员工」一节的顺序放在这里而不是 `Aside`：删除成功后要顺手把名字从 cookie 里去掉。
   const [staffOrder, moveStaffOrder, forgetStaffOrder] = useStaffOrder(staffNames);
   const terminalLabel = (address: string): string | null => {
@@ -418,24 +444,34 @@ export function App() {
    * （2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问）。只有员工页的未保存检查还在
    * （§4.26 里仅有的两处之一）。
    */
-  const closeTab = (sheetId: string) => {
-    const sheet = ws.sheets.find((entry) => entry.id === sheetId);
-    if (sheet === undefined) return;
-    const inside = leaves(sheet.root).map((leaf) => leaf.content);
+  const closeSheets = (ids: readonly string[]) => {
     void (async () => {
-      for (const content of inside) {
-        if (!(await paneCanClose(content))) return;
+      for (const sheetId of ids) {
+        const sheet = latest.current.ws.sheets.find((entry) => entry.id === sheetId);
+        if (sheet === undefined) continue;
+        // 员工页的未保存检查：没通过就留着这一页，其余照关（不弹确认，§4.26）。
+        const inside = leaves(sheet.root).map((leaf) => leaf.content);
+        let ok = true;
+        for (const content of inside) {
+          if (!(await paneCanClose(content))) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        // 检查可能等了很久：按此刻的标签页、`shells` 与「正在结束」集合算要结束哪些（评审 P2）。
+        const now = latest.current;
+        const still = now.ws.sheets.find((entry) => entry.id === sheetId);
+        if (still === undefined) continue;
+        const ending = shellsEndedWith(still, now.shells, now.pending);
+        workspace.closeSheet(sheetId);
+        for (const address of ending) void endTerminal(address, [address]);
       }
-      // 未保存检查可能等了很久：按此刻的标签页、`shells` 与「正在结束」集合算要结束哪些（评审 P2）。
-      // 这期间自己退出的 shell 已经被移出标签页；标签页整个没了就什么都不做。
-      const now = latest.current;
-      const still = now.ws.sheets.find((entry) => entry.id === sheetId);
-      if (still === undefined) return;
-      const ending = shellsEndedWith(still, now.shells, now.pending);
-      workspace.closeSheet(sheetId);
-      for (const address of ending) void endTerminal(address, [address]);
     })();
   };
+  const closeTab = (sheetId: string) => closeSheets(sheetsToClose(ws, "close", sheetId));
+  const closeOtherTabs = (sheetId: string) => closeSheets(sheetsToClose(ws, "close-others", sheetId));
+  const closeAllTabs = () => closeSheets(sheetsToClose(ws, "close-all", ""));
 
   // 正在开 shell：双击「＋」、连点两个分屏按钮时不并发发两个 `POST /api/terminals`。
   const openingShell = useRef(false);
@@ -773,6 +809,8 @@ export function App() {
     },
     flow: {
       onOpenTerminal: openTerminal,
+      rootDirs,
+      rootTitles,
       onOpenProfile: select,
       onEnded: endedTerminal,
       ending: optimisticEnds.ending,
@@ -807,6 +845,7 @@ export function App() {
           {asideOpen ? <AsideHead onCollapse={toggleAside} /> : null}
           <div className="aside-body">
             <Aside
+              rootDirs={rootDirs}
               instances={instances}
               error={instancesError}
               staffNames={staffNames}
@@ -853,6 +892,9 @@ export function App() {
                 dirty={tabDirty}
                 onActivate={workspace.activate}
                 onClose={closeTab}
+                onCloseOthers={closeOtherTabs}
+                onCloseAll={closeAllTabs}
+                onRename={workspace.renameSheet}
                 onNew={newTab}
                 onMove={workspace.moveSheet}
                 onDropPane={workspace.movePaneToTab}

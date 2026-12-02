@@ -337,6 +337,10 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Swap with the pane above": "与上格交换",
   "Swap with the pane below": "与下格交换",
   "Move to the next tab": "移到下一个标签页",
+  "Close others": "关闭其他",
+  "Close all": "关闭全部",
+  "Rename": "重命名",
+  "Rename {name}": "重命名 {name}",
   "Move tab left": "标签页左移",
   "Move tab right": "标签页右移",
 

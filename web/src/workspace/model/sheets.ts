@@ -56,7 +56,15 @@ export interface Sheet {
   root: PaneNode<Content>;
   /** 这个标签页里聚焦的面板（叶子 id）。 */
   focus: string;
+  /**
+   * 用户起的标签名（用户 2026-12-02，照 herdr 的标签重命名）：`null` 时用自动名字（`sheetName`）。
+   * 只存在 cookie 里，跟着项目根走；重启后名字还在。
+   */
+  title: string | null;
 }
+
+/** 自定义标签名的最长长度：再长截断（cookie 预算有限，标签栏也放不下）。 */
+export const TAB_TITLE_MAX = 40;
 
 export interface Workspace {
   sheets: Sheet[];
@@ -168,8 +176,39 @@ function show(ws: Workspace, at: Located, content: Content): Workspace {
 /** 新开一个只有这一格的标签页。不设上限，也不关别的标签页（S2，取代「满 12 个关最久没看的」）。 */
 function newSheet(ws: Workspace, content: Content): Workspace {
   const leaf: Leaf<Content> = { type: "leaf", id: `p${ws.seq + 1}`, content };
-  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id };
+  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id, title: null };
   return { sheets: [...ws.sheets, sheet], active: sheet.id, recent: touch(ws.recent, sheet.id), seq: ws.seq + 2 };
+}
+
+/**
+ * 用户起的标签名：去首尾空白、换行压成空格、超长截断；空串是「回到自动名字」（`null`）。
+ * 用码点截断（`[...text]`），免得把代理对劈成两半。
+ */
+export function cleanTitle(title: string): string | null {
+  const one = title.replace(/[\r\n\t]+/g, " ").trim();
+  if (one === "") return null;
+  return [...one].slice(0, TAB_TITLE_MAX).join("");
+}
+
+/** 给标签页改名（用户 2026-12-02）：空名字回到自动名字。只有 `Sheet.title` 变，布局其余部分不动。 */
+export function renameSheet(ws: Workspace, sheetId: string, title: string | null): Workspace {
+  const clean = title === null ? null : cleanTitle(title);
+  const sheets = ws.sheets.map((sheet) => (sheet.id === sheetId ? { ...sheet, title: clean } : sheet));
+  return { ...ws, sheets };
+}
+
+/** 标签栏右键菜单（用户 2026-12-02）的三类关闭。 */
+export type CloseAction = "close" | "close-others" | "close-all";
+
+/**
+ * 菜单要关哪些标签页：这一页 / 除它以外的 / 全部。关标签页只是不看内容，结束 shell 由调用方按内容决定
+ * （§4.26 交互模型 v2 C1–C3）。
+ */
+export function sheetsToClose(ws: Workspace, action: CloseAction, sheetId: string): string[] {
+  if (action === "close-all") return ws.sheets.map((sheet) => sheet.id);
+  const exists = ws.sheets.some((sheet) => sheet.id === sheetId);
+  if (!exists) return [];
+  return action === "close" ? [sheetId] : ws.sheets.filter((sheet) => sheet.id !== sheetId).map((sheet) => sheet.id);
 }
 
 export function closeSheet(ws: Workspace, sheetId: string): Workspace {

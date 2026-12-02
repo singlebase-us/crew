@@ -27,12 +27,16 @@
 - `ws-tab-unsaved` 员工标签页改了不保存 → 切到别的标签页再切回，内容还在、没有确认框（员工页常驻）；只有关掉员工标签页时才问（每个员工一个员工页，不再有「换员工」）。
 - `ws-open-v1` 打开从不替换（交互模型 v2 O1–O6、S1、S2）：点左栏实例行 / 组头 / Shell 行、员工行、协作图节点、改地址栏 hash——已经开着就切到它所在的标签页并聚焦那一格（在分屏里也一样），没开就新开一个只有它的标签页；每个员工一个标签页。标签名是左上第一格的名字，分屏时加 `+n`，点别的格子不改名。标签页数不设上限（第 13 个不关别的），cookie 只存最近用过的 12 个。
 - `ws-open-tab` 左栏行右键「新标签页打开」（`#ctx-menu [data-id="open-tab"]`）新开一个标签页放这个终端；已经在工作区里的终端只切过去。
-- `ws-open-mark` 已经在工作区里的终端，左栏行上有 `data-open="1"` 与小圆点 `.open-mark`，行的 `title` 末尾是「已打开」。
+- `ws-open-mark` 已经在工作区里的终端，左栏行上有 `data-open="1"`（**不再有小圆点**，用户 2026-12-02 删了 `.open-mark`），行的 `title` 末尾是「已打开」。
 - `ws-icons` 设置、协作图、lint、帮助四个 26px 图标常驻左栏底部（`.aside-foot .aside-acts`，`#settings` / `#flow-link` / `#lint-badge` / `#help` 全页各一个）；左栏收起时跟着收起，顶栏只剩展开按钮、标签、招聘（`crew` 标识随左栏一起收起，用户 2026-12-01）。lint 槽位三态同宽：`▲ N` / `✓` / `▲ ?`。
 - `ws-drag-split` 把左栏一行拖到某一格的边缘 = 在那一格按那个方向拆开、打开这个终端（`web drag --from '#instances .row[data-address="t15a"]' --to '.split-pane[data-content="term:t14m"]' --pos 970,380`）：拖动中落点那一半亮起来（`.pane-drop[data-side="right"]`），松手后两格各占一半、新格拿焦点；`hc.log` 里被拖进来的地址恰好一条 `terminal.attach`，原来那一格不重连。等价操作是同一行的右键「向右分屏打开 / 向下分屏打开」（`split-right` / `split-down`）。
 - `ws-drag-pane-guard` 把一格拖到**员工页 / 设置的标签**上、或拖进**已经有 8 格**的标签页：不放下（`.sheet-tab` 上没有 `data-drop`，`hc.log` 不变，布局不动）；模型里 `canTakePane` 拒绝，视图只是不显示可放下。已经开着的终端行拖到边缘只会切到它原来的格子（同一终端全工作区只开一次，与右键「向右分屏打开」一致）。
 - `ws-drag-tabs` 拖 `.sheet-tab` 换顺序（拖动中 `data-drag="1"` 淡化，落点 `data-drop="1"` 左沿一条强调线）：指针在目标标签的左半边就排到它前面、右半边排到后面；松手后 `web open --url "$URL"` 刷新，顺序不变（cookie 里 `sheets` 的次序）。等价操作：标签右键「标签页左移 / 右移」（`#ctx-menu [data-id="move-tab-left"|"move-tab-right"]`，到头禁用）、标签名上 Alt+← / Alt+→。
 - `ws-drag-pane` 拖标题栏到另一格的边缘 = 把这一格搬过去（同标签页内换位置，或拖到别的标签页的格子上就换标签页）：xterm 元素没重建（拖之前给它打 `dataset.probe`，搬完还在），`hc.log` 里这个地址没有新的 `terminal.attach`。等价操作：标题栏右键「与左格交换 / 与右格交换」（`#ctx-menu [data-id="move-left"|"move-right"]`，到边禁用）、「移到上一个 / 下一个标签页」（`tab-prev` / `tab-next`，跳过整页标签页与已满的标签页，没有可去的地方时禁用）。
+- `ws-tab-menu-close` 标签右键菜单（用户 2026-12-02）：`#ctx-menu [data-id="close-tab"|"close-other-tabs"|"close-all-tabs"]`，只有当前一个标签页时 `close-other-tabs` 禁用；语义与标签上的 × 一样（查看格只断开、含网页 shell 的标签页结束 shell，不弹确认），「关闭其他」「关闭全部」跳过有未保存修改的员工页。
+- `ws-tab-rename` 双击 `.sheet-tab-name` 或右键「重命名」（`[data-id="rename-tab"]`）→ `#sheet-tabs input[data-rename]` 出现，初始值是自定义名或空、`placeholder` 是自动名；回车提交、Esc 取消、失焦提交；空串恢复自动名，超过 40 个字符截断，换行 / 制表压成空格；提交后标签名就是自定义名（分屏也不再带 `+n`），刷新后还在（cookie 里的 `t` 键）。
+- `ws-pane-focus-text` 聚焦格不再画整条强调色线（用户 2026-12-02 删了原 `.pane-title.focused` 的 2px 顶边）：靠标题文字——焦点格 `background: var(--panel2)`、`.pane-name` 亮且 600，非焦点格 `.pane-name` 是 `var(--faint)`；标签自己的下沿 2px 强调线（`.sheet-tab.on::after`）保留。
+- `ws-root-label` 左栏组头（根节点）显示「title · 所在目录」（用户 2026-12-02）：`#instances .row.grp` 的文字形如 `主管 · ~/pcxx/ezjoin-platform`，目录来自 `/api/terminals/<地址>/cwd`（30 秒一次，读不到时只有 title）；`~` 缩写家目录、超过 40 列宽中间省略。协作图的根节点同样（`node` 上是一个 `.name`）。
 - `ws-restore` 刷新后布局、比例、焦点都还原；cookie 里的地址不在了但同名终端在（`crew revive` 接回）→ 换成新地址；都对不上 → 直接去掉这一格（兄弟补位，标签页空了就关），不握手、不显示占位（交互模型 v2 X3，取代「这个终端已经不在了」+「关闭面板」）。
 
 ## Driving it with crew-verify
@@ -70,7 +74,7 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 - `ws-tab-keys` → 先确认「只有一个标签页时也不漏」：只开一个终端标签页、点一下 `.term-host`（焦点落到 `.xterm-helper-textarea`），数 `hc.log` 里 `input ` 的行数，`web press --key 'Control+Tab'` 与 `'Control+Shift+Tab'` 各按一次后行数不变；再按一次裸 `Tab`，新增一行 `input 09`（说明 Tab 本身照常发给程序）。假 hc 只在这场 attach 结束时才写 `input` 行，所以要在关掉标签页之后再读日志。开两个以上标签页后 `web press --key Control+Tab`（Playwright 的 `Control+Tab` 会被浏览器抢，实测用 `web eval` 派发 `keydown` 或直接 `web press --key 'Control+Tab'` 看 `document.activeElement` 也行；最稳的是 `web press --key 'Control+Shift+KeyT'` 看 `.sheet-tab` 数量加一、`hc.log` 里多一次 `run`）；`web press --key 'Control+KeyT'` 之后终端里出现 `input 14`（Ctrl+T = 0x14，照常发给程序；`0x17` 是 Ctrl+W）。
 - `ws-tab-unsaved` → 进员工页、在档案编辑器里输入一个字（`web press` 逐键），再点终端标签页、点回员工标签页：编辑器里的字还在、`document.querySelectorAll('dialog[open]').length` 是 0。
 - `ws-open-tab` → `web rightclick --selector '#instances .row[data-address="t15a"]'` → `web click --selector '#ctx-menu [data-id="open-tab"]'` → `.sheet-tab` 数量加一、新标签页里是 bob 的终端；再对同一行做一次，标签页数量不变（只切过去）。
-- `ws-open-mark` → `web eval --js 'document.querySelector("#instances .row[data-address=\"t15a\"]").dataset.open'` 是 `"1"`，`.open-mark` 存在；关掉那个标签页后变成 `undefined`。
+- `ws-open-mark` → `web eval --js 'document.querySelector("#instances .row[data-address=\"t15a\"]").dataset.open'` 是 `"1"`，且 `#instances .open-mark` 为 `null`（小圆点已删）；关掉那个标签页后 `dataset.open` 变成 `undefined`。
 - `ws-icons` → `web eval --js 'document.querySelectorAll("#settings").length'` 是 1，父元素是 `.aside-foot .aside-acts`；点 `#aside-toggle` 收起左栏后 `#settings` 不可见（`aside[hidden]`），顶栏里没有它——再展开就回来。
 - 8 格同时恢复时量 `performance.getEntriesByType("resource")` 里 `/api/instances` 的最长 `duration`（WB3 的判据：超过 500 ms 才做）。
 

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   activate,
+  cleanTitle,
   close,
   closeSheet,
   closeTerminals,
@@ -15,6 +16,9 @@ import {
   movePaneToSheet,
   moveSheet,
   sheetContent,
+  renameSheet,
+  sheetsToClose,
+  TAB_TITLE_MAX,
   shiftPane,
   canTakePane,
   tabStepTarget,
@@ -122,7 +126,7 @@ test("each sheet remembers its own focused pane", () => {
     a: { type: "leaf", id: "p2", content: term("t1") },
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
-  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3" }], active: "s1", recent: ["s1"], seq: 4 };
+  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null }], active: "s1", recent: ["s1"], seq: 4 };
   const away = openTab(ws, staff("alice"));
   assert.notEqual(away.active, "s1");
   // 回到终端：标签页 s1 的焦点还是 p3，打开的是 p3 里的 t2 本身。
@@ -144,7 +148,7 @@ test("closing a pane lets its sibling take over the sheet's focus; an empty shee
     a: { type: "leaf", id: "p2", content: term("t1") },
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
-  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3" }], active: "s1", recent: ["s1"], seq: 4 };
+  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null }], active: "s1", recent: ["s1"], seq: 4 };
   const one = close(ws, "p3");
   assert.equal(focused(one)?.leaf.id, "p2");
   const withStaff = openTab(one, staff("alice"));
@@ -556,4 +560,44 @@ test("only the active sheet's terminals are visible for the directory poll", () 
   assert.deepEqual(activeTerminals(ws), [], "a staff sheet holds no terminals");
   ws = activate(ws, first);
   assert.deepEqual(activeTerminals(ws), ["t1", "t2"], "switching back shows the same terminals again");
+});
+
+test("cleanTitle trims, flattens control characters and caps the length", () => {
+  assert.equal(cleanTitle("  构建  "), "构建");
+  assert.equal(cleanTitle("a\tb\nc"), "a b c");
+  assert.equal(cleanTitle("   "), null);
+  assert.equal(cleanTitle(""), null);
+  // 码点计长度：40 个汉字留下前 40 个，不劈开代理对。
+  const long = "成".repeat(50);
+  assert.equal([...(cleanTitle(long) ?? "")].length, TAB_TITLE_MAX);
+  // 代理对不劈开：40 个 emoji 全留下（UTF-16 长度 80，码点 40）。
+  const emoji = cleanTitle("😀".repeat(41)) ?? "";
+  assert.equal([...emoji].length, TAB_TITLE_MAX);
+  assert.equal(emoji.length, TAB_TITLE_MAX * 2);
+  assert.equal(emoji.includes("\uFFFD"), false);
+});
+
+test("renameSheet keeps the custom name until it is cleared", () => {
+  const ws = openTab(EMPTY_WORKSPACE, term("t14m"));
+  const id = ws.active;
+  assert.ok(id !== null);
+  const named = renameSheet(ws, id, "  构建日志  ");
+  assert.equal(named.sheets[0]?.title, "构建日志");
+  // 清空回自动名（herdr 的「空名 = 恢复默认」）。
+  assert.equal(renameSheet(named, id, "")?.sheets[0]?.title, null);
+  // 不存在的标签页：原样返回。
+  assert.deepEqual(renameSheet(ws, "nope", "x"), ws);
+});
+
+test("sheetsToClose picks what a right-click on a tab closes", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t1m"));
+  ws = openTab(ws, term("t2m"));
+  ws = openTab(ws, term("t3m"));
+  const active = ws.active;
+  assert.ok(active !== null);
+  assert.deepEqual(sheetsToClose(ws, "close", active), [active]);
+  assert.deepEqual(new Set(sheetsToClose(ws, "close-others", active)), new Set(ws.sheets.filter((s) => s.id !== active).map((s) => s.id)));
+  assert.deepEqual(new Set(sheetsToClose(ws, "close-all", active)), new Set(ws.sheets.map((s) => s.id)));
+  // 这一页已经不在：什么都不关。
+  assert.deepEqual(sheetsToClose(ws, "close", "gone"), []);
 });

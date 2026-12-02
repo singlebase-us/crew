@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { instanceSuffix, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
+import { instanceSuffix, rootLabel, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName, tidyPath } from "./naming.ts";
 
 test("shownName leads with the title and keeps the instance suffix", () => {
   const shown = shownName({ title: "高级前端工程师", staff: "senior-fe", instance: "senior-fe-term-view" });
@@ -112,4 +112,31 @@ test("shownNote does not repeat the staff name when it is the main name", () => 
   const names = { instance: null, staff: "fe-dev" };
   assert.equal(shownNote(shownTerminal(names, ["fe-dev"], titles), names), "");
   assert.equal(shownNote(shownTerminal({ instance: null, staff: null }, [], titles), { instance: null, staff: null }), "");
+});
+
+test("tidyPath shortens the home directory and trims the trailing slash", () => {
+  assert.equal(tidyPath("/home/u/pcxx/ezjoin-platform/"), "~/pcxx/ezjoin-platform");
+  assert.equal(tidyPath("/Users/u/app"), "~/app");
+  assert.equal(tidyPath("/root/srv"), "~/srv");
+  assert.equal(tidyPath("C:\\Users\\u\\app"), "~\\app");
+  // 不是家目录的一律照原样（这里没有 `$HOME`，不做更多猜测）。
+  assert.equal(tidyPath("/srv/pcxx/app"), "/srv/pcxx/app");
+  assert.equal(tidyPath("/home/u/"), "~");
+});
+
+test("tidyPath keeps the head and the tail of a long path", () => {
+  const long = "/home/u/" + "a".repeat(30) + "/" + "b".repeat(30) + "/ezjoin-platform";
+  const shown = tidyPath(long);
+  assert.ok([...shown].length <= ROOT_PATH_MAX);
+  assert.ok(shown.startsWith("~/"));
+  assert.ok(shown.endsWith("ezjoin-platform"));
+  assert.ok(shown.includes("…"));
+});
+
+test("rootLabel joins the title and the directory, and degrades while either is missing", () => {
+  assert.equal(rootLabel("项目经理", "/home/u/pcxx/ezjoin-platform"), "项目经理 · ~/pcxx/ezjoin-platform");
+  assert.equal(rootLabel("项目经理", null), "项目经理");
+  assert.equal(rootLabel(null, "/home/u/app"), "~/app");
+  assert.equal(rootLabel(null, null), null);
+  assert.equal(rootLabel("  ", "  "), null);
 });

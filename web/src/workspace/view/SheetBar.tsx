@@ -13,6 +13,12 @@
 //
 // WK5：标签可以拖着换位置（`SHEET_TYPE`），也可以接住从面板拖过来的那一格（`PANE_TYPE`，落进来就搬进这一页）。
 // 等价操作是标签上的右键菜单（左移 / 右移）和 `Alt+←/→`，三个入口都走同一个 `onMove` / `onDropPane`。
+//
+// 右键菜单还有关闭三项（用户 2026-12-02）：关闭 / 关闭其他 / 关闭全部；关标签页本身只是不看内容，
+// 结束 shell 的规则在 `App`（§4.26 交互模型 v2 C1–C3）。
+//
+// 重命名（用户 2026-12-02，照 herdr 的标签重命名）：双击名字或右键「重命名」进入行内输入，回车确认、
+// Esc 取消、清空回到自动名字；输入框失焦也算确认。句柄：`input[data-rename]`。
 
 import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
@@ -33,6 +39,12 @@ export interface SheetBarProps {
   dirty: (content: Content) => boolean;
   onActivate: (sheetId: string) => void;
   onClose: (sheetId: string) => void;
+  /** 右键菜单的「关闭其他」：除了这一页，其余全关。 */
+  onCloseOthers: (sheetId: string) => void;
+  /** 右键菜单的「关闭全部」。 */
+  onCloseAll: () => void;
+  /** 重命名：`""` 是回到自动名字（`Sheet.title = null`）。 */
+  onRename: (sheetId: string, title: string) => void;
   /** 新建标签页（WK4 起是新 shell）。 */
   onNew: () => void;
   /** 把标签页挪到第 `at` 位（拖拽、右键菜单、`Alt+←/→` 共用，WK5）。 */
@@ -41,7 +53,7 @@ export interface SheetBarProps {
   onDropPane: (leafId: string, sheetId: string) => void;
 }
 
-export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove, onDropPane }: SheetBarProps) {
+export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers, onCloseAll, onRename, onNew, onMove, onDropPane }: SheetBarProps) {
   const t = useT();
   const strip = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState(false);
@@ -49,19 +61,45 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuRequest | null>(null);
+  // 正在重命名哪一页，以及输入框里的草稿（用户 2026-12-02）。
+  const [renaming, setRenaming] = useState<{ sheetId: string; text: string } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  // 右键菜单：左移 / 右移就是 `Alt+←/→` 的同一件事，到头了置灰。
+  // 右键菜单：关闭三项（用户 2026-12-02）在前，重命名，左移 / 右移就是 `Alt+←/→` 的同一件事，到头了置灰。
   const openMenu = (sheetId: string, name: string, index: number, at: { x: number; y: number }) => {
     setMenu({
       x: at.x,
       y: at.y,
       label: t("Actions for {name}", { name }),
       items: [
+        { id: "close-tab", label: t("Close"), onSelect: () => onClose(sheetId) },
+        {
+          id: "close-other-tabs",
+          label: t("Close others"),
+          disabled: ws.sheets.length <= 1,
+          onSelect: () => onCloseOthers(sheetId),
+        },
+        { id: "close-all-tabs", label: t("Close all"), onSelect: () => onCloseAll() },
+        { id: "rename-tab", label: t("Rename"), onSelect: () => startRename(sheetId) },
         { id: "move-tab-left", label: t("Move tab left"), disabled: index === 0, onSelect: () => onMove(sheetId, index - 1) },
         { id: "move-tab-right", label: t("Move tab right"), disabled: index === ws.sheets.length - 1, onSelect: () => onMove(sheetId, index + 1) },
       ],
     });
+  };
+
+  /** 进入重命名：草稿是现有的自定义名（没有就空着，让自动名字当占位符）。 */
+  const startRename = (sheetId: string) => {
+    const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+    if (sheet === undefined) return;
+    setRenaming({ sheetId, text: sheet.title ?? "" });
+  };
+
+  /** 结束重命名：`commit` 才写回（Esc 取消、点别处算确认）。 */
+  const finishRename = (commit: boolean) => {
+    const current = renaming;
+    setRenaming(null);
+    if (current === null || !commit) return;
+    onRename(current.sheetId, current.text);
   };
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, sheetId: string, index: number) => {
     if (!event.altKey) return;
@@ -150,6 +188,7 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
           const name = sheetName(sheet, label);
           const active = sheet.id === ws.active;
           const edited = content !== null && dirty(content);
+          const drafting = renaming?.sheetId === sheet.id;
           return (
             <div
               className={active ? "sheet-tab on" : "sheet-tab"}
@@ -159,7 +198,9 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
               data-drag={drag === sheet.id ? "1" : "0"}
               data-drop={over === sheet.id ? "1" : "0"}
               key={sheet.id}
-              draggable
+              data-rename-open={drafting ? "1" : "0"}
+              // 重命名时不能拖：输入框里选字会被拖拽抢走。
+              draggable={!drafting}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData(SHEET_TYPE, sheet.id);
@@ -181,17 +222,43 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
               <span className="sheet-tab-glyph" aria-hidden="true">
                 {content === null ? "" : GLYPH[content.kind]}
               </span>
-              <button
-                className="sheet-tab-name"
-                type="button"
-                title={name}
-                aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
-                aria-current={active ? "page" : undefined}
-                onClick={() => onActivate(sheet.id)}
-                onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}
-              >
-                {name}
-              </button>
+              {drafting ? (
+                <input
+                  className="sheet-tab-name"
+                  data-rename={sheet.id}
+                  // 草稿为空时显示自动名字当占位符：清空就是回到它。
+                  placeholder={sheetName({ ...sheet, title: null }, label)}
+                  aria-label={t("Rename {name}", { name })}
+                  autoFocus
+                  value={renaming.text}
+                  onChange={(event) => setRenaming({ sheetId: sheet.id, text: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      finishRename(true);
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      finishRename(false);
+                    }
+                  }}
+                  onBlur={() => finishRename(true)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+              ) : (
+                <button
+                  className="sheet-tab-name"
+                  type="button"
+                  title={name}
+                  aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onActivate(sheet.id)}
+                  onDoubleClick={() => startRename(sheet.id)}
+                  onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}
+                >
+                  {name}
+                </button>
+              )}
               <button
                 className="sheet-tab-close"
                 type="button"
