@@ -210,13 +210,14 @@ dev-install: cli ## 把 make cli 编出的调试版 crew 原子地装到 ~/.carg
 	  cp "$(BIN_DIR)/crew" "$$bin/.crew.new" && mv -f "$$bin/.crew.new" "$$bin/crew" && \
 	  echo "$$bin/crew" && "$$bin/crew" --version
 
-test-file: $(WEB_STAMP) ## 只跑一个集成测试文件：make test-file T=cli_run（先编假程序）
+test-file: disk-guard $(WEB_STAMP) ## 只跑一个集成测试文件：make test-file T=cli_run（先编假程序）
 	@[ -n "$(T)" ] || { echo "crew: missing T=<tests/ 下的文件名，不带 .rs>" >&2; echo "hint: make test-file T=cli_run" >&2; exit 2; }
-	$(GUARD)
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test --test $(T)'
 
-test-lib: disk-guard $(WEB_STAMP) ## 只跑库的单元测试，可按名字过滤：make test-lib M=memory::similar
-	$(LOCK) $(CARGO) test --lib $(M)
+# 库单测也要假程序（hc::tests 等用 debug/examples/fake-hc）：和 test、test-file 一样在同一次加锁里先编，
+# 否则用到的可能是别的 worktree 刚编的那份（2026-12-02 hc-protocol-d 的偶发失败）。
+test-lib: disk-guard $(WEB_STAMP) ## 只跑库的单元测试（先编假程序），可按名字过滤：make test-lib M=memory::similar
+	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test --lib $(M)'
 
 check-web: ## 只改了前端时的检查：类型检查 + 前端单测 + i18n（不编 Rust）
 	pnpm exec tsc --noEmit
