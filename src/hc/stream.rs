@@ -13,7 +13,7 @@
 //! 输入（M2）：按键就是通道上的 DATA 帧（实测 hc 0.1.21：`echo …\r` 原样出现在终端里，UTF-8 不变）。
 //! 输入不设开关：`serve::term` 对过了鉴权（cookie + 同源 Origin）的连接直接转发键入，这里只管编码。
 
-use super::invoke::spawn_failed;
+use super::invoke::{ATTACH_DEADLINE, abandon, deadline_error, spawn_failed, within};
 use crate::error::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -286,6 +286,19 @@ pub(super) fn attach_with(
     history: u32,
     envs: &[(&str, &str)],
 ) -> Result<Attached> {
+    attach_within(program, address, size, history, envs, ATTACH_DEADLINE)
+}
+
+/// 同 [`attach_with`]，握手（hello + attach 的回复）最多等 `deadline`。超时就结束 `hc connect`，
+/// 返回 External（ADR 0002）；之后的数据流不受期限约束（由 `serve::term` 的看门狗管）。
+pub(super) fn attach_within(
+    program: &Path,
+    address: &str,
+    size: TermSize,
+    history: u32,
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<Attached> {
     let mut child = Command::new(program)
         .arg("connect")
         .envs(envs.iter().copied())
@@ -309,9 +322,17 @@ pub(super) fn attach_with(
             let _ = std::io::copy(&mut err, &mut sink);
         });
     }
-    let handshake = stdin.and_then(|stdin| {
-        stdout.and_then(|stdout| handshake(stdin, stdout, address, size, history))
-    });
+    let owned = address.to_owned();
+    let work = move || {
+        stdin.and_then(|stdin| {
+            stdout.and_then(|stdout| handshake(stdin, stdout, &owned, size, history))
+        })
+    };
+    // 读写在另一条线程里：到期时结束 `hc connect`，那条线程读到 EOF 自己退出。
+    let Some(handshake) = within(deadline, work) else {
+        abandon(child);
+        return Err(deadline_error(deadline, "connect, terminal.attach"));
+    };
     match handshake {
         Ok((reader, inp, cols, rows)) => {
             let channel = reader.channel;
