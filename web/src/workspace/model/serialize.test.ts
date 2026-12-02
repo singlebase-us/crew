@@ -31,7 +31,7 @@ test("12 sheets of 8 panes stay within the 3000-byte budget, keeping the current
     for (let p = 1; p < MAX_PANES; p++) {
       root = { type: "split", dir: p % 2 === 0 ? "r" : "c", ratio: 0.5, a: root, b: { type: "leaf", id: `p${++n}`, content: term(`t${n}x`, `staff-member-${n}-crew-rs`) } };
     }
-    ws = { ...ws, sheets: [...ws.sheets, { id: sheet, root, focus: `p${n}`, title: null, pinned: false }], recent: [sheet, ...ws.recent], active: sheet, seq: n + 1 };
+    ws = { ...ws, sheets: [...ws.sheets, { id: sheet, root, focus: `p${n}`, title: null, pinned: false, preview: false }], recent: [sheet, ...ws.recent], active: sheet, seq: n + 1 };
   }
   ws = { ...ws, active: "s3", recent: ["s3", ...ws.recent.filter((id) => id !== "s3")] };
   const value = serialize(ws);
@@ -204,4 +204,30 @@ test("migrate puts pinned tabs back in front of the others", () => {
   });
   assert.deepEqual(ws?.sheets.map((sheet) => [sheet.id, sheet.pinned]), [["s2", true], ["s1", false], ["s3", false]]);
   assert.equal(ws?.active, "s1");
+});
+
+test("a preview tab rides in the cookie and old layouts stay permanent", () => {
+  // 用户 2026-12-02：预览状态要能跨刷新；旧 cookie 没有 `pv`，读出来一律当常驻。
+  const preview = open(EMPTY_WORKSPACE, { content: { kind: "staff", name: "alice" }, where: "tab", preview: true });
+  const value = serialize(EMPTY_WORKSPACE);
+  assert.equal(value.includes("pv"), false);
+  const raw = JSON.parse(decodeURIComponent(serialize(preview)));
+  assert.equal(raw.sheets[0].pv, true);
+  const back = deserialize(serialize(preview));
+  assert.equal(back.sheets[0]?.preview, true);
+  // 恢复时最多留一个预览：两页都写着预览，第二页按常驻。
+  const two = encodeURIComponent(
+    JSON.stringify({
+      v: 1,
+      active: "s2",
+      sheets: [
+        { id: "s1", f: "p1", n: { id: "p1", c: "flow" }, pv: true },
+        { id: "s2", f: "p2", n: { id: "p2", c: "settings" }, pv: true },
+      ],
+    }),
+  );
+  const restored = deserialize(two);
+  assert.equal(restored.sheets.filter((sheet) => sheet.preview).length, 1);
+  assert.equal(restored.sheets[0]?.preview, true);
+  assert.equal(restored.sheets[1]?.preview, false);
 });

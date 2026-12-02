@@ -47,6 +47,8 @@ export interface WorkspaceViewProps {
   tabSteps(leafId: string): { prev: boolean; next: boolean };
   /** 与某个方向的邻格交换位置（拖拽的等价操作，四个方向都有）。 */
   onShiftPane(leafId: string, side: Side): void;
+  /** 这一页被编辑过（输入框、可编辑区）：预览标签转常驻（PLAN §4.26「预览标签」）。 */
+  commitPreview(sheetId: string): void;
   /** 挪进上一个 / 下一个标签页（拖到标签上的等价操作）。 */
   onMoveToTab(leafId: string, step: -1 | 1): void;
 }
@@ -101,6 +103,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       setActions: (list) => {
         actions.current.set(leafId, list);
       },
+      commitPreview: () => props.commitPreview(sheet.id),
     };
   };
 
@@ -158,7 +161,16 @@ function PageSheet({ sheet, active, env }: { sheet: Sheet; active: boolean; env:
   if (leaf === undefined) return null;
   const paneEnv = env(sheet, leaf.id);
   return (
-    <div className="sheet page" data-sheet={sheet.id} hidden={!active}>
+    <div
+      className="sheet page"
+      data-sheet={sheet.id}
+      data-preview={sheet.preview ? "1" : null}
+      hidden={!active}
+      // 档案、记忆、高级设置里的输入框和可编辑区：一有改动就把预览转常驻（VS Code 同样）。
+      onInput={() => paneEnv.commitPreview()}
+      onChange={() => paneEnv.commitPreview()}
+      onPointerDown={() => (leaf.content.kind === "flow" || leaf.content.kind === "settings") && paneEnv.commitPreview()}
+    >
       <div className="pane" data-pane={leaf.id} data-content={contentKey(leaf.content)} data-focused={paneEnv.focused}>
         {renderPane(leaf.content, paneEnv)}
       </div>
@@ -247,7 +259,14 @@ function SplitSheet({
               }}
               onDragEnd={() => setDrop(null)}
             />
-            <div className="pane-body">{renderPane(content, paneEnv)}</div>
+            <div
+              className="pane-body"
+              // 协作图与设置是「打开即预览、点一下转常驻」（PLAN §4.26「预览标签」）；终端的点按是选字/滚动，
+              // 不转常驻——打字（真的发键给 hc）才算，见 `panes/term.tsx`。
+              onPointerDown={() => (content.kind === "flow" || content.kind === "settings") && paneEnv.commitPreview()}
+            >
+              {renderPane(content, paneEnv)}
+            </div>
             {drop !== null && drop.leafId === id ? <div className="pane-drop" data-side={drop.side} aria-hidden="true" /> : null}
           </div>
         );

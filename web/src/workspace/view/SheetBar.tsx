@@ -32,6 +32,7 @@ import { canCloseSheet, canMoveSheet, canTakePane, TAB_TITLE_MAX } from "../mode
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
 import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
+import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
 const GLYPH: Record<Content["kind"], string> = { term: "❯", staff: "❏", flow: "◇", settings: "⚙" };
@@ -52,6 +53,8 @@ export interface SheetBarProps {
   onRename: (sheetId: string, title: string) => void;
   /** 固定 / 取消固定（用户 2026-12-02）。 */
   onPin: (sheetId: string, pinned: boolean) => void;
+  /** 预览标签转常驻（双击标签、或用户动过这一页；用户 2026-12-02）。 */
+  onCommit: (sheetId: string) => void;
   /** 新建标签页（WK4 起是新 shell）。 */
   onNew: () => void;
   /** 把标签页挪到第 `at` 位（拖拽、右键菜单、`Alt+←/→` 共用，WK5）。 */
@@ -60,7 +63,21 @@ export interface SheetBarProps {
   onDropPane: (leafId: string, sheetId: string) => void;
 }
 
-export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers, onCloseAll, onRename, onPin, onNew, onMove, onDropPane }: SheetBarProps) {
+export function SheetBar({
+  ws,
+  label,
+  dirty,
+  onActivate,
+  onClose,
+  onCloseOthers,
+  onCloseAll,
+  onRename,
+  onPin,
+  onCommit,
+  onNew,
+  onMove,
+  onDropPane,
+}: SheetBarProps) {
   const t = useT();
   const strip = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState(false);
@@ -175,6 +192,9 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
     setShifted(el.scrollLeft > 0);
   }, []);
 
+  // 滚轮左右滚（用户 2026-12-02，参照 VS Code）：溢出时竖滚与横滑都滚标签条，Ctrl+滚轮仍是缩放。
+  useTabStripWheel(strip, measure);
+
   useEffect(() => {
     const el = strip.current;
     if (el === null) return;
@@ -222,6 +242,7 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
               data-active={active ? "1" : "0"}
               data-dirty={edited ? "1" : "0"}
               data-pinned={pinned ? "1" : "0"}
+              data-preview={sheet.preview ? "1" : "0"}
               data-drag={drag === sheet.id ? "1" : "0"}
               data-drop={over === sheet.id ? "1" : "0"}
               key={sheet.id}
@@ -282,7 +303,9 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
                   aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                   aria-current={active ? "page" : undefined}
                   onClick={() => onActivate(sheet.id)}
-                  onDoubleClick={() => startRename(sheet.id)}
+                  // 双击：预览标签先转常驻（VS Code 双击标签 = pin；用户 2026-12-02 的规则里双击也算编辑），
+                  // 已经是常驻的才进重命名。
+                  onDoubleClick={() => (sheet.preview ? onCommit(sheet.id) : startRename(sheet.id))}
                   onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}
                 >
                   {name}

@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
   activate,
   cleanTitle,
+  commitPreview,
+  previewSheet,
   close,
   closeSheet,
   closeTerminals,
@@ -130,7 +132,7 @@ test("each sheet remembers its own focused pane", () => {
     a: { type: "leaf", id: "p2", content: term("t1") },
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
-  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null, pinned: false }], active: "s1", recent: ["s1"], seq: 4 };
+  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null, pinned: false, preview: false }], active: "s1", recent: ["s1"], seq: 4 };
   const away = openTab(ws, staff("alice"));
   assert.notEqual(away.active, "s1");
   // 回到终端：标签页 s1 的焦点还是 p3，打开的是 p3 里的 t2 本身。
@@ -152,7 +154,7 @@ test("closing a pane lets its sibling take over the sheet's focus; an empty shee
     a: { type: "leaf", id: "p2", content: term("t1") },
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
-  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null, pinned: false }], active: "s1", recent: ["s1"], seq: 4 };
+  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null, pinned: false, preview: false }], active: "s1", recent: ["s1"], seq: 4 };
   const one = close(ws, "p3");
   assert.equal(focused(one)?.leaf.id, "p2");
   const withStaff = openTab(one, staff("alice"));
@@ -672,4 +674,103 @@ test("pinned tabs survive close, close others and close all", () => {
   const all = setPinned(setPinned(ws, second, true), third, true);
   assert.deepEqual(sheetsToClose(all, "close-all", first), []);
   assert.deepEqual(sheetsToClose(all, "close-others", first), []);
+});
+
+test("a click that opens new content lands in the preview tab", () => {
+  // 用户 2026-12-02：单击左栏 / 协作图打开的先当预览，下次再打开别的东西就换掉它，不新开标签页。
+  const first = open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true });
+  assert.equal(first.sheets.length, 1);
+  assert.equal(first.sheets[0]?.preview, true);
+  assert.equal(activeTerminals(first).length, 0);
+  const second = open(first, { content: staff("bob"), where: "tab", preview: true });
+  assert.equal(second.sheets.length, 1);
+  // 换的是同一个标签页（位置不变），不是新开一个再关掉旧的。
+  assert.equal(second.sheets[0]?.id, first.sheets[0]?.id);
+  assert.deepEqual(focused(second)?.leaf.content, staff("bob"));
+  assert.equal(second.sheets[0]?.preview, true);
+  assert.equal(second.active, second.sheets[0]?.id);
+});
+
+test("content that is already open is shown instead of replacing the preview", () => {
+  // 已经开着的东西先切过去（O1），不拿它去顶掉预览标签。
+  const shown = open(openTab(openTab(EMPTY_WORKSPACE, term("t1")), staff("carol")), {
+    content: staff("alice"),
+    where: "tab",
+    preview: true,
+  });
+  const again = open(shown, { content: term("t1"), where: "tab", preview: true });
+  assert.equal(again.sheets.length, shown.sheets.length);
+  const alice = locate(again, "staff:alice");
+  assert.notEqual(alice, null);
+  assert.deepEqual(focused(again)?.leaf.content, term("t1"));
+});
+
+test("a preview only lives until the user edits, types or touches the tab", () => {
+  // 转常驻的五条路：内容里的改动（`commitPreview`）、键盘输入（终端）、双击标签、固定、重命名、拖动重排、拆格。
+  const preview = open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true });
+  const id = preview.sheets[0]?.id ?? "";
+  assert.equal(previewSheet(preview)?.id, id);
+  assert.equal(commitPreview(preview, id).sheets[0]?.preview, false);
+  assert.equal(commitPreview(preview, "nope"), preview);
+  assert.equal(renameSheet(preview, id, "档案").sheets[0]?.preview, false);
+  assert.equal(setPinned(preview, id, true).sheets[0]?.preview, false);
+  // 先把预览转常驻，再开两个常驻页：有预览在时打开新东西会换掉它，不会新开。
+  const kept = commitPreview(preview, id);
+  const moved = open(open(kept, { content: term("t1"), where: "tab", preview: false }), {
+    content: term("t2"),
+    where: "tab",
+    preview: false,
+  });
+  assert.equal(moveSheet(moved, id, 1).sheets.find((sheet) => sheet.id === id)?.preview, false);
+  // 预览被别人换掉之后，预览位就跟着新内容走了（旧的 `alice` 不再有标签页）。
+  const replaced = open(preview, { content: staff("bob"), where: "tab", preview: true });
+  assert.equal(locate(replaced, "staff:alice"), null);
+  assert.equal(previewSheet(replaced)?.id, id);
+});
+
+test("a preview never survives as a second preview or as a shell tab", () => {
+  // 全局最多一个预览；网页 shell 打开时就给 `preview: false`，模型不会再把它标成预览。
+  const ws = open(EMPTY_WORKSPACE, { content: term("t9"), where: "tab", preview: false });
+  assert.equal(ws.sheets[0]?.preview, false);
+  assert.equal(previewSheet(ws), null);
+  const two = open(
+    open(ws, { content: staff("alice"), where: "tab", preview: true }),
+    { content: { kind: "flow" }, where: "tab", preview: true },
+  );
+  assert.equal(two.sheets.filter((sheet) => sheet.preview).length, 1);
+});
+
+test("a permanent open keeps the preview instead of landing in it", () => {
+  // 评审 P2-1：有预览时打开网页 shell（`preview: false`）必须另起一页，并把预览留着。
+  const previewing = open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true });
+  const opened = open(previewing, { content: term("t9"), where: "tab", preview: false });
+  assert.equal(opened.sheets.length, 2);
+  assert.deepEqual(
+    opened.sheets.map((sheet) => [sheetContent(sheet)?.content.kind, sheet.preview, sheet.id === opened.active]),
+    [
+      ["staff", true, false],
+      ["term", false, true],
+    ],
+  );
+  // 预览还在原处：下一次预览打开仍然替换它，而不是替换 shell 那一页。
+  const replaced = open(opened, { content: staff("bob"), where: "tab", preview: true });
+  assert.equal(replaced.sheets.length, 2);
+  assert.equal(sheetContent(replaced.sheets[0]!)?.content.kind, "staff");
+  assert.equal(replaced.sheets[0]?.preview, true);
+  assert.equal(sheetContent(replaced.sheets[1]!)?.content.kind, "term");
+});
+
+test("a split never opens as a preview", () => {
+  // 评审 P2-2：预览页在时「分屏打开」不能造出第二个预览；拆格一律常驻。
+  const previewing = open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true });
+  const split = open(previewing, { content: term("t14"), where: "right", preview: true });
+  assert.equal(split.sheets.length, 2);
+  assert.equal(split.sheets.filter((sheet) => sheet.preview).length, 1);
+  assert.equal(split.sheets[1]?.preview, false);
+  // 拆进已有页也把那一页转常驻。
+  const commit = open(
+    open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true }),
+    { content: term("t14"), where: "down", preview: true },
+  );
+  assert.equal(commit.sheets.filter((sheet) => sheet.preview).length, 1);
 });

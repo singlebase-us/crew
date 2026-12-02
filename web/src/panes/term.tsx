@@ -8,7 +8,7 @@
 // 恢复布局时（§4.26「布局持久化」）：在岗列表第一次回来之前不握手（还不知道这个地址在不在）；按名也接不回
 // 的地址由 `App` 直接去掉这一格（X3），不会渲染到这里。
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { termSessions } from "../term/session/TermSessions";
 import { TermPane } from "../term/TermPane";
 import { contentKey } from "../workspace/model/sheets";
@@ -34,6 +34,11 @@ function TermContent({ address, env }: { address: string; env: PaneEnv }) {
   useEffect(() => termSessions.onCwd(address, (cwd) => cwdReported(address, cwd)), [address, cwdReported]);
   useEffect(() => termSessions.onSubmitted(address, () => lineSubmitted(address)), [address, lineSubmitted]);
   useEffect(() => termSessions.onAttached(address, () => reattached(address)), [address, reattached]);
+  // 预览标签（用户 2026-12-02）：真发了键给 hc 就转常驻。`env` 每次渲染都是新对象，用 ref 读最新的；
+  // 订阅只跟地址走（格子换终端时重订）。
+  const envRef = useRef(env);
+  envRef.current = env;
+  useEffect(() => termSessions.onTyped(address, () => envRef.current.commitPreview()), [address]);
 
   if (!term.ready) return <div className="term-page" />;
   return (

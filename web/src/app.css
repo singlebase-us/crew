@@ -73,6 +73,8 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: var(--rail); background: var(--accent); }
 .sheet-tab-glyph { flex: none; width: 12px; text-align: center; font: 11px/1 var(--mono); color: var(--faint); }
 .sheet-tab.on .sheet-tab-glyph, .sheet-tab:hover .sheet-tab-glyph { color: var(--muted); }
+/* 预览标签：名字斜体（VS Code 的 `enablePreview`，用户 2026-12-02）。没有被编辑/输入过的页才是预览。 */
+.sheet-tab[data-preview="1"] .sheet-tab-name { font-style: italic; }
 .sheet-tab-name { flex: 0 1 auto; min-width: 0; max-width: 132px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 重命名（用户 2026-12-02）：名字原地变成输入框，宽度跟着标签走，不另外弹窗。 */
 .sheet-tab-name[data-rename] { max-width: 160px; min-width: 60px; padding: 1px 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; font-weight: 400; outline: none; }

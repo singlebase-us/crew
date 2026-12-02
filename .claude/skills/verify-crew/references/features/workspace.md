@@ -89,3 +89,24 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 - `web drag --pos` 只认 `x,y` 像素（相对目标元素左上角）；写成 `95%,50%` 会让驱动 `die()`，接着 `web` 子命令报 `web: fetch failed`——重启驱动会丢浏览器上下文，工作区只剩 cookie 里的那份（同一上下文里刷新才会还原）。
 - `.tabs`（员工页里的档案 / 记忆 / 日志 / 高级）和顶栏的标签栏 `.sheet-tabs` 不是一回事，selector 别写错；标签右端槽位永远是 `button.sheet-tab-close`（圆点与 `×` 是它里面的两个 span）。
 - `ws-mock` 视觉稿对照（2026-12-01 稿子 `/home/p3g4s/crew-rs-runs/wk3-visual/`）：`web size --size 1280x800` → `header` 高 40、`.aside-head` 高 40 且两者 `bottom` 相等；`.sheet-tab` 高 26、选中那条的 `getComputedStyle(el, "::after").height` 是 `2px` 且颜色等于 `--accent`；`#new-tab` 是 26×26 且在 `.sheet-tabs` 之外；左栏底部 `.icon-btn` 26×26、`#search` 高 30；标签多于可视宽度时 `.sheet-tabs[data-over="1"]`、`mask-image` 非 `none`。再 `web size --size 760x640` 看同样几项不变（标签横向滚动、不换行）；`web click --selector '#aside-toggle'` 后 `header` 里没有 `#settings`（图标行跟着左栏一起收起），只有 `#aside-toggle`、标签、`#hire`；`header .brand` 的个数是 0（用户 2026-12-01：收起后也不留 crew 名字），`.aside-head .brand` 随左栏隐藏。
+
+## ws-tab-preview
+
+单击左栏的实例 / 员工、协作图节点、地址栏 hash 打开的内容先当预览：标签名斜体（`.sheet-tab[data-preview="1"] .sheet-tab-name` 的 `font-style: italic`）。
+
+1. 打开两个不同的员工页：第一次单击后 `document.querySelectorAll('.sheet-tab').length === 1`，第二次单击后仍然是 1（预览被换掉，`data-sheet` 不变、名字变了）。
+2. 在预览的员工页里改档案（在编辑器里敲一个字）：`data-preview` 变成 `"0"`，标签名不再是斜体。
+3. 再单击第三个员工：标签数变成 2（没有再顶掉常驻的那一页）。
+4. 单击一个实例终端当预览（斜体），在终端里敲一个键后 `data-preview="0"`；只按 `Ctrl+S` 不算输入。
+5. 刷新页面：预览页仍是斜体（cookie 的 `pv` 键）。
+6. 有预览时点「＋」（`#new-tab`）：标签数 +1，新 shell 标签 `data-preview="0"`，原来的预览仍在原位且仍是 `"1"`；再单击一个实例时被替换的是预览那一页，shell 页不动。从「Shell」组点开已有的网页 shell（`#shells .row`）同样是 `"0"`。
+7. 有预览时用实例行右键「向右打开」或「在新标签页打开」：新标签 `data-preview="0"`，`.sheet-tab[data-preview="1"]` 的数量仍是 1。
+
+## ws-tab-wheel
+
+标签多到溢出（窄窗口 / 十几个标签）时，鼠标滚轮竖着滚、触控板横着滑都让 `.sheet-tabs` 左右滚；`Ctrl+滚轮` 仍是终端缩放。
+
+1. 打开足够多的标签让 `.sheet-tabs` 溢出（`scrollWidth > clientWidth`）。
+2. 记录 `document.querySelector('.sheet-tabs').scrollLeft`，在标签条上滚一格鼠标（`deltaY>0`）→ `scrollLeft` 变大；再往回滚 → 变小。纵向的页面滚动位置不变（没有被整页抢走）。
+3. `Ctrl+滚轮` 时 `scrollLeft` 不变（缩放走终端那条路）。
+4. 标签条没溢出（`scrollWidth === clientWidth`）时发 `wheel`：`event.defaultPrevented === false`（让给页面滚动）。

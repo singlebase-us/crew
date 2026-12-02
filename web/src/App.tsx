@@ -314,8 +314,8 @@ export function App() {
    * 一处（`closeTab`）：员工页每个员工一个、常驻，切来切去都不丢未保存的修改。
    * `at`（叶子 id）只在拖拽时给：拆那一格、用它所在的标签页（WK5）。
    */
-  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string) => {
-    workspace.open(at === undefined ? { content, where } : { content, where, at });
+  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string, preview = true) => {
+    workspace.open(at === undefined ? { content, where, preview } : { content, where, at, preview });
   };
 
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
@@ -366,7 +366,8 @@ export function App() {
   const select = (name: string) => {
     if (name === "") return;
     setCursor(name);
-    workspace.open({ content: { kind: "staff", name }, where: "tab" });
+    // 单击打开员工页先当预览（VS Code `enablePreview`，用户 2026-12-02）：编辑或双击标签才转常驻。
+    workspace.open({ content: { kind: "staff", name }, where: "tab", preview: true });
   };
 
   // 右键「编辑档案」：打开（或切到）这个员工的标签页，并让那一页切到档案标签（每一页自己持有小标签）。
@@ -379,9 +380,11 @@ export function App() {
   };
 
   // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
-  const openTerminal = (address: string, where: OpenIntent["where"] = "tab") => {
+  const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true) => {
     if (address === "") return;
-    openContent({ kind: "term", address, name: terminalName(address) }, where);
+    // 网页 shell 一律常驻（规则④）：从「Shell」组点开也不进预览位，否则下一次单击会把它顶掉。
+    const shell = shells.has(address);
+    openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell);
   };
 
   const openFlow = () => {
@@ -507,7 +510,8 @@ export function App() {
           setOpenedShells((prev) => (prev.some((entry) => entry.address === shell.address) ? prev : [...prev, shell]));
           // 回复里带着起点目录，直接记下来：新格子不用再问一次 `/cwd`（看板 #275）。
           liveCwd.remember(shell.address, shell.cwd);
-          workspace.open({ content: { kind: "term", address: shell.address, name: shell.name }, where });
+          // 网页 shell 一律常驻，从不当预览（用户 2026-12-02：预览是给「看一眼」的实例准备的）。
+          workspace.open({ content: { kind: "term", address: shell.address, name: shell.name }, where, preview: false });
           // 左栏「Shell」一组也立刻列出它，不等下一次 3 秒轮询。
           refreshInstances();
         },
@@ -540,7 +544,7 @@ export function App() {
     if (!mirroring) setMirroring(true);
     const wanted = contentOf(route, terminalName);
     if (wanted === null || sameTarget(wanted, current)) return;
-    workspace.open({ content: wanted, where: "tab" });
+    workspace.open({ content: wanted, where: "tab", preview: true });
     // 只跟地址栏走：工作区自己变了由下面的镜像写回地址栏，不在这里再打开一遍。
   }, [route, workspace.ready]);
   useEffect(() => {
@@ -866,7 +870,7 @@ export function App() {
               lint={lint.data ?? []}
               onTerminal={(address) => openTerminal(address)}
               onSplit={(address, where) => openTerminal(address, where)}
-              onOpenTab={(address) => openTerminal(address, "tab")}
+              onOpenTab={(address) => openTerminal(address, "tab", false)}
               openKeys={openKeys}
               onOpenProfile={select}
               onEdit={editStaff}
@@ -904,6 +908,7 @@ export function App() {
                 onCloseOthers={closeOtherTabs}
                 onCloseAll={closeAllTabs}
                 onRename={workspace.renameSheet}
+              onCommit={workspace.commitPreview}
                 onPin={workspace.setPinned}
                 onNew={newTab}
                 onMove={workspace.moveSheet}
@@ -929,6 +934,7 @@ export function App() {
                 focus={workspace.focus}
                 close={closePane}
                 setRatio={workspace.setRatio}
+                commitPreview={workspace.commitPreview}
                 onSplit={(leafId, direction) => {
                   // 分屏 = 在这个格子里新开一个 shell（§4.26 WK4）：起点目录取这个终端自己的 cwd。
                   const from = splitFrom(ws, leafId);

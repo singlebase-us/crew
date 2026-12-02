@@ -9,6 +9,7 @@ import {
   type KeyContext,
   type KeyLike,
   prevents,
+  tabStripScroll,
   wheelZoom,
   wheelZooms,
   zoomAction,
@@ -39,6 +40,32 @@ test("zoomAction ignores everything else", () => {
   ] as const) {
     assert.equal(zoomAction(event, mac), null, JSON.stringify(event));
   }
+});
+
+test("tabStripScroll turns both deltaY and deltaX into horizontal scrolling", () => {
+  // 用户 2026-12-02：标签多了，鼠标竖着滚与触控板横着滑都让标签栏左右滚（VS Code 的标签栏同样）。
+  const plain = (deltaX: number, deltaY: number, extra: Partial<{ ctrlKey: boolean; metaKey: boolean; deltaMode: number }> = {}) => ({
+    ctrlKey: false,
+    metaKey: false,
+    deltaMode: 0,
+    deltaX,
+    deltaY,
+    ...extra,
+  });
+  assert.equal(tabStripScroll(plain(0, 100), false), 100);
+  assert.equal(tabStripScroll(plain(0, -100), false), -100);
+  // 触控板横着滑：deltaX 优先，哪怕 deltaY 也有一点噪声。
+  assert.equal(tabStripScroll(plain(37, 3), false), 37);
+  // 按行（Firefox 式 deltaMode 1）折成像素；按页（2）当三格。
+  assert.equal(tabStripScroll(plain(0, 3, { deltaMode: 1 }), false), 120);
+  assert.equal(tabStripScroll(plain(0, 1, { deltaMode: 2 }), false), 300);
+  // 没动 / 不是有限数：不接。
+  assert.equal(tabStripScroll(plain(0, 0), false), 0);
+  assert.equal(tabStripScroll(plain(0, Number.NaN), false), 0);
+  // Ctrl+滚轮（含 macOS 的 ⌘）是缩放，不抢。
+  assert.equal(tabStripScroll(plain(0, 100, { ctrlKey: true }), false), 0);
+  assert.equal(tabStripScroll(plain(0, 100, { metaKey: true }), true), 0);
+  assert.equal(tabStripScroll(plain(0, 100, { metaKey: true }), false), 100);
 });
 
 test("wheelZoom makes one step per notch and carries trackpad remainders", () => {
