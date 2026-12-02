@@ -9,7 +9,7 @@ const SHORTCUTS: [string, Msg][] = [
   ["Ctrl+Shift+T", "New tab with a shell"],
   ["Ctrl+Tab", "Next tab"],
   ["Ctrl+Shift+Tab", "Previous tab"],
-  ["Ctrl+Shift+W", "Close the focused pane"],
+  ["Ctrl+Shift+W", "Close the focused pane (a shell pane also ends its shell)"],
   ["Alt+← →", "Move a tab left or right"],
   ["Shift+F10", "Menu for a tab or a pane"],
   ["/", "Focus the search box"],

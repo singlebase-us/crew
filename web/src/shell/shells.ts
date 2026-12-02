@@ -104,18 +104,12 @@ export function splitFrom(ws: Workspace, leafId: string): Content | null {
 }
 
 /**
- * 关掉这个标签页会一起结束的 shell（PLAN §4.26「确认」）：只有 shell 格算，查看格不算。
- * 顺序按面板在标签页里的顺序，名字给人看（「关闭并结束这些 shell？」里列出来）。
+ * 关掉这个标签页会一起结束的 shell（PLAN §4.26 交互模型 v2 C3）：只有 shell 格算，查看格只断开。不问
+ * （2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问，用户 2026-12-01 拍板），所以只给
+ * 地址、不给名字。顺序按面板在标签页里的顺序。
  */
-export function shellsInSheet(
-  sheet: Sheet,
-  shells: ReadonlySet<string>,
-): { address: string; name: string }[] {
-  const out: { address: string; name: string }[] = [];
-  for (const leaf of leaves(sheet.root)) {
-    const content = leaf.content;
-    if (content.kind !== "term" || !shells.has(content.address)) continue;
-    out.push({ address: content.address, name: shellName({ address: content.address, name: content.name }) });
-  }
-  return out;
+export function shellsEndedWith(sheet: Sheet, shells: ReadonlySet<string>): string[] {
+  return leaves(sheet.root).flatMap((leaf) =>
+    leaf.content.kind === "term" && shells.has(leaf.content.address) ? [leaf.content.address] : [],
+  );
 }

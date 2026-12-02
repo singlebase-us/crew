@@ -28,12 +28,13 @@ import {
   openFailure,
   shellAddresses,
   shellName,
-  shellsInSheet,
+  shellsEndedWith,
   splitFrom,
   startDir,
   withOpenedShells,
 } from "./shell/shells";
-import { useConfirm } from "./shell/Dialog";
+import { afterPoll, NOTHING_SEEN, type Seen } from "./shell/gone";
+import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
 import { cwdFor } from "./shell/liveCwd";
 import { useLiveCwd } from "./shell/useLiveCwd";
 import { isMac } from "./shell/platform";
@@ -149,8 +150,6 @@ export function App() {
   // toast 的状态在 `main.tsx` 的 `ToastProvider` 里（WK4 评审 I1）：`App` 自己也要弹「结束失败」，
   // 而组件读不到自己返回值里才提供的 context，所以持有者提到了 `App` 外面。
   const notify = useToast();
-  // 关含 shell 的标签页先问一次（PLAN §4.26「确认」）：应用内确认框，不用浏览器原生框。
-  const [confirmElement, confirm] = useConfirm();
 
   const meta = useAsync<Meta>((signal) => api.meta(signal), "meta");
   const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
@@ -204,22 +203,6 @@ export function App() {
   // 左栏高亮、j / k 的起点：聚焦的是员工页时，就是它的员工。
   const selected = current?.kind === "staff" ? current.name : null;
 
-  /**
-   * 右键「退出」成功（左栏的行、协作图上的节点、面板标题栏，`useEndTerminal`）：立刻重读在岗列表；显示
-   * 被结束的终端（含被组头连带结束的实例）的面板直接移除，兄弟补位，不留最后画面、不盖提示层（用户
-   * 2026-11-30 12:34，§4.26「乐观退出」）。实例自己退出 / 连接断开时的提示层不变。
-   */
-  const endedTerminal = useCallback(
-    (ended: readonly string[]) => {
-      refreshInstances();
-      workspace.closeTerminals(ended);
-    },
-    [refreshInstances, workspace.closeTerminals],
-  );
-
-  // 恢复布局时按名也接不回的地址（`gone`）。放在 `openedShells` 的清理之前：那份清理要看它（评审 P2-3）。
-  const [goneAddresses, setGoneAddresses] = useState<ReadonlySet<string>>(new Set());
-
   // 网页新开的 shell（`crew.shell=1`）：格的关闭语义、左栏「Shell」一组、标签页确认都看它。
   // 加上这次页面里刚开出来的地址：`/api/instances` 最多 3 秒后才把它们算进 `shells`，这段空窗里
   // 格子不能画成查看格（否则一关就把 shell 留在身后）。
@@ -232,18 +215,54 @@ export function App() {
   useEffect(() => {
     if (openedShells.length === 0 || instances === null) return;
     // 只留服务端还没列出来的那些：一旦 `/api/instances` 把它列进 `shells` 或 `terminals`，它就归服务端管，
-    // 这里不必再补。自己已经退出的也丢掉（见 `rebind` 的 `gone`）：留在表里会让下一次关格子对着一个死地址
-    // 发 `kill`，白白弹一次 404（WK4 评审 P2-3）。
+    // 这里不必再补。自己已经退出的由 `terminalsGone` 丢掉：留在表里会让下一次关格子对着一个死地址发 `kill`，
+    // 白白弹一次 404（WK4 评审 P2-3）。
     const live = new Set(instances.shells?.map((entry) => entry.address) ?? []);
     const known = (address: string) =>
-      live.has(address) ||
-      goneAddresses.has(address) ||
-      instances.terminals.some((terminal) => terminal.address === address);
+      live.has(address) || instances.terminals.some((terminal) => terminal.address === address);
     setOpenedShells((prev) => {
       const kept = prev.filter((entry) => !known(entry.address));
       return kept.length === prev.length ? prev : kept;
     });
-  }, [instances, openedShells, goneAddresses]);
+  }, [instances, openedShells]);
+
+  /**
+   * 这些终端没了（§4.26 交互模型 v2「退出即移除」）：显示它们的格子直接移除，兄弟补位、标签页空了就关，
+   * 不留最后画面、不盖提示层。来源有四个，都走这一条：右键「退出」成功（X2，`endedTerminal`）、程序自己
+   * 退出（X1，`sessionEnded`）、恢复布局时按名也接不回（X3）、停放中的终端在轮询里消失（X4）。
+   */
+  const terminalsGone = useCallback(
+    (gone: readonly string[]) => {
+      if (gone.length === 0) return;
+      workspace.closeTerminals(gone);
+      setOpenedShells((prev) => {
+        const kept = prev.filter((entry) => !gone.includes(entry.address));
+        return kept.length === prev.length ? prev : kept;
+      });
+    },
+    [workspace.closeTerminals],
+  );
+
+  /**
+   * 右键「退出」成功（左栏的行、协作图上的节点、面板标题栏、关 shell 格，`useEndTerminal`）：立刻重读在岗
+   * 列表；被结束的终端（含被组头连带结束的实例）的格子移除（用户 2026-11-30 12:34，X2，不弹退出码提示）。
+   */
+  const endedTerminal = useCallback(
+    (ended: readonly string[]) => {
+      refreshInstances();
+      terminalsGone(ended);
+    },
+    [refreshInstances, terminalsGone],
+  );
+
+  // 停放的标签页没有实时连接，终端退出了只能靠轮询发现（X4）：上一次成功的轮询列过、这一次不再列的地址
+  // 就是没了。只在 `instances` 变了（成功的轮询）时比，失败的轮询不动它；`shells` 读不到时 shell 那一组沿用上一次。
+  const seenAddresses = useRef<Seen>(NOTHING_SEEN);
+  useEffect(() => {
+    const next = afterPoll(seenAddresses.current, instances);
+    seenAddresses.current = next.seen;
+    terminalsGone(next.gone);
+  }, [instances, terminalsGone]);
 
   // 终端内容带上 hc 的终端名（恢复布局时按名接回）。shell 在 `shells` 里，不在在岗列表里。
   const terminalName = (address: string): string | null =>
@@ -357,51 +376,33 @@ export function App() {
   };
 
   /**
-   * 关掉一个面板（PLAN §4.26「两种格子」）：右上是 × 的查看格只断开（终端照常运行），电源图标的 shell
-   * 格一起结束——面板立刻移除，`kill` 在后台跑。已经自己退出的 shell 只移除格子，不再调 kill。
+   * 关掉一个面板（§4.26 交互模型 v2 C1、C2）：右上是 × 的查看格只断开（终端照常运行），电源图标的 shell
+   * 格一起结束——面板立刻移除，`kill` 在后台跑。都不确认。shell 自己退出时格子已经被移除，走不到这里。
    */
   const closePane = (leafId: string) => {
     const leaf = ws.sheets.flatMap((sheet) => leaves(sheet.root)).find((entry) => entry.id === leafId);
     const content = leaf?.content;
     workspace.close(leafId);
-    if (content === undefined || content.kind !== "term") return;
-    if (!shells.has(content.address) || goneAddresses.has(content.address)) return;
+    if (content === undefined || content.kind !== "term" || !shells.has(content.address)) return;
     void endTerminal(content.address, [content.address]);
   };
 
   /**
-   * 标签上的 ×：关掉整个标签页。员工页先过未保存检查（§4.26 里仅有的两处之一）；里面还有网页新开的
-   * shell 时再问一次，把会一起结束的 shell 名字列出来（标签上的 × 看不出里面有几个 shell）。
-   * 只有查看格的标签页直接关。
+   * 标签上的 ×：关掉整个标签页（C3），里面每一格按 C1 / C2——shell 一起结束、其余只断开，都不确认
+   * （2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问）。只有员工页的未保存检查还在
+   * （§4.26 里仅有的两处之一）。
    */
   const closeTab = (sheetId: string) => {
     const sheet = ws.sheets.find((entry) => entry.id === sheetId);
     if (sheet === undefined) return;
     const inside = leaves(sheet.root).map((leaf) => leaf.content);
-    const closing = shellsInSheet(sheet, shells).filter((shell) => !goneAddresses.has(shell.address));
+    const ending = shellsEndedWith(sheet, shells);
     void (async () => {
       for (const content of inside) {
         if (!(await paneCanClose(content))) return;
       }
-      if (closing.length > 0) {
-        const names = closing.map((shell) => shell.name);
-        const ok = await confirm({
-          title: t("Close this tab?"),
-          message: t(
-            [
-              "Closing this tab will end the shell opened from the page: {names}.",
-              "Closing this tab will end {n} shells opened from the page: {names}.",
-            ],
-            { n: names.length, names: names.join(t(", ")) },
-          ),
-          okLabel: t("Close and end them"),
-          cancelLabel: t("Cancel"),
-          danger: true,
-        });
-        if (!ok) return;
-      }
-      for (const shell of closing) void endTerminal(shell.address, [shell.address]);
       workspace.closeSheet(sheetId);
+      for (const address of ending) void endTerminal(address, [address]);
     })();
   };
 
@@ -475,11 +476,12 @@ export function App() {
     if (routeHash(target) !== routeHash(route)) go(target);
   }, [current, mirroring]);
 
-  // 恢复布局之后，在岗列表第一次回来时对一遍：按名接回，接不回的显示「不在了」、不握手（§4.26）。
-  const rebound = useRef(false);
+  // 恢复布局之后，在岗列表第一次回来时对一遍：按名接回，接不回的直接去掉那一格、不握手（§4.26 交互模型
+  // v2 X3）。用 state 而不是 ref：接回做完要重新渲染一次，等着的面板才会去连。
+  const [rebound, setRebound] = useState(false);
   useEffect(() => {
-    if (rebound.current || !workspace.restored || (instances === null && instancesError === null)) return;
-    rebound.current = true;
+    if (rebound || !workspace.restored || (instances === null && instancesError === null)) return;
+    setRebound(true);
     if (instances === null) return;
     const live = [
       ...instances.terminals.map((entry) => ({ address: entry.address, name: entry.name ?? null, shell: false })),
@@ -489,13 +491,32 @@ export function App() {
       // 网页 shell 只按地址接回：它们也进在线列表（地址还在就不动），但标成 shell、不参与按名接回（评审 R1）。
       ...(instances.shells ?? []).map((entry) => ({ address: entry.address, name: entry.name ?? null, shell: true })),
     ];
-    setGoneAddresses(new Set(workspace.rebind(live)));
-  }, [instances, instancesError, workspace.restored]);
-  // 接回做完之前，恢复出来的终端面板都等着，不握手（接不回的地址一旦连过就晚了）。
-  const instancesKnown = rebound.current && (instances !== null || instancesError !== null);
+    terminalsGone(workspace.rebind(live));
+  }, [instances, instancesError, workspace.restored, rebound]);
 
   // 面板标题栏与右键「退出」：和左栏行、协作图节点同一个动作。
   const endTerminal = useEndTerminal(optimisticEnds.ending, endedTerminal);
+
+  /**
+   * 程序自己退出了（X1，会话收到关闭码 4000，或握手被拒而画面读得到）：移除格子；退出码非零时右下角弹一条
+   * 约 5 秒自动消失的提示（不是常驻错误 toast，不抢焦点）。用户自己结束的（右键「退出」、关 shell 格，还在
+   * 「正在结束」集合里）不弹（X2）。面板按这个回调订阅会话，所以它是稳定的引用，最新的数据从 ref 里读。
+   */
+  const exitContext = useRef({ label: terminalLabel, ws, pending: optimisticEnds.ending.pending, t });
+  exitContext.current = { label: terminalLabel, ws, pending: optimisticEnds.ending.pending, t };
+  const sessionEnded = useCallback(
+    (address: string, exitCode: number | null) => {
+      const context = exitContext.current;
+      terminalsGone([address]);
+      refreshInstances();
+      if (context.pending.has(address)) return;
+      const saved = contents(context.ws).find((content) => content.kind === "term" && content.address === address);
+      const name = context.label(address) ?? (saved?.kind === "term" ? saved.name : null) ?? address;
+      const notice = exitNotice(name, exitCode);
+      if (notice !== null) notify({ text: context.t(notice.msg, notice.params), ms: EXIT_NOTICE_MS });
+    },
+    [terminalsGone, refreshInstances, notify],
+  );
   const instanceTree = instances?.tree ?? [];
   const endFromPane = useCallback(
     (address: string) => {
@@ -735,9 +756,10 @@ export function App() {
       label: terminalLabel,
       uiTheme: theme,
       titleOf: terminalTitle,
-      // 恢复出来的面板等在岗列表回来再连；接不回的不握手。
-      state: (address) => (goneAddresses.has(address) ? "gone" : instancesKnown ? "live" : "wait"),
+      // 恢复出来的面板等在岗列表回来、接回做完再连；接不回的已经被去掉了。
+      ready: rebound,
       end: endFromPane,
+      ended: sessionEnded,
     },
     settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
   };
@@ -858,7 +880,6 @@ export function App() {
           </main>
         </div>
       </div>
-      {confirmElement}
       {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}
       {hireOpen ? (
         <HireDialog

@@ -10,7 +10,7 @@ import {
   shellAddresses,
   shellName,
   shellRows,
-  shellsInSheet,
+  shellsEndedWith,
   splitFrom,
   startDir,
   withOpenedShells,
@@ -100,7 +100,7 @@ test("a split takes the cwd of the pane that was split, not of the pane focused 
   assert.equal(startDir(splitFrom(ws, "p9"), data), null);
 });
 
-test("closing a tab names only the shells it would end, in pane order", () => {
+test("closing a tab with shells asks nothing and ends exactly those shells", () => {
   const at = (id: string, content: Content): Leaf<Content> => ({ type: "leaf", id, content });
   const sheet: Sheet = {
     id: "s1",
@@ -115,17 +115,20 @@ test("closing a tab names only the shells it would end, in pane order", () => {
         dir: "c",
         ratio: 0.5,
         a: at("p2", { kind: "term", address: "t9", name: "shell-1" }),
-        b: at("p3", { kind: "term", address: "t8", name: null }),
+        b: {
+          type: "split",
+          dir: "r",
+          ratio: 0.5,
+          a: at("p3", { kind: "term", address: "t8", name: null }),
+          b: at("p4", { kind: "flow" }),
+        },
       },
     },
   };
   const shells = new Set(["t9", "t8"]);
-  assert.deepEqual(shellsInSheet(sheet, shells), [
-    { address: "t9", name: "shell-1" },
-    { address: "t8", name: "t8" },
-  ]);
-  // 只看 shell：关掉这个标签页不会结束员工的终端。
-  assert.deepEqual(shellsInSheet(sheet, new Set()), []);
+  // 只给要结束的地址，没有给确认框用的名字（交互模型 v2 C3：不问）；员工终端 t1、协作图只断开。
+  assert.deepEqual(shellsEndedWith(sheet, shells), ["t9", "t8"]);
+  assert.deepEqual(shellsEndedWith(sheet, new Set()), []);
 });
 
 test("a shell that would not open says why and what to try, like the other terminal failures", () => {

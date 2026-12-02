@@ -1,5 +1,5 @@
 // toast：右下角一条提示（`#toast` / `#toast-msg`，verify-crew 依赖这两个 id）。
-// 成功提示 2.6 秒后自动消失；错误提示常驻，带关闭按钮。
+// 成功提示 2.6 秒后自动消失（`ms` 可以改，退出码提示是 5 秒，§4.26 交互模型 v2 X1）；错误提示常驻，带关闭按钮。
 
 import { createContext, useContext, useEffect } from "react";
 import { useT } from "../i18n/I18nProvider";
@@ -7,6 +7,8 @@ import { useT } from "../i18n/I18nProvider";
 export interface ToastMessage {
   text: string;
   error?: boolean;
+  /** 非错误提示停留多久（毫秒）；不给时 2.6 秒。 */
+  ms?: number;
 }
 
 type Notify = (message: ToastMessage) => void;
@@ -24,7 +26,7 @@ export function ToastHost({ message, onClose }: { message: ToastMessage | null; 
   const t = useT();
   useEffect(() => {
     if (!message || message.error) return;
-    const id = window.setTimeout(onClose, 2600);
+    const id = window.setTimeout(onClose, message.ms ?? 2600);
     return () => window.clearTimeout(id);
   }, [message, onClose]);
 

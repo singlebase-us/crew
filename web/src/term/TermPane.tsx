@@ -1,8 +1,9 @@
 // 终端面板（PLAN §4.23、§4.26）：向会话服务要一个句柄，给它一个挂载点，画提示层。xterm、WebGL、
 // WebSocket 都归 `session/TermSessions.ts`，这里不碰。
 //
-// 页面上只有终端，没有顶栏（用户 2026-11-29）：连接正常时什么都不显示。断开、连不上、实例已退出时
-// 才在终端区域上盖一层提示（`TermNotice`），说明原因和下一步，恢复后自动消失。
+// 页面上只有终端，没有顶栏（用户 2026-11-29）：连接正常时什么都不显示。断开超过 1 秒、连不上 serve、
+// 别的错误时才在终端区域上盖一层提示（`TermNotice`），说明原因和下一步，恢复后自动消失。终端自己退出
+// 不画任何东西：格子由工作区直接移除（§4.26 交互模型 v2 X1）。
 //
 // 字体、光标、配色来自终端设置（`settings.ts`，设置页里改）；改了交给服务，套到所有开着的终端上。
 // 缩放热键不在这里：全应用一份监听，在 `keys/`。
@@ -53,18 +54,16 @@ export interface TermPaneProps {
   visible: boolean;
   /** 所在格子（面板 id）：同一格子换终端时，新会话接手这个格子的 xterm。 */
   slot: string;
-  /** 实例自己退出后，提示层多一个「关闭面板」（PLAN §4.26「乐观退出」）。 */
-  onClosePane?: () => void;
 }
 
-export function TermPane({ address, label, uiTheme, focused, visible, slot, onClosePane }: TermPaneProps) {
+export function TermPane({ address, label, uiTheme, focused, visible, slot }: TermPaneProps) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<TermHandle | null>(null);
   const [settings] = useTermSettings();
   const palette = resolveTheme(settings, uiTheme);
   const [state, setState] = useState<SessionState>(INITIAL_STATE);
-  // 实例退出后左栏不再列出它、`label` 变回 `null`：提示里沿用这个地址最后一次知道的名字。
+  // 左栏暂时读不到它（轮询失败、刚接回）时 `label` 为 `null`：提示里沿用这个地址最后一次知道的名字。
   const known = useRef<{ address: string; label: string } | null>(null);
   if (label !== null) known.current = { address, label };
   const name = label ?? (known.current?.address === address ? known.current.label : address);
@@ -123,7 +122,6 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot, onCl
           <TermNotice
             notice={state.notice}
             name={name}
-            onClosePane={onClosePane}
             onReconnect={() => {
               handleRef.current?.reconnect();
               if (focused) handleRef.current?.focus();
@@ -140,36 +138,27 @@ function TermNotice({
   notice,
   name,
   onReconnect,
-  onClosePane,
 }: {
   notice: Notice;
   name: string;
   onReconnect: () => void;
-  onClosePane: (() => void) | undefined;
 }) {
   const t = useT();
-  const urgent = notice.kind === "exited" || notice.kind === "failed";
   return (
-    <div className={`term-notice ${notice.kind}`} role={urgent ? "alert" : "status"}>
+    <div className={`term-notice ${notice.kind}`} role={notice.kind === "failed" ? "alert" : "status"}>
       {notice.kind === "failed" ? (
         <FailureText failure={notice.failure} />
       ) : (
         <>
           <p className="term-notice-title">
-            {notice.kind === "lost"
-              ? t("Lost the live view of {name}", { name })
-              : notice.kind === "offline"
-                ? t("Cannot reach crew serve")
-                : t("{name} has exited", { name })}
+            {notice.kind === "lost" ? t("Lost the live view of {name}", { name }) : t("Cannot reach crew serve")}
           </p>
           <p className="term-notice-hint">
             {notice.kind === "lost"
               ? notice.retrying
                 ? t("Reconnecting…")
                 : t("It dropped several times right after connecting; this is its last screen.")
-              : notice.kind === "offline"
-                ? t("Retrying in a few seconds. If crew serve or the desktop app was closed, start it again.")
-                : t("This is its last screen. Pick another instance in the sidebar.")}
+              : t("Retrying in a few seconds. If crew serve or the desktop app was closed, start it again.")}
           </p>
         </>
       )}
@@ -178,11 +167,6 @@ function TermNotice({
           {t("Reconnect")}
         </button>
       )}
-      {notice.kind === "exited" && onClosePane !== undefined ? (
-        <button type="button" className="btn" onClick={onClosePane}>
-          {t("Close pane")}
-        </button>
-      ) : null}
     </div>
   );
 }
