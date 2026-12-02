@@ -6,7 +6,8 @@ use crate::infra::home::StaffName;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub(super) fn resolve_program(value: Option<std::ffi::OsString>) -> PathBuf {
     value
@@ -59,6 +60,25 @@ pub(super) fn get_terminal_with(
 ) -> Result<TerminalInfo> {
     let args = ["get", address, "--json"].map(str::to_owned);
     let value = parse_last_json_line(&invoke(program, &args, envs)?)?;
+    serde_json::from_value(value).map_err(|e| {
+        Error::external(
+            format!("cannot parse the hc get {address} JSON result: {e}"),
+            "check that the hc version matches herdr-core, then look at the output of hc get <address> --json",
+        )
+    })
+}
+
+/// 带期限的 `hc get`：收到 CLOSE 帧之后的这一次查询不能把 serve 的线程拖住。core 正在停止或
+/// 重启时 hc 会去拉起新 core，可能很久；到期就杀掉子进程并按「没读到」返回错误。
+pub(super) fn get_terminal_within_with(
+    program: &Path,
+    address: &str,
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<TerminalInfo> {
+    let args = ["get", address, "--json"].map(str::to_owned);
+    let stdout = check_output_within(program, &args, envs, deadline)?;
+    let value = parse_last_json_line(&stdout)?;
     serde_json::from_value(value).map_err(|e| {
         Error::external(
             format!("cannot parse the hc get {address} JSON result: {e}"),
@@ -198,8 +218,71 @@ pub(super) fn invoke_output(
         .map_err(|e| spawn_failed(program, &e))
 }
 
+/// 跑一条 hc 命令，最多等 `deadline`：超时就杀掉子进程，返回 External 错误。
+fn invoke_output_within(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<std::process::Output> {
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| spawn_failed(program, &e))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::external(
+                    format!(
+                        "hc {} did not answer within {} s",
+                        args.join(" "),
+                        deadline.as_secs()
+                    ),
+                    "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log",
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(e) => {
+                return Err(Error::external(
+                    format!("cannot wait for hc ({}): {e}", program.display()),
+                    "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
+                ));
+            }
+        }
+    }
+    child.wait_with_output().map_err(|e| {
+        Error::external(
+            format!("cannot collect the hc output ({}): {e}", program.display()),
+            "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
+        )
+    })
+}
+
 fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {
     let output = invoke_output(program, args, envs)?;
+    checked_stdout(&output)
+}
+
+fn check_output_within(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<String> {
+    let output = invoke_output_within(program, args, envs, deadline)?;
+    checked_stdout(&output)
+}
+
+/// `hc` 成功时交出 stdout；失败时映射成带 hint 的 External。
+fn checked_stdout(output: &std::process::Output) -> Result<String> {
     if !output.status.success() {
         let code = output
             .status

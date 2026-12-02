@@ -13,7 +13,8 @@
 //!   `{"terminals":[]}`），不和员工实例的回复混在一起；`--label crew.interactive=1`（前台认领的
 //!   终端）同样单独输出 `FAKE_HC_LS_CLAIMED_REPLY`（默认 `{"terminals":[]}`）。
 //! - `get <addr>`（PLAN §4.15）：输出 `FAKE_HC_GET_DIR/<addr>.json` 的内容；没有这个文件时
-//!   在 stderr 打一行并 exit 1。
+//!   在 stderr 打一行并 exit 1。设了 `FAKE_HC_GET_REPLY` 时直接输出它（已结束的终端，
+//!   PLAN §4.26 V2-be）；设了 `FAKE_HC_GET_SLEEP_MS` 时先睡这么久再回，用来测期限。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
 //!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回 `{}`；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
@@ -83,6 +84,18 @@ fn main() {
         return;
     }
     log(record);
+    // FAKE_HC_GET_SLEEP_MS：`get` 先睡这么久再回，用来测 CLOSE 帧之后那次查询的期限。
+    // 先落日志再睡，所以被 serve 杀掉时调用记录仍然在。
+    if args.first().map(String::as_str) == Some("get")
+        && let Some(ms) = non_empty("FAKE_HC_GET_SLEEP_MS")
+    {
+        let ms: u64 = ms
+            .to_string_lossy()
+            .trim()
+            .parse()
+            .expect("FAKE_HC_GET_SLEEP_MS 是整数");
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
     let reply = match args.first().map(String::as_str) {
         Some("run") => {
             let opts = args.split(|a| a == "--").next().unwrap_or(&[]);
@@ -110,6 +123,9 @@ fn main() {
                 .map(|r| r.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "{\"terminals\":[]}".to_owned())
         }
+        Some("get") if non_empty("FAKE_HC_GET_REPLY").is_some() => non_empty("FAKE_HC_GET_REPLY")
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap(),
         Some("get") => {
             let addr = args.get(1).map(String::as_str).unwrap_or("");
             let file = non_empty("FAKE_HC_GET_DIR")
@@ -244,7 +260,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 if req["method"].as_str() != Some("terminal.attach") {
                     let reply =
                         serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "result": {}});
-                    write_frame(out, 0, reply.to_string().as_bytes());
+                    write_frame(out, 0, KIND_DATA, reply.to_string().as_bytes());
                     continue;
                 }
                 if let Some(error) = non_empty("FAKE_HC_ATTACH_ERROR") {
@@ -252,7 +268,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                         .expect("FAKE_HC_ATTACH_ERROR 是 JSON");
                     let reply =
                         serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "error": error});
-                    write_frame(out, 0, reply.to_string().as_bytes());
+                    write_frame(out, 0, KIND_DATA, reply.to_string().as_bytes());
                     continue;
                 }
                 // 非 observe 的 viewer 拿到的是它要的尺寸；observe 只能看终端自己的尺寸。
@@ -267,9 +283,18 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                     "id": req["id"],
                     "result": { "channel": CHANNEL, "terminal": { "cols": cols, "rows": rows } },
                 });
-                write_frame(out, 0, reply.to_string().as_bytes());
+                write_frame(out, 0, KIND_DATA, reply.to_string().as_bytes());
                 if let Some(screen) = non_empty("FAKE_HC_SCREEN") {
-                    write_frame(out, CHANNEL, screen.to_string_lossy().as_bytes());
+                    write_frame(out, CHANNEL, KIND_DATA, screen.to_string_lossy().as_bytes());
+                }
+                // 终端结束：真实 hc 在通道上发 CLOSE 帧（PLAN §4.26 V2-be）。
+                if non_empty("FAKE_HC_CLOSE").is_some() {
+                    write_frame(out, CHANNEL, KIND_CLOSE, b"");
+                    let _ = out.flush();
+                }
+                // 只死掉 `hc connect`、不发 CLOSE 帧：用来区分「终端结束」与「连接断了」。
+                if non_empty("FAKE_HC_EOF_AFTER_SCREEN").is_some() {
+                    return;
                 }
             }
             (CHANNEL, KIND_CREDIT) => {
@@ -277,7 +302,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
                 if let Some(next) = queued.take() {
-                    write_frame(out, CHANNEL, &next);
+                    write_frame(out, CHANNEL, KIND_DATA, &next);
                 }
             }
             (CHANNEL, KIND_RESIZE) => {
@@ -290,7 +315,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 let note = format!("resize {hex}");
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
-                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+                write_frame(out, CHANNEL, KIND_DATA, format!("{note}\r\n").as_bytes());
             }
             (CHANNEL, KIND_DATA) if payload == b"fake-hc:exit" => std::process::exit(0),
             (CHANNEL, KIND_DATA) => {
@@ -299,7 +324,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 let note = format!("input {hex}");
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
-                write_frame(out, CHANNEL, format!("{note}\r\n").as_bytes());
+                write_frame(out, CHANNEL, KIND_DATA, format!("{note}\r\n").as_bytes());
             }
             (CHANNEL, KIND_CLOSE) => {
                 record.extend_from_slice(b"close\0");
@@ -322,9 +347,9 @@ fn read_frame(input: &mut impl Read) -> Option<(u32, u8, Vec<u8>)> {
     Some((channel, kind, payload))
 }
 
-fn write_frame(out: &mut impl Write, channel: u32, payload: &[u8]) {
+fn write_frame(out: &mut impl Write, channel: u32, kind: u8, payload: &[u8]) {
     out.write_all(&channel.to_le_bytes())
-        .and_then(|()| out.write_all(&[0]))
+        .and_then(|()| out.write_all(&[kind]))
         .and_then(|()| out.write_all(&(payload.len() as u32).to_le_bytes()))
         .and_then(|()| out.write_all(payload))
         .and_then(|()| out.flush())

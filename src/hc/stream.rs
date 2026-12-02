@@ -153,6 +153,18 @@ pub(super) fn read_frame<R: Read>(input: &mut R) -> Result<Option<Frame>> {
     }))
 }
 
+/// 通道上读到的一段东西。CLOSE 帧与 EOF 必须分开：前者是终端那边结束了这个 viewer
+/// （`hc get` 还能问出退出码），后者只是 `hc connect` 自己死了（PLAN §4.26 V2-be）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Payload {
+    /// 终端字节（原始 VT，不解码）。
+    Data(Vec<u8>),
+    /// hc 在通道上发了 CLOSE 帧。
+    Closed,
+    /// `hc connect` 退出，没发 CLOSE 帧。
+    Eof,
+}
+
 /// 读的一端：终端字节（原始 VT，不解码）。移动给一条线程独占。
 pub struct TermReader {
     out: BufReader<ChildStdout>,
@@ -162,24 +174,34 @@ pub struct TermReader {
 }
 
 impl TermReader {
-    /// 下一段终端字节；`None` 表示终端结束（CLOSE 帧）或 `hc connect` 退出。
-    pub fn next_payload(&mut self) -> Result<Option<Vec<u8>>> {
-        if let Some(payload) = self.pending.pop_front() {
-            return Ok(Some(payload));
+    /// 下一段终端字节，或通道结束的方式（见 [`Payload`]）。
+    pub fn next_payload(&mut self) -> Result<Payload> {
+        next_payload(&mut self.out, self.channel, &mut self.pending)
+    }
+}
+
+/// [`TermReader::next_payload`] 的本体：拆出来是为了单测能喂一段内存里的帧
+/// （`TermReader` 包着真的 `hc connect` 的 stdout）。
+fn next_payload<R: Read>(
+    input: &mut R,
+    channel: u32,
+    pending: &mut VecDeque<Vec<u8>>,
+) -> Result<Payload> {
+    if let Some(payload) = pending.pop_front() {
+        return Ok(Payload::Data(payload));
+    }
+    loop {
+        let Some(frame) = read_frame(input)? else {
+            return Ok(Payload::Eof);
+        };
+        if frame.channel != channel {
+            // 控制通道的回复、别的 viewer 的通道：M1 用不到。
+            continue;
         }
-        loop {
-            let Some(frame) = read_frame(&mut self.out)? else {
-                return Ok(None);
-            };
-            if frame.channel != self.channel {
-                // 控制通道的回复、别的 viewer 的通道：M1 用不到。
-                continue;
-            }
-            match frame.kind {
-                KIND_DATA => return Ok(Some(frame.payload)),
-                KIND_CLOSE => return Ok(None),
-                _ => {}
-            }
+        match frame.kind {
+            KIND_DATA => return Ok(Payload::Data(frame.payload)),
+            KIND_CLOSE => return Ok(Payload::Closed),
+            _ => {}
         }
     }
 }
@@ -493,6 +515,34 @@ mod tests {
                 0x2c, 0x01, // cols = 300
                 0x28, 0x00, // rows = 40
             ]
+        );
+    }
+
+    #[test]
+    fn close_frame_and_eof_are_told_apart() {
+        use super::Payload;
+        use std::collections::VecDeque;
+
+        let mut frames = Vec::new();
+        frames.extend_from_slice(&encode(1, KIND_DATA, b"$ hi\r\n"));
+        frames.extend_from_slice(&encode(1, KIND_CLOSE, b""));
+        let mut input = frames.as_slice();
+        let mut pending = VecDeque::new();
+        assert_eq!(
+            super::next_payload(&mut input, 1, &mut pending).unwrap(),
+            Payload::Data(b"$ hi\r\n".to_vec())
+        );
+        assert_eq!(
+            super::next_payload(&mut input, 1, &mut pending).unwrap(),
+            Payload::Closed,
+            "CLOSE 帧是终端结束，不是 hc connect 退出"
+        );
+
+        // 同一个通道上没有 CLOSE 帧就断了：那是 hc connect 自己的 EOF。
+        let mut eof = &b""[..];
+        assert_eq!(
+            super::next_payload(&mut eof, 1, &mut pending).unwrap(),
+            Payload::Eof
         );
     }
 

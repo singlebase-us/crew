@@ -32,6 +32,13 @@ const PONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// Ctrl+\：`hc attach` 在客户端自己拦下当「离开」键，从不送进终端，所以终端里的程序平时收不到它；
 /// 网页若转发，它会在终端里变成 SIGQUIT，误按一下就能让 agent 退出并留 core。网页里不转发。
 const DETACH_KEY: u8 = 0x1c;
+/// WebSocket 正常关闭：客户端走了、`hc connect` 自己死了、终端还在跑。
+const CLOSE_NORMAL: u16 = 1000;
+/// hc 关了通道、而且终端确实结束了（`state = finished`）：reason 带退出码（PLAN §4.26 V2-be）。
+const CLOSE_FINISHED: u16 = 4000;
+/// CLOSE 帧之后查终端状态的期限：core 正在停止或重启时 `hc get` 会等它起来，不能无限期地
+/// 把关闭帧压着（浏览器这时还停在「已连接」）。到期按读不到处理，关闭码回到 1000。
+const LOOKUP_DEADLINE: Duration = Duration::from_secs(2);
 
 /// `/api/terminals/<address>/<sub>` 的子路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,9 +205,10 @@ impl Server {
             .with_header(upgrade_header("Sec-WebSocket-Accept", &accept))
             .with_header(upgrade_header("Cache-Control", "no-store"));
         let socket = request.upgrade("websocket", response);
+        let owned = address.to_owned();
         let spawned = thread::Builder::new()
             .name("crew-term".to_owned())
-            .spawn(move || pump(socket, attached, PONG_TIMEOUT));
+            .spawn(move || pump(socket, attached, &owned, PONG_TIMEOUT, finished_exit_code));
         if let Err(e) = spawned {
             eprintln!("crew: cannot start the terminal stream thread: {e}");
         }
@@ -440,10 +448,15 @@ impl Forward for &Watchdog {
 
 /// 把 hc 的字节搬进 WebSocket，并把浏览器报来的面板尺寸转给 hc，直到一端断掉，
 /// 或客户端 `pong_timeout` 内没回 pong。
+///
+/// `lookup` 在 hc 发来 CLOSE 帧之后问一次终端状态：只有终端真的结束了
+/// （`state = finished`）才用 4000 告诉前端退出码，其余一律 1000（PLAN §4.26 V2-be）。
 fn pump(
     mut socket: Box<dyn tiny_http::ReadWrite + Send>,
     attached: hc::Attached,
+    address: &str,
     pong_timeout: Duration,
+    lookup: fn(&str) -> Option<Option<i64>>,
 ) {
     let hc::Attached {
         reader,
@@ -462,17 +475,40 @@ fn pump(
     if let Err(e) = &watcher {
         eprintln!("crew: cannot start the terminal watchdog thread: {e}");
     }
-    pump_frames(&mut socket, reader, &watchdog, cols, rows);
+    let end = pump_frames(&mut socket, reader, &watchdog, cols, rows);
     watchdog.finish();
     // 先放掉 hc 再告诉浏览器：浏览器收到关闭帧就会重连，这时旧连接已经不占终端尺寸了。
-    let _ = write_frame(
-        &mut socket,
-        super::ws::OPCODE_CLOSE,
-        &1000_u16.to_be_bytes(),
-    );
+    let (code, reason) = match end {
+        End::Closed => match lookup(address) {
+            Some(exit_code) => (CLOSE_FINISHED, exit_reason(exit_code)),
+            None => (CLOSE_NORMAL, String::new()),
+        },
+        End::Other => (CLOSE_NORMAL, String::new()),
+    };
+    let mut payload = code.to_be_bytes().to_vec();
+    payload.extend_from_slice(reason.as_bytes());
+    let _ = write_frame(&mut socket, super::ws::OPCODE_CLOSE, &payload);
     if let Ok(watcher) = watcher {
         let _ = watcher.join();
     }
+}
+
+/// hc 读线程交给主循环的东西。
+enum FromHc {
+    Data(Vec<u8>),
+    /// hc 在通道上发了 CLOSE 帧：终端那边结束了对这个 viewer 的 attach。
+    Closed,
+    /// `hc connect` 自己退出（EOF），或读坏了。
+    Eof,
+}
+
+/// 通道为什么结束。只有 hc 主动关通道才需要问终端状态（PLAN §4.26 V2-be）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// hc 发了 CLOSE 帧。
+    Closed,
+    /// 客户端走了、写不进去、`hc connect` 自己死了。
+    Other,
 }
 
 fn pump_frames(
@@ -481,32 +517,29 @@ fn pump_frames(
     watchdog: &Watchdog,
     cols: u16,
     rows: u16,
-) {
+) -> End {
     // 第一帧是文本帧：hc 回复的终端尺寸（正常就是握手时要的那个），前端以它为准建网格。
     let size = format!("{{\"cols\":{cols},\"rows\":{rows}}}");
     if write_frame(socket, super::ws::OPCODE_TEXT, size.as_bytes()).is_err() {
-        return;
+        return End::Other;
     }
-    let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
+    let (tx, rx) = mpsc::channel::<FromHc>();
     // hc 那一头单独一条线程读：主循环要能按时问询客户端。读线程在写端被丢弃
     // （`Drop` 杀 `hc connect`）之后读到 EOF，自己退出。
     thread::spawn(move || {
         loop {
-            match reader.next_payload() {
-                Ok(Some(payload)) => {
-                    if tx.send(Some(payload)).is_err() {
-                        return;
-                    }
-                }
-                Ok(None) => {
-                    let _ = tx.send(None);
-                    return;
-                }
+            let next = match reader.next_payload() {
+                Ok(hc::Payload::Data(payload)) => FromHc::Data(payload),
+                Ok(hc::Payload::Closed) => FromHc::Closed,
+                Ok(hc::Payload::Eof) => FromHc::Eof,
                 Err(e) => {
                     eprintln!("crew: {e}");
-                    let _ = tx.send(None);
-                    return;
+                    FromHc::Eof
                 }
+            };
+            let closed = matches!(next, FromHc::Closed | FromHc::Eof);
+            if tx.send(next).is_err() || closed {
+                return;
             }
         }
     });
@@ -514,30 +547,50 @@ fn pump_frames(
     let mut sequence = 0_u32;
     loop {
         match rx.recv_timeout(POLL_EVERY.saturating_sub(polled.elapsed())) {
-            Ok(Some(payload)) => {
+            Ok(FromHc::Data(payload)) => {
                 if write_frame(socket, super::ws::OPCODE_BINARY, &payload).is_err() {
-                    break;
+                    break End::Other;
                 }
                 // 回执按已经写进 socket 的字节数给：socket 写是阻塞的，慢客户端自然把 hc 压住，
                 // 落后最多一个 socket 缓冲区，不会无限堆积在进程里。
                 let bytes = u32::try_from(payload.len()).unwrap_or(u32::MAX);
                 if watchdog.credit(bytes).is_err() {
-                    break;
+                    break End::Other;
                 }
             }
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(FromHc::Closed) => break End::Closed,
+            Ok(FromHc::Eof) | Err(RecvTimeoutError::Disconnected) => break End::Other,
             Err(RecvTimeoutError::Timeout) => {}
         }
         // 输出不停时也要按时问：不能等到 hc 安静下来才发现面板变了、标签页关了。
         if polled.elapsed() >= POLL_EVERY {
             if poll_client(&mut **socket, sequence, &mut &*watchdog) == Client::Gone {
-                break;
+                break End::Other;
             }
             watchdog.ponged();
             sequence = sequence.wrapping_add(1);
             polled = Instant::now();
         }
     }
+}
+
+/// hc 发了 CLOSE 帧之后问一次终端状态：真的结束了就把退出码带回去，否则 `None`。
+fn finished_exit_code(address: &str) -> Option<Option<i64>> {
+    match hc::get_terminal_within(address, LOOKUP_DEADLINE) {
+        Ok(info) if info.state.as_deref() == Some("finished") => Some(info.exit_code),
+        Ok(_) => None,
+        Err(e) => {
+            eprintln!(
+                "crew: cannot read the state of terminal {address} after hc closed the stream: {e}"
+            );
+            None
+        }
+    }
+}
+
+/// 关闭帧的 reason：前端按 `exit_code` 决定提示（判不出来时是 `null`）。
+fn exit_reason(exit_code: Option<i64>) -> String {
+    serde_json::json!({ "exit_code": exit_code }).to_string()
 }
 
 fn write_frame(
