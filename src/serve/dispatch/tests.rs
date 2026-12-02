@@ -65,3 +65,27 @@ fn single_worker_runs_jobs_in_order_without_overlap() {
         ["start 0", "end 0", "start 1", "end 1", "start 2", "end 2"]
     );
 }
+
+/// 写线程同样是有界队列（ADR 0002 决定 1）：唯一的写线程被占着、写队列也排满了，下一个写请求被
+/// 还回来（调用方回 503，hint 同读队列）。
+#[test]
+fn full_write_queue_is_503_with_hint() {
+    let (gate_tx, gate_rx) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate_rx);
+    let (started_tx, started_rx) = mpsc::channel::<usize>();
+    let pool = Pool::new(1, WRITE_QUEUE, "test-writer-full", move |job: usize| {
+        let _ = started_tx.send(job);
+        let _ = gate.lock().unwrap().recv();
+    });
+    pool.submit(0).unwrap();
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    for job in 1..=WRITE_QUEUE {
+        pool.submit(job).unwrap();
+    }
+    assert_eq!(pool.submit(WRITE_QUEUE + 1), Err(WRITE_QUEUE + 1));
+    assert_eq!(busy().into_response().status_code().0, 503);
+    for _ in 0..=WRITE_QUEUE {
+        gate_tx.send(()).unwrap();
+    }
+    pool.finish();
+}

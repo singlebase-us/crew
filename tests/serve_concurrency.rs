@@ -294,3 +294,71 @@ fn stdin_eof_waits_for_in_flight_requests_then_exits() {
     );
     assert!(!stderr.contains("did not finish"), "{stderr}");
 }
+
+/// 慢的协作图请求（卡在 `hc get` 上）开始时取了缓存的快照；它跑的期间 `/api/instances` 发现网页 shell
+/// t20 已经不在了、把它从 shell 缓存里删掉。协作图结束时不能把旧快照写回去「复活」t20：下次 t20 再
+/// 出现时要重新 `hc get` 核对 argv（架构评审 R2）。
+#[test]
+fn a_slow_flow_graph_does_not_bring_back_a_removed_shell() {
+    let mut sb = Sandbox::new();
+    // t6 有终端名、没有 get 回复：协作图每次都要 `hc get t6` 补员工名（失败不缓存），每次睡 1.5 秒；
+    // `/api/instances` 只问没有终端名的终端，不问它，所以协作图比轮询慢。
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t6","name":"fe-dev-x","state":"live"}]}"#,
+    );
+    sb.set_env("FAKE_HC_SLEEP_ON", "get");
+    sb.set_env("FAKE_HC_SLEEP_MS", "1500");
+    let shell_file = sb.root().join("ls-shell.json");
+    let listed = r#"{"terminals":[{"address":"t20","name":"shell-1"}]}"#;
+    std::fs::write(&shell_file, listed).unwrap();
+    sb.set_env("FAKE_HC_LS_SHELL_FILE", &shell_file);
+    let get_dir = sb.root().join("hc-get");
+    std::fs::create_dir_all(&get_dir).unwrap();
+    // 本平台网页 shell 的包装命令（原生 Windows 认的是 PowerShell 那一套，同 tests/serve_shell.rs）。
+    let argv = if cfg!(windows) {
+        crew::hc::powershell_command(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+    } else {
+        crew::hc::shell_command()
+    };
+    let shell = json!({"address": "t20", "argv": argv, "labels": {"crew.shell": "1"}});
+    std::fs::write(get_dir.join("t20.json"), shell.to_string()).unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", &get_dir);
+    let serve = Serve::start(&sb);
+    let client = Client::of(&serve);
+    let wait = Duration::from_secs(30);
+    let shells = |res: &Response| res.json()["shells"].clone();
+
+    // 1. t20 被核对过，进了 shell 缓存。
+    let first = client.get("/api/instances", wait);
+    assert_eq!(
+        shells(&first),
+        json!([{"address": "t20", "name": "shell-1"}])
+    );
+    // 2. 慢的协作图请求开始（取快照，然后卡在 get t6 上）。
+    let flow = {
+        let client = client.clone();
+        std::thread::spawn(move || client.get("/api/flow/graph", Duration::from_secs(30)))
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    // 3. t20 没了：这次轮询把它从 shell 缓存里删掉，先于协作图写回。
+    std::fs::write(&shell_file, r#"{"terminals":[]}"#).unwrap();
+    let second = client.get("/api/instances", wait);
+    assert_eq!(shells(&second), json!([]));
+    assert_eq!(flow.join().unwrap().status, 200);
+    // 4. t20 又出现了：缓存里不该还有它，要再 `hc get t20` 核对一次。
+    std::fs::write(&shell_file, listed).unwrap();
+    let third = client.get("/api/instances", wait);
+    assert_eq!(
+        shells(&third),
+        json!([{"address": "t20", "name": "shell-1"}])
+    );
+    let get_t20 = call(&["get", "t20", "--json"]);
+    let asked = hc_calls(&sb).iter().filter(|c| **c == get_t20).count();
+    assert_eq!(
+        asked,
+        2,
+        "删掉的 shell 条目被旧快照写回了：{:?}",
+        hc_calls(&sb)
+    );
+}

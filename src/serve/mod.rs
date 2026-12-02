@@ -79,10 +79,10 @@ pub struct Server {
     home: CrewHome,
     project: Project,
     /// `hc get` 的 label 缓存（PLAN §4.16）。读请求并发，**不在持锁时调用 hc**：锁内取快照、
-    /// 锁外调 hc、锁内换上新的（[`Server::with_caches`]）。
-    labels: Mutex<flow::LabelCache>,
-    /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），`/api/instances` 每次轮询复用；用法同 `labels`。
-    shells: Mutex<hc::ShellCache>,
+    /// 锁外调 hc、锁内写回（[`Cached`]，只在没人先写回过时才写）。
+    labels: Mutex<Cached<flow::LabelCache>>,
+    /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），只有 `/api/instances` 用；用法同 `labels`。
+    shells: Mutex<Cached<hc::ShellCache>>,
 }
 
 impl Server {
@@ -121,8 +121,8 @@ impl Server {
             guard,
             home,
             project,
-            labels: Mutex::new(flow::LabelCache::new()),
-            shells: Mutex::new(hc::ShellCache::new()),
+            labels: Mutex::new(Cached::new(flow::LabelCache::new())),
+            shells: Mutex::new(Cached::new(hc::ShellCache::new())),
         })
     }
 
@@ -449,26 +449,26 @@ impl Server {
         self.with_caches(instances::list)
     }
 
-    /// 锁内取两个缓存的快照 → 锁外跑 `work`（会调 hc）→ 锁内换上用过的快照。两个并发请求不会因为
-    /// 一个卡在 hc 上而互相等锁（ADR 0002）；同时跑的两次各自填自己的快照，后写回的那份留下，
-    /// 少掉的条目下次轮询再问 hc（缓存只是省调用，不影响结果）。
+    /// 锁内取两个缓存的快照 → 锁外跑 `work`（会调 hc）→ 锁内写回（[`Cached::put_back`]）。两个并发
+    /// 请求不会因为一个卡在 hc 上而互相等锁（ADR 0002）。
     fn with_caches<T>(
         &self,
         work: impl FnOnce(&mut flow::LabelCache, &mut hc::ShellCache) -> T,
     ) -> T {
-        let mut labels = self
-            .labels
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let mut shells = self
-            .shells
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let (label_gen, mut labels) = Cached::snapshot(&self.labels);
+        let (shell_gen, mut shells) = Cached::snapshot(&self.shells);
         let out = work(&mut labels, &mut shells);
-        *self.labels.lock().unwrap_or_else(|e| e.into_inner()) = labels;
-        *self.shells.lock().unwrap_or_else(|e| e.into_inner()) = shells;
+        Cached::put_back(&self.labels, label_gen, labels);
+        Cached::put_back(&self.shells, shell_gen, shells);
+        out
+    }
+
+    /// 同 [`Server::with_caches`]，只用 label 缓存（协作图）：不碰 shell 缓存，也就不会把它的旧快照
+    /// 写回去（架构评审 R2）。
+    fn with_labels<T>(&self, work: impl FnOnce(&mut flow::LabelCache) -> T) -> T {
+        let (generation, mut labels) = Cached::snapshot(&self.labels);
+        let out = work(&mut labels);
+        Cached::put_back(&self.labels, generation, labels);
         out
     }
 
@@ -490,7 +490,7 @@ impl Server {
             .into_iter()
             .filter_map(|(_, p)| p.ok())
             .collect();
-        self.with_caches(|labels, _| {
+        self.with_labels(|labels| {
             // 与左栏同一套：失效的前台认领不算实例，有效的自己当组头（`instances::checked`）。
             let tree = instances::checked(
                 crew,
@@ -527,6 +527,39 @@ impl Server {
     }
 }
 
+/// 并发读请求共用的缓存：值加一个代数。取快照时记下代数，写回时代数没变才写（并加一），变了说明
+/// 别人先写回了更新的结果，丢掉自己这份（少掉的条目下次轮询再问 hc；缓存只省调用，不影响结果）。
+/// 这样慢的请求不会把开始时的旧快照盖在新结果上，已经删掉的条目也不会被写回来（架构评审 R2）。
+struct Cached<T> {
+    generation: u64,
+    value: T,
+}
+
+impl<T: Clone> Cached<T> {
+    fn new(value: T) -> Self {
+        Cached {
+            generation: 0,
+            value,
+        }
+    }
+
+    fn snapshot(cache: &Mutex<Cached<T>>) -> (u64, T) {
+        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        (cache.generation, cache.value.clone())
+    }
+
+    /// 写回成功返回 `true`；期间别人已经写回过时返回 `false`，什么都不改。
+    fn put_back(cache: &Mutex<Cached<T>>, generation: u64, value: T) -> bool {
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.generation != generation {
+            return false;
+        }
+        cache.value = value;
+        cache.generation += 1;
+        true
+    }
+}
+
 /// 不碰 hc、不读数据目录的静态资源：主循环直接回。
 fn is_static(url: &str) -> bool {
     matches!(
@@ -551,6 +584,18 @@ mod tests {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
             Err(std::io::Error::other("坏管道"))
         }
+    }
+
+    /// 慢的请求写回时，期间已经有别人写回过：丢掉自己的旧快照，不盖掉新结果（架构评审 R2）。
+    #[test]
+    fn a_stale_snapshot_is_not_written_back() {
+        let cache = Mutex::new(Cached::new(vec!["t20"]));
+        let (slow_gen, slow) = Cached::snapshot(&cache);
+        let (fast_gen, mut fast) = Cached::snapshot(&cache);
+        fast.clear();
+        assert!(Cached::put_back(&cache, fast_gen, fast));
+        assert!(!Cached::put_back(&cache, slow_gen, slow), "旧快照不写回");
+        assert_eq!(Cached::snapshot(&cache), (1, Vec::<&str>::new()));
     }
 
     #[test]

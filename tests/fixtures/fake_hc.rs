@@ -21,6 +21,8 @@
 //!   `terminal.run`）在收到那条请求时睡住（connect 的那条日志要到连接结束才写，所以看不到）。
 //!   设了 `FAKE_HC_LOG` 时睡之前把 pid 写到 `<FAKE_HC_LOG>.hang.pid`。
 //! - `FAKE_HC_SLEEP_ON=<子命令>` + `FAKE_HC_SLEEP_MS=<毫秒>`：那个子命令先记日志、睡这么久，再照常回。
+//! - `FAKE_HC_LS_SHELL_FILE=<文件>`：`ls --label crew.shell=1` 的回复从这个文件读（测试中途能改），优先于
+//!   `FAKE_HC_LS_SHELL_REPLY`。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
 //!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回 `{}`；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
@@ -146,8 +148,11 @@ fn main() {
                 .unwrap_or("");
             run_reply(name)
         }
-        Some("ls") if shells => non_empty("FAKE_HC_LS_SHELL_REPLY")
-            .map(|r| r.to_string_lossy().into_owned())
+        Some("ls") if shells => non_empty("FAKE_HC_LS_SHELL_FILE")
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .or_else(|| {
+                non_empty("FAKE_HC_LS_SHELL_REPLY").map(|r| r.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "{\"terminals\":[]}".to_owned()),
         Some("ls") if claimed => non_empty("FAKE_HC_LS_CLAIMED_REPLY")
             .map(|r| r.to_string_lossy().into_owned())
