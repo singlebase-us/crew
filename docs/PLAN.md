@@ -351,7 +351,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | DH | 取消交接 | §4.22 | `history/DH.md` |
 | SD | 删除员工（取代归档） | §4.24 | — |
 | EF | 推理强度 `effort`，网页可改 agent | §4.25 | — |
-| WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB3） | §4.26 | — |
+| WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB2；WB3 作废，由 SC 取代） | §4.26 | — |
+| SC | `crew serve` 并发分发与 hc 调用期限（ADR 0002） | §4.27 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。网页新开 shell（DESIGN 第 29 条，§4.26 WB1）不是上岗：请求里没有程序和任务，serve 调的是库的 `shell::open`，不是 `hc::run`。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
@@ -408,7 +409,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>` 并立即 flush；其余信息写 stderr。
 - **默认不打开浏览器。** 传 `--open` 时才尝试打开默认浏览器（`src/serve/open.rs`），供开发和 verify-crew 调试时手动看页面：Linux `xdg-open`；WSL 优先 `wslview`，再退回 `rundll32.exe url.dll,FileProtocolHandler <URL>`（不在 PATH 上时按 `/etc/wsl.conf` 的 automount 根找 `Windows/System32/rundll32.exe`）；macOS `open`；Windows 用 `rundll32.exe`（不用 `explorer.exe`）。打开器的输出丢弃，失败只在 stderr 警告，服务继续运行。
 - `--no-open` 保留但不再起作用：桌面外壳靠 `serve --help` 里有没有它来识别 crew（§4.12），help 文案写明它现在是默认行为。`--open` 与 `--no-open` 一起传是用法错误（exit 2）。
-- 前台运行，Ctrl-C 退出；请求在单线程里逐个处理。「当前项目」= 启动时的 cwd，启动时探测一次。
+- 前台运行，Ctrl-C 退出；主循环只做鉴权、静态资源与分发，读请求进线程池、写请求进唯一的写线程逐个执行、WebSocket 各一个线程，调用 hc 都带期限（§4.27，ADR 0002；2026-12-02 起取代「请求在单线程里逐个处理」）。「当前项目」= 启动时的 cwd，启动时探测一次。
 - `--exit-on-stdin-close`：给拉起 `crew serve` 的父进程（桌面外壳，§4.12）用。父进程持有 stdin 管道的写端、不写任何东西；父进程无论怎么结束，写端都会被关闭。读到 EOF 或读出错时 stderr 写一行原因，停止接收新请求，当前请求做完后 exit 0；当前请求 5 秒内没做完就直接 exit 0。默认不开（`/dev/null` 会立刻 EOF，所以必须是显式开关）。判断与线程在库里（`crew::serve::Server::stop_on_eof`）。
 
 **只读接口**（JSON 结构直接复用对应命令的 `--json` 输出，不另造字段）：
@@ -1247,7 +1248,7 @@ interface DividerProps {
   - 网页 shell 不按名接回，只按地址（架构评审 R1）：`shell-<n>` 取最小的空号，hc 重启后新开的 shell 又叫 `shell-1`，按名接回会接到别人的新 shell 上，而 shell 格关闭即结束。恢复时同名的在线终端是 shell（`/api/instances` 的 `shells` 里）就不接，那一格按「已经不在了」处理；员工实例照旧按名接回（名字由 `crew revive` 刻意保留）。cookie 格式不变：shell 的内容就是 `{kind:"term", address, name}`，「是不是 shell」运行时由 `shells` 决定。WK2 的 `rebind` 已经这样判断（`LiveTerminal.shell`），WK4 接入 `shells` 时照此保持。单测：`sheets.test.ts::a page-opened shell is matched by address only, never rebound by name`。
   - Ctrl+Shift+W 提前到 WK2：只在有聚焦的格子时在捕获阶段拦下，关闭聚焦格子（查看格只断开；员工页先过未保存检查）；Ctrl+W 照常发给程序。
   - 验收测试：`tree.test.ts::splitting a pane puts the new pane to the right or below, half and half`、`tree.test.ts::ratios are clamped to 0.1-0.9 and to the minimum the view asks for`、`tree.test.ts::pane rectangles tile the whole sheet`、`tree.test.ts::neighbours are found by the edge they share`、`sheets.test.ts::opening to the right or below splits the focused pane and focuses the new one`、`sheets.test.ts::a full sheet of 8 panes replaces instead of splitting`、`sheets.test.ts::clicking a pane focuses it and makes its sheet current`、`sheets.test.ts::divider ratios are set through the model and clamped`、`sheets.test.ts::whole pages stay open once you leave them (WK3), and switching back keeps them`、`sheets.test.ts::restoring rebinds terminals by name and reports the ones that are gone`、`sheets.test.ts::at most 12 sheets: a new one closes the least recently used`、`serialize.test.ts::a workspace round-trips through the cookie value`、`serialize.test.ts::12 sheets of 8 panes stay within the 3000-byte budget, keeping the current sheet`、`serialize.test.ts::a broken, unknown or hostile cookie gives an empty workspace`、`serialize.test.ts::the cookie name is crew-ws- plus the FNV-1a hash of the project root`、`bindings.test.ts::Ctrl+Shift+W closes the focused pane, Ctrl+W still reaches the program`、`rowActions.test.ts::row_menu_items_offer_splits_before_stop_when_the_sidebar_asks`。
-  - 8 个面板同时恢复（flow 夹具里的 8 个终端）：`/api/instances` 最长 6 ms，用的是假 hc；真实 hc 下的数字还没量，WB3 要不要做等真实环境量过再定。
+  - 8 个面板同时恢复（flow 夹具里的 8 个终端）：`/api/instances` 最长 6 ms，用的是假 hc；真实 hc 下的数字还没量。WB3 已作废，由 §4.27 取代（2026-12-02）。
 - **阶段 C 的落地**（WK3，2026-12-01）：
   - 标签栏在顶栏里（`workspace/view/SheetBar.tsx`）：`App` 把每个标签页的名字（`tabLabel`：员工页 title 加员工名、终端用左栏的叫法、协作图 / 设置用界面文案）和四个动作传进去，视图层不认员工和终端。句柄：`.sheet-tab[data-sheet][data-active]`、`button.sheet-tab-name`、`button.sheet-tab-close`、`#new-tab`。
   - 模型新增 `activate(sheetId)`、`cycle(step)`、`cycleTarget(step)`（有没有可切的，与拦不拦分开）、`closeSheet(sheetId)`、`sheetContent(sheet)`；`OpenIntent.where` 多了 `"tab"`（「新标签页打开」总是新开一个标签页，该内容已经开着就切过去、不新建）；`dropInactivePages` 删除，整页标签页常驻。
@@ -1388,7 +1389,7 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 - 大于可用历史或荒谬大值（`5001`、`100000`、`4294967295`）都不报错，按可用行数给；`history: 0` 与不传一致，即现在的输出。
 - 备用屏不在历史里（`hc schema` 写的是 main screen only；未实测，前端用 xterm 的备用屏，`history` 对它无影响）。
 
-**WB3（有条件）握手移出主线程**：今天 `hc::attach` 在 serve 主线程上同步完成才回 101（§4.23 第 10 条）。WK2 验收实测「恢复 8 个面板时 `/api/instances` 的最长响应」，超过 500 ms 才做：`terminal_stream` 整个交给新线程（`tiny_http::Request` 是 `Send`）。验收：`tests/serve_term.rs` 加「一个慢 attach 不挡 `/api/instances`」。
+~~**WB3（有条件）握手移出主线程**~~（2026-12-02 作废：由 §4.27 / ADR 0002 取代。§4.27 不仅把 attach 挪出主循环，还把所有碰 hc 的请求挪出主循环并加上期限；原文保留如下）：：今天 `hc::attach` 在 serve 主线程上同步完成才回 101（§4.23 第 10 条）。WK2 验收实测「恢复 8 个面板时 `/api/instances` 的最长响应」，超过 500 ms 才做：`terminal_stream` 整个交给新线程（`tiny_http::Request` 是 `Send`）。验收：`tests/serve_term.rs` 加「一个慢 attach 不挡 `/api/instances`」。
 
 #### 失败模式
 
@@ -1422,7 +1423,7 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | WK4 接 shell 与历史 | 「+」/ Ctrl+Shift+T / 分屏按钮新开 shell、左栏「Shell」一组、shell 格的「结束」关闭按钮与标签页确认框、连接带 `history` | verify-crew：Ctrl+Shift+T（终端聚焦时）新建标签页且终端没收到按键；关 shell 格后 `hc ls --label crew.shell=1` 里没有它、关员工格后 `hc ls` 里员工终端仍在；两种关闭按钮的 `data-closes` 分别是 `end` / `detach`；关含 shell 的标签页先出确认框、取消后什么都不变；新 shell 的 cwd 等于聚焦终端的 cwd；切回停放的标签页能向上滚到切走前的输出 | 2 人日 | fe-dev | WK3、WB1、WB2 之后 |
 | WK4-cwd 当前目录接口 | `GET /api/terminals/<addr>/cwd`（见上） | 见上；Linux 隔离真实 hc 实测 `cd` 前后 | 0.5 人日 | senior-be | WB1 之后；前端接线另派 |
 | WK5 拖拽 | 左栏行拖到面板边缘拆分、标签拖动重排、拖标题栏换位置 / 移到别的标签页；每个拖拽都有右键或键盘等价操作 | verify-crew：拖到右边缘只新建一条 WS；重排后刷新顺序保留 | 2 人日 | fe-dev | WK3 之后，可与 WK4 前后任意（都改 `workspace/view/`，不同时做） |
-| WB3 | 见上 | 见上 | 1 人日 | senior-be | 仅当 WK2 实测超标 |
+| ~~WB3~~ | 作废（2026-12-02），由 §4.27 SC 取代 | — | — | — | — |
 | V2 关闭与退出 | 见「交互模型 v2」 | 见该节 | 1 人日 | senior-fe | `fix/ux-tab-drag-collapse`、`fix/commander-groups` 之后 |
 | V2-be 退出码随流关闭带回 | 见该节 | 见该节 | 0.5 人日 | senior-be | 与 V2 并行 |
 | V1 打开规则 | 见该节 | 见该节 | 1.5 人日 | senior-fe | V2 之后；必须在 `fix/ux-tab-drag-collapse` 合并后 |
@@ -1442,6 +1443,30 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | 左栏 Spaces（文件夹 / 机器） | 没有；左栏是员工与在岗树 |
 | pane zoom、peek、settle、mod 面板、`layout.*` 布局文件 | 不做 |
 | 同一终端可在多个 viewer 同时看 | 网页里同一终端只开一次 |
+
+### 4.27 SC：`crew serve` 并发分发与 hc 调用期限
+
+依据：`docs/adr/0002-serve-concurrency-and-hc-deadlines.md`（2026-12-02 用户选「A–E 全做」的 A；取代 §4.26 的 WB3）。本节写的验收测试名都是**尚未实现**的短名，实现时改成 `模块::tests::名字` 或 `tests/文件.rs::名字` 的写法。
+
+- **分发**：
+  - 主循环只做鉴权（`serve::guard`）、静态资源和分发；
+  - 读请求（`GET`，静态资源以外）进读线程池（4 个线程，有界队列 64，满了回 503，hint 为 `crew serve is busy; retry in a moment`）；
+  - 写请求（`POST` / `PUT` / `DELETE`）进唯一的写线程，按到达顺序逐个执行；
+  - WebSocket 每条连接一个线程，attach 在这个线程里做。握手失败照旧回带 hint 的 HTTP 错误，成功才回 101（§4.23 第 10 条不变）。
+- **期限**：
+  - `src/hc/invoke.rs` 的 `invoke_output` 本身带 5 秒期限（`HC_CALL_DEADLINE`），不保留没有期限的版本；超时就结束子进程，返回 `Error::external`，message 为 `hc did not answer within 5 s (hc <子命令>)`，hint 为 `check that the hc core is running (hc server status) and retry; if WSL is starting, wait a few seconds`。CLI 超时 exit 3，serve 回 502。
+  - `hc connect` 握手（hello + attach，以及原生 Windows 的 `terminal.run`）带 10 秒期限（`ATTACH_DEADLINE`），超时同样处理。
+  - 泵线程里的数据流不加期限（§4.23 的看门狗管）。
+- **缓存锁**：`labels`、`shells` 两个缓存采用「锁内取快照 → 锁外调 hc → 锁内合并」，不在持锁时调用 hc（今天 `instances()` 在调 hc 的整个过程中都持锁，`src/serve/mod.rs:360-362`）。
+- **退出**：`--exit-on-stdin-close` 读到 EOF 后不再接新请求，最多等 `STOP_GRACE` 让在途的读、写请求完成，然后退出。
+- **不新增 `CREW_*` 变量**：期限是库里的常量，单测调带 deadline 参数的内部函数（用短期限测）；新增 `CREW_*` 会改变网页 shell 包装命令里 unset 的清单，旧 shell 就会失认（V4 评审 R1）。
+- **假 hc**：`FAKE_HC_HANG_ON=<键>`（键的写法同 `FAKE_HC_EXIT_ON`：`ls`、`ls-shell`、`get`、`kill`、`run`、`hello`、`attach`），命中就睡 600 秒、不输出。
+- **验收**：
+  - 集成测试：`hung_hc_ls_does_not_block_other_requests`（`/api/staff` 1 秒内 200）、`instances_time_out_with_502_and_hint`（真实 5 秒）、`hung_attach_does_not_block_other_requests`、`writes_run_one_at_a_time_in_arrival_order`、`concurrent_instances_polls_do_not_wait_on_each_other`、`stdin_eof_waits_for_in_flight_requests_then_exits`、`brief_times_out_with_exit_3_and_hint`；
+  - 单测：`invoke_gives_up_after_the_deadline_and_kills_the_child`、`attach_handshake_gives_up_after_the_deadline`、`connect_run_gives_up_after_the_deadline`、`full_read_queue_is_503_with_hint`；
+  - `arch_tests::crew_env_literals_are_listed`、`hc::tests::shell_argv_is_exact` 的期望值不变；
+  - 真实 hc 复现（隔离 core 加 SIGSTOP）：`/api/staff` 不受影响，`/api/instances` 5 秒左右回 502，`SIGCONT` 后下一次轮询恢复 200。
+- 派谁：senior-be，architect 评审；估算 2 人日。之后的 C（attach 带 `display`）、D（hc 协议小修）都改 `src/serve/term.rs` / `src/hc/stream.rs`，排在本节之后。
 
 ## 5. 测试策略
 
