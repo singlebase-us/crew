@@ -4,6 +4,7 @@
 // v1：
 //   {"v":1,"active":"s1","mru":["s1","s3"],"sheets":[{"id":"s1","f":"p2","n":<节点>}, …]}
 //   标签页可以带 `t`：用户起的名字（用户 2026-12-02）；没有这个键就是自动名字（旧 cookie 照样读得出来）。
+//   标签页可以带 `p: true`：固定在标签栏最左边（同一天，照 VS Code）；没有这个键就是没固定。
 //   节点：拆分 {"d":"r"|"c","r":0.1–0.9,"a":<节点>,"b":<节点>}
 //         叶子 {"id","c":"t","addr","name"} | {"id","c":"flow"} | {"id","c":"staff","name"} | {"id","c":"settings"}
 //         （员工页每个员工一个，同一份 cookie 里可以有多个 staff 叶子；旧版 crew 读到多个时按它的旧内容键去重、留第一个）
@@ -52,6 +53,8 @@ function sheetJson(sheet: Sheet): Json {
   // `t` 是用户起的名字（用户 2026-12-02）：旧 cookie 没有这个键，读回来就是 `null`（自动名字）。
   const json: { [key: string]: Json } = { id: sheet.id, f: sheet.focus, n: nodeJson(sheet.root) };
   if (sheet.title !== null) json["t"] = sheet.title;
+  // `p` 是固定（用户 2026-12-02）：没有这个键就是没固定。
+  if (sheet.pinned) json["p"] = true;
   return json;
 }
 
@@ -158,6 +161,7 @@ export function migrate(raw: unknown): Workspace | null {
       root: pruned,
       focus: focus !== null && kept.some((leaf) => leaf.id === focus) ? focus : (kept[0]?.id ?? id),
       title: title === null ? null : cleanTitle(title),
+      pinned: entry["p"] === true,
     });
   }
   if (sheets.length === 0) return EMPTY_WORKSPACE;

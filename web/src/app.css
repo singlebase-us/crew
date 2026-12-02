@@ -82,6 +82,13 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tab.on .sheet-tab-close, .sheet-tab:hover .sheet-tab-close { color: var(--fg); }
 .sheet-tab-close:hover { background: var(--line); }
 .sheet-tab-x { line-height: 1; }
+/* 固定页的右端槽位是图钉（用户 2026-12-02，同 VS Code）：点它就是取消固定。 */
+.sheet-tab-pin { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: 10px; line-height: 1; }
+.sheet-tab.on .sheet-tab-pin, .sheet-tab:hover .sheet-tab-pin { color: var(--fg); }
+.pin-glyph { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: square; }
+.sheet-tab-pin:hover { background: var(--line); }
+/* 固定组与非固定组之间一条细线，一眼看出固定页只排在最左边。 */
+.sheet-tab[data-pinned="1"] + .sheet-tab[data-pinned="0"] { box-shadow: inset 2px 0 0 var(--line2); }
 .sheet-tab-dot { display: none; font-size: 9px; line-height: 1; color: var(--accent); }
 .sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-x { display: none; }
 .sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-dot { display: block; }

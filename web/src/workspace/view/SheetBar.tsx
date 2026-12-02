@@ -19,13 +19,18 @@
 //
 // 重命名（用户 2026-12-02，照 herdr 的标签重命名）：双击名字或右键「重命名」进入行内输入，回车确认、
 // Esc 取消、清空回到自动名字；输入框失焦也算确认。句柄：`input[data-rename]`。
+//
+// 固定（用户 2026-12-02，照 VS Code 的固定标签 `pinnedTabSizing: normal`）：右键「固定 / 取消固定」，
+// 固定页排在最左一组、宽度不变，右端槽位换成图钉（点它 = 取消固定），× 不出现；固定页只能和固定页换位置，
+// 非固定页拖不到它们前面。`data-pinned="1"`，图钉是 `.sheet-tab-pin`。
 
 import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
-import { canTakePane } from "../model/sheets.ts";
+import { canCloseSheet, canMoveSheet, canTakePane } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
+import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
@@ -45,6 +50,8 @@ export interface SheetBarProps {
   onCloseAll: () => void;
   /** 重命名：`""` 是回到自动名字（`Sheet.title = null`）。 */
   onRename: (sheetId: string, title: string) => void;
+  /** 固定 / 取消固定（用户 2026-12-02）。 */
+  onPin: (sheetId: string, pinned: boolean) => void;
   /** 新建标签页（WK4 起是新 shell）。 */
   onNew: () => void;
   /** 把标签页挪到第 `at` 位（拖拽、右键菜单、`Alt+←/→` 共用，WK5）。 */
@@ -53,7 +60,7 @@ export interface SheetBarProps {
   onDropPane: (leafId: string, sheetId: string) => void;
 }
 
-export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers, onCloseAll, onRename, onNew, onMove, onDropPane }: SheetBarProps) {
+export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers, onCloseAll, onRename, onPin, onNew, onMove, onDropPane }: SheetBarProps) {
   const t = useT();
   const strip = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState(false);
@@ -65,24 +72,40 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
   const [renaming, setRenaming] = useState<{ sheetId: string; text: string } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  // 右键菜单：关闭三项（用户 2026-12-02）在前，重命名，左移 / 右移就是 `Alt+←/→` 的同一件事，到头了置灰。
+  // 右键菜单：关闭三项（用户 2026-12-02）在前，固定 / 取消固定，重命名，左移 / 右移就是 `Alt+←/→` 的同一件事，
+  // 到头了置灰。固定页不能关（先取消固定），左移右移也不能跨过固定组与非固定组的分界（`canMoveSheet`）。
   const openMenu = (sheetId: string, name: string, index: number, at: { x: number; y: number }) => {
+    const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+    const pinned = sheet?.pinned === true;
     setMenu({
       x: at.x,
       y: at.y,
       label: t("Actions for {name}", { name }),
       items: [
-        { id: "close-tab", label: t("Close"), onSelect: () => onClose(sheetId) },
+        { id: "close-tab", label: t("Close"), disabled: !canCloseSheet(ws, sheetId), onSelect: () => onClose(sheetId) },
         {
           id: "close-other-tabs",
           label: t("Close others"),
-          disabled: ws.sheets.length <= 1,
+          disabled: ws.sheets.filter((entry) => !entry.pinned).length <= 1 && !pinned,
           onSelect: () => onCloseOthers(sheetId),
         },
-        { id: "close-all-tabs", label: t("Close all"), onSelect: () => onCloseAll() },
+        { id: "close-all-tabs", label: t("Close all"), disabled: ws.sheets.every((entry) => entry.pinned), onSelect: () => onCloseAll() },
+        pinned
+          ? { id: "unpin-tab", label: t("Unpin"), onSelect: () => onPin(sheetId, false) }
+          : { id: "pin-tab", label: t("Pin"), onSelect: () => onPin(sheetId, true) },
         { id: "rename-tab", label: t("Rename"), onSelect: () => startRename(sheetId) },
-        { id: "move-tab-left", label: t("Move tab left"), disabled: index === 0, onSelect: () => onMove(sheetId, index - 1) },
-        { id: "move-tab-right", label: t("Move tab right"), disabled: index === ws.sheets.length - 1, onSelect: () => onMove(sheetId, index + 1) },
+        {
+          id: "move-tab-left",
+          label: t("Move tab left"),
+          disabled: !canMoveSheet(ws, sheetId, index - 1),
+          onSelect: () => onMove(sheetId, index - 1),
+        },
+        {
+          id: "move-tab-right",
+          label: t("Move tab right"),
+          disabled: !canMoveSheet(ws, sheetId, index + 1),
+          onSelect: () => onMove(sheetId, index + 1),
+        },
       ],
     });
   };
@@ -114,13 +137,15 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
   // 拖动中的 `dragover` 只读得到类型：标签页认标签页，标签也认面板（落进来就搬进这一页）。
   // 面板能不能落进这一页由模型的 `canTakePane` 回答（整页标签页、已满 8 格的不接）：这里只是不
   // 调 `preventDefault`，浏览器就画「不可放下」；真正的拒绝在 `movePane` 那一侧。
-  const onTabDragOver = (event: DragEvent<HTMLDivElement>, sheetId: string) => {
+  const onTabDragOver = (event: DragEvent<HTMLDivElement>, fromSheet: string, sheetId: string) => {
     const types = Array.from(event.dataTransfer.types);
     const tab = carries(types, SHEET_TYPE);
     const pane = carries(types, PANE_TYPE);
     if (!tab && !pane) return;
     // 拖一格进来时，这一页接不接由模型说；拖的是标签页时照旧只调顺序。
     if (pane && !tab && !canTakePane(ws, sheetId)) return;
+    // 标签页拖不过固定组的分界（用户 2026-12-02）：不接就画「不可放下」，模型那边也拒绝。
+    if (tab && !pane && fromSheet !== "" && !canMoveSheet(ws, fromSheet, ws.sheets.findIndex((sheet) => sheet.id === sheetId))) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     setOver((prev) => (prev === sheetId ? prev : sheetId));
@@ -189,12 +214,14 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
           const active = sheet.id === ws.active;
           const edited = content !== null && dirty(content);
           const drafting = renaming?.sheetId === sheet.id;
+          const pinned = sheet.pinned;
           return (
             <div
               className={active ? "sheet-tab on" : "sheet-tab"}
               data-sheet={sheet.id}
               data-active={active ? "1" : "0"}
               data-dirty={edited ? "1" : "0"}
+              data-pinned={pinned ? "1" : "0"}
               data-drag={drag === sheet.id ? "1" : "0"}
               data-drop={over === sheet.id ? "1" : "0"}
               key={sheet.id}
@@ -211,7 +238,7 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
                 setDrag(null);
                 setOver(null);
               }}
-              onDragOver={(event) => onTabDragOver(event, sheet.id)}
+              onDragOver={(event) => onTabDragOver(event, drag ?? "", sheet.id)}
               onDragLeave={() => setOver((prev) => (prev === sheet.id ? null : prev))}
               onDrop={(event) => onTabDrop(event, sheet.id, index)}
               onContextMenu={(event) => {
@@ -259,20 +286,33 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
                   {name}
                 </button>
               )}
-              <button
-                className="sheet-tab-close"
-                type="button"
-                title={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
-                aria-label={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
-                onClick={() => onClose(sheet.id)}
-              >
-                <span className="sheet-tab-dot" aria-hidden="true">
-                  ●
-                </span>
-                <span className="sheet-tab-x" aria-hidden="true">
-                  ×
-                </span>
-              </button>
+              {pinned ? (
+                // 固定页的右端槽位是图钉（用户 2026-12-02，同 VS Code）：点它就是取消固定，不出现 ×。
+                <button
+                  className="sheet-tab-pin"
+                  type="button"
+                  title={t("Unpin {name}", { name })}
+                  aria-label={t("Unpin {name}", { name })}
+                  onClick={() => onPin(sheet.id, false)}
+                >
+                  <PinGlyph />
+                </button>
+              ) : (
+                <button
+                  className="sheet-tab-close"
+                  type="button"
+                  title={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
+                  aria-label={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
+                  onClick={() => onClose(sheet.id)}
+                >
+                  <span className="sheet-tab-dot" aria-hidden="true">
+                    ●
+                  </span>
+                  <span className="sheet-tab-x" aria-hidden="true">
+                    ×
+                  </span>
+                </button>
+              )}
             </div>
           );
         })}

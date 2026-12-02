@@ -341,6 +341,9 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Close all": "关闭全部",
   "Rename": "重命名",
   "Rename {name}": "重命名 {name}",
+  "Pin": "固定",
+  "Unpin": "取消固定",
+  "Unpin {name}": "取消固定 {name}",
   "Move tab left": "标签页左移",
   "Move tab right": "标签页右移",
 

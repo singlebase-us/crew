@@ -59,6 +59,7 @@ import { useTermSettings } from "./term/useTermSettings";
 import {
   type Content,
   activeTerminals,
+  canCloseSheet,
   contentKey,
   contents,
   focused,
@@ -448,7 +449,8 @@ export function App() {
     void (async () => {
       for (const sheetId of ids) {
         const sheet = latest.current.ws.sheets.find((entry) => entry.id === sheetId);
-        if (sheet === undefined) continue;
+        // 固定页不关（用户 2026-12-02）：`sheetsToClose` 已经跳过它们，这里再挡一次（含 shell 的固定页同样受保护）。
+        if (sheet === undefined || sheet.pinned) continue;
         // 员工页的未保存检查：没通过就留着这一页，其余照关（不弹确认，§4.26）。
         const inside = leaves(sheet.root).map((leaf) => leaf.content);
         let ok = true;
@@ -738,6 +740,8 @@ export function App() {
         case "close-pane": {
           const at = focused(ws);
           if (at === null) return false;
+          // 固定页里的格子不能这样关（用户 2026-12-02）：先取消固定，同标签上的 ×。
+          if (!canCloseSheet(ws, at.sheet.id)) return true;
           const leafId = at.leaf.id;
           void paneCanClose(at.leaf.content).then((ok) => {
             if (ok) closePane(leafId);
@@ -895,6 +899,7 @@ export function App() {
                 onCloseOthers={closeOtherTabs}
                 onCloseAll={closeAllTabs}
                 onRename={workspace.renameSheet}
+                onPin={workspace.setPinned}
                 onNew={newTab}
                 onMove={workspace.moveSheet}
                 onDropPane={workspace.movePaneToTab}

@@ -61,6 +61,11 @@ export interface Sheet {
    * 只存在 cookie 里，跟着项目根走；重启后名字还在。
    */
   title: string | null;
+  /**
+   * 固定在标签栏最左边（用户 2026-12-02，照 VS Code 的固定标签）：固定页排在最左一组、不能被关掉，
+   * 非固定页不能排到它们前面。只存在 cookie 里。
+   */
+  pinned: boolean;
 }
 
 /** 自定义标签名的最长长度：再长截断（cookie 预算有限，标签栏也放不下）。 */
@@ -176,7 +181,7 @@ function show(ws: Workspace, at: Located, content: Content): Workspace {
 /** 新开一个只有这一格的标签页。不设上限，也不关别的标签页（S2，取代「满 12 个关最久没看的」）。 */
 function newSheet(ws: Workspace, content: Content): Workspace {
   const leaf: Leaf<Content> = { type: "leaf", id: `p${ws.seq + 1}`, content };
-  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id, title: null };
+  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id, title: null, pinned: false };
   return { sheets: [...ws.sheets, sheet], active: sheet.id, recent: touch(ws.recent, sheet.id), seq: ws.seq + 2 };
 }
 
@@ -197,18 +202,63 @@ export function renameSheet(ws: Workspace, sheetId: string, title: string | null
   return { ...ws, sheets };
 }
 
+/**
+ * 固定 / 取消固定一个标签页（用户 2026-12-02，照 VS Code 的 `pinnedTabSizing: normal`：固定页宽度不变，
+ * 只挪到最左一组）。固定页排到最左一组末尾、取消固定的页回到非固定组的开头——这样来回点图钉不会打乱
+ * 用户自己排的顺序。布局其余部分（`active`、`recent`）不动。
+ */
+export function setPinned(ws: Workspace, sheetId: string, pinned: boolean): Workspace {
+  const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+  if (sheet === undefined || sheet.pinned === pinned) return ws;
+  const rest = ws.sheets.filter((entry) => entry.id !== sheetId);
+  const updated: Sheet = { ...sheet, pinned };
+  const lastPinned = rest.reduce((at, entry, index) => (entry.pinned ? index : at), -1);
+  const at = pinned ? lastPinned + 1 : rest.findIndex((entry) => !entry.pinned);
+  const sheets = [...rest];
+  sheets.splice(at < 0 ? sheets.length : at, 0, updated);
+  return { ...ws, sheets };
+}
+
+/** 固定页的个数：固定页永远是 `sheets` 的最前面这么多个（`setPinned` 维护这个顺序）。 */
+export function pinnedCount(ws: Workspace): number {
+  return ws.sheets.filter((sheet) => sheet.pinned).length;
+}
+
+/**
+ * 一个标签页能不能挪到第 `at` 位（拖拽、右键左移右移、`Alt+←/→` 共用）：固定页只能在固定组里排、
+ * 非固定页不能排到固定页前面（用户 2026-12-02，同 VS Code）。
+ */
+export function canMoveSheet(ws: Workspace, sheetId: string, at: number): boolean {
+  const from = ws.sheets.findIndex((sheet) => sheet.id === sheetId);
+  if (from < 0) return false;
+  const to = Math.max(0, Math.min(ws.sheets.length - 1, Math.trunc(at)));
+  if (to === from) return false;
+  const fixed = pinnedCount(ws);
+  return ws.sheets[from]?.pinned === true ? to < fixed : to >= fixed;
+}
+
 /** 标签栏右键菜单（用户 2026-12-02）的三类关闭。 */
 export type CloseAction = "close" | "close-others" | "close-all";
 
 /**
  * 菜单要关哪些标签页：这一页 / 除它以外的 / 全部。关标签页只是不看内容，结束 shell 由调用方按内容决定
  * （§4.26 交互模型 v2 C1–C3）。
+ *
+ * 固定页一律跳过（用户 2026-12-02，同 VS Code 的「关闭其他 / 关闭全部」）：要关固定页得先取消固定，
+ * 单独点它的 × 也一样（`canCloseSheet`）。含 shell 的固定页同样受保护。
  */
 export function sheetsToClose(ws: Workspace, action: CloseAction, sheetId: string): string[] {
-  if (action === "close-all") return ws.sheets.map((sheet) => sheet.id);
+  const closable = ws.sheets.filter((sheet) => !sheet.pinned).map((sheet) => sheet.id);
+  if (action === "close-all") return closable;
   const exists = ws.sheets.some((sheet) => sheet.id === sheetId);
   if (!exists) return [];
-  return action === "close" ? [sheetId] : ws.sheets.filter((sheet) => sheet.id !== sheetId).map((sheet) => sheet.id);
+  return action === "close" ? closable.filter((id) => id === sheetId) : closable.filter((id) => id !== sheetId);
+}
+
+/** 这个标签页能不能被关掉（× 与 `Ctrl+Shift+W`）：固定页不行，要先取消固定（用户 2026-12-02）。 */
+export function canCloseSheet(ws: Workspace, sheetId: string): boolean {
+  const sheet = ws.sheets.find((entry) => entry.id === sheetId);
+  return sheet !== undefined && !sheet.pinned;
 }
 
 export function closeSheet(ws: Workspace, sheetId: string): Workspace {
@@ -383,7 +433,8 @@ export function shiftPane(ws: Workspace, leafId: string, side: Side): Workspace 
 export function moveSheet(ws: Workspace, sheetId: string, at: number): Workspace {
   const from = ws.sheets.findIndex((sheet) => sheet.id === sheetId);
   const to = Math.max(0, Math.min(ws.sheets.length - 1, Math.trunc(at)));
-  if (from < 0 || from === to) return ws;
+  // 固定页与非固定页不能互相跨过去（用户 2026-12-02）：拖错、右键点错都当没发生，cookie 不写坏。
+  if (!canMoveSheet(ws, sheetId, to)) return ws;
   const sheets = [...ws.sheets];
   const [moved] = sheets.splice(from, 1);
   if (moved === undefined) return ws;
