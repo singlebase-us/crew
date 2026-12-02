@@ -9,6 +9,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Close": "关闭",
   "Minimize": "最小化",
   "Maximize": "最大化",
+  "Restore": "还原",
   "Window controls": "窗口按钮",
   "cannot connect to crew serve": "连不上 crew serve",
   "check in the terminal that crew serve is still running, then reload the page": "确认 crew serve 还在运行（终端里看它的输出），然后刷新页面",

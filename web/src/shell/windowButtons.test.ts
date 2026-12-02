@@ -17,8 +17,11 @@ import {
   buttonLabels,
   customFrame,
   dragRegion,
+  press,
+  readMaximized,
   windowApi,
   windowButtons,
+  type WindowApi,
 } from "./windowButtons.ts";
 
 const frame = { frame: "custom" };
@@ -26,6 +29,7 @@ const win = () => ({
   minimize() {},
   toggleMaximize() {},
   close() {},
+  isMaximized: () => Promise.resolve(false),
 });
 const tauri = { window: { getCurrentWindow: win } };
 
@@ -41,7 +45,7 @@ test("a page outside the desktop shell gets no window buttons", () => {
   assert.equal(windowButtons(frame, { window: {} }), null);
 });
 
-test("the buttons need all three window methods", () => {
+test("the buttons need all four window methods", () => {
   assert.equal(windowApi({ window: { getCurrentWindow: () => ({}) } }), null);
   assert.equal(
     windowApi({
@@ -49,6 +53,15 @@ test("the buttons need all three window methods", () => {
     }),
     null,
     "a window without close() cannot drive the title bar",
+  );
+  assert.equal(
+    windowApi({
+      window: {
+        getCurrentWindow: () => ({ minimize() {}, toggleMaximize() {}, close() {} }),
+      },
+    }),
+    null,
+    "a window without isMaximized() cannot show Restore",
   );
   assert.equal(
     windowApi({
@@ -76,13 +89,54 @@ test("button labels come from the dictionary", () => {
   const labels = buttonLabels((key) => {
     seen.push(key);
     return key;
-  });
+  }, false);
   assert.deepEqual(labels, {
     minimize: "Minimize",
     maximize: "Maximize",
     close: "Close",
   });
   assert.deepEqual(seen, ["Minimize", "Maximize", "Close"]);
+});
+
+test("the maximize button reads Restore while the window is maximized", () => {
+  assert.equal(buttonLabels((key) => key, true).maximize, "Restore");
+  assert.equal(buttonLabels((key) => key, false).maximize, "Maximize");
+});
+
+test("readMaximized passes the shell's answer through and gives null on anything else", async () => {
+  const answer = (value: unknown): WindowApi => ({ ...win(), isMaximized: () => value });
+  assert.equal(await readMaximized(answer(Promise.resolve(true))), true);
+  assert.equal(await readMaximized(answer(Promise.resolve(false))), false);
+  assert.equal(await readMaximized(answer(Promise.resolve("yes"))), null);
+  assert.equal(
+    await readMaximized(answer(Promise.reject(new Error("window.is_maximized not allowed")))),
+    null,
+    "a refused permission keeps the button as it is instead of breaking the page",
+  );
+  const throwing: WindowApi = {
+    ...win(),
+    isMaximized: () => {
+      throw new Error("gone");
+    },
+  };
+  assert.equal(await readMaximized(throwing), null);
+});
+
+test("a failed window command is logged, not left as an unhandled rejection", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  await press(() => {
+    calls += 1;
+    return Promise.resolve();
+  });
+  assert.equal(calls, 1);
+  assert.equal(warn.mock.callCount(), 0);
+  // `press` resolves even when the command rejects or throws: nothing escapes to `unhandledrejection`.
+  await press(() => Promise.reject(new Error("window.close not allowed")));
+  await press(() => {
+    throw new Error("sync failure");
+  });
+  assert.equal(warn.mock.callCount(), 2);
 });
 
 test("the top bar takes its drag attribute from the shell data, not a constant", () => {

@@ -56,6 +56,7 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .win-buttons { flex: none; align-self: stretch; display: flex; }
 .win-button { width: 46px; display: grid; place-items: center; border-radius: 0; font-size: 11px; line-height: 1; color: var(--muted); }
 .win-button:hover { background: var(--panel2); color: var(--fg); }
+.win-button svg { fill: none; stroke: currentColor; stroke-width: 1; }
 .win-button[data-command="close"]:hover { background: #c42b1c; color: #fff; }
 .win-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .brand { font-family: var(--mono); letter-spacing: .02em; }
