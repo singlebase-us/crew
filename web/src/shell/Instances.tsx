@@ -12,7 +12,7 @@
 // （用户 2026-11-30 12:34）。hc 会连带结束下级，所以菜单项算好这次一起结束的地址，
 // 由 `App` 判断正开着的终端页要不要回空状态。点了同一帧先藏起来（`ending`），kill 在后台跑。
 
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
@@ -28,6 +28,7 @@ import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
+import { revealKeys, rowSelector } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
 import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
@@ -55,7 +56,8 @@ export interface InstancesProps {
   staffNames: string[];
   /** 员工名 → title（DESIGN 第 24 条：在岗树以 title 为主名）。 */
   staffTitles: ReadonlyMap<string, string>;
-  selected: string | null;
+  /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02，照 VS Code 的「跟随活动编辑器」）。 */
+  focus: string | null;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
   onTerminal: (address: string) => void;
   /** 右键「向右 / 向下分屏打开」（PLAN §4.26）。 */
@@ -90,7 +92,7 @@ export function InstancesPane({
   error,
   staffNames,
   staffTitles,
-  selected,
+  focus,
   onTerminal,
   onSplit,
   onOpenTab,
@@ -104,7 +106,7 @@ export function InstancesPane({
 }: InstancesProps) {
   const t = useT();
   const notify = useToast();
-  const [collapsed, toggle] = useCollapsed(COLLAPSE_KEY);
+  const [collapsed, toggle, expand] = useCollapsed(COLLAPSE_KEY);
   const end = useEndTerminal(ending, onEnded);
 
   // 正在结束的行 / 子树先不画（用户 2026-11-30）：同一帧消失，kill 在后台跑。
@@ -113,6 +115,36 @@ export function InstancesPane({
   const shells = shellRows(instances?.shells ?? null, ending.pending);
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
   const tree = instances === null ? undefined : visibleTree(instances.tree, ending.pending);
+
+  // 聚焦的终端藏在折叠着的组里时，先把父项展开再滚过去（用户 2026-12-02，照 VS Code 的
+  // `explorer.autoReveal`：选中并滚进视野）。只在焦点换行时展开，之后用户手动收起不再抢回来。
+  const revealedFocus = useRef<string | null>(null);
+  const pendingReveal = useRef(false);
+  useEffect(() => {
+    if (focus === null) {
+      revealedFocus.current = null;
+      pendingReveal.current = false;
+      return;
+    }
+    if (revealedFocus.current !== focus) {
+      revealedFocus.current = focus;
+      pendingReveal.current = true;
+      const shellAddresses = new Set(
+        (shells ?? []).flatMap((shell) => (shell.address ? [shell.address] : [])),
+      );
+      const missing = revealKeys(tree ?? [], focus, shellAddresses).filter((key) => collapsed.has(key));
+      if (missing.length > 0) {
+        expand(missing);
+        return;
+      }
+    }
+    if (!pendingReveal.current) return;
+    const row = document.querySelector(rowSelector({ kind: "term", address: focus }));
+    // 还没列到左栏（或正被结束）时下一轮再试。
+    if (row === null) return;
+    pendingReveal.current = false;
+    row.scrollIntoView({ block: "nearest" });
+  }, [focus, collapsed, expand, shells, tree]);
 
   // 这一轮渲染里见过的组键：写回顺序时用它清掉已经不存在的组。
   const liveGroups = useRef<Set<string>>(new Set()).current;
@@ -316,7 +348,7 @@ export function InstancesPane({
     const spoken = spokenOf(terminal);
     return (
       <div
-        className={"row inst" + (owner !== null && owner === selected ? " sel" : "") + dragClass(options.key)}
+        className={"row inst" + (terminal.address === focus ? " sel" : "") + dragClass(options.key)}
         title={
           terminal.address && openKeys.has(`term:${terminal.address}`)
             ? `${tip(terminal)} · ${t("Open in the workspace")}`
@@ -435,7 +467,7 @@ export function InstancesPane({
     return (
       <div key={key}>
         <div
-          className={"row grp" + (gone ? " gone" : "")}
+          className={"row grp" + (gone ? " gone" : "") + (parent !== null && parent.address === focus ? " sel" : "")}
           title={
             parent !== null && openKeys.has(`term:${parent.address}`)
               ? `${rowTitle} · ${t("Open in the workspace")}`
@@ -526,7 +558,11 @@ export function InstancesPane({
             return (
               <div
                 key={shell.address}
-                className={"row inst shell" + (openKeys.has(`term:${shell.address}`) ? " open" : "")}
+                className={
+                  "row inst shell" +
+                  (openKeys.has(`term:${shell.address}`) ? " open" : "") +
+                  (shell.address === focus ? " sel" : "")
+                }
                 title={cwd === null ? shell.address : `${shell.address} · ${cwd}`}
                 data-address={shell.address}
                 data-open={openKeys.has(`term:${shell.address}`) ? "1" : undefined}

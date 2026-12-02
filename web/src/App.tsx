@@ -37,6 +37,7 @@ import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
 import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd } from "./shell/useLiveCwd";
 import { staffOfInstanceName } from "./naming.ts";
 import { useRootDirs } from "./shell/useRootDirs";
+import { focusRow } from "./shell/focusRow";
 import { isMac } from "./shell/platform";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
@@ -232,6 +233,9 @@ export function App() {
   );
   // 左栏的选中（`.sel`）：当前标签页是员工页时，就是它的员工。
   const selected = current?.kind === "staff" ? current.name : null;
+  // 工作区聚焦的格子是终端时，左栏圈那个地址（用户 2026-12-02：圈要跟着 tab / 分屏的焦点走）。
+  const focusedRow = focusRow(current);
+  const focus = focusedRow?.kind === "term" ? focusedRow.address : null;
   // `j` / `k` 移动的高亮（`.cursor`，O3）：只移高亮，Enter 才打开；点开一个员工时跟过去。
   const [cursor, setCursor] = useState<string | null>(null);
 
@@ -855,6 +859,7 @@ export function App() {
               staffNames={staffNames}
               staffTitles={staffTitles}
               selected={selected}
+              focus={focus}
               cursor={cursor}
               staff={staff.data}
               visible={visible}

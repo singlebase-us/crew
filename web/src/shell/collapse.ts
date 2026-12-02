@@ -25,8 +25,15 @@ export function saveCollapsed(key: string, collapsed: Set<string>): void {
   }
 }
 
-/** 返回 [已折叠的标识集合, 切换某一项]。 */
-export function useCollapsed(key: string): [Set<string>, (entry: string) => void] {
+/**
+ * 返回 [已折叠的标识集合, 切换某一项, 展开一批]。
+ *
+ * 展开一批是给「左栏跟随焦点」用的（用户 2026-12-02）：聚焦的终端藏在一个折叠着的组里时，
+ * 那一行根本不在 DOM 里，得先把父项展开才圈得到、滚得到。
+ */
+export function useCollapsed(
+  key: string,
+): [Set<string>, (entry: string) => void, (entries: readonly string[]) => void] {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(key));
   const toggle = useCallback(
     (entry: string) => {
@@ -40,5 +47,21 @@ export function useCollapsed(key: string): [Set<string>, (entry: string) => void
     },
     [key],
   );
-  return [collapsed, toggle];
+  const expand = useCallback(
+    (entries: readonly string[]) => {
+      setCollapsed((current) => {
+        const next = new Set(current);
+        let changed = false;
+        for (const entry of entries) {
+          if (!next.delete(entry)) continue;
+          changed = true;
+        }
+        if (!changed) return current;
+        saveCollapsed(key, next);
+        return next;
+      });
+    },
+    [key],
+  );
+  return [collapsed, toggle, expand];
 }
