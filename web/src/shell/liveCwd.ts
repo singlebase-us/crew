@@ -23,6 +23,12 @@ export const LIVE_CWD_MS = 10_000;
 /** 聚焦的那一格多久重读一次（V3：它最可能是用户正在 `cd` 的那个）。 */
 export const FOCUSED_CWD_MS = 2_000;
 
+/**
+ * 轮询的节拍：每 `CWD_TICK_MS` 看一次「谁到点了」（`cwdWanted`），到点才问。不用两个各自 2 秒 / 10 秒的定时器，
+ * 是因为发问时刻与定时器相位无关（焦点变化、回车都会插进来），固定相位会让「2 秒」实际落在 2–4 秒之间。
+ */
+export const CWD_TICK_MS = 500;
+
 /** 回车之后等多久再问：一次 `cd` 的提示符出现前可能还有 `;` 连着的命令，等一下再问能少问一次。 */
 export const SUBMIT_DEBOUNCE_MS = 150;
 

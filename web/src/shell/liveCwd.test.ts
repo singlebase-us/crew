@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CWD_TICK_MS,
   FOCUSED_CWD_MS,
   LIVE_CWD_MS,
   SUBMIT_DEBOUNCE_MS,
@@ -159,4 +160,21 @@ test("the debounced read is followed by one more when a shell without reports sh
   assert.equal(secondRead(false, false), true, "no report, nothing changed: hc may simply be behind");
   assert.equal(secondRead(false, true), false, "it already moved, no need");
   assert.equal(secondRead(true, false), false, "the shell reports its own directory, so hc lag does not matter");
+});
+
+test("the poll tick is fine enough for a 2 s focused interval", () => {
+  // 一个节拍而不是两个定时器：2 秒的间隔在 500 ms 节拍下最多落到 2–2.5 秒，10 秒的最多 10–10.5 秒。
+  assert.equal(CWD_TICK_MS, 500);
+  const asked = new Map<string, number>([["a", 100]]);
+  // 模拟节拍：第一次到点的时刻（相对上次发问）不晚于间隔 + 一个节拍。
+  const firstDue = (interval: number): number => {
+    for (let tick = 500; tick <= 20_000; tick += CWD_TICK_MS) {
+      if (cwdWanted("a", [], asked, 100 + tick, 10_000, false, interval).length > 0) return tick;
+    }
+    return -1;
+  };
+  assert.equal(firstDue(2_000), 2_000, "focused pane: at most one tick late");
+  assert.equal(firstDue(10_000), 10_000, "background pane: at most one tick late");
+  // 差一点点不到点：不会提前问。
+  assert.deepEqual(cwdWanted("a", [], asked, 100 + 1_999, 10_000, false, 2_000), []);
 });

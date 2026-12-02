@@ -7,7 +7,7 @@
 // - 焦点换了立刻问一次（刚开出来的 shell 除外，它的起点目录 `remember` 已经知道了）；
 // - 用户提交了一行（`submitted`，回车）→ 150 ms 后问一次；问着的时候又来一次就等这次答复回来再问；
 //   这次答复还是原来的目录、而该终端自己从没报过目录（`secondRead`），说明 `hc` 还没跟上，500 ms 后补读一次；
-// - 聚焦的那一格每 2 秒、其余每 10 秒问一次；
+// - 聚焦的那一格每 2 秒、其余每 10 秒问一次（一个 500 ms 的节拍，到点才问）；
 // - 重连上了（`reattached`）：attach 的重绘不重放 OSC，焦点那一格立刻重读一次。
 //
 // 读失败一律吞掉——标题栏退回 `/api/instances` 里的启动目录，和没有这个接口时一样，不弹错误。
@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/endpoints.ts";
 import { useInterval } from "../hooks.ts";
 import {
-  FOCUSED_CWD_MS,
+  CWD_TICK_MS,
   LIVE_CWD_MS,
   SECOND_READ_MS,
   SUBMIT_DEBOUNCE_MS,
@@ -167,18 +167,11 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
     }
   }, [addresses, focused, ask]);
 
-  // 聚焦的那一格每 2 秒重读一次（`cd` 之后标题栏马上跟上；没装 integration 的终端靠这个纠正）。
+  // 每 `CWD_TICK_MS` 看一次谁到点：聚焦的那一格 2 秒（`FOCUSED_CWD_MS`）、其余 10 秒（`LIVE_CWD_MS`）。
+  // 单一节拍而不是两个定时器：发问时刻会被焦点变化与回车插进来，固定相位会把 2 秒拉成 2–4 秒。
   useInterval(() => {
-    const now = Date.now();
-    for (const address of cwdWanted(focused, [], asked.current, now, FOCUSED_CWD_MS, false, FOCUSED_CWD_MS)) {
-      ask(address);
-    }
-  }, FOCUSED_CWD_MS);
-
-  // 其余终端每 10 秒重读一次。
-  useInterval(() => {
-    for (const address of cwdWanted(null, addresses, asked.current, Date.now(), LIVE_CWD_MS)) ask(address);
-  }, LIVE_CWD_MS);
+    for (const address of cwdWanted(focused, addresses, asked.current, Date.now())) ask(address);
+  }, CWD_TICK_MS);
 
   const read = useCallback(async (address: string): Promise<string | null> => {
     try {
