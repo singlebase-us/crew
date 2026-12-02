@@ -35,12 +35,25 @@ export function rememberLang(lang: Lang): void {
   writePref(LANG_COOKIE, lang);
 }
 
-export function I18nProvider({ initialLang, children }: { initialLang: Lang; children: ReactNode }) {
+/** `onChange`：用户换了语言（桌面外壳据此改托盘文字，由 main.tsx 接上；i18n 不认识外壳）。 */
+export function I18nProvider({
+  initialLang,
+  onChange,
+  children,
+}: {
+  initialLang: Lang;
+  onChange?: (lang: Lang) => void;
+  children: ReactNode;
+}) {
   const [lang, setLangState] = useState<Lang>(initialLang);
-  const setLang = useCallback((next: Lang) => {
-    rememberLang(next);
-    setLangState(next);
-  }, []);
+  const setLang = useCallback(
+    (next: Lang) => {
+      rememberLang(next);
+      setLangState(next);
+      onChange?.(next);
+    },
+    [onChange],
+  );
   const value = useMemo<I18n>(
     () => ({ lang, setLang, t: (msg, params) => translate(lang, msg, params) }),
     [lang, setLang],

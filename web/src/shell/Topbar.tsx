@@ -10,6 +10,8 @@
 // 窗口按钮。浏览器里没有外壳数据，`windowButtons()` 返回 null，拖动属性与按钮都不出现。
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { desktop } from "../api/desktop";
+import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
 import {
   buttonLabels,
@@ -73,8 +75,8 @@ function WinIcon({ shape }: { shape: "minimize" | "maximize" | "restore" | "clos
 
 export function Topbar(props: TopbarProps) {
   const t = useT();
-  const shell = (globalThis as { __CREW_DESKTOP__?: unknown }).__CREW_DESKTOP__;
-  const tauri = (globalThis as { __TAURI__?: unknown }).__TAURI__;
+  const shell = desktop();
+  const tauri = tauriWindowGlobal();
   // 两个全局在页面生命周期内不变；记住同一个窗口对象，`useMaximized` 的监听才不会每次渲染重挂。
   const win = useMemo(() => windowButtons(shell, tauri), [shell, tauri]);
   const maximized = useMaximized(win);
