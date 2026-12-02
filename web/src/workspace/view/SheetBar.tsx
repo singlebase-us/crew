@@ -137,6 +137,10 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
       <div
         className="sheet-tabs"
         ref={strip}
+        // 桌面 app：顶栏是窗口拖动区，标签条要排除（PLAN §4.12「窗口控制」）。
+        // 标签要能点、能用 HTML5 拖着重排；窗口拖动会在 mousedown 上
+        // preventDefault，那会连 dragstart 一起断掉。
+        data-tauri-drag-region="false"
         data-over={overflow ? "1" : "0"}
         data-shift={shifted ? "1" : "0"}
         onScroll={measure}

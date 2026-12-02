@@ -1,15 +1,19 @@
 //! What the shell tells the crew serve page, and the one address it takes
-//! back (PLAN §4.12「设置页的运行位置」). The page has no IPC (no capability
-//! lists the crew window), so the shell talks to it with plain web means:
+//! back (PLAN §4.12「设置页的运行位置」). The page has no IPC for shell
+//! commands (no capability grants them to the crew window), so the shell
+//! talks to it with plain web means:
 //!
 //! - an initialization script defines a frozen, data-only
-//!   `window.__CREW_DESKTOP__` (where crew serve runs, and the switch address);
+//!   `window.__CREW_DESKTOP__` (where crew serve runs, the switch address, and
+//!   whether the window has a system frame);
 //! - the page's 「Switch location…」 navigates to [`SWITCH_PATH`] on its own
 //!   origin; the shell cancels that navigation and shows the chooser.
 //!
-//! Neither grants the page anything: the script only carries values the page
-//! could not misuse (crew serve knows its own platform anyway), and the
-//! navigation does what the tray's 「切换运行位置」 used to do.
+//! Neither grants the page anything beyond what it needs: the script only
+//! carries values the page could not misuse (crew serve knows its own platform
+//! anyway), and the navigation does what the tray's 「切换运行位置」 used to do.
+//! The one capability the crew window does get is window control, and it comes
+//! from `capabilities/crew.json`, not from here (PLAN §4.12「窗口控制」).
 //!
 //! Links out of the page (PLAN §4.12「外部链接」): a `window.open` or a
 //! navigation away from the crew serve origin never loads in the window; an
@@ -29,6 +33,10 @@ pub const SWITCH_PATH: &str = "/.crew-desktop/switch-location";
 struct Desktop<'a> {
     location: &'a Location,
     switch: &'a str,
+    /// 2026-12-02: the crew window has no system frame, so the page draws the
+    /// title bar and its buttons (PLAN §4.12「窗口控制」). A plain browser has
+    /// no such data and draws nothing.
+    frame: &'static str,
 }
 
 /// The initialization script for the crew window opened at `origin`.
@@ -39,6 +47,7 @@ pub fn script(location: &Location, origin: &Url) -> String {
     let data = Desktop {
         location,
         switch: SWITCH_PATH,
+        frame: "custom",
     };
     // JSON is a JavaScript expression; serde escapes every string, so a
     // distro name cannot break out of it.
@@ -119,7 +128,7 @@ mod tests {
         };
         assert_eq!(
             script(&wsl, &origin()),
-            r#"if (window.location.origin === "http://127.0.0.1:4317") { const d = {"location":{"kind":"wsl","distro":"Ubuntu"},"switch":"/.crew-desktop/switch-location"}; if (d !== null) { Object.freeze(d.location); Object.defineProperty(window, "__CREW_DESKTOP__", { value: Object.freeze(d) }); } }"#
+            r#"if (window.location.origin === "http://127.0.0.1:4317") { const d = {"location":{"kind":"wsl","distro":"Ubuntu"},"switch":"/.crew-desktop/switch-location","frame":"custom"}; if (d !== null) { Object.freeze(d.location); Object.defineProperty(window, "__CREW_DESKTOP__", { value: Object.freeze(d) }); } }"#
         );
         assert!(script(&Location::Native, &origin()).contains(r#"{"location":{"kind":"native"},"#));
     }

@@ -4,9 +4,14 @@
 // 名字也不要了，标识只留在左栏顶部，展开就看得见）。
 //
 // 标签栏由 `App` 组装好传进来（`workspace/view/SheetBar`），顶栏只管排位置。
+//
+// 桌面 app 里这一行同时是窗口标题栏（PLAN §4.12「窗口控制」，2026-12-02 用户拍板）：
+// `data-tauri-drag-region` 取 `deep` 让整行（含标签之间的空隙）可拖动、双击最大化，右端多三个
+// 窗口按钮。浏览器里没有外壳数据，`windowButtons()` 返回 null，拖动属性与按钮都不出现。
 
 import type { ReactNode } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { buttonLabels, dragRegion, windowButtons } from "./windowButtons";
 
 export interface TopbarProps {
   asideOpen: boolean;
@@ -18,8 +23,15 @@ export interface TopbarProps {
 
 export function Topbar(props: TopbarProps) {
   const t = useT();
+  const shell = (globalThis as { __CREW_DESKTOP__?: unknown }).__CREW_DESKTOP__;
+  const tauri = (globalThis as { __TAURI__?: unknown }).__TAURI__;
+  const win = windowButtons(shell, tauri);
+  const labels = buttonLabels(t);
   return (
-    <header>
+    <header
+      className={win === null ? undefined : "custom-frame"}
+      data-tauri-drag-region={dragRegion(shell, tauri)}
+    >
       {props.asideOpen ? null : (
         <div className="tb-left">
           <button
@@ -42,6 +54,40 @@ export function Topbar(props: TopbarProps) {
           {t("＋ Hire")}
         </button>
       </div>
+      {win === null ? null : (
+        <div className="win-buttons" role="group" aria-label={t("Window controls")}>
+          <button
+            className="win-button"
+            type="button"
+            data-command="minimize"
+            title={labels.minimize}
+            aria-label={labels.minimize}
+            onClick={() => win.minimize()}
+          >
+            ─
+          </button>
+          <button
+            className="win-button"
+            type="button"
+            data-command="maximize"
+            title={labels.maximize}
+            aria-label={labels.maximize}
+            onClick={() => win.toggleMaximize()}
+          >
+            □
+          </button>
+          <button
+            className="win-button"
+            type="button"
+            data-command="close"
+            title={labels.close}
+            aria-label={labels.close}
+            onClick={() => win.close()}
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </header>
   );
 }

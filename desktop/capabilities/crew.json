@@ -1,0 +1,16 @@
+{
+  "identifier": "crew-window",
+  "description": "只给 crew serve 页面（http://127.0.0.1:<port>）所在窗口 `crew` 的窗口控制：拖动、最小化、最大化/还原、关闭。标题栏由网页自己画（PLAN §4.12「窗口控制」），所以只开这六个 window 命令；不开任何外壳自定义命令，也不开文件系统、shell、opener 权限。",
+  "windows": ["crew"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close"
+  ]
+}
