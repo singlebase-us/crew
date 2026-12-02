@@ -53,6 +53,7 @@ import {
   type RetryCount,
   type SessionState,
 } from "./sessionState";
+import { mayTakeFocus } from "./focusPolicy";
 import { HandshakeGate } from "./gate";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
 import "@xterm/xterm/css/xterm.css";
@@ -112,6 +113,13 @@ function typingElsewhere(host: HTMLElement | null): boolean {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || (host !== null && host.contains(active))) return false;
   return active.isContentEditable || active.matches("input, textarea, select");
+}
+
+/** 焦点在左栏行上（键盘在左栏行走；`#aside .row` 是 verify-crew 的稳定句柄）。 */
+function onSidebarRow(host: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || (host !== null && host.contains(active))) return false;
+  return active.closest("#aside .row") !== null;
 }
 
 /**
@@ -546,8 +554,10 @@ class Session {
 
   private takeFocus(): void {
     this.wantFocus = false;
-    // 刚点过的实例按钮也让出焦点；只有页面别处的输入框正在用时不抢。
-    if (this.engine !== null && !typingElsewhere(this.host)) this.engine.terminal.focus();
+    // 刚点过的实例按钮也让出焦点；只有页面别处的输入框正在用时不抢。键盘在左栏行走时也不抢：终端里的
+    // Tab 是 0x09，焦点进去就出不来（复审 2-2），而这里发生在 WS 接上时，比 `App` 把焦点放回行的 effect 晚。
+    const hold = { typingElsewhere: typingElsewhere(this.host), onSidebarRow: onSidebarRow(this.host) };
+    if (this.engine !== null && mayTakeFocus(hold)) this.engine.terminal.focus();
   }
 
   private apply(size: Size): void {

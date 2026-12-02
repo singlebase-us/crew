@@ -11,6 +11,7 @@
 // 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。
 
 import { useEffect, useRef } from "react";
+import { focusInRow, noteKeyInput } from "./inputModality";
 import {
   bubbleCommands,
   captureCommand,
@@ -63,6 +64,9 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       paneActive: latest.current.paneActive,
     });
     const onCapture = (event: KeyboardEvent) => {
+      // 这次交互是键盘（`keys/inputModality.ts`）：应用快捷键在这里就被吞掉，别处的 keydown
+      // 监听收不到，所以「输入方式」必须在这里记（复审 2-4）。
+      noteKeyInput(focusInRow());
       const swallow = captureAction(captureCommand(event, context(event)), (command) => latest.current.run(command));
       if (!swallow) return;
       event.preventDefault();

@@ -176,6 +176,9 @@ header .dot { color: var(--accent); }
 
 /* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。 */
 main { overflow: auto; display: flex; flex-direction: column; }
+/* 焦点从上一条行送进内容时会程序化聚焦 main（`tabIndex={-1}`，不进 Tab 序列）：整块橙色轮廓
+   没有意义，只会让人以为主区域「被选中」了（用户 2026-12-02）。 */
+#main:focus, #main:focus-visible { outline: none; }
 /* 工作区（PLAN §4.26）。整页标签页（员工页、设置）不参与排版：页面照旧是 main 的直接内容，在 main 里滚动。
    分屏标签页占满 main，每个面板按模型算出的矩形绝对定位（平铺：拆分不会让已有的面板换父节点、重新挂载）；
    分隔条外面的 .pane-split-box 盖住整个拆分节点、不接指针，分隔条按 --ratio 定位在交界上（它按父元素的

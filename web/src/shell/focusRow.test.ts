@@ -5,8 +5,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { InstanceGroup } from "../api/types.ts";
-import { focusRow, revealKeys, rowKey, rowSelector } from "./focusRow.ts";
+import type { InstanceGroup, Instances } from "../api/types.ts";
+import {
+  focusRow,
+  revealKeys,
+  rowKey,
+  rowSelector,
+  sidebarFocusAfterChange,
+  sidebarRows,
+  type SidebarRows,
+  termPlace,
+} from "./focusRow.ts";
+import type { Content } from "../workspace/model/sheets.ts";
 
 const group = (parent: string | null, children: InstanceGroup["children"]): InstanceGroup => ({
   parent:
@@ -18,27 +28,96 @@ const group = (parent: string | null, children: InstanceGroup["children"]): Inst
 
 const node = (address: string, children: InstanceGroup["children"] = []) => ({ address, children });
 
+/** 接口返回的实例列表：树与平铺列表都给，`sidebarRows` 自己按 `tree` 有没有选。 */
+const instancesOf = (tree: InstanceGroup[], terminals: string[] = []): Instances => ({
+  terminals: terminals.map((address) => ({ address })),
+  tree,
+});
+
+/** 只按名字 / 地址找行时用：空的行分布。 */
+const noRows: SidebarRows = { instances: new Set(), groups: new Set(), shells: new Set() };
+
+const term = (address: string): Content => ({ kind: "term", address, name: null });
+
 test("a staff page circles the staff row", () => {
-  assert.deepEqual(focusRow({ kind: "staff", name: "fe-dev" }), { kind: "staff", name: "fe-dev" });
+  assert.deepEqual(focusRow({ kind: "staff", name: "fe-dev" }, noRows), { kind: "staff", name: "fe-dev" });
 });
 
 test("a terminal pane circles the row with that address", () => {
-  assert.deepEqual(focusRow({ kind: "term", address: "t9", name: "shell-1" }), {
-    kind: "term",
-    address: "t9",
-  });
+  const rows = sidebarRows(instancesOf([group(null, [node("t9")])], ["t9"]), new Set());
+  assert.deepEqual(focusRow(term("t9"), rows), { kind: "term", address: "t9", place: "instance" });
 });
 
 test("flow, settings and an empty workspace circle nothing", () => {
-  assert.equal(focusRow({ kind: "flow" }), null);
-  assert.equal(focusRow({ kind: "settings", section: null }), null);
-  assert.equal(focusRow(null), null);
+  assert.equal(focusRow({ kind: "flow" }, noRows), null);
+  assert.equal(focusRow({ kind: "settings", section: null }, noRows), null);
+  assert.equal(focusRow(null, noRows), null);
+});
+
+test("the same terminal in the instance tree and the shell list circles only the instance row", () => {
+  const rows = sidebarRows(instancesOf([group(null, [node("t9")])], ["t9"]), new Set(["t9"]));
+  assert.equal(termPlace("t9", rows), "instance");
+  assert.deepEqual(focusRow(term("t9"), rows), { kind: "term", address: "t9", place: "instance" });
+});
+
+test("a parent shell that is also listed under shells circles only the group header", () => {
+  const rows = sidebarRows(instancesOf([group("t1", [node("t2")])], ["t1"]), new Set(["t1"]));
+  assert.equal(termPlace("t1", rows), "group");
+  assert.deepEqual(focusRow(term("t1"), rows), { kind: "term", address: "t1", place: "group" });
+});
+
+test("a page shell circles its shell row", () => {
+  const rows = sidebarRows(instancesOf([group("t1", [node("t2")])]), new Set(["t8"]));
+  assert.equal(termPlace("t8", rows), "shell");
+  assert.deepEqual(focusRow(term("t8"), rows), { kind: "term", address: "t8", place: "shell" });
+});
+
+test("a terminal the sidebar does not list circles nothing", () => {
+  const rows = sidebarRows(instancesOf([group("t1", [node("t2")])]), new Set());
+  assert.equal(termPlace("t9", rows), null);
+  assert.equal(focusRow(term("t9"), rows), null);
+});
+
+test("without a tree the flat terminal list is the instance rows", () => {
+  const rows = sidebarRows(instancesOf([], ["t1", "t2"]), new Set(["t8"]));
+  assert.deepEqual([...rows.instances].sort(), ["t1", "t2"]);
+  assert.deepEqual([...rows.groups], []);
+  assert.equal(termPlace("t8", rows), "shell");
+});
+
+test("with a tree only its nodes are instance rows, never a claimed parent", () => {
+  const rows = sidebarRows(instancesOf([group("t1", [node("t2")])], ["t1", "t2"]), new Set());
+  assert.deepEqual([...rows.instances], ["t2"]);
+  assert.deepEqual([...rows.groups], ["t1"]);
 });
 
 test("rows are looked up by the attribute each list writes", () => {
   assert.equal(rowSelector({ kind: "staff", name: "fe-dev" }), '#staff .row[data-name="fe-dev"]');
-  // 实例行、组头行与 shell 行都在 #aside 下，按地址找一行就够。
-  assert.equal(rowSelector({ kind: "term", address: "t9" }), '#aside .row[data-address="t9"]');
+  // 终端行限定到它所在的节：同一地址既是组头又是 Shell 行时，键盘焦点要落在被圈住的那一行。
+  assert.equal(rowSelector({ kind: "term", address: "t9", place: "instance" }), '#instances .row.inst[data-address="t9"]');
+  assert.equal(rowSelector({ kind: "term", address: "t9", place: "group" }), '#instances .row.grp[data-address="t9"]');
+  assert.equal(rowSelector({ kind: "term", address: "t9", place: "shell" }), '#shells .row[data-address="t9"]');
+});
+
+// 复审 2-1 / 2-2：指针换内容 → 焦点进内容；键盘换内容 → 焦点留在那一行；按下时焦点不在行上 → 不动。
+// `focusWasInRow` 是按下那一刻的快照（新挂载的终端格会先抢焦点，换完再看就晚了）。
+test("a pointer change moves focus into the content, away from the sidebar row", () => {
+  assert.equal(sidebarFocusAfterChange({ pointer: true, focusWasInRow: true, hasRow: true }), "content");
+});
+
+test("a keyboard change keeps focus on the matching row so Tab can move on", () => {
+  assert.equal(sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: true }), "row");
+});
+
+test("a change while the search box has focus never steals it", () => {
+  // 搜索框在 #aside 里但不是 `.row`：终端退出这类非用户操作换内容时不能把焦点搬走。
+  assert.equal(sidebarFocusAfterChange({ pointer: false, focusWasInRow: false, hasRow: true }), null);
+  assert.equal(sidebarFocusAfterChange({ pointer: true, focusWasInRow: false, hasRow: true }), null);
+});
+
+test("a keyboard change with no matching row leaves focus where it is", () => {
+  // 协作图、设置没有对应的行：不把焦点送进内容（那会变成键盘陷阱）。
+  assert.equal(sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: false }), null);
 });
 
 test("a quote in a name cannot break out of the selector", () => {
@@ -47,7 +126,8 @@ test("a quote in a name cannot break out of the selector", () => {
 
 test("the row key follows the row kind", () => {
   assert.equal(rowKey({ kind: "staff", name: "fe-dev" }), "staff:fe-dev");
-  assert.equal(rowKey({ kind: "term", address: "t9" }), "term:t9");
+  assert.equal(rowKey({ kind: "term", address: "t9", place: "instance" }), "term:instance:t9");
+  assert.equal(rowKey({ kind: "term", address: "t9", place: "shell" }), "term:shell:t9");
   assert.equal(rowKey(null), null);
 });
 

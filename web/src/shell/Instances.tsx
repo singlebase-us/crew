@@ -28,7 +28,7 @@ import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
-import { revealKeys, rowSelector } from "./focusRow";
+import { addressSelector, type TermPlace, revealKeys } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
 import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
@@ -58,6 +58,11 @@ export interface InstancesProps {
   staffTitles: ReadonlyMap<string, string>;
   /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02，照 VS Code 的「跟随活动编辑器」）。 */
   focus: string | null;
+  /**
+   * 这个地址该圈哪一节的行（`focusRow` 算好的唯一一行）：同一地址同时在实例树和 Shell 组里时
+   * 只圈实例行。`j` / `k` 的高亮在时 `App` 传 `null`：全局只亮一行。
+   */
+  focusPlace: TermPlace | null;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
   onTerminal: (address: string) => void;
   /** 右键「向右 / 向下分屏打开」（PLAN §4.26）。 */
@@ -93,6 +98,7 @@ export function InstancesPane({
   staffNames,
   staffTitles,
   focus,
+  focusPlace,
   onTerminal,
   onSplit,
   onOpenTab,
@@ -139,7 +145,7 @@ export function InstancesPane({
       }
     }
     if (!pendingReveal.current) return;
-    const row = document.querySelector(rowSelector({ kind: "term", address: focus }));
+    const row = document.querySelector(addressSelector(focus));
     // 还没列到左栏（或正被结束）时下一轮再试。
     if (row === null) return;
     pendingReveal.current = false;
@@ -348,7 +354,9 @@ export function InstancesPane({
     const spoken = spokenOf(terminal);
     return (
       <div
-        className={"row inst" + (terminal.address === focus ? " sel" : "") + dragClass(options.key)}
+        className={
+          "row inst" + (focusPlace === "instance" && terminal.address === focus ? " sel" : "") + dragClass(options.key)
+        }
         title={
           terminal.address && openKeys.has(`term:${terminal.address}`)
             ? `${tip(terminal)} · ${t("Open in the workspace")}`
@@ -467,7 +475,11 @@ export function InstancesPane({
     return (
       <div key={key}>
         <div
-          className={"row grp" + (gone ? " gone" : "") + (parent !== null && parent.address === focus ? " sel" : "")}
+          className={
+            "row grp" +
+            (gone ? " gone" : "") +
+            (focusPlace === "group" && parent !== null && parent.address === focus ? " sel" : "")
+          }
           title={
             parent !== null && openKeys.has(`term:${parent.address}`)
               ? `${rowTitle} · ${t("Open in the workspace")}`
@@ -561,7 +573,7 @@ export function InstancesPane({
                 className={
                   "row inst shell" +
                   (openKeys.has(`term:${shell.address}`) ? " open" : "") +
-                  (shell.address === focus ? " sel" : "")
+                  (focusPlace === "shell" && shell.address === focus ? " sel" : "")
                 }
                 title={cwd === null ? shell.address : `${shell.address} · ${cwd}`}
                 data-address={shell.address}
