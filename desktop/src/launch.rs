@@ -25,6 +25,15 @@ pub const URL_TIMEOUT_SECS: u64 = 10;
 /// limits per step (PLAN §4.12「WSL 自动探测」).
 pub const PROBE_TIMEOUT_SECS: u64 = 30;
 
+/// How long a WSL distribution may take to come up before serving, on a
+/// cold start (PLAN §4.12「WSL 冷启动」). Separate from [`URL_TIMEOUT_SECS`]:
+/// the address deadline starts only after the warm-up returned.
+pub const PREWARM_TIMEOUT_SECS: u64 = 60;
+
+/// The marker that makes the keep-awake process identifiable, so crew only
+/// ever stops its own (PLAN §4.12「WSL 保活」).
+pub const KEEP_AWAKE_MARKER: &str = "crew-keep-awake";
+
 /// Where `crew serve` runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -122,6 +131,10 @@ pub struct Launch {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: Option<String>,
+    /// Environment for a native child. WSL children get theirs inside the
+    /// argv (`/usr/bin/env`), because `wsl.exe` does not pass the host's
+    /// variables on.
+    pub env: Vec<(String, String)>,
 }
 
 /// A failure shown in the window: what went wrong and what to do next.
@@ -157,13 +170,27 @@ impl Problem {
 
 /// `path` is the login shell's PATH (WSL only, may be empty): `wsl.exe
 /// --exec` skips shell configuration, so without it crew serve cannot find
-/// hc or the agents in `~/.local/bin` and the like (#163). `env` would take a
-/// crew path containing `=` for an assignment, so such a path goes without.
-fn crew_launch(loc: &Location, crew: &str, workdir: &str, path: &str, sub: &[&str]) -> Launch {
+/// hc or the agents in `~/.local/bin` and the like (#163). `env` carries
+/// variables the host has and the distro must see (`HC_SESSION`, W8); in WSL
+/// they travel as `/usr/bin/env` arguments, natively as the child's
+/// environment. `env` would take a crew path containing `=` for an
+/// assignment, so such a path goes without either.
+fn crew_launch(
+    loc: &Location,
+    crew: &str,
+    workdir: &str,
+    path: &str,
+    env: &[(String, String)],
+    sub: &[&str],
+) -> Launch {
     let mut tail: Vec<String> = Vec::new();
-    if matches!(loc, Location::Wsl { .. }) && !path.is_empty() && !crew.contains('=') {
+    let through_env = !crew.contains('=') && (!path.is_empty() || !env.is_empty());
+    if matches!(loc, Location::Wsl { .. }) && through_env {
         tail.push(ENV_EXE.to_string());
-        tail.push(format!("PATH={path}"));
+        if !path.is_empty() {
+            tail.push(format!("PATH={path}"));
+        }
+        tail.extend(env.iter().map(|(k, v)| format!("{k}={v}")));
     }
     tail.push(crew.to_string());
     tail.extend(sub.iter().map(|s| s.to_string()));
@@ -172,6 +199,7 @@ fn crew_launch(loc: &Location, crew: &str, workdir: &str, path: &str, sub: &[&st
             program: tail.remove(0),
             args: tail,
             cwd: Some(workdir.to_string()),
+            env: env.to_vec(),
         },
         Location::Wsl { distro } => {
             let mut args: Vec<String> = ["-d", distro, "--cd", workdir, "--exec"]
@@ -183,9 +211,19 @@ fn crew_launch(loc: &Location, crew: &str, workdir: &str, path: &str, sub: &[&st
                 program: WSL_EXE.to_string(),
                 args,
                 cwd: None,
+                env: Vec::new(),
             }
         }
     }
+}
+
+/// The host's `HC_SESSION`, made safe to hand to `crew serve` (W8, PLAN
+/// §4.12). Empty, overly long or containing `=` or control characters means
+/// 「keep the default session」rather than a broken environment.
+pub fn usable_session(raw: &str) -> Option<String> {
+    let ok =
+        !raw.is_empty() && raw.len() <= 128 && !raw.chars().any(|c| c.is_control() || c == '=');
+    ok.then(|| raw.to_string())
 }
 
 /// `crew serve --port 0 --no-open [--exit-on-stdin-close]`; `--no-open` keeps
@@ -197,20 +235,21 @@ pub fn serve_launch(
     crew: &str,
     workdir: &str,
     path: &str,
+    env: &[(String, String)],
     exit_on_stdin_close: bool,
 ) -> Launch {
     let mut sub = vec!["serve", "--port", "0", "--no-open"];
     if exit_on_stdin_close {
         sub.push(EXIT_ON_STDIN_CLOSE);
     }
-    crew_launch(loc, crew, workdir, path, &sub)
+    crew_launch(loc, crew, workdir, path, env, &sub)
 }
 
 /// `crew serve --help`, used to make sure the binary is crew-rs and knows
 /// `--no-open` before starting it (an old build or another program may be first
-/// on PATH).
+/// on PATH). No environment: `serve --help` does not depend on it.
 pub fn help_launch(loc: &Location, crew: &str, workdir: &str, path: &str) -> Launch {
-    crew_launch(loc, crew, workdir, path, &["serve", "--help"])
+    crew_launch(loc, crew, workdir, path, &[], &["serve", "--help"])
 }
 
 pub fn help_supports_no_open(help: &str) -> bool {
@@ -671,7 +710,103 @@ pub fn wsl_probe_launch(distro: &str) -> Launch {
         .map(|s| s.to_string())
         .collect(),
         cwd: None,
+        env: Vec::new(),
     }
+}
+
+/// `wsl.exe -d <distro> --exec sh -c "while :; do sleep 3600; done" crew-keep-awake`
+/// (W1, PLAN §4.12「WSL 保活」). One long-lived client keeps the distro from
+/// idling out while the shell is closed, so hc core and the staff terminals
+/// inside survive. The `$0` argument is the marker [`KEEP_AWAKE_MARKER`], which
+/// stays in the process's argv (unlike `exec tail`, which would drop it), so
+/// the distro can list and stop exactly these processes.
+pub fn keep_awake_launch(distro: &str) -> Launch {
+    Launch {
+        program: WSL_EXE.to_string(),
+        args: [
+            "-d",
+            distro,
+            "--exec",
+            "sh",
+            "-c",
+            KEEP_AWAKE_LOOP,
+            KEEP_AWAKE_MARKER,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
+        cwd: None,
+        env: Vec::new(),
+    }
+}
+
+const KEEP_AWAKE_LOOP: &str = "while :; do sleep 3600; done";
+
+/// Lists crew's keep-awake processes in the distro. Only a process whose argv
+/// **ends** with the marker counts, so the `sh -c` running this script (whose
+/// text merely contains the marker) never matches.
+pub const KEEP_AWAKE_STATUS_SCRIPT: &str = r#"ps -eo pid=,args= 2>/dev/null | while read -r p rest; do case "$rest" in *" crew-keep-awake") echo "@crew-keep-awake pid $p";; esac; done"#;
+
+/// Stops crew's keep-awake processes in the distro; same match as
+/// [`KEEP_AWAKE_STATUS_SCRIPT`]. Only crew's own processes are touched, so
+/// other clients the user has open keep the distro as they did before.
+pub const KEEP_AWAKE_KILL_SCRIPT: &str = r#"ps -eo pid=,args= 2>/dev/null | while read -r p rest; do case "$rest" in *" crew-keep-awake") kill "$p" 2>/dev/null && echo "@crew-keep-awake stopped $p";; esac; done"#;
+
+/// `wsl.exe -d <distro> --exec sh -c <script>` for the two keep-awake
+/// scripts; the scripts are fixed strings, nothing the user typed is spliced.
+pub fn distro_script_launch(distro: &str, script: &'static str) -> Launch {
+    Launch {
+        program: WSL_EXE.to_string(),
+        args: ["-d", distro, "--exec", "sh", "-c", script]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        cwd: None,
+        env: Vec::new(),
+    }
+}
+
+/// Pids from `@crew-keep-awake pid <n>` and `@crew-keep-awake stopped <n>`
+/// lines; anything else (motd, shell noise) is ignored.
+pub fn parse_keep_awake_pids(stdout: &str) -> Vec<u32> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix("@crew-keep-awake pid ")?.trim();
+            rest.parse().ok()
+        })
+        .collect()
+}
+
+/// `wsl.exe -d <distro> --exec true`: starts the distro (and systemd, which
+/// WSL waits for) without loading a shell (W3, PLAN §4.12「WSL 冷启动」).
+/// Its budget is [`PREWARM_TIMEOUT_SECS`], so the address deadline that
+/// follows is not eaten by a cold boot.
+pub fn prewarm_launch(distro: &str) -> Launch {
+    Launch {
+        program: WSL_EXE.to_string(),
+        args: ["-d", distro, "--exec", "true"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        cwd: None,
+        env: Vec::new(),
+    }
+}
+
+/// Whether a fresh probe found a login PATH worth replacing the cached one
+/// with (W2). The background refresh saves it for the next start.
+pub fn login_path_changed(cached: &str, probed: Option<&str>) -> bool {
+    probed.is_some_and(|p| !p.is_empty() && p != cached)
+}
+
+/// The hint when the shell cannot reach `crew serve` on 127.0.0.1 in WSL
+/// mode (W7, PLAN §4.12「WSL 网络」): the port is only forwarded when WSL2
+/// forwards localhost.
+pub fn forward_hint(distro: &str) -> String {
+    format!(
+        "WSL2 did not forward localhost to Windows, so the window cannot reach crew serve in {distro}: check localhostForwarding=true in [wsl2] of %USERPROFILE%\\.wslconfig, or switch to networkingMode=mirrored (networkingMode=none never forwards), then run wsl --shutdown and try again"
+    )
 }
 
 fn is_probe_path(p: &str) -> bool {
@@ -899,6 +1034,7 @@ mod tests {
             "/opt/crew/bin/crew",
             "/home/u/proj",
             "",
+            &[],
             true,
         );
         assert_eq!(
@@ -907,6 +1043,7 @@ mod tests {
                 program: "/opt/crew/bin/crew".into(),
                 args: strings(&["serve", "--port", "0", "--no-open", "--exit-on-stdin-close"]),
                 cwd: Some("/home/u/proj".into()),
+                env: Vec::new(),
             }
         );
         let old = serve_launch(
@@ -914,6 +1051,7 @@ mod tests {
             "/opt/crew/bin/crew",
             "/home/u/proj",
             "",
+            &[],
             false,
         );
         assert_eq!(
@@ -922,6 +1060,7 @@ mod tests {
                 program: "/opt/crew/bin/crew".into(),
                 args: strings(&["serve", "--port", "0", "--no-open"]),
                 cwd: Some("/home/u/proj".into()),
+                env: Vec::new(),
             }
         );
         let h = help_launch(&Location::Native, "/opt/crew/bin/crew", "/home/u/proj", "");
@@ -935,7 +1074,14 @@ mod tests {
         let loc = Location::Wsl {
             distro: "Ubuntu".into(),
         };
-        let l = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", "", true);
+        let l = serve_launch(
+            &loc,
+            "/home/u/crew-rs/target/debug/crew",
+            "~",
+            "",
+            &[],
+            true,
+        );
         assert_eq!(
             l,
             Launch {
@@ -954,9 +1100,17 @@ mod tests {
                     "--exit-on-stdin-close",
                 ]),
                 cwd: None,
+                env: Vec::new(),
             }
         );
-        let old = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", "", false);
+        let old = serve_launch(
+            &loc,
+            "/home/u/crew-rs/target/debug/crew",
+            "~",
+            "",
+            &[],
+            false,
+        );
         assert_eq!(
             old,
             Launch {
@@ -974,6 +1128,7 @@ mod tests {
                     "--no-open",
                 ]),
                 cwd: None,
+                env: Vec::new(),
             }
         );
         let h = help_launch(&loc, "/c", "/srv/p", "");
@@ -1107,13 +1262,21 @@ mod tests {
     #[test]
     fn windows_native_argv_keeps_spaces_and_exe() {
         let crew = r"C:\Program Files\crew rs\crew.exe";
-        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj", "", true);
+        let l = serve_launch(
+            &Location::Native,
+            crew,
+            r"C:\Users\u\my proj",
+            "",
+            &[],
+            true,
+        );
         assert_eq!(
             l,
             Launch {
                 program: crew.into(),
                 args: strings(&["serve", "--port", "0", "--no-open", "--exit-on-stdin-close"]),
                 cwd: Some(r"C:\Users\u\my proj".into()),
+                env: Vec::new(),
             }
         );
         let h = help_launch(&Location::Native, crew, r"C:\Users\u", "");
@@ -1123,6 +1286,7 @@ mod tests {
                 program: crew.into(),
                 args: strings(&["serve", "--help"]),
                 cwd: Some(r"C:\Users\u".into()),
+                env: Vec::new(),
             }
         );
     }
@@ -1684,7 +1848,7 @@ mod tests {
     #[test]
     fn wsl_argv_with_login_path_exact() {
         let crew = "/home/u/.local/bin/crew";
-        let l = serve_launch(&ubuntu(), crew, "/srv/p", LOGIN_PATH, true);
+        let l = serve_launch(&ubuntu(), crew, "/srv/p", LOGIN_PATH, &[], true);
         assert_eq!(
             l,
             Launch {
@@ -1705,6 +1869,7 @@ mod tests {
                     "--exit-on-stdin-close",
                 ]),
                 cwd: None,
+                env: Vec::new(),
             }
         );
         let h = help_launch(&ubuntu(), crew, "~", LOGIN_PATH);
@@ -1980,5 +2145,160 @@ mod tests {
         assert!(check_workdir(&ubuntu(), "~", Os::Windows).is_ok());
         let p = check_workdir(&Location::Native, "", Os::Windows).unwrap_err();
         assert!(p.open_advanced);
+    }
+
+    /// W1 (PLAN §4.12「WSL 保活」): one long-lived WSL client, and the marker
+    /// stays in its argv so the distro can list and stop exactly these.
+    #[test]
+    fn keep_awake_launch_is_one_wsl_client_marked_in_its_argv() {
+        let l = keep_awake_launch("Ubuntu");
+        assert_eq!(l.program, WSL_EXE);
+        assert_eq!(
+            l.args,
+            strings(&[
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "sh",
+                "-c",
+                "while :; do sleep 3600; done",
+                "crew-keep-awake",
+            ])
+        );
+        assert_eq!(l.cwd, None);
+        assert!(l.env.is_empty());
+    }
+
+    /// The status and kill scripts must match only a process whose argv ends
+    /// with crew's marker: the `sh -c` running the script also contains the
+    /// marker, and other clients the user has open must never be touched.
+    #[test]
+    fn keep_awake_scripts_match_only_a_trailing_marker() {
+        for script in [KEEP_AWAKE_STATUS_SCRIPT, KEEP_AWAKE_KILL_SCRIPT] {
+            assert!(script.contains(r#"*" crew-keep-awake""#), "{script}");
+            assert!(!script.contains("pkill"), "{script}");
+            assert!(!script.trim_end().ends_with("crew-keep-awake"), "{script}");
+        }
+        assert!(KEEP_AWAKE_KILL_SCRIPT.contains(r#"kill "$p""#));
+        assert!(KEEP_AWAKE_STATUS_SCRIPT.contains(r#"echo "@crew-keep-awake pid $p""#));
+    }
+
+    #[test]
+    fn parse_keep_awake_pids_reads_only_the_marked_lines() {
+        let out = "Welcome to Ubuntu\n@crew-keep-awake pid 4321\n\n@crew-keep-awake pid 99\n@crew-keep-awake stopped 7\nnoise\n";
+        assert_eq!(parse_keep_awake_pids(out), vec![4321, 99]);
+        assert!(parse_keep_awake_pids("@crew-keep-awake pid x\n").is_empty());
+        assert!(parse_keep_awake_pids("").is_empty());
+    }
+
+    /// W3: a cold distro may take up to a minute to come up, and that budget
+    /// must not be taken out of the address deadline.
+    #[test]
+    fn prewarm_has_its_own_budget_before_the_address_deadline() {
+        let l = prewarm_launch("Ubuntu");
+        assert_eq!(l.program, WSL_EXE);
+        assert_eq!(l.args, strings(&["-d", "Ubuntu", "--exec", "true"]));
+        assert_eq!(PREWARM_TIMEOUT_SECS, 60);
+        const { assert!(PREWARM_TIMEOUT_SECS > URL_TIMEOUT_SECS) };
+    }
+
+    /// W2: only a probe that found a different, non-empty PATH replaces the
+    /// cached one; the background refresh does nothing otherwise.
+    #[test]
+    fn login_path_changed_only_for_a_new_non_empty_path() {
+        assert!(login_path_changed(
+            "/usr/bin",
+            Some("/usr/bin:/home/u/.bun/bin")
+        ));
+        assert!(!login_path_changed("/usr/bin", Some("/usr/bin")));
+        assert!(!login_path_changed("/usr/bin", Some("")));
+        assert!(!login_path_changed("/usr/bin", None));
+    }
+
+    /// W7: the window cannot reach serve unless WSL forwards localhost, and
+    /// the hint names the two settings that decide it.
+    #[test]
+    fn forward_hint_names_the_wslconfig_settings() {
+        let hint = forward_hint("Ubuntu");
+        for part in [
+            "Ubuntu",
+            "localhostForwarding=true",
+            "networkingMode=mirrored",
+            "%USERPROFILE%\\.wslconfig",
+            "wsl --shutdown",
+        ] {
+            assert!(hint.contains(part), "{part} missing from {hint}");
+        }
+    }
+
+    /// W8: WSL does not inherit the host's variables, so a session the shell
+    /// itself runs in travels as an `/usr/bin/env` argument.
+    #[test]
+    fn wsl_serve_carries_the_session_through_env() {
+        let session = vec![("HC_SESSION".to_string(), "crew-x".to_string())];
+        let l = serve_launch(
+            &ubuntu(),
+            "/home/u/crew",
+            "/srv/p",
+            LOGIN_PATH,
+            &session,
+            true,
+        );
+        assert!(l.env.is_empty(), "WSL takes it in the argv");
+        assert_eq!(
+            l.args,
+            strings(&[
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/srv/p",
+                "--exec",
+                "/usr/bin/env",
+                "PATH=/home/u/.local/bin:/usr/local/bin:/usr/bin:/bin",
+                "HC_SESSION=crew-x",
+                "/home/u/crew",
+                "serve",
+                "--port",
+                "0",
+                "--no-open",
+                "--exit-on-stdin-close",
+            ])
+        );
+    }
+
+    #[test]
+    fn native_serve_gets_the_session_as_an_environment_variable() {
+        let session = vec![("HC_SESSION".to_string(), "crew-x".to_string())];
+        let l = serve_launch(
+            &Location::Native,
+            "/opt/crew",
+            "/srv/p",
+            "",
+            &session,
+            false,
+        );
+        assert_eq!(l.program, "/opt/crew");
+        assert_eq!(l.env, session);
+        assert_eq!(l.args, strings(&["serve", "--port", "0", "--no-open"]));
+    }
+
+    /// `serve --help` does not need the session, so the probe argv stays the
+    /// same as before W8.
+    #[test]
+    fn help_and_probe_argv_carry_no_session() {
+        let h = help_launch(&ubuntu(), "/home/u/crew", "/srv/p", LOGIN_PATH);
+        assert!(!h.args.iter().any(|a| a.starts_with("HC_SESSION=")));
+        let p = wsl_probe_launch("Ubuntu");
+        assert!(!p.args.iter().any(|a| a.starts_with("HC_SESSION=")));
+    }
+
+    #[test]
+    fn usable_session_rejects_what_would_break_the_environment() {
+        assert_eq!(usable_session("crew-x"), Some("crew-x".to_string()));
+        assert_eq!(usable_session(""), None);
+        assert_eq!(usable_session("a=b"), None);
+        assert_eq!(usable_session("a\nb"), None);
+        assert_eq!(usable_session(&"x".repeat(129)), None);
+        assert_eq!(usable_session(&"x".repeat(128)), Some("x".repeat(128)));
     }
 }
