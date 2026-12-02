@@ -22,7 +22,7 @@
 // 保证的顺序；顺序不对时结果仍然正确，只是多建一个 xterm（评审 A7）。格子的登记见 `slots.ts`：会话
 // 搬到别的格子后，旧格子不会再把它的 xterm 交给别人（评审 A3）。
 //
-// 断开后的处理见 `sessionState.ts`。终端结束了（关闭码 4000，或握手被拒而画面读得到）时会话不再重连，
+// 断开后的处理见 `sessionState.ts`。终端结束了（关闭码 4000，或断开后 `/screen` 404；评审 P2 2026-12-02）时会话不再重连，
 // 通知 `onEnded` 的订阅者（`panes/term.tsx`），由工作区移除格子（§4.26 交互模型 v2 X1）；这里不留最后
 // 画面、不盖提示。
 
@@ -30,7 +30,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IDisposable, type ITerminalOptions, Terminal } from "@xterm/xterm";
-import { NetworkError } from "../../api/client";
+import { HttpError, NetworkError } from "../../api/client";
 import { api } from "../../api/endpoints";
 import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
@@ -45,6 +45,7 @@ import {
   NO_RETRIES,
   type Notice,
   noticeDelayMs,
+  nudgeNow,
   type Probe,
   type RetryCount,
   type SessionState,
@@ -70,7 +71,10 @@ export interface TermHandle {
   unmount(): void;
   /** `false` = 停放：关 WS、交还 WebGL，保留 xterm 和画面；`true` 时重连。 */
   setVisible(visible: boolean): void;
-  /** 工作区把这个面板标为聚焦：现在连着就给终端焦点，否则连上时给。别处的输入框正在用时不抢。 */
+  /**
+   * 工作区把这个面板标为聚焦、或用户点了它：现在连着就给终端焦点，否则连上时给（别处的输入框正在用时不抢）；
+   * 断开等退避时顺便立刻重连一次。
+   */
   focus(): void;
   /** 订阅状态；订阅时立刻推一次当前状态。返回退订函数。 */
   subscribe(listener: (state: SessionState) => void): () => void;
@@ -295,6 +299,10 @@ class Session {
   private conn: Connection | null = null;
   private retry: RetryCount = NO_RETRIES;
   private retryTimer: number | undefined;
+  /** 排好的下一次自动重连在什么时候（`performance.now()`）；没有排时为 `null`。 */
+  private retryAt: number | null = null;
+  /** 上一次开始握手的时刻：用户催着重连时两次至少隔 `NUDGE_MIN_GAP_MS`。 */
+  private attemptAt = Number.NEGATIVE_INFINITY;
   private state: SessionState = INITIAL_STATE;
   private readonly listeners = new Set<(state: SessionState) => void>();
   private observer: ResizeObserver | null = null;
@@ -364,6 +372,7 @@ class Session {
   focus(): void {
     this.wantFocus = true;
     if (this.conn !== null && this.conn.opened !== null) this.takeFocus();
+    else this.nudge();
   }
 
   subscribe(listener: (state: SessionState) => void): () => void {
@@ -429,7 +438,11 @@ class Session {
 
   send(frames: Uint8Array<ArrayBuffer>[]): void {
     const conn = this.conn;
-    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) return;
+    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) {
+      // 断开时按的键发不出去；但用户在这里按键说明想用它：别等退避，现在就连。
+      this.nudge();
+      return;
+    }
     for (const frame of frames) conn.socket.send(frame);
   }
 
@@ -497,6 +510,7 @@ class Session {
   /** 丢掉当前连接（新连接的第一批字节到了才换掉现在的画面）。 */
   private drop(): void {
     window.clearTimeout(this.retryTimer);
+    this.retryAt = null;
     this.service.handshakeDone(this);
     const conn = this.conn;
     if (conn === null) return;
@@ -506,6 +520,16 @@ class Session {
     conn.socket.close();
     conn.batcher.dispose();
     this.conn = null;
+  }
+
+  /** 用户聚焦或按键：正在等退避的话，跳过剩下的等待立刻重连一次（`nudgeNow`）。 */
+  private nudge(): void {
+    if (this.released || this.ended || !this.visible) return;
+    const now = performance.now();
+    const waiting = this.retryAt === null ? null : this.retryAt - now;
+    if (!nudgeNow(waiting, now - this.attemptAt)) return;
+    this.drop();
+    this.refitSoon(false);
   }
 
   /** 不再等着显示「正在重新连接」：连上了、停放、结束、手动重连。 */
@@ -550,6 +574,7 @@ class Session {
     if (terminal === undefined) return;
     // 一次只握手一个（§4.26 失败模式「同时恢复多个面板」）：轮不到就排队，上一个 open 或失败后再连。
     if (!this.service.claimHandshake(this)) return;
+    this.attemptAt = performance.now();
     const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size, SCROLLBACK)}`);
     socket.binaryType = "arraybuffer";
     const conn: Connection = {
@@ -616,36 +641,37 @@ class Session {
   /** 连接断了或握手没成：读一次 `/screen` 判断原因，决定提示和要不要重连（`afterDrop`）。 */
   private diagnose(conn: Connection): void {
     const lived = conn.opened === null ? null : performance.now() - conn.opened;
-    const decide = (probe: Probe, screen: string | null) => {
+    // 画面本身不用（不再换成快照，断线时留着刚才的实时画面）；读不读得到决定是哪一种断开。
+    const decide = (probe: Probe) => {
       if (conn.done) return;
       const next = afterDrop(lived, probe, this.retry);
-      // 握手被拒、画面读得到：终端结束了，退出码不知道（不弹提示）。
-      if (next.ended) {
+      // hc 说这个地址不存在了（`/screen` 404）：确认过的终点，结束会话（格子由工作区移除，不知道退出码）。
+      if (next.end) {
         this.end(null);
         return;
       }
       this.retry = next.retry;
-      const terminal = this.engine?.terminal;
-      if (next.snapshot && screen !== null && terminal !== undefined) {
-        // 排在还没解析完的实时字节后面再清屏，否则它们会落在快照上。
-        terminal.write("", () => {
-          if (conn.done) return;
-          terminal.reset();
-          terminal.write(screen.replace(/\r?\n/g, "\r\n"));
-        });
-      }
       this.show(next.notice);
       if (next.reconnectMs === null) return;
       window.clearTimeout(this.retryTimer);
+      this.retryAt = performance.now() + next.reconnectMs;
       this.retryTimer = window.setTimeout(() => {
+        this.retryAt = null;
         if (this.released || this.conn !== conn) return;
         this.drop();
         this.refitSoon(false);
       }, next.reconnectMs);
     };
     api.terminal.screen(this.address, conn.abort.signal).then(
-      (reply) => decide({ kind: "screen" }, reply.data.text),
-      (err: unknown) => decide(err instanceof NetworkError ? { kind: "network" } : { kind: "error", err }, null),
+      () => decide({ kind: "screen" }),
+      (err: unknown) =>
+        decide(
+          err instanceof NetworkError
+            ? { kind: "network" }
+            : err instanceof HttpError && err.status === 404
+              ? { kind: "missing" }
+              : { kind: "error", err },
+        ),
     );
   }
 }

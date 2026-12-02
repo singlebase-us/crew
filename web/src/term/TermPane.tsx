@@ -103,8 +103,10 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
     if (focused) handleRef.current?.focus();
   }, [focused, address]);
 
+  // 点一下这个格子（包括已经聚焦着的）= 想用它：断开等退避时立刻重连一次（`TermHandle.focus` → nudge，
+  // V2 评审 P3）。没聚焦的格子由工作区换焦点时同样会调 `focus`；先到的那次已经把排着的重连取消了，后一次什么都不做。
   return (
-    <div className="term-page">
+    <div className="term-page" onPointerDown={() => handleRef.current?.focus()}>
       <div
         className="term-stage"
         data-theme-id={palette.id}
@@ -155,14 +157,12 @@ function TermNotice({
           </p>
           <p className="term-notice-hint">
             {notice.kind === "lost"
-              ? notice.retrying
-                ? t("Reconnecting…")
-                : t("It dropped several times right after connecting; this is its last screen.")
+              ? t("Reconnecting…")
               : t("Retrying in a few seconds. If crew serve or the desktop app was closed, start it again.")}
           </p>
         </>
       )}
-      {notice.kind === "lost" && notice.retrying ? null : (
+      {notice.kind === "lost" ? null : (
         <button type="button" className="btn" onClick={onReconnect}>
           {t("Reconnect")}
         </button>

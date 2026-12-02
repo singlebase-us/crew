@@ -129,6 +129,8 @@ test("closing a tab with shells asks nothing and ends exactly those shells", () 
   // 只给要结束的地址，没有给确认框用的名字（交互模型 v2 C3：不问）；员工终端 t1、协作图只断开。
   assert.deepEqual(shellsEndedWith(sheet, shells), ["t9", "t8"]);
   assert.deepEqual(shellsEndedWith(sheet, new Set()), []);
+  // 评审 P2：已经在结束的（「正在结束」集合里）不再结束一次，免得对着死地址 kill、弹 404。
+  assert.deepEqual(shellsEndedWith(sheet, shells, new Set(["t9"])), ["t8"]);
 });
 
 test("a shell that would not open says why and what to try, like the other terminal failures", () => {

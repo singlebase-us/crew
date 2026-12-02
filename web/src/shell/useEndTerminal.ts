@@ -8,26 +8,33 @@
 // 乐观退出（用户 2026-11-30）：点下去先在 `ending` 里记下这些地址，同一帧就从左栏和协作图
 // 消失，kill 在后台跑；失败再放出来并弹常驻错误提示。
 
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { explain } from "../api/client";
 import { api } from "../api/endpoints";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { stopFailure } from "./instTree";
+import { endRequest } from "./pendingEnd";
 import { useToast } from "./Toast";
 import type { Ending } from "./useOptimisticEnds";
 
 export function useEndTerminal(
-  ending: Pick<Ending, "begin" | "fail">,
+  ending: Ending,
   onEnded: (ended: readonly string[]) => void,
 ): (address: string, ended: readonly string[]) => Promise<void> {
   const t = useT();
   const lang = useLang();
   const notify = useToast();
   const { begin, fail } = ending;
+  // 「正在结束」集合取此刻的（左栏、面板、协作图各有一份这个 hook，点得快时回调还是上一次渲染建的）。
+  const pending = useRef(ending.pending);
+  useLayoutEffect(() => {
+    pending.current = ending.pending;
+  });
   return useCallback(
     async (address: string, ended: readonly string[]) => {
-      // `ended` 按约定含 address；兜底再补一次，保证点的那一行自己也藏起来。
-      const hidden = ended.includes(address) ? ended : [address, ...ended];
+      // 已经在结束了：不再发 kill（`endRequest`）。`ended` 按约定含 address；兜底再补一次，保证点的那一行自己也藏起来。
+      const hidden = endRequest(pending.current, address, ended);
+      if (hidden === null) return;
       begin(hidden);
       try {
         await api.terminal.kill(address);
