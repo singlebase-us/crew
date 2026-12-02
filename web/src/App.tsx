@@ -3,7 +3,7 @@
 // 页面之间不引路由库：主区域显示什么放在 location.hash 里（`#staff/<name>`），
 // 刷新和后退都还成立。每个页面自己的状态留在页面组件里。
 
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import { type Deferred, explain } from "./api/client";
 import type {
@@ -375,6 +375,13 @@ export function App() {
     }
   };
 
+  // 异步回调（会话结束的通知、等完未保存检查的关标签页）要读「此刻」的数据，不是创建回调那一次渲染的。
+  // 提交之后再写，不在渲染期间写 ref（评审 P3）。
+  const latest = useRef({ label: terminalLabel, ws, shells, pending: optimisticEnds.ending.pending, t });
+  useLayoutEffect(() => {
+    latest.current = { label: terminalLabel, ws, shells, pending: optimisticEnds.ending.pending, t };
+  });
+
   /**
    * 关掉一个面板（§4.26 交互模型 v2 C1、C2）：右上是 × 的查看格只断开（终端照常运行），电源图标的 shell
    * 格一起结束——面板立刻移除，`kill` 在后台跑。都不确认。shell 自己退出时格子已经被移除，走不到这里。
@@ -396,11 +403,16 @@ export function App() {
     const sheet = ws.sheets.find((entry) => entry.id === sheetId);
     if (sheet === undefined) return;
     const inside = leaves(sheet.root).map((leaf) => leaf.content);
-    const ending = shellsEndedWith(sheet, shells);
     void (async () => {
       for (const content of inside) {
         if (!(await paneCanClose(content))) return;
       }
+      // 未保存检查可能等了很久：按此刻的标签页、`shells` 与「正在结束」集合算要结束哪些（评审 P2）。
+      // 这期间自己退出的 shell 已经被移出标签页；标签页整个没了就什么都不做。
+      const now = latest.current;
+      const still = now.ws.sheets.find((entry) => entry.id === sheetId);
+      if (still === undefined) return;
+      const ending = shellsEndedWith(still, now.shells, now.pending);
       workspace.closeSheet(sheetId);
       for (const address of ending) void endTerminal(address, [address]);
     })();
@@ -500,13 +512,11 @@ export function App() {
   /**
    * 程序自己退出了（X1，会话收到关闭码 4000，或握手被拒而画面读得到）：移除格子；退出码非零时右下角弹一条
    * 约 5 秒自动消失的提示（不是常驻错误 toast，不抢焦点）。用户自己结束的（右键「退出」、关 shell 格，还在
-   * 「正在结束」集合里）不弹（X2）。面板按这个回调订阅会话，所以它是稳定的引用，最新的数据从 ref 里读。
+   * 「正在结束」集合里）不弹（X2）。面板按这个回调订阅会话，所以它是稳定的引用，最新的数据从 `latest` 读。
    */
-  const exitContext = useRef({ label: terminalLabel, ws, pending: optimisticEnds.ending.pending, t });
-  exitContext.current = { label: terminalLabel, ws, pending: optimisticEnds.ending.pending, t };
   const sessionEnded = useCallback(
     (address: string, exitCode: number | null) => {
-      const context = exitContext.current;
+      const context = latest.current;
       terminalsGone([address]);
       refreshInstances();
       if (context.pending.has(address)) return;

@@ -107,9 +107,15 @@ export function splitFrom(ws: Workspace, leafId: string): Content | null {
  * 关掉这个标签页会一起结束的 shell（PLAN §4.26 交互模型 v2 C3）：只有 shell 格算，查看格只断开。不问
  * （2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问，用户 2026-12-01 拍板），所以只给
  * 地址、不给名字。顺序按面板在标签页里的顺序。
+ *
+ * `ending` 是「正在结束」集合：已经在结束的不再结束一次（评审 P2，2026-12-02）。调用方要在未保存检查
+ * **之后**用最新的标签页、`shells` 与集合算：等确认框期间自己退出的 shell 已经被移出标签页，不会再对着
+ * 死地址 `kill`、弹一次 404。
  */
-export function shellsEndedWith(sheet: Sheet, shells: ReadonlySet<string>): string[] {
+export function shellsEndedWith(sheet: Sheet, shells: ReadonlySet<string>, ending: ReadonlySet<string> = EMPTY): string[] {
   return leaves(sheet.root).flatMap((leaf) =>
-    leaf.content.kind === "term" && shells.has(leaf.content.address) ? [leaf.content.address] : [],
+    leaf.content.kind === "term" && shells.has(leaf.content.address) && !ending.has(leaf.content.address)
+      ? [leaf.content.address]
+      : [],
   );
 }
