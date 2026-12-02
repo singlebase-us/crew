@@ -170,6 +170,24 @@ export function wheelZooms(event: { ctrlKey: boolean; metaKey: boolean }, mac: b
   return event.ctrlKey || (mac && event.metaKey);
 }
 
+/**
+ * 标签栏的滚轮：`deltaY`（鼠标竖着滚）与 `deltaX`（触控板横着滑）都让标签栏左右滚，返回像素量；0 = 不接。
+ * 参照 VS Code 的标签栏：它用 `ScrollableElement` 且 `vertical: ScrollbarVisibility.Hidden`，竖着滚没有纵向
+ * 可滚的量，于是整个落到横向（`src/vs/base/browser/ui/scrollbar/scrollableElement.ts` 的 wheel 处理）。
+ * `Ctrl`/`⌘+滚轮` 是缩放（`wheelZooms`，`useKeyDispatch` 管），这里不抢（用户 2026-12-02）。
+ */
+export function tabStripScroll(
+  event: { ctrlKey: boolean; metaKey: boolean; deltaX: number; deltaY: number; deltaMode: number },
+  mac: boolean,
+): number {
+  if (wheelZooms(event, mac)) return 0;
+  const px = event.deltaX !== 0 ? event.deltaX : event.deltaY;
+  if (!Number.isFinite(px) || px === 0) return 0;
+  if (event.deltaMode === 1) return px * WHEEL_LINE_PX;
+  if (event.deltaMode === 2) return px * WHEEL_STEP_PX * 3;
+  return px;
+}
+
 /** 滚轮多少像素算缩放一步：鼠标滚一格约 100 px（Chromium），触控板的小步累积起来再算。 */
 export const WHEEL_STEP_PX = 100;
 const WHEEL_LINE_PX = 40;

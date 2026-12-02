@@ -100,3 +100,10 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 4. 单击一个实例终端当预览（斜体），在终端里敲一个键后 `data-preview="0"`；只按 `Ctrl+S` 不算输入。
 5. 刷新页面：预览页仍是斜体（cookie 的 `pv` 键）。
 
+## ws-tab-wheel
+
+标签多到溢出（窄窗口 / 十几个标签）时，鼠标滚轮竖着滚、触控板横着滑都让 `.sheet-tabs` 左右滚；`Ctrl+滚轮` 仍是终端缩放。
+
+1. 打开足够多的标签让 `.sheet-tabs` 溢出（`scrollWidth > clientWidth`）。
+2. 记录 `document.querySelector('.sheet-tabs').scrollLeft`，在标签条上滚一格鼠标（`deltaY>0`）→ `scrollLeft` 变大；再往回滚 → 变小。纵向的页面滚动位置不变（没有被整页抢走）。
+3. `Ctrl+滚轮` 时 `scrollLeft` 不变（缩放走终端那条路）。

@@ -32,6 +32,7 @@ import { canCloseSheet, canMoveSheet, canTakePane, TAB_TITLE_MAX } from "../mode
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
 import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
+import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
 const GLYPH: Record<Content["kind"], string> = { term: "❯", staff: "❏", flow: "◇", settings: "⚙" };
@@ -192,6 +193,7 @@ export function SheetBar({
   }, []);
 
   // 滚轮左右滚（用户 2026-12-02，参照 VS Code）：溢出时竖滚与横滑都滚标签条，Ctrl+滚轮仍是缩放。
+  useTabStripWheel(strip, measure);
 
   useEffect(() => {
     const el = strip.current;
