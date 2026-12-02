@@ -1,17 +1,20 @@
 //! `crew serve`：本机网页的 HTTP 薄壳。
 //!
 //! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构
-//! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::hc::instances`）。同步 `tiny_http`，单线程逐个处理请求：
-//! demo 的并发只有一个浏览器标签，换来的是没有共享状态和锁。接口清单见 docs/PLAN.md §4.6–§4.9。
+//! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::hc::instances`）。接口清单见
+//! docs/PLAN.md §4.6–§4.9。
 //!
-//! 例外是终端实时画面（[`term`]，PLAN §4.23）：握手在同一线程里做完，之后这条连接交给
-//! 一个单独的线程，主循环继续处理别的请求（DESIGN 第 12 条）。
+//! 分发（ADR 0002、PLAN §4.27）：同步 `tiny_http`，主循环只做鉴权、静态资源和分发——读请求进
+//! [`dispatch::Pool`]（4 个线程、有界队列，满了回 503），写请求进唯一的写线程（按到达顺序逐个执行，
+//! 写与写之间仍然串行），终端实时画面（[`term`]，PLAN §4.23）每条连接一个线程、attach 也在那条
+//! 线程里做。这样一个卡在 hc 上的请求不会挡住别的请求；hc 调用本身带期限（`hc::HC_CALL_DEADLINE`）。
 
 pub mod guard;
 pub mod open;
 pub mod token;
 
 mod body;
+mod dispatch;
 mod reply;
 mod staff_api;
 mod term;
@@ -75,9 +78,10 @@ pub struct Server {
     guard: Guard,
     home: CrewHome,
     project: Project,
-    /// `hc get` 的 label 缓存（PLAN §4.16）。tiny_http 单线程逐个处理请求，锁只为保持 `&self`。
+    /// `hc get` 的 label 缓存（PLAN §4.16）。读请求并发，**不在持锁时调用 hc**：锁内取快照、
+    /// 锁外调 hc、锁内换上新的（[`Server::with_caches`]）。
     labels: Mutex<flow::LabelCache>,
-    /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），`/api/instances` 每次轮询复用。
+    /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），`/api/instances` 每次轮询复用；用法同 `labels`。
     shells: Mutex<hc::ShellCache>,
 }
 
@@ -136,8 +140,8 @@ impl Server {
     }
 
     /// `crew serve --exit-on-stdin-close`（PLAN §4.6）：后台线程读 `input`，读到 EOF 或出错就
-    /// 停止接收新请求，正在处理的请求做完后 [`Server::run`] 返回；超过 [`STOP_GRACE`] 仍未返回
-    /// 就以 0 退出进程。
+    /// 停止接收新请求，在途的读、写请求（含已排队的）做完后 [`Server::run`] 返回；超过 [`STOP_GRACE`]
+    /// 仍未返回就以 0 退出进程。
     ///
     /// 父进程持有管道写端、从不写入；父进程无论怎么结束（含被强杀），系统都会关闭写端，
     /// 这里就读到 EOF。不需要信号、Job Object 或轮询父 PID，`wsl.exe` 中继的管道同样成立。
@@ -158,32 +162,117 @@ impl Server {
             std::thread::sleep(STOP_GRACE);
             let _ = writeln!(
                 std::io::stderr(),
-                "crew: the current request did not finish within {} seconds, exiting",
+                "crew: requests in flight did not finish within {} seconds, exiting",
                 STOP_GRACE.as_secs()
             );
             std::process::exit(0);
         });
     }
 
-    /// 前台处理请求，直到进程被信号终止（Ctrl-C），或 [`Server::stop_on_eof`] 让它停下。
+    /// 前台处理请求，直到进程被信号终止（Ctrl-C），或 [`Server::stop_on_eof`] 让它停下
+    /// （停下时等读线程、写线程把在途和排队的请求做完）。分发规则见模块注释。
     pub fn run(self) {
-        for mut request in self.http.incoming_requests() {
+        let server = Arc::new(self);
+        let reads = {
+            let server = Arc::clone(&server);
+            dispatch::Pool::new(
+                dispatch::READ_WORKERS,
+                dispatch::READ_QUEUE,
+                "crew-read",
+                move |request| server.respond(request),
+            )
+        };
+        let writes = {
+            let server = Arc::clone(&server);
+            dispatch::Pool::new(1, dispatch::WRITE_QUEUE, "crew-write", move |request| {
+                server.respond(request)
+            })
+        };
+        for request in server.http.incoming_requests() {
             // WebSocket 要拿走 request 的所有权（`upgrade` 会消费它），所以先单独判一次。
+            // 每条连接一个线程，attach（会调 hc）也在那条线程里做；鉴权在 `terminal_stream` 开头。
             if term::wants_websocket(&request) {
                 let url = request.url().to_owned();
                 let (path, _) = split_url(&url);
                 // `wants_websocket` 已经确认过能切出地址。
                 if let Some((address, _)) = term::split(path) {
                     let address = address.to_owned();
-                    self.terminal_stream(&address, request);
+                    let server = Arc::clone(&server);
+                    let spawned = std::thread::Builder::new()
+                        .name("crew-term-open".to_owned())
+                        .spawn(move || server.terminal_stream(&address, request));
+                    if let Err(e) = spawned {
+                        eprintln!("crew: cannot start a terminal stream thread: {e}");
+                    }
                 }
                 continue;
             }
-            let reply = self.handle(&mut request);
-            if let Err(e) = request.respond(reply.into_response()) {
-                eprintln!("crew: failed to write the response: {e}");
+            // 静态资源、不认识的方法：不碰 hc，主循环直接回。
+            let write = match request.method() {
+                tiny_http::Method::Get if is_static(request.url()) => {
+                    server.respond(request);
+                    continue;
+                }
+                tiny_http::Method::Get => false,
+                tiny_http::Method::Post | tiny_http::Method::Put | tiny_http::Method::Delete => {
+                    true
+                }
+                _ => {
+                    server.respond(request);
+                    continue;
+                }
+            };
+            // 鉴权在主循环里先做一次：没过的不进队列（工作线程里的 `handle` 会再查一次，结果相同）。
+            if let Err(reply) = server.authorize(&request) {
+                respond(request, reply);
+                continue;
+            }
+            let queued = if write {
+                writes.submit(request)
+            } else {
+                reads.submit(request)
+            };
+            if let Err(request) = queued {
+                respond(request, dispatch::busy());
             }
         }
+        reads.finish();
+        writes.finish();
+    }
+
+    /// 处理一个请求并回复（读线程、写线程、主循环共用）。
+    fn respond(&self, mut request: tiny_http::Request) {
+        let reply = self.handle(&mut request);
+        respond(request, reply);
+    }
+
+    /// 过 [`guard`]：`Host` 白名单、token（cookie / 头 / 首次的 query）。
+    fn authorize(&self, request: &tiny_http::Request) -> std::result::Result<Via, Reply> {
+        let url = request.url().to_owned();
+        let (path, query) = split_url(&url);
+        let header = |name: &'static str| {
+            request
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv(name))
+                .map(|h| h.value.as_str().to_owned())
+        };
+        let (host, origin, cookie, token_header) = (
+            header("Host"),
+            header("Origin"),
+            header("Cookie"),
+            header("X-Crew-Token"),
+        );
+        let meta = RequestMeta {
+            host: host.as_deref(),
+            origin: origin.as_deref(),
+            cookie: cookie.as_deref(),
+            token_header: token_header.as_deref(),
+            query_token: query_param(query, "token"),
+        };
+        self.guard
+            .check(&meta)
+            .map_err(|reject| rejected(request.method(), path, reject))
     }
 
     fn handle(&self, request: &mut tiny_http::Request) -> Reply {
@@ -357,9 +446,30 @@ impl Server {
     /// `/api/instances`：`hc ls` 的两次调用 + 没有终端名的终端补 `staff`（前台 `crew run`），
     /// label 缓存与协作图共用（PLAN §4.8）。
     fn instances(&self) -> Result<Value> {
-        let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
-        let mut shells = self.shells.lock().unwrap_or_else(|e| e.into_inner());
-        instances::list(&mut labels, &mut shells)
+        self.with_caches(instances::list)
+    }
+
+    /// 锁内取两个缓存的快照 → 锁外跑 `work`（会调 hc）→ 锁内换上用过的快照。两个并发请求不会因为
+    /// 一个卡在 hc 上而互相等锁（ADR 0002）；同时跑的两次各自填自己的快照，后写回的那份留下，
+    /// 少掉的条目下次轮询再问 hc（缓存只是省调用，不影响结果）。
+    fn with_caches<T>(
+        &self,
+        work: impl FnOnce(&mut flow::LabelCache, &mut hc::ShellCache) -> T,
+    ) -> T {
+        let mut labels = self
+            .labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut shells = self
+            .shells
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let out = work(&mut labels, &mut shells);
+        *self.labels.lock().unwrap_or_else(|e| e.into_inner()) = labels;
+        *self.shells.lock().unwrap_or_else(|e| e.into_inner()) = shells;
+        out
     }
 
     /// `POST /api/terminals`：网页新开 shell（DESIGN 第 29 条）。写请求校验已在 `handle` 里过了；
@@ -380,23 +490,24 @@ impl Server {
             .into_iter()
             .filter_map(|(_, p)| p.ok())
             .collect();
-        let mut labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
-        // 与左栏同一套：失效的前台认领不算实例，有效的自己当组头（`instances::checked`）。
-        let tree = instances::checked(
-            crew,
-            all.as_ref(),
-            claimed.as_ref(),
-            &mut labels,
-            hc::get_terminal,
-        );
-        let nodes = flow::node_set(&tree);
-        let wanted: Vec<&str> = nodes
-            .iter()
-            .filter(|n| n.wants_staff())
-            .map(|n| n.address.as_str())
-            .collect();
-        labels.fill(wanted, hc::get_terminal);
-        Ok(flow::graph(&tree, all.as_ref(), &mut labels, &profiles))
+        self.with_caches(|labels, _| {
+            // 与左栏同一套：失效的前台认领不算实例，有效的自己当组头（`instances::checked`）。
+            let tree = instances::checked(
+                crew,
+                all.as_ref(),
+                claimed.as_ref(),
+                labels,
+                hc::get_terminal,
+            );
+            let nodes = flow::node_set(&tree);
+            let wanted: Vec<&str> = nodes
+                .iter()
+                .filter(|n| n.wants_staff())
+                .map(|n| n.address.as_str())
+                .collect();
+            labels.fill(wanted, hc::get_terminal);
+            Ok(flow::graph(&tree, all.as_ref(), labels, &profiles))
+        })
     }
 
     fn meta(&self) -> Value {
@@ -413,6 +524,20 @@ impl Server {
             },
             "agents": ["pi", "claude", "codex"],
         })
+    }
+}
+
+/// 不碰 hc、不读数据目录的静态资源：主循环直接回。
+fn is_static(url: &str) -> bool {
+    matches!(
+        split_url(url).0,
+        "/" | "/index.html" | "/app.css" | "/app.js"
+    )
+}
+
+fn respond(request: tiny_http::Request, reply: Reply) {
+    if let Err(e) = request.respond(reply.into_response()) {
+        eprintln!("crew: failed to write the response: {e}");
     }
 }
 
