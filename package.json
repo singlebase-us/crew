@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --config web/vite.config.ts",
     "dev:desktop": "vite --config desktop/ui/vite.config.ts",
-    "build": "pnpm build:web && pnpm build:desktop",
+    "build": "pnpm build:desktop && pnpm build:web",
     "build:web": "vite build --config web/vite.config.ts",
     "build:desktop": "vite build --config desktop/ui/vite.config.ts",
     "typecheck": "tsc --noEmit"

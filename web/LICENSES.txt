@@ -1,4 +1,4 @@
-web/dist/app.js 打包了下列 npm 包，各自的许可证原文如下。
+crew app 的网页（desktop/ui/dist/app.js）打包了下列 npm 包，各自的许可证原文如下。
 
 ==== @codemirror/commands@6.11.1（MIT）====
 
