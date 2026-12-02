@@ -11,7 +11,7 @@
 
 crew 把 herdr<!-- 链接：herdr 公开地址待用户提供 --> 起的 coding agent 变成员工：每人有档案和记忆，换了会话、换了 agent 都还在。
 
-一个程序，数据是 `~/.crew` 下的普通文件，项目仓库里什么都不放。
+一个程序，数据是 `~/.crew` 下的普通文件；项目仓库里只有被 `.gitignore` 忽略的 `.crew/`，放 git worktree。
 
 所有事都在这三个地方做：
 
@@ -75,7 +75,7 @@ crew revive                                  # 列出重启后停掉的员工；
 
 - **回报**：回报规则已写进系统提示，默认回给派活的终端，`--report-to` 可改。
 - **找得到**：实例名默认是 `<员工>-<仓库>`，重名自动去重；终端带员工标签，`hc ls --label crew.staff=reviewer` 就能找到。
-- **worktree**：`--cwd <目录>` 在别的目录上岗；同一仓库的 worktree 共用项目记忆。
+- **worktree**：`--cwd <目录>` 在别的目录上岗；同一仓库的 worktree 共用项目记忆。crew 自己的约定是放在项目根的 `.crew/worktrees/<slug>`（被项目的 `.gitignore` 忽略），命名与流程见 [AGENTS.md](AGENTS.md) 的「Git · worktree」。
 - **重启之后**：`crew revive` 按原员工、原目录、原实例名重新起 agent，系统提示按最新的档案和记忆重算，再接回原会话。
 
 ## 记忆

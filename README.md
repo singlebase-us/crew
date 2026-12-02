@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=cccf1073f4f8 source-commit=ef6dbdf -->
+<!-- i18n: source=README.zh-CN.md source-sha256=3d9c4b74e3a5 source-commit=ca590d1 -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -12,7 +12,7 @@
 
 crew turns the coding agents herdr<!-- link: public herdr URL pending from the user --> starts into staff members, each with a profile and a memory that stay with it across sessions and agents.
 
-One program, plain files in `~/.crew`, nothing added to your repo.
+One program, plain files in `~/.crew`; in your repo, only the git-ignored `.crew/` that holds worktrees.
 
 Everything is done in one of three places:
 
@@ -76,7 +76,7 @@ crew revive                                  # lists the staff stopped by a rest
 
 - **Reporting**: the reporting rule is in the system prompt, and reports go to the terminal that assigned the task by default; `--report-to` changes that.
 - **Finding it**: the instance name is `<staff>-<repo>` by default, deduplicated automatically; terminals carry the staff label, so `hc ls --label crew.staff=reviewer` finds it.
-- **Worktrees**: `--cwd <directory>` starts in another directory; worktrees of the same repository share one set of project memory.
+- **Worktrees**: `--cwd <directory>` starts in another directory; worktrees of the same repository share one set of project memory. crew's own convention is `<repo>/.crew/worktrees/<slug>`, ignored by the project's `.gitignore`; naming and steps are in the "Git · worktree" section of [AGENTS.md](AGENTS.md).
 - **After a restart**: `crew revive` starts the agent again with the same staff, directory and instance name, recomputes the system prompt from the latest profile and memory, and reattaches it to the original session.
 
 ## Memory
