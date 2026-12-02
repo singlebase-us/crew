@@ -128,6 +128,7 @@ pub(super) fn connect_within(
                 ),
             ));
         }
+        Err(Failure::Hello(error)) => return Err(error),
         Err(Failure::Protocol(detail)) => {
             return Err(Error::external(
                 format!("cannot parse the hc connect reply: {detail}"),
@@ -135,6 +136,18 @@ pub(super) fn connect_within(
             ));
         }
         Err(Failure::Closed(method)) => {
+            // hc 在 stderr 打了 JSON 错误（core 起不来、管道没权限…）：用它的 message 和 hint（herdr 对照 S5）。
+            if let Some(hc) = super::invoke::hc_error("", &stderr) {
+                return Err(Error::external(
+                    format!(
+                        "hc connect failed before replying to {method}: {}",
+                        truncate(hc.message.as_deref().unwrap_or("no message"), 300)
+                    ),
+                    hc.hint.unwrap_or_else(|| {
+                        "check that hc core is running (hc ls) and look at its log; crew does not start the staff member when this fails".to_owned()
+                    }),
+                ));
+            }
             let code = match &status {
                 Ok(status) => status
                     .code()
@@ -172,6 +185,8 @@ enum Failure {
     Protocol(String),
     /// 写请求失败或读到 EOF：hc connect 已退出，原因看它的退出码和 stderr。
     Closed(&'static str),
+    /// hello 的回复说明这个 hc 不支持 crew 要用的东西（[`super::hello::check`]）。
+    Hello(Error),
 }
 
 /// 发 `hello`、`terminal.run`（`request` 是它的那一行），各等到同 id 的回复，返回
@@ -197,6 +212,7 @@ fn exchange(
         if method == "terminal.run" {
             return Ok(reply);
         }
+        super::hello::check(&reply, &["terminal.run"], &[]).map_err(Failure::Hello)?;
     }
     Err(Failure::Closed("terminal.run"))
 }

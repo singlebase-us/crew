@@ -1223,3 +1223,114 @@ fn stream_turns_a_display_message_into_a_facts_frame() {
         "格式不对的 display 帧被丢弃，下一条是尺寸帧"
     );
 }
+
+/// CLOSE 帧的 payload 已经说明程序结束了（`exited` / `killed`）：直接用它的退出码发 4000，不再
+/// `hc get`（herdr 对照 S3）。
+#[test]
+fn stream_close_payload_gives_4000_without_asking_hc_get() {
+    for (payload, reason) in [
+        (
+            r#"{"exit_code":7,"finished_ms":1,"reason":"exited","signal":null}"#,
+            r#"{"exit_code":7}"#,
+        ),
+        (
+            r#"{"exit_code":null,"finished_ms":1,"reason":"killed","signal":1}"#,
+            r#"{"exit_code":null}"#,
+        ),
+    ] {
+        let mut sb = sandbox();
+        sb.set_env("FAKE_HC_SCREEN", "$ bye\r\n");
+        sb.set_env("FAKE_HC_CLOSE", "1");
+        sb.set_env("FAKE_HC_CLOSE_PAYLOAD", payload);
+        // 万一还去问，get 会说「还在跑」：发出来的就会是 1000，测试能看出来。
+        sb.set_env("FAKE_HC_GET_REPLY", r#"{"address":"t1","state":"live"}"#);
+        let serve = Serve::start(&sb);
+        let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+        let (opcode, _) = ws.read_frame();
+        assert_eq!(opcode, 0x1);
+        let (opcode, _) = ws.read_frame();
+        assert_eq!(opcode, 0x2);
+        let (code, got) = ws.read_close_frame();
+        assert_eq!((code, got.as_str()), (4000, reason), "{payload}");
+        assert_eq!(
+            calls_besides_connect(&sb),
+            Vec::<Vec<String>>::new(),
+            "{payload}: 不该再 hc get"
+        );
+    }
+}
+
+/// payload 的原因不能说明程序结束了（kept 终端会换上新 shell 继续在）：照旧 `hc get` 一次再定。
+#[test]
+fn stream_close_payload_with_another_reason_still_asks_hc_get() {
+    for (state, code) in [("live", 1000_u16), ("finished", 4000)] {
+        let mut sb = sandbox();
+        sb.set_env("FAKE_HC_SCREEN", "$ lost\r\n");
+        sb.set_env("FAKE_HC_CLOSE", "1");
+        sb.set_env(
+            "FAKE_HC_CLOSE_PAYLOAD",
+            r#"{"exit_code":null,"finished_ms":1,"reason":"holder_lost","signal":null}"#,
+        );
+        sb.set_env(
+            "FAKE_HC_GET_REPLY",
+            format!(r#"{{"address":"t1","state":"{state}","exit_code":null}}"#),
+        );
+        let serve = Serve::start(&sb);
+        let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+        let (opcode, _) = ws.read_frame();
+        assert_eq!(opcode, 0x1);
+        let (opcode, _) = ws.read_frame();
+        assert_eq!(opcode, 0x2);
+        let (got, _) = ws.read_close_frame();
+        assert_eq!(got, code, "{state}");
+        assert_eq!(
+            calls_besides_connect(&sb),
+            [["get", "t1", "--json"]],
+            "{state}"
+        );
+    }
+}
+
+/// hello 的回复说明这个 hc 太旧（没有 attach 要用的方法和特性）：握手就回 502，说清是哪个版本缺了
+/// 什么、该怎么办，而不是到读帧那一步才出错（herdr 对照 S4）。
+#[test]
+fn stream_refuses_an_hc_whose_hello_lacks_attach() {
+    let mut sb = sandbox();
+    sb.set_env(
+        "FAKE_HC_HELLO_REPLY",
+        r#"{"generation":1,"version":"0.1.5","methods":["hello","terminal.run"],"features":["framed"]}"#,
+    );
+    let serve = Serve::start(&sb);
+    let res = upgrade_request(&serve, "/api/terminals/t1/ws?cols=80&rows=24");
+    res.assert_rejected(502);
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "error": "hc 0.1.5 is too old for crew: its hc connect lacks method terminal.attach, feature attach",
+            "hint": "update hc so that it matches herdr-core (hc update), then retry",
+        })
+    );
+}
+
+/// `hc connect` 一起来就失败、把 JSON 错误打在 stderr（真实 hc 的写法，例如 Windows 上 core 的管道没
+/// 权限）：握手 502 带的是 hc 的 message 和 hint，不是「hc connect closed before the hello reply」
+/// （herdr 对照 S5）。
+#[test]
+fn stream_shows_the_error_hc_connect_printed_on_stderr() {
+    let mut sb = sandbox();
+    sb.set_env(
+        "FAKE_HC_JSON_ERROR",
+        r#"{"hint":"stop it with hc server stop in an elevated terminal","kind":"unavailable","message":"the core pipe cannot be accessed"}"#,
+    );
+    sb.set_env("FAKE_HC_EXIT_ON", "connect");
+    let serve = Serve::start(&sb);
+    let res = upgrade_request(&serve, "/api/terminals/t1/ws?cols=80&rows=24");
+    res.assert_rejected(502);
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "error": "hc connect failed: the core pipe cannot be accessed",
+            "hint": "stop it with hc server stop in an elevated terminal",
+        })
+    );
+}
