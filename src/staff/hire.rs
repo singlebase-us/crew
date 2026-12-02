@@ -214,11 +214,9 @@ fn absolute_project(project: &str) -> Result<String> {
 }
 
 fn render_profile_md(profile: &Profile) -> String {
-    PROFILE_TEMPLATE
-        .replace("{agent}", profile.agent.name())
-        .replace("{name}", &profile.name)
-        // 标题最后替换：它是唯一可以包含任意文本的字段，避免其中的占位符被再次展开。
-        .replace("{title}", &profile.title)
+    // 模板里只剩 `{name}`：头衔、agent 等结构化字段由上岗提示从 profile.toml 现算（DESIGN 第 30 条），
+    // 写进档案就多一份会漂移的副本。
+    PROFILE_TEMPLATE.replace("{name}", &profile.name)
 }
 
 #[cfg(test)]
@@ -253,8 +251,10 @@ mod tests {
         let name = StaffName::parse(&hired.profile.name).unwrap();
         let md = std::fs::read_to_string(home.staff(&name).profile_md()).unwrap();
         assert!(md.starts_with("# fe-dev\n"), "{md}");
-        assert!(md.contains("前端"));
-        assert!(!md.contains("{name}"));
+        // 结构化字段不进档案（DESIGN 第 30 条）：头衔与 agent 只在 profile.toml 里。
+        assert!(!md.contains("\n- 头衔："), "{md}");
+        assert!(!md.contains("使用的 agent："), "{md}");
+        assert!(!md.contains("{name}"), "{md}");
     }
 
     #[test]
@@ -295,14 +295,19 @@ mod tests {
     }
 
     #[test]
-    fn title_placeholders_are_not_expanded_twice() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = CrewHome::at(tmp.path()).unwrap();
-        let mut spec = spec("fe-dev");
-        spec.title = "负责 {agent} 与 {name}".to_owned();
-        let hired = hire(&home, spec).unwrap();
-        let name = StaffName::parse(&hired.profile.name).unwrap();
-        let md = std::fs::read_to_string(home.staff(&name).profile_md()).unwrap();
-        assert!(md.contains("负责 {agent} 与 {name}"), "{md}");
+    fn the_template_has_no_structured_fields() {
+        // 模板自己也不许带结构化字段（改模板时最容易漏）：只认 `{name}` 一个占位符。
+        for field in ["{agent}", "{title}", "{model}", "{effort}"] {
+            assert!(!PROFILE_TEMPLATE.contains(field), "{field} in the template");
+        }
+        let profile = Profile::parse(
+            "name = \"fe-dev\"\ntitle = \"前端\"\nagent = \"pi\"\nscope = \"global\"\n",
+        )
+        .unwrap();
+        let md = render_profile_md(&profile);
+        assert!(
+            !md.contains("\n- 头衔：") && !md.contains("使用的 agent："),
+            "{md}"
+        );
     }
 }

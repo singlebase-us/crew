@@ -159,10 +159,17 @@ export interface Doc {
   version: string;
 }
 
-/** `PUT /api/staff/<name>/docs/profile`。 */
+/** `PUT /api/staff/<name>/docs/profile` 的一条保存提示：档案里重复了 profile.toml 的字段（DESIGN 第 30 条）。 */
+export interface DocWarning {
+  line: number;
+  message: string;
+}
+
+/** `PUT /api/staff/<name>/docs/profile`。`warnings` 只是提示，保存已经落盘。 */
 export interface SavedDoc {
   version: string;
   chars: number;
+  warnings: DocWarning[];
 }
 
 // ---- lint（§4.6）----

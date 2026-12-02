@@ -20,7 +20,9 @@ fn creates_three_files_and_lint_ok() {
 
     let md = std::fs::read_to_string(dir.join("PROFILE.md")).unwrap();
     assert!(md.starts_with("# fe-dev\n"), "{md}");
-    assert!(md.contains("前端"), "{md}");
+    // 头衔、agent 等结构化字段不写进档案（DESIGN 第 30 条），只写职责与工作方式。
+    assert!(!md.contains("\n- 头衔："), "{md}");
+    assert!(!md.contains("使用的 agent："), "{md}");
     assert!(!md.contains("{name}"), "{md}");
     assert!(!md.contains("{title}"), "{md}");
     assert!(!md.contains("{agent}"), "{md}");

@@ -82,6 +82,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Only http / https links can be opened": "只能打开 http / https 链接",
   "{href} (Ctrl/⌘+click to open)": "{href}（Ctrl/⌘+点击打开）",
   "Nothing to save": "没有需要保存的修改",
+  "PROFILE.md repeats profile.toml on lines {lines}; keep those fields in profile.toml only":
+    "PROFILE.md 第 {lines} 行重复了 profile.toml 的字段；这些字段只写在 profile.toml 里",
   "Overwrite with my version": "用我的版本覆盖",
   "PROFILE.md editor": "PROFILE.md 编辑区",
   "No PROFILE.md yet. Type here; saving creates it.": "还没有 PROFILE.md，直接输入，保存后创建。",

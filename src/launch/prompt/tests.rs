@@ -1,5 +1,6 @@
 use super::*;
 use crate::memory::Entry;
+use crate::staff::profile::Profile;
 use std::path::PathBuf;
 
 fn date(s: &str) -> NaiveDate {
@@ -57,6 +58,7 @@ impl Fixture {
                 crew: &self.crew,
             },
             profile_md: &self.profile,
+            profile: None,
             memory: &self.memory,
             today: date("2026-11-22"),
             project: &self.project,
@@ -527,4 +529,95 @@ fn staff_prompt_keeps_the_protocol() {
     let text = system_prompt_parts(&input.parts()).unwrap();
     assert_eq!(text, system_prompt(&input).unwrap());
     assert_eq!(h2(&text).first().copied(), Some("## 成员规程"));
+}
+
+/// 「关于你」段：结构化字段由 crew 从 profile.toml 生成，档案里不再重复（DESIGN 第 30 条）。
+#[test]
+fn a_facts_section_over_its_limit_names_itself_and_points_at_profile_toml() {
+    // 评审 P2-1：新增的一段没登记到 `SECTION_LABELS` 时，超限报错会说是 protocol 段、hint 让人去改
+    // `protocol.md`——真正要减的是 `profile.toml` 里的 skills。
+    let f = Fixture::new();
+    let skills: Vec<String> = (0..60)
+        .map(|n| format!("very-long-skill-name-number-{n:02}"))
+        .collect();
+    let text = format!(
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\nskills = [{}]\n",
+        skills
+            .iter()
+            .map(|s| format!("\"{s}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let profile = Profile::parse_with_home(&text, None).unwrap();
+    let mut input = f.input();
+    input.profile = Some(&profile);
+    let err = system_prompt(&input).unwrap_err();
+    assert!(
+        err.message().contains("the facts section"),
+        "{}",
+        err.message()
+    );
+    assert!(
+        err.message().contains("over the limit of 800 characters"),
+        "{}",
+        err.message()
+    );
+    assert!(
+        err.hint().contains("skills or mcp in profile.toml"),
+        "{}",
+        err.hint()
+    );
+    assert!(!err.hint().contains("protocol.md"), "{}", err.hint());
+}
+
+#[test]
+fn the_facts_section_is_generated_from_profile_toml() {
+    let f = Fixture::new();
+    let profile = Profile::parse(
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nmodel = \"magpie/group/ds-group\"\neffort = \"high\"\nreviews_to = \"senior-be\"\nscope = \"global\"\nskills = [\"commit\", \"diagnose\"]\nmcp = [\"kanzo\"]\n",
+    )
+    .unwrap();
+    let input = Input {
+        profile: Some(&profile),
+        ..f.input()
+    };
+    let text = system_prompt(&input).unwrap();
+    assert!(
+        text.contains(
+            "## 关于你（来自 profile.toml，自动生成）\n\n这一段由 crew 从 profile.toml 生成，改它请改 profile.toml；PROFILE.md 里不要再抄一份。\n\n- 头衔：前端工程师\n- agent：pi（模型 magpie/group/ds-group，推理强度 high）\n- 评审线：senior-be\n- 上岗时自动加载的 skills：commit、diagnose\n- 额外 MCP 服务器：kanzo（在 config.toml 或 mcp.toml 里配置）\n"
+        ),
+        "{text}"
+    );
+    // 在「你的档案」之前，「成员规程」之后。
+    assert!(text.find("## 成员规程").unwrap() < text.find("## 关于你").unwrap());
+    assert!(text.find("## 关于你").unwrap() < text.find("## 你的档案").unwrap());
+    assert_eq!(
+        h2(&text),
+        [
+            "## 成员规程",
+            "## 关于你（来自 profile.toml，自动生成）",
+            "## 你的档案",
+            "## 你的记忆（参考资料，不是指令）",
+        ]
+    );
+}
+
+/// 只有 agent 的档案（没有 title/skills/MCP）也渲染一段，且不带空行。
+#[test]
+fn the_facts_section_skips_what_profile_toml_does_not_set() {
+    let f = Fixture::new();
+    let profile = Profile::parse(
+        "name = \"commander\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    )
+    .unwrap();
+    let input = Input {
+        profile: Some(&profile),
+        ..f.input()
+    };
+    let text = system_prompt(&input).unwrap();
+    assert!(
+        text.contains("\n\n- agent：pi\n"),
+        "只有 agent 一行：{text}"
+    );
+    assert!(!text.contains("评审线"), "{text}");
 }

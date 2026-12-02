@@ -16,6 +16,7 @@ import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { diffLines, foldContext, type DiffRow } from "./diff";
+import { driftLines } from "./driftNotice";
 import { useDirty } from "./useDirty";
 import { FailureText } from "./Failure";
 import { registerDocSaver } from "./docSave";
@@ -158,7 +159,16 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
       const ifMatch = versionRef.current === "" ? current.version : versionRef.current;
       const reply = await api.docs.saveProfile(staff, body, ifMatch);
       applySaved(reply.etag ?? reply.data.version, body);
-      toast({ text: t(text.savedKey) });
+      const lines = driftLines(reply.data.warnings);
+      // 有重复字段时用这条提示顶掉「已保存」：两边都说，用户只来得及看一条。
+      toast({
+        text:
+          lines === null
+            ? t(text.savedKey)
+            : t("PROFILE.md repeats profile.toml on lines {lines}; keep those fields in profile.toml only", {
+                lines,
+              }),
+      });
       onChanged();
     } catch (err) {
       if (err instanceof HttpError && err.conflict) {

@@ -813,6 +813,7 @@ impl Sources {
                 crew: vars.crew,
             },
             profile_md: &self.profile_md,
+            profile: Some(&self.profile),
             memory: &self.memory,
             today: self.today,
             project: self.project.as_ref(),

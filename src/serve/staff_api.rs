@@ -126,9 +126,16 @@ impl Server {
                 let expected = require_if_match(req)?;
                 let body: TextBody = parse_body(req.body)?;
                 let etag = manage::save_profile_md(home, &name, &body.text, &expected)?;
+                // 存下来的档案里又抄了 profile.toml 的字段（DESIGN 第 30 条）：只提示，不拒绝。
+                let warnings: Vec<_> = crate::staff::profile_md::drift(&entry.profile, &body.text)
+                    .into_iter()
+                    .map(|drift| json!({ "line": drift.line, "message": drift.message }))
+                    .collect();
                 Ok(
-                    Reply::json(&json!({ "version": etag, "chars": body.text.chars().count() }))?
-                        .etag(&etag),
+                    Reply::json(
+                        &json!({ "version": etag, "chars": body.text.chars().count(), "warnings": warnings }),
+                    )?
+                    .etag(&etag),
                 )
             }
             (

@@ -137,6 +137,51 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     ),
     (
         "src/launch/prompt.rs",
+        "## 关于你*",
+        "系统提示的「关于你」段标题：结构化字段由 crew 从 profile.toml 现算（DESIGN 第 30 条）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "关于你",
+        "同上，段名（sections 顺序与标题表用）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "这一段由 crew 从 profile.toml 生成*",
+        "「关于你」段首句：告诉 agent 改配置而不是改档案",
+    ),
+    ("src/launch/prompt.rs", "- 头衔：*", "「关于你」段的字段行"),
+    ("src/launch/prompt.rs", "- agent：*", "「关于你」段的字段行"),
+    (
+        "src/launch/prompt.rs",
+        "- 评审线：*",
+        "「关于你」段的字段行（Commander 没有）",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "- 上岗时自动加载的 skills：*",
+        "「关于你」段的字段行",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "- 额外 MCP 服务器：*",
+        "「关于你」段的字段行",
+    ),
+    (
+        "src/launch/prompt.rs",
+        "（模型 *",
+        "「关于你」段里模型与推理强度的括号",
+    ),
+    ("src/launch/prompt.rs", "，推理强度 *", "同上"),
+    ("src/launch/prompt.rs", "（推理强度 *", "同上（没有模型时）"),
+    ("src/launch/prompt.rs", "）", "同上，右括号"),
+    (
+        "src/launch/prompt.rs",
+        "、",
+        "「关于你」段列表分隔符（skills、MCP）",
+    ),
+    (
+        "src/launch/prompt.rs",
         "## 成员规程",
         "系统提示的段标题（规程按标题分段）",
     ),
