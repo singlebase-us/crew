@@ -28,7 +28,7 @@ use invoke::{
 };
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
-pub use stream::{Attached, Display, Payload, TermReader, TermSize, TermWriter};
+pub use stream::{Attached, Display, Ended, Payload, TermReader, TermSize, TermWriter};
 
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName};

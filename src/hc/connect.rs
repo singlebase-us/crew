@@ -136,6 +136,18 @@ pub(super) fn connect_within(
             ));
         }
         Err(Failure::Closed(method)) => {
+            // hc 在 stderr 打了 JSON 错误（core 起不来、管道没权限…）：用它的 message 和 hint（herdr 对照 S5）。
+            if let Some(hc) = super::invoke::hc_error("", &stderr) {
+                return Err(Error::external(
+                    format!(
+                        "hc connect failed before replying to {method}: {}",
+                        truncate(hc.message.as_deref().unwrap_or("no message"), 300)
+                    ),
+                    hc.hint.unwrap_or_else(|| {
+                        "check that hc core is running (hc ls) and look at its log; crew does not start the staff member when this fails".to_owned()
+                    }),
+                ));
+            }
             let code = match &status {
                 Ok(status) => status
                     .code()

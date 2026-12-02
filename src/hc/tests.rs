@@ -1172,3 +1172,73 @@ fn connect_run_refuses_an_hc_without_terminal_run() {
         "{tokens:?}"
     );
 }
+
+/// `hc connect` 在握手前就退出、stderr 只有普通文字：原来的 message 后面接上 stderr 的最后一行
+/// （herdr 对照 S5）。原来那句（写失败或读到 EOF）看时机。
+#[test]
+fn attach_failure_carries_the_last_stderr_line() {
+    let err = super::stream::attach_with(
+        &fake_hc(),
+        "t1",
+        TermSize::new(80, 24).unwrap(),
+        0,
+        None,
+        &[("FAKE_HC_EXIT", "4"), ("FAKE_HC_EXIT_ON", "connect")],
+    )
+    .err()
+    .expect("hc connect 起不来时 attach 失败");
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    // 前半句看时机：hc connect 先退出时写 hello 失败（broken pipe），晚一点退出时是读到 EOF。
+    assert!(
+        err.message().ends_with(": fake-hc: forced exit 4"),
+        "{}",
+        err.message()
+    );
+}
+
+/// 原生 Windows 派活的 `hc connect`：stderr 上的 JSON 错误换成 hc 的 message 和 hint。
+#[test]
+fn connect_run_failure_uses_the_json_error_on_stderr() {
+    let err = connect_with(
+        &fake_hc(),
+        &connect_spec(),
+        &[
+            (
+                "FAKE_HC_JSON_ERROR",
+                r#"{"hint":"stop it with hc server stop in an elevated terminal","kind":"unavailable","message":"the core pipe cannot be accessed"}"#,
+            ),
+            ("FAKE_HC_EXIT_ON", "connect"),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err.message(), err.hint()),
+        (
+            "hc connect failed before replying to hello: the core pipe cannot be accessed",
+            "stop it with hc server stop in an elevated terminal"
+        )
+    );
+}
+
+/// 原生 Windows 派活：stderr 上 hc JSON 错误的 message 很长时截到 300 字（架构评审 R2）。
+#[test]
+fn connect_run_failure_truncates_a_long_json_error() {
+    let long = "y".repeat(1000);
+    let error = format!(r#"{{"hint":"h","kind":"unavailable","message":"{long}"}}"#);
+    let err = connect_with(
+        &fake_hc(),
+        &connect_spec(),
+        &[
+            ("FAKE_HC_JSON_ERROR", error.as_str()),
+            ("FAKE_HC_EXIT_ON", "connect"),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.message(),
+        format!(
+            "hc connect failed before replying to hello: {}…",
+            "y".repeat(300)
+        )
+    );
+}

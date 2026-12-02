@@ -91,6 +91,14 @@ fn main() {
         log(record);
         std::process::exit(code.trim().parse().expect("FAKE_HC_EXIT 是整数"));
     }
+    if let Some(error) = non_empty("FAKE_HC_JSON_ERROR")
+        && args.first().map(String::as_str) == Some("connect")
+        && non_empty("FAKE_HC_EXIT_ON").is_some_and(|sub| sub == "connect")
+    {
+        // `hc connect` 起不来（core 没权限、起不来）：真实 hc 在 stderr 打 JSON 错误后退出。
+        log(record);
+        json_error(&error.to_string_lossy());
+    }
     if args.first().map(String::as_str) == Some("connect") {
         connect(&mut record);
         log(record);
@@ -355,7 +363,12 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 }
                 // 终端结束：真实 hc 在通道上发 CLOSE 帧（PLAN §4.26 V2-be）。
                 if non_empty("FAKE_HC_CLOSE").is_some() {
-                    write_frame(out, CHANNEL, KIND_CLOSE, b"");
+                    // FAKE_HC_CLOSE_PAYLOAD：CLOSE 帧的 payload（真实 hc 是 `{"exit_code","finished_ms",
+                    // "reason","signal"}`）；不设时是空的（读不出来，crew 退回 `hc get`）。
+                    let payload = non_empty("FAKE_HC_CLOSE_PAYLOAD")
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    write_frame(out, CHANNEL, KIND_CLOSE, payload.as_bytes());
                     let _ = out.flush();
                 }
                 // 只死掉 `hc connect`、不发 CLOSE 帧：用来区分「终端结束」与「连接断了」。

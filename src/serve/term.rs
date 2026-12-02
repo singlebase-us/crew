@@ -584,7 +584,13 @@ fn pump(
     watchdog.finish();
     // 先放掉 hc 再告诉浏览器：浏览器收到关闭帧就会重连，这时旧连接已经不占终端尺寸了。
     let (code, reason) = match end {
-        End::Closed => match lookup(address) {
+        // CLOSE 的 payload 已经说明程序结束了：直接用它的退出码，不再 `hc get`（herdr 对照 S3）；
+        // 读不出 payload、或原因可能还会接着跑（kept 终端被换上新 shell）时照旧去问。
+        End::Closed(ended) => match ended
+            .as_ref()
+            .and_then(hc::Ended::finished_exit_code)
+            .or_else(|| lookup(address))
+        {
             Some(exit_code) => (CLOSE_FINISHED, exit_reason(exit_code)),
             None => (CLOSE_NORMAL, String::new()),
         },
@@ -601,17 +607,17 @@ fn pump(
 /// hc 读线程交给主循环的东西。
 enum FromHc {
     Data(Vec<u8>),
-    /// hc 在通道上发了 CLOSE 帧：终端那边结束了对这个 viewer 的 attach。
-    Closed,
+    /// hc 在通道上发了 CLOSE 帧：终端那边结束了对这个 viewer 的 attach（带 payload）。
+    Closed(Option<hc::Ended>),
     /// `hc connect` 自己退出（EOF），或读坏了。
     Eof,
 }
 
 /// 通道为什么结束。只有 hc 主动关通道才需要问终端状态（PLAN §4.26 V2-be）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum End {
-    /// hc 发了 CLOSE 帧。
-    Closed,
+    /// hc 发了 CLOSE 帧（带 payload）。
+    Closed(Option<hc::Ended>),
     /// 客户端走了、写不进去、`hc connect` 自己死了。
     Other,
 }
@@ -635,14 +641,14 @@ fn pump_frames(
         loop {
             let next = match reader.next_payload() {
                 Ok(hc::Payload::Data(payload)) => FromHc::Data(payload),
-                Ok(hc::Payload::Closed) => FromHc::Closed,
+                Ok(hc::Payload::Closed(ended)) => FromHc::Closed(ended),
                 Ok(hc::Payload::Eof) => FromHc::Eof,
                 Err(e) => {
                     eprintln!("crew: {e}");
                     FromHc::Eof
                 }
             };
-            let closed = matches!(next, FromHc::Closed | FromHc::Eof);
+            let closed = matches!(next, FromHc::Closed(_) | FromHc::Eof);
             if tx.send(next).is_err() || closed {
                 return;
             }
@@ -663,7 +669,7 @@ fn pump_frames(
                     break End::Other;
                 }
             }
-            Ok(FromHc::Closed) => break End::Closed,
+            Ok(FromHc::Closed(ended)) => break End::Closed(ended),
             Ok(FromHc::Eof) | Err(RecvTimeoutError::Disconnected) => break End::Other,
             Err(RecvTimeoutError::Timeout) => {}
         }
