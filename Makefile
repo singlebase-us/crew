@@ -2,6 +2,33 @@
 # make install 会覆盖本机已装的 crew（~/.cargo/bin/crew 与 Windows 上的安装），只在用户要装时跑。
 
 CARGO ?= cargo
+
+# 所有 worktree 共用一个编译缓存（AGENTS.md「构建」）：各开私有 target 曾把 WSL 所在的 C: 写满（2026-12-02）。
+# 环境里已经设了 CARGO_TARGET_DIR 就用它。共用时的正确性由 .cargo/config.toml 保证（换 worktree 就重编本仓库的
+# crate），检查是 scripts/shared-target-check.sh。
+export CARGO_TARGET_DIR ?= $(HOME)/.cache/cargo-target/crew-rs
+
+# 重型目标开始前的磁盘护栏（scripts/disk-guard.sh）：/、target 所在的盘、WSL 下的 C: 任一低于它就失败。
+MIN_FREE_GB ?= 20
+GUARD = @bash scripts/disk-guard.sh $(MIN_FREE_GB) "$(CARGO_TARGET_DIR)"
+
+# 每条 cargo 命令都拿同一把锁，「编」和「用」放在同一次加锁里：target/debug/crew、假程序、测试二进制是各 worktree
+# 共用的同一个文件，别的 worktree 在你编完、还没用完时重编，就会把它换成别的分支的（2026-12-02 实测两次）。
+# cargo 自己本来就让各次构建排队，这把锁多管的只是「编完到用完」这一段。直接敲 cargo 不拿锁，所以开发中一律用 make。
+LOCK = mkdir -p "$(CARGO_TARGET_DIR)" && flock -w 3600 "$(CARGO_TARGET_DIR)/.crew-build.lock"
+
+# 本 worktree 编出的 crew 与假程序，编完在锁内复制到这里（target 之外、按 worktree 分开，别的 worktree 重编也不会换掉）。
+# make serve / dev-install 与 verify-crew 默认用这里的；scripts/lib/target-dir.sh 的 worktree_bin_dir 算出同一个路径。
+WORKTREE_KEY := $(shell printf '%s' "$(CURDIR)" | cksum | cut -d' ' -f1)
+BIN_DIR := $(CARGO_TARGET_DIR)/by-worktree/$(notdir $(CURDIR))-$(WORKTREE_KEY)
+COPY_CREW = mkdir -p "$(BIN_DIR)" && cp "$(CARGO_TARGET_DIR)/debug/crew" "$(BIN_DIR)/.crew.tmp" && mv -f "$(BIN_DIR)/.crew.tmp" "$(BIN_DIR)/crew"
+COPY_EXAMPLES = mkdir -p "$(BIN_DIR)/examples" && for f in fake-hc fake-agent fake-opener; do \
+  cp "$(CARGO_TARGET_DIR)/debug/examples/$$f" "$(BIN_DIR)/examples/.$$f.tmp" && mv -f "$(BIN_DIR)/examples/.$$f.tmp" "$(BIN_DIR)/examples/$$f" || exit 1; done
+
+# 前端产物按需构建：web/dist 比任何前端源码新就不重跑 pnpm（重跑会刷新 dist 的 mtime，进而重编整个 crew）。
+WEB_SOURCES := $(shell find web/src desktop/ui/src -type f 2>/dev/null) $(wildcard web/index.html desktop/ui/index.html \
+  vite.config.ts web/vite.config.ts desktop/ui/vite.config.ts package.json pnpm-lock.yaml tsconfig.json)
+WEB_STAMP := web/dist/.built
 WIN_TARGET := x86_64-pc-windows-gnu
 WIN_LINKER := x86_64-w64-mingw32-gcc
 
@@ -27,7 +54,8 @@ endif
 .PHONY: help build release examples fmt fmt-check clippy test check \
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
         desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test \
-        i18n-release-check clean install install-linux install-windows
+        i18n-release-check clean install install-linux install-windows \
+        cli dev-install test-file test-lib check-web disk-guard clean-cache gc-worktrees shared-target-check
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -51,6 +79,13 @@ help: ## 列出所有目标
 web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需要 Node ≥ 22.12 + pnpm 10）
 	pnpm install --frozen-lockfile
 	pnpm build
+	@touch $(WEB_STAMP)
+
+# 只在前端源码比 dist 新时才重建（其余目标都用它）；要无条件重建就 make web。
+$(WEB_STAMP): $(WEB_SOURCES)
+	pnpm install --frozen-lockfile
+	pnpm build
+	@touch $@
 
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
@@ -59,14 +94,14 @@ web-test: ## 前端与 pi 扩展的纯函数单元测试、i18n 棘轮（node --
 	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts' 'pi-extension/src/**/*.test.ts'
 	node --experimental-strip-types scripts/i18n.mjs check
 
-build: web ## 调试构建主程序 crew（PLATFORM=host|linux|windows，默认 host）
-	$(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
+build: disk-guard $(WEB_STAMP) ## 调试构建 workspace 的默认成员（PLATFORM=host|linux|windows，默认 host）；只要 crew 用 make cli
+	$(LOCK) env $(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
 
-release: web ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
-	$(PLATFORM_ENV) $(CARGO) build --release $(PLATFORM_TARGET)
+release: disk-guard $(WEB_STAMP) ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
+	$(LOCK) env $(PLATFORM_ENV) $(CARGO) build --release $(PLATFORM_TARGET)
 
-examples: ## 构建假 hc、假 agent（集成测试依赖它们）
-	$(CARGO) build --examples
+examples: ## 构建假 hc、假 agent（集成测试依赖它们），并复制到本 worktree 的 BIN_DIR/examples
+	$(LOCK) sh -c '$(CARGO) build --examples && $(COPY_EXAMPLES)'
 
 fmt: ## 格式化
 	$(CARGO) fmt
@@ -74,49 +109,51 @@ fmt: ## 格式化
 fmt-check: ## 检查格式
 	$(CARGO) fmt --check
 
-clippy: web ## 静态检查（警告即失败）
-	$(CARGO) clippy --all-targets -- -D warnings
+clippy: disk-guard $(WEB_STAMP) ## 静态检查（警告即失败）
+	$(LOCK) $(CARGO) clippy --all-targets -- -D warnings
 
 # 先构建 examples：单跑集成测试时假程序缺失会 panic，改过的假程序也可能还是旧的。
-test: web examples ## 全部测试
-	$(CARGO) test
+test: disk-guard $(WEB_STAMP) ## 全部测试（先编假程序，编与跑在同一次加锁里）
+	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test'
 
-check: web fmt-check clippy test web-check web-test ## 提交前必须通过的检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条）
+check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test shared-target-check ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
-check-all: check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
+check-all: disk-guard check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
 
 # 对外文档只有 README 有英文译本（DESIGN 第 21 条）：过期不阻塞提交，只卡发布。流程见 docs/i18n/README.md。
 i18n-release-check: ## 发布前必过：README.md 的英文译本不得落后于 README.zh-CN.md
 	node scripts/i18n.mjs release-check
 
-win-clippy: web ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
-	$(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings
+win-clippy: disk-guard $(WEB_STAMP) ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
+	$(LOCK) $(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings
 
 win-test: ## 在原生 Windows 上跑全部测试（耗时长）
-	bash scripts/win-test.sh
+	$(GUARD)
+	$(LOCK) bash scripts/win-test.sh
 
 win-e2e: ## 原生 Windows 上真实 hc + 假 agent 联调
-	bash scripts/win-e2e.sh
+	$(GUARD)
+	$(LOCK) bash scripts/win-e2e.sh
 
 e2e: examples ## Linux 上真实 hc + 假 agent 联调
-	bash scripts/e2e-run.sh
+	$(LOCK) bash scripts/e2e-run.sh
 
 # 用临时 CREW_HOME，不碰真实的 ~/.crew。
-serve: build ## 用临时 CREW_HOME 起本地网页（cargo run，跟随 cargo 的 target 目录）
-	CREW_HOME=$$(mktemp -d) $(CARGO) run -q --bin crew -- serve
+serve: cli ## 用临时 CREW_HOME 起本地网页（用 make cli 复制到 BIN_DIR 的那份，不拿锁、不随别的 worktree 重编而变）
+	CREW_HOME=$$(mktemp -d) "$(BIN_DIR)/crew" serve
 
-desktop-check: web ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
+desktop-check: disk-guard $(WEB_STAMP) ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
 	$(CARGO) fmt --check -p crew-desktop
-	$(CARGO) clippy -p crew-desktop --all-targets -- -D warnings
-	$(CARGO) test -p crew-desktop
+	$(LOCK) $(CARGO) clippy -p crew-desktop --all-targets -- -D warnings
+	$(LOCK) $(CARGO) test -p crew-desktop
 
-desktop-win: web ## 交叉编译 Windows 版桌面外壳（MODE=debug|release，默认 debug）
-	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
+desktop-win: disk-guard $(WEB_STAMP) ## 交叉编译 Windows 版桌面外壳（MODE=debug|release，默认 debug）
+	$(LOCK) env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) build -p crew-desktop $(MODE_FLAG) --target $(WIN_TARGET)
 
-desktop-win-clippy: web ## 交叉检查 Windows 版桌面外壳
-	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
+desktop-win-clippy: disk-guard $(WEB_STAMP) ## 交叉检查 Windows 版桌面外壳
+	$(LOCK) env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) clippy -p crew-desktop --target $(WIN_TARGET) --all-targets -- -D warnings
 
 # 用 verify-crew skill 起隔离环境（临时 HOME/CREW_HOME、假 hc/agent、crew serve、基线员工），并跑 doctor。
@@ -127,13 +164,13 @@ verify-stop: ## 停掉 make verify 起的环境，保留证据（RUN 同上）
 	$(VERIFY) stop --run-dir "$(RUN)"
 
 # 交叉编译 release 的 crew.exe、crew-desktop.exe，用 makensis 打包；没有 makensis 时下载到 cargo 的 target 目录下的 tools/nsis（不需要 sudo）。
-desktop-installer: web ## 构建 Windows 安装包 <cargo 的 target 目录>/installer/crew-<版本>-x64-setup.exe
-	@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/desktop-installer.sh
+desktop-installer: disk-guard $(WEB_STAMP) ## 构建 Windows 安装包 <cargo 的 target 目录>/installer/crew-<版本>-x64-setup.exe
+	@$(LOCK) env CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/desktop-installer.sh
 
 # 装到本机。Windows 那边只能在 WSL 里装，有 crew 在运行时拒绝（scripts/install-windows.sh）。
 # 安装路径按 cargo install 的规则算（CARGO_INSTALL_ROOT → CARGO_HOME → ~/.cargo）。
 define INSTALL_LINUX
-$(CARGO) install --path . --locked --force
+$(LOCK) $(CARGO) install --path . --locked --force
 @bin="$${CARGO_INSTALL_ROOT:-$${CARGO_HOME:-$$HOME/.cargo}}/bin/crew"; \
   if [ ! -x "$$bin" ]; then \
     printf 'crew: %s\nhint: %s\n' "cargo install succeeded but $$bin is not there" \
@@ -144,23 +181,59 @@ $(CARGO) install --path . --locked --force
 endef
 
 define INSTALL_WINDOWS
-@CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/install-windows.sh
+@$(LOCK) env CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/install-windows.sh
 endef
 
-install-linux: web ## 装到本机 Linux（cargo install --path . --locked --force），打印安装路径与 crew --version
+install-linux: disk-guard $(WEB_STAMP) ## 装到本机 Linux（release，cargo install --path . --locked --force），打印安装路径与 crew --version；开发中用 make dev-install
 	$(INSTALL_LINUX)
 
-install-windows: web ## 在 WSL 里构建安装包并静默装到本机 Windows，装完校验 sha256（有 crew 在运行时拒绝）
+install-windows: disk-guard $(WEB_STAMP) ## 在 WSL 里构建安装包并静默装到本机 Windows，装完校验 sha256（有 crew 在运行时拒绝）；只编 Windows 产物
 	$(INSTALL_WINDOWS)
 
 # 先 --check：不在 WSL 或 Windows 上有 crew 在运行时，在构建和动 Linux 这边之前就失败，不装一半。
 # web 不写成依赖：依赖先于 recipe 执行，那样 --check 就排到前端构建后面去了。
 install: ## 两边都装：本机 Linux + 本机 Windows（只能在 WSL 里；纯 Linux 用 make install-linux）
+	$(GUARD)
 	@bash scripts/install-windows.sh --check
-	@$(MAKE) --no-print-directory web
+	@$(MAKE) --no-print-directory $(WEB_STAMP)
 	$(INSTALL_LINUX)
 	$(INSTALL_WINDOWS)
 
+# ---- 开发期按需目标：只编用到的东西。交付前再跑 make check（改了 Windows / 桌面相关的再加 check-all）。----
+
+cli: disk-guard $(WEB_STAMP) ## 只编 Linux 的 crew 主程序（调试构建），在锁内复制到本 worktree 的 BIN_DIR；打印那份的路径
+	$(LOCK) sh -c '$(CARGO) build --bin crew && $(COPY_CREW)'
+	@echo "$(BIN_DIR)/crew"
+
+dev-install: cli ## 把 make cli 编出的调试版 crew 原子地装到 ~/.cargo/bin（不另编 release）；打印 crew --version
+	@bin="$${CARGO_INSTALL_ROOT:-$${CARGO_HOME:-$$HOME/.cargo}}/bin"; mkdir -p "$$bin" && \
+	  cp "$(BIN_DIR)/crew" "$$bin/.crew.new" && mv -f "$$bin/.crew.new" "$$bin/crew" && \
+	  echo "$$bin/crew" && "$$bin/crew" --version
+
+test-file: $(WEB_STAMP) ## 只跑一个集成测试文件：make test-file T=cli_run（先编假程序）
+	@[ -n "$(T)" ] || { echo "crew: missing T=<tests/ 下的文件名，不带 .rs>" >&2; echo "hint: make test-file T=cli_run" >&2; exit 2; }
+	$(GUARD)
+	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test --test $(T)'
+
+test-lib: disk-guard $(WEB_STAMP) ## 只跑库的单元测试，可按名字过滤：make test-lib M=memory::similar
+	$(LOCK) $(CARGO) test --lib $(M)
+
+check-web: ## 只改了前端时的检查：类型检查 + 前端单测 + i18n（不编 Rust）
+	pnpm exec tsc --noEmit
+	@$(MAKE) --no-print-directory web-test
+
+shared-target-check: ## 多个 worktree 共用 CARGO_TARGET_DIR 时，编出来的是本 worktree 的代码（几秒）
+	@bash scripts/shared-target-check.sh
+
+disk-guard: ## 磁盘护栏：/、target 所在的盘、WSL 下的 C: 可用空间都要 ≥ MIN_FREE_GB（默认 20）
+	$(GUARD)
+
+clean-cache: ## 只删 crew-rs 自己的编译缓存（共用 target）；ALL=1 连同各 worktree 遗留的 target/
+	@bash scripts/clean-cache.sh
+
+gc-worktrees: ## 列出分支已合并、工作区干净的 worktree；CONFIRM=1 才删（只删目录，不删分支）
+	@bash scripts/gc-worktrees.sh
+
 clean: ## 清理构建产物（含前端 dist，不含 node_modules）
-	$(CARGO) clean
+	$(LOCK) $(CARGO) clean
 	rm -rf web/dist desktop/ui/dist

@@ -1523,6 +1523,10 @@ make i18n-release-check     # README.md 的英文译本不得过期（docs/i18n/
 
 `i18n-release-check` 只看 `README.md` 第一行记的 `README.zh-CN.md` 哈希：它是安装入口，过期就不发。`docs/` 下只有中文，没有译本（DESIGN 第 21 条）。
 
+### 5.6 开发期构建（2026-12-02）
+
+所有 worktree 共用一个 cargo target（`$HOME/.cache/cargo-target/crew-rs`），开发中只编用到的（`make cli`、`dev-install`、`test-file`、`test-lib`、`check-web`），交付前才跑 `make check` / `check-all`；重型目标前有磁盘护栏（`MIN_FREE_GB`，默认 20）。规则与命令以 AGENTS.md「构建与磁盘」为准。共用 target 的正确性：`.cargo/config.toml` 的 `[env] BUILD_WORKTREE_ROOT`（每个 worktree 一个值）加 `build.rs` / `desktop/build.rs` 的 `rerun-if-env-changed`，由 `scripts/shared-target-check.sh`（`make shared-target-check`，在 `make check` 里）检查；依据与实测在 `crew-rs-work/reports/2026-12-02-architect-build-hygiene.md`。
+
 ## 6. 与旧版 crew 的关系（已删除）
 
 旧版 `crew` 已废弃，本节不再保留。

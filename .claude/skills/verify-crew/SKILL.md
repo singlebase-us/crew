@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.13.4
+version: 1.14.0
 ---
 
 # 验证 crew-rs
@@ -35,7 +35,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 
 ## 硬规则（先读，别跳）
 
-1. **PATH 上的 `crew` 可能不是本仓库的构建**。一律写绝对路径或走 `crew-verify`，它默认用本仓库构建出的 `debug/crew`（在 cargo 的实际输出目录里，即 `cargo metadata` 的 `target_directory`，同时认 `CARGO_TARGET_DIR` 与 `.cargo/config.toml`）。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到那个目录。
+1. **PATH 上的 `crew` 可能不是本仓库的构建**。所有 worktree 共用一个 cargo target（默认 `$HOME/.cache/cargo-target/crew-rs`，AGENTS.md「构建与磁盘」），别的 worktree 随时可能重编、换掉其中的 `debug/crew`，所以 `launch` 不用它：先 `make cli examples`（编完在锁内复制到本 worktree 的 `$CARGO_TARGET_DIR/by-worktree/<名字>-<cksum>/`），再把那份复制到 `<run>/bin/`，整场验证用 `<run>/bin/` 里的副本；`run.env` 的 `CREW_BIN` 指向它，`CREW_BIN_SOURCE` 记来源。`--no-build` 时用的是本 worktree 上一次 `make cli` 的副本。一律写绝对路径或走 `crew-verify`，它默认用本仓库构建出的 `debug/crew`（在 cargo 的实际输出目录里，即 `cargo metadata` 的 `target_directory`，同时认 `CARGO_TARGET_DIR` 与 `.cargo/config.toml`）。判断对不对：`crew-verify path` 打印的 run 目录下的 `run.env` 里 `CREW_BIN` 必须指到那个目录。
 2. **只用临时 `CREW_HOME` 和临时 `HOME`**。`crew-verify launch` 会把两者都建在 run 目录里（`<run>/tmp/home`、`<run>/tmp/crew`），任何命令都通过它启动。绝不 export 真实的 `HOME` 或 `CREW_HOME` 去跑 crew：会污染 `~/.crew` 和 agent 的用户级配置目录（`~/.pi`、`~/.claude`、`~/.codex`）。
 3. **外部程序全部用假的**：`CREW_HC`、`CREW_PI`、`CREW_CLAUDE`、`CREW_CODEX` 指向 cargo 的 target 目录下 `debug/examples/fake-hc` / `fake-agent`。真跑 hc 会连用户的 hc core，真跑 agent 会烧模型额度。
 4. **证据写在仓库外**（DESIGN 第 4、10 条）。默认在 run 目录的 `evidence/`；任务要求交到指定目录时用 `--evidence /home/p3g4s/crew-rs-runs/<任务>/evidence`（脚本拒绝把证据或 run 目录放在仓库里）。
@@ -60,7 +60,7 @@ cd <仓库根>
 `launch` 做这些事（每一步失败都会打印原因和提示，退出码 1=环境/校验、3=构建或外部程序）：
 
 1. 检查 `--run-dir` 与 `--evidence` 都不在仓库里（否则拒绝），建 `tmp/home`、`tmp/crew`、证据目录，权限 700。
-2. `make build examples`（先 `make web` 生成 `web/dist/`，再 `cargo build` + `cargo build --examples`；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/src/` 必须重建**）。`make web` 需要 Node ≥ 22.12（`package.json` 的 `engines`）与 pnpm 10（`packageManager` 锁定），且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
+2. `make cli examples`（前端源码比 `web/dist/` 新时先构建前端，再在共用 target 的锁内编 crew 与假程序、复制到本 worktree 的 `by-worktree/` 目录；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/src/` 必须重建**）。`make web` 需要 Node ≥ 22.12（`package.json` 的 `engines`）与 pnpm 10（`packageManager` 锁定），且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
 3. 用 `env -i` 清空环境，只带白名单变量：临时 `HOME`/`USERPROFILE`、临时 `CREW_HOME`、假 `CREW_HC`/`CREW_PI`/`CREW_CLAUDE`/`CREW_CODEX`、`GIT_CONFIG_GLOBAL=/dev/null`、`TMPDIR=<run>/tmp`。
 4. 种基线：`hire alice`（健康员工）与 `hire bob --reviews-to ghost`（lint 必报错的员工），`--json` 输出存进 `evidence/seed-*.json`。
 5. 起 `crew serve --port 0 --no-open`，等 stdout 首行 `http://127.0.0.1:<port>/?token=<hex>`（10 秒超时）。把 `PORT`/`TOKEN`/`URL`/`SERVE_PID`/`SERVE_START`/`PROJECT`/`MAIN_ROOT`/`RUN_HOME`/`RUN_CREW_HOME` 写进 `<run>/run.env`（600）。
@@ -255,7 +255,7 @@ crew-verify stop
 - **`windows/run.ps1` 必须后台跑**：它用 `Start-Process -RedirectStandardError` 起外壳，从 WSL 调 `powershell.exe` 时这个调用不会返回（外壳开着就一直挂着）。写成 `nohup … -File run.ps1 -Tag n1 &`，等 5～7 秒再截图/点按钮；关窗后那个后台 powershell 自己退出。
 - **`windows/*.ps1` 必须带 UTF-8 BOM**：Windows PowerShell 5.1 没有 BOM 时按系统 ANSI 代码页读脚本，中文注释会把紧跟的一行吞进注释（`install.ps1` 表现为 `no setup in …`，`run.ps1` 表现为静默不动）。改完跑 `scripts/windows/check-ps1-bom.sh`（exit 0 才提交）；手工补 BOM：`printf '\xEF\xBB\xBF' | cat - x.ps1 > x.ps1.b && mv x.ps1.b x.ps1`。不要改成“注释都用英文”绕过。
 - **`windows/ui.ps1` 点「高级」这类折叠标题**：`<summary>` 在 UIA 里也是 Button，但只支持 `ExpandCollapsePattern`，没有 `InvokePattern`。脚本已自动退化（先试 Invoke，再试 Expand/Collapse，输出 `EXPANDED` / `COLLAPSED`），不要再用 `shot.ps1 -ClickX/-ClickY` 补（要抢前台、会移动鼠标，还常常点不中）。
-- **改了 `web/src/` 必须 `make build`**：前端资源由 Vite 构建成 `web/dist/`，再 `include_str!` 进二进制；旧二进制 serve 的是旧页面（`launch` 默认会重建，`--no-build` 不会）。只改前端时可以先 `make web` 再 `make build`。
+- **改了 `web/src/` 必须重新 `make cli`**（`launch` 默认会做）：前端资源由 Vite 构建成 `web/dist/`，再 `include_str!` 进二进制；旧二进制 serve 的是旧页面（`launch` 默认会重建，`--no-build` 不会）。`make cli` 会在前端源码比 `web/dist/` 新时先重建前端；要无条件重建就先 `make web`。
 
 ## Feature Map
 

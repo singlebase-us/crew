@@ -6,7 +6,7 @@
 # - 一个 run 的全部可变状态（HOME、CREW_HOME、serve 进程）都在 RUN_DIR/tmp 下，RUN_DIR 必须在仓库外。
 # - 外部程序只用假货：CREW_HC / CREW_PI / CREW_CLAUDE / CREW_CODEX 指向 cargo 的 target 目录下 debug/examples/。
 # - 不按进程名杀；只杀 run.env 里记录、且 /proc 里仍是同一个进程（starttime 一致）的 PID。
-# - stop 只删 RUN_DIR/tmp 与 run.env/web.env，evidence/ 与日志保留。
+# - stop 只删 RUN_DIR/tmp、RUN_DIR/bin（launch 时复制的二进制）与 run.env/web.env，evidence/ 与日志保留。
 
 set -euo pipefail
 
@@ -135,9 +135,10 @@ case "$cmd" in
     # 默认的 crew 与假程序在 cargo 的实际输出目录里（认 CARGO_TARGET_DIR / .cargo/config.toml）。
     # CREW_BIN 显式给出时照旧用它，EXAMPLES_DIR 从它旁边推。
     if [ -z "${CREW_BIN:-}" ]; then
-      if declare -F cargo_target_dir >/dev/null 2>&1; then
-        DEFAULT_CREW_BIN="$(cargo_target_dir "$SKILL_REPO")/debug/crew" || \
-          die "取不到 cargo 的 target 目录" "在 $SKILL_REPO 里跑 cargo metadata --format-version 1 --no-deps 看错误；或用 CREW_BIN 指定已构建的 crew" 3
+      if declare -F worktree_bin_dir >/dev/null 2>&1; then
+        # 本 worktree 的副本（make cli / make examples 编完在锁内复制过去），不用共用 target 里随时会被换掉的 debug/crew。
+        DEFAULT_CREW_BIN="$(worktree_bin_dir "$PROJECT")/crew" || \
+          die "取不到 cargo 的 target 目录" "在 $PROJECT 里跑 cargo metadata --format-version 1 --no-deps 看错误；或用 CREW_BIN 指定已构建的 crew" 3
       else
         DEFAULT_CREW_BIN=$SKILL_REPO/target/debug/crew
       fi
@@ -151,7 +152,7 @@ case "$cmd" in
       "$(cd "$PROJECT" && pwd)/"*) die "run 目录在仓库里：$RUN_DIR" "DESIGN 第 4、10 条：仓库不放运行产物；换一个仓库外的 --run-dir" ;;
     esac
     [ -f "$RUN_DIR/run.env" ] && die "$RUN_DIR 已有 run.env" "先 crew-verify stop --run-dir $RUN_DIR，或换一个新目录"
-    [ -x "$CREW_BIN" ] || [ "$DO_BUILD" = 1 ] || die "找不到可执行的 crew：$CREW_BIN" "先 make build examples，或设置 CREW_BIN"
+    [ -x "$CREW_BIN" ] || [ "$DO_BUILD" = 1 ] || die "找不到可执行的 crew：$CREW_BIN" "先 make cli examples，或设置 CREW_BIN"
     [ -n "$NODE_BIN" ] || printf 'crew-verify: 警告：PATH 上没有 node，网页驱动不可用\n' >&2
 
     # 证据可以放在 run 目录外（任务指定的交付目录）；它不属于临时状态，stop 不碰它。
@@ -182,19 +183,31 @@ case "$cmd" in
     fi
 
     if [ "$DO_BUILD" = 1 ]; then
-      printf 'crew-verify: 构建（make build examples）…\n' >&2
-      if ! ( cd "$PROJECT" && make build examples ) >"$RUN_DIR/build.log" 2>&1; then
+      printf 'crew-verify: 构建（make cli examples）…\n' >&2
+      if ! ( cd "$PROJECT" && make cli examples ) >"$RUN_DIR/build.log" 2>&1; then
         tail -n 20 "$RUN_DIR/build.log" >&2
-        die "构建失败，详情见 $RUN_DIR/build.log" "先手动跑 make build examples 看错误" 3
+        die "构建失败，详情见 $RUN_DIR/build.log" "先手动跑 make cli examples 看错误" 3
       fi
     fi
     # crew 的项目根是主仓库根（src/infra/project.rs：worktree 与主仓库共用 key、项目记忆），
     # 所以在 worktree 里启动时 /api/meta 的 root 不是 PROJECT，而是它所属的主仓库。
     COMMON_DIR=$(git -C "$PROJECT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git -C "$PROJECT" rev-parse --absolute-git-dir)
     MAIN_ROOT=$(dirname "$COMMON_DIR")
-    [ -x "$CREW_BIN" ] || die "构建后仍找不到 $CREW_BIN" "检查 CREW_BIN，或 make build PLATFORM=host" 3
+    [ -x "$CREW_BIN" ] || die "构建后仍找不到 $CREW_BIN" "检查 CREW_BIN，或手动 make cli examples" 3
     [ -x "$EXAMPLES_DIR/fake-hc" ] && [ -x "$EXAMPLES_DIR/fake-agent" ] || \
       die "缺假外部程序：$EXAMPLES_DIR/fake-hc、fake-agent" "跑 make examples（cargo build --examples）" 3
+    # 所有 worktree 共用一个 cargo target（AGENTS.md「构建」）：别的 worktree 随时可能重编，换掉
+    # target/debug/crew 与假程序。整场验证用 launch 这一刻的副本（布局同 target：bin/crew 旁边是 examples/），
+    # 来源记在 run.env 的 CREW_BIN_SOURCE。
+    mkdir -p "$RUN_DIR/bin/examples" || die "建不了 $RUN_DIR/bin" "检查 run 目录是否可写"
+    for f in "$EXAMPLES_DIR"/fake-hc "$EXAMPLES_DIR"/fake-agent "$EXAMPLES_DIR"/fake-opener; do
+      [ -x "$f" ] || continue
+      cp "$f" "$RUN_DIR/bin/examples/" || die "复制不了 $f" "检查磁盘空间（df -h）"
+    done
+    cp "$CREW_BIN" "$RUN_DIR/bin/crew" || die "复制不了 $CREW_BIN" "检查磁盘空间（df -h）"
+    CREW_BIN_SOURCE=$CREW_BIN
+    CREW_BIN=$RUN_DIR/bin/crew
+    EXAMPLES_DIR=$RUN_DIR/bin/examples
 
     RUN_HOME=$RUN_DIR/tmp/home
     RUN_CREW_HOME=$RUN_DIR/tmp/crew
@@ -243,6 +256,7 @@ case "$cmd" in
       printf 'PROJECT=%q\n' "$PROJECT"
       printf 'MAIN_ROOT=%q\n' "$MAIN_ROOT"
       printf 'CREW_BIN=%q\n' "$CREW_BIN"
+      printf 'CREW_BIN_SOURCE=%q\n' "${CREW_BIN_SOURCE:-}"
       printf 'EXAMPLES_DIR=%q\n' "$EXAMPLES_DIR"
       printf 'REAL_HOME=%q\n' "$REAL_HOME"
       printf 'CHROME=%q\n' "$CHROME"
@@ -409,7 +423,7 @@ case "$cmd" in
       printf 'crew-verify: serve 已经不在（pid %s）\n' "$SERVE_PID"
     fi
 
-    rm -rf "$RUN_DIR/tmp"
+    rm -rf "$RUN_DIR/tmp" "$RUN_DIR/bin"
     rm -f "$RUN_DIR/run.env"
     printf 'crew-verify: 临时状态已删除；证据保留在 %s\n' "$EVIDENCE"
     ;;

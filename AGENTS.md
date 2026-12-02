@@ -41,7 +41,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 
 ### 格式与静态检查
 
-每次提交前必须全部 exit 0：
+交付前（交给评审、等待合并之前）必须全部 exit 0，用 `make check` 一次跑完；开发过程中只编、只测改到的部分（见下面「构建与磁盘」）：
 
 ```bash
 make web            # pnpm install --frozen-lockfile && pnpm build；产物 web/dist/ 不入库
@@ -96,14 +96,35 @@ Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::us
 
 只写“为什么这样做”。不写临时绕过的说明，也不留 TODO 式的应急代码；修根因。
 
+## 构建与磁盘
+
+2026-12-02 用户机器因各 worktree 的私有 cargo 缓存把 WSL 所在的 C: 写满而死机，起改为下面的做法（取代「每个分支开私有 `CARGO_TARGET_DIR`」）：
+
+- **所有 worktree 共用一个编译缓存**：`CARGO_TARGET_DIR` 默认 `$HOME/.cache/cargo-target/crew-rs`。`make` 与 `scripts/lib/target-dir.sh`（各联调脚本、verify-crew）都自动用它；直接敲 `cargo` 前先 `export CARGO_TARGET_DIR=$HOME/.cache/cargo-target/crew-rs`，否则会在 worktree 里另建 `target/`。不再给分支开私有 target。
+- **共用是安全的**：`.cargo/config.toml` 给每个 worktree 一个不同的 `BUILD_WORKTREE_ROOT`，`build.rs`、`desktop/build.rs` 盯住它，换 worktree 就重编本仓库的 crate（第三方依赖照常共用）。没有它时，cargo 会把别的 worktree 刚编好的产物当成本 worktree 的「已是最新」——不只 `web/dist`，Rust 代码也一样。检查：`make shared-target-check`（在 `make check` 里）。
+- **编译和测试都用 make 目标，不直接敲 `cargo build` / `cargo test`**：`target/debug/crew`、假程序、测试二进制是各 worktree 共用的同一个文件，别的 worktree 在你编完、还没用完时重编，就会把它换成别的分支的（2026-12-02 实测两次：一次 `make check` 的 `serve_api` 拿到 desktop-wsl 编的 crew，一次网页验证测到旧前端）。make 里每条 cargo 命令都拿同一把锁（`flock`，`$CARGO_TARGET_DIR/.crew-build.lock`），「编」和「用」在同一次加锁里；直接敲 cargo 不拿锁，既可能被别人换掉，也可能换掉别人的。
+- **要用 crew 二进制时用本 worktree 的副本**：`make cli` / `make examples` 编完在锁内把 crew 与假程序复制到 `$CARGO_TARGET_DIR/by-worktree/<worktree 名>-<路径 cksum>/`（`make cli` 打印路径；脚本里用 `scripts/lib/target-dir.sh` 的 `worktree_bin_dir`）。`make serve`、`make dev-install`、verify-crew 默认都用这份；不要直接用 `target/debug/crew`。
+- **开发中只编用到的**（`make help` 列出全部）：
+
+  | 场景 | 命令 |
+  |---|---|
+  | 改了 Linux CLI，要用 | `make cli`（只编 `crew`）；装到 `~/.cargo/bin` 用 `make dev-install`（复制调试版，不另编 release） |
+  | 跑一个集成测试文件 / 一个模块的单测 | `make test-file T=cli_run` / `make test-lib M=memory::similar` |
+  | 只改了前端 | `make check-web`（不编 Rust）；需要嵌进二进制再 `make cli` |
+  | 要装 Windows 版 crew app | `make install-windows`（只编 Windows 侧的 `crew.exe` 与 `crew-desktop.exe` 并安装，不动 Linux 侧） |
+  | 交付前 | `make check`；改了 Windows、桌面外壳、`src/hc/`、路径处理再加 `make check-all`，要在 Windows 上实测才 `make win-test` |
+
+  前端产物按需构建：`web/dist` 比前端源码新就不重跑 pnpm（重跑会让整个 crew 重编）；要无条件重建用 `make web`。
+- **磁盘护栏**：重型目标（`check`、`check-all`、`win-*`、`install*`、`desktop-*`、`release`，以及 `cli`、`test-*`）开始前检查 `/`、target 所在的盘、WSL 下的 C:，任一可用空间低于 `MIN_FREE_GB`（默认 20 GB）就失败并给 hint。WSL 的 `/` 显示的是虚拟磁盘的上限，不是 C: 的真实剩余，所以两边都查。空间不够时：`make clean-cache`（只删 crew-rs 自己的编译缓存；`ALL=1` 连同各 worktree 遗留的 `target/`）、`make gc-worktrees`（列出分支已合并、工作区干净的 worktree，`CONFIRM=1` 才删，只删目录、不删分支）。
+
 ## 测试
 
-常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是下面的五条检查；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
+常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是上面「格式与静态检查」的全部命令加共用 target 检查；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
 
 ```bash
-cargo test                        # 全部测试（需要先 make web；make test 会自动先跑）
-cargo build --examples && cargo test --test cli_run   # 单个集成测试文件：先构建假程序，否则缺失会 panic、改过的假程序可能还是旧的
-bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
+make test                         # 全部测试（会先按需构建前端与假程序）
+make test-file T=cli_run          # 单个集成测试文件：先构建假程序，否则缺失会 panic、改过的假程序可能还是旧的
+make e2e                          # 真实 hc + 假 agent 联调（scripts/e2e-run.sh）
 ```
 
 - **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。手工验证同样用 `CREW_HOME=$(mktemp -d)`，不碰真实的 `~/.crew`。
@@ -125,5 +146,5 @@ bash scripts/e2e-run.sh           # 真实 hc + 假 agent 联调（P3 之后）
 
 - 在分配给你的分支或 worktree 上提交；不 push，不合并到 main（由 Commander 合并），不打 tag。
 - Conventional commit 风格（`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`）。**提交信息一律用英文**（标题与正文都是），面向英文社区；只有路径、标识符、`PLAN §N` 这类原文才保留汉字。**不要添加 Co-Authored-By 行**。
-- 一个提交只做一件事；每个提交都必须通过“格式与静态检查”里的命令。
+- 一个提交只做一件事；交付的分支上每个提交都必须能通过“格式与静态检查”里的命令（交付前用 `make check` 验最后一个提交；改动跨了 Rust 与前端时，中间提交至少过 `make cli`、所改部分的 `make test-file` / `test-lib` / `check-web`）。
 - 沙箱里 `.git` 只读、无法提交时，不要重试，也不要扩大权限：把改动留在工作区，在报告里列出文件，由 Commander 代为提交。
