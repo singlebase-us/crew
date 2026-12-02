@@ -1,12 +1,11 @@
-// `/api/*` 的唯一入口：带 token/写请求头、解析 `{error, hint}`、把 ETag 交回调用方。
-//
-// 安全约定（PLAN §4.6、guard）：token 走 HttpOnly cookie（首次用 `?token=` 访问后由 serve 下发），
-// 页面不自己存 token；写请求一律带 `X-Crew-Request: 1`，改文件还要带 `If-Match`。
+// `/api/*` 的唯一入口：拼请求（JSON 体、`If-Match`）、经传输（`wire.ts` 的 `Send`）发出、解析
+// `{error, hint}`、把 ETag 交回调用方。传输换了（HTTP → Tauri IPC，PLAN §4.31），这里的语义不变。
 
 import { SOURCE_LANG } from "../i18n/core.ts";
 import type { Lang, Msg, Params } from "../i18n/core.ts";
 import { translate } from "../i18n/messages.ts";
 import type { SimilarCandidate } from "./types.ts";
+import type { Method, Send, WireReply, WireRequest } from "./wire.ts";
 
 /**
  * 把英文原句变成界面文案：`useT()` 就是这个形状。不传时用源语言（英文），给没有界面
@@ -156,71 +155,101 @@ export function resolve(n: Deferred, t: Translate, lang: Lang): Explained {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: Method;
   /** 请求体，会被 JSON 序列化；GET/DELETE 也可以带（删除员工要 `{confirm}`）。 */
   body?: unknown;
   /** `If-Match`：改文件的版本。 */
   ifMatch?: string;
+  /** 取消：取消后结果不再交给调用方（`AbortError`）；IPC 请求本身仍会走完。 */
   signal?: AbortSignal;
+}
+
+/**
+ * 经 HTTP 发给页面所在的 `crew serve`（PLAN §4.6）。页面打进 app 后改走 IPC（§4.31），见 `setSend`。
+ * token 走 HttpOnly cookie；写请求带 `X-Crew-Request: 1` 和 JSON 的 Content-Type（serve 的写入校验）。
+ */
+const httpSend: Send = async (wire) => {
+  const headers: Record<string, string> = { "X-Crew-Request": "1" };
+  if (wire.ifMatch !== undefined) headers["If-Match"] = wire.ifMatch;
+  if (wire.body !== undefined) headers["Content-Type"] = "application/json";
+  const init: RequestInit = { method: wire.method, headers, credentials: "same-origin" };
+  if (wire.body !== undefined) init.body = wire.body;
+  const response = await fetch(wire.path, init);
+  return {
+    status: response.status,
+    etag: response.headers.get("ETag"),
+    contentType: response.headers.get("Content-Type") ?? "",
+    body: await response.text(),
+  };
+};
+
+let send: Send = httpSend;
+
+/** 换掉传输（启动时选一次；测试里换成假的）。 */
+export function setSend(next: Send): void {
+  send = next;
+}
+
+function aborted(): DOMException {
+  return new DOMException("the request was aborted", "AbortError");
+}
+
+/** 函数而不是直接读属性：`await` 前后各问一次，TS 不会把第二次收窄成 `false`。 */
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<Reply<T>> {
   const method = options.method ?? "GET";
-  const headers: Record<string, string> = { "X-Crew-Request": "1" };
-  if (options.ifMatch !== undefined) headers["If-Match"] = options.ifMatch;
-  // 写请求一律带上 JSON 请求体（没参数就 `{}`）：serve 的写入校验按 Content-Type 判断
-  // 请求体是不是 JSON，无体的 DELETE 会被判成 415。旧网页也是这样发的。
-  let body: string | undefined;
-  if (method !== "GET") {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(options.body ?? {});
-  }
+  const wire: WireRequest = { method, path };
+  if (options.ifMatch !== undefined) wire.ifMatch = options.ifMatch;
+  // 写请求一律带上 JSON 请求体（没参数就 `{}`）：serve 按 JSON 读写请求的体，无体的 DELETE 在 HTTP 下
+  // 会被判成 415。旧网页也是这样发的。
+  if (method !== "GET") wire.body = JSON.stringify(options.body ?? {});
 
-  const init: RequestInit = { method, headers, credentials: "same-origin" };
-  if (body !== undefined) init.body = body;
-  if (options.signal !== undefined) init.signal = options.signal;
-
-  let response: Response;
+  const signal = options.signal;
+  if (isAborted(signal)) throw aborted();
+  let reply: WireReply;
   try {
-    response = await fetch(path, init);
+    reply = await send(wire);
   } catch (cause) {
     throw new NetworkError(cause);
   }
+  if (isAborted(signal)) throw aborted();
+  return fromWire<T>(reply);
+}
 
-  if (!response.ok) {
-    throw await toHttpError(response);
-  }
-  const etag = response.headers.get("ETag");
-  const text = await response.text();
+/** 回复 → 结果；非 2xx 抛 `HttpError`。纯函数，`client.test.ts` 直接测。 */
+export function fromWire<T>(reply: WireReply): Reply<T> {
+  if (reply.status < 200 || reply.status > 299) throw toHttpError(reply);
   // 2xx 也要防一手：serve 被中间层（代理、容器健康页）换掉时会返回 HTML，直接抛 SyntaxError
   // 的话界面上只有一句无法解释的 `Unexpected token '<'`。
   let data: T;
   try {
-    data = (text === "" ? null : JSON.parse(text)) as T;
+    data = (reply.body === "" ? null : JSON.parse(reply.body)) as T;
   } catch {
     throw new HttpError(
-      response.status,
-      sourceText("the server did not return JSON (HTTP {status})", { status: response.status }),
+      reply.status,
+      sourceText("the server did not return JSON (HTTP {status})", { status: reply.status }),
       sourceText("reload the page and try again; if it keeps happening, check the crew serve terminal output for errors"),
       false,
       {
-        message: { key: "the server did not return JSON (HTTP {status})", params: { status: response.status } },
+        message: { key: "the server did not return JSON (HTTP {status})", params: { status: reply.status } },
         hint: { key: "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors" },
       },
     );
   }
-  return { data, etag };
+  return { data, etag: reply.etag };
 }
 
-async function toHttpError(response: Response): Promise<HttpError> {
-  let message = `${response.status} ${response.statusText}`;
+function toHttpError(reply: WireReply): HttpError {
+  let message = `HTTP ${reply.status}`;
   let hint = "";
   let conflict = false;
   let similar: SimilarCandidate[] | null = null;
   try {
-    const text = await response.text();
-    if (text) {
-      const body = JSON.parse(text) as ErrorBody;
+    if (reply.body) {
+      const body = JSON.parse(reply.body) as ErrorBody;
       message = body.error ?? message;
       hint = body.hint ?? "";
       conflict = body.conflict === true;
@@ -231,9 +260,9 @@ async function toHttpError(response: Response): Promise<HttpError> {
   }
   // 401/403 还没给 hint：多半是 token 不对或过期，补一条下一步怎么做。
   const problems: { hint?: LocalProblem } = {};
-  if (!hint && (response.status === 401 || response.status === 403)) {
+  if (!hint && (reply.status === 401 || reply.status === 403)) {
     hint = sourceText("the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again");
     problems.hint = { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" };
   }
-  return new HttpError(response.status, message, hint, conflict, problems, similar);
+  return new HttpError(reply.status, message, hint, conflict, problems, similar);
 }

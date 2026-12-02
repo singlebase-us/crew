@@ -108,3 +108,70 @@ test("HttpError: 不传 similar 时为 null，版本冲突与相似靠字段区�
   assert.equal(err.conflict, false);
   assert.deepEqual(err.similar, [{ id: "0001", title: "t", score: 0.3 }]);
 });
+
+// ---- 传输层（PLAN §4.31）：回复 → 结果 / 错误，与请求怎么拼 ----
+
+import { fromWire, request, setSend } from "./client.ts";
+import type { WireReply, WireRequest } from "./wire.ts";
+
+const reply = (status: number, body: string, etag: string | null = null): WireReply => ({
+  status,
+  etag,
+  contentType: "application/json",
+  body,
+});
+
+test("fromWire returns the parsed body and the ETag for a 2xx reply", () => {
+  assert.deepEqual(fromWire(reply(200, '{"a":1}', '"v1"')), { data: { a: 1 }, etag: '"v1"' });
+  assert.deepEqual(fromWire(reply(204, "")), { data: null, etag: null });
+});
+
+test("fromWire turns a non-2xx reply into an HttpError with the server's error and hint", () => {
+  assert.throws(
+    () => fromWire(reply(409, '{"error":"changed elsewhere","hint":"reload","conflict":true}')),
+    (err: unknown) =>
+      err instanceof HttpError && err.status === 409 && err.message === "changed elsewhere" && err.hint === "reload" && err.conflict,
+  );
+  // 外壳合成的 503（serve 正在重启）也是同一个形状。
+  assert.throws(
+    () => fromWire(reply(503, '{"error":"crew serve is restarting","hint":"wait a moment","backend":"restarting"}')),
+    (err: unknown) => err instanceof HttpError && err.status === 503 && err.message === "crew serve is restarting",
+  );
+  assert.throws(
+    () => fromWire(reply(500, "<html>")),
+    (err: unknown) => err instanceof HttpError && err.message === "HTTP 500",
+  );
+});
+
+test("fromWire rejects a 2xx reply that is not JSON", () => {
+  assert.throws(
+    () => fromWire(reply(200, "<html>")),
+    (err: unknown) => err instanceof HttpError && err.messageProblem?.key === "the server did not return JSON (HTTP {status})",
+  );
+});
+
+test("request sends JSON bodies for writes and If-Match, and wraps transport failures", async () => {
+  const sent: WireRequest[] = [];
+  setSend(async (wire) => {
+    sent.push(wire);
+    return reply(200, "{}");
+  });
+  await request("/api/staff/a", { method: "PUT", body: { x: 1 }, ifMatch: '"e"' });
+  await request("/api/staff/a", { method: "DELETE" });
+  await request("/api/meta");
+  assert.deepEqual(sent, [
+    { method: "PUT", path: "/api/staff/a", ifMatch: '"e"', body: '{"x":1}' },
+    { method: "DELETE", path: "/api/staff/a", body: "{}" },
+    { method: "GET", path: "/api/meta" },
+  ]);
+
+  setSend(() => Promise.reject(new Error("no shell")));
+  await assert.rejects(request("/api/meta"), (err: unknown) => err instanceof NetworkError);
+
+  const controller = new AbortController();
+  setSend(async () => {
+    controller.abort();
+    return reply(200, "{}");
+  });
+  await assert.rejects(request("/api/meta", { signal: controller.signal }), (err: unknown) => err instanceof DOMException && err.name === "AbortError");
+});

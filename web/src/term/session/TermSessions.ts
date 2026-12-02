@@ -1,7 +1,7 @@
-// 终端会话服务（PLAN §4.26）：每个地址一个会话，持有 xterm、WebGL、WebSocket、尺寸与重连。
+// 终端会话服务（PLAN §4.26）：每个地址一个会话，持有 xterm、WebGL、终端流（`link.ts`）、尺寸与重连。
 // 会话不属于 React 组件：面板（`TermPane`）只拿一个句柄，给它一个挂载点、画提示层；面板卸载再挂到
-// 别处时，服务把 `terminal.element` 搬过去，连接不断。全应用只有这里 `new WebSocket` / `new Terminal`
-// （`web/src/arch.test.ts` 检查）。
+// 别处时，服务把 `terminal.element` 搬过去，连接不断。全应用只有 `term/session/` 打开终端流、
+// `new Terminal`（`web/src/arch.test.ts` 检查）。
 //
 // 面板多大终端就多大：FitAddon 量出挂载点能放多少行列，终端本地排成这个尺寸，并把它告诉服务端
 // （握手时放在地址里，之后每次变化发一条尺寸消息），hc 那边的终端跟着排版。不做 CSS 缩放。
@@ -55,6 +55,7 @@ import {
 } from "./sessionState";
 import { mayTakeFocus } from "./focusPolicy";
 import { HandshakeGate } from "./gate";
+import { CLOSED_LINK, openLink, type TermLink } from "./link";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
 import "@xterm/xterm/css/xterm.css";
 
@@ -338,7 +339,7 @@ class Engine {
 
 /** 一条到某个终端的实时连接。 */
 interface Connection {
-  socket: WebSocket;
+  link: TermLink;
   /** 最近一次告诉服务端的尺寸；一样的不重发。 */
   sent: Size | null;
   /**
@@ -501,12 +502,12 @@ class Session {
 
   send(frames: Uint8Array<ArrayBuffer>[]): void {
     const conn = this.conn;
-    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) {
+    if (conn === null || !conn.link.open) {
       // 断开时按的键发不出去；但用户在这里按键说明想用它：别等退避，现在就连。
       this.nudge();
       return;
     }
-    for (const frame of frames) conn.socket.send(frame);
+    for (const frame of frames) conn.link.sendBinary(frame);
   }
 
   /** 用户提交了一行（回车）：告诉订阅者，`useLiveCwd` 会在去抖之后读一次 `/cwd`。 */
@@ -590,11 +591,11 @@ class Session {
    */
   private report(size: Size, again: boolean): void {
     const conn = this.conn;
-    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) return;
+    if (conn === null || !conn.link.open) return;
     const display = this.currentDisplay();
     const frames = refitFrames({ display: conn.display, size: conn.sent }, { display, size }, again);
     if (frames.length === 0) return;
-    for (const frame of frames) conn.socket.send(frame);
+    for (const frame of frames) conn.link.sendText(frame);
     conn.display = display;
     conn.sent = size;
   }
@@ -620,7 +621,7 @@ class Session {
     conn.done = true;
     conn.abort.abort();
     window.clearTimeout(conn.blank);
-    conn.socket.close();
+    conn.link.close();
     conn.batcher.dispose();
     this.conn = null;
   }
@@ -680,20 +681,21 @@ class Session {
     this.attemptAt = performance.now();
     // 握手时就带上配色与格子尺寸：attach 一开始 hc 就按它们回答程序的查询（OSC 10 / 11 / 12、`CSI 16 t`）。
     const display = this.currentDisplay();
-    const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size, SCROLLBACK, displayParams(display))}`);
-    socket.binaryType = "arraybuffer";
     const conn: Connection = {
-      socket,
+      // 下面 `openLink` 返回后立刻换上；回调不会在那之前来（`link.ts` 的约定）。
+      link: CLOSED_LINK,
       sent: size,
       display,
       batcher: new WriteBatcher((data) => {
+        // 写进 xterm 之后才报告流控（§4.31.1 `term_ack`）：背压跟着画面真正消化的速度走。
+        const ack = () => conn.link.ack(data.length);
         if (!conn.fresh) {
-          terminal.write(data);
+          terminal.write(data, ack);
           return;
         }
         conn.fresh = false;
         window.clearTimeout(conn.blank);
-        terminal.write(replacing(data));
+        terminal.write(replacing(data), ack);
       }, timers),
       abort: new AbortController(),
       fresh: true,
@@ -702,47 +704,49 @@ class Session {
       opened: null,
     };
     this.conn = conn;
-    socket.addEventListener("open", () => {
-      this.service.handshakeDone(this);
-      if (conn.done) return;
-      conn.opened = performance.now();
-      this.retry = { ...this.retry, offline: 0 };
-      // 接上了（含重连）：attach 的重绘不重放 OSC，`useLiveCwd` 要让焦点那一格立刻重读 `/cwd`（V3）。
-      this.service.attached(this);
-      // 恢复了：提示自动消失，还没显示的也不显示了。
-      this.calm();
-      this.patch({ phase: "live", notice: null });
-      // 终端里一直没有输出时，不能一直挂着上一个终端的画面。
-      conn.blank = window.setTimeout(() => this.clearStale(conn), STALE_PICTURE_MS);
-      if (this.wantFocus) this.takeFocus();
-      // 握手期间面板可能又变了。
-      this.refit(false);
-    });
-    socket.addEventListener("message", (event: MessageEvent<ArrayBuffer | string>) => {
-      if (conn.done) return;
-      if (typeof event.data === "string") {
+    conn.link = openLink(streamPath(this.address, size, SCROLLBACK, displayParams(display)), {
+      open: () => {
+        this.service.handshakeDone(this);
+        if (conn.done) return;
+        conn.opened = performance.now();
+        this.retry = { ...this.retry, offline: 0 };
+        // 接上了（含重连）：attach 的重绘不重放 OSC，`useLiveCwd` 要让焦点那一格立刻重读 `/cwd`（V3）。
+        this.service.attached(this);
+        // 恢复了：提示自动消失，还没显示的也不显示了。
+        this.calm();
+        this.patch({ phase: "live", notice: null });
+        // 终端里一直没有输出时，不能一直挂着上一个终端的画面。
+        conn.blank = window.setTimeout(() => this.clearStale(conn), STALE_PICTURE_MS);
+        if (this.wantFocus) this.takeFocus();
+        // 握手期间面板可能又变了。
+        this.refit(false);
+      },
+      text: (text) => {
+        if (conn.done) return;
         // 第一帧是 hc 实际给的尺寸：正常就是握手时要的那个，不一样时以它为准。
-        const actual = parseSize(event.data);
+        const actual = parseSize(text);
         if (actual !== null && !sameSize(actual, conn.sent)) this.apply(actual);
-        return;
-      }
-      conn.batcher.push(new Uint8Array(event.data));
-    });
-    socket.addEventListener("close", (event) => {
-      this.service.handshakeDone(this);
-      if (conn.done) return;
-      // 服务端已经知道终端结束了（4000）：不用再读画面、重连一次才知道。
-      const exit = exitOf(event.code, event.reason);
-      if (exit !== null) {
-        this.end(exit.exitCode);
-        return;
-      }
-      this.droppedAt ??= performance.now();
-      this.patch({ phase: "idle" });
-      conn.batcher.flush();
-      window.clearTimeout(conn.blank);
-      this.clearStale(conn);
-      this.diagnose(conn);
+      },
+      data: (bytes) => {
+        if (conn.done) return;
+        conn.batcher.push(bytes);
+      },
+      close: (code, reason) => {
+        this.service.handshakeDone(this);
+        if (conn.done) return;
+        // 服务端已经知道终端结束了（4000）：不用再读画面、重连一次才知道。
+        const exit = exitOf(code, reason);
+        if (exit !== null) {
+          this.end(exit.exitCode);
+          return;
+        }
+        this.droppedAt ??= performance.now();
+        this.patch({ phase: "idle" });
+        conn.batcher.flush();
+        window.clearTimeout(conn.blank);
+        this.clearStale(conn);
+        this.diagnose(conn);
+      },
     });
   }
 
