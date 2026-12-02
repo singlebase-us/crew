@@ -96,6 +96,18 @@ export function afterDrop(lived: number | null, probe: Probe, retry: RetryCount)
   };
 }
 
+// 正在等下一次自动重连时，用户聚焦这个格子或在里面按键 = 想现在就用它：跳过剩下的退避，立刻连一次
+// （Commander 2026-12-02：不加「立即重连」按钮）。两次尝试至少隔这么久，按住一个键也不会连得太勤。
+export const NUDGE_MIN_GAP_MS = RECONNECT_MS;
+
+/**
+ * 用户聚焦或按键时要不要立刻重连。`waitingMs` 是离已经排好的下一次自动重连还有多久，没有排（连着、正在握手、
+ * 别的错误不重试、停放）时为 `null`；`sinceAttemptMs` 是离上一次开始握手过了多久。
+ */
+export function nudgeNow(waitingMs: number | null, sinceAttemptMs: number): boolean {
+  return waitingMs !== null && waitingMs > 0 && sinceAttemptMs >= NUDGE_MIN_GAP_MS;
+}
+
 // 断开多久之后才显示「正在重新连接」（X5）。
 export const LOST_NOTICE_MS = 1000;
 

@@ -45,6 +45,7 @@ import {
   NO_RETRIES,
   type Notice,
   noticeDelayMs,
+  nudgeNow,
   type Probe,
   type RetryCount,
   type SessionState,
@@ -295,6 +296,10 @@ class Session {
   private conn: Connection | null = null;
   private retry: RetryCount = NO_RETRIES;
   private retryTimer: number | undefined;
+  /** 排好的下一次自动重连在什么时候（`performance.now()`）；没有排时为 `null`。 */
+  private retryAt: number | null = null;
+  /** 上一次开始握手的时刻：用户催着重连时两次至少隔 `NUDGE_MIN_GAP_MS`。 */
+  private attemptAt = Number.NEGATIVE_INFINITY;
   private state: SessionState = INITIAL_STATE;
   private readonly listeners = new Set<(state: SessionState) => void>();
   private observer: ResizeObserver | null = null;
@@ -364,6 +369,7 @@ class Session {
   focus(): void {
     this.wantFocus = true;
     if (this.conn !== null && this.conn.opened !== null) this.takeFocus();
+    else this.nudge();
   }
 
   subscribe(listener: (state: SessionState) => void): () => void {
@@ -429,7 +435,11 @@ class Session {
 
   send(frames: Uint8Array<ArrayBuffer>[]): void {
     const conn = this.conn;
-    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) return;
+    if (conn === null || conn.socket.readyState !== WebSocket.OPEN) {
+      // 断开时按的键发不出去；但用户在这里按键说明想用它：别等退避，现在就连。
+      this.nudge();
+      return;
+    }
     for (const frame of frames) conn.socket.send(frame);
   }
 
@@ -497,6 +507,7 @@ class Session {
   /** 丢掉当前连接（新连接的第一批字节到了才换掉现在的画面）。 */
   private drop(): void {
     window.clearTimeout(this.retryTimer);
+    this.retryAt = null;
     this.service.handshakeDone(this);
     const conn = this.conn;
     if (conn === null) return;
@@ -506,6 +517,16 @@ class Session {
     conn.socket.close();
     conn.batcher.dispose();
     this.conn = null;
+  }
+
+  /** 用户聚焦或按键：正在等退避的话，跳过剩下的等待立刻重连一次（`nudgeNow`）。 */
+  private nudge(): void {
+    if (this.released || this.ended || !this.visible) return;
+    const now = performance.now();
+    const waiting = this.retryAt === null ? null : this.retryAt - now;
+    if (!nudgeNow(waiting, now - this.attemptAt)) return;
+    this.drop();
+    this.refitSoon(false);
   }
 
   /** 不再等着显示「正在重新连接」：连上了、停放、结束、手动重连。 */
@@ -550,6 +571,7 @@ class Session {
     if (terminal === undefined) return;
     // 一次只握手一个（§4.26 失败模式「同时恢复多个面板」）：轮不到就排队，上一个 open 或失败后再连。
     if (!this.service.claimHandshake(this)) return;
+    this.attemptAt = performance.now();
     const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size, SCROLLBACK)}`);
     socket.binaryType = "arraybuffer";
     const conn: Connection = {
@@ -624,7 +646,9 @@ class Session {
       this.show(next.notice);
       if (next.reconnectMs === null) return;
       window.clearTimeout(this.retryTimer);
+      this.retryAt = performance.now() + next.reconnectMs;
       this.retryTimer = window.setTimeout(() => {
+        this.retryAt = null;
         if (this.released || this.conn !== conn) return;
         this.drop();
         this.refitSoon(false);

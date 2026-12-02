@@ -8,6 +8,8 @@ import {
   LOST_NOTICE_MS,
   NO_RETRIES,
   noticeDelayMs,
+  NUDGE_MIN_GAP_MS,
+  nudgeNow,
   RECONNECT_MS,
   RETRY_MAX_MS,
   STABLE_MS,
@@ -47,6 +49,19 @@ test("dropping right after connecting again and again keeps reconnecting with a 
   assert.deepEqual(delays, [RECONNECT_MS, 600, 1200, 2400, 4800, 9600]);
   // 连上满 3 秒再断：回到 300 ms。
   assert.deepEqual(afterDrop(STABLE_MS, { kind: "screen" }, retry).retry, { unstable: 0, offline: 0 });
+});
+
+test("focusing or typing in a pane that waits to reconnect reconnects at once, at most every 300 ms", () => {
+  // Commander 2026-12-02：连续快断时退避会等到 10 s；不加按钮，用户聚焦这个格子或在里面按键时跳过剩下的等待。
+  assert.equal(NUDGE_MIN_GAP_MS, RECONNECT_MS);
+  // 正在等一次 9.6 s 的退避，上一次握手是 2 s 前：立刻连。
+  assert.equal(nudgeNow(7600, 2000), true);
+  // 按住一个键：离上一次开始握手不到 300 ms 时不再催。
+  assert.equal(nudgeNow(9000, 120), false);
+  assert.equal(nudgeNow(9000, NUDGE_MIN_GAP_MS), true);
+  // 没有排着的重连（连着、正在握手、别的错误不重试、停放）：什么都不做。
+  assert.equal(nudgeNow(null, 5000), false);
+  assert.equal(nudgeNow(0, 5000), false);
 });
 
 test("a drop shows no notice until it has lasted 1 s", () => {
