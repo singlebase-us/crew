@@ -139,6 +139,7 @@ header .dot { color: var(--accent); }
 .row { height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 16px; cursor: pointer; border-left: 2px solid transparent; white-space: nowrap; }
 .row:hover { background: var(--panel2); }
 .row.sel { background: var(--panel2); border-left-color: var(--accent); }
+.row.cursor { box-shadow: inset 0 0 0 1px var(--accent); }
 .row .r { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .row .name { overflow: hidden; text-overflow: ellipsis; }
 /* 行可以聚焦（Alt+↑/↓ 调序、回车打开、Shift+F10 开右键菜单）：焦点要看得见。 */

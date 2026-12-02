@@ -43,6 +43,7 @@ function targetKind(target: EventTarget | null, searchId: string): KeyContext["t
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
     return target.id === searchId ? "search" : "field";
   }
+  if (target.closest("button, a[href], [role='button'], [role='tab'], [role='menuitem'], summary") !== null) return "control";
   return "other";
 }
 

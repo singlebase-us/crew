@@ -20,6 +20,7 @@ import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
 import { canTakePane } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
+import { sheetName } from "./sheetName.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
 const GLYPH: Record<Content["kind"], string> = { term: "❯", staff: "❏", flow: "◇", settings: "⚙" };
@@ -141,8 +142,8 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onNew, onMove,
         onScroll={measure}
       >
         {ws.sheets.map((sheet, index) => {
-          const content = sheetContent(sheet);
-          const name = content === null ? sheet.id : label(content);
+          const content = sheetContent(sheet)?.content ?? null;
+          const name = sheetName(sheet, label);
           const active = sheet.id === ws.active;
           const edited = content !== null && dirty(content);
           return (

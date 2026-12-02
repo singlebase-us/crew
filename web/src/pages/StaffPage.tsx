@@ -1,12 +1,17 @@
 // 员工详情：头部（标题、meta、lint 警告条）、标签页、标签内容。
 //
+// 每个员工一个员工页（交互模型 v2 O2），都常驻：详情、档案 / 记忆 / 日志 / 高级的小标签都由这一页自己持有
+// （`App` 不再只拉一个详情）；看不见的员工页不接 Ctrl+S、不挂 `#save-btn` 这类句柄（`visible`）。
+//
 // 四个标签：档案（`widgets/DocPane`）、记忆与日志（直接调 `/api/*`）、高级（编辑 profile.toml）。
 // 档案编辑面板一直挂着、用 hidden 切换（旧网页的行为）：切标签不卸载编辑器，
 // 也不要求放弃未保存的修改。未保存检查只在切员工、删除员工、切页面时做
 // （`widgets/dirty` 的 confirmDiscard，弹应用内确认框）；关窗口不拦（用户 2026-11-30：不要浏览器原生框）。
 
-import type { Deferred } from "../api/client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../api/endpoints";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
+import { useAsync } from "../hooks";
 import { useT } from "../i18n/I18nProvider";
 import type { Msg } from "../i18n/core";
 import { LintWarn } from "../shell/LintWarn";
@@ -26,39 +31,56 @@ const TABS: { key: Tab; labelKey: Msg }[] = [
   { key: "advanced", labelKey: "Advanced" },
 ];
 
+/** 「编辑档案」之类：要求某个员工页切到某个小标签；`seq` 变了才算一次新要求。 */
+export interface TabRequest {
+  name: string;
+  tab: Tab;
+  seq: number;
+}
+
 export interface StaffPageProps {
-  detail: StaffDetail | null;
-  error: Deferred | null;
-  loading: boolean;
+  /** 这一页是哪个员工（内容 `{kind: "staff", name}` 给的，架构评审 W3）。 */
+  name: string;
+  /** 这一页是当前标签页：看不见的员工页不接 Ctrl+S、不挂 `#save-btn` 这类句柄。 */
+  visible: boolean;
   meta: Meta | null;
   lint: LintFinding[];
   /** 员工名候选（高级标签里 reviews_to 的 datalist）。 */
   staffNames: string[];
-  tab: Tab;
-  onTab: (tab: Tab) => void;
+  tabRequest: TabRequest | null;
   onOpenStaff: (name: string) => void;
   /** 「删除…」：打开删除确认弹层。 */
   onDelete: () => void;
-  /** 这一页里的写操作成功之后，重取详情、员工列表与 lint。 */
+  /** 这一页里的写操作成功之后，重取员工列表与 lint（这一页的详情自己重取）。 */
   onReload: () => void;
 }
 
 export function StaffPage(props: StaffPageProps) {
   const t = useT();
-  const { detail } = props;
+  const { name, tabRequest, onReload } = props;
+  const [tab, setTab] = useState<Tab>("profile");
+  const load = useMemo(() => (signal: AbortSignal) => api.staff.get(name, signal), [name]);
+  const loaded = useAsync<StaffDetail>(load, `staff:${name}`);
+  const reloadDetail = loaded.reload;
+  const reload = useCallback(() => {
+    reloadDetail();
+    onReload();
+  }, [reloadDetail, onReload]);
+  // 「编辑档案」：只认给这个员工的、新的那一次要求。
+  useEffect(() => {
+    if (tabRequest !== null && tabRequest.name === name) setTab(tabRequest.tab);
+  }, [tabRequest?.seq]);
+
+  const detail = loaded.data;
   if (detail === null) {
-    if (props.error !== null) {
+    if (loaded.error !== null) {
       return (
         <div className="body">
-          <FailureText failure={props.error} />
+          <FailureText failure={loaded.error} />
         </div>
       );
     }
-    return (
-      <div className="empty muted">
-        {props.loading ? t("Loading…") : t("Select a staff member on the left.")}
-      </div>
-    );
+    return <div className="empty muted">{t("Loading…")}</div>;
   }
 
   const own = lintFor(props.lint, detail.name);
@@ -117,51 +139,51 @@ export function StaffPage(props: StaffPageProps) {
           </div>
         </div>
         <div className="meta">{meta}</div>
-        {props.error !== null ? <FailureText failure={props.error} /> : null}
+        {loaded.error !== null ? <FailureText failure={loaded.error} /> : null}
         <LintWarn findings={own} />
         <div className="tabs" role="tablist">
-          {TABS.map((tab) => (
+          {TABS.map((item) => (
             <button
-              key={tab.key}
+              key={item.key}
               type="button"
               role="tab"
-              className={props.tab === tab.key ? "on" : ""}
-              aria-selected={props.tab === tab.key}
-              onClick={() => props.onTab(tab.key)}
+              className={tab === item.key ? "on" : ""}
+              aria-selected={tab === item.key}
+              onClick={() => setTab(item.key)}
             >
-              {t(tab.labelKey)}
+              {t(item.labelKey)}
             </button>
           ))}
         </div>
       </div>
       {/* 编辑面板常驻，hidden 只切换可见性：切标签后缓冲区、焦点与撤销栈都还在。
           「整页就是文档」：面板要撑满标签页剩余高度（.body.doc-body 的 flex 链）。 */}
-      <div className="body doc-body" hidden={props.tab !== "profile"}>
+      <div className="body doc-body" hidden={tab !== "profile"}>
         <ProfileTab
           name={detail.name}
           limit={props.meta?.limits.profile_md_chars ?? null}
-          onChanged={props.onReload}
-          active={props.tab === "profile"}
+          onChanged={reload}
+          active={props.visible && tab === "profile"}
         />
       </div>
       {/* profile.toml 的表单同样常驻：切到记忆再切回来，填了一半的内容还在。 */}
-      <div className="body" hidden={props.tab !== "advanced"}>
+      <div className="body" hidden={tab !== "advanced"}>
         <AdvancedTab
           name={detail.name}
           agents={props.meta?.agents ?? ["pi", "claude", "codex"]}
           staffNames={props.staffNames}
-          onChanged={props.onReload}
-          active={props.tab === "advanced"}
+          onChanged={reload}
+          active={props.visible && tab === "advanced"}
         />
       </div>
-      {props.tab === "memory" ? (
+      {tab === "memory" ? (
         <div className="body">
-          <MemoryTab name={detail.name} meta={props.meta} onChanged={props.onReload} />
+          <MemoryTab name={detail.name} meta={props.meta} onChanged={reload} />
         </div>
       ) : null}
-      {props.tab === "log" ? (
+      {tab === "log" ? (
         <div className="body">
-          <LogTab name={detail.name} onChanged={props.onReload} />
+          <LogTab name={detail.name} onChanged={reload} />
         </div>
       ) : null}
     </>

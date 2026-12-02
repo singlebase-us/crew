@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COOKIE_BUDGET, cookieName, deserialize, fnv1a32, migrate, serialize } from "./serialize.ts";
 import { leaves } from "./tree.ts";
-import { type Content, EMPTY_WORKSPACE, focused, MAX_PANES, MAX_SHEETS, open, type Workspace } from "./sheets.ts";
+import { activate, type Content, EMPTY_WORKSPACE, focused, MAX_PANES, open, STORED_SHEETS, type Workspace } from "./sheets.ts";
 
 const term = (address: string, name: string | null = null): Content => ({ kind: "term", address, name });
-const at = (ws: Workspace, content: Content, where: "replace" | "right" | "down" = "replace") => open(ws, { content, where });
+const at = (ws: Workspace, content: Content, where: "tab" | "right" | "down" = "tab") => open(ws, { content, where });
 
 test("a workspace round-trips through the cookie value", () => {
   let ws = at(EMPTY_WORKSPACE, term("t14m", "alice-crew-rs"));
@@ -25,7 +25,7 @@ test("a workspace round-trips through the cookie value", () => {
 test("12 sheets of 8 panes stay within the 3000-byte budget, keeping the current sheet", () => {
   let ws = EMPTY_WORKSPACE;
   let n = 0;
-  for (let s = 0; s < MAX_SHEETS; s++) {
+  for (let s = 0; s < STORED_SHEETS; s++) {
     const sheet = `s${s + 1}`;
     let root: Workspace["sheets"][number]["root"] = { type: "leaf", id: `p${++n}`, content: term(`t${n}x`, `staff-member-${n}-crew-rs`) };
     for (let p = 1; p < MAX_PANES; p++) {
@@ -38,7 +38,7 @@ test("12 sheets of 8 panes stay within the 3000-byte budget, keeping the current
   assert.ok(value.length <= COOKIE_BUDGET, `${value.length} bytes`);
   const back = deserialize(value);
   assert.equal(back.active, "s3");
-  assert.ok(back.sheets.length >= 1 && back.sheets.length < MAX_SHEETS);
+  assert.ok(back.sheets.length >= 1 && back.sheets.length < STORED_SHEETS);
   // 丢掉的是最久没看的：留下来的都排在 mru 的前面。
   assert.deepEqual(back.recent, ws.recent.slice(0, back.recent.length));
 });
@@ -107,4 +107,52 @@ test("the cookie name is crew-ws- plus the FNV-1a hash of the project root", () 
   assert.equal(fnv1a32("foobar"), "bf9cf968");
   assert.match(cookieName("/home/u/app"), /^crew-ws-[0-9a-f]{8}$/u);
   assert.notEqual(cookieName("/home/u/app"), cookieName("/mnt/c/u/app"));
+});
+
+test("only the twelve most recently used tabs are stored", () => {
+  // 交互模型 v2 S2：内存里不设上限；cookie 只存最近用过的 12 个。
+  let ws = EMPTY_WORKSPACE;
+  for (let i = 1; i <= 15; i++) ws = at(ws, term(`t${i}`));
+  assert.equal(ws.sheets.length, 15);
+  // 回去用一下最早开的那个：它成了最近用过的，应当留下。
+  const first = ws.sheets[0]?.id ?? "";
+  ws = activate(ws, first);
+  const back = deserialize(serialize(ws));
+  assert.equal(back.sheets.length, STORED_SHEETS);
+  assert.equal(back.active, first);
+  const addresses = back.sheets.map((sheet) => {
+    const leaf = leaves(sheet.root)[0];
+    return leaf?.content.kind === "term" ? leaf.content.address : "";
+  });
+  // 留下的是最近用过的 12 个（t1 加最后开的 11 个），标签栏顺序不变；t2–t4 不存。
+  assert.deepEqual(addresses, ["t1", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12", "t13", "t14", "t15"]);
+});
+
+test("two staff tabs round-trip in v1", () => {
+  // 每个员工一个标签页（O2）：cookie 格式不变，只是可以有多个 staff 叶子。
+  let ws = at(EMPTY_WORKSPACE, { kind: "staff", name: "alice" });
+  ws = at(ws, { kind: "staff", name: "bob" });
+  const value = serialize(ws);
+  assert.match(decodeURIComponent(value), /^\{"v":1,/);
+  const back = deserialize(value);
+  assert.deepEqual(
+    back.sheets.map((sheet) => leaves(sheet.root)[0]?.content),
+    [
+      { kind: "staff", name: "alice" },
+      { kind: "staff", name: "bob" },
+    ],
+  );
+  assert.deepEqual(back.sheets, ws.sheets);
+  // 同一个员工在 cookie 里出现两次（手改、旧数据）：只留第一个。
+  const twice = encodeURIComponent(
+    JSON.stringify({
+      v: 1,
+      active: "s1",
+      sheets: [
+        { id: "s1", f: "p1", n: { id: "p1", c: "staff", name: "alice" } },
+        { id: "s2", f: "p2", n: { id: "p2", c: "staff", name: "alice" } },
+      ],
+    }),
+  );
+  assert.equal(deserialize(twice).sheets.length, 1);
 });

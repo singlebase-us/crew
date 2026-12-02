@@ -11,7 +11,6 @@ import type {
   OpenedShell,
   LintFinding,
   Meta,
-  StaffDetail,
   StaffSummary,
 } from "./api/types";
 import { type Route, routeHash, useAsync, useInterval, useRoute } from "./hooks";
@@ -47,11 +46,10 @@ import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
 import { useTheme } from "./shell/theme";
-import type { Tab } from "./pages/StaffPage";
+import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
 import { DeleteDialog } from "./pages/DeleteDialog";
 import { LintDialog } from "./pages/LintDialog";
-import { confirmDiscard } from "./widgets/dirty";
 import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
@@ -65,7 +63,6 @@ import {
   locate,
   type OpenIntent,
   sheetOf,
-  staffIn,
   tabStepTarget,
 } from "./workspace/model/sheets";
 import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
@@ -138,7 +135,6 @@ export function App() {
   const [route, go] = useRoute();
   const [theme, chooseTheme] = useTheme();
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<Tab>("profile");
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
@@ -198,10 +194,10 @@ export function App() {
     [ws],
   );
   const liveCwd = useLiveCwd(openTerminals, current !== null && current.kind === "term" ? current.address : null);
-  // 员工页是哪个员工，以工作区里的员工内容为准（架构评审 W3），不看地址栏。
-  const staffName = staffIn(ws)?.name ?? null;
-  // 左栏高亮、j / k 的起点：聚焦的是员工页时，就是它的员工。
+  // 左栏的选中（`.sel`）：当前标签页是员工页时，就是它的员工。
   const selected = current?.kind === "staff" ? current.name : null;
+  // `j` / `k` 移动的高亮（`.cursor`，O3）：只移高亮，Enter 才打开；点开一个员工时跟过去。
+  const [cursor, setCursor] = useState<string | null>(null);
 
   // 网页新开的 shell（`crew.shell=1`）：格的关闭语义、左栏「Shell」一组、标签页确认都看它。
   // 加上这次页面里刚开出来的地址：`/api/instances` 最多 3 秒后才把它们算进 `shells`，这段空窗里
@@ -273,12 +269,12 @@ export function App() {
     null;
 
   /**
-   * 打开一个内容。未保存检查只在两处（§4.26）：员工标签页里换员工（`select`）、关掉员工标签页
-   * （`closeTab`）。切标签页、开终端、去协作图、去设置都不问——员工页常驻，不再卸载，脏文档还在。
-   * `where`：`replace` 换掉聚焦面板，`left` / `right` / `up` / `down` 把那一格一分为二，`tab` 新开一个标签页。
+   * 打开一个内容（§4.26 交互模型 v2 O1–O6）：已经开着就切到它的标签页并聚焦那一格；没开着时 `tab`（默认）新开一个
+   * 标签页，`left` / `right` / `up` / `down` 把那一格一分为二。永远不替换已有的格子。未保存检查只剩关员工标签页
+   * 一处（`closeTab`）：员工页每个员工一个、常驻，切来切去都不丢未保存的修改。
    * `at`（叶子 id）只在拖拽时给：拆那一格、用它所在的标签页（WK5）。
    */
-  const openContent = (content: Content, where: OpenIntent["where"] = "replace", at?: string) => {
+  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string) => {
     workspace.open(at === undefined ? { content, where } : { content, where, at });
   };
 
@@ -308,28 +304,28 @@ export function App() {
     return [name, parent.agent, parent.where].filter((part) => part).join(" · ");
   };
 
-  // 员工标签页里换员工：先过未保存检查（§4.26 里仅有的两处之一），正在编辑、还没保存的内容不要静默丢掉。
-  // 员工页是常驻的，所以「换」要看工作区里那个员工页现在是谁（`staffIn`），不看是否聚焦着它。
+  /**
+   * 打开一个员工（O2）：员工行、搜索框回车、招聘成功、lint 弹层、员工页里点别的员工、`j` / `k` 之后的 Enter 都走这里。
+   * 每个员工一个标签页：开着就跳过去，没开就新开；不再换掉别的员工页，所以也不再问「放弃未保存的修改」。
+   * 左栏的高亮（`j` / `k` 的起点）跟到这个员工。
+   */
   const select = (name: string) => {
     if (name === "") return;
-    const page = staffIn(ws);
-    if (page !== null && page.name !== name) {
-      void confirmDiscard().then((ok) => {
-        if (ok) workspace.open({ content: { kind: "staff", name }, where: "replace" });
-      });
-      return;
-    }
-    workspace.open({ content: { kind: "staff", name }, where: "replace" });
+    setCursor(name);
+    workspace.open({ content: { kind: "staff", name }, where: "tab" });
   };
 
-  // 右键「编辑档案」：先切到档案标签再选中，这样选中同一个员工时标签也会回来。
+  // 右键「编辑档案」：打开（或切到）这个员工的标签页，并让那一页切到档案标签（每一页自己持有小标签）。
+  const tabRequestSeq = useRef(0);
+  const [tabRequest, setTabRequest] = useState<TabRequest | null>(null);
   const editStaff = (name: string) => {
-    setTab("profile");
+    tabRequestSeq.current += 1;
+    setTabRequest({ name, tab: "profile", seq: tabRequestSeq.current });
     select(name);
   };
 
-  // 点实例行 = 切到这个终端（已开着就聚焦过去，否则在聚焦面板里换成它，§4.26「左栏」）。
-  const openTerminal = (address: string, where: OpenIntent["where"] = "replace") => {
+  // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
+  const openTerminal = (address: string, where: OpenIntent["where"] = "tab") => {
     if (address === "") return;
     openContent({ kind: "term", address, name: terminalName(address) }, where);
   };
@@ -479,7 +475,7 @@ export function App() {
     if (!mirroring) setMirroring(true);
     const wanted = contentOf(route, terminalName);
     if (wanted === null || sameTarget(wanted, current)) return;
-    workspace.open({ content: wanted, where: "replace" });
+    workspace.open({ content: wanted, where: "tab" });
     // 只跟地址栏走：工作区自己变了由下面的镜像写回地址栏，不在这里再打开一遍。
   }, [route, workspace.ready]);
   useEffect(() => {
@@ -621,21 +617,11 @@ export function App() {
   const dirtyStaff = useMemo(() => new Set(dirtyOwners), [dirtyOwners]);
   const tabDirty = useCallback((content: Content) => content.kind === "staff" && dirtyStaff.has(content.name), [dirtyStaff]);
 
-  const loadDetail = useMemo(
-    () => (staffName === null ? null : (signal: AbortSignal) => api.staff.get(staffName, signal)),
-    [staffName],
-  );
-  const detail = useAsync<StaffDetail>(loadDetail, `staff:${staffName ?? ""}`);
-  // 换了员工，标签回到档案。只跟员工页的名字：数据到达时不要再重置一次，
-  // 否则用户在加载期间点过的标签会被第二次重置掉（评审 S1）。
-  useEffect(() => setTab("profile"), [staffName]);
-
-  // 详情页里的写操作（保存档案、编辑 profile、删除员工）之后：重取详情、员工列表与 lint。
+  // 员工页里的写操作（保存档案、编辑 profile）之后：重取员工列表与 lint（那一页的详情它自己重取）。
   const reloadStaff = useCallback(() => {
-    detail.reload();
     staff.reload();
     lint.reload();
-  }, [detail.reload, staff.reload, lint.reload]);
+  }, [staff.reload, lint.reload]);
 
   const visible = useMemo(() => {
     const list = staff.data ?? [];
@@ -647,13 +633,14 @@ export function App() {
     );
   }, [staff.data, search]);
 
-  // 选中行始终在视野里：j / k 连按时列表不会跑出屏幕（旧网页用 scrollIntoView({block:"nearest"})）。
+  // 高亮行始终在视野里：j / k 连按时列表不会跑出屏幕（旧网页用 scrollIntoView({block:"nearest"})）。
+  const shownRow = cursor ?? selected;
   useEffect(() => {
-    if (selected === null) return;
+    if (shownRow === null) return;
     document
-      .querySelector(`#staff .row[data-name="${CSS.escape(selected)}"]`)
+      .querySelector(`#staff .row[data-name="${CSS.escape(shownRow)}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+  }, [shownRow]);
 
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
   // lint 徽章三态（视觉稿 2026-12-01）：还没读到 → 不出现；读到且干净 → `ok`（✓）；
@@ -683,9 +670,9 @@ export function App() {
             return next;
           });
           return true;
-        // Ctrl/⌘+S 交给当前内容（员工页保存文档），只在档案标签上（旧版行为）。
+        // Ctrl/⌘+S 交给当前内容（员工页保存文档）；只在那一页的档案标签上生效（编辑器只在那时登记，旧版行为）。
         case "save":
-          return tab === "profile" && current !== null && paneCommand(current, { kind: "save" });
+          return current !== null && paneCommand(current, { kind: "save" });
         case "escape":
           return current !== null && paneCommand(current, { kind: "escape" });
         // 关闭聚焦的格子：查看格只断开（终端照常运行），员工页先过未保存检查（§4.26）。
@@ -723,15 +710,24 @@ export function App() {
         case "help":
           setHelpOpen(true);
           return true;
+        // `j` / `k` 只移高亮，不打开（O3）；起点是高亮，没有高亮时是当前员工页。
         case "staff-step": {
           if (visible.length === 0) return false;
-          const at = visible.findIndex((entry) => entry.name === selected);
-          // 没有选中时 j 从第一个开始、k 从最后一个开始；选中后到哪一头就停在哪一头。
+          const at = visible.findIndex((entry) => entry.name === (cursor ?? selected));
+          // 没有起点时 j 从第一个开始、k 从最后一个开始；到哪一头就停在哪一头。
           const next =
             at < 0
               ? visible[command.step > 0 ? 0 : visible.length - 1]
               : visible[Math.min(Math.max(at + command.step, 0), visible.length - 1)];
-          if (next !== undefined) select(next.name);
+          if (next !== undefined) setCursor(next.name);
+          return true;
+        }
+        // Enter（焦点不在控件上）：打开聚焦着的员工行，没有就打开高亮的那个（同 O2）。
+        case "staff-open": {
+          const row = document.activeElement?.closest<HTMLElement>("#staff .row[data-name]");
+          const name = row?.dataset["name"] ?? cursor;
+          if (name === null || name === undefined) return false;
+          select(name);
           return true;
         }
       }
@@ -741,16 +737,10 @@ export function App() {
   // 面板内容要用的应用数据（`panes/deps.ts`）。
   const paneDeps: PaneDeps = {
     staff: {
-      // 只取着员工页那一个员工的详情；名字对不上（刚换员工、请求还没发）就是加载中。
-      detailOf: (name) =>
-        name === staffName
-          ? { detail: detail.data, error: detail.error, loading: detail.loading }
-          : { detail: null, error: null, loading: true },
       meta: meta.data,
       lint: lint.data ?? [],
       staffNames: (staff.data ?? []).map((entry) => entry.name),
-      tab,
-      onTab: setTab,
+      tabRequest,
       onOpenStaff: select,
       onDelete: (name) => setDeleteTarget(name),
       onReload: reloadStaff,
@@ -791,6 +781,7 @@ export function App() {
               staffNames={staffNames}
               staffTitles={staffTitles}
               selected={selected}
+              cursor={cursor}
               staff={staff.data}
               visible={visible}
               lint={lint.data ?? []}
@@ -915,11 +906,11 @@ export function App() {
             forgetStaffOrder(name);
             staff.reload();
             lint.reload();
-            // DeleteDialog 提交前已经问过「放弃未保存的修改」，这里直接跳转。
-            // 再走 select() 会问第二遍，第二次取消还会停在已删除员工的白页上。
-            // 删掉的正是员工页上的那个：关掉员工页（用户 2026-11-30：回到空状态，从左侧再选一个）。
-            const page = locate(ws, "staff");
-            if (page !== null && staffName === name) workspace.close(page.leaf.id);
+            // DeleteDialog 提交前已经问过「放弃未保存的修改」，这里直接关掉这个员工的标签页（每个员工一个，O2；
+            // 用户 2026-11-30：回到别的标签页或空状态，从左侧再选一个）。
+            const page = locate(ws, `staff:${name}`);
+            if (page !== null) workspace.close(page.leaf.id);
+            if (cursor === name) setCursor(null);
           }}
         />
       )}

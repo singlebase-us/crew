@@ -177,8 +177,9 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
     saveRef.current = save;
   }, [save]);
 
-  // 全局 Ctrl/⌘+S 也能保存当前文档（旧网页就是全局的，焦点可以在员工列表或搜索框里）。
-  useEffect(() => registerDocSaver(kind, () => void saveRef.current()), [kind]);
+  // 全局 Ctrl/⌘+S 也能保存当前文档（旧网页就是全局的，焦点可以在员工列表或搜索框里）。只在面板可见时登记：
+  // 员工页常驻、每个员工一个，看不见的那些不能接 Ctrl+S。
+  useEffect(() => (active ? registerDocSaver(kind, staff, () => void saveRef.current()) : undefined), [kind, staff, active]);
 
   // 编辑器只建一次；重建由 generation 触发（换员工、重新载入后内容/换行符变了）。
   useEffect(() => {

@@ -229,7 +229,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Search staff": "搜索员工",
   "Close a dialog / leave the search box": "关闭弹层 / 离开搜索框",
   "Focus the search box": "聚焦搜索框",
-  "Move up and down between staff": "在员工之间上下移动",
+  "Move the highlight in the staff list": "在员工列表里上下移动高亮",
+  "Open the highlighted staff member": "打开高亮的员工",
   "Save the profile being edited": "保存正在编辑的档案",
   "Show this help": "显示这个帮助",
   "This project has no staff available. Click \"＋ Hire\" in the top right to create one.": "当前项目没有可用的员工。点右上角「＋ 招聘」新建。",
@@ -249,7 +250,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   " / {n} characters": " / {n} 字",
   "{n} memory entries": "记忆 {n} 条",
   "Memory": "记忆",
-  "Select a staff member on the left.": "从左侧选一个员工。",
   "Profile": "档案",
   "Reviews to": "评审线",
 

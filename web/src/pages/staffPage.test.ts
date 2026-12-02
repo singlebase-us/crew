@@ -25,19 +25,24 @@ function propsOf(source: string, tag: string): string {
   return match[0];
 }
 
-test("StaffPage: 记忆标签把 onChanged 接到 props.onReload", () => {
+// 交互模型 v2 O2 起每个员工页自己持有详情：`reload` 先重取这一页的详情，再让 App 重取员工列表与 lint。
+test("StaffPage: reload 重取这一页的详情，再交给 props.onReload", () => {
+  assert.match(staffPage, /const reload = useCallback\(\(\) => \{\s*reloadDetail\(\);\s*onReload\(\);/u);
+});
+
+test("StaffPage: 记忆标签把 onChanged 接到 reload", () => {
   assert.match(
     propsOf(staffPage, "MemoryTab"),
-    /onChanged=\{props\.onReload\}/u,
-    "MemoryTab 的 onChanged 必须接 props.onReload，否则头部计数不刷新",
+    /onChanged=\{reload\}/u,
+    "MemoryTab 的 onChanged 必须接 reload，否则头部计数不刷新",
   );
 });
 
-test("StaffPage: 日志标签把 onChanged 接到 props.onReload", () => {
+test("StaffPage: 日志标签把 onChanged 接到 reload", () => {
   assert.match(
     propsOf(staffPage, "LogTab"),
-    /onChanged=\{props\.onReload\}/u,
-    "LogTab 撤销后也要刷新头部计数，onChanged 必须接 props.onReload",
+    /onChanged=\{reload\}/u,
+    "LogTab 撤销后也要刷新头部计数，onChanged 必须接 reload",
   );
 });
 
@@ -61,11 +66,11 @@ test("StaffPage: 第四个标签是 Advanced，profile.toml 表单常驻", () =>
     "TABS 里要有 Advanced（任务 #221 第 2 条）",
   );
   // 与档案编辑器同样的做法：常驻 + hidden，切标签不丢未保存内容。
-  assert.match(staffPage, /hidden=\{props\.tab !== "advanced"\}/u);
+  assert.match(staffPage, /hidden=\{tab !== "advanced"\}/u);
   assert.match(
     propsOf(staffPage, "AdvancedTab"),
-    /active=\{props\.tab === "advanced"\}/u,
-    "AdvancedTab 要拿到 active，才知道什么时候第一次取详情",
+    /active=\{props\.visible && tab === "advanced"\}/u,
+    "AdvancedTab 要拿到 active（这一页可见且在高级标签上），才知道什么时候第一次取详情",
   );
 });
 
