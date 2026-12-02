@@ -201,7 +201,7 @@ case "$cmd" in
     # target/debug/crew 与假程序。整场验证用 launch 这一刻的副本（布局同 target：bin/crew 旁边是 examples/），
     # 来源记在 run.env 的 CREW_BIN_SOURCE。
     mkdir -p "$RUN_DIR/bin/examples" || die "建不了 $RUN_DIR/bin" "检查 run 目录是否可写"
-    for f in "$EXAMPLES_DIR"/fake-hc "$EXAMPLES_DIR"/fake-agent "$EXAMPLES_DIR"/fake-opener; do
+    for f in "$EXAMPLES_DIR"/fake-hc "$EXAMPLES_DIR"/fake-agent; do
       [ -x "$f" ] || continue
       cp "$f" "$RUN_DIR/bin/examples/" || die "复制不了 $f" "检查磁盘空间（df -h）"
     done
