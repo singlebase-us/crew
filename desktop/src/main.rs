@@ -514,7 +514,7 @@ fn start_blocking(
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
         // Ended only once the window is open, so a failure still reaches
         // `start_saved`'s error path.
-        open_crew_window(app, url, &title, &location)
+        open_crew_window(app, url, &title, &location, true)
             .inspect(|()| auto.into_iter().for_each(|a| _ = shell.finish_start(a)))
     };
     opened.inspect_err(|_| shell.stop())?;
@@ -540,6 +540,7 @@ fn open_crew_window(
     url: Url,
     title: &str,
     location: &Location,
+    visible: bool,
 ) -> Result<(), Problem> {
     if let Some(old) = app.get_webview_window(CREW) {
         let _ = old.destroy();
@@ -581,6 +582,9 @@ fn open_crew_window(
         .title(title)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
+        // A window the user sent to the tray stays there: a serve restart in
+        // the background must not pop it back up.
+        .visible(visible)
         .on_document_title_changed(|window, _title| follow_page_lang(window, false))
         .on_page_load(move |window, payload| {
             if payload.event() == PageLoadEvent::Finished {
@@ -615,10 +619,17 @@ fn follow_restart(app: &AppHandle, url: &str, location: &Location) {
         Location::Native => "crew".to_string(),
         Location::Wsl { distro } => format!("crew (WSL: {distro})"),
     };
-    let current = app.get_webview_window(CREW).and_then(|w| w.url().ok());
+    let old = app.get_webview_window(CREW);
+    let current = old.as_ref().and_then(|w| w.url().ok());
     if !page::follows_restart(current.as_ref(), &url) {
         return;
     }
+    // Closing the window only hides it while there is a tray, so a restart
+    // has to bring it back the way the user left it.
+    let visible = old
+        .as_ref()
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
     // A webview is destroyed on the event loop, and its label only frees up
     // once that happened, so the old window goes out first and this thread
     // waits for it before opening the new one. The shell would exit on an
@@ -639,7 +650,7 @@ fn follow_restart(app: &AppHandle, url: &str, location: &Location) {
     let mut last = None;
     let mut opened = false;
     for _ in 0..50 {
-        match open_crew_window(app, url.clone(), &title, location) {
+        match open_crew_window(app, url.clone(), &title, location, visible) {
             Ok(()) => {
                 opened = true;
                 break;
@@ -1279,6 +1290,30 @@ mod tests {
         assert!(
             builder.contains(".disable_drag_drop_handler()"),
             "the crew window must disable Tauri's drag-and-drop handler, or the workspace cannot drag anything"
+        );
+        assert!(
+            builder.contains(".visible(visible)"),
+            "the crew window must honour the visibility it is opened with, or a restart pops a hidden window back up"
+        );
+    }
+
+    #[test]
+    fn a_restart_opens_the_window_with_the_visibility_it_had() {
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+            .expect("the shell source");
+        let start = source
+            .find("fn follow_restart")
+            .expect("follow_restart moved; update this test");
+        let rest = &source[start..];
+        let end = rest[1..].find("\nfn ").map_or(rest.len(), |at| at + 1);
+        let body = &rest[..end];
+        assert!(
+            body.contains("is_visible()"),
+            "a restart must read the visibility of the window it replaces"
+        );
+        assert!(
+            body.contains("open_crew_window(app, url.clone(), &title, location, visible)"),
+            "a restart must pass the old visibility to the new window"
         );
     }
 }
