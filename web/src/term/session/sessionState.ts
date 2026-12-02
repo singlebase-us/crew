@@ -3,9 +3,10 @@
 // 断开后先读一次 `/api/terminals/<addr>/screen` 判断原因：读得到画面 → serve 还在，静默重连；连不上 serve →
 // 退避重试；别的错误照原样显示 hint。
 //
-// 「终端结束了」只有两个依据（§4.26 交互模型 v2 X1、X4，V2 评审 P2 2026-12-02）：服务端用关闭码 4000 收尾
-// （hc 关了通道且 `hc get` 是 finished，reason 带退出码，V2-be），或者 `/api/instances` 不再列出它
-// （`shell/gone.ts`）。这里不猜，断线一律静默重连、从不放弃：握手被拒（画面却读得到，可能只是 hc 这一次没让
+// 「终端结束了」只认确认过的依据（§4.26 交互模型 v2 X1、X4，V2 评审 P2 2026-12-02）：服务端用关闭码 4000
+// 收尾（hc 关了通道且 `hc get` 是 finished，reason 带退出码，V2-be）；`/api/instances` 不再列出它
+// （`shell/gone.ts`）；断开后读 `/screen` 得到 404（hc 说这个地址不存在，`not_found`）——第三条给不在左栏里的
+// 终端（`#term/<地址>` 打开的）一个确定的终点（V2 评审第二轮 P2）。这里不猜，断线一律静默重连、从不放弃：握手被拒（画面却读得到，可能只是 hc 这一次没让
 // attach）、连上不久又断，都只让下一次重连等得更久（300 ms 起翻倍，最多 10 s），免得来回连得太勤；真结束了的
 // 终端，下一次轮询会把格子移走。（取代 2026-11-29 的「连上不到 3 s 又断、连续 3 次 → 不再自动重连，换上快照」。）
 //
@@ -58,12 +59,17 @@ export const NO_RETRIES: RetryCount = { unstable: 0, offline: 0 };
 /** 断开后读 `/screen` 的结果。 */
 export type Probe =
   | { kind: "screen" }
+  /** `/screen` 回 404：hc 不认识这个地址了（已经结束并被删掉，或者从来就没有）。 */
+  | { kind: "missing" }
   /** 连不上 serve（`NetworkError`）。 */
   | { kind: "network" }
   | { kind: "error"; err: unknown };
 
-/** 断开之后显示什么、要不要重连。这里从不判定「终端结束了」（见文件头）。 */
-export interface DropDecision {
+/** 断开之后怎么办：hc 确认这个地址不存在了就结束会话（`end`），否则显示什么、要不要重连。 */
+export type DropDecision = { end: true } | Reconnect;
+
+export interface Reconnect {
+  end: false;
   notice: Notice;
   /** 隔多久重连同一个终端；`null` 不自动重连（只有「别的错误」）。 */
   reconnectMs: number | null;
@@ -74,22 +80,26 @@ export interface DropDecision {
  * 连接断了（或握手没成）之后怎么办。`lived` 是握手成功到断开的毫秒数，握手没成功为 `null`。
  */
 export function afterDrop(lived: number | null, probe: Probe, retry: RetryCount): DropDecision {
+  // 确认过的终点：会话结束，格子由工作区移除；拿不到退出码，不弹提示。
+  if (probe.kind === "missing") return { end: true };
   if (probe.kind === "network") {
     return {
+      end: false,
       notice: { kind: "offline" },
       reconnectMs: Math.min(OFFLINE_RETRY_MS * 2 ** retry.offline, RETRY_MAX_MS),
       retry: { ...retry, offline: retry.offline + 1 },
     };
   }
   if (probe.kind === "error") {
-    return { notice: { kind: "failed", failure: { err: probe.err } }, reconnectMs: null, retry };
+    return { end: false, notice: { kind: "failed", failure: { err: probe.err } }, reconnectMs: null, retry };
   }
   // 读得到画面：serve 还在，静默重连（留着刚才的实时画面）。连得稳的断线马上重连；握手被拒、连上不久又断，
   // 按连续不稳的次数退避。
   if (lived !== null && lived >= STABLE_MS) {
-    return { notice: { kind: "lost" }, reconnectMs: RECONNECT_MS, retry: { unstable: 0, offline: 0 } };
+    return { end: false, notice: { kind: "lost" }, reconnectMs: RECONNECT_MS, retry: { unstable: 0, offline: 0 } };
   }
   return {
+    end: false,
     notice: { kind: "lost" },
     reconnectMs: Math.min(RECONNECT_MS * 2 ** retry.unstable, RETRY_MAX_MS),
     retry: { unstable: retry.unstable + 1, offline: 0 },

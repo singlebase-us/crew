@@ -22,7 +22,7 @@
 // 保证的顺序；顺序不对时结果仍然正确，只是多建一个 xterm（评审 A7）。格子的登记见 `slots.ts`：会话
 // 搬到别的格子后，旧格子不会再把它的 xterm 交给别人（评审 A3）。
 //
-// 断开后的处理见 `sessionState.ts`。终端结束了（只认关闭码 4000，评审 P2 2026-12-02）时会话不再重连，
+// 断开后的处理见 `sessionState.ts`。终端结束了（关闭码 4000，或断开后 `/screen` 404；评审 P2 2026-12-02）时会话不再重连，
 // 通知 `onEnded` 的订阅者（`panes/term.tsx`），由工作区移除格子（§4.26 交互模型 v2 X1）；这里不留最后
 // 画面、不盖提示。
 
@@ -30,7 +30,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IDisposable, type ITerminalOptions, Terminal } from "@xterm/xterm";
-import { NetworkError } from "../../api/client";
+import { HttpError, NetworkError } from "../../api/client";
 import { api } from "../../api/endpoints";
 import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
@@ -71,7 +71,10 @@ export interface TermHandle {
   unmount(): void;
   /** `false` = 停放：关 WS、交还 WebGL，保留 xterm 和画面；`true` 时重连。 */
   setVisible(visible: boolean): void;
-  /** 工作区把这个面板标为聚焦：现在连着就给终端焦点，否则连上时给。别处的输入框正在用时不抢。 */
+  /**
+   * 工作区把这个面板标为聚焦、或用户点了它：现在连着就给终端焦点，否则连上时给（别处的输入框正在用时不抢）；
+   * 断开等退避时顺便立刻重连一次。
+   */
   focus(): void;
   /** 订阅状态；订阅时立刻推一次当前状态。返回退订函数。 */
   subscribe(listener: (state: SessionState) => void): () => void;
@@ -642,6 +645,11 @@ class Session {
     const decide = (probe: Probe) => {
       if (conn.done) return;
       const next = afterDrop(lived, probe, this.retry);
+      // hc 说这个地址不存在了（`/screen` 404）：确认过的终点，结束会话（格子由工作区移除，不知道退出码）。
+      if (next.end) {
+        this.end(null);
+        return;
+      }
       this.retry = next.retry;
       this.show(next.notice);
       if (next.reconnectMs === null) return;
@@ -656,7 +664,14 @@ class Session {
     };
     api.terminal.screen(this.address, conn.abort.signal).then(
       () => decide({ kind: "screen" }),
-      (err: unknown) => decide(err instanceof NetworkError ? { kind: "network" } : { kind: "error", err }),
+      (err: unknown) =>
+        decide(
+          err instanceof NetworkError
+            ? { kind: "network" }
+            : err instanceof HttpError && err.status === 404
+              ? { kind: "missing" }
+              : { kind: "error", err },
+        ),
     );
   }
 }

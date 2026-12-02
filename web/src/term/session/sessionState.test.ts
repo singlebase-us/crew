@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   afterDrop,
+  type DropDecision,
   exitOf,
   LOST_NOTICE_MS,
   NO_RETRIES,
@@ -11,13 +12,21 @@ import {
   NUDGE_MIN_GAP_MS,
   nudgeNow,
   RECONNECT_MS,
+  type Reconnect,
   RETRY_MAX_MS,
   STABLE_MS,
 } from "./sessionState.ts";
 
+/** 断线后应当继续重连（不是结束）：断言并收窄类型。 */
+function reconnects(next: DropDecision): Reconnect {
+  assert.equal(next.end, false);
+  if (next.end) throw new Error("unreachable");
+  return next;
+}
+
 test("a drop after a stable connection reconnects at once and keeps the live picture", () => {
-  const next = afterDrop(STABLE_MS + 1, { kind: "screen" }, { unstable: 4, offline: 3 });
-  assert.deepEqual(next, { notice: { kind: "lost" }, reconnectMs: RECONNECT_MS, retry: { unstable: 0, offline: 0 } });
+  const next = reconnects(afterDrop(STABLE_MS + 1, { kind: "screen" }, { unstable: 4, offline: 3 }));
+  assert.deepEqual(next, { end: false, notice: { kind: "lost" }, reconnectMs: RECONNECT_MS, retry: { unstable: 0, offline: 0 } });
 });
 
 test("a refused handshake while the screen is readable reconnects quietly and never ends the session", () => {
@@ -26,9 +35,8 @@ test("a refused handshake while the screen is readable reconnects quietly and ne
   let retry = { unstable: 0, offline: 2 };
   const delays: (number | null)[] = [];
   for (let i = 0; i < 8; i++) {
-    const next = afterDrop(null, { kind: "screen" }, retry);
+    const next = reconnects(afterDrop(null, { kind: "screen" }, retry));
     assert.deepEqual(next.notice, { kind: "lost" });
-    assert.ok(!("ended" in next));
     delays.push(next.reconnectMs);
     retry = next.retry;
   }
@@ -41,14 +49,14 @@ test("dropping right after connecting again and again keeps reconnecting with a 
   let retry = NO_RETRIES;
   const delays: (number | null)[] = [];
   for (let i = 0; i < 6; i++) {
-    const next = afterDrop(10, { kind: "screen" }, retry);
+    const next = reconnects(afterDrop(10, { kind: "screen" }, retry));
     assert.deepEqual(next.notice, { kind: "lost" });
     delays.push(next.reconnectMs);
     retry = next.retry;
   }
   assert.deepEqual(delays, [RECONNECT_MS, 600, 1200, 2400, 4800, 9600]);
   // 连上满 3 秒再断：回到 300 ms。
-  assert.deepEqual(afterDrop(STABLE_MS, { kind: "screen" }, retry).retry, { unstable: 0, offline: 0 });
+  assert.deepEqual(reconnects(afterDrop(STABLE_MS, { kind: "screen" }, retry)).retry, { unstable: 0, offline: 0 });
 });
 
 test("focusing or typing in a pane that waits to reconnect reconnects at once, at most every 300 ms", () => {
@@ -62,6 +70,16 @@ test("focusing or typing in a pane that waits to reconnect reconnects at once, a
   // 没有排着的重连（连着、正在握手、别的错误不重试、停放）：什么都不做。
   assert.equal(nudgeNow(null, 5000), false);
   assert.equal(nudgeNow(0, 5000), false);
+});
+
+test("a terminal hc no longer knows ends the session when the screen read says 404", () => {
+  // V2 评审第二轮 P2：`#term/<地址>` 打开、不在 /api/instances 里的终端收不到「列表消失」；退出后被删掉时
+  // `/screen` 回 404（hc 的 not_found）——这是确认过的终点，不是猜，会话结束、格子移除。
+  for (const lived of [null, 10, STABLE_MS + 1]) {
+    assert.deepEqual(afterDrop(lived, { kind: "missing" }, { unstable: 3, offline: 1 }), { end: true });
+  }
+  // 读得到画面（哪怕握手被拒）仍然只是断线：继续重连。
+  assert.equal(afterDrop(null, { kind: "screen" }, NO_RETRIES).end, false);
 });
 
 test("a drop shows no notice until it has lasted 1 s", () => {
@@ -92,7 +110,7 @@ test("serve unreachable backs off from 1 s, doubling up to 10 s", () => {
   let retry = NO_RETRIES;
   const delays: (number | null)[] = [];
   for (let i = 0; i < 6; i++) {
-    const next = afterDrop(null, { kind: "network" }, retry);
+    const next = reconnects(afterDrop(null, { kind: "network" }, retry));
     assert.deepEqual(next.notice, { kind: "offline" });
     delays.push(next.reconnectMs);
     retry = next.retry;
@@ -102,7 +120,7 @@ test("serve unreachable backs off from 1 s, doubling up to 10 s", () => {
 
 test("any other error is shown as is and not retried", () => {
   const err = new Error("no such terminal");
-  const next = afterDrop(500, { kind: "error", err }, NO_RETRIES);
+  const next = reconnects(afterDrop(500, { kind: "error", err }, NO_RETRIES));
   assert.deepEqual(next.notice, { kind: "failed", failure: { err } });
   assert.equal(next.reconnectMs, null);
 });
