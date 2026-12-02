@@ -6,6 +6,7 @@
 // - 终端自己报的目录（OSC 633 / OSC 7，`reported`）当场换，不问接口；
 // - 焦点换了立刻问一次（刚开出来的 shell 除外，它的起点目录 `remember` 已经知道了）；
 // - 用户提交了一行（`submitted`，回车）→ 150 ms 后问一次；问着的时候又来一次就等这次答复回来再问；
+//   这次答复还是原来的目录、而该终端自己从没报过目录（`secondRead`），说明 `hc` 还没跟上，500 ms 后补读一次；
 // - 聚焦的那一格每 2 秒、其余每 10 秒问一次；
 // - 重连上了（`reattached`）：attach 的重绘不重放 OSC，焦点那一格立刻重读一次。
 //
@@ -18,12 +19,14 @@ import { useInterval } from "../hooks.ts";
 import {
   FOCUSED_CWD_MS,
   LIVE_CWD_MS,
+  SECOND_READ_MS,
   SUBMIT_DEBOUNCE_MS,
   cwdWanted,
   dueSubmits,
   readCwd,
   replyIsOld,
   requestCwd,
+  secondRead,
   settleCwd,
   withCwd,
   withoutCwd,
@@ -64,34 +67,65 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
   // 每个地址最后一次「终端自己报目录」的时刻：读的答复若在它前后 `READ_LAG_MS` 内发出，答复可能比报告旧
   // （`replyIsOld`），丢掉。OSC 与轮询同时在跑，只靠「谁先回来」判先后会闪回旧目录。
   const reportedAt = useRef(new Map<string, number>());
+  // 回车后的补读定时器（每个地址最多一个）。
+  const secondTimers = useRef(new Map<string, number>());
+  // 当前显示的目录：答复回来时要用它判断「这次读到的是不是还是原来那个」（`secondRead`）。
+  const dirsRef = useRef<readonly CwdDir[]>([]);
+
+  const apply = useCallback((entry: CwdDir): void => {
+    const next = withCwd(dirsRef.current, entry);
+    if (next === dirsRef.current) return;
+    dirsRef.current = next;
+    setDirs(next);
+  }, []);
+
+  const forget = useCallback((address: string): void => {
+    const next = withoutCwd(dirsRef.current, address);
+    if (next === dirsRef.current) return;
+    dirsRef.current = next;
+    setDirs(next);
+  }, []);
 
   // `ask` 在答复回来时可能要再调自己一次（`again`），用 ref 免得 `useCallback` 里引用到自己。
-  const askRef = useRef<(address: string) => void>(() => {});
+  const askRef = useRef<(address: string, afterSubmit?: boolean) => void>(() => {});
 
-  const ask = useCallback((address: string): void => {
+  /** `afterSubmit` 为真表示这次读是回车触发的（可能要补读一次）。 */
+  const ask = useCallback((address: string, afterSubmit: boolean = false): void => {
     if (!requestCwd(inFlight.current, again.current, address)) return;
-    asked.current.set(address, Date.now());
     const issuedAt = Date.now();
+    asked.current.set(address, issuedAt);
     api.terminal.cwd(address).then(
       (reply) => {
         // 问出去前后终端报过目录：这次答复可能比报告旧，别把标题栏拉回去。
         if (replyIsOld(issuedAt, reportedAt.current.get(address) ?? 0)) return;
-        setDirs((prev) => withCwd(prev, readCwd(reply.data)));
+        const entry = readCwd(reply.data);
+        const shown = dirsRef.current.find((item) => item.address === address)?.cwd ?? null;
+        const changed = shown !== entry.cwd;
+        apply(entry);
+        // 回车后 150 ms 那次读多半太早（`hc` 要 0.25–0.46 秒才认得新目录）：没变、又不是自己报目录的终端，
+        // 500 ms 后再读一次（落在回车后约 0.65 秒）。`afterSubmit` 只传一层，补读自己不会再补。
+        if (afterSubmit && secondRead(reportedAt.current.has(address), changed)) {
+          const timer = window.setTimeout(() => {
+            secondTimers.current.delete(address);
+            askRef.current(address);
+          }, SECOND_READ_MS);
+          secondTimers.current.set(address, timer);
+        }
       },
       // 404 / 409 / 502 / 断网：目录只是锦上添花，静默退回启动目录（忘掉读到过的，别显示一个过时的目录）。
-      () => setDirs((prev) => withoutCwd(prev, address)),
+      () => forget(address),
     ).finally(() => {
       // 在飞期间又回车了一次：现在再问，拿到的是回车之后的目录。
-      if (settleCwd(inFlight.current, again.current, address)) askRef.current(address);
+      if (settleCwd(inFlight.current, again.current, address)) askRef.current(address, afterSubmit);
     });
-  }, []);
+  }, [apply, forget]);
   askRef.current = ask;
 
   /** 到点的回车问一次；还有没到点的就按最早的那个再排一次定时器。 */
   const pumpSubmits = useCallback((): void => {
     submitTimer.current = null;
     const now = Date.now();
-    for (const address of dueSubmits(submits.current, asked.current, now)) ask(address);
+    for (const address of dueSubmits(submits.current, asked.current, now)) ask(address, true);
     let wait: number | null = null;
     for (const [address, at] of submits.current) {
       const askedAt = asked.current.get(address);
@@ -107,6 +141,8 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
   useEffect(() => () => {
     if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
     submitTimer.current = null;
+    for (const timer of secondTimers.current.values()) window.clearTimeout(timer);
+    secondTimers.current.clear();
   }, []);
 
   // 焦点换了、或工作区里开着的终端变了：问到点的那些（焦点那一格无论如何都问）。
@@ -117,6 +153,11 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
     for (const address of [...submits.current.keys()]) if (!open.has(address)) submits.current.delete(address);
     for (const address of [...asked.current.keys()]) if (!open.has(address)) asked.current.delete(address);
     for (const address of [...reportedAt.current.keys()]) if (!open.has(address)) reportedAt.current.delete(address);
+    for (const [address, timer] of [...secondTimers.current]) {
+      if (open.has(address)) continue;
+      window.clearTimeout(timer);
+      secondTimers.current.delete(address);
+    }
     const focusChanged = lastFocus.current !== focused;
     lastFocus.current = focused;
     for (const address of cwdWanted(focused, addresses, asked.current, Date.now(), LIVE_CWD_MS, focusChanged)) {
@@ -142,24 +183,24 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
   const read = useCallback(async (address: string): Promise<string | null> => {
     try {
       const reply = await api.terminal.cwd(address);
-      setDirs((prev) => withCwd(prev, readCwd(reply.data)));
+      apply(readCwd(reply.data));
       return reply.data.cwd;
     } catch {
       return null;
     }
-  }, []);
+  }, [apply]);
 
   const remember = useCallback((address: string, cwd: string): void => {
     asked.current.set(address, Date.now());
     fresh.current.add(address);
-    setDirs((prev) => withCwd(prev, { address, cwd }));
-  }, []);
+    apply({ address, cwd });
+  }, [apply]);
 
   const reported = useCallback((address: string, cwd: string): void => {
     // 终端报的就是真的：当场换，`withCwd` 同目录时返回原对象，不会白白重渲染。记下时刻，让前后在飞的 `/cwd` 答复作废。
     reportedAt.current.set(address, Date.now());
-    setDirs((prev) => withCwd(prev, { address, cwd }));
-  }, []);
+    apply({ address, cwd });
+  }, [apply]);
 
   const submitted = useCallback((address: string): void => {
     submits.current.set(address, Date.now());

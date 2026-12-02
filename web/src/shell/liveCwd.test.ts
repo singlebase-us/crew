@@ -9,6 +9,8 @@ import {
   cwdWanted,
   dueSubmits,
   readCwd,
+  SECOND_READ_MS,
+  secondRead,
   replyIsOld,
   requestCwd,
   settleCwd,
@@ -150,4 +152,11 @@ test("a directory reported around a read wins over the read's answer", () => {
   assert.equal(replyIsOld(10_000, 8_500, 1_000), false);
   // 窗口可以调（测试里收紧到 300 ms）。
   assert.equal(replyIsOld(10_000, 9_600, 300), false);
+});
+
+test("the debounced read is followed by one more when a shell without reports shows no change", () => {
+  assert.equal(SECOND_READ_MS, 500);
+  assert.equal(secondRead(false, false), true, "no report, nothing changed: hc may simply be behind");
+  assert.equal(secondRead(false, true), false, "it already moved, no need");
+  assert.equal(secondRead(true, false), false, "the shell reports its own directory, so hc lag does not matter");
 });

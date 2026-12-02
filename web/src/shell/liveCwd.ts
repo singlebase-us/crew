@@ -108,6 +108,22 @@ export function settleCwd(inFlight: Set<string>, again: Set<string>, address: st
 export const READ_LAG_MS = 1_000;
 
 /**
+ * 回车之后要不要再读一次：第一次读在 150 ms 就发出去了，而 `hc` 要到 0.25–0.46 秒（实测）才认得新的前台目录，
+ * 只有装了 integration 的 shell 会自己报 OSC（`reported`）。所以「shell 从没报过目录」且「这次读回来的还是原来
+ * 那个目录」时，补一次读——不然没装 integration 的 shell 要等 2 秒的轮询才更新。最多补一次。
+ */
+export const SECOND_READ_MS = 500;
+
+/**
+ * 回车后的第一次读回来之后，要不要再补一次：`hasReported` 是「这个终端自己报过目录」（装了 integration），
+ * `changed` 是「这次读到的和原来显示的不一样」。自己会报的不用补；已经变了也不用补；没报过又没变，多半是 `hc`
+ * 还没跟上（0.25–0.46 秒），补一次就够（补读落在回车后约 0.65 秒，留出余量）。
+ */
+export function secondRead(hasReported: boolean, changed: boolean): boolean {
+  return !hasReported && !changed;
+}
+
+/**
  * 一次 `/cwd` 的答复还能不能用。两条来源同时在跑：终端自己报的（OSC，立刻且准确）与轮询/回车后的读（可能落后
  * `READ_LAG_MS`）。终端在「问出去之后」或「问出去之前一瞬间」报过目录时，这次答复可能比报告旧，不能用它把标题栏
  * 拉回去——否则注入过 integration 的 shell 里 `cd` 会先对、再闪回旧目录、两秒后才对。
