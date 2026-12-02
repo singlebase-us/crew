@@ -7,10 +7,10 @@
 - `staff-list` 左侧列出可用员工（名字 + 头衔），并显示“在岗 (N)”的实例数。
 - `staff-layout` 左栏占满左侧整个高度（用户 2026-11-30，像 herdr app）：顶部 `.aside-head` 是收起按钮 `#aside-toggle` 和应用名 `crew`，顶栏 `header` 只盖右侧主区（标签栏、＋、招聘）。两者都是 40 px 高（视觉稿 2026-12-01，原 48 px）、下边线连成一条。设置、协作图、lint、帮助四个图标与搜索框一起在左栏底部，左栏收起时跟着收起（用户 2026-12-01：不挪到顶栏，入口靠展开左栏或快捷键）。收起后左栏 `hidden`，`#aside-toggle` 和 `crew` 换到顶栏左端（页面上始终只有一个 `#aside-toggle`，`aria-expanded` 分别是 `true` / `false`）；用键盘按的话焦点跟到另一个按钮上；收起状态存 `localStorage["crew-aside-collapsed"]`，刷新后还在。判据：`aside` 的 `top` 是 0、高度等于视口，`header` 的 `left` 等于左栏宽度，`.aside-head` 与 `header` 的 `bottom` 相等；`crew-verify web click --selector '#aside-toggle'` 后 `header` 的 `left` 变成 0。驱动的视口固定 1400×900，要量 1280×800 / 窄窗口参照 2026-11-30 的脚本 `crew-rs-runs/2026-11-30-senior-fe-full-height-sidebar/evidence/logs/shots.mjs`（仓库外）。顶栏高度固定 40 px，不随窗口宽度变化；标签挤到 88 px 就横向滚动（两端 `mask` 渐隐）。
 - `staff-search` 左栏底部的搜索框 `#search` 按名字/头衔过滤列表（WK3 起从顶栏挪下来，id 不变；顶栏的宽度留给标签页）。左栏收起时按 `/` 会先展开左栏再聚焦它。
-- `staff-select` 点一行进入员工页；员工页是常驻的整页标签页（WK3），已经有了就切过去，地址变成 `#staff/<name>`。
-- `staff-unsaved-tabs` 改了不保存 → 切到终端标签页再切回员工标签页，内容还在、不弹确认（未保存检查只在员工页里换员工、关员工标签页两处）。
+- `staff-select` 点一行进入员工页；**每个员工一个**常驻的整页标签页（交互模型 v2 O2）：这个员工的已经开着就切过去，没有就新开一个，别的员工页不动；地址变成 `#staff/<name>`。员工页自己持有详情和档案 / 记忆 / 日志 / 高级的小标签（换到别的员工页再回来，小标签还在原处）。
+- `staff-unsaved-tabs` 改了不保存 → 切到终端标签页再切回员工标签页，内容还在、不弹确认（未保存检查只剩关员工标签页一处：员工页每个员工一个，不再有「换员工」）。
 - `staff-tabs` 员工页有档案、记忆、日志、高级四个标签（不带计数；「高级」里是 profile.toml 表单）；lint 不占标签，有问题时详情页顶部出警告条（见 `lint.md`）。
-- `staff-keys` 键盘：`j` / `k` 选下一个 / 上一个员工（没有选中时 `j` 从第一个、`k` 从最后一个开始），`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档。
+- `staff-keys` 键盘：`j` / `k` **只移高亮**（`#staff .row.cursor`，交互模型 v2 O3；起点是高亮，没有高亮时是当前员工页；都没有时 `j` 从第一个、`k` 从最后一个开始），焦点不在按钮 / 链接 / 输入框上时按 `Enter` 才打开高亮的员工（同 `staff-select`）；`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档——只存当前可见的那个员工页的档案（每个员工一个员工页，看不见的不接）。
 - `staff-bad-hash` 地址里的 `#staff/<坏转义>`（例如 `#staff/%E0`）当作没有选中员工，页面照常可用。
 - `staff-lint-mark` 有 lint 问题的员工在左栏行末带一个 `▲`（`title` 是问题数）。
 - `staff-row-menu` 右键员工行弹自定义菜单（用户 2026-11-30）：`#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」）里是「编辑档案」（`[data-id="edit"]`，选中该员工并切到「档案」标签）和「删除…」（`[data-id="delete"]`，danger；打开与员工页右上「删除…」相同的 `DeleteDialog`，输入员工名才能提交，走 `hire.md` 的删除接口）。Esc 关、↑↓ 走项（跳过禁用项）、Enter 选中、点外面关、不出视口；行本身可聚焦，`Shift+F10` 或菜单键也能开。输入框与编辑器里的右键仍是系统菜单（`web/src/shell/nativeMenu.ts`）。
