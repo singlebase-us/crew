@@ -1,5 +1,6 @@
 use super::{
-    Client, Forward, Sub, initial_size, input_bytes, parse_size, poll_client, pump, split,
+    Client, Forward, Sub, initial_display, initial_size, input_bytes, parse_size, poll_client,
+    pump, split,
 };
 use crate::hc::TermSize;
 use std::collections::VecDeque;
@@ -52,6 +53,7 @@ struct Sent {
 enum Event {
     Resize(u16, u16),
     Input(Vec<u8>),
+    Facts(serde_json::Value),
 }
 
 impl Forward for Sent {
@@ -62,6 +64,11 @@ impl Forward for Sent {
 
     fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()> {
         self.events.push(Event::Input(bytes.to_vec()));
+        self.result()
+    }
+
+    fn facts(&mut self, display: &crate::hc::Display) -> crate::error::Result<()> {
+        self.events.push(Event::Facts(display.to_json()));
         self.result()
     }
 }
@@ -434,5 +441,84 @@ fn pump_keeps_hc_while_the_client_answers_pings() {
         wait_for_connect_log(&log, Duration::from_secs(10)),
         connect_record(&["close"]),
         "客户端挂断后照常 CLOSE"
+    );
+}
+
+/// 握手里的配色与格子尺寸（PLAN §4.23 第 8a 条）：都可省；给了就必须是 `%23rrggbb` / `<宽>x<高>`。
+#[test]
+fn display_query_is_parsed_and_validated() {
+    assert_eq!(initial_display("cols=80&rows=24&history=0").unwrap(), None);
+    assert_eq!(
+        initial_display("cols=80&rows=24&fg=%23ABCDEF&bg=%23ffffff&cursor=%23ff0000&cell=9x18")
+            .unwrap(),
+        Some(crate::hc::Display {
+            fg: Some("#abcdef".to_owned()),
+            bg: Some("#ffffff".to_owned()),
+            cursor: Some("#ff0000".to_owned()),
+            cell: Some((9, 18)),
+        })
+    );
+    assert_eq!(
+        initial_display("bg=%23ffffff").unwrap(),
+        Some(crate::hc::Display {
+            bg: Some("#ffffff".to_owned()),
+            ..Default::default()
+        })
+    );
+    for (query, key) in [
+        ("fg=ffffff", "fg"),
+        ("bg=%23fff", "bg"),
+        ("cursor=%23gggggg", "cursor"),
+        ("bg=%23ffffff00", "bg"),
+        ("cell=0x18", "cell"),
+        ("cell=9x1001", "cell"),
+        ("cell=9", "cell"),
+        ("cell=9x", "cell"),
+        ("cell=9.5x18", "cell"),
+    ] {
+        let err = initial_display(query).unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Invalid, "{query}");
+        assert_eq!(
+            err.message(),
+            format!("the {key} in the query string is not in the expected form"),
+            "{query}"
+        );
+        assert_eq!(
+            err.hint(),
+            "send fg, bg and cursor as %23rrggbb (#rrggbb, URL-encoded) and cell as <width>x<height> in device pixels (1-1000 each), or leave them out"
+        );
+    }
+}
+
+/// 客户端的 `{"display":{…}}` 文本帧转成 FACTS（规范化成小写、只含给了的键）；格式不对的整帧丢弃，
+/// 不断开，和尺寸帧、键入的先后顺序不变。
+#[test]
+fn display_frame_becomes_facts_or_is_dropped() {
+    let mut wire = Wire::new(&[
+        text(r##"{"display":{"bg":"#FFFFFF","cell":[9,18]}}"##),
+        // 丢弃：空、短色、带透明度、多余的键、外层多余的键、cell 越界或形状不对、不是对象。
+        text(r#"{"display":{}}"#),
+        text(r##"{"display":{"bg":"#fff"}}"##),
+        text(r##"{"display":{"bg":"#ffffff80"}}"##),
+        text(r##"{"display":{"bg":"#ffffff","font":"x"}}"##),
+        text(r##"{"display":{"bg":"#ffffff"},"cols":80}"##),
+        text(r#"{"display":{"cell":[0,18]}}"#),
+        text(r#"{"display":{"cell":[9,18,1]}}"#),
+        text(r#"{"display":"dark"}"#),
+        text(r#"{"cols":100,"rows":30}"#),
+        text(r##"{"display":{"fg":"#1e1e1e","bg":"#ffffff","cursor":"#ff0000","cell":[9,18]}}"##),
+        pong(1),
+    ]);
+    let (state, seen) = poll(&mut wire, 1);
+    assert_eq!(state, Client::Alive);
+    assert_eq!(
+        seen,
+        [
+            Event::Facts(serde_json::json!({"bg": "#ffffff", "cell": [9, 18]})),
+            Event::Resize(100, 30),
+            Event::Facts(serde_json::json!({
+                "fg": "#1e1e1e", "bg": "#ffffff", "cursor": "#ff0000", "cell": [9, 18]
+            })),
+        ]
     );
 }

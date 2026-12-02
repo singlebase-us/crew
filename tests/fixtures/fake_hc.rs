@@ -43,6 +43,7 @@
 //!   `observe: true` 时回终端自己的 80x24），然后在新通道上发 `FAKE_HC_SCREEN` 的字节；
 //!   每收到一个 CREDIT 帧再发一次 `FAKE_HC_SCREEN2`（没设就不发）；收到 RESIZE 帧（kind 3）
 //!   记一条 `resize <整帧的十六进制>`，并在通道上回同样一行文本，测试不必等日志落盘；
+//!   收到 FACTS 帧（kind 5，PLAN §4.23 第 8a 条）记一条 `facts <payload 原文>` 并同样回显；
 //!   通道上的 DATA 帧（网页输入）同样记一条 `input <payload 的十六进制>` 并回显；
 //!   输入正好是 `fake-hc:exit` 时什么都不记、立即退出，模拟 `hc connect` 意外死掉；
 //!   收到 CLOSE 帧记一条 `close` 后结束。
@@ -289,6 +290,7 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
     const KIND_CREDIT: u8 = 1;
     const KIND_CLOSE: u8 = 2;
     const KIND_RESIZE: u8 = 3;
+    const KIND_FACTS: u8 = 5;
 
     let mut queued: Option<Vec<u8>> =
         non_empty("FAKE_HC_SCREEN2").map(|v| v.to_string_lossy().into_owned().into_bytes());
@@ -361,6 +363,13 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 whole.extend_from_slice(&payload);
                 let hex: String = whole.iter().map(|byte| format!("{byte:02x}")).collect();
                 let note = format!("resize {hex}");
+                record.extend_from_slice(note.as_bytes());
+                record.push(0);
+                write_frame(out, CHANNEL, KIND_DATA, format!("{note}\r\n").as_bytes());
+            }
+            (CHANNEL, KIND_FACTS) => {
+                // viewer 的配色与格子尺寸（PLAN §4.23 第 8a 条）：payload 原文（JSON）记下来并回显。
+                let note = format!("facts {}", String::from_utf8_lossy(&payload));
                 record.extend_from_slice(note.as_bytes());
                 record.push(0);
                 write_frame(out, CHANNEL, KIND_DATA, format!("{note}\r\n").as_bytes());

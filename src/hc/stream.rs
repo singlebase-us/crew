@@ -29,6 +29,8 @@ pub(super) const KIND_DATA: u8 = 0;
 pub(super) const KIND_CREDIT: u8 = 1;
 pub(super) const KIND_CLOSE: u8 = 2;
 pub(super) const KIND_RESIZE: u8 = 3;
+/// viewer 的配色与格子尺寸（[`Display`]）有变化：payload 是 JSON，hc 按键合并（PLAN §4.23 第 8a 条）。
+pub(super) const KIND_FACTS: u8 = 5;
 /// 网页能要的终端尺寸范围。下限：再小 TUI 排不出东西；上限：挡住算错的面板尺寸把终端撑到没法用。
 pub const MIN_COLS: u16 = 20;
 pub const MAX_COLS: u16 = 500;
@@ -89,10 +91,67 @@ pub(super) fn resize_frame(channel: u32, size: TermSize) -> Vec<u8> {
     encode(channel, KIND_RESIZE, &payload)
 }
 
+/// 一个 viewer 的配色与格子尺寸（PLAN §4.23 第 8a 条）：hc 用它回答程序对前景色、背景色、光标色
+/// （OSC 10 / 11 / 12）和像素尺寸（`CSI 16 t` / `CSI 14 t`）的查询。不报的项 hc 用自己的默认值
+/// （深色背景），浅色主题下程序会按深色挑颜色。每一项都可以没有；颜色是规范化后的小写 `#rrggbb`。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Display {
+    pub fg: Option<String>,
+    pub bg: Option<String>,
+    pub cursor: Option<String>,
+    /// 格子的设备像素尺寸（宽、高）。
+    pub cell: Option<(u16, u16)>,
+}
+
+impl Display {
+    /// 格子尺寸每一边的上限（设备像素）。
+    pub const MAX_CELL: u64 = 1000;
+
+    /// 一项都没有。
+    pub fn is_empty(&self) -> bool {
+        self.fg.is_none() && self.bg.is_none() && self.cursor.is_none() && self.cell.is_none()
+    }
+
+    /// `#rrggbb`（6 位十六进制，大小写都认）→ 小写；别的写法是 `None`。
+    pub fn color(text: &str) -> Option<String> {
+        let hex = text.strip_prefix('#')?;
+        (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| format!("#{}", hex.to_ascii_lowercase()))
+    }
+
+    /// 1–[`Display::MAX_CELL`] 的两个整数；越界是 `None`。
+    pub fn cell_size(width: u64, height: u64) -> Option<(u16, u16)> {
+        let ok = |v: u64| (1..=Self::MAX_CELL).contains(&v);
+        let width = u16::try_from(width).ok().filter(|_| ok(width))?;
+        let height = u16::try_from(height).ok().filter(|_| ok(height))?;
+        Some((width, height))
+    }
+
+    /// hc 的 `Display` JSON：只含有的那几项（`hc schema` 里每项都可省）。
+    pub fn to_json(&self) -> Value {
+        let mut map = serde_json::Map::new();
+        for (key, value) in [("fg", &self.fg), ("bg", &self.bg), ("cursor", &self.cursor)] {
+            if let Some(value) = value {
+                map.insert(key.to_owned(), json!(value));
+            }
+        }
+        if let Some((width, height)) = self.cell {
+            map.insert("cell".to_owned(), json!([width, height]));
+        }
+        Value::Object(map)
+    }
+}
+
 /// `terminal.attach` 的请求。`history` 是重放多少行滚动历史（0 只要当前屏幕，PLAN §4.26 WB2）；
 /// `resize_notifications` 不要：实测可改尺寸的 viewer 要了也拿不到（回复里是 false）。
-pub(super) fn attach_request(address: &str, size: TermSize, history: u32) -> Value {
-    json!({
+/// `display` 有内容时放进 `display`；没有（或一项都没有）时请求与加这个参数之前逐字相同。
+pub(super) fn attach_request(
+    address: &str,
+    size: TermSize,
+    history: u32,
+    display: Option<&Display>,
+) -> Value {
+    let mut request = json!({
         "jsonrpc": "2.0",
         "id": ATTACH_ID,
         "method": "terminal.attach",
@@ -104,7 +163,11 @@ pub(super) fn attach_request(address: &str, size: TermSize, history: u32) -> Val
             "history": history,
             "resize_notifications": false,
         },
-    })
+    });
+    if let Some(display) = display.filter(|d| !d.is_empty()) {
+        request["params"]["display"] = display.to_json();
+    }
+    request
 }
 
 /// 一帧 hc 帧。
@@ -219,6 +282,13 @@ impl TermWriter {
         self.send(KIND_CREDIT, &bytes.to_le_bytes())
     }
 
+    /// 这个 viewer 的配色或格子尺寸变了：FACTS 帧，hc 按键合并（PLAN §4.23 第 8a 条）。
+    pub fn facts(&mut self, display: &Display) -> Result<()> {
+        let payload = serde_json::to_vec(&display.to_json())
+            .map_err(|e| broken(format!("cannot encode the display facts: {e}")))?;
+        self.send(KIND_FACTS, &payload)
+    }
+
     /// 把终端排成 `size`。同一个终端有几个 viewer 时，最后发尺寸的那个说了算。
     pub fn resize(&mut self, size: TermSize) -> Result<()> {
         self.write(&resize_frame(self.channel, size))
@@ -284,9 +354,18 @@ pub(super) fn attach_with(
     address: &str,
     size: TermSize,
     history: u32,
+    display: Option<&Display>,
     envs: &[(&str, &str)],
 ) -> Result<Attached> {
-    attach_within(program, address, size, history, envs, ATTACH_DEADLINE)
+    attach_within(
+        program,
+        address,
+        size,
+        history,
+        display,
+        envs,
+        ATTACH_DEADLINE,
+    )
 }
 
 /// 同 [`attach_with`]，握手（hello + attach 的回复）最多等 `deadline`。超时就结束 `hc connect`，
@@ -296,6 +375,7 @@ pub(super) fn attach_within(
     address: &str,
     size: TermSize,
     history: u32,
+    display: Option<&Display>,
     envs: &[(&str, &str)],
     deadline: Duration,
 ) -> Result<Attached> {
@@ -322,10 +402,13 @@ pub(super) fn attach_within(
             let _ = std::io::copy(&mut err, &mut sink);
         });
     }
+    let display = display.cloned();
     let owned = address.to_owned();
     let work = move || {
         stdin.and_then(|stdin| {
-            stdout.and_then(|stdout| handshake(stdin, stdout, &owned, size, history))
+            stdout.and_then(|stdout| {
+                handshake(stdin, stdout, &owned, size, history, display.as_ref())
+            })
         })
     };
     // 读写在另一条线程里：到期时结束 `hc connect`，那条线程读到 EOF 自己退出。
@@ -366,6 +449,7 @@ fn handshake(
     address: &str,
     size: TermSize,
     history: u32,
+    display: Option<&Display>,
 ) -> Result<(TermReader, ChildStdin, u16, u16)> {
     let mut out = BufReader::new(out);
 
@@ -388,7 +472,7 @@ fn handshake(
     check_hello(&reply)?;
 
     // attach：控制通道上的一帧 JSON-RPC。
-    let payload = serde_json::to_vec(&attach_request(address, size, history))
+    let payload = serde_json::to_vec(&attach_request(address, size, history, display))
         .map_err(|e| broken(format!("cannot encode the terminal.attach request: {e}")))?;
     inp.write_all(&encode(CHANNEL_CONTROL, KIND_DATA, &payload))
         .and_then(|()| inp.flush())
@@ -571,11 +655,46 @@ mod tests {
         );
     }
 
+    /// 不带 display（或一项都没有）时 attach 请求与以前逐字相同；带了就只放给了的项
+    /// （PLAN §4.23 第 8a 条）。
+    #[test]
+    fn attach_request_carries_display_only_when_given() {
+        let size = TermSize::new(80, 24).unwrap();
+        let plain = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "terminal.attach",
+            "params": {
+                "terminal": "t1",
+                "cols": 80,
+                "rows": 24,
+                "observe": false,
+                "history": 0,
+                "resize_notifications": false,
+            },
+        });
+        assert_eq!(attach_request("t1", size, 0, None), plain);
+        assert_eq!(
+            attach_request("t1", size, 0, Some(&super::Display::default())),
+            plain
+        );
+        let light = super::Display {
+            fg: Some("#1e1e1e".to_owned()),
+            bg: Some("#ffffff".to_owned()),
+            cursor: None,
+            cell: Some((9, 18)),
+        };
+        let mut with = plain.clone();
+        with["params"]["display"] =
+            serde_json::json!({"fg": "#1e1e1e", "bg": "#ffffff", "cell": [9, 18]});
+        assert_eq!(attach_request("t1", size, 0, Some(&light)), with);
+    }
+
     #[test]
     fn attach_request_carries_history() {
         let size = TermSize::new(132, 43).expect("in range");
         assert_eq!(
-            attach_request("wsl/t67", size, 5000),
+            attach_request("wsl/t67", size, 5000, None),
             serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": 1,
