@@ -1,15 +1,15 @@
 //! Starting and stopping the `crew serve` child process. Uses std only; the
 //! argv comes from [`crate::launch`].
 
-use std::io::{BufRead, BufReader, Read};
-use std::net::{SocketAddr, TcpStream};
+use std::io::Read;
 use std::process::ExitStatus;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::backend::{Backend, Hello};
 use crate::launch::{self, Launch, Location, Os, Problem};
 
 /// Bytes of stderr kept for error reports.
@@ -51,9 +51,8 @@ fn spawn_problem(l: &Launch, loc: &Location, err: &std::io::Error) -> Problem {
     }
 }
 
-/// Runs `crew serve --help` and checks it knows `--no-open`. `Ok(true)` when
-/// it also knows `--exit-on-stdin-close`, i.e. whether [`start`] may pass it.
-pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Result<bool, Problem> {
+/// Runs `crew serve --help` and checks it knows `--stdio` (PLAN §4.31.2).
+pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Result<(), Problem> {
     if let Location::Native = loc {
         if !std::path::Path::new(crew).is_file() {
             return Err(Problem::new(
@@ -78,14 +77,14 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Resu
         .output()
         .map_err(|e| spawn_problem(&l, loc, &e))?;
     let stdout = launch::decode_console(&out.stdout);
-    if out.status.success() && launch::help_supports_no_open(&stdout) {
-        return Ok(launch::help_supports_exit_on_stdin_close(&stdout));
+    if out.status.success() && launch::help_supports_stdio(&stdout) {
+        return Ok(());
     }
     let stderr = launch::tail_lines(&launch::decode_console(&out.stderr), STDERR_LINES);
     let (message, hint) = if out.status.success() {
         (
-            format!("{crew} serve --help has no --no-open"),
-            "this crew is not crew-rs, or it is too old; set the absolute path to crew-rs under Advanced".to_string(),
+            format!("{crew} serve --help has no --stdio"),
+            "this crew is not crew-rs, or it is older than this app: update crew-rs (in the crew-rs checkout run make install-linux, or reinstall), or set the absolute path to a current crew-rs under Advanced".to_string(),
         )
     } else {
         let hint = match loc {
@@ -101,14 +100,15 @@ pub fn check_crew(loc: &Location, crew: &str, workdir: &str, path: &str) -> Resu
     Err(Problem::new(message, hint).with_stderr(stderr))
 }
 
-/// A running `crew serve`.
+/// A running `crew serve --stdio`.
 pub struct Running {
     child: Child,
-    // Write end of crew serve's stdin; never written. It lives exactly as long
-    // as this process holds it, so if the shell is killed the OS closes it and
-    // `crew serve --exit-on-stdin-close` exits (PLAN §4.12「退出」).
-    _stdin: Option<ChildStdin>,
-    pub url: String,
+    /// The connection over the child's stdin / stdout. stdin lives exactly as
+    /// long as this process holds it, so if the shell is killed the OS closes
+    /// it and serve exits (PLAN §4.12「退出」).
+    pub backend: Arc<Backend>,
+    pub hello: Hello,
+    pub location: Location,
     pub id: u64,
     stderr: Arc<Mutex<Vec<u8>>>,
 }
@@ -127,7 +127,10 @@ impl Running {
         }
     }
 
+    /// Ends serve: the page's streams are told first, then the child goes.
     pub fn stop(mut self) {
+        self.backend.end_streams("backend-stopped");
+        self.backend.hang_up();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -162,8 +165,7 @@ fn collect_stderr(mut src: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
     buf
 }
 
-/// Starts `crew serve` and waits for the address line. `exit_on_stdin_close`
-/// is the result of [`check_crew`].
+/// Starts `crew serve --stdio` and waits for its hello (PLAN §4.31.2).
 pub fn start(
     loc: &Location,
     crew: &str,
@@ -171,33 +173,18 @@ pub fn start(
     path: &str,
     env: &[(String, String)],
     id: u64,
-    exit_on_stdin_close: bool,
 ) -> Result<Running, Problem> {
-    let l = launch::serve_launch(loc, crew, workdir, path, env, exit_on_stdin_close);
+    let l = launch::serve_launch(loc, crew, workdir, path, env);
     let mut child = command(&l)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| spawn_problem(&l, loc, &e))?;
-    let stdin = child.stdin.take();
     let stderr = match child.stderr.take() {
         Some(s) => collect_stderr(s),
         None => Arc::new(Mutex::new(Vec::new())),
     };
-    let (tx, rx) = mpsc::channel::<Option<String>>();
-    if let Some(out) = child.stdout.take() {
-        thread::spawn(move || {
-            let mut reader = BufReader::new(out);
-            let mut first = String::new();
-            let got = matches!(reader.read_line(&mut first), Ok(n) if n > 0);
-            let _ = tx.send(got.then_some(first));
-            // Keep draining so the child never blocks on a full pipe.
-            let mut sink = Vec::new();
-            let _ = reader.read_to_end(&mut sink);
-        });
-    }
-
     let fail = |mut child: Child, p: Problem| -> Problem {
         let _ = child.kill();
         let _ = child.wait();
@@ -210,58 +197,40 @@ pub fn start(
             p
         }
     };
-
-    let deadline = Instant::now() + Duration::from_secs(launch::URL_TIMEOUT_SECS);
-    let line = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(Some(line)) => line,
-        Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let p = Problem::new(
+            "crew serve has no stdin or stdout pipe",
+            "press Start to try again",
+        );
+        return Err(fail(child, p));
+    };
+    let timeout = Duration::from_secs(launch::HELLO_TIMEOUT_SECS);
+    let (backend, hello, skipped) = match Backend::connect(stdin, stdout, timeout) {
+        Ok(connected) => connected,
+        Err(why) => {
             thread::sleep(Duration::from_millis(200));
-            let status = child
-                .try_wait()
-                .ok()
-                .flatten()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "stdout is closed".into());
-            let tail = stderr_tail(&stderr);
-            let p = Problem::new(
-                format!("crew serve exited before printing its address ({status})"),
-                launch::exit_hint(loc, &tail),
-            );
-            return Err(fail(child, p));
-        }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            let p = Problem::new(
-                format!(
-                    "no address from crew serve within {} seconds",
-                    launch::URL_TIMEOUT_SECS
+            let exited = child.try_wait().ok().flatten().map(|s| s.to_string());
+            let p = match exited {
+                Some(status) => Problem::new(
+                    format!("crew serve exited before saying hello ({status}): {why}"),
+                    launch::exit_hint(loc),
                 ),
-                "read the stderr below; run the same command by hand in a terminal to reproduce (the first start of a WSL distro can be slow, so try again)",
-            );
-            return Err(fail(child, p));
-        }
-    };
-    let url = match launch::parse_url_line(&line) {
-        Ok(u) => u,
-        Err(p) => return Err(fail(child, p)),
-    };
-    if let Some(port) = launch::url_port(&url) {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-        if TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_err() {
-            let hint = match loc {
-                Location::Wsl { distro } => launch::forward_hint(distro),
-                Location::Native => {
-                    "check that the firewall or security software allows this local port"
-                        .to_string()
-                }
+                None => Problem::new(
+                    why,
+                    "read the stderr below; run the same command by hand in a terminal to reproduce (the first start of a WSL distro can be slow, so try again)",
+                ),
             };
-            let p = Problem::new(format!("cannot reach {}", addr), hint);
             return Err(fail(child, p));
         }
+    };
+    for line in skipped {
+        eprintln!("crew-desktop: crew serve printed before its frames: {line}");
     }
     Ok(Running {
         child,
-        _stdin: stdin,
-        url,
+        backend,
+        hello,
+        location: loc.clone(),
         id,
         stderr,
     })

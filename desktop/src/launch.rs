@@ -1,5 +1,5 @@
-//! Pure logic of the shell: where to run, the exact argv, how to read the
-//! address `crew serve` prints. Nothing here touches Tauri or spawns a process,
+//! Pure logic of the shell: where to run, the exact argv, how to recognise a
+//! crew that speaks `serve --stdio`. Nothing here touches Tauri or spawns a process,
 //! so all of it is unit-tested (PLAN §4.12).
 
 use std::collections::BTreeMap;
@@ -12,22 +12,24 @@ pub const WSL_EXE: &str = "wsl.exe";
 /// Sets PATH in front of crew inside the distro (see [`crew_launch`]).
 pub const ENV_EXE: &str = "/usr/bin/env";
 
-/// Makes `crew serve` exit when its stdin reaches EOF (PLAN §4.6). The shell
-/// holds the write end of a stdin pipe and never writes to it; when the shell
-/// dies for any reason, kill -9 and Task Manager included, the OS closes that
-/// end and crew serve follows, also through the `wsl.exe` relay.
-pub const EXIT_ON_STDIN_CLOSE: &str = "--exit-on-stdin-close";
+/// `crew serve --stdio` (PLAN §4.31.2): the shell talks to serve over the
+/// child's stdin / stdout, so there is no port, no token and no reliance on
+/// WSL2 forwarding localhost. stdin is the data channel, so when the shell
+/// dies for any reason, kill -9 and Task Manager included, the OS closes it
+/// and crew serve exits, also through the `wsl.exe` relay. Its presence in
+/// `serve --help` is also how the shell tells a new enough crew-rs apart.
+pub const STDIO_FLAG: &str = "--stdio";
 
-/// How long to wait for the address line before giving up (PLAN §4.12).
-pub const URL_TIMEOUT_SECS: u64 = 10;
+/// How long to wait for the hello frame before giving up (PLAN §4.31.2).
+pub const HELLO_TIMEOUT_SECS: u64 = 10;
 
 /// Upper bound for the whole WSL probe; the script has its own, shorter
 /// limits per step (PLAN §4.12「WSL 自动探测」).
 pub const PROBE_TIMEOUT_SECS: u64 = 30;
 
 /// How long a WSL distribution may take to come up before serving, on a
-/// cold start (PLAN §4.12「WSL 冷启动」). Separate from [`URL_TIMEOUT_SECS`]:
-/// the address deadline starts only after the warm-up returned.
+/// cold start (PLAN §4.12「WSL 冷启动」). Separate from [`HELLO_TIMEOUT_SECS`]:
+/// the hello deadline starts only after the warm-up returned.
 pub const PREWARM_TIMEOUT_SECS: u64 = 60;
 
 /// The marker that makes the keep-awake process identifiable, so crew only
@@ -226,38 +228,27 @@ pub fn usable_session(raw: &str) -> Option<String> {
     ok.then(|| raw.to_string())
 }
 
-/// `crew serve --port 0 --no-open [--exit-on-stdin-close]`; `--no-open` keeps
-/// crew from opening a second, browser window. `exit_on_stdin_close` comes
-/// from [`help_supports_exit_on_stdin_close`]: an older crew-rs without the
-/// switch still starts, just without the protection against a killed shell.
+/// `crew serve --stdio` (PLAN §4.31.2).
 pub fn serve_launch(
     loc: &Location,
     crew: &str,
     workdir: &str,
     path: &str,
     env: &[(String, String)],
-    exit_on_stdin_close: bool,
 ) -> Launch {
-    let mut sub = vec!["serve", "--port", "0", "--no-open"];
-    if exit_on_stdin_close {
-        sub.push(EXIT_ON_STDIN_CLOSE);
-    }
-    crew_launch(loc, crew, workdir, path, env, &sub)
+    crew_launch(loc, crew, workdir, path, env, &["serve", STDIO_FLAG])
 }
 
 /// `crew serve --help`, used to make sure the binary is crew-rs and knows
-/// `--no-open` before starting it (an old build or another program may be first
+/// `--stdio` before starting it (an old build or another program may be first
 /// on PATH). No environment: `serve --help` does not depend on it.
 pub fn help_launch(loc: &Location, crew: &str, workdir: &str, path: &str) -> Launch {
     crew_launch(loc, crew, workdir, path, &[], &["serve", "--help"])
 }
 
-pub fn help_supports_no_open(help: &str) -> bool {
-    help.contains("--no-open")
-}
-
-pub fn help_supports_exit_on_stdin_close(help: &str) -> bool {
-    help.contains(EXIT_ON_STDIN_CLOSE)
+pub fn help_supports_stdio(help: &str) -> bool {
+    help.lines()
+        .any(|line| line.trim_start().starts_with(STDIO_FLAG))
 }
 
 /// Decodes console output of `wsl.exe`, which is UTF-16LE unless `WSL_UTF8`
@@ -513,8 +504,6 @@ pub enum Source {
 pub struct Resolved {
     pub exe: String,
     pub source: Source,
-    /// From `serve --help`: whether `--exit-on-stdin-close` may be passed.
-    pub exit_on_stdin_close: bool,
     /// The login PATH to start it with (WSL); empty means none.
     pub path: String,
 }
@@ -527,7 +516,7 @@ pub struct Cache {
 }
 
 /// What the WSL probe reported: the first crew-rs it found, and the
-/// candidates it rejected because their `serve --help` lacks `--no-open`
+/// candidates it rejected because their `serve --help` lacks `--stdio`
 /// (typically an old build or another program).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Probe {
@@ -539,8 +528,8 @@ pub struct Probe {
 
 /// Picks the crew to start, in the order of PLAN §4.12「crew 路径」:
 /// pinned path → bundled (native) / cached (WSL) → probe (WSL) → saved
-/// fallback. `check(exe, path)` runs `serve --help` and returns whether it
-/// knows `--exit-on-stdin-close`; `probe` runs the WSL probe. Returns the
+/// fallback. `check(exe, path)` runs `serve --help` and fails unless it
+/// knows `--stdio`; `probe` runs the WSL probe. Returns the
 /// result and the new cache: a cached path that fails its check is dropped
 /// so the next start probes again instead of sticking to it.
 ///
@@ -554,7 +543,7 @@ pub fn resolve_crew(
     bundled: Option<&str>,
     os: Os,
     is_file: impl Fn(&str) -> bool,
-    mut check: impl FnMut(&str, &str) -> Result<bool, Problem>,
+    mut check: impl FnMut(&str, &str) -> Result<(), Problem>,
     probe: impl FnOnce() -> Result<Probe, Problem>,
 ) -> (Result<Resolved, Problem>, Cache) {
     let mut cache = Cache {
@@ -566,12 +555,10 @@ pub fn resolve_crew(
         if manual {
             check_crew_path(loc, exe, os).map_err(Problem::advanced)?;
         }
-        let exit_on_stdin_close =
-            check(exe, path).map_err(|p| if manual { p.advanced() } else { p })?;
+        check(exe, path).map_err(|p| if manual { p.advanced() } else { p })?;
         Ok(Resolved {
             exe: exe.to_string(),
             source,
-            exit_on_stdin_close,
             path: path.to_string(),
         })
     };
@@ -647,7 +634,11 @@ pub fn resolve_crew(
 fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
     let stderr = rejected
         .iter()
-        .map(|c| format!("skipped {c}: serve --help has no --no-open (not crew-rs, or too old)"))
+        .map(|c| {
+            format!(
+                "skipped {c}: serve --help has no --stdio (not crew-rs, or too old for this app)"
+            )
+        })
         .collect();
     Problem::new(
         format!("crew-rs not found in {distro}"),
@@ -666,8 +657,8 @@ fn wsl_not_found(distro: &str, rejected: &[String]) -> Problem {
 /// `~/.cargo/bin` to PATH only in `.bashrc` / `.zshrc`; its output goes to a
 /// temp file, not a pipe, so a background process started by an rc file cannot
 /// hold the probe open, and only the lines between the two markers count, so
-/// motd and rc noise are ignored. Each executable candidate must mention
-/// `--no-open` in `serve --help`, which rules out old builds and other
+/// motd and rc noise are ignored. Each executable candidate must list
+/// `--stdio` in `serve --help`, which rules out old builds and other
 /// programs. The same login shell also reports its PATH, which crew serve is
 /// started with.
 pub const WSL_PROBE_SCRIPT: &str = r#"t() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
@@ -682,7 +673,7 @@ p=$(sed -n '/@crew-path-begin/,/@crew-path-end/p' "$f" 2>/dev/null | sed -n 's/^
   printf '%s\n' "$HOME/.cargo/bin/crew" "$HOME/.local/bin/crew" /usr/local/bin/crew /usr/bin/crew
 } | while IFS= read -r c; do
   [ -f "$c" ] && [ -x "$c" ] || continue
-  if t 5 "$c" serve --help </dev/null 2>/dev/null | grep -q -e --no-open; then
+  if t 5 "$c" serve --help </dev/null 2>/dev/null | grep -q -e '^ *--stdio'; then
     echo "@crew-probe ok $c"
     break
   fi
@@ -818,15 +809,6 @@ pub fn login_path_changed(cached: &str, probed: Option<&str>) -> bool {
     probed.is_some_and(|p| !p.is_empty() && p != cached)
 }
 
-/// The hint when the shell cannot reach `crew serve` on 127.0.0.1 in WSL
-/// mode (W7, PLAN §4.12「WSL 网络」): the port is only forwarded when WSL2
-/// forwards localhost.
-pub fn forward_hint(distro: &str) -> String {
-    format!(
-        "WSL2 did not forward localhost to Windows, so the window cannot reach crew serve in {distro}: check localhostForwarding=true in [wsl2] of %USERPROFILE%\\.wslconfig, or switch to networkingMode=mirrored (networkingMode=none never forwards), then run wsl --shutdown and try again"
-    )
-}
-
 fn is_probe_path(p: &str) -> bool {
     p.starts_with('/') && !p.chars().any(char::is_control)
 }
@@ -875,47 +857,42 @@ pub fn parse_probe(stdout: &str) -> Probe {
     probe
 }
 
-/// Accepts exactly `http://127.0.0.1:<port>/?token=<64 hex>` (PLAN §4.6);
-/// anything else means the binary is not the `crew serve` we expect.
-pub fn parse_url_line(line: &str) -> Result<String, Problem> {
-    let line = line.trim_end_matches(['\r', '\n']);
-    let bad = || {
-        let shown: String = line.chars().take(120).collect();
-        Problem::new(
-            format!("the first line of crew serve output is not the expected address: {shown:?}"),
-            "check the crew path points to crew-rs (not an old build or another program), and that the version supports serve --port 0 --no-open",
-        )
+/// PLAN §4.31.3: serve's api level must equal the one this app speaks. When
+/// it does not, the chooser says which side is behind and how to update it;
+/// pressing Start again checks again.
+pub fn check_api(
+    loc: &Location,
+    expected: u32,
+    hello: &crate::backend::Hello,
+) -> Result<(), Problem> {
+    if hello.api == expected {
+        return Ok(());
+    }
+    let (behind, how) = match loc {
+        Location::Wsl { distro } => (
+            if hello.api < expected { format!("the crew in {distro}") } else { "this app".to_string() },
+            if hello.api < expected {
+                format!("update crew-rs in {distro} (in the crew-rs checkout run make install-linux, or install the matching release), then press Start")
+            } else {
+                "install the crew app that matches the crew in this distribution (make install-windows, or the matching installer), then press Start".to_string()
+            },
+        ),
+        Location::Native => (
+            "the bundled crew".to_string(),
+            "reinstall the crew app so that crew.exe and crew-desktop.exe come from the same build, or clear the crew path under Advanced, then press Start".to_string(),
+        ),
     };
-    let rest = line.strip_prefix("http://127.0.0.1:").ok_or_else(bad)?;
-    let (port, rest) = rest.split_once('/').ok_or_else(bad)?;
-    let port_ok = !port.is_empty()
-        && port.len() <= 5
-        && port.chars().all(|c| c.is_ascii_digit())
-        && port.parse::<u32>().is_ok_and(|p| (1..=65535).contains(&p));
-    let token = rest.strip_prefix("?token=").ok_or_else(bad)?;
-    let token_ok = token.len() == 64 && token.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
-    if port_ok && token_ok {
-        Ok(line.to_string())
-    } else {
-        Err(bad())
-    }
+    Err(Problem::new(
+        format!(
+            "{behind} is out of step: crew serve speaks api {} (build {} {}), this app speaks api {expected}",
+            hello.api, hello.build.version, hello.build.commit
+        ),
+        how,
+    ))
 }
 
-/// The port of an address accepted by [`parse_url_line`].
-pub fn url_port(url: &str) -> Option<u16> {
-    url.strip_prefix("http://127.0.0.1:")?
-        .split_once('/')?
-        .0
-        .parse()
-        .ok()
-}
-
-/// The hint shown when `crew serve` exits before printing its address.
-pub fn exit_hint(loc: &Location, stderr: &[String]) -> String {
-    let text = stderr.join("\n");
-    if text.contains("already in use") {
-        return "port is already in use: the shell always passes --port 0, so if this still fails, check whether security software blocks local ports".into();
-    }
+/// The hint shown when `crew serve` exits before saying hello.
+pub fn exit_hint(loc: &Location) -> String {
     match loc {
         Location::Wsl { distro } => format!(
             "check in {distro} that the crew path exists and is executable (wsl.exe -d {distro} --exec crew serve --help), then read the stderr above"
@@ -949,29 +926,58 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    /// `exit_hint` 只按 stderr 挑一条固定文案；端口占用这条分支随 `crew serve` 的报错走，
-    /// 改判断条件时没有别的测试会失败，所以单独钉住三个分支。
     #[test]
-    fn exit_hint_picks_the_port_branch() {
-        let taken = exit_hint(
-            &Location::Native,
-            &strings(&[
-                "crew: port 46177 is already in use",
-                "hint: pick another port (crew serve --port 7879), or use --port 0 to let the system choose one",
-            ]),
-        );
-        assert!(taken.contains("--port 0"), "{taken}");
-        assert!(!taken.contains("run the same command by hand"), "{taken}");
-
-        let other = exit_hint(&Location::Native, &strings(&["crew serve exited (exit 2)"]));
-        assert!(other.contains("run the same command by hand"), "{other}");
-
-        let wsl = exit_hint(&ubuntu(), &strings(&["crew serve exited (exit 2)"]));
+    fn exit_hint_names_the_place_to_look() {
+        let native = exit_hint(&Location::Native);
+        assert!(native.contains("run the same command by hand"), "{native}");
+        let wsl = exit_hint(&ubuntu());
         assert!(wsl.contains("Ubuntu"), "{wsl}");
         assert!(wsl.contains("crew serve --help"), "{wsl}");
     }
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    fn hello(api: u32) -> crate::backend::Hello {
+        crate::backend::Hello {
+            api,
+            build: crate::backend::Build {
+                version: "0.0.1".into(),
+                commit: "abc1234".into(),
+            },
+        }
+    }
+
+    /// PLAN §4.31.3: equal api levels only; the message names the side that
+    /// is behind and the hint says how to update it.
+    #[test]
+    fn check_api_wants_equal_levels_and_says_who_to_update() {
+        assert!(check_api(&ubuntu(), 2, &hello(2)).is_ok());
+        let old_crew = check_api(&ubuntu(), 2, &hello(1)).unwrap_err();
+        assert_eq!(
+            old_crew.message,
+            "the crew in Ubuntu is out of step: crew serve speaks api 1 (build 0.0.1 abc1234), this app speaks api 2"
+        );
+        assert!(
+            old_crew.hint.contains("make install-linux"),
+            "{}",
+            old_crew.hint
+        );
+        let old_app = check_api(&ubuntu(), 2, &hello(3)).unwrap_err();
+        assert!(
+            old_app.message.starts_with("this app is out of step"),
+            "{}",
+            old_app.message
+        );
+        assert!(
+            old_app.hint.contains("make install-windows"),
+            "{}",
+            old_app.hint
+        );
+        let native = check_api(&Location::Native, 2, &hello(1)).unwrap_err();
+        assert!(
+            native.hint.contains("reinstall the crew app"),
+            "{}",
+            native.hint
+        );
+    }
 
     #[test]
     fn wsl_list_decodes_utf16le() {
@@ -1053,30 +1059,12 @@ mod tests {
             "/home/u/proj",
             "",
             &[],
-            true,
         );
         assert_eq!(
             l,
             Launch {
                 program: "/opt/crew/bin/crew".into(),
-                args: strings(&["serve", "--port", "0", "--no-open", "--exit-on-stdin-close"]),
-                cwd: Some("/home/u/proj".into()),
-                env: Vec::new(),
-            }
-        );
-        let old = serve_launch(
-            &Location::Native,
-            "/opt/crew/bin/crew",
-            "/home/u/proj",
-            "",
-            &[],
-            false,
-        );
-        assert_eq!(
-            old,
-            Launch {
-                program: "/opt/crew/bin/crew".into(),
-                args: strings(&["serve", "--port", "0", "--no-open"]),
+                args: strings(&["serve", "--stdio"]),
                 cwd: Some("/home/u/proj".into()),
                 env: Vec::new(),
             }
@@ -1092,14 +1080,7 @@ mod tests {
         let loc = Location::Wsl {
             distro: "Ubuntu".into(),
         };
-        let l = serve_launch(
-            &loc,
-            "/home/u/crew-rs/target/debug/crew",
-            "~",
-            "",
-            &[],
-            true,
-        );
+        let l = serve_launch(&loc, "/home/u/crew-rs/target/debug/crew", "~", "", &[]);
         assert_eq!(
             l,
             Launch {
@@ -1112,38 +1093,7 @@ mod tests {
                     "--exec",
                     "/home/u/crew-rs/target/debug/crew",
                     "serve",
-                    "--port",
-                    "0",
-                    "--no-open",
-                    "--exit-on-stdin-close",
-                ]),
-                cwd: None,
-                env: Vec::new(),
-            }
-        );
-        let old = serve_launch(
-            &loc,
-            "/home/u/crew-rs/target/debug/crew",
-            "~",
-            "",
-            &[],
-            false,
-        );
-        assert_eq!(
-            old,
-            Launch {
-                program: "wsl.exe".into(),
-                args: strings(&[
-                    "-d",
-                    "Ubuntu",
-                    "--cd",
-                    "~",
-                    "--exec",
-                    "/home/u/crew-rs/target/debug/crew",
-                    "serve",
-                    "--port",
-                    "0",
-                    "--no-open",
+                    "--stdio",
                 ]),
                 cwd: None,
                 env: Vec::new(),
@@ -1158,49 +1108,15 @@ mod tests {
         );
     }
 
+    /// The shell starts only a crew whose `serve --help` lists `--stdio` as an
+    /// option (a mention in some other option's text does not count).
     #[test]
-    fn help_probe_detects_exit_on_stdin_close() {
-        let new = "Usage: crew serve [OPTIONS]\n\nOptions:\n      --port <PORT>\n      --no-open\n      --exit-on-stdin-close\n          Exit (code 0) when stdin reaches EOF\n";
-        assert!(help_supports_no_open(new));
-        assert!(help_supports_exit_on_stdin_close(new));
-        let old = "Usage: crew serve [OPTIONS]\n\nOptions:\n      --port <PORT>\n      --no-open\n";
-        assert!(help_supports_no_open(old));
-        assert!(!help_supports_exit_on_stdin_close(old));
-        assert!(!help_supports_exit_on_stdin_close(""));
-    }
-
-    #[test]
-    fn url_line_parsed() {
-        let line = format!("http://127.0.0.1:54321/?token={TOKEN}");
-        assert_eq!(parse_url_line(&line).unwrap(), line);
-        assert_eq!(parse_url_line(&format!("{line}\r\n")).unwrap(), line);
-        assert_eq!(url_port(&line), Some(54321));
-    }
-
-    #[test]
-    fn bad_url_line_rejected() {
-        let upper = TOKEN.to_uppercase();
-        let short = &TOKEN[..63];
-        let bad = [
-            String::new(),
-            "Serving on http://127.0.0.1:7878".to_string(),
-            format!("http://localhost:7878/?token={TOKEN}"),
-            format!("https://127.0.0.1:7878/?token={TOKEN}"),
-            format!("http://127.0.0.1:/?token={TOKEN}"),
-            format!("http://127.0.0.1:0/?token={TOKEN}"),
-            format!("http://127.0.0.1:99999/?token={TOKEN}"),
-            format!("http://127.0.0.1:78a8/?token={TOKEN}"),
-            format!("http://127.0.0.1:7878/?token={upper}"),
-            format!("http://127.0.0.1:7878/?token={short}"),
-            format!("http://127.0.0.1:7878/?token={TOKEN}0"),
-            format!("http://127.0.0.1:7878/?token={TOKEN}&x=1"),
-            format!("http://127.0.0.1:7878/x?token={TOKEN}"),
-            format!(" http://127.0.0.1:7878/?token={TOKEN}"),
-        ];
-        for line in bad {
-            let err = parse_url_line(&line).unwrap_err();
-            assert!(err.hint.contains("crew-rs"), "{line:?}");
-        }
+    fn help_probe_wants_the_stdio_option() {
+        let new = "Usage: crew serve [OPTIONS]\n\nOptions:\n      --port <PORT>\n      --no-open\n      --stdio\n          Serve the desktop app over stdin/stdout frames\n";
+        assert!(help_supports_stdio(new));
+        let old = "Usage: crew serve [OPTIONS]\n\nOptions:\n      --port <PORT>\n      --no-open\n      --exit-on-stdin-close\n          not --stdio\n";
+        assert!(!help_supports_stdio(old));
+        assert!(!help_supports_stdio(""));
     }
 
     fn check_spot(loc: &Location, spot: &Spot, os: Os) -> Result<(), Problem> {
@@ -1280,19 +1196,12 @@ mod tests {
     #[test]
     fn windows_native_argv_keeps_spaces_and_exe() {
         let crew = r"C:\Program Files\crew rs\crew.exe";
-        let l = serve_launch(
-            &Location::Native,
-            crew,
-            r"C:\Users\u\my proj",
-            "",
-            &[],
-            true,
-        );
+        let l = serve_launch(&Location::Native, crew, r"C:\Users\u\my proj", "", &[]);
         assert_eq!(
             l,
             Launch {
                 program: crew.into(),
-                args: strings(&["serve", "--port", "0", "--no-open", "--exit-on-stdin-close"]),
+                args: strings(&["serve", "--stdio"]),
                 cwd: Some(r"C:\Users\u\my proj".into()),
                 env: Vec::new(),
             }
@@ -1418,7 +1327,7 @@ mod tests {
 
     #[test]
     fn decode_console_reads_native_utf8_output() {
-        let line = format!("http://127.0.0.1:50123/?token={TOKEN}\n");
+        let line = "CREW-STDIO/1\n".to_string();
         assert_eq!(decode_console(line.as_bytes()), line);
         let err = "crew: staff fe-dev is not available\r\nhint: run crew staff to list them\r\n";
         assert_eq!(decode_console(err.as_bytes()), err);
@@ -1469,11 +1378,11 @@ mod tests {
     fn checker<'a>(
         good: &'a [&'a str],
         seen: &'a std::cell::RefCell<Vec<String>>,
-    ) -> impl FnMut(&str, &str) -> Result<bool, Problem> + 'a {
+    ) -> impl FnMut(&str, &str) -> Result<(), Problem> + 'a {
         move |p: &str, _path: &str| {
             seen.borrow_mut().push(p.to_string());
             if good.contains(&p) {
-                Ok(true)
+                Ok(())
             } else {
                 Err(Problem::new(format!("{p} serve --help 失败"), "x"))
             }
@@ -1514,7 +1423,6 @@ mod tests {
         // Pinned wins even though the bundled crew exists.
         let r = run(&spot(true), &[bundled, saved]).unwrap();
         assert_eq!((r.exe.as_str(), r.source), (saved, Source::Pinned));
-        assert!(r.exit_on_stdin_close);
         // Unpinned: the bundled crew first ...
         let r = run(&spot(false), &[bundled, saved]).unwrap();
         assert_eq!((r.exe.as_str(), r.source), (bundled, Source::Bundled));
@@ -1809,9 +1717,9 @@ mod tests {
         ];
         let pos: Vec<usize> = dirs.iter().map(|d| s.find(d).unwrap()).collect();
         assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
-        // Each candidate must know --no-open; time limits on both steps.
+        // Each candidate must list --stdio as an option; time limits on both steps.
         assert!(
-            s.contains(r#"t 5 "$c" serve --help </dev/null 2>/dev/null | grep -q -e --no-open"#)
+            s.contains(r#"t 5 "$c" serve --help </dev/null 2>/dev/null | grep -q -e '^ *--stdio'"#)
         );
         assert!(s.contains("t 10 \"$s\""));
         assert!(s.contains("echo \"@crew-probe ok $c\""));
@@ -1866,7 +1774,7 @@ mod tests {
     #[test]
     fn wsl_argv_with_login_path_exact() {
         let crew = "/home/u/.local/bin/crew";
-        let l = serve_launch(&ubuntu(), crew, "/srv/p", LOGIN_PATH, &[], true);
+        let l = serve_launch(&ubuntu(), crew, "/srv/p", LOGIN_PATH, &[]);
         assert_eq!(
             l,
             Launch {
@@ -1881,10 +1789,7 @@ mod tests {
                     &format!("PATH={LOGIN_PATH}"),
                     crew,
                     "serve",
-                    "--port",
-                    "0",
-                    "--no-open",
-                    "--exit-on-stdin-close",
+                    "--stdio",
                 ]),
                 cwd: None,
                 env: Vec::new(),
@@ -1969,7 +1874,7 @@ mod tests {
                 |exe: &str, path: &str| {
                     seen.borrow_mut().push(exe.to_string());
                     paths.borrow_mut().push(path.to_string());
-                    Ok(true)
+                    Ok(())
                 },
                 || {
                     probes.set(probes.get() + 1);
@@ -2286,7 +2191,7 @@ mod tests {
         assert_eq!(l.program, WSL_EXE);
         assert_eq!(l.args, strings(&["-d", "Ubuntu", "--exec", "true"]));
         assert_eq!(PREWARM_TIMEOUT_SECS, 60);
-        const { assert!(PREWARM_TIMEOUT_SECS > URL_TIMEOUT_SECS) };
+        const { assert!(PREWARM_TIMEOUT_SECS > HELLO_TIMEOUT_SECS) };
     }
 
     /// W2: only a probe that found a different, non-empty PATH replaces the
@@ -2302,35 +2207,12 @@ mod tests {
         assert!(!login_path_changed("/usr/bin", None));
     }
 
-    /// W7: the window cannot reach serve unless WSL forwards localhost, and
-    /// the hint names the two settings that decide it.
-    #[test]
-    fn forward_hint_names_the_wslconfig_settings() {
-        let hint = forward_hint("Ubuntu");
-        for part in [
-            "Ubuntu",
-            "localhostForwarding=true",
-            "networkingMode=mirrored",
-            "%USERPROFILE%\\.wslconfig",
-            "wsl --shutdown",
-        ] {
-            assert!(hint.contains(part), "{part} missing from {hint}");
-        }
-    }
-
     /// W8: WSL does not inherit the host's variables, so a session the shell
     /// itself runs in travels as an `/usr/bin/env` argument.
     #[test]
     fn wsl_serve_carries_the_session_through_env() {
         let session = vec![("HC_SESSION".to_string(), "crew-x".to_string())];
-        let l = serve_launch(
-            &ubuntu(),
-            "/home/u/crew",
-            "/srv/p",
-            LOGIN_PATH,
-            &session,
-            true,
-        );
+        let l = serve_launch(&ubuntu(), "/home/u/crew", "/srv/p", LOGIN_PATH, &session);
         assert!(l.env.is_empty(), "WSL takes it in the argv");
         assert_eq!(
             l.args,
@@ -2345,10 +2227,7 @@ mod tests {
                 "HC_SESSION=crew-x",
                 "/home/u/crew",
                 "serve",
-                "--port",
-                "0",
-                "--no-open",
-                "--exit-on-stdin-close",
+                "--stdio",
             ])
         );
     }
@@ -2356,17 +2235,10 @@ mod tests {
     #[test]
     fn native_serve_gets_the_session_as_an_environment_variable() {
         let session = vec![("HC_SESSION".to_string(), "crew-x".to_string())];
-        let l = serve_launch(
-            &Location::Native,
-            "/opt/crew",
-            "/srv/p",
-            "",
-            &session,
-            false,
-        );
+        let l = serve_launch(&Location::Native, "/opt/crew", "/srv/p", "", &session);
         assert_eq!(l.program, "/opt/crew");
         assert_eq!(l.env, session);
-        assert_eq!(l.args, strings(&["serve", "--port", "0", "--no-open"]));
+        assert_eq!(l.args, strings(&["serve", "--stdio"]));
     }
 
     /// `serve --help` does not need the session, so the probe argv stays the

@@ -1,16 +1,24 @@
 {
   "identifier": "crew-window",
-  "description": "只给 crew serve 页面（http://127.0.0.1:<port>）所在窗口 `crew` 的窗口控制：拖动、最小化、最大化/还原、关闭。标题栏由网页自己画（PLAN §4.12「窗口控制」），所以只开这六个 window 命令；不开任何外壳自定义命令，也不开文件系统、shell、opener 权限。",
+  "description": "crew 窗口（本地页 app.html，PLAN §4.31）：网页经外壳的命令转发 /api/* 与终端流（api、term_*），读外壳数据（get_desktop），切换运行位置（switch_location），告诉托盘语言（set_ui_lang），收 `backend-restarted` 事件（event listen / unlisten），外加窗口控制六项（拖动、最小化、最大化/还原、关闭；标题栏由网页自己画，PLAN §4.12「窗口控制」）。没有 remote：只有 app 自带的页面能用这些命令；不开选择页的 get_state / start / set_tray_texts，也不开文件系统、shell、opener 权限。",
   "windows": ["crew"],
-  "remote": {
-    "urls": ["http://127.0.0.1:*"]
-  },
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
-    "core:window:allow-close"
+    "core:window:allow-close",
+    "allow-api",
+    "allow-term-open",
+    "allow-term-input",
+    "allow-term-text",
+    "allow-term-ack",
+    "allow-term-close",
+    "allow-get-desktop",
+    "allow-switch-location",
+    "allow-set-ui-lang",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }
