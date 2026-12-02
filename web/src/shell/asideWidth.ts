@@ -1,7 +1,4 @@
-// 左栏宽度（PLAN §4.14）：拖动条、方向键改宽度，存 cookie。
-//
-// 存 cookie 不存 localStorage：桌面外壳每次 `--port 0` 换端口，换了源 localStorage 就读不到
-// （和终端设置、界面语言同一个理由）。
+// 左栏宽度（PLAN §4.14）：拖动条、方向键改宽度，存下来（`i18n/prefs.ts`）。
 //
 // 纯逻辑，`web-test` 直接测。
 

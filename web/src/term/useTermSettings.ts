@@ -2,14 +2,14 @@
 // 存 cookie（理由见 `settings.ts` 开头）；别的标签页刷新后才看到新值。
 
 import { useCallback, useSyncExternalStore } from "react";
-import { readCookie } from "../i18n/core";
+import { readPref, writePref } from "../i18n/prefs";
 import { parseSettings, serializeSettings, TERM_COOKIE, type TermSettings } from "./settings";
 
 let current: TermSettings | null = null;
 const listeners = new Set<() => void>();
 
 function snapshot(): TermSettings {
-  if (current === null) current = parseSettings(readCookie(document.cookie, TERM_COOKIE));
+  if (current === null) current = parseSettings(readPref(TERM_COOKIE));
   return current;
 }
 
@@ -21,7 +21,7 @@ function subscribe(listener: () => void): () => void {
 function store(next: TermSettings): void {
   if (next === current) return;
   current = next;
-  document.cookie = `${TERM_COOKIE}=${serializeSettings(next)}; Path=/; SameSite=Strict; Max-Age=31536000`;
+  writePref(TERM_COOKIE, serializeSettings(next));
   for (const listener of listeners) listener();
 }
 

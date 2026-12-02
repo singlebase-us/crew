@@ -1,9 +1,7 @@
-// 行顺序的 cookie 读写（纯逻辑在 `rowOrder.ts`，理由也写在那里）。
-//
-// 和左栏宽度（`AsideHandle.tsx`）一样用 `document.cookie`：桌面外壳每次换端口，源就变了。
+// 行顺序的读写（纯逻辑在 `rowOrder.ts`，存储在 `i18n/prefs.ts`）。
 
 import { useCallback, useState } from "react";
-import { readCookie } from "../i18n/core";
+import { readPref, writePref } from "../i18n/prefs";
 import {
   INST_ORDER_COOKIE,
   STAFF_ORDER_COOKIE,
@@ -16,13 +14,6 @@ import {
   serializeOrder,
 } from "./rowOrder";
 
-function storeCookie(name: string, value: string | null): void {
-  document.cookie =
-    value === null
-      ? `${name}=; Path=/; SameSite=Strict; Max-Age=0`
-      : `${name}=${value}; Path=/; SameSite=Strict; Max-Age=31536000`;
-}
-
 /** 员工列表的顺序（已按 cookie 排好）和「把 `moving` 挪到 `target` 前后」的函数。 */
 export type StaffMove = (moving: string, target: string, after: boolean) => void;
 
@@ -33,12 +24,12 @@ export type StaffMove = (moving: string, target: string, after: boolean) => void
 export function useStaffOrder(
   present: readonly string[],
 ): [string[], StaffMove, (name: string) => void] {
-  const [order, setOrder] = useState(() => parseOrder(readCookie(document.cookie, STAFF_ORDER_COOKIE)));
+  const [order, setOrder] = useState(() => parseOrder(readPref(STAFF_ORDER_COOKIE)));
   const move = useCallback<StaffMove>(
     (moving: string, target: string, after: boolean) => {
       setOrder((previous) => {
         const next = moveRelative(previous, present, moving, target, after);
-        storeCookie(STAFF_ORDER_COOKIE, serializeOrder(next));
+        writePref(STAFF_ORDER_COOKIE, serializeOrder(next));
         return next;
       });
     },
@@ -49,7 +40,7 @@ export function useStaffOrder(
       const next = dropFromOrder(previous, name);
       // 本来就没记过：不白写一次 cookie。
       if (next.length === previous.length) return previous;
-      storeCookie(STAFF_ORDER_COOKIE, serializeOrder(next));
+      writePref(STAFF_ORDER_COOKIE, serializeOrder(next));
       return next;
     });
   }, []);
@@ -70,7 +61,7 @@ export type InstMove = (
  * 写回时顺手清掉已经不存在的实例和组（`arrange` / `groups`）。
  */
 export function useInstOrder(): [Map<string, string[]>, InstMove] {
-  const [groups, setGroups] = useState(() => parseGroups(readCookie(document.cookie, INST_ORDER_COOKIE)));
+  const [groups, setGroups] = useState(() => parseGroups(readPref(INST_ORDER_COOKIE)));
   const move = useCallback<InstMove>((group, present, moving, target, after, live) => {
     setGroups((previous) => {
       const next = new Map<string, string[]>();
@@ -78,7 +69,7 @@ export function useInstOrder(): [Map<string, string[]>, InstMove] {
         if (live.includes(key)) next.set(key, items);
       }
       next.set(group, moveRelative(previous.get(group) ?? [], present, moving, target, after));
-      storeCookie(INST_ORDER_COOKIE, serializeGroups(next));
+      writePref(INST_ORDER_COOKIE, serializeGroups(next));
       return next;
     });
   }, []);

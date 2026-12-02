@@ -1,12 +1,12 @@
 // 工作区状态（PLAN §4.26）：工作区为准，地址栏只是它的镜像（`App` 负责两边同步）。左栏、协作图、地址栏
-// 都发「打开」意图；布局存 cookie `crew-ws-<项目根的 FNV-1a>`，刷新后还原。
+// 都发「打开」意图；布局存 `crew-ws-<项目根的 FNV-1a>`（`i18n/prefs.ts`），刷新后还原。
 //
 // 会话的生命周期由模型驱动（架构评审 W1）：每次提交之后比较上一份和这一份工作区，从模型里消失的内容交给
 // 它的 `PaneKind.dispose`。放在 effect 里，所以在子组件（面板）的 effect 之后跑：同一个格子换终端时，
 // 新会话先挂上、接手 xterm，旧会话才被结束。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { readCookie } from "../../i18n/core";
+import { readPref, writePref } from "../../i18n/prefs";
 import { cookieName as nameFor, deserialize, serialize } from "../model/serialize.ts";
 import {
   activate,
@@ -86,7 +86,7 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
   useEffect(() => {
     if (!ready || restoring.current) return;
     restoring.current = true;
-    const saved = cookie === null ? EMPTY_WORKSPACE : deserialize(readCookie(document.cookie, cookie));
+    const saved = cookie === null ? EMPTY_WORKSPACE : deserialize(readPref(cookie));
     if (saved.sheets.length > 0) setWs(saved);
     setRestored(true);
   }, [ready, cookie]);
@@ -95,7 +95,7 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
   const dragging = useRef(false);
   useEffect(() => {
     if (cookie === null || !restored || dragging.current) return;
-    document.cookie = `${cookie}=${serialize(ws)}; Path=/; SameSite=Strict; Max-Age=31536000`;
+    writePref(cookie, serialize(ws));
   }, [ws, cookie, restored]);
 
   const committed = useRef<Workspace>(EMPTY_WORKSPACE);
