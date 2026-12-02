@@ -130,6 +130,24 @@ pub fn create_dir_all(path: &Path) -> Result<()> {
     })
 }
 
+/// 同 [`create_dir_all`]，但 unix 上新建的每一层都是 0700（只有自己能读写）；已存在的不改权限。
+/// 用于网页 shell 的 shell integration 脚本目录（PLAN §4.26 V4）。
+pub fn create_private_dir_all(path: &Path) -> Result<()> {
+    let path = absolute(path)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&path).map_err(|e| {
+        Error::io(
+            "create directory",
+            &path,
+            e,
+            "check that the parent directory exists and is writable, or that CREW_HOME points to the right place",
+        )
+    })
+}
+
 /// 改名并 fsync 目标所在目录。用于整体搬走一个目录（例如删除员工前先把目录移出 `staff/`）。
 pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let from = absolute(from)?;

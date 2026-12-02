@@ -123,9 +123,10 @@ pub(super) fn run_shell_with(
     program: &Path,
     name: &str,
     cwd: &Path,
+    integration: Option<&str>,
     envs: &[(&str, &str)],
 ) -> Result<RunResult> {
-    run_args_with(program, &super::shell_args(name, cwd), envs)
+    run_args_with(program, &super::shell_args(name, cwd, integration), envs)
 }
 
 fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<RunResult> {

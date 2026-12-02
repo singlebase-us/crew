@@ -31,10 +31,11 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// `hc run` 的完整参数：没有父终端；只有 `crew.shell=1`；`--` 之后是服务端写死的包装命令
-/// （逐字见 `hc::tests::shell_argv_is_exact`）。
+/// `hc run` 的完整参数：没有父终端；只有 `crew.shell=1`；`--` 之后是服务端写死的包装命令：
+/// 有脚本目录时是 v2（逐字见 `hc::tests::shell_argv_with_integration_is_exact`），没有时是 v1
+/// （`hc::tests::shell_argv_is_exact`）。
 #[cfg(not(windows))]
-fn shell_run_call(name: &str, cwd: &Path) -> Vec<String> {
+fn shell_run_call(name: &str, cwd: &Path, integration: Option<&Path>) -> Vec<String> {
     let mut call = strings(&[
         "run",
         "--bg",
@@ -48,8 +49,19 @@ fn shell_run_call(name: &str, cwd: &Path) -> Vec<String> {
         "crew.shell=1",
         "--",
     ]);
-    call.extend(crew::hc::shell_command());
+    call.extend(match integration {
+        Some(dir) => crew::hc::shell_command_with(dir.to_str().unwrap()),
+        None => crew::hc::shell_command(),
+    });
     call
+}
+
+/// serve 写 shell integration 脚本的目录（PLAN §4.26 V4）。
+#[cfg(not(windows))]
+fn integration_dir(sb: &Sandbox) -> std::path::PathBuf {
+    sb.crew_home()
+        .join("cache/shell-integration")
+        .join(crew::hc::integration::dir_name())
 }
 
 /// 本平台网页 shell 的 argv：unix 是 `/bin/sh` 包装命令，原生 Windows 是系统自带 PowerShell 的
@@ -131,9 +143,23 @@ fn open_shell_runs_hc_with_exact_argv_and_logs_to_stderr() {
         hc_calls(&sb),
         [
             LIVE_CALL.map(String::from).to_vec(),
-            shell_run_call("shell-2", &real)
+            shell_run_call("shell-2", &real, Some(&integration_dir(&sb)))
         ]
     );
+    // 脚本已写好：内容是二进制里的常量，目录只有自己能进。
+    let dir = integration_dir(&sb);
+    for (relative, body) in crew::hc::integration::FILES {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(relative)).unwrap(),
+            body,
+            "{relative}"
+        );
+    }
+    use std::os::unix::fs::PermissionsExt;
+    for d in [dir.clone(), dir.join("zsh")] {
+        let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{}", d.display());
+    }
     let stderr = stderr_of(serve);
     assert!(
         stderr.contains(&format!(
@@ -141,6 +167,41 @@ fn open_shell_runs_hc_with_exact_argv_and_logs_to_stderr() {
             real.display()
         )),
         "{stderr}"
+    );
+    assert!(!stderr.contains("shell integration is off"), "{stderr}");
+}
+
+/// 脚本目录写不出来（这里 `cache/shell-integration` 被一个文件占着）：照样起 shell（201），包装
+/// 命令退回 v1（不注入），stderr 记一行原因。
+#[cfg(not(windows))]
+#[test]
+fn open_shell_without_integration_files_uses_the_plain_wrapper() {
+    let sb = Sandbox::new();
+    let blocker = sb.crew_home().join("cache/shell-integration");
+    std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    let root = common::canonical(sb.repo());
+    let serve = Serve::start_with(&sb, &[], Stdio::null(), Stdio::piped());
+    let res = open(&serve, &json!({}));
+    assert_eq!(res.status, 201, "{}", res.body);
+    assert_eq!(
+        hc_calls(&sb),
+        [
+            LIVE_CALL.map(String::from).to_vec(),
+            shell_run_call("shell-1", &root, None)
+        ]
+    );
+    let stderr = stderr_of(serve);
+    let line = stderr
+        .lines()
+        .find(|l| l.starts_with("crew: shell integration is off for t9: "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(
+        line.starts_with(&format!(
+            "crew: shell integration is off for t9: failed to create directory {}",
+            integration_dir(&sb).display()
+        )),
+        "{line}"
     );
 }
 
@@ -159,9 +220,9 @@ fn open_shell_without_cwd_starts_in_the_project_root() {
         hc_calls(&sb),
         [
             LIVE_CALL.map(String::from).to_vec(),
-            shell_run_call("shell-1", &root),
+            shell_run_call("shell-1", &root, Some(&integration_dir(&sb))),
             LIVE_CALL.map(String::from).to_vec(),
-            shell_run_call("shell-1", &root),
+            shell_run_call("shell-1", &root, Some(&integration_dir(&sb))),
         ],
         "假 hc 的 ls 不会列出刚起的 shell，所以两次都取 shell-1"
     );
@@ -441,4 +502,42 @@ fn kill_refuses_a_terminal_that_only_carries_the_shell_label() {
         ],
         "没有 hc kill"
     );
+}
+
+/// 注入后（包装命令 v2）起的 shell 也认：列在 `shells` 里、能结束；换过 `CREW_HOME` 的旧 shell
+/// （目录不在本 serve 的数据目录下）同样认（PLAN §4.26 V4）。
+#[cfg(not(windows))]
+#[test]
+fn kill_ends_an_integrated_shell_opened_from_the_page() {
+    let mut sb = Sandbox::new();
+    sb.set_env(
+        "FAKE_HC_LS_SHELL_REPLY",
+        r#"{"terminals":[{"address":"t20","name":"shell-1"},{"address":"t21","name":"shell-2"}]}"#,
+    );
+    let ours = integration_dir(&sb);
+    shell_terminal(
+        &mut sb,
+        "t20",
+        crew::hc::shell_command_with(ours.to_str().unwrap()),
+    );
+    shell_terminal(
+        &mut sb,
+        "t21",
+        crew::hc::shell_command_with("/tmp/old-home/cache/shell-integration/0123456789abcdef"),
+    );
+    let serve = Serve::start(&sb);
+    let listed = serve.get_json("/api/instances");
+    assert_eq!(
+        listed["shells"],
+        json!([{"address": "t20", "name": "shell-1"}, {"address": "t21", "name": "shell-2"}])
+    );
+    for address in ["t20", "t21"] {
+        let res = serve.write(
+            "POST",
+            &format!("/api/terminals/{address}/kill"),
+            &json!({}),
+            None,
+        );
+        assert_eq!(res.status, 200, "{address}: {}", res.body);
+    }
 }

@@ -1,7 +1,8 @@
-//! 原生 Windows 上用到的几个系统调用（PLAN §2「平台系统调用不引入 crate」）。
+//! 原生 Windows 上用到的几个系统调用（PLAN §2「平台系统调用不引入 crate」），以及 unix 上的
+//! [`effective_uid`]。
 //!
-//! 只有五六个签名稳定的函数，手写 `extern` 声明比引入 `windows-sys` 划算。
-//! unix 代码路径不经过这里（`process_alive` 只有一个保守的兜底实现）。
+//! 只有五六个签名稳定的函数，手写 `extern` 声明比引入 `windows-sys` / `libc` 划算。
+//! unix 上 `process_alive` 只有一个保守的兜底实现。
 
 #[cfg(windows)]
 mod imp {
@@ -86,6 +87,16 @@ pub use imp::{ignore_ctrl_c, process_alive, random_bytes};
 #[cfg(not(windows))]
 pub fn process_alive(_pid: u32) -> bool {
     true
+}
+
+/// 本进程的有效 uid：检查 crew 自己写的可执行脚本所在目录是不是只归自己（PLAN §4.26 V4）。
+#[cfg(unix)]
+pub fn effective_uid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: geteuid 没有参数，总会成功。
+    unsafe { geteuid() }
 }
 
 #[cfg(all(test, windows))]
