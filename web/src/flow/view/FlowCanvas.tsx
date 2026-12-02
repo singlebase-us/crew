@@ -43,6 +43,7 @@ import {
   type Status,
 } from "../model.ts";
 import { primary, secondary, spoken, suffix } from "../label.ts";
+import { rootName } from "../../naming.ts";
 import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 
@@ -57,6 +58,10 @@ export const STATUS_KEY: Record<Status, Msg> = { working: "working", idle: "idle
 export interface FlowCanvasProps {
   flow: FlowGraph;
   shape: Shape;
+  /** 根节点的目录（地址 → 目录）：根节点显示「title · 所在目录」（用户 2026-12-02）。 */
+  rootDirs: ReadonlyMap<string, string>;
+  /** 根节点的主名（地址 → title）：根节点显示「title · 所在目录」（用户 2026-12-02）。 */
+  rootTitles: ReadonlyMap<string, string>;
   /** 点节点打开它的终端（PLAN §4.23）；员工和根（Commander）都一样，终端已经不在的节点不可点。 */
   onOpenTerminal: (address: string) => void;
   /** 右键 / 菜单键节点：交给页面弹同一个菜单（PLAN §4.8）；画布自己不发请求。 */
@@ -137,6 +142,10 @@ const InteractContext = createContext<Interact>({
 
 interface StaffData extends Record<string, unknown> {
   node: FlowNode;
+  /** 根节点（组头）的目录：`/api/instances` 的 `parent` 没有 `cwd`，由页面从 `/cwd` 读来（用户 2026-12-02）。 */
+  root: string | null;
+  /** 根节点的主名（title；认不出员工时是终端名）。 */
+  rootTitle: string | null;
 }
 interface LaneData extends Record<string, unknown> {
   alt: boolean;
@@ -184,7 +193,10 @@ function Ports() {
 
 function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const t = useT();
-  const { node } = data;
+  const { node, root, rootTitle } = data;
+  // 根节点（组头）显示「title · 所在目录」（用户 2026-12-02）：目录还没回来时只有名字，和以前一样。
+  // 与左栏组头共用 `rootName`：员工 title → 终端名 → 目录，两处显示同一个名字（评审 P2）。
+  const main = node.kind === "root" ? rootName(rootTitle, node.name, root) : null;
   const act = useContext(InteractContext);
   const gone = node.present === false;
   const clickable = !gone;
@@ -240,7 +252,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         <span className="glyph" aria-hidden="true">
           {STATUS_GLYPH[node.status]}
         </span>
-        <span className="name">{primary(node) ?? t("(unnamed)")}</span>
+        <span className="name">{main ?? primary(node) ?? t("(unnamed)")}</span>
         {tail !== "" ? <span className="tail">{tail}</span> : null}
         {node.kind === "root" ? <span className="kind">{t("root")}</span> : null}
       </div>
@@ -352,7 +364,7 @@ function Legend() {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, onOpenTerminal, onMenu, fill = false }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, onMenu, fill = false }: FlowCanvasProps) {
   const t = useT();
   const [focus, setFocus] = useState<string | null>(null);
 
@@ -414,7 +426,7 @@ export function FlowCanvas({ flow, shape, onOpenTerminal, onMenu, fill = false }
           width: shape.W,
           height: shape.H,
           handles: ports,
-          data: { node: n },
+          data: { node: n, root: rootDirs.get(n.address) ?? null, rootTitle: rootTitles.get(n.address) ?? null },
           className: near !== null && !near.has(n.address) ? "is-dim" : near !== null && n.address === live ? "is-focus" : "",
           draggable: false,
           selectable: false,
@@ -423,7 +435,7 @@ export function FlowCanvas({ flow, shape, onOpenTerminal, onMenu, fill = false }
       ];
     });
     return [...lanes, ...staff];
-  }, [flow, shape, near, live]);
+  }, [flow, shape, near, live, rootDirs, rootTitles]);
 
   const edges = useMemo<TreeEdgeT[]>(() => {
     // 亮的边后画，压在暗的边上面。

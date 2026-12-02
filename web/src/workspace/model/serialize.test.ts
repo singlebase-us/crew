@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COOKIE_BUDGET, cookieName, deserialize, fnv1a32, migrate, serialize } from "./serialize.ts";
 import { leaves } from "./tree.ts";
-import { activate, type Content, EMPTY_WORKSPACE, focused, MAX_PANES, open, STORED_SHEETS, type Workspace } from "./sheets.ts";
+import { activate, type Content, EMPTY_WORKSPACE, focused, MAX_PANES, open, renameSheet, setPinned, STORED_SHEETS, type Workspace } from "./sheets.ts";
 
 const term = (address: string, name: string | null = null): Content => ({ kind: "term", address, name });
 const at = (ws: Workspace, content: Content, where: "tab" | "right" | "down" = "tab") => open(ws, { content, where });
@@ -31,7 +31,7 @@ test("12 sheets of 8 panes stay within the 3000-byte budget, keeping the current
     for (let p = 1; p < MAX_PANES; p++) {
       root = { type: "split", dir: p % 2 === 0 ? "r" : "c", ratio: 0.5, a: root, b: { type: "leaf", id: `p${++n}`, content: term(`t${n}x`, `staff-member-${n}-crew-rs`) } };
     }
-    ws = { ...ws, sheets: [...ws.sheets, { id: sheet, root, focus: `p${n}` }], recent: [sheet, ...ws.recent], active: sheet, seq: n + 1 };
+    ws = { ...ws, sheets: [...ws.sheets, { id: sheet, root, focus: `p${n}`, title: null, pinned: false }], recent: [sheet, ...ws.recent], active: sheet, seq: n + 1 };
   }
   ws = { ...ws, active: "s3", recent: ["s3", ...ws.recent.filter((id) => id !== "s3")] };
   const value = serialize(ws);
@@ -155,4 +155,53 @@ test("two staff tabs round-trip in v1", () => {
     }),
   );
   assert.equal(deserialize(twice).sheets.length, 1);
+});
+
+test("a custom tab title rides in the cookie and older layouts keep working", () => {
+  let ws = at(EMPTY_WORKSPACE, term("t14m", "alice-crew-rs"));
+  ws = at(ws, term("t15a"), "tab");
+  const first = ws.sheets[0]?.id ?? "";
+  ws = renameSheet(ws, first, "构建");
+  const back = deserialize(serialize(ws));
+  assert.equal(back.sheets[0]?.title, "构建");
+  // 自动名的那一页不写 `t` 键。
+  const json = JSON.parse(decodeURIComponent(serialize(ws))) as { sheets: Record<string, unknown>[] };
+  assert.equal("t" in (json.sheets[1] ?? {}), false);
+  // 旧 cookie（没有 `t`）：读成没有自定义名，不报错。
+  const old = migrate({ v: 1, active: first, mru: [first], sheets: [{ id: first, f: "p1", n: { id: "p1", c: "t", addr: "t14m", name: null } }] });
+  assert.equal(old?.sheets[0]?.title, null);
+});
+
+test("a pinned tab rides in the cookie and older layouts keep working", () => {
+  let ws = at(EMPTY_WORKSPACE, term("t14m"));
+  ws = at(ws, term("t15a"), "tab");
+  const second = ws.sheets[1]?.id ?? "";
+  ws = setPinned(ws, second, true);
+  const back = deserialize(serialize(ws));
+  assert.deepEqual(back.sheets.map((sheet) => [sheet.id, sheet.pinned]), ws.sheets.map((sheet) => [sheet.id, sheet.pinned]));
+  assert.equal(back.sheets[0]?.id, second, "the pinned tab comes back in the left-hand group");
+  // 没固定的那页不写 `p` 键。
+  const json = JSON.parse(decodeURIComponent(serialize(ws))) as { sheets: Record<string, unknown>[] };
+  assert.equal(json.sheets[0]?.["p"], true);
+  assert.equal("p" in (json.sheets[1] ?? {}), false);
+  // 旧 cookie（没有 `p`）：读成没固定，不报错。
+  const old = migrate({ v: 1, active: second, mru: [second], sheets: [{ id: second, f: "p1", n: { id: "p1", c: "t", addr: "t14m", name: null } }] });
+  assert.equal(old?.sheets[0]?.pinned, false);
+});
+
+test("migrate puts pinned tabs back in front of the others", () => {
+  // 手改过 cookie 才可能破这个顺序；`canMoveSheet` / `pinnedCount` 按「前 N 个是固定页」算（评审 P3）。
+  const leaf = (id: string, address: string) => ({ id, c: "t", addr: address, name: null });
+  const ws = migrate({
+    v: 1,
+    active: "s1",
+    mru: ["s1", "s2", "s3"],
+    sheets: [
+      { id: "s1", f: "p1", n: leaf("p1", "t1") },
+      { id: "s2", f: "p2", n: leaf("p2", "t2"), p: true },
+      { id: "s3", f: "p3", n: leaf("p3", "t3") },
+    ],
+  });
+  assert.deepEqual(ws?.sheets.map((sheet) => [sheet.id, sheet.pinned]), [["s2", true], ["s1", false], ["s3", false]]);
+  assert.equal(ws?.active, "s1");
 });

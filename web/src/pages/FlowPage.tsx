@@ -42,6 +42,10 @@ function save(key: string, value: string): void {
 }
 
 export interface FlowPageProps {
+  /** 根节点（组头）的目录（地址 → 目录）：根节点显示「title · 所在目录」（用户 2026-12-02）。 */
+  rootDirs: ReadonlyMap<string, string>;
+  /** 根节点的主名（地址 → title，认不出员工时是终端名）：没有 title 就用节点自己的名字。 */
+  rootTitles: ReadonlyMap<string, string>;
   onOpenTerminal: (address: string) => void;
   /** 节点的右键「打开档案」：选中这个员工（和左栏的同一个入口）。 */
   onOpenProfile: (name: string) => void;
@@ -56,7 +60,7 @@ export interface FlowPageProps {
   onFlowShown: (flow: FlowGraph | null) => void;
 }
 
-export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
+export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
   const { t } = useI18n();
   const { flow, error, loading, refresh } = useFlow();
   const [menu, setMenu] = useState<MenuRequest | null>(null);
@@ -163,6 +167,8 @@ export function FlowPage({ onOpenTerminal, onOpenProfile, onEnded, ending, onFlo
           <FlowCanvas
             flow={shown}
             shape={shape}
+            rootDirs={rootDirs}
+            rootTitles={rootTitles}
             onOpenTerminal={onOpenTerminal}
             onMenu={nodeMenu}
             fill={isFull}

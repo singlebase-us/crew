@@ -22,7 +22,9 @@ import {
   moveSheet,
   open,
   type OpenIntent,
+  renameSheet,
   rebind,
+  setPinned,
   removedContents,
   setSplitRatio,
   shiftPane,
@@ -42,6 +44,10 @@ export interface WorkspaceApi {
   close(leafId: string): void;
   /** 关掉整个标签页（标签上的 ×）：里面的内容由 `removedContents` → `dispose` 结束。 */
   closeSheet(sheetId: string): void;
+  /** 给标签页改名（用户 2026-12-02）：空名字回到自动名字，写进 cookie。 */
+  renameSheet(sheetId: string, title: string | null): void;
+  /** 固定 / 取消固定（用户 2026-12-02）：固定页排到最左一组、不能被关掉。 */
+  setPinned(sheetId: string, pinned: boolean): void;
   /** 点标签：它成为当前标签页。 */
   activate(sheetId: string): void;
   /** `Ctrl+Tab` / `Ctrl+Shift+Tab`。 */
@@ -99,6 +105,8 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
   const openIntent = useCallback((intent: OpenIntent) => setWs((prev) => open(prev, intent)), []);
   const focus = useCallback((leafId: string) => setWs((prev) => focusPane(prev, leafId)), []);
   const closeSheetById = useCallback((sheetId: string) => setWs((prev) => closeSheet(prev, sheetId)), []);
+  const renameSheetById = useCallback((sheetId: string, title: string | null) => setWs((prev) => renameSheet(prev, sheetId, title)), []);
+  const setPinnedById = useCallback((sheetId: string, pinned: boolean) => setWs((prev) => setPinned(prev, sheetId, pinned)), []);
   const activateSheet = useCallback((sheetId: string) => setWs((prev) => activate(prev, sheetId)), []);
   const cycleSheet = useCallback((step: 1 | -1) => setWs((prev) => cycle(prev, step)), []);
   const closeLeaf = useCallback((leafId: string) => setWs((prev) => close(prev, leafId)), []);
@@ -138,6 +146,8 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       focus,
       close: closeLeaf,
       closeSheet: closeSheetById,
+      renameSheet: renameSheetById,
+      setPinned: setPinnedById,
       activate: activateSheet,
       cycle: cycleSheet,
       closeTerminals: closeTerms,
@@ -148,6 +158,6 @@ export function useWorkspace(projectRoot: string | null | undefined): WorkspaceA
       moveSheet: moveSheetTo,
       shiftPane: shiftPaneBy,
     }),
-    [ws, ready, restored, openIntent, focus, closeLeaf, closeSheetById, activateSheet, cycleSheet, closeTerms, setRatio, rebindLive],
+    [ws, ready, restored, openIntent, focus, closeLeaf, closeSheetById, renameSheetById, setPinnedById, activateSheet, cycleSheet, closeTerms, setRatio, rebindLive],
   );
 }

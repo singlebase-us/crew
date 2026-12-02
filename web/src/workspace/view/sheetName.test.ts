@@ -17,9 +17,21 @@ test("a split tab is named after its top-left pane with +n", () => {
     a: { type: "split", dir: "c", ratio: 0.5, a: leaf("p1", term("t1")), b: leaf("p2", term("t2")) },
     b: leaf("p3", term("t3")),
   };
-  const sheet: Sheet = { id: "s1", root, focus: "p3" };
+  const sheet: Sheet = { id: "s1", root, focus: "p3", title: null, pinned: false };
   assert.equal(sheetName(sheet, label), "name-t1 +2");
   assert.equal(sheetName({ ...sheet, focus: "p2" }, label), "name-t1 +2");
   // 只有一格：没有「+n」。
-  assert.equal(sheetName({ id: "s2", root: leaf("p9", { kind: "flow" }), focus: "p9" }, label), "flow");
+  assert.equal(sheetName({ id: "s2", root: leaf("p9", { kind: "flow" }), focus: "p9", title: null, pinned: false }, label), "flow");
+});
+
+test("a custom name wins over the automatic one and drops the +n", () => {
+  const root: PaneNode<Content> = {
+    type: "split",
+    dir: "r",
+    ratio: 0.5,
+    a: { type: "split", dir: "c", ratio: 0.5, a: leaf("p1", term("t1")), b: leaf("p2", term("t2")) },
+    b: leaf("p3", term("t3")),
+  };
+  const sheet: Sheet = { id: "s1", root, focus: "p3", title: "构建", pinned: false };
+  assert.equal(sheetName(sheet, label), "构建");
 });

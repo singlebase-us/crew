@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   activate,
+  cleanTitle,
   close,
   closeSheet,
   closeTerminals,
@@ -15,6 +16,13 @@ import {
   movePaneToSheet,
   moveSheet,
   sheetContent,
+  renameSheet,
+  canCloseSheet,
+  canMoveSheet,
+  pinnedCount,
+  setPinned,
+  sheetsToClose,
+  TAB_TITLE_MAX,
   shiftPane,
   canTakePane,
   tabStepTarget,
@@ -122,7 +130,7 @@ test("each sheet remembers its own focused pane", () => {
     a: { type: "leaf", id: "p2", content: term("t1") },
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
-  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3" }], active: "s1", recent: ["s1"], seq: 4 };
+  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null, pinned: false }], active: "s1", recent: ["s1"], seq: 4 };
   const away = openTab(ws, staff("alice"));
   assert.notEqual(away.active, "s1");
   // 回到终端：标签页 s1 的焦点还是 p3，打开的是 p3 里的 t2 本身。
@@ -144,7 +152,7 @@ test("closing a pane lets its sibling take over the sheet's focus; an empty shee
     a: { type: "leaf", id: "p2", content: term("t1") },
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
-  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3" }], active: "s1", recent: ["s1"], seq: 4 };
+  const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3", title: null, pinned: false }], active: "s1", recent: ["s1"], seq: 4 };
   const one = close(ws, "p3");
   assert.equal(focused(one)?.leaf.id, "p2");
   const withStaff = openTab(one, staff("alice"));
@@ -556,4 +564,112 @@ test("only the active sheet's terminals are visible for the directory poll", () 
   assert.deepEqual(activeTerminals(ws), [], "a staff sheet holds no terminals");
   ws = activate(ws, first);
   assert.deepEqual(activeTerminals(ws), ["t1", "t2"], "switching back shows the same terminals again");
+});
+
+test("cleanTitle trims, flattens control characters and caps the length", () => {
+  assert.equal(cleanTitle("  构建  "), "构建");
+  assert.equal(cleanTitle("a\tb\nc"), "a b c");
+  assert.equal(cleanTitle("   "), null);
+  assert.equal(cleanTitle(""), null);
+  // 码点计长度：40 个汉字留下前 40 个，不劈开代理对。
+  const long = "成".repeat(50);
+  assert.equal([...(cleanTitle(long) ?? "")].length, TAB_TITLE_MAX);
+  // 代理对不劈开：40 个 emoji 全留下（UTF-16 长度 80，码点 40）。
+  const emoji = cleanTitle("😀".repeat(41)) ?? "";
+  assert.equal([...emoji].length, TAB_TITLE_MAX);
+  assert.equal(emoji.length, TAB_TITLE_MAX * 2);
+  assert.equal(emoji.includes("\uFFFD"), false);
+});
+
+test("renameSheet keeps the custom name until it is cleared", () => {
+  const ws = openTab(EMPTY_WORKSPACE, term("t14m"));
+  const id = ws.active;
+  assert.ok(id !== null);
+  const named = renameSheet(ws, id, "  构建日志  ");
+  assert.equal(named.sheets[0]?.title, "构建日志");
+  // 清空回自动名（herdr 的「空名 = 恢复默认」）。
+  assert.equal(renameSheet(named, id, "")?.sheets[0]?.title, null);
+  // 不存在的标签页：原样返回。
+  assert.deepEqual(renameSheet(ws, "nope", "x"), ws);
+});
+
+test("sheetsToClose picks what a right-click on a tab closes", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t1m"));
+  ws = openTab(ws, term("t2m"));
+  ws = openTab(ws, term("t3m"));
+  const active = ws.active;
+  assert.ok(active !== null);
+  assert.deepEqual(sheetsToClose(ws, "close", active), [active]);
+  assert.deepEqual(new Set(sheetsToClose(ws, "close-others", active)), new Set(ws.sheets.filter((s) => s.id !== active).map((s) => s.id)));
+  assert.deepEqual(new Set(sheetsToClose(ws, "close-all", active)), new Set(ws.sheets.map((s) => s.id)));
+  // 这一页已经不在：什么都不关。
+  assert.deepEqual(sheetsToClose(ws, "close", "gone"), []);
+});
+
+test("setPinned keeps pinned tabs in one left-hand group", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t1p"));
+  ws = openTab(ws, term("t2p"));
+  ws = openTab(ws, term("t3p"));
+  const [first, second, third] = ws.sheets.map((sheet) => sheet.id);
+  assert.ok(first !== undefined && second !== undefined && third !== undefined);
+  // 固定第二个：它挪到最左边（固定组只有一个，所以就是第 0 位）。
+  const pinned = setPinned(ws, second, true);
+  assert.deepEqual(pinned.sheets.map((sheet) => sheet.id), [second, first, third]);
+  assert.equal(pinned.sheets[0]?.pinned, true);
+  // 再固定第三个：排到固定组末尾，不插队。
+  const two = setPinned(pinned, third, true);
+  assert.deepEqual(two.sheets.map((sheet) => sheet.id), [second, third, first]);
+  assert.equal(pinnedCount(two), 2);
+  // 取消固定第二个：回到非固定组的开头。
+  const back = setPinned(two, second, false);
+  assert.deepEqual(back.sheets.map((sheet) => sheet.id), [third, second, first]);
+  // 状态没变、找不到：原对象返回（不写 cookie）。
+  assert.equal(setPinned(back, third, true), back);
+  assert.equal(setPinned(back, "nope", true), back);
+  // 布局其余部分不动。
+  assert.equal(back.active, two.active);
+  assert.deepEqual(back.recent, two.recent);
+});
+
+test("canMoveSheet refuses to cross the boundary between pinned and unpinned tabs", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t1q"));
+  ws = openTab(ws, term("t2q"));
+  ws = openTab(ws, term("t3q"));
+  const [first, second, third] = ws.sheets.map((sheet) => sheet.id);
+  assert.ok(first !== undefined && second !== undefined && third !== undefined);
+  ws = setPinned(ws, second, true);
+  // 现在是 [second(固定), first, third]。
+  assert.equal(canMoveSheet(ws, second, 1), false, "a pinned tab cannot leave the pinned group");
+  assert.equal(canMoveSheet(ws, second, 0), false, "no move at all");
+  assert.equal(canMoveSheet(ws, first, 0), false, "an unpinned tab cannot go before the pinned one");
+  assert.equal(canMoveSheet(ws, first, 2), true, "but it can move within its own group");
+  assert.equal(canMoveSheet(ws, third, 1), true);
+  assert.equal(canMoveSheet(ws, "nope", 1), false);
+  // 模型也照这个拒绝：跨界的拖动当没发生。
+  assert.equal(moveSheet(ws, first, 0), ws);
+  assert.deepEqual(moveSheet(ws, first, 2).sheets.map((sheet) => sheet.id), [second, third, first]);
+  // 两个都固定时可以互换。
+  const two = setPinned(ws, first, true);
+  assert.equal(canMoveSheet(two, first, 0), true);
+});
+
+test("pinned tabs survive close, close others and close all", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t1r"));
+  ws = openTab(ws, term("t2r"));
+  ws = openTab(ws, term("t3r"));
+  const [first, second, third] = ws.sheets.map((sheet) => sheet.id);
+  assert.ok(first !== undefined && second !== undefined && third !== undefined);
+  ws = setPinned(ws, first, true);
+  // × 与 Ctrl+Shift+W 都看 canCloseSheet。
+  assert.equal(canCloseSheet(ws, first), false);
+  assert.equal(canCloseSheet(ws, second), true);
+  assert.deepEqual(sheetsToClose(ws, "close", first), [], "a pinned tab cannot be closed on its own");
+  assert.deepEqual(sheetsToClose(ws, "close", second), [second]);
+  assert.deepEqual(new Set(sheetsToClose(ws, "close-others", second)), new Set([third]));
+  assert.deepEqual(sheetsToClose(ws, "close-all", second), [second, third]);
+  assert.equal(canCloseSheet(ws, "nope"), false);
+  // 全部固定：两个关闭项都不关任何东西（菜单也置灰）。
+  const all = setPinned(setPinned(ws, second, true), third, true);
+  assert.deepEqual(sheetsToClose(all, "close-all", first), []);
+  assert.deepEqual(sheetsToClose(all, "close-others", first), []);
 });

@@ -13,6 +13,11 @@ import { useInstOrder, type StaffMove } from "./useRowOrder";
 import type { Ending } from "./useOptimisticEnds";
 
 export interface AsideProps {
+  /**
+   * 组头（根节点）的目录（用户 2026-12-02）：`term:<地址>` → cwd，还没有时为 `undefined` 就只显示 title。
+   * 由 `App` 问 `/api/terminals/<地址>/cwd`（`shell/useRootDirs`）。
+   */
+  rootDirs: ReadonlyMap<string, string>;
   instances: Instances | null;
   error: Deferred | null;
   staffNames: string[];
@@ -51,6 +56,7 @@ export interface AsideProps {
 }
 
 export function Aside({
+  rootDirs,
   instances,
   error,
   staffNames,
@@ -79,6 +85,7 @@ export function Aside({
   return (
     <>
       <InstancesPane
+        rootDirs={rootDirs}
         instances={instances}
         error={error}
         staffNames={staffNames}

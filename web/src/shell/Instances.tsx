@@ -30,7 +30,7 @@ import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
-import { shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
+import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
 import { useToast } from "./Toast";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
@@ -44,6 +44,11 @@ function staffOfInstance(terminal: { name?: string | null; staff?: string | null
 }
 
 export interface InstancesProps {
+  /**
+   * 根节点（组头）的目录（用户 2026-12-02）：`term:<地址>` → cwd。它不在 `/api/instances` 里，
+   * 由 `App` 从 `/api/terminals/<地址>/cwd` 读来（`shell/useRootDirs`）；还没有就是 undefined。
+   */
+  rootDirs: ReadonlyMap<string, string>;
   instances: Instances | null;
   /** 失败存的是原始错误，渲染时才按当前语言展开。 */
   error: Deferred | null;
@@ -80,6 +85,7 @@ export interface InstancesProps {
 }
 
 export function InstancesPane({
+  rootDirs,
   instances,
   error,
   staffNames,
@@ -290,16 +296,8 @@ export function InstancesPane({
     );
   };
 
-  /**
-   * 「已打开」标记（§4.26「左栏」）：工作区里已经有这个终端。点这个终端会切到那个面板，所以标记是
-   * 提示而不是按钮；`aria-hidden` 让屏幕阅读器不重复念，信息同时在行的 `title` 里。
-   */
-  const openMark = (address: string | null | undefined) =>
-    address && openKeys.has(`term:${address}`) ? (
-      <span className="open-mark" title={t("Open in the workspace")} aria-hidden="true">
-        ●
-      </span>
-    ) : null;
+  // 工作区里已经有的终端只留行的 `data-open="1"` 与 `title` 里的「已打开」（用户 2026-12-02 去掉了
+  // 行尾那个强调色小圆点：打开一个标签页不该在员工栏亮一个点）。
 
   /** 实例行（树的叶子和节点、以及没有树时的平铺列表共用）。 */
   const instanceRow = (
@@ -359,7 +357,6 @@ export function InstancesPane({
       >
         {options.extra}
         {nameCell(terminal)}
-        {openMark(terminal.address)}
         {statusIcon(terminal.status ?? terminal.state)}
       </div>
     );
@@ -412,25 +409,18 @@ export function InstancesPane({
     /** 结束组头会连带结束它下面所有实例（hc 的 `die_with_parent`）。 */
     const ended =
       parent === null ? [] : [parent.address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
-    // 组头是根终端（通常是 Commander）：有终端名就照旧显示；没有名字时（前台 `crew run` 的
-    // 终端）以 title 为主名、员工名跟在后面（DESIGN 第 24 条）。
-    const note = shown === null ? "" : shownNote(shown, { instance: parent?.name, staff: parent?.staff });
-    const content = parent && shown ? (
-      <>
-        {shown.titled ? (
-          <>
-            {shown.main}
-            {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
-          </>
-        ) : (
-          <span className="mono">{shown.main ?? t("(unnamed)")}</span>
-        )}
-        {parent.agent ? <span className="faint">{` ${parent.agent}`}</span> : null}
-        {parent.where ? <span className="faint">{` · ${parent.where}`}</span> : null}
-      </>
-    ) : (
-      <span>{t("No parent terminal")}</span>
-    );
+    // 组头就是根节点（`tree.map(groupHeader)` 只画最上层）：显示「title · 所在目录」（用户 2026-12-02，
+    // 目录从 `/cwd` 读来，还没回来时只有 title）。下面的员工行不改。
+    const root =
+      parent === null ? null : rootName(staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
+    const content =
+      parent === null ? (
+        <span>{t("No parent terminal")}</span>
+      ) : root === null ? (
+        <span className="mono">{t("(unnamed)")}</span>
+      ) : (
+        root
+      );
     const label =
       openable && parent !== null ? (
         openButton(parent.address, parentName, content)
@@ -487,7 +477,8 @@ export function InstancesPane({
         >
           {twisty(key)}
           {label}
-          {parent === null ? null : openMark(parent.address)}
+          {/* 组头仍带 agent（评审 P3：删小圆点时不该顺手删掉它）；`where` 由名字里的目录代替了。 */}
+          {parent?.agent ? <span className="faint">{` ${parent.agent}`}</span> : null}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
@@ -576,7 +567,6 @@ export function InstancesPane({
               >
                 <span className="twisty" />
                 <span className="mono">{name}</span>
-                {openMark(shell.address)}
                 {cwd === null ? null : <span className="faint shell-cwd">{cwd}</span>}
               </div>
             );
