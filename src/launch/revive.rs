@@ -236,6 +236,23 @@ fn other_home(home: &CrewHome, name: &str, info: &TerminalInfo) -> Error {
     }
 }
 
+/// 本数据目录里 `crew revive` 还会接回的、员工 `staff` 的旧终端地址（`stopped_by_restart`、
+/// 没 revive 过）。员工改名时要把它们的 `crew.staff` 改打新名（PLAN §4.28）；要在改名之前查：
+/// [`TerminalInfo::belongs_to`] 靠旧名的档案还在来认本 home 的终端。
+pub fn revivable_of(home: &CrewHome, staff: &StaffName) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for address in stopped_addresses(&hc::list_all_terminals()?) {
+        let info = hc::get_terminal(&address)?;
+        if info.label(REVIVED_LABEL).is_none()
+            && info.staff() == Some(staff.as_str())
+            && info.belongs_to(home)
+        {
+            out.push(info.address);
+        }
+    }
+    Ok(out)
+}
+
 /// `hc ls --all --json` 里本机 `stopped_by_restart` 的终端地址。
 fn stopped_addresses(ls: &serde_json::Value) -> Vec<String> {
     ls.get("terminals")

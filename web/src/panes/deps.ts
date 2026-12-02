@@ -13,9 +13,11 @@ export interface PaneDeps {
    * 员工页要的东西。是哪个员工由内容 `{kind: "staff", name}` 决定（架构评审 W3）；详情和小标签每一页自己持有
    * （交互模型 v2 O2），这里只给各页共用的数据与动作。
    */
-  staff: Omit<StaffPageProps, "name" | "visible" | "onDelete"> & {
+  staff: Omit<StaffPageProps, "name" | "visible" | "onDelete" | "onRename"> & {
     /** 「删除…」：打开这个员工的删除确认弹层。 */
     onDelete(name: string): void;
+    /** 「重命名…」：打开这个员工的改名弹层。 */
+    onRename(name: string): void;
   };
   flow: FlowPageProps;
   term: {

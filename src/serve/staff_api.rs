@@ -2,7 +2,7 @@
 
 use super::Server;
 use super::body::{
-    BaseBody, ConfirmBody, EditBody, HireBody, NewMemoryBody, Req, TextBody, UndoBody,
+    BaseBody, ConfirmBody, EditBody, HireBody, NewMemoryBody, RenameBody, Req, TextBody, UndoBody,
     UpdateMemoryBody, parse_body, parse_date, query_param, require_if_match,
 };
 use super::reply::{MARKDOWN, Reply, method_not_allowed};
@@ -34,6 +34,15 @@ impl Server {
                 let body: ConfirmBody = parse_body(req.body)?;
                 let dir = manage::delete(home, &name, &body.confirm)?;
                 Reply::json(&view::deleted_json(&name, &dir))
+            }
+            (Post, ["rename"]) => {
+                let body: RenameBody = parse_body(req.body)?;
+                let new = StaffName::parse(body.name.trim())?;
+                let renamed = manage::rename(home, &name, &new)?;
+                for warning in &renamed.warnings {
+                    eprintln!("{warning}");
+                }
+                Reply::json(&renamed.to_json())
             }
             (Get, ["memory"]) => {
                 Reply::json(&view::memory_json(&entry.memory, &self.project, true))

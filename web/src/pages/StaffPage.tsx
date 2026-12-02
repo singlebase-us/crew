@@ -51,6 +51,8 @@ export interface StaffPageProps {
   onOpenStaff: (name: string) => void;
   /** 「删除…」：打开删除确认弹层。 */
   onDelete: () => void;
+  /** 「重命名…」：打开改名弹层（改员工名 `name`，不是 title；PLAN §4.28）。 */
+  onRename: () => void;
   /** 这一页里的写操作成功之后，重取员工列表与 lint（这一页的详情自己重取）。 */
   onReload: () => void;
 }
@@ -133,6 +135,9 @@ export function StaffPage(props: StaffPageProps) {
         <div className="title-row">
           <h1>{`${detail.name} · ${detail.title}`}</h1>
           <div className="actions">
+            <button type="button" className="btn" onClick={props.onRename}>
+              {t("Rename…")}
+            </button>
             <button type="button" className="btn danger" onClick={props.onDelete}>
               {t("Delete…")}
             </button>

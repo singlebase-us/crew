@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.7.0
+version: 3.8.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -309,6 +309,18 @@ crew lint
 - **固定 skill 是追加的**：员工能看到 agent 自己的全部用户级 skill，再加上分给它的；agent 自己已经能发现的不会重复传，每个 skill 只读一次。codex 只能用它自己会扫描的目录（`~/.agents/skills`、`~/.codex/skills`）里的 skill。员工的私有 skill 放 `staff/<name>/skills/`，自动加载；与全局同名会被覆盖，`crew lint` 会报。
 - **额外 MCP 是追加的**：agent 自己的全局 MCP 配置照常生效，crew 不屏蔽。员工私有的 `staff/<name>/mcp.toml` 自动加载，不用写进 profile；`--mcp <名字>`（即 profile.toml 的 `mcp = [...]`）按名字引用，先找私有 `mcp.toml`，再找 `config.toml` 的 `[mcp.*]` 共享池。两处都写 `[mcp.<名字>]`，stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一；可选 `exposure = "codemode|deferred|direct|hidden"` 只对 pi 员工生效（原样写进 `registerMcpServer`，要模型直接看到工具就写 `direct`），还可写 `toolExposure = { search_code = "direct", "get_*" = "codemode" }` 按工具覆盖（模式按书写顺序首个匹配，crew 保序），claude/codex 忽略，非法值 `crew lint` 报、`crew dispatch` / `crew run` 拒绝。需要 token 的服务器让它从自己的配置或调用方环境里取；crew 不检查 MCP 配置的内容（2026-11-25 用户决定），怎么写由你负责，但 claude 的 `--mcp-config` 在 argv 里、`ps` 可见。名字 `crew` 保留给记忆工具。`crew hire` 只查名字格式，定义缺失由 `crew lint` 报、`crew run` 拒绝；网页招聘 / 编辑在写入前就拒绝。
 - `args` 是逃生口：适配层控制的参数（`--model`、`--append-system-prompt`、`--skill` 等）写进去会被 lint 和 run 拒绝；推理强度用 `--effort`（profile 的 `effort`，crew 翻成 pi `--thinking` / claude `--effort` / codex `model_reasoning_effort`），不写进 `args`，pi 的 `model` 也不再带 `:high` 这类后缀。
+
+### 改员工名
+
+```sh
+crew rename <old> <new> [--json]        # 改员工名（不是 title；title 在网页员工页的「高级」里改）
+```
+
+- 跟着换：`staff/<old>/` 目录、profile 的 `name`、`PROFILE.md` 第一行的 `# <old>`、别的员工指向它的 `reviews_to`、Commander 预渲染提示、`crew revive` 要接回的旧终端的 `crew.staff` label。不换：`memory.log` 里历史记录的 `by`、任务文件 / 报告 / 别人档案正文里人写的名字（需要时自己改）。
+- 拒绝（exit 1，什么都没改）：还有在岗实例（先让它下岗；`crew run` 起的前台 Commander 也算，先退出那个 `crew run`）；新名已被占用（不分大小写）或不合法；新旧同名；`staff/<old>` 是符号链接；某份 profile.toml 里 `name` / `reviews_to` 不是单行字符串（按 hint 改写后重跑）。hc 查询失败 exit 3。员工会话里拒绝，MCP 没有改名工具。
+- 直接 `pi --commander` 的会话不打 label、挡不住改名：改了你自己的名字后，在那个会话里 `/reload` 才换成新名的提示。被杀的前台 `crew run` 残留的认领 label 不挡改名，warnings 里给出摘 label 的命令。
+- 只改 `name` / `reviews_to` 那一行，注释和 `~` 原样保留。中途被杀（文件已改、目录没改名，`crew lint` 报 name 与目录名不符）时，原样重跑同一条 `crew rename` 就补完。
+- 改 label 失败只警告（stderr / `--json` 的 `warnings`），按 hint 手工 `hc label <地址> crew.staff=<new>`。
 
 ### 删除员工
 

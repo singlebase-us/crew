@@ -75,6 +75,18 @@ export interface ProfileEdit {
   args: string[];
 }
 
+/** `POST /api/staff/<old>/rename` 的回复（与 `crew rename --json` 同一份，PLAN §4.28）。 */
+export interface Renamed {
+  from: string;
+  name: string;
+  /** 新的员工目录（绝对路径）。 */
+  dir: string;
+  reviews_to_updated: string[];
+  relabeled: string[];
+  /** 改名已完成后的提醒（改 hc label 失败等），给人看。 */
+  warnings: string[];
+}
+
 /** `DELETE /api/staff/<name>`（删除员工），与 `crew delete --json` 相同。 */
 export interface Deleted {
   name: string;

@@ -334,7 +334,10 @@ fn check_staff(
             findings.push(Finding::new(
                 relative(home, &profile_path),
                 format!("name = {:?} does not match the staff directory name {dir:?}", profile.name),
-                "set name in profile.toml to the directory name, or rename the staff directory; staff commands locate staff by directory name",
+                format!(
+                    "run crew rename {dir} {} to rename the staff (this also finishes an interrupted crew rename), or set name back to {dir:?}; staff commands locate staff by directory name",
+                    profile.name
+                ),
             ));
         }
         if profile.title.trim().is_empty() {

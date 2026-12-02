@@ -373,3 +373,104 @@ fn delete_refuses_a_dir_outside_staff_root() {
     let own = f.home.staff(&name).dir().to_path_buf();
     assert_eq!(inside_staff_root(&f.home, &own, &name).unwrap(), own);
 }
+
+/// 员工名只有小写，但手放的 `Fe-Ops/` 在 Windows / macOS 上与 `fe-ops` 是同一个目录：
+/// Linux 上也按不分大小写拒绝，各平台行为一致（PLAN §4.28）。
+#[test]
+fn rename_refuses_a_name_that_differs_only_in_case() {
+    let f = fixture();
+    std::fs::create_dir_all(f.home.staff_root().join("Fe-Ops")).unwrap();
+    let no_live = |_: &StaffName| -> Result<Value> { Ok(json!({ "terminals": [] })) };
+    let no_revivable = |_: &CrewHome, _: &StaffName| -> Result<Vec<String>> { Ok(Vec::new()) };
+    let no_get = |a: &str| -> Result<crate::hc::TerminalInfo> {
+        Err(Error::not_found(format!("no terminal {a}"), "test"))
+    };
+    let deps = rename::Hc {
+        live: &no_live,
+        get: &no_get,
+        revivable: &no_revivable,
+    };
+    let new = StaffName::parse("fe-ops").unwrap();
+    let err = rename::rename_with(&f.home, &f.name(), &new, &deps).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Refused);
+    assert!(err.message().contains("already taken"), "{}", err.render());
+    assert!(f.home.staff(&f.name()).dir().is_dir());
+    assert!(f.read("profile.toml").contains("name = \"fe-dev\""));
+}
+
+#[test]
+fn rename_retitles_only_the_template_heading() {
+    let old = StaffName::parse("dev").unwrap();
+    let new = StaffName::parse("ops").unwrap();
+    assert_eq!(
+        rename::retitle(b"# dev\r\nbody\n", &old, &new).as_deref(),
+        Some(&b"# ops\r\nbody\n"[..])
+    );
+    assert_eq!(
+        rename::retitle(b"# dev", &old, &new).as_deref(),
+        Some(&b"# ops"[..])
+    );
+    for text in [&b"# dev-x\n"[..], b"## dev\n", b"intro\n# dev\n", b""] {
+        assert_eq!(rename::retitle(text, &old, &new), None);
+    }
+}
+
+/// 复审 P2：招聘持 `cache/staff-set.lock`——别的进程（这里是测试自己）持着它时，招聘等着，
+/// 什么都不建；放锁后才建出来。去掉招聘里的全局锁这条就失败。
+#[test]
+fn hire_waits_for_the_staff_set_lock() {
+    let f = fixture();
+    let cache = f.home.cache_dir();
+    std::fs::create_dir_all(&cache).unwrap();
+    let held = FileLock::acquire(&cache.join("staff-set.lock"), "test").unwrap();
+    let home = f.home.clone();
+    let worker = std::thread::spawn(move || {
+        hire(
+            &home,
+            HireSpec {
+                name: StaffName::parse("late").unwrap(),
+                agent: Agent::Pi,
+                title: "迟到".to_owned(),
+                scope: Scope::Global,
+                projects: Vec::new(),
+                model: None,
+                effort: None,
+                reviews_to: None,
+                skills: Vec::new(),
+                mcp: Vec::new(),
+                args: Vec::new(),
+            },
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let late = f.home.staff(&StaffName::parse("late").unwrap());
+    assert!(
+        !late.dir().exists(),
+        "hire did not wait for the staff-set lock"
+    );
+    drop(held);
+    worker.join().unwrap().unwrap();
+    assert!(late.profile_toml().is_file());
+}
+
+#[test]
+fn set_top_level_string_changes_one_line_only() {
+    let set = rename::set_top_level_string;
+    assert_eq!(
+        set("a = 1\nname = \"dev\"  # c\r\nx = 2\n", "name", None, "ops").as_deref(),
+        Some("a = 1\nname = \"ops\"  # c\r\nx = 2\n")
+    );
+    assert_eq!(
+        set("reviews_to='dev'", "reviews_to", Some("dev"), "ops").as_deref(),
+        Some("reviews_to=\"ops\"")
+    );
+    // 值对不上、键只是前缀、只在表里、多行串、带转义：都不改。
+    assert_eq!(
+        set("reviews_to = \"lead\"\n", "reviews_to", Some("dev"), "ops"),
+        None
+    );
+    assert_eq!(set("names = \"dev\"\n", "name", None, "ops"), None);
+    assert_eq!(set("[t]\nname = \"dev\"\n", "name", None, "ops"), None);
+    assert_eq!(set("name = \"\"\"dev\"\"\"\n", "name", None, "ops"), None);
+    assert_eq!(set("name = \"d\\u0065v\"\n", "name", None, "ops"), None);
+}
