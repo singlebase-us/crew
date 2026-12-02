@@ -21,6 +21,19 @@ for f in build.rs desktop/build.rs; do
     fail "$f does not rerun when BUILD_WORKTREE_ROOT changes" "$hint"
 done
 
+# Makefile 里跑主 crate 测试的每一行，都要在同一次加锁里先编假程序：测试会用 debug/examples/ 下的假 hc、
+# 假 agent，分两次加锁（或不编）时，用到的可能是别的 worktree 刚编的那份。桌面外壳（-p crew-desktop）不用假程序。
+while IFS= read -r line; do
+  case "$line" in
+    *'-p crew-desktop'*) continue ;;
+  esac
+  case "$line" in
+    *'$(LOCK) sh -c '*'$(CARGO) build --examples && $(CARGO) test'*) ;;
+    *) fail "Makefile runs the main crate's tests without building the fake programs under the same lock: $line" \
+         "write it as \$(LOCK) sh -c '\$(CARGO) build --examples && \$(CARGO) test …' like the test and test-file targets" ;;
+  esac
+done < <(grep -E '^\s+.*\$\(CARGO\) test' Makefile)
+
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/crew-shared-target.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 for w in a b; do
