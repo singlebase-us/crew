@@ -91,6 +91,9 @@ $(WEB_STAMP): $(WEB_SOURCES)
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
 
+web-bundle-test: $(WEB_STAMP) ## crew app 页面产物（desktop/ui/dist）的 CSP 与打包规则：先按需构建，再跑 web/bundle.test.ts
+	node --experimental-strip-types --test web/bundle.test.ts
+
 web-test: ## 前端与 pi 扩展的纯函数单元测试、i18n 棘轮（node --test，不经打包；web/src、desktop/ui/src、pi-extension/src 下的 *.test.ts + scripts/i18n.mjs check）
 	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts' 'pi-extension/src/**/*.test.ts'
 	node --experimental-strip-types scripts/i18n.mjs check
@@ -117,7 +120,7 @@ clippy: disk-guard ## 静态检查（警告即失败）
 test: disk-guard ## 全部测试（先编假程序，编与跑在同一次加锁里）
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test'
 
-check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test shared-target-check ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
+check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: disk-guard check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）

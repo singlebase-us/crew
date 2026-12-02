@@ -1,0 +1,77 @@
+// crew app 的页面产物（`desktop/ui/dist/`，PLAN §2「前端构建规则」、§4.9、§4.31）必须符合 CSP 与打包规则。
+// 取代原来的 `tests/web_bundle.rs`（页面不再嵌进 crew）。产物不入库，所以不在 `web-test` 的纯函数集里：
+// `make web-bundle-test` 先按需构建（`make check` 里有它），再跑这里。
+//
+// - 文件名固定：`app.html` / `app.js` / `app.css`（外壳的 `crew` 窗口加载 app.html）与选择页的
+//   `index.html` / `chooser.js` / `chooser.css`，各只有一个 js；
+// - CSP（`desktop/tauri.conf.json`）没有 `unsafe-inline`、`connect-src` 只有 IPC，所以产物里不能有内联
+//   脚本、内联事件属性和 style 属性；
+// - app.html 留着 Tauri 的 style nonce 占位符，每次加载时替换（`editor/nonce.ts` 读它）。
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const root = new URL("../", import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, root), "utf8");
+const DIST = "desktop/ui/dist/";
+const APP_HTML = read(`${DIST}app.html`);
+const APP_JS = read(`${DIST}app.js`);
+const APP_CSS = read(`${DIST}app.css`);
+const CHOOSER_HTML = read(`${DIST}index.html`);
+const LICENSES = read("web/LICENSES.txt");
+
+function inlineProblems(html: string): string[] {
+  const found: string[] = [];
+  for (const match of html.matchAll(/<script\b[^>]*>/gu)) {
+    if (!/\bsrc=/u.test(match[0])) found.push(`inline script: ${match[0]}`);
+  }
+  for (const attr of ["onclick=", "onload=", "onerror=", " style="]) {
+    if (html.includes(attr)) found.push(`inline attribute ${attr}`);
+  }
+  return found;
+}
+
+test("app.html loads the external app.js and app.css and has the React root", () => {
+  assert.match(APP_HTML, /<script type="module"[^>]*src="\.\/app\.js"><\/script>/u);
+  assert.match(APP_HTML, /<link rel="stylesheet"[^>]*href="\.\/app\.css">/u);
+  assert.match(APP_HTML, /<div id="root"><\/div>/u);
+  assert.match(CHOOSER_HTML, /src="\.\/chooser\.js"/u);
+  assert.match(CHOOSER_HTML, /href="\.\/chooser\.css"/u);
+});
+
+test("the pages have no inline script or inline attributes", () => {
+  assert.deepEqual(inlineProblems(APP_HTML), []);
+  assert.deepEqual(inlineProblems(CHOOSER_HTML), []);
+});
+
+test("app.html keeps the Tauri style nonce slot", () => {
+  assert.ok(APP_HTML.includes('<meta name="crew-style-nonce" content="__TAURI_STYLE_NONCE__">'), APP_HTML);
+});
+
+test("the dist has exactly one script per page", () => {
+  const scripts = readdirSync(new URL(DIST, root)).filter((name) => name.endsWith(".js")).sort();
+  assert.deepEqual(scripts, ["app.js", "chooser.js"]);
+});
+
+test("app.js bundles CodeMirror with the style nonce and Markdown highlighting", () => {
+  assert.ok(APP_JS.includes("cm-editor"), "CodeMirror (PLAN §4.9) is missing from app.js");
+  assert.ok(APP_JS.includes("crew-style-nonce"), "app.js must hand the style nonce to EditorView.cspNonce");
+  assert.ok(APP_JS.includes("md-heading"), "the Markdown HighlightStyle is missing");
+  assert.notEqual(APP_CSS.length, 0);
+});
+
+test("the app CSP allows no inline code and connects only to IPC", () => {
+  const conf = JSON.parse(read("desktop/tauri.conf.json")) as { app: { security: { csp: string } } };
+  const csp = conf.app.security.csp;
+  assert.equal(csp.includes("unsafe-inline"), false, csp);
+  assert.equal(csp.includes("unsafe-eval"), false, csp);
+  assert.match(csp, /(^|; )connect-src ipc: http:\/\/ipc\.localhost(;|$)/u);
+  assert.match(csp, /(^|; )script-src 'self'(;|$)/u);
+});
+
+test("LICENSES.txt covers the bundled packages and the flow libraries", () => {
+  for (const pkg of ["react@", "react-dom@", "@codemirror/view@", "@lezer/markdown@", "@xyflow/react@", "@xyflow/system@", "@dagrejs/dagre@", "@xterm/xterm@"]) {
+    assert.ok(LICENSES.includes(`==== ${pkg}`), `web/LICENSES.txt is missing ${pkg} (run make web after changing dependencies)`);
+  }
+});
