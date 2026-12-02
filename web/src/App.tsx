@@ -719,10 +719,13 @@ export function App() {
             at < 0
               ? visible[command.step > 0 ? 0 : visible.length - 1]
               : visible[Math.min(Math.max(at + command.step, 0), visible.length - 1)];
-          if (next !== undefined) setCursor(next.name);
+          if (next === undefined) return true;
+          setCursor(next.name);
+          // 焦点跟着高亮走（像 VS Code 资源管理器的方向键）：Enter 只在焦点在左栏列表里时才打开（V1 评审 U2）。
+          document.querySelector<HTMLElement>(`#staff .row[data-name="${CSS.escape(next.name)}"]`)?.focus();
           return true;
         }
-        // Enter（焦点不在控件上）：打开聚焦着的员工行，没有就打开高亮的那个（同 O2）。
+        // 焦点在左栏员工列表里时的 Enter：打开聚焦着的员工行，没有就打开高亮的那个（同 O2）。
         case "staff-open": {
           const row = document.activeElement?.closest<HTMLElement>("#staff .row[data-name]");
           const name = row?.dataset["name"] ?? cursor;
