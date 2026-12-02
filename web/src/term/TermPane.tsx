@@ -155,14 +155,12 @@ function TermNotice({
           </p>
           <p className="term-notice-hint">
             {notice.kind === "lost"
-              ? notice.retrying
-                ? t("Reconnecting…")
-                : t("It dropped several times right after connecting; this is its last screen.")
+              ? t("Reconnecting…")
               : t("Retrying in a few seconds. If crew serve or the desktop app was closed, start it again.")}
           </p>
         </>
       )}
-      {notice.kind === "lost" && notice.retrying ? null : (
+      {notice.kind === "lost" ? null : (
         <button type="button" className="btn" onClick={onReconnect}>
           {t("Reconnect")}
         </button>

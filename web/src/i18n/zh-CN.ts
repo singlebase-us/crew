@@ -126,7 +126,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Lost the live view of {name}": "{name} 的实时画面断开了",
   "{name} exited (exit code {code})": "{name} 退出了（退出码 {code}）",
   "Reconnecting…": "正在重新连接…",
-  "It dropped several times right after connecting; this is its last screen.": "连上后又断开了好几次；下面是它最后的画面。",
   "Cannot reach crew serve": "连不上 crew serve",
   "Retrying in a few seconds. If crew serve or the desktop app was closed, start it again.": "几秒后自动重试。如果 crew serve 或桌面应用已经关掉，请重新打开。",
   "Reconnect": "重新连接",

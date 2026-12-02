@@ -1,12 +1,13 @@
 // 一个终端会话的连接状态（PLAN §4.23 第 11 条、§4.26）：纯数据 + 纯函数，`TermSessions` 照着它走。
 //
-// 断开后先读一次 `/api/terminals/<addr>/screen` 判断原因：读得到画面 → 终端还在，马上重连（握手都
-// 没成功就是终端已退出：会话结束，格子由工作区移除，不留快照、不盖提示，§4.26 交互模型 v2 X1）；
-// 连不上 serve → 退避重试；别的错误照原样显示 hint。连上不久又断，算一次「刚连上就断」；连续几次就
-// 不再自动重连，免得来回闪。
+// 断开后先读一次 `/api/terminals/<addr>/screen` 判断原因：读得到画面 → serve 还在，静默重连；连不上 serve →
+// 退避重试；别的错误照原样显示 hint。
 //
-// 服务端知道终端已经结束时（hc 关了通道且 `hc get` 是 finished）直接用关闭码 4000 收尾，reason 带退出码
-// （PLAN §4.26 V2-be）：收到就结束，不再绕「重连 → 握手失败」。
+// 「终端结束了」只有两个依据（§4.26 交互模型 v2 X1、X4，V2 评审 P2 2026-12-02）：服务端用关闭码 4000 收尾
+// （hc 关了通道且 `hc get` 是 finished，reason 带退出码，V2-be），或者 `/api/instances` 不再列出它
+// （`shell/gone.ts`）。这里不猜，断线一律静默重连、从不放弃：握手被拒（画面却读得到，可能只是 hc 这一次没让
+// attach）、连上不久又断，都只让下一次重连等得更久（300 ms 起翻倍，最多 10 s），免得来回连得太勤；真结束了的
+// 终端，下一次轮询会把格子移走。（取代 2026-11-29 的「连上不到 3 s 又断、连续 3 次 → 不再自动重连，换上快照」。）
 //
 // 「正在重新连接」要断开满 1 秒才显示（X5）：重连通常几百毫秒就好，一闪而过的提示只是噪音。
 
@@ -15,8 +16,8 @@ import type { Size } from "../size";
 
 /** 盖在终端上的提示；连接正常时为 `null`，什么都不显示。 */
 export type Notice =
-  /** 实时画面断了、终端还在。`retrying` 为假：刚连上就断了好几次，不再自动重连。 */
-  | { kind: "lost"; retrying: boolean }
+  /** 实时画面断了、终端还在，正在自动重连（断开满 1 秒才显示）。 */
+  | { kind: "lost" }
   /** 连不上 crew serve（关掉了，或者网络断了），在退避重试。 */
   | { kind: "offline" }
   /** 别的错误（终端不存在、cookie 失效…）：照原样显示 hint，不自动重试。 */
@@ -35,24 +36,24 @@ export interface SessionState {
 
 export const INITIAL_STATE: SessionState = { phase: "connecting", notice: null, renderer: null, grid: null };
 
-// 实时画面断了、终端还在：隔这么久重连（给服务端一点时间放掉旧连接）。
+// 实时画面断了、终端还在：隔这么久重连（给服务端一点时间放掉旧连接）；接连不稳时从这里翻倍。
 export const RECONNECT_MS = 300;
-// 连上不到这么久又断，算一次「刚连上就断」；连续 `MAX_QUICK_DROPS` 次就不再自动重连。
+// 连上这么久才断，算一次正常的断线：重连间隔回到 `RECONNECT_MS`。不到这么久就断（或者握手被拒），算一次「不稳」。
 export const STABLE_MS = 3000;
-export const MAX_QUICK_DROPS = 3;
-// 连不上 serve 时的重试间隔：1 s 起翻倍，最多 10 s。
+// 重连间隔的上限（不稳时、连不上 serve 时都是）。
+export const RETRY_MAX_MS = 10_000;
+// 连不上 serve 时的重试间隔：1 s 起翻倍，最多 `RETRY_MAX_MS`。
 export const OFFLINE_RETRY_MS = 1000;
-export const OFFLINE_RETRY_MAX_MS = 10_000;
 
 /** 跨连接记着的重试计数；换终端、手动重连时清零。 */
 export interface RetryCount {
-  /** 连续「刚连上就断」的次数。 */
-  quickDrops: number;
+  /** 连续「不稳」的次数：握手被拒、连上不到 `STABLE_MS` 又断。连上满 `STABLE_MS` 再断才清零。 */
+  unstable: number;
   /** 连续连不上 serve 的次数。 */
   offline: number;
 }
 
-export const NO_RETRIES: RetryCount = { quickDrops: 0, offline: 0 };
+export const NO_RETRIES: RetryCount = { unstable: 0, offline: 0 };
 
 /** 断开后读 `/screen` 的结果。 */
 export type Probe =
@@ -61,18 +62,10 @@ export type Probe =
   | { kind: "network" }
   | { kind: "error"; err: unknown };
 
-export type DropDecision =
-  /** 终端已经结束：会话不再重连，交给工作区移除格子（X1）。 */
-  | { ended: true }
-  | Continue;
-
-/** 终端还在（或判断不了）：显示什么、要不要重连。 */
-export interface Continue {
-  ended: false;
+/** 断开之后显示什么、要不要重连。这里从不判定「终端结束了」（见文件头）。 */
+export interface DropDecision {
   notice: Notice;
-  /** 把画面换成 `/screen` 读到的快照。 */
-  snapshot: boolean;
-  /** 隔多久重连同一个终端；`null` 不自动重连。 */
+  /** 隔多久重连同一个终端；`null` 不自动重连（只有「别的错误」）。 */
   reconnectMs: number | null;
   retry: RetryCount;
 }
@@ -83,37 +76,23 @@ export interface Continue {
 export function afterDrop(lived: number | null, probe: Probe, retry: RetryCount): DropDecision {
   if (probe.kind === "network") {
     return {
-      ended: false,
       notice: { kind: "offline" },
-      snapshot: false,
-      reconnectMs: Math.min(OFFLINE_RETRY_MS * 2 ** retry.offline, OFFLINE_RETRY_MAX_MS),
+      reconnectMs: Math.min(OFFLINE_RETRY_MS * 2 ** retry.offline, RETRY_MAX_MS),
       retry: { ...retry, offline: retry.offline + 1 },
     };
   }
   if (probe.kind === "error") {
-    return { ended: false, notice: { kind: "failed", failure: { err: probe.err } }, snapshot: false, reconnectMs: null, retry };
+    return { notice: { kind: "failed", failure: { err: probe.err } }, reconnectMs: null, retry };
   }
-  // 读得到画面：serve 还在。
-  const reached = { ...retry, offline: 0 };
-  // 握手没成、画面却读得到：hc 不让 attach，终端已经结束了。
-  if (lived === null) return { ended: true };
-  const quickDrops = lived < STABLE_MS ? retry.quickDrops + 1 : 0;
-  if (quickDrops >= MAX_QUICK_DROPS) {
-    return {
-      ended: false,
-      notice: { kind: "lost", retrying: false },
-      snapshot: true,
-      reconnectMs: null,
-      retry: { ...reached, quickDrops },
-    };
+  // 读得到画面：serve 还在，静默重连（留着刚才的实时画面）。连得稳的断线马上重连；握手被拒、连上不久又断，
+  // 按连续不稳的次数退避。
+  if (lived !== null && lived >= STABLE_MS) {
+    return { notice: { kind: "lost" }, reconnectMs: RECONNECT_MS, retry: { unstable: 0, offline: 0 } };
   }
-  // 马上重连：留着刚才的实时画面（快照不带颜色，换上去反而闪一下）。
   return {
-    ended: false,
-    notice: { kind: "lost", retrying: true },
-    snapshot: false,
-    reconnectMs: RECONNECT_MS,
-    retry: { ...reached, quickDrops },
+    notice: { kind: "lost" },
+    reconnectMs: Math.min(RECONNECT_MS * 2 ** retry.unstable, RETRY_MAX_MS),
+    retry: { unstable: retry.unstable + 1, offline: 0 },
   };
 }
 
@@ -122,10 +101,10 @@ export const LOST_NOTICE_MS = 1000;
 
 /**
  * 提示要等多久才显示：自动重连中的「实时画面断开了」从断开那一刻算满 `LOST_NOTICE_MS`，其余提示（连不上
- * serve、不再重连、别的错误）马上显示。`sinceDrop` 是从这一轮第一次断开到现在的毫秒数。
+ * serve、别的错误）马上显示。`sinceDrop` 是从这一轮第一次断开到现在的毫秒数。
  */
 export function noticeDelayMs(notice: Notice, sinceDrop: number): number {
-  if (notice.kind !== "lost" || !notice.retrying) return 0;
+  if (notice.kind !== "lost") return 0;
   return Math.max(0, LOST_NOTICE_MS - sinceDrop);
 }
 

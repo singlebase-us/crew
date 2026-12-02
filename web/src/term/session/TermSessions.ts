@@ -22,7 +22,7 @@
 // 保证的顺序；顺序不对时结果仍然正确，只是多建一个 xterm（评审 A7）。格子的登记见 `slots.ts`：会话
 // 搬到别的格子后，旧格子不会再把它的 xterm 交给别人（评审 A3）。
 //
-// 断开后的处理见 `sessionState.ts`。终端结束了（关闭码 4000，或握手被拒而画面读得到）时会话不再重连，
+// 断开后的处理见 `sessionState.ts`。终端结束了（只认关闭码 4000，评审 P2 2026-12-02）时会话不再重连，
 // 通知 `onEnded` 的订阅者（`panes/term.tsx`），由工作区移除格子（§4.26 交互模型 v2 X1）；这里不留最后
 // 画面、不盖提示。
 
@@ -616,24 +616,11 @@ class Session {
   /** 连接断了或握手没成：读一次 `/screen` 判断原因，决定提示和要不要重连（`afterDrop`）。 */
   private diagnose(conn: Connection): void {
     const lived = conn.opened === null ? null : performance.now() - conn.opened;
-    const decide = (probe: Probe, screen: string | null) => {
+    // 画面本身不用（不再换成快照，断线时留着刚才的实时画面）；读不读得到决定是哪一种断开。
+    const decide = (probe: Probe) => {
       if (conn.done) return;
       const next = afterDrop(lived, probe, this.retry);
-      // 握手被拒、画面读得到：终端结束了，退出码不知道（不弹提示）。
-      if (next.ended) {
-        this.end(null);
-        return;
-      }
       this.retry = next.retry;
-      const terminal = this.engine?.terminal;
-      if (next.snapshot && screen !== null && terminal !== undefined) {
-        // 排在还没解析完的实时字节后面再清屏，否则它们会落在快照上。
-        terminal.write("", () => {
-          if (conn.done) return;
-          terminal.reset();
-          terminal.write(screen.replace(/\r?\n/g, "\r\n"));
-        });
-      }
       this.show(next.notice);
       if (next.reconnectMs === null) return;
       window.clearTimeout(this.retryTimer);
@@ -644,8 +631,8 @@ class Session {
       }, next.reconnectMs);
     };
     api.terminal.screen(this.address, conn.abort.signal).then(
-      (reply) => decide({ kind: "screen" }, reply.data.text),
-      (err: unknown) => decide(err instanceof NetworkError ? { kind: "network" } : { kind: "error", err }, null),
+      () => decide({ kind: "screen" }),
+      (err: unknown) => decide(err instanceof NetworkError ? { kind: "network" } : { kind: "error", err }),
     );
   }
 }
