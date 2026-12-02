@@ -50,7 +50,7 @@ src/
   mcp/               L4  JSON-RPC stdio 壳（mod.rs 循环、tools.rs 工具分发）
   serve/             L4  HTTP 壳（§4.6–§4.9）：校验、路由、序列化，只调库
   main.rs、cli/      L4  bin：clap 定义、退出码映射、各子命令薄壳
-web/                内嵌前端（Vite + React + TS 源码；产物 dist/ 由 `make web` 生成、不入库、被 include_str! 嵌入）
+web/                员工界面（Vite + React + TS 源码；`make web` 构建进 desktop/ui/dist/、打进 crew app，主 crate 不嵌入，§4.31）
 desktop/            Tauri 桌面外壳（D1，§4.12）：独立 crate crew-desktop，不在 default-members
 prompts/
   protocol.md       内置成员规程模板（include_str!，见 Q2）
@@ -123,12 +123,12 @@ scripts/
 
 **前端构建规则**（§4.14 有完整流程）：
 
-- pnpm 项目在仓库根：`package.json`、`pnpm-lock.yaml` 入库，`packageManager` 字段锁 pnpm 版本。`node_modules/`、`web/dist/`、`desktop/ui/dist/` 一律不入库（`.gitignore`），做法同 cc-switch / clash-verge。
-- `make web` = `pnpm install --frozen-lockfile && pnpm build`；`make build` / `release` / `test` / `check` / `serve` 和桌面外壳的检查目标都先跑它。**编译 crew 需要 Node（≥ 22.12，写进 `package.json` 的 `engines`）和 pnpm 10（`packageManager` 锁定版本）**：只有 `cargo` 的机器会在 `build.rs` 阶段拿到「先跑 `make web`」的报错，不会悄悄编译出一个没有前端的二进制。
-- 产物文件名固定：`web/dist/index.html`、`web/dist/app.js`（单 chunk）、`web/dist/app.css`。`src/serve/` 仍然用 `include_str!` 嵌这三个文件，所以主 crate 不新增任何依赖。
-- **不放宽 CSP**：`build.modulePreload.polyfill = false`、不拆 chunk，产物里没有内联 `<script>`；`web/index.html` 只引用 `module` 脚本。`tests/web_bundle.rs` 检查 `web/dist/index.html` 里每个 `<script>` 都有 `src`、没有 `style=` 属性，防止升级 Vite 后悄悄带回内联脚本。
-- `cargo test` 不联网、不跑 pnpm：它只读已经构建好的 `web/dist/`。`make web` 是唯一访问 npm registry 的地方。
-- **许可证随产物一起分发**：打包器会把版权注释删掉，而 React、CodeMirror 等全是 MIT（要求随分发带上声明）。`web/vite.config.ts` 里的 `crew-licenses` 插件在 `generateBundle` 时从模块图取打进产物的包，把各自的 LICENSE 原文写进 `web/LICENSES.txt`（入库，改依赖后 `make web` 自动重写）。`tests/web_bundle.rs::licenses_cover_bundled_packages` 确认关键包在里面，防止有人去掉插件后悄悄丢掉声明。
+- pnpm 项目在仓库根：`package.json`、`pnpm-lock.yaml` 入库，`packageManager` 字段锁 pnpm 版本。`node_modules/`、`desktop/ui/dist/` 一律不入库（`.gitignore`），做法同 cc-switch / clash-verge。
+- `make web` = `pnpm install --frozen-lockfile && pnpm build`，把选择页和员工界面一起构建进 `desktop/ui/dist/`（2026-12-03 起，§4.31）；`make check`、桌面外壳与安装目标先跑它。**编译 crew 不再需要 Node**：主 crate 不嵌入前端产物（`arch_tests::main_crate_embeds_no_web_assets`），`make cli` / `test` / `clippy` / `install-linux` 只要 cargo；构建 app 需要 Node（≥ 22.12，写进 `package.json` 的 `engines`）和 pnpm 10（`packageManager` 锁定版本）。
+- 产物文件名固定：`desktop/ui/dist/index.html` + `chooser.js` / `chooser.css`（选择页），`app.html` + `app.js`（单 chunk）/ `app.css`（员工界面），由 `desktop/tauri.conf.json` 的 `frontendDist` 打进 app。
+- **不放宽 CSP**：`build.modulePreload.polyfill = false`、不拆 chunk，产物里没有内联 `<script>`；页面只引用 `module` 脚本；CodeMirror 的样式用 Tauri 注入的 style nonce（`__TAURI_STYLE_NONCE__`）。检查在前端的打包测试里（`make web-bundle-test`，在 `make check` 里），防止升级 Vite 后悄悄带进内联代码。
+- `cargo test` 不联网、不跑 pnpm，也不读前端产物。`make web` 是唯一访问 npm registry 的地方。
+- **许可证随产物一起分发**：打包器会把版权注释删掉，而 React、CodeMirror 等全是 MIT（要求随分发带上声明）。`web/vite.config.ts` 里的 `crew-licenses` 插件在 `generateBundle` 时从模块图取打进产物的包，把各自的 LICENSE 原文写进 `web/LICENSES.txt`（入库，改依赖后 `make web` 自动重写）。前端打包测试（`make web-bundle-test`）确认关键包在里面，防止有人去掉插件后悄悄丢掉声明。
 
 **token 随机源不引入 crate**：`crew serve` 的 token 在 unix 上读 `/dev/urandom` 32 字节（内核 CSPRNG，Linux / macOS / WSL 都有）。不选 `getrandom`：当前 crate 只在 unix 上构建（W1 之前不做 Windows 原生移植），为一个函数引入 crate 不划算；不选 `std::hash::RandomState`：文档只承诺“随机种子”，不承诺密码学强度，进程内多个实例的种子还彼此相关。非 unix 平台上 `crew serve` 现在直接报错并给提示；W1a（§4.11）在 Windows 上接 `BCryptGenRandom`（`BCRYPT_USE_SYSTEM_PREFERRED_RNG`），放进下面的 `src/infra/sys.rs`，仍不引入 `getrandom`。
 
@@ -430,21 +430,21 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 4.6 S1 demo：`crew serve`
 
-**命令**：`crew serve [--port N] [--open] [--no-open] [--exit-on-stdin-close]`
+**命令**：`crew serve --stdio`（桌面 app，§4.31.2）；`crew serve [--port N] [--no-open] [--exit-on-stdin-close]`（HTTP，只给测试和调试）
 
-- 网页只给桌面外壳用（DESIGN 第 25 条）：正常入口是外壳的 WebView，`serve` 只负责监听并把地址打在 stdout。
+- serve 不提供网页（DESIGN 第 25 条，2026-12-03）：桌面 app 用 `--stdio`；下面说的是 HTTP 模式，接口与 `--stdio` 共用同一套路由（`App::dispatch`）。
 - 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。
 - 启动时生成 32 字节随机 token（64 位十六进制）。stdout **只打印一行** `http://127.0.0.1:<port>/?token=<token>` 并立即 flush；其余信息写 stderr。
-- **默认不打开浏览器。** 传 `--open` 时才尝试打开默认浏览器（`src/serve/open.rs`），供开发和 verify-crew 调试时手动看页面：Linux `xdg-open`；WSL 优先 `wslview`，再退回 `rundll32.exe url.dll,FileProtocolHandler <URL>`（不在 PATH 上时按 `/etc/wsl.conf` 的 automount 根找 `Windows/System32/rundll32.exe`）；macOS `open`；Windows 用 `rundll32.exe`（不用 `explorer.exe`）。打开器的输出丢弃，失败只在 stderr 警告，服务继续运行。
-- `--no-open` 保留但不再起作用：桌面外壳靠 `serve --help` 里有没有它来识别 crew（§4.12），help 文案写明它现在是默认行为。`--open` 与 `--no-open` 一起传是用法错误（exit 2）。
-- 前台运行，Ctrl-C 退出；主循环只做鉴权、静态资源与分发，读请求进线程池、写请求进唯一的写线程逐个执行、WebSocket 各一个线程，调用 hc 都带期限（§4.27，ADR 0002；2026-12-02 起取代「请求在单线程里逐个处理」）。「当前项目」= 启动时的 cwd，启动时探测一次。
+- **没有浏览器入口**：`--open` 与 `src/serve/open.rs` 已删除（2026-12-03）。`GET /` 只回一张纯 HTML 说明页（不要 token、只过 Host 白名单、CSP `default-src 'none'`）：旧版 app 拉起新版 crew 时打开的就是它，写着请更新 crew app。
+- `--no-open` 保留但不起作用：旧版 app 靠 `serve --help` 里有没有它来识别 crew，留着它旧版 app 才会打开地址、看到说明页；新版 app 认 `--stdio`（§4.12）。
+- 前台运行，Ctrl-C 退出；主循环只做鉴权、说明页与分发，读请求进线程池、写请求进唯一的写线程逐个执行、WebSocket 各一个线程，调用 hc 都带期限（§4.27，ADR 0002；2026-12-02 起取代「请求在单线程里逐个处理」）。「当前项目」= 启动时的 cwd，启动时探测一次。
 - `--exit-on-stdin-close`：给拉起 `crew serve` 的父进程（桌面外壳，§4.12）用。父进程持有 stdin 管道的写端、不写任何东西；父进程无论怎么结束，写端都会被关闭。读到 EOF 或读出错时 stderr 写一行原因，停止接收新请求，当前请求做完后 exit 0；当前请求 5 秒内没做完就直接 exit 0。默认不开（`/dev/null` 会立刻 EOF，所以必须是显式开关）。判断与线程在库里（`crew::serve::Server::stop_on_eof`）。
 
 **只读接口**（JSON 结构直接复用对应命令的 `--json` 输出，不另造字段）：
 
 | 路径 | 内容 | 对应命令 |
 |---|---|---|
-| `/`、`/app.css`、`/app.js` | `include_str!` 嵌入的 `web/dist/` 产物 | — |
+| `/` | 给旧版 app 的说明页（纯 HTML，不要 token） | — |
 | `/api/staff` | 员工列表 | `crew staff --json` |
 | `/api/staff/<name>` | 单个员工 | `crew staff <name> --json` |
 | `/api/staff/<name>/memory` | 全部记忆条目（含 `injected`） | `crew mem <name> list --all --json` |
@@ -459,26 +459,24 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **安全校验**（`serve::guard`，每个请求按顺序；任一不过就返回 4xx，不执行任何库调用）：
 
 1. `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，否则 403（防 DNS rebinding）。
-2. 有 `Origin` 时必须等于 `http://` + 该 `Host`，否则 403；`Origin: null` 同样拒绝。
-3. token：URL query 的 `token`、请求头 `X-Crew-Token`、cookie `crew_token_<port>` 三者之一与启动 token 相等（定长比较），否则 401。首次打开带 `?token=` 的 URL 时回 `302 Location: /` 并下发 `Set-Cookie: crew_token_<port>=…; HttpOnly; SameSite=Strict; Path=/`；cookie 名带端口，几个 `crew serve` 同时开不会互相覆盖。
-4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'self'`（首页另加 `style-src 'self' 'nonce-…'`，§4.9）。
+2. 带 `Origin` 的请求一律 403（2026-12-03）：serve 不再提供页面，浏览器的跨源请求和 WebSocket 握手都带 `Origin`，所以这一条挡住所有网页；合法客户端（测试、`curl`、联调脚本）不带它。
+3. token：只认请求头 `X-Crew-Token`，与启动 token 定长比较，否则 401。地址里的 `?token=`、cookie 都不算（不下发 cookie、没有 302）。
+4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'none'`。
 
-**前端**：见 §4.14。主题暗 / 亮，默认跟随 `prefers-color-scheme`；左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工，左栏与这两块都能折叠（状态存 localStorage）；右侧 tab：档案 / 记忆 / 日志 / 高级（编辑 profile.toml）。顶栏的「设置」（`#settings`，路由 `#settings`）进只读设置页：界面语言、主题、`config.toml` 内容。界面语言和主题只在设置页里改（单选框 `input[name="crew-language"]` / `input[name="crew-theme"]`，`value` 是 `en` / `zh-CN`、`light` / `dark`），顶栏不再有 `#lang` / `#theme` 按钮（用户 2026-11-29）。员工有 lint 问题时详情页顶部显示警告条；顶栏的 lint 徽章只在有问题时出现，`/api/lint` 读取失败时显示 `lint ?`，不静默隐藏。键盘：`j` / `k` 选员工，`/` 聚焦搜索。
+**前端**：见 §4.14（2026-12-03 起打进 crew app，§4.31）。主题暗 / 亮，默认跟随 `prefers-color-scheme`；左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工，左栏与这两块都能折叠（状态存 localStorage）；右侧 tab：档案 / 记忆 / 日志 / 高级（编辑 profile.toml）。顶栏的「设置」（`#settings`，路由 `#settings`）进只读设置页：界面语言、主题、`config.toml` 内容。界面语言和主题只在设置页里改（单选框 `input[name="crew-language"]` / `input[name="crew-theme"]`，`value` 是 `en` / `zh-CN`、`light` / `dark`），顶栏不再有 `#lang` / `#theme` 按钮（用户 2026-11-29）。员工有 lint 问题时详情页顶部显示警告条；顶栏的 lint 徽章只在有问题时出现，`/api/lint` 读取失败时显示 `lint ?`，不静默隐藏。键盘：`j` / `k` 选员工，`/` 聚焦搜索。
 
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；业务判断在库里，hc 调用在 `src/hc/`。
 
-验收：`tests/serve_api.rs`、`tests/web_bundle.rs`、`tests/cli_serve.rs`（浏览器开关：默认不打开、`--open` 的完整 argv、`--open --no-open` exit 2、help 仍列 `--no-open`）；单元测试在 `src/serve/`（guard、token、stdin EOF）。
+验收：`tests/serve_api.rs`（含 `tests/serve_api.rs::root_is_a_notice_for_old_apps`、`tests/serve_api.rs::any_origin_rejected`）、`tests/cli_serve.rs`（`tests/cli_serve.rs::serve_prints_one_address_line_and_exits_on_stdin_close`、`tests/cli_serve.rs::open_is_gone_and_no_open_stays_for_old_apps`、`tests/cli_serve.rs::stdio_conflicts_with_port`）、`tests/serve_stdio.rs`；单元测试在 `src/serve/`（guard、token、stdin EOF）。
 
 ### 4.7 S2：`crew serve` 写入
 
 网页操作的 actor 固定是 `human`：记忆日志 `by: "human"`，可以改 pinned 条目。业务逻辑全部在库里（`manage`、`memory`、`view`）；所有写入走 `fsutil`，写某员工的文件前先持有该员工的 `StaffLock`，**先过凭据扫描**，命中返回 409，信息里只有文件、行号和模式名。
 
-**写请求的安全校验**：在 §4.6 的 Host → Origin → token 之后，对 `POST` / `PUT` / `DELETE` 再加四条（按顺序，任一不过就不调库）：
+**写请求的安全校验**：在 §4.6 的 Host → Origin → token 之后，对 `POST` / `PUT` / `DELETE` 再加两条（按顺序，任一不过就不调库；2026-12-03 起删掉了「必须带同源 Origin」和「必须带 `X-Crew-Request: 1`」——它们防的是带 cookie 的跨站请求，cookie 和浏览器入口都没了；`--stdio` 不过 guard，体积上限照样 256 KiB）：
 
-1. 必须带 `Origin` 且等于 `http://` + `Host`，缺少也 403。
-2. 必须带 `X-Crew-Request: 1`，否则 403（跨站页面加不了自定义头）。
-3. 有请求体时 `Content-Type` 必须是 `application/json`（允许带 `; charset=…`），否则 415。
-4. 请求体不超过 256 KiB（按 `Content-Length` 和实际读取双重限制），否则 413。
+1. 有请求体时 `Content-Type` 必须是 `application/json`（允许带 `; charset=…`），否则 415。
+2. 请求体不超过 256 KiB（按 `Content-Length` 和实际读取双重限制），否则 413。
 
 其他方法一律 405。请求体是 JSON 对象，结构里没有的字段报 400（`deny_unknown_fields`）。
 
@@ -493,7 +491,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 | 方法 | 路径 | 请求体 | 成功 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars, memory_title_chars, memory_untitled_chars, memory_inject_chars, memory_entries, profile_md_chars}, agents:["pi","claude","codex"]}` | 限额以库常量为准 |
+| GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars, memory_title_chars, memory_untitled_chars, memory_inject_chars, memory_entries, profile_md_chars}, agents:["pi","claude","codex"], api, build:{version, commit}}`（`api` / `build` 见 §4.31.3） | 限额以库常量为准 |
 | GET | `/api/staff/<n>` | — | 200 + `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致 |
 | PUT | `/api/staff/<n>` | `{title, agent, model, effort, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `effort` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name` 不可改；`agent` 可改（§4.25）。需 `If-Match` |
 | POST | `/api/staff` | `{name, agent, title, scope, projects, model?, effort?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同 | 招聘 |
@@ -557,7 +555,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 （节号沿用旧编号；S3「派活、看屏幕、发消息」不做，见 §4.0。）PROFILE.md 的编辑区是 CodeMirror 6 实时预览（「和 Obsidian 那样直接在预览上面改」）；记忆仍是输入框。CodeMirror 是 npm 依赖，随 `app.js` 打进单 chunk（§2、§4.14）。
 
-**CSP**：不加 `'unsafe-inline'` / `'unsafe-eval'`。CM6 的样式由 `style-mod` 写进一个 `<style>` 元素，所以首页（只有首页）的 CSP 是 `default-src 'self'; style-src 'self' 'nonce-<n>'`：`<n>` 是每次响应新生成的 16 字节随机数（十六进制），同时写进 `<meta name="crew-style-nonce">`，前端经 `EditorView.cspNonce` 交给 CM6（`web/src/editor/nonce.ts`）。其余响应仍是 `default-src 'self'`。`view::markdown::render` 把表格对齐输出成 `class="al-left|al-center|al-right"`，不用行内 `style`。
+**CSP**：不加 `'unsafe-inline'` / `'unsafe-eval'`。CM6 的样式由 `style-mod` 写进一个 `<style>` 元素；2026-12-03 起页面打进 crew app（§4.31），nonce 由 Tauri 按 `tauri.conf.json` 的 CSP 注入（占位符 `__TAURI_STYLE_NONCE__`，`<meta name="crew-style-nonce">` 名字不变），前端经 `EditorView.cspNonce` 交给 CM6；serve 不再下发页面和 nonce。nonce 不放行行内 style 属性。
 
 **视图**：只有实时预览，没有阅读视图、源码模式、分栏和视图切换。
 
@@ -572,7 +570,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **编辑行为**：`Ctrl/⌘+S` 保存、`Ctrl/⌘+B/I`、列表回车续行、Backspace 删除列表标记、Tab / Shift+Tab 缩进、撤销 / 重做、字数与上限、未保存圆点、**切员工 / 删除员工 / 关页面先提示**、409 冲突时「重新载入」/「**查看差异**」/「覆盖」、显示服务端的错误和提示、不自动保存。
 
-验收：`tests/web_bundle.rs`（首页没有内联脚本和 `style=` 属性）、`tests/serve_api.rs`（nonce、静态资源）；网页侧走 verify-crew 的档案旅程（`.claude/skills/verify-crew/references/features/staff.md`）。
+验收：前端打包测试（`make web-bundle-test`：页面没有内联脚本和内联属性、保留 nonce 占位符）；网页侧走 verify-crew 的档案旅程（`.claude/skills/verify-crew/references/features/staff.md`）。
 
 ### 4.10 W0：实测 Windows 原生 hc
 
@@ -697,9 +695,9 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - 不用 `innerHTML`；不写内联脚本、不引 CDN、不用动态 `import()`（会拆出第二个 chunk）。
 - **稳定句柄不能换**：verify-crew 和自动化依赖的选择器（`#staff .row[data-name]`、`#search`、`#hire`、`#lint-badge`、`dialog[open]`、`.cm-content`、`#save-btn`、`#toast-msg`、`#instances` 等），表在 `.claude/skills/verify-crew/SKILL.md`。
 
-**开发时连正在运行的 `crew serve`**：`pnpm dev` 起 Vite（5173），把 `/api` 代理到 `http://127.0.0.1:7878`（`CREW_SERVE` 可覆盖）；token 靠先开一次 `crew serve` 的地址拿到 cookie，或用 `CREW_TOKEN` 注入 `X-Crew-Token`；代理转发时把 `Origin` 改写成目标 origin（只限 dev server）。
+**开发调试**：2026-12-03 起页面只在 crew app 里跑（§4.31，经 Tauri IPC），浏览器打不开；开发时用 Tauri 的 `devUrl` 让 app 加载 Vite（热更新照常，IPC 可用），具体做法见 senior-fe 的 `crew-rs-work/reports/2026-12-03-senior-fe-app-ipc.md`。HTTP 模式的 `crew serve` 只给 `curl` 与集成测试用。
 
-验收：`make web`、`pnpm exec tsc --noEmit`、`make web-test`；`tests/web_bundle.rs`。
+验收：`make web`、`pnpm exec tsc --noEmit`、`make web-test`、`make web-bundle-test`。
 
 ### 4.15 RV：`crew revive`（机器 / WSL 重启后接回原会话）
 
@@ -794,13 +792,13 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - **依赖方向**：`view/*` 只接收 props，不发请求、不 import `useFlow`；`model.ts` 不 import React、`@xyflow/react`，不碰 DOM。检查：`git grep -nE "from \"(react|@xyflow|\.\./view)" -- web/src/flow/model.ts` 与 `git grep -n useFlow -- web/src/flow/view/` 都无输出。
 - **给 `node --test` 的约束**：`model.ts` 与测试互相 import 时写 `.ts` 后缀；从 `web/src/flow/` 以外只能 `import type`；只用可擦除的类型语法。违反时 `make web-test` 在加载模块时失败。
 - **CSP 不放宽**：节点坐标由 React Flow 经 CSSOM 写入；自己的代码只用 `style` 传 CSS 变量；只 import `@xyflow/react/dist/base.css`。状态色一定和字形一起出现，暗、亮两套主题都要有。
-- 依赖：`@xyflow/react`、`@dagrejs/dagre`（§2）；`tests/web_bundle.rs` 断言 `web/LICENSES.txt` 含这两个包。
+- 依赖：`@xyflow/react`、`@dagrejs/dagre`（§2）；前端打包测试（`make web-bundle-test`）断言 `web/LICENSES.txt` 含这两个包。
 
 #### 规则落地
 
 员工一律经 `crew run` 上岗（重启后用 `crew revive`），不用 `hc run` 直接起 pi / claude / codex；`hc run --bg` 只用于非 agent 的后台命令。这条写在 `prompts/protocol.md`、`prompts/profile.md` 和 `skills/teamup/SKILL.md` 里。
 
-验收：`tests/serve_flow.rs`、`src/flow/tests.rs`、`web/src/flow/*.test.ts`（`make web-test`）、`tests/web_bundle.rs`；稳定句柄（`#flow`、`#flow .node[data-address]`、`.node.lit`、`#flow-layout`、`#flow-others` 等）在 `.claude/skills/verify-crew/SKILL.md`。已知误报：用户在某个节点的子终端里前台运行 `crew run <staff>` 时没有 crew label，会被标成「非 crew 启动」。
+验收：`tests/serve_flow.rs`、`src/flow/tests.rs`、`web/src/flow/*.test.ts`（`make web-test`）、`make web-bundle-test`；稳定句柄（`#flow`、`#flow .node[data-address]`、`.node.lit`、`#flow-layout`、`#flow-others` 等）在 `.claude/skills/verify-crew/SKILL.md`。已知误报：用户在某个节点的子终端里前台运行 `crew run <staff>` 时没有 crew label，会被标成「非 crew 启动」。
 
 ### 4.17 FL2：已删除（协作图不再读 agent 会话文件）
 
@@ -964,7 +962,7 @@ GET /api/terminals/<address>/cwd               → {address, cwd, source}  # hc 
 
 1. 地址里可能有 `/`（远端终端 `wsl/t67`），路由按前缀 `/api/terminals/` 切、再按最后一段认子路径（`src/serve/term.rs` 的 `split`）。未知子路径 404，已知子路径的非 GET 405（先过 §4.7 的写请求校验，和其它路径一致）。
 2. `/screen` 就是 `hc read <addr> --json`（`src/hc/read.rs`），字段原样透出。hc 把错误当 JSON（`{"error":{kind,message,hint}}`）打出来并 exit 3：hc 0.1.21 写在 **stderr**，更早的版本写在 stdout，两边都读（`src/hc/invoke.rs` 的 `hc_error`，2026-12-02 实测 `read`、`kill`、`get`、`label`、`rm`、`ls`、`run` 都是 stderr）并映射：`kind = not_found`（含被 `hc rm` 删掉的终端）→ 404，其它 → 502，message 和 hint 用 hc 给的。走 `invoke` 的其它子命令同样：`not_found` 是 NotFound（CLI 退出码 1，例如 `crew accept` 给了不存在的地址），其余 External（退出码 3）带 hc 的 message 和 hint；hc 没打 JSON 时照旧带 stderr 的最后一行。验收：`hc::read::tests::json_error_on_stderr_maps_not_found_to_404`、`hc::tests::hc_json_errors_are_read_from_stderr_and_from_stdout`、`hc::tests::hc_failure_without_a_json_error_keeps_the_stderr_line`（假 hc 的 `FAKE_HC_ERROR_STREAM`、`FAKE_HC_JSON_ERROR`）。
-3. `/ws` 先过 `serve::guard`，另有两条更严的校验：缺 `Origin` 403、`Origin` 不等于 `http://<Host>` 403（浏览器握手必带 Origin）；token **只认 cookie**，`?token=` 能过 guard 也不接受，token 不进 WS URL（DESIGN 第 13 条）。`Sec-WebSocket-Version` 必须是 13，缺 `Sec-WebSocket-Key` 400；缺 `cols` / `rows` 或越界（cols 20–500、rows 5–300）400，且不去 attach；可选的 `history` 不是 0–5000 的整数也 400（§4.26 WB2）。
+3. HTTP 模式的 `/ws` 与其它请求一样过 `serve::guard`：带 `Origin` 一律 403（浏览器握手必带，挡住跨站 WebSocket）、token 只认 `X-Crew-Token` 头（不进 URL，DESIGN 第 13 条，2026-12-03 改）。app 不走 WS：同一套 attach（`term::open_terminal`）与帧解析经 `crew serve --stdio` 的 `TERM_*` 帧转发（§4.31.2）。`Sec-WebSocket-Version` 必须是 13，缺 `Sec-WebSocket-Key` 400；缺 `cols` / `rows` 或越界（cols 20–500、rows 5–300）400，且不去 attach；可选的 `history` 不是 0–5000 的整数也 400（§4.26 WB2）。
 4. 握手与帧编解码在 `src/serve/ws.rs`（RFC 6455 子集：服务端只发文本/二进制/关闭/ping、不加掩码；客户端帧只读不超过 1024 字节的，超了断开），SHA-1 用 `sha1_smol`，base64 12 行手写。验收用 RFC 6455 §1.3 的向量：`dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`。
 5. 画面来源是 `hc connect` 的 framed 模式（`src/hc/stream.rs`）：hello 带 `framed: true`，之后 `terminal.attach{terminal, cols, rows, observe: false, history, resize_notifications: false}`（`history` 取握手的 `?history=`，缺省 0；§4.26 WB2，用户 2026-11-30 要求切回标签页保留滚动历史）；帧 = `[channel u32 LE][kind u8][len u32 LE][payload]`，kind 0 数据、1 流控回执、2 关闭、3 改尺寸（payload = cols u16 LE + rows u16 LE）。服务端发给页面的第一帧是文本 `{"cols":…,"rows":…}`（hc 实际给的尺寸），之后是二进制的屏幕字节。attach 失败时在 101 之前回带 hint 的 HTTP 错误（地址不存在 404，其余 502）；**例外**（2026-12-02）：attach 失败（hc 说没有这个终端的 404 除外）后 `hc get` 一次（同 V2-be 的 2 秒期限），终端已经 `finished` 就照样升级，第一帧就是关闭码 `4000`、reason `{"exit_code":<n或null>}`（§4.26 V2-be），不发尺寸帧和画面；`get` 失败或终端不是 `finished` 仍回原来的 HTTP 错误。为的是从 `#term/<地址>` 打开、不在 `/api/instances` 里的终端退出后，前端也有确定的退出依据。
     - **hc 协议小修（D，2026-12-02，依据 `crew-rs-work/reports/2026-12-02-senior-be-herdr-compare.md` §5 第 3–6 条）**：
@@ -1001,7 +999,7 @@ GET /api/terminals/<address>/cwd               → {address, cwd, source}  # hc 
     - 每次结束在 stderr 记一行 `crew: ending terminal <address> (hc kill, requested from the page)`。没有对应的 CLI：Commander 用 `hc kill`。前端菜单项另派（不在本项）。
     验收：`tests/serve_term.rs` 的 `kill_ends_a_staff_instance_with_hc_kill`、`kill_ends_the_parent_terminal_of_a_group`（两条都断言完整的 hc 调用序列）、`kill_refuses_a_terminal_the_page_does_not_list`、`kill_refuses_a_remote_address_without_calling_hc`、`kill_unknown_address_is_404_with_hint`、`kill_needs_x_crew_request_and_same_origin`、`kill_maps_an_hc_failure_to_502`；单测 `src/hc/instances.rs::tests::stoppable_matches_the_rows_the_page_lists`、`src/hc/tests.rs` 的 `kill_argv_is_exact` 与 `kill_maps_the_hc_json_error`、`src/serve/term/tests.rs` 的 `split_accepts_every_sub_path`。
 
-验收：`tests/serve_term.rs`（快照、非 GET 405、未知地址 404 带 hint、远端地址、握手拒绝路径：无 cookie / 只有 `?token=`、无 Origin、跨源、缺或越界尺寸；握手 + 转发 + 流控回执；attach 参数完整 JSON；尺寸消息 → RESIZE 整帧字节；越界尺寸和非消息帧被丢弃；`stream_forwards_keys_to_hc_right_after_the_handshake`、`stream_without_a_valid_cookie_is_a_401_and_never_attaches`、`serve_survives_hc_connect_dying_and_keeps_answering`；其它子命令写关闭的管道仍被 SIGPIPE 终止由 `tests/cli_smoke.rs` 覆盖）；单测 `src/serve/term.rs::tests::poll_drops_every_frame_that_is_not_a_size_or_keys`、`src/serve/term.rs::tests::poll_forwards_keys_and_sizes_in_the_order_they_were_sent`、`src/serve/term.rs::tests::parse_size_accepts_only_the_documented_shape`、`src/serve/term.rs::tests::pump_detaches_from_hc_when_the_client_stops_answering_pings`（客户端不回 pong → 超时后假 hc 记下完整的 attach 记录和 `close`）、`src/serve/term.rs::tests::pump_keeps_hc_while_the_client_answers_pings`、`src/serve/ws.rs::tests::accept_key_matches_the_rfc_example`、`src/hc/stream.rs::tests::read_frame_round_trips_every_kind`、`src/hc/stream.rs::tests::resize_frame_is_kind_3_with_cols_then_rows_little_endian`；前端 `web/src/term/settings.test.ts`（cookie 往返 `settings.test.ts::a changed setting round-trips through the cookie value`、坏 cookie 回默认 `settings.test.ts::missing or broken cookies give the defaults`、只修坏字段 `settings.test.ts::sanitize replaces only the bad fields`、缩放夹取与步进 `settings.test.ts::zoom steps by 1 and stops at the limits; reset goes back to the set size`、滚轮累积 `bindings.test.ts::wheelZoom makes one step per notch and carries trackpad remainders`）、`web/src/term/themes.test.ts`（目录里每个主题都已登记且带 `$source` / `license` `themes.test.ts::every file in themes/ is preinstalled once, with name, type, $source and license`、每套 16 色齐全 `themes.test.ts::every preinstalled theme resolves all 16 ANSI colours plus the base colours`、`toXtermTheme` 的完整拷贝 `themes.test.ts::toXtermTheme copies every terminal key of a complete theme`、VS Code 回退顺序 `themes.test.ts::toXtermTheme falls back like VS Code: panel/editor background, foreground cursor, editor selection`、缺键回退默认值 `themes.test.ts::toXtermTheme fills missing keys with VS Code's defaults for the theme type`、非颜色值忽略 `themes.test.ts::toXtermTheme ignores values that are not colours`、跟随明暗与首选暗 / 亮主题 `themes.test.ts::following the interface picks the preferred dark or light theme`）、`web/src/term/size.test.ts`、`web/src/term/input.test.ts`、`web/src/term/keyboard.test.ts`（带修饰回车在 kitty 模式的完整字节 `keyboard.test.ts::modified Enter uses CSI u while the program has the kitty keyboard protocol on`、传统模式 `keyboard.test.ts::modified Enter falls back to the modifyOtherKeys form without the kitty protocol`、kitty 模式栈的 set / push / pop / reset `keyboard.test.ts::KeyboardMode follows set, push, pop and reset like the kitty protocol stack`）、`web/src/term/writeBatch.test.ts`（含新连接首批字节的 RIS + 同步更新包装 `writeBatch.test.ts::replacing wraps the first bytes of a new terminal in a reset and one synchronized update`）、`web/src/shell/asideWidth.test.ts`（左栏宽度夹取 `asideWidth.test.ts::width is clamped between 180 px and half the viewport`、cookie 往返 `asideWidth.test.ts::the cookie keeps only plain integers and drops the default`、键盘步进 `asideWidth.test.ts::arrow keys step by 16 px, 64 px with Shift, and stay in range`）、`web/src/term/links.test.ts`（只开 http / https `links.test.ts::openableUrl keeps only absolute http and https links`、修饰键按平台 `links.test.ts::opensLink follows VS Code: Ctrl+click, Cmd+click on macOS, a plain click selects`）。假 hc 的 `connect` framed 模式在 `tests/fixtures/fake_hc.rs`。真实环境的步骤（点实例开终端、面板尺寸、WebGL / DOM 回退、键入、终端设置与热键缩放）在 `.claude/skills/verify-crew/` 的终端页一节。
+验收：`tests/serve_term.rs`（快照、非 GET 405、未知地址 404 带 hint、远端地址、握手拒绝路径：没有头里的 token / 只有 `?token=` 或 cookie、带任何 Origin、缺或越界尺寸；握手 + 转发 + 流控回执；attach 参数完整 JSON；尺寸消息 → RESIZE 整帧字节；越界尺寸和非消息帧被丢弃；`stream_forwards_keys_to_hc_right_after_the_handshake`、`stream_without_a_valid_token_is_a_401_and_never_attaches`、`stream_refuses_any_origin_and_accepts_the_token_header`、`serve_survives_hc_connect_dying_and_keeps_answering`；其它子命令写关闭的管道仍被 SIGPIPE 终止由 `tests/cli_smoke.rs` 覆盖）；单测 `src/serve/term.rs::tests::poll_drops_every_frame_that_is_not_a_size_or_keys`、`src/serve/term.rs::tests::poll_forwards_keys_and_sizes_in_the_order_they_were_sent`、`src/serve/term.rs::tests::parse_size_accepts_only_the_documented_shape`、`src/serve/term.rs::tests::pump_detaches_from_hc_when_the_client_stops_answering_pings`（客户端不回 pong → 超时后假 hc 记下完整的 attach 记录和 `close`）、`src/serve/term.rs::tests::pump_keeps_hc_while_the_client_answers_pings`、`src/serve/ws.rs::tests::accept_key_matches_the_rfc_example`、`src/hc/stream.rs::tests::read_frame_round_trips_every_kind`、`src/hc/stream.rs::tests::resize_frame_is_kind_3_with_cols_then_rows_little_endian`；前端 `web/src/term/settings.test.ts`（cookie 往返 `settings.test.ts::a changed setting round-trips through the cookie value`、坏 cookie 回默认 `settings.test.ts::missing or broken cookies give the defaults`、只修坏字段 `settings.test.ts::sanitize replaces only the bad fields`、缩放夹取与步进 `settings.test.ts::zoom steps by 1 and stops at the limits; reset goes back to the set size`、滚轮累积 `bindings.test.ts::wheelZoom makes one step per notch and carries trackpad remainders`）、`web/src/term/themes.test.ts`（目录里每个主题都已登记且带 `$source` / `license` `themes.test.ts::every file in themes/ is preinstalled once, with name, type, $source and license`、每套 16 色齐全 `themes.test.ts::every preinstalled theme resolves all 16 ANSI colours plus the base colours`、`toXtermTheme` 的完整拷贝 `themes.test.ts::toXtermTheme copies every terminal key of a complete theme`、VS Code 回退顺序 `themes.test.ts::toXtermTheme falls back like VS Code: panel/editor background, foreground cursor, editor selection`、缺键回退默认值 `themes.test.ts::toXtermTheme fills missing keys with VS Code's defaults for the theme type`、非颜色值忽略 `themes.test.ts::toXtermTheme ignores values that are not colours`、跟随明暗与首选暗 / 亮主题 `themes.test.ts::following the interface picks the preferred dark or light theme`）、`web/src/term/size.test.ts`、`web/src/term/input.test.ts`、`web/src/term/keyboard.test.ts`（带修饰回车在 kitty 模式的完整字节 `keyboard.test.ts::modified Enter uses CSI u while the program has the kitty keyboard protocol on`、传统模式 `keyboard.test.ts::modified Enter falls back to the modifyOtherKeys form without the kitty protocol`、kitty 模式栈的 set / push / pop / reset `keyboard.test.ts::KeyboardMode follows set, push, pop and reset like the kitty protocol stack`）、`web/src/term/writeBatch.test.ts`（含新连接首批字节的 RIS + 同步更新包装 `writeBatch.test.ts::replacing wraps the first bytes of a new terminal in a reset and one synchronized update`）、`web/src/shell/asideWidth.test.ts`（左栏宽度夹取 `asideWidth.test.ts::width is clamped between 180 px and half the viewport`、cookie 往返 `asideWidth.test.ts::the cookie keeps only plain integers and drops the default`、键盘步进 `asideWidth.test.ts::arrow keys step by 16 px, 64 px with Shift, and stay in range`）、`web/src/term/links.test.ts`（只开 http / https `links.test.ts::openableUrl keeps only absolute http and https links`、修饰键按平台 `links.test.ts::opensLink follows VS Code: Ctrl+click, Cmd+click on macOS, a plain click selects`）。假 hc 的 `connect` framed 模式在 `tests/fixtures/fake_hc.rs`。真实环境的步骤（点实例开终端、面板尺寸、WebGL / DOM 回退、键入、终端设置与热键缩放）在 `.claude/skills/verify-crew/` 的终端页一节。
 
 ### 4.24 SD：删除员工（取代归档）
 
@@ -1372,7 +1370,7 @@ POST /api/terminals  {"cwd": "<绝对路径>" | null}   → 201 {"address":"t9",
 GET  /api/instances  → 多一个键 "shells": [hc ls 的终端行…] | null
 ```
 
-- 归属：`src/serve/` 只做路由、§4.7 写请求校验（同源 `Origin`、`X-Crew-Request: 1`、`Content-Type: application/json`、256 KiB）、反序列化（`deny_unknown_fields`：带 `argv`、`env` 等字段 400）、序列化；判断在新的库模块 `src/shell.rs`（L3，可依赖 `infra`、`hc`）；调用 hc 只在 `src/hc/`。`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 仍无输出。
+- 归属：`src/serve/` 只做路由、§4.7 写请求校验（`Content-Type: application/json`、256 KiB；HTTP 模式另有 guard）、反序列化（`deny_unknown_fields`：带 `argv`、`env` 等字段 400）、序列化；判断在新的库模块 `src/shell.rs`（L3，可依赖 `infra`、`hc`）；调用 hc 只在 `src/hc/`。`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 仍无输出。
 - `shell::open(project, cwd)`：`cwd` 缺省或 `null` → `project.root`；给了就必须是绝对路径、存在、是目录（`canonicalize` 后的路径用于启动和回显），否则 `invalid`（400，什么都不调）。名字取 `shell-<n>`，n 从 1 起取 `hc::live_names()` 里没有的最小值（serve 主循环单线程，不会两个请求抢同一个名字）。
 - `hc::shell_args` 的完整 argv（2026-11-30 用户同意，依据架构师调研 `crew-rs-work/reports/2026-11-30-architect-vscode-terminal-research.md` §4–5）：`run --bg --json --no-parent --name shell-<n> --cwd <dir> --label crew.shell=1 -- /bin/sh -c 'unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec "${SHELL:-/bin/sh}"' crew-shell`。`--` 之后是服务端常量 `hc::shell_command()`：hc core 的环境来自第一个拉起它的进程（可能就是 `crew serve`），所以先在终端进程里去掉 crew 自己的变量，再 exec core 环境里的 `$SHELL`，其它变量（PATH、密钥等）不碰。变量清单是 `src/hc/mod.rs` 的 `CREW_ENV_VARS`（放 `hc` 不放 `infra`：`"CREW_HC"` 字面量只许在 `src/hc/`）；`arch_tests::crew_env_literals_are_listed` 检查生产代码里出现的每个 `"CREW_…"` 都在清单里。原生 Windows（WB1-Win，2026-12-01 用户决定参考 VS Code，依据 `crew-rs-work/reports/2026-12-01-architect-windows-shell.md`）：走 `hc connect` 的 `terminal.run`（`hc::run_powershell` → `hc::powershell_spec`），参数是 `{argv: hc::powershell_command(<exe>), name: "shell-<n>", cwd, labels: {"crew.shell": "1"}, env: {}}`，**不传 `caller`**（没有父终端，同 unix 的 `--no-parent`）；argv = `[<exe>, "-NoLogo", "-NoExit", "-Command", "Remove-Item -Path Env:CREW_BIN,…,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }"]`（变量同 `CREW_ENV_VARS`；同一个 PowerShell 进程里先删变量、再装 crew 自己的 prompt 钩子，然后停在提示符，命令里没有引号）。钩子（复审 R2）：PowerShell 的 `cd` 不改进程 / .NET 的当前目录，不装钩子时 `[IO.Path]::GetFullPath('x')` 一直按起点目录解析，hc 自己起的 PowerShell 装了同类钩子；T3b 实测加钩子后跟着 `cd` 走。`hc get` / `hc ls` 的 `cwd` 字段不管有没有钩子都只是起点目录（Linux 上同样）；实时目录在 `hc get` 的 `foreground.cwd`，Windows 上要靠这个钩子才跟上 `cd`（2026-12-01 实测：不装钩子时一直是起点目录），网页经 `GET /api/terminals/<addr>/cwd` 读它（下面 WK4-cwd）。加钩子前的尾巴（只在未合并的 `feat/wb1-windows-shell` 上出现过，main 上 Windows 一直 409）不再认，没有需要兼容的旧网页 shell。`<exe>` 由 `shell::windows_shell(env, list, exists)` 按固定位置找、不查 PATH：`%ProgramFiles%\PowerShell\<N>\pwsh.exe`（目录名是整数的最大 N）→ `%LOCALAPPDATA%\Microsoft\WindowsApps\Microsoft.PowerShell_*\pwsh.exe` → `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`；都没有就 `refused`（409，hint：装 PowerShell 或在 herdr 里新开终端），什么都不调。不提供选 shell 的设置；用户 PowerShell profile 运行时还看得到 `CREW_*`（用户接受）。`hc connect` 失败时 502，hint 换成面向 shell 的（hc core 是否在、`<exe>` 能否在该目录启动）。
 - 成功在 stderr 记一行 `crew: opened shell <address> in <cwd> (hc run, requested from the page)`。不写受管文件，所以不过凭据扫描、不持锁。
