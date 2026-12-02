@@ -92,11 +92,6 @@ pub fn fake_agent() -> PathBuf {
     example("fake-agent")
 }
 
-/// 假浏览器打开器（`tests/fixtures/fake_opener.rs`，example `fake-opener`）。
-pub fn fake_opener() -> PathBuf {
-    example("fake-opener")
-}
-
 fn example(name: &str) -> PathBuf {
     let path = target_dir()
         .join("examples")

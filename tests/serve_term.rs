@@ -87,43 +87,22 @@ fn screen_path_is_not_405_for_other_paths() {
     assert_eq!(res.status, 404, "{}", res.body);
 }
 
+/// 握手只认 `X-Crew-Token` 头：地址里的 `?token=`、cookie 都不算（PLAN §4.31）。
 #[test]
-fn stream_needs_the_cookie_not_the_query_token() {
+fn stream_needs_the_token_header_not_the_query_or_a_cookie() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let host = serve.host();
-    let origin = format!("http://{host}");
     let path = format!(
         "/api/terminals/t1/ws?cols=132&rows=43&token={}",
         serve.token
     );
+    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
     let res = serve.request(
         "GET",
         &path,
         &[
             ("Host", &host),
-            ("Origin", &origin),
-            ("Upgrade", "websocket"),
-            ("Connection", "Upgrade"),
-            ("Sec-WebSocket-Key", RFC_KEY),
-            ("Sec-WebSocket-Version", "13"),
-        ],
-    );
-    res.assert_rejected(403);
-    assert!(!sb.hc_log().exists(), "握手被拒就不该去 attach");
-}
-
-#[test]
-fn stream_needs_an_origin() {
-    let sb = sandbox();
-    let serve = Serve::start(&sb);
-    let host = serve.host();
-    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
-    let res = serve.request(
-        "GET",
-        "/api/terminals/t1/ws?cols=132&rows=43",
-        &[
-            ("Host", &host),
             ("Cookie", &cookie),
             ("Upgrade", "websocket"),
             ("Connection", "Upgrade"),
@@ -131,35 +110,40 @@ fn stream_needs_an_origin() {
             ("Sec-WebSocket-Version", "13"),
         ],
     );
-    res.assert_rejected(403);
-    assert!(
-        res.body.contains("Origin"),
-        "错误要说清缺什么：{}",
-        res.body
-    );
+    res.assert_rejected(401);
+    assert!(!sb.hc_log().exists(), "握手被拒就不该去 attach");
 }
 
+/// 浏览器的握手一定带 Origin：同源、跨站一律 403，挡住跨站 WebSocket。
 #[test]
-fn stream_rejects_a_cross_origin_handshake() {
+fn stream_refuses_any_origin_and_accepts_the_token_header() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let host = serve.host();
-    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
-    let res = serve.request(
-        "GET",
-        "/api/terminals/t1/ws?cols=132&rows=43",
-        &[
-            ("Host", &host),
-            ("Origin", "http://evil.example"),
-            ("Cookie", &cookie),
-            ("Upgrade", "websocket"),
-            ("Connection", "Upgrade"),
-            ("Sec-WebSocket-Key", RFC_KEY),
-            ("Sec-WebSocket-Version", "13"),
-        ],
-    );
-    res.assert_rejected(403);
+    let token = serve.token.clone();
+    let same = format!("http://{host}");
+    for origin in [same.as_str(), "http://evil.example", "tauri://localhost"] {
+        let res = serve.request(
+            "GET",
+            "/api/terminals/t1/ws?cols=132&rows=43",
+            &[
+                ("Host", &host),
+                ("Origin", origin),
+                ("X-Crew-Token", &token),
+                ("Upgrade", "websocket"),
+                ("Connection", "Upgrade"),
+                ("Sec-WebSocket-Key", RFC_KEY),
+                ("Sec-WebSocket-Version", "13"),
+            ],
+        );
+        res.assert_rejected(403);
+        assert!(res.body.contains("Origin"), "错误要说清原因：{}", res.body);
+    }
     assert!(!sb.hc_log().exists(), "握手被拒就不该去 attach");
+    // 不带 Origin、带头里的 token：照常握手。
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
 }
 
 #[test]
@@ -664,22 +648,20 @@ fn serve_survives_hc_connect_dying_and_keeps_answering() {
 }
 
 #[test]
-fn stream_without_a_valid_cookie_is_a_401_and_never_attaches() {
+fn stream_without_a_valid_token_is_a_401_and_never_attaches() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let host = serve.host();
-    let origin = format!("http://{host}");
-    for cookie in [None, Some(format!("crew_token_{}=wrong", serve.port))] {
+    for token in [None, Some("wrong")] {
         let mut headers = vec![
             ("Host", host.as_str()),
-            ("Origin", origin.as_str()),
             ("Upgrade", "websocket"),
             ("Connection", "Upgrade"),
             ("Sec-WebSocket-Key", RFC_KEY),
             ("Sec-WebSocket-Version", "13"),
         ];
-        if let Some(cookie) = &cookie {
-            headers.push(("Cookie", cookie.as_str()));
+        if let Some(token) = token {
+            headers.push(("X-Crew-Token", token));
         }
         let res = serve.request("GET", "/api/terminals/t1/ws?cols=132&rows=43", &headers);
         // 没有 token 是 401（和其它接口一样），不是 403。
@@ -721,18 +703,16 @@ fn stream_without_a_size_or_with_one_out_of_range_is_a_400() {
     );
 }
 
-/// 一次完整握手形状的请求（同源、带 cookie），用来看握手被拒时的 HTTP 回复。
+/// 一次完整握手形状的请求（头里带 token），用来看握手被拒时的 HTTP 回复。
 fn upgrade_request(serve: &Serve, path: &str) -> common::serve::Response {
     let host = serve.host();
-    let origin = format!("http://{host}");
-    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
+    let token = serve.token.clone();
     serve.request(
         "GET",
         path,
         &[
             ("Host", &host),
-            ("Origin", &origin),
-            ("Cookie", &cookie),
+            ("X-Crew-Token", &token),
             ("Upgrade", "websocket"),
             ("Connection", "Upgrade"),
             ("Sec-WebSocket-Key", RFC_KEY),
@@ -768,8 +748,7 @@ fn wait_for_connect_call(sb: &Sandbox) -> Vec<String> {
 /// 打开一条 WS 连接，校验 101 与 `Sec-WebSocket-Accept`。
 fn handshake(serve: &Serve, path: &str) -> Ws {
     let host = serve.host();
-    let origin = format!("http://{host}");
-    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
+    let token = serve.token.clone();
     let mut stream = TcpStream::connect(("127.0.0.1", serve.port)).expect("连接 crew serve");
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -777,8 +756,7 @@ fn handshake(serve: &Serve, path: &str) -> Ws {
     let request = format!(
         "GET {path} HTTP/1.1\r\n\
          Host: {host}\r\n\
-         Origin: {origin}\r\n\
-         Cookie: {cookie}\r\n\
+         X-Crew-Token: {token}\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
          Sec-WebSocket-Key: {RFC_KEY}\r\n\
@@ -924,18 +902,15 @@ fn kill_sandbox() -> Sandbox {
     sb
 }
 
-/// 浏览器 `fetch(…, {method: "POST", headers: {"X-Crew-Request": "1"}})`：同源、没有请求体。
+/// 没有请求体的 POST。
 fn kill(serve: &Serve, address: &str) -> common::serve::Response {
     let (host, token) = (serve.host(), serve.token.clone());
-    let origin = format!("http://{host}");
     serve.request(
         "POST",
         &format!("/api/terminals/{address}/kill"),
         &[
             ("Host", &host),
             ("X-Crew-Token", &token),
-            ("Origin", &origin),
-            ("X-Crew-Request", "1"),
             ("Content-Length", "0"),
         ],
     )
@@ -1039,39 +1014,24 @@ fn kill_unknown_address_is_404_with_hint() {
 }
 
 #[test]
-fn kill_needs_x_crew_request_and_same_origin() {
+fn kill_refuses_web_pages() {
     let sb = kill_sandbox();
     let serve = Serve::start(&sb);
     let (host, token) = (serve.host(), serve.token.clone());
-    let origin = format!("http://{host}");
-    let no_marker = serve.request(
-        "POST",
-        "/api/terminals/t2/kill",
-        &[
-            ("Host", &host),
-            ("X-Crew-Token", &token),
-            ("Origin", &origin),
-            ("Content-Length", "0"),
-        ],
-    );
-    no_marker.assert_rejected(403);
-    assert!(
-        no_marker.body.contains("X-Crew-Request"),
-        "{}",
-        no_marker.body
-    );
-    let cross = serve.request(
-        "POST",
-        "/api/terminals/t2/kill",
-        &[
-            ("Host", &host),
-            ("X-Crew-Token", &token),
-            ("Origin", "http://evil.example"),
-            ("X-Crew-Request", "1"),
-            ("Content-Length", "0"),
-        ],
-    );
-    cross.assert_rejected(403);
+    let same = format!("http://{host}");
+    for origin in [same.as_str(), "http://evil.example"] {
+        let from_page = serve.request(
+            "POST",
+            "/api/terminals/t2/kill",
+            &[
+                ("Host", &host),
+                ("X-Crew-Token", &token),
+                ("Origin", origin),
+                ("Content-Length", "0"),
+            ],
+        );
+        from_page.assert_rejected(403);
+    }
     let get = serve.get("/api/terminals/t2/kill");
     get.assert_rejected(405);
     assert!(!sb.hc_log().exists(), "被拒的请求不调 hc");

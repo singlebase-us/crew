@@ -24,7 +24,6 @@ const SPAWN_ALLOWED: &[&str] = &[
     "infra/sys.rs",     // cmd.exe
     "agent/binary.rs",  // agent --version 探测
     "launch/exec.rs",   // 前台 exec agent
-    "serve/open.rs",    // 打开浏览器
 ];
 
 /// 受管写入的唯一出口。
@@ -1414,4 +1413,25 @@ fn desktop_expects_the_served_api_level() {
         [crate::serve::API_LEVEL],
         "desktop/src/backend.rs 的 EXPECTED_API 要等于 crew::serve::API_LEVEL"
     );
+}
+
+/// PLAN §4.31：网页打进 crew app，主 crate 不嵌入、不读前端产物；`cargo build` 不需要 Node。
+/// 看生产代码（`Source::prod`）与 `build.rs` 里的字符串字面量：注释里提到路径不算。
+#[test]
+fn main_crate_embeds_no_web_assets() {
+    let literal = regex_lite::Regex::new(r#""[^"\n]*(web|ui)/dist"#).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut hits: Vec<String> = sources()
+        .iter()
+        .filter(|src| literal.is_match(&src.prod))
+        .map(|src| format!("src/{}", src.rel))
+        .collect();
+    let build = std::fs::read_to_string(root.join("build.rs")).unwrap();
+    if literal.is_match(&build) {
+        hits.push("build.rs".to_owned());
+    }
+    assert!(hits.is_empty(), "主 crate 不该再嵌入前端产物：{hits:?}");
+    // 反例：规则要能失败。
+    assert!(literal.is_match(r#"const A: &str = include_str!("../../web/dist/app.js");"#));
+    assert!(!literal.is_match("// 不再嵌入 `web/dist/`"));
 }
