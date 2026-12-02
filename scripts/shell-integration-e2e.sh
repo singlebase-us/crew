@@ -12,8 +12,8 @@
 #
 # 不进 cargo test。本机没有的 shell 打印 UNVERIFIED 并跳过。只停自己用隔离 HC_SESSION 起的 core。
 # 用法：bash scripts/shell-integration-e2e.sh [bash] [zsh] [fish]（缺省三种都跑）
-# 多个 worktree 共用一个 cargo 输出目录时，别的 worktree 可能刚覆盖了 debug/crew：
-# 用自己的 CARGO_TARGET_DIR 跑（例如 CARGO_TARGET_DIR=/tmp/crew-si-target bash scripts/…）。
+# 所有 worktree 共用一个 cargo target（AGENTS.md「构建与磁盘」）；脚本每次先编再用，直接 bash 跑时不加锁，跑的那几分钟里别的 worktree 重编会换掉 debug/crew。
+# 不要为它另开私有 CARGO_TARGET_DIR。
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
