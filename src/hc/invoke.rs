@@ -268,7 +268,7 @@ fn invoke_output_within(
 
 fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {
     let output = invoke_output(program, args, envs)?;
-    checked_stdout(&output)
+    checked_stdout(args, &output)
 }
 
 fn check_output_within(
@@ -278,24 +278,82 @@ fn check_output_within(
     deadline: Duration,
 ) -> Result<String> {
     let output = invoke_output_within(program, args, envs, deadline)?;
-    checked_stdout(&output)
+    checked_stdout(args, &output)
 }
 
-/// `hc` 成功时交出 stdout；失败时映射成带 hint 的 External。
-fn checked_stdout(output: &std::process::Output) -> Result<String> {
+/// `hc` 成功时交出 stdout。失败时 hc 给了 JSON 错误（[`hc_error`]）就用它的 message 和 hint，
+/// `kind` 是 `not_found` 时映射成 NotFound；没有就是带默认 hint 的 External，带上 stderr 的最后一行。
+fn checked_stdout(args: &[String], output: &std::process::Output) -> Result<String> {
     if !output.status.success() {
         let code = output
             .status
             .code()
             .map(|code| code.to_string())
             .unwrap_or_else(|| "signal".to_owned());
-        let detail = last_line_detail(&String::from_utf8_lossy(&output.stderr));
-        return Err(Error::external(
-            format!("hc exited with code {code}{detail}"),
-            "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log; crew does not start the staff member when this fails",
-        ));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let hint = "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log; crew does not start the staff member when this fails";
+        let Some(error) = hc_error(&stdout, &stderr) else {
+            return Err(Error::external(
+                format!("hc exited with code {code}{}", last_line_detail(&stderr)),
+                hint,
+            ));
+        };
+        let verb = args.first().map(String::as_str).unwrap_or("");
+        let message = format!(
+            "hc {verb} failed (exit code {code}): {}",
+            error.message.as_deref().unwrap_or("no message")
+        );
+        let not_found = error.is_not_found();
+        let hint = error.hint.unwrap_or_else(|| hint.to_owned());
+        return Err(if not_found {
+            Error::not_found(message, hint)
+        } else {
+            Error::external(message, hint)
+        });
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// hc 失败时打出的 `{"error":{"kind","message","hint"}}`。hc 0.1.21 把它写到 **stderr**（实测
+/// `read`、`kill`、`get`、`label`、`rm`、`ls`、`run` 都是，exit 非零、stdout 为空，
+/// `crew-rs-work/evidence/2026-12-02-hc-stderr/probe.log`）；更早的版本写在 stdout。两边都找：
+/// 先 stdout，再 stderr，各取最后一个非空行。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct HcError {
+    pub kind: Option<String>,
+    pub message: Option<String>,
+    pub hint: Option<String>,
+}
+
+impl HcError {
+    /// 地址不存在（含被 `hc rm` 删掉的终端）。老版本的 `kind` 可能不是 `not_found`，但 message 仍是
+    /// `no terminal "t1"`。
+    pub fn is_not_found(&self) -> bool {
+        self.kind.as_deref() == Some("not_found")
+            || self
+                .message
+                .as_deref()
+                .is_some_and(|message| message.starts_with("no terminal"))
+    }
+}
+
+pub(super) fn hc_error(stdout: &str, stderr: &str) -> Option<HcError> {
+    [stdout, stderr].into_iter().find_map(|text| {
+        let error = parse_last_json_line(text).ok()?.get("error")?.clone();
+        let field = |name: &str| {
+            error
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        error.is_object().then(|| HcError {
+            kind: field("kind"),
+            message: field("message"),
+            hint: field("hint"),
+        })
+    })
 }
 
 pub(super) fn spawn_failed(program: &Path, e: &std::io::Error) -> Error {

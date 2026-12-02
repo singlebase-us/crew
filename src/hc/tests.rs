@@ -867,3 +867,103 @@ fn page_shell_argv_accepts_both_powershells_on_windows() {
     assert!(page_shell_argv(Platform::Unix, &shell_command()));
     assert!(!page_shell_argv(Platform::Unix, &argv(WINPS)));
 }
+
+/// hc 0.1.21 把 `{"error":…}` 写到 stderr，更早的 hc 写到 stdout：两种都要认，`not_found`（含被
+/// `hc rm` 删掉的终端）映射成 NotFound、带 hc 的 message 和 hint，其余是 External（实测见
+/// `crew-rs-work/evidence/2026-12-02-hc-stderr/probe.log`）。
+#[test]
+fn hc_json_errors_are_read_from_stderr_and_from_stdout() {
+    use crate::error::ErrorKind;
+    let not_found =
+        r#"{"hint":"see `hc ls --all`","kind":"not_found","message":"no terminal \"t9\""}"#;
+    let usage = r#"{"hint":"see `hc --help`","kind":"usage","message":"invalid value 'x' for '--label <K=V>'"}"#;
+    let spawn = r#"{"hint":"check the program name and cwd","kind":"spawn_failed","message":"cannot start \"pi\": No such file or directory (os error 2)"}"#;
+    for stream in ["stderr", "stdout"] {
+        let env = |error: &'static str, on: &'static str| {
+            vec![
+                ("FAKE_HC_JSON_ERROR", error),
+                ("FAKE_HC_EXIT_ON", on),
+                ("FAKE_HC_ERROR_STREAM", stream),
+            ]
+        };
+        let check = |err: crate::Error, kind: ErrorKind, message: &str, hint: &str| {
+            assert_eq!(
+                (err.kind(), err.message(), err.hint()),
+                (kind, message, hint),
+                "{stream}"
+            );
+        };
+        // hc read / hc kill（网页的 /screen、右键「退出」）。
+        let read_env = [
+            ("FAKE_HC_READ_ERROR", not_found),
+            ("FAKE_HC_ERROR_STREAM", stream),
+        ];
+        check(
+            super::read::screen_with(&fake_hc(), "t9", &read_env).unwrap_err(),
+            ErrorKind::NotFound,
+            "no terminal \"t9\"",
+            "see `hc ls --all`",
+        );
+        let kill_env = [
+            ("FAKE_HC_KILL_ERROR", not_found),
+            ("FAKE_HC_ERROR_STREAM", stream),
+        ];
+        check(
+            super::kill::kill_with(&fake_hc(), "t9", &kill_env).unwrap_err(),
+            ErrorKind::NotFound,
+            "no terminal \"t9\"",
+            "see `hc ls --all`",
+        );
+        // 走 `invoke` 的子命令：get、label、ls、run。
+        check(
+            get_terminal_with(&fake_hc(), "t9", &env(not_found, "get")).unwrap_err(),
+            ErrorKind::NotFound,
+            "hc get failed (exit code 3): no terminal \"t9\"",
+            "see `hc ls --all`",
+        );
+        check(
+            set_labels_with(
+                &fake_hc(),
+                "t9",
+                &[("crew.x", "1")],
+                &env(not_found, "label"),
+            )
+            .unwrap_err(),
+            ErrorKind::NotFound,
+            "hc label failed (exit code 3): no terminal \"t9\"",
+            "see `hc ls --all`",
+        );
+        check(
+            list_crew_instances_with(&fake_hc(), &env(usage, "ls")).unwrap_err(),
+            ErrorKind::External,
+            "hc ls failed (exit code 3): invalid value 'x' for '--label <K=V>'",
+            "see `hc --help`",
+        );
+        check(
+            run_with(&fake_hc(), &spec(), &env(spawn, "run")).unwrap_err(),
+            ErrorKind::External,
+            "hc run failed (exit code 3): cannot start \"pi\": No such file or directory (os error 2)",
+            "check the program name and cwd",
+        );
+    }
+}
+
+/// hc 没打 JSON（崩了、版本太老）：照旧是 External，message 带 stderr 最后一行，hint 是 crew 的默认。
+#[test]
+fn hc_failure_without_a_json_error_keeps_the_stderr_line() {
+    let err = get_terminal_with(
+        &fake_hc(),
+        "t9",
+        &[("FAKE_HC_EXIT", "4"), ("FAKE_HC_EXIT_ON", "get")],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    assert_eq!(
+        err.message(),
+        "hc exited with code 4: fake-hc: forced exit 4"
+    );
+    assert_eq!(
+        err.hint(),
+        "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log; crew does not start the staff member when this fails"
+    );
+}
