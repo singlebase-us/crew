@@ -190,7 +190,14 @@ impl Server {
             }
         };
         // 先把 attach 建起来：失败时还能回一份带 hint 的 HTTP 错误，而不是一个空的 101。
-        let attached = match hc::attach(address, size, history) {
+        let display = match initial_display(query) {
+            Ok(display) => display,
+            Err(e) => {
+                respond(request, Reply::from_error(&e));
+                return;
+            }
+        };
+        let attached = match hc::attach(address, size, history, display.as_ref()) {
             Ok(attached) => attached,
             Err(e) => {
                 eprintln!("crew: {e}");
@@ -270,7 +277,69 @@ fn initial_history(query: &str) -> crate::error::Result<u32> {
         })
 }
 
-/// 客户端唯一的文本消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
+/// 握手里的配色与格子尺寸（PLAN §4.23 第 8a 条）：`fg` / `bg` / `cursor` 是 `%23rrggbb`（浏览器把 `#`
+/// 编成 `%23`），`cell` 是 `<宽>x<高>`（设备像素，各 1–1000）。都可省，一个都没有时是 `None`
+/// （attach 请求与以前逐字相同）；给了但格式不对就 400，不 attach。
+fn initial_display(query: &str) -> crate::error::Result<Option<hc::Display>> {
+    let bad = |key: &str| {
+        crate::error::Error::invalid(
+            format!("the {key} in the query string is not in the expected form"),
+            "send fg, bg and cursor as %23rrggbb (#rrggbb, URL-encoded) and cell as <width>x<height> in device pixels (1-1000 each), or leave them out",
+        )
+    };
+    let mut display = hc::Display::default();
+    for (key, slot) in [
+        ("fg", &mut display.fg),
+        ("bg", &mut display.bg),
+        ("cursor", &mut display.cursor),
+    ] {
+        if let Some(value) = query_param(query, key) {
+            let hex = value.strip_prefix("%23").ok_or_else(|| bad(key))?;
+            *slot = Some(hc::Display::color(&format!("#{hex}")).ok_or_else(|| bad(key))?);
+        }
+    }
+    if let Some(value) = query_param(query, "cell") {
+        let (width, height) = value.split_once('x').ok_or_else(|| bad("cell"))?;
+        let number = |v: &str| v.parse::<u64>().ok();
+        display.cell = number(width)
+            .zip(number(height))
+            .and_then(|(w, h)| hc::Display::cell_size(w, h))
+            .map(Some)
+            .ok_or_else(|| bad("cell"))?;
+    }
+    Ok((!display.is_empty()).then_some(display))
+}
+
+/// 客户端的文本消息 `{"display":{"fg","bg","cursor","cell"}}`（PLAN §4.23 第 8a 条）：四个键都可省、
+/// 至少一个、不许有别的键；颜色是 `#rrggbb`，`cell` 是两个 1–1000 的整数。别的一律不是（`None`），
+/// 调用方丢弃。
+fn parse_display(payload: &[u8]) -> Option<hc::Display> {
+    let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    let outer = value.as_object()?;
+    if outer.len() != 1 {
+        return None;
+    }
+    let fields = outer.get("display")?.as_object()?;
+    let mut display = hc::Display::default();
+    for (key, value) in fields {
+        match key.as_str() {
+            "fg" => display.fg = Some(hc::Display::color(value.as_str()?)?),
+            "bg" => display.bg = Some(hc::Display::color(value.as_str()?)?),
+            "cursor" => display.cursor = Some(hc::Display::color(value.as_str()?)?),
+            "cell" => {
+                let pair = value.as_array()?;
+                let [width, height] = pair.as_slice() else {
+                    return None;
+                };
+                display.cell = Some(hc::Display::cell_size(width.as_u64()?, height.as_u64()?)?);
+            }
+            _ => return None,
+        }
+    }
+    (!display.is_empty()).then_some(display)
+}
+
+/// 客户端的尺寸消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
 /// 别的一律不是（`None`），调用方丢弃。
 fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
@@ -296,6 +365,7 @@ fn input_bytes(payload: &[u8]) -> Vec<u8> {
 trait Forward {
     fn resize(&mut self, size: hc::TermSize) -> crate::error::Result<()>;
     fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()>;
+    fn facts(&mut self, display: &hc::Display) -> crate::error::Result<()>;
 }
 
 impl Forward for hc::TermWriter {
@@ -305,6 +375,10 @@ impl Forward for hc::TermWriter {
 
     fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()> {
         hc::TermWriter::input(self, bytes)
+    }
+
+    fn facts(&mut self, display: &hc::Display) -> crate::error::Result<()> {
+        hc::TermWriter::facts(self, display)
     }
 }
 
@@ -346,9 +420,14 @@ fn poll_client<S: std::io::Read + Write + ?Sized>(
             super::ws::OPCODE_PONG if frame.payload == token => return Client::Alive,
             super::ws::OPCODE_CLOSE => return Client::Gone,
             super::ws::OPCODE_TEXT if frame.fin => {
-                if let Some(size) = parse_size(&frame.payload)
-                    && target.resize(size).is_err()
-                {
+                let sent = if let Some(size) = parse_size(&frame.payload) {
+                    target.resize(size)
+                } else if let Some(display) = parse_display(&frame.payload) {
+                    target.facts(&display)
+                } else {
+                    Ok(())
+                };
+                if sent.is_err() {
                     return Client::Gone;
                 }
             }
@@ -465,6 +544,10 @@ impl Forward for &Watchdog {
 
     fn input(&mut self, bytes: &[u8]) -> crate::error::Result<()> {
         self.with_writer(|writer| writer.input(bytes))
+    }
+
+    fn facts(&mut self, display: &hc::Display) -> crate::error::Result<()> {
+        self.with_writer(|writer| writer.facts(display))
     }
 }
 

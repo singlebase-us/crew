@@ -1034,6 +1034,7 @@ fn attach_handshake_gives_up_after_the_deadline() {
             "t1",
             TermSize::new(80, 24).unwrap(),
             0,
+            None,
             &[
                 ("FAKE_HC_LOG", log.to_str().unwrap()),
                 ("FAKE_HC_HANG_ON", key),

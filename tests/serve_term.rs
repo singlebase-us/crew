@@ -1095,3 +1095,131 @@ fn kill_maps_an_hc_failure_to_502() {
         ]
     );
 }
+
+/// 握手的完整 attach 请求（假 hc 记下的那一行原文解析成 JSON）。
+fn attach_request_of(sb: &Sandbox, path: &str) -> serde_json::Value {
+    let serve = Serve::start(sb);
+    let mut ws = handshake(&serve, path);
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1, "{path}");
+    ws.send(0x8, &1000_u16.to_be_bytes());
+    let call = wait_for_connect_call(sb);
+    serde_json::from_str(&call[2]).expect("attach 请求是 JSON")
+}
+
+/// 不带配色参数：attach 请求与加这个功能之前逐字相同（没有 `display` 键，PLAN §4.23 第 8a 条）。
+#[test]
+fn stream_without_display_attaches_exactly_as_before() {
+    let sb = sandbox();
+    assert_eq!(
+        attach_request_of(&sb, "/api/terminals/t1/ws?cols=132&rows=43&history=200"),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "terminal.attach",
+            "params": {
+                "terminal": "t1",
+                "cols": 132,
+                "rows": 43,
+                "observe": false,
+                "history": 200,
+                "resize_notifications": false,
+            },
+        })
+    );
+}
+
+/// 握手带了配色与格子尺寸：原样（颜色转小写）放进 attach 的 `display`，只放给了的项。
+#[test]
+fn stream_attaches_with_the_display_from_the_query() {
+    let base = |display: serde_json::Value| {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "terminal.attach",
+            "params": {
+                "terminal": "t1",
+                "cols": 132,
+                "rows": 43,
+                "observe": false,
+                "history": 0,
+                "resize_notifications": false,
+                "display": display,
+            },
+        })
+    };
+    let sb = sandbox();
+    assert_eq!(
+        attach_request_of(
+            &sb,
+            "/api/terminals/t1/ws?cols=132&rows=43&fg=%231E1E1E&bg=%23ffffff&cursor=%23ff0000&cell=9x18"
+        ),
+        base(
+            serde_json::json!({"fg": "#1e1e1e", "bg": "#ffffff", "cursor": "#ff0000", "cell": [9, 18]})
+        )
+    );
+    let sb = sandbox();
+    assert_eq!(
+        attach_request_of(&sb, "/api/terminals/t1/ws?cols=132&rows=43&bg=%23ffffff"),
+        base(serde_json::json!({"bg": "#ffffff"}))
+    );
+}
+
+/// 配色参数格式不对：400 带 hint，不起 `hc connect`。
+#[test]
+fn stream_rejects_a_bad_display_without_attaching() {
+    for (query, key) in [
+        ("bg=ffffff", "bg"),
+        ("fg=%23fff", "fg"),
+        ("cursor=%23ff000080", "cursor"),
+        ("cell=0x18", "cell"),
+        ("cell=9", "cell"),
+    ] {
+        let sb = sandbox();
+        let serve = Serve::start(&sb);
+        let res = upgrade_request(
+            &serve,
+            &format!("/api/terminals/t1/ws?cols=80&rows=24&{query}"),
+        );
+        res.assert_rejected(400);
+        assert_eq!(
+            res.json(),
+            serde_json::json!({
+                "error": format!("the {key} in the query string is not in the expected form"),
+                "hint": "send fg, bg and cursor as %23rrggbb (#rrggbb, URL-encoded) and cell as <width>x<height> in device pixels (1-1000 each), or leave them out",
+            }),
+            "{query}"
+        );
+        assert!(!sb.hc_log().exists(), "{query}: 格式不对不该调 hc");
+    }
+}
+
+/// 之后的 `{"display":{…}}` 文本帧：校验、规范化后转成通道上的 FACTS 帧（kind 5）；格式不对的丢弃，
+/// 连接照常（后面的尺寸帧照样转）。
+#[test]
+fn stream_turns_a_display_message_into_a_facts_frame() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let mut ws = handshake(&serve, "/api/terminals/t1/ws?cols=132&rows=43");
+    let (opcode, _) = ws.read_frame();
+    assert_eq!(opcode, 0x1);
+    ws.send(0x1, br##"{"display":{"bg":"#FFFFFF","cell":[9,18]}}"##);
+    // 假 hc 把收到的 FACTS 帧的 payload 原文回在通道上。
+    let (opcode, echoed) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(
+        String::from_utf8_lossy(&echoed),
+        "facts {\"bg\":\"#ffffff\",\"cell\":[9,18]}\r\n"
+    );
+    // 丢弃的：短色、多余的键；之后的尺寸帧照常转。
+    ws.send(0x1, br##"{"display":{"bg":"#fff"}}"##);
+    ws.send(0x1, br##"{"display":{"bg":"#ffffff","font":"x"}}"##);
+    ws.send(0x1, br#"{"cols":100,"rows":30}"#);
+    let (opcode, echoed) = ws.read_frame();
+    assert_eq!(opcode, 0x2);
+    assert_eq!(
+        String::from_utf8_lossy(&echoed),
+        "resize 01000000030400000064001e00\r\n",
+        "格式不对的 display 帧被丢弃，下一条是尺寸帧"
+    );
+}

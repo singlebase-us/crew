@@ -27,7 +27,7 @@ use invoke::{
 };
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
-pub use stream::{Attached, Payload, TermReader, TermSize, TermWriter};
+pub use stream::{Attached, Display, Payload, TermReader, TermSize, TermWriter};
 
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName};
@@ -541,8 +541,14 @@ pub fn screen(address: &str) -> Result<Screen> {
 /// 终端的实时画面（DESIGN 第 12 条 M1）：`observe: false` 的 `terminal.attach`，终端按 `size` 重排；
 /// `history` 是重放多少行滚动历史（0 只要当前屏幕，PLAN §4.26 WB2）。
 /// 返回读、写两端和 hc 回复的尺寸。写端发流控回执、尺寸、关闭，以及网页里的键入（M2，鉴权即可输入）。
-pub fn attach(address: &str, size: TermSize, history: u32) -> Result<Attached> {
-    stream::attach_with(&program(), address, size, history, &[])
+/// `display` 是这个 viewer 的配色与格子尺寸（PLAN §4.23 第 8a 条），没有时 attach 请求与以前相同。
+pub fn attach(
+    address: &str,
+    size: TermSize,
+    history: u32,
+    display: Option<&Display>,
+) -> Result<Attached> {
+    stream::attach_with(&program(), address, size, history, display, &[])
 }
 
 /// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
@@ -581,7 +587,7 @@ pub(crate) fn attach_fake(
     history: u32,
     envs: &[(&str, &str)],
 ) -> Result<Attached> {
-    stream::attach_with(&fake_program(), address, size, history, envs)
+    stream::attach_with(&fake_program(), address, size, history, None, envs)
 }
 
 #[cfg(test)]
