@@ -114,6 +114,8 @@ export function rowSelector(row: RowKey): string {
  * 内容换了之后键盘焦点该去哪（2026-12-02 复审 2-1 / 2-2）。
  *
  * - 指针触发的更换（点行、点标签）：焦点进内容，左栏只留选中样式，不留橙圈。
+ * - 用户刚点名新开出来的内容（`Ctrl+Shift+T` / 「+」/ 分屏的新 shell）：焦点进内容。照 VS Code，
+ *   新终端自己拿焦点——它和「切到已有内容」不是一回事，键盘也照进（`openedContent`）。
  * - 键盘触发的更换（Ctrl+Tab 切标签、Enter 打开）：焦点留在左栏那一行上，Tab 还能继续走。
  *   送进 xterm 的话 `Tab` 会作为 0x09 发给程序，只用键盘的人出不来（WCAG 2.1.2）。
  * - 焦点不在左栏的行上（搜索框、按钮、内容区）：什么都不做。终端退出、地址变化这类非用户
@@ -127,7 +129,10 @@ export function sidebarFocusAfterChange(input: {
   /** 按下那一刻焦点在不在左栏的行上（不是换完内容之后再看，新挂载的终端会先抢焦点）。 */
   readonly focusWasInRow: boolean;
   readonly hasRow: boolean;
+  /** 这次换的是用户刚点名新开的内容（新 shell）：焦点进内容，不看指针 / 键盘与原本的焦点位置。 */
+  readonly openedContent: boolean;
 }): SidebarFocus {
+  if (input.openedContent) return "content";
   if (!input.focusWasInRow) return null;
   if (input.pointer) return "content";
   return input.hasRow ? "row" : null;

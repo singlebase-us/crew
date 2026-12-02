@@ -102,22 +102,54 @@ test("rows are looked up by the attribute each list writes", () => {
 // 复审 2-1 / 2-2：指针换内容 → 焦点进内容；键盘换内容 → 焦点留在那一行；按下时焦点不在行上 → 不动。
 // `focusWasInRow` 是按下那一刻的快照（新挂载的终端格会先抢焦点，换完再看就晚了）。
 test("a pointer change moves focus into the content, away from the sidebar row", () => {
-  assert.equal(sidebarFocusAfterChange({ pointer: true, focusWasInRow: true, hasRow: true }), "content");
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: true, focusWasInRow: true, hasRow: true, openedContent: false }),
+    "content",
+  );
 });
 
 test("a keyboard change keeps focus on the matching row so Tab can move on", () => {
-  assert.equal(sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: true }), "row");
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: true, openedContent: false }),
+    "row",
+  );
 });
 
 test("a change while the search box has focus never steals it", () => {
   // 搜索框在 #aside 里但不是 `.row`：终端退出这类非用户操作换内容时不能把焦点搬走。
-  assert.equal(sidebarFocusAfterChange({ pointer: false, focusWasInRow: false, hasRow: true }), null);
-  assert.equal(sidebarFocusAfterChange({ pointer: true, focusWasInRow: false, hasRow: true }), null);
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: false, focusWasInRow: false, hasRow: true, openedContent: false }),
+    null,
+  );
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: true, focusWasInRow: false, hasRow: true, openedContent: false }),
+    null,
+  );
 });
 
 test("a keyboard change with no matching row leaves focus where it is", () => {
   // 协作图、设置没有对应的行：不把焦点送进内容（那会变成键盘陷阱）。
-  assert.equal(sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: false }), null);
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: false, openedContent: false }),
+    null,
+  );
+});
+
+// 复审 P2（2026-12-03）：Ctrl+Shift+T 在左栏行上按，新 shell 却拿不到焦点（焦点被放回那一行）。
+// 新开的内容是用户点名要的，照 VS Code 直接进内容——它和「切到已有内容」不是一回事。
+test("a freshly opened shell takes focus even when the shortcut was pressed on a sidebar row", () => {
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: false, focusWasInRow: true, hasRow: true, openedContent: true }),
+    "content",
+  );
+});
+
+test("a shell opened from the + button takes focus too, not back to the button", () => {
+  // 「+」在标签栏里，按下时焦点不在左栏行上：旧分支在这里返回 null，焦点留在按钮上。
+  assert.equal(
+    sidebarFocusAfterChange({ pointer: true, focusWasInRow: false, hasRow: false, openedContent: true }),
+    "content",
+  );
 });
 
 test("a quote in a name cannot break out of the selector", () => {

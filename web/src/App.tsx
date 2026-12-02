@@ -494,6 +494,8 @@ export function App() {
 
   // 正在开 shell：双击「＋」、连点两个分屏按钮时不并发发两个 `POST /api/terminals`。
   const openingShell = useRef(false);
+  // 刚由用户点名新开出来的内容（内容键）：`openShell` 写，换内容的 effect 取一次。
+  const freshContent = useRef<string | null>(null);
 
   /**
    * 新开一个 shell（PLAN §4.26 WB1）：起点目录是聚焦终端的 cwd（协作图、员工页、设置、空工作区时
@@ -521,7 +523,11 @@ export function App() {
           // 回复里带着起点目录，直接记下来：新格子不用再问一次 `/cwd`（看板 #275）。
           liveCwd.remember(shell.address, shell.cwd);
           // 网页 shell 一律常驻，从不当预览（用户 2026-12-02：预览是给「看一眼」的实例准备的）。
-          workspace.open({ content: { kind: "term", address: shell.address, name: shell.name }, where, preview: false });
+          const content = { kind: "term" as const, address: shell.address, name: shell.name };
+          // 新开的内容自己拿焦点（复审 P2，照 VS Code）：换内容的 effect 会把它当「用户点名新开」，
+          // 即使快捷键是在左栏行上按的。记内容键而不是布尔值，期间别的更换不会误用这个标记。
+          freshContent.current = contentKey(content);
+          workspace.open({ content, where, preview: false });
           // 左栏「Shell」一组也立刻列出它，不等下一次 3 秒轮询。
           refreshInstances();
         },
@@ -709,6 +715,8 @@ export function App() {
   // 只看内容键变化：`focusedSelector` 会因为数据刷新（实例从组头变成实例行）而变，不能因此再搬一次焦点。
   const lastContentKey = useRef<string | null>(null);
   useEffect(() => {
+    const openedContent = freshContent.current === currentKey;
+    freshContent.current = null;
     if (lastContentKey.current === currentKey) return;
     lastContentKey.current = currentKey;
     setCursor(null);
@@ -717,6 +725,7 @@ export function App() {
       pointer: intent.pointer,
       focusWasInRow: intent.inRow,
       hasRow: focusedSelector !== null && document.querySelector(focusedSelector) !== null,
+      openedContent,
     });
     if (target === "content") {
       focusContent();
