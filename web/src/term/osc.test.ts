@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { cwdFromOsc, cwdFromOsc633, cwdFromOsc7 } from "./osc.ts";
+import { CWD_MAX_LENGTH, cwdFromOsc, cwdFromOsc633, cwdFromOsc7 } from "./osc.ts";
 
 test("cwdFromOsc633 unescapes like VS Code", () => {
   assert.equal(cwdFromOsc633("P;Cwd=/w/repo"), "/w/repo");
@@ -9,7 +9,7 @@ test("cwdFromOsc633 unescapes like VS Code", () => {
   assert.equal(cwdFromOsc633("P;Cwd=/w/od\\x3bd"), "/w/od;d");
   assert.equal(cwdFromOsc633("P;Cwd=/w/back\\\\slash"), "/w/back\\slash");
   // 0x20 以下报成 `\xHH`。
-  assert.equal(cwdFromOsc633("P;Cwd=/w/new\\x0aline"), "/w/new\nline");
+  assert.equal(cwdFromOsc633("P;Cwd=/w/new\\x0aline"), null, "a newline is a control character, refuse it");
   // 不认识的转义原样保留，不丢路径。
   assert.equal(cwdFromOsc633("P;Cwd=/w/keep\\q"), "/w/keep\\q");
   // 结尾一个孤立的反斜杠。
@@ -31,6 +31,20 @@ test("cwdFromOsc7 keeps the path of file URLs and ignores the host", () => {
   assert.equal(cwdFromOsc7("https://example.com/w"), null);
   assert.equal(cwdFromOsc7("file://host"), null);
   assert.equal(cwdFromOsc7("file:///w/%zz"), null);
+  // `%1b`、`%0a` 还原出来是控制字符：当作没报（标题栏只显示）。
+  assert.equal(cwdFromOsc7("file:///w/%1b[31mred"), null);
+  assert.equal(cwdFromOsc7("file:///w/a%0ab"), null);
+  assert.equal(cwdFromOsc7("file:///w/%7f"), null);
+});
+
+test("a directory that is too long to be a path is refused", () => {
+  const long = "/" + "a".repeat(CWD_MAX_LENGTH);
+  assert.equal(CWD_MAX_LENGTH, 4_096);
+  assert.equal(cwdFromOsc633(`P;Cwd=${long}`), null);
+  assert.equal(cwdFromOsc7(`file://${long}`), null);
+  // 刚好到上限的照用（上限是「不超过」）。
+  const atLimit = "/" + "a".repeat(CWD_MAX_LENGTH - 1);
+  assert.equal(cwdFromOsc633(`P;Cwd=${atLimit}`), atLimit);
 });
 
 test("other OSC payloads give no directory", () => {

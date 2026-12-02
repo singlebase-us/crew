@@ -6,10 +6,30 @@
 // 处理器一律返回 `false`（不吞序列），认不出的 payload 返回 `null`，终端行为与没装处理器时一样。
 //
 // 转义规则照 VS Code 的 `__vsc_escape_value`（`shellIntegration-bash.sh`）：`\` → `\\`、`;` → `\x3b`、
-// 0x20 以下 → `\xHH`。目录只用于显示，所以只还原，不做校验（起点目录仍以 `/cwd` 的回复为准）。
+// 0x20 以下 → `\xHH`。目录只用于显示，所以只还原；还原后含控制字符或过长的一律当没报（`usable`），标题栏
+// 只放纯文本（起点目录仍以 `/cwd` 的回复为准）。
 
 /** OSC 633 的 `P;Cwd=` 前缀（crew 与 VS Code 的 shell integration 都这么写）。 */
 const CWD_633 = "P;Cwd=";
+
+/**
+ * 报来的目录最多多长：路径只用于显示，一个比这还长的「目录」不会是用户要去的地方，
+ * 进标题栏只会把它的高度撑乱（评审 R4）。
+ */
+export const CWD_MAX_LENGTH = 4_096;
+
+/**
+ * 转义还原之后再过一道：含 C0 / DEL 控制字符或超过 `CWD_MAX_LENGTH` 的一律当作没报（返回 `null`）。
+ * `\xHH` 与 `%HH` 什么东西都能编出来（ESC、换行），标题栏是纯文本显示，不剔除就会出乱码。
+ */
+function usable(cwd: string | null): string | null {
+  if (cwd === null || cwd.length === 0 || cwd.length > CWD_MAX_LENGTH) return null;
+  for (let i = 0; i < cwd.length; i += 1) {
+    const code = cwd.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  return cwd;
+}
 
 /**
  * `OSC 633 ; P ; Cwd=<值>` 的目录；不是这一项（命令边界 `A` / `B` / `C` / `D`、其它 `P;` 属性）时为 `null`。
@@ -40,7 +60,7 @@ export function cwdFromOsc633(data: string): string | null {
     // 不认识的转义：原样保留（`\` 与后面那个字符都留着），不丢用户的路径。
     out += ch;
   }
-  return out;
+  return usable(out);
 }
 
 /**
@@ -55,7 +75,7 @@ export function cwdFromOsc7(data: string): string | null {
   const slash = rest.indexOf("/");
   if (slash < 0) return null;
   try {
-    return decodeURIComponent(rest.slice(slash));
+    return usable(decodeURIComponent(rest.slice(slash)));
   } catch {
     return null;
   }
