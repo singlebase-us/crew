@@ -20,6 +20,11 @@ const RUN_DIR = process.env.RUN_DIR || "";
 const URL_ = process.env.URL || "";
 const EVIDENCE = process.env.EVIDENCE || (RUN_DIR ? path.join(RUN_DIR, "evidence") : "");
 const WEB_ENV = RUN_DIR ? path.join(RUN_DIR, "web.env") : "";
+// crew app 的页面产物（desktop/ui/dist，`make cli examples desktop/ui/dist/.built` 构建）。
+const APP_DIST = process.env.APP_DIST || "";
+// 测试替身里页面的来源：不存在的主机，请求全由 Playwright 的 route 从 APP_DIST 回。
+const APP_ORIGIN = "http://crew-app.verify";
+const APP_URL = `${APP_ORIGIN}/app.html`;
 const DEFAULT_TIMEOUT = 10_000;
 
 function die(msg, hint, code = 1) {
@@ -39,7 +44,7 @@ function usage(code = 2) {
 
   start [--headless=false] [--size WxH]   起常驻浏览器会话（同一次 run 只起一个）；--size 改视口，默认 1400x900
   stop                       停掉会话
-  open [--url URL] [--wait 选择器]   打开页面（默认本 run 的带 token 地址）
+  open [--url URL|#路由] [--wait 选择器]   打开页面（默认 crew app 的 app.html；serve 地址或 #路由都换成替身里的页面）
   click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y] [--mod Control,Shift]
   rightclick --selector CSS [--pos x,y]   右键点一下（测自定义右键菜单）
   drag --from CSS --to CSS [--pos x,y]    把 --from 拖到 --to（HTML5 拖放；--pos 是落点在 --to 内的偏移）
@@ -90,6 +95,149 @@ function outPath(p) {
   return abs;
 }
 
+// ---- 测试替身：假扮 crew app 的外壳（PLAN §4.31.1）----
+//
+// 页面只走 `window.__TAURI__`；这里把 `tauri-shim.js` 注入页面，命令交给 Node，再由 Node 带 token 请求本
+// run 的 `crew serve` HTTP 调试口（Node 发的请求不带 Origin）。这是测试替身，不是浏览器支持：真 app 的
+// 界面验证以 Windows 真机 + CDP 为准（SKILL.md「网页」）。
+
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+
+/** 产品的 CSP（desktop/tauri.conf.json），style-src 加上这次的 nonce，同 Tauri 每次加载 app.html 时做的。 */
+function appCsp(nonce) {
+  const conf = JSON.parse(fs.readFileSync(path.join(APP_DIST, "..", "..", "tauri.conf.json"), "utf8"));
+  const csp = String(conf?.app?.security?.csp || "default-src 'self'");
+  return csp.includes("style-src")
+    ? csp.replace(/style-src([^;]*)/u, (_m, rest) => `style-src${rest} 'nonce-${nonce}'`)
+    : `${csp}; style-src 'self' 'nonce-${nonce}'`;
+}
+
+async function installShell(context, page, events) {
+  const m = /^http:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]+)$/u.exec(URL_);
+  if (!m) die("URL 不是 crew serve 打印的地址", "由 crew-verify web start 启动");
+  if (!APP_DIST || !fs.existsSync(path.join(APP_DIST, "app.html"))) {
+    die(`找不到 crew app 的页面产物：${APP_DIST}/app.html`, "先 make cli examples desktop/ui/dist/.built（crew-verify launch 默认会做）");
+  }
+  const base = `http://127.0.0.1:${m[1]}`;
+  const serveToken = m[2];
+  const headers = (extra = {}) => ({ "X-Crew-Token": serveToken, ...extra });
+
+  await context.route(`${APP_ORIGIN}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    const rel = path.normalize(decodeURIComponent(url.pathname === "/" ? "/app.html" : url.pathname)).replace(/^([/\\])+/u, "");
+    const abs = path.join(APP_DIST, rel);
+    if (!abs.startsWith(APP_DIST + path.sep) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      await route.fulfill({ status: 404, body: "" });
+      return;
+    }
+    const type = MIME[path.extname(abs)] || "application/octet-stream";
+    if (path.extname(abs) !== ".html") {
+      await route.fulfill({ status: 200, headers: { "content-type": type }, body: fs.readFileSync(abs) });
+      return;
+    }
+    const nonce = crypto.randomBytes(16).toString("hex");
+    const body = fs.readFileSync(abs, "utf8").replaceAll("__TAURI_STYLE_NONCE__", nonce);
+    await route.fulfill({ status: 200, headers: { "content-type": type, "content-security-policy": appCsp(nonce) }, body });
+  });
+
+  // 每条终端流：一个到 serve 的 WebSocket；往页面送消息按顺序排队（evaluate 是异步的）。
+  const streams = new Map();
+  let nextStream = 1;
+  const deliver = (stream, channel, kind, payload) => {
+    stream.chain = stream.chain
+      .then(() => page.evaluate(([id, k, p]) => window.__crewVerifyDeliver?.(id, k, p), [channel, kind, payload]))
+      .catch(() => {});
+  };
+
+  const commands = {
+    get_desktop: async () => {
+      const meta = await (await fetch(`${base}/api/meta`, { headers: headers() })).json().catch(() => ({}));
+      return { location: { kind: "native" }, frame: "none", api: meta.api ?? 0, build: meta.build ?? { version: "", commit: "" }, legacyCookie: null };
+    },
+    api: async ({ method, path: p, body, ifMatch }) => {
+      if (!/^(GET|POST|PUT|DELETE)$/u.test(method) || !String(p).startsWith("/api/")) return { status: 400, etag: null, contentType: "application/json", body: '{"error":"bad api call","hint":"shim"}' };
+      const extra = {};
+      if (ifMatch !== undefined) extra["If-Match"] = ifMatch;
+      if (body !== undefined) extra["Content-Type"] = "application/json";
+      let r;
+      try {
+        r = await fetch(`${base}${p}`, { method, headers: headers(extra), body });
+      } catch {
+        return { status: 503, etag: null, contentType: "application/json", body: '{"error":"crew serve is not reachable","hint":"check the run with crew-verify doctor","backend":"stopped"}' };
+      }
+      if (r.status >= 400) events.push(`api ${r.status} ${method} ${p}`);
+      return { status: r.status, etag: r.headers.get("ETag"), contentType: r.headers.get("Content-Type") ?? "", body: await r.text() };
+    },
+    term_open: async ({ path: p, onData, onEvent }) => {
+      const id = nextStream++;
+      const stream = { chain: Promise.resolve(), ws: null, opened: false, ended: false };
+      streams.set(id, stream);
+      const event = (e) => deliver(stream, onEvent.__channel, "event", e);
+      const ws = new WebSocket(`ws://127.0.0.1:${m[1]}${p}`, { headers: headers() });
+      ws.binaryType = "arraybuffer";
+      stream.ws = ws;
+      ws.addEventListener("message", (e) => {
+        if (typeof e.data === "string") {
+          if (!stream.opened) {
+            stream.opened = true;
+            const size = JSON.parse(e.data);
+            event({ type: "size", cols: size.cols, rows: size.rows });
+          }
+          return;
+        }
+        deliver(stream, onData.__channel, "data", Buffer.from(e.data).toString("base64"));
+      });
+      ws.addEventListener("close", (e) => {
+        if (stream.ended) return;
+        stream.ended = true;
+        if (!stream.opened) event({ type: "error", status: 0, error: `cannot open the terminal stream (${e.code})`, hint: "" });
+        else event({ type: "closed", code: e.code, reason: e.reason });
+      });
+      return id;
+    },
+    term_input: async ({ id, data }) => streams.get(id)?.ws?.send(Uint8Array.from(data)),
+    term_text: async ({ id, text }) => streams.get(id)?.ws?.send(text),
+    // HTTP 调试口下 serve 自己按写出的字节给 hc 记 CREDIT（§4.26），这里不用转。
+    term_ack: async () => null,
+    term_close: async ({ id }) => {
+      const stream = streams.get(id);
+      streams.delete(id);
+      if (stream !== undefined) {
+        stream.ended = true;
+        stream.ws?.close();
+      }
+      return null;
+    },
+    switch_location: async () => {
+      events.push("switch_location (the shell would open the location picker)");
+      return null;
+    },
+    set_ui_lang: async () => null,
+  };
+
+  await page.exposeFunction("__crewVerifyCall", async (command, argsJson) => {
+    const fn = commands[command];
+    if (fn === undefined) return JSON.stringify({ error: `command ${command} not allowed` });
+    try {
+      return JSON.stringify({ ok: (await fn(JSON.parse(argsJson))) ?? null });
+    } catch (err) {
+      return JSON.stringify({ error: String(err?.message ?? err) });
+    }
+  });
+  await context.addInitScript({ path: path.join(path.dirname(SELF), "tauri-shim.js") });
+}
+
+/** `open --url`：`#…`、serve 地址（带 hash 也行）都换成替身里的页面地址。 */
+function appUrl(u) {
+  if (!u) return APP_URL;
+  if (u.startsWith("#")) return APP_URL + u;
+  if (u.startsWith("http://127.0.0.1:")) {
+    const hash = u.indexOf("#");
+    return hash < 0 ? APP_URL : APP_URL + u.slice(hash);
+  }
+  return u;
+}
+
 // ---- daemon ----
 async function daemon() {
   if (!RUN_DIR || !URL_) die("daemon 缺 RUN_DIR/URL", "由 crew-verify web start 启动，不要手工运行 daemon");
@@ -124,7 +272,8 @@ async function daemon() {
     await d.accept().catch(() => {});
   });
 
-  await page.goto(URL_, { waitUntil: "load" });
+  await installShell(context, page, events);
+  await page.goto(APP_URL, { waitUntil: "load" });
   await page.waitForSelector("#staff .row, #staff .note, main .empty, main .body", { timeout: DEFAULT_TIMEOUT });
 
   const token = crypto.randomBytes(16).toString("hex");
@@ -158,7 +307,7 @@ async function daemon() {
     const timeout = Number(a.timeout || DEFAULT_TIMEOUT);
     switch (a.action) {
       case "open": {
-        await page.goto(a.url || URL_, { waitUntil: "load", timeout });
+        await page.goto(appUrl(a.url), { waitUntil: "load", timeout });
         await page.waitForSelector("#staff .row, #staff .note, main .empty, main .body", { timeout });
         return null;
       }

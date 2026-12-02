@@ -11,7 +11,7 @@ crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.
 两条主线：
 
 - **CLI**（cargo 的 target 目录下 `debug/crew …`）是主要 surface，也是唯一能覆盖全部功能的地方。
-- **`crew serve` 网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、profile.toml（员工页「高级」标签）、记忆、lint 徽章在网页上都能走完整用户路径。
+- **crew app 的网页**是第二个 surface，功能与 CLI 一一对应（`/api/*` 与对应命令的 `--json` 结构相同）。招聘、profile.toml（员工页「高级」标签）、记忆、lint 徽章在网页上都能走完整用户路径。网页打进了 app、只走 Tauri IPC（PLAN §4.31），`crew-verify web` 用一个**测试替身**把同一份页面放进 Chromium 驱动（见下面「网页」），这不是浏览器支持；真 app 的界面以 Windows 真机 + CDP 为准（以后补）。
 
 `desktop/` 的 Tauri 外壳**不经过 `crew-verify`**（要真窗口和 Windows）：在 WSL2 里通过 `powershell.exe` 调 `scripts/windows/*.ps1` 在宿主 Windows 上安装、点按钮、截图、查进程，步骤见 `references/features/desktop.md`。它依赖的 `crew serve --exit-on-stdin-close` 在 Linux 上用 CLI 验证（`references/features/serve.md`）。
 
@@ -60,7 +60,7 @@ cd <仓库根>
 `launch` 做这些事（每一步失败都会打印原因和提示，退出码 1=环境/校验、3=构建或外部程序）：
 
 1. 检查 `--run-dir` 与 `--evidence` 都不在仓库里（否则拒绝），建 `tmp/home`、`tmp/crew`、证据目录，权限 700。
-2. `make cli examples`（前端源码比 `web/dist/` 新时先构建前端，再在共用 target 的锁内编 crew 与假程序、复制到本 worktree 的 `by-worktree/` 目录；`--no-build` 可跳过，但网页资源是 `include_str!` 编进二进制的，**改了 `web/src/` 必须重建**）。`make web` 需要 Node ≥ 22.12（`package.json` 的 `engines`）与 pnpm 10（`packageManager` 锁定），且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
+2. `make cli examples desktop/ui/dist/.built`（在共用 target 的锁内编 crew 与假程序、复制到本 worktree 的 `by-worktree/` 目录；前端源码比 `desktop/ui/dist/` 新时再构建 crew app 的页面产物，网页驱动的测试替身从那里读；`--no-build` 可跳过，**改了 `web/src/` 必须重建**）。`make web` 需要 Node ≥ 22.12（`package.json` 的 `engines`）与 pnpm 10（`packageManager` 锁定），且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
 3. 用 `env -i` 清空环境，只带白名单变量：临时 `HOME`/`USERPROFILE`、临时 `CREW_HOME`、假 `CREW_HC`/`CREW_PI`/`CREW_CLAUDE`/`CREW_CODEX`、`GIT_CONFIG_GLOBAL=/dev/null`、`TMPDIR=<run>/tmp`。
 4. 种基线：`hire alice`（健康员工）与 `hire bob --reviews-to ghost`（lint 必报错的员工），`--json` 输出存进 `evidence/seed-*.json`。
 5. 起 `crew serve --port 0 --no-open`，等 stdout 首行 `http://127.0.0.1:<port>/?token=<hex>`（10 秒超时）。把 `PORT`/`TOKEN`/`URL`/`SERVE_PID`/`SERVE_START`/`PROJECT`/`MAIN_ROOT`/`RUN_HOME`/`RUN_CREW_HOME` 写进 `<run>/run.env`（600）。
@@ -106,6 +106,8 @@ crew-verify cli -- lint            # 有问题时 exit 1
 
 ### 网页
 
+**测试替身**（PLAN §4.31）：页面只认 `window.__TAURI__`。`web start` 用 `scripts/tauri-shim.js` 在页面脚本之前注入一个假的 `__TAURI__`，页面的 IPC 命令（`api`、`term_open` 等，§4.31.1）经 Playwright 的 `exposeFunction` 交给 `web.mjs`，由 Node 带 `X-Crew-Token` 去请求本 run 的 `crew serve` HTTP 调试口（Node 发的请求不带 Origin）。页面是 `desktop/ui/dist/app.html`，由 Playwright 的 route 在假来源 `http://crew-app.verify` 下提供，响应头带产品的 CSP（读 `desktop/tauri.conf.json`，`style-src` 加上每次加载的 nonce，同 Tauri）。和真 app 的差别：`get_desktop` 报运行位置「本机」、`frame` 不是 `custom`（不画窗口按钮、没有拖动区）；`switch_location` 只记一条到 `web console`；流控 `term_ack` 不转（HTTP 下 serve 自己记 CREDIT）；外壳的重启与 `backend-restarted` 测不到。产品代码里没有为替身留的开关。
+
 先起驱动（一次），然后一步一个动作：
 
 ```bash
@@ -140,7 +142,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 招聘弹层 | `--selector '#hire'` 打开；`--name '招聘' --exact --in 'dialog[open]'` 提交 |
 | 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
-| 界面语言 | 默认中文（驱动的浏览器 `locale` 是 `zh-CN`，本表和功能文件的文案按中文写）；要看英文界面到设置页（顶栏 `#settings`）点 `--selector 'input[name="crew-language"][value="en"]'`，选择记在 cookie 里，同一次驱动会话内一直有效，点 `[value="zh-CN"]` 切回中文。顶栏没有语言 / 主题按钮（用户 2026-11-29），主题同样在设置页：`input[name="crew-theme"][value="light"|"dark"]` |
+| 界面语言 | 默认中文（驱动的浏览器 `locale` 是 `zh-CN`，本表和功能文件的文案按中文写）；要看英文界面到设置页（顶栏 `#settings`）点 `--selector 'input[name="crew-language"][value="en"]'`，选择记在 localStorage 里，同一次驱动会话内一直有效，点 `[value="zh-CN"]` 切回中文。顶栏没有语言 / 主题按钮（用户 2026-11-29），主题同样在设置页：`input[name="crew-theme"][value="light"|"dark"]` |
 | 记忆输入 | 标题 `--selector 'main .mem-add input[aria-label="标题"]'`、正文 `--selector 'main .mem-add textarea'`，点 `添加`（`--in 'main .mem-add'`）或正文框 Ctrl+Enter；计数 `main .mem-add .count`（超限带 `over`）；相似 409 的候选在 `main .mem-add [role="alert"]`（`更新这条` / `仍然新增`）；编辑弹层 `#memory-edit-title`、`#memory-edit`。细节见 `references/features/memory.md` |
 | 文档编辑区 | 档案的 `DocPane`，选择器带 `.cm-host[data-kind="profile"]` 前缀；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
@@ -156,9 +158,9 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
 | 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；行的内容是「名称 + 任务 → 状态图标」（`.inst-st`，状态文字只在 `title` / `aria-label` 里，行尾不再有 ⓘ 和状态文字；档案从左栏「员工」一节 `#staff .row[data-name]` 进）；终端页没有顶栏，状态在 `.term-stage[data-state]`（`connecting` / `live` / `idle`），断开满 1 秒 / 连不上 / 出错时才有 `.term-notice`（`.lost` / `.offline` / `.failed`；终端退出时格子直接移除、没有提示层，见 `references/features/workspace.md` 的 `ws-exit`）；画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；终端设置在全局顶栏 `#settings` 的设置页，`#settings/terminal` 直接跳到（`#settings-terminal` 一节，配色 `#term-theme-auto` 勾选框与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布；画面里的 OSC 8 链接 Ctrl+单击直接开（`web click --mod Control`），不弹确认框。细节见 `references/features/terminal.md` |
 | 右键菜单 | `#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」），项是 `#ctx-menu [data-id="edit"|"delete"|"profile"|"stop"]`（实例行 / 组头 / 协作图节点的「退出」，**任何一行都不弹确认、成功也不弹 toast**，用户 2026-11-30 12:34 / 追加 B）；用 `crew-verify web rightclick --selector …` 或聚焦后 Shift+F10 打开，Esc / ↑↓ / Enter / 点外面关 |
-| 行的拖动调序 | 员工行 `#staff .row[data-name]` 与实例行 `#instances .row[data-address]` 都可拖：`crew-verify web drag --from CSS --to CSS [--pos x,y]`（`--pos` 是落点在 `--to` 内的偏移，上半 → 插到它前面）；顺序 cookie `crew-staff-order` / `crew-inst-order`（在岗树只能在同一上级内调序）；键盘 Alt+↑/↓，拖动的行带 `.dragging`、落点带 `.drop-before` / `.drop-after` |
+| 行的拖动调序 | 员工行 `#staff .row[data-name]` 与实例行 `#instances .row[data-address]` 都可拖：`crew-verify web drag --from CSS --to CSS [--pos x,y]`（`--pos` 是落点在 `--to` 内的偏移，上半 → 插到它前面）；顺序存在 localStorage：`crew-staff-order` / `crew-inst-order`（在岗树只能在同一上级内调序）；键盘 Alt+↑/↓，拖动的行带 `.dragging`、落点带 `.drop-before` / `.drop-after` |
 | 左栏收起 / 展开 | `--selector '#aside-toggle'`：左栏展开时在左栏顶部 `.aside-head`（`aria-expanded="true"`），收起后在顶栏左端（`"false"`）；同一时刻只有一个。左栏占满左侧整个高度，顶栏 `header` 只盖主区（`staff.md` 的 `staff-layout`） |
-| 左栏宽度 | 拖动条 `.aside-handle`（`role="separator"`，`aria-valuenow` 是当前宽度 px；方向键 / Home / End / Enter 可调，双击复位）；宽度 cookie `crew-aside-w`；收起左栏时拖动条不渲染 |
+| 左栏宽度 | 拖动条 `.aside-handle`（`role="separator"`，`aria-valuenow` 是当前宽度 px；方向键 / Home / End / Enter 可调，双击复位）；宽度存在 localStorage：`crew-aside-w`；收起左栏时拖动条不渲染 |
 | 其他终端 | `#flow-others .row[data-kind]`（`agent_not_crew` / `terminal`） |
 
 `--in CSS` 把 `--name` / `--label` 的查找范围限定在某个容器里，页面上有同名按钮或重复标签时用它消歧义（最常见的就是 `--in 'dialog[open]'`）。
@@ -242,11 +244,11 @@ crew-verify stop
 
 ### `scripts/web.mjs`
 
-一般不用直接调（`crew-verify web` 会带好环境）。需要脱离包装时：`RUN_DIR=<run> URL=<带 token 的地址> EVIDENCE=<证据目录> PLAYWRIGHT_DIR=<…> node scripts/web.mjs <动作>`。daemon 只绑 `127.0.0.1` 的随机端口，每个请求要 `X-Verify-Token`（在 `<run>/web.env` 里）。
+一般不用直接调（`crew-verify web` 会带好环境）。需要脱离包装时：`RUN_DIR=<run> URL=<带 token 的地址> APP_DIST=<项目>/desktop/ui/dist EVIDENCE=<证据目录> PLAYWRIGHT_DIR=<…> node scripts/web.mjs <动作>`。`web open --url` 收 `#路由`（如 `#staff/bob`）或 serve 打印的地址（只取 `#` 之后的部分），都打开替身里的 app.html。`web console` 除了页面的 console error，还列出 `api <状态> <方法> <路径>`（替身转给 serve 的 4xx/5xx）。daemon 只绑 `127.0.0.1` 的随机端口，每个请求要 `X-Verify-Token`（在 `<run>/web.env` 里）。
 
 ## 已知噪声与陷阱
 
-- **favicon 404**：serve 不提供 `/favicon.ico`，浏览器每次加载都报一条 404。`web.mjs` 已把它从 console 事件里过滤；其余 4xx/5xx 都会出现在 `web console` 里，别忽略。
+- **favicon 404**：替身的来源不提供 `/favicon.ico`，浏览器每次加载都报一条 404。`web.mjs` 已把它从 console 事件里过滤；其余 4xx/5xx（含 `api …` 行）都会出现在 `web console` 里，别忽略。
 - **CodeMirror 不能逐段输入**：`type` 一次插入整段文本（带 `\n`）可靠；先输入一行、再按回车、再输入下一行，内容会错位。用 `--value $'## 标题\n- 第一行\n- 第二行'` 一次写完。
 - **worktree 共享项目 key**：在 worktree 里验证，记忆的“本目录不注入”按主仓库判断。这正是 Q1 的设计，别当成缺陷。
 - **lint 没有标签页，徽章与警告条范围不同**：`#lint-badge` 是全部文件的问题数（点开列全部），`main .lint-warn` 只列当前员工的问题；没问题时两者都不出现（徽章 `hidden`），不要用“文本为空”当断言。
@@ -255,7 +257,7 @@ crew-verify stop
 - **`windows/run.ps1` 必须后台跑**：它用 `Start-Process -RedirectStandardError` 起外壳，从 WSL 调 `powershell.exe` 时这个调用不会返回（外壳开着就一直挂着）。写成 `nohup … -File run.ps1 -Tag n1 &`，等 5～7 秒再截图/点按钮；关窗后那个后台 powershell 自己退出。
 - **`windows/*.ps1` 必须带 UTF-8 BOM**：Windows PowerShell 5.1 没有 BOM 时按系统 ANSI 代码页读脚本，中文注释会把紧跟的一行吞进注释（`install.ps1` 表现为 `no setup in …`，`run.ps1` 表现为静默不动）。改完跑 `scripts/windows/check-ps1-bom.sh`（exit 0 才提交）；手工补 BOM：`printf '\xEF\xBB\xBF' | cat - x.ps1 > x.ps1.b && mv x.ps1.b x.ps1`。不要改成“注释都用英文”绕过。
 - **`windows/ui.ps1` 点「高级」这类折叠标题**：`<summary>` 在 UIA 里也是 Button，但只支持 `ExpandCollapsePattern`，没有 `InvokePattern`。脚本已自动退化（先试 Invoke，再试 Expand/Collapse，输出 `EXPANDED` / `COLLAPSED`），不要再用 `shot.ps1 -ClickX/-ClickY` 补（要抢前台、会移动鼠标，还常常点不中）。
-- **改了 `web/src/` 必须重新 `make cli`**（`launch` 默认会做）：前端资源由 Vite 构建成 `web/dist/`，再 `include_str!` 进二进制；旧二进制 serve 的是旧页面（`launch` 默认会重建，`--no-build` 不会）。`make cli` 会在前端源码比 `web/dist/` 新时先重建前端；要无条件重建就先 `make web`。
+- **改了 `web/src/` 要重建页面产物**（`launch` 默认会做：`make cli examples desktop/ui/dist/.built`）：网页不再嵌进 crew，替身每次从 `desktop/ui/dist/` 读，前端源码比它新时才重建；要无条件重建就先 `make web`。`--no-build` 不重建，`web start` 找不到 `app.html` 会报错。
 
 ## Feature Map
 
