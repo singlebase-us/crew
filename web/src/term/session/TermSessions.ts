@@ -880,9 +880,8 @@ export class TermSessions {
 
   forget(session: Session): void {
     if (this.sessions.get(session.address) === session) this.sessions.delete(session.address);
-    this.submitListeners.delete(session.address);
-    this.cwdListeners.delete(session.address);
-    this.attachListeners.delete(session.address);
+    // 订阅不按地址清：同一个地址关掉再开是两次提交，另一个面板可能已经为新会话登记了监听，
+    // 清表会把它们一起删掉。退订函数自己会清（`onEnded` 一直就是这么做的）。
     vacate(this.slots, session);
     this.gate.forget(session);
   }

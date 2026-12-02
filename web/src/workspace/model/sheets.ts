@@ -118,6 +118,16 @@ export function contents(ws: Workspace): Content[] {
 }
 
 /**
+ * 当前标签页里的终端地址（看不见的标签页不算）。前端拿它决定轮询哪些格子的目录：停放的标签页标题栏
+ * 没人看，读了只是白起 `hc` 进程（PLAN §4.26 V3，评审 R3）。
+ */
+export function activeTerminals(ws: Workspace): string[] {
+  const sheet = ws.sheets.find((entry) => entry.id === ws.active);
+  if (sheet === undefined) return [];
+  return leaves(sheet.root).flatMap((leaf) => (leaf.content.kind === "term" ? [leaf.content.address] : []));
+}
+
+/**
  * 上一份工作区里有、这一份里没有的内容（按内容键比）。工作区用它决定该结束谁（`PaneKind.dispose`）：
  * 会话的生命周期跟着模型走，不跟着 React 组件的挂载卸载走。
  */

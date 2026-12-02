@@ -5,6 +5,9 @@
 // 跟着 3 秒轮询每格都问。这里的纯函数定下「什么时候问」：
 //
 // - 终端报了目录 → 当场换（`withCwd`），不问；
+// - 一轮之内以终端自报为准：从一次回车到下一次回车之间，只要这一轮报过 OSC，就问来的答复也可能比它旧（ssh
+//   时 `hc` 看到的是本地目录），一律不用（`replyUseful`）；这一轮没报（没装 integration，或 `exec` / `su`
+//   换成了不报的 shell）才用答复；
 // - 聚焦的那一格换人（`focused` 变了）→ 立刻问一次，用户刚切过去就能看到对的目录；
 // - 用户提交了一行（回车）→ 150 ms 后问一次（`SUBMIT_DEBOUNCE_MS`），`cd` 之后标题栏马上跟上；期间连着
 //   按回车只问最后一次（`dueSubmits`），问着的时候又来一次就记下来、这次答复回来再问一次（`requestCwd` /
@@ -107,35 +110,45 @@ export function settleCwd(inFlight: Set<string>, again: Set<string>, address: st
 }
 
 /**
- * 后端刚更新的窗口：`GET /cwd` 读的是 `hc` 记的前台目录，而 `hc` 要靠 pty 采样（终端自己不发 OSC 时）才知道
- * 目录变了，实测落后 0.3–0.4 秒（`tools/lag.mjs`：注入过的 bash 315 ms、`/bin/sh` 420 ms 才翻）。所以问出去
- * 前后这段时间里终端报过目录，这次答复就可能是更早的旧目录。
- */
-export const READ_LAG_MS = 1_000;
-
-/**
  * 回车之后要不要再读一次：第一次读在 150 ms 就发出去了，而 `hc` 要到 0.25–0.46 秒（实测）才认得新的前台目录，
- * 只有装了 integration 的 shell 会自己报 OSC（`reported`）。所以「shell 从没报过目录」且「这次读回来的还是原来
- * 那个目录」时，补一次读——不然没装 integration 的 shell 要等 2 秒的轮询才更新。最多补一次。
+ * 只有装了 integration 的 shell 会自己报 OSC（`reported`）。所以「这一轮回车之后没报过目录」且「这次读回来的
+ * 还是原来那个目录」时，补一次读——不然没装 integration 的 shell 要等 2 秒的轮询才更新。最多补一次。
  */
 export const SECOND_READ_MS = 500;
 
 /**
- * 回车后的第一次读回来之后，要不要再补一次：`hasReported` 是「这个终端自己报过目录」（装了 integration），
- * `changed` 是「这次读到的和原来显示的不一样」。自己会报的不用补；已经变了也不用补；没报过又没变，多半是 `hc`
- * 还没跟上（0.25–0.46 秒），补一次就够（补读落在回车后约 0.65 秒，留出余量）。
+ * 这一轮（最近一次回车之后）终端自己报过目录吗。`submitAt` 还没有（这个格子还没按过回车）时为假。
+ * 用「这一轮」而不是「这个终端报过没有」：带 integration 的 shell `exec` / `su` 成不报的 shell 之后，
+ * 早先那些报告不能说明现在还会报。
  */
-export function secondRead(hasReported: boolean, changed: boolean): boolean {
-  return !hasReported && !changed;
+export function reportedSinceSubmit(submitAt: number | undefined, reportedAt: number): boolean {
+  return submitAt !== undefined && reportedAt > submitAt;
 }
 
 /**
- * 一次 `/cwd` 的答复还能不能用。两条来源同时在跑：终端自己报的（OSC，立刻且准确）与轮询/回车后的读（可能落后
- * `READ_LAG_MS`）。终端在「问出去之后」或「问出去之前一瞬间」报过目录时，这次答复可能比报告旧，不能用它把标题栏
- * 拉回去——否则注入过 integration 的 shell 里 `cd` 会先对、再闪回旧目录、两秒后才对。
+ * 回车后的第一次读回来之后，要不要再补一次：`reportedThisTurn` 是「这一轮回车之后终端报过目录」（
+ * `reportedSinceSubmit`），`changed` 是「这次读到的和原来显示的不一样」。这一轮报过就不用补（报告比答复准）；
+ * 已经变了也不用补；没报又没变，多半是 `hc` 还没跟上（0.25–0.46 秒），补一次就够（补读落在回车后约 0.65 秒）。
  */
-export function replyIsOld(askedAt: number, reportedAt: number, lagMs = READ_LAG_MS): boolean {
-  return reportedAt > askedAt - lagMs;
+export function secondRead(reportedThisTurn: boolean, changed: boolean): boolean {
+  return !reportedThisTurn && !changed;
+}
+
+/**
+ * 一次 `/cwd` 的答复还能不能用：这一轮终端自己报过目录（OSC，立刻且准确）就不用——轮询/回车后的读是从 `hc`
+ * 看不到终端 integration 之后的兜底，读的是本地进程的前台目录（ssh 时那就是本地目录），会把标题栏拉回去。
+ * 这一轮没报（没装 integration，或换成了不报的 shell）才用答复。
+ */
+export function replyUseful(submitAt: number | undefined, reportedAt: number): boolean {
+  return !reportedSinceSubmit(submitAt, reportedAt);
+}
+
+/**
+ * 回车触发的读要不要发：员工实例（claude、pi 这类 agent）的终端从不开 shell integration，目录也几乎不变，
+ * 每发一条消息回车就是两次白读；它们的标题栏靠 2 秒 / 10 秒的轮询纠正就够。
+ */
+export function submitReadWanted(isStaffInstance: boolean): boolean {
+  return !isStaffInstance;
 }
 
 /**

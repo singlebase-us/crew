@@ -4,10 +4,11 @@
 // 这里只负责把它们接到 React 上：
 //
 // - 终端自己报的目录（OSC 633 / OSC 7，`reported`）当场换，不问接口；
+// - 一轮之内以终端自报为准：这一轮（回车到回车之间）报过 OSC 时，`/cwd` 的答复一律不用（`replyUseful`）；
 // - 焦点换了立刻问一次（刚开出来的 shell 除外，它的起点目录 `remember` 已经知道了）；
 // - 用户提交了一行（`submitted`，回车）→ 150 ms 后问一次；问着的时候又来一次就等这次答复回来再问；
-//   这次答复还是原来的目录、而该终端自己从没报过目录（`secondRead`），说明 `hc` 还没跟上，500 ms 后补读一次；
-// - 聚焦的那一格每 2 秒、其余每 10 秒问一次（一个 500 ms 的节拍，到点才问）；
+//   这次答复还是原来的目录、而且这一轮没报过 OSC（`secondRead`），说明 `hc` 还没跟上，500 ms 后补读一次；
+// - 聚焦的那一格每 2 秒、其余每 10 秒问一次（一个 500 ms 的节拍，到点才问）；看不见（停放）的格子不问；
 // - 重连上了（`reattached`）：attach 的重绘不重放 OSC，焦点那一格立刻重读一次。
 //
 // 读失败一律吞掉——标题栏退回 `/api/instances` 里的启动目录，和没有这个接口时一样，不弹错误。
@@ -24,7 +25,8 @@ import {
   cwdWanted,
   dueSubmits,
   readCwd,
-  replyIsOld,
+  reportedSinceSubmit,
+  replyUseful,
   requestCwd,
   secondRead,
   settleCwd,
@@ -49,10 +51,12 @@ export interface LiveCwd {
 }
 
 /**
- * `addresses` 是工作区里开着的终端，`focused` 是聚焦的那一格（没有终端时 `null`）。
- * 同一个地址在飞的时候不重复问；`asked` 记最后一次发问的时间，轮询按它算「到点没」。
+ * `visible` 是当前标签页里看得见的终端（停放的标签页不算：它们的标题栏没人看，读了也是白起 `hc` 进程），
+ * `open` 是工作区里全部终端（只用来在格子关掉时清表：停放的格子切回来还要接着用 `asked` / `reportedAt`），
+ * `focused` 是聚焦的那一格（没有终端时 `null`）。同一个地址在飞的时候不重复问；`asked` 记最后一次发问的时间，
+ * 轮询按它算「到点没」。
  */
-export function useLiveCwd(addresses: readonly string[], focused: string | null): LiveCwd {
+export function useLiveCwd(visible: readonly string[], open: readonly string[], focused: string | null): LiveCwd {
   const [dirs, setDirs] = useState<readonly CwdDir[]>([]);
   const asked = useRef(new Map<string, number>());
   const inFlight = useRef(new Set<string>());
@@ -64,11 +68,13 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
   const lastFocus = useRef<string | null>(null);
   // 刚由 `POST /api/terminals` 的回复告知目录的地址：焦点落到它身上时不必再问一次（那个目录就是刚刚的起点）。
   const fresh = useRef(new Set<string>());
-  // 每个地址最后一次「终端自己报目录」的时刻：读的答复若在它前后 `READ_LAG_MS` 内发出，答复可能比报告旧
-  // （`replyIsOld`），丢掉。OSC 与轮询同时在跑，只靠「谁先回来」判先后会闪回旧目录。
+  // 每个地址最后一次「终端自己报目录」的时刻：这一轮报过目录时读的答复可能比它旧（`replyUseful`），丢掉。
+  // OSC 与轮询同时在跑，只靠「谁先回来」判先后会闪回旧目录。
   const reportedAt = useRef(new Map<string, number>());
   // 回车后的补读定时器（每个地址最多一个）。
   const secondTimers = useRef(new Map<string, number>());
+  // 上一次哪些格子看得见：刚变成看得见的格子要读一次（停放期间它没被读过，标题栏可能已经过时）。
+  const showing = useRef(new Set<string>());
   // 当前显示的目录：答复回来时要用它判断「这次读到的是不是还是原来那个」（`secondRead`）。
   const dirsRef = useRef<readonly CwdDir[]>([]);
 
@@ -93,18 +99,18 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
   const ask = useCallback((address: string, afterSubmit: boolean = false): void => {
     if (!requestCwd(inFlight.current, again.current, address)) return;
     const issuedAt = Date.now();
-    asked.current.set(address, issuedAt);
-    api.terminal.cwd(address).then(
+    asked.current.set(address, issuedAt);    api.terminal.cwd(address).then(
       (reply) => {
-        // 问出去前后终端报过目录：这次答复可能比报告旧，别把标题栏拉回去。
-        if (replyIsOld(issuedAt, reportedAt.current.get(address) ?? 0)) return;
+        // 这一轮回车之后终端报过目录：报告的目录比答复准（ssh 时答复读的是本地目录），别把标题栏拉回去。
+        const submitAt = submits.current.get(address);
+        if (!replyUseful(submitAt, reportedAt.current.get(address) ?? 0)) return;
         const entry = readCwd(reply.data);
         const shown = dirsRef.current.find((item) => item.address === address)?.cwd ?? null;
         const changed = shown !== entry.cwd;
         apply(entry);
-        // 回车后 150 ms 那次读多半太早（`hc` 要 0.25–0.46 秒才认得新目录）：没变、又不是自己报目录的终端，
+        // 回车后 150 ms 那次读多半太早（`hc` 要 0.25–0.46 秒才认得新目录）：这一轮没报过、读回来也没变，
         // 500 ms 后再读一次（落在回车后约 0.65 秒）。`afterSubmit` 只传一层，补读自己不会再补。
-        if (afterSubmit && secondRead(reportedAt.current.has(address), changed)) {
+        if (afterSubmit && secondRead(reportedSinceSubmit(submitAt, reportedAt.current.get(address) ?? 0), changed)) {
           const timer = window.setTimeout(() => {
             secondTimers.current.delete(address);
             askRef.current(address);
@@ -145,32 +151,38 @@ export function useLiveCwd(addresses: readonly string[], focused: string | null)
     secondTimers.current.clear();
   }, []);
 
-  // 焦点换了、或工作区里开着的终端变了：问到点的那些（焦点那一格无论如何都问）。
+  // 焦点换了、或看得见的终端变了：问到点的那些（焦点那一格无论如何都问）。
   useEffect(() => {
     // 关掉的终端从三张表里删掉，否则关掉再开回来的格子会因为「刚问过」而等一个间隔，表也只增不减。
-    const open = new Set(addresses);
-    if (focused !== null) open.add(focused);
-    for (const address of [...submits.current.keys()]) if (!open.has(address)) submits.current.delete(address);
-    for (const address of [...asked.current.keys()]) if (!open.has(address)) asked.current.delete(address);
-    for (const address of [...reportedAt.current.keys()]) if (!open.has(address)) reportedAt.current.delete(address);
+    // 用全部终端（`open`）而不是看得见的那些：停放的格子切回来还得接着用它自己这一轮报没报过 OSC。
+    const live = new Set(open);
+    if (focused !== null) live.add(focused);
+    for (const address of [...submits.current.keys()]) if (!live.has(address)) submits.current.delete(address);
+    for (const address of [...asked.current.keys()]) if (!live.has(address)) asked.current.delete(address);
+    for (const address of [...reportedAt.current.keys()]) if (!live.has(address)) reportedAt.current.delete(address);
     for (const [address, timer] of [...secondTimers.current]) {
-      if (open.has(address)) continue;
+      if (live.has(address)) continue;
       window.clearTimeout(timer);
       secondTimers.current.delete(address);
     }
+    // 刚变成看得见的格子：忘掉上次发问的时刻，这一次节拍就会读一次（包括切回停放的标签页时那些
+    // 不用重新聚焦的格子）。看图看不看得见看 `visible`，不是 `open`。
+    const shown = new Set(visible);
+    for (const address of shown) if (!showing.current.has(address)) asked.current.delete(address);
+    showing.current = shown;
     const focusChanged = lastFocus.current !== focused;
     lastFocus.current = focused;
-    for (const address of cwdWanted(focused, addresses, asked.current, Date.now(), LIVE_CWD_MS, focusChanged)) {
+    for (const address of cwdWanted(focused, visible, asked.current, Date.now(), LIVE_CWD_MS, focusChanged)) {
       // 刚开出来的 shell：起点目录已经在 `remember` 里，别为了让焦点变化立刻多问一次。
       if (fresh.current.delete(address)) continue;
       ask(address);
     }
-  }, [addresses, focused, ask]);
+  }, [visible, open, focused, ask]);
 
   // 每 `CWD_TICK_MS` 看一次谁到点：聚焦的那一格 2 秒（`FOCUSED_CWD_MS`）、其余 10 秒（`LIVE_CWD_MS`）。
   // 单一节拍而不是两个定时器：发问时刻会被焦点变化与回车插进来，固定相位会把 2 秒拉成 2–4 秒。
   useInterval(() => {
-    for (const address of cwdWanted(focused, addresses, asked.current, Date.now())) ask(address);
+    for (const address of cwdWanted(focused, visible, asked.current, Date.now())) ask(address);
   }, CWD_TICK_MS);
 
   const read = useCallback(async (address: string): Promise<string | null> => {

@@ -12,7 +12,9 @@ import {
   readCwd,
   SECOND_READ_MS,
   secondRead,
-  replyIsOld,
+  reportedSinceSubmit,
+  replyUseful,
+  submitReadWanted,
   requestCwd,
   settleCwd,
   withCwd,
@@ -142,24 +144,28 @@ test("a directory reported by the terminal is shown at once", () => {
   assert.equal(withCwd(list, { address: "t1", cwd: "/w/repo/src" }), list);
 });
 
-test("a directory reported around a read wins over the read's answer", () => {
-  // 从没报过目录（0 表示「没报过」）：答复照用。
-  assert.equal(replyIsOld(10_000, 0), false);
-  // 问出去之后 300 ms 终端报了目录：这次答复可能是报告之前的快照，丢掉。
-  assert.equal(replyIsOld(10_000, 10_300), true);
-  // 问出去之前 400 ms 报的：`hc` 那时还没跟上，答复照样可能是旧的。
-  assert.equal(replyIsOld(10_000, 9_600), true);
-  // 问出去之前 1 秒以上报的：答复不会比它旧，照用。
-  assert.equal(replyIsOld(10_000, 8_500, 1_000), false);
-  // 窗口可以调（测试里收紧到 300 ms）。
-  assert.equal(replyIsOld(10_000, 9_600, 300), false);
+test("a directory reported in this turn wins over the read's answer", () => {
+  // 还没按过回车（没有这一轮）：答复照用。
+  assert.equal(replyUseful(undefined, 10_300), true);
+  // 这一轮报过目录（回车之后）：答复可能是 `hc` 看到的前台目录（ssh 时是本地），丢掉。
+  assert.equal(replyUseful(10_000, 10_300), false);
+  // 报的是上一轮的事（回车之前），不算这一轮，答复照用。
+  assert.equal(replyUseful(10_000, 9_600), true);
+  assert.equal(reportedSinceSubmit(10_000, 10_300), true);
+  assert.equal(reportedSinceSubmit(10_000, 10_000), false, "同一毫秒算上一轮");
+  assert.equal(reportedSinceSubmit(undefined, 10_300), false, "没按过回车就谈不上这一轮");
 });
 
-test("the debounced read is followed by one more when a shell without reports shows no change", () => {
+test("the debounced read is followed by one more when this turn reported nothing and nothing changed", () => {
   assert.equal(SECOND_READ_MS, 500);
-  assert.equal(secondRead(false, false), true, "no report, nothing changed: hc may simply be behind");
+  assert.equal(secondRead(false, false), true, "no report this turn, nothing changed: hc may simply be behind");
   assert.equal(secondRead(false, true), false, "it already moved, no need");
-  assert.equal(secondRead(true, false), false, "the shell reports its own directory, so hc lag does not matter");
+  assert.equal(secondRead(true, false), false, "the terminal reported in this turn, so hc lag does not matter");
+});
+
+test("an agent pane does not read the directory when a message is submitted", () => {
+  assert.equal(submitReadWanted(false), true, "a shell: the line may have been a cd");
+  assert.equal(submitReadWanted(true), false, "an agent never reports OSC and its directory hardly moves");
 });
 
 test("the poll tick is fine enough for a 2 s focused interval", () => {
