@@ -1,6 +1,6 @@
 # ADR 0002：`crew serve` 把碰 hc 的请求挪出主循环，hc 调用一律带期限
 
-- 状态：已接受（2026-12-02，用户选择「A–E 全做」，本条是其中的 A）
+- 状态：已接受（2026-12-02，用户选择「A–E 全做」，本条是其中的 A）；同日补充决定 2a 与写队列上限（架构评审 `crew-rs-work/reports/2026-12-02-architect-review-serve-concurrency.md` 的 R1、R3，Commander 同意）
 - 范围：`crew serve` 的请求分发（PLAN §4.6「请求在单线程里逐个处理」改写）、`src/hc/` 调用 hc 的全部路径（CLI 调用、`hc connect` 握手）、假 hc
 - 关联：DESIGN 第 13 条（只绑 127.0.0.1、校验不变）、第 14 条；PLAN §4.6、§4.23 第 10 条、§4.26 WB3（本条取代它）、§4.27（本条的落地与验收）
 - 依据：`crew-rs-work/reports/2026-12-02-senior-be-herdr-compare.md` §3.1（实测）、`crew-rs-work/reports/2026-12-02-architect-herdr-compare.md`「总体结论」（排序第 1）
@@ -15,9 +15,14 @@
 
 1. **主循环只做三件事**：鉴权（`serve::guard`，不变）、静态资源、分发。请求分成三类，各走各的路：
    - **读请求**（`GET`，静态资源以外）：交给固定大小的读线程池（4 个线程，有界队列 64 个；队列满时回 503，hint 写「crew serve is busy; retry in a moment」）。
-   - **写请求**（`POST` / `PUT` / `DELETE`）：交给**唯一一个**写线程，按到达顺序逐个执行。写之间的先后关系和今天一样（招聘、删除、改档案、结束终端、起 shell 都不会并发），只是不再挡读请求。
+   - **写请求**（`POST` / `PUT` / `DELETE`）：交给**唯一一个**写线程，按到达顺序逐个执行。写之间的先后关系和今天一样（招聘、删除、改档案、结束终端、起 shell 都不会并发），只是不再挡读请求。写队列同样有界（64），满了回 503（同读队列的 hint）：正常用法下排不满，但不让写请求无限堆积（补充，2026-12-02）。
    - **WebSocket**：每条连接一个线程，**attach 也在这个线程里做**。握手失败仍然回带 hint 的 HTTP 错误、成功才回 101（§4.23 第 10 条的约定不变），只是不在主循环里等。
 2. **所有 hc CLI 调用都带 5 秒期限**：`invoke_output` 本身改成带期限的实现（`HC_CALL_DEADLINE = 5 s`），不再保留没有期限的版本，所以不需要再加一条「禁止无期限调用」的架构规则。超时就结束子进程，返回 `Error::external`，message 为 `hc did not answer within 5 s (hc <子命令>)`，hint 为 `check that the hc core is running (hc server status) and retry; if WSL is starting, wait a few seconds`。CLI 也一样：超时 exit 3 带 hint；serve 照现有映射回 502。
+2a. **会起东西的调用另算**（补充，2026-12-02）：`hc run --bg`（`crew dispatch`、`crew revive`、网页新开 shell）和原生 Windows 的 `terminal.run`，超时时**结果是不确定的**——core 可能已经把终端起来了，只是回复慢；crew 结束的只是 `hc` 客户端，终端照样在跑。所以：
+   - 期限放宽到 30 秒（`RUN_DEADLINE`）：启动本来就比查询慢，误判越少越好。在 serve 里它跑在写线程上，最多挡后面的写请求 30 秒；
+   - 超时的 message 照旧（`hc did not answer within 30 s (hc run)`、`(hc connect, terminal.run)`），hint **不说重试**，改为 `the terminal may have started anyway; check crew brief (or hc ls) before retrying`；
+   - crew 不自动重试，也不在超时后替用户去查、去结束：查到的「多出来的终端」可能是 core 恢复后正常起来的那个，判断交给看得到全局的人。
+   只读查询（`ls`、`get`、`read`）和可以重复的写（`kill`、`label`）仍然是决定 2 的 5 秒加原 hint。依据：herdr-app 也是同样的判断（`src/window.rs` 的 `run_following_folder`：「The holder's timeout may still create a terminal, so never retry that ambiguous outcome」）。
 3. **`hc connect` 握手带 10 秒期限**（`ATTACH_DEADLINE = 10 s`）：从起子进程到收到 attach 回复，包括 hello 往返；原生 Windows 的 `terminal.run`（`src/hc/connect.rs`）同样适用。超时就结束子进程，回 502，hint 同上。泵线程里正常的数据流不加期限（那由 §4.23 的 ping / pong 看门狗管）。
 4. **缓存锁不跨 hc 调用**：label 缓存和 shell 缓存采用「锁内取快照 → 锁外调 hc → 锁内合并」的方式，不在持锁时调用 hc。这样两个并发的读请求不会因为一个卡在 hc 上而互相等待。
 5. **退出**：`--exit-on-stdin-close` 读到 EOF 后，主循环不再接新请求，最多等 `STOP_GRACE` 让在途的读、写请求完成，然后退出（今天是只等「当前那一个」请求）。WebSocket 线程照旧随进程结束。
@@ -44,7 +49,7 @@
 - 极慢但能完成的 hc 调用（超过 5 秒）会被当成失败。目前没有已知的合法情形；如果以后出现，加一个专用的长期限函数，不放宽通用期限。
 - 失败模式：
   - 读线程池全部卡在 hc 上：最多 4 × 5 秒后释放，期间新的读请求排队，队列满了回 503；
-  - 写线程卡在 hc 上：后面的写请求最多多等 5 秒；
+  - 写线程卡在 hc 上：后面的写请求最多多等 5 秒；卡在会起东西的调用上（决定 2a）最多 30 秒；
   - 期限到了而子进程结束不掉：记一行 stderr，不阻塞调用方（只调用 `kill`，不再 `wait` 下去）。
 - 回滚：这些改动只在 `src/serve/mod.rs` 的分发、`src/hc/invoke.rs` / `stream.rs` / `connect.rs` 的期限、假 hc 的开关里，没有数据格式和接口形状的变化，回退提交即可。
 
@@ -57,6 +62,8 @@
 | 1 WebSocket 的 attach 不挡别的请求 | `hung_attach_does_not_block_other_requests`：`FAKE_HC_HANG_ON=attach` 时，另一条 REST 请求照常 200 |
 | 1 队列满时回 503 | `full_read_queue_is_503_with_hint`（单测：线程池与队列的纯逻辑） |
 | 2 CLI 调用 5 秒期限 | 单测 `invoke_gives_up_after_the_deadline_and_kills_the_child`（200 ms 期限，进程确实已结束）；集成测试 `instances_time_out_with_502_and_hint`（真实 5 秒）；CLI 的 `brief_times_out_with_exit_3_and_hint` |
+| 2a 会起东西的调用 30 秒，超时不叫人重试 | 单测（短名）`run_timeout_says_the_terminal_may_have_started`（短期限，假 hc 挂在 `run` 上，断言 message 与 hint 全文，hint 里没有 `retry;`）、`connect_run_timeout_says_the_terminal_may_have_started`（Windows 的 `terminal.run`，同样断言）；`RUN_DEADLINE` 只用在 `hc run` 与 `terminal.run` 两处（`git grep -n RUN_DEADLINE -- src/` 只出现在 `src/hc/`） |
+| 1 写队列满了回 503 | `full_write_queue_is_503_with_hint`（同读队列那条，换成写线程） |
 | 3 握手 10 秒期限 | 单测 `attach_handshake_gives_up_after_the_deadline`、`connect_run_gives_up_after_the_deadline`（短期限、假 hc 挂在 hello / attach） |
 | 4 缓存锁不跨 hc 调用 | `concurrent_instances_polls_do_not_wait_on_each_other`：第一次轮询挂在 `get` 上时，第二次轮询的 `ls` 照常执行（假 hc 日志里看得到） |
 | 5 退出时等在途请求 | `stdin_eof_waits_for_in_flight_requests_then_exits` |
