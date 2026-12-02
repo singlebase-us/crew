@@ -36,8 +36,9 @@ import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
 import { openableUrl, opensLink } from "../links";
 import { patchStyleNonce } from "../noncePatch";
+import { type Display, displayOf, displayParams, refitFrames } from "../display";
 import { cwdFromOsc } from "../osc";
-import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, sizeMessage, streamPath } from "../size";
+import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, streamPath } from "../size";
 import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
 import {
   afterDrop,
@@ -302,6 +303,10 @@ interface Connection {
   socket: WebSocket;
   /** 最近一次告诉服务端的尺寸；一样的不重发。 */
   sent: Size | null;
+  /**
+   * 最近一次告诉 hc 的配色与格子尺寸（握手 query 或 display 帧，PLAN §4.23 第 8a 条）；一样的不重发。
+   */
+  display: Display | null;
   batcher: WriteBatcher;
   abort: AbortController;
   /** 还没画过这条连接的内容（屏上可能还是上一个终端的画面）。 */
@@ -518,11 +523,34 @@ class Session {
     if (pinned) terminal.scrollToBottom();
   }
 
+  /**
+   * 终端此刻的配色与格子尺寸（`display.ts`）：颜色取 xterm 现在用的主题；格子取 xterm 实际排版的尺寸——`.xterm-screen`
+   * 按格子大小 × 行列排版（WebGL 与 DOM 渲染都是），除以行列就是一格的 CSS 像素。还没排版时只报颜色。
+   */
+  private currentDisplay(): Display {
+    const terminal = this.engine?.terminal;
+    if (terminal === undefined) return {};
+    const screen = terminal.element?.querySelector(".xterm-screen");
+    const rect = screen?.getBoundingClientRect();
+    const cell =
+      rect === undefined || rect.width <= 0 || rect.height <= 0
+        ? null
+        : { width: rect.width / terminal.cols, height: rect.height / terminal.rows };
+    return displayOf(terminal.options.theme ?? {}, cell, window.devicePixelRatio);
+  }
+
+  /**
+   * 告诉服务端：配色 / 格子变了先发 display、再发尺寸（字号变了时程序被 SIGWINCH 叫醒去问格子大小，问到的已经是新的，
+   * `refitFrames`）。`again`：尺寸没变也再说一遍（见 `TermSessions` 的 `reclaim`）。
+   */
   private report(size: Size, again: boolean): void {
     const conn = this.conn;
     if (conn === null || conn.socket.readyState !== WebSocket.OPEN) return;
-    if (!again && sameSize(conn.sent, size)) return;
-    conn.socket.send(sizeMessage(size));
+    const display = this.currentDisplay();
+    const frames = refitFrames({ display: conn.display, size: conn.sent }, { display, size }, again);
+    if (frames.length === 0) return;
+    for (const frame of frames) conn.socket.send(frame);
+    conn.display = display;
     conn.sent = size;
   }
 
@@ -605,11 +633,14 @@ class Session {
     // 一次只握手一个（§4.26 失败模式「同时恢复多个面板」）：轮不到就排队，上一个 open 或失败后再连。
     if (!this.service.claimHandshake(this)) return;
     this.attemptAt = performance.now();
-    const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size, SCROLLBACK)}`);
+    // 握手时就带上配色与格子尺寸：attach 一开始 hc 就按它们回答程序的查询（OSC 10 / 11 / 12、`CSI 16 t`）。
+    const display = this.currentDisplay();
+    const socket = new WebSocket(`ws://${location.host}${streamPath(this.address, size, SCROLLBACK, displayParams(display))}`);
     socket.binaryType = "arraybuffer";
     const conn: Connection = {
       socket,
       sent: size,
+      display,
       batcher: new WriteBatcher((data) => {
         if (!conn.fresh) {
           terminal.write(data);
@@ -909,6 +940,23 @@ export class TermSessions {
     };
     window.addEventListener("focus", reclaim);
     document.addEventListener("visibilitychange", reclaim);
+    this.watchPixelRatio();
+  }
+
+  /**
+   * `devicePixelRatio` 变了（换显示器、系统缩放、浏览器整页缩放）：格子的设备像素跟着变，重新量一遍、告诉 hc
+   * （PLAN §4.26「C 终端配色告诉 hc」）。`matchMedia` 只盯当前这个比例，变了以后换成新的比例再盯。
+   */
+  private watchPixelRatio(): void {
+    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    query.addEventListener(
+      "change",
+      () => {
+        for (const session of this.sessions.values()) session.refitSoon(false);
+        this.watchPixelRatio();
+      },
+      { once: true },
+    );
   }
 }
 
