@@ -15,7 +15,7 @@
 
 use super::guard::{RequestMeta, Via};
 use super::reply::{Reply, rejected};
-use super::{Server, query_param, split_url};
+use super::{App, Server, query_param, split_url};
 use crate::hc;
 use std::io::Write;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -83,7 +83,7 @@ pub(super) fn wants_websocket(request: &tiny_http::Request) -> bool {
     header(request, "Upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
 }
 
-impl Server {
+impl App {
     /// M0：`GET /api/terminals/<addr>/screen`，字段名照 `hc read --json`。
     pub(super) fn terminal_screen(&self, address: &str) -> crate::error::Result<Reply> {
         let screen = hc::screen(address)?;
@@ -103,7 +103,9 @@ impl Server {
         let cwd = hc::instances::current_dir(address)?;
         Reply::json(&serde_json::to_value(cwd).map_err(crate::view::json_error)?)
     }
+}
 
+impl Server {
     /// M1：先校验、再 attach、最后才写 101；中间任何一步失败都还是一份正常的 HTTP 错误。
     pub(super) fn terminal_stream(&self, address: &str, request: tiny_http::Request) {
         let (_, query) = split_url(request.url());
@@ -174,43 +176,15 @@ impl Server {
             );
             return;
         }
-        // 面板尺寸跟着握手来：attach 必须在 101 之前（失败时还能回 HTTP 错误），那时还读不到帧。
-        let size = match initial_size(query) {
-            Ok(size) => size,
-            Err(e) => {
-                respond(request, Reply::from_error(&e));
-                return;
-            }
-        };
-        let history = match initial_history(query) {
-            Ok(history) => history,
-            Err(e) => {
-                respond(request, Reply::from_error(&e));
-                return;
-            }
-        };
         // 先把 attach 建起来：失败时还能回一份带 hint 的 HTTP 错误，而不是一个空的 101。
-        let display = match initial_display(query) {
-            Ok(display) => display,
-            Err(e) => {
-                respond(request, Reply::from_error(&e));
+        let attached = match open_terminal(address, query) {
+            Ok(Opened::Live(attached)) => attached,
+            Ok(Opened::Finished(exit_code)) => {
+                close_right_away(request, &key, &exit_reason(exit_code));
                 return;
             }
-        };
-        let attached = match hc::attach(address, size, history, display.as_ref()) {
-            Ok(attached) => attached,
-            Err(e) => {
-                eprintln!("crew: {e}");
-                // 终端已经结束（例如从 `#term/<地址>` 打开、早就退出了的终端）：照样接受升级，马上用
-                // 4000 带上退出码关掉，和流里看到 CLOSE 帧时一样，前端不用再猜（PLAN §4.26 V2-be）。
-                // 查不到或还在跑：回原来的错误。hc 说没有这个终端时不用再问。
-                let finished = (e.kind() != crate::error::ErrorKind::NotFound)
-                    .then(|| finished_exit_code_when(address, "after hc refused to attach it"))
-                    .flatten();
-                match finished {
-                    Some(exit_code) => close_right_away(request, &key, &exit_reason(exit_code)),
-                    None => respond(request, Reply::from_error(&e)),
-                }
+            Err(reply) => {
+                respond(request, reply);
                 return;
             }
         };
@@ -221,6 +195,38 @@ impl Server {
             .spawn(move || pump(socket, attached, &owned, PONG_TIMEOUT, finished_exit_code));
         if let Err(e) = spawned {
             eprintln!("crew: cannot start the terminal stream thread: {e}");
+        }
+    }
+}
+
+/// [`open_terminal`] 的结果。
+pub(super) enum Opened {
+    /// attach 成功。
+    Live(hc::Attached),
+    /// 终端早已结束（例如从 `#term/<地址>` 打开、早就退出了的终端）：调用方马上用 4000 带上退出码
+    /// 关掉，和流里看到 CLOSE 帧时一样，前端不用再猜（PLAN §4.26 V2-be）。
+    Finished(Option<i64>),
+}
+
+/// 按流地址的查询串（`cols`、`rows`、`history`、配色与格子）attach 一个终端。WS 与 stdio
+/// （PLAN §4.31）共用；失败给一份与 HTTP 相同的错误回复。
+pub(super) fn open_terminal(address: &str, query: &str) -> Result<Opened, Reply> {
+    // 面板尺寸跟着握手来：attach 必须在流开始之前（失败时还能回错误），那时还读不到帧。
+    let size = initial_size(query).map_err(|e| Reply::from_error(&e))?;
+    let history = initial_history(query).map_err(|e| Reply::from_error(&e))?;
+    let display = initial_display(query).map_err(|e| Reply::from_error(&e))?;
+    match hc::attach(address, size, history, display.as_ref()) {
+        Ok(attached) => Ok(Opened::Live(attached)),
+        Err(e) => {
+            eprintln!("crew: {e}");
+            // 查不到或还在跑：回原来的错误。hc 说没有这个终端时不用再问。
+            let finished = (e.kind() != crate::error::ErrorKind::NotFound)
+                .then(|| finished_exit_code_when(address, "after hc refused to attach it"))
+                .flatten();
+            match finished {
+                Some(exit_code) => Ok(Opened::Finished(exit_code)),
+                None => Err(Reply::from_error(&e)),
+            }
         }
     }
 }
