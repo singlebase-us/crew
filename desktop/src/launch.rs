@@ -742,19 +742,37 @@ pub fn keep_awake_launch(distro: &str) -> Launch {
 
 const KEEP_AWAKE_LOOP: &str = "while :; do sleep 3600; done";
 
-/// Lists crew's keep-awake processes in the distro. Only a process whose argv
-/// **ends** with the marker counts, so the `sh -c` running this script (whose
-/// text merely contains the marker) never matches.
-pub const KEEP_AWAKE_STATUS_SCRIPT: &str = r#"ps -eo pid=,args= 2>/dev/null | while read -r p rest; do case "$rest" in *" crew-keep-awake") echo "@crew-keep-awake pid $p";; esac; done"#;
+/// The exact `ps -o args=` line of crew's keep-awake client. The scripts below
+/// compare the whole line with `=`, not a pattern: `grep crew-keep-awake`,
+/// `pgrep -f crew-keep-awake` and the `sh -c` running the script itself all
+/// end with the marker too, and matching those would skip the real client and
+/// kill somebody else's process (judge D2).
+pub fn keep_awake_argv() -> String {
+    format!("sh -c {KEEP_AWAKE_LOOP} {KEEP_AWAKE_MARKER}")
+}
 
-/// Stops crew's keep-awake processes in the distro; same match as
-/// [`KEEP_AWAKE_STATUS_SCRIPT`]. Only crew's own processes are touched, so
-/// other clients the user has open keep the distro as they did before.
-pub const KEEP_AWAKE_KILL_SCRIPT: &str = r#"ps -eo pid=,args= 2>/dev/null | while read -r p rest; do case "$rest" in *" crew-keep-awake") kill "$p" 2>/dev/null && echo "@crew-keep-awake stopped $p";; esac; done"#;
+/// Lists crew's keep-awake processes in the distro; only the exact argv
+/// [`keep_awake_argv`] counts.
+pub fn keep_awake_status_script() -> String {
+    format!(
+        r#"ps -eo pid=,args= 2>/dev/null | while read -r p rest; do if [ "$rest" = "{}" ]; then echo "@crew-keep-awake pid $p"; fi; done"#,
+        keep_awake_argv()
+    )
+}
+
+/// Stops crew's keep-awake processes in the distro; same exact match as
+/// [`keep_awake_status_script`]. Only crew's own client is touched, so other
+/// clients the user has open keep the distro as they did before.
+pub fn keep_awake_kill_script() -> String {
+    format!(
+        r#"ps -eo pid=,args= 2>/dev/null | while read -r p rest; do if [ "$rest" = "{}" ]; then kill "$p" 2>/dev/null && echo "@crew-keep-awake stopped $p"; fi; done"#,
+        keep_awake_argv()
+    )
+}
 
 /// `wsl.exe -d <distro> --exec sh -c <script>` for the two keep-awake
 /// scripts; the scripts are fixed strings, nothing the user typed is spliced.
-pub fn distro_script_launch(distro: &str, script: &'static str) -> Launch {
+pub fn distro_script_launch(distro: &str, script: &str) -> Launch {
     Launch {
         program: WSL_EXE.to_string(),
         args: ["-d", distro, "--exec", "sh", "-c", script]
@@ -2174,13 +2192,82 @@ mod tests {
     /// marker, and other clients the user has open must never be touched.
     #[test]
     fn keep_awake_scripts_match_only_a_trailing_marker() {
-        for script in [KEEP_AWAKE_STATUS_SCRIPT, KEEP_AWAKE_KILL_SCRIPT] {
-            assert!(script.contains(r#"*" crew-keep-awake""#), "{script}");
-            assert!(!script.contains("pkill"), "{script}");
-            assert!(!script.trim_end().ends_with("crew-keep-awake"), "{script}");
+        // The scripts compare the whole argv, so a user's `grep
+        // crew-keep-awake` or a `pgrep -f crew-keep-awake` is neither counted
+        // as crew's client nor killed (judge D2).
+        let dir = std::env::temp_dir().join(format!(
+            "crew-desktop-ka-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let ps = dir.join("ps");
+        std::fs::write(&ps, "#!/bin/sh\ncat \"$KA_PS_FIXTURE\"\n").expect("fake ps");
+
+        let fixture = dir.join("ps.txt");
+        // One real client, then processes whose argv merely ends with the
+        // marker: a user's grep, a pgrep, a tail, and the script's own sh.
+        std::fs::write(
+            &fixture,
+            [
+                "  1111 sh -c while :; do sleep 3600; done crew-keep-awake",
+                "  2222 grep crew-keep-awake",
+                "  3333 pgrep -f crew-keep-awake",
+                "  4444 tail -f /tmp/log crew-keep-awake",
+                "  5555 sh -c ps -eo pid=,args= | while read -r p rest; do if [ \"$rest\" = \"sh -c while :; do sleep 3600; done crew-keep-awake\" ]; then echo crew-keep-awake",
+                "  6666 /bin/bash -c exec -a crew-keep-awake crew-keep-awake",
+            ]
+            .join("\n"),
+        )
+        .expect("fixture");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&ps).expect("meta").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&ps, perms).expect("chmod");
+            let path = format!(
+                "{}:{}",
+                dir.display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            let run = |script: &str| {
+                let out = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(script)
+                    .env("PATH", &path)
+                    .env("KA_PS_FIXTURE", &fixture)
+                    .output()
+                    .expect("run script");
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            assert_eq!(
+                run(&keep_awake_status_script()),
+                "@crew-keep-awake pid 1111\n"
+            );
+            // `kill` is a shell builtin, so the fake is a function that
+            // shadows it for this run.
+            let killed = run(&format!(
+                "kill() {{ echo \"@killed $1\"; }}\n{}",
+                keep_awake_kill_script()
+            ));
+            assert_eq!(killed, "@killed 1111\n@crew-keep-awake stopped 1111\n");
         }
-        assert!(KEEP_AWAKE_KILL_SCRIPT.contains(r#"kill "$p""#));
-        assert!(KEEP_AWAKE_STATUS_SCRIPT.contains(r#"echo "@crew-keep-awake pid $p""#));
+        let _ = std::fs::remove_dir_all(&dir);
+        for script in [keep_awake_status_script(), keep_awake_kill_script()] {
+            assert!(
+                script.contains(&format!(r#"[ "$rest" = "{}" ]"#, keep_awake_argv())),
+                "{script}"
+            );
+            assert!(script.contains("crew-keep-awake"), "{script}");
+            assert!(!script.contains("pkill"), "{script}");
+            assert!(!script.contains("*crew-keep-awake"), "{script}");
+        }
+        assert!(keep_awake_kill_script().contains(r#"kill "$p""#));
+        assert!(keep_awake_status_script().contains(r#"echo "@crew-keep-awake pid $p""#));
     }
 
     #[test]

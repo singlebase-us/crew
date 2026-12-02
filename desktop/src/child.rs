@@ -446,7 +446,7 @@ pub fn prewarm(distro: &str) -> Result<(), Problem> {
 /// could not be asked; the caller then starts one more instead of failing the
 /// start over a keep-awake.
 pub fn keep_awake_pids(distro: &str) -> Vec<u32> {
-    let l = launch::distro_script_launch(distro, launch::KEEP_AWAKE_STATUS_SCRIPT);
+    let l = launch::distro_script_launch(distro, &launch::keep_awake_status_script());
     match output_within(&l, Duration::from_secs(LIST_TIMEOUT_SECS)) {
         Ok((_, stdout, _)) => launch::parse_keep_awake_pids(&String::from_utf8_lossy(&stdout)),
         Err(_) => Vec::new(),
@@ -482,7 +482,7 @@ pub fn ensure_keep_awake(distro: &str) -> Result<(), Problem> {
 /// Stops crew's keep-awake clients in `distro` (switching to native Windows).
 /// Only processes whose argv ends with crew's marker are touched.
 pub fn stop_keep_awake(distro: &str) -> Result<(), Problem> {
-    let l = launch::distro_script_launch(distro, launch::KEEP_AWAKE_KILL_SCRIPT);
+    let l = launch::distro_script_launch(distro, &launch::keep_awake_kill_script());
     match output_within(&l, Duration::from_secs(LIST_TIMEOUT_SECS)) {
         Ok(_) => Ok(()),
         Err(None) => Err(Problem::new(

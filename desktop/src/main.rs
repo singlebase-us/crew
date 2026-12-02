@@ -13,10 +13,9 @@ mod tray;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -36,6 +35,11 @@ const MAIN: &str = "main";
 /// `desktop/ui/src/tauri.ts`). Closing the window only hides it while there
 /// is a tray, so the sentence names both ways of quitting.
 const REOPEN_HINT: &str = "quit crew from the tray menu (or close the window if there is no tray icon), then open it again";
+
+/// Set while the crew window is being replaced after a restart. The window
+/// list is empty for a moment, and the shell must not read that as the user
+/// closing everything.
+static RESTARTING: AtomicBool = AtomicBool::new(false);
 /// The window showing the crew serve page; no capability lists it.
 const CREW: &str = "crew";
 const CONFIG_FILE: &str = "config.json";
@@ -423,13 +427,19 @@ fn start_blocking(
         (r, _) => r,
     };
     // Saved whatever the outcome, so a wrong path is still shown next time.
-    let save_result = {
+    // The location saved before this start says whether WSL is being left
+    // (D3: only the switch away from WSL stops the keep-awake client).
+    let (previous_last, save_result) = {
         let mut inner = shell
             .inner
             .lock()
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+        let previous_last = inner.config.last.clone();
         inner.config.remember(&location, spot.clone());
-        save_config(&shell.config_path, &inner.config)
+        (
+            previous_last,
+            save_config(&shell.config_path, &inner.config),
+        )
     };
     if let Err(p) = save_result {
         eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
@@ -488,12 +498,9 @@ fn start_blocking(
             refresh_login_path(app, &location, &resolved.path);
         }
         Location::Native => {
-            let config = shell
-                .inner
-                .lock()
-                .map(|i| i.config.clone())
-                .unwrap_or_default();
-            stop_keep_awake(&config);
+            if let Some(distro) = keep_awake_to_stop(previous_last.as_ref(), &location) {
+                stop_keep_awake(&distro);
+            }
         }
     }
     let title = match &location {
@@ -595,8 +602,60 @@ fn open_crew_window(
     Ok(())
 }
 
-/// Hands a link to the system browser; a failure only goes to stderr, the
-/// crew page stays as it is.
+/// Sends the crew window to a restarted `crew serve` (W5): the new address
+/// has a new port and a new token, so the page left on the old one can only
+/// fail. Navigating the old window would keep its init script bound to the
+/// old origin, so the window is reopened on the new address instead.
+fn follow_restart(app: &AppHandle, url: &str, location: &Location) {
+    let Ok(url) = Url::parse(url) else {
+        eprintln!("crew-desktop: crew serve reported an unexpected address: {url}");
+        return;
+    };
+    let title = match location {
+        Location::Native => "crew".to_string(),
+        Location::Wsl { distro } => format!("crew (WSL: {distro})"),
+    };
+    let current = app.get_webview_window(CREW).and_then(|w| w.url().ok());
+    if !page::follows_restart(current.as_ref(), &url) {
+        return;
+    }
+    // A webview is destroyed on the event loop, and its label only frees up
+    // once that happened, so the old window goes out first and this thread
+    // waits for it before opening the new one. The shell would exit on an
+    // empty window list, hence the flag.
+    RESTARTING.store(true, Ordering::SeqCst);
+    let closers = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(old) = closers.get_webview_window(CREW) {
+            let _ = old.destroy();
+        }
+    });
+    for _ in 0..50 {
+        if app.get_webview_window(CREW).is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let mut last = None;
+    let mut opened = false;
+    for _ in 0..50 {
+        match open_crew_window(app, url.clone(), &title, location) {
+            Ok(()) => {
+                opened = true;
+                break;
+            }
+            Err(p) => {
+                last = Some(p);
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    RESTARTING.store(false, Ordering::SeqCst);
+    if let Some(p) = last.filter(|_| !opened) {
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+    }
+}
+
 fn open_in_browser(url: &Url) {
     if let Err(e) = browser::open(url) {
         // Only the origin: the query may carry a crew serve `?token=`.
@@ -822,23 +881,24 @@ fn refresh_login_path(app: &AppHandle, location: &Location, cached: &str) {
     });
 }
 
-/// Stops crew's keep-awake clients in every distro the shell knows, because a
-/// native start means WSL may idle out again like any other time (W1).
-fn stop_keep_awake(config: &Config) {
-    let mut distros: Vec<String> = config.wsl.keys().cloned().collect();
-    if let Some(Location::Wsl { distro }) = &config.last {
-        distros.push(distro.clone());
+/// The distro whose keep-awake client a start must stop: only the switch
+/// away from WSL gets here (W1, D3). `wsl.exe -d <distro> --exec` boots a
+/// distro that is not running, so a native start must not walk every distro
+/// the shell once tried just to find no client in them.
+fn keep_awake_to_stop(previous_last: Option<&Location>, next: &Location) -> Option<String> {
+    match (previous_last, next) {
+        (Some(Location::Wsl { distro }), Location::Native) => Some(distro.clone()),
+        _ => None,
     }
-    distros.sort();
-    distros.dedup();
-    if distros.is_empty() {
-        return;
-    }
+}
+
+/// Stops crew's keep-awake client when a WSL start is replaced by a native
+/// one (W1): from then on WSL may idle out like any other time.
+fn stop_keep_awake(distro: &str) {
+    let distro = distro.to_owned();
     thread::spawn(move || {
-        for distro in distros {
-            if let Err(p) = child::stop_keep_awake(&distro) {
-                eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-            }
+        if let Err(p) = child::stop_keep_awake(&distro) {
+            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
         }
     });
 }
@@ -846,6 +906,18 @@ fn stop_keep_awake(config: &Config) {
 /// Delays before each automatic restart of `crew serve` in WSL mode (W5);
 /// three failed attempts bring the chooser back with the reason.
 const RESTART_DELAYS_MS: [u64; 3] = [1000, 2000, 5000];
+
+/// How long a restarted `crew serve` has to keep running before the retry
+/// count is forgotten (D4): three failures in a row still stop the retries,
+/// but a serve that survived this long earns a fresh set of three.
+const RESTART_STABLE: Duration = Duration::from_secs(60);
+
+/// The retry count a restarted serve has earned back: a serve that kept
+/// running for [`RESTART_STABLE`] starts over with three tries (D4), while
+/// quick repeated exits still run out.
+fn tries_after_uptime(tries: usize, ran: Duration) -> usize {
+    if ran >= RESTART_STABLE { 0 } else { tries }
+}
 
 /// The wait before restart attempt `tries` (0-based), or `None` when the
 /// shell has tried enough and should show the chooser instead.
@@ -861,9 +933,11 @@ fn restart_delay(tries: usize) -> Option<Duration> {
 fn watch(app: AppHandle, first: u64) {
     let mut id = first;
     let mut tries = 0usize;
+    let mut restarted = Instant::now();
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_millis(500));
+            tries = tries_after_uptime(tries, restarted.elapsed());
             let shell = app.state::<Shell>();
             let Ok(mut inner) = shell.inner.lock() else {
                 return;
@@ -904,6 +978,7 @@ fn watch(app: AppHandle, first: u64) {
                         r.exit_on_stdin_close,
                     ) {
                         Ok(running) => {
+                            let url = running.url.clone();
                             if let Ok(mut inner) = shell.inner.lock() {
                                 if inner.running.is_some() {
                                     running.stop();
@@ -911,6 +986,11 @@ fn watch(app: AppHandle, first: u64) {
                                 }
                                 inner.running = Some(running);
                             }
+                            // The new serve bound a new port and minted a new
+                            // token: the window left on the old address shows
+                            // a page that cannot connect (D1).
+                            follow_restart(&app, &url, &r.location);
+                            restarted = Instant::now();
                             id = next;
                             continue;
                         }
@@ -1085,10 +1165,12 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<Shell>().stop();
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } if RESTARTING.load(Ordering::SeqCst) => {
+            api.prevent_exit();
         }
+        RunEvent::Exit => app.state::<Shell>().stop(),
+        _ => {}
     });
 }
 
@@ -1096,7 +1178,9 @@ fn main() {
 mod tests {
     use std::path::Path;
 
-    use super::restart_delay;
+    use std::time::Duration;
+
+    use super::{Location, RESTART_STABLE, keep_awake_to_stop, restart_delay, tries_after_uptime};
 
     use serde_json::Value;
 
@@ -1108,6 +1192,35 @@ mod tests {
             .map(|t| restart_delay(t).map(|d| d.as_millis() as u64).unwrap_or(0))
             .collect();
         assert_eq!(delays, vec![1000, 2000, 5000, 0, 0]);
+    }
+
+    #[test]
+    fn a_serve_that_kept_running_earns_its_retries_back() {
+        assert_eq!(tries_after_uptime(3, Duration::from_secs(59)), 3);
+        assert_eq!(tries_after_uptime(3, RESTART_STABLE), 0);
+        assert_eq!(tries_after_uptime(1, Duration::from_secs(120)), 0);
+        assert_eq!(tries_after_uptime(0, Duration::ZERO), 0);
+    }
+
+    #[test]
+    fn the_keep_awake_client_is_stopped_only_when_wsl_is_left() {
+        let ubuntu = Location::Wsl {
+            distro: "Ubuntu".into(),
+        };
+        assert_eq!(
+            keep_awake_to_stop(Some(&ubuntu), &Location::Native),
+            Some("Ubuntu".to_string())
+        );
+        // A native start that follows another native start boots nothing
+        // (D3: `wsl.exe -d <distro> --exec` would start the distro).
+        assert_eq!(
+            keep_awake_to_stop(Some(&Location::Native), &Location::Native),
+            None
+        );
+        assert_eq!(keep_awake_to_stop(None, &Location::Native), None);
+        // A WSL start keeps the client running on purpose (W1).
+        assert_eq!(keep_awake_to_stop(Some(&ubuntu), &ubuntu), None);
+        assert_eq!(keep_awake_to_stop(Some(&Location::Native), &ubuntu), None);
     }
 
     /// PLAN §4.12: only the local chooser window `main` gets IPC, and only the
