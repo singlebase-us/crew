@@ -34,8 +34,7 @@ import {
 } from "./shell/shells";
 import { afterPoll, NOTHING_SEEN, type Seen } from "./shell/gone";
 import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
-import { cwdFor } from "./shell/liveCwd";
-import { useLiveCwd } from "./shell/useLiveCwd";
+import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd } from "./shell/useLiveCwd";
 import { isMac } from "./shell/platform";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
@@ -57,6 +56,7 @@ import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
 import {
   type Content,
+  activeTerminals,
   contentKey,
   contents,
   focused,
@@ -189,11 +189,34 @@ export function App() {
   const current = focused(ws)?.leaf.content ?? null;
   // 标题栏的目录和新 shell 的起点目录用终端「此刻」的目录（看板 #275）：焦点换了立刻读，其余终端慢轮询，
   // 开新 shell 前再读一次。读不到就退回 `/api/instances` 里的启动目录（`cwdFor` 的兜底）。
+  // 轮询只问当前标签页里的终端：停放的标签页标题栏没人看，读了也是白起 `hc` 进程（V3 评审 R3）。
   const openTerminals = useMemo(
     () => contents(ws).flatMap((content) => (content.kind === "term" ? [content.address] : [])),
     [ws],
   );
-  const liveCwd = useLiveCwd(openTerminals, current !== null && current.kind === "term" ? current.address : null);
+  const visibleTerminals = useMemo(() => activeTerminals(ws), [ws]);
+  const liveCwd = useLiveCwd(
+    visibleTerminals,
+    openTerminals,
+    current !== null && current.kind === "term" ? current.address : null,
+  );
+  // 员工实例（agent）的终端从不装 shell integration，用户每发一条消息就回车一次，读回来的目录也不会变：
+  // 它们的标题栏靠 2 秒 / 10 秒的轮询就够，不在回车时读（V3 评审 R6）。
+  const agentTerminals = useMemo(
+    () =>
+      new Set(
+        (instances?.terminals ?? [])
+          .filter((terminal) => (terminal.agent ?? null) !== null || (terminal.staff ?? null) !== null)
+          .map((terminal) => terminal.address),
+      ),
+    [instances],
+  );
+  const lineSubmitted = useCallback(
+    (address: string) => {
+      if (submitReadWanted(agentTerminals.has(address))) liveCwd.submitted(address);
+    },
+    [agentTerminals, liveCwd.submitted],
+  );
   // 左栏的选中（`.sel`）：当前标签页是员工页时，就是它的员工。
   const selected = current?.kind === "staff" ? current.name : null;
   // `j` / `k` 移动的高亮（`.cursor`，O3）：只移高亮，Enter 才打开；点开一个员工时跟过去。
@@ -763,6 +786,11 @@ export function App() {
       ready: rebound,
       end: endFromPane,
       ended: sessionEnded,
+      // 目录（V3）：终端报的 OSC 当场换；回车 150 ms 后读一次；重连上了焦点格立刻读一次。
+      // 三个都是 `useLiveCwd` 里稳定的 `useCallback`，面板按它们订阅，不会每次渲染都重订。
+      cwdReported: liveCwd.reported,
+      lineSubmitted,
+      reattached: liveCwd.reattached,
     },
     settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
   };

@@ -33,6 +33,14 @@ export interface PaneDeps {
     end(address: string): void;
     /** 终端自己结束了（X1）：移除它的格子；`exitCode` 非零时弹提示。要是稳定的引用（面板按它订阅）。 */
     ended(address: string, exitCode: number | null): void;
+    /**
+     * 终端自己报了目录（OSC 633 / OSC 7，V3）：标题栏当场换，不用等 `/cwd`。要是稳定的引用（面板按它订阅）。
+     */
+    cwdReported(address: string, cwd: string): void;
+    /** 用户在这个终端里提交了一行（回车，V3）：去抖之后读一次 `/cwd`。要是稳定的引用。 */
+    lineSubmitted(address: string): void;
+    /** 接上了（含重连，V3）：attach 的重绘不重放 OSC，焦点那一格要重读一次 `/cwd`。要是稳定的引用。 */
+    reattached(address: string): void;
   };
   settings: Omit<SettingsPageProps, "section">;
 }

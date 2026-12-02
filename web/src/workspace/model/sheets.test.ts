@@ -32,6 +32,7 @@ import {
   placementOf,
   removedContents,
   contents,
+  activeTerminals,
   type Workspace,
 } from "./sheets.ts";
 import { leaves as paneLeaves } from "./tree.ts";
@@ -542,4 +543,17 @@ test("a pane cannot be dragged into a tab that already holds eight panes", () =>
   assert.equal(movePane(ws, leaf.id, packed.id, packed.focus, "right"), ws);
   assert.equal(movePaneToSheet(ws, leaf.id, packed.id), ws);
   assert.equal(tabStepTarget(ws, leaf.id, -1), null);
+});
+
+test("only the active sheet's terminals are visible for the directory poll", () => {
+  // 第一页：t1 | t2（分屏）；第二页：员工页。V3 只轮询看得见的格子（评审 R3）。
+  let ws = openTab(EMPTY_WORKSPACE, term("t1"));
+  const first = ws.active;
+  if (first === null) return;
+  ws = openAt(ws, term("t2"), "right");
+  assert.deepEqual(activeTerminals(ws), ["t1", "t2"]);
+  ws = openTab(ws, staff("alice"));
+  assert.deepEqual(activeTerminals(ws), [], "a staff sheet holds no terminals");
+  ws = activate(ws, first);
+  assert.deepEqual(activeTerminals(ws), ["t1", "t2"], "switching back shows the same terminals again");
 });
