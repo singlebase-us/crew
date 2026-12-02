@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useState } from "react";
 import type { Deferred } from "../api/client";
 import type { Instances, LintFinding, StaffSummary } from "../api/types";
 import { ContextMenu, type MenuRequest } from "../widgets/ContextMenu";
+import { type TermPlace } from "./focusRow";
 import { InstancesPane } from "./Instances";
 import { StaffList } from "./StaffList";
 import { useInstOrder, type StaffMove } from "./useRowOrder";
@@ -25,6 +26,8 @@ export interface AsideProps {
   selected: string | null;
   /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02）。 */
   focus: string | null;
+  /** 这个地址该圈哪一节的行（唯一一行；`j` / `k` 的高亮在时是 `null`）。 */
+  focusPlace: TermPlace | null;
   /** `j` / `k` 移动的高亮（`#staff .row.cursor`，O3）；还没按过时为 `null`。 */
   cursor: string | null;
   staff: StaffSummary[] | null;
@@ -65,6 +68,7 @@ export function Aside({
   staffTitles,
   selected,
   focus,
+  focusPlace,
   cursor,
   staff,
   visible,
@@ -94,6 +98,7 @@ export function Aside({
         staffNames={staffNames}
         staffTitles={staffTitles}
         focus={focus}
+        focusPlace={focusPlace}
         onTerminal={onTerminal}
         onSplit={onSplit}
         onOpenTab={onOpenTab}

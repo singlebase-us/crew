@@ -37,7 +37,7 @@ import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
 import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd } from "./shell/useLiveCwd";
 import { staffOfInstanceName } from "./naming.ts";
 import { useRootDirs } from "./shell/useRootDirs";
-import { focusRow } from "./shell/focusRow";
+import { focusRow, rowSelector, sidebarFocusAfterChange, sidebarRows } from "./shell/focusRow";
 import { isMac } from "./shell/platform";
 import { statusIconOf } from "./shell/instStatus";
 import { endingWith } from "./rowActions";
@@ -54,6 +54,8 @@ import { DeleteDialog } from "./pages/DeleteDialog";
 import { LintDialog } from "./pages/LintDialog";
 import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
+import { inputIntentNow, takeInputIntent } from "./keys/inputModality";
+import { useInputModality } from "./keys/useInputModality";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
 import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
@@ -233,12 +235,9 @@ export function App() {
   );
   // 左栏的选中（`.sel`）：当前标签页是员工页时，就是它的员工。
   const selected = current?.kind === "staff" ? current.name : null;
-  // 工作区聚焦的格子是终端时，左栏圈那个地址（用户 2026-12-02：圈要跟着 tab / 分屏的焦点走）。
-  const focusedRow = focusRow(current);
-  const focus = focusedRow?.kind === "term" ? focusedRow.address : null;
-  // `j` / `k` 移动的高亮（`.cursor`，O3）：只移高亮，Enter 才打开；点开一个员工时跟过去。
+  // `j` / `k` 移动的高亮（`.cursor`，O3）：只移高亮，Enter 才打开。它在时压过 `.sel`，
+  // 全局只亮一行（用户 2026-12-02「focus同一时间只能有一个」）。
   const [cursor, setCursor] = useState<string | null>(null);
-
   // 网页新开的 shell（`crew.shell=1`）：格的关闭语义、左栏「Shell」一组、标签页确认都看它。
   // 加上这次页面里刚开出来的地址：`/api/instances` 最多 3 秒后才把它们算进 `shells`，这段空窗里
   // 格子不能画成查看格（否则一关就把 shell 留在身后）。
@@ -247,6 +246,14 @@ export function App() {
     () => withOpenedShells(shellAddresses(instances), openedShells.map((entry) => entry.address)),
     [instances, openedShells],
   );
+  // 工作区聚焦的格子 → 左栏唯一那一行（用户 2026-12-02：圈要跟着 tab / 分屏的焦点走，且只圈一行）。
+  // 同一地址既是实例又是组头 / shell 时 `focusRow` 取实例行；`j` / `k` 的高亮在时不圈终端行。
+  const rows = useMemo(() => sidebarRows(instances, shells), [instances, shells]);
+  const focusedRow = focusRow(current, rows);
+  const focus = focusedRow?.kind === "term" ? focusedRow.address : null;
+  const focusPlace = cursor === null && focusedRow?.kind === "term" ? focusedRow.place : null;
+  // 那一行在 DOM 里的选择器（带 `place`，同一地址只命中被圈住的那一节）；没有对应的行是 `null`。
+  const focusedSelector = focusedRow === null ? null : rowSelector(focusedRow);
 
   useEffect(() => {
     if (openedShells.length === 0 || instances === null) return;
@@ -365,7 +372,8 @@ export function App() {
    */
   const select = (name: string) => {
     if (name === "") return;
-    setCursor(name);
+    // 打开内容就把 `j` / `k` 的高亮交还给「跟随焦点的那一行」：橙色小圈不留在员工行上。
+    setCursor(null);
     // 单击打开员工页先当预览（VS Code `enablePreview`，用户 2026-12-02）：编辑或双击标签才转常驻。
     workspace.open({ content: { kind: "staff", name }, where: "tab", preview: true });
   };
@@ -382,6 +390,8 @@ export function App() {
   // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
   const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true) => {
     if (address === "") return;
+    // 点了终端行：`j` / `k` 的高亮让给「跟随焦点的那一行」。
+    setCursor(null);
     // 网页 shell 一律常驻（规则④）：从「Shell」组点开也不进预览位，否则下一次单击会把它顶掉。
     const shell = shells.has(address);
     openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell);
@@ -677,6 +687,58 @@ export function App() {
     document.getElementById("search")?.focus();
   }, [asideOpen]);
 
+  // 焦点进入内容（用户 2026-12-02）：点左栏的行、切标签 / 切格子之后，橙色焦点圈不能留在左栏。
+  // 照 VS Code：打开的内容拿到焦点，左栏只保留选中样式。终端格交给 xterm 的输入框；整页（员工页、
+  // 设置、协作图）交给 `main`（`tabIndex={-1}`，不参与 Tab，只接程序化焦点）。
+  const focusContent = useCallback(() => {
+    const input = document.querySelector<HTMLElement>('.pane[data-focused="true"] .xterm-helper-textarea');
+    if (input !== null) {
+      input.focus();
+      return;
+    }
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, []);
+  const currentKey = current === null ? "" : contentKey(current);
+  // 这次换内容是「指针」还是「键盘」触发的（复审 2-2）：指针 → 焦点进内容；键盘 → 焦点留在
+  // 那一行上，否则送进 xterm 后 Tab 被当输入发给程序，只用键盘的人出不来（WCAG 2.1.2）。
+  // 指针由这个 hook 记，键盘由 `useKeyDispatch` 记（应用快捷键在它那里就被吞掉，见复审 2-4）。
+  useInputModality();
+  // 换内容（切标签、切格子、从地址栏进来）：`j` / `k` 的高亮交还给「跟随焦点的那一行」，全局只剩一行。
+  // 键盘焦点只在「按下那一刻在左栏行上」时才动（复审 2-1）：终端退出这类非用户操作换内容时，
+  // 正在搜索框 / 按钮上的焦点不能被搬走。
+  // 只看内容键变化：`focusedSelector` 会因为数据刷新（实例从组头变成实例行）而变，不能因此再搬一次焦点。
+  const lastContentKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastContentKey.current === currentKey) return;
+    lastContentKey.current = currentKey;
+    setCursor(null);
+    const intent = takeInputIntent();
+    const target = sidebarFocusAfterChange({
+      pointer: intent.pointer,
+      focusWasInRow: intent.inRow,
+      hasRow: focusedSelector !== null && document.querySelector(focusedSelector) !== null,
+    });
+    if (target === "content") {
+      focusContent();
+      return;
+    }
+    if (target === "row" && focusedSelector !== null) {
+      document.querySelector<HTMLElement>(focusedSelector)?.focus();
+    }
+  }, [currentKey, focusContent, focusedSelector]);
+  // 点进主区域（员工页的编辑器、终端格、面板标题栏）：`j` / `k` 的高亮让给「跟随焦点的那一行」，
+  // 否则 `.row.cursor` 的 inset 小圈（app.css 的 `--accent`）会留在员工行上，看着像第二个焦点。
+  // 焦点不用这里搬：行上的点击由 `onTerminal` / `onOpenProfile` 管，其余位置浏览器自己给焦点。
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".main-col") === null) return;
+      setCursor(null);
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
+
   // 左栏的「已打开」标记：工作区里已经有这个终端（§4.26「左栏」）。用内容键，`term:<地址>`。
   const openKeys = useMemo(() => new Set(contents(ws).map((content) => contentKey(content))), [ws]);
 
@@ -864,15 +926,25 @@ export function App() {
               staffTitles={staffTitles}
               selected={selected}
               focus={focus}
+              focusPlace={focusPlace}
               cursor={cursor}
               staff={staff.data}
               visible={visible}
               lint={lint.data ?? []}
-              onTerminal={(address) => openTerminal(address)}
+              onTerminal={(address) => {
+                openTerminal(address);
+                // 这一行已经开着、而且就是当前聚焦格时内容键不变，上面的 effect 不会跑：指针点击在这里
+                // 补一次焦点。键盘（Enter）不搬——焦点留在行上，Tab 还能走（复审 2-2）。
+                if (inputIntentNow().pointer) requestAnimationFrame(focusContent);
+              }}
               onSplit={(address, where) => openTerminal(address, where)}
               onOpenTab={(address) => openTerminal(address, "tab", false)}
               openKeys={openKeys}
-              onOpenProfile={select}
+              onOpenProfile={(name) => {
+                select(name);
+                // 已经是这个员工的标签页时内容键不变，也把焦点送进内容（只限指针）。
+                if (inputIntentNow().pointer) requestAnimationFrame(focusContent);
+              }}
               onEdit={editStaff}
               onDelete={setDeleteTarget}
               order={staffOrder}
@@ -923,7 +995,7 @@ export function App() {
               <FailureInline failure={staff.error} />
             </div>
           ) : null}
-          <main id="main">
+          <main id="main" tabIndex={-1}>
             <PaneDepsContext.Provider value={paneDeps}>
               <WorkspaceView
                 ws={ws}
