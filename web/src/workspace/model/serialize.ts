@@ -1,15 +1,16 @@
-// 工作区布局的 cookie（PLAN §4.26「布局持久化」）：v1 格式、读坏了回空工作区、超预算从最久没看的标签页
-// 起不存。纯函数；读写 `document.cookie` 在视图（`workspace/view/useWorkspace.ts`）里。
+// 工作区布局的 cookie（PLAN §4.26「布局持久化」）：v1 格式、读坏了回空工作区、只存最近用过的 12 个标签页
+// （交互模型 v2 S2：内存里不设上限）、超预算再从最久没看的标签页起不存。纯函数；读写 `document.cookie` 在视图（`workspace/view/useWorkspace.ts`）里。
 //
 // v1：
 //   {"v":1,"active":"s1","mru":["s1","s3"],"sheets":[{"id":"s1","f":"p2","n":<节点>}, …]}
 //   节点：拆分 {"d":"r"|"c","r":0.1–0.9,"a":<节点>,"b":<节点>}
 //         叶子 {"id","c":"t","addr","name"} | {"id","c":"flow"} | {"id","c":"staff","name"} | {"id","c":"settings"}
+//         （员工页每个员工一个，同一份 cookie 里可以有多个 staff 叶子；旧版 crew 读到多个时按它的旧内容键去重、留第一个）
 // `f` 是这个标签页聚焦的面板，`mru` 是最近用过的标签页（预算不够时按它从后往前丢）。设置跳到的那一节不存。
 // 以后改格式：加 `migrate` 的分支（v1 → v2），旧 cookie 照样读得出来。
 
 import type { Content, Sheet, Workspace } from "./sheets.ts";
-import { EMPTY_WORKSPACE, MAX_PANES, MAX_SHEETS } from "./sheets.ts";
+import { contentKey, EMPTY_WORKSPACE, MAX_PANES, STORED_SHEETS } from "./sheets.ts";
 import { clampRatio, keepLeaves, leaves, type PaneNode } from "./tree.ts";
 
 /** 序列化后超过这么多字节，就从最久没看的标签页起不存（内存里照常）。 */
@@ -51,12 +52,15 @@ function sheetJson(sheet: Sheet): Json {
 }
 
 /**
- * 序列化成 cookie 值（已经 `encodeURIComponent`）。超过 `COOKIE_BUDGET` 时按「最近用过」从最久没看的
- * 标签页起去掉，当前标签页总留着；当前标签页自己都放不下时返回空工作区的值。
+ * 序列化成 cookie 值（已经 `encodeURIComponent`）。只存「最近用过」的前 `STORED_SHEETS` 个标签页（当前标签页总在
+ * 里面）；超过 `COOKIE_BUDGET` 时再按「最近用过」从最久没看的标签页起去掉，当前标签页总留着；当前标签页自己都放不下
+ * 时返回空工作区的值。存下来的标签页保持标签栏里的顺序。
  */
 export function serialize(ws: Workspace): string {
   let kept = ws.recent.filter((id) => ws.sheets.some((sheet) => sheet.id === id));
   for (const sheet of ws.sheets) if (!kept.includes(sheet.id)) kept.push(sheet.id);
+  if (ws.active !== null && kept.includes(ws.active)) kept = [ws.active, ...kept.filter((id) => id !== ws.active)];
+  kept = kept.slice(0, STORED_SHEETS);
   for (;;) {
     const sheets = ws.sheets.filter((sheet) => kept.includes(sheet.id));
     const active = sheets.some((sheet) => sheet.id === ws.active) ? ws.active : (kept[0] ?? null);
@@ -114,7 +118,7 @@ export function migrate(raw: unknown): Workspace | null {
   const sheetIds = new Set<string>();
   const keys = new Set<string>();
   const sheets: Sheet[] = [];
-  for (const entry of raw["sheets"].slice(0, MAX_SHEETS)) {
+  for (const entry of raw["sheets"].slice(0, STORED_SHEETS)) {
     if (!isRecord(entry)) continue;
     const id = str(entry["id"]);
     const root = readNode(entry["n"], ids);
@@ -123,7 +127,8 @@ export function migrate(raw: unknown): Workspace | null {
     // 整页标签页（员工页 / 设置）只留那一格——拆分把它和终端混在一起是坏掉的布局，恢复时修回来；
     // 分屏页最多 8 格，和前面撞了内容键的格子（同一终端全工作区只开一次）不要。
     const panes = leaves(root);
-    const keysOf = (leaf: (typeof panes)[number]) => (leaf.content.kind === "term" ? `term:${leaf.content.address}` : leaf.content.kind);
+    // 内容键与模型同一个（员工页是 `staff:<名字>`：多个员工页都留得下，同一个员工只留第一个）。
+    const keysOf = (leaf: (typeof panes)[number]) => contentKey(leaf.content);
     const first = panes[0];
     const page = first !== undefined && (first.content.kind === "staff" || first.content.kind === "settings");
     const keep = new Set<string>();

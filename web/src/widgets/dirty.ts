@@ -13,8 +13,11 @@
 /** key → 给用户看的名字（调用点用 `t()` 取好再登记，例如「PROFILE.md」）与所属员工。 */
 const entries = new Map<string, { label: string; owner: string }>();
 
-/** 真正弹框的函数，由 `DiscardConfirmHost` 挂载时登记；返回 `true` = 放弃修改。 */
-export type DiscardAsker = (labels: string[]) => Promise<boolean>;
+/**
+ * 真正弹框的函数，由 `DiscardConfirmHost` 挂载时登记；返回 `true` = 放弃修改。`owner` 是问的是哪个员工的修改
+ * （对话框里写明是谁的），不按员工问时为 `null`。
+ */
+export type DiscardAsker = (labels: string[], owner: string | null) => Promise<boolean>;
 
 let asker: DiscardAsker | null = null;
 /** 正在等用户回答的那一问：确认框是模态的，同一时刻只问一次。 */
@@ -84,14 +87,19 @@ export function hasDirty(): boolean {
  * 放弃修改前问一句；没有脏文档返回 `true`（调用方不用自己判断）。
  * 返回 `false` 表示用户选择继续编辑，调用方必须中止这次切换。
  *
+ * `owner` 给了就只看这个员工的修改（交互模型 v2 起每个员工一个员工页：关干净的 bob 页不能问 alice 的修改，
+ * V1 评审 U1），对话框里写明是谁的；不给就看全部。
+ *
  * 已经有一问在等回答时，后来的这次直接当作「继续编辑」：前一问的答案只属于前一次切换。
  * 没有挂确认框（`DiscardConfirmHost` 没渲染）时同样不放行——宁可切不走，也不静默丢修改。
  */
-export function confirmDiscard(): Promise<boolean> {
-  const labels = dirtyLabels();
+export function confirmDiscard(owner?: string): Promise<boolean> {
+  const labels = [...entries.values()]
+    .filter((entry) => owner === undefined || entry.owner === owner)
+    .map((entry) => entry.label);
   if (labels.length === 0) return Promise.resolve(true);
   if (asker === null || asking !== null) return Promise.resolve(false);
-  const question = asker(labels).finally(() => {
+  const question = asker(labels, owner ?? null).finally(() => {
     asking = null;
   });
   asking = question;

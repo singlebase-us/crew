@@ -19,7 +19,7 @@ import {
   canTakePane,
   tabStepTarget,
   MAX_PANES,
-  MAX_SHEETS,
+  STORED_SHEETS,
   rebind,
   setSplitRatio,
   type Content,
@@ -31,7 +31,6 @@ import {
   open,
   placementOf,
   removedContents,
-  staffIn,
   contents,
   type Workspace,
 } from "./sheets.ts";
@@ -40,13 +39,13 @@ import type { PaneNode } from "./tree.ts";
 
 const term = (address: string, name: string | null = null): Content => ({ kind: "term", address, name });
 const staff = (name: string): Content => ({ kind: "staff", name });
-const replace = (ws: Workspace, content: Content) => open(ws, { content, where: "replace" });
+const openTab = (ws: Workspace, content: Content) => open(ws, { content, where: "tab" });
 
-test("content keys: one per terminal, one each for flow, staff and settings", () => {
+test("content keys: one per terminal and per staff member, one each for flow and settings", () => {
   assert.equal(contentKey(term("t12")), "term:t12");
   assert.equal(contentKey(term("t12", "alice-crew")), "term:t12");
   assert.equal(contentKey({ kind: "flow" }), "flow");
-  assert.equal(contentKey(staff("alice")), "staff");
+  assert.equal(contentKey(staff("alice")), "staff:alice");
   assert.equal(contentKey({ kind: "settings", section: "terminal" }), "settings");
   assert.equal(placementOf("term"), "pane");
   assert.equal(placementOf("flow"), "pane");
@@ -55,47 +54,62 @@ test("content keys: one per terminal, one each for flow, staff and settings", ()
 });
 
 test("opening into an empty workspace creates one sheet with one focused pane", () => {
-  const ws = replace(EMPTY_WORKSPACE, term("t1"));
+  const ws = openTab(EMPTY_WORKSPACE, term("t1"));
   assert.equal(ws.sheets.length, 1);
   assert.deepEqual(focused(ws)?.leaf.content, term("t1"));
   assert.equal(ws.active, ws.sheets[0]?.id);
   assert.deepEqual(ws.recent, [ws.active]);
 });
 
-test("a terminal replaces the focused pane of the split sheet and keeps the pane id", () => {
-  const first = replace(EMPTY_WORKSPACE, term("t1"));
+test("opening content that is open nowhere adds a tab and never replaces a pane", () => {
+  // 交互模型 v2 O1：点左栏的实例 / 协作图节点 / 地址栏 hash，没开着就新开一个只有它的标签页，已有的格子都不动。
+  const first = openTab(EMPTY_WORKSPACE, term("t1"));
   const id = focused(first)?.leaf.id;
-  const second = replace(first, term("t2", "bob-crew"));
-  assert.equal(second.sheets.length, 1);
-  assert.equal(focused(second)?.leaf.id, id);
+  const second = openTab(first, term("t2", "bob-crew"));
+  assert.equal(second.sheets.length, 2);
+  assert.notEqual(focused(second)?.leaf.id, id);
   assert.deepEqual(focused(second)?.leaf.content, term("t2", "bob-crew"));
-  assert.equal(locate(second, "term:t1"), null);
-  // 协作图也是分屏内容：同一个面板。
-  assert.equal(focused(replace(second, { kind: "flow" }))?.leaf.id, id);
+  assert.deepEqual(locate(second, "term:t1")?.leaf, { type: "leaf", id, content: term("t1") });
+  // 协作图同样新开，不换掉聚焦着的 t2。
+  const third = openTab(second, { kind: "flow" });
+  assert.equal(third.sheets.length, 3);
+  assert.deepEqual(contents(third), [term("t1"), term("t2", "bob-crew"), { kind: "flow" }]);
 });
 
+test("opening content open in a split focuses that pane on its tab", () => {
+  // t1 | t2 在第一个标签页里（聚焦 t2），当前在另一个标签页上；再点 t1：切回第一页并聚焦 t1，不新开、不搬。
+  let ws = openAt(openTab(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
+  const split = ws.active;
+  ws = openTab(ws, { kind: "flow" });
+  assert.notEqual(ws.active, split);
+  const back = openTab(ws, term("t1"));
+  assert.equal(back.active, split);
+  assert.deepEqual(focused(back)?.leaf.content, term("t1"));
+  assert.equal(back.sheets.length, ws.sheets.length);
+  assert.deepEqual(back.sheets.find((sheet) => sheet.id === split)?.root, ws.sheets.find((sheet) => sheet.id === split)?.root);
+});
+
+
 test("whole-page content gets its own sheet; opening it again switches to that sheet", () => {
-  const terms = replace(EMPTY_WORKSPACE, term("t1"));
-  const withStaff = replace(terms, staff("alice"));
+  const terms = openTab(EMPTY_WORKSPACE, term("t1"));
+  const withStaff = openTab(terms, staff("alice"));
   assert.equal(withStaff.sheets.length, 2);
   const page = withStaff.sheets.find((sheet) => sheet.id === withStaff.active);
   assert.ok(page !== undefined && isPageSheet(page));
   assert.deepEqual(locate(withStaff, "term:t1")?.leaf.content, term("t1"));
-  // 换员工：同一个员工标签页，内容换成新名字。
-  const bob = replace(withStaff, staff("bob"));
-  assert.equal(bob.sheets.length, 2);
-  assert.equal(bob.active, withStaff.active);
-  assert.deepEqual(focused(bob)?.leaf.content, staff("bob"));
+  // 再开同一个员工：切到那个标签页，不新建。
+  const again = openTab(openTab(withStaff, term("t1")), staff("alice"));
+  assert.equal(again.sheets.length, 2);
+  assert.equal(again.active, withStaff.active);
 });
 
-test("a terminal opened from a page sheet goes to the most recently used split sheet", () => {
-  const ws = replace(replace(replace(EMPTY_WORKSPACE, term("t1")), staff("alice")), { kind: "settings", section: null });
-  const splitId = locate(ws, "term:t1")?.sheet.id;
-  const next = replace(ws, term("t2"));
-  assert.equal(next.active, splitId);
-  assert.equal(next.sheets.length, 3);
+test("a terminal opened from a page sheet gets a tab of its own", () => {
+  // v1 会塞进「最近用过的分屏标签页」并换掉那里的聚焦格（落点看不见，架构师报告 §3 C2）；v2 一律新开（O1）。
+  const ws = openTab(openTab(openTab(EMPTY_WORKSPACE, term("t1")), staff("alice")), { kind: "settings", section: null });
+  const next = openTab(ws, term("t2"));
+  assert.equal(next.sheets.length, 4);
   assert.deepEqual(focused(next)?.leaf.content, term("t2"));
-  assert.deepEqual(next.recent[0], splitId);
+  assert.deepEqual(locate(next, "term:t1")?.leaf.content, term("t1"));
 });
 
 test("each sheet remembers its own focused pane", () => {
@@ -108,15 +122,16 @@ test("each sheet remembers its own focused pane", () => {
     b: { type: "leaf", id: "p3", content: term("t2") },
   };
   const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3" }], active: "s1", recent: ["s1"], seq: 4 };
-  const away = replace(ws, staff("alice"));
+  const away = openTab(ws, staff("alice"));
   assert.notEqual(away.active, "s1");
   // 回到终端：标签页 s1 的焦点还是 p3，打开的是 p3 里的 t2 本身。
-  const back = replace(away, term("t2"));
+  const back = openTab(away, term("t2"));
   assert.equal(back.active, "s1");
   assert.equal(focused(back)?.leaf.id, "p3");
-  // 开一个没开着的终端：换掉的是 s1 记住的聚焦面板 p3，不是第一格。
-  const other = replace(away, term("t9"));
-  assert.equal(focused(other)?.leaf.id, "p3");
+  // 开一个没开着的终端：新开标签页，s1 的两格和它记住的焦点都不动。
+  const other = openTab(away, term("t9"));
+  assert.notEqual(other.active, "s1");
+  assert.equal(other.sheets.find((sheet) => sheet.id === "s1")?.focus, "p3");
   assert.deepEqual(locate(other, "term:t1")?.leaf.id, "p2");
 });
 
@@ -131,7 +146,7 @@ test("closing a pane lets its sibling take over the sheet's focus; an empty shee
   const ws: Workspace = { sheets: [{ id: "s1", root, focus: "p3" }], active: "s1", recent: ["s1"], seq: 4 };
   const one = close(ws, "p3");
   assert.equal(focused(one)?.leaf.id, "p2");
-  const withStaff = replace(one, staff("alice"));
+  const withStaff = openTab(one, staff("alice"));
   const staffLeaf = focused(withStaff)?.leaf.id ?? "";
   const back = close(withStaff, staffLeaf);
   assert.equal(back.active, "s1");
@@ -141,46 +156,57 @@ test("closing a pane lets its sibling take over the sheet's focus; an empty shee
 });
 
 test("removedContents lists what left the model, which is what the workspace disposes", () => {
-  const a = replace(EMPTY_WORKSPACE, term("t1"));
-  const b = replace(a, term("t2"));
-  assert.deepEqual(removedContents(a, b), [term("t1")]);
+  const a = openTab(EMPTY_WORKSPACE, term("t1"));
+  const b = openTab(a, term("t2"));
+  // 打开不替换：t1 还在。
+  assert.deepEqual(removedContents(a, b), []);
+  assert.deepEqual(removedContents(b, close(b, locate(b, "term:t1")?.leaf.id ?? "")), [term("t1")]);
   assert.deepEqual(removedContents(b, b), []);
   // 内容键相同、名字补上了：不是「离开」，不结束。
-  assert.deepEqual(removedContents(b, replace(b, term("t2", "bob-crew"))), []);
-  const c = replace(b, staff("alice"));
+  assert.deepEqual(removedContents(b, openTab(b, term("t2", "bob-crew"))), []);
+  const c = openTab(b, staff("alice"));
   assert.deepEqual(removedContents(b, c), []);
   assert.deepEqual(removedContents(c, close(c, locate(c, "term:t2")?.leaf.id ?? "")), [term("t2")]);
 });
 
-test("the staff page is whichever staff content is in the workspace, not the address bar", () => {
-  assert.equal(staffIn(EMPTY_WORKSPACE), null);
-  const ws = replace(replace(EMPTY_WORKSPACE, staff("alice")), term("t1"));
-  // 焦点在终端上，员工页仍是 alice。
-  assert.deepEqual(focused(ws)?.leaf.content, term("t1"));
-  assert.deepEqual(staffIn(ws), staff("alice"));
+test("each staff member gets their own tab and reopening one jumps to it", () => {
+  // 交互模型 v2 O2：员工页每个员工一个（内容键 `staff:<名字>`）；v1 里点 bob 会把 alice 换掉（架构师报告 §3 C3）。
+  let ws = openTab(EMPTY_WORKSPACE, staff("alice"));
+  const alice = ws.active;
+  ws = openTab(ws, staff("bob"));
+  assert.equal(ws.sheets.length, 2);
+  assert.deepEqual(contents(ws), [staff("alice"), staff("bob")]);
+  ws = openTab(ws, term("t1"));
+  const back = openTab(ws, staff("alice"));
+  assert.equal(back.active, alice);
+  assert.equal(back.sheets.length, 3);
+  assert.deepEqual(locate(back, "staff:bob")?.leaf.content, staff("bob"));
+  // 员工页是整页内容：要求「向右打开」也照样是自己的标签页。
+  const right = open(back, { content: staff("carol"), where: "right" });
+  assert.equal(right.sheets.length, 4);
 });
 
 test("ending terminals closes the panes that show them and nothing else", () => {
-  const ws = replace(EMPTY_WORKSPACE, term("t1"));
+  const ws = openTab(EMPTY_WORKSPACE, term("t1"));
   assert.equal(closeTerminals(ws, ["t9"]), ws);
   assert.deepEqual(closeTerminals(ws, ["t9", "t1"]).sheets, []);
-  const flow = replace(EMPTY_WORKSPACE, { kind: "flow" });
+  const flow = openTab(EMPTY_WORKSPACE, { kind: "flow" });
   assert.equal(closeTerminals(flow, ["t1"]), flow);
 });
 
 test("a terminal's name is filled in but never dropped", () => {
-  const named = replace(replace(EMPTY_WORKSPACE, term("t1")), term("t1", "alice-crew"));
+  const named = openTab(openTab(EMPTY_WORKSPACE, term("t1")), term("t1", "alice-crew"));
   assert.deepEqual(focused(named)?.leaf.content, term("t1", "alice-crew"));
   // 实例退出后在岗列表里查不到，hash 换算出的 name 是 null：留着原来的。
-  assert.deepEqual(focused(replace(named, term("t1")))?.leaf.content, term("t1", "alice-crew"));
+  assert.deepEqual(focused(openTab(named, term("t1")))?.leaf.content, term("t1", "alice-crew"));
   // 换成别的终端时照新的来。
-  assert.deepEqual(focused(replace(named, term("t2")))?.leaf.content, term("t2"));
+  assert.deepEqual(focused(openTab(named, term("t2")))?.leaf.content, term("t2"));
 });
 
-const openAt = (ws: Workspace, content: Content, where: "replace" | "right" | "down") => open(ws, { content, where });
+const openAt = (ws: Workspace, content: Content, where: "tab" | "right" | "down") => open(ws, { content, where });
 
 test("opening to the right or below splits the focused pane and focuses the new one", () => {
-  const one = replace(EMPTY_WORKSPACE, term("t1"));
+  const one = openTab(EMPTY_WORKSPACE, term("t1"));
   const two = openAt(one, term("t2"), "right");
   assert.equal(two.sheets.length, 1);
   assert.deepEqual(focused(two)?.leaf.content, term("t2"));
@@ -194,18 +220,35 @@ test("opening to the right or below splits the focused pane and focuses the new 
   assert.deepEqual(again.sheets[0]?.root, three.sheets[0]?.root);
 });
 
-test("a full sheet of 8 panes replaces instead of splitting", () => {
-  let ws = replace(EMPTY_WORKSPACE, term("t0"));
+test("a full sheet of 8 panes opens a new tab instead of splitting or replacing", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t0"));
   for (let i = 1; i < MAX_PANES; i++) ws = openAt(ws, term(`t${i}`), i % 2 === 0 ? "right" : "down");
   const ninth = openAt(ws, term("t9"), "right");
-  const panes = ninth.sheets[0]?.root;
-  assert.ok(panes !== undefined);
-  assert.equal(contents(ninth).length, MAX_PANES);
+  assert.equal(ninth.sheets.length, 2);
+  assert.equal(contents(ninth).length, MAX_PANES + 1);
   assert.deepEqual(focused(ninth)?.leaf.content, term("t9"));
 });
 
+test("opening beside a pane jumps when the content is already open", () => {
+  // O6：右键「向右 / 向下打开」、拖到格子边上——已经开着就跳过去，不复制（两个 viewer 抢 hc 尺寸）、不搬。
+  let ws = openTab(EMPTY_WORKSPACE, term("t1"));
+  ws = openTab(ws, term("t2"));
+  const before = ws.sheets;
+  const jumped = openAt(ws, term("t1"), "right");
+  assert.equal(jumped.active, before[0]?.id);
+  assert.deepEqual(focused(jumped)?.leaf.content, term("t1"));
+  assert.deepEqual(jumped.sheets, before);
+  // 拖到某一格上（`at`）也一样。
+  const dragged = open(ws, { content: term("t1"), where: "down", at: locate(ws, "term:t2")?.leaf.id ?? "" });
+  assert.deepEqual(dragged.sheets, before);
+  // 没开着：照位置拆一格。
+  const split = openAt(ws, term("t3"), "down");
+  assert.equal(split.sheets.length, 2);
+  assert.equal(split.sheets[1]?.root.type, "split");
+});
+
 test("clicking a pane focuses it and makes its sheet current", () => {
-  const ws = openAt(replace(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
+  const ws = openAt(openTab(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
   const first = locate(ws, "term:t1")?.leaf.id ?? "";
   const clicked = focusPane(ws, first);
   assert.equal(focused(clicked)?.leaf.id, first);
@@ -214,7 +257,7 @@ test("clicking a pane focuses it and makes its sheet current", () => {
 });
 
 test("divider ratios are set through the model and clamped", () => {
-  const ws = openAt(replace(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
+  const ws = openAt(openTab(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
   const sheet = ws.sheets[0];
   assert.ok(sheet !== undefined);
   const wide = setSplitRatio(ws, sheet.id, [], 0.99);
@@ -226,20 +269,20 @@ test("divider ratios are set through the model and clamped", () => {
 });
 
 test("whole pages stay open once you leave them (WK3), and switching back keeps them", () => {
-  const ws = replace(replace(EMPTY_WORKSPACE, term("t1")), staff("alice"));
+  const ws = openTab(openTab(EMPTY_WORKSPACE, term("t1")), staff("alice"));
   assert.equal(ws.sheets.length, 2);
   // 切到终端标签页：员工标签页还在（WK3 起常驻，未保存检查只在换员工、关标签页两处问）。
-  const back = replace(ws, term("t1"));
+  const back = openTab(ws, term("t1"));
   assert.equal(back.sheets.length, 2);
-  assert.deepEqual(staffIn(back), staff("alice"));
+  assert.deepEqual(locate(back, "staff:alice")?.leaf.content, staff("alice"));
   assert.equal(back.active, ws.sheets[0]?.id);
   assert.deepEqual(removedContents(ws, back), []);
   // 切回员工标签页：还是同一个员工，不新建。
-  assert.deepEqual(locate(back, "staff")?.leaf.content, staff("alice"));
+  assert.equal(openTab(back, staff("alice")).sheets.length, 2);
 });
 
 test("opening in a new tab always adds a sheet, even with a split sheet to reuse", () => {
-  const ws = replace(EMPTY_WORKSPACE, term("t1"));
+  const ws = openTab(EMPTY_WORKSPACE, term("t1"));
   const two = open(ws, { content: term("t2"), where: "tab" });
   assert.equal(two.sheets.length, 2);
   assert.deepEqual(focused(two)?.leaf.content, term("t2"));
@@ -252,7 +295,7 @@ test("opening in a new tab always adds a sheet, even with a split sheet to reuse
 });
 
 test("clicking a tab activates it and Ctrl+Tab walks the tab order and wraps", () => {
-  let ws = replace(EMPTY_WORKSPACE, term("t1"));
+  let ws = openTab(EMPTY_WORKSPACE, term("t1"));
   ws = open(ws, { content: term("t2"), where: "tab" });
   ws = open(ws, { content: { kind: "flow" }, where: "tab" });
   assert.equal(ws.sheets.length, 3);
@@ -274,7 +317,7 @@ test("clicking a tab activates it and Ctrl+Tab walks the tab order and wraps", (
 });
 
 test("closing a tab removes its panes and remembers which content is on its tab label", () => {
-  const ws = open(replace(EMPTY_WORKSPACE, term("t1")), { content: { kind: "flow" }, where: "tab" });
+  const ws = open(openTab(EMPTY_WORKSPACE, term("t1")), { content: { kind: "flow" }, where: "tab" });
   const first = ws.sheets[0]?.id ?? "";
   const closed = closeSheet(ws, first);
   assert.equal(closed.sheets.length, 1);
@@ -282,11 +325,11 @@ test("closing a tab removes its panes and remembers which content is on its tab 
   assert.deepEqual(removedContents(ws, closed), [term("t1")]);
   const second = ws.sheets[1];
   assert.ok(second !== undefined);
-  assert.deepEqual(sheetContent(second), { kind: "flow" });
+  assert.deepEqual(sheetContent(second), { content: { kind: "flow" }, others: 0 });
 });
 
 test("restoring rebinds terminals by name and reports the ones that are gone", () => {
-  let ws = replace(EMPTY_WORKSPACE, term("t1", "alice-crew"));
+  let ws = openTab(EMPTY_WORKSPACE, term("t1", "alice-crew"));
   ws = openAt(ws, term("t2", "bob-crew"), "right");
   ws = openAt(ws, term("t3", null), "down");
   const { ws: next, gone } = rebind(ws, [
@@ -301,21 +344,20 @@ test("restoring rebinds terminals by name and reports the ones that are gone", (
   assert.equal(contents(dup.ws).filter((c) => c.kind === "term" && c.address === "t9").length, 1);
 });
 
-test("at most 12 sheets: a new one closes the least recently used", () => {
+test("a thirteenth tab closes nothing", () => {
+  // 交互模型 v2 S2：内存里不设上限（v1 满 12 个就静默关掉最久没看的）；cookie 只存最近用过的 12 个（serialize.ts）。
   let ws = EMPTY_WORKSPACE;
-  // 用设置 / 员工以外的方式造满：每个分屏标签页都是新开的（手工造 12 个标签页）。
-  for (let i = 0; i < MAX_SHEETS; i++) {
-    ws = { ...ws, sheets: [...ws.sheets, { id: `s${100 + i}`, root: { type: "leaf", id: `p${200 + i}`, content: term(`t${i}`) }, focus: `p${200 + i}` }], recent: [`s${100 + i}`, ...ws.recent], active: `s${100 + i}`, seq: 400 };
-  }
-  const next = replace(ws, staff("alice"));
-  assert.equal(next.sheets.length, MAX_SHEETS);
-  assert.equal(locate(next, "term:t0"), null);
-  assert.deepEqual(removedContents(ws, next), [term("t0")]);
+  for (let i = 0; i <= STORED_SHEETS; i++) ws = openTab(ws, term(`t${i}`));
+  assert.equal(ws.sheets.length, STORED_SHEETS + 1);
+  const more = openTab(ws, staff("alice"));
+  assert.equal(more.sheets.length, STORED_SHEETS + 2);
+  assert.deepEqual(removedContents(ws, more), []);
+  assert.deepEqual(locate(more, "term:t0")?.leaf.content, term("t0"));
 });
 
 test("a page-opened shell is matched by address only, never rebound by name", () => {
   // hc 重启后新开的 shell 又叫 shell-1：恢复出来的那一格不能接到它上面（关闭即结束，会把它结束掉）。
-  let ws = replace(EMPTY_WORKSPACE, term("t5", "shell-1"));
+  let ws = openTab(EMPTY_WORKSPACE, term("t5", "shell-1"));
   ws = openAt(ws, term("t6", "shell-2"), "right");
   const { ws: next, gone } = rebind(ws, [
     { address: "t40", name: "shell-1", shell: true },
@@ -329,7 +371,7 @@ test("a page-opened shell is matched by address only, never rebound by name", ()
 });
 
 test("cycleTarget has nowhere to go with a single tab, and names the neighbour otherwise", () => {
-  const one = open(EMPTY_WORKSPACE, { content: { kind: "flow" }, where: "replace" });
+  const one = open(EMPTY_WORKSPACE, { content: { kind: "flow" }, where: "tab" });
   // 一个标签页时没有下一个：按键照样要吞（`keys/bindings.test.ts` 的 `swallowsCapture`），模型不该乱跳。
   assert.equal(cycleTarget(one, 1), null);
   assert.equal(cycle(one, 1), one);
@@ -344,9 +386,9 @@ test("cycleTarget has nowhere to go with a single tab, and names the neighbour o
 });
 
 test("dragging a tab to another slot reorders the sheet list, and an out-of-range slot clamps", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "flow" }, where: "replace" });
-  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "replace" });
-  ws = open(ws, { content: { kind: "settings", section: null }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "flow" }, where: "tab" });
+  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "tab" });
+  ws = open(ws, { content: { kind: "settings", section: null }, where: "tab" });
   const ids = ws.sheets.map((sheet) => sheet.id);
   assert.equal(ids.length, 3);
   const [first, second, third] = ids;
@@ -358,7 +400,7 @@ test("dragging a tab to another slot reorders the sheet list, and an out-of-rang
 });
 
 test("dragging a pane onto another pane's edge moves the content and leaves the pane ids unique", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "right" });
   ws = open(ws, { content: { kind: "term", address: "t3", name: "three" }, where: "tab" });
   const target = ws.sheets[0];
@@ -385,7 +427,7 @@ test("dragging a pane onto another pane's edge moves the content and leaves the 
 });
 
 test("dragging a pane inside its own sheet reorders the tree without changing ids", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "right" });
   const sheet = ws.sheets[0];
   assert.equal(sheet !== undefined, true);
@@ -402,7 +444,7 @@ test("dragging a pane inside its own sheet reorders the tree without changing id
 });
 
 test("keyboard equivalents swap a pane with its neighbour and move it into the next tab", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "right" });
   const sheet = ws.sheets[0];
   assert.equal(sheet !== undefined, true);
@@ -428,10 +470,10 @@ test("keyboard equivalents swap a pane with its neighbour and move it into the n
 });
 
 test("moving to the previous or next tab skips whole-page tabs and tabs that are already full", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   const first = ws.sheets[0];
   if (first === undefined) return;
-  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "replace" });
+  ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "tab" });
   const page = ws.sheets[1];
   ws = open(ws, { content: { kind: "flow" }, where: "tab" });
   const last = ws.sheets[2];
@@ -454,7 +496,7 @@ test("moving to the previous or next tab skips whole-page tabs and tabs that are
 });
 
 test("a pane dropped on or above/below its neighbour swaps too, so the keyboard can do every drag", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   ws = open(ws, { content: { kind: "term", address: "t2", name: "two" }, where: "down" });
   const sheet = ws.sheets[0];
   if (sheet === undefined) return;
@@ -469,7 +511,7 @@ test("a pane dropped on or above/below its neighbour swaps too, so the keyboard 
 });
 
 test("a pane cannot be dragged onto a whole-page tab, and the workspace comes back untouched", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   ws = open(ws, { content: { kind: "staff", name: "alice" }, where: "tab" });
   const [source, page] = ws.sheets;
   if (source === undefined || page === undefined) return;
@@ -483,7 +525,7 @@ test("a pane cannot be dragged onto a whole-page tab, and the workspace comes ba
 });
 
 test("a pane cannot be dragged into a tab that already holds eight panes", () => {
-  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "replace" });
+  let ws = open(EMPTY_WORKSPACE, { content: { kind: "term", address: "t1", name: "one" }, where: "tab" });
   let n = 1;
   for (let pane = 1; pane < MAX_PANES; pane++) {
     ws = open(ws, { content: { kind: "term", address: `t${++n}`, name: `s${n}` }, where: "right" });

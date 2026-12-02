@@ -2,8 +2,6 @@
 // 交给 `panes/` 注册的内容。工作区（`workspace/`）只传 `PaneEnv`，不认识这些。
 
 import { createContext, useContext } from "react";
-import type { Deferred } from "../api/client";
-import type { StaffDetail } from "../api/types";
 import type { FlowPageProps } from "../pages/FlowPage";
 import type { SettingsPageProps } from "../pages/SettingsPage";
 import type { StaffPageProps } from "../pages/StaffPage";
@@ -12,11 +10,10 @@ import type { PaneTitle } from "../workspace/registry";
 
 export interface PaneDeps {
   /**
-   * 员工页要的东西。是哪个员工由内容 `{kind: "staff", name}` 决定（架构评审 W3），这里只给「按名字取」的
-   * 能力，不给按路由算好的一整份 props：员工页在后台常驻时，地址栏换了也不会把它的数据换掉。
+   * 员工页要的东西。是哪个员工由内容 `{kind: "staff", name}` 决定（架构评审 W3）；详情和小标签每一页自己持有
+   * （交互模型 v2 O2），这里只给各页共用的数据与动作。
    */
-  staff: Omit<StaffPageProps, "detail" | "error" | "loading" | "onDelete"> & {
-    detailOf(name: string): { detail: StaffDetail | null; error: Deferred | null; loading: boolean };
+  staff: Omit<StaffPageProps, "name" | "visible" | "onDelete"> & {
     /** 「删除…」：打开这个员工的删除确认弹层。 */
     onDelete(name: string): void;
   };

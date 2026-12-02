@@ -18,6 +18,8 @@ export interface AsideProps {
   staffNames: string[];
   staffTitles: ReadonlyMap<string, string>;
   selected: string | null;
+  /** `j` / `k` 移动的高亮（`#staff .row.cursor`，O3）；还没按过时为 `null`。 */
+  cursor: string | null;
   staff: StaffSummary[] | null;
   visible: StaffSummary[];
   lint: LintFinding[];
@@ -54,6 +56,7 @@ export function Aside({
   staffNames,
   staffTitles,
   selected,
+  cursor,
   staff,
   visible,
   lint,
@@ -96,6 +99,7 @@ export function Aside({
         staff={staff}
         visible={visible}
         selected={selected}
+        cursor={cursor}
         lint={lint}
         onSelect={onOpenProfile}
         onEdit={onEdit}

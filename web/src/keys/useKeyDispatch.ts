@@ -43,6 +43,7 @@ function targetKind(target: EventTarget | null, searchId: string): KeyContext["t
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
     return target.id === searchId ? "search" : "field";
   }
+  if (target.closest("button, a[href], [role='button'], [role='tab'], [role='menuitem'], summary") !== null) return "control";
   return "other";
 }
 
@@ -57,6 +58,7 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       mac,
       dialogOpen: document.querySelector("dialog[open]") !== null,
       target: targetKind(event.target, latest.current.searchId),
+      inStaffList: event.target instanceof Element && event.target.closest("#staff") !== null,
       zoomActive: latest.current.zoomActive,
       paneActive: latest.current.paneActive,
     });

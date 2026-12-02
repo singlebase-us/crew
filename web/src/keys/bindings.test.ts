@@ -54,6 +54,7 @@ const ctx = (over: Partial<KeyContext> = {}): KeyContext => ({
   mac: false,
   dialogOpen: false,
   target: "other",
+  inStaffList: false,
   zoomActive: true,
   paneActive: true,
   ...over,
@@ -101,7 +102,8 @@ test("Esc and Enter in the search box, and Esc for the current content", () => {
     { kind: "search-escape" },
   ]);
   assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ target: "search" })), [{ kind: "search-enter" }]);
-  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx()), []);
+  // 搜索框之外的 Enter 是「打开高亮着的员工」（O3），控件上的 Enter 归控件自己。
+  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ target: "control" })), []);
   assert.deepEqual(bubbleCommands(key({ key: "Escape" }), ctx({ dialogOpen: true })), [{ kind: "escape" }]);
   assert.deepEqual(bubbleCommands(key({ key: "Escape", defaultPrevented: true }), ctx()), []);
 });
@@ -200,4 +202,26 @@ test("一条捕获阶段的命令照样吞掉，就算执行方说自己没处�
   // 不是应用占用的键（`captureCommand` 返回 null）不拦：Ctrl+T、裸 Tab 照常发给程序。
   assert.equal(captureAction(null, ignored), false);
   assert.equal(ran.length, 2);
+});
+
+test("j and k move the highlight and Enter opens it", () => {
+  // 交互模型 v2 O3：j / k 只移高亮，Enter 才打开（v1 的 j / k 每按一下就换员工页）。
+  assert.deepEqual(bubbleCommands(key({ key: "j" }), ctx()), [{ kind: "staff-step", step: 1 }]);
+  assert.deepEqual(bubbleCommands(key({ key: "k" }), ctx({ target: "control" })), [{ kind: "staff-step", step: -1 }]);
+  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true })), [{ kind: "staff-open" }]);
+  // 按钮、链接上的 Enter 是点它自己；输入框、编辑器、终端、弹层里都不算。
+  for (const target of ["control", "field", "editable"] as const) {
+    assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ target })), [], target);
+  }
+  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ dialogOpen: true })), []);
+  assert.deepEqual(bubbleCommands(key({ key: "Enter", ctrlKey: true }), ctx()), []);
+  assert.equal(prevents({ kind: "staff-open" }), true);
+});
+
+test("Enter opens a staff member only from the staff list, not from blank space elsewhere", () => {
+  // V1 评审 U2：在协作图空白处点一下（焦点落到 BODY）再按 Enter，不能打开一个很久以前高亮过的员工。
+  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: false })), []);
+  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true })), [{ kind: "staff-open" }]);
+  // 左栏里的按钮（折叠箭头之类）上的 Enter 归按钮自己。
+  assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true, target: "control" })), []);
 });

@@ -22,7 +22,10 @@ const DRAG_GROUP = "staff";
 export interface StaffListProps {
   staff: StaffSummary[] | null;
   visible: StaffSummary[];
+  /** 当前标签页是员工页时，那个员工（`.sel`）。 */
   selected: string | null;
+  /** `j` / `k` 移动的高亮（`.cursor`，交互模型 v2 O3：只移高亮，Enter 才打开）。 */
+  cursor: string | null;
   /** 每个员工自己的 lint 问题（用于行尾的 ▲）。 */
   lint: LintFinding[];
   onSelect: (name: string) => void;
@@ -45,6 +48,7 @@ export function StaffList({
   staff,
   visible,
   selected,
+  cursor,
   lint,
   onSelect,
   onEdit,
@@ -95,6 +99,7 @@ export function StaffList({
         className={
           "row staff" +
           (entry.name === selected ? " sel" : "") +
+          (entry.name === cursor ? " cursor" : "") +
           (drag.dragging === entry.name ? " dragging" : "") +
           (drag.drop === null || drag.drop.key !== entry.name
             ? ""

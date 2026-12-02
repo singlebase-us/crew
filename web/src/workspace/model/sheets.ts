@@ -1,7 +1,7 @@
 // 工作区：标签页、聚焦、内容键唯一、「打开」意图 → 新状态（PLAN §4.26）。纯数据 + 纯函数。
 //
-// 两类标签页：分屏标签页（一棵分屏树，叶子里放终端或协作图）与整页标签页（员工页、设置，各最多一个，
-// 根就是那一个叶子）。哪一类由根里的内容决定（`placementOf`），不另存一个字段，免得两处说法不一致。
+// 两类标签页：分屏标签页（一棵分屏树，叶子里放终端或协作图）与整页标签页（员工页每个员工一个、设置一个，
+// 根就是那一个叶子）。打开不替换（§4.26 交互模型 v2 O1–O6）：开着就跳过去，没开就新开标签页或按位置拆一格。哪一类由根里的内容决定（`placementOf`），不另存一个字段，免得两处说法不一致。
 // 每个标签页记住自己聚焦的面板：切回来时回到上次聚焦的那个。
 //
 // 页面（`pages/`、`flow/`、`shell/`）可以 import 这里的意图类型，把「要打开什么」交给工作区；它们不
@@ -23,8 +23,10 @@ import {
   type SplitPath,
 } from "./tree.ts";
 
-/** 上限（§4.26「布局持久化」）：标签页 12 个、每个分屏标签页 8 格。 */
-export const MAX_SHEETS = 12;
+/**
+ * 标签页在内存里不设上限（交互模型 v2 S2）；cookie 只存最近用过的这么多个（`serialize.ts`）。每个分屏标签页最多 8 格。
+ */
+export const STORED_SHEETS = 12;
 export const MAX_PANES = 8;
 
 /** 面板或整页里放的内容。 */
@@ -37,12 +39,14 @@ export type Content =
 
 export type ContentKind = Content["kind"];
 
-/** 内容键：整个工作区里每个键最多一处（同一个终端只开一次，员工页、设置、协作图各一个）。 */
+/** 内容键：整个工作区里每个键最多一处（同一个终端只开一次，每个员工一个员工页，设置、协作图各一个）。 */
 export function contentKey(content: Content): string {
-  return content.kind === "term" ? `term:${content.address}` : content.kind;
+  if (content.kind === "term") return `term:${content.address}`;
+  if (content.kind === "staff") return `staff:${content.name}`;
+  return content.kind;
 }
 
-/** `pane`：进分屏树；`sheet`：整页单例（员工页、设置），不分屏。 */
+/** `pane`：进分屏树；`sheet`：整页（员工页、设置），不分屏。 */
 export function placementOf(kind: ContentKind): "pane" | "sheet" {
   return kind === "staff" || kind === "settings" ? "sheet" : "pane";
 }
@@ -70,14 +74,14 @@ export const EMPTY_WORKSPACE: Workspace = { sheets: [], active: null, recent: []
 export interface OpenIntent {
   content: Content;
   /**
-   * 已开着就切过去（内容键全工作区唯一）；没开着时按内容分流：整页内容去自己的标签页（没有就新建）；分屏内容
-   * 去「当前或最近用过的分屏标签页」——`replace` 换掉它的聚焦面板，`left` / `right` / `up` / `down` 把那一格
-   * 一分为二、新内容在那一侧（这一页已经满 8 格时退回 `replace`）；一个分屏标签页都没有就新建。
-   * `tab` 不管有没有分屏标签页，都新开一个（WK3 的左栏右键「新标签页打开」）。
+   * 已开着就切到它所在的标签页并聚焦那一格（内容键全工作区唯一，O1；位置参数不起作用，不复制、不搬，O6）。
+   * 没开着：`tab` 新开一个只有它的标签页；`left` / `right` / `up` / `down` 把「当前或最近用过的分屏标签页」的
+   * 聚焦格一分为二、新内容在那一侧——没有分屏标签页、那一页已满 8 格、或内容是整页的（员工页、设置）时也新开
+   * 标签页。永远不替换已有的格子（取代 v1 的 `replace`）。
    *
    * `at` 是叶子 id（WK5 把左栏的行拖到某一格上）：拆那一格、用它所在的标签页；它不在树上时才按上面的规则找。
    */
-  where: "replace" | "left" | "right" | "up" | "down" | "tab";
+  where: "left" | "right" | "up" | "down" | "tab";
   at?: string;
 }
 
@@ -122,12 +126,6 @@ export function removedContents(before: Workspace, after: Workspace): Content[] 
   return contents(before).filter((content) => !kept.has(contentKey(content)));
 }
 
-/** 员工页的内容（全工作区最多一个）：员工页「是哪个员工」以它为准，不看地址栏。 */
-export function staffIn(ws: Workspace): Extract<Content, { kind: "staff" }> | null {
-  const at = locate(ws, "staff");
-  return at !== null && at.leaf.content.kind === "staff" ? at.leaf.content : null;
-}
-
 /** 把一个标签页挪到「最近用过」的最前面。 */
 function touch(recent: readonly string[], id: string): string[] {
   return [id, ...recent.filter((entry) => entry !== id)];
@@ -157,13 +155,11 @@ function show(ws: Workspace, at: Located, content: Content): Workspace {
   };
 }
 
+/** 新开一个只有这一格的标签页。不设上限，也不关别的标签页（S2，取代「满 12 个关最久没看的」）。 */
 function newSheet(ws: Workspace, content: Content): Workspace {
-  // 满 12 个：先关掉最久没看的那个（它里面的内容随之由工作区结束）。
-  const full = ws.sheets.length >= MAX_SHEETS ? ws.recent[ws.recent.length - 1] : undefined;
-  const base = full === undefined ? ws : closeSheet(ws, full);
-  const leaf: Leaf<Content> = { type: "leaf", id: `p${base.seq + 1}`, content };
-  const sheet: Sheet = { id: `s${base.seq}`, root: leaf, focus: leaf.id };
-  return { sheets: [...base.sheets, sheet], active: sheet.id, recent: touch(base.recent, sheet.id), seq: base.seq + 2 };
+  const leaf: Leaf<Content> = { type: "leaf", id: `p${ws.seq + 1}`, content };
+  const sheet: Sheet = { id: `s${ws.seq}`, root: leaf, focus: leaf.id };
+  return { sheets: [...ws.sheets, sheet], active: sheet.id, recent: touch(ws.recent, sheet.id), seq: ws.seq + 2 };
 }
 
 export function closeSheet(ws: Workspace, sheetId: string): Workspace {
@@ -189,8 +185,7 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
       .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
   if (target === undefined) return newSheet(ws, content);
   const leaf = (at === undefined ? null : findLeaf(target.root, at)) ?? findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
-  if (leaf === undefined) return newSheet(ws, content);
-  if (intent.where === "replace" || leaves(target.root).length >= MAX_PANES) return show(ws, { sheet: target, leaf }, content);
+  if (leaf === undefined || leaves(target.root).length >= MAX_PANES) return newSheet(ws, content);
   const added: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
   const root = placeBeside(target.root, leaf.id, intent.where, added);
   return {
@@ -247,12 +242,13 @@ export function cycle(ws: Workspace, step: 1 | -1): Workspace {
 }
 
 /**
- * 标签页上显示哪个内容：分屏标签页看它聚焦的面板，整页标签页就是那个叶子。标签栏用它决定名字
- * （名字怎么取由调用方给，视图层不认员工和终端）。
+ * 标签页叫什么（S1）：左上第一格的内容（分屏树里先序的第一个叶子；整页标签页就是那一个叶子），以及这一页
+ * 另外还有几格。名字不跟着聚焦变：点一下别的格子，标签不改名。名字怎么取由调用方给，视图层不认员工和终端。
  */
-export function sheetContent(sheet: Sheet): Content | null {
-  const leaf = findLeaf(sheet.root, sheet.focus) ?? leaves(sheet.root)[0];
-  return leaf === undefined ? null : leaf.content;
+export function sheetContent(sheet: Sheet): { content: Content; others: number } | null {
+  const all = leaves(sheet.root);
+  const first = all[0];
+  return first === undefined ? null : { content: first.content, others: all.length - 1 };
 }
 
 /** 在线的终端（`/api/instances` 里的实例、组头上级、网页新开的 shell）：恢复布局时按它接回。 */

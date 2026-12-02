@@ -30,7 +30,14 @@ test("TermPane only mounts and unmounts; its handle cannot end the session", () 
 test("the staff page takes its name from the content, not from the address bar", () => {
   const staff = read("./staff.tsx");
   assert.match(staff, /render[\s\S]{0,60}content\.name/u, "the staff page must be rendered with the content's name");
-  assert.match(staff, /detailOf\(/u, "the staff page must ask for the detail by name");
+  // 每个员工页自己按名字取详情（交互模型 v2 O2），App 不再只拉一个。
+  assert.match(read("../pages/StaffPage.tsx"), /api\.staff\.get\(name, signal\)/u, "the staff page must load the detail by its own name");
   // App 不再把按路由算好的详情整份塞给员工页。
   assert.doesNotMatch(read("./deps.ts"), /^\s*staff: StaffPageProps;/mu);
+});
+
+test("closing a staff page or deleting a staff member asks only about that member's unsaved changes", () => {
+  // V1 评审 U1：每个员工一个员工页后，未保存检查要按员工问（`confirmDiscard(owner)`），不能问全局。
+  assert.match(read("./staff.tsx"), /canClose: \(content\) => confirmDiscard\(content\.name\)/u);
+  assert.match(read("../pages/DeleteDialog.tsx"), /confirmDiscard\(name\)/u);
 });

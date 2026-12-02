@@ -13,10 +13,14 @@ export function DiscardConfirmHost() {
   const [element, confirm] = useConfirm();
 
   useEffect(() => {
-    setDiscardAsker((labels) =>
+    setDiscardAsker((labels, owner) =>
       confirm({
         title: t("Unsaved changes"),
-        message: t("Unsaved changes in {labels}. Discard them?", { labels: labels.join(t(", ")) }),
+        // 按员工问时写明是谁的（每个员工一个员工页，V1 评审 U1）。
+        message:
+          owner === null
+            ? t("Unsaved changes in {labels}. Discard them?", { labels: labels.join(t(", ")) })
+            : t("Unsaved changes in {labels} of {owner}. Discard them?", { labels: labels.join(t(", ")), owner }),
         okLabel: t("Discard my changes"),
         cancelLabel: t("Cancel (keep editing)"),
         danger: true,

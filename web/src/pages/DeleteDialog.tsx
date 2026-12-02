@@ -31,8 +31,8 @@ export function DeleteDialog({ name, onClose, onDeleted }: DeleteDialogProps) {
 
   const submit = async () => {
     if (confirm.trim() !== name) return;
-    // 有未保存的编辑时先问：删除会把这些改动一起丢掉。
-    if (!(await confirmDiscard())) return;
+    // 这个员工有未保存的编辑时先问：删除会把这些改动一起丢掉（别的员工的修改不相干，V1 评审 U1）。
+    if (!(await confirmDiscard(name))) return;
     setError(null);
     setPending(true);
     try {

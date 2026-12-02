@@ -36,6 +36,23 @@ test("dirty: asks with every label and returns the answer", async () => {
   assert.equal(await confirmDiscard(), false);
 });
 
+test("asking about one staff member ignores the others' changes and says whose they are", async () => {
+  // V1 评审 U1：每个员工一个员工页后，关干净的 bob 页不能被 alice 的修改拦住；问的时候说清是谁的。
+  markDirty("a", "PROFILE.md", "alice");
+  const asked: [string[], string | null][] = [];
+  setDiscardAsker(async (labels, owner) => {
+    asked.push([labels, owner]);
+    return false;
+  });
+  assert.equal(await confirmDiscard("bob"), true);
+  assert.deepEqual(asked, []);
+  assert.equal(await confirmDiscard("alice"), false);
+  assert.deepEqual(asked, [[["PROFILE.md"], "alice"]]);
+  // 不按员工问（没有指定 owner）时照旧看全部。
+  assert.equal(await confirmDiscard(), false);
+  assert.deepEqual(asked[1], [["PROFILE.md"], null]);
+});
+
 test("dirty with no dialog host mounted: keeps the edits", async () => {
   markDirty("a", "PROFILE.md", "alice");
   assert.equal(await confirmDiscard(), false);
