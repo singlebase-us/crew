@@ -32,6 +32,13 @@ pub(super) struct ConfirmBody {
     pub(super) confirm: String,
 }
 
+/// `POST /api/staff/<old>/rename`：新员工名（PLAN §4.28）。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RenameBody {
+    pub(super) name: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UndoBody {

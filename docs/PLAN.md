@@ -1020,7 +1020,7 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 - **库**（`manage::delete(home, staff, confirm)`，外壳只解析参数和序列化）。顺序：
   1. `confirm` 不等于员工名 → `invalid`（exit 1 / 400），什么都不碰。
   2. `staff/<name>` 本身是符号链接（Windows 上含 junction，按 `symlink_metadata` 判断）→ `refused`，hint 让手工处理链接和它的目标。在加锁之前判断：员工锁会把 `.lock` 建进链接目标，而改名和删除只动链接本身，会报「已删除」但数据还在。
-  2a. 持 `<CREW_HOME>/cache/delete.lock`（`FileLock`，所有删除串行）→ 持该员工的 `StaffLock`（员工不存在时 `not_found`，exit 1 / 404）。全局锁是为了第 5 步：两个进程同时删最后两个 commander 时，只按员工锁各自都会看到「还有另一个」。
+  2a. 持 `<CREW_HOME>/cache/staff-set.lock`（`FileLock`，删除、改名、招聘串行；2026-12-02 前是只给删除用的 `delete.lock`，§4.28）→ 持该员工的 `StaffLock`（员工不存在时 `not_found`，exit 1 / 404）。全局锁是为了第 5 步：两个进程同时删最后两个 commander 时，只按员工锁各自都会看到「还有另一个」。
   3. `hc ls --json --label crew.staff=<name>` 有在岗实例 → `refused`（exit 1 / 409，hint 让先下岗）；hc 失败 → 原样报 `External`（exit 3 / 502）。其他机器上的终端不算（同 `hc::list_staff_instances`）。
   4. 其他员工的 `reviews_to` 指向它 → `refused`。
   4a. 第 4、5 步的员工身份一律按**目录名**（`Profile::load_all` 返回路径的上级目录名），不按 profile 里的 `name`：两者不符时 lint 会报错，但删除不能因此绕过「至少留一个 commander」。
@@ -1529,6 +1529,45 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
   - `arch_tests::crew_env_literals_are_listed`、`hc::tests::shell_argv_is_exact` 的期望值不变；
   - 真实 hc 复现（隔离 core 加 SIGSTOP）：`/api/staff` 不受影响，`/api/instances` 5 秒左右回 502，`SIGCONT` 后下一次轮询恢复 200。
 - 派谁：senior-be，architect 评审；估算 2 人日。之后的 C（attach 带 `display`）、D（hc 协议小修）都改 `src/serve/term.rs` / `src/hc/stream.rs`，排在本节之后。
+
+### 4.28 RN：员工改名（改 `name`，不是 title）
+
+依据：用户 2026-12-02「允许在员工档案里面修改员工的名字（注意是name，目前title可以，但name不行）」。取代 `manage::ProfileEdit` 注释里的「`name` 不可改：改名等于换员工」。员工名仍是数据身份（DESIGN 第 24 条：命令参数、label、路径），改名就是把这个身份整体换掉；身份在 crew 管的数据里一处不漏地跟着换，在人写的文字里（任务文件、报告、他人 PROFILE.md 的正文、teamup）不动。
+
+```text
+crew rename <old> <new> [--json]
+POST /api/staff/<old>/rename  {name: "<new>"}
+```
+
+- **输出**：人读第一行 `renamed staff <old> to <new> (<新目录>)`，有改到别人的 `reviews_to` 时再一行 `reviews_to updated in: a, b`；警告写 stderr。`--json` 与接口相同：`{"from": "<旧名>", "name": "<新名>", "dir": "<新目录绝对路径>", "reviews_to_updated": ["<员工>"…], "relabeled": ["<hc 地址>"…], "warnings": ["…"]}`。
+- **跟着换的**（库 `manage::rename(home, old, new)`，外壳只解析参数和序列化）：
+  1. 目录 `staff/<old>/` → `staff/<new>/`（档案、记忆、日志、私有 skill、mcp.toml、`.lock` 一起走）。
+  2. 它的 `profile.toml` 的 `name`；它自己的 `reviews_to` 指向自己时也换。**只改那一行的值**（顶层、第一个 `[表]` 之前的单行 `key = "…"` / `key = '…'`，写回成 `"<new>"`），其余字节——注释、`projects` 里的 `~` 写法、空行、换行符——原样保留；改完重新解析，核对只有这一两个字段变了，对不上（多行字符串、带转义、写在表里）就拒绝、什么都不写，hint 让把这一项写成单行字符串（`manage::rename::set_top_level_string`）。不经 `Profile` 往返：`Profile::parse` 读档案时就展开 `~`，`to_toml` 写回会把 `~/x` 换成本机绝对路径（复审 P1，2026-12-02）。
+  3. 它的 `PROFILE.md` 第一行正好是 `# <old>`（招聘模板生成的标题）时换成 `# <new>`；别的写法不动。
+  4. 其他员工 `reviews_to = "<old>"` 的，改成 `<new>`（同第 2 条，只改 `reviews_to` 那一行）。身份按目录名（同 §4.24 第 4a 条）；读不出的 profile 不改（lint 本来就报它）。
+  5. Commander 预渲染提示：对旧名、新名以及第 4 步改过的员工各 `commander_prompt::refresh` 一次（旧名的那份因 profile 已不在而删掉）。
+  6. hc 里本机 `stopped_by_restart`、还没 revive 过、label `crew.staff=<old>` 的终端（`crew revive` 要接回的），改打 `crew.staff=<new>`（`hc label`）。哪些终端在改名之前查（`revive::revivable_of`：认本 home 的终端要靠旧名的档案还在；查询失败按 hc 失败拒绝、什么都不改），label 在改名提交之后才改；失败只记进 `warnings`，hint 给出手工命令 `hc label <地址> crew.staff=<new>`，不回滚——数据已改好，回滚反而让已改的 label 对不上。其他已结束的终端不改：只有 revive 读它们的 `crew.staff`。
+- **不换的**：`memory.log` 里历史记录的 `by` 保留旧名（历史日志记的是当时的身份；undo 只核对当前操作者和目标员工，不看 `by`，所以改名后照常能撤销）；`cache/claude-plugin/<old>/`、`cache/pi-extension/<old>.js`（每次上岗重建，同 §4.24）；已结束终端的实例名 `<old>-<slug>`（实例名只是名字）；人写的文字。
+- **拒绝**（什么都不改；exit 1 + hint，hc 查询失败 exit 3；网页 400 / 404 / 409 / 502）：
+  - 新名不合法（`StaffName::parse`，`invalid`）；新名等于旧名（`invalid`）；旧名不存在（`not_found`）。
+  - 新名已被占用：`staff/` 下已有同名目录，**按 ASCII 不分大小写比较**（`refused`）——员工名只有小写，但手放的 `Foo/` 在 Windows / macOS 上和 `foo` 是同一个目录。
+  - `staff/<old>` 是符号链接或 junction（`refused`，理由同 §4.24 第 2 条）。
+  - 有在岗实例：`hc ls --json --label crew.staff=<old>` 有本机终端（含 `crew run` 起的前台 Commander，它的认领也打 `crew.staff`）（`refused`，hint 让先下岗、或退出前台的 `crew run`）；hc 失败原样报 `External`。在岗时不改名：实例的 MCP 注册里写着 `--staff <old>`、环境里是 `CREW_STAFF=<old>`，改名后它的记忆写入会全部失败。列出的终端各 `hc get` 一次：带 `crew.interactive=1` 但认领它的 `crew run` 已不在前台（`Claim::Stale`：被 SIGKILL、重启后换成新 shell）的不算在岗，改名照常进行，`warnings` 里给出摘 label 的命令（`stale_claim_note`）；`hc get` 失败的照旧算在岗。
+  - 它的 `profile.toml` 读不出（`invalid`，hint 先修好、跑 `crew lint`）：改名要重写这份文件。
+  - Commander 没有额外规则：`role` 原样保留，改名不改变「至少一个 commander」。**直接 `pi --commander` 的会话不打 label**（扩展不调 hc），挡不住改名；改名后预渲染的 `index.json` 已换成新名，在那个会话里 `/reload` 才注入新名的提示。
+  - 员工会话里拒绝（`session::check_write`）；MCP 没有改名工具。
+- **锁与顺序**：
+  1. 持 `<CREW_HOME>/cache/staff-set.lock`（`FileLock`；取代 §4.24 的 `delete.lock`）。删除、改名、招聘（`manage::hire` / `hire_from` / `hire_checked`，含网页招聘的 `reviews_to` 校验）都持它，所以「新名是否已占用」「`reviews_to` 指向的员工是否存在」在三者之间不会竞争。**旧的 `cache/delete.lock`**：新版本不读不删，残留无害（锁文件本身没有内容，`cache/` 可随时删）；只有新旧两个版本的 crew 同时删除员工时两者互不排斥，升级时先停掉旧的 `crew serve`。
+  1a. 查在岗实例与要改 label 的旧终端（hc，每次最多 5 秒）：放在员工锁之外，持锁调 hc 会让在岗员工的记忆写入等锁超时；`crew run` 本来不持员工锁，持锁查在岗也挡不住并发上岗（与 §4.24 删除相同的残余窗口）。
+  2. 再按目录名排序持**全部**员工的 `StaffLock`：改档案（只持一把员工锁）给别人设 `reviews_to = "<old>"` 时，要么在改名读档案之前写完（被第 4 步改到），要么在之后检查、发现 `<old>` 已不存在而被拒。只有持全局锁的操作会持多把员工锁，不会死锁。
+  3. 读出全部要写的文件的原内容，算出新内容，新内容过凭据扫描。
+  4. 写：先在原目录里写它自己的 `profile.toml`、`PROFILE.md`，再写其他员工的 `profile.toml`，最后把目录整体改名（`fsutil::rename`）——**目录改名是提交点**。改名前任一步失败：按相反顺序把已写的文件写回原内容，返回原错误；写回也失败时 message 说明「改名未完成且未能完全还原」、hint 列出没还原的文件并让跑 `crew lint`。Windows 不能改名含已打开文件的目录，改名前先放它自己的员工锁（同 §4.24 第 7 条）；改名失败后再取回它的锁才写回。
+  5. 放锁后做「跟着换的」第 5、6 步。
+  6. **中断后的恢复**：进程在写完文件、目录改名之前被杀（SIGKILL、断电）时来不及写回，留下「`staff/<old>/profile.toml` 里已是 `name = "<new>"`、别人的 `reviews_to` 已指向 `<new>`」。**原样重跑同一条 `crew rename <old> <new>` 就补完**：自己的 `name` 已是新值、别人的 `reviews_to` 不再指向旧名，都不用再改，接着改目录名、改 label、刷新提示。`crew lint` 对 name 与目录名不符的 hint 就是这条命令（`crew rename <目录名> <name>`），不再让人手工改目录名（那样会漏掉 label 和预渲染提示）。
+- 目标目录竞争：Linux 的 `rename` 能把目录换到一个**空**的同名目录上；第 1 步的全局锁让 crew 自己的招聘不会在中间建出 `staff/<new>/`，crew 以外的进程不管。
+- 网页：员工页右上「重命名…」（在「删除…」旁），弹层 `web/src/pages/RenameDialog.tsx` 填新名，接口封装 `api.staff.rename(name, newName)`（`web/src/api/endpoints.ts`）。成功后关掉旧名的员工标签页、打开新名的；有 `warnings` 时用提示条显示。提交前先过这个员工的未保存检查（同删除）：改名后旧名的编辑缓冲区没处可存。
+
+验收：`tests/cli_rename.rs` 的 `rename_moves_the_dir_and_rewrites_the_name`、`rename_updates_reviews_to_in_other_profiles`、`rename_rewrites_the_profile_md_heading`、`rename_keeps_the_commander_role_and_moves_its_prompt`、`rename_relabels_revivable_terminals`、`rename_json_shape`、`rename_refuses_with_live_instance`、`rename_refuses_an_existing_name`、`rename_refuses_a_bad_new_name`、`rename_refuses_the_same_name`、`rename_refuses_a_missing_staff`、`rename_refuses_inside_a_staff_session`、`rename_rolls_back_when_a_referrer_cannot_be_written`、`rename_refuses_a_symlinked_staff_dir`（后两个只在 unix）；`tests/serve_write.rs` 的 `rename_via_api_moves_the_staff`、`rename_via_api_refuses_an_existing_name`，`tests/cli_rename.rs` 另有 `rename_warns_when_relabeling_fails`、`rename_refuses_when_hc_fails`；`src/manage/tests.rs` 的 `rename_refuses_a_name_that_differs_only_in_case`、`rename_retitles_only_the_template_heading`；复审修复补的 `tests/cli_rename.rs` 的 `rename_changes_only_the_name_lines_and_keeps_comments_and_tilde`、`rename_refuses_a_profile_it_cannot_change_by_one_line`、`rename_ignores_a_stale_foreground_claim`、`rename_finishes_after_an_interrupted_run`、`rename_rolls_back_when_the_directory_cannot_be_renamed`（最后一个只在 unix），`src/manage/tests.rs` 的 `hire_waits_for_the_staff_set_lock`、`set_top_level_string_changes_one_line_only`；前端 `web/src/panes/lifecycle.test.ts::closing a staff page, deleting or renaming a staff member asks only about that member's unsaved changes`（`make web-test`）。
 
 ### 4.29 BF：去浏览器味（整页滚动 / 缩放 / 刷新 / 后退 / 拖放）
 

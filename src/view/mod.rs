@@ -121,6 +121,26 @@ pub fn deleted_json(name: &StaffName, dir: &Path) -> Value {
     json!({ "name": name.as_str(), "dir": dir.display().to_string() })
 }
 
+/// 改名员工的结果（`crew rename --json` 与 `POST /api/staff/<old>/rename`，PLAN §4.28）。
+/// 取字段而不取 `manage::Renamed`：`view` 不依赖 `manage`（`manage` 经 `launch` 依赖 `view`）。
+pub fn renamed_json(
+    from: &StaffName,
+    name: &StaffName,
+    dir: &Path,
+    reviews_to_updated: &[String],
+    relabeled: &[String],
+    warnings: &[String],
+) -> Value {
+    json!({
+        "from": from.as_str(),
+        "name": name.as_str(),
+        "dir": dir.display().to_string(),
+        "reviews_to_updated": reviews_to_updated,
+        "relabeled": relabeled,
+        "warnings": warnings,
+    })
+}
+
 /// 一次记忆写操作的结果：`{op, action, id, entry}`，retire 后 `entry` 为 `null`。
 pub fn applied_json(applied: &Applied) -> Result<Value> {
     Ok(json!({

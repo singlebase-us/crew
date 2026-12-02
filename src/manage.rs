@@ -1,5 +1,5 @@
 //! 外壳（CLI、MCP、`crew serve`）对员工数据的写操作都从这里进：记忆的增改删撤销、招聘、
-//! PROFILE.md、profile.toml 字段编辑、删除员工（PLAN §4.7、§4.24）。
+//! PROFILE.md、profile.toml 字段编辑、删除与改名员工（PLAN §4.7、§4.24、§4.28）。
 //!
 //! 档案类写操作先持有该员工的 `StaffLock`，再在锁内核对版本号（[`crate::infra::version`]），
 //! 最后经 `fsutil` 原子写入；写入内容先过凭据扫描。记忆类写操作的锁和日志在 `crate::memory` 里。
@@ -25,7 +25,8 @@ use crate::staff::profile::{Agent, Effort, Profile, Role, Scope};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// 网页可编辑的 profile.toml 字段。`name` 不可改：改名等于换员工，应走招聘新员工。
+/// 网页可编辑的 profile.toml 字段。`name` 不在这里：改名要连带目录、别人的 `reviews_to` 与 hc label
+/// 一起换，走 [`rename`]（PLAN §4.28）。
 /// `agent` 可改：换了之后 skills、args、model 与 effort 的组合按新 agent 重新校验（[`check_refs`]），
 /// 不成立就拒绝、什么都不写。`role` 只能手改 profile.toml（DESIGN 第 22 条）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +119,8 @@ pub fn edit_profile(
 /// skills、mcp，见 [`check_refs`]）。
 /// 网页没有可参照的当前目录，`projects` 必须是绝对路径（或 `~/…`）。
 pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
+    // reviews_to 的存在性检查和建目录在同一把全局锁里：改名、删除不会插在中间。
+    let _serial = staff_set_lock(home)?;
     let projects = absolute_projects(spec.projects)?;
     let skills = non_empty(spec.skills);
     let mcp = non_empty(spec.mcp);
@@ -137,7 +140,7 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
             args: &args,
         },
     )?;
-    hire(
+    let hired_spec = hire::hire(
         home,
         HireSpec {
             title: spec.title.trim().to_owned(),
@@ -149,7 +152,8 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
             args,
             ..spec
         },
-    )
+    )?;
+    hired(home, hired_spec)
 }
 
 /// 删除员工（DESIGN 第 26 条，PLAN §4.24）：整个 `staff/<name>/` 删掉，不可恢复；返回删掉的
@@ -166,6 +170,7 @@ pub fn delete(home: &CrewHome, staff: &StaffName, confirm: &str) -> Result<PathB
 
 /// `crew hire`：新建员工（[`hire::hire`]）。
 pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
+    let _serial = staff_set_lock(home)?;
     hired(home, hire::hire(home, spec)?)
 }
 
@@ -175,7 +180,16 @@ pub fn hire_from(
     requested_name: Option<&StaffName>,
     source: &Path,
 ) -> Result<Hired> {
+    let _serial = staff_set_lock(home)?;
     hired(home, hire::hire_from(home, requested_name, source)?)
+}
+
+/// 招聘、删除、改名共用的全局锁 `<CREW_HOME>/cache/staff-set.lock`（PLAN §4.28）：它们都要看
+/// 「有哪些员工」再改，只持各自的员工锁时会互相插进对方的检查与写入之间。
+fn staff_set_lock(home: &CrewHome) -> Result<FileLock> {
+    let cache = home.cache_dir();
+    fsutil::create_dir_all(&cache)?;
+    FileLock::acquire(&cache.join("staff-set.lock"), "the staff list")
 }
 
 fn hired(home: &CrewHome, hired: Hired) -> Result<Hired> {
@@ -275,25 +289,11 @@ fn delete_with(
     }
     // 删除一律串行：「至少留一个 commander」要看全体员工，只持各自的员工锁时，两个进程同时删
     // 最后两个 commander 会都看到「还有另一个」。
+    let _serial = staff_set_lock(home)?;
     let cache = home.cache_dir();
-    fsutil::create_dir_all(&cache)?;
-    let _serial = FileLock::acquire(&cache.join("delete.lock"), "staff deletion")?;
     // 持员工锁再删，不会和正在进行的记忆写入交错；等锁的写入方拿到锁时目录已不在，写入失败而不是复活。
     let lock = StaffLock::acquire(home, staff)?;
-    let instances = live(staff)?;
-    let names: Vec<String> = instances
-        .get("terminals")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|t| {
-            t.get("name")
-                .or_else(|| t.get("address"))
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-                .to_owned()
-        })
-        .collect();
+    let names = rename::instance_names(&live(staff)?);
     if !names.is_empty() {
         return Err(Error::refused(
             format!(
@@ -380,7 +380,7 @@ fn delete_with(
     Ok(dir)
 }
 
-/// 要删的目录取绝对路径后，上级必须正是 `<CREW_HOME>/staff/`、文件名必须是员工名；
+/// 要删或要改名的目录取绝对路径后，上级必须正是 `<CREW_HOME>/staff/`、文件名必须是员工名；
 /// 名字本身已由 [`StaffName::parse`] 挡住 `..` 与分隔符，这里是第二道防线。
 fn inside_staff_root(home: &CrewHome, dir: &Path, staff: &StaffName) -> Result<PathBuf> {
     let resolve = |p: &Path| {
@@ -393,11 +393,11 @@ fn inside_staff_root(home: &CrewHome, dir: &Path, staff: &StaffName) -> Result<P
     if dir.parent() != Some(root.as_path()) || !name_ok {
         return Err(Error::refused(
             format!(
-                "{} is not the directory of staff {staff} under {}, nothing deleted",
+                "{} is not the directory of staff {staff} under {}, nothing changed",
                 dir.display(),
                 root.display()
             ),
-            "check CREW_HOME and the staff name; only staff/<name>/ can be deleted",
+            "check CREW_HOME and the staff name; only staff/<name>/ can be deleted or renamed",
         ));
     }
     Ok(dir)
@@ -540,6 +540,9 @@ fn user_home() -> Result<PathBuf> {
         )
     })
 }
+
+mod rename;
+pub use rename::{Renamed, rename};
 
 #[cfg(test)]
 mod tests;

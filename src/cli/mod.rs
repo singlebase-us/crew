@@ -10,6 +10,7 @@ mod lint;
 mod mcp;
 mod mem;
 mod prompt;
+mod rename;
 mod revive;
 mod run;
 mod serve;
@@ -138,6 +139,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Rename a staff member: moves staff/<old>/ and updates its name, other staff's reviews_to, and labels crew revive needs
+    Rename {
+        /// Current staff name
+        old: String,
+        /// New staff name: lowercase letter first, then a-z 0-9 - _, at most 16 chars
+        new: String,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// After a machine / WSL restart, list staff whose hc terminals stopped and put them back on their old sessions
     Revive(revive::ReviveArgs),
     /// Open a staff member's agent in this terminal; every argument after the staff name goes to the agent
@@ -238,6 +249,10 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         } => {
             session::check_write("delete")?;
             delete::run(&name, &confirm, json)
+        }
+        Command::Rename { old, new, json } => {
+            session::check_write("rename")?;
+            rename::run(&old, &new, json)
         }
         Command::Accept {
             address,

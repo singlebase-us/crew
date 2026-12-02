@@ -1137,3 +1137,68 @@ fn serve_memory_add_rerenders_commander_prompt() {
     let text = read(&sb, "cache/pi-commander/prompts/glob/_.md").expect("预渲染的 _.md");
     assert!(text.contains("网页加的一条"), "{text}");
 }
+
+/// 网页改名与 `crew rename --json` 同一份结构；改完旧名 404、新名可读（PLAN §4.28）。
+#[test]
+fn rename_via_api_moves_the_staff() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let res = ok(
+        serve.write(
+            "POST",
+            "/api/staff/glob/rename",
+            &json!({ "name": "world" }),
+            None,
+        ),
+        200,
+    );
+    let dir = sb.crew_home().join("staff").join("world");
+    assert_eq!(
+        res,
+        json!({
+            "from": "glob",
+            "name": "world",
+            "dir": dir.display().to_string(),
+            "reviews_to_updated": [],
+            "relabeled": [],
+            "warnings": [],
+        })
+    );
+    serve.get("/api/staff/glob").assert_rejected(404);
+    assert_eq!(serve.get_json("/api/staff/world")["name"], "world");
+    assert_eq!(
+        serve.get_json("/api/staff/world"),
+        cli_json(&sb, &["staff", "world", "--json"])
+    );
+    sb.run(&["lint"]).assert_code(0);
+}
+
+#[test]
+fn rename_via_api_refuses_an_existing_name() {
+    let sb = sandbox();
+    sb.add_staff(
+        "other",
+        "name = \"other\"\ntitle = \"另一个\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let serve = Serve::start(&sb);
+    let res = serve.write(
+        "POST",
+        "/api/staff/glob/rename",
+        &json!({ "name": "other" }),
+        None,
+    );
+    res.assert_rejected(409);
+    assert!(res.body.contains("already taken"), "{}", res.body);
+    serve
+        .write(
+            "POST",
+            "/api/staff/glob/rename",
+            &json!({ "name": "Bad Name" }),
+            None,
+        )
+        .assert_rejected(400);
+    serve
+        .write("POST", "/api/staff/glob/rename", &json!({}), None)
+        .assert_rejected(400);
+    assert!(sb.crew_home().join("staff/glob/profile.toml").is_file());
+}

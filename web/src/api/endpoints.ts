@@ -5,6 +5,7 @@
 import { request, type Reply } from "./client";
 import type {
   Deleted,
+  Renamed,
   ConfigView,
   Ended,
   Doc,
@@ -83,6 +84,10 @@ export const api = {
     /** `DELETE /api/staff/<name>`：删除员工（不可恢复），`confirm` 必须等于员工名。 */
     remove(name: string, confirm: string): Promise<Reply<Deleted>> {
       return request<Deleted>(staffPath(name), { method: "DELETE", body: { confirm } });
+    },
+    /** `POST /api/staff/<name>/rename`：改员工名（PLAN §4.28），有在岗实例、新名已占用时服务端拒绝。 */
+    rename(name: string, newName: string): Promise<Reply<Renamed>> {
+      return request<Renamed>(staffPath(name, "/rename"), { method: "POST", body: { name: newName } });
     },
   },
 

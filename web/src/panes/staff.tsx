@@ -10,8 +10,16 @@ import { usePaneDeps } from "./deps";
 
 function StaffContent({ name, visible }: { name: string; visible: boolean }) {
   const { staff } = usePaneDeps();
-  const { onDelete, ...rest } = staff;
-  return <StaffPage {...rest} name={name} visible={visible} onDelete={() => onDelete(name)} />;
+  const { onDelete, onRename, ...rest } = staff;
+  return (
+    <StaffPage
+      {...rest}
+      name={name}
+      visible={visible}
+      onDelete={() => onDelete(name)}
+      onRename={() => onRename(name)}
+    />
+  );
 }
 
 export const staffPane: PaneKind<"staff"> = {

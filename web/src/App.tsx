@@ -51,6 +51,7 @@ import { useTheme } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
 import { DeleteDialog } from "./pages/DeleteDialog";
+import { RenameDialog } from "./pages/RenameDialog";
 import { LintDialog } from "./pages/LintDialog";
 import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
@@ -146,6 +147,7 @@ export function App() {
   const [hireOpen, setHireOpen] = useState(false);
   const [lintOpen, setLintOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
   // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
   const [asideWidth, setAsideWidth] = useAsideWidth();
@@ -888,6 +890,7 @@ export function App() {
       tabRequest,
       onOpenStaff: select,
       onDelete: (name) => setDeleteTarget(name),
+      onRename: (name) => setRenameTarget(name),
       onReload: reloadStaff,
     },
     flow: {
@@ -1081,6 +1084,22 @@ export function App() {
             const page = locate(ws, `staff:${name}`);
             if (page !== null) workspace.close(page.leaf.id);
             if (cursor === name) setCursor(null);
+          }}
+        />
+      )}
+      {renameTarget === null ? null : (
+        <RenameDialog
+          name={renameTarget}
+          onClose={() => setRenameTarget(null)}
+          onRenamed={(renamed) => {
+            setRenameTarget(null);
+            forgetStaffOrder(renamed.from);
+            staff.reload();
+            lint.reload();
+            // 旧名的员工页已经读不到了（404）：关掉它、打开新名的（弹层提交前已问过未保存修改）。
+            const page = locate(ws, `staff:${renamed.from}`);
+            if (page !== null) workspace.close(page.leaf.id);
+            select(renamed.name);
           }}
         />
       )}
