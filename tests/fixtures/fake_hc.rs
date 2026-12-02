@@ -21,10 +21,13 @@
 //!   设了 `FAKE_HC_RUN_ERROR` 时改回 `{"error": <它的值>}`。
 //! - `read <addr> --json`（M0，PLAN §4.23）：输出 `FAKE_HC_READ_REPLY`，默认
 //!   `{"complete":true,"how":"screen","text":"$ fake screen\r\n"}`；设置了 `FAKE_HC_READ_ERROR`
-//!   时像真实 hc 一样把 `{"error":{…}}` 打到 **stdout** 并 exit 3。
+//!   时像真实 hc 一样把 `{"error":{…}}` 打出来并 exit 3。打到哪个流由 `FAKE_HC_ERROR_STREAM` 定：
+//!   默认 `stderr`（hc 0.1.21 实测），`stdout` 是更早的 hc。
+//! - `FAKE_HC_JSON_ERROR=<error 对象>`：配合 `FAKE_HC_EXIT_ON=<子命令>`（不设就是每个子命令），在那个
+//!   子命令上照真实 hc 打出 `{"error":<它>}`（同样按 `FAKE_HC_ERROR_STREAM` 选流）并 exit 3。
 //! - `kill <addr> --json`（网页「退出」，PLAN §4.23 第 16 项）：输出
 //!   `{"address":"<addr>","state":"finished","reason":"killed"}`；设置了 `FAKE_HC_KILL_ERROR`
-//!   时同 `read`，把 `{"error":{…}}` 打到 stdout 并 exit 3。
+//!   时同 `read`，把 `{"error":{…}}` 打出来并 exit 3。
 //! - `connect` 的 framed 模式：hello 带 `params.framed=true` 后，之后只按
 //!   `[channel u32 LE][kind u8][len u32 LE][payload]` 读帧；`terminal.attach` 回控制帧
 //!   `{"id":1,"result":{"channel":1,"terminal":{"cols":<c>,"rows":<r>}}}`（尺寸照请求的
@@ -83,6 +86,14 @@ fn main() {
         log(record);
         return;
     }
+    if let Some(error) = non_empty("FAKE_HC_JSON_ERROR") {
+        let here = non_empty("FAKE_HC_EXIT_ON")
+            .is_none_or(|sub| args.first().is_some_and(|a| *a == sub.to_string_lossy()));
+        if here {
+            log(record);
+            json_error(&error.to_string_lossy());
+        }
+    }
     log(record);
     // FAKE_HC_GET_SLEEP_MS：`get` 先睡这么久再回，用来测 CLOSE 帧之后那次查询的期限。
     // 先落日志再睡，所以被 serve 杀掉时调用记录仍然在。
@@ -140,9 +151,7 @@ fn main() {
         }
         Some("read") => {
             if let Some(error) = non_empty("FAKE_HC_READ_ERROR") {
-                // 真实 hc 把错误当 JSON 打到 stdout，退出码 3。
-                println!("{{\"error\":{}}}", error.to_string_lossy());
-                std::process::exit(3);
+                json_error(&error.to_string_lossy());
             }
             non_empty("FAKE_HC_READ_REPLY")
                 .map(|r| r.to_string_lossy().into_owned())
@@ -157,8 +166,7 @@ fn main() {
         }
         Some("kill") => {
             if let Some(error) = non_empty("FAKE_HC_KILL_ERROR") {
-                println!("{{\"error\":{}}}", error.to_string_lossy());
-                std::process::exit(3);
+                json_error(&error.to_string_lossy());
             }
             let addr = args.get(1).map(String::as_str).unwrap_or("");
             serde_json::json!({"address": addr, "state": "finished", "reason": "killed"})
@@ -385,4 +393,16 @@ fn bytes(arg: &OsString) -> Vec<u8> {
     {
         arg.to_string_lossy().into_owned().into_bytes()
     }
+}
+
+/// 照真实 hc 打出 `{"error":<error>}` 并 exit 3：hc 0.1.21 写 stderr（默认），更早的写 stdout
+/// （`FAKE_HC_ERROR_STREAM=stdout`）。
+fn json_error(error: &str) -> ! {
+    let line = format!("{{\"error\":{error}}}");
+    if non_empty("FAKE_HC_ERROR_STREAM").is_some_and(|stream| stream == "stdout") {
+        println!("{line}");
+    } else {
+        eprintln!("{line}");
+    }
+    std::process::exit(3);
 }

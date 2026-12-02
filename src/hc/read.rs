@@ -3,10 +3,9 @@
 //! 返回的就是 hc 的结构 `{complete, how, text}`，`text` 是带转义序列的原始屏幕文本，
 //! 由前端决定怎么显示；这里不解码 VT，也不截断。
 
-use super::invoke::{invoke_output, last_line_detail, parse_last_json_line};
+use super::invoke::{hc_error, invoke_output, last_line_detail, parse_last_json_line};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::path::Path;
 
 /// `hc read --json` 的形状。`complete` 为假表示 hc 省略了部分内容（`how` 说明怎么取的）。
@@ -38,27 +37,18 @@ pub(super) fn screen_with(program: &Path, address: &str, envs: &[(&str, &str)]) 
     })
 }
 
-/// hc 把错误也写成 JSON 打到 **stdout**（实测 `hc read t999999 --json`、`hc kill t99999 --json`
-/// → exit 3 + `{"error":{"hint":"…","kind":"not_found","message":…}}`）。取里面的 `message` /
-/// `hint`，`kind` 是 `not_found` 时映射成 404，别把「地址不存在」当成 502。`verb` 是 hc 子命令名，
-/// 只进错误信息。
+/// hc 失败时把错误写成 JSON（`{"error":{"hint":"…","kind":"not_found","message":…}}`，exit 3）：
+/// hc 0.1.21 写在 stderr，更早的版本写在 stdout，两边都认（[`hc_error`]）。取里面的 `message` /
+/// `hint`，`kind` 是 `not_found` 时映射成 404，别把「地址不存在」（含被 `hc rm` 删掉的终端）当成
+/// 502。`verb` 是 hc 子命令名，只进错误信息。
 pub(super) fn failed(verb: &str, address: &str, stdout: &str, stderr: &str) -> Error {
-    let error = parse_last_json_line(stdout)
-        .ok()
-        .and_then(|value| value.get("error").cloned());
-    let field = |name: &str| {
-        error
-            .as_ref()
-            .and_then(|error| error.get(name))
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
-    let hint = field("hint").unwrap_or_else(|| {
+    let error = hc_error(stdout, stderr).unwrap_or_default();
+    let hint = error.hint.clone().unwrap_or_else(|| {
         format!("run hc ls --all to list the terminals, then check the address of {address}")
     });
-    let message = field("message");
-    if field("kind").as_deref() == Some("not_found") || detail_says_no_terminal(&message) {
+    let not_found = error.is_not_found();
+    let message = error.message;
+    if not_found {
         let message = message.unwrap_or_else(|| format!("hc has no terminal {address}"));
         return Error::not_found(message, hint);
     }
@@ -67,13 +57,6 @@ pub(super) fn failed(verb: &str, address: &str, stdout: &str, stderr: &str) -> E
         None => format!("hc {verb} {address} failed{}", last_line_detail(stderr)),
     };
     Error::external(message, hint)
-}
-
-/// 老版本 hc 的 `kind` 可能不是 `not_found`，但 message 仍是 `no terminal "t1"`。
-fn detail_says_no_terminal(message: &Option<String>) -> bool {
-    message
-        .as_deref()
-        .is_some_and(|message| message.starts_with("no terminal"))
 }
 
 #[cfg(test)]
@@ -88,6 +71,16 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(error.hint(), "see `hc ls --all`");
         assert!(error.message().contains("t999999"));
+    }
+
+    /// hc 0.1.21 把错误写到 stderr：被 `hc rm` 删掉的终端读 /screen 要得到 404，不是 502。
+    #[test]
+    fn json_error_on_stderr_maps_not_found_to_404() {
+        let stderr = r#"{"error":{"hint":"see `hc ls --all`","kind":"not_found","message":"no terminal \"t2\""}}"#;
+        let error = failed("read", "t2", "", stderr);
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(error.message(), "no terminal \"t2\"");
+        assert_eq!(error.hint(), "see `hc ls --all`");
     }
 
     #[test]
