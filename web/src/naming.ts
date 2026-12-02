@@ -101,23 +101,20 @@ export function shownInstance(
 /** 根节点（组头）的目录最多这么多列宽（用户 2026-12-02：「过长中间省略」）。 */
 export const ROOT_PATH_MAX = 40;
 
-/** 家目录前缀：`/home/<用户>`、`/Users/<用户>`、`/root`、`C:\Users\<用户>`。换成 `~` 只做这一种缩写。 */
-const HOMES = [/^(?:\/home|\/Users)\/[^/]+/, /^(?:\/root)(?=\/)/, /^[A-Za-z]:\\Users\\[^\\]+/];
-
 /**
- * 目录给人看（用户 2026-12-02）：家目录缩成 `~`，尾斜杠去掉，过长时中间用「…」省略（头尾都留）。
- * 不改写别的部分：这里没有 `$HOME`，只按上面几种常见写法缩。
+ * 目录名给人看（用户 2026-12-02 更正）：只取最后一段，不显示整条路径、也不用 `~` 缩写——
+ * `/home/p3g4s` 显示 `p3g4s`，`/home/u/pcxx/ezjoin-platform/` 显示 `ezjoin-platform`。
+ * 根（`/`、`C:\`）没有最后一段，原样显示；超过 40 列的名字中间省略。
  */
-export function tidyPath(cwd: string): string {
-  let shown = cwd.trim().replace(/([\\/])$/, "");
-  for (const home of HOMES) {
-    const found = home.exec(shown);
-    if (found === null) continue;
-    shown = `~${shown.slice(found[0].length)}`;
-    break;
-  }
-  if (shown === "") return "~";
-  return middle(shown, ROOT_PATH_MAX);
+export function dirName(cwd: string): string | null {
+  const path = cwd.trim();
+  if (path === "") return null;
+  const trimmed = path.replace(/[\\/]+$/, "");
+  if (trimmed === "") return path.includes("\\") ? "\\" : "/";
+  if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`;
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const name = cut === -1 ? trimmed : trimmed.slice(cut + 1);
+  return name === "" ? null : middle(name, ROOT_PATH_MAX);
 }
 
 /** 中间省略：头尾各留一部分（`~/pcxx/…/ezjoin-platform`），码点计长度，不劈代理对。 */
@@ -135,7 +132,7 @@ function middle(text: string, max: number): string {
  */
 export function rootLabel(title: string | null | undefined, cwd: string | null | undefined): string | null {
   const name = filled(title);
-  const dir = filled(cwd);
-  if (name === null) return dir === null ? null : tidyPath(dir);
-  return dir === null ? name : `${name} · ${tidyPath(dir)}`;
+  const dir = cwd === null || cwd === undefined ? null : dirName(cwd);
+  if (name === null) return dir;
+  return dir === null ? name : `${name} · ${dir}`;
 }

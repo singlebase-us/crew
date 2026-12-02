@@ -36,7 +36,7 @@
 - `ws-tab-menu-close` 标签右键菜单（用户 2026-12-02）：`#ctx-menu [data-id="close-tab"|"close-other-tabs"|"close-all-tabs"]`，只有当前一个标签页时 `close-other-tabs` 禁用；语义与标签上的 × 一样（查看格只断开、含网页 shell 的标签页结束 shell，不弹确认），「关闭其他」「关闭全部」跳过有未保存修改的员工页。
 - `ws-tab-rename` 双击 `.sheet-tab-name` 或右键「重命名」（`[data-id="rename-tab"]`）→ `#sheet-tabs input[data-rename]` 出现，初始值是自定义名或空、`placeholder` 是自动名；回车提交、Esc 取消、失焦提交；空串恢复自动名，超过 40 个字符截断，换行 / 制表压成空格；提交后标签名就是自定义名（分屏也不再带 `+n`），刷新后还在（cookie 里的 `t` 键）。
 - `ws-pane-focus-text` 聚焦格不再画整条强调色线（用户 2026-12-02 删了原 `.pane-title.focused` 的 2px 顶边）：靠标题文字——焦点格 `background: var(--panel2)`、`.pane-name` 亮且 600，非焦点格 `.pane-name` 是 `var(--faint)`；标签自己的下沿 2px 强调线（`.sheet-tab.on::after`）保留。
-- `ws-root-label` 左栏组头（根节点）显示「title · 所在目录」（用户 2026-12-02）：`#instances .row.grp` 的文字形如 `主管 · ~/pcxx/ezjoin-platform`，目录来自 `/api/terminals/<地址>/cwd`（30 秒一次，读不到时只有 title）；`~` 缩写家目录、超过 40 列宽中间省略。协作图的根节点同样（`node` 上是一个 `.name`）。
+- `ws-root-label` 左栏组头（根节点）显示「title · 所在目录」（用户 2026-12-02）：`#instances .row.grp` 的文字形如 `主管 · ezjoin-platform`（只取 cwd 的最后一段，家目录 `/home/p3g4s` → `p3g4s`，根 `/` → `/`），目录来自 `/api/terminals/<地址>/cwd`（30 秒一次，读不到时只有 title）；超过 40 列宽的名字中间省略。协作图的根节点同样（`node` 上是一个 `.name`）。
 - `ws-restore` 刷新后布局、比例、焦点都还原；cookie 里的地址不在了但同名终端在（`crew revive` 接回）→ 换成新地址；都对不上 → 直接去掉这一格（兄弟补位，标签页空了就关），不握手、不显示占位（交互模型 v2 X3，取代「这个终端已经不在了」+「关闭面板」）。
 
 ## Driving it with crew-verify
