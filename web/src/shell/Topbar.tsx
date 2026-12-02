@@ -4,9 +4,21 @@
 // 名字也不要了，标识只留在左栏顶部，展开就看得见）。
 //
 // 标签栏由 `App` 组装好传进来（`workspace/view/SheetBar`），顶栏只管排位置。
+//
+// 桌面 app 里这一行同时是窗口标题栏（PLAN §4.12「窗口控制」，2026-12-02 用户拍板）：
+// `data-tauri-drag-region` 取 `deep` 让整行（含标签之间的空隙）可拖动、双击最大化，右端多三个
+// 窗口按钮。浏览器里没有外壳数据，`windowButtons()` 返回 null，拖动属性与按钮都不出现。
 
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useT } from "../i18n/I18nProvider";
+import {
+  buttonLabels,
+  dragRegion,
+  press,
+  readMaximized,
+  windowButtons,
+  type WindowApi,
+} from "./windowButtons";
 
 export interface TopbarProps {
   asideOpen: boolean;
@@ -16,10 +28,62 @@ export interface TopbarProps {
   onHire: () => void;
 }
 
+/**
+ * 窗口现在是不是最大化。最大化 / 还原无论从哪来（按钮、双击拖动区、Win+↑、贴靠）都会改视口大小，
+ * 所以每次 `resize` 问一次外壳；拖着改大小时一连串请求可能乱序回来，只认最后发出的那一个。
+ */
+function useMaximized(win: WindowApi | null): boolean {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    if (win === null) return;
+    let latest = 0;
+    let live = true;
+    const sync = () => {
+      const ask = ++latest;
+      void readMaximized(win).then((value) => {
+        if (live && ask === latest && value !== null) setMaximized(value);
+      });
+    };
+    sync();
+    window.addEventListener("resize", sync);
+    return () => {
+      live = false;
+      window.removeEventListener("resize", sync);
+    };
+  }, [win]);
+  return maximized;
+}
+
+/** 10px 线框图标，颜色跟 `currentColor`（主题变量），不依赖字体里有没有「还原」那个字形。 */
+function WinIcon({ shape }: { shape: "minimize" | "maximize" | "restore" | "close" }) {
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+      {shape === "minimize" ? <path d="M0 5.5h10" /> : null}
+      {shape === "maximize" ? <rect x="0.5" y="0.5" width="9" height="9" /> : null}
+      {shape === "restore" ? (
+        <>
+          <rect x="0.5" y="2.5" width="7" height="7" />
+          <path d="M2.5 2.5v-2h7v7h-2" />
+        </>
+      ) : null}
+      {shape === "close" ? <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" /> : null}
+    </svg>
+  );
+}
+
 export function Topbar(props: TopbarProps) {
   const t = useT();
+  const shell = (globalThis as { __CREW_DESKTOP__?: unknown }).__CREW_DESKTOP__;
+  const tauri = (globalThis as { __TAURI__?: unknown }).__TAURI__;
+  // 两个全局在页面生命周期内不变；记住同一个窗口对象，`useMaximized` 的监听才不会每次渲染重挂。
+  const win = useMemo(() => windowButtons(shell, tauri), [shell, tauri]);
+  const maximized = useMaximized(win);
+  const labels = buttonLabels(t, maximized);
   return (
-    <header>
+    <header
+      className={win === null ? undefined : "custom-frame"}
+      data-tauri-drag-region={dragRegion(shell, tauri)}
+    >
       {props.asideOpen ? null : (
         <div className="tb-left">
           <button
@@ -42,6 +106,40 @@ export function Topbar(props: TopbarProps) {
           {t("＋ Hire")}
         </button>
       </div>
+      {win === null ? null : (
+        <div className="win-buttons" role="group" aria-label={t("Window controls")}>
+          <button
+            className="win-button"
+            type="button"
+            data-command="minimize"
+            title={labels.minimize}
+            aria-label={labels.minimize}
+            onClick={() => void press(() => win.minimize())}
+          >
+            <WinIcon shape="minimize" />
+          </button>
+          <button
+            className="win-button"
+            type="button"
+            data-command="maximize"
+            title={labels.maximize}
+            aria-label={labels.maximize}
+            onClick={() => void press(() => win.toggleMaximize())}
+          >
+            <WinIcon shape={maximized ? "restore" : "maximize"} />
+          </button>
+          <button
+            className="win-button"
+            type="button"
+            data-command="close"
+            title={labels.close}
+            aria-label={labels.close}
+            onClick={() => void press(() => win.close())}
+          >
+            <WinIcon shape="close" />
+          </button>
+        </div>
+      )}
     </header>
   );
 }

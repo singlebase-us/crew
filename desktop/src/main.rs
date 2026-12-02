@@ -580,6 +580,10 @@ fn open_crew_window(
             NewWindowResponse::Deny
         })
         .title(title)
+        // 2026-12-02 用户拍板：不要系统边框，标题栏与窗口按钮由网页自己画
+        // （PLAN §4.12「窗口控制」）。tao 对无装饰窗口自己处理边缘缩放与
+        // 最大化时的 `WM_NCCALCSIZE`，所以这里不需要额外的 window proc。
+        .decorations(false)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
         // A window the user sent to the tray stays there: a serve restart in
@@ -1234,10 +1238,10 @@ mod tests {
         assert_eq!(keep_awake_to_stop(Some(&Location::Native), &ubuntu), None);
     }
 
-    /// PLAN §4.12: only the local chooser window `main` gets IPC, and only the
-    /// shell's own commands; the crew serve page stays without any.
+    /// PLAN §4.12: the local chooser window `main` gets the shell's own
+    /// commands, the crew serve page gets window control and nothing else.
     #[test]
-    fn capabilities_grant_main_window_only() {
+    fn capabilities_grant_the_windows_the_least_they_need() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files: Vec<String> = std::fs::read_dir(dir.join("capabilities"))
             .unwrap()
@@ -1246,8 +1250,8 @@ mod tests {
         files.sort();
         assert_eq!(
             files,
-            ["main.json"],
-            "a second capability file could grant the crew window"
+            ["crew.json", "main.json"],
+            "a third capability file could grant the crew window more than window control"
         );
 
         let cap: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
@@ -1264,6 +1268,36 @@ mod tests {
         assert_eq!(
             perms,
             ["allow-get-state", "allow-set-tray-texts", "allow-start"]
+        );
+
+        // The crew window draws its own title bar (PLAN §4.12「窗口控制」), so
+        // it needs window control and nothing else.
+        let crew: Value = serde_json::from_str(include_str!("../capabilities/crew.json")).unwrap();
+        assert_eq!(crew["windows"], serde_json::json!(["crew"]));
+        assert!(crew.get("webviews").is_none());
+        assert_eq!(
+            crew["remote"]["urls"],
+            serde_json::json!(["http://127.0.0.1:*"]),
+            "only the loopback origin crew serve binds may use window control"
+        );
+        let mut perms: Vec<&str> = crew["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        perms.sort_unstable();
+        assert_eq!(
+            perms,
+            [
+                "core:window:allow-close",
+                "core:window:allow-internal-toggle-maximize",
+                "core:window:allow-is-maximized",
+                "core:window:allow-minimize",
+                "core:window:allow-start-dragging",
+                "core:window:allow-toggle-maximize",
+            ],
+            "the crew window gets window control only, never a shell command"
         );
 
         // Capabilities can also be inlined in tauri.conf.json; there must be none.
@@ -1290,6 +1324,10 @@ mod tests {
         assert!(
             builder.contains(".disable_drag_drop_handler()"),
             "the crew window must disable Tauri's drag-and-drop handler, or the workspace cannot drag anything"
+        );
+        assert!(
+            builder.contains(".decorations(false)"),
+            "the crew window must drop the system frame: the page draws the title bar and its buttons (PLAN §4.12「窗口控制」)"
         );
         assert!(
             builder.contains(".visible(visible)"),

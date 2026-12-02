@@ -48,6 +48,17 @@ header, .aside-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); displa
 header { gap: 8px; padding: 0 12px 0 8px; align-items: stretch; }
 .tb-left { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 4px; }
 .tb-right { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
+/* 桌面 app：顶栏同时是窗口标题栏（PLAN §4.12「窗口控制」）。拖动区由 `data-tauri-drag-region`
+   负责，这里只补拖动区的光标和右端三个按钮。按钮 46px 宽、贴到窗口右边（负 margin 抵掉顶栏
+   的右内边距），颜色全部取自主题变量，所以亮/暗两套自动跟随；关闭悬停用 Windows 那支红。 */
+header.custom-frame { padding-right: 0; cursor: default; }
+header.custom-frame .tb-right { padding-right: 12px; }
+.win-buttons { flex: none; align-self: stretch; display: flex; }
+.win-button { width: 46px; display: grid; place-items: center; border-radius: 0; font-size: 11px; line-height: 1; color: var(--muted); }
+.win-button:hover { background: var(--panel2); color: var(--fg); }
+.win-button svg { fill: none; stroke: currentColor; stroke-width: 1; }
+.win-button[data-command="close"]:hover { background: #c42b1c; color: #fff; }
+.win-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .brand { font-family: var(--mono); letter-spacing: .02em; }
 /* 标签栏并进顶栏（PLAN §4.26，WK3）：标签贴顶栏下沿；选中 = panel2 底 + 下沿 2px 强调色（与左栏行的
    左边、格子标题栏的顶边同一套语言）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
