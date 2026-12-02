@@ -61,6 +61,18 @@ export const HISTORY_LINES = MAX_HISTORY;
  * 实时画面的地址：面板尺寸跟着握手走，attach 一开始就是这个尺寸；`history` 让 hc 把滚出屏幕的内容
  * 一并重放（单位是行，按握手的 `cols` 重排，见 PLAN §4.26 WB2 的实测）。
  */
-export function streamPath(address: string, size: Size, history: number = HISTORY_LINES): string {
-  return `/api/terminals/${address}/ws?cols=${size.cols}&rows=${size.rows}&history=${history}`;
+export function streamPath(
+  address: string,
+  size: Size,
+  history: number = HISTORY_LINES,
+  extra: readonly [string, string][] = [],
+): string {
+  // `extra` 是握手时顺带告诉 hc 的显示参数（`display.ts` 的 `displayParams`）；`URLSearchParams` 把 `#` 编成 `%23`。
+  const query = new URLSearchParams([
+    ["cols", String(size.cols)],
+    ["rows", String(size.rows)],
+    ["history", String(history)],
+    ...extra,
+  ]);
+  return `/api/terminals/${address}/ws?${query.toString()}`;
 }
