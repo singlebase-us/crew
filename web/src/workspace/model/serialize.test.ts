@@ -188,3 +188,20 @@ test("a pinned tab rides in the cookie and older layouts keep working", () => {
   const old = migrate({ v: 1, active: second, mru: [second], sheets: [{ id: second, f: "p1", n: { id: "p1", c: "t", addr: "t14m", name: null } }] });
   assert.equal(old?.sheets[0]?.pinned, false);
 });
+
+test("migrate puts pinned tabs back in front of the others", () => {
+  // 手改过 cookie 才可能破这个顺序；`canMoveSheet` / `pinnedCount` 按「前 N 个是固定页」算（评审 P3）。
+  const leaf = (id: string, address: string) => ({ id, c: "t", addr: address, name: null });
+  const ws = migrate({
+    v: 1,
+    active: "s1",
+    mru: ["s1", "s2", "s3"],
+    sheets: [
+      { id: "s1", f: "p1", n: leaf("p1", "t1") },
+      { id: "s2", f: "p2", n: leaf("p2", "t2"), p: true },
+      { id: "s3", f: "p3", n: leaf("p3", "t3") },
+    ],
+  });
+  assert.deepEqual(ws?.sheets.map((sheet) => [sheet.id, sheet.pinned]), [["s2", true], ["s1", false], ["s3", false]]);
+  assert.equal(ws?.active, "s1");
+});

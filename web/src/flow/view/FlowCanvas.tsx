@@ -43,7 +43,7 @@ import {
   type Status,
 } from "../model.ts";
 import { primary, secondary, spoken, suffix } from "../label.ts";
-import { rootLabel } from "../../naming.ts";
+import { rootName } from "../../naming.ts";
 import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 
@@ -195,7 +195,8 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const t = useT();
   const { node, root, rootTitle } = data;
   // 根节点（组头）显示「title · 所在目录」（用户 2026-12-02）：目录还没回来时只有名字，和以前一样。
-  const main = node.kind === "root" ? rootLabel(rootTitle ?? node.name, root) : null;
+  // 与左栏组头共用 `rootName`：员工 title → 终端名 → 目录，两处显示同一个名字（评审 P2）。
+  const main = node.kind === "root" ? rootName(rootTitle, node.name, root) : null;
   const act = useContext(InteractContext);
   const gone = node.present === false;
   const clickable = !gone;

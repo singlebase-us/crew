@@ -16,3 +16,13 @@ export function rootDirsDue(addresses: readonly string[], askedAt: ReadonlyMap<s
   }
   return due;
 }
+
+/**
+ * 地址集合的内容键：`useRootDirs` 的 effect 靠它判断「根节点变了没有」。
+ *
+ * `/api/instances` 每 3 秒给一个新数组，按数组身份当依赖会让 effect 每轮重跑、把上一轮还在飞的答复丢掉
+ * （评审 P3）。按内容比较就不受影响；顺序不算内容（同一个集合换个顺序还是同一批根节点）。
+ */
+export function rootDirsKey(addresses: readonly string[]): string {
+  return JSON.stringify([...new Set(addresses)].sort());
+}

@@ -28,7 +28,7 @@ import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, use
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
-import { canCloseSheet, canMoveSheet, canTakePane } from "../model/sheets.ts";
+import { canCloseSheet, canMoveSheet, canTakePane, TAB_TITLE_MAX } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
 import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
@@ -255,6 +255,8 @@ export function SheetBar({ ws, label, dirty, onActivate, onClose, onCloseOthers,
                   data-rename={sheet.id}
                   // 草稿为空时显示自动名字当占位符：清空就是回到它。
                   placeholder={sheetName({ ...sheet, title: null }, label)}
+                  // 输入时就卡在 40 个 UTF-16 码元，别让人粘贴一大段再悄悄截短（评审 P3）。
+                  maxLength={TAB_TITLE_MAX}
                   aria-label={t("Rename {name}", { name })}
                   autoFocus
                   value={renaming.text}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dirName, instanceSuffix, rootLabel, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
+import { dirName, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
 
 test("shownName leads with the title and keeps the instance suffix", () => {
   const shown = shownName({ title: "高级前端工程师", staff: "senior-fe", instance: "senior-fe-term-view" });
@@ -141,4 +141,18 @@ test("rootLabel joins the title and the directory, and degrades while either is 
   assert.equal(rootLabel(null, "/"), "/");
   assert.equal(rootLabel(null, null), null);
   assert.equal(rootLabel("  ", "  "), null);
+});
+
+test("rootName keeps the terminal name when the staff has no title", () => {
+  // 评审 P2：根节点的终端名不是员工名（`owner === null`）时，左栏曾经只剩目录 / 「（未命名）」，
+  // 协作图却是 `commander`。两边都用这个函数，所以两种显示一致。
+  assert.equal(rootName(undefined, "commander", "/home/u/pcxx/ezjoin-platform"), "commander · ezjoin-platform");
+  assert.equal(rootName(null, "commander", "/home/p3g4s"), "commander · p3g4s");
+  assert.equal(rootName(undefined, "commander", null), "commander");
+  // 员工 title 优先于终端名。
+  assert.equal(rootName("项目经理", "commander", "/home/u/app"), "项目经理 · app");
+  // 两者都没有才只剩目录；目录也没有就是 `null`（界面显示「（未命名）」）。
+  assert.equal(rootName(undefined, null, "/home/u/app"), "app");
+  assert.equal(rootName(undefined, null, null), null);
+  assert.equal(rootName("  ", "  ", "  "), null);
 });

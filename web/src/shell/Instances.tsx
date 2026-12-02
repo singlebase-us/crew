@@ -30,7 +30,7 @@ import { arrange, itemKey, groupKey } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
-import { rootLabel, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
+import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
 import { useToast } from "./Toast";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
@@ -412,9 +412,7 @@ export function InstancesPane({
     // 组头就是根节点（`tree.map(groupHeader)` 只画最上层）：显示「title · 所在目录」（用户 2026-12-02，
     // 目录从 `/cwd` 读来，还没回来时只有 title）。下面的员工行不改。
     const root =
-      parent === null
-        ? null
-        : rootLabel(owner === null ? null : (staffTitles.get(owner) ?? parent.name), rootDirs.get(parent.address));
+      parent === null ? null : rootName(staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
@@ -479,6 +477,8 @@ export function InstancesPane({
         >
           {twisty(key)}
           {label}
+          {/* 组头仍带 agent（评审 P3：删小圆点时不该顺手删掉它）；`where` 由名字里的目录代替了。 */}
+          {parent?.agent ? <span className="faint">{` ${parent.agent}`}</span> : null}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}

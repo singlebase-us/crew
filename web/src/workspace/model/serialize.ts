@@ -165,14 +165,17 @@ export function migrate(raw: unknown): Workspace | null {
     });
   }
   if (sheets.length === 0) return EMPTY_WORKSPACE;
+  // 固定页必须排在 `sheets` 最前面（`canMoveSheet` / `pinnedCount` 按「前 N 个是固定页」算）：应用自己
+  // 维护得住，只有手改 cookie 会破，恢复时按稳定排序修回来（评审 P3）。
+  const ordered = [...sheets.filter((sheet) => sheet.pinned), ...sheets.filter((sheet) => !sheet.pinned)];
   const mru = Array.isArray(raw["mru"]) ? raw["mru"].filter((id): id is string => typeof id === "string" && sheetIds.has(id)) : [];
-  const recent = [...new Set([...mru, ...sheets.map((sheet) => sheet.id)])];
+  const recent = [...new Set([...mru, ...ordered.map((sheet) => sheet.id)])];
   const wanted = str(raw["active"]);
   const active = wanted !== null && sheetIds.has(wanted) ? wanted : (recent[0] ?? null);
   // 新 id 接着最大的序号往后排，不和恢复出来的撞。
   const numbers = [...sheetIds, ...ids].map((id) => Number(id.slice(1))).filter((n) => Number.isInteger(n));
   const seq = Math.max(0, ...numbers) + 1;
-  return { sheets, active, recent: active === null ? recent : [active, ...recent.filter((id) => id !== active)], seq };
+  return { sheets: ordered, active, recent: active === null ? recent : [active, ...recent.filter((id) => id !== active)], seq };
 }
 
 /** 读 cookie 值（没解码的）：坏了、版本不认识都回空工作区，不报错。 */

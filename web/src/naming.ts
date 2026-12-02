@@ -130,6 +130,21 @@ function middle(text: string, max: number): string {
  * 根节点（组头）的显示名（用户 2026-12-02）：`title · 所在目录`。目录还不知道（`/cwd` 还没回来）时
  * 只给 name/title；两者都没有时返回 `null`，界面照旧写「未命名」。
  */
+/**
+ * 组头（根节点）的名字：员工 title 优先，其次终端名，最后才只剩目录（用户 2026-12-02）。
+ *
+ * 左栏与协作图共用这一个判断——终端名不是员工名（`owner === null`）时也要保留它，否则同一个根节点
+ * 在左栏显示「（未命名）」、在协作图显示 `commander`（评审 P2）。
+ */
+export function rootName(
+  staffTitle: string | null | undefined,
+  instanceName: string | null | undefined,
+  cwd: string | null | undefined,
+): string | null {
+  return rootLabel(staffTitle ?? instanceName ?? null, cwd);
+}
+
+/** 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`）。 */
 export function rootLabel(title: string | null | undefined, cwd: string | null | undefined): string | null {
   const name = filled(title);
   const dir = cwd === null || cwd === undefined ? null : dirName(cwd);

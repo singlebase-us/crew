@@ -9,15 +9,21 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api/endpoints.ts";
-import { rootDirsDue } from "./rootDirs.ts";
+import { rootDirsDue, rootDirsKey } from "./rootDirs.ts";
 
-/** 地址集合每次刷新都可能换一个新数组：`addresses` 由调用方 `useMemo` 稳定住即可。 */
+/**
+ * 地址集合每次刷新都是一个新数组（`/api/instances` 每 3 秒一轮），所以 effect 的依赖用内容键
+ * （`rootDirsKey`）而不是数组身份：否则每轮都会 cleanup，把还在飞的答复丢掉、再等 30 秒（评审 P3）。
+ */
 export function useRootDirs(addresses: readonly string[]): ReadonlyMap<string, string> {
   const [dirs, setDirs] = useState<ReadonlyMap<string, string>>(new Map());
   const asked = useRef(new Map<string, number>());
+  const latest = useRef(addresses);
+  latest.current = addresses;
+  const key = rootDirsKey(addresses);
   useEffect(() => {
     const now = Date.now();
-    const due = rootDirsDue(addresses, asked.current, now);
+    const due = rootDirsDue(latest.current, asked.current, now);
     if (due.length === 0) return;
     for (const address of due) asked.current.set(address, now);
     let live = true;
@@ -34,6 +40,6 @@ export function useRootDirs(addresses: readonly string[]): ReadonlyMap<string, s
     return () => {
       live = false;
     };
-  }, [addresses]);
+  }, [key]);
   return dirs;
 }
