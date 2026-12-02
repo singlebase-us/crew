@@ -150,7 +150,19 @@ pub(super) fn run_shell_with(
 }
 
 fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<RunResult> {
-    let output = invoke(program, args, envs)?;
+    run_args_within(program, args, envs, RUN_DEADLINE)
+}
+
+/// `hc run --bg` 最多等 `deadline`。它会起终端：超时时结果不确定（core 可能已经起来了，杀掉的只是
+/// `hc` 客户端），所以 hint 是 [`RUN_HINT`]，不叫人直接重试（架构评审 R1）。
+pub(super) fn run_args_within(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<RunResult> {
+    let output = invoke_output_limited(program, args, envs, deadline, RUN_HINT)?;
+    let output = checked_stdout(args, &output)?;
     let value = parse_last_json_line(&output)?;
     serde_json::from_value(value).map_err(|e| {
         Error::external(
@@ -208,8 +220,17 @@ struct LsTerminal {
 /// 或卡住）时，调用方拿到一个带 hint 的错误，而不是一直等下去。
 pub const HC_CALL_DEADLINE: Duration = Duration::from_secs(5);
 
-/// 期限到了时给调用方的 hint（CLI 调用与 `hc connect` 握手共用）。
+/// 只读查询期限到了时给调用方的 hint（CLI 查询与 attach 握手共用）：查询没有副作用，可以直接重试。
 pub(super) const DEADLINE_HINT: &str = "check that the hc core is running (hc server status) and retry; if WSL is starting, wait a few seconds";
+
+/// 会起终端的调用（`hc run --bg`：派活、网页新开 shell；原生 Windows 经 `hc connect` 的
+/// `terminal.run`）最多等这么久。起终端本来就比查询慢，误判越少越好；超时结果不确定（架构评审 R1）。
+pub const RUN_DEADLINE: Duration = Duration::from_secs(30);
+
+/// 会起终端的调用超时时的 hint（ADR 0002 决定 2a 的原文）：终端可能已经起来了，先确认再重试，免得多起
+/// 一个员工或 shell。crew 不自动重试，也不替用户去查、去结束。
+pub(super) const RUN_HINT: &str =
+    "the terminal may have started anyway; check crew brief (or hc ls) before retrying";
 
 /// 执行并把原始输出交回调用方，最多等 [`HC_CALL_DEADLINE`]。没有不带期限的版本（ADR 0002）。
 pub(super) fn invoke_output(
@@ -228,6 +249,17 @@ pub(super) fn invoke_output_within(
     args: &[String],
     envs: &[(&str, &str)],
     deadline: Duration,
+) -> Result<std::process::Output> {
+    invoke_output_limited(program, args, envs, deadline, DEADLINE_HINT)
+}
+
+/// 同 [`invoke_output_within`]，超时的 hint 由调用方给（会起终端的调用用 [`RUN_HINT`]）。
+fn invoke_output_limited(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+    deadline: Duration,
+    hint: &'static str,
 ) -> Result<std::process::Output> {
     let mut child = Command::new(program)
         .args(args)
@@ -263,7 +295,13 @@ pub(super) fn invoke_output_within(
             .take()
             .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
     );
-    let timed_out = || deadline_error(deadline, args.first().map(String::as_str).unwrap_or(""));
+    let timed_out = || {
+        deadline_error(
+            deadline,
+            args.first().map(String::as_str).unwrap_or(""),
+            hint,
+        )
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -311,13 +349,13 @@ pub(super) fn within<T: Send + 'static>(
 }
 
 /// 期限到了时的错误：`hc did not answer within <n> s (hc <what>)`。
-pub(super) fn deadline_error(deadline: Duration, what: &str) -> Error {
+pub(super) fn deadline_error(deadline: Duration, what: &str, hint: &str) -> Error {
     Error::external(
         format!(
             "hc did not answer within {} s (hc {what})",
             deadline.as_secs_f64().ceil()
         ),
-        DEADLINE_HINT,
+        hint,
     )
 }
 

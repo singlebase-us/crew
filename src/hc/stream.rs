@@ -331,7 +331,11 @@ pub(super) fn attach_within(
     // 读写在另一条线程里：到期时结束 `hc connect`，那条线程读到 EOF 自己退出。
     let Some(handshake) = within(deadline, work) else {
         abandon(child);
-        return Err(deadline_error(deadline, "connect, terminal.attach"));
+        return Err(deadline_error(
+            deadline,
+            "connect, terminal.attach",
+            super::invoke::DEADLINE_HINT,
+        ));
     };
     match handshake {
         Ok((reader, inp, cols, rows)) => {

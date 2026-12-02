@@ -2,7 +2,8 @@
 
 use super::RunResult;
 use super::invoke::{
-    ATTACH_DEADLINE, abandon, deadline_error, last_line_detail, spawn_failed, truncate, within,
+    RUN_DEADLINE, RUN_HINT, abandon, deadline_error, last_line_detail, spawn_failed, truncate,
+    within,
 };
 use crate::error::{Error, Result};
 use serde_json::{Map, Value, json};
@@ -72,11 +73,12 @@ pub(super) fn connect_with(
     spec: &ConnectSpec,
     envs: &[(&str, &str)],
 ) -> Result<RunResult> {
-    connect_within(program, spec, envs, ATTACH_DEADLINE)
+    connect_within(program, spec, envs, RUN_DEADLINE)
 }
 
-/// 同 [`connect_with`]，最多等 `deadline`（hello 加 `terminal.run` 的回复）。超时就结束 `hc connect`，
-/// 返回 External（ADR 0002）。
+/// 同 [`connect_with`]，最多等 `deadline`（hello 加 `terminal.run` 的回复；生产用 [`RUN_DEADLINE`]）。
+/// 超时就结束 `hc connect`，返回 External，hint 是 [`RUN_HINT`]：`terminal.run` 会起终端，超时时
+/// 终端可能已经起来了（ADR 0002，架构评审 R1）。
 pub(super) fn connect_within(
     program: &Path,
     spec: &ConnectSpec,
@@ -106,7 +108,7 @@ pub(super) fn connect_within(
     // 交换结束时那条线程丢掉 stdin，hc connect 读到 EOF 就退出；已启动的终端不受影响（W1c spike）。
     let Some(exchanged) = within(deadline, move || exchange(stdin, stdout, &request)) else {
         abandon(child);
-        return Err(deadline_error(deadline, "connect, terminal.run"));
+        return Err(deadline_error(deadline, "connect, terminal.run", RUN_HINT));
     };
     let status = child.wait();
     let stderr = stderr.join().unwrap_or_default();

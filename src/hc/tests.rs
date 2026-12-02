@@ -1004,10 +1004,13 @@ fn invoke_gives_up_after_the_deadline_and_kills_the_child() {
         std::time::Duration::from_millis(300),
     )
     .unwrap_err();
+    let took = started.elapsed();
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(2),
+        took < std::time::Duration::from_secs(2),
         "到期就回，不等 hc"
     );
+    // 不早于期限（架构评审 R4：真实 hc 实测时 curl 量到的比期限短，这里在进程内直接量）。
+    assert!(took >= std::time::Duration::from_millis(300), "{took:?}");
     assert_eq!(err.kind(), crate::error::ErrorKind::External);
     assert_eq!(err.message(), "hc did not answer within 1 s (hc get)");
     assert_eq!(
@@ -1082,4 +1085,55 @@ fn connect_run_gives_up_after_the_deadline() {
         "hc did not answer within 1 s (hc connect, terminal.run)"
     );
     assert!(hung_process_is_gone(&log), "挂起的 hc connect 要被结束");
+}
+
+/// 会起终端的 `hc run --bg` 超时：结果不确定（core 可能已经起来了），hint 不叫人直接重试
+/// （ADR 0002 决定 2a）。生产期限是 30 秒。
+#[test]
+fn run_timeout_says_the_terminal_may_have_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = run_args_within(
+        &fake_hc(),
+        &args(&spec()),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_HANG_ON", "run"),
+        ],
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    assert_eq!(err.message(), "hc did not answer within 1 s (hc run)");
+    assert_eq!(
+        err.hint(),
+        "the terminal may have started anyway; check crew brief (or hc ls) before retrying"
+    );
+    assert!(!err.hint().contains("retry;"), "{}", err.hint());
+    assert!(hung_process_is_gone(&log), "挂起的 hc run 要被结束");
+    assert_eq!(RUN_DEADLINE, std::time::Duration::from_secs(30));
+}
+
+/// 原生 Windows 的 `terminal.run`（经 `hc connect`）同样会起终端：超时 hint 同上。
+#[test]
+fn connect_run_timeout_says_the_terminal_may_have_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = connect_within(
+        &fake_hc(),
+        &connect_spec(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_HANG_ON", "run"),
+        ],
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err.message(), err.hint()),
+        (
+            "hc did not answer within 1 s (hc connect, terminal.run)",
+            "the terminal may have started anyway; check crew brief (or hc ls) before retrying"
+        )
+    );
 }
