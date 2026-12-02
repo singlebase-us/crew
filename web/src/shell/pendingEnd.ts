@@ -23,6 +23,16 @@ export function beginEnd(pending: PendingEnds, addresses: readonly string[]): Pe
   return next.size === pending.size ? pending : next;
 }
 
+/**
+ * 要结束 `address`（连带 `ended`，按约定含它自己）时先藏哪些地址；它已经在结束了就返回 `null`，调用方不再发第二次
+ * kill——第二次只会得到 409「已结束」，弹一条常驻的错误提示（V2 评审 P3，2026-12-02：左栏点了「退出」、紧接着
+ * 又点面板的关闭按钮）。
+ */
+export function endRequest(pending: PendingEnds, address: string, ended: readonly string[]): readonly string[] | null {
+  if (pending.has(address)) return null;
+  return ended.includes(address) ? ended : [address, ...ended];
+}
+
 /** 结束失败：立刻把这些地址放出来，行 / 节点恢复（错误提示由调用方弹）。 */
 export function failedEnd(pending: PendingEnds, addresses: readonly string[]): PendingEnds {
   const next = new Set(pending);

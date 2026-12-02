@@ -9,6 +9,7 @@ import {
   NO_ENDS,
   beginEnd,
   confirmEnds,
+  endRequest,
   failedEnd,
   flowPresent,
   presentAddresses,
@@ -179,4 +180,14 @@ test("a page shell counts as listed, so ending it is not confirmed until the she
   assert.deepEqual([...confirmEnds(pending, presentAddresses(withShell(true)))], ["t9"]);
   // 真结束了：`shells` 里没有了，集合可以清掉。
   assert.equal(confirmEnds(pending, presentAddresses(withShell(false))).size, 0);
+});
+
+test("an address that is already ending is not ended a second time", () => {
+  // V2 评审 P3：左栏点了「退出」，紧接着又点面板的关闭按钮——第二次 kill 只会得到 409 和一条常驻错误提示。
+  assert.equal(endRequest(new Set(["t1"]), "t1", ["t1"]), null);
+  // 没在结束：要藏的就是这次会结束的地址；`ended` 漏了自己时补上。
+  assert.deepEqual(endRequest(NO_ENDS, "t1", ["t1", "t2"]), ["t1", "t2"]);
+  assert.deepEqual(endRequest(NO_ENDS, "t1", ["t2"]), ["t1", "t2"]);
+  // 只看被点的那一个：它的下级正在结束，不妨碍结束它自己。
+  assert.deepEqual(endRequest(new Set(["t2"]), "t1", ["t1", "t2"]), ["t1", "t2"]);
 });
