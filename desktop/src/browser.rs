@@ -1,4 +1,4 @@
-//! Opens a link from the crew serve page in the system's default browser
+//! Opens a link from the crew page in the system's default browser
 //! (PLAN §4.12「外部链接」). Only std: the commands every desktop already has,
 //! no opener plugin and no IPC for the page. Callers pass only `http` /
 //! `https` URLs ([`crate::page::navigation`], [`crate::page::new_window`]).

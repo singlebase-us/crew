@@ -1,16 +1,17 @@
-//! `crew serve`：本机网页的 HTTP 薄壳。
+//! `crew serve`：本机接口的薄壳。桌面 app 走 [`stdio`]（PLAN §4.31）；HTTP 监听只留给测试和调试，
+//! 不再提供网页（页面打进 app）。
 //!
 //! 只做请求解析 → 安全校验（[`guard`]）→ 调库 → 序列化；员工可用性、JSON 结构
 //! 都在 `crate::staff`，hc 调用在 `crate::hc`（在岗实例树在 `crate::hc::instances`）。接口清单见
 //! docs/PLAN.md §4.6–§4.9。
 //!
-//! 分发（ADR 0002、PLAN §4.27）：同步 `tiny_http`，主循环只做鉴权、静态资源和分发——读请求进
+//! 分发（ADR 0002、PLAN §4.27）：同步 `tiny_http`，主循环只做鉴权、说明页和分发——读请求进
 //! [`dispatch::Pool`]（4 个线程、有界队列，满了回 503），写请求进唯一的写线程（按到达顺序逐个执行，
 //! 写与写之间仍然串行），终端实时画面（[`term`]，PLAN §4.23）每条连接一个线程、attach 也在那条
 //! 线程里做。这样一个卡在 hc 上的请求不会挡住别的请求；hc 调用本身带期限（`hc::HC_CALL_DEADLINE`）。
 
 pub mod guard;
-pub mod open;
+pub mod stdio;
 pub mod token;
 
 mod body;
@@ -27,12 +28,21 @@ use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
 use crate::{config, flow, hc, hc::instances, lint, staff, view, view::markdown};
 use body::{Req, ShellBody, TextBody, parse_body, query_param};
-use guard::{Guard, MAX_BODY, RequestMeta, Via, WriteMeta};
-use reply::{APP_CSS, APP_JS, Reply, index_page, method_not_allowed, rejected, status_for};
+use guard::{Guard, MAX_BODY, RequestMeta, WriteMeta};
+use reply::{Reply, method_not_allowed, notice_page, rejected, status_for};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// 接口版本（PLAN §4.31.3）：hello 帧与 `GET /api/meta` 的 `api`。外壳编进同一个数，严格相等才开窗口。
+/// 只加字段不升；删改字段、改语义、改 stdio 帧协议才升。起始 2（1 是 serve 自带网页的那一代）。
+pub const API_LEVEL: u32 = 2;
+
+/// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
+pub fn build_info() -> Value {
+    json!({ "version": env!("CARGO_PKG_VERSION"), "commit": env!("BUILD_GIT_COMMIT") })
+}
 
 /// `stop_on_eof` 停止接收新请求后，最多再等正在处理的请求这么久；超时就直接退出，
 /// 宁可打断一个卡住的请求（例如卡在外部命令上），也不让父进程死后留下进程。
@@ -76,6 +86,12 @@ pub struct Server {
     http: Arc<tiny_http::Server>,
     port: u16,
     guard: Guard,
+    app: Arc<App>,
+}
+
+/// 与传输无关的那一半：路由、处理函数和两个缓存。HTTP（[`Server`]）和 stdio（[`stdio`]，PLAN §4.31）
+/// 共用同一个 `App`，所以两种传输的接口行为逐字相同。
+struct App {
     home: CrewHome,
     project: Project,
     /// `hc get` 的 label 缓存（PLAN §4.16）。读请求并发，**不在持锁时调用 hc**：锁内取快照、
@@ -83,6 +99,17 @@ pub struct Server {
     labels: Mutex<Cached<flow::LabelCache>>,
     /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），只有 `/api/instances` 用；用法同 `labels`。
     shells: Mutex<Cached<hc::ShellCache>>,
+}
+
+impl App {
+    fn new(home: CrewHome, project: Project) -> App {
+        App {
+            home,
+            project,
+            labels: Mutex::new(Cached::new(flow::LabelCache::new())),
+            shells: Mutex::new(Cached::new(hc::ShellCache::new())),
+        }
+    }
 }
 
 impl Server {
@@ -119,10 +146,7 @@ impl Server {
             http: Arc::new(http),
             port,
             guard,
-            home,
-            project,
-            labels: Mutex::new(Cached::new(flow::LabelCache::new())),
-            shells: Mutex::new(Cached::new(hc::ShellCache::new())),
+            app: Arc::new(App::new(home, project)),
         })
     }
 
@@ -130,7 +154,8 @@ impl Server {
         self.port
     }
 
-    /// 带 token 的首次访问地址。
+    /// 打在 stdout 上的那一行：端口和 token（格式沿用旧版，测试与联调脚本按它解析；token 只认
+    /// `X-Crew-Token` 头，地址里的 `?token=` 不再起作用）。
     pub fn url(&self) -> String {
         format!(
             "http://127.0.0.1:{}/?token={}",
@@ -207,7 +232,7 @@ impl Server {
                 }
                 continue;
             }
-            // 静态资源、不认识的方法：不碰 hc，主循环直接回。
+            // 说明页、不认识的方法：不碰 hc，主循环直接回。
             let write = match request.method() {
                 tiny_http::Method::Get if is_static(request.url()) => {
                     server.respond(request);
@@ -246,10 +271,10 @@ impl Server {
         respond(request, reply);
     }
 
-    /// 过 [`guard`]：`Host` 白名单、token（cookie / 头 / 首次的 query）。
-    fn authorize(&self, request: &tiny_http::Request) -> std::result::Result<Via, Reply> {
+    /// 过 [`guard`]：`Host` 白名单、不带 `Origin`、`X-Crew-Token` 头。
+    fn authorize(&self, request: &tiny_http::Request) -> std::result::Result<(), Reply> {
         let url = request.url().to_owned();
-        let (path, query) = split_url(&url);
+        let (path, _) = split_url(&url);
         let header = |name: &'static str| {
             request
                 .headers()
@@ -257,18 +282,12 @@ impl Server {
                 .find(|h| h.field.equiv(name))
                 .map(|h| h.value.as_str().to_owned())
         };
-        let (host, origin, cookie, token_header) = (
-            header("Host"),
-            header("Origin"),
-            header("Cookie"),
-            header("X-Crew-Token"),
-        );
+        let (host, origin, token_header) =
+            (header("Host"), header("Origin"), header("X-Crew-Token"));
         let meta = RequestMeta {
             host: host.as_deref(),
             origin: origin.as_deref(),
-            cookie: cookie.as_deref(),
             token_header: token_header.as_deref(),
-            query_token: query_param(query, "token"),
         };
         self.guard
             .check(&meta)
@@ -285,29 +304,26 @@ impl Server {
                 .find(|h| h.field.equiv(name))
                 .map(|h| h.value.as_str().to_owned())
         };
-        let (host, origin, cookie, token_header) = (
-            header("Host"),
-            header("Origin"),
-            header("Cookie"),
-            header("X-Crew-Token"),
-        );
-        let (crew_request, content_type, if_match) = (
-            header("X-Crew-Request"),
-            header("Content-Type"),
-            header("If-Match"),
-        );
+        let (host, origin, token_header) =
+            (header("Host"), header("Origin"), header("X-Crew-Token"));
+        let (content_type, if_match) = (header("Content-Type"), header("If-Match"));
         let meta = RequestMeta {
             host: host.as_deref(),
             origin: origin.as_deref(),
-            cookie: cookie.as_deref(),
             token_header: token_header.as_deref(),
-            query_token: query_param(query, "token"),
         };
         let method = request.method().clone();
-        let via = match self.guard.check(&meta) {
-            Ok(via) => via,
-            Err(reject) => return rejected(&method, path, reject),
-        };
+        // 说明页给拉起新版 crew 的旧版 app 看（它按旧流程打开 `/?token=`，不带 token 头）：
+        // 只过 Host 白名单，不含任何数据。
+        if method == tiny_http::Method::Get && path == "/" {
+            return match self.guard.check_host(meta.host) {
+                Ok(()) => notice_page(),
+                Err(reject) => rejected(&method, path, reject),
+            };
+        }
+        if let Err(reject) = self.guard.check(&meta) {
+            return rejected(&method, path, reject);
+        }
         let write = match method {
             tiny_http::Method::Get => false,
             tiny_http::Method::Post | tiny_http::Method::Put | tiny_http::Method::Delete => true,
@@ -322,8 +338,6 @@ impl Server {
         let mut body = Vec::new();
         if write {
             let write_meta = WriteMeta {
-                origin: origin.as_deref(),
-                crew_request: crew_request.as_deref(),
                 content_type: content_type.as_deref(),
                 content_length: request.body_length(),
             };
@@ -347,17 +361,6 @@ impl Server {
                 );
             }
         }
-        // 首次带 ?token= 打开页面：换成 cookie 后重定向，地址栏和历史里不再留 token。
-        if via == Via::Query && path == "/" && !write {
-            let cookie = format!(
-                "{}={}; HttpOnly; SameSite=Strict; Path=/",
-                self.guard.cookie_name(),
-                self.guard.token()
-            );
-            return Reply::new(302, "text/plain; charset=utf-8", Vec::new())
-                .header("Location", "/")
-                .header("Set-Cookie", cookie);
-        }
         let req = Req {
             method,
             path,
@@ -365,7 +368,14 @@ impl Server {
             if_match,
             body: &body,
         };
-        match self.route(&req) {
+        self.app.dispatch(&req)
+    }
+}
+
+impl App {
+    /// 一个已通过传输层校验的请求 → 回复（HTTP 与 stdio 共用）。库错误映射成 `{error,hint}`。
+    fn dispatch(&self, req: &Req<'_>) -> Reply {
+        match self.route(req) {
             Ok(reply) => reply,
             Err(err) => {
                 if status_for(err.kind()) >= 500 {
@@ -392,9 +402,6 @@ impl Server {
             };
         }
         match (&req.method, req.path) {
-            (Get, "/" | "/index.html") => index_page(),
-            (Get, "/app.css") => Ok(Reply::text("text/css; charset=utf-8", APP_CSS)),
-            (Get, "/app.js") => Ok(Reply::text("text/javascript; charset=utf-8", APP_JS)),
             (Get, "/api/staff") => {
                 let all = staff::available(&self.home, &self.project)?;
                 Reply::json(&view::list_json(&all))
@@ -420,10 +427,7 @@ impl Server {
                 Some(rest) => self.staff_route(req, rest),
                 None if matches!(
                     path,
-                    "/" | "/index.html"
-                        | "/app.css"
-                        | "/app.js"
-                        | "/api/staff"
+                    "/" | "/api/staff"
                         | "/api/lint"
                         | "/api/instances"
                         | "/api/terminals"
@@ -523,6 +527,8 @@ impl Server {
                 "profile_md_chars": PROFILE_MAX_CHARS,
             },
             "agents": ["pi", "claude", "codex"],
+            "api": API_LEVEL,
+            "build": build_info(),
         })
     }
 }
@@ -560,12 +566,9 @@ impl<T: Clone> Cached<T> {
     }
 }
 
-/// 不碰 hc、不读数据目录的静态资源：主循环直接回。
+/// 不碰 hc、不读数据目录的说明页：主循环直接回（仍先过 guard，见 `respond`）。
 fn is_static(url: &str) -> bool {
-    matches!(
-        split_url(url).0,
-        "/" | "/index.html" | "/app.css" | "/app.js"
-    )
+    split_url(url).0 == "/"
 }
 
 fn respond(request: tiny_http::Request, reply: Reply) {

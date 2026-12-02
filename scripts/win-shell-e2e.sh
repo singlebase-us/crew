@@ -195,14 +195,14 @@ CREW_WINPID=$(win_pid "(Get-CimInstance Win32_Process -Filter \"Name='crew.exe'\
 [ -n "$CREW_WINPID" ] || fail "找不到 crew serve 的 Windows 进程"
 say "crew serve：port=$PORT windows pid=$CREW_WINPID"
 
-# 页面的写请求：Host、token、同源 Origin、X-Crew-Request、JSON 体（体从文件读，中文路径不经命令行）。
+# 写请求：Host、token、JSON 体（体从文件读，中文路径不经命令行）。HTTP 模式不认 Origin（PLAN §4.31）。
 api() {
   local method=$1 path=$2 body=${3:-}
   local args=(-s -o "$(w "$WORK/resp.json")" -w '%{http_code}' -X "$method"
     -H "Host: 127.0.0.1:$PORT" -H "X-Crew-Token: $TOKEN")
   if [ -n "$body" ]; then
     printf '%s' "$body" >"$WORK/req.json"
-    args+=(-H "Origin: http://127.0.0.1:$PORT" -H "X-Crew-Request: 1" -H "Content-Type: application/json"
+    args+=(-H "Content-Type: application/json"
       --data-binary "@$(w "$WORK/req.json")")
   fi
   (cd /mnt/c && "$CURL" "${args[@]}" "http://127.0.0.1:$PORT$path")

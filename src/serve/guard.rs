@@ -1,25 +1,19 @@
-//! 每个请求的安全校验：Host → Origin → token。纯函数，不碰网络，便于单元测试。
+//! HTTP 模式下每个请求的安全校验：Host → Origin → token。纯函数，不碰网络，便于单元测试。
 //!
-//! 威胁模型：本机其他网页（恶意站点、DNS rebinding）通过浏览器访问 127.0.0.1 上的接口。
-//! Host 白名单挡住 rebinding，Origin 同源挡住跨站 fetch，token 挡住不知道地址的本机进程
-//! 和浏览器里的其他来源。同一系统用户的进程能读 /proc 拿到 token，这不在防护范围内（DESIGN 第 9 条）。
+//! 2026-12-03 起 app 走 `crew serve --stdio`（PLAN §4.31），HTTP 监听只留给测试和调试，
+//! 合法客户端只有不带 `Origin` 的程序（测试、`curl`、联调脚本）。威胁模型：本机其他网页
+//! （恶意站点、DNS rebinding）通过浏览器访问 127.0.0.1 上的接口。Host 白名单挡住 rebinding；
+//! 浏览器对跨源 fetch、非 GET 请求和所有 WebSocket 握手都带 `Origin`，所以**带 `Origin` 的请求
+//! 一律拒绝**就挡住了网页；`<img src>` 这类不带 `Origin` 的 GET 读不到响应，也过不了 token。
+//! token 只认请求头 `X-Crew-Token`（不进 URL、不下发 cookie）。同一系统用户的进程能读 /proc
+//! 拿到 token，这不在防护范围内（DESIGN 第 9 条）。
 
 /// 校验需要的请求信息，由 HTTP 壳从原始请求里抽出来。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RequestMeta<'a> {
     pub host: Option<&'a str>,
     pub origin: Option<&'a str>,
-    pub cookie: Option<&'a str>,
     pub token_header: Option<&'a str>,
-    pub query_token: Option<&'a str>,
-}
-
-/// 通过校验时 token 的来源；`Query` 表示需要下发 cookie。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Via {
-    Query,
-    Header,
-    Cookie,
 }
 
 /// 拒绝原因：HTTP 状态码、错误与提示。
@@ -36,8 +30,6 @@ pub const MAX_BODY: usize = 256 * 1024;
 /// 写请求额外需要的请求信息。`content_length` 为 `None` 表示没有该头（例如分块传输）。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WriteMeta<'a> {
-    pub origin: Option<&'a str>,
-    pub crew_request: Option<&'a str>,
     pub content_type: Option<&'a str>,
     pub content_length: Option<usize>,
 }
@@ -56,73 +48,40 @@ impl Guard {
         &self.token
     }
 
-    /// cookie 不区分端口，名字带上端口，几个 `crew serve` 同时开不会互相覆盖。
-    pub fn cookie_name(&self) -> String {
-        format!("crew_token_{}", self.port)
+    /// 只查 Host 白名单（说明页 `/` 用：不含数据，旧版 app 不带 token 也要看得到）。
+    pub fn check_host(&self, host: Option<&str>) -> Result<(), Reject> {
+        if self.host_allowed(host.map(str::trim).unwrap_or("")) {
+            return Ok(());
+        }
+        Err(Reject {
+            status: 403,
+            error: "host is not in the allowlist",
+            hint: "use the http://127.0.0.1:<port>/ address printed by crew serve, or localhost:<port>",
+        })
     }
 
-    pub fn check(&self, req: &RequestMeta<'_>) -> Result<Via, Reject> {
-        let host = req.host.map(str::trim).unwrap_or("");
-        if !self.host_allowed(host) {
+    pub fn check(&self, req: &RequestMeta<'_>) -> Result<(), Reject> {
+        self.check_host(req.host)?;
+        if req.origin.is_some() {
             return Err(Reject {
                 status: 403,
-                error: "host is not in the allowlist",
-                hint: "open the http://127.0.0.1:<port>/ address printed by crew serve, or use localhost:<port>",
+                error: "requests from web pages are refused",
+                hint: "crew serve over HTTP is for tests and debugging; send requests without an Origin header (the crew app uses crew serve --stdio)",
             });
         }
-        if let Some(origin) = req.origin {
-            let same = origin
-                .strip_prefix("http://")
-                .is_some_and(|rest| rest.eq_ignore_ascii_case(host));
-            if !same {
-                return Err(Reject {
-                    status: 403,
-                    error: "cross-origin request refused",
-                    hint: "only requests from the crew serve page are accepted; open the page at the address crew serve printed",
-                });
-            }
-        }
-        if req.query_token.is_some_and(|t| self.matches(t)) {
-            return Ok(Via::Query);
-        }
         if req.token_header.is_some_and(|t| self.matches(t)) {
-            return Ok(Via::Header);
-        }
-        let name = self.cookie_name();
-        let from_cookie = req
-            .cookie
-            .into_iter()
-            .flat_map(|c| c.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .any(|(k, v)| k == name && self.matches(v));
-        if from_cookie {
-            return Ok(Via::Cookie);
+            return Ok(());
         }
         Err(Reject {
             status: 401,
             error: "missing or wrong token",
-            hint: "open the full address crew serve printed on startup (with ?token=); with curl, send the X-Crew-Token header",
+            hint: "send the token from the address crew serve printed on startup in the X-Crew-Token header",
         })
     }
 
-    /// 写请求在 [`Guard::check`] 之后的附加校验（PLAN §4.7）：必须带 Origin（同源已由
-    /// `check` 核对）、必须带 `X-Crew-Request: 1`、有请求体时只收 JSON、请求体不超过 [`MAX_BODY`]。
-    /// 跨站页面能让浏览器带上 cookie，但加不了自定义头；缺 Origin 的请求不是浏览器页面发出的写请求。
+    /// 写请求在 [`Guard::check`] 之后的附加校验（PLAN §4.7）：有请求体时只收 JSON、请求体不超过
+    /// [`MAX_BODY`]。
     pub fn check_write(&self, req: &WriteMeta<'_>) -> Result<(), Reject> {
-        if req.origin.is_none() {
-            return Err(Reject {
-                status: 403,
-                error: "write request is missing Origin",
-                hint: "writes are only accepted from the crew serve page; when testing with curl, add -H 'Origin: http://127.0.0.1:<port>'",
-            });
-        }
-        if req.crew_request.map(str::trim) != Some("1") {
-            return Err(Reject {
-                status: 403,
-                error: "write request is missing X-Crew-Request: 1",
-                hint: "use the crew serve page; when testing with curl, add -H 'X-Crew-Request: 1'",
-            });
-        }
         if req.content_length.is_some_and(|n| n > MAX_BODY) {
             return Err(Reject {
                 status: 413,
@@ -187,7 +146,7 @@ mod tests {
                 host: Some(host),
                 ..ok_meta()
             };
-            assert_eq!(g.check(&meta), Ok(Via::Header), "{host}");
+            assert_eq!(g.check(&meta), Ok(()), "{host}");
         }
         for host in [
             "",
@@ -210,95 +169,62 @@ mod tests {
         assert_eq!(g.check(&meta).unwrap_err().status, 403);
     }
 
+    /// PLAN §4.31：serve 不再提供页面，浏览器发出的请求（都带 Origin）一律拒绝，同源的也一样。
     #[test]
-    fn origin_must_match_host() {
+    fn any_origin_is_refused() {
         let g = guard();
-        let same = RequestMeta {
-            origin: Some("http://127.0.0.1:7878"),
-            ..ok_meta()
-        };
-        assert_eq!(g.check(&same), Ok(Via::Header));
         for origin in [
+            "http://127.0.0.1:7878",
             "http://localhost:7878",
-            "https://127.0.0.1:7878",
+            "http://tauri.localhost",
+            "tauri://localhost",
             "http://evil.example",
             "null",
+            "",
         ] {
             let meta = RequestMeta {
                 origin: Some(origin),
                 ..ok_meta()
             };
-            assert_eq!(g.check(&meta).unwrap_err().status, 403, "{origin}");
+            let reject = g.check(&meta).unwrap_err();
+            assert_eq!(reject.status, 403, "{origin}");
+            assert!(reject.hint.contains("Origin"), "{origin}");
         }
     }
 
     #[test]
-    fn token_sources() {
+    fn only_the_token_header_counts() {
         let g = guard();
         let base = RequestMeta {
             host: Some("localhost:7878"),
             ..RequestMeta::default()
         };
         assert_eq!(g.check(&base).unwrap_err().status, 401);
-        let query = RequestMeta {
-            query_token: Some(TOKEN),
-            ..base.clone()
-        };
-        assert_eq!(g.check(&query), Ok(Via::Query));
-        let cookie = RequestMeta {
-            cookie: Some("other=1; crew_token_7878=abc123"),
-            ..base.clone()
-        };
-        assert_eq!(g.check(&cookie), Ok(Via::Cookie));
-        for bad in [
-            "crew_token_7879=abc123",
-            "crew_token_7878=abc12",
-            "crew_token_7878=",
-        ] {
+        for bad in ["abc124", "abc12", "", "abc1234"] {
             let meta = RequestMeta {
-                cookie: Some(bad),
+                token_header: Some(bad),
                 ..base.clone()
             };
             assert_eq!(g.check(&meta).unwrap_err().status, 401, "{bad}");
         }
-        let wrong = RequestMeta {
-            token_header: Some("abc124"),
-            query_token: Some(""),
+        let good = RequestMeta {
+            token_header: Some(TOKEN),
             ..base
         };
-        assert_eq!(g.check(&wrong).unwrap_err().status, 401);
+        assert_eq!(g.check(&good), Ok(()));
     }
 
     fn write_meta() -> WriteMeta<'static> {
         WriteMeta {
-            origin: Some("http://127.0.0.1:7878"),
-            crew_request: Some("1"),
             content_type: Some("application/json; charset=utf-8"),
             content_length: Some(10),
         }
     }
 
     #[test]
-    fn write_requires_origin_and_custom_header() {
-        let g = guard();
-        assert_eq!(g.check_write(&write_meta()), Ok(()));
-        let no_origin = WriteMeta {
-            origin: None,
-            ..write_meta()
-        };
-        assert_eq!(g.check_write(&no_origin).unwrap_err().status, 403);
-        for bad in [None, Some("0"), Some("")] {
-            let meta = WriteMeta {
-                crew_request: bad,
-                ..write_meta()
-            };
-            assert_eq!(g.check_write(&meta).unwrap_err().status, 403, "{bad:?}");
-        }
-    }
-
-    #[test]
     fn write_body_type_and_size() {
         let g = guard();
+        assert_eq!(g.check_write(&write_meta()), Ok(()));
         for ct in [None, Some("text/plain"), Some("application/jsonx")] {
             let meta = WriteMeta {
                 content_type: ct,
@@ -309,7 +235,6 @@ mod tests {
         let empty = WriteMeta {
             content_type: None,
             content_length: Some(0),
-            ..write_meta()
         };
         assert_eq!(g.check_write(&empty), Ok(()));
         let big = WriteMeta {

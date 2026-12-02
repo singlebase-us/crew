@@ -67,21 +67,18 @@ fn cli_json(sb: &Sandbox, args: &[&str]) -> Value {
 
 // ---- 写请求的安全校验 ----
 
-/// 除 `skip` 指定的头之外，带齐页面写请求的全部头。
-fn write_headers<'a>(serve: &'a Serve, host: &'a str, origin: &'a str) -> Vec<(&'a str, &'a str)> {
+/// 除 `skip` 指定的头之外，带齐写请求的全部头。
+fn write_headers<'a>(serve: &'a Serve, host: &'a str) -> Vec<(&'a str, &'a str)> {
     vec![
         ("Host", host),
         ("X-Crew-Token", serve.token.as_str()),
-        ("Origin", origin),
-        ("X-Crew-Request", "1"),
         ("Content-Type", "application/json"),
     ]
 }
 
 fn send_without(serve: &Serve, skip: &str, replace: Option<(&str, &str)>) -> Response {
     let host = serve.host();
-    let origin = format!("http://{host}");
-    let mut headers: Vec<(&str, &str)> = write_headers(serve, &host, &origin)
+    let mut headers: Vec<(&str, &str)> = write_headers(serve, &host)
         .into_iter()
         .filter(|(k, _)| *k != skip)
         .collect();
@@ -102,30 +99,28 @@ fn assert_memory_untouched(sb: &Sandbox) {
     assert_eq!(read(sb, "staff/glob/memory.log"), None);
 }
 
+/// 浏览器发的写请求（带 Origin，同源的也一样）一律拒绝，什么都不写（PLAN §4.31）。
 #[test]
-fn write_without_origin_rejected() {
+fn write_with_any_origin_rejected() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
-    send_without(&serve, "Origin", None).assert_rejected(403);
-    assert_memory_untouched(&sb);
-}
-
-#[test]
-fn write_with_foreign_origin_rejected() {
-    let sb = sandbox();
-    let serve = Serve::start(&sb);
-    for origin in ["http://evil.example", "null"] {
+    let same = format!("http://{}", serve.host());
+    for origin in [
+        "http://evil.example",
+        "null",
+        same.as_str(),
+        "tauri://localhost",
+    ] {
         send_without(&serve, "Origin", Some(("Origin", origin))).assert_rejected(403);
     }
     assert_memory_untouched(&sb);
 }
 
 #[test]
-fn write_without_custom_header_rejected() {
+fn write_without_token_rejected() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
-    send_without(&serve, "X-Crew-Request", None).assert_rejected(403);
-    send_without(&serve, "X-Crew-Request", Some(("X-Crew-Request", "0"))).assert_rejected(403);
+    send_without(&serve, "X-Crew-Token", None).assert_rejected(401);
     assert_memory_untouched(&sb);
 }
 
@@ -143,9 +138,8 @@ fn write_body_too_large_returns_413() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let host = serve.host();
-    let origin = format!("http://{host}");
     // 只声明长度不发请求体：服务端按 Content-Length 先行拒绝，不读请求体。
-    let mut headers = write_headers(&serve, &host, &origin);
+    let mut headers = write_headers(&serve, &host);
     headers.push(("Content-Length", "262145"));
     serve
         .send("POST", "/api/staff/glob/memory", &headers, None)
@@ -345,6 +339,18 @@ fn meta_limits_follow_memory_plan() {
     assert_eq!(limits["memory_entries"], crew::memory::MAX_ENTRIES);
     // MI4 删掉了过渡字段 memory_total_chars：网页改读 memory_inject_chars。
     assert!(limits.get("memory_total_chars").is_none(), "{limits}");
+}
+
+/// PLAN §4.31.3：`api` 与外壳编进去的数严格比较；`build` 只用于提示。
+#[test]
+fn meta_reports_api_level_and_build() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let meta = serve.get_json("/api/meta");
+    assert_eq!(meta["api"], crew::serve::API_LEVEL);
+    assert_eq!(meta["build"]["version"], env!("CARGO_PKG_VERSION"));
+    let commit = meta["build"]["commit"].as_str().unwrap();
+    assert!(!commit.is_empty(), "{meta}");
 }
 
 #[test]

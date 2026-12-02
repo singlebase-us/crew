@@ -1,5 +1,5 @@
 //! 原生 Windows 上用到的几个系统调用（PLAN §2「平台系统调用不引入 crate」），以及 unix 上的
-//! [`effective_uid`]。
+//! [`effective_uid`]、两边都有的 [`take_stdout`]。
 //!
 //! 只有五六个签名稳定的函数，手写 `extern` 声明比引入 `windows-sys` / `libc` 划算。
 //! unix 上 `process_alive` 只有一个保守的兜底实现。
@@ -21,6 +21,34 @@ mod imp {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+    }
+
+    const STD_OUTPUT_HANDLE: u32 = -11_i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12_i32 as u32;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    /// 见 [`super::take_stdout`]。std 每次写 stdout、以及子进程继承标准句柄时都现取 `GetStdHandle`，
+    /// 所以换掉进程的标准输出句柄之后，它们都落到 stderr。
+    pub fn take_stdout() -> std::io::Result<std::fs::File> {
+        use std::os::windows::io::FromRawHandle;
+        // SAFETY: 两个调用只读写进程的标准句柄表；返回值在下面检查。
+        let (out, err) = unsafe {
+            (
+                GetStdHandle(STD_OUTPUT_HANDLE),
+                GetStdHandle(STD_ERROR_HANDLE),
+            )
+        };
+        if out.is_null() || out as isize == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::other("the process has no standard output"));
+        }
+        // SAFETY: `err` 是本进程的标准错误句柄（可能为空，空句柄等于「没有 stdout」）。
+        if unsafe { SetStdHandle(STD_OUTPUT_HANDLE, err) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `out` 已经从标准句柄表里摘下，此后只有这个 File 拥有它。
+        Ok(unsafe { std::fs::File::from_raw_handle(out) })
     }
 
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -82,6 +110,34 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{ignore_ctrl_c, process_alive, random_bytes};
+
+/// 把进程原来的标准输出交给调用方独占，并让此后写「stdout」的一切（`println!`、继承标准输出的
+/// 子进程）都落到 stderr。`crew serve --stdio`（PLAN §4.31.2）用它保护帧流：管道上混进一个字节，
+/// 外壳就再也对不上帧。只应在进程起来、还没起任何线程或子进程时调用一次。
+#[cfg(windows)]
+pub use imp::take_stdout;
+
+/// 同 Windows 版：`dup(1)` 留给调用方，再 `dup2(2, 1)`。
+#[cfg(unix)]
+pub fn take_stdout() -> std::io::Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+    unsafe extern "C" {
+        fn dup(fd: i32) -> i32;
+        fn dup2(old: i32, new: i32) -> i32;
+    }
+    // SAFETY: dup 只复制本进程的描述符 1，返回值在下面检查。
+    let kept = unsafe { dup(1) };
+    if kept < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `kept` 是刚复制出来、只归这里的描述符。
+    let file = unsafe { std::fs::File::from_raw_fd(kept) };
+    // SAFETY: 把描述符 1 指向 2；失败时 `file` 照样有效，只是 stdout 没挪开，报错让调用方停下。
+    if unsafe { dup2(2, 1) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(file)
+}
 
 /// 非 Windows 上不写提示文件（PLAN §3.6），没有要按 pid 清理的东西；保守地当作在运行。
 #[cfg(not(windows))]
