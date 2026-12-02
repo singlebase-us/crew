@@ -127,6 +127,26 @@ impl Reply {
         self
     }
 
+    pub(super) fn status_code(&self) -> u16 {
+        self.status
+    }
+
+    pub(super) fn content_type(&self) -> &'static str {
+        self.content_type
+    }
+
+    /// 处理函数自己加的头（不含公共头）；stdio 只转 `ETag`（PLAN §4.31.2）。
+    pub(super) fn header_value(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub(super) fn body(&self) -> &[u8] {
+        &self.body
+    }
+
     pub(super) fn into_response(self) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
         let mut response = tiny_http::Response::from_data(self.body).with_status_code(self.status);
         // 响应自己设了同名头（首页的 CSP）就不再加公共的那个。

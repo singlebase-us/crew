@@ -11,6 +11,7 @@
 
 pub mod guard;
 pub mod open;
+pub mod stdio;
 pub mod token;
 
 mod body;
@@ -33,6 +34,15 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// 接口版本（PLAN §4.31.3）：hello 帧与 `GET /api/meta` 的 `api`。外壳编进同一个数，严格相等才开窗口。
+/// 只加字段不升；删改字段、改语义、改 stdio 帧协议才升。起始 2（1 是 serve 自带网页的那一代）。
+pub const API_LEVEL: u32 = 2;
+
+/// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
+pub fn build_info() -> Value {
+    json!({ "version": env!("CARGO_PKG_VERSION"), "commit": env!("BUILD_GIT_COMMIT") })
+}
 
 /// `stop_on_eof` 停止接收新请求后，最多再等正在处理的请求这么久；超时就直接退出，
 /// 宁可打断一个卡住的请求（例如卡在外部命令上），也不让父进程死后留下进程。
@@ -76,6 +86,12 @@ pub struct Server {
     http: Arc<tiny_http::Server>,
     port: u16,
     guard: Guard,
+    app: Arc<App>,
+}
+
+/// 与传输无关的那一半：路由、处理函数和两个缓存。HTTP（[`Server`]）和 stdio（[`stdio`]，PLAN §4.31）
+/// 共用同一个 `App`，所以两种传输的接口行为逐字相同。
+struct App {
     home: CrewHome,
     project: Project,
     /// `hc get` 的 label 缓存（PLAN §4.16）。读请求并发，**不在持锁时调用 hc**：锁内取快照、
@@ -83,6 +99,17 @@ pub struct Server {
     labels: Mutex<Cached<flow::LabelCache>>,
     /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），只有 `/api/instances` 用；用法同 `labels`。
     shells: Mutex<Cached<hc::ShellCache>>,
+}
+
+impl App {
+    fn new(home: CrewHome, project: Project) -> App {
+        App {
+            home,
+            project,
+            labels: Mutex::new(Cached::new(flow::LabelCache::new())),
+            shells: Mutex::new(Cached::new(hc::ShellCache::new())),
+        }
+    }
 }
 
 impl Server {
@@ -119,10 +146,7 @@ impl Server {
             http: Arc::new(http),
             port,
             guard,
-            home,
-            project,
-            labels: Mutex::new(Cached::new(flow::LabelCache::new())),
-            shells: Mutex::new(Cached::new(hc::ShellCache::new())),
+            app: Arc::new(App::new(home, project)),
         })
     }
 
@@ -365,7 +389,14 @@ impl Server {
             if_match,
             body: &body,
         };
-        match self.route(&req) {
+        self.app.dispatch(&req)
+    }
+}
+
+impl App {
+    /// 一个已通过传输层校验的请求 → 回复（HTTP 与 stdio 共用）。库错误映射成 `{error,hint}`。
+    fn dispatch(&self, req: &Req<'_>) -> Reply {
+        match self.route(req) {
             Ok(reply) => reply,
             Err(err) => {
                 if status_for(err.kind()) >= 500 {
@@ -523,6 +554,8 @@ impl Server {
                 "profile_md_chars": PROFILE_MAX_CHARS,
             },
             "agents": ["pi", "claude", "codex"],
+            "api": API_LEVEL,
+            "build": build_info(),
         })
     }
 }

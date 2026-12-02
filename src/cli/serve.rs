@@ -7,7 +7,27 @@ use crew::serve::{Server, open};
 use std::io::Write;
 use std::path::Path;
 
-pub fn run(port: u16, open_browser: bool, exit_on_stdin_close: bool) -> crew::Result<()> {
+/// `crew serve --stdio`（PLAN §4.31.2）：桌面外壳经 stdin / stdout 帧通信。先把原来的 stdout
+/// 留给帧，再起任何线程或子进程。
+pub fn run_stdio() -> crew::Result<()> {
+    let frames = crew::infra::sys::take_stdout().map_err(|e| {
+        crew::Error::io(
+            "set aside",
+            Path::new("stdout"),
+            e,
+            "run crew serve --stdio with stdout connected to a pipe",
+        )
+    })?;
+    let (home, project, cwd) = context()?;
+    eprintln!(
+        "crew: serving the desktop app over stdio (current project {})",
+        cwd.display()
+    );
+    crew::serve::stdio::run(home, project, std::io::stdin(), frames);
+    Ok(())
+}
+
+fn context() -> crew::Result<(CrewHome, Project, std::path::PathBuf)> {
     let home = CrewHome::from_env()?;
     let cwd = std::env::current_dir().map_err(|e| {
         crew::Error::io(
@@ -21,7 +41,11 @@ pub fn run(port: u16, open_browser: bool, exit_on_stdin_close: bool) -> crew::Re
     if let Some(warning) = project.warning() {
         eprintln!("{warning}");
     }
+    Ok((home, project, cwd))
+}
 
+pub fn run(port: u16, open_browser: bool, exit_on_stdin_close: bool) -> crew::Result<()> {
+    let (home, project, cwd) = context()?;
     let server = Server::bind(port, home, project)?;
     if exit_on_stdin_close {
         server.stop_on_eof(std::io::stdin());

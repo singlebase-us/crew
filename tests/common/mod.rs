@@ -23,6 +23,7 @@ pub mod connect;
 #[cfg(target_os = "linux")]
 pub mod pty;
 pub mod serve;
+pub mod stdio;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

@@ -169,6 +169,9 @@ enum Command {
         /// Exit (code 0) when stdin reaches EOF; for a parent that holds a stdin pipe, so crew serve ends even if the parent is killed
         #[arg(long)]
         exit_on_stdin_close: bool,
+        /// Serve the desktop app over stdin/stdout frames instead of HTTP (no port, no token); exits when stdin reaches EOF
+        #[arg(long, conflicts_with_all = ["port", "open", "exit_on_stdin_close"])]
+        stdio: bool,
     },
 }
 
@@ -205,10 +208,15 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             open,
             no_open: _,
             exit_on_stdin_close,
+            stdio,
         } => {
             // 网页能以「人」的身份写全部数据，员工会话里不能起。
             session::check_write("serve")?;
-            serve::run(port, open, exit_on_stdin_close)
+            if stdio {
+                serve::run_stdio()
+            } else {
+                serve::run(port, open, exit_on_stdin_close)
+            }
         }
         Command::Hire {
             name,

@@ -347,6 +347,18 @@ fn meta_limits_follow_memory_plan() {
     assert!(limits.get("memory_total_chars").is_none(), "{limits}");
 }
 
+/// PLAN §4.31.3：`api` 与外壳编进去的数严格比较；`build` 只用于提示。
+#[test]
+fn meta_reports_api_level_and_build() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let meta = serve.get_json("/api/meta");
+    assert_eq!(meta["api"], crew::serve::API_LEVEL);
+    assert_eq!(meta["build"]["version"], env!("CARGO_PKG_VERSION"));
+    let commit = meta["build"]["commit"].as_str().unwrap();
+    assert!(!commit.is_empty(), "{meta}");
+}
+
 #[test]
 fn memory_update_with_stale_base_returns_409() {
     let sb = sandbox();

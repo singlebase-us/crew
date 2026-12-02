@@ -15,7 +15,7 @@
 
 use super::guard::{RequestMeta, Via};
 use super::reply::{Reply, rejected};
-use super::{Server, query_param, split_url};
+use super::{App, Server, query_param, split_url};
 use crate::hc;
 use std::io::Write;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -33,9 +33,9 @@ const PONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// 网页若转发，它会在终端里变成 SIGQUIT，误按一下就能让 agent 退出并留 core。网页里不转发。
 const DETACH_KEY: u8 = 0x1c;
 /// WebSocket 正常关闭：客户端走了、`hc connect` 自己死了、终端还在跑。
-const CLOSE_NORMAL: u16 = 1000;
+pub(super) const CLOSE_NORMAL: u16 = 1000;
 /// hc 关了通道、而且终端确实结束了（`state = finished`）：reason 带退出码（PLAN §4.26 V2-be）。
-const CLOSE_FINISHED: u16 = 4000;
+pub(super) const CLOSE_FINISHED: u16 = 4000;
 /// CLOSE 帧之后查终端状态的期限：core 正在停止或重启时 `hc get` 会等它起来，不能无限期地
 /// 把关闭帧压着（浏览器这时还停在「已连接」）。到期按读不到处理，关闭码回到 1000。
 const LOOKUP_DEADLINE: Duration = Duration::from_secs(2);
@@ -83,7 +83,7 @@ pub(super) fn wants_websocket(request: &tiny_http::Request) -> bool {
     header(request, "Upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
 }
 
-impl Server {
+impl App {
     /// M0：`GET /api/terminals/<addr>/screen`，字段名照 `hc read --json`。
     pub(super) fn terminal_screen(&self, address: &str) -> crate::error::Result<Reply> {
         let screen = hc::screen(address)?;
@@ -103,7 +103,9 @@ impl Server {
         let cwd = hc::instances::current_dir(address)?;
         Reply::json(&serde_json::to_value(cwd).map_err(crate::view::json_error)?)
     }
+}
 
+impl Server {
     /// M1：先校验、再 attach、最后才写 101；中间任何一步失败都还是一份正常的 HTTP 错误。
     pub(super) fn terminal_stream(&self, address: &str, request: tiny_http::Request) {
         let (_, query) = split_url(request.url());
@@ -174,43 +176,15 @@ impl Server {
             );
             return;
         }
-        // 面板尺寸跟着握手来：attach 必须在 101 之前（失败时还能回 HTTP 错误），那时还读不到帧。
-        let size = match initial_size(query) {
-            Ok(size) => size,
-            Err(e) => {
-                respond(request, Reply::from_error(&e));
-                return;
-            }
-        };
-        let history = match initial_history(query) {
-            Ok(history) => history,
-            Err(e) => {
-                respond(request, Reply::from_error(&e));
-                return;
-            }
-        };
         // 先把 attach 建起来：失败时还能回一份带 hint 的 HTTP 错误，而不是一个空的 101。
-        let display = match initial_display(query) {
-            Ok(display) => display,
-            Err(e) => {
-                respond(request, Reply::from_error(&e));
+        let attached = match open_terminal(address, query) {
+            Ok(Opened::Live(attached)) => attached,
+            Ok(Opened::Finished(exit_code)) => {
+                close_right_away(request, &key, &exit_reason(exit_code));
                 return;
             }
-        };
-        let attached = match hc::attach(address, size, history, display.as_ref()) {
-            Ok(attached) => attached,
-            Err(e) => {
-                eprintln!("crew: {e}");
-                // 终端已经结束（例如从 `#term/<地址>` 打开、早就退出了的终端）：照样接受升级，马上用
-                // 4000 带上退出码关掉，和流里看到 CLOSE 帧时一样，前端不用再猜（PLAN §4.26 V2-be）。
-                // 查不到或还在跑：回原来的错误。hc 说没有这个终端时不用再问。
-                let finished = (e.kind() != crate::error::ErrorKind::NotFound)
-                    .then(|| finished_exit_code_when(address, "after hc refused to attach it"))
-                    .flatten();
-                match finished {
-                    Some(exit_code) => close_right_away(request, &key, &exit_reason(exit_code)),
-                    None => respond(request, Reply::from_error(&e)),
-                }
+            Err(reply) => {
+                respond(request, reply);
                 return;
             }
         };
@@ -221,6 +195,38 @@ impl Server {
             .spawn(move || pump(socket, attached, &owned, PONG_TIMEOUT, finished_exit_code));
         if let Err(e) = spawned {
             eprintln!("crew: cannot start the terminal stream thread: {e}");
+        }
+    }
+}
+
+/// [`open_terminal`] 的结果。
+pub(super) enum Opened {
+    /// attach 成功。
+    Live(hc::Attached),
+    /// 终端早已结束（例如从 `#term/<地址>` 打开、早就退出了的终端）：调用方马上用 4000 带上退出码
+    /// 关掉，和流里看到 CLOSE 帧时一样，前端不用再猜（PLAN §4.26 V2-be）。
+    Finished(Option<i64>),
+}
+
+/// 按流地址的查询串（`cols`、`rows`、`history`、配色与格子）attach 一个终端。WS 与 stdio
+/// （PLAN §4.31）共用；失败给一份与 HTTP 相同的错误回复。
+pub(super) fn open_terminal(address: &str, query: &str) -> Result<Opened, Reply> {
+    // 面板尺寸跟着握手来：attach 必须在流开始之前（失败时还能回错误），那时还读不到帧。
+    let size = initial_size(query).map_err(|e| Reply::from_error(&e))?;
+    let history = initial_history(query).map_err(|e| Reply::from_error(&e))?;
+    let display = initial_display(query).map_err(|e| Reply::from_error(&e))?;
+    match hc::attach(address, size, history, display.as_ref()) {
+        Ok(attached) => Ok(Opened::Live(attached)),
+        Err(e) => {
+            eprintln!("crew: {e}");
+            // 查不到或还在跑：回原来的错误。hc 说没有这个终端时不用再问。
+            let finished = (e.kind() != crate::error::ErrorKind::NotFound)
+                .then(|| finished_exit_code_when(address, "after hc refused to attach it"))
+                .flatten();
+            match finished {
+                Some(exit_code) => Ok(Opened::Finished(exit_code)),
+                None => Err(Reply::from_error(&e)),
+            }
         }
     }
 }
@@ -313,7 +319,7 @@ fn initial_display(query: &str) -> crate::error::Result<Option<hc::Display>> {
 /// 客户端的文本消息 `{"display":{"fg","bg","cursor","cell"}}`（PLAN §4.23 第 8a 条）：四个键都可省、
 /// 至少一个、不许有别的键；颜色是 `#rrggbb`，`cell` 是两个 1–1000 的整数。别的一律不是（`None`），
 /// 调用方丢弃。
-fn parse_display(payload: &[u8]) -> Option<hc::Display> {
+pub(super) fn parse_display(payload: &[u8]) -> Option<hc::Display> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     let outer = value.as_object()?;
     if outer.len() != 1 {
@@ -341,7 +347,7 @@ fn parse_display(payload: &[u8]) -> Option<hc::Display> {
 
 /// 客户端的尺寸消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
 /// 别的一律不是（`None`），调用方丢弃。
-fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
+pub(super) fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     let object = value.as_object()?;
     if object.len() != 2 {
@@ -353,7 +359,7 @@ fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
 }
 
 /// 网页敲的字节里去掉 [`DETACH_KEY`]；前端也不发它，这里再挡一道，不靠页面自觉。
-fn input_bytes(payload: &[u8]) -> Vec<u8> {
+pub(super) fn input_bytes(payload: &[u8]) -> Vec<u8> {
     payload
         .iter()
         .copied()
@@ -686,7 +692,7 @@ fn pump_frames(
 }
 
 /// hc 发了 CLOSE 帧之后问一次终端状态：真的结束了就把退出码带回去，否则 `None`。
-fn finished_exit_code(address: &str) -> Option<Option<i64>> {
+pub(super) fn finished_exit_code(address: &str) -> Option<Option<i64>> {
     finished_exit_code_when(address, "after hc closed the stream")
 }
 
@@ -703,7 +709,7 @@ fn finished_exit_code_when(address: &str, when: &str) -> Option<Option<i64>> {
 }
 
 /// 关闭帧的 reason：前端按 `exit_code` 决定提示（判不出来时是 `null`）。
-fn exit_reason(exit_code: Option<i64>) -> String {
+pub(super) fn exit_reason(exit_code: Option<i64>) -> String {
     serde_json::json!({ "exit_code": exit_code }).to_string()
 }
 
