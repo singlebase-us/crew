@@ -27,8 +27,7 @@ export interface I18n {
 }
 
 /**
- * 选择页的语言：外壳转述的 `ui_lang`（网页上次的 `crew-lang`）> `navigator.languages` > 英文。
- * 选择页读不到网页的 cookie（不同源），所以靠外壳转述。
+ * 选择页的语言：外壳转述的 `ui_lang`（网页上次经 `set_ui_lang` 报的语言）> `navigator.languages` > 英文。
  */
 export function chooserLang(uiLang: string | null, languages: readonly string[]): Lang {
   if (isLang(uiLang)) return uiLang;
