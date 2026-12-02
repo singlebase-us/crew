@@ -150,7 +150,19 @@ pub(super) fn run_shell_with(
 }
 
 fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<RunResult> {
-    let output = invoke(program, args, envs)?;
+    run_args_within(program, args, envs, RUN_DEADLINE)
+}
+
+/// `hc run --bg` 最多等 `deadline`。它会起终端：超时时结果不确定（core 可能已经起来了，杀掉的只是
+/// `hc` 客户端），所以 hint 是 [`RUN_HINT`]，不叫人直接重试（架构评审 R1）。
+pub(super) fn run_args_within(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<RunResult> {
+    let output = invoke_output_limited(program, args, envs, deadline, RUN_HINT)?;
+    let output = checked_stdout(args, &output)?;
     let value = parse_last_json_line(&output)?;
     serde_json::from_value(value).map_err(|e| {
         Error::external(
@@ -204,26 +216,50 @@ struct LsTerminal {
     name: Option<String>,
 }
 
-/// 执行并把原始输出交回调用方：`hc read --json` 失败时也把错误写成 JSON 打到 **stdout**
-/// （实测 exit 3 + `{"error":{…}}`），只看 stderr 会丢掉 hc 给的 hint。
+/// 一次 hc CLI 调用最多等这么久（ADR 0002、PLAN §4.27）：core 不应答（WSL 正在启动、core 正在重启
+/// 或卡住）时，调用方拿到一个带 hint 的错误，而不是一直等下去。
+pub const HC_CALL_DEADLINE: Duration = Duration::from_secs(5);
+
+/// 只读查询期限到了时给调用方的 hint（CLI 查询与 attach 握手共用）：查询没有副作用，可以直接重试。
+pub(super) const DEADLINE_HINT: &str = "check that the hc core is running (hc server status) and retry; if WSL is starting, wait a few seconds";
+
+/// 会起终端的调用（`hc run --bg`：派活、网页新开 shell；原生 Windows 经 `hc connect` 的
+/// `terminal.run`）最多等这么久。起终端本来就比查询慢，误判越少越好；超时结果不确定（架构评审 R1）。
+pub const RUN_DEADLINE: Duration = Duration::from_secs(30);
+
+/// 会起终端的调用超时时的 hint（ADR 0002 决定 2a 的原文）：终端可能已经起来了，先确认再重试，免得多起
+/// 一个员工或 shell。crew 不自动重试，也不替用户去查、去结束。
+pub(super) const RUN_HINT: &str =
+    "the terminal may have started anyway; check crew brief (or hc ls) before retrying";
+
+/// 执行并把原始输出交回调用方，最多等 [`HC_CALL_DEADLINE`]。没有不带期限的版本（ADR 0002）。
 pub(super) fn invoke_output(
     program: &Path,
     args: &[String],
     envs: &[(&str, &str)],
 ) -> Result<std::process::Output> {
-    Command::new(program)
-        .args(args)
-        .envs(envs.iter().copied())
-        .output()
-        .map_err(|e| spawn_failed(program, &e))
+    invoke_output_within(program, args, envs, HC_CALL_DEADLINE)
 }
 
-/// 跑一条 hc 命令，最多等 `deadline`：超时就杀掉子进程，返回 External 错误。
-fn invoke_output_within(
+/// 跑一条 hc 命令，最多等 `deadline`。stdout、stderr 各由一条线程读到 EOF（只等进程结束不读管道的话，
+/// 输出超过管道缓冲区——`hc ls --all` 终端一多就会——hc 会卡在写上，被当成超时）。超时就结束子进程，
+/// 返回 External；只 `kill`、不在这里等它退出（另起一条线程收尸），不让调用方被一个杀不掉的进程拖住。
+pub(super) fn invoke_output_within(
     program: &Path,
     args: &[String],
     envs: &[(&str, &str)],
     deadline: Duration,
+) -> Result<std::process::Output> {
+    invoke_output_limited(program, args, envs, deadline, DEADLINE_HINT)
+}
+
+/// 同 [`invoke_output_within`]，超时的 hint 由调用方给（会起终端的调用用 [`RUN_HINT`]）。
+fn invoke_output_limited(
+    program: &Path,
+    args: &[String],
+    envs: &[(&str, &str)],
+    deadline: Duration,
+    hint: &'static str,
 ) -> Result<std::process::Output> {
     let mut child = Command::new(program)
         .args(args)
@@ -234,36 +270,106 @@ fn invoke_output_within(
         .spawn()
         .map_err(|e| spawn_failed(program, &e))?;
     let started = Instant::now();
-    loop {
+    let collect = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if let Some(mut pipe) = pipe {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = pipe.read_to_end(&mut bytes);
+                let _ = tx.send(bytes);
+            });
+        } else {
+            let _ = tx.send(Vec::new());
+        }
+        rx
+    };
+    let stdout = collect(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let stderr = collect(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let timed_out = || {
+        deadline_error(
+            deadline,
+            args.first().map(String::as_str).unwrap_or(""),
+            hint,
+        )
+    };
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Error::external(
-                    format!(
-                        "hc {} did not answer within {} s",
-                        args.join(" "),
-                        deadline.as_secs()
-                    ),
-                    "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log",
-                ));
+                abandon(child);
+                return Err(timed_out());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(e) => {
+                abandon(child);
                 return Err(Error::external(
                     format!("cannot wait for hc ({}): {e}", program.display()),
                     "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
                 ));
             }
         }
-    }
-    child.wait_with_output().map_err(|e| {
-        Error::external(
-            format!("cannot collect the hc output ({}): {e}", program.display()),
-            "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
-        )
+    };
+    // 进程退出后管道通常马上读完；它的子进程（例如被拉起的 core）还占着管道时，最多再等到期限。
+    let left = deadline
+        .saturating_sub(started.elapsed())
+        .max(Duration::from_millis(100));
+    let stdout = stdout.recv_timeout(left).map_err(|_| timed_out())?;
+    let stderr = stderr.recv_timeout(left).map_err(|_| timed_out())?;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
     })
+}
+
+/// `hc connect` 握手（hello 加 attach，或原生 Windows 的 `terminal.run`）最多等这么久（ADR 0002）。
+pub const ATTACH_DEADLINE: Duration = Duration::from_secs(10);
+
+/// 在另一条线程里跑 `work`，最多等 `deadline`；到期返回 `None`（那条线程留给调用方去解开，
+/// 通常是结束它正在读的子进程）。
+pub(super) fn within<T: Send + 'static>(
+    deadline: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx.recv_timeout(deadline).ok()
+}
+
+/// 期限到了时的错误：`hc did not answer within <n> s (hc <what>)`。
+pub(super) fn deadline_error(deadline: Duration, what: &str, hint: &str) -> Error {
+    Error::external(
+        format!(
+            "hc did not answer within {} s (hc {what})",
+            deadline.as_secs_f64().ceil()
+        ),
+        hint,
+    )
+}
+
+/// 结束子进程并在后台收尸：调用方不等它（杀不掉也不卡住调用方，stderr 记一行）。
+pub(super) fn abandon(mut child: std::process::Child) {
+    if let Err(e) = child.kill() {
+        eprintln!(
+            "crew: could not end an hc process (pid {}) that did not answer: {e}",
+            child.id()
+        );
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
 }
 
 fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {

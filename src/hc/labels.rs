@@ -14,7 +14,7 @@ use std::collections::HashMap;
 /// label 名：员工名（`crew run` 启动时写，前台 `crew run` 后补到当前终端上）。
 const STAFF: &str = "crew.staff";
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct LabelCache {
     map: HashMap<String, TerminalInfo>,
 }
@@ -92,7 +92,7 @@ impl LabelCache {
 /// 网页 shell 的核对结果（PLAN §4.26 WB1）：地址 → argv 是不是 crew 的包装命令。argv 创建后不变，
 /// 所以查到一次就一直有效；地址从 `hc ls` 里消失时要 [`ShellCache::retain`] 掉，免得 hc 回收地址后
 /// 给了另一个终端。`hc get` 失败的不缓存，下次再问。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ShellCache {
     map: HashMap<String, bool>,
 }

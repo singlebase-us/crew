@@ -1,12 +1,16 @@
 //! 原生 Windows 的 `hc connect` 通道：JSON-RPC 请求、读回复、失败映射。
 
 use super::RunResult;
-use super::invoke::{last_line_detail, spawn_failed, truncate};
+use super::invoke::{
+    RUN_DEADLINE, RUN_HINT, abandon, deadline_error, last_line_detail, spawn_failed, truncate,
+    within,
+};
 use crate::error::{Error, Result};
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// `hc connect` 的 `terminal.run` 参数（原生 Windows 派活，PLAN §4.11 第 2 项）。
 /// hc CLI 不能给子进程传环境变量，Windows 上又没有 `/usr/bin/env`，所以环境变量放进 `env`，
@@ -69,6 +73,18 @@ pub(super) fn connect_with(
     spec: &ConnectSpec,
     envs: &[(&str, &str)],
 ) -> Result<RunResult> {
+    connect_within(program, spec, envs, RUN_DEADLINE)
+}
+
+/// 同 [`connect_with`]，最多等 `deadline`（hello 加 `terminal.run` 的回复；生产用 [`RUN_DEADLINE`]）。
+/// 超时就结束 `hc connect`，返回 External，hint 是 [`RUN_HINT`]：`terminal.run` 会起终端，超时时
+/// 终端可能已经起来了（ADR 0002，架构评审 R1）。
+pub(super) fn connect_within(
+    program: &Path,
+    spec: &ConnectSpec,
+    envs: &[(&str, &str)],
+    deadline: Duration,
+) -> Result<RunResult> {
     let mut child = Command::new(program)
         .arg("connect")
         .envs(envs.iter().copied())
@@ -86,9 +102,14 @@ pub(super) fn connect_with(
         }
         text
     });
-    let exchanged = exchange(&mut child, spec);
-    // 关掉 stdin，hc connect 读到 EOF 就退出；已启动的终端不受影响（W1c spike）。
-    drop(child.stdin.take());
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let request = spec.request_line();
+    // 读写在另一条线程里：到期时结束 `hc connect`，那条线程读到 EOF 自己退出。
+    // 交换结束时那条线程丢掉 stdin，hc connect 读到 EOF 就退出；已启动的终端不受影响（W1c spike）。
+    let Some(exchanged) = within(deadline, move || exchange(stdin, stdout, &request)) else {
+        abandon(child);
+        return Err(deadline_error(deadline, "connect, terminal.run", RUN_HINT));
+    };
     let status = child.wait();
     let stderr = stderr.join().unwrap_or_default();
     let value = match exchanged {
@@ -153,18 +174,20 @@ enum Failure {
     Closed(&'static str),
 }
 
-/// 发 `hello`、`terminal.run`，各等到同 id 的回复，返回 `terminal.run` 的 `result`。
+/// 发 `hello`、`terminal.run`（`request` 是它的那一行），各等到同 id 的回复，返回
+/// `terminal.run` 的 `result`。返回时丢掉 stdin。
 fn exchange(
-    child: &mut std::process::Child,
-    spec: &ConnectSpec,
+    stdin: Option<std::process::ChildStdin>,
+    stdout: Option<std::process::ChildStdout>,
+    request: &str,
 ) -> std::result::Result<Value, Failure> {
-    let (Some(stdin), Some(stdout)) = (child.stdin.as_mut(), child.stdout.take()) else {
+    let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
         return Err(Failure::Closed("hello"));
     };
     let mut reader = BufReader::new(stdout);
     for (id, method, line) in [
         (HELLO_ID, "hello", hello_line()),
-        (RUN_ID, "terminal.run", spec.request_line()),
+        (RUN_ID, "terminal.run", request.to_owned()),
     ] {
         stdin
             .write_all(format!("{line}\n").as_bytes())

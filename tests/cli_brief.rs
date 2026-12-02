@@ -121,6 +121,29 @@ fn brief_hc_failure_exits_3_with_hint() {
     assert!(out.stdout.is_empty(), "{}", out.stdout);
 }
 
+/// hc 不应答（core 卡住、WSL 正在启动）：5 秒后放弃，exit 3 带 hint，不一直等（ADR 0002）。
+#[test]
+fn brief_times_out_with_exit_3_and_hint() {
+    let mut sb = Sandbox::new();
+    sb.set_env("FAKE_HC_HANG_ON", "ls");
+    let started = std::time::Instant::now();
+    let out = sb.run(&["brief"]);
+    let took = started.elapsed();
+    out.assert_code(3);
+    assert!(
+        out.stderr.starts_with(
+            "crew: cannot list on-duty staff from hc: hc did not answer within 5 s (hc ls)\nhint: "
+        ),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert!(
+        took >= std::time::Duration::from_secs(5) && took < std::time::Duration::from_secs(8),
+        "{took:?}"
+    );
+}
+
 /// 别的 `CREW_HOME` 的实例不出现（PLAN §4.20 的归属判据）：env 包装的 `CREW_HOME=` 不同，
 /// 或没有包装且员工不在本数据目录。
 #[test]

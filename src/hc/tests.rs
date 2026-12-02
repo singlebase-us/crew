@@ -967,3 +967,173 @@ fn hc_failure_without_a_json_error_keeps_the_stderr_line() {
         "check that hc core is running (hc ls) and look at ~/.config/herdr-core/core.log; crew does not start the staff member when this fails"
     );
 }
+
+/// 读 fake-hc 挂起前写下的 pid，等它真的没了（期限到了要结束子进程，不能留着）。
+fn hung_process_is_gone(log: &Path) -> bool {
+    let pid_file = PathBuf::from(format!("{}.hang.pid", log.display()));
+    let Ok(pid) = std::fs::read_to_string(&pid_file) else {
+        return false;
+    };
+    if !cfg!(target_os = "linux") {
+        // 只在 Linux 上按 /proc 查；别的平台只确认挂起确实发生过。
+        return true;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        if !Path::new(&format!("/proc/{}", pid.trim())).exists() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+/// hc CLI 不应答：到期限就放弃、结束子进程，错误带 hint（ADR 0002，PLAN §4.27）。
+#[test]
+fn invoke_gives_up_after_the_deadline_and_kills_the_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let started = std::time::Instant::now();
+    let err = invoke_output_within(
+        &fake_hc(),
+        &["get".to_owned(), "t1".to_owned(), "--json".to_owned()],
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_HANG_ON", "get"),
+        ],
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    let took = started.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(2),
+        "到期就回，不等 hc"
+    );
+    // 不早于期限（架构评审 R4：真实 hc 实测时 curl 量到的比期限短，这里在进程内直接量）。
+    assert!(took >= std::time::Duration::from_millis(300), "{took:?}");
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    assert_eq!(err.message(), "hc did not answer within 1 s (hc get)");
+    assert_eq!(
+        err.hint(),
+        "check that the hc core is running (hc server status) and retry; if WSL is starting, wait a few seconds"
+    );
+    assert!(hung_process_is_gone(&log), "挂起的 hc 要被结束");
+    // 生产代码用的期限就是 5 秒。
+    assert_eq!(HC_CALL_DEADLINE, std::time::Duration::from_secs(5));
+}
+
+/// `hc connect` 握手（hello、attach）不应答：到期限就放弃（ADR 0002）。
+#[test]
+fn attach_handshake_gives_up_after_the_deadline() {
+    for key in ["hello", "attach"] {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_path(&dir);
+        let started = std::time::Instant::now();
+        let err = super::stream::attach_within(
+            &fake_hc(),
+            "t1",
+            TermSize::new(80, 24).unwrap(),
+            0,
+            &[
+                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                ("FAKE_HC_HANG_ON", key),
+            ],
+            std::time::Duration::from_millis(300),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{key}: 挂起时 attach 不该成功"));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{key}"
+        );
+        assert_eq!(
+            (err.kind(), err.message()),
+            (
+                crate::error::ErrorKind::External,
+                "hc did not answer within 1 s (hc connect, terminal.attach)"
+            ),
+            "{key}"
+        );
+        assert!(
+            hung_process_is_gone(&log),
+            "{key}: 挂起的 hc connect 要被结束"
+        );
+    }
+    assert_eq!(ATTACH_DEADLINE, std::time::Duration::from_secs(10));
+}
+
+/// 原生 Windows 派活的 `terminal.run`（经 `hc connect`）同样有期限。
+#[test]
+fn connect_run_gives_up_after_the_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let started = std::time::Instant::now();
+    let err = connect_within(
+        &fake_hc(),
+        &connect_spec(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_HANG_ON", "run"),
+        ],
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    assert_eq!(
+        err.message(),
+        "hc did not answer within 1 s (hc connect, terminal.run)"
+    );
+    assert!(hung_process_is_gone(&log), "挂起的 hc connect 要被结束");
+}
+
+/// 会起终端的 `hc run --bg` 超时：结果不确定（core 可能已经起来了），hint 不叫人直接重试
+/// （ADR 0002 决定 2a）。生产期限是 30 秒。
+#[test]
+fn run_timeout_says_the_terminal_may_have_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = run_args_within(
+        &fake_hc(),
+        &args(&spec()),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_HANG_ON", "run"),
+        ],
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    assert_eq!(err.message(), "hc did not answer within 1 s (hc run)");
+    assert_eq!(
+        err.hint(),
+        "the terminal may have started anyway; check crew brief (or hc ls) before retrying"
+    );
+    assert!(!err.hint().contains("retry;"), "{}", err.hint());
+    assert!(hung_process_is_gone(&log), "挂起的 hc run 要被结束");
+    assert_eq!(RUN_DEADLINE, std::time::Duration::from_secs(30));
+}
+
+/// 原生 Windows 的 `terminal.run`（经 `hc connect`）同样会起终端：超时 hint 同上。
+#[test]
+fn connect_run_timeout_says_the_terminal_may_have_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = connect_within(
+        &fake_hc(),
+        &connect_spec(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_HANG_ON", "run"),
+        ],
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err.message(), err.hint()),
+        (
+            "hc did not answer within 1 s (hc connect, terminal.run)",
+            "the terminal may have started anyway; check crew brief (or hc ls) before retrying"
+        )
+    );
+}

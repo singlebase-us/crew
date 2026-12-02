@@ -15,6 +15,14 @@
 //! - `get <addr>`（PLAN §4.15）：输出 `FAKE_HC_GET_DIR/<addr>.json` 的内容；没有这个文件时
 //!   在 stderr 打一行并 exit 1。设了 `FAKE_HC_GET_REPLY` 时直接输出它（已结束的终端，
 //!   PLAN §4.26 V2-be）；设了 `FAKE_HC_GET_SLEEP_MS` 时先睡这么久再回，用来测期限。
+//! - `FAKE_HC_HANG_ON=<键>`（PLAN §4.27）：命中就先记日志、再睡 600 秒、什么都不输出，模拟 core 不应答。
+//!   键同 `FAKE_HC_EXIT_ON`：子命令名（`ls`、`get`、`kill`、`run`、`label`…），`ls-shell` 只命中
+//!   `ls --label crew.shell=1`；`connect` 里的 `hello`、`attach`（framed）与 `run`（行模式的
+//!   `terminal.run`）在收到那条请求时睡住（connect 的那条日志要到连接结束才写，所以看不到）。
+//!   设了 `FAKE_HC_LOG` 时睡之前把 pid 写到 `<FAKE_HC_LOG>.hang.pid`。
+//! - `FAKE_HC_SLEEP_ON=<子命令>` + `FAKE_HC_SLEEP_MS=<毫秒>`：那个子命令先记日志、睡这么久，再照常回。
+//! - `FAKE_HC_LS_SHELL_FILE=<文件>`：`ls --label crew.shell=1` 的回复从这个文件读（测试中途能改），优先于
+//!   `FAKE_HC_LS_SHELL_REPLY`。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
 //!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回 `{}`；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
@@ -95,6 +103,28 @@ fn main() {
         }
     }
     log(record);
+    let hang = non_empty("FAKE_HC_HANG_ON").is_some_and(|key| {
+        let key = key.to_string_lossy();
+        if key == "ls-shell" {
+            shells
+        } else {
+            args.first().is_some_and(|sub| *sub == key)
+        }
+    });
+    if hang {
+        hang_forever();
+    }
+    // FAKE_HC_SLEEP_ON=<子命令> + FAKE_HC_SLEEP_MS：先落日志、再睡这么久、照常回（测写请求是否串行）。
+    if let (Some(sub), Some(ms)) = (non_empty("FAKE_HC_SLEEP_ON"), non_empty("FAKE_HC_SLEEP_MS"))
+        && args.first().is_some_and(|a| *a == sub.to_string_lossy())
+    {
+        let ms: u64 = ms
+            .to_string_lossy()
+            .trim()
+            .parse()
+            .expect("FAKE_HC_SLEEP_MS 是整数");
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
     // FAKE_HC_GET_SLEEP_MS：`get` 先睡这么久再回，用来测 CLOSE 帧之后那次查询的期限。
     // 先落日志再睡，所以被 serve 杀掉时调用记录仍然在。
     if args.first().map(String::as_str) == Some("get")
@@ -118,8 +148,11 @@ fn main() {
                 .unwrap_or("");
             run_reply(name)
         }
-        Some("ls") if shells => non_empty("FAKE_HC_LS_SHELL_REPLY")
-            .map(|r| r.to_string_lossy().into_owned())
+        Some("ls") if shells => non_empty("FAKE_HC_LS_SHELL_FILE")
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .or_else(|| {
+                non_empty("FAKE_HC_LS_SHELL_REPLY").map(|r| r.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "{\"terminals\":[]}".to_owned()),
         Some("ls") if claimed => non_empty("FAKE_HC_LS_CLAIMED_REPLY")
             .map(|r| r.to_string_lossy().into_owned())
@@ -196,6 +229,9 @@ fn connect(record: &mut Vec<u8>) {
     record.extend_from_slice(line.trim_end().as_bytes());
     record.push(0);
     let hello: serde_json::Value = serde_json::from_str(&line).expect("请求是 JSON");
+    if hangs_on("hello") {
+        hang_until_eof(&mut input);
+    }
     let reply = serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": {}});
     writeln!(out, "{reply}").expect("写 stdout");
     out.flush().expect("写 stdout");
@@ -215,6 +251,7 @@ fn connect_lines(record: &mut Vec<u8>, input: &mut impl BufRead, out: &mut impl 
         let req: serde_json::Value = serde_json::from_str(&line).expect("请求是 JSON");
         let id = req["id"].clone();
         let reply = match req["method"].as_str() {
+            Some("terminal.run") if hangs_on("run") => hang_until_eof(input),
             Some("terminal.run") => {
                 let note =
                     serde_json::json!({"jsonrpc": "2.0", "method": "fake.note", "params": {}});
@@ -265,6 +302,9 @@ fn connect_framed(record: &mut Vec<u8>, input: &mut impl Read, out: &mut impl Wr
                 record.extend_from_slice(text.as_bytes());
                 record.push(0);
                 let req: serde_json::Value = serde_json::from_str(&text).expect("请求是 JSON");
+                if req["method"].as_str() == Some("terminal.attach") && hangs_on("attach") {
+                    hang_until_eof(input);
+                }
                 if req["method"].as_str() != Some("terminal.attach") {
                     let reply =
                         serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "result": {}});
@@ -405,4 +445,35 @@ fn json_error(error: &str) -> ! {
         eprintln!("{line}");
     }
     std::process::exit(3);
+}
+
+/// `FAKE_HC_HANG_ON` 是不是这个键（connect 里的 `hello`、`attach`、`run`）。
+fn hangs_on(key: &str) -> bool {
+    non_empty("FAKE_HC_HANG_ON").is_some_and(|value| value == key)
+}
+
+/// 模拟 core 不应答：睡 600 秒、不输出。调用方的期限到了会杀掉这个进程。设了 `FAKE_HC_LOG` 时先把
+/// 自己的 pid 写到 `<FAKE_HC_LOG>.hang.pid`，测试据此确认进程确实被结束了。
+fn hang_forever() -> ! {
+    if let Some(log) = non_empty("FAKE_HC_LOG") {
+        let mut path = log;
+        path.push(".hang.pid");
+        let _ = std::fs::write(path, std::process::id().to_string());
+    }
+    std::thread::sleep(std::time::Duration::from_secs(600));
+    std::process::exit(0);
+}
+
+/// connect 模式里的挂起：不回复，读 stdin 直到 EOF 再退出。和真实 `hc connect` 一样，调用方（或它的
+/// 父进程）没了、stdin 关了它就跟着走，测试提前结束时不留 600 秒的睡眠进程。也写 pid 文件（见
+/// [`hang_forever`]）。
+fn hang_until_eof(input: &mut impl Read) -> ! {
+    if let Some(log) = non_empty("FAKE_HC_LOG") {
+        let mut path = log;
+        path.push(".hang.pid");
+        let _ = std::fs::write(path, std::process::id().to_string());
+    }
+    let mut sink = Vec::new();
+    let _ = input.read_to_end(&mut sink);
+    std::process::exit(0);
 }
