@@ -1397,3 +1397,21 @@ fn han_rules_flag_violations() {
         ]
     );
 }
+
+/// PLAN §4.31.3：外壳不依赖主 crate，所以接口版本在 `desktop/src/backend.rs` 另写一份；
+/// 两边不等时外壳会拒绝同一次构建出来的 serve。
+#[test]
+fn desktop_expects_the_served_api_level() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("desktop/src/backend.rs")).unwrap();
+    let declared: Vec<u32> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub const EXPECTED_API: u32 = "))
+        .filter_map(|rest| rest.trim_end_matches(';').parse().ok())
+        .collect();
+    assert_eq!(
+        declared,
+        [crate::serve::API_LEVEL],
+        "desktop/src/backend.rs 的 EXPECTED_API 要等于 crew::serve::API_LEVEL"
+    );
+}
