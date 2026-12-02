@@ -5,7 +5,7 @@
 // 那边等面板停下来 80 ms 才发尺寸，所以拖动中不会每个像素都发一次 RESIZE。
 
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
-import { readCookie } from "../i18n/core";
+import { readPref, writePref } from "../i18n/prefs";
 import { useT } from "../i18n/I18nProvider";
 import {
   ASIDE_COOKIE,
@@ -19,16 +19,12 @@ import {
 } from "./asideWidth";
 
 function storeWidth(width: number): void {
-  const value = serializeWidth(width);
-  document.cookie =
-    value === null
-      ? `${ASIDE_COOKIE}=; Path=/; SameSite=Strict; Max-Age=0`
-      : `${ASIDE_COOKIE}=${value}; Path=/; SameSite=Strict; Max-Age=31536000`;
+  writePref(ASIDE_COOKIE, serializeWidth(width));
 }
 
 /** 左栏显示宽度（已按当前视口夹好）和改宽度的函数；`save` 为真时写进 cookie。 */
 export function useAsideWidth(): [number, (width: number, save: boolean) => void] {
-  const [stored, setStored] = useState(() => parseWidth(readCookie(document.cookie, ASIDE_COOKIE)));
+  const [stored, setStored] = useState(() => parseWidth(readPref(ASIDE_COOKIE)));
   const [viewport, setViewport] = useState(() => window.innerWidth);
   useEffect(() => {
     const onResize = () => setViewport(window.innerWidth);

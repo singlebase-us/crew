@@ -7,14 +7,17 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
-import { detect } from "./i18n/core";
+import { detect, LANG_COOKIE } from "./i18n/core";
+import { migrateLegacy, readPref } from "./i18n/prefs";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
 
 // 语言在首帧之前定下来：index.html 里不写死 lang（proposal §3.3），标题也在这里先设好，
 // 免得桌面外壳读到一次错语言的标题。
-const lang = detect({ cookie: document.cookie, languages: navigator.languages });
+// 旧版存在 cookie 里的偏好搬进 localStorage（只做一次，见 `i18n/prefs.ts`）。
+migrateLegacy(document.cookie);
+const lang = detect({ stored: readPref(LANG_COOKIE), languages: navigator.languages });
 applyLang(lang);
 
 const root = document.getElementById("root");
