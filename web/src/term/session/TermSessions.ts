@@ -34,6 +34,7 @@ import { HttpError, NetworkError } from "../../api/client";
 import { api } from "../../api/endpoints";
 import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
+import { gestureSpan, InputWindow } from "../userInput";
 import { openableUrl, opensLink } from "../links";
 import { patchStyleNonce } from "../noncePatch";
 import { type Display, displayOf, displayParams, refitFrames } from "../display";
@@ -178,14 +179,17 @@ class Engine {
     terminal.loadAddon(new UnicodeGraphemesAddon());
     terminal.open(host);
 
+    // 「有键盘输入」（预览标签据此转常驻，PLAN §4.26「预览标签」）：`onData` 里也有 xterm 替终端程序回
+    // 的话（DA、光标位置、焦点报告），只有用户动作当场发出的那批才算，见 `../userInput.ts`。
+    const typing = new InputWindow();
     this.disposables.push(
       terminal.onResize(() => this.owner?.publish()),
       terminal.onData((data) => {
         const frames = inputFrames(data);
         this.owner?.send(frames);
-        // 真的发给了 hc 才算「有键盘输入」：Ctrl+\ 之类的快捷键被 `inputFrames` 滤掉，不算
-        // （预览标签据此转常驻，PLAN §4.26「预览标签」）。
-        if (frames.length > 0) this.owner?.typed();
+        // 真的发给了 hc 才算「有键盘输入」：Ctrl+\ 之类的快捷键被 `inputFrames` 滤掉，不算；回的话
+        // 照发（程序在等），但不转常驻。
+        if (frames.length > 0 && typing.take()) this.owner?.typed();
         // 用户提交了一行（回车）：`useLiveCwd` 据此在 150 ms 后读一次 `/cwd`（V3）。不装 integration 的终端
         // 也能在 `cd` 之后立刻纠正标题栏，不用等 2 秒轮询。
         if (data.includes("\r")) this.owner?.submit();
@@ -231,7 +235,29 @@ class Engine {
         return false;
       }),
     );
+    // 用户动作：按键走 `attachCustomKeyEventHandler`（xterm 在同一个事件里同步发数据）；粘贴与输入法上屏
+    // 走捕获阶段，赶在 xterm 自己的处理器之前开窗。监听挂在 `terminal.element` 上，`attach` 搬家不影响。
+    // 开多久看事件类型（`gestureSpan`）：输入法那几条 xterm 是延后一个定时器才发数据的。
+    const gesture = (event: Event) => {
+      const span = gestureSpan(event as KeyboardEvent);
+      if (span !== null) typing.open(span);
+    };
+    const element = terminal.element;
+    if (element !== undefined) {
+      element.addEventListener("paste", gesture, true);
+      element.addEventListener("input", gesture, true);
+      element.addEventListener("compositionend", gesture, true);
+      this.disposables.push({
+        dispose: () => {
+          element.removeEventListener("paste", gesture, true);
+          element.removeEventListener("input", gesture, true);
+          element.removeEventListener("compositionend", gesture, true);
+        },
+      });
+    }
     terminal.attachCustomKeyEventHandler((event) => {
+      // keydown 与 keypress 都开：大写字母（Shift+字母、CapsLock）在 xterm 6 里从 keypress 发。
+      gesture(event);
       // Ctrl+\ 在 herdr 窗口里是「离开」，终端里的程序收不到；这里也不发。
       if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === "Backslash") return false;
       // Shift+Enter 等：xterm 一律发 \r，程序分不出换行和提交；按 hc 的编码发（用户 2026-11-30）。

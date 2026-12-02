@@ -101,6 +101,8 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 5. 刷新页面：预览页仍是斜体（cookie 的 `pv` 键）。
 6. 有预览时点「＋」（`#new-tab`）：标签数 +1，新 shell 标签 `data-preview="0"`，原来的预览仍在原位且仍是 `"1"`；再单击一个实例时被替换的是预览那一页，shell 页不动。从「Shell」组点开已有的网页 shell（`#shells .row`）同样是 `"0"`。
 7. 有预览时用实例行右键「向右打开」或「在新标签页打开」：新标签 `data-preview="0"`，`.sheet-tab[data-preview="1"]` 的数量仍是 1。
+8. 实例里的程序一接上就查终端（`printf '\033[?1004h\033[6n'; sleep 600`）：单击实例后等 10 秒、再点进终端（焦点报告走 `onData`），`data-preview` 仍是 `"1"`、标签名仍是斜体（2026-12-02 真实环境回归：应答曾被当成键盘输入）。
+9. 三种真输入都要让它转常驻（各用一次干净的预览）：小写字母 `a`、**Shift+字母**（xterm 6 从 `keypress` 发）、**中文输入法上屏**（CDP `Input.imeSetComposition` + `Input.insertText`，xterm 延后一个 `setTimeout(0)` 才发）。三次都应变成 `data-preview="0"`、标签名正体。
 
 ## ws-tab-wheel
 
