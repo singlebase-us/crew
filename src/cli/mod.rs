@@ -155,22 +155,19 @@ enum Command {
     Run(run::RunArgs),
     /// Assign a task file to a staff member in a new hc terminal
     Dispatch(dispatch::DispatchArgs),
-    /// Serve the web UI that the desktop app embeds on 127.0.0.1 to view and edit staff and memory; hire and delete staff (prints the URL with its token)
+    /// Serve the crew API for the desktop app (--stdio), or on 127.0.0.1 for tests and debugging (prints the address and its token)
     Serve {
         /// Port to listen on; 0 lets the system pick one
         #[arg(long, default_value_t = 7878)]
         port: u16,
-        /// Open the web UI in the default browser (for debugging; the desktop app is the normal entry point)
+        /// Kept so that an older crew app still recognises this crew and shows the update notice; does nothing
         #[arg(long)]
-        open: bool,
-        /// Kept for compatibility; a browser is not opened by default any more
-        #[arg(long, conflicts_with = "open")]
         no_open: bool,
         /// Exit (code 0) when stdin reaches EOF; for a parent that holds a stdin pipe, so crew serve ends even if the parent is killed
         #[arg(long)]
         exit_on_stdin_close: bool,
         /// Serve the desktop app over stdin/stdout frames instead of HTTP (no port, no token); exits when stdin reaches EOF
-        #[arg(long, conflicts_with_all = ["port", "open", "exit_on_stdin_close"])]
+        #[arg(long, conflicts_with_all = ["port", "exit_on_stdin_close"])]
         stdio: bool,
     },
 }
@@ -205,7 +202,6 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         }
         Command::Serve {
             port,
-            open,
             no_open: _,
             exit_on_stdin_close,
             stdio,
@@ -215,7 +211,7 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             if stdio {
                 serve::run_stdio()
             } else {
-                serve::run(port, open, exit_on_stdin_close)
+                serve::run(port, exit_on_stdin_close)
             }
         }
         Command::Hire {

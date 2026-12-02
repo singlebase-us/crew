@@ -229,7 +229,7 @@ fn open_shell_without_cwd_starts_in_the_project_root() {
 }
 
 #[test]
-fn open_shell_needs_x_crew_request_and_same_origin() {
+fn open_shell_refuses_web_pages_and_non_json() {
     let sb = Sandbox::new();
     let serve = Serve::start(&sb);
     let (host, token) = (serve.host(), serve.token.clone());
@@ -240,44 +240,22 @@ fn open_shell_needs_x_crew_request_and_same_origin() {
         ("X-Crew-Token", token.as_str()),
         ("Content-Type", "application/json"),
     ];
-    let no_marker = serve.send(
-        "POST",
-        "/api/terminals",
-        &[base.as_slice(), &[("Origin", origin.as_str())]].concat(),
-        Some(body),
-    );
-    no_marker.assert_rejected(403);
-    assert!(
-        no_marker.body.contains("X-Crew-Request"),
-        "{}",
-        no_marker.body
-    );
-    let cross = serve.send(
-        "POST",
-        "/api/terminals",
-        &[
-            base.as_slice(),
-            &[("Origin", "http://evil.example"), ("X-Crew-Request", "1")],
-        ]
-        .concat(),
-        Some(body),
-    );
-    cross.assert_rejected(403);
-    let no_origin = serve.send(
-        "POST",
-        "/api/terminals",
-        &[base.as_slice(), &[("X-Crew-Request", "1")]].concat(),
-        Some(body),
-    );
-    no_origin.assert_rejected(403);
+    for origin in [origin.as_str(), "http://evil.example"] {
+        let from_page = serve.send(
+            "POST",
+            "/api/terminals",
+            &[base.as_slice(), &[("Origin", origin)]].concat(),
+            Some(body),
+        );
+        from_page.assert_rejected(403);
+        assert!(from_page.body.contains("Origin"), "{}", from_page.body);
+    }
     let text = serve.send(
         "POST",
         "/api/terminals",
         &[
             ("Host", host.as_str()),
             ("X-Crew-Token", token.as_str()),
-            ("Origin", origin.as_str()),
-            ("X-Crew-Request", "1"),
             ("Content-Type", "text/plain"),
         ],
         Some(body),

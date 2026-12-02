@@ -76,8 +76,7 @@ impl Serve {
         self.send(method, path, headers, None)
     }
 
-    /// 浏览器页面发出的写请求：Host、token、同源 Origin、`X-Crew-Request: 1`、JSON 体，
-    /// 可选 `If-Match`。
+    /// 写请求：Host、token、JSON 体，可选 `If-Match`（HTTP 模式不认 Origin，PLAN §4.31）。
     pub fn write(
         &self,
         method: &str,
@@ -86,12 +85,9 @@ impl Serve {
         if_match: Option<&str>,
     ) -> Response {
         let (host, token) = (self.host(), self.token.clone());
-        let origin = format!("http://{host}");
         let mut headers = vec![
             ("Host", host.as_str()),
             ("X-Crew-Token", token.as_str()),
-            ("Origin", origin.as_str()),
-            ("X-Crew-Request", "1"),
             ("Content-Type", "application/json"),
         ];
         let quoted = if_match.map(|v| format!("\"{v}\""));

@@ -1,28 +1,21 @@
-//! 响应一侧：`Reply`、错误到状态码的映射、拒绝与 405，以及嵌入的前端产物和带 nonce 的首页。
+//! 响应一侧：`Reply`、错误到状态码的映射、拒绝与 405，以及给旧版 app 的说明页。
 
 use super::body::{MISSING_IF_MATCH, Req};
-use super::{guard, token};
+use super::guard;
 use crate::error::{Error, ErrorKind, Result};
 use crate::view;
 use serde_json::{Value, json};
 
-// 前端产物：`make web` 由 Vite 生成到 web/dist/（不入库），build.rs 在缺失时报错提示。
-// 文件名固定（app.js / app.css），CSP 不允许内联脚本，所以只有一个 js 文件、CodeMirror 也在里面。
-const INDEX_HTML: &str = include_str!("../../web/dist/index.html");
-pub(super) const APP_CSS: &str = include_str!("../../web/dist/app.css");
-pub(super) const APP_JS: &str = include_str!("../../web/dist/app.js");
-
 const JSON: &str = "application/json; charset=utf-8";
 pub(super) const MARKDOWN: &str = "text/markdown; charset=utf-8";
 
-/// 每个响应都带的头：不缓存（数据随时会变、token 不进缓存）、不嗅探类型、
-/// 不带 Referer（首次地址里有 token）、只允许本源资源（前端无内联脚本、无 CDN）。
-/// 首页另有带 style nonce 的 CSP，见 `index_page`。
+/// 每个响应都带的头：不缓存（数据随时会变）、不嗅探类型、不带 Referer、不许加载任何资源
+/// （serve 不再提供页面；说明页是纯 HTML，没有脚本和样式）。
 const COMMON_HEADERS: &[(&str, &str)] = &[
     ("Cache-Control", "no-store"),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
-    ("Content-Security-Policy", "default-src 'self'"),
+    ("Content-Security-Policy", "default-src 'none'"),
 ];
 
 pub(super) fn method_not_allowed(req: &Req<'_>) -> Reply {
@@ -48,20 +41,12 @@ pub(super) fn status_for(kind: ErrorKind) -> u16 {
     }
 }
 
-/// index.html 里 nonce 的占位符；每次响应换成新的随机值。
-const NONCE_SLOT: &str = "__CREW_STYLE_NONCE__";
+/// `GET /` 的说明页：页面已经打进 crew app（PLAN §4.31），serve 只提供接口。旧版 app 拉起新版
+/// crew 时打开的就是这一页，所以写清该做什么；纯 HTML，没有脚本、样式和数据。
+const NOTICE_HTML: &str = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>crew</title></head><body>\n<h1>This crew serve only provides the API</h1>\n<p>The crew page now ships inside the crew app. Update the crew app to the version that matches this crew (on Windows: make install-windows, or the matching installer), then start it again.</p>\n</body></html>\n";
 
-/// 首页。CodeMirror 6 的样式经 style-mod 写进一个 `<style>` 元素（`adoptedStyleSheets`
-/// 只用于 shadow root），`default-src 'self'` 会拦掉它。CSP 不加 `'unsafe-inline'`，而是
-/// 每次响应生成一个 nonce：写进 `style-src` 和页面的 `<meta name="crew-style-nonce">`，
-/// app.js 经 `EditorView.cspNonce` 交给 CodeMirror（PLAN §4.9）。nonce 不放行行内 style 属性。
-pub(super) fn index_page() -> Result<Reply> {
-    let nonce = token::nonce()?;
-    let html = INDEX_HTML.replace(NONCE_SLOT, &nonce);
-    Ok(Reply::text("text/html; charset=utf-8", &html).header(
-        "Content-Security-Policy",
-        format!("default-src 'self'; style-src 'self' 'nonce-{nonce}'"),
-    ))
+pub(super) fn notice_page() -> Reply {
+    Reply::text("text/html; charset=utf-8", NOTICE_HTML)
 }
 
 pub(super) struct Reply {
@@ -149,7 +134,7 @@ impl Reply {
 
     pub(super) fn into_response(self) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
         let mut response = tiny_http::Response::from_data(self.body).with_status_code(self.status);
-        // 响应自己设了同名头（首页的 CSP）就不再加公共的那个。
+        // 响应自己设了同名头就不再加公共的那个。
         let fixed = COMMON_HEADERS
             .iter()
             .filter(|(k, _)| {

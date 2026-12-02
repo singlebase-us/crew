@@ -3,17 +3,18 @@
 //! 浏览器，浏览器回尺寸与键入），右键「退出」`POST /api/terminals/<addr>/kill`，以及当前目录
 //! `GET /api/terminals/<addr>/cwd`（PLAN §4.26 WK4-cwd）。
 //!
-//! 两条路都先过 [`guard`](super::guard)：`Host` 白名单、`Origin` 同源、token 只认 cookie
-//! （WS 的地址里不放 token，避免留在日志和历史的 URL 里）。
+//! HTTP 模式下两条路都先过 [`guard`](super::guard)：`Host` 白名单、不带 `Origin`、token 只认
+//! `X-Crew-Token` 头（不放进 URL）。app 走 stdio（[`super::stdio`]，PLAN §4.31），共用这里的
+//! attach 与帧解析。
 //!
 //! 客户端→服务端只有两种帧，别的一律丢弃：
 //! - 文本 `{"cols":<n>,"rows":<n>}`：面板尺寸，转成 hc 的 RESIZE 帧；
 //! - 二进制：用户敲的字节，转成通道上的 DATA 帧（去掉 Ctrl+\，见 [`DETACH_KEY`]）。
 //!
-//! 输入不另设开关或票据：能走到这条连接已经过了 cookie + 同源 Origin，和一个写请求同等；
-//! 终端页就是用来输入的（用户 2026-11-28）。
+//! 输入不另设开关或票据：能走到这条连接已经过了 token，和一个写请求同等；终端就是用来输入的
+//! （用户 2026-11-28）。
 
-use super::guard::{RequestMeta, Via};
+use super::guard::RequestMeta;
 use super::reply::{Reply, rejected};
 use super::{App, Server, query_param, split_url};
 use crate::hc;
@@ -111,41 +112,16 @@ impl Server {
         let (_, query) = split_url(request.url());
         let host = header(&request, "Host");
         let origin = header(&request, "Origin");
-        let cookie = header(&request, "Cookie");
         let token_header = header(&request, "X-Crew-Token");
         let meta = RequestMeta {
             host: host.as_deref(),
             origin: origin.as_deref(),
-            cookie: cookie.as_deref(),
             token_header: token_header.as_deref(),
-            query_token: query_param(query, "token"),
         };
         let method = request.method().clone();
         let path = split_url(request.url()).0.to_owned();
-        match self.guard.check(&meta) {
-            Ok(Via::Cookie) => {}
-            Ok(_) => {
-                // token 不进 URL：`?token=` 能过 guard，但 WS 上不接受，也不下发给前端。
-                let reject = super::guard::Reject {
-                    status: 403,
-                    error: "the terminal stream needs the crew cookie",
-                    hint: "open the terminal page from the url crew printed; the stream does not accept a token in the query string",
-                };
-                respond(request, rejected(&method, &path, reject));
-                return;
-            }
-            Err(reject) => {
-                respond(request, rejected(&method, &path, reject));
-                return;
-            }
-        }
-        if meta.origin.is_none() {
-            // guard 允许浏览器以外的请求不带 Origin；WebSocket 握手必须带，缺了就是跨站脚本。
-            let reject = super::guard::Reject {
-                status: 403,
-                error: "the terminal stream needs an Origin header",
-                hint: "open the terminal page in a browser; a WebSocket handshake always carries Origin",
-            };
+        // 同普通请求：不带 Origin（浏览器的握手一定带，挡住跨站 WebSocket）、token 只认头。
+        if let Err(reject) = self.guard.check(&meta) {
             respond(request, rejected(&method, &path, reject));
             return;
         }
