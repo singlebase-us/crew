@@ -1,0 +1,8 @@
+# 所有 worktree 共用一个 CARGO_TARGET_DIR 时（AGENTS.md「构建」），cargo 按「相对工作区的路径」算本仓库
+# 各 crate 的指纹，两个 worktree 的同名 crate 共用同一份指纹：在 B 里构建时，只要 B 的文件比 A 上次
+# 构建的产物旧，cargo 就判成「已是最新」，B 的二进制其实是 A 的代码与 A 的 web/dist。
+# 这里给每个 worktree 一个不同的值（relative = true：相对本 .cargo 目录的上一级，即 worktree 根），
+# build.rs 与 desktop/build.rs 用 rerun-if-env-changed 盯住它：换了 worktree 就重跑构建脚本、重编本仓库
+# 的 crate；第三方依赖不读这个变量，照常共用。检查：scripts/shared-target-check.sh（make check 里跑）。
+[env]
+BUILD_WORKTREE_ROOT = { value = ".", relative = true }

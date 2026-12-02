@@ -10,6 +10,9 @@ use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
+/// `.cargo/config.toml` 的 `[env]` 给每个 worktree 一个不同的值。
+const WORKTREE_ENV: &str = "BUILD_WORKTREE_ROOT";
+
 const ARTIFACTS: &[&str] = &["web/dist/index.html", "web/dist/app.js", "web/dist/app.css"];
 
 /// 前端的输入：改动其中任何一个都可能让产物过期。
@@ -61,6 +64,8 @@ fn main() {
     for path in ARTIFACTS.iter().chain(SOURCES.iter()) {
         println!("cargo:rerun-if-changed={path}");
     }
+    // 多个 worktree 共用 target 时，换了 worktree 就重编（见 .cargo/config.toml 的注释）。
+    println!("cargo:rerun-if-env-changed={WORKTREE_ENV}");
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
