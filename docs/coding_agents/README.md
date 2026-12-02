@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-12-02 / docs/adr-serve-concurrency（新增「员工的环境变量来自 hc core」一条：核对 `src/agent/argv.rs` 的 `base`、hc 0.1.21 `hc --skill` 的环境说明，本机实测 `wsl.exe --exec` 的环境只有 18 个变量；没跑真实 agent）；此前 2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -207,6 +207,12 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - **只在启动时注入一次。** 上岗后再改记忆、档案，在岗实例看不到；要让它看到，就下岗后重新 `crew run`。
 - **把关不是沙箱。** 员工和 crew 是同一个系统用户，直接改文件、或让进程脱离上岗终端的进程树再跑 `crew` 都拦不住；crew 的额度、pinned、凭据扫描只防误操作。agent 自己的权限、审批和沙箱照常由 agent 的配置决定，crew 不替你放宽或收紧（唯一例外是 codex 上对 `crew` 这个 MCP 服务器的工具审批，见 [codex.md](codex.md)）。
 - **依赖 hc。** 派活、`crew revive`、在岗列表、协作图都要 hc；只有前台交互模式（`crew run <员工> [参数…]`，员工名之后的参数原样接在 argv 最后、crew 不解析）不经 hc。
+- **员工的环境变量来自 hc core，core 用的是「谁先拉起它」的环境。** 员工由 `hc run` 在 core 里起，crew 只显式传 `PATH`（取自执行 `crew run` / `crew dispatch` 的那个进程）、`CREW_HOME`、`CREW_STAFF`；其余变量（API key、`SSH_AUTH_SOCK`、`NVM_DIR`、代理设置、`.bashrc` 里 export 的一切）都继承自 hc core 的环境。core 的环境由第一个拉起它的进程决定，重启、升级都保留（hc 文档：`hc server restart` keeps the environment the core started with）。所以：
+  - 从普通交互终端（读过 `.bashrc` / `.zshrc`）里第一次执行 `hc` 或 `crew`，core 就有完整的登录环境；
+  - 从桌面外壳（WSL 方式）、或其它经 `wsl.exe --exec` 起的程序第一次拉起 core，core 只有很薄的环境（本机实测 `wsl.exe -d Ubuntu --exec /usr/bin/env` 只有 18 个变量，没有 `.bashrc` 里 export 的东西，也没有 `SSH_AUTH_SOCK`），员工会读不到写在 rc 里的 API key、ssh agent 等；
+  - 换环境：在一个读过 rc 的普通终端里（不要在 Herdr / hc 的终端里）执行 `hc server restart --fresh`，之后新起的员工用这个终端的环境，正在跑的不受影响；
+  - 网页新开的 shell 会自己读 rc（交互 shell），不受这条影响；员工没有交互 shell 这一层，所以受影响。
+  hc 0.1.21 对经 SSH 新起的 Linux core 会加载一次登录环境，本机（含经 `wsl.exe` 起的）不加载；是否请 hc 也覆盖 `wsl.exe` 的情形，见 crew-rs 工作区报告 `2026-12-02-architect-adr-a-e.md`（还没提交给上游）。
 - **首次进目录的信任确认。** claude、codex 第一次在某个目录里启动时可能停在「是否信任此文件夹」之类的确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼，停在确认上就先处理，不要盲目重发任务（**未在本次核对中实测**，依据是 teamup 手册的经验条目）。
 - **agent 自己的全局配置照常生效。** crew 只追加 skill 和 MCP，不屏蔽你在 `~/.pi`、`~/.claude`、`~/.codex` 里配的东西；只给少数员工用的服务器应放进 crew 的 `config.toml` 或员工的 `mcp.toml`，不要放进 agent 的全局配置。
 
@@ -224,5 +230,6 @@ WSL2 里的 crew 和 Linux 完全一样；crew 必须和 hc、数据目录在同
 - revive：PLAN §4.15；`src/launch/revive.rs`；`tests/cli_revive.rs` 全部测试（如 `revive_claude_and_codex_resume_args`、`missing_session_file_exits_1_with_hint`）。
 - 协作图：DESIGN 第 20 条、PLAN §4.16；`src/flow/nodes.rs`（`node_set`）、`src/flow/graph.rs`（label 缓存、`others` 里标「非 crew 启动」）；测试 `flow::tests::*`、`serve_flow::*`；前端文字在 `web/src/flow/view/*`。不读 agent 的会话文件（PLAN §4.17 已删除）。
 - 平台：DESIGN 第 14、16、17 条；PLAN §3.6、§4.11；`src/launch/cmdline.rs` 的 `WINDOWS_CMDLINE_BUDGET`、`check_cmdline_budget`；`src/agent/binary.rs` 的 `windows_lookup`、`script_refused`；测试 `launch::cmdline::tests::windows_cmdline_budget_refuses_with_hint`、`launch::cmdline::tests::no_budget_check_on_linux`、`agent::tests::windows_lookup_takes_exe_refuses_cmd`。
+- 员工的环境：`src/agent/argv.rs` 的 `base`（只显式传 `PATH`、`CREW_HOME`、`CREW_STAFF`）与 `Launch::wrapped_argv`；hc 0.1.21 `hc --skill` 中「Programs get the login session's environment…」「Updates and `hc server restart` keep the environment the core started with…」「A new Linux core started over SSH loads the account shell's non-interactive login environment once」三段；DESIGN 第 29 条「环境来源」；本机 2026-12-02 实测 `wsl.exe --exec /usr/bin/env`。
 - 命令行可见：DESIGN「以后再说」、PLAN §4.11 风险。信任确认：`skills/teamup/SKILL.md`「派活之后」一节。
 </details>
