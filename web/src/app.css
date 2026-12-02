@@ -34,8 +34,19 @@
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.6 var(--ui); display: flex; flex-direction: column; }
+/* 去「浏览器味」（用户 2026-12-02：二指下拉能把整个内部窗口拖动）：页面本身不是滚动容器。
+   html / body / #root 都钉死在视口高度并裁掉溢出，只有真正的滚动区（main、左栏列表、终端、
+   弹层）滚动；`overscroll-behavior: none` 不让滚到边界后把溢出交给视口（橡皮筋 / 下拉刷新
+   就是这么来的）。#root 的高度链断了的话 .app 就没有参照，main 也就不再独立滚动。 */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.6 var(--ui); display: flex; flex-direction: column;
+  /* 应用界面不是网页：默认不能选中文字，也不让链接 / 图片被拖出去。正文、编辑器、终端、
+     输入框在下面单独放行（读文档、复制命令和输出仍要能用）。 */
+  user-select: none; -webkit-user-select: none; }
+input, textarea, select, [contenteditable="true"], .cm-content, .xterm, .diff, pre, table, .body,
+.finding, dialog.dlg p, .setting, .term-notice {
+  user-select: text; -webkit-user-select: text; }
+img, a { -webkit-user-drag: none; }
 .mono { font-family: var(--mono); font-size: 12.5px; }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
@@ -63,7 +74,7 @@ header.custom-frame .tb-right { padding-right: 12px; }
 /* 标签栏并进顶栏（PLAN §4.26，WK3）：标签贴顶栏下沿；选中 = panel2 底 + 下沿 2px 强调色（与左栏行的
    左边、格子标题栏的顶边同一套语言）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
    （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。 */
-.sheet-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.sheet-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
 .sheet-tabs::-webkit-scrollbar { display: none; }
 .sheet-tabs[data-over="1"] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent 100%); }
 .sheet-tabs[data-shift="1"] { mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); }
@@ -107,7 +118,7 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
 .search input::placeholder { color: var(--faint); opacity: 1; }
 /* 窗口窄到放不下所有按钮时横向滚动，而不是把页面撑出横向滚动条（桌面外壳里见不到，但别让整页跟着溢出）。 */
-.right { margin-left: auto; display: flex; gap: 14px; align-items: center; min-width: 0; overflow-x: auto; }
+.right { margin-left: auto; display: flex; gap: 14px; align-items: center; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
 /* 按钮不跟着挤：挤压会把「协作图」折成一字一行，把顶栏撑高、和左栏顶部的下边线错开。 */
 .right > * { flex-shrink: 0; white-space: nowrap; }
 kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: var(--radius); padding: 0 5px; color: var(--muted); }
@@ -120,7 +131,7 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 
 /* React 的挂载点也是布局的一层：.app 在 #root 里，这里不接力的话 .app 的 flex:1 没有高度参照，
    main 就不是独立滚动区（整页一起滚，header 会滚走）。 */
-#root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#root { flex: 1; min-height: 0; height: 100%; overflow: hidden; overscroll-behavior: none; display: flex; flex-direction: column; }
 /* 左栏宽度由拖动条改（`--aside-w`，见 shell/AsideHandle.tsx）；拖动条绝对定位在两栏交界，不占网格。 */
 /* 两列都从窗口顶端到底端（用户 2026-11-30：左栏占满左侧，像 herdr app）：左列是左栏（顶部
    .aside-head + 可滚动的 .aside-body），右列 .main-col 是顶栏 + 提示条 + main。 */
@@ -135,7 +146,7 @@ aside { border-right: 1px solid var(--line); background: var(--panel); display: 
 /* 上面的 display: flex 会盖过 hidden 属性，折叠时要显式藏起来。 */
 aside[hidden] { display: none; }
 /* 左栏顶部不随列表滚动，只有下面这块滚。 */
-.aside-body { flex: 1; min-height: 0; overflow: auto; }
+.aside-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 /* 左栏「Shell」一组（PLAN §4.26 WK4）：名字用等宽字（它就是 hc 的终端名），cwd 淡色、省略号收尾。 */
 .row.shell .mono { flex: none; }
 .shell-cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
@@ -174,8 +185,10 @@ header .dot { color: var(--accent); }
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
 .st.w { color: var(--w); } .st.i { color: var(--i); } .st.b { color: var(--b); } .st.d { color: var(--d); }
 
-/* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。 */
-main { overflow: auto; display: flex; flex-direction: column; }
+/* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。
+   `overscroll-behavior: contain`：滚到头就停在本区，不传给视口（否则触控板继续拉就是整个窗口
+   橡皮筋）。同样处理左栏列表和其余真正的滚动区。 */
+main { overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 /* 焦点从上一条行送进内容时会程序化聚焦 main（`tabIndex={-1}`，不进 Tab 序列）：整块橙色轮廓
    没有意义，只会让人以为主区域「被选中」了（用户 2026-12-02）。 */
 #main:focus, #main:focus-visible { outline: none; }
@@ -320,14 +333,14 @@ a.wikilink { text-decoration: none; border-bottom: 1px dashed var(--w); }
 .cm-bullet { color: var(--muted); display: inline-block; width: 1ch; }
 .cm-task { margin: 0 .45em 0 0; vertical-align: -2px; cursor: pointer; accent-color: var(--accent); }
 .cm-hr { display: inline-block; width: 100%; border-top: 1px solid var(--line2); vertical-align: middle; }
-.cm-table-wrap { padding: 4px 10px; overflow: auto; }
+.cm-table-wrap { padding: 4px 10px; overflow: auto; overscroll-behavior: contain; }
 .cm-table { border-collapse: collapse; font-size: 13px; cursor: text; }
 .cm-table th, .cm-table td { border: 1px solid var(--line2); padding: 3px 10px; text-align: left; }
 .cm-table th { color: var(--muted); font-weight: 600; background: var(--panel2); }
 .cm-table .al-center { text-align: center; } .cm-table .al-right { text-align: right; }
 
 /* 弹层 */
-dialog.dlg { width: min(560px, 92vw); max-height: 88vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); color: var(--fg); }
+dialog.dlg { width: min(560px, 92vw); max-height: 88vh; overflow: auto; overscroll-behavior: contain; padding: 18px 20px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); color: var(--fg); }
 dialog.dlg.wide { width: min(980px, 94vw); }
 dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 .dlg h2 { margin: 0 0 12px; font-size: 16px; }
@@ -369,7 +382,7 @@ textarea.text { resize: vertical; }
 .line.opts .text { flex: 0 1 200px; }
 .count { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 
-.diff { border: 1px solid var(--line); border-radius: var(--radius); max-height: 60vh; overflow: auto; white-space: pre-wrap; }
+.diff { border: 1px solid var(--line); border-radius: var(--radius); max-height: 60vh; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; }
 .diff > div { padding: 0 8px; }
 .diff .op { display: inline-block; width: 1.4em; color: var(--faint); user-select: none; }
 .diff .add { background: color-mix(in srgb, var(--d) 16%, transparent); }
@@ -418,7 +431,7 @@ button.twisty:hover { color: var(--fg); }
 #flow .banner { margin: 12px 0 0; border: 1px solid var(--line2); border-left: 3px solid var(--flow-warn); border-radius: var(--radius); }
 
 /* 图区：不加框，画布直接铺在页面上；只在比可用宽度还宽时横向滚动。 */
-#flow .flow-graph { margin-top: 12px; overflow-x: auto; overflow-y: hidden; }
+#flow .flow-graph { margin-top: 12px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
 
 /* 铺满页面（PLAN §4.16）：fixed 盖住顶栏和左栏，不走 Fullscreen API。
    页面排成一列：表头、图（占满剩余高度）、停靠栏；画布高度跟容器走（.flow-rf.fill）。 */
@@ -520,7 +533,7 @@ button.twisty:hover { color: var(--fg); }
 /* 箭头：收起时朝上（点开往上长），展开时朝下。 */
 .dock-toggle .chev { width: 6px; height: 6px; border-left: 1.5px solid currentColor; border-top: 1.5px solid currentColor; transform: translateY(1.5px) rotate(45deg); }
 .flow-dock.open .dock-toggle .chev { transform: translateY(-1.5px) rotate(225deg); }
-.dock-panel { max-height: 240px; overflow-y: auto; }
+.dock-panel { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; }
 .dock-panel > p { margin: 0; padding: 8px 12px; font-size: 12.5px; }
 #flow.full .dock-panel { max-height: 28vh; }
 
