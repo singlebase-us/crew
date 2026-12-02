@@ -970,6 +970,14 @@ export class TermSessions {
     for (const session of this.sessions.values()) session.restyle(look.options);
   }
 
+  /**
+   * 外壳说 serve 重启好了（§4.31.1 `backend-restarted`）：旧的流都已经以 1012 结束，各会话不用等退避，
+   * 现在就重连（握手照样经闸门一次一个）。
+   */
+  backendRestarted(): void {
+    for (const session of this.sessions.values()) session.reconnect();
+  }
+
   /** 这个格子里另一个会话的 xterm（要被接手了）；格子是空的或就是自己时为 `null`。 */
   takeFromSlot(session: Session): Engine | null {
     const holder = donorFor(this.slots, session);

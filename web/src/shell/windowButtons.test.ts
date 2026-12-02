@@ -1,7 +1,7 @@
 // 窗口按钮的判断逻辑（PLAN §4.12「窗口控制」，2026-12-02 用户拍板）。
 //
 // 只有桌面外壳的 `crew` 窗口才画按钮、才把顶栏当拖动区：外壳注入的
-// `window.__CREW_DESKTOP__.frame === "custom"` 且 `window.__TAURI__.window.getCurrentWindow()`
+// `get_desktop` 回复的 `frame === "custom"`（`api/desktop.ts`）且 `window.__TAURI__.window.getCurrentWindow()`
 // 真的给出三个方法。两个条件缺一个就不画——浏览器里没有外壳数据，旧外壳没有 `frame`，
 // 都不该给用户看按了没用的按钮。
 //
