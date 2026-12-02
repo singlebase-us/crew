@@ -15,7 +15,7 @@ const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tra
 test("连接失败：提示是界面自己拼的，要标当前语言", () => {
   const zhInfo = explain(new NetworkError("refused"), zh, "zh-CN");
   assert.equal(zhInfo.message, translate("zh-CN", "cannot connect to crew serve"));
-  assert.equal(zhInfo.hint, translate("zh-CN", "check in the terminal that crew serve is still running, then reload the page"));
+  assert.equal(zhInfo.hint, translate("zh-CN", "crew starts crew serve again by itself; if this keeps happening, quit crew from the tray and open it again"));
   assert.equal(zhInfo.hintLang, "zh-CN");
 
   const enInfo = explain(new NetworkError("refused"), en, "en");
@@ -29,13 +29,13 @@ test("服务端给了 hint：原样显示英文，标 en", () => {
   assert.equal(info.hintLang, "en");
 });
 
-test("服务端没给 hint、客户端补了 auth_hint：标当前语言", () => {
+test("服务端没给 hint、客户端补了 hint：标当前语言", () => {
   const info = explain(
-    new HttpError(401, "unauthorized", "", false, { hint: { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" } }),
+    new HttpError(500, "boom", "", false, { hint: { key: "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again" } }),
     zh,
     "zh-CN",
   );
-  assert.equal(info.hint, translate("zh-CN", "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again"));
+  assert.equal(info.hint, translate("zh-CN", "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again"));
   assert.equal(info.hintLang, "zh-CN");
 });
 
@@ -43,13 +43,13 @@ test("2xx 但不是 JSON：message 与 hint 都是客户端补的，标当前语
   const info = explain(
     new HttpError(200, "not json", "", false, {
       message: { key: "the server did not return JSON (HTTP {status})", params: { status: 200 } },
-      hint: { key: "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors" },
+      hint: { key: "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again" },
     }),
     en,
     "en",
   );
   assert.equal(info.message, translate("en", "the server did not return JSON (HTTP {status})", { status: 200 }));
-  assert.equal(info.hint, translate("en", "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors"));
+  assert.equal(info.hint, translate("en", "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again"));
   assert.equal(info.hintLang, "en");
 });
 

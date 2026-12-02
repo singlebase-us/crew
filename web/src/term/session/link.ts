@@ -1,10 +1,10 @@
-// 一条终端流的传输（PLAN §4.31）：会话服务（`TermSessions.ts`）只认这个接口，底下是 WebSocket 还是
-// Tauri IPC 的 Channel 由 `openLink` 选。消息的含义沿用 WS 时代（§4.26 V2-be）：
+// 一条终端流的传输（PLAN §4.31）：会话服务（`TermSessions.ts`）只认这个接口，实现是 Tauri IPC 的
+// Channel（`ipcLink.ts`），由 main.tsx 装上。消息的含义沿用 WebSocket 时代（§4.26 V2-be）：
 //
 // - 服务端 → 页面：第一条文本是 hc 实际给的尺寸 `{"cols","rows"}`，之后是原始终端字节；
 // - 页面 → 服务端：键入的字节（二进制），尺寸 / 配色（文本 JSON）；
 // - 结束：关闭码 1000 正常、4000 终端已结束（reason 是 `{"exit_code":…}`）、1012 serve 重启或退出，
-//   没连上（握手失败）用 1006，和浏览器里 WebSocket 握手失败时一样。
+//   没连上（打开失败）用 1006，和 WebSocket 握手失败时一样。
 
 export interface LinkEvents {
   /** 连上了。 */
@@ -24,7 +24,6 @@ export interface TermLink {
   sendText(text: string): void;
   /**
    * 流控（§4.31.1 `term_ack`）：`data` 交来的字节写进 xterm 之后报告字节数，背压从这里一路传到 hc。
-   * WebSocket 下由 serve 按写出的字节自己记，这里什么都不做。
    */
   ack(bytes: number): void;
   close(): void;
@@ -36,29 +35,8 @@ export interface TermLink {
  */
 export type OpenLink = (path: string, events: LinkEvents) => TermLink;
 
-/** 握手没成功时的关闭码（同浏览器的 WebSocket）。 */
+/** 没连上时的关闭码（同 WebSocket 的 1006）。 */
 export const CLOSE_ABNORMAL = 1006;
-
-/** 经 WebSocket 连页面所在的 `crew serve`（§4.26）。 */
-export const openWsLink: OpenLink = (path, events) => {
-  const socket = new WebSocket(`ws://${location.host}${path}`);
-  socket.binaryType = "arraybuffer";
-  socket.addEventListener("open", () => events.open());
-  socket.addEventListener("message", (event: MessageEvent<ArrayBuffer | string>) => {
-    if (typeof event.data === "string") events.text(event.data);
-    else events.data(new Uint8Array(event.data));
-  });
-  socket.addEventListener("close", (event) => events.close(event.code, event.reason));
-  return {
-    get open() {
-      return socket.readyState === WebSocket.OPEN;
-    },
-    sendBinary: (frame) => socket.send(frame),
-    sendText: (text) => socket.send(text),
-    ack: () => {},
-    close: () => socket.close(),
-  };
-};
 
 /** 占位：还没打开、或已经结束的流。什么都发不出去。 */
 export const CLOSED_LINK: TermLink = {
@@ -69,9 +47,15 @@ export const CLOSED_LINK: TermLink = {
   close: () => {},
 };
 
-let current: OpenLink = openWsLink;
+/** 没有传输（不在 app 里）：流立刻以「没连上」结束。 */
+const unavailable: OpenLink = (_path, events) => {
+  queueMicrotask(() => events.close(CLOSE_ABNORMAL, "not running inside the crew app"));
+  return CLOSED_LINK;
+};
 
-/** 换掉传输（启动时选一次）。 */
+let current: OpenLink = unavailable;
+
+/** 装上传输（main.tsx 在 app 里装 `openIpcLink`）。 */
 export function setOpenLink(next: OpenLink): void {
   current = next;
 }

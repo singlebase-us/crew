@@ -36,7 +36,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <p className="finding err">{translate(lang, "Page error: {message}", { message: this.state.message })}</p>
         <p className="muted">
           {translate(lang, "Hint: ")}
-          {translate(lang, "reload the page and try again; if it fails every time, open the address again without the part after #")}
+          {translate(lang, "press F5 to reload and try again; if it fails every time, quit crew from the tray and open it again")}
         </p>
       </div>
     );

@@ -6,9 +6,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { setSend } from "./api/client";
 import { loadDesktop, onBackendRestarted, setUiLang } from "./api/desktop";
-import { inShell, ipcSend } from "./api/ipc";
+import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
 import { termSessions } from "./term/session/TermSessions";
@@ -22,7 +21,6 @@ import "./app.css";
 async function start(): Promise<void> {
   // 在 app 里：`/api/*` 与终端流都经外壳（PLAN §4.31）；外壳的数据（运行位置、窗口边框）先读好。
   if (inShell()) {
-    setSend(ipcSend);
     setOpenLink(openIpcLink);
     onBackendRestarted(() => termSessions.backendRestarted());
   }
