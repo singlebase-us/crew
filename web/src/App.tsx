@@ -380,9 +380,11 @@ export function App() {
   };
 
   // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
-  const openTerminal = (address: string, where: OpenIntent["where"] = "tab") => {
+  const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true) => {
     if (address === "") return;
-    openContent({ kind: "term", address, name: terminalName(address) }, where);
+    // 网页 shell 一律常驻（规则④）：从「Shell」组点开也不进预览位，否则下一次单击会把它顶掉。
+    const shell = shells.has(address);
+    openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell);
   };
 
   const openFlow = () => {
@@ -868,7 +870,7 @@ export function App() {
               lint={lint.data ?? []}
               onTerminal={(address) => openTerminal(address)}
               onSplit={(address, where) => openTerminal(address, where)}
-              onOpenTab={(address) => openTerminal(address, "tab")}
+              onOpenTab={(address) => openTerminal(address, "tab", false)}
               openKeys={openKeys}
               onOpenProfile={select}
               onEdit={editStaff}

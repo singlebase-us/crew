@@ -316,12 +316,13 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
   const existing = locate(ws, contentKey(content));
   if (existing !== null) return show(ws, existing, content);
   if (placementOf(content.kind) === "sheet" || intent.where === "tab") {
-    // 有预览标签就换掉它的内容（VS Code 的预览行为，用户 2026-12-02），没有才新开。
-    const preview = previewSheet(ws);
+    // 只有「预览打开」才换掉已有的预览位（VS Code 的预览行为，用户 2026-12-02）；
+    // 网页 shell、行菜单的「在新标签页打开」这类常驻打开另起一页，预览留着等下一次单击替换。
+    const preview = intent.preview === true ? previewSheet(ws) : null;
     if (preview !== null) return replaceContentOf(ws, preview, content);
     return newSheet(ws, content, intent.preview === true);
   }
-  // 分屏内容：拖到的那一页优先；否则当前是分屏标签页就用它，再否则用最近用过的分屏标签页。
+  // 分屏内容（一律常驻，拆格也是用户动作）：拖到的那一页优先；否则当前是分屏标签页就用它，再否则用最近用过的分屏标签页。
   const at = intent.at;
   const wanted = at === undefined ? undefined : ws.sheets.find((sheet) => findLeaf(sheet.root, at) !== null);
   const target =
@@ -329,9 +330,9 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
     ws.recent
       .map((id) => ws.sheets.find((sheet) => sheet.id === id))
       .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
-  if (target === undefined) return newSheet(ws, content, intent.preview === true);
+  if (target === undefined) return newSheet(ws, content, false);
   const leaf = (at === undefined ? null : findLeaf(target.root, at)) ?? findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
-  if (leaf === undefined || leaves(target.root).length >= MAX_PANES) return newSheet(ws, content, intent.preview === true);
+  if (leaf === undefined || leaves(target.root).length >= MAX_PANES) return newSheet(ws, content, false);
   const added: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
   const root = placeBeside(target.root, leaf.id, intent.where, added);
   return {

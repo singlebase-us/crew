@@ -99,6 +99,8 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 3. 再单击第三个员工：标签数变成 2（没有再顶掉常驻的那一页）。
 4. 单击一个实例终端当预览（斜体），在终端里敲一个键后 `data-preview="0"`；只按 `Ctrl+S` 不算输入。
 5. 刷新页面：预览页仍是斜体（cookie 的 `pv` 键）。
+6. 有预览时点「＋」（`#new-tab`）：标签数 +1，新 shell 标签 `data-preview="0"`，原来的预览仍在原位且仍是 `"1"`；再单击一个实例时被替换的是预览那一页，shell 页不动。从「Shell」组点开已有的网页 shell（`#shells .row`）同样是 `"0"`。
+7. 有预览时用实例行右键「向右打开」或「在新标签页打开」：新标签 `data-preview="0"`，`.sheet-tab[data-preview="1"]` 的数量仍是 1。
 
 ## ws-tab-wheel
 
@@ -107,3 +109,4 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 1. 打开足够多的标签让 `.sheet-tabs` 溢出（`scrollWidth > clientWidth`）。
 2. 记录 `document.querySelector('.sheet-tabs').scrollLeft`，在标签条上滚一格鼠标（`deltaY>0`）→ `scrollLeft` 变大；再往回滚 → 变小。纵向的页面滚动位置不变（没有被整页抢走）。
 3. `Ctrl+滚轮` 时 `scrollLeft` 不变（缩放走终端那条路）。
+4. 标签条没溢出（`scrollWidth === clientWidth`）时发 `wheel`：`event.defaultPrevented === false`（让给页面滚动）。

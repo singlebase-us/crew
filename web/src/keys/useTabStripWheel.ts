@@ -22,6 +22,8 @@ export function useTabStripWheel(ref: RefObject<HTMLElement | null>, onScroll: (
     if (el === null) return;
     const mac = isMac();
     const onWheel = (event: WheelEvent) => {
+      // 标签条没溢出时把滚轮让给别人（评审 P3）：否则以后页面能竖滚了，滚过标签条会莫名停住。
+      if (el.scrollWidth <= el.clientWidth) return;
       const px = tabStripScroll(event, mac);
       if (px === 0) return;
       event.preventDefault();

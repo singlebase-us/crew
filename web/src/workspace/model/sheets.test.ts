@@ -739,3 +739,38 @@ test("a preview never survives as a second preview or as a shell tab", () => {
   );
   assert.equal(two.sheets.filter((sheet) => sheet.preview).length, 1);
 });
+
+test("a permanent open keeps the preview instead of landing in it", () => {
+  // 评审 P2-1：有预览时打开网页 shell（`preview: false`）必须另起一页，并把预览留着。
+  const previewing = open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true });
+  const opened = open(previewing, { content: term("t9"), where: "tab", preview: false });
+  assert.equal(opened.sheets.length, 2);
+  assert.deepEqual(
+    opened.sheets.map((sheet) => [sheetContent(sheet)?.content.kind, sheet.preview, sheet.id === opened.active]),
+    [
+      ["staff", true, false],
+      ["term", false, true],
+    ],
+  );
+  // 预览还在原处：下一次预览打开仍然替换它，而不是替换 shell 那一页。
+  const replaced = open(opened, { content: staff("bob"), where: "tab", preview: true });
+  assert.equal(replaced.sheets.length, 2);
+  assert.equal(sheetContent(replaced.sheets[0]!)?.content.kind, "staff");
+  assert.equal(replaced.sheets[0]?.preview, true);
+  assert.equal(sheetContent(replaced.sheets[1]!)?.content.kind, "term");
+});
+
+test("a split never opens as a preview", () => {
+  // 评审 P2-2：预览页在时「分屏打开」不能造出第二个预览；拆格一律常驻。
+  const previewing = open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true });
+  const split = open(previewing, { content: term("t14"), where: "right", preview: true });
+  assert.equal(split.sheets.length, 2);
+  assert.equal(split.sheets.filter((sheet) => sheet.preview).length, 1);
+  assert.equal(split.sheets[1]?.preview, false);
+  // 拆进已有页也把那一页转常驻。
+  const commit = open(
+    open(EMPTY_WORKSPACE, { content: staff("alice"), where: "tab", preview: true }),
+    { content: term("t14"), where: "down", preview: true },
+  );
+  assert.equal(commit.sheets.filter((sheet) => sheet.preview).length, 1);
+});
