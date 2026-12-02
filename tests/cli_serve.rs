@@ -198,3 +198,35 @@ fn serve_help_lists_open_and_no_open() {
         "--no-open Kept for compatibility; a browser is not opened by default any more"
     );
 }
+
+/// `--stdio`（PLAN §4.31.2）与 HTTP 的参数互斥：用法错误 exit 2，什么都不启动；help 里列着它
+/// （外壳靠它认出够新的 crew）。
+#[test]
+fn stdio_conflicts_with_port() {
+    let sb = Sandbox::new();
+    for extra in [
+        &["--port", "0"][..],
+        &["--open"][..],
+        &["--exit-on-stdin-close"][..],
+    ] {
+        let mut args = vec!["serve", "--stdio"];
+        args.extend_from_slice(extra);
+        let out = sb.run(&args);
+        assert_eq!(out.code, Some(2), "{args:?}: {:?}", out.stderr);
+        assert!(
+            out.stderr.contains("cannot be used with"),
+            "{:?}",
+            out.stderr
+        );
+        assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+    }
+    let help = sb.run(&["serve", "--help"]);
+    help.assert_code(0);
+    assert!(
+        help.stdout
+            .lines()
+            .any(|l| l.trim_start().starts_with("--stdio")),
+        "{}",
+        help.stdout
+    );
+}

@@ -11,6 +11,7 @@
 
 pub mod guard;
 pub mod open;
+pub mod stdio;
 pub mod token;
 
 mod body;
@@ -40,7 +41,7 @@ pub const API_LEVEL: u32 = 2;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
-    json!({ "version": env!("CARGO_PKG_VERSION"), "commit": env!("CREW_BUILD_COMMIT") })
+    json!({ "version": env!("CARGO_PKG_VERSION"), "commit": env!("BUILD_GIT_COMMIT") })
 }
 
 /// `stop_on_eof` 停止接收新请求后，最多再等正在处理的请求这么久；超时就直接退出，

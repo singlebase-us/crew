@@ -33,9 +33,9 @@ const PONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// 网页若转发，它会在终端里变成 SIGQUIT，误按一下就能让 agent 退出并留 core。网页里不转发。
 const DETACH_KEY: u8 = 0x1c;
 /// WebSocket 正常关闭：客户端走了、`hc connect` 自己死了、终端还在跑。
-const CLOSE_NORMAL: u16 = 1000;
+pub(super) const CLOSE_NORMAL: u16 = 1000;
 /// hc 关了通道、而且终端确实结束了（`state = finished`）：reason 带退出码（PLAN §4.26 V2-be）。
-const CLOSE_FINISHED: u16 = 4000;
+pub(super) const CLOSE_FINISHED: u16 = 4000;
 /// CLOSE 帧之后查终端状态的期限：core 正在停止或重启时 `hc get` 会等它起来，不能无限期地
 /// 把关闭帧压着（浏览器这时还停在「已连接」）。到期按读不到处理，关闭码回到 1000。
 const LOOKUP_DEADLINE: Duration = Duration::from_secs(2);
@@ -319,7 +319,7 @@ fn initial_display(query: &str) -> crate::error::Result<Option<hc::Display>> {
 /// 客户端的文本消息 `{"display":{"fg","bg","cursor","cell"}}`（PLAN §4.23 第 8a 条）：四个键都可省、
 /// 至少一个、不许有别的键；颜色是 `#rrggbb`，`cell` 是两个 1–1000 的整数。别的一律不是（`None`），
 /// 调用方丢弃。
-fn parse_display(payload: &[u8]) -> Option<hc::Display> {
+pub(super) fn parse_display(payload: &[u8]) -> Option<hc::Display> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     let outer = value.as_object()?;
     if outer.len() != 1 {
@@ -347,7 +347,7 @@ fn parse_display(payload: &[u8]) -> Option<hc::Display> {
 
 /// 客户端的尺寸消息 `{"cols":<n>,"rows":<n>}`：只有这两个键、都是范围内的整数。
 /// 别的一律不是（`None`），调用方丢弃。
-fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
+pub(super) fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     let object = value.as_object()?;
     if object.len() != 2 {
@@ -359,7 +359,7 @@ fn parse_size(payload: &[u8]) -> Option<hc::TermSize> {
 }
 
 /// 网页敲的字节里去掉 [`DETACH_KEY`]；前端也不发它，这里再挡一道，不靠页面自觉。
-fn input_bytes(payload: &[u8]) -> Vec<u8> {
+pub(super) fn input_bytes(payload: &[u8]) -> Vec<u8> {
     payload
         .iter()
         .copied()
@@ -692,7 +692,7 @@ fn pump_frames(
 }
 
 /// hc 发了 CLOSE 帧之后问一次终端状态：真的结束了就把退出码带回去，否则 `None`。
-fn finished_exit_code(address: &str) -> Option<Option<i64>> {
+pub(super) fn finished_exit_code(address: &str) -> Option<Option<i64>> {
     finished_exit_code_when(address, "after hc closed the stream")
 }
 
@@ -709,7 +709,7 @@ fn finished_exit_code_when(address: &str, when: &str) -> Option<Option<i64>> {
 }
 
 /// 关闭帧的 reason：前端按 `exit_code` 决定提示（判不出来时是 `null`）。
-fn exit_reason(exit_code: Option<i64>) -> String {
+pub(super) fn exit_reason(exit_code: Option<i64>) -> String {
     serde_json::json!({ "exit_code": exit_code }).to_string()
 }
 

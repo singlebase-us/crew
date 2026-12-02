@@ -1,0 +1,241 @@
+//! `crew serve --stdio`（PLAN §4.31.2）：桌面外壳经 stdin / stdout 帧与 serve 通信。
+//!
+//! 与 HTTP 走同一套路由（`App::dispatch`），这里只验证传输本身：hello、请求往返（含写请求、
+//! `ETag` / `If-Match`）、终端流的数据与 CREDIT、关闭、stdin EOF 收尾，以及 magic 行之后只有帧。
+
+mod common;
+
+use common::Sandbox;
+use common::stdio::{
+    HELLO, StdioServe, TERM_CLOSE, TERM_CREDIT, TERM_DATA, TERM_ERROR, TERM_OPEN, TERM_TEXT,
+};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+const GLOBAL: &str = r#"
+name = "glob"
+title = "全局员工"
+agent = "pi"
+scope = "global"
+"#;
+
+fn sandbox() -> Sandbox {
+    let sb = Sandbox::new();
+    sb.add_staff("glob", GLOBAL);
+    sb.write_crew_file("staff/glob/PROFILE.md", "# glob\n");
+    sb
+}
+
+#[test]
+fn hello_carries_the_api_level_and_build() {
+    let sb = sandbox();
+    let serve = StdioServe::start(&sb);
+    assert_eq!(serve.preamble, "", "magic 行之前不该有输出");
+    let hello = serve.next();
+    assert_eq!((hello.channel, hello.kind), (0, HELLO));
+    let body = hello.json();
+    assert_eq!(body["api"], crew::serve::API_LEVEL);
+    assert_eq!(body["build"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(
+        body["build"]["commit"]
+            .as_str()
+            .is_some_and(|c| !c.is_empty()),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_request_round_trips_like_http() {
+    let sb = sandbox();
+    let mut serve = StdioServe::start(&sb);
+    serve.next(); // hello
+
+    // 读请求：与 `crew staff --json` 同一份结构。
+    let staff = serve.request(1, &json!({ "method": "GET", "path": "/api/staff" }));
+    assert_eq!(staff["status"], 200, "{staff}");
+    assert_eq!(staff["content_type"], "application/json; charset=utf-8");
+    let listed: Value = serde_json::from_str(staff["body"].as_str().unwrap()).unwrap();
+    let cli: Value = serde_json::from_str(&sb.run(&["staff", "--json"]).stdout).unwrap();
+    assert_eq!(listed, cli);
+
+    // 拒绝路径：{error, hint}，状态码与 HTTP 相同。
+    let missing = serve.request(2, &json!({ "method": "GET", "path": "/api/staff/nobody" }));
+    assert_eq!(missing["status"], 404, "{missing}");
+    let body: Value = serde_json::from_str(missing["body"].as_str().unwrap()).unwrap();
+    assert!(
+        body["hint"].as_str().is_some_and(|h| !h.is_empty()),
+        "{body}"
+    );
+
+    // 写请求：ETag 带回来，If-Match 原样生效（进唯一的写线程）。
+    let doc = serve.request(
+        3,
+        &json!({ "method": "GET", "path": "/api/staff/glob/docs/profile" }),
+    );
+    let etag = doc["etag"].as_str().expect("GET 带 ETag").to_owned();
+    let saved = serve.request(
+        4,
+        &json!({
+            "method": "PUT",
+            "path": "/api/staff/glob/docs/profile",
+            "body": json!({ "text": "# glob\n\n新档案。\n" }).to_string(),
+            "if_match": etag,
+        }),
+    );
+    assert_eq!(saved["status"], 200, "{saved}");
+    assert_eq!(
+        std::fs::read_to_string(sb.crew_home().join("staff/glob/PROFILE.md")).unwrap(),
+        "# glob\n\n新档案。\n"
+    );
+    let stale = serve.request(
+        5,
+        &json!({
+            "method": "PUT",
+            "path": "/api/staff/glob/docs/profile",
+            "body": json!({ "text": "又一版" }).to_string(),
+            "if_match": etag,
+        }),
+    );
+    assert_eq!(stale["status"], 409, "旧版本号要被拒：{stale}");
+
+    // 查询串原样转给路由。
+    let log = serve.request(
+        6,
+        &json!({ "method": "GET", "path": "/api/staff/glob/memory/log?n=abc" }),
+    );
+    assert_eq!(log["status"], 400, "{log}");
+
+    // 帧本身不合规：400，连接不断。
+    let bad = serve.request(7, &json!({ "verb": "GET" }));
+    assert_eq!(bad["status"], 400, "{bad}");
+    let again = serve.request(8, &json!({ "method": "GET", "path": "/api/lint" }));
+    assert_eq!(again["status"], 200, "{again}");
+}
+
+#[test]
+fn a_terminal_stream_forwards_data_and_credit() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hello\r\n");
+    sb.set_env("FAKE_HC_SCREEN2", "second\r\n");
+    let mut serve = StdioServe::start(&sb);
+    serve.next(); // hello
+    serve.send_json(
+        5,
+        TERM_OPEN,
+        &json!({ "path": "/api/terminals/t1/ws?cols=132&rows=43" }),
+    );
+    let size = serve.expect(5, TERM_TEXT);
+    assert_eq!(size.json(), json!({ "cols": 132, "rows": 43 }));
+    let screen = serve.expect(5, TERM_DATA);
+    assert_eq!(screen.payload, b"$ hello\r\n");
+    // serve 不替页面给 hc 记 CREDIT：外壳不发，第二段就不来。
+    assert!(
+        serve.next_within(Duration::from_millis(400)).is_none(),
+        "没有 TERM_CREDIT 时 hc 不该收到回执"
+    );
+    serve.send(5, TERM_CREDIT, &9_u32.to_le_bytes());
+    let second = serve.expect(5, TERM_DATA);
+    assert_eq!(second.payload, b"second\r\n");
+
+    // 尺寸与键入原样转给 hc（假 hc 把收到的帧回显成一行文本）。
+    serve.send_json(5, TERM_TEXT, &json!({ "cols": 100, "rows": 30 }));
+    let echoed = serve.expect(5, TERM_DATA);
+    assert!(
+        String::from_utf8_lossy(&echoed.payload).starts_with("resize "),
+        "{echoed:?}"
+    );
+    serve.send(5, TERM_DATA, b"ls\x1c\r");
+    let typed = serve.expect(5, TERM_DATA);
+    // Ctrl+\ 被去掉（同 WS），只剩 `ls\r`。
+    assert_eq!(String::from_utf8_lossy(&typed.payload), "input 6c730d\r\n");
+
+    // 外壳关流：hc 那头收到 CLOSE，serve 不再为这个流发帧。
+    serve.send(5, TERM_CLOSE, b"");
+    wait_for_close(&sb);
+    let rest = serve.close_and_drain();
+    assert!(
+        rest.iter().all(|f| f.channel != 5),
+        "关掉的流不该再有帧：{rest:?}"
+    );
+}
+
+#[test]
+fn a_finished_terminal_closes_with_4000_and_a_bad_open_is_an_error() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ exit 3\r\n");
+    sb.set_env("FAKE_HC_CLOSE", "1");
+    sb.set_env(
+        "FAKE_HC_GET_REPLY",
+        r#"{"address":"t1","state":"finished","exit_code":3}"#,
+    );
+    let mut serve = StdioServe::start(&sb);
+    serve.next(); // hello
+    serve.send_json(
+        1,
+        TERM_OPEN,
+        &json!({ "path": "/api/terminals/t1/ws?cols=80&rows=24" }),
+    );
+    serve.expect(1, TERM_TEXT);
+    let closed = serve.expect(1, TERM_CLOSE);
+    assert_eq!(
+        closed.json(),
+        json!({ "code": 4000, "reason": r#"{"exit_code":3}"# })
+    );
+
+    serve.send_json(2, TERM_OPEN, &json!({ "path": "/api/terminals/t1/ws" }));
+    let error = serve.expect(2, TERM_ERROR).json();
+    assert_eq!(error["status"], 400, "缺 cols/rows：{error}");
+    assert!(
+        error["hint"].as_str().is_some_and(|h| !h.is_empty()),
+        "{error}"
+    );
+
+    serve.send_json(3, TERM_OPEN, &json!({ "path": "/api/staff" }));
+    assert_eq!(serve.expect(3, TERM_ERROR).json()["status"], 400);
+}
+
+#[test]
+fn stdin_eof_stops_the_server() {
+    let sb = sandbox();
+    let mut serve = StdioServe::start(&sb);
+    serve.next(); // hello
+    let rest = serve.close_and_drain();
+    assert!(rest.is_empty(), "{rest:?}");
+    let status = serve
+        .wait_exit(Duration::from_secs(8))
+        .expect("stdin 关闭后 serve 要退出");
+    assert!(status.success(), "{status:?}");
+}
+
+/// magic 行之后只有帧：一整轮请求、终端、关闭之后读到 EOF，中间没有一个多余的字节
+/// （`--stdio` 一启动就把 fd 1 指到 stderr，PLAN §4.31.2）。
+#[test]
+fn nothing_but_frames_follow_the_magic_line() {
+    let mut sb = sandbox();
+    sb.set_env("FAKE_HC_SCREEN", "$ hi\r\n");
+    let mut serve = StdioServe::start(&sb);
+    serve.next(); // hello
+    serve.request(1, &json!({ "method": "GET", "path": "/api/instances" }));
+    serve.request(2, &json!({ "method": "GET", "path": "/api/flow/graph" }));
+    serve.send_json(
+        3,
+        TERM_OPEN,
+        &json!({ "path": "/api/terminals/t1/ws?cols=80&rows=24" }),
+    );
+    serve.expect(3, TERM_DATA);
+    serve.close_and_drain();
+    assert!(serve.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+/// 假 hc 在 `connect` 收到 CLOSE 帧后记一条 `close`。
+fn wait_for_close(sb: &Sandbox) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let log = std::fs::read(sb.hc_log()).unwrap_or_default();
+        if log.split(|b| *b == 0).any(|part| part == b"close") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("10 秒内假 hc 没收到 CLOSE");
+}

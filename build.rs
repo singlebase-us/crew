@@ -69,12 +69,12 @@ fn main() {
     build_commit();
 }
 
-/// `CREW_BUILD_COMMIT`：`git rev-parse --short HEAD`，取不到（不在 git 仓库里、没装 git）写 `unknown`。
+/// `BUILD_GIT_COMMIT`：`git rev-parse --short HEAD`，取不到（不在 git 仓库里、没装 git）写 `unknown`。
 /// 只用于 hello / `/api/meta` 的 `build.commit` 提示（PLAN §4.31.3），不参与版本判断。
 /// HEAD 与它指向的分支文件变了就重跑，免得增量编译留着旧 commit 误导排查。
 fn build_commit() {
     let commit = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
-    println!("cargo:rustc-env=CREW_BUILD_COMMIT={commit}");
+    println!("cargo:rustc-env=BUILD_GIT_COMMIT={commit}");
     let mut watched = vec![git(&["rev-parse", "--git-path", "HEAD"])];
     if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
         watched.push(git(&["rev-parse", "--git-path", &branch]));
