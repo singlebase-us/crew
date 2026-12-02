@@ -1223,3 +1223,24 @@ fn stream_turns_a_display_message_into_a_facts_frame() {
         "格式不对的 display 帧被丢弃，下一条是尺寸帧"
     );
 }
+
+/// hello 的回复说明这个 hc 太旧（没有 attach 要用的方法和特性）：握手就回 502，说清是哪个版本缺了
+/// 什么、该怎么办，而不是到读帧那一步才出错（herdr 对照 S4）。
+#[test]
+fn stream_refuses_an_hc_whose_hello_lacks_attach() {
+    let mut sb = sandbox();
+    sb.set_env(
+        "FAKE_HC_HELLO_REPLY",
+        r#"{"generation":1,"version":"0.1.5","methods":["hello","terminal.run"],"features":["framed"]}"#,
+    );
+    let serve = Serve::start(&sb);
+    let res = upgrade_request(&serve, "/api/terminals/t1/ws?cols=80&rows=24");
+    res.assert_rejected(502);
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "error": "hc 0.1.5 is too old for crew: its hc connect lacks method terminal.attach, feature attach",
+            "hint": "update hc so that it matches herdr-core (hc update), then retry",
+        })
+    );
+}

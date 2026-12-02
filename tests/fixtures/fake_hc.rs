@@ -24,7 +24,8 @@
 //! - `FAKE_HC_LS_SHELL_FILE=<文件>`：`ls --label crew.shell=1` 的回复从这个文件读（测试中途能改），优先于
 //!   `FAKE_HC_LS_SHELL_REPLY`。
 //! - `connect`（W1c，PLAN §4.11 第 2 项）：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个
-//!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回 `{}`；`terminal.run`
+//!   NUL 分隔的记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）。`hello` 回照 hc 0.1.21 的 result（代数 1、
+//!   方法与特性；`FAKE_HC_HELLO_REPLY` 换成别的）；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
 //!   设了 `FAKE_HC_RUN_ERROR` 时改回 `{"error": <它的值>}`。
 //! - `read <addr> --json`（M0，PLAN §4.23）：输出 `FAKE_HC_READ_REPLY`，默认
@@ -233,7 +234,22 @@ fn connect(record: &mut Vec<u8>) {
     if hangs_on("hello") {
         hang_until_eof(&mut input);
     }
-    let reply = serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": {}});
+    // hello 的 result：默认照 hc 0.1.21 的样子（代数、方法、特性，crew 会核对）；
+    // FAKE_HC_HELLO_REPLY 换成别的（模拟太旧、太新的 hc）。
+    let result: serde_json::Value = non_empty("FAKE_HC_HELLO_REPLY")
+        .map(|r| serde_json::from_str(&r.to_string_lossy()).expect("FAKE_HC_HELLO_REPLY 是 JSON"))
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "generation": 1,
+                "version": "0.1.21",
+                "framed": hello["params"]["framed"].as_bool().unwrap_or(false),
+                "methods": ["hello", "terminal.run", "terminal.list", "terminal.get", "terminal.kill",
+                            "terminal.label", "terminal.read", "terminal.attach", "events.subscribe"],
+                "features": ["framed", "attach", "events", "status", "shell", "resize_notifications",
+                             "automatic_input"],
+            })
+        });
+    let reply = serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": result});
     writeln!(out, "{reply}").expect("写 stdout");
     out.flush().expect("写 stdout");
     if hello["params"]["framed"].as_bool().unwrap_or(false) {

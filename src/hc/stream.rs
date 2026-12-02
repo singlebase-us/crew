@@ -458,7 +458,7 @@ fn handshake(
         "jsonrpc": "2.0",
         "id": HELLO_ID,
         "method": "hello",
-        "params": { "generation": 1, "framed": true },
+        "params": { "generation": super::hello::GENERATION, "framed": true },
     });
     write_line(&mut inp, &hello)?;
     let mut reply = String::new();
@@ -547,6 +547,7 @@ fn write_line(inp: &mut ChildStdin, value: &Value) -> Result<()> {
         .map_err(|e| broken(format!("cannot write to hc connect: {e}")))
 }
 
+/// hello 的回复：不是 JSON、是错误，或缺了 attach 要用的方法和特性（[`super::hello::check`]）都不往下走。
 fn check_hello(reply: &str) -> Result<()> {
     let value: Value = serde_json::from_str(reply).map_err(|e| {
         broken(format!(
@@ -558,7 +559,11 @@ fn check_hello(reply: &str) -> Result<()> {
             format!("hc connect refused the hello: {}", describe(error)),
             "check that hc matches herdr-core; crew needs hc connect with framed support",
         )),
-        None => Ok(()),
+        None => super::hello::check(
+            value.get("result").unwrap_or(&Value::Null),
+            &["terminal.attach"],
+            &["framed", "attach"],
+        ),
     }
 }
 

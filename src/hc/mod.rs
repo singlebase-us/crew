@@ -7,6 +7,7 @@ mod caller;
 mod claim;
 mod connect;
 mod cwd;
+mod hello;
 pub mod instances;
 pub mod integration;
 mod invoke;

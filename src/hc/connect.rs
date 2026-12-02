@@ -128,6 +128,7 @@ pub(super) fn connect_within(
                 ),
             ));
         }
+        Err(Failure::Hello(error)) => return Err(error),
         Err(Failure::Protocol(detail)) => {
             return Err(Error::external(
                 format!("cannot parse the hc connect reply: {detail}"),
@@ -172,6 +173,8 @@ enum Failure {
     Protocol(String),
     /// 写请求失败或读到 EOF：hc connect 已退出，原因看它的退出码和 stderr。
     Closed(&'static str),
+    /// hello 的回复说明这个 hc 不支持 crew 要用的东西（[`super::hello::check`]）。
+    Hello(Error),
 }
 
 /// 发 `hello`、`terminal.run`（`request` 是它的那一行），各等到同 id 的回复，返回
@@ -197,6 +200,7 @@ fn exchange(
         if method == "terminal.run" {
             return Ok(reply);
         }
+        super::hello::check(&reply, &["terminal.run"], &[]).map_err(Failure::Hello)?;
     }
     Err(Failure::Closed("terminal.run"))
 }

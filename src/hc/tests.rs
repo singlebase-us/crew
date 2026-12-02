@@ -1138,3 +1138,37 @@ fn connect_run_timeout_says_the_terminal_may_have_started() {
         )
     );
 }
+
+/// 原生 Windows 派活走 `hc connect` 的 `terminal.run`：hello 说明 hc 没有这个方法时不发请求，直接报
+/// 版本不对（herdr 对照 S4）。
+#[test]
+fn connect_run_refuses_an_hc_without_terminal_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = log_path(&dir);
+    let err = connect_with(
+        &fake_hc(),
+        &connect_spec(),
+        &[
+            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            (
+                "FAKE_HC_HELLO_REPLY",
+                r#"{"generation":1,"version":"0.1.3","methods":["hello"],"features":[]}"#,
+            ),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::External);
+    assert_eq!(
+        (err.message(), err.hint()),
+        (
+            "hc 0.1.3 is too old for crew: its hc connect lacks method terminal.run",
+            "update hc so that it matches herdr-core (hc update), then retry"
+        )
+    );
+    // 只发了 hello，没有发 terminal.run。
+    let tokens = connect_log(&log);
+    assert!(
+        !tokens.iter().any(|t| t.contains("terminal.run")),
+        "{tokens:?}"
+    );
+}
