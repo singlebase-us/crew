@@ -874,7 +874,7 @@ fn reports_effort_args_and_model_suffix_conflict() {
     );
 }
 
-/// PROFILE.md 重复了 profile.toml 的字段（DESIGN 第 26 条）：只提示、不改退出码。
+/// PROFILE.md 重复了 profile.toml 的字段（DESIGN 第 30 条）：只提示、不改退出码。
 #[test]
 fn hints_profile_md_that_repeats_profile_toml() {
     let sb = Sandbox::new();

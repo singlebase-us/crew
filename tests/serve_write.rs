@@ -414,7 +414,7 @@ fn profile_md_put_without_if_match_returns_428() {
     assert_eq!(read(&sb, "staff/glob/PROFILE.md"), before);
 }
 
-/// 档案里又抄了 profile.toml 的字段：存下来了，但响应里带行号提示（DESIGN 第 26 条，只提示不拒绝）。
+/// 档案里又抄了 profile.toml 的字段：存下来了，但响应里带行号提示（DESIGN 第 30 条，只提示不拒绝）。
 #[test]
 fn profile_md_put_reports_lines_that_repeat_profile_toml() {
     let sb = sandbox();

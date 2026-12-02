@@ -114,6 +114,30 @@ fn skill_sections_and_skill_items_are_reported() {
 }
 
 #[test]
+fn a_sentence_that_starts_with_a_field_word_is_left_alone() {
+    // 评审 P3-1：`- 评审：按文件:行号给出问题与修法，只读不改` 这种正文不是字段行；值也只取第一个词，
+    // 不把半句话塞进提示。
+    let profile = staff_profile();
+    let text = [
+        "# test-a",
+        "- 模型：负责把需求拆成可验收的任务（这里是「模型」名词，不是字段）。",
+        "- 评审：按文件:行号给出问题与修法，只读不改",
+        "- 交付：截图、命令、退出码。",
+        "- 头衔: 前端",
+        "- 评审线：无（直接对 Commander 负责）",
+    ]
+    .join("\n");
+    let found = drift(&profile, &text);
+    assert_eq!(
+        messages(&found),
+        [
+            "5: PROFILE.md says title is 前端, but profile.toml says 前端工程师",
+            "6: PROFILE.md says reviews_to is 无, but profile.toml says senior-be",
+        ]
+    );
+}
+
+#[test]
 fn prose_that_mentions_the_same_words_is_left_alone() {
     let text = "\
 # fe-dev

@@ -531,7 +531,45 @@ fn staff_prompt_keeps_the_protocol() {
     assert_eq!(h2(&text).first().copied(), Some("## 成员规程"));
 }
 
-/// 「关于你」段：结构化字段由 crew 从 profile.toml 生成，档案里不再重复（DESIGN 第 26 条）。
+/// 「关于你」段：结构化字段由 crew 从 profile.toml 生成，档案里不再重复（DESIGN 第 30 条）。
+#[test]
+fn a_facts_section_over_its_limit_names_itself_and_points_at_profile_toml() {
+    // 评审 P2-1：新增的一段没登记到 `SECTION_LABELS` 时，超限报错会说是 protocol 段、hint 让人去改
+    // `protocol.md`——真正要减的是 `profile.toml` 里的 skills。
+    let f = Fixture::new();
+    let skills: Vec<String> = (0..60)
+        .map(|n| format!("very-long-skill-name-number-{n:02}"))
+        .collect();
+    let text = format!(
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\nskills = [{}]\n",
+        skills
+            .iter()
+            .map(|s| format!("\"{s}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let profile = Profile::parse_with_home(&text, None).unwrap();
+    let mut input = f.input();
+    input.profile = Some(&profile);
+    let err = system_prompt(&input).unwrap_err();
+    assert!(
+        err.message().contains("the facts section"),
+        "{}",
+        err.message()
+    );
+    assert!(
+        err.message().contains("over the limit of 800 characters"),
+        "{}",
+        err.message()
+    );
+    assert!(
+        err.hint().contains("skills or mcp in profile.toml"),
+        "{}",
+        err.hint()
+    );
+    assert!(!err.hint().contains("protocol.md"), "{}", err.hint());
+}
+
 #[test]
 fn the_facts_section_is_generated_from_profile_toml() {
     let f = Fixture::new();

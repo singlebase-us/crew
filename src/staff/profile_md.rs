@@ -33,6 +33,10 @@ const CN_OPEN: [char; 2] = ['\u{ff08}', '(']; // （(
 const CN_COMMA: char = '\u{ff0c}'; // ，
 /// 条目里名字后面允许的分隔符：空白、顿号、左括号。
 const NAME_END: [char; 4] = [' ', CN_COMMA, '\u{ff08}', '(']; // ，（(
+/// 值里出现这些标点就说明是一句正文、不是字段值（`- 评审：按文件:行号给出问题与修法，只读不改`）。
+const SENTENCE: [char; 4] = ['\u{ff0c}', '\u{3002}', '\u{ff1b}', '\u{3001}']; // ，。；、
+/// 字段值最长的字数：再长就是一句话，不是配置（`- 模型：负责把需求拆成可验收的任务`）。
+const VALUE_MAX_CHARS: usize = 40;
 /// 值里第一个词与后面说明的分隔符。
 const WORD_END: [char; 10] = [
     ' ', '`', '\u{ff08}', '(', CN_COMMA, ',', '\u{3001}', '\u{ff09}', ')', '\u{ff1b}',
@@ -179,7 +183,30 @@ fn label_line(line: &str) -> Option<(String, String)> {
         return None;
     }
     let value = body[at..].trim_start_matches(COLONS).trim();
+    // 以字段名开头的一句话不是字段行（评审 P3-1：误报比漏报更烦人）。宁可漏报：值里有句读、或者
+    // 长到不像一个配置值，就整行不认。
+    let bare = outside_parens(value);
+    if bare.trim().is_empty() || bare.contains(SENTENCE) || bare.chars().count() > VALUE_MAX_CHARS {
+        return None;
+    }
     Some((label.to_owned(), value.to_owned()))
+}
+
+/// 去掉括号里的说明，只留字段值本身：`\`pi\`（模型 claude-opus-5-5，thinking high）` → `\`pi\``。
+/// 括号里可以出现句读（`（这里是「模型」名词，不是字段）`），括号外的句读才说明这是一句正文。
+fn outside_parens(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        if CN_OPEN.contains(&ch) {
+            depth += 1;
+        } else if depth > 0 && (ch == '\u{ff09}' || ch == ')') {
+            depth -= 1;
+        } else if depth == 0 {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// 一级到六级的标题正文。
@@ -237,6 +264,11 @@ fn mismatch(profile: &Profile, field: Field, value: &str) -> String {
         .find(|part| !part.is_empty())
         .unwrap_or("");
     let same = !expected.is_empty() && first.eq_ignore_ascii_case(&expected);
+    let shown = if first.is_empty() {
+        said.as_str()
+    } else {
+        first
+    };
     let base = if same {
         format!(
             "PROFILE.md repeats the {} from profile.toml ({expected})",
@@ -244,12 +276,12 @@ fn mismatch(profile: &Profile, field: Field, value: &str) -> String {
         )
     } else if expected.is_empty() {
         format!(
-            "PROFILE.md names the {} ({said}), which profile.toml does not set",
+            "PROFILE.md names the {} ({shown}), which profile.toml does not set",
             field.name()
         )
     } else {
         format!(
-            "PROFILE.md says {} is {said}, but profile.toml says {expected}",
+            "PROFILE.md says {} is {shown}, but profile.toml says {expected}",
             field.name()
         )
     };

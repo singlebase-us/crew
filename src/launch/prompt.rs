@@ -303,7 +303,8 @@ pub fn facts_section(profile: &Profile) -> String {
     )
 }
 
-/// 总长兜底。各段上限之和（22000 字）本身低于总上限，这道检查防的是以后调高分段上限、
+/// 总长兜底。各段上限之和（规程 2000 + 本次会话 2000（只在交互时有）+ 关于你 800 + 档案 6000 +
+/// 记忆 6000 = 16800 字，派活时 14800）本身低于总上限，这道检查防的是以后调高分段上限、
 /// 或标题与格式开销把总量推过 argv 余量的情况。
 fn check_total(text: &str, sizes: &str) -> Result<()> {
     let chars = text.chars().count();
@@ -369,11 +370,13 @@ pub fn demote_headings(text: &str) -> String {
 const SECTION_LABELS: &[(&str, &str)] = &[
     ("成员规程", "protocol"),
     ("本次会话", "session"),
+    ("关于你", "facts"),
     ("你的档案", "profile"),
     ("你的记忆", "memory"),
 ];
 
-/// 段名或 `## ` 标题对应的英文 label；不认识的段按规程（`protocol`）处理。
+/// 段名或 `## ` 标题对应的英文 label；不认识的段按规程（`protocol`）处理——所以新增一段时
+/// 必须同时登记到 `SECTION_LABELS`，否则超限与凭据命中的报错会指错文件。
 pub(crate) fn section_label(name: &str) -> &'static str {
     let name = name.trim_start_matches("## ");
     SECTION_LABELS
@@ -416,6 +419,9 @@ impl Section {
 fn section_hint(name: &str, input: &Parts) -> String {
     let staff = input.vars.staff;
     match name {
+        "关于你" => format!(
+            "trim skills or mcp in profile.toml for staff {staff}, or lower what they contribute to the prompt"
+        ),
         "你的档案" => format!("trim PROFILE.md for staff {staff}"),
         "你的记忆" => format!("retire outdated entries with crew mem {staff} retire <id>"),
         _ => {

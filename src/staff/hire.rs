@@ -214,7 +214,7 @@ fn absolute_project(project: &str) -> Result<String> {
 }
 
 fn render_profile_md(profile: &Profile) -> String {
-    // 模板里只剩 `{name}`：头衔、agent 等结构化字段由上岗提示从 profile.toml 现算（DESIGN 第 26 条），
+    // 模板里只剩 `{name}`：头衔、agent 等结构化字段由上岗提示从 profile.toml 现算（DESIGN 第 30 条），
     // 写进档案就多一份会漂移的副本。
     PROFILE_TEMPLATE.replace("{name}", &profile.name)
 }
@@ -251,7 +251,7 @@ mod tests {
         let name = StaffName::parse(&hired.profile.name).unwrap();
         let md = std::fs::read_to_string(home.staff(&name).profile_md()).unwrap();
         assert!(md.starts_with("# fe-dev\n"), "{md}");
-        // 结构化字段不进档案（DESIGN 第 26 条）：头衔与 agent 只在 profile.toml 里。
+        // 结构化字段不进档案（DESIGN 第 30 条）：头衔与 agent 只在 profile.toml 里。
         assert!(!md.contains("\n- 头衔："), "{md}");
         assert!(!md.contains("使用的 agent："), "{md}");
         assert!(!md.contains("{name}"), "{md}");

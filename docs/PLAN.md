@@ -331,7 +331,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - `prompts/profile.md` 只剩 `{name}` 一个占位符，模板里不再出现头衔与 agent；`staff::hire::render_profile_md` 只替换 `{name}`。招聘出来的档案因此不会再抄配置。
 - 系统提示新增「关于你（来自 profile.toml，自动生成）」段（`launch::prompt` 的 `facts_section`，上限 `FACTS_MAX_CHARS = 800`），位置在「本次会话」之后、「你的档案」之前；内容按 `profile.toml` 现算：头衔、agent（带模型与推理强度）、评审线（`role = "commander"` 不写）、上岗时自动加载的 skills、额外 MCP 服务器（注明在 `config.toml` 或 `mcp.toml` 里配置）。首行写明这一段是生成的、改配置而不是改档案。`Input::profile` 为 `None` 时不渲染该段（工具与测试用）。
-- 因此 `crew run` / `crew dispatch` 的系统提示比原来多一段；Commander 预渲染的提示文件会因为 `profile.toml` 参与渲染而变化，`crew prompt --write` 会重写一次（`crew lint` 的过期提示按既有判据报）。
+- 因此 `crew run` / `crew dispatch` 的系统提示比原来多一段；Commander 预渲染的提示文件因为 `profile.toml` 参与渲染而变化（`Fingerprint::of` 记 size / mtime，判据没变），改任一源文件或换 crew 二进制后过期，`crew lint` / `crew brief` 按既有判据提示，`crew prompt --write` 只是手动重建的手段。
 
 **判定规则（`staff::profile_md::drift(profile, text) -> Vec<Drift>`，L1，纯函数）**
 
