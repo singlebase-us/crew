@@ -23,6 +23,8 @@ export interface AsideProps {
   staffNames: string[];
   staffTitles: ReadonlyMap<string, string>;
   selected: string | null;
+  /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02）。 */
+  focus: string | null;
   /** `j` / `k` 移动的高亮（`#staff .row.cursor`，O3）；还没按过时为 `null`。 */
   cursor: string | null;
   staff: StaffSummary[] | null;
@@ -62,6 +64,7 @@ export function Aside({
   staffNames,
   staffTitles,
   selected,
+  focus,
   cursor,
   staff,
   visible,
@@ -90,7 +93,7 @@ export function Aside({
         error={error}
         staffNames={staffNames}
         staffTitles={staffTitles}
-        selected={selected}
+        focus={focus}
         onTerminal={onTerminal}
         onSplit={onSplit}
         onOpenTab={onOpenTab}
