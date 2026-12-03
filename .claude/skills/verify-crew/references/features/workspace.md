@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `ws-split` 左栏实例行 / 组头右键「向右分屏打开」「向下分屏打开」（`#ctx-menu [data-id="split-right"|"split-down"]`）：聚焦的格子一分为二，新格子在右 / 下、拿到焦点；已经开着的终端只切过去不再拆（同一终端全工作区只开一次）；一页最多 8 格，满了就新开一个标签页（交互模型 v2：打开从不替换已有的格子）。
+- `ws-split` 左栏实例行 / 组头右键「向右分屏打开」「向下分屏打开」（`#ctx-menu [data-id="split-right"|"split-down"]`）：聚焦的格子一分为二，新格子在右 / 下、拿到焦点；已经开着的终端把那一格搬到聚焦格的那一侧、焦点跟着过去（`fix/open-right`：不复制，同一终端全工作区只开一次；搬空的那页关掉；目标页满 8 格或是整页标签页时退回只切过去；拖到格子边缘仍是只切过去）；一页最多 8 格，满了就新开一个标签页（交互模型 v2：打开从不替换已有的格子）。
 - `ws-layout` 每格按模型算出的矩形绝对定位（`.split-pane`，平铺）；`data-cols` / `data-rows` 与各自 `.term-host` 的像素尺寸一致；拆分后原来的格子不重连（`.term-stage[data-state]` 一直 `live`，假 hc 回显的是一条 `resize`）。
 - `ws-focus` 点一格 = 聚焦它（`data-focused="true"`，地址栏跟着变成 `#term/<地址>`）；键入只进聚焦的格子。
 - `ws-sidebar-follow-focus` 左栏的选中框跟随工作区焦点（用户 2026-12-02，照 VS Code 的 `explorer.autoReveal`）：聚焦的格子是终端时，`#aside .row[data-address="<地址>"]` 恰好一行带 `sel`（实例行、组头行、`#shells` 里的 shell 行都算）；是员工页时 `#staff .row[data-name]` 带 `sel`、没有终端行带；聚焦协作图 / 设置时两边都没有 `sel`。切标签页、点分屏里的另一格、关掉聚焦格后焦点转移到兄弟格，圈都跟着换（同一个终端全工作区只开一次，`sel` 永远只有一行）。驱动：`web eval --js '(() => [...document.querySelectorAll(".row.sel")].map(e => e.dataset.address ?? e.dataset.name))()'`，依次点 `#instances .row[data-address=…]`、`#shells .row[data-address=…]`、`.sheet-tab[data-sheet=…]`、`.pane[data-content="term:<地址>"] .xterm-screen`、`.pane[data-pane=…] button[data-closes]`。行藏在折叠着的组里时先展开再 `scrollIntoView({block:"nearest"})`（用户手动收起后不再抢回来）；地址不在左栏（`#term/<地址>` 直接打开、或刚被结束）时不圈也不滚。
@@ -30,8 +30,8 @@
 - `ws-open-tab` 左栏行右键「新标签页打开」（`#ctx-menu [data-id="open-tab"]`）新开一个标签页放这个终端；已经在工作区里的终端只切过去。
 - `ws-open-mark` 已经在工作区里的终端，左栏行上有 `data-open="1"`（**不再有小圆点**，用户 2026-12-02 删了 `.open-mark`），行的 `title` 末尾是「已打开」。
 - `ws-icons` 设置、协作图、lint、帮助四个 26px 图标常驻左栏底部（`.aside-foot .aside-acts`，`#settings` / `#flow-link` / `#lint-badge` / `#help` 全页各一个）；左栏收起时跟着收起，顶栏只剩展开按钮、标签、招聘（`crew` 标识随左栏一起收起，用户 2026-12-01）。lint 槽位三态同宽：`▲ N` / `✓` / `▲ ?`。
-- `ws-drag-split` 把左栏一行拖到某一格的边缘 = 在那一格按那个方向拆开、打开这个终端（`web drag --from '#instances .row[data-address="t15a"]' --to '.split-pane[data-content="term:t14m"]' --pos 970,380`）：拖动中落点那一半亮起来（`.pane-drop[data-side="right"]`），松手后两格各占一半、新格拿焦点；`hc.log` 里被拖进来的地址恰好一条 `terminal.attach`，原来那一格不重连。等价操作是同一行的右键「向右分屏打开 / 向下分屏打开」（`split-right` / `split-down`）。
-- `ws-drag-pane-guard` 把一格拖到**员工页 / 设置的标签**上、或拖进**已经有 8 格**的标签页：不放下（`.sheet-tab` 上没有 `data-drop`，`hc.log` 不变，布局不动）；模型里 `canTakePane` 拒绝，视图只是不显示可放下。已经开着的终端行拖到边缘只会切到它原来的格子（同一终端全工作区只开一次，与右键「向右分屏打开」一致）。
+- `ws-drag-split` 把左栏一行拖到某一格的边缘 = 在那一格按那个方向拆开、打开这个终端（`web drag --from '#instances .row[data-address="t15a"]' --to '.split-pane[data-content="term:t14m"]' --pos 970,380`）：拖动中落点那一半亮起来（`.pane-drop[data-side="right"]`），松手后两格各占一半、新格拿焦点；`hc.log` 里被拖进来的地址恰好一条 `terminal.attach`，原来那一格不重连。同一行的右键「向右分屏打开 / 向下分屏打开」（`split-right` / `split-down`）开没开过都拆一格，但已开着时是**搬**过去（见 `ws-split`），拖到边缘则仍是只切过去——两条路只在「已开着」时不同。
+- `ws-drag-pane-guard` 把一格拖到**员工页 / 设置的标签**上、或拖进**已经有 8 格**的标签页：不放下（`.sheet-tab` 上没有 `data-drop`，`hc.log` 不变，布局不动）；模型里 `canTakePane` 拒绝，视图只是不显示可放下。已经开着的终端行拖到边缘只会切到它原来的格子（同一终端全工作区只开一次；右键「向右分屏打开」则是搬过去，见 `ws-split`）。
 - `ws-drag-tabs` 拖 `.sheet-tab` 换顺序（拖动中 `data-drag="1"` 淡化，落点 `data-drop="1"` 左沿一条强调线）：指针在目标标签的左半边就排到它前面、右半边排到后面；松手后 `web open --url "$URL"` 刷新，顺序不变（存的 `sheets` 次序）。等价操作：标签右键「标签页左移 / 右移」（`#ctx-menu [data-id="move-tab-left"|"move-tab-right"]`，到头禁用）、标签名上 Alt+← / Alt+→。
 - `ws-drag-pane` 拖标题栏到另一格的边缘 = 把这一格搬过去（同标签页内换位置，或拖到别的标签页的格子上就换标签页）：xterm 元素没重建（拖之前给它打 `dataset.probe`，搬完还在），`hc.log` 里这个地址没有新的 `terminal.attach`。等价操作：标题栏右键「与左格交换 / 与右格交换」（`#ctx-menu [data-id="move-left"|"move-right"]`，到边禁用）、「移到上一个 / 下一个标签页」（`tab-prev` / `tab-next`，跳过整页标签页与已满的标签页，没有可去的地方时禁用）。
 - `ws-tab-menu-close` 标签右键菜单（用户 2026-12-02）：`#ctx-menu [data-id="close-tab"|"close-other-tabs"|"close-all-tabs"]`，只有当前一个标签页时 `close-other-tabs` 禁用；语义与标签上的 × 一样（查看格只断开、含网页 shell 的标签页结束 shell，不弹确认），「关闭其他」「关闭全部」跳过有未保存修改的员工页。
