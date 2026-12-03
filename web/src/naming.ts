@@ -151,3 +151,12 @@ export function rootLabel(title: string | null | undefined, cwd: string | null |
   if (name === null) return dir;
   return dir === null ? name : `${name} · ${dir}`;
 }
+
+/**
+ * 左栏在岗实例行的小字（用户 2026-12-03：一行，不要两行）：有「在干什么」（`crew.doing`）时就写它，
+ * 代替实例后缀；没有时照旧是 `shownNote`（实例后缀，或没有终端名时的员工名）。`doing` 已经折成一行。
+ */
+export function instanceNote(shown: Shown, names: InstanceNames, doing: string | null): { text: string; doing: boolean } {
+  if (doing !== null && doing !== "") return { text: doing, doing: true };
+  return { text: shownNote(shown, names), doing: false };
+}
