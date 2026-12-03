@@ -10,6 +10,7 @@
 mod backend;
 mod browser;
 mod child;
+mod dev;
 mod launch;
 mod page;
 mod reveal;
@@ -258,12 +259,17 @@ fn home() -> String {
 /// without this a shell that started inside `HC_SESSION=crew-x` would serve
 /// the default session instead.
 fn session_env() -> Vec<(String, String)> {
-    match std::env::var("HC_SESSION") {
+    let mut env = match std::env::var("HC_SESSION") {
         Ok(raw) => launch::usable_session(&raw)
             .map(|v| vec![("HC_SESSION".to_string(), v)])
             .unwrap_or_default(),
         Err(_) => Vec::new(),
+    };
+    // Development builds only: keep crew serve off the real ~/.crew ([`dev`]).
+    if let Some(home) = dev::crew_home() {
+        env.push(("CREW_HOME".to_string(), home));
     }
+    env
 }
 
 fn bundled_crew() -> Option<String> {
@@ -591,7 +597,13 @@ fn start_blocking(
     }
     let os = Os::current();
     // An empty crew path means 「自动」; a typed one is pinned (PLAN §4.12).
+    // A development build fills an empty one with this worktree's crew ([`dev`]).
     let mut typed = launch::clean_path(&crew);
+    if typed.is_empty()
+        && let Some(dev_crew) = dev::crew()
+    {
+        typed = dev_crew;
+    }
     if location == Location::Native && !typed.is_empty() {
         typed = launch::resolve_native_exe(&typed, os, |p| Path::new(p).is_file());
     }
@@ -747,6 +759,8 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
     });
     let on_load = Arc::clone(&shown);
     let saved = saved_theme(app);
+    let dev_server = dev::server(app);
+    let dev_new_window = dev_server.clone();
     let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::App(page::APP_PAGE.into()))
         // Tauri installs its own drag-and-drop handler on every webview by
         // default, to report dropped files as `DragDropEvent`s. That handler
@@ -757,16 +771,18 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         // desktop app). No `DragDropEvent` is handled anywhere in this shell,
         // so nothing is lost.
         .disable_drag_drop_handler()
-        .on_navigation(|target| match page::navigation(target) {
-            page::Navigation::Stay => true,
-            page::Navigation::Browser => {
-                open_in_browser(target);
-                false
-            }
-            page::Navigation::Ignore => false,
-        })
-        .on_new_window(|target, _features| {
-            if page::new_window(&target) {
+        .on_navigation(
+            move |target| match page::navigation(target, dev_server.as_ref()) {
+                page::Navigation::Stay => true,
+                page::Navigation::Browser => {
+                    open_in_browser(target);
+                    false
+                }
+                page::Navigation::Ignore => false,
+            },
+        )
+        .on_new_window(move |target, _features| {
+            if page::new_window(&target, dev_new_window.as_ref()) {
                 open_in_browser(&target);
             }
             NewWindowResponse::Deny
@@ -1354,6 +1370,13 @@ fn main() {
                 Ok(()) => app.state::<Shell>().has_tray.store(true, Ordering::Relaxed),
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
                 Err(e) => eprintln!("crew-desktop: the tray is unavailable: {e}\nhint: closing the window quits the shell"),
+            }
+            if dev::mock() {
+                // Development only: the page runs on the mock backend, no crew serve.
+                if let Err(p) = open_crew_window(app.handle(), "crew (mock)", true) {
+                    eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+                }
+                return Ok(());
             }
             match saved {
                 Some((loc, crew, workdir)) => {
