@@ -64,7 +64,7 @@ export interface InstancesProps {
   focus: string | null;
   /**
    * 这个地址该圈哪一节的行（`focusRow` 算好的唯一一行）：同一地址同时在实例树和 Shell 组里时
-   * 只圈实例行。`j` / `k` 的高亮在时 `App` 传 `null`：全局只亮一行。
+   * 只圈实例行。
    */
   focusPlace: TermPlace | null;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
