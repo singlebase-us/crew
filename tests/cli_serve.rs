@@ -96,3 +96,26 @@ fn stdio_conflicts_with_port() {
         help.stdout
     );
 }
+
+/// `serve` 不出现在 `crew --help` 的命令列表里（用户 2026-12-03：它由 app 在内部启动），
+/// 命令本身照旧可用，`crew serve --help` 照常显示。
+#[test]
+fn serve_is_hidden_from_the_top_level_help() {
+    let sb = Sandbox::new();
+    let top = sb.run(&["--help"]);
+    top.assert_code(0);
+    let commands: Vec<&str> = top
+        .stdout
+        .lines()
+        .skip_while(|l| !l.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert!(!commands.is_empty(), "{}", top.stdout);
+    assert!(commands.contains(&"hire"), "{commands:?}");
+    assert!(!commands.contains(&"serve"), "{commands:?}");
+    let help = sb.run(&["serve", "--help"]);
+    help.assert_code(0);
+    assert!(help.stdout.contains("--stdio"), "{}", help.stdout);
+}

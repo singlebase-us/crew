@@ -216,7 +216,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew lint` | 检查数据目录：字段、引用的 skill 是否存在、记忆超限、凭据；另有提示级检查（近重复条目：与写入查重同一个相似度函数、阈值更高；`until` 已过期未退役；额度用到 90%），只写 stderr、不改退出码 |
 | `crew agents` | 列出支持的 agent 与各自能力 |
 | `crew mcp` | stdio MCP：员工读自己的档案 / 记忆，检索自己的记忆，按 id 取记忆正文，写记忆（9 个工具，第 22 条） |
-| `crew serve --stdio`；`crew serve [--port N] [--no-open] [--exit-on-stdin-close]` | 员工、记忆、终端的接口（只绑 127.0.0.1，不提供网页，第 25 条）。`--stdio` 给桌面 app：stdin / stdout 上收发帧（PLAN §4.31.2），stdin 关闭即退出。HTTP 模式只给测试和调试：默认端口 7878，`--port 0` 由系统分配，stdout 只打印一行带 token 的地址，token 只认 `X-Crew-Token` 头，带 `Origin` 的请求一律拒绝（第 13 条）；`--exit-on-stdin-close` 时 stdin 关闭即退出；`--no-open` 不起作用，只为让旧版 app 认出 crew 并看到说明页 |
+| `crew serve --stdio`；`crew serve [--port N] [--no-open] [--exit-on-stdin-close]` | **不出现在 `crew --help` 里，供 app 内部使用**（2026-12-03 用户决定；`crew serve --help` 照常可看）。员工、记忆、终端的接口（只绑 127.0.0.1，不提供网页，第 25 条）。`--stdio` 给桌面 app：stdin / stdout 上收发帧（PLAN §4.31.2），stdin 关闭即退出。HTTP 模式只给测试和调试：默认端口 7878，`--port 0` 由系统分配，stdout 只打印一行带 token 的地址，token 只认 `X-Crew-Token` 头，带 `Origin` 的请求一律拒绝（第 13 条）；`--exit-on-stdin-close` 时 stdin 关闭即退出；`--no-open` 不起作用，只为让旧版 app 认出 crew 并看到说明页 |
 
 ## 与旧版 teamup 的关系
 
