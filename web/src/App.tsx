@@ -5,6 +5,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
+import { commanderHireBody } from "./widgets/staffFormValues";
 import { type Deferred, explain } from "./api/client";
 import type {
   Instances,
@@ -381,6 +382,25 @@ export function App() {
     setCursor(null);
     // 单击打开员工页先当预览（VS Code `enablePreview`，用户 2026-12-02）：编辑或双击标签才转常驻。
     workspace.open({ content: { kind: "staff", name }, where: "tab", preview: true });
+  };
+
+  // 侧栏空状态的「新建 Commander」（用户 2026-12-03）：commander 模板、界面语言的头衔，成功后打开它。
+  const [creatingCommander, setCreatingCommander] = useState(false);
+  const createCommander = async () => {
+    if (creatingCommander) return;
+    setCreatingCommander(true);
+    try {
+      const { data } = await api.staff.hire(commanderHireBody(t("Commander"), lang));
+      notify({ text: t("Hired {name}", { name: data.name }) });
+      staff.reload();
+      lint.reload();
+      select(data.name);
+    } catch (err) {
+      const problem = explain(err, t, lang);
+      notify({ text: problem.hint === "" ? problem.message : `${problem.message} — ${problem.hint}`, error: true });
+    } finally {
+      setCreatingCommander(false);
+    }
   };
 
   // 右键「编辑档案」：打开（或切到）这个员工的标签页，并让那一页切到档案标签（每一页自己持有小标签）。
@@ -962,6 +982,8 @@ export function App() {
               }}
               onEdit={editStaff}
               onDelete={setDeleteTarget}
+              onCreateCommander={() => void createCommander()}
+              creatingCommander={creatingCommander}
               order={staffOrder}
               onMove={moveStaffOrder}
               onEnded={endedTerminal}

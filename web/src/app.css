@@ -397,6 +397,7 @@ textarea.text { resize: vertical; }
 
 /* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0)) * var(--tree-step)); gap: 6px; }
 aside .note { padding-left: calc(2px + var(--tree-indent)); }
+.staff-empty p { margin: 0 0 8px; }
 /* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行并省略，右边的状态图标不被挤走。 */
 .row.inst .name, .row.grp .name { flex: 1 1 auto; min-width: 0; }
 /* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */

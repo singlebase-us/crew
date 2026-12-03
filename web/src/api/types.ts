@@ -50,7 +50,13 @@ export interface HireRequest {
   skills?: string[];
   mcp?: string[];
   args?: string[];
+  /** 档案模板：省略 = `default`；侧栏空状态的「新建 Commander」用 `commander`（PLAN §4.31 后的招聘增补）。 */
+  template?: HireTemplate;
+  /** 当前界面语言（`zh-CN` / `en`）：serve 按它选模板的语言，不传时按 serve 所在系统猜。 */
+  ui_lang?: string;
 }
+
+export type HireTemplate = "default" | "commander";
 
 export interface Hired {
   name: string;
@@ -58,6 +64,8 @@ export interface Hired {
   agent: AgentName;
   scope: Scope;
   files: string[];
+  /** 实际用的模板（旧 serve 没有这个字段）。 */
+  template?: HireTemplate;
 }
 
 /** `PUT /api/staff/<name>`（编辑 profile.toml）。 */

@@ -46,6 +46,9 @@ export interface AsideProps {
   onEdit: (name: string) => void;
   /** 右键「删除…」：打开删除确认弹层（`DeleteDialog` 由 `App` 渲染，员工页用同一个）。 */
   onDelete: (name: string) => void;
+  /** 一个员工都没有时空状态里的「新建 Commander」（`App` 发招聘请求）；`creating` 时按钮禁用。 */
+  onCreateCommander: () => void;
+  creatingCommander: boolean;
   /**
    * 「员工」一节的顺序（`useStaffOrder` 在 `App` 里：删除成功后要顺手清掉 cookie 里的名字）。
    */
@@ -80,6 +83,8 @@ export function Aside({
   onOpenProfile,
   onEdit,
   onDelete,
+  onCreateCommander,
+  creatingCommander,
   order,
   onMove,
   onEnded,
@@ -119,6 +124,8 @@ export function Aside({
         onSelect={onOpenProfile}
         onEdit={onEdit}
         onDelete={onDelete}
+        onCreateCommander={onCreateCommander}
+        creatingCommander={creatingCommander}
         order={order}
         onMove={onMove}
         onMenu={setMenu}

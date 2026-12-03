@@ -40,7 +40,7 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
     setError(null);
     setPending(true);
     try {
-      const { data } = await api.staff.hire(hireBody(values));
+      const { data } = await api.staff.hire(hireBody(values, lang));
       // 旧网页在这里看刷新后的名单决定要不要选中：scope = project 的员工可能不在本项目里。
       let available = true;
       try {

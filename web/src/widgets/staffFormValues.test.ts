@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StaffDetail } from "../api/types.ts";
-import { emptyStaffForm, formFromDetail, hireBody, profileEditBody } from "./staffFormValues.ts";
+import { commanderHireBody, emptyStaffForm, formFromDetail, hireBody, profileEditBody } from "./staffFormValues.ts";
 
 const detail: StaffDetail = {
   name: "fe-dev",
@@ -48,11 +48,28 @@ test("detail without an effort key (older server) reads as Default", () => {
 
 test("hire body omits effort for Default and sends it otherwise", () => {
   const base = { ...emptyStaffForm("pi"), name: " qa ", title: "QA" };
-  const plain = hireBody(base);
+  const plain = hireBody(base, "en");
   assert.equal("effort" in plain, false);
   assert.equal(plain.name, "qa");
   assert.equal(plain.agent, "pi");
-  assert.equal(hireBody({ ...base, effort: "xhigh" }).effort, "xhigh");
+  assert.equal(hireBody({ ...base, effort: "xhigh" }, "en").effort, "xhigh");
+});
+
+test("hire body carries the interface language and no template", () => {
+  const body = hireBody({ ...emptyStaffForm("pi"), name: "qa", title: "QA" }, "zh-CN");
+  assert.equal(body.ui_lang, "zh-CN");
+  assert.equal("template" in body, false);
+});
+
+test("the Commander hire is a global pi named commander on the commander template", () => {
+  assert.deepEqual(commanderHireBody("主管", "zh-CN"), {
+    name: "commander",
+    agent: "pi",
+    title: "主管",
+    scope: "global",
+    template: "commander",
+    ui_lang: "zh-CN",
+  });
 });
 
 test("changing only the agent makes the form dirty", () => {
