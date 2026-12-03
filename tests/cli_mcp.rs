@@ -488,7 +488,8 @@ fn crew_doing_sets_the_own_terminal_label() {
 /// 改不了别人的终端，不在 hc 终端里也改不了；超长与凭据同样拒绝。都不打标签。
 #[test]
 fn crew_doing_refuses_other_terminals_and_bad_text() {
-    let secret = format!("ghp_{}", "a".repeat(36));
+    // 凭据样本要短于 32 列，否则先被长度上限拒绝、测不到凭据扫描。
+    let secret = "token sk-FAKEnotarealsecret0001".to_owned();
     let cases = [
         (
             Some("t2"),
@@ -502,8 +503,13 @@ fn crew_doing_refuses_other_terminals_and_bad_text() {
         ),
         (
             Some("t3"),
-            "y".repeat(81),
-            "doing has 81 characters, over the limit of 80",
+            "y".repeat(33),
+            "doing is 33 columns wide, over the limit of 32",
+        ),
+        (
+            Some("t3"),
+            "修".repeat(17),
+            "Keep doing to a short phrase of at most 32 columns",
         ),
         (Some("t3"), secret.clone(), "crew.doing"),
     ];

@@ -127,7 +127,7 @@ enum Command {
     Doing {
         /// Instance name (or hc address)
         instance: String,
-        /// One line, at most 80 characters
+        /// A short phrase, at most 32 columns (a CJK character counts as 2)
         text: String,
         /// Print machine-readable JSON
         #[arg(long)]

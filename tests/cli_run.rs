@@ -2443,18 +2443,38 @@ fn dispatch_refuses_a_report_target_or_liaison_that_is_not_live() {
 
 /// doing 超过 80 个字符：在调 hc 之前就拒绝。
 #[test]
-fn dispatch_refuses_a_doing_over_80_chars() {
+fn dispatch_refuses_a_doing_over_32_columns() {
+    // 显式给的 `--doing` 超长：拒绝，不截断（短语要由写的人挑词）。17 个汉字是 34 列。
+    for long in ["x".repeat(33), "修".repeat(17)] {
+        let sb = sandbox("pi");
+        let out = crew(&sb, &["--doing", &long]);
+        out.assert_code(1);
+        assert!(
+            out.stderr.contains(
+                "over the limit of 32 (a CJK character counts as 2)\nhint: Keep doing to a short phrase of at most 32 columns, e.g. \"fixing tab flash\"; details go in your report"
+            ),
+            "{}",
+            out.stderr
+        );
+        assert!(!sb.hc_log().exists(), "不调 hc");
+    }
+}
+
+/// 任务标题太长不挡派活：按显示宽度截到 31 列再加 `…`，完整写进 `crew.doing` 标签。
+#[test]
+fn dispatch_cuts_a_long_task_title_to_32_columns() {
     let sb = sandbox("pi");
-    let long = "x".repeat(81);
-    let out = crew(&sb, &["--doing", &long]);
-    out.assert_code(1);
-    assert!(
-        out.stderr
-            .contains("doing has 81 characters, over the limit of 80\nhint: "),
-        "{}",
-        out.stderr
-    );
-    assert!(!sb.hc_log().exists(), "不调 hc");
+    std::fs::write(
+        task_path(&sb),
+        format!("# 任务：{}\n\n- 做 A\n", "终端右键菜单与上下文".repeat(4)),
+    )
+    .unwrap();
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    let expected = format!("{}…", "终端右键菜单与上下文终端右键菜");
+    assert_eq!(out.json()["doing"], expected.as_str());
+    let labels = run_labels(&hc_calls(&sb)[1]);
+    assert_eq!(labels.last().unwrap(), &format!("crew.doing={expected}"));
 }
 
 /// 派活人是本项目的 Commander（前台 `crew run` 认领的终端，没有实例名）：汇报对象存 `^commander`，读的时候
