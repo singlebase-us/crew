@@ -832,7 +832,17 @@ fn show_once(window: &WebviewWindow, reveal: &Reveal) {
 }
 
 /// The [`reveal::FALLBACK`]: shows `window` if its page has not done so yet.
+///
+/// A window destroyed before then (serve exited, the user switched location)
+/// counts as done: the fallback must not act on it later, or `show_once`
+/// would close a chooser opened after it and leave no window at all.
 fn show_later(window: WebviewWindow, reveal: Arc<Reveal>) {
+    let on_destroy = Arc::clone(&reveal);
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            on_destroy.shown.store(true, Ordering::SeqCst);
+        }
+    });
     thread::spawn(move || {
         thread::sleep(reveal::FALLBACK);
         if !reveal.shown.load(Ordering::SeqCst) {
