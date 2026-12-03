@@ -15,6 +15,8 @@ export type ZoomAction = "in" | "out" | "reset";
 export type Command =
   /** 缩放全部终端的字号（§4.23 第 13 条）。 */
   | { kind: "zoom"; action: ZoomAction }
+  /** 终端以外的缩放键：整个界面的缩放（设置页「缩放」，同 VS Code 的 window.zoomLevel）。 */
+  | { kind: "ui-zoom"; action: ZoomAction }
   /** 交给当前内容：员工页保存文档；终端不处理（不拦，发给程序）。 */
   | { kind: "save" }
   /** `/`：聚焦员工搜索框。 */
@@ -99,9 +101,10 @@ export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null 
     // 新建标签页不看 `paneActive`：工作区空着时按它也不该让浏览器「重新打开刚关的标签页」（§4.26）。
     if (mod && event.shiftKey && (event.code === "KeyT" || event.key.toLowerCase() === "t")) return { kind: "new-tab" };
   }
-  if (!ctx.zoomActive) return null;
   const action = zoomAction(event, ctx.mac);
-  return action === null ? null : { kind: "zoom", action };
+  if (action === null) return null;
+  // 终端在显示时缩放的是终端字号（原有行为）；别处缩放整个界面（用户 2026-12-03）。
+  return ctx.zoomActive ? { kind: "zoom", action } : { kind: "ui-zoom", action };
 }
 
 /**
@@ -158,6 +161,7 @@ export function prevents(command: Command): boolean {
     command.kind === "save" ||
     command.kind === "focus-search" ||
     command.kind === "zoom" ||
+    command.kind === "ui-zoom" ||
     command.kind === "close-pane" ||
     command.kind === "new-tab" ||
     command.kind === "cycle-tab" ||

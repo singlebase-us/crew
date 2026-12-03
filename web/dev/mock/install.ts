@@ -81,6 +81,13 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
     case "set_ui_lang":
     case "set_ui_theme":
       return null;
+    case "list_fonts":
+      // 常见的系统字体；浏览器里没装的那些，页面量宽度时会认作比例字体（终端列表里就不出现）。
+      return [
+        "Arial", "Cascadia Code", "Cascadia Mono", "Consolas", "Courier New", "DejaVu Sans", "DejaVu Sans Mono",
+        "DejaVu Serif", "Georgia", "JetBrains Mono", "Liberation Mono", "Liberation Sans", "Microsoft YaHei",
+        "Noto Sans", "Noto Sans CJK SC", "Noto Sans Mono", "Noto Serif", "Segoe UI", "Times New Roman", "Ubuntu",
+      ];
     case "switch_location":
       console.info("crew mock: switch_location (the real shell would open the location picker)");
       return null;

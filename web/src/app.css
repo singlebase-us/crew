@@ -618,3 +618,14 @@ button.twisty:hover { color: var(--fg); }
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+
+/* ---- 字体选择器（设置页「界面字体」「终端字体」，widgets/FontPicker.tsx）---- */
+.font-picker { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.font-current { justify-content: flex-start; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.font-pop { position: absolute; top: 100%; left: 0; z-index: 20; width: min(420px, 100%); margin-top: 4px; padding: 6px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
+.font-pop input { width: 100%; }
+.font-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.font-list li { padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.font-list li.active { background: var(--panel2); }
+.font-list li[aria-selected="true"] { color: var(--accent, var(--fg)); font-weight: 600; }
+

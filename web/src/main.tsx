@@ -12,6 +12,9 @@ import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
 import { termSessions } from "./term/session/TermSessions";
 import { applyStoredTheme } from "./shell/theme";
+import { migrateTermFont } from "./term/useTermSettings";
+import { loadFonts } from "./widgets/fontCatalog";
+import { applyStoredUiPrefs } from "./widgets/uiPrefs";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
 import { detect, LANG_COOKIE } from "./i18n/core";
 import { migrateLegacy, readPref } from "./i18n/prefs";
@@ -37,6 +40,10 @@ async function start(): Promise<void> {
   const lang = detect({ stored: readPref(LANG_COOKIE), languages: navigator.languages });
   applyLang(lang);
   setUiLang(lang);
+
+  // 界面字体与缩放也在首帧之前套上（设置页「界面」）；终端字体的旧串在读到字体表之后迁移成一个族名。
+  await applyStoredUiPrefs();
+  void loadFonts().then((fonts) => migrateTermFont(fonts.map((font) => font.name)));
 
   const root = document.getElementById("root");
   // 开发者不变量，用户看不到，不进词典；i18n 的棘轮只认汉字字面量，所以英文不需要放行条目。

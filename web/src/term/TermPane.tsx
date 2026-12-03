@@ -19,14 +19,14 @@ import { FailureText } from "../widgets/Failure";
 import { linkModifierLabel } from "./links";
 import { INITIAL_STATE, type Notice, type SessionState } from "./session/sessionState";
 import { type TermHandle, termSessions } from "./session/TermSessions";
-import { effectiveFontSize, type TermSettings, xtermCursorStyle } from "./settings";
+import { effectiveFontSize, termFontStack, type TermSettings, xtermCursorStyle } from "./settings";
 import { resolveTheme, type TermTheme } from "./themes";
 import { useTermSettings } from "./useTermSettings";
 
 /** 设置 + 配色 → xterm 的选项。 */
 function termOptions(settings: TermSettings, palette: TermTheme): ITerminalOptions {
   return {
-    fontFamily: settings.fontFamily,
+    fontFamily: termFontStack(settings),
     fontSize: effectiveFontSize(settings),
     lineHeight: settings.lineHeight,
     letterSpacing: settings.letterSpacing,

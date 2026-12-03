@@ -87,10 +87,10 @@ const ctx = (over: Partial<KeyContext> = {}): KeyContext => ({
   ...over,
 });
 
-test("zoom is captured only while a terminal is shown", () => {
+test("zoom keys size the terminal font while a terminal is shown and the whole window elsewhere", () => {
   const event = key({ ctrlKey: true, key: "=", code: "Equal" });
   assert.deepEqual(captureCommand(event, ctx()), { kind: "zoom", action: "in" });
-  assert.equal(captureCommand(event, ctx({ zoomActive: false })), null);
+  assert.deepEqual(captureCommand(event, ctx({ zoomActive: false })), { kind: "ui-zoom", action: "in" });
   // 焦点在终端（它的文本框）里也拦：缩放键不发给程序。
   assert.deepEqual(captureCommand(event, ctx({ target: "field" })), { kind: "zoom", action: "in" });
   assert.equal(captureCommand(key({ ctrlKey: true, key: "s", code: "KeyS" }), ctx()), null);

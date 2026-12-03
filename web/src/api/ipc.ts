@@ -92,6 +92,20 @@ export function listen(event: string, handler: () => void): () => void {
   };
 }
 
+/**
+ * 整页缩放（设置页「界面缩放」）：WebView 自己的缩放（`webview.setZoom`），文字按新的设备像素重新排、
+ * 不糊，终端跟着一起缩放。没有外壳时返回 `false`，由调用方退回 CSS（开发时的浏览器 mock）。
+ */
+export async function setPageZoom(scale: number): Promise<boolean> {
+  const value = (globalThis as { __TAURI__?: unknown }).__TAURI__ as
+    | { webview?: { getCurrentWebview?: () => { setZoom?: (s: number) => Promise<void> } } }
+    | undefined;
+  const webview = value?.webview?.getCurrentWebview?.();
+  if (typeof webview?.setZoom !== "function") return false;
+  await webview.setZoom(scale);
+  return true;
+}
+
 /** `/api/*` 经外壳转给 serve（§4.31.1 `api`）。回复形状不对当作送不到。 */
 export const ipcSend: Send = async (wire) => {
   const raw = await invoke("api", { ...wire });

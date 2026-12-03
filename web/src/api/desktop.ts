@@ -81,6 +81,16 @@ export function setUiTheme(theme: "dark" | "light"): void {
   invoke("set_ui_theme", { theme }).catch((err: unknown) => console.warn("crew: set_ui_theme failed", err));
 }
 
+/** 本机装了的字体族（外壳的 `list_fonts`）；不在外壳里、或外壳列不出来时是空表。 */
+export async function listFonts(): Promise<string[]> {
+  try {
+    const value = await invoke("list_fonts");
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** serve 重启并通过 hello 校验后外壳发的事件（§4.31.1）。 */
 export function onBackendRestarted(handler: () => void): () => void {
   return listen("backend-restarted", handler);

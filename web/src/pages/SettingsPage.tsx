@@ -12,6 +12,10 @@ import { useI18n } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
 import { TermSettingsSection } from "../term/TermSettingsSection";
 import { FailureText } from "../widgets/Failure";
+import { useFonts } from "../widgets/fontCatalog";
+import { FontPicker } from "../widgets/FontPicker";
+import { ZOOM_STEPS } from "../widgets/fonts";
+import { setUiFont, setUiZoom, useUiPrefs } from "../widgets/uiPrefs";
 import { RunLocationSection } from "./RunLocationSection";
 
 export interface SettingsPageProps {
@@ -93,6 +97,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
             </label>
           </div>
         </section>
+        <InterfaceSection />
         <TermSettingsSection uiTheme={theme} focus={section === "terminal"} />
         <RunLocationSection />
         <section className="setting">
@@ -106,6 +111,42 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
         </section>
       </div>
     </>
+  );
+}
+
+/** 「界面」一节（用户 2026-12-03）：界面字体（本机装了的字体里选一个）与整页缩放。 */
+function InterfaceSection() {
+  const t = useI18n().t;
+  const prefs = useUiPrefs();
+  const fonts = useFonts();
+  const names = fonts === null ? null : fonts.map((font) => font.name);
+  return (
+    <section className="setting" id="settings-interface">
+      <h2>{t("Interface")}</h2>
+      <div className="term-settings">
+        <div className="field wide">
+          <FontPicker
+            id="ui-font"
+            label={t("Interface font")}
+            fonts={names}
+            value={prefs.font}
+            defaultHint={t("(system UI font)")}
+            onChange={setUiFont}
+          />
+        </div>
+        <label className="field" htmlFor="ui-zoom">
+          <span className="lbl">{t("Zoom")}</span>
+          <select id="ui-zoom" className="text" value={String(prefs.zoom)} onChange={(event) => setUiZoom(Number(event.target.value))}>
+            {ZOOM_STEPS.map((step) => (
+              <option key={step} value={String(step)}>
+                {`${Math.round(step * 100)}%`}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="faint">{t("Ctrl+= / Ctrl+- / Ctrl+0 zoom the whole window outside a terminal; in a terminal they change its font size.")}</p>
+    </section>
   );
 }
 

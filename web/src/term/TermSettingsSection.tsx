@@ -9,18 +9,18 @@ import {
   type CursorStyle,
   DEFAULT_SETTINGS,
   effectiveFontSize,
-  FONT_FAMILY_MAX,
   FONT_SIZE,
-  FONT_SUGGESTIONS,
   FONT_WEIGHTS,
   type FontWeight,
-  isFontFamily,
+  isLegacyFontList,
   LETTER_SPACING,
   LINE_HEIGHT,
   type TermSettings,
 } from "./settings";
 import { ANSI_KEYS, resolveTheme, THEMES } from "./themes";
 import { useTermSettings } from "./useTermSettings";
+import { useFonts } from "../widgets/fontCatalog";
+import { FontPicker } from "../widgets/FontPicker";
 
 interface Range {
   min: number;
@@ -103,12 +103,9 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
   const [settings, update] = useTermSettings();
   const headRef = useRef<HTMLHeadingElement>(null);
   const fontId = useId();
-  const listId = useId();
-  const [fontDraft, setFontDraft] = useState(settings.fontFamily);
-  const fontFocused = useRef(false);
-  useEffect(() => {
-    if (!fontFocused.current) setFontDraft(settings.fontFamily);
-  }, [settings.fontFamily]);
+  const fonts = useFonts();
+  // 终端只列等宽字体：比例字体会把终端的格子排乱（字符宽度不一）。
+  const monoFonts = fonts === null ? null : fonts.filter((font) => font.mono).map((font) => font.name);
 
   // 从终端页的「终端设置」进来：滚到这一节，焦点放在标题上（读屏从这里开始读）。
   useEffect(() => {
@@ -131,34 +128,17 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
         {t("Terminal")}
       </h2>
       <div className="term-settings">
-        <label className="field wide" htmlFor={fontId}>
-          <span className="lbl">{t("Font family")}</span>
-          <input
+        <div className="field wide">
+          <FontPicker
             id={fontId}
-            className="text mono"
-            list={listId}
-            maxLength={FONT_FAMILY_MAX}
-            spellCheck={false}
-            value={fontDraft}
-            onFocus={() => {
-              fontFocused.current = true;
-            }}
-            onBlur={() => {
-              fontFocused.current = false;
-              setFontDraft(settings.fontFamily);
-            }}
-            onChange={(event) => {
-              const value = event.target.value;
-              setFontDraft(value);
-              if (isFontFamily(value)) set({ fontFamily: value });
-            }}
+            label={t("Font family")}
+            fonts={monoFonts}
+            // 旧版的整串 font-family 还没迁移（字体表没读到）时，按默认显示。
+            value={isLegacyFontList(settings.fontFamily) ? "" : settings.fontFamily}
+            defaultHint="(Cascadia Code, JetBrains Mono, …)"
+            onChange={(fontFamily) => set({ fontFamily })}
           />
-          <datalist id={listId}>
-            {FONT_SUGGESTIONS.map((font) => (
-              <option key={font} value={font} />
-            ))}
-          </datalist>
-        </label>
+        </div>
         <NumberField
           label={t("Font size")}
           value={settings.fontSize}
