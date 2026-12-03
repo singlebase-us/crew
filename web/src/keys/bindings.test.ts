@@ -6,6 +6,8 @@ import {
   bubbleCommands,
   captureAction,
   captureCommand,
+  type ChordPrefix,
+  type Command,
   type KeyContext,
   type KeyLike,
   CHORD_TIMEOUT_MS,
@@ -409,4 +411,52 @@ test("zoom keys and the split-pane keys never take each other's keys", () => {
   // Ctrl+= never starts a chord, Ctrl+K never zooms.
   assert.equal(chordStep(plus, ctx(), null).next, null);
   assert.equal(captureCommand(key({ ctrlKey: true, key: "k", code: "KeyK" }), ctx()), null);
+});
+
+/** 照 `useKeyDispatch` 的捕获阶段跑一串 keydown：先 `chordStep`，没吞掉再 `captureCommand`；返回执行了哪些命令。 */
+function dispatchAll(events: KeyLike[], c: KeyContext = ctx()): Command[] {
+  const commands: Command[] = [];
+  let pending: ChordPrefix | null = null;
+  for (const event of events) {
+    const step = chordStep(event, c, pending);
+    pending = step.next;
+    if (step.swallow) {
+      if (step.command !== null) commands.push(step.command);
+      continue;
+    }
+    const command = captureCommand(event, c);
+    if (command !== null) commands.push(command);
+  }
+  return commands;
+}
+
+const ctrlDown = key({ key: "Control", code: "ControlLeft", ctrlKey: true });
+
+test("Ctrl+K then Ctrl+arrow works in two steps, Ctrl released and pressed again in between", () => {
+  // Ctrl↓ K↓ (K↑ Ctrl↑：keyup 不进这里) Ctrl↓ ←↓：浏览器只派这四个 keydown。
+  const twoSteps = [ctrlDown, key({ key: "k", code: "KeyK", ctrlKey: true }), ctrlDown, key({ key: "ArrowLeft", code: "ArrowLeft", ctrlKey: true })];
+  assert.deepEqual(dispatchAll(twoSteps), [{ kind: "focus-side", side: "left" }]);
+  // 按住 Ctrl 时的自动重复（一串 Control keydown）同样不取消。
+  const held = [ctrlDown, key({ key: "k", code: "KeyK", ctrlKey: true }), ctrlDown, ctrlDown, ctrlDown, key({ key: "\\", code: "Backslash", ctrlKey: true })];
+  assert.deepEqual(dispatchAll(held), [{ kind: "split-pane", direction: "down" }]);
+});
+
+test("with an IME on, keys reported as Process still match by their physical code", () => {
+  // Windows 上开着输入法（英文状态也一样）时，Chromium 可能把键报成 key "Process"（keyCode 229），只有 code 可信。
+  const ime = (code: string, ctrlKey = true) => key({ key: "Process", code, ctrlKey });
+  assert.deepEqual(dispatchAll([ime("ControlLeft"), ime("KeyK"), ime("ControlLeft"), ime("ArrowRight")]), [{ kind: "focus-side", side: "right" }]);
+  assert.deepEqual(dispatchAll([ime("KeyK"), ime("ArrowUp")]), [{ kind: "focus-side", side: "up" }]);
+  assert.deepEqual(dispatchAll([ime("KeyK"), ime("Backslash")]), [{ kind: "split-pane", direction: "down" }]);
+  assert.deepEqual(dispatchAll([key({ key: "Process", code: "ArrowLeft", ctrlKey: true, altKey: true })]), [{ kind: "move-pane", side: "left" }]);
+  assert.deepEqual(dispatchAll([ime("Backslash")]), [{ kind: "split-pane", direction: "right" }]);
+  assert.deepEqual(dispatchAll([ime("Digit2")]), [{ kind: "focus-pane", index: 2 }]);
+  // Esc reported as Process still cancels the chord and is swallowed.
+  assert.deepEqual(chordStep(key({ key: "Process", code: "Escape" }), ctx(), "k"), { command: null, next: null, swallow: true });
+});
+
+test("keypad arrows with NumLock off still count, keypad digits do not", () => {
+  assert.deepEqual(dispatchAll([key({ key: "k", code: "KeyK", ctrlKey: true }), key({ key: "ArrowLeft", code: "Numpad4", ctrlKey: true })]), [
+    { kind: "focus-side", side: "left" },
+  ]);
+  assert.deepEqual(dispatchAll([key({ key: "k", code: "KeyK", ctrlKey: true }), key({ key: "4", code: "Numpad4", ctrlKey: true })]), []);
 });
