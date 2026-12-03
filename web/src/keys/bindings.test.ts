@@ -6,6 +6,8 @@ import {
   bubbleCommands,
   captureAction,
   captureCommand,
+  type ChordPrefix,
+  type Command,
   type KeyContext,
   type KeyLike,
   CHORD_TIMEOUT_MS,
@@ -254,11 +256,14 @@ test("a chord that is not finished neither runs anything nor swallows the second
     next: null,
     swallow: false,
   });
-  assert.deepEqual(chordStep(key({ key: "\\", code: "Backslash" }), ctx(), "k"), {
+  assert.deepEqual(chordStep(key({ key: "c", code: "KeyC" }), ctx(), "k"), {
     command: null,
     next: null,
     swallow: false,
   });
+  // Shift or Alt with the second key is a different combination: not a continuation.
+  assert.equal(chordStep(key({ shiftKey: true, key: "ArrowLeft", code: "ArrowLeft" }), ctx(), "k").command, null);
+  assert.equal(chordStep(key({ altKey: true, key: "ArrowLeft", code: "ArrowLeft" }), ctx(), "k").command, null);
   // Esc 取消并吞掉：放它进终端会关掉正在跑的程序（VS Code 同样把 Esc 排除在 chord 之外）。
   assert.deepEqual(chordStep(key({ key: "Escape" }), ctx(), "k"), { command: null, next: null, swallow: true });
   // 组合键进行中弹出弹层：同样取消。
@@ -394,4 +399,81 @@ test("zoom keys and the split-pane keys never take each other's keys", () => {
   // Ctrl+= never starts a chord, Ctrl+K never zooms.
   assert.equal(chordStep(plus, ctx(), null).next, null);
   assert.equal(captureCommand(key({ ctrlKey: true, key: "k", code: "KeyK" }), ctx()), null);
+});
+
+/** 照 `useKeyDispatch` 的捕获阶段跑一串 keydown：先 `chordStep`，没吞掉再 `captureCommand`；返回执行了哪些命令。 */
+function dispatchAll(events: KeyLike[], c: KeyContext = ctx()): Command[] {
+  const commands: Command[] = [];
+  let pending: ChordPrefix | null = null;
+  for (const event of events) {
+    const step = chordStep(event, c, pending);
+    pending = step.next;
+    if (step.swallow) {
+      if (step.command !== null) commands.push(step.command);
+      continue;
+    }
+    const command = captureCommand(event, c);
+    if (command !== null) commands.push(command);
+  }
+  return commands;
+}
+
+const ctrlDown = key({ key: "Control", code: "ControlLeft", ctrlKey: true });
+
+test("Ctrl+K then Ctrl+arrow works in two steps, Ctrl released and pressed again in between", () => {
+  // Ctrl↓ K↓ (K↑ Ctrl↑：keyup 不进这里) Ctrl↓ ←↓：浏览器只派这四个 keydown。
+  const twoSteps = [ctrlDown, key({ key: "k", code: "KeyK", ctrlKey: true }), ctrlDown, key({ key: "ArrowLeft", code: "ArrowLeft", ctrlKey: true })];
+  assert.deepEqual(dispatchAll(twoSteps), [{ kind: "focus-side", side: "left" }]);
+  // 按住 Ctrl 时的自动重复（一串 Control keydown）同样不取消。
+  const held = [ctrlDown, key({ key: "k", code: "KeyK", ctrlKey: true }), ctrlDown, ctrlDown, ctrlDown, key({ key: "\\", code: "Backslash", ctrlKey: true })];
+  assert.deepEqual(dispatchAll(held), [{ kind: "split-pane", direction: "down" }]);
+});
+
+test("after Ctrl+K the second key works with Ctrl released: a bare arrow or backslash", () => {
+  // 真机记录（2026-12-03，用户手测）：Ctrl↓ K↓ Ctrl↑，然后单按 →：第二个键不带 Ctrl。
+  const ctrlK = key({ key: "k", code: "KeyK", ctrlKey: true });
+  assert.deepEqual(dispatchAll([ctrlDown, ctrlK, key({ key: "ArrowRight", code: "ArrowRight" })]), [{ kind: "focus-side", side: "right" }]);
+  assert.deepEqual(dispatchAll([ctrlDown, ctrlK, key({ key: "\\", code: "Backslash" })]), [{ kind: "split-pane", direction: "down" }]);
+  // macOS: Cmd+K, then a bare arrow; Ctrl+arrow there is a different combination.
+  const cmdK = key({ key: "k", code: "KeyK", metaKey: true });
+  const mac = ctx({ mac: true });
+  assert.deepEqual(dispatchAll([cmdK, key({ key: "ArrowUp", code: "ArrowUp" })], mac), [{ kind: "focus-side", side: "up" }]);
+  assert.equal(chordStep(key({ key: "ArrowUp", code: "ArrowUp", ctrlKey: true }), mac, "k").command, null);
+  // Without the prefix a bare arrow is just an arrow for the terminal.
+  assert.deepEqual(dispatchAll([key({ key: "ArrowRight", code: "ArrowRight" })]), []);
+});
+
+test("with an IME on, keys reported as Process still match by their physical code", () => {
+  // Windows 上开着输入法（英文状态也一样）时，Chromium 可能把键报成 key "Process"（keyCode 229），只有 code 可信。
+  const ime = (code: string, ctrlKey = true) => key({ key: "Process", code, ctrlKey });
+  assert.deepEqual(dispatchAll([ime("ControlLeft"), ime("KeyK"), ime("ControlLeft"), ime("ArrowRight")]), [{ kind: "focus-side", side: "right" }]);
+  assert.deepEqual(dispatchAll([ime("KeyK"), ime("ArrowUp")]), [{ kind: "focus-side", side: "up" }]);
+  assert.deepEqual(dispatchAll([ime("KeyK"), ime("Backslash")]), [{ kind: "split-pane", direction: "down" }]);
+  assert.deepEqual(dispatchAll([key({ key: "Process", code: "ArrowLeft", ctrlKey: true, altKey: true })]), [{ kind: "move-pane", side: "left" }]);
+  assert.deepEqual(dispatchAll([ime("Backslash")]), [{ kind: "split-pane", direction: "right" }]);
+  assert.deepEqual(dispatchAll([ime("Digit2")]), [{ kind: "focus-pane", index: 2 }]);
+  // Esc reported as Process still cancels the chord and is swallowed.
+  assert.deepEqual(chordStep(key({ key: "Process", code: "Escape" }), ctx(), "k"), { command: null, next: null, swallow: true });
+});
+
+test("keypad arrows with NumLock off still count, keypad digits do not", () => {
+  assert.deepEqual(dispatchAll([key({ key: "k", code: "KeyK", ctrlKey: true }), key({ key: "ArrowLeft", code: "Numpad4", ctrlKey: true })]), [
+    { kind: "focus-side", side: "left" },
+  ]);
+  assert.deepEqual(dispatchAll([key({ key: "k", code: "KeyK", ctrlKey: true }), key({ key: "4", code: "Numpad4", ctrlKey: true })]), []);
+});
+
+test("Ctrl+Shift+G opens the team flow, also from a terminal and with no pane", () => {
+  const g = key({ ctrlKey: true, shiftKey: true, key: "G", code: "KeyG" });
+  assert.deepEqual(captureCommand(g, ctx()), { kind: "open-flow" });
+  assert.deepEqual(captureCommand(g, ctx({ target: "field", zoomActive: true })), { kind: "open-flow" });
+  assert.deepEqual(captureCommand(g, ctx({ paneActive: false })), { kind: "open-flow" });
+  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "g", code: "KeyG" }), ctx({ mac: true })), { kind: "open-flow" });
+  // With an IME the key may read Process: the code still names it.
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "Process", code: "KeyG" }), ctx()), { kind: "open-flow" });
+  // Ctrl+G (no Shift) still reaches the program; a dialog keeps the key.
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "g", code: "KeyG" }), ctx()), null);
+  assert.equal(captureCommand(g, ctx({ dialogOpen: true })), null);
+  assert.equal(captureCommand({ ...g, altKey: true }, ctx()), null);
+  assert.equal(prevents({ kind: "open-flow" }), true);
 });

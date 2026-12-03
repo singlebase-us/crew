@@ -874,6 +874,10 @@ export function App() {
         case "new-tab":
           newTab();
           return true;
+        // Ctrl+Shift+G：协作图。已开着就跳过去并聚焦（`open` 先按内容键查），没开就新开一个常驻标签页（不占预览位）。
+        case "open-flow":
+          if (current?.kind !== "flow") openContent({ kind: "flow" }, "tab", undefined, false);
+          return true;
         case "cycle-tab":
           // 只有一个标签页时没有可切的，但按键仍然算处理了：不吞掉的话 `Tab` 会作为 0x09 发给终端（§4.26）。
           if (ws.sheets.length >= 2) workspace.cycle(command.step);
