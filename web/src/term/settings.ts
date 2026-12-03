@@ -2,6 +2,7 @@
 // 纯函数模块：存储原文（`i18n/prefs.ts`，localStorage）的解析与序列化、校验、热键缩放；`web-test`
 // 直接测，不碰 DOM。不写服务端、不写 `~/.crew`。
 
+import { DEFAULT_TERM_STACK, fontStack, isFamilyName } from "../widgets/fonts.ts";
 import { isThemeId, type ThemeChoice } from "./themes.ts";
 
 export type CursorStyle = "block" | "line" | "underline";
@@ -13,6 +14,10 @@ export type FontWeight = (typeof FONT_WEIGHTS)[number];
 export const CURSOR_STYLES: readonly CursorStyle[] = ["block", "line", "underline"];
 
 export interface TermSettings extends ThemeChoice {
+  /**
+   * 一个字体族名，`""` = 默认（用户 2026-12-03：终端字体只能选一个）。旧版存的是整串 font-family，
+   * 读字体表之后迁移成一个族名（`migrateFontList`），迁移前照旧能用（`termFontStack`）。
+   */
   fontFamily: string;
   /** 设置里的字号；热键缩放不改它，改 `zoom`。 */
   fontSize: number;
@@ -26,24 +31,8 @@ export interface TermSettings extends ThemeChoice {
   zoom: number;
 }
 
-/** 默认的等宽字体回退链。写实际的字体名：WebGL 渲染器把字形画进画布，读不了 `var(--mono)`。 */
-export const DEFAULT_FONT_FAMILY =
-  "'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace";
-
-/** 设置页字体框的建议项（`<datalist>`）；用户可以自由输入别的。 */
-export const FONT_SUGGESTIONS: readonly string[] = [
-  DEFAULT_FONT_FAMILY,
-  "'Cascadia Mono', monospace",
-  "'JetBrains Mono', monospace",
-  "'Fira Code', monospace",
-  "'Source Code Pro', monospace",
-  "'Ubuntu Mono', monospace",
-  "'Noto Sans Mono CJK SC', monospace",
-  "'Sarasa Mono SC', monospace",
-  "Menlo, Monaco, monospace",
-  "Consolas, monospace",
-  "monospace",
-];
+/** 默认的等宽字体回退链（`widgets/fonts.ts`）；选了字体时接在它前面。 */
+export const DEFAULT_FONT_FAMILY = DEFAULT_TERM_STACK;
 
 /** 范围与步长参考 VS Code：字号 6–100、步长 1；行高至少 1。 */
 export const FONT_SIZE = { min: 6, max: 100, step: 1 } as const;
@@ -53,7 +42,7 @@ export const LETTER_SPACING = { min: -5, max: 20, step: 0.5 } as const;
 export const FONT_FAMILY_MAX = 300;
 
 export const DEFAULT_SETTINGS: TermSettings = {
-  fontFamily: DEFAULT_FONT_FAMILY,
+  fontFamily: "",
   fontSize: 13,
   lineHeight: 1,
   letterSpacing: 0,
@@ -78,9 +67,21 @@ function isWeight(value: unknown): value is FontWeight {
   return typeof value === "string" && (FONT_WEIGHTS as readonly string[]).includes(value);
 }
 
-/** 字体名能不能存：非空、不超长、没有会破坏 cookie 的 `;` 和换行。 */
+/** 存下的字体能不能用：一个族名，或者迁移前的旧 font-family 串（不超长、没有 `;` 和换行）。 */
 export function isFontFamily(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "" && value.length <= FONT_FAMILY_MAX && !/[;\r\n]/.test(value);
+  return typeof value === "string" && value.length <= FONT_FAMILY_MAX && !/[;\r\n]/.test(value);
+}
+
+/** 迁移前的旧 font-family 串（逗号分隔、带引号），不是一个族名。 */
+export function isLegacyFontList(value: string): boolean {
+  return value !== "" && !isFamilyName(value);
+}
+
+/** 终端实际用的 font-family：选中的族名接默认回退栈；旧串原样接上回退栈（迁移前）。 */
+export function termFontStack(settings: Pick<TermSettings, "fontFamily">): string {
+  const family = settings.fontFamily;
+  if (isLegacyFontList(family)) return `${family}, ${DEFAULT_FONT_FAMILY}`;
+  return fontStack(family, DEFAULT_FONT_FAMILY);
 }
 
 /**

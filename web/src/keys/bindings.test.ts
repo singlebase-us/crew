@@ -89,10 +89,10 @@ const ctx = (over: Partial<KeyContext> = {}): KeyContext => ({
   ...over,
 });
 
-test("zoom is captured only while a terminal is shown", () => {
+test("zoom keys size the terminal font while a terminal is shown and the whole window elsewhere", () => {
   const event = key({ ctrlKey: true, key: "=", code: "Equal" });
   assert.deepEqual(captureCommand(event, ctx()), { kind: "zoom", action: "in" });
-  assert.equal(captureCommand(event, ctx({ zoomActive: false })), null);
+  assert.deepEqual(captureCommand(event, ctx({ zoomActive: false })), { kind: "ui-zoom", action: "in" });
   // 焦点在终端（它的文本框）里也拦：缩放键不发给程序。
   assert.deepEqual(captureCommand(event, ctx({ target: "field" })), { kind: "zoom", action: "in" });
   assert.equal(captureCommand(key({ ctrlKey: true, key: "s", code: "KeyS" }), ctx()), null);
@@ -384,4 +384,29 @@ test("Enter opens a staff member only from the staff list, not from blank space 
   assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true })), [{ kind: "staff-open" }]);
   // 左栏里的按钮（折叠箭头之类）上的 Enter 归按钮自己。
   assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true, target: "control" })), []);
+});
+
+test("zoom keys and the split-pane keys never take each other's keys", () => {
+  for (const zoomActive of [true, false]) {
+    const zoom = zoomActive ? "zoom" : "ui-zoom";
+    const c = ctx({ zoomActive });
+    // Ctrl+0 is zoom reset, not「focus pane 0」; Ctrl+1…8 focus a pane, never zoom.
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "0", code: "Digit0" }), c), { kind: zoom, action: "reset" });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "=", code: "Equal" }), c), { kind: zoom, action: "in" });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "-", code: "Minus" }), c), { kind: zoom, action: "out" });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "1", code: "Digit1" }), c), { kind: "focus-pane", index: 1 });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "\\", code: "Backslash" }), c), { kind: "split-pane", direction: "right" });
+  }
+  // With no focused pane the split keys step aside but zoom still works (the interface zooms).
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "0", code: "Digit0" }), ctx({ paneActive: false, zoomActive: false })), {
+    kind: "ui-zoom",
+    action: "reset",
+  });
+  // A zoom key after Ctrl+K ends the chord without being swallowed, and then zooms.
+  const plus = key({ ctrlKey: true, key: "=", code: "Equal" });
+  assert.deepEqual(chordStep(plus, ctx(), "k"), { command: null, next: null, swallow: false });
+  assert.deepEqual(captureCommand(plus, ctx()), { kind: "zoom", action: "in" });
+  // Ctrl+= never starts a chord, Ctrl+K never zooms.
+  assert.equal(chordStep(plus, ctx(), null).next, null);
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "k", code: "KeyK" }), ctx()), null);
 });

@@ -6,6 +6,7 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import { commanderHireBody } from "./widgets/staffFormValues";
+import { stepUiZoom } from "./widgets/uiPrefs";
 import { type Deferred, explain } from "./api/client";
 import type {
   Instances,
@@ -847,6 +848,9 @@ export function App() {
     searchId: "search",
     run(command, steps = 1) {
       switch (command.kind) {
+        case "ui-zoom":
+          stepUiZoom(command.action, steps);
+          return true;
         case "zoom":
           updateTermSettings((previous) => {
             let next = previous;

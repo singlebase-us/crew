@@ -126,7 +126,7 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
     };
   }, []);
 
-  // 滚轮一直挂：Ctrl+滚轮在终端里是终端缩放，别处要拦掉整页缩放（macOS 的捏合也带 ctrlKey）。
+  // 滚轮一直挂：Ctrl+滚轮在终端里是终端缩放，别处是界面缩放（应用自己的，不让 WebView 自己整页缩放；macOS 的捏合也带 ctrlKey）。
   // `passive: false` 才能 preventDefault；不按 Ctrl 的滚轮原样放行，滚动不受影响。
   useEffect(() => {
     const mac = isMac();
@@ -135,11 +135,12 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       if (!wheelZooms(event, mac)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!latest.current.zoomActive) return;
       const step = wheelZoom(carry, event.deltaY, event.deltaMode);
       carry = step.carry;
       if (step.steps === 0) return;
-      latest.current.run({ kind: "zoom", action: step.steps > 0 ? "in" : "out" }, Math.abs(step.steps));
+      // 终端里缩放终端字号，别处缩放整个界面（同按键）。
+      const kind = latest.current.zoomActive ? "zoom" : "ui-zoom";
+      latest.current.run({ kind, action: step.steps > 0 ? "in" : "out" }, Math.abs(step.steps));
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: false });
     return () => window.removeEventListener("wheel", onWheel, { capture: true });

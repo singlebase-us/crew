@@ -8,8 +8,15 @@
 //! Rev (`src-tauri/src/utils/resolve/window.rs`: `.visible(false)` and
 //! `window.show()` on `PageLoadEvent::Finished`), a window is now created
 //! hidden, with a background in the page's own colour, and shown when its
-//! page has finished loading; [`FALLBACK`] later it is shown anyway, so a
-//! page that never finishes loading cannot leave the user with no window.
+//! page has painted; [`FALLBACK`] later it is shown anyway, so a page that
+//! never finishes loading cannot leave the user with no window.
+//!
+//! For the crew page, a finished load is too early: the page is still empty
+//! then (React renders after a few IPC round trips), so a light window showed
+//! a blank rectangle for 70–100 ms (2026-12-03). The page calls `page_ready`
+//! once its first render is committed, and that shows the window; a finished
+//! load only starts [`AFTER_LOAD`], for a page that never says it is ready
+//! (an older page, a render that threw).
 
 use std::time::Duration;
 
@@ -18,6 +25,9 @@ use tauri::utils::config::Color;
 /// Show the window this long after creating it even if the page has not
 /// reported a finished load (a missing asset, a hung webview).
 pub const FALLBACK: Duration = Duration::from_secs(5);
+
+/// How long after a finished load the crew window waits for `page_ready`.
+pub const AFTER_LOAD: Duration = Duration::from_secs(2);
 
 /// The crew page's theme as it reported it (`set_ui_theme`), or the system's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,21 +3,30 @@
 // 这里没有内联脚本，也没有动态 import：CSP 是 `default-src 'self'`，产物必须是单个 app.js
 // （PLAN §2 的前端构建规则）。
 
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { loadDesktop, onBackendRestarted, setUiLang } from "./api/desktop";
+import { loadDesktop, onBackendRestarted, pageReady, setUiLang } from "./api/desktop";
 import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
 import { termSessions } from "./term/session/TermSessions";
 import { applyStoredTheme } from "./shell/theme";
+import { migrateTermFont } from "./term/useTermSettings";
+import { canRender, loadFonts } from "./widgets/fontCatalog";
+import { applyStoredUiPrefs } from "./widgets/uiPrefs";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
 import { detect, LANG_COOKIE } from "./i18n/core";
 import { migrateLegacy, readPref } from "./i18n/prefs";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
+
+/** 第一屏提交之后告诉外壳可以显示窗口了；放在错误边界外，`App` 抛错时错误页同样算第一屏。 */
+function Ready() {
+  useEffect(pageReady, []);
+  return null;
+}
 
 async function start(): Promise<void> {
   // 存下的主题在第一个 await 之前套上：外壳在页面 load 完成时才显示窗口（desktop/src/reveal.rs），
@@ -38,6 +47,10 @@ async function start(): Promise<void> {
   applyLang(lang);
   setUiLang(lang);
 
+  // 界面字体与缩放也在首帧之前套上（设置页「界面」）；终端字体的旧串在读到字体表之后迁移成一个族名。
+  await applyStoredUiPrefs();
+  void loadFonts().then((fonts) => migrateTermFont(fonts.map((font) => font.name), canRender));
+
   const root = document.getElementById("root");
   // 开发者不变量，用户看不到，不进词典；i18n 的棘轮只认汉字字面量，所以英文不需要放行条目。
   if (root === null) throw new Error("app.html is missing #root");
@@ -51,6 +64,7 @@ async function start(): Promise<void> {
           <ErrorBoundary>
             <App />
           </ErrorBoundary>
+          <Ready />
         </ToastProvider>
       </I18nProvider>
     </StrictMode>,

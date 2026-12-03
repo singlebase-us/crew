@@ -394,4 +394,11 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "doing: {doing}": "在做：{doing}",
   "reports to the Commander: the labelled instance is gone": "汇报给 Commander：标签指向的实例已不在",
   "reports to its launcher: the labelled instance is gone": "汇报给启动者：标签指向的实例已不在",
+  "Interface": "界面",
+  "Interface font": "界面字体",
+  "(system UI font)": "（系统界面字体）",
+  "Zoom": "缩放",
+  "Ctrl+= / Ctrl+- / Ctrl+0 zoom the whole window outside a terminal; in a terminal they change its font size.": "Ctrl+= / Ctrl+- / Ctrl+0 在终端以外缩放整个窗口；在终端里改的是终端字号。",
+  "Search fonts": "搜索字体",
+  "No font matches": "没有匹配的字体",
 };
