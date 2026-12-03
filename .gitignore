@@ -1,7 +1,8 @@
 /target
 
 # 前端构建产物与依赖：`make web` 生成，不入库（PLAN §2 的前端构建规则）。
-node_modules/
+# 不带尾斜杠：worktree 里常把依赖软链到主仓库（`ln -s <主仓库>/node_modules`），带斜杠只匹配目录、不匹配软链接。
+node_modules
 web/dist/
 desktop/ui/dist/
 
