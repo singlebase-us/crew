@@ -1,0 +1,7 @@
+{
+  "identifier": "dev.herdrcrew.desktop.dev",
+  "productName": "crew-dev",
+  "build": {
+    "devUrl": "http://127.0.0.1:5173/"
+  }
+}

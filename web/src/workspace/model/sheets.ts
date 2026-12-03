@@ -2,6 +2,8 @@
 //
 // 两类标签页：分屏标签页（一棵分屏树，叶子里放终端或协作图）与整页标签页（员工页每个员工一个、设置一个，
 // 根就是那一个叶子）。打开不替换（§4.26 交互模型 v2 O1–O6）：开着就跳过去，没开就新开标签页或按位置拆一格。哪一类由根里的内容决定（`placementOf`），不另存一个字段，免得两处说法不一致。
+// 例外是行菜单的「向右 / 向下分屏打开」（`OpenIntent.move`）：已开着的搬到那一侧，不跳过去（用户 2026-12-03）；
+// 仍然不复制——两个 viewer 会抢 hc 的尺寸（§4.23 第 6 条）。
 //
 // 例外是「预览标签」（VS Code 的 `workbench.editor.enablePreview`，用户 2026-12-02）：单击打开的员工页 / 终端 /
 // 协作图 / 设置先是预览（标题斜体），再打开别的就替换它（全局最多一个）；一有编辑、键盘输入、双击、固定、
@@ -102,7 +104,8 @@ export interface OpenIntent {
    */
   preview?: boolean;
   /**
-   * 已开着就切到它所在的标签页并聚焦那一格（内容键全工作区唯一，O1；位置参数不起作用，不复制、不搬，O6）。
+   * 已开着就切到它所在的标签页并聚焦那一格（内容键全工作区唯一，O1；位置参数不起作用，不复制、不搬，O6），
+   * 除非 `move` 为真。
    * 没开着：`tab` 新开一个只有它的标签页；`left` / `right` / `up` / `down` 把「当前或最近用过的分屏标签页」的
    * 聚焦格一分为二、新内容在那一侧——没有分屏标签页、那一页已满 8 格、或内容是整页的（员工页、设置）时也新开
    * 标签页。永远不替换已有的格子（取代 v1 的 `replace`）。
@@ -110,6 +113,12 @@ export interface OpenIntent {
    * `at` 是叶子 id（WK5 把左栏的行拖到某一格上）：拆那一格、用它所在的标签页；它不在树上时才按上面的规则找。
    */
   where: "left" | "right" | "up" | "down" | "tab";
+  /**
+   * 已开着时让位置参数生效：把那一格搬到 `where` 那一侧（行菜单的「向右 / 向下分屏打开」，用户 2026-12-03 报的
+   * 「焦点在 A、右键 B 向右打开却只是跳过去」）。仍然不复制（O6）；跨页搬空的那页照 `movePane` 的规则关掉。
+   * 放不下（整页标签页、满 8 格）或拆到自己身上时退回跳过去。`tab` 一律跳过去（「在新标签页打开」）。
+   */
+  move?: boolean;
   at?: string;
 }
 
@@ -276,11 +285,29 @@ export function canCloseSheet(ws: Workspace, sheetId: string): boolean {
   return sheet !== undefined && !sheet.pinned;
 }
 
+/**
+ * 关掉当前标签页之后该激活哪一页（用户 2026-12-03：「应该要跳转到他相邻的 tab」，照 VS Code）：
+ * 标签栏上紧挨着的右边那一页，没有右边就左边那一页，都没有就是 `null`（空工作区）。固定页、预览页一视同仁。
+ * 不按「最近用过」挑：那一页可能在标签栏的另一头，看起来就是焦点乱跳。
+ */
+export function neighborAfterClose(sheets: readonly Sheet[], sheetId: string): string | null {
+  const at = sheets.findIndex((sheet) => sheet.id === sheetId);
+  if (at < 0) return null;
+  return sheets[at + 1]?.id ?? sheets[at - 1]?.id ?? null;
+}
+
+/**
+ * 关掉一个标签页。关的是当前页就激活相邻的一页（`neighborAfterClose`）；关的不是当前页，当前页不变。
+ * 「关闭其他 / 关闭全部」逐页调它，每一步都按此刻的标签栏挑邻居，所以批量关闭最后落在离原来的当前页
+ * 最近、而且没被关掉的那一页上（右边优先）。
+ */
 export function closeSheet(ws: Workspace, sheetId: string): Workspace {
   const sheets = ws.sheets.filter((sheet) => sheet.id !== sheetId);
   const recent = ws.recent.filter((id) => id !== sheetId);
-  const active = ws.active === sheetId ? (recent[0] ?? sheets[0]?.id ?? null) : ws.active;
-  return { ...ws, sheets, recent, active };
+  if (sheets.length === ws.sheets.length) return ws;
+  if (ws.active !== sheetId) return { ...ws, sheets, recent };
+  const active = neighborAfterClose(ws.sheets, sheetId);
+  return { ...ws, sheets, recent: active === null ? recent : touch(recent, active), active };
 }
 
 /** 工作区里唯一的预览标签页（全局最多一个）；没有就是 `null`。 */
@@ -310,11 +337,50 @@ function replaceContentOf(ws: Workspace, sheet: Sheet, content: Content): Worksp
   };
 }
 
+/**
+ * 分屏意图要拆哪一格（`open` 与 `moveBeside` 共用）：拖到的那一页优先；否则当前是分屏标签页就用它，再否则用最近
+ * 用过的分屏标签页。没有这样的页 / 那一页的根是空的时返回 `null`。
+ */
+function besideTarget(ws: Workspace, at: string | undefined): Located | null {
+  const wanted = at === undefined ? undefined : ws.sheets.find((sheet) => findLeaf(sheet.root, at) !== null);
+  const target =
+    wanted ??
+    ws.recent
+      .map((id) => ws.sheets.find((sheet) => sheet.id === id))
+      .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
+  if (target === undefined) return null;
+  const leaf = (at === undefined ? null : findLeaf(target.root, at)) ?? findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
+  if (leaf === undefined) return null;
+  return { sheet: target, leaf };
+}
+
+/**
+ * 「已经开着的搬到这一侧」（`OpenIntent.move`）：把那一格搬到目标页目标格的 `where` 侧，焦点跟着它；跨页搬空的
+ * 那一页由 `movePane` 关掉。放不下、拆到自己身上、目标页不接时返回 `null`，由调用方退回「跳过去」。
+ */
+function moveBeside(ws: Workspace, existing: Located, intent: OpenIntent, side: Side): Workspace | null {
+  const target = besideTarget(ws, intent.at);
+  if (target === null) return null;
+  if (target.sheet.id === existing.sheet.id && target.leaf.id === existing.leaf.id) return null;
+  const moved = movePane(ws, existing.leaf.id, target.sheet.id, target.leaf.id, side);
+  // 目标页不接（整页标签页、满 8 格）：`movePane` 原样返回，照旧跳过去。
+  if (moved === ws) return null;
+  const landed = locate(moved, contentKey(intent.content));
+  if (landed === null) return moved;
+  // 搬过去的是旧内容：名字等新版本照样要补上（`merged`）。
+  const content = merged(landed.leaf.content, intent.content);
+  return { ...moved, sheets: withRoot(moved, landed.sheet.id, replaceContent(landed.sheet.root, landed.leaf.id, content), landed.leaf.id) };
+}
+
 /** 打开一个内容（见 `OpenIntent.where`）。 */
 export function open(ws: Workspace, intent: OpenIntent): Workspace {
   const { content } = intent;
   const existing = locate(ws, contentKey(content));
-  if (existing !== null) return show(ws, existing, content);
+  if (existing !== null) {
+    // 行菜单的「向右 / 向下分屏打开」：已开着的搬过来，而不是把焦点跳过去（用户 2026-12-03）。
+    const moved = intent.move === true && intent.where !== "tab" ? moveBeside(ws, existing, intent, intent.where) : null;
+    return moved ?? show(ws, existing, content);
+  }
   if (placementOf(content.kind) === "sheet" || intent.where === "tab") {
     // 只有「预览打开」才换掉已有的预览位（VS Code 的预览行为，用户 2026-12-02）；
     // 网页 shell、行菜单的「在新标签页打开」这类常驻打开另起一页，预览留着等下一次单击替换。
@@ -322,25 +388,16 @@ export function open(ws: Workspace, intent: OpenIntent): Workspace {
     if (preview !== null) return replaceContentOf(ws, preview, content);
     return newSheet(ws, content, intent.preview === true);
   }
-  // 分屏内容（一律常驻，拆格也是用户动作）：拖到的那一页优先；否则当前是分屏标签页就用它，再否则用最近用过的分屏标签页。
-  const at = intent.at;
-  const wanted = at === undefined ? undefined : ws.sheets.find((sheet) => findLeaf(sheet.root, at) !== null);
-  const target =
-    wanted ??
-    ws.recent
-      .map((id) => ws.sheets.find((sheet) => sheet.id === id))
-      .find((sheet): sheet is Sheet => sheet !== undefined && !isPageSheet(sheet));
-  if (target === undefined) return newSheet(ws, content, false);
-  const leaf = (at === undefined ? null : findLeaf(target.root, at)) ?? findLeaf(target.root, target.focus) ?? leaves(target.root)[0];
-  if (leaf === undefined || leaves(target.root).length >= MAX_PANES) return newSheet(ws, content, false);
+  const target = besideTarget(ws, intent.at);
+  if (target === null || leaves(target.sheet.root).length >= MAX_PANES) return newSheet(ws, content, false);
   const added: Leaf<Content> = { type: "leaf", id: `p${ws.seq}`, content };
-  const root = placeBeside(target.root, leaf.id, intent.where, added);
+  const root = placeBeside(target.sheet.root, target.leaf.id, intent.where, added);
   return {
     ...ws,
     // 拆格也算「用户动过这一页」（VS Code 同样把预览转常驻）。
-    sheets: withRoot(commitPreview(ws, target.id), target.id, root, added.id),
-    active: target.id,
-    recent: touch(ws.recent, target.id),
+    sheets: withRoot(commitPreview(ws, target.sheet.id), target.sheet.id, root, added.id),
+    active: target.sheet.id,
+    recent: touch(ws.recent, target.sheet.id),
     seq: ws.seq + 1,
   };
 }
@@ -443,7 +500,7 @@ export function rebind(ws: Workspace, live: readonly LiveTerminal[]): { ws: Work
 
 /**
  * 关闭一个面板：兄弟补位，这个标签页的焦点落到补位的第一个面板；标签页空了就关掉，当前标签页换成
- * 最近用过的那个。
+ * 标签栏上相邻的那一页（`closeSheet`）。
  */
 export function close(ws: Workspace, leafId: string): Workspace {
   const sheet = ws.sheets.find((entry) => findLeaf(entry.root, leafId) !== null);

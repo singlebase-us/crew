@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -75,10 +75,76 @@ function licenses(): Plugin {
   };
 }
 
-export default defineConfig({
+const REPO = dirname(import.meta.dirname);
+
+/**
+ * 开发服务器里的选择页（docs/dev/frontend.md）：crew app 的开发版从 `devUrl` 加载全部页面，选择页
+ * （`desktop/ui/index.html`）也要从这个 dev server 来。`/`、`/index.html` 回选择页的 html，入口脚本
+ * 改成 `/@fs/<仓库>/desktop/ui/src/main.tsx`，照样热更新。只在 `vite dev` 里生效。
+ */
+function chooserDev(): Plugin {
+  return {
+    name: "crew-chooser-dev",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? "/").split("?")[0];
+        if (path !== "/" && path !== "/index.html") {
+          next();
+          return;
+        }
+        const raw = readFileSync(join(REPO, "desktop/ui/index.html"), "utf8").replace(
+          'src="/src/main.tsx"',
+          `src="/@fs${join(REPO, "desktop/ui/src/main.tsx")}"`,
+        );
+        server
+          .transformIndexHtml(req.url ?? "/", raw)
+          .then((html) => {
+            res.setHeader("Content-Type", "text/html; charset=utf-8");
+            res.end(html);
+          })
+          .catch(next);
+      });
+    },
+  };
+}
+
+/**
+ * mock 模式（`CREW_MOCK=1`，docs/dev/frontend.md）：在 app.html 的入口脚本之前插入
+ * `web/dev/mock/install.ts`，它装一份假的外壳，页面不需要 crew 与 hc。只在 `vite dev` 里生效，
+ * 正式构建不经过这个插件（`web/bundle.test.ts` 断言产物里没有 mock）。
+ */
+function crewMock(): Plugin {
+  return {
+    name: "crew-mock",
+    apply: "serve",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html, ctx) {
+        if (process.env["CREW_MOCK"] !== "1" || !ctx.path.endsWith("app.html")) return html;
+        return html.replace(
+          '<script type="module" src="/src/main.tsx"></script>',
+          '<script type="module" src="/dev/mock/install.ts"></script>\n<script type="module" src="/src/main.tsx"></script>',
+        );
+      },
+    },
+  };
+}
+
+export default defineConfig(({ command }) => ({
   root: import.meta.dirname,
   base: "./",
-  plugins: [react(), licenses()],
+  plugins: [react(), licenses(), chooserDev(), crewMock()],
+  // 开发专用代码的构建期开关（`web/src/env.d.ts`）：只有 `vite dev` 为真。
+  define: { __CREW_DEV__: JSON.stringify(command === "serve") },
+  server: {
+    // crew app 的开发版（`tauri.dev.conf.json` 的 devUrl）连这个地址；WSL + Windows 时 Windows 经
+    // localhost 转发连到 WSL 里的它。NAT 转发不通时用 CREW_DEV_HOST=0.0.0.0（见 docs/dev/frontend.md）。
+    host: process.env["CREW_DEV_HOST"] ?? "127.0.0.1",
+    port: 5173,
+    strictPort: true,
+    fs: { allow: [REPO] },
+  },
   build: {
     outDir: "../desktop/ui/dist",
     emptyOutDir: false,
@@ -100,4 +166,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

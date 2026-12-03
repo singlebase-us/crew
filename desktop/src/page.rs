@@ -73,9 +73,16 @@ pub fn is_app(url: &Url) -> bool {
     }
 }
 
-/// Decides a navigation of the crew window.
-pub fn navigation(target: &Url) -> Navigation {
-    if is_app(target) {
+/// Whether `url` is on the vite dev server a development build loads its
+/// pages from (`devUrl`, docs/dev/frontend.md); `None` outside development.
+fn is_dev_server(url: &Url, dev: Option<&Url>) -> bool {
+    dev.is_some_and(|d| d.origin() == url.origin())
+}
+
+/// Decides a navigation of the crew window. `dev` is the dev server of a
+/// development build ([`crate::dev::server`]), `None` otherwise.
+pub fn navigation(target: &Url, dev: Option<&Url>) -> Navigation {
+    if is_app(target) || is_dev_server(target, dev) {
         Navigation::Stay
     } else if is_web(target) {
         Navigation::Browser
@@ -86,8 +93,8 @@ pub fn navigation(target: &Url) -> Navigation {
 
 /// Whether a new-window request (`window.open`, `target="_blank"`) goes to
 /// the system browser. The window itself is never created either way.
-pub fn new_window(target: &Url) -> bool {
-    is_web(target) && !is_app(target)
+pub fn new_window(target: &Url, dev: Option<&Url>) -> bool {
+    is_web(target) && !is_app(target) && !is_dev_server(target, dev)
 }
 
 fn is_web(url: &Url) -> bool {
@@ -98,9 +105,35 @@ fn is_web(url: &Url) -> bool {
 mod tests {
     use super::*;
 
+    fn new_window_plain(url: &Url) -> bool {
+        new_window(url, None)
+    }
+
+    #[test]
+    fn a_development_build_stays_on_its_dev_server_only() {
+        let dev = Url::parse("http://127.0.0.1:5173/").unwrap();
+        let at = |s: &str| Url::parse(s).unwrap();
+        assert_eq!(
+            navigation(&at("http://127.0.0.1:5173/app.html"), Some(&dev)),
+            Navigation::Stay
+        );
+        assert_eq!(
+            navigation(&at("http://127.0.0.1:5174/"), Some(&dev)),
+            Navigation::Browser
+        );
+        assert_eq!(
+            navigation(&at("http://127.0.0.1:5173/app.html"), None),
+            Navigation::Browser
+        );
+        assert!(!new_window(
+            &at("http://127.0.0.1:5173/app.html"),
+            Some(&dev)
+        ));
+    }
+
     #[test]
     fn only_the_app_origin_loads_and_only_http_goes_to_the_browser() {
-        let nav = |s: &str| navigation(&Url::parse(s).unwrap());
+        let nav = |s: &str| navigation(&Url::parse(s).unwrap(), None);
         assert_eq!(nav("tauri://localhost/app.html"), Navigation::Stay);
         assert_eq!(nav("tauri://localhost/app.html#term/t1"), Navigation::Stay);
         assert_eq!(nav("http://tauri.localhost/app.html"), Navigation::Stay);
@@ -127,8 +160,8 @@ mod tests {
     #[test]
     fn new_windows_go_to_the_browser_only_for_http() {
         let at = |s: &str| Url::parse(s).unwrap();
-        assert!(new_window(&at("https://example.com/")));
-        assert!(new_window(&at("http://127.0.0.1:4317/")));
+        assert!(new_window_plain(&at("https://example.com/")));
+        assert!(new_window_plain(&at("http://127.0.0.1:4317/")));
         for other in [
             "http://tauri.localhost/app.html",
             "tauri://localhost/app.html",
@@ -138,7 +171,7 @@ mod tests {
             "vscode://file/x",
             "blob:http://tauri.localhost/1234",
         ] {
-            assert!(!new_window(&at(other)), "{other}");
+            assert!(!new_window_plain(&at(other)), "{other}");
         }
     }
 
