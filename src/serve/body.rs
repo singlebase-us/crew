@@ -102,8 +102,6 @@ pub(super) struct HireBody {
     #[serde(default)]
     pub(super) effort: Option<Effort>,
     #[serde(default)]
-    pub(super) reviews_to: Option<String>,
-    #[serde(default)]
     pub(super) skills: Vec<String>,
     #[serde(default)]
     pub(super) mcp: Vec<String>,
@@ -131,7 +129,6 @@ pub(super) struct EditBody {
     pub(super) effort: Option<Effort>,
     pub(super) scope: Scope,
     pub(super) projects: Vec<String>,
-    pub(super) reviews_to: Option<String>,
     pub(super) skills: Vec<String>,
     pub(super) mcp: Vec<String>,
     pub(super) args: Vec<String>,

@@ -574,7 +574,7 @@ fn a_facts_section_over_its_limit_names_itself_and_points_at_profile_toml() {
 fn the_facts_section_is_generated_from_profile_toml() {
     let f = Fixture::new();
     let profile = Profile::parse(
-        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nmodel = \"magpie/group/ds-group\"\neffort = \"high\"\nreviews_to = \"senior-be\"\nscope = \"global\"\nskills = [\"commit\", \"diagnose\"]\nmcp = [\"kanzo\"]\n",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nmodel = \"magpie/group/ds-group\"\neffort = \"high\"\nscope = \"global\"\nskills = [\"commit\", \"diagnose\"]\nmcp = [\"kanzo\"]\n",
     )
     .unwrap();
     let input = Input {
@@ -584,7 +584,7 @@ fn the_facts_section_is_generated_from_profile_toml() {
     let text = system_prompt(&input).unwrap();
     assert!(
         text.contains(
-            "## 关于你（来自 profile.toml，自动生成）\n\n这一段由 crew 从 profile.toml 生成，改它请改 profile.toml；PROFILE.md 里不要再抄一份。\n\n- 头衔：前端工程师\n- agent：pi（模型 magpie/group/ds-group，推理强度 high）\n- 评审线：senior-be\n- 上岗时自动加载的 skills：commit、diagnose\n- 额外 MCP 服务器：kanzo（在 config.toml 或 mcp.toml 里配置）\n"
+            "## 关于你（来自 profile.toml，自动生成）\n\n这一段由 crew 从 profile.toml 生成，改它请改 profile.toml；PROFILE.md 里不要再抄一份。\n\n- 头衔：前端工程师\n- agent：pi（模型 magpie/group/ds-group，推理强度 high）\n- 上岗时自动加载的 skills：commit、diagnose\n- 额外 MCP 服务器：kanzo（在 config.toml 或 mcp.toml 里配置）\n"
         ),
         "{text}"
     );

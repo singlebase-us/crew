@@ -25,8 +25,8 @@ use crate::staff::profile::{Agent, Effort, Profile, Role, Scope};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// 网页可编辑的 profile.toml 字段。`name` 不在这里：改名要连带目录、别人的 `reviews_to` 与 hc label
-/// 一起换，走 [`rename`]（PLAN §4.28）。
+/// 网页可编辑的 profile.toml 字段。`name` 不在这里：改名要连带目录与 hc label 一起换，走 [`rename`]
+/// （PLAN §4.28）。
 /// `agent` 可改：换了之后 skills、args、model 与 effort 的组合按新 agent 重新校验（[`check_refs`]），
 /// 不成立就拒绝、什么都不写。`role` 只能手改 profile.toml（DESIGN 第 22 条）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,6 @@ pub struct ProfileEdit {
     pub effort: Option<Effort>,
     pub scope: Scope,
     pub projects: Vec<String>,
-    pub reviews_to: Option<String>,
     pub skills: Vec<String>,
     pub mcp: Vec<String>,
     pub args: Vec<String>,
@@ -89,7 +88,6 @@ pub fn edit_profile(
             agent: edit.agent,
             model: edit.model.as_deref(),
             effort: edit.effort,
-            reviews_to: edit.reviews_to.as_deref(),
             skills: &edit.skills,
             mcp: &edit.mcp,
             args: &edit.args,
@@ -102,7 +100,6 @@ pub fn edit_profile(
         title: edit.title,
         model: edit.model,
         effort: edit.effort,
-        reviews_to: edit.reviews_to,
         scope: edit.scope,
         projects: edit.projects,
         skills: edit.skills,
@@ -115,17 +112,16 @@ pub fn edit_profile(
     Ok(next)
 }
 
-/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的几条（适配层参数、effort 冲突、reviews_to、
-/// skills、mcp，见 [`check_refs`]）。
+/// 网页招聘：`crew hire` 的全部校验，再加 lint 会报的几条（适配层参数、effort 冲突、skills、mcp，
+/// 见 [`check_refs`]）。
 /// 网页没有可参照的当前目录，`projects` 必须是绝对路径（或 `~/…`）。
 pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
-    // reviews_to 的存在性检查和建目录在同一把全局锁里：改名、删除不会插在中间。
+    // 建目录在全局锁里：改名、删除不会插在中间。
     let _serial = staff_set_lock(home)?;
     let projects = absolute_projects(spec.projects)?;
     let skills = non_empty(spec.skills);
     let mcp = non_empty(spec.mcp);
     let args = non_empty(spec.args);
-    let reviews_to = blank_to_none(spec.reviews_to);
     let model = blank_to_none(spec.model);
     check_refs(
         home,
@@ -134,7 +130,6 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
             agent: spec.agent,
             model: model.as_deref(),
             effort: spec.effort,
-            reviews_to: reviews_to.as_deref(),
             skills: &skills,
             mcp: &mcp,
             args: &args,
@@ -146,7 +141,6 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
             title: spec.title.trim().to_owned(),
             model,
             projects,
-            reviews_to,
             skills,
             mcp,
             args,
@@ -157,8 +151,8 @@ pub fn hire_checked(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
 }
 
 /// 删除员工（DESIGN 第 26 条，PLAN §4.24）：整个 `staff/<name>/` 删掉，不可恢复；返回删掉的
-/// 目录（绝对路径）。`confirm` 必须等于员工名。有在岗实例、hc 查询失败、其他员工的 `reviews_to`
-/// 指向它、或它是最后一个 commander 时拒绝，什么都不删。
+/// 目录（绝对路径）。`confirm` 必须等于员工名。有在岗实例、hc 查询失败、或它是最后一个 commander
+/// 时拒绝，什么都不删。
 pub fn delete(home: &CrewHome, staff: &StaffName, confirm: &str) -> Result<PathBuf> {
     let result = delete_with(home, staff, confirm, hc::list_staff_instances);
     // 删到一半失败时员工已不在 staff/ 下，预渲染提示同样要去掉它。
@@ -315,20 +309,6 @@ fn delete_with(
             Some((dir, profile.ok()?))
         })
         .collect();
-    let referrers: Vec<&str> = profiles
-        .iter()
-        .filter(|(dir, p)| dir != staff.as_str() && p.reviews_to.as_deref() == Some(staff.as_str()))
-        .map(|(dir, _)| dir.as_str())
-        .collect();
-    if !referrers.is_empty() {
-        return Err(Error::refused(
-            format!(
-                "reviews_to in {} points to {staff}, so crew lint would fail after deleting it",
-                referrers.join(", ")
-            ),
-            "point reviews_to at another staff member or remove it in these profiles, then delete again",
-        ));
-    }
     let commanders: Vec<&str> = profiles
         .iter()
         .filter(|(_, p)| p.role == Role::Commander)
@@ -408,7 +388,6 @@ struct Refs<'a> {
     agent: Agent,
     model: Option<&'a str>,
     effort: Option<Effort>,
-    reviews_to: Option<&'a str>,
     skills: &'a [String],
     mcp: &'a [String],
     args: &'a [String],
@@ -420,7 +399,6 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
         agent: kind,
         model,
         effort,
-        reviews_to,
         skills,
         mcp,
         args,
@@ -433,14 +411,6 @@ fn check_refs(home: &CrewHome, staff: &StaffName, refs: Refs<'_>) -> Result<()> 
     }
     if let Some((message, hint)) = agent::effort_conflict(kind, model, effort) {
         return Err(Error::invalid(message, hint));
-    }
-    if let Some(target) = reviews_to
-        && !home.staff_dir_names()?.iter().any(|dir| dir == target)
-    {
-        return Err(Error::invalid(
-            format!("reviews_to = {target:?} points to a staff member that does not exist"),
-            "set it to an existing staff name, or leave it empty; the left column lists the existing staff",
-        ));
     }
     if !skills.is_empty() {
         let config = Config::load(home)?;
@@ -492,7 +462,6 @@ fn normalize(edit: ProfileEdit) -> Result<ProfileEdit> {
         effort: edit.effort,
         scope: edit.scope,
         projects: absolute_projects(edit.projects)?,
-        reviews_to: blank_to_none(edit.reviews_to),
         skills: non_empty(edit.skills),
         mcp: non_empty(edit.mcp),
         args: non_empty(edit.args),

@@ -1,23 +1,22 @@
 //! `crew rename`（PLAN §4.28）：员工名是数据身份，改名连带目录、`name`、`PROFILE.md` 标题、
-//! 别人的 `reviews_to`、预渲染提示与 revive 要用的 label 一起换；拒绝时什么都不改。
+//! 预渲染提示与 revive 要用的 label 一起换；拒绝时什么都不改。
 
 mod common;
 
 use common::{Sandbox, write_file};
 use serde_json::json;
 
-fn profile(name: &str, role: &str, reviews_to: Option<&str>) -> String {
-    let reviews = reviews_to.map_or(String::new(), |r| format!("reviews_to = \"{r}\"\n"));
+fn profile(name: &str, role: &str) -> String {
     format!(
-        "name = \"{name}\"\ntitle = \"员工 {name}\"\nagent = \"pi\"\nscope = \"global\"\nrole = \"{role}\"\n{reviews}"
+        "name = \"{name}\"\ntitle = \"员工 {name}\"\nagent = \"pi\"\nscope = \"global\"\nrole = \"{role}\"\n"
     )
 }
 
 fn sandbox() -> Sandbox {
     let sb = Sandbox::new();
-    sb.add_staff("boss", &profile("boss", "commander", None));
-    sb.add_staff("dev", &profile("dev", "staff", Some("boss")));
-    sb.add_staff("lead", &profile("lead", "staff", Some("dev")));
+    sb.add_staff("boss", &profile("boss", "commander"));
+    sb.add_staff("dev", &profile("dev", "staff"));
+    sb.add_staff("lead", &profile("lead", "staff"));
     sb.write_crew_file(
         "staff/dev/memory.toml",
         "[[entry]]\nid = \"0001\"\ntext = \"记忆\"\ncreated = 2026-11-20\n",
@@ -39,13 +38,10 @@ fn read(sb: &Sandbox, rel: &str) -> String {
 fn assert_untouched(sb: &Sandbox) {
     assert!(exists(sb, "dev"));
     assert!(!exists(sb, "ops"));
-    assert_eq!(
-        read(sb, "staff/dev/profile.toml"),
-        profile("dev", "staff", Some("boss"))
-    );
+    assert_eq!(read(sb, "staff/dev/profile.toml"), profile("dev", "staff"));
     assert_eq!(
         read(sb, "staff/lead/profile.toml"),
-        profile("lead", "staff", Some("dev"))
+        profile("lead", "staff")
     );
     assert_eq!(
         read(sb, "staff/dev/PROFILE.md"),
@@ -61,10 +57,7 @@ fn rename_moves_the_dir_and_rewrites_the_name() {
     let dir = sb.crew_home().join("staff").join("ops");
     assert_eq!(
         out.stdout,
-        format!(
-            "renamed staff dev to ops ({})\nreviews_to updated in: lead\n",
-            dir.display()
-        )
+        format!("renamed staff dev to ops ({})\n", dir.display())
     );
     assert!(!exists(&sb, "dev"));
     let staff = sb.run(&["staff", "ops", "--json"]);
@@ -72,24 +65,10 @@ fn rename_moves_the_dir_and_rewrites_the_name() {
     let detail = staff.json();
     assert_eq!(detail["name"], "ops");
     assert_eq!(detail["title"], "员工 dev");
-    assert_eq!(detail["reviews_to"], "boss");
     // 记忆跟着目录走。
     assert!(read(&sb, "staff/ops/memory.toml").contains("记忆"));
     sb.run(&["staff", "dev"]).assert_refused_with_hint();
     sb.run(&["lint"]).assert_code(0);
-}
-
-#[test]
-fn rename_updates_reviews_to_in_other_profiles() {
-    let sb = sandbox();
-    sb.run(&["rename", "dev", "ops"]).assert_code(0);
-    let lead = sb.run(&["staff", "lead", "--json"]).json();
-    assert_eq!(lead["reviews_to"], "ops");
-    // 不指向它的不动（字节不变）。
-    assert_eq!(
-        read(&sb, "staff/boss/profile.toml"),
-        profile("boss", "commander", None)
-    );
 }
 
 #[test]
@@ -119,10 +98,6 @@ fn rename_keeps_the_commander_role_and_moves_its_prompt() {
     sb.run(&["rename", "boss", "chief"]).assert_code(0);
     let chief = sb.run(&["staff", "chief", "--json"]).json();
     assert_eq!(chief["role"], "commander");
-    assert_eq!(
-        sb.run(&["staff", "dev", "--json"]).json()["reviews_to"],
-        "chief"
-    );
     let text = std::fs::read_to_string(&index).unwrap();
     assert!(!text.contains("\"boss\""), "{text}");
     assert!(text.contains("\"chief\""), "{text}");
@@ -225,7 +200,6 @@ fn rename_json_shape() {
             "from": "dev",
             "name": "ops",
             "dir": dir.display().to_string(),
-            "reviews_to_updated": ["lead"],
             "relabeled": [],
             "warnings": [],
         })
@@ -327,32 +301,12 @@ fn rename_refuses_inside_a_staff_session() {
     assert_untouched(&sb);
 }
 
-/// 自己的两份文件写好之后，别人的 profile 写不进去：自己的写回原样，目录不改名。
-#[cfg(unix)]
-#[test]
-fn rename_rolls_back_when_a_referrer_cannot_be_written() {
-    use std::os::unix::fs::PermissionsExt;
-    let sb = sandbox();
-    // 锁文件先建好：目录只读后员工锁仍能打开，失败落在写 profile.toml 上。
-    sb.write_crew_file("staff/lead/.lock", "");
-    let lead = sb.crew_home().join("staff/lead");
-    std::fs::set_permissions(&lead, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let out = sb.run(&["rename", "dev", "ops"]);
-    std::fs::set_permissions(&lead, std::fs::Permissions::from_mode(0o700)).unwrap();
-    out.assert_refused_with_hint();
-    assert_untouched(&sb);
-    sb.run(&["lint"]).assert_code(0);
-}
-
 #[cfg(unix)]
 #[test]
 fn rename_refuses_a_symlinked_staff_dir() {
     let sb = sandbox();
     let target = sb.root().join("outside");
-    write_file(
-        &target.join("profile.toml"),
-        &profile("evil", "staff", None),
-    );
+    write_file(&target.join("profile.toml"), &profile("evil", "staff"));
     let link = sb.crew_home().join("staff").join("evil");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let out = sb.run(&["rename", "evil", "ops"]);
@@ -367,19 +321,16 @@ fn rename_refuses_a_symlinked_staff_dir() {
     assert_eq!(names, vec![std::ffi::OsString::from("profile.toml")]);
 }
 
-/// 复审 P1：只改 `name` / `reviews_to` 那一行，注释、`~` 写法和其余字节原样保留。
+/// 复审 P1：只改 `name` 那一行，注释、`~` 写法和其余字节原样保留；别人的档案一个字节不动。
 #[test]
 fn rename_changes_only_the_name_lines_and_keeps_comments_and_tilde() {
     let sb = sandbox();
-    let lead = "# 组长的档案\nname = \"lead\"\ntitle = \"组长\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"~/repo\"]  # 各机器的 home 不同\nreviews_to = 'dev' # 评审线\n";
+    let lead = "# 组长的档案\nname = \"lead\"\ntitle = \"组长\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"~/repo\"]  # 各机器的 home 不同\n";
     sb.write_crew_file("staff/lead/profile.toml", lead);
-    let dev = "name = \"dev\" # 员工名\ntitle = \"员工 dev\"\nagent = \"pi\"\nscope = \"global\"\nrole = \"staff\"\nreviews_to = \"boss\"\n";
+    let dev = "# 员工的档案\nname = \"dev\" # 员工名\ntitle = \"员工 dev\"\nagent = \"pi\"\nscope = \"project\"\nprojects = [\"~/repo\"]\nrole = \"staff\"\n";
     sb.write_crew_file("staff/dev/profile.toml", dev);
     sb.run(&["rename", "dev", "ops"]).assert_code(0);
-    assert_eq!(
-        read(&sb, "staff/lead/profile.toml"),
-        lead.replace("reviews_to = 'dev'", "reviews_to = \"ops\"")
-    );
+    assert_eq!(read(&sb, "staff/lead/profile.toml"), lead);
     assert_eq!(
         read(&sb, "staff/ops/profile.toml"),
         dev.replace("name = \"dev\"", "name = \"ops\"")
@@ -391,18 +342,17 @@ fn rename_changes_only_the_name_lines_and_keeps_comments_and_tilde() {
 #[test]
 fn rename_refuses_a_profile_it_cannot_change_by_one_line() {
     let sb = sandbox();
-    let lead = "name = \"lead\"\ntitle = \"员工 lead\"\nagent = \"pi\"\nscope = \"global\"\nrole = \"staff\"\nreviews_to = \"\"\"dev\"\"\"\n";
-    sb.write_crew_file("staff/lead/profile.toml", lead);
+    let dev = "name = \"\"\"dev\"\"\"\ntitle = \"员工 dev\"\nagent = \"pi\"\nscope = \"global\"\nrole = \"staff\"\n";
+    sb.write_crew_file("staff/dev/profile.toml", dev);
     let out = sb.run(&["rename", "dev", "ops"]);
     out.assert_refused_with_hint();
     assert!(
-        out.stderr.contains("staff/lead/profile.toml"),
+        out.stderr.contains("staff/dev/profile.toml"),
         "{}",
         out.stderr
     );
-    assert_eq!(read(&sb, "staff/lead/profile.toml"), lead);
+    assert_eq!(read(&sb, "staff/dev/profile.toml"), dev);
     assert!(exists(&sb, "dev"));
-    assert!(read(&sb, "staff/dev/profile.toml").contains("name = \"dev\""));
 }
 
 /// 复审 P2：前台 `crew run` 被杀后残留的认领 label 不算在岗，只提醒怎么摘掉。
@@ -447,15 +397,8 @@ fn rename_ignores_a_stale_foreground_claim() {
 #[test]
 fn rename_finishes_after_an_interrupted_run() {
     let sb = sandbox();
-    // 造出中断现场：自己的 name 与别人的 reviews_to 已是新名，目录还叫旧名。
-    sb.write_crew_file(
-        "staff/dev/profile.toml",
-        &profile("ops", "staff", Some("boss")),
-    );
-    sb.write_crew_file(
-        "staff/lead/profile.toml",
-        &profile("lead", "staff", Some("ops")),
-    );
+    // 造出中断现场：自己的 name 已是新名，目录还叫旧名。
+    sb.write_crew_file("staff/dev/profile.toml", &profile("ops", "staff"));
     let lint = sb.run(&["lint"]);
     lint.assert_code(1);
     assert!(
@@ -465,10 +408,6 @@ fn rename_finishes_after_an_interrupted_run() {
     );
     sb.run(&["rename", "dev", "ops"]).assert_code(0);
     assert!(!exists(&sb, "dev"));
-    assert_eq!(
-        read(&sb, "staff/lead/profile.toml"),
-        profile("lead", "staff", Some("ops"))
-    );
     sb.run(&["lint"]).assert_code(0);
 }
 

@@ -81,9 +81,6 @@ enum Command {
         /// Reasoning effort; crew passes it as pi --thinking, claude --effort or codex model_reasoning_effort (default: the agent's own)
         #[arg(long, value_enum)]
         effort: Option<hire::EffortArg>,
-        /// Staff member who reviews this one's work
-        #[arg(long = "reviews-to")]
-        reviews_to: Option<String>,
         /// Pinned skill: name or absolute path (repeatable; added on top of the agent's own skills)
         #[arg(long = "skill")]
         skills: Vec<String>,
@@ -142,7 +139,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Rename a staff member: moves staff/<old>/ and updates its name, other staff's reviews_to, and labels crew revive needs
+    /// Rename a staff member: moves staff/<old>/ and updates its name and the labels crew revive needs
     Rename {
         /// Current staff name
         old: String,
@@ -227,7 +224,6 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             projects,
             model,
             effort,
-            reviews_to,
             skills,
             mcp,
             args,
@@ -245,7 +241,6 @@ pub fn run(cli: Cli) -> crew::Result<()> {
                 projects,
                 model,
                 effort,
-                reviews_to,
                 skills,
                 mcp,
                 args,

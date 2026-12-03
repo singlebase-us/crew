@@ -325,19 +325,19 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 3.7 档案不重复配置（DESIGN 第 30 条）
 
-用户 2026-12-02 定的规则：「在 config.toml 里能编辑的东西，不要出现在员工的 PROFILE.md，避免数据漂移」。结构化字段（`title`、`agent`、`model`、`effort`、`reviews_to`、`skills`、`mcp` 与 `config.toml` 的 `[mcp.*]`）只写在配置里；`PROFILE.md` 写职责、擅长、工作方式、验收习惯。
+用户 2026-12-02 定的规则：「在 config.toml 里能编辑的东西，不要出现在员工的 PROFILE.md，避免数据漂移」。结构化字段（`title`、`agent`、`model`、`effort`、`skills`、`mcp` 与 `config.toml` 的 `[mcp.*]`）只写在配置里；`PROFILE.md` 写职责、擅长、工作方式、验收习惯。
 
 **模板与系统提示**
 
 - 档案模板（2026-12-03 起是 `prompts/template/<cn|en>/profile/*.md`，§4.32）只剩 `{name}` 一个占位符，模板里不再出现头衔与 agent；`staff::template::ProfileTemplate::render` 只替换 `{name}`。招聘出来的档案因此不会再抄配置。
-- 系统提示新增「关于你（来自 profile.toml，自动生成）」段（`launch::prompt` 的 `facts_section`，上限 `FACTS_MAX_CHARS = 800`），位置在「本次会话」之后、「你的档案」之前；内容按 `profile.toml` 现算：头衔、agent（带模型与推理强度）、评审线（`role = "commander"` 不写）、上岗时自动加载的 skills、额外 MCP 服务器（注明在 `config.toml` 或 `mcp.toml` 里配置）。首行写明这一段是生成的、改配置而不是改档案。`Input::profile` 为 `None` 时不渲染该段（工具与测试用）。
+- 系统提示新增「关于你（来自 profile.toml，自动生成）」段（`launch::prompt` 的 `facts_section`，上限 `FACTS_MAX_CHARS = 800`），位置在「本次会话」之后、「你的档案」之前；内容按 `profile.toml` 现算：头衔、agent（带模型与推理强度）、上岗时自动加载的 skills、额外 MCP 服务器（注明在 `config.toml` 或 `mcp.toml` 里配置）。首行写明这一段是生成的、改配置而不是改档案。`Input::profile` 为 `None` 时不渲染该段（工具与测试用）。
 - 因此 `crew run` / `crew dispatch` 的系统提示比原来多一段；Commander 预渲染的提示文件因为 `profile.toml` 参与渲染而变化（`Fingerprint::of` 记 size / mtime，判据没变），改任一源文件或换 crew 二进制后过期，`crew lint` / `crew brief` 按既有判据提示，`crew prompt --write` 只是手动重建的手段。
 
 **判定规则（`staff::profile_md::drift(profile, text) -> Vec<Drift>`，L1，纯函数）**
 
 只认三种形状，宁可漏报（误报比漏报更烦人）：
 
-1. 行首的字段标签：`- 头衔：…`、`**title**：…`、`使用的 agent：…`、`模型：…`、`推理强度：…`、`评审线：…`（中英标签、`：` / `:` / `=` 都认，标签限于行首 24 字符内）。与 `profile.toml` 比首词：一致 → `PROFILE.md repeats the {field} from profile.toml ({值})`；不一致 → `PROFILE.md says {field} is {said}, but profile.toml says {expected}`；配置里没有 → `PROFILE.md names the {field} ({said}), which profile.toml does not set`。同一行顺带写的模型（`- 使用的 agent：\`pi\`（模型 …）`）也参与比较，避免只改 agent 时留下过期模型名。
+1. 行首的字段标签：`- 头衔：…`、`**title**：…`、`使用的 agent：…`、`模型：…`、`推理强度：…`、`评审线：…`（`评审线` 2026-12-03 起不是 profile.toml 字段，命中时提示「汇报对象按任务由 `crew dispatch --report-to` 定」；中英标签、`：` / `:` / `=` 都认，标签限于行首 24 字符内）。与 `profile.toml` 比首词：一致 → `PROFILE.md repeats the {field} from profile.toml ({值})`；不一致 → `PROFILE.md says {field} is {said}, but profile.toml says {expected}`；配置里没有 → `PROFILE.md names the {field} ({said}), which profile.toml does not set`。同一行顺带写的模型（`- 使用的 agent：\`pi\`（模型 …）`）也参与比较，避免只改 agent 时留下过期模型名。
 2. 标题（`##` / `###`）里含 skill / 技能 / mcp 的段落：整段在讲自动加载的东西，报「this section lists skills, which profile.toml already loads」。
 3. 段落里单独列 `profile.toml` 里某个 skill 或 mcp 名字的条目（`- \`commit\`：…`、`- kanzo：…`）：报「\`commit\` comes from profile.toml, so PROFILE.md should not list it」。
 
@@ -392,13 +392,13 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - **数据层**：`infra::home`（`CREW_HOME`、各路径、名字校验）、`infra::fsutil`（`write_atomic`、`append_line`、`StaffLock`，§3.2）、`infra::project`（git 根、project-key、路径匹配，§3.3）、`infra::secrets`（7 条凭据模式，只报行号和模式名）、`staff::profile`（读写互逆，未知字段报错）、`config`（`skill_paths`、skill 解析顺序：员工私有 → `skill_paths`；绝对路径必须含 `SKILL.md`）、`memory`（memory.toml 读写、id、`for_injection(today, project)`、额度按字符数算）。
 - **`crew staff [<name>] [--json]`**：列出 cwd 下可用的员工（姓名、头衔、agent、scope、记忆条数）；带名字时显示 profile、记忆条数与字数。`--json` 列表每项含 `name`、`title`、`agent`、`scope`、`memory_entries`。不可用或不存在的名字 exit 1。人读列表是 `view::table` 的列对齐表格：按终端显示宽度补齐（CJK 算两列），末列不补空格。验收 `tests/cli_staff.rs::list_aligns_rows_with_mixed_width_titles`。
-- **`crew lint [--json]`**：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）；stdout 无问题时是 `lint ok`。覆盖：未知字段、名字与目录不一致、`reviews_to` 指向不存在的员工、scope 与 projects 不一致、codex 的 skill 不在 codex 自己扫描的目录里、skill 找不到、`args` 含适配层参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（不回显原文）。
+- **`crew lint [--json]`**：检查整个数据目录，汇总所有问题后统一退出（不在第一处错误就停）；stdout 无问题时是 `lint ok`。覆盖：未知字段、名字与目录不一致、残留的 `reviews_to`（§4.33.4）、scope 与 projects 不一致、codex 的 skill 不在 codex 自己扫描的目录里、skill 找不到、`args` 含适配层参数（§3.4）、记忆字段非法 / 超额 / id 重复、凭据（不回显原文）。
 - **提示级检查**（`crew::lint::hints`，与 `Finding` 分开）：只写 stderr，每行 `note: <路径>: <说明>; hint: <下一步>`，不改 stdout、不改退出码，`--json` 的 stdout 仍只有 findings 数组。三类：记忆近重复（`memory::similar` 的 TF-IDF 余弦 ≥ `LINT_THRESHOLD` 0.30）、`until` 已过期但条目还在、额度用到 90% 及以上。验收门禁的提示见 §4.18，Commander 预渲染过期的提示见 §4.20。
 - 验收：`tests/cli_staff.rs`、`tests/cli_lint.rs`、`tests/cli_smoke.rs`，以及上述各模块的单元测试。
 
 ### 4.2 P2 `crew hire`、`crew handoff`、`crew agents`
 
-- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--effort low|medium|high|xhigh|max] [--reviews-to X] [--skill S]... [--template default|commander] [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/template/<cn|en>/profile/<default|commander>.md`，`--template` 选种类、语言按系统，§4.32）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
+- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--effort low|medium|high|xhigh|max] [--skill S]... [--template default|commander] [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/template/<cn|en>/profile/<default|commander>.md`，`--template` 选种类、语言按系统，§4.32）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
 - **`crew handoff`**：已删除（§4.22）。
 - **`crew agents [--json]`**：打印 `agent` 模块的静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），并检查各 agent 二进制是否找得到及其 `--version`（`src/agent/binary.rs`）。只读，不启动会话。`--json` 每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`。人读表固定八列（多出 `path`、`version`），缺值留空列，后面的列不会前移；验收 `tests/cli_agents.rs::lists_three_agents` 断言各字段从同一列开始。
 - 验收：`tests/cli_hire.rs`（title 必填：`missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`）、`tests/cli_agents.rs`；`tests/cli_lint.rs` 的 `reports_empty_title`。
@@ -493,8 +493,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 |---|---|---|---|---|
 | GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars, memory_title_chars, memory_untitled_chars, memory_inject_chars, memory_entries, profile_md_chars}, agents:["pi","claude","codex"], api, build:{version, commit}}`（`api` / `build` 见 §4.31.3） | 限额以库常量为准 |
 | GET | `/api/staff/<n>` | — | 200 + `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致 |
-| PUT | `/api/staff/<n>` | `{title, agent, model, effort, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `effort` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name` 不可改；`agent` 可改（§4.25）。需 `If-Match` |
-| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, effort?, reviews_to?, skills?, mcp?, args?, template?, ui_lang?}` | 201，与 `crew hire --json` 相同（含 `role`、`template`） | 招聘；`template` 与 `ui_lang` 见 §4.32 |
+| PUT | `/api/staff/<n>` | `{title, agent, model, effort, scope, projects, skills, mcp, args}`（全部必填，`model` / `effort` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name` 不可改；`agent` 可改（§4.25）。需 `If-Match` |
+| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, effort?, skills?, mcp?, args?, template?, ui_lang?}` | 201，与 `crew hire --json` 相同（含 `role`、`template`） | 招聘；`template` 与 `ui_lang` 见 §4.32 |
 | DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200，与 `crew delete <n> --confirm <n> --json` 相同 | 删除员工（§4.24）；`confirm` 必须等于员工名，否则 400 |
 | GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
 | PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 `PROFILE_MAX_CHARS` |
@@ -510,7 +510,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 **校验规则**：
 
 - title 必填（DESIGN 第 24 条）：`POST /api/staff` 与 `PUT /api/staff/<n>` 的 title 为空或只有空白时返回 400、什么都不写（`tests/serve_write.rs` 的 `hire_and_profile_edit_refuse_an_empty_title`）；招聘弹层和「高级」标签提交前先查一遍（`web/src/widgets/staffTitle.ts`）。
-- 招聘：先做 `crew hire` 的全部校验，再加 `crew lint` 会报的几条：`args` 不得含适配层参数、`effort` 不与 pi 的 model 后缀冲突（§4.25）、`reviews_to` 必须是现有员工、`skills` 每项都能解析且 codex 能发现（与 `crew run` 同一条）、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析。网页上 `projects` 必须是绝对路径。
+- 招聘：先做 `crew hire` 的全部校验，再加 `crew lint` 会报的几条：`args` 不得含适配层参数、`effort` 不与 pi 的 model 后缀冲突（§4.25）、`skills` 每项都能解析且 codex 能发现（与 `crew run` 同一条）、`mcp` 每个名字都能在员工私有 `mcp.toml` → `config.toml` 的 `[mcp.*]` 里解析。网页上 `projects` 必须是绝对路径。
 - 编辑 profile.toml：同上几条（按请求里的 `agent` 校验），再加 `Profile` 自身的校验和凭据扫描。用 `Profile::to_toml()` 重写整个文件，**手写的注释会丢失**。
 - PROFILE.md：凭据扫描、字数上限。
 
@@ -545,7 +545,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 分层：树的组装是纯函数 `hc::instances::tree(crew, all, headers)`（`headers` 是自当组头的地址），`hc::instances::checked(crew, all, claimed, labels, fetch)` 核对前台认领、去掉失效的并求出 `headers`（左栏与协作图共用），`hc::instances::list(&mut LabelCache, …)` 调 hc、组装并补 `staff`，`src/serve/` 只调 `list()` 与 `checked()`。
 - 前端：左栏「在岗」按组显示，组头和有子节点的实例可折叠，折叠状态存 `localStorage`，轮询刷新后保持。实例行的名字是员工的 title 加实例后缀（员工名优先取终端上的 `staff`（§4.8），没有时按实例名匹配最长的员工名；title 取自 `/api/staff`，没有 title 时退到员工名、实例名），组头有终端名时显示终端名、没有终端名但有员工时显示 title 加员工名；终端没有名字时行上的小字退到员工名（`web/src/naming.ts` 的 `shownTerminal` / `shownNote`，`naming.test.ts`），所以前台 `crew run` 的实例行是「title + 员工名」；行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只有行尾一个图标（字形与颜色同协作图，`web/src/shell/instStatus.ts`，`instStatus.test.ts`），状态文字进图标的 `title` / `aria-label`，图标列在实例行和组头之间右对齐；节标题（「在岗」）与第 0 层的行左边对齐（用户 2026-11-30，撤回 2061235 的多缩一级），第 1 层起每层右移 `--tree-step`（`web/src/app.css` 的 `--tree-indent` / `--tree-step`）；地址不进正文，只在行的悬浮提示里（DESIGN 第 24 条；`web/src/naming.ts`，`web/src/naming.test.ts`）。
 - 左栏的行可以拖动调序，顺序存 cookie（用户 2026-11-30）：「员工」整列表一个 cookie（`crew-staff-order`），「在岗」树按上级分组、只能在同一上级内调序（`crew-inst-order`）；记的是实例名（没有名字用地址兜底），新出现的实例排在已记录项之后，已不存在的条目在写回时清掉，超过 4 KB 从尾部截断。纯逻辑在 `web/src/shell/rowOrder.ts`（`rowOrder.test.ts`），读写 cookie 的 hook 在 `useRowOrder.ts`，HTML5 拖放在 `useRowDrag.ts`。键盘等价：行可聚焦，Alt+↑/↓ 调序并用 toast 播报新位置（`aria-keyshortcuts`）。
-- 员工行的右键「删除…」打开 `web/src/pages/DeleteDialog.tsx`（与员工页右上「删除…」同一个组件，输入员工名才能提交）：删除成功后左栏与员工列表刷新；当前打开的正是这个员工时主区回到空状态（「从左侧选一个员工。」）；`crew-staff-order` 里这一项顺手去掉（`useRowOrder.ts` 的 `forget`，用户 2026-11-30）。删除被拒（在岗实例、最后一个 Commander、被 `reviews_to` 引用）时弹层不关，显示服务端的 message 与 hint。
+- 员工行的右键「删除…」打开 `web/src/pages/DeleteDialog.tsx`（与员工页右上「删除…」同一个组件，输入员工名才能提交）：删除成功后左栏与员工列表刷新；当前打开的正是这个员工时主区回到空状态（「从左侧选一个员工。」）；`crew-staff-order` 里这一项顺手去掉（`useRowOrder.ts` 的 `forget`，用户 2026-11-30）。删除被拒（在岗实例、最后一个 Commander）时弹层不关，显示服务端的 message 与 hint。
 - 实例行、组头和协作图上的节点的右键菜单都有「退出」（`data-id="stop"`，用户 2026-11-30 追加）：调 `POST /api/terminals/<地址>/kill`（§4.23 第 16 项）结束那个终端。每一行（含组头）点了就退、不弹确认、成功也不弹提示（用户 2026-11-30 12:34 / 追加 B：「退出的时候不用弹出提示，直接退出就好了」；hc 的 `die_with_parent` 会连带结束下级，这是既有语义，不再提示；能看见的变化就是行 / 节点消失、终端页离开）。菜单项由 `web/src/rowActions.ts` 的 `rowMenuItems` 生成一份，左栏和协作图共用（`rowActions.test.ts`）。
 - 退出的界面是乐观的（用户 2026-11-30：「先在 UI 上隐藏」）：点下去的同一帧就把这次会结束的地址（`endingWith` / `endingWithParents` 算出的子树，含地址本身）记进 `App` 的「正在结束」集合（`useOptimisticEnds.ts`），左栏和协作图渲染时按集合过滤——实例行、整棵子树、组头被结束的整组、协作图节点与连到它们的边、停靠栏里的条目；kill 在后台跑，结束后仍列着这些地址的轮询响应也不画（否则行 / 节点会闪回来）。`/api/instances` 与 `/api/flow/graph` 任一边还列着这些地址就继续藏，两边都不再列出才从集合里移除（并集；协作图页没挂载时只看左栏，挂载着却不列某个地址也不算它结束，见 `pendingEnd.test.ts::a_mounted_flow_graph_that_does_not_list_the_address_keeps_it_hidden`）；过滤与集合运算是纯函数 `web/src/shell/pendingEnd.ts`（同一帧隐藏 `pendingEnd.test.ts::begin_end_hides_the_address_and_its_subtree`、嵌套子树 `pendingEnd.test.ts::a_nested_node_is_pruned_even_when_its_parent_keeps_its_children_count`、失败恢复 `pendingEnd.test.ts::failed_end_restores_the_rows_in_the_same_load`、刷新不复现 `pendingEnd.test.ts::a_refresh_that_still_lists_an_ending_address_does_not_bring_it_back`、两侧确认 `pendingEnd.test.ts::both_sides_must_stop_listing_an_address_before_it_counts_as_ended`）。成功后照旧立刻重读 `/api/instances`（`App` 的 `refreshInstances`，不等 3 秒轮询）、协作图页另外重读一次 `/api/flow/graph`（`useFlow` 的 `refresh`）；正开着被结束的终端页（含被组头连带结束的实例）直接回主区空状态，不留最后画面、不盖「实例已退出」提示层；实例自己退出同样移除（§4.26 交互模型 v2 X1，2026-12-01 取代「实例自己退出时的提示层不变」），只有连接断开还有提示（断开超过 1 秒才出现）。失败（409 已结束 / 404 未知 / 502 hc 失败）：先从集合里移除让行 / 节点恢复，再用常驻错误 toast 显示 message 与 hint。
 
@@ -1016,7 +1016,6 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
   2. `staff/<name>` 本身是符号链接（Windows 上含 junction，按 `symlink_metadata` 判断）→ `refused`，hint 让手工处理链接和它的目标。在加锁之前判断：员工锁会把 `.lock` 建进链接目标，而改名和删除只动链接本身，会报「已删除」但数据还在。
   2a. 持 `<CREW_HOME>/cache/staff-set.lock`（`FileLock`，删除、改名、招聘串行；2026-12-02 前是只给删除用的 `delete.lock`，§4.28）→ 持该员工的 `StaffLock`（员工不存在时 `not_found`，exit 1 / 404）。全局锁是为了第 5 步：两个进程同时删最后两个 commander 时，只按员工锁各自都会看到「还有另一个」。
   3. `hc ls --json --label crew.staff=<name>` 有在岗实例 → `refused`（exit 1 / 409，hint 让先下岗）；hc 失败 → 原样报 `External`（exit 3 / 502）。其他机器上的终端不算（同 `hc::list_staff_instances`）。
-  4. 其他员工的 `reviews_to` 指向它 → `refused`。
   4a. 第 4、5 步的员工身份一律按**目录名**（`Profile::load_all` 返回路径的上级目录名），不按 profile 里的 `name`：两者不符时 lint 会报错，但删除不能因此绕过「至少留一个 commander」。
   5. 它的 profile 是 `role = "commander"`，且全部能读出的 profile 里只有它一个 commander → `refused`（hint：先把另一个员工的 role 改成 commander）。自己的 profile 读不出时按非 commander 处理：读不出的档案本来就上不了岗。
   6. 员工目录取绝对路径，核对 `parent() == <CREW_HOME>/staff` 的绝对路径、文件名等于员工名；不符 → `refused`，什么都不删。名字本身由 `StaffName::parse` 拒绝 `..`、`/` 等，这一步是第二道防线。
@@ -1034,7 +1033,7 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 
 依据：DESIGN 第 27 条（用户 2026-11-30）。前端（员工页设置、招聘对话框）由 senior-fe 按本节的接口另做，不在本节。
 
-- **数据**：`profile.toml` 可选字段 `effort`，取值 `low | medium | high | xhigh | max`（`staff::profile::Effort`），写在 `model` 之后、`reviews_to` 之前；缺省不写、不传参数。其他取值是 profile 解析错误（`crew lint` 报、`crew run` 拒绝）。
+- **数据**：`profile.toml` 可选字段 `effort`，取值 `low | medium | high | xhigh | max`（`staff::profile::Effort`），写在 `model` 之后、`scope` 之前；缺省不写、不传参数。其他取值是 profile 解析错误（`crew lint` 报、`crew run` 拒绝）。
 - **适配**（只在 `src/agent/`，紧跟模型参数）：pi `--thinking <档位>`；claude `--effort <档位>`；codex `-c model_reasoning_effort="<档位>"`。
 - **档位核对**（2026-11-30 本机）：
 
@@ -1533,12 +1532,11 @@ crew rename <old> <new> [--json]
 POST /api/staff/<old>/rename  {name: "<new>"}
 ```
 
-- **输出**：人读第一行 `renamed staff <old> to <new> (<新目录>)`，有改到别人的 `reviews_to` 时再一行 `reviews_to updated in: a, b`；警告写 stderr。`--json` 与接口相同：`{"from": "<旧名>", "name": "<新名>", "dir": "<新目录绝对路径>", "reviews_to_updated": ["<员工>"…], "relabeled": ["<hc 地址>"…], "warnings": ["…"]}`。
+- **输出**：人读一行 `renamed staff <old> to <new> (<新目录>)`；警告写 stderr。`--json` 与接口相同：`{"from": "<旧名>", "name": "<新名>", "dir": "<新目录绝对路径>", "relabeled": ["<hc 地址>"…], "warnings": ["…"]}`。
 - **跟着换的**（库 `manage::rename(home, old, new)`，外壳只解析参数和序列化）：
   1. 目录 `staff/<old>/` → `staff/<new>/`（档案、记忆、日志、私有 skill、mcp.toml、`.lock` 一起走）。
-  2. 它的 `profile.toml` 的 `name`；它自己的 `reviews_to` 指向自己时也换。**只改那一行的值**（顶层、第一个 `[表]` 之前的单行 `key = "…"` / `key = '…'`，写回成 `"<new>"`），其余字节——注释、`projects` 里的 `~` 写法、空行、换行符——原样保留；改完重新解析，核对只有这一两个字段变了，对不上（多行字符串、带转义、写在表里）就拒绝、什么都不写，hint 让把这一项写成单行字符串（`manage::rename::set_top_level_string`）。不经 `Profile` 往返：`Profile::parse` 读档案时就展开 `~`，`to_toml` 写回会把 `~/x` 换成本机绝对路径（复审 P1，2026-12-02）。
+  2. 它的 `profile.toml` 的 `name`。**只改那一行的值**（顶层、第一个 `[表]` 之前的单行 `key = "…"` / `key = '…'`，写回成 `"<new>"`），其余字节——注释、`projects` 里的 `~` 写法、空行、换行符——原样保留；改完重新解析，核对只有这一两个字段变了，对不上（多行字符串、带转义、写在表里）就拒绝、什么都不写，hint 让把这一项写成单行字符串（`manage::rename::set_top_level_string`）。不经 `Profile` 往返：`Profile::parse` 读档案时就展开 `~`，`to_toml` 写回会把 `~/x` 换成本机绝对路径（复审 P1，2026-12-02）。
   3. 它的 `PROFILE.md` 第一行正好是 `# <old>`（招聘模板生成的标题）时换成 `# <new>`；别的写法不动。
-  4. 其他员工 `reviews_to = "<old>"` 的，改成 `<new>`（同第 2 条，只改 `reviews_to` 那一行）。身份按目录名（同 §4.24 第 4a 条）；读不出的 profile 不改（lint 本来就报它）。
   5. Commander 预渲染提示：对旧名、新名以及第 4 步改过的员工各 `commander_prompt::refresh` 一次（旧名的那份因 profile 已不在而删掉）。
   6. hc 里本机 `stopped_by_restart`、还没 revive 过、label `crew.staff=<old>` 的终端（`crew revive` 要接回的），改打 `crew.staff=<new>`（`hc label`）。哪些终端在改名之前查（`revive::revivable_of`：认本 home 的终端要靠旧名的档案还在；查询失败按 hc 失败拒绝、什么都不改），label 在改名提交之后才改；失败只记进 `warnings`，hint 给出手工命令 `hc label <地址> crew.staff=<new>`，不回滚——数据已改好，回滚反而让已改的 label 对不上。其他已结束的终端不改：只有 revive 读它们的 `crew.staff`。
 - **不换的**：`memory.log` 里历史记录的 `by` 保留旧名（历史日志记的是当时的身份；undo 只核对当前操作者和目标员工，不看 `by`，所以改名后照常能撤销）；`cache/claude-plugin/<old>/`、`cache/pi-extension/<old>.js`（每次上岗重建，同 §4.24）；已结束终端的实例名 `<old>-<slug>`（实例名只是名字）；人写的文字。
@@ -1551,17 +1549,17 @@ POST /api/staff/<old>/rename  {name: "<new>"}
   - Commander 没有额外规则：`role` 原样保留，改名不改变「至少一个 commander」。**直接 `pi --commander` 的会话不打 label**（扩展不调 hc），挡不住改名；改名后预渲染的 `index.json` 已换成新名，在那个会话里 `/reload` 才注入新名的提示。
   - 员工会话里拒绝（`session::check_write`）；MCP 没有改名工具。
 - **锁与顺序**：
-  1. 持 `<CREW_HOME>/cache/staff-set.lock`（`FileLock`；取代 §4.24 的 `delete.lock`）。删除、改名、招聘（`manage::hire` / `hire_from` / `hire_checked`，含网页招聘的 `reviews_to` 校验）都持它，所以「新名是否已占用」「`reviews_to` 指向的员工是否存在」在三者之间不会竞争。**旧的 `cache/delete.lock`**：新版本不读不删，残留无害（锁文件本身没有内容，`cache/` 可随时删）；只有新旧两个版本的 crew 同时删除员工时两者互不排斥，升级时先停掉旧的 `crew serve`。
+  1. 持 `<CREW_HOME>/cache/staff-set.lock`（`FileLock`；取代 §4.24 的 `delete.lock`）。删除、改名、招聘（`manage::hire` / `hire_from` / `hire_checked`）都持它，所以「新名是否已占用」在三者之间不会竞争。**旧的 `cache/delete.lock`**：新版本不读不删，残留无害（锁文件本身没有内容，`cache/` 可随时删）；只有新旧两个版本的 crew 同时删除员工时两者互不排斥，升级时先停掉旧的 `crew serve`。
   1a. 查在岗实例与要改 label 的旧终端（hc，每次最多 5 秒）：放在员工锁之外，持锁调 hc 会让在岗员工的记忆写入等锁超时；`crew run` 本来不持员工锁，持锁查在岗也挡不住并发上岗（与 §4.24 删除相同的残余窗口）。
-  2. 再按目录名排序持**全部**员工的 `StaffLock`：改档案（只持一把员工锁）给别人设 `reviews_to = "<old>"` 时，要么在改名读档案之前写完（被第 4 步改到），要么在之后检查、发现 `<old>` 已不存在而被拒。只有持全局锁的操作会持多把员工锁，不会死锁。
+  2. 再持这个员工自己的 `StaffLock`（2026-12-03 起别人的档案里不再有指向它的字段，不用再持全部员工锁）。
   3. 读出全部要写的文件的原内容，算出新内容，新内容过凭据扫描。
   4. 写：先在原目录里写它自己的 `profile.toml`、`PROFILE.md`，再写其他员工的 `profile.toml`，最后把目录整体改名（`fsutil::rename`）——**目录改名是提交点**。改名前任一步失败：按相反顺序把已写的文件写回原内容，返回原错误；写回也失败时 message 说明「改名未完成且未能完全还原」、hint 列出没还原的文件并让跑 `crew lint`。Windows 不能改名含已打开文件的目录，改名前先放它自己的员工锁（同 §4.24 第 7 条）；改名失败后再取回它的锁才写回。
   5. 放锁后做「跟着换的」第 5、6 步。
-  6. **中断后的恢复**：进程在写完文件、目录改名之前被杀（SIGKILL、断电）时来不及写回，留下「`staff/<old>/profile.toml` 里已是 `name = "<new>"`、别人的 `reviews_to` 已指向 `<new>`」。**原样重跑同一条 `crew rename <old> <new>` 就补完**：自己的 `name` 已是新值、别人的 `reviews_to` 不再指向旧名，都不用再改，接着改目录名、改 label、刷新提示。`crew lint` 对 name 与目录名不符的 hint 就是这条命令（`crew rename <目录名> <name>`），不再让人手工改目录名（那样会漏掉 label 和预渲染提示）。
+  6. **中断后的恢复**：进程在写完文件、目录改名之前被杀（SIGKILL、断电）时来不及写回，留下「`staff/<old>/profile.toml` 里已是 `name = "<new>"`」。**原样重跑同一条 `crew rename <old> <new>` 就补完**：自己的 `name` 已是新值，不用再改，接着改目录名、改 label、刷新提示。`crew lint` 对 name 与目录名不符的 hint 就是这条命令（`crew rename <目录名> <name>`），不再让人手工改目录名（那样会漏掉 label 和预渲染提示）。
 - 目标目录竞争：Linux 的 `rename` 能把目录换到一个**空**的同名目录上；第 1 步的全局锁让 crew 自己的招聘不会在中间建出 `staff/<new>/`，crew 以外的进程不管。
 - 网页：员工页右上「重命名…」（在「删除…」旁），弹层 `web/src/pages/RenameDialog.tsx` 填新名，接口封装 `api.staff.rename(name, newName)`（`web/src/api/endpoints.ts`）。成功后关掉旧名的员工标签页、打开新名的；有 `warnings` 时用提示条显示。提交前先过这个员工的未保存检查（同删除）：改名后旧名的编辑缓冲区没处可存。
 
-验收：`tests/cli_rename.rs` 的 `rename_moves_the_dir_and_rewrites_the_name`、`rename_updates_reviews_to_in_other_profiles`、`rename_rewrites_the_profile_md_heading`、`rename_keeps_the_commander_role_and_moves_its_prompt`、`rename_relabels_revivable_terminals`、`rename_json_shape`、`rename_refuses_with_live_instance`、`rename_refuses_an_existing_name`、`rename_refuses_a_bad_new_name`、`rename_refuses_the_same_name`、`rename_refuses_a_missing_staff`、`rename_refuses_inside_a_staff_session`、`rename_rolls_back_when_a_referrer_cannot_be_written`、`rename_refuses_a_symlinked_staff_dir`（后两个只在 unix）；`tests/serve_write.rs` 的 `rename_via_api_moves_the_staff`、`rename_via_api_refuses_an_existing_name`，`tests/cli_rename.rs` 另有 `rename_warns_when_relabeling_fails`、`rename_refuses_when_hc_fails`；`src/manage/tests.rs` 的 `rename_refuses_a_name_that_differs_only_in_case`、`rename_retitles_only_the_template_heading`；复审修复补的 `tests/cli_rename.rs` 的 `rename_changes_only_the_name_lines_and_keeps_comments_and_tilde`、`rename_refuses_a_profile_it_cannot_change_by_one_line`、`rename_ignores_a_stale_foreground_claim`、`rename_finishes_after_an_interrupted_run`、`rename_rolls_back_when_the_directory_cannot_be_renamed`（最后一个只在 unix），`src/manage/tests.rs` 的 `hire_waits_for_the_staff_set_lock`、`set_top_level_string_changes_one_line_only`；前端 `web/src/panes/lifecycle.test.ts::closing a staff page, deleting or renaming a staff member asks only about that member's unsaved changes`（`make web-test`）。
+验收：`tests/cli_rename.rs` 的 `rename_moves_the_dir_and_rewrites_the_name`、`rename_rewrites_the_profile_md_heading`、`rename_keeps_the_commander_role_and_moves_its_prompt`、`rename_relabels_revivable_terminals`、`rename_json_shape`、`rename_refuses_with_live_instance`、`rename_refuses_an_existing_name`、`rename_refuses_a_bad_new_name`、`rename_refuses_the_same_name`、`rename_refuses_a_missing_staff`、`rename_refuses_inside_a_staff_session`、`rename_refuses_a_symlinked_staff_dir`（后两个只在 unix）；`tests/serve_write.rs` 的 `rename_via_api_moves_the_staff`、`rename_via_api_refuses_an_existing_name`，`tests/cli_rename.rs` 另有 `rename_warns_when_relabeling_fails`、`rename_refuses_when_hc_fails`；`src/manage/tests.rs` 的 `rename_refuses_a_name_that_differs_only_in_case`、`rename_retitles_only_the_template_heading`；复审修复补的 `tests/cli_rename.rs` 的 `rename_changes_only_the_name_lines_and_keeps_comments_and_tilde`、`rename_refuses_a_profile_it_cannot_change_by_one_line`、`rename_ignores_a_stale_foreground_claim`、`rename_finishes_after_an_interrupted_run`、`rename_rolls_back_when_the_directory_cannot_be_renamed`（最后一个只在 unix），`src/manage/tests.rs` 的 `hire_waits_for_the_staff_set_lock`、`set_top_level_string_changes_one_line_only`；前端 `web/src/panes/lifecycle.test.ts::closing a staff page, deleting or renaming a staff member asks only about that member's unsaved changes`（`make web-test`）。
 
 ### 4.29 BF：去浏览器味（整页滚动 / 缩放 / 刷新 / 后退 / 拖放）
 

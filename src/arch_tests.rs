@@ -153,11 +153,6 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
     ("src/launch/prompt.rs", "- agent：*", "「关于你」段的字段行"),
     (
         "src/launch/prompt.rs",
-        "- 评审线：*",
-        "「关于你」段的字段行（Commander 没有）",
-    ),
-    (
-        "src/launch/prompt.rs",
         "- 上岗时自动加载的 skills：*",
         "「关于你」段的字段行",
     ),

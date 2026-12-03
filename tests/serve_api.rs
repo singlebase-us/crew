@@ -234,7 +234,7 @@ fn memory_matches_cli_json() {
 #[test]
 fn lint_matches_cli_json() {
     let sb = sandbox();
-    // 一个 lint 问题：评审线指向不存在的员工。
+    // 一个 lint 问题：残留的 reviews_to（DESIGN 第 32 条删掉了这个字段）。
     sb.add_staff(
         "dangling",
         "name = \"dangling\"\ntitle = \"悬空评审\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"nobody\"\n",

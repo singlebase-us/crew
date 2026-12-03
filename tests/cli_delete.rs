@@ -131,19 +131,6 @@ fn delete_refuses_a_bad_name() {
         .assert_refused_with_hint();
 }
 
-#[test]
-fn delete_refuses_a_reviews_to_target() {
-    let sb = sandbox();
-    sb.add_staff(
-        "lead",
-        "name = \"lead\"\ntitle = \"lead\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"dev\"\n",
-    );
-    let out = sb.run(&["delete", "dev", "--confirm", "dev"]);
-    out.assert_refused_with_hint();
-    assert!(out.stderr.contains("lead"), "{}", out.stderr);
-    assert!(exists(&sb, "dev"));
-}
-
 /// 旧的 `archive/` 目录 crew 不读、不删，`crew lint` 不报（DESIGN 第 26 条）。
 #[test]
 fn delete_ignores_old_archive_dir() {
