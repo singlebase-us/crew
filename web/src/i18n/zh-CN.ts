@@ -335,6 +335,14 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "WSL: {distro}": "WSL：{distro}",
   "Switching stops crew serve here and opens the location picker; staff data stays in each system.": "切换会停掉这里的 crew serve 并打开选择页；员工数据留在各自的系统里。",
   "Switch location…": "切换运行位置…",
+
+  // 启动与重连（shell/Skeleton.tsx、shell/Boot.tsx，PLAN §4.12「启动」）
+  "Connecting to crew serve…": "正在连接 crew serve…",
+  "Connecting to crew serve ({where})…": "正在连接 crew serve（{where}）…",
+  "Could not connect to crew serve": "连不上 crew serve",
+  "Could not connect to crew serve ({where})": "连不上 crew serve（{where}）",
+  "Retry": "重试",
+  "crew serve stopped; reconnecting…": "crew serve 停了，正在重新连接…",
   "tool {tool}: {exposure}": "工具 {tool}：{exposure}",
   "env: {keys}": "env：{keys}",
   "headers: {keys}": "headers：{keys}",

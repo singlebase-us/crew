@@ -9,11 +9,11 @@
 - `desk-install` `setup.exe /S /D=<目录>`：exit 0；目录里有 `crew-desktop.exe`、`crew.exe`、`WebView2Loader.dll`、`uninstall.exe`；开始菜单 `crew.lnk`；HKCU 卸载项 `dev.herdrcrew.desktop`。
 - `desk-chooser` 全新配置打开：只有运行位置与「启动」，「高级」折叠。
 - `desk-native` 本机模式不填路径点「启动」→ 员工页；stderr `使用 …\crew.exe（Bundled）`。
-- `desk-reopen` 有保存的选择时再次打开直接进员工页：整个过程只出现员工窗口（WSL 标题 `crew (WSL: <发行版>)`），选择页窗口不出现；启动超过约 1 秒时才出现只有「正在启动…」的窗口；启动失败时出现带错误的选择页。
+- `desk-reopen` 有保存的选择时再次打开：立刻只出现员工窗口（WSL 标题 `crew (WSL: <发行版>)`），首帧是主界面骨架屏（`#boot[data-phase=connecting]`，`#boot-status` 写正在连接哪里），连上后换成真界面；选择页窗口不出现。启动失败时同一窗口显示失败屏（`#boot[data-phase=failed]`、`#boot-error`、`#boot-retry`、`#boot-switch`），不出现选择页。
 - `desk-wsl-detect` WSL 模式不填路径 → 探测到 crew-rs 进员工页（stderr `（Detected）`，再开为 `（Cached）`）。
 - `desk-wsl-missing` 发行版里没有可用 crew-rs → 「在 <发行版> 里没有找到 crew-rs」+ 安装提示 + 被排除的候选及原因，「高级」自动展开；缓存失效时清空 `found` 并重新探测。
 - `desk-no-orphan` 正常关窗与 `taskkill /F` 强杀外壳后，`crew.exe` / `wsl.exe` / Linux 侧 `crew serve` 都在 1 秒内消失（依赖 `serve.md` 的 `--exit-on-stdin-close`）。
-- `desk-serve-died` `crew serve` 自己退出时外壳回到选择页，显示退出码与 stderr。
+- `desk-serve-died` 本机模式 `crew serve` 自己退出时员工窗口换成失败屏（`#boot-error` 有退出码，`#boot-stderr` 有 stderr）；点 `#boot-retry` 回到骨架屏再连上。
 - `desk-busy` app 运行中再运行安装包 → exit 2，安装目录不变；运行中运行卸载程序 → 什么都不删。
 - `desk-uninstall` 关掉 app 后 `uninstall.exe /S` → 安装目录、`crew.lnk`、卸载项都删除；外壳配置与 `~/.crew` 保留。
 - `desk-wsl-keepawake` WSL 模式启动后 Linux 侧 `ps -eo pid=,args= | grep '[c]rew-keep-awake'` 恰好一行；关掉窗口、托盘退出外壳后仍是那一行（记录 pid 不变）；`wsl.exe --list --running` 在 30 秒后仍列出该发行版；在设置页切到本机模式「启动」后该进程消失（`config.json` 的 `last` 变成本机，属正常）。

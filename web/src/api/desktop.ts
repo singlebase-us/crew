@@ -10,9 +10,9 @@ export interface DesktopInfo {
   location: RunLocation;
   /** `"custom"`：窗口没有系统边框，标题栏与按钮由页面画（§4.12「窗口控制」）。 */
   frame: string;
-  /** 当前 serve 的 `api` 号与构建（外壳已经核对过相等，这里只用于显示）。 */
-  api: number;
-  build: { version: string; commit: string };
+  /** 当前 serve 的 `api` 号与构建（外壳已经核对过相等，这里只用于显示）；serve 还没连上时为 `null`。 */
+  api: number | null;
+  build: { version: string; commit: string } | null;
   /** 旧版存在 `127.0.0.1` 下的 `crew-*` cookie 原文，迁移偏好用（`i18n/prefs.ts`）；读不到为 `null`。 */
   legacyCookie: string | null;
 }
@@ -23,17 +23,85 @@ export function parseDesktop(value: unknown): DesktopInfo | null {
   const v = value as Record<string, unknown>;
   const location = parseLocation(v.location);
   if (location === null || typeof v.frame !== "string") return null;
-  const build = typeof v.build === "object" && v.build !== null ? (v.build as Record<string, unknown>) : {};
+  const build = typeof v.build === "object" && v.build !== null ? (v.build as Record<string, unknown>) : null;
   return {
     location,
     frame: v.frame,
-    api: typeof v.api === "number" ? v.api : 0,
-    build: {
-      version: typeof build.version === "string" ? build.version : "",
-      commit: typeof build.commit === "string" ? build.commit : "",
-    },
+    api: typeof v.api === "number" ? v.api : null,
+    build:
+      build === null
+        ? null
+        : {
+            version: typeof build.version === "string" ? build.version : "",
+            commit: typeof build.commit === "string" ? build.commit : "",
+          },
     legacyCookie: typeof v.legacyCookie === "string" ? v.legacyCookie : null,
   };
+}
+
+/** 外壳没连上 serve 时的说明（`launch::Problem`，英文，外壳写的）。 */
+export interface ShellProblem {
+  message: string;
+  hint: string;
+  stderr: string[];
+}
+
+/**
+ * 与 serve 的连接走到哪了（外壳 `get_backend`，`page::Backend`）：窗口先开、页面先画骨架，
+ * 连上了才画数据（PLAN §4.12「启动」）。`restart`：serve 中途退出、外壳正在重启它（W5）。
+ */
+export type BackendState =
+  | { phase: "connecting"; location: RunLocation | null; restart: boolean }
+  | { phase: "ready"; location: RunLocation | null }
+  | { phase: "failed"; location: RunLocation | null; problem: ShellProblem };
+
+/** 校验 `get_backend` 的回复；形状不对返回 `null`。 */
+export function parseBackend(value: unknown): BackendState | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const location = v.location === null || v.location === undefined ? null : parseLocation(v.location);
+  switch (v.phase) {
+    case "connecting":
+      return { phase: "connecting", location, restart: v.restart === true };
+    case "ready":
+      return { phase: "ready", location };
+    case "failed": {
+      const p = typeof v.problem === "object" && v.problem !== null ? (v.problem as Record<string, unknown>) : {};
+      if (typeof p.message !== "string") return null;
+      return {
+        phase: "failed",
+        location,
+        problem: {
+          message: p.message,
+          hint: typeof p.hint === "string" ? p.hint : "",
+          stderr: Array.isArray(p.stderr) ? p.stderr.map(String) : [],
+        },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** 外壳现在的连接状态；不在外壳里（单测、浏览器）时当作已连上。回复不对时也当作连上，交给 `/api/*` 自己报错。 */
+export async function getBackend(): Promise<BackendState> {
+  if (!inShell()) return { phase: "ready", location: null };
+  try {
+    return parseBackend(await invoke("get_backend")) ?? { phase: "ready", location: null };
+  } catch (err: unknown) {
+    console.warn("crew: get_backend failed", err);
+    return { phase: "ready", location: null };
+  }
+}
+
+/** 失败页的「重试」：外壳按保存的运行位置重新启动 serve，窗口不变。 */
+export function retryStart(): Promise<void> {
+  return invoke("retry_start").then(() => undefined);
+}
+
+/** 外壳说连接状态变了（`backend-state`，不带内容：收到后再问 `getBackend`）。 */
+export function onBackendState(handler: () => void): () => void {
+  return listen("backend-state", handler);
 }
 
 function parseLocation(value: unknown): RunLocation | null {

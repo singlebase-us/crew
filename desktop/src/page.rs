@@ -11,13 +11,15 @@
 //! - anything else (`file:`, `javascript:`, custom schemes) is dropped.
 //!
 //! [`Desktop`] is what `get_desktop` returns; it replaces the old
-//! `window.__CREW_DESKTOP__` initialization script.
+//! `window.__CREW_DESKTOP__` initialization script. [`Backend`] is what
+//! `get_backend` returns: the crew window opens before crew serve is up and
+//! shows a skeleton of the main screen until it is (PLAN §4.12「启动」).
 
 use serde::Serialize;
 use tauri::Url;
 
 use crate::backend::Build;
-use crate::launch::Location;
+use crate::launch::{Location, Problem};
 
 /// The crew page inside the app's `frontendDist` (the chooser is `index.html`).
 pub const APP_PAGE: &str = "app.html";
@@ -34,9 +36,60 @@ pub struct Desktop {
     /// The crew window has no system frame, so the page draws the title bar
     /// and its buttons (PLAN §4.12「窗口控制」).
     pub frame: &'static str,
-    pub api: u32,
-    pub build: Build,
+    /// From the running serve's hello; `None` while it is starting or gone.
+    pub api: Option<u32>,
+    pub build: Option<Build>,
     pub legacy_cookie: Option<String>,
+}
+
+/// Where the crew window's connection to crew serve stands (`get_backend`,
+/// and the `backend-state` event that says it changed).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub enum Backend {
+    /// A start, or a restart after serve exited (W5), is under way; the page
+    /// shows its skeleton (or keeps its data with a reconnecting note).
+    Connecting {
+        location: Option<Location>,
+        restart: bool,
+    },
+    /// Serve passed the hello check; `/api/*` reaches it.
+    Ready { location: Option<Location> },
+    /// No serve and none coming: the page shows the problem with retry and
+    /// switch-location buttons instead of returning to the chooser.
+    Failed {
+        location: Option<Location>,
+        problem: Problem,
+    },
+}
+
+/// The shell's state as [`Backend`]. `starting` is a start in flight,
+/// `restart` says a dead WSL serve is being brought back (W5).
+pub fn backend_view(
+    running: bool,
+    starting: bool,
+    restart: bool,
+    error: Option<&Problem>,
+    location: Option<Location>,
+) -> Backend {
+    if running {
+        Backend::Ready { location }
+    } else if starting || restart {
+        Backend::Connecting {
+            location,
+            restart: restart && !starting,
+        }
+    } else {
+        Backend::Failed {
+            location,
+            problem: error.cloned().unwrap_or_else(|| {
+                Problem::new(
+                    "crew serve is not running",
+                    "press Retry, or switch the run location",
+                )
+            }),
+        }
+    }
 }
 
 /// The old page's preferences: only cookies named `crew-…`, as
@@ -198,11 +251,11 @@ mod tests {
                 distro: "Ubuntu".into(),
             },
             frame: "custom",
-            api: 2,
-            build: Build {
+            api: Some(2),
+            build: Some(Build {
                 version: "0.0.1".into(),
                 commit: "abc".into(),
-            },
+            }),
             legacy_cookie: None,
         };
         assert_eq!(
@@ -214,6 +267,70 @@ mod tests {
                 "build": { "version": "0.0.1", "commit": "abc" },
                 "legacyCookie": null,
             })
+        );
+    }
+
+    #[test]
+    fn backend_view_is_ready_connecting_or_failed() {
+        let ubuntu = || {
+            Some(Location::Wsl {
+                distro: "Ubuntu".into(),
+            })
+        };
+        assert_eq!(
+            backend_view(true, false, true, None, ubuntu()),
+            Backend::Ready { location: ubuntu() }
+        );
+        assert_eq!(
+            backend_view(false, true, false, None, ubuntu()),
+            Backend::Connecting {
+                location: ubuntu(),
+                restart: false
+            }
+        );
+        // A W5 restart keeps the page's data; a fresh start (Retry) does not.
+        assert_eq!(
+            backend_view(false, false, true, None, ubuntu()),
+            Backend::Connecting {
+                location: ubuntu(),
+                restart: true
+            }
+        );
+        assert_eq!(
+            backend_view(false, true, true, None, ubuntu()),
+            Backend::Connecting {
+                location: ubuntu(),
+                restart: false
+            }
+        );
+        let p = Problem::new("crew serve exited (exit code 1)", "read the stderr");
+        assert_eq!(
+            backend_view(false, false, false, Some(&p), ubuntu()),
+            Backend::Failed {
+                location: ubuntu(),
+                problem: p.clone()
+            }
+        );
+        let Backend::Failed { problem, .. } = backend_view(false, false, false, None, None) else {
+            panic!("no serve and no start is a failure");
+        };
+        assert!(problem.hint.contains("Retry"));
+        assert_eq!(
+            serde_json::to_value(backend_view(false, false, false, Some(&p), None)).unwrap(),
+            serde_json::json!({
+                "phase": "failed",
+                "location": null,
+                "problem": {
+                    "message": "crew serve exited (exit code 1)",
+                    "hint": "read the stderr",
+                    "stderr": [],
+                    "open_advanced": false,
+                },
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(backend_view(false, false, true, None, None)).unwrap(),
+            serde_json::json!({ "phase": "connecting", "location": null, "restart": true })
         );
     }
 }

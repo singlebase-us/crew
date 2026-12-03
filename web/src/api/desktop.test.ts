@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { desktop, loadDesktop, parseDesktop } from "./desktop.ts";
+import { desktop, getBackend, loadDesktop, parseBackend, parseDesktop } from "./desktop.ts";
 
 const build = { version: "0.0.1", commit: "abc1234" };
 
@@ -38,4 +38,32 @@ test("parseDesktop treats a missing or malformed reply as no shell", () => {
 test("outside the app (no Tauri global) there is no desktop data", async () => {
   assert.equal(await loadDesktop(), null);
   assert.equal(desktop(), null);
+});
+
+test("parseDesktop leaves api and build empty while serve is not connected yet", () => {
+  assert.deepEqual(parseDesktop({ location: { kind: "wsl", distro: "Ubuntu" }, frame: "custom", api: null, build: null, legacyCookie: null }), {
+    location: { kind: "wsl", distro: "Ubuntu" },
+    frame: "custom",
+    api: null,
+    build: null,
+    legacyCookie: null,
+  });
+});
+
+test("parseBackend reads the three phases and refuses other shapes", () => {
+  const ubuntu = { kind: "wsl", distro: "Ubuntu" } as const;
+  assert.deepEqual(parseBackend({ phase: "connecting", location: ubuntu, restart: false }), { phase: "connecting", location: ubuntu, restart: false });
+  assert.deepEqual(parseBackend({ phase: "connecting", location: null, restart: true }), { phase: "connecting", location: null, restart: true });
+  assert.deepEqual(parseBackend({ phase: "ready", location: { kind: "native" } }), { phase: "ready", location: { kind: "native" } });
+  assert.deepEqual(
+    parseBackend({ phase: "failed", location: ubuntu, problem: { message: "m", hint: "h", stderr: ["a", 1], open_advanced: true } }),
+    { phase: "failed", location: ubuntu, problem: { message: "m", hint: "h", stderr: ["a", "1"] } },
+  );
+  for (const bad of [null, "ready", {}, { phase: "done" }, { phase: "failed", problem: {} }, { phase: "failed" }]) {
+    assert.equal(parseBackend(bad), null, JSON.stringify(bad));
+  }
+});
+
+test("outside the app the backend counts as ready", async () => {
+  assert.deepEqual(await getBackend(), { phase: "ready", location: null });
 });

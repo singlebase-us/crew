@@ -77,15 +77,9 @@ export function Topbar(props: TopbarProps) {
   const t = useT();
   const shell = desktop();
   const tauri = tauriWindowGlobal();
-  // 两个全局在页面生命周期内不变；记住同一个窗口对象，`useMaximized` 的监听才不会每次渲染重挂。
   const win = useMemo(() => windowButtons(shell, tauri), [shell, tauri]);
-  const maximized = useMaximized(win);
-  const labels = buttonLabels(t, maximized);
   return (
-    <header
-      className={win === null ? undefined : "custom-frame"}
-      data-tauri-drag-region={dragRegion(shell, tauri)}
-    >
+    <header className={win === null ? undefined : "custom-frame"} data-tauri-drag-region={dragRegion(shell, tauri)}>
       {props.asideOpen ? null : (
         <div className="tb-left">
           <button
@@ -108,40 +102,53 @@ export function Topbar(props: TopbarProps) {
           {t("＋ Hire")}
         </button>
       </div>
-      {win === null ? null : (
-        <div className="win-buttons" role="group" aria-label={t("Window controls")}>
-          <button
-            className="win-button"
-            type="button"
-            data-command="minimize"
-            title={labels.minimize}
-            aria-label={labels.minimize}
-            onClick={() => void press(() => win.minimize())}
-          >
-            <WinIcon shape="minimize" />
-          </button>
-          <button
-            className="win-button"
-            type="button"
-            data-command="maximize"
-            title={labels.maximize}
-            aria-label={labels.maximize}
-            onClick={() => void press(() => win.toggleMaximize())}
-          >
-            <WinIcon shape={maximized ? "restore" : "maximize"} />
-          </button>
-          <button
-            className="win-button"
-            type="button"
-            data-command="close"
-            title={labels.close}
-            aria-label={labels.close}
-            onClick={() => void press(() => win.close())}
-          >
-            <WinIcon shape="close" />
-          </button>
-        </div>
-      )}
+      <WindowButtons />
     </header>
+  );
+}
+
+/** 右端的三个窗口按钮；不在桌面 app 里时什么都不画。骨架屏同用：连 serve 的时候窗口也要能关、能拖。 */
+export function WindowButtons() {
+  const t = useT();
+  const shell = desktop();
+  const tauri = tauriWindowGlobal();
+  // 两个全局在页面生命周期内不变；记住同一个窗口对象，`useMaximized` 的监听才不会每次渲染重挂。
+  const win = useMemo(() => windowButtons(shell, tauri), [shell, tauri]);
+  const maximized = useMaximized(win);
+  const labels = buttonLabels(t, maximized);
+  if (win === null) return null;
+  return (
+    <div className="win-buttons" role="group" aria-label={t("Window controls")}>
+      <button
+        className="win-button"
+        type="button"
+        data-command="minimize"
+        title={labels.minimize}
+        aria-label={labels.minimize}
+        onClick={() => void press(() => win.minimize())}
+      >
+        <WinIcon shape="minimize" />
+      </button>
+      <button
+        className="win-button"
+        type="button"
+        data-command="maximize"
+        title={labels.maximize}
+        aria-label={labels.maximize}
+        onClick={() => void press(() => win.toggleMaximize())}
+      >
+        <WinIcon shape={maximized ? "restore" : "maximize"} />
+      </button>
+      <button
+        className="win-button"
+        type="button"
+        data-command="close"
+        title={labels.close}
+        aria-label={labels.close}
+        onClick={() => void press(() => win.close())}
+      >
+        <WinIcon shape="close" />
+      </button>
+    </div>
   );
 }

@@ -626,3 +626,24 @@ button.twisty:hover { color: var(--fg); }
 .font-list li.active { background: var(--panel2); }
 .font-list li[aria-selected="true"] { color: var(--accent, var(--fg)); font-weight: 600; }
 
+
+/* 启动 / 连不上时的骨架屏（shell/Skeleton.tsx，PLAN §4.12「启动」）：和真界面同一套布局 class，这里只补占位块。
+   占位块晚 150 ms 才淡入：serve 已在跑时百毫秒内就换成真界面，只看得到面板底色，不闪一下灰块。 */
+.skel-bar { display: block; height: 10px; width: var(--skel-w, 100%); border-radius: 3px; background: var(--panel2); opacity: 0; animation: skel-in 200ms ease-out 150ms forwards, skel-pulse 1.6s ease-in-out 350ms infinite; }
+@keyframes skel-in { to { opacity: 1; } }
+@keyframes skel-pulse { 50% { background: var(--line); } }
+@media (prefers-reduced-motion: reduce) { .skel-bar { animation: skel-in 0s 150ms forwards; } }
+.skel-list { padding: 10px 12px; display: flex; flex-direction: column; gap: 14px; }
+.skel-row { display: flex; align-items: center; gap: 8px; }
+.skel-row .skel-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.skel-search { height: 30px; border-radius: var(--radius); }
+.skel-icon { width: var(--icon); height: var(--icon); border-radius: var(--radius); }
+.skel-tabs { flex: 1 1 auto; align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.skel-tab { width: 120px; height: 14px; }
+.boot-main { display: flex; }
+.boot-panel { margin: auto; width: min(640px, 100% - 48px); padding: 24px 0; }
+.boot-panel > p#boot-status { text-align: center; }
+.boot-failed h2 { font-size: 16px; margin: 0 0 12px; }
+.boot-failed pre { max-height: 240px; overflow: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+.boot-actions { display: flex; gap: 8px; margin-top: 12px; }
+.boot-banner { flex: none; }
