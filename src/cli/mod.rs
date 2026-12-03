@@ -28,7 +28,7 @@ fn print_json<T: serde::Serialize>(value: &T) -> crew::Result<()> {
     Ok(())
 }
 
-/// crew: self-hosted agent staff manager, the team layer of herdr.
+/// crew: coding-agent team orchestrator (staff, dispatch, report trees, memory) on herdr terminals
 #[derive(Parser)]
 #[command(name = "crew", version)]
 pub struct Cli {

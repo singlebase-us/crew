@@ -3,7 +3,7 @@ name = "crew-desktop"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.90"
-description = "Desktop shell for crew: picks where to run `crew serve` and opens it in a WebView."
+description = "The crew app, an agentic IDE: picks where crew runs, starts `crew serve --stdio` and carries the workspace page's requests and terminals to it."
 license = "MIT"
 publish = false
 

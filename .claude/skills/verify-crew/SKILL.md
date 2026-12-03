@@ -1,12 +1,12 @@
 ---
 name: verify-crew
-description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.15.1
+description: 验证 crew-rs（命令 crew）——coding agent 团队编排器，主界面是 CLI，另有 crew app（Agentic IDE，desktop/ 的 Tauri 外壳 + web/ 页面，经 crew serve --stdio 与后台说话）。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
+version: 1.16.0
 ---
 
 # 验证 crew-rs
 
-crew 是 Agent 员工管理工具（herdr 的团队层）：员工档案在 `~/.crew/staff/<name>/`，CLI 做招聘、记忆、lint，`crew serve` 起一个 127.0.0.1 的本地网页做同一批事，`desktop/` 是 Tauri 外壳。这份 skill 教你**真的把 crew 跑起来、像用户那样操作一个功能、留下别人能复核的证据**，而不是读代码猜行为。
+crew 是 coding agent 团队编排器（终端交给 herdr 的 `hc` 跑）：员工档案在 `~/.crew/staff/<name>/`，CLI 做招聘、派活、汇报树、验收、记忆、lint；crew app 是它的 Agentic IDE（`desktop/` 的 Tauri 外壳 + `web/` 页面，经 `crew serve --stdio` 和后台说话，HTTP 的 `crew serve` 只给测试替身和调试用）。这份 skill 教你**真的把 crew 跑起来、像用户那样操作一个功能、留下别人能复核的证据**，而不是读代码猜行为。
 
 两条主线：
 

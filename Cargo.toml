@@ -3,7 +3,7 @@ name = "crew-rs"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.89"
-description = "Self-hosted, lightweight agent staff manager: the team layer of herdr."
+description = "Coding-agent team orchestrator: hire staff, dispatch tasks, report trees and memory for pi, claude and codex, on herdr terminals."
 license = "MIT"
 publish = false
 
