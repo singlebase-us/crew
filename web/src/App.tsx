@@ -682,8 +682,9 @@ export function App() {
   };
 
   // 右键：浏览器自己的菜单（返回 / 刷新 / 另存为）在应用界面上没有用，换成行自己的菜单
-  // （用户 2026-11-30）；输入框、编辑器、终端保留系统菜单，否则复制粘贴就没了。行自己的
-  // `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，所以这里只需要管空白处。
+  // （用户 2026-11-30）；输入框、编辑器保留系统菜单，否则复制粘贴就没了（终端有自己的菜单，
+  // 见 `term/TermPane.tsx`）。行自己的 `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，
+  // 所以这里只需要管空白处。
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
       if (wantsNativeMenu(event.target as Element | null)) return;

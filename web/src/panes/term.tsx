@@ -9,6 +9,8 @@
 // 的地址由 `App` 直接去掉这一格（X3），不会渲染到这里。
 
 import { useEffect, useRef } from "react";
+import { useT } from "../i18n/I18nProvider";
+import { useToast } from "../shell/Toast";
 import { termSessions } from "../term/session/TermSessions";
 import { TermPane } from "../term/TermPane";
 import { contentKey } from "../workspace/model/sheets";
@@ -16,6 +18,8 @@ import type { PaneEnv, PaneKind } from "../workspace/registry";
 import { usePaneDeps } from "./deps";
 
 function TermContent({ address, env }: { address: string; env: PaneEnv }) {
+  const t = useT();
+  const notify = useToast();
   const { term } = usePaneDeps();
   const title = term.titleOf(address);
   const titleKey = JSON.stringify(title);
@@ -49,6 +53,12 @@ function TermContent({ address, env }: { address: string; env: PaneEnv }) {
       focused={env.focused}
       visible={env.visible}
       slot={env.paneId}
+      onClipboardError={(action) =>
+        notify({
+          text: action === "copy" ? t("Could not copy to the clipboard") : t("Could not read the clipboard"),
+          error: true,
+        })
+      }
     />
   );
 }

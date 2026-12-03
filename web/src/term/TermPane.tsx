@@ -12,11 +12,14 @@
 // `panes/term.tsx` 的 `dispose`）。这里卸载只 `unmount`——面板移动、标签页停放也会卸载再挂载。
 
 import type { ITerminalOptions } from "@xterm/xterm";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
+import { ContextMenu, type MenuRequest } from "../widgets/ContextMenu";
 import { FailureText } from "../widgets/Failure";
+import { copyText, pasteText, systemClipboard } from "./clipboard";
 import { linkModifierLabel } from "./links";
+import { termMenuItems } from "./menu";
 import { INITIAL_STATE, type Notice, type SessionState } from "./session/sessionState";
 import { type TermHandle, termSessions } from "./session/TermSessions";
 import { effectiveFontSize, type TermSettings, xtermCursorStyle } from "./settings";
@@ -54,9 +57,14 @@ export interface TermPaneProps {
   visible: boolean;
   /** 所在格子（面板 id）：同一格子换终端时，新会话接手这个格子的 xterm。 */
   slot: string;
+  /**
+   * 剪贴板读 / 写被拒时（桌面外壳可能没放开，见 `./clipboard.ts`）：`panes/term.tsx` 接到 toast 上；
+   * `term/` 不能 import `shell/`，所以提示由外面给。
+   */
+  onClipboardError?(action: "copy" | "paste"): void;
 }
 
-export function TermPane({ address, label, uiTheme, focused, visible, slot }: TermPaneProps) {
+export function TermPane({ address, label, uiTheme, focused, visible, slot, onClipboardError }: TermPaneProps) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<TermHandle | null>(null);
@@ -106,8 +114,61 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
 
   // 点一下这个格子（包括已经聚焦着的）= 想用它：断开等退避时立刻重连一次（`TermHandle.focus` → nudge，
   // V2 评审 P3）。没聚焦的格子由工作区换焦点时同样会调 `focus`；先到的那次已经把排着的重连取消了，后一次什么都不做。
+  // 右键：app 自己的菜单（用户 2026-12-03）。xterm 自己的 `contextmenu` 处理器挂在 `.xterm` 上，先跑
+  // （它把光标下的词选上、把文字塞进 textarea），所以这里读到的是这一下之后的状态；这里 `preventDefault`
+  // 挡掉浏览器原生菜单（默认动作在事件走完之后才发生，React 的监听挂在根节点上仍来得及）。
+  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  const openMenu = (x: number, y: number) => {
+    const handle = handleRef.current;
+    if (handle === null) return;
+    const clipboard = systemClipboard();
+    setMenu({
+      x,
+      y,
+      label: t("Terminal actions"),
+      items: termMenuItems(
+        { hasSelection: handle.hasSelection() },
+        {
+          copy: () => {
+            void copyText(handle.selection(), clipboard).then((ok) => {
+              if (!ok) onClipboardError?.("copy");
+            });
+          },
+          paste: () => {
+            void pasteText(clipboard, (text) => handle.paste(text)).then((ok) => {
+              if (!ok) onClipboardError?.("paste");
+            });
+          },
+          selectAll: () => handle.selectAll(),
+          clear: () => handle.clear(),
+        },
+      ),
+    });
+  };
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    // 菜单拿着焦点（打开时聚焦第一项）：关掉之后还给终端，接着敲。
+    handleRef.current?.focus();
+  }, []);
+
   return (
-    <div className="term-page" onPointerDown={() => handleRef.current?.focus()}>
+    <div
+      className="term-page"
+      onPointerDown={() => handleRef.current?.focus()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openMenu(event.clientX, event.clientY);
+      }}
+      // Shift+F10 / 菜单键：和左栏行、面板标题栏一样能用键盘开菜单。捕获阶段拦下，xterm 收不到这条键。
+      onKeyDownCapture={(event) => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        openMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      }}
+    >
       <div
         className="term-stage"
         data-theme-id={palette.id}
@@ -132,6 +193,7 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
           />
         )}
       </div>
+      {menu === null ? null : <ContextMenu menu={menu} onClose={closeMenu} />}
     </div>
   );
 }
