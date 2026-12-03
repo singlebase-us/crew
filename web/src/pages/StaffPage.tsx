@@ -8,7 +8,7 @@
 // 也不要求放弃未保存的修改。未保存检查只在切员工、删除员工、切页面时做
 // （`widgets/dirty` 的 confirmDiscard，弹应用内确认框）；关窗口不拦（用户 2026-11-30：不要浏览器原生框）。
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
 import { useAsync } from "../hooks";
@@ -53,6 +53,11 @@ export interface StaffPageProps {
   onRename: () => void;
   /** 这一页里的写操作成功之后，重取员工列表与 lint（这一页的详情自己重取）。 */
   onReload: () => void;
+  /**
+   * 这一页第一次画得出完整内容（详情和档案都载入了，或载入失败有了错误）时调一次：预览标签换员工时，
+   * 新的一页先藏着加载，到这时才换掉旧的（`panes/staff.tsx`），中间不出现「载入中」。
+   */
+  onReady?: (() => void) | undefined;
 }
 
 export function StaffPage(props: StaffPageProps) {
@@ -72,6 +77,14 @@ export function StaffPage(props: StaffPageProps) {
   }, [tabRequest?.seq]);
 
   const detail = loaded.data;
+  const [docReady, setDocReady] = useState(false);
+  const markDocReady = useCallback(() => setDocReady(true), []);
+  const ready = loaded.error !== null || (detail !== null && docReady);
+  const onReadyRef = useRef(props.onReady);
+  onReadyRef.current = props.onReady;
+  useEffect(() => {
+    if (ready) onReadyRef.current?.();
+  }, [ready]);
   if (detail === null) {
     if (loaded.error !== null) {
       return (
@@ -152,6 +165,7 @@ export function StaffPage(props: StaffPageProps) {
           limit={props.meta?.limits.profile_md_chars ?? null}
           onChanged={reload}
           active={props.visible && tab === "profile"}
+          onReady={markDocReady}
         />
       </div>
       {/* profile.toml 的表单同样常驻：切到记忆再切回来，填了一半的内容还在。 */}
