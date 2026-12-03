@@ -1,10 +1,11 @@
-//! MCP 工具：Q12 的最小集 + search/undo/log；全部只作用于当前身份。
+//! MCP 工具：Q12 的最小集 + search/undo/log + `crew_doing`（PLAN §4.33）；全部只作用于当前身份。
 //!
 //! 工具只做参数解析与格式化，实际读写调用 `memory` / `memlog` 的库函数。
 
 use super::Context;
 use crate::config;
 use crate::error::{Error, Result};
+use crate::launch::relation;
 use crate::manage;
 use crate::memory::log::{self as memlog, Log};
 use crate::memory::search as memsearch;
@@ -134,6 +135,18 @@ pub(crate) fn definitions() -> Value {
             }),
         ),
         tool(
+            "crew_doing",
+            "Set what you are doing now on your own hc terminal (label crew.doing, shown in the crew app's sidebar and to the Commander): a short phrase (<= 32 columns, a CJK character counts as 2), not a sentence; no paths, no details, e.g. \"fixing tab flash\". Update it when your phase changes; empty text removes it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "maxLength": 32, "description": "A short phrase of at most 32 columns (a CJK character counts as 2); longer text is refused, not cut. Whitespace and newlines collapse to single spaces." }
+                },
+                "required": ["text"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
             "crew_mem_log",
             "Show the memory change log (the last 20 records by default; n=0 shows all).",
             json!({
@@ -166,6 +179,7 @@ pub(crate) fn call(name: &str, args: Value, ctx: &Context) -> Result<String> {
         "crew_mem_retire" => mem_retire(ctx, parse_args(args)?),
         "crew_mem_undo" => mem_undo(ctx, parse_args(args)?),
         "crew_mem_log" => mem_log(ctx, parse_args(args)?),
+        "crew_doing" => doing(ctx, parse_args(args)?),
         _ => Err(Error::not_found(
             format!("unknown MCP tool {name:?}"),
             "run tools/list to see the supported tools",
@@ -212,6 +226,21 @@ fn profile(ctx: &Context, _args: ProfileArgs) -> Result<String> {
         profile.to_toml()?,
         profile_md.trim_end()
     ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DoingArgs {
+    text: String,
+}
+
+fn doing(ctx: &Context, args: DoingArgs) -> Result<String> {
+    let done = relation::doing_self(&ctx.home, &ctx.staff, &args.text)?;
+    Ok(if done.value.is_empty() {
+        format!("removed crew.doing from {}", done.instance)
+    } else {
+        format!("{}: crew.doing={}", done.instance, done.value)
+    })
 }
 
 #[derive(Debug, Deserialize)]

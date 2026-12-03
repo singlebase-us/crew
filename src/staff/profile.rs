@@ -105,8 +105,6 @@ pub struct Profile {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reviews_to: Option<String>,
     pub scope: Scope,
     /// 绝对路径模式；读取时把 `~` / `~/…` 展开成用户 home。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -120,6 +118,22 @@ pub struct Profile {
     pub args: Vec<String>,
 }
 
+/// `reviews_to` 已经删掉（DESIGN 第 32 条：汇报关系由 Commander 派活时定，不写死在档案里）。旧档案里还有
+/// 这一行时专门说明怎么改，不让它落成泛泛的「unknown field」。
+fn reject_reviews_to(text: &str) -> Result<()> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        // 语法错误交给下面的完整解析报（带行号）。
+        return Ok(());
+    };
+    if table.contains_key("reviews_to") {
+        return Err(Error::invalid(
+            "reviews_to is no longer a profile.toml field",
+            "delete the reviews_to line; the Commander sets who a staff member reports to when dispatching (crew dispatch --report-to <instance>)",
+        ));
+    }
+    Ok(())
+}
+
 impl Profile {
     /// 解析 profile.toml，`projects` 里的 `~` 按进程的用户 home 展开。
     pub fn parse(text: &str) -> Result<Self> {
@@ -128,6 +142,7 @@ impl Profile {
 
     /// 同 [`Profile::parse`]，显式给出用户 home（测试和纯函数用）。
     pub fn parse_with_home(text: &str, user_home: Option<&Path>) -> Result<Self> {
+        reject_reviews_to(text)?;
         let mut profile: Profile = toml::from_str(text).map_err(|e| {
             Error::toml_parse(
                 "profile.toml",
@@ -199,16 +214,6 @@ impl Profile {
             return Err(Error::invalid(
                 format!("name {:?} is not a valid staff name", self.name),
                 "staff names start with a lowercase letter, contain only lowercase letters, digits, - and _, are at most 16 characters, and match the staff directory name",
-            ));
-        }
-        if let Some(reviewer) = self
-            .reviews_to
-            .as_deref()
-            .filter(|r| !is_valid_staff_name(r))
-        {
-            return Err(Error::invalid(
-                format!("reviews_to {reviewer:?} is not a valid staff name"),
-                "set reviews_to to the reviewer's staff name (e.g. senior-be), or remove the line when no review is needed",
             ));
         }
         // 相对模式永远匹配不上绝对的 cwd，员工会悄悄变成哪里都不可用。
@@ -373,7 +378,6 @@ title = "前端工程师"
 agent = "pi"
 model = "magpie/group/ds-group"
 effort = "xhigh"
-reviews_to = "senior-be"
 scope = "project"
 {}skills = ["code-review", "/home/u/.agents/skills/commit"]
 args = ["--offline"]
@@ -391,7 +395,6 @@ args = ["--offline"]
             "agent =",
             "model =",
             "effort =",
-            "reviews_to =",
             "scope =",
             "projects =",
             "skills =",
@@ -440,18 +443,25 @@ args = ["--offline"]
     }
 
     #[test]
-    fn name_and_reviews_to_follow_staff_name_rules() {
+    fn name_follows_staff_name_rules_and_reviews_to_is_refused() {
         let base = "agent = \"pi\"\nscope = \"global\"\n";
         for bad in ["A", "a/b", "1a", ""] {
             let err = Profile::parse(&format!("name = {bad:?}\n{base}")).unwrap_err();
             assert_eq!(err.kind(), crate::ErrorKind::Invalid, "{bad}");
             assert!(!err.hint().is_empty());
         }
-        let err = Profile::parse(&format!("name = \"a\"\nreviews_to = \"Senior BE\"\n{base}"))
+        // DESIGN 第 32 条：汇报关系不写死在档案里，旧档案的 reviews_to 要删掉。
+        let err = Profile::parse(&format!("name = \"a\"\nreviews_to = \"senior-be\"\n{base}"))
             .unwrap_err();
-        assert!(err.message().contains("reviews_to"), "{}", err.message());
+        assert_eq!(err.kind(), crate::ErrorKind::Invalid);
+        assert_eq!(
+            err.message(),
+            "reviews_to is no longer a profile.toml field"
+        );
         assert!(
-            Profile::parse(&format!("name = \"a\"\nreviews_to = \"senior-be\"\n{base}")).is_ok()
+            err.hint().contains("crew dispatch --report-to"),
+            "{}",
+            err.hint()
         );
     }
 

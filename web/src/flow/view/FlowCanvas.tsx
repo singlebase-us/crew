@@ -44,6 +44,7 @@ import {
 } from "../model.ts";
 import { primary, secondary, spoken, suffix } from "../label.ts";
 import { rootName } from "../../naming.ts";
+import { doingLine } from "../../doing.ts";
 import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 
@@ -113,6 +114,9 @@ function hover(node: FlowNode, t: TFn): string {
   if (node.staff !== null && node.staff !== primary(node)) lines.push(t("staff: {staff}", { staff: node.staff }));
   if (node.name !== null && node.name !== primary(node)) lines.push(t("instance: {name}", { name: node.name }));
   if (node.model !== null) lines.push(t("model: {model}", { model: node.model }));
+  if (node.doing !== null) lines.push(t("doing: {doing}", { doing: node.doing }));
+  if (node.reportSource === "commander") lines.push(t("reports to the Commander: the labelled instance is gone"));
+  if (node.reportSource === "parent") lines.push(t("reports to its launcher: the labelled instance is gone"));
   lines.push(
     t("status: {glyph} {text}", { glyph: STATUS_GLYPH[node.status], text: t(STATUS_KEY[node.status]) }) +
       (node.rawStatus !== null && node.rawStatus !== node.status ? t(" (hc: {raw})", { raw: node.rawStatus }) : ""),
@@ -218,6 +222,8 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const title = gone ? t("terminal is gone") : secondary(node);
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
   const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
+  // 第二行优先写「在干什么」（crew.doing，PLAN §4.33）；title、模型在悬浮提示里。
+  const doing = gone ? null : doingLine(node.doing);
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
   const state = t(STATUS_KEY[node.status]);
   const label = clickable
@@ -257,12 +263,16 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         {node.kind === "root" ? <span className="kind">{t("root")}</span> : null}
       </div>
       <div className="l2">
-        <span className="sub">
-          {title}
-          {title !== "" && model !== "" ? " · " : ""}
-          {model !== "" ? <span className="model">{model}</span> : null}
-          {fallback !== "" ? <span className="model">{fallback}</span> : null}
-        </span>
+        {doing !== null ? (
+          <span className="sub doing">{doing}</span>
+        ) : (
+          <span className="sub">
+            {title}
+            {title !== "" && model !== "" ? " · " : ""}
+            {model !== "" ? <span className="model">{model}</span> : null}
+            {fallback !== "" ? <span className="model">{fallback}</span> : null}
+          </span>
+        )}
         {chips(node, t).map((c) => (
           <span key={c.key} className={`chip ${c.tone}`} data-mark={c.key} title={c.title}>
             {c.text}
@@ -306,7 +316,7 @@ function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, sourcePo
     <BaseEdge
       path={path}
       className={data?.lit ? "edge tree lit" : "edge tree"}
-      data-kind="parent"
+      data-kind="report"
       data-from={source}
       data-to={target}
       interactionWidth={0}
@@ -448,7 +458,7 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
       targetHandle: "p-in",
       data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
       // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
-      ariaLabel: t(l.lit ? "{from} → {to} (parent-child, active path)" : "{from} → {to} (parent-child)", {
+      ariaLabel: t(l.lit ? "{to} reports to {from} (active path)" : "{to} reports to {from}", {
         from: labelOf(l.from),
         to: labelOf(l.to),
       }),

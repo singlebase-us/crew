@@ -1,8 +1,6 @@
 # 附录：crew 与其他工具的对照
 
-中文 | [English](en/comparison.md)
-
-crew 的定位是 herdr 的团队层，见 [README](../README.zh-CN.md)；本页只回答「别的工具能不能做到同一件事」。先列 herdr 生态内的工具，再列 herdr 之外的编排 / 记忆工具。
+crew 的定位是 coding agent 团队编排器（终端交给 herdr 的 `hc` 跑，crew app 是它的 Agentic IDE），见 [README](../README.zh-CN.md)；本页只回答「别的工具能不能做到同一件事」。先列 herdr 生态内的工具，再列 herdr 之外的编排 / 记忆工具。
 
 - **只按各产品的 README 判断，没有安装或实测任何一个产品。** 「README 没提」不等于没有。
 - 产品名在这里只用来标明出处，不评价好坏；和 crew 一起用的情况没有实测。
@@ -90,8 +88,9 @@ OpenRig、Paperclip、Orca、cmux、claude-mem、ai-memory、PowerContext、Team
 | 写入上限 | 标题 60 字（必填）、正文 800 字（没有标题的条目 300 字）、注入成本 6000 字、最多 80 条（`TITLE_MAX_CHARS` / `ENTRY_MAX_CHARS` / `UNTITLED_MAX_CHARS` / `INJECT_MAX_CHARS` / `MAX_ENTRIES`，`src/memory/mod.rs`） |
 | 凭据拒写 | 记忆、档案的写入都过 `secrets::check`（`src/memory/log.rs`、`src/staff/profile.rs`、`src/manage.rs`、`src/staff/hire.rs`） |
 | 改动日志与撤销 | `memory.log`（JSONL，追加写）记每次改动的前后条目；`crew mem <staff> log` / `undo`，undo 本身也能再撤销（`src/memory/log.rs`） |
-| 上岗一次注入 | `crew run` 现算系统提示：成员规程（Commander 没有，[DESIGN 第 22 条](DESIGN.md#决定)）、档案、本项目的记忆（`src/launch/prompt.rs`） |
+| 上岗一次注入 | `crew dispatch` / `crew run` 现算系统提示：成员规程（Commander 没有，[DESIGN 第 22 条](DESIGN.md#决定)）、档案、本项目的记忆（`src/launch/prompt.rs`） |
 | 支持的 agent | pi 是一等公民，claude、codex 尽力兼容，差异见 `crew agents`（[DESIGN 第 7 条](DESIGN.md#决定)） |
-| 没有常驻进程 | [DESIGN 第 1 条](DESIGN.md#决定)：`crew serve` 在前台运行，`crew mcp` 由 agent 按会话经 stdio 拉起 |
+| 没有常驻进程 | [DESIGN 第 1 条](DESIGN.md#决定)：`crew serve --stdio` 随 crew app 启动和退出，`crew mcp` 由 agent 按会话经 stdio 拉起 |
+| 汇报树与通信规则 | 派活时把汇报对象、对接人、「在干什么」记在 hc 终端标签上，规程写明任务向下、报告向上（[DESIGN 第 32 条](DESIGN.md#决定)，`src/hc/report.rs`） |
 | 不做沙箱 | [DESIGN 第 9 条](DESIGN.md#决定) |
 | 并行和进程交给 herdr | [DESIGN 第 3 条](DESIGN.md#决定) |

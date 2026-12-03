@@ -234,7 +234,7 @@ fn memory_matches_cli_json() {
 #[test]
 fn lint_matches_cli_json() {
     let sb = sandbox();
-    // 一个 lint 问题：评审线指向不存在的员工。
+    // 一个 lint 问题：残留的 reviews_to（DESIGN 第 32 条删掉了这个字段）。
     sb.add_staff(
         "dangling",
         "name = \"dangling\"\ntitle = \"悬空评审\"\nagent = \"pi\"\nscope = \"global\"\nreviews_to = \"nobody\"\n",
@@ -284,18 +284,29 @@ fn instances_come_from_fake_hc() {
     let serve = Serve::start(&sb);
 
     let api = serve.get_json("/api/instances");
-    let expected: Value = serde_json::from_str(reply).unwrap();
-    // 旧字段原样保留，只新增 tree（PLAN §4.8）与 shells（PLAN §4.26 WB1，假 hc 默认没有 shell）。
+    let mut expected: Value = serde_json::from_str(reply).unwrap();
+    with_relations(&mut expected["terminals"][0]);
+    // 旧字段原样保留，只新增 tree（PLAN §4.8）、shells（PLAN §4.26 WB1，假 hc 默认没有 shell）
+    // 与每个实例的汇报关系（PLAN §4.33；假 hc 没有 get 文件，三项为空）。
     let mut rest = api.as_object().unwrap().clone();
     assert!(rest.remove("tree").is_some(), "缺少 tree 字段：{api}");
     assert_eq!(rest.remove("shells"), Some(serde_json::json!([])), "{api}");
+    // 显示名（§4.8 的 `alias`）对每个地址都问一次；假 hc 没有这个终端，所以是 `null`。
+    assert_eq!(rest["terminals"][0]["alias"], Value::Null, "{api}");
+    rest["terminals"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("alias")
+        .expect("terminals[] 有 alias");
     assert_eq!(Value::Object(rest), expected);
     let log = std::fs::read(sb.hc_log()).expect("假 hc 有调用记录");
+    // 显示名与汇报关系在同一次 `hc get` 里现问（§4.8：不吃缓存），所以一个终端一轮只问一次。
     assert_eq!(
         String::from_utf8_lossy(&log),
         "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0\
          ls\0--json\0--label\0crew.interactive=1\0__CALL__\0\
-         ls\0--json\0--label\0crew.shell=1\0__CALL__\0"
+         ls\0--json\0--label\0crew.shell=1\0__CALL__\0\
+         get\0t3\0--json\0__CALL__\0"
     );
 }
 
@@ -319,16 +330,25 @@ fn instances_tree_groups_by_parent() {
     let serve = Serve::start(&sb);
 
     let api = serve.get_json("/api/instances");
-    assert_eq!(api["terminals"], crew["terminals"]);
+    // 每个终端都多一个显示名（`alias`，§4.8）：没有 label 时是 `null`，其它字段原样；
+    // 汇报关系（PLAN §4.33）三项也照旧补上。
+    let mut terminals = crew["terminals"].clone();
+    for terminal in terminals.as_array_mut().unwrap() {
+        terminal["alias"] = serde_json::json!(null);
+        with_relations(terminal);
+    }
+    assert_eq!(api["terminals"], terminals);
     assert_eq!(
         api["tree"],
         serde_json::json!([
-            {"parent": {"address": "t1", "name": "commander", "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1", "present": true},
+            {"parent": {"address": "t1", "name": "commander", "alias": null, "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1", "present": true,
+                        "doing": null, "reports_to": null, "liaisons": []},
              "children": [
                 {"address": "t10", "children": [{"address": "t11", "children": []}]},
                 {"address": "t12", "children": []}
              ]},
-            {"parent": {"address": "t99", "name": null, "staff": null, "agent": null, "status": null, "state": null, "where": null, "present": false},
+            {"parent": {"address": "t99", "name": null, "alias": null, "staff": null, "agent": null, "status": null, "state": null, "where": null, "present": false,
+                        "doing": null, "reports_to": null, "liaisons": []},
              "children": [{"address": "t13", "children": []}]}
         ])
     );
@@ -358,22 +378,150 @@ fn nameless_terminals_get_their_staff_from_hc_get() {
         r#"{"address":"t1","labels":{"crew":"1","crew.staff":"architect"}}"#,
     )
     .unwrap();
+    // 有名字的终端也要 `hc get` 一次看显示名（`crew.alias` 只在 label 里）。
+    std::fs::write(
+        get.join("t21.json"),
+        r#"{"address":"t21","labels":{"crew":"1"}}"#,
+    )
+    .unwrap();
     sb.set_env("FAKE_HC_GET_DIR", get);
     let serve = Serve::start(&sb);
 
     let api = serve.get_json("/api/instances");
     assert_eq!(api["terminals"][0]["staff"], "fe-dev", "{api}");
     assert_eq!(api["tree"][0]["parent"]["staff"], "architect", "{api}");
-    // 有名字的 t21 不问 hc get。
+    // 显示名与汇报关系在同一次 `hc get` 里现问：没名字的 t20、t1 先为员工名问一次（认领核对），
+    // 有名字的 t21 只为这一次现问问一遍。
     let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
-    assert!(!log.contains("get\0t21"), "{log}");
-    assert!(log.contains("get\0t20\0--json\0"), "{log}");
-    assert!(log.contains("get\0t1\0--json\0"), "{log}");
+    assert_eq!(log.matches("get\0t21\0--json\0").count(), 1, "{log}");
+    assert_eq!(log.matches("get\0t20\0--json\0").count(), 2, "{log}");
+    assert_eq!(log.matches("get\0t1\0--json\0").count(), 2, "{log}");
 
-    // 第二次请求：label 已缓存，不再问。
+    // 第二次请求：员工名已缓存，不再为它问；显示名与汇报关系照样每轮现问。
     serve.get_json("/api/instances");
     let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
-    assert_eq!(log.matches("get\0t20\0--json\0").count(), 1, "{log}");
+    assert_eq!(log.matches("get\0t20\0--json\0").count(), 3, "{log}");
+    assert_eq!(log.matches("get\0t21\0--json\0").count(), 2, "{log}");
+}
+
+/// 用户 2026-12-03：在网页 shell 里前台 `crew run <员工>` 后，左栏把这一行当员工显示（名字仍是
+/// `shell-1`，但带上 `staff`，界面才显示 title）；前台退出、标签摘掉后恢复成 shell 行。
+#[test]
+fn a_page_shell_running_a_staff_member_is_listed_as_the_staff() {
+    let mut sb = sandbox();
+    let shell = serde_json::json!({ "hidden_finished": 0, "terminals": [
+        { "address": "t20", "name": "shell-1", "state": "live" }
+    ]});
+    sb.set_env("FAKE_HC_LS_REPLY", shell.to_string());
+    sb.set_env("FAKE_HC_LS_CLAIMED_REPLY", shell.to_string());
+    let get = sb.root().join("hc-get");
+    std::fs::create_dir_all(&get).unwrap();
+    std::fs::write(
+        get.join("t20.json"),
+        serde_json::json!({
+            "address": "t20",
+            "argv": ["crew", "run", "glob"],
+            "labels": {
+                "crew": "1", "crew.shell": "1", "crew.interactive": "1",
+                "crew.pid": "7120", "crew.staff": "glob"
+            },
+            "foreground": { "pid": 7120, "argv": ["crew", "run", "glob"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", get);
+    let serve = Serve::start(&sb);
+
+    let api = serve.get_json("/api/instances");
+    assert_eq!(api["terminals"][0]["name"], "shell-1", "{api}");
+    assert_eq!(api["terminals"][0]["staff"], "glob", "{api}");
+    assert_eq!(api["tree"][0]["parent"]["address"], "t20", "{api}");
+    assert_eq!(api["tree"][0]["parent"]["staff"], "glob", "{api}");
+}
+
+/// `/api/instances` 的实例对象另带汇报关系与「在干什么」（PLAN §4.33）：标签指向在岗的名字时
+/// `source` 是 `label`；指向不在岗的名字时退到同项目的 Commander；没有标签是 `null`。
+#[test]
+fn instances_carry_doing_and_resolved_report_target() {
+    let mut sb = sandbox();
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nagent = \"pi\"\nscope = \"global\"\nrole = \"commander\"\n",
+    );
+    let crew = serde_json::json!({"hidden_finished": 0, "terminals": [
+        {"address": "t1", "name": "boss-x", "state": "live"},
+        {"address": "t2", "name": "senior-x", "parent": "t1", "state": "live"},
+        {"address": "t3", "name": "fe-x", "parent": "t1", "state": "live"},
+        {"address": "t4", "name": "fe-y", "parent": "t1", "state": "live"},
+        {"address": "t5", "name": "fe-z", "parent": "t1", "state": "live"}
+    ]});
+    sb.set_env("FAKE_HC_LS_REPLY", crew.to_string());
+    let get = sb.root().join("hc-get");
+    std::fs::create_dir_all(&get).unwrap();
+    let labels = |address: &str, staff: &str, extra: Value| {
+        let mut labels = serde_json::json!({"crew": "1", "crew.staff": staff, "crew.project": "k"});
+        labels
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        std::fs::write(
+            get.join(format!("{address}.json")),
+            serde_json::json!({"address": address, "labels": labels}).to_string(),
+        )
+        .unwrap();
+    };
+    labels("t1", "boss", serde_json::json!({}));
+    labels(
+        "t2",
+        "senior",
+        serde_json::json!({"crew.reports_to": "boss-x", "crew.doing": "review"}),
+    );
+    labels(
+        "t3",
+        "fe",
+        serde_json::json!({"crew.reports_to": "senior-x", "crew.liaison": "fe-y", "crew.doing": "build the page"}),
+    );
+    labels("t4", "fe", serde_json::json!({"crew.reports_to": "gone-x"}));
+    // `^commander`：本项目当前的 Commander（PLAN §4.33）。
+    labels(
+        "t5",
+        "fe",
+        serde_json::json!({"crew.reports_to": "^commander"}),
+    );
+    sb.set_env("FAKE_HC_GET_DIR", get);
+    let serve = Serve::start(&sb);
+
+    let api = serve.get_json("/api/instances");
+    let pick = |i: usize| {
+        let t = &api["terminals"][i];
+        serde_json::json!([t["address"], t["doing"], t["reports_to"], t["liaisons"]])
+    };
+    assert_eq!(pick(0), serde_json::json!(["t1", null, null, []]));
+    assert_eq!(
+        pick(1),
+        serde_json::json!(["t2", "review", {"name": "boss-x", "address": "t1", "source": "label"}, []])
+    );
+    assert_eq!(
+        pick(2),
+        serde_json::json!(["t3", "build the page", {"name": "senior-x", "address": "t2", "source": "label"}, ["fe-y"]])
+    );
+    assert_eq!(
+        pick(3),
+        serde_json::json!(["t4", null, {"name": "boss-x", "address": "t1", "source": "commander"}, []])
+    );
+    assert_eq!(
+        pick(4),
+        serde_json::json!(["t5", null, {"name": "boss-x", "address": "t1", "source": "label"}, []])
+    );
+}
+
+/// crew 给每个实例对象补上的三项（PLAN §4.33）：`hc get` 拿不到标签时都是空的。
+fn with_relations(terminal: &mut Value) {
+    let map = terminal.as_object_mut().unwrap();
+    map.insert("doing".to_owned(), Value::Null);
+    map.insert("reports_to".to_owned(), Value::Null);
+    map.insert("liaisons".to_owned(), serde_json::json!([]));
 }
 
 #[test]

@@ -14,6 +14,7 @@ mod invoke;
 mod kill;
 pub mod labels;
 mod read;
+pub mod report;
 mod stream;
 
 pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
@@ -495,6 +496,11 @@ impl TerminalInfo {
 /// hc label：前台交互认领的用户终端（PLAN §3.4、§4.20）。
 pub const INTERACTIVE_LABEL: &str = "crew.interactive";
 
+/// hc label：实例的显示名（左栏、协作图、标签页、`crew brief` 优先显示它；PLAN §4.8）。
+/// hc 不能给已存在的终端改名，所以「重命名实例」只是 crew 层的显示名：实例名（`crew dispatch --name`）
+/// 与地址不变，`hc send`、`crew accept` 照旧用地址。写这个 label 的只有 `instances::alias`。
+pub const ALIAS_LABEL: &str = "crew.alias";
+
 /// 删除 `keys` 这些 label 的 hc 命令（值写空就是删除），给人照抄。
 pub fn label_clear_command<'a>(address: &str, keys: impl IntoIterator<Item = &'a str>) -> String {
     let mut line = format!("hc label {address}");
@@ -521,6 +527,16 @@ pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
 /// 正在停止或重启，`hc` 会等它起来，不能把 serve 的线程无限期挂住。
 pub fn get_terminal_within(address: &str, deadline: std::time::Duration) -> Result<TerminalInfo> {
     get_terminal_within_with(&program(), address, &[], deadline)
+}
+
+/// 在线（未结束）的本机终端，地址与名字（PLAN §4.33：解析汇报对象、对接人）。
+pub fn live_terminals() -> Result<Vec<report::Live>> {
+    invoke::live_named_with(&program(), &[])
+}
+
+/// 给一个终端发一行消息：`hc send <目标> <文本>`（`crew report-to` 通知被改了汇报对象的实例）。
+pub fn send(target: &str, text: &str) -> Result<()> {
+    invoke::send_with(&program(), target, text, &[])
 }
 
 /// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。

@@ -67,7 +67,7 @@ export function RenameDialog({ name, onClose, onRenamed }: RenameDialogProps) {
     >
       <p>
         {t(
-          "Changes the staff name used in commands, labels and paths (not the title). The staff directory moves, and other staff's reviews_to follow. Renaming is refused while the staff member has a running instance.",
+          "Changes the staff name used in commands, labels and paths (not the title). The staff directory moves with it. Renaming is refused while the staff member has a running instance.",
         )}
       </p>
       <label className="field">

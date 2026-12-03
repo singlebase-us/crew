@@ -11,6 +11,7 @@ fn row(address: &str, status: &str, report: Option<&str>) -> OnDuty {
     OnDuty {
         address: address.into(),
         instance: Some(format!("{address}-crew")),
+        alias: None,
         staff: Some("be-dev".into()),
         title: None,
         status: Some(status.into()),
@@ -21,6 +22,9 @@ fn row(address: &str, status: &str, report: Option<&str>) -> OnDuty {
         orphan: false,
         interactive: false,
         report_waiting: false,
+        doing: None,
+        reports_to: None,
+        liaisons: Vec::new(),
     }
 }
 

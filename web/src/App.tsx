@@ -6,6 +6,7 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
 import { commanderHireBody } from "./widgets/staffFormValues";
+import { stepUiZoom } from "./widgets/uiPrefs";
 import { type Deferred, explain } from "./api/client";
 import type {
   Instances,
@@ -28,7 +29,9 @@ import {
   openFailure,
   shellAddresses,
   shellName,
+  onDutyAddresses,
   shellsEndedWith,
+  shellsEndingOnClose,
   splitFrom,
   startDir,
   withOpenedShells,
@@ -76,7 +79,7 @@ import {
   tabStepTarget,
 } from "./workspace/model/sheets";
 import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
-import { leaves, neighbor } from "./workspace/model/tree";
+import { leafAt, leaves, neighbor } from "./workspace/model/tree";
 import { useWorkspace } from "./workspace/view/useWorkspace";
 import { SheetBar } from "./workspace/view/SheetBar";
 import { WorkspaceView } from "./workspace/view/Workspace";
@@ -241,9 +244,6 @@ export function App() {
   );
   // 左栏的选中（`.sel`）：当前标签页是员工页时，就是它的员工。
   const selected = current?.kind === "staff" ? current.name : null;
-  // `j` / `k` 移动的高亮（`.cursor`，O3）：只移高亮，Enter 才打开。它在时压过 `.sel`，
-  // 全局只亮一行（用户 2026-12-02「focus同一时间只能有一个」）。
-  const [cursor, setCursor] = useState<string | null>(null);
   // 网页新开的 shell（`crew.shell=1`）：格的关闭语义、左栏「Shell」一组、标签页确认都看它。
   // 加上这次页面里刚开出来的地址：`/api/instances` 最多 3 秒后才把它们算进 `shells`，这段空窗里
   // 格子不能画成查看格（否则一关就把 shell 留在身后）。
@@ -252,12 +252,17 @@ export function App() {
     () => withOpenedShells(shellAddresses(instances), openedShells.map((entry) => entry.address)),
     [instances, openedShells],
   );
+  // 关闭时会结束的 shell：此刻在前台跑着员工的网页 shell 不算（用户 2026-12-03），它按员工实例只断开查看。
+  const endsOnClose = useMemo(
+    () => shellsEndingOnClose(shells, onDutyAddresses(instances?.terminals ?? [])),
+    [shells, instances],
+  );
   // 工作区聚焦的格子 → 左栏唯一那一行（用户 2026-12-02：圈要跟着 tab / 分屏的焦点走，且只圈一行）。
-  // 同一地址既是实例又是组头 / shell 时 `focusRow` 取实例行；`j` / `k` 的高亮在时不圈终端行。
+  // 同一地址既是实例又是组头 / shell 时 `focusRow` 取实例行。
   const rows = useMemo(() => sidebarRows(instances, shells), [instances, shells]);
   const focusedRow = focusRow(current, rows);
   const focus = focusedRow?.kind === "term" ? focusedRow.address : null;
-  const focusPlace = cursor === null && focusedRow?.kind === "term" ? focusedRow.place : null;
+  const focusPlace = focusedRow?.kind === "term" ? focusedRow.place : null;
   // 那一行在 DOM 里的选择器（带 `place`，同一地址只命中被圈住的那一节）；没有对应的行是 `null`。
   const focusedSelector = focusedRow === null ? null : rowSelector(focusedRow);
 
@@ -346,7 +351,7 @@ export function App() {
       if (parent === null) continue;
       const staff = staffOfInstanceName(parent.name, staffNames) ?? parent.staff ?? null;
       const title = staff === null ? null : staffTitles.get(staff);
-      const name = title ?? parent.name;
+      const name = parent.alias ?? title ?? parent.name;
       if (name !== null) out.set(parent.address, name);
     }
     return out;
@@ -358,28 +363,37 @@ export function App() {
     const shell =
       openedShells.find((entry) => entry.address === address) ??
       instances?.shells?.find((entry) => entry.address === address);
-    if (shell !== undefined) return shellName({ address, name: shell.name });
+    if (shell !== undefined) {
+      // 刚开的 shell（`OpenedShell`）没有 label；已经刷新到的 `instances.shells` 里才有 `crew.alias`。
+      const known = instances?.shells?.find((entry) => entry.address === address);
+      return shellName({ address, name: shell.name, alias: known?.alias ?? null });
+    }
     const terminal = instances?.terminals.find((entry) => entry.address === address);
     if (terminal !== undefined)
-      return spokenName(shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles));
+      return spokenName(
+        shownTerminal(
+          { instance: terminal.name, staff: terminal.staff, alias: terminal.alias },
+          staffNames,
+          staffTitles,
+        ),
+      );
     // 不是 crew 实例、而是某组的上级（通常是 Commander）：和左栏组头一样，名字 · agent · 位置。
     const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent;
     if (parent === undefined || parent === null) return null;
     const name =
-      spokenName(shownTerminal({ instance: parent.name, staff: parent.staff }, staffNames, staffTitles)) ??
+      spokenName(
+        shownTerminal({ instance: parent.name, staff: parent.staff, alias: parent.alias }, staffNames, staffTitles),
+      ) ??
       t("(unnamed)");
     return [name, parent.agent, parent.where].filter((part) => part).join(" · ");
   };
 
   /**
-   * 打开一个员工（O2）：员工行、搜索框回车、招聘成功、lint 弹层、员工页里点别的员工、`j` / `k` 之后的 Enter 都走这里。
+   * 打开一个员工（O2）：员工行、搜索框回车、招聘成功、lint 弹层、员工页里点别的员工都走这里。
    * 每个员工一个标签页：开着就跳过去，没开就新开；不再换掉别的员工页，所以也不再问「放弃未保存的修改」。
-   * 左栏的高亮（`j` / `k` 的起点）跟到这个员工。
    */
   const select = (name: string) => {
     if (name === "") return;
-    // 打开内容就把 `j` / `k` 的高亮交还给「跟随焦点的那一行」：橙色小圈不留在员工行上。
-    setCursor(null);
     // 单击打开员工页先当预览（VS Code `enablePreview`，用户 2026-12-02）：编辑或双击标签才转常驻。
     workspace.open({ content: { kind: "staff", name }, where: "tab", preview: true });
   };
@@ -415,8 +429,6 @@ export function App() {
   // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
   const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true, move = false) => {
     if (address === "") return;
-    // 点了终端行：`j` / `k` 的高亮让给「跟随焦点的那一行」。
-    setCursor(null);
     // 网页 shell 一律常驻（规则④）：从「Shell」组点开也不进预览位，否则下一次单击会把它顶掉。
     const shell = shells.has(address);
     openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell, move);
@@ -468,9 +480,9 @@ export function App() {
 
   // 异步回调（会话结束的通知、等完未保存检查的关标签页）要读「此刻」的数据，不是创建回调那一次渲染的。
   // 提交之后再写，不在渲染期间写 ref（评审 P3）。
-  const latest = useRef({ label: terminalLabel, ws, shells, pending: optimisticEnds.ending.pending, t });
+  const latest = useRef({ label: terminalLabel, ws, endsOnClose, pending: optimisticEnds.ending.pending, t });
   useLayoutEffect(() => {
-    latest.current = { label: terminalLabel, ws, shells, pending: optimisticEnds.ending.pending, t };
+    latest.current = { label: terminalLabel, ws, endsOnClose, pending: optimisticEnds.ending.pending, t };
   });
 
   /**
@@ -488,7 +500,7 @@ export function App() {
     const content = leaf?.content;
     focusAfterClose.current = true;
     workspace.close(leafId);
-    if (content === undefined || content.kind !== "term" || !shells.has(content.address)) return;
+    if (content === undefined || content.kind !== "term" || !endsOnClose.has(content.address)) return;
     void endTerminal(content.address, [content.address]);
   };
 
@@ -513,11 +525,11 @@ export function App() {
           }
         }
         if (!ok) continue;
-        // 检查可能等了很久：按此刻的标签页、`shells` 与「正在结束」集合算要结束哪些（评审 P2）。
+        // 检查可能等了很久：按此刻的标签页、`endsOnClose` 与「正在结束」集合算要结束哪些（评审 P2）。
         const now = latest.current;
         const still = now.ws.sheets.find((entry) => entry.id === sheetId);
         if (still === undefined) continue;
-        const ending = shellsEndedWith(still, now.shells, now.pending);
+        const ending = shellsEndedWith(still, now.endsOnClose, now.pending);
         focusAfterClose.current = true;
         workspace.closeSheet(sheetId);
         for (const address of ending) void endTerminal(address, [address]);
@@ -676,14 +688,16 @@ export function App() {
       ),
       status: icon === null ? null : { glyph: icon.glyph, cls: icon.cls, label: t(icon.label) },
       // 网页新开的 shell：名字前加「shell」标签，关闭按钮是电源图标（关闭 = 结束这个 shell）。
-      shell: shells.has(address),
-      closes: shells.has(address) ? "end" : "detach",
+      // 里面前台跑着员工时按员工实例画：× 与「终端继续运行」（`endsOnClose`，用户 2026-12-03）。
+      shell: endsOnClose.has(address),
+      closes: endsOnClose.has(address) ? "end" : "detach",
     };
   };
 
   // 右键：浏览器自己的菜单（返回 / 刷新 / 另存为）在应用界面上没有用，换成行自己的菜单
-  // （用户 2026-11-30）；输入框、编辑器、终端保留系统菜单，否则复制粘贴就没了。行自己的
-  // `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，所以这里只需要管空白处。
+  // （用户 2026-11-30）；输入框、编辑器保留系统菜单，否则复制粘贴就没了（终端有自己的菜单，
+  // 见 `term/TermPane.tsx`）。行自己的 `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，
+  // 所以这里只需要管空白处。
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
       if (wantsNativeMenu(event.target as Element | null)) return;
@@ -745,9 +759,8 @@ export function App() {
   // 那一行上，否则送进 xterm 后 Tab 被当输入发给程序，只用键盘的人出不来（WCAG 2.1.2）。
   // 指针由这个 hook 记，键盘由 `useKeyDispatch` 记（应用快捷键在它那里就被吞掉，见复审 2-4）。
   useInputModality();
-  // 换内容（切标签、切格子、从地址栏进来）：`j` / `k` 的高亮交还给「跟随焦点的那一行」，全局只剩一行。
-  // 键盘焦点只在「按下那一刻在左栏行上」时才动（复审 2-1）：终端退出这类非用户操作换内容时，
-  // 正在搜索框 / 按钮上的焦点不能被搬走。
+  // 换内容（切标签、切格子、从地址栏进来）：键盘焦点只在「按下那一刻在左栏行上」时才动（复审 2-1）：
+  // 终端退出这类非用户操作换内容时，正在搜索框 / 按钮上的焦点不能被搬走。
   // 只看内容键变化：`focusedSelector` 会因为数据刷新（实例从组头变成实例行）而变，不能因此再搬一次焦点。
   const lastContentKey = useRef<string | null>(null);
   useEffect(() => {
@@ -755,7 +768,6 @@ export function App() {
     freshContent.current = null;
     if (lastContentKey.current === currentKey) return;
     lastContentKey.current = currentKey;
-    setCursor(null);
     const intent = takeInputIntent();
     const target = sidebarFocusAfterChange({
       pointer: intent.pointer,
@@ -778,18 +790,6 @@ export function App() {
     focusAfterClose.current = false;
     focusContent();
   }, [ws, focusContent]);
-  // 点进主区域（员工页的编辑器、终端格、面板标题栏）：`j` / `k` 的高亮让给「跟随焦点的那一行」，
-  // 否则 `.row.cursor` 的 inset 小圈（app.css 的 `--accent`）会留在员工行上，看着像第二个焦点。
-  // 焦点不用这里搬：行上的点击由 `onTerminal` / `onOpenProfile` 管，其余位置浏览器自己给焦点。
-  useEffect(() => {
-    const onClick = (event: MouseEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element) || target.closest(".main-col") === null) return;
-      setCursor(null);
-    };
-    document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
-  }, []);
 
   // 左栏的「已打开」标记：工作区里已经有这个终端（§4.26「左栏」）。用内容键，`term:<地址>`。
   const openKeys = useMemo(() => new Set(contents(ws).map((content) => contentKey(content))), [ws]);
@@ -816,15 +816,6 @@ export function App() {
     );
   }, [staff.data, search]);
 
-  // 高亮行始终在视野里：j / k 连按时列表不会跑出屏幕（旧网页用 scrollIntoView({block:"nearest"})）。
-  const shownRow = cursor ?? selected;
-  useEffect(() => {
-    if (shownRow === null) return;
-    document
-      .querySelector(`#staff .row[data-name="${CSS.escape(shownRow)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [shownRow]);
-
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
   // lint 徽章三态（视觉稿 2026-12-01）：还没读到 → 不出现；读到且干净 → `ok`（✓）；
   // 有问题 → 数字；读取失败 → `error`。
@@ -846,6 +837,9 @@ export function App() {
     searchId: "search",
     run(command, steps = 1) {
       switch (command.kind) {
+        case "ui-zoom":
+          stepUiZoom(command.action, steps);
+          return true;
         case "zoom":
           updateTermSettings((previous) => {
             let next = previous;
@@ -876,7 +870,7 @@ export function App() {
         case "search-escape":
           document.getElementById("search")?.blur();
           return true;
-        // 搜索框里的 Enter 直接进第一个可见员工并让出焦点，这样 j / k 立刻可用。
+        // 搜索框里的 Enter 直接进第一个可见员工并让出焦点，回到页面上继续用键盘。
         case "search-enter": {
           const first = visible[0];
           if (first === undefined) return false;
@@ -888,36 +882,49 @@ export function App() {
         case "new-tab":
           newTab();
           return true;
+        // Ctrl+Shift+G：协作图。已开着就跳过去并聚焦（`open` 先按内容键查），没开就新开一个常驻标签页（不占预览位）。
+        case "open-flow":
+          if (current?.kind !== "flow") openContent({ kind: "flow" }, "tab", undefined, false);
+          return true;
         case "cycle-tab":
           // 只有一个标签页时没有可切的，但按键仍然算处理了：不吞掉的话 `Tab` 会作为 0x09 发给终端（§4.26）。
           if (ws.sheets.length >= 2) workspace.cycle(command.step);
           return true;
+        // Ctrl+\ / Ctrl+K Ctrl+\：拆一格，新格子里新开 shell，与标题栏的分屏按钮是同一个动作（§4.26）。
+        case "split-pane": {
+          const at = focused(ws);
+          if (at === null) return false;
+          const from = splitFrom(ws, at.leaf.id);
+          workspace.focus(at.leaf.id);
+          openShell(command.direction, from);
+          return true;
+        }
+        // Ctrl+1…8：聚焦这一页的第 N 格，顺序从左到右、从上到下（`leaves`，同 VS Code 的组编号）。
+        case "focus-pane": {
+          const sheet = ws.sheets.find((entry) => entry.id === ws.active);
+          const leaf = sheet === undefined ? null : leafAt(sheet.root, command.index);
+          if (leaf === null) return false;
+          workspace.focus(leaf.id);
+          return true;
+        }
+        // Ctrl+K Ctrl+方向键：聚焦那一侧的相邻格（贴边时没有邻格，按键仍然算处理了）。
+        case "focus-side": {
+          const at = focused(ws);
+          if (at === null) return false;
+          const next = neighbor(at.sheet.root, at.leaf.id, command.side);
+          if (next !== null) workspace.focus(next);
+          return true;
+        }
+        // Ctrl+Alt+方向键：把聚焦格搬到那一侧。每格只有一个内容，所以「搬过去」= 与邻格换位置（`shiftPane`）。
+        case "move-pane": {
+          const at = focused(ws);
+          if (at === null) return false;
+          workspace.shiftPane(at.leaf.id, command.side);
+          return true;
+        }
         case "help":
           setHelpOpen(true);
           return true;
-        // `j` / `k` 只移高亮，不打开（O3）；起点是高亮，没有高亮时是当前员工页。
-        case "staff-step": {
-          if (visible.length === 0) return false;
-          const at = visible.findIndex((entry) => entry.name === (cursor ?? selected));
-          // 没有起点时 j 从第一个开始、k 从最后一个开始；到哪一头就停在哪一头。
-          const next =
-            at < 0
-              ? visible[command.step > 0 ? 0 : visible.length - 1]
-              : visible[Math.min(Math.max(at + command.step, 0), visible.length - 1)];
-          if (next === undefined) return true;
-          setCursor(next.name);
-          // 焦点跟着高亮走（像 VS Code 资源管理器的方向键）：Enter 只在焦点在左栏列表里时才打开（V1 评审 U2）。
-          document.querySelector<HTMLElement>(`#staff .row[data-name="${CSS.escape(next.name)}"]`)?.focus();
-          return true;
-        }
-        // 焦点在左栏员工列表里时的 Enter：打开聚焦着的员工行，没有就打开高亮的那个（同 O2）。
-        case "staff-open": {
-          const row = document.activeElement?.closest<HTMLElement>("#staff .row[data-name]");
-          const name = row?.dataset["name"] ?? cursor;
-          if (name === null || name === undefined) return false;
-          select(name);
-          return true;
-        }
       }
     },
   });
@@ -927,7 +934,6 @@ export function App() {
     staff: {
       meta: meta.data,
       lint: lint.data ?? [],
-      staffNames: (staff.data ?? []).map((entry) => entry.name),
       tabRequest,
       onOpenStaff: select,
       onDelete: (name) => setDeleteTarget(name),
@@ -980,7 +986,6 @@ export function App() {
               selected={selected}
               focus={focus}
               focusPlace={focusPlace}
-              cursor={cursor}
               staff={staff.data}
               visible={visible}
               lint={lint.data ?? []}
@@ -1006,6 +1011,7 @@ export function App() {
               onMove={moveStaffOrder}
               onEnded={endedTerminal}
               ending={optimisticEnds.ending}
+              onRenamed={refreshInstances}
             />
           </div>
           <AsideFoot
@@ -1102,7 +1108,6 @@ export function App() {
         <HireDialog
           agents={meta.data?.agents ?? ["pi", "claude", "codex"]}
           meta={meta.data}
-          staff={staff.data ?? []}
           onClose={() => setHireOpen(false)}
           onHired={(name, available) => {
             setHireOpen(false);
@@ -1126,7 +1131,6 @@ export function App() {
             // 用户 2026-11-30：回到别的标签页或空状态，从左侧再选一个）。
             const page = locate(ws, `staff:${name}`);
             if (page !== null) workspace.close(page.leaf.id);
-            if (cursor === name) setCursor(null);
           }}
         />
       )}

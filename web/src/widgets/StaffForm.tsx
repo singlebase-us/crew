@@ -26,8 +26,6 @@ export interface StaffFormProps {
   hire: boolean;
   /** agent 下拉框的选项（`meta.agents`）。 */
   agents: AgentName[];
-  /** 员工名候选（reviews_to 的 datalist）。 */
-  names: string[];
   /** projects 的占位提示用当前项目根。 */
   projectRoot: string | null;
   value: StaffFormValues;
@@ -36,8 +34,6 @@ export interface StaffFormProps {
   nameRef?: Ref<HTMLInputElement>;
   /** 编辑 profile 时旧版把焦点放在「头衔」上。 */
   titleRef?: Ref<HTMLInputElement>;
-  /** datalist 的 id：同时只会有其中一个弹层，但 id 不能重复。 */
-  datalistId: string;
 }
 
 export function StaffForm(props: StaffFormProps) {
@@ -49,11 +45,6 @@ export function StaffForm(props: StaffFormProps) {
 
   return (
     <div className="form">
-      <datalist id={props.datalistId}>
-        {props.names.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
       {props.hire ? (
         <Field label={t("Staff name")} help={t("Lowercase letters, digits, - and _")}>
           <input
@@ -135,16 +126,6 @@ export function StaffForm(props: StaffFormProps) {
           spellCheck={false}
           value={value.model}
           onChange={(event) => set("model")(event.target.value)}
-        />
-      </Field>
-      <Field label="reviews_to" help={t("Reviews to: existing staff names, may be empty")}>
-        <input
-          type="text"
-          className="text mono"
-          list={props.datalistId}
-          spellCheck={false}
-          value={value.reviewsTo}
-          onChange={(event) => set("reviewsTo")(event.target.value)}
         />
       </Field>
       <Field label="skills" help={t("One skill name or absolute path per line")}>

@@ -87,6 +87,15 @@ pub(super) struct ShellBody {
     pub(super) cwd: Option<String>,
 }
 
+/// `POST /api/terminals/<addr>/alias`（PLAN §4.8）：只接显示名，`null` 或省了就是恢复默认。
+/// 校验（长度、控制字符、凭据）在库（[`crate::hc::instances::alias`]），这里只反序列化。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AliasBody {
+    #[serde(default)]
+    pub(super) alias: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HireBody {
@@ -101,8 +110,6 @@ pub(super) struct HireBody {
     pub(super) model: Option<String>,
     #[serde(default)]
     pub(super) effort: Option<Effort>,
-    #[serde(default)]
-    pub(super) reviews_to: Option<String>,
     #[serde(default)]
     pub(super) skills: Vec<String>,
     #[serde(default)]
@@ -131,7 +138,6 @@ pub(super) struct EditBody {
     pub(super) effort: Option<Effort>,
     pub(super) scope: Scope,
     pub(super) projects: Vec<String>,
-    pub(super) reviews_to: Option<String>,
     pub(super) skills: Vec<String>,
     pub(super) mcp: Vec<String>,
     pub(super) args: Vec<String>,

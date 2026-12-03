@@ -51,28 +51,61 @@ export function shellAddresses(instances: Instances | null): ReadonlySet<string>
   return new Set(shells.map((terminal) => terminal.address));
 }
 
+/**
+ * 在岗列表里的地址（`/api/instances` 的 `terminals`，带 `crew=1` 的终端）。网页 shell 里前台 `crew run`
+ * 期间，那个终端带着员工 label、也在这里（用户 2026-12-03，fix/sh-names）。
+ */
+export function onDutyAddresses(terminals: readonly { address: string }[]): ReadonlySet<string> {
+  return terminals.length === 0 ? EMPTY : new Set(terminals.map((terminal) => terminal.address));
+}
+
+/**
+ * 关闭时会结束的 shell：网页新开的 shell 里，**此刻**没有在前台跑员工的那些（用户 2026-12-03：「当关闭员工
+ * tab 的时候，员工不退出」）。前台 `crew run` 期间终端在在岗列表里（`onDuty`），左栏把它画成员工行、Shell
+ * 组里不再列（`shellRows` 用同一个 `onDuty`），关闭就按员工实例只断开查看；agent 退出、label 摘掉后它只剩
+ * `shells` 身份，关闭照旧结束 shell。格子的关闭、标签页的关闭、标题栏的图标都只看这一个集合。
+ */
+export function shellsEndingOnClose(shells: ReadonlySet<string>, onDuty: ReadonlySet<string>): ReadonlySet<string> {
+  if (onDuty.size === 0 || ![...shells].some((address) => onDuty.has(address))) return shells;
+  return new Set([...shells].filter((address) => !onDuty.has(address)));
+}
+
 /** shell 格关闭 = 结束这个 shell；查看格关闭 = 只断开（PLAN §4.26「两种格子」）。 */
 export function closesFor(shell: boolean): Closes {
   return shell ? "end" : "detach";
 }
 
-/** shell 在左栏与标题栏里的名字：终端名（`shell-<n>`），没有名字时退回地址。 */
-export function shellName(terminal: { address: string; name?: string | null | undefined }): string {
+/**
+ * shell 在左栏与标题栏里的名字：用户起的显示名（`crew.alias`，`crew alias` 写的）优先，
+ * 其次是终端名（`shell-<n>`），都没有时退回地址。
+ */
+export function shellName(terminal: {
+  address: string;
+  name?: string | null | undefined;
+  alias?: string | null | undefined;
+}): string {
+  const alias = terminal.alias ?? null;
+  if (alias !== null && alias !== "") return alias;
   const name = terminal.name ?? null;
   return name === null || name === "" ? terminal.address : name;
 }
 
 /**
  * 左栏「Shell」一组的行：正在结束的（乐观退出）先不画；`shells` 读不到时返回 `null`（调用方画「读不到」）。
+ * `inStaffRows` 是已经在岗区列着的地址：同一个终端既是网页 shell 又在里面前台跑了员工（`crew run`）时
+ * 只画那一行，Shell 组里不再重复（用户 2026-12-03；它仍在 `shells` 里，关闭仍然结束这个 shell）。
  * 没有要藏的地址时返回原数组，免得每次轮询都重排。
  */
 export function shellRows(
   shells: readonly HcTerminal[] | null,
   pending: PendingEnds,
+  inStaffRows: ReadonlySet<string> = EMPTY,
 ): readonly HcTerminal[] | null {
   if (shells === null) return null;
-  if (pending.size === 0) return shells;
-  const shown = shells.filter((terminal) => !pending.has(terminal.address));
+  if (pending.size === 0 && shells.every((terminal) => !inStaffRows.has(terminal.address))) return shells;
+  const shown = shells.filter(
+    (terminal) => !pending.has(terminal.address) && !inStaffRows.has(terminal.address),
+  );
   return shown.length === shells.length ? shells : shown;
 }
 

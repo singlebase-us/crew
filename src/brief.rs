@@ -16,11 +16,12 @@
 //! Commander 每轮 `crew brief` 都能看到，不靠那条消息。
 
 use crate::error::{Error, Result};
+use crate::hc::report::{self, Live, Relation, Resolved};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::CrewHome;
 use crate::launch::accept::ACCEPTED_AT_LABEL;
 use crate::launch::commander_prompt;
-use crate::staff::profile::Profile;
+use crate::staff::profile::{Profile, Role};
 use crate::view::table::Table;
 use serde::Serialize;
 use serde_json::Value;
@@ -34,6 +35,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct OnDuty {
     pub address: String,
     pub instance: Option<String>,
+    /// 显示名（`crew alias` 写的 `crew.alias` label，PLAN §4.8）：有它时人读输出用它，地址不变。
+    pub alias: Option<String>,
     pub staff: Option<String>,
     /// 员工 profile 的 `title`，给人看的名字；员工不在本数据目录或 title 为空时是 `None`。
     pub title: Option<String>,
@@ -50,6 +53,12 @@ pub struct OnDuty {
     /// 报告文件在、比 `crew.accepted_at` 新（或没验收过），实例已 done / idle：该读报告验收了，
     /// 哪怕回报消息没到（PLAN §4.20）。
     pub report_waiting: bool,
+    /// `crew.doing`：在干什么（PLAN §4.33）。
+    pub doing: Option<String>,
+    /// 解析后的汇报对象（`{name, address, source}`）；没有 `crew.reports_to` 标签时是 `null`。
+    pub reports_to: Option<Resolved>,
+    /// `crew.liaison` 的各项。
+    pub liaisons: Vec<String>,
 }
 
 /// `crew brief` 的一览。`dispatched_by` / `hidden` 说明这次有没有按派活关系过滤。
@@ -91,14 +100,13 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
         }
         caller
     };
-    // 只有要按 parent 过滤时才查在线集合：一次 `hc ls --json`，不为每个 parent 单独 `hc get`。
-    let live = match &caller {
-        Some(_) => hc::live_addresses().map_err(unavailable)?,
-        None => Vec::new(),
-    };
-    let titles = titles(home);
-    // `assemble` 不认验收 label；验收时间顺手从同一次 `hc get` 里记下，不为它再查一遍 hc。
+    // 在线集合一次 `hc ls --json`：判 parent 是否还在，也给汇报对象按名字找人（PLAN §4.33）。
+    let live_terminals = hc::live_terminals().map_err(unavailable)?;
+    let live: Vec<String> = live_terminals.iter().map(|t| t.address.clone()).collect();
+    let (titles, commanders) = titles(home);
+    // `assemble` 不认验收 label；验收时间与整份详情顺手从同一次 `hc get` 里记下，不为它们再查 hc。
     let accepted = RefCell::new(HashMap::new());
+    let infos = RefCell::new(HashMap::new());
     let get = |address: &str| {
         let info = hc::get_terminal(address).ok()?;
         if let Some(at) = info.label(ACCEPTED_AT_LABEL) {
@@ -106,6 +114,7 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
                 .borrow_mut()
                 .insert(address.to_owned(), at.to_owned());
         }
+        infos.borrow_mut().insert(address.to_owned(), info.clone());
         Some(info)
     };
     let mut brief = assemble(
@@ -117,6 +126,13 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
         &live,
     );
     let accepted = accepted.into_inner();
+    stamp_relations(
+        &mut brief,
+        &listed,
+        &infos.into_inner(),
+        &live_terminals,
+        |staff| commanders.iter().any(|c| c == staff),
+    );
     mark_report_waiting(
         &mut brief,
         |address| accepted.get(address).map(String::as_str),
@@ -127,18 +143,58 @@ pub fn collect(home: &CrewHome, all: bool) -> Result<Report> {
     Ok(Report { brief, notes })
 }
 
-/// 员工名 → title。读不了的档案只是少了 title（人读输出回退到员工名），不让只读的 brief 失败；
-/// 档案本身的问题由 `crew lint` 报。
-fn titles(home: &CrewHome) -> HashMap<String, String> {
-    Profile::load_all(home)
-        .map(|all| {
-            all.into_iter()
-                .filter_map(|(_, profile)| profile.ok())
-                .filter(|profile| !profile.title.trim().is_empty())
-                .map(|profile| (profile.name, profile.title))
-                .collect()
-        })
-        .unwrap_or_default()
+/// 员工名 → title，以及 `role = commander` 的员工名（汇报对象回退用）。读不了的档案只是少了
+/// title（人读输出回退到员工名），不让只读的 brief 失败；档案本身的问题由 `crew lint` 报。
+fn titles(home: &CrewHome) -> (HashMap<String, String>, Vec<String>) {
+    let profiles: Vec<Profile> = Profile::load_all(home)
+        .map(|all| all.into_iter().filter_map(|(_, p)| p.ok()).collect())
+        .unwrap_or_default();
+    let commanders = profiles
+        .iter()
+        .filter(|p| p.role == Role::Commander)
+        .map(|p| p.name.clone())
+        .collect();
+    let titles = profiles
+        .into_iter()
+        .filter(|profile| !profile.title.trim().is_empty())
+        .map(|profile| (profile.name, profile.title))
+        .collect();
+    (titles, commanders)
+}
+
+/// 给每个实例填 `doing`、`reports_to`、`liaisons`（PLAN §4.33）。`infos` 是 [`collect`] 同一轮
+/// `hc get` 的结果（拿不到的实例三项留空），`listed` 给出 hc 的 `parent`。
+pub fn stamp_relations(
+    brief: &mut Brief,
+    listed: &Value,
+    infos: &HashMap<String, TerminalInfo>,
+    live: &[Live],
+    is_commander: impl Fn(&str) -> bool,
+) {
+    let parent_of = |address: &str| {
+        listed
+            .get("terminals")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|t| str_field(t, "address") == Some(address))
+            .and_then(|t| str_field(t, "parent"))
+    };
+    for d in &mut brief.on_duty {
+        let Some(info) = infos.get(&d.address) else {
+            continue;
+        };
+        let parent = parent_of(&d.address);
+        let commander = report::commander_for(info, infos.values(), &is_commander, parent);
+        let Relation {
+            doing,
+            reports_to,
+            liaisons,
+        } = Relation::of(info, live, commander.as_deref(), parent);
+        d.doing = doing;
+        d.reports_to = reports_to;
+        d.liaisons = liaisons;
+    }
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -268,6 +324,7 @@ pub fn assemble(
             Some(OnDuty {
                 address: address.to_owned(),
                 instance: str_field(t, "name").map(str::to_owned),
+                alias: label(hc::ALIAS_LABEL),
                 staff,
                 title,
                 status: str_field(t, "status").map(str::to_owned),
@@ -280,6 +337,9 @@ pub fn assemble(
                 orphan,
                 interactive,
                 report_waiting: false,
+                doing: None,
+                reports_to: None,
+                liaisons: Vec::new(),
             })
         })
         .collect();
@@ -299,10 +359,10 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 impl Brief {
     /// 人读文本：首行人数与过滤说明，每个实例一行概要，下面缩进列分支、任务、报告（有才列）。
-    /// 概要行以给人看的名字开头（`<title> · <员工名> (<实例名>)`，没有 title 时只有员工名），
-    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、前台会话的 `[interactive]`、待验收的
-    /// `[report waiting]` 依次在它前面），
-    /// `hc send`、`crew accept` 从那里取。
+    /// 概要行以给人看的名字开头：`<显示名> · [<title> · ]<员工名> (<实例名>)`，显示名与 title 都
+    /// 没有时只有员工名（DESIGN 第 24 条：显示名 > title > 员工名；实例名始终保留，`crew revive`
+    /// 要用）。hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、前台会话的 `[interactive]`、待验收的
+    /// `[report waiting]` 依次在它前面），`hc send`、`crew accept` 从那里取。
     pub fn render(&self) -> String {
         let shown = self.on_duty.len();
         let mut out = match &self.dispatched_by {
@@ -316,12 +376,16 @@ impl Brief {
         let mut table = Table::new();
         for d in &self.on_duty {
             let staff = d.staff.as_deref().unwrap_or("?");
+            // 主名按显示名 > title > 员工名（DESIGN 第 24 条）；实例名始终留在括号里：Commander 要
+            // 拿它 `crew revive`、按名字认终端，不能被显示名顶掉。
             let instance = d.instance.as_deref().unwrap_or("?");
-            let status = d.status.as_deref().unwrap_or("?");
-            let name = match &d.title {
-                Some(title) => format!("{title} · {staff} ({instance})"),
-                None => format!("{staff} ({instance})"),
+            let name = match (&d.alias, &d.title) {
+                (Some(alias), Some(title)) => format!("{alias} · {title} · {staff} ({instance})"),
+                (Some(alias), None) => format!("{alias} · {staff} ({instance})"),
+                (None, Some(title)) => format!("{title} · {staff} ({instance})"),
+                (None, None) => format!("{staff} ({instance})"),
             };
+            let status = d.status.as_deref().unwrap_or("?");
             // 标记都放在同一列，依次是 `[orphan]`、`[interactive]`、`[report waiting]`；都没有时留空，
             // 地址仍然从同一列开始。
             let mark = [
@@ -333,7 +397,18 @@ impl Brief {
             .flatten()
             .collect::<Vec<_>>()
             .join("  ");
+            let reports_to = d.reports_to.as_ref().map(|r| {
+                let who = r.name.clone().unwrap_or_else(|| r.address.clone());
+                match r.source {
+                    report::Source::Label => format!("→ {who}"),
+                    other => format!("→ {who} (fallback: {})", other.as_str()),
+                }
+            });
+            let liaisons = (!d.liaisons.is_empty()).then(|| d.liaisons.join(", "));
             let notes: Vec<String> = [
+                ("doing", &d.doing),
+                ("to", &reports_to),
+                ("peer", &liaisons),
                 ("branch", &d.branch),
                 ("task", &d.task),
                 ("report", &d.report),

@@ -187,7 +187,7 @@ export function useRoute(): [Route, (route: Route) => void] {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
 
-  // 主区域的切换不产生历史记录：旧网页用 replaceState，j / k 连按不该把后退按钮塞满。
+  // 主区域的切换不产生历史记录：切标签 / 切格子不该把后退按钮塞满。
   // replaceState 不触发 hashchange，所以这里必须自己 setRoute。
   const go = useCallback((next: Route) => {
     const hash = routeHash(next);

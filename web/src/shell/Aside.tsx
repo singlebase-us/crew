@@ -26,10 +26,8 @@ export interface AsideProps {
   selected: string | null;
   /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02）。 */
   focus: string | null;
-  /** 这个地址该圈哪一节的行（唯一一行；`j` / `k` 的高亮在时是 `null`）。 */
+  /** 这个地址该圈哪一节的行（唯一一行）。 */
   focusPlace: TermPlace | null;
-  /** `j` / `k` 移动的高亮（`#staff .row.cursor`，O3）；还没按过时为 `null`。 */
-  cursor: string | null;
   staff: StaffSummary[] | null;
   visible: StaffSummary[];
   lint: LintFinding[];
@@ -61,6 +59,8 @@ export interface AsideProps {
   onEnded: (ended: readonly string[]) => void;
   /** 正在结束的终端（用户 2026-11-30）：左栏渲染时把它们的行 / 子树过滤掉。 */
   ending: Ending;
+  /** 改好了一个显示名（`crew.alias`）：`App` 重读在岗列表，左栏立刻换成新名字。 */
+  onRenamed: () => void;
 }
 
 export function Aside({
@@ -72,7 +72,6 @@ export function Aside({
   selected,
   focus,
   focusPlace,
-  cursor,
   staff,
   visible,
   lint,
@@ -89,6 +88,7 @@ export function Aside({
   onMove,
   onEnded,
   ending,
+  onRenamed,
 }: AsideProps): ReactNode {
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -114,12 +114,12 @@ export function Aside({
         onMove={moveInst}
         onEnded={onEnded}
         ending={ending}
+        onRenamed={onRenamed}
       />
       <StaffList
         staff={staff}
         visible={visible}
         selected={selected}
-        cursor={cursor}
         lint={lint}
         onSelect={onOpenProfile}
         onEdit={onEdit}

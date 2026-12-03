@@ -423,3 +423,116 @@ fn mcp_mem_add_rerenders_commander_prompt() {
         .expect("预渲染的 _.md");
     assert!(text.contains("经 MCP 记的"), "{text}");
 }
+
+/// `crew_doing` 的假 hc：t3 是 fe-dev 的终端，t2 是 Commander boss 的终端。
+fn doing_sandbox() -> Sandbox {
+    let mut sb = Sandbox::new();
+    sb.add_staff("fe-dev", PROFILE);
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let dir = sb.root().join("hc-get");
+    for (address, staff) in [("t2", "boss"), ("t3", "fe-dev")] {
+        write_file(
+            &dir.join(format!("{address}.json")),
+            &json!({"address": address, "name": format!("{staff}-x"),
+                    "labels": {"crew": "1", "crew.staff": staff}})
+            .to_string(),
+        );
+    }
+    sb.set_env("FAKE_HC_GET_DIR", &dir);
+    sb
+}
+
+fn label_calls(sb: &Sandbox) -> Vec<String> {
+    let log = std::fs::read(sb.hc_log()).unwrap_or_default();
+    String::from_utf8_lossy(&log)
+        .split("__CALL__\0")
+        .filter(|c| c.starts_with("label\0"))
+        .map(|c| c.trim_end_matches('\0').replace('\0', " "))
+        .collect()
+}
+
+/// 员工经 MCP 改自己终端的 `crew.doing`（PLAN §4.33.2）：身份是 `HC_TERMINAL_ID` 的终端。
+#[test]
+fn crew_doing_sets_the_own_terminal_label() {
+    let mut sb = doing_sandbox();
+    sb.set_env("HC_TERMINAL_ID", "t3");
+    let out = session(
+        &sb,
+        Some("fe-dev"),
+        &[
+            initialize(1),
+            tool_call(2, "crew_doing", json!({ "text": "writing\nthe tests" })),
+            tool_call(3, "crew_doing", json!({ "text": "" })),
+        ],
+    );
+    out.assert_code(0);
+    let res = responses(&out);
+    assert_eq!(res[1]["result"]["isError"], false, "{}", res[1]);
+    assert_eq!(
+        result_text(&res[1]),
+        "fe-dev-x: crew.doing=writing the tests"
+    );
+    assert_eq!(result_text(&res[2]), "removed crew.doing from fe-dev-x");
+    assert_eq!(
+        label_calls(&sb),
+        [
+            "label t3 crew.doing=writing the tests",
+            "label t3 crew.doing="
+        ]
+    );
+}
+
+/// 改不了别人的终端，不在 hc 终端里也改不了；超长与凭据同样拒绝。都不打标签。
+#[test]
+fn crew_doing_refuses_other_terminals_and_bad_text() {
+    // 凭据样本要短于 32 列，否则先被长度上限拒绝、测不到凭据扫描。
+    let secret = "token sk-FAKEnotarealsecret0001".to_owned();
+    let cases = [
+        (
+            Some("t2"),
+            "x".to_owned(),
+            "terminal t2 belongs to staff boss, not to fe-dev",
+        ),
+        (
+            None,
+            "x".to_owned(),
+            "staff fe-dev is not running in an hc terminal started by crew",
+        ),
+        (
+            Some("t3"),
+            "y".repeat(33),
+            "doing is 33 columns wide, over the limit of 32",
+        ),
+        (
+            Some("t3"),
+            "修".repeat(17),
+            "Keep doing to a short phrase of at most 32 columns",
+        ),
+        (Some("t3"), secret.clone(), "crew.doing"),
+    ];
+    for (terminal, text, needle) in cases {
+        let mut sb = doing_sandbox();
+        if let Some(t) = terminal {
+            sb.set_env("HC_TERMINAL_ID", t);
+        }
+        let out = session(
+            &sb,
+            Some("fe-dev"),
+            &[
+                initialize(1),
+                tool_call(2, "crew_doing", json!({ "text": text })),
+            ],
+        );
+        out.assert_code(0);
+        let res = responses(&out);
+        assert_eq!(res[1]["result"]["isError"], true, "{}", res[1]);
+        let message = result_text(&res[1]);
+        assert!(message.contains(needle), "{message}");
+        assert!(message.contains("hint: "), "{message}");
+        assert!(!message.contains(&secret), "不回显凭据：{message}");
+        assert!(label_calls(&sb).is_empty(), "{terminal:?}: 不打标签");
+    }
+}

@@ -1,4 +1,5 @@
-// 终端里的链接（OSC 8 超链接，PLAN §4.23）：xterm 不设 `linkHandler` 时点链接会先弹
+// 终端里的链接（PLAN §4.23）：程序用 OSC 8 包起来的超链接，和普通文本里认出来的 http(s) 地址
+// （`@xterm/addon-web-links`）走同一套规则。xterm 不设 `linkHandler` 时点 OSC 8 链接会先弹
 // `confirm("Do you want to navigate to …")` 再 `window.open`。这里换成和 VS Code 终端一样：
 // 悬停有下划线和手形指针（xterm 自带），按住 Ctrl（macOS 是 Cmd）单击才打开，直接开、不确认。
 //
@@ -31,6 +32,14 @@ export interface ClickMods {
 export function opensLink(event: ClickMods, mac: boolean): boolean {
   if (event.altKey || event.shiftKey) return false;
   return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/**
+ * 单击了一个链接（OSC 8 的地址，或纯文本里认出来的那一段）：要打开的地址，不打开时 `null`。
+ * 普通单击留给选文字；只开 http / https。
+ */
+export function linkToOpen(event: ClickMods, text: string, mac: boolean): string | null {
+  return opensLink(event, mac) ? openableUrl(text) : null;
 }
 
 /** 悬停提示里的修饰键写法。 */

@@ -20,9 +20,15 @@ pub struct DispatchArgs {
     /// Working directory, e.g. a worktree (default: current directory)
     #[arg(long)]
     cwd: Option<PathBuf>,
-    /// hc address to report back to (default: $HC_TERMINAL_ID)
-    #[arg(long)]
+    /// Instance (or hc address) the staff member reports to (default: the terminal running this command, $HC_TERMINAL_ID)
+    #[arg(long, value_name = "INSTANCE")]
     report_to: Option<String>,
+    /// Instance the staff member may talk to directly for this task; repeat for more
+    #[arg(long = "liaison", value_name = "INSTANCE")]
+    liaisons: Vec<String>,
+    /// A short phrase on what the staff member is doing, at most 32 columns (default: the task file's title, cut to fit)
+    #[arg(long)]
+    doing: Option<String>,
     /// Instance name (default: <staff>-<repo>, deduplicated against live terminals)
     #[arg(long)]
     name: Option<String>,
@@ -48,11 +54,20 @@ pub fn run(args: DispatchArgs) -> crew::Result<()> {
             )
         })?,
     };
+    // 派活人是本项目的 Commander：汇报对象存符号（PLAN §4.33）。dry-run 不碰 hc。
+    let commander = if args.dry_run {
+        None
+    } else {
+        crew::launch::relation::caller_commander(&home)
+    };
     let req = Request {
         staff: args.staff,
         task: Some(args.task),
         cwd,
         report_to: args.report_to,
+        liaisons: args.liaisons,
+        doing: args.doing,
+        commander,
         name: args.name,
         dry_run: args.dry_run,
         resume: None,
@@ -63,7 +78,7 @@ pub fn run(args: DispatchArgs) -> crew::Result<()> {
     let plan = if args.dry_run {
         run::plan(&home, &req, &env, || Ok(Vec::new()))?
     } else {
-        run::plan(&home, &req, &env, hc::live_names)?
+        run::plan(&home, &req, &env, hc::live_terminals)?
     };
     for warning in &plan.warnings {
         eprintln!("{warning}");
@@ -128,6 +143,9 @@ pub fn run(args: DispatchArgs) -> crew::Result<()> {
             "sent": outcome.sent,
             "prompt_bytes": outcome.prompt_bytes,
             "session": outcome.session,
+            "reports_to": plan.reports_to,
+            "liaisons": plan.liaisons,
+            "doing": plan.doing,
         }))?;
     } else {
         let mut table = crew::view::table::Table::new();

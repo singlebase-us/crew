@@ -119,8 +119,9 @@ fn reports_name_dir_mismatch() {
     assert!(out.stderr.contains("does not match"), "{}", out.stderr);
 }
 
+/// DESIGN 第 32 条：`reviews_to` 已从 profile.toml 删掉，旧档案里还有就报出来，hint 说怎么改。
 #[test]
-fn reports_dangling_reviews_to() {
+fn reports_reviews_to_as_a_removed_field() {
     let sb = Sandbox::new();
     sb.add_staff(
         "fe-dev",
@@ -134,7 +135,17 @@ fn reports_dangling_reviews_to() {
         "{}",
         out.stderr
     );
-    assert!(out.stderr.contains("ghost"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("reviews_to is no longer a profile.toml field"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("crew dispatch --report-to"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]

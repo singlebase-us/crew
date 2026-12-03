@@ -12,11 +12,5 @@ pub fn run(old: &str, new: &str, json: bool) -> crew::Result<()> {
         return super::print_json(&renamed.to_json());
     }
     println!("renamed staff {old} to {new} ({})", renamed.dir.display());
-    if !renamed.reviews_to_updated.is_empty() {
-        println!(
-            "reviews_to updated in: {}",
-            renamed.reviews_to_updated.join(", ")
-        );
-    }
     Ok(())
 }

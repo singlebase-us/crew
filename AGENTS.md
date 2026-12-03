@@ -1,6 +1,6 @@
 # crew-rs 工程约定
 
-crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团队层。设计见 `docs/DESIGN.md`，实施计划见 `docs/PLAN.md`，待定问题见 `docs/QUESTIONS.md`。改接口或数据格式之前，先改 DESIGN / PLAN，并取得 Commander 同意。
+crew-rs 是 coding agent 团队编排器（命令 `crew`）：招聘员工、派活、汇报树与通信规则、验收、记忆，终端交给 herdr 的 `hc` 跑；crew app（`desktop/` + `web/`）是它的 Agentic IDE。设计见 `docs/DESIGN.md`，实施计划见 `docs/PLAN.md`，待定问题见 `docs/QUESTIONS.md`。改接口或数据格式之前，先改 DESIGN / PLAN，并取得 Commander 同意。
 
 ## 目录归属
 

@@ -141,7 +141,6 @@ fn detail_reports_memory() {
             "model",
             "name",
             "projects",
-            "reviews_to",
             "role",
             "scope",
             "skills",

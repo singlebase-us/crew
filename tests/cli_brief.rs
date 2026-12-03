@@ -27,7 +27,9 @@ fn sandbox() -> Sandbox {
     let get = json!({
         "address": "t14m",
         "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.task": "/runs/x/task.md",
-                   "crew.report": "/runs/x/report.md", "crew.branch": "feat-x"},
+                   "crew.report": "/runs/x/report.md", "crew.branch": "feat-x",
+                   "crew.reports_to": "be-dev-crew", "crew.liaison": "ux-crew",
+                   "crew.doing": "fix the tab focus"},
     });
     std::fs::write(dir.join("t14m.json"), get.to_string()).unwrap();
     // t15a 没有 get 文件：模拟 ls 之后刚好结束的终端。
@@ -45,6 +47,9 @@ fn brief_lists_on_duty_staff_with_task_and_report() {
         out.stdout,
         "on duty: 2 (all instances)\n\
          前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe    t14m\n    \
+         doing  fix the tab focus\n    \
+         to     → be-dev-crew\n    \
+         peer   ux-crew\n    \
          branch feat-x\n    \
          task   /runs/x/task.md\n    \
          report /runs/x/report.md\n\
@@ -61,12 +66,16 @@ fn brief_json_shape() {
         out.json(),
         json!({
             "on_duty": [
-                {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev",
+                {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev", "alias": null,
                  "title": "前端工程师", "status": "working", "cwd": "/w/fe", "task": "/runs/x/task.md",
-                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false, "interactive": false, "report_waiting": false},
-                {"address": "t15a", "instance": "be-dev-crew", "staff": null, "title": null,
+                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false, "interactive": false, "report_waiting": false,
+                 "doing": "fix the tab focus",
+                 "reports_to": {"name": "be-dev-crew", "address": "t15a", "source": "label"},
+                 "liaisons": ["ux-crew"]},
+                {"address": "t15a", "instance": "be-dev-crew", "staff": null, "alias": null, "title": null,
                  "status": "idle",
-                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false},
+                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false,
+                 "doing": null, "reports_to": null, "liaisons": []},
             ],
             "dispatched_by": null,
             "hidden": 0,
@@ -91,6 +100,8 @@ fn brief_asks_hc_for_crew_terminals_only() {
         calls,
         vec![
             vec!["ls", "--json", "--label", "crew=1"],
+            // 在线名单：给汇报对象按名字找人（PLAN §4.33）。
+            vec!["ls", "--json"],
             vec!["get", "t14m", "--json"],
             vec!["get", "t15a", "--json"],
         ]
@@ -330,12 +341,12 @@ fn brief_json_shape_with_dispatch_filter() {
         out.json(),
         json!({
             "on_duty": [
-                {"address": "t1", "instance": "mine", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false},
-                {"address": "t3", "instance": "ended", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false},
-                {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false},
+                {"address": "t1", "instance": "mine", "staff": "fe-dev", "alias": null, "title": null,
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false, "doing": null, "reports_to": null, "liaisons": []},
+                {"address": "t3", "instance": "ended", "staff": "fe-dev", "alias": null, "title": null,
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false, "doing": null, "reports_to": null, "liaisons": []},
+                {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "alias": null, "title": null,
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false, "doing": null, "reports_to": null, "liaisons": []},
             ],
             "dispatched_by": "t20",
             "hidden": 1,
@@ -527,4 +538,42 @@ fn brief_notes_a_claimed_own_terminal_with_the_clear_command() {
         "{}",
         out.stdout
     );
+}
+
+/// 显示名（`crew.alias`）：`crew brief` 用它当主名，title 与实例名都保留（实例名要给
+/// `crew revive` 用），JSON 里仍是两个字段各给一份。
+#[test]
+fn brief_shows_the_display_name_first_and_keeps_the_instance_name() {
+    let mut sb = Sandbox::new();
+    sb.add_staff(
+        "fe-dev",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let dir = sb.root().join("hc-get");
+    std::fs::create_dir_all(&dir).unwrap();
+    let get = json!({
+        "address": "t30",
+        "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.alias": "构建日志"},
+    });
+    std::fs::write(dir.join("t30.json"), get.to_string()).unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", &dir);
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        json!({"terminals": [
+            {"address": "t30", "name": "fe-dev-crew", "status": "working", "cwd": "/w/fe", "state": "live"},
+        ]})
+        .to_string(),
+    );
+    let out = sb.run(&["brief"]);
+    out.assert_code(0);
+    assert!(
+        out.stdout
+            .contains("构建日志 · 前端工程师 · fe-dev (fe-dev-crew)"),
+        "{}",
+        out.stdout
+    );
+    let listed = sb.run(&["brief", "--json"]);
+    listed.assert_code(0);
+    assert_eq!(listed.json()["on_duty"][0]["alias"], "构建日志");
+    assert_eq!(listed.json()["on_duty"][0]["instance"], "fe-dev-crew");
 }

@@ -3,6 +3,12 @@
 // `TauriGlobal`），`ipc.ts` 只在开发构建（`__CREW_DEV__`）里认它：`/api/*` 交给 `backend.ts`，终端回显键入。
 //
 // 浏览器里直接打开、或在 crew app 的开发版里（窗口按钮仍走真外壳）都能用；正式构建里没有这些代码。
+//
+// 地址栏参数（复现与时序有关的问题用，默认都关）：
+// - `mockDelay=<毫秒>`：每个 `/api/*` 请求晚这么久才回，像真外壳经 IPC 去 crew serve 那样要几帧。
+// - `mockReplay=<行数>`：终端一接上就像 hc attach 那样重放历史——开头是 hc 的复位前导（含 DECSTR 与
+//   `ESC[?2026l`），再清屏、画这么多行历史和提示符，切成 16 KiB 一段、每段隔 `mockChunkMs`（默认 4）毫秒送到，
+//   一次重放会跨好几帧（真 app 里经 stdio、外壳和 IPC 送到时就是这样）。
 
 import type { WireRequest } from "../../src/api/wire.ts";
 import { handle } from "./backend.ts";
@@ -25,6 +31,41 @@ const streams = new Map<number, Stream>();
 let nextStream = 1;
 const encoder = new TextEncoder();
 const later = (fn: () => void) => setTimeout(fn, 0);
+const knobs = new URLSearchParams(globalThis.location?.search ?? "");
+const knob = (name: string, fallback: number): number => {
+  const value = Number(knobs.get(name) ?? fallback);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+};
+const API_DELAY_MS = knob("mockDelay", 0);
+const REPLAY_LINES = knob("mockReplay", 0);
+const CHUNK_MS = knob("mockChunkMs", 4);
+/** hc attach 重放开头的复位前导（照真实 hc 0.1.22 的字节，节选）：取消粘贴 / 鼠标 / 同步输出等模式，回主屏、清屏。 */
+const HC_PREAMBLE = "\x18\x1b[!p\x1b[?2026l\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[H\x1b[2J";
+const CHUNK_BYTES = 16 * 1024;
+
+/** 像 hc attach 那样重放：前导 + 历史 + 提示符，切段、隔一会儿送一段。 */
+function replay(stream: Stream, address: string): void {
+  let text = HC_PREAMBLE;
+  for (let line = 1; line <= REPLAY_LINES; line += 1) {
+    text += `history ${address} line ${line} ${"·".repeat(48)}\r\n`;
+  }
+  text += greeting(address);
+  const bytes = encoder.encode(text);
+  let offset = 0;
+  const next = () => {
+    if (!streams.has(streamIdOf(stream)) || offset >= bytes.length) return;
+    const piece = bytes.slice(offset, offset + CHUNK_BYTES);
+    offset += CHUNK_BYTES;
+    stream.data.onmessage(piece.buffer);
+    setTimeout(next, CHUNK_MS);
+  };
+  next();
+}
+
+function streamIdOf(stream: Stream): number {
+  for (const [id, entry] of streams) if (entry === stream) return id;
+  return -1;
+}
 
 function send(stream: Stream, text: string): void {
   const bytes = encoder.encode(text);
@@ -47,6 +88,7 @@ const realShell = (): boolean => typeof (globalThis as { __TAURI__?: unknown }).
 async function invoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   switch (command) {
     case "api":
+      if (API_DELAY_MS > 0) await new Promise((resolve) => setTimeout(resolve, API_DELAY_MS));
       return handle(args as unknown as WireRequest);
     case "get_desktop":
       return {
@@ -63,8 +105,11 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
       streams.set(id, stream);
       const address = /\/api\/terminals\/([^/]+)\//u.exec(String(args.path))?.[1] ?? "?";
       later(() => {
-        stream.event.onmessage({ type: "size", cols: 80, rows: 24 });
-        send(stream, greeting(address));
+        // 同 hc：回报的就是握手要的尺寸。
+        const query = new URLSearchParams(String(args.path).split("?")[1] ?? "");
+        stream.event.onmessage({ type: "size", cols: Number(query.get("cols") ?? 80), rows: Number(query.get("rows") ?? 24) });
+        if (REPLAY_LINES > 0) replay(stream, address);
+        else send(stream, greeting(address));
       });
       return id;
     }
@@ -80,7 +125,15 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
     case "term_ack":
     case "set_ui_lang":
     case "set_ui_theme":
+    case "page_ready":
       return null;
+    case "list_fonts":
+      // 常见的系统字体；浏览器里没装的那些，页面量宽度时会认作比例字体（终端列表里就不出现）。
+      return [
+        "Arial", "Cascadia Code", "Cascadia Mono", "Consolas", "Courier New", "DejaVu Sans", "DejaVu Sans Mono",
+        "DejaVu Serif", "Georgia", "JetBrains Mono", "Liberation Mono", "Liberation Sans", "Microsoft YaHei",
+        "Noto Sans", "Noto Sans CJK SC", "Noto Sans Mono", "Noto Serif", "Segoe UI", "Times New Roman", "Ubuntu",
+      ];
     case "switch_location":
       console.info("crew mock: switch_location (the real shell would open the location picker)");
       return null;

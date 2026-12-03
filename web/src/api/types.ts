@@ -26,7 +26,6 @@ export interface StaffDetail {
   agent: AgentName;
   model: string | null;
   effort: Effort | null;
-  reviews_to: string | null;
   scope: Scope;
   projects: string[];
   skills: string[];
@@ -46,7 +45,6 @@ export interface HireRequest {
   model?: string | null;
   /** 不传 = 用 agent 自己的默认。 */
   effort?: Effort;
-  reviews_to?: string | null;
   skills?: string[];
   mcp?: string[];
   args?: string[];
@@ -77,7 +75,6 @@ export interface ProfileEdit {
   effort: Effort | null;
   scope: Scope;
   projects: string[];
-  reviews_to: string | null;
   skills: string[];
   mcp: string[];
   args: string[];
@@ -89,7 +86,6 @@ export interface Renamed {
   name: string;
   /** 新的员工目录（绝对路径）。 */
   dir: string;
-  reviews_to_updated: string[];
   relabeled: string[];
   /** 改名已完成后的提醒（改 hc label 失败等），给人看。 */
   warnings: string[];
@@ -233,25 +229,50 @@ export interface HcTerminal {
    * hc 不能改终端名，只能加 label（PLAN §4.8）。有名字时服务端不加这个字段。
    */
   staff?: string | null;
+  /** 用户起的显示名（`crew.alias` label，`crew alias` 写的）；没有改名时是 `null`。 */
+  alias?: string | null;
   agent?: string | null;
   status?: string | null;
   state?: string | null;
   where?: string | null;
   cwd?: string | null;
   parent?: string | null;
+  /** 在干什么（hc 标签 `crew.doing`，PLAN §4.33）；没有时为 `null`，旧 serve 没有这个键。 */
+  doing?: string | null;
+  /** 汇报对象（`crew.reports_to` 解析后）；没有汇报标签时为 `null`。 */
+  reports_to?: ReportTo | null;
+  /** 本任务的对接人（实例名，`crew.liaison`）。 */
+  liaisons?: string[];
 }
+
+/**
+ * 汇报对象（PLAN §4.33.1）。`source`：`label` = 标签指向的实例在岗；`commander` / `parent` = 有标签但那个
+ * 实例不在了，退到 Commander、再退到启动者。
+ */
+export interface ReportTo {
+  name: string | null;
+  address: string;
+  source: ReportSource;
+}
+
+export type ReportSource = "label" | "commander" | "parent";
 
 export interface InstanceParent {
   address: string;
   name: string | null;
   /** 同 `HcTerminal.staff`：组头没有终端名时，`crew.staff` label 说它属于哪个员工。 */
   staff?: string | null;
+  /** 同 `HcTerminal.alias`：用户给组头起的显示名。 */
+  alias?: string | null;
   agent: string | null;
   status: string | null;
   state: string | null;
   where: string | null;
   /** `null` = 全量列表拿不到，父终端是否存在未知。 */
   present: boolean | null;
+  doing?: string | null;
+  reports_to?: ReportTo | null;
+  liaisons?: string[];
 }
 
 export interface InstanceNode {
@@ -315,6 +336,12 @@ export interface Ended {
   address: string;
 }
 
+/** `POST /api/terminals/<地址>/alias`（PLAN §4.8）：`alias` 是新显示名，`null` 表示回到实例名。 */
+export interface Aliased {
+  address: string;
+  alias: string | null;
+}
+
 /** `POST /api/render`。 */
 export interface Rendered {
   html: string;
@@ -334,6 +361,8 @@ export interface FlowGraphNode {
   /** 父子关系成环，已在这里断开（`parent` 为 `null`）。 */
   cycle: boolean;
   name: string | null;
+  /** 用户起的显示名（`crew.alias` label）；没有改名时是 `null`。 */
+  alias: string | null;
   where: string | null;
   agent: string | null;
   state: string | null;
@@ -344,6 +373,11 @@ export interface FlowGraphNode {
   title: string | null;
   /** profile 配置的模型；没写或员工已删除时为 `null`。 */
   model: string | null;
+  /** 在干什么（`crew.doing`）；旧 serve 没有这个键。 */
+  doing?: string | null;
+  /** 汇报对象的地址（PLAN §4.33.3）；`null` = 没有汇报标签，图上不连线。 */
+  reports_to?: string | null;
+  report_source?: ReportSource | null;
 }
 
 /** 挂在节点下、本身不是节点的 live 终端。 */

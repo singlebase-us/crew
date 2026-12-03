@@ -13,7 +13,6 @@ title = "前端工程师"
 agent = "pi"
 model = "magpie/group/ds-group"
 effort = "high"
-reviews_to = "senior-be"
 scope = "global"
 skills = ["commit", "diagnose"]
 mcp = ["kanzo"]
@@ -38,7 +37,7 @@ fn label_lines_that_repeat_profile_toml_are_reported() {
             "3: PROFILE.md repeats the title from profile.toml (前端工程师)",
             "4: PROFILE.md repeats the agent from profile.toml (pi)",
             "5: PROFILE.md repeats the effort from profile.toml (high)",
-            "6: PROFILE.md repeats the reviews_to from profile.toml (senior-be)",
+            "6: PROFILE.md names a reviewer (senior-be); who a staff member reports to is set per task with crew dispatch --report-to, not in the profile",
         ]
     );
     assert_eq!(drifts[0].hint, HINT);
@@ -88,14 +87,16 @@ fn a_value_profile_toml_does_not_set_is_reported() {
 }
 
 #[test]
-fn a_commander_owes_its_review_line_to_the_manual() {
+fn a_review_line_in_the_profile_is_reported_as_set_per_task() {
     let commander = profile(
         "name = \"commander\"\ntitle = \"主管\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
     );
     let drifts = drift(&commander, "- 评审线：`owner`\n");
     assert_eq!(
         messages(&drifts),
-        ["1: PROFILE.md names the reviews_to (owner), which profile.toml does not set"]
+        [
+            "1: PROFILE.md names a reviewer (owner); who a staff member reports to is set per task with crew dispatch --report-to, not in the profile"
+        ]
     );
 }
 
@@ -132,7 +133,7 @@ fn a_sentence_that_starts_with_a_field_word_is_left_alone() {
         messages(&found),
         [
             "5: PROFILE.md says title is 前端, but profile.toml says 前端工程师",
-            "6: PROFILE.md says reviews_to is 无, but profile.toml says senior-be",
+            "6: PROFILE.md names a reviewer (无); who a staff member reports to is set per task with crew dispatch --report-to, not in the profile",
         ]
     );
 }

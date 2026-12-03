@@ -12,7 +12,7 @@
 // （用户 2026-11-30 12:34）。hc 会连带结束下级，所以菜单项算好这次一起结束的地址，
 // 由 `App` 判断正开着的终端页要不要回空状态。点了同一帧先藏起来（`ending`），kill 在后台跑。
 
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { FailureInline } from "../widgets/Failure";
@@ -23,7 +23,7 @@ import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
-import { shellName, shellRows } from "./shells";
+import { onDutyAddresses, shellName, shellRows } from "./shells";
 import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
@@ -31,14 +31,18 @@ import { type InstMove } from "./useRowOrder";
 import { addressSelector, type TermPlace, revealKeys } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
-import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
+import { instanceNote, rootName, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
+import { doingLine, reportsToNote } from "../doing";
 import { useToast } from "./Toast";
+import { ALIAS_MAX, aliasChange } from "./alias";
+import { useAliasTerminal } from "./useAliasTerminal";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
 
 /**
  * 这一行属于哪个员工：终端上没有名字时服务端用 `crew.staff` label 补了 `staff`
- * （前台 `crew run`，PLAN §4.8）；否则按实例名 `<员工>-<项目>` 推。
+ * （前台 `crew run`，PLAN §4.8）；网页 shell 里前台跑员工时既有名字也有 `staff`。
+ * 否则按实例名 `<员工>-<项目>` 推。
  */
 function staffOfInstance(terminal: { name?: string | null; staff?: string | null }, staffNames: string[]): string | null {
   return terminal.staff ?? staffOfInstanceName(terminal.name, staffNames);
@@ -60,7 +64,7 @@ export interface InstancesProps {
   focus: string | null;
   /**
    * 这个地址该圈哪一节的行（`focusRow` 算好的唯一一行）：同一地址同时在实例树和 Shell 组里时
-   * 只圈实例行。`j` / `k` 的高亮在时 `App` 传 `null`：全局只亮一行。
+   * 只圈实例行。
    */
   focusPlace: TermPlace | null;
   /** 打开这个终端（PLAN §4.23）；非 crew 实例、Commander 也能开，所以按地址传。 */
@@ -89,6 +93,8 @@ export interface InstancesProps {
    * 地址连同子树过滤掉，刷新回来还带着它们也不画。
    */
   ending: Ending;
+  /** 改好了一个显示名（`crew.alias`）：`App` 重读在岗列表，名字立刻换成新的。 */
+  onRenamed: () => void;
 }
 
 export function InstancesPane({
@@ -109,17 +115,60 @@ export function InstancesPane({
   onMove,
   onEnded,
   ending,
+  onRenamed,
 }: InstancesProps) {
   const t = useT();
   const notify = useToast();
   const [collapsed, toggle, expand] = useCollapsed(COLLAPSE_KEY);
   const end = useEndTerminal(ending, onEnded);
+  // 改名（`crew alias` 写 `crew.alias`）：正在编辑的行地址、打开时的显示名与输入框里的文字；
+  // 一次提交后清空，回车后的失焦不会再发一次（`renamingRef` 先清掉）。
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const renamingRef = useRef<string | null>(null);
+  /** 打开编辑框那一刻的显示名：提交时与它比较，一样就不发请求（评审 R-2）。 */
+  const aliasBefore = useRef<string | null>(null);
+  const draft = useRef("");
+  const renameNow = useAliasTerminal(onRenamed);
+  const startRename = (value: { address: string; name?: string | null; alias?: string | null }) => {
+    aliasBefore.current = value.alias ?? null;
+    draft.current = value.alias ?? "";
+    renamingRef.current = value.address;
+    setRenaming(value.address);
+  };
+  /**
+   * 双击进编辑要等指针对这次点击的收尾跑完（评审 R-1）：行上的两次 click 会先调 `onTerminal`，
+   * 它在指针点击后用 `requestAnimationFrame` 把焦点送进终端；输入框要在这之后挂上才抢得回来。
+   * 输入框一挂上就是可输入控件，终端接上 WS 时也会让一步（`term/session/focusPolicy.ts`）。
+   */
+  const startRenameAfterClicks = (value: { address: string; name?: string | null; alias?: string | null }) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => startRename(value)));
+  };
+  const finishRename = (commit: boolean) => {
+    const address = renamingRef.current;
+    const before = aliasBefore.current;
+    renamingRef.current = null;
+    setRenaming(null);
+    if (!commit || address === null) return;
+    const change = aliasChange(before, draft.current);
+    if (change.kind === "keep") return;
+    void renameNow(address, change.alias);
+  };
 
   // 正在结束的行 / 子树先不画（用户 2026-11-30）：同一帧消失，kill 在后台跑。
   const list = visibleTerminals(instances?.terminals ?? [], ending.pending);
+  const staffRows = onDutyAddresses(list);
   // 网页新开的 shell 单独一组（PLAN §4.26「左栏」）：读不到时是 `null`，画「读不到」而不是「没有」。
-  const shells = shellRows(instances?.shells ?? null, ending.pending);
+  // 同一终端在岗区已经列着（前台 `crew run`）时不再画一遍（`shellRows`）。
+  const shells = shellRows(instances?.shells ?? null, ending.pending, staffRows);
   const byAddress = new Map(list.map((terminal) => [terminal.address, terminal]));
+  /** 菜单 / 双击按地址找回要改名的那一行：实例、网页 shell、组头的上级终端都在左栏里列着。 */
+  const renameAt = (address: string) => {
+    const value =
+      byAddress.get(address) ??
+      shells?.find((shell) => shell.address === address) ??
+      instances?.tree.find((group) => group.parent?.address === address)?.parent;
+    if (value !== undefined && value !== null) startRename(value);
+  };
   const tree = instances === null ? undefined : visibleTree(instances.tree, ending.pending);
 
   // 聚焦的终端藏在折叠着的组里时，先把父项展开再滚过去（用户 2026-12-02，照 VS Code 的
@@ -210,6 +259,7 @@ export function InstancesPane({
         end: (target) => void end(target, options.ended),
         split: onSplit,
         openTab: onOpenTab,
+        rename: renameAt,
       },
     );
     if (items.length === 0) return;
@@ -278,6 +328,42 @@ export function InstancesPane({
     );
   };
 
+  /**
+   * 改名输入框（和标签页重命名同一套交互，PLAN §4.26）：初值是已有显示名或空、`placeholder` 是现在
+   * 显示的名字；回车提交、Esc 取消、清空回默认名字、失焦也算提交，但内容与打开时一样就不发请求。
+   * `data-rename` 是验证脚本的句柄；双击不再进编辑（`onDoubleClick` 停住）。
+   */
+  const renameInput = (value: { address: string; name?: string | null; alias?: string | null }) => (
+    <input
+      type="text"
+      className="inst-rename name"
+      data-rename={value.address}
+      aria-label={t("Rename {name}", { name: spokenOf(value) })}
+      placeholder={spokenOf(value)}
+      maxLength={ALIAS_MAX}
+      defaultValue={draft.current}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => {
+        draft.current = event.target.value;
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finishRename(true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finishRename(false);
+        }
+      }}
+      onBlur={() => finishRename(true)}
+    />
+  );
+
   // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口。
   const openButton = (address: string, spoken: string, content: ReactNode) => (
     <button
@@ -294,28 +380,46 @@ export function InstancesPane({
   );
 
   // 给人看的名字：title + 实例后缀；没有 title 就是员工名、实例名。地址只进悬浮提示。
-  const shownOf = (terminal: { name?: string | null; staff?: string | null }) =>
-    shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles);
+  const shownOf = (terminal: { name?: string | null; staff?: string | null; alias?: string | null }) =>
+    shownTerminal(
+      { instance: terminal.name, staff: terminal.staff, alias: terminal.alias },
+      staffNames,
+      staffTitles,
+    );
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownOf(terminal)) ?? t("(unnamed)");
+  // 一行（用户 2026-12-03）：主名后面的小字有「在干什么」（`crew.doing`，PLAN §4.33）就写它、代替实例
+  // 后缀；整行超长时省略，全文在行的 `title` 里。实例名只在没有 doing 时兜底显示。
   const nameCell = (terminal: HcTerminal) => {
-    const names = { instance: terminal.name, staff: terminal.staff };
+    if (renaming === terminal.address) return renameInput(terminal);
+    // 员工名要按实例名补出来：派出去的实例有终端名、不带 `crew.staff`，显示名右边仍要认得出是谁；
+    // 网页 shell 里前台跑员工时两道都有（名字 `shell-<n>` 不算它的实例后缀，见 `naming.ts`）。
+    const names = { instance: terminal.name, staff: staffOfInstance(terminal, staffNames), alias: terminal.alias };
     const shown = shownOf(terminal);
-    const note = shownNote(shown, names);
-    const content = !shown.titled ? (
-      <span className="mono">{shown.main ?? t("(unnamed)")}</span>
-    ) : (
+    const note = instanceNote(shown, names, doingLine(terminal.doing));
+    const main = !shown.titled ? <span className="mono">{shown.main ?? t("(unnamed)")}</span> : shown.main;
+    const content = (
       <>
-        {shown.main}
-        {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
+        {main}
+        {note.text !== "" ? <span className={note.doing ? "faint inst-doing" : "faint"}>{` ${note.text}`}</span> : null}
       </>
     );
     return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : (
       <span className="name">{content}</span>
     );
   };
+  /** 汇报对象一段：「→ 名字」，回退来的再注明来源。 */
+  const reportsTip = (to: HcTerminal["reports_to"]): string | null => {
+    const note = reportsToNote(to);
+    if (note === null) return null;
+    if (note.fallback === "commander") return t("reports to {name} (Commander; the labelled instance is gone)", { name: note.target });
+    if (note.fallback === "parent") return t("reports to {name} (the launcher; the labelled instance is gone)", { name: note.target });
+    return t("reports to {name}", { name: note.target });
+  };
   const tip = (terminal: HcTerminal) =>
-    [terminal.name, terminal.staff, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+    [terminal.name, terminal.alias, terminal.staff, terminal.address, terminal.agent, terminal.cwd, reportsTip(terminal.reports_to), doingLine(terminal.doing)]
+      .filter(Boolean)
+      .join(" · ");
   // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
   // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
   const statusIcon = (raw: string | null | undefined) => {
@@ -370,6 +474,7 @@ export function InstancesPane({
         onClick={() => {
           if (terminal.address) onTerminal(terminal.address);
         }}
+        onDoubleClick={() => startRenameAfterClicks(terminal)}
         onContextMenu={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -452,7 +557,9 @@ export function InstancesPane({
     // 组头就是根节点（`tree.map(groupHeader)` 只画最上层）：显示「title · 所在目录」（用户 2026-12-02，
     // 目录从 `/cwd` 读来，还没回来时只有 title）。下面的员工行不改。
     const root =
-      parent === null ? null : rootName(staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
+      parent === null
+        ? null
+        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
@@ -462,7 +569,9 @@ export function InstancesPane({
         root
       );
     const label =
-      openable && parent !== null ? (
+      parent !== null && renaming === parent.address ? (
+        renameInput(parent)
+      ) : openable && parent !== null ? (
         openButton(parent.address, parentName, content)
       ) : (
         <span className="name">{content}</span>
@@ -470,7 +579,9 @@ export function InstancesPane({
     const rowTitle = parent
       ? gone
         ? t("Parent terminal {address} is gone", { address: parent.address })
-        : t("Parent terminal {address} (not a crew instance)", { address: parent.address })
+        : [t("Parent terminal {address} (not a crew instance)", { address: parent.address }), doingLine(parent.doing)]
+            .filter(Boolean)
+            .join(" · ")
       : t("These instances have no parent terminal");
     return (
       <div key={key}>
@@ -489,6 +600,7 @@ export function InstancesPane({
           data-open={parent !== null && openKeys.has(`term:${parent.address}`) ? "1" : undefined}
           tabIndex={0}
           onClick={openable && parent !== null ? () => onTerminal(parent.address) : undefined}
+          onDoubleClick={openable && parent !== null ? () => startRenameAfterClicks(parent) : undefined}
           onContextMenu={(event) => {
             event.preventDefault();
             if (parent === null || gone) return;
@@ -612,9 +724,10 @@ export function InstancesPane({
                     y: rect.top + rect.height,
                   });
                 }}
+                onDoubleClick={() => startRenameAfterClicks(shell)}
               >
                 <span className="twisty" />
-                <span className="mono">{name}</span>
+                {renaming === shell.address ? renameInput(shell) : <span className="mono">{name}</span>}
                 {cwd === null ? null : <span className="faint shell-cwd">{cwd}</span>}
               </div>
             );

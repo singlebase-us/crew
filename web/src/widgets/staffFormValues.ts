@@ -14,7 +14,6 @@ export interface StaffFormValues {
   scope: Scope;
   projects: string;
   model: string;
-  reviewsTo: string;
   skills: string;
   mcp: string;
   args: string;
@@ -30,7 +29,6 @@ export function emptyStaffForm(agent: AgentName): StaffFormValues {
     scope: "global",
     projects: "",
     model: "",
-    reviewsTo: "",
     skills: "",
     mcp: "",
     args: "",
@@ -48,7 +46,6 @@ export function formFromDetail(detail: StaffDetail): StaffFormValues {
     scope: detail.scope,
     projects: detail.projects.join("\n"),
     model: detail.model ?? "",
-    reviewsTo: detail.reviews_to ?? "",
     skills: detail.skills.join("\n"),
     mcp: detail.mcp.join("\n"),
     args: detail.args.join("\n"),
@@ -76,7 +73,6 @@ export function profileEditBody(values: StaffFormValues): ProfileEdit {
     effort: values.effort,
     scope: values.scope,
     projects: lines(values.projects),
-    reviews_to: orNull(values.reviewsTo),
     skills: lines(values.skills),
     mcp: lines(values.mcp),
     args: lines(values.args),

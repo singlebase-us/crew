@@ -1,6 +1,7 @@
 //! 终端查看（DESIGN 第 12 条）：M0 只读快照 `GET /api/terminals/<addr>/screen`，
 //! M1 实时画面 `GET /api/terminals/<addr>/ws?cols=&rows=`（WebSocket：服务端把 hc 的字节搬给
-//! 浏览器，浏览器回尺寸与键入），右键「退出」`POST /api/terminals/<addr>/kill`，以及当前目录
+//! 浏览器，浏览器回尺寸与键入），右键「退出」`POST /api/terminals/<addr>/kill`，
+//! 起显示名 `POST /api/terminals/<addr>/alias`（`crew.alias` label），以及当前目录
 //! `GET /api/terminals/<addr>/cwd`（PLAN §4.26 WK4-cwd）。
 //!
 //! HTTP 模式下两条路都先过 [`guard`](super::guard)：`Host` 白名单、不带 `Origin`、token 只认
@@ -14,6 +15,7 @@
 //! 输入不另设开关或票据：能走到这条连接已经过了 token，和一个写请求同等；终端就是用来输入的
 //! （用户 2026-11-28）。
 
+use super::body::{AliasBody, Req, parse_body};
 use super::guard::RequestMeta;
 use super::reply::{Reply, rejected};
 use super::{App, Server, query_param, split_url};
@@ -52,6 +54,8 @@ pub(super) enum Sub {
     Kill,
     /// 当前目录（`GET`，只读）。
     Cwd,
+    /// 起显示名（`POST`，写 `crew.alias` label，PLAN §4.8）。
+    Alias,
 }
 
 /// 切出终端地址与子路径。地址里可能有 `/`（远端终端 `wsl/t67`），所以从最后一段切。
@@ -63,6 +67,7 @@ pub(super) fn split(path: &str) -> Option<(&str, Sub)> {
         "ws" => Sub::Stream,
         "kill" => Sub::Kill,
         "cwd" => Sub::Cwd,
+        "alias" => Sub::Alias,
         _ => return None,
     };
     if address.is_empty() || address.contains("..") {
@@ -103,6 +108,19 @@ impl App {
     pub(super) fn terminal_cwd(&self, address: &str) -> crate::error::Result<Reply> {
         let cwd = hc::instances::current_dir(address)?;
         Reply::json(&serde_json::to_value(cwd).map_err(crate::view::json_error)?)
+    }
+
+    /// `POST /api/terminals/<addr>/alias`：只写 `crew.alias` label，实例名与地址不变（PLAN §4.8）。
+    /// 放行规则、长度上限与凭据扫描都由库判断（[`crate::hc::instances::alias_from_page`]）。
+    /// 不碰任何缓存：下一次轮询的 `instances::with_relations` 会现问 label，新名字随之出现。
+    pub(super) fn terminal_alias(
+        &self,
+        address: &str,
+        req: &Req<'_>,
+    ) -> crate::error::Result<Reply> {
+        let body: AliasBody = parse_body(req.body)?;
+        let alias = hc::instances::alias_from_page(address, body.alias.as_deref())?;
+        Reply::json(&crate::view::alias_json(address, alias.as_deref()))
     }
 }
 

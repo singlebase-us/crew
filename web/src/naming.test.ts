@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dirName, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
+import { dirName, instanceNote, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
 
 test("shownName leads with the title and keeps the instance suffix", () => {
   const shown = shownName({ title: "高级前端工程师", staff: "senior-fe", instance: "senior-fe-term-view" });
@@ -32,9 +32,10 @@ test("shownName never invents a name: nothing known gives null", () => {
   assert.equal(spokenName(shown), null);
 });
 
-test("instanceSuffix keeps a name that does not start with the staff name", () => {
-  assert.equal(instanceSuffix("fe-dev", "review-2"), "review-2");
+test("instanceSuffix only takes the part that belongs to that staff instance", () => {
+  assert.equal(instanceSuffix("fe-dev", "fe-dev-crew"), "crew");
   assert.equal(instanceSuffix("fe-dev", "fe-dev"), "");
+  assert.equal(instanceSuffix("fe-dev", "review-2"), "", "名字不是这个员工的实例名");
   assert.equal(instanceSuffix(null, "fe-dev-crew"), "");
 });
 
@@ -114,6 +115,28 @@ test("shownNote does not repeat the staff name when it is the main name", () => 
   assert.equal(shownNote(shownTerminal({ instance: null, staff: null }, [], titles), { instance: null, staff: null }), "");
 });
 
+test("shownTerminal lets a renamed instance lead with its display name", () => {
+  const shown = shownTerminal({ instance: "fe-dev-crew", staff: "fe-dev", alias: "构建日志" }, ["fe-dev"], new Map());
+  assert.deepEqual(shown, { main: "构建日志", suffix: "", titled: true });
+  assert.equal(spokenName(shown), "构建日志", "显示名替代整个实例后缀");
+});
+
+test("shownTerminal ignores a blank display name and keeps the instance suffix", () => {
+  const shown = shownTerminal({ instance: "fe-dev-crew", staff: null, alias: "   " }, ["fe-dev"], new Map());
+  assert.deepEqual(shown, { main: "fe-dev", suffix: "crew", titled: false });
+});
+
+test("a display name does not change which staff the instance belongs to", () => {
+  const titles = new Map([["fe-dev", "前端工程师"]]);
+  assert.equal(shownTerminal({ instance: "fe-dev-crew", staff: null, alias: "构建日志" }, ["fe-dev"], titles).main, "构建日志");
+  assert.equal(shownTerminal({ instance: "fe-dev-crew", staff: null }, ["fe-dev"], titles).main, "前端工程师");
+});
+
+test("shownNote puts the staff name after a display name", () => {
+  const names = { instance: null, staff: "fe-dev", alias: "构建日志" };
+  assert.equal(shownNote(shownTerminal(names, ["fe-dev"], new Map()), names), "fe-dev");
+});
+
 test("dirName keeps only the last segment, with or without a trailing slash", () => {
   assert.equal(dirName("/home/u/pcxx/ezjoin-platform/"), "ezjoin-platform");
   assert.equal(dirName("/home/p3g4s"), "p3g4s");
@@ -155,4 +178,24 @@ test("rootName keeps the terminal name when the staff has no title", () => {
   assert.equal(rootName(undefined, null, "/home/u/app"), "app");
   assert.equal(rootName(undefined, null, null), null);
   assert.equal(rootName("  ", "  ", "  "), null);
+});
+
+test("an instance row shows what it is doing in place of the instance suffix", () => {
+  const shown = shownName({ title: "高级前端", staff: "senior-fe", instance: "senior-fe-split-frontend" });
+  const names = { instance: "senior-fe-split-frontend", staff: "senior-fe" };
+  assert.deepEqual(instanceNote(shown, names, "设置: 界面字体与缩放"), { text: "设置: 界面字体与缩放", doing: true });
+  assert.deepEqual(instanceNote(shown, names, null), { text: "split-frontend", doing: false });
+  assert.deepEqual(instanceNote(shown, names, ""), { text: "split-frontend", doing: false });
+});
+
+test("a web shell running a staff member is named after the staff, not the shell", () => {
+  // 前台 `crew run` 给网页 shell 打上 `crew.staff`：终端名仍是 `shell-1`，但它不是这个员工的实例名，
+  // 主名按 title、后缀为空（用户 2026-12-03：在网页 shell 里启动员工后左栏别显示 shell 的名字）。
+  const titles = new Map([["fe-dev", "前端工程师"]]);
+  const names = { instance: "shell-1", staff: "fe-dev" };
+  const shown = shownTerminal(names, ["fe-dev"], titles);
+  assert.deepEqual(shown, { main: "前端工程师", suffix: "", titled: true });
+  assert.equal(spokenName(shown), "前端工程师");
+  assert.equal(shownNote(shown, names), "", "后缀不是员工名里的那一段就不显示");
+  assert.deepEqual(instanceNote(shown, names, "改左栏"), { text: "改左栏", doing: true });
 });

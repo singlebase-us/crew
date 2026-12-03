@@ -12,12 +12,12 @@ fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let home = CrewHome::at(tmp.path().canonicalize().unwrap()).unwrap();
     let f = Fixture { _tmp: tmp, home };
-    f.hire("fe-dev", None);
+    f.hire("fe-dev");
     f
 }
 
 impl Fixture {
-    fn hire(&self, name: &str, reviews_to: Option<&str>) {
+    fn hire(&self, name: &str) {
         hire::hire(
             &self.home,
             HireSpec {
@@ -28,7 +28,6 @@ impl Fixture {
                 projects: Vec::new(),
                 model: None,
                 effort: None,
-                reviews_to: reviews_to.map(str::to_owned),
                 skills: Vec::new(),
                 mcp: Vec::new(),
                 args: Vec::new(),
@@ -56,7 +55,6 @@ fn edit() -> ProfileEdit {
         effort: None,
         scope: Scope::Project,
         projects: vec![crate::testutil::native_str("/home/u/app"), " ".to_owned()],
-        reviews_to: None,
         skills: Vec::new(),
         mcp: Vec::new(),
         args: vec!["--verbose".to_owned()],
@@ -120,11 +118,6 @@ fn edit_profile_applies_lint_rules() {
         "{}",
         err.message()
     );
-
-    let mut bad = edit();
-    bad.reviews_to = Some("nobody".to_owned());
-    let err = edit_profile(&f.home, &f.name(), bad, &v0).unwrap_err();
-    assert!(err.message().contains("reviews_to"), "{}", err.message());
 
     let mut bad = edit();
     bad.projects = vec!["relative/app".to_owned()];
@@ -327,9 +320,6 @@ fn delete_refuses_live_instances_referrers_and_wrong_confirmation() {
     let err = delete_with(&f.home, &f.name(), "fe-dev", hc_down).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::External);
 
-    f.hire("lead", Some("fe-dev"));
-    let err = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap_err();
-    assert!(err.message().contains("lead"), "{}", err.message());
     assert!(f.home.staff(&f.name()).dir().join("profile.toml").is_file());
 }
 
@@ -345,7 +335,7 @@ fn delete_removes_the_dir_and_keeps_one_commander() {
         err.message()
     );
 
-    f.hire("boss", None);
+    f.hire("boss");
     make_commander(&f, "boss");
     let dir = delete_with(&f.home, &f.name(), "fe-dev", none).unwrap();
     assert_eq!(dir, f.home.staff(&f.name()).dir());
@@ -437,7 +427,6 @@ fn hire_waits_for_the_staff_set_lock() {
                 projects: Vec::new(),
                 model: None,
                 effort: None,
-                reviews_to: None,
                 skills: Vec::new(),
                 mcp: Vec::new(),
                 args: Vec::new(),

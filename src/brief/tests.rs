@@ -75,6 +75,7 @@ fn labels_come_from_get_and_remote_terminals_are_dropped() {
                 OnDuty {
                     address: "t1".into(),
                     instance: Some("fe-dev-crew".into()),
+                    alias: None,
                     staff: Some("fe-dev".into()),
                     title: Some("前端工程师".into()),
                     status: Some("working".into()),
@@ -85,10 +86,14 @@ fn labels_come_from_get_and_remote_terminals_are_dropped() {
                     orphan: false,
                     interactive: false,
                     report_waiting: false,
+                    doing: None,
+                    reports_to: None,
+                    liaisons: Vec::new(),
                 },
                 OnDuty {
                     address: "t3".into(),
                     instance: Some("be-dev-crew".into()),
+                    alias: None,
                     staff: Some("be-dev".into()),
                     title: None,
                     status: Some("idle".into()),
@@ -99,6 +104,9 @@ fn labels_come_from_get_and_remote_terminals_are_dropped() {
                     orphan: false,
                     interactive: false,
                     report_waiting: false,
+                    doing: None,
+                    reports_to: None,
+                    liaisons: Vec::new(),
                 },
             ],
             dispatched_by: None,
@@ -290,6 +298,7 @@ fn render_lists_paths_under_each_instance() {
             OnDuty {
                 address: "t1".into(),
                 instance: Some("fe-dev-crew".into()),
+                alias: None,
                 staff: Some("fe-dev".into()),
                 title: Some("前端工程师".into()),
                 status: Some("working".into()),
@@ -300,10 +309,14 @@ fn render_lists_paths_under_each_instance() {
                 orphan: false,
                 interactive: false,
                 report_waiting: false,
+                doing: None,
+                reports_to: None,
+                liaisons: Vec::new(),
             },
             OnDuty {
                 address: "t2".into(),
                 instance: Some("be-dev-crew".into()),
+                alias: None,
                 staff: Some("be-dev".into()),
                 title: None,
                 status: Some("idle".into()),
@@ -314,10 +327,14 @@ fn render_lists_paths_under_each_instance() {
                 orphan: true,
                 interactive: false,
                 report_waiting: false,
+                doing: None,
+                reports_to: None,
+                liaisons: Vec::new(),
             },
             OnDuty {
                 address: "t3".into(),
                 instance: None,
+                alias: None,
                 staff: None,
                 title: None,
                 status: None,
@@ -328,6 +345,9 @@ fn render_lists_paths_under_each_instance() {
                 orphan: true,
                 interactive: false,
                 report_waiting: false,
+                doing: None,
+                reports_to: None,
+                liaisons: Vec::new(),
             },
         ],
         dispatched_by: Some("t20".into()),
@@ -341,6 +361,37 @@ fn render_lists_paths_under_each_instance() {
          report /r/report.md\n\
          be-dev (be-dev-crew)               idle     /w/be  [orphan]  t2\n\
          ? (?)                              ?               [orphan]  t3\n"
+    );
+}
+
+#[test]
+fn render_puts_the_display_name_first_and_keeps_the_instance_name() {
+    let brief = Brief {
+        on_duty: vec![OnDuty {
+            address: "t1".into(),
+            instance: Some("fe-dev-crew".into()),
+            alias: Some("构建日志".into()),
+            staff: Some("fe-dev".into()),
+            title: Some("前端工程师".into()),
+            status: Some("working".into()),
+            cwd: Some("/w/fe".into()),
+            task: None,
+            report: None,
+            branch: None,
+            orphan: false,
+            interactive: false,
+            report_waiting: false,
+            doing: None,
+            reports_to: None,
+            liaisons: Vec::new(),
+        }],
+        dispatched_by: None,
+        hidden: 0,
+    };
+    assert_eq!(
+        brief.render(),
+        "on duty: 1 (all instances)\n\
+         构建日志 · 前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe    t1\n"
     );
 }
 

@@ -133,3 +133,21 @@ test("row_menu_items_put_the_new_tab_before_the_splits_when_the_sidebar_asks", (
     [],
   );
 });
+
+test("row_menu_items_offers_alias_before_stop_when_the_sidebar_asks", () => {
+  const renamed: string[] = [];
+  const items = rowMenuItems(
+    { staff: null, address: "t14m" },
+    {
+      openProfile: () => {},
+      end: () => {},
+      rename: (address) => renamed.push(address),
+    },
+  );
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ["rename", "stop"],
+  );
+  items[0]?.onSelect();
+  assert.deepEqual(renamed, ["t14m"]);
+});

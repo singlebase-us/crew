@@ -7,8 +7,9 @@
 // （WebView2 / WebKitGTK / Chromium）不做整页缩放。冒泡阶段给应用快捷键，编辑器、弹层先处理。
 //
 // 捕获阶段的命令一律吞掉，不看 `run` 的返回值：`captureCommand` 只返回应用自己占用的组合键（缩放、
-// Ctrl+Shift+W、Ctrl+Tab、Ctrl+Shift+T），处理得了处理不了都不该漏给终端——漏了 `Ctrl+Tab` 会作为
-// 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。
+// Ctrl+Shift+W、Ctrl+Tab、Ctrl+Shift+T、拆分屏），处理得了处理不了都不该漏给终端——漏了 `Ctrl+Tab` 会作为
+// 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。组合键前缀（`Ctrl+K`）要先吞着等第二个键，等不到就
+// 按 `CHORD_TIMEOUT_MS` 作废（`chordStep`）。
 //
 // 应用没接走的宿主行为也在这里拦（`browser.ts`）：整页缩放、刷新、后退、Backspace 后退、文件拖放、
 // 拖链接 / 图片。桌面外壳里的 WebView 不会自己「像浏览器」，但网页驱动和 Linux 的 WebKitGTK 仍会。
@@ -18,6 +19,9 @@ import { focusInRow, noteKeyInput } from "./inputModality";
 import {
   bubbleCommands,
   captureCommand,
+  type ChordPrefix,
+  CHORD_TIMEOUT_MS,
+  chordStep,
   type Command,
   type KeyContext,
   prevents,
@@ -59,11 +63,13 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
 
   useEffect(() => {
     const mac = isMac();
+    // 组合键前缀的等待状态：只活在这个 effect 里，`useEffect` 的清理函数顺手清掉定时器。
+    let pending: ChordPrefix | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const context = (event: KeyboardEvent): KeyContext => ({
       mac,
       dialogOpen: document.querySelector("dialog[open]") !== null,
       target: targetKind(event.target, latest.current.searchId),
-      inStaffList: event.target instanceof Element && event.target.closest("#staff") !== null,
       zoomActive: latest.current.zoomActive,
       paneActive: latest.current.paneActive,
     });
@@ -72,6 +78,24 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       // 监听收不到，所以「输入方式」必须在这里记（复审 2-4）。
       noteKeyInput(focusInRow());
       const ctx = context(event);
+      // 组合键（`Ctrl+K` 打头）先算：前缀要吞着等第二个键，所以不能交给 `captureCommand`。
+      const step = chordStep(event, ctx, pending);
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      pending = step.next;
+      if (pending !== null) {
+        // 等不到第二个键就把前缀丢掉；已经吞掉的 `Ctrl+K` 不补发，免得终端收到一个迟到的杀行键。
+        timer = setTimeout(() => {
+          pending = null;
+          timer = null;
+        }, CHORD_TIMEOUT_MS);
+      }
+      if (step.swallow) {
+        if (step.command !== null) latest.current.run(step.command);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const swallow = captureAction(captureCommand(event, ctx), (command) => latest.current.run(command));
       // 应用命令吞掉；宿主行为（缩放 / 刷新 / 后退 / Backspace 后退）只 preventDefault，事件继续
       // 往终端和编辑器传——它们在同一个 keydown 里要拿到 Ctrl+R、Alt+←、F5。
@@ -95,12 +119,13 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
     window.addEventListener("keydown", onCapture, true);
     window.addEventListener("keydown", onBubble);
     return () => {
+      if (timer !== null) clearTimeout(timer);
       window.removeEventListener("keydown", onCapture, true);
       window.removeEventListener("keydown", onBubble);
     };
   }, []);
 
-  // 滚轮一直挂：Ctrl+滚轮在终端里是终端缩放，别处要拦掉整页缩放（macOS 的捏合也带 ctrlKey）。
+  // 滚轮一直挂：Ctrl+滚轮在终端里是终端缩放，别处是界面缩放（应用自己的，不让 WebView 自己整页缩放；macOS 的捏合也带 ctrlKey）。
   // `passive: false` 才能 preventDefault；不按 Ctrl 的滚轮原样放行，滚动不受影响。
   useEffect(() => {
     const mac = isMac();
@@ -109,11 +134,12 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       if (!wheelZooms(event, mac)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!latest.current.zoomActive) return;
       const step = wheelZoom(carry, event.deltaY, event.deltaMode);
       carry = step.carry;
       if (step.steps === 0) return;
-      latest.current.run({ kind: "zoom", action: step.steps > 0 ? "in" : "out" }, Math.abs(step.steps));
+      // 终端里缩放终端字号，别处缩放整个界面（同按键）。
+      const kind = latest.current.zoomActive ? "zoom" : "ui-zoom";
+      latest.current.run({ kind, action: step.steps > 0 ? "in" : "out" }, Math.abs(step.steps));
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: false });
     return () => window.removeEventListener("wheel", onWheel, { capture: true });

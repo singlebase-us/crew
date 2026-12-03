@@ -123,7 +123,13 @@ fn section_order_fixed() {
     // 块内标题平移到 ### 起，所以全文只有这三个二级标题。
     assert_eq!(
         h3_of_protocol(&text),
-        ["Done and scope", "Reporting", "Memory", "Stop and report"]
+        [
+            "Done and scope",
+            "Reporting",
+            "Talking",
+            "Memory",
+            "Stop and report"
+        ]
     );
     assert!(text.contains("\n### 前端工程师\n"), "{text}");
     assert!(text.contains("\n#### 擅长\n"), "{text}");
@@ -174,6 +180,39 @@ fn only_injectable_memory() {
     assert!(!text.contains("其他项目的条目"), "{text}");
     assert!(text.contains("- [00e3] 主仓库路径的条目"), "{text}");
     assert!(text.contains("- [0001] 用 command ls"), "{text}");
+}
+
+/// 规程的上限按模板计：实例名、汇报对象、项目路径、crew 路径再长，展开后也不会把内置规程顶过上限
+/// （2026-12-03：`fe-dev-term-context-menu` 派活被拒在 2005 字）。
+#[test]
+fn long_names_do_not_push_the_protocol_over_its_cap() {
+    let root = crate::testutil::native(&format!(
+        "/home/u/{}",
+        "very-long-directory-name/".repeat(8)
+    ));
+    let project = Project::new(root.clone(), root);
+    let crew = PathBuf::from(format!(
+        "/opt/{}/bin/crew",
+        "long-install-prefix-".repeat(6)
+    ));
+    let f = Fixture::new();
+    let mut input = f.input();
+    input.project = &project;
+    input.vars.project_root = project.root();
+    input.vars.crew = &crew;
+    input.vars.instance = "fe-dev-term-context-menu-and-more";
+    input.vars.report_to = "senior-fe-split-frontend-review-x";
+    input.vars.title = "高级前端工程师（终端右键菜单与上下文）";
+    let text = system_prompt(&input).unwrap();
+    let section = text
+        .split("\n## ")
+        .find(|part| part.starts_with("成员规程") || part.starts_with("## 成员规程"))
+        .unwrap_or(&text);
+    assert!(
+        section.chars().count() > PROTOCOL_MAX_CHARS,
+        "展开后确实超过了模板上限：{}",
+        section.chars().count()
+    );
 }
 
 #[test]
@@ -306,10 +345,10 @@ fn no_unrendered_placeholders() {
     assert!(text.contains(&format!("`{KC}: PASS|ISSUES|BLOCKED`, `{KU}: {NONE}`")));
     let header = format!("{KC}: PASS\n{KU}: {NONE}\n");
     assert!(crate::report::parse(&header).unwrap().is_pass());
-    // 内置模板只用已知占位符，并在约 1.5KB 内。
+    // 内置模板只用已知占位符，并在 2KB 内（PLAN §4.33：加通信规则时从 1536 提到 2048）。
     assert!(unknown_placeholders(BUILTIN_PROTOCOL).is_empty());
     assert!(
-        BUILTIN_PROTOCOL.len() <= 1536,
+        BUILTIN_PROTOCOL.len() <= 2048,
         "{} 字节",
         BUILTIN_PROTOCOL.len()
     );
@@ -574,7 +613,7 @@ fn a_facts_section_over_its_limit_names_itself_and_points_at_profile_toml() {
 fn the_facts_section_is_generated_from_profile_toml() {
     let f = Fixture::new();
     let profile = Profile::parse(
-        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nmodel = \"magpie/group/ds-group\"\neffort = \"high\"\nreviews_to = \"senior-be\"\nscope = \"global\"\nskills = [\"commit\", \"diagnose\"]\nmcp = [\"kanzo\"]\n",
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nmodel = \"magpie/group/ds-group\"\neffort = \"high\"\nscope = \"global\"\nskills = [\"commit\", \"diagnose\"]\nmcp = [\"kanzo\"]\n",
     )
     .unwrap();
     let input = Input {
@@ -584,7 +623,7 @@ fn the_facts_section_is_generated_from_profile_toml() {
     let text = system_prompt(&input).unwrap();
     assert!(
         text.contains(
-            "## 关于你（来自 profile.toml，自动生成）\n\n这一段由 crew 从 profile.toml 生成，改它请改 profile.toml；PROFILE.md 里不要再抄一份。\n\n- 头衔：前端工程师\n- agent：pi（模型 magpie/group/ds-group，推理强度 high）\n- 评审线：senior-be\n- 上岗时自动加载的 skills：commit、diagnose\n- 额外 MCP 服务器：kanzo（在 config.toml 或 mcp.toml 里配置）\n"
+            "## 关于你（来自 profile.toml，自动生成）\n\n这一段由 crew 从 profile.toml 生成，改它请改 profile.toml；PROFILE.md 里不要再抄一份。\n\n- 头衔：前端工程师\n- agent：pi（模型 magpie/group/ds-group，推理强度 high）\n- 上岗时自动加载的 skills：commit、diagnose\n- 额外 MCP 服务器：kanzo（在 config.toml 或 mcp.toml 里配置）\n"
         ),
         "{text}"
     );

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=3d9c4b74e3a5 source-commit=ca590d1 -->
+<!-- i18n: source=README.zh-CN.md source-sha256=a728723b3e57 source-commit=174f98f -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -10,144 +10,148 @@
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-crew turns the coding agents herdr<!-- link: public herdr URL pending from the user --> starts into staff members, each with a profile and a memory that stay with it across sessions and agents.
+**The crew app is an agentic IDE**: one desktop window whose workspace of tabs and split panes holds terminals, staff profiles and memory, the team flow graph and settings, with coding agents working next to your own shells.
 
-One program, plain files in `~/.crew`; in your repo, only the git-ignored `.crew/` that holds worktrees.
+**`crew` is a coding-agent team orchestrator**: it hires staff (profiles, memory, pinned skills and MCP servers), assigns tasks to pi, claude and codex, organizes them along a report tree with talking rules, and accepts their reports; the terminals run on herdr's<!-- link: public herdr URL pending from the user --> `hc`.
 
-Everything is done in one of three places:
+One program; the data is plain files under `~/.crew`. A project repository only gets a `.crew/` directory, ignored by `.gitignore`, that holds git worktrees.
 
-- **the web page**, for you: look at staff, edit profiles and memory, hire and delete staff, see who is working for whom;
-- **the `crew` command and `crew mcp`**, for agents: assign and reattach, and staff read and write their own memory here;
-- **`hc`**, for terminals: crew starts staff through it, and waiting, sending messages and reading the screen still go through `hc`.
+Three entry points:
+
+- **the crew app**, for you: watch terminals and staff in the workspace, edit profiles and memory, hire and delete staff, and see on the flow graph who reports to whom and what each one is doing;
+- **the `crew` command and `crew mcp`**, for agents: assign tasks, bring staff back, accept reports; staff read and write their own memory and update their own "doing" line through MCP;
+- **`hc`**, for terminals: crew starts staff through it; waiting, sending messages and reading screens are still plain `hc`.
 
 ## Install
 
 > [!TIP]
-> **Just ask your agent:** *"install crew from source as the README says, then run `crew --version`."*
+> **Just tell your agent:** *"Install crew from source following the README, then run `crew --version`."*
 
-There is no release page yet, so install from source. You need herdr-core's `hc` (verified on 0.1.21 / 0.1.22), at least one of pi / claude / codex, and Rust ≥ 1.89, Node ≥ 22.12, pnpm 10.
+There is no release page yet; build from source. You need `hc` from herdr-core (verified on 0.1.21 / 0.1.22), at least one of pi / claude / codex, and Rust ≥ 1.89; building the crew app also needs Node ≥ 22.12 and pnpm 10.
 
 ```bash
-make web                 # build the embedded web page, produces web/dist/
-cargo install --path .   # installs into ~/.cargo/bin/crew
+make install-linux       # installs ~/.cargo/bin/crew (release) and prints crew --version
 crew --version           # crew 0.0.1
 ```
 
-To build without installing: `make release`, the output is in `target/release/crew`.
+To build without installing: `make release`; the binary is `release/crew` under cargo's target directory. The command line itself needs no Node.
 
-### Windows installer
+### The crew app (Windows installer)
 
 Cross-compile on Linux or WSL; prerequisites are in [install details](docs/faq.md#安装细节) (Chinese):
 
 ```bash
-make desktop-installer   # produces target/installer/crew-<version>-x64-setup.exe
-make install             # WSL only: installs on this Linux and this Windows (one side: make install-linux / make install-windows)
+make desktop-installer   # produces <cargo target dir>/installer/crew-<version>-x64-setup.exe
+make install             # WSL only: installs on this Linux and on this Windows (one side only: make install-linux / make install-windows)
 ```
 
-What you install is a desktop window; on start you choose "This PC" or one WSL distribution.
+Open **crew** from the Start menu; on the first start pick "This computer" or a WSL distribution, after that it opens straight into the workspace. The app starts `crew serve --stdio` in the background and the page talks to it only through the app: no port, no browser.
 
-## The first staff member
+## Your first staff member
 
 > [!TIP]
-> **Just ask your agent:** *"hire a code reviewer named reviewer, using pi."*
+> **Just tell your agent:** *"Hire a code reviewer named reviewer on pi."*
 
-To try it out without touching `~/.crew`, run `export CREW_HOME=$(mktemp -d)` first.
+To try it without touching `~/.crew`, first `export CREW_HOME=$(mktemp -d)`.
 
 ```bash
 crew hire reviewer --agent pi --title "Code reviewer"
-crew staff               # reviewer	Code reviewer	pi	global	0
+crew staff               # reviewer  Code reviewer  pi  global  0
 ```
 
-- **Profile**: under `~/.crew/staff/reviewer/`, `profile.toml` says which agent, model and skills to use, `PROFILE.md` holds the role description. You can edit both on the web page.
-- **Where it can be used**: `--scope project --project <path>` makes a staff member appear only in some projects; `crew staff` lists only the staff available in the current directory.
+- **Profile**: under `~/.crew/staff/reviewer/`; `profile.toml` says which agent, model, reasoning effort and skills, `PROFILE.md` is the job description. Both can be edited on the staff page of the app too.
+- **Where it is available**: `--scope project --project <path>` shows the staff member only in some projects; `crew staff` lists only the staff available in the current directory.
 - **Pinned skills and MCP**: `--skill` and `--mcp` are added on top of the agent's own and carried on every start. For the differences between the three agents, see the [agent handbook](docs/coding_agents/README.md) (Chinese).
+- **Commander**: `--template commander` hires a staff member with `role = "commander"`, who splits work, assigns it and accepts it following the teamup handbook (`skills/teamup/`).
 
-## Assign and reattach
+## Assign, report and accept
 
 > [!TIP]
-> **Just ask your agent:** *"have reviewer review this branch and report back when done."* After a restart: *"bring back all the staff that stopped."*
+> **Just tell your agent:** *"Have reviewer review this branch and report back to me."* After a restart: *"Bring back all the stopped staff."*
 
 ```bash
-crew run reviewer --task task.md --dry-run   # only prints the full hc command and system prompt, starts nothing
-crew run reviewer --task task.md             # starts on duty in a new hc terminal; the whole task file is the first message
-crew run reviewer                            # without --task: an interactive session in the current terminal
-crew revive                                  # lists the staff stopped by a restart; add --all to bring them all back
+crew dispatch reviewer --task task.md --dry-run   # print the full hc command and system prompt, start nothing
+crew dispatch reviewer --task task.md             # start in a new hc terminal with the task file as the first message
+crew run reviewer                                 # interactive session in this terminal (arguments after the name go to the agent)
+crew brief                                        # staff on duty: status, what they are doing, who they report to, task and report
+crew accept <address> --report report.md          # accept: read the report header, label the terminal with the verdict
+crew revive                                       # list staff stopped by a restart; --all brings them all back
 ```
 
-- **Reporting**: the reporting rule is in the system prompt, and reports go to the terminal that assigned the task by default; `--report-to` changes that.
-- **Finding it**: the instance name is `<staff>-<repo>` by default, deduplicated automatically; terminals carry the staff label, so `hc ls --label crew.staff=reviewer` finds it.
-- **Worktrees**: `--cwd <directory>` starts in another directory; worktrees of the same repository share one set of project memory. crew's own convention is `<repo>/.crew/worktrees/<slug>`, ignored by the project's `.gitignore`; naming and steps are in the "Git · worktree" section of [AGENTS.md](AGENTS.md).
-- **After a restart**: `crew revive` starts the agent again with the same staff, directory and instance name, recomputes the system prompt from the latest profile and memory, and reattaches it to the original session.
+- **Report tree**: dispatching records who the instance reports to (`--report-to`, the dispatcher by default; a Commander is stored as `^commander`, so a new Commander session is still found) and the flow graph draws it. `crew report-to` changes it; `--liaison` names a peer it may talk to directly for this task.
+- **Talking rules**: part of the protocol in the system prompt: tasks go down, reports go up, peers only through a liaison, review findings go to the author.
+- **Doing**: one line per instance (the task title by default); staff update their own through MCP `crew_doing`, and the app's sidebar and `crew brief` show it.
+- **Easy to find**: the instance name defaults to `<staff>-<repo>` and is de-duplicated; the terminal carries staff labels, so `hc ls --label crew.staff=reviewer` finds it.
+- **Worktrees**: `--cwd <dir>` starts in another directory; worktrees of one repository share the project memory. crew's own convention is `.crew/worktrees/<slug>` under the project root (ignored by the project's `.gitignore`); naming and workflow are in the "Git · worktree" section of [AGENTS.md](AGENTS.md) (Chinese).
+- **After a restart**: `crew revive` starts the agent again with the same staff member, directory and instance name, recomputes the system prompt from the latest profile and memory, and resumes the old session.
 
 ## Memory
 
 > [!TIP]
-> **Just ask your agent:** *"remember this: tests should assert the full argv."*
+> **Just tell your agent:** *"Remember this: tests assert the full argv."*
 
-Staff write their own memory, and it is carried automatically the next time they start.
+Staff write their own memory, and it comes with them on the next start.
 
 ```bash
-crew mem reviewer add "assert the full argv in tests" --project .
+crew mem reviewer add "Tests assert the full argv" --title "When writing tests: assert the full argv" --project .
 crew mem reviewer list
 ```
 
-- **Carried per project**: memory added with `--project` is injected only in that project; the rest comes everywhere.
-- **Checked**: there are limits on entries and characters, and a write with a secret is refused; every change is logged, and `crew mem reviewer undo` undoes the last one.
-- **Kept across agents**: when a staff member switches agents, it still carries the same profile and memory.
-- **pi uses the command, claude and codex use MCP**: on start crew registers `crew mcp` for them, for that session only.
+- **Per project**: entries with `--project` are injected only in that project; the rest go everywhere.
+- **Guarded**: entry count and size are capped, entries that contain secrets are refused, and an entry too close to an existing one needs confirming; every change is logged, and `crew mem reviewer undo` reverts the last one.
+- **Kept across agents**: a staff member who switches agents keeps the same profile and memory.
+- **Staff write through MCP**: on every start crew registers `crew mcp` for pi, claude and codex, for that session only; inside a staff session the `crew` command is read-only.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.png">
-  <img alt="A staff member's memory page: the new-memory box and usage at the top, each memory below tagged with its source and date" src="docs/img/memory-light.png">
+  <img alt="A staff member's memory page: an input for new entries and the usage at the top, then entries tagged with source and date" src="docs/img/memory-light.png">
 </picture>
 
-## Web page and team flow
+## The crew app
 
 > [!TIP]
-> **Start with the desktop app:** open **crew** from the Start menu or your applications menu. `crew serve` is its backend; opening the page in a browser yourself is only for debugging.
+> Open **crew** from the Start menu or your applications menu.
 
-```bash
-crew serve               # the desktop app's backend; prints http://127.0.0.1:7878/?token=… with a token, no browser is opened
-```
-
-- **The desktop app is the main entry point**: `crew serve` is its backend, and the page is only meant for the desktop shell's WebView; no browser is opened by default. Add `--open` to look at it in a browser yourself, which is a debugging use.
-
-- **Staff page**: profiles, memory and log can all be edited in place; hiring, deleting staff and data-directory problems are here too.
-- **Team flow**: by staff name, it draws who started whom, who is busy or idle, who sent a message to whom, and which tool was just called. It only reads the agent's session files and never takes body text.
-- **Local only**: it binds 127.0.0.1, every request needs the token; it runs in the foreground and Ctrl-C exits.
-- **The web page does not assign work**: it starts no terminals and sends no messages; those still go through `crew run` and `hc`.
+- **Workspace**: tabs and split panes put terminals, staff pages, the flow graph and settings side by side, like an IDE; a single click opens a preview tab, a double click keeps it; the layout is remembered per project.
+- **Terminals**: click an on-duty instance or a shell in the sidebar to open its hc terminal in a tab; `Ctrl+Shift+T` or "+" opens a new shell; the context menu copies, pastes, selects all and clears.
+- **Staff pages**: profile, memory, log and `profile.toml` are all editable; hiring, renaming and deleting staff and the data directory's lint findings are here too.
+- **Flow graph**: edges follow the report tree, nodes show status and what each one is doing, and the path that is working lights up. It only reads the agents' session files, never their contents.
+- **Settings**: interface language and theme, interface font and zoom, terminal font and colours, where crew runs (this computer / a WSL distribution).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/flow-dark.png">
-  <img alt="Team flow: staff hanging under Commander, the active path highlighted, each node labeled with its state" src="docs/img/flow-light.png">
+  <img alt="The flow graph: a few staff under the Commander, the working path highlighted, each node marked with its status" src="docs/img/flow-light.png">
 </picture>
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `crew hire <name>` | create a staff member; `--agent`, `--title`, `--scope`, `--skill` and the rest go into the profile, `--from <directory>` imports one |
-| `crew staff [name]` | list the staff available in the current directory, or show one |
-| `crew run <staff>` | start on duty; `--task <file>` assigns to a new hc terminal, `--dry-run` only prints |
-| `crew revive [instance…]` | list the staff stopped by a restart; pass instance names or `--all` to reattach |
-| `crew mem <staff> …` | memory: `list`, `search`, `add`, `update`, `retire`, `undo`, `log` |
-| `crew agents` | supported agents, whether each was found here, and what each can do |
-| `crew lint` | check the data directory |
-| `crew mcp` | serve stdio MCP as a staff member; registered automatically on start, so you never run it by hand |
-| `crew serve` | the desktop app's local web page; `--port` changes the port, no browser is opened by default (`--open` opens one, for debugging) |
+| `crew hire <name>` | Create a staff member; `--agent`, `--title`, `--scope`, `--skill`, `--template` and more go into the profile, `--from <dir>` imports one |
+| `crew staff [name]` | List the staff available in the current directory, or show one |
+| `crew rename <old> <new>` / `crew delete <name>` | Rename / delete a staff member |
+| `crew dispatch <staff> --task <file>` | Assign a task in a new hc terminal; `--report-to`, `--liaison`, `--doing`, `--cwd`, `--name`, `--dry-run` |
+| `crew run <staff> [args…]` | Interactive session in this terminal; arguments after the name go to the agent |
+| `crew brief` | Staff on duty; `--all` lists everyone |
+| `crew accept <address> --report <file>` | Accept a report and label the terminal with the verdict |
+| `crew report-to <instance> <target>` / `crew doing <instance> <text>` | Change who an instance reports to (and tell it) / change its "doing" line |
+| `crew revive [instance…]` | List staff stopped by a restart; give names or `--all` to bring them back |
+| `crew mem <staff> …` | Memory: `list`, `search`, `show`, `add`, `update`, `retire`, `undo`, `log` |
+| `crew agents` | Supported agents, whether each is found here, what each can do |
+| `crew lint` | Check the data directory |
+| `crew prompt` | The pre-rendered prompts a direct `pi --commander` reads |
+| `crew mcp` | stdio MCP as one staff member; registered automatically on start, no need to run it by hand |
 
-For all arguments, see `crew <command> --help`. List and view commands all support `--json`. Exit codes: `0` success, `1` validation failure or refusal, `2` usage error, `3` an external command failed.
+`crew serve` is the crew app's backend; the app starts it, and `crew --help` does not list it. Full options: `crew <command> --help`. List and show commands all take `--json`. Exit codes: `0` success, `1` validation failure or refusal, `2` usage error, `3` external command failed.
 
 ## Small and fast
 
 | | |
 |---|---|
-| Binary | 5.7 MiB, the web page is inside |
-| `crew staff` (20 staff, 10 memory entries each) | 2 ms |
-| `crew serve`, from start to printing the address | 5 ms |
-| `crew serve` memory | 4.4 MB idle, 6.7 MB after opening the web page and serving about 60 requests |
+| Program | 6.1 MiB (`make release`, 2026-12-03; the interface ships in the crew app, not in this program) |
+| `crew staff` (20 staff, 10 memory entries each) | 2 ms (2026-11-26) |
 
-Measured on a laptop with an Intel i7-14650HX in WSL2, built with `make release`, 2026-11-26.
+Measured on an Intel i7-14650HX laptop under WSL2.
 
 ## Documentation
 

@@ -3,7 +3,7 @@ name = "crew-rs"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.89"
-description = "Self-hosted, lightweight agent staff manager: the team layer of herdr."
+description = "Coding-agent team orchestrator: hire staff, dispatch tasks, report trees and memory for pi, claude and codex, on herdr terminals."
 license = "MIT"
 publish = false
 
@@ -30,6 +30,8 @@ regex-lite = "0.1.9"
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "serde", "display"] }
 tiny_http = { version = "0.12.0", default-features = false }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+# 光敲 `crew` 的员工选择器（PLAN §2、§4.34）：raw mode、备用屏、按键；不用 TUI 框架。
+crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows"] }
 
 # 测试用的假 hc、假 agent（PLAN §5.3）：Rust 写，Linux 与原生 Windows 共用。
 # cargo test 不带过滤时会顺带构建 examples，测试按 target/<…>/examples/ 找到它们。

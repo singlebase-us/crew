@@ -1,6 +1,6 @@
 //! PROFILE.md 里不该重复 profile.toml / config.toml 能编辑的内容（DESIGN 第 30 条，用户 2026-12-02）。
 //!
-//! 结构化配置（agent、model、effort、title、reviews_to、skills、mcp）只有一个来源 `profile.toml`；
+//! 结构化配置（agent、model、effort、title、skills、mcp）只有一个来源 `profile.toml`；
 //! PROFILE.md 写的是职责、工作方式和不做什么。档案里再抄一份，改配置时就漏掉档案、留下过期的值
 //! （「数据漂移」）。这里只做纯文本判断，由 `crew lint` 与网页保存时的提示使用，不改任何文件。
 //!
@@ -11,7 +11,7 @@
 //! 2. 标题里带 skill / 技能 / mcp 的段落：`## 常用 skill` 之类，名单本身在 profile.toml。
 //! 3. 单独列出某个 skill / mcp 名字的条目：`- \`commit\`：…`，而这个名字就在 profile.toml 里。
 
-use super::profile::{Profile, Role};
+use super::profile::Profile;
 
 /// `PROFILE.md` 里常用的中文字段标签与分隔符。
 ///
@@ -102,7 +102,7 @@ impl Field {
         }
     }
 
-    /// profile.toml 里的值；没有这个字段时返回空串（`model`、`effort`、`reviews_to` 可以缺省）。
+    /// profile.toml 里的值；没有这个字段时返回空串（`model`、`effort` 可以缺省）。
     fn expected(self, profile: &Profile) -> String {
         match self {
             Field::Title => profile.title.trim().to_owned(),
@@ -112,11 +112,8 @@ impl Field {
                 .effort
                 .map(|effort| effort.as_str().to_owned())
                 .unwrap_or_default(),
-            Field::Reviews => match profile.role {
-                // Commander 的评审线由 teamup 手册定，profile.toml 里不写。
-                Role::Commander => String::new(),
-                Role::Staff => profile.reviews_to.clone().unwrap_or_default(),
-            },
+            // 汇报关系不写死（DESIGN 第 32 条）：profile.toml 没有这个字段，见 `mismatch` 的专门提示。
+            Field::Reviews => String::new(),
         }
     }
 }
@@ -257,6 +254,16 @@ fn listed_name(line: &str) -> Option<String> {
 /// 除了字段本身，还认行里顺带写的模型（`- 使用的 agent：\`pi\`（模型 claude-opus-5-5）`）：
 /// 那种写法在只改 agent 时最容易留下过期的模型名。
 fn mismatch(profile: &Profile, field: Field, value: &str) -> String {
+    if field == Field::Reviews {
+        let said = unquote(value);
+        let shown = said
+            .split(WORD_END)
+            .find(|part| !part.is_empty())
+            .unwrap_or(said.as_str());
+        return format!(
+            "PROFILE.md names a reviewer ({shown}); who a staff member reports to is set per task with crew dispatch --report-to, not in the profile"
+        );
+    }
     let expected = field.expected(profile);
     let said = unquote(value);
     let first = said

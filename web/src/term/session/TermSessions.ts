@@ -28,6 +28,7 @@
 
 import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IDisposable, type ITerminalOptions, Terminal } from "@xterm/xterm";
 import { HttpError, NetworkError } from "../../api/client";
@@ -35,12 +36,13 @@ import { api } from "../../api/endpoints";
 import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
 import { gestureSpan, InputWindow } from "../userInput";
-import { openableUrl, opensLink } from "../links";
+import { linkToOpen } from "../links";
 import { patchStyleNonce } from "../noncePatch";
 import { type Display, displayOf, displayParams, refitFrames } from "../display";
 import { cwdFromOsc } from "../osc";
 import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, streamPath } from "../size";
-import { type BatchTimers, RESET, replacing, WriteBatcher } from "../writeBatch";
+import { type BatchTimers, ReplayHold, RESET, WriteBatcher } from "../writeBatch";
+import { GL_BUDGET, glToRelease } from "./glBudget";
 import {
   afterDrop,
   exitOf,
@@ -85,6 +87,16 @@ export interface TermHandle {
   subscribe(listener: (state: SessionState) => void): () => void;
   /** 「重新连接」：从头连一次，清掉重试计数。 */
   reconnect(): void;
+  /** 有选区没有（右键菜单的「复制」据此可用）。 */
+  hasSelection(): boolean;
+  /** 选区里的文字（xterm 已经按画面折好行）。 */
+  selection(): string;
+  /** 全选画面与回滚内容，焦点还给终端。 */
+  selectAll(): void;
+  /** 清掉画面与回滚内容，焦点还给终端；不发任何东西给终端里的程序。 */
+  clear(): void;
+  /** 把文字交给终端，和用户粘贴一样：xterm 按程序的括号粘贴模式编码，经 `onData` 发给 hc。 */
+  paste(data: string): void;
 }
 
 /** 全部终端共用的外观设置（终端设置 + 配色）与悬停链接的提示。 */
@@ -104,6 +116,15 @@ const timers: BatchTimers = {
     return () => window.clearTimeout(id);
   },
 };
+
+/**
+ * 单击了终端里的一个链接（OSC 8 或认出来的纯文本地址）：Ctrl / Cmd+单击、而且是 http / https 才打开。
+ * 打开用新窗口请求：桌面外壳拦下它交给系统默认浏览器（`desktop/src/page.rs` 的 `new_window`）。
+ */
+function activateLink(event: MouseEvent, text: string, mac: boolean): void {
+  const url = linkToOpen(event, text, mac);
+  if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
+}
 
 function isMac(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform);
@@ -168,16 +189,9 @@ class Engine {
       // OSC 8 链接：不设时 xterm 先弹 confirm 再开；这里按 VS Code 的习惯 Ctrl/Cmd+单击直接开，
       // 只开 http / https（见 links.ts）。下划线和手形指针是 xterm 自带的悬停样式。
       linkHandler: {
-        activate: (event, text) => {
-          if (!opensLink(event, mac)) return;
-          const url = openableUrl(text);
-          if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
-        },
-        hover: () => {
-          const owner = this.owner;
-          owner?.host?.setAttribute("title", owner.service.look.linkTitle);
-        },
-        leave: () => this.owner?.host?.removeAttribute("title"),
+        activate: (event, text) => activateLink(event, text, mac),
+        hover: () => this.showLinkTitle(),
+        leave: () => this.hideLinkTitle(),
       },
       ...look.options,
     });
@@ -186,6 +200,14 @@ class Engine {
     // 按 Unicode 15 的字素簇算宽度（插件加载时自己切到 `15-graphemes`）：中文、emoji 占的格数
     // 和终端里的程序算的一致。
     terminal.loadAddon(new UnicodeGraphemesAddon());
+    // 普通文本里的 http(s) 地址（程序没用 OSC 8 包起来的，绝大多数是这种）：官方插件认出来、悬停加下划线，
+    // 打开规则和 OSC 8 链接同一套（用户 2026-12-03：「终端里面的 URL 链接无法点击」）。
+    terminal.loadAddon(
+      new WebLinksAddon((event, uri) => activateLink(event, uri, mac), {
+        hover: () => this.showLinkTitle(),
+        leave: () => this.hideLinkTitle(),
+      }),
+    );
     terminal.open(host);
 
     // 「有键盘输入」（预览标签据此转常驻，PLAN §4.26「预览标签」）：`onData` 里也有 xterm 替终端程序回
@@ -281,6 +303,16 @@ class Engine {
     this.loadGl();
   }
 
+  /** 悬停在链接上：`.term-host[title]` 提示按住哪个键单击打开。 */
+  private showLinkTitle(): void {
+    const owner = this.owner;
+    owner?.host?.setAttribute("title", owner.service.look.linkTitle);
+  }
+
+  private hideLinkTitle(): void {
+    this.owner?.host?.removeAttribute("title");
+  }
+
   /** WebGL 要等 `open()` 之后（要有挂在文档里的元素）。拿不到上下文、上下文丢了：都留给 DOM 渲染。 */
   loadGl(): void {
     if (this.webgl !== null) return;
@@ -304,7 +336,11 @@ class Engine {
     }
   }
 
-  /** 停放：交还 WebGL 上下文，画面退回 DOM 渲染（看不见，所以不在乎）。 */
+  get hasGl(): boolean {
+    return this.webgl !== null;
+  }
+
+  /** 交还 WebGL 上下文，画面退回 DOM 渲染（只在停放着时调，看不见，所以不在乎）。 */
   dropGl(): void {
     if (this.webgl === null) return;
     this.webgl.dispose();
@@ -347,6 +383,8 @@ interface Connection {
    */
   display: Display | null;
   batcher: WriteBatcher;
+  /** 把这条连接开头的整段重放包进一次同步输出（`ReplayHold`）。 */
+  replay: ReplayHold;
   abort: AbortController;
   /** 还没画过这条连接的内容（屏上可能还是上一个终端的画面）。 */
   fresh: boolean;
@@ -373,6 +411,8 @@ class Session {
   private delay: number | undefined;
   private frame = 0;
   private visible = true;
+  /** 最近一次停放的时刻：WebGL 超预算时，停放最久的先交还。 */
+  private parkedAt = 0;
   private wantFocus = false;
   /** 这一轮第一次断开的时刻（`performance.now()`）；连着时为 `null`。「正在重新连接」从这里算满 1 秒才显示。 */
   private droppedAt: number | null = null;
@@ -399,6 +439,7 @@ class Session {
     }
     this.service.occupy(this);
     this.engine.attach(host);
+    this.service.balanceGl();
     this.observer?.disconnect();
     this.observer = new ResizeObserver(() => {
       window.clearTimeout(this.delay);
@@ -423,14 +464,29 @@ class Session {
     if (!visible) {
       this.drop();
       this.calm();
-      this.engine?.dropGl();
+      // WebGL 不当场交还：新建的 WebGL 渲染要一帧之后才画得出东西，切回来时第一帧会是一块空白（逐帧截图
+      // 实测）。最近停放的几个留着上下文，超过预算才按停放先后交还（`balanceGl`）。
+      this.parkedAt = performance.now();
+      this.service.balanceGl();
       this.patch({ phase: "idle", notice: null });
       return;
     }
     this.engine?.loadGl();
+    this.service.balanceGl();
     this.retry = NO_RETRIES;
     this.patch({ phase: "connecting", notice: null });
     this.refitSoon(false);
+  }
+
+  /** WebGL 预算（`glToRelease`）要的：拿着上下文没有、看不看得见、停放了多久。 */
+  glHolder(): { item: Session; visible: boolean; parkedAt: number } | null {
+    if (this.released || this.engine === null || !this.engine.hasGl) return null;
+    return { item: this, visible: this.visible, parkedAt: this.parkedAt };
+  }
+
+  /** 交还 WebGL（停放着、超了预算）：画面退回 DOM 渲染，看不见，所以不在乎。 */
+  dropGl(): void {
+    this.engine?.dropGl();
   }
 
   focus(): void {
@@ -443,6 +499,37 @@ class Session {
     this.listeners.add(listener);
     listener(this.state);
     return () => this.listeners.delete(listener);
+  }
+
+  hasSelection(): boolean {
+    return this.engine?.terminal.hasSelection() ?? false;
+  }
+
+  selection(): string {
+    return this.engine?.terminal.getSelection() ?? "";
+  }
+
+  selectAll(): void {
+    const engine = this.engine;
+    if (engine === null) return;
+    engine.terminal.selectAll();
+    engine.terminal.focus();
+  }
+
+  clear(): void {
+    const engine = this.engine;
+    if (engine === null) return;
+    // `clear()` 只清 xterm 的画面与回滚内容；`reset()` 与写 `\x0c` 都会让终端里的程序清屏，这里不要。
+    engine.terminal.clear();
+    engine.terminal.focus();
+  }
+
+  paste(data: string): void {
+    const engine = this.engine;
+    if (engine === null) return;
+    // `paste()` 走 xterm 自己的粘贴路径（括号粘贴模式、换行转换），和浏览器里的 Ctrl+V 一样。
+    engine.terminal.paste(data);
+    engine.terminal.focus();
   }
 
   reconnect(): void {
@@ -623,6 +710,8 @@ class Session {
     window.clearTimeout(conn.blank);
     conn.link.close();
     conn.batcher.dispose();
+    // 重放到一半断了：把同步输出关掉，不让画面一直停在切换之前（xterm 自己 1 秒后也会放手）。
+    conn.replay.finish();
     this.conn = null;
   }
 
@@ -689,14 +778,18 @@ class Session {
       batcher: new WriteBatcher((data) => {
         // 写进 xterm 之后才报告流控（§4.31.1 `term_ack`）：背压跟着画面真正消化的速度走。
         const ack = () => conn.link.ack(data.length);
-        if (!conn.fresh) {
-          terminal.write(data, ack);
-          return;
+        if (conn.fresh) {
+          conn.fresh = false;
+          window.clearTimeout(conn.blank);
         }
-        conn.fresh = false;
-        window.clearTimeout(conn.blank);
-        terminal.write(replacing(data), ack);
+        conn.replay.push(data, ack);
       }, timers),
+      replay: new ReplayHold(
+        (data, done) => terminal.write(data, done),
+        timers,
+        () => performance.now(),
+        () => conn.batcher.flush(),
+      ),
       abort: new AbortController(),
       fresh: true,
       done: false,
@@ -729,6 +822,7 @@ class Session {
       },
       data: (bytes) => {
         if (conn.done) return;
+        conn.replay.arrived();
         conn.batcher.push(bytes);
       },
       close: (code, reason) => {
@@ -743,6 +837,7 @@ class Session {
         this.droppedAt ??= performance.now();
         this.patch({ phase: "idle" });
         conn.batcher.flush();
+        conn.replay.finish();
         window.clearTimeout(conn.blank);
         this.clearStale(conn);
         this.diagnose(conn);
@@ -835,6 +930,11 @@ export class TermSessions {
       focus: () => s.focus(),
       subscribe: (listener) => s.subscribe(listener),
       reconnect: () => s.reconnect(),
+      hasSelection: () => s.hasSelection(),
+      selection: () => s.selection(),
+      selectAll: () => s.selectAll(),
+      clear: () => s.clear(),
+      paste: (data) => s.paste(data),
     };
   }
 
@@ -976,6 +1076,12 @@ export class TermSessions {
    */
   backendRestarted(): void {
     for (const session of this.sessions.values()) session.reconnect();
+  }
+
+  /** 拿着 WebGL 的终端超过 `GL_BUDGET` 个时，停放最久的先交还（看得见的不动）。 */
+  balanceGl(): void {
+    const holders = [...this.sessions.values()].flatMap((session) => session.glHolder() ?? []);
+    for (const session of glToRelease(holders, GL_BUDGET)) session.dropGl();
   }
 
   /** 这个格子里另一个会话的 xterm（要被接手了）；格子是空的或就是自己时为 `null`。 */

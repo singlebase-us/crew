@@ -107,8 +107,13 @@ pub fn foreground(plan: &Plan, launch: &Launch) -> Result<i32> {
 /// 终端已经带 `crew.staff`（例如 Commander 经 `crew run <commander>` 前台上岗后，在会话里又前台
 /// 启动别人）时不认领：覆盖后退出时会把外层的身份一起摘掉。例外是失效的前台认领
 /// （[`hc::Claim::Stale`]：认领它的 crew run 已经不在前台）：那是残留，直接覆盖。
-fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
+///
+/// 显示名（`crew.alias`）不是派活 label 的一部分，而是用户随时可以给终端起的名字。认领前记下
+/// 终端原来的名字：退出时恢复它，会话期间新起的名字（认领前没有）则跟着 label 一起摘掉。
+fn claim_terminal(plan: &Plan) -> Option<Claimed<'_>> {
     let claim = plan.terminal.as_ref()?;
+    let mut alias_before = None;
+    let mut clear_alias = false;
     match hc::get_terminal(&claim.address) {
         Ok(info) if info.claim() == hc::Claim::Stale => {
             eprintln!(
@@ -117,6 +122,8 @@ fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
                 info.label("crew.staff").unwrap_or("?"),
                 plan.staff
             );
+            // 残留的名字也是上一个会话的，别再带到这次会话里。
+            clear_alias = true;
         }
         Ok(info) => {
             if let Some(outer) = info.label("crew.staff").filter(|s| !s.is_empty()) {
@@ -130,6 +137,10 @@ fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
                 );
                 return None;
             }
+            alias_before = info
+                .label(hc::ALIAS_LABEL)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
         }
         Err(e) => {
             eprintln!(
@@ -146,8 +157,15 @@ fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
             return None;
         }
     }
-    match hc::set_labels(&claim.address, &pairs(&claim.labels)) {
-        Ok(()) => Some(claim),
+    let mut labels = pairs(&claim.labels);
+    if clear_alias {
+        labels.push((hc::ALIAS_LABEL, ""));
+    }
+    match hc::set_labels(&claim.address, &labels) {
+        Ok(()) => Some(Claimed {
+            claim,
+            alias_before,
+        }),
         Err(e) => {
             eprintln!(
                 "crew: warning: could not label hc terminal {} as staff {}: {}",
@@ -165,31 +183,42 @@ fn claim_terminal(plan: &Plan) -> Option<&TerminalClaim> {
     }
 }
 
-/// agent 退出后摘掉刚打的 label（值写成空串，hc 的 `key=` 就是删除）。失败时把能手动执行的
-/// 命令打到 stderr：留着的话用户的 shell 会被当成员工，写命令都会被拒。
-fn release_terminal(claim: Option<&TerminalClaim>) {
-    let Some(claim) = claim else { return };
-    let cleared = cleared(claim);
-    if let Err(e) = hc::set_labels(&claim.address, &cleared) {
+/// agent 退出后摘掉刚打的 label（值写成空串，hc 的 `key=` 就是删除），并把显示名恢复成认领前
+/// 的样子（见 [`claim_terminal`]）。失败时把能手动执行的命令打到 stderr：留着的话用户的 shell
+/// 会被当成员工，写命令都会被拒。
+fn release_terminal(claimed: Option<Claimed<'_>>) {
+    let Some(claimed) = claimed else { return };
+    let cleared = cleared(claimed.claim, claimed.alias_before.as_deref());
+    if let Err(e) = hc::set_labels(&claimed.claim.address, &cleared) {
         eprintln!(
             "crew: warning: could not remove the staff labels from hc terminal {}: {}",
-            claim.address,
+            claimed.claim.address,
             e.message()
         );
         eprintln!(
             "hint: run `{}` by hand; until it succeeds this terminal counts as staff and its write commands are refused",
-            hc::label_clear_command(&claim.address, cleared.iter().map(|(key, _)| *key))
+            hc::label_clear_command(&claimed.claim.address, cleared.iter().map(|(key, _)| *key))
         );
     }
 }
 
-/// 摘 label 用的键值：每个打过的键写成空值（hc 的 `key=` 就是删除）。
-fn cleared(claim: &TerminalClaim) -> Vec<(&str, &str)> {
-    claim
+/// 认领成功后的终端：要摘的 claim，和认领前终端自己的显示名（`None` 表示原来没有名字）。
+struct Claimed<'a> {
+    claim: &'a TerminalClaim,
+    alias_before: Option<String>,
+}
+
+/// 摘 label 用的键值：每个打过的键写成空值（hc 的 `key=` 就是删除）。显示名一并处理：认领前
+/// 终端本来有名字就写回去，没有就摘掉会话期间给员工起的名字——否则下次在这个 shell 里
+/// `crew run` 别人，左栏还会显示上一个员工的显示名。
+fn cleared<'a>(claim: &'a TerminalClaim, alias_before: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
+    let mut cleared: Vec<(&str, &str)> = claim
         .labels
         .iter()
         .map(|(key, _)| (key.as_str(), ""))
-        .collect()
+        .collect();
+    cleared.push((hc::ALIAS_LABEL, alias_before.unwrap_or("")));
+    cleared
 }
 
 fn pairs(labels: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -255,7 +284,7 @@ fn wait_agent(cwd: &Path, argv: &[String], dispositions: job::Dispositions) -> R
     let status = job::wait(child.id()).map_err(|e| {
         Error::external(
             format!("failed to wait for {program} to exit: {e}"),
-            "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project= crew.interactive= crew.pid=)",
+            "the agent may still be running; after it exits, make sure the crew labels are gone from this terminal (hc label <address> crew= crew.staff= crew.project= crew.interactive= crew.pid= crew.alias=)",
         )
     })?;
     drop(dispositions);
@@ -413,12 +442,28 @@ mod tests {
     }
 
     /// 摘 label 时写的是空值：hc 的 `key=` 就是删除这一个键。断言的是 release_terminal 实际用的函数。
+    /// 显示名也一起摘：会话期间起的名字不能留给用户 shell 里的下一次 `crew run`。
     #[test]
     fn cleared_labels_are_empty_strings_for_every_claimed_key() {
         let claim = claim();
         assert_eq!(
-            cleared(&claim),
-            [("crew", ""), ("crew.staff", ""), ("crew.project", "")]
+            cleared(&claim, None),
+            [
+                ("crew", ""),
+                ("crew.staff", ""),
+                ("crew.project", ""),
+                (hc::ALIAS_LABEL, "")
+            ]
+        );
+    }
+
+    /// 终端本来就有名字（用户给 shell 起的）：认领不夺走它，退出时写回去。
+    #[test]
+    fn cleared_labels_restore_the_name_the_terminal_had_before() {
+        let claim = claim();
+        assert_eq!(
+            cleared(&claim, Some("web log")).last(),
+            Some(&(hc::ALIAS_LABEL, "web log"))
         );
     }
 }

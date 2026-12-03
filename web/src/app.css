@@ -171,10 +171,9 @@ header .dot { color: var(--accent); }
 .row { height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 16px; cursor: pointer; border-left: 2px solid transparent; white-space: nowrap; }
 .row:hover { background: var(--panel2); }
 .row.sel { background: var(--panel2); border-left-color: var(--accent); }
-.row.cursor { box-shadow: inset 0 0 0 1px var(--accent); }
 .row .r { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .row .name { overflow: hidden; text-overflow: ellipsis; }
-/* 行可以聚焦（Alt+↑/↓ 调序、回车打开、Shift+F10 开右键菜单）：焦点要看得见。 */
+/* 行可以聚焦（Alt+↑/↓ 调序、Shift+F10 开右键菜单）：焦点要看得见。 */
 .row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* 拖动排序（用户 2026-11-30）：被拖的行淡出，落点画在目标行的上沿或下沿。 */
 .row.dragging { opacity: .5; }
@@ -196,7 +195,7 @@ main { overflow: auto; overscroll-behavior: contain; display: flex; flex-directi
    分屏标签页占满 main，每个面板按模型算出的矩形绝对定位（平铺：拆分不会让已有的面板换父节点、重新挂载）；
    分隔条外面的 .pane-split-box 盖住整个拆分节点、不接指针，分隔条按 --ratio 定位在交界上（它按父元素的
    尺寸换算比例）。不是当前标签页的整页隐藏，终端据此停放。 */
-.workspace, .sheet.page, .sheet.page > .pane { display: contents; }
+.workspace, .sheet.page, .sheet.page > .pane, .page-buffer { display: contents; }
 .sheet[hidden] { display: none; }
 .sheet.split { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .split-pane { position: absolute; overflow: hidden; }
@@ -564,6 +563,9 @@ button.twisty:hover { color: var(--fg); }
 
 /* ---- 终端查看（PLAN §4.23）---- */
 .inst-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+/* 实例改名（PLAN §4.26「左栏」）：行里的输入框占名字的位置，和标签页重命名同一套交互。 */
+.row.inst .inst-rename { flex: 1 1 auto; min-width: 40px; max-width: 160px; padding: 1px 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; outline: none; }
+.row.inst .inst-rename:focus { border-color: var(--accent); }
 .row.grp.gone { cursor: default; }
 .term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* 断开 / 连不上 / 已退出时才出现，盖在终端上方、不占布局（终端行列不变）；平时不渲染。 */
@@ -613,3 +615,14 @@ button.twisty:hover { color: var(--fg); }
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+
+/* ---- 字体选择器（设置页「界面字体」「终端字体」，widgets/FontPicker.tsx）---- */
+.font-picker { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.font-current { justify-content: flex-start; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.font-pop { position: absolute; top: 100%; left: 0; z-index: 20; width: min(420px, 100%); margin-top: 4px; padding: 6px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
+.font-pop input { width: 100%; }
+.font-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.font-list li { padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.font-list li.active { background: var(--panel2); }
+.font-list li[aria-selected="true"] { color: var(--accent, var(--fg)); font-weight: 600; }
+

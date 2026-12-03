@@ -45,6 +45,9 @@ fn sample_plan(os: &'static str, target: Target) -> Plan {
         os,
         session: None,
         terminal: None,
+        reports_to: None,
+        liaisons: Vec::new(),
+        doing: None,
     }
 }
 
@@ -198,6 +201,9 @@ fn sources_render_matches_plan_system_prompt() {
         task: None,
         cwd: repo.clone(),
         report_to: None,
+        liaisons: Vec::new(),
+        doing: None,
+        commander: None,
         name: None,
         dry_run: true,
         resume: None,

@@ -7,8 +7,7 @@
 // 协作图、设置没有对应的行，就不圈。
 //
 // 全局只能有一行被圈（用户 2026-12-02「focus同一时间只能有一个」）：同一地址既是实例又是
-// 组头 / shell 时按 `instance > group > shell` 取一行；`j` / `k` 的高亮在时压过这里（`App`
-// 传进来的 `focusPlace` 为 `null`），两者不会同时亮。
+// 组头 / shell 时按 `instance > group > shell` 取一行。
 //
 // 判断写成纯函数（`termPlace` / `focusRow` / `sidebarRows` / `rowSelector` / `revealKeys`），
 // `focusRow.test.ts` 直接测；组件只负责按结果加 `sel` 类、展开折叠的父项、滚动。

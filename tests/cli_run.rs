@@ -31,8 +31,12 @@ fn sandbox(agent: &str) -> Sandbox {
         _ => "CREW_CODEX",
     };
     sb.set_env(var, fake_agent());
+    // `--report-to` 必须是在岗的终端（PLAN §4.33）。
+    sb.set_env("FAKE_HC_LS_REPLY", LIVE_BOSS);
     sb
 }
+
+const LIVE_BOSS: &str = r#"{"terminals":[{"address":"t1","name":"t-boss","state":"live"}]}"#;
 
 fn fake_agent() -> PathBuf {
     common::fake_agent()
@@ -280,6 +284,7 @@ fn hc_head(sb: &Sandbox, instance: &str, session: Option<&str>) -> Vec<String> {
     if let Some(id) = session {
         head.extend(["--label".to_owned(), format!("crew.session={id}")]);
     }
+    head.extend(["--label".to_owned(), format!("crew.reports_to={REPORT_TO}")]);
     head.extend([
         "--".into(),
         "/usr/bin/env".into(),
@@ -580,7 +585,7 @@ fn name_dedup_against_live() {
     let mut sb = sandbox("pi");
     sb.set_env(
         "FAKE_HC_LS_REPLY",
-        r#"{"terminals":[{"name":"fe-dev-repo","address":"t3"},{"name":"other"}]}"#,
+        r#"{"terminals":[{"name":"fe-dev-repo","address":"t3"},{"name":"other"},{"name":"t-boss","address":"t1"}]}"#,
     );
     let out = crew(&sb, &["--json"]);
     out.assert_code(0);
@@ -704,14 +709,21 @@ fn json_output_shape() {
         [
             "address",
             "cwd",
+            "doing",
             "instance",
+            "liaisons",
             "project_key",
             "prompt_bytes",
+            "reports_to",
             "sent",
             "session",
             "staff"
         ]
     );
+    assert_eq!(v["reports_to"], REPORT_TO);
+    assert_eq!(v["liaisons"], serde_json::json!([]));
+    // 任务标题只有「# 任务」：说明不了在干什么，不打 crew.doing。
+    assert_eq!(v["doing"], serde_json::Value::Null);
     assert_eq!(v["staff"], "fe-dev");
     assert_eq!(v["instance"], "fe-dev-repo");
     assert_eq!(v["address"], "t9");
@@ -921,7 +933,8 @@ fn label_set_call(sb: &Sandbox, pgid: i32) -> Vec<String> {
     ])
 }
 
-/// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。
+/// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。终端本来没有显示名，
+/// 所以会话期间起的名字也一并摘掉（`crew.alias=`）。
 #[cfg(target_os = "linux")]
 fn label_clear_call() -> Vec<String> {
     label_call(&[
@@ -930,6 +943,7 @@ fn label_clear_call() -> Vec<String> {
         "crew.project=".into(),
         "crew.interactive=".into(),
         "crew.pid=".into(),
+        "crew.alias=".into(),
     ])
 }
 
@@ -1199,6 +1213,28 @@ fn stale_claim_does_not_make_the_shell_a_staff_session() {
     assert!(agent_log(&sb).is_file(), "不再当员工会话，照常启动");
 }
 
+/// 终端本来就有显示名（用户给 shell 起的）：认领不夺走它，退出时写回去，不把 shell 的名字
+/// 当成员工会话的名字摘掉。
+#[cfg(target_os = "linux")]
+#[test]
+fn unix_foreground_restores_the_name_the_shell_had() {
+    let mut sb = tty_sandbox();
+    self_terminal(&mut sb, serde_json::json!({"crew.alias": "my shell"}));
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
+    out.assert_code(0);
+    let mut release = label_clear_call();
+    *release.last_mut().unwrap() = "crew.alias=my shell".into();
+    assert_eq!(
+        hc_calls(&sb),
+        vec![
+            get_self_call(),
+            get_self_call(),
+            label_set_call(&sb, pid),
+            release
+        ]
+    );
+}
+
 /// 同一终端里再前台 `crew run`：失效的认领直接被覆盖，退出时摘掉。
 #[cfg(target_os = "linux")]
 #[test]
@@ -1215,7 +1251,13 @@ fn stale_claim_is_replaced_by_a_new_foreground_crew_run() {
         "{}",
         out.stderr
     );
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb, pid));
+    // 残留的显示名在认领时就清掉（label_set_call 之后多一个 `crew.alias=`），退出时再摘一次。
+    let mut set = label_set_call(&sb, pid);
+    set.push("crew.alias=".into());
+    assert_eq!(
+        hc_calls(&sb),
+        vec![get_self_call(), get_self_call(), set, label_clear_call()]
+    );
 }
 
 /// hc 打 label 失败不拦住这次会话：照常启动，stderr 给一行 hint。
@@ -1252,7 +1294,7 @@ fn interactive_label_clear_failure_prints_manual_command() {
     out.assert_code(0);
     assert!(
         out.stderr.contains(
-            "hc label t-self crew= crew.staff= crew.project= crew.interactive= crew.pid="
+            "hc label t-self crew= crew.staff= crew.project= crew.interactive= crew.pid= crew.alias="
         ),
         "{}",
         out.stderr
@@ -1382,7 +1424,9 @@ fn run_and_dispatch_help() {
     for flag in [
         "--task <TASK>",
         "--cwd <CWD>",
-        "--report-to <REPORT_TO>",
+        "--report-to <INSTANCE>",
+        "--liaison <INSTANCE>",
+        "--doing <DOING>",
         "--name <NAME>",
         "--dry-run",
         "--json",
@@ -1815,7 +1859,7 @@ fn windows_stale_prompt_file_of_dead_instance_removed() {
     let mut sb = sandbox("pi");
     sb.set_env(
         "FAKE_HC_LS_REPLY",
-        r#"{"terminals":[{"address":"t1","name":"alive-x","state":"live"}]}"#,
+        r#"{"terminals":[{"address":"t1","name":"alive-x","state":"live"},{"address":"t2","name":"t-boss","state":"live"}]}"#,
     );
     let dir = sb.tmp_dir().join("crew");
     std::fs::create_dir_all(&dir).unwrap();
@@ -2320,4 +2364,211 @@ mod job_control {
         assert_eq!(ended.signal(), Some(SIGTERM), "{ended:?}");
         assert_eq!(hc_calls(&sb), claimed_calls(&sb, pgid));
     }
+}
+
+/// `hc run` 的 label 参数（`--label k=v`，到 `--` 为止）。
+fn run_labels(call: &[String]) -> Vec<String> {
+    let end = call.iter().position(|a| a == "--").unwrap_or(call.len());
+    call[..end]
+        .windows(2)
+        .filter(|w| w[0] == "--label")
+        .map(|w| w[1].clone())
+        .filter(|l| !l.starts_with("crew.session="))
+        .collect()
+}
+
+/// 派活写汇报关系与「在干什么」（PLAN §4.33）：汇报对象、对接人按实例名存，没有名字的终端按
+/// `@地址` 存并警告；doing 默认取任务标题（去掉 `Task:`）。
+#[test]
+fn dispatch_labels_report_line_liaison_and_doing() {
+    let mut sb = sandbox("pi");
+    std::fs::write(task_path(&sb), "# Task: build the staff page\n\n- do A\n").unwrap();
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t1","name":"t-boss","state":"live"},{"address":"t5","name":"ux-x","state":"live"},{"address":"t6","state":"live"}]}"#,
+    );
+    let out = crew(&sb, &["--liaison", "ux-x", "--liaison", "t6", "--json"]);
+    out.assert_code(0);
+    let calls = hc_calls(&sb);
+    assert_eq!(
+        run_labels(&calls[1]),
+        [
+            "crew=1".to_owned(),
+            "crew.staff=fe-dev".to_owned(),
+            format!("crew.project={}", project_key(sb.repo())),
+            "crew.reports_to=t-boss".to_owned(),
+            "crew.liaison=ux-x,@t6".to_owned(),
+            "crew.doing=build the staff page".to_owned(),
+        ]
+    );
+    let v = out.json();
+    assert_eq!(v["reports_to"], "t-boss");
+    assert_eq!(v["liaisons"], serde_json::json!(["ux-x", "@t6"]));
+    assert_eq!(v["doing"], "build the staff page");
+    assert!(
+        out.stderr
+            .contains("crew: hc terminal t6 has no name, so the relation is stored by address"),
+        "{}",
+        out.stderr
+    );
+}
+
+/// `--doing` 覆盖任务标题；空白与换行折成一个空格。
+#[test]
+fn dispatch_doing_flag_overrides_the_task_title() {
+    let sb = sandbox("pi");
+    std::fs::write(task_path(&sb), "# Task: build the staff page\n").unwrap();
+    crew(&sb, &["--doing", "  review\n the API  "]).assert_code(0);
+    let labels = run_labels(&hc_calls(&sb)[1]);
+    assert_eq!(labels.last().unwrap(), "crew.doing=review the API");
+}
+
+/// 没给 `--report-to` 时汇报给派活人：`HC_TERMINAL_ID` 的终端，按它的名字存，规程里也写名字。
+#[test]
+fn dispatch_reports_to_the_dispatcher_by_name_by_default() {
+    let mut sb = sandbox("pi");
+    sb.set_env("HC_TERMINAL_ID", "t1");
+    let task = task_path(&sb).display().to_string();
+    let out = sb.run(&["dispatch", "fe-dev", "--task", &task, "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["reports_to"], "t-boss");
+    // 在 hc 终端里先有一次 `hc get`（员工会话检查），派活的那次是最后一次调用。
+    let calls = hc_calls(&sb);
+    let run = calls.last().unwrap();
+    assert!(
+        run_labels(run).contains(&"crew.reports_to=t-boss".to_owned()),
+        "{calls:?}"
+    );
+    if !cfg!(windows) {
+        assert!(
+            run.iter().any(|a| a.contains("`hc send t-boss ")),
+            "{calls:?}"
+        );
+    }
+}
+
+/// 汇报对象、对接人必须在岗：不在就 exit 1 + hint，不起终端。
+#[test]
+fn dispatch_refuses_a_report_target_or_liaison_that_is_not_live() {
+    for extra in [vec!["--report-to", "nobody"], vec!["--liaison", "nobody"]] {
+        let sb = sandbox("pi");
+        let task = task_path(&sb).display().to_string();
+        let mut args = vec!["dispatch", "fe-dev", "--task", &task];
+        if extra[0] == "--liaison" {
+            args.extend(["--report-to", REPORT_TO]);
+        }
+        args.extend(&extra);
+        let out = sb.run(&args);
+        out.assert_refused_with_hint();
+        assert!(
+            out.stderr
+                .contains(&format!("{} nobody is not a live hc terminal", extra[0])),
+            "{}",
+            out.stderr
+        );
+        assert!(out.stderr.contains("run crew brief"), "{}", out.stderr);
+        assert_eq!(hc_calls(&sb), [ls_call()], "不起终端");
+    }
+}
+
+/// doing 超过 80 个字符：在调 hc 之前就拒绝。
+#[test]
+fn dispatch_refuses_a_doing_over_32_columns() {
+    // 显式给的 `--doing` 超长：拒绝，不截断（短语要由写的人挑词）。17 个汉字是 34 列。
+    for long in ["x".repeat(33), "修".repeat(17)] {
+        let sb = sandbox("pi");
+        let out = crew(&sb, &["--doing", &long]);
+        out.assert_code(1);
+        assert!(
+            out.stderr.contains(
+                "over the limit of 32 (a CJK character counts as 2)\nhint: Keep doing to a short phrase of at most 32 columns, e.g. \"fixing tab flash\"; details go in your report"
+            ),
+            "{}",
+            out.stderr
+        );
+        assert!(!sb.hc_log().exists(), "不调 hc");
+    }
+}
+
+/// 任务标题太长不挡派活：按显示宽度截到 31 列再加 `…`，完整写进 `crew.doing` 标签。
+#[test]
+fn dispatch_cuts_a_long_task_title_to_32_columns() {
+    let sb = sandbox("pi");
+    std::fs::write(
+        task_path(&sb),
+        format!("# 任务：{}\n\n- 做 A\n", "终端右键菜单与上下文".repeat(4)),
+    )
+    .unwrap();
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    let expected = format!("{}…", "终端右键菜单与上下文终端右键菜");
+    assert_eq!(out.json()["doing"], expected.as_str());
+    let labels = run_labels(&hc_calls(&sb)[1]);
+    assert_eq!(labels.last().unwrap(), &format!("crew.doing={expected}"));
+}
+
+/// 派活人是本项目的 Commander（前台 `crew run` 认领的终端，没有实例名）：汇报对象存 `^commander`，读的时候
+/// 按项目现找；规程里的 `hc send` 目标是它现在的地址（PLAN §4.33）。
+#[test]
+fn dispatch_from_the_commander_stores_the_commander_symbol() {
+    let mut sb = sandbox("pi");
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let get = sb.root().join("hc-get");
+    std::fs::create_dir_all(&get).unwrap();
+    let commander = serde_json::json!({"address": "t1", "labels": {
+        "crew": "1", "crew.staff": "boss", "crew.project": project_key(sb.repo())}});
+    std::fs::write(get.join("t1.json"), commander.to_string()).unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", &get);
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t1","state":"live"}]}"#,
+    );
+    sb.set_env("HC_TERMINAL_ID", "t1");
+    let task = task_path(&sb).display().to_string();
+    let out = sb.run(&["dispatch", "fe-dev", "--task", &task, "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["reports_to"], "^commander");
+    let calls = hc_calls(&sb);
+    let run = calls.last().unwrap();
+    assert!(
+        run_labels(run).contains(&"crew.reports_to=^commander".to_owned()),
+        "{calls:?}"
+    );
+    // 没有名字的 Commander 不再警告「按地址存、revive 后会断」。
+    assert!(!out.stderr.contains("stored by address"), "{}", out.stderr);
+    if !cfg!(windows) {
+        assert!(run.iter().any(|a| a.contains("`hc send t1 ")), "{calls:?}");
+    }
+}
+
+/// 长实例名、长汇报对象名派活不因规程展开变长被拒（2026-12-03：`--name fe-dev-term-context-menu
+/// --report-to t1xr` 报 protocol 2005 字超限）。规程上限按模板计。
+#[test]
+fn dispatch_with_long_names_is_not_refused_for_the_protocol_cap() {
+    let mut sb = sandbox("pi");
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t1","name":"senior-fe-split-frontend-review-x","state":"live"}]}"#,
+    );
+    let task = task_path(&sb).display().to_string();
+    let out = sb.run(&[
+        "dispatch",
+        "fe-dev",
+        "--task",
+        &task,
+        "--name",
+        "fe-dev-term-context-menu-long-x",
+        "--report-to",
+        "senior-fe-split-frontend-review-x",
+        "--json",
+    ]);
+    out.assert_code(0);
+    assert_eq!(out.json()["instance"], "fe-dev-term-context-menu-long-x");
+    assert_eq!(
+        out.json()["reports_to"],
+        "senior-fe-split-frontend-review-x"
+    );
 }

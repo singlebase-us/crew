@@ -34,7 +34,6 @@ export const staff: StaffDetail[] = [
     agent: "pi",
     model: null,
     effort: null,
-    reviews_to: null,
     scope: "global",
     projects: [],
     skills: ["teamup"],
@@ -49,7 +48,6 @@ export const staff: StaffDetail[] = [
     agent: "claude",
     model: "claude-opus-5-5",
     effort: "medium",
-    reviews_to: "commander",
     scope: "project",
     projects: ["/home/dev/crew-rs"],
     skills: [],
@@ -64,7 +62,6 @@ export const staff: StaffDetail[] = [
     agent: "codex",
     model: null,
     effort: "high",
-    reviews_to: "commander",
     scope: "global",
     projects: [],
     skills: [],
@@ -125,23 +122,37 @@ export const memory: Record<string, MemoryRow[]> = {
 export const lint: LintFinding[] = [
   {
     path: "staff/be-dev/profile.toml",
-    message: "reviews_to names commander, who reviews nobody back",
+    message: "PROFILE.md repeats the agent field from profile.toml",
     hint: "this is a sample finding from the mock backend",
   },
 ];
 
 export const instances: Instances = {
   terminals: [
-    { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null },
-    { address: "m2", name: "fe-dev-sidebar", agent: "claude", status: "idle", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar", parent: "m1" },
-    { address: "m3", name: "be-dev-api", agent: "codex", status: "blocked", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1" },
+    { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Planning the report tree", reports_to: null, liaisons: [] },
+    {
+      address: "m2",
+      name: "fe-dev-sidebar",
+      agent: "claude",
+      status: "idle",
+      state: "live",
+      where: "crew-rs",
+      cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar",
+      parent: "m1",
+      doing: "Show what each instance is doing under its name in the sidebar, cut short with the full text on hover",
+      reports_to: { name: "be-dev-api", address: "m3", source: "label" },
+      liaisons: [],
+    },
+    { address: "m3", name: "be-dev-api", agent: "codex", status: "blocked", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: "Reviewing fe-dev's sidebar branch", reports_to: { name: "commander", address: "m1", source: "label" }, liaisons: [] },
+    { address: "m4", name: "fe-dev-old", agent: "claude", status: "done", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: null, reports_to: null, liaisons: [] },
   ],
   tree: [
     {
-      parent: { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", present: true },
+      parent: { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", present: true, doing: "Planning the report tree", reports_to: null, liaisons: [] },
       children: [
         { address: "m2", children: [] },
         { address: "m3", children: [] },
+        { address: "m4", children: [] },
       ],
     },
   ],
@@ -151,9 +162,11 @@ export const instances: Instances = {
 export const flow: FlowGraphReply = {
   generated_ms: 0,
   nodes: [
-    { address: "m1", kind: "staff", parent: null, present: true, cycle: false, name: "commander", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "commander", title: "Commander", model: null },
-    { address: "m2", kind: "staff", parent: "m1", present: true, cycle: false, name: "fe-dev-sidebar", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: "fe-dev", title: "Frontend developer", model: "claude-opus-5-5" },
-    { address: "m3", kind: "staff", parent: "m1", present: true, cycle: false, name: "be-dev-api", where: "crew-rs", agent: "codex", state: "live", status: "blocked", staff: "be-dev", title: "Backend developer", model: null },
+    // 汇报关系三层：commander ← be-dev-api ← fe-dev-sidebar；fe-dev-old 没有汇报标签，不连线（PLAN §4.33.3）。
+    { address: "m1", kind: "staff", parent: null, present: true, cycle: false, alias: null, name: "commander", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "commander", title: "Commander", model: null, doing: "Planning the report tree", reports_to: null, report_source: null },
+    { address: "m3", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "be-dev-api", where: "crew-rs", agent: "codex", state: "live", status: "blocked", staff: "be-dev", title: "Backend developer", model: null, doing: "Reviewing fe-dev's sidebar branch", reports_to: "m1", report_source: "label" },
+    { address: "m2", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-sidebar", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: "fe-dev", title: "Frontend developer", model: "claude-opus-5-5", doing: "Sidebar doing line", reports_to: "m3", report_source: "label" },
+    { address: "m4", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-old", where: "crew-rs", agent: "claude", state: "live", status: "done", staff: "fe-dev", title: "Frontend developer", model: null, doing: null, reports_to: null, report_source: null },
   ],
   others: [],
 };

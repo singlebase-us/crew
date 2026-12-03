@@ -9,7 +9,7 @@
 // 布局用 `@dagrejs/dagre`（纯计算），只在 `layoutFlow()` 里调用，换布局库只改这一个函数。
 
 import dagre from "@dagrejs/dagre";
-import type { FlowGraphReply } from "../api/types";
+import type { FlowGraphNode, FlowGraphReply, ReportSource } from "../api/types";
 
 /** 画出来的四种状态。hc 的其他取值和 `null` 都按 idle 画。 */
 export type Status = "blocked" | "working" | "done" | "idle";
@@ -21,12 +21,21 @@ export const STATUS_RANK: Record<Status, number> = { blocked: 0, working: 1, don
 export interface FlowNode {
   address: string;
   kind: "root" | "staff";
-  /** 父节点地址；不在图上的父地址也原样保留，布局把它当根。 */
+  /**
+   * 父节点地址：汇报对象（`reports_to`，PLAN §4.33.3），不是启动者；没有汇报标签时为 `null`（不连线，用户
+   * 2026-12-03）。不在图上的父地址也原样保留，布局把它当根。
+   */
   parent: string | null;
+  /** 汇报对象是怎么找到的；`commander` / `parent` = 标签指向的实例不在了，回退来的。 */
+  reportSource: ReportSource | null;
+  /** 在干什么（`crew.doing`）。 */
+  doing: string | null;
   present: boolean | null;
   cycle: boolean;
   /** hc 终端名。 */
   name: string | null;
+  /** 用户起的显示名（`crew.alias` label）；没有改名时是 `null`。 */
+  alias: string | null;
   where: string | null;
   agent: string | null;
   state: string | null;
@@ -42,7 +51,7 @@ export interface FlowNode {
   lit: boolean;
 }
 
-/** 父 → 子的一条边。 */
+/** 汇报对象 → 汇报人的一条边。 */
 export interface FlowLink {
   from: string;
   to: string;
@@ -96,15 +105,26 @@ export function litPath(nodes: readonly Pick<FlowNode, "address" | "parent" | "s
   return lit;
 }
 
+/**
+ * 节点的父节点：按汇报关系（`reports_to`）。没有这个键的旧 serve 仍按启动关系（`parent`）画，免得升级前
+ * 整张图散掉；有这个键而值为 `null` 就是没有汇报标签，不连线。
+ */
+export function reportParent(n: Pick<FlowGraphNode, "parent" | "reports_to">): string | null {
+  return n.reports_to === undefined ? n.parent : n.reports_to;
+}
+
 /** 合成 `FlowGraph`。父链、状态归一、亮点都在这里算一次。 */
 export function buildFlow(graph: FlowGraphReply): FlowGraph {
   const nodes: FlowNode[] = graph.nodes.map((n) => ({
     address: n.address,
     kind: n.kind,
-    parent: n.parent,
+    parent: reportParent(n),
+    reportSource: n.report_source ?? null,
+    doing: n.doing ?? null,
     present: n.present,
     cycle: n.cycle,
     name: n.name,
+    alias: n.alias ?? null,
     where: n.where,
     agent: n.agent,
     state: n.state,
@@ -121,7 +141,12 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
   const known = new Set(nodes.map((n) => n.address));
   const links: FlowLink[] = nodes
     .filter((n) => n.parent !== null && known.has(n.parent))
-    .map((n) => ({ from: n.parent as string, to: n.address, lit: n.lit && lit.has(n.parent as string) }));
+    .map((n) => ({
+      from: n.parent as string,
+      to: n.address,
+      // 回退来的汇报对象（标签指向的实例已不在）也是当前生效的汇报对象，照常画实线（用户 2026-12-03）。
+      lit: n.lit && lit.has(n.parent as string),
+    }));
 
   const others =
     graph.others === null

@@ -33,6 +33,8 @@ export interface DocPaneProps {
    * `#save-btn` / `#doc-count` 这些句柄只在可见时挂上。
    */
   active: boolean;
+  /** 第一次有东西可显示（文档载入了，或载入失败有了错误）时调一次：员工页据此决定什么时候换上来。 */
+  onReady?: (() => void) | undefined;
 }
 
 function chars(text: string): number {
@@ -53,7 +55,7 @@ const TEXT = {
 /** 「出了什么问题 + 下一步」，`hintLang` 决定 hint 那段文字标哪种语言。 */
 type Failure = Explained;
 
-export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps) {
+export function DocPane({ kind, staff, limit, active, onChanged, onReady }: DocPaneProps) {
   const t = useT();
   const lang = useLang();
   const toast = useToast();
@@ -85,6 +87,13 @@ export function DocPane({ kind, staff, limit, active, onChanged }: DocPaneProps)
   };
   // 载入只跟文档本身（kind / staff）走，不跟界面语言走：`t` 进 `load` 的依赖会让切语言时
   // 重新拉取磁盘正文，覆盖缓冲区并重建编辑器（未保存的编辑与撤销栈一起丢掉）。
+
+  const settled = doc !== null || loadError !== null;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+  useEffect(() => {
+    if (settled) onReadyRef.current?.();
+  }, [settled]);
 
   const dirty = doc !== null && buf !== doc.text;
   useDirty(`document:${kind}:${staff}`, title, dirty, staff);

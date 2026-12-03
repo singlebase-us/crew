@@ -41,8 +41,12 @@ fn sandbox(agent: &str) -> Sandbox {
     sb.set_env(var, common::fake_agent());
     sb.set_env("FAKE_HC_GET_DIR", get_dir(&sb));
     std::fs::create_dir_all(get_dir(&sb)).unwrap();
+    // `--report-to` 必须是在岗的终端（PLAN §4.33）。
+    sb.set_env("FAKE_HC_LS_REPLY", LIVE_BOSS);
     sb
 }
+
+const LIVE_BOSS: &str = r#"{"terminals":[{"address":"t1","name":"t-boss","state":"live"}]}"#;
 
 fn get_dir(sb: &Sandbox) -> PathBuf {
     sb.root().join("hc-get")
@@ -181,6 +185,7 @@ fn hc_head(sb: &Sandbox, instance: &str, session: Option<&str>) -> Vec<String> {
     if let Some(id) = session {
         head.extend(["--label".to_owned(), format!("crew.session={id}")]);
     }
+    head.extend(["--label".to_owned(), format!("crew.reports_to={REPORT_TO}")]);
     head.extend([
         "--".to_owned(),
         "/usr/bin/env".to_owned(),
@@ -595,7 +600,9 @@ fn revive_carries_crew_labels_to_new_terminal() {
     }
     set_stopped(&mut sb, &[old]);
     let mut expected_run = expected_pi_resume(&sb);
-    let at = expected_run.iter().position(|a| a == "--").unwrap();
+    // 带过来的标签排在 crew 自己的之后、汇报关系之前（汇报关系是这次上岗现定的）。
+    let reports_to = format!("crew.reports_to={REPORT_TO}");
+    let at = expected_run.iter().position(|a| *a == reports_to).unwrap() - 1;
     let carried = [
         "crew.accepted_at=2026-11-26T10:00:00+08:00",
         "crew.branch=feat-x",
@@ -772,4 +779,113 @@ fn other_home_terminals_not_listed_or_revived() {
     expected.push(expected_pi_resume(&sb));
     expected.push(call(&["label", OLD, "crew.revived=t9"]));
     assert_eq!(hc_calls(&sb), expected, "只接回本 home 的");
+}
+
+/// revive 沿用旧终端的 `crew.reports_to`（PLAN §4.33.2）：它指向的实例还在岗就照旧，不在了退回
+/// 运行 revive 的终端；`--report-to` 优先于两者。doing、对接人照旧带过去。
+#[test]
+fn revive_keeps_the_old_report_target_while_it_is_on_duty() {
+    for (live_senior, flag, expected) in [
+        (true, None, "senior-x"),
+        (false, None, "t-boss"),
+        (true, Some("t-boss"), "t-boss"),
+    ] {
+        let mut sb = sandbox("pi");
+        pi_session_file(&sb, SID);
+        let mut old = Stopped::crew(&sb, OLD, INSTANCE, Some(SID));
+        old.labels["crew.reports_to"] = "senior-x".into();
+        old.labels["crew.doing"] = "build the page".into();
+        old.labels["crew.liaison"] = "ux-x".into();
+        set_stopped(&mut sb, &[old]);
+        let mut live = vec![json!({"address": "t1", "name": "t-boss", "state": "live"})];
+        if live_senior {
+            live.push(json!({"address": "t7", "name": "senior-x", "state": "live"}));
+        }
+        sb.set_env("FAKE_HC_LS_REPLY", json!({ "terminals": live }).to_string());
+        sb.set_env("HC_TERMINAL_ID", "t1");
+        let mut args = vec!["revive", "--all", "--dry-run", "--json"];
+        if let Some(flag) = flag {
+            args.extend(["--report-to", flag]);
+        }
+        let out = sb.run(&args);
+        out.assert_code(0);
+        let argv: Vec<String> =
+            serde_json::from_value(out.json()["terminals"][0]["argv"].clone()).unwrap();
+        let end = argv.iter().position(|a| a == "--").unwrap();
+        let labels: Vec<&str> = argv[..end]
+            .windows(2)
+            .filter(|w| w[0] == "--label")
+            .map(|w| w[1].as_str())
+            .filter(|l| {
+                l.starts_with("crew.reports_to=")
+                    || l.starts_with("crew.doing=")
+                    || l.starts_with("crew.liaison=")
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "crew.doing=build the page",
+                "crew.liaison=ux-x",
+                &format!("crew.reports_to={expected}"),
+            ],
+            "{live_senior} {flag:?}"
+        );
+    }
+}
+
+/// 旧终端汇报给 `^commander`：本项目的 Commander 来 revive 时沿用；别人来 revive 时换成它自己（PLAN §4.33）。
+#[test]
+fn revive_keeps_the_commander_symbol_only_for_the_projects_commander() {
+    for (caller_is_commander, expected) in [(true, "^commander"), (false, "t-boss")] {
+        let mut sb = sandbox("pi");
+        sb.add_staff(
+            "boss",
+            "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+        );
+        pi_session_file(&sb, SID);
+        let mut old = Stopped::crew(&sb, OLD, INSTANCE, Some(SID));
+        old.labels["crew.reports_to"] = "^commander".into();
+        set_stopped(&mut sb, &[old]);
+        let staff = if caller_is_commander {
+            "boss"
+        } else {
+            "fe-dev"
+        };
+        let caller = json!({"address": "t1", "labels": {
+            "crew": "1", "crew.staff": staff, "crew.project": project_key(sb.repo())}});
+        std::fs::write(get_dir(&sb).join("t1.json"), caller.to_string()).unwrap();
+        sb.set_env("HC_TERMINAL_ID", "t1");
+        let out = sb.run(&["revive", "--all", "--dry-run", "--json"]);
+        if !caller_is_commander {
+            // fe-dev 的员工会话里 revive 被拒（CLI 只读）；换成不在任何员工终端里、显式给 --report-to。
+            out.assert_code(1);
+            sb.set_env("HC_TERMINAL_ID", "");
+            let out = sb.run(&[
+                "revive",
+                "--all",
+                "--dry-run",
+                "--json",
+                "--report-to",
+                REPORT_TO,
+            ]);
+            out.assert_code(0);
+            assert!(
+                argv_of(&out).contains(&format!("crew.reports_to={expected}")),
+                "{}",
+                out.stdout
+            );
+            continue;
+        }
+        out.assert_code(0);
+        assert!(
+            argv_of(&out).contains(&format!("crew.reports_to={expected}")),
+            "{}",
+            out.stdout
+        );
+    }
+}
+
+fn argv_of(out: &common::RunOutput) -> Vec<String> {
+    serde_json::from_value(out.json()["terminals"][0]["argv"].clone()).unwrap()
 }

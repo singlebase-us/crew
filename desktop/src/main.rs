@@ -11,12 +11,14 @@ mod backend;
 mod browser;
 mod child;
 mod dev;
+mod fonts;
 mod launch;
 mod page;
 mod reveal;
 mod tray;
 mod wire;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -483,6 +485,30 @@ fn set_ui_lang(shell: State<'_, Shell>, lang: String) -> Result<(), Problem> {
     Ok(())
 }
 
+/// The font families installed here, for the settings page's font pickers
+/// ([`fonts`]). Off the main thread: the first call runs a system tool.
+#[tauri::command]
+async fn list_fonts() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(fonts::installed)
+        .await
+        .unwrap_or_default()
+}
+
+/// The crew page has rendered its first screen: show its window now
+/// ([`reveal`]). Called once per page load; a window already shown, or one
+/// started in the tray, stays as it is.
+#[tauri::command]
+fn page_ready(window: WebviewWindow, reveals: State<'_, Reveals>) {
+    let waiting = reveals
+        .0
+        .lock()
+        .ok()
+        .and_then(|map| map.get(window.label()).cloned());
+    if let Some(reveal) = waiting {
+        show_once(&window, &reveal);
+    }
+}
+
 /// The crew page's theme changed (or it started): the crew window's
 /// background follows at once, and `ui_theme` is kept so the next start opens
 /// the window in that colour before the page has painted ([`reveal`]).
@@ -761,6 +787,13 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         ..Reveal::default()
     });
     let on_load = Arc::clone(&shown);
+    if let Ok(mut map) = app.state::<Reveals>().0.lock() {
+        if visible {
+            map.insert(CREW.to_string(), Arc::clone(&shown));
+        } else {
+            map.remove(CREW);
+        }
+    }
     let saved = saved_theme(app);
     let dev_server = dev::server(app);
     let dev_new_window = dev_server.clone();
@@ -774,6 +807,15 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         // desktop app). No `DragDropEvent` is handled anywhere in this shell,
         // so nothing is lost.
         .disable_drag_drop_handler()
+        // The terminal's context menu pastes with `navigator.clipboard.readText()`
+        // (web/src/term/clipboard.ts). WebView2 and WebKitGTK refuse it unless the
+        // webview allows clipboard access: on Windows wry then answers WebView2's
+        // clipboard-read permission request with allow, on Linux it sets
+        // `javascript-can-access-clipboard`. A web API, so no Tauri capability and
+        // no CSP change; only this window, the chooser page does not get it. The
+        // window only ever shows the app's own page (`on_navigation` above sends
+        // everything else to the browser).
+        .enable_clipboard_access()
         .on_navigation(
             move |target| match page::navigation(target, dev_server.as_ref()) {
                 page::Navigation::Stay => true,
@@ -797,12 +839,22 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         .decorations(false)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
-        // Hidden until the page has painted, then shown unless the user had
-        // sent the window to the tray ([`reveal`]).
+        // Hidden until the page has rendered (`page_ready`), then shown
+        // unless the user had sent the window to the tray ([`reveal`]); a
+        // finished load is only the fallback.
         .visible(false)
         .on_page_load(move |window, payload| {
             if visible && payload.event() == PageLoadEvent::Finished {
-                show_once(&window, &on_load);
+                let reveal = Arc::clone(&on_load);
+                thread::spawn(move || {
+                    thread::sleep(reveal::AFTER_LOAD);
+                    if !reveal.shown.load(Ordering::SeqCst) {
+                        eprintln!(
+                            "crew-desktop: the crew page loaded but did not report ready; showing the window"
+                        );
+                        show_once(&window, &reveal);
+                    }
+                });
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -825,6 +877,10 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
     }
     Ok(())
 }
+
+/// The hidden windows waiting for `page_ready`, by label.
+#[derive(Default)]
+struct Reveals(Mutex<HashMap<String, Arc<Reveal>>>);
 
 /// One hidden window waiting for its page ([`reveal`]).
 #[derive(Default)]
@@ -1344,8 +1400,11 @@ fn main() {
             get_desktop,
             switch_location,
             set_ui_lang,
-            set_ui_theme
+            set_ui_theme,
+            list_fonts,
+            page_ready
         ])
+        .manage(Reveals::default())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let config_path = dir.join(CONFIG_FILE);
@@ -1515,6 +1574,8 @@ mod tests {
             [
                 "allow-api",
                 "allow-get-desktop",
+                "allow-list-fonts",
+                "allow-page-ready",
                 "allow-set-ui-lang",
                 "allow-set-ui-theme",
                 "allow-switch-location",
@@ -1525,6 +1586,7 @@ mod tests {
                 "allow-term-text",
                 "core:event:allow-listen",
                 "core:event:allow-unlisten",
+                "core:webview:allow-set-webview-zoom",
                 "core:window:allow-close",
                 "core:window:allow-internal-toggle-maximize",
                 "core:window:allow-is-maximized",
@@ -1532,7 +1594,7 @@ mod tests {
                 "core:window:allow-start-dragging",
                 "core:window:allow-toggle-maximize",
             ],
-            "the crew window gets its own commands, window control and the event listener only"
+            "the crew window gets its own commands, window control, page zoom and the event listener only"
         );
 
         // Capabilities can also be inlined in tauri.conf.json; there must be none.
@@ -1565,8 +1627,39 @@ mod tests {
             "the crew window must drop the system frame: the page draws the title bar and its buttons (PLAN §4.12「窗口控制」)"
         );
         assert!(
-            builder.contains(".visible(false)") && builder.contains("PageLoadEvent::Finished"),
-            "the crew window must stay hidden until its page has loaded (reveal), or every start flashes white and black"
+            builder.contains(".visible(false)")
+                && builder.contains("PageLoadEvent::Finished")
+                && builder.contains("reveal::AFTER_LOAD"),
+            "the crew window must stay hidden until its page reports ready, a finished load only as the fallback (reveal), or every start flashes a blank window"
+        );
+        assert!(
+            builder.contains(".enable_clipboard_access()"),
+            "the crew window must allow clipboard reads, or Paste in the terminal's context menu is refused"
+        );
+    }
+
+    /// Clipboard access is for the crew page only: the chooser and every other
+    /// window keep the webview default (no reads).
+    #[test]
+    fn only_the_crew_window_may_read_the_clipboard() {
+        let source = include_str!("main.rs");
+        let tests = source.find("#[cfg(test)]").unwrap_or(source.len());
+        let code = &source[..tests];
+        assert_eq!(
+            code.matches(".enable_clipboard_access()").count(),
+            1,
+            "enable_clipboard_access must appear once, in open_crew_window"
+        );
+        let start = code
+            .find("fn open_crew_window")
+            .expect("the crew window builder moved");
+        let at = code.find(".enable_clipboard_access()").unwrap_or(0);
+        let next = code[start + 1..]
+            .find("\nfn ")
+            .map_or(code.len(), |n| start + 1 + n);
+        assert!(
+            start < at && at < next,
+            "enable_clipboard_access is outside open_crew_window"
         );
     }
 }
