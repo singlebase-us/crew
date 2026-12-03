@@ -118,13 +118,15 @@ fn call(argv: &[&str]) -> Vec<String> {
 
 fn header(address: &str, staff: Value, status: &str) -> Value {
     json!({ "address": address, "name": null, "agent": "claude", "status": status, "state": "live",
-            "where": "crew-rs / Crew", "present": true, "staff": staff })
+            "where": "crew-rs / Crew", "present": true, "staff": staff,
+            "doing": null, "reports_to": null, "liaisons": [] })
 }
 
 /// 有终端名的组头：界面用名字，不补 `staff`（PLAN §4.8）。
 fn named_header(address: &str, name: &str, status: &str) -> Value {
     json!({ "address": address, "name": name, "agent": "claude", "status": status, "state": "live",
-            "where": "crew-rs / Crew", "present": true })
+            "where": "crew-rs / Crew", "present": true,
+            "doing": null, "reports_to": null, "liaisons": [] })
 }
 
 #[test]
@@ -138,6 +140,10 @@ fn live_foreground_commanders_head_their_own_groups() {
         if t["name"].is_null() {
             t["staff"] = json!("commander");
         }
+        // 汇报关系（PLAN §4.33）：这些终端都没有汇报标签。
+        t["doing"] = Value::Null;
+        t["reports_to"] = Value::Null;
+        t["liaisons"] = json!([]);
     }
     assert_eq!(
         api,
@@ -169,10 +175,19 @@ fn live_foreground_commanders_head_their_own_groups() {
         call(&["get", "t40", "--json"]),
         call(&["get", "t50", "--json"]),
         call(&["get", "t60", "--json"]),
+        // 汇报关系每次现问（PLAN §4.33）：先各实例，再不在实例里的组头 t40。
+        call(&["get", "t1mk", "--json"]),
+        call(&["get", "t2", "--json"]),
+        call(&["get", "t12q", "--json"]),
+        call(&["get", "t3", "--json"]),
+        call(&["get", "t41", "--json"]),
+        call(&["get", "t50", "--json"]),
+        call(&["get", "t51", "--json"]),
+        call(&["get", "t40", "--json"]),
         call(&["ls", "--json", "--label", "crew.shell=1"]),
     ];
     assert_eq!(hc_calls(&sb), first);
-    // 第二次请求：认领是否有效看此刻的前台，认领过的地址重新问；别的照旧用缓存。
+    // 第二次请求：认领是否有效看此刻的前台，认领过的地址重新问；汇报关系照样现问。
     serve.get_json("/api/instances");
     let mut both = first.clone();
     both.extend(first);

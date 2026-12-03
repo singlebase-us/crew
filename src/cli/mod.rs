@@ -10,6 +10,7 @@ mod lint;
 mod mcp;
 mod mem;
 mod prompt;
+mod relation;
 mod rename;
 mod revive;
 mod run;
@@ -107,6 +108,26 @@ enum Command {
         /// The report file; it starts with the conclusion and unverified-items lines
         #[arg(long)]
         report: PathBuf,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change who an on-duty instance reports to, and tell the instance with hc send
+    ReportTo {
+        /// Instance name (or hc address) whose report target changes
+        instance: String,
+        /// Instance name (or hc address) it reports to from now on; must be on duty
+        target: String,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set the one line saying what an on-duty instance is doing; empty text removes it
+    Doing {
+        /// Instance name (or hc address)
+        instance: String,
+        /// One line, at most 80 characters
+        text: String,
         /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
@@ -259,6 +280,22 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Rename { old, new, json } => {
             session::check_write("rename")?;
             rename::run(&old, &new, json)
+        }
+        Command::ReportTo {
+            instance,
+            target,
+            json,
+        } => {
+            session::check_write("report-to")?;
+            relation::report_to(&instance, &target, json)
+        }
+        Command::Doing {
+            instance,
+            text,
+            json,
+        } => {
+            session::check_write("doing")?;
+            relation::doing(&instance, &text, json)
         }
         Command::Accept {
             address,

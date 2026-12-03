@@ -148,7 +148,8 @@ fn graph_flattens_instances_tree_with_cycle_flag() {
         g["nodes"][5],
         json!({ "address": "t9", "kind": "root", "parent": null, "present": false, "cycle": false,
                     "name": null, "where": null, "agent": null, "state": null, "status": null,
-                    "staff": null, "title": null, "model": null })
+                    "staff": null, "title": null, "model": null,
+                    "doing": null, "reports_to": null, "report_source": null })
     );
     assert_eq!(g["nodes"][0]["agent"], "zsh");
 }

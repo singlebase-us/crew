@@ -61,6 +61,18 @@ fn node_json(node: &NodeRef, labels: &LabelCache, profiles: &HashMap<&str, &Prof
         "model".into(),
         json!(profile.and_then(|p| p.model.as_deref())),
     );
+    // 汇报关系与「在干什么」（PLAN §4.33）：`instances::with_relations` 写在终端对象上，这里展平。
+    // 前端按 `reports_to` 连线，`null`（没有汇报标签）不连。
+    let reports_to = node.terminal.get("reports_to").filter(|r| !r.is_null());
+    map.insert("doing".into(), text(&node.terminal, "doing"));
+    map.insert(
+        "reports_to".into(),
+        reports_to.map_or(Value::Null, |r| text(r, "address")),
+    );
+    map.insert(
+        "report_source".into(),
+        reports_to.map_or(Value::Null, |r| text(r, "source")),
+    );
     Value::Object(map)
 }
 

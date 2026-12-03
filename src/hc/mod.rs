@@ -14,6 +14,7 @@ mod invoke;
 mod kill;
 pub mod labels;
 mod read;
+pub mod report;
 mod stream;
 
 pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
@@ -521,6 +522,16 @@ pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
 /// 正在停止或重启，`hc` 会等它起来，不能把 serve 的线程无限期挂住。
 pub fn get_terminal_within(address: &str, deadline: std::time::Duration) -> Result<TerminalInfo> {
     get_terminal_within_with(&program(), address, &[], deadline)
+}
+
+/// 在线（未结束）的本机终端，地址与名字（PLAN §4.33：解析汇报对象、对接人）。
+pub fn live_terminals() -> Result<Vec<report::Live>> {
+    invoke::live_named_with(&program(), &[])
+}
+
+/// 给一个终端发一行消息：`hc send <目标> <文本>`（`crew report-to` 通知被改了汇报对象的实例）。
+pub fn send(target: &str, text: &str) -> Result<()> {
+    invoke::send_with(&program(), target, text, &[])
 }
 
 /// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。

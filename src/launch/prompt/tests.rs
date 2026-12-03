@@ -123,7 +123,13 @@ fn section_order_fixed() {
     // 块内标题平移到 ### 起，所以全文只有这三个二级标题。
     assert_eq!(
         h3_of_protocol(&text),
-        ["Done and scope", "Reporting", "Memory", "Stop and report"]
+        [
+            "Done and scope",
+            "Reporting",
+            "Talking",
+            "Memory",
+            "Stop and report"
+        ]
     );
     assert!(text.contains("\n### 前端工程师\n"), "{text}");
     assert!(text.contains("\n#### 擅长\n"), "{text}");
@@ -306,10 +312,10 @@ fn no_unrendered_placeholders() {
     assert!(text.contains(&format!("`{KC}: PASS|ISSUES|BLOCKED`, `{KU}: {NONE}`")));
     let header = format!("{KC}: PASS\n{KU}: {NONE}\n");
     assert!(crate::report::parse(&header).unwrap().is_pass());
-    // 内置模板只用已知占位符，并在约 1.5KB 内。
+    // 内置模板只用已知占位符，并在 2KB 内（PLAN §4.33：加通信规则时从 1536 提到 2048）。
     assert!(unknown_placeholders(BUILTIN_PROTOCOL).is_empty());
     assert!(
-        BUILTIN_PROTOCOL.len() <= 1536,
+        BUILTIN_PROTOCOL.len() <= 2048,
         "{} 字节",
         BUILTIN_PROTOCOL.len()
     );

@@ -21,6 +21,9 @@ fn row(address: &str, status: &str, report: Option<&str>) -> OnDuty {
         orphan: false,
         interactive: false,
         report_waiting: false,
+        doing: None,
+        reports_to: None,
+        liaisons: Vec::new(),
     }
 }
 

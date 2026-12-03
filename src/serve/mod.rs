@@ -452,7 +452,8 @@ impl App {
     /// `/api/instances`：`hc ls` 的两次调用 + 没有终端名的终端补 `staff`（前台 `crew run`），
     /// label 缓存与协作图共用（PLAN §4.8）。
     fn instances(&self) -> Result<Value> {
-        self.with_caches(instances::list)
+        let commanders = commander_names(&self.home)?;
+        self.with_caches(|labels, shells| instances::list(labels, shells, &commanders))
     }
 
     /// 锁内取两个缓存的快照 → 锁外跑 `work`（会调 hc）→ 锁内写回（[`Cached::put_back`]）。两个并发
@@ -496,13 +497,25 @@ impl App {
             .into_iter()
             .filter_map(|(_, p)| p.ok())
             .collect();
+        let commanders: Vec<&str> = profiles
+            .iter()
+            .filter(|p| p.role == crate::staff::profile::Role::Commander)
+            .map(|p| p.name.as_str())
+            .collect();
         self.with_labels(|labels| {
             // 与左栏同一套：失效的前台认领不算实例，有效的自己当组头（`instances::checked`）。
-            let tree = instances::checked(
+            let mut tree = instances::checked(
                 crew,
                 all.as_ref(),
                 claimed.as_ref(),
                 labels,
+                hc::get_terminal,
+            );
+            // 节点的 doing 与汇报对象（PLAN §4.33）同左栏，每次现问。
+            instances::with_relations(
+                &mut tree,
+                all.as_ref(),
+                |staff| commanders.contains(&staff),
                 hc::get_terminal,
             );
             let nodes = flow::node_set(&tree);
@@ -533,6 +546,17 @@ impl App {
             "build": build_info(),
         })
     }
+}
+
+/// `role = commander` 的员工名（汇报对象不在岗时回退到 Commander，PLAN §4.33）。读不了的档案跳过：
+/// 那是 `crew lint` 的事，不让左栏失败。
+fn commander_names(home: &CrewHome) -> Result<Vec<String>> {
+    Ok(crate::staff::profile::Profile::load_all(home)?
+        .into_iter()
+        .filter_map(|(_, p)| p.ok())
+        .filter(|p| p.role == crate::staff::profile::Role::Commander)
+        .map(|p| p.name)
+        .collect())
 }
 
 /// 并发读请求共用的缓存：值加一个代数。取快照时记下代数，写回时代数没变才写（并加一），变了说明

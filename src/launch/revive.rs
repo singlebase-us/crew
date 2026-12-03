@@ -7,6 +7,7 @@
 
 use crate::agent::{self, Agent, Session};
 use crate::error::{Error, ErrorKind, Result};
+use crate::hc::report::{self, Live};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
@@ -160,7 +161,7 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
     // 别的数据目录（如真实 home 与临时 CREW_HOME）的员工不列、不接回：同名员工会把会话接到错的档案上。
     let (mine, others): (Vec<TerminalInfo>, Vec<TerminalInfo>) =
         infos.into_iter().partition(|i| i.belongs_to(home));
-    let live = hc::live_names()?;
+    let live = hc::live_terminals()?;
     let mut entries: Vec<Entry> = newest_per_name(mine.iter().filter_map(candidate).collect())
         .into_iter()
         .map(|c| judge(home, user_home, c, &live))
@@ -338,7 +339,7 @@ fn newest_per_name(candidates: Vec<Candidate>) -> Vec<Candidate> {
     by_name.into_values().collect()
 }
 
-fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> Entry {
+fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[Live]) -> Entry {
     let mut entry = Entry {
         address: c.address,
         instance: c.instance,
@@ -364,7 +365,10 @@ fn judge(home: &CrewHome, user_home: &Path, c: Candidate, live: &[String]) -> En
         }
     };
     entry.agent = Some(kind.name());
-    if live.contains(&entry.instance) {
+    if live
+        .iter()
+        .any(|t| t.name.as_deref() == Some(entry.instance.as_str()))
+    {
         entry.status = Status::Live;
         return entry;
     }
@@ -454,25 +458,32 @@ fn start(
     env: &Environment,
     opts: &Options,
     entry: &mut Entry,
-    live: &[String],
+    live: &[Live],
     notes: &mut Vec<String>,
 ) {
+    // 汇报对象（PLAN §4.33）：`--report-to` 优先；否则沿用旧终端的 `crew.reports_to`，
+    // 它不在岗时退回运行 revive 的终端（不在岗的旧值写进标签只会让树断掉）。在岗名单 dry-run 也查了。
+    let carried = entry
+        .labels
+        .iter()
+        .find(|(k, _)| k == report::REPORTS_TO_LABEL)
+        .map(|(_, v)| v.clone())
+        .filter(|v| report::target(v, live, "crew.reports_to").is_ok());
     let req = Request {
         agent_args: Vec::new(),
         staff: entry.staff.clone(),
         task: None,
         cwd: PathBuf::from(&entry.cwd),
-        report_to: opts.report_to.clone(),
+        report_to: opts.report_to.clone().filter(|r| !r.is_empty()).or(carried),
+        liaisons: Vec::new(),
+        doing: None,
         name: Some(entry.instance.clone()),
         dry_run: opts.dry_run,
         resume: entry.plan.clone(),
         labels: entry.labels.clone(),
     };
-    let planned = if opts.dry_run {
-        run::plan(home, &req, env, || Ok(Vec::new()))
-    } else {
-        run::plan(home, &req, env, || Ok(live.to_vec()))
-    };
+    // dry-run 也给真名单：已经查过了，汇报对象按名字存的结果才和真跑一致。
+    let planned = run::plan(home, &req, env, || Ok(live.to_vec()));
     let plan = match planned {
         Ok(plan) => plan,
         Err(e) => return fail(entry, &e),

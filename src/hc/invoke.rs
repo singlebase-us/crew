@@ -181,6 +181,33 @@ pub(super) fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<V
         .collect())
 }
 
+/// 在线终端的地址与名字（远端不算），给汇报关系的解析用（PLAN §4.33）。
+pub(super) fn live_named_with(
+    program: &Path,
+    envs: &[(&str, &str)],
+) -> Result<Vec<super::report::Live>> {
+    Ok(live_terminals_with(program, envs)?
+        .into_iter()
+        .filter_map(|terminal| {
+            let address = terminal.address?;
+            (!is_remote_address(&address)).then_some(super::report::Live {
+                address,
+                name: terminal.name.filter(|n| !n.is_empty()),
+            })
+        })
+        .collect())
+}
+
+pub(super) fn send_with(
+    program: &Path,
+    target: &str,
+    text: &str,
+    envs: &[(&str, &str)],
+) -> Result<()> {
+    let args = ["send", target, text].map(str::to_owned);
+    invoke(program, &args, envs).map(|_| ())
+}
+
 /// 在线（未结束）终端的地址；[`live_names_with`] 同一次调用里只要名字，`crew brief` 只要地址。
 pub(super) fn live_addresses_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>> {
     Ok(live_terminals_with(program, envs)?

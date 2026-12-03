@@ -5,6 +5,7 @@
 
 use crate::error::{Error, Result};
 use crate::hc;
+use crate::hc::report;
 use crate::hc::{LabelCache, ShellCache, TerminalInfo};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -15,7 +16,14 @@ use std::collections::HashMap;
 ///
 /// 第二次调用（`hc ls --json --all`，给非 crew 父终端找名字）失败时不报错，
 /// 组头只剩地址、`present` 为 `null`，因为树本身只依赖第一次调用。
-pub fn list(labels: &mut LabelCache, shell_cache: &mut ShellCache) -> Result<Value> {
+///
+/// 每个实例对象另加汇报关系与「在干什么」（[`with_relations`]，PLAN §4.33）；`commanders` 是
+/// `role = commander` 的员工名，汇报对象不在岗时按它找回退的 Commander。
+pub fn list(
+    labels: &mut LabelCache,
+    shell_cache: &mut ShellCache,
+    commanders: &[String],
+) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
     let claimed = hc::list_claimed().ok();
@@ -27,6 +35,12 @@ pub fn list(labels: &mut LabelCache, shell_cache: &mut ShellCache) -> Result<Val
         hc::get_terminal,
     );
     let mut out = with_staff(checked, labels, hc::get_terminal);
+    with_relations(
+        &mut out,
+        all.as_ref(),
+        |staff| commanders.iter().any(|c| c == staff),
+        hc::get_terminal,
+    );
     // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
     // 读不到只让这一组是 null，其余照常。
     let shells = hc::list_shells()
@@ -76,6 +90,77 @@ pub fn with_staff(
         }
     }
     crew
+}
+
+/// 给 `terminals[]` 与 `tree[].parent` 里的每个终端对象加 `doing`、`reports_to`、`liaisons`
+/// （[`report::Relation`]，PLAN §4.33）。标签随时会变（`crew doing`、MCP `crew_doing`），所以每次
+/// 现问 `hc get`、不走 [`LabelCache`]；问不到的终端三项都是空的。在岗名单取 `all`（去掉
+/// finished），拿不到时退回 `terminals[]`。
+pub fn with_relations(
+    crew: &mut Value,
+    all: Option<&Value>,
+    is_commander: impl Fn(&str) -> bool,
+    mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
+) {
+    let mut addresses: Vec<String> = Vec::new();
+    let mut parents: HashMap<String, String> = HashMap::new();
+    for terminal in terminals(crew) {
+        if let Some(address) = str_field(terminal, "address") {
+            addresses.push(address.to_owned());
+            if let Some(parent) = str_field(terminal, "parent") {
+                parents.insert(address.to_owned(), parent.to_owned());
+            }
+        }
+    }
+    for group in crew
+        .get("tree")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(address) = group.get("parent").and_then(|p| str_field(p, "address"))
+            && !addresses.iter().any(|a| a == address)
+        {
+            addresses.push(address.to_owned());
+        }
+    }
+    let infos: HashMap<String, TerminalInfo> = addresses
+        .iter()
+        .filter_map(|a| fetch(a).ok().map(|info| (a.clone(), info)))
+        .collect();
+    let live = report::live_of(all.unwrap_or(crew));
+    let relation = |address: &str| {
+        let Some(info) = infos.get(address) else {
+            return report::Relation::default();
+        };
+        let commander = report::commander_for(info, infos.values(), &is_commander);
+        report::Relation::of(
+            info,
+            &live,
+            commander.as_deref(),
+            parents.get(address).map(String::as_str),
+        )
+    };
+    let stamp = |value: &mut Value| {
+        let Some(address) = str_field(value, "address").map(str::to_owned) else {
+            return;
+        };
+        if let Some(map) = value.as_object_mut() {
+            relation(&address).insert_into(map);
+        }
+    };
+    if let Some(terms) = crew.get_mut("terminals").and_then(Value::as_array_mut) {
+        for terminal in terms.iter_mut() {
+            stamp(terminal);
+        }
+    }
+    if let Some(groups) = crew.get_mut("tree").and_then(Value::as_array_mut) {
+        for group in groups.iter_mut() {
+            if let Some(parent) = group.get_mut("parent").filter(|p| !p.is_null()) {
+                stamp(parent);
+            }
+        }
+    }
 }
 
 /// 没有终端名、需要问 `crew.staff` 的地址（去重，保持出现顺序）。

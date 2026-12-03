@@ -17,6 +17,7 @@ use crate::config::Config;
 use crate::config::mcp::{self as mcpconf, ResolvedServer};
 use crate::config::skills::{self, ResolvedSkill, Resolver};
 use crate::error::{Error, Result};
+use crate::hc::report::{self, Live};
 use crate::hc::{self, ConnectSpec, RunSpec};
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::project::Project;
@@ -38,8 +39,13 @@ pub struct Request {
     pub task: Option<PathBuf>,
     /// 工作目录（可以是 worktree）；相对路径按进程当前目录解释。
     pub cwd: PathBuf,
-    /// 只用于派活模式；交互模式下必须为 `None`。
+    /// 汇报对象（实例名或 hc 地址）；省略时是派活人（`$HC_TERMINAL_ID`）。只用于派活模式，
+    /// 记成 `crew.reports_to` 标签（PLAN §4.33）。
     pub report_to: Option<String>,
+    /// 对接人（实例名或地址），记成 `crew.liaison` 标签。只用于派活模式。
+    pub liaisons: Vec<String>,
+    /// 「在干什么」，记成 `crew.doing` 标签；省略时取任务文件的标题行。只用于派活模式。
+    pub doing: Option<String>,
     /// 显式实例名；省略时用 `<staff>-<项目根 basename>` 并去重。只用于派活模式。
     pub name: Option<String>,
     /// `--dry-run`：只打印 argv。原生 Windows 上提示文件按 `dry` 类写入和清理（PLAN §3.6）。
@@ -196,6 +202,12 @@ pub struct Plan {
     /// 前台交互时当前所在的 hc 终端和要打的 label（DESIGN 第 22 条）；不在 hc 终端里或
     /// `--dry-run` 时为 `None`。
     pub terminal: Option<TerminalClaim>,
+    /// 派活时记下的 `crew.reports_to` 值（实例名或 `@地址`，PLAN §4.33）；前台交互为 `None`。
+    pub reports_to: Option<String>,
+    /// 本次显式给的对接人（`crew.liaison` 的各项）。
+    pub liaisons: Vec<String>,
+    /// 本次记下的 `crew.doing`。
+    pub doing: Option<String>,
 }
 
 /// 前台交互要认成员工的终端：地址加上和派活同一套 label。agent 退出后 crew 把这些键摘掉，
@@ -306,8 +318,12 @@ struct Validated {
     profile: Profile,
     project: Project,
     interactive: bool,
-    /// 回报地址；交互模式为空串。
+    /// 汇报对象（`--report-to` 原文或派活人地址）；交互模式为空串。
     report_to: String,
+    /// `report_to` 是不是用户显式给的：显式的必须在岗，默认的派活人终端不再核对。
+    report_to_explicit: bool,
+    /// 清理过的「在干什么」；派活时没有 `--doing` 也没有任务标题就是 `None`。
+    doing: Option<String>,
     /// `--name` 的校验结果；`None` 用默认实例名。
     explicit_name: Option<String>,
     /// 任务文件的绝对路径与原文；交互模式和 revive 都没有。
@@ -381,12 +397,18 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
             "put arguments the staff member always needs into args in profile.toml",
         ));
     }
-    if interactive && (req.report_to.is_some() || req.name.is_some()) {
+    if interactive
+        && (req.report_to.is_some()
+            || req.name.is_some()
+            || !req.liaisons.is_empty()
+            || req.doing.is_some())
+    {
         return Err(Error::usage(
-            "--report-to and --name only apply when assigning a task; the foreground interactive mode without --task does not take them",
-            "drop --report-to / --name to open an interactive session, or add --task <file> to assign the task to a new hc terminal",
+            "--report-to, --liaison, --doing and --name only apply when assigning a task; the foreground interactive mode without --task does not take them",
+            "drop those options to open an interactive session, or add --task <file> to assign the task to a new hc terminal",
         ));
     }
+    let report_to_explicit = req.report_to.as_deref().is_some_and(|r| !r.is_empty());
     // 交互模式不读 HC_TERMINAL_ID：前台启动时它就是员工自己所在的终端，当回报地址会发给自己。
     let report_to = if interactive {
         String::new()
@@ -398,7 +420,7 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
             .ok_or_else(|| {
                 Error::refused(
                     "no report address: --report-to was not given and HC_TERMINAL_ID is not set",
-                    "add --report-to <hc address>, or run crew dispatch inside an hc terminal (it reads $HC_TERMINAL_ID)",
+                    "add --report-to <instance>, or run crew dispatch inside an hc terminal (it reads $HC_TERMINAL_ID)",
                 )
             })?
     };
@@ -420,6 +442,11 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
         }
         None => None,
     };
+    let doing = match (&req.doing, &task) {
+        (Some(doing), _) => Some(report::clean_doing(doing)?).filter(|d| !d.is_empty()),
+        (None, Some((_, text))) => report::doing_from_task(text),
+        (None, None) => None,
+    };
 
     Ok(Validated {
         staff,
@@ -427,19 +454,22 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
         project,
         interactive,
         report_to,
+        report_to_explicit,
+        doing,
         explicit_name,
         task,
         warnings,
     })
 }
 
-/// 做出上岗计划。`live_names` 只在派活模式、全部校验通过后才调用
+/// 做出上岗计划。`live_terminals` 只在派活模式、全部校验通过后才调用
 /// （`--dry-run` 传一个返回空列表的闭包，从而完全不碰 hc）；交互模式从不调用。
+/// 名单为空的 dry-run 不核对汇报对象与对接人是否在岗，按原文记。
 pub fn plan(
     home: &CrewHome,
     req: &Request,
     env: &Environment,
-    live_names: impl FnOnce() -> Result<Vec<String>>,
+    live_terminals: impl FnOnce() -> Result<Vec<Live>>,
 ) -> Result<Plan> {
     let Validated {
         staff,
@@ -447,6 +477,8 @@ pub fn plan(
         project,
         interactive,
         report_to,
+        report_to_explicit,
+        doing,
         explicit_name,
         task,
         mut warnings,
@@ -501,10 +533,10 @@ pub fn plan(
     let today = env.today.unwrap_or_else(memory::today);
     let sources = Sources::with_profile(home, &staff, profile, Some(&project), today)?;
     let profile = &sources.profile;
-    let system_prompt = |instance: &str| {
+    let system_prompt = |instance: &str, report_to: &str| {
         sources.render(&RenderVars {
             instance,
-            report_to: &report_to,
+            report_to,
             crew: &env.crew_exe,
             interactive,
         })
@@ -527,7 +559,8 @@ pub fn plan(
     let base = explicit_name
         .clone()
         .unwrap_or_else(|| default_instance(&staff, project.root()));
-    let base_system = system_prompt(&base)?;
+    // 基础提示按原文渲染汇报对象；查到在岗名单后换成实例名再渲染一次。
+    let base_system = system_prompt(&base, &report::Target::unchecked(&report_to).send_to)?;
     // PLAN §3.6 第 2 步：要写文件时，凭据扫描在查询 hc 之前（命中就不调 hc、不写文件）。
     // 实例名只含 `[a-z0-9_-]`、最多 32 个字符，去重改名不会引入新的命中。
     let via_file = agent::prompt_via_file(kind, env.os);
@@ -596,11 +629,38 @@ pub fn plan(
     }
 
     // 同一份在线名单既用于去重，也用于清理 hc 类提示文件。
-    let live = if interactive {
+    let terminals = if interactive {
         None
     } else {
-        Some(live_names()?)
+        Some(live_terminals()?)
     };
+    let live: Option<Vec<String>> = terminals
+        .as_ref()
+        .map(|t| t.iter().filter_map(|t| t.name.clone()).collect());
+    let lookup = |value: &str, what: &str, explicit: bool| match &terminals {
+        // dispatch 的 dry-run 不查 hc（名单是空的假值），按原文记；revive 的 dry-run 已有真名单。
+        Some(terminals) if !req.dry_run || !terminals.is_empty() => {
+            match report::target(value, terminals, what) {
+                Err(_) if !explicit => Ok(report::Target::unchecked(value)),
+                other => other,
+            }
+        }
+        _ => Ok(report::Target::unchecked(value)),
+    };
+    let reports_to = (!interactive)
+        .then(|| lookup(&report_to, "--report-to", report_to_explicit))
+        .transpose()?;
+    let liaisons = req
+        .liaisons
+        .iter()
+        .map(|l| lookup(l, "--liaison", true))
+        .collect::<Result<Vec<_>>>()?;
+    warnings.extend(
+        reports_to
+            .iter()
+            .chain(&liaisons)
+            .filter_map(report::by_address_warning),
+    );
     let instance = match (explicit_name, &live) {
         (Some(name), Some(live)) => {
             if live.contains(&name) {
@@ -614,7 +674,8 @@ pub fn plan(
         (None, Some(live)) => dedupe(&base, live),
         (_, None) => base,
     };
-    let system = system_prompt(&instance)?;
+    let report_send_to = reports_to.as_ref().map_or("", |t| t.send_to.as_str());
+    let system = system_prompt(&instance, report_send_to)?;
     let prompt_bytes = system.len();
 
     let files = side_files(
@@ -665,7 +726,26 @@ pub fn plan(
     if let Some(id) = &session_id {
         labels.push((SESSION_LABEL.to_owned(), id.clone()));
     }
-    labels.extend(req.labels.iter().cloned());
+    // 汇报关系与「在干什么」（PLAN §4.33）：显式给出的覆盖 `req.labels` 里带过来的同名键
+    // （revive 沿用旧终端的标签，没重新指定的照旧）。
+    let mut relation = Vec::new();
+    if let Some(t) = &reports_to {
+        relation.push((report::REPORTS_TO_LABEL.to_owned(), t.label.clone()));
+    }
+    if !liaisons.is_empty() {
+        let joined: Vec<&str> = liaisons.iter().map(|t| t.label.as_str()).collect();
+        relation.push((report::LIAISON_LABEL.to_owned(), joined.join(",")));
+    }
+    if let Some(d) = &doing {
+        relation.push((report::DOING_LABEL.to_owned(), d.clone()));
+    }
+    labels.extend(
+        req.labels
+            .iter()
+            .filter(|(k, _)| !relation.iter().any(|(r, _)| r == k))
+            .cloned(),
+    );
+    labels.extend(relation);
     // `--dry-run` 不碰 hc，所以只给真正要启动的那一次；不在 hc 终端里就没有可打的终端。
     let terminal = (interactive && !req.dry_run)
         .then(|| env.hc_terminal_id.clone())
@@ -719,6 +799,9 @@ pub fn plan(
         os: env.os,
         session: session_id,
         terminal,
+        reports_to: reports_to.map(|t| t.label),
+        liaisons: liaisons.into_iter().map(|t| t.label).collect(),
+        doing,
     })
 }
 

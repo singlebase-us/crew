@@ -105,6 +105,17 @@ const HAN_ROOTS: &[&str] = &["src", "desktop/src"];
 /// 文本（转义不展开），整串相等才算；以 `*` 结尾表示前缀匹配。登记了却匹配不到任何字面量时测试失败。
 const AGENT_FACING: &[(&str, &str, &str)] = &[
     (
+        "src/hc/report.rs",
+        "任务：",
+        "识别任务文件标题行的前缀（crew.doing 默认值，PLAN §4.33），是输入不是文案",
+    ),
+    ("src/hc/report.rs", "任务:", "同上，半角冒号"),
+    (
+        "src/hc/report.rs",
+        "任务",
+        "只有「任务」两个字的标题不当 crew.doing",
+    ),
+    (
         "src/agent/pi.rs",
         "以下摘自 crew 自带的 teamup 手册 *",
         "Commander 系统提示里 teamup 铁律段的抬头（PLAN §4.20）",

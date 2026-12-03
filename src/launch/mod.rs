@@ -7,5 +7,6 @@ pub mod exec;
 pub mod naming;
 pub mod prompt;
 pub mod promptfile;
+pub mod relation;
 pub mod revive;
 pub mod run;
