@@ -368,6 +368,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Close {name}": "关闭 {name}",
   "Close {name} (unsaved changes)": "关闭 {name}（有未保存的修改）",
   "New tab with a shell": "新建标签页（新 shell）",
+  "Open the team flow": "打开协作图",
   "Next tab": "下一个标签页",
   "Previous tab": "上一个标签页",
   "Close the focused pane (a shell pane also ends its shell)": "关闭聚焦的面板（shell 格会一起结束 shell）",

@@ -39,6 +39,8 @@ export type Command =
   | { kind: "close-pane" }
   /** Ctrl+Shift+T（Cmd+Shift+T）：新标签页 + 新 shell（PLAN §4.26 快捷键表；shell 由 WB1 提供）。 */
   | { kind: "new-tab" }
+  /** Ctrl+Shift+G（Cmd+Shift+G）：打开协作图；已开着就跳到那个标签页（用户 2026-12-03）。 */
+  | { kind: "open-flow" }
   /** Ctrl+Tab / Ctrl+Shift+Tab：下一个 / 上一个标签页。 */
   | { kind: "cycle-tab"; step: 1 | -1 }
   /** Ctrl+\（Cmd+\）向右、Ctrl+K Ctrl+\ 向下拆一格；新格子里新开一个 shell（PLAN §4.26）。 */
@@ -113,6 +115,8 @@ export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null 
     if (ctx.paneActive && ctrl && event.key === "Tab") return { kind: "cycle-tab", step: event.shiftKey ? -1 : 1 };
     // 新建标签页不看 `paneActive`：工作区空着时按它也不该让浏览器「重新打开刚关的标签页」（§4.26）。
     if (mod && event.shiftKey && (event.code === "KeyT" || event.key.toLowerCase() === "t")) return { kind: "new-tab" };
+    // 协作图同样不看 `paneActive`：工作区空着时也能打开它（终端聚焦时一样拦下，同 Ctrl+Shift+T）。
+    if (mod && event.shiftKey && (event.code === "KeyG" || event.key.toLowerCase() === "g")) return { kind: "open-flow" };
   }
   // 分屏与在分屏之间走动，键位照 VS Code 的默认键位（§4.26「快捷键」）：都要有聚焦格才拦，工作区空着时
   // 这些键留给浏览器 / 宿主。`Ctrl+K` 开头的两个命令（向下拆、聚焦左右上下格）在 `chordStep` 里。
@@ -295,6 +299,7 @@ export function prevents(command: Command): boolean {
     command.kind === "ui-zoom" ||
     command.kind === "close-pane" ||
     command.kind === "new-tab" ||
+    command.kind === "open-flow" ||
     command.kind === "cycle-tab" ||
     command.kind === "staff-open"
   );

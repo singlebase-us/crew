@@ -460,3 +460,18 @@ test("keypad arrows with NumLock off still count, keypad digits do not", () => {
   ]);
   assert.deepEqual(dispatchAll([key({ key: "k", code: "KeyK", ctrlKey: true }), key({ key: "4", code: "Numpad4", ctrlKey: true })]), []);
 });
+
+test("Ctrl+Shift+G opens the team flow, also from a terminal and with no pane", () => {
+  const g = key({ ctrlKey: true, shiftKey: true, key: "G", code: "KeyG" });
+  assert.deepEqual(captureCommand(g, ctx()), { kind: "open-flow" });
+  assert.deepEqual(captureCommand(g, ctx({ target: "field", zoomActive: true })), { kind: "open-flow" });
+  assert.deepEqual(captureCommand(g, ctx({ paneActive: false })), { kind: "open-flow" });
+  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "g", code: "KeyG" }), ctx({ mac: true })), { kind: "open-flow" });
+  // With an IME the key may read Process: the code still names it.
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "Process", code: "KeyG" }), ctx()), { kind: "open-flow" });
+  // Ctrl+G (no Shift) still reaches the program; a dialog keeps the key.
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "g", code: "KeyG" }), ctx()), null);
+  assert.equal(captureCommand(g, ctx({ dialogOpen: true })), null);
+  assert.equal(captureCommand({ ...g, altKey: true }, ctx()), null);
+  assert.equal(prevents({ kind: "open-flow" }), true);
+});
