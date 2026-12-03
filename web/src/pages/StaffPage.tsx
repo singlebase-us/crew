@@ -45,8 +45,6 @@ export interface StaffPageProps {
   visible: boolean;
   meta: Meta | null;
   lint: LintFinding[];
-  /** 员工名候选（高级标签里 reviews_to 的 datalist）。 */
-  staffNames: string[];
   tabRequest: TabRequest | null;
   onOpenStaff: (name: string) => void;
   /** 「删除…」：打开删除确认弹层。 */
@@ -93,21 +91,6 @@ export function StaffPage(props: StaffPageProps) {
     detail.model ? (
       <span key="model" className="mono muted">
         {detail.model}
-      </span>
-    ) : null,
-    detail.reviews_to ? (
-      <span key="reviews" className="muted">
-        {t("Reviews to")}{" "}
-        <a
-          className="mono wikilink"
-          href={`#staff/${encodeURIComponent(detail.reviews_to)}`}
-          onClick={(event) => {
-            event.preventDefault();
-            props.onOpenStaff(detail.reviews_to ?? "");
-          }}
-        >
-          {detail.reviews_to}
-        </a>
       </span>
     ) : null,
     detail.skills.length > 0 ? (
@@ -176,7 +159,6 @@ export function StaffPage(props: StaffPageProps) {
         <AdvancedTab
           name={detail.name}
           agents={props.meta?.agents ?? ["pi", "claude", "codex"]}
-          staffNames={props.staffNames}
           onChanged={reload}
           active={props.visible && tab === "advanced"}
         />

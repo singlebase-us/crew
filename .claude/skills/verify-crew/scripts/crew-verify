@@ -221,10 +221,11 @@ case "$cmd" in
           "${HC_ENV[@]}" "$CREW_BIN" "$@" )
     }
 
-    # 基线：一个健康员工 + 一个 lint 会报错的员工（reviews_to 指向不存在的人）。
+    # 基线：一个健康员工 + 一个 lint 会报错的员工（mcp 里写了没定义的服务器 ghost；reviews_to 已删，
+    # DESIGN 第 32 条，不能再靠它造 lint 问题）。
     run_crew hire alice --agent pi --title '验证样例员工' --scope global --json >"$EVIDENCE/seed-alice.json" \
       || die "基线招聘 alice 失败" "看上面的 stderr；CREW_HOME=$RUN_CREW_HOME"
-    run_crew hire bob --agent pi --title 'lint 样例员工' --scope global --reviews-to ghost --json >"$EVIDENCE/seed-bob.json" \
+    run_crew hire bob --agent pi --title 'lint 样例员工' --scope global --mcp ghost --json >"$EVIDENCE/seed-bob.json" \
       || die "基线招聘 bob 失败" "看上面的 stderr"
 
     # serve 用的假 hc 另记调用日志（hc.log，NUL 分隔）、终端页 attach 时先发几行画面：

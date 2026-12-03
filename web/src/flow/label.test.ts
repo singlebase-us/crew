@@ -9,7 +9,7 @@ function node(over: Partial<FlowNode>): FlowNode {
   return {
     address: "t1hf", kind: "staff", parent: "t12j", present: true, cycle: false, name: "senior-fe-term-view",
     where: "crew-rs / 3", agent: "pi", state: "live", status: "working", rawStatus: "working",
-    staff: "senior-fe", title: "高级前端工程师", model: "claude-opus-5-5", lit: true, ...over,
+    staff: "senior-fe", title: "高级前端工程师", model: "claude-opus-5-5", lit: true, reportSource: "label", doing: null, ...over,
   };
 }
 

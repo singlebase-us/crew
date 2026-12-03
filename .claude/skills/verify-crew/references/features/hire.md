@@ -14,7 +14,7 @@
 ## How to get to it (user POV)
 
 - 网页：顶栏 `＋ 招聘`；员工页右上“删除…”，与左栏员工行右键「删除…」是同一个确认弹层（`staff.md` 的 `staff-row-menu`）。
-- CLI：`crew hire [NAME] --agent pi|claude|codex --title … [--scope …] [--reviews-to …] [--json]`；`crew delete <name> --confirm <name> [--json]`。
+- CLI：`crew hire [NAME] --agent pi|claude|codex --title … [--scope …] [--mcp …] [--json]`；`crew delete <name> --confirm <name> [--json]`。
 
 ## Driving it with crew-verify
 
@@ -23,7 +23,7 @@ Preconditions:
 - `crew-verify doctor` 全绿；网页驱动已启动。
 - 没有叫 `carol` 的员工（基线只有 `alice`、`bob`）。
 
-- **打开招聘弹层。** 跑 `crew-verify web click --selector '#hire'` 与 `crew-verify web wait --selector 'dialog[open]'`。弹层标题 `招聘新员工`，字段依次是 员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args。
+- **打开招聘弹层。** 跑 `crew-verify web click --selector '#hire'` 与 `crew-verify web wait --selector 'dialog[open]'`。弹层标题 `招聘新员工`，字段依次是 员工名 / agent / 头衔 / scope / projects / model / skills / mcp / args（没有 reviews_to：汇报关系由 Commander 派活时定，DESIGN 第 32 条）。
 - **填写并提交。** 跑 `crew-verify web fill --label '员工名' --value carol --in 'dialog[open]'`、`crew-verify web fill --label '头衔' --value '网页招聘样例' --in 'dialog[open]'`、`crew-verify web click --name '招聘' --exact --in 'dialog[open]'`。弹层关闭，toast 文本是 `已招聘 carol`，左侧列表多一行 `carol`。
 - **确认落盘。** 跑 `crew-verify cli -- staff carol --json`。`agent` 是 `pi`（弹层默认）、`title` 是 `网页招聘样例`；再跑 `crew-verify cat staff/carol/profile.toml`，文件里有 `name = "carol"`。
 - **CLI 入口。** 跑 `crew-verify cli -- hire dave --agent pi --title 'CLI 样例' --json`。退出码 0，JSON 里 `name` 是 `dave`；`crew-verify cli -- staff --json` 里出现 `dave`。
@@ -38,6 +38,6 @@ Preconditions:
 - 招聘弹层和员工页「高级」标签里的 profile.toml 表单共用字段渲染，但只有招聘有 员工名 / agent 两个字段。
 - 弹层里的“招聘”按钮要加 `--in 'dialog[open]'`：页面上同时可能有别的同名按钮。
 - 删除要求**手工输入员工名**确认，只点按钮不会生效；输入不匹配时确认按钮保持禁用。
-- 有在岗实例、是最后一个 `role = "commander"`、或别人的 `reviews_to` 指向它时删除会被拒绝（假 hc 下没有实例；基线 `bob` 的 `reviews_to` 是 `ghost`，不挡）。
+- 有在岗实例、或是最后一个 `role = "commander"` 时删除会被拒绝（假 hc 下没有实例）。
 - 删除不可恢复：只删验证环境里自己招的员工（`dave`、`erin`），别删基线员工。
-- 用 `--reviews-to ghost` 招人**不会**被拒绝，而是留一个 lint 问题（基线 `bob` 就是这么来的）；`crew hire` 只校验格式，不校验引用存在。
+- 用 `--mcp ghost` 招人**不会**被拒绝，而是留一个 lint 问题（基线 `bob` 就是这么来的）；`crew hire` 只校验格式，不校验引用存在。

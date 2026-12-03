@@ -23,15 +23,13 @@ export interface AdvancedTabProps {
   name: string;
   /** agent 下拉框的选项（`meta.agents`）；员工当前的 agent 不在里面时也会补上。 */
   agents: AgentName[];
-  /** 员工名候选（reviews_to 的 datalist）。 */
-  staffNames: string[];
   /** 保存成功或重新载入后：刷新员工、lint 与详情。 */
   onChanged: () => void;
   /** 当前是否在这个标签上；第一次切过来才发请求。 */
   active: boolean;
 }
 
-export function AdvancedTab({ name, agents, staffNames, onChanged, active }: AdvancedTabProps) {
+export function AdvancedTab({ name, agents, onChanged, active }: AdvancedTabProps) {
   const t = useT();
   const lang = useLang();
   const notify = useToast();
@@ -133,12 +131,10 @@ export function AdvancedTab({ name, agents, staffNames, onChanged, active }: Adv
             <StaffForm
               hire={false}
               agents={agents.includes(data.agent) ? agents : [data.agent, ...agents]}
-              names={staffNames}
               projectRoot={null}
               value={values}
               onChange={setValues}
               titleRef={titleRef}
-              datalistId="edit-staff-names"
             />
           )}
           <div className="line">

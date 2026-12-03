@@ -73,7 +73,6 @@ export function handle(request: WireRequest): WireReply {
         agent: (body.agent as StaffDetail["agent"] | undefined) ?? "pi",
         model: null,
         effort: null,
-        reviews_to: null,
         scope: (body.scope as StaffDetail["scope"] | undefined) ?? "project",
         projects: [],
         skills: [],

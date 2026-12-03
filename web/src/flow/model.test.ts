@@ -122,3 +122,49 @@ test("fill_viewport_centres_small_graph_without_upscaling", () => {
   assert.equal(tall.x, 16 + Math.round((800 - 32 - 44 - 300 * 0.368) / 2));
   assert.equal(tall.y, 16);
 });
+
+// ---- 汇报树（PLAN §4.33.3）----
+
+test("edges follow reports_to, not the launcher", () => {
+  // 启动关系：c 和 f 都由 c 启动；汇报关系：commander c → senior-be s → fe-dev f（三层）。
+  const reply: FlowGraphReply = {
+    generated_ms: 0,
+    nodes: [
+      { ...node("c", null, "idle"), reports_to: null, report_source: null, doing: null },
+      { ...node("s", "c", "working"), reports_to: "c", report_source: "label", doing: "reviewing the sidebar" },
+      { ...node("f", "c", "idle"), reports_to: "s", report_source: "label", doing: "sidebar doing line" },
+    ],
+    others: [],
+  };
+  const flow = buildFlow(reply);
+  assert.deepEqual(
+    flow.links.map((l) => [l.from, l.to, l.fallback]),
+    [
+      ["c", "s", false],
+      ["s", "f", false],
+    ],
+  );
+  assert.equal(flow.nodes.find((n) => n.address === "s")?.doing, "reviewing the sidebar");
+});
+
+test("a node without a report label gets no edge, a fallback edge is marked", () => {
+  const reply: FlowGraphReply = {
+    generated_ms: 0,
+    nodes: [
+      { ...node("c", null, "idle"), reports_to: null, report_source: null },
+      { ...node("old", "c", "idle"), reports_to: null, report_source: null },
+      { ...node("x", "c", "idle"), reports_to: "c", report_source: "commander" },
+    ],
+    others: [],
+  };
+  const flow = buildFlow(reply);
+  assert.deepEqual(flow.links.map((l) => [l.from, l.to, l.fallback]), [["c", "x", true]]);
+  assert.equal(flow.nodes.find((n) => n.address === "old")?.parent, null);
+});
+
+test("an older serve without reports_to still links by the launcher", () => {
+  assert.deepEqual(buildFlow(graph()).links.map((l) => [l.from, l.to]).slice(0, 2), [
+    ["r", "a"],
+    ["a", "a1"],
+  ]);
+});
