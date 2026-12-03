@@ -156,6 +156,22 @@ desktop-win: disk-guard $(WEB_STAMP) ## 交叉编译 Windows 版桌面外壳（M
 	$(LOCK) env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) build -p crew-desktop $(MODE_FLAG) --target $(WIN_TARGET)
 
+# 前端开发（docs/dev/frontend.md）：vite 热更新 + 开发版 crew-desktop（devUrl、devtools）；Ctrl+C 结束。
+app-dev: disk-guard ## 前端开发：vite 热更新 + 开发版 crew app，后端是本 worktree 的 crew（Linux / WSLg / macOS）
+	bash scripts/app-dev.sh
+
+app-mock: disk-guard ## 同 app-dev，但页面用 mock 后端（web/dev/mock），不要 crew 与 hc
+	bash scripts/app-dev.sh --mock
+
+app-dev-windows: disk-guard ## 在 WSL 里：vite 留在 WSL，开发版 crew-desktop.exe 跑在 Windows（热更新，后端经 wsl.exe）
+	bash scripts/app-dev.sh --windows
+
+app-mock-windows: disk-guard ## 同 app-dev-windows，但页面用 mock 后端
+	bash scripts/app-dev.sh --windows --mock
+
+web-mock: ## 只起 vite 的 mock 模式，在浏览器里打开 http://127.0.0.1:5173/app.html（不要外壳、crew、hc）
+	CREW_MOCK=1 pnpm exec vite --config web/vite.config.ts
+
 desktop-win-clippy: disk-guard $(WEB_STAMP) ## 交叉检查 Windows 版桌面外壳
 	$(LOCK) env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) clippy -p crew-desktop --target $(WIN_TARGET) --all-targets -- -D warnings
