@@ -260,11 +260,14 @@ test("a chord that is not finished neither runs anything nor swallows the second
     next: null,
     swallow: false,
   });
-  assert.deepEqual(chordStep(key({ key: "\\", code: "Backslash" }), ctx(), "k"), {
+  assert.deepEqual(chordStep(key({ key: "c", code: "KeyC" }), ctx(), "k"), {
     command: null,
     next: null,
     swallow: false,
   });
+  // Shift or Alt with the second key is a different combination: not a continuation.
+  assert.equal(chordStep(key({ shiftKey: true, key: "ArrowLeft", code: "ArrowLeft" }), ctx(), "k").command, null);
+  assert.equal(chordStep(key({ altKey: true, key: "ArrowLeft", code: "ArrowLeft" }), ctx(), "k").command, null);
   // Esc 取消并吞掉：放它进终端会关掉正在跑的程序（VS Code 同样把 Esc 排除在 chord 之外）。
   assert.deepEqual(chordStep(key({ key: "Escape" }), ctx(), "k"), { command: null, next: null, swallow: true });
   // 组合键进行中弹出弹层：同样取消。
@@ -439,6 +442,20 @@ test("Ctrl+K then Ctrl+arrow works in two steps, Ctrl released and pressed again
   // 按住 Ctrl 时的自动重复（一串 Control keydown）同样不取消。
   const held = [ctrlDown, key({ key: "k", code: "KeyK", ctrlKey: true }), ctrlDown, ctrlDown, ctrlDown, key({ key: "\\", code: "Backslash", ctrlKey: true })];
   assert.deepEqual(dispatchAll(held), [{ kind: "split-pane", direction: "down" }]);
+});
+
+test("after Ctrl+K the second key works with Ctrl released: a bare arrow or backslash", () => {
+  // 真机记录（2026-12-03，用户手测）：Ctrl↓ K↓ Ctrl↑，然后单按 →：第二个键不带 Ctrl。
+  const ctrlK = key({ key: "k", code: "KeyK", ctrlKey: true });
+  assert.deepEqual(dispatchAll([ctrlDown, ctrlK, key({ key: "ArrowRight", code: "ArrowRight" })]), [{ kind: "focus-side", side: "right" }]);
+  assert.deepEqual(dispatchAll([ctrlDown, ctrlK, key({ key: "\\", code: "Backslash" })]), [{ kind: "split-pane", direction: "down" }]);
+  // macOS: Cmd+K, then a bare arrow; Ctrl+arrow there is a different combination.
+  const cmdK = key({ key: "k", code: "KeyK", metaKey: true });
+  const mac = ctx({ mac: true });
+  assert.deepEqual(dispatchAll([cmdK, key({ key: "ArrowUp", code: "ArrowUp" })], mac), [{ kind: "focus-side", side: "up" }]);
+  assert.equal(chordStep(key({ key: "ArrowUp", code: "ArrowUp", ctrlKey: true }), mac, "k").command, null);
+  // Without the prefix a bare arrow is just an arrow for the terminal.
+  assert.deepEqual(dispatchAll([key({ key: "ArrowRight", code: "ArrowRight" })]), []);
 });
 
 test("with an IME on, keys reported as Process still match by their physical code", () => {

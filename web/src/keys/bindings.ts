@@ -170,7 +170,10 @@ export function chordStep(event: KeyLike, ctx: KeyContext, pending: ChordPrefix 
     if (isModifierKey(event)) return { command: null, next: pending, swallow: false };
     // Esc 取消组合键并吞掉：放它进去会顺手关掉终端里正在跑的程序（VS Code 同样把 Esc 排除在 chord 之外）。
     if (ctx.dialogOpen || event.key === "Escape" || event.code === "Escape") return { command: null, next: null, swallow: true };
-    if (mod && !event.shiftKey && !event.altKey) {
+    // 第二个键带不带 Ctrl 都算（用户 2026-12-03：按完 Ctrl+K 会先松开 Ctrl，再单按方向键——
+    // 原来只认 Ctrl+方向键，单按的方向键被当成「不是续键」作废、漏给了终端）。Shift / Alt 组合不算。
+    const otherModifier = (ctx.mac ? event.ctrlKey : event.metaKey) || event.shiftKey || event.altKey;
+    if (!otherModifier) {
       if (event.code === "Backslash" || event.key === "\\") {
         return { command: { kind: "split-pane", direction: "down" }, next: null, swallow: true };
       }
