@@ -135,6 +135,16 @@ impl CrewHome {
         self.root.join("protocol.md")
     }
 
+    /// `recent.json`：`crew run` 最近启动过哪些员工（光敲 `crew` 的选择器按它排序，PLAN §4.34）。
+    pub fn recent_json(&self) -> PathBuf {
+        self.root.join("recent.json")
+    }
+
+    /// `recent.lock`：改 `recent.json` 时持有的锁（读 → 改 → 原子写在同一把锁里）。
+    pub fn recent_lock(&self) -> PathBuf {
+        self.root.join("recent.lock")
+    }
+
     /// `staff/`：所有员工目录的父目录。
     pub fn staff_root(&self) -> PathBuf {
         self.root.join("staff")

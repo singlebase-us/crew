@@ -9,6 +9,7 @@ mod hire;
 mod lint;
 mod mcp;
 mod mem;
+pub mod picker;
 mod prompt;
 mod relation;
 mod rename;

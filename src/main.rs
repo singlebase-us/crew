@@ -7,6 +7,11 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     set_sigpipe(Sigpipe::Default);
+    // 光敲 `crew` 且在交互终端里：打开员工选择器（PLAN §4.34）。不是终端时照旧交给 clap，
+    // 输出与以前一致（帮助文字、exit 2）。
+    if cli::picker::wanted() {
+        return finish(cli::picker::run());
+    }
     // clap 自己处理 --help / --version，用法错误时以 exit 2 退出。
     let args = cli::Cli::parse();
     if args.is_serve() {
@@ -15,7 +20,11 @@ fn main() -> ExitCode {
         // 只结束那一条终端连接。serve 起线程之前设好。
         set_sigpipe(Sigpipe::Ignore);
     }
-    match cli::run(args) {
+    finish(cli::run(args))
+}
+
+fn finish(result: crew::Result<()>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{}", err.render());

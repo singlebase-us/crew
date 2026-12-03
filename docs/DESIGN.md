@@ -100,6 +100,14 @@ crew-rs 是自部署、轻量的 **coding agent 团队编排器**：管员工是
     - **残余风险**：`hc send` 没有权限控制，员工可以绕过规则直接发；`crew msg` 网关（按汇报关系校验、审计、再 `hc send`）以后再做，做了也只是可审计的约束，不是安全边界（第 9 条）。
     - 验证：PLAN §4.33.6 的测试（`dispatch` 的完整 `hc label` argv 与默认值、`^commander` 的写入与解析（含同项目多个 Commander）、`report-to` / `doing` / MCP `crew_doing` 的成功与拒绝、`brief --json`、协作图按标签连线、revive 沿用标签、`reviews_to` 被拒、规程字节上限）。
 
+33. **光敲 `crew` 打开员工选择器，回车就是 `crew run`。**（2026-12-03 用户拍板，原话：「我现在希望给 crew 命令行加一个 TUI 用来快速选择员工然后启动，就像是我机器上的 sshm 一样」；入口、回车行为、排序三点由用户选定）
+    - **入口**：只在光敲 `crew`、且 stdin 与 stdout 都是终端时打开。被脚本或 agent 调用（不是终端）时输出不变（帮助文字、exit 2），`crew --help` 不变。
+    - **回车只做 `crew run <员工>`**：工作目录是当前目录，与手敲 `crew run <员工>` 走同一个函数（bin 的 `cli::run::launch`），不另拼参数；不做派活。选择器只给人用。
+    - **排序**：最近启动过的员工排前面（新的在前），其余按 `crew staff` 的顺序。不在本项目可用范围的员工也列出、置灰，回车不启动，状态行给出原因（规则同 `crew run`）。
+    - **最近启动记录**：每次 `crew run`（手敲或选择器）在启动 agent 之前写 `<CREW_HOME>/recent.json`，只记员工名与时间，每个员工只留最近一次，最多 50 条；`recent.lock` 里读、改、原子写（`infra/fsutil`）。它只是排序提示：文件坏了按空表读、下次整个重写；写不进只在 stderr 提醒，不挡启动。不写进项目仓库。
+    - **依赖**：只加 `crossterm`（raw mode、备用屏、按键），不用 TUI 框架；列表、过滤、按键状态、画面都是库里的纯函数（`crew::picker`），PLAN §2、§4.34。
+    - 验证：PLAN §4.34 的测试。
+
 ### 第 1、3、8、12–30 条的验证方式
 
 | 决定 | 验证 |
@@ -215,6 +223,7 @@ pinned = false                    # true 时员工不能改，只有人能改
 | `crew hire` | 新建员工（生成 profile.toml 与 PROFILE.md；`--template commander` 用 Commander 模板，模板语言按系统，第 31 条） |
 | `crew rename <old> <new> [--json]` | 改员工名（第 24 条，PLAN §4.28）：目录、`name`、revive 要用的 label 一起换；在岗、新名已占用时拒绝 |
 | `crew delete <staff> --confirm <staff> [--json]` | 删除员工：整个员工目录删掉，不可恢复（第 26 条）；`--confirm` 必须再写一遍员工名 |
+| `crew`（不带参数，在交互终端里） | 员工选择器：列表、输入即过滤、最近启动的排前面，回车即 `crew run <员工>`（第 33 条）；不是终端时照旧打印帮助、exit 2 |
 | `crew run <staff> [agent 参数…]` | 在当前终端前台以该员工身份运行 agent：现算系统提示、按适配层拼参数，员工名之后的参数原样接在 argv 最后（第 3 条）；不发首条消息 |
 | `crew dispatch <staff> --task <file> [--cwd] [--report-to] [--liaison]... [--doing] [--name] [--dry-run] [--json]` | 派活：现算系统提示，按适配层拼参数，经 `hc run` 在新终端上岗，任务文件作为首条消息（2026-12-01 前是 `crew run --task`）；汇报对象、对接人、「在干什么」记成终端标签（第 32 条） |
 | `crew report-to <实例> <目标> [--json]` / `crew doing <实例> <文本> [--json]` | 改在岗实例的汇报对象（并 `hc send` 通知它）/「在干什么」（第 32 条，PLAN §4.33） |

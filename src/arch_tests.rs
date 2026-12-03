@@ -80,6 +80,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("manage", 3),
     ("view", 3),
     ("shell", 3),
+    ("picker", 3),
     ("cli", 4),
     ("mcp", 4),
     ("serve", 4),
