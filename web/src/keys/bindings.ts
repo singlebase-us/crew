@@ -39,6 +39,8 @@ export type Command =
   | { kind: "close-pane" }
   /** Ctrl+Shift+T（Cmd+Shift+T）：新标签页 + 新 shell（PLAN §4.26 快捷键表；shell 由 WB1 提供）。 */
   | { kind: "new-tab" }
+  /** Ctrl+Shift+G（Cmd+Shift+G）：打开协作图；已开着就跳到那个标签页（用户 2026-12-03）。 */
+  | { kind: "open-flow" }
   /** Ctrl+Tab / Ctrl+Shift+Tab：下一个 / 上一个标签页。 */
   | { kind: "cycle-tab"; step: 1 | -1 }
   /** Ctrl+\（Cmd+\）向右、Ctrl+K Ctrl+\ 向下拆一格；新格子里新开一个 shell（PLAN §4.26）。 */
@@ -113,6 +115,8 @@ export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null 
     if (ctx.paneActive && ctrl && event.key === "Tab") return { kind: "cycle-tab", step: event.shiftKey ? -1 : 1 };
     // 新建标签页不看 `paneActive`：工作区空着时按它也不该让浏览器「重新打开刚关的标签页」（§4.26）。
     if (mod && event.shiftKey && (event.code === "KeyT" || event.key.toLowerCase() === "t")) return { kind: "new-tab" };
+    // 协作图同样不看 `paneActive`：工作区空着时也能打开它（终端聚焦时一样拦下，同 Ctrl+Shift+T）。
+    if (mod && event.shiftKey && (event.code === "KeyG" || event.key.toLowerCase() === "g")) return { kind: "open-flow" };
   }
   // 分屏与在分屏之间走动，键位照 VS Code 的默认键位（§4.26「快捷键」）：都要有聚焦格才拦，工作区空着时
   // 这些键留给浏览器 / 宿主。`Ctrl+K` 开头的两个命令（向下拆、聚焦左右上下格）在 `chordStep` 里。
@@ -165,8 +169,11 @@ export function chordStep(event: KeyLike, ctx: KeyContext, pending: ChordPrefix 
     // 否则「先松开 Ctrl 再按下一个键」就永远凑不成组合键。这个键本身照常放行。
     if (isModifierKey(event)) return { command: null, next: pending, swallow: false };
     // Esc 取消组合键并吞掉：放它进去会顺手关掉终端里正在跑的程序（VS Code 同样把 Esc 排除在 chord 之外）。
-    if (ctx.dialogOpen || event.key === "Escape") return { command: null, next: null, swallow: true };
-    if (mod && !event.shiftKey && !event.altKey) {
+    if (ctx.dialogOpen || event.key === "Escape" || event.code === "Escape") return { command: null, next: null, swallow: true };
+    // 第二个键带不带 Ctrl 都算（用户 2026-12-03：按完 Ctrl+K 会先松开 Ctrl，再单按方向键——
+    // 原来只认 Ctrl+方向键，单按的方向键被当成「不是续键」作废、漏给了终端）。Shift / Alt 组合不算。
+    const otherModifier = (ctx.mac ? event.ctrlKey : event.metaKey) || event.shiftKey || event.altKey;
+    if (!otherModifier) {
       if (event.code === "Backslash" || event.key === "\\") {
         return { command: { kind: "split-pane", direction: "down" }, next: null, swallow: true };
       }
@@ -183,10 +190,27 @@ export function chordStep(event: KeyLike, ctx: KeyContext, pending: ChordPrefix 
   return { command: null, next: null, swallow: false };
 }
 
-/** 只有修饰键自己的 keydown（`key` 是 `Control` / `Meta` / `Shift` / `Alt` 之一）。 */
-function isModifierKey(event: Pick<KeyLike, "key">): boolean {
-  return event.key === "Control" || event.key === "Meta" || event.key === "Shift" || event.key === "Alt";
+/**
+ * 只有修饰键自己的 keydown。`key` 与 `code` 都认：Windows 上开着输入法（即使是英文状态）时，Chromium 会把经过
+ * 输入法的键报成 `key: "Process"`（keyCode 229），这时只有 `code` 还是物理键（用户 2026-12-03：两步组合键按不出来）。
+ */
+function isModifierKey(event: Pick<KeyLike, "key" | "code">): boolean {
+  return MODIFIER_KEYS.has(event.key) || MODIFIER_CODES.has(event.code);
 }
+
+const MODIFIER_KEYS = new Set(["Control", "Meta", "Shift", "Alt", "AltGraph", "OS"]);
+const MODIFIER_CODES = new Set([
+  "ControlLeft",
+  "ControlRight",
+  "ShiftLeft",
+  "ShiftRight",
+  "AltLeft",
+  "AltRight",
+  "MetaLeft",
+  "MetaRight",
+  "OSLeft",
+  "OSRight",
+]);
 
 /** `Digit1`…`Digit8`（VS Code 只绑主键盘这一排；小键盘的 1…8 在终端里常用，不算）。 */
 function digitIndex(event: Pick<KeyLike, "key" | "code">): number | null {
@@ -198,9 +222,16 @@ function digitIndex(event: Pick<KeyLike, "key" | "code">): number | null {
   return byKey === null ? null : Number(byKey[1]);
 }
 
-/** 四个方向键；别的键返回 null。 */
-function arrowSide(event: Pick<KeyLike, "key">): PaneSide | null {
-  switch (event.key) {
+/**
+ * 四个方向键；别的键返回 null。先看 `code`（输入法开着时 `key` 可能是 `"Process"`，见 `isModifierKey`），
+ * 再看 `key`（小键盘关着 NumLock 时 `code` 是 `Numpad4` 一类、`key` 才是 `ArrowLeft`）。
+ */
+function arrowSide(event: Pick<KeyLike, "key" | "code">): PaneSide | null {
+  return sideOf(event.code) ?? sideOf(event.key);
+}
+
+function sideOf(name: string): PaneSide | null {
+  switch (name) {
     case "ArrowLeft":
       return "left";
     case "ArrowRight":
@@ -271,6 +302,7 @@ export function prevents(command: Command): boolean {
     command.kind === "ui-zoom" ||
     command.kind === "close-pane" ||
     command.kind === "new-tab" ||
+    command.kind === "open-flow" ||
     command.kind === "cycle-tab" ||
     command.kind === "staff-open"
   );
