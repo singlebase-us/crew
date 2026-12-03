@@ -26,7 +26,7 @@ pub struct DispatchArgs {
     /// Instance the staff member may talk to directly for this task; repeat for more
     #[arg(long = "liaison", value_name = "INSTANCE")]
     liaisons: Vec<String>,
-    /// One line on what the staff member is doing (default: the task file's title line)
+    /// A short phrase on what the staff member is doing, at most 32 columns (default: the task file's title, cut to fit)
     #[arg(long)]
     doing: Option<String>,
     /// Instance name (default: <staff>-<repo>, deduplicated against live terminals)

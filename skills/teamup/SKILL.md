@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.12.0
+version: 3.13.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -126,7 +126,7 @@ Commander 会话按天或按里程碑（一批任务验收、合并完）新开�
 crew dispatch <staff> --cwd <项目或 .crew/worktrees/<slug>> --task <task.md> --json --name <staff>-<slug>
 # 汇报对象：--report-to <实例名>，默认是你（运行命令的终端）；初级的活由高级评审时让它汇报给那个高级实例
 # 对接人：--liaison <实例名>（可重复，只对这个任务有效，验收时摘掉）；目标必须在岗，否则 exit 1
-# 在干什么：--doing "<一句话>"，默认取任务文件标题（# 任务：… / # Task: …），≤ 80 字符
+# 在干什么：--doing "<短语>"，≤ 32 列（汉字算 2 列，约 16 个汉字），超长拒绝；默认取任务文件标题（# 任务：… / # Task: …），超长按列截断加 …
 # 不在 hc 终端里时必须给 --report-to；--name 省略时默认 <staff>-<repo>；--dry-run（只打印完整 argv）
 # 原生 Windows 上派活经 hc connect：--dry-run 打印两行（<hc 绝对路径> connect + terminal.run 请求 JSON），
 # --dry-run --json 为 {hc, method, params}；成功输出的字段与 Linux 相同

@@ -161,14 +161,19 @@ fn doing_sets_and_removes_the_label() {
 
 #[test]
 fn doing_refuses_long_text_and_secrets_before_calling_hc() {
-    let long = "x".repeat(81);
-    let secret = format!("deploy with ghp_{}", "a".repeat(36));
+    let long = "x".repeat(33);
+    // 凭据样本要短于 32 列，否则先被长度上限拒绝、测不到凭据扫描。
+    let secret = "token sk-FAKEnotarealsecret0001".to_owned();
     for text in [long.as_str(), secret.as_str()] {
         let sb = sandbox();
         let out = sb.run(&["doing", "fe-x", text]);
         out.assert_code(1);
         assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
-        assert!(!out.stderr.contains("ghp_"), "不回显凭据：{}", out.stderr);
+        assert!(
+            !out.stderr.contains("sk-FAKE"),
+            "不回显凭据：{}",
+            out.stderr
+        );
         assert!(!sb.hc_log().exists(), "不调 hc");
     }
 }

@@ -10,6 +10,7 @@
 use super::{Claim, TerminalInfo};
 use crate::error::{Error, Result};
 use crate::infra::secrets;
+use crate::infra::width::width;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -31,8 +32,11 @@ pub struct Commander {
     pub project: String,
 }
 
-/// `crew.doing` 最长这么多个字符：左栏一行放得下，提示词里也不占地方。
-pub const DOING_MAX_CHARS: usize = 80;
+/// `crew.doing` 最宽这么多列（中日韩字符算 2 列，[`crate::infra::width`]）：一个短语，约 16 个汉字或
+/// 32 个英文字符。左栏默认 280 px，一行里名字和状态图标之后留给 doing 的小字大约十几个汉字宽，
+/// 32 列基本放得下、超出部分省略；按字符数计时中文会比英文宽一倍，所以按列计（用户 2026-12-03：
+/// 「员工只需要简单写 doing 即可」）。
+pub const DOING_MAX_COLUMNS: usize = 32;
 
 /// 一个在线终端（`hc ls --json` 的地址与名字，远端已去掉）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,15 +222,20 @@ pub fn liaisons(label: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// 校验并整理一条 `crew.doing`：换行变空格、连续空白并成一个、去掉首尾空白；超过
-/// [`DOING_MAX_CHARS`] 拒绝；凭据命中拒绝（只报模式名，不回显）。空串表示「摘掉」。
+/// 校验并整理一条 `crew.doing`：换行变空格、连续空白并成一个、去掉首尾空白；宽过
+/// [`DOING_MAX_COLUMNS`] 拒绝（不截断：短语要由写的人自己挑词）；凭据命中拒绝（只报模式名，
+/// 不回显）。空串表示「摘掉」。
 pub fn clean_doing(text: &str) -> Result<String> {
     let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chars = cleaned.chars().count();
-    if chars > DOING_MAX_CHARS {
+    let columns = width(&cleaned);
+    if columns > DOING_MAX_COLUMNS {
         return Err(Error::invalid(
-            format!("doing has {chars} characters, over the limit of {DOING_MAX_CHARS}"),
-            "say what the instance is doing in one short line; details belong in the task file or the report",
+            format!(
+                "doing is {columns} columns wide, over the limit of {DOING_MAX_COLUMNS} (a CJK character counts as 2)"
+            ),
+            format!(
+                "Keep doing to a short phrase of at most {DOING_MAX_COLUMNS} columns, e.g. \"fixing tab flash\"; details go in your report"
+            ),
         ));
     }
     if cleaned.chars().any(char::is_control) {
@@ -340,7 +349,7 @@ pub fn commander_for<'a>(
 }
 
 /// 任务文件的标题行当默认的 `crew.doing`：第一行以 `# ` 开头的标题，去掉 `任务：` / `Task:` 这类前缀；
-/// 太长就截断加 `…`。没有标题、或标题只有「任务」「Task」这个词时是 `None`（不打这个标签：
+/// 宽过 [`DOING_MAX_COLUMNS`] 就按列截断加 `…`（派活不因标题长而失败）。没有标题、或标题只有「任务」「Task」这个词时是 `None`（不打这个标签：
 /// 它说明不了在干什么）。
 pub fn doing_from_task(text: &str) -> Option<String> {
     let title = text
@@ -357,12 +366,27 @@ pub fn doing_from_task(text: &str) -> Option<String> {
     if title.is_empty() || title == "任务" || title.eq_ignore_ascii_case("task") {
         return None;
     }
-    if title.chars().count() <= DOING_MAX_CHARS {
-        return Some(title);
+    Some(truncate_columns(&title, DOING_MAX_COLUMNS))
+}
+
+/// 按显示宽度截断：放得下就原样返回；放不下时截到 `max - 1` 列以内再加 `…`（占 1 列），
+/// 宽字符不会被切成半个。
+fn truncate_columns(text: &str, max: usize) -> String {
+    if width(text) <= max {
+        return text.to_owned();
     }
-    let mut cut: String = title.chars().take(DOING_MAX_CHARS - 1).collect();
-    cut.push('…');
-    Some(cut)
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = width(c.encode_utf8(&mut [0; 4]));
+        if used + w > max - 1 {
+            break;
+        }
+        used += w;
+        out.push(c);
+    }
+    out.push('…');
+    out
 }
 
 #[cfg(test)]
@@ -532,10 +556,61 @@ mod tests {
             "修 关闭标签 后的焦点"
         );
         assert_eq!(clean_doing("").unwrap(), "");
-        let long = "x".repeat(DOING_MAX_CHARS + 1);
+        let long = "x".repeat(DOING_MAX_COLUMNS + 1);
         let err = clean_doing(&long).unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Invalid);
-        assert!(err.message().contains("81 characters"), "{}", err.message());
+        assert!(
+            err.message().contains("33 columns wide"),
+            "{}",
+            err.message()
+        );
+        assert_eq!(
+            err.hint(),
+            "Keep doing to a short phrase of at most 32 columns, e.g. \"fixing tab flash\"; details go in your report"
+        );
+        let err = clean_doing("token sk-FAKEnotarealsecret0001").unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::Refused);
+        assert!(!err.message().contains("sk-FAKE"), "{}", err.message());
+    }
+
+    /// 上限按显示宽度：32 个英文字符、16 个汉字正好放得下，多一个就拒绝；中英混排按列加。
+    #[test]
+    fn doing_limit_counts_columns_cjk_as_two() {
+        assert!(clean_doing(&"x".repeat(32)).is_ok());
+        assert!(clean_doing(&"x".repeat(33)).is_err());
+        assert!(clean_doing(&"修".repeat(16)).is_ok());
+        let err = clean_doing(&"修".repeat(17)).unwrap_err();
+        assert!(
+            err.message().contains("34 columns wide"),
+            "{}",
+            err.message()
+        );
+        // 「fixing 」7 列 + 12 个汉字 24 列 = 31 列；再加一个汉字 33 列。
+        assert!(clean_doing(&format!("fixing {}", "焦".repeat(12))).is_ok());
+        assert!(clean_doing(&format!("fixing {}", "焦".repeat(13))).is_err());
+    }
+
+    #[test]
+    fn a_long_task_title_is_cut_by_columns_with_an_ellipsis() {
+        // 汉字两列：15 个（30 列）+ `…`（1 列）= 31 列，第 16 个放不下 `…` 之前的 31 列。
+        assert_eq!(
+            doing_from_task(&format!("# 任务：{}", "长".repeat(40))).as_deref(),
+            Some(format!("{}…", "长".repeat(15)).as_str())
+        );
+        // 英文：31 个字符 + `…`。
+        assert_eq!(
+            doing_from_task(&format!("# Task: {}", "a".repeat(40))).as_deref(),
+            Some(format!("{}…", "a".repeat(31)).as_str())
+        );
+        // 正好 32 列不截。
+        assert_eq!(
+            doing_from_task(&format!("# {}", "长".repeat(16))).as_deref(),
+            Some("长".repeat(16).as_str())
+        );
+    }
+
+    #[test]
+    fn doing_secret_check_still_applies() {
         let err = clean_doing("token sk-FAKEnotarealsecret0001").unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);
         assert!(!err.message().contains("sk-FAKE"), "{}", err.message());
@@ -561,7 +636,7 @@ mod tests {
         assert_eq!(doing_from_task("# Task\n").as_deref(), None);
         let long = format!("# {}", "长".repeat(100));
         let cut = doing_from_task(&long).unwrap();
-        assert_eq!(cut.chars().count(), DOING_MAX_CHARS);
+        assert!(width(&cut) <= DOING_MAX_COLUMNS, "{cut}");
         assert!(cut.ends_with('…'));
     }
 
