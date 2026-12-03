@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.9.0
+version: 3.10.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -44,7 +44,7 @@ crew lint         # 数据目录健康检查，有错先修
 
 ## 2. 模型与边界
 
-- **数据**：全部在 `~/.crew`（`CREW_HOME` 可覆盖）。`staff/<name>/` 下有 `profile.toml`（agent、模型、范围、skill、额外 MCP、评审线）、`PROFILE.md`（档案）、`memory.toml`（记忆）、`memory.log`（记忆改动日志），可选 `skills/`（私有 skill）和 `mcp.toml`（私有 MCP 服务器）。共享的 MCP 服务器池在 `config.toml` 的 `[mcp.<名字>]`。项目仓库里不放任何 crew 文件。
+- **数据**：全部在 `~/.crew`（`CREW_HOME` 可覆盖）。`staff/<name>/` 下有 `profile.toml`（agent、模型、范围、skill、额外 MCP）、`PROFILE.md`（档案）、`memory.toml`（记忆）、`memory.log`（记忆改动日志），可选 `skills/`（私有 skill）和 `mcp.toml`（私有 MCP 服务器）。共享的 MCP 服务器池在 `config.toml` 的 `[mcp.<名字>]`。项目仓库里不放任何 crew 文件。
 - **上岗**：员工一律经 `crew dispatch`（派活到新 hc 终端）或 `crew run`（在当前终端前台开会话）上岗（重启用 `crew revive`），不要用 `hc run` 直接起 pi / claude / codex 当员工或帮手——这样起的终端没有 crew label，协作图会列为「非 crew 启动」。`crew dispatch` 现算系统提示（成员规程 + 档案 + 记忆），再通过 hc 在新终端启动员工，任务文件作为首条消息。实例带 label `crew=1`、`crew.staff=<员工>`、`crew.project=<project-key>`。**注入只在启动时发生一次**，之后的记忆变化不会自动到达在岗实例（见 §4.1）。crew 不在会话之间传「上次做到哪」（2026-11-27 起）：做到哪写在报告里，长期有用的让员工记进自己的记忆。
 - **项目**：project-key 由 git 主仓库根算出；worktree 和主仓库共用同一个 key（label `crew.project`、记忆的项目过滤都按它算），`crew dispatch` 不需要也没有 `--project`。
 - **工作目录**：任务文件、报告属于项目，不属于 crew。放在项目 `AGENTS.md` 约定的位置；没有约定就用仓库外的 `<仓库父目录>/<仓库名>-work/`（`tasks/`、`reports/`），不要放进仓库，也不要放进 `~/.crew`。
@@ -62,10 +62,10 @@ crew lint         # 数据目录健康检查，有错先修
 ## 3. 会话开始 / 恢复
 
 ```sh
-crew brief [--all] [--json]             # 在岗实例：title · 员工 (实例名)、状态、cwd、[orphan] / [interactive] / [report waiting] 标记，地址在行尾；以及 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，不列你自己的终端，--all 列全部）
+crew brief [--all] [--json]             # 在岗实例：title · 员工 (实例名)、状态、cwd、[orphan] / [interactive] / [report waiting] 标记，地址在行尾；下面缩进列 doing（在干什么）、to（汇报对象）、peer（对接人）与 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，不列你自己的终端，--all 列全部）
 hc get <address>                         # 要派活或接管某个实例时再单独核验
 crew staff                               # 当前目录可用的员工（scope = project 的只在其项目里出现）
-crew staff <name> --json                 # 单个员工：agent、模型、skill、mcp、评审线、记忆条数
+crew staff <name> --json                 # 单个员工：agent、模型、skill、mcp、记忆条数
 crew prompt [--json]                     # 直接 pi --commander 读的预渲染提示：各份对应的员工、项目、字数、是否过期
 crew prompt --write                      # 重新渲染（员工会话里被拒）
 ```
@@ -109,7 +109,7 @@ Commander 会话按天或按里程碑（一批任务验收、合并完）新开�
 大档的步骤：
 
 1. 先查在岗实例：有擅长这个任务的同员工、同项目实例，就按 §4.1 判断能否复用；能就 `hc send` 派新任务，跳过 `crew dispatch`。
-2. 没有合适实例时，用 `crew staff` 选员工；看 title、agent、skill、`reviews_to`（评审线，不是指挥线）。
+2. 没有合适实例时，用 `crew staff` 选员工；看 title、agent、skill。汇报关系不在档案里，派活时定（下面第 5 步）。
 3. 按 §4.2 写任务文件，放进工作目录的 `tasks/`，命名 `<日期>-<员工>-<简述>.md`。不写凭据。
 4. 需要隔离时建 worktree，位置固定在项目根的 `.crew/worktrees/<slug>`（DESIGN 第 4 条、AGENTS.md「Git · worktree」）；分支 `<type>/<slug>`、实例名 `<staff>-<slug>`，三处用同一个 slug。这是参考 Zed Delta 的「worktree 与 agent 线程配对」：一个 worktree 只跟一个实例、一份报告走，回溯时三者对得上。slug 只用小写字母、数字、`-`，且 `<staff>-<slug>` 不超过 32 个字符（hc 终端名上限）；超长就缩短 slug，不要只截实例名。
 
@@ -123,14 +123,20 @@ Commander 会话按天或按里程碑（一批任务验收、合并完）新开�
 
 ```sh
 crew dispatch <staff> --cwd <项目或 .crew/worktrees/<slug>> --task <task.md> --json --name <staff>-<slug>
-# 不在 hc 终端里时补 --report-to <hc 地址>；--name 省略时默认 <staff>-<repo>；--dry-run（只打印完整 argv）
+# 汇报对象：--report-to <实例名>，默认是你（运行命令的终端）；初级的活由高级评审时让它汇报给那个高级实例
+# 对接人：--liaison <实例名>（可重复，只对这个任务有效，验收时摘掉）；目标必须在岗，否则 exit 1
+# 在干什么：--doing "<一句话>"，默认取任务文件标题（# 任务：… / # Task: …），≤ 80 字符
+# 不在 hc 终端里时必须给 --report-to；--name 省略时默认 <staff>-<repo>；--dry-run（只打印完整 argv）
 # 原生 Windows 上派活经 hc connect：--dry-run 打印两行（<hc 绝对路径> connect + terminal.run 请求 JSON），
 # --dry-run --json 为 {hc, method, params}；成功输出的字段与 Linux 相同
 hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝对路径> crew.branch=<分支>
 # worktree 的绝对路径就是终端的 cwd（`hc get` 可看），不另打 label；按分支找终端用 crew.branch（crew brief 显示）
 ```
 
-输出字段：`staff`、`instance`、`address`、`project_key`、`cwd`、`sent`、`prompt_bytes`。
+输出字段：`staff`、`instance`、`address`、`project_key`、`cwd`、`sent`、`prompt_bytes`、`session`、`reports_to`、`liaisons`、`doing`。
+
+- **汇报树**记在被派实例的 hc 标签上：`crew.reports_to`（实例名，revive 换地址不换名）、`crew.liaison`、`crew.doing`；协作图按 `crew.reports_to` 连线，没有这个标签的旧实例不连线。规程让成员沿汇报链说话：任务向下、报告向上，平级只经任务写明的对接人，评审意见发给作者、由作者汇报一次。
+- **改汇报对象**：`crew report-to <实例> <目标> [--json]`，改标签并 `hc send` 通知那个实例（`hc send` 失败只警告，按 hint 自己发）。**改「在干什么」**：`crew doing <实例> "<一句话>"`（`""` 摘掉）；成员自己经 MCP `crew_doing` 改，规程要求阶段变化时更新。两条命令在员工会话里都被拒绝。
 
 - **确认员工真的开工了**：crew 把任务作为 agent 的启动参数传入，hc 不知道有首条任务，`sent` 通常是 `null`，而且 hc 会把启动时的 idle 当作「已停下」。所以启动后先 `hc read <address>` 看屏幕，确认 agent 已读到任务、正在干活，再按 §5 结束本轮；不要用 `hc wait` 判断是否开工。
 - **同名 slug 接回**：实例死了但 worktree 在（重启、`hc kill`），用 `crew dispatch <staff> --cwd <worktree 绝对路径> --task <新任务文件> --name <staff>-<slug>` 在原 worktree 接着做，不重建、不 `git clean`；原任务没完时先让它 `git status` 再继续。`crew revive` 的 `project_changed` 也是没找到原 cwd，按 hint 在原目录重新 `dispatch` 并附原任务文件。
@@ -239,12 +245,12 @@ hc wait <address> --timeout 180        # 只等某一个
 crew accept <address> --report <report.md>   # --json 给机器读
 ```
 
-  - 它解析报告首部（格式错直接拒绝，什么都不写），员工取自终端 label `crew.staff`，再给终端打 `crew.report`、`crew.verdict`、`crew.accepted_at`；crew 自己不写任何文件，不看 cwd（worktree 已删也能验收）。**不 kill**，实例原地待命。
+  - 它解析报告首部（格式错直接拒绝，什么都不写），员工取自终端 label `crew.staff`，再给终端打 `crew.report`、`crew.verdict`、`crew.accepted_at`，并摘掉 `crew.liaison`、`crew.doing`（任务结束，实例待命）；crew 自己不写任何文件，不看 cwd（worktree 已删也能验收）。**不 kill**，实例原地待命。
   - `--json` 的键：`address`、`staff`、`cwd`、`report`、`declared`、`verdict`、`pass`、`unverified`、`accepted_at`、`labels`。
   - 结论不是 PASS（含 PASS 被未验证项降成 ISSUES）时照样打 label，但退出码 1、输出带 `NOT PASS`：不能当 PASS 合并。
   - 不是 crew 起的实例（没有 `crew.staff` label）会被拒绝；确认是哪个员工后按 hint 手动 `hc label <address> crew.staff=<name>` 再跑。打 label 失败（exit 3）直接重跑。
   - 同一实例返工后再验收，用新报告再跑一次即可。
-- **评审**：重要或高风险改动另派评审，优先派该员工 `reviews_to` 指向的人，或专门的验证员。评审任务同样用 §4.2 模板，额外写明：
+- **评审**：重要或高风险改动另派评审，派对应领域的高级或专门的验证员（档案里不再记评审线）；评审期间让作者实例 `crew report-to` 到评审实例，评审通过后由评审汇报给你。评审任务同样用 §4.2 模板，额外写明：
   - 被评审的 worktree 路径、分支、commit 范围（`git diff <base>..<branch>`），评审员只读，不改代码；
   - 评审报告路径（工作目录 `reports/` 下，与原报告分开）和结论（PASS / ISSUES，ISSUES 逐条列文件:行号）；
   - ISSUES 由你转给原实例返工；作者与评审意见不一致、各有道理时，你汇总双方理由交用户裁决，不自行和稀泥。
@@ -294,12 +300,12 @@ crew mem <staff> add --title "<一行说明>" "<正文>" [--not-same-as <id>]...
 
 ## 9. 招聘
 
-1. 和用户确认头衔、职责、coding agent（`pi` / `claude` / `codex`，看 `crew agents`）、模型、推理强度、范围（`global` 或限定项目路径）、固定 skill、额外 MCP、评审线。
+1. 和用户确认头衔、职责、coding agent（`pi` / `claude` / `codex`，看 `crew agents`）、模型、推理强度、范围（`global` 或限定项目路径）、固定 skill、额外 MCP。
 2. 新建，然后补写 `PROFILE.md` 的职责、不做什么、工作方式、验收习惯：
 
 ```sh
 crew hire <name> --agent pi --title "<头衔>" [--scope project --project <路径>]... \
-  [--model <模型>] [--effort low|medium|high|xhigh|max] [--reviews-to <员工>] [--skill <名字或绝对路径>]... [--mcp <名字>]... [--arg <原样参数>]... \
+  [--model <模型>] [--effort low|medium|high|xhigh|max] [--skill <名字或绝对路径>]... [--mcp <名字>]... [--arg <原样参数>]... \
   [--template default|commander]
 crew hire --from <dir>      # 从已有目录导入 profile.toml + PROFILE.md（+ memory.toml）
 crew lint
@@ -307,7 +313,7 @@ crew lint
 
 - 同名员工已存在会拒绝。
 - **`PROFILE.md` 模板的语言按系统自动选**（`LC_ALL` > `LC_MESSAGES` > `LANG`，原生 Windows 看系统 UI 语言，判断不出用英文；没有语言参数）。如果和用户的语言不符，招聘后自己把 `PROFILE.md` 改写成用户的语言。`--template commander` 用 Commander 模板并写 `role = "commander"`。
-- **`PROFILE.md` 只写职责、擅长、工作方式、验收习惯**：头衔、agent、模型、推理强度、评审线、skill、MCP、模型名都是 `profile.toml`（MCP 定义在 `config.toml` / `mcp.toml`）的字段，档案里不要再抄一份（DESIGN 第 30 条）。它们由 crew 在系统提示的「关于你（来自 profile.toml，自动生成）」段现算；抄进档案就会漂移，`crew lint` 会给提示级 note（不改退出码），网页保存时也会提示。
+- **`PROFILE.md` 只写职责、擅长、工作方式、验收习惯**：头衔、agent、模型、推理强度、skill、MCP、模型名都是 `profile.toml`（MCP 定义在 `config.toml` / `mcp.toml`）的字段，档案里不要再抄一份（DESIGN 第 30 条）。它们由 crew 在系统提示的「关于你（来自 profile.toml，自动生成）」段现算；抄进档案就会漂移，`crew lint` 会给提示级 note（不改退出码），网页保存时也会提示。
 - **固定 skill 是追加的**：员工能看到 agent 自己的全部用户级 skill，再加上分给它的；agent 自己已经能发现的不会重复传，每个 skill 只读一次。codex 只能用它自己会扫描的目录（`~/.agents/skills`、`~/.codex/skills`）里的 skill。员工的私有 skill 放 `staff/<name>/skills/`，自动加载；与全局同名会被覆盖，`crew lint` 会报。
 - **额外 MCP 是追加的**：agent 自己的全局 MCP 配置照常生效，crew 不屏蔽。员工私有的 `staff/<name>/mcp.toml` 自动加载，不用写进 profile；`--mcp <名字>`（即 profile.toml 的 `mcp = [...]`）按名字引用，先找私有 `mcp.toml`，再找 `config.toml` 的 `[mcp.*]` 共享池。两处都写 `[mcp.<名字>]`，stdio 用 `command`/`args`/`env`，HTTP 用 `url`/`headers`，二选一；可选 `exposure = "codemode|deferred|direct|hidden"` 只对 pi 员工生效（原样写进 `registerMcpServer`，要模型直接看到工具就写 `direct`），还可写 `toolExposure = { search_code = "direct", "get_*" = "codemode" }` 按工具覆盖（模式按书写顺序首个匹配，crew 保序），claude/codex 忽略，非法值 `crew lint` 报、`crew dispatch` / `crew run` 拒绝。需要 token 的服务器让它从自己的配置或调用方环境里取；crew 不检查 MCP 配置的内容（2026-11-25 用户决定），怎么写由你负责，但 claude 的 `--mcp-config` 在 argv 里、`ps` 可见。名字 `crew` 保留给记忆工具。`crew hire` 只查名字格式，定义缺失由 `crew lint` 报、`crew run` 拒绝；网页招聘 / 编辑在写入前就拒绝。
 - `args` 是逃生口：适配层控制的参数（`--model`、`--append-system-prompt`、`--skill` 等）写进去会被 lint 和 run 拒绝；推理强度用 `--effort`（profile 的 `effort`，crew 翻成 pi `--thinking` / claude `--effort` / codex `model_reasoning_effort`），不写进 `args`，pi 的 `model` 也不再带 `:high` 这类后缀。
@@ -318,10 +324,10 @@ crew lint
 crew rename <old> <new> [--json]        # 改员工名（不是 title；title 在网页员工页的「高级」里改）
 ```
 
-- 跟着换：`staff/<old>/` 目录、profile 的 `name`、`PROFILE.md` 第一行的 `# <old>`、别的员工指向它的 `reviews_to`、Commander 预渲染提示、`crew revive` 要接回的旧终端的 `crew.staff` label。不换：`memory.log` 里历史记录的 `by`、任务文件 / 报告 / 别人档案正文里人写的名字（需要时自己改）。
-- 拒绝（exit 1，什么都没改）：还有在岗实例（先让它下岗；`crew run` 起的前台 Commander 也算，先退出那个 `crew run`）；新名已被占用（不分大小写）或不合法；新旧同名；`staff/<old>` 是符号链接；某份 profile.toml 里 `name` / `reviews_to` 不是单行字符串（按 hint 改写后重跑）。hc 查询失败 exit 3。员工会话里拒绝，MCP 没有改名工具。
+- 跟着换：`staff/<old>/` 目录、profile 的 `name`、`PROFILE.md` 第一行的 `# <old>`、Commander 预渲染提示、`crew revive` 要接回的旧终端的 `crew.staff` label。不换：`memory.log` 里历史记录的 `by`、任务文件 / 报告 / 别人档案正文里人写的名字（需要时自己改）。
+- 拒绝（exit 1，什么都没改）：还有在岗实例（先让它下岗；`crew run` 起的前台 Commander 也算，先退出那个 `crew run`）；新名已被占用（不分大小写）或不合法；新旧同名；`staff/<old>` 是符号链接；它的 profile.toml 里 `name` 不是单行字符串（按 hint 改写后重跑）。hc 查询失败 exit 3。员工会话里拒绝，MCP 没有改名工具。
 - 直接 `pi --commander` 的会话不打 label、挡不住改名：改了你自己的名字后，在那个会话里 `/reload` 才换成新名的提示。被杀的前台 `crew run` 残留的认领 label 不挡改名，warnings 里给出摘 label 的命令。
-- 只改 `name` / `reviews_to` 那一行，注释和 `~` 原样保留。中途被杀（文件已改、目录没改名，`crew lint` 报 name 与目录名不符）时，原样重跑同一条 `crew rename` 就补完。
+- 只改 `name` 那一行，注释和 `~` 原样保留。中途被杀（文件已改、目录没改名，`crew lint` 报 name 与目录名不符）时，原样重跑同一条 `crew rename` 就补完。
 - 改 label 失败只警告（stderr / `--json` 的 `warnings`），按 hint 手工 `hc label <地址> crew.staff=<new>`。
 
 ### 删除员工
@@ -331,7 +337,7 @@ crew delete <name> --confirm <name>     # 整个 staff/<name>/ 删掉，不可�
 ```
 
 - 先和用户确认：档案、记忆、日志一起删掉，crew 不留副本（没有「归档」）。
-- 拒绝（exit 1，什么都没删）：还有在岗实例（先让它下岗，`hc ls --label crew.staff=<name>`）；它是最后一个 `role = "commander"` 的员工；别的员工的 `reviews_to` 指向它；`--confirm` 与名字不符；`staff/<name>` 是符号链接（手工处理）。hc 查询失败时 exit 3（同样什么都没删），先让 hc 恢复再删。
+- 拒绝（exit 1，什么都没删）：还有在岗实例（先让它下岗，`hc ls --label crew.staff=<name>`）；它是最后一个 `role = "commander"` 的员工；`--confirm` 与名字不符；`staff/<name>` 是符号链接（手工处理）。hc 查询失败时 exit 3（同样什么都没删），先让 hc 恢复再删。
 - 删到一半失败（exit 1，message 说员工已删除）：员工已经删了，按 hint 手工删掉 `cache/deleting/` 下的残余目录即可，不要重跑 `crew delete`。
 - 旧的 `<CREW_HOME>/archive/` 目录 crew 不再读，要不要留由用户决定。
 

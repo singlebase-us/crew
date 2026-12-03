@@ -424,7 +424,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 ### 4.5 P5 `crew mcp`
 
 - **内核**（`mcp::serve<R: BufRead, W: Write>`）：逐行 JSON-RPC 2.0，支持 `initialize`（客户端请求的协议版本在 `2025-06-18`、`2025-03-26`、`2024-11-05` 之内就原样回复，否则回复 `2025-06-18`）、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。未知方法 `-32601`，格式错误 `-32700`；工具执行失败用 `isError: true` 加文本（含 hint），不算协议层错误。stdout 只写协议消息，日志写 stderr。
-- **工具**（`src/mcp/tools.rs`，只调库函数）：`crew_mem_list`、`crew_mem_get`、`crew_mem_search`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_profile`；参数用 JSON Schema 描述，输出与对应命令的 `--json` 同结构。只能读写调用者自己的记忆；员工不能增改 pinned。身份取自 `--staff` 或 `CREW_STAFF`，都没有就启动失败（exit 1）。
+- **工具**（`src/mcp/tools.rs`，只调库函数）：`crew_mem_list`、`crew_mem_get`、`crew_mem_search`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_profile`、`crew_doing`（§4.33，改自己终端的 `crew.doing` 标签）；参数用 JSON Schema 描述，输出与对应命令的 `--json` 同结构。只能读写调用者自己的记忆；员工不能增改 pinned。身份取自 `--staff` 或 `CREW_STAFF`，都没有就启动失败（exit 1）。
 - **注册**（`src/agent/`）：claude 用 `--mcp-config '{"mcpServers":{"crew":{"command":"<crew 绝对路径>","args":["mcp","--staff","<s>"]}}}'`；codex 用 `-c mcp_servers.crew.command=…` 和 `-c mcp_servers.crew.args=…`（值能被 `toml` 解析）；pi 由 crew 生成的扩展注册（§3.5）。员工的额外 MCP 见 §3.5。
 - 验收：`tests/cli_mcp.rs`；单元测试在 `src/mcp/`、`src/agent/`。
 
@@ -925,7 +925,7 @@ crew accept <hc 地址> --report <报告文件> [--json]
 
 1. 读报告，`report::parse` 解析首部（§4.18）；格式错 exit 1 + hint，什么都不做。
 2. 远端地址拒绝；`hc get <addr> --json` 取 label `crew.staff`（缺失、为空或名字非法 → exit 1，提示手动打 label）。不按 cwd 算项目，worktree 已删也能验收。
-3. 取验收时间，`hc label <addr> crew.report=<报告绝对路径> crew.verdict=<结论> crew.accepted_at=<时间>`。失败 exit 3；crew 自己什么都没写，直接重跑即可。
+3. 取验收时间，`hc label <addr> crew.report=<报告绝对路径> crew.verdict=<结论> crew.accepted_at=<时间> crew.liaison= crew.doing=`（后两项摘掉对接人与「在干什么」，§4.33）。失败 exit 3；crew 自己什么都没写，直接重跑即可。
 
 - label 常量在 `src/launch/accept.rs`。`crew.verdict` 是门禁算出的结论（PASS + 非空未验证项 → `ISSUES`）；`crew.accepted_at` 是 RFC 3339、精确到秒、带本地时区。
 - **不 kill**。结论不是 PASS 时照样打 label，但 exit 1，stdout 的结论后带 `(NOT PASS, do not merge as PASS)`，stderr 说明原因 + hint。
@@ -1683,14 +1683,14 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 #### 4.33.2 CLI 与 MCP
 
-- **`crew dispatch <staff> --task <file> … [--report-to <实例名|地址>] [--liaison <实例名>]... [--doing <文本>]`**：`--report-to` 收实例名或地址（地址会换成那个终端的名字再存）；没给就是派活人（`HC_TERMINAL_ID` 的终端）。指向不在岗的实例：exit 1 + hint（先 `crew brief`）。`--doing` 没给时取任务文件第一行以 `# ` 开头的标题，去掉 `任务：` / `Task:` 前缀；都没有就不打这个标签。启动后与 `crew.staff` 等一起写 `crew.reports_to`、`crew.liaison`、`crew.doing`。`--json` 多 `report_to: {name, address}`、`liaisons`、`doing`。
-- **系统提示**：规程的 `{report_to}` 渲染成汇报对象的实例名（原来是地址），revive 后不用重写；「关于你」段去掉评审线，加「汇报对象：<名字>」「对接人：<名字…>」（前台交互会话不加）。
-- **`crew revive`**：从旧终端取这三个标签写到新终端；旧终端读不到时 `crew.reports_to` 用 `--report-to` 或派活人（同 dispatch）。
-- **`crew report-to <实例> <目标> [--json]`**：改 `crew.reports_to`，再 `hc send <实例>` 一行「Your report target is now <目标>」。员工会话里拒绝（DESIGN 第 22 条）；实例或目标不在岗：exit 1 + hint。
-- **`crew doing <实例> <文本> [--json]`**：Commander 改某个实例的 `crew.doing`；文本为空（`""`）就摘掉。员工会话里拒绝。
-- **MCP 工具 `crew_doing {text}`**：员工改**自己**的 `crew.doing`。身份：MCP 进程的 `HC_TERMINAL_ID` 指向的终端，它的 `crew.staff` 必须等于 MCP 的员工身份，否则拒绝（不能改别人的）；没有 `HC_TERMINAL_ID`（不在 hc 终端里）也拒绝。校验同上表。
+- **`crew dispatch <staff> --task <file> … [--report-to <实例名|地址>] [--liaison <实例名|地址>]... [--doing <文本>]`**：`--report-to` 收实例名或地址（地址会换成那个终端的名字再存，没有名字存 `@<地址>` 并在 stderr 警告）；没给就是派活人（`HC_TERMINAL_ID` 的终端，查不到名字时按 `@<地址>` 存，不拒绝）。显式给的汇报对象或对接人不在岗：exit 1 + hint（先 `crew brief`），不起终端。`--doing` 没给时取任务文件第一个非空行（必须以 `# ` 开头），去掉 `任务：` / `Task:` 前缀，超过 80 个字符截断加 `…`；没有标题、或标题只有「任务」「Task」时不打这个标签。`--doing` 超长、含凭据：exit 1，不调 hc。这三个标签排在 crew 自己的标签与 `crew revive` 带过来的标签之后。`--dry-run` 不查 hc，按原文记。`--json` 多 `reports_to`（存进标签的值）、`liaisons`、`doing`。
+- **系统提示**：规程的 `{report_to}` 渲染成汇报对象的实例名（原来是地址），revive 后不用重写；「关于你」段去掉评审线。**不**另加「汇报对象 / 对接人」行：「关于你」只从 `profile.toml` 现算（DESIGN 第 30 条），对接人写在任务文件里，汇报对象已由 `{report_to}` 给出。
+- **`crew revive`**：旧终端上 `crew.` 开头的标签照旧带过去（含 `crew.doing`、`crew.liaison`）；`crew.reports_to` 指向的实例还在岗就沿用，不在岗时换成 `--report-to` 或运行 revive 的终端（不在岗的旧值只会让树断掉）；`--report-to` 优先。
+- **`crew report-to <实例> <目标> [--json]`**：改 `crew.reports_to`，再 `hc send <实例>` 一行 `crew: from now on you report to <目标>; send reports, questions and blockers there (crew report-to).`（它系统提示里还是旧的汇报对象，只能靠消息覆盖）。`hc send` 失败只警告（标签已改），hint 给出手动发送的命令，`--json` 的 `notified` 为 `false`。员工会话里拒绝（DESIGN 第 22 条）；实例或目标不在岗、目标是它自己、实例不是 crew 起的终端：exit 1 + hint，什么都不改。`--json`：`{instance, address, staff, label, value, notified}`。
+- **`crew doing <实例> <文本> [--json]`**：Commander 改某个实例的 `crew.doing`；文本为空（`""`）就摘掉。员工会话里拒绝。`--json` 同 `report-to`，没有 `notified`。
+- **MCP 工具 `crew_doing {text}`**：员工改**自己**的 `crew.doing`。身份：MCP 进程的 `HC_TERMINAL_ID`（及其祖先）里属于当前数据目录的员工终端（`hc::caller_staff_terminal`），它的 `crew.staff` 必须等于 MCP 的员工身份，否则拒绝（不能改别人的）；不在 crew 起的 hc 终端里也拒绝。校验同上表。工具共 10 个（DESIGN 第 22 条）。
 - **`crew accept`**：照旧打 verdict；另外摘掉被验收实例的 `crew.liaison` 与 `crew.doing`（清空而不是写「待命」：界面语言由前端定，标签里不放界面文案；没有 doing 本身就表示没在干活）。
-- **`crew brief`**：每个实例行加 `→ <汇报对象>` 与 doing；`--json` 每个实例多 `reports_to: {name, address, source}|null`、`liaisons`、`doing`。
+- **`crew brief`**：每个实例下的缩进行加 `doing <一句话>`、`to → <汇报对象>`（回退来的写 `(fallback: commander|parent)`）、`peer <对接人>`；`--json` 每个实例多 `reports_to: {name, address, source}|null`、`liaisons`、`doing`。为了按名字找汇报对象，`--all` 时也查一次 `hc ls --json`。
 
 #### 4.33.3 serve 与协作图
 
@@ -1711,12 +1711,18 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 ```
 ## Talking
 
-Use your report line (the section crew adds): tasks go down, reports go up. Peers only via a liaison named for this task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up. When your phase changes, update crew_doing.
+Talk along your report chain: tasks go down, reports go up to {report_to}. Peers only via a liaison your task names, for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. When your phase changes, update it with crew_doing.
 ```
 
 #### 4.33.6 验收测试
 
-实现时写进代码，届时改成 `文件::名字` 的写法：见实现提交里的 PLAN 更新。
+- 标签与解析：`hc::report::tests::a_target_is_stored_by_name_and_a_nameless_one_by_address`、`hc::report::tests::report_target_follows_the_label_then_commander_then_parent`、`hc::report::tests::doing_is_one_short_line_without_secrets`、`hc::report::tests::doing_defaults_to_the_task_title`、`hc::report::tests::liaisons_split_on_commas`
+- dispatch：`tests/cli_run.rs::dispatch_labels_report_line_liaison_and_doing`、`tests/cli_run.rs::dispatch_doing_flag_overrides_the_task_title`、`tests/cli_run.rs::dispatch_reports_to_the_dispatcher_by_name_by_default`、`tests/cli_run.rs::dispatch_refuses_a_report_target_or_liaison_that_is_not_live`、`tests/cli_run.rs::dispatch_refuses_a_doing_over_80_chars`、`tests/cli_run.rs::json_output_shape`
+- revive：`tests/cli_revive.rs::revive_keeps_the_old_report_target_while_it_is_on_duty`
+- report-to / doing：`tests/cli_relation.rs::report_to_sets_the_label_and_tells_the_instance`、`tests/cli_relation.rs::report_to_json_shape`、`tests/cli_relation.rs::report_to_refuses_targets_that_are_not_live_or_itself`、`tests/cli_relation.rs::report_to_warns_when_the_notice_fails`、`tests/cli_relation.rs::doing_sets_and_removes_the_label`、`tests/cli_relation.rs::doing_refuses_long_text_and_secrets_before_calling_hc`、`tests/cli_relation.rs::staff_sessions_cannot_change_relations`
+- MCP：`tests/cli_mcp.rs::crew_doing_sets_the_own_terminal_label`、`tests/cli_mcp.rs::crew_doing_refuses_other_terminals_and_bad_text`
+- accept / brief / serve：`tests/cli_accept.rs::accept_json_structure`、`tests/cli_brief.rs::brief_json_shape`、`tests/serve_api.rs::instances_carry_doing_and_resolved_report_target`、`tests/serve_flow.rs::flow_graph_nodes_carry_doing_and_report_target`
+- 删除 `reviews_to`：`tests/cli_lint.rs::reports_reviews_to_as_a_removed_field`
 
 #### 4.33.7 以后：`crew msg` 网关
 
