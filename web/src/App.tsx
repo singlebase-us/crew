@@ -47,6 +47,7 @@ import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
+import { setUiTheme } from "./api/desktop";
 import { useTheme } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
@@ -142,6 +143,8 @@ export function App() {
   const lang = useLang();
   const [route, go] = useRoute();
   const [theme, chooseTheme] = useTheme();
+  // 外壳的窗口背景跟着页面主题走（启动不闪，desktop/src/reveal.rs）。
+  useEffect(() => setUiTheme(theme), [theme]);
   const [search, setSearch] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);

@@ -27,6 +27,8 @@ export interface Config {
   wsl: Record<string, Spot>;
   /** 网页上次的界面语言，网页换语言时经 `set_ui_lang` 告诉外壳（PLAN §4.31.1）。 */
   ui_lang: string | null;
+  /** 网页上次的主题，经 `set_ui_theme` 告诉外壳。 */
+  ui_theme: string | null;
 }
 
 /** 要显示在窗口里的失败（`launch::Problem`）。 */
@@ -53,6 +55,8 @@ export interface StateView {
   starting: Location | null;
   /** 同 `config.ui_lang`：网页的语言由外壳转述给选择页。 */
   ui_lang: string | null;
+  /** 网页上次的主题（`dark` / `light`，网页经 `set_ui_theme` 报给外壳）；没有时跟系统。 */
+  ui_theme: string | null;
 }
 
 /**
@@ -61,6 +65,11 @@ export interface StateView {
  */
 export function startingShown(state: StateView, search: string): Location | null {
   return new URLSearchParams(search).has("choose") ? null : state.starting;
+}
+
+/** 外壳转述的主题；不认识的值当作没有（跟系统）。 */
+export function themeOf(value: string | null): "dark" | "light" | null {
+  return value === "dark" || value === "light" ? value : null;
 }
 
 /** 托盘两项在一种语言下的文字（`tray::TrayTexts`）。 */

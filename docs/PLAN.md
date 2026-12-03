@@ -1602,6 +1602,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 | `get_desktop` | — | `{location: {kind, distro?}, frame: "custom", api, build: {version, commit}, legacyCookie}` | 取代 `window.__CREW_DESKTOP__`；`api` / `build` 来自当前 serve 的 hello。`legacyCookie` 是旧版留在 `http://127.0.0.1/` 下、名字以 `crew-` 开头的 cookie（`name=value; …`），读不到为 `null`；页面据此一次性迁移偏好到 localStorage（是否迁移过由页面记在 `crew-prefs-migrated`，外壳不记状态） |
 | `switch_location` | — | — | 取代导航到 `/.crew-desktop/switch-location`：结束 serve、打开选择页（`?choose=1`）、关掉 `crew` 窗口 |
 | `set_ui_lang` | `{lang}` | — | 页面换语言时调；外壳改托盘文字并写进配置的 `ui_lang`（取代读 cookie `crew-lang`）。`lang` 必须是托盘表里有的语言 |
+| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时调（`dark` / `light`）；外壳立刻改 `crew` 窗口背景，并写进配置的 `ui_theme`，下次启动窗口与选择页在页面画出来之前就用这个颜色（启动不闪，2026-12-03）。窗口一律先隐藏，页面 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
 
 `TermEvent`（`onEvent` 的消息，按 `type` 区分）：
 
