@@ -1,0 +1,160 @@
+// mock 后端（开发专用）：按 `web/src/api/endpoints.ts` 的路径回 `/api/*`，数据在 `data.ts`，写操作只改内存。
+// 没覆盖到的路径回 404 + hint，页面照常显示错误。终端：打开时先给一屏问候，键入原样回显。
+//
+// 只被 `install.ts` 用；正式构建里没有它（`web/bundle.test.ts` 检查）。
+
+import type { WireReply, WireRequest } from "../../src/api/wire.ts";
+import type { MemoryRow, StaffDetail } from "../../src/api/types.ts";
+import * as data from "./data.ts";
+
+const staff: StaffDetail[] = structuredClone(data.staff);
+const profiles: Record<string, string> = { ...data.profiles };
+const memory: Record<string, MemoryRow[]> = structuredClone(data.memory);
+const instances = structuredClone(data.instances);
+let version = 1;
+let nextShell = 2;
+
+function json(status: number, value: unknown, etag: string | null = null): WireReply {
+  return { status, etag, contentType: "application/json", body: JSON.stringify(value) };
+}
+
+function problem(status: number, error: string, hint: string): WireReply {
+  return json(status, { error, hint });
+}
+
+function parse(body: string | undefined): Record<string, unknown> {
+  try {
+    return body === undefined ? {} : (JSON.parse(body) as Record<string, unknown>);
+  } catch {
+    return {};
+  }
+}
+
+const escapeHtml = (s: string) => s.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+
+/** 够用的 Markdown 预览：标题、列表、段落（真后端是 Rust 渲染的）。 */
+function render(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const heading = /^(#{1,6})\s+(.*)$/u.exec(line);
+      if (heading) return `<h${heading[1]?.length}>${escapeHtml(heading[2] ?? "")}</h${heading[1]?.length}>`;
+      if (/^\s*-\s+/u.test(line)) return `<li>${escapeHtml(line.replace(/^\s*-\s+/u, ""))}</li>`;
+      return line.trim() === "" ? "" : `<p>${escapeHtml(line)}</p>`;
+    })
+    .join("\n");
+}
+
+function summary(s: StaffDetail) {
+  return { name: s.name, title: s.title, agent: s.agent, scope: s.scope, memory_entries: s.memory_entries };
+}
+
+export function handle(request: WireRequest): WireReply {
+  const [path = "", query = ""] = request.path.split("?");
+  const { method } = request;
+  const body = parse(request.body);
+
+  if (method === "GET" && path === "/api/meta") return json(200, { ...data.meta, api: 3, build: { version: "mock", commit: "mock" } });
+  if (method === "GET" && path === "/api/lint") return json(200, data.lint);
+  if (method === "GET" && path === "/api/instances") return json(200, instances);
+  if (method === "GET" && path === "/api/flow/graph") return json(200, { ...data.flow, generated_ms: Date.now() });
+  if (method === "GET" && path === "/api/config") return json(200, data.config);
+  if (method === "POST" && path === "/api/render") return json(200, { html: render(String(body.text ?? "")) });
+
+  if (path === "/api/staff") {
+    if (method === "GET") return json(200, staff.map(summary));
+    if (method === "POST") {
+      const name = String(body.name ?? "").trim();
+      if (name === "") return problem(400, "name is required", "fill in a name");
+      if (staff.some((s) => s.name === name)) return problem(409, `staff ${name} already exists`, "pick another name");
+      const hired: StaffDetail = {
+        name,
+        title: String(body.title ?? ""),
+        agent: (body.agent as StaffDetail["agent"] | undefined) ?? "pi",
+        model: null,
+        effort: null,
+        reviews_to: null,
+        scope: (body.scope as StaffDetail["scope"] | undefined) ?? "project",
+        projects: [],
+        skills: [],
+        mcp: [],
+        args: [],
+        memory_entries: 0,
+        memory_chars: 0,
+      };
+      staff.push(hired);
+      profiles[name] = `# ${name}\n`;
+      memory[name] = [];
+      return json(200, { ...summary(hired), files: [], template: body.template ?? "default" });
+    }
+  }
+
+  const staffMatch = /^\/api\/staff\/([^/]+)(\/.*)?$/u.exec(path);
+  if (staffMatch) {
+    const name = decodeURIComponent(staffMatch[1] ?? "");
+    const rest = staffMatch[2] ?? "";
+    const who = staff.find((s) => s.name === name);
+    if (who === undefined) return problem(404, `no staff named ${name}`, "pick a name from the staff list");
+    if (rest === "") {
+      if (method === "GET") return json(200, who, `"v${version}"`);
+      if (method === "PUT") {
+        Object.assign(who, body);
+        version += 1;
+        return json(200, who, `"v${version}"`);
+      }
+      if (method === "DELETE") {
+        staff.splice(staff.indexOf(who), 1);
+        return json(200, { name, dir: `/home/dev/.crew/staff/${name}` });
+      }
+    }
+    if (rest === "/memory" && method === "GET") return json(200, memory[name] ?? []);
+    if (rest === "/memory" && method === "POST") {
+      const id = Math.random().toString(16).slice(2, 6);
+      const entry: MemoryRow = {
+        id,
+        title: String(body.title ?? ""),
+        text: String(body.text ?? ""),
+        project: null,
+        source: null,
+        created: new Date().toISOString().slice(0, 10),
+        until: null,
+        pinned: false,
+        injected: true,
+      };
+      (memory[name] ??= []).push(entry);
+      return json(200, { op: `op-${id}`, action: "add", id, entry });
+    }
+    if (rest === "/memory/log" && method === "GET") return json(200, []);
+    if (rest === "/docs/profile") {
+      if (method === "GET") {
+        const text = profiles[name] ?? "";
+        return json(200, { text, html: render(text), exists: true, version: `"v${version}"` }, `"v${version}"`);
+      }
+      if (method === "PUT") {
+        profiles[name] = String(body.text ?? "");
+        version += 1;
+        return json(200, { version: `"v${version}"`, chars: profiles[name].length, warnings: [] }, `"v${version}"`);
+      }
+    }
+  }
+
+  if (method === "POST" && path === "/api/terminals") {
+    const address = `s${nextShell}`;
+    const name = `shell-${nextShell}`;
+    nextShell += 1;
+    const cwd = typeof body.cwd === "string" ? body.cwd : data.meta.project.root;
+    instances.shells = [...(instances.shells ?? []), { address, name, agent: null, status: null, state: "live", where: "crew-rs", cwd, parent: null }];
+    return json(200, { address, name, cwd });
+  }
+  const termMatch = /^\/api\/terminals\/([^/]+)\/(screen|cwd|kill)$/u.exec(path);
+  if (termMatch) {
+    const address = termMatch[1] ?? "";
+    if (termMatch[2] === "screen") return json(200, { complete: true, how: "mock", text: data.greeting(address) });
+    if (termMatch[2] === "cwd") return json(200, { address, cwd: data.meta.project.root, source: "launch" });
+    instances.shells = (instances.shells ?? []).filter((s) => s.address !== address);
+    instances.terminals = instances.terminals.filter((t) => t.address !== address);
+    return json(200, { address });
+  }
+
+  return problem(404, `the mock backend has no ${method} ${path}${query === "" ? "" : `?${query}`}`, "add it to web/dev/mock/backend.ts");
+}

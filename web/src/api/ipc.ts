@@ -22,9 +22,19 @@ interface TauriGlobal {
   };
 }
 
+/**
+ * 开发构建（`vite dev`）里 mock 模式装的假外壳（`web/dev/mock/install.ts`）。`__CREW_DEV__` 由 vite 的
+ * `define` 给：dev server 里是 `true`，正式构建是 `false`，这段连同 mock 的名字一起被裁掉
+ * （`web/bundle.test.ts` 检查）；node 的单测里没有定义，按 `false`。
+ */
+function devMock(): unknown {
+  if (typeof __CREW_DEV__ === "undefined" || !__CREW_DEV__) return undefined;
+  return (globalThis as { __CREW_MOCK_TAURI__?: unknown }).__CREW_MOCK_TAURI__;
+}
+
 /** `window.__TAURI__`，形状对才给；窗口按钮另取 `window` 那一块（`tauriWindowGlobal`）。 */
 function tauri(): TauriGlobal | null {
-  const value = (globalThis as { __TAURI__?: unknown }).__TAURI__;
+  const value = devMock() ?? (globalThis as { __TAURI__?: unknown }).__TAURI__;
   if (typeof value !== "object" || value === null) return null;
   const { core, event } = value as Partial<TauriGlobal>;
   if (typeof core?.invoke !== "function" || typeof core.Channel !== "function") return null;

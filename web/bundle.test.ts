@@ -75,3 +75,11 @@ test("LICENSES.txt covers the bundled packages and the flow libraries", () => {
     assert.ok(LICENSES.includes(`==== ${pkg}`), `web/LICENSES.txt is missing ${pkg} (run make web after changing dependencies)`);
   }
 });
+
+test("the app bundle carries no development-only code", () => {
+  // mock 模式（web/dev/mock）与它的开关只在 vite dev 里存在（docs/dev/frontend.md）。
+  for (const marker of ["__CREW_MOCK_TAURI__", "__CREW_DEV__", "crew mock backend", "web/dev/mock"]) {
+    assert.equal(APP_JS.includes(marker), false, `app.js contains ${marker}`);
+  }
+  assert.equal(APP_HTML.includes("/dev/mock/"), false, "app.html loads the mock backend");
+});
