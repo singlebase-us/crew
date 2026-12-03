@@ -182,12 +182,13 @@ pub fn stamp_relations(
         let Some(info) = infos.get(&d.address) else {
             continue;
         };
-        let commander = report::commander_for(info, infos.values(), &is_commander);
+        let parent = parent_of(&d.address);
+        let commander = report::commander_for(info, infos.values(), &is_commander, parent);
         let Relation {
             doing,
             reports_to,
             liaisons,
-        } = Relation::of(info, live, commander.as_deref(), parent_of(&d.address));
+        } = Relation::of(info, live, commander.as_deref(), parent);
         d.doing = doing;
         d.reports_to = reports_to;
         d.liaisons = liaisons;

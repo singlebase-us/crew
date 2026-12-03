@@ -54,6 +54,12 @@ pub fn run(args: DispatchArgs) -> crew::Result<()> {
             )
         })?,
     };
+    // 派活人是本项目的 Commander：汇报对象存符号（PLAN §4.33）。dry-run 不碰 hc。
+    let commander = if args.dry_run {
+        None
+    } else {
+        crew::launch::relation::caller_commander(&home)
+    };
     let req = Request {
         staff: args.staff,
         task: Some(args.task),
@@ -61,6 +67,7 @@ pub fn run(args: DispatchArgs) -> crew::Result<()> {
         report_to: args.report_to,
         liaisons: args.liaisons,
         doing: args.doing,
+        commander,
         name: args.name,
         dry_run: args.dry_run,
         resume: None,

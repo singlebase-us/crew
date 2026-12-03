@@ -162,6 +162,12 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
     let (mine, others): (Vec<TerminalInfo>, Vec<TerminalInfo>) =
         infos.into_iter().partition(|i| i.belongs_to(home));
     let live = hc::live_terminals()?;
+    // 运行 revive 的是本项目的 Commander 时，沿用的 `^commander` 照旧有效（PLAN §4.33）。
+    let commander = if opts.acts() {
+        crate::launch::relation::caller_commander(home)
+    } else {
+        None
+    };
     let mut entries: Vec<Entry> = newest_per_name(mine.iter().filter_map(candidate).collect())
         .into_iter()
         .map(|c| judge(home, user_home, c, &live))
@@ -205,7 +211,7 @@ pub fn revive(home: &CrewHome, env: &Environment, opts: &Options) -> Result<Repo
                 "crew: {} is already running (hc has a live terminal with this name), skipping\nhint: look at it with hc read {}",
                 entry.instance, entry.instance
             )),
-            Status::Ready => start(home, env, opts, entry, &live, &mut notes),
+            Status::Ready => start(home, env, opts, entry, &live, commander.as_ref(), &mut notes),
             _ => {}
         }
     }
@@ -459,16 +465,26 @@ fn start(
     opts: &Options,
     entry: &mut Entry,
     live: &[Live],
+    commander: Option<&report::Commander>,
     notes: &mut Vec<String>,
 ) {
     // 汇报对象（PLAN §4.33）：`--report-to` 优先；否则沿用旧终端的 `crew.reports_to`，
     // 它不在岗时退回运行 revive 的终端（不在岗的旧值写进标签只会让树断掉）。在岗名单 dry-run 也查了。
+    // 运行 revive 的终端是本项目 Commander 时，落在它身上的汇报对象存 `^commander`。
     let carried = entry
         .labels
         .iter()
         .find(|(k, _)| k == report::REPORTS_TO_LABEL)
         .map(|(_, v)| v.clone())
-        .filter(|v| report::target(v, live, "crew.reports_to").is_ok());
+        .filter(|v| {
+            if v == report::COMMANDER_TARGET {
+                // 「向 Commander 汇报」：运行 revive 的就是这个项目的 Commander 才沿用，否则退回它自己。
+                let project = Project::detect(Path::new(&entry.cwd)).ok();
+                commander.is_some_and(|c| project.is_some_and(|p| p.key() == c.project))
+            } else {
+                report::target(v, live, "crew.reports_to").is_ok()
+            }
+        });
     let req = Request {
         agent_args: Vec::new(),
         staff: entry.staff.clone(),
@@ -477,6 +493,7 @@ fn start(
         report_to: opts.report_to.clone().filter(|r| !r.is_empty()).or(carried),
         liaisons: Vec::new(),
         doing: None,
+        commander: commander.cloned(),
         name: Some(entry.instance.clone()),
         dry_run: opts.dry_run,
         resume: entry.plan.clone(),

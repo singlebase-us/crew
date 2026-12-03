@@ -46,6 +46,9 @@ pub struct Request {
     pub liaisons: Vec<String>,
     /// 「在干什么」，记成 `crew.doing` 标签；省略时取任务文件的标题行。只用于派活模式。
     pub doing: Option<String>,
+    /// 运行这次派活（或 revive）的终端是本项目的 Commander 时给出（`launch::relation::caller_commander`）：
+    /// 汇报对象落在它身上时存 [`report::COMMANDER_TARGET`]，不存它的名字或地址（PLAN §4.33）。
+    pub commander: Option<report::Commander>,
     /// 显式实例名；省略时用 `<staff>-<项目根 basename>` 并去重。只用于派活模式。
     pub name: Option<String>,
     /// `--dry-run`：只打印 argv。原生 Windows 上提示文件按 `dry` 类写入和清理（PLAN §3.6）。
@@ -647,9 +650,59 @@ pub fn plan(
         }
         _ => Ok(report::Target::unchecked(value)),
     };
-    let reports_to = (!interactive)
-        .then(|| lookup(&report_to, "--report-to", report_to_explicit))
-        .transpose()?;
+    // 汇报给本项目的 Commander：存符号，读的时候按项目现找（Commander 的终端常常没有名字，地址会变）。
+    let commander = req
+        .commander
+        .as_ref()
+        .filter(|c| c.project == project.key());
+    // 规程里的 `hc send` 目标：Commander 终端有名字就用名字，没有就用地址。
+    let send_to_commander = |c: &report::Commander| -> String {
+        terminals
+            .as_ref()
+            .and_then(|ts| ts.iter().find(|t| t.address == c.address))
+            .and_then(|t| t.name.clone())
+            .unwrap_or_else(|| c.address.clone())
+    };
+    let address_of = |target: &report::Target| -> Option<String> {
+        let value = target.send_to.as_str();
+        terminals.as_ref().and_then(|ts| {
+            ts.iter()
+                .find(|t| t.address == value || t.name.as_deref() == Some(value))
+                .map(|t| t.address.clone())
+        })
+    };
+    let reports_to = if interactive {
+        None
+    } else if report_to == report::COMMANDER_TARGET {
+        let Some(commander) = commander else {
+            return Err(Error::refused(
+                format!(
+                    "{} means the Commander of this project, but this command does not run in a Commander terminal of {}",
+                    report::COMMANDER_TARGET,
+                    project.key()
+                ),
+                "run it from the Commander's terminal, or pass --report-to <instance>",
+            ));
+        };
+        Some(report::Target {
+            label: report::COMMANDER_TARGET.to_owned(),
+            send_to: send_to_commander(commander),
+        })
+    } else {
+        let target = lookup(&report_to, "--report-to", report_to_explicit)?;
+        Some(match commander {
+            Some(c)
+                if address_of(&target).as_deref() == Some(c.address.as_str())
+                    || target.send_to == c.address =>
+            {
+                report::Target {
+                    label: report::COMMANDER_TARGET.to_owned(),
+                    send_to: send_to_commander(c),
+                }
+            }
+            _ => target,
+        })
+    };
     let liaisons = req
         .liaisons
         .iter()

@@ -4,7 +4,11 @@
 use crew::launch::relation::Relabeled;
 
 pub fn report_to(instance: &str, target: &str, json: bool) -> crew::Result<()> {
-    emit(&crew::launch::relation::report_to(instance, target)?, json)
+    let home = crew::infra::home::CrewHome::from_env()?;
+    emit(
+        &crew::launch::relation::report_to(&home, instance, target)?,
+        json,
+    )
 }
 
 pub fn doing(instance: &str, text: &str, json: bool) -> crew::Result<()> {

@@ -833,3 +833,59 @@ fn revive_keeps_the_old_report_target_while_it_is_on_duty() {
         );
     }
 }
+
+/// 旧终端汇报给 `^commander`：本项目的 Commander 来 revive 时沿用；别人来 revive 时换成它自己（PLAN §4.33）。
+#[test]
+fn revive_keeps_the_commander_symbol_only_for_the_projects_commander() {
+    for (caller_is_commander, expected) in [(true, "^commander"), (false, "t-boss")] {
+        let mut sb = sandbox("pi");
+        sb.add_staff(
+            "boss",
+            "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+        );
+        pi_session_file(&sb, SID);
+        let mut old = Stopped::crew(&sb, OLD, INSTANCE, Some(SID));
+        old.labels["crew.reports_to"] = "^commander".into();
+        set_stopped(&mut sb, &[old]);
+        let staff = if caller_is_commander {
+            "boss"
+        } else {
+            "fe-dev"
+        };
+        let caller = json!({"address": "t1", "labels": {
+            "crew": "1", "crew.staff": staff, "crew.project": project_key(sb.repo())}});
+        std::fs::write(get_dir(&sb).join("t1.json"), caller.to_string()).unwrap();
+        sb.set_env("HC_TERMINAL_ID", "t1");
+        let out = sb.run(&["revive", "--all", "--dry-run", "--json"]);
+        if !caller_is_commander {
+            // fe-dev 的员工会话里 revive 被拒（CLI 只读）；换成不在任何员工终端里、显式给 --report-to。
+            out.assert_code(1);
+            sb.set_env("HC_TERMINAL_ID", "");
+            let out = sb.run(&[
+                "revive",
+                "--all",
+                "--dry-run",
+                "--json",
+                "--report-to",
+                REPORT_TO,
+            ]);
+            out.assert_code(0);
+            assert!(
+                argv_of(&out).contains(&format!("crew.reports_to={expected}")),
+                "{}",
+                out.stdout
+            );
+            continue;
+        }
+        out.assert_code(0);
+        assert!(
+            argv_of(&out).contains(&format!("crew.reports_to={expected}")),
+            "{}",
+            out.stdout
+        );
+    }
+}
+
+fn argv_of(out: &common::RunOutput) -> Vec<String> {
+    serde_json::from_value(out.json()["terminals"][0]["argv"].clone()).unwrap()
+}

@@ -2456,3 +2456,40 @@ fn dispatch_refuses_a_doing_over_80_chars() {
     );
     assert!(!sb.hc_log().exists(), "不调 hc");
 }
+
+/// 派活人是本项目的 Commander（前台 `crew run` 认领的终端，没有实例名）：汇报对象存 `^commander`，读的时候
+/// 按项目现找；规程里的 `hc send` 目标是它现在的地址（PLAN §4.33）。
+#[test]
+fn dispatch_from_the_commander_stores_the_commander_symbol() {
+    let mut sb = sandbox("pi");
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let get = sb.root().join("hc-get");
+    std::fs::create_dir_all(&get).unwrap();
+    let commander = serde_json::json!({"address": "t1", "labels": {
+        "crew": "1", "crew.staff": "boss", "crew.project": project_key(sb.repo())}});
+    std::fs::write(get.join("t1.json"), commander.to_string()).unwrap();
+    sb.set_env("FAKE_HC_GET_DIR", &get);
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t1","state":"live"}]}"#,
+    );
+    sb.set_env("HC_TERMINAL_ID", "t1");
+    let task = task_path(&sb).display().to_string();
+    let out = sb.run(&["dispatch", "fe-dev", "--task", &task, "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["reports_to"], "^commander");
+    let calls = hc_calls(&sb);
+    let run = calls.last().unwrap();
+    assert!(
+        run_labels(run).contains(&"crew.reports_to=^commander".to_owned()),
+        "{calls:?}"
+    );
+    // 没有名字的 Commander 不再警告「按地址存、revive 后会断」。
+    assert!(!out.stderr.contains("stored by address"), "{}", out.stderr);
+    if !cfg!(windows) {
+        assert!(run.iter().any(|a| a.contains("`hc send t1 ")), "{calls:?}");
+    }
+}

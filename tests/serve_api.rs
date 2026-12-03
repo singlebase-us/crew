@@ -401,7 +401,8 @@ fn instances_carry_doing_and_resolved_report_target() {
         {"address": "t1", "name": "boss-x", "state": "live"},
         {"address": "t2", "name": "senior-x", "parent": "t1", "state": "live"},
         {"address": "t3", "name": "fe-x", "parent": "t1", "state": "live"},
-        {"address": "t4", "name": "fe-y", "parent": "t1", "state": "live"}
+        {"address": "t4", "name": "fe-y", "parent": "t1", "state": "live"},
+        {"address": "t5", "name": "fe-z", "parent": "t1", "state": "live"}
     ]});
     sb.set_env("FAKE_HC_LS_REPLY", crew.to_string());
     let get = sb.root().join("hc-get");
@@ -430,6 +431,12 @@ fn instances_carry_doing_and_resolved_report_target() {
         serde_json::json!({"crew.reports_to": "senior-x", "crew.liaison": "fe-y", "crew.doing": "build the page"}),
     );
     labels("t4", "fe", serde_json::json!({"crew.reports_to": "gone-x"}));
+    // `^commander`：本项目当前的 Commander（PLAN §4.33）。
+    labels(
+        "t5",
+        "fe",
+        serde_json::json!({"crew.reports_to": "^commander"}),
+    );
     sb.set_env("FAKE_HC_GET_DIR", get);
     let serve = Serve::start(&sb);
 
@@ -450,6 +457,10 @@ fn instances_carry_doing_and_resolved_report_target() {
     assert_eq!(
         pick(3),
         serde_json::json!(["t4", null, {"name": "boss-x", "address": "t1", "source": "commander"}, []])
+    );
+    assert_eq!(
+        pick(4),
+        serde_json::json!(["t5", null, {"name": "boss-x", "address": "t1", "source": "label"}, []])
     );
 }
 

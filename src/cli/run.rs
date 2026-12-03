@@ -45,6 +45,7 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
         report_to: None,
         liaisons: Vec::new(),
         doing: None,
+        commander: None,
         name: None,
         dry_run: false,
         resume: None,

@@ -61,6 +61,8 @@ fn report_to_sets_the_label_and_tells_the_instance() {
         [
             call(&["ls", "--json"]),
             call(&["get", "t3", "--json"]),
+            // 目标是不是本项目的 Commander（是就存 `^commander`，PLAN §4.33）。
+            call(&["get", "t2", "--json"]),
             call(&["label", "t3", "crew.reports_to=senior-x"]),
             call(&["send", "fe-x", NOTICE]),
         ]
@@ -192,4 +194,45 @@ fn staff_sessions_cannot_change_relations() {
         );
         assert!(out.stderr.contains("crew_doing"), "{}", out.stderr);
     }
+}
+
+/// 目标是这个实例所在项目的 Commander 终端（没有实例名也一样）：存 `^commander`（PLAN §4.33）。
+#[test]
+fn report_to_the_commander_stores_the_commander_symbol() {
+    let mut sb = sandbox();
+    sb.add_staff(
+        "boss",
+        "name = \"boss\"\nrole = \"commander\"\nagent = \"pi\"\nscope = \"global\"\n",
+    );
+    let dir = sb.root().join("hc-get");
+    for (address, staff) in [("t1", "boss"), ("t3", "fe-dev")] {
+        let info = json!({"address": address, "labels": {"crew": "1", "crew.staff": staff, "crew.project": "k"}});
+        std::fs::write(dir.join(format!("{address}.json")), info.to_string()).unwrap();
+    }
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        json!({"terminals": [
+            {"address": "t1", "state": "live"},
+            {"address": "t3", "name": "fe-x", "state": "live"},
+        ]})
+        .to_string(),
+    );
+    let out = sb.run(&["report-to", "fe-x", "t1", "--json"]);
+    out.assert_code(0);
+    assert_eq!(out.json()["value"], "^commander");
+    assert!(!out.stderr.contains("stored by address"), "{}", out.stderr);
+    let calls = hc_calls(&sb);
+    assert!(
+        calls.contains(&call(&["label", "t3", "crew.reports_to=^commander"])),
+        "{calls:?}"
+    );
+    // 通知里写它现在的地址，实例照着 `hc send`。
+    assert!(
+        calls.contains(&call(&[
+            "send",
+            "fe-x",
+            "crew: from now on you report to t1; send reports, questions and blockers there (crew report-to)."
+        ])),
+        "{calls:?}"
+    );
 }

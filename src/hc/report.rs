@@ -17,6 +17,20 @@ pub const REPORTS_TO_LABEL: &str = "crew.reports_to";
 pub const LIAISON_LABEL: &str = "crew.liaison";
 pub const DOING_LABEL: &str = "crew.doing";
 
+/// `crew.reports_to` 的特殊值：向本项目当前的 Commander 汇报（用户 2026-12-03）。Commander 的终端常常没有
+/// 实例名（用户在自己的终端里 `crew run` 起的前台会话），按地址存的话 revive / 重开就断了；存这个符号，
+/// 读的时候按 `crew.project` 现找（[`commander_for`]）。`^` 不会出现在 hc 终端名里，不会和实例名撞。
+pub const COMMANDER_TARGET: &str = "^commander";
+
+/// 一个 Commander 终端：派活人或 revive 的执行者是本项目 Commander 时，`crew dispatch` / `revive`
+/// 默认存 [`COMMANDER_TARGET`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commander {
+    pub address: String,
+    /// 它的 `crew.project`。
+    pub project: String,
+}
+
 /// `crew.doing` 最长这么多个字符：左栏一行放得下，提示词里也不占地方。
 pub const DOING_MAX_CHARS: usize = 80;
 
@@ -152,8 +166,9 @@ impl Resolved {
 }
 
 /// 读的时候解析汇报对象（纯函数）。`label` 是这个实例的 `crew.reports_to`；没有这个标签就是 `None`
-/// （迁移期的旧实例：不连线）。指向的实例不在线时依次退到 `commander`（本项目 Commander 实例的地址）、
-/// `parent`（hc 的启动者），都没有就是 `None`。`self_address` 防止退回到自己。
+/// （迁移期的旧实例：不连线、不维护）。标签是 [`COMMANDER_TARGET`] 时就是 `commander`（本项目当前的
+/// Commander 终端），`source` 记为 `label`。指向的实例不在线时依次退到 `commander`、`parent`（hc 的启动者），
+/// 都没有就是 `None`。`self_address` 防止退回到自己。
 pub fn resolve(
     label: Option<&str>,
     live: &[Live],
@@ -163,9 +178,13 @@ pub fn resolve(
 ) -> Option<Resolved> {
     let label = label.map(str::trim).filter(|l| !l.is_empty())?;
     let address = label.strip_prefix('@');
-    let found = match address {
-        Some(address) => live.iter().find(|t| t.address == address),
-        None => live.iter().find(|t| t.named() == Some(label)),
+    let found = if label == COMMANDER_TARGET {
+        commander.and_then(|c| live.iter().find(|t| t.address == c))
+    } else {
+        match address {
+            Some(address) => live.iter().find(|t| t.address == address),
+            None => live.iter().find(|t| t.named() == Some(label)),
+        }
     };
     let at = |address: &str, source: Source| {
         let name = live
@@ -286,19 +305,37 @@ impl Relation {
     }
 }
 
-/// 给 `info` 找回退用的 Commander：`infos` 里员工是 Commander（`is_commander` 按员工名判）、
-/// 前台认领没有失效、`crew.project` 与 `info` 相同的第一个实例，不是它自己。
+/// 给 `info` 找本项目当前的 Commander 终端（[`COMMANDER_TARGET`] 的解析、标签指向的实例不在时的回退）：
+/// `infos` 里员工是 Commander（`is_commander` 按员工名判）、前台认领没有失效、`crew.project` 与 `info`
+/// 相同、不是它自己的终端。同项目有好几个时：hc `parent`（派它的那个 Commander）在其中就取它，否则取
+/// 最近启动的（`created_ms` 最大，同时启动的取地址小的），结果与 `infos` 的顺序无关。
 pub fn commander_for<'a>(
     info: &TerminalInfo,
     infos: impl IntoIterator<Item = &'a TerminalInfo>,
     is_commander: impl Fn(&str) -> bool,
+    parent: Option<&str>,
 ) -> Option<String> {
     let project = info.label("crew.project")?;
-    infos
+    let candidates: Vec<&TerminalInfo> = infos
         .into_iter()
         .filter(|c| c.address != info.address && c.claim() != Claim::Stale)
         .filter(|c| c.label("crew.project") == Some(project))
-        .find(|c| c.staff().is_some_and(&is_commander))
+        .filter(|c| c.staff().is_some_and(&is_commander))
+        .collect();
+    if let Some(parent) = candidates
+        .iter()
+        .find(|c| Some(c.address.as_str()) == parent)
+    {
+        return Some(parent.address.clone());
+    }
+    candidates
+        .into_iter()
+        .max_by(|a, b| {
+            a.created_ms
+                .unwrap_or(0)
+                .cmp(&b.created_ms.unwrap_or(0))
+                .then_with(|| b.address.cmp(&a.address))
+        })
         .map(|c| c.address.clone())
 }
 
@@ -382,6 +419,73 @@ mod tests {
         assert!(err.hint().contains("crew brief"), "{}", err.hint());
         assert_eq!(Target::unchecked("t9").label, "@t9");
         assert_eq!(Target::unchecked("lead-a").label, "lead-a");
+    }
+
+    #[test]
+    fn the_commander_symbol_resolves_to_the_projects_current_commander() {
+        let live = live();
+        let got = |commander: Option<&str>, parent: Option<&str>| {
+            resolve(Some(COMMANDER_TARGET), &live, commander, parent, "t9")
+                .map(|r| (r.name, r.address, r.source))
+        };
+        assert_eq!(
+            got(Some("t1"), Some("t2")),
+            Some((Some("commander".into()), "t1".into(), Source::Label))
+        );
+        // 现在没有 Commander 在岗：退到启动者。
+        assert_eq!(
+            got(None, Some("t2")),
+            Some((Some("senior-be-x".into()), "t2".into(), Source::Parent))
+        );
+        assert_eq!(got(Some("t8"), None), None);
+    }
+
+    fn info(address: &str, staff: &str, project: &str, created: i64) -> TerminalInfo {
+        serde_json::from_value(json!({
+            "address": address, "created_ms": created,
+            "labels": { "crew": "1", "crew.staff": staff, "crew.project": project },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn several_commanders_in_a_project_pick_the_parent_then_the_newest() {
+        let me = info("t5", "fe-dev", "k", 1);
+        let infos = [
+            me.clone(),
+            info("t1", "boss", "k", 10),
+            info("t2", "boss", "k", 30),
+            info("t3", "boss", "other", 99),
+            info("t4", "fe-dev", "k", 50),
+        ];
+        let is_commander = |s: &str| s == "boss";
+        // 派它的那个 Commander（hc parent）在场就取它。
+        assert_eq!(
+            commander_for(&me, &infos, is_commander, Some("t1")).as_deref(),
+            Some("t1")
+        );
+        // 否则取本项目最近启动的；别的项目的、不是 Commander 的不算。
+        assert_eq!(
+            commander_for(&me, &infos, is_commander, Some("t9")).as_deref(),
+            Some("t2")
+        );
+        assert_eq!(
+            commander_for(&me, infos.iter().rev(), is_commander, None).as_deref(),
+            Some("t2")
+        );
+        // 同时启动的取地址小的，与顺序无关。
+        let tied = [info("t7", "boss", "k", 5), info("t6", "boss", "k", 5)];
+        assert_eq!(
+            commander_for(&me, &tied, is_commander, None).as_deref(),
+            Some("t6")
+        );
+        assert_eq!(
+            commander_for(&me, tied.iter().rev(), is_commander, None).as_deref(),
+            Some("t6")
+        );
+        // 自己没有 crew.project：找不到。
+        let bare: TerminalInfo = serde_json::from_value(json!({"address": "t8"})).unwrap();
+        assert_eq!(commander_for(&bare, &infos, is_commander, None), None);
     }
 
     #[test]
