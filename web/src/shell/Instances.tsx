@@ -31,7 +31,7 @@ import { type InstMove } from "./useRowOrder";
 import { addressSelector, type TermPlace, revealKeys } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
-import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
+import { instanceNote, rootName, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
 import { doingLine, reportsToNote } from "../doing";
 import { useToast } from "./Toast";
 
@@ -299,34 +299,18 @@ export function InstancesPane({
     shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles);
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownOf(terminal)) ?? t("(unnamed)");
-  /**
-   * 名字下面一行写「在干什么」（`crew.doing`，PLAN §4.33）：太长省略，全文在 `title` 里。没有就只有名字一行。
-   */
-  const withDoing = (name: ReactNode, doing: string | null): ReactNode =>
-    doing === null ? (
-      name
-    ) : (
-      <span className="inst-lines">
-        <span className="inst-main">{name}</span>
-        <span className="inst-doing" title={doing}>
-          {doing}
-        </span>
-      </span>
-    );
+  // 一行（用户 2026-12-03）：主名后面的小字有「在干什么」（`crew.doing`，PLAN §4.33）就写它、代替实例
+  // 后缀；整行超长时省略，全文在行的 `title` 里。实例名只在没有 doing 时兜底显示。
   const nameCell = (terminal: HcTerminal) => {
     const names = { instance: terminal.name, staff: terminal.staff };
     const shown = shownOf(terminal);
-    const note = shownNote(shown, names);
-    const content = withDoing(
-      !shown.titled ? (
-        <span className="mono">{shown.main ?? t("(unnamed)")}</span>
-      ) : (
-        <>
-          {shown.main}
-          {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
-        </>
-      ),
-      doingLine(terminal.doing),
+    const note = instanceNote(shown, names, doingLine(terminal.doing));
+    const main = !shown.titled ? <span className="mono">{shown.main ?? t("(unnamed)")}</span> : shown.main;
+    const content = (
+      <>
+        {main}
+        {note.text !== "" ? <span className={note.doing ? "faint inst-doing" : "faint"}>{` ${note.text}`}</span> : null}
+      </>
     );
     return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : (
       <span className="name">{content}</span>
@@ -484,8 +468,10 @@ export function InstancesPane({
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
+      ) : root === null ? (
+        <span className="mono">{t("(unnamed)")}</span>
       ) : (
-        withDoing(root === null ? <span className="mono">{t("(unnamed)")}</span> : root, doingLine(parent.doing))
+        root
       );
     const label =
       openable && parent !== null ? (
@@ -496,7 +482,9 @@ export function InstancesPane({
     const rowTitle = parent
       ? gone
         ? t("Parent terminal {address} is gone", { address: parent.address })
-        : t("Parent terminal {address} (not a crew instance)", { address: parent.address })
+        : [t("Parent terminal {address} (not a crew instance)", { address: parent.address }), doingLine(parent.doing)]
+            .filter(Boolean)
+            .join(" · ")
       : t("These instances have no parent terminal");
     return (
       <div key={key}>
