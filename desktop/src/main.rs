@@ -54,19 +54,19 @@ const CREW: &str = "crew";
 /// Sent to the crew window when serve came back after a restart and passed
 /// the hello check: the page refetches and reopens its terminals.
 const BACKEND_RESTARTED: &str = "backend-restarted";
+/// Sent to the crew window whenever [`page::Backend`] may have changed; the
+/// page then asks `get_backend` (no payload, so a late event cannot carry an
+/// old state).
+const BACKEND_STATE: &str = "backend-state";
 const CONFIG_FILE: &str = "config.json";
-/// How long a start from the saved choice may run with no window before the
-/// chooser shows its 「正在启动…」: a fast start shows only the crew window,
-/// a slow one (a cold WSL distro) must not look like the app did nothing.
-const QUIET_START: Duration = Duration::from_millis(1000);
 
 struct Shell {
     config_path: PathBuf,
     inner: Mutex<Inner>,
-    /// Held while a background thread opens, shows or reloads a window, so
-    /// the delayed 「正在启动…」 and the crew window cannot overtake each other
-    /// (a chooser popping up after the crew window opened would never close).
-    /// Never taken on the main thread: building a window waits for it.
+    /// Held while a background thread opens, shows or closes a window, so a
+    /// start, a switch of location and the tray's 「打开窗口」 cannot overtake
+    /// each other. Never taken on the main thread: building a window waits
+    /// for it.
     windows: Mutex<()>,
     next_id: AtomicU64,
     tray: Mutex<Tray>,
@@ -123,20 +123,47 @@ struct Restart {
 
 struct Inner {
     config: Config,
-    /// Problem from reading the config file, or from a `crew serve` that died
-    /// after the page was opened. Shown once by the chooser page.
+    /// Problem from reading the config file, from the last start, or from a
+    /// `crew serve` that died. The crew window shows it with Retry; the
+    /// chooser shows it when the user switches location from there.
     error: Option<Problem>,
     running: Option<Running>,
-    /// A start from the saved choice whose crew window is not open yet; the
-    /// chooser shows its progress instead of the form while it is set.
+    /// A start in flight (its id and location). The crew window is already
+    /// open and shows its skeleton meanwhile; clearing this cancels the start.
     starting: Option<(u64, Location)>,
     /// Set for a WSL start: how to bring `crew serve` back by itself.
     restart: Option<Restart>,
 }
 
+impl Inner {
+    /// What the crew page is told about serve ([`page::backend_view`]).
+    fn backend_view(&self) -> page::Backend {
+        let location = self
+            .running
+            .as_ref()
+            .map(|r| r.location.clone())
+            .or_else(|| self.starting.as_ref().map(|(_, l)| l.clone()))
+            .or_else(|| self.restart.as_ref().map(|r| r.location.clone()))
+            .or_else(|| self.config.last.clone());
+        page::backend_view(
+            self.running.is_some(),
+            self.starting.is_some(),
+            self.restart.is_some(),
+            self.error.as_ref(),
+            location,
+        )
+    }
+}
+
 impl Shell {
+    /// Ends serve and whatever was about to bring it up: a start in flight
+    /// sees it was cancelled, a W5 restart no longer happens.
     fn stop(&self) {
-        let running = self.inner.lock().ok().and_then(|mut i| i.running.take());
+        let running = self.inner.lock().ok().and_then(|mut i| {
+            i.starting = None;
+            i.restart = None;
+            i.running.take()
+        });
         if let Some(r) = running {
             r.stop();
         }
@@ -159,22 +186,18 @@ impl Shell {
         }
     }
 
-    /// Ends start `id`; `false` when it was cancelled (or already ended).
-    fn finish_start(&self, id: u64) -> bool {
+    /// Ends start `id` with `problem`; `false` when it was cancelled (or
+    /// already ended), and then the problem is nobody's to show.
+    fn fail_start(&self, id: u64, problem: Problem) -> bool {
         let Ok(mut inner) = self.inner.lock() else {
             return false;
         };
         if inner.starting.as_ref().is_some_and(|(s, _)| *s == id) {
             inner.starting = None;
+            inner.error = Some(problem);
             return true;
         }
         false
-    }
-
-    fn is_starting(&self, id: u64) -> bool {
-        self.inner
-            .lock()
-            .is_ok_and(|i| i.starting.as_ref().is_some_and(|(s, _)| *s == id))
     }
 }
 
@@ -239,9 +262,6 @@ struct StateView {
     config_path: String,
     /// Why the last start failed (or `crew serve` died), until the next start.
     error: Option<Problem>,
-    /// A start from the saved choice still running: the chooser shows only
-    /// its progress, not the form.
-    starting: Option<Location>,
     /// The crew page's last language (`set_ui_lang`), for the chooser page.
     ui_lang: Option<String>,
     /// The crew page's last theme (`set_ui_theme`): the chooser paints in it
@@ -306,7 +326,6 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         // that does not answer takes that slot rather than leaving the
         // chooser loading forever (W4).
         error: inner.error.clone().or_else(|| listing.err()),
-        starting: inner.starting.as_ref().map(|(_, loc)| loc.clone()),
         ui_lang: inner.config.ui_lang.clone(),
         ui_theme: inner.config.ui_theme.clone(),
     })
@@ -434,18 +453,20 @@ async fn get_desktop(
     shell: State<'_, Shell>,
     window: tauri::WebviewWindow,
 ) -> Result<page::Desktop, Problem> {
+    // Answered before serve is up too: the crew window opens first and
+    // shows its skeleton (PLAN §4.12「启动」); `api` / `build` come later.
     let (location, hello) = {
         let inner = shell
             .inner
             .lock()
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
-        let running = inner.running.as_ref().ok_or_else(|| {
-            Problem::new(
-                "crew serve is not running",
-                "wait for it to start again, or pick a run location in the chooser",
-            )
-        })?;
-        (running.location.clone(), running.hello.clone())
+        let hello = inner.running.as_ref().map(|r| r.hello.clone());
+        let location = match inner.backend_view() {
+            page::Backend::Connecting { location, .. }
+            | page::Backend::Ready { location }
+            | page::Backend::Failed { location, .. } => location,
+        };
+        (location.unwrap_or(Location::Native), hello)
     };
     // Off the main thread: reading cookies from an event handler deadlocks on
     // Windows.
@@ -460,10 +481,45 @@ async fn get_desktop(
     Ok(page::Desktop {
         location,
         frame: "custom",
-        api: hello.api,
-        build: hello.build,
+        api: hello.as_ref().map(|h| h.api),
+        build: hello.map(|h| h.build),
         legacy_cookie,
     })
+}
+
+/// Where the connection to serve stands ([`page::Backend`]); asked on load
+/// and after every `backend-state` event.
+#[tauri::command]
+fn get_backend(shell: State<'_, Shell>) -> Result<page::Backend, Problem> {
+    shell
+        .inner
+        .lock()
+        .map(|inner| inner.backend_view())
+        .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))
+}
+
+/// The crew window's Retry after a failed start or a serve that died:
+/// starts the saved choice again in the same window.
+#[tauri::command]
+async fn retry_start(app: AppHandle) -> Result<(), Problem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = app
+            .state::<Shell>()
+            .inner
+            .lock()
+            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?
+            .config
+            .saved_start();
+        let Some((location, crew, workdir)) = saved else {
+            return Err(Problem::new(
+                "no run location is saved",
+                "press Switch location and pick one",
+            ));
+        };
+        launch(&app, location, crew, workdir)
+    })
+    .await
+    .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
 }
 
 #[tauri::command]
@@ -536,6 +592,8 @@ fn set_ui_theme(app: AppHandle, shell: State<'_, Shell>, theme: String) -> Resul
     Ok(())
 }
 
+/// The chooser's Start: opens the crew window at once (its skeleton) and
+/// connects in the background; a failure shows in the crew window.
 #[tauri::command]
 async fn start(
     app: AppHandle,
@@ -543,50 +601,82 @@ async fn start(
     crew: String,
     workdir: String,
 ) -> Result<(), Problem> {
-    tauri::async_runtime::spawn_blocking(move || {
-        start_blocking(&app, location, crew, workdir, None)
-    })
-    .await
-    .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
+    tauri::async_runtime::spawn_blocking(move || launch(&app, location, crew, workdir))
+        .await
+        .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
 }
 
-/// Starts the saved choice with no window showing, so the user sees only
-/// the crew window; the chooser appears after [`QUIET_START`] with the
-/// progress, or at once with the reason when the start fails.
-fn start_saved(app: AppHandle, id: u64, location: Location, crew: String, workdir: String) {
-    let timer = app.clone();
-    thread::spawn(move || {
-        thread::sleep(QUIET_START);
-        let shell = timer.state::<Shell>();
-        let Ok(_windows) = shell.windows.lock() else {
-            return;
-        };
-        if shell.is_starting(id) {
-            show_chooser(&timer, false);
+/// Starts serve at `location` behind the crew window: the window opens now
+/// (hidden until its page has painted the skeleton, [`reveal`]) and the page
+/// follows [`page::Backend`] until serve is ready or the start failed. Only
+/// opening the window can fail here; the start's own failures go to the page.
+/// Runs off the main thread: it waits for `windows`.
+fn launch(
+    app: &AppHandle,
+    location: Location,
+    crew: String,
+    workdir: String,
+) -> Result<(), Problem> {
+    let shell = app.state::<Shell>();
+    let _windows = shell
+        .windows
+        .lock()
+        .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+    shell.stop();
+    let id = shell.next_id.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut inner) = shell.inner.lock() {
+        inner.error = None;
+        inner.starting = Some((id, location.clone()));
+    }
+    let title = match &location {
+        Location::Native => "crew".to_string(),
+        Location::Wsl { distro } => format!("crew (WSL: {distro})"),
+    };
+    match app.get_webview_window(CREW) {
+        Some(w) => {
+            let _ = w.set_title(&title);
+            tell_page(app);
         }
-    });
+        None => {
+            if let Err(p) = open_crew_window(app, &title, true) {
+                if let Ok(mut inner) = shell.inner.lock() {
+                    inner.starting = None;
+                }
+                return Err(p);
+            }
+        }
+    }
+    let app = app.clone();
     thread::spawn(move || {
-        let Err(p) = start_blocking(&app, location, crew, workdir, Some(id)) else {
+        let Err(p) = start_blocking(&app, location, crew, workdir, id) else {
             return;
         };
         eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-        let shell = app.state::<Shell>();
-        let Ok(_windows) = shell.windows.lock() else {
-            return;
-        };
-        if !shell.finish_start(id) {
-            return;
+        if app.state::<Shell>().fail_start(id, p) {
+            tell_page(&app);
         }
-        if let Ok(mut inner) = shell.inner.lock() {
-            inner.error = Some(p);
-        }
-        // A chooser already showing the progress read its state before the
-        // failure; reloading makes it read the reason.
-        if let Some(w) = app.get_webview_window(MAIN) {
-            let _ = w.reload();
-        }
-        show_chooser(&app, false);
     });
+    Ok(())
+}
+
+/// Tells the crew page that [`page::Backend`] changed; with no crew window
+/// (it failed to open, or was closed without a tray) the chooser shows the
+/// problem instead.
+fn tell_page(app: &AppHandle) {
+    if app.get_webview_window(CREW).is_none() {
+        let failed = app
+            .state::<Shell>()
+            .inner
+            .lock()
+            .is_ok_and(|i| matches!(i.backend_view(), page::Backend::Failed { .. }));
+        if failed {
+            show_chooser(app, false);
+        }
+        return;
+    }
+    if let Err(e) = app.emit_to(CREW, BACKEND_STATE, ()) {
+        eprintln!("crew-desktop: cannot tell the page how crew serve is doing: {e}");
+    }
 }
 
 /// When a WSL start fails, a distro that is no longer installed is the more
@@ -600,24 +690,21 @@ fn explain_wsl(location: &Location, p: Problem) -> Problem {
     }
 }
 
-/// `auto` is the id of a start from the saved choice ([`start_saved`]).
+/// Start `start` of [`launch`], on its own thread. `Ok` also when the start
+/// was cancelled meanwhile (the serve it got is stopped again).
 fn start_blocking(
     app: &AppHandle,
     location: Location,
     crew: String,
     workdir: String,
-    auto: Option<u64>,
+    start: u64,
 ) -> Result<(), Problem> {
     let shell = app.state::<Shell>();
-    shell.stop();
-    if let Ok(mut inner) = shell.inner.lock() {
-        inner.error = None;
-    }
     if let Location::Wsl { distro } = &location {
         launch::check_distro_name(distro)?;
         // A cold Windows boot has no distro running yet: starting it here,
         // with its own 60 s budget, keeps the 10 s address deadline for
-        // `crew serve` itself (W3). The chooser shows its usual progress.
+        // `crew serve` itself (W3). The crew window shows its skeleton.
         eprintln!("crew-desktop: starting WSL ({distro})");
         child::prewarm(distro).map_err(|p| explain_wsl(&location, p))?;
     }
@@ -717,12 +804,24 @@ fn start_blocking(
     )
     .map_err(|p| explain_wsl(&location, p))?;
     // PLAN §4.31.3: the api levels must be equal, or the page would talk to a
-    // serve it does not understand. The chooser shows how to update.
+    // serve it does not understand. The crew window shows how to update.
     if let Err(p) = launch::check_api(&location, backend::EXPECTED_API, &running.hello) {
         running.stop();
         return Err(p);
     }
-    if let Ok(mut inner) = shell.inner.lock() {
+    {
+        let mut inner = shell
+            .inner
+            .lock()
+            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+        // Switched location (or started again) meanwhile: this serve is
+        // nobody's.
+        if inner.starting.as_ref().is_none_or(|(s, _)| *s != start) {
+            drop(inner);
+            running.stop();
+            return Ok(());
+        }
+        inner.starting = None;
         inner.running = Some(running);
         // Only WSL restarts by itself (W5); native starts stay as they were.
         inner.restart = match &location {
@@ -755,21 +854,7 @@ fn start_blocking(
             }
         }
     }
-    let title = match &location {
-        Location::Native => "crew".to_string(),
-        Location::Wsl { distro } => format!("crew (WSL: {distro})"),
-    };
-    let opened = {
-        let _windows = shell
-            .windows
-            .lock()
-            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
-        // Ended only once the window is open, so a failure still reaches
-        // `start_saved`'s error path.
-        open_crew_window(app, &title, true)
-            .inspect(|()| auto.into_iter().for_each(|a| _ = shell.finish_start(a)))
-    };
-    opened.inspect_err(|_| shell.stop())?;
+    tell_page(app);
     watch(app.clone(), id);
     Ok(())
 }
@@ -1054,7 +1139,7 @@ fn show_chooser(app: &AppHandle, choose: bool) {
 
 /// Brings the shell's window back (the tray's 「打开窗口」, a left click on
 /// the tray icon, a second launch). Runs on its own thread under `windows`,
-/// like the delayed chooser, so it cannot race a crew window being opened.
+/// like [`launch`], so it cannot race a crew window being opened.
 fn reopen_window(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
@@ -1171,7 +1256,8 @@ fn restart_delay(tries: usize) -> Option<Duration> {
 
 /// Notices a `crew serve` that dies while its page is open. In WSL mode it
 /// brings the child back by itself a few times — the distro may have been
-/// restarted under it — and only then shows the chooser with the reason.
+/// restarted under it — and only then tells the crew window it failed (the
+/// page shows the reason with Retry; PLAN §4.12「启动」).
 fn watch(app: AppHandle, first: u64) {
     let mut id = first;
     let mut tries = 0usize;
@@ -1203,8 +1289,13 @@ fn watch(app: AppHandle, first: u64) {
                 };
                 backend.end_streams(reason);
                 inner.running = None;
+                if reason == "backend-stopped" {
+                    inner.restart = None;
+                }
                 drop(inner);
                 if let (Some(delay), Some(r)) = (restart_delay(tries), restart) {
+                    // The page keeps its data and notes the reconnect.
+                    tell_page(&app);
                     eprintln!("crew-desktop: crew serve exited ({status}); restarting it");
                     thread::sleep(delay);
                     tries += 1;
@@ -1213,7 +1304,10 @@ fn watch(app: AppHandle, first: u64) {
                         return;
                     };
                     // Someone pressed Start or switched location meanwhile.
-                    if inner.running.is_some() {
+                    if inner.running.is_some()
+                        || inner.starting.is_some()
+                        || inner.restart.is_none()
+                    {
                         return;
                     }
                     drop(inner);
@@ -1239,12 +1333,17 @@ fn watch(app: AppHandle, first: u64) {
                     match started {
                         Ok(running) => {
                             if let Ok(mut inner) = shell.inner.lock() {
-                                if inner.running.is_some() {
+                                if inner.running.is_some()
+                                    || inner.starting.is_some()
+                                    || inner.restart.is_none()
+                                {
+                                    drop(inner);
                                     running.stop();
                                     return;
                                 }
                                 inner.running = Some(running);
                             }
+                            tell_page(&app);
                             // Nothing to reopen: the page is local and its
                             // next `api` call reaches the new serve. It only
                             // has to refetch and reopen its terminals.
@@ -1260,6 +1359,11 @@ fn watch(app: AppHandle, first: u64) {
                         Err(p) => {
                             let shell = app.state::<Shell>();
                             if let Ok(mut inner) = shell.inner.lock() {
+                                // Superseded by a Start or a switch meanwhile.
+                                if inner.starting.is_some() || inner.restart.is_none() {
+                                    return;
+                                }
+                                inner.restart = None;
                                 inner.error = Some(Problem::new(
                                     format!(
                                         "crew serve exited ({status}) and could not be restarted: {}",
@@ -1269,7 +1373,7 @@ fn watch(app: AppHandle, first: u64) {
                                 )
                                 .with_stderr(p.stderr.into_iter().chain(tail).take(20).collect()));
                             }
-                            show_chooser(&app, false);
+                            tell_page(&app);
                             return;
                         }
                     }
@@ -1284,7 +1388,7 @@ fn watch(app: AppHandle, first: u64) {
                         .with_stderr(tail),
                     );
                 }
-                show_chooser(&app, false);
+                tell_page(&app);
                 return;
             }
         }
@@ -1398,6 +1502,8 @@ fn main() {
             term_ack,
             term_close,
             get_desktop,
+            get_backend,
+            retry_start,
             switch_location,
             set_ui_lang,
             set_ui_theme,
@@ -1410,21 +1516,20 @@ fn main() {
             let config_path = dir.join(CONFIG_FILE);
             let (config, error) = load_config(&config_path);
             // The chooser window is not created from tauri.conf.json
-            // (`create: false`): with a saved choice it would flash up
-            // before the crew window replaces it.
+            // (`create: false`): with a saved choice the crew window opens
+            // straight away and shows its skeleton while serve starts.
             let saved = error.is_none().then(|| config.saved_start()).flatten();
-            let id = 1;
             app.manage(Shell {
                 config_path,
                 inner: Mutex::new(Inner {
                     config,
                     error,
                     running: None,
-                    starting: saved.as_ref().map(|(loc, _, _)| (id, loc.clone())),
+                    starting: None,
                     restart: None,
                 }),
                 windows: Mutex::new(()),
-                next_id: AtomicU64::new(id + 1),
+                next_id: AtomicU64::new(1),
                 tray: Mutex::new(Tray::default()),
                 has_tray: AtomicBool::new(false),
             });
@@ -1442,7 +1547,17 @@ fn main() {
             }
             match saved {
                 Some((loc, crew, workdir)) => {
-                    start_saved(app.handle().clone(), id, loc, crew, workdir);
+                    // Off the main thread: `launch` waits for `windows`.
+                    let app = app.handle().clone();
+                    thread::spawn(move || {
+                        if let Err(p) = launch(&app, loc, crew, workdir) {
+                            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+                            if let Ok(mut inner) = app.state::<Shell>().inner.lock() {
+                                inner.error = Some(p);
+                            }
+                            show_chooser(&app, false);
+                        }
+                    });
                 }
                 None => show_chooser(app.handle(), false),
             }
@@ -1573,9 +1688,11 @@ mod tests {
             perms,
             [
                 "allow-api",
+                "allow-get-backend",
                 "allow-get-desktop",
                 "allow-list-fonts",
                 "allow-page-ready",
+                "allow-retry-start",
                 "allow-set-ui-lang",
                 "allow-set-ui-theme",
                 "allow-switch-location",

@@ -5,9 +5,6 @@
 export const ZH_CN: Readonly<Record<string, string>> = {
   // 选择页
   "Advanced": "高级",
-  "Starting {cmd}{where}…": "正在启动 {cmd}{where}…",
-  " ({where})": "（{where}）",
-  " ({where}; the first start searches for crew in the distro, which can take a few seconds)": "（{where}，首次要在发行版里查找 crew，可能要几秒）",
   "Shell config: ": "外壳配置：",
   "crew executable (empty: automatic)": "crew 可执行文件（留空：自动）",
   "When empty, the bundled {bundled} is used.": "留空时使用自带的 {bundled}。",

@@ -51,20 +51,10 @@ export interface StateView {
   config_path: string;
   /** 配置解析失败、上一次启动失败、或者 `crew serve` 死掉的原因；下一次启动时外壳清掉它。 */
   error: Problem | null;
-  /** 外壳正按保存的选择启动（还没打开员工页）；这时选择页只显示进度。 */
-  starting: Location | null;
   /** 同 `config.ui_lang`：网页的语言由外壳转述给选择页。 */
   ui_lang: string | null;
   /** 网页上次的主题（`dark` / `light`，网页经 `set_ui_theme` 报给外壳）；没有时跟系统。 */
   ui_theme: string | null;
-}
-
-/**
- * 打开时只显示进度、不显示表单的情形：外壳正按保存的选择启动。网页设置里「切换运行位置」
- * 打开的页面带 `?choose`，总是给表单。`search` 是 `window.location.search`。
- */
-export function startingShown(state: StateView, search: string): Location | null {
-  return new URLSearchParams(search).has("choose") ? null : state.starting;
 }
 
 /** 外壳转述的主题；不认识的值当作没有（跟系统）。 */
@@ -106,7 +96,7 @@ export async function getState(): Promise<StateView> {
   return (await ipc().invoke("get_state")) as StateView;
 }
 
-/** 交给外壳启动 `crew serve`；成功后外壳打开员工页并关掉这个窗口。 */
+/** 交给外壳启动 `crew serve`：外壳打开主窗口（骨架屏）就返回，主窗口画出来后关掉这个窗口。 */
 export async function startServe(
   location: Location,
   crew: string,

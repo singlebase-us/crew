@@ -6,14 +6,16 @@
 //
 // 稳定句柄（自动化用，换掉会让 verify-crew 的步骤失效）：`#form`、`#locations`、`#advanced`、
 // `#crew`、`#workdir`、`#go`、`#error` / `#error-message` / `#error-hint` / `#error-stderr`、
-// `#busy`、`#busy-where`、`#config-path`；「启动」按钮的文字是 UI Automation 找它的名字。
+// `#config-path`；「启动」按钮的文字是 UI Automation 找它的名字。
+//
+// 这页只在没有记住运行位置、或从设置「切换运行位置…」来时出现；点「启动」后外壳立刻打开主窗口、
+// 主窗口画骨架屏连 serve，连不上也在主窗口里说（PLAN §4.12「启动」），这页没有「正在启动」的进度。
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   asProblem,
   getState,
   startServe,
-  startingShown,
   type Location,
   type Problem,
   type Spot,
@@ -86,27 +88,22 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
   const [state, setState] = useState<StateView | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [loc, setLoc] = useState<Location | null>(null);
-  // 启动中实际交给外壳的 target。`loc` 可能被改动或重填，不能拿来显示进度。
-  const [target, setTarget] = useState<Location | null>(null);
   const [crew, setCrew] = useState("");
   const [workdir, setWorkdir] = useState("");
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const [formShown, setFormShown] = useState(true);
   // 打开页面时只读一次外壳状态（开发模式的双调用不能重复处理同一份状态）。
   const booted = useRef(false);
 
   /**
-   * 交给外壳启动。失败时外壳已经把这次尝试存进了配置（过期的 `found` 也被清掉），
-   * 所以要重新读配置、按新配置重填提示，再显示失败。
+   * 交给外壳启动：外壳打开主窗口（骨架屏）后就返回，主窗口画出来时关掉这页；启动本身的失败显示在主窗口里。
+   * 这里只会收到连窗口都没开成的失败，这时重新读配置、按新配置重填提示，再显示失败。
    */
   const startAt = useCallback(async (where: Location, crewPath: string, workdirPath: string) => {
     setProblem(null);
-    setTarget(where);
     setBusy(true);
     try {
       await startServe(where, crewPath, workdirPath);
-      // 成功时外壳打开员工页、关掉这个窗口，这里没有后续动作。
     } catch (err: unknown) {
       try {
         const fresh = await getState();
@@ -121,7 +118,6 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
       if (failure.open_advanced) setAdvanced(true);
       setProblem(failure);
       setBusy(false);
-      setFormShown(true);
     }
   }, [t]);
 
@@ -141,14 +137,6 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
         setWorkdir(spot.workdir);
         setProblem(next.error);
         if (next.error?.open_advanced === true) setAdvanced(true);
-        // 外壳按保存的选择启动、超过约 1 秒才打开这页：只显示进度，成功后外壳关掉这页，
-        // 失败时外壳重新加载这页，读到 error 再给表单。
-        const progress = startingShown(next, window.location.search);
-        if (progress !== null) {
-          setTarget(progress);
-          setBusy(true);
-          setFormShown(false);
-        }
       },
       (err: unknown) => setProblem(asProblem(err, t)),
     );
@@ -174,8 +162,7 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
   return (
     <main>
       <h1>crew</h1>
-      {/* 只显示进度时不是在「选择」，引导语和配置路径都不出现。 */}
-      {formShown && <p className="lead">{rich("Choose where {cmd} runs. Staff data stays in that system; the shell only opens its web page.", { cmd: <code>crew serve</code> })}</p>}
+      <p className="lead">{rich("Choose where {cmd} runs. Staff data stays in that system; the shell only opens its web page.", { cmd: <code>crew serve</code> })}</p>
 
       {problem !== null && (
         <section id="error" className="error" role="alert">
@@ -188,24 +175,7 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
         </section>
       )}
 
-      {busy && (
-        <section id="busy" className="busy">
-          {rich("Starting {cmd}{where}…", {
-            cmd: <code>crew serve</code>,
-            where: (
-              <span id="busy-where">
-                {target === null
-                  ? ""
-                  : t(target.kind === "wsl" ? " ({where}; the first start searches for crew in the distro, which can take a few seconds)" : " ({where})", {
-                      where: locName(t, target),
-                    })}
-              </span>
-            ),
-          })}
-        </section>
-      )}
-
-      {state !== null && formShown && (
+      {state !== null && (
         <form id="form" onSubmit={submit}>
           <fieldset disabled={busy}>
             <legend>{t("Run location")}</legend>
@@ -272,12 +242,10 @@ export function App({ i18n, boot }: { i18n: I18n; boot: Promise<StateView> }) {
         </form>
       )}
 
-      {formShown && (
-        <p className="note">
-          {t("Shell config: ")}
-          <code id="config-path">{state === null ? "" : state.config_path}</code>
-        </p>
-      )}
+      <p className="note">
+        {t("Shell config: ")}
+        <code id="config-path">{state === null ? "" : state.config_path}</code>
+      </p>
     </main>
   );
 }

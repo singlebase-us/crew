@@ -24,6 +24,7 @@ import { AsideHandle, useAsideWidth } from "./shell/AsideHandle";
 import { Aside } from "./shell/Aside";
 import { AsideFoot } from "./shell/AsideFoot";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
+import { ASIDE_KEY, storedAsideOpen } from "./shell/collapse";
 import { useEndTerminal } from "./shell/useEndTerminal";
 import {
   openFailure,
@@ -129,16 +130,6 @@ function routeOf(content: Content): Route {
 /** `/api/instances` 的轮询间隔（PLAN §4.6）。 */
 const INSTANCES_MS = 3000;
 
-/** 左栏折叠状态（localStorage，刷新不丢）。存 `"1"` 表示折叠。 */
-const ASIDE_KEY = "crew-aside-collapsed";
-
-function storedAsideOpen(): boolean {
-  try {
-    return localStorage.getItem(ASIDE_KEY) !== "1";
-  } catch {
-    return true;
-  }
-}
 
 export function App() {
   // 轮询失败只存原始错误：文案由 Instances 渲染时按当前语言展开，换语言既不会白跑一轮

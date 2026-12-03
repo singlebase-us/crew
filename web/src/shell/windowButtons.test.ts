@@ -140,6 +140,13 @@ test("a failed window command is logged, not left as an unhandled rejection", as
 });
 
 test("the top bar takes its drag attribute from the shell data, not a constant", () => {
+  // 骨架屏（连 serve 时的首帧）画同一条顶栏，规则一样。
+  for (const file of ["./Topbar.tsx", "./Skeleton.tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(source, /data-tauri-drag-region=\{dragRegion\(/u, `${file} must ask dragRegion()`);
+    assert.equal(/data-tauri-drag-region="deep"/u.test(source), false, `${file} has a constant drag region`);
+    assert.match(source, /windowButtons\(/u, `${file} must gate the frame on the shell data`);
+  }
   const topbar = readFileSync(new URL("./Topbar.tsx", import.meta.url), "utf8");
   assert.match(
     topbar,

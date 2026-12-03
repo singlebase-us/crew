@@ -5,6 +5,17 @@
 
 import { useCallback, useState } from "react";
 
+/** 整个左栏的折叠状态（localStorage，刷新不丢）。存 `"1"` 表示折叠；骨架屏（`Skeleton.tsx`）照它画。 */
+export const ASIDE_KEY = "crew-aside-collapsed";
+
+export function storedAsideOpen(): boolean {
+  try {
+    return localStorage.getItem(ASIDE_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
+
 export function loadCollapsed(key: string): Set<string> {
   try {
     const raw = localStorage.getItem(key);

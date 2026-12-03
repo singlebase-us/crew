@@ -6,7 +6,7 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { loadDesktop, onBackendRestarted, pageReady, setUiLang } from "./api/desktop";
+import { getBackend, loadDesktop, onBackendRestarted, pageReady, setUiLang } from "./api/desktop";
 import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
@@ -18,6 +18,7 @@ import { applyStoredUiPrefs } from "./widgets/uiPrefs";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
 import { detect, LANG_COOKIE } from "./i18n/core";
 import { migrateLegacy, readPref } from "./i18n/prefs";
+import { Boot } from "./shell/Boot";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
@@ -26,6 +27,11 @@ import "./app.css";
 function Ready() {
   useEffect(pageReady, []);
   return null;
+}
+
+/** 失败后重试连上了：旧的终端流都已结束，各会话现在就重连（同 `backend-restarted`）。 */
+function recovered(): void {
+  termSessions.backendRestarted();
 }
 
 async function start(): Promise<void> {
@@ -37,7 +43,8 @@ async function start(): Promise<void> {
     setOpenLink(openIpcLink);
     onBackendRestarted(() => termSessions.backendRestarted());
   }
-  const shell = await loadDesktop();
+  // serve 可能还没连上（外壳先开窗口，PLAN §4.12「启动」）：首帧按这时的状态画骨架或真界面。
+  const [shell, backend] = await Promise.all([loadDesktop(), getBackend()]);
 
   // 旧版存在 cookie 里的偏好搬进 localStorage（只做一次，见 `i18n/prefs.ts`）：app 里由外壳转来
   // 旧来源的 cookie，页面自己的 `document.cookie` 在新来源下是空的。
@@ -62,7 +69,9 @@ async function start(): Promise<void> {
             返回值里才提供的 context。 */}
         <ToastProvider>
           <ErrorBoundary>
-            <App />
+            <Boot initial={backend} onRecovered={recovered}>
+              <App />
+            </Boot>
           </ErrorBoundary>
           <Ready />
         </ToastProvider>

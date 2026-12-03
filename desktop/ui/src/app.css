@@ -1,7 +1,7 @@
 /* 桌面外壳选择页的样式（PLAN §4.14）。
  *
  * 这一页跟员工页记下的主题（外壳转述，`data-theme`），没有时跟系统的浅色 / 深色主题，所以不复用 web/src/app.css 的暗色变量，只沿用旧选择页
- * 的类名与尺寸；JSX 结构与第 0 阶段的 app.js 一致，类名（.loc、.note、.busy、.error 等）不变。
+ * 的类名与尺寸；JSX 结构与第 0 阶段的 app.js 一致，类名（.loc、.note、.error 等）不变。
  * 属性画进类里，不写内联 style：tauri.conf.json 的 CSP 是 style-src 'self'。 */
 
 :root { color-scheme: light dark; --bg: #f6f7f9; --fg: #1d2330; --muted: #5b6478; --card: #fff; --line: #d5dae3; --accent: #2f6fd6; --bad: #b42318; --badbg: #fdecea; }
@@ -29,7 +29,6 @@ button:disabled { opacity: .5; cursor: default; }
 .error h2 { margin: 0 0 6px; font-size: 15px; color: var(--bad); }
 .error pre { margin: 8px 0 0; padding: 8px; background: var(--card); border-radius: 6px; overflow: auto; max-height: 220px; font-size: 12px; white-space: pre-wrap; }
 .hint { margin: 0; }
-.busy { margin: 16px 0; color: var(--muted); }
 details { margin: 4px 0 14px; border-top: 1px solid var(--line); padding-top: 8px; }
 summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 details[open] summary { margin-bottom: 4px; }

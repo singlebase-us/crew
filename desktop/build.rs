@@ -17,6 +17,8 @@ fn main() {
             "term_ack",
             "term_close",
             "get_desktop",
+            "get_backend",
+            "retry_start",
             "switch_location",
             "set_ui_lang",
             "set_ui_theme",
