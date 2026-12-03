@@ -597,13 +597,11 @@ fn start_blocking(
     }
     let os = Os::current();
     // An empty crew path means 「自动」; a typed one is pinned (PLAN §4.12).
-    // A development build fills an empty one with this worktree's crew ([`dev`]).
     let mut typed = launch::clean_path(&crew);
-    if typed.is_empty()
-        && let Some(dev_crew) = dev::crew()
-    {
-        typed = dev_crew;
-    }
+    // A development build runs this worktree's crew when none is typed
+    // ([`dev`]). Only for this start: it is not the user's input, so it is
+    // never pinned or saved into the config.
+    let dev_crew = if typed.is_empty() { dev::crew() } else { None };
     if location == Location::Native && !typed.is_empty() {
         typed = launch::resolve_native_exe(&typed, os, |p| Path::new(p).is_file());
     }
@@ -622,9 +620,14 @@ fn start_blocking(
     let resolved = match launch::check_workdir(&location, &spot.workdir, os) {
         Err(p) => Err(p),
         Ok(()) => {
+            let mut candidate = spot.clone();
+            if let Some(dev_crew) = &dev_crew {
+                candidate.exe = dev_crew.clone();
+                candidate.pinned = true;
+            }
             let (r, cache) = launch::resolve_crew(
                 &location,
-                &spot,
+                &candidate,
                 bundled_crew().as_deref(),
                 os,
                 |p| Path::new(p).is_file(),

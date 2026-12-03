@@ -43,3 +43,23 @@ pub fn crew_home() -> Option<String> {
 pub fn mock() -> bool {
     var("CREW_DEV_MOCK").as_deref() == Some("1")
 }
+
+#[cfg(test)]
+mod tests {
+    /// Everything in this module hangs on the installer building with
+    /// `tauri/custom-protocol` (`tauri::is_dev()` is false then): without it
+    /// the installed app would load pages from a dev server and honour the
+    /// `CREW_DEV_*` variables.
+    #[test]
+    fn the_installer_builds_without_development_mode() {
+        let script = include_str!("../../scripts/desktop-installer.sh");
+        let build = script
+            .lines()
+            .find(|line| line.contains("-p crew-desktop") && line.contains(" build "))
+            .expect("the installer builds crew-desktop");
+        assert!(
+            build.contains("--release") && build.contains("--features tauri/custom-protocol"),
+            "the installer must build crew-desktop with --release and tauri/custom-protocol: {build}"
+        );
+    }
+}
