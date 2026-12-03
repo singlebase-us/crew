@@ -50,15 +50,17 @@ const node = (address: string, parent: string | null): FlowNode => ({
   title: null,
   model: null,
   lit: false,
+  reportSource: parent === null ? null : "label",
+  doing: null,
 });
 
 const flow = (): FlowGraph => ({
   generatedMs: 0,
   nodes: [node("p", null), node("a", "p"), node("b", "a"), node("d", "p")],
   links: [
-    { from: "p", to: "a", lit: false },
-    { from: "a", to: "b", lit: false },
-    { from: "p", to: "d", lit: false },
+    { from: "p", to: "a", lit: false, fallback: false },
+    { from: "a", to: "b", lit: false, fallback: false },
+    { from: "p", to: "d", lit: false, fallback: false },
   ],
   others: null,
 });

@@ -235,7 +235,25 @@ export interface HcTerminal {
   where?: string | null;
   cwd?: string | null;
   parent?: string | null;
+  /** 在干什么（hc 标签 `crew.doing`，PLAN §4.33）；没有时为 `null`，旧 serve 没有这个键。 */
+  doing?: string | null;
+  /** 汇报对象（`crew.reports_to` 解析后）；没有汇报标签时为 `null`。 */
+  reports_to?: ReportTo | null;
+  /** 本任务的对接人（实例名，`crew.liaison`）。 */
+  liaisons?: string[];
 }
+
+/**
+ * 汇报对象（PLAN §4.33.1）。`source`：`label` = 标签指向的实例在岗；`commander` / `parent` = 有标签但那个
+ * 实例不在了，退到 Commander、再退到启动者。
+ */
+export interface ReportTo {
+  name: string | null;
+  address: string;
+  source: ReportSource;
+}
+
+export type ReportSource = "label" | "commander" | "parent";
 
 export interface InstanceParent {
   address: string;
@@ -248,6 +266,9 @@ export interface InstanceParent {
   where: string | null;
   /** `null` = 全量列表拿不到，父终端是否存在未知。 */
   present: boolean | null;
+  doing?: string | null;
+  reports_to?: ReportTo | null;
+  liaisons?: string[];
 }
 
 export interface InstanceNode {
@@ -340,6 +361,11 @@ export interface FlowGraphNode {
   title: string | null;
   /** profile 配置的模型；没写或员工已删除时为 `null`。 */
   model: string | null;
+  /** 在干什么（`crew.doing`）；旧 serve 没有这个键。 */
+  doing?: string | null;
+  /** 汇报对象的地址（PLAN §4.33.3）；`null` = 没有汇报标签，图上不连线。 */
+  reports_to?: string | null;
+  report_source?: ReportSource | null;
 }
 
 /** 挂在节点下、本身不是节点的 live 终端。 */

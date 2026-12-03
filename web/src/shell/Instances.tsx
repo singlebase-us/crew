@@ -32,6 +32,7 @@ import { addressSelector, type TermPlace, revealKeys } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
 import { rootName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
+import { doingLine, reportsToNote } from "../doing";
 import { useToast } from "./Toast";
 
 const COLLAPSE_KEY = "crew-inst-collapsed";
@@ -298,24 +299,51 @@ export function InstancesPane({
     shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles);
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownOf(terminal)) ?? t("(unnamed)");
+  /**
+   * 名字下面一行写「在干什么」（`crew.doing`，PLAN §4.33）：太长省略，全文在 `title` 里。没有就只有名字一行。
+   */
+  const withDoing = (name: ReactNode, doing: string | null): ReactNode =>
+    doing === null ? (
+      name
+    ) : (
+      <span className="inst-lines">
+        <span className="inst-main">{name}</span>
+        <span className="inst-doing" title={doing}>
+          {doing}
+        </span>
+      </span>
+    );
   const nameCell = (terminal: HcTerminal) => {
     const names = { instance: terminal.name, staff: terminal.staff };
     const shown = shownOf(terminal);
     const note = shownNote(shown, names);
-    const content = !shown.titled ? (
-      <span className="mono">{shown.main ?? t("(unnamed)")}</span>
-    ) : (
-      <>
-        {shown.main}
-        {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
-      </>
+    const content = withDoing(
+      !shown.titled ? (
+        <span className="mono">{shown.main ?? t("(unnamed)")}</span>
+      ) : (
+        <>
+          {shown.main}
+          {note !== "" ? <span className="faint">{` ${note}`}</span> : null}
+        </>
+      ),
+      doingLine(terminal.doing),
     );
     return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : (
       <span className="name">{content}</span>
     );
   };
+  /** 汇报对象一段：「→ 名字」，回退来的再注明来源。 */
+  const reportsTip = (to: HcTerminal["reports_to"]): string | null => {
+    const note = reportsToNote(to);
+    if (note === null) return null;
+    if (note.fallback === "commander") return t("reports to {name} (Commander; the labelled instance is gone)", { name: note.target });
+    if (note.fallback === "parent") return t("reports to {name} (the launcher; the labelled instance is gone)", { name: note.target });
+    return t("reports to {name}", { name: note.target });
+  };
   const tip = (terminal: HcTerminal) =>
-    [terminal.name, terminal.staff, terminal.address, terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
+    [terminal.name, terminal.staff, terminal.address, terminal.agent, terminal.cwd, reportsTip(terminal.reports_to), doingLine(terminal.doing)]
+      .filter(Boolean)
+      .join(" · ");
   // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
   // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
   const statusIcon = (raw: string | null | undefined) => {
@@ -456,10 +484,8 @@ export function InstancesPane({
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
-      ) : root === null ? (
-        <span className="mono">{t("(unnamed)")}</span>
       ) : (
-        root
+        withDoing(root === null ? <span className="mono">{t("(unnamed)")}</span> : root, doingLine(parent.doing))
       );
     const label =
       openable && parent !== null ? (
