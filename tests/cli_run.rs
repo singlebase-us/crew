@@ -2493,3 +2493,32 @@ fn dispatch_from_the_commander_stores_the_commander_symbol() {
         assert!(run.iter().any(|a| a.contains("`hc send t1 ")), "{calls:?}");
     }
 }
+
+/// 长实例名、长汇报对象名派活不因规程展开变长被拒（2026-12-03：`--name fe-dev-term-context-menu
+/// --report-to t1xr` 报 protocol 2005 字超限）。规程上限按模板计。
+#[test]
+fn dispatch_with_long_names_is_not_refused_for_the_protocol_cap() {
+    let mut sb = sandbox("pi");
+    sb.set_env(
+        "FAKE_HC_LS_REPLY",
+        r#"{"terminals":[{"address":"t1","name":"senior-fe-split-frontend-review-x","state":"live"}]}"#,
+    );
+    let task = task_path(&sb).display().to_string();
+    let out = sb.run(&[
+        "dispatch",
+        "fe-dev",
+        "--task",
+        &task,
+        "--name",
+        "fe-dev-term-context-menu-long-x",
+        "--report-to",
+        "senior-fe-split-frontend-review-x",
+        "--json",
+    ]);
+    out.assert_code(0);
+    assert_eq!(out.json()["instance"], "fe-dev-term-context-menu-long-x");
+    assert_eq!(
+        out.json()["reports_to"],
+        "senior-fe-split-frontend-review-x"
+    );
+}

@@ -187,12 +187,18 @@ pub fn system_prompt_parts(input: &Parts) -> Result<String> {
 
     let mut sections = Vec::new();
     if let Some(template) = input.protocol {
-        sections.push(Section::new(
-            "成员规程",
-            "## 成员规程".to_owned(),
-            demote_headings(&render(template, &vars)?),
-            PROTOCOL_MAX_CHARS,
-        ));
+        // 上限管的是写规程的人能控制的部分：按模板计字，不按展开后的正文。占位符换成实例名、汇报对象、
+        // 项目路径、crew 路径之后会变长，名字一长就超了（2026-12-03：内置规程 1928 字，
+        // `fe-dev-term-context-menu` 派活时展开到 2005 字被拒）；展开的部分由总长上限兜底。
+        sections.push(
+            Section::new(
+                "成员规程",
+                "## 成员规程".to_owned(),
+                demote_headings(&render(template, &vars)?),
+                PROTOCOL_MAX_CHARS,
+            )
+            .measured(template.chars().count()),
+        );
         if input.interactive {
             sections.push(Section::new(
                 "本次会话",

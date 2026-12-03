@@ -1708,7 +1708,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 #### 4.33.5 成员规程（英文，`prompts/protocol.md`）
 
-在「Reporting」之后加一节「Talking」，字节上限从 1536 提到 2048（替换掉原来只靠口头约定的「评审意见发给谁」）：
+在「Reporting」之后加一节「Talking」，字节上限从 1536 提到 2048（替换掉原来只靠口头约定的「评审意见发给谁」） 。系统提示里规程段的 2000 字上限（`PROTOCOL_MAX_CHARS`，Q3）按**模板**计字，不按展开后的正文：占位符换成实例名、汇报对象、项目路径、crew 路径会变长，按正文计时长名字派活会被拒（2026-12-03 实测 `fe-dev-term-context-menu` 展开到 2005 字），展开的部分由总长上限兜底；验收 `launch::prompt::tests::long_names_do_not_push_the_protocol_over_its_cap`、`tests/cli_run.rs::dispatch_with_long_names_is_not_refused_for_the_protocol_cap`。原文：
 
 ```
 ## Talking
