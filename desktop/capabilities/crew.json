@@ -1,6 +1,6 @@
 {
   "identifier": "crew-window",
-  "description": "crew 窗口（本地页 app.html，PLAN §4.31）：网页经外壳的命令转发 /api/* 与终端流（api、term_*），读外壳数据（get_desktop），切换运行位置（switch_location），告诉托盘语言（set_ui_lang）和窗口背景用的主题（set_ui_theme），收 `backend-restarted` 事件（event listen / unlisten），外加窗口控制六项（拖动、最小化、最大化/还原、关闭；标题栏由网页自己画，PLAN §4.12「窗口控制」）。没有 remote：只有 app 自带的页面能用这些命令；不开选择页的 get_state / start / set_tray_texts，也不开文件系统、shell、opener 权限。",
+  "description": "crew 窗口（本地页 app.html，PLAN §4.31）：网页经外壳的命令转发 /api/* 与终端流（api、term_*），读外壳数据（get_desktop），切换运行位置（switch_location），告诉托盘语言（set_ui_lang）和窗口背景用的主题（set_ui_theme），列出本机字体（list_fonts），设置缩放（webview set zoom），收 `backend-restarted` 事件（event listen / unlisten），外加窗口控制六项（拖动、最小化、最大化/还原、关闭；标题栏由网页自己画，PLAN §4.12「窗口控制」）。没有 remote：只有 app 自带的页面能用这些命令；不开选择页的 get_state / start / set_tray_texts，也不开文件系统、shell、opener 权限。",
   "windows": ["crew"],
   "permissions": [
     "core:window:allow-start-dragging",
@@ -19,7 +19,9 @@
     "allow-switch-location",
     "allow-set-ui-lang",
     "allow-set-ui-theme",
+    "allow-list-fonts",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "core:webview:allow-set-webview-zoom"
   ]
 }

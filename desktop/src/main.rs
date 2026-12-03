@@ -11,6 +11,7 @@ mod backend;
 mod browser;
 mod child;
 mod dev;
+mod fonts;
 mod launch;
 mod page;
 mod reveal;
@@ -481,6 +482,15 @@ fn set_ui_lang(shell: State<'_, Shell>, lang: String) -> Result<(), Problem> {
     }
     remember_ui_lang(&shell, &lang);
     Ok(())
+}
+
+/// The font families installed here, for the settings page's font pickers
+/// ([`fonts`]). Off the main thread: the first call runs a system tool.
+#[tauri::command]
+async fn list_fonts() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(fonts::installed)
+        .await
+        .unwrap_or_default()
 }
 
 /// The crew page's theme changed (or it started): the crew window's
@@ -1344,7 +1354,8 @@ fn main() {
             get_desktop,
             switch_location,
             set_ui_lang,
-            set_ui_theme
+            set_ui_theme,
+            list_fonts
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -1515,6 +1526,7 @@ mod tests {
             [
                 "allow-api",
                 "allow-get-desktop",
+                "allow-list-fonts",
                 "allow-set-ui-lang",
                 "allow-set-ui-theme",
                 "allow-switch-location",
@@ -1525,6 +1537,7 @@ mod tests {
                 "allow-term-text",
                 "core:event:allow-listen",
                 "core:event:allow-unlisten",
+                "core:webview:allow-set-webview-zoom",
                 "core:window:allow-close",
                 "core:window:allow-internal-toggle-maximize",
                 "core:window:allow-is-maximized",
@@ -1532,7 +1545,7 @@ mod tests {
                 "core:window:allow-start-dragging",
                 "core:window:allow-toggle-maximize",
             ],
-            "the crew window gets its own commands, window control and the event listener only"
+            "the crew window gets its own commands, window control, page zoom and the event listener only"
         );
 
         // Capabilities can also be inlined in tauri.conf.json; there must be none.
