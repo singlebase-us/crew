@@ -22,6 +22,22 @@ function isMono(context: CanvasRenderingContext2D, name: string): boolean {
   return Math.abs(context.measureText("iiiiiiiiii").width - context.measureText("WWWWWWWWWW").width) < 0.5;
 }
 
+/**
+ * 这个名字在 WebView 里能不能画出来：分别接 `monospace` 和 `serif` 回退量一段字的宽度，跟只用回退时一样
+ * 就是没认出来。用来迁移旧设置里那些族名表上拼法不同的名字（`migrateFontList`）。
+ */
+export function canRender(name: string): boolean {
+  const context = document.createElement("canvas").getContext("2d");
+  if (context === null) return false;
+  const sample = "mmmmmmmmmmlliWW@#";
+  const width = (family: string) => {
+    context.font = `16px ${family}`;
+    return context.measureText(sample).width;
+  };
+  const quoted = `"${name.replace(/["\\]/gu, "\\$&")}"`;
+  return ["monospace", "serif"].some((generic) => Math.abs(width(`${quoted}, ${generic}`) - width(generic)) > 0.1);
+}
+
 /** 读一次字体表（之后直接给缓存）。 */
 export function loadFonts(): Promise<FontInfo[]> {
   loading ??= listFonts().then((names) => {

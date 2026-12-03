@@ -38,15 +38,20 @@ export function familiesOf(list: string): string[] {
 }
 
 /**
- * 旧版终端字体（一整串 font-family）→ 一个族名（用户 2026-12-03）：取列表里第一个本机装了的，都没装用默认
- * （`""`）。原来就是旧的默认值时直接回到默认，不挑出一个具体字体。
+ * 旧版终端字体（一整串 font-family）→ 一个族名（用户 2026-12-03）：取列表里第一个本机能用的，都不能用就回到
+ * 默认（`""`）。原来就是旧的默认值时直接回到默认，不挑出一个具体字体。
+ *
+ * 「能用」不只看系统给的族名表：同一个字体在 CSS 里还认它的完整名（Nerd Font 的族名是 `JetBrainsMono NFM`，
+ * 旧设置里写的是 `JetBrainsMono Nerd Font Mono`，WebView 两个都认，2026-12-03 真机）。所以表里没有时再问
+ * `renders`（页面实际量一下能不能画出来），能画就原样保留这个名字。
  */
-export function migrateFontList(list: string, installed: readonly string[]): string {
+export function migrateFontList(list: string, installed: readonly string[], renders: (name: string) => boolean = () => false): string {
   if (list.trim() === "" || list.replace(/\s/gu, "") === DEFAULT_TERM_STACK.replace(/\s/gu, "")) return "";
   const have = new Map(installed.map((name) => [name.toLowerCase(), name]));
   for (const name of familiesOf(list)) {
     const found = have.get(name.toLowerCase());
     if (found !== undefined) return found;
+    if (isFamilyName(name) && renders(name)) return name;
   }
   return "";
 }

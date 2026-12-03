@@ -37,6 +37,9 @@ test("an old terminal font list migrates to the first installed family, else Def
   assert.deepEqual(familiesOf("'Fira Code', \"JetBrains Mono\", monospace"), ["Fira Code", "JetBrains Mono"]);
   assert.equal(migrateFontList("'Fira Code', 'jetbrains mono', monospace", installed), "JetBrains Mono");
   assert.equal(migrateFontList("'Fira Code', monospace", installed), "");
+  // A name the list spells differently but the WebView can draw stays as written (Nerd Fonts' full names).
+  const renders = (name: string) => name === "JetBrainsMono Nerd Font Mono";
+  assert.equal(migrateFontList("'JetBrainsMono Nerd Font Mono', monospace", installed, renders), "JetBrainsMono Nerd Font Mono");
   // The old default stack means Default, not one of its fonts.
   assert.equal(migrateFontList("'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace", installed), "");
 });
