@@ -196,7 +196,7 @@ main { overflow: auto; overscroll-behavior: contain; display: flex; flex-directi
    分屏标签页占满 main，每个面板按模型算出的矩形绝对定位（平铺：拆分不会让已有的面板换父节点、重新挂载）；
    分隔条外面的 .pane-split-box 盖住整个拆分节点、不接指针，分隔条按 --ratio 定位在交界上（它按父元素的
    尺寸换算比例）。不是当前标签页的整页隐藏，终端据此停放。 */
-.workspace, .sheet.page, .sheet.page > .pane { display: contents; }
+.workspace, .sheet.page, .sheet.page > .pane, .page-buffer { display: contents; }
 .sheet[hidden] { display: none; }
 .sheet.split { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .split-pane { position: absolute; overflow: hidden; }
@@ -564,11 +564,6 @@ button.twisty:hover { color: var(--fg); }
 
 /* ---- 终端查看（PLAN §4.23）---- */
 .inst-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-/* 名字下一行的「在干什么」（crew.doing，PLAN §4.33）：行高跟着长，太长省略，全文在 title。 */
-.row.inst:has(.inst-doing), .row.grp:has(.inst-doing) { height: auto; min-height: var(--row); padding-top: 3px; padding-bottom: 3px; }
-.inst-lines { display: flex; flex-direction: column; min-width: 0; }
-.inst-main, .inst-doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inst-doing { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
 .row.grp.gone { cursor: default; }
 .term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* 断开 / 连不上 / 已退出时才出现，盖在终端上方、不占布局（终端行列不变）；平时不渲染。 */

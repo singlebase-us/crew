@@ -133,13 +133,9 @@ pub fn with_relations(
         let Some(info) = infos.get(address) else {
             return report::Relation::default();
         };
-        let commander = report::commander_for(info, infos.values(), &is_commander);
-        report::Relation::of(
-            info,
-            &live,
-            commander.as_deref(),
-            parents.get(address).map(String::as_str),
-        )
+        let parent = parents.get(address).map(String::as_str);
+        let commander = report::commander_for(info, infos.values(), &is_commander, parent);
+        report::Relation::of(info, &live, commander.as_deref(), parent)
     };
     let stamp = |value: &mut Value| {
         let Some(address) = str_field(value, "address").map(str::to_owned) else {

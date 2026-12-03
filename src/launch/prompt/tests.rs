@@ -182,6 +182,39 @@ fn only_injectable_memory() {
     assert!(text.contains("- [0001] 用 command ls"), "{text}");
 }
 
+/// 规程的上限按模板计：实例名、汇报对象、项目路径、crew 路径再长，展开后也不会把内置规程顶过上限
+/// （2026-12-03：`fe-dev-term-context-menu` 派活被拒在 2005 字）。
+#[test]
+fn long_names_do_not_push_the_protocol_over_its_cap() {
+    let root = crate::testutil::native(&format!(
+        "/home/u/{}",
+        "very-long-directory-name/".repeat(8)
+    ));
+    let project = Project::new(root.clone(), root);
+    let crew = PathBuf::from(format!(
+        "/opt/{}/bin/crew",
+        "long-install-prefix-".repeat(6)
+    ));
+    let f = Fixture::new();
+    let mut input = f.input();
+    input.project = &project;
+    input.vars.project_root = project.root();
+    input.vars.crew = &crew;
+    input.vars.instance = "fe-dev-term-context-menu-and-more";
+    input.vars.report_to = "senior-fe-split-frontend-review-x";
+    input.vars.title = "高级前端工程师（终端右键菜单与上下文）";
+    let text = system_prompt(&input).unwrap();
+    let section = text
+        .split("\n## ")
+        .find(|part| part.starts_with("成员规程") || part.starts_with("## 成员规程"))
+        .unwrap_or(&text);
+    assert!(
+        section.chars().count() > PROTOCOL_MAX_CHARS,
+        "展开后确实超过了模板上限：{}",
+        section.chars().count()
+    );
+}
+
 #[test]
 fn over_cap_names_section() {
     let mut f = Fixture::new();

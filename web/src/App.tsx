@@ -77,7 +77,7 @@ import {
   tabStepTarget,
 } from "./workspace/model/sheets";
 import { paneCanClose, paneCommand, type PaneTitle } from "./workspace/registry";
-import { leaves, neighbor } from "./workspace/model/tree";
+import { leafAt, leaves, neighbor } from "./workspace/model/tree";
 import { useWorkspace } from "./workspace/view/useWorkspace";
 import { SheetBar } from "./workspace/view/SheetBar";
 import { WorkspaceView } from "./workspace/view/Workspace";
@@ -683,8 +683,9 @@ export function App() {
   };
 
   // 右键：浏览器自己的菜单（返回 / 刷新 / 另存为）在应用界面上没有用，换成行自己的菜单
-  // （用户 2026-11-30）；输入框、编辑器、终端保留系统菜单，否则复制粘贴就没了。行自己的
-  // `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，所以这里只需要管空白处。
+  // （用户 2026-11-30）；输入框、编辑器保留系统菜单，否则复制粘贴就没了（终端有自己的菜单，
+  // 见 `term/TermPane.tsx`）。行自己的 `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，
+  // 所以这里只需要管空白处。
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
       if (wantsNativeMenu(event.target as Element | null)) return;
@@ -896,6 +897,38 @@ export function App() {
           // 只有一个标签页时没有可切的，但按键仍然算处理了：不吞掉的话 `Tab` 会作为 0x09 发给终端（§4.26）。
           if (ws.sheets.length >= 2) workspace.cycle(command.step);
           return true;
+        // Ctrl+\ / Ctrl+K Ctrl+\：拆一格，新格子里新开 shell，与标题栏的分屏按钮是同一个动作（§4.26）。
+        case "split-pane": {
+          const at = focused(ws);
+          if (at === null) return false;
+          const from = splitFrom(ws, at.leaf.id);
+          workspace.focus(at.leaf.id);
+          openShell(command.direction, from);
+          return true;
+        }
+        // Ctrl+1…8：聚焦这一页的第 N 格，顺序从左到右、从上到下（`leaves`，同 VS Code 的组编号）。
+        case "focus-pane": {
+          const sheet = ws.sheets.find((entry) => entry.id === ws.active);
+          const leaf = sheet === undefined ? null : leafAt(sheet.root, command.index);
+          if (leaf === null) return false;
+          workspace.focus(leaf.id);
+          return true;
+        }
+        // Ctrl+K Ctrl+方向键：聚焦那一侧的相邻格（贴边时没有邻格，按键仍然算处理了）。
+        case "focus-side": {
+          const at = focused(ws);
+          if (at === null) return false;
+          const next = neighbor(at.sheet.root, at.leaf.id, command.side);
+          if (next !== null) workspace.focus(next);
+          return true;
+        }
+        // Ctrl+Alt+方向键：把聚焦格搬到那一侧。每格只有一个内容，所以「搬过去」= 与邻格换位置（`shiftPane`）。
+        case "move-pane": {
+          const at = focused(ws);
+          if (at === null) return false;
+          workspace.shiftPane(at.leaf.id, command.side);
+          return true;
+        }
         case "help":
           setHelpOpen(true);
           return true;

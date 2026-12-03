@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dirName, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
+import { dirName, instanceNote, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
 
 test("shownName leads with the title and keeps the instance suffix", () => {
   const shown = shownName({ title: "高级前端工程师", staff: "senior-fe", instance: "senior-fe-term-view" });
@@ -155,4 +155,12 @@ test("rootName keeps the terminal name when the staff has no title", () => {
   assert.equal(rootName(undefined, null, "/home/u/app"), "app");
   assert.equal(rootName(undefined, null, null), null);
   assert.equal(rootName("  ", "  ", "  "), null);
+});
+
+test("an instance row shows what it is doing in place of the instance suffix", () => {
+  const shown = shownName({ title: "高级前端", staff: "senior-fe", instance: "senior-fe-split-frontend" });
+  const names = { instance: "senior-fe-split-frontend", staff: "senior-fe" };
+  assert.deepEqual(instanceNote(shown, names, "设置: 界面字体与缩放"), { text: "设置: 界面字体与缩放", doing: true });
+  assert.deepEqual(instanceNote(shown, names, null), { text: "split-frontend", doing: false });
+  assert.deepEqual(instanceNote(shown, names, ""), { text: "split-frontend", doing: false });
 });

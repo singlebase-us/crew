@@ -8,6 +8,8 @@ import {
   captureCommand,
   type KeyContext,
   type KeyLike,
+  CHORD_TIMEOUT_MS,
+  chordStep,
   prevents,
   tabStripScroll,
   wheelZoom,
@@ -151,6 +153,137 @@ test("wheel zoom needs Ctrl, or Cmd on macOS", () => {
   assert.equal(wheelZooms({ ctrlKey: false, metaKey: false }, true), false);
 });
 
+test("Ctrl+\\ splits the focused pane to the right", () => {
+  const split = key({ ctrlKey: true, key: "\\", code: "Backslash" });
+  assert.deepEqual(captureCommand(split, ctx()), { kind: "split-pane", direction: "right" });
+  // 终端聚焦时也拦：Ctrl+\ 在传统编码里是 SIGQUIT（0x1c），取舍见 PLAN §4.26「快捷键」。
+  assert.deepEqual(captureCommand(split, ctx({ target: "field" })), { kind: "split-pane", direction: "right" });
+  assert.deepEqual(captureCommand(key({ metaKey: true, key: "\\", code: "Backslash" }), ctx({ mac: true })), {
+    kind: "split-pane",
+    direction: "right",
+  });
+  // 没有聚焦的格子、弹层开着时让出去（工作区空着时 Ctrl+\ 没有可拆的格子）。
+  assert.equal(captureCommand(split, ctx({ paneActive: false })), null);
+  assert.equal(captureCommand(split, ctx({ dialogOpen: true })), null);
+  // Ctrl+Shift+\ 与 Ctrl+Alt+\ 不是拆格。
+  assert.equal(captureCommand({ ...split, shiftKey: true }, ctx()), null);
+  assert.equal(captureCommand({ ...split, altKey: true }, ctx()), null);
+  assert.equal(captureCommand(key({ key: "\\", code: "Backslash" }), ctx()), null);
+});
+
+test("Ctrl+1…8 focus the Nth pane, in reading order", () => {
+  for (let index = 1; index <= 8; index++) {
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: String(index), code: `Digit${index}` }), ctx()), {
+      kind: "focus-pane",
+      index,
+    });
+    assert.deepEqual(captureCommand(key({ metaKey: true, key: String(index), code: `Digit${index}` }), ctx({ mac: true })), {
+      kind: "focus-pane",
+      index,
+    });
+  }
+  // VS Code 只绑主键盘 Digit1–8；9 及小键盘不算，Ctrl+9 照常发给程序。
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "9", code: "Digit9" }), ctx()), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "1", code: "Numpad1" }), ctx()), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, shiftKey: true, key: "!", code: "Digit1" }), ctx()), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, altKey: true, key: "1", code: "Digit1" }), ctx()), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "1", code: "Digit1" }), ctx({ paneActive: false })), null);
+});
+
+test("Ctrl+Alt+arrows move the focused pane to that side", () => {
+  for (const [keyName, side] of [
+    ["ArrowLeft", "left"],
+    ["ArrowRight", "right"],
+    ["ArrowUp", "up"],
+    ["ArrowDown", "down"],
+  ] as const) {
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, altKey: true, key: keyName }), ctx()), { kind: "move-pane", side }, keyName);
+  }
+  // macOS 上 VS Code 是 Cmd+Ctrl+箭头；crew 用 mod+Alt（Cmd+Alt），报告里列为差异。
+  assert.deepEqual(captureCommand(key({ metaKey: true, altKey: true, key: "ArrowLeft" }), ctx({ mac: true })), {
+    kind: "move-pane",
+    side: "left",
+  });
+  // 只有 Ctrl+方向键、Alt+方向键都不拆：那是终端程序自己的键（Ctrl+←/→ 在 shell 里按单词跳）。
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "ArrowLeft" }), ctx()), null);
+  assert.equal(captureCommand(key({ altKey: true, key: "ArrowLeft" }), ctx()), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, altKey: true, shiftKey: true, key: "ArrowLeft" }), ctx()), null);
+  assert.equal(captureCommand(key({ ctrlKey: true, altKey: true, key: "ArrowLeft" }), ctx({ paneActive: false })), null);
+});
+
+test("Ctrl+K waits for a second key: Ctrl+\\ splits down, arrows focus that side", () => {
+  assert.equal(CHORD_TIMEOUT_MS, 1000);
+  assert.deepEqual(chordStep(key({ ctrlKey: true, key: "k", code: "KeyK" }), ctx(), null), {
+    command: null,
+    next: "k",
+    swallow: true,
+  });
+  assert.deepEqual(chordStep(key({ ctrlKey: true, key: "\\", code: "Backslash" }), ctx(), "k"), {
+    command: { kind: "split-pane", direction: "down" },
+    next: null,
+    swallow: true,
+  });
+  assert.deepEqual(chordStep(key({ ctrlKey: true, key: "ArrowLeft" }), ctx(), "k"), {
+    command: { kind: "focus-side", side: "left" },
+    next: null,
+    swallow: true,
+  });
+  assert.deepEqual(chordStep(key({ metaKey: true, key: "ArrowUp" }), ctx({ mac: true }), "k"), {
+    command: { kind: "focus-side", side: "up" },
+    next: null,
+    swallow: true,
+  });
+});
+
+test("the Ctrl+K prefix is taken only with a focused pane and no dialog", () => {
+  const prefix = key({ ctrlKey: true, key: "k", code: "KeyK" });
+  // Ctrl+K 在 shell 里是杀行（readline 的 kill-line）：没东西可切、或在弹层里时不吞它。
+  assert.equal(chordStep(prefix, ctx({ paneActive: false }), null).swallow, false);
+  assert.equal(chordStep(prefix, ctx({ dialogOpen: true }), null).next, null);
+  assert.equal(chordStep({ ...prefix, shiftKey: true }, ctx(), null).next, null);
+  assert.equal(chordStep({ ...prefix, altKey: true }, ctx(), null).next, null);
+  // 终端聚焦（xterm 的文本框）里也要能开始组合键：那是这个功能的主战场。
+  assert.deepEqual(chordStep(prefix, ctx({ target: "field" }), null), { command: null, next: "k", swallow: true });
+  assert.deepEqual(chordStep(key({ metaKey: true, key: "K", code: "KeyK" }), ctx({ mac: true }), null), {
+    command: null,
+    next: "k",
+    swallow: true,
+  });
+});
+
+test("a chord that is not finished neither runs anything nor swallows the second key", () => {
+  // 第二个键不是组合键的续键：这次等待作废，那个键照常走。
+  assert.deepEqual(chordStep(key({ ctrlKey: true, key: "c", code: "KeyC" }), ctx(), "k"), {
+    command: null,
+    next: null,
+    swallow: false,
+  });
+  assert.deepEqual(chordStep(key({ key: "\\", code: "Backslash" }), ctx(), "k"), {
+    command: null,
+    next: null,
+    swallow: false,
+  });
+  // Esc 取消并吞掉：放它进终端会关掉正在跑的程序（VS Code 同样把 Esc 排除在 chord 之外）。
+  assert.deepEqual(chordStep(key({ key: "Escape" }), ctx(), "k"), { command: null, next: null, swallow: true });
+  // 组合键进行中弹出弹层：同样取消。
+  assert.deepEqual(chordStep(key({ ctrlKey: true, key: "\\", code: "Backslash" }), ctx({ dialogOpen: true }), "k"), {
+    command: null,
+    next: null,
+    swallow: true,
+  });
+});
+
+test("a bare modifier keydown keeps waiting for the chord's second key", () => {
+  // 先松 Ctrl 再按 `Ctrl+\` 时，浏览器会先派一个只有 `Control` 的 keydown；它不能作废组合键。
+  for (const modifier of ["Control", "Meta", "Shift", "Alt"]) {
+    assert.deepEqual(chordStep(key({ key: modifier, ctrlKey: true }), ctx(), "k"), {
+      command: null,
+      next: "k",
+      swallow: false,
+    });
+  }
+});
+
 test("Ctrl+Shift+W closes the focused pane, Ctrl+W still reaches the program", () => {
   const close = key({ ctrlKey: true, shiftKey: true, key: "W", code: "KeyW" });
   assert.deepEqual(captureCommand(close, ctx()), { kind: "close-pane" });
@@ -251,4 +384,29 @@ test("Enter opens a staff member only from the staff list, not from blank space 
   assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true })), [{ kind: "staff-open" }]);
   // 左栏里的按钮（折叠箭头之类）上的 Enter 归按钮自己。
   assert.deepEqual(bubbleCommands(key({ key: "Enter" }), ctx({ inStaffList: true, target: "control" })), []);
+});
+
+test("zoom keys and the split-pane keys never take each other's keys", () => {
+  for (const zoomActive of [true, false]) {
+    const zoom = zoomActive ? "zoom" : "ui-zoom";
+    const c = ctx({ zoomActive });
+    // Ctrl+0 is zoom reset, not「focus pane 0」; Ctrl+1…8 focus a pane, never zoom.
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "0", code: "Digit0" }), c), { kind: zoom, action: "reset" });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "=", code: "Equal" }), c), { kind: zoom, action: "in" });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "-", code: "Minus" }), c), { kind: zoom, action: "out" });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "1", code: "Digit1" }), c), { kind: "focus-pane", index: 1 });
+    assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "\\", code: "Backslash" }), c), { kind: "split-pane", direction: "right" });
+  }
+  // With no focused pane the split keys step aside but zoom still works (the interface zooms).
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, key: "0", code: "Digit0" }), ctx({ paneActive: false, zoomActive: false })), {
+    kind: "ui-zoom",
+    action: "reset",
+  });
+  // A zoom key after Ctrl+K ends the chord without being swallowed, and then zooms.
+  const plus = key({ ctrlKey: true, key: "=", code: "Equal" });
+  assert.deepEqual(chordStep(plus, ctx(), "k"), { command: null, next: null, swallow: false });
+  assert.deepEqual(captureCommand(plus, ctx()), { kind: "zoom", action: "in" });
+  // Ctrl+= never starts a chord, Ctrl+K never zooms.
+  assert.equal(chordStep(plus, ctx(), null).next, null);
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "k", code: "KeyK" }), ctx()), null);
 });

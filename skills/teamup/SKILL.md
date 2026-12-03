@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.10.0
+version: 3.11.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -135,7 +135,7 @@ hc label <address> crew.task=<task.md 绝对路径> crew.report=<report.md 绝�
 
 输出字段：`staff`、`instance`、`address`、`project_key`、`cwd`、`sent`、`prompt_bytes`、`session`、`reports_to`、`liaisons`、`doing`。
 
-- **汇报树**记在被派实例的 hc 标签上：`crew.reports_to`（实例名，revive 换地址不换名）、`crew.liaison`、`crew.doing`；协作图按 `crew.reports_to` 连线，没有这个标签的旧实例不连线。规程让成员沿汇报链说话：任务向下、报告向上，平级只经任务写明的对接人，评审意见发给作者、由作者汇报一次。
+- **汇报树**记在被派实例的 hc 标签上：`crew.reports_to`（实例名，revive 换地址不换名；汇报给你时是 `^commander`，按项目现找你当前的终端，你换会话、revive 后也不断）、`crew.liaison`、`crew.doing`；协作图按 `crew.reports_to` 连线（回退出来的也画实线），没有这个标签的旧实例不连线、不维护。规程让成员沿汇报链说话：任务向下、报告向上，平级只经任务写明的对接人，评审意见发给作者、由作者汇报一次。
 - **改汇报对象**：`crew report-to <实例> <目标> [--json]`，改标签并 `hc send` 通知那个实例（`hc send` 失败只警告，按 hint 自己发）。**改「在干什么」**：`crew doing <实例> "<一句话>"`（`""` 摘掉）；成员自己经 MCP `crew_doing` 改，规程要求阶段变化时更新。两条命令在员工会话里都被拒绝。
 
 - **确认员工真的开工了**：crew 把任务作为 agent 的启动参数传入，hc 不知道有首条任务，`sent` 通常是 `null`，而且 hc 会把启动时的 idle 当作「已停下」。所以启动后先 `hc read <address>` 看屏幕，确认 agent 已读到任务、正在干活，再按 §5 结束本轮；不要用 `hc wait` 判断是否开工。

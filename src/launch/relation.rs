@@ -2,9 +2,10 @@
 //! MCP `crew_doing`。都只改 hc 标签，不写 `~/.crew`；标签每次现读，改了马上生效。
 
 use crate::error::{Error, Result};
-use crate::hc::report::{self, Live, Target};
+use crate::hc::report::{self, Commander, Live, Target};
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::{CrewHome, StaffName};
+use crate::staff::profile::{Profile, Role};
 use serde_json::{Value, json};
 
 /// 一次改标签的结果。
@@ -39,19 +40,50 @@ impl Relabeled {
     }
 }
 
+/// 当前进程所在的终端是不是本数据目录里某个 Commander 员工的终端（`crew run` 的前台认领也算）：
+/// 是就给出它的地址和 `crew.project`。查不到、不是 Commander、档案读不了时为 `None`（汇报对象照常按名字存）。
+pub fn caller_commander(home: &CrewHome) -> Option<Commander> {
+    let info = hc::caller_staff_terminal(home)?;
+    commander_terminal(home, &info)
+}
+
+/// `info` 是不是 Commander 员工的终端（看 `crew.staff` 的档案 `role`），是就给出地址和项目。
+fn commander_terminal(home: &CrewHome, info: &TerminalInfo) -> Option<Commander> {
+    let staff = StaffName::parse(info.label("crew.staff")?).ok()?;
+    let profile = Profile::load(&home.staff(&staff).profile_toml()).ok()?;
+    if profile.role != Role::Commander {
+        return None;
+    }
+    Some(Commander {
+        address: info.address.clone(),
+        project: info.label("crew.project")?.to_owned(),
+    })
+}
+
 /// `crew report-to <实例> <目标>`：把实例的 `crew.reports_to` 改成目标，并 `hc send` 通知实例
 /// （它系统提示里写的还是旧的汇报对象，只能靠消息覆盖）。两者都必须在岗。
-pub fn report_to(instance: &str, target: &str) -> Result<Relabeled> {
+pub fn report_to(home: &CrewHome, instance: &str, target: &str) -> Result<Relabeled> {
     let live = hc::live_terminals()?;
     let (who, info) = crew_instance(instance, &live)?;
-    let to = report::find(target, &live, "target")?;
-    if to.address == info.address {
+    let found = report::find(target, &live, "target")?;
+    if found.address == info.address {
         return Err(Error::refused(
             format!("{} cannot report to itself", who.send_to),
             "pass the instance it should report to, usually the Commander or the senior who reviews its work",
         ));
     }
-    let to = Target::of(to);
+    // 目标是这个实例所在项目的 Commander：存符号，读的时候按项目现找（PLAN §4.33）。
+    let project = info.label("crew.project");
+    let to = match hc::get_terminal(&found.address)
+        .ok()
+        .and_then(|t| commander_terminal(home, &t))
+    {
+        Some(c) if project == Some(c.project.as_str()) => Target {
+            label: report::COMMANDER_TARGET.to_owned(),
+            send_to: Target::of(found).send_to,
+        },
+        _ => Target::of(found),
+    };
     hc::set_labels(&info.address, &[(report::REPORTS_TO_LABEL, &to.label)])
         .map_err(|e| e.context(format!("labeling terminal {} failed", info.address)))?;
     let mut warnings: Vec<String> = report::by_address_warning(&to).into_iter().collect();

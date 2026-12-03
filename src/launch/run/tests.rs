@@ -203,6 +203,7 @@ fn sources_render_matches_plan_system_prompt() {
         report_to: None,
         liaisons: Vec::new(),
         doing: None,
+        commander: None,
         name: None,
         dry_run: true,
         resume: None,
