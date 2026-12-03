@@ -32,6 +32,14 @@ function applyTheme(theme: Theme | null): void {
   else document.documentElement.dataset["theme"] = theme;
 }
 
+/**
+ * 首帧之前套上存下的主题（main.tsx 在挂 React 之前调）：等 effect 再套的话，用户选的和系统不同时，
+ * 第一帧按系统配色画，紧接着换色，桌面 app 启动时就是一闪（用户 2026-12-03）。
+ */
+export function applyStoredTheme(): void {
+  applyTheme(storedTheme());
+}
+
 /** 存下选择并生效（`null` = 回到跟随系统）。 */
 function remember(theme: Theme | null, setChosen: (theme: Theme | null) => void): void {
   try {

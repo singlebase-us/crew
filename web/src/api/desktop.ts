@@ -72,6 +72,15 @@ export function setUiLang(lang: string): void {
   invoke("set_ui_lang", { lang }).catch((err: unknown) => console.warn("crew: set_ui_lang failed", err));
 }
 
+/**
+ * 页面当前生效的主题：外壳据此设窗口背景，并记下来，下次启动在页面画出来之前就用对颜色（启动不闪，
+ * 用户 2026-12-03）。失败只记控制台。
+ */
+export function setUiTheme(theme: "dark" | "light"): void {
+  if (current === null) return;
+  invoke("set_ui_theme", { theme }).catch((err: unknown) => console.warn("crew: set_ui_theme failed", err));
+}
+
 /** serve 重启并通过 hello 校验后外壳发的事件（§4.31.1）。 */
 export function onBackendRestarted(handler: () => void): () => void {
   return listen("backend-restarted", handler);

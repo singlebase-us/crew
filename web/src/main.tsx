@@ -11,6 +11,7 @@ import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
 import { termSessions } from "./term/session/TermSessions";
+import { applyStoredTheme } from "./shell/theme";
 import { I18nProvider, applyLang } from "./i18n/I18nProvider";
 import { detect, LANG_COOKIE } from "./i18n/core";
 import { migrateLegacy, readPref } from "./i18n/prefs";
@@ -19,6 +20,9 @@ import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
 
 async function start(): Promise<void> {
+  // 存下的主题在第一个 await 之前套上：外壳在页面 load 完成时才显示窗口（desktop/src/reveal.rs），
+  // 那一刻背景必须已经是对的颜色。
+  applyStoredTheme();
   // 在 app 里：`/api/*` 与终端流都经外壳（PLAN §4.31）；外壳的数据（运行位置、窗口边框）先读好。
   if (inShell()) {
     setOpenLink(openIpcLink);

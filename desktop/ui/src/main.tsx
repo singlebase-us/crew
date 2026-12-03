@@ -9,7 +9,7 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { chooserLang, makeI18n, trayTable } from "./i18n";
-import { getState, setTrayTexts } from "./tauri";
+import { getState, setTrayTexts, themeOf } from "./tauri";
 import "./app.css";
 
 const root = document.getElementById("root");
@@ -21,11 +21,15 @@ if (root === null) throw new Error("index.html is missing #root");
 const boot = getState();
 void boot
   .then(
-    (state) => state.ui_lang,
+    (state) => state,
     () => null,
   )
-  .then((uiLang) => {
-    const i18n = makeI18n(chooserLang(uiLang, navigator.languages));
+  .then((state) => {
+    // 主题跟员工页（外壳记下的 `ui_theme`），在首帧之前定：靠 `prefers-color-scheme` 时，WebView2
+    // 报的值在选择页开着时会变，点「启动」那一下闪成浅色（2026-12-03 录屏）。
+    const theme = themeOf(state?.ui_theme ?? null);
+    if (theme !== null) document.documentElement.dataset["theme"] = theme;
+    const i18n = makeI18n(chooserLang(state?.ui_lang ?? null, navigator.languages));
     document.documentElement.lang = i18n.lang;
     // 托盘跟网页语言（proposal §3.3.1）：每次打开选择页都把整张译文表交给外壳。
     // 失败时托盘保持内置英文，不影响启动，只在控制台记一条。

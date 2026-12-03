@@ -95,6 +95,10 @@ pub struct Config {
     /// it before the page is open again (proposal §3.3.1).
     #[serde(default)]
     pub ui_lang: Option<String>,
+    /// The crew page's last theme (`dark` / `light`, from `set_ui_theme`), so
+    /// the next start opens the window in the page's colour (`reveal`).
+    #[serde(default)]
+    pub ui_theme: Option<String>,
 }
 
 impl Config {

@@ -12,12 +12,13 @@ mod browser;
 mod child;
 mod launch;
 mod page;
+mod reveal;
 mod tray;
 mod wire;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,15 +27,16 @@ use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 use backend::{ApiReply, Backend, Sink};
 use child::Running;
 use launch::{Config, Location, Os, Problem};
+use reveal::UiTheme;
 use tray::{OnClose, Reopen, TrayTexts};
 
 const MAIN: &str = "main";
@@ -239,6 +241,9 @@ struct StateView {
     starting: Option<Location>,
     /// The crew page's last language (`set_ui_lang`), for the chooser page.
     ui_lang: Option<String>,
+    /// The crew page's last theme (`set_ui_theme`): the chooser paints in it
+    /// instead of guessing from `prefers-color-scheme` ([`reveal`]).
+    ui_theme: Option<String>,
 }
 
 fn home() -> String {
@@ -295,6 +300,7 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         error: inner.error.clone().or_else(|| listing.err()),
         starting: inner.starting.as_ref().map(|(_, loc)| loc.clone()),
         ui_lang: inner.config.ui_lang.clone(),
+        ui_theme: inner.config.ui_theme.clone(),
     })
 }
 
@@ -468,6 +474,33 @@ fn set_ui_lang(shell: State<'_, Shell>, lang: String) -> Result<(), Problem> {
         t.show(&lang);
     }
     remember_ui_lang(&shell, &lang);
+    Ok(())
+}
+
+/// The crew page's theme changed (or it started): the crew window's
+/// background follows at once, and `ui_theme` is kept so the next start opens
+/// the window in that colour before the page has painted ([`reveal`]).
+#[tauri::command]
+fn set_ui_theme(app: AppHandle, shell: State<'_, Shell>, theme: String) -> Result<(), Problem> {
+    let Some(parsed) = UiTheme::parse(&theme) else {
+        return Err(Problem::new(
+            format!("set_ui_theme: unknown theme {theme:?}"),
+            "the crew page sends dark or light; reinstall the app if this keeps happening",
+        ));
+    };
+    if let Some(w) = app.get_webview_window(CREW) {
+        let _ = w.set_background_color(Some(reveal::crew_background(parsed)));
+    }
+    let Ok(mut inner) = shell.inner.lock() else {
+        return Ok(());
+    };
+    if inner.config.ui_theme.as_deref() == Some(parsed.tag()) {
+        return Ok(());
+    }
+    inner.config.ui_theme = Some(parsed.tag().to_string());
+    if let Err(p) = save_config(&shell.config_path, &inner.config) {
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+    }
     Ok(())
 }
 
@@ -700,14 +733,20 @@ fn start_blocking(
     Ok(())
 }
 
-/// Opens the crew page (`app.html`, part of the app) in its own window, then
-/// closes the chooser. The page reaches crew serve only through the shell's
+/// Opens the crew page (`app.html`, part of the app) in its own window; the
+/// chooser closes once the crew window is on screen ([`Reveal`]). The page reaches crew serve only through the shell's
 /// commands; links out of it open in the system browser, never in this
 /// window ([`page::navigation`], [`page::new_window`]).
 fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), Problem> {
     if let Some(old) = app.get_webview_window(CREW) {
         let _ = old.destroy();
     }
+    let shown = Arc::new(Reveal {
+        replaces_chooser: true,
+        ..Reveal::default()
+    });
+    let on_load = Arc::clone(&shown);
+    let saved = saved_theme(app);
     let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::App(page::APP_PAGE.into()))
         // Tauri installs its own drag-and-drop handler on every webview by
         // default, to report dropped files as `DragDropEvent`s. That handler
@@ -739,20 +778,84 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         .decorations(false)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
-        // A window the user sent to the tray stays there.
-        .visible(visible);
+        // Hidden until the page has painted, then shown unless the user had
+        // sent the window to the tray ([`reveal`]).
+        .visible(false)
+        .on_page_load(move |window, payload| {
+            if visible && payload.event() == PageLoadEvent::Finished {
+                show_once(&window, &on_load);
+            }
+        });
     if let Some(icon) = app.default_window_icon() {
         builder = builder
             .icon(icon.clone())
             .map_err(|e| Problem::new(format!("invalid window icon: {e}"), "rebuild the shell"))?;
     }
-    builder
+    if let Some(theme) = saved {
+        builder = builder.background_color(reveal::crew_background(theme));
+    }
+    let window = builder
         .build()
         .map_err(|e| Problem::new(format!("cannot open the window: {e}"), REOPEN_HINT))?;
-    if let Some(chooser) = app.get_webview_window(MAIN) {
+    let theme = saved.unwrap_or_else(|| system_theme(&window));
+    let _ = window.set_background_color(Some(reveal::crew_background(theme)));
+    if visible {
+        show_later(window, shown);
+    } else if let Some(chooser) = app.get_webview_window(MAIN) {
         let _ = chooser.destroy();
     }
     Ok(())
+}
+
+/// One hidden window waiting for its page ([`reveal`]).
+#[derive(Default)]
+struct Reveal {
+    shown: AtomicBool,
+    /// The crew window takes the chooser's place: the chooser stays up until
+    /// the crew window is on screen, so a start from the chooser never leaves
+    /// the screen empty in between.
+    replaces_chooser: bool,
+}
+
+/// Shows `window` the first time this is called for it.
+fn show_once(window: &WebviewWindow, reveal: &Reveal) {
+    if reveal.shown.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    if reveal.replaces_chooser
+        && let Some(chooser) = window.app_handle().get_webview_window(MAIN)
+    {
+        let _ = chooser.destroy();
+    }
+}
+
+/// The [`reveal::FALLBACK`]: shows `window` if its page has not done so yet.
+fn show_later(window: WebviewWindow, reveal: Arc<Reveal>) {
+    thread::spawn(move || {
+        thread::sleep(reveal::FALLBACK);
+        if !reveal.shown.load(Ordering::SeqCst) {
+            eprintln!(
+                "crew-desktop: the page did not finish loading in time; showing the window anyway"
+            );
+            show_once(&window, &reveal);
+        }
+    });
+}
+
+fn system_theme(window: &WebviewWindow) -> UiTheme {
+    window
+        .theme()
+        .map(UiTheme::of_system)
+        .unwrap_or(UiTheme::Dark)
+}
+
+/// The crew page's theme as it last reported it (`set_ui_theme`).
+fn saved_theme(app: &AppHandle) -> Option<UiTheme> {
+    let shell = app.state::<Shell>();
+    let inner = shell.inner.lock().ok()?;
+    inner.config.ui_theme.as_deref().and_then(UiTheme::parse)
 }
 
 fn open_in_browser(url: &Url) {
@@ -817,14 +920,42 @@ fn show_chooser(app: &AppHandle, choose: bool) {
                 if choose {
                     conf.url = WebviewUrl::App("index.html?choose=1".into());
                 }
-                WebviewWindowBuilder::from_config(app, &conf)
+                // Hidden until its page has painted, like the crew window ([`reveal`]).
+                conf.visible = false;
+                // The chooser has no theme setting of its own: it takes the crew
+                // page's (`set_ui_theme`) when there is one. An explicit window
+                // theme also fixes what the page sees as `prefers-color-scheme`;
+                // left to WebView2's own guess it changed while the chooser was
+                // open (dark, a light frame on Start, dark again; 2026-12-03).
+                let saved = saved_theme(app);
+                if let Some(theme) = saved {
+                    conf.theme = Some(theme.window_theme());
+                    conf.background_color = Some(reveal::chooser_background(theme));
+                }
+                let shown = Arc::new(Reveal::default());
+                let on_load = Arc::clone(&shown);
+                let built = WebviewWindowBuilder::from_config(app, &conf)
+                    .map(|b| {
+                        b.on_page_load(move |window, payload| {
+                            if payload.event() == PageLoadEvent::Finished {
+                                show_once(&window, &on_load);
+                            }
+                        })
+                    })
                     .and_then(|b| b.build())
                     .inspect_err(|e| {
                         eprintln!(
                             "crew-desktop: cannot open the chooser window: {e}\nhint: {REOPEN_HINT}"
                         )
                     })
-                    .ok()
+                    .ok();
+                if let Some(w) = &built {
+                    let theme = saved.unwrap_or_else(|| system_theme(w));
+                    let _ = w.set_background_color(Some(reveal::chooser_background(theme)));
+                    show_later(w.clone(), shown);
+                }
+                // Shown by its own page load, not here.
+                None
             }),
     };
     if let Some(w) = window {
@@ -1183,7 +1314,8 @@ fn main() {
             term_close,
             get_desktop,
             switch_location,
-            set_ui_lang
+            set_ui_lang,
+            set_ui_theme
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -1348,6 +1480,7 @@ mod tests {
                 "allow-api",
                 "allow-get-desktop",
                 "allow-set-ui-lang",
+                "allow-set-ui-theme",
                 "allow-switch-location",
                 "allow-term-ack",
                 "allow-term-close",
@@ -1396,8 +1529,8 @@ mod tests {
             "the crew window must drop the system frame: the page draws the title bar and its buttons (PLAN §4.12「窗口控制」)"
         );
         assert!(
-            builder.contains(".visible(visible)"),
-            "the crew window must honour the visibility it is opened with"
+            builder.contains(".visible(false)") && builder.contains("PageLoadEvent::Finished"),
+            "the crew window must stay hidden until its page has loaded (reveal), or every start flashes white and black"
         );
     }
 }

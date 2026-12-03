@@ -19,6 +19,7 @@ fn main() {
             "get_desktop",
             "switch_location",
             "set_ui_lang",
+            "set_ui_theme",
         ]));
     if let Err(e) = tauri_build::try_build(attrs) {
         eprintln!("crew-desktop build: {e:#}");
