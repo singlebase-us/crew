@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkModifierLabel, openableUrl, opensLink, type ClickMods } from "./links.ts";
+import { linkModifierLabel, linkToOpen, openableUrl, opensLink, type ClickMods } from "./links.ts";
 
 test("openableUrl keeps only absolute http and https links", () => {
   assert.equal(openableUrl("https://example.com/a?b=1#c"), "https://example.com/a?b=1#c");
@@ -46,4 +46,20 @@ test("opensLink follows VS Code: Ctrl+click, Cmd+click on macOS, a plain click s
   assert.equal(opensLink(click(), true), false);
   assert.equal(linkModifierLabel(false), "Ctrl");
   assert.equal(linkModifierLabel(true), "Cmd");
+});
+
+test("linkToOpen opens only a modifier click on an http(s) link", () => {
+  const ctrl = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+  const plain = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  // 纯文本里认出来的地址和 OSC 8 链接一样：Ctrl+单击打开，普通单击不开（留给选文字）。
+  assert.equal(linkToOpen(ctrl, "https://example.com/a?b=1", false), "https://example.com/a?b=1");
+  assert.equal(linkToOpen(plain, "https://example.com/", false), null);
+  // WSL 里的 localhost 地址照样交给（Windows 的）浏览器。
+  assert.equal(linkToOpen(ctrl, "http://localhost:5173/app.html", false), "http://localhost:5173/app.html");
+  // 只开 http / https。
+  assert.equal(linkToOpen(ctrl, "file:///etc/passwd", false), null);
+  assert.equal(linkToOpen(ctrl, "javascript:alert(1)", false), null);
+  // macOS 是 Cmd。
+  assert.equal(linkToOpen({ ...plain, metaKey: true }, "https://example.com/", true), "https://example.com/");
+  assert.equal(linkToOpen(ctrl, "https://example.com/", true), null);
 });
