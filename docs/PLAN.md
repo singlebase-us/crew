@@ -430,7 +430,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 4.6 S1 demo：`crew serve`
 
-**命令**：`crew serve --stdio`（桌面 app，§4.31.2）；`crew serve [--port N] [--no-open] [--exit-on-stdin-close]`（HTTP，只给测试和调试）
+**命令**：`crew serve --stdio`（桌面 app，§4.31.2）；`crew serve [--port N] [--no-open] [--exit-on-stdin-close]`（HTTP，只给测试和调试）。隐藏，供 app 内部使用：不出现在 `crew --help` 的命令列表里（2026-12-03 用户「从 help 里面删 serve」），`crew serve --help` 照常可看；验收 `tests/cli_serve.rs::serve_is_hidden_from_the_top_level_help`。
 
 - serve 不提供网页（DESIGN 第 25 条，2026-12-03）：桌面 app 用 `--stdio`；下面说的是 HTTP 模式，接口与 `--stdio` 共用同一套路由（`App::dispatch`）。
 - 默认端口 7878，`--port 0` 由系统分配；只绑 `127.0.0.1`。端口被占用时 exit 1，提示换 `--port` 或用 `--port 0`。

@@ -159,6 +159,8 @@ enum Command {
     /// Assign a task file to a staff member in a new hc terminal
     Dispatch(dispatch::DispatchArgs),
     /// Serve the crew API for the desktop app (--stdio), or on 127.0.0.1 for tests and debugging (prints the address and its token)
+    // Hidden from `crew --help` (user 2026-12-03): the crew app starts it; `crew serve --help` still works.
+    #[command(hide = true)]
     Serve {
         /// Port to listen on; 0 lets the system pick one
         #[arg(long, default_value_t = 7878)]
