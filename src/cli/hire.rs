@@ -2,6 +2,7 @@ use clap::ValueEnum;
 use crew::infra::home::{CrewHome, StaffName};
 use crew::staff::hire::{HireSpec, Hired};
 use crew::staff::profile::{Agent, Effort, Scope};
+use crew::staff::template::{self, ProfileTemplate};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -57,7 +58,23 @@ impl From<ScopeArg> for Scope {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum TemplateArg {
+    Default,
+    Commander,
+}
+
+impl From<TemplateArg> for ProfileTemplate {
+    fn from(value: TemplateArg) -> Self {
+        match value {
+            TemplateArg::Default => ProfileTemplate::Default,
+            TemplateArg::Commander => ProfileTemplate::Commander,
+        }
+    }
+}
+
 pub(super) struct Args {
+    pub template: Option<TemplateArg>,
     pub name: Option<String>,
     pub agent: Option<AgentArg>,
     pub title: Option<String>,
@@ -88,9 +105,10 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                 || !args.skills.is_empty()
                 || !args.mcp.is_empty()
                 || !args.args.is_empty()
+                || args.template.is_some()
             {
                 return Err(crew::Error::usage(
-                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--effort/--reviews-to/--skill/--mcp/--arg",
+                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--effort/--reviews-to/--skill/--mcp/--arg/--template",
                     "with --from DIR, pass only DIR (and an optional <name> to check the name)",
                 ));
             }
@@ -124,6 +142,9 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     skills: args.skills,
                     mcp: args.mcp,
                     args: args.args,
+                    template: args.template.map(ProfileTemplate::from).unwrap_or_default(),
+                    // 命令行没有 app 的界面语言可用：按系统语言（PLAN §4.32）。
+                    lang: template::os_lang(),
                 },
             )?
         }

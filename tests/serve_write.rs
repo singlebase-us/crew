@@ -851,6 +851,69 @@ fn hire_creates_staff_listed_by_cli() {
     sb.run(&["lint"]).assert_code(0);
 }
 
+/// PLAN §4.32：网页招聘带 `ui_lang`（页面当前界面语言）决定模板语言，`template` 选 Commander 模板；
+/// 不认识的 `ui_lang` 是 400 带 hint，什么都不写。
+#[test]
+fn hire_takes_the_template_and_the_page_language() {
+    let sb = sandbox();
+    let serve = Serve::start(&sb);
+    let hired = ok(
+        serve.write(
+            "POST",
+            "/api/staff",
+            &json!({ "name": "boss", "agent": "pi", "title": "主管", "template": "commander", "ui_lang": "zh-CN" }),
+            None,
+        ),
+        201,
+    );
+    assert_eq!(hired["role"], "commander");
+    assert_eq!(hired["template"], "commander");
+    let md = read(&sb, "staff/boss/PROFILE.md").unwrap();
+    assert!(md.contains("一句话职责：用户的唯一入口"), "{md}");
+    assert!(
+        read(&sb, "staff/boss/profile.toml")
+            .unwrap()
+            .contains("role = \"commander\"")
+    );
+
+    let en = ok(
+        serve.write(
+            "POST",
+            "/api/staff",
+            &json!({ "name": "helper", "agent": "pi", "title": "Helper", "ui_lang": "en" }),
+            None,
+        ),
+        201,
+    );
+    assert_eq!(en["template"], "default");
+    assert!(
+        read(&sb, "staff/helper/PROFILE.md")
+            .unwrap()
+            .contains("One-line role:")
+    );
+
+    let res = serve.write(
+        "POST",
+        "/api/staff",
+        &json!({ "name": "nope", "agent": "pi", "title": "x", "ui_lang": "fr" }),
+        None,
+    );
+    res.assert_rejected(400);
+    assert!(
+        res.json()["hint"].as_str().unwrap().contains("zh-CN or en"),
+        "{}",
+        res.body
+    );
+    let res = serve.write(
+        "POST",
+        "/api/staff",
+        &json!({ "name": "nope", "agent": "pi", "title": "x", "template": "boss" }),
+        None,
+    );
+    res.assert_rejected(400);
+    assert!(read(&sb, "staff/nope/profile.toml").is_none());
+}
+
 #[test]
 fn hire_with_effort_listed_by_cli() {
     let sb = sandbox();

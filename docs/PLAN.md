@@ -329,7 +329,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 **模板与系统提示**
 
-- `prompts/profile.md` 只剩 `{name}` 一个占位符，模板里不再出现头衔与 agent；`staff::hire::render_profile_md` 只替换 `{name}`。招聘出来的档案因此不会再抄配置。
+- 档案模板（2026-12-03 起是 `prompts/template/<cn|en>/profile/*.md`，§4.32）只剩 `{name}` 一个占位符，模板里不再出现头衔与 agent；`staff::template::ProfileTemplate::render` 只替换 `{name}`。招聘出来的档案因此不会再抄配置。
 - 系统提示新增「关于你（来自 profile.toml，自动生成）」段（`launch::prompt` 的 `facts_section`，上限 `FACTS_MAX_CHARS = 800`），位置在「本次会话」之后、「你的档案」之前；内容按 `profile.toml` 现算：头衔、agent（带模型与推理强度）、评审线（`role = "commander"` 不写）、上岗时自动加载的 skills、额外 MCP 服务器（注明在 `config.toml` 或 `mcp.toml` 里配置）。首行写明这一段是生成的、改配置而不是改档案。`Input::profile` 为 `None` 时不渲染该段（工具与测试用）。
 - 因此 `crew run` / `crew dispatch` 的系统提示比原来多一段；Commander 预渲染的提示文件因为 `profile.toml` 参与渲染而变化（`Fingerprint::of` 记 size / mtime，判据没变），改任一源文件或换 crew 二进制后过期，`crew lint` / `crew brief` 按既有判据提示，`crew prompt --write` 只是手动重建的手段。
 
@@ -349,7 +349,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 - 网页保存 `PROFILE.md`：`PUT /api/staff/<name>/docs/profile` 的响应加 `"warnings": [{"line", "message"}]`（保存照旧落盘，只提示）。前端 `widgets/driftNotice.ts::driftLines` 把行号压成一段（最多 5 个），有提示时用它顶掉「已保存」toast。
 - 旧数据不自动改写：报告里按员工列出建议删掉的行。
 
-验收：`staff::profile_md::tests::*`（含上面误报边界与模型比较）、`staff::hire::tests::the_template_has_no_structured_fields`、`launch::prompt::tests::the_facts_section_is_generated_from_profile_toml` 与 `the_facts_section_skips_what_profile_toml_does_not_set`、`tests/cli_lint.rs::hints_profile_md_that_repeats_profile_toml`、`tests/cli_lint.rs::hints_leave_profile_md_prose_alone`、`tests/serve_write.rs::profile_md_put_reports_lines_that_repeat_profile_toml`、`tests/serve_write.rs::profile_md_put_without_repeats_has_no_warnings`、`web/src/widgets/driftNotice.test.ts`。
+验收：`staff::profile_md::tests::*`（含上面误报边界与模型比较）、`staff::template::tests::templates_use_only_the_name_placeholder`、`launch::prompt::tests::the_facts_section_is_generated_from_profile_toml` 与 `the_facts_section_skips_what_profile_toml_does_not_set`、`tests/cli_lint.rs::hints_profile_md_that_repeats_profile_toml`、`tests/cli_lint.rs::hints_leave_profile_md_prose_alone`、`tests/serve_write.rs::profile_md_put_reports_lines_that_repeat_profile_toml`、`tests/serve_write.rs::profile_md_put_without_repeats_has_no_warnings`、`web/src/widgets/driftNotice.test.ts`。
 
 ### 4.0 总览
 
@@ -398,7 +398,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 ### 4.2 P2 `crew hire`、`crew handoff`、`crew agents`
 
-- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--effort low|medium|high|xhigh|max] [--reviews-to X] [--skill S]... [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/profile.md`）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
+- **`crew hire <name> --agent <pi|claude|codex> --title T [--scope global|project] [--project P]... [--model M] [--effort low|medium|high|xhigh|max] [--reviews-to X] [--skill S]... [--template default|commander] [--json]`**：生成 `profile.toml`（字段顺序和 DESIGN 示例一致）、`PROFILE.md`（来自 `prompts/template/<cn|en>/profile/<default|commander>.md`，`--template` 选种类、语言按系统，§4.32）、空的 `memory.toml`。员工已存在就拒绝；写入前先校验并扫描凭据，命中时什么都不写；`--project` 写成绝对路径；`--scope project` 必须带 `--project`。`--from <dir>` 从已有目录导入（校验并扫描后复制）。`--title` 必填（DESIGN 第 24 条）：没给或只有空白时 exit 1 带 hint（校验失败，不是用法错误），`--from` 导入的 profile 没有 title 同样拒绝（`staff::hire::require_title`）；`Profile` 的读取不变，旧档案没有 title 仍能读出来，由 `crew lint` 报 `title is empty`。
 - **`crew handoff`**：已删除（§4.22）。
 - **`crew agents [--json]`**：打印 `agent` 模块的静态能力表（系统提示、固定 skill、运行中修改、记忆工具、备注），并检查各 agent 二进制是否找得到及其 `--version`（`src/agent/binary.rs`）。只读，不启动会话。`--json` 每项含 `name`、`system_prompt`、`fixed_skills`、`runtime_changes`、`memory_tool`、`found`。人读表固定八列（多出 `path`、`version`），缺值留空列，后面的列不会前移；验收 `tests/cli_agents.rs::lists_three_agents` 断言各字段从同一列开始。
 - 验收：`tests/cli_hire.rs`（title 必填：`missing_title_exits_1_with_hint`、`from_dir_without_title_exits_1_with_hint`）、`tests/cli_agents.rs`；`tests/cli_lint.rs` 的 `reports_empty_title`。
@@ -494,7 +494,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | GET | `/api/meta` | — | 200 `{project:{root,key}, actor:"human", limits:{memory_entry_chars, memory_title_chars, memory_untitled_chars, memory_inject_chars, memory_entries, profile_md_chars}, agents:["pi","claude","codex"], api, build:{version, commit}}`（`api` / `build` 见 §4.31.3） | 限额以库常量为准 |
 | GET | `/api/staff/<n>` | — | 200 + `ETag`（profile.toml 版本） | 与 `crew staff <n> --json` 完全一致 |
 | PUT | `/api/staff/<n>` | `{title, agent, model, effort, scope, projects, reviews_to, skills, mcp, args}`（全部必填，`model` / `effort` / `reviews_to` 可为 `null`） | 200 新的 `crew staff <n> --json` 结构 + `ETag` | `name` 不可改；`agent` 可改（§4.25）。需 `If-Match` |
-| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, effort?, reviews_to?, skills?, mcp?, args?}` | 201，与 `crew hire --json` 相同 | 招聘 |
+| POST | `/api/staff` | `{name, agent, title, scope, projects, model?, effort?, reviews_to?, skills?, mcp?, args?, template?, ui_lang?}` | 201，与 `crew hire --json` 相同（含 `role`、`template`） | 招聘；`template` 与 `ui_lang` 见 §4.32 |
 | DELETE | `/api/staff/<n>` | `{confirm: "<n>"}` | 200，与 `crew delete <n> --confirm <n> --json` 相同 | 删除员工（§4.24）；`confirm` 必须等于员工名，否则 400 |
 | GET | `/api/staff/<n>/docs/profile` | — | 200 `{text, html, exists, version}` + `ETag` | PROFILE.md 原文与渲染结果 |
 | PUT | `/api/staff/<n>/docs/profile` | `{text}` | 200 `{version, chars}` + `ETag` | 需 `If-Match`；上限 `PROFILE_MAX_CHARS` |
@@ -1642,13 +1642,30 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 #### 4.31.3 版本
 
-- `crew::serve::API_LEVEL`（起始 2；只加字段不升，删改字段、改语义、改协议才升）出现在 hello 和 `GET /api/meta` 的 `api`；`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
+- `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
 - 外壳编进 `EXPECTED_API`，hello 的 `api` 必须严格相等，否则不开 `crew` 窗口，选择页报错：两边的 `api` 与 commit、可以照做的升级命令（WSL：在发行版里重新安装 crew，例如 `make install-linux`；本机：重新运行安装包），用户点「启动」即重新探测。
 - 检查：`arch_tests::desktop_expects_the_served_api_level`（读 `desktop/src/backend.rs` 断言两数相等）。改接口时是否升号靠评审：路由表改动必须同时说明「只加字段」还是升号。
 
 #### 4.31.4 验收
 
 `tests/serve_stdio.rs::hello_carries_the_api_level_and_build`、`tests/serve_stdio.rs::a_request_round_trips_like_http`、`tests/serve_stdio.rs::a_terminal_stream_forwards_data_and_credit`、`tests/serve_stdio.rs::a_finished_terminal_closes_with_4000_and_a_bad_open_is_an_error`、`tests/serve_stdio.rs::stdin_eof_stops_the_server`、`tests/serve_stdio.rs::nothing_but_frames_follow_the_magic_line`、`tests/cli_serve.rs::stdio_conflicts_with_port`、`tests/serve_write.rs::meta_reports_api_level_and_build`、`serve::stdio::frame::tests::frame_bytes_match_the_desktop_wire`；`desktop/src` 的帧编解码与分发单测；`arch_tests::main_crate_embeds_no_web_assets`。
+
+### 4.32 TPL：员工档案模板按语言选、Commander 模板
+
+依据：DESIGN 第 31 条（用户 2026-12-03，三次变更后定稿：不判断首次安装；招聘不带语言参数；网页招聘的模板语言跟 app 界面语言）。
+
+- **目录**：`prompts/template/{cn,en}/profile/{default,commander}.md`（原 `prompts/profile.md` 挪成 `cn/profile/default.md`）。四份都只许 `{name}`，开头 `# {name}`，不写 `profile.toml` 的字段（DESIGN 第 30 条）。`staff::template::ProfileTemplate::text` 用 `include_str!` 取。
+- **模板种类**：`crew hire --template default|commander`（clap 值，不认识的是用法错误 exit 2；`--from` 不能同时用）；网页 `POST /api/staff` 的 `template`（`"default"` / `"commander"`，省略为 default，不认识的 400）。`commander` 写 `role = "commander"`。名字、agent、title、scope 照旧必填：侧栏空状态的「新建 Commander」按钮由页面填 `name = "commander"`、`agent = "pi"`、`scope = "global"`、title 用界面语言，不写模型。
+- **模板语言**（`staff::template`，纯函数）：
+  - 网页招聘：请求的 `ui_lang`（页面当前界面语言，界面上不出现语言选项）→ `lang_from_ui`：`zh` 开头为 cn、`en` 开头为 en，别的 400（hint 写可用的值）；省略时同命令行。
+  - 命令行 / 省略 `ui_lang`：`os_lang` → `detect_lang`：原生 Windows 看 `GetUserDefaultUILanguage`（主语言 0x04 为 cn）；其余按 `LC_ALL` > `LC_MESSAGES` > `LANG` 里第一个非空的值，`C` / `POSIX`（含 `C.UTF-8`）判断不出；判断不出用 en。
+  - **WSL 的 `C.UTF-8`**：不去问 Windows 的语言（要起 Windows 进程，为一次招聘不值）；从 app 招聘时模板语言本来就跟界面语言走，只有命令行在这种环境里会拿到英文模板，由负责招聘的 agent 按用户语言改写 PROFILE.md（teamup 招聘一节写了这句）。
+- **回复**：`crew hire --json` 与网页招聘的回复多 `role`（`staff` / `commander`）和 `template`（`default` / `commander`，`--from` 导入时为 `null`）。
+- **接口版本**：请求体拒收未知字段，新页面带 `template` / `ui_lang` 打旧 serve 会 400，所以 `API_LEVEL` 升到 3（§4.31.3 的规则改为「请求里新增字段要升」）。
+- **成员规程改英文**：`prompts/protocol.md` 的语义不变、仍在 1536 字节内；四个小节标题是 `Done and scope`、`Reporting`、`Memory`、`Stop and report`。报告首部的键仍是 `结论` / `未验证项`（`crew accept` 用 `report::CONCLUSION_KEY` / `UNVERIFIED_KEY` 解析，规程里原样写出并注明 keys verbatim）。系统提示里 crew 自己生成的段标题（`成员规程`、`你的档案` 等）这次不动。
+- **不做**：不判断「首次安装」、不自动建员工、不写标记文件。
+
+验收：`staff::template::tests::locale_values_map_to_template_languages`、`staff::template::tests::os_language_follows_posix_precedence_and_falls_back_to_english`、`staff::template::tests::windows_uses_the_ui_language`、`staff::template::tests::ui_language_tags_pick_the_template_and_others_are_refused`、`staff::template::tests::templates_use_only_the_name_placeholder`、`staff::hire::tests::commander_template_writes_the_role_and_its_profile`、`tests/cli_hire.rs::commander_template_follows_the_system_language`、`tests/cli_hire.rs::unknown_template_is_a_usage_error`、`tests/cli_hire.rs::json_shape`、`tests/serve_write.rs::hire_takes_the_template_and_the_page_language`、`launch::prompt::tests::section_order_fixed`。
 
 ## 5. 测试策略
 

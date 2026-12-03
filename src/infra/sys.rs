@@ -22,12 +22,19 @@ mod imp {
         fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
         fn GetStdHandle(which: u32) -> *mut c_void;
+        fn GetUserDefaultUILanguage() -> u16;
         fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
     }
 
     const STD_OUTPUT_HANDLE: u32 = -11_i32 as u32;
     const STD_ERROR_HANDLE: u32 = -12_i32 as u32;
     const INVALID_HANDLE_VALUE: isize = -1;
+
+    /// 当前用户的 UI 语言（LANGID）。
+    pub fn ui_language() -> u16 {
+        // SAFETY: 没有参数，总会返回一个 LANGID。
+        unsafe { GetUserDefaultUILanguage() }
+    }
 
     /// 见 [`super::take_stdout`]。std 每次写 stdout、以及子进程继承标准句柄时都现取 `GetStdHandle`，
     /// 所以换掉进程的标准输出句柄之后，它们都落到 stderr。
@@ -116,6 +123,10 @@ pub use imp::{ignore_ctrl_c, process_alive, random_bytes};
 /// 外壳就再也对不上帧。只应在进程起来、还没起任何线程或子进程时调用一次。
 #[cfg(windows)]
 pub use imp::take_stdout;
+
+/// 当前用户的 Windows UI 语言（LANGID）：招聘时选 PROFILE.md 模板的语言（PLAN §4.32）。
+#[cfg(windows)]
+pub use imp::ui_language;
 
 /// 同 Windows 版：`dup(1)` 留给调用方，再 `dup2(2, 1)`。
 #[cfg(unix)]

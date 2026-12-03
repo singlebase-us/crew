@@ -12,6 +12,7 @@ use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{Actor, Log};
 use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::HireSpec;
+use crate::staff::template;
 use crate::{infra::version, staff, view, view::markdown};
 use serde_json::json;
 
@@ -180,6 +181,11 @@ impl App {
             skills: body.skills,
             mcp: body.mcp,
             args: body.args,
+            template: body.template,
+            lang: match &body.ui_lang {
+                Some(tag) => template::lang_from_ui(tag)?,
+                None => template::os_lang(),
+            },
         };
         let _name = spec.name.clone();
         let hired = manage::hire_checked(&self.home, spec)?;
