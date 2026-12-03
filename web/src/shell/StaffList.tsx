@@ -33,6 +33,9 @@ export interface StaffListProps {
   onEdit: (name: string) => void;
   /** 右键「删除…」：弹删除确认弹层（`DeleteDialog`，员工页的「删除…」用同一个）。 */
   onDelete: (name: string) => void;
+  /** 一个员工都没有时的「新建 Commander」（用户 2026-12-03）。 */
+  onCreateCommander: () => void;
+  creatingCommander: boolean;
   /** 记下的顺序（整列表，含被搜索过滤掉的名字）。 */
   order: string[];
   onMove: (moving: string, target: string, after: boolean) => void;
@@ -53,6 +56,8 @@ export function StaffList({
   onSelect,
   onEdit,
   onDelete,
+  onCreateCommander,
+  creatingCommander,
   order,
   onMove,
   onMenu,
@@ -163,7 +168,18 @@ export function StaffList({
       </div>
       <div id="staff" hidden={!open}>
         {staff !== null && staff.length === 0 ? (
-          <div className="note">{t("This project has no staff available. Click \"＋ Hire\" in the top right to create one.")}</div>
+          <div className="note staff-empty">
+            <p>{t("No staff yet. Create a Commander?")}</p>
+            <button
+              type="button"
+              className="btn"
+              id="create-commander"
+              disabled={creatingCommander}
+              onClick={onCreateCommander}
+            >
+              {creatingCommander ? t("Creating…") : t("Create Commander")}
+            </button>
+          </div>
         ) : null}
         {rows}
       </div>

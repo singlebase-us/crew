@@ -84,9 +84,17 @@ export function profileEditBody(values: StaffFormValues): ProfileEdit {
 }
 
 /** `POST /api/staff` 的 body。推理强度是默认时不传这个键。 */
-export function hireBody(values: StaffFormValues): HireRequest {
+/** `uiLang`：当前界面语言，serve 按它选档案模板的语言（用户 2026-12-03：模板语言跟 app 语言，界面不放选项）。 */
+export function hireBody(values: StaffFormValues, uiLang: string): HireRequest {
   const { effort, ...rest } = profileEditBody(values);
-  const body: HireRequest = { name: values.name.trim(), ...rest };
+  const body: HireRequest = { name: values.name.trim(), ...rest, ui_lang: uiLang };
   if (effort !== null) body.effort = effort;
   return body;
+}
+
+/** 侧栏空状态的「新建 Commander」：固定名字、pi、全局，用 commander 模板；头衔是界面语言的「主管」。 */
+export const COMMANDER_NAME = "commander";
+
+export function commanderHireBody(title: string, uiLang: string): HireRequest {
+  return { name: COMMANDER_NAME, agent: "pi", title, scope: "global", template: "commander", ui_lang: uiLang };
 }

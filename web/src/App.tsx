@@ -5,6 +5,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/endpoints";
+import { commanderHireBody } from "./widgets/staffFormValues";
 import { type Deferred, explain } from "./api/client";
 import type {
   Instances,
@@ -47,6 +48,7 @@ import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
+import { setUiTheme } from "./api/desktop";
 import { useTheme } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
@@ -142,6 +144,8 @@ export function App() {
   const lang = useLang();
   const [route, go] = useRoute();
   const [theme, chooseTheme] = useTheme();
+  // 外壳的窗口背景跟着页面主题走（启动不闪，desktop/src/reveal.rs）。
+  useEffect(() => setUiTheme(theme), [theme]);
   const [search, setSearch] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);
@@ -323,8 +327,8 @@ export function App() {
    * 一处（`closeTab`）：员工页每个员工一个、常驻，切来切去都不丢未保存的修改。
    * `at`（叶子 id）只在拖拽时给：拆那一格、用它所在的标签页（WK5）。
    */
-  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string, preview = true) => {
-    workspace.open(at === undefined ? { content, where, preview } : { content, where, at, preview });
+  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string, preview = true, move = false) => {
+    workspace.open(at === undefined ? { content, where, preview, move } : { content, where, at, preview, move });
   };
 
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
@@ -380,6 +384,25 @@ export function App() {
     workspace.open({ content: { kind: "staff", name }, where: "tab", preview: true });
   };
 
+  // 侧栏空状态的「新建 Commander」（用户 2026-12-03）：commander 模板、界面语言的头衔，成功后打开它。
+  const [creatingCommander, setCreatingCommander] = useState(false);
+  const createCommander = async () => {
+    if (creatingCommander) return;
+    setCreatingCommander(true);
+    try {
+      const { data } = await api.staff.hire(commanderHireBody(t("Commander"), lang));
+      notify({ text: t("Hired {name}", { name: data.name }) });
+      staff.reload();
+      lint.reload();
+      select(data.name);
+    } catch (err) {
+      const problem = explain(err, t, lang);
+      notify({ text: problem.hint === "" ? problem.message : `${problem.message} — ${problem.hint}`, error: true });
+    } finally {
+      setCreatingCommander(false);
+    }
+  };
+
   // 右键「编辑档案」：打开（或切到）这个员工的标签页，并让那一页切到档案标签（每一页自己持有小标签）。
   const tabRequestSeq = useRef(0);
   const [tabRequest, setTabRequest] = useState<TabRequest | null>(null);
@@ -390,14 +413,17 @@ export function App() {
   };
 
   // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
-  const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true) => {
+  const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true, move = false) => {
     if (address === "") return;
     // 点了终端行：`j` / `k` 的高亮让给「跟随焦点的那一行」。
     setCursor(null);
     // 网页 shell 一律常驻（规则④）：从「Shell」组点开也不进预览位，否则下一次单击会把它顶掉。
     const shell = shells.has(address);
-    openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell);
+    openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell, move);
   };
+
+  // 右键「向右 / 向下分屏打开」：这个终端已经开着时搬到那一侧，而不是像单击那样跳过去（`OpenIntent.move`）。
+  const splitTerminal = (address: string, where: "right" | "down") => openTerminal(address, where, true, true);
 
   const openFlow = () => {
     if (current?.kind === "flow") return;
@@ -451,9 +477,16 @@ export function App() {
    * 关掉一个面板（§4.26 交互模型 v2 C1、C2）：右上是 × 的查看格只断开（终端照常运行），电源图标的 shell
    * 格一起结束——面板立刻移除，`kill` 在后台跑。都不确认。shell 自己退出时格子已经被移除，走不到这里。
    */
+  /**
+   * 用户刚关了标签页或格子（用户 2026-12-03：关掉之后焦点应落到相邻的标签）：模型已经激活了相邻的那一页
+   * （`closeSheet` 的 `neighborAfterClose`），这里让下一次渲染之后的键盘焦点也进它的内容（终端就进 xterm）。
+   * 被点的 × 随标签一起没了，不搬的话焦点掉到 `body`，键盘输入哪儿都不去。终端自己退出这类非用户操作不设它。
+   */
+  const focusAfterClose = useRef(false);
   const closePane = (leafId: string) => {
     const leaf = ws.sheets.flatMap((sheet) => leaves(sheet.root)).find((entry) => entry.id === leafId);
     const content = leaf?.content;
+    focusAfterClose.current = true;
     workspace.close(leafId);
     if (content === undefined || content.kind !== "term" || !shells.has(content.address)) return;
     void endTerminal(content.address, [content.address]);
@@ -485,6 +518,7 @@ export function App() {
         const still = now.ws.sheets.find((entry) => entry.id === sheetId);
         if (still === undefined) continue;
         const ending = shellsEndedWith(still, now.shells, now.pending);
+        focusAfterClose.current = true;
         workspace.closeSheet(sheetId);
         for (const address of ending) void endTerminal(address, [address]);
       }
@@ -737,6 +771,13 @@ export function App() {
       document.querySelector<HTMLElement>(focusedSelector)?.focus();
     }
   }, [currentKey, focusContent, focusedSelector]);
+  // 用户关了标签页 / 格子：焦点进新的当前内容（见 `focusAfterClose`）。放在上一个 effect 之后：
+  // 换内容时它可能按「按下那一刻在左栏」把焦点还给左栏行，关闭动作的落点以这里为准。
+  useEffect(() => {
+    if (!focusAfterClose.current) return;
+    focusAfterClose.current = false;
+    focusContent();
+  }, [ws, focusContent]);
   // 点进主区域（员工页的编辑器、终端格、面板标题栏）：`j` / `k` 的高亮让给「跟随焦点的那一行」，
   // 否则 `.row.cursor` 的 inset 小圈（app.css 的 `--accent`）会留在员工行上，看着像第二个焦点。
   // 焦点不用这里搬：行上的点击由 `onTerminal` / `onOpenProfile` 管，其余位置浏览器自己给焦点。
@@ -949,7 +990,7 @@ export function App() {
                 // 补一次焦点。键盘（Enter）不搬——焦点留在行上，Tab 还能走（复审 2-2）。
                 if (inputIntentNow().pointer) requestAnimationFrame(focusContent);
               }}
-              onSplit={(address, where) => openTerminal(address, where)}
+              onSplit={splitTerminal}
               onOpenTab={(address) => openTerminal(address, "tab", false)}
               openKeys={openKeys}
               onOpenProfile={(name) => {
@@ -959,6 +1000,8 @@ export function App() {
               }}
               onEdit={editStaff}
               onDelete={setDeleteTarget}
+              onCreateCommander={() => void createCommander()}
+              creatingCommander={creatingCommander}
               order={staffOrder}
               onMove={moveStaffOrder}
               onEnded={endedTerminal}

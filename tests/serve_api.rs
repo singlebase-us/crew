@@ -82,22 +82,20 @@ fn missing_token_returns_401() {
         .request("GET", "/api/staff", &[("Host", &host)])
         .assert_rejected(401);
     serve
-        .request("GET", "/", &[("Host", &host)])
-        .assert_rejected(401);
-    serve
         .request(
             "GET",
             "/api/staff",
             &[("Host", &host), ("X-Crew-Token", "0123")],
         )
         .assert_rejected(401);
-    let wrong_port_cookie = format!("crew_token_{}={}", serve.port + 1, serve.token);
+    // cookie 与地址里的 `?token=` 都不再算数，只认 `X-Crew-Token` 头（PLAN §4.31）。
+    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
     serve
-        .request(
-            "GET",
-            "/api/staff",
-            &[("Host", &host), ("Cookie", &wrong_port_cookie)],
-        )
+        .request("GET", "/api/staff", &[("Host", &host), ("Cookie", &cookie)])
+        .assert_rejected(401);
+    let query = format!("/api/staff?token={}", serve.token);
+    serve
+        .request("GET", &query, &[("Host", &host)])
         .assert_rejected(401);
 }
 
@@ -129,8 +127,9 @@ fn bad_host_rejected() {
     assert_eq!(res.status, 200, "{}", res.body);
 }
 
+/// serve 不再提供页面（PLAN §4.31）：带 Origin 的请求（浏览器发的）一律 403，同源的也一样。
 #[test]
-fn foreign_origin_rejected() {
+fn any_origin_rejected() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let (host, token) = (serve.host(), serve.token.clone());
@@ -138,6 +137,8 @@ fn foreign_origin_rejected() {
         "http://evil.example".to_owned(),
         "null".to_owned(),
         format!("http://localhost:{}", serve.port),
+        format!("http://{host}"),
+        "tauri://localhost".to_owned(),
     ] {
         serve
             .request(
@@ -151,82 +152,33 @@ fn foreign_origin_rejected() {
             )
             .assert_rejected(403);
     }
-    let same = format!("http://{host}");
-    let res = serve.request(
-        "GET",
-        "/api/staff",
-        &[("Host", &host), ("X-Crew-Token", &token), ("Origin", &same)],
-    );
-    assert_eq!(res.status, 200, "{}", res.body);
 }
 
+/// `GET /` 是给旧版 app 的说明页：不要 token（旧版 app 不带头），纯 HTML、不许加载任何资源。
 #[test]
-fn token_query_sets_cookie_and_redirects() {
+fn root_is_a_notice_for_old_apps() {
     let sb = sandbox();
     let serve = Serve::start(&sb);
     let host = serve.host();
     let path = format!("/?token={}", serve.token);
-    let res = serve.request("GET", &path, &[("Host", &host)]);
-    assert_eq!(res.status, 302, "{}", res.body);
-    assert_eq!(res.header("location"), Some("/"));
-    let cookie = format!(
-        "crew_token_{}={}; HttpOnly; SameSite=Strict; Path=/",
-        serve.port, serve.token
-    );
-    assert_eq!(res.header("set-cookie"), Some(cookie.as_str()));
-    assert_eq!(res.header("referrer-policy"), Some("no-referrer"));
-
-    let jar = format!("crew_token_{}={}", serve.port, serve.token);
-    let page = serve.request("GET", "/", &[("Host", &host), ("Cookie", &jar)]);
-    assert_eq!(page.status, 200);
+    let page = serve.request("GET", &path, &[("Host", &host)]);
+    assert_eq!(page.status, 200, "{}", page.body);
     assert_eq!(
         page.header("content-type"),
         Some("text/html; charset=utf-8")
     );
-    // 首页的 CSP 多一个每次响应都不同的 style nonce（PLAN §4.9），页面 meta 里是同一个值。
-    let csp = page.header("content-security-policy").unwrap_or_default();
-    let nonce = csp
-        .strip_prefix("default-src 'self'; style-src 'self' 'nonce-")
-        .and_then(|rest| rest.strip_suffix('\''))
-        .unwrap_or_else(|| panic!("首页 CSP 不对：{csp}"));
-    assert_eq!(nonce.len(), 32, "{csp}");
-    assert!(nonce.bytes().all(|b| b.is_ascii_hexdigit()), "{csp}");
-    assert!(
-        page.body.contains(&format!(
-            "<meta name=\"crew-style-nonce\" content=\"{nonce}\">"
-        )),
-        "{}",
-        page.body
-    );
-    assert!(!page.body.contains("__CREW_STYLE_NONCE__"), "{}", page.body);
-    assert!(page.body.contains("/app.js"), "{}", page.body);
-    let again = serve.request("GET", "/", &[("Host", &host), ("Cookie", &jar)]);
-    assert_ne!(again.header("content-security-policy"), Some(csp));
-}
-
-#[test]
-fn app_js_served_with_js_content_type() {
-    let sb = sandbox();
-    let serve = Serve::start(&sb);
-    let res = serve.get("/app.js");
-    assert_eq!(res.status, 200);
     assert_eq!(
-        res.header("content-type"),
-        Some("text/javascript; charset=utf-8")
+        page.header("content-security-policy"),
+        Some("default-src 'none'")
     );
-    assert_eq!(
-        res.header("content-security-policy"),
-        Some("default-src 'self'")
-    );
-    // 编译期读入：测试二进制会被拷到原生 Windows 上运行，那里没有源码树。
-    let bundle = include_str!("../web/dist/app.js");
-    assert_eq!(res.body.len(), bundle.len());
-    assert!(res.body == bundle, "响应体与 web/dist/app.js 不同");
-    // 同样要 token。
-    let host = serve.host();
+    assert!(page.body.contains("Update the crew app"), "{}", page.body);
+    assert!(!page.body.contains("<script"), "{}", page.body);
+    for gone in ["/app.js", "/app.css", "/index.html"] {
+        serve.get(gone).assert_rejected(404);
+    }
     serve
-        .request("GET", "/app.js", &[("Host", &host)])
-        .assert_rejected(401);
+        .request("GET", "/", &[("Host", "evil.example")])
+        .assert_rejected(403);
 }
 
 #[test]

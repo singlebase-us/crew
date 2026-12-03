@@ -32,6 +32,8 @@ impl Fixture {
                 skills: Vec::new(),
                 mcp: Vec::new(),
                 args: Vec::new(),
+                template: crate::staff::template::ProfileTemplate::Default,
+                lang: crate::staff::template::TemplateLang::Cn,
             },
         )
         .unwrap();
@@ -439,6 +441,8 @@ fn hire_waits_for_the_staff_set_lock() {
                 skills: Vec::new(),
                 mcp: Vec::new(),
                 args: Vec::new(),
+                template: crate::staff::template::ProfileTemplate::Default,
+                lang: crate::staff::template::TemplateLang::Cn,
             },
         )
     });

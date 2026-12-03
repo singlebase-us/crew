@@ -1,6 +1,6 @@
-//! `/api/staff/…` 的路由和招聘、改档案的处理函数（`Server` 的第二个 impl 块）。
+//! `/api/staff/…` 的路由和招聘、改档案的处理函数（`App` 的第二个 impl 块）。
 
-use super::Server;
+use super::App;
 use super::body::{
     BaseBody, ConfirmBody, EditBody, HireBody, NewMemoryBody, RenameBody, Req, TextBody, UndoBody,
     UpdateMemoryBody, parse_body, parse_date, query_param, require_if_match,
@@ -12,10 +12,11 @@ use crate::manage::{self, ProfileEdit};
 use crate::memory::log::{Actor, Log};
 use crate::memory::{self, AddOutcome, Edit, NewEntry};
 use crate::staff::hire::HireSpec;
+use crate::staff::template;
 use crate::{infra::version, staff, view, view::markdown};
 use serde_json::json;
 
-impl Server {
+impl App {
     pub(super) fn staff_route(&self, req: &Req<'_>, rest: &str) -> Result<Reply> {
         use tiny_http::Method::{Delete, Get, Post, Put};
         let mut parts = rest.split('/');
@@ -180,6 +181,11 @@ impl Server {
             skills: body.skills,
             mcp: body.mcp,
             args: body.args,
+            template: body.template,
+            lang: match &body.ui_lang {
+                Some(tag) => template::lang_from_ui(tag)?,
+                None => template::os_lang(),
+            },
         };
         let _name = spec.name.clone();
         let hired = manage::hire_checked(&self.home, spec)?;

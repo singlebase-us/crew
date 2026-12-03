@@ -4,7 +4,8 @@
 // 1. 方向：读 `web/src/**/*.{ts,tsx}`（不含测试）的相对 import，按 `RULES` 判定；
 // 2. 传递：工作区、按键分发、会话服务（`TRANSITIVE`）按文件追到底，转手 re-export 也绕不过去；
 // 3. 成环：目录之间不许成环（`term/session/` 算在 `term/` 里）；
-// 4. 唯一入口：`keys/` 以外不碰键盘 / 滚轮事件，`term/session/` 以外不碰 WebSocket 与 xterm 的值；
+// 4. 唯一入口：`keys/` 以外不碰键盘 / 滚轮事件，`term/session/` 以外不碰 WebSocket 与 xterm 的值，`api/` 以外
+//    不碰 `window.__TAURI__`；
 //    任何地方都不许动态 `import()`（AGENTS.md：不拆 chunk）。
 //
 // 现有的环写进 `EXCEPTIONS`，每条带理由；它只豁免成环，不豁免方向规则。例外表必须与 PLAN §4.26
@@ -87,6 +88,8 @@ const ENTRY_RULES: readonly { pattern: RegExp; home: string | null; what: string
   { pattern: /\bWebSocket\b/u, home: "term/session", what: "WebSocket outside term/session/" },
   { pattern: /^\s*(?:import|export)\s+(?!type\s)[^;]*?["']@xterm\//mu, home: "term/session", what: "value import from @xterm outside term/session/" },
   { pattern: /^\s*import\s+["']@xterm\//mu, home: "term/session", what: "value import from @xterm outside term/session/" },
+  // 外壳的 IPC（PLAN §4.31.1）：`window.__TAURI__` 只在 `api/`（`api/ipc.ts`）里碰。
+  { pattern: /__TAURI__/u, home: "api", what: "__TAURI__ outside api/ (use api/ipc.ts)" },
   // 动态 import：会被并进同一个 chunk，方向检查也看不见（AGENTS.md：不拆 chunk）。
   { pattern: /\bimport\s*\(/u, home: null, what: "dynamic import() (AGENTS.md)" },
 ];

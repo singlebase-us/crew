@@ -1,0 +1,174 @@
+// mock 后端的样例数据（开发专用，见 docs/dev/frontend.md「mock 模式」）。改这里就改界面看到的数据：
+// 保存后 vite 热更新会整页重载，mock 后端从这份数据重新开始（写操作只改内存，不落盘）。
+//
+// 类型来自 `web/src/api/types.ts`：serve 的接口变了，这里 `tsc` 会报错，跟着改。
+
+import type {
+  ConfigView,
+  FlowGraphReply,
+  Instances,
+  LintFinding,
+  Meta,
+  MemoryRow,
+  StaffDetail,
+} from "../../src/api/types.ts";
+
+export const meta: Meta = {
+  project: { root: "/home/dev/crew-rs", key: "mock-project" },
+  actor: "human",
+  limits: {
+    memory_entry_chars: 800,
+    memory_title_chars: 60,
+    memory_untitled_chars: 200,
+    memory_inject_chars: 4000,
+    memory_entries: 40,
+    profile_md_chars: 4000,
+  },
+  agents: ["pi", "claude", "codex"],
+};
+
+export const staff: StaffDetail[] = [
+  {
+    name: "commander",
+    title: "Commander",
+    agent: "pi",
+    model: null,
+    effort: null,
+    reviews_to: null,
+    scope: "global",
+    projects: [],
+    skills: ["teamup"],
+    mcp: [],
+    args: [],
+    memory_entries: 2,
+    memory_chars: 120,
+  },
+  {
+    name: "fe-dev",
+    title: "Frontend developer",
+    agent: "claude",
+    model: "claude-opus-5-5",
+    effort: "medium",
+    reviews_to: "commander",
+    scope: "project",
+    projects: ["/home/dev/crew-rs"],
+    skills: [],
+    mcp: ["crew"],
+    args: [],
+    memory_entries: 1,
+    memory_chars: 64,
+  },
+  {
+    name: "be-dev",
+    title: "Backend developer",
+    agent: "codex",
+    model: null,
+    effort: "high",
+    reviews_to: "commander",
+    scope: "global",
+    projects: [],
+    skills: [],
+    mcp: [],
+    args: [],
+    memory_entries: 0,
+    memory_chars: 0,
+  },
+];
+
+export const profiles: Record<string, string> = {
+  commander: "# commander\n\n- One-line role: the user's single point of contact.\n",
+  "fe-dev": "# fe-dev\n\n- One-line role: builds the web page.\n\n## Checklist\n\n- effects clean up\n- no inline styles\n",
+  "be-dev": "# be-dev\n\n- One-line role: builds crew serve.\n",
+};
+
+export const memory: Record<string, MemoryRow[]> = {
+  commander: [
+    {
+      id: "a1b2",
+      title: "Before merging: rerun make check on the rebased branch",
+      text: "main may have moved; a green check on the old base proves nothing.",
+      project: "/home/dev/crew-rs",
+      source: "commander, 2026-12-01",
+      created: "2026-12-01",
+      until: null,
+      pinned: false,
+      injected: true,
+    },
+    {
+      id: "c3d4",
+      title: "Staff reports go to crew-rs-work/reports",
+      text: "Never inside the repository.",
+      project: null,
+      source: null,
+      created: "2026-11-28",
+      until: null,
+      pinned: true,
+      injected: true,
+    },
+  ],
+  "fe-dev": [
+    {
+      id: "e5f6",
+      title: "Test focus fixes with key-by-key typing",
+      text: "fill() sets the value at once and hides focus theft.",
+      project: null,
+      source: null,
+      created: "2026-11-30",
+      until: null,
+      pinned: false,
+      injected: true,
+    },
+  ],
+  "be-dev": [],
+};
+
+export const lint: LintFinding[] = [
+  {
+    path: "staff/be-dev/profile.toml",
+    message: "reviews_to names commander, who reviews nobody back",
+    hint: "this is a sample finding from the mock backend",
+  },
+];
+
+export const instances: Instances = {
+  terminals: [
+    { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null },
+    { address: "m2", name: "fe-dev-sidebar", agent: "claude", status: "idle", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar", parent: "m1" },
+    { address: "m3", name: "be-dev-api", agent: "codex", status: "blocked", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1" },
+  ],
+  tree: [
+    {
+      parent: { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", present: true },
+      children: [
+        { address: "m2", children: [] },
+        { address: "m3", children: [] },
+      ],
+    },
+  ],
+  shells: [{ address: "s1", name: "shell-1", agent: null, status: null, state: "live", where: "crew-rs", cwd: "/home/dev", parent: null }],
+};
+
+export const flow: FlowGraphReply = {
+  generated_ms: 0,
+  nodes: [
+    { address: "m1", kind: "staff", parent: null, present: true, cycle: false, name: "commander", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "commander", title: "Commander", model: null },
+    { address: "m2", kind: "staff", parent: "m1", present: true, cycle: false, name: "fe-dev-sidebar", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: "fe-dev", title: "Frontend developer", model: "claude-opus-5-5" },
+    { address: "m3", kind: "staff", parent: "m1", present: true, cycle: false, name: "be-dev-api", where: "crew-rs", agent: "codex", state: "live", status: "blocked", staff: "be-dev", title: "Backend developer", model: null },
+  ],
+  others: [],
+};
+
+export const config: ConfigView = {
+  path: "/home/dev/.crew/config.toml",
+  exists: true,
+  valid: true,
+  error: null,
+  servers: [
+    { name: "kanzo", command: "kanzo", args: ["mcp"], url: null, exposure: null, tool_exposure: [], env_keys: ["KANZO_TOKEN"], header_keys: [] },
+  ],
+};
+
+/** 终端打开时先显示的一屏（每个地址一样；之后键入的字符原样回显）。 */
+export function greeting(address: string): string {
+  return `\x1b[1mmock terminal ${address}\x1b[0m\r\nThis is the mock backend: what you type is echoed back.\r\n$ `;
+}

@@ -1,0 +1,101 @@
+// 页面与桌面外壳之间的唯一入口（PLAN §4.31.1）：全应用只有这里碰 `window.__TAURI__`
+// （`web/src/arch.test.ts` 检查）。
+//
+// 不引 `@tauri-apps/api`：`tauri.conf.json` 的 `withGlobalTauri` 已经把 `invoke`、`Channel`、`listen`
+// 放在全局，为一层薄封装加一个 npm 依赖不划算（AGENTS.md「依赖」，选择页 `desktop/ui/src/tauri.ts` 同理）。
+// 外壳里的形状由 `tauri()` 在运行时核对；不在外壳里（单测、node）时它是 `null`。
+
+import { asWireReply, type Send } from "./wire.ts";
+
+/** `Channel` 的最小形状：外壳往里发消息，`onmessage` 收。 */
+export interface IpcChannel<T> {
+  onmessage: (message: T) => void;
+}
+
+interface TauriGlobal {
+  core: {
+    invoke(command: string, args?: Record<string, unknown>): Promise<unknown>;
+    Channel: new <T>() => IpcChannel<T>;
+  };
+  event: {
+    listen(event: string, handler: (event: unknown) => void): Promise<() => void>;
+  };
+}
+
+/**
+ * 开发构建（`vite dev`）里 mock 模式装的假外壳（`web/dev/mock/install.ts`）。`__CREW_DEV__` 由 vite 的
+ * `define` 给：dev server 里是 `true`，正式构建是 `false`，这段连同 mock 的名字一起被裁掉
+ * （`web/bundle.test.ts` 检查）；node 的单测里没有定义，按 `false`。
+ */
+function devMock(): unknown {
+  if (typeof __CREW_DEV__ === "undefined" || !__CREW_DEV__) return undefined;
+  return (globalThis as { __CREW_MOCK_TAURI__?: unknown }).__CREW_MOCK_TAURI__;
+}
+
+/** `window.__TAURI__`，形状对才给；窗口按钮另取 `window` 那一块（`tauriWindowGlobal`）。 */
+function tauri(): TauriGlobal | null {
+  const value = devMock() ?? (globalThis as { __TAURI__?: unknown }).__TAURI__;
+  if (typeof value !== "object" || value === null) return null;
+  const { core, event } = value as Partial<TauriGlobal>;
+  if (typeof core?.invoke !== "function" || typeof core.Channel !== "function") return null;
+  if (typeof event?.listen !== "function") return null;
+  return value as TauriGlobal;
+}
+
+/** 在桌面外壳里（有 IPC）。 */
+export function inShell(): boolean {
+  return tauri() !== null;
+}
+
+/** 窗口按钮要的原始全局（`shell/windowButtons.ts` 自己核对形状）。 */
+export function tauriWindowGlobal(): unknown {
+  return (globalThis as { __TAURI__?: unknown }).__TAURI__;
+}
+
+class NoShell extends Error {
+  constructor() {
+    super("the page is not running inside the crew app");
+    this.name = "NoShell";
+  }
+}
+
+export function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
+  const t = tauri();
+  if (t === null) return Promise.reject(new NoShell());
+  return t.core.invoke(command, args);
+}
+
+export function channel<T>(onmessage: (message: T) => void): IpcChannel<T> {
+  const t = tauri();
+  if (t === null) throw new NoShell();
+  const ch = new t.core.Channel<T>();
+  ch.onmessage = onmessage;
+  return ch;
+}
+
+/** 订阅外壳发给本窗口的事件；返回退订函数。不在外壳里时什么都不做。 */
+export function listen(event: string, handler: () => void): () => void {
+  const t = tauri();
+  if (t === null) return () => {};
+  let off: (() => void) | null = null;
+  let cancelled = false;
+  t.event.listen(event, () => handler()).then(
+    (unlisten) => {
+      if (cancelled) unlisten();
+      else off = unlisten;
+    },
+    (err: unknown) => console.warn(`crew: cannot listen to ${event}`, err),
+  );
+  return () => {
+    cancelled = true;
+    off?.();
+  };
+}
+
+/** `/api/*` 经外壳转给 serve（§4.31.1 `api`）。回复形状不对当作送不到。 */
+export const ipcSend: Send = async (wire) => {
+  const raw = await invoke("api", { ...wire });
+  const reply = asWireReply(raw);
+  if (reply === null) throw new Error("the crew app returned a malformed reply to an api call");
+  return reply;
+};

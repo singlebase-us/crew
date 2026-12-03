@@ -23,6 +23,7 @@ pub mod connect;
 #[cfg(target_os = "linux")]
 pub mod pty;
 pub mod serve;
+pub mod stdio;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -89,11 +90,6 @@ pub fn fake_hc() -> PathBuf {
 /// 假 agent（`tests/fixtures/fake_agent.rs`，example `fake-agent`）。
 pub fn fake_agent() -> PathBuf {
     example("fake-agent")
-}
-
-/// 假浏览器打开器（`tests/fixtures/fake_opener.rs`，example `fake-opener`）。
-pub fn fake_opener() -> PathBuf {
-    example("fake-opener")
 }
 
 fn example(name: &str) -> PathBuf {

@@ -1,8 +1,6 @@
 // 终端设置（PLAN §4.23）：字体、光标、配色，照 VS Code 的 `terminal.integrated.*` 取名和范围。
-// 纯函数模块：读写 cookie 的原文、校验、热键缩放；`web-test` 直接测，不碰 DOM。
-//
-// 存在 cookie 里而不是 localStorage：桌面外壳每次 `--port 0` 换端口，localStorage 跟着源走会丢，
-// cookie 不分端口（和界面语言 `crew-lang` 同一个道理）。不写服务端、不写 `~/.crew`。
+// 纯函数模块：存储原文（`i18n/prefs.ts`，localStorage）的解析与序列化、校验、热键缩放；`web-test`
+// 直接测，不碰 DOM。不写服务端、不写 `~/.crew`。
 
 import { isThemeId, type ThemeChoice } from "./themes.ts";
 

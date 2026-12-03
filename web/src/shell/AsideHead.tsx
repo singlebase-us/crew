@@ -4,6 +4,8 @@
 // 收起按钮和顶栏的展开按钮用同一个 id `#aside-toggle`（verify-crew 的稳定句柄）：左栏展开时只
 // 渲染这里的，收起时只渲染顶栏的，页面上始终只有一个。顶栏不引这个文件，反过来也一样。
 
+import { desktop } from "../api/desktop";
+import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
 import { dragRegion } from "./windowButtons";
 
@@ -15,8 +17,8 @@ export function AsideHead({ onCollapse }: AsideHeadProps) {
   const t = useT();
   // 桌面 app：左栏顶部与顶栏同高，也是窗口拖动区（PLAN §4.12「窗口控制」，
   // 2026-12-02 用户拍板保留），双击最大化；收起按钮是可点元素，drag.js 会跳过它。
-  const shell = (globalThis as { __CREW_DESKTOP__?: unknown }).__CREW_DESKTOP__;
-  const tauri = (globalThis as { __TAURI__?: unknown }).__TAURI__;
+  const shell = desktop();
+  const tauri = tauriWindowGlobal();
   return (
     <div className="aside-head" data-tauri-drag-region={dragRegion(shell, tauri)}>
       <button

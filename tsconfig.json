@@ -23,5 +23,5 @@
     "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["web/src", "web/vite.config.ts", "desktop/ui/src", "desktop/ui/vite.config.ts", "pi-extension/src"]
+  "include": ["web/src", "web/dev", "web/vite.config.ts", "desktop/ui/src", "desktop/ui/vite.config.ts", "pi-extension/src"]
 }

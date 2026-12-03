@@ -30,12 +30,23 @@ import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
 import { canCloseSheet, canMoveSheet, canTakePane, TAB_TITLE_MAX } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
+import { activatesSheet, type TabClickPart } from "../model/tabClick.ts";
 import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
 import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 
 /** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
 const GLYPH: Record<Content["kind"], string> = { term: "❯", staff: "❏", flow: "◇", settings: "⚙" };
+
+/** 点击落在标签的哪个部位：先认两个按钮里的元素（圆点 / × / 图钉），再认字形与名字，其余算空白。 */
+function tabClickPart(target: Element | null): TabClickPart {
+  if (target === null) return "chrome";
+  if (target.closest(".sheet-tab-close") !== null) return "close";
+  if (target.closest(".sheet-tab-pin") !== null) return "pin";
+  if (target.closest(".sheet-tab-glyph") !== null) return "glyph";
+  if (target.closest(".sheet-tab-name") !== null) return "name";
+  return "chrome";
+}
 
 export interface SheetBarProps {
   ws: Workspace;
@@ -262,6 +273,11 @@ export function SheetBar({
               onDragOver={(event) => onTabDragOver(event, drag ?? "", sheet.id)}
               onDragLeave={() => setOver((prev) => (prev === sheet.id ? null : prev))}
               onDrop={(event) => onTabDrop(event, sheet.id, index)}
+              // 激活绑在整个标签上（用户 2026-12-03）：点字形、名字、空白都算；关闭 / 图钉自己处理。
+              onClick={(event) => {
+                const part = tabClickPart(event.target instanceof Element ? event.target : null);
+                if (activatesSheet(part)) onActivate(sheet.id);
+              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 openMenu(sheet.id, name, index, { x: event.clientX, y: event.clientY });
@@ -302,7 +318,7 @@ export function SheetBar({
                   title={name}
                   aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                   aria-current={active ? "page" : undefined}
-                  onClick={() => onActivate(sheet.id)}
+                  // 单击激活由外层标签的 onClick 统一处理（键盘回车 / 空格也会冒泡到那里）。
                   // 双击：预览标签先转常驻（VS Code 双击标签 = pin；用户 2026-12-02 的规则里双击也算编辑），
                   // 已经是常驻的才进重命名。
                   onDoubleClick={() => (sheet.preview ? onCommit(sheet.id) : startRename(sheet.id))}

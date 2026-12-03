@@ -9,16 +9,16 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 | `src/lib.rs` 及其下的库模块 | 核心逻辑（crate `crew`） | 所有业务判断都写在这里；按领域分目录，层号见 `docs/PLAN.md` §1，由 `src/arch_tests.rs` 检查（新增顶层模块要登记层号） |
 | `src/main.rs`、`src/cli/` | CLI 薄壳 | 只做解析参数 → 调库 → 格式化输出，不写业务判断 |
 | `src/mcp/` | stdio MCP 薄壳 | 同上；工具实现只调用库函数 |
-| `src/serve/` | `crew serve` 的 HTTP 薄壳（PLAN §4.6–§4.9） | 同上；只做安全校验、路由、序列化，接口 JSON 复用对应命令的 `--json` 结构；每个请求先过 `serve::guard`，只绑 127.0.0.1 |
-| `web/` | 内嵌前端（Vite + React + TypeScript；`src/` 是源码，`dist/` 是产物、不入库、由 `include_str!` 嵌入） | 构建走 `make web`（pnpm）；产物文件名固定（`app.js` / `app.css` / `index.html`）；CSP 不放宽：无内联脚本 / 样式、无 CDN、不拆 chunk、不用 `innerHTML`；`web/LICENSES.txt` 由 `make web` 从模块图生成、入库，不手改；源码结构与三人分工见 `docs/PLAN.md` §4.14 |
+| `src/serve/` | `crew serve` 的薄壳：`--stdio` 给桌面 app（PLAN §4.31），HTTP 只给测试和调试（PLAN §4.6–§4.9） | 同上；只做传输、安全校验、路由、序列化，接口 JSON 复用对应命令的 `--json` 结构，两种传输共用 `App::dispatch`；HTTP 每个请求先过 `serve::guard`（只绑 127.0.0.1、带 `Origin` 一律拒绝、token 只认 `X-Crew-Token`）；不提供网页、不嵌入前端产物（`arch_tests::main_crate_embeds_no_web_assets`） |
+| `web/` | 员工界面（Vite + React + TypeScript；`src/` 是源码；`make web` 构建进 `desktop/ui/dist/`、由 crew app 打包，主 crate 不嵌入；只经 Tauri IPC 与外壳说话，PLAN §4.31） | 构建走 `make web`（pnpm）；产物文件名固定（`app.html` / `app.js` / `app.css`）；CSP 不放宽：无内联脚本 / 样式、无 CDN、不拆 chunk、不用 `innerHTML`；`web/LICENSES.txt` 由 `make web` 从模块图生成、入库，不手改；源码结构与三人分工见 `docs/PLAN.md` §4.14；开发调试（热更新、mock、各平台）见 `docs/dev/frontend.md`（`make app-dev` / `app-mock` / `web-mock`），mock 代码只在 `web/dev/`、正式构建不得带（`web/bundle.test.ts`） |
 | `web/src/i18n/` | 前端 i18n：`core.ts`（语言检测、复数、占位符、查词回退、`Intl` 格式化，不引词典）、`messages.ts`（网页的查词）、Provider、中文词典 `zh-CN.ts`；`desktop/ui/src/i18n/` 只共用 `core.ts`、带自己的 `zh-CN.ts`，桌面打包不带网页词典（DESIGN 第 21 条） | 英文是源，直接写在 `t("…")` 里；中文词典以英文原句为 key，缺了显示英文、不报错；改英文原句时顺手改词典 key；界面代码不写汉字、不用无参 `toLocale*()`，由 `scripts/i18n.mjs check` 检查（在 `make web-test` 里）；做法见 `docs/i18n/README.md`，英文写法与术语见 `docs/i18n/style.md`、`docs/i18n/glossary.md` |
 | `web/src/workspace/`、`web/src/panes/`、`web/src/term/session/`、`web/src/keys/` | 工作区（标签页 + 分屏）的模型、注册表与视图；把页面注册成面板内容；终端会话服务（xterm、WebGL、WebSocket）；全局按键分发（PLAN §4.26） | import 方向按 PLAN §4.26 的依赖方向表，由 `web/src/arch.test.ts` 检查（`make web-test`）；`keydown` / `wheel` 监听只在 `keys/`，`new WebSocket` / `new Terminal` 只在 `term/session/`；例外表只能删不能加 |
-| `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12） | 只管窗口、托盘、选运行位置、启动 `crew serve --port 0 --no-open`；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew`。`desktop/ui/` 是同一个 pnpm 项目的第二个 Vite 入口，产物 `ui/dist/` 不入库，由 `tauri.conf.json` 的 `frontendDist` 指向 |
+| `desktop/` | Tauri 桌面外壳（独立 crate `crew-desktop`，workspace 成员，不在 `default-members`；PLAN §4.12、§4.31） | 管窗口、托盘、选运行位置、启动 `crew serve --stdio`，并**转发页面的 `/api/*` 请求与终端流**（只搬运，不解析所搬的 JSON，2026-12-03 用户决定）；不写业务判断，不依赖主 crate，不调用 hc，不读写 `~/.crew`；接口版本 `backend::EXPECTED_API` 与主 crate 的 `API_LEVEL` 必须相等（`arch_tests::desktop_expects_the_served_api_level`）。`desktop/ui/` 是同一个 pnpm 项目的入口，选择页与员工界面都构建进 `ui/dist/`（不入库），由 `tauri.conf.json` 的 `frontendDist` 指向 |
 | `package.json`、`pnpm-lock.yaml`、`tsconfig.json`（仓库根） | 前端的 pnpm 项目与类型检查配置 | 新增前端依赖先写 `docs/PLAN.md` §2，再改 `package.json`；`pnpm-lock.yaml` 必须和 `package.json` 一起提交；`packageManager` 锁 pnpm 版本；`node_modules/` 不入库 |
 | `src/agent/` | 各 agent 的启动适配 | 只有这里可以出现 pi、claude、codex 的参数名 |
 | `src/hc/` | hc 客户端 | 只有这里可以调用 `hc` |
 | `src/infra/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
-| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `src/launch/prompt.rs` 和测试；`profile.md` 模板只许 `{name}` 一个占位符：头衔、agent、模型、推理强度、评审线、skill、MCP 由 crew 从 `profile.toml` 现算成「关于你」段（DESIGN 第 30 条），模板与 `PROFILE.md` 里都不许再写一份 |
+| `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `src/launch/prompt.rs` 和测试；`template/<cn|en>/profile/*.md`（员工档案模板，按语言选，DESIGN 第 31 条）只许 `{name}` 一个占位符：头衔、agent、模型、推理强度、评审线、skill、MCP 由 crew 从 `profile.toml` 现算成「关于你」段（DESIGN 第 30 条），模板与 `PROFILE.md` 里都不许再写一份 |
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |
 | `pi-extension/` | crew 自带的 pi 扩展（pi package）：Commander 模式（PLAN §4.20） | 只读 crew 自己的数据（`crew staff`、`crew brief`，以及 crew 从 teamup 手册切出的铁律段），不调用 hc、不读写 `~/.crew`、不拦截工具；判断写成 `src/commander.ts` 里的纯函数并在 `make web-test` 里测；`src/pi-shim.d.ts` 只放用到的 pi 类型 |
@@ -36,7 +36,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 
 - 只引入标准库做不好、或手写容易出错的 crate。允许的依赖和理由列在 `docs/PLAN.md` §2；新增依赖要先在 §2 写明理由和不选的替代方案，再改 `Cargo.toml`。
 - 主 crate（`crew-rs`）不引入异步运行时（tokio 等）。不为一个函数引入一个 crate。测试专用的放进 `[dev-dependencies]`。
-- **前端依赖不走 `Cargo.toml`**：react / react-dom / vite / typescript / `@codemirror/*` 等写在根 `package.json`，理由与不选的替代在 `docs/PLAN.md` §2。主 crate 仍然不新增依赖：前端产物由 `src/serve/` 用 `include_str!` 嵌进去。
+- **前端依赖不走 `Cargo.toml`**：react / react-dom / vite / typescript / `@codemirror/*` 等写在根 `package.json`，理由与不选的替代在 `docs/PLAN.md` §2。主 crate 不嵌入前端产物（打进 crew app），编译 crew 不需要 Node。
 - **例外：`desktop/` 可以使用 tokio 和 Tauri；主 crate 仍然不行。** `desktop/` 的依赖同样先写进 PLAN §2 再改 `desktop/Cargo.toml`。验证：`cargo tree -p crew-rs -e normal | grep tokio` 无输出。
 - 提交时 `Cargo.lock` 要和 `Cargo.toml` 一起提交。
 
@@ -45,7 +45,7 @@ crew-rs 是 Agent 员工管理工具（命令 `crew`），定位为 herdr 的团
 交付前（交给评审、等待合并之前）必须全部 exit 0，用 `make check` 一次跑完；开发过程中只编、只测改到的部分（见下面「构建与磁盘」）：
 
 ```bash
-make web            # pnpm install --frozen-lockfile && pnpm build；产物 web/dist/ 不入库
+make web            # pnpm install --frozen-lockfile && pnpm build；产物 desktop/ui/dist/ 不入库
 pnpm exec tsc --noEmit
 make web-test       # node --test 跑 web/src、desktop/ui/src、pi-extension/src 下的 *.test.ts（纯函数，不经打包），再跑 scripts/i18n.mjs check（界面代码无汉字、托盘译文长度）
 cargo fmt --check
@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- 前三条是前端（`make check` 里是 `web` + `web-check` + `web-test`）：`cargo test` 读 `web/dist/`，所以要先有产物；只有 `cargo` 的机器会在 `build.rs` 阶段看到「先跑 `make web`」。
+- 前三条是前端（`make check` 里是 `web` + `web-check` + `web-test`）；`cargo test` 不读前端产物，只有 `cargo` 的机器也能编、能测主 crate。
 - 后三条只检查主 crate，**不编译 `desktop/`**（它不在 `default-members`，Linux 上编译它要 webkit2gtk 系统库）。改了 `desktop/` 的提交另外要通过：
 
   ```bash
@@ -112,11 +112,11 @@ Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::us
   |---|---|
   | 改了 Linux CLI，要用 | `make cli`（只编 `crew`）；装到 `~/.cargo/bin` 用 `make dev-install`（复制调试版，不另编 release） |
   | 跑一个集成测试文件 / 一个模块的单测 | `make test-file T=cli_run` / `make test-lib M=memory::similar` |
-  | 只改了前端 | `make check-web`（不编 Rust）；需要嵌进二进制再 `make cli` |
+  | 只改了前端 | `make check-web`（不编 Rust）；要在 app 里看效果再 `make desktop-check` 或装 app |
   | 要装 Windows 版 crew app | `make install-windows`（只编 Windows 侧的 `crew.exe` 与 `crew-desktop.exe` 并安装，不动 Linux 侧） |
   | 交付前 | `make check`；改了 Windows、桌面外壳、`src/hc/`、路径处理再加 `make check-all`，要在 Windows 上实测才 `make win-test` |
 
-  前端产物按需构建：`web/dist` 比前端源码新就不重跑 pnpm（重跑会让整个 crew 重编）；要无条件重建用 `make web`。
+  前端产物按需构建：`desktop/ui/dist` 比前端源码新就不重跑 pnpm；要无条件重建用 `make web`。改前端不再让 crew 重编。
 - **磁盘护栏**：重型目标（`check`、`check-all`、`win-*`、`install*`、`desktop-*`、`release`，以及 `cli`、`test-*`）开始前检查 `/`、target 所在的盘、WSL 下的 C:，任一可用空间低于 `MIN_FREE_GB`（默认 20 GB）就失败并给 hint。WSL 的 `/` 显示的是虚拟磁盘的上限，不是 C: 的真实剩余，所以两边都查。空间不够时：`make clean-cache`（只删 crew-rs 自己的编译缓存；`ALL=1` 连同各 worktree 遗留的 `target/`）、`make gc-worktrees`（列出分支已合并、工作区干净的 worktree，`CONFIRM=1` 才删，只删目录、不删分支）。
 
 ## 测试
@@ -130,7 +130,7 @@ make e2e                          # 真实 hc + 假 agent 联调（scripts/e2e-r
 ```
 
 - **测试隔离**：测试一律使用临时目录作为 `CREW_HOME` 和 `HOME`，绝不碰真实的 `~`、`~/.crew`、`~/.config/teamup`、`~/.pi`、`~/.claude`、`~/.codex`。集成测试只能通过 `tests/common` 的 `Sandbox` 启动 `crew`：它会 `env_clear()` 后只设置白名单变量。不得在测试中直接 `Command::new(env!("CARGO_BIN_EXE_crew"))`。手工验证同样用 `CREW_HOME=$(mktemp -d)`，不碰真实的 `~/.crew`。
-- **前端产物**：`cargo test` 只读 `web/dist/`，不跑 pnpm、不联网。不要断言产物的哈希或字节数（它是构建出来的），要断言就和 `include_str!("../web/dist/app.js")` 比。
+- **前端产物**：`cargo test` 不读前端产物、不跑 pnpm、不联网；打包结果由前端的打包测试检查。
 - **不调用真实外部程序**：hc 用 `tests/fixtures/fake_hc.rs`、agent 用 `tests/fixtures/fake_agent.rs`（Rust `[[example]]`，cargo 构建到 cargo 的实际输出目录（`cargo metadata` 的 `target_directory`，同时认 `CARGO_TARGET_DIR` 与 `.cargo/config.toml`）下 `debug/examples/fake-hc`、`fake-agent`），分别通过 `CREW_HC` 和 `CREW_PI` / `CREW_CLAUDE` / `CREW_CODEX` 注入。`cargo test` 不访问网络、不调用模型、不连接用户的 hc core。git 可以用，但仓库要建在临时目录里，并设置 `GIT_CONFIG_GLOBAL=/dev/null`。
 - 参数拼接要断言**完整 argv**，不要用“包含某个子串”的弱断言。
 - 每个子命令至少覆盖：成功路径、一条拒绝路径（exit 1 且 stderr 含 `\nhint: `）、`--json` 的结构（如果该命令支持）。

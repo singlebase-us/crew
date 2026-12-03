@@ -10,22 +10,18 @@ import {
   fmtDateTime,
   langFromTag,
   localize,
-  readCookie,
   selectPlural,
 } from "./core.ts";
 
-test("detect: cookie 优先于 navigator", () => {
-  assert.equal(detect({ cookie: "crew-lang=en", languages: ["zh-CN"] }), "en");
-  assert.equal(detect({ cookie: "crew-lang=zh-CN", languages: ["en-US"] }), "zh-CN");
+test("detect: the stored choice wins over navigator", () => {
+  assert.equal(detect({ stored: "en", languages: ["zh-CN"] }), "en");
+  assert.equal(detect({ stored: "zh-CN", languages: ["en-US"] }), "zh-CN");
 });
 
-test("detect: cookie 的值不认识或为空时退回 navigator", () => {
-  assert.equal(detect({ cookie: "crew-lang=fr", languages: ["zh-TW"] }), "zh-CN");
-  assert.equal(detect({ cookie: "crew-lang=", languages: ["en-GB"] }), "en");
-});
-
-test("detect: cookie 名字要精确匹配", () => {
-  assert.equal(detect({ cookie: "crew-langx=en; a=1", languages: ["zh-CN"] }), "zh-CN");
+test("detect: an unknown or empty stored value falls back to navigator", () => {
+  assert.equal(detect({ stored: "fr", languages: ["zh-TW"] }), "zh-CN");
+  assert.equal(detect({ stored: "", languages: ["en-GB"] }), "en");
+  assert.equal(detect({ stored: null, languages: ["en-GB"] }), "en");
 });
 
 test("detect: navigator 的 zh 与 zh-TW 都映射到 zh-CN", () => {
@@ -46,14 +42,7 @@ test("detect: 认不出的语言跳过，接着看下一个", () => {
 test("detect: 什么线索都没有时用英文（Q4）", () => {
   assert.equal(detect(), "en");
   assert.equal(detect({}), "en");
-  assert.equal(detect({ cookie: "a=1", languages: [] }), "en");
-});
-
-test("readCookie: 按名字取值，忽略别的 cookie 与空格", () => {
-  assert.equal(readCookie("a=1; crew-lang=en; b=2", "crew-lang"), "en");
-  assert.equal(readCookie("crew-lang = zh-CN", "crew-lang"), "zh-CN");
-  assert.equal(readCookie("", "crew-lang"), null);
-  assert.equal(readCookie("a=1", "crew-lang"), null);
+  assert.equal(detect({ stored: null, languages: [] }), "en");
 });
 
 test("langFromTag: 大小写不敏感，其余返回 null", () => {

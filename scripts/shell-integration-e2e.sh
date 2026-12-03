@@ -65,8 +65,8 @@ iso_core() { iso env CREW_STAFF=leaked-staff "$@"; }
 
 api() { curl -s -H "Host: $HOSTPORT" -H "X-Crew-Token: $TOKEN" "http://$HOSTPORT$1"; }
 api_post() {
-  curl -s -X POST -H "Host: $HOSTPORT" -H "X-Crew-Token: $TOKEN" -H "Origin: http://$HOSTPORT" \
-    -H "X-Crew-Request: 1" -H "Content-Type: application/json" --data-binary "$2" "http://$HOSTPORT$1"
+  curl -s -X POST -H "Host: $HOSTPORT" -H "X-Crew-Token: $TOKEN" \
+    -H "Content-Type: application/json" --data-binary "$2" "http://$HOSTPORT$1"
 }
 
 # 屏幕上出现某个文本（不含命令本身：命令里写的是变量名，输出才是值）。

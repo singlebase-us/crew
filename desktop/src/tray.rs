@@ -1,8 +1,8 @@
-//! Tray menu texts that follow the web page's language (proposal §3.3.1,
+//! Tray menu texts that follow the crew page's language (proposal §3.3.1,
 //! DESIGN 21). The texts come from the chooser page's dictionary through
-//! `set_tray_texts`; the language comes from the page's `crew-lang` cookie.
-//! Rust itself only carries the English default, and only looks values up:
-//! nothing read from the cookie is shown or executed.
+//! `set_tray_texts`; the language comes from the crew page's `set_ui_lang`
+//! (PLAN §4.31.1). Rust itself only carries the English default, and only
+//! looks values up: the tag the page sends is never shown or executed.
 //!
 //! Also the close-to-tray decisions (`on_close`, `reopen`), kept free of
 //! Tauri so they can be unit tested.
@@ -13,9 +13,6 @@ use serde::Deserialize;
 
 use crate::launch::Problem;
 
-/// The cookie the web page writes when the user switches language
-/// (`web/src/i18n/core.ts` `LANG_COOKIE`).
-pub const LANG_COOKIE: &str = "crew-lang";
 /// Same limit as `scripts/i18n.mjs` `TRAY_MAX_CHARS`, so a dictionary that
 /// passes `check` always passes here.
 pub const MAX_CHARS: usize = 40;
@@ -98,16 +95,16 @@ pub fn pick(texts: &Table, lang: Option<&str>) -> TrayTexts {
         .unwrap_or_else(TrayTexts::english)
 }
 
-/// `crew-lang` among the page's cookies, when it holds a well-formed tag.
-pub fn lang_from_cookies<'a>(
-    cookies: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> Option<String> {
-    cookies
-        .into_iter()
-        .find(|(name, _)| *name == LANG_COOKIE)
-        .map(|(_, value)| value)
-        .filter(|value| is_lang(value))
-        .map(str::to_string)
+/// Checks the tag `set_ui_lang` was called with.
+pub fn check_lang(lang: &str) -> Result<(), Problem> {
+    if is_lang(lang) {
+        Ok(())
+    } else {
+        Err(Problem::new(
+            format!("set_ui_lang: invalid language tag {lang:?}"),
+            "this is a bug in the crew page; the tray keeps its current language",
+        ))
+    }
 }
 
 /// Menu labels treat `&` as a mnemonic marker; `&&` shows a literal `&`.
@@ -141,7 +138,7 @@ pub fn on_close(has_tray: bool) -> OnClose {
 /// second launch brings back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reopen {
-    /// The crew serve page (hidden or minimized).
+    /// The crew page (hidden or minimized).
     Crew,
     /// The chooser window that already exists.
     Chooser,
@@ -273,12 +270,11 @@ mod tests {
     }
 
     #[test]
-    fn lang_from_cookies_reads_crew_lang() {
-        let jar = [("crew_session", "s3cret"), ("crew-lang", "en")];
-        assert_eq!(lang_from_cookies(jar), Some("en".to_string()));
-        assert_eq!(lang_from_cookies([("crew-langx", "en")]), None);
-        assert_eq!(lang_from_cookies([("crew-lang", "<script>")]), None);
-        assert_eq!(lang_from_cookies([]), None);
+    fn set_ui_lang_takes_only_well_formed_tags() {
+        assert!(check_lang("en").is_ok());
+        assert!(check_lang("zh-CN").is_ok());
+        assert!(check_lang("<script>").is_err());
+        assert!(check_lang("").is_err());
     }
 
     #[test]

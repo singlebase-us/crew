@@ -11,6 +11,7 @@
       {
         "label": "main",
         "create": false,
+        "visible": false,
         "title": "crew",
         "url": "index.html",
         "width": 1200,

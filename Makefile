@@ -22,13 +22,14 @@ LOCK = mkdir -p "$(CARGO_TARGET_DIR)" && flock -w 3600 "$(CARGO_TARGET_DIR)/.cre
 WORKTREE_KEY := $(shell printf '%s' "$(CURDIR)" | cksum | cut -d' ' -f1)
 BIN_DIR := $(CARGO_TARGET_DIR)/by-worktree/$(notdir $(CURDIR))-$(WORKTREE_KEY)
 COPY_CREW = mkdir -p "$(BIN_DIR)" && cp "$(CARGO_TARGET_DIR)/debug/crew" "$(BIN_DIR)/.crew.tmp" && mv -f "$(BIN_DIR)/.crew.tmp" "$(BIN_DIR)/crew"
-COPY_EXAMPLES = mkdir -p "$(BIN_DIR)/examples" && for f in fake-hc fake-agent fake-opener; do \
+COPY_EXAMPLES = mkdir -p "$(BIN_DIR)/examples" && for f in fake-hc fake-agent; do \
   cp "$(CARGO_TARGET_DIR)/debug/examples/$$f" "$(BIN_DIR)/examples/.$$f.tmp" && mv -f "$(BIN_DIR)/examples/.$$f.tmp" "$(BIN_DIR)/examples/$$f" || exit 1; done
 
-# 前端产物按需构建：web/dist 比任何前端源码新就不重跑 pnpm（重跑会刷新 dist 的 mtime，进而重编整个 crew）。
-WEB_SOURCES := $(shell find web/src desktop/ui/src -type f 2>/dev/null) $(wildcard web/index.html desktop/ui/index.html \
+# 前端产物按需构建：desktop/ui/dist 比任何前端源码新就不重跑 pnpm（重跑会刷新产物的 mtime，进而重编整个
+# crew-desktop）。网页与选择页都构建进这一个目录，由 crew app 打包（PLAN §4.31）。
+WEB_SOURCES := $(shell find web/src desktop/ui/src -type f 2>/dev/null) $(wildcard web/app.html desktop/ui/index.html \
   vite.config.ts web/vite.config.ts desktop/ui/vite.config.ts package.json pnpm-lock.yaml tsconfig.json)
-WEB_STAMP := web/dist/.built
+WEB_STAMP := desktop/ui/dist/.built
 WIN_TARGET := x86_64-pc-windows-gnu
 WIN_LINKER := x86_64-w64-mingw32-gcc
 
@@ -74,8 +75,8 @@ RUN ?= $${TMPDIR:-/tmp}/crew-verify/make
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
-# 前端产物不入库（.gitignore 里是 web/dist/ 与 desktop/ui/dist/），cargo 编译前必须有它：
-# src/serve/ 用 include_str! 嵌入 web/dist/，build.rs 缺失时报错并提示 make web。
+# 前端产物不入库（.gitignore 里是 desktop/ui/dist/）：crew app（crew-desktop）编译前必须有它，
+# tauri.conf.json 的 frontendDist 指向它；crew 本身不再嵌网页（PLAN §4.31）。
 web: ## 构建前端产物（pnpm install --frozen-lockfile && pnpm build，需要 Node ≥ 22.12 + pnpm 10）
 	pnpm install --frozen-lockfile
 	pnpm build
@@ -90,14 +91,17 @@ $(WEB_STAMP): $(WEB_SOURCES)
 web-check: ## 前端类型检查（tsc --noEmit，严格模式）
 	pnpm exec tsc --noEmit
 
+web-bundle-test: $(WEB_STAMP) ## crew app 页面产物（desktop/ui/dist）的 CSP 与打包规则：先按需构建，再跑 web/bundle.test.ts
+	node --experimental-strip-types --test web/bundle.test.ts
+
 web-test: ## 前端与 pi 扩展的纯函数单元测试、i18n 棘轮（node --test，不经打包；web/src、desktop/ui/src、pi-extension/src 下的 *.test.ts + scripts/i18n.mjs check）
 	node --experimental-strip-types --test 'web/src/**/*.test.ts' 'desktop/ui/src/**/*.test.ts' 'pi-extension/src/**/*.test.ts'
 	node --experimental-strip-types scripts/i18n.mjs check
 
-build: disk-guard $(WEB_STAMP) ## 调试构建 workspace 的默认成员（PLATFORM=host|linux|windows，默认 host）；只要 crew 用 make cli
+build: disk-guard ## 调试构建 workspace 的默认成员（PLATFORM=host|linux|windows，默认 host）；只要 crew 用 make cli
 	$(LOCK) env $(PLATFORM_ENV) $(CARGO) build $(PLATFORM_TARGET)
 
-release: disk-guard $(WEB_STAMP) ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
+release: disk-guard ## 发布构建主程序 crew（PLATFORM 同 build，默认 host）
 	$(LOCK) env $(PLATFORM_ENV) $(CARGO) build --release $(PLATFORM_TARGET)
 
 examples: ## 构建假 hc、假 agent（集成测试依赖它们），并复制到本 worktree 的 BIN_DIR/examples
@@ -109,14 +113,14 @@ fmt: ## 格式化
 fmt-check: ## 检查格式
 	$(CARGO) fmt --check
 
-clippy: disk-guard $(WEB_STAMP) ## 静态检查（警告即失败）
+clippy: disk-guard ## 静态检查（警告即失败）
 	$(LOCK) $(CARGO) clippy --all-targets -- -D warnings
 
 # 先构建 examples：单跑集成测试时假程序缺失会 panic，改过的假程序也可能还是旧的。
-test: disk-guard $(WEB_STAMP) ## 全部测试（先编假程序，编与跑在同一次加锁里）
+test: disk-guard ## 全部测试（先编假程序，编与跑在同一次加锁里）
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test'
 
-check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test shared-target-check ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
+check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: disk-guard check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
@@ -125,7 +129,7 @@ check-all: disk-guard check win-clippy desktop-check desktop-win-clippy ## 合�
 i18n-release-check: ## 发布前必过：README.md 的英文译本不得落后于 README.zh-CN.md
 	node scripts/i18n.mjs release-check
 
-win-clippy: disk-guard $(WEB_STAMP) ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
+win-clippy: disk-guard ## 交叉检查原生 Windows（x86_64-pc-windows-gnu）
 	$(LOCK) $(CARGO) clippy --target $(WIN_TARGET) --all-targets -- -D warnings
 
 win-test: ## 在原生 Windows 上跑全部测试（耗时长）
@@ -140,7 +144,7 @@ e2e: examples ## Linux 上真实 hc + 假 agent 联调
 	$(LOCK) bash scripts/e2e-run.sh
 
 # 用临时 CREW_HOME，不碰真实的 ~/.crew。
-serve: cli ## 用临时 CREW_HOME 起本地网页（用 make cli 复制到 BIN_DIR 的那份，不拿锁、不随别的 worktree 重编而变）
+serve: cli ## 用临时 CREW_HOME 起 HTTP 调试接口（curl 带 X-Crew-Token；用 make cli 复制到 BIN_DIR 的那份，不拿锁、不随别的 worktree 重编而变）
 	CREW_HOME=$$(mktemp -d) "$(BIN_DIR)/crew" serve
 
 desktop-check: disk-guard $(WEB_STAMP) ## 桌面外壳的三条检查（Linux 需 webkit2gtk）
@@ -151,6 +155,22 @@ desktop-check: disk-guard $(WEB_STAMP) ## 桌面外壳的三条检查（Linux �
 desktop-win: disk-guard $(WEB_STAMP) ## 交叉编译 Windows 版桌面外壳（MODE=debug|release，默认 debug）
 	$(LOCK) env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
 	  $(CARGO) build -p crew-desktop $(MODE_FLAG) --target $(WIN_TARGET)
+
+# 前端开发（docs/dev/frontend.md）：vite 热更新 + 开发版 crew-desktop（devUrl、devtools）；Ctrl+C 结束。
+app-dev: disk-guard ## 前端开发：vite 热更新 + 开发版 crew app，后端是本 worktree 的 crew（Linux / WSLg / macOS）
+	bash scripts/app-dev.sh
+
+app-mock: disk-guard ## 同 app-dev，但页面用 mock 后端（web/dev/mock），不要 crew 与 hc
+	bash scripts/app-dev.sh --mock
+
+app-dev-windows: disk-guard ## 在 WSL 里：vite 留在 WSL，开发版 crew-desktop.exe 跑在 Windows（热更新，后端经 wsl.exe）
+	bash scripts/app-dev.sh --windows
+
+app-mock-windows: disk-guard ## 同 app-dev-windows，但页面用 mock 后端
+	bash scripts/app-dev.sh --windows --mock
+
+web-mock: ## 只起 vite 的 mock 模式，在浏览器里打开 http://127.0.0.1:5173/app.html（不要外壳、crew、hc）
+	CREW_MOCK=1 pnpm exec vite --config web/vite.config.ts
 
 desktop-win-clippy: disk-guard $(WEB_STAMP) ## 交叉检查 Windows 版桌面外壳
 	$(LOCK) env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) \
@@ -184,7 +204,7 @@ define INSTALL_WINDOWS
 @$(LOCK) env CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) bash scripts/install-windows.sh
 endef
 
-install-linux: disk-guard $(WEB_STAMP) ## 装到本机 Linux（release，cargo install --path . --locked --force），打印安装路径与 crew --version；开发中用 make dev-install
+install-linux: disk-guard ## 装到本机 Linux（release，cargo install --path . --locked --force），打印安装路径与 crew --version；开发中用 make dev-install
 	$(INSTALL_LINUX)
 
 install-windows: disk-guard $(WEB_STAMP) ## 在 WSL 里构建安装包并静默装到本机 Windows，装完校验 sha256（有 crew 在运行时拒绝）；只编 Windows 产物
@@ -201,7 +221,7 @@ install: ## 两边都装：本机 Linux + 本机 Windows（只能在 WSL 里；�
 
 # ---- 开发期按需目标：只编用到的东西。交付前再跑 make check（改了 Windows / 桌面相关的再加 check-all）。----
 
-cli: disk-guard $(WEB_STAMP) ## 只编 Linux 的 crew 主程序（调试构建），在锁内复制到本 worktree 的 BIN_DIR；打印那份的路径
+cli: disk-guard ## 只编 Linux 的 crew 主程序（调试构建），在锁内复制到本 worktree 的 BIN_DIR；打印那份的路径
 	$(LOCK) sh -c '$(CARGO) build --bin crew && $(COPY_CREW)'
 	@echo "$(BIN_DIR)/crew"
 
@@ -210,13 +230,13 @@ dev-install: cli ## 把 make cli 编出的调试版 crew 原子地装到 ~/.carg
 	  cp "$(BIN_DIR)/crew" "$$bin/.crew.new" && mv -f "$$bin/.crew.new" "$$bin/crew" && \
 	  echo "$$bin/crew" && "$$bin/crew" --version
 
-test-file: disk-guard $(WEB_STAMP) ## 只跑一个集成测试文件：make test-file T=cli_run（先编假程序）
+test-file: disk-guard ## 只跑一个集成测试文件：make test-file T=cli_run（先编假程序）
 	@[ -n "$(T)" ] || { echo "crew: missing T=<tests/ 下的文件名，不带 .rs>" >&2; echo "hint: make test-file T=cli_run" >&2; exit 2; }
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test --test $(T)'
 
 # 库单测也要假程序（hc::tests 等用 debug/examples/fake-hc）：和 test、test-file 一样在同一次加锁里先编，
 # 否则用到的可能是别的 worktree 刚编的那份（2026-12-02 hc-protocol-d 的偶发失败）。
-test-lib: disk-guard $(WEB_STAMP) ## 只跑库的单元测试（先编假程序），可按名字过滤：make test-lib M=memory::similar
+test-lib: disk-guard ## 只跑库的单元测试（先编假程序），可按名字过滤：make test-lib M=memory::similar
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test --lib $(M)'
 
 check-web: ## 只改了前端时的检查：类型检查 + 前端单测 + i18n（不编 Rust）

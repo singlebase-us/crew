@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { LANG_COOKIE } from "./core";
+import { writePref } from "./prefs";
 import type { Lang, Msg, Params } from "./core";
 import { DOCUMENT_TITLE, translate } from "./messages";
 
@@ -29,17 +30,30 @@ export function applyLang(lang: Lang): void {
   document.title = translate(lang, DOCUMENT_TITLE);
 }
 
-/** 记住用户的选择。用 cookie 不用 localStorage：外壳每次 `--port 0` 换端口，localStorage 读不到。 */
+/** 记住用户的选择（localStorage，见 `i18n/prefs.ts`）。 */
 export function rememberLang(lang: Lang): void {
-  document.cookie = `${LANG_COOKIE}=${lang}; Path=/; SameSite=Strict; Max-Age=31536000`;
+  writePref(LANG_COOKIE, lang);
 }
 
-export function I18nProvider({ initialLang, children }: { initialLang: Lang; children: ReactNode }) {
+/** `onChange`：用户换了语言（桌面外壳据此改托盘文字，由 main.tsx 接上；i18n 不认识外壳）。 */
+export function I18nProvider({
+  initialLang,
+  onChange,
+  children,
+}: {
+  initialLang: Lang;
+  onChange?: (lang: Lang) => void;
+  children: ReactNode;
+}) {
   const [lang, setLangState] = useState<Lang>(initialLang);
-  const setLang = useCallback((next: Lang) => {
-    rememberLang(next);
-    setLangState(next);
-  }, []);
+  const setLang = useCallback(
+    (next: Lang) => {
+      rememberLang(next);
+      setLangState(next);
+      onChange?.(next);
+    },
+    [onChange],
+  );
   const value = useMemo<I18n>(
     () => ({ lang, setLang, t: (msg, params) => translate(lang, msg, params) }),
     [lang, setLang],

@@ -211,6 +211,8 @@ fn json_shape() {
     assert_eq!(row["title"], "前端");
     assert_eq!(row["agent"], "pi");
     assert_eq!(row["scope"], "global");
+    assert_eq!(row["role"], "staff");
+    assert_eq!(row["template"], "default");
     let files = row["files"].as_array().unwrap();
     assert_eq!(files.len(), 3);
     for file in files {
@@ -264,4 +266,79 @@ fn codex_hire_allowed_on_windows() {
     let lint = sb.run(&["lint"]);
     lint.assert_code(0);
     assert_eq!(lint.stdout, "lint ok\n");
+}
+
+/// PLAN §4.32：`--template commander` 写 `role = "commander"`，PROFILE.md 用 Commander 模板；
+/// 模板语言按系统语言（LC_ALL > LC_MESSAGES > LANG），判断不出（沙箱默认没有 LANG）用英文。
+#[test]
+fn commander_template_follows_the_system_language() {
+    let mut sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire",
+        "boss",
+        "--agent",
+        "pi",
+        "--title",
+        "Commander",
+        "--template",
+        "commander",
+        "--json",
+    ]);
+    out.assert_code(0);
+    assert_eq!(out.json()["role"], "commander");
+    assert_eq!(out.json()["template"], "commander");
+    let toml = std::fs::read_to_string(sb.crew_home().join("staff/boss/profile.toml")).unwrap();
+    assert!(toml.contains("role = \"commander\""), "{toml}");
+    let md = std::fs::read_to_string(sb.crew_home().join("staff/boss/PROFILE.md")).unwrap();
+    assert!(md.starts_with("# boss\n"), "{md}");
+    assert!(
+        md.contains("One-line role: the user's single point of contact"),
+        "{md}"
+    );
+    sb.run(&["lint"]).assert_code(0);
+
+    sb.set_env("LANG", "zh_CN.UTF-8");
+    sb.run(&[
+        "hire",
+        "zh-boss",
+        "--agent",
+        "pi",
+        "--title",
+        "主管",
+        "--template",
+        "commander",
+    ])
+    .assert_code(0);
+    let md = std::fs::read_to_string(sb.crew_home().join("staff/zh-boss/PROFILE.md")).unwrap();
+    assert!(md.contains("一句话职责：用户的唯一入口"), "{md}");
+
+    // LC_ALL 优先于 LANG；C.UTF-8 判断不出语言，回落到英文。
+    sb.set_env("LC_ALL", "C.UTF-8");
+    sb.run(&["hire", "plain", "--agent", "pi", "--title", "x"])
+        .assert_code(0);
+    let md = std::fs::read_to_string(sb.crew_home().join("staff/plain/PROFILE.md")).unwrap();
+    assert!(md.contains("One-line role:"), "{md}");
+}
+
+/// 不认识的模板是用法错误（exit 2），什么都不写；`--from` 不能和 `--template` 一起用。
+#[test]
+fn unknown_template_is_a_usage_error() {
+    let sb = Sandbox::new();
+    let out = sb.run(&[
+        "hire",
+        "x",
+        "--agent",
+        "pi",
+        "--title",
+        "x",
+        "--template",
+        "boss",
+    ]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--template"), "{}", out.stderr);
+    let out = sb.run(&["hire", "--from", "/nowhere", "--template", "commander"]);
+    out.assert_code(2);
+    assert!(out.stderr.contains("--template"), "{}", out.stderr);
+    assert!(out.stderr.contains("\nhint: "), "{}", out.stderr);
+    assert!(!sb.crew_home().join("staff/x").exists());
 }

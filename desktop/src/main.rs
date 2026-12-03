@@ -1,33 +1,43 @@
-//! crew desktop shell (DESIGN 15, PLAN §4.12): pick where to run, start
-//! `crew serve --port 0 --no-open`, open the printed address in the window.
-//! Closing the window hides it to the tray; the tray's Quit (or closing the
-//! window when there is no tray) stops the child. No business logic lives here.
+//! crew desktop shell (DESIGN 15, PLAN §4.12, §4.31): pick where to run,
+//! start `crew serve --stdio`, open the app's own crew page and carry its
+//! `/api/*` requests and terminal streams to serve over the child's stdin /
+//! stdout ([`backend`]). Closing the window hides it to the tray; the tray's
+//! Quit (or closing the window when there is no tray) stops the child. No
+//! business logic lives here: the shell moves bytes, never reads them.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backend;
 mod browser;
 mod child;
+mod dev;
 mod launch;
 mod page;
+mod reveal;
 mod tray;
+mod wire;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::Value;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{Cookie, NewWindowResponse, PageLoadEvent};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
+use backend::{ApiReply, Backend, Sink};
 use child::Running;
 use launch::{Config, Location, Os, Problem};
+use reveal::UiTheme;
 use tray::{OnClose, Reopen, TrayTexts};
 
 const MAIN: &str = "main";
@@ -36,12 +46,12 @@ const MAIN: &str = "main";
 /// is a tray, so the sentence names both ways of quitting.
 const REOPEN_HINT: &str = "quit crew from the tray menu (or close the window if there is no tray icon), then open it again";
 
-/// Set while the crew window is being replaced after a restart. The window
-/// list is empty for a moment, and the shell must not read that as the user
-/// closing everything.
-static RESTARTING: AtomicBool = AtomicBool::new(false);
-/// The window showing the crew serve page; no capability lists it.
+/// The window showing the crew page (`app.html`); `capabilities/crew.json`
+/// lists the commands it may call.
 const CREW: &str = "crew";
+/// Sent to the crew window when serve came back after a restart and passed
+/// the hello check: the page refetches and reopens its terminals.
+const BACKEND_RESTARTED: &str = "backend-restarted";
 const CONFIG_FILE: &str = "config.json";
 /// How long a start from the saved choice may run with no window before the
 /// chooser shows its 「正在启动…」: a fast start shows only the crew window,
@@ -107,7 +117,6 @@ struct Restart {
     workdir: String,
     path: String,
     env: Vec<(String, String)>,
-    exit_on_stdin_close: bool,
 }
 
 struct Inner {
@@ -128,6 +137,23 @@ impl Shell {
         let running = self.inner.lock().ok().and_then(|mut i| i.running.take());
         if let Some(r) = running {
             r.stop();
+        }
+    }
+
+    /// The running serve's connection, or the reply the page gets instead:
+    /// `restarting` while a start or a W5 restart is under way, `stopped`
+    /// otherwise.
+    fn backend(&self) -> Result<std::sync::Arc<Backend>, ApiReply> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| ApiReply::unavailable("stopped"))?;
+        match &inner.running {
+            Some(r) => Ok(std::sync::Arc::clone(&r.backend)),
+            None if inner.restart.is_some() || inner.starting.is_some() => {
+                Err(ApiReply::unavailable("restarting"))
+            }
+            None => Err(ApiReply::unavailable("stopped")),
         }
     }
 
@@ -214,9 +240,11 @@ struct StateView {
     /// A start from the saved choice still running: the chooser shows only
     /// its progress, not the form.
     starting: Option<Location>,
-    /// The web page's last language, for the chooser page (it cannot read
-    /// the page's cookie: different origin).
+    /// The crew page's last language (`set_ui_lang`), for the chooser page.
     ui_lang: Option<String>,
+    /// The crew page's last theme (`set_ui_theme`): the chooser paints in it
+    /// instead of guessing from `prefers-color-scheme` ([`reveal`]).
+    ui_theme: Option<String>,
 }
 
 fn home() -> String {
@@ -231,12 +259,17 @@ fn home() -> String {
 /// without this a shell that started inside `HC_SESSION=crew-x` would serve
 /// the default session instead.
 fn session_env() -> Vec<(String, String)> {
-    match std::env::var("HC_SESSION") {
+    let mut env = match std::env::var("HC_SESSION") {
         Ok(raw) => launch::usable_session(&raw)
             .map(|v| vec![("HC_SESSION".to_string(), v)])
             .unwrap_or_default(),
         Err(_) => Vec::new(),
+    };
+    // Development builds only: keep crew serve off the real ~/.crew ([`dev`]).
+    if let Some(home) = dev::crew_home() {
+        env.push(("CREW_HOME".to_string(), home));
     }
+    env
 }
 
 fn bundled_crew() -> Option<String> {
@@ -273,12 +306,13 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         error: inner.error.clone().or_else(|| listing.err()),
         starting: inner.starting.as_ref().map(|(_, loc)| loc.clone()),
         ui_lang: inner.config.ui_lang.clone(),
+        ui_theme: inner.config.ui_theme.clone(),
     })
 }
 
 /// The chooser page hands over the tray translations of every language it
-/// has, because later language switches happen in the remote page, which
-/// has no IPC (proposal §3.3.1). `lang` is the chooser's own language.
+/// has; the crew page later only says which language it switched to
+/// ([`set_ui_lang`]). `lang` is the chooser's own language.
 #[tauri::command]
 async fn set_tray_texts(
     shell: State<'_, Shell>,
@@ -292,6 +326,187 @@ async fn set_tray_texts(
         .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
     tray.texts = texts;
     tray.show(&lang);
+    Ok(())
+}
+
+/// The crew page's terminal channels: output as raw bytes (an `ArrayBuffer`
+/// in the page), events as JSON (PLAN §4.31.1).
+struct PageSink {
+    data: Channel<InvokeResponseBody>,
+    events: Channel<Value>,
+}
+
+impl Sink for PageSink {
+    fn data(&self, bytes: Vec<u8>) {
+        let _ = self.data.send(InvokeResponseBody::Raw(bytes));
+    }
+
+    fn event(&self, event: Value) {
+        let _ = self.events.send(event);
+    }
+}
+
+/// Carries one `/api/*` request of the crew page to serve (PLAN §4.31.1).
+/// Every outcome, the shell's own refusals included, is a normal reply.
+#[tauri::command]
+async fn api(
+    shell: State<'_, Shell>,
+    method: String,
+    path: String,
+    body: Option<String>,
+    if_match: Option<String>,
+) -> Result<ApiReply, ()> {
+    let backend = match shell.backend() {
+        Ok(b) => b,
+        Err(reply) => return Ok(reply),
+    };
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || backend.api(&method, &path, body, if_match))
+            .await
+            .unwrap_or_else(|e| {
+                ApiReply::made_up(
+                    500,
+                    &format!("the shell could not carry the request: {e}"),
+                    REOPEN_HINT,
+                    serde_json::json!({}),
+                )
+            }),
+    )
+}
+
+#[tauri::command]
+fn term_open(
+    shell: State<'_, Shell>,
+    path: String,
+    on_data: Channel<InvokeResponseBody>,
+    on_event: Channel<Value>,
+) -> u32 {
+    let sink = std::sync::Arc::new(PageSink {
+        data: on_data,
+        events: on_event,
+    });
+    match shell.backend() {
+        Ok(backend) => backend.term_open(&path, sink),
+        Err(_) => {
+            sink.event(
+                serde_json::json!({ "type": "closed", "code": 1012, "reason": "backend-stopped" }),
+            );
+            0
+        }
+    }
+}
+
+#[tauri::command]
+fn term_input(shell: State<'_, Shell>, id: u32, data: Vec<u8>) {
+    if let Ok(backend) = shell.backend() {
+        backend.term_input(id, &data);
+    }
+}
+
+#[tauri::command]
+fn term_text(shell: State<'_, Shell>, id: u32, text: String) {
+    if let Ok(backend) = shell.backend() {
+        backend.term_text(id, &text);
+    }
+}
+
+#[tauri::command]
+fn term_ack(shell: State<'_, Shell>, id: u32, bytes: u32) {
+    if let Ok(backend) = shell.backend() {
+        backend.term_ack(id, bytes);
+    }
+}
+
+/// Unknown or already ended ids are fine (PLAN §4.31.1).
+#[tauri::command]
+fn term_close(shell: State<'_, Shell>, id: u32) {
+    if let Ok(backend) = shell.backend() {
+        backend.term_close(id);
+    }
+}
+
+/// Where serve runs and what it said hello with, plus the old page's
+/// preferences for a one-time move to localStorage (PLAN §4.31.1).
+#[tauri::command]
+async fn get_desktop(
+    shell: State<'_, Shell>,
+    window: tauri::WebviewWindow,
+) -> Result<page::Desktop, Problem> {
+    let (location, hello) = {
+        let inner = shell
+            .inner
+            .lock()
+            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
+        let running = inner.running.as_ref().ok_or_else(|| {
+            Problem::new(
+                "crew serve is not running",
+                "wait for it to start again, or pick a run location in the chooser",
+            )
+        })?;
+        (running.location.clone(), running.hello.clone())
+    };
+    // Off the main thread: reading cookies from an event handler deadlocks on
+    // Windows.
+    let legacy_cookie = tauri::async_runtime::spawn_blocking(move || {
+        let url = Url::parse(page::LEGACY_ORIGIN).ok()?;
+        let cookies = window.cookies_for_url(url).ok()?;
+        page::legacy_cookie(cookies.iter().map(|c| (c.name(), c.value())))
+    })
+    .await
+    .ok()
+    .flatten();
+    Ok(page::Desktop {
+        location,
+        frame: "custom",
+        api: hello.api,
+        build: hello.build,
+        legacy_cookie,
+    })
+}
+
+#[tauri::command]
+fn switch_location(app: AppHandle) {
+    switch_location_now(&app);
+}
+
+/// The crew page switched language: the tray follows, and `ui_lang` is kept
+/// for the chooser and the next start.
+#[tauri::command]
+fn set_ui_lang(shell: State<'_, Shell>, lang: String) -> Result<(), Problem> {
+    tray::check_lang(&lang)?;
+    if let Ok(mut t) = shell.tray.lock()
+        && t.lang.as_deref() != Some(lang.as_str())
+    {
+        t.show(&lang);
+    }
+    remember_ui_lang(&shell, &lang);
+    Ok(())
+}
+
+/// The crew page's theme changed (or it started): the crew window's
+/// background follows at once, and `ui_theme` is kept so the next start opens
+/// the window in that colour before the page has painted ([`reveal`]).
+#[tauri::command]
+fn set_ui_theme(app: AppHandle, shell: State<'_, Shell>, theme: String) -> Result<(), Problem> {
+    let Some(parsed) = UiTheme::parse(&theme) else {
+        return Err(Problem::new(
+            format!("set_ui_theme: unknown theme {theme:?}"),
+            "the crew page sends dark or light; reinstall the app if this keeps happening",
+        ));
+    };
+    if let Some(w) = app.get_webview_window(CREW) {
+        let _ = w.set_background_color(Some(reveal::crew_background(parsed)));
+    }
+    let Ok(mut inner) = shell.inner.lock() else {
+        return Ok(());
+    };
+    if inner.config.ui_theme.as_deref() == Some(parsed.tag()) {
+        return Ok(());
+    }
+    inner.config.ui_theme = Some(parsed.tag().to_string());
+    if let Err(p) = save_config(&shell.config_path, &inner.config) {
+        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+    }
     Ok(())
 }
 
@@ -383,6 +598,10 @@ fn start_blocking(
     let os = Os::current();
     // An empty crew path means 「自动」; a typed one is pinned (PLAN §4.12).
     let mut typed = launch::clean_path(&crew);
+    // A development build runs this worktree's crew when none is typed
+    // ([`dev`]). Only for this start: it is not the user's input, so it is
+    // never pinned or saved into the config.
+    let dev_crew = if typed.is_empty() { dev::crew() } else { None };
     if location == Location::Native && !typed.is_empty() {
         typed = launch::resolve_native_exe(&typed, os, |p| Path::new(p).is_file());
     }
@@ -401,9 +620,14 @@ fn start_blocking(
     let resolved = match launch::check_workdir(&location, &spot.workdir, os) {
         Err(p) => Err(p),
         Ok(()) => {
+            let mut candidate = spot.clone();
+            if let Some(dev_crew) = &dev_crew {
+                candidate.exe = dev_crew.clone();
+                candidate.pinned = true;
+            }
             let (r, cache) = launch::resolve_crew(
                 &location,
-                &spot,
+                &candidate,
                 bundled_crew().as_deref(),
                 os,
                 |p| Path::new(p).is_file(),
@@ -464,11 +688,14 @@ fn start_blocking(
         &resolved.path,
         &env,
         id,
-        resolved.exit_on_stdin_close,
     )
     .map_err(|p| explain_wsl(&location, p))?;
-    let url = Url::parse(&running.url)
-        .map_err(|e| Problem::new(format!("unexpected address: {e}"), "check crew is crew-rs"))?;
+    // PLAN §4.31.3: the api levels must be equal, or the page would talk to a
+    // serve it does not understand. The chooser shows how to update.
+    if let Err(p) = launch::check_api(&location, backend::EXPECTED_API, &running.hello) {
+        running.stop();
+        return Err(p);
+    }
     if let Ok(mut inner) = shell.inner.lock() {
         inner.running = Some(running);
         // Only WSL restarts by itself (W5); native starts stay as they were.
@@ -479,7 +706,6 @@ fn start_blocking(
                 workdir: spot.workdir.clone(),
                 path: resolved.path.clone(),
                 env: env.clone(),
-                exit_on_stdin_close: resolved.exit_on_stdin_close,
             }),
             Location::Native => None,
         };
@@ -514,7 +740,7 @@ fn start_blocking(
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
         // Ended only once the window is open, so a failure still reaches
         // `start_saved`'s error path.
-        open_crew_window(app, url, &title, &location, true)
+        open_crew_window(app, &title, true)
             .inspect(|()| auto.into_iter().for_each(|a| _ = shell.finish_start(a)))
     };
     opened.inspect_err(|_| shell.stop())?;
@@ -522,35 +748,23 @@ fn start_blocking(
     Ok(())
 }
 
-/// Opens the crew serve page in its own window, then closes the chooser.
-///
-/// A fresh window, not a navigation of the chooser: crew serve swaps the
-/// `?token=` for a `SameSite=Strict` cookie and redirects to `/`, and WebKit
-/// treats a navigation started from the local `tauri://` page as cross-site,
-/// so the cookie would be withheld and the page would answer 401. A first
-/// load has no initiator. It also keeps the remote page in a window that no
-/// capability mentions.
-///
-/// The page learns `location` and the switch address from [`page::script`],
-/// and switches by navigating there ([`page::is_switch`]); see `page`.
-/// Links out of the page open in the system browser, never in this window
-/// ([`page::navigation`], [`page::new_window`]).
-fn open_crew_window(
-    app: &AppHandle,
-    url: Url,
-    title: &str,
-    location: &Location,
-    visible: bool,
-) -> Result<(), Problem> {
+/// Opens the crew page (`app.html`, part of the app) in its own window; the
+/// chooser closes once the crew window is on screen ([`Reveal`]). The page reaches crew serve only through the shell's
+/// commands; links out of it open in the system browser, never in this
+/// window ([`page::navigation`], [`page::new_window`]).
+fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), Problem> {
     if let Some(old) = app.get_webview_window(CREW) {
         let _ = old.destroy();
     }
-    // The page changes its title whenever it switches language, so a title
-    // change or a finished load is the cue to re-read `crew-lang`.
-    let restored = AtomicBool::new(false);
-    let script = page::script(location, &url);
-    let (handle, origin) = (app.clone(), url.clone());
-    let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::External(url))
+    let shown = Arc::new(Reveal {
+        replaces_chooser: true,
+        ..Reveal::default()
+    });
+    let on_load = Arc::clone(&shown);
+    let saved = saved_theme(app);
+    let dev_server = dev::server(app);
+    let dev_new_window = dev_server.clone();
+    let mut builder = WebviewWindowBuilder::new(app, CREW, WebviewUrl::App(page::APP_PAGE.into()))
         // Tauri installs its own drag-and-drop handler on every webview by
         // default, to report dropped files as `DragDropEvent`s. That handler
         // replaces WebView2's on Windows and connects GTK's on Linux, and it
@@ -560,21 +774,18 @@ fn open_crew_window(
         // desktop app). No `DragDropEvent` is handled anywhere in this shell,
         // so nothing is lost.
         .disable_drag_drop_handler()
-        .initialization_script(script)
-        .on_navigation(move |target| match page::navigation(target, &origin) {
-            page::Navigation::Stay => true,
-            page::Navigation::Switch => {
-                switch_location(&handle);
-                false
-            }
-            page::Navigation::Browser => {
-                open_in_browser(target);
-                false
-            }
-            page::Navigation::Ignore => false,
-        })
-        .on_new_window(|target, _features| {
-            if page::new_window(&target) {
+        .on_navigation(
+            move |target| match page::navigation(target, dev_server.as_ref()) {
+                page::Navigation::Stay => true,
+                page::Navigation::Browser => {
+                    open_in_browser(target);
+                    false
+                }
+                page::Navigation::Ignore => false,
+            },
+        )
+        .on_new_window(move |target, _features| {
+            if page::new_window(&target, dev_new_window.as_ref()) {
                 open_in_browser(&target);
             }
             NewWindowResponse::Deny
@@ -586,14 +797,12 @@ fn open_crew_window(
         .decorations(false)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
-        // A window the user sent to the tray stays there: a serve restart in
-        // the background must not pop it back up.
-        .visible(visible)
-        .on_document_title_changed(|window, _title| follow_page_lang(window, false))
+        // Hidden until the page has painted, then shown unless the user had
+        // sent the window to the tray ([`reveal`]).
+        .visible(false)
         .on_page_load(move |window, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                let first = !restored.swap(true, Ordering::Relaxed);
-                follow_page_lang(window, first);
+            if visible && payload.event() == PageLoadEvent::Finished {
+                show_once(&window, &on_load);
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -601,128 +810,91 @@ fn open_crew_window(
             .icon(icon.clone())
             .map_err(|e| Problem::new(format!("invalid window icon: {e}"), "rebuild the shell"))?;
     }
-    builder
+    if let Some(theme) = saved {
+        builder = builder.background_color(reveal::crew_background(theme));
+    }
+    let window = builder
         .build()
         .map_err(|e| Problem::new(format!("cannot open the window: {e}"), REOPEN_HINT))?;
-    if let Some(chooser) = app.get_webview_window(MAIN) {
+    let theme = saved.unwrap_or_else(|| system_theme(&window));
+    let _ = window.set_background_color(Some(reveal::crew_background(theme)));
+    if visible {
+        show_later(window, shown);
+    } else if let Some(chooser) = app.get_webview_window(MAIN) {
         let _ = chooser.destroy();
     }
     Ok(())
 }
 
-/// Sends the crew window to a restarted `crew serve` (W5): the new address
-/// has a new port and a new token, so the page left on the old one can only
-/// fail. Navigating the old window would keep its init script bound to the
-/// old origin, so the window is reopened on the new address instead.
-fn follow_restart(app: &AppHandle, url: &str, location: &Location) {
-    let Ok(url) = Url::parse(url) else {
-        eprintln!("crew-desktop: crew serve reported an unexpected address: {url}");
-        return;
-    };
-    let title = match location {
-        Location::Native => "crew".to_string(),
-        Location::Wsl { distro } => format!("crew (WSL: {distro})"),
-    };
-    let old = app.get_webview_window(CREW);
-    let current = old.as_ref().and_then(|w| w.url().ok());
-    if !page::follows_restart(current.as_ref(), &url) {
+/// One hidden window waiting for its page ([`reveal`]).
+#[derive(Default)]
+struct Reveal {
+    shown: AtomicBool,
+    /// The crew window takes the chooser's place: the chooser stays up until
+    /// the crew window is on screen, so a start from the chooser never leaves
+    /// the screen empty in between.
+    replaces_chooser: bool,
+}
+
+/// Shows `window` the first time this is called for it.
+fn show_once(window: &WebviewWindow, reveal: &Reveal) {
+    if reveal.shown.swap(true, Ordering::SeqCst) {
         return;
     }
-    // Closing the window only hides it while there is a tray, so a restart
-    // has to bring it back the way the user left it.
-    let visible = old
-        .as_ref()
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(true);
-    // A webview is destroyed on the event loop, and its label only frees up
-    // once that happened, so the old window goes out first and this thread
-    // waits for it before opening the new one. The shell would exit on an
-    // empty window list, hence the flag.
-    RESTARTING.store(true, Ordering::SeqCst);
-    let closers = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(old) = closers.get_webview_window(CREW) {
-            let _ = old.destroy();
+    let _ = window.show();
+    let _ = window.set_focus();
+    if reveal.replaces_chooser
+        && let Some(chooser) = window.app_handle().get_webview_window(MAIN)
+    {
+        let _ = chooser.destroy();
+    }
+}
+
+/// The [`reveal::FALLBACK`]: shows `window` if its page has not done so yet.
+///
+/// A window destroyed before then (serve exited, the user switched location)
+/// counts as done: the fallback must not act on it later, or `show_once`
+/// would close a chooser opened after it and leave no window at all.
+fn show_later(window: WebviewWindow, reveal: Arc<Reveal>) {
+    let on_destroy = Arc::clone(&reveal);
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            on_destroy.shown.store(true, Ordering::SeqCst);
         }
     });
-    for _ in 0..50 {
-        if app.get_webview_window(CREW).is_none() {
-            break;
+    thread::spawn(move || {
+        thread::sleep(reveal::FALLBACK);
+        if !reveal.shown.load(Ordering::SeqCst) {
+            eprintln!(
+                "crew-desktop: the page did not finish loading in time; showing the window anyway"
+            );
+            show_once(&window, &reveal);
         }
-        thread::sleep(Duration::from_millis(100));
-    }
-    let mut last = None;
-    let mut opened = false;
-    for _ in 0..50 {
-        match open_crew_window(app, url.clone(), &title, location, visible) {
-            Ok(()) => {
-                opened = true;
-                break;
-            }
-            Err(p) => {
-                last = Some(p);
-                thread::sleep(Duration::from_millis(100));
-            }
-        }
-    }
-    RESTARTING.store(false, Ordering::SeqCst);
-    if let Some(p) = last.filter(|_| !opened) {
-        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-    }
+    });
+}
+
+fn system_theme(window: &WebviewWindow) -> UiTheme {
+    window
+        .theme()
+        .map(UiTheme::of_system)
+        .unwrap_or(UiTheme::Dark)
+}
+
+/// The crew page's theme as it last reported it (`set_ui_theme`).
+fn saved_theme(app: &AppHandle) -> Option<UiTheme> {
+    let shell = app.state::<Shell>();
+    let inner = shell.inner.lock().ok()?;
+    inner.config.ui_theme.as_deref().and_then(UiTheme::parse)
 }
 
 fn open_in_browser(url: &Url) {
     if let Err(e) = browser::open(url) {
-        // Only the origin: the query may carry a crew serve `?token=`.
+        // Only the origin: the query is the page's business.
         let site = url.origin().ascii_serialization();
         eprintln!(
             "crew-desktop: cannot open a link to {site} in the system browser: {e}\nhint: copy the link from the terminal into a browser"
         );
     }
-}
-
-/// Reads the page's `crew-lang` cookie on its own thread (on Windows,
-/// reading cookies from an event handler deadlocks) and switches the tray
-/// and `ui_lang` to it. Idempotent: a repeated cue reads the same cookie.
-///
-/// `first` is the window's first finished load: if the cookie is gone but
-/// the shell remembers a language, it is written back and the page reloaded
-/// once, so the page does not fall back to the system language.
-fn follow_page_lang(window: WebviewWindow, first: bool) {
-    thread::spawn(move || {
-        let Ok(mut origin) = window.url() else {
-            return;
-        };
-        if !matches!(origin.scheme(), "http" | "https") {
-            return;
-        }
-        origin.set_path("/");
-        origin.set_query(None);
-        origin.set_fragment(None);
-        let cookies = match window.cookies_for_url(origin.clone()) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!(
-                    "crew-desktop: cannot read the page cookies: {e}\nhint: the tray keeps its current language"
-                );
-                return;
-            }
-        };
-        let found = tray::lang_from_cookies(cookies.iter().map(|c| (c.name(), c.value())));
-        let shell = window.state::<Shell>();
-        let Some(lang) = found else {
-            if first {
-                restore_page_lang(&window, &shell, &origin);
-            }
-            return;
-        };
-        if let Ok(mut t) = shell.tray.lock()
-            && t.lang.as_deref() != Some(lang.as_str())
-        {
-            t.show(&lang);
-        }
-        remember_ui_lang(&shell, &lang);
-    });
 }
 
 fn remember_ui_lang(shell: &Shell, lang: &str) {
@@ -738,39 +910,10 @@ fn remember_ui_lang(shell: &Shell, lang: &str) {
     }
 }
 
-/// Writes the remembered `ui_lang` back as the page's cookie and reloads.
-/// Runs only for the first load of a window, so it cannot loop.
-fn restore_page_lang(window: &WebviewWindow, shell: &Shell, origin: &Url) {
-    let Some(lang) = shell
-        .inner
-        .lock()
-        .ok()
-        .and_then(|i| i.config.ui_lang.clone())
-    else {
-        return;
-    };
-    let Some(host) = origin.host_str() else {
-        return;
-    };
-    // Same attributes as the page's own `rememberLang` (web/src/i18n/I18nProvider.tsx).
-    let cookie = Cookie::build((tray::LANG_COOKIE, lang))
-        .domain(host.to_string())
-        .path("/")
-        .same_site(tauri::webview::cookie::SameSite::Strict)
-        .max_age(tauri::webview::cookie::time::Duration::days(365))
-        .build();
-    let result = window.set_cookie(cookie).and_then(|()| window.reload());
-    if let Err(e) = result {
-        eprintln!(
-            "crew-desktop: cannot restore the page language: {e}\nhint: switch the language once in the page"
-        );
-    }
-}
-
-/// The settings page's 「Switch location…」: stops crew serve and shows the
-/// chooser's form. On its own thread under `windows`: it is called from the
-/// crew window's navigation handler, and it destroys that window.
-fn switch_location(app: &AppHandle) {
+/// The settings page's 「Switch location…」 (`switch_location`): stops crew
+/// serve and shows the chooser's form. On its own thread under `windows`: it
+/// destroys the crew window that called it.
+fn switch_location_now(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let shell = app.state::<Shell>();
@@ -806,14 +949,42 @@ fn show_chooser(app: &AppHandle, choose: bool) {
                 if choose {
                     conf.url = WebviewUrl::App("index.html?choose=1".into());
                 }
-                WebviewWindowBuilder::from_config(app, &conf)
+                // Hidden until its page has painted, like the crew window ([`reveal`]).
+                conf.visible = false;
+                // The chooser has no theme setting of its own: it takes the crew
+                // page's (`set_ui_theme`) when there is one. An explicit window
+                // theme also fixes what the page sees as `prefers-color-scheme`;
+                // left to WebView2's own guess it changed while the chooser was
+                // open (dark, a light frame on Start, dark again; 2026-12-03).
+                let saved = saved_theme(app);
+                if let Some(theme) = saved {
+                    conf.theme = Some(theme.window_theme());
+                    conf.background_color = Some(reveal::chooser_background(theme));
+                }
+                let shown = Arc::new(Reveal::default());
+                let on_load = Arc::clone(&shown);
+                let built = WebviewWindowBuilder::from_config(app, &conf)
+                    .map(|b| {
+                        b.on_page_load(move |window, payload| {
+                            if payload.event() == PageLoadEvent::Finished {
+                                show_once(&window, &on_load);
+                            }
+                        })
+                    })
                     .and_then(|b| b.build())
                     .inspect_err(|e| {
                         eprintln!(
                             "crew-desktop: cannot open the chooser window: {e}\nhint: {REOPEN_HINT}"
                         )
                     })
-                    .ok()
+                    .ok();
+                if let Some(w) = &built {
+                    let theme = saved.unwrap_or_else(|| system_theme(w));
+                    let _ = w.set_background_color(Some(reveal::chooser_background(theme)));
+                    show_later(w.clone(), shown);
+                }
+                // Shown by its own page load, not here.
+                None
             }),
     };
     if let Some(w) = window {
@@ -965,7 +1136,16 @@ fn watch(app: AppHandle, first: u64) {
             }
             if let Some(status) = running.exited() {
                 let tail = running.stderr_tail();
+                let backend = std::sync::Arc::clone(&running.backend);
                 let restart = inner.restart.clone();
+                // The page's streams end now; with a restart coming, the page
+                // waits for `backend-restarted` to reopen them.
+                let reason = if restart_delay(tries).is_some() && restart.is_some() {
+                    "backend-restarted"
+                } else {
+                    "backend-stopped"
+                };
+                backend.end_streams(reason);
                 inner.running = None;
                 drop(inner);
                 if let (Some(delay), Some(r)) = (restart_delay(tries), restart) {
@@ -983,17 +1163,25 @@ fn watch(app: AppHandle, first: u64) {
                     drop(inner);
                     let shell = app.state::<Shell>();
                     let next = shell.next_id.fetch_add(1, Ordering::Relaxed);
-                    match child::start(
-                        &r.location,
-                        &r.crew,
-                        &r.workdir,
-                        &r.path,
-                        &r.env,
-                        next,
-                        r.exit_on_stdin_close,
-                    ) {
+                    let started =
+                        child::start(&r.location, &r.crew, &r.workdir, &r.path, &r.env, next)
+                            .and_then(|running| {
+                                // The crew in the distro may have been replaced while
+                                // it was down (PLAN §4.31.3).
+                                match launch::check_api(
+                                    &r.location,
+                                    backend::EXPECTED_API,
+                                    &running.hello,
+                                ) {
+                                    Ok(()) => Ok(running),
+                                    Err(p) => {
+                                        running.stop();
+                                        Err(p)
+                                    }
+                                }
+                            });
+                    match started {
                         Ok(running) => {
-                            let url = running.url.clone();
                             if let Ok(mut inner) = shell.inner.lock() {
                                 if inner.running.is_some() {
                                     running.stop();
@@ -1001,10 +1189,14 @@ fn watch(app: AppHandle, first: u64) {
                                 }
                                 inner.running = Some(running);
                             }
-                            // The new serve bound a new port and minted a new
-                            // token: the window left on the old address shows
-                            // a page that cannot connect (D1).
-                            follow_restart(&app, &url, &r.location);
+                            // Nothing to reopen: the page is local and its
+                            // next `api` call reaches the new serve. It only
+                            // has to refetch and reopen its terminals.
+                            if let Err(e) = app.emit_to(CREW, BACKEND_RESTARTED, ()) {
+                                eprintln!(
+                                    "crew-desktop: cannot tell the page that crew serve restarted: {e}"
+                                );
+                            }
                             restarted = Instant::now();
                             id = next;
                             continue;
@@ -1122,6 +1314,14 @@ fn main() {
             reopen_window(app);
         }))
         .on_window_event(|window, event| {
+            // The crew page is gone (switch location, restart of the shell's
+            // windows): its terminal streams have nobody to deliver to.
+            if let WindowEvent::Destroyed = event
+                && window.label() == CREW
+                && let Ok(backend) = window.state::<Shell>().backend()
+            {
+                backend.close_all_streams();
+            }
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
             };
@@ -1131,7 +1331,21 @@ fn main() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, start, set_tray_texts])
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            start,
+            set_tray_texts,
+            api,
+            term_open,
+            term_input,
+            term_text,
+            term_ack,
+            term_close,
+            get_desktop,
+            switch_location,
+            set_ui_lang,
+            set_ui_theme
+        ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let config_path = dir.join(CONFIG_FILE);
@@ -1160,6 +1374,13 @@ fn main() {
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
                 Err(e) => eprintln!("crew-desktop: the tray is unavailable: {e}\nhint: closing the window quits the shell"),
             }
+            if dev::mock() {
+                // Development only: the page runs on the mock backend, no crew serve.
+                if let Err(p) = open_crew_window(app.handle(), "crew (mock)", true) {
+                    eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+                }
+                return Ok(());
+            }
             match saved {
                 Some((loc, crew, workdir)) => {
                     start_saved(app.handle().clone(), id, loc, crew, workdir);
@@ -1180,12 +1401,10 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| match event {
-        RunEvent::ExitRequested { api, .. } if RESTARTING.load(Ordering::SeqCst) => {
-            api.prevent_exit();
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<Shell>().stop();
         }
-        RunEvent::Exit => app.state::<Shell>().stop(),
-        _ => {}
     });
 }
 
@@ -1238,8 +1457,8 @@ mod tests {
         assert_eq!(keep_awake_to_stop(Some(&Location::Native), &ubuntu), None);
     }
 
-    /// PLAN §4.12: the local chooser window `main` gets the shell's own
-    /// commands, the crew serve page gets window control and nothing else.
+    /// PLAN §4.12, §4.31: the chooser window `main` gets its three commands,
+    /// the crew page its own set; neither gets the other's.
     #[test]
     fn capabilities_grant_the_windows_the_least_they_need() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1251,12 +1470,15 @@ mod tests {
         assert_eq!(
             files,
             ["crew.json", "main.json"],
-            "a third capability file could grant the crew window more than window control"
+            "a third capability file could grant a window more than it needs"
         );
 
         let cap: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
         assert_eq!(cap["windows"], serde_json::json!(["main"]));
-        assert!(cap.get("remote").is_none(), "remote pages must get no IPC");
+        assert!(
+            cap.get("remote").is_none(),
+            "no remote origin may call the chooser's commands"
+        );
         assert!(cap.get("webviews").is_none());
         let mut perms: Vec<&str> = cap["permissions"]
             .as_array()
@@ -1270,15 +1492,16 @@ mod tests {
             ["allow-get-state", "allow-set-tray-texts", "allow-start"]
         );
 
-        // The crew window draws its own title bar (PLAN §4.12「窗口控制」), so
-        // it needs window control and nothing else.
+        // The crew page is local (PLAN §4.31): no remote origin, window control
+        // for its own title bar, the commands that carry its requests and
+        // streams, and the event listener for `backend-restarted`. Never the
+        // chooser's commands.
         let crew: Value = serde_json::from_str(include_str!("../capabilities/crew.json")).unwrap();
         assert_eq!(crew["windows"], serde_json::json!(["crew"]));
         assert!(crew.get("webviews").is_none());
-        assert_eq!(
-            crew["remote"]["urls"],
-            serde_json::json!(["http://127.0.0.1:*"]),
-            "only the loopback origin crew serve binds may use window control"
+        assert!(
+            crew.get("remote").is_none(),
+            "only the app's own page may call these"
         );
         let mut perms: Vec<&str> = crew["permissions"]
             .as_array()
@@ -1290,6 +1513,18 @@ mod tests {
         assert_eq!(
             perms,
             [
+                "allow-api",
+                "allow-get-desktop",
+                "allow-set-ui-lang",
+                "allow-set-ui-theme",
+                "allow-switch-location",
+                "allow-term-ack",
+                "allow-term-close",
+                "allow-term-input",
+                "allow-term-open",
+                "allow-term-text",
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
                 "core:window:allow-close",
                 "core:window:allow-internal-toggle-maximize",
                 "core:window:allow-is-maximized",
@@ -1297,7 +1532,7 @@ mod tests {
                 "core:window:allow-start-dragging",
                 "core:window:allow-toggle-maximize",
             ],
-            "the crew window gets window control only, never a shell command"
+            "the crew window gets its own commands, window control and the event listener only"
         );
 
         // Capabilities can also be inlined in tauri.conf.json; there must be none.
@@ -1330,28 +1565,8 @@ mod tests {
             "the crew window must drop the system frame: the page draws the title bar and its buttons (PLAN §4.12「窗口控制」)"
         );
         assert!(
-            builder.contains(".visible(visible)"),
-            "the crew window must honour the visibility it is opened with, or a restart pops a hidden window back up"
-        );
-    }
-
-    #[test]
-    fn a_restart_opens_the_window_with_the_visibility_it_had() {
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
-            .expect("the shell source");
-        let start = source
-            .find("fn follow_restart")
-            .expect("follow_restart moved; update this test");
-        let rest = &source[start..];
-        let end = rest[1..].find("\nfn ").map_or(rest.len(), |at| at + 1);
-        let body = &rest[..end];
-        assert!(
-            body.contains("is_visible()"),
-            "a restart must read the visibility of the window it replaces"
-        );
-        assert!(
-            body.contains("open_crew_window(app, url.clone(), &title, location, visible)"),
-            "a restart must pass the old visibility to the new window"
+            builder.contains(".visible(false)") && builder.contains("PageLoadEvent::Finished"),
+            "the crew window must stay hidden until its page has loaded (reveal), or every start flashes white and black"
         );
     }
 }

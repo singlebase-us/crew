@@ -592,9 +592,13 @@ fn name_dedup_against_live() {
     // 系统提示里的实例名也是去重后的名字。原生 Windows 上 argv 里是文件路径，
     // expected_pi 已逐字节核对文件内容。
     if cfg!(windows) {
-        assert!(expected_system(&sb, "fe-dev-repo-2").contains("实例 `fe-dev-repo-2`"));
+        assert!(expected_system(&sb, "fe-dev-repo-2").contains("instance `fe-dev-repo-2`"));
     } else {
-        assert!(calls[1].iter().any(|a| a.contains("实例 `fe-dev-repo-2`")));
+        assert!(
+            calls[1]
+                .iter()
+                .any(|a| a.contains("instance `fe-dev-repo-2`"))
+        );
     }
 
     // 显式 --name 撞名时拒绝，不自动改名。

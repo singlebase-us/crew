@@ -1,0 +1,87 @@
+// 外壳的 `get_desktop` 与几条外壳命令（PLAN §4.31.1）：取代原来初始化脚本注入的
+// `window.__CREW_DESKTOP__` 和「导航到保留路径」。启动时读一次（`loadDesktop`），之后同步取用。
+
+import { invoke, listen } from "./ipc.ts";
+
+/** 与 `desktop/src/launch.rs` 的 `Location` 同形（serde tag = "kind"）。 */
+export type RunLocation = { kind: "native" } | { kind: "wsl"; distro: string };
+
+export interface DesktopInfo {
+  location: RunLocation;
+  /** `"custom"`：窗口没有系统边框，标题栏与按钮由页面画（§4.12「窗口控制」）。 */
+  frame: string;
+  /** 当前 serve 的 `api` 号与构建（外壳已经核对过相等，这里只用于显示）。 */
+  api: number;
+  build: { version: string; commit: string };
+  /** 旧版存在 `127.0.0.1` 下的 `crew-*` cookie 原文，迁移偏好用（`i18n/prefs.ts`）；读不到为 `null`。 */
+  legacyCookie: string | null;
+}
+
+/** 校验 `get_desktop` 的回复；形状不对返回 `null`（当作不在桌面 app 里）。 */
+export function parseDesktop(value: unknown): DesktopInfo | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const location = parseLocation(v.location);
+  if (location === null || typeof v.frame !== "string") return null;
+  const build = typeof v.build === "object" && v.build !== null ? (v.build as Record<string, unknown>) : {};
+  return {
+    location,
+    frame: v.frame,
+    api: typeof v.api === "number" ? v.api : 0,
+    build: {
+      version: typeof build.version === "string" ? build.version : "",
+      commit: typeof build.commit === "string" ? build.commit : "",
+    },
+    legacyCookie: typeof v.legacyCookie === "string" ? v.legacyCookie : null,
+  };
+}
+
+function parseLocation(value: unknown): RunLocation | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { kind, distro } = value as Record<string, unknown>;
+  if (kind === "native") return { kind: "native" };
+  if (kind === "wsl" && typeof distro === "string" && distro !== "") return { kind: "wsl", distro };
+  return null;
+}
+
+let current: DesktopInfo | null = null;
+
+/** 启动时调一次。不在外壳里、或外壳回复不对时为 `null`。 */
+export async function loadDesktop(): Promise<DesktopInfo | null> {
+  try {
+    current = parseDesktop(await invoke("get_desktop"));
+  } catch {
+    current = null;
+  }
+  return current;
+}
+
+/** `loadDesktop` 读到的数据；不在桌面 app 里为 `null`。 */
+export function desktop(): DesktopInfo | null {
+  return current;
+}
+
+/** 结束 serve、回到选择页（外壳关掉本窗口）。 */
+export function switchLocation(): Promise<void> {
+  return invoke("switch_location").then(() => undefined);
+}
+
+/** 页面换了语言：外壳据此改托盘文字（取代读 cookie `crew-lang`）。失败只记控制台。 */
+export function setUiLang(lang: string): void {
+  if (current === null) return;
+  invoke("set_ui_lang", { lang }).catch((err: unknown) => console.warn("crew: set_ui_lang failed", err));
+}
+
+/**
+ * 页面当前生效的主题：外壳据此设窗口背景，并记下来，下次启动在页面画出来之前就用对颜色（启动不闪，
+ * 用户 2026-12-03）。失败只记控制台。
+ */
+export function setUiTheme(theme: "dark" | "light"): void {
+  if (current === null) return;
+  invoke("set_ui_theme", { theme }).catch((err: unknown) => console.warn("crew: set_ui_theme failed", err));
+}
+
+/** serve 重启并通过 hello 校验后外壳发的事件（§4.31.1）。 */
+export function onBackendRestarted(handler: () => void): () => void {
+  return listen("backend-restarted", handler);
+}

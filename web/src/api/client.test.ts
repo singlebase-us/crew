@@ -15,7 +15,7 @@ const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tra
 test("连接失败：提示是界面自己拼的，要标当前语言", () => {
   const zhInfo = explain(new NetworkError("refused"), zh, "zh-CN");
   assert.equal(zhInfo.message, translate("zh-CN", "cannot connect to crew serve"));
-  assert.equal(zhInfo.hint, translate("zh-CN", "check in the terminal that crew serve is still running, then reload the page"));
+  assert.equal(zhInfo.hint, translate("zh-CN", "crew starts crew serve again by itself; if this keeps happening, quit crew from the tray and open it again"));
   assert.equal(zhInfo.hintLang, "zh-CN");
 
   const enInfo = explain(new NetworkError("refused"), en, "en");
@@ -29,13 +29,13 @@ test("服务端给了 hint：原样显示英文，标 en", () => {
   assert.equal(info.hintLang, "en");
 });
 
-test("服务端没给 hint、客户端补了 auth_hint：标当前语言", () => {
+test("服务端没给 hint、客户端补了 hint：标当前语言", () => {
   const info = explain(
-    new HttpError(401, "unauthorized", "", false, { hint: { key: "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again" } }),
+    new HttpError(500, "boom", "", false, { hint: { key: "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again" } }),
     zh,
     "zh-CN",
   );
-  assert.equal(info.hint, translate("zh-CN", "the token is wrong or expired: reopen the address crew serve printed (with ?token=) and try again"));
+  assert.equal(info.hint, translate("zh-CN", "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again"));
   assert.equal(info.hintLang, "zh-CN");
 });
 
@@ -43,13 +43,13 @@ test("2xx 但不是 JSON：message 与 hint 都是客户端补的，标当前语
   const info = explain(
     new HttpError(200, "not json", "", false, {
       message: { key: "the server did not return JSON (HTTP {status})", params: { status: 200 } },
-      hint: { key: "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors" },
+      hint: { key: "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again" },
     }),
     en,
     "en",
   );
   assert.equal(info.message, translate("en", "the server did not return JSON (HTTP {status})", { status: 200 }));
-  assert.equal(info.hint, translate("en", "reload the page and try again; if it keeps happening, check the crew serve terminal output for errors"));
+  assert.equal(info.hint, translate("en", "press F5 to reload and try again; if it keeps happening, quit crew from the tray and open it again"));
   assert.equal(info.hintLang, "en");
 });
 
@@ -107,4 +107,71 @@ test("HttpError: 不传 similar 时为 null，版本冲突与相似靠字段区�
   const err = new HttpError(409, "similar", "update one", false, {}, [{ id: "0001", title: "t", score: 0.3 }]);
   assert.equal(err.conflict, false);
   assert.deepEqual(err.similar, [{ id: "0001", title: "t", score: 0.3 }]);
+});
+
+// ---- 传输层（PLAN §4.31）：回复 → 结果 / 错误，与请求怎么拼 ----
+
+import { fromWire, request, setSend } from "./client.ts";
+import type { WireReply, WireRequest } from "./wire.ts";
+
+const reply = (status: number, body: string, etag: string | null = null): WireReply => ({
+  status,
+  etag,
+  contentType: "application/json",
+  body,
+});
+
+test("fromWire returns the parsed body and the ETag for a 2xx reply", () => {
+  assert.deepEqual(fromWire(reply(200, '{"a":1}', '"v1"')), { data: { a: 1 }, etag: '"v1"' });
+  assert.deepEqual(fromWire(reply(204, "")), { data: null, etag: null });
+});
+
+test("fromWire turns a non-2xx reply into an HttpError with the server's error and hint", () => {
+  assert.throws(
+    () => fromWire(reply(409, '{"error":"changed elsewhere","hint":"reload","conflict":true}')),
+    (err: unknown) =>
+      err instanceof HttpError && err.status === 409 && err.message === "changed elsewhere" && err.hint === "reload" && err.conflict,
+  );
+  // 外壳合成的 503（serve 正在重启）也是同一个形状。
+  assert.throws(
+    () => fromWire(reply(503, '{"error":"crew serve is restarting","hint":"wait a moment","backend":"restarting"}')),
+    (err: unknown) => err instanceof HttpError && err.status === 503 && err.message === "crew serve is restarting",
+  );
+  assert.throws(
+    () => fromWire(reply(500, "<html>")),
+    (err: unknown) => err instanceof HttpError && err.message === "HTTP 500",
+  );
+});
+
+test("fromWire rejects a 2xx reply that is not JSON", () => {
+  assert.throws(
+    () => fromWire(reply(200, "<html>")),
+    (err: unknown) => err instanceof HttpError && err.messageProblem?.key === "the server did not return JSON (HTTP {status})",
+  );
+});
+
+test("request sends JSON bodies for writes and If-Match, and wraps transport failures", async () => {
+  const sent: WireRequest[] = [];
+  setSend(async (wire) => {
+    sent.push(wire);
+    return reply(200, "{}");
+  });
+  await request("/api/staff/a", { method: "PUT", body: { x: 1 }, ifMatch: '"e"' });
+  await request("/api/staff/a", { method: "DELETE" });
+  await request("/api/meta");
+  assert.deepEqual(sent, [
+    { method: "PUT", path: "/api/staff/a", ifMatch: '"e"', body: '{"x":1}' },
+    { method: "DELETE", path: "/api/staff/a", body: "{}" },
+    { method: "GET", path: "/api/meta" },
+  ]);
+
+  setSend(() => Promise.reject(new Error("no shell")));
+  await assert.rejects(request("/api/meta"), (err: unknown) => err instanceof NetworkError);
+
+  const controller = new AbortController();
+  setSend(async () => {
+    controller.abort();
+    return reply(200, "{}");
+  });
+  await assert.rejects(request("/api/meta", { signal: controller.signal }), (err: unknown) => err instanceof DOMException && err.name === "AbortError");
 });

@@ -1,14 +1,10 @@
 // 桌面 app 的窗口按钮（PLAN §4.12「窗口控制」，2026-12-02 用户拍板：不要系统边框，
 // 标题栏与按钮由网页自己画，跟随 crew 的深浅色）。
 //
-// 只有桌面外壳里的 `crew` 窗口才画：外壳经 `initialization_script` 往页面放一份冻结的
-// `window.__CREW_DESKTOP__ = {location, switch, frame: "custom"}`（`desktop/src/page.rs`），
-// 浏览器直接打开 serve 页面时没有这份数据，按钮与拖动区都不出现——不给用户看按了没用的东西。
+// 只有桌面外壳里的 `crew` 窗口才画：外壳的 `get_desktop` 回复里 `frame: "custom"`（PLAN §4.31.1，
+// `api/desktop.ts`）；不在外壳里时没有这份数据，按钮与拖动区都不出现——不给用户看按了没用的东西。
 //
 // 判断写成纯函数，`windowButtons.test.ts` 直接测；React 组件只负责画。
-
-/** 外壳注入的全局名（`desktop/src/page.rs`、`web/src/pages/desktopShell.ts`）。 */
-export const FRAME_KEY = "__CREW_DESKTOP__";
 
 /**
  * 窗口按钮用到的四个方法，来自 `window.__TAURI__.window.getCurrentWindow()`。都是 IPC，返回 Promise；

@@ -30,7 +30,7 @@ impl Client {
         format!("127.0.0.1:{}", self.port)
     }
 
-    /// 发请求，最多等 `wait`；`body` 给出时按网页的写请求带齐 Origin、`X-Crew-Request`。
+    /// 发请求，最多等 `wait`；`body` 给出时带上 JSON 的 Content-Type。
     fn send(&self, method: &str, path: &str, body: Option<&Value>, wait: Duration) -> Response {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("连接 crew serve");
         stream.set_read_timeout(Some(wait)).expect("设置读超时");
@@ -42,7 +42,7 @@ impl Client {
         let body = body.map(Value::to_string);
         if let Some(body) = &body {
             req.push_str(&format!(
-                "Origin: http://{host}\r\nX-Crew-Request: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
                 body.len()
             ));
         }
@@ -134,11 +134,11 @@ fn hung_attach_does_not_block_other_requests() {
     let serve = Serve::start(&sb);
     let client = Client::of(&serve);
     let host = client.host();
-    let cookie = format!("crew_token_{}={}", serve.port, serve.token);
+    let token = serve.token.clone();
     let mut ws = TcpStream::connect(("127.0.0.1", serve.port)).expect("连接 crew serve");
     let handshake = format!(
-        "GET /api/terminals/t1/ws?cols=80&rows=24 HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-         Cookie: {cookie}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        "GET /api/terminals/t1/ws?cols=80&rows=24 HTTP/1.1\r\nHost: {host}\r\n\
+         X-Crew-Token: {token}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     );
     ws.write_all(handshake.as_bytes()).expect("发握手");

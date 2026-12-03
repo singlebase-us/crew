@@ -2,7 +2,7 @@
 //
 // 英文是源，直接写在代码里；中文词典以英文原句为 key，缺哪条就显示英文（照 Kanzo 的做法）。
 // 这里不碰 DOM、不引依赖、不认识任何一本词典，所以 `node --test` 能直接跑 core.test.ts，
-// 桌面选择页也能只引这一份（网页词典在 zh-CN.ts）。写 cookie、改 `<html lang>` 和
+// 桌面选择页也能只引这一份（网页词典在 zh-CN.ts）。存语言、改 `<html lang>` 和
 // `document.title` 在 I18nProvider.tsx 与 main.tsx 里。
 
 export type Lang = "zh-CN" | "en";
@@ -16,7 +16,7 @@ export const SOURCE_LANG: Lang = "en";
 /** 检测不到任何线索时的默认语言（Q4）。 */
 export const DEFAULT_LANG: Lang = "en";
 
-/** 界面语言的选择存在这个 cookie 里（不是 localStorage：外壳每次换端口，localStorage 会丢）。 */
+/** 界面语言的选择存在 localStorage 的这个键里（`i18n/prefs.ts`；旧版是同名 cookie）。 */
 export const LANG_COOKIE = "crew-lang";
 
 /**
@@ -35,20 +35,6 @@ export function isLang(value: string | null | undefined): value is Lang {
   return value === "zh-CN" || value === "en";
 }
 
-/**
- * 从 cookie 原文里取一个值。`document.cookie` 是 `"a=1; crew-lang=en"` 这种串。
- * 按名字精确匹配，`crew-langx=en` 不算命中。
- */
-export function readCookie(rawCookie: string, name: string): string | null {
-  for (const part of rawCookie.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() !== name) continue;
-    return part.slice(eq + 1).trim();
-  }
-  return null;
-}
-
 /** 把一个 BCP 47 标签映射到界面语言：`zh*` → zh-CN，`en*` → en，其余返回 `null`。 */
 export function langFromTag(tag: string): Lang | null {
   const lower = tag.trim().toLowerCase();
@@ -58,19 +44,19 @@ export function langFromTag(tag: string): Lang | null {
 }
 
 export interface LangSources {
-  /** `document.cookie` 的原文。 */
-  cookie?: string | undefined;
+  /** 存下来的选择（`LANG_COOKIE` 那一项的值）。 */
+  stored?: string | null | undefined;
   /** `navigator.languages`（或 `navigator.language` 包成数组）。 */
   languages?: readonly string[] | undefined;
 }
 
 /**
- * 选界面语言：cookie > `navigator.languages` 里第一个 zh* / en* > 英文。
+ * 选界面语言：存下来的选择 > `navigator.languages` 里第一个 zh* / en* > 英文。
  * 参数都从外面传，好让 `node --test` 覆盖每一种来源。
  */
 export function detect(sources: LangSources = {}): Lang {
-  const fromCookie = readCookie(sources.cookie ?? "", LANG_COOKIE);
-  if (isLang(fromCookie)) return fromCookie;
+  const stored = sources.stored ?? null;
+  if (isLang(stored)) return stored;
   for (const tag of sources.languages ?? []) {
     const lang = langFromTag(tag);
     if (lang !== null) return lang;

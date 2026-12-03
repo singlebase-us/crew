@@ -185,6 +185,8 @@ pub fn hired_json(hired: &Hired) -> Value {
         "title": hired.profile.title,
         "agent": hired.profile.agent.name(),
         "scope": scope_name(hired.profile.scope),
+        "role": hired.profile.role.as_str(),
+        "template": hired.template.map(|t| t.name()),
         "files": files,
     })
 }
