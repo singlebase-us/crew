@@ -382,5 +382,4 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "doing: {doing}": "在做：{doing}",
   "reports to the Commander: the labelled instance is gone": "汇报给 Commander：标签指向的实例已不在",
   "reports to its launcher: the labelled instance is gone": "汇报给启动者：标签指向的实例已不在",
-  "reports to a fallback": "汇报对象是回退来的",
 };

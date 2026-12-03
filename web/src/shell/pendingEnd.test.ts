@@ -58,9 +58,9 @@ const flow = (): FlowGraph => ({
   generatedMs: 0,
   nodes: [node("p", null), node("a", "p"), node("b", "a"), node("d", "p")],
   links: [
-    { from: "p", to: "a", lit: false, fallback: false },
-    { from: "a", to: "b", lit: false, fallback: false },
-    { from: "p", to: "d", lit: false, fallback: false },
+    { from: "p", to: "a", lit: false },
+    { from: "a", to: "b", lit: false },
+    { from: "p", to: "d", lit: false },
   ],
   others: null,
 });

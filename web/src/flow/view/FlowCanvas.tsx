@@ -156,8 +156,6 @@ interface LaneData extends Record<string, unknown> {
 }
 interface TreeData extends Record<string, unknown> {
   lit: boolean;
-  /** 回退来的汇报对象（标签指向的实例已不在）：虚线。 */
-  fallback: boolean;
   bends: Point[] | undefined;
 }
 
@@ -317,7 +315,7 @@ function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, sourcePo
   return (
     <BaseEdge
       path={path}
-      className={["edge tree", data?.lit ? "lit" : "", data?.fallback ? "fallback" : ""].filter((c) => c !== "").join(" ")}
+      className={data?.lit ? "edge tree lit" : "edge tree"}
       data-kind="report"
       data-from={source}
       data-to={target}
@@ -363,12 +361,6 @@ function Legend() {
           <path className="edge-lit-sample" d="M1,5 H21" />
         </svg>
         {t("active path")}
-      </li>
-      <li>
-        <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
-          <path className="edge-fallback-sample" d="M1,5 H21" />
-        </svg>
-        {t("reports to a fallback")}
       </li>
       <li>
         <svg className="swatch" width={22} height={12} viewBox="0 0 22 12" aria-hidden="true">
@@ -464,7 +456,7 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
       target: l.to,
       sourceHandle: "p-out",
       targetHandle: "p-in",
-      data: { lit: l.lit, fallback: l.fallback, bends: shape.bends.get(`${l.from}>${l.to}`) },
+      data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
       // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
       ariaLabel: t(l.lit ? "{to} reports to {from} (active path)" : "{to} reports to {from}", {
         from: labelOf(l.from),

@@ -138,16 +138,16 @@ test("edges follow reports_to, not the launcher", () => {
   };
   const flow = buildFlow(reply);
   assert.deepEqual(
-    flow.links.map((l) => [l.from, l.to, l.fallback]),
+    flow.links.map((l) => [l.from, l.to]),
     [
-      ["c", "s", false],
-      ["s", "f", false],
+      ["c", "s"],
+      ["s", "f"],
     ],
   );
   assert.equal(flow.nodes.find((n) => n.address === "s")?.doing, "reviewing the sidebar");
 });
 
-test("a node without a report label gets no edge, a fallback edge is marked", () => {
+test("a node without a report label gets no edge, a fallback target is linked like any other", () => {
   const reply: FlowGraphReply = {
     generated_ms: 0,
     nodes: [
@@ -158,7 +158,7 @@ test("a node without a report label gets no edge, a fallback edge is marked", ()
     others: [],
   };
   const flow = buildFlow(reply);
-  assert.deepEqual(flow.links.map((l) => [l.from, l.to, l.fallback]), [["c", "x", true]]);
+  assert.deepEqual(flow.links, [{ from: "c", to: "x", lit: false }]);
   assert.equal(flow.nodes.find((n) => n.address === "old")?.parent, null);
 });
 

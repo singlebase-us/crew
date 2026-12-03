@@ -54,8 +54,6 @@ export interface FlowLink {
   from: string;
   to: string;
   lit: boolean;
-  /** 回退来的汇报对象（标签指向的实例已不在）：画成虚线。 */
-  fallback: boolean;
 }
 
 /** 不进图、列在图下方的终端。 */
@@ -143,8 +141,8 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
     .map((n) => ({
       from: n.parent as string,
       to: n.address,
+      // 回退来的汇报对象（标签指向的实例已不在）也是当前生效的汇报对象，照常画实线（用户 2026-12-03）。
       lit: n.lit && lit.has(n.parent as string),
-      fallback: n.reportSource === "commander" || n.reportSource === "parent",
     }));
 
   const others =
