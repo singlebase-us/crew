@@ -276,11 +276,29 @@ export function canCloseSheet(ws: Workspace, sheetId: string): boolean {
   return sheet !== undefined && !sheet.pinned;
 }
 
+/**
+ * 关掉当前标签页之后该激活哪一页（用户 2026-12-03：「应该要跳转到他相邻的 tab」，照 VS Code）：
+ * 标签栏上紧挨着的右边那一页，没有右边就左边那一页，都没有就是 `null`（空工作区）。固定页、预览页一视同仁。
+ * 不按「最近用过」挑：那一页可能在标签栏的另一头，看起来就是焦点乱跳。
+ */
+export function neighborAfterClose(sheets: readonly Sheet[], sheetId: string): string | null {
+  const at = sheets.findIndex((sheet) => sheet.id === sheetId);
+  if (at < 0) return null;
+  return sheets[at + 1]?.id ?? sheets[at - 1]?.id ?? null;
+}
+
+/**
+ * 关掉一个标签页。关的是当前页就激活相邻的一页（`neighborAfterClose`）；关的不是当前页，当前页不变。
+ * 「关闭其他 / 关闭全部」逐页调它，每一步都按此刻的标签栏挑邻居，所以批量关闭最后落在离原来的当前页
+ * 最近、而且没被关掉的那一页上（右边优先）。
+ */
 export function closeSheet(ws: Workspace, sheetId: string): Workspace {
   const sheets = ws.sheets.filter((sheet) => sheet.id !== sheetId);
   const recent = ws.recent.filter((id) => id !== sheetId);
-  const active = ws.active === sheetId ? (recent[0] ?? sheets[0]?.id ?? null) : ws.active;
-  return { ...ws, sheets, recent, active };
+  if (sheets.length === ws.sheets.length) return ws;
+  if (ws.active !== sheetId) return { ...ws, sheets, recent };
+  const active = neighborAfterClose(ws.sheets, sheetId);
+  return { ...ws, sheets, recent: active === null ? recent : touch(recent, active), active };
 }
 
 /** 工作区里唯一的预览标签页（全局最多一个）；没有就是 `null`。 */
@@ -443,7 +461,7 @@ export function rebind(ws: Workspace, live: readonly LiveTerminal[]): { ws: Work
 
 /**
  * 关闭一个面板：兄弟补位，这个标签页的焦点落到补位的第一个面板；标签页空了就关掉，当前标签页换成
- * 最近用过的那个。
+ * 标签栏上相邻的那一页（`closeSheet`）。
  */
 export function close(ws: Workspace, leafId: string): Workspace {
   const sheet = ws.sheets.find((entry) => findLeaf(entry.root, leafId) !== null);
