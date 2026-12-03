@@ -1091,11 +1091,18 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
   | Ctrl+Shift+T（Cmd+Shift+T） | 新标签页 + 新 shell | 拦下。传统编码里 Ctrl+Shift+T 与 Ctrl+T 是同一个字节，Ctrl+T 照常发给程序；只有开了 kitty 键盘协议、自己区分 Shift 的程序会收不到它 |
   | Ctrl+Tab / Ctrl+Shift+Tab（同） | 下一个 / 上一个标签页 | 拦下（传统编码里与 Tab / Shift+Tab 无区别） |
   | Ctrl+Shift+W（Cmd+Shift+W） | 关闭聚焦格子（查看格只断开，shell 格一起结束，见「两种格子」） | 拦下（Ctrl+W 照常发给程序） |
+  | Ctrl+`\`（Cmd+`\`） | 向右拆一格，新格子里新开 shell（同标题栏「向右分屏」） | 拦下（Ctrl+`\` 在传统编码里是 SIGQUIT `0x1c`，终端收不到） |
+  | Ctrl+K Ctrl+`\`（Cmd+K Cmd+`\`） | 向下拆一格，同样新开 shell | 拦下（chord 的取舍同 VS Code 终端的 `allowChords`） |
+  | Ctrl+1…8（Cmd+1…8） | 聚焦第 1…8 格（从左到右、从上到下） | 拦下 |
+  | Ctrl+K Ctrl+←/→/↑/↓（Cmd+K Cmd+方向键） | 聚焦左 / 右 / 上 / 下的相邻格 | 拦下 |
+  | Ctrl+Alt+←/→/↑/↓（mac Cmd+Alt） | 把聚焦格搬到那一侧，与邻格换位置 | 拦下（终端收不到 Alt+方向键序列） |
   | Ctrl+`=` / `-` / `0`、Ctrl+滚轮（Cmd） | 缩放全部终端的字号（§4.23 第 13 条）；不在终端时这些键也不让浏览器整页缩放（§4.29） | 拦下（同今天） |
   | Ctrl+S（Cmd+S） | 交给当前内容：员工页保存文档；终端不处理 | **不拦**，发给程序 |
   | `/` `?` `j` `k` | 搜索、帮助、选员工 | 焦点在终端或输入框时不处理（同今天） |
 
-  面板之间切焦点用鼠标，本期不设快捷键（Ctrl+Alt+方向键在 Linux 桌面常被系统占用，Alt / Shift+方向键是程序的常用键）。
+  分屏的键位照 VS Code 的默认键位：`workbench.action.splitEditor`（Ctrl+`\`）、`splitEditorOrthogonal`（Ctrl+K Ctrl+`\`）、`focusFirst…EighthEditorGroup`（Ctrl+1…8）、`focusLeft/Right/Above/BelowGroup`（Ctrl+K Ctrl+方向键）、`moveEditorToPrevious/NextGroup`（Ctrl+Alt+←/→）。四处差异：上游的「向下拆」与四个 `splitEditorLeft/Right/Up/Down` 都写在同一个 `Ctrl+K Ctrl+\` 上（默认只有「向下」真的生效），crew 只绑「向下」；VS Code 在 macOS 上把「移动格子」绑成 Cmd+Ctrl+方向键，crew 统一用 `mod+Alt`（与 Windows/Linux 的 Ctrl+Alt 对齐），因为 Cmd+Ctrl+方向键在 macOS 上被任务控制占用；「移动」只有左右两组默认键，crew 给四个方向（每格只有一个内容，搬到那一侧就是与邻格换位置，`sheets.ts::shiftPane`）；关闭沿用 Ctrl+Shift+W（上游是 Ctrl+W / Ctrl+K W）。第 N 格按 `tree.ts::leaves` 的顺序数（先左后右、先上后下，`leafAt`），不做「重排编号」。**Ctrl+K 是带超时的组合键前缀**（`bindings.ts::chordStep`、`CHORD_TIMEOUT_MS = 1000`）：按下后 1 秒内没有第二个键就作废，作废时已吞掉的 Ctrl+K 不补发（补发会让终端多收一个 readline 的杀行键）；前缀只在有聚焦格子、没有弹层时开始等，没有聚焦格子时 Ctrl+K 照常发给终端；组合键里的 Esc 取消并吞掉（放进去会关掉终端里正在跑的程序，上游同样把 Esc 排除在 chord 之外）。
+
+  终端冲突的取舍：VS Code 的终端默认把「拆编辑器 / 聚焦第 N 组」之外的键留给工作台（`terminal.integrated.allowChords` 默认 true，`allowChords` 的说明就写了 Ctrl+K；`focusFirst…EighthEditorGroup` 在 `terminal.integrated.commandsToSkipShell` 的默认清单里，拆分与聚焦左右组的命令不在清单里，靠键位本身优先）。crew 照这个取舍一律在捕获阶段拦下（§4.26 首句的约定），代价是终端里的 Ctrl+`\` 不再发 SIGQUIT、Ctrl+Alt+方向键不再发字面序列；要发字面字节仍可用 Ctrl+V 前缀，与上游一致。Ctrl+1…8 也有同样的代价：xterm 里 Ctrl+2…8 本来会发 `0x00` / `0x1b`–`0x1f` / `0x7f`（vim 用户拿 Ctrl+3 当 Esc、Ctrl+4 当 Ctrl+\ 的替代），现在被拦；这是照上游（`focusFirst…EighthEditorGroup` 默认在 `commandsToSkipShell` 里，VS Code 终端同样收不到）。
 - **布局持久化**：cookie `crew-ws-<项目根的 FNV-1a 32 位十六进制>`（`Path=/; SameSite=Strict; Max-Age=31536000`，同 `crew-term` 的写法；按项目根分开，本机与 WSL 里的 crew 不串地址）。内容：`{"v":1, "active", "sheets":[…]}`，分屏节点 `{"d":"r"|"c","r":<0.1–0.9>,"a":…,"b":…}`，叶子 `{"id","c":"t","addr","name"}` 或 `{"id","c":"flow"}`，整页 `{"id","c":"staff","name"}` / `{"id","c":"settings"}`，标签页 `{"id","f","n","t","p","pv"}`（`t` 是用户起的标签名、`p: true` 是固定、`pv: true` 是预览，没有就不写对应的键）。每页 8 个面板；标签页在内存里不设上限，cookie 只存最近用过的 12 个（交互模型 v2 S2，取代「上限 12、满了关最旧的」）；序列化超过 3000 字节时从最久没看的标签页起不存（内存里照常）。`v` 不认识或解析失败 → 空工作区，不报错；以后改格式写 `migrate(v1 → v2)` 纯函数。恢复时地址不在在岗列表（实例、组头上级、Shell）里、但有同名在线终端（`crew revive` 用原实例名接回）→ 换成新地址；都没有 → 直接去掉这一格，不去握手（交互模型 v2 X3，取代「这个终端已经不在了」占位）。
 
 #### 交互模型 v2（2026-12-01）

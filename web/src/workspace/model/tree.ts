@@ -31,6 +31,14 @@ export function findLeaf<C>(node: PaneNode<C>, id: string): Leaf<C> | null {
   return leaves(node).find((leaf) => leaf.id === id) ?? null;
 }
 
+/**
+ * 第 `index` 个叶子（从 1 数），顺序同 `leaves`（从左到右、从上到下）：`Ctrl+1…8` 用它，照 VS Code
+ * 的 `workbench.action.focusNthEditorGroup`。越界返回 null。
+ */
+export function leafAt<C>(node: PaneNode<C>, index: number): Leaf<C> | null {
+  return leaves(node)[index - 1] ?? null;
+}
+
 /** 换掉某个叶子的内容（id 不变）；没有这个叶子时原样返回。 */
 export function replaceContent<C>(node: PaneNode<C>, id: string, content: C): PaneNode<C> {
   if (node.type === "leaf") return node.id === id ? { ...node, content } : node;

@@ -4,6 +4,7 @@ import {
   clampRatio,
   findLeaf,
   leaves,
+  leafAt,
   moveLeaf,
   neighbor,
   placeBeside,
@@ -31,6 +32,15 @@ test("leaves are listed left to right, top to bottom", () => {
   assert.deepEqual(leaves(tree).map((entry) => entry.id), ["a", "b", "c"]);
   assert.equal(findLeaf(tree, "c")?.content, "C");
   assert.equal(findLeaf(tree, "x"), null);
+});
+
+test("leafAt counts from 1 in that same order, and is null out of range", () => {
+  // Ctrl+1…8 照 VS Code 的组编号：第 1 格是左上角，往右再往下。
+  assert.equal(leafAt(tree, 1)?.id, "a");
+  assert.equal(leafAt(tree, 2)?.id, "b");
+  assert.equal(leafAt(tree, 3)?.id, "c");
+  assert.equal(leafAt(tree, 4), null);
+  assert.equal(leafAt(tree, 0), null);
 });
 
 test("replacing content keeps the leaf id and leaves untouched branches shared", () => {
