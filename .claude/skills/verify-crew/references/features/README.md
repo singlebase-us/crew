@@ -4,7 +4,7 @@
 
 ## 基线前置
 
-- 一个 run 由 `crew-verify launch` 建立：临时 `HOME`/`CREW_HOME`、假 `CREW_HC`/假 agent、`crew serve --port 0 --no-open`、基线员工 `alice` 与 `bob`（bob 的 `reviews_to = "ghost"`，故意留一个 lint 问题）。
+- 一个 run 由 `crew-verify launch` 建立：临时 `HOME`/`CREW_HOME`、假 `CREW_HC`/假 agent、`crew serve --port 0 --no-open`、基线员工 `alice` 与 `bob`（bob 的 `mcp = ["ghost"]`，故意留一个 lint 问题）。
 - 所有命令都在 run 目录里执行；下面用 `$VERIFY` 代表 `<仓库根>/.claude/skills/verify-crew/scripts/crew-verify`。
 - `crew-verify doctor` 必须全绿才驱动。**不要驱动不是本次 run 启动的实例**（看 `run.env` 里的 `SERVE_PID`）。
 - 网页驱动要先 `crew-verify web start`（需要 `PLAYWRIGHT_DIR`，见 SKILL.md）。一次 run 一个浏览器会话，跑完 `crew-verify web stop`。

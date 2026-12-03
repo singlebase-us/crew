@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.14.2
+version: 1.15.0
 ---
 
 # 验证 crew-rs
@@ -62,7 +62,7 @@ cd <仓库根>
 1. 检查 `--run-dir` 与 `--evidence` 都不在仓库里（否则拒绝），建 `tmp/home`、`tmp/crew`、证据目录，权限 700。
 2. `make cli examples desktop/ui/dist/.built`（在共用 target 的锁内编 crew 与假程序、复制到本 worktree 的 `by-worktree/` 目录；前端源码比 `desktop/ui/dist/` 新时再构建 crew app 的页面产物，网页驱动的测试替身从那里读；`--no-build` 可跳过，**改了 `web/src/` 必须重建**）。`make web` 需要 Node ≥ 22.12（`package.json` 的 `engines`）与 pnpm 10（`packageManager` 锁定），且会跑 `pnpm install --frozen-lockfile`（要能访问 npm registry）。
 3. 用 `env -i` 清空环境，只带白名单变量：临时 `HOME`/`USERPROFILE`、临时 `CREW_HOME`、假 `CREW_HC`/`CREW_PI`/`CREW_CLAUDE`/`CREW_CODEX`、`GIT_CONFIG_GLOBAL=/dev/null`、`TMPDIR=<run>/tmp`。
-4. 种基线：`hire alice`（健康员工）与 `hire bob --reviews-to ghost`（lint 必报错的员工），`--json` 输出存进 `evidence/seed-*.json`。
+4. 种基线：`hire alice`（健康员工）与 `hire bob --mcp ghost`（lint 必报错的员工：mcp 里的服务器没定义），`--json` 输出存进 `evidence/seed-*.json`。
 5. 起 `crew serve --port 0 --no-open`，等 stdout 首行 `http://127.0.0.1:<port>/?token=<hex>`（10 秒超时）。把 `PORT`/`TOKEN`/`URL`/`SERVE_PID`/`SERVE_START`/`PROJECT`/`MAIN_ROOT`/`RUN_HOME`/`RUN_CREW_HOME` 写进 `<run>/run.env`（600）。
 6. 打印 run 目录、遮掉 token 的地址、证据目录。
 
@@ -140,7 +140,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 员工列表行 | `--selector '#staff .row[data-name="alice"]'`（行内文本是名字 + 头衔） |
 | 搜索框 | `--selector '#search'` |
 | 招聘弹层 | `--selector '#hire'` 打开；`--name '招聘' --exact --in 'dialog[open]'` 提交 |
-| 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / reviews_to / skills / mcp / args） |
+| 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
 | 界面语言 | 默认中文（驱动的浏览器 `locale` 是 `zh-CN`，本表和功能文件的文案按中文写）；要看英文界面到设置页（顶栏 `#settings`）点 `--selector 'input[name="crew-language"][value="en"]'`，选择记在 localStorage 里，同一次驱动会话内一直有效，点 `[value="zh-CN"]` 切回中文。顶栏没有语言 / 主题按钮（用户 2026-11-29），主题同样在设置页：`input[name="crew-theme"][value="light"|"dark"]` |
 | 记忆输入 | 标题 `--selector 'main .mem-add input[aria-label="标题"]'`、正文 `--selector 'main .mem-add textarea'`，点 `添加`（`--in 'main .mem-add'`）或正文框 Ctrl+Enter；计数 `main .mem-add .count`（超限带 `over`）；相似 409 的候选在 `main .mem-add [role="alert"]`（`更新这条` / `仍然新增`）；编辑弹层 `#memory-edit-title`、`#memory-edit`。细节见 `references/features/memory.md` |
@@ -252,7 +252,7 @@ crew-verify stop
 - **CodeMirror 不能逐段输入**：`type` 一次插入整段文本（带 `\n`）可靠；先输入一行、再按回车、再输入下一行，内容会错位。用 `--value $'## 标题\n- 第一行\n- 第二行'` 一次写完。
 - **worktree 共享项目 key**：在 worktree 里验证，记忆的“本目录不注入”按主仓库判断。这正是 Q1 的设计，别当成缺陷。
 - **lint 没有标签页，徽章与警告条范围不同**：`#lint-badge` 是全部文件的问题数（点开列全部），`main .lint-warn` 只列当前员工的问题；没问题时两者都不出现（徽章 `hidden`），不要用“文本为空”当断言。
-- **弹层字段用 `--label` 而不是 `getByLabel`**：`reviews_to` 的 help 文本里也含“员工名”，ARIA 标签会命中两个控件。
+- **弹层字段用 `--label` 而不是 `getByLabel`**：字段的 help 文本里也会出现别的字段名，ARIA 标签可能命中两个控件。
 - **`--run-dir` 要用短路径**：Chromium 的 `SingletonSocket` 路径有长度上限，run 目录放在很深的 scratchpad 里会报 `Socket path too long … SingletonSocket`，网页驱动起不来。用 `mktemp -d /tmp/cvr.XXXX` 这类短路径；证据目录（`--evidence`）不受影响，可以照旧放任务目录。
 - **`windows/run.ps1` 必须后台跑**：它用 `Start-Process -RedirectStandardError` 起外壳，从 WSL 调 `powershell.exe` 时这个调用不会返回（外壳开着就一直挂着）。写成 `nohup … -File run.ps1 -Tag n1 &`，等 5～7 秒再截图/点按钮；关窗后那个后台 powershell 自己退出。
 - **`windows/*.ps1` 必须带 UTF-8 BOM**：Windows PowerShell 5.1 没有 BOM 时按系统 ANSI 代码页读脚本，中文注释会把紧跟的一行吞进注释（`install.ps1` 表现为 `no setup in …`，`run.ps1` 表现为静默不动）。改完跑 `scripts/windows/check-ps1-bom.sh`（exit 0 才提交）；手工补 BOM：`printf '\xEF\xBB\xBF' | cat - x.ps1 > x.ps1.b && mv x.ps1.b x.ps1`。不要改成“注释都用英文”绕过。

@@ -21,15 +21,15 @@ lint 检查整个数据目录（profile.toml、PROFILE.md、memory.toml、config
 Preconditions:
 
 - `crew-verify doctor` 全绿；网页驱动已启动。
-- 基线员工 `bob` 的 `reviews_to = "ghost"` 故意指向不存在的员工，这是本旅程的素材；`alice` 健康。
+- 基线员工 `bob` 的 `mcp = ["ghost"]` 故意写了一个没定义的 MCP 服务器，这是本旅程的素材；`alice` 健康。
 
 - **徽章出现。** 跑 `crew-verify web open` 与 `crew-verify web text --selector '#lint-badge'`。文本是 `▲ 1`（基线只有 bob 一个问题）；`crew-verify web eval --js "document.querySelector('#lint-badge').hidden"` 是 `false`。
 - **左栏标记。** 跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\\"bob\\"]').innerText"`。文本含 `▲`；`alice` 那行不含。
-- **员工警告条。** 跑 `crew-verify web click --selector '#staff .row[data-name="bob"]'` 与 `crew-verify web text --selector 'main .lint-warn'`。文本含 `▲ 这个员工有 1 个 lint 问题`、`staff/bob/profile.toml`、`reviews_to = "ghost" points to a staff member that does not exist`、`提示：set it to an existing staff name, or remove reviews_to; run crew staff to list staff`。**不应出现 `[object HTMLDivElement]`**（这是 815db4b 之前渲染嵌套数组的旧缺陷）。
+- **员工警告条。** 跑 `crew-verify web click --selector '#staff .row[data-name="bob"]'` 与 `crew-verify web text --selector 'main .lint-warn'`。文本含 `▲ 这个员工有 1 个 lint 问题`、`staff/bob/profile.toml`、`MCP server "ghost" is not defined`、`提示：add [mcp.ghost] to config.toml, or write it into the staff-private mcp.toml, or remove it from mcp in profile.toml`。**不应出现 `[object HTMLDivElement]`**（这是 815db4b 之前渲染嵌套数组的旧缺陷）。
 - **切标签警告条仍在。** 跑 `crew-verify web click --role tab --name '记忆'` 后 `crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `true`。
 - **弹层列全部问题。** 跑 `crew-verify web click --selector '#lint-badge'`、`crew-verify web wait --selector 'dialog[open]'`、`crew-verify web eval --js "document.querySelector('dialog[open] h2').textContent"` → `"lint 问题 1"`；弹层里有 `打开 bob` 按钮。
 - **CLI 同一事实。** 跑 `crew-verify cli -- lint`。退出码 1，stdout 里有 `staff/bob/profile.toml` 与 `; hint: `。
-- **修掉它。** 点「高级」标签，清空 `reviews_to`，保存：`crew-verify web click --role tab --name '高级'`、`crew-verify web fill --label 'reviews_to' --value '' --in '#main'`、`crew-verify web click --selector '#advanced-save'`。toast 是 `profile.toml 已保存`。
+- **修掉它。** 点「高级」标签，清空 `mcp`，保存：`crew-verify web click --role tab --name '高级'`、`crew-verify web fill --label 'mcp' --value '' --in '#main'`、`crew-verify web click --selector '#advanced-save'`。toast 是 `profile.toml 已保存`。
 - **确认全绿。** 跑 `crew-verify web text --selector '#lint-badge'` → `✓`；`crew-verify web eval --js "!!document.querySelector('main .lint-warn')"` → `false`；`crew-verify cli -- lint` exit 0、stdout `lint ok`；`crew-verify cli -- lint --json` 是 `[]`。
 - **证据。** `crew-verify web shot --out lint/bob-warning.png`（警告条）、`crew-verify web shot --out lint/badge-dialog.png`（弹层）、`crew-verify web shot --out lint/after-fix.png`（徽章消失），并把 `crew lint` 两次的 stdout/stderr 与退出码写进 `evidence/logs/lint.log`。
 
@@ -40,5 +40,5 @@ Preconditions:
 - 徽章三态靠文字区分（`▲ N` / `✓` / `▲ ?`），不要只看颜色；lint 结果没读到时元素整个不存在，`document.querySelector('#lint-badge').hidden` 会抛 TypeError——先 `!!document.querySelector('#lint-badge')` 判断在不在。
 - 修复要走员工页「高级」标签或直接改文件后重载页面；网页不会因为 CLI 改了文件而自动刷新，`crew-verify web open` 一次。
 - **`crew lint` 有问题时 exit 1**，`crew-verify cli -- lint` 会透传；脚本里要显式判断，别当成环境坏了。
-- 基线故意留了这个 lint 问题。修掉之后 bob 不再有问题；别的旅程需要它时用 `crew hire bob2 --agent pi --title 'lint 样例' --reviews-to ghost` 再种一个，或开新 run。
+- 基线故意留了这个 lint 问题。修掉之后 bob 不再有问题；别的旅程需要它时用 `crew hire bob2 --agent pi --title 'lint 样例' --scope global --mcp ghost` 再种一个，或开新 run。
 - 警告条在详情页头部，`main .body` 里读不到；用 `--selector 'main .lint-warn'`。
