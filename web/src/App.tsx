@@ -927,7 +927,6 @@ export function App() {
     staff: {
       meta: meta.data,
       lint: lint.data ?? [],
-      staffNames: (staff.data ?? []).map((entry) => entry.name),
       tabRequest,
       onOpenStaff: select,
       onDelete: (name) => setDeleteTarget(name),
@@ -1102,7 +1101,6 @@ export function App() {
         <HireDialog
           agents={meta.data?.agents ?? ["pi", "claude", "codex"]}
           meta={meta.data}
-          staff={staff.data ?? []}
           onClose={() => setHireOpen(false)}
           onHired={(name, available) => {
             setHireOpen(false);

@@ -26,7 +26,6 @@ export interface StaffDetail {
   agent: AgentName;
   model: string | null;
   effort: Effort | null;
-  reviews_to: string | null;
   scope: Scope;
   projects: string[];
   skills: string[];
@@ -46,7 +45,6 @@ export interface HireRequest {
   model?: string | null;
   /** 不传 = 用 agent 自己的默认。 */
   effort?: Effort;
-  reviews_to?: string | null;
   skills?: string[];
   mcp?: string[];
   args?: string[];
@@ -77,7 +75,6 @@ export interface ProfileEdit {
   effort: Effort | null;
   scope: Scope;
   projects: string[];
-  reviews_to: string | null;
   skills: string[];
   mcp: string[];
   args: string[];
@@ -89,7 +86,6 @@ export interface Renamed {
   name: string;
   /** 新的员工目录（绝对路径）。 */
   dir: string;
-  reviews_to_updated: string[];
   relabeled: string[];
   /** 改名已完成后的提醒（改 hc label 失败等），给人看。 */
   warnings: string[];

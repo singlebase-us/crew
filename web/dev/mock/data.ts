@@ -34,7 +34,6 @@ export const staff: StaffDetail[] = [
     agent: "pi",
     model: null,
     effort: null,
-    reviews_to: null,
     scope: "global",
     projects: [],
     skills: ["teamup"],
@@ -49,7 +48,6 @@ export const staff: StaffDetail[] = [
     agent: "claude",
     model: "claude-opus-5-5",
     effort: "medium",
-    reviews_to: "commander",
     scope: "project",
     projects: ["/home/dev/crew-rs"],
     skills: [],
@@ -64,7 +62,6 @@ export const staff: StaffDetail[] = [
     agent: "codex",
     model: null,
     effort: "high",
-    reviews_to: "commander",
     scope: "global",
     projects: [],
     skills: [],
@@ -125,7 +122,7 @@ export const memory: Record<string, MemoryRow[]> = {
 export const lint: LintFinding[] = [
   {
     path: "staff/be-dev/profile.toml",
-    message: "reviews_to names commander, who reviews nobody back",
+    message: "PROFILE.md repeats the agent field from profile.toml",
     hint: "this is a sample finding from the mock backend",
   },
 ];

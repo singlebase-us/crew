@@ -34,7 +34,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Rename staff member {name}": "重命名员工 {name}",
   "New staff name": "新员工名",
   "Renamed staff member {from} to {name}": "已把员工 {from} 改名为 {name}",
-  "Changes the staff name used in commands, labels and paths (not the title). The staff directory moves, and other staff's reviews_to follow. Renaming is refused while the staff member has a running instance.": "改的是命令、label 和路径里用的员工名（不是 title）。员工目录会跟着改名，其他员工的 reviews_to 也会跟着改。员工还有在岗实例时会被拒绝。",
+  "Changes the staff name used in commands, labels and paths (not the title). The staff directory moves with it. Renaming is refused while the staff member has a running instance.": "改的是命令、label 和路径里用的员工名（不是 title）。员工目录会跟着改名。员工还有在岗实例时会被拒绝。",
   "Lowercase letter first, then a-z, 0-9, - and _, at most 16 characters": "小写字母开头，只含 a-z、0-9、- 和 _，最多 16 个字符",
   "Hire": "招聘",
   "Hired {name}": "已招聘 {name}",
@@ -61,7 +61,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Lowercase letters, digits, - and _": "小写字母、数字、- 和 _",
   "Staff name": "员工名",
   "One absolute path per line; required when scope = project": "每行一个绝对路径；scope = project 时必填",
-  "Reviews to: existing staff names, may be empty": "评审线：现有员工名，可留空",
   "global (all projects)": "global（所有项目）",
   "project (only the listed projects)": "project（只在列出的项目）",
   "One skill name or absolute path per line": "每行一个 skill 名或绝对路径",
@@ -266,7 +265,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "{n} memory entries": "记忆 {n} 条",
   "Memory": "记忆",
   "Profile": "档案",
-  "Reviews to": "评审线",
 
   // 终端查看（PLAN §4.23）
   "Open the terminal of {name}": "打开 {name} 的终端",

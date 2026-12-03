@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { explain, type Explained } from "../api/client";
 import { api } from "../api/endpoints";
-import type { AgentName, Meta, StaffSummary } from "../api/types";
+import type { AgentName, Meta } from "../api/types";
 import { Modal } from "../shell/Dialog";
 import { useLang, useT } from "../i18n/I18nProvider";
 import { useToast } from "../shell/Toast";
@@ -17,14 +17,12 @@ import { titleMissing } from "../widgets/staffTitle";
 export interface HireDialogProps {
   agents: AgentName[];
   meta: Meta | null;
-  /** 已有员工名，作为 reviews_to 的候选。 */
-  staff: StaffSummary[];
   onClose: () => void;
   /** 招聘成功。`available` = 新员工在当前项目可用（scope = project 时可能不可用）。 */
   onHired: (name: string, available: boolean) => void;
 }
 
-export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialogProps) {
+export function HireDialog({ agents, meta, onClose, onHired }: HireDialogProps) {
   const t = useT();
   const lang = useLang();
   const notify = useToast();
@@ -79,11 +77,9 @@ export function HireDialog({ agents, meta, staff, onClose, onHired }: HireDialog
       <StaffForm
         hire
         agents={agents}
-        names={staff.map((entry) => entry.name)}
         projectRoot={meta?.project.root ?? null}
         value={values}
         onChange={setValues}
-        datalistId="hire-staff-names"
       />
       <div className="dlg-err">
         {error === null ? null : (
