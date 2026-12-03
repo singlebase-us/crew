@@ -122,17 +122,150 @@ export class WriteBatcher {
 // RIS：整个终端复位（画面、回滚区、模式），等于一个新建的终端，但不重建 xterm。
 export const RESET = "\x1bc";
 const encoder = new TextEncoder();
-// 清屏和新画面放进同一段同步输出（xterm 6 支持 `?2026`）：中间那一帧不会被画出来。
+// 清屏和新画面放进同一段同步输出（xterm 6 支持 `?2026`）：中间那几帧不会被画出来。
 const REPLACE_BEGIN = encoder.encode(`${RESET}\x1b[?2026h`);
-const REPLACE_END = encoder.encode("\x1b[?2026l");
+const SYNC_ON = encoder.encode("\x1b[?2026h");
+const SYNC_OFF = encoder.encode("\x1b[?2026l");
 
-/** 换到另一个终端后，新连接的第一批字节：复位终端再画，整段一次写入（PLAN §4.23 第 11 条）。 */
-export function replacing(data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(REPLACE_BEGIN.length + data.length + REPLACE_END.length);
-  out.set(REPLACE_BEGIN, 0);
-  out.set(data, REPLACE_BEGIN.length);
-  out.set(REPLACE_END, REPLACE_BEGIN.length + data.length);
+/** 重放停下这么久（没有新字节到达）就算画完了，结束同步输出、把新画面一次画出来。 */
+export const REPLAY_QUIET_MS = 60;
+/**
+ * 最多包这么久：程序一直在输出时重放和实时输出分不开，到点就放手。比 xterm 自己的同步输出超时（1 秒）短，
+ * 由我们结束、不靠它兜底。
+ */
+export const REPLAY_MAX_MS = 800;
+
+/**
+ * 会让 xterm 结束同步输出的序列：RIS（`ESC c`）、DECSTR（`ESC [ ! p`，软复位把私有模式全清掉）、
+ * `ESC [ ? 2026 l`。hc attach 的重放就以 `CAN ESC[!p ESC[?2026l …` 开头（实测 hc 0.1.22）。
+ */
+const SYNC_BREAKERS: readonly number[][] = [
+  [0x1b, 0x63],
+  [0x1b, 0x5b, 0x21, 0x70],
+  [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x6c],
+];
+const BREAKER_MAX = Math.max(...SYNC_BREAKERS.map((b) => b.length));
+
+/**
+ * `data` 里最后一个会结束同步输出的序列在哪儿结束（`data` 内的下标，序列之后的第一个字节）；没有时为 `-1`。
+ * `carry` 是上一段的末尾几个字节：序列可能被切在两段之间，只算结束在 `data` 里的。
+ */
+export function lastSyncBreak(data: Uint8Array, carry: readonly number[] = []): number {
+  const at = (index: number): number => (index < carry.length ? carry[index] : data[index - carry.length]) ?? -1;
+  const total = carry.length + data.length;
+  let last = -1;
+  for (let start = 0; start < total; start += 1) {
+    if (at(start) !== 0x1b) continue;
+    for (const breaker of SYNC_BREAKERS) {
+      const end = start + breaker.length;
+      if (end > total || end <= carry.length) continue;
+      if (breaker.every((byte, offset) => at(start + offset) === byte)) last = Math.max(last, end - carry.length);
+    }
+  }
+  return last;
+}
+
+/**
+ * 换一条新连接时，把 hc 的整段重放包在一次同步输出里（PLAN §4.23 第 11 条）：先复位、开同步，重放里
+ * 的复位前导会把同步关掉，就在它后面再开一次；字节停止到达 `REPLAY_QUIET_MS`（或满 `REPLAY_MAX_MS`）才关。
+ * 「停止到达」按收到的每一段算（`arrived`），不按合批写入算：合批要等下一帧，帧慢的时候会误判成停了。
+ * 关之前先把还攒在合批里的字节写进去（`flushPending`），否则它们会在同步之外再画一帧。
+ * 这期间 xterm 不重画，屏上一直是换之前的画面，然后一帧换成新画面。
+ *
+ * 只包第一批不够：重放常常分好几帧送到（外壳、IPC 一段段转），后面几批会把「清了屏、只画了一半历史」的
+ * 中间状态画出来（逐帧截图实测）。
+ */
+export class ReplayHold {
+  private readonly write: (data: Uint8Array, done?: () => void) => void;
+  private readonly timers: BatchTimers;
+  private readonly now: () => number;
+  private readonly flushPending: () => void;
+  private phase: "first" | "holding" | "open" = "first";
+  private startedAt = 0;
+  private carry: number[] = [];
+  private cancelQuiet: (() => void) | null = null;
+
+  constructor(
+    write: (data: Uint8Array, done?: () => void) => void,
+    timers: BatchTimers,
+    now: () => number,
+    flushPending: () => void = () => {},
+  ) {
+    this.write = write;
+    this.timers = timers;
+    this.now = now;
+    this.flushPending = flushPending;
+  }
+
+  /** 连接上又到了一段字节（还没写进 xterm）：还在包着的话，重新开始等「停下」。 */
+  arrived(): void {
+    if (this.phase === "open") return;
+    if (this.phase === "first") this.startedAt = this.now();
+    this.armQuiet();
+  }
+
+  /** 还在包着（还没把新画面放出来）。 */
+  get holding(): boolean {
+    return this.phase !== "open";
+  }
+
+  push(data: Uint8Array, done?: () => void): void {
+    if (this.phase === "open") {
+      this.write(data, done);
+      return;
+    }
+    const resynced = resync(data, this.carry);
+    this.carry = tail(this.carry, data);
+    if (this.phase === "first") {
+      this.phase = "holding";
+      this.write(concat([REPLACE_BEGIN, resynced], REPLACE_BEGIN.length + resynced.length), done);
+    } else {
+      this.write(resynced, done);
+    }
+    if (this.now() - this.startedAt >= REPLAY_MAX_MS) {
+      this.finish();
+      return;
+    }
+    if (this.cancelQuiet === null) this.armQuiet();
+  }
+
+  private armQuiet(): void {
+    this.cancelQuiet?.();
+    this.cancelQuiet = this.timers.timeout(() => {
+      this.cancelQuiet = null;
+      this.flushPending();
+      this.finish();
+    }, REPLAY_QUIET_MS);
+  }
+
+  /** 结束同步输出，把攒着的新画面画出来（连接断了、重放停了、到点了）。 */
+  finish(): void {
+    this.cancelQuiet?.();
+    this.cancelQuiet = null;
+    if (this.phase !== "holding") {
+      this.phase = "open";
+      return;
+    }
+    this.phase = "open";
+    this.write(SYNC_OFF);
+  }
+}
+
+/** `data` 里最后一个结束同步输出的序列之后，再开一次同步输出。 */
+function resync(data: Uint8Array, carry: readonly number[]): Uint8Array {
+  const cut = lastSyncBreak(data, carry);
+  if (cut < 0) return data;
+  const out = new Uint8Array(data.length + SYNC_ON.length);
+  out.set(data.subarray(0, cut), 0);
+  out.set(SYNC_ON, cut);
+  out.set(data.subarray(cut), cut + SYNC_ON.length);
   return out;
+}
+
+/** 上一段末尾留几个字节，接到下一段前面找被切开的序列。 */
+function tail(carry: readonly number[], data: Uint8Array): number[] {
+  const joined = [...carry, ...data.subarray(Math.max(0, data.length - BREAKER_MAX))];
+  return joined.slice(Math.max(0, joined.length - (BREAKER_MAX - 1)));
 }
 
 function concat(chunks: Uint8Array[], total: number): Uint8Array {
