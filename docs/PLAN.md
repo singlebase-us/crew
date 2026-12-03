@@ -1673,12 +1673,14 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 | 标签 | 值 | 谁写 | 何时失效 |
 |---|---|---|---|
-| `crew.reports_to` | 汇报对象的实例名（hc 终端名）；目标没有名字时 `@<地址>` | `crew dispatch`、`crew revive`（沿用）、`crew report-to` | 终端结束 |
+| `crew.reports_to` | 汇报对象的实例名（hc 终端名）；目标是本项目的 Commander 时是符号 `^commander`（`hc::report::COMMANDER_TARGET`）；别的没有名字的目标是 `@<地址>` | `crew dispatch`、`crew revive`（沿用）、`crew report-to` | 终端结束 |
 | `crew.liaison` | 对接人实例名，逗号分隔（只记在被派活的一端） | `crew dispatch --liaison` | `crew accept` 摘掉；终端结束 |
 | `crew.doing` | 一句话：在干什么（≤ 80 个字符，去掉换行与首尾空白，过凭据扫描） | `crew dispatch`（默认取任务文件标题）、`crew doing`、MCP `crew_doing`、`crew revive`（沿用） | `crew accept` 摘掉；终端结束 |
 
 - 存实例名：revive 换地址不换名字；`hc send <名字>` 可用；`crew dispatch` 保证实例名不重名。
-- 解析（库函数 `hc::report::resolve`，纯函数，输入是在岗终端列表和标签）：`crew.reports_to` 的名字在岗 → `{name, address, source: "label"}`；名字不在了 → 本项目的 Commander 实例（`crew.staff` 的档案 `role = commander`，前台认领的终端也算）`source: "commander"`；再没有 → hc `parent` `source: "parent"`；**没有这个标签 → `null`**。
+- `^commander`（用户 2026-12-03）：Commander 的终端常常没有实例名（用户在自己终端里 `crew run` 起的前台会话），按地址存 revive / 重开就断。写入：`crew dispatch` 没给 `--report-to`、或给的目标就是派活人自己的终端，且派活人是本项目的 Commander（终端的 `crew.staff` 的档案 `role = commander`、`crew.project` 等于这次派活的项目，`launch::relation::caller_commander`）时写这个符号；`crew report-to <实例> <目标>` 的目标是该实例所在项目的 Commander 终端时同样写它；`crew revive` 沿用它的前提是运行 revive 的就是本项目的 Commander，否则换成运行者。dry-run 不查 hc，不写符号。规程里的 `{report_to}`（`hc send` 目标）渲染成 Commander 现在的名字，没有名字时是地址。
+- 同项目有多个 Commander 终端时（`hc::report::commander_for`）：这个实例的 hc `parent`（派它的那个）是其中之一就取它；否则取 `created_ms` 最大的（最近启动的），同时启动的取地址小的。结果不依赖 `hc ls` 的顺序。
+- 解析（库函数 `hc::report::resolve`，纯函数，输入是在岗终端列表和标签）：`crew.reports_to` 的名字在岗 → `{name, address, source: "label"}`；`^commander` → 本项目当前的 Commander 终端，同样 `source: "label"`；名字不在了 → 本项目的 Commander 实例（`crew.staff` 的档案 `role = commander`，前台认领的终端也算）`source: "commander"`；再没有 → hc `parent` `source: "parent"`；**没有这个标签 → `null`**。
 - 读标签要 `hc get`（`hc ls --json` 不带标签）：左栏每 3 秒轮询一次，每个 crew 实例一次 `hc get`，不缓存（`crew.doing` 随时会变；`LabelCache` 只缓存不会变的 `crew.staff`）。
 
 #### 4.33.2 CLI 与 MCP
@@ -1695,7 +1697,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 #### 4.33.3 serve 与协作图
 
 - `GET /api/instances`：`terminals[]` 与 `tree[].parent` 里的每个实例对象加 `doing: string|null`、`reports_to: {name, address, source}|null`、`liaisons: string[]`。
-- `GET /api/flow/graph`：节点加 `doing`、`reports_to`（解析后的地址或 `null`）、`report_source`（`label` | `commander` | `parent` | `null`）。前端按 `reports_to` 连线，`null` 不连。
+- `GET /api/flow/graph`：节点加 `doing`、`reports_to`（解析后的地址或 `null`）、`report_source`（`label` | `commander` | `parent` | `null`）。前端按 `reports_to` 连线：回退解析出的（`report_source` 是 `commander` / `parent`）和标签直指的一样画普通实线；`null`（没有标签的旧实例）不连，旧数据不维护（用户 2026-12-03：「虚线直接不要」）。
 - 员工 JSON、`POST /api/staff`、`PUT /api/staff/<n>` 去掉 `reviews_to`；请求里带它是 400。删了字段，`API_LEVEL` 升到 4（§4.31.3），外壳 `EXPECTED_API` 同步。
 
 #### 4.33.4 删除 `reviews_to`
@@ -1718,7 +1720,8 @@ Talk along your report chain: tasks go down, reports go up to {report_to}. Peers
 
 - 标签与解析：`hc::report::tests::a_target_is_stored_by_name_and_a_nameless_one_by_address`、`hc::report::tests::report_target_follows_the_label_then_commander_then_parent`、`hc::report::tests::doing_is_one_short_line_without_secrets`、`hc::report::tests::doing_defaults_to_the_task_title`、`hc::report::tests::liaisons_split_on_commas`
 - dispatch：`tests/cli_run.rs::dispatch_labels_report_line_liaison_and_doing`、`tests/cli_run.rs::dispatch_doing_flag_overrides_the_task_title`、`tests/cli_run.rs::dispatch_reports_to_the_dispatcher_by_name_by_default`、`tests/cli_run.rs::dispatch_refuses_a_report_target_or_liaison_that_is_not_live`、`tests/cli_run.rs::dispatch_refuses_a_doing_over_80_chars`、`tests/cli_run.rs::json_output_shape`
-- revive：`tests/cli_revive.rs::revive_keeps_the_old_report_target_while_it_is_on_duty`
+- revive：`tests/cli_revive.rs::revive_keeps_the_old_report_target_while_it_is_on_duty`、`tests/cli_revive.rs::revive_keeps_the_commander_symbol_only_for_the_projects_commander`
+- `^commander`：`hc::report::tests::the_commander_symbol_resolves_to_the_projects_current_commander`、`hc::report::tests::several_commanders_in_a_project_pick_the_parent_then_the_newest`、`tests/cli_run.rs::dispatch_from_the_commander_stores_the_commander_symbol`、`tests/cli_relation.rs::report_to_the_commander_stores_the_commander_symbol`
 - report-to / doing：`tests/cli_relation.rs::report_to_sets_the_label_and_tells_the_instance`、`tests/cli_relation.rs::report_to_json_shape`、`tests/cli_relation.rs::report_to_refuses_targets_that_are_not_live_or_itself`、`tests/cli_relation.rs::report_to_warns_when_the_notice_fails`、`tests/cli_relation.rs::doing_sets_and_removes_the_label`、`tests/cli_relation.rs::doing_refuses_long_text_and_secrets_before_calling_hc`、`tests/cli_relation.rs::staff_sessions_cannot_change_relations`
 - MCP：`tests/cli_mcp.rs::crew_doing_sets_the_own_terminal_label`、`tests/cli_mcp.rs::crew_doing_refuses_other_terminals_and_bad_text`
 - accept / brief / serve：`tests/cli_accept.rs::accept_json_structure`、`tests/cli_brief.rs::brief_json_shape`、`tests/serve_api.rs::instances_carry_doing_and_resolved_report_target`、`tests/serve_flow.rs::flow_graph_nodes_carry_doing_and_report_target`

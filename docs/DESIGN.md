@@ -92,13 +92,13 @@ crew-rs 是自部署、轻量的 Agent 员工管理工具，定位为 **herdr �
 31. **档案模板按语言选，招聘不带语言参数。**（2026-12-03 用户决定，原话：「每次 fresh install 的时候，默认携带一个 Commander profile…按语言选模板」，随后改为「直接在 app 侧边栏里面加一个按钮，如果没有员工的话，就提示要不要新建 commander」「招聘的时候，不需要提供语言参数」「模板语言按 app 语言来吧」）模板在 `prompts/template/{cn,en}/profile/{default,commander}.md`；`crew hire --template commander` / 网页招聘的 `template: "commander"` 用 Commander 模板并写 `role = "commander"`。模板语言：网页招聘跟 app 的界面语言（请求带 `ui_lang`，界面上没有语言选项）；命令行按系统语言（`LC_ALL` > `LC_MESSAGES` > `LANG`，原生 Windows 用系统 UI 语言），判断不出用英文。语言不合适时由负责招聘的 agent 招聘后改写 PROFILE.md。crew 不判断「首次安装」、不自动建员工。成员规程 `prompts/protocol.md` 改为英文（报告首部的键 `结论` / `未验证项` 不变，`crew accept` 解析它们）。验证：`staff::template::tests::*`、`tests/cli_hire.rs::commander_template_follows_the_system_language`、`tests/serve_write.rs::hire_takes_the_template_and_the_page_language`。
 32. **汇报关系与启动关系分开记，通信沿汇报链；终端标出「在干什么」。**（2026-12-03 用户拍板，原话：「删除汇报树在 toml 里面的硬设置，汇报关系交给 commander 也就是 orchestrator 管，汇报应该是不应该写死的」；调研见 `crew-rs-work/reports/2026-12-03-scout-agent-hierarchy.md` §1、§6）
     - **两种关系**：启动关系（谁开了这个终端，hc 的 `parent`）只用于排查；**汇报关系**（结果交给谁、谁评审、谁向上汇总）决定协作图的连线、默认收件人和通信规则。员工不能派生 agent，启动树只有两层，不能拿它当汇报树。
-    - **数据放在 hc 标签上，不写 `~/.crew`**：`crew.reports_to=<实例名>`（汇报对象）、`crew.liaison=<实例名>[,…]`（本任务的同级对接人，只记在被派活的一端）、`crew.doing=<一句话>`（在干什么）。存**实例名**不存地址：revive 换地址不换名字，`hc send` 收名字；目标没有名字时存 `@<地址>`。标签是运行期关系，终端结束随之消失；hc 标签可以随时改（`hc label <t> k=v`，`k=` 删除），crew 每次现读。
-    - **汇报关系不写死**：`profile.toml` 删掉 `reviews_to`（旧文件里还有就拒绝解析并给 hint，`crew lint` 同样报）。汇报对象只由 Commander 派活时用 `--report-to` 指定，不指定就是派活人。
+    - **数据放在 hc 标签上，不写 `~/.crew`**：`crew.reports_to=<实例名>`（汇报对象）、`crew.liaison=<实例名>[,…]`（本任务的同级对接人，只记在被派活的一端）、`crew.doing=<一句话>`（在干什么）。存**实例名**不存地址：revive 换地址不换名字，`hc send` 收名字；目标是本项目的 Commander 时存符号 `^commander`（Commander 的终端常常没有实例名，用户 2026-12-03 拍板），读的时候按项目现找；别的没有名字的目标存 `@<地址>`。标签是运行期关系，终端结束随之消失；hc 标签可以随时改（`hc label <t> k=v`，`k=` 删除），crew 每次现读。
+    - **汇报关系不写死**：`profile.toml` 删掉 `reviews_to`（旧文件里还有就拒绝解析并给 hint，`crew lint` 同样报）。汇报对象只由 Commander 派活时用 `--report-to` 指定，不指定就是派活人（派活人是本项目的 Commander 时就是 `^commander`）。
     - **谁写、怎么改**：`crew dispatch` 写三个标签（`crew.doing` 默认取任务文件的标题行，`--doing` 覆盖）；`crew revive` 沿用旧终端的标签；`crew report-to <实例> <目标>` 改汇报对象并通知那个实例；`crew doing <实例> <文本>` 由 Commander 改；员工只能经 MCP 工具 `crew_doing` 改**自己**终端的 `crew.doing`；`crew accept` 清掉 `crew.liaison` 和 `crew.doing`。
-    - **读的时候**：有标签且指向的实例在岗 → 它；指向的实例不在了 → 本项目的 Commander 实例 → 启动者（树不断开）。**没有汇报标签的实例不连线**（迁移期的旧实例），左栏与 `crew brief` 照常列出。
+    - **读的时候**：有标签且指向的实例在岗 → 它；`^commander` → 本项目当前的 Commander 终端（有几个时取启动这个实例的那个，否则取最近启动的）；指向的实例不在了 → 本项目的 Commander → 启动者（树不断开）。回退解析出的汇报边和标签直指的一样画普通实线。**没有汇报标签的旧实例不连线、不维护**（用户 2026-12-03：「虚线直接不要，旧的数据不维护」），左栏与 `crew brief` 照常列出。
     - **通信规则**（写进成员规程，软约束）：派活向下、汇报向上，只沿同一条汇报链；同级默认不通信，只有 Commander 在任务里指定的对接人可以直连（只在该任务内有效）；向下可以跳级传产物，但要抄送被跳过的人；向上跳级只限停手线，并抄送直属上级；决定与审批不跳级；评审意见发给作者，由作者向上报，每个任务只报一次。
     - **残余风险**：`hc send` 没有权限控制，员工可以绕过规则直接发；`crew msg` 网关（按汇报关系校验、审计、再 `hc send`）以后再做，做了也只是可审计的约束，不是安全边界（第 9 条）。
-    - 验证：PLAN §4.33.6 的测试（`dispatch` 的完整 `hc label` argv 与默认值、`report-to` / `doing` / MCP `crew_doing` 的成功与拒绝、`brief --json`、协作图按标签连线、revive 沿用标签、`reviews_to` 被拒、规程字节上限）。
+    - 验证：PLAN §4.33.6 的测试（`dispatch` 的完整 `hc label` argv 与默认值、`^commander` 的写入与解析（含同项目多个 Commander）、`report-to` / `doing` / MCP `crew_doing` 的成功与拒绝、`brief --json`、协作图按标签连线、revive 沿用标签、`reviews_to` 被拒、规程字节上限）。
 
 ### 第 1、3、8、12–30 条的验证方式
 
