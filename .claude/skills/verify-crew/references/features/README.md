@@ -47,7 +47,7 @@
 | lint | `lint.md` | 左栏底部 `#lint-badge`（三态 `▲ N` / `✓` / `▲ ?`）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
 | 协作图 | `flow.md` | 左栏底部 `#flow-link` → `#flow`（需 `launch --hc-fixture`） | 网页已驱动（FL1b；消息连线待 FL2） |
 | 工作区（分屏） | `workspace.md` | 左栏实例行右键「向右 / 向下分屏打开」；面板标题栏、分隔条；刷新还原布局（需 `launch --hc-fixture`） | 网页已驱动（WK2；假 hc） |
-| 终端页 | `terminal.md` | 点左栏实例行（`.inst-open`）或协作图节点 → `#term/<地址>`；终端设置 `#settings/terminal`；切换实例不闪、左栏拖动条 `.aside-handle`、终端里点链接（需 `launch --hc-fixture`） | 网页已驱动（假 hc；真实 hc 另见文件内说明） |
+| 终端页 | `terminal.md` | 点左栏实例行（`.inst-open`）或协作图节点 → `#term/<地址>`；终端设置 `#settings/terminal`；右键终端弹 app 自己的菜单（复制 / 粘贴 / 全选 / 清屏）；切换实例不闪、左栏拖动条 `.aside-handle`、终端里点链接（需 `launch --hc-fixture`） | 网页已驱动（假 hc；真实 hc 另见文件内说明） |
 | serve 生命周期 | `serve.md` | `crew serve`（token、`--exit-on-stdin-close`） | 已驱动（Linux CLI） |
 | 桌面外壳 | `desktop.md` | `setup.exe` → 选择页 → 「启动」 | Windows 实机，`crew-verify` 不驱动，用 `scripts/windows/*.ps1` |
 

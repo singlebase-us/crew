@@ -86,6 +86,16 @@ export interface TermHandle {
   subscribe(listener: (state: SessionState) => void): () => void;
   /** 「重新连接」：从头连一次，清掉重试计数。 */
   reconnect(): void;
+  /** 有选区没有（右键菜单的「复制」据此可用）。 */
+  hasSelection(): boolean;
+  /** 选区里的文字（xterm 已经按画面折好行）。 */
+  selection(): string;
+  /** 全选画面与回滚内容，焦点还给终端。 */
+  selectAll(): void;
+  /** 清掉画面与回滚内容，焦点还给终端；不发任何东西给终端里的程序。 */
+  clear(): void;
+  /** 把文字交给终端，和用户粘贴一样：xterm 按程序的括号粘贴模式编码，经 `onData` 发给 hc。 */
+  paste(data: string): void;
 }
 
 /** 全部终端共用的外观设置（终端设置 + 配色）与悬停链接的提示。 */
@@ -468,6 +478,37 @@ class Session {
     this.listeners.add(listener);
     listener(this.state);
     return () => this.listeners.delete(listener);
+  }
+
+  hasSelection(): boolean {
+    return this.engine?.terminal.hasSelection() ?? false;
+  }
+
+  selection(): string {
+    return this.engine?.terminal.getSelection() ?? "";
+  }
+
+  selectAll(): void {
+    const engine = this.engine;
+    if (engine === null) return;
+    engine.terminal.selectAll();
+    engine.terminal.focus();
+  }
+
+  clear(): void {
+    const engine = this.engine;
+    if (engine === null) return;
+    // `clear()` 只清 xterm 的画面与回滚内容；`reset()` 与写 `\x0c` 都会让终端里的程序清屏，这里不要。
+    engine.terminal.clear();
+    engine.terminal.focus();
+  }
+
+  paste(data: string): void {
+    const engine = this.engine;
+    if (engine === null) return;
+    // `paste()` 走 xterm 自己的粘贴路径（括号粘贴模式、换行转换），和浏览器里的 Ctrl+V 一样。
+    engine.terminal.paste(data);
+    engine.terminal.focus();
   }
 
   reconnect(): void {
@@ -868,6 +909,11 @@ export class TermSessions {
       focus: () => s.focus(),
       subscribe: (listener) => s.subscribe(listener),
       reconnect: () => s.reconnect(),
+      hasSelection: () => s.hasSelection(),
+      selection: () => s.selection(),
+      selectAll: () => s.selectAll(),
+      clear: () => s.clear(),
+      paste: (data) => s.paste(data),
     };
   }
 
