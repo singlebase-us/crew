@@ -22,11 +22,14 @@ export interface RowActions {
   openTab?: (address: string) => void;
   /** 向右 / 向下分屏打开这个终端（PLAN §4.26「左栏」）；不给就没有这两项（协作图的节点）。 */
   split?: (address: string, where: "right" | "down") => void;
+  /** 改这一行的显示名（`crew.alias` label）；不给就没有这一项。 */
+  rename?: (address: string) => void;
 }
 
 /**
  * 「打开档案」（认得出员工时）、「新标签页打开」（有在线地址且给了 `openTab` 时）、「向右分屏打开」
- * 「向下分屏打开」（有在线地址且给了 `split` 时）、「退出」（有在线地址时）；都没有就是空数组，不弹菜单。
+ * 「向下分屏打开」（有在线地址且给了 `split` 时）、「重命名」（有在线地址且给了 `rename` 时）、
+ * 「退出」（有在线地址时）；都没有就是空数组，不弹菜单。
  */
 export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[] {
   const items: MenuItem[] = [];
@@ -43,6 +46,10 @@ export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[]
   if (address !== null && split !== undefined) {
     items.push({ id: "split-right", label: "Open to the right", onSelect: () => split(address, "right") });
     items.push({ id: "split-down", label: "Open below", onSelect: () => split(address, "down") });
+  }
+  const rename = actions.rename;
+  if (address !== null && rename !== undefined) {
+    items.push({ id: "rename", label: "Rename", onSelect: () => rename(address) });
   }
   if (address !== null) {
     items.push({ id: "stop", label: "End terminal", danger: true, onSelect: () => actions.end(address) });

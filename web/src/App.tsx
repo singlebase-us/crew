@@ -346,7 +346,7 @@ export function App() {
       if (parent === null) continue;
       const staff = staffOfInstanceName(parent.name, staffNames) ?? parent.staff ?? null;
       const title = staff === null ? null : staffTitles.get(staff);
-      const name = title ?? parent.name;
+      const name = parent.alias ?? title ?? parent.name;
       if (name !== null) out.set(parent.address, name);
     }
     return out;
@@ -358,15 +358,27 @@ export function App() {
     const shell =
       openedShells.find((entry) => entry.address === address) ??
       instances?.shells?.find((entry) => entry.address === address);
-    if (shell !== undefined) return shellName({ address, name: shell.name });
+    if (shell !== undefined) {
+      // 刚开的 shell（`OpenedShell`）没有 label；已经刷新到的 `instances.shells` 里才有 `crew.alias`。
+      const known = instances?.shells?.find((entry) => entry.address === address);
+      return shellName({ address, name: shell.name, alias: known?.alias ?? null });
+    }
     const terminal = instances?.terminals.find((entry) => entry.address === address);
     if (terminal !== undefined)
-      return spokenName(shownTerminal({ instance: terminal.name, staff: terminal.staff }, staffNames, staffTitles));
+      return spokenName(
+        shownTerminal(
+          { instance: terminal.name, staff: terminal.staff, alias: terminal.alias },
+          staffNames,
+          staffTitles,
+        ),
+      );
     // 不是 crew 实例、而是某组的上级（通常是 Commander）：和左栏组头一样，名字 · agent · 位置。
     const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent;
     if (parent === undefined || parent === null) return null;
     const name =
-      spokenName(shownTerminal({ instance: parent.name, staff: parent.staff }, staffNames, staffTitles)) ??
+      spokenName(
+        shownTerminal({ instance: parent.name, staff: parent.staff, alias: parent.alias }, staffNames, staffTitles),
+      ) ??
       t("(unnamed)");
     return [name, parent.agent, parent.where].filter((part) => part).join(" · ");
   };
@@ -1038,6 +1050,7 @@ export function App() {
               onMove={moveStaffOrder}
               onEnded={endedTerminal}
               ending={optimisticEnds.ending}
+              onRenamed={refreshInstances}
             />
           </div>
           <AsideFoot

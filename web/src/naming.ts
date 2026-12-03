@@ -16,10 +16,15 @@ export function staffOfInstanceName(instance: string | null | undefined, staffNa
   return best;
 }
 
-/** 实例名去掉员工名前缀后剩下的部分（`architect-agent-flow` → `agent-flow`），区分同一员工的多个实例。 */
+/**
+ * 实例名去掉员工名前缀后剩下的部分（`architect-agent-flow` → `agent-flow`），区分同一员工的多个实例。
+ * 终端名不是这个员工的实例名时（网页 shell `shell-<n>` 里前台跑了 `crew run`，用户 2026-12-03）
+ * 是空：名字里的那一段不是这个员工的实例，当后缀显示会让人以为实例叫 `shell-1`。
+ */
 export function instanceSuffix(staff: string | null, instance: string | null): string {
   if (staff === null || instance === null || instance === staff) return "";
-  return instance.startsWith(`${staff}-`) ? instance.slice(staff.length + 1) : instance;
+  if (!instance.startsWith(`${staff}-`)) return "";
+  return instance.slice(staff.length + 1);
 }
 
 export interface Names {
@@ -29,14 +34,16 @@ export interface Names {
   staff: string | null | undefined;
   /** 实例名（hc 终端名）。 */
   instance: string | null | undefined;
+  /** 用户起的显示名（`crew.alias` label）；空白当作没有。 */
+  alias?: string | null | undefined;
 }
 
 export interface Shown {
-  /** 主名：title → 员工名 → 实例名；都没有时为 `null`。 */
+  /** 主名：显示名 → title → 员工名 → 实例名；都没有时为 `null`。 */
   main: string | null;
-  /** 实例后缀；主名已经是实例名时为空。 */
+  /** 实例后缀；主名已经是实例名、或已经用显示名替代整个后缀时为空。 */
   suffix: string;
-  /** 主名是不是 title（界面据此决定要不要再显示员工名、用不用等宽字体）。 */
+  /** 主名是不是用户给的名字（title / 显示名）：界面据此决定要不要再显示员工名、用不用等宽字体。 */
   titled: boolean;
 }
 
@@ -45,9 +52,13 @@ function filled(text: string | null | undefined): string | null {
 }
 
 export function shownName(names: Names): Shown {
+  const alias = filled(names.alias);
   const title = filled(names.title);
   const staff = filled(names.staff);
   const instance = filled(names.instance);
+  // 改过名的实例（`crew alias` 写的 `crew.alias`）：显示名替代整个实例后缀，按「有名字」渲染。
+  // 真名还在悬浮提示里，按名接回工作区时也仍用 `name`（App.tsx 的 `terminalName`）。
+  if (alias !== null) return { main: alias, suffix: "", titled: true };
   const main = title ?? staff ?? instance;
   return { main, suffix: instanceSuffix(staff, instance), titled: title !== null };
 }
@@ -64,11 +75,15 @@ export interface InstanceNames {
   instance: string | null | undefined;
   /** 服务端从 `crew.staff` label 读到的员工名（PLAN §4.8）；没有这个字段时是 `undefined`。 */
   staff?: string | null | undefined;
+  /** 服务端从 `crew.alias` label 读到的显示名（`crew alias` 写的）；没有这个字段时是 `undefined`。 */
+  alias?: string | null | undefined;
 }
 
 /**
  * 在岗实例给人看的名字：员工名优先用 `crew.staff`（前台 `crew run` 的终端没有名字，
  * hc 不能改名，只能加 label），其次按实例名推；再取它的 title（左栏在岗树、组头、终端页）。
+ * 用户改过名（`crew.alias`）时显示名优先，员工名仍只从实例名与 `crew.staff` 推——
+ * 显示名是用户自己起的，拿来推会认错员工。
  */
 export function shownTerminal(
   names: InstanceNames,
@@ -76,7 +91,12 @@ export function shownTerminal(
   titles: ReadonlyMap<string, string>,
 ): Shown {
   const staff = filled(names.staff) ?? staffOfInstanceName(names.instance, staffNames);
-  return shownName({ title: staff === null ? null : titles.get(staff), staff, instance: names.instance });
+  return shownName({
+    alias: names.alias,
+    title: staff === null ? null : titles.get(staff),
+    staff,
+    instance: names.instance,
+  });
 }
 
 /**
@@ -85,6 +105,8 @@ export function shownTerminal(
  */
 export function shownNote(shown: Shown, names: InstanceNames): string {
   if (shown.suffix !== "") return shown.suffix;
+  // 用户起的显示名就是主名：右边补员工名，和协作图节点上的两行一致（认得出是谁的实例）。
+  if (filled(names.alias) !== null) return filled(names.staff) ?? "";
   if (!shown.titled || filled(names.instance) !== null) return "";
   return filled(names.staff) ?? "";
 }

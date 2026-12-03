@@ -35,6 +35,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct OnDuty {
     pub address: String,
     pub instance: Option<String>,
+    /// 显示名（`crew alias` 写的 `crew.alias` label，PLAN §4.8）：有它时人读输出用它，地址不变。
+    pub alias: Option<String>,
     pub staff: Option<String>,
     /// 员工 profile 的 `title`，给人看的名字；员工不在本数据目录或 title 为空时是 `None`。
     pub title: Option<String>,
@@ -322,6 +324,7 @@ pub fn assemble(
             Some(OnDuty {
                 address: address.to_owned(),
                 instance: str_field(t, "name").map(str::to_owned),
+                alias: label(hc::ALIAS_LABEL),
                 staff,
                 title,
                 status: str_field(t, "status").map(str::to_owned),
@@ -356,10 +359,10 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 impl Brief {
     /// 人读文本：首行人数与过滤说明，每个实例一行概要，下面缩进列分支、任务、报告（有才列）。
-    /// 概要行以给人看的名字开头（`<title> · <员工名> (<实例名>)`，没有 title 时只有员工名），
-    /// hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、前台会话的 `[interactive]`、待验收的
-    /// `[report waiting]` 依次在它前面），
-    /// `hc send`、`crew accept` 从那里取。
+    /// 概要行以给人看的名字开头：`<显示名> · [<title> · ]<员工名> (<实例名>)`，显示名与 title 都
+    /// 没有时只有员工名（DESIGN 第 24 条：显示名 > title > 员工名；实例名始终保留，`crew revive`
+    /// 要用）。hc 地址固定是行尾最后一个字段（孤儿的 `[orphan]`、前台会话的 `[interactive]`、待验收的
+    /// `[report waiting]` 依次在它前面），`hc send`、`crew accept` 从那里取。
     pub fn render(&self) -> String {
         let shown = self.on_duty.len();
         let mut out = match &self.dispatched_by {
@@ -373,12 +376,16 @@ impl Brief {
         let mut table = Table::new();
         for d in &self.on_duty {
             let staff = d.staff.as_deref().unwrap_or("?");
+            // 主名按显示名 > title > 员工名（DESIGN 第 24 条）；实例名始终留在括号里：Commander 要
+            // 拿它 `crew revive`、按名字认终端，不能被显示名顶掉。
             let instance = d.instance.as_deref().unwrap_or("?");
-            let status = d.status.as_deref().unwrap_or("?");
-            let name = match &d.title {
-                Some(title) => format!("{title} · {staff} ({instance})"),
-                None => format!("{staff} ({instance})"),
+            let name = match (&d.alias, &d.title) {
+                (Some(alias), Some(title)) => format!("{alias} · {title} · {staff} ({instance})"),
+                (Some(alias), None) => format!("{alias} · {staff} ({instance})"),
+                (None, Some(title)) => format!("{title} · {staff} ({instance})"),
+                (None, None) => format!("{staff} ({instance})"),
             };
+            let status = d.status.as_deref().unwrap_or("?");
             // 标记都放在同一列，依次是 `[orphan]`、`[interactive]`、`[report waiting]`；都没有时留空，
             // 地址仍然从同一列开始。
             let mark = [

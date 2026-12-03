@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 /// `/api/instances` 的结果：`hc ls --json --label crew=1` 的输出去掉远端终端
 /// （[`hc::is_remote_address`]），其余字段原样保留，另加 `tree`；没有终端名的对象再加
-/// `staff`（[`with_staff`]）。
+/// `staff`（[`with_staff`]；网页 shell 里前台 `crew run` 的有名终端也补，见那里）。
 ///
 /// 第二次调用（`hc ls --json --all`，给非 crew 父终端找名字）失败时不报错，
 /// 组头只剩地址、`present` 为 `null`，因为树本身只依赖第一次调用。
@@ -42,10 +42,14 @@ pub fn list(
         hc::get_terminal,
     );
     // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
-    // 读不到只让这一组是 null，其余照常。
+    // 读不到只让这一组是 null，其余照常。shell 也能改名（同一个 `crew.alias` label），所以这里
+    // 和 `with_staff` 一样补显示名：`page_shells` 的行不经过 `with_staff`。
     let shells = hc::list_shells()
         .ok()
-        .map(|listed| page_shells(&listed, shell_cache, hc::get_terminal))
+        .map(|listed| {
+            let shells = page_shells(&listed, shell_cache, hc::get_terminal);
+            with_alias(shells, labels, hc::get_terminal)
+        })
         .unwrap_or(Value::Null);
     if let Some(object) = out.as_object_mut() {
         object.insert("shells".to_owned(), shells);
@@ -53,24 +57,41 @@ pub fn list(
     Ok(out)
 }
 
-/// 给没有终端名的终端补 `staff`（PLAN §4.8、DESIGN 第 24 条）。
+/// 给终端补显示名（`crew.alias`）与没有终端名时的 `staff`（PLAN §4.8、DESIGN 第 24 条）。
 ///
 /// 前台 `crew run` 给正在跑的终端打 `crew.staff` label，但 hc 不能改终端名，所以那个终端的
 /// `name` 是 `null`：`terminals[]` 和 `tree[].parent` 里 `name` 为空的对象用这个字段带上员工名，
-/// 界面才显示得出 title 而不是「未命名」。有名字的终端不加字段，也不为它调 `hc get`。
+/// 界面才显示得出 title 而不是「未命名」。
+///
+/// 有名字的终端一般不加 `staff` 字段；例外是网页 shell（名字 `shell-<n>`）里前台 `crew run` 的
+/// 那一刻（[`TerminalInfo::claim`] 有效）：名字不是这个员工的实例，不补员工名左栏就一直显示 shell
+/// 的名字（用户 2026-12-03，PLAN §4.26）。前台退出、标签摘掉后认领失效，这个字段也跟着没有。
+///
+/// 显示名（`crew alias` 写的 `crew.alias`）对每个终端都可能存在（有名字的也能改名），所以
+/// `terminals[]` 和 `tree[].parent` 都加 `alias`，值没有时是 `null`；员工名与显示名在同一次
+/// [`LabelCache::observe`] 里补齐（每个地址最多一次 `hc get`，显示名按 TTL 过期）。
 pub fn with_staff(
     mut crew: Value,
     labels: &mut LabelCache,
     mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
 ) -> Value {
-    let addresses = nameless(&crew);
-    labels.fill(addresses.iter().map(String::as_str), &mut fetch);
+    let staff = nameless(&crew);
+    let addresses = all_addresses(&crew);
+    labels.observe(
+        staff.iter().map(String::as_str),
+        addresses.iter().map(String::as_str),
+        &mut fetch,
+    );
     let lookup = |address: &str| labels.staff(address).map_or(Value::Null, |s| json!(s));
     let stamp = |value: &mut Value| {
         let Some(address) = str_field(value, "address").map(str::to_owned) else {
             return;
         };
-        if str_field(value, "name").is_some() {
+        stamp_alias(value, labels);
+        let claimed = labels
+            .get(&address)
+            .is_some_and(|info| info.claim() == hc::Claim::Live);
+        if str_field(value, "name").is_some() && !claimed {
             return;
         }
         if let Some(map) = value.as_object_mut() {
@@ -159,6 +180,39 @@ pub fn with_relations(
     }
 }
 
+/// 给一组终端对象（`shells[]`）补 `alias`：`page_shells` 的行不经过 [`with_staff`]，但网页 shell
+/// 也能起显示名（同一个 `crew.alias` label，[`alias_from_page`] 放行）。
+fn with_alias(
+    mut rows: Value,
+    labels: &mut LabelCache,
+    mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
+) -> Value {
+    let addresses: Vec<String> = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| str_field(row, "address").map(str::to_owned))
+        .collect();
+    labels.aliases(addresses.iter().map(String::as_str), &mut fetch);
+    if let Some(array) = rows.as_array_mut() {
+        for row in array.iter_mut() {
+            stamp_alias(row, labels);
+        }
+    }
+    rows
+}
+
+/// 给一个终端对象补 `alias`（显示名，没有时是 `null`）；`terminals[]`、`tree[].parent` 与 `shells[]` 共用。
+fn stamp_alias(value: &mut Value, labels: &LabelCache) {
+    let Some(address) = str_field(value, "address") else {
+        return;
+    };
+    let alias = labels.alias(address).map_or(Value::Null, |a| json!(a));
+    if let Some(map) = value.as_object_mut() {
+        map.insert("alias".to_owned(), alias);
+    }
+}
+
 /// 没有终端名、需要问 `crew.staff` 的地址（去重，保持出现顺序）。
 fn nameless(crew: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -166,6 +220,33 @@ fn nameless(crew: &Value) -> Vec<String> {
         if str_field(value, "name").is_some() {
             return;
         }
+        if let Some(address) = str_field(value, "address")
+            && !out.iter().any(|seen| seen == address)
+        {
+            out.push(address.to_owned());
+        }
+    };
+    for terminal in terminals(crew) {
+        push(terminal);
+    }
+    for group in crew
+        .get("tree")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(parent) = group.get("parent").filter(|p| !p.is_null()) {
+            push(parent);
+        }
+    }
+    out
+}
+
+/// `terminals[]` 和 `tree[].parent` 里所有有的地址（去重，保持出现顺序）：员工名与显示名对
+/// 它们都可能存在，一次 [`LabelCache::observe`] 同时补两份缓存。
+fn all_addresses(crew: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |value: &Value| {
         if let Some(address) = str_field(value, "address")
             && !out.iter().any(|seen| seen == address)
         {
@@ -267,6 +348,8 @@ pub enum Access {
     End,
     /// 读当前目录：`hc get` 的 `foreground.cwd`（PLAN §4.26 WK4-cwd）。
     ReadCwd,
+    /// 起显示名（右键「重命名」、双击）：`hc label` 写 `crew.alias`（PLAN §4.8）。
+    Alias,
 }
 
 impl Access {
@@ -278,6 +361,9 @@ impl Access {
             Access::ReadCwd => {
                 "ask the crew serve of that machine; this page only reads terminals on this machine"
             }
+            Access::Alias => {
+                "rename it from the crew serve of that machine; this page only renames terminals on this machine"
+            }
         }
     }
 
@@ -288,6 +374,9 @@ impl Access {
             }
             Access::ReadCwd => {
                 "reload the page; the instance list shows the addresses whose directory can be read"
+            }
+            Access::Alias => {
+                "reload the page; the instance list shows the addresses that can be renamed"
             }
         }
     }
@@ -305,6 +394,12 @@ impl Access {
                     "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not read its directory"
                 ),
                 "only the instances, group headers and shells listed in the sidebar are available here; read other terminals with hc get",
+            ),
+            Access::Alias => Error::refused(
+                format!(
+                    "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not set a display name for it"
+                ),
+                "only the instances, group headers and shells listed in the sidebar can get a display name here; set one for other terminals with crew alias",
             ),
         }
     }
@@ -379,6 +474,98 @@ pub fn current_dir(address: &str) -> Result<hc::TerminalCwd> {
         None => hc::get_terminal(address)?,
     };
     hc::TerminalCwd::from_info(&info)
+}
+
+/// 显示名上限（字符数）：左栏一行放得下，长名字只会被截断。
+const ALIAS_MAX_CHARS: usize = 40;
+
+/// 网页重命名实例（PLAN §4.8）：放行规则同「退出」（[`sidebar_terminal`]），只写 `crew.alias`，
+/// 不动实例名与地址。
+pub fn alias_from_page(address: &str, alias: Option<&str>) -> Result<Option<String>> {
+    // 放行判定已经查过这个终端，不再 `hc get` 一次。
+    sidebar_terminal(address, Access::Alias)?;
+    let value = alias_value(alias)?;
+    write_alias(address, value)
+}
+
+/// 重命名实例：写 `crew.alias` label（`crew alias` 与网页共用）。`alias` 为空（`None`、空串、
+/// 只有空白）就是删除 label、恢复默认显示名。显示名只影响界面与 `crew brief` 的显示，
+/// 实例名与地址不变（hc 不能改终端名）。终端不存在时拒绝：以已结束的终端也能 `hc label`，
+/// 先问一次 `hc get` 才不至于把 label 写到一个打错字的地址上。
+pub fn alias(address: &str, alias: Option<&str>) -> Result<Option<String>> {
+    let value = alias_value(alias)?;
+    hc::get_terminal(address)?;
+    write_alias(address, value)
+}
+
+/// 写 `crew.alias`；空值是删除 label（hc 的 `key=` 就是摘掉）。
+fn write_alias(address: &str, value: Option<String>) -> Result<Option<String>> {
+    hc::set_labels(
+        address,
+        &[(hc::ALIAS_LABEL, value.as_deref().unwrap_or(""))],
+    )?;
+    Ok(value)
+}
+
+/// 规范化用户输入的显示名：去首尾空白；空白就是删除。太长、带控制字符、像凭据都拒绝：
+/// 值会写进 hc 的 label 并出现在 `hc get` 的输出里，和一个数据文件里的凭据同样不能留。
+fn alias_value(alias: Option<&str>) -> Result<Option<String>> {
+    let Some(alias) = alias.map(str::trim).filter(|alias| !alias.is_empty()) else {
+        return Ok(None);
+    };
+    let chars = alias.chars().count();
+    if chars > ALIAS_MAX_CHARS {
+        return Err(Error::invalid(
+            format!("the display name is {chars} characters long; the limit is {ALIAS_MAX_CHARS}"),
+            format!(
+                "use a name of at most {ALIAS_MAX_CHARS} characters; the instance name and address stay unchanged"
+            ),
+        ));
+    }
+    if alias.chars().any(char::is_control) {
+        return Err(Error::invalid(
+            "the display name contains a control character",
+            "use a plain name without tabs, newlines or other control characters",
+        ));
+    }
+    if alias.chars().any(is_invisible) {
+        return Err(Error::invalid(
+            "the display name contains an invisible character",
+            "use a plain name without zero-width, bidi-override or line-separator characters; crew brief prints the name as is, and they can reorder or break its line",
+        ));
+    }
+    crate::infra::secrets::check(alias, "the display name")?;
+    Ok(Some(alias.to_owned()))
+}
+
+/// Unicode 的 Cf（格式字符）与 Zl / Zp（行、段分隔符）：`char::is_control` 只覆盖 Cc。
+/// 这些字符在终端里不可见，却能把 `crew brief` 一行后面的状态和地址显示得颠倒，或直接换行；
+/// 名字是给人读的，不需要它们。Cf 区段按 Unicode 分类表抄（Rust 标准库不提供 general
+/// category），加一个字符时要连同它的区段一起加。
+fn is_invisible(ch: char) -> bool {
+    matches!(ch,
+        '\u{00AD}'
+        | '\u{0600}'..='\u{0605}'
+        | '\u{061C}'
+        | '\u{06DD}'
+        | '\u{070F}'
+        | '\u{0890}'..='\u{0891}'
+        | '\u{08E2}'
+        | '\u{180E}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}'
+        | '\u{2066}'..='\u{206F}'
+        | '\u{FEFF}'
+        | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{110BD}'
+        | '\u{110CD}'
+        | '\u{13430}'..='\u{1343F}'
+        | '\u{1BCA0}'..='\u{1BCA3}'
+        | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0001}'
+        | '\u{E0020}'..='\u{E007F}'
+    )
 }
 
 /// `address` 是不是左栏里的一行：本机 crew 实例，或本机 crew 实例的 `parent`。

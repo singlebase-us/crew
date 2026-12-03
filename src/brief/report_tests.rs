@@ -11,6 +11,7 @@ fn row(address: &str, status: &str, report: Option<&str>) -> OnDuty {
     OnDuty {
         address: address.into(),
         instance: Some(format!("{address}-crew")),
+        alias: None,
         staff: Some("be-dev".into()),
         title: None,
         status: Some(status.into()),

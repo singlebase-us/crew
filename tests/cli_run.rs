@@ -933,7 +933,8 @@ fn label_set_call(sb: &Sandbox, pgid: i32) -> Vec<String> {
     ])
 }
 
-/// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。
+/// agent 退出后摘掉同一批 label：值写成空串，hc 的 `key=` 就是删除。终端本来没有显示名，
+/// 所以会话期间起的名字也一并摘掉（`crew.alias=`）。
 #[cfg(target_os = "linux")]
 fn label_clear_call() -> Vec<String> {
     label_call(&[
@@ -942,6 +943,7 @@ fn label_clear_call() -> Vec<String> {
         "crew.project=".into(),
         "crew.interactive=".into(),
         "crew.pid=".into(),
+        "crew.alias=".into(),
     ])
 }
 
@@ -1211,6 +1213,28 @@ fn stale_claim_does_not_make_the_shell_a_staff_session() {
     assert!(agent_log(&sb).is_file(), "不再当员工会话，照常启动");
 }
 
+/// 终端本来就有显示名（用户给 shell 起的）：认领不夺走它，退出时写回去，不把 shell 的名字
+/// 当成员工会话的名字摘掉。
+#[cfg(target_os = "linux")]
+#[test]
+fn unix_foreground_restores_the_name_the_shell_had() {
+    let mut sb = tty_sandbox();
+    self_terminal(&mut sb, serde_json::json!({"crew.alias": "my shell"}));
+    let (out, pid) = run_job(&sb, &["run", "fe-dev"]);
+    out.assert_code(0);
+    let mut release = label_clear_call();
+    *release.last_mut().unwrap() = "crew.alias=my shell".into();
+    assert_eq!(
+        hc_calls(&sb),
+        vec![
+            get_self_call(),
+            get_self_call(),
+            label_set_call(&sb, pid),
+            release
+        ]
+    );
+}
+
 /// 同一终端里再前台 `crew run`：失效的认领直接被覆盖，退出时摘掉。
 #[cfg(target_os = "linux")]
 #[test]
@@ -1227,7 +1251,13 @@ fn stale_claim_is_replaced_by_a_new_foreground_crew_run() {
         "{}",
         out.stderr
     );
-    assert_eq!(hc_calls(&sb), claimed_calls(&sb, pid));
+    // 残留的显示名在认领时就清掉（label_set_call 之后多一个 `crew.alias=`），退出时再摘一次。
+    let mut set = label_set_call(&sb, pid);
+    set.push("crew.alias=".into());
+    assert_eq!(
+        hc_calls(&sb),
+        vec![get_self_call(), get_self_call(), set, label_clear_call()]
+    );
 }
 
 /// hc 打 label 失败不拦住这次会话：照常启动，stderr 给一行 hint。
@@ -1264,7 +1294,7 @@ fn interactive_label_clear_failure_prints_manual_command() {
     out.assert_code(0);
     assert!(
         out.stderr.contains(
-            "hc label t-self crew= crew.staff= crew.project= crew.interactive= crew.pid="
+            "hc label t-self crew= crew.staff= crew.project= crew.interactive= crew.pid= crew.alias="
         ),
         "{}",
         out.stderr

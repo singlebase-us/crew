@@ -148,7 +148,7 @@ fn graph_flattens_instances_tree_with_cycle_flag() {
         g["nodes"][5],
         json!({ "address": "t9", "kind": "root", "parent": null, "present": false, "cycle": false,
                     "name": null, "where": null, "agent": null, "state": null, "status": null,
-                    "staff": null, "title": null, "model": null,
+                    "staff": null, "alias": null, "title": null, "model": null,
                     "doing": null, "reports_to": null, "report_source": null })
     );
     assert_eq!(g["nodes"][0]["agent"], "zsh");
@@ -195,7 +195,7 @@ fn labels_cached_per_address() {
     let mut cache = LabelCache::new();
     let mut calls = Vec::new();
     let addresses = wanted(&inst);
-    // 第一次：t1 成功，t2 失败（不缓存）。
+    // 第一次：t1 成功，t2 失败（进负缓存，短 TTL 内不重问）。
     cache.fill(addresses.iter().map(String::as_str), |a| {
         calls.push(a.to_owned());
         if a == "t1" {
@@ -209,14 +209,14 @@ fn labels_cached_per_address() {
         calls.push(a.to_owned());
         Ok(info(a, Some("y")))
     });
-    assert_eq!(calls, ["t1", "t2", "t2"]);
+    assert_eq!(calls, ["t1", "t2"], "失败的地址进负缓存，下一轮不重问");
     assert_eq!(
         cache.get("t1").and_then(|i| i.label("crew.staff")),
         Some("x")
     );
-    assert_eq!(
-        cache.get("t2").and_then(|i| i.label("crew.staff")),
-        Some("y")
+    assert!(
+        cache.get("t2").is_none(),
+        "负缓存里的地址这次还是不给员工名，等 TTL 过了再问"
     );
     // t2 从 hc ls 里消失：graph 删掉它的缓存。
     let one = instances::with_tree(
@@ -276,4 +276,73 @@ fn graph_root_with_a_terminal_name_keeps_no_staff() {
     let g = graph(&inst, Some(&all), &mut cache, &[]);
     assert_eq!(g["nodes"][0]["name"], "kanzo");
     assert!(g["nodes"][0]["staff"].is_null());
+}
+
+#[test]
+fn graph_root_shows_the_staff_while_a_shell_is_claimed() {
+    // 网页新开的 shell 里前台 `crew run fe-dev`：根节点有终端名（`shell-1`），认领仍然有效时
+    // 照左栏的规则按员工显示（PLAN §4.8）；认领失效后回到终端名。
+    let crew = json!({ "terminals": [
+        crew_term("t0", "shell-1", None, "working"),
+        crew_term("t1", "fe-dev-x", Some("t0"), "working"),
+    ] });
+    let all = json!({ "terminals": [{ "address": "t0", "name": "shell-1", "state": "live" }] });
+    let claimed = json!({ "terminals": [{ "address": "t0", "name": "shell-1", "state": "live" }] });
+    let claim = |pid: i64| -> TerminalInfo {
+        serde_json::from_value(json!({
+            "address": "t0",
+            "labels": { "crew": "1", "crew.shell": "1", "crew.staff": "fe-dev",
+                        "crew.interactive": "1", "crew.pid": "7120" },
+            "foreground": { "pid": pid, "argv": ["crew", "run", "fe-dev"] },
+        }))
+        .unwrap()
+    };
+    let profiles = [profile(
+        "name = \"fe-dev\"\ntitle = \"前端工程师\"\nagent = \"pi\"\nscope = \"global\"\n",
+    )];
+    let mut cache = LabelCache::new();
+    let tree = instances::checked(crew.clone(), Some(&all), Some(&claimed), &mut cache, |_| {
+        Ok(claim(7120))
+    });
+    let g = graph(&tree, Some(&all), &mut cache, &profiles);
+    assert_eq!(g["nodes"][0]["kind"], "root");
+    assert_eq!(g["nodes"][0]["name"], "shell-1");
+    assert_eq!(g["nodes"][0]["staff"], "fe-dev");
+    assert_eq!(g["nodes"][0]["title"], "前端工程师");
+
+    // 前台退出（`crew.pid` 对不上此刻的前台）：认领失效，哪个节点都不报员工名。
+    let mut stale = LabelCache::new();
+    let tree = instances::checked(crew, Some(&all), Some(&claimed), &mut stale, |_| {
+        Ok(claim(100))
+    });
+    let g = graph(&tree, Some(&all), &mut stale, &profiles);
+    let nodes = g["nodes"].as_array().unwrap();
+    assert!(
+        nodes.iter().all(|n| n["staff"].is_null()),
+        "认领失效的 shell 不报员工名：{nodes:?}"
+    );
+}
+
+#[test]
+fn graph_node_carries_the_display_name() {
+    // `crew alias` 写的 `crew.alias`：节点带上 `alias`，界面优先显示它；没有时是 null。
+    let crew = json!({ "terminals": [
+        crew_term("t1", "fe-x", None, "idle"),
+        crew_term("t2", "be-x", Some("t1"), "idle"),
+    ] });
+    let inst = instances::with_tree(crew, None);
+    let mut cache = LabelCache::new();
+    cache.set_alias("t2", Some("构建日志"));
+    let g = graph(&inst, None, &mut cache, &[]);
+    let node = |address: &str| {
+        g["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["address"] == address)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(node("t2")["alias"], "构建日志");
+    assert!(node("t1")["alias"].is_null(), "没有显示名时是 null");
 }

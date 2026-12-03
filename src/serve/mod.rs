@@ -395,6 +395,7 @@ impl App {
             return match (&req.method, sub) {
                 (Get, term::Sub::Screen) => self.terminal_screen(address),
                 (Post, term::Sub::Kill) => self.terminal_kill(address),
+                (Post, term::Sub::Alias) => self.terminal_alias(address, req),
                 (Get, term::Sub::Cwd) => self.terminal_cwd(address),
                 (Get, term::Sub::Stream) => Err(Error::invalid(
                     "the terminal stream must be opened as a WebSocket",
@@ -519,12 +520,14 @@ impl App {
                 hc::get_terminal,
             );
             let nodes = flow::node_set(&tree);
-            let wanted: Vec<&str> = nodes
+            // 显示名与员工名一次补齐：协作图节点也要 `alias`，不能只给缺员工名的节点问。
+            let staff: Vec<&str> = nodes
                 .iter()
                 .filter(|n| n.wants_staff())
                 .map(|n| n.address.as_str())
                 .collect();
-            labels.fill(wanted, hc::get_terminal);
+            let wanted: Vec<&str> = nodes.iter().map(|n| n.address.as_str()).collect();
+            labels.observe(staff, wanted, hc::get_terminal);
             Ok(flow::graph(&tree, all.as_ref(), labels, &profiles))
         })
     }
@@ -580,6 +583,14 @@ impl<T: Clone> Cached<T> {
         (cache.generation, cache.value.clone())
     }
 
+    /// 锁内直接改值，不经快照，并把代数加一：在途的旧快照写回时会失败（[`Cached::put_back`]），
+    /// 不会把这笔小改动盖回去。显示名这类「刚写完就要看到」的改动走这里（复审 2026-12-03）。
+    fn edit(cache: &Mutex<Cached<T>>, edit: impl FnOnce(&mut T)) {
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        edit(&mut cache.value);
+        cache.generation += 1;
+    }
+
     /// 写回成功返回 `true`；期间别人已经写回过时返回 `false`，什么都不改。
     fn put_back(cache: &Mutex<Cached<T>>, generation: u64, value: T) -> bool {
         let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -625,6 +636,20 @@ mod tests {
         assert!(Cached::put_back(&cache, fast_gen, fast));
         assert!(!Cached::put_back(&cache, slow_gen, slow), "旧快照不写回");
         assert_eq!(Cached::snapshot(&cache), (1, Vec::<&str>::new()));
+    }
+
+    /// 锁内直接改值（例如网页刚改完显示名）：在途快照随即失效，不能把它盖回去。
+    #[test]
+    fn an_edit_invalidates_a_snapshot_taken_before_it() {
+        let cache = Mutex::new(Cached::new(vec!["old"]));
+        let (generation, snapshot) = Cached::snapshot(&cache);
+        Cached::edit(&cache, |value| value.push("new"));
+        assert!(!Cached::put_back(&cache, generation, snapshot));
+        assert_eq!(
+            Cached::snapshot(&cache).1,
+            vec!["old", "new"],
+            "旧快照回来了也不盖掉刚改的值"
+        );
     }
 
     #[test]

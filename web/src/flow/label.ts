@@ -9,7 +9,8 @@ import type { FlowNode } from "./model.ts";
 function shown(node: FlowNode): Shown {
   // 根节点通常只有 hc 终端名；前台 `crew run` 的终端没有名字时，服务端用 `crew.staff` label
   // 补出 `staff` / `title`（PLAN §4.8），和员工节点走同一条名字分层。
-  return shownName({ title: node.title, staff: node.staff, instance: node.name });
+  // 显示名（`crew.alias`，`crew alias` 写的）优先，真名只在悬浮提示里。
+  return shownName({ alias: node.alias, title: node.title, staff: node.staff, instance: node.name });
 }
 
 /** 第一行的主名：员工节点是 title（没有就退到员工名、实例名），根节点是终端名；都没有时为 `null`。 */

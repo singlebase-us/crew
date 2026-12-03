@@ -34,6 +34,8 @@ export interface FlowNode {
   cycle: boolean;
   /** hc 终端名。 */
   name: string | null;
+  /** 用户起的显示名（`crew.alias` label）；没有改名时是 `null`。 */
+  alias: string | null;
   where: string | null;
   agent: string | null;
   state: string | null;
@@ -122,6 +124,7 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
     present: n.present,
     cycle: n.cycle,
     name: n.name,
+    alias: n.alias ?? null,
     where: n.where,
     agent: n.agent,
     state: n.state,

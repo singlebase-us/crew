@@ -225,7 +225,8 @@ fn info(address: &str, staff: Option<&str>) -> TerminalInfo {
 #[test]
 fn nameless_terminals_get_their_staff_and_named_ones_are_never_asked() {
     // t2 是前台 `crew run` 的终端（没有名字），父 t1 是 Commander 的终端（也没有名字）；
-    // t3 有名字，左栏按名字显示，不需要 label。
+    // t3 有名字，左栏按名字显示，不补 `staff`；但显示名对每个终端都可能存在，所以三个地址
+    // 都问一次（2026-12-03 起员工名与显示名在同一次 `hc get` 里补齐，每个地址只问一次）。
     let crew = ls(vec![
         json!({ "address": "t2", "state": "live", "parent": "t1" }),
         t("t3", Some("t2")),
@@ -242,7 +243,11 @@ fn nameless_terminals_get_their_staff_and_named_ones_are_never_asked() {
         };
         Ok(info(address, Some(staff)))
     });
-    assert_eq!(asked, ["t2", "t1"], "只问没有终端名的终端");
+    assert_eq!(
+        asked,
+        ["t2", "t3", "t1"],
+        "每个地址只问一次 `hc get`，员工名与显示名一起补"
+    );
     assert_eq!(out["terminals"][0]["staff"], "fe-dev");
     assert!(
         out["terminals"][1].get("staff").is_none(),
@@ -381,9 +386,162 @@ fn checked_drops_stale_claims_and_promotes_live_ones() {
             (json!("t9"), Value::Null),
         ]
     );
-    assert_eq!(*asked.borrow(), ["t1", "t8", "t9"], "只问没有名字的终端");
+    assert_eq!(
+        *asked.borrow(),
+        ["t1", "t8", "t9", "t2", "t10"],
+        "认领核对先问没有名字的终端；`with_staff` 只补还没问过的地址"
+    );
     // 认领是否有效每次都重新看：第二次请求再问一遍认领过的地址。
     let crew = ls(vec![nameless("t1", None)]);
     checked(crew, None, None, &mut cache, &mut fetch);
-    assert_eq!(*asked.borrow(), ["t1", "t8", "t9", "t1"]);
+    assert_eq!(
+        *asked.borrow(),
+        ["t1", "t8", "t9", "t2", "t10", "t1"],
+        "第二次只重问认领过的 t1"
+    );
+}
+
+fn aliased(address: &str, alias: Option<&str>, staff: Option<&str>) -> TerminalInfo {
+    let mut labels = serde_json::Map::new();
+    labels.insert("crew".into(), json!("1"));
+    if let Some(staff) = staff {
+        labels.insert("crew.staff".into(), json!(staff));
+    }
+    if let Some(alias) = alias {
+        labels.insert("crew.alias".into(), json!(alias));
+    }
+    serde_json::from_value(json!({ "address": address, "labels": labels })).unwrap()
+}
+
+#[test]
+fn named_terminals_get_their_display_name_and_null_without_one() {
+    // 有名字的实例也能被 `crew alias` 改名，所以显示名不只补在「未命名」的终端上。
+    let crew = ls(vec![t("t2", None), t("t3", None)]);
+    let mut cache = LabelCache::new();
+    let out = with_staff(with_tree(crew, None), &mut cache, |address| {
+        let alias = (address == "t2").then_some("构建日志");
+        Ok(aliased(address, alias, Some("fe-dev")))
+    });
+    assert_eq!(out["terminals"][0]["alias"], "构建日志");
+    assert_eq!(
+        out["terminals"][1]["alias"],
+        Value::Null,
+        "没有 label 时是 null"
+    );
+    assert_eq!(
+        out["terminals"][0]["staff"],
+        Value::Null,
+        "有名字的终端不加 staff 字段"
+    );
+}
+
+#[test]
+fn a_display_name_is_trimmed_and_blank_clears_it() {
+    assert_eq!(
+        alias_value(Some("  构建日志  ")).unwrap(),
+        Some("构建日志".into())
+    );
+    for blank in [None, Some(""), Some("   \t ")] {
+        assert_eq!(alias_value(blank).unwrap(), None, "空白就是恢复默认");
+    }
+}
+
+#[test]
+fn a_display_name_over_the_limit_is_refused() {
+    let long = "名".repeat(ALIAS_MAX_CHARS + 1);
+    let err = alias_value(Some(&long)).unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::Invalid);
+    assert!(
+        err.hint().contains("at most 40 characters"),
+        "hint 说清上限：{}",
+        err.hint()
+    );
+}
+
+#[test]
+fn a_display_name_with_control_characters_is_refused() {
+    let err = alias_value(Some("a\tb")).unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::Invalid);
+    assert!(err.message().contains("control character"));
+}
+
+/// Cf（零宽、双向覆盖）与 U+2028 / U+2029 在终端里不可见，却能把 `crew brief` 后面的
+/// 状态和地址显示颠倒或换行：名字写进去之前就拒。
+#[test]
+fn a_display_name_with_invisible_characters_is_refused() {
+    for name in [
+        "a\u{200B}b",
+        "a\u{202E}b",
+        "a\u{2066}b",
+        "a\u{FEFF}b",
+        "a\u{2028}b",
+        "a\u{2029}b",
+    ] {
+        let err = alias_value(Some(name)).unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Invalid, "{name:?}");
+        assert!(
+            err.message().contains("invisible character"),
+            "{name:?}: {}",
+            err.message()
+        );
+    }
+    assert_eq!(
+        alias_value(Some("构建 日志🎉")).unwrap(),
+        Some("构建 日志🎉".into())
+    );
+}
+
+#[test]
+fn a_display_name_that_looks_like_a_secret_is_refused() {
+    let err = alias_value(Some("api_key=abcdefgh1234")).unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::Refused);
+    assert!(
+        !err.render().contains("abcdefgh1234"),
+        "不回显可能的值：{}",
+        err.render()
+    );
+}
+
+#[test]
+fn shells_get_their_display_name_too() {
+    // 网页新开的 shell 也能改名（同一个 `crew.alias` label）：`page_shells` 的行不经过 `with_staff`。
+    let shells = json!([shell_row("t20"), shell_row("t21")]);
+    let mut cache = LabelCache::new();
+    let out = with_alias(shells, &mut cache, |address| {
+        let alias = (address == "t20").then_some("构建日志");
+        Ok(aliased(address, alias, None))
+    });
+    assert_eq!(out[0]["alias"], "构建日志");
+    assert_eq!(out[1]["alias"], Value::Null, "没有 label 时是 null");
+}
+
+/// 网页 shell 里前台 `crew run`：终端本来有名字（`shell-1`），认领有效时也要补员工名，
+/// 左栏才按员工（title）显示；名字照旧留着，按名字接回工作区仍用得到（用户 2026-12-03）。
+#[test]
+fn a_named_terminal_with_a_live_claim_gets_its_staff_too() {
+    let crew = ls(vec![
+        json!({ "address": "t20", "name": "shell-1", "state": "live" }),
+    ]);
+    let mut cache = LabelCache::new();
+    let out = with_staff(with_tree(crew, None), &mut cache, |address| {
+        Ok(claimed(address, 7120))
+    });
+    assert_eq!(out["terminals"][0]["name"], "shell-1");
+    assert_eq!(out["terminals"][0]["staff"], "commander");
+}
+
+/// 同一个有名终端的前台退出（认领失效）后不再补员工名：恢复成 shell 行、shell 名。
+#[test]
+fn a_named_terminal_with_a_stale_claim_keeps_no_staff() {
+    let crew = ls(vec![
+        json!({ "address": "t20", "name": "shell-1", "state": "live" }),
+    ]);
+    let mut cache = LabelCache::new();
+    let out = with_staff(with_tree(crew, None), &mut cache, |address| {
+        Ok(claimed(address, 100))
+    });
+    assert!(
+        out["terminals"][0].get("staff").is_none(),
+        "失效认领的有名终端不加 staff 字段"
+    );
 }

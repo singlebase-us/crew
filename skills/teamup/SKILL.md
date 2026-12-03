@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.11.0
+version: 3.12.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -62,12 +62,13 @@ crew lint         # 数据目录健康检查，有错先修
 ## 3. 会话开始 / 恢复
 
 ```sh
-crew brief [--all] [--json]             # 在岗实例：title · 员工 (实例名)、状态、cwd、[orphan] / [interactive] / [report waiting] 标记，地址在行尾；下面缩进列 doing（在干什么）、to（汇报对象）、peer（对接人）与 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，不列你自己的终端，--all 列全部）
+crew brief [--all] [--json]             # 在岗实例：显示名 / title · 员工 (实例名)、状态、cwd、[orphan] / [interactive] / [report waiting] 标记，地址在行尾；下面缩进列 doing（在干什么）、to（汇报对象）、peer（对接人）与 crew.task / crew.report / crew.branch label（默认只列你自己派出去的，不列你自己的终端，--all 列全部）
 hc get <address>                         # 要派活或接管某个实例时再单独核验
 crew staff                               # 当前目录可用的员工（scope = project 的只在其项目里出现）
 crew staff <name> --json                 # 单个员工：agent、模型、skill、mcp、记忆条数
 crew prompt [--json]                     # 直接 pi --commander 读的预渲染提示：各份对应的员工、项目、字数、是否过期
 crew prompt --write                      # 重新渲染（员工会话里被拒）
+crew alias <address> <name>              # 给实例起显示名（hc label crew.alias，左栏/协作图/标签/crew brief 都显示它）；crew alias <address> --clear 回到实例名。注意与 crew rename（改员工名）不同
 ```
 
 - 你的档案和记忆已在上岗时注入系统提示（直接 `pi --commander` 时由 Commander 模式注入）；都没有时用 `crew mem <你的员工名> list` 读一遍。

@@ -16,7 +16,7 @@ import {
 
 function node(address: string, parent: string | null, status: string | null, kind: "root" | "staff" = "staff"): FlowGraphNode {
   return {
-    address, kind, parent, present: true, cycle: false, name: `${address}-name`, where: "p / 1", agent: "pi",
+    address, kind, parent, present: true, cycle: false, name: `${address}-name`, alias: null, where: "p / 1", agent: "pi",
     state: "live", status, staff: kind === "staff" ? `s-${address}` : null, title: null, model: null,
   };
 }

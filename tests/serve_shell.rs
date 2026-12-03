@@ -369,6 +369,40 @@ fn open_shell_on_native_windows_runs_powershell_through_hc_connect() {
     );
 }
 
+/// 网页起的 shell 也能在左栏起显示名（PLAN §4.23 第 17 项）：写的是同一个 `crew.alias` label。
+#[test]
+fn alias_works_for_a_shell_opened_from_the_page() {
+    let mut sb = Sandbox::new();
+    sb.set_env(
+        "FAKE_HC_LS_SHELL_REPLY",
+        json!({ "terminals": [
+            { "address": "t20", "name": "shell-1", "cwd": "/w", "state": "live", "status": "idle" },
+        ]})
+        .to_string(),
+    );
+    shell_terminal(&mut sb, "t20", page_argv());
+    let serve = Serve::start(&sb);
+    let res = serve.write(
+        "POST",
+        "/api/terminals/t20/alias",
+        &json!({ "alias": "构建日志" }),
+        None,
+    );
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(
+        serde_json::from_str::<Value>(&res.body).unwrap(),
+        json!({ "address": "t20", "alias": "构建日志" })
+    );
+    let labels: Vec<Vec<String>> = hc_calls(&sb)
+        .into_iter()
+        .filter(|call| call[0] == "label")
+        .collect();
+    assert_eq!(labels, [strings(&["label", "t20", "crew.alias=构建日志"])]);
+    // 下一次轮询里，左栏的 shell 行也带上显示名。
+    let api = serve.get_json("/api/instances");
+    assert_eq!(api["shells"][0]["alias"], "构建日志", "{api}");
+}
+
 #[test]
 fn instances_lists_shells_and_survives_a_failed_shell_listing() {
     let mut sb = Sandbox::new();
@@ -386,16 +420,16 @@ fn instances_lists_shells_and_survives_a_failed_shell_listing() {
         let api = serve.get_json("/api/instances");
         assert_eq!(
             api["shells"],
-            json!([{ "address": "t20", "name": "shell-1", "cwd": "/w", "state": "live", "status": "idle" }]),
+            json!([{ "address": "t20", "name": "shell-1", "alias": null, "cwd": "/w", "state": "live", "status": "idle" }]),
             "只打 label 的、远端的都不列"
         );
     }
-    // 每个本机 shell 只 hc get 一次（argv 不会变，按地址缓存）；远端不问。
+    // 每个本机 shell 的 argv 只 hc get 一次（按地址缓存），列出来的 shell 再取一次显示名；远端不问。
     let gets: Vec<Vec<String>> = hc_calls(&sb)
         .into_iter()
         .filter(|call| call[0] == "get")
         .collect();
-    assert_eq!(gets, [get_call("t20"), get_call("t22")]);
+    assert_eq!(gets, [get_call("t20"), get_call("t22"), get_call("t20")]);
     drop(serve);
 
     sb.set_env("FAKE_HC_EXIT", "1");
@@ -507,7 +541,7 @@ fn kill_ends_an_integrated_shell_opened_from_the_page() {
     let listed = serve.get_json("/api/instances");
     assert_eq!(
         listed["shells"],
-        json!([{"address": "t20", "name": "shell-1"}, {"address": "t21", "name": "shell-2"}])
+        json!([{"address": "t20", "name": "shell-1", "alias": null}, {"address": "t21", "name": "shell-2", "alias": null}])
     );
     for address in ["t20", "t21"] {
         let res = serve.write(

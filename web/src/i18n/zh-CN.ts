@@ -263,6 +263,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "End terminal": "退出",
   "Could not end the terminal: {message}": "结束终端失败：{message}",
   "Could not end the terminal: {message} (hint: {hint})": "结束终端失败：{message}（提示：{hint}）",
+  "Could not rename the instance: {message}": "重命名实例失败：{message}",
+  "Could not rename the instance: {message} (hint: {hint})": "重命名实例失败：{message}（提示：{hint}）",
   "Moved {name} to position {n}": "已把 {name} 移到第 {n} 位",
   "Dismiss notification": "关闭提示",
 

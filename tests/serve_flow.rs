@@ -83,15 +83,15 @@ fn without_time(mut v: Value) -> Value {
 fn expected_nodes() -> Value {
     json!([
         {"address": "t12j", "kind": "root", "parent": null, "present": true, "cycle": false,
-         "name": null, "where": "crew-rs / Leader", "agent": "pi", "state": "live", "status": "done",
+         "alias": null, "name": null, "where": "crew-rs / Leader", "agent": "pi", "state": "live", "status": "done",
          "staff": null, "title": null, "model": null,
          "doing": null, "reports_to": null, "report_source": null},
         {"address": "t14m", "kind": "staff", "parent": "t12j", "present": true, "cycle": false,
-         "name": "architect-agent-flow", "where": "crew-rs / 2", "agent": "pi", "state": "live", "status": "working",
+         "alias": null, "name": "architect-agent-flow", "where": "crew-rs / 2", "agent": "pi", "state": "live", "status": "working",
          "staff": "architect", "title": "架构师", "model": "claude-opus-5-5",
          "doing": null, "reports_to": null, "report_source": null},
         {"address": "t15a", "kind": "staff", "parent": "t14m", "present": true, "cycle": false,
-         "name": "fe-dev-flow", "where": "crew-rs / 3", "agent": "claude", "state": "live", "status": "idle",
+         "alias": null, "name": "fe-dev-flow", "where": "crew-rs / 3", "agent": "claude", "state": "live", "status": "idle",
          "staff": "fe-dev", "title": "前端工程师", "model": null,
          "doing": null, "reports_to": null, "report_source": null}
     ])
@@ -135,9 +135,9 @@ fn flow_graph_full_json() {
             "ls\0--json\0--label\0crew=1\0",
             "ls\0--json\0--all\0",
             "ls\0--json\0--label\0crew.interactive=1\0",
+            // 显示名 TTL 内不再问；汇报关系每次现问；根节点的员工名没有回复，重试一次。
             "get\0t14m\0--json\0",
             "get\0t15a\0--json\0",
-            "get\0t12j\0--json\0",
             "get\0t12j\0--json\0",
         ]
     );
@@ -198,7 +198,7 @@ fn flow_graph_all_list_failure_keeps_nodes() {
     let mut nodes = expected_nodes();
     // 根是否存在未知：present 为 null，终端字段也拿不到。
     nodes[0] = json!({"address": "t12j", "kind": "root", "parent": null, "present": null, "cycle": false,
-        "name": null, "where": null, "agent": null, "state": null, "status": null,
+        "alias": null, "name": null, "where": null, "agent": null, "state": null, "status": null,
         "staff": null, "title": null, "model": null,
         "doing": null, "reports_to": null, "report_source": null});
     assert_eq!(api, json!({ "nodes": nodes, "others": null }));
