@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——agent 员工管理工具，主界面是 CLI，另有 crew serve 本地网页（127.0.0.1 + token）和 desktop/ 的 Tauri 外壳。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.15.1
+version: 1.17.0
 ---
 
 # 验证 crew-rs
@@ -165,7 +165,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 
 `--in CSS` 把 `--name` / `--label` 的查找范围限定在某个容器里，页面上有同名按钮或重复标签时用它消歧义（最常见的就是 `--in 'dialog[open]'`）。
 
-右键用 `crew-verify web rightclick --selector CSS`；拖放用 `crew-verify web drag --from CSS --to CSS [--pos x,y]`（Playwright 的 `dragTo`，会派发真实的 `dragstart` / `dragover` / `drop`）。
+右键用 `crew-verify web rightclick --selector CSS`；双击用 `crew-verify web dblclick --selector CSS`（两下真实的 click，前一下的副作用跑完再判断，测「双击进编辑」这类交互）；拖放用 `crew-verify web drag --from CSS --to CSS [--pos x,y]`（Playwright 的 `dragTo`，会派发真实的 `dragstart` / `dragover` / `drop`）。
 
 `web text` / `web aria` 不给选择器时取整页；`web aria --out x.txt` 会把 ARIA 快照写进证据目录。`web eval --js '表达式'` 只用来读状态，别用它代替点击。
 
