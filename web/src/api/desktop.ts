@@ -1,7 +1,7 @@
 // 外壳的 `get_desktop` 与几条外壳命令（PLAN §4.31.1）：取代原来初始化脚本注入的
 // `window.__CREW_DESKTOP__` 和「导航到保留路径」。启动时读一次（`loadDesktop`），之后同步取用。
 
-import { invoke, listen } from "./ipc.ts";
+import { inShell, invoke, listen } from "./ipc.ts";
 
 /** 与 `desktop/src/launch.rs` 的 `Location` 同形（serde tag = "kind"）。 */
 export type RunLocation = { kind: "native" } | { kind: "wsl"; distro: string };
@@ -64,6 +64,16 @@ export function desktop(): DesktopInfo | null {
 /** 结束 serve、回到选择页（外壳关掉本窗口）。 */
 export function switchLocation(): Promise<void> {
   return invoke("switch_location").then(() => undefined);
+}
+
+/**
+ * 第一屏已经提交到 DOM：外壳这时才显示窗口（desktop/src/reveal.rs）。只等 load 事件的话窗口先亮出一块
+ * 空的背景色、70–100 ms 后界面才出来（用户 2026-12-03，浅色主题最明显）。失败只记控制台：外壳另有兜底。
+ */
+export function pageReady(): void {
+  // 不看 `current`：`get_desktop` 失败时页面照样画出来了，窗口也该显示。
+  if (!inShell()) return;
+  invoke("page_ready").catch((err: unknown) => console.warn("crew: page_ready failed", err));
 }
 
 /** 页面换了语言：外壳据此改托盘文字（取代读 cookie `crew-lang`）。失败只记控制台。 */

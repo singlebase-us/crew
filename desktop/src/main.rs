@@ -18,6 +18,7 @@ mod reveal;
 mod tray;
 mod wire;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -493,6 +494,21 @@ async fn list_fonts() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The crew page has rendered its first screen: show its window now
+/// ([`reveal`]). Called once per page load; a window already shown, or one
+/// started in the tray, stays as it is.
+#[tauri::command]
+fn page_ready(window: WebviewWindow, reveals: State<'_, Reveals>) {
+    let waiting = reveals
+        .0
+        .lock()
+        .ok()
+        .and_then(|map| map.get(window.label()).cloned());
+    if let Some(reveal) = waiting {
+        show_once(&window, &reveal);
+    }
+}
+
 /// The crew page's theme changed (or it started): the crew window's
 /// background follows at once, and `ui_theme` is kept so the next start opens
 /// the window in that colour before the page has painted ([`reveal`]).
@@ -771,6 +787,13 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         ..Reveal::default()
     });
     let on_load = Arc::clone(&shown);
+    if let Ok(mut map) = app.state::<Reveals>().0.lock() {
+        if visible {
+            map.insert(CREW.to_string(), Arc::clone(&shown));
+        } else {
+            map.remove(CREW);
+        }
+    }
     let saved = saved_theme(app);
     let dev_server = dev::server(app);
     let dev_new_window = dev_server.clone();
@@ -807,12 +830,22 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         .decorations(false)
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 420.0)
-        // Hidden until the page has painted, then shown unless the user had
-        // sent the window to the tray ([`reveal`]).
+        // Hidden until the page has rendered (`page_ready`), then shown
+        // unless the user had sent the window to the tray ([`reveal`]); a
+        // finished load is only the fallback.
         .visible(false)
         .on_page_load(move |window, payload| {
             if visible && payload.event() == PageLoadEvent::Finished {
-                show_once(&window, &on_load);
+                let reveal = Arc::clone(&on_load);
+                thread::spawn(move || {
+                    thread::sleep(reveal::AFTER_LOAD);
+                    if !reveal.shown.load(Ordering::SeqCst) {
+                        eprintln!(
+                            "crew-desktop: the crew page loaded but did not report ready; showing the window"
+                        );
+                        show_once(&window, &reveal);
+                    }
+                });
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -835,6 +868,10 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
     }
     Ok(())
 }
+
+/// The hidden windows waiting for `page_ready`, by label.
+#[derive(Default)]
+struct Reveals(Mutex<HashMap<String, Arc<Reveal>>>);
 
 /// One hidden window waiting for its page ([`reveal`]).
 #[derive(Default)]
@@ -1355,8 +1392,10 @@ fn main() {
             switch_location,
             set_ui_lang,
             set_ui_theme,
-            list_fonts
+            list_fonts,
+            page_ready
         ])
+        .manage(Reveals::default())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let config_path = dir.join(CONFIG_FILE);
@@ -1527,6 +1566,7 @@ mod tests {
                 "allow-api",
                 "allow-get-desktop",
                 "allow-list-fonts",
+                "allow-page-ready",
                 "allow-set-ui-lang",
                 "allow-set-ui-theme",
                 "allow-switch-location",
@@ -1578,8 +1618,10 @@ mod tests {
             "the crew window must drop the system frame: the page draws the title bar and its buttons (PLAN §4.12「窗口控制」)"
         );
         assert!(
-            builder.contains(".visible(false)") && builder.contains("PageLoadEvent::Finished"),
-            "the crew window must stay hidden until its page has loaded (reveal), or every start flashes white and black"
+            builder.contains(".visible(false)")
+                && builder.contains("PageLoadEvent::Finished")
+                && builder.contains("reveal::AFTER_LOAD"),
+            "the crew window must stay hidden until its page reports ready, a finished load only as the fallback (reveal), or every start flashes a blank window"
         );
     }
 }

@@ -1600,8 +1600,9 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 | `get_desktop` | — | `{location: {kind, distro?}, frame: "custom", api, build: {version, commit}, legacyCookie}` | 取代 `window.__CREW_DESKTOP__`；`api` / `build` 来自当前 serve 的 hello。`legacyCookie` 是旧版留在 `http://127.0.0.1/` 下、名字以 `crew-` 开头的 cookie（`name=value; …`），读不到为 `null`；页面据此一次性迁移偏好到 localStorage（是否迁移过由页面记在 `crew-prefs-migrated`，外壳不记状态） |
 | `switch_location` | — | — | 取代导航到 `/.crew-desktop/switch-location`：结束 serve、打开选择页（`?choose=1`）、关掉 `crew` 窗口 |
 | `set_ui_lang` | `{lang}` | — | 页面换语言时调；外壳改托盘文字并写进配置的 `ui_lang`（取代读 cookie `crew-lang`）。`lang` 必须是托盘表里有的语言 |
-| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时调（`dark` / `light`）；外壳立刻改 `crew` 窗口背景，并写进配置的 `ui_theme`，下次启动窗口与选择页在页面画出来之前就用这个颜色（启动不闪，2026-12-03）。窗口一律先隐藏，页面 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
-| `list_fonts` | — | `string[]` | 本机装了的字体族（设置页的字体选择器）：Windows 用 PowerShell 的 `InstalledFontCollection`（不弹窗口），Linux `fc-list : family`，macOS `system_profiler SPFontsDataType -json`；只跑一次、缓存，列不出来时空表（选择器只剩「默认」）。不加依赖。验证：`fonts::tests::fc_list_keeps_the_first_name_of_each_family_once` 等（`desktop/src/fonts.rs`） |
+| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时调（`dark` / `light`）；外壳立刻改 `crew` 窗口背景，并写进配置的 `ui_theme`，下次启动窗口与选择页在页面画出来之前就用这个颜色（启动不闪，2026-12-03）。窗口一律先隐藏：`crew` 窗口等页面调 `page_ready` 才显示，选择页在 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
+| `list_fonts` | — | `string[]` | 本机装了的字体族（设置页的字体选择器）：Windows 用 PowerShell 的 `InstalledFontCollection`（不弹窗口），Linux `fc-list : family`，macOS `system_profiler SPFontsDataType -json`；成功的结果缓存，失败不缓存（下次再试）；PowerShell 用 System32 下的绝对路径，10 秒没结束就杀掉、返回空表（选择器只剩「默认」）；Windows 返回本地化族名（「微软雅黑」），CSS 里同样能用（2026-12-03 真机）。不加依赖。验证：`fonts::tests::fc_list_keeps_the_first_name_of_each_family_once` 等（`desktop/src/fonts.rs`） |
+| `page_ready` | — | — | 页面第一屏提交到 DOM 后调一次（`web/src/main.tsx` 的 `Ready`）：外壳这时才显示 `crew` 窗口（托盘启动的不显示）。只等 load 完成时，浅色主题下先亮出 70–100 ms 的空白背景（2026-12-03）；load 完成后 2 秒仍没收到就照样显示（`reveal::AFTER_LOAD`），5 秒总兜底不变。验证：`tests::the_crew_window_leaves_html5_drag_and_drop_to_the_page`（源码核对 `.visible(false)` 与 `reveal::AFTER_LOAD`）与真机逐帧录屏 |
 
 `TermEvent`（`onEvent` 的消息，按 `type` 区分）：
 

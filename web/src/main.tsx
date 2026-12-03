@@ -3,10 +3,10 @@
 // 这里没有内联脚本，也没有动态 import：CSP 是 `default-src 'self'`，产物必须是单个 app.js
 // （PLAN §2 的前端构建规则）。
 
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { loadDesktop, onBackendRestarted, setUiLang } from "./api/desktop";
+import { loadDesktop, onBackendRestarted, pageReady, setUiLang } from "./api/desktop";
 import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
@@ -21,6 +21,12 @@ import { migrateLegacy, readPref } from "./i18n/prefs";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
+
+/** 第一屏提交之后告诉外壳可以显示窗口了；放在错误边界外，`App` 抛错时错误页同样算第一屏。 */
+function Ready() {
+  useEffect(pageReady, []);
+  return null;
+}
 
 async function start(): Promise<void> {
   // 存下的主题在第一个 await 之前套上：外壳在页面 load 完成时才显示窗口（desktop/src/reveal.rs），
@@ -58,6 +64,7 @@ async function start(): Promise<void> {
           <ErrorBoundary>
             <App />
           </ErrorBoundary>
+          <Ready />
         </ToastProvider>
       </I18nProvider>
     </StrictMode>,

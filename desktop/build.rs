@@ -21,6 +21,7 @@ fn main() {
             "set_ui_lang",
             "set_ui_theme",
             "list_fonts",
+            "page_ready",
         ]));
     if let Err(e) = tauri_build::try_build(attrs) {
         eprintln!("crew-desktop build: {e:#}");

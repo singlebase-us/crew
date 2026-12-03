@@ -80,6 +80,7 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
     case "term_ack":
     case "set_ui_lang":
     case "set_ui_theme":
+    case "page_ready":
       return null;
     case "list_fonts":
       // 常见的系统字体；浏览器里没装的那些，页面量宽度时会认作比例字体（终端列表里就不出现）。
