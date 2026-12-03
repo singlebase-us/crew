@@ -43,6 +43,7 @@ src/
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图（§4.16）
+  picker/            L3  光敲 `crew` 的员工选择器（§4.34）：列表、过滤、按键状态、画面的纯函数（mod.rs），最近启动记录 recent.json（recent.rs）
   shell.rs           L3  网页新开 shell（§4.26 WB1）：cwd 校验、起名、审计行、原生 Windows 上找 PowerShell；调用 hc 走 hc/
   manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、删除员工），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
@@ -74,7 +75,7 @@ scripts/
 | L0 | `error`、`infra` | `infra` → `error` |
 | L1 | `config`、`memory`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
 | L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
-| L3 | `launch`、`flow`、`manage`、`lint`、`view`、`shell`（§4.26 WB1 新增，实现时登记进 `LAYERS`） | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`） |
+| L3 | `launch`、`flow`、`manage`、`lint`、`view`、`shell`（§4.26 WB1 新增，实现时登记进 `LAYERS`）、`picker`（§4.34） | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`） |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
 - agent 种类只有一个枚举 `staff::profile::Agent`（L1，带 `name()`；`agent` 模块原样导出并给它加启动适配的方法）。CLI 的 `AgentArg` 只是 clap 的参数类型。验证：`grep -rn "enum AgentKind" src` 无输出。
@@ -105,6 +106,7 @@ scripts/
 | `tiny_http`（`default-features = false`） | 新增（S1 demo） | `crew serve` 的同步 HTTP/1.1 服务端：请求解析、keep-alive、分块传输。不带 TLS feature，只绑 127.0.0.1。传递依赖 `ascii`、`chunked_transfer`、`httpdate`、`log`，都是无 C 依赖的小 crate | `hyper` / `axum` / `actix-web`：都要 tokio；`rouille`：建在 tiny_http 上，多一层路由宏和十几个依赖，demo 用不到；std `TcpListener` 手写：HTTP 解析（分块、keep-alive、畸形请求）容易写错，属于“手写容易出错” |
 | `sha1_smol` | 新增（§4.23 M1） | WebSocket 握手的 `Sec-WebSocket-Accept`：RFC 6455 §4.2.2 要 `base64(sha1(key + GUID))`。它约 200 行、无依赖、无 `unsafe`，比自己写 SHA-1 省一轮位运算评审 | 手写 SHA-1：位运算和填充容易写错，且要自己造测试向量；`sha1`：多 `digest` / `generic-array` 一层；`ring`、`openssl`：带 C 依赖，为一次哈希不值得 |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md 渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
+| `crossterm` 0.29（`default-features = false`，开 `events`、`windows`） | 新增（§4.34 TUI，2026-12-03 Commander 批准） | 光敲 `crew` 打开的员工选择器（§4.34）要用的终端原语：raw mode、备用屏、隐藏光标、按键事件（含 Windows 控制台的 `ReadConsoleInput`）、窗口尺寸。只用它，不用 TUI 框架：画面就是「一行过滤框 + 一屏列表 + 一行状态」，渲染写成纯函数 `fn render(state, width, height) -> Vec<String>`（宽度走已有的 `view/table.rs` 显示宽度），单测直接断言行内容，crossterm 只负责把这些行写到屏上、把按键读回来。关掉 `derive-more`（多一个过程宏 crate）和 `bracketed-paste`（过滤框不需要）。传递依赖（全部目标平台合计 27 个 crate，2026-12-03 在空 crate 上用 `cargo tree -e normal --target all` 数）：unix 上 `rustix`、`mio`、`signal-hook`、`signal-hook-mio`、`parking_lot`、`bitflags` 等，Windows 上 `crossterm_winapi`、`winapi`；都无 C 依赖、无异步运行时（验证照旧：`cargo tree -p crew-rs -e normal \| grep tokio` 无输出） | `ratatui`（0.30，底下同样是 crossterm）：布局、组件、双缓冲 diff 对一屏一个列表用不上，传递依赖 76 个（同法数），多出 `darling`、`derive_more`、`strum`、`thiserror`、`time` 等过程宏和 `unicode-segmentation`、`itertools`、`lru`、`compact_str`；手写 ANSI：转义序列好写，但 raw mode 在 unix 要 termios（`tcgetattr`/`tcsetattr`、`SIGWINCH`），原生 Windows 要 `SetConsoleMode`/`ReadConsoleInputW` 和键码翻译，三个平台的按键解码（方向键、Esc 与 Alt 前缀的区分、UTF-8 / IME 输入）正是「手写容易出错」；`dialoguer`（`FuzzySelect`）：列表按它自己的模糊分数重排，做不到「最近用过的排前面」，也不能把不可用的员工置灰、选中时说明原因；`skim`：只支持 unix，原生 Windows 编不过；`termion`：不支持 Windows |
 
 **前端依赖（不是 crate，不进 `Cargo.toml`；pnpm 项目在仓库根，见 §4.14）**：
 
@@ -1729,6 +1731,45 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 在「Reporting」之后加一节「Talking」，字节上限从 1536 提到 2048（替换掉原来只靠口头约定的「评审意见发给谁」） 。系统提示里规程段的 2000 字上限（`PROTOCOL_MAX_CHARS`，Q3）按**模板**计字，不按展开后的正文：占位符换成实例名、汇报对象、项目路径、crew 路径会变长，按正文计时长名字派活会被拒（2026-12-03 实测 `fe-dev-term-context-menu` 展开到 2005 字），展开的部分由总长上限兜底；验收 `launch::prompt::tests::long_names_do_not_push_the_protocol_over_its_cap`、`tests/cli_run.rs::dispatch_with_long_names_is_not_refused_for_the_protocol_cap`。原文：
 
 ```
+### 4.34 TUI：光敲 `crew` 的员工选择器
+
+依据：DESIGN 第 33 条（用户 2026-12-03：「像 sshm 一样」；入口为光敲 `crew`、回车只做 `crew run`、最近用过的排前面）。依赖：§2 的 `crossterm`（Commander 2026-12-03 批准）。
+
+**分层**
+
+| 位置 | 内容 |
+|---|---|
+| `src/picker/mod.rs`（L3，新模块，登记在 `arch_tests::LAYERS`） | 纯函数与状态机：`entries()`（最近启动的在前，其余按 `Profile::load_all` 的顺序，即 `crew staff` 的顺序；不在可用范围的置灰并带原因，规则同 `crew run` 的 `Profile::available_in`）、`matches()`（按空白切词，每个词是名字或头衔的子序列，不分大小写，不按匹配度重排）、`Picker::key()`（按键 → `Stay` / `Quit` / `Run(name)`）、`render()`（一屏的每一行与样式、搜索时的光标位置；宽度走 `view::table::width`，超宽截断加 `…`） |
+| `src/picker/recent.rs`（同上） | `<CREW_HOME>/recent.json` 的读写 |
+| `src/cli/picker.rs`（bin 薄壳） | 判断要不要打开（`wanted()`：没有参数、stdin 与 stdout 都是终端）、raw mode + 备用屏 + 隐藏光标、crossterm 按键翻译成 `picker::Key`、把 `render()` 的行画出来；`Terminal` 析构时还原，panic hook 里也还原 |
+| `src/cli/run.rs` | `crew run` 的本体抽成 `launch(staff, agent_args)`，选择器回车后直接调它；`plan()` 成功之后、启动 agent 之前写最近启动记录 |
+| `src/main.rs` | 在 clap 解析之前：`cli::picker::wanted()` 为真就打开选择器，否则照旧解析 |
+
+**按键**（照 sshm：浏览时 `j` `k` `q` 是命令；用户要求「输入即过滤」，所以别的可打印字符直接开始过滤）
+
+| 键 | 浏览 | 搜索 |
+|---|---|---|
+| ↑ ↓、Ctrl+P / Ctrl+N、PgUp / PgDn、Home / End | 移动 | 移动 |
+| `j` / `k` | 下 / 上 | 进过滤框 |
+| `q` | 退出 | 进过滤框 |
+| `/` | 进入搜索（要找 j、k、q 开头的名字时用） | 进过滤框 |
+| 其他可打印字符 | 进入搜索并作为第一个字 | 进过滤框 |
+| Backspace | — | 删一个字；删空回到浏览 |
+| Enter | 可用 → 恢复终端后 `crew run <员工>`；置灰的 → 状态行显示原因，不启动 | 同左 |
+| Esc、Ctrl+C | 退出（exit 0，终端还原） | 退出 |
+
+画面：第 1 行 `crew run · <当前目录>`（家目录写成 `~`），第 2 行过滤框，然后每个员工一行（名字、头衔、agent、模型，列按全部员工对齐；置灰的行尾 `(not available here)`），最后一行是计数与按键提示，或回车选中置灰员工时的原因。没有员工时不进 raw mode，直接报错并提示 `crew hire`。
+
+**`recent.json`**：`{"version": 1, "runs": [{"staff": "<名字>", "at": "<RFC 3339 本地时间>"}, …]}`，新的在前，每个员工只留最近一次，最多 50 条（`picker::recent::LIMIT`）。`crew run` 在 `plan()` 成功之后、启动 agent 之前（unix 上 exec 之后就回不来了）调 `picker::recent::record`：持 `recent.lock`（`fsutil::FileLock`）读 → 改 → 过凭据扫描 → `fsutil::write_atomic`。读不到、格式不对、版本不认识都按空表；写失败只在 stderr 写 `crew: warning: …` 和 hint，不挡启动。`crew dispatch` 不记（选择器只做 `crew run`）。
+
+**验收**
+
+- 纯函数：`picker::tests::recently_run_staff_come_first_newest_first`、`picker::tests::staff_outside_this_project_are_listed_but_refused_with_the_reason`、`picker::tests::filter_matches_name_or_title_as_a_subsequence_ignoring_case`、`picker::tests::typing_filters_at_once_but_j_k_q_are_commands_while_browsing`、`picker::tests::enter_runs_the_selected_staff_and_q_esc_ctrl_c_quit`、`picker::tests::the_cursor_stays_in_range_and_scrolls_with_the_list`、`picker::tests::render_draws_title_filter_rows_and_status_within_the_size`、`picker::tests::render_in_search_shows_the_query_the_cursor_and_no_match`、`picker::tests::long_lines_are_cut_to_the_width_by_display_columns`。
+- 记录：`picker::recent::tests::push_moves_the_staff_to_the_front_once`、`picker::recent::tests::push_keeps_at_most_the_limit`、`picker::recent::tests::a_broken_or_foreign_file_reads_as_empty`、`picker::recent::tests::record_writes_newest_first_and_survives_a_broken_file`。
+- 集成：`tests/cli_picker.rs::bare_crew_without_a_terminal_prints_the_help_as_before`（stderr 与 `crew --help` 的 stdout 逐字相同、exit 2）、`tests/cli_picker.rs::crew_run_records_the_staff_newest_first`、`tests/cli_picker.rs::a_refused_crew_run_records_nothing`。
+- 真终端：隔离 tmux（临时 `CREW_HOME` / `HOME`、假 agent）里打开、过滤、回车启动、退出后屏幕还原，逐屏存证（报告附脚本）。
+- 依赖：`cargo tree -p crew-rs -e normal | grep tokio` 无输出；`make win-clippy` exit 0。
+
 ## Talking
 
 Talk along your report chain: tasks go down, reports go up to {report_to}. Peers only via a liaison your task names, for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. When your phase changes, update it with crew_doing.

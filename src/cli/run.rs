@@ -8,6 +8,7 @@ use clap::Args;
 use crew::infra::home::CrewHome;
 use crew::launch::exec;
 use crew::launch::run::{self, Environment, Request, Target};
+use crew::picker::recent;
 
 #[derive(Args)]
 pub struct RunArgs {
@@ -28,6 +29,12 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
     let staff = argv.next().unwrap_or_default();
     let agent_args: Vec<String> = argv.collect();
     run::refuse_old_run_flags(&staff, &agent_args)?;
+    launch(staff, agent_args)
+}
+
+/// `crew run <staff> [agent 参数…]` 的本体；光敲 `crew` 的选择器回车后也走这里（PLAN §4.34），
+/// 不另拼参数。
+pub fn launch(staff: String, agent_args: Vec<String>) -> crew::Result<()> {
     let home = CrewHome::from_env()?;
     let env = Environment::from_process()?;
     let cwd = std::env::current_dir().map_err(|e| {
@@ -63,6 +70,14 @@ pub fn run(args: RunArgs) -> crew::Result<()> {
             crew::view::INTERNAL_HINT,
         ));
     };
+    // 记下这次启动，选择器把最近用过的排前面。记不下来只提醒：不为排序挡住启动。
+    if let Err(e) = recent::record(&home, plan.staff.as_str()) {
+        eprintln!(
+            "crew: warning: could not record this run in recent.json: {}\nhint: {}",
+            e.message(),
+            e.hint()
+        );
+    }
     eprintln!(
         "crew: opening an interactive session as staff {} in the foreground (project {}, system prompt {} bytes)",
         plan.staff, plan.project_key, plan.prompt_bytes
