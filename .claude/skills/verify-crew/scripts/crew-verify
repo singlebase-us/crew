@@ -35,6 +35,11 @@ hc_fixture_env() {
   if [ -f "$HC_FIXTURE/shells.json" ]; then
     HC_ENV+=(FAKE_HC_LS_SHELL_REPLY="$(tr -d '\n' <"$HC_FIXTURE/shells.json")")
   fi
+  # 前台 `crew run` 认领过的终端（PLAN §3.4、§4.8）：夹具里有 ls-claimed.json 才让
+  # `ls --label crew.interactive=1` 列出东西；认领是否有效看 get/<地址>.json 的前台。
+  if [ -f "$HC_FIXTURE/ls-claimed.json" ]; then
+    HC_ENV+=(FAKE_HC_LS_CLAIMED_REPLY="$(tr -d '\n' <"$HC_FIXTURE/ls-claimed.json")")
+  fi
 }
 
 die() { printf 'crew-verify: %s\n提示：%s\n' "$1" "${2:-看 $(basename "$0") --help}" >&2; exit "${3:-1}"; }
@@ -45,7 +50,8 @@ usage() {
   launch [--run-dir DIR] [--evidence DIR] [--project DIR] [--no-build] [--hc-fixture DIR]
       建隔离环境（临时 HOME + CREW_HOME）、构建、招聘 alice/bob、起 crew serve。
       --hc-fixture：让假 hc 报出一组在岗终端（DIR 里放 ls.json、ls-all.json、get/<地址>.json；
-      要测网页新开的 shell 再放 shells.json，PLAN §4.26 WK4），
+      要测网页新开的 shell 再放 shells.json（PLAN §4.26 WK4），要测前台 `crew run` 认领的
+      终端再放 ls-claimed.json（PLAN §4.8）），
       协作图和左栏实例树才有东西可看；样例见 references/hc-fixtures/flow/。
       默认 RUN_DIR = ${TMPDIR:-/tmp}/crew-verify/<UTC 时间戳>；必须在仓库外。
       默认证据目录 = <RUN_DIR>/evidence；要交到别处（例如任务指定的目录）用 --evidence。

@@ -2,6 +2,7 @@
 
 mod accept;
 mod agents;
+mod alias;
 mod brief;
 mod delete;
 mod dispatch;
@@ -129,6 +130,20 @@ enum Command {
         instance: String,
         /// One line, at most 80 characters
         text: String,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Give an instance a display name: the sidebar, flow graph, tabs and crew brief show it; the instance name and address stay the same
+    Alias {
+        /// hc address of the instance's terminal
+        address: String,
+        /// New display name; leave it out with --clear to go back to the instance name
+        #[arg(allow_hyphen_values = true)]
+        name: Option<String>,
+        /// Drop the display name and show the instance name again
+        #[arg(long)]
+        clear: bool,
         /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
@@ -305,6 +320,15 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         } => {
             session::check_write("accept")?;
             accept::run(&address, &report, json)
+        }
+        Command::Alias {
+            address,
+            name,
+            clear,
+            json,
+        } => {
+            session::check_write("alias")?;
+            alias::run(&address, name.as_deref(), clear, json)
         }
     }
 }

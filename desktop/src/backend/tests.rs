@@ -103,7 +103,7 @@ fn connect() -> (Arc<Backend>, Hello, Vec<String>, FakeServe) {
     greeting.extend(wire::encode(
         0,
         wire::HELLO,
-        br#"{"api":4,"build":{"version":"0.0.1","commit":"abc1234"}}"#,
+        br#"{"api":5,"build":{"version":"0.0.1","commit":"abc1234"}}"#,
     ));
     serve_out.write_all(&greeting).unwrap();
     let (backend, hello, skipped) =

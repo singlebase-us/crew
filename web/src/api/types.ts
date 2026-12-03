@@ -229,6 +229,8 @@ export interface HcTerminal {
    * hc 不能改终端名，只能加 label（PLAN §4.8）。有名字时服务端不加这个字段。
    */
   staff?: string | null;
+  /** 用户起的显示名（`crew.alias` label，`crew alias` 写的）；没有改名时是 `null`。 */
+  alias?: string | null;
   agent?: string | null;
   status?: string | null;
   state?: string | null;
@@ -260,6 +262,8 @@ export interface InstanceParent {
   name: string | null;
   /** 同 `HcTerminal.staff`：组头没有终端名时，`crew.staff` label 说它属于哪个员工。 */
   staff?: string | null;
+  /** 同 `HcTerminal.alias`：用户给组头起的显示名。 */
+  alias?: string | null;
   agent: string | null;
   status: string | null;
   state: string | null;
@@ -332,6 +336,12 @@ export interface Ended {
   address: string;
 }
 
+/** `POST /api/terminals/<地址>/alias`（PLAN §4.8）：`alias` 是新显示名，`null` 表示回到实例名。 */
+export interface Aliased {
+  address: string;
+  alias: string | null;
+}
+
 /** `POST /api/render`。 */
 export interface Rendered {
   html: string;
@@ -351,6 +361,8 @@ export interface FlowGraphNode {
   /** 父子关系成环，已在这里断开（`parent` 为 `null`）。 */
   cycle: boolean;
   name: string | null;
+  /** 用户起的显示名（`crew.alias` label）；没有改名时是 `null`。 */
+  alias: string | null;
   where: string | null;
   agent: string | null;
   state: string | null;

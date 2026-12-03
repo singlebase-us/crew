@@ -35,6 +35,12 @@ pub fn list_json(staff: &[Available]) -> Value {
     Value::Array(staff.iter().map(summary_json).collect())
 }
 
+/// `crew alias --json`（`POST /api/terminals/<addr>/alias` 的回复也用它）：写好的显示名，
+/// 清掉时 `alias` 是 `null`；`address` 与实例名不变。
+pub fn alias_json(address: &str, alias: Option<&str>) -> Value {
+    json!({ "address": address, "alias": alias })
+}
+
 /// `crew staff <name> --json`。
 pub fn detail_json(entry: &Available) -> Value {
     let profile = &entry.profile;
