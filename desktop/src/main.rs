@@ -774,6 +774,15 @@ fn open_crew_window(app: &AppHandle, title: &str, visible: bool) -> Result<(), P
         // desktop app). No `DragDropEvent` is handled anywhere in this shell,
         // so nothing is lost.
         .disable_drag_drop_handler()
+        // The terminal's context menu pastes with `navigator.clipboard.readText()`
+        // (web/src/term/clipboard.ts). WebView2 and WebKitGTK refuse it unless the
+        // webview allows clipboard access: on Windows wry then answers WebView2's
+        // clipboard-read permission request with allow, on Linux it sets
+        // `javascript-can-access-clipboard`. A web API, so no Tauri capability and
+        // no CSP change; only this window, the chooser page does not get it. The
+        // window only ever shows the app's own page (`on_navigation` above sends
+        // everything else to the browser).
+        .enable_clipboard_access()
         .on_navigation(
             move |target| match page::navigation(target, dev_server.as_ref()) {
                 page::Navigation::Stay => true,
@@ -1567,6 +1576,35 @@ mod tests {
         assert!(
             builder.contains(".visible(false)") && builder.contains("PageLoadEvent::Finished"),
             "the crew window must stay hidden until its page has loaded (reveal), or every start flashes white and black"
+        );
+        assert!(
+            builder.contains(".enable_clipboard_access()"),
+            "the crew window must allow clipboard reads, or Paste in the terminal's context menu is refused"
+        );
+    }
+
+    /// Clipboard access is for the crew page only: the chooser and every other
+    /// window keep the webview default (no reads).
+    #[test]
+    fn only_the_crew_window_may_read_the_clipboard() {
+        let source = include_str!("main.rs");
+        let tests = source.find("#[cfg(test)]").unwrap_or(source.len());
+        let code = &source[..tests];
+        assert_eq!(
+            code.matches(".enable_clipboard_access()").count(),
+            1,
+            "enable_clipboard_access must appear once, in open_crew_window"
+        );
+        let start = code
+            .find("fn open_crew_window")
+            .expect("the crew window builder moved");
+        let at = code.find(".enable_clipboard_access()").unwrap_or(0);
+        let next = code[start + 1..]
+            .find("\nfn ")
+            .map_or(code.len(), |n| start + 1 + n);
+        assert!(
+            start < at && at < next,
+            "enable_clipboard_access is outside open_crew_window"
         );
     }
 }
