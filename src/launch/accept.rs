@@ -1,9 +1,12 @@
 //! `crew accept`：验收一个在岗实例——解析报告首部、给终端打验收 label，实例原地待命。
 //!
+//! 同时摘掉 `crew.liaison` 与 `crew.doing`（PLAN §4.33）。
+//!
 //! 不 kill：任务完成不代表这个员工以后不会再被派活（PLAN §4.21）。顺序是「读报告 → 解析首部 →
 //! 查终端 → 打 label」（PLAN §4.22）：crew 自己不写任何文件，打 label 失败时直接重跑即可。
 
 use crate::error::{Error, Result};
+use crate::hc::report as report_label;
 use crate::hc::{self, TerminalInfo};
 use crate::infra::home::StaffName;
 use crate::report::{self, Conclusion, Report};
@@ -119,6 +122,10 @@ pub fn accept(address: &str, report_path: &Path) -> Result<Accepted> {
         (REPORT_LABEL, report_path.display().to_string()),
         (VERDICT_LABEL, report.verdict().as_str().to_owned()),
         (ACCEPTED_AT_LABEL, accepted_at.clone()),
+        // 任务交付了：对接人只对这个任务有效，「在干什么」也过时了，清掉（值为空就是删除，
+        // 实例回到待命；PLAN §4.33）。
+        (report_label::LIAISON_LABEL, String::new()),
+        (report_label::DOING_LABEL, String::new()),
     ];
     let pairs: Vec<(&str, &str)> = labels.iter().map(|(k, v)| (*k, v.as_str())).collect();
     hc::set_labels(address, &pairs)

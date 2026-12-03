@@ -277,11 +277,6 @@ pub fn facts_section(profile: &Profile) -> String {
         agent.push_str(&format!("（推理强度 {}）", effort.as_str()));
     }
     lines.push(agent);
-    if profile.role != crate::staff::profile::Role::Commander
-        && let Some(reviews) = profile.reviews_to.as_deref()
-    {
-        lines.push(format!("- 评审线：{reviews}"));
-    }
     if !profile.skills.is_empty() {
         lines.push(format!(
             "- 上岗时自动加载的 skills：{}",

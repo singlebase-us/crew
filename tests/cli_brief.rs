@@ -27,7 +27,9 @@ fn sandbox() -> Sandbox {
     let get = json!({
         "address": "t14m",
         "labels": {"crew": "1", "crew.staff": "fe-dev", "crew.task": "/runs/x/task.md",
-                   "crew.report": "/runs/x/report.md", "crew.branch": "feat-x"},
+                   "crew.report": "/runs/x/report.md", "crew.branch": "feat-x",
+                   "crew.reports_to": "be-dev-crew", "crew.liaison": "ux-crew",
+                   "crew.doing": "fix the tab focus"},
     });
     std::fs::write(dir.join("t14m.json"), get.to_string()).unwrap();
     // t15a 没有 get 文件：模拟 ls 之后刚好结束的终端。
@@ -45,6 +47,9 @@ fn brief_lists_on_duty_staff_with_task_and_report() {
         out.stdout,
         "on duty: 2 (all instances)\n\
          前端工程师 · fe-dev (fe-dev-crew)  working  /w/fe    t14m\n    \
+         doing  fix the tab focus\n    \
+         to     → be-dev-crew\n    \
+         peer   ux-crew\n    \
          branch feat-x\n    \
          task   /runs/x/task.md\n    \
          report /runs/x/report.md\n\
@@ -63,10 +68,14 @@ fn brief_json_shape() {
             "on_duty": [
                 {"address": "t14m", "instance": "fe-dev-crew", "staff": "fe-dev",
                  "title": "前端工程师", "status": "working", "cwd": "/w/fe", "task": "/runs/x/task.md",
-                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false, "interactive": false, "report_waiting": false},
+                 "report": "/runs/x/report.md", "branch": "feat-x", "orphan": false, "interactive": false, "report_waiting": false,
+                 "doing": "fix the tab focus",
+                 "reports_to": {"name": "be-dev-crew", "address": "t15a", "source": "label"},
+                 "liaisons": ["ux-crew"]},
                 {"address": "t15a", "instance": "be-dev-crew", "staff": null, "title": null,
                  "status": "idle",
-                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false},
+                 "cwd": "/w/be", "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false,
+                 "doing": null, "reports_to": null, "liaisons": []},
             ],
             "dispatched_by": null,
             "hidden": 0,
@@ -91,6 +100,8 @@ fn brief_asks_hc_for_crew_terminals_only() {
         calls,
         vec![
             vec!["ls", "--json", "--label", "crew=1"],
+            // 在线名单：给汇报对象按名字找人（PLAN §4.33）。
+            vec!["ls", "--json"],
             vec!["get", "t14m", "--json"],
             vec!["get", "t15a", "--json"],
         ]
@@ -331,11 +342,11 @@ fn brief_json_shape_with_dispatch_filter() {
         json!({
             "on_duty": [
                 {"address": "t1", "instance": "mine", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false},
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": false, "interactive": false, "report_waiting": false, "doing": null, "reports_to": null, "liaisons": []},
                 {"address": "t3", "instance": "ended", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false},
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false, "doing": null, "reports_to": null, "liaisons": []},
                 {"address": "t4", "instance": "no-parent", "staff": "fe-dev", "title": null,
-                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false},
+                 "status": "idle", "cwd": null, "task": null, "report": null, "branch": null, "orphan": true, "interactive": false, "report_waiting": false, "doing": null, "reports_to": null, "liaisons": []},
             ],
             "dispatched_by": "t20",
             "hidden": 1,

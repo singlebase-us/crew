@@ -45,7 +45,6 @@ pub fn detail_json(entry: &Available) -> Value {
         "agent": profile.agent.name(),
         "model": profile.model,
         "effort": profile.effort.map(|e| e.as_str()),
-        "reviews_to": profile.reviews_to,
         "scope": scope_name(profile.scope),
         "projects": profile.projects,
         "skills": profile.skills,
@@ -127,7 +126,6 @@ pub fn renamed_json(
     from: &StaffName,
     name: &StaffName,
     dir: &Path,
-    reviews_to_updated: &[String],
     relabeled: &[String],
     warnings: &[String],
 ) -> Value {
@@ -135,7 +133,6 @@ pub fn renamed_json(
         "from": from.as_str(),
         "name": name.as_str(),
         "dir": dir.display().to_string(),
-        "reviews_to_updated": reviews_to_updated,
         "relabeled": relabeled,
         "warnings": warnings,
     })

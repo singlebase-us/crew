@@ -1,5 +1,5 @@
 //! 员工改名（PLAN §4.28）：员工名是数据身份（DESIGN 第 24 条），改名把 crew 管的数据里的身份
-//! 整体换掉——员工目录、它的 `name`、`PROFILE.md` 的模板标题、别人的 `reviews_to`、Commander
+//! 整体换掉——员工目录、它的 `name`、`PROFILE.md` 的模板标题、Commander
 //! 预渲染提示、`crew revive` 要接回的旧终端的 `crew.staff`。人写的文字和历史日志不动。
 
 use super::{inside_staff_root, staff_set_lock};
@@ -21,8 +21,6 @@ pub struct Renamed {
     pub name: StaffName,
     /// 新的员工目录（绝对路径）。
     pub dir: PathBuf,
-    /// `reviews_to` 从旧名改成新名的其他员工（目录名，按字典序）。
-    pub reviews_to_updated: Vec<String>,
     /// 改打了 `crew.staff=<新名>` 的旧终端地址。
     pub relabeled: Vec<String>,
     /// 改名已完成后的提醒（改 label 失败、预渲染提示刷新失败）；CLI 写 stderr，网页显示。
@@ -36,7 +34,6 @@ impl Renamed {
             &self.from,
             &self.name,
             &self.dir,
-            &self.reviews_to_updated,
             &self.relabeled,
             &self.warnings,
         )
@@ -68,14 +65,7 @@ pub fn rename(home: &CrewHome, old: &StaffName, new: &StaffName) -> Result<Renam
             )),
         }
     }
-    let mut touched = vec![old.clone(), new.clone()];
-    touched.extend(
-        renamed
-            .reviews_to_updated
-            .iter()
-            .filter_map(|n| StaffName::parse(n).ok()),
-    );
-    for staff in &touched {
+    for staff in [old, new] {
         renamed
             .warnings
             .extend(commander_prompt::refresh(home, staff));
@@ -151,21 +141,15 @@ pub(super) fn rename_with(
 
     // hc 查询（每次最多 5 秒）放在员工锁之外：持锁调 hc 会让在岗员工的记忆写入等锁超时。
     // `crew run` 本来不持员工锁，持锁查在岗也挡不住并发上岗（与删除相同的残余窗口）。
-    // 持全部员工锁：别人改档案（只持一把员工锁）给 reviews_to 写旧名时，要么在这之前写完、
-    // 被下面改到，要么在这之后检查、发现旧名已不存在。只有持全局锁的操作会持多把员工锁。
-    let mut own_lock = None;
-    let mut _other_locks = Vec::new();
-    for dir in &dirs {
-        let Ok(name) = StaffName::parse(dir) else {
-            continue;
-        };
-        let lock = StaffLock::acquire(home, &name)?;
-        if &name == old {
-            own_lock = Some(lock);
-        } else {
-            _other_locks.push(lock);
-        }
-    }
+    // 只持自己的员工锁：别人的档案里不再有指向它的字段（`reviews_to` 已删，DESIGN 第 32 条）。
+    #[cfg_attr(
+        not(windows),
+        expect(
+            unused_mut,
+            reason = "Windows lets go of the lock around the directory rename"
+        )
+    )]
+    let mut own_lock = Some(StaffLock::acquire(home, old)?);
 
     let old_dir = inside_staff_root(home, &old_link, old)?;
     let new_dir = std::path::absolute(&new_dir).map_err(|e| {
@@ -179,7 +163,7 @@ pub(super) fn rename_with(
     let paths = home.staff(old);
     let own_toml = paths.profile_toml();
     let before = read(&own_toml)?;
-    let after = retarget_own(&before, old, new).map_err(|e| e.context(home.relative(&own_toml)))?;
+    let after = retarget_own(&before, new).map_err(|e| e.context(home.relative(&own_toml)))?;
     let mut writes = vec![Write {
         path: own_toml,
         before,
@@ -195,36 +179,6 @@ pub(super) fn rename_with(
                 after,
             });
         }
-    }
-    let mut referrers = Vec::new();
-    for (path, loaded) in Profile::load_all(home)? {
-        let Some(dir) = path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|n| n.to_str())
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        // 身份按目录名（同删除）；读不出的、目录名不合法的不改，lint 本来就报它们。
-        if dir == old.as_str() || StaffName::parse(&dir).is_err() {
-            continue;
-        }
-        let Ok(other) = loaded else {
-            continue;
-        };
-        if other.reviews_to.as_deref() != Some(old.as_str()) {
-            continue;
-        }
-        let before = read(&path)?;
-        let after = retarget_reviews_to(&before, other, old, new)
-            .map_err(|e| e.context(home.relative(&path)))?;
-        writes.push(Write {
-            path,
-            before,
-            after,
-        });
-        referrers.push(dir);
     }
     for write in &writes {
         let text = String::from_utf8_lossy(&write.after);
@@ -277,13 +231,11 @@ pub(super) fn rename_with(
         ));
     }
     drop(own_lock);
-    referrers.sort();
     Ok((
         Renamed {
             from: old.clone(),
             name: new.clone(),
             dir: new_dir,
-            reviews_to_updated: referrers,
             relabeled: Vec::new(),
             warnings,
         },
@@ -369,35 +321,15 @@ pub(super) fn retitle(text: &[u8], old: &StaffName, new: &StaffName) -> Option<V
     Some(out)
 }
 
-/// 自己的 profile.toml：只改 `name` 那一行（它自己的 `reviews_to` 指向自己时也改那一行），其余字节、
-/// 注释、`~` 写法原样保留。改完再解析一遍，核对只变了这两个字段。
-fn retarget_own(before: &[u8], old: &StaffName, new: &StaffName) -> Result<Vec<u8>> {
+/// 自己的 profile.toml：只改 `name` 那一行，其余字节、注释、`~` 写法原样保留。改完再解析一遍，核对只变了
+/// 这一个字段。
+fn retarget_own(before: &[u8], new: &StaffName) -> Result<Vec<u8>> {
     let text = utf8(before)?;
     let current = Profile::parse(text)?;
-    let mut after = set_top_level_string(text, "name", None, new.as_str())
+    let after = set_top_level_string(text, "name", None, new.as_str())
         .ok_or_else(|| unrewritable("name", new))?;
-    let mut expected = current.clone();
-    expected.name = new.to_string();
-    if current.reviews_to.as_deref() == Some(old.as_str()) {
-        after = set_top_level_string(&after, "reviews_to", Some(old.as_str()), new.as_str())
-            .ok_or_else(|| unrewritable("reviews_to", new))?;
-        expected.reviews_to = Some(new.to_string());
-    }
-    verify(&after, &expected, new)
-}
-
-/// 别人的 profile.toml：只改 `reviews_to = "<old>"` 那一行。
-fn retarget_reviews_to(
-    before: &[u8],
-    current: Profile,
-    old: &StaffName,
-    new: &StaffName,
-) -> Result<Vec<u8>> {
-    let text = utf8(before)?;
-    let after = set_top_level_string(text, "reviews_to", Some(old.as_str()), new.as_str())
-        .ok_or_else(|| unrewritable("reviews_to", new))?;
     let mut expected = current;
-    expected.reviews_to = Some(new.to_string());
+    expected.name = new.to_string();
     verify(&after, &expected, new)
 }
 
@@ -408,7 +340,7 @@ fn verify(after: &str, expected: &Profile, new: &StaffName) -> Result<Vec<u8>> {
             format!(
                 "cannot change only the staff name in this file while renaming to {new}, nothing renamed"
             ),
-            "write name and reviews_to as single-line strings at the top of profile.toml (e.g. reviews_to = \"lead\"), then rename again",
+            "write name as a single-line string at the top of profile.toml (e.g. name = \"lead\"), then rename again",
         )),
     }
 }

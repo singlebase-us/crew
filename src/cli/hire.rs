@@ -82,7 +82,6 @@ pub(super) struct Args {
     pub projects: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<EffortArg>,
-    pub reviews_to: Option<String>,
     pub skills: Vec<String>,
     pub mcp: Vec<String>,
     pub args: Vec<String>,
@@ -101,14 +100,13 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                 || !args.projects.is_empty()
                 || args.model.is_some()
                 || args.effort.is_some()
-                || args.reviews_to.is_some()
                 || !args.skills.is_empty()
                 || !args.mcp.is_empty()
                 || !args.args.is_empty()
                 || args.template.is_some()
             {
                 return Err(crew::Error::usage(
-                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--effort/--reviews-to/--skill/--mcp/--arg/--template",
+                    "--from cannot be combined with --agent/--title/--scope/--project/--model/--effort/--skill/--mcp/--arg/--template",
                     "with --from DIR, pass only DIR (and an optional <name> to check the name)",
                 ));
             }
@@ -138,7 +136,6 @@ pub(super) fn run(args: Args) -> crew::Result<()> {
                     projects: args.projects,
                     model: args.model,
                     effort: args.effort.map(Effort::from),
-                    reviews_to: args.reviews_to,
                     skills: args.skills,
                     mcp: args.mcp,
                     args: args.args,

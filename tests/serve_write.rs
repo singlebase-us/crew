@@ -546,7 +546,6 @@ fn edit_body() -> Value {
         "effort": null,
         "scope": "global",
         "projects": [],
-        "reviews_to": null,
         "skills": [],
         "mcp": ["jira"],
         "args": ["--verbose"],
@@ -582,6 +581,7 @@ fn profile_edit_forbidden_arg_refused() {
     let before = read(&sb, "staff/glob/profile.toml");
     for (field, value) in [
         ("args", json!(["--model=x"])),
+        // 已删掉的字段（DESIGN 第 32 条）：请求体带它是 400。
         ("reviews_to", json!("nobody")),
         ("projects", json!(["relative/app"])),
     ] {
@@ -824,7 +824,7 @@ fn hire_creates_staff_listed_by_cli() {
         serve.write(
             "POST",
             "/api/staff",
-            &json!({ "name": "newbie", "agent": "claude", "title": "新人", "reviews_to": "glob" }),
+            &json!({ "name": "newbie", "agent": "claude", "title": "新人" }),
             None,
         ),
         201,
@@ -843,10 +843,6 @@ fn hire_creates_staff_listed_by_cli() {
             .iter()
             .any(|s| s["name"] == "newbie"),
         "{list}"
-    );
-    assert_eq!(
-        cli_json(&sb, &["staff", "newbie", "--json"])["reviews_to"],
-        "glob"
     );
     sb.run(&["lint"]).assert_code(0);
 }
@@ -1228,7 +1224,6 @@ fn rename_via_api_moves_the_staff() {
             "from": "glob",
             "name": "world",
             "dir": dir.display().to_string(),
-            "reviews_to_updated": [],
             "relabeled": [],
             "warnings": [],
         })

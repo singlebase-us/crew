@@ -21,7 +21,7 @@
 | 系统提示 | system prompt | |
 | 派活 / 任务 | assign / task | |
 | 回报 | report back | |
-| 评审线 | reviews to | 对应字段 `reviews_to` |
+| 评审线 | reviews to | 2026-12-03 起不再是 profile.toml 字段（DESIGN 第 32 条）；汇报关系用 report to |
 | 全局 / 项目专属 | global / project-scoped | `scope` 的取值不译 |
 | 固定 skill | pinned skill | |
 | 协作图 | Team flow | 页面标题；与代码里的 `flow` 一致 |

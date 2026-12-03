@@ -70,7 +70,7 @@ impl Caller {
             Some(clear) => format!(
                 "this terminal was claimed by a foreground crew run of {staff}; if that session is suspended, resume it with fg and exit it; if no staff agent runs here any more, remove the labels with `{clear}` and retry (a staff agent writes its memory with the crew MCP tools instead)"
             ),
-            None => "write your own memory with the crew MCP tools (crew_mem_add, crew_mem_update, crew_mem_retire, crew_mem_undo); put anything else in your report for the Commander".to_owned(),
+            None => "write your own memory with the crew MCP tools (crew_mem_add, crew_mem_update, crew_mem_retire, crew_mem_undo) and your own doing line with crew_doing; put anything else in your report for the Commander".to_owned(),
         };
         Err(Error::refused(
             format!(

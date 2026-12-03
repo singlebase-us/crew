@@ -15,7 +15,7 @@ use crate::memory::{self, INJECT_MAX_CHARS, MAX_ENTRIES, Memory, similar};
 use crate::staff::profile::Profile;
 use crate::staff::profile_md;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -252,8 +252,6 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
     })?;
 
     let dirs = home.staff_dir_names()?;
-    let known: HashSet<String> = dirs.iter().cloned().collect();
-
     for dir in &dirs {
         let Ok(staff_name) = StaffName::parse(dir) else {
             findings.push(Finding::new(
@@ -264,15 +262,7 @@ pub fn check(home: &CrewHome) -> Result<Vec<Finding>> {
             continue;
         };
         let paths = home.staff(&staff_name);
-        check_staff(
-            home,
-            &paths,
-            dir,
-            &config,
-            &user_home,
-            &known,
-            &mut findings,
-        );
+        check_staff(home, &paths, dir, &config, &user_home, &mut findings);
     }
 
     Ok(findings)
@@ -284,7 +274,6 @@ fn check_staff(
     dir: &str,
     config: &Config,
     user_home: &Path,
-    known: &HashSet<String>,
     findings: &mut Vec<Finding>,
 ) {
     let profile_path = paths.profile_toml();
@@ -347,16 +336,6 @@ fn check_staff(
                 "set title = \"...\" in profile.toml (or edit the staff member in crew serve); it is the name people see for this staff and may be written in any language",
             ));
         }
-        if let Some(target) = &profile.reviews_to
-            && !known.contains(target)
-        {
-            findings.push(Finding::new(
-                relative(home, &profile_path),
-                format!("reviews_to = {target:?} points to a staff member that does not exist"),
-                "set it to an existing staff name, or remove reviews_to; run crew staff to list staff",
-            ));
-        }
-
         let resolver = Resolver::from_config(paths.skills_dir(), config, user_home);
         for entry in &profile.skills {
             if let Err(err) = resolver.resolve(entry) {
