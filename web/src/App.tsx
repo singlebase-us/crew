@@ -474,9 +474,16 @@ export function App() {
    * 关掉一个面板（§4.26 交互模型 v2 C1、C2）：右上是 × 的查看格只断开（终端照常运行），电源图标的 shell
    * 格一起结束——面板立刻移除，`kill` 在后台跑。都不确认。shell 自己退出时格子已经被移除，走不到这里。
    */
+  /**
+   * 用户刚关了标签页或格子（用户 2026-12-03：关掉之后焦点应落到相邻的标签）：模型已经激活了相邻的那一页
+   * （`closeSheet` 的 `neighborAfterClose`），这里让下一次渲染之后的键盘焦点也进它的内容（终端就进 xterm）。
+   * 被点的 × 随标签一起没了，不搬的话焦点掉到 `body`，键盘输入哪儿都不去。终端自己退出这类非用户操作不设它。
+   */
+  const focusAfterClose = useRef(false);
   const closePane = (leafId: string) => {
     const leaf = ws.sheets.flatMap((sheet) => leaves(sheet.root)).find((entry) => entry.id === leafId);
     const content = leaf?.content;
+    focusAfterClose.current = true;
     workspace.close(leafId);
     if (content === undefined || content.kind !== "term" || !shells.has(content.address)) return;
     void endTerminal(content.address, [content.address]);
@@ -508,6 +515,7 @@ export function App() {
         const still = now.ws.sheets.find((entry) => entry.id === sheetId);
         if (still === undefined) continue;
         const ending = shellsEndedWith(still, now.shells, now.pending);
+        focusAfterClose.current = true;
         workspace.closeSheet(sheetId);
         for (const address of ending) void endTerminal(address, [address]);
       }
@@ -760,6 +768,13 @@ export function App() {
       document.querySelector<HTMLElement>(focusedSelector)?.focus();
     }
   }, [currentKey, focusContent, focusedSelector]);
+  // 用户关了标签页 / 格子：焦点进新的当前内容（见 `focusAfterClose`）。放在上一个 effect 之后：
+  // 换内容时它可能按「按下那一刻在左栏」把焦点还给左栏行，关闭动作的落点以这里为准。
+  useEffect(() => {
+    if (!focusAfterClose.current) return;
+    focusAfterClose.current = false;
+    focusContent();
+  }, [ws, focusContent]);
   // 点进主区域（员工页的编辑器、终端格、面板标题栏）：`j` / `k` 的高亮让给「跟随焦点的那一行」，
   // 否则 `.row.cursor` 的 inset 小圈（app.css 的 `--accent`）会留在员工行上，看着像第二个焦点。
   // 焦点不用这里搬：行上的点击由 `onTerminal` / `onOpenProfile` 管，其余位置浏览器自己给焦点。

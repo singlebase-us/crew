@@ -10,6 +10,7 @@ import {
   previewSheet,
   close,
   closeSheet,
+  neighborAfterClose,
   closeTerminals,
   cycle,
   cycleTarget,
@@ -43,6 +44,7 @@ import {
   removedContents,
   contents,
   activeTerminals,
+  type Sheet,
   type Workspace,
 } from "./sheets.ts";
 import { leaves as paneLeaves } from "./tree.ts";
@@ -773,4 +775,84 @@ test("a split never opens as a preview", () => {
     { content: term("t14"), where: "down", preview: true },
   );
   assert.equal(commit.sheets.filter((sheet) => sheet.preview).length, 1);
+});
+
+// ---- 关闭标签页后的落点（用户 2026-12-03：「应该要跳转到他相邻的 tab」，照 VS Code）----
+
+/** 一排标签页 s1…sN，每页一个终端；`active` 是当前页，`recent` 故意和标签栏顺序不同。 */
+function row(n: number, active: string, extra: Partial<Record<string, Partial<Sheet>>> = {}): Workspace {
+  const sheets: Sheet[] = Array.from({ length: n }, (_, i) => {
+    const id = `s${i + 1}`;
+    const leaf: PaneNode<Content> = { type: "leaf", id: `p${i + 1}`, content: term(`t${i + 1}`) };
+    return { id, root: leaf, focus: leaf.id, title: null, pinned: false, preview: false, ...extra[id] };
+  });
+  const recent = [active, ...sheets.map((s) => s.id).reverse().filter((id) => id !== active)];
+  return { sheets, active, recent, seq: n + 1 };
+}
+
+const ids = (ws: Workspace) => ws.sheets.map((sheet) => sheet.id);
+
+test("closing the active tab activates its right neighbour, or the left one at the end", () => {
+  // 中间：右边那一页，不是「最近用过」的那一页（recent 里 s4 排第二）。
+  assert.equal(closeSheet(row(4, "s2"), "s2").active, "s3");
+  // 最左：右边。
+  assert.equal(closeSheet(row(4, "s1"), "s1").active, "s2");
+  // 最右：没有右边，取左边。
+  assert.equal(closeSheet(row(4, "s4"), "s4").active, "s3");
+  // 最后一页：空工作区。
+  const last = closeSheet(row(1, "s1"), "s1");
+  assert.equal(last.active, null);
+  assert.deepEqual(last.sheets, []);
+  assert.equal(neighborAfterClose(row(3, "s1").sheets, "nope"), null);
+});
+
+test("closing a tab that is not active keeps the active tab", () => {
+  const ws = row(4, "s3");
+  for (const id of ["s1", "s2", "s4"]) {
+    const next = closeSheet(ws, id);
+    assert.equal(next.active, "s3", id);
+    assert.ok(!ids(next).includes(id));
+  }
+  assert.equal(closeSheet(ws, "nope"), ws);
+});
+
+test("batch closes land on the nearest surviving tab of the active one", () => {
+  const closeAll = (ws: Workspace, action: "close-others" | "close-all", on: string) =>
+    sheetsToClose(ws, action, on).reduce(closeSheet, ws);
+  // 关闭其他（在当前页上）：当前页不动。
+  assert.equal(closeAll(row(4, "s2"), "close-others", "s2").active, "s2");
+  // 在别的页上「关闭其他」：当前页被关，落到它右边留下来的那一页。
+  const others = closeAll(row(4, "s2"), "close-others", "s3");
+  assert.deepEqual(ids(others), ["s3"]);
+  assert.equal(others.active, "s3");
+  // 当前页在最右、留下的在最左：右边没有了，往左找到留下的那一页。
+  assert.equal(closeAll(row(4, "s4"), "close-others", "s1").active, "s1");
+  // 关闭全部：固定页留下，当前页落在固定页上。
+  const pinned = row(4, "s3", { s1: { pinned: true } });
+  const all = closeAll(pinned, "close-all", "");
+  assert.deepEqual(ids(all), ["s1"]);
+  assert.equal(all.active, "s1");
+  // 一页都不剩：空工作区。
+  assert.equal(closeAll(row(3, "s2"), "close-all", "").active, null);
+});
+
+test("pinned and preview tabs are neighbours like any other", () => {
+  // 右边是预览页：照样激活它（预览照旧是预览）。
+  const preview = closeSheet(row(3, "s2", { s3: { preview: true } }), "s2");
+  assert.equal(preview.active, "s3");
+  assert.equal(preview.sheets.find((s) => s.id === "s3")?.preview, true);
+  // 左边是固定页、右边没有：激活固定页。
+  assert.equal(closeSheet(row(2, "s2", { s1: { pinned: true } }), "s2").active, "s1");
+  // 关掉的是预览页本身：同样按位置挑邻居。
+  assert.equal(closeSheet(row(3, "s3", { s3: { preview: true } }), "s3").active, "s2");
+});
+
+test("closing the last pane of the active tab moves to the neighbouring tab", () => {
+  const ws = row(3, "s2");
+  const next = close(ws, "p2");
+  assert.deepEqual(ids(next), ["s1", "s3"]);
+  assert.equal(next.active, "s3");
+  assert.equal(focused(next)?.leaf.id, "p3");
+  // 新的当前页排到「最近用过」最前（cookie 预算按它取舍）。
+  assert.equal(next.recent[0], "s3");
 });
