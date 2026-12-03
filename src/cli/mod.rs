@@ -93,6 +93,9 @@ enum Command {
         /// Raw argument appended to the agent command line (repeatable)
         #[arg(long = "arg")]
         args: Vec<String>,
+        /// PROFILE.md template; commander also sets role = "commander" (its language follows the system language, English when unknown)
+        #[arg(long, value_enum)]
+        template: Option<hire::TemplateArg>,
         /// Import profile.toml + PROFILE.md (+ memory.toml) from this directory
         #[arg(long)]
         from: Option<PathBuf>,
@@ -226,11 +229,13 @@ pub fn run(cli: Cli) -> crew::Result<()> {
             skills,
             mcp,
             args,
+            template,
             from,
             json,
         } => {
             session::check_write("hire")?;
             hire::run(hire::Args {
+                template,
                 name,
                 agent,
                 title,

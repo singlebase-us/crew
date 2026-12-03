@@ -36,8 +36,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// 接口版本（PLAN §4.31.3）：hello 帧与 `GET /api/meta` 的 `api`。外壳编进同一个数，严格相等才开窗口。
-/// 只加字段不升；删改字段、改语义、改 stdio 帧协议才升。起始 2（1 是 serve 自带网页的那一代）。
-pub const API_LEVEL: u32 = 2;
+/// 回复里只加字段不升；**请求里新增字段要升**（请求体 `deny_unknown_fields`，新页面带着新字段打旧 serve 会 400）；
+/// 删改字段、改语义、改 stdio 帧协议也升。历史：1 是 serve 自带网页的那一代，2 是 stdio（PLAN §4.31），
+/// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32）。
+pub const API_LEVEL: u32 = 3;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {

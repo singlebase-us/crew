@@ -37,7 +37,7 @@
 
 ## 后果与回滚
 
-- 改接口要考虑 `api` 号：只加字段不升，删改字段、改语义、改帧协议要升，并同步 `desktop/src/backend.rs` 的 `EXPECTED_API`（测试会失败提醒）。
+- 改接口要考虑 `api` 号：回复里只加字段不升；删改字段、改语义、改帧协议要升，并同步 `desktop/src/backend.rs` 的 `EXPECTED_API`（测试会失败提醒）。**2026-12-03 补充**：请求里新增字段也要升（请求体 `deny_unknown_fields`，新页面带新字段打旧 serve 会 400），招聘加 `template` / `ui_lang` 时因此升到 3（PLAN §4.32）。
 - 网页只能在 app 里看；verify-crew 改用测试替身或经 CDP 驱动真 app（senior-fe）。
 - 未解决（与通道无关）：WSL 空闲关机（W1 保活仍要）、登录 PATH、冷启动、`wsl -l` 超时、`HC_SESSION`、重启后接回员工。app 自带并管理 WSL 里的 crew 另行立项。
 - 回滚：revert 合并提交 `feat/app-ipc`；用户机器上在 main 重新 `make install-linux` 与 `make install-windows`（或拷回安装前备份的 crew 二进制）。

@@ -5,10 +5,9 @@ use crate::infra::fsutil;
 use crate::infra::home::{CrewHome, StaffName};
 use crate::infra::secrets;
 use crate::memory::Memory;
-use crate::staff::profile::{Agent, Effort, Profile, Role, Scope};
+use crate::staff::profile::{Agent, Effort, Profile, Scope};
+use crate::staff::template::{ProfileTemplate, TemplateLang};
 use std::path::{Path, PathBuf};
-
-const PROFILE_TEMPLATE: &str = include_str!("../../prompts/profile.md");
 
 /// `crew hire` 的参数。路径类的 `projects` 在写入前统一转成绝对路径。
 #[derive(Debug, Clone)]
@@ -24,12 +23,18 @@ pub struct HireSpec {
     pub skills: Vec<String>,
     pub mcp: Vec<String>,
     pub args: Vec<String>,
+    /// PROFILE.md 模板；`Commander` 同时写 `role = "commander"`（PLAN §4.32）。
+    pub template: ProfileTemplate,
+    /// 模板语言：调用方按系统语言选（[`crate::staff::template::os_lang`]），招聘时没有语言参数。
+    pub lang: TemplateLang,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hired {
     pub profile: Profile,
     pub files: Vec<PathBuf>,
+    /// 用了哪个模板；`--from` 导入时为 `None`（档案是导入的）。
+    pub template: Option<ProfileTemplate>,
 }
 
 /// title 必填（DESIGN 第 24 条）：它是给人看的名字，网页、协作图、`crew brief` 都以它为主名。
@@ -70,7 +75,7 @@ pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     let profile = Profile {
         name: spec.name.as_str().to_owned(),
         title: spec.title,
-        role: Role::Staff,
+        role: spec.template.role(),
         agent: spec.agent,
         model: spec.model,
         effort: spec.effort,
@@ -83,11 +88,15 @@ pub fn hire(home: &CrewHome, spec: HireSpec) -> Result<Hired> {
     };
 
     let profile_text = profile.to_toml()?;
-    let profile_md = render_profile_md(&profile);
+    // 模板里只剩 `{name}`：头衔、agent 等结构化字段由上岗提示从 profile.toml 现算（DESIGN 第 30 条），
+    // 写进档案就多一份会漂移的副本。
+    let profile_md = spec.template.render(spec.lang, &profile.name);
     secrets::check(&profile_text, "profile.toml")?;
     secrets::check(&profile_md, "PROFILE.md")?;
 
-    write_new_staff(&paths, &profile, &profile_text, profile_md.as_bytes(), b"")
+    let mut hired = write_new_staff(&paths, &profile, &profile_text, profile_md.as_bytes(), b"")?;
+    hired.template = Some(spec.template);
+    Ok(hired)
 }
 
 /// 从已有目录导入：profile.toml 与 PROFILE.md 必须存在，memory.toml 可选。
@@ -189,6 +198,7 @@ fn write_new_staff(
     Ok(Hired {
         profile: profile.clone(),
         files: vec![profile_path, md_path, memory_path],
+        template: None,
     })
 }
 
@@ -213,12 +223,6 @@ fn absolute_project(project: &str) -> Result<String> {
     })
 }
 
-fn render_profile_md(profile: &Profile) -> String {
-    // 模板里只剩 `{name}`：头衔、agent 等结构化字段由上岗提示从 profile.toml 现算（DESIGN 第 30 条），
-    // 写进档案就多一份会漂移的副本。
-    PROFILE_TEMPLATE.replace("{name}", &profile.name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +240,8 @@ mod tests {
             skills: Vec::new(),
             mcp: Vec::new(),
             args: Vec::new(),
+            template: ProfileTemplate::Default,
+            lang: TemplateLang::Cn,
         }
     }
 
@@ -294,20 +300,24 @@ mod tests {
         );
     }
 
+    /// Commander 模板写 `role = "commander"` 并用 commander.md；语言按 spec。
     #[test]
-    fn the_template_has_no_structured_fields() {
-        // 模板自己也不许带结构化字段（改模板时最容易漏）：只认 `{name}` 一个占位符。
-        for field in ["{agent}", "{title}", "{model}", "{effort}"] {
-            assert!(!PROFILE_TEMPLATE.contains(field), "{field} in the template");
-        }
-        let profile = Profile::parse(
-            "name = \"fe-dev\"\ntitle = \"前端\"\nagent = \"pi\"\nscope = \"global\"\n",
-        )
-        .unwrap();
-        let md = render_profile_md(&profile);
-        assert!(
-            !md.contains("\n- 头衔：") && !md.contains("使用的 agent："),
-            "{md}"
+    fn commander_template_writes_the_role_and_its_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = CrewHome::at(tmp.path()).unwrap();
+        let mut boss = spec("boss");
+        boss.template = ProfileTemplate::Commander;
+        boss.lang = TemplateLang::En;
+        let hired = hire(&home, boss).unwrap();
+        assert_eq!(hired.profile.role, crate::staff::profile::Role::Commander);
+        assert_eq!(hired.template, Some(ProfileTemplate::Commander));
+        let name = StaffName::parse("boss").unwrap();
+        let toml = std::fs::read_to_string(home.staff(&name).profile_toml()).unwrap();
+        assert!(toml.contains("role = \"commander\""), "{toml}");
+        let md = std::fs::read_to_string(home.staff(&name).profile_md()).unwrap();
+        assert_eq!(
+            md,
+            ProfileTemplate::Commander.render(TemplateLang::En, "boss")
         );
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::staff::profile::{Agent, Effort, Scope};
+use crate::staff::template::ProfileTemplate;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -108,6 +109,12 @@ pub(super) struct HireBody {
     pub(super) mcp: Vec<String>,
     #[serde(default)]
     pub(super) args: Vec<String>,
+    /// PROFILE.md 模板（PLAN §4.32）；省略为 `default`。
+    #[serde(default)]
+    pub(super) template: ProfileTemplate,
+    /// 页面当前界面语言（`zh-CN` / `en`），决定模板语言；省略时按系统语言（PLAN §4.32）。
+    #[serde(default)]
+    pub(super) ui_lang: Option<String>,
 }
 
 fn global() -> Scope {
