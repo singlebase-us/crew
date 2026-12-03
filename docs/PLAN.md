@@ -1667,74 +1667,62 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 验收：`staff::template::tests::locale_values_map_to_template_languages`、`staff::template::tests::os_language_follows_posix_precedence_and_falls_back_to_english`、`staff::template::tests::windows_uses_the_ui_language`、`staff::template::tests::ui_language_tags_pick_the_template_and_others_are_refused`、`staff::template::tests::templates_use_only_the_name_placeholder`、`staff::hire::tests::commander_template_writes_the_role_and_its_profile`、`tests/cli_hire.rs::commander_template_follows_the_system_language`、`tests/cli_hire.rs::unknown_template_is_a_usage_error`、`tests/cli_hire.rs::json_shape`、`tests/serve_write.rs::hire_takes_the_template_and_the_page_language`、`launch::prompt::tests::section_order_fixed`。
 
-### 4.33 RT：汇报树与通信规则（草案，待用户审）
+### 4.33 RT：汇报树、通信规则与「在干什么」
 
-依据：用户 2026-12-03 拍板——启动关系与汇报关系分开记；协作图与默认收件人按汇报关系；初级 → 评审的高级 → Commander，评审合并后上报、每个任务只报一次；通信只沿同一条汇报链，派活向下、汇报向上；向下可跳级传产物但抄送被跳过的人；向上跳级只限停手线并抄送直属上级；决定与审批不跳级；同级默认不通信，Commander 在任务里指定的对接人可以直连（只在该任务内）；本次只改规程、协作图和验收，`crew msg` 网关是下一步，只写接口草案。调研：`crew-rs-work/reports/2026-12-03-scout-agent-hierarchy.md` §1、§6。DESIGN 第 32 条，ADR 0004。
+依据：DESIGN 第 32 条（用户 2026-12-03 审过草案后拍板：规程上限提到 2048；删除 `profile.toml` 的 `reviews_to`，汇报关系只由 Commander 派活时定；对接人只记在被派活的一端；没有汇报标签不连线；`crew msg` 本次不做；并入 `crew.doing`）。调研：`crew-rs-work/reports/2026-12-03-scout-agent-hierarchy.md` §1、§6。ADR 0004。
 
 #### 4.33.1 数据：hc 标签
 
 | 标签 | 值 | 谁写 | 何时失效 |
 |---|---|---|---|
-| `crew.reports_to` | 汇报对象的**实例名**（hc 终端名）；目标没有名字时 `@<地址>` | `crew dispatch`、`crew revive`（沿用旧值）、`crew report-to` | 终端结束（标签随终端消失） |
-| `crew.liaison` | 对接人实例名，逗号分隔 | `crew dispatch --liaison` | `crew accept` 时清掉；终端结束 |
+| `crew.reports_to` | 汇报对象的实例名（hc 终端名）；目标没有名字时 `@<地址>` | `crew dispatch`、`crew revive`（沿用）、`crew report-to` | 终端结束 |
+| `crew.liaison` | 对接人实例名，逗号分隔（只记在被派活的一端） | `crew dispatch --liaison` | `crew accept` 摘掉；终端结束 |
+| `crew.doing` | 一句话：在干什么（≤ 80 个字符，去掉换行与首尾空白，过凭据扫描） | `crew dispatch`（默认取任务文件标题）、`crew doing`、MCP `crew_doing`、`crew revive`（沿用） | `crew accept` 摘掉；终端结束 |
 
-- 存名字的理由：revive 后地址会变，名字不变（`crew revive` 按 cwd 接回原实例名）；`hc send <名字>` 可用；`crew dispatch` 已经保证实例名在 core 里不重名（`tests/cli_run.rs::name_dedup_against_live`）。
-- 不写 `~/.crew`：汇报关系是运行期的，跟着终端走；员工档案里的 `reviews_to` 是长期的「默认评审线」，两者不混。
-- 解析（库函数 `hc::instances::report_target`，纯函数 + 一次 `hc ls`）：名字 → 当前地址。指向的实例不在了，依次退到：① 该员工 `reviews_to` 在本项目的唯一在岗实例；② 本项目的 Commander 实例（`role = commander`，含前台 `crew run` 认领的终端）；③ 启动者（hc `parent`）。返回 `{name, address, source}`，`source` ∈ `label`、`reviews_to`、`commander`、`parent`。
+- 存实例名：revive 换地址不换名字；`hc send <名字>` 可用；`crew dispatch` 保证实例名不重名。
+- 解析（库函数 `hc::report::resolve`，纯函数，输入是在岗终端列表和标签）：`crew.reports_to` 的名字在岗 → `{name, address, source: "label"}`；名字不在了 → 本项目的 Commander 实例（`crew.staff` 的档案 `role = commander`，前台认领的终端也算）`source: "commander"`；再没有 → hc `parent` `source: "parent"`；**没有这个标签 → `null`**。
+- 读标签要 `hc get`（`hc ls --json` 不带标签）：左栏每 3 秒轮询一次，每个 crew 实例一次 `hc get`，不缓存（`crew.doing` 随时会变；`LabelCache` 只缓存不会变的 `crew.staff`）。
 
-#### 4.33.2 CLI
+#### 4.33.2 CLI 与 MCP
 
-- **`crew dispatch <staff> … [--report-to <实例名|地址>] [--liaison <实例名>]...`**：`--report-to` 现在收实例名（也收地址，crew 查出它的名字再存）。没给时的默认：档案的 `reviews_to` 在本项目恰好有一个在岗实例 → 它；零个 → 派活人（`HC_TERMINAL_ID` 的终端）；多个 → 派活人，并在 stderr 列出候选、提示用 `--report-to` 指定。启动后 `hc label <地址> crew.reports_to=<名字>`（有对接人再加 `crew.liaison=…`），与现有的 `crew.staff` 等标签同一次写。`--json` 多 `report_to: {name, address, source}`、`liaisons: [名字…]`。`--report-to` / `--liaison` 指向不存在的实例：exit 1，hint 让先 `crew brief` 看在岗实例。
-- **系统提示**：规程的 `{report_to}` 渲染成**实例名**（原来是地址），revive 后不用重写。另加一段 crew 生成的「你的汇报线」（在「关于你」之后）：汇报对象及其上溯到根的链、对接人、「同级不直连」一句；内容现算，不落盘。
-- **`crew revive`**：从旧终端的标签取 `crew.reports_to` / `crew.liaison` 写到新终端；旧标签读不到时按上面的默认规则重算。
-- **`crew report-to <实例> <目标>`**（Commander / 人用；员工会话里拒绝，DESIGN 第 22 条）：改 `crew.reports_to`，再 `hc send <实例>` 一行通知「你的汇报对象改成了 X」（系统提示里的旧值要靠这条消息覆盖）。`--json` 同 dispatch 的 `report_to`。
-- **`crew accept`**：照旧打 verdict；另外摘掉被验收实例的 `crew.liaison`。验收只由 Commander 做：高级评审合并后向 Commander 报一次，Commander 对作者实例（初级）和评审实例分别 `crew accept`，报告路径各用各的。
-- **`crew brief`**：每个实例行后加 `→ <汇报对象名>`；来源不是 `label` 时括号注明（`reviews_to` / `commander` / `parent`）。`--json` 每个实例多 `reports_to: {name, address, source}`、`liaisons`。
+- **`crew dispatch <staff> --task <file> … [--report-to <实例名|地址>] [--liaison <实例名>]... [--doing <文本>]`**：`--report-to` 收实例名或地址（地址会换成那个终端的名字再存）；没给就是派活人（`HC_TERMINAL_ID` 的终端）。指向不在岗的实例：exit 1 + hint（先 `crew brief`）。`--doing` 没给时取任务文件第一行以 `# ` 开头的标题，去掉 `任务：` / `Task:` 前缀；都没有就不打这个标签。启动后与 `crew.staff` 等一起写 `crew.reports_to`、`crew.liaison`、`crew.doing`。`--json` 多 `report_to: {name, address}`、`liaisons`、`doing`。
+- **系统提示**：规程的 `{report_to}` 渲染成汇报对象的实例名（原来是地址），revive 后不用重写；「关于你」段去掉评审线，加「汇报对象：<名字>」「对接人：<名字…>」（前台交互会话不加）。
+- **`crew revive`**：从旧终端取这三个标签写到新终端；旧终端读不到时 `crew.reports_to` 用 `--report-to` 或派活人（同 dispatch）。
+- **`crew report-to <实例> <目标> [--json]`**：改 `crew.reports_to`，再 `hc send <实例>` 一行「Your report target is now <目标>」。员工会话里拒绝（DESIGN 第 22 条）；实例或目标不在岗：exit 1 + hint。
+- **`crew doing <实例> <文本> [--json]`**：Commander 改某个实例的 `crew.doing`；文本为空（`""`）就摘掉。员工会话里拒绝。
+- **MCP 工具 `crew_doing {text}`**：员工改**自己**的 `crew.doing`。身份：MCP 进程的 `HC_TERMINAL_ID` 指向的终端，它的 `crew.staff` 必须等于 MCP 的员工身份，否则拒绝（不能改别人的）；没有 `HC_TERMINAL_ID`（不在 hc 终端里）也拒绝。校验同上表。
+- **`crew accept`**：照旧打 verdict；另外摘掉被验收实例的 `crew.liaison` 与 `crew.doing`（清空而不是写「待命」：界面语言由前端定，标签里不放界面文案；没有 doing 本身就表示没在干活）。
+- **`crew brief`**：每个实例行加 `→ <汇报对象>` 与 doing；`--json` 每个实例多 `reports_to: {name, address, source}|null`、`liaisons`、`doing`。
 
-#### 4.33.3 协作图
+#### 4.33.3 serve 与协作图
 
-- `GET /api/flow/graph` 的节点多 `reports_to`（解析后的地址）与 `report_source`（同上 4 种取值）；回复只加字段，`API_LEVEL` 不升（§4.31.3）。
-- 前端按 `reports_to` 连父子边；`report_source = parent` 的边画成虚线并在悬浮提示里写「按启动关系（没有汇报标签）」。启动关系不再画成主连线。
-- 迁移：现有在岗实例没有 `crew.reports_to`，一律按启动者显示（虚线），不补写标签；下一次 `dispatch` / `revive` 之后自然变成实线。
+- `GET /api/instances`：`terminals[]` 与 `tree[].parent` 里的每个实例对象加 `doing: string|null`、`reports_to: {name, address, source}|null`、`liaisons: string[]`。
+- `GET /api/flow/graph`：节点加 `doing`、`reports_to`（解析后的地址或 `null`）、`report_source`（`label` | `commander` | `parent` | `null`）。前端按 `reports_to` 连线，`null` 不连。
+- 员工 JSON、`POST /api/staff`、`PUT /api/staff/<n>` 去掉 `reviews_to`；请求里带它是 400。删了字段，`API_LEVEL` 升到 4（§4.31.3），外壳 `EXPECTED_API` 同步。
 
-#### 4.33.4 成员规程（英文，`prompts/protocol.md`）
+#### 4.33.4 删除 `reviews_to`
 
-在「Reporting」之后加一节「Talking」（全文草稿在 `crew-rs-work/drafts/protocol-report-tree.md`，1875 字节）：
+- `profile.toml` 里出现 `reviews_to` → 解析失败（`invalid`），hint：「删掉这一行；汇报关系由 Commander 派活时用 `crew dispatch --report-to` 指定」。`crew lint` 照常报解析失败。
+- `crew hire --reviews-to` 删掉（clap 报未知参数，exit 2）；`crew rename` 不再改别人的 `reviews_to`；`crew delete` 不再因为别人指向它而拒绝；`view` 的员工 JSON 去掉该字段；PROFILE.md 的重复检查去掉「评审线」。
+- 迁移真实数据由 Commander 做（删掉各员工 `profile.toml` 里的 `reviews_to` 行）；清单在实现报告里。
+
+#### 4.33.5 成员规程（英文，`prompts/protocol.md`）
+
+在「Reporting」之后加一节「Talking」，字节上限从 1536 提到 2048（替换掉原来只靠口头约定的「评审意见发给谁」）：
 
 ```
 ## Talking
 
-Use your report line (the section crew adds): tasks go down, reports go up. Peers only via a liaison named for this task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up.
+Use your report line (the section crew adds): tasks go down, reports go up. Peers only via a liaison named for this task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up. When your phase changes, update crew_doing.
 ```
 
-- 字节上限从 1536 提到 2048（`launch::prompt` 单测 no_unrendered_placeholders 里的断言）：规程多了一类规则，压到 1.5KB 以内只能删掉别的规则。按「加规则就删或合并一条旧的」：本条替换掉原来只靠 Commander 口头约定的「评审意见发给谁」。
-- 「你的汇报线」段由 crew 生成，规程里不写名字以外的具体对象，用户覆盖了 `~/.crew/protocol.md` 时这一段照样有。
+#### 4.33.6 验收测试
 
-#### 4.33.5 teamup（`skills/teamup/SKILL.md`，升 version）
+实现时写进代码，届时改成 `文件::名字` 的写法：见实现提交里的 PLAN 更新。
 
-- 委派一节：派初级时不用再写 `--report-to`（默认就是评审的高级的在岗实例）；多个高级在岗时显式写。需要同级对接时加 `--liaison`，并在任务文件里写清对接什么。
-- 验收一节：高级评审合并后报一次；Commander 对作者和评审实例分别 `crew accept`；不再等初级另报。
-- 改汇报对象：`crew report-to`，不要手改系统提示。
+#### 4.33.7 以后：`crew msg` 网关
 
-#### 4.33.6 验收测试（实现时写，名字先定）
-
-名字先列在这里，实现时写进代码，再改成 `文件::名字` 的写法（arch_tests 会检查那种写法的名字必须存在，所以草案阶段不用它）：
-
-- `hc::instances` 单测 — report_target_follows_the_label_then_reviews_to_then_commander_then_parent
-- `tests/cli_run.rs` — dispatch_labels_report_to_with_the_instance_name（完整 `hc label` argv）、dispatch_defaults_report_to_the_single_reviewer_instance、dispatch_with_several_reviewer_instances_reports_to_the_dispatcher_and_warns、dispatch_report_to_unknown_instance_exits_1_with_hint
-- `tests/cli_revive.rs` — revive_keeps_report_to_and_liaison_labels
-- `tests/cli_brief.rs` — brief_json_shows_reports_to_and_its_source
-- `tests/cli_accept.rs` — accept_clears_the_liaison_label
-- `tests/serve_flow.rs` — flow_graph_links_by_report_label_and_falls_back_to_parent
-- `launch::prompt` 单测 — report_line_section_lists_the_chain_and_liaisons；规程字节上限断言改为 2048
-
-#### 4.33.7 下一步：`crew msg` 网关（接口草案，本次不做）
-
-- 入口：Commander / 人用 CLI `crew msg <to> --type assign|report|handoff|escalate|consult [--cc <实例>]... [--task <路径>] (<text>|--file <路径>)`；员工用 MCP 工具 `crew_msg`（同参数，身份取自会话；员工的 CLI 是只读的，DESIGN 第 22 条）。
-- 校验（库函数，纯）：按 §4.33.1 的标签算出允许的边——`assign` / `handoff` 只能沿链向下（跳级时 `cc` 必须含被跳过的每一级）；`report` 只能向上一级；`escalate` 可以向上跳到 Commander，`cc` 必须含直属上级；`consult` 只限 `crew.liaison` 两端之一列了对方；不合规 exit 1，hint 写允许的收件人。
-- 审计：通过后先追加一行到 `~/.crew/logs/messages.log`（新数据文件，实现前另行确认格式），再对 `to` 与每个 `cc` 各 `hc send` 一条，消息首行是 `[<type> <from>→<to>; cc <…>]`。
-- 验收时抽查：`crew msg log [--instance X]` 列出某实例收发过的消息，Commander 对照报告检查有没有越级。
-- 残余风险照 DESIGN 第 32 条：`hc send` 没有权限控制，网关只能让规则可审计，不是安全边界。
+按 §4.33.1 的标签校验消息方向（`assign` / `handoff` 向下、`report` 向上、`escalate` 可跳到 Commander 并抄送直属上级、`consult` 只限对接人）、写审计日志、再 `hc send`；员工经 MCP 用。本次不做（用户 2026-12-03）。
 
 ## 5. 测试策略
 
