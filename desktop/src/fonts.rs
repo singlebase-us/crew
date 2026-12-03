@@ -11,27 +11,58 @@
 //! - Linux: `fc-list : family`.
 //! - macOS: `system_profiler SPFontsDataType -json` (a few seconds, once).
 //!
-//! The answer is cached for the life of the shell; a failure gives an empty
-//! list and the pickers offer only 「Default」.
+//! A list is cached for the life of the shell; a failure is not, so the
+//! next call tries again. The tool gets [`DEADLINE`]: one that hangs is
+//! killed, and the pickers offer only 「Default」 for now.
+//!
+//! Windows lists families under their localized names (「微软雅黑」); the
+//! WebView matches those in CSS too (checked on Windows 2026-12-03).
 
-use std::process::Command;
-use std::sync::OnceLock;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
 
-static FONTS: OnceLock<Vec<String>> = OnceLock::new();
+static FONTS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+/// How long the font tool may take (PowerShell takes about 0.4 s).
+const DEADLINE: Duration = Duration::from_secs(10);
 
 /// The installed families, sorted case-insensitively, without duplicates.
 pub fn installed() -> Vec<String> {
-    FONTS
-        .get_or_init(|| match query() {
-            Ok(text) => parse(&text, Os::current()),
-            Err(e) => {
-                eprintln!(
-                    "crew-desktop: cannot list the installed fonts: {e}\nhint: the font pickers in Settings offer only Default; check that the system font tool runs"
-                );
-                Vec::new()
+    if let Ok(cache) = FONTS.lock()
+        && let Some(list) = cache.as_ref()
+    {
+        return list.clone();
+    }
+    match query() {
+        Ok(text) => {
+            let list = parse(&text, Os::current());
+            if let Ok(mut cache) = FONTS.lock() {
+                *cache = Some(list.clone());
             }
-        })
-        .clone()
+            list
+        }
+        Err(e) => {
+            eprintln!(
+                "crew-desktop: cannot list the installed fonts: {e}\nhint: the font pickers in Settings offer only Default until the next try; check that the system font tool runs"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// `powershell.exe` from System32, not whatever `PATH` finds first.
+#[cfg(windows)]
+fn powershell() -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+}
+
+#[cfg(not(windows))]
+fn powershell() -> std::path::PathBuf {
+    "powershell.exe".into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +87,7 @@ impl Os {
 fn query() -> std::io::Result<String> {
     let mut cmd = match Os::current() {
         Os::Windows => {
-            let mut c = Command::new("powershell.exe");
+            let mut c = Command::new(powershell());
             c.args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -82,14 +113,44 @@ fn query() -> std::io::Result<String> {
         // CREATE_NO_WINDOW: no console flashes up when the settings page opens.
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output()?;
-    if !out.status.success() {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Read on a thread so a full pipe cannot stall the tool while we wait.
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("no stdout from the font tool"))?;
+    let reader = thread::spawn(move || {
+        let mut out = Vec::new();
+        stdout.read_to_end(&mut out).map(|_| out)
+    });
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() > DEADLINE {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other(format!(
+                "the font tool did not finish within {} s",
+                DEADLINE.as_secs()
+            )));
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    let out = reader
+        .join()
+        .map_err(|_| std::io::Error::other("the font tool reader panicked"))??;
+    if !status.success() {
         return Err(std::io::Error::other(format!(
-            "the font tool exited with {}",
-            out.status
+            "the font tool exited with {status}"
         )));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn parse(text: &str, os: Os) -> Vec<String> {
