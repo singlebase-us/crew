@@ -39,7 +39,7 @@ use std::time::Duration;
 /// 回复里只加字段不升；**请求里新增字段要升**（请求体 `deny_unknown_fields`，新页面带着新字段打旧 serve 会 400）；
 /// 删改字段、改语义、改 stdio 帧协议也升。历史：1 是 serve 自带网页的那一代，2 是 stdio（PLAN §4.31），
 /// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33）。
-pub const API_LEVEL: u32 = 4;
+pub const API_LEVEL: u32 = 5;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
@@ -516,18 +516,18 @@ impl App {
             instances::with_relations(
                 &mut tree,
                 all.as_ref(),
+                &[],
                 |staff| commanders.contains(&staff),
                 hc::get_terminal,
             );
             let nodes = flow::node_set(&tree);
-            // 显示名与员工名一次补齐：协作图节点也要 `alias`，不能只给缺员工名的节点问。
+            // 补还缺员工名的节点：显示名不用再问一遍，`with_relations` 已经把 `alias` 写在终端对象上。
             let staff: Vec<&str> = nodes
                 .iter()
                 .filter(|n| n.wants_staff())
                 .map(|n| n.address.as_str())
                 .collect();
-            let wanted: Vec<&str> = nodes.iter().map(|n| n.address.as_str()).collect();
-            labels.observe(staff, wanted, hc::get_terminal);
+            labels.fill(staff, hc::get_terminal);
             Ok(flow::graph(&tree, all.as_ref(), labels, &profiles))
         })
     }
@@ -583,14 +583,6 @@ impl<T: Clone> Cached<T> {
         (cache.generation, cache.value.clone())
     }
 
-    /// 锁内直接改值，不经快照，并把代数加一：在途的旧快照写回时会失败（[`Cached::put_back`]），
-    /// 不会把这笔小改动盖回去。显示名这类「刚写完就要看到」的改动走这里（复审 2026-12-03）。
-    fn edit(cache: &Mutex<Cached<T>>, edit: impl FnOnce(&mut T)) {
-        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-        edit(&mut cache.value);
-        cache.generation += 1;
-    }
-
     /// 写回成功返回 `true`；期间别人已经写回过时返回 `false`，什么都不改。
     fn put_back(cache: &Mutex<Cached<T>>, generation: u64, value: T) -> bool {
         let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -636,20 +628,6 @@ mod tests {
         assert!(Cached::put_back(&cache, fast_gen, fast));
         assert!(!Cached::put_back(&cache, slow_gen, slow), "旧快照不写回");
         assert_eq!(Cached::snapshot(&cache), (1, Vec::<&str>::new()));
-    }
-
-    /// 锁内直接改值（例如网页刚改完显示名）：在途快照随即失效，不能把它盖回去。
-    #[test]
-    fn an_edit_invalidates_a_snapshot_taken_before_it() {
-        let cache = Mutex::new(Cached::new(vec!["old"]));
-        let (generation, snapshot) = Cached::snapshot(&cache);
-        Cached::edit(&cache, |value| value.push("new"));
-        assert!(!Cached::put_back(&cache, generation, snapshot));
-        assert_eq!(
-            Cached::snapshot(&cache).1,
-            vec!["old", "new"],
-            "旧快照回来了也不盖掉刚改的值"
-        );
     }
 
     #[test]

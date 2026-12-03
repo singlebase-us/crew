@@ -17,8 +17,9 @@ use std::collections::HashMap;
 /// 第二次调用（`hc ls --json --all`，给非 crew 父终端找名字）失败时不报错，
 /// 组头只剩地址、`present` 为 `null`，因为树本身只依赖第一次调用。
 ///
-/// 每个实例对象另加汇报关系与「在干什么」（[`with_relations`]，PLAN §4.33）；`commanders` 是
-/// `role = commander` 的员工名，汇报对象不在岗时按它找回退的 Commander。
+/// 每个实例对象另加显示名、汇报关系与「在干什么」（[`with_relations`]，PLAN §4.8 / §4.33）：
+/// 这三项每轮现问一次 `hc get`，不吃 [`LabelCache`] 的缓存。`commanders` 是 `role = commander`
+/// 的员工名，汇报对象不在岗时按它找回退的 Commander。
 pub fn list(
     labels: &mut LabelCache,
     shell_cache: &mut ShellCache,
@@ -35,29 +36,35 @@ pub fn list(
         hc::get_terminal,
     );
     let mut out = with_staff(checked, labels, hc::get_terminal);
-    with_relations(
+    // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
+    // 读不到只让这一组是 null，其余照常。
+    let shells = hc::list_shells()
+        .ok()
+        .map(|listed| page_shells(&listed, shell_cache, hc::get_terminal))
+        .unwrap_or(Value::Null);
+    // shell 的地址并进同一轮 `hc get`：`page_shells` 那次只核对 argv（查到一次就一直有效），
+    // 用它的结果当显示名会让 shell 改名停在第一次；并进来的话每轮都现问，和别的行一样新。
+    let shell_addresses: Vec<String> = shells
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| str_field(row, "address").map(str::to_owned))
+        .collect();
+    let infos = with_relations(
         &mut out,
         all.as_ref(),
+        &shell_addresses,
         |staff| commanders.iter().any(|c| c == staff),
         hc::get_terminal,
     );
-    // 网页新开的 shell（PLAN §4.26 WB1）：label 之外还要 argv 是 crew 的包装命令（按地址缓存）；
-    // 读不到只让这一组是 null，其余照常。shell 也能改名（同一个 `crew.alias` label），所以这里
-    // 和 `with_staff` 一样补显示名：`page_shells` 的行不经过 `with_staff`。
-    let shells = hc::list_shells()
-        .ok()
-        .map(|listed| {
-            let shells = page_shells(&listed, shell_cache, hc::get_terminal);
-            with_alias(shells, labels, hc::get_terminal)
-        })
-        .unwrap_or(Value::Null);
+    let shells = with_shell_aliases(shells, &infos);
     if let Some(object) = out.as_object_mut() {
         object.insert("shells".to_owned(), shells);
     }
     Ok(out)
 }
 
-/// 给终端补显示名（`crew.alias`）与没有终端名时的 `staff`（PLAN §4.8、DESIGN 第 24 条）。
+/// 给没有终端名的终端补 `staff`（PLAN §4.8、DESIGN 第 24 条）。
 ///
 /// 前台 `crew run` 给正在跑的终端打 `crew.staff` label，但 hc 不能改终端名，所以那个终端的
 /// `name` 是 `null`：`terminals[]` 和 `tree[].parent` 里 `name` 为空的对象用这个字段带上员工名，
@@ -67,27 +74,20 @@ pub fn list(
 /// 那一刻（[`TerminalInfo::claim`] 有效）：名字不是这个员工的实例，不补员工名左栏就一直显示 shell
 /// 的名字（用户 2026-12-03，PLAN §4.26）。前台退出、标签摘掉后认领失效，这个字段也跟着没有。
 ///
-/// 显示名（`crew alias` 写的 `crew.alias`）对每个终端都可能存在（有名字的也能改名），所以
-/// `terminals[]` 和 `tree[].parent` 都加 `alias`，值没有时是 `null`；员工名与显示名在同一次
-/// [`LabelCache::observe`] 里补齐（每个地址最多一次 `hc get`，显示名按 TTL 过期）。
+/// 显示名（`crew.alias`）不在这里补：它每轮都变，跟着 [`with_relations`] 现问的那次 `hc get` 一起
+/// 写进 `terminals[]`、`tree[].parent` 与 `shells[]`（每个地址每轮一次 `hc get`）。
 pub fn with_staff(
     mut crew: Value,
     labels: &mut LabelCache,
     mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
 ) -> Value {
     let staff = nameless(&crew);
-    let addresses = all_addresses(&crew);
-    labels.observe(
-        staff.iter().map(String::as_str),
-        addresses.iter().map(String::as_str),
-        &mut fetch,
-    );
+    labels.fill(staff.iter().map(String::as_str), &mut fetch);
     let lookup = |address: &str| labels.staff(address).map_or(Value::Null, |s| json!(s));
     let stamp = |value: &mut Value| {
         let Some(address) = str_field(value, "address").map(str::to_owned) else {
             return;
         };
-        stamp_alias(value, labels);
         let claimed = labels
             .get(&address)
             .is_some_and(|info| info.claim() == hc::Claim::Live);
@@ -113,16 +113,19 @@ pub fn with_staff(
     crew
 }
 
-/// 给 `terminals[]` 与 `tree[].parent` 里的每个终端对象加 `doing`、`reports_to`、`liaisons`
-/// （[`report::Relation`]，PLAN §4.33）。标签随时会变（`crew doing`、MCP `crew_doing`），所以每次
-/// 现问 `hc get`、不走 [`LabelCache`]；问不到的终端三项都是空的。在岗名单取 `all`（去掉
-/// finished），拿不到时退回 `terminals[]`。
+/// 给 `terminals[]` 与 `tree[].parent` 里的每个终端对象加 `alias`、`doing`、`reports_to`、
+/// `liaisons`（[`report::Relation`]，PLAN §4.8 / §4.33）。标签随时会变（`crew doing`、
+/// `crew alias`、前台认领与退出都会改），所以每次现问 `hc get`、不走 [`LabelCache`]；问不到的终端
+/// 这几项都是空的。`extra` 是不在这棵树里、但同一轮也要现问显示名的地址（网页新开的 shell，
+/// [`with_shell_aliases`] 用返回结果给它们补 `alias`）。在岗名单取 `all`（去掉 finished），
+/// 拿不到时退回 `terminals[]`。返回这一轮问到的终端，供调用方给别的对象补字段。
 pub fn with_relations(
     crew: &mut Value,
     all: Option<&Value>,
+    extra: &[String],
     is_commander: impl Fn(&str) -> bool,
     mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
-) {
+) -> HashMap<String, TerminalInfo> {
     let mut addresses: Vec<String> = Vec::new();
     let mut parents: HashMap<String, String> = HashMap::new();
     for terminal in terminals(crew) {
@@ -145,6 +148,11 @@ pub fn with_relations(
             addresses.push(address.to_owned());
         }
     }
+    for address in extra {
+        if !addresses.iter().any(|a| a == address) {
+            addresses.push(address.clone());
+        }
+    }
     let infos: HashMap<String, TerminalInfo> = addresses
         .iter()
         .filter_map(|a| fetch(a).ok().map(|info| (a.clone(), info)))
@@ -162,7 +170,9 @@ pub fn with_relations(
         let Some(address) = str_field(value, "address").map(str::to_owned) else {
             return;
         };
+        let alias = infos.get(&address).map_or(Value::Null, alias_of);
         if let Some(map) = value.as_object_mut() {
+            map.insert("alias".to_owned(), alias);
             relation(&address).insert_into(map);
         }
     };
@@ -178,39 +188,31 @@ pub fn with_relations(
             }
         }
     }
+    infos
 }
 
-/// 给一组终端对象（`shells[]`）补 `alias`：`page_shells` 的行不经过 [`with_staff`]，但网页 shell
-/// 也能起显示名（同一个 `crew.alias` label，[`alias_from_page`] 放行）。
-fn with_alias(
-    mut rows: Value,
-    labels: &mut LabelCache,
-    mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
-) -> Value {
-    let addresses: Vec<String> = rows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| str_field(row, "address").map(str::to_owned))
-        .collect();
-    labels.aliases(addresses.iter().map(String::as_str), &mut fetch);
+/// 给 `shells[]` 的每一行补 `alias`（没有时是 `null`）：值来自 [`with_relations`] 同一轮现问的
+/// `hc get`（`page_shells` 那次只核对 argv，不该拿来当显示名，见 [`list`]）。
+fn with_shell_aliases(mut rows: Value, infos: &HashMap<String, TerminalInfo>) -> Value {
     if let Some(array) = rows.as_array_mut() {
         for row in array.iter_mut() {
-            stamp_alias(row, labels);
+            let Some(address) = str_field(row, "address") else {
+                continue;
+            };
+            let alias = infos.get(address).map_or(Value::Null, alias_of);
+            if let Some(map) = row.as_object_mut() {
+                map.insert("alias".to_owned(), alias);
+            }
         }
     }
     rows
 }
 
-/// 给一个终端对象补 `alias`（显示名，没有时是 `null`）；`terminals[]`、`tree[].parent` 与 `shells[]` 共用。
-fn stamp_alias(value: &mut Value, labels: &LabelCache) {
-    let Some(address) = str_field(value, "address") else {
-        return;
-    };
-    let alias = labels.alias(address).map_or(Value::Null, |a| json!(a));
-    if let Some(map) = value.as_object_mut() {
-        map.insert("alias".to_owned(), alias);
-    }
+/// 显示名（`crew.alias`）的 JSON 值：空 label 当没有（写空就是删除）。
+fn alias_of(info: &TerminalInfo) -> Value {
+    info.label(hc::ALIAS_LABEL)
+        .filter(|v| !v.is_empty())
+        .map_or(Value::Null, |a| json!(a))
 }
 
 /// 没有终端名、需要问 `crew.staff` 的地址（去重，保持出现顺序）。
@@ -220,33 +222,6 @@ fn nameless(crew: &Value) -> Vec<String> {
         if str_field(value, "name").is_some() {
             return;
         }
-        if let Some(address) = str_field(value, "address")
-            && !out.iter().any(|seen| seen == address)
-        {
-            out.push(address.to_owned());
-        }
-    };
-    for terminal in terminals(crew) {
-        push(terminal);
-    }
-    for group in crew
-        .get("tree")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(parent) = group.get("parent").filter(|p| !p.is_null()) {
-            push(parent);
-        }
-    }
-    out
-}
-
-/// `terminals[]` 和 `tree[].parent` 里所有有的地址（去重，保持出现顺序）：员工名与显示名对
-/// 它们都可能存在，一次 [`LabelCache::observe`] 同时补两份缓存。
-fn all_addresses(crew: &Value) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |value: &Value| {
         if let Some(address) = str_field(value, "address")
             && !out.iter().any(|seen| seen == address)
         {

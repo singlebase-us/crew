@@ -398,7 +398,15 @@ fn alias_works_for_a_shell_opened_from_the_page() {
         .filter(|call| call[0] == "label")
         .collect();
     assert_eq!(labels, [strings(&["label", "t20", "crew.alias=构建日志"])]);
-    // 下一次轮询里，左栏的 shell 行也带上显示名。
+    // 下一次轮询里，左栏的 shell 行也带上显示名：显示名每轮从 `hc get` 现问（PLAN §4.8），
+    // 所以这里照 hc 的行为把新 label 写进 get 的回复。
+    let dir = sb.root().join("hc-get");
+    let body = json!({
+        "address": "t20",
+        "argv": page_argv(),
+        "labels": { "crew.shell": "1", "crew.alias": "构建日志" },
+    });
+    std::fs::write(dir.join("t20.json"), body.to_string()).unwrap();
     let api = serve.get_json("/api/instances");
     assert_eq!(api["shells"][0]["alias"], "构建日志", "{api}");
 }
@@ -424,12 +432,21 @@ fn instances_lists_shells_and_survives_a_failed_shell_listing() {
             "只打 label 的、远端的都不列"
         );
     }
-    // 每个本机 shell 的 argv 只 hc get 一次（按地址缓存），列出来的 shell 再取一次显示名；远端不问。
+    // 每个本机 shell 的 argv 只 hc get 一次（按地址缓存）；列出来的 shell 每轮为显示名再问一次
+    // （并进 `with_relations` 那一轮）；远端不问。
     let gets: Vec<Vec<String>> = hc_calls(&sb)
         .into_iter()
         .filter(|call| call[0] == "get")
         .collect();
-    assert_eq!(gets, [get_call("t20"), get_call("t22"), get_call("t20")]);
+    assert_eq!(
+        gets,
+        [
+            get_call("t20"),
+            get_call("t22"),
+            get_call("t20"),
+            get_call("t20")
+        ]
+    );
     drop(serve);
 
     sb.set_env("FAKE_HC_EXIT", "1");

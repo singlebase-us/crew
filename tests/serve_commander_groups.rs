@@ -171,18 +171,16 @@ fn live_foreground_commanders_head_their_own_groups() {
         call(&["ls", "--json", "--label", "crew=1"]),
         call(&["ls", "--json", "--all"]),
         call(&["ls", "--json", "--label", "crew.interactive=1"]),
+        // 认领核对先问没有名字的终端与认领过的地址。
         call(&["get", "t1mk", "--json"]),
         call(&["get", "t12q", "--json"]),
         call(&["get", "t30", "--json"]),
         call(&["get", "t40", "--json"]),
         call(&["get", "t50", "--json"]),
         call(&["get", "t60", "--json"]),
-        // 有终端名的实例也各问一次显示名（§4.8），与员工名共用同一次 `hc get`。
-        call(&["get", "t2", "--json"]),
-        call(&["get", "t3", "--json"]),
-        call(&["get", "t41", "--json"]),
-        call(&["get", "t51", "--json"]),
-        // 汇报关系每次现问（PLAN §4.33）：先各实例，再不在实例里的组头 t40。
+        call(&["ls", "--json", "--label", "crew.shell=1"]),
+        // 显示名、汇报关系与「在干什么」在同一次现问里补齐（PLAN §4.8 / §4.33）：先各实例，
+        // 再不在实例里的组头 t40。
         call(&["get", "t1mk", "--json"]),
         call(&["get", "t2", "--json"]),
         call(&["get", "t12q", "--json"]),
@@ -191,18 +189,12 @@ fn live_foreground_commanders_head_their_own_groups() {
         call(&["get", "t50", "--json"]),
         call(&["get", "t51", "--json"]),
         call(&["get", "t40", "--json"]),
-        call(&["ls", "--json", "--label", "crew.shell=1"]),
     ];
     assert_eq!(hc_calls(&sb), first);
     // 第二次请求：认领是否有效看此刻的前台，认领过的地址重新问；汇报关系照样现问。
     serve.get_json("/api/instances");
     let mut both = first.clone();
-    both.extend(first[..3].iter().cloned());
-    // 认领过的地址重新问。
-    both.extend(first[3..9].iter().cloned());
-    // 显示名 TTL 内不再问；汇报关系照样现问。没有 get 记录的终端问不到 label（假 hc 退出 1）：
-    // 负缓存 10 秒内不重问。
-    both.extend(first[13..].iter().cloned());
+    both.extend(first.iter().cloned());
     assert_eq!(hc_calls(&sb), both);
 }
 

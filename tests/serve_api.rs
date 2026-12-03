@@ -300,13 +300,13 @@ fn instances_come_from_fake_hc() {
         .expect("terminals[] 有 alias");
     assert_eq!(Value::Object(rest), expected);
     let log = std::fs::read(sb.hc_log()).expect("假 hc 有调用记录");
-    // 显示名问一次（§4.8），汇报关系每次现问、再问一次同一个终端（标签随时会变，不缓存）。
+    // 显示名与汇报关系在同一次 `hc get` 里现问（§4.8：不吃缓存），所以一个终端一轮只问一次。
     assert_eq!(
         String::from_utf8_lossy(&log),
         "ls\0--json\0--label\0crew=1\0__CALL__\0ls\0--json\0--all\0__CALL__\0\
          ls\0--json\0--label\0crew.interactive=1\0__CALL__\0\
-         get\0t3\0--json\0__CALL__\0get\0t3\0--json\0__CALL__\0\
-         ls\0--json\0--label\0crew.shell=1\0__CALL__\0"
+         ls\0--json\0--label\0crew.shell=1\0__CALL__\0\
+         get\0t3\0--json\0__CALL__\0"
     );
 }
 
@@ -390,18 +390,18 @@ fn nameless_terminals_get_their_staff_from_hc_get() {
     let api = serve.get_json("/api/instances");
     assert_eq!(api["terminals"][0]["staff"], "fe-dev", "{api}");
     assert_eq!(api["tree"][0]["parent"]["staff"], "architect", "{api}");
-    // 有名字的 t21 也要问一次显示名（`crew.alias` 只在 label 里），再加汇报关系一次；
-    // 没名字的 t20、t1 为员工名问一次、汇报关系再问一次。
+    // 显示名与汇报关系在同一次 `hc get` 里现问：没名字的 t20、t1 先为员工名问一次（认领核对），
+    // 有名字的 t21 只为这一次现问问一遍。
     let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
-    assert_eq!(log.matches("get\0t21\0--json\0").count(), 2, "{log}");
+    assert_eq!(log.matches("get\0t21\0--json\0").count(), 1, "{log}");
     assert_eq!(log.matches("get\0t20\0--json\0").count(), 2, "{log}");
     assert_eq!(log.matches("get\0t1\0--json\0").count(), 2, "{log}");
 
-    // 第二次请求：员工名与显示名都已缓存，不再为它们问；汇报关系照样现问。
+    // 第二次请求：员工名已缓存，不再为它问；显示名与汇报关系照样每轮现问。
     serve.get_json("/api/instances");
     let log = String::from_utf8(std::fs::read(sb.hc_log()).unwrap()).unwrap();
     assert_eq!(log.matches("get\0t20\0--json\0").count(), 3, "{log}");
-    assert_eq!(log.matches("get\0t21\0--json\0").count(), 3, "{log}");
+    assert_eq!(log.matches("get\0t21\0--json\0").count(), 2, "{log}");
 }
 
 /// 用户 2026-12-03：在网页 shell 里前台 `crew run <员工>` 后，左栏把这一行当员工显示（名字仍是

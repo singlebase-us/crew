@@ -225,8 +225,8 @@ fn info(address: &str, staff: Option<&str>) -> TerminalInfo {
 #[test]
 fn nameless_terminals_get_their_staff_and_named_ones_are_never_asked() {
     // t2 是前台 `crew run` 的终端（没有名字），父 t1 是 Commander 的终端（也没有名字）；
-    // t3 有名字，左栏按名字显示，不补 `staff`；但显示名对每个终端都可能存在，所以三个地址
-    // 都问一次（2026-12-03 起员工名与显示名在同一次 `hc get` 里补齐，每个地址只问一次）。
+    // t3 有名字，左栏按名字显示，不补 `staff`，`with_staff` 也就不问它：显示名由
+    // `with_relations` 每轮现问的那次 `hc get` 一起取（PLAN §4.8）。
     let crew = ls(vec![
         json!({ "address": "t2", "state": "live", "parent": "t1" }),
         t("t3", Some("t2")),
@@ -245,8 +245,8 @@ fn nameless_terminals_get_their_staff_and_named_ones_are_never_asked() {
     });
     assert_eq!(
         asked,
-        ["t2", "t3", "t1"],
-        "每个地址只问一次 `hc get`，员工名与显示名一起补"
+        ["t2", "t1"],
+        "只问没有名字的地址（有名字的不补员工名，显示名走 `with_relations`）"
     );
     assert_eq!(out["terminals"][0]["staff"], "fe-dev");
     assert!(
@@ -388,15 +388,15 @@ fn checked_drops_stale_claims_and_promotes_live_ones() {
     );
     assert_eq!(
         *asked.borrow(),
-        ["t1", "t8", "t9", "t2", "t10"],
-        "认领核对先问没有名字的终端；`with_staff` 只补还没问过的地址"
+        ["t1", "t8", "t9"],
+        "认领核对先问没有名字的终端与认领过的地址；`with_staff` 只补还没问过的"
     );
     // 认领是否有效每次都重新看：第二次请求再问一遍认领过的地址。
     let crew = ls(vec![nameless("t1", None)]);
     checked(crew, None, None, &mut cache, &mut fetch);
     assert_eq!(
         *asked.borrow(),
-        ["t1", "t8", "t9", "t2", "t10", "t1"],
+        ["t1", "t8", "t9", "t1"],
         "第二次只重问认领过的 t1"
     );
 }
@@ -415,13 +415,27 @@ fn aliased(address: &str, alias: Option<&str>, staff: Option<&str>) -> TerminalI
 
 #[test]
 fn named_terminals_get_their_display_name_and_null_without_one() {
-    // 有名字的实例也能被 `crew alias` 改名，所以显示名不只补在「未命名」的终端上。
+    // 有名字的实例也能被 `crew alias` 改名，所以显示名不只补在「未命名」的终端上：
+    // `with_relations` 每轮对每个地址现问一次 `hc get`，显示名从同一份结果写回。
     let crew = ls(vec![t("t2", None), t("t3", None)]);
     let mut cache = LabelCache::new();
     let out = with_staff(with_tree(crew, None), &mut cache, |address| {
-        let alias = (address == "t2").then_some("构建日志");
-        Ok(aliased(address, alias, Some("fe-dev")))
+        Ok(aliased(address, None, Some("fe-dev")))
     });
+    let mut asked = Vec::new();
+    let mut out = out;
+    with_relations(
+        &mut out,
+        None,
+        &[],
+        |_| false,
+        |address| {
+            asked.push(address.to_owned());
+            let alias = (address == "t2").then_some("构建日志");
+            Ok(aliased(address, alias, Some("fe-dev")))
+        },
+    );
+    assert_eq!(asked, ["t2", "t3"], "有名字的终端也为显示名问一次");
     assert_eq!(out["terminals"][0]["alias"], "构建日志");
     assert_eq!(
         out["terminals"][1]["alias"],
@@ -503,14 +517,15 @@ fn a_display_name_that_looks_like_a_secret_is_refused() {
 }
 
 #[test]
-fn shells_get_their_display_name_too() {
-    // 网页新开的 shell 也能改名（同一个 `crew.alias` label）：`page_shells` 的行不经过 `with_staff`。
+fn shells_get_their_display_name_from_the_same_round() {
+    // 网页新开的 shell 也能改名（同一个 `crew.alias` label）：它的地址并进 `with_relations` 那一轮
+    // `hc get`，值从同一份结果补到 `shells[]` 上。
     let shells = json!([shell_row("t20"), shell_row("t21")]);
-    let mut cache = LabelCache::new();
-    let out = with_alias(shells, &mut cache, |address| {
-        let alias = (address == "t20").then_some("构建日志");
-        Ok(aliased(address, alias, None))
-    });
+    let infos: HashMap<String, TerminalInfo> = [("t20", Some("构建日志")), ("t21", None)]
+        .into_iter()
+        .map(|(address, alias)| (address.to_owned(), aliased(address, alias, None)))
+        .collect();
+    let out = with_shell_aliases(shells, &infos);
     assert_eq!(out[0]["alias"], "构建日志");
     assert_eq!(out[1]["alias"], Value::Null, "没有 label 时是 null");
 }
@@ -519,29 +534,38 @@ fn shells_get_their_display_name_too() {
 /// 左栏才按员工（title）显示；名字照旧留着，按名字接回工作区仍用得到（用户 2026-12-03）。
 #[test]
 fn a_named_terminal_with_a_live_claim_gets_its_staff_too() {
+    // 员工名来自 `checked` 对认领地址的 `refresh`：有名字的终端不在 `with_staff` 的问询名单里。
     let crew = ls(vec![
         json!({ "address": "t20", "name": "shell-1", "state": "live" }),
     ]);
+    let claimed_rows = ls(vec![
+        json!({ "address": "t20", "name": "shell-1", "state": "live" }),
+    ]);
     let mut cache = LabelCache::new();
-    let out = with_staff(with_tree(crew, None), &mut cache, |address| {
+    let checked = checked(crew, None, Some(&claimed_rows), &mut cache, |address| {
         Ok(claimed(address, 7120))
     });
+    let out = with_staff(checked, &mut cache, |address| Ok(claimed(address, 7120)));
     assert_eq!(out["terminals"][0]["name"], "shell-1");
     assert_eq!(out["terminals"][0]["staff"], "commander");
 }
 
-/// 同一个有名终端的前台退出（认领失效）后不再补员工名：恢复成 shell 行、shell 名。
+/// 同一个有名终端的前台退出（认领失效）后连实例行都不留：左栏恢复成 Shell 行、shell 名。
 #[test]
-fn a_named_terminal_with_a_stale_claim_keeps_no_staff() {
+fn a_named_terminal_with_a_stale_claim_leaves_the_instance_list() {
     let crew = ls(vec![
         json!({ "address": "t20", "name": "shell-1", "state": "live" }),
     ]);
+    let claimed_rows = ls(vec![
+        json!({ "address": "t20", "name": "shell-1", "state": "live" }),
+    ]);
     let mut cache = LabelCache::new();
-    let out = with_staff(with_tree(crew, None), &mut cache, |address| {
+    let out = checked(crew, None, Some(&claimed_rows), &mut cache, |address| {
         Ok(claimed(address, 100))
     });
-    assert!(
-        out["terminals"][0].get("staff").is_none(),
-        "失效认领的有名终端不加 staff 字段"
+    assert_eq!(
+        out["terminals"],
+        json!([]),
+        "失效认领的终端不是实例，只剩 Shell 行"
     );
 }

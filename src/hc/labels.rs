@@ -7,8 +7,9 @@
 //! （hc 不能改终端名，只能加 label），没查到就缓存的话那个终端会永远显示「未命名」。
 //! 查不到的地址下次请求再问；`hc get` 失败的短期不再问（[`FAILED_TTL`]）。
 //!
-//! 显示名（`crew.alias`）另有一份过期时间的缓存：这个 label 也会被别的进程（`crew alias`）
-//! 改，serve 的缓存看不到，只能过期后重新问。
+//! 显示名（`crew.alias`）**不**进这份缓存：它每次轮询都变（`crew alias`、网页改名、前台 `crew run`
+//! 认领与退出都会改它），所以由 [`crate::hc::instances::with_relations`] 每轮现问的那次 `hc get`
+//! 一起取（PLAN §4.8）。这份缓存只放「员工名」，它的过期规则靠前台认领的有效性，不靠时间。
 
 use super::TerminalInfo;
 use crate::error::Result;
@@ -18,29 +19,13 @@ use std::time::{Duration, Instant};
 /// label 名：员工名（`crew run` 启动时写，前台 `crew run` 后补到当前终端上）。
 const STAFF: &str = "crew.staff";
 
-/// 显示名多久重新问一次：`crew alias` 在另一个进程里写 label，serve 的缓存看不到；网页自己改名时
-/// 会 [`LabelCache::set_alias`] 当场更新，所以只有 CLI 改名要等这一会。
-///
-/// 30 秒（原先 10 秒）是评审 2026-12-03 的开销修正：左栏和协作图每 10 秒轮询一次，每个终端
-/// 一次 `hc get` 子进程；等于轮询间隔时每个终端每轮都要问。拉长到 30 秒后通常三轮才问一遍，
-/// 网页改名仍然当场生效，CLI 改的名字最多晚半分钟显示。
-const ALIAS_TTL: Duration = Duration::from_secs(30);
-
 /// `hc get` 失败后多久再试：hc 卡住时不要每轮都等一遍超时（每个地址最多 5 秒），但恢复后也
 /// 不能拖太久。成功查到的结果不用这个（没有员工名的地址下次照常再问）。
 const FAILED_TTL: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone)]
-struct Alias {
-    /// 空 label 当没有（写空就是删除，见 [`super::label_clear_command`]）。
-    value: Option<String>,
-    at: Instant,
-}
-
 #[derive(Debug, Default, Clone)]
 pub struct LabelCache {
     map: HashMap<String, TerminalInfo>,
-    aliases: HashMap<String, Alias>,
     /// `hc get` 失败的地址 → 失败时间（负缓存）。
     failed: HashMap<String, Instant>,
 }
@@ -72,94 +57,10 @@ impl LabelCache {
         info.label(STAFF).filter(|s| !s.is_empty())
     }
 
-    /// 缓存的显示名（`crew.alias` label，PLAN §4.8）；没缓存过、或 label 为空时是 `None`。
-    pub fn alias(&self, address: &str) -> Option<&str> {
-        self.aliases.get(address)?.value.as_deref()
-    }
-
-    /// 补显示名（serve 传 [`super::get_terminal`]）：`crew.alias` 会被别的进程（`crew alias`）改，
-    /// 所以过了 [`ALIAS_TTL`] 就重新问；`hc get` 失败的按 [`FAILED_TTL`] 负缓存，别每轮都等超时。
-    pub fn aliases<'a>(
-        &mut self,
-        addresses: impl IntoIterator<Item = &'a str>,
-        mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
-    ) {
-        let now = Instant::now();
-        for address in addresses {
-            if !self.alias_expired(address, now) {
-                continue;
-            }
-            if self.failed_recently(address, now) {
-                continue;
-            }
-            match fetch(address) {
-                Ok(info) => {
-                    self.failed.remove(address);
-                    let value = info
-                        .label(super::ALIAS_LABEL)
-                        .filter(|v| !v.is_empty())
-                        .map(str::to_owned);
-                    self.aliases
-                        .insert(address.to_owned(), Alias { value, at: now });
-                }
-                Err(_) => {
-                    self.failed.insert(address.to_owned(), now);
-                }
-            };
-        }
-    }
-
-    /// 一次 `hc get` 同时补员工名与显示名（PLAN §4.8）：左栏轮询里每个地址最多起一个子进程。
-    /// `staff` 是这次要问员工名的地址（没有终端名的那些），`addresses` 是全部要问显示名的地址；
-    /// 员工名只缓存查到 `crew.staff` 的（理由见模块注释），显示名按 [`ALIAS_TTL`] 过期。
-    /// 有终端名的地址不为员工名反复问 hc：它的员工名用不上，只有显示名要按 TTL 刷新。
-    pub fn observe<'a>(
-        &mut self,
-        staff: impl IntoIterator<Item = &'a str>,
-        addresses: impl IntoIterator<Item = &'a str>,
-        mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
-    ) {
-        let now = Instant::now();
-        let staff: Vec<&str> = staff.into_iter().collect();
-        for address in addresses {
-            let want_staff = staff.contains(&address) && !self.map.contains_key(address);
-            let want_alias = self.alias_expired(address, now);
-            if (!want_staff && !want_alias) || self.failed_recently(address, now) {
-                continue;
-            }
-            match fetch(address) {
-                Ok(info) => {
-                    self.failed.remove(address);
-                    self.cache(&info, now);
-                }
-                Err(_) => {
-                    self.failed.insert(address.to_owned(), now);
-                }
-            }
-        }
-    }
-
-    fn alias_expired(&self, address: &str, now: Instant) -> bool {
-        self.aliases
-            .get(address)
-            .is_none_or(|alias| now.duration_since(alias.at) >= ALIAS_TTL)
-    }
-
     fn failed_recently(&self, address: &str, now: Instant) -> bool {
         self.failed
             .get(address)
             .is_some_and(|at| now.duration_since(*at) < FAILED_TTL)
-    }
-
-    /// 刚写过这个地址的显示名：缓存当场更新，下一次左栏轮询不必等 [`ALIAS_TTL`]。
-    pub fn set_alias(&mut self, address: &str, alias: Option<&str>) {
-        self.aliases.insert(
-            address.to_owned(),
-            Alias {
-                value: alias.filter(|v| !v.is_empty()).map(str::to_owned),
-                at: Instant::now(),
-            },
-        );
     }
 
     /// 给还没缓存的地址调 `fetch`（serve 传 [`super::get_terminal`]），只缓存查到员工名的。
@@ -207,11 +108,11 @@ impl LabelCache {
             if self.map.contains_key(address) || self.failed_recently(address, now) {
                 continue;
             }
-            // 一次 `hc get` 同时补员工名与显示名：认领终端每次都要重新问，别的地址照常走缓存。
+            // 认领终端每次都要重新问，别的地址照常走缓存。
             match fetch(address) {
                 Ok(info) => {
                     self.failed.remove(address);
-                    self.cache(&info, now);
+                    self.cache_staff(&info);
                 }
                 Err(_) => {
                     self.failed.insert(address.to_owned(), now);
@@ -220,20 +121,8 @@ impl LabelCache {
         }
     }
 
-    /// 把一次 `hc get` 的结果放进两份缓存：员工名只缓存查到 `crew.staff` 的（理由见模块注释），
-    /// 显示名每次都更新（没有 label 也是「没有名字」这个结论，同样要缓存）。
-    fn cache(&mut self, info: &TerminalInfo, now: Instant) {
-        let alias = info
-            .label(super::ALIAS_LABEL)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-        self.aliases.insert(
-            info.address.clone(),
-            Alias {
-                value: alias,
-                at: now,
-            },
-        );
+    /// 员工名只缓存查到 `crew.staff` 的（理由见模块注释）：没查到的下次请求再问。
+    fn cache_staff(&mut self, info: &TerminalInfo) {
         if info.label(STAFF).is_some_and(|s| !s.is_empty()) {
             self.map.insert(info.address.clone(), info.clone());
         }
@@ -242,7 +131,6 @@ impl LabelCache {
     /// 删掉已经不在这批地址里的终端（从 `hc ls` 消失了）。
     pub fn retain(&mut self, live: impl Fn(&str) -> bool) {
         self.map.retain(|address, _| live(address));
-        self.aliases.retain(|address, _| live(address));
         self.failed.retain(|address, _| live(address));
     }
 }
@@ -375,76 +263,6 @@ mod tests {
         assert_eq!(cache.staff("t4"), Some("fe-dev"));
     }
 
-    /// 一次 `hc get` 同时补员工名与显示名：同一个地址不用问两遍（轮询里 N 个子进程的修正之一）。
-    #[test]
-    fn observe_fills_the_staff_and_display_name_with_one_hc_get() {
-        let mut cache = LabelCache::new();
-        let mut asked = Vec::new();
-        cache.observe(["t1", "t2"], ["t1", "t2"], |address| {
-            asked.push(address.to_owned());
-            let mut value =
-                json!({ "address": address, "labels": { "crew": "1", "crew.staff": "fe-dev" } });
-            if address == "t2" {
-                value["labels"]["crew.alias"] = json!("构建日志");
-            }
-            Ok(serde_json::from_value(value).unwrap())
-        });
-        assert_eq!(asked, ["t1", "t2"]);
-        assert_eq!(cache.staff("t1"), Some("fe-dev"));
-        assert_eq!(cache.alias("t2"), Some("构建日志"));
-        cache.observe(["t1", "t2"], ["t1", "t2"], |address| {
-            asked.push(address.to_owned());
-            Ok(alias_info(address, None))
-        });
-        assert_eq!(asked, ["t1", "t2"], "两份缓存都有效时不再问");
-    }
-
-    /// `hc get` 失败的地址短负缓存（[`FAILED_TTL`]）内不重问：左栏每 10 秒轮询一次，
-    /// 问不到的地址不能每轮都起一个要等到期限的子进程（复审 2026-12-03 P2）。
-    #[test]
-    fn observe_does_not_ask_a_failing_address_every_round() {
-        let mut cache = LabelCache::new();
-        let mut asked = 0;
-        for _ in 0..3 {
-            cache.observe(["t1"], ["t1"], |_| {
-                asked += 1;
-                Err(crate::error::Error::external("down", "retry"))
-            });
-        }
-        assert_eq!(asked, 1, "失败后 10 秒内只问一次");
-        cache
-            .failed
-            .insert("t1".to_owned(), Instant::now() - FAILED_TTL);
-        cache.observe(["t1"], ["t1"], |address| {
-            asked += 1;
-            Ok(info(address, Some("fe-dev")))
-        });
-        assert_eq!(asked, 2, "负缓存过期后重新问");
-        assert_eq!(cache.staff("t1"), Some("fe-dev"));
-    }
-
-    /// 有终端名的地址不为员工名反复问 hc（员工名用不上），但显示名按 [`ALIAS_TTL`] 过期后要刷新。
-    #[test]
-    fn a_named_address_is_asked_again_only_for_its_display_name() {
-        let mut cache = LabelCache::new();
-        let mut asked = Vec::new();
-        cache.observe(["t1"], ["t1"], |address| {
-            asked.push(address.to_owned());
-            Ok(info(address, Some("fe-dev")))
-        });
-        cache.observe(["t2"], ["t1", "t2"], |address| {
-            asked.push(address.to_owned());
-            Ok(info(address, Some("fe-dev")))
-        });
-        assert_eq!(asked, ["t1", "t2"], "已缓存员工名的 t1 不再问");
-        cache.aliases.get_mut("t1").unwrap().at = Instant::now() - ALIAS_TTL;
-        cache.observe(["t2"], ["t1", "t2"], |address| {
-            asked.push(address.to_owned());
-            Ok(info(address, Some("fe-dev")))
-        });
-        assert_eq!(asked, ["t1", "t2", "t1"], "显示名过期后只重问它");
-    }
-
     #[test]
     fn retain_drops_addresses_that_left_the_list() {
         let mut cache = LabelCache::new();
@@ -452,62 +270,6 @@ mod tests {
         cache.retain(|address| address == "t5");
         assert_eq!(cache.len(), 1);
         assert!(cache.staff("t6").is_none());
-    }
-
-    fn alias_info(address: &str, alias: Option<&str>) -> TerminalInfo {
-        let labels = alias.map(|a| json!({ "crew": "1", "crew.alias": a }));
-        serde_json::from_value(json!({ "address": address, "labels": labels })).unwrap()
-    }
-
-    #[test]
-    fn aliases_are_asked_once_until_they_expire() {
-        let mut cache = LabelCache::new();
-        let mut asked = 0;
-        for _ in 0..2 {
-            cache.aliases(["t1"], |address| {
-                asked += 1;
-                Ok(alias_info(address, Some("构建日志")))
-            });
-        }
-        assert_eq!(asked, 1, "过期前不再问 hc get");
-        assert_eq!(cache.alias("t1"), Some("构建日志"));
-        // `crew alias` 在别的进程里改 label：过期后必须重新问，否则左栏永远显示旧名字。
-        cache.aliases.insert(
-            "t1".to_owned(),
-            Alias {
-                value: Some("构建日志".to_owned()),
-                at: Instant::now() - ALIAS_TTL,
-            },
-        );
-        cache.aliases(["t1"], |address| {
-            asked += 1;
-            Ok(alias_info(address, Some("新的名字")))
-        });
-        assert_eq!(asked, 2);
-        assert_eq!(cache.alias("t1"), Some("新的名字"));
-    }
-
-    #[test]
-    fn set_alias_shows_at_once_and_an_empty_label_clears_it() {
-        let mut cache = LabelCache::new();
-        cache.set_alias("t1", Some("构建日志"));
-        let mut asked = 0;
-        cache.aliases(["t1"], |address| {
-            asked += 1;
-            Ok(alias_info(address, None))
-        });
-        assert_eq!(asked, 0, "网页刚写完，不必等过期");
-        assert_eq!(cache.alias("t1"), Some("构建日志"));
-        cache.set_alias("t1", None);
-        assert_eq!(cache.alias("t1"), None, "清空就是恢复默认");
-    }
-
-    #[test]
-    fn retain_drops_display_names_of_gone_terminals() {
-        let mut cache = LabelCache::new();
-        cache.set_alias("t1", Some("构建日志"));
-        cache.retain(|address| address != "t1");
-        assert_eq!(cache.alias("t1"), None);
     }
 
     fn shell_terminal(address: &str, argv: Vec<String>) -> TerminalInfo {

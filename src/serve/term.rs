@@ -18,7 +18,7 @@
 use super::body::{AliasBody, Req, parse_body};
 use super::guard::RequestMeta;
 use super::reply::{Reply, rejected};
-use super::{App, Cached, Server, query_param, split_url};
+use super::{App, Server, query_param, split_url};
 use crate::hc;
 use std::io::Write;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -112,7 +112,7 @@ impl App {
 
     /// `POST /api/terminals/<addr>/alias`：只写 `crew.alias` label，实例名与地址不变（PLAN §4.8）。
     /// 放行规则、长度上限与凭据扫描都由库判断（[`crate::hc::instances::alias_from_page`]）。
-    /// 写完把缓存当场更新：下一次左栏轮询就显示新名字，不用等缓存过期。
+    /// 不碰任何缓存：下一次轮询的 `instances::with_relations` 会现问 label，新名字随之出现。
     pub(super) fn terminal_alias(
         &self,
         address: &str,
@@ -120,9 +120,6 @@ impl App {
     ) -> crate::error::Result<Reply> {
         let body: AliasBody = parse_body(req.body)?;
         let alias = hc::instances::alias_from_page(address, body.alias.as_deref())?;
-        Cached::edit(&self.labels, |labels| {
-            labels.set_alias(address, alias.as_deref())
-        });
         Reply::json(&crate::view::alias_json(address, alias.as_deref()))
     }
 }

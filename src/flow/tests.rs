@@ -43,6 +43,11 @@ fn without_time(mut graph: Value) -> Value {
     graph
 }
 
+fn aliased(address: &str, alias: Option<&str>) -> TerminalInfo {
+    let labels = alias.map(|a| json!({ "crew": "1", "crew.alias": a }));
+    serde_json::from_value(json!({ "address": address, "labels": labels })).unwrap()
+}
+
 fn crew_term(address: &str, name: &str, parent: Option<&str>, status: &str) -> Value {
     json!({ "address": address, "name": name, "parent": parent, "agent": "pi",
                 "state": "live", "status": status, "where": "crew-rs / Leader" })
@@ -326,13 +331,20 @@ fn graph_root_shows_the_staff_while_a_shell_is_claimed() {
 #[test]
 fn graph_node_carries_the_display_name() {
     // `crew alias` 写的 `crew.alias`：节点带上 `alias`，界面优先显示它；没有时是 null。
+    // 值来自 `instances::with_relations` 每轮现问的 `hc get`（写在终端对象上），协作图不另缓存。
     let crew = json!({ "terminals": [
         crew_term("t1", "fe-x", None, "idle"),
         crew_term("t2", "be-x", Some("t1"), "idle"),
     ] });
-    let inst = instances::with_tree(crew, None);
+    let mut inst = instances::with_tree(crew, None);
+    instances::with_relations(
+        &mut inst,
+        None,
+        &[],
+        |_| false,
+        |address| Ok(aliased(address, (address == "t2").then_some("构建日志"))),
+    );
     let mut cache = LabelCache::new();
-    cache.set_alias("t2", Some("构建日志"));
     let g = graph(&inst, None, &mut cache, &[]);
     let node = |address: &str| {
         g["nodes"]
