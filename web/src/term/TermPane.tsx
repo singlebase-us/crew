@@ -12,7 +12,7 @@
 // `panes/term.tsx` 的 `dispose`）。这里卸载只 `unmount`——面板移动、标签页停放也会卸载再挂载。
 
 import type { ITerminalOptions } from "@xterm/xterm";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
 import { FailureText } from "../widgets/Failure";
@@ -78,8 +78,8 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
   }, [optionsKey, linkTitle]);
 
   // 挂上这个地址的会话。换终端时新会话接手这个格子的 xterm（见 TermSessions 的文件头），不闪；旧会话
-  // 由工作区在它离开模型后结束。
-  useEffect(() => {
+  // 由工作区在它离开模型后结束。和下面的停放 / 恢复一样放在 layout effect：要排在它前面。
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (host === null) return;
     const handle = termSessions.open(address, { slot });
@@ -93,8 +93,9 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot }: Te
     };
   }, [address, slot]);
 
-  // 标签页停放与恢复。
-  useEffect(() => {
+  // 标签页停放与恢复。恢复要在这一帧画出来之前做（layout effect）：停放时交还了 WebGL，xterm 退回的 DOM 渲染
+  // 在隐藏期间画不出东西；放到普通 effect 里，切回来的第一帧就是一块空白（逐帧截图实测），之后才换回 WebGL。
+  useLayoutEffect(() => {
     handleRef.current?.setVisible(visible);
   }, [visible, address, slot]);
 

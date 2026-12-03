@@ -14,10 +14,12 @@ export interface ProfileTabProps {
   onChanged: () => void;
   /** 这个标签现在是否可见（编辑面板常驻，句柄只在可见时挂上）。 */
   active: boolean;
+  /** 文档第一次可以显示了（见 `DocPane` 的 `onReady`）。 */
+  onReady?: (() => void) | undefined;
 }
 
-export function ProfileTab({ name, limit, onChanged, active }: ProfileTabProps) {
+export function ProfileTab({ name, limit, onChanged, active, onReady }: ProfileTabProps) {
   return (
-    <DocPane kind="profile" staff={name} limit={limit} onChanged={onChanged} active={active} />
+    <DocPane kind="profile" staff={name} limit={limit} onChanged={onChanged} active={active} onReady={onReady} />
   );
 }

@@ -196,7 +196,7 @@ main { overflow: auto; overscroll-behavior: contain; display: flex; flex-directi
    分屏标签页占满 main，每个面板按模型算出的矩形绝对定位（平铺：拆分不会让已有的面板换父节点、重新挂载）；
    分隔条外面的 .pane-split-box 盖住整个拆分节点、不接指针，分隔条按 --ratio 定位在交界上（它按父元素的
    尺寸换算比例）。不是当前标签页的整页隐藏，终端据此停放。 */
-.workspace, .sheet.page, .sheet.page > .pane { display: contents; }
+.workspace, .sheet.page, .sheet.page > .pane, .page-buffer { display: contents; }
 .sheet[hidden] { display: none; }
 .sheet.split { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .split-pane { position: absolute; overflow: hidden; }
