@@ -23,7 +23,7 @@ import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
-import { shellName, shellRows } from "./shells";
+import { onDutyAddresses, shellName, shellRows } from "./shells";
 import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 import type { Ending } from "./useOptimisticEnds";
 import { arrange, itemKey, groupKey } from "./rowOrder";
@@ -156,7 +156,7 @@ export function InstancesPane({
 
   // 正在结束的行 / 子树先不画（用户 2026-11-30）：同一帧消失，kill 在后台跑。
   const list = visibleTerminals(instances?.terminals ?? [], ending.pending);
-  const staffRows: ReadonlySet<string> = new Set(list.map((terminal) => terminal.address));
+  const staffRows = onDutyAddresses(list);
   // 网页新开的 shell 单独一组（PLAN §4.26「左栏」）：读不到时是 `null`，画「读不到」而不是「没有」。
   // 同一终端在岗区已经列着（前台 `crew run`）时不再画一遍（`shellRows`）。
   const shells = shellRows(instances?.shells ?? null, ending.pending, staffRows);

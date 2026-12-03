@@ -29,7 +29,9 @@ import {
   openFailure,
   shellAddresses,
   shellName,
+  onDutyAddresses,
   shellsEndedWith,
+  shellsEndingOnClose,
   splitFrom,
   startDir,
   withOpenedShells,
@@ -249,6 +251,11 @@ export function App() {
   const shells = useMemo(
     () => withOpenedShells(shellAddresses(instances), openedShells.map((entry) => entry.address)),
     [instances, openedShells],
+  );
+  // 关闭时会结束的 shell：此刻在前台跑着员工的网页 shell 不算（用户 2026-12-03），它按员工实例只断开查看。
+  const endsOnClose = useMemo(
+    () => shellsEndingOnClose(shells, onDutyAddresses(instances?.terminals ?? [])),
+    [shells, instances],
   );
   // 工作区聚焦的格子 → 左栏唯一那一行（用户 2026-12-02：圈要跟着 tab / 分屏的焦点走，且只圈一行）。
   // 同一地址既是实例又是组头 / shell 时 `focusRow` 取实例行。
@@ -473,9 +480,9 @@ export function App() {
 
   // 异步回调（会话结束的通知、等完未保存检查的关标签页）要读「此刻」的数据，不是创建回调那一次渲染的。
   // 提交之后再写，不在渲染期间写 ref（评审 P3）。
-  const latest = useRef({ label: terminalLabel, ws, shells, pending: optimisticEnds.ending.pending, t });
+  const latest = useRef({ label: terminalLabel, ws, endsOnClose, pending: optimisticEnds.ending.pending, t });
   useLayoutEffect(() => {
-    latest.current = { label: terminalLabel, ws, shells, pending: optimisticEnds.ending.pending, t };
+    latest.current = { label: terminalLabel, ws, endsOnClose, pending: optimisticEnds.ending.pending, t };
   });
 
   /**
@@ -493,7 +500,7 @@ export function App() {
     const content = leaf?.content;
     focusAfterClose.current = true;
     workspace.close(leafId);
-    if (content === undefined || content.kind !== "term" || !shells.has(content.address)) return;
+    if (content === undefined || content.kind !== "term" || !endsOnClose.has(content.address)) return;
     void endTerminal(content.address, [content.address]);
   };
 
@@ -518,11 +525,11 @@ export function App() {
           }
         }
         if (!ok) continue;
-        // 检查可能等了很久：按此刻的标签页、`shells` 与「正在结束」集合算要结束哪些（评审 P2）。
+        // 检查可能等了很久：按此刻的标签页、`endsOnClose` 与「正在结束」集合算要结束哪些（评审 P2）。
         const now = latest.current;
         const still = now.ws.sheets.find((entry) => entry.id === sheetId);
         if (still === undefined) continue;
-        const ending = shellsEndedWith(still, now.shells, now.pending);
+        const ending = shellsEndedWith(still, now.endsOnClose, now.pending);
         focusAfterClose.current = true;
         workspace.closeSheet(sheetId);
         for (const address of ending) void endTerminal(address, [address]);
@@ -681,8 +688,9 @@ export function App() {
       ),
       status: icon === null ? null : { glyph: icon.glyph, cls: icon.cls, label: t(icon.label) },
       // 网页新开的 shell：名字前加「shell」标签，关闭按钮是电源图标（关闭 = 结束这个 shell）。
-      shell: shells.has(address),
-      closes: shells.has(address) ? "end" : "detach",
+      // 里面前台跑着员工时按员工实例画：× 与「终端继续运行」（`endsOnClose`，用户 2026-12-03）。
+      shell: endsOnClose.has(address),
+      closes: endsOnClose.has(address) ? "end" : "detach",
     };
   };
 

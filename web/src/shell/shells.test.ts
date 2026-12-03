@@ -10,7 +10,9 @@ import {
   shellAddresses,
   shellName,
   shellRows,
+  onDutyAddresses,
   shellsEndedWith,
+  shellsEndingOnClose,
   splitFrom,
   startDir,
   withOpenedShells,
@@ -168,4 +170,40 @@ test("a shell opened from the page counts as a shell before /api/instances catch
   // 服务端列进来了就回到原集合，免得每次轮询都造新对象。
   assert.equal(withOpenedShells(listed, ["t30s"]), listed);
   assert.equal(withOpenedShells(listed, []), listed);
+});
+
+test("a web shell running a staff member in the foreground only detaches on close", () => {
+  // 用户 2026-12-03：网页 shell 里 `crew run` 了一个员工，关它的标签页不该把员工和 shell 一起结束。
+  const at = (id: string, address: string): Leaf<Content> => ({ type: "leaf", id, content: { kind: "term", address, name: null } });
+  const sheet: Sheet = {
+    id: "s1",
+    focus: "p1",
+    title: null,
+    pinned: false,
+    preview: false,
+    root: { type: "split", dir: "r", ratio: 0.5, a: at("p1", "t9"), b: at("p2", "t8") },
+  };
+  const shells = new Set(["t9", "t8"]);
+  // t9 里正在跑员工：它在在岗列表里（带员工 label），关闭只断开；t8 是普通 shell，照旧结束。
+  const running = shellsEndingOnClose(shells, onDutyAddresses([{ address: "t9" }, { address: "t1" }]));
+  assert.deepEqual([...running], ["t8"]);
+  assert.deepEqual(shellsEndedWith(sheet, running), ["t8"], "batch close ends only the plain shell");
+  // 员工退出、label 摘掉之后 t9 回到 shell 身份：再关就结束它。
+  const after = shellsEndingOnClose(shells, onDutyAddresses([{ address: "t1" }]));
+  assert.deepEqual(shellsEndedWith(sheet, after), ["t9", "t8"]);
+  // 没有谁在跑员工时原样返回同一个集合（不在每次轮询时换新对象）。
+  assert.equal(shellsEndingOnClose(shells, onDutyAddresses([])), shells);
+  assert.equal(shellsEndingOnClose(shells, onDutyAddresses([{ address: "t1" }])), shells);
+});
+
+test("the sidebar and the close rule use the same on-duty set", () => {
+  // 左栏 Shell 组藏掉的那一行（在岗区已经列着），正是关闭时不结束的那一个。
+  const onDuty = onDutyAddresses([{ address: "t9" }]);
+  const listed: HcTerminal[] = [
+    { address: "t9", name: "shell-1", state: "live" } as HcTerminal,
+    { address: "t8", name: "shell-2", state: "live" } as HcTerminal,
+  ];
+  const rows = shellRows(listed, NO_ENDS, onDuty)?.map((terminal) => terminal.address);
+  assert.deepEqual(rows, ["t8"]);
+  assert.deepEqual([...shellsEndingOnClose(new Set(["t9", "t8"]), onDuty)], rows);
 });
