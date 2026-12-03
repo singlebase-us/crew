@@ -258,6 +258,80 @@ test("opening beside a pane jumps when the content is already open", () => {
   assert.equal(split.sheets[1]?.root.type, "split");
 });
 
+const openBeside = (ws: Workspace, content: Content, where: "right" | "down") => open(ws, { content, where, move: true });
+
+// 控件 `root` 必须是分屏节点，否则测试直接报错（不是用 assert 把后面的断言变得无法检查）。
+const splitOf = (ws: Workspace) => {
+  const root = ws.sheets[0]?.root;
+  if (root === undefined || root.type !== "split") throw new Error("expected a split root");
+  return root;
+};
+
+test("opening an open terminal to the right moves it beside the focused pane", () => {
+  // 用户 2026-12-03：焦点在 A，右键 B「向右分屏打开」要在 A 的标签页里、A 的右侧拆出 B，而不是把焦点跳过去。
+  let ws = openTab(EMPTY_WORKSPACE, term("a"));
+  const aSheet = ws.active;
+  const aLeaf = focused(ws)?.leaf.id;
+  ws = openTab(ws, term("b"));
+  assert.equal(ws.sheets.length, 2);
+  // 用户切回 A 的标签页（焦点在 A），这时才右键 B。
+  ws = activate(ws, aSheet ?? "");
+  const moved = openBeside(ws, term("b", "bob-crew"), "right");
+  // 搬空的那一页关掉，A 的标签页还是当前页。
+  assert.equal(moved.sheets.length, 1);
+  assert.equal(moved.active, aSheet);
+  assert.deepEqual(moved.recent, [aSheet]);
+  // 焦点落在右侧新分屏里的 B（名字按新版本补上）。
+  assert.deepEqual(focused(moved)?.leaf.content, term("b", "bob-crew"));
+  const root = splitOf(moved);
+  assert.deepEqual(root.a, { type: "leaf", id: aLeaf, content: term("a") });
+  assert.deepEqual(root.b, { type: "leaf", id: focused(moved)?.leaf.id, content: term("b", "bob-crew") });
+});
+
+test("moving a pane out of a split sheet keeps that sheet's other panes", () => {
+  // B 自己那页还有别的格子：搬走 B、留下原来那页（焦点换到剩下的那格），不关页。
+  let ws = openTab(EMPTY_WORKSPACE, term("a"));
+  const aSheet = ws.active;
+  ws = openTab(ws, term("b"));
+  const bSheet = ws.active;
+  ws = openAt(ws, term("c"), "right");
+  ws = focusPane(ws, locate(ws, "term:a")?.leaf.id ?? "");
+  const moved = openBeside(ws, term("b"), "right");
+  assert.equal(moved.sheets.length, 2);
+  assert.equal(moved.active, aSheet);
+  assert.deepEqual(focused(moved)?.leaf.content, term("b"));
+  assert.deepEqual(moved.sheets.find((sheet) => sheet.id === bSheet)?.root, { type: "leaf", id: locate(moved, "term:c")?.leaf.id, content: term("c") });
+});
+
+test("moving a pane within one sheet rearranges it and keeps every pane", () => {
+  // t1 | t2，再在右边加 t3：根是 ((t1|t2) | t3)。焦点回 t1，把 t2 搬到 t1 下面：((t1 / t2) | t3)。
+  let ws = openAt(openTab(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
+  ws = openAt(ws, term("t3"), "right");
+  ws = focusPane(ws, locate(ws, "term:t1")?.leaf.id ?? "");
+  const moved = openBeside(ws, term("t2"), "down");
+  assert.equal(moved.sheets.length, 1);
+  assert.deepEqual(focused(moved)?.leaf.content, term("t2"));
+  const root = splitOf(moved);
+  if (root.a.type !== "split") throw new Error("expected t1 / t2 on the left");
+  assert.deepEqual(root.a.a, { type: "leaf", id: locate(moved, "term:t1")?.leaf.id, content: term("t1") });
+  assert.deepEqual(root.a.b, { type: "leaf", id: locate(moved, "term:t2")?.leaf.id, content: term("t2") });
+  assert.deepEqual(root.b, { type: "leaf", id: locate(moved, "term:t3")?.leaf.id, content: term("t3") });
+});
+
+test("a full sheet refuses the moved pane, so opening beside it still jumps", () => {
+  let ws = openTab(EMPTY_WORKSPACE, term("t0"));
+  for (let i = 1; i < MAX_PANES; i++) ws = openAt(ws, term(`t${i}`), i % 2 === 0 ? "right" : "down");
+  const full = ws.active;
+  ws = openTab(ws, term("t9"));
+  const atFull = focusPane(ws, locate(ws, "term:t0")?.leaf.id ?? "");
+  assert.equal(atFull.active, full);
+  const jumped = openBeside(atFull, term("t9"), "right");
+  // 满 8 格不接：焦点回到 t9 自己那页，满的那页一格不动。
+  assert.equal(jumped.sheets.length, 2);
+  assert.deepEqual(focused(jumped)?.leaf.content, term("t9"));
+  assert.deepEqual(jumped.sheets.find((sheet) => sheet.id === full)?.root, atFull.sheets.find((sheet) => sheet.id === full)?.root);
+});
+
 test("clicking a pane focuses it and makes its sheet current", () => {
   const ws = openAt(openTab(EMPTY_WORKSPACE, term("t1")), term("t2"), "right");
   const first = locate(ws, "term:t1")?.leaf.id ?? "";

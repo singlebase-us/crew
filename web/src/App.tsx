@@ -327,8 +327,8 @@ export function App() {
    * 一处（`closeTab`）：员工页每个员工一个、常驻，切来切去都不丢未保存的修改。
    * `at`（叶子 id）只在拖拽时给：拆那一格、用它所在的标签页（WK5）。
    */
-  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string, preview = true) => {
-    workspace.open(at === undefined ? { content, where, preview } : { content, where, at, preview });
+  const openContent = (content: Content, where: OpenIntent["where"] = "tab", at?: string, preview = true, move = false) => {
+    workspace.open(at === undefined ? { content, where, preview, move } : { content, where, at, preview, move });
   };
 
   // 名字分层（DESIGN 第 24 条）：左栏在岗树和终端页以 title 为主名，地址只进悬浮提示。
@@ -413,14 +413,17 @@ export function App() {
   };
 
   // 点实例行 = 切到这个终端：已开着就切到它的标签页并聚焦那一格，否则新开一个标签页（O1）。
-  const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true) => {
+  const openTerminal = (address: string, where: OpenIntent["where"] = "tab", preview = true, move = false) => {
     if (address === "") return;
     // 点了终端行：`j` / `k` 的高亮让给「跟随焦点的那一行」。
     setCursor(null);
     // 网页 shell 一律常驻（规则④）：从「Shell」组点开也不进预览位，否则下一次单击会把它顶掉。
     const shell = shells.has(address);
-    openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell);
+    openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell, move);
   };
+
+  // 右键「向右 / 向下分屏打开」：这个终端已经开着时搬到那一侧，而不是像单击那样跳过去（`OpenIntent.move`）。
+  const splitTerminal = (address: string, where: "right" | "down") => openTerminal(address, where, true, true);
 
   const openFlow = () => {
     if (current?.kind === "flow") return;
@@ -972,7 +975,7 @@ export function App() {
                 // 补一次焦点。键盘（Enter）不搬——焦点留在行上，Tab 还能走（复审 2-2）。
                 if (inputIntentNow().pointer) requestAnimationFrame(focusContent);
               }}
-              onSplit={(address, where) => openTerminal(address, where)}
+              onSplit={splitTerminal}
               onOpenTab={(address) => openTerminal(address, "tab", false)}
               openKeys={openKeys}
               onOpenProfile={(name) => {
