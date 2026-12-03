@@ -28,6 +28,7 @@
 
 import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IDisposable, type ITerminalOptions, Terminal } from "@xterm/xterm";
 import { HttpError, NetworkError } from "../../api/client";
@@ -35,7 +36,7 @@ import { api } from "../../api/endpoints";
 import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
 import { gestureSpan, InputWindow } from "../userInput";
-import { openableUrl, opensLink } from "../links";
+import { linkToOpen } from "../links";
 import { patchStyleNonce } from "../noncePatch";
 import { type Display, displayOf, displayParams, refitFrames } from "../display";
 import { cwdFromOsc } from "../osc";
@@ -116,6 +117,15 @@ const timers: BatchTimers = {
   },
 };
 
+/**
+ * 单击了终端里的一个链接（OSC 8 或认出来的纯文本地址）：Ctrl / Cmd+单击、而且是 http / https 才打开。
+ * 打开用新窗口请求：桌面外壳拦下它交给系统默认浏览器（`desktop/src/page.rs` 的 `new_window`）。
+ */
+function activateLink(event: MouseEvent, text: string, mac: boolean): void {
+  const url = linkToOpen(event, text, mac);
+  if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function isMac(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform);
 }
@@ -179,16 +189,9 @@ class Engine {
       // OSC 8 链接：不设时 xterm 先弹 confirm 再开；这里按 VS Code 的习惯 Ctrl/Cmd+单击直接开，
       // 只开 http / https（见 links.ts）。下划线和手形指针是 xterm 自带的悬停样式。
       linkHandler: {
-        activate: (event, text) => {
-          if (!opensLink(event, mac)) return;
-          const url = openableUrl(text);
-          if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
-        },
-        hover: () => {
-          const owner = this.owner;
-          owner?.host?.setAttribute("title", owner.service.look.linkTitle);
-        },
-        leave: () => this.owner?.host?.removeAttribute("title"),
+        activate: (event, text) => activateLink(event, text, mac),
+        hover: () => this.showLinkTitle(),
+        leave: () => this.hideLinkTitle(),
       },
       ...look.options,
     });
@@ -197,6 +200,14 @@ class Engine {
     // 按 Unicode 15 的字素簇算宽度（插件加载时自己切到 `15-graphemes`）：中文、emoji 占的格数
     // 和终端里的程序算的一致。
     terminal.loadAddon(new UnicodeGraphemesAddon());
+    // 普通文本里的 http(s) 地址（程序没用 OSC 8 包起来的，绝大多数是这种）：官方插件认出来、悬停加下划线，
+    // 打开规则和 OSC 8 链接同一套（用户 2026-12-03：「终端里面的 URL 链接无法点击」）。
+    terminal.loadAddon(
+      new WebLinksAddon((event, uri) => activateLink(event, uri, mac), {
+        hover: () => this.showLinkTitle(),
+        leave: () => this.hideLinkTitle(),
+      }),
+    );
     terminal.open(host);
 
     // 「有键盘输入」（预览标签据此转常驻，PLAN §4.26「预览标签」）：`onData` 里也有 xterm 替终端程序回
@@ -290,6 +301,16 @@ class Engine {
       return false;
     });
     this.loadGl();
+  }
+
+  /** 悬停在链接上：`.term-host[title]` 提示按住哪个键单击打开。 */
+  private showLinkTitle(): void {
+    const owner = this.owner;
+    owner?.host?.setAttribute("title", owner.service.look.linkTitle);
+  }
+
+  private hideLinkTitle(): void {
+    this.owner?.host?.removeAttribute("title");
   }
 
   /** WebGL 要等 `open()` 之后（要有挂在文档里的元素）。拿不到上下文、上下文丢了：都留给 DOM 渲染。 */
