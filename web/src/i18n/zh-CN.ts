@@ -247,8 +247,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Search staff": "搜索员工",
   "Close a dialog / leave the search box": "关闭弹层 / 离开搜索框",
   "Focus the search box": "聚焦搜索框",
-  "Move the highlight in the staff list": "在员工列表里上下移动高亮",
-  "Open the highlighted staff member": "打开高亮的员工",
   "Save the profile being edited": "保存正在编辑的档案",
   "Show this help": "显示这个帮助",
   "No staff yet. Create a Commander?": "还没有员工，要新建一个 Commander 吗？",

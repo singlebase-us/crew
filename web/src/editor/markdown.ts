@@ -109,7 +109,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
     { key: "Enter", run: insertNewlineContinueMarkup },
     { key: "Backspace", run: deleteMarkupBackward },
     { key: "Tab", run: indentMore, shift: indentLess },
-    // Esc 让出焦点，回到 j / k 选员工。
+    // Esc 让出焦点，回到左栏（Tab 走行、Alt+↑/↓ 调序）。
     {
       key: "Escape",
       run: (view) => {

@@ -24,8 +24,6 @@ export interface StaffListProps {
   visible: StaffSummary[];
   /** 当前标签页是员工页时，那个员工（`.sel`）。 */
   selected: string | null;
-  /** `j` / `k` 移动的高亮（`.cursor`，交互模型 v2 O3：只移高亮，Enter 才打开）；在时压过 `selected`。 */
-  cursor: string | null;
   /** 每个员工自己的 lint 问题（用于行尾的 ▲）。 */
   lint: LintFinding[];
   onSelect: (name: string) => void;
@@ -51,7 +49,6 @@ export function StaffList({
   staff,
   visible,
   selected,
-  cursor,
   lint,
   onSelect,
   onEdit,
@@ -73,8 +70,6 @@ export function StaffList({
   // 顺序按整列表算（cookie 里是所有名字），显示时只留下搜索命中的那些。
   const ordered = arrange(order, allNames).filter((name) => shown.has(name));
   const drag = useRowDrag((_group, _present, moving, target, after) => onMove(moving, target, after));
-  // 全局只亮一行（用户 2026-12-02）：`j` / `k` 的高亮在时它就是唯一那一行，否则是员工页对应的行。
-  const highlight = cursor ?? selected;
 
   const onRowKeyDown = (event: KeyboardEvent<HTMLElement>, name: string) => {
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -89,7 +84,8 @@ export function StaffList({
       });
       return;
     }
-    // 行本身可聚焦，回车 / 空格等于点一下（列表原来只能用 j / k 或鼠标）。
+    // 行本身可聚焦，回车 / 空格等于点一下（WCAG 2.1.1：Tab 到行上要能打开它）。这不是
+    // `j` / `k` 的键盘导航（2026-12-03 已删）：只在行拿到焦点时生效，与在岗实例行一致。
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onSelect(name);
@@ -105,8 +101,7 @@ export function StaffList({
         key={entry.name}
         className={
           "row staff" +
-          (entry.name === highlight ? " sel" : "") +
-          (entry.name === cursor ? " cursor" : "") +
+          (entry.name === selected ? " sel" : "") +
           (drag.dragging === entry.name ? " dragging" : "") +
           (drag.drop === null || drag.drop.key !== entry.name
             ? ""

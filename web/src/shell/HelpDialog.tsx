@@ -19,8 +19,6 @@ const SHORTCUTS: [string, Msg][] = [
   ["Alt+← →", "Move a tab left or right"],
   ["Shift+F10", "Menu for a tab or a pane"],
   ["/", "Focus the search box"],
-  ["j k", "Move the highlight in the staff list"],
-  ["Enter", "Open the highlighted staff member"],
   ["?", "Show this help"],
   ["Ctrl+S", "Save the profile being edited"],
   ["Esc", "Close a dialog / leave the search box"],

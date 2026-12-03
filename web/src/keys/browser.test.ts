@@ -11,7 +11,7 @@ function key(over: Partial<KeyLike>): KeyLike {
 }
 
 function ctx(over: Partial<KeyContext>): KeyContext {
-  return { mac: false, dialogOpen: false, target: "other", zoomActive: false, inStaffList: false, paneActive: false, ...over };
+  return { mac: false, dialogOpen: false, target: "other", zoomActive: false, paneActive: false, ...over };
 }
 
 function el(selectors: string[]) {

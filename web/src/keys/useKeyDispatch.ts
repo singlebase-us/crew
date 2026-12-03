@@ -70,7 +70,6 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       mac,
       dialogOpen: document.querySelector("dialog[open]") !== null,
       target: targetKind(event.target, latest.current.searchId),
-      inStaffList: event.target instanceof Element && event.target.closest("#staff") !== null,
       zoomActive: latest.current.zoomActive,
       paneActive: latest.current.paneActive,
     });
