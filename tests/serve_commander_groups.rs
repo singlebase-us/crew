@@ -117,15 +117,8 @@ fn call(argv: &[&str]) -> Vec<String> {
 }
 
 fn header(address: &str, staff: Value, status: &str) -> Value {
-    json!({ "address": address, "name": null, "agent": "claude", "status": status, "state": "live",
+    json!({ "address": address, "name": null, "alias": null, "agent": "claude", "status": status, "state": "live",
             "where": "crew-rs / Crew", "present": true, "staff": staff,
-            "doing": null, "reports_to": null, "liaisons": [] })
-}
-
-/// 有终端名的组头：界面用名字，不补 `staff`（PLAN §4.8）。
-fn named_header(address: &str, name: &str, status: &str) -> Value {
-    json!({ "address": address, "name": name, "agent": "claude", "status": status, "state": "live",
-            "where": "crew-rs / Crew", "present": true,
             "doing": null, "reports_to": null, "liaisons": [] })
 }
 
@@ -137,7 +130,13 @@ fn live_foreground_commanders_head_their_own_groups() {
     let mut terminals = crew_ls()["terminals"].as_array().unwrap().clone();
     terminals.retain(|t| !matches!(t["address"].as_str(), Some("t30" | "t40" | "t60")));
     for t in &mut terminals {
+        // 显示名（§4.8）：假 hc 没有 `crew.alias`，所以是 `null`。
+        t["alias"] = json!(null);
         if t["name"].is_null() {
+            t["staff"] = json!("commander");
+        }
+        // 网页 shell 里前台 `crew run`：有名字、认领有效（t50）也带 `staff`（PLAN §4.8）。
+        if t["address"] == "t50" {
             t["staff"] = json!("commander");
         }
         // 汇报关系（PLAN §4.33）：这些终端都没有汇报标签。
@@ -158,8 +157,11 @@ fn live_foreground_commanders_head_their_own_groups() {
                 // 失效认领的终端只是人自己的 shell：下面有实例时当普通组头，不报员工名。
                 { "parent": header("t40", Value::Null, "idle"),
                   "children": [{ "address": "t41", "children": [] }] },
-                // 有终端名的有效认领也自当组头；失效的 t60 不见了（G2）。
-                { "parent": named_header("t50", "work", "working"),
+                // 有终端名的有效认领也自当组头；失效的 t60 不见了（G2）。名字照旧，另带 `staff`：
+                // 网页 shell 里前台 `crew run` 时按员工显示（PLAN §4.8）。
+                { "parent": { "address": "t50", "name": "work", "alias": null, "agent": "claude",
+                              "status": "working", "state": "live", "where": "crew-rs / Crew", "present": true,
+                              "staff": "commander", "doing": null, "reports_to": null, "liaisons": [] },
                   "children": [{ "address": "t51", "children": [] }] },
             ],
             "shells": [],
@@ -169,13 +171,16 @@ fn live_foreground_commanders_head_their_own_groups() {
         call(&["ls", "--json", "--label", "crew=1"]),
         call(&["ls", "--json", "--all"]),
         call(&["ls", "--json", "--label", "crew.interactive=1"]),
+        // 认领核对先问没有名字的终端与认领过的地址。
         call(&["get", "t1mk", "--json"]),
         call(&["get", "t12q", "--json"]),
         call(&["get", "t30", "--json"]),
         call(&["get", "t40", "--json"]),
         call(&["get", "t50", "--json"]),
         call(&["get", "t60", "--json"]),
-        // 汇报关系每次现问（PLAN §4.33）：先各实例，再不在实例里的组头 t40。
+        call(&["ls", "--json", "--label", "crew.shell=1"]),
+        // 显示名、汇报关系与「在干什么」在同一次现问里补齐（PLAN §4.8 / §4.33）：先各实例，
+        // 再不在实例里的组头 t40。
         call(&["get", "t1mk", "--json"]),
         call(&["get", "t2", "--json"]),
         call(&["get", "t12q", "--json"]),
@@ -184,13 +189,12 @@ fn live_foreground_commanders_head_their_own_groups() {
         call(&["get", "t50", "--json"]),
         call(&["get", "t51", "--json"]),
         call(&["get", "t40", "--json"]),
-        call(&["ls", "--json", "--label", "crew.shell=1"]),
     ];
     assert_eq!(hc_calls(&sb), first);
     // 第二次请求：认领是否有效看此刻的前台，认领过的地址重新问；汇报关系照样现问。
     serve.get_json("/api/instances");
     let mut both = first.clone();
-    both.extend(first);
+    both.extend(first.iter().cloned());
     assert_eq!(hc_calls(&sb), both);
 }
 
@@ -286,7 +290,8 @@ fn flow_graph_uses_the_same_groups() {
             s("t3", "staff", Value::Null),
             s("t40", "root", Value::Null),
             s("t41", "staff", Value::Null),
-            s("t50", "root", Value::Null),
+            // 网页 shell 里前台 `crew run`：有名字、认领有效（t50）也带 `staff`（PLAN §4.8）。
+            s("t50", "root", json!("commander")),
             s("t51", "staff", Value::Null),
         ]
     );

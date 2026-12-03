@@ -41,11 +41,23 @@ test("shellRows hides a shell that is being ended and keeps the list object when
   assert.equal(shellRows(null, NO_ENDS), null);
 });
 
+test("shellRows hides the duplicate shell row while a staff member runs in it", () => {
+  // 网页 shell 里前台 `crew run`：同一地址也在 `terminals[]`（在岗区），Shell 组里不再画一遍。
+  const rows = [term("t20", "/tmp", "shell-1"), term("t8", "/tmp", "shell-2")];
+  assert.deepEqual(
+    shellRows(rows, NO_ENDS, new Set(["t20"]))?.map((row) => row.address),
+    ["t8"],
+  );
+  assert.equal(shellRows(rows, NO_ENDS, new Set(["t30"])), rows, "没被在岗区列着的照旧在 Shell 组");
+});
+
 test("a shell is recognised by the address list, and its name falls back to the address", () => {
   const shells = shellAddresses(instances([term("t9", "/tmp", "shell-1"), term("t8", "/tmp")]));
   assert.deepEqual([...shells], ["t9", "t8"]);
   assert.equal(shellName({ address: "t9", name: "shell-1" }), "shell-1");
   assert.equal(shellName({ address: "t8", name: null }), "t8");
+  assert.equal(shellName({ address: "t9", name: "shell-1", alias: "构建日志" }), "构建日志");
+  assert.equal(shellName({ address: "t9", name: "shell-1", alias: "" }), "shell-1", "空 label 不算名字");
   assert.equal(shellAddresses(instances(null)).size, 0);
 });
 

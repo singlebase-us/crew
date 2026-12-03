@@ -22,6 +22,7 @@ import type {
   NewMemory,
   OpenedShell,
   ProfileEdit,
+  Aliased,
   Rendered,
   SavedDoc,
   StaffDetail,
@@ -152,6 +153,13 @@ export const api = {
      */
     kill(address: string): Promise<Reply<Ended>> {
       return request<Ended>(`/api/terminals/${address}/kill`, { method: "POST", body: {} });
+    },
+    /**
+     * 改显示名（`crew alias` 的网页入口，PLAN §4.8）：写 `crew.alias` label，实例名与地址不变；
+     * `alias` 为 `null`/空白时删掉 label、回到实例名。判定与 `kill` 相同：只认左栏列得出的地址。
+     */
+    setAlias(address: string, alias: string | null): Promise<Reply<Aliased>> {
+      return request<Aliased>(`/api/terminals/${address}/alias`, { method: "POST", body: { alias } });
     },
   },
 

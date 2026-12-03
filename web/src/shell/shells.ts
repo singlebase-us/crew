@@ -56,23 +56,37 @@ export function closesFor(shell: boolean): Closes {
   return shell ? "end" : "detach";
 }
 
-/** shell 在左栏与标题栏里的名字：终端名（`shell-<n>`），没有名字时退回地址。 */
-export function shellName(terminal: { address: string; name?: string | null | undefined }): string {
+/**
+ * shell 在左栏与标题栏里的名字：用户起的显示名（`crew.alias`，`crew alias` 写的）优先，
+ * 其次是终端名（`shell-<n>`），都没有时退回地址。
+ */
+export function shellName(terminal: {
+  address: string;
+  name?: string | null | undefined;
+  alias?: string | null | undefined;
+}): string {
+  const alias = terminal.alias ?? null;
+  if (alias !== null && alias !== "") return alias;
   const name = terminal.name ?? null;
   return name === null || name === "" ? terminal.address : name;
 }
 
 /**
  * 左栏「Shell」一组的行：正在结束的（乐观退出）先不画；`shells` 读不到时返回 `null`（调用方画「读不到」）。
+ * `inStaffRows` 是已经在岗区列着的地址：同一个终端既是网页 shell 又在里面前台跑了员工（`crew run`）时
+ * 只画那一行，Shell 组里不再重复（用户 2026-12-03；它仍在 `shells` 里，关闭仍然结束这个 shell）。
  * 没有要藏的地址时返回原数组，免得每次轮询都重排。
  */
 export function shellRows(
   shells: readonly HcTerminal[] | null,
   pending: PendingEnds,
+  inStaffRows: ReadonlySet<string> = EMPTY,
 ): readonly HcTerminal[] | null {
   if (shells === null) return null;
-  if (pending.size === 0) return shells;
-  const shown = shells.filter((terminal) => !pending.has(terminal.address));
+  if (pending.size === 0 && shells.every((terminal) => !inStaffRows.has(terminal.address))) return shells;
+  const shown = shells.filter(
+    (terminal) => !pending.has(terminal.address) && !inStaffRows.has(terminal.address),
+  );
   return shown.length === shells.length ? shells : shown;
 }
 

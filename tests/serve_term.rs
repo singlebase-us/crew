@@ -1294,3 +1294,159 @@ fn stream_shows_the_error_hc_connect_printed_on_stderr() {
         })
     );
 }
+
+/// 网页改实例显示名（PLAN §4.8）：只写 `crew.alias`，实例名与地址不动。
+fn set_alias(serve: &Serve, address: &str, body: serde_json::Value) -> common::serve::Response {
+    serve.write(
+        "POST",
+        &format!("/api/terminals/{address}/alias"),
+        &body,
+        None,
+    )
+}
+
+#[test]
+fn alias_writes_the_label_and_returns_it() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = set_alias(&serve, "t2", serde_json::json!({ "alias": "构建日志" }));
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(
+        res.json(),
+        serde_json::json!({ "address": "t2", "alias": "构建日志" })
+    );
+    assert_eq!(
+        hc_calls(&sb),
+        [
+            CREW_CALL.to_vec(),
+            vec!["get", "t2", "--json"],
+            vec!["label", "t2", "crew.alias=构建日志"]
+        ],
+        "只写 crew.alias，不碰实例名"
+    );
+}
+
+#[test]
+fn alias_clears_the_label_when_the_name_is_empty() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({ "alias": null }),
+        serde_json::json!({ "alias": "   " }),
+    ] {
+        let res = set_alias(&serve, "t1", body.clone());
+        assert_eq!(res.status, 200, "{body}：{}", res.body);
+        assert_eq!(
+            res.json(),
+            serde_json::json!({ "address": "t1", "alias": null })
+        );
+    }
+    let labels: Vec<Vec<String>> = hc_calls(&sb)
+        .into_iter()
+        .filter(|call| call[0] == "label")
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            vec!["label", "t1", "crew.alias="],
+            vec!["label", "t1", "crew.alias="],
+            vec!["label", "t1", "crew.alias="]
+        ],
+        "空值就是摘 label（hc 的 key=）"
+    );
+}
+
+#[test]
+fn alias_refuses_a_terminal_the_page_does_not_list() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    for address in ["t3", "t9"] {
+        let res = set_alias(&serve, address, serde_json::json!({ "alias": "x" }));
+        res.assert_rejected(409);
+        let body = res.json();
+        assert!(body["error"].as_str().unwrap().contains(address), "{body}");
+        assert!(
+            body["hint"].as_str().unwrap().contains("crew alias"),
+            "{body}"
+        );
+    }
+    assert!(
+        !hc_calls(&sb).iter().any(|call| call[0] == "label"),
+        "拒绝时不写 label"
+    );
+}
+
+#[test]
+fn alias_refuses_a_remote_address_without_calling_hc() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = set_alias(&serve, "wsl/t5", serde_json::json!({ "alias": "x" }));
+    res.assert_rejected(409);
+    assert!(!sb.hc_log().exists(), "远端地址不查 hc、更不写 label");
+}
+
+#[test]
+fn alias_unknown_address_is_404_with_hint() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = set_alias(&serve, "t404", serde_json::json!({ "alias": "x" }));
+    res.assert_rejected(404);
+    assert!(res.body.contains("t404"), "{}", res.body);
+    assert!(!hc_calls(&sb).iter().any(|call| call[0] == "label"));
+}
+
+#[test]
+fn alias_refuses_a_name_that_is_too_long_or_has_control_characters() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    for alias in ["名".repeat(41), "a\tb".to_owned()] {
+        let res = set_alias(&serve, "t2", serde_json::json!({ "alias": alias }));
+        res.assert_rejected(400);
+    }
+    assert!(!hc_calls(&sb).iter().any(|call| call[0] == "label"));
+}
+
+#[test]
+fn alias_refuses_a_name_that_looks_like_a_secret() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = set_alias(
+        &serve,
+        "t2",
+        serde_json::json!({ "alias": "api_key=abcdefgh1234" }),
+    );
+    res.assert_rejected(409);
+    assert!(
+        !res.body.contains("abcdefgh1234"),
+        "不回显可能的值：{}",
+        res.body
+    );
+    assert!(!hc_calls(&sb).iter().any(|call| call[0] == "label"));
+}
+
+#[test]
+fn alias_rejects_unknown_fields_and_other_methods() {
+    let sb = kill_sandbox();
+    let serve = Serve::start(&sb);
+    let res = set_alias(&serve, "t2", serde_json::json!({ "name": "x" }));
+    res.assert_rejected(400);
+    let get = serve.get("/api/terminals/t2/alias");
+    get.assert_rejected(405);
+    assert!(!hc_calls(&sb).iter().any(|call| call[0] == "label"));
+}
+
+#[test]
+fn alias_maps_an_hc_failure_to_502() {
+    let mut sb = kill_sandbox();
+    sb.set_env("FAKE_HC_EXIT_ON", "label");
+    sb.set_env(
+        "FAKE_HC_JSON_ERROR",
+        r#"{"kind":"unavailable","message":"the core pipe cannot be accessed","hint":"restart hc"}"#,
+    );
+    let serve = Serve::start(&sb);
+    let res = set_alias(&serve, "t2", serde_json::json!({ "alias": "构建日志" }));
+    res.assert_rejected(502);
+    assert!(res.body.contains("hc label failed"), "{}", res.body);
+    assert!(res.body.contains("restart hc"), "{}", res.body);
+}

@@ -41,6 +41,7 @@ const node = (address: string, parent: string | null): FlowNode => ({
   present: true,
   cycle: false,
   name: address,
+  alias: null,
   where: "",
   agent: "pi",
   state: "idle",

@@ -496,6 +496,11 @@ impl TerminalInfo {
 /// hc label：前台交互认领的用户终端（PLAN §3.4、§4.20）。
 pub const INTERACTIVE_LABEL: &str = "crew.interactive";
 
+/// hc label：实例的显示名（左栏、协作图、标签页、`crew brief` 优先显示它；PLAN §4.8）。
+/// hc 不能给已存在的终端改名，所以「重命名实例」只是 crew 层的显示名：实例名（`crew dispatch --name`）
+/// 与地址不变，`hc send`、`crew accept` 照旧用地址。写这个 label 的只有 `instances::alias`。
+pub const ALIAS_LABEL: &str = "crew.alias";
+
 /// 删除 `keys` 这些 label 的 hc 命令（值写空就是删除），给人照抄。
 pub fn label_clear_command<'a>(address: &str, keys: impl IntoIterator<Item = &'a str>) -> String {
     let mut line = format!("hc label {address}");

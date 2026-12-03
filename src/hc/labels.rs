@@ -5,18 +5,29 @@
 //!
 //! 只缓存查到 `crew.staff` 的地址：前台 `crew run` 会给**已经在跑**的终端补 label
 //! （hc 不能改终端名，只能加 label），没查到就缓存的话那个终端会永远显示「未命名」。
-//! 查不到的地址下次请求再问；`hc get` 失败的也不缓存。
+//! 查不到的地址下次请求再问；`hc get` 失败的短期不再问（[`FAILED_TTL`]）。
+//!
+//! 显示名（`crew.alias`）**不**进这份缓存：它每次轮询都变（`crew alias`、网页改名、前台 `crew run`
+//! 认领与退出都会改它），所以由 [`crate::hc::instances::with_relations`] 每轮现问的那次 `hc get`
+//! 一起取（PLAN §4.8）。这份缓存只放「员工名」，它的过期规则靠前台认领的有效性，不靠时间。
 
 use super::TerminalInfo;
 use crate::error::Result;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// label 名：员工名（`crew run` 启动时写，前台 `crew run` 后补到当前终端上）。
 const STAFF: &str = "crew.staff";
 
+/// `hc get` 失败后多久再试：hc 卡住时不要每轮都等一遍超时（每个地址最多 5 秒），但恢复后也
+/// 不能拖太久。成功查到的结果不用这个（没有员工名的地址下次照常再问）。
+const FAILED_TTL: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Default, Clone)]
 pub struct LabelCache {
     map: HashMap<String, TerminalInfo>,
+    /// `hc get` 失败的地址 → 失败时间（负缓存）。
+    failed: HashMap<String, Instant>,
 }
 
 impl LabelCache {
@@ -46,20 +57,33 @@ impl LabelCache {
         info.label(STAFF).filter(|s| !s.is_empty())
     }
 
+    fn failed_recently(&self, address: &str, now: Instant) -> bool {
+        self.failed
+            .get(address)
+            .is_some_and(|at| now.duration_since(*at) < FAILED_TTL)
+    }
+
     /// 给还没缓存的地址调 `fetch`（serve 传 [`super::get_terminal`]），只缓存查到员工名的。
     pub fn fill<'a>(
         &mut self,
         addresses: impl IntoIterator<Item = &'a str>,
         mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
     ) {
+        let now = Instant::now();
         for address in addresses {
-            if self.map.contains_key(address) {
+            if self.map.contains_key(address) || self.failed_recently(address, now) {
                 continue;
             }
-            if let Ok(info) = fetch(address)
-                && info.label(STAFF).is_some_and(|s| !s.is_empty())
-            {
-                self.map.insert(address.to_owned(), info);
+            match fetch(address) {
+                Ok(info) => {
+                    self.failed.remove(address);
+                    if info.label(STAFF).is_some_and(|s| !s.is_empty()) {
+                        self.map.insert(address.to_owned(), info);
+                    }
+                }
+                Err(_) => {
+                    self.failed.insert(address.to_owned(), now);
+                }
             }
         }
     }
@@ -71,21 +95,43 @@ impl LabelCache {
         addresses: impl IntoIterator<Item = &'a str>,
         mut fetch: impl FnMut(&str) -> Result<TerminalInfo>,
     ) {
-        let addresses: Vec<&str> = addresses.into_iter().collect();
-        for address in &addresses {
+        let now = Instant::now();
+        for address in addresses {
             let claimed = self
                 .get(address)
                 .is_some_and(|info| info.label(super::INTERACTIVE_LABEL) == Some("1"));
             if claimed {
-                self.map.remove(*address);
+                self.map.remove(address);
+                // 认领是否还有效看此刻的前台：上次失败的这次也要重新问。
+                self.failed.remove(address);
+            }
+            if self.map.contains_key(address) || self.failed_recently(address, now) {
+                continue;
+            }
+            // 认领终端每次都要重新问，别的地址照常走缓存。
+            match fetch(address) {
+                Ok(info) => {
+                    self.failed.remove(address);
+                    self.cache_staff(&info);
+                }
+                Err(_) => {
+                    self.failed.insert(address.to_owned(), now);
+                }
             }
         }
-        self.fill(addresses, &mut fetch);
+    }
+
+    /// 员工名只缓存查到 `crew.staff` 的（理由见模块注释）：没查到的下次请求再问。
+    fn cache_staff(&mut self, info: &TerminalInfo) {
+        if info.label(STAFF).is_some_and(|s| !s.is_empty()) {
+            self.map.insert(info.address.clone(), info.clone());
+        }
     }
 
     /// 删掉已经不在这批地址里的终端（从 `hc ls` 消失了）。
     pub fn retain(&mut self, live: impl Fn(&str) -> bool) {
         self.map.retain(|address, _| live(address));
+        self.failed.retain(|address, _| live(address));
     }
 }
 
@@ -194,13 +240,26 @@ mod tests {
     }
 
     #[test]
-    fn fill_retries_after_a_failed_hc_get() {
+    fn fill_retries_after_a_failed_hc_get_once_the_negative_cache_expires() {
         let mut cache = LabelCache::new();
         cache.fill(["t4"], |_| {
             Err(crate::error::Error::external("boom", "test"))
         });
         assert!(cache.is_empty());
-        cache.fill(["t4"], |address| Ok(info(address, Some("fe-dev"))));
+        let mut asked = 0;
+        cache.fill(["t4"], |address| {
+            asked += 1;
+            Ok(info(address, Some("fe-dev")))
+        });
+        assert_eq!(asked, 0, "失败后短期内不再问 hc get（不要每轮都等超时）");
+        cache
+            .failed
+            .insert("t4".to_owned(), Instant::now() - FAILED_TTL);
+        cache.fill(["t4"], |address| {
+            asked += 1;
+            Ok(info(address, Some("fe-dev")))
+        });
+        assert_eq!(asked, 1);
         assert_eq!(cache.staff("t4"), Some("fe-dev"));
     }
 

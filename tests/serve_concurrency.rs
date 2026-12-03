@@ -333,7 +333,7 @@ fn a_slow_flow_graph_does_not_bring_back_a_removed_shell() {
     let first = client.get("/api/instances", wait);
     assert_eq!(
         shells(&first),
-        json!([{"address": "t20", "name": "shell-1"}])
+        json!([{"address": "t20", "name": "shell-1", "alias": null}])
     );
     // 2. 慢的协作图请求开始（取快照，然后卡在 get t6 上）。
     let flow = {
@@ -351,13 +351,15 @@ fn a_slow_flow_graph_does_not_bring_back_a_removed_shell() {
     let third = client.get("/api/instances", wait);
     assert_eq!(
         shells(&third),
-        json!([{"address": "t20", "name": "shell-1"}])
+        json!([{"address": "t20", "name": "shell-1", "alias": null}])
     );
     let get_t20 = call(&["get", "t20", "--json"]);
     let asked = hc_calls(&sb).iter().filter(|c| **c == get_t20).count();
+    // 每次核对 Shell 都要两次 `hc get`：一次判断是不是 shell，一次取显示名（§4.8）。
+    // 被旧快照写回的话第二次核对不会发生，只剩第一次的两次。
     assert_eq!(
         asked,
-        2,
+        4,
         "删掉的 shell 条目被旧快照写回了：{:?}",
         hc_calls(&sb)
     );

@@ -8,3 +8,4 @@ pub mod random;
 pub mod secrets;
 pub mod sys;
 pub mod version;
+pub mod width;

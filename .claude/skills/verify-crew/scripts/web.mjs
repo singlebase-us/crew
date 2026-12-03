@@ -47,6 +47,7 @@ function usage(code = 2) {
   open [--url URL|#路由] [--wait 选择器]   打开页面（默认 crew app 的 app.html；serve 地址或 #路由都换成替身里的页面）
   click --name NAME [--role ROLE] [--exact] [--in CSS] | --selector CSS [--pos x,y] [--mod Control,Shift]
   rightclick --selector CSS [--pos x,y]   右键点一下（测自定义右键菜单）
+  dblclick --selector CSS [--pos x,y]     双击（测双击进编辑：两次真实 click，指针收尾照真实节奏）
   drag --from CSS --to CSS [--pos x,y]    把 --from 拖到 --to（HTML5 拖放；--pos 是落点在 --to 内的偏移）
   hover --selector CSS [--pos x,y]   把鼠标移到元素上（测悬停才出现的界面，例如协作图的消息线）
   fill --label 字段标签 --value 值 [--in 'dialog[open]'] | --selector CSS --value 值
@@ -322,6 +323,11 @@ async function daemon() {
       case "rightclick":
         await locator(a).click({ button: "right", timeout, ...(a.pos ? { position: posArg(a.pos) } : {}) });
         return null;
+      case "dblclick":
+        // 真的按两次 click 走一遍（带 pointerdown / click 与悬停），不复用 dblclick 的合并事件：
+        // 左栏双击进重命名时，前两下 click 会先打开终端并让焦点跑进终端，这个顺序正是要测的。
+        await locator(a).dblclick({ timeout, ...(a.pos ? { position: posArg(a.pos) } : {}) });
+        return null;
       case "drag": {
         // HTML5 拖放：Playwright 的 dragTo 会按真实鼠标事件走一遍（mousedown → mousemove → mouseup），
         // Chromium 因此派发 dragstart / dragover / drop，和用户拖一样。
@@ -561,7 +567,7 @@ async function client(argv) {
   if (sub === "shot" && !a.out) die("shot 需要 --out", "例如 --out hire/after.png");
   const needHandle = new Set(["click", "fill", "select", "type"]);
   if (needHandle.has(sub) && !a.selector && !a.name && !a.label) die(`${sub} 需要 --selector / --name / --label`, "用稳定句柄，别用坐标或 tab 顺序");
-  if (a.pos !== undefined && !["click", "hover", "rightclick", "drag"].includes(sub)) die("--pos 只用于 click / hover / rightclick / drag", "其他动作请用 --selector / --label");
+  if (a.pos !== undefined && !["click", "hover", "rightclick", "dblclick", "drag"].includes(sub)) die("--pos 只用于 click / hover / rightclick / dblclick / drag", "其他动作请用 --selector / --label");
   if (a.mod !== undefined && sub !== "click") die("--mod 只用于 click", "按键组合用 press --key，例如 Control+Equal");
   if (a.pos !== undefined && !a.selector && sub !== "drag") die("--pos 需要配合 --selector", "偏移是相对元素算的");
   if ((sub === "fill" || sub === "select" || sub === "type") && a.value === undefined) die(`${sub} 需要 --value`, "看 web --help");

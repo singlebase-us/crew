@@ -38,6 +38,8 @@ pub struct NodeRef {
 impl NodeRef {
     /// 要看 `crew.staff` label 才能显示员工名的节点：员工节点，和没有终端名的根节点
     /// （前台 `crew run` 在当前终端打 label，hc 不能改终端名，所以 `name` 是空的）。
+    /// 网页新开的 shell 里前台 `crew run` 的根节点有终端名，它的员工名由
+    /// `instances::checked` 对认领地址的 `refresh` 补上（PLAN §4.8），不在这里。
     pub fn wants_staff(&self) -> bool {
         match self.kind {
             NodeKind::Staff => true,

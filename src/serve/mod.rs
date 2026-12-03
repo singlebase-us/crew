@@ -39,7 +39,7 @@ use std::time::Duration;
 /// 回复里只加字段不升；**请求里新增字段要升**（请求体 `deny_unknown_fields`，新页面带着新字段打旧 serve 会 400）；
 /// 删改字段、改语义、改 stdio 帧协议也升。历史：1 是 serve 自带网页的那一代，2 是 stdio（PLAN §4.31），
 /// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33）。
-pub const API_LEVEL: u32 = 4;
+pub const API_LEVEL: u32 = 5;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
@@ -395,6 +395,7 @@ impl App {
             return match (&req.method, sub) {
                 (Get, term::Sub::Screen) => self.terminal_screen(address),
                 (Post, term::Sub::Kill) => self.terminal_kill(address),
+                (Post, term::Sub::Alias) => self.terminal_alias(address, req),
                 (Get, term::Sub::Cwd) => self.terminal_cwd(address),
                 (Get, term::Sub::Stream) => Err(Error::invalid(
                     "the terminal stream must be opened as a WebSocket",
@@ -515,16 +516,18 @@ impl App {
             instances::with_relations(
                 &mut tree,
                 all.as_ref(),
+                &[],
                 |staff| commanders.contains(&staff),
                 hc::get_terminal,
             );
             let nodes = flow::node_set(&tree);
-            let wanted: Vec<&str> = nodes
+            // 补还缺员工名的节点：显示名不用再问一遍，`with_relations` 已经把 `alias` 写在终端对象上。
+            let staff: Vec<&str> = nodes
                 .iter()
                 .filter(|n| n.wants_staff())
                 .map(|n| n.address.as_str())
                 .collect();
-            labels.fill(wanted, hc::get_terminal);
+            labels.fill(staff, hc::get_terminal);
             Ok(flow::graph(&tree, all.as_ref(), labels, &profiles))
         })
     }
