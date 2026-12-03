@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  DEFAULT_TERM_STACK,
   DEFAULT_UI_STACK,
   familiesOf,
   filterFonts,
@@ -68,4 +69,16 @@ test("a stored zoom outside the steps reads as 100%", () => {
   assert.equal(parseZoom("1.3"), 1);
   assert.equal(parseZoom(null), 1);
   assert.equal(parseZoom("x"), 1);
+});
+
+test("the terminal default stack names CJK fonts before the monospace generic", () => {
+  const families = DEFAULT_TERM_STACK.split(",").map((part) => part.trim().replace(/^'|'$/gu, ""));
+  const mono = families.indexOf("monospace");
+  assert.equal(mono, families.length - 1, "monospace stays last");
+  for (const cjk of ["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"]) {
+    const at = families.indexOf(cjk);
+    assert.ok(at >= 0 && at < mono, `${cjk} comes before monospace`);
+  }
+  // A chosen font keeps the CJK fallback behind it.
+  assert.ok(fontStack("JetBrainsMono NF", DEFAULT_TERM_STACK).includes("'Microsoft YaHei UI'"));
 });

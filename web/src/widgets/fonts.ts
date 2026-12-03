@@ -6,12 +6,20 @@
 /** 界面默认字体栈：同 app.css 的 `--ui`（`fonts.test.ts` 核对两边一致）。 */
 export const DEFAULT_UI_STACK = 'ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
+/** 旧版终端设置的默认值；迁移时认出它就回到「默认」。 */
+const OLD_DEFAULT_TERM_STACK = "'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace";
+
 /**
- * 终端默认字体栈。写实际的字体名：WebGL 渲染器把字形画进画布，读不了 `var(--mono)`。
- * 也是旧版终端设置的默认值，迁移时认出它就回到「默认」。
+ * 终端里的中日韩字形用的字体，排在通用族 `monospace` 之前（用户 2026-12-03：「终端里中文变丑了」）。
+ * 西文字体都没有中文字形；栈尾只有 `monospace` 时，WebView2 给中文挑的是 `monospace` 的中文回退（宋体类），
+ * 旧设置没有接 `monospace` 才落到默认的雅黑。这里先放等宽的中文字体（更纪、Noto Sans Mono CJK），再按平台放
+ * 各自的系统中文字体：Windows 雅黑、macOS 苹方、Linux Noto Sans CJK / 思源黑体。
  */
-export const DEFAULT_TERM_STACK =
-  "'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace";
+export const CJK_FALLBACK =
+  "'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Source Han Sans SC'";
+
+/** 终端默认字体栈。写实际的字体名：WebGL 渲染器把字形画进画布，读不了 `var(--mono)`。 */
+export const DEFAULT_TERM_STACK = `'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', ${CJK_FALLBACK}, monospace`;
 
 /** CSS 里的一个族名：加引号，转义引号与反斜杠。 */
 export function quoteFamily(name: string): string {
@@ -46,7 +54,7 @@ export function familiesOf(list: string): string[] {
  * `renders`（页面实际量一下能不能画出来），能画就原样保留这个名字。
  */
 export function migrateFontList(list: string, installed: readonly string[], renders: (name: string) => boolean = () => false): string {
-  if (list.trim() === "" || list.replace(/\s/gu, "") === DEFAULT_TERM_STACK.replace(/\s/gu, "")) return "";
+  if (list.trim() === "" || list.replace(/\s/gu, "") === OLD_DEFAULT_TERM_STACK.replace(/\s/gu, "")) return "";
   const have = new Map(installed.map((name) => [name.toLowerCase(), name]));
   for (const name of familiesOf(list)) {
     const found = have.get(name.toLowerCase());
