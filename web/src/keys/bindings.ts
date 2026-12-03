@@ -29,10 +29,6 @@ export type Command =
   | { kind: "search-enter" }
   /** `?`：快捷键帮助。 */
   | { kind: "help" }
-  /** `j` / `k`：左栏员工列表的高亮移到下一个 / 上一个（只移高亮，不打开，交互模型 v2 O3）。 */
-  | { kind: "staff-step"; step: 1 | -1 }
-  /** 焦点在左栏员工列表里（不在控件上）时的 Enter：打开那个员工（O3，同 O2：开着就跳过去，没开就新开标签页）。 */
-  | { kind: "staff-open" }
   /** 没被别处处理的 Esc：交给当前内容（协作图退出铺满）。 */
   | { kind: "escape" }
   /** Ctrl+Shift+W（Cmd+Shift+W）：关闭聚焦的格子（查看格只断开，PLAN §4.26）。 */
@@ -76,8 +72,6 @@ export interface KeyContext {
   target: "search" | "field" | "editable" | "control" | "other";
   /** 有终端在显示：只有这时才拦缩放热键（别的页面上 Ctrl+= 仍是浏览器的整页缩放）。 */
   zoomActive: boolean;
-  /** 焦点在左栏员工列表（`#staff`）里：只有这时 Enter 才打开员工（V1 评审 U2：协作图等空白处的 Enter 不算）。 */
-  inStaffList: boolean;
   /** 工作区里有聚焦的格子：只有这时才拦 Ctrl+Shift+W（否则留给浏览器关标签页）。 */
   paneActive: boolean;
 }
@@ -246,16 +240,8 @@ export function bubbleCommands(event: KeyLike, ctx: KeyContext): Command[] {
     return commands;
   }
   if (ctx.target === "field") return commands;
-  // Enter 只在焦点落在左栏员工列表里、又不在控件上时才算（控件上的 Enter 是点它自己；别处的 Enter 不能打开一个
-  // 很久以前高亮过的员工，V1 评审 U2）。
-  if (event.key === "Enter") {
-    if (ctx.target === "other" && ctx.inStaffList) commands.push({ kind: "staff-open" });
-    return commands;
-  }
   if (event.key === "/") commands.push({ kind: "focus-search" });
   else if (event.key === "?") commands.push({ kind: "help" });
-  else if (event.key === "j") commands.push({ kind: "staff-step", step: 1 });
-  else if (event.key === "k") commands.push({ kind: "staff-step", step: -1 });
   return commands;
 }
 
@@ -271,8 +257,7 @@ export function prevents(command: Command): boolean {
     command.kind === "ui-zoom" ||
     command.kind === "close-pane" ||
     command.kind === "new-tab" ||
-    command.kind === "cycle-tab" ||
-    command.kind === "staff-open"
+    command.kind === "cycle-tab"
   );
 }
 
