@@ -225,8 +225,9 @@ export interface HcTerminal {
   address: string;
   name?: string | null;
   /**
-   * 终端没有名字时的员工名（`crew.staff` label）：前台 `crew run` 跑在已有终端里，
-   * hc 不能改终端名，只能加 label（PLAN §4.8）。有名字时服务端不加这个字段。
+   * 员工名（`crew.staff` label）：前台 `crew run` 跑在已有终端里时用它补名字（PLAN §4.8）。
+   * 有名字的终端只有认领中（`claim == Live`）才带这个字段——网页 shell（`shell-<n>`）认领后
+   * 同时有 `name` 和 `staff`，标签名靠它显示员工名（`src/hc/instances.rs::with_staff`）。
    */
   staff?: string | null;
   /** 用户起的显示名（`crew.alias` label，`crew alias` 写的）；没有改名时是 `null`。 */
