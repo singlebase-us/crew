@@ -285,16 +285,16 @@ test("a bare modifier keydown keeps waiting for the chord's second key", () => {
   }
 });
 
-test("Ctrl+Shift+W closes the focused pane, Ctrl+W still reaches the program", () => {
+test("Ctrl+Shift+W closes the whole tab, Ctrl+W still reaches the program", () => {
   const close = key({ ctrlKey: true, shiftKey: true, key: "W", code: "KeyW" });
-  assert.deepEqual(captureCommand(close, ctx()), { kind: "close-pane" });
-  assert.deepEqual(captureCommand(close, ctx({ target: "field" })), { kind: "close-pane" });
-  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "w", code: "KeyW" }), ctx({ mac: true })), { kind: "close-pane" });
+  assert.deepEqual(captureCommand(close, ctx()), { kind: "close-tab" });
+  assert.deepEqual(captureCommand(close, ctx({ target: "field" })), { kind: "close-tab" });
+  assert.deepEqual(captureCommand(key({ metaKey: true, shiftKey: true, key: "w", code: "KeyW" }), ctx({ mac: true })), { kind: "close-tab" });
   assert.equal(captureCommand(key({ ctrlKey: true, key: "w", code: "KeyW" }), ctx()), null);
-  // 没有聚焦的格子时留给浏览器；弹层开着时让给弹层（和 Ctrl+Tab 一样，不该关掉弹层下面的格子）。
+  // 没有聚焦的格子时留给浏览器；弹层开着时让给弹层（和 Ctrl+Tab 一样，不该关掉弹层下面的标签页）。
   assert.equal(captureCommand(close, ctx({ paneActive: false })), null);
   assert.equal(captureCommand(close, ctx({ dialogOpen: true })), null);
-  assert.equal(prevents({ kind: "close-pane" }), true);
+  assert.equal(prevents({ kind: "close-tab" }), true);
 });
 
 test("Ctrl+Tab and Ctrl+Shift+Tab cycle tabs, and Ctrl+Tab still reaches the program", () => {

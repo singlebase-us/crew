@@ -146,11 +146,12 @@ test("closing a tab with shells asks nothing and ends exactly those shells", () 
     },
   };
   const shells = new Set(["t9", "t8"]);
-  // 只给要结束的地址，没有给确认框用的名字（交互模型 v2 C3：不问）；员工终端 t1、协作图只断开。
-  assert.deepEqual(shellsEndedWith(sheet, shells), ["t9", "t8"]);
-  assert.deepEqual(shellsEndedWith(sheet, new Set()), []);
+  // 只给要结束的地址，没有给确认框用的名字（交互模型 v2 C3：不问）；页里没有员工格（在岗集合空）时
+  // 员工终端 t1、协作图只断开。
+  assert.deepEqual(shellsEndedWith(sheet, shells, new Set()), ["t9", "t8"]);
+  assert.deepEqual(shellsEndedWith(sheet, new Set(), new Set()), []);
   // 评审 P2：已经在结束的（「正在结束」集合里）不再结束一次，免得对着死地址 kill、弹 404。
-  assert.deepEqual(shellsEndedWith(sheet, shells, new Set(["t9"])), ["t8"]);
+  assert.deepEqual(shellsEndedWith(sheet, shells, new Set(), new Set(["t9"])), ["t8"]);
 });
 
 test("a shell that would not open says why and what to try, like the other terminal failures", () => {
@@ -174,28 +175,66 @@ test("a shell opened from the page counts as a shell before /api/instances catch
   assert.equal(withOpenedShells(listed, []), listed);
 });
 
-test("a web shell running a staff member in the foreground only detaches on close", () => {
-  // 用户 2026-12-03：网页 shell 里 `crew run` 了一个员工，关它的标签页不该把员工和 shell 一起结束。
+test("a tab with a staff member keeps every shell in it on close", () => {
+  // 用户 2026-12-04：一个 tab 里至少有一个 agent 时，关闭这个 tab 不结束里面的其它 shell。
   const at = (id: string, address: string): Leaf<Content> => ({ type: "leaf", id, content: { kind: "term", address, name: null } });
-  const sheet: Sheet = {
+  const withStaff: Sheet = {
     id: "s1",
     focus: "p1",
     title: null,
     pinned: false,
     preview: false,
-    root: { type: "split", dir: "r", ratio: 0.5, a: at("p1", "t9"), b: at("p2", "t8") },
+    root: {
+      type: "split",
+      dir: "r",
+      ratio: 0.5,
+      a: at("p1", "t1"),
+      b: {
+        type: "split",
+        dir: "c",
+        ratio: 0.5,
+        a: at("p2", "t9"),
+        b: at("p3", "t8"),
+      },
+    },
   };
   const shells = new Set(["t9", "t8"]);
-  // t9 里正在跑员工：它在在岗列表里（带员工 label），关闭只断开；t8 是普通 shell，照旧结束。
-  const running = shellsEndingOnClose(shells, onDutyAddresses([{ address: "t9" }, { address: "t1" }]));
-  assert.deepEqual([...running], ["t8"]);
-  assert.deepEqual(shellsEndedWith(sheet, running), ["t8"], "batch close ends only the plain shell");
-  // 员工退出、label 摘掉之后 t9 回到 shell 身份：再关就结束它。
-  const after = shellsEndingOnClose(shells, onDutyAddresses([{ address: "t1" }]));
-  assert.deepEqual(shellsEndedWith(sheet, after), ["t9", "t8"]);
-  // 没有谁在跑员工时原样返回同一个集合（不在每次轮询时换新对象）。
-  assert.equal(shellsEndingOnClose(shells, onDutyAddresses([])), shells);
-  assert.equal(shellsEndingOnClose(shells, onDutyAddresses([{ address: "t1" }])), shells);
+  const onDuty = onDutyAddresses([{ address: "t1" }]);
+  // 员工格在、两个 shell 都在：一个也不结束，之后都留在左栏「Shell」组里可以再打开。
+  assert.deepEqual(shellsEndedWith(withStaff, shells, onDuty), []);
+  // 员工格本身就是网页 shell（前台 `crew run`）：同样算有员工格。
+  const runningShell: Sheet = {
+    ...withStaff,
+    root: { type: "split", dir: "r", ratio: 0.5, a: at("p1", "t9"), b: at("p2", "t8") },
+  };
+  assert.deepEqual(shellsEndedWith(runningShell, shells, onDutyAddresses([{ address: "t9" }])), []);
+  // 员工退出、label 摘掉之后没有员工格：照旧结束两个 shell。
+  assert.deepEqual(shellsEndedWith(withStaff, shells, new Set()), ["t9", "t8"]);
+});
+
+test("closing all tabs decides per tab whether its shells end", () => {
+  // 用户 2026-12-04：右键「关闭全部」逐个标签页判断；有员工的页留着 shell，没有的照旧结束。
+  const at = (id: string, address: string): Leaf<Content> => ({ type: "leaf", id, content: { kind: "term", address, name: null } });
+  const staffTab: Sheet = {
+    id: "s1",
+    focus: "p1",
+    title: null,
+    pinned: false,
+    preview: false,
+    root: { type: "split", dir: "r", ratio: 0.5, a: at("p1", "t1"), b: at("p2", "t9") },
+  };
+  const plainTab: Sheet = {
+    id: "s2",
+    focus: "p3",
+    title: null,
+    pinned: false,
+    preview: false,
+    root: { type: "split", dir: "r", ratio: 0.5, a: at("p3", "t2"), b: at("p4", "t8") },
+  };
+  const shells = new Set(["t9", "t8"]);
+  const onDuty = onDutyAddresses([{ address: "t1" }]);
+  const ended = [staffTab, plainTab].flatMap((sheet) => shellsEndedWith(sheet, shells, onDuty));
+  assert.deepEqual(ended, ["t8"], "only the tab without staff ends its shell");
 });
 
 test("the sidebar and the close rule use the same on-duty set", () => {

@@ -2,7 +2,7 @@
 //
 // 分两个阶段，和改之前各处监听的阶段一致：
 // - 捕获阶段（`captureCommand`）：要从终端手里抢下来的组合键，比 xterm 的文本框早，拦下后它收不到。
-//   缩放（Ctrl/Cmd + = - 0）、Ctrl+Shift+W（关闭聚焦格子）、Ctrl+Tab / Ctrl+Shift+Tab（换标签页）、
+//   缩放（Ctrl/Cmd + = - 0）、Ctrl+Shift+W（关闭聚焦格子所在的整个标签页）、Ctrl+Tab / Ctrl+Shift+Tab（换标签页）、
 //   Ctrl+Shift+T（新标签页 + 新 shell）、Ctrl+\（向右拆一格）、Ctrl+1…8（聚焦第 N 格）、
 //   Ctrl+Alt+方向键（把聚焦格移到那一侧）。组合键前缀（chord）`Ctrl+K` 之后的第二个键由
 //   `chordStep` 算，`useKeyDispatch` 负责前缀的超时（`CHORD_TIMEOUT_MS`）。
@@ -31,8 +31,11 @@ export type Command =
   | { kind: "help" }
   /** 没被别处处理的 Esc：交给当前内容（协作图退出铺满）。 */
   | { kind: "escape" }
-  /** Ctrl+Shift+W（Cmd+Shift+W）：关闭聚焦的格子（查看格只断开，PLAN §4.26）。 */
-  | { kind: "close-pane" }
+  /**
+   * Ctrl+Shift+W（Cmd+Shift+W）：关闭聚焦格子所在的整个标签页（用户 2026-12-04）。固定页不关，员工页先过
+   * 未保存检查；面板标题栏的关闭按钮与右键「关闭面板」仍然只关一格（PLAN §4.26）。
+   */
+  | { kind: "close-tab" }
   /** Ctrl+Shift+T（Cmd+Shift+T）：新标签页 + 新 shell（PLAN §4.26 快捷键表；shell 由 WB1 提供）。 */
   | { kind: "new-tab" }
   /** Ctrl+Shift+G（Cmd+Shift+G）：打开协作图；已开着就跳到那个标签页（用户 2026-12-03）。 */
@@ -98,7 +101,7 @@ export function zoomAction(event: Omit<KeyLike, "defaultPrevented" | "shiftKey">
 export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null {
   const mod = ctx.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!ctx.dialogOpen && ctx.paneActive && mod && event.shiftKey && !event.altKey && (event.code === "KeyW" || event.key.toLowerCase() === "w")) {
-    return { kind: "close-pane" };
+    return { kind: "close-tab" };
   }
   // 标签页的两个组合键也是在捕获阶段拦下、不发给终端（§4.26「快捷键」）。弹层开着时让给弹层：
   // 弹层里 Ctrl+Tab 不该悄悄换掉下面的标签页。
@@ -286,7 +289,7 @@ export function prevents(command: Command): boolean {
     command.kind === "focus-search" ||
     command.kind === "zoom" ||
     command.kind === "ui-zoom" ||
-    command.kind === "close-pane" ||
+    command.kind === "close-tab" ||
     command.kind === "new-tab" ||
     command.kind === "open-flow" ||
     command.kind === "cycle-tab"
