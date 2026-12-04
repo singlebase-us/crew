@@ -22,6 +22,7 @@ import {
   renameSheet,
   canCloseSheet,
   canMoveSheet,
+  closeTarget,
   pinnedCount,
   setPinned,
   sheetsToClose,
@@ -750,6 +751,36 @@ test("pinned tabs survive close, close others and close all", () => {
   const all = setPinned(setPinned(ws, second, true), third, true);
   assert.deepEqual(sheetsToClose(all, "close-all", first), []);
   assert.deepEqual(sheetsToClose(all, "close-others", first), []);
+});
+
+test("Ctrl+Shift+W on a split tab closes the whole tab, pinned tabs stay", () => {
+  // 用户 2026-12-04：Ctrl+Shift+W 与标签上的 × 同一条路径（`closeTab` → `sheetsToClose(ws, "close", 聚焦页)`），
+  // 分屏页整页关掉，不是只关聚焦的那一格。
+  let ws = openTab(EMPTY_WORKSPACE, term("t4a"));
+  ws = open(ws, { content: term("t4b"), where: "right" });
+  const split = ws.sheets[0];
+  assert.ok(split !== undefined && split.root.type === "split", "the tab is split");
+  assert.deepEqual(sheetsToClose(ws, "close", split.id), [split.id]);
+  // 固定页不受 Ctrl+Shift+W 影响：要先取消固定（`canCloseSheet`）。
+  ws = setPinned(ws, split.id, true);
+  assert.equal(canCloseSheet(ws, split.id), false);
+  assert.deepEqual(sheetsToClose(ws, "close", split.id), []);
+});
+
+test("close-tab targets the whole tab, close-pane keeps to the focused pane", () => {
+  // 用户 2026-12-04：Ctrl+Shift+W 关整个标签页（这次修的就是这处接线），标题栏 × / 右键「关闭面板」只关一格。
+  let ws = openTab(EMPTY_WORKSPACE, term("t4a"));
+  ws = open(ws, { content: term("t4b"), where: "right" });
+  const split = ws.sheets[0];
+  const leaf = focused(ws)?.leaf;
+  assert.ok(split !== undefined && leaf !== undefined, "the split tab has a focused pane");
+  assert.deepEqual(closeTarget(ws, "close-tab"), { kind: "sheet", id: split.id });
+  assert.deepEqual(closeTarget(ws, "close-pane"), { kind: "leaf", id: leaf.id });
+  // 固定页上照样给整页：能不能关由 `sheetsToClose` 过滤，命令本身不按标签页类型变。
+  ws = setPinned(ws, split.id, true);
+  assert.deepEqual(closeTarget(ws, "close-tab"), { kind: "sheet", id: split.id });
+  // 没有聚焦的格子（空工作区）什么都不关。
+  assert.equal(closeTarget(EMPTY_WORKSPACE, "close-tab"), null);
 });
 
 test("a click that opens new content lands in the preview tab", () => {

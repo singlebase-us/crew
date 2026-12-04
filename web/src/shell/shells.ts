@@ -64,11 +64,20 @@ export function onDutyAddresses(terminals: readonly { address: string }[]): Read
  * 关闭时会结束的 shell：网页新开的 shell 里，**此刻**没有在前台跑员工的那些（用户 2026-12-03：「当关闭员工
  * tab 的时候，员工不退出」）。前台 `crew run` 期间终端在在岗列表里（`onDuty`），左栏把它画成员工行、Shell
  * 组里不再列（`shellRows` 用同一个 `onDuty`），关闭就按员工实例只断开查看；agent 退出、label 摘掉后它只剩
- * `shells` 身份，关闭照旧结束 shell。格子的关闭、标签页的关闭、标题栏的图标都只看这一个集合。
+ * `shells` 身份，关闭照旧结束 shell。**单个格子**的关闭、标题栏的图标看这一个集合；整个标签页的关闭还要看
+ * `sheetHasStaff`（用户 2026-12-04，见 `shellsEndedWith`）。
  */
 export function shellsEndingOnClose(shells: ReadonlySet<string>, onDuty: ReadonlySet<string>): ReadonlySet<string> {
   if (onDuty.size === 0 || ![...shells].some((address) => onDuty.has(address))) return shells;
   return new Set([...shells].filter((address) => !onDuty.has(address)));
+}
+
+/**
+ * 标签页里有没有员工格（用户 2026-12-04）：查看格里是在岗员工实例，包括网页 shell 里前台 `crew run` 的那种。
+ * 判定与左栏同一个在岗集合（`onDutyAddresses(terminals)`），不另写一套。
+ */
+export function sheetHasStaff(sheet: Sheet, onDuty: ReadonlySet<string>): boolean {
+  return leaves(sheet.root).some((leaf) => leaf.content.kind === "term" && onDuty.has(leaf.content.address));
 }
 
 /** shell 格关闭 = 结束这个 shell；查看格关闭 = 只断开（PLAN §4.26「两种格子」）。 */
@@ -165,11 +174,21 @@ export function splitFrom(ws: Workspace, leafId: string): Content | null {
  * （2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问，用户 2026-12-01 拍板），所以只给
  * 地址、不给名字。顺序按面板在标签页里的顺序。
  *
+ * **标签页里至少有一个员工格时（`sheetHasStaff`）一个都不结束**（用户 2026-12-04：「如果一个 tab 里面至少
+ * 有一个 agent，则关闭这个 tab 的时候，不允许关闭这个 tab 里面的其他 shell」）：只断开，shell 继续留在左栏
+ * 「Shell」组里，可以再打开。没有员工的标签页照旧结束其中的 shell。单个 shell 格的关闭不走这里。
+ *
  * `ending` 是「正在结束」集合：已经在结束的不再结束一次（评审 P2，2026-12-02）。调用方要在未保存检查
  * **之后**用最新的标签页、`shells` 与集合算：等确认框期间自己退出的 shell 已经被移出标签页，不会再对着
  * 死地址 `kill`、弹一次 404。
  */
-export function shellsEndedWith(sheet: Sheet, shells: ReadonlySet<string>, ending: ReadonlySet<string> = EMPTY): string[] {
+export function shellsEndedWith(
+  sheet: Sheet,
+  shells: ReadonlySet<string>,
+  onDuty: ReadonlySet<string>,
+  ending: ReadonlySet<string> = EMPTY,
+): string[] {
+  if (sheetHasStaff(sheet, onDuty)) return [];
   return leaves(sheet.root).flatMap((leaf) =>
     leaf.content.kind === "term" && shells.has(leaf.content.address) && !ending.has(leaf.content.address)
       ? [leaf.content.address]

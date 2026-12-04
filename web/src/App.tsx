@@ -69,7 +69,7 @@ import { useTermSettings } from "./term/useTermSettings";
 import {
   type Content,
   activeTerminals,
-  canCloseSheet,
+  closeTarget,
   contentKey,
   contents,
   focused,
@@ -243,11 +243,11 @@ export function App() {
     () => withOpenedShells(shellAddresses(instances), openedShells.map((entry) => entry.address)),
     [instances, openedShells],
   );
+  // 在岗集合（`onDutyAddresses`）：左栏、单个格子的关闭、整个标签页的关闭都看这一份，不另写一套。
+  const onDuty = useMemo(() => onDutyAddresses(instances?.terminals ?? []), [instances]);
   // 关闭时会结束的 shell：此刻在前台跑着员工的网页 shell 不算（用户 2026-12-03），它按员工实例只断开查看。
-  const endsOnClose = useMemo(
-    () => shellsEndingOnClose(shells, onDutyAddresses(instances?.terminals ?? [])),
-    [shells, instances],
-  );
+  // 整个标签页的关闭还要看页里有没有员工格（`shellsEndedWith`，用户 2026-12-04）。
+  const endsOnClose = useMemo(() => shellsEndingOnClose(shells, onDuty), [shells, onDuty]);
   // 工作区聚焦的格子 → 左栏唯一那一行（用户 2026-12-02：圈要跟着 tab / 分屏的焦点走，且只圈一行）。
   // 同一地址既是实例又是组头 / shell 时 `focusRow` 取实例行。
   const rows = useMemo(() => sidebarRows(instances, shells), [instances, shells]);
@@ -469,9 +469,9 @@ export function App() {
 
   // 异步回调（会话结束的通知、等完未保存检查的关标签页）要读「此刻」的数据，不是创建回调那一次渲染的。
   // 提交之后再写，不在渲染期间写 ref（评审 P3）。
-  const latest = useRef({ label: terminalLabel, ws, endsOnClose, pending: optimisticEnds.ending.pending, t });
+  const latest = useRef({ label: terminalLabel, ws, shells, onDuty, pending: optimisticEnds.ending.pending, t });
   useLayoutEffect(() => {
-    latest.current = { label: terminalLabel, ws, endsOnClose, pending: optimisticEnds.ending.pending, t };
+    latest.current = { label: terminalLabel, ws, shells, onDuty, pending: optimisticEnds.ending.pending, t };
   });
 
   /**
@@ -494,9 +494,9 @@ export function App() {
   };
 
   /**
-   * 标签上的 ×：关掉整个标签页（C3），里面每一格按 C1 / C2——shell 一起结束、其余只断开，都不确认
-   * （2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问）。只有员工页的未保存检查还在
-   * （§4.26 里仅有的两处之一）。
+   * 标签上的 ×、Ctrl+Shift+W：关掉整个标签页（C3），里面每一格按 C1 / C2——shell 一起结束、其余只断开，都不
+   * 确认（2026-12-01 取代「含 shell 先确认」；含正在跑前台程序的 shell 也不问）。**页里有员工格时一个 shell
+   * 都不结束**（用户 2026-12-04，`shellsEndedWith`）。只有员工页的未保存检查还在（§4.26 里仅有的两处之一）。
    */
   const closeSheets = (ids: readonly string[]) => {
     void (async () => {
@@ -514,11 +514,11 @@ export function App() {
           }
         }
         if (!ok) continue;
-        // 检查可能等了很久：按此刻的标签页、`endsOnClose` 与「正在结束」集合算要结束哪些（评审 P2）。
+        // 检查可能等了很久：按此刻的标签页、`shells`、在岗集合与「正在结束」集合算要结束哪些（评审 P2）。
         const now = latest.current;
         const still = now.ws.sheets.find((entry) => entry.id === sheetId);
         if (still === undefined) continue;
-        const ending = shellsEndedWith(still, now.endsOnClose, now.pending);
+        const ending = shellsEndedWith(still, now.shells, now.onDuty, now.pending);
         focusAfterClose.current = true;
         workspace.closeSheet(sheetId);
         for (const address of ending) void endTerminal(address, [address]);
@@ -841,16 +841,14 @@ export function App() {
           return current !== null && paneCommand(current, { kind: "save" });
         case "escape":
           return current !== null && paneCommand(current, { kind: "escape" });
-        // 关闭聚焦的格子：查看格只断开（终端照常运行），员工页先过未保存检查（§4.26）。
-        case "close-pane": {
-          const at = focused(ws);
-          if (at === null) return false;
-          // 固定页里的格子不能这样关（用户 2026-12-02）：先取消固定，同标签上的 ×。
-          if (!canCloseSheet(ws, at.sheet.id)) return true;
-          const leafId = at.leaf.id;
-          void paneCanClose(at.leaf.content).then((ok) => {
-            if (ok) closePane(leafId);
-          });
+        // Ctrl+Shift+W 关闭聚焦格子所在的整个标签页（用户 2026-12-04）：关哪一层由 `closeTarget` 定，`close-tab`
+        // 给整页，与点标签上的 × 同一条路径（`closeSheets`）：固定页不关，员工页先过未保存检查。面板标题栏的
+        // 关闭按钮与右键「关闭面板」仍只关一格（`close-pane`）。
+        case "close-tab": {
+          const target = closeTarget(ws, "close-tab");
+          if (target === null) return false;
+          if (target.kind === "sheet") closeTab(target.id);
+          else closePane(target.id);
           return true;
         }
         case "focus-search":

@@ -379,7 +379,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Open the team flow": "打开协作图",
   "Next tab": "下一个标签页",
   "Previous tab": "上一个标签页",
-  "Close the focused pane (a shell pane also ends its shell)": "关闭聚焦的面板（shell 格会一起结束 shell）",
+  "Close the tab (a pinned tab stays; a tab with a staff member keeps its shells)": "关闭标签页（固定页不关；含员工的标签页不结束其中的 shell）",
   "Split the focused pane to the right": "向右拆一格（新格子里新开 shell）",
   "Split the focused pane downward (the second Ctrl is optional)": "向下拆一格（新格子里新开 shell；第二下可以不按 Ctrl）",
   "Focus the first … eighth pane": "聚焦第 1 … 8 格",

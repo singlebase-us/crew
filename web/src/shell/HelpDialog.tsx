@@ -10,7 +10,7 @@ const SHORTCUTS: [string, Msg][] = [
   ["Ctrl+Shift+G", "Open the team flow"],
   ["Ctrl+Tab", "Next tab"],
   ["Ctrl+Shift+Tab", "Previous tab"],
-  ["Ctrl+Shift+W", "Close the focused pane (a shell pane also ends its shell)"],
+  ["Ctrl+Shift+W", "Close the tab (a pinned tab stays; a tab with a staff member keeps its shells)"],
   ["Ctrl+\\", "Split the focused pane to the right"],
   ["Ctrl+K Ctrl+\\", "Split the focused pane downward (the second Ctrl is optional)"],
   ["Ctrl+1…8", "Focus the first … eighth pane"],

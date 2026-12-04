@@ -285,6 +285,20 @@ export function canCloseSheet(ws: Workspace, sheetId: string): boolean {
   return sheet !== undefined && !sheet.pinned;
 }
 
+/** 关闭类命令关的是哪一层：`close-tab` 关整页，`close-pane` 只关一格。 */
+export type CloseTarget = { kind: "sheet"; id: string } | { kind: "leaf"; id: string };
+
+/**
+ * 关闭命令 → 关哪个东西（用户 2026-12-04）：`Ctrl+Shift+W`（`close-tab`）与标签上的 × 一样关聚焦格子所在的
+ * **整个标签页**，标题栏 × / 右键「关闭面板」（`close-pane`）只关聚焦的那一格。没有聚焦的格子时 `null`。
+ * 钉在模型里，所以「键位连到哪种关闭」有测试管（`close-tab targets the whole tab, close-pane keeps to the focused pane`）。
+ */
+export function closeTarget(ws: Workspace, command: "close-tab" | "close-pane"): CloseTarget | null {
+  const at = focused(ws);
+  if (at === null) return null;
+  return command === "close-tab" ? { kind: "sheet", id: at.sheet.id } : { kind: "leaf", id: at.leaf.id };
+}
+
 /**
  * 关掉当前标签页之后该激活哪一页（用户 2026-12-03：「应该要跳转到他相邻的 tab」，照 VS Code）：
  * 标签栏上紧挨着的右边那一页，没有右边就左边那一页，都没有就是 `null`（空工作区）。固定页、预览页一视同仁。
