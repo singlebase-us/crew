@@ -54,6 +54,7 @@ import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
 import { TooltipProvider } from "./widgets/Tooltip";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
+import { helpKeys, platformOf } from "./term/clipboardKeys";
 import { useTheme } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
@@ -971,6 +972,9 @@ export function App() {
     settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
   };
 
+  // 帮助弹层的复制粘贴键位跟着页面所在的系统走（用户 2026-12-04），与终端里的判断是同一份。
+  const help = helpKeys(platformOf(navigator.platform));
+
   return (
     <TooltipProvider>
       <div
@@ -1108,7 +1112,9 @@ export function App() {
           </main>
         </div>
       </div>
-      {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}
+      {helpOpen ? (
+        <HelpDialog copyKey={help.copy} pasteKey={help.paste} onClose={() => setHelpOpen(false)} />
+      ) : null}
       {hireOpen ? (
         <HireDialog
           agents={meta.data?.agents ?? ["pi", "claude", "codex"]}
