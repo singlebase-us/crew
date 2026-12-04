@@ -29,12 +29,12 @@ import { useEndTerminal } from "./shell/useEndTerminal";
 import {
   openFailure,
   shellAddresses,
-  shellName,
   onDutyAddresses,
   shellsEndedWith,
   shellsEndingOnClose,
   splitFrom,
   startDir,
+  terminalTabName,
   withOpenedShells,
 } from "./shell/shells";
 import { afterPoll, NOTHING_SEEN, type Seen } from "./shell/gone";
@@ -350,24 +350,22 @@ export function App() {
   // 「员工」一节的顺序放在这里而不是 `Aside`：删除成功后要顺手把名字从 cookie 里去掉。
   const [staffOrder, moveStaffOrder, forgetStaffOrder] = useStaffOrder(staffNames);
   const terminalLabel = (address: string): string | null => {
-    // shell 的名字就是 hc 的终端名（`shell-1`），标签栏和标题栏都用它；查不到退回地址。
+    // 前台 `crew run` 认领的网页 shell 同时也在 `terminals` 里：按在岗实例取名，和左栏一致；
+    // 认领结束、label 摘掉后它只剩 shell 身份，回到 shell 名（用户 2026-12-04）。
+    const terminal = instances?.terminals.find((entry) => entry.address === address);
     const shell =
       openedShells.find((entry) => entry.address === address) ??
       instances?.shells?.find((entry) => entry.address === address);
-    if (shell !== undefined) {
+    if (terminal !== undefined || shell !== undefined) {
       // 刚开的 shell（`OpenedShell`）没有 label；已经刷新到的 `instances.shells` 里才有 `crew.alias`。
       const known = instances?.shells?.find((entry) => entry.address === address);
-      return shellName({ address, name: shell.name, alias: known?.alias ?? null });
-    }
-    const terminal = instances?.terminals.find((entry) => entry.address === address);
-    if (terminal !== undefined)
-      return spokenName(
-        shownTerminal(
-          { instance: terminal.name, staff: terminal.staff, alias: terminal.alias },
-          staffNames,
-          staffTitles,
-        ),
+      return terminalTabName(
+        terminal,
+        shell === undefined ? undefined : { address, name: shell.name, alias: known?.alias ?? null },
+        staffNames,
+        staffTitles,
       );
+    }
     // 不是 crew 实例、而是某组的上级（通常是 Commander）：和左栏组头一样，名字 · agent · 位置。
     const parent = instances?.tree?.find((group) => group.parent?.address === address)?.parent;
     if (parent === undefined || parent === null) return null;

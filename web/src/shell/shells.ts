@@ -9,6 +9,7 @@
 
 import type { HcTerminal, Instances } from "../api/types.ts";
 import type { Msg, Params } from "../i18n/core.ts";
+import { shownTerminal, spokenName } from "../naming.ts";
 import { leaves } from "../workspace/model/tree.ts";
 import type { Content, Sheet, Workspace } from "../workspace/model/sheets.ts";
 import type { PendingEnds } from "./pendingEnd.ts";
@@ -88,6 +89,29 @@ export function shellName(terminal: {
   if (alias !== null && alias !== "") return alias;
   const name = terminal.name ?? null;
   return name === null || name === "" ? terminal.address : name;
+}
+
+/**
+ * 标签栏 / 面板标题栏上的名字（PLAN §4.26 S1、DESIGN 第 24 条）：网页 shell 里前台 `crew run` 时，
+ * 同一个地址既在 `shells` 里、也在 `terminals` 里（认领中，PLAN §4.8）——这时按在岗实例取名，和左栏
+ * 一致，而不是继续叫 `shell-<n>`；认领结束、label 摘掉后它只剩 `shells` 身份，回到 shell 名。
+ *
+ * `terminal` 是 `/api/instances` 的 `terminals` 行（含认领中的网页 shell）；`shell` 是同一地址的
+ * shell 行（`instances.shells`，或刚开出来、还没被列出的那个）。都不是时返回 `null`，由调用方退回地址。
+ */
+export function terminalTabName(
+  terminal: { name?: string | null; staff?: string | null; alias?: string | null } | undefined,
+  shell: { address: string; name?: string | null | undefined; alias?: string | null | undefined } | undefined,
+  staffNames: readonly string[],
+  staffTitles: ReadonlyMap<string, string>,
+): string | null {
+  if (terminal !== undefined) {
+    return spokenName(
+      shownTerminal({ instance: terminal.name, staff: terminal.staff, alias: terminal.alias }, staffNames, staffTitles),
+    );
+  }
+  if (shell === undefined) return null;
+  return shellName(shell);
 }
 
 /**

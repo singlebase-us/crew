@@ -15,8 +15,10 @@ import {
   shellsEndingOnClose,
   splitFrom,
   startDir,
+  terminalTabName,
   withOpenedShells,
 } from "./shells.ts";
+import { sheetName } from "../workspace/view/sheetName.ts";
 
 function instances(shells: HcTerminal[] | null): Instances {
   return { terminals: [], tree: [], shells };
@@ -206,4 +208,61 @@ test("the sidebar and the close rule use the same on-duty set", () => {
   const rows = shellRows(listed, NO_ENDS, onDuty)?.map((terminal) => terminal.address);
   assert.deepEqual(rows, ["t8"]);
   assert.deepEqual([...shellsEndingOnClose(new Set(["t9", "t8"]), onDuty)], rows);
+});
+
+test("a shell claimed by a staff member takes the staff's name on its tab, not the shell name", () => {
+  // 用户 2026-12-04：网页 shell 里前台 `crew run` 之后，左栏已经是员工名，标签页却还叫 `shell-1`。
+  const titles = new Map([["commander", "lead"]]);
+  const claimed = { name: "shell-1", staff: "commander", alias: null };
+  assert.equal(terminalTabName(claimed, { address: "t20", name: "shell-1" }, ["commander"], titles), "lead");
+  // `crew alias` 起的显示名优先于 title，和左栏一致。
+  assert.equal(
+    terminalTabName({ ...claimed, alias: "boss" }, { address: "t20", name: "shell-1" }, ["commander"], titles),
+    "boss",
+  );
+  // 员工不在名单里时也按 `crew.staff` 叫，不回退到 `shell-1`。
+  assert.equal(
+    terminalTabName({ ...claimed, staff: "ghost" }, { address: "t20", name: "shell-1" }, ["commander"], titles),
+    "ghost",
+  );
+});
+
+test("the tab goes back to the shell name after the claim ends", () => {
+  // agent 退出、label 摘掉：同一地址只剩 `shells` 身份。
+  assert.equal(
+    terminalTabName(undefined, { address: "t20", name: "shell-1", alias: null }, ["commander"], new Map()),
+    "shell-1",
+  );
+  assert.equal(
+    terminalTabName(undefined, { address: "t20", name: null, alias: "logs" }, [], new Map()),
+    "logs",
+    "用 crew alias 起过名的 shell 仍然显示它",
+  );
+  assert.equal(terminalTabName(undefined, undefined, [], new Map()), null, "查不到时由调用方退回地址");
+});
+
+test("a tab renamed by the user keeps its name when the shell is claimed", () => {
+  const leaf = (address: string): Leaf<Content> => ({
+    type: "leaf",
+    id: "p1",
+    content: { kind: "term", address, name: null },
+  });
+  const sheet: Sheet = {
+    id: "s1",
+    focus: "p1",
+    title: "build",
+    pinned: false,
+    preview: false,
+    root: leaf("t20"),
+  };
+  const label = (): string =>
+    terminalTabName(
+      { name: "shell-1", staff: "commander", alias: null },
+      { address: "t20", name: "shell-1" },
+      ["commander"],
+      new Map([["commander", "lead"]]),
+    ) ?? "t20";
+  assert.equal(sheetName(sheet, label), "build");
+  // 清空用户起的名字后，回到认领中的员工名。
+  assert.equal(sheetName({ ...sheet, title: null }, label), "lead");
 });
