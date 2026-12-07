@@ -95,7 +95,35 @@ impl FakeServe {
     }
 }
 
+/// Records the events serve pushed, as the text the sink got.
+#[derive(Default)]
+struct Pushed(Mutex<Vec<String>>);
+
+impl EventSink for Pushed {
+    fn event(&self, payload: String) {
+        lock(&self.0).push(payload);
+    }
+}
+
+impl Pushed {
+    fn wait(&self, n: usize) -> Vec<String> {
+        for _ in 0..200 {
+            let got = lock(&self.0).clone();
+            if got.len() >= n {
+                return got;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("fewer than {n} events: {:?}", lock(&self.0));
+    }
+}
+
 fn connect() -> (Arc<Backend>, Hello, Vec<String>, FakeServe) {
+    let (backend, hello, skipped, serve, _) = connect_with_events();
+    (backend, hello, skipped, serve)
+}
+
+fn connect_with_events() -> (Arc<Backend>, Hello, Vec<String>, FakeServe, Arc<Pushed>) {
     let (shell_stdin, serve_in) = pipe();
     let (mut serve_out, shell_stdout) = pipe();
     let mut greeting = b"wsl: notice\n".to_vec();
@@ -103,16 +131,49 @@ fn connect() -> (Arc<Backend>, Hello, Vec<String>, FakeServe) {
     greeting.extend(wire::encode(
         0,
         wire::HELLO,
-        br#"{"api":5,"build":{"version":"0.0.1","commit":"abc1234"}}"#,
+        format!(r#"{{"api":{EXPECTED_API},"build":{{"version":"0.0.1","commit":"abc1234"}}}}"#)
+            .as_bytes(),
     ));
     serve_out.write_all(&greeting).unwrap();
+    let pushed = Arc::new(Pushed::default());
+    let events: Arc<dyn EventSink> = pushed.clone();
     let (backend, hello, skipped) =
-        Backend::connect(shell_stdin, shell_stdout, Duration::from_secs(5)).unwrap();
+        Backend::connect(shell_stdin, shell_stdout, Duration::from_secs(5), events).unwrap();
     let serve = FakeServe {
         out: Some(serve_out),
         input: serve_in,
     };
-    (backend, hello, skipped, serve)
+    (backend, hello, skipped, serve, pushed)
+}
+
+#[test]
+fn an_event_frame_reaches_the_event_sink_unparsed() {
+    let (backend, _, _, mut serve, pushed) = connect_with_events();
+    // The shell does not read the JSON: a topic it has never heard of, and
+    // text that is not JSON at all, both reach the sink byte for byte.
+    serve.write(&wire::encode(0, wire::EVENT, br#"{"topic":"staff"}"#));
+    serve.write(&wire::encode(0, wire::EVENT, br#"{"topic":"later","n":1}"#));
+    serve.write(&wire::encode(0, wire::EVENT, b"not json"));
+    assert_eq!(
+        pushed.wait(3),
+        [
+            r#"{"topic":"staff"}"#,
+            r#"{"topic":"later","n":1}"#,
+            "not json"
+        ]
+    );
+    // Requests keep working around events.
+    let caller = Arc::clone(&backend);
+    let call = thread::spawn(move || caller.api("GET", "/api/staff", None, None));
+    let request = serve.frame();
+    serve.write(&wire::encode(0, wire::EVENT, br#"{"topic":"staff"}"#));
+    serve.write(&wire::encode(
+        request.channel,
+        wire::RESPONSE,
+        br#"{"status":200,"content_type":"application/json; charset=utf-8","body":"[]"}"#,
+    ));
+    assert_eq!(call.join().unwrap().body, "[]");
+    assert_eq!(pushed.wait(4).len(), 4);
 }
 
 #[test]
@@ -282,8 +343,13 @@ fn a_serve_without_hello_is_refused() {
         .write_all(b"http://127.0.0.1:1/?token=x\n")
         .unwrap();
     drop(serve_out);
-    let err = Backend::connect(shell_stdin, shell_stdout, Duration::from_secs(5))
-        .err()
-        .unwrap();
+    let err = Backend::connect(
+        shell_stdin,
+        shell_stdout,
+        Duration::from_secs(5),
+        Arc::new(Pushed::default()),
+    )
+    .err()
+    .unwrap();
     assert!(err.contains("CREW-STDIO/1"), "{err}");
 }

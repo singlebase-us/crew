@@ -1931,8 +1931,8 @@ flowchart LR
 |---|---|
 | `src/staff/watch.rs` | `staff::watch::tests::access_changes_do_not_wake_the_watcher`、`staff::watch::tests::only_staff_and_config_toml_count_at_the_root`、`staff::watch::tests::a_burst_fires_once_after_the_quiet_window`、`staff::watch::tests::a_steady_stream_fires_within_the_max_delay`、`staff::watch::tests::fingerprint_skips_dot_entries_and_directory_times`、`staff::watch::tests::an_unchanged_fingerprint_sends_nothing`、`staff::watch::tests::a_failed_walk_sends_and_forgets_the_baseline` |
 | `src/infra/watch.rs` | `infra::watch::tests::fs_type_comes_from_the_longest_mount_prefix`、`infra::watch::tests::event_kinds_map_to_access_other_and_rescan` |
-| `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event` |
-| `desktop/src/backend/tests.rs` | `an_event_frame_reaches_the_event_sink_unparsed` |
+| `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event`（EV2 已加） |
+| `desktop/src/backend/tests.rs` | `backend::tests::an_event_frame_reaches_the_event_sink_unparsed` |
 
 集成测试（真实 inotify，临时 `CREW_HOME`，经 `Sandbox` 起 `crew serve --stdio` 并读帧；等事件最多 5 s，断言「没有事件」时等 2 s，比最长去抖 1 s 长）：
 

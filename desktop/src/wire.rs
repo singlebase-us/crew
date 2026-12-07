@@ -26,6 +26,9 @@ pub const TERM_DATA: u8 = 0x22;
 pub const TERM_CREDIT: u8 = 0x23;
 pub const TERM_CLOSE: u8 = 0x24;
 pub const TERM_ERROR: u8 = 0x25;
+/// serve pushes this on its own (PLAN §4.35.6): channel 0, a JSON text
+/// such as `{"topic":"staff"}` that the shell never reads.
+pub const EVENT: u8 = 0x30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
