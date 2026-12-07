@@ -53,7 +53,7 @@ export interface TermPaneProps {
   uiTheme: Theme;
   /** 工作区把这个面板标为聚焦：只有它在连上时拿焦点（改之前每个终端连上都抢）。 */
   focused: boolean;
-  /** 所在标签页可见；为假时停放（关 WS、交还 WebGL，保留画面）。 */
+  /** 所在标签页可见；为假时停放（关 WS，保留画面；打开的终端多了或闲置久了会被淘汰，见 `liveBudget.ts`）。 */
   visible: boolean;
   /** 所在格子（面板 id）：同一格子换终端时，新会话接手这个格子的 xterm。 */
   slot: string;
@@ -101,8 +101,8 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot, onCl
     };
   }, [address, slot]);
 
-  // 标签页停放与恢复。恢复要在这一帧画出来之前做（layout effect）：停放时交还了 WebGL，xterm 退回的 DOM 渲染
-  // 在隐藏期间画不出东西；放到普通 effect 里，切回来的第一帧就是一块空白（逐帧截图实测），之后才换回 WebGL。
+  // 标签页停放与恢复。恢复要在这一帧画出来之前做（layout effect）：被淘汰过的终端要新建 xterm 与 WebGL；放到普通
+  // effect 里，切回来的第一帧就是一块空白（逐帧截图实测），之后才画出来。
   useLayoutEffect(() => {
     handleRef.current?.setVisible(visible);
   }, [visible, address, slot]);
