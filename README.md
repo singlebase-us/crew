@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=a728723b3e57 source-commit=174f98f -->
+<!-- i18n: source=README.zh-CN.md source-sha256=84a11e1bf19e source-commit=d7dc051 -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -46,6 +46,14 @@ make install             # WSL only: installs on this Linux and on this Windows 
 ```
 
 Open **crew** from the Start menu; on the first start pick "This computer" or a WSL distribution, after that it opens straight into the workspace. The app starts `crew serve --stdio` in the background and the page talks to it only through the app: no port, no browser.
+
+## Quick start
+
+1. In the crew app, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> to open a new terminal;
+2. `cd` to your working directory;
+3. Type `crew` to open the staff picker, choose **commander** and press Enter.
+
+That starts your first staff member. From then on, tell it what you want done: it splits the work, assigns it and accepts it.
 
 ## Your first staff member
 
