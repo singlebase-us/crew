@@ -7,6 +7,7 @@
 // 由 web.mjs 用 `addInitScript` 注入，在页面任何脚本之前运行；只用 web.mjs 暴露的两个函数：
 //   window.__crewVerifyCall(command, argsJson) → Promise<结果 JSON 文本>
 //   window.__crewVerifyDeliver = (channelId, kind, payload) 由 Node 回调，往 Channel 里送消息
+//   window.__crewVerifyEmit = (event, payload) 由 Node 回调，发窗口事件（`serve-event`，PLAN §4.35.6）
 (() => {
   const channels = new Map();
   let nextChannel = 1;
@@ -44,8 +45,9 @@
   }
 
   const listeners = new Map();
-  window.__crewVerifyEmit = (event) => {
-    for (const handler of listeners.get(event) ?? []) handler({ event, payload: null });
+  // Node 往页面发窗口事件：`serve-event` 的 payload 是 serve 推来的原文（同真外壳，不解析），其余为 null。
+  window.__crewVerifyEmit = (event, payload = null) => {
+    for (const handler of listeners.get(event) ?? []) handler({ event, payload });
   };
 
   Object.defineProperty(window, "__TAURI__", {

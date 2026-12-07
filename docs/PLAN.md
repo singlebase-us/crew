@@ -1951,7 +1951,7 @@ flowchart LR
 
 实测（verify-crew）：
 
-- 替身（Linux，`crew-verify`，EV5 之后）：页面开着、焦点留在页面上不动，另开终端用同一个 run 的 CLI `hire` → `rename` → `mem add` → `delete --confirm`，每一步之后 2 s 内左栏跟着变（截图 + `web console` 里没有 4xx/5xx）；之后 60 s 不动，替身记下的 `serve-event` 没有新增（替身把收到的每条 `serve-event` 记一行进 `web console`，EV5 做；无自激）。
+- 替身（Linux，`crew-verify`，EV5 之后）：页面开着、焦点留在页面上不动，另开终端用同一个 run 的 CLI `hire` → `rename` → `mem add` → `delete --confirm`，每一步之后 2 s 内左栏跟着变（截图 + `web console` 里没有 4xx/5xx）；之后 60 s 不动，替身记下的 `serve-event` 没有新增（替身把收到的每条 `serve-event` 记进 `crew-verify web serve-events`，`web console` 仍只放错误、应为 `[]`；无自激）。
 - 真 app（Windows + WSL，`references/features/desktop.md` 的隔离 `CREW_HOME`）：app 窗口**不在前台**（焦点在别的窗口，证明不是获焦刷新），在 WSL 里用同一个 `CREW_HOME` 跑 CLI 的 hire / rename / delete，逐步截图左栏；serve 的 stderr 里没有 `ignored a frame`。
 
 #### 4.35.10 实施拆分

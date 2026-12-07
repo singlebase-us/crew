@@ -65,6 +65,7 @@ function usage(code = 2) {
   aria [--selector CSS] [--out 文件]   打印 ARIA 快照，可同时写进证据目录
   toast                       打印 #toast-msg 的文本/class/role/hidden
   console                     打印页面 console error / pageerror（应为空）
+  serve-events                替身收到并转给页面的每条 serve-event（{at, payload}，PLAN §4.35；数有没有自激）
   shot --out 文件 [--full]     截图；相对路径落在证据目录
   size --size WxH            改视口尺寸（测窄窗口、1280×800 与 760×640 的对照）
   eval --js '表达式'           逃生口：返回 JSON；优先用上面的稳定动作
@@ -113,7 +114,7 @@ function appCsp(nonce) {
     : `${csp}; style-src 'self' 'nonce-${nonce}'`;
 }
 
-async function installShell(context, page, events) {
+async function installShell(context, page, events, received) {
   const m = /^http:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]+)$/u.exec(URL_);
   if (!m) die("URL 不是 crew serve 打印的地址", "由 crew-verify web start 启动");
   if (!APP_DIST || !fs.existsSync(path.join(APP_DIST, "app.html"))) {
@@ -216,6 +217,17 @@ async function installShell(context, page, events) {
     set_ui_lang: async () => null,
   };
 
+  // 员工变更事件（PLAN §4.35.6）：真外壳把 serve 的 EVENT 帧原样发成窗口事件 `serve-event`；替身连 HTTP 调试口的
+  // `/api/events/ws`，每条文本帧照样发给页面，并记进 `received`（`web serve-events` 列出），用来数有没有自激。
+  // 事件流意外断开算错，记进 `web console`。
+  const stream = new WebSocket(`ws://127.0.0.1:${m[1]}/api/events/ws`, { headers: headers() });
+  stream.addEventListener("message", (e) => {
+    if (typeof e.data !== "string") return;
+    received.push({ at: new Date().toISOString(), payload: e.data });
+    page.evaluate(([p]) => window.__crewVerifyEmit?.("serve-event", p), [e.data]).catch(() => {});
+  });
+  stream.addEventListener("close", (e) => events.push(`serve-event stream closed (${e.code})`));
+
   await page.exposeFunction("__crewVerifyCall", async (command, argsJson) => {
     const fn = commands[command];
     if (fn === undefined) return JSON.stringify({ error: `command ${command} not allowed` });
@@ -273,7 +285,8 @@ async function daemon() {
     await d.accept().catch(() => {});
   });
 
-  await installShell(context, page, events);
+  const serveEvents = [];
+  await installShell(context, page, events, serveEvents);
   await page.goto(APP_URL, { waitUntil: "load" });
   await page.waitForSelector("#staff .row, #staff .note, main .empty, main .body", { timeout: DEFAULT_TIMEOUT });
 
@@ -388,6 +401,8 @@ async function daemon() {
         });
       case "console":
         return events;
+      case "serve-events":
+        return serveEvents;
       case "eval":
         return await page.evaluate(a.js);
       case "url":
