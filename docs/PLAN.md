@@ -35,8 +35,9 @@ src/
     fsutil.rs            ★ 受管写入的唯一出口：write_atomic()、append_line()、StaffLock
     secrets.rs           凭据扫描（所有写入都要调用）
     version.rs random.rs sys.rs   内容版本号、随机源、原生 Windows 系统调用
+    watch.rs             文件事件（`notify` 的唯一使用处）与挂载点的文件系统类型（§4.35，EV1 新增）
   config/            L1  config.toml（mod.rs）、员工 MCP 与 MCP_SERVER_NAME（mcp.rs）、skill 解析（skills.rs）
-  staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）
+  staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）、员工数据变化的判定：范围、去抖、指纹（watch.rs，§4.35）
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
   report.rs          L1  成员报告首部（结论、未验证项）的解析与验收门禁规则（§4.18）
   agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、会话定位
@@ -107,6 +108,7 @@ scripts/
 | `sha1_smol` | 新增（§4.23 M1） | WebSocket 握手的 `Sec-WebSocket-Accept`：RFC 6455 §4.2.2 要 `base64(sha1(key + GUID))`。它约 200 行、无依赖、无 `unsafe`，比自己写 SHA-1 省一轮位运算评审 | 手写 SHA-1：位运算和填充容易写错，且要自己造测试向量；`sha1`：多 `digest` / `generic-array` 一层；`ring`、`openssl`：带 C 依赖，为一次哈希不值得 |
 | `pulldown-cmark`（`default-features = false`，`html`） | 新增（S2） | `crew serve` 在 Rust 侧把 PROFILE.md 渲染成 HTML：CommonMark + GFM 表格 / 任务列表 / 删除线 / 脚注，以及 Obsidian 式 `[[wikilink]]`（`ENABLE_WIKILINKS`）。事件流可以逐个改写，原始 HTML 转成文本、危险链接去掉，都在渲染之前完成。传递依赖 `bitflags`、`memchr`、`unicase`、`pulldown-cmark-escape`，均无 C 依赖；关掉默认的 `getopts`（只给它自带的命令行程序用） | `comrak`：功能最全，但依赖多（`typed-arena`、`entities` 等），AST 方式改写比事件流麻烦；`markdown`（markdown-rs）：体积更大、更慢，过滤 HTML 只有全开/全关；前端 vendoring `marked` + DOMPurify：要在 JS 里再做一遍 XSS 过滤，且任务要求渲染在 Rust 侧；手写：CommonMark 的边界规则（嵌套列表、惰性续行、表格）很容易写错 |
 | `crossterm` 0.29（`default-features = false`，开 `events`、`windows`） | 新增（§4.34 TUI，2026-12-03 Commander 批准） | 光敲 `crew` 打开的员工选择器（§4.34）要用的终端原语：raw mode、备用屏、隐藏光标、按键事件（含 Windows 控制台的 `ReadConsoleInput`）、窗口尺寸。只用它，不用 TUI 框架：画面就是「一行过滤框 + 一屏列表 + 一行状态」，渲染写成纯函数 `fn render(state, width, height) -> Vec<String>`（宽度走已有的 `view/table.rs` 显示宽度），单测直接断言行内容，crossterm 只负责把这些行写到屏上、把按键读回来。关掉 `derive-more`（多一个过程宏 crate）和 `bracketed-paste`（过滤框不需要）。传递依赖（全部目标平台合计 27 个 crate，2026-12-03 在空 crate 上用 `cargo tree -e normal --target all` 数）：unix 上 `rustix`、`mio`、`signal-hook`、`signal-hook-mio`、`parking_lot`、`bitflags` 等，Windows 上 `crossterm_winapi`、`winapi`；都无 C 依赖、无异步运行时（验证照旧：`cargo tree -p crew-rs -e normal \| grep tokio` 无输出） | `ratatui`（0.30，底下同样是 crossterm）：布局、组件、双缓冲 diff 对一屏一个列表用不上，传递依赖 76 个（同法数），多出 `darling`、`derive_more`、`strum`、`thiserror`、`time` 等过程宏和 `unicode-segmentation`、`itertools`、`lru`、`compact_str`；手写 ANSI：转义序列好写，但 raw mode 在 unix 要 termios（`tcgetattr`/`tcsetattr`、`SIGWINCH`），原生 Windows 要 `SetConsoleMode`/`ReadConsoleInputW` 和键码翻译，三个平台的按键解码（方向键、Esc 与 Alt 前缀的区分、UTF-8 / IME 输入）正是「手写容易出错」；`dialoguer`（`FuzzySelect`）：列表按它自己的模糊分数重排，做不到「最近用过的排前面」，也不能把不可用的员工置灰、选中时说明原因；`skim`：只支持 unix，原生 Windows 编不过；`termion`：不支持 Windows |
+| `notify` 8.2（默认 feature，即 macOS 走 FSEvents；不开 `crossbeam-channel`、`serde`、`macos_kqueue`） | 新增（§4.35 EV1，待 Commander 批准） | `crew serve` 监听 `<CREW_HOME>/staff/` 与 `config.toml` 的变化，主动推「员工变了」（§4.35；用户 2026-12-07 定下只做事件驱动、不轮询）。三个平台各用系统机制：Linux inotify、原生 Windows `ReadDirectoryChangesW`、macOS FSEvents；同步 API，回调跑在它自己的线程上，用 std `mpsc` 交给 crew 的线程，不需要异步运行时。只在 `src/infra/watch.rs` 里用（§4.35.3）。**版本**：选 8.2 不选 9.0——9.0 及其 `notify-types` 2.3 要 Rust 1.91，主 crate 的 `rust-version` 是 1.89；在 `rust-version = "1.89"` 的空 crate 上 `cargo generate-lockfile` 解出 `notify` 8.2.2 + `notify-types` 2.2.0（2026-12-07）。**传递依赖**（2026-12-07 在空 crate 上用 `cargo tree -e normal --target <三元组>` 数，与主 crate 现有依赖逐个比对）：Linux 新增 `notify`、`notify-types`、`inotify`、`inotify-sys`、`walkdir`、`same-file`（`mio`、`libc`、`log`、`bitflags` 已有）；Windows 新增 `notify`、`notify-types`、`walkdir`、`same-file`、`winapi-util`（`windows-sys` 0.61 已有）；macOS 新增 `notify`、`notify-types`、`walkdir`、`same-file`、`objc2-core-foundation`、`objc2-core-services`（调系统框架，没有要编译的 C 代码）。都没有 tokio；`x86_64-pc-windows-gnu` 交叉编译通过。**实测**（同日，空 crate）：WSL2 ext4 上原子写、建目录、改名、移出 `staff/` 都收到事件，读文件与持锁报为 `Access`；原生 Windows（交叉编译的 exe 经 WSL 互操作在宿主上跑）同样都收到，但种类粗（多为 `Modify(Any)`），所以「推不推」不按种类、按指纹定（§4.35.4）；WSL2 的 `/mnt/c`（9p / drvfs）上一条事件都没有（§4.35.5 给警告）。macOS 没有实测。验证：`cargo tree -p crew-rs -e normal \| grep tokio` 无输出；`make check-all` exit 0 | 手写 inotify（`libc` 声明 + 读事件缓冲）：只解决 Linux，原生 Windows 的 `ReadDirectoryChangesW` 要 overlapped IO 与缓冲区解析、macOS 的 FSEvents 要 CoreServices 回调，三套 `unsafe` FFI 加递归监听的「新子目录补监听」正是「手写容易出错」；`notify-debouncer-mini` / `-full`：多一个 crate，而去抖之后仍要按指纹判断（`Access` 自激、Windows 种类粗），它省不掉这一层，`-full` 还要维护文件 id 缓存；serve 内定时比 mtime：本质是轮询，用户否决；写入方通知 serve（CLI / MCP 写完连上 serve 报一声）：stdio 模式的 serve 没有可被找到的地址，要在 `~/.crew` 放会合文件，且旧版本 crew 与手改文件都不会通知；`notify` 的 `macos_kqueue`：要给每个文件开描述符，文件多时撞上限 |
 
 **前端依赖（不是 crate，不进 `Cargo.toml`；pnpm 项目在仓库根，见 §4.14）**：
 
@@ -385,10 +387,11 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | EF | 推理强度 `effort`，网页可改 agent | §4.25 | — |
 | WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB2；WB3 作废，由 SC 取代） | §4.26 | — |
 | SC | `crew serve` 并发分发与 hc 调用期限（ADR 0002） | §4.27 | — |
+| EV | 员工数据变了 app 自动跟上：serve 监听、经 stdio 推事件（ADR 0005，**未开始**，分 EV1–EV5） | §4.35 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。网页新开 shell（DESIGN 第 29 条，§4.26 WB1）不是上岗：请求里没有程序和任务，serve 调的是库的 `shell::open`，不是 `hc::run`。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
-**未排期**：在岗状态用 SSE 推送（现在前端每 3 秒轮询 `/api/instances`）；`crew` 不带参数等同 `crew serve`（现在是用法错误，exit 2）；macOS 走 unix 代码路径，没有实测。做之前先在这里写成任务。
+**未排期**：在岗状态改为推送（现在前端每 3 秒轮询 `/api/instances`；可复用 §4.35 的通道，见 §4.35.11）；`crew` 不带参数等同 `crew serve`（现在是用法错误，exit 2）；macOS 走 unix 代码路径，没有实测。做之前先在这里写成任务。
 
 **通用验收**（每个任务都必须满足）：AGENTS.md「格式与静态检查」的命令全部 exit 0；`git grep -n 'home_dir\|"\.crew"' -- tests/` 无输出（测试不碰真实 home）。每个阶段单独一个分支、单独合并。
 
@@ -1643,7 +1646,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 `onData` 的每条消息是一段原始终端字节（`ArrayBuffer`）。外壳读空就发：阻塞取到第一段后，把已经到达的都取完，最多攒 64 KiB 发一条，不用定时器。
 
-窗口事件：`backend-restarted`（无载荷）在 serve 重启并通过 hello 校验后发给 `crew` 窗口；页面重新拉数据、重开终端。重启后 `api` 不相等时不发，`crew` 窗口换成失败屏。`backend-state`（无载荷）在连接状态可能变化时发给 `crew` 窗口，页面收到后调 `get_backend`。
+窗口事件：`backend-restarted`（无载荷）在 serve 重启并通过 hello 校验后发给 `crew` 窗口；页面重新拉数据、重开终端。重启后 `api` 不相等时不发，`crew` 窗口换成失败屏。`backend-state`（无载荷）在连接状态可能变化时发给 `crew` 窗口，页面收到后调 `get_backend`。`serve-event`（§4.35，EV3 起）：载荷是 serve `EVENT` 帧 payload 的原文（字符串，例如 `{"topic":"staff"}`），外壳不解析、原样发给 `crew` 窗口；页面按 `topic` 静默重取。
 
 页面入口：`crew` 窗口加载 app 内的 `app.html`（与选择页 `index.html` 同在 `frontendDist`）。
 
@@ -1673,6 +1676,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 | `0x23 TERM_CREDIT` | 外壳 → serve | 流号 | `u32 LE` 字节数（页面的 `term_ack`） |
 | `0x24 TERM_CLOSE` | 双向 | 流号 | 外壳 → serve：空，关闭；serve → 外壳：`{"code","reason"}` |
 | `0x25 TERM_ERROR` | serve → 外壳 | 流号 | `{"status","error","hint"}`：打开失败，流随之结束 |
+| `0x30 EVENT` | serve → 外壳 | 0 | `{"topic":"staff"}`：服务器主动推送，数据变了、该重取了（§4.35，EV2 起）；`topic` 只加不改，外壳原样转成窗口事件 `serve-event` |
 
 - 请求在 serve 里照 §4.27 分发：读请求进读池、写请求进唯一的写线程、队列满回 503；路由、`If-Match`、`{error,hint}` 与 HTTP 完全相同（同一个 `Server::dispatch`）。stdio 不过 guard（管道只有父进程持有，等同鉴权）；HTTP 模式照旧过 guard。
 - 终端流：每条一个线程，与 WS 相同地 attach（失败回 `TERM_ERROR`；终端已结束则直接 `TERM_CLOSE` 4000）；输出写成 `TERM_DATA`，**不在 serve 里给 hc 记 CREDIT**，只转发外壳的 `TERM_CREDIT`，背压从页面一路传到 hc。没有 ping / 看门狗：外壳死了 stdin 就 EOF，serve 退出时 drop 全部写端。
@@ -1682,6 +1686,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 - `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`API_LEVEL` 现为 5（4 是主干已有的版本，5 是显示名路由进来时升的）：新增路由也升号（2026-12-03 Commander 决定）——老页面不调 `POST /api/terminals/<address>/alias`（第 17 项），但新页面打旧 serve 会拿到 404 才发现版本不匹配；升号让外壳在 hello 就拒绝启动并给出升级命令，比页面上少一个功能清楚。`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
 - 外壳编进 `EXPECTED_API`，hello 的 `api` 必须严格相等，否则结束 serve，`crew` 窗口的失败屏报错：两边的 `api` 与 commit、可以照做的升级命令（WSL：在发行版里重新安装 crew，例如 `make install-linux`；本机：重新运行安装包），用户点「重试」即重新探测。
+- EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升一号（合并时主干是 5 就升到 6），`EXPECTED_API` 同一提交改。
 - 检查：`arch_tests::desktop_expects_the_served_api_level`（读 `desktop/src/backend.rs` 断言两数相等）。改接口时是否升号靠评审：路由表改动必须同时说明「只加字段」还是升号。
 
 #### 4.31.4 验收
@@ -1809,6 +1814,165 @@ Talk along your report chain: tasks go down, reports go up to {report_to}. Peers
 #### 4.33.7 以后：`crew msg` 网关
 
 按 §4.33.1 的标签校验消息方向（`assign` / `handoff` 向下、`report` 向上、`escalate` 可跳到 Commander 并抄送直属上级、`consult` 只限对接人）、写审计日志、再 `hc send`；员工经 MCP 用。本次不做（用户 2026-12-03）。
+
+### 4.35 EV：员工数据变了，app 自动跟上（serve 监听、经 stdio 推事件）
+
+依据：DESIGN 第 34 条、ADR 0005（看板 crew-rs#336；用户 2026-12-07 拍板「只做事件驱动方案 A，不要定时轮询，也不要窗口获焦刷新兜底」）。本节写的验收测试名都是**尚未实现**的短名（不带 `模块::tests::` 前缀，`arch_tests::plan_test_names_exist_in_code` 不查）；实现时改成完整写法，让检查生效（同 §4.26 的做法）。
+
+#### 4.35.1 问题与约束
+
+- 现状：左栏员工列表与 lint 徽章只在页面挂载时取一次（`web/src/App.tsx` 的 `useAsync(api.staff.list)` / `useAsync(api.lint)`），只有 app 自己的招聘、改名、删除会 `reload()`。用 CLI、MCP（员工 `crew_mem_add` 也会改 `memory_entries`）、或 app 里终端中的 Commander 改了员工，左栏不变，要重开 app。
+- 受影响的人：开着 app、同时让 Commander（多半就在 app 的终端里）招人、改名、删人的用户。
+- 不能动的约束：不轮询、不靠窗口获焦（用户 2026-12-07）；主 crate 不引入 tokio（§2）；外壳只搬运、不解析所搬的 JSON（DESIGN 第 15 条）；页面只经 Tauri IPC、只有 `web/src/api/` 碰 `window.__TAURI__`（`web/src/arch.test.ts`）；serve 不在持锁时调 hc、stdio 读循环不能被堵（§4.27、§4.31.2）；数据只在 `~/.crew`，不写任何新文件（DESIGN 第 4、10 条）。
+
+#### 4.35.2 方案对比
+
+| 方案 | 做法 | 代价 | 风险 | 回滚 |
+|---|---|---|---|---|
+| 什么都不改 | 照旧 | 0 | bug 留着：外部改了员工，左栏要重开 app 才对 | — |
+| 轮询 / 获焦刷新（`staff-list-refresh` 分支已写的 `useQuietPoll`，5 秒 + 获焦） | 页面定时静默重取 | 前端几十行 | 每 5 秒一次 lint（实测本机 17 个员工 `crew lint --json` 约 0.36 s，含进程启动）；**用户已否决** | 删前端代码 |
+| **A：serve 监听数据目录、经 stdio 推事件（选定）** | 系统文件事件 → 去抖 → 比指纹 → `EVENT` 帧 → 外壳转 Tauri 事件 → 页面静默重取 | 一个依赖（`notify`）、serve / 外壳 / 页面各一小段、`API_LEVEL` 升号 | 某些文件系统收不到事件（见 4.35.8）；事件风暴、自激（见 4.35.4） | revert 各提交，`API_LEVEL` 回到原号（无数据迁移） |
+| B：写入方通知 serve（CLI / MCP 写完后连上 serve 说一声） | crew 每个写入口写完再发通知 | 要一个 serve 能被找到的会合点（stdio 模式没有端口；只能在 `~/.crew` 放 socket / 端口文件，还要处理 serve 被杀后的残留、同时开着几个 serve 的情形）；每个写入口都要记得发 | 漏发（新写入口、旧版本 crew、用户手改文件都不通知）；WSL 与原生是两份数据、两套会合点 | 删通知代码 |
+| C：serve 内部定时比 mtime | serve 每 N 秒走一遍 `staff/` | serve 里一条线程 | 本质是轮询，只是挪到了 serve（用户否决的是轮询本身） | 删线程 |
+
+选 A，放弃的是：B 的「只在 crew 自己写时才动」的精确性（A 也会看到用户手改文件，这是好事）；以及在 9P / 网络文件系统上的自动刷新（A 在那里收不到事件，见 4.35.8，C 能收到但被否决）。
+
+#### 4.35.3 模块边界与依赖方向
+
+```mermaid
+flowchart LR
+  W["CLI / MCP / app 写入"] --> D["~/.crew/staff、config.toml"]
+  D -->|系统文件事件| IW["infra/watch.rs（notify）"]
+  IW -->|Change| SW["staff/watch.rs（范围、去抖、指纹）"]
+  SW -->|变了| H["serve/events.rs（分发）"]
+  H -->|EVENT 帧| SH["desktop backend.rs"]
+  SH -->|serve-event| P["web api/desktop.ts"]
+  P --> A["App.tsx：staff / lint 静默重取"]
+```
+
+| 位置 | 内容 | 挡住哪种变化 |
+|---|---|---|
+| `src/infra/watch.rs`（L0） | `notify` 的唯一使用处：按给定目录（递归 / 不递归）起监听，把 `notify::Event` 换成 crew 自己的 `Change { kind: Access \| Other \| Rescan, paths }`，可以中途加 / 去一个目录；`fs_type()`：读 `/proc/self/mountinfo` 取路径所在挂载的文件系统类型（纯函数，按最长挂载点前缀）。不知道「员工」是什么 | 换掉 `notify`（或某平台换后端）只改这一个文件；上层测试不需要真实文件事件 |
+| `src/staff/watch.rs`（L1） | 业务判断：监听哪些路径、哪些 `Change` 算数、去抖状态机（纯函数，时间由参数传入）、指纹（`read_dir` + `DirEntry::metadata`）；`spawn(home, on_change: impl Fn() + Send)` 起一条线程跑这些 | 「什么算员工变了」的规则只在这里改；serve 不知道路径和文件名 |
+| `src/serve/events.rs`（L4 壳） | `Hub`：`subscribe() -> Receiver<Event>`；第一个订阅者到来时才调 `staff::watch::spawn`（stdio 一启动就订，HTTP 模式等第一条 `/api/events/ws`）；变了就把同一条 JSON 发给所有订阅者，断开的订阅者丢掉 | 传输有两种（stdio 帧、HTTP 的 WS）：判断不随传输复制 |
+| `src/serve/stdio.rs` | 写 HELLO **之前**订阅；一条转发线程把收到的事件写成 `EVENT` 帧（经已有的 `Out` 队列，不碰 stdin 读循环） | — |
+| `desktop/src/backend.rs`、`main.rs` | `wire::EVENT` 分支：payload 原样（UTF-8 文本）交给 `EventSink`；`main.rs` 的实现 `emit_to(CREW, "serve-event", <文本>)` | 以后新的 `topic` 外壳不用改 |
+| `web/src/api/ipc.ts`、`api/desktop.ts` | `listen` 把事件载荷交给回调，并在订阅生效时回调 `onReady`；`parseServeEvent(payload)`（纯函数）、`onServeEvent(handler, onReady)` | 页面别处不碰 IPC（已有规则） |
+| `web/src/hooks.ts`、`web/src/quiet.ts` | `useAsync().refresh()`：静默重取，取 `staff-list-refresh` 分支已写的 `sameJson` / `quietMerge`；**加**「在途时再要一次 → 回来后补跑一次」的合并（纯函数，在 `quiet.ts`） | — |
+| `web/src/App.tsx` | 订阅：`topic == "staff"` → `staff.refresh()` + `lint.refresh()`；订阅生效时、`backend-restarted` 时各补一次 | — |
+
+依赖方向：`serve` → `staff::watch` → `infra::watch` → `notify`；`staff/` 是 L1、`infra/` 是 L0，层号表（§1）不变，不新增顶层模块。`mcp` 不订阅（员工用不到）。
+
+#### 4.35.4 监听范围、去抖与指纹
+
+- **范围**：`<CREW_HOME>` 本身**不递归**（只为看见 `staff/` 与 `config.toml` 的出现、消失、替换），`<CREW_HOME>/staff/` **递归**。根目录上只有名字是 `staff`、`config.toml` 的 `Change` 算数（`recent.json`、`cache/`、用户自己放的 `tasks/` 等都不看）。`staff/` 启动时不存在、或中途被删再建：根目录上看到 `staff` 出现就把递归监听加上。为什么含 `config.toml`：`crew lint` 读它（`[mcp.*]`、skill 来源）。不看的：agent 的用户级 skill 目录（`~/.agents/skills` 等，lint 会查但范围太大），它们变了要等下一次员工事件或重开 app。
+- **算数的 `Change`**：`Access`（打开、读、`close-nowrite`、`close-write`）一律不算——2026-12-07 在本机 WSL2（ext4，内核 6.6）上用 `notify` 8.2 实测：serve 自己读 `memory.toml`、走目录都会产生 `Access(Open)`，持 `StaffLock` 会产生 `Access(Close(Write))`；不滤掉就会「页面重取 → serve 读文件 → 事件 → 页面重取」地自激。其余（`Create`、`Modify`、`Remove`、`Rescan`、未知）都只是「醒来」的理由，是否推送由指纹决定。
+- **去抖**：第一条算数的 `Change` 到来后等到「安静 150 ms」再算指纹，持续有事件时最迟 1 s 也算一次（两个数都是估算，不是实测；实测本机一次 `fsutil` 原子写产生 4 条非 `Access` 事件、相隔不到 1 ms）。状态机是纯函数：`fn deadline(first, last, now) -> Option<Instant>`。
+- **指纹**：`staff/` 下所有不以 `.` 开头的条目（递归；跳过 `.lock`、`fsutil` 的 `.<名字>.tmp-*`）的「相对路径、是否目录、长度、修改时间」，加上 `config.toml` 的同样三项；目录只记名字、不记修改时间（2026-12-07 实测原生 Windows 上目录的修改时间会因子项变化滞后更新，单独报 `Modify(Any)`）。和上一次推送时的指纹相同就不推；不同就推一条并记下。只用 `read_dir` 与 `DirEntry::metadata`：原生 Windows 上元数据来自目录枚举，不逐个打开文件。本机实测 17 个员工共 28 个目录、80 个文件。
+- **算指纹出错**（目录在走的过程中被搬走，例如 `crew delete`）：照样推一条，并把基准记成「未知」，下一次算成功一定再推一次。多推一次的后果只是页面多取一次。
+- **它不是轮询**：不定时走目录；只在系统报了算数的事件之后才走一次。
+
+#### 4.35.5 线程与生命周期（serve）
+
+- `notify` 自己的后台线程收系统事件，回调里只 `send` 进一条 std `mpsc`，不做别的；`staff::watch` 的线程（`crew-watch`）`recv_timeout` 做去抖、算指纹、调 `on_change`；`on_change` 只把事件交给 `Hub`，`Hub` 对每个订阅者 `send`（不阻塞）；stdio 的转发线程把事件写进已有的 `Out` 队列。stdin 读循环、读线程池、写线程都不参与，任何一步慢都不会堵请求。
+- stdio：订阅在写 HELLO 之前完成，所以「页面收到 hello 之后才发出的第一次 `GET /api/staff`」之后的任何变化都有事件。
+- HTTP：第一条 `/api/events/ws` 连上才起监听（其他 HTTP 集成测试不占 inotify 实例），起了就一直到进程退出。
+- 退出：stdin EOF 照 §4.31.2 收尾；监听线程随进程结束，不需要单独停。
+- 起监听失败（inotify 实例或 watch 数用完、`CREW_HOME` 不存在、权限）：stderr 一行 `crew: cannot watch <路径> for staff changes (<原因>); the app's staff list will not follow outside changes` + 下一行 `hint: …`（inotify 上限给出 `fs.inotify.max_user_instances` / `max_user_watches`），serve 照常服务，不重试、不退回轮询。
+- Linux 上起监听前看 `fs_type(CREW_HOME)`：是 `9p`、`drvfs`、`cifs`、`smb3`、`nfs`、`nfs4` 时 stderr 警告 `crew: <CREW_HOME> is on <类型>, which reports no file events; the app's staff list will not follow outside changes`（hint 指向 DESIGN 第 14 条：把数据放在 crew 所在系统自己的文件系统里）。2026-12-07 实测：WSL2 的 `/mnt/c`（`9p`，`aname=drvfs`）上，连 WSL 里的进程自己写，inotify 也一条事件都不报。
+
+#### 4.35.6 协议与版本
+
+- stdio 新帧（§4.31.2 表里加一行）：`0x30 EVENT`，serve → 外壳，channel `0`（与 HELLO 同为「整条连接」的消息），payload `{"topic":"staff"}`。以后的 `topic` 只加不改；页面不认识的 `topic` 忽略。事件不带「哪个员工、改了什么」：页面一律重取，事件只是「该去看看了」，这样丢一条、多一条、合并几条都不会让页面错。
+- Tauri 窗口事件（§4.31.1 窗口事件段加一句）：`serve-event`，载荷是 EVENT 帧 payload 的原文（字符串），外壳不解析；只发给 `crew` 窗口，窗口不在（只剩托盘）时丢弃并记 stderr，窗口再打开时页面本来就会重新取数据。capability 的权限不变（`core:event:allow-listen` 已有，`backend-restarted` 在用），只在 `desktop/capabilities/crew.json` 的 `description` 里补上 `serve-event`。
+- HTTP（只给测试与调试，DESIGN 第 13 条）：新路由 `GET /api/events/ws`，WebSocket，与终端 WS 相同的 `serve::guard` 校验；连上后每个事件一条文本帧，内容与 EVENT 帧 payload 逐字相同；客户端发来的数据帧忽略，close 照常。给 verify-crew 的替身用（`scripts/tauri-shim.js` 把它转成 `serve-event`），否则页面这一段只有真 Windows app 能验。
+- `API_LEVEL`：**升一号**（以合并时主干的号为准，现在是 5 → 6），外壳 `EXPECTED_API` 同一个提交里改（`arch_tests::desktop_expects_the_served_api_level`）。理由同 §4.31.3「新增路由也升」：旧外壳碰上新 serve 虽然只会把 `0x30` 记一行 stderr 后丢掉、能用，但左栏不跟着变，用户看到的就是这个 bug 又回来了；升号让外壳在 hello 就拒绝并给出升级命令。
+
+兼容矩阵：
+
+| 组合 | 结果 |
+|---|---|
+| 新外壳 + 新 serve | 推送生效 |
+| 旧外壳 + 新 serve、新外壳 + 旧 serve | hello 的 `api` 不等：失败屏，给出升级命令（§4.31.3 现有机制） |
+| 新页面 + 旧外壳 | 不存在：页面打在 app 里，与外壳同版本 |
+| HTTP 调试客户端（curl、旧版替身） | 不连 `/api/events/ws` 就和今天一样，其余路由不变 |
+
+调用方清单：`desktop/src/backend.rs`（读帧）、`desktop/src/main.rs`（发窗口事件）、`web/src/api/desktop.ts`（订阅）、`.claude/skills/verify-crew/scripts/tauri-shim.js` / `web.mjs`（替身）。没有数据格式变化，旧数据照读；不需要灰度、双写、下线时间点。
+
+#### 4.35.7 web
+
+- `api/ipc.ts`：`listen(event, handler, onReady?)` 的 `handler` 收到事件的 `payload`（已有调用方不读参数，不受影响）；`t.event.listen(...)` 的 promise 兑现时调 `onReady`。
+- `api/desktop.ts`：`parseServeEvent(payload: unknown): { topic: "staff" } | null`（不是字符串、不是 JSON、没有认识的 `topic` → `null`）；`onServeEvent(handler, onReady)`。
+- `hooks.ts` / `quiet.ts`：复用 `staff-list-refresh` 分支的 `refresh()`、`sameJson`、`quietMerge`（数据相同不换引用、失败留旧数据、不进加载态），**去掉 `useQuietPoll` 与 `STAFF_MS`**（用户否决的轮询与获焦）。改一处语义：那里「在途就跳过」对轮询没问题（下一轮会补），对事件会丢——在途的请求可能是变化之前发出的。改成：正常加载或静默重取在途时又要一次，就记一笔，回来后补跑**一次**（多次只补一次）；这个合并写成 `quiet.ts` 里的纯函数。
+- `App.tsx`：订阅 `onServeEvent`，`topic == "staff"` 时 `staff.refresh()`、`lint.refresh()`；`onReady` 时补一次（订阅生效之前的变化）；`onBackendRestarted` 时也补一次（serve 停着时的变化没有事件）。app 自己的写入照旧 `reload()` / `set()` 立刻生效，随后同一次写入触发的事件重取因数据相同不重渲染。
+- 不在本次范围：打开着的员工页（档案、记忆、设置）不跟着刷新；被外部删掉或改名的员工，已打开的员工页照现在的行为（下一次请求报 404）。以后可以订阅同一个事件，但编辑器里有未保存内容时不能覆盖，要另行设计。
+- `make web-mock` 的假外壳（`web/dev/mock/`）可以加一个手动触发 `serve-event` 的入口，不是验收项。
+
+#### 4.35.8 失败模式
+
+| 情形 | 行为 |
+|---|---|
+| 一次写入产生多条系统事件（原子写 = 建临时文件、写、改名，实测 4 条） | 去抖合并；指纹相同的不推 |
+| serve 自己读文件、持锁 | `Access` 不算数；即便某平台把读报成别的种类，指纹不变也不推（不会自激） |
+| inotify 队列溢出 | `Rescan` → 算一次指纹 |
+| 监听起不来 / 文件系统不报事件（9P、drvfs、网络盘） | stderr 说明 + hint；serve 照常；左栏只在 app 自己的写入、`backend-restarted`、重开 app 时更新（即今天的行为） |
+| `staff/` 被删再建 | 根目录监听看到 `staff` 出现，重新加递归监听并推一次 |
+| 外壳不读 stdout（卡死） | 事件与其他帧一样排在 `Out` 队列；外壳死了 stdin EOF，serve 退出 |
+| `crew` 窗口不在 | 外壳丢掉事件；窗口打开时页面重新取 |
+| 事件到时上一次重取还在途 | 回来后补跑一次 |
+| 重取失败（serve 正在重启的 503） | 留着旧数据；`backend-restarted` 时补一次 |
+| 原生 Windows：算指纹的 `read_dir` 恰好和 `crew delete` / `crew rename` 的目录改名撞上 | 改名可能因目录被占用失败，CLI 报现有的 hint（关掉占用的程序后重试），什么都没删、没改。这与今天页面 `GET /api/staff` 读目录时撞上的风险相同，只是多了一个读者；按 4.35.9 的 Windows 实测确认 |
+
+#### 4.35.9 验收
+
+单测（Rust，实现时改成 `staff::watch::tests::…` / `infra::watch::tests::…` 完整写法）：
+
+| 文件 | 测试 |
+|---|---|
+| `src/staff/watch.rs` | `access_changes_do_not_wake_the_watcher`、`only_staff_and_config_toml_count_at_the_root`、`a_burst_fires_once_after_the_quiet_window`、`a_steady_stream_fires_within_the_max_delay`、`fingerprint_skips_dot_entries_and_directory_times`、`an_unchanged_fingerprint_sends_nothing`、`a_failed_walk_sends_and_forgets_the_baseline` |
+| `src/infra/watch.rs` | `fs_type_comes_from_the_longest_mount_prefix`、`event_kinds_map_to_access_other_and_rescan` |
+| `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event` |
+| `desktop/src/backend/tests.rs` | `an_event_frame_reaches_the_event_sink_unparsed` |
+
+集成测试（真实 inotify，临时 `CREW_HOME`，经 `Sandbox` 起 `crew serve --stdio` 并读帧；等事件最多 5 s，断言「没有事件」时等 2 s，比最长去抖 1 s 长）：
+
+| 文件 | 测试 |
+|---|---|
+| `tests/serve_stdio.rs` | `hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`rename_delete_and_memory_add_each_push_an_event`、`config_toml_change_pushes_an_event`、`reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`staff_dir_created_after_start_is_watched` |
+| `tests/serve_events.rs`（新） | `events_ws_carries_the_same_payload_as_stdio`、`events_ws_requires_the_token` |
+
+前端（`make web-test`，实现时写成 `<文件>.test.ts::<原句>`）：`api/desktop.test.ts` 里 `parseServeEvent reads the staff topic and ignores anything else`；`quiet.test.ts` 里 `a refresh asked while one is in flight runs once more after it settles`、`many refreshes asked during one flight add only one more run`。
+
+依赖与平台：
+
+- `cargo tree -p crew-rs -e normal | grep tokio` 无输出；`make check-all`（含 Windows 交叉 clippy）exit 0。
+- 原生 Windows：`make win-test` 跑上面的 `tests/serve_stdio.rs` 事件用例（ReadDirectoryChangesW）；另跑一遍 `cli_delete`、`cli_rename` 的成功用例 20 次、期间开着 `crew serve --stdio`，失败 0 次（4.35.8 最后一行）。
+- macOS：没有机器，未验证（同 §4.0「macOS 走 unix 代码路径，没有实测」）。
+
+实测（verify-crew）：
+
+- 替身（Linux，`crew-verify`，EV5 之后）：页面开着、焦点留在页面上不动，另开终端用同一个 run 的 CLI `hire` → `rename` → `mem add` → `delete --confirm`，每一步之后 2 s 内左栏跟着变（截图 + `web console` 里没有 4xx/5xx）；之后 60 s 不动，替身记下的 `serve-event` 没有新增（替身把收到的每条 `serve-event` 记一行进 `web console`，EV5 做；无自激）。
+- 真 app（Windows + WSL，`references/features/desktop.md` 的隔离 `CREW_HOME`）：app 窗口**不在前台**（焦点在别的窗口，证明不是获焦刷新），在 WSL 里用同一个 `CREW_HOME` 跑 CLI 的 hire / rename / delete，逐步截图左栏；serve 的 stderr 里没有 `ignored a frame`。
+
+#### 4.35.10 实施拆分
+
+| 步 | 内容 | 谁 | 依赖 | 交付前检查 |
+|---|---|---|---|---|
+| EV1 | `Cargo.toml` 加 `notify`（§2）、`src/infra/watch.rs`、`src/staff/watch.rs` 与单测；§1 模块表登记两个文件 | senior-be | — | `make test-lib M=staff::watch`、`make test-lib M=infra::watch`、`make win-clippy` |
+| EV2 | `frame::Kind::Event`、`src/serve/events.rs`、stdio 接线、`API_LEVEL` 与 `EXPECTED_API` 同步升号、`tests/serve_stdio.rs` 事件用例 | senior-be | EV1 | `make test-file T=serve_stdio`、`make check` |
+| EV3 | 外壳：`wire::EVENT`、`EventSink`、`serve-event` 窗口事件、单测 | senior-be | EV2 | `cargo test -p crew-desktop`、`make check-all` |
+| EV4 | 页面：`ipc.ts`、`api/desktop.ts`、`hooks.ts` / `quiet.ts`（含补跑合并）、`App.tsx` | senior-fe（在 `staff-list-refresh` 那个 worktree 里改，先删掉 `useQuietPoll` 与 `STAFF_MS`） | 只依赖本节的事件名与载荷，可与 EV1–EV3 并行 | `make check-web` |
+| EV5 | `GET /api/events/ws`、`tests/serve_events.rs`；verify-crew 替身转 `serve-event`、Feature Map（`references/features/staff.md`）加一条、升 skill `version` | senior-be（serve）+ 维护 verify-crew 的人（替身） | EV2；端到端还要 EV4 | `make test-file T=serve_events`、替身实测 |
+
+EV1–EV3 一条分支（serve 与外壳同一提交升号，分开合会让主干上外壳与 serve 的号不等）；EV4 单独分支，先合后合都行（新页面在没有事件的外壳里就是今天的行为）；EV5 最后。估算（不是实测）：EV1 1 人日、EV2 0.5、EV3 0.5、EV4 0.5、EV5 1。
+
+#### 4.35.11 以后：在岗实例也走这条通道（这次不做）
+
+`/api/instances` 现在每 3 秒轮询（§4.6）。在岗实例的变化来自 hc，不是文件，所以不能复用本节的文件监听；可复用的是 `EVENT` 帧、`serve-event`、`Hub` 与页面的 `onServeEvent`：
+
+- 新 `topic`（例如 `instances`）只加不改，外壳不用动；页面收到后对 `/api/instances` 做同样的静默重取。
+- 事件源要一个长连着 hc 的订阅（如果 hc 提供状态变化流），只能写在 `src/hc/`，并照 §4.27 带期限与重连；hc 没有这类接口时就保持轮询。先读 `hc --skill` 核对 hc 有什么，再写成任务。
+- 删掉 3 秒轮询之前，要对 hc 订阅断开、core 重启时的行为给出和本节 4.35.8 同样完整的失败模式表。
 
 ## 5. 测试策略
 
