@@ -387,7 +387,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | EF | 推理强度 `effort`，网页可改 agent | §4.25 | — |
 | WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB2；WB3 作废，由 SC 取代） | §4.26 | — |
 | SC | `crew serve` 并发分发与 hc 调用期限（ADR 0002） | §4.27 | — |
-| EV | 员工数据变了 app 自动跟上：serve 监听、经 stdio 推事件（ADR 0005，**未开始**，分 EV1–EV5） | §4.35 | — |
+| EV | 员工数据变了 app 自动跟上：serve 监听、经 stdio 推事件（ADR 0005，分 EV1–EV5；EV1–EV3、EV5 的 serve 部分在 `feat/staff-events-serve`） | §4.35 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。网页新开 shell（DESIGN 第 29 条，§4.26 WB1）不是上岗：请求里没有程序和任务，serve 调的是库的 `shell::open`，不是 `hc::run`。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
@@ -1684,9 +1684,9 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 #### 4.31.3 版本
 
-- `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`API_LEVEL` 现为 5（4 是主干已有的版本，5 是显示名路由进来时升的）：新增路由也升号（2026-12-03 Commander 决定）——老页面不调 `POST /api/terminals/<address>/alias`（第 17 项），但新页面打旧 serve 会拿到 404 才发现版本不匹配；升号让外壳在 hello 就拒绝启动并给出升级命令，比页面上少一个功能清楚。`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
+- `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`API_LEVEL` 现为 6（4 是主干已有的版本，5 是显示名路由进来时升的，6 是 §4.35 的 `EVENT` 帧与 `/api/events/ws`）：新增路由也升号（2026-12-03 Commander 决定）——老页面不调 `POST /api/terminals/<address>/alias`（第 17 项），但新页面打旧 serve 会拿到 404 才发现版本不匹配；升号让外壳在 hello 就拒绝启动并给出升级命令，比页面上少一个功能清楚。`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
 - 外壳编进 `EXPECTED_API`，hello 的 `api` 必须严格相等，否则结束 serve，`crew` 窗口的失败屏报错：两边的 `api` 与 commit、可以照做的升级命令（WSL：在发行版里重新安装 crew，例如 `make install-linux`；本机：重新运行安装包），用户点「重试」即重新探测。
-- EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升一号（合并时主干是 5 就升到 6），`EXPECTED_API` 同一提交改。
+- EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升到 6，`EXPECTED_API` 同一提交改。
 - 检查：`arch_tests::desktop_expects_the_served_api_level`（读 `desktop/src/backend.rs` 断言两数相等）。改接口时是否升号靠评审：路由表改动必须同时说明「只加字段」还是升号。
 
 #### 4.31.4 验收
@@ -1938,7 +1938,7 @@ flowchart LR
 
 | 文件 | 测试 |
 |---|---|
-| `tests/serve_stdio.rs` | `hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`rename_delete_and_memory_add_each_push_an_event`、`config_toml_change_pushes_an_event`、`reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`staff_dir_created_after_start_is_watched` |
+| `tests/serve_stdio.rs` | `tests/serve_stdio.rs::hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`tests/serve_stdio.rs::rename_delete_and_memory_add_each_push_an_event`、`tests/serve_stdio.rs::config_toml_change_pushes_an_event`、`tests/serve_stdio.rs::reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`tests/serve_stdio.rs::staff_dir_created_after_start_is_watched` |
 | `tests/serve_events.rs`（新） | `events_ws_carries_the_same_payload_as_stdio`、`events_ws_requires_the_token` |
 
 前端（`make web-test`，实现时写成 `<文件>.test.ts::<原句>`）：`api/desktop.test.ts` 里 `parseServeEvent reads the staff topic and ignores anything else`；`quiet.test.ts` 里 `a refresh asked while one is in flight runs once more after it settles`、`many refreshes asked during one flight add only one more run`。

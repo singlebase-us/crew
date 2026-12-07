@@ -239,3 +239,120 @@ fn wait_for_close(sb: &Sandbox) {
     }
     panic!("10 秒内假 hc 没收到 CLOSE");
 }
+
+// —— 员工变更事件（PLAN §4.35）：真实的系统文件事件，临时 CREW_HOME ——
+
+/// 等事件最多这么久（去抖最长 1 s，再留足 CI 的余量）。
+const EVENT_WAIT: Duration = Duration::from_secs(5);
+/// 断言「没有事件」时等这么久：比最长去抖 1 s 长。
+const QUIET_WAIT: Duration = Duration::from_secs(2);
+
+fn events_serve(sb: &Sandbox) -> StdioServe {
+    let serve = StdioServe::start(sb);
+    assert_eq!(serve.next().kind, HELLO);
+    serve
+}
+
+/// 等到一条 staff 事件（payload 逐字），然后 2 s 内不再有第二条。
+fn expect_one_event(serve: &StdioServe, after: &str) {
+    let event = serve
+        .next_event(EVENT_WAIT)
+        .unwrap_or_else(|| panic!("{after} 之后 5 s 内没有 EVENT 帧"));
+    assert_eq!(event.channel, 0);
+    assert_eq!(event.payload, br#"{"topic":"staff"}"#);
+    expect_no_event(serve, after);
+}
+
+fn expect_no_event(serve: &StdioServe, after: &str) {
+    if let Some(extra) = serve.next_event(QUIET_WAIT) {
+        panic!(
+            "{after} 之后不该再有 EVENT 帧：{:?}",
+            String::from_utf8_lossy(&extra.payload)
+        );
+    }
+}
+
+#[test]
+fn hiring_from_the_cli_pushes_one_staff_event() {
+    let sb = sandbox();
+    let serve = events_serve(&sb);
+    sb.run(&[
+        "hire", "fe-dev", "--agent", "pi", "--title", "front", "--scope", "global",
+    ])
+    .assert_code(0);
+    expect_one_event(&serve, "crew hire");
+}
+
+#[test]
+fn rename_delete_and_memory_add_each_push_an_event() {
+    let sb = sandbox();
+    let serve = events_serve(&sb);
+    sb.run(&[
+        "mem",
+        "glob",
+        "add",
+        "--title",
+        "a note",
+        "a note from the CLI",
+    ])
+    .assert_code(0);
+    expect_one_event(&serve, "crew mem add");
+    sb.run(&["rename", "glob", "renamed"]).assert_code(0);
+    expect_one_event(&serve, "crew rename");
+    sb.run(&["delete", "renamed", "--confirm", "renamed"])
+        .assert_code(0);
+    expect_one_event(&serve, "crew delete");
+}
+
+#[test]
+fn config_toml_change_pushes_an_event() {
+    let sb = sandbox();
+    let serve = events_serve(&sb);
+    sb.write_crew_file("config.toml", "[skills]\n");
+    expect_one_event(&serve, "writing config.toml");
+    // 根目录上别的文件不算。
+    sb.write_crew_file("recent.json", "{}");
+    sb.write_crew_file("notes.md", "x");
+    expect_no_event(&serve, "writing other files at the root");
+}
+
+#[test]
+fn reads_and_refused_writes_push_no_event() {
+    let sb = sandbox();
+    let mut serve = events_serve(&sb);
+    for (id, path) in [
+        (1, "/api/staff"),
+        (2, "/api/lint"),
+        (3, "/api/staff/glob"),
+        (4, "/api/staff/glob/memory"),
+        (5, "/api/staff"),
+    ] {
+        let reply = serve.request(id, &json!({ "method": "GET", "path": path }));
+        assert_eq!(reply["status"], 200, "{path}: {reply}");
+    }
+    sb.run(&["mem", "glob", "list"]).assert_code(0);
+    // 凭据命中：持过 StaffLock，什么都没写。
+    sb.run(&[
+        "mem",
+        "glob",
+        "add",
+        "--title",
+        "a key",
+        "key=sk-FAKE0000000000000000",
+    ])
+    .assert_refused_with_hint();
+    expect_no_event(&serve, "reads and a refused write");
+}
+
+#[test]
+fn staff_dir_created_after_start_is_watched() {
+    let sb = Sandbox::new();
+    std::fs::create_dir_all(sb.crew_home()).unwrap();
+    assert!(!sb.crew_home().join("staff").exists());
+    let serve = events_serve(&sb);
+    sb.add_staff("late", GLOBAL);
+    expect_one_event(&serve, "creating staff/ after serve started");
+    // 新建的 staff/ 也递归监听上了。
+    sb.write_crew_file("staff/late/PROFILE.md", "# late\n");
+    expect_one_event(&serve, "writing inside the new staff/");
+}

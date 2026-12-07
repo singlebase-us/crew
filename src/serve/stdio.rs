@@ -8,7 +8,7 @@
 //! `len u32 LE`、payload）。请求照 §4.27 分发：读请求进读池、写请求进唯一的写线程，路由与
 //! HTTP 是同一个 [`App::dispatch`]。终端流每条一个线程，输出写成 `TERM_DATA`；serve 不替页面给
 //! hc 记 CREDIT，只转发外壳的 `TERM_CREDIT`，背压从页面一路传到 hc。没有 ping 与看门狗：外壳死了
-//! stdin 就 EOF，serve 收尾退出。
+//! stdin 就 EOF，serve 收尾退出。员工数据变了由 serve 主动发 `EVENT` 帧（PLAN §4.35）。
 
 pub mod frame;
 
@@ -144,6 +144,8 @@ pub fn run(
 ) {
     let app = Arc::new(App::new(home, project));
     let (out, writer_thread) = Out::start(output);
+    // 写 HELLO 之前订阅：页面收到 hello 之后发出的第一次请求之后的任何变化都有事件（§4.35.5）。
+    let forwarder = forward_events(app.events.subscribe(), out.clone());
     let mut hello = frame::MAGIC.to_vec();
     hello.extend(frame::encode(
         0,
@@ -192,8 +194,33 @@ pub fn run(
     }
     reads.finish();
     writes.finish();
+    // 丢掉订阅，转发线程随之退出并放开它那份 `Out`，写线程才能收完。
+    app.events.close();
+    if let Some(forwarder) = forwarder {
+        let _ = forwarder.join();
+    }
     drop(out);
     let _ = writer_thread.join();
+}
+
+/// 一条转发线程：事件写成 channel 0 的 `EVENT` 帧，经同一个 `Out` 队列，不碰 stdin 读循环。
+fn forward_events(events: mpsc::Receiver<String>, out: Out) -> Option<thread::JoinHandle<()>> {
+    let spawned = thread::Builder::new()
+        .name("crew-events".to_owned())
+        .spawn(move || {
+            for payload in events {
+                out.send(0, Kind::Event, payload.as_bytes());
+            }
+        });
+    match spawned {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!(
+                "crew: cannot start the event forwarding thread ({e}); the app's staff list will not follow outside changes"
+            );
+            None
+        }
+    }
 }
 
 /// 读帧直到 EOF；返回停下的原因（写进 stderr）。

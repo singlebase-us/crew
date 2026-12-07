@@ -28,7 +28,7 @@ use crate::wire::{self, Frame};
 /// The api level this shell speaks; serve's hello must say exactly this
 /// (PLAN §4.31.3). `arch_tests::desktop_expects_the_served_api_level` in the
 /// main crate checks it against `crew::serve::API_LEVEL`.
-pub const EXPECTED_API: u32 = 5;
+pub const EXPECTED_API: u32 = 6;
 
 /// Largest terminal batch sent to the page in one message.
 pub const BATCH_LIMIT: usize = 64 * 1024;

@@ -17,6 +17,7 @@ pub const TERM_DATA: u8 = 0x22;
 pub const TERM_CREDIT: u8 = 0x23;
 pub const TERM_CLOSE: u8 = 0x24;
 pub const TERM_ERROR: u8 = 0x25;
+pub const EVENT: u8 = 0x30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -59,6 +60,8 @@ pub struct StdioServe {
     pub events: Receiver<Event>,
     /// magic 行之前读到的输出（应该没有）。
     pub preamble: String,
+    /// [`StdioServe::expect`] 等别的帧时路过的 `EVENT` 帧，留给 [`StdioServe::next_event`]。
+    passed_events: std::cell::RefCell<std::collections::VecDeque<Frame>>,
 }
 
 impl StdioServe {
@@ -106,6 +109,7 @@ impl StdioServe {
             stdin,
             events,
             preamble,
+            passed_events: Default::default(),
         }
     }
 
@@ -146,6 +150,24 @@ impl StdioServe {
                 .unwrap_or_else(|| panic!("10 秒内没等到 channel {channel} 的 {kind:#04x}"));
             if frame.channel == channel && frame.kind == kind {
                 return frame;
+            }
+            if frame.kind == EVENT {
+                self.passed_events.borrow_mut().push_back(frame);
+            }
+        }
+    }
+
+    /// `wait` 内的下一条 `EVENT` 帧（跳过别的帧）；没有就是 `None`。
+    pub fn next_event(&self, wait: Duration) -> Option<Frame> {
+        if let Some(frame) = self.passed_events.borrow_mut().pop_front() {
+            return Some(frame);
+        }
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = self.next_within(left)?;
+            if frame.kind == EVENT {
+                return Some(frame);
             }
         }
     }
@@ -205,7 +227,7 @@ fn read_frame(input: &mut impl Read) -> Event {
     let kind = header[4];
     let len = u32::from_le_bytes(header[5..].try_into().unwrap());
     let known = [
-        HELLO, RESPONSE, TERM_TEXT, TERM_DATA, TERM_CLOSE, TERM_ERROR,
+        HELLO, RESPONSE, TERM_TEXT, TERM_DATA, TERM_CLOSE, TERM_ERROR, EVENT,
     ];
     if !known.contains(&kind) || len > 16 * 1024 * 1024 {
         return Event::Broken(format!("不认识的帧头：{header:?}"));

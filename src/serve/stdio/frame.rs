@@ -24,6 +24,8 @@ pub enum Kind {
     TermCredit = 0x23,
     TermClose = 0x24,
     TermError = 0x25,
+    /// serve 主动推送（PLAN §4.35.6）：channel 0，payload 如 `{"topic":"staff"}`。
+    Event = 0x30,
 }
 
 impl Kind {
@@ -38,6 +40,7 @@ impl Kind {
             0x23 => Kind::TermCredit,
             0x24 => Kind::TermClose,
             0x25 => Kind::TermError,
+            0x30 => Kind::Event,
             _ => return None,
         })
     }
@@ -145,6 +148,7 @@ mod tests {
             Kind::TermCredit,
             Kind::TermClose,
             Kind::TermError,
+            Kind::Event,
         ] {
             assert_eq!(Kind::from_u8(kind as u8), Some(kind));
         }
