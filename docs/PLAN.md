@@ -1853,7 +1853,7 @@ flowchart LR
 | 位置 | 内容 | 挡住哪种变化 |
 |---|---|---|
 | `src/infra/watch.rs`（L0） | `notify` 的唯一使用处：按给定目录（递归 / 不递归）起监听，把 `notify::Event` 换成 crew 自己的 `Change { kind: Access \| Other \| Rescan, paths }`，可以中途加 / 去一个目录；`fs_type()`：读 `/proc/self/mountinfo` 取路径所在挂载的文件系统类型（纯函数，按最长挂载点前缀）。不知道「员工」是什么 | 换掉 `notify`（或某平台换后端）只改这一个文件；上层测试不需要真实文件事件 |
-| `src/staff/watch.rs`（L1） | 业务判断：监听哪些路径、哪些 `Change` 算数、去抖状态机（纯函数，时间由参数传入）、指纹（`read_dir` + `DirEntry::metadata`）；`spawn(home, on_change: impl Fn() + Send)` 起一条线程跑这些 | 「什么算员工变了」的规则只在这里改；serve 不知道路径和文件名 |
+| `src/staff/watch.rs`（L1） | 业务判断：监听哪些路径、哪些 `Change` 算数、去抖状态机（纯函数，时间由参数传入）、指纹（`read_dir` + `DirEntry::metadata`）；`spawn(home, on_change, on_warning)` 起一条线程跑这些（`on_warning`：中途补不上 `staff/` 的监听时交给 serve 写 stderr；`blind_filesystem(home)` 给 4.35.5 的文件系统警告） | 「什么算员工变了」的规则只在这里改；serve 不知道路径和文件名 |
 | `src/serve/events.rs`（L4 壳） | `Hub`：`subscribe() -> Receiver<Event>`；第一个订阅者到来时才调 `staff::watch::spawn`（stdio 一启动就订，HTTP 模式等第一条 `/api/events/ws`）；变了就把同一条 JSON 发给所有订阅者，断开的订阅者丢掉 | 传输有两种（stdio 帧、HTTP 的 WS）：判断不随传输复制 |
 | `src/serve/stdio.rs` | 写 HELLO **之前**订阅；一条转发线程把收到的事件写成 `EVENT` 帧（经已有的 `Out` 队列，不碰 stdin 读循环） | — |
 | `desktop/src/backend.rs`、`main.rs` | `wire::EVENT` 分支：payload 原样（UTF-8 文本）交给 `EventSink`；`main.rs` 的实现 `emit_to(CREW, "serve-event", <文本>)` | 以后新的 `topic` 外壳不用改 |
@@ -1929,8 +1929,8 @@ flowchart LR
 
 | 文件 | 测试 |
 |---|---|
-| `src/staff/watch.rs` | `access_changes_do_not_wake_the_watcher`、`only_staff_and_config_toml_count_at_the_root`、`a_burst_fires_once_after_the_quiet_window`、`a_steady_stream_fires_within_the_max_delay`、`fingerprint_skips_dot_entries_and_directory_times`、`an_unchanged_fingerprint_sends_nothing`、`a_failed_walk_sends_and_forgets_the_baseline` |
-| `src/infra/watch.rs` | `fs_type_comes_from_the_longest_mount_prefix`、`event_kinds_map_to_access_other_and_rescan` |
+| `src/staff/watch.rs` | `staff::watch::tests::access_changes_do_not_wake_the_watcher`、`staff::watch::tests::only_staff_and_config_toml_count_at_the_root`、`staff::watch::tests::a_burst_fires_once_after_the_quiet_window`、`staff::watch::tests::a_steady_stream_fires_within_the_max_delay`、`staff::watch::tests::fingerprint_skips_dot_entries_and_directory_times`、`staff::watch::tests::an_unchanged_fingerprint_sends_nothing`、`staff::watch::tests::a_failed_walk_sends_and_forgets_the_baseline` |
+| `src/infra/watch.rs` | `infra::watch::tests::fs_type_comes_from_the_longest_mount_prefix`、`infra::watch::tests::event_kinds_map_to_access_other_and_rescan` |
 | `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event` |
 | `desktop/src/backend/tests.rs` | `an_event_frame_reaches_the_event_sink_unparsed` |
 
