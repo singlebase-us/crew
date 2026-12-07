@@ -1299,10 +1299,11 @@ interface DividerProps {
   - LRU：活终端超过 `LIVE_BUDGET`（8）个时，看不见的按最近活跃时刻从旧到新淘汰，直到不超或没有可淘汰的。
   - TTL：看不见、最近活跃距今满 `IDLE_TTL_MS`（10 分钟，Commander 暂定）的淘汰，但淘汰到剩 `KEEP_ALL_UNTIL` 个活终端为止（与「n ≤ 3 不执行」一致）。
   - 看得见的永不淘汰（可见的超过 8 个也不淘汰，只是没有可淘汰的）。
-  - 活跃时刻（`touched`）：在终端里按键 / 粘贴 / 输入法上屏（真发给了 hc 的那批）、点击或被工作区聚焦（`focus`）、变得可见、变得不可见（看着它直到切走也算用过）；终端输出不算。
+  - 活跃时刻（`touched`）：在终端里按键 / 粘贴 / 输入法上屏（真发给了 hc 的那批）、点击或被工作区聚焦（`focus`）、变得可见、变得不可见（看着它直到切走也算用过）；终端输出不算。因为切走那一刻也算一次，看不见的终端实际按最近一次切走的时刻排序，按键与聚焦只影响切走之前的那一段。
   - 什么时候判：打开会话、挂载、可见性变化、会话结束时各判一次；另排**一个**定时器到最早的那个「满 TTL」时刻（`toEvict` 返回 `recheckAt`），不轮询。
   - WebGL 不再单独设预算：WebGL 只在活终端上，LRU 之后要么活终端 ≤ 8，要么看不见的全被淘汰，原 `glToRelease` 再也挑不出东西，`glBudget.ts` 删除。可见的超过 Chromium 的 16 个上下文时照旧由「WebGL 上下文用尽」兜底。
   - 恢复：被淘汰的终端再次可见时在 layout effect 里新建 xterm（`Engine`），照常经握手闸门连接，握手带 `history=5000`（WB2），服务端重放屏幕与滚动历史；首屏要等重放到达（verify-crew 记下切回到 `live` 与画面出字的延迟）。没被淘汰的照旧留着画面与 WebGL，切回第一帧不空白。
+  - 行为变化（被淘汰的终端切回后，2026-12-07 接受；没被淘汰的终端没有）：滚动位置回到底部、选区丢失；用户用右键「Clear」清掉的本地历史会被 hc 的 history 重放回来；超过 hc 存下的 history（`HISTORY_LINES`，5000 行）的本地滚动缓冲丢失；第一帧是空白，直到重放到达。
   - 验收：`liveBudget.test.ts::nothing is evicted while three or fewer terminals are open`、`liveBudget.test.ts::over the live budget the least recently used hidden terminal is evicted first`、`liveBudget.test.ts::a hidden terminal idle past the TTL is evicted`、`liveBudget.test.ts::visible terminals are never evicted, even past the budget`、`liveBudget.test.ts::TTL eviction stops at three live terminals`、`liveBudget.test.ts::the next check is due when the oldest hidden terminal reaches the TTL`、`liveBudget.test.ts::output alone does not count as activity`；verify-crew：10 个 shell 标签各自持续输出，`.term-host .xterm` 数 ≤ 8、serve 记下的打开着的终端流 ≤ 可见数；被淘汰的切回后能向上滚到切走前的输出；只开 3 个时三个都留着 xterm。
 
 - **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点（`host.appendChild`），连接不断。

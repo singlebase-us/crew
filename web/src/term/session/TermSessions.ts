@@ -422,16 +422,24 @@ class Session {
   mount(host: HTMLElement): void {
     if (this.released) return;
     this.host = host;
-    const engine = this.ensureEngine(host);
-    this.service.occupy(this);
-    engine.attach(host);
-    this.service.balance();
     this.observer?.disconnect();
     this.observer = new ResizeObserver(() => {
       window.clearTimeout(this.delay);
       this.delay = window.setTimeout(() => this.refitSoon(false), REFIT_DELAY_MS);
     });
     this.observer.observe(host);
+    // 已淘汰（没有 xterm）、又挂在看不见的格子里：先不建，建了下一次 `balance` 也会把它淘汰；等
+    // `setVisible(true)` 再建（那时 `host` 已经设好，那条路径量完尺寸就连）。
+    if (!this.visible && this.engine === null) {
+      this.service.occupy(this);
+      this.service.balance();
+      this.publish();
+      return;
+    }
+    const engine = this.ensureEngine(host);
+    this.service.occupy(this);
+    engine.attach(host);
+    this.service.balance();
     this.publish();
     this.refitSoon(false);
   }
@@ -834,7 +842,6 @@ class Session {
       },
       data: (bytes) => {
         if (conn.done) return;
-        this.touch("output");
         conn.replay.arrived();
         conn.batcher.push(bytes);
       },
