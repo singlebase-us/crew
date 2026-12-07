@@ -173,3 +173,38 @@ export async function listFonts(): Promise<string[]> {
 export function onBackendRestarted(handler: () => void): () => void {
   return listen("backend-restarted", handler);
 }
+
+/** serve 推来的变更事件（PLAN §4.35.6）。只认识的 `topic` 才有值；以后加的 `topic` 在这里加。 */
+export type ServeEvent = { topic: "staff" };
+
+/**
+ * `serve-event` 的载荷：外壳原样转来的 EVENT 帧 payload 文本，`{"topic":"staff"}`。不是字符串、
+ * 不是 JSON、没有认识的 `topic` 都是 `null`（页面忽略，PLAN §4.35.6「不认识的 topic 忽略」）。
+ */
+export function parseServeEvent(payload: unknown): ServeEvent | null {
+  if (typeof payload !== "string") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const topic = (value as { topic?: unknown }).topic;
+  return topic === "staff" ? { topic } : null;
+}
+
+/**
+ * 订阅 serve 的变更事件（§4.35.7）；认不出的载荷不交给 `handler`。`onReady`：订阅生效时调一次，
+ * 生效之前的变化没有事件，调用方借它补一次重取。不在外壳里时什么都不做。
+ */
+export function onServeEvent(handler: (event: ServeEvent) => void, onReady: () => void): () => void {
+  return listen(
+    "serve-event",
+    (payload) => {
+      const event = parseServeEvent(payload);
+      if (event !== null) handler(event);
+    },
+    onReady,
+  );
+}

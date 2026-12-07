@@ -73,16 +73,24 @@ export function channel<T>(onmessage: (message: T) => void): IpcChannel<T> {
   return ch;
 }
 
-/** 订阅外壳发给本窗口的事件；返回退订函数。不在外壳里时什么都不做。 */
-export function listen(event: string, handler: () => void): () => void {
+/**
+ * 订阅外壳发给本窗口的事件；返回退订函数。不在外壳里时什么都不做。`handler` 收到事件的 `payload`
+ * （外壳原样给的，调用方自己核对形状）；`onReady` 在订阅真正生效时调一次：那之前发出的事件收不到，
+ * 调用方借它补一次（PLAN §4.35.7）。
+ */
+export function listen(event: string, handler: (payload: unknown) => void, onReady?: () => void): () => void {
   const t = tauri();
   if (t === null) return () => {};
   let off: (() => void) | null = null;
   let cancelled = false;
-  t.event.listen(event, () => handler()).then(
+  t.event.listen(event, (raw) => handler(eventPayload(raw))).then(
     (unlisten) => {
-      if (cancelled) unlisten();
-      else off = unlisten;
+      if (cancelled) {
+        unlisten();
+        return;
+      }
+      off = unlisten;
+      onReady?.();
     },
     (err: unknown) => console.warn(`crew: cannot listen to ${event}`, err),
   );
@@ -90,6 +98,11 @@ export function listen(event: string, handler: () => void): () => void {
     cancelled = true;
     off?.();
   };
+}
+
+/** Tauri 事件对象 `{ event, id, payload }` 里的 `payload`；形状不对是 `undefined`。 */
+function eventPayload(raw: unknown): unknown {
+  return typeof raw === "object" && raw !== null ? (raw as { payload?: unknown }).payload : undefined;
 }
 
 /**

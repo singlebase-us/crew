@@ -52,7 +52,7 @@ import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
-import { setUiTheme } from "./api/desktop";
+import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
 import { useTheme } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
@@ -157,6 +157,23 @@ export function App() {
   const meta = useAsync<Meta>((signal) => api.meta(signal), "meta");
   const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
   const lint = useAsync<LintFinding[]>((signal) => api.lint(signal), "lint");
+  // 外部（CLI、MCP、终端里的 Commander）改了员工：serve 推 `staff` 事件，左栏与 lint 静默重取
+  // （PLAN §4.35.7，不轮询、不靠获焦）。不进加载态、数据没变不换引用，失败时留着旧列表。
+  // 订阅生效之前、serve 重启期间的变化没有事件，这两个时刻各补一次。
+  useEffect(() => {
+    const refresh = () => {
+      staff.refresh();
+      lint.refresh();
+    };
+    const offEvent = onServeEvent((event) => {
+      if (event.topic === "staff") refresh();
+    }, refresh);
+    const offRestart = onBackendRestarted(refresh);
+    return () => {
+      offEvent();
+      offRestart();
+    };
+  }, [staff.refresh, lint.refresh]);
 
   // 「正在结束」的终端（用户 2026-11-30）：左栏和协作图共用，点下去同一帧先藏起来。
   const optimisticEnds = useOptimisticEnds();

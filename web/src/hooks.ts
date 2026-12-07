@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Deferred, Reply } from "./api/client";
+import { askFlight, type Flight, IDLE, quietMerge, settleFlight } from "./quiet.ts";
 
 /** 一次请求的状态。 */
 export interface Async<T> {
@@ -15,6 +16,11 @@ export interface Async<T> {
   error: Deferred | null;
   loading: boolean;
   reload: () => void;
+  /**
+   * 后台静默重取（serve 推来的变更事件，PLAN §4.35.7）：不进 `loading`，数据没变不换引用，
+   * 失败什么都不改。正常加载或上一次静默重取还没回来时，等它回来后补跑一次（多次只补一次）。
+   */
+  refresh: () => void;
   /** 写操作成功后把新数据塞回去，不重新请求。只对发起时的 key 生效。 */
   set: (next: { data: T; etag?: string | null }) => void;
 }
@@ -57,15 +63,63 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
   // 面板常驻、第一次可见才发请求（`null` → 有 loader）：`started` 变化时 key 不变，
   // 所以把「有没有 loader」也放进依赖，否则那次切换不会触发请求。
   const idle = load === null;
+  // 静默重取（`refresh`）的簿记。`flight` 把正常加载和静默重取算成同一条在途请求：在途时再要一次，
+  // 回来后补跑一次（`quiet.ts`）。正常加载或 `set` 之后发起的才算数，早于它们的静默结果是旧数据，
+  // 回来也丢掉（`generation` 对不上）。
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const flight = useRef<Flight>(IDLE);
+  const generation = useRef(0);
+  const quiet = useRef<AbortController | null>(null);
+
+  // 发一次静默重取；结束后按 `settleFlight` 决定要不要补跑。调用前 `flight` 已记成在途。
+  const runQuiet = useCallback(() => {
+    const fn = loadRef.current;
+    if (fn === null) {
+      flight.current = IDLE;
+      return;
+    }
+    const controller = new AbortController();
+    quiet.current = controller;
+    const at = generation.current;
+    const forKey = keyRef.current;
+    const current = (): boolean => !controller.signal.aborted && at === generation.current;
+    fn(controller.signal)
+      .then(
+        (reply) => {
+          if (current()) setState((prev) => quietMerge(prev, forKey, reply.data, reply.etag));
+        },
+        // 失败保留旧数据和旧状态：后台重取不把整栏换成错误。
+        () => {},
+      )
+      .finally(() => {
+        // 被正常加载顶掉（abort）的那次不再补跑：正常加载本身就是更新的一次。
+        if (quiet.current !== controller) return;
+        quiet.current = null;
+        const settled = settleFlight(flight.current);
+        flight.current = settled.next;
+        if (settled.start) runQuiet();
+      });
+  }, []);
 
   useEffect(() => {
+    generation.current += 1;
+    quiet.current?.abort();
+    quiet.current = null;
     const fn = loadRef.current;
     if (!fn) {
+      flight.current = IDLE;
       setState({ key, data: null, etag: null, error: null, loading: false });
       return;
     }
     const controller = new AbortController();
     const aborted = (): boolean => controller.signal.aborted;
+    flight.current = { busy: true, again: false };
+    const settle = () => {
+      const settled = settleFlight(flight.current);
+      flight.current = settled.next;
+      if (settled.start) runQuiet();
+    };
     const sameKey = (prev: Snapshot<T>): boolean => prev.key === key;
     setState((prev) => ({
       key,
@@ -78,6 +132,7 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
       (reply) => {
         if (aborted()) return;
         setState({ key, data: reply.data, etag: reply.etag, error: null, loading: false });
+        settle();
       },
       (err: unknown) => {
         if (aborted()) return;
@@ -88,16 +143,31 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
           error: { err },
           loading: false,
         }));
+        settle();
       },
     );
-    return () => controller.abort();
-  }, [key, nonce, idle]);
+    return () => {
+      controller.abort();
+      flight.current = IDLE;
+      quiet.current?.abort();
+      quiet.current = null;
+    };
+  }, [key, nonce, idle, runQuiet]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const refresh = useCallback(() => {
+    if (loadRef.current === null) return;
+    const asked = askFlight(flight.current);
+    flight.current = asked.next;
+    if (asked.start) runQuiet();
+  }, [runQuiet]);
   const set = useCallback(
     (next: { data: T; etag?: string | null }) => {
       // 只写自己这个 key 的槽位：保存回调里拿到的 set 属于发起时的员工，
-      // 用户中途切走后迟到的结果不能覆盖新员工的数据。
+      // 用户中途切走后迟到的结果不能覆盖新员工的数据。在途的静默重取早于这次写，回来作废；
+      // 它可能是为一次外部变化发的，所以作废的同时记一笔，回来后补跑一次。
+      generation.current += 1;
+      if (quiet.current !== null) flight.current = askFlight(flight.current).next;
       setState((prev) =>
         prev.key === key
           ? { ...prev, data: next.data, etag: next.etag ?? prev.etag }
@@ -109,9 +179,9 @@ export function useAsync<T>(load: Loader<T> | null, key: string): Async<T> {
 
   // key 变了但 effect 还没跑完这一帧：不返回上一个 key 的 data / etag。
   if (state.key !== key) {
-    return { data: null, etag: null, error: null, loading: load !== null, reload, set };
+    return { data: null, etag: null, error: null, loading: load !== null, reload, refresh, set };
   }
-  return { data: state.data, etag: state.etag, error: state.error, loading: state.loading, reload, set };
+  return { data: state.data, etag: state.etag, error: state.error, loading: state.loading, reload, refresh, set };
 }
 
 /** 每 `ms` 毫秒调一次 `fn`。`ms` 为 0 或负数时不启动；要立刻跑一次，调用方自己先调一遍。 */
