@@ -47,6 +47,14 @@ make install             # 只在 WSL 里：装到本机 Linux 和本机 Windows
 
 装好后从开始菜单打开 **crew**，第一次启动选「本机」或某个 WSL 发行版；之后直接进工作区。app 在后台自己启动 `crew serve --stdio`，页面只经 app 和它说话，不开端口、不用浏览器。
 
+## 快速开始
+
+1. 在 crew app 里按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> 打开一个新终端；
+2. `cd` 到你的工作目录；
+3. 输入 `crew` 打开员工选择器，选 **commander**，回车。
+
+这样就启动了你的第一个员工。之后把要做的事直接告诉它，由它拆任务、派活、验收。
+
 ## 第一个员工
 
 > [!TIP]
