@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——coding agent 团队编排器，主界面是 CLI，另有 crew app（Agentic IDE，desktop/ 的 Tauri 外壳 + web/ 页面，经 crew serve --stdio 与后台说话）。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.19.0
+version: 1.20.0
 ---
 
 # 验证 crew-rs
@@ -106,7 +106,7 @@ crew-verify cli -- lint            # 有问题时 exit 1
 
 ### 网页
 
-**测试替身**（PLAN §4.31）：页面只认 `window.__TAURI__`。`web start` 用 `scripts/tauri-shim.js` 在页面脚本之前注入一个假的 `__TAURI__`，页面的 IPC 命令（`api`、`term_open` 等，§4.31.1）经 Playwright 的 `exposeFunction` 交给 `web.mjs`，由 Node 带 `X-Crew-Token` 去请求本 run 的 `crew serve` HTTP 调试口（Node 发的请求不带 Origin）。页面是 `desktop/ui/dist/app.html`，由 Playwright 的 route 在假来源 `http://crew-app.verify` 下提供，响应头带产品的 CSP（读 `desktop/tauri.conf.json`，`style-src` 加上每次加载的 nonce，同 Tauri）。和真 app 的差别：`get_desktop` 报运行位置「本机」、`frame` 不是 `custom`（不画窗口按钮、没有拖动区）；`switch_location` 只记一条到 `web console`；流控 `term_ack` 不转（HTTP 下 serve 自己记 CREDIT）；外壳的重启与 `backend-restarted` 测不到。产品代码里没有为替身留的开关。
+**测试替身**（PLAN §4.31）：页面只认 `window.__TAURI__`。`web start` 用 `scripts/tauri-shim.js` 在页面脚本之前注入一个假的 `__TAURI__`，页面的 IPC 命令（`api`、`term_open` 等，§4.31.1）经 Playwright 的 `exposeFunction` 交给 `web.mjs`，由 Node 带 `X-Crew-Token` 去请求本 run 的 `crew serve` HTTP 调试口（Node 发的请求不带 Origin）。页面是 `desktop/ui/dist/app.html`，由 Playwright 的 route 在假来源 `http://crew-app.verify` 下提供，响应头带产品的 CSP（读 `desktop/tauri.conf.json`，`style-src` 加上每次加载的 nonce，同 Tauri）。和真 app 的差别：`get_desktop` 报运行位置「本机」、`frame` 不是 `custom`（不画窗口按钮、没有拖动区）；`switch_location` 只记一条到 `web console`；流控 `term_ack` 不转（HTTP 下 serve 自己记 CREDIT）；外壳的重启与 `backend-restarted` 测不到。员工变更事件（PLAN §4.35）：替身连 serve 的 `GET /api/events/ws`，每条文本帧原样发成窗口事件 `serve-event`（同真外壳转 stdio 的 `EVENT` 帧），收到的每条记进 `crew-verify web serve-events`（`[{at, payload}]`）。产品代码里没有为替身留的开关。
 
 先起驱动（一次），然后一步一个动作：
 
@@ -125,6 +125,7 @@ crew-verify web shot --out hire/after.png         # 相对路径落在 evidence/
 crew-verify web size --size 1280x800              # 改视口（默认 1400x900；窄窗口对照用 760x640）
                                                   # 也可以 `web start --size 760x640` 一开始就用窄视口
 crew-verify web console                            # 页面 console error / pageerror / 4xx，应为 []
+crew-verify web serve-events                       # 替身收到的 serve-event（时间 + 原文），数推送次数、查自激
 ```
 
 `web.mjs` 把浏览器留在 daemon 里，每个子命令是一次动作，所以弹层、焦点、编辑器状态都保留。`crew-verify web` 会自动带 `RUN_DIR`/`URL`/`EVIDENCE`/`CHROME`。

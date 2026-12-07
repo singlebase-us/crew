@@ -10,7 +10,8 @@
 //! after the first frame, every frame already read from the pipe joins the
 //! batch (up to [`BATCH_LIMIT`]), and the batch goes out as soon as the pipe
 //! has nothing more buffered — no timer, so a keystroke echo is not held
-//! back and a flood of output turns into large messages.
+//! back and a flood of output turns into large messages. Events serve
+//! pushes on its own (PLAN §4.35) go to the [`EventSink`] as text.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -28,7 +29,7 @@ use crate::wire::{self, Frame};
 /// The api level this shell speaks; serve's hello must say exactly this
 /// (PLAN §4.31.3). `arch_tests::desktop_expects_the_served_api_level` in the
 /// main crate checks it against `crew::serve::API_LEVEL`.
-pub const EXPECTED_API: u32 = 5;
+pub const EXPECTED_API: u32 = 6;
 
 /// Largest terminal batch sent to the page in one message.
 pub const BATCH_LIMIT: usize = 64 * 1024;
@@ -110,11 +111,20 @@ struct ServeReply {
     body: String,
 }
 
+/// Where serve's pushed events go (PLAN §4.35.6): the `serve-event` window
+/// event in the app, a fake in the tests. `payload` is the frame's text as
+/// serve wrote it; the shell does not parse it, so a new `topic` needs no
+/// shell change.
+pub trait EventSink: Send + Sync {
+    fn event(&self, payload: String);
+}
+
 /// A connection to one running `crew serve --stdio`.
 pub struct Backend {
     tx: Mutex<Option<Sender<Vec<u8>>>>,
     pending: Mutex<HashMap<u32, Sender<ApiReply>>>,
     streams: Mutex<HashMap<u32, Arc<dyn Sink>>>,
+    events: Arc<dyn EventSink>,
     next_request: AtomicU32,
     next_stream: AtomicU32,
     alive: AtomicBool,
@@ -126,17 +136,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Backend {
     /// Takes serve's stdin and stdout: reads the preamble and the hello frame
-    /// (within `timeout`), then starts the reader and writer threads.
-    /// Returns the backend, the hello and the lines skipped before it.
+    /// (within `timeout`), then starts the reader and writer threads; pushed
+    /// events go to `events`. Returns the backend, the hello and the lines
+    /// skipped before it.
     pub fn connect(
         stdin: impl Write + Send + 'static,
         stdout: impl Read + Send + 'static,
         timeout: Duration,
+        events: Arc<dyn EventSink>,
     ) -> Result<(Arc<Backend>, Hello, Vec<String>), String> {
         let backend = Arc::new(Backend {
             tx: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
+            events,
             next_request: AtomicU32::new(1),
             next_stream: AtomicU32::new(1),
             alive: AtomicBool::new(true),
@@ -389,6 +402,12 @@ impl Backend {
                     sink.event(event);
                 }
             }
+            wire::EVENT => match String::from_utf8(frame.payload) {
+                Ok(payload) => self.events.event(payload),
+                Err(_) => {
+                    eprintln!("crew-desktop: ignored an event from crew serve that is not UTF-8")
+                }
+            },
             other => {
                 eprintln!("crew-desktop: ignored a frame of kind {other:#04x} from crew serve")
             }

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::backend::{Backend, Hello};
+use crate::backend::{Backend, EventSink, Hello};
 use crate::launch::{self, Launch, Location, Os, Problem};
 
 /// Bytes of stderr kept for error reports.
@@ -173,6 +173,7 @@ pub fn start(
     path: &str,
     env: &[(String, String)],
     id: u64,
+    events: Arc<dyn EventSink>,
 ) -> Result<Running, Problem> {
     let l = launch::serve_launch(loc, crew, workdir, path, env);
     let mut child = command(&l)
@@ -205,7 +206,7 @@ pub fn start(
         return Err(fail(child, p));
     };
     let timeout = Duration::from_secs(launch::HELLO_TIMEOUT_SECS);
-    let (backend, hello, skipped) = match Backend::connect(stdin, stdout, timeout) {
+    let (backend, hello, skipped) = match Backend::connect(stdin, stdout, timeout, events) {
         Ok(connected) => connected,
         Err(why) => {
             thread::sleep(Duration::from_millis(200));

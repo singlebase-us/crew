@@ -387,7 +387,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | EF | 推理强度 `effort`，网页可改 agent | §4.25 | — |
 | WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB2；WB3 作废，由 SC 取代） | §4.26 | — |
 | SC | `crew serve` 并发分发与 hc 调用期限（ADR 0002） | §4.27 | — |
-| EV | 员工数据变了 app 自动跟上：serve 监听、经 stdio 推事件（ADR 0005，**未开始**，分 EV1–EV5） | §4.35 | — |
+| EV | 员工数据变了 app 自动跟上：serve 监听、经 stdio 推事件（ADR 0005，分 EV1–EV5；EV1–EV3、EV5 的 serve 部分在 `feat/staff-events-serve`） | §4.35 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。网页新开 shell（DESIGN 第 29 条，§4.26 WB1）不是上岗：请求里没有程序和任务，serve 调的是库的 `shell::open`，不是 `hc::run`。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
@@ -1684,9 +1684,9 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 #### 4.31.3 版本
 
-- `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`API_LEVEL` 现为 5（4 是主干已有的版本，5 是显示名路由进来时升的）：新增路由也升号（2026-12-03 Commander 决定）——老页面不调 `POST /api/terminals/<address>/alias`（第 17 项），但新页面打旧 serve 会拿到 404 才发现版本不匹配；升号让外壳在 hello 就拒绝启动并给出升级命令，比页面上少一个功能清楚。`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
+- `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`API_LEVEL` 现为 6（4 是主干已有的版本，5 是显示名路由进来时升的，6 是 §4.35 的 `EVENT` 帧与 `/api/events/ws`）：新增路由也升号（2026-12-03 Commander 决定）——老页面不调 `POST /api/terminals/<address>/alias`（第 17 项），但新页面打旧 serve 会拿到 404 才发现版本不匹配；升号让外壳在 hello 就拒绝启动并给出升级命令，比页面上少一个功能清楚。`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
 - 外壳编进 `EXPECTED_API`，hello 的 `api` 必须严格相等，否则结束 serve，`crew` 窗口的失败屏报错：两边的 `api` 与 commit、可以照做的升级命令（WSL：在发行版里重新安装 crew，例如 `make install-linux`；本机：重新运行安装包），用户点「重试」即重新探测。
-- EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升一号（合并时主干是 5 就升到 6），`EXPECTED_API` 同一提交改。
+- EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升到 6，`EXPECTED_API` 同一提交改。
 - 检查：`arch_tests::desktop_expects_the_served_api_level`（读 `desktop/src/backend.rs` 断言两数相等）。改接口时是否升号靠评审：路由表改动必须同时说明「只加字段」还是升号。
 
 #### 4.31.4 验收
@@ -1853,7 +1853,7 @@ flowchart LR
 | 位置 | 内容 | 挡住哪种变化 |
 |---|---|---|
 | `src/infra/watch.rs`（L0） | `notify` 的唯一使用处：按给定目录（递归 / 不递归）起监听，把 `notify::Event` 换成 crew 自己的 `Change { kind: Access \| Other \| Rescan, paths }`，可以中途加 / 去一个目录；`fs_type()`：读 `/proc/self/mountinfo` 取路径所在挂载的文件系统类型（纯函数，按最长挂载点前缀）。不知道「员工」是什么 | 换掉 `notify`（或某平台换后端）只改这一个文件；上层测试不需要真实文件事件 |
-| `src/staff/watch.rs`（L1） | 业务判断：监听哪些路径、哪些 `Change` 算数、去抖状态机（纯函数，时间由参数传入）、指纹（`read_dir` + `DirEntry::metadata`）；`spawn(home, on_change: impl Fn() + Send)` 起一条线程跑这些 | 「什么算员工变了」的规则只在这里改；serve 不知道路径和文件名 |
+| `src/staff/watch.rs`（L1） | 业务判断：监听哪些路径、哪些 `Change` 算数、去抖状态机（纯函数，时间由参数传入）、指纹（`read_dir` + `DirEntry::metadata`）；`spawn(home, on_change, on_warning)` 起一条线程跑这些（`on_warning`：中途补不上 `staff/` 的监听时交给 serve 写 stderr；`blind_filesystem(home)` 给 4.35.5 的文件系统警告） | 「什么算员工变了」的规则只在这里改；serve 不知道路径和文件名 |
 | `src/serve/events.rs`（L4 壳） | `Hub`：`subscribe() -> Receiver<Event>`；第一个订阅者到来时才调 `staff::watch::spawn`（stdio 一启动就订，HTTP 模式等第一条 `/api/events/ws`）；变了就把同一条 JSON 发给所有订阅者，断开的订阅者丢掉 | 传输有两种（stdio 帧、HTTP 的 WS）：判断不随传输复制 |
 | `src/serve/stdio.rs` | 写 HELLO **之前**订阅；一条转发线程把收到的事件写成 `EVENT` 帧（经已有的 `Out` 队列，不碰 stdin 读循环） | — |
 | `desktop/src/backend.rs`、`main.rs` | `wire::EVENT` 分支：payload 原样（UTF-8 文本）交给 `EventSink`；`main.rs` 的实现 `emit_to(CREW, "serve-event", <文本>)` | 以后新的 `topic` 外壳不用改 |
@@ -1885,7 +1885,7 @@ flowchart LR
 
 - stdio 新帧（§4.31.2 表里加一行）：`0x30 EVENT`，serve → 外壳，channel `0`（与 HELLO 同为「整条连接」的消息），payload `{"topic":"staff"}`。以后的 `topic` 只加不改；页面不认识的 `topic` 忽略。事件不带「哪个员工、改了什么」：页面一律重取，事件只是「该去看看了」，这样丢一条、多一条、合并几条都不会让页面错。
 - Tauri 窗口事件（§4.31.1 窗口事件段加一句）：`serve-event`，载荷是 EVENT 帧 payload 的原文（字符串），外壳不解析；只发给 `crew` 窗口，窗口不在（只剩托盘）时丢弃并记 stderr，窗口再打开时页面本来就会重新取数据。capability 的权限不变（`core:event:allow-listen` 已有，`backend-restarted` 在用），只在 `desktop/capabilities/crew.json` 的 `description` 里补上 `serve-event`。
-- HTTP（只给测试与调试，DESIGN 第 13 条）：新路由 `GET /api/events/ws`，WebSocket，与终端 WS 相同的 `serve::guard` 校验；连上后每个事件一条文本帧，内容与 EVENT 帧 payload 逐字相同；客户端发来的数据帧忽略，close 照常。给 verify-crew 的替身用（`scripts/tauri-shim.js` 把它转成 `serve-event`），否则页面这一段只有真 Windows app 能验。
+- HTTP（只给测试与调试，DESIGN 第 13 条）：新路由 `GET /api/events/ws`，WebSocket，与终端 WS 相同的 `serve::guard` 校验；连上后每个事件一条文本帧，内容与 EVENT 帧 payload 逐字相同；客户端发来的数据帧忽略，close 照常（读写只能在同一线程，空闲时每 1 s 发一次 ping、读到 pong 或 close 为止，客户端要像浏览器那样回 pong）。给 verify-crew 的替身用（`scripts/tauri-shim.js` 把它转成 `serve-event`），否则页面这一段只有真 Windows app 能验。
 - `API_LEVEL`：**升一号**（以合并时主干的号为准，现在是 5 → 6），外壳 `EXPECTED_API` 同一个提交里改（`arch_tests::desktop_expects_the_served_api_level`）。理由同 §4.31.3「新增路由也升」：旧外壳碰上新 serve 虽然只会把 `0x30` 记一行 stderr 后丢掉、能用，但左栏不跟着变，用户看到的就是这个 bug 又回来了；升号让外壳在 hello 就拒绝并给出升级命令。
 
 兼容矩阵：
@@ -1929,17 +1929,17 @@ flowchart LR
 
 | 文件 | 测试 |
 |---|---|
-| `src/staff/watch.rs` | `access_changes_do_not_wake_the_watcher`、`only_staff_and_config_toml_count_at_the_root`、`a_burst_fires_once_after_the_quiet_window`、`a_steady_stream_fires_within_the_max_delay`、`fingerprint_skips_dot_entries_and_directory_times`、`an_unchanged_fingerprint_sends_nothing`、`a_failed_walk_sends_and_forgets_the_baseline` |
-| `src/infra/watch.rs` | `fs_type_comes_from_the_longest_mount_prefix`、`event_kinds_map_to_access_other_and_rescan` |
-| `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event` |
-| `desktop/src/backend/tests.rs` | `an_event_frame_reaches_the_event_sink_unparsed` |
+| `src/staff/watch.rs` | `staff::watch::tests::access_changes_do_not_wake_the_watcher`、`staff::watch::tests::only_staff_and_config_toml_count_at_the_root`、`staff::watch::tests::a_burst_fires_once_after_the_quiet_window`、`staff::watch::tests::a_steady_stream_fires_within_the_max_delay`、`staff::watch::tests::fingerprint_skips_dot_entries_and_directory_times`、`staff::watch::tests::an_unchanged_fingerprint_sends_nothing`、`staff::watch::tests::a_failed_walk_sends_and_forgets_the_baseline`、`staff::watch::tests::a_change_to_the_staff_dir_itself_asks_for_a_new_watch` |
+| `src/infra/watch.rs` | `infra::watch::tests::fs_type_comes_from_the_longest_mount_prefix`、`infra::watch::tests::event_kinds_map_to_access_other_and_rescan` |
+| `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event`（EV2 已加） |
+| `desktop/src/backend/tests.rs` | `backend::tests::an_event_frame_reaches_the_event_sink_unparsed` |
 
 集成测试（真实 inotify，临时 `CREW_HOME`，经 `Sandbox` 起 `crew serve --stdio` 并读帧；等事件最多 5 s，断言「没有事件」时等 2 s，比最长去抖 1 s 长）：
 
 | 文件 | 测试 |
 |---|---|
-| `tests/serve_stdio.rs` | `hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`rename_delete_and_memory_add_each_push_an_event`、`config_toml_change_pushes_an_event`、`reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`staff_dir_created_after_start_is_watched` |
-| `tests/serve_events.rs`（新） | `events_ws_carries_the_same_payload_as_stdio`、`events_ws_requires_the_token` |
+| `tests/serve_stdio.rs` | `tests/serve_stdio.rs::hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`tests/serve_stdio.rs::rename_delete_and_memory_add_each_push_an_event`、`tests/serve_stdio.rs::config_toml_change_pushes_an_event`、`tests/serve_stdio.rs::reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`tests/serve_stdio.rs::staff_dir_created_after_start_is_watched`、`tests/serve_stdio.rs::staff_dir_replaced_while_running_is_watched_again`（删掉再在同一个去抖窗口里建回来） |
+| `tests/serve_events.rs`（新） | `tests/serve_events.rs::events_ws_carries_the_same_payload_as_stdio`、`tests/serve_events.rs::events_ws_requires_the_token` |
 
 前端（`make web-test`，实现时写成 `<文件>.test.ts::<原句>`）：`api/desktop.test.ts` 里 `parseServeEvent reads the staff topic and ignores anything else`；`quiet.test.ts` 里 `a refresh asked while one is in flight runs once more after it settles`、`many refreshes asked during one flight add only one more run`。
 
@@ -1951,7 +1951,7 @@ flowchart LR
 
 实测（verify-crew）：
 
-- 替身（Linux，`crew-verify`，EV5 之后）：页面开着、焦点留在页面上不动，另开终端用同一个 run 的 CLI `hire` → `rename` → `mem add` → `delete --confirm`，每一步之后 2 s 内左栏跟着变（截图 + `web console` 里没有 4xx/5xx）；之后 60 s 不动，替身记下的 `serve-event` 没有新增（替身把收到的每条 `serve-event` 记一行进 `web console`，EV5 做；无自激）。
+- 替身（Linux，`crew-verify`，EV5 之后）：页面开着、焦点留在页面上不动，另开终端用同一个 run 的 CLI `hire` → `rename` → `mem add` → `delete --confirm`，每一步之后 2 s 内左栏跟着变（截图 + `web console` 里没有 4xx/5xx）；之后 60 s 不动，替身记下的 `serve-event` 没有新增（替身把收到的每条 `serve-event` 记进 `crew-verify web serve-events`，`web console` 仍只放错误、应为 `[]`；无自激）。
 - 真 app（Windows + WSL，`references/features/desktop.md` 的隔离 `CREW_HOME`）：app 窗口**不在前台**（焦点在别的窗口，证明不是获焦刷新），在 WSL 里用同一个 `CREW_HOME` 跑 CLI 的 hire / rename / delete，逐步截图左栏；serve 的 stderr 里没有 `ignored a frame`。
 
 #### 4.35.10 实施拆分

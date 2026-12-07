@@ -128,48 +128,11 @@ impl Server {
     /// M1：先校验、再 attach、最后才写 101；中间任何一步失败都还是一份正常的 HTTP 错误。
     pub(super) fn terminal_stream(&self, address: &str, request: tiny_http::Request) {
         let (_, query) = split_url(request.url());
-        let host = header(&request, "Host");
-        let origin = header(&request, "Origin");
-        let token_header = header(&request, "X-Crew-Token");
-        let meta = RequestMeta {
-            host: host.as_deref(),
-            origin: origin.as_deref(),
-            token_header: token_header.as_deref(),
-        };
-        let method = request.method().clone();
-        let path = split_url(request.url()).0.to_owned();
-        // 同普通请求：不带 Origin（浏览器的握手一定带，挡住跨站 WebSocket）、token 只认头。
-        if let Err(reject) = self.guard.check(&meta) {
-            respond(request, rejected(&method, &path, reject));
-            return;
-        }
-        let Some(key) = header(&request, "Sec-WebSocket-Key").filter(|key| !key.trim().is_empty())
-        else {
-            respond(
-                request,
-                Reply::error(
-                    400,
-                    "the WebSocket handshake is missing Sec-WebSocket-Key",
-                    "connect with a WebSocket client; the terminal page does the handshake for you",
-                ),
-            );
+        let query = query.to_owned();
+        let Some((request, key)) = self.websocket_handshake(request) else {
             return;
         };
-        if header(&request, "Sec-WebSocket-Version")
-            .as_deref()
-            .map(str::trim)
-            != Some("13")
-        {
-            respond(
-                request,
-                Reply::error(
-                    400,
-                    "the WebSocket handshake needs Sec-WebSocket-Version: 13",
-                    "connect with a WebSocket client that speaks RFC 6455",
-                ),
-            );
-            return;
-        }
+        let query = query.as_str();
         // 先把 attach 建起来：失败时还能回一份带 hint 的 HTTP 错误，而不是一个空的 101。
         let attached = match open_terminal(address, query) {
             Ok(Opened::Live(attached)) => attached,
@@ -190,6 +153,59 @@ impl Server {
         if let Err(e) = spawned {
             eprintln!("crew: cannot start the terminal stream thread: {e}");
         }
+    }
+}
+
+impl Server {
+    /// WebSocket 握手的校验（终端流与 `/api/events/ws` 共用）：先过 [`guard`](super::guard)
+    /// （不带 Origin——浏览器的握手一定带，挡住跨站 WebSocket；token 只认头），再要
+    /// `Sec-WebSocket-Key` 与版本 13。不过就回一份正常的 HTTP 错误并返回 `None`。
+    pub(super) fn websocket_handshake(
+        &self,
+        request: tiny_http::Request,
+    ) -> Option<(tiny_http::Request, String)> {
+        let host = header(&request, "Host");
+        let origin = header(&request, "Origin");
+        let token_header = header(&request, "X-Crew-Token");
+        let meta = RequestMeta {
+            host: host.as_deref(),
+            origin: origin.as_deref(),
+            token_header: token_header.as_deref(),
+        };
+        let method = request.method().clone();
+        let path = split_url(request.url()).0.to_owned();
+        if let Err(reject) = self.guard.check(&meta) {
+            respond(request, rejected(&method, &path, reject));
+            return None;
+        }
+        let Some(key) = header(&request, "Sec-WebSocket-Key").filter(|key| !key.trim().is_empty())
+        else {
+            respond(
+                request,
+                Reply::error(
+                    400,
+                    "the WebSocket handshake is missing Sec-WebSocket-Key",
+                    "connect with a WebSocket client; the terminal page does the handshake for you",
+                ),
+            );
+            return None;
+        };
+        if header(&request, "Sec-WebSocket-Version")
+            .as_deref()
+            .map(str::trim)
+            != Some("13")
+        {
+            respond(
+                request,
+                Reply::error(
+                    400,
+                    "the WebSocket handshake needs Sec-WebSocket-Version: 13",
+                    "connect with a WebSocket client that speaks RFC 6455",
+                ),
+            );
+            return None;
+        }
+        Some((request, key))
     }
 }
 
@@ -226,7 +242,10 @@ pub(super) fn open_terminal(address: &str, query: &str) -> Result<Opened, Reply>
 }
 
 /// 接受 WebSocket 升级（101）。
-fn upgrade(request: tiny_http::Request, key: &str) -> Box<dyn tiny_http::ReadWrite + Send> {
+pub(super) fn upgrade(
+    request: tiny_http::Request,
+    key: &str,
+) -> Box<dyn tiny_http::ReadWrite + Send> {
     let accept = super::ws::accept_key(key);
     let response = tiny_http::Response::empty(tiny_http::StatusCode(101))
         .with_header(upgrade_header("Upgrade", "websocket"))
@@ -716,13 +735,13 @@ fn write_frame(
     socket.flush()
 }
 
-fn respond(request: tiny_http::Request, reply: Reply) {
+pub(super) fn respond(request: tiny_http::Request, reply: Reply) {
     if let Err(e) = request.respond(reply.into_response()) {
         eprintln!("crew: failed to write the response: {e}");
     }
 }
 
-fn header(request: &tiny_http::Request, name: &'static str) -> Option<String> {
+pub(super) fn header(request: &tiny_http::Request, name: &'static str) -> Option<String> {
     request
         .headers()
         .iter()

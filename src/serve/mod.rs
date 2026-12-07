@@ -16,6 +16,7 @@ pub mod token;
 
 mod body;
 mod dispatch;
+mod events;
 mod reply;
 mod staff_api;
 mod term;
@@ -38,8 +39,9 @@ use std::time::Duration;
 /// 接口版本（PLAN §4.31.3）：hello 帧与 `GET /api/meta` 的 `api`。外壳编进同一个数，严格相等才开窗口。
 /// 回复里只加字段不升；**请求里新增字段要升**（请求体 `deny_unknown_fields`，新页面带着新字段打旧 serve 会 400）；
 /// 删改字段、改语义、改 stdio 帧协议也升。历史：1 是 serve 自带网页的那一代，2 是 stdio（PLAN §4.31），
-/// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33）。
-pub const API_LEVEL: u32 = 5;
+/// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33），
+/// 6 是 stdio 帧 `EVENT` 与 `GET /api/events/ws`（PLAN §4.35）。
+pub const API_LEVEL: u32 = 6;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
@@ -101,11 +103,14 @@ struct App {
     labels: Mutex<Cached<flow::LabelCache>>,
     /// 网页 shell 的 argv 核对结果（PLAN §4.26 WB1），只有 `/api/instances` 用；用法同 `labels`。
     shells: Mutex<Cached<hc::ShellCache>>,
+    /// 员工数据变化的推送（PLAN §4.35）：第一个订阅者到来时才起监听。
+    events: Arc<events::Hub>,
 }
 
 impl App {
     fn new(home: CrewHome, project: Project) -> App {
         App {
+            events: events::Hub::new(home.clone()),
             home,
             project,
             labels: Mutex::new(Cached::new(flow::LabelCache::new())),
@@ -216,6 +221,11 @@ impl Server {
             })
         };
         for request in server.http.incoming_requests() {
+            // 事件流（PLAN §4.35.6）：同终端 WS，拿走 request 的所有权，校验在 `events_stream` 开头。
+            if events::wants_events(&request) {
+                server.events_stream(request);
+                continue;
+            }
             // WebSocket 要拿走 request 的所有权（`upgrade` 会消费它），所以先单独判一次。
             // 每条连接一个线程，attach（会调 hc）也在那条线程里做；鉴权在 `terminal_stream` 开头。
             if term::wants_websocket(&request) {
@@ -422,6 +432,10 @@ impl App {
                 &serde_json::to_value(config::view::view(&self.home)).map_err(view::json_error)?,
             ),
             (Get, "/api/flow/graph") => Reply::json(&self.flow_graph()?),
+            (Get, "/api/events/ws") => Err(Error::invalid(
+                "the event stream must be opened as a WebSocket",
+                "connect with `Upgrade: websocket` and the X-Crew-Token header; see docs/PLAN.md §4.35.6",
+            )),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;
                 Reply::json(&json!({ "html": markdown::render(&body.text) }))
@@ -437,6 +451,7 @@ impl App {
                         | "/api/meta"
                         | "/api/config"
                         | "/api/flow/graph"
+                        | "/api/events/ws"
                         | "/api/render"
                 ) =>
                 {

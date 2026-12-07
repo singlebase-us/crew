@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { desktop, getBackend, loadDesktop, parseBackend, parseDesktop } from "./desktop.ts";
+import { desktop, getBackend, loadDesktop, parseBackend, parseDesktop, parseServeEvent } from "./desktop.ts";
 
 const build = { version: "0.0.1", commit: "abc1234" };
 
@@ -66,4 +66,17 @@ test("parseBackend reads the three phases and refuses other shapes", () => {
 
 test("outside the app the backend counts as ready", async () => {
   assert.deepEqual(await getBackend(), { phase: "ready", location: null });
+});
+
+test("parseServeEvent reads the staff topic and ignores anything else", () => {
+  assert.deepEqual(parseServeEvent('{"topic":"staff"}'), { topic: "staff" });
+  assert.deepEqual(parseServeEvent('{"topic":"staff","extra":1}'), { topic: "staff" });
+  // 外壳给的是 payload 原文（字符串），已经解析过的对象不认。
+  assert.equal(parseServeEvent({ topic: "staff" }), null);
+  assert.equal(parseServeEvent('{"topic":"instances"}'), null);
+  assert.equal(parseServeEvent("{}"), null);
+  assert.equal(parseServeEvent("not json"), null);
+  assert.equal(parseServeEvent("null"), null);
+  assert.equal(parseServeEvent('"staff"'), null);
+  assert.equal(parseServeEvent(undefined), null);
 });

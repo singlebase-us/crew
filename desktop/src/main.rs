@@ -36,7 +36,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-use backend::{ApiReply, Backend, Sink};
+use backend::{ApiReply, Backend, EventSink, Sink};
 use child::Running;
 use launch::{Config, Location, Os, Problem};
 use reveal::UiTheme;
@@ -58,6 +58,9 @@ const BACKEND_RESTARTED: &str = "backend-restarted";
 /// page then asks `get_backend` (no payload, so a late event cannot carry an
 /// old state).
 const BACKEND_STATE: &str = "backend-state";
+/// Sent to the crew window for every event serve pushes (PLAN §4.35.6); the
+/// payload is the event frame's text, e.g. `{"topic":"staff"}`, unparsed.
+const SERVE_EVENT: &str = "serve-event";
 const CONFIG_FILE: &str = "config.json";
 
 struct Shell {
@@ -679,6 +682,29 @@ fn tell_page(app: &AppHandle) {
     }
 }
 
+/// Carries serve's pushed events to the crew window as [`SERVE_EVENT`].
+struct PageEvents {
+    app: AppHandle,
+}
+
+impl EventSink for PageEvents {
+    fn event(&self, payload: String) {
+        // No crew window (only the tray is left): the page refetches
+        // everything when the window opens again.
+        if self.app.get_webview_window(CREW).is_none() {
+            eprintln!("crew-desktop: dropped an event from crew serve; the crew window is closed");
+            return;
+        }
+        if let Err(e) = self.app.emit_to(CREW, SERVE_EVENT, payload) {
+            eprintln!("crew-desktop: cannot pass an event from crew serve to the page: {e}");
+        }
+    }
+}
+
+fn page_events(app: &AppHandle) -> Arc<dyn EventSink> {
+    Arc::new(PageEvents { app: app.clone() })
+}
+
 /// When a WSL start fails, a distro that is no longer installed is the more
 /// useful reason. Listed only on failure: `wsl.exe -l` costs about 0.1 s.
 fn explain_wsl(location: &Location, p: Problem) -> Problem {
@@ -801,6 +827,7 @@ fn start_blocking(
         &resolved.path,
         &env,
         id,
+        page_events(app),
     )
     .map_err(|p| explain_wsl(&location, p))?;
     // PLAN §4.31.3: the api levels must be equal, or the page would talk to a
@@ -1313,23 +1340,27 @@ fn watch(app: AppHandle, first: u64) {
                     drop(inner);
                     let shell = app.state::<Shell>();
                     let next = shell.next_id.fetch_add(1, Ordering::Relaxed);
-                    let started =
-                        child::start(&r.location, &r.crew, &r.workdir, &r.path, &r.env, next)
-                            .and_then(|running| {
-                                // The crew in the distro may have been replaced while
-                                // it was down (PLAN §4.31.3).
-                                match launch::check_api(
-                                    &r.location,
-                                    backend::EXPECTED_API,
-                                    &running.hello,
-                                ) {
-                                    Ok(()) => Ok(running),
-                                    Err(p) => {
-                                        running.stop();
-                                        Err(p)
-                                    }
-                                }
-                            });
+                    let started = child::start(
+                        &r.location,
+                        &r.crew,
+                        &r.workdir,
+                        &r.path,
+                        &r.env,
+                        next,
+                        page_events(&app),
+                    )
+                    .and_then(|running| {
+                        // The crew in the distro may have been replaced while
+                        // it was down (PLAN §4.31.3).
+                        match launch::check_api(&r.location, backend::EXPECTED_API, &running.hello)
+                        {
+                            Ok(()) => Ok(running),
+                            Err(p) => {
+                                running.stop();
+                                Err(p)
+                            }
+                        }
+                    });
                     match started {
                         Ok(running) => {
                             if let Ok(mut inner) = shell.inner.lock() {

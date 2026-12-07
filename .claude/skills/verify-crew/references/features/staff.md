@@ -18,6 +18,7 @@
 - `staff-profile-editor` 档案标签就是实时预览编辑器：标记隐藏、列表 `•`、任务复选框、表格与 wikilink 部件，保存后写回 PROFILE.md，磁盘被别处改过时报 409 冲突（重新载入 / 查看差异 / 覆盖）。断言清单见下面「档案编辑器（实时预览）」一节。
 - `staff-profile-edit` 员工页「高级」标签改 profile.toml 的字段（面板常驻、切标签不丢未保存内容；不碰 PROFILE.md）。头部没有“编辑 profile”按钮，也没有弹层。
 - `staff-cli` `crew staff` 列员工，`crew staff <name> --json` 看单个员工的完整字段。
+- `staff-follow` 员工数据在 app 之外变了（CLI、MCP、手改文件），左栏与 lint 自己跟上，不用重开、不靠获焦（PLAN §4.35，ADR 0005）：serve 监听 `<CREW_HOME>/staff/` 与 `config.toml`，经 stdio 推 `EVENT` 帧、外壳转成 `serve-event`；替身里由 `/api/events/ws` 代替。页面这一半是 EV4（`web/`），没合进来之前只能验到「替身收到了事件」。
 
 ## How to get to it (user POV)
 
@@ -57,6 +58,7 @@ Preconditions:
   - **409 冲突。** 在编辑器里改一行但不保存，另开终端 `printf -- '\n- 别处加的一行\n' >> crew/staff/alice/PROFILE.md`，再点「保存」。`crew-verify web text --selector 'dialog[open]'` 里是 `文件已被别处修改` + serve 的原文 + `提示：`；磁盘上仍是别处改的那版（`grep -c '别处加的一行' crew/staff/alice/PROFILE.md` 为 1）。点「查看差异」，`.diff` 里出现 `− 磁盘上的最新版本` 与折叠行；点「用我的版本覆盖」→ toast `PROFILE.md 已保存`、`grep -c '别处加的一行'` 变成 0。
   - **切语言不丢未保存内容（review-w S1 回归）。** 顶栏的 `#lang` 已删（用户 2026-11-29），语言只能在设置页改；有未保存内容时点左栏底部的 `#settings` 会先弹「未保存」确认，所以在网页上已经走不到「编辑器开着时切语言」。这条回归现在由 `web/src/widgets/docPane.test.ts` 守住（载入不依赖 `t`）。网页上只验证入口：在档案编辑器里改一段不保存 → `crew-verify web click --selector '#settings'` → `crew-verify web console` 里有一条 `dialog(confirm): PROFILE.md 有未保存的修改，确定放弃吗？`（驱动对确认框一律点「确定」，所以随后到了 `#settings`，改动被放弃；用户点「取消」会留在原页）。
   - **控制台。** `crew-verify web console` 为 `[]`（含没有 CSP 违规）。改完记得把 PROFILE.md 复原，免得影响后面的旅程。
+- **外部改动跟上（`staff-follow`）。** 页面开着、不点不动，另开终端用同一个 run 的 CLI：`crew-verify cli -- hire carol --agent pi --title '事件样例'` → `crew-verify cli -- rename carol carla` → `crew-verify cli -- mem carla add --title t '一条记忆'` → `crew-verify cli -- delete carla --confirm carla`。每一步之后 2 s 内：`crew-verify web serve-events` 多一条且 `payload` 逐字是 `{"topic":"staff"}`（一步一条；同一步多于一条要查）；EV4 合进来之后，`crew-verify web eval --js "Array.from(document.querySelectorAll('#staff .row')).map(r=>r.dataset.name)"` 跟着变（截图留证）。之后 60 s 不动，`web serve-events` 条数不变（无自激）；全程 `crew-verify web console` 是 `[]`。数据在 9P / drvfs（例如 `/mnt/c`）上时不会有事件，serve 的 stderr 有一行 `reports no file events`，这是预期（DESIGN 第 34 条）。
 - **lint 标记（顺带确认）。** `bob` 行末有 `▲`、`alice` 没有：跑 `crew-verify web eval --js "document.querySelector('#staff .row[data-name=\"bob\"]').innerText"`。
 - **改档案字段。** 点「高级」标签、改头衔、保存。跑 `crew-verify web click --role tab --name '高级'`、`crew-verify web fill --label '头衔' --value '验证样例员工（改）' --in '#main'`、`crew-verify web click --selector '#advanced-save'`。toast 是 `profile.toml 已保存`。
 - **逐键输入不抢焦点。** `web fill` 一次性填值会掩盖「每次按键都触发 effect」这类问题，所以另做一步：切到「高级」标签后先确认焦点在「头衔」（`web eval --js 'document.activeElement.closest(".field").querySelector(".lbl").textContent.trim()'` 是 `头衔`），再 `crew-verify web click --label 'model' --in '#main'` 后逐键 `crew-verify web press --key o` / `p` / `u` / `s`，然后断言 `model` 是 `opus`、头衔没变（不含 `pus`）、焦点仍在 `model` 字段。修好前的症状是 model 只得到 `o`，`pus` 被追加到头衔后面。
