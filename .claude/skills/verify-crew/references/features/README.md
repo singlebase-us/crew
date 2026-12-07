@@ -44,7 +44,8 @@
 | 员工列表与员工页 | `staff.md` | 网页左侧列表 / `crew staff` | 已驱动 |
 | 招聘与删除员工 | `hire.md` | 网页 `＋ 招聘`、“删除…” / `crew hire`、`crew delete` | 网页、CLI 均已驱动 |
 | 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 网页、CLI 均已驱动 |
-| lint | `lint.md` | 左栏底部 `#lint-badge`（三态 `▲ N` / `✓` / `▲ ?`）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
+| lint | `lint.md` | 左栏底部 `#lint-badge`（三态：警告图标 + N / 勾图标 / 警告图标 + `?`；`data-state` 是 `problems` / `ok` / `error`）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
+| CSP 与交互原语 | `csp.md` | 悬停图标按钮的提示、员工页标签页、设置页开关、右键菜单 | 待驱动（2026-12-07 加入，未跑） |
 | 协作图 | `flow.md` | 左栏底部 `#flow-link` → `#flow`（需 `launch --hc-fixture`） | 网页已驱动（FL1b；消息连线待 FL2） |
 | 工作区（分屏） | `workspace.md` | 左栏实例行右键「向右 / 向下分屏打开」；面板标题栏、分隔条；刷新还原布局（需 `launch --hc-fixture`） | 网页已驱动（WK2；假 hc） |
 | 终端页 | `terminal.md` | 点左栏实例行（`.inst-open`）或协作图节点 → `#term/<地址>`；终端设置 `#settings/terminal`；右键终端弹 app 自己的菜单（复制 / 粘贴 / 全选 / 清屏）；切换实例不闪、左栏拖动条 `.aside-handle`、终端里点链接（需 `launch --hc-fixture`） | 网页已驱动（假 hc；真实 hc 另见文件内说明） |

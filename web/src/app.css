@@ -82,7 +82,7 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tab:hover { background: var(--panel2); color: var(--fg); }
 .sheet-tab.on { background: var(--panel2); color: var(--fg); font-weight: 600; }
 .sheet-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: var(--rail); background: var(--accent); }
-.sheet-tab-glyph { flex: none; width: 12px; text-align: center; font: 11px/1 var(--mono); color: var(--faint); }
+.sheet-tab-glyph { flex: none; width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); }
 .sheet-tab.on .sheet-tab-glyph, .sheet-tab:hover .sheet-tab-glyph { color: var(--muted); }
 /* 预览标签：名字斜体（VS Code 的 `enablePreview`，用户 2026-12-02）。没有被编辑/输入过的页才是预览。 */
 .sheet-tab[data-preview="1"] .sheet-tab-name { font-style: italic; }
@@ -92,9 +92,9 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tab-name[data-rename]:focus { border-color: var(--accent); }
 /* 右端槽位：常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×（同一个位置，不并排两个图标）。 */
 .sheet-tab-close { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--muted); font: 13px/1 var(--mono); }
+.sheet-tab-x { display: inline-flex; align-items: center; line-height: 1; }
 .sheet-tab.on .sheet-tab-close, .sheet-tab:hover .sheet-tab-close { color: var(--fg); }
 .sheet-tab-close:hover { background: var(--line); }
-.sheet-tab-x { line-height: 1; }
 /* 固定页的右端槽位是图钉（用户 2026-12-02，同 VS Code）：点它就是取消固定。 */
 .sheet-tab-pin { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: 10px; line-height: 1; }
 .sheet-tab.on .sheet-tab-pin, .sheet-tab:hover .sheet-tab-pin { color: var(--fg); }
@@ -159,6 +159,7 @@ aside[hidden] { display: none; }
 .icon-btn:hover { background: var(--panel2); color: var(--fg); }
 .icon-btn.on { background: var(--panel2); color: var(--fg); box-shadow: inset 0 calc(var(--rail) * -1) 0 var(--accent); }
 .icon-btn.badge { width: auto; min-width: var(--icon); padding: 0 6px; font: 11.5px/1 var(--mono); }
+.icon-btn svg, .pane-btn svg, .sheet-tab-pin svg { flex: none; }
 .aside-foot .search { max-width: none; }
 /* 左栏是一棵树（用户 2026-11-30：「在岗」在左上、员工在右下）：节标题（在岗 / 员工）与第 0 层
    的行左边对齐（用户同日改主意，撤回「标题是第 -1 层」），第 1 层起每层再右移 --tree-step；
@@ -250,7 +251,11 @@ html.pane-dragging[data-pane-drag="c"] { cursor: row-resize; }
 .meta { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; }
 .tabs { display: flex; gap: 2px; margin-top: 16px; border-bottom: 1px solid var(--line); }
 .tabs button { padding: 8px 12px; color: var(--muted); border-bottom: 2px solid transparent; }
-.tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
+/* 选中的标签由 Radix Tabs 写 `data-state="active"`（以前是我们自己的 `.on`）。 */
+.tabs button[data-state="active"] { color: var(--fg); border-bottom-color: var(--accent); }
+/* 员工页的根是 Radix 的 `Tabs.Root`（`<div>`）：它只是给标签和面板分组的，不参与排版——
+   和 `.page-buffer` 一样用 `display: contents`，`main` 的 flex 高度链才不断。 */
+.staff-page { display: contents; }
 .body { padding: 20px 28px; max-width: calc(72ch + 56px); }
 .body h2 { font-size: 15px; margin: 0 0 8px; }
 /* 档案：整页就是文档（类似 Notion / Obsidian），没有独立的编辑框。
@@ -358,7 +363,7 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 
 /* 员工详情的 lint 警告条：只在有问题的员工身上出现（PLAN §4.6）。 */
 .lint-warn { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--b); border-left: 3px solid var(--b); border-radius: var(--radius); background: var(--panel); }
-.lint-warn-head { font-family: var(--mono); font-size: 12px; color: var(--b); margin-bottom: 8px; }
+.lint-warn-head { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; color: var(--b); margin-bottom: 8px; }
 .lint-warn .finding { margin-bottom: 8px; }
 .lint-warn .finding:last-child { margin-bottom: 0; }
 .lint-list .finding { margin-bottom: 12px; }
@@ -406,12 +411,18 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
    平时不放内容，免得读屏软件把它当正文再读一遍。 */
 .inst-st::after { content: ""; position: absolute; right: 0; top: calc(100% + 6px); z-index: 4; padding: 2px 7px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; white-space: nowrap; opacity: 0; pointer-events: none; }
 .inst-st:hover::after { content: attr(data-status); opacity: 1; }
-.twisty { flex: 0 0 14px; width: 14px; text-align: center; color: var(--faint); font-size: 11px; }
+.twisty { flex: 0 0 14px; width: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); font-size: 11px; }
 button.twisty:hover { color: var(--fg); }
 .row.grp { color: var(--muted); font-size: 12.5px; }
 .row.grp.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 .row .kids { font-family: var(--mono); font-size: 11.5px; }
 
+
+/* 悬停提示（Radix Tooltip，`widgets/Tooltip.tsx`）：替代原生 `title` 的那些图标按钮。位置由 Radix
+   的 Popper 算（写 CSSOM，不受 CSP 拦），这里只管样子；淡入淡出靠 `data-state`。 */
+.tooltip { z-index: 30; max-width: 320px; padding: 4px 8px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; line-height: 1.4; user-select: none; }
+.tooltip[data-state="delayed-open"], .tooltip[data-state="instant-open"] { animation: tooltip-in .12s ease-out; }
+@keyframes tooltip-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* == flow == 协作图（PLAN §4.16）：token 在 :root 的 --flow-*；画布是 React Flow（FL3），style 只传 CSS 变量。 */
 #flow.body { max-width: none; display: flex; flex-direction: column; }
@@ -585,6 +596,13 @@ button.twisty:hover { color: var(--fg); }
 .setting h2 { font-size: 14px; margin: 0 0 8px; }
 .setting .line.opts { align-items: center; }
 .setting h2:focus { outline: 0; }
+/* 开关（Radix Switch，PLAN §4.14）：轨道 + 滑块，颜色全取主题变量；开 / 关由 `data-state` 区分。 */
+.switch { flex: none; width: 28px; height: 16px; padding: 0; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel2); position: relative; }
+.switch[data-state="checked"] { background: var(--accent); border-color: var(--accent); }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch-thumb { display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); transform: translateX(1px); transition: transform .12s ease; will-change: transform; }
+.switch[data-state="checked"] .switch-thumb { transform: translateX(13px); background: var(--bg); }
+.switch-line { display: inline-flex; align-items: center; gap: 8px; }
 .term-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; align-items: start; max-width: 720px; }
 .term-settings .wide { grid-column: 1 / -1; }
 .term-settings fieldset { border: 0; margin: 0; padding: 0; grid-column: 1 / -1; }

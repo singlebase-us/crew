@@ -8,6 +8,7 @@
 // 也不要求放弃未保存的修改。未保存检查只在切员工、删除员工、切页面时做
 // （`widgets/dirty` 的 confirmDiscard，弹应用内确认框）；关窗口不拦（用户 2026-11-30：不要浏览器原生框）。
 
+import * as Tabs from "@radix-ui/react-tabs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
 import type { LintFinding, Meta, StaffDetail } from "../api/types";
@@ -126,7 +127,13 @@ export function StaffPage(props: StaffPageProps) {
   ];
 
   return (
-    <>
+    <Tabs.Root
+      className="staff-page"
+      value={tab}
+      onValueChange={(value) => setTab(value as Tab)}
+      // 手动激活：焦点落到标签上不切页，和原来一样要按一下（`activationMode` 只影响键盘）。
+      activationMode="manual"
+    >
       <div className="head">
         <div className="title-row">
           <h1>{`${detail.name} · ${detail.title}`}</h1>
@@ -142,24 +149,23 @@ export function StaffPage(props: StaffPageProps) {
         <div className="meta">{meta}</div>
         {loaded.error !== null ? <FailureText failure={loaded.error} /> : null}
         <LintWarn findings={own} />
-        <div className="tabs" role="tablist">
+        <Tabs.List className="tabs">
           {TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              className={tab === item.key ? "on" : ""}
-              aria-selected={tab === item.key}
-              onClick={() => setTab(item.key)}
-            >
+            <Tabs.Trigger key={item.key} value={item.key} className="tab">
               {t(item.labelKey)}
-            </button>
+            </Tabs.Trigger>
           ))}
-        </div>
+        </Tabs.List>
       </div>
-      {/* 编辑面板常驻，hidden 只切换可见性：切标签后缓冲区、焦点与撤销栈都还在。
+      {/* 编辑面板常驻（`forceMount`），`hidden` 只切换可见性：切标签后缓冲区、焦点与撤销栈都还在。
           「整页就是文档」：面板要撑满标签页剩余高度（.body.doc-body 的 flex 链）。 */}
-      <div className="body doc-body" hidden={tab !== "profile"}>
+      <Tabs.Content
+        value="profile"
+        forceMount
+        tabIndex={-1}
+        className="body doc-body"
+        hidden={tab !== "profile"}
+      >
         <ProfileTab
           name={detail.name}
           limit={props.meta?.limits.profile_md_chars ?? null}
@@ -167,26 +173,26 @@ export function StaffPage(props: StaffPageProps) {
           active={props.visible && tab === "profile"}
           onReady={markDocReady}
         />
-      </div>
+      </Tabs.Content>
       {/* profile.toml 的表单同样常驻：切到记忆再切回来，填了一半的内容还在。 */}
-      <div className="body" hidden={tab !== "advanced"}>
+      <Tabs.Content value="advanced" forceMount tabIndex={-1} className="body" hidden={tab !== "advanced"}>
         <AdvancedTab
           name={detail.name}
           agents={props.meta?.agents ?? ["pi", "claude", "codex"]}
           onChanged={reload}
           active={props.visible && tab === "advanced"}
         />
-      </div>
-      {tab === "memory" ? (
-        <div className="body">
-          <MemoryTab name={detail.name} meta={props.meta} onChanged={reload} />
-        </div>
-      ) : null}
-      {tab === "log" ? (
-        <div className="body">
-          <LogTab name={detail.name} onChanged={reload} />
-        </div>
-      ) : null}
-    </>
+      </Tabs.Content>
+      {/* 记忆与日志不常驻（不加 `forceMount`）：没选中时 Radix 本来就不挂载，和原来按需挂载一样，
+          省掉一次 `/api/mem` / `/api/log`；选中时它们才有 `role="tabpanel"` 与 `aria-labelledby`，
+          标签的 `aria-controls` 才指得到东西（2026-12-07 评审 I3）。四个面板都 `tabIndex={-1}`，
+          从标签按 Tab 直接进面板里的控件，不先停在整个面板上（复核 N5）。 */}
+      <Tabs.Content value="memory" className="body" tabIndex={-1}>
+        <MemoryTab name={detail.name} meta={props.meta} onChanged={reload} />
+      </Tabs.Content>
+      <Tabs.Content value="log" className="body" tabIndex={-1}>
+        <LogTab name={detail.name} onChanged={reload} />
+      </Tabs.Content>
+    </Tabs.Root>
   );
 }

@@ -1,6 +1,7 @@
 // 设置页的「终端」一节（PLAN §4.23）：照 VS Code 的 `terminal.integrated.*` 列字体、光标、配色。
 // 改了立刻写进 cookie 并套到开着的终端上（`useTermSettings`），不用保存按钮。
 
+import * as Switch from "@radix-ui/react-switch";
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import type { Theme } from "../shell/theme";
@@ -173,21 +174,27 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
                 {cursorLabel[style]}
               </label>
             ))}
-            <label>
-              <input type="checkbox" checked={settings.cursorBlink} onChange={(event) => set({ cursorBlink: event.target.checked })} />{" "}
+            {/* 开关用 Radix 的 Switch（PLAN §4.14：交互原语不自己写）：键盘空格 / 回车、读屏的
+                `role="switch"` 与 `aria-checked` 都由它给，这里只画样子（app.css 的 `.switch`）。 */}
+            <label className="switch-line">
+              <Switch.Root className="switch" checked={settings.cursorBlink} onCheckedChange={(on) => set({ cursorBlink: on })}>
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>{" "}
               {t("Blink")}
             </label>
           </div>
         </fieldset>
         <fieldset className="field wide">
           <legend className="lbl">{t("Color theme")}</legend>
-          <label className="line">
-            <input
-              type="checkbox"
+          <label className="line switch-line">
+            <Switch.Root
+              className="switch"
               id="term-theme-auto"
               checked={settings.autoDetectColorScheme}
-              onChange={(event) => set({ autoDetectColorScheme: event.target.checked })}
-            />{" "}
+              onCheckedChange={(on) => set({ autoDetectColorScheme: on })}
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>{" "}
             {t("Follow the interface light / dark")}
           </label>
           {settings.autoDetectColorScheme ? (

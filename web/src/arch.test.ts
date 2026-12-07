@@ -7,6 +7,9 @@
 // 4. 唯一入口：`keys/` 以外不碰键盘 / 滚轮事件，`term/session/` 以外不碰 WebSocket 与 xterm 的值，`api/` 以外
 //    不碰 `window.__TAURI__`；
 //    任何地方都不许动态 `import()`（AGENTS.md：不拆 chunk）。
+// 5. 交互原语：菜单 / 提示 / 开关 / 标签页的 `role=` 不许自己写（PLAN §4.14「组件非必要不新建」：用已引入的
+//    Radix 原语），只有自定义右键菜单一个例外；
+// 6. 依赖：`package.json` 里不许出现成套组件库与会往页面注入 `<style>` 的 Radix 包（PLAN §2 的「不引入」）。
 //
 // 现有的环写进 `EXCEPTIONS`，每条带理由；它只豁免成环，不豁免方向规则。例外表必须与 PLAN §4.26
 // 「例外表」那一行逐条一致（这里读 PLAN 比对）：要加一条，先改 PLAN，按 AGENTS.md 要 Commander 同意。
@@ -240,6 +243,119 @@ function planExceptions(plan: string): string[] | null {
   return [...line.matchAll(/`([\w./-]+) → ([\w./-]+)`/gu)].map((match) => `${match[1]} -> ${match[2]}`);
 }
 
+/**
+ * 自己写交互语义的 `role` 属性（PLAN §4.14）：这些语义由 Radix 原语给，自己写就绕过了它的键盘、
+ * 焦点与读屏处理（`Tooltip` / `Switch` / `Tabs` / `DropdownMenu` / `ContextMenu`）。
+ * 双引号、单引号、模板串、`{...}` 包裹，以及 `createElement("div", { role: "tab" })` 的写法都算。
+ * 前面紧跟着 `[` 的是选择器里的属性选择（`closest("[role='tab']")`），不是写 role，不算。
+ * 条件表达式（`role={cond ? "tab" : undefined}`）不在检查范围内：静态正则认得写法、认不得控制流。
+ */
+const HAND_ROLES =
+  /(?<!\[)role(?:\s*[:=]\s*|\s*=\s*)\{?\s*["'`](tooltip|switch|tablist|tab|menu|menuitem)["'`]/gu;
+
+/** 允许自己写菜单语义的文件。只许删不许加：加一条要先改 PLAN §4.14 并取得 Commander 同意。 */
+const HAND_ROLE_EXCEPTIONS: readonly string[] = ["widgets/ContextMenu.tsx"];
+
+/** 哪些文件里出现了手写的交互语义（`file: role="…"`，一条一行）。 */
+function handRoles(sources: readonly Source[]): string[] {
+  const found: string[] = [];
+  for (const source of sources) {
+    if (HAND_ROLE_EXCEPTIONS.includes(source.file)) continue;
+    for (const match of code(source.text).matchAll(HAND_ROLES)) {
+      found.push(`${source.file}: role="${match[1]}" (use the Radix primitive in web/src/widgets, PLAN §4.14)`);
+    }
+  }
+  return found;
+}
+
+/**
+ * 例外文件里还有没有写这些 role（`file: role="…"`）。例外留着、代码里却已经没有的，要两边一起删
+ * （与 PLAN §4.26 的过期例外同一条道理），否则例外表只会越堆越大。
+ */
+function staleRoleExceptions(sources: readonly Source[]): string[] {
+  return HAND_ROLE_EXCEPTIONS.filter((file) => {
+    const source = sources.find((entry) => entry.file === file);
+    // 用 `String.prototype.match` 而不是 `RegExp.prototype.test`：`HAND_ROLES` 带 `g` 标志，`test()` 从
+    // 上次的 `lastIndex` 继续并改写它，结果会随调用顺序变（2026-12-07 复核 N1）。
+    return source === undefined || code(source.text).match(HAND_ROLES) === null;
+  });
+}
+
+/** `DropdownMenu.Root` 的模态默认值（`@radix-ui/react-dropdown-menu`）会在打开时注入 `<style>`：见 PLAN §2/§4.14。 */
+const MODAL_MENU = /<(?:DropdownMenu|Menu)\.Root\b(?:=>|[^<>])*/gu;
+
+/**
+ * `@radix-ui/react-dropdown-menu` 唯一的 import 写法：`import * as DropdownMenu`。
+ * 认死写法才能靠命名空间名找出所有 `<…Root>`（`import * as DropdownMenuPrimitive`、`import { Root }`
+ * 两种常见写法都会让 `modalMenus()` 看不见根节点，2026-12-07 复核 N2）。`import type …` 不算：编译后不留下东西。
+ */
+const MENU_CLAUSE = /\bimport\s+(type\s+)?([^;]*?)\s*from\s*["']@radix-ui\/react-dropdown-menu["']/gu;
+const MENU_NAMESPACE_CLAUSE = /^\*\s+as\s+DropdownMenu$/u;
+
+/** 这个文件的 dropdown-menu import 是不是都写成了 `import * as DropdownMenu`（没有 import 时也算）。 */
+function menuImportIsNamespace(text: string): boolean {
+  for (const match of text.matchAll(MENU_CLAUSE)) {
+    if (match[1] !== undefined) continue;
+    if (MENU_NAMESPACE_CLAUSE.test((match[2] ?? "").trim())) continue;
+    return false;
+  }
+  return true;
+}
+
+/** 非模态开关（`modal={false}` 或 `modal={false}` 的简写 `modal={!true}` 不算，只认字面 false）。 */
+const MODAL_FALSE = /\bmodal\s*=\s*\{\s*false\s*\}/u;
+
+/** 哪些 `<DropdownMenu.Root>` 没带 `modal={false}`（`file: <DropdownMenu.Root …>`，一条一行）。 */
+function modalMenus(sources: readonly Source[]): string[] {
+  const found: string[] = [];
+  for (const source of sources) {
+    const text = code(source.text);
+    if (!text.includes("@radix-ui/react-dropdown-menu")) continue;
+    if (!menuImportIsNamespace(text)) {
+      found.push(`${source.file}: use import * as DropdownMenu from "@radix-ui/react-dropdown-menu" (PLAN §4.14)`);
+      continue;
+    }
+    for (const match of text.matchAll(MODAL_MENU)) {
+      if (!MODAL_FALSE.test(match[0])) {
+        found.push(`${source.file}: ${match[0].trim()} (pass modal={false}, PLAN §4.14)`);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * 不引入的依赖（PLAN §2「明确不引入」）：成套带样式的组件库，以及 Radix 里会拉 `react-remove-scroll`
+ * 的那几个包（它们往页面注入 `<style>`，严格 CSP 下会被拦；见 `~/.crew/reports/ui-lib-research.md` §五.2）。
+ * 以 `/` 结尾的是 scope，按前缀比；其余按包名本身或它的子路径比。
+ * `dropdown-menu` 不在名单里：它也经 `react-menu` 依赖 `react-remove-scroll`，但只许非模态用
+ * （`modalMenus()` 盯着 `modal={false}`，PLAN §4.14）。
+ */
+const BANNED_DEPS: readonly string[] = [
+  "@radix-ui/react-select",
+  "@radix-ui/react-dialog",
+  "@radix-ui/react-popover",
+  "react-remove-scroll",
+  "@mui/",
+  "antd",
+  "@mantine/",
+  "@chakra-ui/",
+  "@fluentui/",
+];
+
+interface PackageJson {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+}
+
+/** `package.json` 里命中黑名单的包（直接依赖，含 devDependencies）。 */
+function bannedDeps(pkg: PackageJson): string[] {
+  const names = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+  return names.filter((name) =>
+    BANNED_DEPS.some((banned) => (banned.endsWith("/") ? name.startsWith(banned) : name === banned || name.startsWith(`${banned}/`))),
+  );
+}
+
 // ---- 判定逻辑的单测（造出来的文件表）----
 
 const src = (file: string, ...imports: string[]): Source => ({
@@ -376,6 +492,81 @@ test("the exception list is read from PLAN §4.26", () => {
   assert.equal(planExceptions("### 4.26 WK\n没有那一行\n"), null);
 });
 
+test("hand-written menu / tooltip / switch / tab roles fail except for the context menu", () => {
+  const sources: Source[] = [
+    { file: "widgets/ContextMenu.tsx", text: '<ul role="menu"><li role="none"><button role="menuitem" /></li></ul>' },
+    { file: "pages/StaffPage.tsx", text: '<div role="tablist"><button role="tab" /></div>' },
+    { file: "term/TermSettingsSection.tsx", text: '<button role="switch" aria-checked={on} />' },
+    { file: "shell/Tip.tsx", text: '// role="tooltip" 写在注释里不算\nconst Tip = () => <div role="tooltip" />;' },
+    { file: "shell/Quoted.tsx", text: "const a = <div role='menu' />; const b = <div role={`switch`} />;" },
+    { file: "shell/Braced.tsx", text: 'const a = <div role={"tablist"} />;' },
+    { file: "shell/Props.tsx", text: 'const el = createElement("div", { role: "menuitem" });' },
+    { file: "shell/Selector.ts", text: "el.closest(\"button, [role='tab'], [role='menuitem']\");" },
+    { file: "widgets/Tooltip.tsx", text: '<Tooltip.Content className="tooltip" />' },
+  ];
+  assert.deepEqual(handRoles(sources), [
+    'pages/StaffPage.tsx: role="tablist" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'pages/StaffPage.tsx: role="tab" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'term/TermSettingsSection.tsx: role="switch" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'shell/Tip.tsx: role="tooltip" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'shell/Quoted.tsx: role="menu" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'shell/Quoted.tsx: role="switch" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'shell/Braced.tsx: role="tablist" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+    'shell/Props.tsx: role="menuitem" (use the Radix primitive in web/src/widgets, PLAN §4.14)',
+  ]);
+});
+
+test("a role exception the code no longer needs is reported, so the list can only shrink", () => {
+  const kept: Source[] = [{ file: "widgets/ContextMenu.tsx", text: '<button role="menuitem" />' }];
+  // 连调两次：带 `g` 的正则用 `.test()` 时会留下 `lastIndex`，第二次就会误报（复核 N1）。
+  assert.deepEqual(staleRoleExceptions(kept), []);
+  assert.deepEqual(staleRoleExceptions(kept), []);
+  const gone: Source[] = [{ file: "widgets/ContextMenu.tsx", text: '<button />' }];
+  assert.deepEqual(staleRoleExceptions(gone), ["widgets/ContextMenu.tsx"]);
+  assert.deepEqual(staleRoleExceptions([]), ["widgets/ContextMenu.tsx"]);
+});
+
+test("a DropdownMenu root must be non-modal, because the modal one injects <style>", () => {
+  const head = 'import * as DropdownMenu from "@radix-ui/react-dropdown-menu";';
+  const sources: Source[] = [
+    { file: "shell/Good.tsx", text: `${head}\nconst a = <DropdownMenu.Root modal={false}><DropdownMenu.Trigger /></DropdownMenu.Root>;` },
+    { file: "shell/Bad.tsx", text: `${head}\nconst a = <DropdownMenu.Root><DropdownMenu.Trigger /></DropdownMenu.Root>;` },
+    { file: "shell/Alias.tsx", text: `${head}\nconst a = <Menu.Root modal={false} />;` },
+    { file: "shell/Other.tsx", text: 'const a = <DropdownMenu.Root />;' },
+    {
+      file: "shell/Arrow.tsx",
+      text: `${head}\nconst a = <DropdownMenu.Root onOpenChange={(o) => set(o)} modal={false}><DropdownMenu.Trigger /></DropdownMenu.Root>;`,
+    },
+  ];
+  assert.deepEqual(modalMenus(sources), ["shell/Bad.tsx: <DropdownMenu.Root (pass modal={false}, PLAN §4.14)"]);
+});
+
+test("a dropdown menu is imported as import * as DropdownMenu, so every root is visible", () => {
+  const namespace = 'import * as DropdownMenu from "@radix-ui/react-dropdown-menu";';
+  const sources: Source[] = [
+    { file: "shell/Good.tsx", text: `${namespace}\nconst a = <DropdownMenu.Root modal={false} />;` },
+    { file: "shell/Primitive.tsx", text: 'import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";\nconst a = <DropdownMenuPrimitive.Root />;' },
+    { file: "shell/Named.tsx", text: 'import { Root, Trigger } from "@radix-ui/react-dropdown-menu";\nconst a = <Root />;' },
+    { file: "shell/Mixed.tsx", text: `${namespace}\nimport { Portal } from "@radix-ui/react-dropdown-menu";\nconst a = <DropdownMenu.Root modal={false} />;` },
+  ];
+  assert.deepEqual(modalMenus(sources), [
+    'shell/Primitive.tsx: use import * as DropdownMenu from "@radix-ui/react-dropdown-menu" (PLAN §4.14)',
+    'shell/Named.tsx: use import * as DropdownMenu from "@radix-ui/react-dropdown-menu" (PLAN §4.14)',
+    'shell/Mixed.tsx: use import * as DropdownMenu from "@radix-ui/react-dropdown-menu" (PLAN §4.14)',
+  ]);
+});
+
+test("component libraries and the Radix packages that inject <style> are not dependencies", () => {
+  assert.deepEqual(
+    bannedDeps({
+      dependencies: { react: "^19", "@radix-ui/react-tooltip": "1.4.3", antd: "^5", "@mui/material": "^6" },
+      devDependencies: { "react-remove-scroll": "^2", "@radix-ui/react-popover": "1.1.15" },
+    }),
+    ["antd", "@mui/material", "react-remove-scroll", "@radix-ui/react-popover"],
+  );
+  assert.deepEqual(bannedDeps({ dependencies: { "@radix-ui/react-tabs": "1.2.3", "lucide-react": "1.88.0" } }), []);
+});
+
 test("an import that does not resolve is reported instead of skipped", () => {
   assert.deepEqual(check([src("pages/a.ts", "./missing")], {}).violations, ["pages/a.ts -> pages/missing: cannot resolve the import"]);
 });
@@ -402,6 +593,23 @@ test("web/src follows the dependency directions of PLAN §4.26", () => {
   // 一次列出全部问题：violations = 方向违规（含转手），cycles = 目录成环（拆开环；例外只能删），
   // entryPoints = 按键监听 / 终端连接 / 动态 import 放错了地方，stale = 代码里已经没有的例外（两边一起删）。
   assert.deepEqual(check(readSources(), EXCEPTIONS), { violations: [], cycles: [], stale: [], entryPoints: [] });
+});
+
+test("web/src writes no menu / tooltip / switch / tab roles of its own (PLAN §4.14)", () => {
+  assert.deepEqual(handRoles(readSources()), []);
+});
+
+test("the context-menu role exception is still needed (PLAN §4.14: the list may shrink, not grow)", () => {
+  assert.deepEqual(staleRoleExceptions(readSources()), []);
+});
+
+test("every DropdownMenu root in web/src is non-modal (PLAN §4.14)", () => {
+  assert.deepEqual(modalMenus(readSources()), []);
+});
+
+test("package.json has no component library and no style-injecting Radix package (PLAN §2)", () => {
+  const pkg = JSON.parse(readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8")) as PackageJson;
+  assert.deepEqual(bannedDeps(pkg), []);
 });
 
 test("EXCEPTIONS matches the exception list in PLAN §4.26 (adding one means changing PLAN first)", () => {
