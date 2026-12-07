@@ -221,6 +221,11 @@ impl Server {
             })
         };
         for request in server.http.incoming_requests() {
+            // 事件流（PLAN §4.35.6）：同终端 WS，拿走 request 的所有权，校验在 `events_stream` 开头。
+            if events::wants_events(&request) {
+                server.events_stream(request);
+                continue;
+            }
             // WebSocket 要拿走 request 的所有权（`upgrade` 会消费它），所以先单独判一次。
             // 每条连接一个线程，attach（会调 hc）也在那条线程里做；鉴权在 `terminal_stream` 开头。
             if term::wants_websocket(&request) {
@@ -427,6 +432,10 @@ impl App {
                 &serde_json::to_value(config::view::view(&self.home)).map_err(view::json_error)?,
             ),
             (Get, "/api/flow/graph") => Reply::json(&self.flow_graph()?),
+            (Get, "/api/events/ws") => Err(Error::invalid(
+                "the event stream must be opened as a WebSocket",
+                "connect with `Upgrade: websocket` and the X-Crew-Token header; see docs/PLAN.md §4.35.6",
+            )),
             (Post, "/api/render") => {
                 let body: TextBody = parse_body(req.body)?;
                 Reply::json(&json!({ "html": markdown::render(&body.text) }))
@@ -442,6 +451,7 @@ impl App {
                         | "/api/meta"
                         | "/api/config"
                         | "/api/flow/graph"
+                        | "/api/events/ws"
                         | "/api/render"
                 ) =>
                 {

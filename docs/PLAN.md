@@ -1885,7 +1885,7 @@ flowchart LR
 
 - stdio 新帧（§4.31.2 表里加一行）：`0x30 EVENT`，serve → 外壳，channel `0`（与 HELLO 同为「整条连接」的消息），payload `{"topic":"staff"}`。以后的 `topic` 只加不改；页面不认识的 `topic` 忽略。事件不带「哪个员工、改了什么」：页面一律重取，事件只是「该去看看了」，这样丢一条、多一条、合并几条都不会让页面错。
 - Tauri 窗口事件（§4.31.1 窗口事件段加一句）：`serve-event`，载荷是 EVENT 帧 payload 的原文（字符串），外壳不解析；只发给 `crew` 窗口，窗口不在（只剩托盘）时丢弃并记 stderr，窗口再打开时页面本来就会重新取数据。capability 的权限不变（`core:event:allow-listen` 已有，`backend-restarted` 在用），只在 `desktop/capabilities/crew.json` 的 `description` 里补上 `serve-event`。
-- HTTP（只给测试与调试，DESIGN 第 13 条）：新路由 `GET /api/events/ws`，WebSocket，与终端 WS 相同的 `serve::guard` 校验；连上后每个事件一条文本帧，内容与 EVENT 帧 payload 逐字相同；客户端发来的数据帧忽略，close 照常。给 verify-crew 的替身用（`scripts/tauri-shim.js` 把它转成 `serve-event`），否则页面这一段只有真 Windows app 能验。
+- HTTP（只给测试与调试，DESIGN 第 13 条）：新路由 `GET /api/events/ws`，WebSocket，与终端 WS 相同的 `serve::guard` 校验；连上后每个事件一条文本帧，内容与 EVENT 帧 payload 逐字相同；客户端发来的数据帧忽略，close 照常（读写只能在同一线程，空闲时每 1 s 发一次 ping、读到 pong 或 close 为止，客户端要像浏览器那样回 pong）。给 verify-crew 的替身用（`scripts/tauri-shim.js` 把它转成 `serve-event`），否则页面这一段只有真 Windows app 能验。
 - `API_LEVEL`：**升一号**（以合并时主干的号为准，现在是 5 → 6），外壳 `EXPECTED_API` 同一个提交里改（`arch_tests::desktop_expects_the_served_api_level`）。理由同 §4.31.3「新增路由也升」：旧外壳碰上新 serve 虽然只会把 `0x30` 记一行 stderr 后丢掉、能用，但左栏不跟着变，用户看到的就是这个 bug 又回来了；升号让外壳在 hello 就拒绝并给出升级命令。
 
 兼容矩阵：
@@ -1939,7 +1939,7 @@ flowchart LR
 | 文件 | 测试 |
 |---|---|
 | `tests/serve_stdio.rs` | `tests/serve_stdio.rs::hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`tests/serve_stdio.rs::rename_delete_and_memory_add_each_push_an_event`、`tests/serve_stdio.rs::config_toml_change_pushes_an_event`、`tests/serve_stdio.rs::reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`tests/serve_stdio.rs::staff_dir_created_after_start_is_watched` |
-| `tests/serve_events.rs`（新） | `events_ws_carries_the_same_payload_as_stdio`、`events_ws_requires_the_token` |
+| `tests/serve_events.rs`（新） | `tests/serve_events.rs::events_ws_carries_the_same_payload_as_stdio`、`tests/serve_events.rs::events_ws_requires_the_token` |
 
 前端（`make web-test`，实现时写成 `<文件>.test.ts::<原句>`）：`api/desktop.test.ts` 里 `parseServeEvent reads the staff topic and ignores anything else`；`quiet.test.ts` 里 `a refresh asked while one is in flight runs once more after it settles`、`many refreshes asked during one flight add only one more run`。
 
