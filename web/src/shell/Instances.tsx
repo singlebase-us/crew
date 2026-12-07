@@ -15,7 +15,9 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
+import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { FailureInline } from "../widgets/Failure";
+import { StatusGlyph } from "../widgets/statusGlyph.tsx";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
 import { descendantStatuses, statusIconOf, statusIconWithReports, type StatusIcon } from "./instStatus";
@@ -323,7 +325,7 @@ export function InstancesPane({
           toggle(key);
         }}
       >
-        {open ? "▾" : "▸"}
+        {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
       </button>
     );
   };
@@ -432,7 +434,7 @@ export function InstancesPane({
         title={label}
         aria-label={label}
       >
-        {icon.glyph}
+        <StatusGlyph name={icon.name} />
       </span>
     );
   };
@@ -756,7 +758,7 @@ export function InstancesPane({
       <div id="instances" hidden={collapsed.has("sec")}>
         {error === null ? null : (
           <div className="note">
-            {"▲ "}
+            <TriangleExclamationPoint size={12} aria-hidden="true" />{" "}
             <FailureInline failure={error} />
           </div>
         )}

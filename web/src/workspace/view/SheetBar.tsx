@@ -25,8 +25,10 @@
 // 非固定页拖不到它们前面。`data-pinned="1"`，图钉是 `.sheet-tab-pin`。
 
 import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
+import { Hint } from "../../widgets/Tooltip.tsx";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
 import { canCloseSheet, canMoveSheet, canTakePane, TAB_TITLE_MAX } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
@@ -35,8 +37,14 @@ import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
 import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 
-/** 左端种类字形：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
-const GLYPH: Record<Content["kind"], string> = { term: "❯", staff: "❏", flow: "◇", settings: "⚙" };
+/** 左端种类图标：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
+const KIND_ICON: Record<Content["kind"], LucideIcon> = { term: SquareTerminal, staff: Users, flow: Network, settings: Settings };
+
+/** 一个标签页左端的种类图标（大小固定 12px，和原来的字号对齐）。 */
+function KindGlyph({ kind }: { kind: Content["kind"] }) {
+  const Icon = KIND_ICON[kind];
+  return <Icon size={12} aria-hidden="true" />;
+}
 
 /** 点击落在标签的哪个部位：先认两个按钮里的元素（圆点 / × / 图钉），再认字形与名字，其余算空白。 */
 function tabClickPart(target: Element | null): TabClickPart {
@@ -284,7 +292,7 @@ export function SheetBar({
               }}
             >
               <span className="sheet-tab-glyph" aria-hidden="true">
-                {content === null ? "" : GLYPH[content.kind]}
+                {content === null ? null : <KindGlyph kind={content.kind} />}
               </span>
               {drafting ? (
                 <input
@@ -329,46 +337,43 @@ export function SheetBar({
               )}
               {pinned ? (
                 // 固定页的右端槽位是图钉（用户 2026-12-02，同 VS Code）：点它就是取消固定，不出现 ×。
-                <button
-                  className="sheet-tab-pin"
-                  type="button"
-                  title={t("Unpin {name}", { name })}
-                  aria-label={t("Unpin {name}", { name })}
-                  onClick={() => onPin(sheet.id, false)}
-                >
-                  <PinGlyph />
-                </button>
+                <Hint label={t("Unpin {name}", { name })}>
+                  <button
+                    className="sheet-tab-pin"
+                    type="button"
+                    aria-label={t("Unpin {name}", { name })}
+                    onClick={() => onPin(sheet.id, false)}
+                  >
+                    <PinGlyph />
+                  </button>
+                </Hint>
               ) : (
-                <button
-                  className="sheet-tab-close"
-                  type="button"
-                  title={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
-                  aria-label={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
-                  onClick={() => onClose(sheet.id)}
-                >
-                  <span className="sheet-tab-dot" aria-hidden="true">
-                    ●
-                  </span>
-                  <span className="sheet-tab-x" aria-hidden="true">
-                    ×
-                  </span>
-                </button>
+                <Hint label={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}>
+                  <button
+                    className="sheet-tab-close"
+                    type="button"
+                    aria-label={edited ? t("Close {name} (unsaved changes)", { name }) : t("Close {name}", { name })}
+                    onClick={() => onClose(sheet.id)}
+                  >
+                    <span className="sheet-tab-dot" aria-hidden="true">
+                      ●
+                    </span>
+                    <span className="sheet-tab-x" aria-hidden="true">
+                      <X size={10} />
+                    </span>
+                  </button>
+                </Hint>
               )}
             </div>
           );
         })}
       </div>
       {menu === null ? null : <ContextMenu menu={menu} onClose={closeMenu} />}
-      <button
-        id="new-tab"
-        className="icon-btn"
-        type="button"
-        title={t("New tab with a shell")}
-        aria-label={t("New tab with a shell")}
-        onClick={onNew}
-      >
-        ＋
-      </button>
+      <Hint label={t("New tab with a shell")}>
+        <button id="new-tab" className="icon-btn" type="button" aria-label={t("New tab with a shell")} onClick={onNew}>
+          <Plus size={14} aria-hidden="true" />
+        </button>
+      </Hint>
     </>
   );
 }

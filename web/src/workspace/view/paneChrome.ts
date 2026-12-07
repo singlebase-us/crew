@@ -7,17 +7,19 @@ import type { Msg } from "../../i18n/core";
  * 关闭按钮的两种样子（PLAN §4.26「两种面板」）：由内容给的 `closes` 决定，视图只画。
  * `detach` 只断开查看（×，终端继续跑）；`end` 连终端一起结束（电源，网页新开的 shell）。
  */
+/** 按钮上的图标（lucide 的 `X` / `Power`，由视图画）。 */
+export type CloseIcon = "x" | "power";
+
 export interface CloseAffordance {
-  /** 按钮上的字。 */
-  glyph: string;
+  icon: CloseIcon;
   /** 悬浮提示与无障碍名字。 */
   label: Msg;
 }
 
 export function closeAffordance(closes: "detach" | "end"): CloseAffordance {
   return closes === "end"
-    ? { glyph: "⏻", label: "Close and end this shell" }
-    : { glyph: "×", label: "Close (the terminal keeps running)" };
+    ? { icon: "power", label: "Close and end this shell" }
+    : { icon: "x", label: "Close (the terminal keeps running)" };
 }
 
 /** 分屏方向：`r` 左右分（拖动条是竖的，改宽度），`c` 上下分（拖动条是横的，改高度）。 */

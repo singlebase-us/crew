@@ -1,14 +1,15 @@
 // 在岗实例行尾的状态图标（用户 2026-11-30：行里不再写状态文字，只留图标）。
 //
-// 字形和协作图（`flow/view/FlowCanvas.tsx` 的 STATUS_GLYPH）一致，颜色用 `app.css` 的 `.st.*`；
-// 状态文字进图标的 `title` / `aria-label`，所以映射放在这里才能单独测。
+// 图标由 `widgets/statusGlyph.tsx` 画（左栏、面板标题栏、协作图三处同一个状态要长得一样），
+// 颜色用 `app.css` 的 `.st.*`；状态文字进图标的 `title` / `aria-label`，所以映射放在这里才能单独测。
 
 import type { Msg } from "../i18n/core";
+import type { StatusName } from "../widgets/statusGlyph.tsx";
 
 export type InstStatus = "working" | "idle" | "blocked" | "done";
 
 export interface StatusIcon {
-  glyph: string;
+  name: StatusName;
   /** `app.css` 里 `.st.<cls>` 的颜色类。 */
   cls: "w" | "i" | "b" | "d";
   /** 悬停提示和读屏用的词条。 */
@@ -16,24 +17,24 @@ export interface StatusIcon {
 }
 
 const STATUS: Record<InstStatus, StatusIcon> = {
-  working: { glyph: "●", cls: "w", label: "working" },
-  idle: { glyph: "◐", cls: "i", label: "idle" },
-  blocked: { glyph: "▲", cls: "b", label: "blocked" },
-  done: { glyph: "✓", cls: "d", label: "done" },
+  working: { name: "working", cls: "w", label: "working" },
+  idle: { name: "idle", cls: "i", label: "idle" },
+  blocked: { name: "blocked", cls: "b", label: "blocked" },
+  done: { name: "done", cls: "d", label: "done" },
 };
 
 /** hc 的 `status` 取不到时的兜底 = 不认得的状态；`/api/instances` 的 `status` / `state` 都可能缺。 */
-const UNKNOWN: StatusIcon = { glyph: "·", cls: "i", label: "Status unknown" };
+const UNKNOWN: StatusIcon = { name: "unknown", cls: "i", label: "Status unknown" };
 
 /** hc 的 status / state 原值 → 行尾图标。不认得的取值照实写进提示（和协作图一致），不猜。 */
 export function statusIconOf(raw: string | null | undefined): StatusIcon {
   if (raw === null || raw === undefined || raw === "") return UNKNOWN;
   const known = (STATUS as Record<string, StatusIcon | undefined>)[raw];
-  return known ?? { glyph: "·", cls: "i", label: raw };
+  return known ?? { name: "unknown", cls: "i", label: raw };
 }
 
 /** 自身不在工作、但下级在工作时的图标：字形和颜色同 working，提示里说明是下级在工作。 */
-const REPORTS_WORKING: StatusIcon = { glyph: "●", cls: "w", label: "working (reports are working)" };
+const REPORTS_WORKING: StatusIcon = { name: "working", cls: "w", label: "working (reports are working)" };
 
 /**
  * 有下级的行（组头、树的中间节点）显示的图标（用户 2026-12-07：下级在工作时上级不该打勾）。

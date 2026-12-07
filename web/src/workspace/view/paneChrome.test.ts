@@ -13,10 +13,10 @@ function near(actual: number | null, expected: number): void {
 
 test("close_affordance_separates_detaching_from_ending", () => {
   assert.deepEqual(closeAffordance("detach"), {
-    glyph: "×",
+    icon: "x",
     label: "Close (the terminal keeps running)",
   });
-  assert.deepEqual(closeAffordance("end"), { glyph: "⏻", label: "Close and end this shell" });
+  assert.deepEqual(closeAffordance("end"), { icon: "power", label: "Close and end this shell" });
 });
 
 test("divider_arrows_follow_the_split_direction", () => {

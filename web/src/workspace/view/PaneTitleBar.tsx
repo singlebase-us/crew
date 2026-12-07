@@ -10,7 +10,10 @@
 // WK5：标题栏本身可以拖（`draggable`），载荷与落点由工作区的视图给；这里只管把事件报上去。
 
 import { type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { Columns2, Power, Rows2, X } from "lucide-react";
 import { useT } from "../../i18n/I18nProvider";
+import { Hint } from "../../widgets/Tooltip.tsx";
+import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
 import type { PaneTitle } from "../registry.ts";
 import { closeAffordance } from "./paneChrome.ts";
 
@@ -71,40 +74,31 @@ export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose
       )}
       {title.status === null ? null : (
         <span className={`st ${title.status.cls}`} role="img" aria-label={title.status.label} title={title.status.label}>
-          {title.status.glyph}
+          <StatusGlyph name={title.status.name} />
         </span>
       )}
       <span className="pane-acts">
-        <button
-          type="button"
-          className="pane-btn"
-          data-split="right"
-          title={t("Split right")}
-          aria-label={t("Split right")}
-          onClick={() => onSplit("right")}
-        >
-          <span aria-hidden="true">▥</span>
-        </button>
-        <button
-          type="button"
-          className="pane-btn"
-          data-split="down"
-          title={t("Split down")}
-          aria-label={t("Split down")}
-          onClick={() => onSplit("down")}
-        >
-          <span aria-hidden="true">▤</span>
-        </button>
-        <button
-          type="button"
-          className="pane-btn pane-close"
-          data-closes={title.closes}
-          title={t(close.label)}
-          aria-label={t(close.label)}
-          onClick={onClose}
-        >
-          <span aria-hidden="true">{close.glyph}</span>
-        </button>
+        <Hint label={t("Split right")}>
+          <button type="button" className="pane-btn" data-split="right" aria-label={t("Split right")} onClick={() => onSplit("right")}>
+            <Columns2 size={12} aria-hidden="true" />
+          </button>
+        </Hint>
+        <Hint label={t("Split down")}>
+          <button type="button" className="pane-btn" data-split="down" aria-label={t("Split down")} onClick={() => onSplit("down")}>
+            <Rows2 size={12} aria-hidden="true" />
+          </button>
+        </Hint>
+        <Hint label={t(close.label)}>
+          <button
+            type="button"
+            className="pane-btn pane-close"
+            data-closes={title.closes}
+            aria-label={t(close.label)}
+            onClick={onClose}
+          >
+            {close.icon === "power" ? <Power size={12} aria-hidden="true" /> : <X size={12} aria-hidden="true" />}
+          </button>
+        </Hint>
       </span>
     </div>
   );
