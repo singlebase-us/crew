@@ -52,6 +52,14 @@ impl Scope {
     }
 }
 
+impl Scope {
+    /// 这条事件是不是 `staff/` 本身（建、删、改名，根目录监听报的）：`staff/` 被删再建时，旧的
+    /// 递归监听跟着旧目录没了，要重新加上，哪怕去抖期间它一直「存在」。
+    pub fn touches_staff_dir(&self, change: &Change) -> bool {
+        change.kind != ChangeKind::Access && change.paths.contains(&self.staff)
+    }
+}
+
 /// 去抖的期限（纯函数）：`first` 是这一轮第一条算数的事件，`last` 是最近一条。已经到期返回
 /// `None`（现在就算），否则返回该醒来的时刻。
 pub fn deadline(first: Instant, last: Instant, now: Instant) -> Option<Instant> {
@@ -201,6 +209,7 @@ pub fn spawn(
         .name("crew-watch".to_owned())
         .spawn(move || {
             let mut round: Option<(Instant, Instant)> = None;
+            let mut staff_touched = false;
             loop {
                 let next = match round {
                     None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -211,6 +220,7 @@ pub fn spawn(
                 };
                 match next {
                     Ok(change) => {
+                        staff_touched |= scope.touches_staff_dir(&change);
                         if scope.counts(&change) {
                             let now = Instant::now();
                             round = Some((round.map_or(now, |(first, _)| first), now));
@@ -220,7 +230,8 @@ pub fn spawn(
                         round = None;
                         // 先补上 / 去掉 `staff/` 的递归监听再算指纹：之后的写入一定有事件。
                         let exists = staff.is_dir();
-                        if exists && !staff_watched {
+                        if exists && (!staff_watched || std::mem::take(&mut staff_touched)) {
+                            watcher.remove(&staff);
                             match watcher.add(&staff, true) {
                                 Ok(()) => staff_watched = true,
                                 Err(e) => on_warning(&cannot_watch(&staff, &e)),
@@ -229,6 +240,7 @@ pub fn spawn(
                             watcher.remove(&staff);
                             staff_watched = false;
                         }
+                        staff_touched = false;
                         if baseline.should_send(fingerprint(&home)) {
                             on_change();
                         }

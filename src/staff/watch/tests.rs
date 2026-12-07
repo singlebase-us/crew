@@ -98,6 +98,17 @@ fn only_staff_and_config_toml_count_at_the_root() {
 }
 
 #[test]
+fn a_change_to_the_staff_dir_itself_asks_for_a_new_watch() {
+    let (_tmp, home) = home();
+    let scope = Scope::new(&home);
+    let staff = home.staff_root();
+    assert!(scope.touches_staff_dir(&change(ChangeKind::Other, std::slice::from_ref(&staff))));
+    assert!(!scope.touches_staff_dir(&change(ChangeKind::Access, std::slice::from_ref(&staff))));
+    assert!(!scope.touches_staff_dir(&change(ChangeKind::Other, &[staff.join("a")])));
+    assert!(!scope.touches_staff_dir(&change(ChangeKind::Other, &[home.config_toml()])));
+}
+
+#[test]
 fn a_burst_fires_once_after_the_quiet_window() {
     // 一次原子写：4 条事件相隔不到 1 ms，最后一条之后安静 150 ms 才算。
     assert_eq!(fires(&[0, 0, 1, 1]), [151]);

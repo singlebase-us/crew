@@ -356,3 +356,16 @@ fn staff_dir_created_after_start_is_watched() {
     sb.write_crew_file("staff/late/PROFILE.md", "# late\n");
     expect_one_event(&serve, "writing inside the new staff/");
 }
+
+#[test]
+fn staff_dir_replaced_while_running_is_watched_again() {
+    let sb = sandbox();
+    let serve = events_serve(&sb);
+    // 删掉再马上建回来（同一个去抖窗口里）：旧的递归监听随旧目录没了，要重新加上。
+    let staff = sb.crew_home().join("staff");
+    std::fs::remove_dir_all(&staff).unwrap();
+    std::fs::create_dir(&staff).unwrap();
+    expect_one_event(&serve, "replacing staff/");
+    sb.add_staff("again", GLOBAL);
+    expect_one_event(&serve, "hiring into the new staff/");
+}

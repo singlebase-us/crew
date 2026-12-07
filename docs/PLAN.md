@@ -1929,7 +1929,7 @@ flowchart LR
 
 | 文件 | 测试 |
 |---|---|
-| `src/staff/watch.rs` | `staff::watch::tests::access_changes_do_not_wake_the_watcher`、`staff::watch::tests::only_staff_and_config_toml_count_at_the_root`、`staff::watch::tests::a_burst_fires_once_after_the_quiet_window`、`staff::watch::tests::a_steady_stream_fires_within_the_max_delay`、`staff::watch::tests::fingerprint_skips_dot_entries_and_directory_times`、`staff::watch::tests::an_unchanged_fingerprint_sends_nothing`、`staff::watch::tests::a_failed_walk_sends_and_forgets_the_baseline` |
+| `src/staff/watch.rs` | `staff::watch::tests::access_changes_do_not_wake_the_watcher`、`staff::watch::tests::only_staff_and_config_toml_count_at_the_root`、`staff::watch::tests::a_burst_fires_once_after_the_quiet_window`、`staff::watch::tests::a_steady_stream_fires_within_the_max_delay`、`staff::watch::tests::fingerprint_skips_dot_entries_and_directory_times`、`staff::watch::tests::an_unchanged_fingerprint_sends_nothing`、`staff::watch::tests::a_failed_walk_sends_and_forgets_the_baseline`、`staff::watch::tests::a_change_to_the_staff_dir_itself_asks_for_a_new_watch` |
 | `src/infra/watch.rs` | `infra::watch::tests::fs_type_comes_from_the_longest_mount_prefix`、`infra::watch::tests::event_kinds_map_to_access_other_and_rescan` |
 | `src/serve/stdio/frame.rs` | 已有的 `serve::stdio::frame::tests::every_kind_round_trips_through_its_byte` 加上 `Kind::Event`（EV2 已加） |
 | `desktop/src/backend/tests.rs` | `backend::tests::an_event_frame_reaches_the_event_sink_unparsed` |
@@ -1938,7 +1938,7 @@ flowchart LR
 
 | 文件 | 测试 |
 |---|---|
-| `tests/serve_stdio.rs` | `tests/serve_stdio.rs::hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`tests/serve_stdio.rs::rename_delete_and_memory_add_each_push_an_event`、`tests/serve_stdio.rs::config_toml_change_pushes_an_event`、`tests/serve_stdio.rs::reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`tests/serve_stdio.rs::staff_dir_created_after_start_is_watched` |
+| `tests/serve_stdio.rs` | `tests/serve_stdio.rs::hiring_from_the_cli_pushes_one_staff_event`（payload 逐字 `{"topic":"staff"}`，2 s 内只有一条）、`tests/serve_stdio.rs::rename_delete_and_memory_add_each_push_an_event`、`tests/serve_stdio.rs::config_toml_change_pushes_an_event`、`tests/serve_stdio.rs::reads_and_refused_writes_push_no_event`（连续 `GET /api/staff`、`/api/lint`、`/api/staff/<名字>`、`crew mem <名字> list`，再加一次因凭据命中被拒的 `crew mem <名字> add`（持过 `StaffLock`、什么都没写），之后 2 s 内没有 EVENT 帧）、`tests/serve_stdio.rs::staff_dir_created_after_start_is_watched`、`tests/serve_stdio.rs::staff_dir_replaced_while_running_is_watched_again`（删掉再在同一个去抖窗口里建回来） |
 | `tests/serve_events.rs`（新） | `tests/serve_events.rs::events_ws_carries_the_same_payload_as_stdio`、`tests/serve_events.rs::events_ws_requires_the_token` |
 
 前端（`make web-test`，实现时写成 `<文件>.test.ts::<原句>`）：`api/desktop.test.ts` 里 `parseServeEvent reads the staff topic and ignores anything else`；`quiet.test.ts` 里 `a refresh asked while one is in flight runs once more after it settles`、`many refreshes asked during one flight add only one more run`。
