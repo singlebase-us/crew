@@ -9,6 +9,11 @@
 // - `mockReplay=<行数>`：终端一接上就像 hc attach 那样重放历史——开头是 hc 的复位前导（含 DECSTR 与
 //   `ESC[?2026l`），再清屏、画这么多行历史和提示符，切成 16 KiB 一段、每段隔 `mockChunkMs`（默认 4）毫秒送到，
 //   一次重放会跨好几帧（真 app 里经 stdio、外壳和 IPC 送到时就是这样）。
+// - `mockCjk=<行数>`：接上之后像一个一直在输出的程序那样，每 16 毫秒送 4 行随机的彩色中文，共这么多行（每个终端
+//   一个固定种子，可重复），用来把 WebGL 字形图集填到合并（PLAN §4.26「WebGL 字形图集合并后重传贴图」）。
+//   不走重放：重放包在一次同步输出里，只画最后一屏，填不满图集。`mockCjkBatch=<行数>` 改每次送的行数（默认 4）：
+//   `mockCjkFrom=<行号>`：前面的行照样生成（随机数序列不变）但不送。两者配合（只一次送最后一屏）截出来的是
+//   同一批字在图集没合并过时的画面，用来和逐批送满的结果逐像素比。
 // - `mockAppToml=none|broken|bad-field`：假的 app.toml 状态（文件不存在 / 语法错 / 坏值 + 不认识的键），
 //   截设置页横幅用；默认是一份能读的文件。
 // - `mockAppEdit=theme|broken`：2 秒后模拟「别处把文件改了」（改主题 / 改成语法错）并发
@@ -47,6 +52,9 @@ const knob = (name: string, fallback: number): number => {
 const API_DELAY_MS = knob("mockDelay", 0);
 const REPLAY_LINES = knob("mockReplay", 0);
 const CHUNK_MS = knob("mockChunkMs", 4);
+const CJK_LINES = knob("mockCjk", 0);
+const CJK_BATCH = Math.max(1, knob("mockCjkBatch", 4));
+const CJK_FROM = knob("mockCjkFrom", 0);
 const BOOT = knobs.get("mockBoot");
 
 /**
@@ -286,6 +294,41 @@ function replay(stream: Stream, address: string): void {
   next();
 }
 
+/** 线性同余：同一个种子给同一串数（复现要可重复）。 */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/** 一行 36 个随机 CJK 统一汉字，7 种前景色、三成加粗，偶尔夹一个英文字母。 */
+function cjkLine(random: () => number): string {
+  let text = "";
+  for (let i = 0; i < 36; i += 1) {
+    const bold = random() < 0.3 ? "1;" : "";
+    text += `\x1b[${bold}${31 + Math.floor(random() * 7)}m${String.fromCodePoint(0x4e00 + Math.floor(random() * 0x5000))}`;
+    if (random() < 0.2) text += String.fromCharCode(0x41 + Math.floor(random() * 26));
+  }
+  return `${text}\x1b[0m\r\n`;
+}
+
+/** `mockCjk`：每 16 毫秒 `CJK_BATCH` 行彩色中文，直到送满 `CJK_LINES` 行或连接关了。 */
+function floodCjk(stream: Stream, address: string): void {
+  const random = seeded([...address].reduce((sum, char) => Math.imul(sum, 31) + char.charCodeAt(0), 7));
+  let sent = 0;
+  for (; sent < CJK_FROM && sent < CJK_LINES; sent += 1) cjkLine(random);
+  const next = () => {
+    if (!streams.has(streamIdOf(stream)) || sent >= CJK_LINES) return;
+    let text = "";
+    for (let i = 0; i < CJK_BATCH && sent < CJK_LINES; i += 1, sent += 1) text += cjkLine(random);
+    send(stream, text);
+    setTimeout(next, 16);
+  };
+  next();
+}
+
 function streamIdOf(stream: Stream): number {
   for (const [id, entry] of streams) if (entry === stream) return id;
   return -1;
@@ -359,6 +402,7 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
         stream.event.onmessage({ type: "size", cols: Number(query.get("cols") ?? 80), rows: Number(query.get("rows") ?? 24) });
         if (REPLAY_LINES > 0) replay(stream, address);
         else send(stream, greeting(address));
+        if (CJK_LINES > 0) setTimeout(() => floodCjk(stream, address), 200);
       });
       return id;
     }

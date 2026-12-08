@@ -9,18 +9,20 @@ import {
   DEFAULT_SCROLLBACK,
   FONT_SIZE_RANGE,
   FONT_WEIGHTS,
+  GPU_ACCELERATION,
   LETTER_SPACING_RANGE,
   LEGACY_KEYS,
   LINE_HEIGHT_RANGE,
   isTermFontFamily,
   type CursorStyle,
   type FontWeight,
+  type GpuAcceleration,
   type SettingsValues,
 } from "../prefs/appToml.ts";
 import { DEFAULT_TERM_STACK, fontStack, isFamilyName } from "../widgets/fonts.ts";
 import { isThemeId, type ThemeChoice } from "./themes.ts";
 
-export { CURSOR_STYLES, FONT_WEIGHTS, type CursorStyle, type FontWeight };
+export { CURSOR_STYLES, FONT_WEIGHTS, GPU_ACCELERATION, type CursorStyle, type FontWeight, type GpuAcceleration };
 
 /** 设置页的输入框用的范围（`step` 只是控件步长，校验在字段表里）。 */
 export const FONT_SIZE = { ...FONT_SIZE_RANGE, step: 1 } as const;
@@ -55,6 +57,8 @@ export interface TermSettings extends ThemeChoice {
   cursorBlink: boolean;
   /** 终端保留多少行（`terminal.scrollback`）；连回 serve 时只要其中前 5000 行（`term/size.ts`）。 */
   scrollback: number;
+  /** 用不用 WebGL 渲染（`terminal.gpu_acceleration`，见 `session/glAtlas.ts`）。 */
+  gpuAcceleration: GpuAcceleration;
   /** 热键缩放的磅数增量（内存值，存 `crew-term-zoom`）。 */
   zoom: number;
 }
@@ -69,6 +73,7 @@ export const DEFAULT_SETTINGS: TermSettings = {
   cursorStyle: "block",
   cursorBlink: false,
   scrollback: DEFAULT_SCROLLBACK,
+  gpuAcceleration: "auto",
   colorTheme: "crew-dark",
   autoDetectColorScheme: true,
   preferredDarkColorTheme: "crew-dark",
@@ -93,6 +98,7 @@ export function terminalOf(values: SettingsValues, zoom: number): TermSettings {
     cursorStyle: values["terminal.cursor_style"],
     cursorBlink: values["terminal.cursor_blink"],
     scrollback: values["terminal.scrollback"],
+    gpuAcceleration: values["terminal.gpu_acceleration"],
     autoDetectColorScheme: values["terminal.theme.auto_detect"],
     preferredDarkColorTheme: values["terminal.theme.dark"],
     preferredLightColorTheme: values["terminal.theme.light"],
@@ -113,6 +119,7 @@ export function termChanges(before: TermSettings, after: TermSettings): Partial<
   if (before.cursorStyle !== after.cursorStyle) changes["terminal.cursor_style"] = after.cursorStyle;
   if (before.cursorBlink !== after.cursorBlink) changes["terminal.cursor_blink"] = after.cursorBlink;
   if (before.scrollback !== after.scrollback) changes["terminal.scrollback"] = after.scrollback;
+  if (before.gpuAcceleration !== after.gpuAcceleration) changes["terminal.gpu_acceleration"] = after.gpuAcceleration;
   if (before.autoDetectColorScheme !== after.autoDetectColorScheme) {
     changes["terminal.theme.auto_detect"] = after.autoDetectColorScheme;
   }
