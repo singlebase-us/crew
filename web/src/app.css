@@ -138,11 +138,31 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 .app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aside-w, 280px) 1fr; grid-template-rows: minmax(0, 1fr); position: relative; }
 .main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .main-col > main { flex: 1; min-height: 0; }
-.aside-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--aside-w, 280px) - 3px); width: 6px; z-index: 5; cursor: col-resize; touch-action: none; }
-.aside-handle:hover, .aside-handle.dragging, .aside-handle:focus-visible { background: var(--accent); opacity: .5; outline: none; }
+/* 拖动条只有一套外观：左栏边缘与分屏之间都挂 `.sash` + `data-dir`（r 竖 / c 横），这里定义一次，
+   别再各写一份。6px 透明的命中区，中间画 1px 细线：平时 --line（就是分隔线），悬停 / 拖动换成
+   --accent 的 1px，键盘聚焦换成 --accent 的 2px。`outline: none` 是必须的：焦点由这条线表示，
+   否则全局的 :focus-visible 轮廓会在细线两侧再套一圈，竖着看就是「两条拖动条」
+   （用户 2026-12-08 报告的现象）。 */
+.sash { --sash-hit: 6px; }
+/* 细线的位置取整数偏移（3px），不用 margin: auto 居中：6px 里居中落在 2.5px，1.25 倍缩放（Windows
+   125%）下被抗锯齿摊成两侧浅色，线看着发虚，与左栏那条深浅不一。键盘焦点时加粗到 2px、偏移改 2px：
+   仍是整数偏移、仍然只有一条线，但看得出「焦点在这里」而不是指针在上面。
+   `will-change: transform` 是 1px 线的另一半：命中区自身的位置可能落在半个设备像素上（左栏的 6px 命中区
+   从 277px 起，125% 下是 346.25），只靠整数偏移仍会被抗锯齿摊成两个半深像素。让这条线自成一个合成层，
+   Chromium 就把它对到整设备像素上，125% 下也是一整像素、颜色与分屏那条一样（2026-12-08 实测）。 */
+.sash::after { content: ""; position: absolute; background: var(--line); transition: background-color 100ms ease; will-change: transform; }
+.sash[data-dir="r"]::after { top: 0; bottom: 0; left: 3px; width: 1px; }
+.sash[data-dir="c"]::after { left: 0; right: 0; top: 3px; height: 1px; }
+.sash:focus-visible[data-dir="r"]::after { left: 2px; width: 2px; }
+.sash:focus-visible[data-dir="c"]::after { top: 2px; height: 2px; }
+.sash:hover::after, .sash.dragging::after, .sash:focus-visible::after { background: var(--accent); }
+.sash:focus-visible { outline: none; }
+/* 拖动期间指针会扫过别的拖动条（有的引擎在指针捕获期间仍更新 :hover），它别跟着亮——否则看上去是两条。 */
+html.pane-dragging .sash:not(.dragging)::after, html.aside-dragging .sash:not(.dragging)::after { background: var(--line); }
+.aside-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--aside-w, 280px) - var(--sash-hit) / 2); width: var(--sash-hit); z-index: 5; cursor: col-resize; touch-action: none; }
 /* 拖动期间：不选字，光标一直是左右箭头（指针移到终端上也不变）。 */
 html.aside-dragging, html.aside-dragging * { user-select: none; cursor: col-resize !important; }
-aside { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+aside { background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 /* 上面的 display: flex 会盖过 hidden 属性，折叠时要显式藏起来。 */
 aside[hidden] { display: none; }
 /* 左栏顶部不随列表滚动，只有下面这块滚。 */
@@ -205,17 +225,15 @@ main { overflow: auto; overscroll-behavior: contain; display: flex; flex-directi
 .pane-body > #flow { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .pane-split-box { position: absolute; pointer-events: none; z-index: 3; }
 .pane-split-box > .pane-divider { position: absolute; pointer-events: auto; }
-.pane-split-box[data-dir="r"] > .pane-divider { top: 0; bottom: 0; left: calc(var(--ratio) * 100% - 2.5px); }
-.pane-split-box[data-dir="c"] > .pane-divider { left: 0; right: 0; top: calc(var(--ratio) * 100% - 2.5px); }
+.pane-split-box[data-dir="r"] > .pane-divider { top: 0; bottom: 0; left: calc(var(--ratio) * 100% - var(--sash-hit) / 2); }
+.pane-split-box[data-dir="c"] > .pane-divider { left: 0; right: 0; top: calc(var(--ratio) * 100% - var(--sash-hit) / 2); }
 
 /* 分屏面板（PLAN §4.26，WK2）：每个格子永远有标题栏 —— 名字 · cwd · 状态图标 · 分屏 / 关闭。
-   标题栏和内容是普通的 flex 列（`.pane-frame`），分屏容器 `.pane-split` 只负责把两格并排；一格最小
-   多大由模型按容器像素算（`setRatio`），这里不再给 min-width / min-height，免得两处夹取打架。
+   标题栏和内容是普通的 flex 列（`.pane-frame`）；一格最小多大由模型按容器像素算（`setRatio`），
+   这里不再给 min-width / min-height，免得两处夹取打架。
    句柄：`.pane-title[data-pane]`、`.pane-kind`、`button[data-split]`、`button[data-closes]`、
    `.pane-divider[data-dir]`。 */
 .pane-frame { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
-.pane-split { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
-.pane-split[data-dir="c"] { flex-direction: column; }
 .pane-title { display: flex; align-items: center; gap: 6px; flex: none; min-height: 30px; padding: 0 6px 0 10px;
   background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12.5px; user-select: none; }
 .pane-title.focused { background: var(--panel2); color: var(--fg); }
@@ -238,10 +256,9 @@ main { overflow: auto; overscroll-behavior: contain; display: flex; flex-directi
 .pane-drop[data-side="right"] { right: 0; top: 0; bottom: 0; width: 50%; border-right: 2px solid var(--accent); }
 .pane-drop[data-side="up"] { left: 0; right: 0; top: 0; height: 50%; border-top: 2px solid var(--accent); }
 .pane-drop[data-side="down"] { left: 0; right: 0; bottom: 0; height: 50%; border-bottom: 2px solid var(--accent); }
-.pane-divider { flex: none; background: var(--line); }
-.pane-divider[data-dir="r"] { width: 5px; cursor: col-resize; }
-.pane-divider[data-dir="c"] { height: 5px; cursor: row-resize; }
-.pane-divider:hover, .pane-divider:focus-visible, .pane-divider.dragging { background: var(--accent); }
+/* 分隔条的外观在 `.sash` 里（见左栏那段），这里只定命中区尺寸和光标。 */
+.pane-divider[data-dir="r"] { width: var(--sash-hit); cursor: col-resize; }
+.pane-divider[data-dir="c"] { height: var(--sash-hit); cursor: row-resize; }
 html.pane-dragging { user-select: none; }
 html.pane-dragging[data-pane-drag="r"] { cursor: col-resize; }
 html.pane-dragging[data-pane-drag="c"] { cursor: row-resize; }

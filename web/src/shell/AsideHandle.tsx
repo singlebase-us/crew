@@ -7,6 +7,7 @@
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { readPref, writePref } from "../i18n/prefs";
 import { useT } from "../i18n/I18nProvider";
+import { focusForDrag, showKeyboardFocus } from "../widgets/sashFocus";
 import {
   ASIDE_COOKIE,
   ASIDE_DEFAULT,
@@ -58,7 +59,7 @@ export function AsideHandle({ width, onWidth }: AsideHandleProps) {
     // 不让浏览器开始选字，也不让后面的兼容鼠标事件出去。
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    event.currentTarget.focus();
+    focusForDrag(event.currentTarget);
     drag.current = { x: event.clientX, width, last: width };
     setDragging(true);
     document.documentElement.classList.add("aside-dragging");
@@ -88,12 +89,14 @@ export function AsideHandle({ width, onWidth }: AsideHandleProps) {
     if (next === null) return;
     event.preventDefault();
     event.stopPropagation();
+    showKeyboardFocus(event.currentTarget);
     onWidth(next, true);
   };
 
   return (
     <div
-      className={dragging ? "aside-handle dragging" : "aside-handle"}
+      className={dragging ? "aside-handle sash dragging" : "aside-handle sash"}
+      data-dir="r"
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
@@ -107,6 +110,8 @@ export function AsideHandle({ width, onWidth }: AsideHandleProps) {
       onPointerMove={onPointerMove}
       onPointerUp={finish}
       onPointerCancel={finish}
+      // 指针捕获被别处摘掉时不会再有 pointerup，这里同样收尾，别让 `.dragging` 与 `aside-dragging` 留着。
+      onLostPointerCapture={(event) => finish(event)}
       onDoubleClick={() => onWidth(ASIDE_DEFAULT, true)}
       onKeyDown={onKeyDown}
     />

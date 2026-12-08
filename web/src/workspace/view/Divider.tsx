@@ -6,10 +6,11 @@
 // 拖动用指针捕获：移动、松开都只发给拖动条，不会漏给 xterm（它会当成选字）；页面加 `pane-dragging`
 // 类，拖动期间不选中文字、光标固定成对应方向。松手时才 `done`，模型这时才写 cookie：拖一下不会写几百次。
 //
-// 句柄：`.pane-divider[data-dir="r"|"c"]`。
+// 句柄：`.pane-divider[data-dir="r"|"c"]`；外观与左栏拖动条共用 `.sash`（app.css）。
 
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
+import { focusForDrag, showKeyboardFocus } from "../../widgets/sashFocus";
 import { dividerRatio, dragRatio, percent } from "./paneChrome.ts";
 
 export interface DividerProps {
@@ -47,7 +48,7 @@ export function Divider({ direction, ratio, onRatio, onReset }: DividerProps) {
     // 不让浏览器开始选字，也不让后面的兼容鼠标事件出去。
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    event.currentTarget.focus();
+    focusForDrag(event.currentTarget);
     drag.current = {
       at: direction === "r" ? event.clientX : event.clientY,
       ratio,
@@ -88,12 +89,13 @@ export function Divider({ direction, ratio, onRatio, onReset }: DividerProps) {
     if (next === null) return;
     event.preventDefault();
     event.stopPropagation();
+    showKeyboardFocus(event.currentTarget);
     onRatio(next, true);
   };
 
   return (
     <div
-      className={dragging ? "pane-divider dragging" : "pane-divider"}
+      className={dragging ? "pane-divider sash dragging" : "pane-divider sash"}
       data-dir={direction}
       role="separator"
       tabIndex={0}
@@ -107,6 +109,8 @@ export function Divider({ direction, ratio, onRatio, onReset }: DividerProps) {
       onPointerMove={onPointerMove}
       onPointerUp={finish}
       onPointerCancel={finish}
+      // 指针捕获被别处摘掉时不会再有 pointerup，这里同样收尾，别让 `.dragging` 与 `pane-dragging` 留着。
+      onLostPointerCapture={(event) => finish(event)}
       onDoubleClick={onReset}
       onKeyDown={onKeyDown}
     />
