@@ -9,6 +9,7 @@
 // 终端就是用来输入的：`onData` 的字节作为二进制帧发出，服务端转成 hc 的输入。没有「接管 / 释放」
 // （用户 2026-11-28）；Ctrl+\ 不发（见 `input.ts` 的 `DETACH_KEY`）。焦点只在工作区要求时给
 // （`TermHandle.focus`）：改之前每个终端连上就抢焦点，多开几个就互相抢（D2）。
+// 复制粘贴的键位跟着页面所在的操作系统走，不是按 serve 跑在哪（`../clipboardKeys.ts`，用户 2026-12-04）。
 //
 // 会话什么时候结束由工作区决定（PLAN §4.26，架构评审 W1）：内容从模型里消失时，`panes/term.tsx` 的
 // `dispose` 调 `release(address)`。面板组件卸载只 `unmount`——面板移动、标签页停放都会卸载再挂载，
@@ -33,6 +34,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type IDisposable, type ITerminalOptions, Terminal } from "@xterm/xterm";
 import { HttpError, NetworkError } from "../../api/client";
 import { api } from "../../api/endpoints";
+import { clipboardAction, platformOf } from "../clipboardKeys";
+import { copyText, systemClipboard } from "../clipboard";
 import { binaryFrames, inputFrames } from "../input";
 import { csiParam, KeyboardMode, modifiedEnter } from "../keyboard";
 import { gestureSpan, InputWindow } from "../userInput";
@@ -129,10 +132,6 @@ function activateLink(event: MouseEvent, text: string, mac: boolean): void {
   if (url !== null) window.open(url, "_blank", "noopener,noreferrer");
 }
 
-function isMac(): boolean {
-  return /Mac|iPhone|iPad/.test(navigator.platform);
-}
-
 /** 焦点在终端以外的可输入控件里（输入框、下拉框、可编辑区域）。 */
 function typingElsewhere(host: HTMLElement | null): boolean {
   const active = document.activeElement;
@@ -182,7 +181,8 @@ class Engine {
 
   constructor(host: HTMLElement, look: TermLook) {
     this.restoreNonce = patchStyleNonce();
-    const mac = isMac();
+    const platform = platformOf(navigator.platform);
+    const mac = platform === "mac";
     const terminal = new Terminal({
       // `unicode.activeVersion` 是 proposed API，字素簇插件要用。
       allowProposedApi: true,
@@ -281,15 +281,31 @@ class Engine {
       element.addEventListener("paste", gesture, true);
       element.addEventListener("input", gesture, true);
       element.addEventListener("compositionend", gesture, true);
+      // 复制之后清掉选区（VS Code 同款，用户 2026-12-04）：xterm 的 copy 处理器在 `open()` 里登记、比这里早，
+      // 它把选区写进 clipboardData 之后才轮到这一条，所以清掉不影响复制到的东西。原生 Ctrl+C、以及
+      // `copySelection` 自己发的 copy 事件都走这里；右键菜单的复制不经过 copy 事件，选区留着。
+      const forget = () => {
+        if (terminal.hasSelection()) terminal.clearSelection();
+      };
+      element.addEventListener("copy", forget);
       this.disposables.push({
         dispose: () => {
           element.removeEventListener("paste", gesture, true);
           element.removeEventListener("input", gesture, true);
           element.removeEventListener("compositionend", gesture, true);
+          element.removeEventListener("copy", forget);
         },
       });
     }
     terminal.attachCustomKeyEventHandler((event) => {
+      // 复制粘贴跟着键盘所在的系统走（`../clipboardKeys.ts`，用户 2026-12-04）。认出来的键只返回 false，
+      // 不 preventDefault：浏览器自己的 copy / paste 事件落到 xterm 的处理器上（选区进剪贴板、剪贴板内容按
+      // 括号粘贴编码交给程序），不用剪贴板权限，桌面外壳里也能用。
+      const clip = clipboardAction(event, platform, terminal.hasSelection());
+      if (clip !== "send") {
+        if (clip === "copy" && event.type === "keydown") this.copySelection();
+        return false;
+      }
       // keydown 与 keypress 都开：大写字母（Shift+字母、CapsLock）在 xterm 6 里从 keypress 发。
       gesture(event);
       // Ctrl+\ 在 herdr 窗口里是「离开」，终端里的程序收不到；这里也不发。
@@ -304,6 +320,23 @@ class Engine {
       return false;
     });
     this.loadGl();
+  }
+
+  /**
+   * 复制选区（Ctrl+Shift+C 这类浏览器没有原生加速键的组合）：在用户按键的同一个事件里调
+   * `execCommand("copy")`，浏览器会发一次可信的 `copy` 事件，xterm 的处理器把选区写进 clipboardData——
+   * 和原生 Ctrl+C 同一条路径，不需要剪贴板权限。`execCommand` 不可用时退回 `navigator.clipboard`
+   * （右键菜单那条路径：桌面外壳里可能拿不到，失败时什么都不发生，选区还在）。
+   */
+  private copySelection(): void {
+    const text = this.terminal.getSelection();
+    if (text === "") return;
+    try {
+      if (document.execCommand("copy")) return;
+    } catch {
+      // 老浏览器已经不支持：退回剪贴板 API。
+    }
+    void copyText(text, systemClipboard());
   }
 
   /** 悬停在链接上：`.term-host[title]` 提示按住哪个键单击打开。 */

@@ -143,6 +143,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Terminal actions": "终端操作",
   "Copy": "复制",
   "Paste": "粘贴",
+  "Copy the selection in the terminal": "复制终端里的选区",
+  "Paste into the terminal": "粘贴到终端",
   "Select all": "全选",
   "Clear screen": "清屏",
   "Could not copy to the clipboard": "没能写入剪贴板",

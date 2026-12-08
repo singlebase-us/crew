@@ -1,5 +1,8 @@
-// 终端右键菜单的复制与粘贴：走系统的异步剪贴板（`navigator.clipboard`），键盘的 Ctrl+Shift+C / V 不走这里
-// （那两条由 xterm 与 hc 的按键协议负责）。
+// 终端右键菜单的复制与粘贴：走系统的异步剪贴板（`navigator.clipboard`）。键盘的复制粘贴不走这里（用户
+// 2026-12-04）：键位由 `clipboardKeys.ts` 判断，认出来的键交给浏览器的原生 copy / paste 事件，由 xterm 自己
+// 的处理器把选区写进 `clipboardData`、把剪贴板内容按括号粘贴模式编码（Chromium 没有 Ctrl+Shift+C 这个加速
+// 键，那一条由 `session/TermSessions.ts` 用 `execCommand("copy")` 发一次 copy 事件）。都不读剪贴板，所以
+// 不需要桌面外壳放宽剪贴板权限。
 //
 // 桌面外壳里 WebView2 / WebKitGTK 不一定放开网页读剪贴板（`desktop/` 没调 `enable_clipboard_access()`），
 // 浏览器里也要求安全上下文，所以这两个函数不抛异常，只返回成功与否，由调用方提示。

@@ -24,8 +24,24 @@ const SHORTCUTS: [string, Msg][] = [
   ["Esc", "Close a dialog / leave the search box"],
 ];
 
-export function HelpDialog({ onClose }: { onClose: () => void }) {
+// 复制粘贴的键位由调用方传进来（`../term/clipboardKeys.ts` 的 `helpKeys`；用户 2026-12-04）。
+// 这里不 import 那个模块：shell 引 term 会和 term 引 shell/theme.ts 成环（arch.test 也认 `import type`）。
+
+export function HelpDialog({
+  onClose,
+  copyKey,
+  pasteKey,
+}: {
+  onClose: () => void;
+  copyKey: string;
+  pasteKey: string;
+}) {
   const t: TFn = useT();
+  const rows: [string, Msg][] = [
+    [copyKey, "Copy the selection in the terminal"],
+    [pasteKey, "Paste into the terminal"],
+    ...SHORTCUTS,
+  ];
   return (
     <Modal
       title={t("Keyboard shortcuts")}
@@ -38,7 +54,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
     >
       <table>
         <tbody>
-          {SHORTCUTS.map(([keys, what]) => (
+          {rows.map(([keys, what]) => (
             <tr key={keys}>
               <td className="mono tags">
                 {keys.split(" ").map((part) =>
