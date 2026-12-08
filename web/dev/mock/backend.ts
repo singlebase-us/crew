@@ -145,6 +145,20 @@ export function handle(request: WireRequest): WireReply {
     instances.shells = [...(instances.shells ?? []), { address, name, agent: null, status: null, state: "live", where: "crew-rs", cwd, parent: null }];
     return json(200, { address, name, cwd });
   }
+  // 左栏的重命名（PLAN §4.23 第 17 项）：真的改内存里的 `alias`，下一次 `/api/instances` 就能看到。
+  const aliasMatch = /^\/api\/terminals\/([^/]+)\/alias$/u.exec(path);
+  if (method === "POST" && aliasMatch) {
+    const address = aliasMatch[1] ?? "";
+    const trimmed = typeof body.alias === "string" ? body.alias.trim() : "";
+    const alias = trimmed === "" ? null : trimmed;
+    const target =
+      instances.terminals.find((t) => t.address === address) ?? (instances.shells ?? []).find((s) => s.address === address);
+    if (target === undefined) return problem(404, `the mock has no terminal ${address}`, "add it to web/dev/mock/data.ts");
+    target.alias = alias;
+    // 组头的名字读的是 `tree[].parent`（和 `terminals` 不是同一个对象），两边都改，改名后组头才跟着变。
+    for (const group of instances.tree) if (group.parent?.address === address) group.parent.alias = alias;
+    return json(200, { address, alias });
+  }
   const termMatch = /^\/api\/terminals\/([^/]+)\/(screen|cwd|kill)$/u.exec(path);
   if (termMatch) {
     const address = termMatch[1] ?? "";

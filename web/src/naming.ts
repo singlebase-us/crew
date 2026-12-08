@@ -194,7 +194,7 @@ export function rootLabel(
 
 /**
  * 左栏在岗实例行的小字：有「在干什么」（`crew.doing`）时就返回它（`doing: true`），代替实例后缀；
- * 界面上它放在名字下面一行、折行显示全文（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）。
+ * 界面上它放在名字下面单独一行、不折行（用户 2026-12-08）；放不下时省略，全文在悬停提示里。
  * 没有 doing 时照旧是 `shownNote`（实例后缀，或没有终端名时的员工名），跟在名字后面同一行。
  */
 export function instanceNote(shown: Shown, names: InstanceNames, doing: string | null): { text: string; doing: boolean } {
