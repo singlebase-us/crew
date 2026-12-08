@@ -148,6 +148,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "(unnamed)": "（未命名）",
   "Team flow": "协作图",
   "blocked": "受阻",
+  "error": "出错",
   "done": "完成",
   "idle": "空闲",
   "working": "工作中",

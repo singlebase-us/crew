@@ -41,8 +41,11 @@ const lit = (flow: ReturnType<typeof buildFlow>) => ({
   links: flow.links.filter((l) => l.lit).map((l) => `${l.from}>${l.to}`).sort(),
 });
 
+test("error_status_drawn_as_blocked", () => {
+  assert.equal(normalizeStatus("error"), "blocked");
+});
+
 test("unknown_status_drawn_as_idle", () => {
-  assert.equal(normalizeStatus("error"), "idle");
   assert.equal(normalizeStatus("weird"), "idle");
   assert.equal(normalizeStatus(null), "idle");
   assert.equal(normalizeStatus(undefined), "idle");

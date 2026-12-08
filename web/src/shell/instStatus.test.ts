@@ -11,6 +11,14 @@ test("四个认得的 hc 状态各有一个图标名、颜色和词条", () => {
   assert.deepEqual(statusIconOf("done"), { name: "done", cls: "d", label: "done" });
 });
 
+test("hc 报 error（API 出错、网络中断）时画受阻的三角形，提示写 error", () => {
+  assert.deepEqual(statusIconOf("error"), { name: "blocked", cls: "b", label: "error" });
+});
+
+test("自身 error 时不被下级 working 盖掉", () => {
+  assert.deepEqual(statusIconWithReports("error", ["working"]), { name: "blocked", cls: "b", label: "error" });
+});
+
 test("认不出的状态保留原值当提示，不冒充空闲", () => {
   assert.deepEqual(statusIconOf("starting"), { name: "unknown", cls: "i", label: "starting" });
 });

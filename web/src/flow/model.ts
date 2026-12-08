@@ -66,6 +66,8 @@ export interface FlowGraph {
 }
 
 export function normalizeStatus(raw: string | null | undefined): Status {
+  // `error`（API 出错、网络中断）和 blocked 一样在等人处理，按 blocked 画（同左栏 `shell/instStatus.ts`）。
+  if (raw === "error") return "blocked";
   return raw === "working" || raw === "blocked" || raw === "done" || raw === "idle" ? raw : "idle";
 }
 
