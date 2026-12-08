@@ -131,6 +131,7 @@ export const lint: LintFinding[] = [
   },
 ];
 
+// 2026-12-08：两个顶层组（m1、m5）用来演示组头之间的拖动排序和跨组的实例行（m6）。
 export const instances: Instances = {
   terminals: [
     { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Reviewing sidebar wrap for fe ok", reports_to: null, liaisons: [] },
@@ -149,6 +150,8 @@ export const instances: Instances = {
     },
     { address: "m3", name: "be-dev-api", agent: "codex", status: "blocked", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: "Reviewing fe-dev's sidebar branch", reports_to: { name: "commander", address: "m1", source: "label" }, liaisons: [] },
     { address: "m4", name: "fe-dev-old", agent: "claude", status: "done", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: null, reports_to: null, liaisons: [] },
+    { address: "m5", name: "t12j", agent: "claude", status: "idle", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Keeping the backend green", reports_to: null, liaisons: [] },
+    { address: "m6", name: "carol-crew-rs", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m5", doing: null, reports_to: { name: "t12j", address: "m5", source: "label" }, liaisons: [] },
   ],
   tree: [
     {
@@ -158,6 +161,10 @@ export const instances: Instances = {
         { address: "m3", children: [] },
         { address: "m4", children: [] },
       ],
+    },
+    {
+      parent: { address: "m5", name: "t12j", agent: "claude", status: "idle", state: "live", where: "crew-rs", present: true, doing: "Keeping the backend green", reports_to: null, liaisons: [] },
+      children: [{ address: "m6", children: [] }],
     },
   ],
   shells: [{ address: "s1", name: "shell-1", agent: null, status: null, state: "live", where: "crew-rs", cwd: "/home/dev", parent: null }],

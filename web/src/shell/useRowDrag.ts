@@ -27,8 +27,8 @@ export interface RowDrag {
   drop: { key: string; after: boolean } | null;
   /**
    * 这一行该挂的拖放属性。`present` 是同一组当前的键（写回 cookie 时用它清掉失效的名字）；
-   * `enabled` 为假的行（例如「没有上级终端」的组头）不可拖；`open` 是要拖到工作区时带的地址
-   * （组头、员工行没有地址，就不带）。
+   * `enabled` 为假的行不可拖；组头没有上级终端也能参与组头排序。`open` 是要拖到工作区时带的地址
+   * （组头有上级时带上，员工行没有地址就不带）。
    */
   row: (
     key: string,

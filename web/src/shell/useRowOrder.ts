@@ -8,6 +8,7 @@ import {
   arrange,
   dropFromOrder,
   moveRelative,
+  moveInGroups,
   parseGroups,
   parseOrder,
   serializeGroups,
@@ -59,16 +60,15 @@ export type InstMove = (
 /**
  * 在岗树每组（同一个上级）一份顺序。`move` 要把这一组当前在场的键和所有组的键都传进来：
  * 写回时顺手清掉已经不存在的实例和组（`arrange` / `groups`）。
+ *
+ * 顶层组（组头）的顺序用同一个 `move`，组名传 `ROOT_ORDER_KEY`、`present` 传各顶层组的键：
+ * 这时 `live` 是组头的键而不是组键，所以只换这一份顺序，各组自己的实例顺序原样保留。
  */
 export function useInstOrder(): [Map<string, string[]>, InstMove] {
   const [groups, setGroups] = useState(() => parseGroups(readPref(INST_ORDER_COOKIE)));
   const move = useCallback<InstMove>((group, present, moving, target, after, live) => {
     setGroups((previous) => {
-      const next = new Map<string, string[]>();
-      for (const [key, items] of previous) {
-        if (live.includes(key)) next.set(key, items);
-      }
-      next.set(group, moveRelative(previous.get(group) ?? [], present, moving, target, after));
+      const next = moveInGroups(previous, group, present, moving, target, after, live);
       writePref(INST_ORDER_COOKIE, serializeGroups(next));
       return next;
     });
