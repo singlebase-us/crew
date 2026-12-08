@@ -9,7 +9,6 @@ import {
   fillViewport,
   litPath,
   normalizeStatus,
-  parseDockOpen,
   sortByStatus,
   type Status,
 } from "./model.ts";
@@ -84,25 +83,6 @@ test("build_flow_keeps_unknown_parents_out_of_links", () => {
   const flow = buildFlow(g);
   assert.equal(flow.nodes.length, 7);
   assert.ok(!flow.links.some((l) => l.to === "orphan"));
-});
-
-test("others_sort_agent_not_crew_first_then_address", () => {
-  const g = graph();
-  g.others = [
-    { address: "t3", parent: "a", kind: "terminal", name: null, agent: null, state: "live", where: null },
-    { address: "t2", parent: "a", kind: "agent_not_crew", name: null, agent: "pi", state: "live", where: null },
-    { address: "t1", parent: "b", kind: "agent_not_crew", name: null, agent: "claude", state: "live", where: null },
-  ];
-  assert.deepEqual(buildFlow(g).others?.map((o) => o.address), ["t1", "t2", "t3"]);
-  g.others = null;
-  assert.equal(buildFlow(g).others, null);
-});
-
-test("dock_defaults_to_collapsed", () => {
-  assert.equal(parseDockOpen(null), false);
-  assert.equal(parseDockOpen("0"), false);
-  assert.equal(parseDockOpen("true"), false);
-  assert.equal(parseDockOpen("1"), true);
 });
 
 test("fill_viewport_centres_small_graph_without_upscaling", () => {

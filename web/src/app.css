@@ -470,7 +470,9 @@ button.twisty:hover { color: var(--fg); }
 @keyframes tooltip-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* == flow == 协作图（PLAN §4.16）：token 在 :root 的 --flow-*；画布是 React Flow（FL3），style 只传 CSS 变量。 */
-#flow.body { max-width: none; display: flex; flex-direction: column; }
+/* 画布铺到面板底边：四边留同样的间距，底边与左右一致（用户 2026-12-08：协作图与底部要有 margin，
+   和左右边距一样；间距统一走 --flow-pad，普通视图与全屏各一档）。 */
+#flow.body { max-width: none; display: flex; flex-direction: column; --flow-pad: 28px; padding: 20px var(--flow-pad) var(--flow-pad); }
 .flow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .flow-head > h2 { margin: 0 auto 0 0; }
 #flow-fullscreen { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -486,20 +488,19 @@ button.twisty:hover { color: var(--fg); }
 #flow-layout .btn.on { color: var(--fg); background: var(--panel2); border-color: var(--line2); box-shadow: inset 0 -2px 0 var(--accent); }
 #flow .banner { margin: 12px 0 0; border: 1px solid var(--line2); border-left: 3px solid var(--flow-warn); border-radius: var(--radius); }
 
-/* 图区：不加框，画布直接铺在页面上；只在比可用宽度还宽时横向滚动。 */
-#flow .flow-graph { margin-top: 12px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
+/* 图区：不加框，画布直接铺在页面上，并占满表头、图例以外的全部剩余空间（用户 2026-12-08）。
+   节点多时由画布自己 fit / 缩放 / 拖动，页面不再滚动；面板太矮放不下表头、图例和最小画布时
+   由 #flow 自己滚动，不裁掉画布底部和缩放按钮（min-height 保持 auto、overflow 保持 visible）。 */
+#flow .flow-graph { flex: 1 1 auto; margin-top: 12px; display: flex; flex-direction: column; overflow: visible; }
 
 /* 铺满页面（PLAN §4.16）：fixed 盖住顶栏和左栏，不走 Fullscreen API。
-   页面排成一列：表头、图（占满剩余高度）、停靠栏；画布高度跟容器走（.flow-rf.fill）。 */
-#flow.full { position: fixed; inset: 0; isolation: isolate; padding: 12px 16px; background: var(--bg); overflow: hidden; }
-#flow.full .flow-graph { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-#flow.full .flow-graph > p { flex: 1; }
-.flow-rf.fill { flex: 1 1 auto; height: auto; }
-#flow .flow-graph > p { margin: 0; min-height: 132px; display: grid; place-items: center; padding: 24px; text-align: center; border: 1px dashed var(--line2); border-radius: var(--radius); background: var(--panel); }
+   页面排成一列：表头、图（占满剩余高度）；普通视图与全屏共用同一套画布尺寸和视口规则。 */
+#flow.full { position: fixed; inset: 0; isolation: isolate; --flow-pad: 16px; padding: 12px var(--flow-pad) var(--flow-pad); background: var(--bg); overflow: hidden; }
+#flow .flow-graph > p { flex: 1; margin: 0; min-height: 132px; display: grid; place-items: center; padding: 24px; text-align: center; border: 1px dashed var(--line2); border-radius: var(--radius); background: var(--panel); }
 #flow .flow-graph > p::before { content: "◇"; display: block; margin-bottom: 4px; font-size: 18px; color: var(--faint); }
 
-/* 图例第一格就是 working：光环最大会伸到图标外 7.8px，而 .flow-graph 横向滚动时 overflow 会裁边，所以内边距至少留 8px。 */
-.flow-legend { list-style: none; margin: 0 0 10px; padding: 8px 8px 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+/* 图例第一格就是 working：光环最大会伸到图标外 7.8px；图例是画布上方固定高的一块，不跟着缩放。 */
+.flow-legend { flex: none; list-style: none; margin: 0 0 10px; padding: 8px 8px 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); }
 .flow-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .flow-legend .st { font-size: 12px; }
 .flow-legend .swatch { overflow: visible; }
@@ -512,7 +513,7 @@ button.twisty:hover { color: var(--fg); }
 /* 画布（React Flow，FL3）：只用 base.css 的结构样式，颜色全部换成主题 token。
    base.css 在 @layer xyflow 里，这里的规则不分权重都压得过它；它给 .react-flow 设的
    color-scheme: light dark 会让 light-dark() 跟随系统而不是界面主题（设置页里选），所以改回继承。 */
-.flow-rf { position: relative; height: calc(var(--flow-h) * 1px); min-height: 120px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
+.flow-rf { position: relative; flex: 1 1 auto; min-height: 120px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .flow-rf .react-flow {
   color-scheme: inherit;
   --xy-background-color: transparent;
@@ -577,35 +578,6 @@ button.twisty:hover { color: var(--fg); }
 .lane { width: 100%; height: 100%; border-radius: var(--radius); border: 1px solid var(--line); }
 .lane.alt { background: var(--flow-lane); }
 
-/* 图下方的停靠栏（其他终端）：默认收起成一行，标题带计数；展开后列表高度封顶、内部滚动，
-   图仍是页面的主体。 */
-.flow-dock { flex: none; margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.dock-bar { display: flex; align-items: center; gap: 12px; min-height: 34px; padding: 0 6px 0 4px; }
-.flow-dock.open .dock-bar { border-bottom: 1px solid var(--line); }
-.dock-title { flex: 1 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--fg); }
-.dock-title .n { font-family: var(--mono); font-weight: 400; letter-spacing: 0; color: var(--muted); }
-.dock-title .bad { font-family: var(--mono); font-weight: 400; letter-spacing: 0; color: var(--flow-warn); }
-.dock-toggle { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); }
-.dock-toggle:hover { color: var(--fg); }
-/* 箭头：收起时朝上（点开往上长），展开时朝下。 */
-.dock-toggle .chev { width: 6px; height: 6px; border-left: 1.5px solid currentColor; border-top: 1.5px solid currentColor; transform: translateY(1.5px) rotate(45deg); }
-.flow-dock.open .dock-toggle .chev { transform: translateY(-1.5px) rotate(225deg); }
-.dock-panel { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; }
-.dock-panel > p { margin: 0; padding: 8px 12px; font-size: 12.5px; }
-#flow.full .dock-panel { max-height: 28vh; }
-
-.flow-others { list-style: none; margin: 0; padding: 0; }
-.flow-others .row:last-child { border-bottom: 0; }
-.flow-others .row { cursor: default; padding: 0 8px; border-bottom: 1px solid var(--line); border-left: 0; font-size: 12.5px; }
-.flow-others .row.bad { border-left: 3px solid var(--flow-warn); padding-left: 5px; }
-.flow-others .glyph { width: 14px; text-align: center; color: var(--faint); font-family: var(--mono); }
-.flow-others .parent { font-size: 12px; color: var(--muted); }
-.flow-others .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.flow-others .r { display: inline-flex; gap: 12px; color: var(--faint); font-size: 12px; min-width: 0; }
-.flow-others .where { overflow: hidden; text-overflow: ellipsis; }
-.flow-tag { flex: none; font-family: var(--mono); font-size: 11px; line-height: 16px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 3px; color: var(--muted); }
-.flow-tag.warn { font-family: var(--ui); color: var(--flow-warn); border-color: var(--flow-warn); }
-
 @media (prefers-reduced-motion: reduce) {
   #flow *, #flow-link { transition: none !important; animation: none !important; }
 }
@@ -613,9 +585,6 @@ button.twisty:hover { color: var(--fg); }
   /* 窄窗口：表头三组控件挤不下一行，全屏按钮只留图形（aria-label 仍是完整文字）。 */
   #flow-fullscreen .lbl { display: none; }
   #flow-fullscreen { padding: 4px 7px; }
-}
-@media (max-width: 760px) {
-  .flow-others .where { display: none; }
 }
 
 /* ---- 终端查看（PLAN §4.23）---- */

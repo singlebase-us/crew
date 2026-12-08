@@ -3,8 +3,8 @@
 // 只接收 props（FlowGraph 和布局结果），不发请求、不引数据 hook。
 // 画父子线和蓝色工作路径；悬停或键盘聚焦一个节点时，它和它的父、子节点保持不透明、其余变淡。
 //
-// CSP：节点坐标由 React Flow 写进 style（CSSOM，不受 CSP 拦截）；我们自己只用 style 传 CSS 变量
-// （`--flow-h`），颜色、线型、动效都在 app.css 的 flow 段。
+// CSP：节点坐标由 React Flow 写进 style（CSSOM，不受 CSP 拦截）；我们自己不用 style，
+// 颜色、线型、动效都在 app.css 的 flow 段。
 // 稳定句柄：`.node[data-address]`（员工另带 `data-staff`）、`.node.lit`、`.edge[data-kind][data-from][data-to]`。
 
 import "@xyflow/react/dist/base.css";
@@ -30,7 +30,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
 } from "react";
 import {
@@ -67,15 +66,11 @@ export interface FlowCanvasProps {
   onOpenTerminal: (address: string) => void;
   /** 右键 / 菜单键节点：交给页面弹同一个菜单（PLAN §4.8）；画布自己不发请求。 */
   onMenu: (node: FlowNode, x: number, y: number) => void;
-  /** 全屏：画布高度跟容器走（CSS 撑满），视口改为 fitView，滚轮缩放。 */
-  fill?: boolean;
 }
 
 /** 画布四周的留白（屏幕像素）。右边另留出缩放按钮的宽度，按钮不压最右一列节点。 */
 const PAD = 16;
 const CONTROLS_W = 44;
-/** 自动缩放的下限：再小字就读不了，宁可横向拖动。 */
-const MIN_AUTO_ZOOM = 0.6;
 
 function controlsAria(t: TFn): Partial<AriaLabelConfig> {
   return {
@@ -327,12 +322,14 @@ function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, sourcePo
 const nodeTypes = { staff: StaffNode, lane: LaneNode };
 const edgeTypes = { tree: TreeEdge };
 
-/** 全屏时视口的边距与缩放范围：不放大到超过 1 倍（字不会糊）。 */
-const FILL_OPT = { margin: PAD, reserve: CONTROLS_W, minZoom: 0.2, maxZoom: 1 };
+/** 视口的边距与缩放范围：不放大到超过 1 倍（字不会糊）。普通与全屏共用同一套。 */
+const VIEW_OPT = { margin: PAD, reserve: CONTROLS_W, minZoom: 0.2, maxZoom: 1 };
+/** 右下角缩放按钮占的高度（3 个按钮 + 边框 + 8px 外边距）：小图只碰到一侧时不必让位。 */
+const CONTROLS_H = 96;
 
 /**
- * 布局、可用尺寸或全屏状态变了才重设视口：轮询不会把用户拖过、缩放过的视图弹回去。
- * 全屏时的视口由 `fillViewport` 按容器尺寸算好传进来，进出全屏、窗口变化都会重设。
+ * 容器尺寸或图的形状变了才重设视口：轮询不会把用户拖过、缩放过的视图弹回去。
+ * 视口由 `fillViewport` 按容器尺寸算好传进来，窗口、分屏、布局变化都会重设。
  */
 function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
   const { setViewport } = useReactFlow();
@@ -376,7 +373,7 @@ function Legend() {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, onMenu, fill = false }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, onMenu }: FlowCanvasProps) {
   const t = useT();
   const [focus, setFocus] = useState<string | null>(null);
 
@@ -470,7 +467,8 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
     }));
   }, [flow, shape, live, labelOf, t]);
 
-  // 自动视口：按可用宽度缩放（最小 MIN_AUTO_ZOOM），画布高度跟着缩放后的图走，页面自己滚动。
+  // 画布始终占满 .flow-graph 剩下的高度（CSS flex），视口按容器尺寸算：节点少时居中且不放大，
+  // 节点多时缩小到放得下，再靠滚轮缩放、拖动平移。普通视图和全屏共用这一套（用户 2026-12-08）。
   const boxRef = useRef<HTMLDivElement>(null);
   const [boxW, setBoxW] = useState(0);
   const [boxH, setBoxH] = useState(0);
@@ -478,30 +476,42 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
     const box = boxRef.current;
     if (box === null) return;
     const measure = () => {
-      setBoxW(Math.floor(box.clientWidth));
-      setBoxH(Math.floor(box.clientHeight));
+      const w = Math.floor(box.clientWidth);
+      const h = Math.floor(box.clientHeight);
+      // 标签页隐藏时尺寸是 0：不要用 0 覆盖上一次的尺寸，否则 AutoView 会把用户缩放、
+      // 平移过的视图弹回默认值（切到终端再切回来就丢视图）。
+      if (w === 0 || h === 0) return;
+      setBoxW(w);
+      setBoxH(h);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
-  const zoom = boxW === 0 ? 1 : Math.max(MIN_AUTO_ZOOM, Math.min(1, (boxW - 2 * PAD - CONTROLS_W) / Math.max(1, shape.width)));
-  const zoomQ = Math.round(zoom * 1000) / 1000;
-  const height = Math.ceil(shape.height * zoomQ + 2 * PAD);
-  const box = { "--flow-h": height } as CSSProperties;
+  // 铺满面板的视口：先按“右侧给缩放按钮留位”算，再看画布右下角是否真的会压住按钮。
+  // 单节点、小图居中时碰不到右下角，就不扣这 44px（扣了会把窄面板里的字缩得太小）。
+  const candidate =
+    boxW > 0 && boxH > 0
+      ? fillViewport({ w: boxW, h: boxH }, { w: shape.width, h: shape.height }, { ...VIEW_OPT, reserve: 0 })
+      : null;
+  const candidateRight = candidate === null ? 0 : candidate.x + shape.width * candidate.zoom;
+  const candidateBottom = candidate === null ? 0 : candidate.y + shape.height * candidate.zoom;
+  const clearsControls =
+    candidate !== null && (candidateRight <= boxW - CONTROLS_W || candidateBottom <= boxH - CONTROLS_H);
   const view =
-    fill && boxW > 0 && boxH > 0
-      ? fillViewport({ w: boxW, h: boxH }, { w: shape.width, h: shape.height }, FILL_OPT)
-      : { x: PAD, y: PAD, zoom: zoomQ };
+    candidate === null
+      ? { x: PAD, y: PAD, zoom: 1 }
+      : clearsControls
+        ? candidate
+        : fillViewport({ w: boxW, h: boxH }, { w: shape.width, h: shape.height }, VIEW_OPT);
 
   return (
     <InteractContext.Provider value={interact}>
       <Legend />
       <div
         ref={boxRef}
-        className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}${fill ? " fill" : ""}`}
-        style={box}
+        className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}`}
         role="group"
         aria-label={t(["Team flow: {n} node", "Team flow: {n} nodes"], { n: flow.nodes.length })}
       >
@@ -510,7 +520,7 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          defaultViewport={{ x: PAD, y: PAD, zoom: zoomQ }}
+          defaultViewport={view}
           minZoom={0.2}
           maxZoom={2}
           nodesDraggable={false}
@@ -519,10 +529,10 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
           edgesFocusable={false}
           elementsSelectable={false}
           disableKeyboardA11y
-          zoomOnScroll={fill}
+          zoomOnScroll
           zoomOnDoubleClick={false}
           panOnScroll={false}
-          preventScrolling={fill}
+          preventScrolling
           ariaLabelConfig={controlsAria(t)}
           proOptions={{ hideAttribution: true }}
         >

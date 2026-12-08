@@ -1,18 +1,15 @@
-// 协作图页（`#flow`，PLAN §4.16）：布局切换、铺满页面，图是主角；其他终端收在图下方的
-// 停靠栏里（默认收起，只露一行），加载与错误状态。
+// 协作图页（`#flow`，PLAN §4.16）：布局切换、铺满页面，图是主角；加载与错误状态。
 //
-// 这里只管数据与骨架；节点、连线、停靠栏、标记的样子在 `web/src/flow/view/*`（ui-designer）。
-// 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-fullscreen`、`#flow-others`、
-// `.flow-dock .dock-toggle`。
+// 这里只管数据与骨架；节点、连线、图例的样子在 `web/src/flow/view/*`（ui-designer）。
+// 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-fullscreen`。
 
 import { useEffect, useMemo, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
 import { useFullscreen } from "../flow/fullscreen";
 import { spoken } from "../flow/label.ts";
-import { DOCK_OPEN_KEY, LAYOUT_KEY, LAYOUTS, layoutFlow, parseDockOpen, parseLayout, type FlowGraph, type FlowNode, type LayoutName } from "../flow/model.ts";
+import { LAYOUT_KEY, LAYOUTS, layoutFlow, parseLayout, type FlowGraph, type FlowNode, type LayoutName } from "../flow/model.ts";
 import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
-import { FlowDock } from "../flow/view/FlowDock";
 import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
 import type { Msg } from "../i18n/core";
 import { useI18n } from "../i18n/I18nProvider";
@@ -51,7 +48,7 @@ export interface FlowPageProps {
   onOpenProfile: (name: string) => void;
   /** 节点的右键「退出」成功：`App` 重读在岗列表，并处理正开着的终端页。 */
   onEnded: (ended: readonly string[]) => void;
-  /** 正在结束的终端（用户 2026-11-30）：节点、连到它的边、停靠栏里的条目都过滤掉。 */
+  /** 正在结束的终端（用户 2026-11-30）：节点和连到它的边都过滤掉。 */
   ending: Ending;
   /**
    * 把每次到手的图交给 `App`（「正在结束」集合据此确认哪些地址真的没了）；卸载时传 `null`，
@@ -70,7 +67,6 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
     onEnded(ended);
   });
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
-  const [dockOpen, setDockOpen] = useState<boolean>(() => stored(DOCK_OPEN_KEY, parseDockOpen));
   const full = useFullscreen();
   const isFull = full.on;
 
@@ -110,11 +106,6 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
     );
     if (items.length === 0) return;
     setMenu({ x, y, label: t("Actions for {name}", { name: spokenName }), items });
-  };
-  const toggleDock = () => {
-    const next = !dockOpen;
-    setDockOpen(next);
-    save(DOCK_OPEN_KEY, next ? "1" : "0");
   };
   const fullLabel = t(isFull ? "Exit full screen" : "Full screen");
 
@@ -171,11 +162,9 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
             rootTitles={rootTitles}
             onOpenTerminal={onOpenTerminal}
             onMenu={nodeMenu}
-            fill={isFull}
           />
         )}
       </div>
-      {shown !== null ? <FlowDock flow={shown} open={dockOpen} onToggle={toggleDock} /> : null}
       {menu === null ? null : <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );

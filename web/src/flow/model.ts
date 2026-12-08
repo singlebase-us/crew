@@ -58,23 +58,11 @@ export interface FlowLink {
   lit: boolean;
 }
 
-/** 不进图、列在图下方的终端。 */
-export interface FlowOther {
-  address: string;
-  parent: string;
-  kind: "terminal" | "agent_not_crew";
-  name: string | null;
-  agent: string | null;
-  where: string | null;
-}
-
 export interface FlowGraph {
   generatedMs: number;
   /** 顺序同 `/api/flow/graph`（hc 树序），轮询之间不因状态变化而换位置。 */
   nodes: FlowNode[];
   links: FlowLink[];
-  /** `null` = 未知（`hc ls --json --all` 失败）。按 agent_not_crew 优先、再按地址排序。 */
-  others: FlowOther[] | null;
 }
 
 export function normalizeStatus(raw: string | null | undefined): Status {
@@ -148,18 +136,7 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
       lit: n.lit && lit.has(n.parent as string),
     }));
 
-  const others =
-    graph.others === null
-      ? null
-      : [...graph.others]
-          .sort(
-            (a, b) =>
-              (a.kind === "agent_not_crew" ? 0 : 1) - (b.kind === "agent_not_crew" ? 0 : 1) ||
-              (a.address < b.address ? -1 : a.address > b.address ? 1 : 0),
-          )
-          .map((o) => ({ address: o.address, parent: o.parent, kind: o.kind, name: o.name, agent: o.agent, where: o.where }));
-
-  return { generatedMs: graph.generated_ms, nodes, links, others };
+  return { generatedMs: graph.generated_ms, nodes, links };
 }
 
 // ---- 布局（dagre）----
@@ -359,15 +336,6 @@ export function routeThrough(from: Point, to: Point, bends: readonly Point[]): P
     pts.push(p);
   }
   return pts;
-}
-
-// ---- 图下方的停靠栏：其他终端 ----
-
-/** 停靠栏是否展开（默认收起，图是主角）。 */
-export const DOCK_OPEN_KEY = "crew.flow.dock.open";
-
-export function parseDockOpen(raw: string | null): boolean {
-  return raw === "1";
 }
 
 // ---- 铺满页面（实现在 fullscreen.ts，这里只放视口计算）----
