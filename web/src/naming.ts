@@ -120,17 +120,20 @@ export function shownInstance(
   return shownTerminal({ instance, staff: null }, staffNames, titles);
 }
 
-/** 根节点（组头）的目录最多这么多列宽（用户 2026-12-02：「过长中间省略」）。 */
+/** 根节点（组头）的目录：协作图节点最多这么多列宽，超过中间省略（用户 2026-12-02）。 */
 export const ROOT_PATH_MAX = 40;
 
 /**
  * 目录名给人看（用户 2026-12-02 更正）：只取最后一段，不显示整条路径、也不用 `~` 缩写——
  * `/home/p3g4s` 显示 `p3g4s`，`/home/u/pcxx/ezjoin-platform/` 显示 `ezjoin-platform`。
- * 根（`/`、`C:\`）没有最后一段，原样显示；超过 40 列的名字中间省略。
+ * 根（`/`、`C:\`）没有最后一段，原样显示；`elide` 为真时超过 40 列的名字中间省略。
+ * 左栏组头传 false（用户 2026-12-08）：完整的最后一段交给界面在放不下时右端渐变淡出，
+ * 文字层面不再插「…」；协作图节点仍用默认的中间省略。
  */
-export function dirName(cwd: string): string | null {
+export function dirName(cwd: string, elide = true): string | null {
   const name = lastDir(cwd);
-  return name === null ? null : middle(name, ROOT_PATH_MAX);
+  if (name === null) return null;
+  return elide ? middle(name, ROOT_PATH_MAX) : name;
 }
 
 function lastDir(cwd: string): string | null {
@@ -167,27 +170,30 @@ export function rootName(
   staffTitle: string | null | undefined,
   instanceName: string | null | undefined,
   cwd: string | null | undefined,
+  elideDir = true,
 ): string | null {
-  return rootLabel(staffTitle ?? instanceName ?? null, cwd);
+  return rootLabel(staffTitle ?? instanceName ?? null, cwd, elideDir);
 }
 
 /**
- * 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`，太长时中间省略）。
- * 左栏组头与协作图节点共用；左栏放不下时由界面用省略号截断。
+ * 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`）。
+ * 左栏组头与协作图节点共用；`elideDir` 只决定目录在文字层面是否中间省略：
+ * 协作图 true（40 列中间省略），左栏 false（放不下时由界面右端渐变淡出，要看到完整的最后一段）。
  */
 export function rootLabel(
   title: string | null | undefined,
   cwd: string | null | undefined,
+  elideDir = true,
 ): string | null {
   const name = filled(title);
-  const dir = cwd === null || cwd === undefined ? null : dirName(cwd);
+  const dir = cwd === null || cwd === undefined ? null : dirName(cwd, elideDir);
   if (name === null) return dir;
   return dir === null ? name : `${name} · ${dir}`;
 }
 
 /**
  * 左栏在岗实例行的小字：有「在干什么」（`crew.doing`）时就返回它（`doing: true`），代替实例后缀；
- * 界面上它放在名字下面单独一行、不折行（用户 2026-12-08）；放不下时省略，全文在悬停提示里。
+ * 界面上它放在名字下面单独一行、不折行（用户 2026-12-08）；放不下时右端渐变淡出，全文在悬停提示里。
  * 没有 doing 时照旧是 `shownNote`（实例后缀，或没有终端名时的员工名），跟在名字后面同一行。
  */
 export function instanceNote(shown: Shown, names: InstanceNames, doing: string | null): { text: string; doing: boolean } {
