@@ -37,6 +37,7 @@ import {
   terminalTabName,
   withOpenedShells,
 } from "./shell/shells";
+import { agentAddresses } from "./shell/agents";
 import { afterPoll, NOTHING_SEEN, type Seen } from "./shell/gone";
 import { EXIT_NOTICE_MS, exitNotice } from "./shell/exitNotice";
 import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd } from "./shell/useLiveCwd";
@@ -236,16 +237,8 @@ export function App() {
     current !== null && current.kind === "term" ? current.address : null,
   );
   // 员工实例（agent）的终端从不装 shell integration，用户每发一条消息就回车一次，读回来的目录也不会变：
-  // 它们的标题栏靠 2 秒 / 10 秒的轮询就够，不在回车时读（V3 评审 R6）。
-  const agentTerminals = useMemo(
-    () =>
-      new Set(
-        (instances?.terminals ?? [])
-          .filter((terminal) => (terminal.agent ?? null) !== null || (terminal.staff ?? null) !== null)
-          .map((terminal) => terminal.address),
-      ),
-    [instances],
-  );
+  // 它们的标题栏靠 2 秒 / 10 秒的轮询就够，不在回车时读（V3 评审 R6）。标签页也靠这份地址集合画机器人字形。
+  const agentTerminals = useMemo(() => agentAddresses(instances?.terminals), [instances]);
   const lineSubmitted = useCallback(
     (address: string) => {
       if (submitReadWanted(agentTerminals.has(address))) liveCwd.submitted(address);
@@ -1045,6 +1038,7 @@ export function App() {
                 ws={ws}
                 label={tabLabel}
                 dirty={tabDirty}
+                agentTerminal={(content) => content.kind === "term" && agentTerminals.has(content.address)}
                 onActivate={workspace.activate}
                 onClose={closeTab}
                 onCloseOthers={closeOtherTabs}

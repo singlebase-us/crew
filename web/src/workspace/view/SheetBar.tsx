@@ -5,7 +5,8 @@
 // 调用方（`dirty`）回答。
 //
 // 视觉（视觉稿 2026-12-01，用户拍板）：标签 26px 贴顶栏下沿；左端是种类字形（不靠颜色区分种类，
-// 种类不是状态），右端一个槽位——常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×；
+// 种类不是状态）：员工实例终端用 `Bot`，网页新开的 shell 与其它终端用 `SquareTerminal`；右端一个槽位——
+// 常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×；
 // 选中用下沿 2px 强调边。「+」在滚动区之外，挤到 88px 就改横向滚动。
 //
 // 键盘用户不需要额外的 tab 语义：每个标签页是两个普通的 `<button>`（选中、关闭），Tab 键能走到，
@@ -25,7 +26,7 @@
 // 非固定页拖不到它们前面。`data-pinned="1"`，图钉是 `.sheet-tab-pin`。
 
 import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon } from "lucide-react";
+import { Bot, Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { Hint } from "../../widgets/Tooltip.tsx";
@@ -40,9 +41,12 @@ import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 /** 左端种类图标：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
 const KIND_ICON: Record<Content["kind"], LucideIcon> = { term: SquareTerminal, staff: Users, flow: Network, settings: Settings };
 
-/** 一个标签页左端的种类图标（大小固定 12px，和原来的字号对齐）。 */
-function KindGlyph({ kind }: { kind: Content["kind"] }) {
-  const Icon = KIND_ICON[kind];
+/**
+ * 一个标签页左端的种类图标（大小固定 12px，和原来的字号对齐）。员工实例的终端与网页新开的 shell 都是
+ * `term`，靠 `agent` 分开：前者 `Bot`，后者 `SquareTerminal`。实例数据还没到时 `agent` 为否，先画通用字形。
+ */
+function KindGlyph({ kind, agent }: { kind: Content["kind"]; agent: boolean }) {
+  const Icon = agent && kind === "term" ? Bot : KIND_ICON[kind];
   return <Icon size={12} aria-hidden="true" />;
 }
 
@@ -62,6 +66,8 @@ export interface SheetBarProps {
   label: (content: Content) => string;
   /** 这个标签页里有没有未保存的修改（右端槽位显示圆点）。 */
   dirty: (content: Content) => boolean;
+  /** 这个内容是不是员工实例的终端（含 Commander、网页 shell 里前台跑员工的）。 */
+  agentTerminal: (content: Content) => boolean;
   onActivate: (sheetId: string) => void;
   onClose: (sheetId: string) => void;
   /** 右键菜单的「关闭其他」：除了这一页，其余全关。 */
@@ -86,6 +92,7 @@ export function SheetBar({
   ws,
   label,
   dirty,
+  agentTerminal,
   onActivate,
   onClose,
   onCloseOthers,
@@ -249,6 +256,7 @@ export function SheetBar({
       >
         {ws.sheets.map((sheet, index) => {
           const content = sheetContent(sheet)?.content ?? null;
+          const agent = content !== null && agentTerminal(content);
           const name = sheetName(sheet, label);
           const active = sheet.id === ws.active;
           const edited = content !== null && dirty(content);
@@ -292,7 +300,7 @@ export function SheetBar({
               }}
             >
               <span className="sheet-tab-glyph" aria-hidden="true">
-                {content === null ? null : <KindGlyph kind={content.kind} />}
+                {content === null ? null : <KindGlyph kind={content.kind} agent={agent} />}
               </span>
               {drafting ? (
                 <input
