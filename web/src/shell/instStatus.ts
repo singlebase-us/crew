@@ -6,7 +6,7 @@
 import type { Msg } from "../i18n/core";
 import type { StatusName } from "../widgets/statusGlyph.tsx";
 
-export type InstStatus = "working" | "idle" | "blocked" | "done";
+export type InstStatus = "working" | "idle" | "blocked" | "error" | "done";
 
 export interface StatusIcon {
   name: StatusName;
@@ -20,6 +20,9 @@ const STATUS: Record<InstStatus, StatusIcon> = {
   working: { name: "working", cls: "w", label: "working" },
   idle: { name: "idle", cls: "i", label: "idle" },
   blocked: { name: "blocked", cls: "b", label: "blocked" },
+  // hc 的 7501 状态词 `error`（API 出错、网络中断等）：和 blocked 一样是在等人处理，画同一个三角形，
+  // 提示里写 error（用户 2026-12-08；herdr-app `docs/labels.md`：「blocked or error: needs you」）。
+  error: { name: "blocked", cls: "b", label: "error" },
   done: { name: "done", cls: "d", label: "done" },
 };
 
@@ -40,13 +43,13 @@ const REPORTS_WORKING: StatusIcon = { name: "working", cls: "w", label: "working
  * 有下级的行（组头、树的中间节点）显示的图标（用户 2026-12-07：下级在工作时上级不该打勾）。
  *
  * `descendants` 是全部后代（多层汇报树都算）的 status / state 原值。自身不是 working、且有后代
- * working 时显示 working；自身 blocked 时不覆盖：blocked 是在等人处理，换成 working 用户就看不到了。
+ * working 时显示 working；自身 blocked / error 时不覆盖：两者都在等人处理，换成 working 用户就看不到了。
  */
 export function statusIconWithReports(
   own: string | null | undefined,
   descendants: readonly (string | null | undefined)[],
 ): StatusIcon {
-  if (own !== "working" && own !== "blocked" && descendants.includes("working")) return REPORTS_WORKING;
+  if (own !== "working" && own !== "blocked" && own !== "error" && descendants.includes("working")) return REPORTS_WORKING;
   return statusIconOf(own);
 }
 
