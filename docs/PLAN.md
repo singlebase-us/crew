@@ -1256,7 +1256,7 @@ interface TermSessions {
 interface TermHandle {
   readonly address: string;
   mount(host: HTMLElement): void; unmount(): void;   // 只挂 DOM；会话不随组件卸载而结束
-  setVisible(visible: boolean): void;                // false = 停放：关 WS，保留 xterm；WebGL 超预算才交还（`glBudget.ts`）
+  setVisible(visible: boolean): void;                // false = 停放：关 WS，保留 xterm 与 WebGL，超出活终端预算或闲置满 TTL 才淘汰（`liveBudget.ts`）；true = 恢复（被淘汰的重建 xterm、带 history 重连）
   focus(): void;                                     // 连着就给焦点，否则连上时给；别处输入框正在用时不抢
   subscribe(listener: (s: SessionState) => void): () => void;  // 订阅时立刻推一次当前状态
   reconnect(): void;                                 // 提示层的「重新连接」：从头连、清重试计数
@@ -1294,6 +1294,17 @@ interface DividerProps {
 
 - **比例怎么夹**（架构评审 A6）：模型是纯函数，不知道像素和字格大小，所以不保证「不小于 20 列 × 5 行」。模型提供 `setSplitRatio(ws, sheetId, path, ratio, min)`：`path` 是从根到这个拆分节点的 `"a" | "b"` 序列，`min` 是视图按容器像素和一个固定的最小面板像素换算出来的比例下限，结果夹在 `[max(0.1, min), min(0.9, 1 − min)]`。20 列 × 5 行由 `term/size.ts` 的 `clampSize` 兜底：面板太小时终端按最小值排版，超出部分被裁掉。`Divider` 仍然只传原值。
 - **所有标签页都渲染**（架构评审 B1）：工作区视图把每个标签页的面板都渲染出来，不是当前标签页的整页 `hidden`，面板的 `env.visible` 为假。终端的停放（关 WS、保留画面；WebGL 超预算才交还）只由 `visible` 驱动，组件卸载只发生在面板真的移动时，所以「移动不断连接」和「看不见就停放」不会互相打架。验收：切走的标签页里 `.term-stage[data-state="idle"]`，并且 hc 日志里那条连接已经 `close`；切回来后重新 `live`、画面不空白。
+- **停放的终端按活跃度淘汰**（LRU + TTL，用户 2026-12-07，crew-rs#339；取代 2026-12-03 的 `GL_BUDGET` 只交还 WebGL）：停放本来就关 WS（上一条），停放的终端还占着 xterm（满 5000 行约 18 MB）和 WebGL 上下文（7–17 MB）。「淘汰」= 销毁这个会话的 xterm 与 WebGL（`Engine.dispose`），WS 本来已关；会话、格子、标签页、左栏行都留着，不结束 hc 终端。规则是纯函数 `term/session/liveBudget.ts` 的 `toEvict`，n = 打开着的终端会话数，「活」= 拿着 xterm：
+  - n ≤ `KEEP_ALL_UNTIL`（3）：什么都不淘汰。
+  - LRU：活终端超过 `LIVE_BUDGET`（8）个时，看不见的按最近活跃时刻从旧到新淘汰，直到不超或没有可淘汰的。
+  - TTL：看不见、最近活跃距今满 `IDLE_TTL_MS`（10 分钟，Commander 暂定）的淘汰，但淘汰到剩 `KEEP_ALL_UNTIL` 个活终端为止（与「n ≤ 3 不执行」一致）。
+  - 看得见的永不淘汰（可见的超过 8 个也不淘汰，只是没有可淘汰的）。
+  - 活跃时刻（`touched`）：在终端里按键 / 粘贴 / 输入法上屏（真发给了 hc 的那批）、点击或被工作区聚焦（`focus`）、变得可见、变得不可见（看着它直到切走也算用过）；终端输出不算。因为切走那一刻也算一次，看不见的终端实际按最近一次切走的时刻排序，按键与聚焦只影响切走之前的那一段。
+  - 什么时候判：打开会话、挂载、可见性变化、会话结束时各判一次；另排**一个**定时器到最早的那个「满 TTL」时刻（`toEvict` 返回 `recheckAt`），不轮询。
+  - WebGL 不再单独设预算：WebGL 只在活终端上，LRU 之后要么活终端 ≤ 8，要么看不见的全被淘汰，原 `glToRelease` 再也挑不出东西，`glBudget.ts` 删除。可见的超过 Chromium 的 16 个上下文时照旧由「WebGL 上下文用尽」兜底。
+  - 恢复：被淘汰的终端再次可见时在 layout effect 里新建 xterm（`Engine`），照常经握手闸门连接，握手带 `history=5000`（WB2），服务端重放屏幕与滚动历史；首屏要等重放到达（verify-crew 记下切回到 `live` 与画面出字的延迟）。没被淘汰的照旧留着画面与 WebGL，切回第一帧不空白。
+  - 行为变化（被淘汰的终端切回后，2026-12-07 接受；没被淘汰的终端没有）：滚动位置回到底部、选区丢失；用户用右键「Clear」清掉的本地历史会被 hc 的 history 重放回来；超过 hc 存下的 history（`HISTORY_LINES`，5000 行）的本地滚动缓冲丢失；第一帧是空白，直到重放到达。
+  - 验收：`liveBudget.test.ts::nothing is evicted while three or fewer terminals are open`、`liveBudget.test.ts::over the live budget the least recently used hidden terminal is evicted first`、`liveBudget.test.ts::a hidden terminal idle past the TTL is evicted`、`liveBudget.test.ts::visible terminals are never evicted, even past the budget`、`liveBudget.test.ts::TTL eviction stops at three live terminals`、`liveBudget.test.ts::the next check is due when the oldest hidden terminal reaches the TTL`、`liveBudget.test.ts::output alone does not count as activity`；verify-crew：10 个 shell 标签各自持续输出，`.term-host .xterm` 数 ≤ 8、serve 记下的打开着的终端流 ≤ 可见数；被淘汰的切回后能向上滚到切走前的输出；只开 3 个时三个都留着 xterm。
 
 - **会话不属于 React 组件**：xterm 实例、WebGL、WS 都归 `TermSessions`，面板移动（换父节点、移到别的标签页）时视图卸载再挂载，服务把 `terminal.element` 搬到新挂载点（`host.appendChild`），连接不断。
 - **spike 结论（WK1，2026-11-30，成立，不走退路）**：把开着的终端的 `terminal.element` 搬到新建的挂载点（换位置、换尺寸）后——
@@ -1489,7 +1500,7 @@ GET /api/terminals/<address>/ws?cols=<c>&rows=<r>&history=<n>   # n 可省，缺
 | 关闭含 shell 的标签页（页里没有员工格） | 不确认，其中的 shell 一起结束（v2 C3，取代确认框） |
 | 关闭含 shell 的标签页（页里有员工格） | 不确认，就只有格子关掉：shell 一个都不结束，继续运行、留在左栏「Shell」一组（2026-12-04 用户，见本节「含员工的标签页」） |
 | `shells` 读不到 | 左栏「Shell」一组显示读不到，其余照常 |
-| WebGL 上下文用尽 | 最早的丢失 → 该会话退回 DOM 渲染（§4.23 第 11 条已有）；拿着上下文的终端超过 `GL_BUDGET`（8）个时，停放最久的先交还（2026-12-03：停放当场交还会让切回来的第一帧空白） |
+| WebGL 上下文用尽 | 最早的丢失 → 该会话退回 DOM 渲染（§4.23 第 11 条已有）；拿着上下文的终端只有活终端，由上面「停放的终端按活跃度淘汰」限在 `LIVE_BUDGET`（8）个以内（可见的除外）；停放不当场交还（2026-12-03：会让切回来的第一帧空白） |
 
 #### 里程碑
 

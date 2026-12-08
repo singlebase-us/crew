@@ -42,7 +42,7 @@ import { type Display, displayOf, displayParams, refitFrames } from "../display"
 import { cwdFromOsc } from "../osc";
 import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, streamPath } from "../size";
 import { type BatchTimers, ReplayHold, RESET, WriteBatcher } from "../writeBatch";
-import { GL_BUDGET, glToRelease } from "./glBudget";
+import { type LiveEntry, type Touch, toEvict, touched } from "./liveBudget";
 import {
   afterDrop,
   exitOf,
@@ -76,7 +76,10 @@ export interface TermHandle {
   mount(host: HTMLElement): void;
   /** 面板卸载：停止量尺寸；终端和连接都留着。 */
   unmount(): void;
-  /** `false` = 停放：关 WS、交还 WebGL，保留 xterm 和画面；`true` 时重连。 */
+  /**
+   * `false` = 停放：关 WS，保留 xterm、画面与 WebGL，超出活终端预算或闲置满 TTL 时才淘汰（`liveBudget.ts`）；
+   * `true` 时重连，被淘汰的先新建 xterm，靠握手的 history 补回画面与滚动历史。
+   */
   setVisible(visible: boolean): void;
   /**
    * 工作区把这个面板标为聚焦、或用户点了它：现在连着就给终端焦点，否则连上时给（别处的输入框正在用时不抢）；
@@ -336,20 +339,6 @@ class Engine {
     }
   }
 
-  get hasGl(): boolean {
-    return this.webgl !== null;
-  }
-
-  /** 交还 WebGL 上下文，画面退回 DOM 渲染（只在停放着时调，看不见，所以不在乎）。 */
-  dropGl(): void {
-    if (this.webgl === null) return;
-    this.webgl.dispose();
-    this.webgl = null;
-    this.releaseGl();
-    this.releaseGl = () => {};
-    this.renderer = "dom";
-  }
-
   /** 把画面挂到 `host` 里（已经在里面就不动）。 */
   attach(host: HTMLElement): void {
     const element = this.terminal.element;
@@ -411,8 +400,8 @@ class Session {
   private delay: number | undefined;
   private frame = 0;
   private visible = true;
-  /** 最近一次停放的时刻：WebGL 超预算时，停放最久的先交还。 */
-  private parkedAt = 0;
+  /** 最近一次用户用它的时刻（`touched`）：停放的终端按它淘汰（`liveBudget.ts`）。 */
+  private lastActive = performance.now();
   private wantFocus = false;
   /** 这一轮第一次断开的时刻（`performance.now()`）；连着时为 `null`。「正在重新连接」从这里算满 1 秒才显示。 */
   private droppedAt: number | null = null;
@@ -433,19 +422,24 @@ class Session {
   mount(host: HTMLElement): void {
     if (this.released) return;
     this.host = host;
-    if (this.engine === null) {
-      this.engine = this.service.takeFromSlot(this) ?? new Engine(host, this.service.look);
-      this.engine.owner = this;
-    }
-    this.service.occupy(this);
-    this.engine.attach(host);
-    this.service.balanceGl();
     this.observer?.disconnect();
     this.observer = new ResizeObserver(() => {
       window.clearTimeout(this.delay);
       this.delay = window.setTimeout(() => this.refitSoon(false), REFIT_DELAY_MS);
     });
     this.observer.observe(host);
+    // 已淘汰（没有 xterm）、又挂在看不见的格子里：先不建，建了下一次 `balance` 也会把它淘汰；等
+    // `setVisible(true)` 再建（那时 `host` 已经设好，那条路径量完尺寸就连）。
+    if (!this.visible && this.engine === null) {
+      this.service.occupy(this);
+      this.service.balance();
+      this.publish();
+      return;
+    }
+    const engine = this.ensureEngine(host);
+    this.service.occupy(this);
+    engine.attach(host);
+    this.service.balance();
     this.publish();
     this.refitSoon(false);
   }
@@ -461,36 +455,48 @@ class Session {
   setVisible(visible: boolean): void {
     if (this.released || visible === this.visible) return;
     this.visible = visible;
+    // 看着它直到切走也算用过：刚切走的不会因为很久没按键就立刻满 TTL。
+    this.touch(visible ? "shown" : "hidden");
     if (!visible) {
       this.drop();
       this.calm();
-      // WebGL 不当场交还：新建的 WebGL 渲染要一帧之后才画得出东西，切回来时第一帧会是一块空白（逐帧截图
-      // 实测）。最近停放的几个留着上下文，超过预算才按停放先后交还（`balanceGl`）。
-      this.parkedAt = performance.now();
-      this.service.balanceGl();
+      // xterm 与 WebGL 不当场交还：新建的 WebGL 渲染要一帧之后才画得出东西，切回来时第一帧会是一块空白
+      // （逐帧截图实测）。打开的终端多了、或者闲置满 TTL，才按最近活跃时刻淘汰（`TermSessions.balance`）。
       this.patch({ phase: "idle", notice: null });
+      this.service.balance();
       return;
     }
+    // 被淘汰过：新建 xterm，连接时握手带的 history 把画面和滚动历史补回来（PLAN §4.26 WB2）。
+    if (this.host !== null) this.ensureEngine(this.host).attach(this.host);
     this.engine?.loadGl();
-    this.service.balanceGl();
+    this.service.balance();
     this.retry = NO_RETRIES;
     this.patch({ phase: "connecting", notice: null });
     this.refitSoon(false);
   }
 
-  /** WebGL 预算（`glToRelease`）要的：拿着上下文没有、看不看得见、停放了多久。 */
-  glHolder(): { item: Session; visible: boolean; parkedAt: number } | null {
-    if (this.released || this.engine === null || !this.engine.hasGl) return null;
-    return { item: this, visible: this.visible, parkedAt: this.parkedAt };
+  /** 淘汰规则（`toEvict`）要的：拿着 xterm 没有、看不看得见、最近什么时候用过。已经 release 的不算打开着。 */
+  liveEntry(): LiveEntry<Session> | null {
+    if (this.released) return null;
+    return { item: this, visible: this.visible, live: this.engine !== null, lastActive: this.lastActive };
   }
 
-  /** 交还 WebGL（停放着、超了预算）：画面退回 DOM 渲染，看不见，所以不在乎。 */
-  dropGl(): void {
-    this.engine?.dropGl();
+  /**
+   * 淘汰（停放着、超了预算或闲置满 TTL）：销毁 xterm 与 WebGL。WS 停放时已经关了；会话、格子都留着，
+   * 再次可见时 `setVisible(true)` 新建 xterm 重连。
+   */
+  evict(): void {
+    if (this.released || this.visible || this.engine === null) return;
+    this.drop();
+    const engine = this.engine;
+    this.engine = null;
+    engine.dispose();
+    this.publish();
   }
 
   focus(): void {
     this.wantFocus = true;
+    this.touch("focus");
     if (this.conn !== null && this.conn.opened !== null) this.takeFocus();
     else this.nudge();
   }
@@ -604,6 +610,7 @@ class Session {
 
   /** 有一个按键真的发给了 hc（预览标签转常驻，见 `onTyped`）。 */
   typed(): void {
+    this.touch("input");
     this.service.typed(this);
   }
 
@@ -625,6 +632,19 @@ class Session {
   }
 
   // ---- 内部 ----
+
+  private touch(event: Touch): void {
+    this.lastActive = touched(this.lastActive, event, performance.now());
+  }
+
+  /** 这个会话的 xterm：没有就从格子里接手上一个会话的，再没有就新建在 `host` 里。 */
+  private ensureEngine(host: HTMLElement): Engine {
+    if (this.engine === null) {
+      this.engine = this.service.takeFromSlot(this) ?? new Engine(host, this.service.look);
+      this.engine.owner = this;
+    }
+    return this.engine;
+  }
 
   private patch(change: Partial<SessionState>): void {
     const next = { ...this.state, ...change };
@@ -897,6 +917,8 @@ export class TermSessions {
     { set: (callback, ms) => window.setTimeout(callback, ms), clear: (handle) => window.clearTimeout(handle) },
   );
   private watching = false;
+  /** 下一次按 TTL 再判淘汰的定时器（`balance`）。 */
+  private recheck: number | undefined;
   /** 地址 → 「这个终端结束了」的订阅者（`onEnded`）。 */
   private readonly endListeners = new Map<string, Set<(exitCode: number | null) => void>>();
   /** 地址 → 「用户提交了一行」的订阅者（`onSubmitted`，V3）。 */
@@ -1078,10 +1100,20 @@ export class TermSessions {
     for (const session of this.sessions.values()) session.reconnect();
   }
 
-  /** 拿着 WebGL 的终端超过 `GL_BUDGET` 个时，停放最久的先交还（看得见的不动）。 */
-  balanceGl(): void {
-    const holders = [...this.sessions.values()].flatMap((session) => session.glHolder() ?? []);
-    for (const session of glToRelease(holders, GL_BUDGET)) session.dropGl();
+  /**
+   * 停放的终端按活跃度淘汰（`toEvict`：n ≤ 3 不动、活终端最多 `LIVE_BUDGET` 个、闲置满 TTL 的淘汰到剩 3 个、
+   * 看得见的不动）。打开、挂载、可见性变化、会话结束时调；还有要等 TTL 的，排一个定时器到那一刻，不轮询。
+   */
+  balance(): void {
+    window.clearTimeout(this.recheck);
+    this.recheck = undefined;
+    const entries = [...this.sessions.values()].flatMap((session) => session.liveEntry() ?? []);
+    const now = performance.now();
+    const plan = toEvict(entries, now);
+    for (const session of plan.evict) session.evict();
+    if (plan.recheckAt !== null) {
+      this.recheck = window.setTimeout(() => this.balance(), Math.max(0, plan.recheckAt - now));
+    }
   }
 
   /** 这个格子里另一个会话的 xterm（要被接手了）；格子是空的或就是自己时为 `null`。 */
@@ -1103,6 +1135,7 @@ export class TermSessions {
     // 清表会把它们一起删掉。退订函数自己会清（`onEnded` 一直就是这么做的）。
     vacate(this.slots, session);
     this.gate.forget(session);
+    this.balance();
   }
 
   /** 握手前拿闸门（§4.26 失败模式「同时恢复多个面板」）；拿不到就排队，轮到时 `resume`。 */
