@@ -472,7 +472,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 3. token：只认请求头 `X-Crew-Token`，与启动 token 定长比较，否则 401。地址里的 `?token=`、cookie 都不算（不下发 cookie、没有 302）。
 4. 所有响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy: default-src 'none'`。
 
-**前端**：见 §4.14（2026-12-03 起打进 crew app，§4.31）。主题暗 / 亮，默认跟随 `prefers-color-scheme`；左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为员工，左栏与这两块都能折叠（状态存 localStorage）；右侧 tab：档案 / 记忆 / 日志 / 高级（编辑 profile.toml）。顶栏的「设置」（`#settings`，路由 `#settings`）进只读设置页：界面语言、主题、`config.toml` 内容。界面语言和主题只在设置页里改（单选框 `input[name="crew-language"]` / `input[name="crew-theme"]`，`value` 是 `en` / `zh-CN`、`light` / `dark`），顶栏不再有 `#lang` / `#theme` 按钮（用户 2026-11-29）。员工有 lint 问题时详情页顶部显示警告条；顶栏的 lint 徽章只在有问题时出现，`/api/lint` 读取失败时显示 `lint ?`，不静默隐藏。键盘：`j` / `k` 选员工，`/` 聚焦搜索。
+**前端**：见 §4.14（2026-12-03 起打进 crew app，§4.31）。主题暗 / 亮，默认跟随 `prefers-color-scheme`；左栏上为在岗实例（每 3 秒轮询 `/api/instances`），下为「员工档案」（用户 2026-12-08 由「员工」改名；每行左边 title、右边员工名，没有 title 时左边是员工名），左栏与这两块都能折叠（状态存 localStorage）；右侧 tab：档案 / 记忆 / 日志 / 高级（编辑 profile.toml）。顶栏的「设置」（`#settings`，路由 `#settings`）进只读设置页：界面语言、主题、`config.toml` 内容。界面语言和主题只在设置页里改（单选框 `input[name="crew-language"]` / `input[name="crew-theme"]`，`value` 是 `en` / `zh-CN`、`light` / `dark`），顶栏不再有 `#lang` / `#theme` 按钮（用户 2026-11-29）。员工有 lint 问题时详情页顶部显示警告条；顶栏的 lint 徽章只在有问题时出现，`/api/lint` 读取失败时显示 `lint ?`，不静默隐藏。键盘：`j` / `k` 选员工，`/` 聚焦搜索。
 
 **分层**：`src/serve/` 只做请求解析、校验、路由、序列化；业务判断在库里，hc 调用在 `src/hc/`。
 

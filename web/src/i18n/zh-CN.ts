@@ -248,7 +248,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Create Commander": "新建 Commander",
   "Creating…": "正在新建…",
   "Commander": "主管",
-  "Staff ({n})": "员工 ({n})",
+  "Staff profiles ({n})": "员工档案 ({n})",
   "Actions for {name}": "{name} 的操作",
   "Edit profile": "编辑档案",
   "Delete…": "删除…",
