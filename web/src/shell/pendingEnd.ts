@@ -133,18 +133,13 @@ export function visibleTree(
     : groups;
 }
 
-/** 协作图：节点、连到这些节点的边、停靠栏里的其他终端都过滤掉。 */
+/** 协作图：节点和连到这些节点的边都过滤掉。 */
 export function visibleFlow(flow: FlowGraph, pending: PendingEnds): FlowGraph {
   if (pending.size === 0) return flow;
   const nodes = flow.nodes.filter((node) => !pending.has(node.address));
   const links = flow.links.filter(
     (link) => !pending.has(link.from) && !pending.has(link.to),
   );
-  const others = flow.others === null
-    ? null
-    : flow.others.filter((other) => !pending.has(other.address));
-  const same = nodes.length === flow.nodes.length
-    && links.length === flow.links.length
-    && (others === null || (flow.others !== null && others.length === flow.others.length));
-  return same ? flow : { ...flow, nodes, links, others };
+  const same = nodes.length === flow.nodes.length && links.length === flow.links.length;
+  return same ? flow : { ...flow, nodes, links };
 }

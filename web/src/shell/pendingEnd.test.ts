@@ -63,7 +63,6 @@ const flow = (): FlowGraph => ({
     { from: "a", to: "b", lit: false },
     { from: "p", to: "d", lit: false },
   ],
-  others: null,
 });
 
 const addresses = (groups: readonly InstanceGroup[]): string[] =>
