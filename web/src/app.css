@@ -57,7 +57,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
    WK3 视觉稿（用户 2026-12-01）：48px → 40px，标签 26px 贴下沿，两条线才对得上。 */
 header, .aside-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 header { gap: 8px; padding: 0 12px 0 8px; align-items: stretch; }
-.tb-left { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 4px; }
+/* 收起 / 展开侧栏是同一个 `#aside-toggle`，分别挂在左栏顶部的 `.aside-head` 和收起后的顶栏 `.tb-left` 里；
+   两个位置要逐像素一致（用户 2026-12-08 报告「展开和收起后按钮位置有偏差」）。两边下边线同高、垂直居中对齐已经一致，
+   只剩左端：`.aside-head` 左内边距 12px，顶栏自己 8px，这里补 4px 对齐到 12px。 */
+.tb-left { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px; }
 .tb-right { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
 /* 桌面 app：顶栏同时是窗口标题栏（PLAN §4.12「窗口控制」）。拖动区由 `data-tauri-drag-region`
    负责，这里只补拖动区的光标和右端三个按钮。按钮 46px 宽、贴到窗口右边（负 margin 抵掉顶栏
