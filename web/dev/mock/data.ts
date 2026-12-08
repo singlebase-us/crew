@@ -2,6 +2,10 @@
 // 保存后 vite 热更新会整页重载，mock 后端从这份数据重新开始（写操作只改内存，不落盘）。
 //
 // 类型来自 `web/src/api/types.ts`：serve 的接口变了，这里 `tsc` 会报错，跟着改。
+//
+// `crew.doing` 的真实上限是 32 列（`src/hc/report.rs` 的 `DOING_MAX_COLUMNS`，超出直接拒绝，不截断）：
+// m1 是一条正好 32 列的（常见情况），m2 故意超长（边界情况，只有直接写 hc 标签才可能出现），
+// m3 是短短语，m4 没有 doing。左栏的折行要三种都看过。
 
 import type {
   ConfigView,
@@ -129,7 +133,7 @@ export const lint: LintFinding[] = [
 
 export const instances: Instances = {
   terminals: [
-    { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Planning the report tree", reports_to: null, liaisons: [] },
+    { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Reviewing sidebar wrap for fe ok", reports_to: null, liaisons: [] },
     {
       address: "m2",
       name: "fe-dev-sidebar",
@@ -139,7 +143,7 @@ export const instances: Instances = {
       where: "crew-rs",
       cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar",
       parent: "m1",
-      doing: "Show what each instance is doing under its name in the sidebar, cut short with the full text on hover",
+      doing: "Making the sidebar show each agent's full doing text under its name instead of cutting it off with an ellipsis, and checking that selection, hover and drag reordering still work",
       reports_to: { name: "be-dev-api", address: "m3", source: "label" },
       liaisons: [],
     },
@@ -148,7 +152,7 @@ export const instances: Instances = {
   ],
   tree: [
     {
-      parent: { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", present: true, doing: "Planning the report tree", reports_to: null, liaisons: [] },
+      parent: { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", present: true, doing: "Reviewing sidebar wrap for fe ok", reports_to: null, liaisons: [] },
       children: [
         { address: "m2", children: [] },
         { address: "m3", children: [] },
