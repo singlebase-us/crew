@@ -18,7 +18,7 @@ import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/
 import { FailureInline } from "../widgets/Failure";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
-import { statusIconOf } from "./instStatus";
+import { descendantStatuses, statusIconOf, statusIconWithReports, type StatusIcon } from "./instStatus";
 import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
@@ -422,8 +422,7 @@ export function InstancesPane({
       .join(" · ");
   // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
   // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
-  const statusIcon = (raw: string | null | undefined) => {
-    const icon = statusIconOf(raw);
+  const statusIcon = (icon: StatusIcon) => {
     const label = t(icon.label);
     return (
       <span
@@ -441,6 +440,14 @@ export function InstancesPane({
   // 工作区里已经有的终端只留行的 `data-open="1"` 与 `title` 里的「已打开」（用户 2026-12-02 去掉了
   // 行尾那个强调色小圆点：打开一个标签页不该在员工栏亮一个点）。
 
+  /** 有下级的行把下级算进来：下级在工作时上级不显示打勾（用户 2026-12-07）。 */
+  const rawStatusOf = (address: string) => {
+    const terminal = byAddress.get(address);
+    return terminal?.status ?? terminal?.state;
+  };
+  const iconWithReports = (own: string | null | undefined, children: readonly InstanceNode[]) =>
+    children.length === 0 ? statusIconOf(own) : statusIconWithReports(own, descendantStatuses(children, rawStatusOf));
+
   /** 实例行（树的叶子和节点、以及没有树时的平铺列表共用）。 */
   const instanceRow = (
     terminal: HcTerminal,
@@ -452,6 +459,8 @@ export function InstancesPane({
       /** 这次结束会一起结束的地址（子树）；平铺列表里的叶子就是它自己。 */
       ended: readonly string[];
       extra: ReactNode;
+      /** 下级（树节点的 children）；平铺列表里为空。 */
+      children: readonly InstanceNode[];
     },
   ) => {
     const owner = staffOfInstance(terminal, staffNames);
@@ -502,7 +511,7 @@ export function InstancesPane({
       >
         {options.extra}
         {nameCell(terminal)}
-        {statusIcon(terminal.status ?? terminal.state)}
+        {statusIcon(iconWithReports(terminal.status ?? terminal.state, options.children))}
       </div>
     );
   };
@@ -522,6 +531,7 @@ export function InstancesPane({
           group,
           present,
           ended,
+          children: node.children,
           extra: (
             <>
               {lead}
@@ -638,7 +648,7 @@ export function InstancesPane({
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
-          {parent === null ? <span className="inst-st" /> : statusIcon(parent.status ?? parent.state)}
+          {parent === null ? <span className="inst-st" /> : statusIcon(iconWithReports(parent.status ?? parent.state, group.children))}
         </div>
         {open ? kids.map((node) => renderNode(node, 1, gk, kids.map(nodeKey))) : null}
       </div>
@@ -761,6 +771,7 @@ export function InstancesPane({
                 present: flatKeys,
                 ended: endingWithParents(terminal.address ?? "", parents),
                 extra: <span className="twisty" />,
+                children: [],
               }),
             )
           : null}
