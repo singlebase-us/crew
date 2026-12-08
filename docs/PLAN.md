@@ -1672,9 +1672,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 `onData` 的每条消息是一段原始终端字节（`ArrayBuffer`）。外壳读空就发：阻塞取到第一段后，把已经到达的都取完，最多攒 64 KiB 发一条，不用定时器。
 
-§4.36 的窗口事件 `app-config-changed` 由 AT2 加上（下段的窗口事件表届时同步）；AT1 已有上表的 `get_app_config`、`set_app_config`。
-
-窗口事件：`backend-restarted`（无载荷）在 serve 重启并通过 hello 校验后发给 `crew` 窗口；页面重新拉数据、重开终端。重启后 `api` 不相等时不发，`crew` 窗口换成失败屏。`backend-state`（无载荷）在连接状态可能变化时发给 `crew` 窗口，页面收到后调 `get_backend`。`serve-event`（§4.35，EV3 起）：载荷是 serve `EVENT` 帧 payload 的原文（字符串，例如 `{"topic":"staff"}`），外壳不解析、原样发给 `crew` 窗口；页面按 `topic` 静默重取。
+窗口事件：`backend-restarted`（无载荷）在 serve 重启并通过 hello 校验后发给 `crew` 窗口；页面重新拉数据、重开终端。重启后 `api` 不相等时不发，`crew` 窗口换成失败屏。`backend-state`（无载荷）在连接状态可能变化时发给 `crew` 窗口，页面收到后调 `get_backend`。`app-config-changed`（无载荷，§4.36 AT2）在外壳的监听线程发现 `app.toml` 的字节与外壳上次读到或写入的不同时发给 `crew` 窗口，页面收到后调 `get_app_config`；外壳自己的写入不发（`desktop/src/appwatch.rs`，验证见 §4.36.9）。`serve-event`（§4.35，EV3 起）：载荷是 serve `EVENT` 帧 payload 的原文（字符串，例如 `{"topic":"staff"}`），外壳不解析、原样发给 `crew` 窗口；页面按 `topic` 静默重取。
 
 页面入口：`crew` 窗口加载 app 内的 `app.html`（与选择页 `index.html` 同在 `frontendDist`）。
 
@@ -2004,7 +2002,7 @@ EV1–EV3 一条分支（serve 与外壳同一提交升号，分开合会让主�
 
 ### 4.36 AT：crew app 的设置存进本机 `app.toml`（外壳读写与监听，页面解释字段）
 
-依据：用户 2026-12-08（「app 存一个叫 app.toml 的东西，而这个 app.toml 在运行 app 的那个机器上，而不是放在运行 crew 的目录上」，同意 Commander 方案「ok 可以改了」）；ADR 0006；DESIGN 第 35 条草稿在 ADR 末尾，等 Commander 写入。**状态：设计已定（2026-12-08）：4.36.11 的五项由用户与 Commander 定下，§2 的两个外壳依赖已批准；AT1（外壳读写、迁移、两条命令）已实现（分支 `feat/app-toml-shell`），AT2–AT4 未实现。** 本节写的验收测试名，AT1 之外的仍是**尚未实现**的短名（Rust 只写函数名，前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `模块::tests::名字`、`<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.26、§4.35 的做法）；完整写法见 ADR 0006「验证方式」。
+依据：用户 2026-12-08（「app 存一个叫 app.toml 的东西，而这个 app.toml 在运行 app 的那个机器上，而不是放在运行 crew 的目录上」，同意 Commander 方案「ok 可以改了」）；ADR 0006；DESIGN 第 35 条草稿在 ADR 末尾，等 Commander 写入。**状态：设计已定（2026-12-08）：4.36.11 的五项由用户与 Commander 定下，§2 的两个外壳依赖已批准；AT1（外壳读写、迁移、两条命令）已实现（分支 `feat/app-toml-shell`），AT2（外壳监听）已实现（分支 `feat/app-toml-watch`），AT3、AT4 未实现。** 本节写的验收测试名，AT1、AT2 之外的仍是**尚未实现**的短名（Rust 只写函数名，前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `模块::tests::名字`、`<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.26、§4.35 的做法）；完整写法见 ADR 0006「验证方式」。
 
 #### 4.36.1 问题与约束
 
@@ -2107,6 +2105,7 @@ workdir = "~/work"
 flowchart LR
   file[(app.toml)] --> appfile
   appwatch -->|字节变了| main
+  appwatch -->|refresh| appfile
   main -->|读写都经| appfile
   main --> migrate
   migrate --> appfile
@@ -2119,7 +2118,7 @@ flowchart LR
 | 模块 | 职责 | 依赖 |
 |---|---|---|
 | `desktop/src/appfile.rs`（新，纯函数） | `parse(text)`（错误带行列）、`to_json`、`Op` 与校验、`apply(text, ops, Writer::Page\|Shell)`、`location_from(doc)` / `location_ops(Config)`、`ui_hints(doc)`、新文件的首行注释 | `toml_edit`、`serde_json`、`launch`（`Location`、`Spot`、`Problem`）|
-| `desktop/src/appwatch.rs`（新） | `notify` 挂目录、名字过滤、去抖状态机（纯函数 `deadline(first, last, now)`）、指纹比较；回调交给 `main` | `notify` |
+| `desktop/src/appwatch.rs`（新） | `notify` 挂目录、名字过滤（`counts`）、去抖状态机（纯函数 `deadline(first, last, now)`）、指纹比较（在 `AppFile` 锁内调 `AppFile::refresh`，字节与记下的相同就不回调）；回调交给 `main`（`Shell::reload_location` 后发 `app-config-changed`） | `notify`、`appfile::AppFile`（只用 `path` 与 `refresh`，不碰 TOML） |
 | `desktop/src/migrate.rs`（新） | `config.json` → `app.toml` + `cache.json` → `config.json.bak`（纯函数 `from_legacy(text)` 加一个做文件操作的 `run(dir)`） | `appfile`、`launch` |
 | `desktop/src/launch.rs` | `Config` 去掉 `ui_lang` / `ui_theme`；新增 `Cache`（`found`、`path`、`ui_*_seen`）；`Spot` 在内存里形状不变 | — |
 | `desktop/src/main.rs` | `Shell` 多一把 `Mutex<AppFile>`（文件路径、上次的字节、`revision`、当前视图）与 `Mutex<Cache>`；两条命令；`setup` 里迁移、读文件、起监听；`get_state` 的 `ui_lang` / `ui_theme` / `config_path` 改来源 | 上面各模块 |
@@ -2130,7 +2129,7 @@ flowchart LR
 
 - 依赖方向：外壳里 `appfile` 不碰 Tauri（可在 Linux 上单测）；`appwatch` 不懂 TOML。页面里 `prefs/` 不 import `term/`、`shell/`、`widgets/`；`term/` 要读设置，所以 §4.26 依赖方向表与 `web/src/arch.test.ts` 的 `TERM_ALLOWED` 加 `prefs/`（规则表新增一项，不是例外表）。
 - 抽象挡住的变化：`prefs/appToml.ts` 的字段表挡住「设置存在哪、键叫什么」的变化（使用者只认今天的 `TermSettings` / `UiPrefs` 形状）；`appfile::apply` 挡住「页面加字段」对外壳的影响。没有为两种存储再包一层接口：localStorage 那边的用户设置在 AT3 之后不再写。
-- 锁：`AppFile` 与 `Shell.inner` **从不同时持有**：监听线程先在 `AppFile` 锁内读文件、算出新的 `[location]`，放锁后再拿 `inner` 合并；「启动」保存位置时先在 `inner` 里 `remember`、放锁，再拿 `AppFile` 写文件。`Cache` 的锁同样不与这两把同时持有。
+- 锁：`AppFile` 与 `Shell.inner` **从不同时持有**：监听线程先在 `AppFile` 锁内读文件、算出新的 `[location]`，放锁后再拿 `inner` 合并；「启动」保存位置时先在 `inner` 里 `remember`、放锁，再拿 `AppFile` 写文件。`Cache` 的锁同样不与这两把同时持有。读文件与合并之间若有「启动」或 W2 的 PATH 探测 `remember`，合并时把这几次重放到读到的 `[location]` 上（`Inner` 留最近 16 次；超过就丢掉这次合并、保留内存，评审 P2-6）。
 
 #### 4.36.5 IPC 与事件（§4.31.1 表在 AT1 加这几行）
 
@@ -2150,10 +2149,10 @@ flowchart LR
 
 #### 4.36.6 监听、去抖、指纹与并发
 
-- **范围**：`notify` 8.2 的 `RecommendedWatcher` 挂在 app 配置目录上，**不递归**。只看名字是 `app.toml` 的事件；`Rescan` 与没有路径的事件也算（可能漏了）；`Access` 一律不算（外壳自己读文件就会产生，ADR 0005 实测）。临时文件 `.app.toml.tmp-<pid>`、`cache.json`、`config.json*` 都不算。监听目录而不是文件：原子替换（外壳自己和多数编辑器的「写新文件再改名」）会让挂在旧 inode 上的监听失效。
-- **去抖**：同 §4.35.4 的数（估算，不是实测）：第一条算数的事件之后等到安静 150 ms，持续有事件时最迟 1 s 也看一次；编辑器保存时「删旧 → 建新」的瞬间缺失被合在一次里。
-- **指纹**：文件的全部字节（不存在记为「无」；超过 256 KiB 只记长度与修改时间，同时视图里报错）。与 `AppFile` 里记的「上次读到或写入的字节」相同就什么都不做（挡住自激与只改了时间戳的保存）；不同就更新字节、`revision` 加一、重算视图；语法正确时更新外壳自己用的 `[location]` 与首帧提示，语法错时保留上一份好的；然后发 `app-config-changed`。
-- **线程**：一条 std 线程收 `notify` 回调经 `mpsc` 送来的事件并跑去抖，随进程退出；不碰主线程（发窗口事件可以在任意线程）。监听起不来（目录不存在且建不了、inotify 上限、网络盘）时 stderr 一行 `crew-desktop: cannot watch <目录> for changes to app.toml: <原因>` + `hint: edits made outside the app apply at the next start`，不退回轮询。
+- **范围**：`notify` 8.2 的 `RecommendedWatcher` 挂在 app 配置目录上，**不递归**。只看名字是 `app.toml` 的事件；`Rescan` 与没有路径的事件也算（可能漏了）；`Access` 一律不算（外壳自己读文件就会产生，ADR 0005 实测）。临时文件 `.app.toml.tmp-<pid>`、`cache.json`、`config.json*` 都不算。监听目录而不是文件：原子替换（外壳自己和多数编辑器的「写新文件再改名」）会让挂在旧 inode 上的监听失效。`app.toml` 是符号链接（dotfiles）时，链接指向的文件所在目录也挂上，指向的文件名同样算数；每轮去抖之后重算链接指向，指向别处了就换目录（评审 P2-4，Commander 2026-12-08 选 (a)）。被监听的目录本身被删或移走：它的监听随旧目录没了，这一轮结束时目录已重建就重新挂上，还不在就 stderr 一行（`the folder does not exist`），不轮询它回来（评审 P2-2）。文件按名字匹配、不按完整路径：macOS 的 FSEvents 报 canonical 路径（notify 8.2.2 `src/fsevent.rs`），目录路径里有符号链接（`/var` → `/private/var`）时和挂监听用的路径不同；目录本身的事件同样认它的 canonical 形式，重挂时仍用原路径（评审 P2-7）。
+- **去抖**：同 §4.35.4 的数（估算，不是实测）：第一条算数的事件之后等到安静 150 ms，持续有事件时最迟 1 s 也看一次；编辑器保存时「删旧 → 建新」的瞬间缺失被合在一次里。监听一挂上就先算一轮（150 ms 后读一次），补上启动读文件到挂上监听之间的手改（评审 nit-2）。状态是 `appwatch::Round`，线程与时间线测试用的是同一个类型（评审 P2-5）。
+- **指纹**：文件的全部字节（不存在记为「无」；超过 256 KiB 只记长度与修改时间，同时视图里报错）。与 `AppFile` 里记的「上次读到或写入的字节」相同就什么都不做（挡住自激与只改了时间戳的保存）；不同就更新字节、`revision` 加一、重算视图；语法正确时更新外壳自己用的 `[location]` 与首帧提示，语法错时保留上一份好的；然后发 `app-config-changed`。比较不只看监听线程这次读：页面或「启动」在去抖窗口内写入时会先重读、把手改记进来，所以 `AppFile` 另记「读到外部变化的次数」（`outside_changes`，外壳自己的写入不加），监听线程看到它变了就回调（评审 P2-1；多发一次无害，页面按 `revision` 丢重复的）。
+- **线程**：一条 std 线程收 `notify` 回调经 `mpsc` 送来的事件并跑去抖，随进程退出；不碰主线程（发窗口事件可以在任意线程）。监听起不来（目录不存在且建不了、inotify 上限、网络盘）时 stderr 一行 `crew-desktop: cannot watch <目录> for changes to app.toml: <原因>` + `hint: edits made outside the app apply at the next start`，不退回轮询。挂上了但事件不会来的，挂上时用同一格式提前说明：Linux 上读 `/proc/self/mountinfo`，目录在 `9p`、`drvfs`、`cifs`、`smb3`、`nfs`、`nfs4` 上（同 §4.35.5 的名单，读法拷自 `src/infra/watch.rs::fs_type_in`）；Windows 上目录是 UNC 路径（`\\server\share\…`、`\\?\UNC\…`）（评审 P2-3，Commander 2026-12-08 选 (a)）。
 - **并发写**：`AppFile` 一把进程内锁串起「重读 → 改 → 原子写（同目录临时文件 → `sync_all` → `rename` → unix 上 fsync 目录）→ 记字节」，页面写入、外壳写 `[location]`、监听线程都走它。页面只发叶子键的操作、不整份写回，所以手改了别的键不会被盖掉；同一个键在两边几乎同时改时，后落盘的赢，随后监听把真实内容推给页面——**以文件为准**。不加跨进程文件锁（编辑器不认）。两个 app 进程同时写不会发生：`tauri-plugin-single-instance`；开发版与安装版用不同目录（`CREW_DEV_APP_DIR`）。
 - **页面的写入队列**（`prefs/store.ts`）：改动先在界面上生效，再排队写；同一时刻最多一个 `set_app_config` 在途，在途期间的改动按键合并成下一批；队列空了才用返回的视图覆盖界面值（避免连按缩放时界面被较早的回复拉回去）；写失败就弹 toast 并重新 `get_app_config`，界面回到文件里的值。
 
@@ -2193,13 +2192,15 @@ flowchart LR
 | 写失败（权限、磁盘满、Windows 上文件被别的程序独占打开导致 `rename` 失败） | 删临时文件，原文件不变，`revision` 不变，reject `Problem`（hint：关掉占用它的程序或检查目录权限后再改一次） | toast，界面回到文件里的值 |
 | 写入与手改撞上 | 后落盘的赢（4.36.6） | 收到事件后显示文件里的值 |
 | 文件被删 | 视为不存在，`revision` 加一、发事件；内存里的 `[location]` 清空（`retry_start` 会说没有保存的位置） | 全部回默认 |
-| 监听起不来 / 收不到事件（网络盘、重定向的 `%APPDATA%`） | stderr 一行，不轮询 | 手改下次启动生效；页面自己的写入照常 |
+| 监听起不来 / 收不到事件（网络盘、重定向的 `%APPDATA%`） | stderr 一行，不轮询；挂上时能认出的（Linux 的 9p / drvfs / cifs / smb3 / nfs，Windows 的 UNC 路径）也提前一行（4.36.6） | 手改下次启动生效；页面自己的写入照常 |
+| 运行中配置目录被删 | 这一轮结束时已重建就重新挂上；还不在就 stderr 一行，不轮询 | 视为文件被删；目录回来之后的手改下次启动生效 |
+| `app.toml` 是符号链接 | 读写都经链接到它指向的文件（AT1）；指向的文件所在目录也监听（4.36.6） | 改链接指向的文件同样即时生效 |
 | 事件重复、合并、晚到 | — | 每次都整份重取，`revision` 只进不退，旧回复丢掉 |
 | `cache.json` 坏或不存在 | 当作空：下次 WSL 启动重新探测，首帧背景按 `ui.theme` 或系统 | 不涉及 |
 
 #### 4.36.9 验收
 
-Rust 单测（`desktop/` 的检查命令；AT1 的已写成完整名字，由 `arch_tests::plan_test_names_exist_in_code` 核对；`appwatch` 的是 AT2 的短名）：
+Rust 单测（`desktop/` 的检查命令；AT1、AT2 的已写成完整名字，由 `arch_tests::plan_test_names_exist_in_code` 核对）：
 
 | 文件 | 测试 | 断言 |
 |---|---|---|
@@ -2227,15 +2228,24 @@ Rust 单测（`desktop/` 的检查命令；AT1 的已写成完整名字，由 `a
 | | `migrate::tests::the_page_language_copy_is_not_migrated_as_a_choice` | `ui_lang` / `ui_theme` 只进 `cache.json`，`app.toml` 里没有 `[ui]`；65 个字符的发行版名照常迁移、其余位置都在（评审 P2-2） |
 | | `migrate::tests::a_failed_write_after_reading_keeps_the_location_for_this_start` | `cache.json` 写不进去：返回 `Partly`（不是错误），`app.toml` 在、`config.json` 原样、hint 写实情；再跑一次什么都不做（AT1 评审 P2-1） |
 | | `migrate::tests::an_unwritable_folder_moves_nothing_and_still_knows_the_location` | unix：目录只读、`app.toml` 写不了：返回 `Partly` 带旧文件的运行位置，目录里只有 `config.json` |
-| `desktop/src/appwatch.rs` | `only_app_toml_wakes_the_watcher` | 临时文件、`cache.json`、`config.json.bak` 的事件不算，`app.toml` 与 `Rescan` 算 |
-| | `access_events_do_not_wake_the_watcher` | `Access(*)` 不算 |
-| | `a_burst_fires_once_after_the_quiet_window` | 纯函数时间线 |
-| | `a_steady_stream_fires_within_the_max_delay` | 纯函数时间线 |
-| | `own_write_sends_no_event` | 外壳写入后监听到的字节与记下的相同 → 无回调 |
-| | `a_hand_edit_reaches_the_callback_once` | 真 inotify、临时目录：模拟编辑器「写新文件再改名」一次，5 s 内回调一次，之后 2 s 内没有第二次 |
-| | `a_deleted_file_reads_as_empty` | 删除 → 回调一次，视图 `exists: false`、`doc: {}` |
+| `desktop/src/appwatch.rs` | `appwatch::tests::only_app_toml_wakes_the_watcher` | 临时文件、`cache.json`、`config.json.bak` 的事件不算，`app.toml` 与 `Rescan` 算 |
+| | `appwatch::tests::access_events_do_not_wake_the_watcher` | `Access(*)` 不算 |
+| | `appwatch::tests::a_burst_fires_once_after_the_quiet_window` | 纯函数时间线 |
+| | `appwatch::tests::a_steady_stream_fires_within_the_max_delay` | 纯函数时间线 |
+| | `appwatch::tests::own_write_sends_no_event` | 外壳写入后监听到的字节与记下的相同 → 无回调 |
+| | `appwatch::tests::a_hand_edit_reaches_the_callback_once` | 真 inotify、临时目录：模拟编辑器「写新文件再改名」一次，5 s 内回调一次，之后 2 s 内没有第二次 |
+| | `appwatch::tests::a_deleted_file_reads_as_empty` | 删除 → 回调一次，视图 `exists: false`、`doc: {}` |
+| | `appwatch::tests::a_folder_that_is_gone_cannot_be_watched` | 目录不存在 → `spawn` 返回错误；stderr 文案逐字 |
+| | `appwatch::tests::a_write_right_after_a_hand_edit_still_reaches_the_callback` | 手改后马上页面写入：回调一次（评审 P2-1） |
+| | `appwatch::tests::a_removed_folder_is_watched_again_or_reported` | 目录删掉马上重建：回调，之后的手改也回调；删掉不再建：回调一次并警告一行（评审 P2-2） |
+| | `appwatch::tests::an_edit_of_the_symlink_target_reaches_the_callback` | unix：`app.toml` 链到另一个目录的文件，改那个文件回调一次，经链接的自写不回调（评审 P2-4） |
+| | `appwatch::tests::blind_filesystems_and_network_shares_are_named` | 纯函数：mountinfo 最长前缀取类型；9p、nfs4、UNC 路径给出原因，ext4、`C:\`、`\\?\C:\`、`\\.\` 不给（评审 P2-3） |
+| | `appwatch::tests::events_in_canonical_form_still_count` | unix：经符号链接进入的配置目录，事件路径是 canonical 形式时 `app.toml` 的事件与目录本身被删仍算数、`cache.json` 不算，重挂用原路径（评审 P2-7） |
+| | `appwatch::tests::an_edit_before_the_watch_started_is_not_missed` | 读文件之后、挂监听之前的手改，由监听的第一轮补上（评审 nit-2） |
 | `desktop/src/main.rs` | `tests::capabilities_grant_the_windows_the_least_they_need`（已有，期望表加两条命令） | `crew.json` 逐项比对 |
 | | `tests::the_app_file_lives_in_the_config_dir_unless_dev_overrides_it` | 纯函数：非开发版忽略 `CREW_DEV_APP_DIR` |
+| | `tests::a_hand_edit_of_the_location_reaches_the_shell_and_replays_what_was_remembered_meanwhile` | 手改后内存里的 `[location]` 等于文件的（`found` / `path` 从 `cache.json` 补上）；写坏时保留上一份好的；读文件与写内存之间的启动与 PATH 探测重放在手改之上、手改的键不丢；超过 16 次则丢掉这次合并；删掉文件后没有保存的位置（4.36.4，评审 P2-6） |
+| | `tests::a_hand_edit_of_the_location_followed_by_a_page_write_reaches_the_shell` | 真 inotify：手改 `[location]` 后马上页面写入，回调照样来、内存里的 `last` 是手改的值（评审 P2-1） |
 | | `tests::a_partly_moved_config_json_does_not_open_the_chooser` | `load_settings`：迁移读到了旧文件、只是 `cache.json` 写不进去时 `error` 为 `None`，运行位置、`found`、`ui_theme_seen` 都在内存里 |
 
 前端（`make web-test`；实现时写成 `文件::原句`）：

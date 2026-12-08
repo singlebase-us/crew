@@ -641,6 +641,10 @@ pub struct AppFile {
     revision: u64,
     view: View,
     good: Json,
+    /// How many times a read found bytes the shell had not seen (a hand
+    /// edit), whoever read: the watcher, or a write re-reading first. The
+    /// shell's own writes do not count.
+    outside: u64,
 }
 
 impl AppFile {
@@ -658,6 +662,7 @@ impl AppFile {
             seen: Snapshot::Missing,
             revision: 0,
             good: Json::Object(Map::new()),
+            outside: 0,
         };
         let now = snapshot(&file.path);
         file.take(now);
@@ -707,8 +712,18 @@ impl AppFile {
         if now == self.seen {
             return false;
         }
+        self.outside += 1;
         self.take(now);
         true
+    }
+
+    /// The count of changes made outside the shell seen so far ([`refresh`]).
+    /// A write right after a hand edit takes the edit in, so the watcher
+    /// compares this count rather than trusting its own `refresh` alone.
+    ///
+    /// [`refresh`]: AppFile::refresh
+    pub fn outside_changes(&self) -> u64 {
+        self.outside
     }
 
     /// Applies `ops` to what is on disk now, not to a copy read earlier, and
@@ -784,7 +799,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// `path` itself, or the file a symlink at `path` points to (also when
 /// that file does not exist yet).
-fn real_target(path: &Path) -> std::io::Result<PathBuf> {
+pub fn real_target(path: &Path) -> std::io::Result<PathBuf> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => match std::fs::canonicalize(path) {
             Ok(real) => Ok(real),
