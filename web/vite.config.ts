@@ -68,8 +68,14 @@ function licenses(): Plugin {
         const note = from === undefined ? "" : `（包里没有 LICENSE 文件；源码声明许可证在 monorepo 根目录，原文取自同仓库的 ${from} 包）\n\n`;
         return { name, version: meta.version, license: meta.license ?? "?", text: note + text };
       });
-      const parts = ["crew app 的网页（desktop/ui/dist/app.js）打包了下列 npm 包，各自的许可证原文如下。\n"];
+      // 随源码拷进来的品牌图标（web/NOTICE-agent-icons.txt）不在 npm 模块图里，单独接在文末：
+      // 它和 npm 包一起进 app 的分发物，MIT 要求在分发时带上声明。
+      const notice = readFileSync(join(import.meta.dirname, "NOTICE-agent-icons.txt"), "utf8").trimEnd();
+      const parts = [
+        "crew app 的网页（desktop/ui/dist/app.js）打包了下列 npm 包，各自的许可证原文如下；随源码带入的品牌图标见文末。\n",
+      ];
       for (const e of entries) parts.push(`==== ${e.name}@${e.version}（${e.license}）====\n\n${e.text}\n`);
+      parts.push(`==== 随源码带入的品牌图标（不在 npm 模块图里）====\n\n${notice}\n`);
       writeFileSync(join(import.meta.dirname, "LICENSES.txt"), parts.join("\n"));
     },
   };

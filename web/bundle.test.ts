@@ -70,10 +70,17 @@ test("the app CSP allows no inline code and connects only to IPC", () => {
   assert.match(csp, /(^|; )script-src 'self'(;|$)/u);
 });
 
-test("LICENSES.txt covers the bundled packages and the flow libraries", () => {
+test("LICENSES.txt covers the bundled packages, the flow libraries and the hand-written icons", () => {
   for (const pkg of ["react@", "react-dom@", "@codemirror/view@", "@lezer/markdown@", "@xyflow/react@", "@xyflow/system@", "@dagrejs/dagre@", "@xterm/xterm@"]) {
     assert.ok(LICENSES.includes(`==== ${pkg}`), `web/LICENSES.txt is missing ${pkg} (run make web after changing dependencies)`);
   }
+  // 品牌图标不是 npm 包，模块图看不到；vite.config.ts 从 web/NOTICE-agent-icons.txt 接在文末。
+  assert.ok(LICENSES.includes("==== 随源码带入的品牌图标（不在 npm 模块图里）===="), "web/LICENSES.txt is missing the hand-written agent icons (run make web)");
+  // 整段 NOTICE 原样在里面：删短 NOTICE（比如丢了 MIT 正文）或改了 NOTICE 不重建都会红。
+  const notice = read("web/NOTICE-agent-icons.txt").trimEnd();
+  assert.ok(LICENSES.includes(notice), "web/LICENSES.txt does not carry web/NOTICE-agent-icons.txt verbatim (run make web)");
+  assert.ok(LICENSES.includes("Copyright (c) 2023 LobeHub"), "the LobeHub MIT notice is missing from web/LICENSES.txt");
+  assert.ok(LICENSES.includes("Copyright (c) 2026 Earendil Inc."), "the pi MIT notice is missing from web/LICENSES.txt");
 });
 
 test("the app bundle carries no development-only code", () => {

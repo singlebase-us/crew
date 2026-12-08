@@ -427,6 +427,15 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
 .inst-st:hover::after { content: attr(data-status); opacity: 1; }
 .twisty { flex: 0 0 14px; width: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); font-size: 11px; }
 button.twisty:hover { color: var(--fg); }
+/* coding agent 图标（用户 2026-12-08）：品牌形状不是 lucide 字形，见 web/src/widgets/agentIcon.tsx。
+   没 agent / agent 认不出的行也占这一格，名字列不会左右跳。深浅主题都要看得清：pi 原图纯白，改成
+   currentColor；codex 原图的白底方块在浅色主题里会消失，方块改画成主题的 panel2 + 描边，蓝紫图形
+   保留；claude 保留橙色品牌色。 */
+.agent-slot { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
+.agent-icon { display: inline-flex; width: 14px; height: 14px; }
+.agent-icon svg { display: block; }
+.agent-icon.pi { color: var(--fg); }
+.agent-icon-codex-frame { fill: var(--panel2); stroke: var(--line2); stroke-width: .75; }
 .row.grp.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 .row .kids { font-family: var(--mono); font-size: 11.5px; }
 

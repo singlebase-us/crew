@@ -1,0 +1,63 @@
+左栏「在岗」行前的 coding agent 图标：pi / claude / codex（web/src/widgets/agentIcon.tsx）。
+
+这些图标不是 npm 包，`make web` 按模块图生成的 LICENSES.txt 看不到它们，所以原文放在这里，
+由 web/vite.config.ts 的 licenses() 在生成 LICENSES.txt 时原样接在 npm 包清单后面，随 app 一起发布。
+不要手改 LICENSES.txt；改这里，再跑构建。
+
+形状拷自 herdr-app 的 defaults/icons/（claude.svg、codex.svg、pi.svg），上游许可见下：
+- claude.svg、codex.svg：LobeHub icons（https://github.com/lobehub/lobe-icons）的 ClaudeCode / Codex
+  （Color 版），MIT。codex 原图是白底方块，这里把方块改成用界面主题色（--panel2 填充、--line2 描边）
+  绘制，深浅主题下都看得见；MIT 允许修改，改动在此注明。
+- pi.svg：pi 自己的标志，MIT。herdr-app 的 defaults/icons/LICENSES.md 只写 "Agent icons: from
+  LobeHub icons (MIT) and the agents' own marks."，没有单列 pi.svg 的来源；pi 的 MIT 原文取自
+  https://github.com/earendil-works/pi/blob/main/LICENSE（2026-12-08 核对）。
+
+商标权不随这些许可证授予：pi、Claude、Codex 的名称与标志归各自权利人，这里只用来标出终端里跑的是哪个 agent。
+
+==== LobeHub icons（claude、codex）====
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==== pi（pi 自己的标志）====
+
+MIT License
+
+Copyright (c) 2026 Earendil Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
