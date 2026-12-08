@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——coding agent 团队编排器，主界面是 CLI，另有 crew app（Agentic IDE，desktop/ 的 Tauri 外壳 + web/ 页面，经 crew serve --stdio 与后台说话）。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.20.0
+version: 1.21.0
 ---
 
 # 验证 crew-rs
@@ -148,7 +148,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 文档编辑区 | 档案的 `DocPane`，选择器带 `.cm-host[data-kind="profile"]` 前缀；保存 `--selector '#save-btn'`（只挂可见面板）。编辑区没有自己的框和滚动条，正文撑满整页、只在 `main` 上滚动，点正文下方空白等于点文末——加 `--pos x,y` 点元素内任意位置 |
 | toast | `crew-verify web toast`（读 `#toast-msg` 的文本、class、role、aria-live、hidden） |
 | 员工页按钮 | `--name '删除…' --exact`；删除弹层内的 `删除` 要加 `--in 'dialog[open]'`（页面上另有同名按钮）。profile.toml 在「高级」标签里改，保存用 `--selector '#advanced-save'`，字段用 `--in '#main'` |
-| lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，文本 `▲ lint N`，点开是全部问题的弹层；`/api/lint` 失败时是 `lint ?` |
+| lint 徽章 | `--selector '#lint-badge'`：**只在有 lint 问题时出现**，形态是警告图标 + `N`（干净时只有勾图标、没有文字；`/api/lint` 失败时是警告图标 + `?`），图标在 `svg` 里、文本拿不到符号，判态用 `data-state`（`problems` / `ok` / `error`）或 `aria-label`；点开是全部问题的弹层 |
 | lint 警告条 | `--selector 'main .lint-warn'`（员工详情页顶部，仅该员工有问题时出现） |
 | 协作图入口 / 页面 | `--selector '#flow-link'`（顶栏）→ 页面根 `#flow`（`location.hash` 是 `#flow`） |
 | 协作图节点 | `#flow .node[data-address="t14m"]`（React Flow 自绘节点，是 `div`，点它本身即可，不必再指定文字）；员工节点另带 `data-staff`，都带归一后的 `data-status`；点或聚焦后回车跳 `#term/<地址>`（组头 `data-kind="root"` 也是） |
@@ -157,7 +157,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 | 布局切换 | `#flow-layout button[data-layout="tree"]` / `[data-layout="stages"]`，当前的带 `aria-pressed="true"` |
 | 停靠栏 | `.flow-dock .dock-toggle`（`aria-expanded`）、`#flow-dock-others`（标题与计数）、`#flow-others`（收起时带 `hidden`）；展开状态存在 `localStorage["crew.flow.dock.open"]` |
 | 全屏 | `#flow-fullscreen`（`aria-pressed`）；全屏时 `#flow` 类 `full`（页面内 fixed 铺满视口，不用 Fullscreen API） |
-| 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；行的内容是「名称 + 任务 → 状态图标」（`.inst-st`，状态文字只在 `title` / `aria-label` 里，行尾不再有 ⓘ 和状态文字；档案从左栏「员工」一节 `#staff .row[data-name]` 进）；终端页没有顶栏，状态在 `.term-stage[data-state]`（`connecting` / `live` / `idle`），断开满 1 秒 / 连不上 / 出错时才有 `.term-notice`（`.lost` / `.offline` / `.failed`；终端退出时格子直接移除、没有提示层，见 `references/features/workspace.md` 的 `ws-exit`）；画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；终端设置在全局顶栏 `#settings` 的设置页，`#settings/terminal` 直接跳到（`#settings-terminal` 一节，配色 `#term-theme-auto` 勾选框与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布；画面里的 OSC 8 链接 Ctrl+单击直接开（`web click --mod Control`），不弹确认框。细节见 `references/features/terminal.md` |
+| 终端页 | 入口：左栏实例行 `#instances .row[data-address="<地址>"] .inst-open`（整行可点，`aria-label`「打开 <名字> 的终端」；组头的上级终端也是）→ `#term/<地址>`；行的内容是「名称 + 任务 → 状态图标」（`.inst-st`，状态文字只在 `title` / `aria-label` 里，行尾不再有 ⓘ 和状态文字；档案从左栏「员工」一节 `#staff .row[data-name]` 进）；终端页没有顶栏，状态在 `.term-stage[data-state]`（`connecting` / `live` / `idle`），断开满 1 秒 / 连不上 / 出错时才有 `.term-notice`（`.lost` / `.offline` / `.failed`；终端退出时格子直接移除、没有提示层，见 `references/features/workspace.md` 的 `ws-exit`）；画布容器 `.term-host`（`data-renderer` = `webgl`/`dom`、`data-cols`、`data-rows`）、`.term-stage[data-theme-id]`；终端设置在全局顶栏 `#settings` 的设置页，`#settings/terminal` 直接跳到（`#settings-terminal` 一节，配色 `#term-theme-auto` 开关（Radix Switch，状态看 `aria-checked` / `data-state="checked|unchecked"`，没有 `input.checked`）与 `#term-theme-dark` / `#term-theme-light` / `#term-theme` 下拉框，`#term-settings-reset` 恢复默认）。打开就能键入，没有接管按钮；在左栏切换实例复用同一个画布；画面里的 OSC 8 链接 Ctrl+单击直接开（`web click --mod Control`），不弹确认框。细节见 `references/features/terminal.md` |
 | 右键菜单 | `#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」），项是 `#ctx-menu [data-id="edit"|"delete"|"profile"|"stop"]`（实例行 / 组头 / 协作图节点的「退出」，**任何一行都不弹确认、成功也不弹 toast**，用户 2026-11-30 12:34 / 追加 B）；用 `crew-verify web rightclick --selector …` 或聚焦后 Shift+F10 打开，Esc / ↑↓ / Enter / 点外面关 |
 | 行的拖动调序 | 员工行 `#staff .row[data-name]` 与实例行 `#instances .row[data-address]` 都可拖：`crew-verify web drag --from CSS --to CSS [--pos x,y]`（`--pos` 是落点在 `--to` 内的偏移，上半 → 插到它前面）；顺序存在 localStorage：`crew-staff-order` / `crew-inst-order`（在岗树只能在同一上级内调序）；键盘 Alt+↑/↓，拖动的行带 `.dragging`、落点带 `.drop-before` / `.drop-after` |
 | 左栏收起 / 展开 | `--selector '#aside-toggle'`：左栏展开时在左栏顶部 `.aside-head`（`aria-expanded="true"`），收起后在顶栏左端（`"false"`）；同一时刻只有一个。左栏占满左侧整个高度，顶栏 `header` 只盖主区（`staff.md` 的 `staff-layout`） |

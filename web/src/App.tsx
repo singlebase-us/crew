@@ -52,6 +52,7 @@ import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
+import { TooltipProvider } from "./widgets/Tooltip";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
 import { useTheme } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
@@ -692,7 +693,7 @@ export function App() {
           instances?.shells?.find((entry) => entry.address === address)?.cwd ??
           null,
       ),
-      status: icon === null ? null : { glyph: icon.glyph, cls: icon.cls, label: t(icon.label) },
+      status: icon === null ? null : { name: icon.name, cls: icon.cls, label: t(icon.label) },
       // 网页新开的 shell：名字前加「shell」标签，关闭按钮是电源图标（关闭 = 结束这个 shell）。
       // 里面前台跑着员工时按员工实例画：× 与「终端继续运行」（`endsOnClose`，用户 2026-12-03）。
       shell: endsOnClose.has(address),
@@ -823,7 +824,7 @@ export function App() {
   }, [staff.data, search]);
 
   // 顶栏徽章：有 lint 问题时显示条数；读取失败显示 lint ?；没问题时不占位。
-  // lint 徽章三态（视觉稿 2026-12-01）：还没读到 → 不出现；读到且干净 → `ok`（✓）；
+  // lint 徽章三态（视觉稿 2026-12-01）：还没读到 → 不出现；读到且干净 → `ok`（勾图标）；
   // 有问题 → 数字；读取失败 → `error`。
   const lintBadge =
     lint.error !== null
@@ -971,7 +972,7 @@ export function App() {
   };
 
   return (
-    <>
+    <TooltipProvider>
       <div
         className={asideOpen ? "app" : "app aside-hidden"}
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
@@ -1168,6 +1169,6 @@ export function App() {
       ) : null}
       {/* 放在最后：从删除弹层里再问「放弃修改吗」时，确认框叠在删除弹层上面。 */}
       <DiscardConfirmHost />
-    </>
+    </TooltipProvider>
   );
 }

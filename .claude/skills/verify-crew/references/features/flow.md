@@ -1,6 +1,6 @@
 # 协作图
 
-顶栏「协作图」打开 `#flow`：把在岗的 crew 实例按 hc 的父子关系画成图（谁派给谁），状态用字形 + 颜色标出，每个 working 员工到它的根的那条路径高亮；图下方是一条停靠栏「其他终端」（挂在节点下、但不是 crew 实例的终端；非 crew 启动的 agent 排在最前面并带 `▲`），默认收起成一行；表头右侧「全屏」把图铺满页面（页面内 fixed 铺满视口，不走浏览器 Fullscreen API）。数据只来自 `/api/flow/graph`（3 秒轮询），不读 agent 的会话文件（PLAN §4.17 已删除）。只在协作图页、并且页面可见时轮询。
+顶栏「协作图」打开 `#flow`：把在岗的 crew 实例按 hc 的父子关系画成图（谁派给谁），状态用图标 + 颜色标出，每个 working 员工到它的根的那条路径高亮；图下方是一条停靠栏「其他终端」（挂在节点下、但不是 crew 实例的终端；非 crew 启动的 agent 排在最前面并带警告图标（`svg`）），默认收起成一行；表头右侧「全屏」把图铺满页面（页面内 fixed 铺满视口，不走浏览器 Fullscreen API）。数据只来自 `/api/flow/graph`（3 秒轮询），不读 agent 的会话文件（PLAN §4.17 已删除）。只在协作图页、并且页面可见时轮询。
 
 ## Sub-features
 
@@ -12,7 +12,7 @@
 - `flow-open-terminal` 在场的节点（员工节点和组头 `kind=root`，即上级终端）可点、可 Tab 聚焦后回车，跳 `#term/<地址>`（用户 2026-11-28：点实例直接开终端）；`aria-label` 是「打开 <名字> 的终端（<状态>）」。员工档案从左栏「员工」一节进（终端页没有顶栏；实例行尾的 ⓘ 已在 2026-11-30 去掉）。
 - `flow-node-menu` 右键（或 Tab 到节点后按菜单键 / Shift+F10）弹的是左栏同一个菜单（用户 2026-11-30 追加）：员工节点「打开档案」+「退出」，根节点（Commander）只有「退出」，已经不在的节点（`.node.gone`）不能结束、也不出「退出」；点空白处不弹。菜单本体是 `#ctx-menu`，`FlowCanvas` 只把节点和坐标交给页面的 `onMenu`，菜单数据与接口调用在 `FlowPage`（`web/src/rowActions.ts` 的 `rowMenuItems`）。退出是**乐观**的（用户 2026-11-30）：点下去的同一帧节点（含子树里的节点、连到它们的边）就从图上消失，不等 kill 的响应；之后仍列着这些地址的轮询响应也不画（`App` 的「正在结束」集合，`web/src/shell/pendingEnd.ts`），要等 `/api/flow/graph` 和 `/api/instances` 都不再列出它们才移除，所以假 hc 的静态夹具下节点会**一直保持隐藏**——这是预期行为（真实 hc 下节点变成 `gone` 或消失）。失败时从集合里移除，节点恢复并弹常驻错误 toast。成功（kill 返回）后协作图立刻重读一次 `/api/flow/graph`（`useFlow` 的 `refresh`，不等 3 秒轮询）；如果这时开着被结束（含被根节点连带结束）的终端页，直接回主区空状态，见 `terminal.md` 的 `inst-stop`。
 - `flow-nameless` 夹具 `t23e` 模拟前台 `crew run`（PLAN §4.8）：hc 里没有终端名，只有 `crew.staff: bob`。接口里它的 `name` 是 `null`、`staff` 是 `bob`、`title` 是 `lint 样例员工`，有终端名的 `t12j` 的 `staff` 仍是 `null`；图上这个节点第一行是 `lint 样例员工`，不是「（未命名）」，地址只在悬浮提示里。
-- `flow-dock` 停靠栏 `.flow-dock`：默认收起，只露一行——标题 `#flow-dock-others`「其他终端」带计数（有 `agent_not_crew` 时带 `▲ n`），右侧是 `.dock-toggle`（`aria-expanded`、「展开」/「收起」）。展开与否存在 `localStorage["crew.flow.dock.open"]`（`"1"` 展开），刷新后保留。`#flow-others` 一直在 DOM 里，收起时带 `hidden`：数 `.row` 不受影响，但读文字要用 `textContent`（`innerText` 是空的）或先展开。
+- `flow-dock` 停靠栏 `.flow-dock`：默认收起，只露一行——标题 `#flow-dock-others`「其他终端」带计数（有 `agent_not_crew` 时带警告图标 + `n`，图标是 lucide 的 `svg`），右侧是 `.dock-toggle`（`aria-expanded`、「展开」/「收起」）。展开与否存在 `localStorage["crew.flow.dock.open"]`（`"1"` 展开），刷新后保留。`#flow-others` 一直在 DOM 里，收起时带 `hidden`：数 `.row` 不受影响，但读文字要用 `textContent`（`innerText` 是空的）或先展开。
 - `flow-fullscreen` `#flow-fullscreen`（`aria-label`「全屏」/「退出全屏」，`aria-pressed`）：点开时 `#flow` 类 `body full`（fixed 铺满视口，盖住顶栏和左栏），`document.fullscreenElement` 始终为 `null`——不走 Fullscreen API，也不用 Tauri 窗口 API。图占满剩余高度并重新适配视图（不放大超过 1 倍，放得下就居中）、滚轮可缩放；Esc 或再点按钮退出，退出后回到原视图。
 - `flow-others` `#flow-others .row[data-kind]`：`agent_not_crew` 在前，再按地址；已结束的终端不出现；`hc ls --all` 失败时显示「暂时未知」。
 - `flow-error` `/api/flow/graph` 失败：第一次就失败显示「读取协作图失败」；之后失败保留上一次的图，顶部 `role=alert`「刷新协作图失败，显示的是上一次的数据」。

@@ -124,6 +124,8 @@ scripts/
 | `@xterm/addon-web-links` 0.12.0（MIT） | 新增（§4.23 第 15 项，Commander 2026-12-03 预先同意这一个官方插件） | 认出终端普通文本里的 http(s) 地址：悬停下划线、Ctrl / Cmd+单击打开，规则与 OSC 8 链接共用（`links.ts`）。与 xterm 6.0.0 同一批发布（2025-12-22），无传递依赖，产物约 3 KB，不注入 `<style>`、不用 `eval`，CSP 不变 | 自写正则 + `registerLinkProvider`：要自己处理折行（地址跨行）、结尾标点、括号配对和宽字符的列换算，官方插件已经处理了，几十行插件不值得重写；`linkify-it` 一类通用库：体积大，还得自己接 xterm 的坐标 |
 | `@dagrejs/dagre` 3.1.4（MIT；传递依赖 `@dagrejs/graphlib` 4.0.8，MIT） | 新增（§4.16 FL3） | 分层布局：「树」「阶段」两种都由它摆坐标。纯计算、不碰 DOM，`node --test` 直接测；约 +17 KB gzip。只在 `web/src/flow/model.ts` 的 `layoutFlow()` 里调用，换布局库只改这一个函数 | `elkjs`：EPL-2.0（弱 copyleft）且约 450 KB gzip，它的端口约束与绕障走线本图用不上；`d3-dag`：MIT、+30 KB，20 节点规模下分层质量看不出优势，留作备选；libavoid（绕障走线）：LGPL，且要单独的 wasm 资产，破坏单 chunk 嵌入；继续用从 agent-flow 移植的 `shapes.ts`：没有交叉最小化，40+ 节点时边交叉多 |
 
+| `lucide-react` 1.88.0（ISC）+ `@radix-ui/react-{tooltip,dropdown-menu,switch,tabs}`（MIT，1.4.3 / 2.2.3 / 1.4.3 / 1.2.3） | 新增（用户 2026-12-07 批准；调研报告 `~/.crew/reports/ui-lib-research.md`） | 图标与少量交互原语。图标：界面上那十几个 Unicode 字形（`❯ ❏ ◇ ⚙ ▾ ▸ ◐ ▲ ✓`）换成矢量图标，窗口按钮、`PinGlyph`、`FullscreenGlyph` 这类手画的保留，**以后不再手画字形**。原语：提示（tooltip）、下拉菜单、开关（switch）、标签页（tabs）用 Radix 的无样式原语，样式仍只写在 `web/src/app.css`，挂 `data-state`。实测（Vite 8.3.8 + React 19.3.1，复刻单 chunk 配置，基线 = 现有手写 DOM 的 gz 67,598 B）：40 个图标 +4.2 KB gzip；四个 radix 包合计 +38.5 KB gzip。**CSP 上这四个包不是一个待遇**：`tooltip` / `tabs` / `switch` 不依赖 `react-remove-scroll`，严格 `style-src 'self'` 页 0 违规、不需要 nonce；`dropdown-menu` 经 `@radix-ui/react-menu` 依赖 `react-remove-scroll` → `react-style-singleton`（`document.createElement("style")` 注入 `overflow: hidden` 规则，nonce 只来自 `get-nonce`，我们没调 `setNonce`），**模态**打开（`DropdownMenu.Root` 的默认 `modal`)时必被 `style-src-elem` 拦；`modal={false}` 走 `MenuRootContentNonModal`，`disableOutsideScroll: false`，不挂 `RemoveScroll`，0 违规（2026-12-07 评审 I1 实测 `react-menu/dist/index.mjs:31,158,230`）。所以规则是「下拉菜单只许 `modal={false}`」（§4.14）。今天页面上还没有 `DropdownMenu`，tree-shake 后它不进产物。由 `web/src/arch.test.ts` 与 verify-crew 的 CSP 检查盯着（§4.14） | 不选：MUI（+84.8 KB 且要 `@emotion/react` + `@emotion/styled` 运行时注 style）、Mantine（+84.3 KB，peer 钉 `react ^19.2.0`）、Chakra（+119.1 KB）、antd（+154.1 KB，46 条加载即违规）、Fluent（+100.5 KB，18 条）、shadcn/ui（价值在 Tailwind 类名串，要第二套样式系统，JS + CSS +56.4 KB）、Base UI（同面 +22.7 KB，Tooltip 无 `role="tooltip"`）、Ark UI（+67.7 KB，只在要 TreeView / Splitter 时才划算）、Ariakit（没有 Switch 导出、Arrow 漫游不生效）、Headless UI（2026-04 起停更）、`@vscode-elements`（Shadow DOM，`app.css` 管不到内部）、`@mui/icons-material`（10 个图标 +28.2 KB）、codicons（字体是第 3 个产物文件 + CC-BY 署名义务）。**Radix 的 `select` / `dialog` / `popover` 不取**：三个包都会拉 `react-remove-scroll`，且没有「非模态」这个出口（select / dialog / popover 都要锁滚动或锁焦点，注 `<style>` 只能靠 nonce 手术），原生 `<select>` 与原生 `<dialog>` 保持现状 |
+
 协作图（§4.16）的画布用 `@xyflow/react`、布局用 `@dagrejs/dagre`（见上表，2026-11-25 起；此前是自绘 SVG + 从 agent-flow 移植的 `web/src/flow/ported/`，已随换库删除）。接口 JSON 用已有的 `serde_json`。布局与模型纯函数的单元测试用 Node 内置的 `node --test`（`make web-test`），类型来自已有的 `@types/node`，不选 vitest（新依赖，而被测的只是纯函数）。
 
 **前端构建规则**（§4.14 有完整流程）：
@@ -692,14 +694,17 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 ### 4.14 前端重写：构建、骨架与第 1 阶段分工
 
-网页（`web/`）和桌面选择页（`desktop/ui/`）用 React + TypeScript + Vite，pnpm 管理（用户 2026-11-24 决定）；不用组件库。依赖理由与构建规则见 §2。当时的三人分工见 `docs/history/FE.md`。
+网页（`web/`）和桌面选择页（`desktop/ui/`）用 React + TypeScript + Vite，pnpm 管理（用户 2026-11-24 决定）；不引成套带样式的组件库，组件库只按包引入 headless 原语（Radix，用户 2026-12-07），样式仍只写在 `web/src/app.css`。依赖理由与构建规则见 §2。当时的三人分工见 `docs/history/FE.md`。
 
 **结构**：仓库根是单一 pnpm 项目（`package.json`、`pnpm-lock.yaml`、`tsconfig.json`：strict + noEmit，覆盖 `web/src` 与 `desktop/ui/src`），两个入口各一份 `vite.config.ts`。`web/src/`：`main.tsx`、`app.css`、`api/`（`client.ts`、`types.ts`、`endpoints.ts`）、`shell/`（顶栏（没有语言 / 主题按钮，这两项在设置页）、左栏（`Aside.tsx` 把在岗实例与员工两节和右键菜单拼在一起；`Instances.tsx`、`StaffList.tsx` 是两节的行；自定义右键菜单 `widgets/ContextMenu.tsx`（`shell/` 里不再有它），`nativeMenu.ts` 决定哪些元素仍用系统菜单（输入框、CodeMirror），纯函数带 `nativeMenu.test.ts`；终端的右键菜单是 `term/menu.ts`（项）+ `term/clipboard.ts`（剪贴板），2026-12-03；`rowOrder.ts` + `useRowOrder.ts` + `useRowDrag.ts` 是拖动调序与 cookie，§4.8；`ToastProvider.tsx` 是 toast 的持有者（`main.tsx` 里包住 `App`：`App` 自己也弹「结束失败」，组件读不到自己返回值里提供的 context，WK4 评审 I1）、`platform.ts` 只给文案判平台（空状态里的快捷键），`useEndTerminal.ts` 是两节的行和协作图节点共用的「退出」动作，`pendingEnd.ts` + `useOptimisticEnds.ts` 是它的乐观隐藏：点下去先藏、失败恢复、数据确认后才放出来；顶栏的次要按钮（设置、协作图、lint、帮助）只有 `NavButtons.tsx` 一份，挂在左栏底部的 `AsideFoot.tsx` 里（搜索框 `#search` 也在那里；用户 2026-12-01：左栏收起时图标行跟着收起，不挪到顶栏））、主题、toast、对话框、lint 徽章，以及 `collapse.ts`：左栏与「在岗」「员工」两栏共用的折叠状态，存 localStorage；`asideWidth.ts` + `AsideHandle.tsx`：左栏与主区域之间的拖动条，宽度 180 px 到视口一半、默认 280 px，双击恢复默认，方向键每次 16 px（Shift 64 px）、Home / End 到最小 / 最大、Enter 复位，`role="separator"` 带 `aria-valuenow` / `aria-valuemin` / `aria-valuemax`，拖动用指针捕获、不选字、不把鼠标事件漏给终端；宽度存 cookie `crew-aside-w`（只存非默认值；桌面外壳换端口 localStorage 会丢），收起再展开仍是拖过的宽度，用户 2026-11-29）、`pages/`（含 `SettingsPage.tsx` 设置页，§4.6；`AdvancedTab.tsx` 员工页「高级」标签里的 profile.toml 表单，§4.7）、`editor/`（CodeMirror 封装 + nonce）、`flow/`（协作图，§4.16）、`term/`（终端页、终端设置与配色，§4.23）、`i18n/`，以及 `naming.ts`（给人看的名字怎么取：title → 员工名 → 实例名，不返回地址；DESIGN 第 24 条）、`rowActions.ts`（行菜单项与「结束一个终端会连带结束哪些」的纯函数：左栏与协作图共用，`rowActions.test.ts`）。`web/dist/` 不入库，由 `include_str!` 嵌入；`web/LICENSES.txt` 由 `make web` 生成、入库。`make web` = `pnpm install --frozen-lockfile && pnpm build`（两个入口都构建），`make web-check` = `pnpm exec tsc --noEmit`。
 
 #### 约定
 
 - 路由用 hash（`#staff/<name>`），不引路由库；状态用 `useState` / `useEffect` 加几个小 hook，不引状态库。
-- 样式只写在 `web/src/app.css`：不引组件库、不引 CSS-in-JS；新颜色先进 `:root` 变量。React 的 `style={{…}}` 走 CSSOM，CSP 不拦，但只允许传 CSS 变量这种算出来的值；第三方库内部写的 `style` 同理，首页的 nonce CSP 下要实测 0 违规（§4.16 FL3）。
+- 样式只写在 `web/src/app.css`：不引成套带样式的组件库、不引 CSS-in-JS；新颜色先进 `:root` 变量，组件取主题也走这些变量。React 的 `style={{…}}` 走 CSSOM，CSP 不拦，但只允许传 CSS 变量这种算出来的值；第三方库内部写的 `style` 同理，首页的 nonce CSP 下要实测 0 违规（§4.16 FL3）。
+- **组件非必要不新建，先复用 Radix**（用户 2026-12-07）：菜单、下拉、提示、开关、标签、折叠这类交互部件，先用已引入的 `@radix-ui/react-*` 原语（`widgets/Tooltip.tsx` 是提示的统一入口，`data-state` 挂样式）；已引入的包里没有、确实要新包时，先在 §2 写清理由再引；只有 Radix 做不到的领域部件（终端、分屏、协作图这类）才手写，并在报告里写明理由。图标一律用 `lucide-react`，不再手画字形（窗口按钮、`PinGlyph`、`FullscreenGlyph` 这类报告 §六.1 列出的保留项除外）。
+- 这条规则要能失败：`web/src/arch.test.ts` 禁止 `web/src` 里手写 `role="tooltip"` / `switch` / `tablist` / `tab` / `menu` / `menuitem`（双引号、单引号、模板串、`{…}` 包裹、`createElement({ role: … })` 都算，选择器里的 `[role='tab']` 不算；条件表达式这种静态正则认不得的写法不在检查范围内），例外表只有 `widgets/ContextMenu.tsx`（只许删不许加，代码里没这条 role 时测试会报过期例外），并禁止 `package.json` 出现成套组件库与 `@radix-ui/react-select` / `dialog` / `popover`、`react-remove-scroll`；verify-crew 里另有一条「打开 tooltip、下拉菜单、切开关、切标签后 `securitypolicyviolation` 为 0」（`.claude/skills/verify-crew/references/features/csp.md`）。
+- **下拉菜单只许非模态**（用户 2026-12-07，评审 I1）：`DropdownMenu.Root` 一律带 `modal={false}`。`@radix-ui/react-dropdown-menu` 经 `@radix-ui/react-menu` 依赖 `react-remove-scroll`，默认的模态打开会往页面注入 `<style>`（`react-style-singleton`），严格 `style-src 'self'` 下被拦；非模态不挂 `RemoveScroll`（§2 那一行有实测出处）。代价是非模态菜单不锁页面滚动、点外面关它的行为交给 Radix 的 dismissable layer，够用。`arch.test.ts` 查两件事：`web/src` 里引 `@radix-ui/react-dropdown-menu` 一律写成 `import * as DropdownMenu`（实名导入或别的命名空间名会让检查看不见根节点，`import type` 不算），且每个 `<DropdownMenu.Root>`（或 `<Menu.Root>`）必须在同一个标签上带 `modal={false}`，否则失败（`modal` 只属于 `Root`，`Content` 上没有）。
 - 类型集中在 `web/src/api/types.ts`，页面里不写 `any`；`/api/*` 字段变化先改 `types.ts` 让 `tsc` 报错。
 - 不用 `innerHTML`；不写内联脚本、不引 CDN、不用动态 `import()`（会拆出第二个 chunk）。
 - **稳定句柄不能换**：verify-crew 和自动化依赖的选择器（`#staff .row[data-name]`、`#search`、`#hire`、`#lint-badge`、`dialog[open]`、`.cm-content`、`#save-btn`、`#toast-msg`、`#instances` 等），表在 `.claude/skills/verify-crew/SKILL.md`。
@@ -793,7 +798,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 - **高亮**：从 `status = working` 的节点所在的根到它自己的整条父链加 `lit` 类；多个节点在工作时取并集。
 - 节点可 Tab 聚焦；`prefers-reduced-motion: reduce` 时去掉过渡。
 - 右键 / 菜单键（Shift+F10）节点弹的是左栏同一个自定义菜单（§4.8，用户 2026-11-30 追加）：员工节点「打开档案」「退出」，根节点只有「退出」，已经不在的节点不可结束。菜单项由 `web/src/rowActions.ts` 生成；`FlowCanvas` 只把节点与坐标传给页面（`onMenu`），菜单本体和接口调用在 `FlowPage`；退出后立刻重读一次 `/api/flow/graph`（`useFlow` 的 `refresh`）。
-- 其他终端收在图下方默认收起的停靠栏（`#flow-others`），收起时标题带计数和「非 crew 启动」的 `▲ n`；全屏只在页面内用 fixed 铺满视口，不用 Fullscreen API。
+- 其他终端收在图下方默认收起的停靠栏（`#flow-others`），收起时标题带计数和「非 crew 启动」的警告图标 + n；全屏只在页面内用 fixed 铺满视口，不用 Fullscreen API。
 
 #### 前端代码结构
 
@@ -1079,7 +1084,7 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 
 - **外框（前提 FS，用户 2026-11-30）**：左栏占满窗口整个高度（像 herdr），crew 标识与折叠按钮 `#aside-toggle` 在左栏顶部；顶栏只在主区上方。这一步由 senior-fe 在 `feat/full-height-sidebar` 先做、先合并（见「里程碑」的 FS 行），它的结构、样式与左栏折叠后展开按钮的位置以那个分支为准；本节只依赖两点：顶栏只覆盖主区，左栏顶部放标识和折叠按钮。
 - **主区上方一行顶栏**：`[标签…] [+] ……… [＋ 招聘]`——标签栏并进这一行，行宽只是主区的宽度。员工搜索框 `#search` 移到左栏**底部**（用户 2026-11-30 对话框；id 不变，`/` 照旧聚焦它），把顶栏的宽度留给标签；设置、协作图、lint、帮助四个图标也在左栏底部（视觉稿 2026-12-01，见下面「视觉稿」一条），左栏收起时跟着收起，顶栏只剩展开按钮、标签、招聘（用户 2026-12-01：收起后连 `crew` 标识也不留，标识只在左栏顶部的 `.aside-head`）。
-- **视觉稿**（2026-12-01，界面设计师出稿、用户拍板）：顶栏与左栏顶部同高 40px（原 48px），标签 26px 贴顶栏下沿；标签左端是种类字形（`❯` 终端 / `❏` 员工页 / `◇` 协作图 / `⚙` 设置，不用颜色区分种类），右端一个槽位——常规是 `×`，有未保存修改时是强调色圆点，悬停 / 选中让位给 `×`；选中用 `--panel2` 底 + 下沿 2px 强调边（与左栏行、格子标题栏同一套，`--rail`）；`+` 在滚动区之外，标签挤到 88px 改横向滚动、两端 `mask` 渐隐。左栏底部是 30px 搜索框（聚焦换强调色边框）+ 26px 图标行，lint 槽位三态同宽（`▲ n` / `✓` / `▲ ?`）。只新增布局令牌（`--topbar-h`、`--tab-h`、`--tab-min`、`--tab-max`、`--tab-slot`、`--rail`、`--icon`），没有一个新颜色；稿子与令牌在 `/home/p3g4s/crew-rs-runs/wk3-visual/`。
+- **视觉稿**（2026-12-01，界面设计师出稿、用户拍板）：顶栏与左栏顶部同高 40px（原 48px），标签 26px 贴顶栏下沿；标签左端是种类图标（终端 / 员工页 / 协作图 / 设置各一个 lucide 图标，不用颜色区分种类），右端一个槽位——常规是 `×`，有未保存修改时是强调色圆点，悬停 / 选中让位给 `×`；选中用 `--panel2` 底 + 下沿 2px 强调边（与左栏行、格子标题栏同一套，`--rail`）；`+` 在滚动区之外，标签挤到 88px 改横向滚动、两端 `mask` 渐隐。左栏底部是 30px 搜索框（聚焦换强调色边框）+ 26px 图标行，lint 槽位三态同宽（警告图标 + n / 勾图标 / 警告图标 + `?`，图标是 lucide，2026-12-07）。只新增布局令牌（`--topbar-h`、`--tab-h`、`--tab-min`、`--tab-max`、`--tab-slot`、`--rail`、`--icon`），没有一个新颜色；稿子与令牌在 `/home/p3g4s/crew-rs-runs/wk3-visual/`。
 - **标签页两类**：
   - 分屏标签页：一棵分屏树，叶子是**面板**，面板内容是终端或协作图。向右 / 向下任意嵌套拆分；分隔条可拖，双击回到对半；面板最小 20 列 × 5 行（与 §4.23 第 3 条的下限一致）。
   - 整页标签页：员工页（每个员工一个，交互模型 v2 O2）、设置（一个），不分屏、没有面板标题栏（标签本身就是标题）。
@@ -1387,7 +1392,7 @@ interface DividerProps {
 
 **检查**：`web/src/arch.test.ts`（`make web-test` 里跑，`node --test`）读 `web/src/**/*.{ts,tsx}` 的相对 import（不含测试文件），按上表判定，另查：
 - 入口（先去掉注释再查）：
-  - `keys/` 以外不许出现 `addEventListener("keydown" | "keyup" | "keypress" | "wheel"`、`.onkeydown =` 这类属性赋值，也不许写事件名算出来的 `addEventListener(变量…)`（查不了，一律不许）；
+  - `keys/` 以外不许出现 `addEventListener("keydown" | "keyup" | "keypress" | "wheel"`、`.onkeydown =` 这类属性赋值，也不许写事件名算出来的 `addEventListener(变量…)`（查不了，一律不许）。这条只管我们自己的源码：第三方库内部注册的 `keydown` 不算「键盘入口」（Radix 的 tooltip / 菜单会在 `document` 上挂 4～5 个捕获监听，见 `~/.crew/reports/ui-lib-research.md` §五.3），它们和我们 `keys/` 的捕获监听并存；**唯一例外是 Esc**：提示（`.tooltip`）开着时 `@radix-ui/react-dismissable-layer` 会先 `preventDefault` 并关掉提示，我们的 `bubbleCommands` 见 `defaultPrevented` 就不发 `escape` 命令，所以悬停在带提示的按钮上时，面板的 Esc 动作（如协作图退出全屏）要按第二下；终端里的程序照常收到 Esc（xterm 的 keydown 不看 `defaultPrevented`，2026-12-07 评审 I5）；
   - `term/session/` 以外不许出现 `WebSocket`，`new window.WebSocket`、取别名都算；`term/session/` 以外对 `@xterm/*` 只许 `import type`，`import { Terminal as X }` 也算违规；
   - 任何地方都不许动态 `import()`（AGENTS.md 不拆 chunk；它也会躲过方向检查）。
 - 传递：`workspace/*`、`keys/`、`term/session/` 按文件追传递依赖，走到的每个模块都要在它自己的白名单里。经别的模块转手（re-export、再 import）走到禁区也算违规。

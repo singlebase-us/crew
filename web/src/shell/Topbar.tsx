@@ -10,9 +10,11 @@
 // 窗口按钮。浏览器里没有外壳数据，`windowButtons()` 返回 null，拖动属性与按钮都不出现。
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { PanelLeftOpen } from "lucide-react";
 import { desktop } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
+import { Hint } from "../widgets/Tooltip.tsx";
 import {
   buttonLabels,
   dragRegion,
@@ -82,18 +84,19 @@ export function Topbar(props: TopbarProps) {
     <header className={win === null ? undefined : "custom-frame"} data-tauri-drag-region={dragRegion(shell, tauri)}>
       {props.asideOpen ? null : (
         <div className="tb-left">
-          <button
-            id="aside-toggle"
-            className="icon-btn"
-            type="button"
-            title={t("Show the sidebar")}
-            aria-label={t("Show the sidebar")}
-            aria-expanded={false}
-            aria-controls="aside"
-            onClick={props.onShowAside}
-          >
-            ▥
-          </button>
+          <Hint label={t("Show the sidebar")}>
+            <button
+              id="aside-toggle"
+              className="icon-btn"
+              type="button"
+              aria-label={t("Show the sidebar")}
+              aria-expanded={false}
+              aria-controls="aside"
+              onClick={props.onShowAside}
+            >
+              <PanelLeftOpen size={14} aria-hidden="true" />
+            </button>
+          </Hint>
         </div>
       )}
       {props.tabs}

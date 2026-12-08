@@ -6,6 +6,7 @@
 // 右键一行弹自己的菜单（用户 2026-11-30）：编辑档案、删除（删除等 #245 的接口，先禁用）。
 
 import { type KeyboardEvent } from "react";
+import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import type { LintFinding, StaffSummary } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
 import { useCollapsed } from "./collapse";
@@ -24,7 +25,7 @@ export interface StaffListProps {
   visible: StaffSummary[];
   /** 当前标签页是员工页时，那个员工（`.sel`）。 */
   selected: string | null;
-  /** 每个员工自己的 lint 问题（用于行尾的 ▲）。 */
+  /** 每个员工自己的 lint 问题（行尾画警告图标）。 */
   lint: LintFinding[];
   onSelect: (name: string) => void;
   /** 右键「编辑档案」：选中这个员工并切到档案标签。 */
@@ -140,7 +141,7 @@ export function StaffList({
         <span className="r faint">{entry.title || ""}</span>
         {own.length > 0 ? (
           <span className="st b" title={t(["{n} lint problem", "{n} lint problems"], { n: own.length })}>
-            ▲
+            <TriangleExclamationPoint size={11} aria-hidden="true" />
           </span>
         ) : null}
       </div>,
@@ -157,7 +158,7 @@ export function StaffList({
           title={open ? t("Collapse list") : t("Expand list")}
           onClick={() => toggle("sec")}
         >
-          {open ? "▾" : "▸"}
+          {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
         </button>
         {t("Staff ({n})", { n: visible.length })}
       </div>

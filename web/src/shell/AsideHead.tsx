@@ -4,10 +4,12 @@
 // 收起按钮和顶栏的展开按钮用同一个 id `#aside-toggle`（verify-crew 的稳定句柄）：左栏展开时只
 // 渲染这里的，收起时只渲染顶栏的，页面上始终只有一个。顶栏不引这个文件，反过来也一样。
 
+import { PanelLeftClose } from "lucide-react";
 import { desktop } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
 import { dragRegion } from "./windowButtons";
+import { Hint } from "../widgets/Tooltip.tsx";
 
 export interface AsideHeadProps {
   onCollapse: () => void;
@@ -21,18 +23,19 @@ export function AsideHead({ onCollapse }: AsideHeadProps) {
   const tauri = tauriWindowGlobal();
   return (
     <div className="aside-head" data-tauri-drag-region={dragRegion(shell, tauri)}>
-      <button
-        id="aside-toggle"
-        className="icon-btn"
-        type="button"
-        title={t("Hide the sidebar")}
-        aria-label={t("Hide the sidebar")}
-        aria-expanded={true}
-        aria-controls="aside"
-        onClick={onCollapse}
-      >
-        ▤
-      </button>
+      <Hint label={t("Hide the sidebar")}>
+        <button
+          id="aside-toggle"
+          className="icon-btn"
+          type="button"
+          aria-label={t("Hide the sidebar")}
+          aria-expanded={true}
+          aria-controls="aside"
+          onClick={onCollapse}
+        >
+          <PanelLeftClose size={14} aria-hidden="true" />
+        </button>
+      </Hint>
       <b className="brand">crew</b>
     </div>
   );

@@ -6,6 +6,7 @@
 // `#boot-hint`、`#boot-stderr`、`#boot-retry`、`#boot-switch`。
 
 import { type CSSProperties, useMemo, useState } from "react";
+import { PanelLeftClose } from "lucide-react";
 import { type BackendState, type RunLocation, desktop, retryStart, switchLocation } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
@@ -40,7 +41,9 @@ export function Skeleton({ state }: { state: BackendState }) {
     >
       <aside hidden={!asideOpen} aria-hidden="true">
         <div className="aside-head" data-tauri-drag-region={dragRegion(shell, tauri)}>
-          <span className="icon-btn">▤</span>
+          <span className="icon-btn">
+            <PanelLeftClose size={14} aria-hidden="true" />
+          </span>
           <b className="brand">crew</b>
         </div>
         <div className="aside-body skel-list">

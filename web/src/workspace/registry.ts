@@ -4,6 +4,12 @@
 import type { ReactNode } from "react";
 import { type Content, type ContentKind, contentKey, type OpenIntent, placementOf } from "./model/sheets.ts";
 
+/**
+ * 状态图标的名字，和 `widgets/statusGlyph.tsx` 的 `StatusName` 是同一个集合。这里再写一遍是因为本文件
+ * 只许 import `model/`（PLAN §4.26），`widgets/` 进不来；改那边要一起改。
+ */
+export type PaneStatus = "working" | "idle" | "blocked" | "done" | "unknown";
+
 /** 工作区交给内容的命令（全局按键算出来的、要由当前内容处理的那几个）。 */
 export type PaneCommand =
   /** Ctrl/⌘+S：员工页保存文档；终端不处理。 */
@@ -21,8 +27,8 @@ export interface PaneTitle {
   /** 悬浮提示（地址等）。 */
   hint: string | null;
   cwd: string | null;
-  /** 状态图标（同左栏 `statusIconOf`）：字形、`.st.<cls>` 颜色类、已翻译的文字；没有状态时为 `null`。 */
-  status: { glyph: string; cls: "w" | "i" | "b" | "d"; label: string } | null;
+  /** 状态图标（同左栏 `statusIconOf`）：图标名、`.st.<cls>` 颜色类、已翻译的文字；没有状态时为 `null`。 */
+  status: { name: PaneStatus; cls: "w" | "i" | "b" | "d"; label: string } | null;
   /** 网页新开的 shell：名字前加「shell」标签（WK4 起才会为真）。 */
   shell: boolean;
   /**

@@ -50,7 +50,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           ))}
         </tbody>
       </table>
-      <p className="muted">{t("The ▲ lint N in the top bar appears only when there are lint problems; click it to list them all. A staff member's problems also show at the top of their detail page.")}</p>
+      <p className="muted">{t("The lint badge in the bottom-left corner appears only when there are lint problems; click it to list them all. A staff member's problems also show at the top of their detail page.")}</p>
     </Modal>
   );
 }

@@ -47,13 +47,13 @@ import { rootName } from "../../naming.ts";
 import { doingLine } from "../../doing.ts";
 import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
+import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
 
 /** 节点尺寸：布局按它摆位置。 */
 export const NODE_W = 216;
 export const NODE_H = 46;
 
-/** 状态一定和字形一起出现，不只靠颜色（同左栏实例树）。 */
-export const STATUS_GLYPH: Record<Status, string> = { working: "●", idle: "◐", blocked: "▲", done: "✓" };
+/** 状态一定和图标一起出现，不只靠颜色（同左栏实例树，图标在 `widgets/statusGlyph.tsx`）。 */
 export const STATUS_KEY: Record<Status, Msg> = { working: "working", idle: "idle", blocked: "blocked", done: "done" };
 
 export interface FlowCanvasProps {
@@ -118,7 +118,7 @@ function hover(node: FlowNode, t: TFn): string {
   if (node.reportSource === "commander") lines.push(t("reports to the Commander: the labelled instance is gone"));
   if (node.reportSource === "parent") lines.push(t("reports to its launcher: the labelled instance is gone"));
   lines.push(
-    t("status: {glyph} {text}", { glyph: STATUS_GLYPH[node.status], text: t(STATUS_KEY[node.status]) }) +
+    t("status: {text}", { text: t(STATUS_KEY[node.status]) }) +
       (node.rawStatus !== null && node.rawStatus !== node.status ? t(" (hc: {raw})", { raw: node.rawStatus }) : ""),
   );
   lines.push([node.where, node.address].filter((p) => p !== null && p !== "").join(" · "));
@@ -256,7 +256,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       <span className="rail" aria-hidden="true" />
       <div className="l1">
         <span className="glyph" aria-hidden="true">
-          {STATUS_GLYPH[node.status]}
+          <StatusGlyph name={node.status} />
         </span>
         <span className="name">{main ?? primary(node) ?? t("(unnamed)")}</span>
         {tail !== "" ? <span className="tail">{tail}</span> : null}
@@ -352,7 +352,9 @@ function Legend() {
     <ul className="flow-legend" aria-label={t("Legend")}>
       {statuses.map((s) => (
         <li key={s}>
-          <span className={`st ${cls[s]}`}>{STATUS_GLYPH[s]}</span>
+          <span className={`st ${cls[s]}`}>
+            <StatusGlyph name={s} />
+          </span>
           {t(STATUS_KEY[s])}
         </li>
       ))}
