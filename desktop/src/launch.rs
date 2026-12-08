@@ -44,6 +44,29 @@ pub enum Location {
     Wsl { distro: String },
 }
 
+impl Location {
+    /// `native` or `wsl:<distro>`: `location.last` in `app.toml` and the keys
+    /// of `cache.json`.
+    pub fn key(&self) -> String {
+        match self {
+            Location::Native => "native".to_string(),
+            Location::Wsl { distro } => format!("wsl:{distro}"),
+        }
+    }
+
+    /// Reads [`Location::key`] back; `None` for anything else, a distro name
+    /// outside `[A-Za-z0-9._-]` included.
+    pub fn from_key(key: &str) -> Option<Location> {
+        if key == "native" {
+            return Some(Location::Native);
+        }
+        let distro = key.strip_prefix("wsl:")?;
+        is_safe_distro_name(distro).then(|| Location::Wsl {
+            distro: distro.to_string(),
+        })
+    }
+}
+
 /// What the shell remembers for one location (PLAN §4.12「外壳配置」).
 ///
 /// `exe` is a path the user typed under 「高级」. Only when `pinned` does it
@@ -81,8 +104,12 @@ impl Spot {
     }
 }
 
-/// The shell's own settings file. It lives in the shell's config directory,
-/// never in crew's data directory (DESIGN 15).
+/// The run locations the shell remembers, in memory. On disk the user's
+/// choices live in `app.toml`'s `[location]` (`appfile`) and what the shell
+/// found by itself (`found`, `path`) in `cache.json` ([`Cache`]); both sit in
+/// the shell's config directory, never in crew's data directory (DESIGN 15,
+/// 35). The serde shape is also the old `config.json` (`migrate`) and what
+/// `get_state` shows the chooser.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -91,14 +118,6 @@ pub struct Config {
     pub native: Spot,
     #[serde(default)]
     pub wsl: BTreeMap<String, Spot>,
-    /// The web page's last `crew-lang`, so the chooser and the tray start in
-    /// it before the page is open again (proposal §3.3.1).
-    #[serde(default)]
-    pub ui_lang: Option<String>,
-    /// The crew page's last theme (`dark` / `light`, from `set_ui_theme`), so
-    /// the next start opens the window in the page's colour (`reveal`).
-    #[serde(default)]
-    pub ui_theme: Option<String>,
 }
 
 impl Config {
@@ -512,11 +531,70 @@ pub struct Resolved {
     pub path: String,
 }
 
-/// The new values of `Spot::found` and `Spot::path` after [`resolve_crew`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Cache {
+/// The new values of `Spot::found` and `Spot::path` after [`resolve_crew`];
+/// also one location's entry in `cache.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpotCache {
+    #[serde(default)]
     pub found: String,
+    #[serde(default)]
     pub path: String,
+}
+
+/// `cache.json` next to `app.toml` (PLAN §4.36.2): what the shell found or
+/// saw by itself, not what the user chose, so the background PATH refresh
+/// never rewrites a file the user may have open, and a theme that follows
+/// the system is never pinned to the colour it had that day. Deleting the
+/// file loses nothing but one more probe.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cache {
+    /// Keyed by [`Location::key`].
+    #[serde(default)]
+    pub spots: BTreeMap<String, SpotCache>,
+    /// The theme the crew page last showed (`set_ui_theme`): `dark` / `light`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_theme_seen: Option<String>,
+    /// The language the crew page last showed (`set_ui_lang`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_lang_seen: Option<String>,
+}
+
+impl Cache {
+    /// Copies the cached `found` and `path` into the locations of `config`.
+    pub fn fill(&self, config: &mut Config) {
+        for (key, cached) in &self.spots {
+            let Some(loc) = Location::from_key(key) else {
+                continue;
+            };
+            let mut spot = config.spot(&loc);
+            spot.found = cached.found.clone();
+            spot.path = cached.path.clone();
+            match loc {
+                Location::Native => config.native = spot,
+                Location::Wsl { distro } => {
+                    config.wsl.insert(distro, spot);
+                }
+            }
+        }
+    }
+
+    /// Records `spot`'s `found` and `path`; `false` when they were already
+    /// recorded (nothing to write). Empty ones are dropped, not stored.
+    pub fn note(&mut self, loc: &Location, spot: &Spot) -> bool {
+        let entry = SpotCache {
+            found: spot.found.clone(),
+            path: spot.path.clone(),
+        };
+        let key = loc.key();
+        if entry == SpotCache::default() {
+            return self.spots.remove(&key).is_some();
+        }
+        if self.spots.get(&key) == Some(&entry) {
+            return false;
+        }
+        self.spots.insert(key, entry);
+        true
+    }
 }
 
 /// What the WSL probe reported: the first crew-rs it found, and the
@@ -549,8 +627,8 @@ pub fn resolve_crew(
     is_file: impl Fn(&str) -> bool,
     mut check: impl FnMut(&str, &str) -> Result<(), Problem>,
     probe: impl FnOnce() -> Result<Probe, Problem>,
-) -> (Result<Resolved, Problem>, Cache) {
-    let mut cache = Cache {
+) -> (Result<Resolved, Problem>, SpotCache) {
+    let mut cache = SpotCache {
         found: spot.found.clone(),
         path: spot.path.clone(),
     };
@@ -589,7 +667,7 @@ pub fn resolve_crew(
         }
         Location::Wsl { distro } => {
             let mut probe = Some(probe);
-            let mut run_probe = |cache: &mut Cache| {
+            let mut run_probe = |cache: &mut SpotCache| {
                 let probed = probe.take().map(|f| f());
                 if let Some(Ok(Probe { path: Some(p), .. })) = &probed {
                     cache.path = p.clone();
@@ -1152,6 +1230,36 @@ mod tests {
     }
 
     #[test]
+    fn a_location_key_reads_back_only_for_a_safe_distro() {
+        for loc in [
+            Location::Native,
+            Location::Wsl {
+                distro: "Ubuntu-24.04".into(),
+            },
+        ] {
+            assert_eq!(Location::from_key(&loc.key()), Some(loc));
+        }
+        assert_eq!(
+            Location::Wsl {
+                distro: "Ubuntu".into()
+            }
+            .key(),
+            "wsl:Ubuntu"
+        );
+        for bad in [
+            "",
+            "wsl:",
+            "wsl:bad name",
+            "wsl:-x",
+            "Native",
+            "wsl",
+            "local",
+        ] {
+            assert_eq!(Location::from_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn config_remembers_per_location() {
         let mut c = Config::default();
         let wsl = Location::Wsl {
@@ -1175,20 +1283,6 @@ mod tests {
             serde_json::from_str::<Config>("{}").unwrap(),
             Config::default()
         );
-    }
-
-    /// A config written before W6 has no `ui_lang`; it must still load as is.
-    #[test]
-    fn config_without_ui_lang_loads() {
-        let old = r#"{"last":{"kind":"native"},"native":{"exe":"","pinned":false,"found":"","workdir":"/w","path":""},"wsl":{}}"#;
-        let c: Config = serde_json::from_str(old).unwrap();
-        assert_eq!(c.ui_lang, None);
-        assert_eq!(c.native.workdir, "/w");
-        assert_eq!(c.last, Some(Location::Native));
-        let mut c = c;
-        c.ui_lang = Some("en".into());
-        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
-        assert_eq!(back.ui_lang.as_deref(), Some("en"));
     }
 
     #[test]
@@ -1421,7 +1515,7 @@ mod tests {
                 checker(&both, &seen),
                 no_probe,
             );
-            assert_eq!(cache, Cache::default());
+            assert_eq!(cache, SpotCache::default());
             r
         };
         // Pinned wins even though the bundled crew exists.
@@ -1614,7 +1708,7 @@ mod tests {
         // The re-probe also replaces the cached PATH.
         assert_eq!(
             f,
-            Cache {
+            SpotCache {
                 found: fresh.into(),
                 path: LOGIN_PATH.into()
             }
@@ -1658,7 +1752,7 @@ mod tests {
             },
         );
         let p = r.unwrap_err();
-        assert_eq!(f, Cache::default());
+        assert_eq!(f, SpotCache::default());
         assert_eq!(p.message, "crew-rs not found in Ubuntu");
         assert!(p.hint.contains("cargo install --path ."), "{p:?}");
         assert!(p.hint.contains("~/.local/bin"), "{p:?}");
@@ -1905,7 +1999,7 @@ mod tests {
         assert_eq!(*paths.borrow(), strings(&[LOGIN_PATH]));
         assert_eq!(
             f,
-            Cache {
+            SpotCache {
                 found: cached.into(),
                 path: LOGIN_PATH.into()
             }
@@ -1942,7 +2036,7 @@ mod tests {
         assert_eq!(probes.get(), 3);
         assert_eq!(
             f,
-            Cache {
+            SpotCache {
                 found: detected.into(),
                 path: LOGIN_PATH.into()
             }
@@ -1979,7 +2073,7 @@ mod tests {
             assert_eq!((r.source, r.path.as_str()), (Source::Cached, ""));
             assert_eq!(
                 f,
-                Cache {
+                SpotCache {
                     found: cached.into(),
                     path: String::new()
                 }

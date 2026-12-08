@@ -9,7 +9,9 @@
 #              %LOCALAPPDATA%\crew-dev\ 启动；vite 跑在 WSL，经 localhost 转发给 Windows。
 #   --mock     页面用 mock 后端（web/dev/mock），外壳不启动 crew serve。
 #
-# 环境：CREW_DEV_HOME（给 crew serve 的 CREW_HOME，默认新建临时目录）、CREW_DEV_HOST（vite 绑定的地址，
+# 环境：CREW_DEV_HOME（给 crew serve 的 CREW_HOME，默认新建临时目录）、CREW_DEV_APP_DIR（外壳放 app.toml 与
+# cache.json 的目录，PLAN §4.36.2；默认 Linux 是本 worktree 的 $CARGO_TARGET_DIR/by-worktree/<worktree>/app-dir，
+# --windows 是 %LOCALAPPDATA%\crew-dev\app-dir，不碰用户自己的设置）、CREW_DEV_HOST（vite 绑定的地址，
 # NAT 下 Windows 连不到 127.0.0.1 时用 0.0.0.0，见文档）。Ctrl+C 结束 vite 与本脚本起的 crew-desktop。
 set -euo pipefail
 
@@ -60,11 +62,14 @@ if [ "$WINDOWS" = 1 ]; then
     cp "$TARGET/$win_target/debug/$f" "$win_dir/$f"
   done
   SHELL_EXE="$win_dir/crew-desktop.exe"
+  # 开发版外壳的 app.toml：Windows 这边的目录（外壳跑在 Windows），不碰 %APPDATA% 里用户自己的。
+  APP_DIR_WIN="${CREW_DEV_APP_DIR:-$(wslpath -w "$win_dir")\app-dir}"
 else
   "${LOCK[@]}" env TAURI_CONFIG="$DEV_CONF" cargo build -p crew-desktop --manifest-path "$ROOT/Cargo.toml"
   mkdir -p "$BIN"
   cp "$TARGET/debug/crew-desktop" "$BIN/crew-desktop-dev"
   SHELL_EXE="$BIN/crew-desktop-dev"
+  export CREW_DEV_APP_DIR="${CREW_DEV_APP_DIR:-$BIN/app-dir}"
 fi
 
 # 3. vite dev server（热更新）。
@@ -88,12 +93,12 @@ curl -fs "http://127.0.0.1:$PORT/app.html" >/dev/null 2>&1 || fail "vite did not
 if [ "$WINDOWS" = 1 ]; then
   win_exe=$(wslpath -w "$SHELL_EXE")
   # 环境变量经 PowerShell 设给子进程；路径是 WSL 里的路径（crew serve 跑在发行版里）。
-  powershell.exe -NoProfile -Command "\$env:CREW_DEV_CREW='${CREW_DEV_CREW:-}'; \$env:CREW_DEV_HOME='${CREW_DEV_HOME:-}'; \$env:CREW_DEV_MOCK='$MOCK'; Start-Process -FilePath '$win_exe'" >&2
+  powershell.exe -NoProfile -Command "\$env:CREW_DEV_CREW='${CREW_DEV_CREW:-}'; \$env:CREW_DEV_HOME='${CREW_DEV_HOME:-}'; \$env:CREW_DEV_MOCK='$MOCK'; \$env:CREW_DEV_APP_DIR='$APP_DIR_WIN'; Start-Process -FilePath '$win_exe'" >&2
   printf 'app-dev: started %s on Windows; edit web/src and the window reloads. Ctrl+C stops vite and the window.\n' "$win_exe" >&2
   wait "${pids[0]}"
 else
   CREW_DEV_MOCK=$MOCK "$SHELL_EXE" &
   pids+=($!)
-  printf 'app-dev: started %s; edit web/src and the window reloads. Ctrl+C stops both.\n' "$SHELL_EXE" >&2
+  printf 'app-dev: started %s (app.toml in %s); edit web/src and the window reloads. Ctrl+C stops both.\n' "$SHELL_EXE" "$CREW_DEV_APP_DIR" >&2
   wait "${pids[1]}"
 fi
