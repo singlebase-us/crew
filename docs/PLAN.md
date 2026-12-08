@@ -159,6 +159,8 @@ scripts/
 | `tauri`（2.12，开 `tray-icon`；构建依赖 `tauri-build` 2.7） | 新增（D1），**只在 `desktop/`** | 窗口、系统 WebView（Windows WebView2 / macOS WKWebView / Linux webkit2gtk）、托盘、子进程管理。带来 tokio，这是「不引入异步运行时」唯一允许的例外 | Electron：自带 Chromium，体积大，还要 node 工具链；直接用 `wry` / `webview` crate：托盘、单实例、更新都要自己写；不做外壳、只用浏览器：做不了选运行位置和子进程生命周期 |
 | `tauri-plugin-single-instance`（2.5） | 新增（D1），**只在 `desktop/`** | 第二次启动时把已有窗口拿到前台，而不是再拉起一个 `crew serve` | 自己用锁文件或命名管道实现：三个平台各写一遍 |
 | `tauri-plugin-updater` | 留到 D2 | 自动更新 | D2 与签名一起定 |
+| `toml_edit` 0.25（默认 feature `parse` + `display`；不开 `serde`） | 新增（§4.36 AT1，2026-12-08 批准），**只在 `desktop/`** | 读写 `app.toml` 并保留注释、键顺序与不认识的键：`DocumentMut` 只改被操作的键，其余字节原样；解析错误带字节位置（外壳转成行列）。`Cargo.lock` 已有 0.25.19（经 `proc-macro-crate` 3.5），预计不新增包，实现时以 `cargo tree -p crew-desktop -e normal -i toml_edit` 核对只有一个版本；主 crate 不用它 | `toml`（serde）往返：丢注释、重排键；`taplo`：面向格式化器与 LSP，依赖多；页面里用 JS 库（`smol-toml` 只解析、写回丢注释，`toml-patch` 保格式但维护少）：外壳为 `[location]` 与首帧本来就要解析，两套解析器会对同一文件给出不同结论（§4.36.3）；手写：TOML 的字符串转义、点分键、表数组规则多 |
+| `notify` 8.2（默认 feature；不开 `serde`、`crossbeam-channel`、`macos_kqueue`） | 新增（§4.36 AT2，2026-12-08 批准），**只在 `desktop/`**，与主 crate 同一版本 | 监听 app 配置目录（不递归），手改 `app.toml` 即时生效（§4.36.6）。平台机制与实测同上面主 crate 那一行（§4.35）；外壳不依赖主 crate，借不了 `src/infra/watch.rs`，在 `desktop/src/appwatch.rs` 另写名字过滤与去抖（约 80 行）。`Cargo.lock` 已有 8.2.2 及各平台传递依赖；外壳 `rust-version` 1.90 可用 8.2（9.0 要 1.91，且与主 crate 同版本少一份编译） | 定时比 mtime：轮询；窗口获焦重读：编辑器与 app 并排时看不到变化；`tauri-plugin-fs` 的 watch：要给页面开文件系统权限，内部也是 `notify`；手写三个平台的系统接口：同 §4.35 那一行 |
 
 **安装包工具（不是 crate，不进 `Cargo.toml`；D1 续「自带 crew」引入）**：
 
@@ -665,7 +667,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - **设置页的运行位置**（2026-11-29 用户决定：托盘不放「切换运行位置」，改在设置里配；`web/src/pages/RunLocationSection.tsx`）：页面调 `get_desktop` 取 `location`，「切换运行位置…」调 `switch_location`：外壳另起线程在 `windows` 锁下 `stop()` 并带 `?choose=1` 打开选择页、关掉 `crew` 窗口（§4.31.1，取代原来的初始化脚本 `window.__CREW_DESKTOP__` 与保留路径导航）。验证：`web/src/api/desktop.test.ts`。连接中的骨架屏没有设置页；连不上时失败屏有同一个「切换运行位置…」。
 - **外部链接**（2026-11-30，`desktop/src/page.rs`、`desktop/src/browser.rs`）：`crew` 窗口里只加载 app 自己的来源（`tauri://localhost`、Windows 上 `http://tauri.localhost`；`page::is_app`）。`on_navigation`（`page::navigation`）：app 来源照常加载；别的 `http` / `https` 地址取消导航、交给系统默认浏览器；其它协议（`file:`、`javascript:`、`data:`、自定义协议）取消、什么都不做。`on_new_window`（`window.open`、`target="_blank"`；`page::new_window`）：一律不建应用内窗口（`NewWindowResponse::Deny`），`http` / `https` 交给系统浏览器。打开浏览器只用标准库起进程、不经 shell，URL 是单独一个参数：Windows `%SystemRoot%\System32\rundll32.exe url.dll,FileProtocolHandler <url>`（不用 `cmd /c start`，`&` 会被当成命令分隔），macOS `/usr/bin/open`，Linux `xdg-open`；起不来只在 stderr 记一行（只写来源，不写查询串）。不加 opener 插件。验证：`page::tests::only_the_app_origin_loads_and_only_http_goes_to_the_browser`、`page::tests::new_windows_go_to_the_browser_only_for_http`、`browser::tests::the_url_is_a_single_argument_with_no_shell`（交叉编译到 Windows 原生也跑）。
 - **托盘与界面语言**（DESIGN 第 21 条，`desktop/src/tray.rs`）：托盘两项（`open`、`quit`）跟员工界面的语言；Rust 只带英文缺省，中文来自 `desktop/ui/src/i18n/zh-CN.ts`。选择页每次打开调 `set_tray_texts(lang, texts)` 把整张表给齐；校验（`tray::validate`）：1–8 种语言、每条 1–40 个字符、无控制字符、不认识的字段拒绝（含旧的 `choose`：选择页和外壳一起打包，带它的表只能是 bug），任何一条不合格整张表拒绝。员工界面换语言时调 `set_ui_lang(lang)`（`tray::check_lang` 只收 2–16 个字母数字或 `-`），与当前语言不同就改菜单文字并写进配置的 `ui_lang`（取代原来读 cookie `crew-lang`）。选择页语言：`ui_lang` > `navigator.languages` > `en`。验证：`tray::tests::set_ui_lang_takes_only_well_formed_tags`。
-- **外壳配置**：Tauri `app_config_dir()` 下的 `config.json`（标识符 `dev.herdrcrew.desktop`），内容是上次的运行位置、`ui_lang` 和每个位置的 `{exe, pinned, found, path, workdir}`。点「启动」时高级里的 crew 路径非空就写进 `exe` 并 `pinned = true`，空就 `pinned = false`、`exe` 保留作后备；不论成败都保存。旧版配置（只有 `{exe, workdir}`）照常读，缺的字段取默认值，旧路径变成后备。
+- **外壳配置**（§4.36 AT1 起改为同目录的 `app.toml` + `cache.json`，`config.json` 迁移一次后改名；落地时改写本条）：Tauri `app_config_dir()` 下的 `config.json`（标识符 `dev.herdrcrew.desktop`），内容是上次的运行位置、`ui_lang` 和每个位置的 `{exe, pinned, found, path, workdir}`。点「启动」时高级里的 crew 路径非空就写进 `exe` 并 `pinned = true`，空就 `pinned = false`、`exe` 保留作后备；不论成败都保存。旧版配置（只有 `{exe, workdir}`）照常读，缺的字段取默认值，旧路径变成后备。
 - **Windows 本机模式**：默认用安装包自带的 `crew.exe`，cwd 默认 `%USERPROFILE%`。手填路径的规则（`launch::Os`，Linux 上也测）：绝对路径指盘符、UNC 或 `\\?\` 路径；去掉首尾空白和一对包住整条路径的双引号；没有扩展名而 `<路径>.exe` 是文件时补上，补全后仍不以 `.exe` 结尾就拒绝。子进程带 `CREATE_NO_WINDOW`；`decode_console` 只在奇数位出现 0 字节时才按 UTF-16LE 解码。
 - **关窗缩到托盘**（`tray::on_close`、`tray::reopen`，纯函数，单测 `close_hides_only_with_tray`、`reopen_prefers_crew_window_then_chooser`）：
   - 托盘图标建成功（`Shell.has_tray`，在 `setup_tray` 返回 `Ok` 后才置位）时，任一窗口（`main`、`crew`）的关闭按钮都只隐藏窗口（`CloseRequested` → `prevent_close` + `hide`），托盘图标和 `crew serve` 继续运行；只有托盘「退出」真正退出。`has_tray` 用单独的 `AtomicBool` 而不是 `Tray` 的锁：关闭事件在主线程，持有 `Tray` 锁的线程可能正等主线程改菜单文字。
@@ -1667,6 +1669,8 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 `onData` 的每条消息是一段原始终端字节（`ArrayBuffer`）。外壳读空就发：阻塞取到第一段后，把已经到达的都取完，最多攒 64 KiB 发一条，不用定时器。
 
+§4.36（AT，设计稿）新增命令 `get_app_config`、`set_app_config` 与窗口事件 `app-config-changed`，`set_ui_lang` / `set_ui_theme` 改写 `cache.json`；AT1 落地时把它们并进上表。
+
 窗口事件：`backend-restarted`（无载荷）在 serve 重启并通过 hello 校验后发给 `crew` 窗口；页面重新拉数据、重开终端。重启后 `api` 不相等时不发，`crew` 窗口换成失败屏。`backend-state`（无载荷）在连接状态可能变化时发给 `crew` 窗口，页面收到后调 `get_backend`。`serve-event`（§4.35，EV3 起）：载荷是 serve `EVENT` 帧 payload 的原文（字符串，例如 `{"topic":"staff"}`），外壳不解析、原样发给 `crew` 窗口；页面按 `topic` 静默重取。
 
 页面入口：`crew` 窗口加载 app 内的 `app.html`（与选择页 `index.html` 同在 `frontendDist`）。
@@ -1994,6 +1998,283 @@ EV1–EV3 一条分支（serve 与外壳同一提交升号，分开合会让主�
 - 新 `topic`（例如 `instances`）只加不改，外壳不用动；页面收到后对 `/api/instances` 做同样的静默重取。
 - 事件源要一个长连着 hc 的订阅（如果 hc 提供状态变化流），只能写在 `src/hc/`，并照 §4.27 带期限与重连；hc 没有这类接口时就保持轮询。先读 `hc --skill` 核对 hc 有什么，再写成任务。
 - 删掉 3 秒轮询之前，要对 hc 订阅断开、core 重启时的行为给出和本节 4.35.8 同样完整的失败模式表。
+
+### 4.36 AT：crew app 的设置存进本机 `app.toml`（外壳读写与监听，页面解释字段）
+
+依据：用户 2026-12-08（「app 存一个叫 app.toml 的东西，而这个 app.toml 在运行 app 的那个机器上，而不是放在运行 crew 的目录上」，同意 Commander 方案「ok 可以改了」）；ADR 0006；DESIGN 第 35 条草稿在 ADR 末尾，等 Commander 写入。**状态：设计已定（2026-12-08）：4.36.11 的五项由用户与 Commander 定下，§2 的两个外壳依赖已批准；未实现。** 本节写的验收测试名都是**尚未实现**的短名（Rust 只写函数名，前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `模块::tests::名字`、`<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.26、§4.35 的做法）；完整写法见 ADR 0006「验证方式」。
+
+#### 4.36.1 问题与约束
+
+- 现状：用户设置在页面 localStorage（`crew-lang`、`crew-theme`、`crew-ui-font`、`crew-ui-zoom`、`crew-term`）和外壳的 `config.json`（运行位置，加上页面语言、主题的副本 `ui_lang` / `ui_theme`，§4.12「外壳配置」）。手改不了、不能写注释、换机器带不走；终端回滚行数写死 5000（`web/src/term/session/TermSessions.ts` 的 `SCROLLBACK`）。
+- 受影响的人：想手改或备份 app 设置的用户；Windows app + WSL crew 的用户（设置应跟着 Windows 这台机器走，与 crew 的数据无关）。
+- 不能动的约束：外壳不依赖主 crate、不读写 `~/.crew`、不做业务判断（DESIGN 第 14、15 条）；Rust 用户可见文字只写英文（第 21 条）；页面只经 `web/src/api/` 碰 IPC；不轮询（第 34 条的原则）；不动 `crew serve`、不升 `API_LEVEL`；serve 的历史回放上限 5000 行（§4.26 WB2 的 `MAX_HISTORY`）本次不改。
+
+#### 4.36.2 文件、位置与字段
+
+**位置**：Tauri `app_config_dir()`（标识符 `dev.herdrcrew.desktop`，与今天的 `config.json` 同目录）。
+
+| 平台 | 路径 |
+|---|---|
+| Windows（含连 WSL 的 app） | `%APPDATA%\dev.herdrcrew.desktop\app.toml` |
+| Linux | `$XDG_CONFIG_HOME/dev.herdrcrew.desktop/app.toml`，缺省 `~/.config/dev.herdrcrew.desktop/app.toml` |
+| macOS | `~/Library/Application Support/dev.herdrcrew.desktop/app.toml` |
+
+开发版（`tauri::is_dev()`）认 `CREW_DEV_APP_DIR`，有值就用它代替上面的目录（`desktop/src/dev.rs`，同 `CREW_DEV_HOME`；`make app-dev` 默认设到 `$CARGO_TARGET_DIR/by-worktree/<worktree>/app-dir`），开发与 verify-crew 不碰用户自己的文件。同目录另有外壳自己写的 `cache.json`（下表末）。启动时 `create_dir_all` 这个目录（监听要挂在已存在的目录上）。
+
+**示例**（外壳第一次创建文件时写第一行注释；之后只改被操作的键）：
+
+```toml
+# crew app settings for this computer. Comments and unknown keys are kept.
+
+[ui]
+lang = "zh-CN"
+theme = "dark"
+zoom = 1.25
+
+[terminal]
+font_family = "JetBrains Mono"
+font_size = 14
+scrollback = 10000
+
+[terminal.theme]
+auto_detect = false
+fixed = "dracula"
+
+[location]
+last = "wsl:Ubuntu-24.04"
+
+[location.wsl."Ubuntu-24.04"]
+workdir = "~/work"
+```
+
+**字段**（「不写」= 文件里没有这个键；坏值 = 类型不对或越界，一律按默认值处理并在设置页列出，4.36.8）：
+
+| 键 | 类型 | 默认 | 取值 | 现在存在哪（迁移来源） | 谁解释 |
+|---|---|---|---|---|---|
+| `ui.lang` | string | 不写 = 跟系统（`navigator.languages`，判断不出用 `en`） | `"en"`、`"zh-CN"`（`web/src/i18n/core.ts` 的 `LANGS`） | localStorage `crew-lang`（`config.json` 的 `ui_lang` 是外壳记的副本、可能只是检测结果，不迁移，4.36.7） | 页面；外壳只用于选择页语言（再按 `tray::check_lang` 校验） |
+| `ui.theme` | string | `"system"` | `"system"`、`"dark"`、`"light"` | `crew-theme`（没有 = system） | 页面；外壳只用于首帧窗口背景与选择页 |
+| `ui.font` | string | `""` = 默认字体栈 | 一个字体族名：≤ 200 字符，不含 `,` `;` `'` `"` `\` 与换行，首尾无空白（`widgets/fonts.ts` 的 `isFamilyName`） | `crew-ui-font` | 页面 |
+| `ui.zoom` | float | `1.0` | `0.5`、`0.67`、`0.75`、`0.8`、`0.9`、`1`、`1.1`、`1.25`、`1.5`、`1.75`、`2`（`ZOOM_STEPS`）；不在档位里算坏值 | `crew-ui-zoom` | 页面 |
+| `terminal.font_family` | string | `""` | 一个族名（同 `ui.font`）；旧版的整串 font-family（≤ 300 字符、无 `;` 与换行）也认，读到字体表后由今天的 `migrateTermFont` 改成一个族名 | `crew-term` 的 `fontFamily` | 页面 |
+| `terminal.font_size` | integer | `13` | 6–100（写成浮点数时四舍五入） | `fontSize` | 页面 |
+| `terminal.line_height` | float | `1.0` | 1–3 | `lineHeight` | 页面 |
+| `terminal.letter_spacing` | float | `0` | -5–20 | `letterSpacing` | 页面 |
+| `terminal.font_weight` | string 或 integer | `"normal"` | `"normal"`、`"bold"`、`"100"`…`"900"`；整数 100–900 的整百与对应字符串相同 | `fontWeight` | 页面 |
+| `terminal.font_weight_bold` | 同上 | `"bold"` | 同上 | `fontWeightBold` | 页面 |
+| `terminal.cursor_style` | string | `"block"` | `"block"`、`"line"`、`"underline"` | `cursorStyle` | 页面 |
+| `terminal.cursor_blink` | bool | `false` | — | `cursorBlink` | 页面 |
+| `terminal.scrollback` | integer | `5000` | ≥ 0 的整数，不设上限（照 VS Code，4.36.11 Q1）；越大越占内存（xterm 按行留在内存里，估算每格约 12 字节：200 列 × 10 万行 ≈ 240 MB / 终端）；重连时向 serve 要的历史行数取 `min(scrollback, 5000)`，5000 是 serve 的上限，serve 不改 | 新增（今天写死，`term/size.ts` 的 `HISTORY_LINES`） | 页面 |
+| `terminal.theme.auto_detect` | bool | `true` | — | `autoDetectColorScheme` | 页面 |
+| `terminal.theme.dark` | string | `"crew-dark"` | `web/src/term/themes/*.json` 的文件名（`isThemeId`） | `preferredDarkColorTheme` | 页面 |
+| `terminal.theme.light` | string | `"crew-light"` | 同上 | `preferredLightColorTheme` | 页面 |
+| `terminal.theme.fixed` | string | `"crew-dark"` | 同上；`auto_detect = false` 时用（Commander 方案里没有这一项，少了它关掉跟随后无主题可选，ADR 0006 决定 2） | `colorTheme` | 页面 |
+| `location.last` | string | 不写 = 没选过（打开选择页） | `"native"` 或 `"wsl:<发行版>"`；发行版只含 `[A-Za-z0-9._-]`（§4.12 同一校验） | `config.json` 的 `last`（`{kind, distro}`） | 外壳 |
+| `location.native.crew` | string | `""` | 高级里手填的 crew 路径（§4.12 的路径规则） | `native.exe` | 外壳 |
+| `location.native.pinned` | bool | `false` | — | `native.pinned` | 外壳 |
+| `location.native.workdir` | string | `""` = 默认（`launch::default_workdir`） | — | `native.workdir` | 外壳 |
+| `location.wsl.<发行版>.crew` / `.pinned` / `.workdir` | 同上 | 同上 | 发行版名含 `.` 时键要加引号（`[location.wsl."Ubuntu-24.04"]`），外壳写入时由 `toml_edit` 处理 | `wsl.<发行版>.exe` / `.pinned` / `.workdir` | 外壳 |
+
+**不进 `app.toml` 的**：
+
+| 放哪 | 内容 | 理由 |
+|---|---|---|
+| `cache.json`（同目录，外壳写，删掉无损失） | `spots.<native\|wsl:发行版>.found`、`.path`（WSL 探测到的 crew、登录 PATH，原 `config.json` 的同名字段）；`ui_theme_seen`、`ui_lang_seen`（页面上次**生效**的主题与语言，原 `config.json` 的 `ui_theme` / `ui_lang`，由 `set_ui_theme` / `set_ui_lang` 写） | 这些是外壳探测或观察到的结果，不是用户的选择；W2 会在后台改写登录 PATH，写进用户的文件会让开着它的编辑器弹「文件已更改」；把生效主题写进 `ui.theme` 会把「跟随系统」变成固定值（ADR 0006 决定 3，4.36.11 Q3） |
+| localStorage（页面） | `crew-aside-w`、`crew-aside-collapsed`、`crew-staff-collapsed`、`crew-inst-collapsed`、`crew-staff-order`、`crew-inst-order`、`crew-ws-<项目根哈希>`、`crew.flow.layout`、`crew-term-zoom`（新，终端热键缩放增量，从 `crew-term` 的 `zoom` 拆出）、`crew-prefs-migrated`、`crew-app-toml-migrated`（新，4.36.7） | 界面状态，用户不会去手改 |
+
+**写入规则**（页面）：设置页里动了哪个控件，就对哪个键发一次 `set`（值等于默认也写，用户能在文件里看到自己选过什么）；没有动过的键不写。今天设置页没有「恢复默认」，以后加的话发 `remove`。
+
+#### 4.36.3 谁解析：外壳转 JSON、按键改写，页面解释字段
+
+| 方案 | 做法 | 代价 | 风险 | 回滚 |
+|---|---|---|---|---|
+| 什么都不改 | localStorage + `config.json` | 0 | 需求不满足：手改不了、scrollback 不能设 | — |
+| P1 外壳强类型 | 外壳用 serde 定义全部字段，交给页面整齐的 JSON | 外壳懂每个字段 | 页面加一个设置就要改外壳（违反「外壳只搬运」）；serde 往返丢注释 | revert |
+| P2 页面解析 | 外壳只搬原文；页面用 JS TOML 库解析，改完整份写回 | 一个前端依赖 | 外壳为 `[location]` 与首帧本来要解析，两个解析器可能对同一文件给出不同结论；JS 侧保注释的编辑库维护少；整份写回会盖掉页面读完之后的手改 | revert |
+| **P3 外壳通用转换 + 页面解释（选定）** | 外壳 `toml_edit` 解析 → 通用规则转 JSON；页面发叶子键的 `set` / `remove`，外壳在刚读出的文本上逐键改 | 一个外壳依赖、约 250 行纯函数 | 外壳要拒绝页面写 `[location]`（结构规则，不是业务）；整数 / 浮点的区分靠 JSON 数字是否整数 | revert（4.36.10） |
+
+放弃的：P1 的「页面拿到的一定是合法值」（P3 由页面兜底：坏值回默认）；P2 的「外壳完全不碰 TOML」（外壳本来就要读 `[location]` 和首帧主题）。
+
+外壳解释的只有三样：`[location]`（它自己的）、`ui.theme` 与 `ui.lang`（首帧背景、选择页语言；今天由 `config.json` 副本承担同一件事）。检查：`git grep -nE '"(terminal|font_size|scrollback|zoom)"' -- desktop/src` 无输出（2026-12-08 在 main 上跑过，现为无输出）。
+
+**TOML → JSON**（`get_app_config` 的 `doc`）：表与内联表 → 对象；数组与表数组 → 数组；字符串 → 字符串；整数 → 数字；浮点 → 数字（`nan`、`inf` → `null`）；布尔 → 布尔；日期时间 → 它在 TOML 里的原文字符串。**JSON → TOML**（`set` 的 `value`）：`serde_json` 判为 i64 的数字 → 整数，其余数字 → 浮点；字符串、布尔照搬；数组（≤ 256 个、元素只能是前述标量）→ 数组；对象与 `null` 拒绝（页面只写叶子，缺的表由外壳新建）。
+
+#### 4.36.4 模块边界与依赖方向
+
+```mermaid
+flowchart LR
+  file[(app.toml)] --> appfile
+  appwatch -->|字节变了| main
+  main -->|读写都经| appfile
+  main --> migrate
+  migrate --> appfile
+  main -->|get/set_app_config、app-config-changed| api[web/src/api/appConfig.ts]
+  api --> store[web/src/prefs/store.ts]
+  store --> schema[web/src/prefs/appToml.ts]
+  consumers[term/、shell/theme.ts、widgets/uiPrefs.ts、i18n/I18nProvider] --> store
+```
+
+| 模块 | 职责 | 依赖 |
+|---|---|---|
+| `desktop/src/appfile.rs`（新，纯函数） | `parse(text)`（错误带行列）、`to_json`、`Op` 与校验、`apply(text, ops, Writer::Page\|Shell)`、`location_from(doc)` / `location_ops(Config)`、`ui_hints(doc)`、新文件的首行注释 | `toml_edit`、`serde_json`、`launch`（`Location`、`Spot`、`Problem`）|
+| `desktop/src/appwatch.rs`（新） | `notify` 挂目录、名字过滤、去抖状态机（纯函数 `deadline(first, last, now)`）、指纹比较；回调交给 `main` | `notify` |
+| `desktop/src/migrate.rs`（新） | `config.json` → `app.toml` + `cache.json` → `config.json.bak`（纯函数 `from_legacy(text)` 加一个做文件操作的 `run(dir)`） | `appfile`、`launch` |
+| `desktop/src/launch.rs` | `Config` 去掉 `ui_lang` / `ui_theme`；新增 `Cache`（`found`、`path`、`ui_*_seen`）；`Spot` 在内存里形状不变 | — |
+| `desktop/src/main.rs` | `Shell` 多一把 `Mutex<AppFile>`（文件路径、上次的字节、`revision`、当前视图）与 `Mutex<Cache>`；两条命令；`setup` 里迁移、读文件、起监听；`get_state` 的 `ui_lang` / `ui_theme` / `config_path` 改来源 | 上面各模块 |
+| `web/src/api/appConfig.ts`（新） | `getAppConfig`、`setAppConfig`、`onAppConfigChanged`、`parseAppConfig`（形状校验） | `api/ipc.ts` |
+| `web/src/prefs/appToml.ts`（新，纯函数） | 字段表（键名 ↔ 现有设置对象的字段）、`doc` → 各节原始值、问题列表、改动 → `Op[]`、迁移计划 | 无（各字段的校验仍用各自模块的函数，由调用方传入，避免 `prefs → term → prefs` 成环） |
+| `web/src/prefs/store.ts`（新） | 当前视图（按 `revision` 只进不退）、订阅、写入队列（同一时刻最多一个在途，在途时的改动按键合并、回来后再发一次） | `api/appConfig.ts`、`prefs/appToml.ts` |
+| 使用者 | `shell/theme.ts`、`widgets/uiPrefs.ts`、`i18n/I18nProvider.tsx`、`term/useTermSettings.ts`、`term/settings.ts`（去掉持久化的 `zoom`、加 `scrollback`）、`term/session/TermSessions.ts`（`scrollback` 改为读设置、运行中改 `terminal.options.scrollback`）、`pages/SettingsPage.tsx`（回滚行数控件、问题横幅） | `prefs/` |
+
+- 依赖方向：外壳里 `appfile` 不碰 Tauri（可在 Linux 上单测）；`appwatch` 不懂 TOML。页面里 `prefs/` 不 import `term/`、`shell/`、`widgets/`；`term/` 要读设置，所以 §4.26 依赖方向表与 `web/src/arch.test.ts` 的 `TERM_ALLOWED` 加 `prefs/`（规则表新增一项，不是例外表）。
+- 抽象挡住的变化：`prefs/appToml.ts` 的字段表挡住「设置存在哪、键叫什么」的变化（使用者只认今天的 `TermSettings` / `UiPrefs` 形状）；`appfile::apply` 挡住「页面加字段」对外壳的影响。没有为两种存储再包一层接口：localStorage 那边的用户设置在 AT3 之后不再写。
+- 锁：`AppFile` 与 `Shell.inner` **从不同时持有**：监听线程先在 `AppFile` 锁内读文件、算出新的 `[location]`，放锁后再拿 `inner` 合并；「启动」保存位置时先在 `inner` 里 `remember`、放锁，再拿 `AppFile` 写文件。`Cache` 的锁同样不与这两把同时持有。
+
+#### 4.36.5 IPC 与事件（§4.31.1 表在 AT1 加这几行）
+
+| 命令 | 参数 | 返回 | 说明 |
+|---|---|---|---|
+| `get_app_config` | — | `AppConfigView`：`{path, revision, exists, doc, error}` | `path`：文件的绝对路径（设置页显示，可复制）；`revision`：外壳每看到一次内容变化（自己写入或监听到）加一，从 1 开始；`exists`：文件在不在；`doc`：转好的 JSON 对象（文件不存在时是 `{}`，读不出时是 `null`）；`error`：`null` 或 `{line, column, message}`（语法错时行列从 1 起；读不出——权限、非 UTF-8、超过 256 KiB——时 `line`、`column` 为 `null`）。`message` 是英文（`toml_edit` 的原文去掉片段，或外壳的读错误） |
+| `set_app_config` | `{ops: Op[]}`；`Op` = `{op: "set", path: string[], value}` \| `{op: "remove", path: string[]}` | 写入之后的 `AppConfigView` | 结构校验（不合格整批拒绝、什么都不写）：1–64 个操作；`path` 1–4 段，每段 1–64 字符、无控制字符；第一段不能是 `location`（外壳自己的表）；`value` 见 4.36.3；字符串 ≤ 4096 字节。外壳持锁重读文件 → 语法错就拒绝 → 逐个操作改 → 结果与原文相同就不写、`revision` 不变 → 否则原子写、记下字节、`revision` 加一。中间某层不是表（例如文件里写了 `terminal = 3`）时拒绝。`remove` 不存在的键算成功。拒绝时 reject `Problem`（`{message, hint, stderr, open_advanced}`，同 `retry_start`） |
+
+| 窗口事件 | 载荷 | 发给 | 何时 |
+|---|---|---|---|
+| `app-config-changed` | 无 | `crew` 窗口 | 监听线程发现文件字节与外壳上次读到或写入的不同（4.36.6）。页面收到后调 `get_app_config`；外壳自己的写入不发（页面已从 `set_app_config` 的返回拿到新视图） |
+
+- capability：`desktop/capabilities/crew.json` 加 `allow-get-app-config`、`allow-set-app-config`（`core:event:allow-listen` 已有）；`desktop/build.rs` 声明两条命令。选择页 `main` 不加：它从 `get_state` 拿 `ui_lang` / `ui_theme`。
+- 已有命令的变化：`get_state` 的 `ui_lang` = `app.toml` 的 `ui.lang`（通过 `tray::check_lang`）否则 `cache.json` 的 `ui_lang_seen`；`ui_theme` = `ui.theme` 为 `dark` / `light` 时取它，否则 `ui_theme_seen`，都没有为 `null`；`config_path` 改为 `app.toml` 的路径；`config` 里不再有 `ui_lang` / `ui_theme`（选择页只读顶层那两个，`desktop/ui/src/tauri.ts` 的类型同步删）。`set_ui_lang` 改托盘、写 `ui_lang_seen`；`set_ui_theme` 改窗口背景、写 `ui_theme_seen`；两者都不再写 `config.json`。窗口与选择页的首帧背景：`ui.theme` 为 `dark` / `light` 时用它，否则 `ui_theme_seen`，否则系统（今天的 `saved_theme` 改这个来源）。
+- 页面启动（`web/src/main.tsx`）：`Promise.all([loadDesktop(), getBackend(), loadAppConfig()])` → 旧 cookie 迁移（今天的 `migrateLegacy`）→ app.toml 迁移（4.36.7）→ 按视图套主题、语言、界面字体与缩放 → 挂 React。窗口照旧等 `page_ready` 才显示，首帧不闪。不在外壳里（`web/dev` 的 mock、浏览器）时 `web/dev/mock` 提供内存里的 `get_app_config` / `set_app_config`，正式构建不带（`web/bundle.test.ts` 已在查）。
+- 运行中：`app-config-changed` → `get_app_config` → `store` 只接受更大的 `revision` → 订阅者重套：主题、语言（`I18nProvider` 改为跟 `store`）、界面字体与缩放、终端设置（已是 `useSyncExternalStore`）、`scrollback`（所有活着的 xterm 改 `options.scrollback`）。
+
+#### 4.36.6 监听、去抖、指纹与并发
+
+- **范围**：`notify` 8.2 的 `RecommendedWatcher` 挂在 app 配置目录上，**不递归**。只看名字是 `app.toml` 的事件；`Rescan` 与没有路径的事件也算（可能漏了）；`Access` 一律不算（外壳自己读文件就会产生，ADR 0005 实测）。临时文件 `.app.toml.tmp-<pid>`、`cache.json`、`config.json*` 都不算。监听目录而不是文件：原子替换（外壳自己和多数编辑器的「写新文件再改名」）会让挂在旧 inode 上的监听失效。
+- **去抖**：同 §4.35.4 的数（估算，不是实测）：第一条算数的事件之后等到安静 150 ms，持续有事件时最迟 1 s 也看一次；编辑器保存时「删旧 → 建新」的瞬间缺失被合在一次里。
+- **指纹**：文件的全部字节（不存在记为「无」；超过 256 KiB 只记长度与修改时间，同时视图里报错）。与 `AppFile` 里记的「上次读到或写入的字节」相同就什么都不做（挡住自激与只改了时间戳的保存）；不同就更新字节、`revision` 加一、重算视图；语法正确时更新外壳自己用的 `[location]` 与首帧提示，语法错时保留上一份好的；然后发 `app-config-changed`。
+- **线程**：一条 std 线程收 `notify` 回调经 `mpsc` 送来的事件并跑去抖，随进程退出；不碰主线程（发窗口事件可以在任意线程）。监听起不来（目录不存在且建不了、inotify 上限、网络盘）时 stderr 一行 `crew-desktop: cannot watch <目录> for changes to app.toml: <原因>` + `hint: edits made outside the app apply at the next start`，不退回轮询。
+- **并发写**：`AppFile` 一把进程内锁串起「重读 → 改 → 原子写（同目录临时文件 → `sync_all` → `rename` → unix 上 fsync 目录）→ 记字节」，页面写入、外壳写 `[location]`、监听线程都走它。页面只发叶子键的操作、不整份写回，所以手改了别的键不会被盖掉；同一个键在两边几乎同时改时，后落盘的赢，随后监听把真实内容推给页面——**以文件为准**。不加跨进程文件锁（编辑器不认）。两个 app 进程同时写不会发生：`tauri-plugin-single-instance`；开发版与安装版用不同目录（`CREW_DEV_APP_DIR`）。
+- **页面的写入队列**（`prefs/store.ts`）：改动先在界面上生效，再排队写；同一时刻最多一个 `set_app_config` 在途，在途期间的改动按键合并成下一批；队列空了才用返回的视图覆盖界面值（避免连按缩放时界面被较早的回复拉回去）；写失败就弹 toast 并重新 `get_app_config`，界面回到文件里的值。
+
+#### 4.36.7 迁移（一次）
+
+外壳（`setup` 里、开任何窗口之前，`migrate::run`）：
+
+1. 目录里有 `app.toml`：不迁移，`config.json` 在也不碰（例如降级后又升级，旧版又写了一份）。
+2. 没有 `app.toml`、也没有 `config.json`：什么都不做（首次安装）。
+3. 没有 `app.toml`、有 `config.json`：
+   1. 解析失败：不迁移、不动它，选择页显示 `Problem`（`cannot read the old shell config file <路径>: <原因>`，hint `pick the run location again; the old file is left as it is`），与今天读坏 `config.json` 的行为相同。用户点「启动」后写出新的 `app.toml`，下次起走第 1 步。
+   2. 解析成功：按 4.36.2 的对应关系生成 `[location]`（`exe` → `crew`；没手填过的空字段不写），原子写 `app.toml`（带首行注释）；把 `found`、`path`、`ui_theme`（→ `ui_theme_seen`）、`ui_lang`（→ `ui_lang_seen`）写进 `cache.json`；最后把 `config.json` 改名为 `config.json.bak`（覆盖已有的 `.bak`；留着不删，4.36.11 Q2）。任何一步失败：stderr 说明，已写成的留着；下次启动按第 1 步走（`app.toml` 已在）或重来（还没写成）。
+   - `ui_lang` 不迁进 `ui.lang`：外壳在页面每次启动时都记一次它（`set_ui_lang`），值多半只是检测结果，迁成固定语言会让「跟系统」失效；用户真正选过的语言在 localStorage `crew-lang`，由页面迁。`ui_theme` 同理（记的是生效结果）。
+
+页面（`main.tsx`，`migrateLegacy` 之后）：
+
+1. `crew-term` 里有 `zoom` 而 localStorage 没有 `crew-term-zoom`：拆过去（与 app.toml 无关，先做）。
+2. 视图 `error` 不为 `null`：本次不迁移，也不记标记，下次启动再试。
+3. localStorage 有 `crew-app-toml-migrated`：不迁移。
+4. 否则：读 `crew-lang`、`crew-theme`、`crew-ui-font`、`crew-ui-zoom`、`crew-term`（用各自今天的解析函数），每个**与默认值不同、而文件里还没有**的字段生成一个 `set`；有操作就一次 `set_app_config`；成功（或没有操作）后写 `crew-app-toml-migrated = "1"`；失败不写标记，下次再试。
+5. 旧的 localStorage 键**不删**：降级回旧版时它们原样可用（值停在迁移那一刻）。之后新版不再读它们（`crew-term-zoom` 除外）。
+
+**降级**（新版用过之后装回旧版）：旧版找不到 `config.json` → 选择页出现一次，重新选运行位置（WSL 会重新探测）；语言、主题、字体、终端设置从 localStorage 读到迁移那一刻的值；新版之后在 `app.toml` 里改的设置旧版看不到。想免掉重选：把 `config.json.bak` 改回 `config.json`。再升级回新版：`app.toml` 已在，按外壳第 1 步，旧版写的 `config.json` 被忽略。
+
+#### 4.36.8 失败模式
+
+| 情形 | 外壳 | 页面 |
+|---|---|---|
+| 文件不存在 | `exists: false`、`doc: {}`；第一次写入时创建（带首行注释） | 全部默认值 |
+| 启动时语法错 | `doc: null`、`error: {line, column, message}`；`[location]` 当作没有 → 打开选择页并显示同一错误（今天读坏 `config.json` 的行为）；点「启动」照常启动、保存被拒（stderr 一行） | 全部默认值；设置页顶部横幅「app.toml 第 N 行第 M 列：…，改好之前用默认值，设置页的改动不会保存」；启动后弹一次 toast 指向设置页 |
+| 运行中手改出语法错（保存到一半） | `revision` 加一、发事件；保留上一份好的 `[location]` 与首帧提示 | **保留上一份好的值**（不让界面整体跳回默认）；横幅同上；同一 `revision` 只弹一次 toast |
+| 有语法错时页面写 | 拒绝，`Problem`：`app.toml has a syntax error at line N, column M; nothing was written` + hint `fix the file or delete it, then change the setting again` | toast 显示 `message` 与 `hint`，界面回到视图的值 |
+| 某个字段类型不对或越界 | 原样转交 | 该字段用默认值，设置页横幅逐条列出（键、文件里的值、用了什么）；判断方法：原始值存在且与校验后的值不同 |
+| `[location]` 里某个字段坏 | 该字段用默认值，stderr 一行（键名与原因，不回显路径以外的内容） | 不涉及 |
+| 不认识的键 / 表 | 原样保留，写入不碰 | `[ui]`、`[terminal]`、`[terminal.theme]` 里不认识的键在横幅里列为「此版本忽略」（多半是拼错）；不认识的表不提（可能是新版本加的） |
+| 超过 256 KiB、非 UTF-8、没有读权限 | `doc: null`、`error.line: null`；写入拒绝 | 同语法错 |
+| 写失败（权限、磁盘满、Windows 上文件被别的程序独占打开导致 `rename` 失败） | 删临时文件，原文件不变，`revision` 不变，reject `Problem`（hint：关掉占用它的程序或检查目录权限后再改一次） | toast，界面回到文件里的值 |
+| 写入与手改撞上 | 后落盘的赢（4.36.6） | 收到事件后显示文件里的值 |
+| 文件被删 | 视为不存在，`revision` 加一、发事件；内存里的 `[location]` 清空（`retry_start` 会说没有保存的位置） | 全部回默认 |
+| 监听起不来 / 收不到事件（网络盘、重定向的 `%APPDATA%`） | stderr 一行，不轮询 | 手改下次启动生效；页面自己的写入照常 |
+| 事件重复、合并、晚到 | — | 每次都整份重取，`revision` 只进不退，旧回复丢掉 |
+| `cache.json` 坏或不存在 | 当作空：下次 WSL 启动重新探测，首帧背景按 `ui.theme` 或系统 | 不涉及 |
+
+#### 4.36.9 验收
+
+Rust 单测（`desktop/` 的检查命令；实现时改成 `appfile::tests::…` 等完整写法）：
+
+| 文件 | 测试 | 断言 |
+|---|---|---|
+| `desktop/src/appfile.rs` | `toml_turns_into_plain_json` | 表、内联表、表数组、日期时间（原文字符串）、`nan` → `null` 的完整 JSON |
+| | `a_parse_error_names_line_and_column` | 第 3 行第 7 列的错误报成 `{line: 3, column: 7}`（多字节字符按字符数算列） |
+| | `set_keeps_comments_and_unknown_keys` | 带注释、空行、不认识的表与键的文件改一个值，输出与期望文本逐字相等 |
+| | `set_creates_missing_tables_and_quotes_odd_keys` | 空文件写 `location.wsl."Ubuntu-24.04".workdir`（外壳写入）、`terminal.theme.fixed` 得到期望文本 |
+| | `remove_drops_only_that_key` | 删一个键，其余字节不变 |
+| | `integers_stay_integers_and_floats_stay_floats` | `14` → `14`，`1.2` → `1.2`，往返后类型不变 |
+| | `ops_refuse_objects_long_paths_and_the_location_table` | 对象值、`null`、5 段路径、65 个操作、页面写 `location.*` 各自被拒且原文不变 |
+| | `a_broken_file_refuses_every_write` | 语法错的文本上任何操作都返回 `Problem`，带行列 |
+| | `ops_apply_to_the_text_on_disk_not_to_a_cached_copy` | 读视图 → 文件被另写一个键 → 页面写入：两个键都在 |
+| | `applying_the_current_value_changes_no_bytes` | 设成已有的值：输出与输入相同（调用方据此不写、`revision` 不变） |
+| | `a_new_file_starts_with_the_header` | 不存在时第一次写入的首行是那行注释 |
+| | `an_oversized_or_non_utf8_file_is_an_error` | 256 KiB + 1 字节、非 UTF-8 → `error.line` 为空、写入拒绝 |
+| | `location_round_trips_through_app_toml` | `Config`（本机 + 两个发行版，含带 `.` 的名字）→ 操作 → 文本 → `Config` 相等（缓存字段除外） |
+| | `a_bad_location_field_falls_back_and_is_named` | `pinned = "yes"`、`last = "wsl:bad name"` → 用默认并返回键名 |
+| | `ui_hints_prefer_app_toml_then_the_cache` | `ui.theme`、`ui.lang` 与 `cache.json` 各种组合下 `get_state` 的 `ui_theme` / `ui_lang` |
+| `desktop/src/migrate.rs` | `config_json_moves_to_app_toml_and_cache_then_becomes_bak` | 临时目录：`app.toml`、`cache.json` 内容逐字、`config.json` 不在、`config.json.bak` 与原文相同；再跑一次什么都不变 |
+| | `an_existing_app_toml_wins_over_config_json` | 两个都在：两个文件都不动 |
+| | `a_broken_config_json_is_left_alone_and_reported` | 坏 JSON：没有 `app.toml`，`config.json` 原样，返回 `Problem` |
+| | `the_page_language_copy_is_not_migrated_as_a_choice` | `ui_lang` / `ui_theme` 只进 `cache.json`，`app.toml` 里没有 `[ui]` |
+| `desktop/src/appwatch.rs` | `only_app_toml_wakes_the_watcher` | 临时文件、`cache.json`、`config.json.bak` 的事件不算，`app.toml` 与 `Rescan` 算 |
+| | `access_events_do_not_wake_the_watcher` | `Access(*)` 不算 |
+| | `a_burst_fires_once_after_the_quiet_window` | 纯函数时间线 |
+| | `a_steady_stream_fires_within_the_max_delay` | 纯函数时间线 |
+| | `own_write_sends_no_event` | 外壳写入后监听到的字节与记下的相同 → 无回调 |
+| | `a_hand_edit_reaches_the_callback_once` | 真 inotify、临时目录：模拟编辑器「写新文件再改名」一次，5 s 内回调一次，之后 2 s 内没有第二次 |
+| | `a_deleted_file_reads_as_empty` | 删除 → 回调一次，视图 `exists: false`、`doc: {}` |
+| `desktop/src/main.rs` | `capabilities_grant_the_windows_the_least_they_need`（已有，期望表加两条命令） | `crew.json` 逐项比对 |
+| | `the_app_file_lives_in_the_config_dir_unless_dev_overrides_it` | 纯函数：非开发版忽略 `CREW_DEV_APP_DIR` |
+
+前端（`make web-test`；实现时写成 `文件::原句`）：
+
+| 文件 | 测试（`test("…")` 原句） |
+|---|---|
+| `web/src/prefs/appToml.test.ts` | `every field reads from its table and key`；`a value of the wrong type or out of range falls back to the default and is reported`；`a numeric font weight reads like its string`；`unknown keys in known tables are reported as ignored and other tables are not`；`a settings change becomes one set op on that key`；`migration writes only values that differ from the defaults and are missing from the file`；`migration waits for a file that parses`；`terminal zoom moves out of crew-term into its own key`；`a negative or non-integer scrollback falls back to 5000 and large values are kept`；`choosing system on the settings page writes theme system`；`a broken file keeps the last good values while running and uses defaults at start` |
+| `web/src/prefs/store.test.ts` | `an older revision never replaces a newer one`；`changes made while a write is in flight go out as one more write`；`a failed write puts the file values back` |
+| `web/src/api/desktop.test.ts`（或新的 `appConfig.test.ts`） | `parseAppConfig reads the view and refuses other shapes` |
+| `web/src/term/size.test.ts` | `history asks for the scrollback but never more than MAX_HISTORY` |
+| `web/src/arch.test.ts` | 已有检查；`TERM_ALLOWED` 加 `prefs` 后 `prefs/` 不许 import `term/`（成环即失败） |
+
+源码与依赖检查：`git grep -nE '"(terminal|font_size|scrollback|zoom)"' -- desktop/src` 无输出；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 仍无输出（§4.12）；`cargo tree -p crew-desktop -e normal --prefix none --format '{p}' | grep '^crew-rs '` 仍无输出；`cargo tree -p crew-desktop -e normal -i toml_edit` 只有一个版本；`make check-all` exit 0。
+
+实测（verify-crew 真 app，`references/features/desktop.md` 加一条；隔离：开发版设 `CREW_DEV_APP_DIR`，安装版用测试账号），逐步截图：
+
+1. 旧版留下 `config.json` 与 localStorage 设置（语言中文、浅色、终端字号 16）→ 装新版启动：不出选择页、设置与之前相同；目录里有 `app.toml`（内容贴进报告）、`cache.json`、`config.json.bak`。
+2. app 开着、焦点在编辑器：把 `terminal.font_size` 改成 20 保存 → 1 s 内终端字号变（不点 app 窗口）。
+3. 写坏一行保存 → 横幅报出行列；在设置页改一项 → toast 拒绝；10 s 后文件 sha256 与写坏后相同。改好 → 横幅消失。
+4. 加一行注释和一个 `[future] x = 1`，在设置页改字号 → `diff` 只有那一行变。
+5. 删掉 `app.toml` → 界面回默认；重启 → 选择页。
+6. Windows + WSL：`app.toml` 在 `%APPDATA%\dev.herdrcrew.desktop\`，WSL 里的 `~/.crew` 没有新文件。
+
+#### 4.36.10 实施拆分
+
+| 步 | 内容 | 谁 | 依赖 | 交付前检查 |
+|---|---|---|---|---|
+| AT1 | 外壳：`desktop/Cargo.toml` 加 `toml_edit`（§2 批准后）；`appfile.rs`、`migrate.rs`、`launch.rs` 的 `Config` / `Cache`；`main.rs` 换掉 `config.json` 的读写（`load_config` / `save_config` 删除）、两条命令、`get_state` / `set_ui_*` 改来源；`build.rs`、`capabilities/crew.json`；`dev.rs` 的 `CREW_DEV_APP_DIR` 与 Makefile `app-dev` 设它；`desktop/ui/src/tauri.ts` 删两个类型字段；PLAN §4.12「外壳配置」「托盘与界面语言」与 §4.31.1 表改成现状；单测 | senior-be | §2 批准 | `cargo fmt --check -p crew-desktop`、`cargo clippy -p crew-desktop --all-targets -- -D warnings`、`cargo test -p crew-desktop`、`make check-web`、`make check-all` |
+| AT2 | 外壳：`desktop/Cargo.toml` 加 `notify`；`appwatch.rs`、监听线程、`app-config-changed`、监听结果更新内存里的 `[location]`；单测 | senior-be | AT1 | 同上 |
+| AT3 | 页面：`api/appConfig.ts`、`prefs/`、`main.tsx` 启动顺序与迁移、各使用者改读 `store`、`scrollback`（设置页控件、`TermSessions`、`size.ts`）、设置页问题横幅、`web/dev/mock` 的两条命令、`arch.test.ts` 的 `TERM_ALLOWED` 与 §4.26 依赖表；设置页主题加「跟随系统」第三项（写 `ui.theme = "system"`，4.36.11 Q4） | senior-fe | AT1（命令要在）；与 AT2 并行 | `make check-web`、`pnpm exec tsc --noEmit`、`make check` |
+| AT4 | verify-crew：`references/features/desktop.md` 加 4.36.9 的实测、升 skill `version`；`docs/dev/frontend.md` 写 `CREW_DEV_APP_DIR`；按 4.36.9 截图存证 | 维护 verify-crew 的人 | AT1–AT3 | 实测报告 |
+
+- 每步能单独合并：AT1 合进 main 后页面仍读 localStorage，外壳的首帧提示从 `cache.json` 取（`set_ui_*` 照旧报来），行为与今天相同，只是 `config.json` 变成了 `app.toml` + `cache.json`；AT2 不合时手改要下次启动生效；AT3 不依赖 AT2（收不到事件就是「下次启动生效」）。**发版要求 AT1–AT3 一起**：只有 AT1 时用户看到的 `app.toml` 里只有 `[location]`。
+- 估算（不是实测）：AT1 1.5 人日、AT2 0.5、AT3 1.5、AT4 0.5。
+
+**回滚**：AT3 单独 revert → 页面回到 localStorage（旧键没删，值停在迁移那一刻）。AT2 revert → 手改要下次启动生效。AT1 revert → 外壳回到 `config.json`，它已改名为 `.bak`：选择页出现一次，或手动改回原名；`app.toml`、`cache.json` 留在磁盘上无人读。没有不可逆的数据操作。
+
+#### 4.36.11 已定（2026-12-08）
+
+| # | 问题 | 决定 | 谁定 |
+|---|---|---|---|
+| Q1 | `terminal.scrollback` 的范围；serve 的历史回放上限 | 照 VS Code 只有这一个设置：默认 5000，下限 0，不设上限，设置页说明里写清「越大越占内存」；重连时补回 `min(scrollback, 5000)` 行，serve 的 `MAX_HISTORY` 不改。出处：VS Code 的 `terminal.integrated.scrollback` 默认 1000、没有上限，`terminal.integrated.persistentSessionScrollback` 默认 100 且不超过 `scrollback` | 用户 |
+| Q2 | 迁移后 `config.json` 怎么处理 | 改名 `config.json.bak`，留着不删 | 用户 |
+| Q3 | 探测缓存与「上次生效的主题 / 语言」放哪 | 放 `cache.json`，不进 `app.toml` | Commander |
+| Q4 | 设置页主题加「跟随系统」 | 加（AT3） | 用户 |
+| Q5 | `[terminal.theme]` 加 `fixed` 键 | 加 | Commander |
+
+依赖：`toml_edit` 0.25、`notify` 8.2 批准，只用于 `desktop/`（§2）。DESIGN 第 35 条与第 12、15 条的改写由 Commander 照 ADR 0006 末节写入。
 
 ## 5. 测试策略
 
