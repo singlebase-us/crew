@@ -431,7 +431,7 @@ class Session {
   private readonly listeners = new Set<(state: SessionState) => void>();
   private observer: ResizeObserver | null = null;
   private delay: number | undefined;
-  private frame = 0;
+  private refitTimer: number | undefined;
   private visible = true;
   /** 最近一次用户用它的时刻（`touched`）：停放的终端按它淘汰（`liveBudget.ts`）。 */
   private lastActive = performance.now();
@@ -481,7 +481,7 @@ class Session {
     this.observer?.disconnect();
     this.observer = null;
     window.clearTimeout(this.delay);
-    cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.refitTimer);
     this.host = null;
   }
 
@@ -658,10 +658,17 @@ class Session {
     this.refitSoon(false);
   }
 
-  /** `again`：尺寸没变也再告诉服务端一遍（见 `TermSessions` 的 `reclaim`）。 */
+  /**
+   * 下一轮任务里重新量并排版。用 `setTimeout` 而不是 `requestAnimationFrame`：xterm 的重画本身排在下一帧的
+   * rAF 里（`RenderService` 的 `RenderDebouncer`），resize 会先清空画布（WebGL 还要重建字形图集）；如果这次
+   * resize 也在 rAF 回调里（原来是 `requestAnimationFrame(() => this.refit(again))`），重画就落到再下一帧，
+   * 收起 / 展开左栏时会看到一帧空白（2026-12-08 逐帧截图实测）。放进普通任务后，xterm 排的重画与这次 resize
+   * 在同一帧提交（VS Code 的 `TerminalResizeDebouncer` 同样用计时器 / 空闲回调，不用 rAF）。
+   * `again`：尺寸没变也再告诉服务端一遍（见 `TermSessions` 的 `reclaim`）。
+   */
   refitSoon(again: boolean): void {
-    cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => this.refit(again));
+    window.clearTimeout(this.refitTimer);
+    this.refitTimer = window.setTimeout(() => this.refit(again), 0);
   }
 
   // ---- 内部 ----
