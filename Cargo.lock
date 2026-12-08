@@ -704,6 +704,7 @@ dependencies = [
 name = "crew-desktop"
 version = "0.0.1"
 dependencies = [
+ "notify",
  "serde",
  "serde_json",
  "tauri",

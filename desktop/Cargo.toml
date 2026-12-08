@@ -18,6 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # app.toml: keeps comments and unknown keys (PLAN §2, §4.36).
 toml_edit = "0.25"
+# Hand edits of app.toml apply at once (PLAN §2, §4.36.6); the same version
+# as the main crate.
+notify = "8.2.2"
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }

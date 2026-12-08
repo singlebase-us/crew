@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appfile;
+mod appwatch;
 mod backend;
 mod browser;
 mod child;
@@ -20,7 +21,7 @@ mod reveal;
 mod tray;
 mod wire;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,12 +65,16 @@ const BACKEND_STATE: &str = "backend-state";
 /// Sent to the crew window for every event serve pushes (PLAN §4.35.6); the
 /// payload is the event frame's text, e.g. `{"topic":"staff"}`, unparsed.
 const SERVE_EVENT: &str = "serve-event";
+/// Sent to the crew window when `app.toml` changed outside the shell (PLAN
+/// §4.36.5, §4.36.6); no payload: the page asks `get_app_config`. The
+/// shell's own writes send nothing, the page has their view already.
+const APP_CONFIG_CHANGED: &str = "app-config-changed";
 
 struct Shell {
     /// `app.toml` (PLAN §4.36). Never held together with `inner` or `cache`
     /// (§4.36.4): a start remembers its location in `inner` first, lets go,
-    /// then writes the file.
-    app_file: Mutex<AppFile>,
+    /// then writes the file. Shared with the watch thread ([`appwatch`]).
+    app_file: Arc<Mutex<AppFile>>,
     cache: Mutex<CacheFile>,
     inner: Mutex<Inner>,
     /// Held while a background thread opens, shows or closes a window, so a
@@ -150,9 +155,52 @@ struct Inner {
     starting: Option<(u64, Location)>,
     /// Set for a WSL start: how to bring `crew serve` back by itself.
     restart: Option<Restart>,
+    /// Counts [`Inner::remember`]; with `recent`, a reload of `[location]`
+    /// read from the file before a remember replays it on top
+    /// ([`Shell::apply_location`]).
+    remembered: u64,
+    /// The last [`RECENT`] remembers, oldest first.
+    recent: VecDeque<Remembered>,
+}
+
+/// How many remembers [`Inner`] keeps for a reload to replay. A reload's
+/// read and write are microseconds apart; more than this in between does
+/// not happen, and then the reload is dropped instead.
+const RECENT: usize = 16;
+
+/// A change a start or a probe made to the run locations in memory.
+#[derive(Clone)]
+enum Remembered {
+    /// A start used this location as given.
+    Start(Location, Spot),
+    /// The WSL probe found a new login PATH for this location.
+    LoginPath(Location, String),
+}
+
+impl Remembered {
+    fn apply(&self, config: &mut launch::Config) {
+        match self {
+            Remembered::Start(loc, spot) => config.remember(loc, spot.clone()),
+            Remembered::LoginPath(loc, path) => {
+                let mut spot = config.spot(loc);
+                spot.path = path.clone();
+                config.remember(loc, spot);
+            }
+        }
+    }
 }
 
 impl Inner {
+    /// Records the location a start used, or a probe refreshed.
+    fn remember(&mut self, change: Remembered) {
+        change.apply(&mut self.config);
+        self.recent.push_back(change);
+        while self.recent.len() > RECENT {
+            self.recent.pop_front();
+        }
+        self.remembered += 1;
+    }
+
     /// What the crew page is told about serve ([`page::backend_view`]).
     fn backend_view(&self) -> page::Backend {
         let location = self
@@ -245,6 +293,50 @@ impl Shell {
         {
             eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
         }
+    }
+
+    /// Takes `[location]` from `app.toml` again after the watcher saw the
+    /// file change (PLAN §4.36.6): the last document that parsed, with the
+    /// cached `found` / `path` filled in, as at start. The three locks are
+    /// taken one after another, never together (§4.36.4), so a start or a
+    /// probe may remember a location in between; that is replayed on top.
+    fn reload_location(&self) {
+        if let Some(read) = self.read_location() {
+            self.apply_location(read);
+        }
+    }
+
+    /// The first half of [`Shell::reload_location`]: the remember counter,
+    /// then `[location]` from the file and the cache.
+    fn read_location(&self) -> Option<(u64, launch::Config)> {
+        let remembered = self.inner.lock().ok()?.remembered;
+        let (mut config, bad, path) = self.app_file.lock().ok().map(|f| {
+            let (config, bad) = appfile::location_from(f.good_doc());
+            (config, bad, f.path().display().to_string())
+        })?;
+        report_bad_location(&bad, &path);
+        if let Ok(c) = self.cache.lock() {
+            c.cache.fill(&mut config);
+        }
+        Some((remembered, config))
+    }
+
+    /// The second half: takes the read config, with the remembers made
+    /// since the read replayed on top: a start's own write of the file is on
+    /// its way, a probe's PATH only goes to the cache.
+    fn apply_location(&self, (remembered, mut config): (u64, launch::Config)) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let missed = usize::try_from(inner.remembered - remembered).unwrap_or(usize::MAX);
+        if missed > inner.recent.len() {
+            return;
+        }
+        let skip = inner.recent.len() - missed;
+        for change in inner.recent.iter().skip(skip) {
+            change.apply(&mut config);
+        }
+        inner.config = config;
     }
 
     /// `(ui_lang, ui_theme)` for the chooser and the first frame
@@ -850,7 +942,7 @@ fn start_blocking(
             .lock()
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
         let previous_last = inner.config.last.clone();
-        inner.config.remember(&location, spot.clone());
+        inner.remember(Remembered::Start(location.clone(), spot.clone()));
         previous_last
     };
     shell.save_location(&location, &spot);
@@ -1262,10 +1354,8 @@ fn refresh_login_path(app: &AppHandle, location: &Location, cached: &str) {
             let Ok(mut inner) = shell.inner.lock() else {
                 return;
             };
-            let mut spot = inner.config.spot(&location);
-            spot.path = fresh;
-            inner.config.remember(&location, spot.clone());
-            spot
+            inner.remember(Remembered::LoginPath(location.clone(), fresh));
+            inner.config.spot(&location)
         };
         // Only the cache: the user's app.toml is not rewritten behind their
         // back (PLAN §4.36.2).
@@ -1587,12 +1677,7 @@ fn load_settings(dir: &Path) -> (AppFile, CacheFile, launch::Config, Option<Prob
         ));
     }
     let (mut config, bad) = appfile::location_from(app_file.good_doc());
-    for b in bad {
-        eprintln!(
-            "crew-desktop: app.toml: {b}; the default is used\nhint: fix that line in {}",
-            view.path
-        );
-    }
+    report_bad_location(&bad, &view.path);
     cache.fill(&mut config);
     if let Some(moved) = partly {
         config = moved.config;
@@ -1607,6 +1692,46 @@ fn load_settings(dir: &Path) -> (AppFile, CacheFile, launch::Config, Option<Prob
         config,
         error,
     )
+}
+
+/// One stderr line per bad `[location]` field (PLAN §4.36.8).
+fn report_bad_location(bad: &[String], path: &str) {
+    for b in bad {
+        eprintln!(
+            "crew-desktop: app.toml: {b}; the default is used\nhint: fix that line in {path}"
+        );
+    }
+}
+
+/// Follows hand edits of `app.toml` (PLAN §4.36.6): a change updates the
+/// shell's `[location]` and tells the crew window. The first-frame hints are
+/// read from the file's last good document whenever they are needed, so
+/// they follow without more work here.
+fn watch_app_file(app: &AppHandle) {
+    let file = Arc::clone(&app.state::<Shell>().app_file);
+    let dir = file
+        .lock()
+        .ok()
+        .and_then(|f| f.path().parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let handle = app.clone();
+    let started = appwatch::spawn(
+        file,
+        move || {
+            handle.state::<Shell>().reload_location();
+            if handle.get_webview_window(CREW).is_some()
+                && let Err(e) = handle.emit_to(CREW, APP_CONFIG_CHANGED, ())
+            {
+                eprintln!(
+                    "crew-desktop: cannot tell the page that app.toml changed: {e}\nhint: the page shows the change after it reloads"
+                );
+            }
+        },
+        |warning| eprintln!("{warning}"),
+    );
+    if let Err(reason) = started {
+        eprintln!("{}", appwatch::cannot_watch(&dir, &reason));
+    }
 }
 
 fn main() {
@@ -1662,7 +1787,7 @@ fn main() {
             // straight away and shows its skeleton while serve starts.
             let saved = error.is_none().then(|| config.saved_start()).flatten();
             app.manage(Shell {
-                app_file: Mutex::new(app_file),
+                app_file: Arc::new(Mutex::new(app_file)),
                 cache: Mutex::new(cache),
                 inner: Mutex::new(Inner {
                     config,
@@ -1670,12 +1795,15 @@ fn main() {
                     running: None,
                     starting: None,
                     restart: None,
+                    remembered: 0,
+                    recent: VecDeque::new(),
                 }),
                 windows: Mutex::new(()),
                 next_id: AtomicU64::new(1),
                 tray: Mutex::new(Tray::default()),
                 has_tray: AtomicBool::new(false),
             });
+            watch_app_file(app.handle());
             match setup_tray(app.handle()) {
                 Ok(()) => app.state::<Shell>().has_tray.store(true, Ordering::Relaxed),
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
@@ -1811,6 +1939,162 @@ mod tests {
         );
         assert_eq!(found, "/f");
         assert_eq!(theme.as_deref(), Some("dark"));
+    }
+
+    /// The shell state `setup` builds, for a folder holding app.toml.
+    fn shell_for(dir: &Path) -> super::Shell {
+        let (app_file, cache, config, error) = super::load_settings(dir);
+        super::Shell {
+            app_file: std::sync::Arc::new(std::sync::Mutex::new(app_file)),
+            cache: std::sync::Mutex::new(cache),
+            inner: std::sync::Mutex::new(super::Inner {
+                config,
+                error,
+                running: None,
+                starting: None,
+                restart: None,
+                remembered: 0,
+                recent: std::collections::VecDeque::new(),
+            }),
+            windows: std::sync::Mutex::new(()),
+            next_id: std::sync::atomic::AtomicU64::new(1),
+            tray: std::sync::Mutex::new(super::Tray::default()),
+            has_tray: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// PLAN §4.36.6: after the watcher saw a hand edit, the shell's
+    /// `[location]` is the file's, with the cached `found` / `path` filled
+    /// in; a syntax error keeps the last good one; what a start or the PATH
+    /// probe remembered between the reload's read and write is replayed on
+    /// top, without dropping the hand edit (review P2-6).
+    #[test]
+    fn a_hand_edit_of_the_location_reaches_the_shell_and_replays_what_was_remembered_meanwhile() {
+        let dir = crate::appfile::Scratch::new("reload-location");
+        let app_toml = dir.0.join(crate::appfile::FILE_NAME);
+        std::fs::write(&app_toml, "[location]\nlast = \"native\"\n").unwrap();
+        std::fs::write(
+            dir.0.join(crate::appfile::CACHE_NAME),
+            r#"{"spots": {"wsl:Ubuntu": {"found": "/f", "path": "/p"}}}"#,
+        )
+        .unwrap();
+        let shell = shell_for(&dir.0);
+        let ubuntu = Location::Wsl {
+            distro: "Ubuntu".into(),
+        };
+        let config = || shell.inner.lock().unwrap().config.clone();
+        assert_eq!(config().last, Some(Location::Native));
+
+        let edit = |text: &str| {
+            std::fs::write(&app_toml, text).unwrap();
+            assert!(shell.app_file.lock().unwrap().refresh());
+            shell.reload_location();
+        };
+        edit("[location]\nlast = \"wsl:Ubuntu\"\n[location.wsl.Ubuntu]\nworkdir = \"~/w\"\n");
+        let spot = config().spot(&ubuntu);
+        assert_eq!(config().last, Some(ubuntu.clone()));
+        assert_eq!(
+            (
+                spot.workdir.as_str(),
+                spot.found.as_str(),
+                spot.path.as_str()
+            ),
+            ("~/w", "/f", "/p")
+        );
+
+        // Half-saved: the shell stays on the last document that parsed.
+        edit("[location\n");
+        assert_eq!(config().last, Some(ubuntu.clone()));
+
+        // Between the reload's read and its write, a start remembers Native
+        // and the probe a new PATH for Ubuntu (which, as before, also makes
+        // it the last location in memory): both land on top of the edit.
+        std::fs::write(&app_toml, "[location.wsl.Ubuntu]\nworkdir = \"~/hand\"\n").unwrap();
+        assert!(shell.app_file.lock().unwrap().refresh());
+        let read = shell.read_location().unwrap();
+        assert_eq!(read.1.last, None);
+        {
+            let mut inner = shell.inner.lock().unwrap();
+            let native = crate::launch::Spot {
+                workdir: "~/n".into(),
+                ..Default::default()
+            };
+            inner.remember(super::Remembered::Start(Location::Native, native));
+            inner.remember(super::Remembered::LoginPath(ubuntu.clone(), "/p2".into()));
+        }
+        shell.apply_location(read);
+        let spot = config().spot(&ubuntu);
+        assert_eq!(config().last, Some(ubuntu.clone()));
+        assert_eq!(
+            (spot.workdir.as_str(), spot.path.as_str()),
+            ("~/hand", "/p2")
+        );
+        assert_eq!(config().native.workdir, "~/n");
+
+        // More remembers than are kept: the reload is dropped, memory stays.
+        let read = shell.read_location().unwrap();
+        {
+            let mut inner = shell.inner.lock().unwrap();
+            for _ in 0..=super::RECENT {
+                inner.remember(super::Remembered::Start(
+                    Location::Native,
+                    crate::launch::Spot::default(),
+                ));
+            }
+        }
+        shell.apply_location(read);
+        assert_eq!(config().last, Some(Location::Native));
+
+        // Deleted: no saved location any more (PLAN §4.36.8).
+        std::fs::remove_file(&app_toml).unwrap();
+        assert!(shell.app_file.lock().unwrap().refresh());
+        shell.reload_location();
+        assert_eq!(config().last, None);
+        assert_eq!(config().spot(&ubuntu).found, "/f");
+    }
+
+    /// Review P2-1: a page write right after a hand edit of `[location]`
+    /// reads the edit in first; the watch still reloads the shell's copy.
+    #[test]
+    fn a_hand_edit_of_the_location_followed_by_a_page_write_reaches_the_shell() {
+        use std::sync::Arc;
+        use std::time::Duration;
+        let dir = crate::appfile::Scratch::new("edit-then-write");
+        let app_toml = dir.0.join(crate::appfile::FILE_NAME);
+        std::fs::write(&app_toml, "[location]\nlast = \"native\"\n").unwrap();
+        let shell = Arc::new(shell_for(&dir.0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let watching = Arc::clone(&shell);
+        crate::appwatch::spawn(
+            Arc::clone(&shell.app_file),
+            move || {
+                watching.reload_location();
+                let _ = tx.send(());
+            },
+            |_| {},
+        )
+        .unwrap();
+        std::thread::sleep(crate::appwatch::QUIET * 2);
+        let tmp = dir.0.join("app.toml.swp");
+        std::fs::write(&tmp, "[location]\nlast = \"wsl:Ubuntu\"\n").unwrap();
+        std::fs::rename(&tmp, &app_toml).unwrap();
+        let op = crate::appfile::Op::Set {
+            path: vec!["ui".into(), "lang".into()],
+            value: serde_json::json!("en"),
+        };
+        shell
+            .app_file
+            .lock()
+            .unwrap()
+            .write(&[op], crate::appfile::Writer::Page)
+            .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(()));
+        assert_eq!(
+            shell.inner.lock().unwrap().config.last,
+            Some(Location::Wsl {
+                distro: "Ubuntu".into()
+            })
+        );
     }
 
     /// `CREW_DEV_APP_DIR` moves app.toml only in a development build; the
