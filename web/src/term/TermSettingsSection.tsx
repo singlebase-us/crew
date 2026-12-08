@@ -13,6 +13,8 @@ import {
   FONT_SIZE,
   FONT_WEIGHTS,
   type FontWeight,
+  GPU_ACCELERATION,
+  type GpuAcceleration,
   isLegacyFontList,
   LETTER_SPACING,
   LINE_HEIGHT,
@@ -161,6 +163,11 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
     line: t("Line"),
     underline: t("Underline"),
   };
+  const gpuLabel: Record<GpuAcceleration, string> = {
+    auto: t("Auto"),
+    on: t("On"),
+    off: t("Off"),
+  };
 
   return (
     <section className="setting" id="settings-terminal">
@@ -231,6 +238,25 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
               {t("Blink")}
             </label>
           </div>
+        </fieldset>
+        {/* 照 VS Code 的 `terminal.integrated.gpuAcceleration`：自动（WebGL，失败过就用 DOM）/ 开 / 关。 */}
+        <fieldset className="field">
+          <legend className="lbl">{t("GPU acceleration")}</legend>
+          <div className="line opts">
+            {GPU_ACCELERATION.map((mode) => (
+              <label key={mode}>
+                <input
+                  type="radio"
+                  name="crew-term-gpu"
+                  value={mode}
+                  checked={settings.gpuAcceleration === mode}
+                  onChange={() => set({ gpuAcceleration: mode })}
+                />{" "}
+                {gpuLabel[mode]}
+              </label>
+            ))}
+          </div>
+          <small className="faint">{t("Off draws the terminal without WebGL: slower, but works on every system.")}</small>
         </fieldset>
         <fieldset className="field wide">
           <legend className="lbl">{t("Color theme")}</legend>

@@ -42,6 +42,7 @@ const FILLED: SettingsValues = {
   "terminal.cursor_style": "line",
   "terminal.cursor_blink": true,
   "terminal.scrollback": 20000,
+  "terminal.gpu_acceleration": "off",
   "terminal.theme.auto_detect": false,
   "terminal.theme.dark": "dracula",
   "terminal.theme.light": "rose-pine-dawn",
@@ -60,6 +61,7 @@ const FILLED_DOC = {
     cursor_style: "line",
     cursor_blink: true,
     scrollback: 20000,
+    gpu_acceleration: "off",
     theme: { auto_detect: false, dark: "dracula", light: "rose-pine-dawn", fixed: "solarized-dark" },
   },
 };
@@ -189,4 +191,12 @@ test("a broken file keeps the last good values while running and uses defaults a
   assert.deepEqual(resolveAppConfig(broken, null, VALID).values, DEFAULT_VALUES);
   // 都没有问题时以文件为准。
   assert.deepEqual(resolveAppConfig(view({ ui: { theme: "light" } }), good, VALID).values["ui.theme"], "light");
+});
+
+test("gpu_acceleration takes auto, on or off and falls back to auto", () => {
+  assert.equal(readAppConfig({ terminal: { gpu_acceleration: "on" } }, VALID).values["terminal.gpu_acceleration"], "on");
+  const { values, problems } = readAppConfig({ terminal: { gpu_acceleration: "webgl" } }, VALID);
+  assert.equal(values["terminal.gpu_acceleration"], "auto");
+  assert.deepEqual(problems, [{ kind: "bad", key: "terminal.gpu_acceleration", raw: "webgl", used: "auto" }]);
+  assert.equal(readAppConfig({}, VALID).values["terminal.gpu_acceleration"], "auto");
 });

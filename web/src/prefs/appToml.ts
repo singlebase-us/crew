@@ -23,6 +23,11 @@ export const CURSOR_STYLES = ["block", "line", "underline"] as const;
 
 export type CursorStyle = (typeof CURSOR_STYLES)[number];
 
+/** `terminal.gpu_acceleration`（照 VS Code 的 `terminal.integrated.gpuAcceleration`）。 */
+export const GPU_ACCELERATION = ["auto", "on", "off"] as const;
+
+export type GpuAcceleration = (typeof GPU_ACCELERATION)[number];
+
 export const FONT_SIZE_RANGE = { min: 6, max: 100 } as const;
 export const LINE_HEIGHT_RANGE = { min: 1, max: 3 } as const;
 export const LETTER_SPACING_RANGE = { min: -5, max: 20 } as const;
@@ -75,6 +80,7 @@ export const SETTING_KEYS = [
   "terminal.cursor_style",
   "terminal.cursor_blink",
   "terminal.scrollback",
+  "terminal.gpu_acceleration",
   "terminal.theme.auto_detect",
   "terminal.theme.dark",
   "terminal.theme.light",
@@ -98,6 +104,7 @@ export interface SettingsValues {
   "terminal.cursor_style": CursorStyle;
   "terminal.cursor_blink": boolean;
   "terminal.scrollback": number;
+  "terminal.gpu_acceleration": GpuAcceleration;
   "terminal.theme.auto_detect": boolean;
   "terminal.theme.dark": string;
   "terminal.theme.light": string;
@@ -156,6 +163,7 @@ export const FIELDS: readonly Field[] = [
     fallback: DEFAULT_SCROLLBACK,
     read: (raw) => (typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : undefined),
   },
+  { key: "terminal.gpu_acceleration", fallback: "auto", read: (raw) => oneOf(GPU_ACCELERATION, raw) },
   { key: "terminal.theme.auto_detect", fallback: true, read: (raw) => (typeof raw === "boolean" ? raw : undefined) },
   { key: "terminal.theme.dark", fallback: "crew-dark", read: (raw, valid) => themeOf(raw, valid) },
   { key: "terminal.theme.light", fallback: "crew-light", read: (raw, valid) => themeOf(raw, valid) },

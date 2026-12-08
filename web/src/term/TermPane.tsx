@@ -79,14 +79,17 @@ export function TermPane({ address, label, uiTheme, focused, visible, slot, onCl
   if (label !== null) known.current = { address, label };
   const name = label ?? (known.current?.address === address ? known.current.label : address);
 
-  // 外观交给服务（写在打开会话之前：第一次建 xterm 就用上当前设置）。
+  // 外观交给服务（写在打开会话之前：第一次建 xterm 就用上当前设置）。用 layout effect，和下面打开会话的
+  // layout effect 同一批、排在它前面：普通 effect 要等打开之后才跑，第一个终端会先按默认设置建（渲染器选
+  // DOM 的用户也会先建一个 WebGL 上下文）。
   const linkTitle = t("Follow link ({key} + click)", { key: linkModifierLabel(isMac()) });
   const options = termOptions(settings, palette);
   const optionsKey = JSON.stringify(options);
-  useEffect(() => {
-    termSessions.configure({ options, linkTitle });
+  const gpu = settings.gpuAcceleration;
+  useLayoutEffect(() => {
+    termSessions.configure({ options, gpu, linkTitle });
     // `options` 每次渲染都是新对象，按内容（`optionsKey`）决定要不要再套一次。
-  }, [optionsKey, linkTitle]);
+  }, [optionsKey, gpu, linkTitle]);
 
   // 挂上这个地址的会话。换终端时新会话接手这个格子的 xterm（见 TermSessions 的文件头），不闪；旧会话
   // 由工作区在它离开模型后结束。和下面的停放 / 恢复一样放在 layout effect：要排在它前面。

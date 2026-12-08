@@ -59,6 +59,8 @@ import {
   type SessionState,
 } from "./sessionState";
 import { mayTakeFocus } from "./focusPolicy";
+import { AtlasWatch, wantsGl } from "./glAtlas";
+import type { GpuAcceleration } from "../../prefs/appToml";
 import { HandshakeGate } from "./gate";
 import { CLOSED_LINK, openLink, type TermLink } from "./link";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
@@ -106,9 +108,11 @@ export interface TermHandle {
   paste(data: string): void;
 }
 
-/** 全部终端共用的外观设置（终端设置 + 配色）与悬停链接的提示。 */
+/** 全部终端共用的外观设置（终端设置 + 配色）、渲染器与悬停链接的提示。 */
 export interface TermLook {
   options: ITerminalOptions;
+  /** 用不用 WebGL（`terminal.gpu_acceleration`）。 */
+  gpu: GpuAcceleration;
   /** `.term-host[title]`：悬停在 OSC 8 链接上时的提示（跟界面语言）。 */
   linkTitle: string;
 }
@@ -147,6 +151,11 @@ function onSidebarRow(host: HTMLElement | null): boolean {
   return active.closest("#aside .row") !== null;
 }
 
+/** 在用 WebGL 的终端：图集合并后全部重传贴图（`glAtlas.ts`）。 */
+const atlasWatch = new AtlasWatch();
+/** 这个页面里 WebGL 加载失败过：`auto` 时不再试，直到设置改了（VS Code 的 `_suggestedRendererType`）。 */
+let glFailed = false;
+
 /**
  * WebGL 插件 dispose 只摘掉画布，上下文要等垃圾回收；浏览器对同时存在的上下文数有上限（Chromium 16
  * 个），反复开关终端会把最早的挤掉。所以交还时主动 `loseContext`。`before` 是加载插件之前已有的画布：
@@ -178,6 +187,7 @@ class Engine {
   private readonly disposables: IDisposable[] = [];
   private webgl: WebglAddon | null = null;
   private releaseGl: () => void = () => {};
+  private forgetAtlas: () => void = () => {};
   private readonly restoreNonce: () => void;
 
   constructor(host: HTMLElement, look: TermLook) {
@@ -320,7 +330,7 @@ class Engine {
       }
       return false;
     });
-    this.loadGl();
+    this.useRenderer(look.gpu);
   }
 
   /**
@@ -350,8 +360,15 @@ class Engine {
     this.owner?.host?.removeAttribute("title");
   }
 
-  /** WebGL 要等 `open()` 之后（要有挂在文档里的元素）。拿不到上下文、上下文丢了：都留给 DOM 渲染。 */
-  loadGl(): void {
+  /**
+   * 按设置用 WebGL 或 DOM（`terminal.gpu_acceleration`）。WebGL 要等 `open()` 之后（要有挂在文档里的元素）；
+   * 拿不到上下文就记下失败，`auto` 时本页不再试。上下文丢了退回 DOM，下次变为可见时再试（`setVisible`）。
+   */
+  useRenderer(gpu: GpuAcceleration): void {
+    if (!wantsGl(gpu, glFailed)) {
+      this.dropGl();
+      return;
+    }
     if (this.webgl !== null) return;
     const root = this.terminal.element;
     if (root === undefined) return;
@@ -359,18 +376,43 @@ class Engine {
       const before = new Set(root.querySelectorAll("canvas"));
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => {
-        webgl.dispose();
-        if (this.webgl === webgl) this.webgl = null;
-        this.renderer = "dom";
-        this.owner?.publish();
+        if (this.webgl === webgl) this.dropGl(true);
+        else webgl.dispose();
       });
+      // 图集合并后所有 WebGL 终端重传贴图（`glAtlas.ts`；上游修复 xtermjs/xterm.js#5883 之前的兜底）。
+      webgl.onRemoveTextureAtlasCanvas(() => atlasWatch.atlasMerged());
       this.terminal.loadAddon(webgl);
       this.webgl = webgl;
       this.releaseGl = glReleaser(root, before);
-      this.renderer = "webgl";
+      this.forgetAtlas = atlasWatch.add(this.terminal);
+      this.setRenderer("webgl");
     } catch {
-      this.renderer = "dom";
+      glFailed = true;
+      this.setRenderer("dom");
     }
+  }
+
+  /**
+   * 卸下 WebGL（设置改成 DOM、上下文丢了）：xterm 自己换回 DOM 渲染。`lost`：上下文已经丢了，不用再
+   * `loseContext`（对丢了的上下文再调只会报 GL 错误）。
+   */
+  private dropGl(lost = false): void {
+    const webgl = this.webgl;
+    if (webgl !== null) {
+      this.webgl = null;
+      this.forgetAtlas();
+      this.forgetAtlas = () => {};
+      webgl.dispose();
+      if (!lost) this.releaseGl();
+      this.releaseGl = () => {};
+    }
+    this.setRenderer("dom");
+  }
+
+  private setRenderer(renderer: "webgl" | "dom"): void {
+    if (this.renderer === renderer) return;
+    this.renderer = renderer;
+    this.owner?.publish();
   }
 
   /** 把画面挂到 `host` 里（已经在里面就不动）。 */
@@ -390,6 +432,7 @@ class Engine {
   dispose(): void {
     for (const disposable of this.disposables) disposable.dispose();
     this.webgl = null;
+    this.forgetAtlas();
     this.terminal.dispose();
     this.releaseGl();
     this.restoreNonce();
@@ -508,7 +551,7 @@ class Session {
     }
     // 被淘汰过：新建 xterm，连接时握手带的 history 把画面和滚动历史补回来（PLAN §4.26 WB2）。
     if (this.host !== null) this.ensureEngine(this.host).attach(this.host);
-    this.engine?.loadGl();
+    this.engine?.useRenderer(this.service.look.gpu);
     this.service.balance();
     this.retry = NO_RETRIES;
     this.patch({ phase: "connecting", notice: null });
@@ -659,9 +702,10 @@ class Session {
     this.service.reportCwd(this, cwd);
   }
 
-  /** 外观变了（字体、配色）：套上去，下一帧重新量（xterm 换字体后要重新测字宽）。 */
-  restyle(options: ITerminalOptions): void {
+  /** 外观或渲染器设置变了：套上去，下一帧重新量（xterm 换字体、换渲染器后格子尺寸会变）。 */
+  restyle(options: ITerminalOptions, gpu: GpuAcceleration): void {
     this.engine?.apply(options);
+    this.engine?.useRenderer(gpu);
     this.refitSoon(false);
   }
 
@@ -953,7 +997,7 @@ class Session {
 
 /** 会话服务。全应用一个（`termSessions`）。 */
 export class TermSessions {
-  look: TermLook = { options: {}, linkTitle: "" };
+  look: TermLook = { options: {}, gpu: "auto", linkTitle: "" };
   private readonly sessions = new Map<string, Session>();
   /** 格子 → 现在拿着这个格子 xterm 的会话。 */
   private readonly slots = new Map<string, Session>();
@@ -1135,9 +1179,12 @@ export class TermSessions {
   /** 终端设置或配色变了：套到所有开着的终端上，重新量行列。 */
   configure(look: TermLook): void {
     const changed = JSON.stringify(look.options) !== JSON.stringify(this.look.options);
+    const gpu = look.gpu !== this.look.gpu;
     this.look = look;
-    if (!changed) return;
-    for (const session of this.sessions.values()) session.restyle(look.options);
+    // 设置改了就重新判断（VS Code 改 `gpuAcceleration` 时也清掉「WebGL 失败过」）。
+    if (gpu) glFailed = false;
+    if (!changed && !gpu) return;
+    for (const session of this.sessions.values()) session.restyle(look.options, look.gpu);
   }
 
   /**
