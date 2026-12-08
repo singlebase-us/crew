@@ -129,6 +129,16 @@ export const ROOT_PATH_MAX = 40;
  * 根（`/`、`C:\`）没有最后一段，原样显示；超过 40 列的名字中间省略。
  */
 export function dirName(cwd: string): string | null {
+  const name = lastDir(cwd);
+  return name === null ? null : middle(name, ROOT_PATH_MAX);
+}
+
+/** 目录名不省略：左栏组头要完整显示 `title · 目录`（用户 2026-12-08），放不下由界面折行。 */
+export function dirNameFull(cwd: string): string | null {
+  return lastDir(cwd);
+}
+
+function lastDir(cwd: string): string | null {
   const path = cwd.trim();
   if (path === "") return null;
   const trimmed = path.replace(/[\\/]+$/, "");
@@ -136,7 +146,7 @@ export function dirName(cwd: string): string | null {
   if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`;
   const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   const name = cut === -1 ? trimmed : trimmed.slice(cut + 1);
-  return name === "" ? null : middle(name, ROOT_PATH_MAX);
+  return name === "" ? null : name;
 }
 
 /** 中间省略：头尾各留一部分（`~/pcxx/…/ezjoin-platform`），码点计长度，不劈代理对。 */
@@ -162,21 +172,30 @@ export function rootName(
   staffTitle: string | null | undefined,
   instanceName: string | null | undefined,
   cwd: string | null | undefined,
+  options: { fullDir?: boolean } = {},
 ): string | null {
-  return rootLabel(staffTitle ?? instanceName ?? null, cwd);
+  return rootLabel(staffTitle ?? instanceName ?? null, cwd, options);
 }
 
-/** 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`）。 */
-export function rootLabel(title: string | null | undefined, cwd: string | null | undefined): string | null {
+/**
+ * 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`）。
+ * `fullDir` 时不中间省略目录（左栏组头用，用户 2026-12-08，放不下由界面折行）。
+ */
+export function rootLabel(
+  title: string | null | undefined,
+  cwd: string | null | undefined,
+  options: { fullDir?: boolean } = {},
+): string | null {
   const name = filled(title);
-  const dir = cwd === null || cwd === undefined ? null : dirName(cwd);
+  const dir = cwd === null || cwd === undefined ? null : options.fullDir === true ? dirNameFull(cwd) : dirName(cwd);
   if (name === null) return dir;
   return dir === null ? name : `${name} · ${dir}`;
 }
 
 /**
- * 左栏在岗实例行的小字（用户 2026-12-03：一行，不要两行）：有「在干什么」（`crew.doing`）时就写它，
- * 代替实例后缀；没有时照旧是 `shownNote`（实例后缀，或没有终端名时的员工名）。`doing` 已经折成一行。
+ * 左栏在岗实例行的小字：有「在干什么」（`crew.doing`）时就返回它（`doing: true`），代替实例后缀；
+ * 界面上它放在名字下面一行、折行显示全文（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）。
+ * 没有 doing 时照旧是 `shownNote`（实例后缀，或没有终端名时的员工名），跟在名字后面同一行。
  */
 export function instanceNote(shown: Shown, names: InstanceNames, doing: string | null): { text: string; doing: boolean } {
   if (doing !== null && doing !== "") return { text: doing, doing: true };

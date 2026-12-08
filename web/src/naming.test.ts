@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dirName, instanceNote, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
+import { dirName, dirNameFull, instanceNote, instanceSuffix, rootLabel, rootName, ROOT_PATH_MAX, shownInstance, shownName, shownNote, shownTerminal, spokenName, staffOfInstanceName } from "./naming.ts";
 
 test("shownName leads with the title and keeps the instance suffix", () => {
   const shown = shownName({ title: "高级前端工程师", staff: "senior-fe", instance: "senior-fe-term-view" });
@@ -154,6 +154,17 @@ test("dirName elides the middle of a very long name", () => {
   assert.ok(shown !== null && [...shown].length <= ROOT_PATH_MAX);
   assert.ok(shown.endsWith("ezjoin-platform"));
   assert.ok(shown.includes("…"));
+});
+
+test("dirNameFull keeps the whole last segment for the sidebar group head", () => {
+  // 用户 2026-12-08：组头要完整显示 `title · 目录`，目录不再中间省略（放不下由界面折行）。
+  const long = "a".repeat(60) + "-ezjoin-platform";
+  assert.equal(dirNameFull(`/home/u/${long}/`), long);
+  assert.equal(dirNameFull("/home/p3g4s"), "p3g4s");
+  assert.equal(dirNameFull("C:\\"), "C:\\");
+  assert.equal(dirNameFull("  "), null);
+  assert.equal(rootLabel("项目经理", `/home/u/${long}`, { fullDir: true }), `项目经理 · ${long}`);
+  assert.equal(rootLabel("项目经理", `/home/u/${long}`), `项目经理 · ${dirName(`/home/u/${long}`)}`);
 });
 
 test("rootLabel joins the title and the directory, and degrades while either is missing", () => {

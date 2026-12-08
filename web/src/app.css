@@ -4,7 +4,7 @@
   --bg: #0B0C0E; --panel: #111316; --panel2: #171A1E; --line: #23262B; --line2: #2E3238;
   --fg: #E7E9EC; --muted: #9BA1A9; --faint: #80868F; --accent: #E5A44C;
   --w: #58A6FF; --i: #8B949E; --b: #F0883E; --d: #3FB950;
-  --radius: 5px; --row: 32px;
+  --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
   /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸，颜色全部沿用上面的变量，不新增颜色。 */
   --topbar-h: 40px; --tab-h: 26px; --tab-min: 88px; --tab-max: 200px; --tab-slot: 20px;
   --rail: 2px; --icon: 26px;
@@ -418,6 +418,29 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
 .staff-empty p { margin: 0 0 8px; }
 /* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行并省略，右边的状态图标不被挤走。 */
 .row.inst .name, .row.grp .name { flex: 1 1 auto; min-width: 0; }
+/* 组头（用户 2026-12-08）：名字、agent 小字和计数都完整显示，名字放不下就折行，不再出现「…」。
+   行高随名字变；箭头、agent、计数、状态图标仍只占第一行并在这条高度里居中。名字以外的部件
+   `flex:none`，否则名字很长时计数会被压成几个像素（计数自身有 overflow:hidden，最小宽度会变成 0）。
+   没有 doing 的组头也走这条规则：上下内边距取「行高减一行文字」的一半，一行时总高仍是 `--row`。 */
+.row.grp { height: auto; min-height: var(--row); align-items: flex-start; white-space: normal; padding-top: calc((var(--row) - var(--row-line)) / 2); padding-bottom: calc((var(--row) - var(--row-line)) / 2); }
+.row.grp > :not(.name) { min-height: var(--row-line); display: inline-flex; align-items: center; flex: none; }
+.row.grp > .r { overflow: visible; }
+/* `flex-basis:0`：名字里是可折行的长文本，`auto` 会取不折行时的整行宽度当基准，同一排里
+   `overflow:hidden` 的计数（`.r`）最小宽度是 0，就被压成几个像素（评审 P0-1）。基准给 0 后
+   名字只吃剩余宽度，其他部件按自身宽度排。 */
+.row.grp .name, .row.grp .name.inst-open { flex-basis: 0; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+.row.grp .inst-name-line { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+/* 在岗实例的 doing（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）：名字下面折行显示全文，
+   不再截成「…」。行高随内容长，名字以外的部件都放在第一行那一条里，doing 的缩进因此和名字左边对齐。
+   名字那一行仍省略，长名字不会把状态图标挤出去。 */
+.row.inst.has-doing, .row.grp.has-doing { height: auto; min-height: var(--row); align-items: flex-start; white-space: normal; padding-top: 4px; padding-bottom: 5px; }
+/* 名字以外的部件（箭头、agent 图标、状态图标、组头的计数）只占第一行的高度并在这条高度里居中：
+   图标按钮的基线是它的下沿，直接按基线对齐会把箭头压到第二行（2026-12-08 实测）。高度用
+   `--row-line`，组头与实例行走同一行高（都是 `body` 的 14px / 1.6）。 */
+.row.inst.has-doing > :not(.name) { min-height: var(--row-line); display: inline-flex; align-items: center; }
+.row.inst.has-doing .name, .row.grp.has-doing .name { display: flex; flex-direction: column; align-items: stretch; flex-basis: 0; }
+.inst-name-line { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inst-doing { display: block; margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 /* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
 .inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
 /* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），

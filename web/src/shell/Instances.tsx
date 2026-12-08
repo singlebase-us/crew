@@ -368,11 +368,12 @@ export function InstancesPane({
     />
   );
 
-  // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口。
-  const openButton = (address: string, spoken: string, content: ReactNode) => (
+  // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口。有 doing 时多一行（`has-doing`），
+  // 按钮变成两行的列，第一行名字仍然省略、第二行折行显示全文（用户 2026-12-08）。
+  const openButton = (address: string, spoken: string, content: ReactNode, hasDoing = false) => (
     <button
       type="button"
-      className="inst-open name"
+      className={"inst-open name" + (hasDoing ? " has-doing" : "")}
       aria-label={t("Open the terminal of {name}", { name: spoken })}
       onClick={(event) => {
         event.stopPropagation();
@@ -392,8 +393,9 @@ export function InstancesPane({
     );
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownOf(terminal)) ?? t("(unnamed)");
-  // 一行（用户 2026-12-03）：主名后面的小字有「在干什么」（`crew.doing`，PLAN §4.33）就写它、代替实例
-  // 后缀；整行超长时省略，全文在行的 `title` 里。实例名只在没有 doing 时兜底显示。
+  // 两行（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）：有「在干什么」（`crew.doing`，
+  // PLAN §4.33）就放到名字下面折行显示全文，不再截成「…」；没有时照旧是名字 + 实例后缀一行。
+  // doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
   const nameCell = (terminal: HcTerminal) => {
     if (renaming === terminal.address) return renameInput(terminal);
     // 员工名要按实例名补出来：派出去的实例有终端名、不带 `crew.staff`，显示名右边仍要认得出是谁；
@@ -402,14 +404,19 @@ export function InstancesPane({
     const shown = shownOf(terminal);
     const note = instanceNote(shown, names, doingLine(terminal.doing));
     const main = !shown.titled ? <span className="mono">{shown.main ?? t("(unnamed)")}</span> : shown.main;
-    const content = (
+    const content = note.doing ? (
+      <>
+        <span className="inst-name-line">{main}</span>
+        <span className="faint inst-doing">{note.text}</span>
+      </>
+    ) : (
       <>
         {main}
-        {note.text !== "" ? <span className={note.doing ? "faint inst-doing" : "faint"}>{` ${note.text}`}</span> : null}
+        {note.text !== "" ? <span className="faint">{` ${note.text}`}</span> : null}
       </>
     );
-    return terminal.address ? openButton(terminal.address, spokenOf(terminal), content) : (
-      <span className="name">{content}</span>
+    return terminal.address ? openButton(terminal.address, spokenOf(terminal), content, note.doing) : (
+      <span className={"name" + (note.doing ? " has-doing" : "")}>{content}</span>
     );
   };
   /** 汇报对象一段：「→ 名字」，回退来的再注明来源。 */
@@ -476,10 +483,15 @@ export function InstancesPane({
   ) => {
     const owner = staffOfInstance(terminal, staffNames);
     const spoken = spokenOf(terminal);
+    // 重命名时行里只有输入框（`nameCell` 先返回 `renameInput`），没有 doing，就不该留两行的内边距。
+    const hasDoing = doingLine(terminal.doing) !== null && renaming !== terminal.address;
     return (
       <div
         className={
-          "row inst" + (focusPlace === "instance" && terminal.address === focus ? " sel" : "") + dragClass(options.key)
+          "row inst" +
+          (hasDoing ? " has-doing" : "") +
+          (focusPlace === "instance" && terminal.address === focus ? " sel" : "") +
+          dragClass(options.key)
         }
         title={
           terminal.address && openKeys.has(`term:${terminal.address}`)
@@ -577,11 +589,14 @@ export function InstancesPane({
     const ended =
       parent === null ? [] : [parent.address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
     // 组头就是根节点（`tree.map(groupHeader)` 只画最上层）：显示「title · 所在目录」（用户 2026-12-02，
-    // 目录从 `/cwd` 读来，还没回来时只有 title）。下面的员工行不改。
+    // 目录从 `/cwd` 读来，还没回来时只有 title）。组头要完整显示，目录不中间省略、名字放不下时折行
+    // （用户 2026-12-08）；下面的员工行不改。
     const root =
       parent === null
         ? null
-        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
+        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address), {
+            fullDir: true,
+          });
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
@@ -590,13 +605,22 @@ export function InstancesPane({
       ) : (
         root
       );
+    // 组头自己有 doing 时和实例行一样放名字下面折行显示全文（用户 2026-12-08）。
+    const parentDoing = parent === null || renaming === parent.address ? null : doingLine(parent.doing);
+    const labelContent =
+      parentDoing === null ? content : (
+        <>
+          <span className="inst-name-line">{content}</span>
+          <span className="faint inst-doing">{parentDoing}</span>
+        </>
+      );
     const label =
       parent !== null && renaming === parent.address ? (
         renameInput(parent)
       ) : openable && parent !== null ? (
-        openButton(parent.address, parentName, content)
+        openButton(parent.address, parentName, labelContent, parentDoing !== null)
       ) : (
-        <span className="name">{content}</span>
+        <span className={"name" + (parentDoing !== null ? " has-doing" : "")}>{labelContent}</span>
       );
     // 组头的 agent 也进提示：和实例行的 tip() 一样，读屏与悬停都能拿到；认不出的 agent 还会在
     // 名字后留小字（下面），图标只覆盖 pi / claude / codex。
@@ -616,6 +640,7 @@ export function InstancesPane({
         <div
           className={
             "row grp" +
+            (parentDoing === null ? "" : " has-doing") +
             (gone ? " gone" : "") +
             (focusPlace === "group" && parent !== null && parent.address === focus ? " sel" : "")
           }
