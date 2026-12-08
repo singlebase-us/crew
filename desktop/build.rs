@@ -24,6 +24,8 @@ fn main() {
             "set_ui_theme",
             "list_fonts",
             "page_ready",
+            "get_app_config",
+            "set_app_config",
         ]));
     if let Err(e) = tauri_build::try_build(attrs) {
         eprintln!("crew-desktop build: {e:#}");

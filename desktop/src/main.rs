@@ -7,12 +7,14 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appfile;
 mod backend;
 mod browser;
 mod child;
 mod dev;
 mod fonts;
 mod launch;
+mod migrate;
 mod page;
 mod reveal;
 mod tray;
@@ -36,9 +38,10 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
+use appfile::{AppFile, Writer};
 use backend::{ApiReply, Backend, EventSink, Sink};
 use child::Running;
-use launch::{Config, Location, Os, Problem};
+use launch::{Cache, Location, Os, Problem, Spot};
 use reveal::UiTheme;
 use tray::{OnClose, Reopen, TrayTexts};
 
@@ -61,10 +64,13 @@ const BACKEND_STATE: &str = "backend-state";
 /// Sent to the crew window for every event serve pushes (PLAN §4.35.6); the
 /// payload is the event frame's text, e.g. `{"topic":"staff"}`, unparsed.
 const SERVE_EVENT: &str = "serve-event";
-const CONFIG_FILE: &str = "config.json";
 
 struct Shell {
-    config_path: PathBuf,
+    /// `app.toml` (PLAN §4.36). Never held together with `inner` or `cache`
+    /// (§4.36.4): a start remembers its location in `inner` first, lets go,
+    /// then writes the file.
+    app_file: Mutex<AppFile>,
+    cache: Mutex<CacheFile>,
     inner: Mutex<Inner>,
     /// Held while a background thread opens, shows or closes a window, so a
     /// start, a switch of location and the tray's 「打开窗口」 cannot overtake
@@ -83,6 +89,12 @@ struct Shell {
 struct TrayItems {
     open: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
+}
+
+/// `cache.json` and what it holds ([`Cache`]).
+struct CacheFile {
+    path: PathBuf,
+    cache: Cache,
 }
 
 /// What the tray shows and what it can switch to (proposal §3.3.1).
@@ -125,8 +137,10 @@ struct Restart {
 }
 
 struct Inner {
-    config: Config,
-    /// Problem from reading the config file, from the last start, or from a
+    /// The run locations: `[location]` of `app.toml` with the cached
+    /// `found` / `path` filled in.
+    config: launch::Config,
+    /// Problem from reading app.toml or migrating config.json, from the last start, or from a
     /// `crew serve` that died. The crew window shows it with Retry; the
     /// chooser shows it when the user switches location from there.
     error: Option<Problem>,
@@ -204,70 +218,69 @@ impl Shell {
     }
 }
 
-fn load_config(path: &Path) -> (Config, Option<Problem>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(c) => (c, None),
-            Err(e) => (
-                Config::default(),
-                Some(Problem::new(
-                    format!(
-                        "cannot parse the shell config file: {}: {e}",
-                        path.display()
-                    ),
-                    "fix this JSON file, or delete it and pick the run location again",
-                )),
-            ),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
-        Err(e) => (
-            Config::default(),
-            Some(Problem::new(
-                format!("cannot read the shell config file: {}: {e}", path.display()),
-                "check the permissions on this file",
-            )),
-        ),
+impl Shell {
+    /// Writes what a start remembered for `loc`: the user's part to
+    /// `app.toml`, `found` / `path` to `cache.json`. A failure only costs the
+    /// next start (stderr says so); this start goes on.
+    fn save_location(&self, loc: &Location, spot: &Spot) {
+        if let Ok(mut file) = self.app_file.lock()
+            && let Err(p) = file.write(&appfile::remember_ops(loc, spot), Writer::Shell)
+        {
+            eprintln!(
+                "crew-desktop: the run location was not saved: {}\nhint: {}",
+                p.message, p.hint
+            );
+        }
+        self.update_cache(|c| c.note(loc, spot));
     }
-}
 
-/// Writes through a temp file + rename so a crash never leaves half a file.
-fn save_config(path: &Path, config: &Config) -> Result<(), Problem> {
-    let fail = |e: &dyn std::fmt::Display| {
-        Problem::new(
-            format!(
-                "cannot write the shell config file: {}: {e}",
-                path.display()
-            ),
-            "check that the shell config directory is writable; this start still uses what you entered",
-        )
-    };
-    let dir = path
-        .parent()
-        .ok_or_else(|| fail(&"the path has no parent directory"))?;
-    std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
-    let text = serde_json::to_string_pretty(config).map_err(|e| fail(&e))?;
-    let tmp = dir.join(format!(".{CONFIG_FILE}.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, text).map_err(|e| fail(&e))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        fail(&e)
-    })
+    /// Changes the cache with `change` and writes it when that says it
+    /// changed.
+    fn update_cache(&self, change: impl FnOnce(&mut Cache) -> bool) {
+        let Ok(mut file) = self.cache.lock() else {
+            return;
+        };
+        if change(&mut file.cache)
+            && let Err(p) = appfile::save_cache(&file.path, &file.cache)
+        {
+            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+        }
+    }
+
+    /// `(ui_lang, ui_theme)` for the chooser and the first frame
+    /// ([`appfile::first_frame`]).
+    fn ui_hints(&self) -> (Option<String>, Option<String>) {
+        let hints = self
+            .app_file
+            .lock()
+            .map(|f| appfile::ui_hints(f.good_doc()))
+            .unwrap_or_default();
+        let cache = self
+            .cache
+            .lock()
+            .map(|c| c.cache.clone())
+            .unwrap_or_default();
+        appfile::first_frame(&hints, &cache)
+    }
 }
 
 #[derive(Serialize)]
 struct StateView {
-    config: Config,
+    config: launch::Config,
     distros: Vec<String>,
     windows: bool,
     home: String,
     /// The crew next to the shell, when it exists (native default).
     bundled: Option<String>,
+    /// `app.toml`, shown under 「高级」.
     config_path: String,
     /// Why the last start failed (or `crew serve` died), until the next start.
     error: Option<Problem>,
-    /// The crew page's last language (`set_ui_lang`), for the chooser page.
+    /// The chooser's language: `ui.lang` of `app.toml`, else what the crew
+    /// page last showed (`set_ui_lang`, `cache.json`).
     ui_lang: Option<String>,
-    /// The crew page's last theme (`set_ui_theme`): the chooser paints in it
+    /// The chooser's theme: `ui.theme` when it is `dark` / `light`, else what
+    /// the crew page last showed (`set_ui_theme`); the chooser paints in it
     /// instead of guessing from `prefers-color-scheme` ([`reveal`]).
     ui_theme: Option<String>,
 }
@@ -313,6 +326,12 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
             ))
         });
     let distros = listing.clone().unwrap_or_default();
+    let (ui_lang, ui_theme) = shell.ui_hints();
+    let config_path = shell
+        .app_file
+        .lock()
+        .map(|f| f.path().display().to_string())
+        .unwrap_or_default();
     let inner = shell
         .inner
         .lock()
@@ -323,14 +342,14 @@ async fn get_state(shell: State<'_, Shell>) -> Result<StateView, Problem> {
         windows: cfg!(windows),
         home: home(),
         bundled: bundled_crew().filter(|b| Path::new(b).is_file()),
-        config_path: shell.config_path.display().to_string(),
+        config_path,
         // Kept, not taken: the page can be reloaded to show it (a failed
         // start from the saved choice), and the next start clears it. A WSL
         // that does not answer takes that slot rather than leaving the
         // chooser loading forever (W4).
         error: inner.error.clone().or_else(|| listing.err()),
-        ui_lang: inner.config.ui_lang.clone(),
-        ui_theme: inner.config.ui_theme.clone(),
+        ui_lang,
+        ui_theme,
     })
 }
 
@@ -530,8 +549,8 @@ fn switch_location(app: AppHandle) {
     switch_location_now(&app);
 }
 
-/// The crew page switched language: the tray follows, and `ui_lang` is kept
-/// for the chooser and the next start.
+/// The crew page switched language: the tray follows, and the language is
+/// kept in `cache.json` (`ui_lang_seen`) for the chooser and the next start.
 #[tauri::command]
 fn set_ui_lang(shell: State<'_, Shell>, lang: String) -> Result<(), Problem> {
     tray::check_lang(&lang)?;
@@ -569,8 +588,9 @@ fn page_ready(window: WebviewWindow, reveals: State<'_, Reveals>) {
 }
 
 /// The crew page's theme changed (or it started): the crew window's
-/// background follows at once, and `ui_theme` is kept so the next start opens
-/// the window in that colour before the page has painted ([`reveal`]).
+/// background follows at once, and the theme is kept in `cache.json`
+/// (`ui_theme_seen`) so the next start opens the window in that colour
+/// before the page has painted ([`reveal`]).
 #[tauri::command]
 fn set_ui_theme(app: AppHandle, shell: State<'_, Shell>, theme: String) -> Result<(), Problem> {
     let Some(parsed) = UiTheme::parse(&theme) else {
@@ -582,17 +602,49 @@ fn set_ui_theme(app: AppHandle, shell: State<'_, Shell>, theme: String) -> Resul
     if let Some(w) = app.get_webview_window(CREW) {
         let _ = w.set_background_color(Some(reveal::crew_background(parsed)));
     }
-    let Ok(mut inner) = shell.inner.lock() else {
-        return Ok(());
-    };
-    if inner.config.ui_theme.as_deref() == Some(parsed.tag()) {
-        return Ok(());
-    }
-    inner.config.ui_theme = Some(parsed.tag().to_string());
-    if let Err(p) = save_config(&shell.config_path, &inner.config) {
-        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-    }
+    shell.update_cache(|c| {
+        let tag = Some(parsed.tag().to_string());
+        let changed = c.ui_theme_seen != tag;
+        c.ui_theme_seen = tag;
+        changed
+    });
     Ok(())
+}
+
+/// `app.toml` as the crew page reads it (PLAN §4.36.5): the page alone
+/// interprets the fields.
+#[tauri::command]
+fn get_app_config(shell: State<'_, Shell>) -> Result<appfile::View, Problem> {
+    shell
+        .app_file
+        .lock()
+        .map(|f| f.view())
+        .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))
+}
+
+/// The crew page changes keys of `app.toml` (never `[location]`); the reply
+/// is the view after the write. A batch that breaks a rule, or a file with a
+/// syntax error, is refused with nothing written. Off the main thread: the
+/// write fsyncs, which on a slow or redirected `%APPDATA%` would stall the
+/// window. The page keeps at most one call in flight (PLAN §4.36.6), so
+/// calls cannot overtake each other.
+///
+/// `set_ui_lang` and `set_ui_theme` stay synchronous although they write
+/// `cache.json`: they write only when the value changed (page start, the
+/// user switching), and run in order on the main thread, so two quick
+/// switches can never leave the older one in the cache.
+#[tauri::command]
+async fn set_app_config(app: AppHandle, ops: Value) -> Result<appfile::View, Problem> {
+    let ops = appfile::ops_from_json(&ops)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Shell>()
+            .app_file
+            .lock()
+            .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?
+            .write(&ops, Writer::Page)
+    })
+    .await
+    .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
 }
 
 /// The chooser's Start: opens the crew window at once (its skeleton) and
@@ -792,21 +844,16 @@ fn start_blocking(
     // Saved whatever the outcome, so a wrong path is still shown next time.
     // The location saved before this start says whether WSL is being left
     // (D3: only the switch away from WSL stops the keep-awake client).
-    let (previous_last, save_result) = {
+    let previous_last = {
         let mut inner = shell
             .inner
             .lock()
             .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))?;
         let previous_last = inner.config.last.clone();
         inner.config.remember(&location, spot.clone());
-        (
-            previous_last,
-            save_config(&shell.config_path, &inner.config),
-        )
+        previous_last
     };
-    if let Err(p) = save_result {
-        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-    }
+    shell.save_location(&location, &spot);
     let resolved = resolved?;
     eprintln!(
         "crew-desktop: using {} ({:?})",
@@ -1048,11 +1095,11 @@ fn system_theme(window: &WebviewWindow) -> UiTheme {
         .unwrap_or(UiTheme::Dark)
 }
 
-/// The crew page's theme as it last reported it (`set_ui_theme`).
+/// The theme for the first frame: `ui.theme` of `app.toml` when fixed,
+/// else what the crew page last showed (`set_ui_theme`).
 fn saved_theme(app: &AppHandle) -> Option<UiTheme> {
-    let shell = app.state::<Shell>();
-    let inner = shell.inner.lock().ok()?;
-    inner.config.ui_theme.as_deref().and_then(UiTheme::parse)
+    let (_, theme) = app.state::<Shell>().ui_hints();
+    theme.as_deref().and_then(UiTheme::parse)
 }
 
 fn open_in_browser(url: &Url) {
@@ -1066,16 +1113,11 @@ fn open_in_browser(url: &Url) {
 }
 
 fn remember_ui_lang(shell: &Shell, lang: &str) {
-    let Ok(mut inner) = shell.inner.lock() else {
-        return;
-    };
-    if inner.config.ui_lang.as_deref() == Some(lang) {
-        return;
-    }
-    inner.config.ui_lang = Some(lang.to_string());
-    if let Err(p) = save_config(&shell.config_path, &inner.config) {
-        eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-    }
+    shell.update_cache(|c| {
+        let changed = c.ui_lang_seen.as_deref() != Some(lang);
+        c.ui_lang_seen = Some(lang.to_string());
+        changed
+    });
 }
 
 /// The settings page's 「Switch location…」 (`switch_location`): stops crew
@@ -1216,19 +1258,18 @@ fn refresh_login_path(app: &AppHandle, location: &Location, cached: &str) {
             return;
         };
         let shell = app.state::<Shell>();
-        let saved = {
+        let spot = {
             let Ok(mut inner) = shell.inner.lock() else {
                 return;
             };
             let mut spot = inner.config.spot(&location);
             spot.path = fresh;
-            inner.config.remember(&location, spot);
-            inner.config.clone()
+            inner.config.remember(&location, spot.clone());
+            spot
         };
-        if let Err(p) = save_config(&shell.config_path, &saved) {
-            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
-            return;
-        }
+        // Only the cache: the user's app.toml is not rewritten behind their
+        // back (PLAN §4.36.2).
+        shell.update_cache(|c| c.note(&location, &spot));
         eprintln!(
             "crew-desktop: the login shell PATH in {distro} changed; the next start will use it"
         );
@@ -1499,6 +1540,75 @@ fn alert(text: &str) {
 #[cfg(not(windows))]
 fn alert(_text: &str) {}
 
+/// Reads the app's settings at start (PLAN §4.36.7, §4.36.8): migrates an
+/// old `config.json` first, then reads `app.toml` and `cache.json`. An old
+/// file that cannot be read, or an `app.toml` that cannot be used, opens the
+/// chooser with the problem; a start still works, but is only saved once the
+/// file is fixed. A move that read the old file but could not finish only
+/// goes to stderr, and this start uses what it read (PLAN §4.36.7).
+fn load_settings(dir: &Path) -> (AppFile, CacheFile, launch::Config, Option<Problem>) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        eprintln!(
+            "crew-desktop: cannot create {}: {e}\nhint: check the permissions on its parent folder; settings are not saved until then",
+            dir.display()
+        );
+    }
+    let (mut error, partly) = match migrate::run(dir) {
+        Ok(migrate::Outcome::Partly { moved, problem }) => {
+            eprintln!("crew-desktop: {}\nhint: {}", problem.message, problem.hint);
+            (None, Some(*moved))
+        }
+        Ok(_) => (None, None),
+        Err(p) => {
+            eprintln!("crew-desktop: {}\nhint: {}", p.message, p.hint);
+            (Some(p), None)
+        }
+    };
+    let app_file = AppFile::load(dir.join(appfile::FILE_NAME));
+    let cache_path = dir.join(appfile::CACHE_NAME);
+    let (mut cache, cache_error) = appfile::load_cache(&cache_path);
+    if let Some(e) = cache_error.filter(|_| partly.is_none()) {
+        eprintln!(
+            "crew-desktop: {e}\nhint: it only holds what the app can find again; the next start rewrites it"
+        );
+    }
+    let view = app_file.view();
+    if let Some(e) = &view.error {
+        let message = match (e.line, e.column) {
+            (Some(line), Some(column)) => format!(
+                "{} has a syntax error at line {line}, column {column}: {}",
+                view.path, e.message
+            ),
+            _ => format!("cannot read {}: {}", view.path, e.message),
+        };
+        error.get_or_insert(Problem::new(
+            message,
+            "fix the file or delete it, then pick the run location again; until then the location you pick is not saved",
+        ));
+    }
+    let (mut config, bad) = appfile::location_from(app_file.good_doc());
+    for b in bad {
+        eprintln!(
+            "crew-desktop: app.toml: {b}; the default is used\nhint: fix that line in {}",
+            view.path
+        );
+    }
+    cache.fill(&mut config);
+    if let Some(moved) = partly {
+        config = moved.config;
+        cache = moved.cache;
+    }
+    (
+        app_file,
+        CacheFile {
+            path: cache_path,
+            cache,
+        },
+        config,
+        error,
+    )
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1539,19 +1649,21 @@ fn main() {
             set_ui_lang,
             set_ui_theme,
             list_fonts,
-            page_ready
+            page_ready,
+            get_app_config,
+            set_app_config
         ])
         .manage(Reveals::default())
         .setup(|app| {
-            let dir = app.path().app_config_dir()?;
-            let config_path = dir.join(CONFIG_FILE);
-            let (config, error) = load_config(&config_path);
+            let dir = dev::app_dir(app.path().app_config_dir()?);
+            let (app_file, cache, config, error) = load_settings(&dir);
             // The chooser window is not created from tauri.conf.json
             // (`create: false`): with a saved choice the crew window opens
             // straight away and shows its skeleton while serve starts.
             let saved = error.is_none().then(|| config.saved_start()).flatten();
             app.manage(Shell {
-                config_path,
+                app_file: Mutex::new(app_file),
+                cache: Mutex::new(cache),
                 inner: Mutex::new(Inner {
                     config,
                     error,
@@ -1664,6 +1776,66 @@ mod tests {
 
     /// PLAN §4.12, §4.31: the chooser window `main` gets its three commands,
     /// the crew page its own set; neither gets the other's.
+    /// A move from config.json that read the old file but could not write
+    /// cache.json does not open the chooser: the location is known (AT1
+    /// review P2-1).
+    #[test]
+    fn a_partly_moved_config_json_does_not_open_the_chooser() {
+        let dir = std::env::temp_dir().join(format!("crew-desktop-partly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(crate::appfile::CACHE_NAME)).unwrap();
+        std::fs::write(
+            dir.join(crate::migrate::LEGACY_NAME),
+            r#"{"last": {"kind": "wsl", "distro": "Ubuntu"}, "wsl": {"Ubuntu": {"exe": "/c", "found": "/f", "path": "/p"}}, "ui_theme": "dark"}"#,
+        )
+        .unwrap();
+        let (_, cache, config, error) = super::load_settings(&dir);
+        let saved = config.saved_start();
+        let found = config
+            .spot(&Location::Wsl {
+                distro: "Ubuntu".into(),
+            })
+            .found;
+        let theme = cache.cache.ui_theme_seen.clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(error, None);
+        assert_eq!(
+            saved,
+            Some((
+                Location::Wsl {
+                    distro: "Ubuntu".into()
+                },
+                String::new(),
+                String::new()
+            ))
+        );
+        assert_eq!(found, "/f");
+        assert_eq!(theme.as_deref(), Some("dark"));
+    }
+
+    /// `CREW_DEV_APP_DIR` moves app.toml only in a development build; the
+    /// installed app always uses the app config folder (PLAN §4.36.2).
+    #[test]
+    fn the_app_file_lives_in_the_config_dir_unless_dev_overrides_it() {
+        use std::path::PathBuf;
+        let config = PathBuf::from("/home/u/.config/dev.herdrcrew.desktop");
+        let dev = std::env::temp_dir().join("crew-dev-app-dir");
+        let var = Some(dev.display().to_string());
+        assert_eq!(
+            crate::dev::pick_app_dir(false, var.clone(), config.clone()),
+            config
+        );
+        assert_eq!(crate::dev::pick_app_dir(true, var, config.clone()), dev);
+        assert_eq!(crate::dev::pick_app_dir(true, None, config.clone()), config);
+        assert_eq!(
+            crate::dev::pick_app_dir(true, Some("  ".into()), config.clone()),
+            config
+        );
+        let relative = crate::dev::pick_app_dir(true, Some("app-dir".into()), config);
+        assert!(relative.is_absolute(), "{}", relative.display());
+        assert!(relative.ends_with("app-dir"));
+    }
+
     #[test]
     fn capabilities_grant_the_windows_the_least_they_need() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1719,11 +1891,13 @@ mod tests {
             perms,
             [
                 "allow-api",
+                "allow-get-app-config",
                 "allow-get-backend",
                 "allow-get-desktop",
                 "allow-list-fonts",
                 "allow-page-ready",
                 "allow-retry-start",
+                "allow-set-app-config",
                 "allow-set-ui-lang",
                 "allow-set-ui-theme",
                 "allow-switch-location",

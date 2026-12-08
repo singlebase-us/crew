@@ -12,8 +12,13 @@
 //!   points it at this worktree's build, never at `~/.cargo/bin/crew`.
 //! - `CREW_DEV_HOME`: passed to crew serve as `CREW_HOME`, so development
 //!   does not touch the real `~/.crew`.
+//! - `CREW_DEV_APP_DIR`: the folder for `app.toml` and `cache.json`
+//!   instead of the app config folder, so development and verify-crew never
+//!   touch the user's own settings (PLAN §4.36.2). `make app-dev` sets it.
 //! - `CREW_DEV_MOCK=1`: open the crew window at once, without starting crew
 //!   serve; the page talks to the mock backend (`web/dev/mock`).
+
+use std::path::PathBuf;
 
 use tauri::{AppHandle, Url};
 
@@ -38,6 +43,25 @@ pub fn crew() -> Option<String> {
 
 pub fn crew_home() -> Option<String> {
     var("CREW_DEV_HOME")
+}
+
+/// Where `app.toml` lives: `config_dir` (Tauri's app config folder) unless
+/// this is a development build with `CREW_DEV_APP_DIR` set.
+pub fn app_dir(config_dir: PathBuf) -> PathBuf {
+    pick_app_dir(
+        tauri::is_dev(),
+        std::env::var("CREW_DEV_APP_DIR").ok(),
+        config_dir,
+    )
+}
+
+/// [`app_dir`] without the process: a release build ignores the variable.
+/// A relative override is taken from the current directory.
+pub fn pick_app_dir(is_dev: bool, var: Option<String>, config_dir: PathBuf) -> PathBuf {
+    match var.filter(|v| is_dev && !v.trim().is_empty()) {
+        Some(v) => std::path::absolute(&v).unwrap_or_else(|_| PathBuf::from(v)),
+        None => config_dir,
+    }
 }
 
 pub fn mock() -> bool {

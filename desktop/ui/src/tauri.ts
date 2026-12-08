@@ -20,15 +20,11 @@ export interface Spot {
   workdir: string;
 }
 
-/** 外壳自己的配置文件（`launch::Config`）。 */
+/** 外壳记住的运行位置（`launch::Config`：app.toml 的 `[location]` 加上 cache.json 里探测到的 `found`，PLAN §4.36）。 */
 export interface Config {
   last: Location | null;
   native: Spot;
   wsl: Record<string, Spot>;
-  /** 网页上次的界面语言，网页换语言时经 `set_ui_lang` 告诉外壳（PLAN §4.31.1）。 */
-  ui_lang: string | null;
-  /** 网页上次的主题，经 `set_ui_theme` 告诉外壳。 */
-  ui_theme: string | null;
 }
 
 /** 要显示在窗口里的失败（`launch::Problem`）。 */
@@ -48,12 +44,13 @@ export interface StateView {
   home: string;
   /** 外壳旁边自带的 crew，存在时才有（本机模式的默认）。 */
   bundled: string | null;
+  /** app.toml 的绝对路径（PLAN §4.36.2）。 */
   config_path: string;
-  /** 配置解析失败、上一次启动失败、或者 `crew serve` 死掉的原因；下一次启动时外壳清掉它。 */
+  /** app.toml 读不出、config.json 迁移失败、上一次启动失败、或者 `crew serve` 死掉的原因；下一次启动时外壳清掉它。 */
   error: Problem | null;
-  /** 同 `config.ui_lang`：网页的语言由外壳转述给选择页。 */
+  /** 选择页的语言：app.toml 的 `ui.lang`，没有时用网页上次经 `set_ui_lang` 报的（cache.json）。 */
   ui_lang: string | null;
-  /** 网页上次的主题（`dark` / `light`，网页经 `set_ui_theme` 报给外壳）；没有时跟系统。 */
+  /** 主题（`dark` / `light`）：app.toml 的 `ui.theme` 是这两个之一时用它，否则网页上次经 `set_ui_theme` 报的；都没有时跟系统。 */
   ui_theme: string | null;
 }
 
