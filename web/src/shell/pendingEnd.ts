@@ -100,7 +100,7 @@ export function visibleTerminals(
 
 /**
  * 左栏的实例树：组头的上级地址被结束就整组消失，子树里被结束的节点连子孙一起剪掉。
- * 剪过但仍有孩子时保留组头，计数由 `Instances` 重算。
+ * 剪过但仍有孩子时保留组头，状态汇总由 `Instances` 按剪过的孩子重算。
  */
 export function visibleTree(
   tree: readonly InstanceGroup[],

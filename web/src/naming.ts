@@ -133,11 +133,6 @@ export function dirName(cwd: string): string | null {
   return name === null ? null : middle(name, ROOT_PATH_MAX);
 }
 
-/** 目录名不省略：左栏组头要完整显示 `title · 目录`（用户 2026-12-08），放不下由界面折行。 */
-export function dirNameFull(cwd: string): string | null {
-  return lastDir(cwd);
-}
-
 function lastDir(cwd: string): string | null {
   const path = cwd.trim();
   if (path === "") return null;
@@ -172,22 +167,20 @@ export function rootName(
   staffTitle: string | null | undefined,
   instanceName: string | null | undefined,
   cwd: string | null | undefined,
-  options: { fullDir?: boolean } = {},
 ): string | null {
-  return rootLabel(staffTitle ?? instanceName ?? null, cwd, options);
+  return rootLabel(staffTitle ?? instanceName ?? null, cwd);
 }
 
 /**
- * 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`）。
- * `fullDir` 时不中间省略目录（左栏组头用，用户 2026-12-08，放不下由界面折行）。
+ * 根节点的「名字 · 目录」：名字见 `rootName`，目录只取最后一段（`dirName`，太长时中间省略）。
+ * 左栏组头与协作图节点共用；左栏放不下时由界面用省略号截断。
  */
 export function rootLabel(
   title: string | null | undefined,
   cwd: string | null | undefined,
-  options: { fullDir?: boolean } = {},
 ): string | null {
   const name = filled(title);
-  const dir = cwd === null || cwd === undefined ? null : options.fullDir === true ? dirNameFull(cwd) : dirName(cwd);
+  const dir = cwd === null || cwd === undefined ? null : dirName(cwd);
   if (name === null) return dir;
   return dir === null ? name : `${name} · ${dir}`;
 }
