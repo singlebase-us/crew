@@ -156,6 +156,15 @@ test("dirName elides the middle of a very long name", () => {
   assert.ok(shown.includes("…"));
 });
 
+test("dirName keeps the whole last segment when the caller asks for no elision", () => {
+  // 左栏组头（用户 2026-12-08）：放不下时由界面右端渐变淡出，文字里不再插「…」。
+  const long = "a".repeat(60) + "-ezjoin-platform";
+  assert.equal(dirName(`/home/u/${long}`, false), long);
+  assert.equal(rootLabel("项目经理", `/home/u/${long}`, false), `项目经理 · ${long}`);
+  // 不传 `elide` 时仍是协作图那条路：中间省略。
+  assert.ok(dirName(`/home/u/${long}`) !== long);
+});
+
 test("rootLabel joins the title and the directory, and degrades while either is missing", () => {
   assert.equal(rootLabel("项目经理", "/home/u/pcxx/ezjoin-platform"), "项目经理 · ezjoin-platform");
   assert.equal(rootLabel("项目经理", null), "项目经理");

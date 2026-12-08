@@ -4,7 +4,7 @@
 
 /** 默认宽度（px），也是双击拖动条恢复的值。 */
 export const ASIDE_DEFAULT = 280;
-/** 最窄（px）：再窄实例行的名字就只剩省略号。 */
+/** 最窄（px）：再窄实例行的名字就只剩淡出的开头几个字。 */
 export const ASIDE_MIN = 180;
 /** 最宽占视口的比例：右侧至少留一半给终端和文档。 */
 export const ASIDE_MAX_RATIO = 0.5;

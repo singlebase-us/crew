@@ -52,27 +52,34 @@ function staffOfInstance(terminal: { name?: string | null; staff?: string | null
 }
 
 /**
- * 名字下面的 doing 行（用户 2026-12-08 追加）：一行不折，放不下时右端渐变淡出，不用「…」。
+ * 在岗树里的一行文字（用户 2026-12-08）：一行不折，放不下时右端渐变淡出，不用「…」。
+ * 名字行（主名 + faint 说明、组头的「title · 目录」）与 doing 行共用这一个部件；名字行里
+ * 有多段 span 时整行作为一个淡出单元，不逐段淡。
  *
- * 渐变只在真的放不下时挂上（`scrollWidth > clientWidth`）：短 doing 一个像素也不淡，否则
- * 看上去像被截掉了。左栏拖动、窗口缩放会改这一行的宽度，用 `ResizeObserver` 重新量；
+ * 渐变只在真的放不下时挂上（`scrollWidth > clientWidth`）：短文本一个像素也不淡，否则
+ * 看上去像被截掉了。左栏拖动、窗口缩放会改宽度（`ResizeObserver`），文本换了也要重量；
  * 渲染后立刻量（`useLayoutEffect`），免得先画一帧没有渐变的文字再跳。
  */
-function DoingLine({ text }: { text: string }) {
+function FadeLine({ className, children }: { className?: string; children: ReactNode }) {
   const ref = useRef<HTMLSpanElement | null>(null);
   const [overflowing, setOverflowing] = useState(false);
+  const measure = () => {
+    const el = ref.current;
+    if (el !== null) setOverflowing(el.scrollWidth > el.clientWidth + 1);
+  };
+  // 不写依赖：每次渲染后都重量一次。换掉文本时元素的宽度可能一个像素都不动，ResizeObserver
+  // 收不到通知；只在尺寸变化时重量会漏掉「同样的宽度、更长的字」。
+  useLayoutEffect(measure);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el === null) return;
-    const measure = () => setOverflowing(el.scrollWidth > el.clientWidth + 1);
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text]);
+  }, []);
   return (
-    <span ref={ref} className={"faint inst-doing" + (overflowing ? " over" : "")}>
-      {text}
+    <span ref={ref} className={["fade", className, overflowing ? "over" : ""].filter(Boolean).join(" ")}>
+      {children}
     </span>
   );
 }
@@ -402,7 +409,7 @@ export function InstancesPane({
   );
 
   // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口。有 doing 时多一行（`has-doing`），
-  // 按钮变成两行的列，第一行名字、第二行 doing 都只占一行，放不下时右端省略 / 渐隐（用户 2026-12-08）。
+  // 按钮变成两行的列，第一行名字、第二行 doing 都只占一行，放不下时右端渐变淡出（用户 2026-12-08）。
   const openButton = (address: string, spoken: string, content: ReactNode, hasDoing = false) => (
     <button
       type="button"
@@ -427,8 +434,9 @@ export function InstancesPane({
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownOf(terminal)) ?? t("(unnamed)");
   // 两行（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）：有「在干什么」（`crew.doing`，
-  // PLAN §4.33）就放到名字下面一行显示（不折行，放不下右端渐隐，见 `DoingLine`）；没有时
-  // 照旧是名字 + 实例后缀一行。doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
+  // PLAN §4.33）就放到名字下面一行显示（不折行，放不下右端渐变淡出，见 `FadeLine`）；没有时
+  // 照旧是名字 + 实例后缀一行，整行（主名 + faint 说明）也由同一个 `FadeLine` 淡出。
+  // doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
   const nameCell = (terminal: HcTerminal) => {
     // 员工名要按实例名补出来：派出去的实例有终端名、不带 `crew.staff`，显示名右边仍要认得出是谁；
     // 网页 shell 里前台跑员工时两道都有（名字 `shell-<n>` 不算它的实例后缀，见 `naming.ts`）。
@@ -441,7 +449,7 @@ export function InstancesPane({
       return note.doing ? (
         <span className="name">
           {renameInput(terminal)}
-          <DoingLine text={note.text} />
+          <FadeLine className="faint inst-doing">{note.text}</FadeLine>
         </span>
       ) : (
         renameInput(terminal)
@@ -450,14 +458,14 @@ export function InstancesPane({
     const main = !shown.titled ? <span className="mono">{shown.main ?? t("(unnamed)")}</span> : shown.main;
     const content = note.doing ? (
       <>
-        <span className="inst-name-line">{main}</span>
-        <DoingLine text={note.text} />
+        <FadeLine>{main}</FadeLine>
+        <FadeLine className="faint inst-doing">{note.text}</FadeLine>
       </>
     ) : (
-      <>
+      <FadeLine>
         {main}
         {note.text !== "" ? <span className="faint">{` ${note.text}`}</span> : null}
-      </>
+      </FadeLine>
     );
     return terminal.address ? openButton(terminal.address, spokenOf(terminal), content, note.doing) : (
       <span className={"name" + (note.doing ? " has-doing" : "")}>{content}</span>
@@ -632,12 +640,13 @@ export function InstancesPane({
     const ended =
       parent === null ? [] : [parent.address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
     // 组头就是根节点（`tree.map(groupHeader)` 只画最上层）：显示「title · 所在目录」（用户 2026-12-02，
-    // 目录从 `/cwd` 读来，还没回来时只有 title）。组头和员工行一样一行显示、放不下用省略号截断
-    // （用户 2026-12-08，撤回同日 #380 的「整段折行」）。
+    // 目录从 `/cwd` 读来，还没回来时只有 title）。组头和员工行一样一行显示；这里不要 40 列
+    // 中间省略（`rootName` 的最后一个参数为 false），完整的最后一段交给右端渐变（用户 2026-12-08，
+    // 同日撤回 #380 的「整段折行」）。协作图节点仍用中间省略。
     const root =
       parent === null
         ? null
-        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
+        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address), false);
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
@@ -646,13 +655,14 @@ export function InstancesPane({
       ) : (
         root
       );
-    // 组头自己有 doing 时和实例行一样放名字下面显示（用户 2026-12-08），两行都不折行。
+    // 组头自己有 doing 时和实例行一样放名字下面显示（用户 2026-12-08），两行都不折行，
+    // 各自放不下时右端渐变淡出。
     const parentDoing = parent === null ? null : doingLine(parent.doing);
     const labelContent =
-      parentDoing === null ? content : (
+      parentDoing === null ? <FadeLine>{content}</FadeLine> : (
         <>
-          <span className="inst-name-line">{content}</span>
-          <DoingLine text={parentDoing} />
+          <FadeLine>{content}</FadeLine>
+          <FadeLine className="faint inst-doing">{parentDoing}</FadeLine>
         </>
       );
     const label =
@@ -663,7 +673,7 @@ export function InstancesPane({
         ) : (
           <span className="name">
             {renameInput(parent)}
-            <DoingLine text={parentDoing} />
+            <FadeLine className="faint inst-doing">{parentDoing}</FadeLine>
           </span>
         )
       ) : openable && parent !== null ? (
@@ -756,9 +766,9 @@ export function InstancesPane({
           {/* 没有图标可画的 agent（opencode、gemini、zsh……）仍在名字后写出名字，信息不会因为
               换成图标而丢掉；pi / claude / codex 由图标 + 提示给出，不再重复。 */}
           {parent?.agent && agentIconName(parent.agent) === null ? (
-            <span className="faint">{` ${parent.agent}`}</span>
+            <FadeLine className="faint">{` ${parent.agent}`}</FadeLine>
           ) : null}
-          {gone ? <span className="faint">{t("Gone")}</span> : null}
+          {gone ? <FadeLine className="faint">{t("Gone")}</FadeLine> : null}
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
           {parent === null ? <span className="inst-st" /> : statusIcon(iconWithReports(parent.status ?? parent.state, group.children))}
         </div>

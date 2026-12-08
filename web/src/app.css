@@ -451,24 +451,32 @@ textarea.text { resize: vertical; }
 /* ---- 在岗实例树（PLAN §4.8）---- */.row.inst, .row.grp, .row.staff { padding-left: calc(var(--tree-indent) + (var(--depth, 0)) * var(--tree-step)); gap: 6px; }
 aside .note { padding-left: calc(2px + var(--tree-indent)); }
 .staff-empty p { margin: 0 0 8px; }
-/* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行并省略，右边的状态图标不被挤走。组头
-   同样一行显示、放不下用省略号截断（用户 2026-12-08，同日撤回 #380 的「整段折行」）。 */
+/* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行，右边的状态图标不被挤走。组头
+   同样一行显示（用户 2026-12-08，同日撤回 #380 的「整段折行」）；在岗树里放不下的文字不再用
+   省略号，一律交给下面的 `.fade` 右端渐变淡出。 */
 .row.inst .name, .row.grp .name { flex: 1 1 auto; min-width: 0; }
 /* 在岗实例的 doing（用户 2026-12-08）：放在名字下面一行，和名字左边对齐；只占一行、不折行。
-   doing 写入时最多 32 列（`src/hc/report.rs` 的 DOING_MAX_COLUMNS），第二行有整行宽度，通常放得下；
-   放不下时右端渐变淡出、不用「…」（用户 2026-12-08 追加，掩码只在真放不下时挂上，见
-   `Instances.tsx` 的 `DoingLine`），全文在行的悬停提示里。名字那一行仍省略，长名字不会把状态图标挤出去。 */
+   doing 写入时最多 32 列（`src/hc/report.rs` 的 DOING_MAX_COLUMNS），第二行有整行宽度，通常放得下。 */
 .row.inst.has-doing, .row.grp.has-doing { height: auto; min-height: var(--row); align-items: flex-start; white-space: normal; padding-top: 4px; padding-bottom: 5px; }
 /* 名字以外的部件（箭头、agent 图标、状态图标）只占第一行的高度并在这条高度里居中：
    图标按钮的基线是它的下沿，直接按基线对齐会把箭头压到第二行（2026-12-08 实测）。高度用
    `--row-line`，组头与实例行走同一行高（都是 `body` 的 14px / 1.6）。 */
 .row.inst.has-doing > :not(.name), .row.grp.has-doing > :not(.name) { min-height: var(--row-line); display: inline-flex; align-items: center; }
 .row.inst.has-doing .name, .row.grp.has-doing .name { display: flex; flex-direction: column; align-items: stretch; flex-basis: 0; }
-.inst-name-line { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inst-doing { display: block; min-width: 0; max-width: 100%; margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: clip; }
-/* 放不下时右端淡出（用户 2026-12-08 追加）：用 mask 而不是叠一层背景色的伪元素，悬停 / 选中行的
-   底色换了渐变也不用跟着改。短 doing 不挂 `.over`，一个像素也不淡。 */
-.inst-doing.over { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.4em), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 1.4em), transparent); }
+/* 在岗树里的一行文字（用户 2026-12-08，把 #395 只给 doing 行做的淡出推广成一条规则）：名字行
+   （主名 + faint 说明、组头的「title · 目录」）、doing 行、组头的 agent 小字与「Gone」都套这一层。
+   一行不折；放不下时由 `Instances.tsx` 的 `FadeLine` 挂上 `.over` 右端渐变淡出，不用「…」。
+   掩码只在真放不下时挂，短文本一个像素也不淡。用 mask 而不是叠一层背景色的伪元素，悬停 / 选中行的
+   底色换了渐变也不用跟着改。`min-width: 0` 让它能被 flex 压到容器宽度，才量得出溢出；
+   `text-overflow: clip` 明说不画省略号。 */
+.fade { display: block; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: clip; }
+/* 组头的 agent 小字与「Gone」是行里的独立部件，不是名字那一列：它们不该被名字挤扁（实测 180px 下
+   「已不在」被名字按比例压窄、只好也淡掉），所以不参与收缩，名字（`flex: 1 1 auto`、`min-width: 0`）
+   先把剩下的宽度拿完；只有这些小字自己比整行还宽（长 agent 名）时才由 `max-width` 卡住、淡出。 */
+.row > .fade { flex: 0 0 auto; }
+.fade.over { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.4em), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 1.4em), transparent); }
+/* doing 那一行比名字小一号、和名字左边对齐（渐变 / 溢出由 `.fade` 管）。 */
+.inst-doing { margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; }
 /* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
 .inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
 /* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），
