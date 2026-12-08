@@ -12,7 +12,7 @@
 // （用户 2026-11-30 12:34）。hc 会连带结束下级，所以菜单项算好这次一起结束的地址，
 // 由 `App` 判断正开着的终端页要不要回空状态。点了同一帧先藏起来（`ending`），kill 在后台跑。
 
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
 import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
@@ -49,6 +49,32 @@ const COLLAPSE_KEY = "crew-inst-collapsed";
  */
 function staffOfInstance(terminal: { name?: string | null; staff?: string | null }, staffNames: string[]): string | null {
   return terminal.staff ?? staffOfInstanceName(terminal.name, staffNames);
+}
+
+/**
+ * 名字下面的 doing 行（用户 2026-12-08 追加）：一行不折，放不下时右端渐变淡出，不用「…」。
+ *
+ * 渐变只在真的放不下时挂上（`scrollWidth > clientWidth`）：短 doing 一个像素也不淡，否则
+ * 看上去像被截掉了。左栏拖动、窗口缩放会改这一行的宽度，用 `ResizeObserver` 重新量；
+ * 渲染后立刻量（`useLayoutEffect`），免得先画一帧没有渐变的文字再跳。
+ */
+function DoingLine({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    const measure = () => setOverflowing(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <span ref={ref} className={"faint inst-doing" + (overflowing ? " over" : "")}>
+      {text}
+    </span>
+  );
 }
 
 export interface InstancesProps {
@@ -376,7 +402,7 @@ export function InstancesPane({
   );
 
   // 名字按钮：整行的点击也开终端，这个按钮是给键盘的入口。有 doing 时多一行（`has-doing`），
-  // 按钮变成两行的列，第一行名字仍然省略、第二行折行显示全文（用户 2026-12-08）。
+  // 按钮变成两行的列，第一行名字、第二行 doing 都只占一行，放不下时右端省略 / 渐隐（用户 2026-12-08）。
   const openButton = (address: string, spoken: string, content: ReactNode, hasDoing = false) => (
     <button
       type="button"
@@ -401,8 +427,8 @@ export function InstancesPane({
   const spokenOf = (terminal: HcTerminal): string =>
     spokenName(shownOf(terminal)) ?? t("(unnamed)");
   // 两行（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）：有「在干什么」（`crew.doing`，
-  // PLAN §4.33）就放到名字下面折行显示全文，不再截成「…」；没有时照旧是名字 + 实例后缀一行。
-  // doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
+  // PLAN §4.33）就放到名字下面一行显示（不折行，放不下右端渐隐，见 `DoingLine`）；没有时
+  // 照旧是名字 + 实例后缀一行。doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
   const nameCell = (terminal: HcTerminal) => {
     // 员工名要按实例名补出来：派出去的实例有终端名、不带 `crew.staff`，显示名右边仍要认得出是谁；
     // 网页 shell 里前台跑员工时两道都有（名字 `shell-<n>` 不算它的实例后缀，见 `naming.ts`）。
@@ -415,7 +441,7 @@ export function InstancesPane({
       return note.doing ? (
         <span className="name">
           {renameInput(terminal)}
-          <span className="faint inst-doing">{note.text}</span>
+          <DoingLine text={note.text} />
         </span>
       ) : (
         renameInput(terminal)
@@ -425,7 +451,7 @@ export function InstancesPane({
     const content = note.doing ? (
       <>
         <span className="inst-name-line">{main}</span>
-        <span className="faint inst-doing">{note.text}</span>
+        <DoingLine text={note.text} />
       </>
     ) : (
       <>
@@ -626,7 +652,7 @@ export function InstancesPane({
       parentDoing === null ? content : (
         <>
           <span className="inst-name-line">{content}</span>
-          <span className="faint inst-doing">{parentDoing}</span>
+          <DoingLine text={parentDoing} />
         </>
       );
     const label =
@@ -637,7 +663,7 @@ export function InstancesPane({
         ) : (
           <span className="name">
             {renameInput(parent)}
-            <span className="faint inst-doing">{parentDoing}</span>
+            <DoingLine text={parentDoing} />
           </span>
         )
       ) : openable && parent !== null ? (

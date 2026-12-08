@@ -454,9 +454,10 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
 /* 名字是 title（DESIGN 第 24 条），比实例名长：让名字占满一行并省略，右边的状态图标不被挤走。组头
    同样一行显示、放不下用省略号截断（用户 2026-12-08，同日撤回 #380 的「整段折行」）。 */
 .row.inst .name, .row.grp .name { flex: 1 1 auto; min-width: 0; }
-/* 在岗实例的 doing（用户 2026-12-08）：放在名字下面一行，和名字左边对齐；只占一行、不折行（同日用户
-   改定）。doing 写入时最多 32 列（`src/hc/report.rs` 的 DOING_MAX_COLUMNS），第二行有整行宽度，通常放得下；
-   左栏拖得很窄时才省略，全文在行的悬停提示里。名字那一行仍省略，长名字不会把状态图标挤出去。 */
+/* 在岗实例的 doing（用户 2026-12-08）：放在名字下面一行，和名字左边对齐；只占一行、不折行。
+   doing 写入时最多 32 列（`src/hc/report.rs` 的 DOING_MAX_COLUMNS），第二行有整行宽度，通常放得下；
+   放不下时右端渐变淡出、不用「…」（用户 2026-12-08 追加，掩码只在真放不下时挂上，见
+   `Instances.tsx` 的 `DoingLine`），全文在行的悬停提示里。名字那一行仍省略，长名字不会把状态图标挤出去。 */
 .row.inst.has-doing, .row.grp.has-doing { height: auto; min-height: var(--row); align-items: flex-start; white-space: normal; padding-top: 4px; padding-bottom: 5px; }
 /* 名字以外的部件（箭头、agent 图标、状态图标）只占第一行的高度并在这条高度里居中：
    图标按钮的基线是它的下沿，直接按基线对齐会把箭头压到第二行（2026-12-08 实测）。高度用
@@ -464,7 +465,10 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
 .row.inst.has-doing > :not(.name), .row.grp.has-doing > :not(.name) { min-height: var(--row-line); display: inline-flex; align-items: center; }
 .row.inst.has-doing .name, .row.grp.has-doing .name { display: flex; flex-direction: column; align-items: stretch; flex-basis: 0; }
 .inst-name-line { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inst-doing { display: block; min-width: 0; max-width: 100%; margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inst-doing { display: block; min-width: 0; max-width: 100%; margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+/* 放不下时右端淡出（用户 2026-12-08 追加）：用 mask 而不是叠一层背景色的伪元素，悬停 / 选中行的
+   底色换了渐变也不用跟着改。短 doing 不挂 `.over`，一个像素也不淡。 */
+.inst-doing.over { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.4em), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 1.4em), transparent); }
 /* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
 .inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
 /* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），
