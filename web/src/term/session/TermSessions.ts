@@ -43,7 +43,7 @@ import { linkToOpen } from "../links";
 import { patchStyleNonce } from "../noncePatch";
 import { type Display, displayOf, displayParams, refitFrames } from "../display";
 import { cwdFromOsc } from "../osc";
-import { clampSize, HISTORY_LINES, parseSize, sameSize, type Size, streamPath } from "../size";
+import { clampSize, HISTORY_LINES, historyLines, parseSize, sameSize, type Size, streamPath } from "../size";
 import { type BatchTimers, ReplayHold, RESET, WriteBatcher } from "../writeBatch";
 import { type LiveEntry, type Touch, toEvict, touched } from "./liveBudget";
 import {
@@ -66,6 +66,7 @@ import "@xterm/xterm/css/xterm.css";
 
 // 终端保留多少行滚动内容，也是每次握手带的 `history`（PLAN §4.26 WB2）：切回停放的标签页、断线重连
 // 都重新 attach，服务端把这段历史一起重放，所以走开再回来还能往上滚到切走前的输出。
+// 用户设的行数在 `look.options.scrollback`（`terminal.scrollback`，§4.36.2）；这里是没给时的底。
 const SCROLLBACK = HISTORY_LINES;
 // 拖动面板边框时等它停下来再排版：每发一次尺寸，终端里的程序就要整屏重排一次。
 const REFIT_DELAY_MS = 80;
@@ -415,6 +416,12 @@ interface Connection {
   blank: number | undefined;
   /** 握手成功的时刻（`performance.now()`）；握手没成功为 `null`。 */
   opened: number | null;
+}
+
+/** 要给服务端补回多少行：设置里的 `scrollback`，没给就用底（再按服务端上限收，见 `historyLines`）。 */
+function scrollbackOf(look: TermLook): number {
+  const lines = look.options.scrollback;
+  return typeof lines === "number" ? lines : SCROLLBACK;
 }
 
 class Session {
@@ -857,7 +864,8 @@ class Session {
       opened: null,
     };
     this.conn = conn;
-    conn.link = openLink(streamPath(this.address, size, SCROLLBACK, displayParams(display)), {
+    // 要补回的历史行数：用户设的行数，但服务端只存得住 `MAX_HISTORY` 行（`term/size.ts` 的 `historyLines`）。
+    conn.link = openLink(streamPath(this.address, size, historyLines(scrollbackOf(this.service.look)), displayParams(display)), {
       open: () => {
         this.service.handshakeDone(this);
         if (conn.done) return;

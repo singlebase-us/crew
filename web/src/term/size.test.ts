@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clampSize, HISTORY_LINES, MAX_HISTORY, parseSize, sameSize, sizeMessage, streamPath } from "./size.ts";
+import { DEFAULT_SCROLLBACK } from "../prefs/appToml.ts";
+import { clampSize, HISTORY_LINES, historyLines, MAX_HISTORY, parseSize, sameSize, sizeMessage, streamPath } from "./size.ts";
 
 test("parseSize reads the size frame", () => {
   assert.deepEqual(parseSize('{"cols":80,"rows":24}'), { cols: 80, rows: 24 });
@@ -52,8 +53,18 @@ test("streamPath carries the panel size and keeps a remote address whole", () =>
   );
 });
 
-test("every connection asks for the terminal's scrollback as history, which the server caps", () => {
+test("history asks for the scrollback but never more than MAX_HISTORY", () => {
   // 每次连接（首次、停放后恢复、断线重连）都走这一条路径，所以都带 `history`。
   assert.equal(HISTORY_LINES, MAX_HISTORY);
-  assert.equal(streamPath("t1", { cols: 80, rows: 24 }, 0), "/api/terminals/t1/ws?cols=80&rows=24&history=0");
+  // 默认 5000 正好是上限；设得更大也只要上限，设得小就只要那么多（性能受限，PLAN §4.36.2）。
+  assert.equal(historyLines(DEFAULT_SCROLLBACK), MAX_HISTORY);
+  assert.equal(historyLines(200_000), MAX_HISTORY);
+  assert.equal(historyLines(600), 600);
+  assert.equal(historyLines(0), 0);
+  assert.equal(historyLines(-5), 0);
+  assert.equal(streamPath("t1", { cols: 80, rows: 24 }, historyLines(0)), "/api/terminals/t1/ws?cols=80&rows=24&history=0");
+  assert.equal(
+    streamPath("t1", { cols: 80, rows: 24 }, historyLines(600)),
+    "/api/terminals/t1/ws?cols=80&rows=24&history=600",
+  );
 });

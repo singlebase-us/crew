@@ -22,7 +22,7 @@ import { linkModifierLabel } from "./links";
 import { termMenuItems } from "./menu";
 import { INITIAL_STATE, type Notice, type SessionState } from "./session/sessionState";
 import { type TermHandle, termSessions } from "./session/TermSessions";
-import { effectiveFontSize, termFontStack, type TermSettings, xtermCursorStyle } from "./settings";
+import { effectiveFontSize, termFontStack, type TermSettings, xtermCursorStyle, xtermScrollback } from "./settings";
 import { resolveTheme, type TermTheme } from "./themes";
 import { useTermSettings } from "./useTermSettings";
 
@@ -37,6 +37,9 @@ function termOptions(settings: TermSettings, palette: TermTheme): ITerminalOptio
     fontWeightBold: settings.fontWeightBold,
     cursorStyle: xtermCursorStyle(settings.cursorStyle),
     cursorBlink: settings.cursorBlink,
+    // 用户设的行数（`terminal.scrollback`），运行中改也一样生效：`restyle` 逐项比较后赋值。
+    // xterm 的数组长度上限（2^32 − 1）在这里夹住，文件里的值本身不设上限。
+    scrollback: xtermScrollback(settings.scrollback),
     theme: palette.colors,
   };
 }

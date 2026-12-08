@@ -54,8 +54,16 @@ export function sizeMessage(size: Size): string {
 
 /** 服务端接受的 `history` 上限（PLAN §4.26 WB2）：超过它的、非整数的握手是 400。 */
 export const MAX_HISTORY = 5000;
-/** 每次连接都带上的滚动历史行数：与终端的 `scrollback` 一致，切回停放的标签页能往上滚（用户 2026-11-30）。 */
+/** 老代码与测试里的名字：不传 `history` 时要用满上限。 */
 export const HISTORY_LINES = MAX_HISTORY;
+
+/**
+ * 连回 serve 时要它补回的行数（PLAN §4.36.2 `terminal.scrollback`）：用户设得比服务端上限大时只要
+ * 上限那么多，设得小就只要那么多——切回停放的标签页还能往上滚（用户 2026-11-30）。
+ */
+export function historyLines(scrollback: number): number {
+  return Math.min(Math.max(0, Math.floor(scrollback)), MAX_HISTORY);
+}
 
 /**
  * 实时画面的地址：面板尺寸跟着握手走，attach 一开始就是这个尺寸；`history` 让 hc 把滚出屏幕的内容

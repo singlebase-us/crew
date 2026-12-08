@@ -3,6 +3,11 @@
 //
 // 字体只存一个族名（`""` = 默认）；用的时候在后面接上默认的回退栈，用户看不到、也改不了。
 
+import { ZOOM_STEPS, isFamilyName } from "../prefs/appToml.ts";
+
+// `ui.font` 的族名规则与缩放档位只有一张表，在 `prefs/appToml.ts`（app.toml 的字段校验也要用）；这里照旧导出。
+export { ZOOM_STEPS, isFamilyName };
+
 /** 界面默认字体栈：同 app.css 的 `--ui`（`fonts.test.ts` 核对两边一致）。 */
 export const DEFAULT_UI_STACK = 'ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
@@ -31,10 +36,6 @@ export function fontStack(name: string, fallback: string): string {
   return name === "" ? fallback : `${quoteFamily(name)}, ${fallback}`;
 }
 
-/** 存下的一个族名是否像样（旧版终端设置是整串 font-family，迁移前不是这个形状）。 */
-export function isFamilyName(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 200 && !/[,;'"\r\n\\]/u.test(value) && value.trim() === value;
-}
 
 /** 旧版的 font-family 串（逗号分隔、带引号）拆成族名，去掉 `monospace` 这类通用族。 */
 export function familiesOf(list: string): string[] {
@@ -81,20 +82,20 @@ export function filterFonts(fonts: readonly string[], query: string): string[] {
 
 // ---- 缩放（整个界面，含终端，同 VS Code 的 window.zoomLevel）----
 
-/** 缩放档位：50%–200%，同 Chromium 的整页缩放档。 */
-export const ZOOM_STEPS: readonly number[] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+/** 缩放档位：50%–200%，同 Chromium 的整页缩放档（表在 `prefs/appToml.ts`）。 */
+const STEPS: readonly number[] = ZOOM_STEPS;
 
 /** 存下的缩放 → 档位里的一个值；坏的、不在档位里的回到 100%。 */
 export function parseZoom(raw: string | null): number {
   const value = raw === null ? Number.NaN : Number(raw);
-  return ZOOM_STEPS.includes(value) ? value : 1;
+  return STEPS.includes(value) ? value : 1;
 }
 
 /** 按一次放大 / 缩小 / 复位之后的档位；到头就停住。 */
 export function stepZoom(current: number, action: "in" | "out" | "reset"): number {
   if (action === "reset") return 1;
-  const index = ZOOM_STEPS.indexOf(current);
-  const at = index < 0 ? ZOOM_STEPS.indexOf(1) : index;
-  const next = action === "in" ? Math.min(ZOOM_STEPS.length - 1, at + 1) : Math.max(0, at - 1);
-  return ZOOM_STEPS[next] ?? 1;
+  const index = STEPS.indexOf(current);
+  const at = index < 0 ? STEPS.indexOf(1) : index;
+  const next = action === "in" ? Math.min(STEPS.length - 1, at + 1) : Math.max(0, at - 1);
+  return STEPS[next] ?? 1;
 }

@@ -1,78 +1,65 @@
-// 主题：默认跟随系统，按钮在亮 / 暗之间切换并记住（PLAN §4.6）。
-// 变量都在 app.css 的 `:root` 与 `:root[data-theme="light"]` 里。
-//
-// 没有存过选择时**不写** `data-theme`：app.css 里亮色同时挂在
-// `:root[data-theme="light"]` 与 `@media (prefers-color-scheme: light) :root:not([data-theme="dark"])`
-// 下，不写就等于交给系统；写死一个值会让「跟随系统」在用户切换系统主题后失效。
+// 界面明暗（PLAN §4.36.2 `ui.theme`）：设置里选的是「跟随系统 / 深色 / 浅色」三选一，存 app.toml；
+// 生效的明暗写到 `<html data-theme>`，「跟随系统」不写，交给 `@media (prefers-color-scheme: light)`
+// （`app.css` 的 `:root:not([data-theme="dark"])`）。外壳那边拿生效的明暗画窗口底色（`set_ui_theme`）。
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import type { SettingsValues } from "../prefs/appToml";
+import { appConfigStore } from "../prefs/store";
 
+/** 生效的明暗（画界面、挑终端配色、告诉外壳）。 */
 export type Theme = "light" | "dark";
-
-const THEME_KEY = "crew-theme";
+/** 设置里选的值：`system` 就是「跟随系统」。 */
+export type ThemeChoice = Theme | "system";
 
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
 
+/** 系统现在的明暗。 */
 export function systemTheme(): Theme {
   return window.matchMedia(LIGHT_QUERY).matches ? "light" : "dark";
 }
 
-function storedTheme(): Theme | null {
-  try {
-    const value = localStorage.getItem(THEME_KEY);
-    return value === "light" || value === "dark" ? value : null;
-  } catch {
-    // 隐私模式：存不了就只跟系统。
-    return null;
-  }
+/** 选中的值 → 现在生效的明暗；「跟随系统」问系统。 */
+export function effectiveTheme(choice: ThemeChoice): Theme {
+  return choice === "system" ? systemTheme() : choice;
 }
 
-function applyTheme(theme: Theme | null): void {
-  if (theme === null) delete document.documentElement.dataset["theme"];
-  else document.documentElement.dataset["theme"] = theme;
+/** 生效的明暗落到 `<html data-theme>`：`system` 不写，让 `app.css` 的媒体查询接手。 */
+export function applyTheme(choice: ThemeChoice): void {
+  const root = document.documentElement;
+  if (choice === "system") delete root.dataset["theme"];
+  else root.dataset["theme"] = choice;
 }
 
-/**
- * 首帧之前套上存下的主题（main.tsx 在挂 React 之前调）：等 effect 再套的话，用户选的和系统不同时，
- * 第一帧按系统配色画，紧接着换色，桌面 app 启动时就是一闪（用户 2026-12-03）。
- */
-export function applyStoredTheme(): void {
-  applyTheme(storedTheme());
+export function themeChoiceOf(values: SettingsValues): ThemeChoice {
+  return values["ui.theme"];
 }
 
-/** 存下选择并生效（`null` = 回到跟随系统）。 */
-function remember(theme: Theme | null, setChosen: (theme: Theme | null) => void): void {
-  try {
-    if (theme === null) localStorage.removeItem(THEME_KEY);
-    else localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // 隐私模式：存不了就只管这一次。
-  }
-  setChosen(theme);
+function subscribeSystem(listener: () => void): () => void {
+  const query = window.matchMedia(LIGHT_QUERY);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
 }
 
-/**
- * 返回 [当前生效的主题, 指定主题]；当前生效的主题 = 用户选过的，否则跟系统。
- * 只有设置页用第二个直接选浅色 / 深色（顶栏的切换按钮已删，用户 2026-11-29）。
- */
-export function useTheme(): [Theme, (theme: Theme) => void] {
-  const [chosen, setChosen] = useState<Theme | null>(storedTheme);
-  const [system, setSystem] = useState<Theme>(systemTheme);
+/** 设置里选的那个值 + 改它的回调（设置页的三个 radio）。 */
+export function useThemeChoice(): [ThemeChoice, (choice: ThemeChoice) => void] {
+  const store = appConfigStore();
+  const choice = useSyncExternalStore(store.subscribe, () => themeChoiceOf(store.state().values));
+  const choose = useCallback(
+    (next: ThemeChoice) => {
+      store.change({ "ui.theme": next });
+    },
+    [store],
+  );
+  return [choice, choose];
+}
 
+/** 现在生效的明暗：「跟随系统」时跟着系统走（改了会重画）。同时把它写到 `<html data-theme>`。 */
+export function useTheme(): Theme {
+  const [choice] = useThemeChoice();
+  const system = useSyncExternalStore(subscribeSystem, systemTheme);
+  const theme = choice === "system" ? system : choice;
   useEffect(() => {
-    const query = window.matchMedia(LIGHT_QUERY);
-    const onChange = (event: MediaQueryListEvent) => setSystem(event.matches ? "light" : "dark");
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
-
-  const theme = chosen ?? system;
-
-  useEffect(() => {
-    applyTheme(chosen);
-  }, [chosen]);
-
-  const choose = useCallback((next: Theme) => remember(next, setChosen), []);
-
-  return [theme, choose];
+    applyTheme(choice);
+  }, [choice]);
+  return theme;
 }
