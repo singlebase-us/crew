@@ -159,7 +159,7 @@ scripts/
 | `tauri`（2.12，开 `tray-icon`；构建依赖 `tauri-build` 2.7） | 新增（D1），**只在 `desktop/`** | 窗口、系统 WebView（Windows WebView2 / macOS WKWebView / Linux webkit2gtk）、托盘、子进程管理。带来 tokio，这是「不引入异步运行时」唯一允许的例外 | Electron：自带 Chromium，体积大，还要 node 工具链；直接用 `wry` / `webview` crate：托盘、单实例、更新都要自己写；不做外壳、只用浏览器：做不了选运行位置和子进程生命周期 |
 | `tauri-plugin-single-instance`（2.5） | 新增（D1），**只在 `desktop/`** | 第二次启动时把已有窗口拿到前台，而不是再拉起一个 `crew serve` | 自己用锁文件或命名管道实现：三个平台各写一遍 |
 | `tauri-plugin-updater` | 留到 D2 | 自动更新 | D2 与签名一起定 |
-| `toml_edit` 0.25（默认 feature `parse` + `display`；不开 `serde`） | 新增（§4.36 AT1，2026-12-08 批准），**只在 `desktop/`** | 读写 `app.toml` 并保留注释、键顺序与不认识的键：`DocumentMut` 只改被操作的键，其余字节原样；解析错误带字节位置（外壳转成行列）。`Cargo.lock` 已有 0.25.19（经 `proc-macro-crate` 3.5），预计不新增包，实现时以 `cargo tree -p crew-desktop -e normal -i toml_edit` 核对只有一个版本；主 crate 不用它 | `toml`（serde）往返：丢注释、重排键；`taplo`：面向格式化器与 LSP，依赖多；页面里用 JS 库（`smol-toml` 只解析、写回丢注释，`toml-patch` 保格式但维护少）：外壳为 `[location]` 与首帧本来就要解析，两套解析器会对同一文件给出不同结论（§4.36.3）；手写：TOML 的字符串转义、点分键、表数组规则多 |
+| `toml_edit` 0.25（默认 feature `parse` + `display`；不开 `serde`） | 新增（§4.36 AT1，2026-12-08 批准），**只在 `desktop/`** | 读写 `app.toml` 并保留注释、键顺序与不认识的键：`DocumentMut` 只改被操作的键，其余字节原样；解析错误带字节位置（外壳转成行列）。`Cargo.lock` 已有 0.25.19（经 `proc-macro-crate` 3.5），预计不新增包，实现时以 `cargo tree -p crew-desktop -e normal -i toml_edit@0.25 --depth 1` 核对只有一个 0.25 版本（不带 `@0.25` 会因 tauri 另带的 0.19 / 0.20 报 ambiguous）；主 crate 不用它 | `toml`（serde）往返：丢注释、重排键；`taplo`：面向格式化器与 LSP，依赖多；页面里用 JS 库（`smol-toml` 只解析、写回丢注释，`toml-patch` 保格式但维护少）：外壳为 `[location]` 与首帧本来就要解析，两套解析器会对同一文件给出不同结论（§4.36.3）；手写：TOML 的字符串转义、点分键、表数组规则多 |
 | `notify` 8.2（默认 feature；不开 `serde`、`crossbeam-channel`、`macos_kqueue`） | 新增（§4.36 AT2，2026-12-08 批准），**只在 `desktop/`**，与主 crate 同一版本 | 监听 app 配置目录（不递归），手改 `app.toml` 即时生效（§4.36.6）。平台机制与实测同上面主 crate 那一行（§4.35）；外壳不依赖主 crate，借不了 `src/infra/watch.rs`，在 `desktop/src/appwatch.rs` 另写名字过滤与去抖（约 80 行）。`Cargo.lock` 已有 8.2.2 及各平台传递依赖；外壳 `rust-version` 1.90 可用 8.2（9.0 要 1.91，且与主 crate 同版本少一份编译） | 定时比 mtime：轮询；窗口获焦重读：编辑器与 app 并排时看不到变化；`tauri-plugin-fs` 的 watch：要给页面开文件系统权限，内部也是 `notify`；手写三个平台的系统接口：同 §4.35 那一行 |
 
 **安装包工具（不是 crate，不进 `Cargo.toml`；D1 续「自带 crew」引入）**：
@@ -666,8 +666,8 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
   - **两个窗口**：选择页是 `main`；开始启动时就开窗口 `crew` 加载 `app.html`，它画出首帧后关掉 `main`（上条「启动」）。切换运行位置时结束子进程、重新打开 `main`、关掉 `crew`；`crew serve` 退出且不再重启时 `crew` 窗口留着、显示失败屏（没有 `crew` 窗口时才回选择页）；`crew` 窗口销毁时外壳关掉它的全部终端流。
 - **设置页的运行位置**（2026-11-29 用户决定：托盘不放「切换运行位置」，改在设置里配；`web/src/pages/RunLocationSection.tsx`）：页面调 `get_desktop` 取 `location`，「切换运行位置…」调 `switch_location`：外壳另起线程在 `windows` 锁下 `stop()` 并带 `?choose=1` 打开选择页、关掉 `crew` 窗口（§4.31.1，取代原来的初始化脚本 `window.__CREW_DESKTOP__` 与保留路径导航）。验证：`web/src/api/desktop.test.ts`。连接中的骨架屏没有设置页；连不上时失败屏有同一个「切换运行位置…」。
 - **外部链接**（2026-11-30，`desktop/src/page.rs`、`desktop/src/browser.rs`）：`crew` 窗口里只加载 app 自己的来源（`tauri://localhost`、Windows 上 `http://tauri.localhost`；`page::is_app`）。`on_navigation`（`page::navigation`）：app 来源照常加载；别的 `http` / `https` 地址取消导航、交给系统默认浏览器；其它协议（`file:`、`javascript:`、`data:`、自定义协议）取消、什么都不做。`on_new_window`（`window.open`、`target="_blank"`；`page::new_window`）：一律不建应用内窗口（`NewWindowResponse::Deny`），`http` / `https` 交给系统浏览器。打开浏览器只用标准库起进程、不经 shell，URL 是单独一个参数：Windows `%SystemRoot%\System32\rundll32.exe url.dll,FileProtocolHandler <url>`（不用 `cmd /c start`，`&` 会被当成命令分隔），macOS `/usr/bin/open`，Linux `xdg-open`；起不来只在 stderr 记一行（只写来源，不写查询串）。不加 opener 插件。验证：`page::tests::only_the_app_origin_loads_and_only_http_goes_to_the_browser`、`page::tests::new_windows_go_to_the_browser_only_for_http`、`browser::tests::the_url_is_a_single_argument_with_no_shell`（交叉编译到 Windows 原生也跑）。
-- **托盘与界面语言**（DESIGN 第 21 条，`desktop/src/tray.rs`）：托盘两项（`open`、`quit`）跟员工界面的语言；Rust 只带英文缺省，中文来自 `desktop/ui/src/i18n/zh-CN.ts`。选择页每次打开调 `set_tray_texts(lang, texts)` 把整张表给齐；校验（`tray::validate`）：1–8 种语言、每条 1–40 个字符、无控制字符、不认识的字段拒绝（含旧的 `choose`：选择页和外壳一起打包，带它的表只能是 bug），任何一条不合格整张表拒绝。员工界面换语言时调 `set_ui_lang(lang)`（`tray::check_lang` 只收 2–16 个字母数字或 `-`），与当前语言不同就改菜单文字并写进配置的 `ui_lang`（取代原来读 cookie `crew-lang`）。选择页语言：`ui_lang` > `navigator.languages` > `en`。验证：`tray::tests::set_ui_lang_takes_only_well_formed_tags`。
-- **外壳配置**（§4.36 AT1 起改为同目录的 `app.toml` + `cache.json`，`config.json` 迁移一次后改名；落地时改写本条）：Tauri `app_config_dir()` 下的 `config.json`（标识符 `dev.herdrcrew.desktop`），内容是上次的运行位置、`ui_lang` 和每个位置的 `{exe, pinned, found, path, workdir}`。点「启动」时高级里的 crew 路径非空就写进 `exe` 并 `pinned = true`，空就 `pinned = false`、`exe` 保留作后备；不论成败都保存。旧版配置（只有 `{exe, workdir}`）照常读，缺的字段取默认值，旧路径变成后备。
+- **托盘与界面语言**（DESIGN 第 21 条，`desktop/src/tray.rs`）：托盘两项（`open`、`quit`）跟员工界面的语言；Rust 只带英文缺省，中文来自 `desktop/ui/src/i18n/zh-CN.ts`。选择页每次打开调 `set_tray_texts(lang, texts)` 把整张表给齐；校验（`tray::validate`）：1–8 种语言、每条 1–40 个字符、无控制字符、不认识的字段拒绝（含旧的 `choose`：选择页和外壳一起打包，带它的表只能是 bug），任何一条不合格整张表拒绝。员工界面换语言时调 `set_ui_lang(lang)`（`tray::check_lang` 只收 2–16 个字母数字或 `-`），与当前语言不同就改菜单文字，并把它记进 `cache.json` 的 `ui_lang_seen`（§4.36.2；取代原来读 cookie `crew-lang`）。选择页语言：`get_state` 的 `ui_lang`（`app.toml` 的 `ui.lang`，没有时 `ui_lang_seen`，`appfile::first_frame`）> `navigator.languages` > `en`。验证：`tray::tests::set_ui_lang_takes_only_well_formed_tags`。
+- **外壳配置**（§4.36，AT1 起）：Tauri `app_config_dir()`（标识符 `dev.herdrcrew.desktop`；开发版可用 `CREW_DEV_APP_DIR` 换目录）下两个文件。`app.toml` 的 `[location]` 是用户的选择：`last`（`"native"` / `"wsl:<发行版>"`）和每个位置的 `crew`、`pinned`、`workdir`（`desktop/src/appfile.rs` 的 `location_from` / `remember_ops`）；`cache.json` 是外壳自己探测到的：每个位置的 `found`、`path` 与页面上次生效的 `ui_theme_seen`、`ui_lang_seen`（`launch::Cache`）。内存里仍是同一个 `launch::Config`（`Spot` 带 `{exe, pinned, found, path, workdir}`），启动时由两个文件拼起来。点「启动」时高级里的 crew 路径非空就写进 `crew` 并 `pinned = true`，空就去掉 `pinned`、`crew` 保留作后备；不论成败都保存：`[location]` 只按键改写（`last` 和这个位置的三个键，回到默认的键删掉），`found` / `path` 写 `cache.json`；W2 后台刷新登录 PATH 只写 `cache.json`。旧版的 `config.json`（含只有 `{exe, workdir}` 的 D1 版）在启动时迁移一次，之后改名为 `config.json.bak`（§4.36.7，`desktop/src/migrate.rs`）。`app.toml` 读不出时 `[location]` 当作没有、打开选择页并显示错误，点「启动」照常启动、只是不保存。
 - **Windows 本机模式**：默认用安装包自带的 `crew.exe`，cwd 默认 `%USERPROFILE%`。手填路径的规则（`launch::Os`，Linux 上也测）：绝对路径指盘符、UNC 或 `\\?\` 路径；去掉首尾空白和一对包住整条路径的双引号；没有扩展名而 `<路径>.exe` 是文件时补上，补全后仍不以 `.exe` 结尾就拒绝。子进程带 `CREATE_NO_WINDOW`；`decode_console` 只在奇数位出现 0 字节时才按 UTF-16LE 解码。
 - **关窗缩到托盘**（`tray::on_close`、`tray::reopen`，纯函数，单测 `close_hides_only_with_tray`、`reopen_prefers_crew_window_then_chooser`）：
   - 托盘图标建成功（`Shell.has_tray`，在 `setup_tray` 返回 `Ok` 后才置位）时，任一窗口（`main`、`crew`）的关闭按钮都只隐藏窗口（`CloseRequested` → `prevent_close` + `hide`），托盘图标和 `crew serve` 继续运行；只有托盘「退出」真正退出。`has_tray` 用单独的 `AtomicBool` 而不是 `Tray` 的锁：关闭事件在主线程，持有 `Tray` 锁的线程可能正等主线程改菜单文字。
@@ -688,7 +688,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - **Windows 构建**：在 WSL 里交叉编译 `x86_64-pc-windows-gnu`（需要 mingw-w64 的 gcc 和 windres），`crew-desktop.exe` 要和 `WebView2Loader.dll` 放在一起。
 - **安装包**（Windows，NSIS）：`make desktop-installer` → `scripts/desktop-installer.sh`，用 `desktop/installer/crew.nsi` + `makensis` 打包交叉编译的 release 产物（理由见 §2「安装包工具」），输出 `target/installer/crew-<版本>-x64-setup.exe`。按用户安装到 `%LOCALAPPDATA%\Programs\crew\`（`crew-desktop.exe`、`crew.exe`、`WebView2Loader.dll`、`uninstall.exe`），开始菜单 `crew.lnk`，卸载信息在 `HKCU\…\Uninstall\dev.herdrcrew.desktop`，支持 `/S`。卸载不删外壳配置、WebView2 缓存和 `%USERPROFILE%\.crew`。安装目录里的程序正在运行时提示先退出，不替用户杀进程。不内置 WebView2 运行时，缺失时提示去哪装。装到本机用 `make install`（WSL 里两边都装；只装一边用 `make install-linux` / `make install-windows`）：Windows 这边由 `scripts/install-windows.sh` 取 `%TEMP%`、`%LOCALAPPDATA%` 与注册表里的安装位置，Windows 上有 `crew.exe` / `crew-desktop.exe` 在运行时 exit 1、不结束进程，把安装包复制到 `%TEMP%` 下的临时目录运行 `/S`，装完比对安装目录与 `stage/` 的 sha256 并删掉临时目录；`--dry-run` 只探测、打印步骤，不构建不安装。
 - **检查命令**：`cargo fmt --check -p crew-desktop && cargo clippy -p crew-desktop --all-targets -- -D warnings && cargo test -p crew-desktop`。
-- 验收：`desktop/src/` 各模块的单元测试（完整 argv、探测输出解析、路径规则、capabilities 只给 `main` 与 `crew` 各自需要的那几项）；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 无输出；实机旅程见 verify-crew 的 `references/features/desktop.md`。
+- 验收：`desktop/src/` 各模块的单元测试（完整 argv、探测输出解析、路径规则、capabilities 只给 `main` 与 `crew` 各自需要的那几项）；`git grep -nE '~/\.crew\b|"\.crew"|wsl\.localhost|\\\\wsl\$' -- desktop/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|#|;)'` 无输出（只认路径字面量 `~/.crew`、`".crew"`（`join(".crew")` 这类拼路径）、`wsl.localhost`、`\\wsl$`，去掉注释行；旧写法 `'\.crew'` 会误中 `r.crew` 这类字段与注释）；实机旅程见 verify-crew 的 `references/features/desktop.md`。
 
 ### 4.13 SK：安装 crew 自带的 skill（已撤销）
 
@@ -1654,9 +1654,11 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 | `get_backend` | — | `{phase: "connecting", location, restart}` \| `{phase: "ready", location}` \| `{phase: "failed", location, problem: {message, hint, stderr, open_advanced}}` | 与 serve 的连接到了哪一步（`page::backend_view`）；页面载入时问一次、每收到 `backend-state` 再问一次。`restart`：W5 正在重启 |
 | `retry_start` | — | — | 失败屏的「重试」：按保存的位置重新启动，窗口不变；没有保存的位置时 reject `{message, hint}` |
 | `switch_location` | — | — | 取代导航到 `/.crew-desktop/switch-location`：结束 serve、打开选择页（`?choose=1`）、关掉 `crew` 窗口 |
-| `set_ui_lang` | `{lang}` | — | 页面换语言时调；外壳改托盘文字并写进配置的 `ui_lang`（取代读 cookie `crew-lang`）。`lang` 必须是托盘表里有的语言 |
-| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时调（`dark` / `light`）；外壳立刻改 `crew` 窗口背景，并写进配置的 `ui_theme`，下次启动窗口与选择页在页面画出来之前就用这个颜色（启动不闪，2026-12-03）。窗口一律先隐藏：`crew` 窗口等页面调 `page_ready` 才显示，选择页在 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
+| `set_ui_lang` | `{lang}` | — | 页面换语言时调；外壳改托盘文字并记进 `cache.json` 的 `ui_lang_seen`（§4.36.2；取代读 cookie `crew-lang`）。`lang` 必须是托盘表里有的语言 |
+| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时调（`dark` / `light`）；外壳立刻改 `crew` 窗口背景，并记进 `cache.json` 的 `ui_theme_seen`；下次启动窗口与选择页在页面画出来之前就用 `app.toml` 的 `ui.theme`（为 `dark` / `light` 时），否则用 `ui_theme_seen`（启动不闪，2026-12-03；§4.36.5）。窗口一律先隐藏：`crew` 窗口等页面调 `page_ready` 才显示，选择页在 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
 | `list_fonts` | — | `string[]` | 本机装了的字体族（设置页的字体选择器）：Windows 用 PowerShell 的 `InstalledFontCollection`（不弹窗口），Linux `fc-list : family`，macOS `system_profiler SPFontsDataType -json`；成功的结果缓存，失败不缓存（下次再试）；PowerShell 用 System32 下的绝对路径，10 秒没结束就杀掉、返回空表（选择器只剩「默认」）；Windows 返回本地化族名（「微软雅黑」），CSS 里同样能用（2026-12-03 真机）。不加依赖。验证：`fonts::tests::fc_list_keeps_the_first_name_of_each_family_once` 等（`desktop/src/fonts.rs`） |
+| `get_app_config` | — | `{path, revision, exists, doc, error}` | 本机 `app.toml` 转成的 JSON，字段含义只由页面解释；完整语义见 §4.36.5。验证：`desktop/src/appfile.rs::tests::toml_turns_into_plain_json` 等（§4.36.9） |
+| `set_app_config` | `{ops: [{op: "set", path, value} \| {op: "remove", path}]}` | 写入后的同一形状 | 按键改写、保留注释与不认识的键；不能写 `[location]`；不合规或文件有语法错时整批拒绝（reject `Problem`），什么都不写；完整规则见 §4.36.5 |
 | `page_ready` | — | — | 页面第一屏提交到 DOM 后调一次（`web/src/main.tsx` 的 `Ready`）：外壳这时才显示 `crew` 窗口（托盘启动的不显示）。只等 load 完成时，浅色主题下先亮出 70–100 ms 的空白背景（2026-12-03）；load 完成后 2 秒仍没收到就照样显示（`reveal::AFTER_LOAD`），5 秒总兜底不变。验证：`tests::the_crew_window_leaves_html5_drag_and_drop_to_the_page`（源码核对 `.visible(false)` 与 `reveal::AFTER_LOAD`）与真机逐帧录屏 |
 
 `TermEvent`（`onEvent` 的消息，按 `type` 区分）：
@@ -1669,7 +1671,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 `onData` 的每条消息是一段原始终端字节（`ArrayBuffer`）。外壳读空就发：阻塞取到第一段后，把已经到达的都取完，最多攒 64 KiB 发一条，不用定时器。
 
-§4.36（AT，设计稿）新增命令 `get_app_config`、`set_app_config` 与窗口事件 `app-config-changed`，`set_ui_lang` / `set_ui_theme` 改写 `cache.json`；AT1 落地时把它们并进上表。
+§4.36 的窗口事件 `app-config-changed` 由 AT2 加上（下段的窗口事件表届时同步）；AT1 已有上表的 `get_app_config`、`set_app_config`。
 
 窗口事件：`backend-restarted`（无载荷）在 serve 重启并通过 hello 校验后发给 `crew` 窗口；页面重新拉数据、重开终端。重启后 `api` 不相等时不发，`crew` 窗口换成失败屏。`backend-state`（无载荷）在连接状态可能变化时发给 `crew` 窗口，页面收到后调 `get_backend`。`serve-event`（§4.35，EV3 起）：载荷是 serve `EVENT` 帧 payload 的原文（字符串，例如 `{"topic":"staff"}`），外壳不解析、原样发给 `crew` 窗口；页面按 `topic` 静默重取。
 
@@ -2001,7 +2003,7 @@ EV1–EV3 一条分支（serve 与外壳同一提交升号，分开合会让主�
 
 ### 4.36 AT：crew app 的设置存进本机 `app.toml`（外壳读写与监听，页面解释字段）
 
-依据：用户 2026-12-08（「app 存一个叫 app.toml 的东西，而这个 app.toml 在运行 app 的那个机器上，而不是放在运行 crew 的目录上」，同意 Commander 方案「ok 可以改了」）；ADR 0006；DESIGN 第 35 条草稿在 ADR 末尾，等 Commander 写入。**状态：设计已定（2026-12-08）：4.36.11 的五项由用户与 Commander 定下，§2 的两个外壳依赖已批准；未实现。** 本节写的验收测试名都是**尚未实现**的短名（Rust 只写函数名，前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `模块::tests::名字`、`<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.26、§4.35 的做法）；完整写法见 ADR 0006「验证方式」。
+依据：用户 2026-12-08（「app 存一个叫 app.toml 的东西，而这个 app.toml 在运行 app 的那个机器上，而不是放在运行 crew 的目录上」，同意 Commander 方案「ok 可以改了」）；ADR 0006；DESIGN 第 35 条草稿在 ADR 末尾，等 Commander 写入。**状态：设计已定（2026-12-08）：4.36.11 的五项由用户与 Commander 定下，§2 的两个外壳依赖已批准；AT1（外壳读写、迁移、两条命令）已实现（分支 `feat/app-toml-shell`），AT2–AT4 未实现。** 本节写的验收测试名，AT1 之外的仍是**尚未实现**的短名（Rust 只写函数名，前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `模块::tests::名字`、`<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.26、§4.35 的做法）；完整写法见 ADR 0006「验证方式」。
 
 #### 4.36.1 问题与约束
 
@@ -2196,29 +2198,34 @@ flowchart LR
 
 #### 4.36.9 验收
 
-Rust 单测（`desktop/` 的检查命令；实现时改成 `appfile::tests::…` 等完整写法）：
+Rust 单测（`desktop/` 的检查命令；AT1 的已写成完整名字，由 `arch_tests::plan_test_names_exist_in_code` 核对；`appwatch` 的是 AT2 的短名）：
 
 | 文件 | 测试 | 断言 |
 |---|---|---|
-| `desktop/src/appfile.rs` | `toml_turns_into_plain_json` | 表、内联表、表数组、日期时间（原文字符串）、`nan` → `null` 的完整 JSON |
-| | `a_parse_error_names_line_and_column` | 第 3 行第 7 列的错误报成 `{line: 3, column: 7}`（多字节字符按字符数算列） |
-| | `set_keeps_comments_and_unknown_keys` | 带注释、空行、不认识的表与键的文件改一个值，输出与期望文本逐字相等 |
-| | `set_creates_missing_tables_and_quotes_odd_keys` | 空文件写 `location.wsl."Ubuntu-24.04".workdir`（外壳写入）、`terminal.theme.fixed` 得到期望文本 |
-| | `remove_drops_only_that_key` | 删一个键，其余字节不变 |
-| | `integers_stay_integers_and_floats_stay_floats` | `14` → `14`，`1.2` → `1.2`，往返后类型不变 |
-| | `ops_refuse_objects_long_paths_and_the_location_table` | 对象值、`null`、5 段路径、65 个操作、页面写 `location.*` 各自被拒且原文不变 |
-| | `a_broken_file_refuses_every_write` | 语法错的文本上任何操作都返回 `Problem`，带行列 |
-| | `ops_apply_to_the_text_on_disk_not_to_a_cached_copy` | 读视图 → 文件被另写一个键 → 页面写入：两个键都在 |
-| | `applying_the_current_value_changes_no_bytes` | 设成已有的值：输出与输入相同（调用方据此不写、`revision` 不变） |
-| | `a_new_file_starts_with_the_header` | 不存在时第一次写入的首行是那行注释 |
-| | `an_oversized_or_non_utf8_file_is_an_error` | 256 KiB + 1 字节、非 UTF-8 → `error.line` 为空、写入拒绝 |
-| | `location_round_trips_through_app_toml` | `Config`（本机 + 两个发行版，含带 `.` 的名字）→ 操作 → 文本 → `Config` 相等（缓存字段除外） |
-| | `a_bad_location_field_falls_back_and_is_named` | `pinned = "yes"`、`last = "wsl:bad name"` → 用默认并返回键名 |
-| | `ui_hints_prefer_app_toml_then_the_cache` | `ui.theme`、`ui.lang` 与 `cache.json` 各种组合下 `get_state` 的 `ui_theme` / `ui_lang` |
-| `desktop/src/migrate.rs` | `config_json_moves_to_app_toml_and_cache_then_becomes_bak` | 临时目录：`app.toml`、`cache.json` 内容逐字、`config.json` 不在、`config.json.bak` 与原文相同；再跑一次什么都不变 |
-| | `an_existing_app_toml_wins_over_config_json` | 两个都在：两个文件都不动 |
-| | `a_broken_config_json_is_left_alone_and_reported` | 坏 JSON：没有 `app.toml`，`config.json` 原样，返回 `Problem` |
-| | `the_page_language_copy_is_not_migrated_as_a_choice` | `ui_lang` / `ui_theme` 只进 `cache.json`，`app.toml` 里没有 `[ui]` |
+| `desktop/src/appfile.rs` | `appfile::tests::toml_turns_into_plain_json` | 表、内联表、表数组、日期时间（原文字符串）、`nan` → `null` 的完整 JSON |
+| | `appfile::tests::a_parse_error_names_line_and_column` | 第 3 行第 7 列的错误报成 `{line: 3, column: 7}`（多字节字符按字符数算列） |
+| | `appfile::tests::set_keeps_comments_and_unknown_keys` | 带注释、空行、不认识的表与键的文件改一个值，输出与期望文本逐字相等 |
+| | `appfile::tests::set_creates_missing_tables_and_quotes_odd_keys` | 空文件写 `location.wsl."Ubuntu-24.04".workdir`（外壳写入）、`terminal.theme.fixed` 得到期望文本 |
+| | `appfile::tests::remove_drops_only_that_key` | 删一个键，其余字节不变 |
+| | `appfile::tests::integers_stay_integers_and_floats_stay_floats` | `14` → `14`，`1.2` → `1.2`，往返后类型不变；手写的 `1.0` 收到 `1` 不写、`1.5` 收到 `2` 写成 `2.0`（JSON 分不出 1 与 1.0，评审 P2-3） |
+| | `appfile::tests::ops_refuse_objects_long_paths_and_the_location_table` | 对象值、`null`、5 段路径、65 个操作、页面写 `location.*` 各自被拒且原文不变 |
+| | `appfile::tests::a_broken_file_refuses_every_write` | 语法错的文本上任何操作都返回 `Problem`，带行列 |
+| | `appfile::tests::ops_apply_to_the_text_on_disk_not_to_a_cached_copy` | 读视图 → 文件被另写一个键 → 页面写入：两个键都在 |
+| | `appfile::tests::applying_the_current_value_changes_no_bytes` | 设成已有的值：输出与输入相同（调用方据此不写、`revision` 不变） |
+| | `appfile::tests::a_new_file_starts_with_the_header` | 不存在时第一次写入的首行是那行注释 |
+| | `appfile::tests::an_oversized_or_non_utf8_file_is_an_error` | 256 KiB + 1 字节、非 UTF-8 → `error.line` 为空、写入拒绝 |
+| | `appfile::tests::location_round_trips_through_app_toml` | `Config`（本机 + 两个发行版，含带 `.` 的名字）→ 操作 → 文本 → `Config` 相等（缓存字段除外） |
+| | `appfile::tests::a_bad_location_field_falls_back_and_is_named` | `pinned = "yes"`、`last = "wsl:bad name"` → 用默认并返回键名 |
+| | `appfile::tests::ui_hints_prefer_app_toml_then_the_cache` | `ui.theme`、`ui.lang` 与 `cache.json` 各种组合下 `get_state` 的 `ui_theme` / `ui_lang` |
+| | `appfile::tests::a_crlf_file_keeps_its_line_endings` | CRLF 文件（Windows 记事本）改一个键：输出等于原文只换那一行，新键也是 CRLF；设成已有的值不写（AT1 评审 P1-1） |
+| | `appfile::tests::a_write_replaces_the_file_by_rename` | unix：写之前给 `app.toml` 建硬链接，写后链接仍是旧内容、`app.toml` 是新内容，目录里无临时文件（证明走 rename，杀掉「原地写」变异） |
+| | `appfile::tests::a_symlink_stays_a_link_and_the_mode_is_kept` | unix：`app.toml` 是指向 dotfiles 的符号链接时写进链接指向的文件、链接仍在；0600 写后仍是 0600；链接指向的文件不存在时在那边新建（Commander 2026-12-08 定） |
+| `desktop/src/migrate.rs` | `migrate::tests::config_json_moves_to_app_toml_and_cache_then_becomes_bak` | 临时目录：`app.toml`、`cache.json` 内容逐字、`config.json` 不在、`config.json.bak` 与原文相同；再跑一次什么都不变 |
+| | `migrate::tests::an_existing_app_toml_wins_over_config_json` | 两个都在：两个文件都不动 |
+| | `migrate::tests::a_broken_config_json_is_left_alone_and_reported` | 坏 JSON：没有 `app.toml`，`config.json` 原样，返回 `Problem` |
+| | `migrate::tests::the_page_language_copy_is_not_migrated_as_a_choice` | `ui_lang` / `ui_theme` 只进 `cache.json`，`app.toml` 里没有 `[ui]`；65 个字符的发行版名照常迁移、其余位置都在（评审 P2-2） |
+| | `migrate::tests::a_failed_write_after_reading_keeps_the_location_for_this_start` | `cache.json` 写不进去：返回 `Partly`（不是错误），`app.toml` 在、`config.json` 原样、hint 写实情；再跑一次什么都不做（AT1 评审 P2-1） |
+| | `migrate::tests::an_unwritable_folder_moves_nothing_and_still_knows_the_location` | unix：目录只读、`app.toml` 写不了：返回 `Partly` 带旧文件的运行位置，目录里只有 `config.json` |
 | `desktop/src/appwatch.rs` | `only_app_toml_wakes_the_watcher` | 临时文件、`cache.json`、`config.json.bak` 的事件不算，`app.toml` 与 `Rescan` 算 |
 | | `access_events_do_not_wake_the_watcher` | `Access(*)` 不算 |
 | | `a_burst_fires_once_after_the_quiet_window` | 纯函数时间线 |
@@ -2226,8 +2233,9 @@ Rust 单测（`desktop/` 的检查命令；实现时改成 `appfile::tests::…`
 | | `own_write_sends_no_event` | 外壳写入后监听到的字节与记下的相同 → 无回调 |
 | | `a_hand_edit_reaches_the_callback_once` | 真 inotify、临时目录：模拟编辑器「写新文件再改名」一次，5 s 内回调一次，之后 2 s 内没有第二次 |
 | | `a_deleted_file_reads_as_empty` | 删除 → 回调一次，视图 `exists: false`、`doc: {}` |
-| `desktop/src/main.rs` | `capabilities_grant_the_windows_the_least_they_need`（已有，期望表加两条命令） | `crew.json` 逐项比对 |
-| | `the_app_file_lives_in_the_config_dir_unless_dev_overrides_it` | 纯函数：非开发版忽略 `CREW_DEV_APP_DIR` |
+| `desktop/src/main.rs` | `tests::capabilities_grant_the_windows_the_least_they_need`（已有，期望表加两条命令） | `crew.json` 逐项比对 |
+| | `tests::the_app_file_lives_in_the_config_dir_unless_dev_overrides_it` | 纯函数：非开发版忽略 `CREW_DEV_APP_DIR` |
+| | `tests::a_partly_moved_config_json_does_not_open_the_chooser` | `load_settings`：迁移读到了旧文件、只是 `cache.json` 写不进去时 `error` 为 `None`，运行位置、`found`、`ui_theme_seen` 都在内存里 |
 
 前端（`make web-test`；实现时写成 `文件::原句`）：
 
@@ -2239,7 +2247,7 @@ Rust 单测（`desktop/` 的检查命令；实现时改成 `appfile::tests::…`
 | `web/src/term/size.test.ts` | `history asks for the scrollback but never more than MAX_HISTORY` |
 | `web/src/arch.test.ts` | 已有检查；`TERM_ALLOWED` 加 `prefs` 后 `prefs/` 不许 import `term/`（成环即失败） |
 
-源码与依赖检查：`git grep -nE '"(terminal|font_size|scrollback|zoom)"' -- desktop/src` 无输出；`git grep -n '\.crew\|wsl.localhost\|wsl\$' -- desktop/` 仍无输出（§4.12）；`cargo tree -p crew-desktop -e normal --prefix none --format '{p}' | grep '^crew-rs '` 仍无输出；`cargo tree -p crew-desktop -e normal -i toml_edit` 只有一个版本；`make check-all` exit 0。
+源码与依赖检查：`git grep -nE '"(terminal|font_size|scrollback|zoom)"' -- desktop/src` 无输出；`git grep -nE '~/\.crew\b|"\.crew"|wsl\.localhost|\\\\wsl\$' -- desktop/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|#|;)'` 仍无输出（§4.12）；`cargo tree -p crew-desktop -e normal --prefix none --format '{p}' | grep '^crew-rs '` 仍无输出；`cargo tree -p crew-desktop -e normal -i toml_edit@0.25 --depth 1` 不报 ambiguous、只有 0.25.19 一个 0.25 版本，直接依赖方是 `crew-desktop` 与 `proc-macro-crate`（tauri 另带的 0.19 / 0.20 是别的大版本，不算）；`make check-all` exit 0。
 
 实测（verify-crew 真 app，`references/features/desktop.md` 加一条；隔离：开发版设 `CREW_DEV_APP_DIR`，安装版用测试账号），逐步截图：
 
