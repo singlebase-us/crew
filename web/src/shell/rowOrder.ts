@@ -7,8 +7,14 @@
 
 /** 「员工」一节的顺序（整列表一个 cookie）。 */
 export const STAFF_ORDER_COOKIE = "crew-staff-order";
-/** 「在岗」树的顺序：每个上级一组。 */
+/** 「在岗」树的顺序：每个上级一组。顶层组的顺序也记在这里（`ROOT_ORDER_KEY`）。 */
 export const INST_ORDER_COOKIE = "crew-inst-order";
+/**
+ * 顶层组（组头）的顺序在这份记录里的保留组键，项是各组头的键（`groupKey(parent)`）。
+ * hc 的终端名和地址只含 `[a-z0-9_-]`（AGENTS.md 的 slug 规则），不会以 `@` 开头，
+ * 所以这个保留键不会和真的上级组键撞上。
+ */
+export const ROOT_ORDER_KEY = "@roots";
 /** 一个 cookie 最多写这么多个字符（4 KB 里给名字、其它 cookie 留余量）。 */
 export const ORDER_MAX = 3000;
 
@@ -82,6 +88,40 @@ export function arrange(order: readonly string[], present: readonly string[]): s
   return out;
 }
 
+/**
+ * `arrange` 的对象版：按 `keyOf` 算出的键排序，返回排好的对象。
+ *
+ * 键相同的对象（两个上级终端同名、两个实例同名）一起按原来的先后留在同一个位置：
+ * `arrange` 只留一个键，直接用它配 Map 会让后来的那个从列表里整个消失（评审 2026-12-08，P2-1）。
+ */
+export function arrangeByKey<T>(
+  order: readonly string[],
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): T[] {
+  const buckets = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const bucket = buckets.get(key);
+    if (bucket === undefined) buckets.set(key, [item]);
+    else bucket.push(item);
+  }
+  const out: T[] = [];
+  const used = new Set<string>();
+  for (const key of order) {
+    const bucket = buckets.get(key);
+    if (bucket === undefined || used.has(key)) continue;
+    used.add(key);
+    out.push(...bucket);
+  }
+  for (const [key, bucket] of buckets) {
+    if (used.has(key)) continue;
+    used.add(key);
+    out.push(...bucket);
+  }
+  return out;
+}
+
 /** 把 `moving` 挪到 `target` 的前面（`after` 为真时是后面），返回按 `present` 展开的完整顺序。 */
 export function moveRelative(
   order: readonly string[],
@@ -104,8 +144,36 @@ export function moveRelative(
  * 从记录里删掉一项（员工被删除后顺手清掉 cookie 里的残留）：其余项的顺序不变。
  * 不改也能用（`arrange` 会跳过不存在的项），但残留会一直占着 cookie 的空间。
  */
-export function dropFromOrder(order: readonly string[], name: string): string[] {
+export function dropFromOrder(
+  order: readonly string[],
+  name: string,
+): string[] {
   return order.filter((item) => item !== name);
+}
+
+/**
+ * 写回「每组一份顺序」的记录：只改 `group` 这一组，其余组原样保留。
+ *
+ * - `group === ROOT_ORDER_KEY`（拖的是组头）：`present` / `moving` / `target` 是组头的键，
+ *   各组自己的实例顺序必须原样留着——不能拿组头的键去筛组，否则一次拖组头就把组内顺序全丢了。
+ * - 否则（拖的是组内实例）：顺手清掉 `live` 里已经没有的组，但顶层组的顺序不受 `live`（组键）影响。
+ */
+export function moveInGroups(
+  previous: ReadonlyMap<string, readonly string[]>,
+  group: string,
+  present: readonly string[],
+  moving: string,
+  target: string,
+  after: boolean,
+  live: readonly string[],
+): Map<string, string[]> {
+  const next = new Map<string, string[]>();
+  const rootMove = group === ROOT_ORDER_KEY;
+  for (const [key, items] of previous) {
+    if (rootMove || key === ROOT_ORDER_KEY || live.includes(key)) next.set(key, [...items]);
+  }
+  next.set(group, moveRelative(previous.get(group) ?? [], present, moving, target, after));
+  return next;
 }
 
 /** 在岗树里一条实例的键：有名字用名字，没有用地址（地址在重启后会变，所以只是兜底）。 */
@@ -117,6 +185,24 @@ export function itemKey(terminal: { name?: string | null; address?: string | nul
 export function groupKey(parent: { name?: string | null; address?: string | null } | null): string {
   if (parent === null) return "-";
   return parent.name ?? parent.address ?? "-";
+}
+
+/**
+ * 组头的键，多一层容错：`parent.name` 缺失时沿用上一次见过的键（`seen` 是地址 → 键）。
+ *
+ * `hc list` 的全量列表某一次失败时，服务端把所有上级的 `name` 都填成 null（`src/hc/instances.rs`
+ * 的 `parent_info`），`groupKey` 于是退回地址，这一轮所有组头都会回到默认顺序、下一轮再跳回来。
+ * 记着上一次的键就不抖（评审 2026-12-08，P2-2）。
+ */
+export function stableGroupKey(
+  parent: { name?: string | null; address?: string | null } | null,
+  seen: ReadonlyMap<string, string>,
+): string {
+  if (parent === null) return "-";
+  if (parent.name) return parent.name;
+  const address = parent.address;
+  if (address === null || address === undefined) return "-";
+  return seen.get(address) ?? address;
 }
 
 /** cookie 原文 → 每组的顺序表。 */
@@ -145,7 +231,9 @@ export function serializeGroups(
 ): string | null {
   const chunks: string[] = [];
   let size = 0;
-  for (const [group, items] of groups) {
+  // 组头的顺序先写：cookie 超长时从尾部截，`@roots` 排在最后就会最先被丢掉（评审 2026-12-08，P2-3）。
+  const ordered = [...groups].sort(([a], [b]) => (a === ROOT_ORDER_KEY ? -1 : b === ROOT_ORDER_KEY ? 1 : 0));
+  for (const [group, items] of ordered) {
     if (group === "" || items.length === 0) continue;
     const chunk = [group, ...items].map(encodeToken).join(TOKEN_SEP);
     const add = chunk.length + (chunks.length === 0 ? 0 : GROUP_SEP.length);

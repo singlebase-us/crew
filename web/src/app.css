@@ -203,6 +203,21 @@ header .dot { color: var(--accent); }
 .row.dragging { opacity: .5; }
 .row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+/* 组头的「放到后面」要画在整组（含展开的子行）的下边，不是组头和子行之间（评审 2026-12-08，P1-1）：
+   线挂在组头那层 wrapper 上，子行的 div 跟着 wrapper 一起被框住。线用绝对定位的 ::after 画，
+   不用 box-shadow：最后一行被选中时它的背景会盖住 wrapper 的内阴影（评审 2026-12-08 复核）。 */
+.grp-wrap { position: relative; }
+.grp-wrap.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
 .note { padding: 4px 16px 8px; font-size: 12.5px; color: var(--muted); }
 
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }

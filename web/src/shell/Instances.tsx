@@ -30,7 +30,7 @@ import { visibleTerminals, visibleTree } from "./pendingEnd";
 import { onDutyAddresses, shellName, shellRows } from "./shells";
 import { encodeDrag, ROW_TYPE } from "../workspace/model/drag.ts";
 import type { Ending } from "./useOptimisticEnds";
-import { arrange, itemKey, groupKey } from "./rowOrder";
+import { arrangeByKey, itemKey, groupKey, stableGroupKey, ROOT_ORDER_KEY } from "./rowOrder";
 import { type InstMove } from "./useRowOrder";
 import { addressSelector, type TermPlace, revealKeys } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
@@ -215,17 +215,24 @@ export function InstancesPane({
   /** 一组兄弟按记下的顺序排；没记过的（新出现的）保持接口给的顺序排在后面。 */
   const orderedChildren = <T extends { address: string }>(group: string, nodes: T[]): T[] => {
     liveGroups.add(group);
-    const keys = nodes.map(nodeKey);
-    const byKey = new Map(keys.flatMap((key, at) => {
-      const node = nodes[at];
-      return node === undefined ? [] : [[key, node] as const];
-    }));
-    return keys.length === 0
-      ? []
-      : arrange(order.get(group) ?? [], keys)
-          .map((key) => byKey.get(key))
-          .filter((node): node is T => node !== undefined);
+    return arrangeByKey(order.get(group) ?? [], nodes, nodeKey);
   };
+
+  // 组头的键见过一次就记住：`hc list` 的全量列表某次失败时上级的 `name` 会变成 null，
+  // 这时沿用上一次的键，组头顺序不会抖一下（`stableGroupKey`）。
+  const seenRootKeys = useRef<Map<string, string>>(new Map()).current;
+  /** 一个顶层组（组头）的键：上级的名字（没有名字用地址），没有上级的组共用一个 `-`。 */
+  const rootGroupKey = (group: InstanceGroup): string => {
+    const key = stableGroupKey(group.parent, seenRootKeys);
+    if (group.parent?.address && group.parent.name) seenRootKeys.set(group.parent.address, key);
+    return key;
+  };
+  /**
+   * 顶层组（组头）按记下的顺序排；新出现的组保持接口给的顺序排在后面，消失的组忽略。
+   * 这份顺序和组内顺序同一份 cookie（`ROOT_ORDER_KEY`），只能在同一层之间拖动。
+   */
+  const orderedGroups = (groups: readonly InstanceGroup[]): InstanceGroup[] =>
+    arrangeByKey(order.get(ROOT_ORDER_KEY) ?? [], groups, rootGroupKey);
 
   const drag: RowDrag = useRowDrag((group, present, moving, target, after) => {
     onMove(group, present, moving, target, after, [...liveGroups]);
@@ -235,10 +242,11 @@ export function InstancesPane({
     notify({ text: t("Moved {name} to position {n}", { name: spoken, n: position }) });
   };
 
-  /** 拖动落点 / 正在拖 的类名。 */
-  const dragClass = (key: string): string => {
+  /** 拖动落点 / 正在拖 的类名。`afterOnWrapper` 为真时「放到后面」的线画在整组（含子行）的下边。 */
+  const dragClass = (key: string, afterOnWrapper = false): string => {
     if (drag.dragging === key) return " dragging";
     if (drag.drop === null || drag.drop.key !== key) return "";
+    if (afterOnWrapper && drag.drop.after) return "";
     return drag.drop.after ? " drop-after" : " drop-before";
   };
 
@@ -281,7 +289,7 @@ export function InstancesPane({
     options: {
       key: string;
       group: string;
-      present: string[];
+      present: readonly string[];
       spoken: string;
       owner: string | null;
       address: string | null;
@@ -541,7 +549,7 @@ export function InstancesPane({
             ended: options.ended,
           })
         }
-        {...drag.row(options.key, options.group, options.present, true, terminal.address === undefined ? null : { address: terminal.address })}
+        {...drag.row(options.key, options.group, options.present, renaming !== terminal.address, terminal.address === undefined ? null : { address: terminal.address })}
       >
         {options.extra}
         {agentIcon(terminal.agent)}
@@ -584,7 +592,7 @@ export function InstancesPane({
     );
   };
 
-  const groupHeader = (group: InstanceGroup) => {
+  const groupHeader = (group: InstanceGroup, rootPresent: readonly string[]) => {
     const parent = group.parent;
     const key = `g:${parent ? parent.address : "-"}`;
     const open = !collapsed.has(key);
@@ -655,14 +663,20 @@ export function InstancesPane({
             .filter(Boolean)
             .join(" · ")
       : t("These instances have no parent terminal");
+    const spoken = parent === null ? t("No parent terminal") : parentName;
+    // 展开着、下面还有子行时，「放到后面」的线要画在整个组的下面（子行之后），不能画在组头和
+    // 子行之间——那条线会被读成「插到第一个子行前面」（评审 2026-12-08，P1-1）。
+    const kidsShown = open && group.children.length > 0;
+    const afterOnWrapper = kidsShown && drag.drop !== null && drag.drop.key === gk && drag.drop.after;
     return (
-      <div key={key}>
+      <div key={key} className={afterOnWrapper ? "grp-wrap drop-after" : "grp-wrap"}>
         <div
           className={
             "row grp" +
             (parentDoing === null ? "" : " has-doing") +
             (gone ? " gone" : "") +
-            (focusPlace === "group" && parent !== null && parent.address === focus ? " sel" : "")
+            (focusPlace === "group" && parent !== null && parent.address === focus ? " sel" : "") +
+            dragClass(gk, kidsShown)
           }
           title={
             parent !== null && openKeys.has(`term:${parent.address}`)
@@ -672,6 +686,7 @@ export function InstancesPane({
           data-address={parent?.address}
           data-open={parent !== null && openKeys.has(`term:${parent.address}`) ? "1" : undefined}
           tabIndex={0}
+          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
           onClick={openable && parent !== null ? () => onTerminal(parent.address) : undefined}
           onDoubleClick={openable && parent !== null ? () => startRenameAfterClicks(parent) : undefined}
           onContextMenu={(event) => {
@@ -688,21 +703,31 @@ export function InstancesPane({
             });
           }}
           onKeyDown={(event) => {
-            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+            if (
+              (parent === null || gone) &&
+              (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+            ) {
               event.preventDefault();
-              if (parent === null || gone) return;
-              event.stopPropagation();
-              const rect = event.currentTarget.getBoundingClientRect();
-              openMenu({
-                owner,
-                address: parent.address,
-                spoken: parentName,
-                ended,
-                x: rect.left + 24,
-                y: rect.top + rect.height,
-              });
+              return;
             }
+            onRowKeyDown(event, {
+              key: gk,
+              group: ROOT_ORDER_KEY,
+              present: rootPresent,
+              spoken,
+              owner,
+              address: parent?.address ?? null,
+              ended,
+            });
           }}
+          {...drag.row(
+            gk,
+            ROOT_ORDER_KEY,
+            rootPresent,
+            // 改名时不能拖：拖选输入框里的文字会被 HTML5 拖放抢走（评审 2026-12-08，P1-2）。
+            renaming !== parent?.address,
+            openable && parent !== null ? { address: parent.address } : null,
+          )}
         >
           {twisty(key)}
           {agentIcon(parent?.agent)}
@@ -768,7 +793,7 @@ export function InstancesPane({
                 data-address={shell.address}
                 data-open={openKeys.has(`term:${shell.address}`) ? "1" : undefined}
                 tabIndex={0}
-                draggable
+                draggable={renaming !== shell.address}
                 onDragStart={(event) => {
                   // 拖到工作区的面板上就在那儿打开这个 shell（WK5）；shell 没有调序，只带这一份载荷。
                   event.dataTransfer.effectAllowed = "move";
@@ -849,7 +874,11 @@ export function InstancesPane({
                 const keys = kids.map(nodeKey);
                 return kids.map((node) => renderNode(node, 0, flatGroup, keys));
               })()
-            : tree.map(groupHeader)
+            : (() => {
+                const roots = orderedGroups(tree);
+                const rootKeys = roots.map(rootGroupKey);
+                return roots.map((group) => groupHeader(group, rootKeys));
+              })()
           : null}
       </div>
       {instances === null ? null : shellSection()}
