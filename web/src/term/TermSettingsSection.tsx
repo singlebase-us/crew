@@ -1,5 +1,5 @@
 // 设置页的「终端」一节（PLAN §4.23）：照 VS Code 的 `terminal.integrated.*` 列字体、光标、配色。
-// 改了立刻写进 cookie 并套到开着的终端上（`useTermSettings`），不用保存按钮。
+// 改了立刻写进 app.toml（§4.36）并套到开着的终端上（`useTermSettings`），不用保存按钮。
 
 import * as Switch from "@radix-ui/react-switch";
 import { useEffect, useId, useRef, useState } from "react";
@@ -16,6 +16,7 @@ import {
   isLegacyFontList,
   LETTER_SPACING,
   LINE_HEIGHT,
+  SCROLLBACK,
   type TermSettings,
 } from "./settings";
 import { ANSI_KEYS, resolveTheme, THEMES } from "./themes";
@@ -29,16 +30,25 @@ interface Range {
   step: number;
 }
 
-/** 数字框：打字时允许中间状态（空、`1.`），合法了才写进设置；失焦时回到已存的值。 */
+/**
+ * 数字框：打字时允许中间状态（空、`1.`），合法了才写进设置；失焦时回到已存的值。
+ * `commitOn="blur"` 只给会直接改到活对象的项用（回滚行数）：逐键提交会把 5000→500→50→5 这些
+ * 中间值套到开着的终端，xterm 每改一次就按新长度截掉历史，截掉的找不回来。
+ */
 function NumberField({
   label,
   value,
   range,
+  note,
+  commitOn = "input",
   onCommit,
 }: {
   label: string;
   value: number;
   range: Range;
+  /** 控件下面的一行说明（回滚行数的「越大越占内存」）。 */
+  note?: string;
+  commitOn?: "input" | "blur";
   onCommit: (value: number) => void;
 }) {
   const id = useId();
@@ -47,6 +57,23 @@ function NumberField({
   useEffect(() => {
     if (!focused.current) setDraft(String(value));
   }, [value]);
+  function commit(next: number): void {
+    if (Number.isFinite(next) && next >= range.min && next <= range.max) onCommit(next);
+  }
+  // 离开设置页时组件直接卸载，浏览器不一定补一次 blur：草稿合法且和已存的值不同就写下去，
+  // 不然输了一半的回滚行数白输。用 ref 取卸载那一刻的值，effect 只在卸载时跑。
+  const leaving = useRef({ draft, value, range, commitOn, onCommit });
+  leaving.current = { draft, value, range, commitOn, onCommit };
+  useEffect(
+    () => () => {
+      const last = leaving.current;
+      if (last.commitOn !== "blur" || last.draft === "") return;
+      const next = Number(last.draft);
+      if (!Number.isFinite(next) || next < last.range.min || next > last.range.max) return;
+      if (next !== last.value) last.onCommit(next);
+    },
+    [],
+  );
   return (
     <label className="field" htmlFor={id}>
       <span className="lbl">{label}</span>
@@ -63,14 +90,26 @@ function NumberField({
         }}
         onBlur={() => {
           focused.current = false;
+          if (commitOn === "blur") {
+            const next = Number(draft);
+            if (draft !== "" && Number.isFinite(next) && next >= range.min && next <= range.max) {
+              commit(next);
+              return;
+            }
+          }
           setDraft(String(value));
+        }}
+        onKeyDown={(event) => {
+          // Enter 等于失焦（`commitOn="blur"` 时这就是「提交这一项」）。
+          if (event.key === "Enter") event.currentTarget.blur();
         }}
         onChange={(event) => {
           setDraft(event.target.value);
-          const next = event.target.valueAsNumber;
-          if (Number.isFinite(next) && next >= range.min && next <= range.max) onCommit(next);
+          if (commitOn === "blur") return;
+          commit(event.target.valueAsNumber);
         }}
       />
+      {note === undefined ? null : <small className="faint">{note}</small>}
     </label>
   );
 }
@@ -153,6 +192,15 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
           value={settings.letterSpacing}
           range={LETTER_SPACING}
           onCommit={(letterSpacing) => set({ letterSpacing })}
+        />
+        <NumberField
+          label={t("Scrollback")}
+          value={settings.scrollback}
+          range={SCROLLBACK}
+          note={t("Larger values use more memory.")}
+          // 这一项直接改开着的终端的缓冲：失焦或 Enter 才提交（见 NumberField 的说明）。
+          commitOn="blur"
+          onCommit={(scrollback) => set({ scrollback: Math.max(0, Math.round(scrollback)) })}
         />
         <WeightField label={t("Font weight")} value={settings.fontWeight} onCommit={(fontWeight) => set({ fontWeight })} />
         <WeightField

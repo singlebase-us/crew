@@ -41,7 +41,7 @@ function groupOf(module: string): string {
 /** `only`：只许 import 这些（模块名，或 `shell/theme.ts` 这样的单个文件）；`never`：这些以外都行。 */
 type Rule = { only: readonly string[] } | { never: readonly string[] };
 
-const TERM_ALLOWED = ["api", "i18n", "widgets", "editor", "shell/theme.ts"];
+const TERM_ALLOWED = ["prefs", "api", "i18n", "widgets", "editor", "shell/theme.ts"];
 
 const RULES: Readonly<Record<string, Rule>> = {
   "workspace/model": { only: [] },
@@ -53,6 +53,9 @@ const RULES: Readonly<Record<string, Rule>> = {
   term: { only: ["term/session", ...TERM_ALLOWED] },
   "term/session": { only: ["term", ...TERM_ALLOWED] },
   keys: { only: [] },
+  // app.toml 的字段表与写入队列（PLAN §4.36.4）：只认 `api/appConfig.ts` 的形状（`import type`），
+  // IPC 的实例由 `main.tsx` 传进来。
+  prefs: { only: ["api/appConfig.ts"] },
   app: { never: [] },
 };
 

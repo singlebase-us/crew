@@ -313,7 +313,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Pane height": "面板高度",
   "Drag to resize; double-click restores the even split": "拖动改比例；双击恢复一半",
   "Drag to resize the sidebar; double-click restores {width} px": "拖动调整左栏宽度；双击恢复 {width} px",
-  "This page only reads; nothing here changes the crew data.": "这一页只读，不会改动 crew 的数据。",
+  "These settings live in app.toml; nothing here changes the crew data.": "这些设置存在 app.toml 里，不会改动 crew 的数据。",
   "Interface language": "界面语言",
   "Theme": "主题",
   "Light": "浅色",
@@ -406,4 +406,19 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Ctrl+= / Ctrl+- / Ctrl+0 zoom the whole window outside a terminal; in a terminal they change its font size.": "Ctrl+= / Ctrl+- / Ctrl+0 在终端以外缩放整个窗口；在终端里改的是终端字号。",
   "Search fonts": "搜索字体",
   "No font matches": "没有匹配的字体",
+  "System": "跟随系统",
+  "System follows this computer's light or dark setting.": "跟随系统时，用这台电脑的浅色或深色设置。",
+
+  // app.toml（设置文件，PLAN §4.36）
+  "app.toml": "app.toml",
+  "app.toml: {at}{message}": "app.toml：{at}{message}",
+  "line {line}, column {column}: ": "第 {line} 行第 {column} 列：",
+  "line {line}, column {column}: {message}": "第 {line} 行第 {column} 列：{message}",
+  "cannot be read: {message}": "读不出：{message}",
+  "this file is not available here": "在这里没有这个文件",
+  "Until it is fixed, settings fall back to their defaults or the last values that could be read, and changes made here are not saved.": "改好之前，设置回落到默认值或上一份能读到的值，在这里改的东西不会保存。",
+  "{key} = {value}: not a valid value, using {used}": "{key} = {value}：不是有效值，用的是 {used}",
+  "{key} is not in this version, ignored": "{key} 这个版本不认识，已忽略",
+  "Scrollback": "回滚行数",
+  "Larger values use more memory.": "数值越大越占内存。",
 };

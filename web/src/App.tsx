@@ -17,6 +17,7 @@ import type {
 } from "./api/types";
 import { type Route, routeHash, useAsync, useInterval, useRoute } from "./hooks";
 import { useLang, useT } from "./i18n/I18nProvider";
+import { appConfigStore, type ConfigNotice } from "./prefs/store";
 import { useToast } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { AsideHead } from "./shell/AsideHead";
@@ -56,7 +57,7 @@ import { FailureInline } from "./widgets/Failure";
 import { TooltipProvider } from "./widgets/Tooltip";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
 import { helpKeys, platformOf } from "./term/clipboardKeys";
-import { useTheme } from "./shell/theme";
+import { useTheme, useThemeChoice } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
 import { DeleteDialog } from "./pages/DeleteDialog";
@@ -140,7 +141,9 @@ export function App() {
   const t = useT();
   const lang = useLang();
   const [route, go] = useRoute();
-  const [theme, chooseTheme] = useTheme();
+  // 生效的明暗（画界面、挑终端配色）与设置里选的那个值（「跟随系统 / 深色 / 浅色」）。
+  const theme = useTheme();
+  const [themeChoice, chooseTheme] = useThemeChoice();
   // 外壳的窗口背景跟着页面主题走（启动不闪，desktop/src/reveal.rs）。
   useEffect(() => setUiTheme(theme), [theme]);
   const [search, setSearch] = useState("");
@@ -156,6 +159,36 @@ export function App() {
   // toast 的状态在 `main.tsx` 的 `ToastProvider` 里（WK4 评审 I1）：`App` 自己也要弹「结束失败」，
   // 而组件读不到自己返回值里才提供的 context，所以持有者提到了 `App` 外面。
   const notify = useToast();
+
+  // app.toml 坏了、写失败（§4.36.8）：toast 在这里弹（store 不认识 toast），设置页顶部另有横幅。
+  // 只在挂载时订阅一次：`t` 与 `notify` 放进 ref，切语言不会重跑 effect（否则挂载时补看视图那段
+  // 会在切语言时再弹一条坏文件，把「写入被拒」那条盖掉）。启动时那次提示发生在订阅之前，所以
+  // 挂载时补看一次视图；同一个 revision 只弹一次由 store 的 `notified` 与这里补看前的判断共同保证。
+  const tRef = useRef(t);
+  tRef.current = t;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  useEffect(() => {
+    const store = appConfigStore();
+    const show = (notice: ConfigNotice) => {
+      const translate = tRef.current;
+      const pop = notifyRef.current;
+      if (notice.kind === "broken") {
+        const at =
+          notice.error.line === null
+            ? ""
+            : translate("line {line}, column {column}: ", {
+                line: notice.error.line,
+                column: notice.error.column ?? 0,
+              });
+        pop({ text: translate("app.toml: {at}{message}", { at, message: notice.error.message }), error: true });
+        return;
+      }
+      pop({ text: notice.hint === "" ? notice.message : `${notice.message} — ${notice.hint}`, error: true });
+    };
+    const off = store.onNotice(show);
+    return off;
+  }, []);
 
   const meta = useAsync<Meta>((signal) => api.meta(signal), "meta");
   const staff = useAsync<StaffSummary[]>((signal) => api.staff.list(signal), "staff");
@@ -962,7 +995,7 @@ export function App() {
       lineSubmitted,
       reattached: liveCwd.reattached,
     },
-    settings: { theme, onTheme: chooseTheme, onBack: leaveSettings },
+    settings: { theme: themeChoice, onTheme: chooseTheme, onBack: leaveSettings },
   };
 
   // 帮助弹层的复制粘贴键位跟着页面所在的系统走（用户 2026-12-04），与终端里的判断是同一份。

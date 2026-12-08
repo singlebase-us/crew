@@ -9,10 +9,16 @@
 // - `mockReplay=<行数>`：终端一接上就像 hc attach 那样重放历史——开头是 hc 的复位前导（含 DECSTR 与
 //   `ESC[?2026l`），再清屏、画这么多行历史和提示符，切成 16 KiB 一段、每段隔 `mockChunkMs`（默认 4）毫秒送到，
 //   一次重放会跨好几帧（真 app 里经 stdio、外壳和 IPC 送到时就是这样）。
+// - `mockAppToml=none|broken|bad-field`：假的 app.toml 状态（文件不存在 / 语法错 / 坏值 + 不认识的键），
+//   截设置页横幅用；默认是一份能读的文件。
+// - `mockAppEdit=theme|broken`：2 秒后模拟「别处把文件改了」（改主题 / 改成语法错）并发
+//   `app-config-changed`，试运行中刷新用（页面自己的写入不发这个事件）。
 // - `mockBoot=<毫秒>`：像外壳冷启动 WSL 那样，开窗后这么久 serve 才连上，期间页面画骨架屏（PLAN §4.12「启动」）；
 //   `mockBoot=hold` 一直连不上（截骨架屏用），`mockBoot=fail` 直接失败（截失败屏用，「重试」后 1 秒连上）。
 
 import type { WireRequest } from "../../src/api/wire.ts";
+import type { AppConfigError, AppConfigView, Op } from "../../src/api/appConfig.ts";
+import { applyOps } from "../../src/prefs/appToml.ts";
 import { handle } from "./backend.ts";
 import { greeting } from "./data.ts";
 
@@ -42,6 +48,192 @@ const API_DELAY_MS = knob("mockDelay", 0);
 const REPLAY_LINES = knob("mockReplay", 0);
 const CHUNK_MS = knob("mockChunkMs", 4);
 const BOOT = knobs.get("mockBoot");
+
+/**
+ * 假的 app.toml（§4.36.5 的 `get_app_config` / `set_app_config`）：外壳那两条命令的内存版。
+ *
+ * 四处照真外壳（`desktop/src/appfile.rs`）而不是图省事：
+ * - 写入前先看 ops 的结构，再看文件能否解析；结构规则照 `ops_from_json` + `check` + `check_value`
+ *   （操作数、字段数、路径段数、`location`、null / 表 / 超长字符串 / 数组项），文案带 `operation {i}`。
+ * - 内容没变就不写、revision 也不动（真外壳比的是写回后的 TOML 文本，这里比 JSON 文本）。
+ * - 页面自己写入**不发** `app-config-changed`（§4.36.5：外壳自己的写入不发事件）；
+ *   要模拟「别处把文件改了」，用地址栏的 `mockAppEdit` —— 这才走事件那条路。
+ * - 中间层不是表、叶子本身是表都拒绝（同 `appfile::set` / `remove`）。
+ */
+const APP_PATH = "/home/you/.config/dev.herdrcrew.desktop/app.toml";
+const MOCK_APP = knobs.get("mockAppToml");
+const MOCK_APP_EDIT = knobs.get("mockAppEdit");
+const APP_STATES: Record<string, { doc: Record<string, unknown> | null; error: AppConfigError | null }> = {
+  none: { doc: {}, error: null },
+  broken: { doc: null, error: { line: 4, column: 12, message: "invalid string\nexpected `=`" } },
+  "bad-field": {
+    doc: { ui: { theme: "dark", colour: 1 }, terminal: { font_size: "big", scrollback: 20000 } },
+    error: null,
+  },
+  good: { doc: { ui: { theme: "system" }, terminal: { font_size: 14 } }, error: null },
+};
+const appState = APP_STATES[MOCK_APP ?? "good"] ?? APP_STATES.good!;
+let appDoc: Record<string, unknown> | null = appState.doc;
+let appError: AppConfigError | null = appState.error;
+let appExists = MOCK_APP !== "none";
+let appRevision = 1;
+function appView(): AppConfigView {
+  return { path: APP_PATH, revision: appRevision, exists: appExists, doc: appDoc, error: appError };
+}
+
+/** `set_app_config` 的拒绝形状（§4.36.5：reject 一个 `Problem`，同 `retry_start`）。 */
+function appRefused(message: string, hint: string): {
+  message: string;
+  hint: string;
+  stderr: string[];
+  open_advanced: boolean;
+} {
+  return { message, hint, stderr: [], open_advanced: false };
+}
+
+/** 同 `appfile::syntax_problem` 的文案：页面拿它当 toast，用户照着行号去改。 */
+function appSyntaxProblem(error: AppConfigError): unknown {
+  const at = error.line === null ? "" : ` at line ${error.line}, column ${error.column ?? 0}`;
+  return appRefused(
+    error.line === null ? `cannot read app.toml: ${error.message}; nothing was written` : `app.toml has a syntax error${at}; nothing was written`,
+    "fix the file or delete it, then change the setting again",
+  );
+}
+
+const MAX_OPS = 64;
+const MAX_DEPTH = 4;
+const MAX_KEY = 64;
+const MAX_STRING = 4096;
+const MAX_ARRAY = 256;
+// 同 Rust 的 `char::is_control`：C0、DEL 与 U+0080–U+009F。
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
+
+/**
+ * 页面能写什么（同 `appfile::ops_from_json` + `check` + `check_value`）。结构不对是页面自己的 bug，
+ * 文案照真外壳：`operation {i}: …`。
+ */
+function checkOps(value: unknown): Op[] {
+  const refuse = (reason: string): never => {
+    throw appRefused(
+      `set_app_config: ${reason}; nothing was written`,
+      "this is a bug in the crew page; app.toml is unchanged",
+    );
+  };
+  if (!Array.isArray(value)) return refuse("ops must be an array");
+  if (value.length === 0) return refuse("expected 1 to 64 operations, got 0");
+  if (value.length > MAX_OPS) return refuse(`expected 1 to ${MAX_OPS} operations, got ${value.length}`);
+  const ops: Op[] = [];
+  for (const [index, raw] of value.entries()) {
+    const bad = (what: string): never => refuse(`operation ${index}: ${what}`);
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return bad("not an object");
+    const entry = raw as Record<string, unknown>;
+    const path = entry.path;
+    if (!Array.isArray(path) || path.some((segment) => typeof segment !== "string")) {
+      return bad("path must be an array of strings");
+    }
+    const names = path as string[];
+    const kind = entry.op;
+    const fields = Object.keys(entry).length;
+    if (kind === "set" && fields !== 3) return bad("unexpected fields");
+    if (kind === "remove" && fields !== 2) return bad("unexpected fields");
+    if (kind !== "set" && kind !== "remove") return bad("op must be set or remove");
+    if (names.length < 1 || names.length > MAX_DEPTH) return bad(`the path must have 1 to ${MAX_DEPTH} keys`);
+    for (const [at, name] of names.entries()) {
+      const chars = [...name].length;
+      if (chars < 1 || chars > MAX_KEY || CONTROL.test(name)) {
+        return bad(`key ${JSON.stringify(name)} must be 1 to ${MAX_KEY} characters without control characters`);
+      }
+      if (at === 0 && name === "location") {
+        return bad("[location] belongs to the shell; pick the run location in the chooser");
+      }
+    }
+    if (kind === "remove") {
+      ops.push({ op: "remove", path: names });
+      continue;
+    }
+    const reason = valueProblem(entry.value);
+    if (reason !== null) return bad(reason);
+    ops.push({ op: "set", path: names, value: entry.value });
+  }
+  return ops;
+}
+
+function valueProblem(value: unknown, top = true): string | null {
+  if (value === null || value === undefined) return "a value cannot be null or an object";
+  if (Array.isArray(value)) {
+    if (!top) return "an array may only hold strings, numbers and booleans";
+    if (value.length > MAX_ARRAY) return `an array may not exceed ${MAX_ARRAY} items`;
+    for (const item of value) {
+      const reason = valueProblem(item, false);
+      if (reason !== null) return reason;
+    }
+    return null;
+  }
+  if (typeof value === "object") return "a value cannot be null or an object";
+  if (typeof value === "string" && utf8(value) > MAX_STRING) {
+    return `a string may not exceed ${MAX_STRING} bytes`;
+  }
+  return null;
+}
+
+function utf8(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/**
+ * 同 `appfile::set` / `remove`：路径中间的段是被写过的标量就拒绝，叶子本身是表也拒绝；
+ * `remove` 遇到不存在的键或不是表的中间层算成功。
+ */
+function checkTables(doc: Record<string, unknown>, ops: readonly Op[]): void {
+  const problem = (reason: string): unknown =>
+    appRefused(
+      `set_app_config: ${reason}; nothing was written`,
+      "this is a bug in the crew page; app.toml is unchanged",
+    );
+  const isTable = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  for (const [index, op] of ops.entries()) {
+    const dotted = op.path.join(".");
+    let at: Record<string, unknown> = doc;
+    let stopped = false;
+    for (const [depth, segment] of op.path.slice(0, -1).entries()) {
+      const next = at[segment];
+      if (next === undefined) {
+        stopped = true;
+        break;
+      }
+      if (!isTable(next)) {
+        if (op.op === "remove") {
+          stopped = true;
+          break;
+        }
+        throw problem(`operation ${index}: ${op.path.slice(0, depth + 1).join(".")} is not a table`);
+      }
+      at = next;
+    }
+    if (stopped) continue;
+    const leaf = op.path[op.path.length - 1]!;
+    if (isTable(at[leaf])) {
+      throw problem(
+        `operation ${index}: ${dotted} is a table; only single values can be ${op.op === "set" ? "set" : "removed"}`,
+      );
+    }
+  }
+}
+
+// 模拟「别处把文件改了」（外壳的文件监听，PLAN §4.36.5 的 `app-config-changed`）：只有这条路发事件。
+if (MOCK_APP_EDIT !== null) {
+  setTimeout(() => {
+    if (MOCK_APP_EDIT === "broken") {
+      appDoc = null;
+      appError = { line: 4, column: 12, message: "invalid string\nexpected `=`" };
+    } else {
+      appDoc = { ...(appDoc ?? {}), ui: { ...((appDoc?.ui as Record<string, unknown>) ?? {}), theme: "dark" } };
+    }
+    appRevision += 1;
+    emit("app-config-changed");
+  }, 2000);
+}
 
 /** 假外壳的连接状态（`get_backend`）与订阅者（`backend-state`）。 */
 const MOCK_WSL = { kind: "wsl", distro: "Ubuntu" };
@@ -135,6 +327,24 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
     }
     case "get_backend":
       return backend;
+    case "get_app_config":
+      return appView();
+    case "set_app_config": {
+      // 同外壳：先看 ops 的结构（`ops_from_json` + `check`），再看文件能不能解析（§4.36.5）。
+      const ops = checkOps(args?.ops);
+      if (appError !== null || appDoc === null) {
+        throw appSyntaxProblem(appError ?? { line: null, column: null, message: "the file cannot be read" });
+      }
+      checkTables(appDoc, ops);
+      const next = applyOps(appDoc, ops);
+      // 内容没变就不算写（真外壳比写回后的文本）：revision 不动，页面也不会被拉回。
+      if (JSON.stringify(next) !== JSON.stringify(appDoc)) {
+        appDoc = next;
+        appExists = true;
+        appRevision += 1;
+      }
+      return appView();
+    }
     case "retry_start":
       connectAfter(1000);
       return null;

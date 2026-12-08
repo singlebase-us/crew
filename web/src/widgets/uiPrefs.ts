@@ -1,90 +1,90 @@
-// 界面字体与缩放（设置页「界面」，用户 2026-12-03）：存 localStorage（同别的偏好，`i18n/prefs.ts`），
-// 改了立刻套到整页。字体只存一个族名，套的时候接上默认回退栈（`fonts.ts`）；缩放用 WebView 自己的缩放，
-// 整页（含终端）一起变，同 VS Code 的 `window.zoomLevel`。
+// 界面字体与缩放在本机的读取口（PLAN §4.36.2 `ui.font`、`ui.zoom`）：值来自 `prefs/store` 的 app.toml
+// 视图。改的时候先在本机生效再排队写（store 的 `change`）；`ui.zoom` 只在 `ZOOM_STEPS` 的档位里。
+//
+// 缩放优先让外壳改 WebView 自己的缩放（`api/ipc.ts` 的 `setPageZoom`），拿不到（不是外壳、外壳没放开）
+// 再退回 CSS `zoom`：两条路都不影响终端字号的换算（那是 `TermSettings` 的事）。
 
 import { useSyncExternalStore } from "react";
-import { setPageZoom } from "../api/ipc";
-import { readPref, writePref } from "../i18n/prefs";
-import { DEFAULT_UI_STACK, fontStack, isFamilyName, parseZoom, stepZoom } from "./fonts";
-
-export const UI_FONT_KEY = "crew-ui-font";
-export const UI_ZOOM_KEY = "crew-ui-zoom";
+import { setPageZoom } from "../api/ipc.ts";
+import { type SettingsValues, ZOOM_STEPS } from "../prefs/appToml.ts";
+import { appConfigStore, type ConfigState } from "../prefs/store.ts";
+import { DEFAULT_UI_STACK, fontStack, isFamilyName, parseZoom, stepZoom } from "./fonts.ts";
 
 export interface UiPrefs {
-  /** 界面字体族名；`""` = 默认。 */
+  /** 一个族名；`""` = 默认字体栈。 */
   font: string;
-  /** 缩放倍数，`ZOOM_STEPS` 里的一个。 */
+  /** `ZOOM_STEPS` 里的一档。 */
   zoom: number;
 }
 
-function load(): UiPrefs {
-  const font = readPref(UI_FONT_KEY);
-  return { font: isFamilyName(font) ? font : "", zoom: parseZoom(readPref(UI_ZOOM_KEY)) };
+export function uiPrefsOf(values: SettingsValues): UiPrefs {
+  return { font: values["ui.font"], zoom: values["ui.zoom"] };
 }
 
-let current: UiPrefs | null = null;
-const listeners = new Set<() => void>();
-
-function snapshot(): UiPrefs {
-  current ??= load();
-  return current;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+/** 老读法：本地存的值（迁移用，§4.36.7）。 */
+export function storedUiPrefs(font: string | null, zoom: string | null): UiPrefs {
+  return { font: isFamilyName(font) ? font : "", zoom: parseZoom(zoom) };
 }
 
 function applyFont(font: string): void {
-  // CSSOM 改变量，不写 style 属性：CSP 不放行内联样式。
-  if (font === "") document.documentElement.style.removeProperty("--ui");
-  else document.documentElement.style.setProperty("--ui", fontStack(font, DEFAULT_UI_STACK));
+  const root = document.documentElement;
+  if (font === "") root.style.removeProperty("--ui");
+  else root.style.setProperty("--ui", fontStack(font, DEFAULT_UI_STACK));
 }
 
+/** 连同 `zoom: 1` 一起设：外壳的 WebView 缩放是相对它自己的，不设就一直留着上一次的倍数。 */
 async function applyZoom(zoom: number): Promise<void> {
-  try {
-    if (await setPageZoom(zoom)) return;
-  } catch (err) {
-    console.warn("crew: cannot set the page zoom", err);
-    return;
-  }
-  // 不在外壳里（开发时浏览器里的 mock）：退回 CSS zoom。
-  document.documentElement.style.setProperty("zoom", zoom === 1 ? "" : String(zoom));
+  const ok = await setPageZoom(zoom);
+  if (ok) return;
+  document.documentElement.style.zoom = zoom === 1 ? "" : String(zoom);
 }
 
-/** 启动时（首帧之前）套上存下的字体与缩放。 */
-export async function applyStoredUiPrefs(): Promise<void> {
-  const prefs = snapshot();
+let applied: UiPrefs | null = null;
+
+/** 把界面字体与缩放套到页面上（一样的不重复套）。 */
+export function applyUiPrefs(prefs: UiPrefs): void {
+  if (applied !== null && applied.font === prefs.font && applied.zoom === prefs.zoom) return;
+  applied = prefs;
   applyFont(prefs.font);
-  if (prefs.zoom !== 1) await applyZoom(prefs.zoom);
+  void applyZoom(prefs.zoom);
 }
 
-function store(next: UiPrefs): void {
-  const before = snapshot();
-  if (next.font === before.font && next.zoom === before.zoom) return;
-  current = next;
-  writePref(UI_FONT_KEY, next.font === "" ? null : next.font);
-  writePref(UI_ZOOM_KEY, next.zoom === 1 ? null : String(next.zoom));
-  if (next.font !== before.font) applyFont(next.font);
-  if (next.zoom !== before.zoom) void applyZoom(next.zoom);
-  for (const listener of listeners) listener();
+/** 启动时套一次，之后跟着 store 走（含 `app-config-changed` 时的手改文件）。返回退订。 */
+export function watchUiPrefs(): () => void {
+  const store = appConfigStore();
+  applyUiPrefs(uiPrefsOf(store.state().values));
+  return store.subscribe(() => applyUiPrefs(uiPrefsOf(store.state().values)));
 }
 
 export function setUiFont(font: string): void {
-  store({ ...snapshot(), font: isFamilyName(font) ? font : "" });
+  appConfigStore().change({ "ui.font": isFamilyName(font) ? font : "" });
 }
 
 export function setUiZoom(zoom: number): void {
-  store({ ...snapshot(), zoom: parseZoom(String(zoom)) });
+  const step = (ZOOM_STEPS as readonly number[]).includes(zoom) ? zoom : 1;
+  appConfigStore().change({ "ui.zoom": step });
 }
 
-/** 快捷键（`Ctrl+=` / `Ctrl+-` / `Ctrl+0`，终端以外）走这里。 */
+/** 热键缩放：`in`/`out` 走一档或多档，`reset` 回到 100%。 */
 export function stepUiZoom(action: "in" | "out" | "reset", steps = 1): void {
-  let zoom = snapshot().zoom;
-  for (let i = 0; i < steps; i++) zoom = stepZoom(zoom, action);
+  let zoom = uiPrefsOf(appConfigStore().state().values).zoom;
+  for (let i = 0; i < Math.max(1, steps); i += 1) zoom = stepZoom(zoom, action);
   setUiZoom(zoom);
 }
 
+/** `useSyncExternalStore` 要求取快照的函数在没变化时返回同一个对象，所以按视图对象缓存一份。 */
+let cachedView: ConfigState | null = null;
+let cachedPrefs: UiPrefs = { font: "", zoom: 1 };
+
+function snapshot(): UiPrefs {
+  const state = appConfigStore().state();
+  if (state !== cachedView) {
+    cachedView = state;
+    cachedPrefs = uiPrefsOf(state.values);
+  }
+  return cachedPrefs;
+}
+
 export function useUiPrefs(): UiPrefs {
-  return useSyncExternalStore(subscribe, snapshot);
+  return useSyncExternalStore(appConfigStore().subscribe, snapshot);
 }

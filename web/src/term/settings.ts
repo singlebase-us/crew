@@ -1,25 +1,51 @@
-// 终端设置（PLAN §4.23）：字体、光标、配色，照 VS Code 的 `terminal.integrated.*` 取名和范围。
-// 纯函数模块：存储原文（`i18n/prefs.ts`，localStorage）的解析与序列化、校验、热键缩放；`web-test`
-// 直接测，不碰 DOM。不写服务端、不写 `~/.crew`。
+// 终端设置：字段与默认值的表在 `prefs/appToml.ts`（app.toml 的键），这里留 xterm 那边的换算、
+// 字段表 ↔ `TermSettings` 的翻译，以及旧 `crew-term` cookie 的读取（迁移用，§4.36.7）。
+//
+// 热键缩放的 `zoom` 是内存里的磅数增量，不进 app.toml、也不进旧 cookie 之外的地方：它存
+// localStorage 的 `crew-term-zoom`（§4.36.7 第 1 步把旧的 `crew-term` 里的 zoom 搬过去）。
 
+import {
+  CURSOR_STYLES,
+  DEFAULT_SCROLLBACK,
+  FONT_SIZE_RANGE,
+  FONT_WEIGHTS,
+  LETTER_SPACING_RANGE,
+  LEGACY_KEYS,
+  LINE_HEIGHT_RANGE,
+  isTermFontFamily,
+  type CursorStyle,
+  type FontWeight,
+  type SettingsValues,
+} from "../prefs/appToml.ts";
 import { DEFAULT_TERM_STACK, fontStack, isFamilyName } from "../widgets/fonts.ts";
 import { isThemeId, type ThemeChoice } from "./themes.ts";
 
-export type CursorStyle = "block" | "line" | "underline";
+export { CURSOR_STYLES, FONT_WEIGHTS, type CursorStyle, type FontWeight };
 
-/** `normal` / `bold` 和 100–900：VS Code 的 `terminal.integrated.fontWeight` 的取值。 */
-export const FONT_WEIGHTS = ["normal", "bold", "100", "200", "300", "400", "500", "600", "700", "800", "900"] as const;
-export type FontWeight = (typeof FONT_WEIGHTS)[number];
+/** 设置页的输入框用的范围（`step` 只是控件步长，校验在字段表里）。 */
+export const FONT_SIZE = { ...FONT_SIZE_RANGE, step: 1 } as const;
+export const LINE_HEIGHT = { ...LINE_HEIGHT_RANGE, step: 0.1 } as const;
+export const LETTER_SPACING = { ...LETTER_SPACING_RANGE, step: 0.5 } as const;
+export const FONT_FAMILY_MAX = 300;
+/** 回滚行数的控件范围：0 行也行，上不封顶（§4.36.11 Q1），`step` 只是控件步长。 */
+export const SCROLLBACK = { min: 0, max: Number.MAX_SAFE_INTEGER, step: 100 } as const;
 
-export const CURSOR_STYLES: readonly CursorStyle[] = ["block", "line", "underline"];
+/**
+ * 交给 xterm 的上限：xterm 建缓冲时按 `rows + scrollback` 算数组长度，超过 2^32 − 1 就抛
+ * `RangeError: Invalid array length`，整页进错误边界，值又已经写进文件，下次启动照样崩。
+ * 文件里的值不设上限（用户想写多少写多少），只在交给 xterm 这一刻夹住，留 1000 行余量给 `rows`。
+ */
+export const XTERM_SCROLLBACK_MAX = 0xffff_ffff - 1000;
+
+export function xtermScrollback(scrollback: number): number {
+  return Math.min(Math.max(0, Math.floor(scrollback)), XTERM_SCROLLBACK_MAX);
+}
+
+/** §4.36.2 `terminal.font_family` 的规则（`widgets/fonts.ts` 的 `isFamilyName` 更严，那是界面字体）。 */
+export const isFontFamily: (value: unknown) => value is string = isTermFontFamily;
 
 export interface TermSettings extends ThemeChoice {
-  /**
-   * 一个字体族名，`""` = 默认（用户 2026-12-03：终端字体只能选一个）。旧版存的是整串 font-family，
-   * 读字体表之后迁移成一个族名（`migrateFontList`），迁移前照旧能用（`termFontStack`）。
-   */
   fontFamily: string;
-  /** 设置里的字号；热键缩放不改它，改 `zoom`。 */
   fontSize: number;
   lineHeight: number;
   letterSpacing: number;
@@ -27,19 +53,11 @@ export interface TermSettings extends ThemeChoice {
   fontWeightBold: FontWeight;
   cursorStyle: CursorStyle;
   cursorBlink: boolean;
-  /** 热键缩放的增量（字号的磅数）；`Ctrl+0` 归零，回到 `fontSize`。 */
+  /** 终端保留多少行（`terminal.scrollback`）；连回 serve 时只要其中前 5000 行（`term/size.ts`）。 */
+  scrollback: number;
+  /** 热键缩放的磅数增量（内存值，存 `crew-term-zoom`）。 */
   zoom: number;
 }
-
-/** 默认的等宽字体回退链（`widgets/fonts.ts`）；选了字体时接在它前面。 */
-export const DEFAULT_FONT_FAMILY = DEFAULT_TERM_STACK;
-
-/** 范围与步长参考 VS Code：字号 6–100、步长 1；行高至少 1。 */
-export const FONT_SIZE = { min: 6, max: 100, step: 1 } as const;
-export const LINE_HEIGHT = { min: 1, max: 3, step: 0.1 } as const;
-export const LETTER_SPACING = { min: -5, max: 20, step: 0.5 } as const;
-/** 字体名写进 cookie，限个长度，免得把 cookie 撑爆（单个 cookie 上限约 4 KB）。 */
-export const FONT_FAMILY_MAX = 300;
 
 export const DEFAULT_SETTINGS: TermSettings = {
   fontFamily: "",
@@ -50,6 +68,7 @@ export const DEFAULT_SETTINGS: TermSettings = {
   fontWeightBold: "bold",
   cursorStyle: "block",
   cursorBlink: false,
+  scrollback: DEFAULT_SCROLLBACK,
   colorTheme: "crew-dark",
   autoDetectColorScheme: true,
   preferredDarkColorTheme: "crew-dark",
@@ -57,64 +76,111 @@ export const DEFAULT_SETTINGS: TermSettings = {
   zoom: 0,
 };
 
+/** 旧版存终端设置的 cookie（现在只读，迁移用）。 */
 export const TERM_COOKIE = "crew-term";
+/** 热键缩放的增量（旧 `crew-term` 的 `zoom`，与 app.toml 无关）。 */
+export const TERM_ZOOM_KEY = LEGACY_KEYS.termZoom;
 
-function inRange(value: unknown, range: { min: number; max: number }): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= range.min && value <= range.max;
+/** app.toml 的值（`terminal.*`）+ 内存里的缩放 → 终端设置。 */
+export function terminalOf(values: SettingsValues, zoom: number): TermSettings {
+  return {
+    fontFamily: values["terminal.font_family"],
+    fontSize: values["terminal.font_size"],
+    lineHeight: values["terminal.line_height"],
+    letterSpacing: values["terminal.letter_spacing"],
+    fontWeight: values["terminal.font_weight"],
+    fontWeightBold: values["terminal.font_weight_bold"],
+    cursorStyle: values["terminal.cursor_style"],
+    cursorBlink: values["terminal.cursor_blink"],
+    scrollback: values["terminal.scrollback"],
+    autoDetectColorScheme: values["terminal.theme.auto_detect"],
+    preferredDarkColorTheme: values["terminal.theme.dark"],
+    preferredLightColorTheme: values["terminal.theme.light"],
+    colorTheme: values["terminal.theme.fixed"],
+    zoom,
+  };
+}
+
+/** 两次设置之间变了的键（不含 `zoom`：它不进 app.toml）。 */
+export function termChanges(before: TermSettings, after: TermSettings): Partial<SettingsValues> {
+  const changes: Partial<SettingsValues> = {};
+  if (before.fontFamily !== after.fontFamily) changes["terminal.font_family"] = after.fontFamily;
+  if (before.fontSize !== after.fontSize) changes["terminal.font_size"] = after.fontSize;
+  if (before.lineHeight !== after.lineHeight) changes["terminal.line_height"] = after.lineHeight;
+  if (before.letterSpacing !== after.letterSpacing) changes["terminal.letter_spacing"] = after.letterSpacing;
+  if (before.fontWeight !== after.fontWeight) changes["terminal.font_weight"] = after.fontWeight;
+  if (before.fontWeightBold !== after.fontWeightBold) changes["terminal.font_weight_bold"] = after.fontWeightBold;
+  if (before.cursorStyle !== after.cursorStyle) changes["terminal.cursor_style"] = after.cursorStyle;
+  if (before.cursorBlink !== after.cursorBlink) changes["terminal.cursor_blink"] = after.cursorBlink;
+  if (before.scrollback !== after.scrollback) changes["terminal.scrollback"] = after.scrollback;
+  if (before.autoDetectColorScheme !== after.autoDetectColorScheme) {
+    changes["terminal.theme.auto_detect"] = after.autoDetectColorScheme;
+  }
+  if (before.preferredDarkColorTheme !== after.preferredDarkColorTheme) {
+    changes["terminal.theme.dark"] = after.preferredDarkColorTheme;
+  }
+  if (before.preferredLightColorTheme !== after.preferredLightColorTheme) {
+    changes["terminal.theme.light"] = after.preferredLightColorTheme;
+  }
+  if (before.colorTheme !== after.colorTheme) changes["terminal.theme.fixed"] = after.colorTheme;
+  return changes;
+}
+
+function inRange(value: number, range: { min: number; max: number }): boolean {
+  return value >= range.min && value <= range.max;
 }
 
 function isWeight(value: unknown): value is FontWeight {
   return typeof value === "string" && (FONT_WEIGHTS as readonly string[]).includes(value);
 }
 
-/** 存下的字体能不能用：一个族名，或者迁移前的旧 font-family 串（不超长、没有 `;` 和换行）。 */
-export function isFontFamily(value: unknown): value is string {
-  return typeof value === "string" && value.length <= FONT_FAMILY_MAX && !/[;\r\n]/.test(value);
-}
-
-/** 迁移前的旧 font-family 串（逗号分隔、带引号），不是一个族名。 */
+/** 旧版整串 font-family（`"'Fira Code', monospace"`）也认：读到字体表后由 `migrateTermFont` 收成一个族名。 */
 export function isLegacyFontList(value: string): boolean {
   return value !== "" && !isFamilyName(value);
 }
 
-/** 终端实际用的 font-family：选中的族名接默认回退栈；旧串原样接上回退栈（迁移前）。 */
 export function termFontStack(settings: Pick<TermSettings, "fontFamily">): string {
-  const family = settings.fontFamily;
-  if (isLegacyFontList(family)) return `${family}, ${DEFAULT_FONT_FAMILY}`;
-  return fontStack(family, DEFAULT_FONT_FAMILY);
+  return fontStack(settings.fontFamily, DEFAULT_TERM_STACK);
 }
 
-/**
- * 校验一份设置：每个字段单独看，坏的那项用默认值，好的照用（cookie 被手改、或者旧版本少了字段时，
- * 不至于整份作废）。缩放后的字号也要落在 6–100 里，越界就把增量收回到边上。
- */
+/** 旧 cookie 的内容逐字段校验（读坏了就用默认值）。 */
 export function sanitize(value: unknown): TermSettings {
-  const raw = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  const d = DEFAULT_SETTINGS;
-  const fontSize = inRange(raw["fontSize"], FONT_SIZE) ? Math.round(raw["fontSize"]) : d.fontSize;
-  const zoom = typeof raw["zoom"] === "number" && Number.isInteger(raw["zoom"]) ? raw["zoom"] : d.zoom;
-  return {
-    fontFamily: isFontFamily(raw["fontFamily"]) ? raw["fontFamily"] : d.fontFamily,
-    fontSize,
-    lineHeight: inRange(raw["lineHeight"], LINE_HEIGHT) ? raw["lineHeight"] : d.lineHeight,
-    letterSpacing: inRange(raw["letterSpacing"], LETTER_SPACING) ? raw["letterSpacing"] : d.letterSpacing,
-    fontWeight: isWeight(raw["fontWeight"]) ? raw["fontWeight"] : d.fontWeight,
-    fontWeightBold: isWeight(raw["fontWeightBold"]) ? raw["fontWeightBold"] : d.fontWeightBold,
-    cursorStyle: CURSOR_STYLES.includes(raw["cursorStyle"] as CursorStyle) ? (raw["cursorStyle"] as CursorStyle) : d.cursorStyle,
-    cursorBlink: typeof raw["cursorBlink"] === "boolean" ? raw["cursorBlink"] : d.cursorBlink,
-    colorTheme: isThemeId(raw["colorTheme"]) ? raw["colorTheme"] : d.colorTheme,
-    autoDetectColorScheme: typeof raw["autoDetectColorScheme"] === "boolean" ? raw["autoDetectColorScheme"] : d.autoDetectColorScheme,
-    preferredDarkColorTheme: isThemeId(raw["preferredDarkColorTheme"]) ? raw["preferredDarkColorTheme"] : d.preferredDarkColorTheme,
-    preferredLightColorTheme: isThemeId(raw["preferredLightColorTheme"]) ? raw["preferredLightColorTheme"] : d.preferredLightColorTheme,
-    zoom: clampZoom(fontSize, zoom),
-  };
+  const v = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const settings = { ...DEFAULT_SETTINGS };
+  if (isFontFamily(v.fontFamily)) settings.fontFamily = v.fontFamily;
+  // 缩放增量是相对设置页选的字号的：字号本身坏了，增量也就没有意义。
+  const sized = typeof v.fontSize === "number" && Number.isFinite(v.fontSize) && inRange(Math.round(v.fontSize), FONT_SIZE);
+  if (sized) settings.fontSize = Math.round(v.fontSize as number);
+  if (typeof v.lineHeight === "number" && inRange(v.lineHeight, LINE_HEIGHT)) settings.lineHeight = v.lineHeight;
+  if (typeof v.letterSpacing === "number" && inRange(v.letterSpacing, LETTER_SPACING)) {
+    settings.letterSpacing = v.letterSpacing;
+  }
+  if (isWeight(v.fontWeight)) settings.fontWeight = v.fontWeight;
+  if (isWeight(v.fontWeightBold)) settings.fontWeightBold = v.fontWeightBold;
+  if (typeof v.cursorStyle === "string" && (CURSOR_STYLES as readonly string[]).includes(v.cursorStyle)) {
+    settings.cursorStyle = v.cursorStyle as CursorStyle;
+  }
+  if (typeof v.cursorBlink === "boolean") settings.cursorBlink = v.cursorBlink;
+  if (typeof v.scrollback === "number" && Number.isInteger(v.scrollback) && v.scrollback >= 0) {
+    settings.scrollback = v.scrollback;
+  }
+  if (isThemeId(v.colorTheme)) settings.colorTheme = v.colorTheme;
+  if (typeof v.autoDetectColorScheme === "boolean") settings.autoDetectColorScheme = v.autoDetectColorScheme;
+  if (isThemeId(v.preferredDarkColorTheme)) settings.preferredDarkColorTheme = v.preferredDarkColorTheme;
+  if (isThemeId(v.preferredLightColorTheme)) settings.preferredLightColorTheme = v.preferredLightColorTheme;
+  settings.zoom = sized ? clampZoom(settings.fontSize, v.zoom) : 0;
+  return settings;
 }
 
-function clampZoom(fontSize: number, zoom: number): number {
-  return Math.min(FONT_SIZE.max - fontSize, Math.max(FONT_SIZE.min - fontSize, zoom));
+function clampZoom(fontSize: number, zoom: unknown): number {
+  if (typeof zoom !== "number" || !Number.isFinite(zoom)) return 0;
+  const size = Math.round(fontSize + zoom);
+  if (size < FONT_SIZE.min) return FONT_SIZE.min - fontSize;
+  if (size > FONT_SIZE.max) return FONT_SIZE.max - fontSize;
+  return zoom;
 }
 
-/** cookie 里的原文（`readCookie` 取出来的值）→ 设置；没有或坏了就是默认值。 */
+/** 旧 `crew-term` cookie → 设置（值坏的那一项用默认值）。 */
 export function parseSettings(cookieValue: string | null): TermSettings {
   if (cookieValue === null || cookieValue === "") return { ...DEFAULT_SETTINGS };
   try {
@@ -124,31 +190,22 @@ export function parseSettings(cookieValue: string | null): TermSettings {
   }
 }
 
-/** 设置 → cookie 的值：只存和默认值不同的字段，JSON 再做 URI 编码（cookie 值里不能有 `;` `,` 空格）。 */
-export function serializeSettings(settings: TermSettings): string {
-  const diff: Record<string, unknown> = {};
-  for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof TermSettings)[]) {
-    if (settings[key] !== DEFAULT_SETTINGS[key]) diff[key] = settings[key];
-  }
-  return encodeURIComponent(JSON.stringify(diff));
-}
-
-/** 终端实际用的字号：设置的字号 + 缩放增量。 */
-export function effectiveFontSize(settings: TermSettings): number {
+/** 终端里实际用的磅数（设置页的「字号」+ 热键缩放）。 */
+export function effectiveFontSize(settings: Pick<TermSettings, "fontSize" | "zoom">): number {
   return settings.fontSize + settings.zoom;
 }
 
-/** 和 `keys/bindings.ts` 的同名类型一致；热键与滚轮怎么算成缩放在那边（全应用唯一的按键分发）。 */
 export type ZoomAction = "in" | "out" | "reset";
 
-/** 按一次缩放之后的设置；到了 6 或 100 就停在那里。 */
+/** 热键缩放：每次 1 磅、到 6 / 100 停住，`reset` 回到设置页选的字号。 */
 export function zoomed(settings: TermSettings, action: ZoomAction): TermSettings {
-  const step = action === "in" ? FONT_SIZE.step : action === "out" ? -FONT_SIZE.step : null;
-  const zoom = step === null ? 0 : clampZoom(settings.fontSize, settings.zoom + step);
-  return zoom === settings.zoom ? settings : { ...settings, zoom };
+  if (action === "reset") return settings.zoom === 0 ? settings : { ...settings, zoom: 0 };
+  const size = Math.round(effectiveFontSize(settings) + (action === "in" ? 1 : -1));
+  if (size < FONT_SIZE.min || size > FONT_SIZE.max) return settings;
+  return { ...settings, zoom: size - settings.fontSize };
 }
 
-/** 设置里的光标样式 → xterm 的写法（VS Code 叫 `line`，xterm 叫 `bar`）。 */
+/** VS Code 的 `line` 在 xterm 里叫 `bar`。 */
 export function xtermCursorStyle(style: CursorStyle): "block" | "bar" | "underline" {
   return style === "line" ? "bar" : style;
 }

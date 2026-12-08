@@ -1,6 +1,7 @@
 // 设置页（路由 `#settings`，`#settings/terminal` 直接跳到终端一节）：界面语言、主题、终端、运行位置（只在桌面 app 里）、config.toml（只读）。
 //
-// 一个写请求都不发：语言和终端设置写的是浏览器 cookie，不是 crew 的数据。config.toml 由 `GET /api/config` 给，`env` / `headers`
+// 界面设置（语言、主题、字体、缩放、终端）存在外壳的 app.toml 里（PLAN §4.36），经 `prefs/store` 排队写 ISC，
+// 不碰 crew 的数据；文件坏了就在顶部横幅里说（§4.36.8）。config.toml 由 `GET /api/config` 给，`env` / `headers`
 // 只有键名（服务端已打码，见 `src/config/view.rs`）；这里也绝不拼出它们的值。
 //
 // 界面语言和主题只在这里改：顶栏原来的 `#lang` / `#theme` 按钮已经删掉（用户 2026-11-29）。
@@ -9,7 +10,10 @@ import type { ConfigServer, ConfigView } from "../api/types";
 import { api } from "../api/endpoints";
 import { useAsync } from "../hooks";
 import { useI18n } from "../i18n/I18nProvider";
-import type { Theme } from "../shell/theme";
+import { effectiveTheme, type ThemeChoice } from "../shell/theme";
+import { useAppConfigState } from "../prefs/useAppConfig";
+import type { Problem } from "../prefs/appToml";
+import type { AppConfigView } from "../api/appConfig";
 import { TermSettingsSection } from "../term/TermSettingsSection";
 import { FailureText } from "../widgets/Failure";
 import { useFonts } from "../widgets/fontCatalog";
@@ -19,8 +23,9 @@ import { setUiFont, setUiZoom, useUiPrefs } from "../widgets/uiPrefs";
 import { RunLocationSection } from "./RunLocationSection";
 
 export interface SettingsPageProps {
-  theme: Theme;
-  onTheme: (theme: Theme) => void;
+  /** 设置里选的那个值：`system`（跟随系统）/ `dark` / `light`。 */
+  theme: ThemeChoice;
+  onTheme: (theme: ThemeChoice) => void;
   /** 进来时要滚到的那一节；`null` = 从头看。 */
   section: "terminal" | null;
   /** 回到来之前看的那一页（员工或终端）。 */
@@ -30,6 +35,7 @@ export interface SettingsPageProps {
 export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPageProps) {
   const { lang, setLang, t } = useI18n();
   const config = useAsync<ConfigView>((signal) => api.config(signal), "config");
+  const app = useAppConfigState();
 
   return (
     <>
@@ -43,7 +49,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
           </div>
         </div>
         <div className="meta">
-          <span className="muted">{t("This page only reads; nothing here changes the crew data.")}</span>
+          <span className="muted">{t("These settings live in app.toml; nothing here changes the crew data.")}</span>
         </div>
       </div>
       <div className="body" id="settings-body">
@@ -95,10 +101,22 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
               />{" "}
               {t("Dark")}
             </label>
+            <label>
+              <input
+                type="radio"
+                name="crew-theme"
+                value="system"
+                checked={theme === "system"}
+                onChange={() => onTheme("system")}
+              />{" "}
+              {t("System")}
+            </label>
           </div>
+          <p className="faint">{t("System follows this computer's light or dark setting.")}</p>
         </section>
+        <AppFileSection view={app.view} problems={app.problems} />
         <InterfaceSection />
-        <TermSettingsSection uiTheme={theme} focus={section === "terminal"} />
+        <TermSettingsSection uiTheme={effectiveTheme(theme)} focus={section === "terminal"} />
         <RunLocationSection />
         <section className="setting">
           <h2>{t("config.toml")}</h2>
@@ -111,6 +129,54 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
         </section>
       </div>
     </>
+  );
+}
+
+/**
+ * app.toml 读不出、或字段值不合法时的横幅（PLAN §4.36.8）：文件路径、出错的行列、逐条列出用了什么值。
+ * 「改好之前用默认值」——运行中改坏了保留上一份好的值，所以这里说「回落到默认值或上一份能读的值」。
+ */
+function AppFileSection({ view, problems }: { view: AppConfigView; problems: readonly Problem[] }) {
+  const t = useI18n().t;
+  if (view.error === null && problems.length === 0) return null;
+  return (
+    <section className="setting" id="app-toml-problems" role="alert">
+      <h2>{t("app.toml")}</h2>
+      <p className="faint">{view.path === "" ? t("this file is not available here") : view.path}</p>
+      {view.error === null ? null : (
+        <>
+          <p>
+            {view.error.line === null
+              ? t("cannot be read: {message}", { message: view.error.message })
+              : t("line {line}, column {column}: {message}", {
+                  line: view.error.line,
+                  column: view.error.column ?? 0,
+                  message: view.error.message,
+                })}
+          </p>
+          <p className="faint">
+            {t(
+              "Until it is fixed, settings fall back to their defaults or the last values that could be read, and changes made here are not saved.",
+            )}
+          </p>
+        </>
+      )}
+      {problems.length === 0 ? null : (
+        <ul>
+          {problems.map((problem) => (
+            <li key={problem.kind === "bad" ? `bad:${problem.key}` : `ignored:${problem.key}`}>
+              {problem.kind === "bad"
+                ? t("{key} = {value}: not a valid value, using {used}", {
+                    key: problem.key,
+                    value: JSON.stringify(problem.raw),
+                    used: JSON.stringify(problem.used),
+                  })
+                : t("{key} is not in this version, ignored", { key: problem.key })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
