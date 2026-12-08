@@ -7,26 +7,48 @@
 // `PaneStatus` 名字联合类型是同一份东西的副本，改这里要一起改。
 
 import {
-  CircleCheck,
+  Circle,
   CircleDashed,
-  CirclePlay,
   CircleQuestionMark,
-  TriangleExclamationPoint,
+  Triangle,
   type LucideIcon,
 } from "lucide-react";
 
 export type StatusName = "working" | "idle" | "blocked" | "done" | "unknown";
 
-const ICONS: Record<StatusName, LucideIcon> = {
-  working: CirclePlay,
+// working 是实心圆 + 一圈向外扩散的光环（用户 2026-12-08「不要转圈了，改成心跳式」）；光环由 app.css 的
+// `::after` 画，只动 transform 与 opacity。done / blocked 直接用 lucide 的实心圆与实心三角（用户
+// 2026-12-08「完成不要对勾、卡住不要感叹号」），描边与填充都取 currentColor。
+const ICONS: Record<Exclude<StatusName, "working">, LucideIcon> = {
   idle: CircleDashed,
-  blocked: TriangleExclamationPoint,
-  done: CircleCheck,
+  blocked: Triangle,
+  done: Circle,
   unknown: CircleQuestionMark,
 };
 
-/** 大小默认 12px，和原来当字形用时的 `--mono` 12px 对齐；边框粗细继承 lucide 的 2。 */
+// 12px 下 2.5 比默认的 2 明显粗一档，又不会把断口圆环（idle）的缺口糊死（3 在三倍截图里已经偏肿）。
+const LINE_STROKE = 2.5;
+// 实心图形描 1.5 让边缘不锯齿；再粗会让圆盘外径超过线框图标。
+const SOLID_STROKE = 1.5;
+
+/** 大小默认 12px，和原来当字形用时的 `--mono` 12px 对齐；working 的光环跟着 svg 的实际尺寸走。 */
 export function StatusGlyph({ name, size = 12 }: { name: StatusName; size?: number }) {
+  if (name === "working") {
+    return (
+      <span className="st-working" aria-hidden="true">
+        <Circle size={size} fill="currentColor" strokeWidth={SOLID_STROKE} />
+      </span>
+    );
+  }
   const Icon = ICONS[name];
-  return <Icon size={size} aria-hidden="true" />;
+  const solid = name === "done" || name === "blocked";
+  return (
+    <Icon
+      // 实测 12px 下实心圆的 bbox 是 10.75×10.75，三角形只有 10.75×9.75；加 1px 让两者等高。
+      size={name === "blocked" ? size + 1 : size}
+      aria-hidden="true"
+      strokeWidth={solid ? SOLID_STROKE : LINE_STROKE}
+      fill={solid ? "currentColor" : "none"}
+    />
+  );
 }
