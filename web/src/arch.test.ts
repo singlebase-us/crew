@@ -281,6 +281,42 @@ function staleRoleExceptions(sources: readonly Source[]): string[] {
   });
 }
 
+/**
+ * 自己画 `<svg>` 的文件（PLAN §4.14 / AGENTS.md：图标一律用 `lucide-react`，以后不再手画字形）。窗口按钮、
+ * `PinGlyph`、`FullscreenGlyph` 是用户批准保留的手画项；`FlowCanvas` 里的两个 swatch 是图例的连线样式
+ * 示意，不是图标，也一并登记。名单只许删不许加：加一条要先改 PLAN §4.14 与 AGENTS.md 并取得 Commander
+ * 同意。文件里已经不再出现 `<svg>` 时测试会报，提醒两边一起删（与 `staleRoleExceptions` 同理）。
+ */
+const HAND_SVG_EXCEPTIONS: readonly string[] = [
+  "shell/Topbar.tsx", // 窗口按钮（最小化 / 最大化 / 还原 / 关闭）
+  "workspace/view/PinGlyph.tsx", // 标签上的图钉
+  "flow/view/FullscreenGlyph.tsx", // 全屏 / 退出全屏
+  "flow/view/FlowCanvas.tsx", // 图例的连线样式 swatch，不是字形
+];
+
+/** 不带 `g`：`test()` 才不会留下 `lastIndex`（同 `HAND_ROLES` 的复核 N1）。 */
+const HAND_SVG = /<svg\b/u;
+
+/** 哪些文件自己画了 `<svg>`（`file: <svg>`，一条一行）。 */
+function handSvgs(sources: readonly Source[]): string[] {
+  const found: string[] = [];
+  for (const source of sources) {
+    if (HAND_SVG_EXCEPTIONS.includes(source.file)) continue;
+    if (HAND_SVG.test(code(source.text))) {
+      found.push(`${source.file}: <svg> (use a lucide icon; register an exception in PLAN §4.14 / AGENTS.md)`);
+    }
+  }
+  return found;
+}
+
+/** 登记的例外文件里还有没有 `<svg>`；没有的要两边一起删，名单只能缩。 */
+function staleSvgExceptions(sources: readonly Source[]): string[] {
+  return HAND_SVG_EXCEPTIONS.filter((file) => {
+    const source = sources.find((entry) => entry.file === file);
+    return source === undefined || !HAND_SVG.test(code(source.text));
+  });
+}
+
 /** `DropdownMenu.Root` 的模态默认值（`@radix-ui/react-dropdown-menu`）会在打开时注入 `<style>`：见 PLAN §2/§4.14。 */
 const MODAL_MENU = /<(?:DropdownMenu|Menu)\.Root\b(?:=>|[^<>])*/gu;
 
@@ -526,6 +562,25 @@ test("a role exception the code no longer needs is reported, so the list can onl
   assert.deepEqual(staleRoleExceptions([]), ["widgets/ContextMenu.tsx"]);
 });
 
+test("a hand-drawn <svg> outside the registered files fails (PLAN §4.14)", () => {
+  const sources: Source[] = [
+    { file: "shell/Topbar.tsx", text: 'const a = <svg viewBox="0 0 10 10" />;' },
+    { file: "shell/NewIcon.tsx", text: 'const a = <svg viewBox="0 0 10 10" />;' },
+    { file: "shell/Comment.tsx", text: '// <svg> 写在注释里不算\nconst a = 1;' },
+  ];
+  assert.deepEqual(handSvgs(sources), [
+    "shell/NewIcon.tsx: <svg> (use a lucide icon; register an exception in PLAN §4.14 / AGENTS.md)",
+  ]);
+});
+
+test("an <svg> exception the file no longer needs is reported, so the list can only shrink", () => {
+  const all = HAND_SVG_EXCEPTIONS.map((file) => ({ file, text: '<svg viewBox="0 0 1 1" />' }));
+  assert.deepEqual(staleSvgExceptions(all), []);
+  const gone = all.map((source) => (source.file === "shell/Topbar.tsx" ? { file: source.file, text: "<div />" } : source));
+  assert.deepEqual(staleSvgExceptions(gone), ["shell/Topbar.tsx"]);
+  assert.deepEqual(staleSvgExceptions([]), [...HAND_SVG_EXCEPTIONS]);
+});
+
 test("a DropdownMenu root must be non-modal, because the modal one injects <style>", () => {
   const head = 'import * as DropdownMenu from "@radix-ui/react-dropdown-menu";';
   const sources: Source[] = [
@@ -601,6 +656,14 @@ test("web/src writes no menu / tooltip / switch / tab roles of its own (PLAN §4
 
 test("the context-menu role exception is still needed (PLAN §4.14: the list may shrink, not grow)", () => {
   assert.deepEqual(staleRoleExceptions(readSources()), []);
+});
+
+test("web/src draws no <svg> of its own outside the registered files (PLAN §4.14)", () => {
+  assert.deepEqual(handSvgs(readSources()), []);
+});
+
+test("the registered <svg> exceptions are still needed (PLAN §4.14 / AGENTS.md: the list may shrink, not grow)", () => {
+  assert.deepEqual(staleSvgExceptions(readSources()), []);
 });
 
 test("every DropdownMenu root in web/src is non-modal (PLAN §4.14)", () => {
