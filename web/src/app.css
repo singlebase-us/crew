@@ -430,9 +430,9 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
    名字只吃剩余宽度，其他部件按自身宽度排。 */
 .row.grp .name, .row.grp .name.inst-open { flex-basis: 0; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
 .row.grp .inst-name-line { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
-/* 在岗实例的 doing（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）：名字下面折行显示全文，
-   不再截成「…」。行高随内容长，名字以外的部件都放在第一行那一条里，doing 的缩进因此和名字左边对齐。
-   名字那一行仍省略，长名字不会把状态图标挤出去。 */
+/* 在岗实例的 doing（用户 2026-12-08）：放在名字下面一行，和名字左边对齐；只占一行、不折行（同日用户
+   改定）。doing 写入时最多 32 列（`src/hc/report.rs` 的 DOING_MAX_COLUMNS），第二行有整行宽度，通常放得下；
+   左栏拖得很窄时才省略，全文在行的悬停提示里。名字那一行仍省略，长名字不会把状态图标挤出去。 */
 .row.inst.has-doing, .row.grp.has-doing { height: auto; min-height: var(--row); align-items: flex-start; white-space: normal; padding-top: 4px; padding-bottom: 5px; }
 /* 名字以外的部件（箭头、agent 图标、状态图标、组头的计数）只占第一行的高度并在这条高度里居中：
    图标按钮的基线是它的下沿，直接按基线对齐会把箭头压到第二行（2026-12-08 实测）。高度用
@@ -440,7 +440,7 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
 .row.inst.has-doing > :not(.name) { min-height: var(--row-line); display: inline-flex; align-items: center; }
 .row.inst.has-doing .name, .row.grp.has-doing .name { display: flex; flex-direction: column; align-items: stretch; flex-basis: 0; }
 .inst-name-line { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inst-doing { display: block; margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.inst-doing { display: block; min-width: 0; max-width: 100%; margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
 .inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
 /* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），
@@ -620,9 +620,30 @@ button.twisty:hover { color: var(--fg); }
 
 /* ---- 终端查看（PLAN §4.23）---- */
 .inst-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-/* 实例改名（PLAN §4.26「左栏」）：行里的输入框占名字的位置，和标签页重命名同一套交互。 */
-.row.inst .inst-rename { flex: 1 1 auto; min-width: 40px; max-width: 160px; padding: 1px 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; outline: none; }
-.row.inst .inst-rename:focus { border-color: var(--accent); }
+/* 实例改名（PLAN §4.26「左栏」）：行里的输入框占名字原来的位置，和标签页重命名同一套交互。
+   实例行、组头、Shell 行共用这一套：以前只写了 `.row.inst`，组头双击后拿到的是浏览器默认的
+   输入框（13.33px、白字、2px 边框），和名字对不上（用户 2026-12-08）。
+   宽度跟着名字那一列走（`.name` 的 `flex: 1 1 auto`），不限 `max-width`：限过之后输入框比名字窄，
+   右边的状态图标会往左跳。高度就是一行文字的高度（`--row-line`），进去前后行高不变。
+   输入框画了边框，贴到右边部件（组头的计数、状态图标、Shell 行的 cwd）会显得挤在一起（用户 2026-12-08）：
+   右边留 6px，加上行自身的 gap，边框和下一个部件之间就有空隙。 */
+.row .inst-rename { flex: 1 1 auto; min-width: 0; margin-right: 6px; height: var(--row-line); padding: 0 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; outline: none; }
+.row .inst-rename:focus { border-color: var(--accent); }
+/* 占位符是「现在显示的名字」，不是输入的值：用主题的 `--faint`，否则浅色主题下拿到的是浏览器
+   默认灰（#757575），和界面的次级文字不是一个调子（用户 2026-12-08 看到输入框里的字发灰）。 */
+.row .inst-rename::placeholder { color: var(--faint); }
+/* 有 doing 时输入框是 `.name` 那一列里的第一行（`.row.has-doing .name` 是列式 flex）：输入框自己也带
+   `name`，会同样被列式布局命中，`flex-basis: 0` 又会盖过 `height`，行高就塌回一行。这里把它的
+   flex 还原成按内容高。 */
+.row.inst.has-doing .inst-rename, .row.grp.has-doing .inst-rename { flex: none; height: var(--row-line); }
+/* Shell 行的名字是等宽字（它就是 hc 的终端名），改名时输入框跟着用等宽、字号也一样；
+   宽度按字符数给，不占满整行，右边的 cwd 就不会被顶到行尾。 */
+.row.shell .inst-rename { flex: 0 0 auto; width: 10ch; font-family: var(--mono); font-size: 12.5px; }
+/* 组头改名时输入框盖在名字的第一行上：原名字留一份不可见的顶住行数（组头的名字可以折行，
+   输入框只有一行），否则窄宽度下双击改名整行会矮一截。 */
+.name.renaming { position: relative; }
+.name.renaming > .inst-name-line { visibility: hidden; }
+.name.renaming > .inst-rename { position: absolute; top: 0; left: 0; right: 0; }
 .row.grp.gone { cursor: default; }
 .term-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* 断开 / 连不上 / 已退出时才出现，盖在终端上方、不占布局（终端行列不变）；平时不渲染。 */

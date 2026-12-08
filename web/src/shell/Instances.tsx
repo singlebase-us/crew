@@ -397,12 +397,23 @@ export function InstancesPane({
   // PLAN §4.33）就放到名字下面折行显示全文，不再截成「…」；没有时照旧是名字 + 实例后缀一行。
   // doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
   const nameCell = (terminal: HcTerminal) => {
-    if (renaming === terminal.address) return renameInput(terminal);
     // 员工名要按实例名补出来：派出去的实例有终端名、不带 `crew.staff`，显示名右边仍要认得出是谁；
     // 网页 shell 里前台跑员工时两道都有（名字 `shell-<n>` 不算它的实例后缀，见 `naming.ts`）。
     const names = { instance: terminal.name, staff: staffOfInstance(terminal, staffNames), alias: terminal.alias };
     const shown = shownOf(terminal);
     const note = instanceNote(shown, names, doingLine(terminal.doing));
+    // 改名时输入框顶替名字那一行；有 doing 就把它留在下面，进去前后行高一样（用户 2026-12-08：
+    // 双击改名时整行塌成一行、样式突然对不上）。
+    if (renaming === terminal.address) {
+      return note.doing ? (
+        <span className="name">
+          {renameInput(terminal)}
+          <span className="faint inst-doing">{note.text}</span>
+        </span>
+      ) : (
+        renameInput(terminal)
+      );
+    }
     const main = !shown.titled ? <span className="mono">{shown.main ?? t("(unnamed)")}</span> : shown.main;
     const content = note.doing ? (
       <>
@@ -483,8 +494,8 @@ export function InstancesPane({
   ) => {
     const owner = staffOfInstance(terminal, staffNames);
     const spoken = spokenOf(terminal);
-    // 重命名时行里只有输入框（`nameCell` 先返回 `renameInput`），没有 doing，就不该留两行的内边距。
-    const hasDoing = doingLine(terminal.doing) !== null && renaming !== terminal.address;
+    // 改名时也留两行：输入框顶替名字那一行，doing 仍在下面（`nameCell`），进去前后行高不变。
+    const hasDoing = doingLine(terminal.doing) !== null;
     return (
       <div
         className={
@@ -605,8 +616,8 @@ export function InstancesPane({
       ) : (
         root
       );
-    // 组头自己有 doing 时和实例行一样放名字下面折行显示全文（用户 2026-12-08）。
-    const parentDoing = parent === null || renaming === parent.address ? null : doingLine(parent.doing);
+    // 组头自己有 doing 时和实例行一样放名字下面显示（用户 2026-12-08）。改名时也留着，行高不变。
+    const parentDoing = parent === null ? null : doingLine(parent.doing);
     const labelContent =
       parentDoing === null ? content : (
         <>
@@ -616,7 +627,16 @@ export function InstancesPane({
       );
     const label =
       parent !== null && renaming === parent.address ? (
-        renameInput(parent)
+        // 组头的名字可以折行（#380：放不下就折，不截断）。输入框只有一行，就把原名字留一份不可见的
+        // 顶住行数：180px 这类窄宽度下双击改名，整行不会矮一截、下面的行也不会往上跳
+        // （用户 2026-12-08：双击改名时样式突然对不上）。
+        <span className="name renaming">
+          <span className="inst-name-line" aria-hidden="true">
+            {content}
+          </span>
+          {renameInput(parent)}
+          {parentDoing === null ? null : <span className="faint inst-doing">{parentDoing}</span>}
+        </span>
       ) : openable && parent !== null ? (
         openButton(parent.address, parentName, labelContent, parentDoing !== null)
       ) : (
