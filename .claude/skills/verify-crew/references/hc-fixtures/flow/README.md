@@ -17,7 +17,7 @@ t12j commander（done）─┬─ t14m alice（working）─┬─ t15a bob（id
 ```
 
 - 高亮路径：`t12j → t14m`（alice 在 working）；
-- 其他终端：`t21b`（`agent_not_crew`，排第一）、`t20a`（`terminal`）；`t22c` 已结束，不出现；
+- 其他终端（接口字段）：`others` 仍返回 `t21b`（`agent_not_crew`，排第一）、`t20a`（`terminal`）；`t22c` 已结束，不出现在里面。前端从 2026-12-08 起不展示「其他终端」（用户要求去掉停靠栏），这些行只用于校验 `/api/flow/graph` 的 `others` 字段。
 - alice、bob 是 launch 种的基线员工，标题来自 profile；carol、dave、erin 没有 profile，标题为空。
 - `t14m` 带 `cwd: /tmp`、`t16b` 带 `cwd: /home/p3g4s/crew-rs`（两个不同的起点目录：`ws-new-shell` 用前者断言 `--cwd`，分屏用后者断言「取被分那一格的目录，不是聚焦那格」）（WK4）：网页新开 shell 的起点目录取聚焦终端的 cwd，用 `/tmp` 这种哪台机器都有的目录，`hc.log` 里能看出 `--cwd /tmp` 不是项目根。
 - `t23e` 模拟前台 `crew run`（PLAN §4.8）：hc 里没有终端名，只有 `get/t23e.json` 里的 `crew.staff: bob`，左栏和协作图应当显示 `lint 样例员工`（bob 的 title）而不是「（未命名）」。
