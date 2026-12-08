@@ -137,8 +137,9 @@ export function StaffList({
       >
         {/* 空的箭头列：员工没有子行，但名字和在岗实例的状态列对齐（树的第 0 层）。 */}
         <span className="twisty" />
-        <span className="mono name">{entry.name}</span>
-        <span className="r faint">{entry.title || ""}</span>
+        {/* 左边 title、右边员工名（用户 2026-12-08）；没有 title 时左边就是员工名，右边留空。 */}
+        {entry.title ? <span className="name">{entry.title}</span> : <span className="mono name">{entry.name}</span>}
+        <span className="r faint mono">{entry.title ? entry.name : ""}</span>
         {own.length > 0 ? (
           <span className="st b" title={t(["{n} lint problem", "{n} lint problems"], { n: own.length })}>
             <TriangleExclamationPoint size={11} aria-hidden="true" />
@@ -160,7 +161,7 @@ export function StaffList({
         >
           {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
         </button>
-        {t("Staff ({n})", { n: visible.length })}
+        {t("Staff profiles ({n})", { n: visible.length })}
       </div>
       <div id="staff" hidden={!open}>
         {staff !== null && staff.length === 0 ? (
