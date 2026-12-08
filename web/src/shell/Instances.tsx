@@ -23,7 +23,6 @@ import { agentIconName } from "../widgets/agentIcon.ts";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
 import { descendantStatuses, statusIconOf, statusIconWithReports, type StatusIcon } from "./instStatus";
-import { countInstances } from "./instTree";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
@@ -583,7 +582,6 @@ export function InstancesPane({
                   ↺
                 </span>
               ) : null}
-              {open ? null : <span className="faint kids">{`+${countInstances(node.children)}`}</span>}
             </>
           ),
         })}
@@ -608,14 +606,12 @@ export function InstancesPane({
     const ended =
       parent === null ? [] : [parent.address, ...group.children.flatMap((node) => endingWith(node.address, [node]))];
     // 组头就是根节点（`tree.map(groupHeader)` 只画最上层）：显示「title · 所在目录」（用户 2026-12-02，
-    // 目录从 `/cwd` 读来，还没回来时只有 title）。组头要完整显示，目录不中间省略、名字放不下时折行
-    // （用户 2026-12-08）；下面的员工行不改。
+    // 目录从 `/cwd` 读来，还没回来时只有 title）。组头和员工行一样一行显示、放不下用省略号截断
+    // （用户 2026-12-08，撤回同日 #380 的「整段折行」）。
     const root =
       parent === null
         ? null
-        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address), {
-            fullDir: true,
-          });
+        : rootName(parent.alias ?? staffTitles.get(owner ?? ""), parent.name, rootDirs.get(parent.address));
     const content =
       parent === null ? (
         <span>{t("No parent terminal")}</span>
@@ -624,7 +620,7 @@ export function InstancesPane({
       ) : (
         root
       );
-    // 组头自己有 doing 时和实例行一样放名字下面显示（用户 2026-12-08）。改名时也留着，行高不变。
+    // 组头自己有 doing 时和实例行一样放名字下面显示（用户 2026-12-08），两行都不折行。
     const parentDoing = parent === null ? null : doingLine(parent.doing);
     const labelContent =
       parentDoing === null ? content : (
@@ -635,16 +631,15 @@ export function InstancesPane({
       );
     const label =
       parent !== null && renaming === parent.address ? (
-        // 组头的名字可以折行（#380：放不下就折，不截断）。输入框只有一行，就把原名字留一份不可见的
-        // 顶住行数：180px 这类窄宽度下双击改名，整行不会矮一截、下面的行也不会往上跳
-        // （用户 2026-12-08：双击改名时样式突然对不上）。
-        <span className="name renaming">
-          <span className="inst-name-line" aria-hidden="true">
-            {content}
+        // 和实例行一样：输入框顶替名字那一行，有 doing 就留在下面，进去前后行高不变。
+        parentDoing === null ? (
+          renameInput(parent)
+        ) : (
+          <span className="name">
+            {renameInput(parent)}
+            <span className="faint inst-doing">{parentDoing}</span>
           </span>
-          {renameInput(parent)}
-          {parentDoing === null ? null : <span className="faint inst-doing">{parentDoing}</span>}
-        </span>
+        )
       ) : openable && parent !== null ? (
         openButton(parent.address, parentName, labelContent, parentDoing !== null)
       ) : (
@@ -738,7 +733,6 @@ export function InstancesPane({
             <span className="faint">{` ${parent.agent}`}</span>
           ) : null}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
-          <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
           {parent === null ? <span className="inst-st" /> : statusIcon(iconWithReports(parent.status ?? parent.state, group.children))}
         </div>

@@ -1,23 +1,8 @@
-// 在岗实例树的小算法：折叠计数、结束失败的提示。
+// 在岗实例树的小算法：结束失败的提示。
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { InstanceNode } from "../api/types.ts";
-import { countInstances, stopFailure } from "./instTree.ts";
-
-const leaf = (address: string): InstanceNode => ({ address, children: [] });
-
-test("子树里的实例数含每个节点，嵌套也算", () => {
-  assert.equal(countInstances([]), 0);
-  assert.equal(countInstances([leaf("t1")]), 1);
-  assert.equal(
-    countInstances([
-      { address: "t1", children: [leaf("t2"), { address: "t3", children: [leaf("t4")] }] },
-      leaf("t5"),
-    ]),
-    5,
-  );
-});
+import { stopFailure } from "./instTree.ts";
 
 test("结束失败的提示带上服务端 message，没有 hint 时不加空括号", () => {
   assert.deepEqual(stopFailure({ message: "gone", hint: "run crew staff" }), {
