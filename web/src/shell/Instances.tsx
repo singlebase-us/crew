@@ -18,6 +18,8 @@ import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/
 import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { FailureInline } from "../widgets/Failure";
 import { StatusGlyph } from "../widgets/statusGlyph.tsx";
+import { AgentIcon } from "../widgets/agentIcon.tsx";
+import { agentIconName } from "../widgets/agentIcon.ts";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
 import { descendantStatuses, statusIconOf, statusIconWithReports, type StatusIcon } from "./instStatus";
@@ -422,6 +424,13 @@ export function InstancesPane({
     [terminal.name, terminal.alias, terminal.staff, terminal.address, terminal.agent, terminal.cwd, reportsTip(terminal.reports_to), doingLine(terminal.doing)]
       .filter(Boolean)
       .join(" · ");
+  // coding agent 图标（用户 2026-12-08）：放在展开箭头之后、名字之前；没有 agent 或认不出的
+  // 行也留一格，`/api/instances` 晚一拍带上 agent 时名字列不会左右跳。
+  const agentIcon = (agent: string | null | undefined) => (
+    <span className="agent-slot">
+      <AgentIcon agent={agent} />
+    </span>
+  );
   // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
   // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
   const statusIcon = (icon: StatusIcon) => {
@@ -512,6 +521,7 @@ export function InstancesPane({
         {...drag.row(options.key, options.group, options.present, true, terminal.address === undefined ? null : { address: terminal.address })}
       >
         {options.extra}
+        {agentIcon(terminal.agent)}
         {nameCell(terminal)}
         {statusIcon(iconWithReports(terminal.status ?? terminal.state, options.children))}
       </div>
@@ -588,10 +598,16 @@ export function InstancesPane({
       ) : (
         <span className="name">{content}</span>
       );
+    // 组头的 agent 也进提示：和实例行的 tip() 一样，读屏与悬停都能拿到；认不出的 agent 还会在
+    // 名字后留小字（下面），图标只覆盖 pi / claude / codex。
     const rowTitle = parent
       ? gone
         ? t("Parent terminal {address} is gone", { address: parent.address })
-        : [t("Parent terminal {address} (not a crew instance)", { address: parent.address }), doingLine(parent.doing)]
+        : [
+            t("Parent terminal {address} (not a crew instance)", { address: parent.address }),
+            parent.agent,
+            doingLine(parent.doing),
+          ]
             .filter(Boolean)
             .join(" · ")
       : t("These instances have no parent terminal");
@@ -644,9 +660,13 @@ export function InstancesPane({
           }}
         >
           {twisty(key)}
+          {agentIcon(parent?.agent)}
           {label}
-          {/* 组头仍带 agent（评审 P3：删小圆点时不该顺手删掉它）；`where` 由名字里的目录代替了。 */}
-          {parent?.agent ? <span className="faint">{` ${parent.agent}`}</span> : null}
+          {/* 没有图标可画的 agent（opencode、gemini、zsh……）仍在名字后写出名字，信息不会因为
+              换成图标而丢掉；pi / claude / codex 由图标 + 提示给出，不再重复。 */}
+          {parent?.agent && agentIconName(parent.agent) === null ? (
+            <span className="faint">{` ${parent.agent}`}</span>
+          ) : null}
           {gone ? <span className="faint">{t("Gone")}</span> : null}
           <span className="r faint">{String(countInstances(group.children))}</span>
           {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}

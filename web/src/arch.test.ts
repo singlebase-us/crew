@@ -292,6 +292,7 @@ const HAND_SVG_EXCEPTIONS: readonly string[] = [
   "workspace/view/PinGlyph.tsx", // 标签上的图钉
   "flow/view/FullscreenGlyph.tsx", // 全屏 / 退出全屏
   "flow/view/FlowCanvas.tsx", // 图例的连线样式 swatch，不是字形
+  "widgets/agentIcon.tsx", // pi / claude / codex 的品牌图标（用户 2026-12-08），lucide 没有品牌标志
 ];
 
 /** 不带 `g`：`test()` 才不会留下 `lastIndex`（同 `HAND_ROLES` 的复核 N1）。 */
