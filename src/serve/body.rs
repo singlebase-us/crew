@@ -92,6 +92,14 @@ pub(super) struct ShellBody {
 #[serde(deny_unknown_fields)]
 pub(super) struct EmptyBody {}
 
+/// `POST /api/terminals/<addr>/seen`（PLAN §4.23 第 18 项）：人看过的轮次，必填。
+/// 能不能写、往不往上写由库判断（[`crate::hc::instances::seen_from_page`]）。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SeenBody {
+    pub(super) turn: u64,
+}
+
 /// `POST /api/terminals/<addr>/alias`（PLAN §4.8）：只接显示名，`null` 或省了就是恢复默认。
 /// 校验（长度、控制字符、凭据）在库（[`crate::hc::instances::alias`]），这里只反序列化。
 #[derive(Deserialize)]

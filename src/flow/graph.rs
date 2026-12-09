@@ -56,6 +56,11 @@ fn node_json(node: &NodeRef, labels: &LabelCache, profiles: &HashMap<&str, &Prof
         "work".into(),
         node.terminal.get("work").cloned().unwrap_or(Value::Null),
     );
+    // 完成 / 空闲（PLAN §4.8）：hc 的 `turn` 与已读标签 `herdr.seen`，照抄终端对象，和左栏同一份。
+    for key in ["turn", "seen_turn"] {
+        let number = node.terminal.get(key).filter(|v| v.is_u64()).cloned();
+        map.insert(key.into(), number.unwrap_or(Value::Null));
+    }
     map.insert(
         "title".into(),
         json!(profile.map(|p| p.title.as_str()).filter(|t| !t.is_empty())),

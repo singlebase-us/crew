@@ -10,6 +10,7 @@
 
 import dagre from "@dagrejs/dagre";
 import type { FlowGraphNode, FlowGraphReply, ReportSource } from "../api/types";
+import { seenTurnOf, shownStatus } from "../seen.ts";
 
 /** 画出来的五种状态。hc 的其他取值和 `null` 都按 idle 画；`starting` 不是 hc 的词，是前端推出来的（见 `isStarting`）。 */
 export type Status = "blocked" | "working" | "done" | "starting" | "idle";
@@ -131,8 +132,11 @@ export function reportParent(n: Pick<FlowGraphNode, "parent" | "reports_to">): s
   return n.reports_to === undefined ? n.parent : n.reports_to;
 }
 
-/** 合成 `FlowGraph`。父链、状态归一、亮点都在这里算一次。 */
-export function buildFlow(graph: FlowGraphReply): FlowGraph {
+/**
+ * 合成 `FlowGraph`。父链、状态归一、亮点都在这里算一次。完成 / 空闲按已读轮次算（PLAN §4.8，同左栏）：
+ * `written` 是本页刚写出去、轮询还没带回来的已读轮次（`shell/useSeen.ts`）。
+ */
+export function buildFlow(graph: FlowGraphReply, written: ReadonlyMap<string, number> = new Map()): FlowGraph {
   const nodes: FlowNode[] = graph.nodes.map((n) => ({
     address: n.address,
     kind: n.kind,
@@ -154,7 +158,12 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
     lit: false,
   }));
   // 状态要等 `rawStatus` / `state` / `staff` 都落到节点上才能定：`starting` 是三者一起判的。
-  for (const n of nodes) n.status = isStarting(n) ? "starting" : normalizeStatus(n.rawStatus);
+  // 完成 / 空闲按已读轮次算（PLAN §4.8，同左栏）；「启动中」先判，优先于它。
+  nodes.forEach((n, i) => {
+    const g = graph.nodes[i];
+    const seen = g === undefined ? n.rawStatus : shownStatus(n.rawStatus, g.turn, seenTurnOf(g, written));
+    n.status = isStarting(n) ? "starting" : normalizeStatus(seen);
+  });
   const lit = litPath(nodes);
   for (const n of nodes) n.lit = lit.has(n.address);
 

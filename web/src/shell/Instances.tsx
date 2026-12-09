@@ -25,6 +25,8 @@ import { agentIconOf } from "../widgets/agentIcon.ts";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
 import { descendantStatuses, statusIconFor, statusIconWithReports, type StatusIcon } from "./instStatus";
+import { seenTurnOf, shownStatus } from "../seen";
+import { useSeenWritten } from "../seenStore";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
@@ -519,10 +521,15 @@ export function InstancesPane({
    * 不靠 `/api/staff`：`/api/instances` 的 `terminals` 本来就是 `hc ls --label crew=1` 的结果，
    * 员工档案没加载完也要能显示启动中。
    */
-  const statusFor = (
-    terminal: { status?: string | null; state?: string | null; agent?: string | null },
-    crew: boolean,
-  ): StatusIcon => statusIconFor(terminal.status ?? null, terminal.state, crew, terminal.agent);
+  const seenWritten = useSeenWritten();
+  /** 完成 / 空闲按已读轮次算（PLAN §4.8）；没有状态词时原样是空，「启动中」照旧优先。 */
+  const statusFor = (terminal: HcTerminal | InstanceParent, crew: boolean): StatusIcon =>
+    statusIconFor(
+      shownStatus(terminal.status, terminal.turn, seenTurnOf(terminal, seenWritten)) ?? null,
+      terminal.state,
+      crew,
+      terminal.agent,
+    );
   const iconWithReports = (terminal: HcTerminal | InstanceParent, crew: boolean, children: readonly InstanceNode[]) =>
     children.length === 0
       ? statusFor(terminal, crew)

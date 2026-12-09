@@ -119,7 +119,7 @@ fn call(argv: &[&str]) -> Vec<String> {
 fn header(address: &str, staff: Value, status: &str) -> Value {
     json!({ "address": address, "name": null, "alias": null, "agent": "claude", "status": status, "state": "live",
             "where": "crew-rs / Crew", "present": true, "staff": staff,
-            "doing": null, "reports_to": null, "liaisons": [], "work": null })
+            "doing": null, "reports_to": null, "liaisons": [], "work": null, "seen_turn": null })
 }
 
 #[test]
@@ -144,6 +144,8 @@ fn live_foreground_commanders_head_their_own_groups() {
         t["doing"] = Value::Null;
         t["reports_to"] = Value::Null;
         t["liaisons"] = json!([]);
+        // 已读标签 `herdr.seen`（PLAN §4.8）：都没有。
+        t["seen_turn"] = Value::Null;
     }
     assert_eq!(
         api,
@@ -163,7 +165,7 @@ fn live_foreground_commanders_head_their_own_groups() {
                 { "parent": { "address": "t50", "name": "work", "alias": null, "agent": "claude",
                               "status": "working", "state": "live", "where": "crew-rs / Crew", "present": true,
                               "staff": "commander", "doing": null, "reports_to": null, "liaisons": [],
-                              "work": null },
+                              "work": null, "seen_turn": null },
                   "children": [{ "address": "t51", "children": [] }] },
             ],
             "shells": [],

@@ -235,6 +235,10 @@ export interface HcTerminal {
   agent?: string | null;
   status?: string | null;
   state?: string | null;
+  /** hc 的轮次：每离开一次 working 加 1（`hc ls` 原样）；旧 hc 没有这个键。 */
+  turn?: number | null;
+  /** 已读标签 `herdr.seen`（PLAN §4.8）：人最后看过的轮次；没有这个标签时为 `null`，旧 serve 没有这个键。 */
+  seen_turn?: number | null;
   where?: string | null;
   cwd?: string | null;
   parent?: string | null;
@@ -268,6 +272,10 @@ export interface InstanceParent {
   agent: string | null;
   status: string | null;
   state: string | null;
+  /** hc 的轮次：每离开一次 working 加 1（`hc ls` 原样）；旧 hc 没有这个键。 */
+  turn?: number | null;
+  /** 已读标签 `herdr.seen`（PLAN §4.8）：人最后看过的轮次；没有这个标签时为 `null`，旧 serve 没有这个键。 */
+  seen_turn?: number | null;
   where: string | null;
   /** `null` = 全量列表拿不到，父终端是否存在未知。 */
   present: boolean | null;
@@ -343,6 +351,13 @@ export interface Aliased {
   alias: string | null;
 }
 
+/** `POST /api/terminals/<地址>/seen`（PLAN §4.23 第 18 项）：`seen_turn` 是写后的已读轮次，`written` = 这次写了。 */
+export interface SeenReply {
+  address: string;
+  seen_turn: number;
+  written: boolean;
+}
+
 /** `POST /api/render`。 */
 export interface Rendered {
   html: string;
@@ -369,6 +384,10 @@ export interface FlowGraphNode {
   state: string | null;
   /** hc 原样值，不归一。 */
   status: string | null;
+  /** hc 的轮次：每离开一次 working 加 1（`hc ls` 原样）；旧 hc 没有这个键。 */
+  turn?: number | null;
+  /** 已读标签 `herdr.seen`（PLAN §4.8）：人最后看过的轮次；没有这个标签时为 `null`，旧 serve 没有这个键。 */
+  seen_turn?: number | null;
   /** hc label `crew.staff`；`hc get` 失败时为 `null`。 */
   staff: string | null;
   title: string | null;
