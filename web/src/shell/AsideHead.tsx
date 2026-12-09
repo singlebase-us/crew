@@ -10,6 +10,7 @@ import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
 import { dragRegion } from "./windowButtons";
 import { Hint } from "../widgets/Tooltip.tsx";
+import { CrewLogo } from "../widgets/CrewLogo.tsx";
 
 export interface AsideHeadProps {
   onCollapse: () => void;
@@ -36,7 +37,10 @@ export function AsideHead({ onCollapse }: AsideHeadProps) {
           <PanelLeftClose size={14} aria-hidden="true" />
         </button>
       </Hint>
-      <b className="brand">crew</b>
+      <b className="brand">
+        <CrewLogo />
+        crew
+      </b>
     </div>
   );
 }

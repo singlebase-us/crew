@@ -38,3 +38,16 @@ test("a collapsed sidebar leaves the top bar with just the expand button", () =>
   assert.doesNotMatch(topbar, /className="brand"/u);
   assert.match(read("./AsideHead.tsx"), /className="brand"/u);
 });
+
+/** `<b className="brand">…</b>` 的内容，空白压成一个空格；没有时返回 null。 */
+function brand(source: string): string | null {
+  const match = /<b className="brand">([\s\S]*?)<\/b>/u.exec(source);
+  return match === null ? null : (match[1] ?? "").replace(/\s+/gu, " ").trim();
+}
+
+test("the boot skeleton draws the same brand as the sidebar head, so the name does not jump", () => {
+  // 骨架屏是窗口首帧（PLAN §4.12「启动」）；左栏顶部多了 logo 而骨架屏没有时，连上后「crew」右跳 13 px（评审 2026-12-09 P1-2）。
+  const head = brand(read("./AsideHead.tsx"));
+  assert.equal(head, "<CrewLogo /> crew");
+  assert.equal(brand(read("./Skeleton.tsx")), head);
+});

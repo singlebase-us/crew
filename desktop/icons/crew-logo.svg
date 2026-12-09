@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="1024" height="1024">
+  <!-- crew logo: "formation prompt", direction A by ui-designer (2026-12-09), adopted as the project logo
+       by the user on 2026-12-09; our own work. 16 x 16 grid, 1 unit = 1 px of the 16 px icon. Weighted
+       for small sizes: 3 x 3 blocks on a 2-unit step, so neighbours overlap by 1 unit (the sketch had
+       2 x 2 blocks touching only at the corners), and moved one unit right of the box centre so the
+       mass of the V sits in the middle. The lead block comes last so it sits on top.
+       Source of desktop/icons/* (render.py) and web/src/widgets/crewLogo.ts (crewLogo.test.ts). -->
+  <rect width="16" height="16" rx="3.6" fill="#161a22"/>
+  <rect x="5" y="2" width="3" height="3" rx="0.4" fill="#e7e9ec"/>
+  <rect x="7" y="4" width="3" height="3" rx="0.4" fill="#e7e9ec"/>
+  <rect x="7" y="8" width="3" height="3" rx="0.4" fill="#e7e9ec"/>
+  <rect x="5" y="10" width="3" height="3" rx="0.4" fill="#e7e9ec"/>
+  <rect x="9" y="6" width="3" height="3" rx="0.4" fill="#6aa3ff"/>
+</svg>

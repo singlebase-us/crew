@@ -13,6 +13,7 @@ import { useT } from "../i18n/I18nProvider";
 import { useAsideWidth } from "./AsideHandle";
 import { storedAsideOpen } from "./collapse";
 import { WindowButtons } from "./Topbar";
+import { CrewLogo } from "../widgets/CrewLogo.tsx";
 import { dragRegion, windowButtons } from "./windowButtons";
 
 /** 左栏里占位的行数：大约一屏在岗 + 员工的样子，不求和真数据一样多。 */
@@ -44,7 +45,10 @@ export function Skeleton({ state }: { state: BackendState }) {
           <span className="icon-btn">
             <PanelLeftClose size={14} aria-hidden="true" />
           </span>
-          <b className="brand">crew</b>
+          <b className="brand">
+            <CrewLogo />
+            crew
+          </b>
         </div>
         <div className="aside-body skel-list">
           {ROWS.map((w, i) => (
