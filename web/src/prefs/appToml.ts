@@ -191,7 +191,10 @@ export interface ConfigValues {
   problems: Problem[];
 }
 
-/** 认识的表（§4.36.8：只有这三张表里的不认识的键值得提示，不认识的表不提）。 */
+/**
+ * 认识的表（§4.36.8：只有这三张表里的不认识的键值得提示，不认识的表不提）。`[keys]` 不在这里：它的条目由
+ * `keymap/resolve.ts` 的 `resolveKeymap` 校验与报告（PLAN §4.39.5），prefs 不看。
+ */
 const KNOWN_TABLES: readonly (readonly string[])[] = [["ui"], ["terminal"], ["terminal", "theme"]];
 
 /** `doc` 里 `path` 处的值；中间层不是表时返回 `undefined`。 */

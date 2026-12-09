@@ -16,6 +16,8 @@ import { useToast } from "../shell/Toast";
 import { useDirty } from "../widgets/useDirty";
 import { FailureText } from "../widgets/Failure";
 import { Hint } from "../widgets/Tooltip.tsx";
+import { useKeymap } from "../keymap/KeymapProvider";
+import { builtInLabel } from "../keymap/resolve";
 import {
   addProblem,
   buildAdd,
@@ -50,6 +52,8 @@ interface Notice {
 
 export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
   const t = useT();
+  // 固定行 `submit_form`（PLAN §4.39.2）：Ctrl+Enter 与 Cmd+Enter 都认，提示按平台写主修饰键。
+  const submitKey = builtInLabel("mod+enter", useKeymap().platform);
   const toast = useToast();
   const [confirmEl, confirm] = useConfirm();
   const memory = useAsync((signal) => api.memory.list(name, signal), `memory:${name}`);
@@ -253,7 +257,7 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             className="text"
             rows={3}
             value={text}
-            placeholder={t("Details and why (Ctrl+Enter to add)")}
+            placeholder={t("Details and why ({keys} to add)", { keys: submitKey })}
             aria-label={t("New memory")}
             onChange={(event) => {
               setText(event.target.value);

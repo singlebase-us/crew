@@ -49,10 +49,12 @@ class FakeIo implements AppConfigIo {
 
   succeed(next: AppConfigView): void {
     this.current = next;
+    this.rejecters.shift();
     this.resolvers.shift()?.(next);
   }
 
   fail(err: unknown): void {
+    this.resolvers.shift();
     this.rejecters.shift()?.(err);
   }
 }
@@ -137,4 +139,74 @@ test("a file that stops parsing keeps the values from before", async () => {
   io.changed({ ...store.state().view });
   await flush();
   assert.equal(notices.length, 1);
+});
+
+test("key edits queue by path and show in keys before the write returns", async () => {
+  const io = new FakeIo();
+  io.current = view(1, { keys: { help: "f1" } });
+  const store = createConfigStore(io, VALID);
+  await store.load();
+  const loaded = store.keys();
+  assert.deepEqual(loaded, { help: "f1" });
+  store.edit([{ op: "set", path: ["keys", "close_tab"], value: ["mod+alt+w"] }]);
+  assert.deepEqual(store.keys(), { help: "f1", close_tab: ["mod+alt+w"] }, "先在 keys() 上生效");
+  assert.deepEqual(store.state().keys, store.keys());
+  assert.deepEqual(io.calls, [[{ op: "set", path: ["keys", "close_tab"], value: ["mod+alt+w"] }]]);
+  // 在途期间：同一条命令合并成最后的值，与字段表的改动同一批写出去；删掉一条也先生效。
+  store.edit([{ op: "set", path: ["keys", "close_tab"], value: ["mod+alt+q"] }]);
+  store.edit([{ op: "remove", path: ["keys", "help"] }]);
+  store.change({ "ui.zoom": 1.5 });
+  assert.deepEqual(store.keys(), { close_tab: ["mod+alt+q"] });
+  io.succeed(view(2, { keys: { help: "f1", close_tab: ["mod+alt+w"] } }));
+  await flush();
+  assert.deepEqual(store.keys(), { close_tab: ["mod+alt+q"] }, "队列没空，较早的回复不盖掉");
+  assert.deepEqual(io.calls[1], [
+    { op: "set", path: ["keys", "close_tab"], value: ["mod+alt+q"] },
+    { op: "remove", path: ["keys", "help"] },
+    { op: "set", path: ["ui", "zoom"], value: 1.5 },
+  ]);
+  io.succeed(view(3, { ui: { zoom: 1.5 }, keys: { close_tab: ["mod+alt+q"] } }));
+  await flush();
+  const settled = store.keys();
+  assert.deepEqual(settled, { close_tab: ["mod+alt+q"] });
+  // 内容没变的新视图（手改了别的键）：引用不变，键表不用重算。
+  io.changed(view(4, { ui: { zoom: 2 }, keys: { close_tab: ["mod+alt+q"] } }));
+  await flush();
+  assert.equal(store.state().values["ui.zoom"], 2);
+  assert.equal(store.keys(), settled);
+  // 写失败：回到文件里的键。
+  store.edit([{ op: "set", path: ["keys", "help"], value: "f2" }]);
+  assert.deepEqual(store.keys(), { close_tab: ["mod+alt+q"], help: "f2" });
+  io.fail({ message: "cannot write app.toml", hint: "" });
+  await flush();
+  assert.deepEqual(store.keys(), { close_tab: ["mod+alt+q"] });
+  // 文件里还没有 `[keys]`：第一条改动新建这张表。
+  const empty = createConfigStore(new FakeIo(), VALID);
+  await empty.load();
+  assert.equal(empty.keys(), undefined);
+  empty.edit([{ op: "set", path: ["keys", "help"], value: "f1" }]);
+  assert.deepEqual(empty.keys(), { help: "f1" });
+  assert.notEqual(loaded, settled);
+});
+
+test("keys keep the last good table while the file does not parse", async () => {
+  const io = new FakeIo();
+  io.current = view(1, { keys: { close_tab: "mod+alt+w" } });
+  const store = createConfigStore(io, VALID);
+  await store.load();
+  const good = store.keys();
+  io.changed({ path: "/tmp/app.toml", revision: 2, exists: true, doc: null, error: { line: 3, column: 1, message: "expected an equals" } });
+  await flush();
+  assert.equal(store.state().view.revision, 2);
+  assert.equal(store.keys(), good, "读不出时运行中保留上一份 [keys]，引用不变");
+  // 改好以后换成新的。
+  io.changed(view(3, { keys: { close_tab: "mod+alt+q" } }));
+  await flush();
+  assert.deepEqual(store.keys(), { close_tab: "mod+alt+q" });
+  // 启动时就读不出：没有 `[keys]`（用默认键）。
+  const broken = new FakeIo();
+  broken.current = { path: "/tmp/app.toml", revision: 1, exists: true, doc: null, error: { line: 1, column: 1, message: "bad" } };
+  const fresh = createConfigStore(broken, VALID);
+  await fresh.load();
+  assert.equal(fresh.keys(), undefined);
 });

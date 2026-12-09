@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Chord, clipboardAction, helpKeys, platformOf } from "./clipboardKeys.ts";
+import { type Chord, clipboardAction, clipboardChords, helpKeys, platformOf } from "./clipboardKeys.ts";
 
 const chord = (key: string, code: string, mods: Partial<Chord> = {}): Chord => ({
   key,
@@ -75,4 +75,22 @@ test("the letter is read from the code so a non-English layout still copies", ()
   assert.equal(clipboardAction(chord("м", "KeyV", { ctrlKey: true }), "windows", false), "native-paste");
   // 没有 code 时退回 key（大写字母也认）。
   assert.equal(clipboardAction(chord("C", "", { ctrlKey: true, shiftKey: true }), "linux", true), "copy");
+});
+
+test("clipboard chords are exactly the keys clipboardAction does not send", () => {
+  assert.deepEqual(clipboardChords("mac"), ["meta+c", "shift+meta+c", "meta+v", "shift+meta+v"]);
+  assert.deepEqual(clipboardChords("windows"), ["ctrl+c", "ctrl+shift+c", "ctrl+v", "ctrl+shift+v"]);
+  assert.deepEqual(clipboardChords("linux"), ["ctrl+shift+c", "ctrl+shift+v"]);
+  // 反过来核对：每种修饰键组合都问一遍 `clipboardAction`（有选区、没选区），列出的与不 `send` 的一一对应。
+  for (const platform of ["mac", "windows", "linux"] as const) {
+    const listed = new Set(clipboardChords(platform));
+    for (const letter of ["c", "v"]) {
+      for (let bits = 0; bits < 16; bits++) {
+        const mods = { ctrlKey: (bits & 1) !== 0, altKey: (bits & 2) !== 0, shiftKey: (bits & 4) !== 0, metaKey: (bits & 8) !== 0 };
+        const text = [mods.ctrlKey && "ctrl", mods.altKey && "alt", mods.shiftKey && "shift", mods.metaKey && "meta", letter].filter(Boolean).join("+");
+        const taken = clipboardAction(chord(letter, `Key${letter.toUpperCase()}`, mods), platform, true) !== "send";
+        assert.equal(listed.has(text), taken, `${platform}: ${text}`);
+      }
+    }
+  }
 });

@@ -10,7 +10,7 @@
 // 文件读不出（语法错等）时运行中保留上一份好的值，启动时用默认值（§4.36.8）；坏了只按 revision 提示一次。
 
 import type { AppConfigError, AppConfigView, Op } from "../api/appConfig.ts";
-import { opsFor, resolveAppConfig, type ConfigValues, type Problem, type SettingsValues, type Validators } from "./appToml.ts";
+import { applyOps, opsFor, resolveAppConfig, type ConfigValues, type Problem, type SettingsValues, type Validators } from "./appToml.ts";
 
 /** 外壳那边的三件事；单测用假的。 */
 export interface AppConfigIo {
@@ -30,6 +30,11 @@ export interface ConfigState {
   values: SettingsValues;
   /** 坏值 / 忽略的键（§4.36.8 的横幅内容）；`view.error` 单独取。 */
   problems: Problem[];
+  /**
+   * `[keys]` 的原始值（PLAN §4.39.6）：最后一份读成功的视图里的 `doc.keys`，再套上排队中的改动；没写是
+   * `undefined`。这里不解释它（含义只在 `keymap/`）。文件读不出时不变，内容没变时引用不变。
+   */
+  keys: unknown;
 }
 
 export interface ConfigStore {
@@ -39,6 +44,13 @@ export interface ConfigStore {
   load(): Promise<AppConfigView>;
   /** 改动：先在本机生效，再排队写。 */
   change(changes: Partial<SettingsValues>): void;
+  /**
+   * 字段表以外的改动（`[keys]` 的 `set` / `remove`）：与 `change` 同一个队列、按路径合并；`keys` 下的改动
+   * 先在 `keys()` 上生效。
+   */
+  edit(ops: readonly Op[]): void;
+  /** 同 `state().keys`。 */
+  keys(): unknown;
   /** 迁移：直接写一次并等结果，不排队（此时还没有别的写）。 */
   write(ops: readonly Op[]): Promise<AppConfigView>;
   /** toast 的订阅（`shell/ToastProvider` 注册）。 */
@@ -58,6 +70,9 @@ export function createConfigStore(io: AppConfigIo, valid: Validators): ConfigSto
   let good: ConfigValues | null = null;
   let problems: Problem[] = [];
   let values: SettingsValues = resolveAppConfig(view, null, valid).values;
+  /** 最后一份读成功的视图里的 `doc.keys`（与 `good` 同时记下）。 */
+  let goodKeys: unknown = undefined;
+  let keys: unknown = undefined;
   const pending = new Map<string, Op>();
   const listeners = new Set<() => void>();
   const notices = new Set<(notice: ConfigNotice) => void>();
@@ -66,10 +81,10 @@ export function createConfigStore(io: AppConfigIo, valid: Validators): ConfigSto
   let waiting: AppConfigView | null = null;
   let notified = -1;
   let stopWatch: (() => void) | null = null;
-  let state: ConfigState = { view, values, problems };
+  let state: ConfigState = { view, values, problems, keys };
 
   function publish(): void {
-    state = { view, values, problems };
+    state = { view, values, problems, keys };
     for (const listener of listeners) listener();
   }
 
@@ -100,7 +115,21 @@ export function createConfigStore(io: AppConfigIo, valid: Validators): ConfigSto
     const resolved = resolveAppConfig(view, good, valid);
     values = resolved.values;
     problems = resolved.problems;
-    if (view.error === null && view.doc !== null) good = resolved;
+    if (view.error === null && view.doc !== null) {
+      good = resolved;
+      goodKeys = view.doc.keys;
+    }
+    setKeys(goodKeys);
+  }
+
+  /** 换上新的 `[keys]`；内容与现在相同就留着原来的引用（`App.tsx` 按引用重算键表）。 */
+  function setKeys(next: unknown): void {
+    if (JSON.stringify(next) !== JSON.stringify(keys)) keys = next;
+  }
+
+  function enqueue(ops: readonly Op[]): void {
+    for (const op of ops) pending.set(op.path.join("\u001f"), op);
+    pump();
   }
 
   /** 写失败后回到文件里的值：revision 不变也算换了一次内容，所以这里不要求更大的 revision。 */
@@ -201,9 +230,17 @@ export function createConfigStore(io: AppConfigIo, valid: Validators): ConfigSto
     change(changes) {
       values = { ...values, ...changes };
       publish();
-      for (const op of opsFor(changes)) pending.set(op.path.join("\u001f"), op);
-      pump();
+      enqueue(opsFor(changes));
     },
+    edit(ops) {
+      const own = ops.filter((op) => op.path[0] === "keys");
+      if (own.length > 0) {
+        setKeys(applyOps({ keys }, own)?.keys);
+        publish();
+      }
+      enqueue(ops);
+    },
+    keys: () => keys,
     write(ops) {
       return io.set(ops).then((next) => {
         adopt(next);

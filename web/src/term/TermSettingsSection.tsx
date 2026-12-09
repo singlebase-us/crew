@@ -141,7 +141,17 @@ function WeightField({ label, value, onCommit }: { label: string; value: FontWei
   );
 }
 
-export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus: boolean }) {
+/**
+ * 三条缩放命令此刻的键位（显示用，由设置页从键表取：`term/` 不 import `keymap/`）；有一条解绑了就是 null，
+ * 说明里不提键。
+ */
+export interface ZoomKeys {
+  in: string;
+  out: string;
+  reset: string;
+}
+
+export function TermSettingsSection({ uiTheme, focus, zoomKeys }: { uiTheme: Theme; focus: boolean; zoomKeys: ZoomKeys | null }) {
   const t = useT();
   const [settings, update] = useTermSettings();
   const headRef = useRef<HTMLHeadingElement>(null);
@@ -302,15 +312,16 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
       <div className="line term-settings-foot">
         <span className="faint">
           {settings.zoom === 0
-            ? t("Zoom in the terminal with {in} / {out}; {reset} goes back to the font size above.", {
-                in: "Ctrl+=",
-                out: "Ctrl+-",
-                reset: "Ctrl+0",
-              })
-            : t("Zoomed to {size}; Ctrl+0 in the terminal goes back to {base}.", {
-                size: effectiveFontSize(settings),
-                base: settings.fontSize,
-              })}
+            ? zoomKeys === null
+              ? null
+              : t("Zoom in the terminal with {in} / {out}; {reset} goes back to the font size above.", { ...zoomKeys })
+            : zoomKeys === null
+              ? t("Zoomed to {size}; the font size above is {base}.", { size: effectiveFontSize(settings), base: settings.fontSize })
+              : t("Zoomed to {size}; {reset} in the terminal goes back to {base}.", {
+                  size: effectiveFontSize(settings),
+                  reset: zoomKeys.reset,
+                  base: settings.fontSize,
+                })}
         </span>
         <span className="spacer" />
         <button type="button" className="btn" id="term-settings-reset" onClick={() => update(() => ({ ...DEFAULT_SETTINGS }))}>

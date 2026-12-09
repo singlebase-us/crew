@@ -1051,6 +1051,49 @@ y = [1, 2]
         }
     }
 
+    /// PLAN §4.39.4: `[keys]` is written as `<command> = "key"` or a string
+    /// array (`[]` unbinds). The shell needs no change for it; this pins that.
+    #[test]
+    fn a_string_array_round_trips_and_an_equal_array_writes_nothing() {
+        let ops = [
+            set_op("keys.close_tab", json!(["mod+shift+w", "mod+alt+w"])),
+            set_op("keys.focus_pane_8", json!([])),
+            set_op("keys.help", json!("f1")),
+        ];
+        let out = apply(None, &ops, Writer::Page).unwrap().unwrap();
+        assert_eq!(
+            out,
+            format!(
+                "{HEADER}\n[keys]\nclose_tab = [\"mod+shift+w\", \"mod+alt+w\"]\nfocus_pane_8 = []\nhelp = \"f1\"\n"
+            )
+        );
+        let back = json_of(&out);
+        assert_eq!(
+            back["keys"]["close_tab"],
+            json!(["mod+shift+w", "mod+alt+w"])
+        );
+        assert_eq!(back["keys"]["focus_pane_8"], json!([]));
+        assert_eq!(back["keys"]["help"], json!("f1"));
+        // Writing the same values again changes no byte.
+        assert_eq!(page(&out, &ops).unwrap(), None);
+        // A hand-written file: a single-quoted backslash and a comment survive a
+        // write to another command, and the array keeps its spacing.
+        let text = "[keys]\nsplit_right = 'mod+\\' # mine\nclose_tab = [ \"mod+alt+w\" ]\n";
+        assert_eq!(json_of(text)["keys"]["split_right"], json!("mod+\\"));
+        let out = page(text, &[set_op("keys.help", json!(["f1", "f2"]))])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            out,
+            "[keys]\nsplit_right = 'mod+\\' # mine\nclose_tab = [ \"mod+alt+w\" ]\nhelp = [\"f1\", \"f2\"]\n"
+        );
+        let same = [
+            set_op("keys.split_right", json!("mod+\\")),
+            set_op("keys.close_tab", json!(["mod+alt+w"])),
+        ];
+        assert_eq!(page(text, &same).unwrap(), None);
+    }
+
     #[test]
     fn integers_stay_integers_and_floats_stay_floats() {
         let out = apply(

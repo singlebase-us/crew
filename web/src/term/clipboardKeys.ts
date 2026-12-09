@@ -87,3 +87,28 @@ function letterOf(chord: Chord): "c" | "v" | null {
   if (key === "v") return "v";
   return null;
 }
+
+/**
+ * 本平台终端复制粘贴占用的键（PLAN §4.39.2 固定行），写法同 `keymap/` 的键（`ctrl+shift+c`）：把 C / V 与
+ * 各种修饰键组合逐个交给 `clipboardAction`（`hasSelection` 取真：有选区时才复制的 Windows Ctrl+C 也算占用），
+ * 不是 `send` 的就是占用。`resolveKeymap` 拿它拒绝把这些键绑给命令（命令会先把它们吞掉）。
+ */
+export function clipboardChords(platform: Platform): string[] {
+  const out: string[] = [];
+  for (const letter of ["c", "v"] as const) {
+    for (let bits = 0; bits < 16; bits++) {
+      const chord: Chord = {
+        key: letter,
+        code: letter === "c" ? "KeyC" : "KeyV",
+        ctrlKey: (bits & 1) !== 0,
+        altKey: (bits & 2) !== 0,
+        shiftKey: (bits & 4) !== 0,
+        metaKey: (bits & 8) !== 0,
+      };
+      if (clipboardAction(chord, platform, true) === "send") continue;
+      const modifiers = [chord.ctrlKey && "ctrl", chord.altKey && "alt", chord.shiftKey && "shift", chord.metaKey && "meta"].filter(Boolean);
+      out.push([...modifiers, letter].join("+"));
+    }
+  }
+  return out;
+}
