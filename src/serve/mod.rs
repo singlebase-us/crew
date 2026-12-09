@@ -28,7 +28,7 @@ use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
 use crate::{config, flow, hc, hc::instances, lint, staff, view, view::markdown};
-use body::{Req, ShellBody, TextBody, parse_body, query_param};
+use body::{EmptyBody, Req, ShellBody, TextBody, parse_body, query_param};
 use guard::{Guard, MAX_BODY, RequestMeta, WriteMeta};
 use reply::{Reply, method_not_allowed, notice_page, rejected, status_for};
 use serde_json::{Value, json};
@@ -40,8 +40,9 @@ use std::time::Duration;
 /// 回复里只加字段不升；**请求里新增字段要升**（请求体 `deny_unknown_fields`，新页面带着新字段打旧 serve 会 400）；
 /// 删改字段、改语义、改 stdio 帧协议也升。历史：1 是 serve 自带网页的那一代，2 是 stdio（PLAN §4.31），
 /// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33），
-/// 6 是 stdio 帧 `EVENT` 与 `GET /api/events/ws`（PLAN §4.35）。
-pub const API_LEVEL: u32 = 6;
+/// 6 是 stdio 帧 `EVENT` 与 `GET /api/events/ws`（PLAN §4.35），7 是 hc 的安装与更新（`/api/hc*`、
+/// `EVENT` topic `hc`，PLAN §4.37）。
+pub const API_LEVEL: u32 = 7;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
@@ -81,6 +82,11 @@ pub fn drain(mut input: impl Read) -> InputClosed {
     }
 }
 
+/// 库的回复结构 → JSON。
+fn to_json(value: &impl serde::Serialize) -> Result<Value> {
+    serde_json::to_value(value).map_err(view::json_error)
+}
+
 /// 把请求行里的 url 切成路径和查询串（都不带 `?`）。
 fn split_url(url: &str) -> (&str, &str) {
     url.split_once('?').unwrap_or((url, ""))
@@ -105,12 +111,21 @@ struct App {
     shells: Mutex<Cached<hc::ShellCache>>,
     /// 员工数据变化的推送（PLAN §4.35）：第一个订阅者到来时才起监听。
     events: Arc<events::Hub>,
+    /// hc 的安装与更新（PLAN §4.37）：同一时间一个任务，进度经 `events` 发 `topic: "hc"`。
+    installer: hc::install::Installer,
 }
 
 impl App {
     fn new(home: CrewHome, project: Project) -> App {
+        let events = events::Hub::new(home.clone());
+        let hub = Arc::downgrade(&events);
         App {
-            events: events::Hub::new(home.clone()),
+            installer: hc::install::Installer::new(move || {
+                if let Some(hub) = hub.upgrade() {
+                    hub.publish(events::HC_EVENT);
+                }
+            }),
+            events,
             home,
             project,
             labels: Mutex::new(Cached::new(flow::LabelCache::new())),
@@ -415,6 +430,12 @@ impl App {
             };
         }
         match (&req.method, req.path) {
+            (Get, "/api/hc") => Reply::json(&to_json(&self.installer.view())?),
+            (Get, "/api/hc/latest") => Reply::json(&to_json(&hc::install::latest_view()?)?),
+            (Post, "/api/hc/install") => {
+                parse_body::<EmptyBody>(req.body)?;
+                Ok(Reply::json(&to_json(&self.installer.start()?)?)?.status(202))
+            }
             (Get, "/api/staff") => {
                 let all = staff::available(&self.home, &self.project)?;
                 Reply::json(&view::list_json(&all))

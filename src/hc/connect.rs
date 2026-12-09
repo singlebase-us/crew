@@ -7,6 +7,7 @@ use super::invoke::{
 };
 use crate::error::{Error, Result};
 use serde_json::{Map, Value, json};
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -71,7 +72,7 @@ fn hello_line() -> String {
 pub(super) fn connect_with(
     program: &Path,
     spec: &ConnectSpec,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<RunResult> {
     connect_within(program, spec, envs, RUN_DEADLINE)
 }
@@ -82,7 +83,7 @@ pub(super) fn connect_with(
 pub(super) fn connect_within(
     program: &Path,
     spec: &ConnectSpec,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
 ) -> Result<RunResult> {
     let mut child = Command::new(program)

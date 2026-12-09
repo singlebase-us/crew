@@ -20,6 +20,7 @@ const SPAWN_ALLOWED: &[&str] = &[
     "hc/invoke.rs",     // hc 命令行通道
     "hc/connect.rs",    // hc connect（原生 Windows）
     "hc/stream.rs",     // hc connect 的 framed 模式（终端画面，PLAN §4.23）
+    "hc/install.rs",    // 安装脚本、curl、结束进程组（PLAN §4.37）
     "infra/project.rs", // git
     "infra/sys.rs",     // cmd.exe
     "agent/binary.rs",  // agent --version 探测

@@ -1,6 +1,7 @@
 use super::connect::*;
 use super::invoke::*;
 use super::*;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 fn fake_hc() -> PathBuf {
@@ -41,46 +42,6 @@ fn parses_last_json_line() {
 }
 
 #[test]
-fn program_honours_crew_hc_override() {
-    use std::ffi::OsString;
-    assert_eq!(
-        resolve_program(Some(OsString::from("/opt/hc"))),
-        PathBuf::from("/opt/hc")
-    );
-    assert_eq!(resolve_program(Some(OsString::new())), PathBuf::from("hc"));
-    assert_eq!(resolve_program(None), PathBuf::from("hc"));
-}
-
-#[test]
-fn program_path_is_absolute_or_found_on_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    std::fs::write(bin.join("hc.exe"), "").unwrap();
-    let path = std::env::join_paths([dir.path().join("empty"), bin.clone()]).unwrap();
-    assert_eq!(
-        find_program(PathBuf::from("hc"), Some(&path), ".exe"),
-        bin.join("hc.exe")
-    );
-    assert_eq!(
-        find_program(PathBuf::from("hc"), Some(&path), ""),
-        PathBuf::from("hc"),
-        "找不到时原样返回"
-    );
-    assert_eq!(
-        find_program(PathBuf::from("hc"), None, ""),
-        PathBuf::from("hc")
-    );
-    let relative = PathBuf::from("tools").join("hc");
-    let found = find_program(relative.clone(), Some(&path), "");
-    assert!(
-        found.is_absolute() && found.ends_with(&relative),
-        "{}",
-        found.display()
-    );
-}
-
-#[test]
 fn missing_binary_exit3_hint() {
     let err = run_with(Path::new("/definitely/not/a/real/hc"), &spec(), &[]).unwrap_err();
     assert_eq!(err.kind(), crate::ErrorKind::External);
@@ -96,8 +57,8 @@ fn nonzero_exit_maps_to_external() {
         &fake_hc(),
         &spec(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_EXIT", "7"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_EXIT", OsStr::new("7")),
         ],
     )
     .unwrap_err();
@@ -114,7 +75,7 @@ fn first_message_absent_is_null() {
     let result = run_with(
         &fake_hc(),
         &spec(),
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     assert_eq!(result.address, "t9");
@@ -129,7 +90,7 @@ fn run_argv_is_exact() {
     run_with(
         &fake_hc(),
         &spec(),
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     let bytes = std::fs::read(&log).unwrap();
@@ -171,10 +132,10 @@ fn live_names_reads_terminals() {
     let names = live_names_with(
             &fake_hc(),
             &[
-                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
                 (
                     "FAKE_HC_LS_REPLY",
-                    "{\"terminals\":[{\"name\":\"fe-dev-repo\"},{\"name\":\"other\"},{\"state\":\"live\"}]}",
+                    OsStr::new("{\"terminals\":[{\"name\":\"fe-dev-repo\"},{\"name\":\"other\"},{\"state\":\"live\"}]}"),
                 ),
             ],
         )
@@ -192,10 +153,10 @@ fn live_names_skip_remote_terminals() {
     let names = live_names_with(
             &fake_hc(),
             &[
-                ("FAKE_HC_LOG", log.to_str().unwrap()),
+                ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
                 (
                     "FAKE_HC_LS_REPLY",
-                    "{\"terminals\":[{\"address\":\"t3\",\"name\":\"fe-dev-repo\"},{\"address\":\"wsl/t9\",\"name\":\"be-dev-repo\"}]}",
+                    OsStr::new("{\"terminals\":[{\"address\":\"t3\",\"name\":\"fe-dev-repo\"},{\"address\":\"wsl/t9\",\"name\":\"be-dev-repo\"}]}"),
                 ),
             ],
         )
@@ -217,8 +178,8 @@ fn ls_tolerates_machines_field() {
         "]}"
     );
     let envs = [
-        ("FAKE_HC_LOG", log.to_str().unwrap()),
-        ("FAKE_HC_LS_REPLY", reply),
+        ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+        ("FAKE_HC_LS_REPLY", OsStr::new(reply)),
     ];
     assert_eq!(
         live_names_with(&fake_hc(), &envs).unwrap(),
@@ -236,8 +197,8 @@ fn crew_instances_filter_by_label_and_pass_through() {
     let value = list_crew_instances_with(
         &fake_hc(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_LS_REPLY", reply),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_LS_REPLY", OsStr::new(reply)),
         ],
     )
     .unwrap();
@@ -261,8 +222,8 @@ fn get_and_label_argv() {
         )
         .unwrap();
     let envs = [
-        ("FAKE_HC_LOG", log.to_str().unwrap()),
-        ("FAKE_HC_GET_DIR", get_dir.to_str().unwrap()),
+        ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+        ("FAKE_HC_GET_DIR", OsStr::new(get_dir.to_str().unwrap())),
     ];
     let info = get_terminal_with(&fake_hc(), "t10", &envs).unwrap();
     assert_eq!(info.name.as_deref(), Some("scout-gui"));
@@ -290,9 +251,9 @@ fn all_terminals_lists_with_all_flag() {
     let value = list_all_terminals_with(
         &fake_hc(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_LS_REPLY", "{\"terminals\":[]}"),
-            ("FAKE_HC_LS_ALL_REPLY", reply),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_LS_REPLY", OsStr::new("{\"terminals\":[]}")),
+            ("FAKE_HC_LS_ALL_REPLY", OsStr::new(reply)),
         ],
     )
     .unwrap();
@@ -311,7 +272,7 @@ fn staff_instances_filter_by_staff_label() {
     let value = list_labeled_with(
         &fake_hc(),
         "crew.staff=fe-dev",
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     assert_eq!(value, serde_json::json!({"terminals": []}));
@@ -328,7 +289,7 @@ fn staff_instances_skip_remote_terminals() {
     let value = list_staff_instances_with(
         &fake_hc(),
         &StaffName::parse("fe-dev").unwrap(),
-        &[("FAKE_HC_LS_REPLY", reply)],
+        &[("FAKE_HC_LS_REPLY", OsStr::new(reply))],
     )
     .unwrap();
     assert_eq!(
@@ -378,7 +339,7 @@ fn connect_request_exact() {
     let result = connect_with(
         &fake_hc(),
         &connect_spec(),
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     assert_eq!(result.address, "t9");
@@ -426,8 +387,12 @@ fn connect_without_caller_omits_field() {
 #[test]
 fn connect_rpc_error_maps_to_external_with_hc_hint() {
     let error = r#"{"code":-32000,"message":"a live terminal is already named \"fe-dev-repo\"","data":{"kind":"name_taken","hint":"pick another name"}}"#;
-    let err =
-        connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_RUN_ERROR", error)]).unwrap_err();
+    let err = connect_with(
+        &fake_hc(),
+        &connect_spec(),
+        &[("FAKE_HC_RUN_ERROR", OsStr::new(error))],
+    )
+    .unwrap_err();
     assert_eq!(err.exit_code(), 3);
     assert!(err.message().contains("name_taken"), "{}", err.message());
     assert!(err.message().contains("fe-dev-repo"), "{}", err.message());
@@ -436,7 +401,12 @@ fn connect_rpc_error_maps_to_external_with_hc_hint() {
 
 #[test]
 fn connect_exit_before_reply_maps_to_external() {
-    let err = connect_with(&fake_hc(), &connect_spec(), &[("FAKE_HC_EXIT", "5")]).unwrap_err();
+    let err = connect_with(
+        &fake_hc(),
+        &connect_spec(),
+        &[("FAKE_HC_EXIT", OsStr::new("5"))],
+    )
+    .unwrap_err();
     assert_eq!(err.exit_code(), 3);
     assert!(
         err.message().contains("exited with code 5"),
@@ -457,8 +427,8 @@ fn crew_instances_reject_reply_without_terminals() {
     let err = list_crew_instances_with(
         &fake_hc(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_LS_REPLY", "{}"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_LS_REPLY", OsStr::new("{}")),
         ],
     )
     .unwrap_err();
@@ -541,7 +511,7 @@ fn shell_argv_is_exact() {
         "shell-2",
         &cwd,
         None,
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     assert_eq!(result.address, "t9");
@@ -583,7 +553,7 @@ fn shell_argv_with_integration_is_exact() {
         "shell-3",
         &cwd,
         Some(INTEGRATION_DIR),
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     let cwd = cwd.to_str().unwrap();
@@ -704,7 +674,12 @@ fn page_shell_argv_refuses_an_integration_dir_outside_the_cache_shape() {
 fn kill_argv_is_exact() {
     let dir = tempfile::tempdir().unwrap();
     let log = log_path(&dir);
-    super::kill::kill_with(&fake_hc(), "t7", &[("FAKE_HC_LOG", log.to_str().unwrap())]).unwrap();
+    super::kill::kill_with(
+        &fake_hc(),
+        "t7",
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
+    )
+    .unwrap();
     assert_eq!(logged_calls(&log), [["kill", "t7", "--json"]]);
 }
 
@@ -718,8 +693,8 @@ fn kill_maps_the_hc_json_error() {
         &fake_hc(),
         "t404",
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_KILL_ERROR", not_found),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_KILL_ERROR", OsStr::new(not_found)),
         ],
     )
     .unwrap_err();
@@ -730,8 +705,8 @@ fn kill_maps_the_hc_json_error() {
         &fake_hc(),
         "t7",
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_EXIT", "3"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_EXIT", OsStr::new("3")),
         ],
     )
     .unwrap_err();
@@ -757,7 +732,7 @@ fn powershell_shell_request_is_exact() {
         WINPS,
         "shell-2",
         cwd,
-        &[("FAKE_HC_LOG", log.to_str().unwrap())],
+        &[("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap()))],
     )
     .unwrap();
     assert_eq!(result.address, "t9");
@@ -791,7 +766,7 @@ fn powershell_shell_failure_hints_at_the_shell() {
         WINPS,
         "shell-1",
         Path::new(r"C:\w"),
-        &[("FAKE_HC_RUN_ERROR", error)],
+        &[("FAKE_HC_RUN_ERROR", OsStr::new(error))],
     )
     .unwrap_err();
     assert_eq!(err.exit_code(), 3);
@@ -881,9 +856,9 @@ fn hc_json_errors_are_read_from_stderr_and_from_stdout() {
     for stream in ["stderr", "stdout"] {
         let env = |error: &'static str, on: &'static str| {
             vec![
-                ("FAKE_HC_JSON_ERROR", error),
-                ("FAKE_HC_EXIT_ON", on),
-                ("FAKE_HC_ERROR_STREAM", stream),
+                ("FAKE_HC_JSON_ERROR", OsStr::new(error)),
+                ("FAKE_HC_EXIT_ON", OsStr::new(on)),
+                ("FAKE_HC_ERROR_STREAM", OsStr::new(stream)),
             ]
         };
         let check = |err: crate::Error, kind: ErrorKind, message: &str, hint: &str| {
@@ -895,8 +870,8 @@ fn hc_json_errors_are_read_from_stderr_and_from_stdout() {
         };
         // hc read / hc kill（网页的 /screen、右键「退出」）。
         let read_env = [
-            ("FAKE_HC_READ_ERROR", not_found),
-            ("FAKE_HC_ERROR_STREAM", stream),
+            ("FAKE_HC_READ_ERROR", OsStr::new(not_found)),
+            ("FAKE_HC_ERROR_STREAM", OsStr::new(stream)),
         ];
         check(
             super::read::screen_with(&fake_hc(), "t9", &read_env).unwrap_err(),
@@ -905,8 +880,8 @@ fn hc_json_errors_are_read_from_stderr_and_from_stdout() {
             "see `hc ls --all`",
         );
         let kill_env = [
-            ("FAKE_HC_KILL_ERROR", not_found),
-            ("FAKE_HC_ERROR_STREAM", stream),
+            ("FAKE_HC_KILL_ERROR", OsStr::new(not_found)),
+            ("FAKE_HC_ERROR_STREAM", OsStr::new(stream)),
         ];
         check(
             super::kill::kill_with(&fake_hc(), "t9", &kill_env).unwrap_err(),
@@ -954,7 +929,10 @@ fn hc_failure_without_a_json_error_keeps_the_stderr_line() {
     let err = get_terminal_with(
         &fake_hc(),
         "t9",
-        &[("FAKE_HC_EXIT", "4"), ("FAKE_HC_EXIT_ON", "get")],
+        &[
+            ("FAKE_HC_EXIT", OsStr::new("4")),
+            ("FAKE_HC_EXIT_ON", OsStr::new("get")),
+        ],
     )
     .unwrap_err();
     assert_eq!(err.kind(), crate::error::ErrorKind::External);
@@ -998,8 +976,8 @@ fn invoke_gives_up_after_the_deadline_and_kills_the_child() {
         &fake_hc(),
         &["get".to_owned(), "t1".to_owned(), "--json".to_owned()],
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_HANG_ON", "get"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_HANG_ON", OsStr::new("get")),
         ],
         std::time::Duration::from_millis(300),
     )
@@ -1036,8 +1014,8 @@ fn attach_handshake_gives_up_after_the_deadline() {
             0,
             None,
             &[
-                ("FAKE_HC_LOG", log.to_str().unwrap()),
-                ("FAKE_HC_HANG_ON", key),
+                ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+                ("FAKE_HC_HANG_ON", OsStr::new(key)),
             ],
             std::time::Duration::from_millis(300),
         )
@@ -1073,8 +1051,8 @@ fn connect_run_gives_up_after_the_deadline() {
         &fake_hc(),
         &connect_spec(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_HANG_ON", "run"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_HANG_ON", OsStr::new("run")),
         ],
         std::time::Duration::from_millis(300),
     )
@@ -1098,8 +1076,8 @@ fn run_timeout_says_the_terminal_may_have_started() {
         &fake_hc(),
         &args(&spec()),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_HANG_ON", "run"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_HANG_ON", OsStr::new("run")),
         ],
         std::time::Duration::from_millis(300),
     )
@@ -1124,8 +1102,8 @@ fn connect_run_timeout_says_the_terminal_may_have_started() {
         &fake_hc(),
         &connect_spec(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
-            ("FAKE_HC_HANG_ON", "run"),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
+            ("FAKE_HC_HANG_ON", OsStr::new("run")),
         ],
         std::time::Duration::from_millis(300),
     )
@@ -1149,10 +1127,12 @@ fn connect_run_refuses_an_hc_without_terminal_run() {
         &fake_hc(),
         &connect_spec(),
         &[
-            ("FAKE_HC_LOG", log.to_str().unwrap()),
+            ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
             (
                 "FAKE_HC_HELLO_REPLY",
-                r#"{"generation":1,"version":"0.1.3","methods":["hello"],"features":[]}"#,
+                OsStr::new(
+                    r#"{"generation":1,"version":"0.1.3","methods":["hello"],"features":[]}"#,
+                ),
             ),
         ],
     )
@@ -1183,7 +1163,10 @@ fn attach_failure_carries_the_last_stderr_line() {
         TermSize::new(80, 24).unwrap(),
         0,
         None,
-        &[("FAKE_HC_EXIT", "4"), ("FAKE_HC_EXIT_ON", "connect")],
+        &[
+            ("FAKE_HC_EXIT", OsStr::new("4")),
+            ("FAKE_HC_EXIT_ON", OsStr::new("connect")),
+        ],
     )
     .err()
     .expect("hc connect 起不来时 attach 失败");
@@ -1205,9 +1188,9 @@ fn connect_run_failure_uses_the_json_error_on_stderr() {
         &[
             (
                 "FAKE_HC_JSON_ERROR",
-                r#"{"hint":"stop it with hc server stop in an elevated terminal","kind":"unavailable","message":"the core pipe cannot be accessed"}"#,
+                OsStr::new(r#"{"hint":"stop it with hc server stop in an elevated terminal","kind":"unavailable","message":"the core pipe cannot be accessed"}"#),
             ),
-            ("FAKE_HC_EXIT_ON", "connect"),
+            ("FAKE_HC_EXIT_ON", OsStr::new("connect")),
         ],
     )
     .unwrap_err();
@@ -1229,8 +1212,8 @@ fn connect_run_failure_truncates_a_long_json_error() {
         &fake_hc(),
         &connect_spec(),
         &[
-            ("FAKE_HC_JSON_ERROR", error.as_str()),
-            ("FAKE_HC_EXIT_ON", "connect"),
+            ("FAKE_HC_JSON_ERROR", OsStr::new(error.as_str())),
+            ("FAKE_HC_EXIT_ON", OsStr::new("connect")),
         ],
     )
     .unwrap_err();

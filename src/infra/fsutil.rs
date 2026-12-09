@@ -230,6 +230,37 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
+/// 在 `dir`（安装任务传系统临时目录）下新建只有自己能读写的文件 `<prefix><pid>-<随机>.<ext>`，返回路径与
+/// 写句柄。用 `create_new`，不跟随、不覆盖已有的文件；unix 上权限 0600。用于安装脚本的输出（PLAN §4.37.2：
+/// 接管道时 serve 一退出脚本就被 SIGPIPE 杀掉），删除也经 [`remove_file`]。
+pub fn create_private_temp_in(dir: &Path, prefix: &str, ext: &str) -> Result<(PathBuf, File)> {
+    let dir = absolute(dir)?;
+    let pid = std::process::id();
+    loop {
+        let rand = crate::infra::random::hex::<8>()?;
+        let path = dir.join(format!("{prefix}{pid}-{rand}.{ext}"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(Error::io(
+                    "create temporary file",
+                    &path,
+                    e,
+                    hint_permission(&dir),
+                ));
+            }
+        }
+    }
+}
+
 /// 员工级排他锁：持有期间其他 crew 进程不能改该员工的记忆与日志。
 ///
 /// 锁文件是 `staff/<name>/.lock`，用 `File::try_lock`（Linux 上是 `flock`）。
@@ -671,5 +702,29 @@ mod tests {
             "removing a directory tree must not follow symlinks"
         );
         remove_dir_all(&tree).unwrap();
+    }
+
+    #[test]
+    fn private_temp_file_is_owner_only_and_unique() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _file_a) = create_private_temp_in(tmp.path(), "crew-x-", "log").unwrap();
+        let (b, _file_b) = create_private_temp_in(tmp.path(), "crew-x-", "log").unwrap();
+        assert_ne!(a, b);
+        for path in [&a, &b] {
+            assert_eq!(path.parent(), Some(tmp.path()));
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let prefix = format!("crew-x-{}-", std::process::id());
+            assert!(
+                name.starts_with(&prefix) && name.ends_with(".log"),
+                "{name}"
+            );
+            #[cfg(unix)]
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        remove_file(&a).unwrap();
+        assert!(!a.exists());
     }
 }

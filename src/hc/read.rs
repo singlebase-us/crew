@@ -6,6 +6,7 @@
 use super::invoke::{hc_error, invoke_output, last_line_detail, parse_last_json_line};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
 use std::path::Path;
 
 /// `hc read --json` 的形状。`complete` 为假表示 hc 省略了部分内容（`how` 说明怎么取的）。
@@ -16,7 +17,11 @@ pub struct Screen {
     pub text: String,
 }
 
-pub(super) fn screen_with(program: &Path, address: &str, envs: &[(&str, &str)]) -> Result<Screen> {
+pub(super) fn screen_with(
+    program: &Path,
+    address: &str,
+    envs: &[(&str, &OsStr)],
+) -> Result<Screen> {
     let args = ["read", address, "--json"].map(str::to_owned);
     let output = invoke_output(program, &args, envs)?;
     let stdout = String::from_utf8_lossy(&output.stdout);

@@ -137,17 +137,17 @@ locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file: impl Fn
 - 环境：继承 serve 的环境，去掉 `HERDR_RELEASES_URL`、`HC_VERSION`、`HC_BUNDLE_ONLY`，保证装的就是「检查更新」看到的那个版本、从同一个地方下载；保留 `HC_INSTALL_DIR`（装到哪里是用户的选择）和 `HC_SESSION`（脚本里的 `update --from` 重启的就是 crew 在用的那个 core）；再加上 `located_env()` 的 PATH 前置（见上）。stdin 接 null。
 - **输出写文件，不接管道**（评审 P0-1；Commander 2026-12-09 批准，取代原来的「日志只在内存里、不落盘」）。
   - 原因：脚本的 stdout/stderr 如果接 serve 的管道，serve 一退出，脚本下一次写输出就会被 SIGPIPE 杀掉（`set -eu` 下写失败也会退出）。死的位置正好在 `mv` 之后、建 `hc` 链接之前；install.ps1 也是先 `Write-Host`，后建 `hc.exe`、改 PATH。这样会留下 D4 本来要避免的半装状态。评审在本机用 sh 复现过：接管道时 rc=141、最后一步没执行；改成写文件后最后一步执行了。
-  - 做法：原始输出写到 serve 所在系统的临时目录里，一个只有自己能读写的文件。`infra::fsutil` 新增一个函数 `create_private_temp(prefix)`：在 `std::env::temp_dir()` 下用 `create_new` 建 `crew-hc-install-<serve pid>-<随机>.log`，unix 上权限 0600，返回路径和句柄（`only_fsutil_writes_files` 只放行 fsutil 写文件）。unix 用上面的 `exec >"$1"`；Windows 把句柄 `try_clone` 两份，经 `Stdio::from(File)` 接到 stdout、stderr。
+  - 做法：原始输出写到 serve 所在系统的临时目录里，一个只有自己能读写的文件。`infra::fsutil` 新增一个函数 `create_private_temp_in(dir, prefix, ext)`（安装任务传 `std::env::temp_dir()`）：在该目录下用 `create_new` 建 `crew-hc-install-<serve pid>-<随机>.log`，unix 上权限 0600，返回路径和句柄（`only_fsutil_writes_files` 只放行 fsutil 写文件）。unix 用上面的 `exec >"$1"`；Windows 把句柄 `try_clone` 两份，经 `Stdio::from(File)` 接到 stdout、stderr。
   - 读取：读线程每 100 ms 读一次文件里新写入的字节（这是 serve 内部读文件，不是页面轮询），按行切开、扫描后放进内存里的日志；进程结束后再读一次，把剩下的读完，然后经 fsutil 删掉文件。
   - 对外（`HcView`、serve 的 stderr）只给扫描过的行；stderr 只记开始、退出码和耗时。
   - serve 中途退出时文件留下来，新的 serve 不认它（页面照 3.4 转失败）。下一次任务开始时，删掉同一前缀、修改时间超过 1 小时的残留文件，删不掉（Windows 上可能还开着）就跳过。
-- 进程：unix 上经 `setsid` 起新会话（pgid 等于 pid）。不能另外再设 `process_group(0)`，否则子进程成了进程组组长，setsid 会 fork，`wait` 就会提前返回。这样关掉 app 时，WSL 结束 wsl.exe 那个会话的进程，也带不走脚本（这一点要真机确认，⑤a）。Windows 外壳结束 crew.exe 时不用 job object（`desktop/src/child.rs` 的 `stop` 只 `kill`），PowerShell 本来就不会跟着结束（⑤b 确认）。超时：unix `/bin/sh -c 'kill -TERM -- -"$1"' sh <pgid>`，2 秒后 `-KILL`（shell 内建的 kill，不加依赖）；Windows `%SystemRoot%\System32\taskkill.exe /T /F /PID <pid>`。
+- 进程：unix 上经 `setsid` 起新会话（pgid 等于 pid）。不能另外再设 `process_group(0)`，否则子进程成了进程组组长，setsid 会 fork，`wait` 就会提前返回。这样关掉 app 时，WSL 结束 wsl.exe 那个会话的进程，也带不走脚本（这一点要真机确认，⑤a）。Windows 外壳结束 crew.exe 时不用 job object（`desktop/src/child.rs` 的 `stop` 只 `kill`），PowerShell 本来就不会跟着结束（⑤b 确认）。超时：unix `/bin/sh -c 'kill -s TERM -- -"$1"' sh <pgid>`，2 秒后 `-s KILL`（shell 内建的 kill，不加依赖；用 POSIX 写法：2026-12-09 H2 实测，dash 不认 `kill -TERM -- -<pgid>`，报 `Illegal number`、什么都不杀）；Windows `%SystemRoot%\System32\taskkill.exe /T /F /PID <pid>`。
 - 日志：按 `\n` 和 `\r` 切行，去掉 ANSI 转义，每行最多 4 KiB；整份最多 **200 行、64 KiB**（评审 P2-5；超出就丢掉最早的，并在开头记一行「… N lines dropped」）。**每一行都先过 `infra::secrets::scan`**，命中就把整行换成 `[line hidden: looks like <模式名>]`（文件头约定：不回显原文）。
 - 期限：`INSTALL_DEADLINE` 10 分钟（脚本用的是 `curl -fsSL`，下载时没有任何输出，没法按「多久没输出」判断卡住，只能看总时长）。到期就结束整个进程组，进失败页，原因是 `the install script did not finish within 10 minutes`。
 - **成功与否由纯函数 `verdict(purpose, exit, before, after) -> Result<Option<Problem>, Problem>` 判定**（评审 P2-6），以重新查到的状态为准，不只看退出码。原因：sh 那条命令是 `curl … | sh`，curl 失败时 sh 读到的是空脚本，照样以 0 退出。
   - 安装：退出码 0 并且重新 `status()` 是 `ok`，才算成功。
   - 更新：退出码 0 并且版本号变了，才算成功。
-  - **Windows 硬链接分支**（评审 P1-3，要真机确认）：install.ps1 建的 `hc.exe` 是 `herdr-core.exe` 的硬链接。如果 `update --from` 是「写新文件再改名」，`hc.exe` 会还指着旧内容。所以更新时版本没变的话，再跑一次安装目录里的 `herdr-core(.exe) --version`：它是新版本，就算成功，同时带一个 `problem` 提示用户：`hc.exe in <目录> still runs the old build (it is a hard link to the replaced file)`，hint 是 `delete <目录>\hc.exe and run the install again; the script recreates the link`。这件事同时要给 herdr-core 提 issue，由 Commander 决定谁提。
+  - **Windows 硬链接分支**（评审 P1-3，要真机确认）：install.ps1 建的 `hc.exe` 是 `herdr-core.exe` 的硬链接。如果 `update --from` 是「写新文件再改名」，`hc.exe` 会还指着旧内容。所以更新时版本没变、并且找到的 hc 就是 `<安装目录>\hc.exe` 的话（PATH 上别处的 `hc.exe`，例如包管理器装的，不进这一支，按第 5 节算失败；实现评审 P1-1），再跑一次安装目录里的 `herdr-core(.exe) --version`：它是新版本，就算成功，同时带一个 `problem` 提示用户：`hc.exe in <目录> still runs the old build (it is a hard link to the replaced file)`，hint 是 `delete <目录>\hc.exe and run the install again; the script recreates the link`。这件事同时要给 herdr-core 提 issue，由 Commander 决定谁提。
   - 其余都是失败。退出码 0 却找不到 hc 时，原因是 `the install script finished but hc was not found`，hint 给出安装目录和设 `CREW_HC` 的做法。
 - `Job` 有一个内部构造函数，可以传 argv 和期限，单测用它配短期限和假脚本（照 §4.27「单测调带 deadline 参数的内部函数」）。测试放在外置文件 `src/hc/install/tests.rs`（`inline_tests_stay_short`）。
 
@@ -182,7 +182,7 @@ locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file: impl Fn
 }
 ```
 
-- `version`、`path`、`via` 在没找到 hc 时是 `null`。
+- `version`、`path`、`via` 在没找到 hc 时是 `null`。实现评审（2026-12-09）后的细化以 PLAN §4.37.3 为准：`CREW_HC` 指向不存在的文件时 `via = "env"`、`path` 是它的路径；没装时 `/api/hc/latest` 的 `newer` 为 `true`；空请求体按 `{}` 处理；409 不带 `conflict`。
 - `installable` = `via != env && state != other`（评审 P1-4）。`env` 时为假，因为脚本不会装到 `CREW_HC` 指的地方；`other` 时为假，因为装好以后 PATH 上那个别的 `hc` 仍然优先，crew 替用户装了也一定判失败。**页面只在 `installable` 为真时给「安装 / 更新」按钮。**
 - `problem`：`{error, hint}`，在 `other`、`broken`，以及 `missing` 且 `via == env` 时有值。
 - `job.problem`：失败时是失败原因；成功时也可以带一个警告（3.2 的 Windows 硬链接分支）。
@@ -299,7 +299,7 @@ locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file: impl Fn
 | 只认 herdr-core | 单测 `version_line_parses_only_herdr_core`（`hc 0.1.21` 是 ok；`herbstclient 0.9.5`、空输出是 other） |
 | 版本比较规则 | 单测 `newer_compares_major_minor_patch`（0.1.21 < 0.1.23，0.2.0 > 0.1.99，0.1.23-rc1 等于 0.1.23，解析不了就报错） |
 | 命令固定、只有一份字面量 | 单测 `install_argv_is_exact`（unix 带 / 不带 setsid、windows，三份完整 argv；执行文本由同一段字面量拼出）；arch 测试 `page_shows_the_commands_serve_runs`（`web/src/shell/hcInstall.ts` 的两个常量与 Rust 的 `INSTALL_SH` / `INSTALL_PS1` 逐字相同；写法不合 3.2 的规则也算失败）；请求带字段时 400：`install_body_with_fields_is_400` |
-| serve 退出时脚本照样跑完 | 单测 `job_survives_the_reader_going_away`（起任务后丢掉读日志的一方，脚本最后一步的标记文件照样出现）；真机 ⑤a、⑤b |
+| serve 退出时脚本照样跑完 | 集成测试 `tests/serve_hc.rs::install_finishes_after_serve_is_killed`（安装开始后 SIGKILL serve，`hc` 照样装好、日志文件留下）；单测 `job_survives_the_reader_going_away` 只验 `exec >"$1"` 重定向；真机 ⑤a、⑤b |
 | 临时日志文件 | 单测 `private_temp_file_is_owner_only_and_unique`（fsutil，unix 0600、`create_new`）、`log_file_is_removed_after_the_job` |
 | 不联网也能测完整流程 | 集成测试 `tests/serve_hc.rs`（unix）：测试在临时目录里写一个假的 `curl` 脚本放到 PATH 最前面（PATH 只给这个目录加 `/usr/bin:/bin`），记下自己的 argv。参数是 `install.sh` 时输出一段脚本，这段脚本把 `fake-hc` 复制到 `$HOME/.local/bin/hc`；参数是 `latest.json` 时输出清单。用例：`status_reports_missing_when_hc_is_nowhere`、`install_runs_the_fixed_command_and_finds_hc_afterwards`（断言假 curl 的完整 argv 和最后的 `HcView`）、`install_that_exits_0_without_hc_is_a_failure`、`second_install_while_running_is_409_with_hint`、`install_refuses_when_crew_hc_is_set`、`latest_compares_with_the_installed_version`、`latest_network_failure_is_502_with_hint` |
 | 进度走事件 | `install_progress_arrives_as_hc_events`（`tests/serve_stdio.rs`：收到 `{"topic":"hc"}` 的 `EVENT` 帧） |

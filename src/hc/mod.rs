@@ -8,6 +8,7 @@ mod claim;
 mod connect;
 mod cwd;
 mod hello;
+pub mod install;
 pub mod instances;
 pub mod integration;
 mod invoke;
@@ -23,9 +24,9 @@ pub use connect::ConnectSpec;
 use connect::connect_with;
 pub use cwd::{CwdSource, TerminalCwd};
 use invoke::{
-    find_program, get_terminal_with, get_terminal_within_with, list_all_terminals_with,
-    list_crew_instances_with, list_shells_with, list_staff_instances_with, live_addresses_with,
-    live_names_with, resolve_program, run_shell_with, run_with, set_labels_with,
+    get_terminal_with, get_terminal_within_with, list_all_terminals_with, list_crew_instances_with,
+    list_shells_with, list_staff_instances_with, live_addresses_with, live_names_with,
+    run_shell_with, run_with, set_labels_with,
 };
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
@@ -76,9 +77,10 @@ pub struct FirstMessage {
     pub reason: Option<String>,
 }
 
-/// 配置里的 hc 可执行文件；`CREW_HC` 为空时视为未设置。
+/// 执行用、也是 unix `--dry-run` 打印的 hc（PLAN §4.37.2）：`CREW_HC` 有值就原样用（空值当没设）；
+/// PATH 上有 `hc` 时是光秃秃的 `hc`；只在安装目录里找到时是那个绝对路径；都没有时是 `hc`。
 pub fn program() -> PathBuf {
-    resolve_program(std::env::var_os("CREW_HC"))
+    install::located().command()
 }
 
 /// `hc` 子命令参数（不含可执行文件本身），供 `--dry-run` 和测试复用。
@@ -103,22 +105,20 @@ pub fn args(spec: &RunSpec) -> Vec<String> {
 
 /// 启动一个后台终端并返回 hc 的 JSON 结果。
 pub fn run(spec: RunSpec) -> Result<RunResult> {
-    run_with(&program(), &spec, &[])
+    let hc = install::located_env();
+    run_with(&hc.program, &spec, &hc.envs())
 }
 
 /// 原生 Windows 派活：`hc connect` 上发 `hello` 和 `terminal.run`。
 pub fn run_connect(spec: &ConnectSpec) -> Result<RunResult> {
-    connect_with(&program(), spec, &[])
+    let hc = install::located_env();
+    connect_with(&hc.program, spec, &hc.envs())
 }
 
-/// `--dry-run` 打印的 hc 路径：`CREW_HC` 取绝对路径；否则在 PATH 上找 `hc`（Windows 上 `hc.exe`），
-/// 找不到时原样是 `hc`。
+/// 原生 Windows `--dry-run`（connect 形状）打印的 hc 路径：`CREW_HC` 取绝对路径；否则是 PATH 上或安装目录里
+/// 找到的 `hc`（Windows 上 `hc.exe`），找不到时原样是 `hc`。
 pub fn program_path() -> PathBuf {
-    find_program(
-        program(),
-        std::env::var_os("PATH").as_deref(),
-        std::env::consts::EXE_SUFFIX,
-    )
+    install::located().absolute()
 }
 
 /// 网页新开 shell 的 label（PLAN §4.26 WB1）：只有这一个，不带 `crew=1` / `crew.staff`，所以不是员工。
@@ -290,7 +290,8 @@ pub fn powershell_spec(exe: &str, name: &str, cwd: &Path) -> ConnectSpec {
 /// 按 [`powershell_spec`] 经 `hc connect` 起网页 shell。`hc connect` 失败时的提示原本面向派活，
 /// 这里换成面向网页 shell 的下一步（kind 与消息不变）。
 pub fn run_powershell(exe: &str, name: &str, cwd: &Path) -> Result<RunResult> {
-    run_powershell_with(&program(), exe, name, cwd, &[])
+    let hc = install::located_env();
+    run_powershell_with(&hc.program, exe, name, cwd, &hc.envs())
 }
 
 fn run_powershell_with(
@@ -298,7 +299,7 @@ fn run_powershell_with(
     exe: &str,
     name: &str,
     cwd: &Path,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<RunResult> {
     connect_with(program, &powershell_spec(exe, name, cwd), envs).map_err(|e| {
         Error::new(
@@ -338,42 +339,50 @@ pub fn shell_args(name: &str, cwd: &Path, integration: Option<&str>) -> Vec<Stri
 
 /// 按 [`shell_args`] 起一个 shell。是否允许、起在哪、叫什么、注不注入由 `crate::shell` 决定。
 pub fn run_shell(name: &str, cwd: &Path, integration: Option<&str>) -> Result<RunResult> {
-    run_shell_with(&program(), name, cwd, integration, &[])
+    let hc = install::located_env();
+    run_shell_with(&hc.program, name, cwd, integration, &hc.envs())
 }
 
 /// 网页新开的 shell：`hc ls --json --label crew.shell=1`，去掉远端地址（那边是另一台机器的 crew）。
 pub fn list_shells() -> Result<Value> {
-    list_shells_with(&program(), &[])
+    let hc = install::located_env();
+    list_shells_with(&hc.program, &hc.envs())
 }
 
 /// 列出当前在线终端名字；`hc ls` 失败时向上返回 `External`。
 pub fn live_names() -> Result<Vec<String>> {
-    live_names_with(&program(), &[])
+    let hc = install::located_env();
+    live_names_with(&hc.program, &hc.envs())
 }
 
 /// 在线（未结束）终端的地址：`hc ls --json`（不带 `--all`）里的 address，远端不算。
 /// `crew brief` 用它判断实例的 `parent` 是否还在线。
 pub fn live_addresses() -> Result<Vec<String>> {
-    live_addresses_with(&program(), &[])
+    let hc = install::located_env();
+    live_addresses_with(&hc.program, &hc.envs())
 }
 
 /// crew 启动的在线终端：`hc ls --json --label crew=1` 的原样 JSON（`{"terminals": [...], …}`）。
 /// 不做筛选和改写，网页接口直接返回 hc 的结构。
 pub fn list_crew_instances() -> Result<Value> {
-    list_crew_instances_with(&program(), &[])
+    let hc = install::located_env();
+    list_crew_instances_with(&hc.program, &hc.envs())
 }
 
 /// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。
 /// 删除员工前用它确认没有在岗实例。
 /// 远端机器的终端不算（[`is_remote_address`]）：那边是另一份数据，不挡本机的删除。
 pub fn list_staff_instances(staff: &StaffName) -> Result<Value> {
-    list_staff_instances_with(&program(), staff, &[])
+    let hc = install::located_env();
+    list_staff_instances_with(&hc.program, staff, &hc.envs())
 }
 
 /// 带前台认领标记的本机终端：`hc ls --json --label crew.interactive=1`，远端去掉。在岗列表用它
 /// 找出要核对认领的终端，不管有没有终端名（[`Claim`]，PLAN §4.8）。
 pub fn list_claimed() -> Result<Value> {
-    let mut value = invoke::list_labeled_with(&program(), &format!("{INTERACTIVE_LABEL}=1"), &[])?;
+    let hc = install::located_env();
+    let mut value =
+        invoke::list_labeled_with(&hc.program, &format!("{INTERACTIVE_LABEL}=1"), &hc.envs())?;
     if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
         terms.retain(|t| {
             !t.get("address")
@@ -387,7 +396,8 @@ pub fn list_claimed() -> Result<Value> {
 /// 所有终端（含已结束的）：`hc ls --json --all`，原样返回。
 /// 在岗实例树用它给非 crew 的父终端找名字。
 pub fn list_all_terminals() -> Result<Value> {
-    list_all_terminals_with(&program(), &[])
+    let hc = install::located_env();
+    list_all_terminals_with(&hc.program, &hc.envs())
 }
 
 /// `hc get <addr> --json` 里 `crew revive` 用到的字段（PLAN §4.15）。已结束的终端也保留这些。
@@ -520,39 +530,46 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// 一个终端的详情（含已结束的）：`hc get <addr> --json`。
 pub fn get_terminal(address: &str) -> Result<TerminalInfo> {
-    get_terminal_with(&program(), address, &[])
+    let hc = install::located_env();
+    get_terminal_with(&hc.program, address, &hc.envs())
 }
 
 /// 带期限的终端详情（`hc get <addr> --json`）：CLOSE 帧之后只有 serve 会用到，这时 core 可能
 /// 正在停止或重启，`hc` 会等它起来，不能把 serve 的线程无限期挂住。
 pub fn get_terminal_within(address: &str, deadline: std::time::Duration) -> Result<TerminalInfo> {
-    get_terminal_within_with(&program(), address, &[], deadline)
+    let hc = install::located_env();
+    get_terminal_within_with(&hc.program, address, &hc.envs(), deadline)
 }
 
 /// 在线（未结束）的本机终端，地址与名字（PLAN §4.33：解析汇报对象、对接人）。
 pub fn live_terminals() -> Result<Vec<report::Live>> {
-    invoke::live_named_with(&program(), &[])
+    let hc = install::located_env();
+    invoke::live_named_with(&hc.program, &hc.envs())
 }
 
 /// 给一个终端发一行消息：`hc send <目标> <文本>`（`crew report-to` 通知被改了汇报对象的实例）。
 pub fn send(target: &str, text: &str) -> Result<()> {
-    invoke::send_with(&program(), target, text, &[])
+    let hc = install::located_env();
+    invoke::send_with(&hc.program, target, text, &hc.envs())
 }
 
 /// 给终端打 label（已结束的终端也可以）：`hc label <addr> k=v…`。
 pub fn set_labels(address: &str, labels: &[(&str, &str)]) -> Result<()> {
-    set_labels_with(&program(), address, labels, &[])
+    let hc = install::located_env();
+    set_labels_with(&hc.program, address, labels, &hc.envs())
 }
 
 /// 结束一个终端（网页右键「退出」，DESIGN 第 12 条）：`hc kill <addr> --json`。
 /// 只管调用与错误映射；哪些终端允许结束由 [`instances::stop`] 判断。
 pub fn kill(address: &str) -> Result<()> {
-    kill::kill_with(&program(), address, &[])
+    let hc = install::located_env();
+    kill::kill_with(&hc.program, address, &hc.envs())
 }
 
 /// 终端的只读画面快照（DESIGN 第 12 条 M0）：`hc read <addr> --json`。
 pub fn screen(address: &str) -> Result<Screen> {
-    read::screen_with(&program(), address, &[])
+    let hc = install::located_env();
+    read::screen_with(&hc.program, address, &hc.envs())
 }
 
 /// 终端的实时画面（DESIGN 第 12 条 M1）：`observe: false` 的 `terminal.attach`，终端按 `size` 重排；
@@ -565,7 +582,8 @@ pub fn attach(
     history: u32,
     display: Option<&Display>,
 ) -> Result<Attached> {
-    stream::attach_with(&program(), address, size, history, display, &[])
+    let hc = install::located_env();
+    stream::attach_with(&hc.program, address, size, history, display, &hc.envs())
 }
 
 /// 连着的其他机器上的终端（`hc ls` 里地址形如 `wsl/t67`）。原生 Windows 和 WSL 是两份数据
@@ -602,7 +620,7 @@ pub(crate) fn attach_fake(
     address: &str,
     size: TermSize,
     history: u32,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<Attached> {
     stream::attach_with(&fake_program(), address, size, history, None, envs)
 }
