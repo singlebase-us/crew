@@ -658,25 +658,36 @@ fn plan_test_name_violations(plan: &str, files: &[(String, String)]) -> Vec<Stri
         .map(|(rel, text)| (rust_module_path(rel), text.as_str()))
         .collect();
     let mut found = Vec::new();
-    for (line, name) in backticked_idents(plan) {
+    for (line, name) in backticked_spans(plan) {
         let mut parts: Vec<&str> = name.split("::").collect();
-        if parts.len() < 2 {
-            continue;
-        }
         let Some(fn_name) = parts.pop() else {
             continue;
         };
-        if fn_name.matches('_').count() < 3 {
+        if fn_name.matches('_').count() < 3 || !is_ident(fn_name) {
             continue;
         }
-        // 外置测试文件可以写成 `tests/cli_run.rs::…`：前缀里的 `.rs` 去掉再比。
-        let prefix: Vec<&str> = parts
-            .iter()
-            .map(|part| part.strip_suffix(".rs").unwrap_or(part))
-            .collect();
+        // 外置测试文件写成 `tests/cli_run.rs::名字`：文件路径里的 `/`、`.` 不是标识符字符，
+        // 先转成模块路径再比（以前这种写法被整条跳过，109 处从来没被检查）。
+        let prefix: Vec<&str> = match parts.split_first() {
+            Some((file, rest)) if file.ends_with(".rs") => {
+                let mut prefix = rust_module_path(file);
+                for part in rest {
+                    prefix.push(part.strip_suffix(".rs").unwrap_or(part));
+                }
+                prefix
+            }
+            _ => parts
+                .iter()
+                .map(|part| part.strip_suffix(".rs").unwrap_or(part))
+                .collect(),
+        };
+        // 一段的（`unknown_name_exits_1_with_hint`）当示例，不查；带 `::` 前缀的才算名字。
+        if prefix.is_empty() || !prefix.iter().all(|part| is_ident(part)) {
+            continue;
+        }
         // 内联测试模块里的测试，模块路径要多一段 `tests`；外置文件（`tests.rs`）已经带着。
         let hit = modules.iter().any(|(path, text)| {
-            if !has_fn(text, fn_name) {
+            if !has_item(text, fn_name) {
                 return false;
             }
             let mut with_tests = path.clone();
@@ -705,6 +716,11 @@ fn plan_ts_test_violations(plan: &str, files: &[(String, String)]) -> Vec<String
         if !is_ts_test(path) || title.trim().is_empty() {
             continue;
         }
+        // PLAN 也写这条约定本身（`<文件>.test.ts::<原句>`）：尖括号是占位符，不是名字。
+        // 只看路径：标题里的 `<title>` 是真实标题的一部分（`web/src/arch.test.ts` 就有）。
+        if path.contains(['<', '>']) {
+            continue;
+        }
         // 短文件名只在仓库里唯一时才成立：两个同名测试文件时不猜，直接报。
         let mut named = files.iter().filter(|(rel, _)| {
             if path.contains('/') {
@@ -727,40 +743,102 @@ fn plan_ts_test_violations(plan: &str, files: &[(String, String)]) -> Vec<String
 }
 
 /// 反引号里的全部内容，`(行号, 内容)`。
+///
+/// 按行内规则配对：同一行里等长的反引号串才算一对，配不上的单独一串不算（CommonMark 的
+/// code span 不跨行）。围栏代码块（行首最多 3 个空格、3 个以上反引号开头，到够长的一行
+/// 反引号收尾）整段跳过：围栏里的 ``` 不是行内 code span 的边界，按全文两两配对时它把后面
+/// 的配对整体错开一位，PLAN 后半部分写的测试名一个都没检查。
 fn backticked_spans(text: &str) -> Vec<(usize, String)> {
+    backticked_spans_and_unclosed(text).0
+}
+
+/// 同 `backticked_spans`，另外返回没收尾的围栏开在哪一行（没有就是 `None`）。
+///
+/// 少一个收尾 ``` 会让它后面的内容全部被当围栏跳过——和本函数要修的错位是同一类静默漏检，
+/// 所以由调用方报出来。
+fn backticked_spans_and_unclosed(text: &str) -> (Vec<(usize, String)>, Option<usize>) {
     let mut out = Vec::new();
-    let mut line = 1;
-    let mut rest = text;
-    while let Some(at) = rest.find('`') {
-        line += rest[..at].matches('\n').count();
-        let after = &rest[at + 1..];
-        let Some(end) = after.find('`') else {
-            break;
-        };
-        let inside = &after[..end];
-        out.push((line, inside.to_owned()));
-        line += inside.matches('\n').count();
-        rest = &after[end + 1..];
+    let mut fence: Option<(usize, usize)> = None;
+    for (at, line) in text.lines().enumerate() {
+        let number = at + 1;
+        match fence {
+            Some((_, open)) => {
+                if fence_closes(line, open) {
+                    fence = None;
+                }
+            }
+            None => match fence_opens(line) {
+                Some(open) => fence = Some((number, open)),
+                None => out.extend(spans_in_line(number, line)),
+            },
+        }
+    }
+    (out, fence.map(|(line, _)| line))
+}
+
+/// 围栏代码块的开头：行首最多 3 个空格后 3 个以上反引号，返回反引号的个数。
+fn fence_opens(line: &str) -> Option<usize> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let ticks = rest.len() - rest.trim_start_matches('`').len();
+    (ticks >= 3).then_some(ticks)
+}
+
+/// 围栏代码块的收尾行：只有反引号（可以缩进），且不少于开头的个数。
+fn fence_closes(line: &str, open: usize) -> bool {
+    let trimmed = line.trim_end();
+    let rest = trimmed.trim_start_matches(' ');
+    trimmed.len() - rest.len() <= 3 && rest.len() >= open && rest.chars().all(|c| c == '`')
+}
+
+/// 一行里等长的反引号串两两配对。
+fn spans_in_line(number: usize, line: &str) -> Vec<(usize, String)> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let open = backtick_run(bytes, at);
+        let mut scan = at + open;
+        let mut close = None;
+        while scan < bytes.len() {
+            if bytes[scan] != b'`' {
+                scan += 1;
+                continue;
+            }
+            let run = backtick_run(bytes, scan);
+            if run == open {
+                close = Some((scan, run));
+                break;
+            }
+            scan += run;
+        }
+        match close {
+            Some((start, run)) => {
+                out.push((number, line[at + open..start].to_owned()));
+                at = start + run;
+            }
+            None => at += open,
+        }
     }
     out
 }
 
-/// 反引号里只有一个标识符的，`(行号, 标识符)`。
-fn backticked_idents(text: &str) -> Vec<(usize, String)> {
-    backticked_spans(text)
-        .into_iter()
-        .filter(|(_, span)| is_ident_path(span))
-        .collect()
+fn backtick_run(bytes: &[u8], at: usize) -> usize {
+    bytes[at..].iter().take_while(|b| **b == b'`').count()
 }
 
-/// `a::b_c`、`a::b::c` 这样的路径；`b"x"`、`a b` 不算。
-fn is_ident_path(s: &str) -> bool {
+/// 一个标识符：非空、全字母数字或 `_`、不以数字开头。
+fn is_ident(s: &str) -> bool {
     !s.is_empty()
-        && s.split("::").all(|part| {
-            !part.is_empty()
-                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !part.starts_with(|c: char| c.is_ascii_digit())
-        })
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !s.starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// 相对仓库根的 `.rs` 路径 → 模块路径（`src/a/b/tests.rs` → `["a","b","tests"]`）。
@@ -776,11 +854,18 @@ fn suffix(path: &[&str], prefix: &[&str]) -> bool {
     path.len() >= prefix.len() && &path[path.len() - prefix.len()..] == prefix
 }
 
-fn has_fn(text: &str, name: &str) -> bool {
-    text.match_indices("fn ").any(|(at, _)| {
-        let rest = text[at + 3..].trim_start();
-        rest.strip_prefix(name)
-            .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+/// 代码里有这个名字的定义。除了 `fn`，也认 `const` / `static` / `struct` / `enum` / `type`：
+/// PLAN 会引用 `hc::report::DOING_FROM_TASK_MAX_BYTES` 这样的常量，只认 `fn` 会把它当漂移。
+fn has_item(text: &str, name: &str) -> bool {
+    const KEYWORDS: [&str; 6] = ["fn ", "const ", "static ", "struct ", "enum ", "type "];
+    KEYWORDS.iter().any(|keyword| {
+        text.match_indices(keyword).any(|(at, _)| {
+            let rest = text[at + keyword.len()..].trim_start();
+            !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                && rest.strip_prefix(name).is_some_and(|after| {
+                    !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                })
+        })
     })
 }
 
@@ -1301,6 +1386,10 @@ fn plan_test_names_exist_in_code() {
     }
     let mut found = plan_test_name_violations(&plan, &files);
     found.extend(plan_ts_test_violations(&plan, &files));
+    // 围栏没收尾会把后面整篇当代码块跳过：报出来，别静默漏查。
+    if let Some(line) = backticked_spans_and_unclosed(&plan).1 {
+        found.push(format!("docs/PLAN.md:{line}: unclosed fence"));
+    }
     assert!(
         found.is_empty(),
         "PLAN 里写的测试名在代码里找不到（改名后同步改 PLAN，或删掉这条）：\n{}",
@@ -1371,11 +1460,95 @@ fn plan_test_names_skip_examples_and_accept_files() {
                 模块：`config::mcp::tests::private_first_then_pool`。\n\
                 集成：`cli_run::unknown_mcp_refused_no_hc_call`。\n\
                 带文件：`tests/cli_run.rs::unknown_mcp_refused_no_hc_call`。\n\
+                带文件漂移：`tests/cli_run.rs::unknown_mcp_BOGUS_no_hc_call`。\n\
                 内联：`agent::pi::tests::extension_file_registers_crew_then_extra_servers`。\n\
-                漂移：`config::mcp::tests::gone_after_rename_check`。\n";
+                漂移：`config::mcp::tests::gone_after_rename_check`。\n\
+                带文件但模块路径对不上：`tests/cli_accept.rs::unknown_mcp_refused_no_hc_call`。\n";
     assert_eq!(
         plan_test_name_violations(plan, &files),
-        ["docs/PLAN.md:6: config::mcp::tests::gone_after_rename_check"]
+        [
+            "docs/PLAN.md:5: tests/cli_run.rs::unknown_mcp_BOGUS_no_hc_call",
+            "docs/PLAN.md:7: config::mcp::tests::gone_after_rename_check",
+            "docs/PLAN.md:8: tests/cli_accept.rs::unknown_mcp_refused_no_hc_call",
+        ]
+    );
+}
+
+#[test]
+fn backticked_spans_pair_per_line_and_skip_fences() {
+    let text = "围栏外：`a::b` 和 ``带 ` 的``。\n\
+                ```\n\
+                let x = `fenced`;\n\
+                围栏里落单的：`\n\
+                ```\n\
+                围栏后：`c::d`。\n\
+                ~~~ 不是围栏：`e::f`。\n\
+                ```rust\n\
+                ```` 在块里\n\
+                ```\n\
+                落单：`没配对的。\n";
+    assert_eq!(
+        backticked_spans(text),
+        [
+            (1, "a::b".to_owned()),
+            (1, "带 ` 的".to_owned()),
+            (6, "c::d".to_owned()),
+            (7, "e::f".to_owned()),
+        ]
+    );
+    // 四个反引号开的围栏不会被一行三个反引号收掉：收尾要够长。
+    let long = "````\n\
+                围栏里：`a::b`\n\
+                ```\n\
+                还在围栏里：`c::d`\n\
+                ````\n\
+                围栏外：`e::f`\n";
+    assert_eq!(backticked_spans(long), [(6, "e::f".to_owned())]);
+    // 没收尾的围栏报出开在哪一行，不静默跳过。
+    assert_eq!(
+        backticked_spans_and_unclosed("开头\n```\n围栏里：`a::b`\n").1,
+        Some(2)
+    );
+    assert_eq!(backticked_spans_and_unclosed(text).1, None);
+}
+
+#[test]
+fn plan_test_names_after_a_fence_are_checked() {
+    let files = [
+        (
+            "src/config/mcp/tests.rs".to_owned(),
+            "fn private_first_then_pool() {}\n".to_owned(),
+        ),
+        (
+            "src/config/mcp.rs".to_owned(),
+            "const DOING_FROM_TASK_MAX_BYTES: usize = 1;\n".to_owned(),
+        ),
+        (
+            "web/src/naming.test.ts".to_owned(),
+            "test(\"shownName leads with the title\", () => {});\n".to_owned(),
+        ),
+    ];
+    let plan = "```\n\
+                围栏里不查：`config::mcp::tests::gone_in_a_fence_check`\n\
+                围栏里落单的反引号：`\n\
+                ```\n\
+                围栏后漂移：`config::mcp::tests::gone_after_rename_check`。\n\
+                围栏后对上：`config::mcp::tests::private_first_then_pool`。\n\
+                常量：`config::mcp::DOING_FROM_TASK_MAX_BYTES`。\n\
+                占位符：`<文件>.test.ts::<原句>`。\n\
+                前端漂移：`naming.test.ts::shownName leads with the title and keeps the suffix`。\n\
+                标题带尖括号的漂移：`naming.test.ts::shownName BOGUS <title> props`。\n";
+    assert_eq!(
+        plan_test_name_violations(plan, &files),
+        ["docs/PLAN.md:5: config::mcp::tests::gone_after_rename_check"]
+    );
+    // 标题里的 `<title>` 是真实标题的一部分（`web/src/arch.test.ts` 就有）：不能整条跳过。
+    assert_eq!(
+        plan_ts_test_violations(plan, &files),
+        [
+            "docs/PLAN.md:9: naming.test.ts::shownName leads with the title and keeps the suffix",
+            "docs/PLAN.md:10: naming.test.ts::shownName BOGUS <title> props",
+        ]
     );
 }
 

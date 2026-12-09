@@ -1803,6 +1803,26 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 在「Reporting」之后加一节「Talking」，字节上限从 1536 提到 2048（替换掉原来只靠口头约定的「评审意见发给谁」） 。系统提示里规程段的 2000 字上限（`PROTOCOL_MAX_CHARS`，Q3）按**模板**计字，不按展开后的正文：占位符换成实例名、汇报对象、项目路径、crew 路径会变长，按正文计时长名字派活会被拒（2026-12-03 实测 `fe-dev-term-context-menu` 展开到 2005 字），展开的部分由总长上限兜底；验收 `launch::prompt::tests::long_names_do_not_push_the_protocol_over_its_cap`、`tests/cli_run.rs::dispatch_with_long_names_is_not_refused_for_the_protocol_cap`。原文：
 
 ```
+## Talking
+
+Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. On phase change, set crew_doing to a <= 32-column phrase in your task's language: the work, never a status word ("done", "waiting for review", "blocked"); after delivery keep the last doing.
+```
+
+#### 4.33.6 验收测试
+
+- 标签与解析：`hc::report::tests::a_target_is_stored_by_name_and_a_nameless_one_by_address`、`hc::report::tests::report_target_follows_the_label_then_commander_then_parent`、`hc::report::tests::doing_is_one_short_line_without_secrets`、`hc::report::tests::doing_defaults_to_the_task_title`、`hc::report::tests::liaisons_split_on_commas`
+- dispatch：`tests/cli_run.rs::dispatch_labels_report_line_liaison_and_doing`、`tests/cli_run.rs::dispatch_doing_flag_overrides_the_task_title`、`tests/cli_run.rs::dispatch_reports_to_the_dispatcher_by_name_by_default`、`tests/cli_run.rs::dispatch_refuses_a_report_target_or_liaison_that_is_not_live`、`tests/cli_run.rs::dispatch_refuses_a_doing_over_32_columns`、`tests/cli_run.rs::dispatch_keeps_a_long_task_title_whole`、`tests/cli_run.rs::dispatch_skips_a_task_title_that_looks_like_a_secret`、`tests/cli_run.rs::dispatch_skips_a_task_title_with_control_characters`、`tests/cli_run.rs::dispatch_skips_a_task_title_over_the_label_byte_limit`、`hc::report::tests::doing_limit_counts_columns_cjk_as_two`、`hc::report::tests::a_long_task_title_keeps_the_whole_sentence`、`hc::report::tests::a_task_title_over_one_kibibyte_is_skipped_not_cut`、`hc::report::tests::a_task_title_with_control_characters_is_skipped`、`hc::report::tests::a_task_title_with_a_secret_never_reaches_the_label`、`tests/cli_run.rs::json_output_shape`
+- revive：`tests/cli_revive.rs::revive_keeps_the_old_report_target_while_it_is_on_duty`、`tests/cli_revive.rs::revive_keeps_the_commander_symbol_only_for_the_projects_commander`
+- `^commander`：`hc::report::tests::the_commander_symbol_resolves_to_the_projects_current_commander`、`hc::report::tests::several_commanders_in_a_project_pick_the_parent_then_the_newest`、`tests/cli_run.rs::dispatch_from_the_commander_stores_the_commander_symbol`、`tests/cli_relation.rs::report_to_the_commander_stores_the_commander_symbol`
+- report-to / doing：`tests/cli_relation.rs::report_to_sets_the_label_and_tells_the_instance`、`tests/cli_relation.rs::report_to_json_shape`、`tests/cli_relation.rs::report_to_refuses_targets_that_are_not_live_or_itself`、`tests/cli_relation.rs::report_to_warns_when_the_notice_fails`、`tests/cli_relation.rs::doing_sets_and_removes_the_label`、`tests/cli_relation.rs::doing_refuses_long_text_and_secrets_before_calling_hc`、`tests/cli_relation.rs::staff_sessions_cannot_change_relations`
+- MCP：`tests/cli_mcp.rs::crew_doing_sets_the_own_terminal_label`、`tests/cli_mcp.rs::crew_doing_refuses_other_terminals_and_bad_text`
+- accept / brief / serve：`tests/cli_accept.rs::accept_json_structure`、`tests/cli_brief.rs::brief_json_shape`、`tests/serve_api.rs::instances_carry_doing_and_resolved_report_target`、`tests/serve_flow.rs::flow_graph_nodes_carry_doing_and_report_target`
+- 删除 `reviews_to`：`tests/cli_lint.rs::reports_reviews_to_as_a_removed_field`
+
+#### 4.33.7 以后：`crew msg` 网关
+
+按 §4.33.1 的标签校验消息方向（`assign` / `handoff` 向下、`report` 向上、`escalate` 可跳到 Commander 并抄送直属上级、`consult` 只限对接人）、写审计日志、再 `hc send`；员工经 MCP 用。本次不做（用户 2026-12-03）。
+
 ### 4.34 TUI：光敲 `crew` 的员工选择器
 
 依据：DESIGN 第 33 条（用户 2026-12-03：「像 sshm 一样」；入口为光敲 `crew`、回车只做 `crew run`、最近用过的排前面）。依赖：§2 的 `crossterm`（Commander 2026-12-03 批准）。
@@ -1841,26 +1861,6 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 - 集成：`tests/cli_picker.rs::bare_crew_without_a_terminal_prints_the_help_as_before`（stderr 与 `crew --help` 的 stdout 逐字相同、exit 2）、`tests/cli_picker.rs::crew_run_records_the_staff_newest_first`、`tests/cli_picker.rs::a_refused_crew_run_records_nothing`。
 - 真终端：隔离 tmux（临时 `CREW_HOME` / `HOME`、假 agent）里打开、过滤、回车启动、退出后屏幕还原，逐屏存证（报告附脚本）。
 - 依赖：`cargo tree -p crew-rs -e normal | grep tokio` 无输出；`make win-clippy` exit 0。
-
-## Talking
-
-Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. On phase change, set crew_doing to a <= 32-column phrase in your task's language: the work, never a status word ("done", "waiting for review", "blocked"); after delivery keep the last doing.
-```
-
-#### 4.33.6 验收测试
-
-- 标签与解析：`hc::report::tests::a_target_is_stored_by_name_and_a_nameless_one_by_address`、`hc::report::tests::report_target_follows_the_label_then_commander_then_parent`、`hc::report::tests::doing_is_one_short_line_without_secrets`、`hc::report::tests::doing_defaults_to_the_task_title`、`hc::report::tests::liaisons_split_on_commas`
-- dispatch：`tests/cli_run.rs::dispatch_labels_report_line_liaison_and_doing`、`tests/cli_run.rs::dispatch_doing_flag_overrides_the_task_title`、`tests/cli_run.rs::dispatch_reports_to_the_dispatcher_by_name_by_default`、`tests/cli_run.rs::dispatch_refuses_a_report_target_or_liaison_that_is_not_live`、`tests/cli_run.rs::dispatch_refuses_a_doing_over_32_columns`、`tests/cli_run.rs::dispatch_keeps_a_long_task_title_whole`、`tests/cli_run.rs::dispatch_skips_a_task_title_that_looks_like_a_secret`、`tests/cli_run.rs::dispatch_skips_a_task_title_with_control_characters`、`tests/cli_run.rs::dispatch_skips_a_task_title_over_the_label_byte_limit`、`hc::report::tests::doing_limit_counts_columns_cjk_as_two`、`hc::report::tests::a_long_task_title_keeps_the_whole_sentence`、`hc::report::tests::a_task_title_over_one_kibibyte_is_skipped_not_cut`、`hc::report::tests::a_task_title_with_control_characters_is_skipped`、`hc::report::tests::a_task_title_with_a_secret_never_reaches_the_label`、`tests/cli_run.rs::json_output_shape`
-- revive：`tests/cli_revive.rs::revive_keeps_the_old_report_target_while_it_is_on_duty`、`tests/cli_revive.rs::revive_keeps_the_commander_symbol_only_for_the_projects_commander`
-- `^commander`：`hc::report::tests::the_commander_symbol_resolves_to_the_projects_current_commander`、`hc::report::tests::several_commanders_in_a_project_pick_the_parent_then_the_newest`、`tests/cli_run.rs::dispatch_from_the_commander_stores_the_commander_symbol`、`tests/cli_relation.rs::report_to_the_commander_stores_the_commander_symbol`
-- report-to / doing：`tests/cli_relation.rs::report_to_sets_the_label_and_tells_the_instance`、`tests/cli_relation.rs::report_to_json_shape`、`tests/cli_relation.rs::report_to_refuses_targets_that_are_not_live_or_itself`、`tests/cli_relation.rs::report_to_warns_when_the_notice_fails`、`tests/cli_relation.rs::doing_sets_and_removes_the_label`、`tests/cli_relation.rs::doing_refuses_long_text_and_secrets_before_calling_hc`、`tests/cli_relation.rs::staff_sessions_cannot_change_relations`
-- MCP：`tests/cli_mcp.rs::crew_doing_sets_the_own_terminal_label`、`tests/cli_mcp.rs::crew_doing_refuses_other_terminals_and_bad_text`
-- accept / brief / serve：`tests/cli_accept.rs::accept_json_structure`、`tests/cli_brief.rs::brief_json_shape`、`tests/serve_api.rs::instances_carry_doing_and_resolved_report_target`、`tests/serve_flow.rs::flow_graph_nodes_carry_doing_and_report_target`
-- 删除 `reviews_to`：`tests/cli_lint.rs::reports_reviews_to_as_a_removed_field`
-
-#### 4.33.7 以后：`crew msg` 网关
-
-按 §4.33.1 的标签校验消息方向（`assign` / `handoff` 向下、`report` 向上、`escalate` 可跳到 Commander 并抄送直属上级、`consult` 只限对接人）、写审计日志、再 `hc send`；员工经 MCP 用。本次不做（用户 2026-12-03）。
 
 ### 4.35 EV：员工数据变了，app 自动跟上（serve 监听、经 stdio 推事件）
 
