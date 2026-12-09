@@ -168,8 +168,19 @@ html.aside-dragging, html.aside-dragging * { user-select: none; cursor: col-resi
 aside { background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 /* 上面的 display: flex 会盖过 hidden 属性，折叠时要显式藏起来。 */
 aside[hidden] { display: none; }
-/* 左栏顶部不随列表滚动，只有下面这块滚。 */
-.aside-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+/* 左栏顶部不随列表滚动，只有下面这块滚。
+   `scrollbar-gutter: stable`：经典滚动条会占 10px 宽度（`app.css:732` 全局 `scrollbar-width: thin`，
+   Chromium 下 thin 就是 10px；元素设了 `scrollbar-width` 后 `::-webkit-scrollbar` 的宽度被忽略，
+   改那里调不动槽宽），列表从放得下变到要滚动时，行尾的状态图标列与 `FadeLine` 的渐变端点会整体
+   左移 10px（用户 2026-12-09：「scroll 出现的时候会把旁边的元素挤到左边」）。一直预留这条滚动条槽，
+   出现与否行内元素位置都不变。代价：没滚动条时右侧留 10px 空白，状态列相对面板右沿由 16px 变成
+   26px；行的悬停 / 选中底色（`.row:hover` / `.row.sel`）与拖放落点线（`.row.drop-*`、
+   `.grp-wrap.drop-after::after`）也止于槽前 10px，看着不像整行——滚动视口裁掉子元素，CSS 没法画进
+   槽里，这是保留原生滚动条换来的，别用负 margin / `overflow-x` 去补。也不补 6px 内边距，因为
+   macOS 与 WebKitGTK 的覆盖式滚动条下 gutter 是 0，补了反而把那边的行贴到边上；覆盖式滚动条的
+   引擎本来就不占宽度，这个属性不改变它。主区 `main` 也有同类位移（居中内容 5px），但那里加常驻
+   gutter 会永久少 10px 终端宽度，见当次报告。 */
+.aside-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 /* 左栏「Shell」一组（PLAN §4.26 WK4）：名字用等宽字（它就是 hc 的终端名），cwd 淡色、省略号收尾。 */
 .row.shell .mono { flex: none; }
 .shell-cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
