@@ -110,6 +110,8 @@ test("unknown keys in known tables are reported as ignored and other tables are 
     ui: { lang: "en", colour: "red" },
     terminal: { font_size: 14, theme: { dark: "crew-dark", extra: true } },
     future: { whatever: 1 },
+    // `[keys]` 的条目由 keymap/ 校验与报告（PLAN §4.39.5），这里不当成忽略的键。
+    keys: { close_tab: "mod+alt+w", not_a_command: "f1" },
   };
   const { problems } = readAppConfig(doc, VALID);
   assert.deepEqual(problems, [

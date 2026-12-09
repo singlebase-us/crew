@@ -1,20 +1,25 @@
-// 有效键表的 React context（PLAN §4.39.6）：`App.tsx` 算出键表、套在最外层，帮助弹层与按钮提示从这里取键位，
-// 不再各自写死 `Ctrl+…`（macOS 上是 Cmd）。
+// 有效键表的 React context（PLAN §4.39.6）：`App.tsx` 按 `[keys]` 算出键表、套在最外层，帮助弹层、按钮提示与
+// 设置页从这里取键位与 `[keys]` 的问题，不再各自写死 `Ctrl+…`（macOS 上是 Cmd）。
 
 import { createContext, useContext, type ReactNode } from "react";
-import { ariaOf, labelsOf, type Keymap } from "./resolve.ts";
+import { ariaOf, labelsOf, type Keymap, type ResolvedKeymap } from "./resolve.ts";
 
-const KeymapContext = createContext<Keymap | null>(null);
+const KeymapContext = createContext<ResolvedKeymap | null>(null);
 
-export function KeymapProvider({ keymap, children }: { keymap: Keymap; children: ReactNode }) {
-  return <KeymapContext.Provider value={keymap}>{children}</KeymapContext.Provider>;
+export function KeymapProvider({ resolved, children }: { resolved: ResolvedKeymap; children: ReactNode }) {
+  return <KeymapContext.Provider value={resolved}>{children}</KeymapContext.Provider>;
+}
+
+/** 键表、问题与警告。 */
+export function useResolvedKeymap(): ResolvedKeymap {
+  const resolved = useContext(KeymapContext);
+  // 漏套 Provider 是程序错误：悄悄退回默认键表会让自定义键在这里显示错。
+  if (resolved === null) throw new Error("useKeymap: no KeymapProvider above this component");
+  return resolved;
 }
 
 export function useKeymap(): Keymap {
-  const keymap = useContext(KeymapContext);
-  // 漏套 Provider 是程序错误：悄悄退回默认键表会让以后的自定义键在这里显示错。
-  if (keymap === null) throw new Error("useKeymap: no KeymapProvider above this component");
-  return keymap;
+  return useResolvedKeymap().keymap;
 }
 
 export interface KeyLabel {

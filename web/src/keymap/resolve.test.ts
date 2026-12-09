@@ -4,7 +4,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonical, parseKeys, seqText, strokeFromText, type KeySeq, type Platform } from "./chord.ts";
 import { COMMANDS, defaultsFor, systemTakes, type Scope } from "./commands.ts";
-import { buildKeymap, defaultKeymap, labelsOf, pick, pickSecond, refusalsOf, type Binding, type Keymap, type Picked } from "./resolve.ts";
+import { clipboardChords } from "../term/clipboardKeys.ts";
+import {
+  buildKeymap,
+  defaultKeymap,
+  describeShare,
+  labelsOf,
+  pick,
+  pickSecond,
+  refusalsOf,
+  resolveKeymap,
+  warningsOf,
+  type Binding,
+  type Keymap,
+  type Picked,
+} from "./resolve.ts";
 
 const PLATFORMS: readonly Platform[] = ["mac", "windows", "linux"];
 
@@ -74,6 +88,9 @@ test("a user entry replaces the defaults and an empty list unbinds", () => {
   assert.deepEqual(labelsOf(keymap, "focus_pane_8"), []);
   assert.deepEqual(labelsOf(keymap, "split_right"), ["Ctrl+Alt+\\"]);
   assert.equal(ran(keymap, "ctrl+backslash", ALL), null);
+  // 同一条命令里规范形相同的键只留第一个：`mod+t` 与 `ctrl+t` 在 Linux 上是同一个键，在 macOS 上不是。
+  assert.deepEqual(labelsOf(buildKeymap("linux", { new_shell_tab: ["mod+t", "ctrl+t"] }), "new_shell_tab"), ["Ctrl+T"]);
+  assert.deepEqual(labelsOf(buildKeymap("mac", { new_shell_tab: ["mod+t", "ctrl+t"] }), "new_shell_tab"), ["Cmd+T", "Ctrl+T"]);
   // 没写的照用默认。
   assert.deepEqual(labelsOf(keymap, "focus_pane_7"), ["Ctrl+7"]);
   assert.equal(keymap.bindings.find((b) => b.id === "focus_pane_7")?.user, false);
@@ -168,3 +185,167 @@ test("keys the system takes are refused or warned per platform", () => {
   assert.ok(refusalsOf(seq("cmd+w"), "pane", "mac").length > 0);
   assert.deepEqual(refusalsOf(seq("cmd+w"), "pane", "linux"), []);
 });
+
+test("a bad entry falls back to the default and is reported", () => {
+  const raw = {
+    help: "ctrl+",
+    close_tab: ["mod+alt+w", "s"],
+    save: 3,
+    focus_pane_1: Array.from({ length: 9 }, (_, i) => `mod+alt+${i}`),
+    split_right: "mod+alt+backslash",
+  };
+  const { keymap, problems } = resolveKeymap(raw, "linux", clipboardChords("linux"));
+  // 坏的整条用默认键，好的照用。
+  assert.deepEqual(labelsOf(keymap, "help"), ["?"]);
+  assert.deepEqual(labelsOf(keymap, "close_tab"), ["Ctrl+Shift+W"]);
+  assert.deepEqual(labelsOf(keymap, "save"), ["Ctrl+S"]);
+  assert.deepEqual(labelsOf(keymap, "focus_pane_1"), ["Ctrl+1"]);
+  assert.deepEqual(labelsOf(keymap, "split_right"), ["Ctrl+Alt+\\"]);
+  // 按命令表顺序报：键、文件里的值、原因、用了什么。
+  assert.deepEqual(problems, [
+    {
+      kind: "bad",
+      id: "close_tab",
+      raw: ["mod+alt+w", "s"],
+      reasons: ["s: This command also runs in terminals and text boxes: the key needs Ctrl, Alt, Cmd or a function key"],
+      used: ["Ctrl+Shift+W"],
+    },
+    { kind: "bad", id: "focus_pane_1", raw: raw.focus_pane_1, reasons: ["At most 8 keys per command"], used: ["Ctrl+1"] },
+    { kind: "bad", id: "save", raw: 3, reasons: ["Write a key or a list of keys in quotes"], used: ["Ctrl+S"] },
+    { kind: "bad", id: "help", raw: "ctrl+", reasons: ['ctrl+: "ctrl+" has no key after +: write plus for the + key'], used: ["?"] },
+  ]);
+  // 两步键给了冒泡阶段命令、数组里混着别的类型，也是坏值。
+  const more = resolveKeymap({ save: "mod+k mod+s", help: ["f1", 1] }, "mac", clipboardChords("mac"));
+  assert.deepEqual(
+    more.problems.map((p) => (p.kind === "bad" ? [p.id, p.reasons, p.used] : p)),
+    [
+      ["save", ["mod+k mod+s: Only commands that work in terminals take two-step keys"], ["Cmd+S", "Ctrl+S"]],
+      ["help", ["Write a key or a list of keys in quotes"], ["?"]],
+    ],
+  );
+  // `keys` 本身不是表：全部用默认，报一条。
+  for (const bad of [3, "mod+t", ["mod+t"]]) {
+    const whole = resolveKeymap(bad, "linux", []);
+    assert.deepEqual(whole.problems, [{ kind: "bad", id: null, raw: bad, reasons: ["[keys] must be a table of command = key"], used: [] }]);
+    assert.equal(whole.keymap.bindings.length, defaultKeymap("linux").bindings.length);
+  }
+  // 没写 `[keys]`、写了空表：没有问题，键表就是默认。
+  assert.deepEqual(resolveKeymap(undefined, "linux", []).problems, []);
+  assert.deepEqual(resolveKeymap({}, "linux", []).problems, []);
+});
+
+test("unknown and fixed ids are reported as ignored", () => {
+  const { keymap, problems } = resolveKeymap({ new_tab: "mod+t", terminal_copy: "mod+c", close_overlay: [], help: "f1" }, "linux", []);
+  assert.deepEqual(problems, [
+    { kind: "ignored", id: "new_tab", fixed: false },
+    { kind: "ignored", id: "terminal_copy", fixed: true },
+    { kind: "ignored", id: "close_overlay", fixed: true },
+  ]);
+  // 与坏值一起时，坏值在前（同字段表的横幅顺序）。
+  assert.deepEqual(
+    resolveKeymap({ nope: "f1", help: "ctrl+" }, "linux", []).problems.map((p) => [p.kind, p.id]),
+    [
+      ["bad", "help"],
+      ["ignored", "nope"],
+    ],
+  );
+  // 忽略的不影响别的。
+  assert.deepEqual(labelsOf(keymap, "help"), ["F1"]);
+  assert.deepEqual(labelsOf(keymap, "new_shell_tab"), ["Ctrl+Shift+T"]);
+});
+
+test("keys of fixed rows are refused per platform", () => {
+  const refused = (text: string, platform: Platform) => {
+    const { problems } = resolveKeymap({ close_tab: text }, platform, clipboardChords(platform));
+    return problems.length > 0 && problems[0]?.kind === "bad" ? problems[0].reasons : [];
+  };
+  const fixed = (text: string) => [`${text}: A fixed key uses this key`];
+  // 终端的复制粘贴：按平台推出。
+  assert.deepEqual(refused("ctrl+shift+c", "linux"), fixed("ctrl+shift+c"));
+  assert.deepEqual(refused("mod+shift+v", "linux"), fixed("mod+shift+v"));
+  assert.deepEqual(refused("ctrl+c", "linux"), []);
+  assert.deepEqual(refused("ctrl+c", "windows"), fixed("ctrl+c"));
+  assert.deepEqual(refused("mod+v", "windows"), fixed("mod+v"));
+  assert.deepEqual(refused("mod+c", "mac"), fixed("mod+c"));
+  assert.deepEqual(refused("ctrl+c", "mac"), []);
+  // 别的固定行三个平台都一样。
+  for (const platform of PLATFORMS) {
+    for (const text of ["alt+left", "alt+down", "ctrl+enter", "meta+enter", "shift+f10"]) {
+      assert.deepEqual(refused(text, platform), fixed(text), `${platform}: ${text}`);
+    }
+  }
+  // 默认表与本平台的复制粘贴键也不撞。
+  for (const platform of PLATFORMS) assert.deepEqual(resolveKeymap({}, platform, clipboardChords(platform)).problems, []);
+});
+
+test("terminal warnings name what the program loses", () => {
+  const warn = (text: string, scope: Scope, platform: Platform = "linux") => warningsOf(seq(text), scope, platform);
+  assert.deepEqual(warn("ctrl+c", "pane"), [{ kind: "terminal", loss: "control", key: "ctrl+c", what: "interrupt" }]);
+  assert.deepEqual(warn("ctrl+d", "app"), [{ kind: "terminal", loss: "control", key: "ctrl+d", what: "end of input" }]);
+  assert.deepEqual(warn("ctrl+[", "global"), [{ kind: "terminal", loss: "control", key: "ctrl+[", what: "Esc" }]);
+  assert.deepEqual(warn("ctrl+g", "pane"), [{ kind: "terminal", loss: "control", key: "ctrl+g", what: null }]);
+  assert.deepEqual(warn("alt+b", "pane"), [{ kind: "terminal", loss: "meta", key: "alt+b", what: null }]);
+  assert.deepEqual(warn("alt+2", "pane", "mac"), [{ kind: "terminal", loss: "meta", key: "alt+2", what: null }]);
+  assert.deepEqual(warn("ctrl+alt+q", "pane", "windows"), [{ kind: "terminal", loss: "altgr", key: "ctrl+alt+q", what: null }]);
+  assert.deepEqual(warn("ctrl+alt+q", "pane", "linux"), []);
+  assert.deepEqual(warn("f10", "pane"), [{ kind: "terminal", loss: "function", key: "f10", what: null }]);
+  // 两步键每一步都看：默认的 `mod+k` 前缀吞掉 Ctrl+K。
+  assert.deepEqual(warn("mod+k mod+backslash", "pane"), [{ kind: "terminal", loss: "control", key: "ctrl+k", what: "delete to the line end" }]);
+  // 不警告：0x1c、带 Shift 的 Ctrl、F13 以上、macOS 的 Cmd、冒泡阶段命令（不拦终端）。
+  for (const text of ["ctrl+backslash", "ctrl+4", "ctrl+shift+t", "f13", "shift+f5", "ctrl+1"]) assert.deepEqual(warn(text, "pane"), [], text);
+  assert.deepEqual(warn("mod+k", "pane", "mac"), []);
+  assert.deepEqual(warn("ctrl+c", "content"), []);
+  // 系统可能拿走的键另有一条，范围不限。
+  assert.deepEqual(warn("meta+s", "content", "windows"), [{ kind: "system" }]);
+  // `resolveKeymap` 给出每个键的警告：默认表里只有两步键的 Ctrl+K 前缀。
+  const linux = resolveKeymap({ close_tab: "ctrl+w" }, "linux", clipboardChords("linux"));
+  assert.deepEqual(
+    linux.warnings.filter((w) => w.id === "close_tab" || w.id === "split_down"),
+    [
+      { id: "close_tab", written: "ctrl+w", warning: { kind: "terminal", loss: "control", key: "ctrl+w", what: "delete a word" } },
+      { id: "split_down", written: "mod+k mod+backslash", warning: { kind: "terminal", loss: "control", key: "ctrl+k", what: "delete to the line end" } },
+    ],
+  );
+  assert.deepEqual(resolveKeymap({}, "mac", clipboardChords("mac")).warnings, []);
+});
+
+test("a shared key is described with who runs and when", () => {
+  const keymap = buildKeymap("linux", { close_tab: ["mod+shift+t"] });
+  const of = (id: string) => {
+    const binding = keymap.bindings.find((b) => b.id === id);
+    assert.ok(binding !== undefined, id);
+    return describeShare(keymap, binding);
+  };
+  // 不同范围各管一段：有聚焦格时关标签页，没有时开新标签页（PLAN §4.39.7 草图的例子）。
+  assert.deepEqual(of("close_tab"), {
+    runs: "always",
+    peers: [{ id: "new_shell_tab", shadowedIn: [], shadowsIn: ["pane_typing", "pane_elsewhere"] }],
+  });
+  assert.deepEqual(of("new_shell_tab"), {
+    runs: "sometimes",
+    peers: [{ id: "close_tab", shadowedIn: ["pane_typing", "pane_elsewhere"], shadowsIn: [] }],
+  });
+  // 不共用的键没有说明。
+  assert.equal(of("open_flow"), null);
+  // 同一范围：用户写的先，默认的那条总被遮住。
+  const same = buildKeymap("linux", { new_shell_tab: ["mod+shift+g"] });
+  const flow = same.bindings.find((b) => b.id === "open_flow");
+  assert.ok(flow !== undefined);
+  assert.deepEqual(describeShare(same, flow), {
+    runs: "never",
+    peers: [{ id: "new_shell_tab", shadowedIn: ["no_pane_typing", "no_pane_elsewhere", "pane_typing", "pane_elsewhere"].sort(bySituation), shadowsIn: [] }],
+  });
+  // 单步键排在两步键的前缀前面：两步键按不出来。
+  const prefix = buildKeymap("linux", { close_tab: ["mod+k"] });
+  const down = prefix.bindings.find((b) => b.id === "split_down");
+  assert.ok(down !== undefined);
+  const described = describeShare(prefix, down);
+  assert.equal(described?.runs, "never");
+  assert.deepEqual(described?.peers.map((p) => [p.id, p.shadowedIn]), [["close_tab", ["pane_typing", "pane_elsewhere"]]]);
+});
+
+const SITUATION_ORDER = ["overlay", "pane_typing", "pane_elsewhere", "no_pane_typing", "no_pane_elsewhere"];
+
+function bySituation(a: string, b: string): number {
+  return SITUATION_ORDER.indexOf(a) - SITUATION_ORDER.indexOf(b);
+}

@@ -14,10 +14,10 @@
 //   不走重放：重放包在一次同步输出里，只画最后一屏，填不满图集。`mockCjkBatch=<行数>` 改每次送的行数（默认 4）：
 //   `mockCjkFrom=<行号>`：前面的行照样生成（随机数序列不变）但不送。两者配合（只一次送最后一屏）截出来的是
 //   同一批字在图集没合并过时的画面，用来和逐批送满的结果逐像素比。
-// - `mockAppToml=none|broken|bad-field`：假的 app.toml 状态（文件不存在 / 语法错 / 坏值 + 不认识的键），
-//   截设置页横幅用；默认是一份能读的文件。
-// - `mockAppEdit=theme|broken`：2 秒后模拟「别处把文件改了」（改主题 / 改成语法错）并发
-//   `app-config-changed`，试运行中刷新用（页面自己的写入不发这个事件）。
+// - `mockAppToml=none|broken|bad-field|keys`：假的 app.toml 状态（文件不存在 / 语法错 / 坏值 + 不认识的键 /
+//   带一张 `[keys]`：改键、解绑、坏值、不认识的 id、固定行，PLAN §4.39），截设置页横幅用；默认是一份能读的文件。
+// - `mockAppEdit=theme|broken|keys`：2 秒后模拟「别处把文件改了」（改主题 / 改成语法错 / `[keys]` 里把帮助
+//   改成 F1）并发 `app-config-changed`，试运行中刷新用（页面自己的写入不发这个事件）。
 // - `mockBoot=<毫秒>`：像外壳冷启动 WSL 那样，开窗后这么久 serve 才连上，期间页面画骨架屏（PLAN §4.12「启动」）；
 //   `mockBoot=hold` 一直连不上（截骨架屏用），`mockBoot=fail` 直接失败（截失败屏用，「重试」后 1 秒连上）。
 // - `mockHc=…`、`mockHcFail=…`、`mockHcHold=1`、`mockHcLatest=…`：herdr-core 的状态与安装（假的 `/api/hc*`），见 `hc.ts`。
@@ -81,6 +81,13 @@ const APP_STATES: Record<string, { doc: Record<string, unknown> | null; error: A
     error: null,
   },
   good: { doc: { ui: { theme: "system" }, terminal: { font_size: 14 } }, error: null },
+  keys: {
+    doc: {
+      ui: { theme: "system" },
+      keys: { new_shell_tab: "mod+alt+t", focus_pane_3: [], zoom_reset: [], help: "ctrl+", not_a_command: "f1", terminal_copy: "mod+c" },
+    },
+    error: null,
+  },
 };
 const appState = APP_STATES[MOCK_APP ?? "good"] ?? APP_STATES.good!;
 let appDoc: Record<string, unknown> | null = appState.doc;
@@ -237,6 +244,8 @@ if (MOCK_APP_EDIT !== null) {
     if (MOCK_APP_EDIT === "broken") {
       appDoc = null;
       appError = { line: 4, column: 12, message: "invalid string\nexpected `=`" };
+    } else if (MOCK_APP_EDIT === "keys") {
+      appDoc = { ...(appDoc ?? {}), keys: { ...((appDoc?.keys as Record<string, unknown>) ?? {}), help: "f1" } };
     } else {
       appDoc = { ...(appDoc ?? {}), ui: { ...((appDoc?.ui as Record<string, unknown>) ?? {}), theme: "dark" } };
     }

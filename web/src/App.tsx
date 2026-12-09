@@ -20,6 +20,7 @@ import type {
 import { type Route, routeHash, useAsync, useInterval, useRoute } from "./hooks";
 import { useLang, useT } from "./i18n/I18nProvider";
 import { appConfigStore, type ConfigNotice } from "./prefs/store";
+import { useAppKeys } from "./prefs/useAppConfig";
 import { useToast } from "./shell/Toast";
 import { Topbar } from "./shell/Topbar";
 import { AsideHead } from "./shell/AsideHead";
@@ -63,7 +64,7 @@ import { FailureInline } from "./widgets/Failure";
 import { OverlayScrollbar } from "./widgets/OverlayScrollbar";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
 import { onHcCoreRestarted } from "./api/hc";
-import { helpKeys, platformOf } from "./term/clipboardKeys";
+import { clipboardChords, helpKeys, platformOf } from "./term/clipboardKeys";
 import { useTheme, useThemeChoice } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
 import { HireDialog } from "./pages/HireDialog";
@@ -73,7 +74,7 @@ import { LintDialog } from "./pages/LintDialog";
 import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { KeymapProvider } from "./keymap/KeymapProvider";
-import { defaultKeymap, labelsOf } from "./keymap/resolve";
+import { labelsOf, resolveKeymap } from "./keymap/resolve";
 import { inputIntentNow, takeInputIntent } from "./keys/inputModality";
 import { useInputModality } from "./keys/useInputModality";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
@@ -928,9 +929,12 @@ export function App() {
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
   const [, updateTermSettings] = useTermSettings();
-  // 有效键表（PLAN §4.39）：KB1 只有按平台的默认键；按键分发、帮助弹层、按钮提示都查它。
+  // 有效键表（PLAN §4.39）：按平台的默认键，再套 app.toml 的 `[keys]`（手改即时生效；文件读不出时
+  // `store.keys()` 保留上一份好的）。按键分发、帮助弹层、按钮提示、设置页都查它。
   const platform = platformOf(navigator.platform);
-  const keymap = useMemo(() => defaultKeymap(platform), [platform]);
+  const rawKeys = useAppKeys();
+  const resolvedKeymap = useMemo(() => resolveKeymap(rawKeys, platform, clipboardChords(platform)), [rawKeys, platform]);
+  const keymap = resolvedKeymap.keymap;
   useKeyDispatch({
     keymap,
     zoomActive: current?.kind === "term",
@@ -1071,7 +1075,7 @@ export function App() {
   const newShellKey = labelsOf(keymap, "new_shell_tab")[0];
 
   return (
-    <KeymapProvider keymap={keymap}>
+    <KeymapProvider resolved={resolvedKeymap}>
       <div
         className={asideOpen ? "app" : "app aside-hidden"}
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}

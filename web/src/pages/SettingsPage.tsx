@@ -12,9 +12,11 @@ import { useAsync } from "../hooks";
 import { useI18n } from "../i18n/I18nProvider";
 import { effectiveTheme, type ThemeChoice } from "../shell/theme";
 import { useAppConfigState } from "../prefs/useAppConfig";
+import { useResolvedKeymap } from "../keymap/KeymapProvider";
+import { labelsOf, type KeyProblem, type Keymap } from "../keymap/resolve";
 import type { Problem } from "../prefs/appToml";
 import type { AppConfigView } from "../api/appConfig";
-import { TermSettingsSection } from "../term/TermSettingsSection";
+import { TermSettingsSection, type ZoomKeys } from "../term/TermSettingsSection";
 import { FailureText } from "../widgets/Failure";
 import { useFonts } from "../widgets/fontCatalog";
 import { FontPicker } from "../widgets/FontPicker";
@@ -37,6 +39,8 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
   const { lang, setLang, t } = useI18n();
   const config = useAsync<ConfigView>((signal) => api.config(signal), "config");
   const app = useAppConfigState();
+  const resolved = useResolvedKeymap();
+  const zoomKeys = zoomKeysOf(resolved.keymap);
 
   return (
     <>
@@ -115,9 +119,9 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
           </div>
           <p className="faint">{t("System follows this computer's light or dark setting.")}</p>
         </section>
-        <AppFileSection view={app.view} problems={app.problems} />
-        <InterfaceSection />
-        <TermSettingsSection uiTheme={effectiveTheme(theme)} focus={section === "terminal"} />
+        <AppFileSection view={app.view} problems={app.problems} keyProblems={resolved.problems} />
+        <InterfaceSection zoomKeys={zoomKeys} />
+        <TermSettingsSection uiTheme={effectiveTheme(theme)} focus={section === "terminal"} zoomKeys={zoomKeys} />
         <RunLocationSection />
         <HcSection />
         <section className="setting">
@@ -138,9 +142,17 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
  * app.toml 读不出、或字段值不合法时的横幅（PLAN §4.36.8）：文件路径、出错的行列、逐条列出用了什么值。
  * 「改好之前用默认值」——运行中改坏了保留上一份好的值，所以这里说「回落到默认值或上一份能读的值」。
  */
-function AppFileSection({ view, problems }: { view: AppConfigView; problems: readonly Problem[] }) {
+function AppFileSection({
+  view,
+  problems,
+  keyProblems,
+}: {
+  view: AppConfigView;
+  problems: readonly Problem[];
+  keyProblems: readonly KeyProblem[];
+}) {
   const t = useI18n().t;
-  if (view.error === null && problems.length === 0) return null;
+  if (view.error === null && problems.length === 0 && keyProblems.length === 0) return null;
   return (
     <section className="setting" id="app-toml-problems" role="alert">
       <h2>{t("app.toml")}</h2>
@@ -163,8 +175,11 @@ function AppFileSection({ view, problems }: { view: AppConfigView; problems: rea
           </p>
         </>
       )}
-      {problems.length === 0 ? null : (
+      {problems.length === 0 && keyProblems.length === 0 ? null : (
         <ul>
+          {keyProblems.map((problem) => (
+            <KeyProblemItem key={problem.kind === "bad" ? `keys-bad:${problem.id ?? ""}` : `keys-ignored:${problem.id}`} problem={problem} />
+          ))}
           {problems.map((problem) => (
             <li key={problem.kind === "bad" ? `bad:${problem.key}` : `ignored:${problem.key}`}>
               {problem.kind === "bad"
@@ -182,8 +197,41 @@ function AppFileSection({ view, problems }: { view: AppConfigView; problems: rea
   );
 }
 
+/**
+ * `[keys]` 的一条问题（PLAN §4.39.5）：键、文件里的值、用了什么。原因是 keymap 给的英文原句，里面带着用户写的键，
+ * 照原文显示（同 `view.error.message`）。
+ */
+function KeyProblemItem({ problem }: { problem: KeyProblem }) {
+  const t = useI18n().t;
+  if (problem.kind === "ignored") {
+    const key = `keys.${problem.id}`;
+    return <li>{problem.fixed ? t("{key} cannot be changed, ignored", { key }) : t("{key} is not in this version, ignored", { key })}</li>;
+  }
+  const value = JSON.stringify(problem.raw);
+  return (
+    <li>
+      {problem.id === null
+        ? t("keys = {value}: not a table of command = key, using the default keys", { value })
+        : t("{key} = {value}: not a valid key, using the default {used}", {
+            key: `keys.${problem.id}`,
+            value,
+            used: problem.used.join(", "),
+          })}
+      {problem.id === null ? null : <div className="faint">{problem.reasons.join("; ")}</div>}
+    </li>
+  );
+}
+
+/** 三条缩放命令此刻的第一个键（说明文字用，键位从键表取）；有一条解绑了就是 null，那句说明不显示。 */
+function zoomKeysOf(keymap: Keymap): ZoomKeys | null {
+  const [zoomIn] = labelsOf(keymap, "zoom_in");
+  const [zoomOut] = labelsOf(keymap, "zoom_out");
+  const [reset] = labelsOf(keymap, "zoom_reset");
+  return zoomIn === undefined || zoomOut === undefined || reset === undefined ? null : { in: zoomIn, out: zoomOut, reset };
+}
+
 /** 「界面」一节（用户 2026-12-03）：界面字体（本机装了的字体里选一个）与整页缩放。 */
-function InterfaceSection() {
+function InterfaceSection({ zoomKeys }: { zoomKeys: ZoomKeys | null }) {
   const t = useI18n().t;
   const prefs = useUiPrefs();
   const fonts = useFonts();
@@ -213,7 +261,11 @@ function InterfaceSection() {
           </select>
         </label>
       </div>
-      <p className="faint">{t("Ctrl+= / Ctrl+- / Ctrl+0 zoom the whole window outside a terminal; in a terminal they change its font size.")}</p>
+      {zoomKeys === null ? null : (
+        <p className="faint">
+          {t("{in} / {out} / {reset} zoom the whole window outside a terminal; in a terminal they change its font size.", { ...zoomKeys })}
+        </p>
+      )}
     </section>
   );
 }
