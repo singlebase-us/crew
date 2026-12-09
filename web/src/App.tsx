@@ -165,7 +165,8 @@ export function App() {
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
   // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
   const [asideWidth, setAsideWidth] = useAsideWidth();
-  // 左栏的滚动区：原生滚动条藏掉，由 `OverlayScrollbar` 画覆盖式细条（用户 2026-12-09）。
+  // 左栏的滚动区：原生滚动条藏掉，由 `OverlayScrollbar` 画覆盖式细条（用户 2026-12-09）；
+  // 细条自动隐藏（同日的「要自动隐藏」），出现状态与计时都在那个组件里。
   const asideBodyRef = useRef<HTMLDivElement>(null);
 
   // toast 的状态在 `main.tsx` 的 `ToastProvider` 里（WK4 评审 I1）：`App` 自己也要弹「结束失败」，
