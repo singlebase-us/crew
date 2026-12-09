@@ -4,6 +4,7 @@ use super::{
 };
 use crate::hc::TermSize;
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
@@ -382,7 +383,7 @@ fn start_pump(peer: &Peer, log: &Path, timeout: Duration) -> thread::JoinHandle<
         "t1",
         TermSize::new(100, 30).unwrap(),
         0,
-        &[("FAKE_HC_LOG", log)],
+        &[("FAKE_HC_LOG", OsStr::new(log))],
     )
     .unwrap();
     let socket = Box::new(peer.clone());

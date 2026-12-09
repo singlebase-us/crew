@@ -17,6 +17,7 @@ use super::invoke::{ATTACH_DEADLINE, abandon, deadline_error, spawn_failed, with
 use crate::error::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -420,7 +421,7 @@ pub(super) fn attach_with(
     size: TermSize,
     history: u32,
     display: Option<&Display>,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<Attached> {
     attach_within(
         program,
@@ -441,7 +442,7 @@ pub(super) fn attach_within(
     size: TermSize,
     history: u32,
     display: Option<&Display>,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
 ) -> Result<Attached> {
     let mut child = Command::new(program)

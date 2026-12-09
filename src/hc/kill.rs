@@ -6,6 +6,7 @@
 use super::invoke::invoke_output;
 use super::read::failed;
 use crate::error::Result;
+use std::ffi::OsStr;
 use std::path::Path;
 
 /// `hc kill` 的完整参数（不含可执行文件）。
@@ -13,7 +14,7 @@ pub(super) fn args(address: &str) -> [String; 3] {
     ["kill", address, "--json"].map(str::to_owned)
 }
 
-pub(super) fn kill_with(program: &Path, address: &str, envs: &[(&str, &str)]) -> Result<()> {
+pub(super) fn kill_with(program: &Path, address: &str, envs: &[(&str, &OsStr)]) -> Result<()> {
     let output = invoke_output(program, &args(address), envs)?;
     if output.status.success() {
         return Ok(());

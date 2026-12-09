@@ -5,38 +5,16 @@ use crate::error::{Error, Result};
 use crate::infra::home::StaffName;
 use serde::Deserialize;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-pub(super) fn resolve_program(value: Option<std::ffi::OsString>) -> PathBuf {
-    value
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("hc"))
-}
-
-pub(super) fn find_program(
-    program: PathBuf,
-    path: Option<&std::ffi::OsStr>,
-    suffix: &str,
-) -> PathBuf {
-    if program.components().count() > 1 {
-        return std::path::absolute(&program).unwrap_or(program);
-    }
-    let file = format!("{}{suffix}", program.display());
-    path.and_then(|path| {
-        std::env::split_paths(path)
-            .map(|dir| dir.join(&file))
-            .find(|candidate| candidate.is_file())
-    })
-    .unwrap_or(program)
-}
 
 pub(super) fn list_staff_instances_with(
     program: &Path,
     staff: &StaffName,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<Value> {
     let mut value = list_labeled_with(program, &format!("crew.staff={staff}"), envs)?;
     if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
@@ -49,14 +27,14 @@ pub(super) fn list_staff_instances_with(
     Ok(value)
 }
 
-pub(super) fn list_all_terminals_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
+pub(super) fn list_all_terminals_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Value> {
     list_args_with(program, &["ls", "--json", "--all"].map(str::to_owned), envs)
 }
 
 pub(super) fn get_terminal_with(
     program: &Path,
     address: &str,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<TerminalInfo> {
     let args = ["get", address, "--json"].map(str::to_owned);
     let value = parse_last_json_line(&invoke(program, &args, envs)?)?;
@@ -73,7 +51,7 @@ pub(super) fn get_terminal_with(
 pub(super) fn get_terminal_within_with(
     program: &Path,
     address: &str,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
 ) -> Result<TerminalInfo> {
     let args = ["get", address, "--json"].map(str::to_owned);
@@ -91,14 +69,14 @@ pub(super) fn set_labels_with(
     program: &Path,
     address: &str,
     labels: &[(&str, &str)],
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<()> {
     let mut args = vec!["label".to_owned(), address.to_owned()];
     args.extend(labels.iter().map(|(k, v)| format!("{k}={v}")));
     invoke(program, &args, envs).map(|_| ())
 }
 
-pub(super) fn list_shells_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
+pub(super) fn list_shells_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Value> {
     let mut value = list_labeled_with(program, &format!("{}=1", super::SHELL_LABEL), envs)?;
     if let Some(terms) = value.get_mut("terminals").and_then(Value::as_array_mut) {
         terms.retain(|t| {
@@ -110,20 +88,20 @@ pub(super) fn list_shells_with(program: &Path, envs: &[(&str, &str)]) -> Result<
     Ok(value)
 }
 
-pub(super) fn list_crew_instances_with(program: &Path, envs: &[(&str, &str)]) -> Result<Value> {
+pub(super) fn list_crew_instances_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Value> {
     list_labeled_with(program, "crew=1", envs)
 }
 
 pub(super) fn list_labeled_with(
     program: &Path,
     label: &str,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<Value> {
     let args = ["ls", "--json", "--label", label].map(str::to_owned);
     list_args_with(program, &args, envs)
 }
 
-fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Value> {
+fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &OsStr)]) -> Result<Value> {
     let output = invoke(program, args, envs)?;
     let value = parse_last_json_line(&output)?;
     if !value.get("terminals").is_some_and(Value::is_array) {
@@ -135,7 +113,11 @@ fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Res
     Ok(value)
 }
 
-pub(super) fn run_with(program: &Path, spec: &RunSpec, envs: &[(&str, &str)]) -> Result<RunResult> {
+pub(super) fn run_with(
+    program: &Path,
+    spec: &RunSpec,
+    envs: &[(&str, &OsStr)],
+) -> Result<RunResult> {
     run_args_with(program, &args(spec), envs)
 }
 
@@ -144,12 +126,12 @@ pub(super) fn run_shell_with(
     name: &str,
     cwd: &Path,
     integration: Option<&str>,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<RunResult> {
     run_args_with(program, &super::shell_args(name, cwd, integration), envs)
 }
 
-fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<RunResult> {
+fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &OsStr)]) -> Result<RunResult> {
     run_args_within(program, args, envs, RUN_DEADLINE)
 }
 
@@ -158,7 +140,7 @@ fn run_args_with(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Resu
 pub(super) fn run_args_within(
     program: &Path,
     args: &[String],
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
 ) -> Result<RunResult> {
     let output = invoke_output_limited(program, args, envs, deadline, RUN_HINT)?;
@@ -172,7 +154,7 @@ pub(super) fn run_args_within(
     })
 }
 
-pub(super) fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>> {
+pub(super) fn live_names_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Vec<String>> {
     Ok(live_terminals_with(program, envs)?
         .into_iter()
         .filter(|terminal| !terminal.address.as_deref().is_some_and(is_remote_address))
@@ -184,7 +166,7 @@ pub(super) fn live_names_with(program: &Path, envs: &[(&str, &str)]) -> Result<V
 /// 在线终端的地址与名字（远端不算），给汇报关系的解析用（PLAN §4.33）。
 pub(super) fn live_named_with(
     program: &Path,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<Vec<super::report::Live>> {
     Ok(live_terminals_with(program, envs)?
         .into_iter()
@@ -202,14 +184,14 @@ pub(super) fn send_with(
     program: &Path,
     target: &str,
     text: &str,
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<()> {
     let args = ["send", target, text].map(str::to_owned);
     invoke(program, &args, envs).map(|_| ())
 }
 
 /// 在线（未结束）终端的地址；[`live_names_with`] 同一次调用里只要名字，`crew brief` 只要地址。
-pub(super) fn live_addresses_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<String>> {
+pub(super) fn live_addresses_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Vec<String>> {
     Ok(live_terminals_with(program, envs)?
         .into_iter()
         .filter_map(|terminal| terminal.address)
@@ -217,7 +199,7 @@ pub(super) fn live_addresses_with(program: &Path, envs: &[(&str, &str)]) -> Resu
         .collect())
 }
 
-fn live_terminals_with(program: &Path, envs: &[(&str, &str)]) -> Result<Vec<LsTerminal>> {
+fn live_terminals_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Vec<LsTerminal>> {
     let output = invoke(program, &["ls".to_owned(), "--json".to_owned()], envs)?;
     let value = parse_last_json_line(&output)?;
     let reply: LsReply = serde_json::from_value(value).map_err(|e| {
@@ -263,7 +245,7 @@ pub(super) const RUN_HINT: &str =
 pub(super) fn invoke_output(
     program: &Path,
     args: &[String],
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
 ) -> Result<std::process::Output> {
     invoke_output_within(program, args, envs, HC_CALL_DEADLINE)
 }
@@ -274,7 +256,7 @@ pub(super) fn invoke_output(
 pub(super) fn invoke_output_within(
     program: &Path,
     args: &[String],
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
 ) -> Result<std::process::Output> {
     invoke_output_limited(program, args, envs, deadline, DEADLINE_HINT)
@@ -284,10 +266,44 @@ pub(super) fn invoke_output_within(
 fn invoke_output_limited(
     program: &Path,
     args: &[String],
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
     hint: &'static str,
 ) -> Result<std::process::Output> {
+    output_within(program, args, envs, deadline, u64::MAX).map_err(|failure| match failure {
+        Failure::Spawn(e) => spawn_failed(program, &e),
+        Failure::Deadline => deadline_error(
+            deadline,
+            args.first().map(String::as_str).unwrap_or(""),
+            hint,
+        ),
+        Failure::Wait(e) => Error::external(
+            format!("cannot wait for hc ({}): {e}", program.display()),
+            "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
+        ),
+    })
+}
+
+/// [`output_within`] 没拿到输出的原因；调用方按它决定说法（`hc --version` 要分清「没有这个程序」
+/// 与「卡住了」，PLAN §4.37.2）。
+#[derive(Debug)]
+pub(super) enum Failure {
+    Spawn(std::io::Error),
+    Deadline,
+    Wait(std::io::Error),
+}
+
+/// 跑一个程序，最多等 `deadline`。stdout、stderr 各由一条线程读到 EOF（只等进程结束不读管道的话，
+/// 输出超过管道缓冲区——`hc ls --all` 终端一多就会——hc 会卡在写上，被当成超时）。stdout 只留前
+/// `max_stdout + 1` 个字节，其余照读照丢（不读就会卡住子进程），调用方看长度就知道超没超。
+/// 超时就结束子进程；只 `kill`、不在这里等它退出（另起一条线程收尸），不让调用方被一个杀不掉的进程拖住。
+pub(super) fn output_within<S: AsRef<OsStr>>(
+    program: &Path,
+    args: &[S],
+    envs: &[(&str, &OsStr)],
+    deadline: Duration,
+    max_stdout: u64,
+) -> std::result::Result<std::process::Output, Failure> {
     let mut child = Command::new(program)
         .args(args)
         .envs(envs.iter().copied())
@@ -295,14 +311,18 @@ fn invoke_output_limited(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| spawn_failed(program, &e))?;
+        .map_err(Failure::Spawn)?;
     let started = Instant::now();
-    let collect = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+    let collect = |pipe: Option<Box<dyn std::io::Read + Send>>, max: u64| {
         let (tx, rx) = std::sync::mpsc::channel();
         if let Some(mut pipe) = pipe {
             std::thread::spawn(move || {
                 let mut bytes = Vec::new();
-                let _ = pipe.read_to_end(&mut bytes);
+                let _ = pipe
+                    .by_ref()
+                    .take(max.saturating_add(1))
+                    .read_to_end(&mut bytes);
+                let _ = std::io::copy(&mut pipe, &mut std::io::sink());
                 let _ = tx.send(bytes);
             });
         } else {
@@ -315,34 +335,26 @@ fn invoke_output_limited(
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        max_stdout,
     );
     let stderr = collect(
         child
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        u64::MAX,
     );
-    let timed_out = || {
-        deadline_error(
-            deadline,
-            args.first().map(String::as_str).unwrap_or(""),
-            hint,
-        )
-    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= deadline => {
                 abandon(child);
-                return Err(timed_out());
+                return Err(Failure::Deadline);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(e) => {
                 abandon(child);
-                return Err(Error::external(
-                    format!("cannot wait for hc ({}): {e}", program.display()),
-                    "install the hc from herdr-core, or point CREW_HC at an executable hc; confirm it with hc --version",
-                ));
+                return Err(Failure::Wait(e));
             }
         }
     };
@@ -350,8 +362,8 @@ fn invoke_output_limited(
     let left = deadline
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(100));
-    let stdout = stdout.recv_timeout(left).map_err(|_| timed_out())?;
-    let stderr = stderr.recv_timeout(left).map_err(|_| timed_out())?;
+    let stdout = stdout.recv_timeout(left).map_err(|_| Failure::Deadline)?;
+    let stderr = stderr.recv_timeout(left).map_err(|_| Failure::Deadline)?;
     Ok(std::process::Output {
         status,
         stdout,
@@ -399,7 +411,7 @@ pub(super) fn abandon(mut child: std::process::Child) {
     });
 }
 
-fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<String> {
+fn invoke(program: &Path, args: &[String], envs: &[(&str, &OsStr)]) -> Result<String> {
     let output = invoke_output(program, args, envs)?;
     checked_stdout(args, &output)
 }
@@ -407,7 +419,7 @@ fn invoke(program: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Stri
 fn check_output_within(
     program: &Path,
     args: &[String],
-    envs: &[(&str, &str)],
+    envs: &[(&str, &OsStr)],
     deadline: Duration,
 ) -> Result<String> {
     let output = invoke_output_within(program, args, envs, deadline)?;
