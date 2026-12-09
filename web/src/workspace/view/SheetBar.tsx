@@ -30,6 +30,7 @@ import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, use
 import { Bot, Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
+import { useKeyLabel } from "../../keymap/KeymapProvider.tsx";
 import { Hint } from "../../widgets/Tooltip.tsx";
 import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
@@ -128,6 +129,7 @@ export function SheetBar({
   motion,
 }: SheetBarProps) {
   const t = useT();
+  const newTabKey = useKeyLabel("new_shell_tab");
   const strip = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState(false);
   const [shifted, setShifted] = useState(false);
@@ -425,8 +427,15 @@ export function SheetBar({
         })}
       </div>
       {menu === null ? null : <ContextMenu menu={menu} onClose={closeMenu} />}
-      <Hint label={t("New tab with a shell")} keys="Ctrl+Shift+T">
-        <button id="new-tab" className="icon-btn" type="button" aria-label={t("New tab with a shell")} onClick={onNew}>
+      <Hint label={t("New tab with a shell")} keys={newTabKey.keys}>
+        <button
+          id="new-tab"
+          className="icon-btn"
+          type="button"
+          aria-label={t("New tab with a shell")}
+          aria-keyshortcuts={newTabKey.aria}
+          onClick={onNew}
+        >
           <Plus size={14} aria-hidden="true" />
         </button>
       </Hint>

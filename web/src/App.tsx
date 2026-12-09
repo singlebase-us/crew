@@ -47,7 +47,6 @@ import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd }
 import { staffOfInstanceName } from "./naming.ts";
 import { useRootDirs } from "./shell/useRootDirs";
 import { focusRow, rowSelector, sidebarFocusAfterChange, sidebarRows } from "./shell/focusRow";
-import { isMac } from "./shell/platform";
 import { statusIconFor, type StatusIcon } from "./shell/instStatus";
 import { seenTurnOf, shownStatus } from "./seen";
 import { useSeen } from "./shell/useSeen";
@@ -71,6 +70,8 @@ import { RenameDialog } from "./pages/RenameDialog";
 import { LintDialog } from "./pages/LintDialog";
 import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
+import { KeymapProvider } from "./keymap/KeymapProvider";
+import { defaultKeymap, labelsOf } from "./keymap/resolve";
 import { inputIntentNow, takeInputIntent } from "./keys/inputModality";
 import { useInputModality } from "./keys/useInputModality";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
@@ -902,7 +903,11 @@ export function App() {
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
   const [, updateTermSettings] = useTermSettings();
+  // 有效键表（PLAN §4.39）：KB1 只有按平台的默认键；按键分发、帮助弹层、按钮提示都查它。
+  const platform = platformOf(navigator.platform);
+  const keymap = useMemo(() => defaultKeymap(platform), [platform]);
   useKeyDispatch({
+    keymap,
     zoomActive: current?.kind === "term",
     paneActive: current !== null,
     searchId: "search",
@@ -1036,10 +1041,12 @@ export function App() {
   };
 
   // 帮助弹层的复制粘贴键位跟着页面所在的系统走（用户 2026-12-04），与终端里的判断是同一份。
-  const help = helpKeys(platformOf(navigator.platform));
+  const help = helpKeys(platform);
+  // 空工作区那句提示的键位从键表取；解绑了就不提键（PLAN §4.39.6）。
+  const newShellKey = labelsOf(keymap, "new_shell_tab")[0];
 
   return (
-    <>
+    <KeymapProvider keymap={keymap}>
       <div
         className={asideOpen ? "app" : "app aside-hidden"}
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
@@ -1139,7 +1146,9 @@ export function App() {
               <WorkspaceView
                 ws={ws}
                 empty={
-                  <div className="empty muted">{t("Select a terminal on the left, or press {keys} for a new shell.", { keys: isMac() ? "Cmd+Shift+T" : "Ctrl+Shift+T" })}</div>
+                  <div className="empty muted">{newShellKey === undefined
+                    ? t("Select a terminal on the left.")
+                    : t("Select a terminal on the left, or press {keys} for a new shell.", { keys: newShellKey })}</div>
                 }
                 open={workspace.open}
                 focus={workspace.focus}
@@ -1244,6 +1253,6 @@ export function App() {
       ) : null}
       {/* 放在最后：从删除弹层里再问「放弃修改吗」时，确认框叠在删除弹层上面。 */}
       <DiscardConfirmHost />
-    </>
+    </KeymapProvider>
   );
 }

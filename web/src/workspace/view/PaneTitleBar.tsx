@@ -12,6 +12,7 @@
 import { type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Columns2, Power, Rows2, X } from "lucide-react";
 import { useT } from "../../i18n/I18nProvider";
+import { useKeyLabel } from "../../keymap/KeymapProvider.tsx";
 import { Hint } from "../../widgets/Tooltip.tsx";
 import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
 import type { PaneTitle } from "../registry.ts";
@@ -34,6 +35,8 @@ export interface PaneTitleBarProps {
 
 export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose, onMenu, onDragStart, onDragEnd }: PaneTitleBarProps) {
   const t = useT();
+  const splitRight = useKeyLabel("split_right");
+  const splitDown = useKeyLabel("split_down");
   const close = closeAffordance(title.closes);
 
   // 点标题栏先把这一格变成聚焦格（键盘快捷键看的是聚焦格）。
@@ -77,13 +80,27 @@ export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose
         </Hint>
       )}
       <span className="pane-acts">
-        <Hint label={t("Split right")} keys={"Ctrl+\\"}>
-          <button type="button" className="pane-btn" data-split="right" aria-label={t("Split right")} onClick={() => onSplit("right")}>
+        <Hint label={t("Split right")} keys={splitRight.keys}>
+          <button
+            type="button"
+            className="pane-btn"
+            data-split="right"
+            aria-label={t("Split right")}
+            aria-keyshortcuts={splitRight.aria}
+            onClick={() => onSplit("right")}
+          >
             <Columns2 size={12} aria-hidden="true" />
           </button>
         </Hint>
-        <Hint label={t("Split down")} keys={"Ctrl+K Ctrl+\\"}>
-          <button type="button" className="pane-btn" data-split="down" aria-label={t("Split down")} onClick={() => onSplit("down")}>
+        <Hint label={t("Split down")} keys={splitDown.keys}>
+          <button
+            type="button"
+            className="pane-btn"
+            data-split="down"
+            aria-label={t("Split down")}
+            aria-keyshortcuts={splitDown.aria}
+            onClick={() => onSplit("down")}
+          >
             <Rows2 size={12} aria-hidden="true" />
           </button>
         </Hint>
