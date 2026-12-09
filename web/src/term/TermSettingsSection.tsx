@@ -25,6 +25,7 @@ import { ANSI_KEYS, resolveTheme, THEMES } from "./themes";
 import { useTermSettings } from "./useTermSettings";
 import { useFonts } from "../widgets/fontCatalog";
 import { FontPicker } from "../widgets/FontPicker";
+import { Hint } from "../widgets/Tooltip.tsx";
 
 interface Range {
   min: number;
@@ -289,11 +290,13 @@ export function TermSettingsSection({ uiTheme, focus }: { uiTheme: Theme; focus:
           ) : (
             <ThemeSelect id="term-theme" label={t("Theme")} value={settings.colorTheme} onChange={(colorTheme) => set({ colorTheme })} />
           )}
-          <span className="term-swatches" aria-hidden="true" title={palette.name} style={{ background: palette.colors.background }}>
-            {ANSI_KEYS.map((key) => (
-              <span key={key} className="term-swatch" style={{ background: palette.colors[key] }} />
-            ))}
-          </span>
+          <Hint label={palette.name}>
+            <span className="term-swatches" aria-hidden="true" style={{ background: palette.colors.background }}>
+              {ANSI_KEYS.map((key) => (
+                <span key={key} className="term-swatch" style={{ background: palette.colors[key] }} />
+              ))}
+            </span>
+          </Hint>
         </fieldset>
       </div>
       <div className="line term-settings-foot">

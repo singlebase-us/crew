@@ -122,36 +122,39 @@ export function WindowButtons() {
   if (win === null) return null;
   return (
     <div className="win-buttons" role="group" aria-label={t("Window controls")}>
-      <button
-        className="win-button"
-        type="button"
-        data-command="minimize"
-        title={labels.minimize}
-        aria-label={labels.minimize}
-        onClick={() => void press(() => win.minimize())}
-      >
-        <WinIcon shape="minimize" />
-      </button>
-      <button
-        className="win-button"
-        type="button"
-        data-command="maximize"
-        title={labels.maximize}
-        aria-label={labels.maximize}
-        onClick={() => void press(() => win.toggleMaximize())}
-      >
-        <WinIcon shape={maximized ? "restore" : "maximize"} />
-      </button>
-      <button
-        className="win-button"
-        type="button"
-        data-command="close"
-        title={labels.close}
-        aria-label={labels.close}
-        onClick={() => void press(() => win.close())}
-      >
-        <WinIcon shape="close" />
-      </button>
+      <Hint label={labels.minimize}>
+        <button
+          className="win-button"
+          type="button"
+          data-command="minimize"
+          aria-label={labels.minimize}
+          onClick={() => void press(() => win.minimize())}
+        >
+          <WinIcon shape="minimize" />
+        </button>
+      </Hint>
+      <Hint label={labels.maximize}>
+        <button
+          className="win-button"
+          type="button"
+          data-command="maximize"
+          aria-label={labels.maximize}
+          onClick={() => void press(() => win.toggleMaximize())}
+        >
+          <WinIcon shape={maximized ? "restore" : "maximize"} />
+        </button>
+      </Hint>
+      <Hint label={labels.close}>
+        <button
+          className="win-button"
+          type="button"
+          data-command="close"
+          aria-label={labels.close}
+          onClick={() => void press(() => win.close())}
+        >
+          <WinIcon shape="close" />
+        </button>
+      </Hint>
     </div>
   );
 }

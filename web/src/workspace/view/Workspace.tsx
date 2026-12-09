@@ -73,7 +73,7 @@ const boxOf = (element: Element) => {
 };
 
 function defaultTitle(content: Content): PaneTitle {
-  return { name: contentKey(content), hint: null, cwd: null, status: null, shell: false, closes: "detach" };
+  return { name: contentKey(content), cwd: null, status: null, shell: false, closes: "detach" };
 }
 
 const pct = (value: number) => `${(value * 100).toFixed(4)}%`;

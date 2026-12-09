@@ -5,7 +5,8 @@
 // 点一行就打开那个终端（`#term/<地址>`，用户 2026-11-28）：实例行和组头的上级行（Commander）都是。
 // 名字本身是按钮，键盘用 Tab 到它再回车；展开 / 收起只由行首箭头负责。
 // 行的顺序是「名称 + 任务 → 状态图标」（用户 2026-11-30）：状态只用行尾的图标表示，文字进
-// `title` / `aria-label`，图标列在实例行和组头之间对齐。
+// `aria-label` 与悬停提示（`widgets/Tooltip.tsx`），图标列在实例行和组头之间对齐。
+// 行本身没有悬停提示：地址、cwd、完整 doing、汇报对象这些是内部信息（用户 2026-12-09）。
 // 右键行弹自己的菜单（打开档案、退出；用户 2026-11-30），拖动或 Alt+↑/↓ 在同一上级下调序，
 // 顺序存 cookie（`rowOrder.ts`）。
 // 退出（#249）走 `POST /api/terminals/<地址>/kill`：每一行（含组头）点了就退，不弹确认
@@ -19,6 +20,7 @@ import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-reac
 import { FailureInline } from "../widgets/Failure";
 import { StatusGlyph } from "../widgets/statusGlyph.tsx";
 import { AgentIcon } from "../widgets/agentIcon.tsx";
+import { Hint } from "../widgets/Tooltip.tsx";
 import { agentIconName } from "../widgets/agentIcon.ts";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
@@ -35,7 +37,7 @@ import { addressSelector, type TermPlace, revealKeys } from "./focusRow";
 import { type RowDrag, useRowDrag } from "./useRowDrag";
 import { useT } from "../i18n/I18nProvider";
 import { instanceNote, rootName, shownTerminal, spokenName, staffOfInstanceName } from "../naming";
-import { doingLine, reportsToNote } from "../doing";
+import { doingLine } from "../doing";
 import { useToast } from "./Toast";
 import { ALIAS_MAX, aliasChange } from "./alias";
 import { useAliasTerminal } from "./useAliasTerminal";
@@ -360,19 +362,20 @@ export function InstancesPane({
   const twisty = (key: string) => {
     const open = !collapsed.has(key);
     return (
-      <button
-        type="button"
-        className="twisty"
-        aria-expanded={open}
-        title={open ? t("Collapse list") : t("Expand list")}
-        aria-label={open ? t("Collapse list") : t("Expand list")}
-        onClick={(event) => {
-          event.stopPropagation();
-          toggle(key);
-        }}
-      >
-        {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-      </button>
+      <Hint label={open ? t("Collapse list") : t("Expand list")}>
+        <button
+          type="button"
+          className="twisty"
+          aria-expanded={open}
+          aria-label={open ? t("Collapse list") : t("Expand list")}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggle(key);
+          }}
+        >
+          {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+        </button>
+      </Hint>
     );
   };
 
@@ -428,7 +431,7 @@ export function InstancesPane({
     </button>
   );
 
-  // 给人看的名字：title + 实例后缀；没有 title 就是员工名、实例名。地址只进悬浮提示。
+  // 给人看的名字：title + 实例后缀；没有 title 就是员工名、实例名。地址不显示（用户 2026-12-09：内部信息）。
   const shownOf = (terminal: { name?: string | null; staff?: string | null; alias?: string | null }) =>
     shownTerminal(
       { instance: terminal.name, staff: terminal.staff, alias: terminal.alias },
@@ -440,7 +443,7 @@ export function InstancesPane({
   // 两行（用户 2026-12-08，推翻 2026-12-03 的「一行，不要两行」）：有「在干什么」（`crew.doing`，
   // PLAN §4.33）就放到名字下面一行显示（不折行，放不下右端渐变淡出，见 `FadeLine`）；没有时
   // 照旧是名字 + 实例后缀一行，整行（主名 + faint 说明）也由同一个 `FadeLine` 淡出。
-  // doing 仍然代替实例后缀（见 `instanceNote`），全文也留在行的 `title` 里。
+  // doing 仍然代替实例后缀（见 `instanceNote`）。
   const nameCell = (terminal: HcTerminal) => {
     // 员工名要按实例名补出来：派出去的实例有终端名、不带 `crew.staff`，显示名右边仍要认得出是谁；
     // 网页 shell 里前台跑员工时两道都有（名字 `shell-<n>` 不算它的实例后缀，见 `naming.ts`）。
@@ -475,18 +478,6 @@ export function InstancesPane({
       <span className={"name" + (note.doing ? " has-doing" : "")}>{content}</span>
     );
   };
-  /** 汇报对象一段：「→ 名字」，回退来的再注明来源。 */
-  const reportsTip = (to: HcTerminal["reports_to"]): string | null => {
-    const note = reportsToNote(to);
-    if (note === null) return null;
-    if (note.fallback === "commander") return t("reports to {name} (Commander; the labelled instance is gone)", { name: note.target });
-    if (note.fallback === "parent") return t("reports to {name} (the launcher; the labelled instance is gone)", { name: note.target });
-    return t("reports to {name}", { name: note.target });
-  };
-  const tip = (terminal: HcTerminal) =>
-    [terminal.name, terminal.alias, terminal.staff, terminal.address, terminal.agent, terminal.cwd, reportsTip(terminal.reports_to), doingLine(terminal.doing)]
-      .filter(Boolean)
-      .join(" · ");
   // coding agent 图标（用户 2026-12-08）：放在展开箭头之后、名字之前；没有 agent 或认不出的
   // 行也留一格，`/api/instances` 晚一拍带上 agent 时名字列不会左右跳。
   const agentIcon = (agent: string | null | undefined) => (
@@ -494,25 +485,21 @@ export function InstancesPane({
       <AgentIcon agent={agent} />
     </span>
   );
-  // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `title` / `aria-label` 说出；
-  // `data-status` 只给 app.css 的悬停气泡用（原生 title 提示不在页面里，截图拿不到）。
+  // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `aria-label` 说出，悬停时
+  // 统一提示组件再显示一遍（`widgets/Tooltip.tsx`）。
   const statusIcon = (icon: StatusIcon) => {
     const label = t(icon.label);
     return (
-      <span
-        className={`st inst-st ${icon.cls}`}
-        role="img"
-        data-status={label}
-        title={label}
-        aria-label={label}
-      >
-        <StatusGlyph name={icon.name} />
-      </span>
+      <Hint label={label}>
+        <span className={`st inst-st ${icon.cls}`} role="img" aria-label={label}>
+          <StatusGlyph name={icon.name} />
+        </span>
+      </Hint>
     );
   };
 
-  // 工作区里已经有的终端只留行的 `data-open="1"` 与 `title` 里的「已打开」（用户 2026-12-02 去掉了
-  // 行尾那个强调色小圆点：打开一个标签页不该在员工栏亮一个点）。
+  // 工作区里已经有的终端只留行的 `data-open="1"`（用户 2026-12-02 去掉了行尾那个强调色小圆点：
+  // 打开一个标签页不该在员工栏亮一个点）。
 
   /** 有下级的行把下级算进来：下级在工作时上级不显示打勾（用户 2026-12-07）。 */
   const rawStatusOf = (address: string) => {
@@ -548,11 +535,6 @@ export function InstancesPane({
           (hasDoing ? " has-doing" : "") +
           (focusPlace === "instance" && terminal.address === focus ? " sel" : "") +
           dragClass(options.key)
-        }
-        title={
-          terminal.address && openKeys.has(`term:${terminal.address}`)
-            ? `${tip(terminal)} · ${t("Open in the workspace")}`
-            : tip(terminal)
         }
         style={{ "--depth": depth } as CSSProperties}
         data-address={terminal.address}
@@ -616,9 +598,11 @@ export function InstancesPane({
             <>
               {lead}
               {node.cycle ? (
-                <span className="faint" title={t("Parent-child cycle, cut here")}>
-                  ↺
-                </span>
+                <Hint label={t("Parent-child cycle, cut here")}>
+                  <span className="faint" role="img" aria-label={t("Parent-child cycle, cut here")}>
+                    ↺
+                  </span>
+                </Hint>
               ) : null}
             </>
           ),
@@ -685,19 +669,6 @@ export function InstancesPane({
       ) : (
         <span className={"name" + (parentDoing !== null ? " has-doing" : "")}>{labelContent}</span>
       );
-    // 组头的 agent 也进提示：和实例行的 tip() 一样，读屏与悬停都能拿到；认不出的 agent 还会在
-    // 名字后留小字（下面），图标只覆盖 pi / claude / codex。
-    const rowTitle = parent
-      ? gone
-        ? t("Parent terminal {address} is gone", { address: parent.address })
-        : [
-            t("Parent terminal {address} (not a crew instance)", { address: parent.address }),
-            parent.agent,
-            doingLine(parent.doing),
-          ]
-            .filter(Boolean)
-            .join(" · ")
-      : t("These instances have no parent terminal");
     const spoken = parent === null ? t("No parent terminal") : parentName;
     // 展开着、下面还有子行时，「放到后面」的线要画在整个组的下面（子行之后），不能画在组头和
     // 子行之间——那条线会被读成「插到第一个子行前面」（评审 2026-12-08，P1-1）。
@@ -712,11 +683,6 @@ export function InstancesPane({
             (gone ? " gone" : "") +
             (focusPlace === "group" && parent !== null && parent.address === focus ? " sel" : "") +
             dragClass(gk, kidsShown)
-          }
-          title={
-            parent !== null && openKeys.has(`term:${parent.address}`)
-              ? `${rowTitle} · ${t("Open in the workspace")}`
-              : rowTitle
           }
           data-address={parent?.address}
           data-open={parent !== null && openKeys.has(`term:${parent.address}`) ? "1" : undefined}
@@ -823,7 +789,6 @@ export function InstancesPane({
                   (openKeys.has(`term:${shell.address}`) ? " open" : "") +
                   (focusPlace === "shell" && shell.address === focus ? " sel" : "")
                 }
-                title={cwd === null ? shell.address : `${shell.address} · ${cwd}`}
                 data-address={shell.address}
                 data-open={openKeys.has(`term:${shell.address}`) ? "1" : undefined}
                 tabIndex={0}

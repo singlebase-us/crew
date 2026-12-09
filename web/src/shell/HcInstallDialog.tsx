@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Check, CircleAlert, CircleCheck, Copy, LoaderCircle } from "lucide-react";
 import { useT } from "../i18n/I18nProvider";
 import { Modal } from "./Dialog";
+import { Hint } from "../widgets/Tooltip.tsx";
 import {
   ACTION_LABEL,
   hcDialogView,
@@ -84,6 +85,8 @@ export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogPr
       title={t(view.title.msg, view.title.params)}
       // 安装中 Esc 不关：脚本跑到一半关掉，用户就不知道装没装好。
       onClose={view.closable ? onDismiss : () => {}}
+      // 初始焦点给主操作：第一个可聚焦元素是带提示的「复制命令」，聚焦就冒提示、还要按两次 Esc。
+      initialFocus=".dlg-actions .btn.primary"
       actions={
         <>
           {view.copyAction ? (
@@ -137,17 +140,19 @@ export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogPr
               <code className="mono" id="hc-command">
                 {command}
               </code>
+              {/* 提示固定写「复制命令」：Radix 点击即关提示、指针不离开不会再开，成功的「已复制」放在下面的状态行里说。 */}
               {view.command === "copyable" ? (
-                <button
-                  type="button"
-                  className="icon-btn hc-copy"
-                  id="hc-copy"
-                  onClick={copy}
-                  aria-label={t("Copy command")}
-                  title={copied === "ok" ? t("Copied") : t("Copy command")}
-                >
-                  {copied === "ok" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                </button>
+                <Hint label={t("Copy command")}>
+                  <button
+                    type="button"
+                    className="icon-btn hc-copy"
+                    id="hc-copy"
+                    onClick={copy}
+                    aria-label={t("Copy command")}
+                  >
+                    {copied === "ok" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                  </button>
+                </Hint>
               ) : null}
             </div>
             {view.command === "copyable" ? (
@@ -155,6 +160,11 @@ export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogPr
             ) : null}
           </div>
         )}
+        {copied === "ok" ? (
+          <p className="faint hc-copied" role="status">
+            {t("Copied")}
+          </p>
+        ) : null}
         {copied === "failed" ? (
           <p className="hc-copy-failed" role="status">
             {t("Could not reach the clipboard; select the command and copy it yourself.")}

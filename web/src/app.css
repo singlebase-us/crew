@@ -428,6 +428,7 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 .hc-cmd-block { margin-bottom: 10px; }
 .dlg p.hc-manual { margin: 6px 0 0; font-size: 12px; }
 .dlg p.hc-copy-failed { color: var(--b); font-size: 12px; }
+.dlg p.hc-copied { font-size: 12px; }
 .hc-spin { flex: none; color: var(--accent); animation: hc-spin 1s linear infinite; }
 @keyframes hc-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .hc-spin { animation: none; } }
@@ -521,12 +522,7 @@ aside .note { padding-left: calc(2px + var(--tree-indent)); }
 /* doing 那一行比名字小一号、和名字左边对齐（渐变 / 溢出由 `.fade` 管）。 */
 .inst-doing { margin-top: 1px; font-size: 12.5px; line-height: 1.45; text-align: left; }
 /* 行尾的状态图标（用户 2026-11-30）：定宽一列，实例行和组头上下对齐，没状态的行也占位。 */
-.inst-st { flex: none; width: 12px; justify-content: center; position: relative; }
-/* 悬停时的状态气泡：原生 title 提示由浏览器画、不在这张页面里（暗色和截图都拿不到），
-   所以再用 CSS 说一遍；文字同时留在 aria-label 里给读屏软件。文字只在悬停时生成，
-   平时不放内容，免得读屏软件把它当正文再读一遍。 */
-.inst-st::after { content: ""; position: absolute; right: 0; top: calc(100% + 6px); z-index: 4; padding: 2px 7px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; white-space: nowrap; opacity: 0; pointer-events: none; }
-.inst-st:hover::after { content: attr(data-status); opacity: 1; }
+.inst-st { flex: none; width: 12px; justify-content: center; }
 .twisty { flex: 0 0 14px; width: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); font-size: 11px; }
 button.twisty:hover { color: var(--fg); }
 /* coding agent 图标（用户 2026-12-08）：品牌形状不是 lucide 字形，见 web/src/widgets/agentIcon.tsx。
@@ -541,11 +537,18 @@ button.twisty:hover { color: var(--fg); }
 .row.grp.gone .name { text-decoration: line-through; text-decoration-color: var(--faint); }
 
 
-/* 悬停提示（Radix Tooltip，`widgets/Tooltip.tsx`）：替代原生 `title` 的那些图标按钮。位置由 Radix
-   的 Popper 算（写 CSSOM，不受 CSP 拦），这里只管样子；淡入淡出靠 `data-state`。 */
-.tooltip { z-index: 30; max-width: 320px; padding: 4px 8px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; line-height: 1.4; user-select: none; }
+/* 悬停提示：全界面唯一的提示组件（`widgets/Tooltip.tsx` 的 `Hint`，Radix Tooltip；PLAN §4.14「悬停提示」）。
+   位置由 Radix 的 Popper 算（写 CSSOM，不受 CSP 拦），这里只管样子：颜色全取主题变量，深浅色跟着走。
+   出现 120ms 淡入；关闭不做动画、立刻卸载（评审 P2-5：淡出时 Radix 的 Presence 要等 animationend 才
+   卸载，期间 DismissableLayer 还挂着、照样吞 Esc；不出帧的环境里会一直挂着）。减少动态时也不淡入。 */
+.tooltip { z-index: 30; display: flex; align-items: center; gap: 8px; max-width: 320px; padding: 4px 8px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-family: var(--ui); font-size: 12px; line-height: 1.4; user-select: none; pointer-events: none; }
 .tooltip[data-state="delayed-open"], .tooltip[data-state="instant-open"] { animation: tooltip-in .12s ease-out; }
+.tooltip-keys { flex: none; display: inline-flex; gap: 3px; }
+.tooltip-keys kbd { color: var(--muted); }
+/* 不在 React 树里的提示（xterm 链接、`data-hint`）的定位点：不占位、不接收指针，位置由 `HintHost` 写。 */
+.hint-anchor { position: fixed; pointer-events: none; visibility: hidden; }
 @keyframes tooltip-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tooltip[data-state] { animation: none; } }
 
 /* == flow == 协作图（PLAN §4.16）：token 在 :root 的 --flow-*；画布是 React Flow（FL3），style 只传 CSS 变量。 */
 /* 画布铺到面板底边：四边留同样的间距，底边与左右一致（用户 2026-12-08：协作图与底部要有 margin，
@@ -603,11 +606,14 @@ button.twisty:hover { color: var(--fg); }
 }
 .flow-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .flow-rf .react-flow__attribution a { color: var(--faint); }
-.flow-rf .react-flow__controls { margin: 8px; border: 1px solid var(--line2); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
-.flow-rf .react-flow__controls-button { border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
-.flow-rf .react-flow__controls-button + .react-flow__controls-button { border-top: 1px solid var(--line2); }
-.flow-rf .react-flow__controls-button:hover { background: var(--panel2); color: var(--fg); }
-.flow-rf .react-flow__controls-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 右下角缩放按钮（`FlowCanvas.tsx` 的 `ZoomButtons`，自绘以便走统一提示）：一格 26px，与原来的
+   React Flow Controls 同尺寸，`CONTROLS_W` / `CONTROLS_H` 的留位照旧。 */
+.flow-rf .flow-zoom { margin: 8px; display: flex; flex-direction: column; border: 1px solid var(--line2); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+.flow-rf .flow-zoom button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
+.flow-rf .flow-zoom button + button { border-top: 1px solid var(--line2); }
+.flow-rf .flow-zoom button:hover:not(:disabled) { background: var(--panel2); color: var(--fg); }
+.flow-rf .flow-zoom button:disabled { color: var(--faint); cursor: default; }
+.flow-rf .flow-zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* 变淡：焦点和一跳邻居以外的节点、边、胶囊。 */
 .flow-rf .react-flow__node, .flow-rf .react-flow__edge { transition: opacity var(--flow-motion); }
 .flow-rf .is-dim { opacity: .18; }

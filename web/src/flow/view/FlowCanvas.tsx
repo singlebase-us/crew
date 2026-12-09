@@ -10,19 +10,20 @@
 import "@xyflow/react/dist/base.css";
 import {
   BaseEdge,
-  Controls,
   Handle,
+  Panel,
   Position,
   ReactFlow,
   getSmoothStepPath,
   useReactFlow,
-  type AriaLabelConfig,
+  useViewport,
   type Edge,
   type EdgeProps,
   type Node,
   type NodeHandle,
   type NodeProps,
 } from "@xyflow/react";
+import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -47,6 +48,7 @@ import { doingLine } from "../../doing.ts";
 import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
+import { Hint } from "../../widgets/Tooltip.tsx";
 
 /** 节点尺寸：布局按它摆位置。 */
 export const NODE_W = 216;
@@ -72,20 +74,42 @@ export interface FlowCanvasProps {
 const PAD = 16;
 const CONTROLS_W = 44;
 
-function controlsAria(t: TFn): Partial<AriaLabelConfig> {
-  return {
-    "controls.ariaLabel": t("Canvas zoom"),
-    "controls.zoomIn.ariaLabel": t("Zoom in"),
-    "controls.zoomOut.ariaLabel": t("Zoom out"),
-    "controls.fitView.ariaLabel": t("Fit view"),
-  };
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2;
+
+/**
+ * 右下角的缩放按钮。不用 `@xyflow/react` 的 `Controls`：它把同一句同时写进 `aria-label` 和原生
+ * `title`，绕过统一的提示组件（用户 2026-12-09，`widgets/Tooltip.tsx`）。行为照搬它：到上 / 下限时
+ * 对应按钮变灰，「适合视图」用同一组 fitView 参数。尺寸与它一致（26px 一格），`CONTROLS_W` /
+ * `CONTROLS_H` 照旧。
+ */
+function ZoomButtons() {
+  const t = useT();
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoom } = useViewport();
+  const buttons = [
+    { key: "in", label: t("Zoom in"), icon: <ZoomIn size={13} aria-hidden="true" />, disabled: zoom >= MAX_ZOOM, run: () => void zoomIn() },
+    { key: "out", label: t("Zoom out"), icon: <ZoomOut size={13} aria-hidden="true" />, disabled: zoom <= MIN_ZOOM, run: () => void zoomOut() },
+    { key: "fit", label: t("Fit view"), icon: <Maximize size={13} aria-hidden="true" />, disabled: false, run: () => void fitView({ padding: 0.05, maxZoom: 1 }) },
+  ];
+  return (
+    <Panel position="bottom-right" className="flow-zoom" role="group" aria-label={t("Canvas zoom")}>
+      {buttons.map((b) => (
+        <Hint key={b.key} label={b.label} side="left">
+          <button type="button" data-zoom={b.key} aria-label={b.label} disabled={b.disabled} onClick={b.run}>
+            {b.icon}
+          </button>
+        </Hint>
+      ))}
+    </Panel>
+  );
 }
 
 // ---- 节点内容 ----
 
 // 节点上的名字由 `../label.ts` 的纯函数决定（DESIGN 第 24 条）：正文不出现地址。
 
-/** 什么名字都没有的终端（例如已经不在的父终端）：正文写「未命名」，地址在悬浮提示里。 */
+/** 什么名字都没有的终端（例如已经不在的父终端）：正文写「未命名」（地址不显示，用户 2026-12-09：内部信息）。 */
 function nameOf(node: FlowNode, t: TFn): string {
   return spoken(node) ?? t("(unnamed)");
 }
@@ -94,33 +118,15 @@ interface Chip {
   key: string;
   text: string;
   tone: "warn" | "soft";
-  title: string;
+  /** 悬停提示：这个记号是什么意思。 */
+  hint: string;
 }
 
 /** 节点第二行右侧的小标记：`↺ 环`。 */
 function chips(node: FlowNode, t: TFn): Chip[] {
   const out: Chip[] = [];
-  if (node.cycle) out.push({ key: "cycle", text: t("↺ cycle"), tone: "warn", title: t("Parent-child cycle, link cut") });
+  if (node.cycle) out.push({ key: "cycle", text: t("↺ cycle"), tone: "warn", hint: t("Parent-child cycle, link cut") });
   return out;
-}
-
-function hover(node: FlowNode, t: TFn): string {
-  const lines = [nameOf(node, t)];
-  if (node.staff !== null && node.staff !== primary(node)) lines.push(t("staff: {staff}", { staff: node.staff }));
-  if (node.name !== null && node.name !== primary(node)) lines.push(t("instance: {name}", { name: node.name }));
-  if (node.model !== null) lines.push(t("model: {model}", { model: node.model }));
-  if (node.doing !== null) lines.push(t("doing: {doing}", { doing: node.doing }));
-  if (node.reportSource === "commander") lines.push(t("reports to the Commander: the labelled instance is gone"));
-  if (node.reportSource === "parent") lines.push(t("reports to its launcher: the labelled instance is gone"));
-  lines.push(
-    t("status: {text}", { text: t(STATUS_KEY[node.status]) }) +
-      (node.rawStatus !== null && node.rawStatus !== node.status ? t(" (hc: {raw})", { raw: node.rawStatus }) : ""),
-  );
-  lines.push([node.where, node.address].filter((p) => p !== null && p !== "").join(" · "));
-  if (node.present === false) lines.push(t("terminal is gone"));
-  for (const c of chips(node, t)) lines.push(t("{text}: {title}", { text: c.text, title: c.title }));
-  if (node.present !== false) lines.push(t("click to open its terminal"));
-  return lines.join("\n");
 }
 
 // ---- 交互：焦点（悬停 / 键盘）与打开终端 ----
@@ -217,7 +223,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const title = gone ? t("terminal is gone") : secondary(node);
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
   const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
-  // 第二行优先写「在干什么」（crew.doing，PLAN §4.33）；title、模型在悬浮提示里。
+  // 第二行优先写「在干什么」（crew.doing，PLAN §4.33）。
   const doing = gone ? null : doingLine(node.doing);
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
   const state = t(STATUS_KEY[node.status]);
@@ -231,7 +237,6 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       data-staff={node.staff ?? undefined}
       data-kind={node.kind}
       data-status={node.status}
-      title={hover(node, t)}
       tabIndex={0}
       role={clickable ? "link" : "group"}
       aria-label={label}
@@ -269,9 +274,11 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
           </span>
         )}
         {chips(node, t).map((c) => (
-          <span key={c.key} className={`chip ${c.tone}`} data-mark={c.key} title={c.title}>
-            {c.text}
-          </span>
+          <Hint key={c.key} label={c.hint}>
+            <span className={`chip ${c.tone}`} data-mark={c.key} role="img" aria-label={c.hint}>
+              {c.text}
+            </span>
+          </Hint>
         ))}
       </div>
     </div>
@@ -323,7 +330,7 @@ const nodeTypes = { staff: StaffNode, lane: LaneNode };
 const edgeTypes = { tree: TreeEdge };
 
 /** 视口的边距与缩放范围：不放大到超过 1 倍（字不会糊）。普通与全屏共用同一套。 */
-const VIEW_OPT = { margin: PAD, reserve: CONTROLS_W, minZoom: 0.2, maxZoom: 1 };
+const VIEW_OPT = { margin: PAD, reserve: CONTROLS_W, minZoom: MIN_ZOOM, maxZoom: 1 };
 /** 右下角缩放按钮占的高度（3 个按钮 + 边框 + 8px 外边距）：小图只碰到一侧时不必让位。 */
 const CONTROLS_H = 96;
 
@@ -521,8 +528,8 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           defaultViewport={view}
-          minZoom={0.2}
-          maxZoom={2}
+          minZoom={MIN_ZOOM}
+          maxZoom={MAX_ZOOM}
           nodesDraggable={false}
           nodesConnectable={false}
           nodesFocusable={false}
@@ -533,11 +540,10 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
           zoomOnDoubleClick={false}
           panOnScroll={false}
           preventScrolling
-          ariaLabelConfig={controlsAria(t)}
           proOptions={{ hideAttribution: true }}
         >
           <AutoView {...view} />
-          <Controls showInteractive={false} position="bottom-right" fitViewOptions={{ padding: 0.05, maxZoom: 1 }} />
+          <ZoomButtons />
         </ReactFlow>
       </div>
     </InteractContext.Provider>

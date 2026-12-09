@@ -22,10 +22,8 @@ export type PaneCommand =
  * `shell/`（状态图标）也不认识 shell，所以这里放的是画出来的样子，不是原始数据。
  */
 export interface PaneTitle {
-  /** 主名（DESIGN 第 24 条：title 为主名、实例名区分）；地址只进 `hint`。 */
+  /** 主名（DESIGN 第 24 条：title 为主名、实例名区分）；地址不显示（用户 2026-12-09：内部信息不做悬停提示）。 */
   name: string;
-  /** 悬浮提示（地址等）。 */
-  hint: string | null;
   cwd: string | null;
   /** 状态图标（同左栏 `statusIconOf`）：图标名、`.st.<cls>` 颜色类、已翻译的文字；没有状态时为 `null`。 */
   status: { name: PaneStatus; cls: "w" | "i" | "b" | "d"; label: string } | null;

@@ -31,6 +31,7 @@ import { Boot } from "./shell/Boot";
 import { HcInstallHost } from "./shell/HcInstallDialog";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { ToastProvider } from "./shell/ToastProvider";
+import { TooltipProvider } from "./widgets/Tooltip";
 import "./app.css";
 
 /** 第一屏提交之后告诉外壳可以显示窗口了；放在错误边界外，`App` 抛错时错误页同样算第一屏。 */
@@ -142,18 +143,22 @@ async function start(): Promise<void> {
   createRoot(root).render(
     <StrictMode>
       <I18nProvider source={langs} write={chooseLang} onChange={setUiLang}>
-        {/* toast 的持有者在 `App` 外面：`App` 自己也要弹「结束失败」（WK4 评审 I1），组件读不到自己
-            返回值里才提供的 context。 */}
-        <ToastProvider>
-          <ErrorBoundary>
-            <Boot initial={backend} onRecovered={recovered}>
-              <App />
-            </Boot>
-            {/* 在 Boot 外面：没装 hc 时 serve 可能还没连上，页面停在骨架屏上也要能问。 */}
-            <HcInstallHost />
-          </ErrorBoundary>
-          <Ready />
-        </ToastProvider>
+        {/* 悬停提示的共用延迟（`widgets/Tooltip.tsx`）放在最外层：骨架屏的窗口按钮、安装 hc 对话框、
+            提示条的关闭按钮都在 `App` 外面，也要用同一个提示组件。 */}
+        <TooltipProvider>
+          {/* toast 的持有者在 `App` 外面：`App` 自己也要弹「结束失败」（WK4 评审 I1），组件读不到自己
+              返回值里才提供的 context。 */}
+          <ToastProvider>
+            <ErrorBoundary>
+              <Boot initial={backend} onRecovered={recovered}>
+                <App />
+              </Boot>
+              {/* 在 Boot 外面：没装 hc 时 serve 可能还没连上，页面停在骨架屏上也要能问。 */}
+              <HcInstallHost />
+            </ErrorBoundary>
+            <Ready />
+          </ToastProvider>
+        </TooltipProvider>
       </I18nProvider>
     </StrictMode>,
   );

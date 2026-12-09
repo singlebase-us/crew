@@ -11,6 +11,7 @@
 
 import { useId } from "react";
 import { AGENT_ICON_LABELS, agentIconName, type AgentIconKey } from "./agentIcon.ts";
+import { Hint } from "./Tooltip.tsx";
 
 function PiMark({ size }: { size: number }) {
   return (
@@ -76,8 +77,10 @@ export function AgentIcon({ agent, size = 14 }: { agent: string | null | undefin
   if (key === null) return null;
   const Mark = MARKS[key];
   return (
-    <span className={`agent-icon ${key}`} role="img" title={AGENT_ICON_LABELS[key]} aria-label={AGENT_ICON_LABELS[key]}>
-      <Mark size={size} />
-    </span>
+    <Hint label={AGENT_ICON_LABELS[key]}>
+      <span className={`agent-icon ${key}`} role="img" aria-label={AGENT_ICON_LABELS[key]}>
+        <Mark size={size} />
+      </span>
+    </Hint>
   );
 }

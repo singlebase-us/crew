@@ -328,20 +328,22 @@ export function SheetBar({
                   onFocus={(event) => event.currentTarget.select()}
                 />
               ) : (
-                <button
-                  className="sheet-tab-name"
-                  type="button"
-                  title={name}
-                  aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
-                  aria-current={active ? "page" : undefined}
-                  // 单击激活由外层标签的 onClick 统一处理（键盘回车 / 空格也会冒泡到那里）。
-                  // 双击：预览标签先转常驻（VS Code 双击标签 = pin；用户 2026-12-02 的规则里双击也算编辑），
-                  // 已经是常驻的才进重命名。
-                  onDoubleClick={() => (sheet.preview ? onCommit(sheet.id) : startRename(sheet.id))}
-                  onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}
-                >
-                  {name}
-                </button>
+                // 名字被省略号截断时才提示全名（看得见的人分辨同名前缀的标签用；读屏本来就念全名）。
+                <Hint label={name} whenClipped>
+                  <button
+                    className="sheet-tab-name"
+                    type="button"
+                    aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+                    aria-current={active ? "page" : undefined}
+                    // 单击激活由外层标签的 onClick 统一处理（键盘回车 / 空格也会冒泡到那里）。
+                    // 双击：预览标签先转常驻（VS Code 双击标签 = pin；用户 2026-12-02 的规则里双击也算编辑），
+                    // 已经是常驻的才进重命名。
+                    onDoubleClick={() => (sheet.preview ? onCommit(sheet.id) : startRename(sheet.id))}
+                    onKeyDown={(event) => onTabKeyDown(event, sheet.id, index)}
+                  >
+                    {name}
+                  </button>
+                </Hint>
               )}
               {pinned ? (
                 // 固定页的右端槽位是图钉（用户 2026-12-02，同 VS Code）：点它就是取消固定，不出现 ×。
@@ -377,7 +379,7 @@ export function SheetBar({
         })}
       </div>
       {menu === null ? null : <ContextMenu menu={menu} onClose={closeMenu} />}
-      <Hint label={t("New tab with a shell")}>
+      <Hint label={t("New tab with a shell")} keys="Ctrl+Shift+T">
         <button id="new-tab" className="icon-btn" type="button" aria-label={t("New tab with a shell")} onClick={onNew}>
           <Plus size={14} aria-hidden="true" />
         </button>

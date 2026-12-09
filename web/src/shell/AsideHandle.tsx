@@ -8,6 +8,7 @@ import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, 
 import { readPref, writePref } from "../i18n/prefs";
 import { useT } from "../i18n/I18nProvider";
 import { focusForDrag, showKeyboardFocus } from "../widgets/sashFocus";
+import { Hint } from "../widgets/Tooltip.tsx";
 import {
   ASIDE_COOKIE,
   ASIDE_DEFAULT,
@@ -94,26 +95,27 @@ export function AsideHandle({ width, onWidth }: AsideHandleProps) {
   };
 
   return (
-    <div
-      className={dragging ? "aside-handle sash dragging" : "aside-handle sash"}
-      data-dir="r"
-      role="separator"
-      tabIndex={0}
-      aria-orientation="vertical"
-      aria-controls="aside"
-      aria-label={t("Sidebar width")}
-      aria-valuenow={width}
-      aria-valuemin={ASIDE_MIN}
-      aria-valuemax={maxWidth(window.innerWidth)}
-      title={t("Drag to resize the sidebar; double-click restores {width} px", { width: ASIDE_DEFAULT })}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      // 指针捕获被别处摘掉时不会再有 pointerup，这里同样收尾，别让 `.dragging` 与 `aside-dragging` 留着。
-      onLostPointerCapture={(event) => finish(event)}
-      onDoubleClick={() => onWidth(ASIDE_DEFAULT, true)}
-      onKeyDown={onKeyDown}
-    />
+    <Hint label={t("Drag to resize the sidebar; double-click restores {width} px", { width: ASIDE_DEFAULT })} side="right">
+      <div
+        className={dragging ? "aside-handle sash dragging" : "aside-handle sash"}
+        data-dir="r"
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-controls="aside"
+        aria-label={t("Sidebar width")}
+        aria-valuenow={width}
+        aria-valuemin={ASIDE_MIN}
+        aria-valuemax={maxWidth(window.innerWidth)}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+        // 指针捕获被别处摘掉时不会再有 pointerup，这里同样收尾，别让 `.dragging` 与 `aside-dragging` 留着。
+        onLostPointerCapture={(event) => finish(event)}
+        onDoubleClick={() => onWidth(ASIDE_DEFAULT, true)}
+        onKeyDown={onKeyDown}
+      />
+    </Hint>
   );
 }

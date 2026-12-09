@@ -15,7 +15,7 @@ function FlowContent({ env }: { env: PaneEnv }) {
   const name = t("Team flow");
   const { setTitle } = env;
   useEffect(() => {
-    setTitle({ name, hint: null, cwd: null, status: null, shell: false, closes: "detach" });
+    setTitle({ name, cwd: null, status: null, shell: false, closes: "detach" });
   }, [name]);
   return <FlowPage {...flow} />;
 }

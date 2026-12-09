@@ -54,7 +54,6 @@ import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
-import { TooltipProvider } from "./widgets/Tooltip";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
 import { helpKeys, platformOf } from "./term/clipboardKeys";
 import { useTheme, useThemeChoice } from "./shell/theme";
@@ -710,7 +709,6 @@ export function App() {
     const icon = terminal === undefined && parent === null ? null : statusIconOf(raw);
     return {
       name: terminalLabel(address) ?? address,
-      hint: address,
       // 目录用终端此刻的目录（看板 #275）：读到了显示读到的，没读到（还没读 / 读失败）退回启动目录。
       cwd: cwdFor(
         liveCwd.dirs,
@@ -1002,7 +1000,7 @@ export function App() {
   const help = helpKeys(platformOf(navigator.platform));
 
   return (
-    <TooltipProvider>
+    <>
       <div
         className={asideOpen ? "app" : "app aside-hidden"}
         style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
@@ -1202,6 +1200,6 @@ export function App() {
       ) : null}
       {/* 放在最后：从删除弹层里再问「放弃修改吗」时，确认框叠在删除弹层上面。 */}
       <DiscardConfirmHost />
-    </TooltipProvider>
+    </>
   );
 }

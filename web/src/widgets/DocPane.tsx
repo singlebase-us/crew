@@ -20,6 +20,7 @@ import { driftLines } from "./driftNotice";
 import { useDirty } from "./useDirty";
 import { FailureText } from "./Failure";
 import { registerDocSaver } from "./docSave";
+import { Hint } from "./Tooltip.tsx";
 
 export interface DocPaneProps {
   kind: "profile";
@@ -294,9 +295,11 @@ export function DocPane({ kind, staff, limit, active, onChanged, onReady }: DocP
     <div className="doc-pane">
       <div className="doc-bar">
         <h2>{title}</h2>
-        <span className="dot" data-dirty={kind} hidden={!dirty} title={t("Unsaved")}>
-          {" ●"}
-        </span>
+        <Hint label={t("Unsaved")}>
+          <span className="dot" data-dirty={kind} hidden={!dirty} role="img" aria-label={t("Unsaved")}>
+            {" ●"}
+          </span>
+        </Hint>
         <span id={active ? "doc-count" : undefined} className={over ? "count faint over" : "count faint"}>
           {limit === null
             ? t(["{n} character", "{n} characters"], { n: count })

@@ -11,6 +11,7 @@ import type { LintFinding, StaffSummary } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
+import { Hint } from "../widgets/Tooltip.tsx";
 import { arrange } from "./rowOrder";
 import { useToast } from "./Toast";
 import { useRowDrag } from "./useRowDrag";
@@ -141,9 +142,11 @@ export function StaffList({
         {entry.title ? <span className="name">{entry.title}</span> : <span className="mono name">{entry.name}</span>}
         <span className="r faint mono">{entry.title ? entry.name : ""}</span>
         {own.length > 0 ? (
-          <span className="st b" title={t(["{n} lint problem", "{n} lint problems"], { n: own.length })}>
-            <TriangleExclamationPoint size={11} aria-hidden="true" />
-          </span>
+          <Hint label={t(["{n} lint problem", "{n} lint problems"], { n: own.length })}>
+            <span className="st b" role="img" aria-label={t(["{n} lint problem", "{n} lint problems"], { n: own.length })}>
+              <TriangleExclamationPoint size={11} aria-hidden="true" />
+            </span>
+          </Hint>
         ) : null}
       </div>,
     ];
@@ -152,15 +155,17 @@ export function StaffList({
   return (
     <>
       <div className="sec" id="staff-head">
-        <button
-          type="button"
-          className="twisty"
-          aria-expanded={open}
-          title={open ? t("Collapse list") : t("Expand list")}
-          onClick={() => toggle("sec")}
-        >
-          {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-        </button>
+        <Hint label={open ? t("Collapse list") : t("Expand list")}>
+          <button
+            type="button"
+            className="twisty"
+            aria-expanded={open}
+            aria-label={open ? t("Collapse list") : t("Expand list")}
+            onClick={() => toggle("sec")}
+          >
+            {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+          </button>
+        </Hint>
         {t("Staff profiles ({n})", { n: visible.length })}
       </div>
       <div id="staff" hidden={!open}>
