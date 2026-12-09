@@ -300,7 +300,7 @@ function staleRoleExceptions(sources: readonly Source[]): string[] {
 
 /**
  * 自己画 `<svg>` 的文件（PLAN §4.14 / AGENTS.md：图标一律用 `lucide-react`，以后不再手画字形）。窗口按钮、
- * `PinGlyph`、`FullscreenGlyph` 是用户批准保留的手画项；`FlowCanvas` 里的两个 swatch 是图例的连线样式
+ * `PinGlyph`、`FullscreenGlyph` 是用户批准保留的手画项，`CrewLogo` 是项目自己的 logo（用户 2026-12-09）；`FlowCanvas` 里的两个 swatch 是图例的连线样式
  * 示意，不是图标，也一并登记。名单只许删不许加：加一条要先改 PLAN §4.14 与 AGENTS.md 并取得 Commander
  * 同意。文件里已经不再出现 `<svg>` 时测试会报，提醒两边一起删（与 `staleRoleExceptions` 同理）。
  */
@@ -310,6 +310,7 @@ const HAND_SVG_EXCEPTIONS: readonly string[] = [
   "flow/view/FullscreenGlyph.tsx", // 全屏 / 退出全屏
   "flow/view/FlowCanvas.tsx", // 图例的连线样式 swatch，不是字形
   "widgets/agentIcon.tsx", // pi / claude / codex 的品牌图标（用户 2026-12-08），lucide 没有品牌标志
+  "widgets/CrewLogo.tsx", // crew 自己的 logo（用户 2026-12-09 定为项目 logo），源文件 desktop/icons/crew-logo.svg
 ];
 
 /** 不带 `g`：`test()` 才不会留下 `lastIndex`（同 `HAND_ROLES` 的复核 N1）。 */

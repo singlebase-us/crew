@@ -2,7 +2,7 @@
    faint 与亮色的状态色略作调整，保证在 panel / panel2 上对比度 ≥ 4.5:1。 */
 :root {
   --bg: #0B0C0E; --panel: #111316; --panel2: #171A1E; --line: #23262B; --line2: #2E3238;
-  --fg: #E7E9EC; --muted: #9BA1A9; --faint: #80868F; --accent: #E5A44C;
+  --fg: #E7E9EC; --muted: #9BA1A9; --faint: #80868F; --accent: #E5A44C; --logo-lead: #6AA3FF;
   --w: #58A6FF; --i: #8B949E; --b: #F0883E; --d: #3FB950;
   --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
   /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸，颜色全部沿用上面的变量，不新增颜色。 */
@@ -24,7 +24,7 @@
 }
 :root[data-theme="light"] {
   --bg: #F6F7F9; --panel: #FFFFFF; --panel2: #EEF1F4; --line: #E1E4E8; --line2: #CDD3DA;
-  --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00;
+  --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00; --logo-lead: #2F6FD6;
   --w: #0969DA; --i: #636C76; --b: #B04600; --d: #17733A;
   --chrome: color-mix(in srgb, var(--panel2) 55%, var(--line2)); --chrome-line: var(--line2); --tab-edge: var(--line2);
   color-scheme: light;
@@ -32,7 +32,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     --bg: #F6F7F9; --panel: #FFFFFF; --panel2: #EEF1F4; --line: #E1E4E8; --line2: #CDD3DA;
-    --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00;
+    --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00; --logo-lead: #2F6FD6;
     --w: #0969DA; --i: #636C76; --b: #B04600; --d: #17733A;
     --chrome: color-mix(in srgb, var(--panel2) 55%, var(--line2)); --chrome-line: var(--line2); --tab-edge: var(--line2);
     color-scheme: light;
@@ -79,7 +79,11 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .win-button svg { fill: none; stroke: currentColor; stroke-width: 1; }
 .win-button[data-command="close"]:hover { background: #c42b1c; color: #fff; }
 .win-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.brand { font-family: var(--mono); letter-spacing: .02em; }
+.brand { font-family: var(--mono); letter-spacing: .02em; display: inline-flex; align-items: center; gap: 6px; }
+/* 左栏顶部的 crew logo（`widgets/CrewLogo.tsx`）：雁身跟文字色，头雁是 logo 自己的蓝（与应用图标同色，
+   不用 `--accent`：那是界面的强调色，会随主题稿变）；浅色主题换深一档的蓝，在浅底上仍 ≥ 3:1。 */
+.crew-logo { flex: none; display: block; color: var(--fg); }
+.crew-logo .lead { fill: var(--logo-lead); }
 /* 标签栏并进顶栏（PLAN §4.26，WK3）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
    （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。
    「内嵌」样式（用户 2026-12-09「像 obsidian 那样内嵌进去的，且 smooth」，照 Obsidian 的 `.workspace-tab-header`）：

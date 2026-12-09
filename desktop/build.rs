@@ -2,6 +2,11 @@ fn main() {
     // Shared CARGO_TARGET_DIR across worktrees: rebuild when the worktree changes
     // (see .cargo/config.toml at the repository root).
     println!("cargo:rerun-if-env-changed=BUILD_WORKTREE_ROOT");
+    // tauri-build embeds icons/icon.ico in the Windows exe, and generate_context! embeds the
+    // bundle icons as the window / tray icon, but tauri-build only watches the config files: after
+    // an icon-only change the exe kept the old icons (2026-12-09). Watching the folder reruns this
+    // script, which also recompiles the crate and so refreshes the embedded window / tray icon.
+    println!("cargo:rerun-if-changed=icons");
     // Declaring the app commands makes Tauri check them against
     // capabilities/: the chooser (`main`) gets its three, the crew page
     // (`crew`) the ones that carry its requests and streams (PLAN §4.31.1).
