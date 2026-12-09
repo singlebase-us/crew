@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.14.0
+version: 3.14.1
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -112,7 +112,7 @@ crew alias <address> <name>   # 给实例起显示名（不是 crew rename）
    crew dispatch <staff> --cwd <worktree 绝对路径> --task <task.md> --name <staff>-<slug> --json
    #   --report-to <实例名>  汇报对象，默认是你；初级的活由高级评审时汇报给那个高级实例
    #   --liaison <实例名>    对接人（可重复，验收时摘掉）
-   #   --doing "<短语>"      在干什么，默认取任务标题
+   #   --doing "<短语>"      在干什么，默认取任务标题；短语用任务的语言写（中文任务写中文）
    hc label <address> crew.task=<task.md> crew.report=<report.md> crew.branch=<分支>
    ```
 

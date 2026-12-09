@@ -340,6 +340,13 @@ fn no_unrendered_placeholders() {
         ] {
             assert!(text.contains(&needle), "缺少 {needle}：\n{text}");
         }
+    // 员工倾向用英文写 doing（用户 2026-12-09）：规程要按任务的语言写。
+    assert!(
+        text.contains(
+            "set crew_doing to a short phrase (<= 32 columns) in the language of your task."
+        ),
+        "{text}"
+    );
     // 规程教的首部写法要能被验收门禁的解析函数读懂。
     use crate::report::{CONCLUSION_KEY as KC, NONE_VALUE as NONE, UNVERIFIED_KEY as KU};
     assert!(text.contains(&format!("`{KC}: PASS|ISSUES|BLOCKED`, `{KU}: {NONE}`")));

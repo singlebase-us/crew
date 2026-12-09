@@ -122,6 +122,11 @@ const AGENT_FACING: &[(&str, &str, &str)] = &[
         "Commander 系统提示里 teamup 铁律段的抬头（PLAN §4.20）",
     ),
     (
+        "src/mcp/tools.rs",
+        "Set what you are doing now on your own hc terminal *",
+        "MCP 工具 crew_doing 的说明：给员工看，示例里要有任务语言的中文 doing（PLAN §4.33）",
+    ),
+    (
         "src/launch/prompt.rs",
         "<交互会话，没有回报地址>",
         "交互会话渲染进规程 hc send 行的占位",

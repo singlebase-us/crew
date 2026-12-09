@@ -2481,7 +2481,7 @@ fn dispatch_refuses_a_doing_over_32_columns() {
         out.assert_code(1);
         assert!(
             out.stderr.contains(
-                "over the limit of 32 (a CJK character counts as 2)\nhint: Keep doing to a short phrase of at most 32 columns, e.g. \"fixing tab flash\"; details go in your report"
+                "over the limit of 32 (a CJK character counts as 2)\nhint: Keep doing to a short phrase in the language of the task, at most 32 columns; details go in your report"
             ),
             "{}",
             out.stderr

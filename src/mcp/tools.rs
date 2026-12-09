@@ -136,11 +136,11 @@ pub(crate) fn definitions() -> Value {
         ),
         tool(
             "crew_doing",
-            "Set what you are doing now on your own hc terminal (label crew.doing, shown in the crew app's sidebar and to the Commander): a short phrase (<= 32 columns, a CJK character counts as 2), not a sentence; no paths, no details, e.g. \"fixing tab flash\". Update it when your phase changes; empty text removes it.",
+            "Set what you are doing now on your own hc terminal (label crew.doing, shown in the crew app's sidebar and to the Commander): a short phrase (<= 32 columns, a CJK character counts as 2), not a sentence; no paths, no details. Write it in the language of your task: a Chinese task gets a Chinese doing, e.g. \"修标签页闪烁\"; an English task gets an English one, e.g. \"fixing tab flash\". Update it when your phase changes; empty text removes it.",
             json!({
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "maxLength": 32, "description": "A short phrase of at most 32 columns (a CJK character counts as 2); longer text is refused, not cut. Whitespace and newlines collapse to single spaces." }
+                    "text": { "type": "string", "maxLength": 32, "description": "A short phrase of at most 32 columns (a CJK character counts as 2), in the language of your task; longer text is refused, not cut. Whitespace and newlines collapse to single spaces." }
                 },
                 "required": ["text"],
                 "additionalProperties": false
