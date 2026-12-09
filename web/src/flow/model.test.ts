@@ -9,7 +9,19 @@ import {
   buildFlow,
   fillViewport,
   isStarting,
+  boundsWithPins,
+  boxExit,
+  fitBounds,
+  freeCurve,
+  glideShape,
+  holdLit,
+  layoutFlow,
   litPath,
+  parseLayout,
+  parsePins,
+  sCurve,
+  shapeMoved,
+  type Shape,
   normalizeStatus,
   sortByStatus,
   type Status,
@@ -256,4 +268,157 @@ test("an older serve without reports_to still links by the launcher", () => {
     ["r", "a"],
     ["a", "a1"],
   ]);
+});
+
+// ---- #296 改版：链路滞留与重排过渡 ----
+
+test("a node that just left working keeps its path lit for the hold, then lets it go", () => {
+  const t0 = 5_000_000;
+  const first = holdLit(buildFlow(graph({ a1: "working" })), new Map(), t0, 4000);
+  assert.deepEqual(first.flow.links.filter((l) => l.lit).map((l) => `${l.from}>${l.to}`).sort(), ["a>a1", "r>a"]);
+  // a1 做完：滞留期内它的链路照样亮，节点自己的状态照 hc 原样（时长、胶囊不受影响）。
+  const held = holdLit(buildFlow(graph({ a1: "done" })), first.seen, t0 + 3000, 4000);
+  const a1 = held.flow.nodes.find((n) => n.address === "a1");
+  assert.equal(a1?.status, "done");
+  assert.equal(a1?.lit, true);
+  assert.deepEqual(held.flow.links.filter((l) => l.lit).map((l) => `${l.from}>${l.to}`).sort(), ["a>a1", "r>a"]);
+  // 过了滞留期就灭；滞留的起点是最后一次看到 working 的时刻，不随轮询往后推。
+  const gone = holdLit(buildFlow(graph({ a1: "done" })), held.seen, t0 + 4000, 4000);
+  assert.deepEqual(gone.flow.links.filter((l) => l.lit), []);
+  assert.equal(gone.seen.size, 0);
+});
+
+test("the hold never lights a node whose terminal is gone", () => {
+  const t0 = 5_000_000;
+  const first = holdLit(buildFlow(graph({ b1: "working" })), new Map(), t0, 4000);
+  const reply = graph({ b1: "idle" });
+  const b1 = reply.nodes.find((n) => n.address === "b1");
+  if (b1 !== undefined) b1.present = false;
+  const next = holdLit(buildFlow(reply), first.seen, t0 + 1000, 4000);
+  assert.deepEqual(next.flow.links.filter((l) => l.lit), []);
+});
+
+function shape(pos: Record<string, [number, number]>): Shape {
+  return {
+    layout: "tree",
+    pos: new Map(Object.entries(pos).map(([k, [x, y]]) => [k, { x, y }])),
+    W: 10,
+    H: 10,
+    width: 100,
+    height: 100,
+  };
+}
+
+test("glideShape slides the nodes that stay and puts new ones straight in place", () => {
+  const from = shape({ r: [0, 0], a: [100, 0] });
+  const to = shape({ r: [0, 0], a: [100, 40], b: [100, 0] });
+  assert.equal(shapeMoved(from, to), true);
+  const mid = glideShape(from, to, 0.5);
+  assert.deepEqual(mid.pos.get("a"), { x: 100, y: 20 });
+  assert.deepEqual(mid.pos.get("b"), { x: 100, y: 0 });
+  assert.equal(glideShape(from, to, 1), to);
+});
+
+test("a layout where nothing moved, or a switch of layout, does not glide", () => {
+  const a = shape({ r: [0, 0], a: [100, 0] });
+  assert.equal(shapeMoved(a, shape({ r: [0, 0], a: [100, 0], b: [100, 30] })), false);
+  assert.equal(shapeMoved(a, { ...shape({ r: [0, 0], a: [100, 40] }), layout: "radial" }), false);
+});
+
+// ---- #296 demo 第二轮：等待中、环形 / 有机、曲线、拖动位置 ----
+
+test("a node that is idle or done while someone below it works is waiting, and the working one is not", () => {
+  const flow = buildFlow(graph({ r: "done", a: "idle", a1: "working", b: "blocked", b1: "working" }));
+  const by = (k: string) => flow.nodes.find((n) => n.address === k);
+  assert.equal(by("r")?.waiting, true);
+  assert.equal(by("a")?.waiting, true);
+  assert.equal(by("a1")?.waiting, false);
+  // 受阻的照旧显示受阻；旁支上没人干活的不等。
+  assert.equal(by("b")?.waiting, false);
+  assert.equal(by("a2")?.waiting, false);
+});
+
+test("during the hold the path stays lit but nobody waits on the one that finished", () => {
+  const t0 = 9_000_000;
+  const first = holdLit(buildFlow(graph({ a1: "working" })), new Map(), t0, 4000);
+  const next = holdLit(buildFlow(graph({ a1: "done" })), first.seen, t0 + 1000, 4000);
+  const by = (k: string) => next.flow.nodes.find((n) => n.address === k);
+  // 滞留只管边与描边：路径还亮着，但上级已经照自己的状态显示，不再「等待中」（同左栏）。
+  assert.equal(by("a")?.lit, true);
+  assert.equal(by("a1")?.waiting, false);
+  assert.equal(by("a")?.waiting, false);
+});
+
+test("the view covers nodes dragged outside the layout", () => {
+  const shape = { pos: new Map([["r", { x: 0, y: 0 }], ["a", { x: 400, y: 0 }]]), W: 100, H: 40, width: 500, height: 40 };
+  // 一个拖到上方很远处、一个拖到右下角以外；不在图上的地址不算。
+  const pins = new Map([["r", { x: 0, y: -1500 }], ["a", { x: 5000, y: 4000 }], ["gone", { x: -9000, y: -9000 }]]);
+  const bounds = boundsWithPins(shape, pins);
+  assert.deepEqual(bounds, { x: 0, y: -1500, w: 5100, h: 5540 });
+  const box = { w: 1200, h: 800 };
+  const view = fitBounds(box, bounds, { margin: 16, reserve: 0, minZoom: 0.05, maxZoom: 1 });
+  for (const p of pins.values()) {
+    if (p.x < 0) continue; // 不在图上的那个
+    const sx = view.x + p.x * view.zoom;
+    const sy = view.y + p.y * view.zoom;
+    assert.ok(sx >= 0 && sx + shape.W * view.zoom <= box.w, `x ${sx}`);
+    assert.ok(sy >= 0 && sy + shape.H * view.zoom <= box.h, `y ${sy}`);
+  }
+  // 没拖过时就是布局本身。
+  assert.deepEqual(boundsWithPins(shape, new Map()), { x: 0, y: 0, w: 500, h: 40 });
+});
+
+function overlaps(shape: Shape): string[] {
+  const out: string[] = [];
+  const list = [...shape.pos];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const [ka, a] = list[i] as [string, { x: number; y: number }];
+      const [kb, b] = list[j] as [string, { x: number; y: number }];
+      if (Math.abs(a.x - b.x) < shape.W && Math.abs(a.y - b.y) < shape.H) out.push(`${ka}/${kb}`);
+    }
+  }
+  return out;
+}
+
+test("the radial layout places every node, overlaps none, and repeats exactly", () => {
+  const nodes = buildFlow(graph()).nodes;
+  for (const layout of ["radial"] as const) {
+    const one = layoutFlow({ nodes }, layout, { W: 288, H: 58 });
+    const two = layoutFlow({ nodes }, layout, { W: 288, H: 58 });
+    assert.equal(one.pos.size, nodes.length, layout);
+    assert.deepEqual(overlaps(one), [], layout);
+    assert.deepEqual([...one.pos], [...two.pos], layout);
+    assert.equal(Math.min(...[...one.pos.values()].map((p) => p.x)), 0, layout);
+    assert.equal(Math.min(...[...one.pos.values()].map((p) => p.y)), 0, layout);
+  }
+});
+
+test("the radial layout puts the root in the middle of its ring", () => {
+  const nodes = buildFlow(graph()).nodes;
+  const shape = layoutFlow({ nodes }, "radial", { W: 288, H: 58 });
+  const r = shape.pos.get("r");
+  assert.ok(r !== undefined);
+  const xs = [...shape.pos.values()].map((p) => p.x);
+  assert.ok(r.x > Math.min(...xs) && r.x < Math.max(...xs), "root is not on the edge");
+});
+
+test("curves leave and enter the ports horizontally, free curves start on the box borders", () => {
+  assert.equal(sCurve({ x: 0, y: 0 }, { x: 200, y: 50 }), "M0,0 C100,0 100,50 200,50");
+  // 子节点在父节点左边：控制点仍往外伸。
+  assert.equal(sCurve({ x: 100, y: 0 }, { x: 40, y: 0 }), "M100,0 C148,0 -8,0 40,0");
+  assert.deepEqual(boxExit({ x: 0, y: 0, w: 100, h: 40 }, { x: 300, y: 20 }), { x: 100, y: 20 });
+  assert.deepEqual(boxExit({ x: 0, y: 0, w: 100, h: 40 }, { x: 50, y: -100 }), { x: 50, y: 0 });
+  assert.match(freeCurve({ x: 0, y: 0, w: 100, h: 40 }, { x: 300, y: 0, w: 100, h: 40 }), /^M100,20 C.* 300,20$/);
+});
+
+test("stored positions keep only finite numbers and survive bad data", () => {
+  assert.deepEqual([...parsePins('{"t1":{"x":10,"y":-4},"t2":{"x":"a","y":1},"t3":null}')], [["t1", { x: 10, y: -4 }]]);
+  assert.equal(parsePins("not json").size, 0);
+  assert.equal(parsePins("[1,2]").size, 0);
+  assert.equal(parsePins(null).size, 0);
+  assert.equal(parseLayout("organic"), "tree");
+  assert.equal(parseLayout("stages"), "tree");
+  assert.equal(parseLayout("radial"), "radial");
+  assert.equal(parseLayout("weird"), "tree");
 });

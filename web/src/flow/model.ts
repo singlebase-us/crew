@@ -11,6 +11,8 @@
 import dagre from "@dagrejs/dagre";
 import type { FlowGraphNode, FlowGraphReply, ReportSource } from "../api/types";
 import { seenTurnOf, shownStatus } from "../seen.ts";
+import { toLocalWork, type Work } from "./workTime.ts";
+import { radialLayout } from "./layouts.ts";
 
 /** 画出来的五种状态。hc 的其他取值和 `null` 都按 idle 画；`starting` 不是 hc 的词，是前端推出来的（见 `isStarting`）。 */
 export type Status = "blocked" | "working" | "done" | "starting" | "idle";
@@ -48,8 +50,20 @@ export interface FlowNode {
   title: string | null;
   /** profile 配置的模型；没写时为 `null`。 */
   model: string | null;
-  /** 在某个 working 节点到它的根的路径上。 */
+  /** 在某个 working 节点到它的根的路径上（含刚离开 working、还在 `holdLit` 滞留期里的）。 */
   lit: boolean;
+  /**
+   * hc 的状态词过了已读轮次之后的样子（`seen.ts::shownStatus`，左栏同一个）：未看的完成是 `done`、看过是 `idle`，
+   * `error` 原样保留（`status` 把它归成 blocked）。工作时长按它显示（PLAN §4.38.5）。
+   */
+  shown: string | null;
+  /** 这次工作的时长记录（PLAN §4.38），时间已换到本机的钟；没有时为 `null`（旧 serve 没有这个键也是）。 */
+  work: Work | null;
+  /**
+   * 自己不在工作（空闲 / 完成），但下面有人在工作（含滞留期里的）：节点显示「等待中」、不显示时长
+   * （用户 2026-12-09；等待不计时，时长只按自己的真实状态）。受阻、出错的照旧显示受阻。
+   */
+  waiting: boolean;
 }
 
 /** 汇报对象 → 汇报人的一条边。 */
@@ -134,9 +148,15 @@ export function reportParent(n: Pick<FlowGraphNode, "parent" | "reports_to">): s
 
 /**
  * 合成 `FlowGraph`。父链、状态归一、亮点都在这里算一次。完成 / 空闲按已读轮次算（PLAN §4.8，同左栏）：
- * `written` 是本页刚写出去、轮询还没带回来的已读轮次（`shell/useSeen.ts`）。
+ * `written` 是本页刚写出去、轮询还没带回来的已读轮次（`shell/useSeen.ts`）。`receivedMs` 是收到回复时本机的
+ * `Date.now()`，用来把 serve 的钟换到本机（`toLocalWork`，PLAN §4.38.5）；不给时当两边的钟一致。
  */
-export function buildFlow(graph: FlowGraphReply, written: ReadonlyMap<string, number> = new Map()): FlowGraph {
+export function buildFlow(
+  graph: FlowGraphReply,
+  written: ReadonlyMap<string, number> = new Map(),
+  receivedMs: number = graph.generated_ms,
+): FlowGraph {
+  const offset = graph.generated_ms - receivedMs;
   const nodes: FlowNode[] = graph.nodes.map((n) => ({
     address: n.address,
     kind: n.kind,
@@ -156,19 +176,41 @@ export function buildFlow(graph: FlowGraphReply, written: ReadonlyMap<string, nu
     title: n.title,
     model: n.model,
     lit: false,
+    shown: n.status,
+    work: toLocalWork(n.work, offset),
+    waiting: false,
   }));
   // 状态要等 `rawStatus` / `state` / `staff` 都落到节点上才能定：`starting` 是三者一起判的。
   // 完成 / 空闲按已读轮次算（PLAN §4.8，同左栏）；「启动中」先判，优先于它。
   nodes.forEach((n, i) => {
     const g = graph.nodes[i];
     const seen = g === undefined ? n.rawStatus : shownStatus(n.rawStatus, g.turn, seenTurnOf(g, written));
+    n.shown = seen ?? null;
     n.status = isStarting(n) ? "starting" : normalizeStatus(seen);
   });
-  const lit = litPath(nodes);
+  return { generatedMs: graph.generated_ms, nodes, links: lightUp(nodes, new Set()) };
+}
+
+/** 按「在工作」的节点集合点亮父链，并连出父子边。`held` 是滞留期里当作仍在工作的节点（`holdLit`）。 */
+function lightUp(nodes: FlowNode[], held: ReadonlySet<string>): FlowLink[] {
+  const lit = litPath(nodes.map((n) => ({ ...n, status: held.has(n.address) ? "working" : n.status })));
   for (const n of nodes) n.lit = lit.has(n.address);
+  // 等待：父链上真在干活（working）的人的祖先，自己是空闲 / 完成的。滞留只管边与描边（`lit`），不延长
+  // 等待（评审 P2-1）：下级一停，上级就照自己的状态显示，和左栏 `statusIconWithReports` 同一结论。
+  const byAddress = new Map(nodes.map((n) => [n.address, n]));
+  const above = new Set<string>();
+  for (const n of nodes) {
+    if (n.status !== "working") continue;
+    let up = n.parent === null ? undefined : byAddress.get(n.parent);
+    while (up !== undefined && !above.has(up.address) && up.address !== n.address) {
+      above.add(up.address);
+      up = up.parent === null ? undefined : byAddress.get(up.parent);
+    }
+  }
+  for (const n of nodes) n.waiting = above.has(n.address) && (n.status === "idle" || n.status === "done");
 
   const known = new Set(nodes.map((n) => n.address));
-  const links: FlowLink[] = nodes
+  return nodes
     .filter((n) => n.parent !== null && known.has(n.parent))
     .map((n) => ({
       from: n.parent as string,
@@ -176,29 +218,87 @@ export function buildFlow(graph: FlowGraphReply, written: ReadonlyMap<string, nu
       // 回退来的汇报对象（标签指向的实例已不在）也是当前生效的汇报对象，照常画实线（用户 2026-12-03）。
       lit: n.lit && lit.has(n.parent as string),
     }));
+}
 
-  return { generatedMs: graph.generated_ms, nodes, links };
+/**
+ * 工作链路的滞留（借 magpie 路由页的 LINGER）：节点离开 working 后，它的链路再亮 `holdMs`，免得一轮刚结束、
+ * 下一轮马上开始时边一灭一亮。只影响 `lit`（边流动、节点描边），节点自己的状态、时长照 hc 原样。
+ *
+ * `seen` 是上一次调用返回的「地址 → 最后一次看到它 working 的时刻」；返回新的表（只留滞留期内的）。
+ * 时间由调用方给（收到回复时本机的钟），不读时钟；同样的输入同样的输出。
+ */
+export function holdLit(
+  flow: FlowGraph,
+  seen: ReadonlyMap<string, number>,
+  nowMs: number,
+  holdMs: number,
+): { flow: FlowGraph; seen: Map<string, number> } {
+  const next = new Map<string, number>();
+  const held = new Set<string>();
+  for (const n of flow.nodes) {
+    if (n.status === "working") {
+      next.set(n.address, nowMs);
+      continue;
+    }
+    const at = seen.get(n.address);
+    if (at !== undefined && nowMs - at < holdMs && n.present !== false) {
+      next.set(n.address, at);
+      held.add(n.address);
+    }
+  }
+  if (held.size === 0) return { flow, seen: next };
+  const nodes = flow.nodes.map((n) => ({ ...n }));
+  return { flow: { ...flow, nodes, links: lightUp(nodes, held) }, seen: next };
 }
 
 // ---- 布局（dagre）----
 
-export type LayoutName = "tree" | "stages";
+export type LayoutName = "tree" | "radial";
 
-/** 布局切换的选项（默认「树」），存在 localStorage 的这个键里。名字沿用 FL1，老用户的选择继续有效。 */
+/**
+ * 视图切换的选项（默认「树」），存在 localStorage 的这个键里。「阶段」「有机」已删（用户 2026-12-09），存着它们的
+ * 老选择读出来按树。
+ */
 export const LAYOUT_KEY = "crew.flow.layout";
-export const LAYOUTS: readonly LayoutName[] = ["tree", "stages"];
+export const LAYOUTS: readonly LayoutName[] = ["tree", "radial"];
 
 export function parseLayout(raw: string | null): LayoutName {
-  return raw === "stages" ? "stages" : "tree";
+  return raw === "radial" ? raw : "tree";
 }
 
-/** 阶段布局的泳道：一个团队（根下面的一棵子树）一条，`key` 是团队负责人的地址。 */
-export interface Lane {
-  key: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+/**
+ * 连线怎么画（用户 2026-12-09 只要曲线）：树是从父节点右侧水平出、进子节点左侧的 S 形（`sCurve`）；环形
+ * 没有「列」，按两个盒子的相对位置画（`freeCurve`）。
+ */
+export type EdgeStyle = "curve" | "free";
+
+export function edgeStyleOf(layout: LayoutName): EdgeStyle {
+  return layout === "tree" ? "curve" : "free";
+}
+
+/** 拖过的节点：地址 → 左上角（图坐标）。每种布局一份，键是 `pinsKey(layout)`。 */
+export type Pins = ReadonlyMap<string, { x: number; y: number }>;
+
+export function pinsKey(layout: LayoutName): string {
+  return `crew.flow.pins.${layout}`;
+}
+
+/** 读 localStorage 里的位置表；坏数据、不是有限数的项一律丢掉。 */
+export function parsePins(raw: string | null): Pins {
+  if (raw === null) return new Map();
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return new Map();
+    const out = new Map<string, { x: number; y: number }>();
+    for (const [address, p] of Object.entries(value)) {
+      if (typeof p !== "object" || p === null) continue;
+      const { x, y } = p as { x?: unknown; y?: unknown };
+      if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) out.set(address, { x, y });
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
 }
 
 export interface Shape {
@@ -209,14 +309,6 @@ export interface Shape {
   H: number;
   width: number;
   height: number;
-  /** 只有阶段布局有。 */
-  lanes: Lane[];
-  /**
-   * 父子线的拐点，键是 `父>子`：从父节点右侧出发，对每个拐点先水平走到它的 `x`、再竖直走到它的 `y`，
-   * 最后水平进子节点左侧。拐点只落在列间空隙里；跨多列的边沿 dagre 插的占位点走，占位点不压节点，
-   * 所以线不会穿过中间列的节点。
-   */
-  bends: Map<string, Point[]>;
 }
 
 export interface Point {
@@ -224,59 +316,29 @@ export interface Point {
   y: number;
 }
 
-/** 列（层）之间的横向空隙：父子线在这里拐弯。 */
+/** 列（层）之间的横向空隙：父子曲线在这里弯过去。 */
 export const RANK_GAP = 80;
-/** 同一列上下两个节点的空隙。阶段布局要给泳道的内边距留地方，所以大一些。 */
+/** 同一列上下两个节点的空隙。 */
 export const NODE_GAP = 14;
-export const STAGE_NODE_GAP = 26;
-/** 泳道比它包住的节点向外多出的距离；小于 `STAGE_NODE_GAP / 2`，相邻泳道不会重叠。 */
-export const LANE_PAD = 8;
-
-/** 节点所属的团队：沿父链往上，停在「父是根」的那个节点。根自己不属于任何团队。 */
-function teams(nodes: readonly Pick<FlowNode, "address" | "parent">[]): Map<string, string> {
-  const byAddress = new Map(nodes.map((n) => [n.address, n]));
-  const isRoot = (n: Pick<FlowNode, "parent">) => n.parent === null || !byAddress.has(n.parent);
-  const out = new Map<string, string>();
-  for (const n of nodes) {
-    if (isRoot(n)) continue;
-    let at = n;
-    const seen = new Set<string>();
-    while (!seen.has(at.address)) {
-      seen.add(at.address);
-      const up = byAddress.get(at.parent as string);
-      if (up === undefined || isRoot(up)) break;
-      at = up;
-    }
-    out.set(n.address, at.address);
-  }
-  return out;
-}
 
 /**
- * 摆节点：从左到右分层（dagre `rankdir: LR`），`W`、`H` 是视觉层定的节点尺寸。
- * - 树：只按父子边排层。
- * - 阶段：每个团队是一个子图（画成泳道）。
- * 同样的输入得到同样的输出（dagre 不用随机数，节点和约束按固定顺序加入）。
+ * 摆节点，`W`、`H` 是视觉层定的节点尺寸。树：从左到右分层（dagre `rankdir: LR`），只按父子边排层；环形见
+ * `layouts.ts`。同样的输入得到同样的输出（dagre 不用随机数，节点和约束按固定顺序加入）。
  */
 export function layoutFlow(graph: Pick<FlowGraph, "nodes">, layout: LayoutName, size: { W: number; H: number }): Shape {
   const { W, H } = size;
-  const staged = layout === "stages";
-  const g = new dagre.graphlib.Graph({ compound: staged });
-  g.setGraph({ rankdir: "LR", ranksep: RANK_GAP, nodesep: staged ? STAGE_NODE_GAP : NODE_GAP, marginx: 0, marginy: 0 });
+  if (layout !== "tree") {
+    const free = radialLayout(graph.nodes, size);
+    return { layout, pos: free.pos, W, H, width: free.width, height: free.height };
+  }
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: "LR", ranksep: RANK_GAP, nodesep: NODE_GAP, marginx: 0, marginy: 0 });
   g.setDefaultEdgeLabel(() => ({}));
 
   const known = new Set(graph.nodes.map((n) => n.address));
   for (const n of graph.nodes) g.setNode(n.address, { width: W, height: H });
-
   for (const n of graph.nodes) {
     if (n.parent !== null && known.has(n.parent) && n.parent !== n.address) g.setEdge(n.parent, n.address);
-  }
-
-  const team = staged ? teams(graph.nodes) : new Map<string, string>();
-  const teamKeys = [...new Set(team.values())];
-  if (staged) {
-    for (const key of teamKeys) g.setNode(`lane:${key}`, { width: 0, height: 0 });
-    for (const [member, key] of team) g.setParent(member, `lane:${key}`);
   }
 
   dagre.layout(g);
@@ -286,97 +348,15 @@ export function layoutFlow(graph: Pick<FlowGraph, "nodes">, layout: LayoutName, 
     const p = g.node(n.address);
     raw.set(n.address, { x: Math.round((p.x ?? 0) - W / 2), y: Math.round((p.y ?? 0) - H / 2) });
   }
-  const lanesRaw: Lane[] = [];
-  for (const key of teamKeys) {
-    let left = Infinity;
-    let top = Infinity;
-    let right = -Infinity;
-    let bottom = -Infinity;
-    for (const [member, k] of team) {
-      if (k !== key) continue;
-      const p = raw.get(member);
-      if (p === undefined) continue;
-      left = Math.min(left, p.x);
-      top = Math.min(top, p.y);
-      right = Math.max(right, p.x + W);
-      bottom = Math.max(bottom, p.y + H);
-    }
-    if (left === Infinity) continue;
-    lanesRaw.push({ key, x: left - LANE_PAD, y: top - LANE_PAD, w: right - left + 2 * LANE_PAD, h: bottom - top + 2 * LANE_PAD });
-  }
-
-  // 平移到 (0, 0)：泳道比节点多出 LANE_PAD，也要算进去。
-  const xs = [...[...raw.values()].map((p) => p.x), ...lanesRaw.map((l) => l.x)];
-  const ys = [...[...raw.values()].map((p) => p.y), ...lanesRaw.map((l) => l.y)];
+  // 平移到 (0, 0)。
+  const xs = [...raw.values()].map((p) => p.x);
+  const ys = [...raw.values()].map((p) => p.y);
   const dx = xs.length > 0 ? -Math.min(...xs) : 0;
   const dy = ys.length > 0 ? -Math.min(...ys) : 0;
   const pos = new Map([...raw].map(([k, p]) => [k, { x: p.x + dx, y: p.y + dy }]));
-  const lanes = lanesRaw.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy }));
-
-  // 边内部的点有两种：落在某一列节点中心上的是 dagre 插的占位点（这一列里给线让出的位置），其余在列间空隙里
-  // （dagre 给边标签留的层、泳道边框）。竖直段放在每段连续空隙点的中间那一个，水平段的高度取后面的
-  // 占位点（最后一段取子节点中心）。形状不对（占位点前面没有空隙）就不给拐点，画布退回默认的折线。
-  const columns = new Set(graph.nodes.map((n) => Math.round(g.node(n.address).x ?? 0)));
-  const bends = new Map<string, Point[]>();
-  for (const n of graph.nodes) {
-    if (n.parent === null || !known.has(n.parent) || n.parent === n.address) continue;
-    const inner = g.edge(n.parent, n.address)?.points?.slice(1, -1) ?? [];
-    const end = g.node(n.address);
-    const out: Point[] = [];
-    let gap: { x: number }[] = [];
-    let ok = true;
-    for (const p of [...inner, { x: Number.NaN, y: end.y ?? 0 }]) {
-      if (!Number.isNaN(p.x) && !columns.has(Math.round(p.x))) {
-        gap.push(p);
-        continue;
-      }
-      if (gap.length === 0) {
-        ok = false;
-        break;
-      }
-      const at = gap[Math.floor((gap.length - 1) / 2)] as { x: number };
-      out.push({ x: Math.round(at.x) + dx, y: Math.round(p.y) + dy });
-      gap = [];
-    }
-    if (ok) bends.set(`${n.parent}>${n.address}`, out);
-  }
-  const width = Math.max(0, ...[...pos.values()].map((p) => p.x + W), ...lanes.map((l) => l.x + l.w));
-  const height = Math.max(0, ...[...pos.values()].map((p) => p.y + H), ...lanes.map((l) => l.y + l.h));
-  return { layout, pos, W, H, width, height, lanes, bends };
-}
-
-/**
- * 父子线经过的顶点（含起止点）：父节点右侧中点 → 拐点 → 子节点左侧中点，相邻两点只差 x 或只差 y。
- * 画布用 `routeThrough` 直接传它量到的端点（连接点和节点边框可能差一两像素）。
- */
-export function treeRoute(shape: Pick<Shape, "pos" | "W" | "H" | "bends">, parent: string, child: string): Point[] | null {
-  const a = shape.pos.get(parent);
-  const b = shape.pos.get(child);
-  const bends = shape.bends.get(`${parent}>${child}`);
-  if (a === undefined || b === undefined || bends === undefined) return null;
-  return routeThrough({ x: a.x + shape.W, y: a.y + shape.H / 2 }, { x: b.x, y: b.y + shape.H / 2 }, bends);
-}
-
-export function routeThrough(from: Point, to: Point, bends: readonly Point[]): Point[] {
-  const out: Point[] = [from];
-  let y = from.y;
-  for (const k of bends) {
-    out.push({ x: k.x, y });
-    y = k.y;
-    out.push({ x: k.x, y });
-  }
-  out.push({ x: to.x, y });
-  if (y !== to.y) out.push(to);
-  // 去掉零长度段和共线的中间点，画圆角时每个拐角都是真的拐角。
-  const pts: Point[] = [];
-  for (const p of out) {
-    const u = pts[pts.length - 1];
-    if (u !== undefined && u.x === p.x && u.y === p.y) continue;
-    const v = pts[pts.length - 2];
-    if (u !== undefined && v !== undefined && ((v.x === u.x && u.x === p.x) || (v.y === u.y && u.y === p.y))) pts.pop();
-    pts.push(p);
-  }
-  return pts;
+  const width = Math.max(0, ...[...pos.values()].map((p) => p.x + W));
+  const height = Math.max(0, ...[...pos.values()].map((p) => p.y + H));
+  return { layout, pos, W, H, width, height };
 }
 
 // ---- 铺满页面（实现在 fullscreen.ts，这里只放视口计算）----
@@ -404,4 +384,118 @@ export function fillViewport(
   const x = margin + Math.max(0, (availW - graph.w * zoom) / 2);
   const y = margin + Math.max(0, (availH - graph.h * zoom) / 2);
   return { x: Math.round(x), y: Math.round(y), zoom };
+}
+
+/** 图坐标里的一块矩形（左上角 + 宽高）。 */
+export interface Bounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 布局加上拖过的节点之后，整张图占的范围（评审 P1-1）：拖到布局外（负坐标、右下角以外）的节点也算进去，
+ * 视口按它铺，记住的位置刷新后不会落到看不见的地方。只算还在图上的地址（`shape.pos` 里有的）。
+ */
+export function boundsWithPins(shape: Pick<Shape, "pos" | "W" | "H" | "width" | "height">, pins: Pins): Bounds {
+  let left = 0;
+  let top = 0;
+  let right = shape.width;
+  let bottom = shape.height;
+  for (const [address, p] of pins) {
+    if (!shape.pos.has(address)) continue;
+    left = Math.min(left, p.x);
+    top = Math.min(top, p.y);
+    right = Math.max(right, p.x + shape.W);
+    bottom = Math.max(bottom, p.y + shape.H);
+  }
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/** 把 `bounds` 整块放进容器的视口：同 `fillViewport`，再按 `bounds` 的左上角平移。 */
+export function fitBounds(
+  box: { w: number; h: number },
+  bounds: Bounds,
+  opt: { margin: number; reserve: number; minZoom: number; maxZoom: number },
+): Viewport {
+  const v = fillViewport(box, { w: bounds.w, h: bounds.h }, opt);
+  return { x: Math.round(v.x - bounds.x * v.zoom), y: Math.round(v.y - bounds.y * v.zoom), zoom: v.zoom };
+}
+
+// ---- 重排的过渡（FLIP）----
+
+/** 同一张图的两次布局之间有没有节点挪了位置（新增、删掉的不算挪）。 */
+export function shapeMoved(from: Shape, to: Shape): boolean {
+  if (from.layout !== to.layout) return false;
+  for (const [address, p] of to.pos) {
+    const q = from.pos.get(address);
+    if (q !== undefined && (q.x !== p.x || q.y !== p.y)) return true;
+  }
+  return false;
+}
+
+/**
+ * 重排途中 `e`（0…1，已缓动）处的布局：两边都有的节点从旧位置插到新位置，新来的直接在新位置，画布尺寸也
+ * 插值。结束（`e >= 1`）返回 `to` 本身。
+ */
+export function glideShape(from: Shape, to: Shape, e: number): Shape {
+  if (e >= 1) return to;
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * e);
+  const pos = new Map<string, { x: number; y: number }>();
+  for (const [address, p] of to.pos) {
+    const q = from.pos.get(address);
+    pos.set(address, q === undefined ? p : { x: mix(q.x, p.x), y: mix(q.y, p.y) });
+  }
+  return { ...to, pos, width: mix(from.width, to.width), height: mix(from.height, to.height) };
+}
+
+// ---- 曲线连线（借 magpie 路由页的 S 形 curve）----
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * 树的曲线：从父节点右侧出、进子节点左侧的 S 形三次贝塞尔，两端都水平进出。子节点被拖到父节点
+ * 左边时控制点照样往外伸，线绕一个弯，不会穿过端口。
+ */
+export function sCurve(s: Point, t: Point): string {
+  const dx = Math.max(48, Math.abs(t.x - s.x) / 2);
+  return `M${r1(s.x)},${r1(s.y)} C${r1(s.x + dx)},${r1(s.y)} ${r1(t.x - dx)},${r1(t.y)} ${r1(t.x)},${r1(t.y)}`;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 从盒子中心朝 `toward` 的方向出去，与盒子边框的交点。 */
+export function boxExit(b: Box, toward: Point): Point {
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const k = Math.min(dx === 0 ? Infinity : b.w / 2 / Math.abs(dx), dy === 0 ? Infinity : b.h / 2 / Math.abs(dy));
+  return { x: cx + dx * k, y: cy + dy * k };
+}
+
+/**
+ * 环形（以及拖到任意位置的节点）的连线：两个盒子中心连线与各自边框的交点之间，一条略弯的三次曲线
+ * （控制点在三分点上、向同一侧偏出线长的 12%），多条线从同一个父节点出去时不会叠成一条。
+ */
+export function freeCurve(from: Box, to: Box): string {
+  const fc = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
+  const tc = { x: to.x + to.w / 2, y: to.y + to.h / 2 };
+  const s = boxExit(from, tc);
+  const t = boxExit(to, fc);
+  const dx = t.x - s.x;
+  const dy = t.y - s.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = (-dy / len) * len * 0.12;
+  const ny = (dx / len) * len * 0.12;
+  const c1 = { x: s.x + dx / 3 + nx, y: s.y + dy / 3 + ny };
+  const c2 = { x: s.x + (2 * dx) / 3 + nx, y: s.y + (2 * dy) / 3 + ny };
+  return `M${r1(s.x)},${r1(s.y)} C${r1(c1.x)},${r1(c1.y)} ${r1(c2.x)},${r1(c2.y)} ${r1(t.x)},${r1(t.y)}`;
 }

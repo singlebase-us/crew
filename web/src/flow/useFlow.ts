@@ -10,9 +10,11 @@ import { onHcCoreRestarted } from "../api/hc";
 import type { Deferred } from "../api/client";
 import type { FlowGraphReply } from "../api/types";
 import { useSeenWritten } from "../seenStore";
-import { buildFlow, type FlowGraph } from "./model.ts";
+import { buildFlow, holdLit, type FlowGraph } from "./model.ts";
 
 export const GRAPH_MS = 3000;
+/** 工作链路离开 working 后再亮多久（`holdLit`）：比一轮轮询长一点，下一次轮询还没回来前不灭。 */
+export const LIT_HOLD_MS = 4000;
 
 export interface FlowData {
   /** 第一次成功之前为 `null`。 */
@@ -63,7 +65,14 @@ function busy(inFlight: { current: AbortSignal | null }): boolean {
 }
 
 export function useFlow(): FlowData {
-  const [graph, setGraph] = useState<FlowGraphReply | null>(null);
+  /**
+   * 一次回复：`receivedMs` 是收到时本机的钟（工作时长按它把 serve 的钟换到本机，PLAN §4.38.5）；`before` 是这次
+   * 回复之前「各节点最后一次被看到 working 的时刻」（给 `holdLit`）。已读轮次（`written`）在两次回复之间也会变，
+   * 所以图在渲染时用它现算，这里只存原料。
+   */
+  const [graph, setGraph] = useState<{ reply: FlowGraphReply; receivedMs: number; before: ReadonlyMap<string, number> } | null>(null);
+  // 滞留表只在回复到达时往前走：它只看 working，与已读轮次无关。
+  const seenWorking = useRef<ReadonlyMap<string, number>>(new Map());
   const [error, setError] = useState<Deferred | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -76,7 +85,11 @@ export function useFlow(): FlowData {
       .then(
         (reply) => {
           if (signal.aborted) return;
-          setGraph(reply.data);
+          // 收到回复时本机的钟：节点上的工作时长按它把 serve 的钟换到本机（PLAN §4.38）。
+          const receivedMs = Date.now();
+          const before = seenWorking.current;
+          seenWorking.current = holdLit(buildFlow(reply.data, new Map(), receivedMs), before, receivedMs, LIT_HOLD_MS).seen;
+          setGraph({ reply: reply.data, receivedMs, before });
           setError(null);
         },
         (err: unknown) => {
@@ -94,6 +107,12 @@ export function useFlow(): FlowData {
   useEffect(() => onHcCoreRestarted(refresh), [refresh]);
 
   const written = useSeenWritten();
-  const flow = useMemo(() => (graph === null ? null : buildFlow(graph, written)), [graph, written]);
+  const flow = useMemo(
+    () =>
+      graph === null
+        ? null
+        : holdLit(buildFlow(graph.reply, written, graph.receivedMs), graph.before, graph.receivedMs, LIT_HOLD_MS).flow,
+    [graph, written],
+  );
   return { flow, error, loading, refresh };
 }

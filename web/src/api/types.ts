@@ -398,6 +398,17 @@ export interface FlowGraphNode {
   /** 汇报对象的地址（PLAN §4.33.3）；`null` = 没有汇报标签，图上不连线。 */
   reports_to?: string | null;
   report_source?: ReportSource | null;
+  /** 这次工作的时长记录（PLAN §4.38）；serve 没看全、空闲以外的不知道、程序已退出时为 `null`，旧 serve 没有这个键。 */
+  work?: FlowWork | null;
+}
+
+/**
+ * 一次工作的时长记录（PLAN §4.38.4）：总时长 = `worked_ms` + 进行中那一段（`since_ms` 起到现在）。
+ * 受阻的时间不算；`since_ms` 是 serve 那台机器的钟（毫秒），不在 working 时为 `null`。
+ */
+export interface FlowWork {
+  worked_ms: number;
+  since_ms: number | null;
 }
 
 /** 挂在节点下、本身不是节点的 live 终端。 */

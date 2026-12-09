@@ -6,6 +6,7 @@
 import type { WireReply, WireRequest } from "../../src/api/wire.ts";
 import type { MemoryRow, StaffDetail } from "../../src/api/types.ts";
 import * as data from "./data.ts";
+import { mockFlowReply } from "./flow.ts";
 
 const staff: StaffDetail[] = structuredClone(data.staff);
 const profiles: Record<string, string> = { ...data.profiles };
@@ -58,7 +59,11 @@ export function handle(request: WireRequest): WireReply {
   if (method === "GET" && path === "/api/meta") return json(200, { ...data.meta, api: 3, build: { version: "mock", commit: "mock" } });
   if (method === "GET" && path === "/api/lint") return json(200, data.lint);
   if (method === "GET" && path === "/api/instances") return json(200, instances);
-  if (method === "GET" && path === "/api/flow/graph") return json(200, { ...flow, generated_ms: Date.now() });
+  if (method === "GET" && path === "/api/flow/graph") {
+    // `?mockFlow=…`：协作图改版 demo 的场景（`flow.ts`）。
+    const scene = mockFlowReply(new URLSearchParams(globalThis.location?.search ?? "").get("mockFlow"), Date.now());
+    return json(200, scene ?? { ...flow, generated_ms: Date.now() });
+  }
   if (method === "GET" && path === "/api/config") return json(200, data.config);
   if (method === "POST" && path === "/api/render") return json(200, { html: render(String(body.text ?? "")) });
 
