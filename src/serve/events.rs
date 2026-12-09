@@ -18,6 +18,9 @@ use std::time::Duration;
 /// 员工数据变了。不带员工名与改动内容：页面一律重取，丢、重、合并都不会让页面错。
 pub const STAFF_EVENT: &str = r#"{"topic":"staff"}"#;
 
+/// hc 安装任务开始、有新日志行、结束（PLAN §4.37.3）。页面收到后重取 `GET /api/hc`。
+pub const HC_EVENT: &str = r#"{"topic":"hc"}"#;
+
 /// 事件 WS 空闲时每隔这么久 ping 一次，顺带读客户端的 close（只给测试与调试，不求快）。
 const PING_EVERY: Duration = Duration::from_secs(1);
 
@@ -78,7 +81,7 @@ impl Hub {
     }
 
     /// 发给每个订阅者（不阻塞）；接收端没了的丢掉。
-    fn publish(&self, payload: &str) {
+    pub(super) fn publish(&self, payload: &str) {
         self.lock()
             .subscribers
             .retain(|tx| tx.send(payload.to_owned()).is_ok());

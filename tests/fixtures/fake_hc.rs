@@ -28,6 +28,7 @@
 //!   方法与特性；`FAKE_HC_HELLO_REPLY` 换成别的）；`terminal.run`
 //!   先发一条没有 id 的通知，再回 `FAKE_HC_RUN_REPLY`（没设时同 `run` 的默认值，名字取 `params.name`）；
 //!   设了 `FAKE_HC_RUN_ERROR` 时改回 `{"error": <它的值>}`。
+//! - `--version` / `-V`（PLAN §4.37）：输出 `hc ${FAKE_HC_VERSION:-0.1.21}`。
 //! - `read <addr> --json`（M0，PLAN §4.23）：输出 `FAKE_HC_READ_REPLY`，默认
 //!   `{"complete":true,"how":"screen","text":"$ fake screen\r\n"}`；设置了 `FAKE_HC_READ_ERROR`
 //!   时像真实 hc 一样把 `{"error":{…}}` 打出来并 exit 3。打到哪个流由 `FAKE_HC_ERROR_STREAM` 定：
@@ -148,6 +149,13 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     let reply = match args.first().map(String::as_str) {
+        // PLAN §4.37：crew 按第一行 `hc <版本>` 认 herdr-core。
+        Some("--version" | "-V") => format!(
+            "hc {}",
+            non_empty("FAKE_HC_VERSION")
+                .map(|v| v.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "0.1.21".to_owned())
+        ),
         Some("run") => {
             let opts = args.split(|a| a == "--").next().unwrap_or(&[]);
             let name = opts

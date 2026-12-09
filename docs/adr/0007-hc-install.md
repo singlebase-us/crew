@@ -182,7 +182,7 @@ locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file: impl Fn
 }
 ```
 
-- `version`、`path`、`via` 在没找到 hc 时是 `null`。
+- `version`、`path`、`via` 在没找到 hc 时是 `null`。实现评审（2026-12-09）后的细化以 PLAN §4.37.3 为准：`CREW_HC` 指向不存在的文件时 `via = "env"`、`path` 是它的路径；没装时 `/api/hc/latest` 的 `newer` 为 `true`；空请求体按 `{}` 处理；409 不带 `conflict`。
 - `installable` = `via != env && state != other`（评审 P1-4）。`env` 时为假，因为脚本不会装到 `CREW_HC` 指的地方；`other` 时为假，因为装好以后 PATH 上那个别的 `hc` 仍然优先，crew 替用户装了也一定判失败。**页面只在 `installable` 为真时给「安装 / 更新」按钮。**
 - `problem`：`{error, hint}`，在 `other`、`broken`，以及 `missing` 且 `via == env` 时有值。
 - `job.problem`：失败时是失败原因；成功时也可以带一个警告（3.2 的 Windows 硬链接分支）。
@@ -299,7 +299,7 @@ locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file: impl Fn
 | 只认 herdr-core | 单测 `version_line_parses_only_herdr_core`（`hc 0.1.21` 是 ok；`herbstclient 0.9.5`、空输出是 other） |
 | 版本比较规则 | 单测 `newer_compares_major_minor_patch`（0.1.21 < 0.1.23，0.2.0 > 0.1.99，0.1.23-rc1 等于 0.1.23，解析不了就报错） |
 | 命令固定、只有一份字面量 | 单测 `install_argv_is_exact`（unix 带 / 不带 setsid、windows，三份完整 argv；执行文本由同一段字面量拼出）；arch 测试 `page_shows_the_commands_serve_runs`（`web/src/shell/hcInstall.ts` 的两个常量与 Rust 的 `INSTALL_SH` / `INSTALL_PS1` 逐字相同；写法不合 3.2 的规则也算失败）；请求带字段时 400：`install_body_with_fields_is_400` |
-| serve 退出时脚本照样跑完 | 单测 `job_survives_the_reader_going_away`（起任务后丢掉读日志的一方，脚本最后一步的标记文件照样出现）；真机 ⑤a、⑤b |
+| serve 退出时脚本照样跑完 | 集成测试 `tests/serve_hc.rs::install_finishes_after_serve_is_killed`（安装开始后 SIGKILL serve，`hc` 照样装好、日志文件留下）；单测 `job_survives_the_reader_going_away` 只验 `exec >"$1"` 重定向；真机 ⑤a、⑤b |
 | 临时日志文件 | 单测 `private_temp_file_is_owner_only_and_unique`（fsutil，unix 0600、`create_new`）、`log_file_is_removed_after_the_job` |
 | 不联网也能测完整流程 | 集成测试 `tests/serve_hc.rs`（unix）：测试在临时目录里写一个假的 `curl` 脚本放到 PATH 最前面（PATH 只给这个目录加 `/usr/bin:/bin`），记下自己的 argv。参数是 `install.sh` 时输出一段脚本，这段脚本把 `fake-hc` 复制到 `$HOME/.local/bin/hc`；参数是 `latest.json` 时输出清单。用例：`status_reports_missing_when_hc_is_nowhere`、`install_runs_the_fixed_command_and_finds_hc_afterwards`（断言假 curl 的完整 argv 和最后的 `HcView`）、`install_that_exits_0_without_hc_is_a_failure`、`second_install_while_running_is_409_with_hint`、`install_refuses_when_crew_hc_is_set`、`latest_compares_with_the_installed_version`、`latest_network_failure_is_502_with_hint` |
 | 进度走事件 | `install_progress_arrives_as_hc_events`（`tests/serve_stdio.rs`：收到 `{"topic":"hc"}` 的 `EVENT` 帧） |

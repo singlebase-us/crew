@@ -369,3 +369,66 @@ fn staff_dir_replaced_while_running_is_watched_again() {
     sb.add_staff("again", GLOBAL);
     expect_one_event(&serve, "hiring into the new staff/");
 }
+
+/// PLAN §4.37：没有 hc 时 serve 照常起来，hello 之后 `GET /api/hc` 报 `missing`。
+#[test]
+fn serve_starts_without_hc() {
+    let mut sb = sandbox();
+    sb.without_hc().path("/usr/bin:/bin");
+    let mut serve = StdioServe::start(&sb);
+    let hello = serve.next();
+    assert_eq!((hello.channel, hello.kind), (0, HELLO));
+    assert_eq!(hello.json()["api"], crew::serve::API_LEVEL);
+    let reply = serve.request(1, &json!({ "method": "GET", "path": "/api/hc" }));
+    assert_eq!(reply["status"], 200, "{reply}");
+    let view: Value = serde_json::from_str(reply["body"].as_str().unwrap()).unwrap();
+    assert_eq!(view["state"], "missing");
+    assert_eq!(view["installable"], true);
+}
+
+/// PLAN §4.37.3：安装的开始、日志、结束都以 `{"topic":"hc"}` 的 `EVENT` 帧送到：至少三条（开始、补发的日志、
+/// 结束）。两条之间的最小间隔由 `hc::install::tests::throttle_sends_a_trailing_event` 验，这里不按接收时刻断言。
+#[cfg(unix)]
+#[test]
+fn install_progress_arrives_as_hc_events() {
+    let mut sb = sandbox();
+    common::curl::install(&mut sb);
+    sb.set_env("FAKE_CURL_MODE", "slow");
+    let mut serve = StdioServe::start(&sb);
+    serve.next(); // hello
+    let started = serve.request(
+        1,
+        &json!({ "method": "POST", "path": "/api/hc/install", "body": "{}" }),
+    );
+    assert_eq!(started["status"], 202, "{started}");
+
+    let mut hc_events = Vec::new();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut id = 2;
+    loop {
+        if let Some(event) = serve.next_event(Duration::from_millis(500))
+            && event.payload == br#"{"topic":"hc"}"#
+        {
+            hc_events.push(Instant::now());
+        }
+        let reply = serve.request(id, &json!({ "method": "GET", "path": "/api/hc" }));
+        id += 1;
+        let view: Value = serde_json::from_str(reply["body"].as_str().unwrap()).unwrap();
+        if view["job"]["phase"] != "running" {
+            assert_eq!(view["job"]["phase"], "done", "{view}");
+            break;
+        }
+        assert!(Instant::now() < until, "安装 20 秒还没结束：{view}");
+    }
+    // 结束那一条可能在最后一次 GET 之后才到。
+    while let Some(event) = serve.next_event(Duration::from_secs(1)) {
+        if event.payload == br#"{"topic":"hc"}"# {
+            hc_events.push(Instant::now());
+        }
+    }
+    assert!(
+        hc_events.len() >= 3,
+        "开始、日志、结束至少三条：{}",
+        hc_events.len()
+    );
+}

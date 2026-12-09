@@ -20,6 +20,8 @@
 #![expect(dead_code, reason = "共享测试辅助，各测试文件只用其中一部分")]
 
 pub mod connect;
+#[cfg(unix)]
+pub mod curl;
 #[cfg(target_os = "linux")]
 pub mod pty;
 pub mod serve;
@@ -135,6 +137,10 @@ pub struct Sandbox {
     crew_home: PathBuf,
     repo: PathBuf,
     extra_env: Vec<(OsString, OsString)>,
+    /// 不设 `CREW_HC`（[`Sandbox::without_hc`]）。
+    no_hc: bool,
+    /// 覆盖子进程的 `PATH`（[`Sandbox::path`]）。
+    path: Option<OsString>,
 }
 
 impl Sandbox {
@@ -155,6 +161,8 @@ impl Sandbox {
             crew_home,
             repo,
             extra_env: Vec::new(),
+            no_hc: false,
+            path: None,
         };
         std::fs::create_dir_all(sb.tmp_dir()).expect("创建沙箱目录");
         sb.git(&sb.repo, &["init", "-q", "-b", "main"]);
@@ -200,6 +208,18 @@ impl Sandbox {
         let key = key.as_ref().to_owned();
         self.extra_env.retain(|(k, _)| *k != key);
         self.extra_env.push((key, value.as_ref().to_owned()));
+        self
+    }
+
+    /// 之后启动的 `crew` 不带 `CREW_HC`，按 PATH 与安装目录找 hc（PLAN §4.37 的用例）。
+    pub fn without_hc(&mut self) -> &mut Self {
+        self.no_hc = true;
+        self
+    }
+
+    /// 之后启动的 `crew` 用这个 `PATH`，不继承宿主的（宿主 PATH 上可能有开发者自己的 hc）。
+    pub fn path(&mut self, path: impl AsRef<OsStr>) -> &mut Self {
+        self.path = Some(path.as_ref().to_owned());
         self
     }
 
@@ -259,10 +279,12 @@ impl Sandbox {
             .current_dir(&self.repo)
             .env("HOME", &self.home)
             .env("CREW_HOME", &self.crew_home)
-            .env("CREW_HC", fake_hc())
             .env("FAKE_HC_LOG", self.hc_log())
             .envs(GIT_ENV.iter().copied());
-        if let Some(path) = std::env::var_os("PATH") {
+        if !self.no_hc {
+            cmd.env("CREW_HC", fake_hc());
+        }
+        if let Some(path) = self.path.clone().or_else(|| std::env::var_os("PATH")) {
             cmd.env("PATH", path);
         }
         #[cfg(unix)]
