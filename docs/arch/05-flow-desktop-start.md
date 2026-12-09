@@ -15,7 +15,7 @@ sequenceDiagram
     C-->>A: CREW-STDIO/1 + hello（api 必须相等）
     A-->>V: backend-state → ready，页面挂真界面、拉数据
     alt 找不到 crew / 版本不符 / serve 退出且不再重启
-        A-->>V: backend-state → failed：原因、「重试」「切换运行位置…」
+        A-->>V: backend-state → failed：原因、「重试」「切换 WSL 环境…」
     else 托盘「退出」，或没有托盘时关闭窗口
         A->>C: 关 stdin、结束子进程
     else 外壳被强杀
@@ -23,7 +23,7 @@ sequenceDiagram
     end
 ```
 
-crew 路径的顺序见 PLAN §4.12「crew 路径」；一个都找不到时 crew 窗口的失败屏显示错误、怎么安装；点「切换运行位置…」进选择页时「高级」已展开。关窗只隐藏（有托盘时）见下。
+crew 路径的顺序见 PLAN §4.12「crew 路径」；一个都找不到时 crew 窗口的失败屏显示错误、怎么安装；点「切换 WSL 环境…」进选择页时「高级」已展开。关窗只隐藏（有托盘时）见下。
 
 关窗缩到托盘的判断是 `desktop/src/tray.rs` 的 `on_close`、`reopen`（PLAN §4.12「关窗缩到托盘」）。
 

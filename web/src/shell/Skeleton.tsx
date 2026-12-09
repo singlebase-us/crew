@@ -128,7 +128,7 @@ function Failed({ state, where }: { state: Extract<BackendState, { phase: "faile
           {t("Retry")}
         </button>
         <button id="boot-switch" type="button" className="btn" disabled={busy} onClick={() => act(switchLocation)}>
-          {t("Switch location…")}
+          {t("Switch WSL environment…")}
         </button>
       </div>
       {actionError === null ? null : (

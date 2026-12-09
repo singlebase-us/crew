@@ -8,7 +8,7 @@
 // `#crew`、`#workdir`、`#go`、`#error` / `#error-message` / `#error-hint` / `#error-stderr`、
 // `#config-path`；「启动」按钮的文字是 UI Automation 找它的名字。
 //
-// 这页只在没有记住运行位置、或从设置「切换运行位置…」来时出现；点「启动」后外壳立刻打开主窗口、
+// 这页只在没有记住运行位置、或从设置「切换 WSL 环境…」来时出现；点「启动」后外壳立刻打开主窗口、
 // 主窗口画骨架屏连 serve，连不上也在主窗口里说（PLAN §4.12「启动」），这页没有「正在启动」的进度。
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
