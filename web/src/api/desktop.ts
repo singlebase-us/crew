@@ -175,10 +175,10 @@ export function onBackendRestarted(handler: () => void): () => void {
 }
 
 /** serve 推来的变更事件（PLAN §4.35.6）。只认识的 `topic` 才有值；以后加的 `topic` 在这里加。 */
-export type ServeEvent = { topic: "staff" };
+export type ServeEvent = { topic: "staff" } | { topic: "hc" };
 
 /**
- * `serve-event` 的载荷：外壳原样转来的 EVENT 帧 payload 文本，`{"topic":"staff"}`。不是字符串、
+ * `serve-event` 的载荷：外壳原样转来的 EVENT 帧 payload 文本，`{"topic":"staff"}`、`{"topic":"hc"}`（§4.37.3）。不是字符串、
  * 不是 JSON、没有认识的 `topic` 都是 `null`（页面忽略，PLAN §4.35.6「不认识的 topic 忽略」）。
  */
 export function parseServeEvent(payload: unknown): ServeEvent | null {
@@ -191,7 +191,7 @@ export function parseServeEvent(payload: unknown): ServeEvent | null {
   }
   if (typeof value !== "object" || value === null) return null;
   const topic = (value as { topic?: unknown }).topic;
-  return topic === "staff" ? { topic } : null;
+  return topic === "staff" || topic === "hc" ? { topic } : null;
 }
 
 /**

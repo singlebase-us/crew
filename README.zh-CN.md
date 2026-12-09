@@ -27,7 +27,7 @@
 > [!TIP]
 > **直接告诉你的 agent：** *「照 README 从源码装好 crew，再跑一下 `crew --version`。」*
 
-还没有发布页，从源码装。需要 herdr-core 的 `hc`（已在 0.1.21 / 0.1.22 上验证）、pi / claude / codex 至少一个，以及 Rust ≥ 1.89；要构建 crew app 还需要 Node ≥ 22.12、pnpm 10。
+还没有发布页，从源码装。需要 herdr-core 的 `hc`（已在 0.1.21 / 0.1.22 上验证）、pi / claude / codex 至少一个，以及 Rust ≥ 1.89；要构建 crew app 还需要 Node ≥ 22.12、pnpm 10。crew app 找不到 `hc` 时会提示安装。
 
 ```bash
 make install-linux       # 装到 ~/.cargo/bin/crew（release），并打印 crew --version

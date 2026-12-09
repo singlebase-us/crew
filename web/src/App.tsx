@@ -55,6 +55,7 @@ import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
+import { onHcCoreRestarted } from "./api/hc";
 import { helpKeys, platformOf } from "./term/clipboardKeys";
 import { useTheme, useThemeChoice } from "./shell/theme";
 import type { TabRequest } from "./pages/StaffPage";
@@ -239,6 +240,8 @@ export function App() {
       });
   }, [optimisticEnds.instancesShown]);
   useEffect(refreshInstances, [refreshInstances]);
+  // 更新 hc 后 core 重启过：左栏现在就重取，不等下一轮（PLAN §4.37.4）。
+  useEffect(() => onHcCoreRestarted(refreshInstances), [refreshInstances]);
   useInterval(refreshInstances, INSTANCES_MS);
 
   // 组头（根节点，通常是 Commander）的目录（用户 2026-12-02）：`/api/instances` 的 `parent` 只带 `where`，

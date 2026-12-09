@@ -1,11 +1,12 @@
-// 安装 / 更新 herdr-core（hc）的对话框（界面 demo，用户 2026-12-09）。状态与按钮的判断在 `hcInstall.ts`，
-// 这里只画：说明、装到哪里、将要执行的命令（原样、可复制）、安装中的实时输出、失败时的日志末尾。
+// 安装 / 更新 herdr-core（hc）的对话框（用户 2026-12-09，PLAN §4.37.4）。状态与按钮的判断在 `hcInstall.ts`，
+// 这里只画：说明、装到哪里、将要执行的命令（原样、可复制）、安装中的实时输出、失败时的日志末尾与原因。
 //
-// `HcInstallHost` 挂在 App 里，有安装器（现在只有 mock，`hcInstaller.ts`）且它说要开时才出现。
+// `HcInstallHost` 挂在 App 外面（`main.tsx`），有安装器（在 crew app 里，`hcInstaller.ts`）且它说要开时才出现。
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Check, CircleAlert, CircleCheck, Copy, LoaderCircle } from "lucide-react";
-import { useT } from "../i18n/I18nProvider";
+import { explain } from "../api/client";
+import { useLang, useT } from "../i18n/I18nProvider";
 import { Modal } from "./Dialog";
 import { Hint } from "../widgets/Tooltip.tsx";
 import {
@@ -14,9 +15,11 @@ import {
   installCommand,
   logTail,
   manualWhere,
+  targetInSentence,
   targetName,
   type HcAction,
   type HcInstallState,
+  type HcProblem,
 } from "./hcInstall";
 import { hcInstaller, useHcSnapshot } from "./hcInstaller";
 
@@ -24,11 +27,20 @@ export function HcInstallHost() {
   const installer = hcInstaller();
   const snapshot = useHcSnapshot(installer);
   if (installer === null || snapshot?.dialog == null) return null;
-  return <HcInstallDialog state={snapshot.dialog} onStart={installer.start} onDismiss={installer.dismiss} />;
+  return (
+    <HcInstallDialog
+      state={snapshot.dialog}
+      current={snapshot.installed?.state === "ok" ? snapshot.installed.version : null}
+      onStart={installer.start}
+      onDismiss={installer.dismiss}
+    />
+  );
 }
 
 export interface HcInstallDialogProps {
   state: HcInstallState;
+  /** 现在能用的 hc 版本（`GET /api/hc` 的 `ok`）；失败页据此说装没装上，没有就不提版本。 */
+  current: string | null;
   /** 「下载并安装」「更新」「重试」。 */
   onStart: () => void;
   /** 「稍后」「关闭」「完成」，以及 Esc（可关闭时）。 */
@@ -49,12 +61,13 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
-export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogProps) {
+export function HcInstallDialog({ state, current, onStart, onDismiss }: HcInstallDialogProps) {
   const t = useT();
   const view = hcDialogView(state);
   const command = installCommand(state.target);
   const where = targetName(state.target);
   const whereText = t(where.msg, where.params);
+  const inSentence = targetInSentence(state.target);
   const [copied, setCopied] = useState<Copied>(null);
 
   // 「已复制」两秒后变回「复制」。
@@ -85,8 +98,9 @@ export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogPr
       title={t(view.title.msg, view.title.params)}
       // 安装中 Esc 不关：脚本跑到一半关掉，用户就不知道装没装好。
       onClose={view.closable ? onDismiss : () => {}}
-      // 初始焦点给主操作：第一个可聚焦元素是带提示的「复制命令」，聚焦就冒提示、还要按两次 Esc。
-      initialFocus=".dlg-actions .btn.primary"
+      // 初始焦点在「稍后」（U2：误按回车不会开始下载执行脚本），没有「稍后」的状态给主操作。不给第一个
+      // 可聚焦元素：那是带提示的「复制命令」，聚焦就冒提示、还要按两次 Esc。
+      initialFocus="#hc-later, .dlg-actions .btn.primary"
       actions={
         <>
           {view.copyAction ? (
@@ -111,8 +125,16 @@ export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogPr
       <div className="hc-install" id="hc-dialog" data-step={state.step}>
         <p className="hc-lead">
           {icon}
-          <span>{t(view.lead.msg, { target: whereText, ...view.lead.params })}</span>
+          <span>{t(view.lead.msg, { target: t(inSentence.msg, inSentence.params), ...view.lead.params })}</span>
         </p>
+        {(state.step === "failed" || state.step === "done") && state.problem !== undefined ? (
+          <HcProblemText problem={state.problem} className={state.step === "done" ? "hc-problem warn" : "hc-problem"} />
+        ) : null}
+        {state.step === "failed" && current !== null ? (
+          <p className="faint hc-current" id="hc-current">
+            {t("Current version: {version}", { version: current })}
+          </p>
+        ) : null}
         {/* 装到哪里：只在确认前单列；之后的状态在说明里已经说了。 */}
         {view.command !== "copyable" ? null : (
           <dl className="hc-facts">
@@ -174,6 +196,50 @@ export function HcInstallDialog({ state, onStart, onDismiss }: HcInstallDialogPr
         {state.step === "failed" ? <FailedLog log={state.log} command={command} /> : null}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * 一条问题：页面自己的说法按当前语言；serve 给的 `{error, hint}` 是英文原样（标 `lang="en"`）；请求失败交给
+ * `explain`（连不上时的说法会跟着界面语言）。
+ */
+export function HcProblemText({ problem, className = "hc-problem" }: { problem: HcProblem; className?: string }) {
+  const t = useT();
+  const lang = useLang();
+  let message: string;
+  let hint: string;
+  let hintLang: string;
+  let messageLang: string | undefined;
+  switch (problem.kind) {
+    case "page":
+      message = t(problem.text.msg, problem.text.params);
+      hint = "";
+      hintLang = lang;
+      break;
+    case "serve":
+      message = problem.error;
+      hint = problem.hint;
+      hintLang = "en";
+      messageLang = "en";
+      break;
+    case "request": {
+      const explained = explain(problem.err, t, lang);
+      message = explained.message;
+      hint = explained.hint;
+      hintLang = explained.hintLang;
+      break;
+    }
+  }
+  return (
+    <div className={className} role="status">
+      <p lang={messageLang}>{message}</p>
+      {hint === "" ? null : (
+        <p className="faint">
+          {t("Hint: ")}
+          <span lang={hintLang}>{hint}</span>
+        </p>
+      )}
+    </div>
   );
 }
 

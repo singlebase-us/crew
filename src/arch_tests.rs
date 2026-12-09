@@ -1448,3 +1448,78 @@ fn main_crate_embeds_no_web_assets() {
     assert!(literal.is_match(r#"const A: &str = include_str!("../../web/dist/app.js");"#));
     assert!(!literal.is_match("// 不再嵌入 `web/dist/`"));
 }
+
+/// 页面上 `INSTALL_SH` / `INSTALL_PS1` 的值（PLAN §4.37.2）：只认
+/// `export const INSTALL_(SH|PS1) = <单行字符串字面量>;`，单双引号都行；字面量里有反斜杠、
+/// 同名常量出现两次或不是这种写法都算失败（返回说明）。
+fn page_install_commands(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let line = regex_lite::Regex::new(
+        r#"^export const (INSTALL_(?:SH|PS1)) = (?:"([^"\n]*)"|'([^'\n]*)');$"#,
+    )
+    .unwrap();
+    let mut found = BTreeMap::new();
+    for raw in text.lines() {
+        // 只看以声明开头的行：注释里提到这种写法不算；折成多行的声明照样以它开头，会被判失败。
+        if !raw.starts_with("export const INSTALL_") {
+            continue;
+        }
+        let Some(caps) = line.captures(raw) else {
+            return Err(format!("not a single-line string literal: {raw}"));
+        };
+        let value = caps
+            .get(2)
+            .or_else(|| caps.get(3))
+            .map_or("", |m| m.as_str());
+        if value.contains('\\') {
+            return Err(format!("backslash in the literal: {raw}"));
+        }
+        if found.insert(caps[1].to_owned(), value.to_owned()).is_some() {
+            return Err(format!("declared twice: {}", &caps[1]));
+        }
+    }
+    Ok(found)
+}
+
+/// 对话框显示、复制的命令与 serve 执行的是同一份原文（PLAN §4.37.2，评审 P1-1）：
+/// `web/src/shell/hcInstall.ts` 的两个常量要和 `hc::install` 的逐字相同。
+#[test]
+fn page_shows_the_commands_serve_runs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("web/src/shell/hcInstall.ts")).unwrap();
+    let page = page_install_commands(&text)
+        .unwrap_or_else(|why| panic!("web/src/shell/hcInstall.ts: {why}"));
+    let rust = BTreeMap::from([
+        (
+            "INSTALL_PS1".to_owned(),
+            crate::hc::install::INSTALL_PS1.to_owned(),
+        ),
+        (
+            "INSTALL_SH".to_owned(),
+            crate::hc::install::INSTALL_SH.to_owned(),
+        ),
+    ]);
+    assert_eq!(
+        page, rust,
+        "web/src/shell/hcInstall.ts 的命令要和 src/hc/install.rs 逐字相同"
+    );
+    // 反例：规则要能失败。
+    let parsed = page_install_commands(
+        "export const INSTALL_SH = 'a | sh';\nexport const INSTALL_PS1 = \"b\";\n",
+    )
+    .unwrap();
+    assert_eq!(parsed.get("INSTALL_SH").map(String::as_str), Some("a | sh"));
+    assert!(page_install_commands("export const INSTALL_SH = \"a\\\"b\";\n").is_err());
+    assert!(page_install_commands("export const INSTALL_SH = `a`;\n").is_err());
+    assert!(
+        page_install_commands("// export const INSTALL_SH = `a`;\n")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(page_install_commands("export const INSTALL_SH =\n  \"a\";\n").is_err());
+    assert!(
+        page_install_commands(
+            "export const INSTALL_SH = \"a\";\nexport const INSTALL_SH = \"a\";\n"
+        )
+        .is_err()
+    );
+}
