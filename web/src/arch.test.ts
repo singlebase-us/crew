@@ -964,6 +964,58 @@ function instanceEllipsis(css: string): string[] {
   return problems;
 }
 
+/** 标签的选中态不许过渡（用户 2026-12-10「切换 tab 时旧 tab 闪一下」）：选中态的底色、文字、描边、反向圆角
+ *  要和内容区同一帧换。只有未选中标签的悬停底（`.sheet-tab::before` 的 background-color）可以淡入淡出；
+ *  它和选中描边共用 `::before`，所以 `.sheet-tab.on::before` 要 `transition: none`（变成选中时立刻去掉悬停底），
+ *  底色还要和 `::before` 静止时相同（失去选中时没有可过渡的差值，不会先闪出一块悬停底再淡掉）。 */
+function tabSelectionTransitions(css: string): string[] {
+  const problems: string[] = [];
+  const rules = cssRules(css);
+  const onTab = (selector: string) => /\.sheet-tab(?![\w-])/u.test(selector) || /\.sheet-tab-/u.test(selector);
+  const decl = (body: string, prop: string) =>
+    new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "u").exec(body)?.[1]?.trim() ?? null;
+  // 过渡的属性：简写取每段的第一个词，`transition-property` 直接是列表；`none` 不算。
+  const transitioned = (body: string): string[] => {
+    const short = decl(body, "transition");
+    const long = decl(body, "transition-property");
+    const props = [
+      ...(short === null ? [] : short.split(",").map((part) => part.trim().split(/\s+/u)[0] ?? "")),
+      ...(long === null ? [] : long.split(",").map((part) => part.trim())),
+    ];
+    return props.filter((prop) => prop !== "" && prop !== "none");
+  };
+  for (const rule of rules) {
+    const selectors = rule.selectors.filter(onTab);
+    if (selectors.length === 0) continue;
+    const props = transitioned(rule.body);
+    const animation = [decl(rule.body, "animation"), decl(rule.body, "animation-name")].find((v) => v !== null && v !== "none");
+    for (const selector of selectors) {
+      if (props.length > 0 && (selector !== ".sheet-tab::before" || props.some((prop) => prop !== "background-color"))) {
+        problems.push(`${selector} transitions ${props.join(", ")}: only .sheet-tab::before may transition, and only background-color`);
+      }
+      if (animation !== undefined) {
+        problems.push(`${selector} runs animation ${animation}: tab selection changes in one frame; move position motion to workspace/view/tabMotion.ts`);
+      }
+    }
+  }
+  const before = rules.filter((rule) => rule.selectors.includes(".sheet-tab::before"));
+  const onRules = rules.filter((rule) => rule.selectors.includes(".sheet-tab.on::before"));
+  for (const [name, list] of [[".sheet-tab::before", before], [".sheet-tab.on::before", onRules]] as const) {
+    if (list.some((rule) => decl(rule.body, "background") !== null)) {
+      problems.push(`${name} uses the background shorthand; write background-color so the selected and resting ::before can be compared`);
+    }
+  }
+  if (!onRules.some((rule) => decl(rule.body, "transition") === "none" || decl(rule.body, "transition-property") === "none")) {
+    problems.push(".sheet-tab.on::before does not say transition: none, so a hovered tab fades its hover background out after it is selected");
+  }
+  const resting = before.map((rule) => decl(rule.body, "background-color")).find((v) => v !== null) ?? null;
+  const onBg = onRules.map((rule) => decl(rule.body, "background-color")).find((v) => v !== null) ?? resting;
+  if (onBg !== resting) {
+    problems.push(`.sheet-tab.on::before background-color (${onBg ?? "unset"}) differs from the resting .sheet-tab::before (${resting ?? "unset"}); make them equal so the old tab has nothing to fade when it loses selection`);
+  }
+  return problems;
+}
+
 /** 淡出标记的类名（`shell/Instances.tsx` 的 `FadeLine` 挂的 `faded`）：它不能出现在任何染色的规则里。
  *  `.faint.over` 会把整行染成 `--b` 橙色，`FadeLine` 曾借用 `over`（用户 2026-12-09 在真 app 里看到）。
  *  只读 `FadeLine` 所在的那个文件：类名从源码现读，不写死，改名后检查跟着新名字走。 */
@@ -1114,4 +1166,46 @@ test("in-duty rows fade without an ellipsis and without borrowing the over-limit
     ".faint.faded paints .faded, so a faded line changes color",
   ]);
   assert.deepEqual(fadeMarkerIsColored(".faded { -webkit-mask-image: linear-gradient(to right, #000, transparent); }", "faded"), []);
+});
+
+test("switching tabs changes the selected tab in one frame, only the hover background fades", () => {
+  assert.deepEqual(tabSelectionTransitions(readCss()), []);
+  // 反例：#411 原来的写法（底色、文字、悬停底 opacity 都过渡；选中 ::before 用 background: none）。
+  const old = [
+    ".sheet-tab { color: red; transition: background-color 120ms, color 120ms; }",
+    ".sheet-tab::before { background: red; opacity: 0; transition: opacity 120ms; }",
+    ".sheet-tab::after { opacity: 0; transition: opacity 120ms; }",
+    ".sheet-tab.on::before { background: none; opacity: 1; }",
+    ".sheet-tab-glyph { transition: color 120ms; }",
+  ].join("\n");
+  assert.deepEqual(tabSelectionTransitions(old), [
+    ".sheet-tab transitions background-color, color: only .sheet-tab::before may transition, and only background-color",
+    ".sheet-tab::before transitions opacity: only .sheet-tab::before may transition, and only background-color",
+    ".sheet-tab::after transitions opacity: only .sheet-tab::before may transition, and only background-color",
+    ".sheet-tab-glyph transitions color: only .sheet-tab::before may transition, and only background-color",
+    ".sheet-tab::before uses the background shorthand; write background-color so the selected and resting ::before can be compared",
+    ".sheet-tab.on::before uses the background shorthand; write background-color so the selected and resting ::before can be compared",
+    ".sheet-tab.on::before does not say transition: none, so a hovered tab fades its hover background out after it is selected",
+  ]);
+  const good = [
+    ".sheet-tab::before { background-color: transparent; transition: background-color 120ms; }",
+    ".sheet-tab:not(.on):hover::before { background-color: red; }",
+    ".sheet-tab.on::before { background-color: transparent; transition: none; }",
+  ];
+  assert.deepEqual(tabSelectionTransitions(good.join("\n")), []);
+  // 选中的 ::before 底色和静止时不同：失去选中时会过渡出来。
+  assert.deepEqual(tabSelectionTransitions([good[0], good[1], ".sheet-tab.on::before { background-color: blue; transition: none; }"].join("\n")), [
+    ".sheet-tab.on::before background-color (blue) differs from the resting .sheet-tab::before (transparent); make them equal so the old tab has nothing to fade when it loses selection",
+  ]);
+  // 写成 longhand 或 CSS 动画也要拦（评审 P2-1）。
+  assert.deepEqual(tabSelectionTransitions([...good, ".sheet-tab { transition-property: color; transition-duration: 120ms; }"].join("\n")), [
+    ".sheet-tab transitions color: only .sheet-tab::before may transition, and only background-color",
+  ]);
+  assert.deepEqual(tabSelectionTransitions([...good, ".sheet-tab.on::after { animation: fade 120ms; }"].join("\n")), [
+    ".sheet-tab.on::after runs animation fade 120ms: tab selection changes in one frame; move position motion to workspace/view/tabMotion.ts",
+  ]);
+  assert.deepEqual(tabSelectionTransitions([...good, ".sheet-tab-glyph { animation-name: fade; }"].join("\n")), [
+    ".sheet-tab-glyph runs animation fade: tab selection changes in one frame; move position motion to workspace/view/tabMotion.ts",
+  ]);
+  assert.deepEqual(tabSelectionTransitions([...good, ".sheet-tab::before { transition-property: background-color; }"].join("\n")), []);
 });
