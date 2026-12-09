@@ -31,6 +31,7 @@ import { Bot, Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { Hint } from "../../widgets/Tooltip.tsx";
+import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
 import { canCloseSheet, canMoveSheet, canTakePane, isPageSheet, TAB_TITLE_MAX } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
@@ -46,8 +47,22 @@ const KIND_ICON: Record<Content["kind"], LucideIcon> = { term: SquareTerminal, s
 /**
  * 一个标签页左端的种类图标（大小固定 12px，和原来的字号对齐）。员工实例的终端与网页新开的 shell 都是
  * `term`，靠 `agent` 分开：前者 `Bot`，后者 `SquareTerminal`。实例数据还没到时 `agent` 为否，先画通用字形。
+ *
+ * 刚启动、hc 还没报状态的实例（「启动中」，用户 2026-12-09）这一格换成状态字形「…」：和左栏、
+ * 面板标题栏同一个 `StatusGlyph`，提示写 Starting；hc 报了状态就回到种类图标。
  */
-function KindGlyph({ kind, agent }: { kind: Content["kind"]; agent: boolean }) {
+function KindGlyph({ kind, agent, starting }: { kind: Content["kind"]; agent: boolean; starting: boolean }) {
+  const t = useT();
+  if (starting) {
+    const label = t("Starting");
+    return (
+      <Hint label={label}>
+        <span className="st s" role="img" aria-label={label}>
+          <StatusGlyph name="starting" />
+        </span>
+      </Hint>
+    );
+  }
   const Icon = agent && kind === "term" ? Bot : KIND_ICON[kind];
   return <Icon size={12} aria-hidden="true" />;
 }
@@ -70,6 +85,8 @@ export interface SheetBarProps {
   dirty: (content: Content) => boolean;
   /** 这个内容是不是员工实例的终端（含 Commander、网页 shell 里前台跑员工的）。 */
   agentTerminal: (content: Content) => boolean;
+  /** 这个内容是不是刚启动、hc 还没报状态的实例（标签页左端换成「…」，用户 2026-12-09）。 */
+  startingTerminal: (content: Content) => boolean;
   onActivate: (sheetId: string) => void;
   onClose: (sheetId: string) => void;
   /** 右键菜单的「关闭其他」：除了这一页，其余全关。 */
@@ -97,6 +114,7 @@ export function SheetBar({
   label,
   dirty,
   agentTerminal,
+  startingTerminal,
   onActivate,
   onClose,
   onCloseOthers,
@@ -282,6 +300,7 @@ export function SheetBar({
         {ws.sheets.map((sheet, index) => {
           const content = sheetContent(sheet)?.content ?? null;
           const agent = content !== null && agentTerminal(content);
+          const starting = content !== null && startingTerminal(content);
           const name = sheetName(sheet, label);
           const active = sheet.id === ws.active;
           const edited = content !== null && dirty(content);
@@ -324,8 +343,10 @@ export function SheetBar({
                 openMenu(sheet.id, name, index, { x: event.clientX, y: event.clientY });
               }}
             >
-              <span className="sheet-tab-glyph" aria-hidden="true">
-                {content === null ? null : <KindGlyph kind={content.kind} agent={agent} />}
+              <span className="sheet-tab-glyph">
+                {content === null ? null : (
+                  <KindGlyph kind={content.kind} agent={agent} starting={starting} />
+                )}
               </span>
               {drafting ? (
                 <input

@@ -23,6 +23,8 @@ export interface AsideProps {
   error: Deferred | null;
   staffNames: string[];
   staffTitles: ReadonlyMap<string, string>;
+  /** 员工名 → 档案里的 agent（`/api/staff`）：hc 还没认出新实例的 agent 时按它画图标（用户 2026-12-09）。 */
+  staffAgents: ReadonlyMap<string, string>;
   selected: string | null;
   /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02）。 */
   focus: string | null;
@@ -69,6 +71,7 @@ export function Aside({
   error,
   staffNames,
   staffTitles,
+  staffAgents,
   selected,
   focus,
   focusPlace,
@@ -102,6 +105,7 @@ export function Aside({
         error={error}
         staffNames={staffNames}
         staffTitles={staffTitles}
+        staffAgents={staffAgents}
         focus={focus}
         focusPlace={focusPlace}
         onTerminal={onTerminal}

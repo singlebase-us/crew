@@ -15,16 +15,16 @@
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
-import type { HcTerminal, InstanceGroup, InstanceNode, Instances } from "../api/types";
+import type { HcTerminal, InstanceGroup, InstanceNode, InstanceParent, Instances } from "../api/types";
 import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { FailureInline } from "../widgets/Failure";
 import { StatusGlyph } from "../widgets/statusGlyph.tsx";
 import { AgentIcon } from "../widgets/agentIcon.tsx";
 import { Hint } from "../widgets/Tooltip.tsx";
-import { agentIconName } from "../widgets/agentIcon.ts";
+import { agentIconOf } from "../widgets/agentIcon.ts";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
-import { descendantStatuses, statusIconOf, statusIconWithReports, type StatusIcon } from "./instStatus";
+import { descendantStatuses, statusIconFor, statusIconWithReports, type StatusIcon } from "./instStatus";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
 import { useEndTerminal } from "./useEndTerminal";
 import { visibleTerminals, visibleTree } from "./pendingEnd";
@@ -102,6 +102,8 @@ export interface InstancesProps {
   staffNames: string[];
   /** 员工名 → title（DESIGN 第 24 条：在岗树以 title 为主名）。 */
   staffTitles: ReadonlyMap<string, string>;
+  /** 员工名 → 档案里的 agent（`/api/staff`）：hc 还没认出新实例的 agent 时按它画图标（用户 2026-12-09）。 */
+  staffAgents: ReadonlyMap<string, string>;
   /** 工作区聚焦的终端地址：左栏圈这一行（用户 2026-12-02，照 VS Code 的「跟随活动编辑器」）。 */
   focus: string | null;
   /**
@@ -145,6 +147,7 @@ export function InstancesPane({
   error,
   staffNames,
   staffTitles,
+  staffAgents,
   focus,
   focusPlace,
   onTerminal,
@@ -480,11 +483,16 @@ export function InstancesPane({
   };
   // coding agent 图标（用户 2026-12-08）：放在展开箭头之后、名字之前；没有 agent 或认不出的
   // 行也留一格，`/api/instances` 晚一拍带上 agent 时名字列不会左右跳。
-  const agentIcon = (agent: string | null | undefined) => (
+  // 刚派出去的实例 hc 还没认出 agent（报的是 zsh 之类），这时按员工档案里的 agent 画（用户 2026-12-09）；
+  // 认出来之后以 hc 为准（`agentIconOf`）。
+  const agentIcon = (agent: string | null | undefined, staffAgent: string | null) => (
     <span className="agent-slot">
-      <AgentIcon agent={agent} />
+      <AgentIcon agent={agent} staffAgent={staffAgent} />
     </span>
   );
+  /** 员工名 → 档案里的 agent；认不出员工时 null（`/api/staff` 还没加载完也走这条路）。 */
+  const staffAgentOf = (owner: string | null): string | null =>
+    owner === null ? null : staffAgents.get(owner) ?? null;
   // 行尾的状态图标（用户 2026-11-30）：行里不再写状态文字，状态由 `aria-label` 说出，悬停时
   // 统一提示组件再显示一遍（`widgets/Tooltip.tsx`）。
   const statusIcon = (icon: StatusIcon) => {
@@ -506,8 +514,19 @@ export function InstancesPane({
     const terminal = byAddress.get(address);
     return terminal?.status ?? terminal?.state;
   };
-  const iconWithReports = (own: string | null | undefined, children: readonly InstanceNode[]) =>
-    children.length === 0 ? statusIconOf(own) : statusIconWithReports(own, descendantStatuses(children, rawStatusOf));
+  /**
+   * 这一行的状态图标：crew 实例、终端还活着、hc 又没给状态时是「启动中」（`statusIconFor`）。
+   * 不靠 `/api/staff`：`/api/instances` 的 `terminals` 本来就是 `hc ls --label crew=1` 的结果，
+   * 员工档案没加载完也要能显示启动中。
+   */
+  const statusFor = (
+    terminal: { status?: string | null; state?: string | null; agent?: string | null },
+    crew: boolean,
+  ): StatusIcon => statusIconFor(terminal.status ?? null, terminal.state, crew, terminal.agent);
+  const iconWithReports = (terminal: HcTerminal | InstanceParent, crew: boolean, children: readonly InstanceNode[]) =>
+    children.length === 0
+      ? statusFor(terminal, crew)
+      : statusIconWithReports(statusFor(terminal, crew), descendantStatuses(children, rawStatusOf));
 
   /** 实例行（树的叶子和节点、以及没有树时的平铺列表共用）。 */
   const instanceRow = (
@@ -571,9 +590,9 @@ export function InstancesPane({
         {...drag.row(options.key, options.group, options.present, renaming !== terminal.address, terminal.address === undefined ? null : { address: terminal.address })}
       >
         {options.extra}
-        {agentIcon(terminal.agent)}
+        {agentIcon(terminal.agent, staffAgentOf(owner))}
         {nameCell(terminal)}
-        {statusIcon(iconWithReports(terminal.status ?? terminal.state, options.children))}
+        {statusIcon(iconWithReports(terminal, true, options.children))}
       </div>
     );
   };
@@ -622,6 +641,7 @@ export function InstancesPane({
     const shown = parent === null ? null : shownOf(parent);
     const parentName = (shown === null ? null : spokenName(shown)) ?? t("(unnamed)");
     const owner = parent === null ? null : staffOfInstance(parent, staffNames);
+    const parentAgent = staffAgentOf(owner);
     const gk = groupKey(parent);
     const kids = orderedChildren(gk, group.children);
     /** 结束组头会连带结束它下面所有实例（hc 的 `die_with_parent`）。 */
@@ -731,16 +751,22 @@ export function InstancesPane({
           )}
         >
           {twisty(key)}
-          {agentIcon(parent?.agent)}
+          {agentIcon(parent?.agent, parentAgent)}
           {label}
           {/* 没有图标可画的 agent（opencode、gemini、zsh……）仍在名字后写出名字，信息不会因为
-              换成图标而丢掉；pi / claude / codex 由图标 + 提示给出，不再重复。 */}
-          {parent?.agent && agentIconName(parent.agent) === null ? (
+              换成图标而丢掉；pi / claude / codex 由图标 + 提示给出，不再重复。刚启动的实例 hc 报的是
+              `zsh`，档案里的 agent 已经画成图标，这时不再多写一个 `zsh`。 */}
+          {parent?.agent && agentIconOf(parent.agent, parentAgent) === null ? (
             <FadeLine className="faint">{` ${parent.agent}`}</FadeLine>
           ) : null}
           {gone ? <FadeLine className="faint">{t("Gone")}</FadeLine> : null}
-          {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。 */}
-          {parent === null ? <span className="inst-st" /> : statusIcon(iconWithReports(parent.status ?? parent.state, group.children))}
+          {/* 没有上级终端就没有状态可说：只占位，保持和实例行的图标列对齐。组头只有认得出员工时
+              才算 crew 实例：网页里新开的组头没状态仍是问号。 */}
+          {parent === null ? (
+            <span className="inst-st" />
+          ) : (
+            statusIcon(iconWithReports(parent, owner !== null, group.children))
+          )}
         </div>
         {open ? kids.map((node) => renderNode(node, 1, gk, kids.map(nodeKey))) : null}
       </div>

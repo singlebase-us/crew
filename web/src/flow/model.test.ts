@@ -4,18 +4,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowGraphNode, FlowGraphReply } from "../api/types";
+import { statusIconFor } from "../shell/instStatus.ts";
 import {
   buildFlow,
   fillViewport,
+  isStarting,
   litPath,
   normalizeStatus,
   sortByStatus,
   type Status,
 } from "./model.ts";
 
-function node(address: string, parent: string | null, status: string | null, kind: "root" | "staff" = "staff"): FlowGraphNode {
+function node(
+  address: string,
+  parent: string | null,
+  status: string | null,
+  kind: "root" | "staff" = "staff",
+  agent: string | null = "pi",
+): FlowGraphNode {
   return {
-    address, kind, parent, present: true, cycle: false, name: `${address}-name`, alias: null, where: "p / 1", agent: "pi",
+    address, kind, parent, present: true, cycle: false, name: `${address}-name`, alias: null, where: "p / 1", agent,
     state: "live", status, staff: kind === "staff" ? `s-${address}` : null, title: null, model: null,
   };
 }
@@ -24,7 +32,8 @@ function node(address: string, parent: string | null, status: string | null, kin
 //    │     └─ a2
 //    └─ b ─── b1
 function graph(status: Record<string, string | null> = {}): FlowGraphReply {
-  const s = (k: string) => status[k] ?? "idle";
+  // 显式给 `null` 就是「hc 没给状态」（刚启动的实例），没给这个键才是默认的 idle。
+  const s = (k: string) => (k in status ? (status[k] ?? null) : "idle");
   return {
     generated_ms: 1_000_000,
     nodes: [
@@ -34,6 +43,12 @@ function graph(status: Record<string, string | null> = {}): FlowGraphReply {
     ],
     others: [],
   };
+}
+
+/** hc 还没认出 agent 的实例（`agent` 是前台程序名，比如 `zsh`）：这是「启动中」的真实形状。 */
+function unseen(g: FlowGraphReply): FlowGraphReply {
+  for (const n of g.nodes) n.agent = "zsh";
+  return g;
 }
 
 const lit = (flow: ReturnType<typeof buildFlow>) => ({
@@ -50,18 +65,80 @@ test("unknown_status_drawn_as_idle", () => {
   assert.equal(normalizeStatus(null), "idle");
   assert.equal(normalizeStatus(undefined), "idle");
   for (const s of ["working", "blocked", "done", "idle"]) assert.equal(normalizeStatus(s), s);
-  const flow = buildFlow(graph({ a: "starting", b: null }));
+  // hc 真给出陌生状态词（这里借 `starting`）仍是 idle，原词留在 `rawStatus`；「启动中」是另一条路（`isStarting`）。
+  const flow = buildFlow(graph({ a: "starting", b: "weird" }));
   const a = flow.nodes.find((n) => n.address === "a");
   assert.equal(a?.status, "idle");
   assert.equal(a?.rawStatus, "starting");
+  assert.equal(flow.nodes.find((n) => n.address === "b")?.status, "idle");
 });
 
-test("status_rank_blocked_working_done_idle", () => {
+test("status_rank_blocked_working_done_starting_idle", () => {
   const list: { id: string; status: Status }[] = [
     { id: "1", status: "idle" }, { id: "2", status: "done" }, { id: "3", status: "working" },
-    { id: "4", status: "blocked" }, { id: "5", status: "working" },
+    { id: "4", status: "blocked" }, { id: "5", status: "working" }, { id: "6", status: "starting" },
   ];
-  assert.deepEqual(sortByStatus(list).map((x) => x.id), ["4", "3", "5", "2", "1"]);
+  assert.deepEqual(sortByStatus(list).map((x) => x.id), ["4", "3", "5", "2", "6", "1"]);
+});
+
+// ---- 启动中（PLAN §4.8）：刚启动、hc 还没认出来的 crew 实例 ----
+
+test("starting_matches_the_sidebar_rule", () => {
+  // 左栏与协作图必须同时进入「启动中」（PLAN §4.8）：两边各写一份判定（`model.ts` 只能 `import type`），
+  // 这里对同一批输入比对结果，一边改了另一边没跟上就会挂。
+  for (const status of [null, "", "idle", "working", "blocked", "done", "error", "weird"]) {
+    for (const state of ["live", "finished", null]) {
+      for (const kind of ["staff", "root"] as const) {
+        for (const staff of ["s-a", null]) {
+          for (const agent of [null, "", "zsh", "pi", "claude-code", "Codex"]) {
+            const n = { kind, staff, state, agent, rawStatus: status };
+            const crew = kind === "staff" || staff !== null;
+            assert.equal(
+              isStarting(n),
+              statusIconFor(status, state, crew, agent).name === "starting",
+              `status=${String(status)} state=${String(state)} kind=${kind} staff=${String(staff)} agent=${String(agent)}`,
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+test("starting_crew_instance_without_a_status_is_starting", () => {
+  const flow = buildFlow(unseen(graph({ a: null, b: "idle" })));
+  const a = flow.nodes.find((n) => n.address === "a");
+  assert.equal(a?.status, "starting");
+  assert.equal(a?.rawStatus, null);
+  // hc 认出来了就以 hc 为准。
+  assert.equal(flow.nodes.find((n) => n.address === "b")?.status, "idle");
+});
+
+test("starting_needs_a_live_crew_instance", () => {
+  const g = unseen(graph({ a: null }));
+  // 终端已不在（hc 不再列它，或已结束）：不能冒充启动中。
+  const gone = g.nodes.find((n) => n.address === "a");
+  if (gone !== undefined) gone.state = "finished";
+  // 根节点没有 crew.staff（hc 认不出的陌生终端）也不算 crew 实例。
+  const root = g.nodes.find((n) => n.address === "r");
+  if (root !== undefined) root.staff = null;
+  const flow = buildFlow(g);
+  assert.equal(flow.nodes.find((n) => n.address === "a")?.status, "idle");
+  assert.equal(flow.nodes.find((n) => n.address === "r")?.status, "idle");
+});
+
+test("starting_needs_an_agent_hc_has_not_recognised", () => {
+  // 评审 P2：hc 认出 agent（pi / claude / codex）之后还没给状态，是无状态可报，照实画 idle，不能一直说启动中。
+  const g = graph({ a: null });
+  const a = g.nodes.find((n) => n.address === "a");
+  if (a !== undefined) a.agent = "claude-code";
+  const flow = buildFlow(g);
+  assert.equal(flow.nodes.find((n) => n.address === "a")?.status, "idle");
+});
+
+test("starting_is_not_lit_like_working", () => {
+  const flow = buildFlow(unseen(graph({ a: null })));
+  assert.deepEqual(lit(flow), { nodes: [], links: [] });
 });
 
 test("lit_path_from_root_to_working", () => {

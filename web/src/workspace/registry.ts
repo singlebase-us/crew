@@ -8,7 +8,7 @@ import { type Content, type ContentKind, contentKey, type OpenIntent, placementO
  * 状态图标的名字，和 `widgets/statusGlyph.tsx` 的 `StatusName` 是同一个集合。这里再写一遍是因为本文件
  * 只许 import `model/`（PLAN §4.26），`widgets/` 进不来；改那边要一起改。
  */
-export type PaneStatus = "working" | "idle" | "blocked" | "done" | "unknown";
+export type PaneStatus = "working" | "idle" | "blocked" | "done" | "unknown" | "starting";
 
 /** 工作区交给内容的命令（全局按键算出来的、要由当前内容处理的那几个）。 */
 export type PaneCommand =
@@ -25,8 +25,8 @@ export interface PaneTitle {
   /** 主名（DESIGN 第 24 条：title 为主名、实例名区分）；地址不显示（用户 2026-12-09：内部信息不做悬停提示）。 */
   name: string;
   cwd: string | null;
-  /** 状态图标（同左栏 `statusIconOf`）：图标名、`.st.<cls>` 颜色类、已翻译的文字；没有状态时为 `null`。 */
-  status: { name: PaneStatus; cls: "w" | "i" | "b" | "d"; label: string } | null;
+  /** 状态图标（同左栏 `statusIconFor`，含「启动中」）：图标名、`.st.<cls>` 颜色类、已翻译的文字；没有状态时为 `null`。 */
+  status: { name: PaneStatus; cls: "w" | "i" | "b" | "d" | "s"; label: string } | null;
   /** 网页新开的 shell：名字前加「shell」标签（WK4 起才会为真）。 */
   shell: boolean;
   /**

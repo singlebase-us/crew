@@ -22,6 +22,20 @@ export function agentIconName(agent: string | null | undefined): AgentIconKey | 
   return KEYS[name] ?? null;
 }
 
+/**
+ * 实例行上的图标键：hc 认出来就以 hc 为准，认不出来时用员工档案里的 agent（用户 2026-12-09）。
+ *
+ * 刚 `crew dispatch` / `crew run` 时 agent 进程还没发 OSC 7501，hc 报的是前台程序（`zsh`、
+ * `powershell.exe`……），图标会空一格；crew 自己知道这个员工用哪个 agent（`/api/staff` 的
+ * `StaffSummary.agent`），这时先按档案画。hc 一认出来（`agent` 变成 pi / claude / codex）就换成 hc 的。
+ */
+export function agentIconOf(
+  hcAgent: string | null | undefined,
+  staffAgent: string | null | undefined,
+): AgentIconKey | null {
+  return agentIconName(hcAgent) ?? agentIconName(staffAgent);
+}
+
 /** 图标和悬停提示上的 agent 名（品牌名，不进词典）。 */
 export const AGENT_ICON_LABELS: Readonly<Record<AgentIconKey, string>> = {
   pi: "pi",

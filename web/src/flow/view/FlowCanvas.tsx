@@ -55,7 +55,13 @@ export const NODE_W = 216;
 export const NODE_H = 46;
 
 /** 状态一定和图标一起出现，不只靠颜色（同左栏实例树，图标在 `widgets/statusGlyph.tsx`）。 */
-export const STATUS_KEY: Record<Status, Msg> = { working: "working", idle: "idle", blocked: "blocked", done: "done" };
+export const STATUS_KEY: Record<Status, Msg> = {
+  working: "working",
+  idle: "idle",
+  blocked: "blocked",
+  done: "done",
+  starting: "Starting",
+};
 
 export interface FlowCanvasProps {
   flow: FlowGraph;
@@ -350,8 +356,8 @@ function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
 
 function Legend() {
   const t = useT();
-  const statuses: Status[] = ["working", "blocked", "done", "idle"];
-  const cls: Record<Status, string> = { working: "w", blocked: "b", done: "d", idle: "i" };
+  const statuses: Status[] = ["working", "blocked", "done", "starting", "idle"];
+  const cls: Record<Status, string> = { working: "w", blocked: "b", done: "d", starting: "s", idle: "i" };
   return (
     <ul className="flow-legend" aria-label={t("Legend")}>
       {statuses.map((s) => (
