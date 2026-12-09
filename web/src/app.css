@@ -13,7 +13,6 @@
   /* 协作图（PLAN §4.16）：只从上面的主题变量派生，亮色自动跟随，不另造一套颜色。 */
   --flow-node: var(--panel); --flow-node-root: var(--panel2); --flow-node-line: var(--line2);
   --flow-edge: color-mix(in srgb, var(--faint) 75%, var(--bg)); --flow-lit: var(--w);
-  --flow-lane: color-mix(in srgb, var(--panel2) 70%, transparent);
   --flow-warn: var(--b); --flow-gone: var(--faint);
   --flow-motion: 120ms ease-out;
   /* 顶栏与左栏顶部（标签栏所在的那条）：底色、下边线、选中标签的描边（用户 2026-12-09 #411，照 Obsidian）。
@@ -642,7 +641,8 @@ button.twisty:hover { color: var(--fg); }
    和左右边距一样；间距统一走 --flow-pad，普通视图与全屏各一档）。 */
 #flow.body { max-width: none; display: flex; flex-direction: column; --flow-pad: 28px; padding: 20px var(--flow-pad) var(--flow-pad); }
 .flow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.flow-head > h2 { margin: 0 auto 0 0; }
+/* 没有大标题（用户 2026-12-09）：图例占左边剩下的宽度，按钮靠右。 */
+.flow-head > .flow-legend { flex: 1 1 auto; margin: 0; padding: 0; }
 #flow-fullscreen { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 #flow-fullscreen:hover, #flow-fullscreen.on { color: var(--fg); }
 #flow-fullscreen.on { background: var(--panel2); }
@@ -653,6 +653,9 @@ button.twisty:hover { color: var(--fg); }
 #flow-layout .btn + .btn { margin-left: -1px; }
 #flow-layout .btn:first-of-type { border-radius: var(--radius) 0 0 var(--radius); }
 #flow-layout .btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+/* 复位位置：只有图标（名字在 aria-label）。 */
+#flow-reset { display: inline-flex; align-items: center; justify-content: center; padding: 4px 7px; color: var(--muted); }
+#flow-reset:hover { color: var(--fg); }
 #flow-layout .btn.on { color: var(--fg); background: var(--panel2); border-color: var(--line2); box-shadow: inset 0 -2px 0 var(--accent); }
 #flow .banner { margin: 12px 0 0; border: 1px solid var(--line2); border-left: 3px solid var(--flow-warn); border-radius: var(--radius); }
 
@@ -663,7 +666,9 @@ button.twisty:hover { color: var(--fg); }
 
 /* 铺满页面（PLAN §4.16）：fixed 盖住顶栏和左栏，不走 Fullscreen API。
    页面排成一列：表头、图（占满剩余高度）；普通视图与全屏共用同一套画布尺寸和视口规则。 */
-#flow.full { position: fixed; inset: 0; isolation: isolate; --flow-pad: 16px; padding: 12px var(--flow-pad) var(--flow-pad); background: var(--bg); overflow: hidden; }
+/* 铺满时要压过左栏的拖动条（`.aside-handle` 是 z-index 5，它的 1px 竖线和拖动热区原来会透到协作图上、还能拖），
+   又要低于右键菜单（20）与提示（30）。 */
+#flow.full { position: fixed; inset: 0; z-index: 10; isolation: isolate; --flow-pad: 16px; padding: 12px var(--flow-pad) var(--flow-pad); background: var(--bg); overflow: hidden; }
 #flow .flow-graph > p { flex: 1; margin: 0; min-height: 132px; display: grid; place-items: center; padding: 24px; text-align: center; border: 1px dashed var(--line2); border-radius: var(--radius); background: var(--panel); }
 #flow .flow-graph > p::before { content: "◇"; display: block; margin-bottom: 4px; font-size: 18px; color: var(--faint); }
 
@@ -673,7 +678,9 @@ button.twisty:hover { color: var(--fg); }
 .flow-legend .st { font-size: 12px; }
 .flow-legend .swatch { overflow: visible; }
 .flow-legend .gone-box { fill: none; stroke: var(--flow-gone); stroke-dasharray: 3 2; }
-.flow-legend .edge-lit-sample { fill: none; stroke: var(--flow-lit); stroke-width: 2; }
+/* 图例里的「工作中」不心跳：图上没人在工作时，这一页一帧都不该画。 */
+.flow-legend .st-working::after { display: none; }
+.flow-legend .edge-lit-sample { fill: none; stroke: var(--flow-lit); stroke-width: 2; stroke-dasharray: 5 4; }
 .chip-sample { font-size: 10.5px; line-height: 14px; min-width: 18px; padding: 0 4px; text-align: center; border: 1px solid var(--line2); border-radius: 3px; }
 .chip-sample.warn { color: var(--flow-warn); border-color: var(--flow-warn); }
 .chip-sample.soft { color: var(--muted); }
@@ -708,51 +715,78 @@ button.twisty:hover { color: var(--fg); }
 
 /* 节点：React Flow 在节点不可拖、不可选时给外层 pointer-events: none，内容要自己打开，
    否则悬停、点击都落到画布上（调研 R6）。 */
-.node { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 8px 0 12px; border: 1px solid var(--flow-node-line); border-radius: var(--radius); background: var(--flow-node); color: var(--fg); pointer-events: auto; line-height: 1.2; transition: border-color var(--flow-motion), background-color var(--flow-motion); }
+/* 节点（#296 改版）：左边 agent 标志 + 状态环，右边两行——名字·实例后缀·状态胶囊 / 在干什么·工作时长。 */
+.node { position: relative; width: 100%; height: 100%; display: grid; grid-template-columns: 30px minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; column-gap: 9px; row-gap: 4px; padding: 0 9px 0 10px; border: 1px solid var(--flow-node-line); border-radius: var(--radius); background: var(--flow-node); color: var(--fg); pointer-events: auto; line-height: 1.2; transition: border-color var(--flow-motion), background-color var(--flow-motion), opacity var(--flow-motion); }
 .node.root { background: var(--flow-node-root); }
-.node .rail { position: absolute; left: 3px; top: 7px; bottom: 7px; width: 3px; border-radius: 1.5px; background: var(--i); }
+/* agent 标志：底色是面板色，边框按状态着色、本身不动。工作中有一段蓝色高光沿着边框里侧顺时针绕圈跑
+   （用户 2026-12-09）：::before 是一块比框大的锥形渐变，只转它（transform，走合成层）；::after 是盖在中间的
+   底色，只露出边框里侧 2px 的一圈；标志在最上层。框 overflow: hidden，转的那块不出框。 */
+.node .badge { grid-row: 1 / 3; position: relative; isolation: isolate; overflow: hidden; box-sizing: border-box; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; border: 1.5px solid var(--line2); background: var(--panel2); }
+.node .badge .agent-icon { position: relative; z-index: 2; width: 18px; height: 18px; }
+.node .badge::before, .node .badge::after { content: ""; position: absolute; pointer-events: none; }
+.node .badge::after { inset: 2px; z-index: 1; border-radius: 4.5px; background: inherit; }
+.node[data-status="working"] .badge { border-color: color-mix(in srgb, var(--w) 55%, var(--line2)); }
+.node[data-status="working"] .badge::before { inset: -40%; z-index: 0; background: conic-gradient(from 0deg, transparent 0 62%, color-mix(in srgb, var(--w) 35%, transparent) 78%, var(--w) 92%, transparent 100%); animation: flow-orbit 1.6s linear infinite; }
+.node[data-status="waiting"] .badge { border-color: color-mix(in srgb, var(--w) 65%, var(--line2)); }
+.node[data-status="blocked"] .badge { border-color: var(--b); }
+.node[data-status="done"] .badge { border-color: color-mix(in srgb, var(--d) 75%, transparent); }
+@keyframes flow-orbit { to { transform: rotate(1turn); } }
 .node .l1, .node .l2 { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
-.node .glyph { flex: none; width: 10px; font-family: var(--mono); font-size: 12px; color: var(--i); }
 .node .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
 .node.root .name { font-weight: 500; }
 .node .tail { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--faint); }
-.node .kind { flex: none; margin-left: auto; font-size: 11px; color: var(--faint); }
-.node .l2 { padding-left: 0; }
+.node .kind { flex: none; font-size: 11px; color: var(--faint); }
+/* 状态胶囊：图标 + 字（不只靠颜色），总在第一行最右。 */
+.node .state { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 3px; padding: 0 6px 0 4px; border: 1px solid currentColor; border-radius: 999px; font-size: 10.5px; line-height: 15px; color: var(--i); }
+/* 胶囊里的图标不再心跳：工作中已经有旋转的状态环，一个节点只留一处在动。 */
+.node .state .st-working::after { display: none; }
+.node[data-status="working"] .state, .node[data-status="waiting"] .state { color: var(--w); }
+.node[data-status="blocked"] .state { color: var(--b); }
+.node[data-status="done"] .state { color: var(--d); }
 .node .sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--muted); }
+/* doing 行：一行不折，放不下时右端淡出（`.fade` / `.faded`，同左栏），不画省略号。 */
+.node .sub.fade { text-overflow: clip; }
+.node[data-status="working"] .sub.doing { color: var(--fg); }
 .node .sub .model { font-family: var(--mono); font-size: 11px; }
 .node .chip { flex: none; font-size: 10.5px; line-height: 14px; padding: 0 4px; min-width: 18px; text-align: center; border: 1px solid var(--line2); border-radius: 3px; background: var(--flow-node); color: var(--muted); }
 .node .chip.warn { border-color: var(--flow-warn); color: var(--flow-warn); }
-.node[data-status="working"] .rail { background: var(--w); }
-.node[data-status="working"] .glyph { color: var(--w); }
-.node[data-status="blocked"] .rail { background: var(--b); }
-.node[data-status="blocked"] .glyph { color: var(--b); }
-.node[data-status="done"] .rail { background: var(--d); }
-.node[data-status="done"] .glyph { color: var(--d); }
-.node[data-status="starting"] .rail { background: var(--muted); }
-.node[data-status="starting"] .glyph { color: var(--muted); }
+/* 工作时长（PLAN §4.38.5）：等宽数字，走秒时宽度不跳。 */
+.node .work { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.node .work[data-work="live"] { color: var(--w); }
+.node .work[data-work="paused"] { color: var(--faint); }
+.node .work .work-icon { flex: none; }
+/* 启动中（#417）：hc 还没认出 agent，胶囊与标志框都是灰的、框是虚线。 */
+.node[data-status="starting"] .state { color: var(--muted); }
+.node[data-status="starting"] .badge { border-style: dashed; border-color: var(--muted); }
 .node[data-status="blocked"] { border-color: color-mix(in srgb, var(--b) 55%, var(--flow-node-line)); }
+.node[data-status="idle"]:not(.lit) .badge { opacity: .8; }
 .node.lit { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }
 .node.gone { background: transparent; border-style: dashed; border-color: var(--flow-gone); }
 .node.gone .name, .node.gone .sub { color: var(--flow-gone); }
-.node.gone .rail { opacity: .45; }
+.node.gone .badge { opacity: .45; }
 .node[role="link"] { cursor: pointer; }
 .node[role="link"]:hover { background: var(--panel2); border-color: var(--muted); }
+.node[role="link"]:hover .badge { background: var(--panel); }
 .node.lit[role="link"]:hover { border-color: var(--flow-lit); }
 .node:focus { outline: none; }
 .node:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* 端口不可见、不可连。 */
 .flow-rf .react-flow__handle.port { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; opacity: 0; pointer-events: none; }
 
-/* 父子边：正交折线；工作路径加粗换色，亮的后画（FlowCanvas 排序）。 */
+/* 父子边：曲线（`sCurve` / `freeCurve`）；工作路径换色加粗、虚线朝下级流动（只有亮的边动，其余静止；亮的后画，FlowCanvas 排序）。
+   动画只在这张图看得见时才画：标签页隐藏、切到别的面板（display: none）浏览器都不排帧。 */
 .flow-rf .edge.tree { stroke: var(--flow-edge); stroke-width: 1.25; transition: stroke var(--flow-motion); }
-.flow-rf .edge.tree.lit { stroke: var(--flow-lit); stroke-width: 2; }
+.flow-rf .edge.tree.lit { stroke: var(--flow-lit); stroke-width: 2; stroke-dasharray: 5 4; animation: flow-run .9s linear infinite; }
+@keyframes flow-run { to { stroke-dashoffset: -9; } }
+@keyframes flow-breathe { 50% { opacity: .4; } }
 
-/* 阶段布局：每队一条泳道，隔行底色。 */
-.lane { width: 100%; height: 100%; border-radius: var(--radius); border: 1px solid var(--line); }
-.lane.alt { background: var(--flow-lane); }
 
 @media (prefers-reduced-motion: reduce) {
   #flow *, #flow-link { transition: none !important; animation: none !important; }
+  /* 减少动态不等于看不出在干活（借 magpie）：工作路径不流动，改成实线慢慢呼吸；状态环停在原地。 */
+  #flow .flow-rf .edge.tree.lit { stroke-dasharray: none; animation: flow-breathe 2.4s ease-in-out infinite !important; }
+  /* `#flow *` 选不中伪元素：绕圈的高光（::before）要单独停，换成整圈静止的高亮。 */
+  #flow .node[data-status="working"] .badge::before { animation: none; background: var(--w); opacity: .75; }
 }
 @media (max-width: 1080px) {
   /* 窄窗口：表头三组控件挤不下一行，全屏按钮只留图形（aria-label 仍是完整文字）。 */

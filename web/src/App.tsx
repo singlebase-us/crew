@@ -1048,6 +1048,7 @@ export function App() {
       onOpenTerminal: openTerminal,
       rootDirs,
       rootTitles,
+      staffAgents,
       onOpenProfile: select,
       onEnded: endedTerminal,
       ending: optimisticEnds.ending,

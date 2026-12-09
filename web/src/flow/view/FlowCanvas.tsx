@@ -14,31 +14,39 @@ import {
   Panel,
   Position,
   ReactFlow,
-  getSmoothStepPath,
+  useInternalNode,
   useReactFlow,
   useViewport,
   type Edge,
   type EdgeProps,
   type Node,
+  type NodeChangeset,
   type NodeHandle,
   type NodeProps,
 } from "@xyflow/react";
-import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
+import { Hourglass, Maximize, Pause, ZoomIn, ZoomOut } from "lucide-react";
 import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
-  fillViewport,
-  routeThrough,
+  boundsWithPins,
+  fitBounds,
+  freeCurve,
+  glideShape,
+  sCurve,
+  shapeMoved,
+  type EdgeStyle,
+  type Pins,
   type FlowGraph,
   type FlowNode,
-  type Point,
   type Shape,
   type Status,
 } from "../model.ts";
@@ -49,10 +57,14 @@ import type { Msg } from "../../i18n/core";
 import { useT, type TFn } from "../../i18n/I18nProvider";
 import { StatusGlyph } from "../../widgets/statusGlyph.tsx";
 import { Hint } from "../../widgets/Tooltip.tsx";
+import { AgentIcon } from "../../widgets/agentIcon.tsx";
+import { agentIconOf, type AgentIconKey } from "../../widgets/agentIcon.ts";
+import { formatDuration, nodeWork, type WorkShown } from "../workTime.ts";
+import { useSecond } from "../useSecond.ts";
 
 /** 节点尺寸：布局按它摆位置。 */
-export const NODE_W = 216;
-export const NODE_H = 46;
+export const NODE_W = 288;
+export const NODE_H = 58;
 
 /** 状态一定和图标一起出现，不只靠颜色（同左栏实例树，图标在 `widgets/statusGlyph.tsx`）。 */
 export const STATUS_KEY: Record<Status, Msg> = {
@@ -66,10 +78,20 @@ export const STATUS_KEY: Record<Status, Msg> = {
 export interface FlowCanvasProps {
   flow: FlowGraph;
   shape: Shape;
+  /** 连线的画法：树是 S 形曲线；环形（`free`）按两个节点的相对位置画曲线。 */
+  edgeStyle: EdgeStyle;
+  /** 拖过的节点（地址 → 左上角），盖过布局给的位置。 */
+  pins: Pins;
+  /** 松手后的位置表（不含正在拖的那一下）：视口按布局加上它们的范围铺（评审 P1-1）。 */
+  fitPins: Pins;
+  /** 拖动中（`done` 为假）与松手时（为真）的新位置表。 */
+  onPin: (pins: Pins, done: boolean) => void;
   /** 根节点的目录（地址 → 目录）：根节点显示「title · 所在目录」（用户 2026-12-02）。 */
   rootDirs: ReadonlyMap<string, string>;
   /** 根节点的主名（地址 → title）：根节点显示「title · 所在目录」（用户 2026-12-02）。 */
   rootTitles: ReadonlyMap<string, string>;
+  /** 员工名 → 档案里的 agent：hc 还没认出 agent（启动中）时标志按它画（`agentIconOf`，同左栏）。 */
+  staffAgents: ReadonlyMap<string, string>;
   /** 点节点打开它的终端（PLAN §4.23）；员工和根（Commander）都一样，终端已经不在的节点不可点。 */
   onOpenTerminal: (address: string) => void;
   /** 右键 / 菜单键节点：交给页面弹同一个菜单（PLAN §4.8）；画布自己不发请求。 */
@@ -135,9 +157,82 @@ function chips(node: FlowNode, t: TFn): Chip[] {
   return out;
 }
 
+// ---- 工作时长（PLAN §4.38.5）----
+
+// 按节点自己的状态算（`shown`：hc 原词过了已读轮次，未看的完成显示时长、看过的空闲不显示），不按 `lit`：
+// Commander 因下级在工作而亮起时没有时长。
+// 静止的（受阻、完成、出错）不订阅秒表，只有正在走的那块每秒重渲染，图的其余部分不动。
+
+function workText(shown: WorkShown, t: TFn): string {
+  const d = formatDuration(shown.ms);
+  return t(d.msg, d.params);
+}
+
+function WorkSpan({ shown }: { shown: WorkShown }) {
+  const t = useT();
+  return (
+    <span className="work" data-work={shown.kind}>
+      {shown.kind === "paused" ? <Pause className="work-icon" size={10} aria-hidden="true" /> : null}
+      {workText(shown, t)}
+    </span>
+  );
+}
+
+function LiveWork({ node }: { node: FlowNode }) {
+  const now = useSecond();
+  const shown = nodeWork(node, now);
+  return shown === null ? null : <WorkSpan shown={shown} />;
+}
+
+function WorkTime({ node }: { node: FlowNode }) {
+  if (node.work === null) return null;
+  if (node.shown === "working" && !node.waiting) return <LiveWork node={node} />;
+  const shown = nodeWork(node, 0);
+  return shown === null ? null : <WorkSpan shown={shown} />;
+}
+
+/**
+ * 读屏念的时长：只念静止的（受阻、完成、出错）；走秒的每秒变，写进 aria-label 会一直打扰读屏（PLAN §4.38.5）。
+ */
+function workSpoken(node: FlowNode, t: TFn): string | null {
+  if (node.shown === "working") return null;
+  const shown = nodeWork(node, 0);
+  if (shown === null) return null;
+  const time = workText(shown, t);
+  return shown.kind === "paused" ? t("worked {time} before it blocked", { time }) : t("worked {time}", { time });
+}
+
+/**
+ * 一行放不下时右端渐变淡出（同左栏 `shell/Instances.tsx` 的 `FadeLine`，共用 app.css 的 `.fade` / `.faded`）：
+ * 每次渲染后和尺寸变化时都量一次，真放不下才挂掩码。
+ */
+function FadeText({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  const measure = () => {
+    const el = ref.current;
+    if (el !== null) setOverflowing(el.scrollWidth > el.clientWidth + 1);
+  };
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <span ref={ref} className={["fade", className, overflowing ? "faded" : ""].filter(Boolean).join(" ")}>
+      {children}
+    </span>
+  );
+}
+
 // ---- 交互：焦点（悬停 / 键盘）与打开终端 ----
 
 interface Interact {
+  /** 刚拖完：松手那一下的 click 不算「打开终端」。 */
+  dragged: () => boolean;
   enter: (address: string) => void;
   leave: () => void;
   open: (node: FlowNode) => void;
@@ -145,6 +240,7 @@ interface Interact {
 }
 
 const InteractContext = createContext<Interact>({
+  dragged: () => false,
   enter: () => {},
   leave: () => {},
   open: () => {},
@@ -157,17 +253,15 @@ interface StaffData extends Record<string, unknown> {
   root: string | null;
   /** 根节点的主名（title；认不出员工时是终端名）。 */
   rootTitle: string | null;
-}
-interface LaneData extends Record<string, unknown> {
-  alt: boolean;
+  /** 标志画哪个 agent：hc 认出的优先，否则档案里的；都认不出为 `null`（只画底色）。 */
+  icon: AgentIconKey | null;
 }
 interface TreeData extends Record<string, unknown> {
   lit: boolean;
-  bends: Point[] | undefined;
+  style: EdgeStyle;
 }
 
 type StaffNodeT = Node<StaffData, "staff">;
-type LaneNodeT = Node<LaneData, "lane">;
 type TreeEdgeT = Edge<TreeData, "tree">;
 
 /**
@@ -204,7 +298,7 @@ function Ports() {
 
 function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const t = useT();
-  const { node, root, rootTitle } = data;
+  const { node, root, rootTitle, icon } = data;
   // 根节点（组头）显示「title · 所在目录」（用户 2026-12-02）：目录还没回来时只有名字，和以前一样。
   // 与左栏组头共用 `rootName`：员工 title → 终端名 → 目录，两处显示同一个名字（评审 P2）。
   const main = node.kind === "root" ? rootName(rootTitle, node.name, root) : null;
@@ -229,24 +323,31 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   const title = gone ? t("terminal is gone") : secondary(node);
   const model = gone || node.kind === "root" ? "" : (node.model ?? "");
   const fallback = title === "" && model === "" ? (node.agent ?? "") : "";
-  // 第二行优先写「在干什么」（crew.doing，PLAN §4.33）。
+  // 第二行优先写「在干什么」（crew.doing，PLAN §4.33），放不下时右端淡出。
   const doing = gone ? null : doingLine(node.doing);
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
-  const state = t(STATUS_KEY[node.status]);
-  const label = clickable
+  // 等待（自己空闲 / 完成、下级在干活）：蓝色、写「等待中」、不计时（用户 2026-12-09）。
+  const shownStatus = node.waiting ? "waiting" : node.status;
+  const state = node.waiting ? t("waiting") : t(STATUS_KEY[node.status]);
+  // 胶囊写 hc 的原词：`error` 画成受阻的颜色（同左栏），字照写「出错」。
+  const stateWord = node.rawStatus === "error" ? t("error") : state;
+  const worked = gone ? null : workSpoken(node, t);
+  const label0 = clickable
     ? t("Open the terminal of {name} ({state})", { name: nameOf(node, t), state })
     : t("{name} ({state})", { name: nameOf(node, t), state });
+  const label = worked === null ? label0 : t("{label}, {worked}", { label: label0, worked });
   return (
     <div
       className={cls}
       data-address={node.address}
       data-staff={node.staff ?? undefined}
       data-kind={node.kind}
-      data-status={node.status}
+      data-status={shownStatus}
+      data-raw={node.rawStatus ?? undefined}
       tabIndex={0}
       role={clickable ? "link" : "group"}
       aria-label={label}
-      onClick={clickable ? () => act.open(node) : undefined}
+      onClick={clickable ? () => (act.dragged() ? undefined : act.open(node)) : undefined}
       onKeyDown={onKey}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -259,18 +360,22 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       onBlur={act.leave}
     >
       <Ports />
-      <span className="rail" aria-hidden="true" />
+      {/* agent 标志 + 状态环（环在 app.css 的 .badge::after，按 data-status 着色、工作中旋转）。 */}
+      <span className="badge" aria-hidden="true">
+        <AgentIcon agent={icon} size={18} />
+      </span>
       <div className="l1">
-        <span className="glyph" aria-hidden="true">
-          <StatusGlyph name={node.status} />
-        </span>
         <span className="name">{main ?? primary(node) ?? t("(unnamed)")}</span>
         {tail !== "" ? <span className="tail">{tail}</span> : null}
         {node.kind === "root" ? <span className="kind">{t("root")}</span> : null}
+        <span className="state" aria-hidden="true">
+          {node.waiting ? <Hourglass size={9} aria-hidden="true" /> : <StatusGlyph name={node.status} size={9} />}
+          {stateWord}
+        </span>
       </div>
       <div className="l2">
         {doing !== null ? (
-          <span className="sub doing">{doing}</span>
+          <FadeText className="sub doing">{doing}</FadeText>
         ) : (
           <span className="sub">
             {title}
@@ -286,40 +391,26 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
             </span>
           </Hint>
         ))}
+        {gone ? null : <WorkTime node={node} />}
       </div>
     </div>
   );
 }
 
-function LaneNode({ data }: NodeProps<LaneNodeT>) {
-  return <div className={data.alt ? "lane alt" : "lane"} aria-hidden="true" />;
-}
-
-/** 折线加圆角（半径不超过相邻两段各自的一半）。点列相邻两点只差 x 或只差 y。 */
-function roundedPath(pts: readonly Point[], radius: number): string {
-  const first = pts[0];
-  if (first === undefined) return "";
-  let d = `M${first.x},${first.y}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [u, p, w] = [pts[i - 1] as Point, pts[i] as Point, pts[i + 1] as Point];
-    const r = Math.min(radius, Math.hypot(p.x - u.x, p.y - u.y) / 2, Math.hypot(w.x - p.x, w.y - p.y) / 2);
-    const ux = Math.sign(p.x - u.x);
-    const uy = Math.sign(p.y - u.y);
-    const wx = Math.sign(w.x - p.x);
-    const wy = Math.sign(w.y - p.y);
-    d += `L${p.x - ux * r},${p.y - uy * r}Q${p.x},${p.y} ${p.x + wx * r},${p.y + wy * r}`;
-  }
-  const last = pts[pts.length - 1] as Point;
-  return `${d}L${last.x},${last.y}`;
-}
-
-function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps<TreeEdgeT>) {
-  // 有 dagre 给的拐点就沿它走（跨列的长边不穿过中间的节点）；没有才退回 smoothstep。
-  const bends = data?.bends;
+function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, data }: EdgeProps<TreeEdgeT>) {
+  // 环形：按两个节点此刻的盒子（拖动中也跟着）画，不走固定的左右端口。
+  const a = useInternalNode(source);
+  const b = useInternalNode(target);
+  const boxOf = (n: typeof a) =>
+    n === undefined
+      ? null
+      : { x: n.internals.positionAbsolute.x, y: n.internals.positionAbsolute.y, w: n.measured.width ?? n.width ?? 0, h: n.measured.height ?? n.height ?? 0 };
+  const from = boxOf(a);
+  const to = boxOf(b);
   const path =
-    bends === undefined
-      ? getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 })[0]
-      : roundedPath(routeThrough({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, bends), 8);
+    data?.style === "free" && from !== null && to !== null
+      ? freeCurve(from, to)
+      : sCurve({ x: sourceX, y: sourceY }, { x: targetX, y: targetY });
   return (
     <BaseEdge
       path={path}
@@ -332,7 +423,7 @@ function TreeEdge({ source, target, sourceX, sourceY, targetX, targetY, sourcePo
   );
 }
 
-const nodeTypes = { staff: StaffNode, lane: LaneNode };
+const nodeTypes = { staff: StaffNode };
 const edgeTypes = { tree: TreeEdge };
 
 /** 视口的边距与缩放范围：不放大到超过 1 倍（字不会糊）。普通与全屏共用同一套。 */
@@ -352,9 +443,48 @@ function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
   return null;
 }
 
+// ---- 重排过渡（借 magpie 路由页的 FLIP）----
+
+/** 节点从旧位置滑到新位置的时长；边每帧跟着节点重算（React Flow 按节点坐标画边，只给节点加 CSS 过渡边会脱节）。 */
+const GLIDE_MS = 260;
+const easeOut = (k: number) => 1 - (1 - k) ** 3;
+const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
+/**
+ * 画在屏幕上的布局：实例增减让 dagre 重排时，节点在 `GLIDE_MS` 里滑过去，而不是一下跳到新位置。
+ * 只在真有节点挪动时排帧，滑完就停；途中又来新布局，从当前画着的位置接着滑。减少动态时直接到位。
+ */
+function useGlide(shape: Shape): Shape {
+  const [drawn, setDrawn] = useState(shape);
+  const drawnRef = useRef(shape);
+  useEffect(() => {
+    const from = drawnRef.current;
+    const show = (next: Shape) => {
+      drawnRef.current = next;
+      setDrawn(next);
+    };
+    if (from === shape) return;
+    if (!shapeMoved(from, shape) || reducedMotion()) {
+      show(shape);
+      return;
+    }
+    let frame = 0;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / GLIDE_MS);
+      show(glideShape(from, shape, easeOut(k)));
+      if (k < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [shape]);
+  return drawn;
+}
+
 // ---- 图例 ----
 
-function Legend() {
+/** 图例（页头左边，由 `FlowPage` 摆）：状态都带图标，不只靠颜色。 */
+export function Legend() {
   const t = useT();
   const statuses: Status[] = ["working", "blocked", "done", "starting", "idle"];
   const cls: Record<Status, string> = { working: "w", blocked: "b", done: "d", starting: "s", idle: "i" };
@@ -368,6 +498,12 @@ function Legend() {
           {t(STATUS_KEY[s])}
         </li>
       ))}
+      <li>
+        <span className="st w">
+          <Hourglass size={12} aria-hidden="true" />
+        </span>
+        {t("waiting")}
+      </li>
       <li>
         <svg className="swatch" width={22} height={10} viewBox="0 0 22 10" aria-hidden="true">
           <path className="edge-lit-sample" d="M1,5 H21" />
@@ -386,12 +522,32 @@ function Legend() {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, onMenu }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, edgeStyle, pins, fitPins, onPin, rootDirs, rootTitles, staffAgents, onOpenTerminal, onMenu }: FlowCanvasProps) {
   const t = useT();
+  // 节点与边按画着的布局（重排时在滑）；视口按目标布局算，滑动时不跟着抖。
+  const drawn = useGlide(shape);
   const [focus, setFocus] = useState<string | null>(null);
+  // 拖动（#296 demo）：拖动中位置进 `pins`，松手写盘；松手后紧跟的那次 click 不开终端。
+  const draggedAt = useRef(0);
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
+  const onNodesChange = (changes: NodeChangeset<StaffNodeT>) => {
+    let next: Map<string, { x: number; y: number }> | null = null;
+    let done = false;
+    for (const c of changes.getByType("position")) {
+      if (c.position !== undefined) {
+        next ??= new Map(pinsRef.current);
+        next.set(c.id, { x: Math.round(c.position.x), y: Math.round(c.position.y) });
+      }
+      if (c.dragging === false) done = true;
+    }
+    if (next !== null) onPin(next, done);
+    else if (done) onPin(pinsRef.current, true);
+  };
 
   const interact = useMemo<Interact>(
     () => ({
+      dragged: () => performance.now() - draggedAt.current < 250,
       enter: (address) => setFocus(address),
       leave: () => setFocus(null),
       open: (node) => {
@@ -422,42 +578,34 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
     return out;
   }, [flow.nodes, live, known]);
 
-  const nodes = useMemo<(StaffNodeT | LaneNodeT)[]>(() => {
-    const lanes: LaneNodeT[] = shape.lanes.map((l, i) => ({
-      id: `lane:${l.key}`,
-      type: "lane",
-      position: { x: l.x, y: l.y },
-      width: l.w,
-      height: l.h,
-      zIndex: -1,
-      data: { alt: i % 2 === 1 },
-      className: "lane-node",
-      draggable: false,
-      selectable: false,
-      focusable: false,
-    }));
-    const ports = portBounds(shape.W, shape.H);
+  const nodes = useMemo<StaffNodeT[]>(() => {
+    const ports = portBounds(drawn.W, drawn.H);
     const staff: StaffNodeT[] = flow.nodes.flatMap((n) => {
-      const p = shape.pos.get(n.address);
+      const p = pins.get(n.address) ?? drawn.pos.get(n.address);
       if (p === undefined) return [];
       return [
         {
           id: n.address,
           type: "staff",
           position: p,
-          width: shape.W,
-          height: shape.H,
+          width: drawn.W,
+          height: drawn.H,
           handles: ports,
-          data: { node: n, root: rootDirs.get(n.address) ?? null, rootTitle: rootTitles.get(n.address) ?? null },
+          data: {
+            node: n,
+            root: rootDirs.get(n.address) ?? null,
+            rootTitle: rootTitles.get(n.address) ?? null,
+            icon: agentIconOf(n.agent, n.staff === null ? null : staffAgents.get(n.staff)),
+          },
           className: near !== null && !near.has(n.address) ? "is-dim" : near !== null && n.address === live ? "is-focus" : "",
-          draggable: false,
+          draggable: true,
           selectable: false,
           focusable: false,
         },
       ];
     });
-    return [...lanes, ...staff];
-  }, [flow, shape, near, live, rootDirs, rootTitles]);
+    return staff;
+  }, [flow, drawn, pins, near, live, rootDirs, rootTitles, staffAgents]);
 
   const edges = useMemo<TreeEdgeT[]>(() => {
     // 亮的边后画，压在暗的边上面。
@@ -468,7 +616,7 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
       target: l.to,
       sourceHandle: "p-out",
       targetHandle: "p-in",
-      data: { lit: l.lit, bends: shape.bends.get(`${l.from}>${l.to}`) },
+      data: { lit: l.lit, style: edgeStyle },
       // xyflow 默认念「Edge from t12j to t14m」：换成名字和关系。
       ariaLabel: t(l.lit ? "{to} reports to {from} (active path)" : "{to} reports to {from}", {
         from: labelOf(l.from),
@@ -478,7 +626,7 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
       selectable: false,
       focusable: false,
     }));
-  }, [flow, shape, live, labelOf, t]);
+  }, [flow, edgeStyle, live, labelOf, t]);
 
   // 画布始终占满 .flow-graph 剩下的高度（CSS flex），视口按容器尺寸算：节点少时居中且不放大，
   // 节点多时缩小到放得下，再靠滚轮缩放、拖动平移。普通视图和全屏共用这一套（用户 2026-12-08）。
@@ -504,12 +652,12 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
   }, []);
   // 铺满面板的视口：先按“右侧给缩放按钮留位”算，再看画布右下角是否真的会压住按钮。
   // 单节点、小图居中时碰不到右下角，就不扣这 44px（扣了会把窄面板里的字缩得太小）。
+  // 范围含拖过的节点（评审 P1-1）：只认松手后的位置，拖动中不跟着改视口。
+  const bounds = boundsWithPins(shape, fitPins);
   const candidate =
-    boxW > 0 && boxH > 0
-      ? fillViewport({ w: boxW, h: boxH }, { w: shape.width, h: shape.height }, { ...VIEW_OPT, reserve: 0 })
-      : null;
-  const candidateRight = candidate === null ? 0 : candidate.x + shape.width * candidate.zoom;
-  const candidateBottom = candidate === null ? 0 : candidate.y + shape.height * candidate.zoom;
+    boxW > 0 && boxH > 0 ? fitBounds({ w: boxW, h: boxH }, bounds, { ...VIEW_OPT, reserve: 0 }) : null;
+  const candidateRight = candidate === null ? 0 : candidate.x + (bounds.x + bounds.w) * candidate.zoom;
+  const candidateBottom = candidate === null ? 0 : candidate.y + (bounds.y + bounds.h) * candidate.zoom;
   const clearsControls =
     candidate !== null && (candidateRight <= boxW - CONTROLS_W || candidateBottom <= boxH - CONTROLS_H);
   const view =
@@ -517,11 +665,10 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
       ? { x: PAD, y: PAD, zoom: 1 }
       : clearsControls
         ? candidate
-        : fillViewport({ w: boxW, h: boxH }, { w: shape.width, h: shape.height }, VIEW_OPT);
+        : fitBounds({ w: boxW, h: boxH }, bounds, VIEW_OPT);
 
   return (
     <InteractContext.Provider value={interact}>
-      <Legend />
       <div
         ref={boxRef}
         className={`flow-rf ${shape.layout}${live !== null ? " has-focus" : ""}`}
@@ -536,7 +683,12 @@ export function FlowCanvas({ flow, shape, rootDirs, rootTitles, onOpenTerminal, 
           defaultViewport={view}
           minZoom={MIN_ZOOM}
           maxZoom={MAX_ZOOM}
-          nodesDraggable={false}
+          nodesDraggable
+          nodeDragThreshold={4}
+          onNodesChange={onNodesChange}
+          onNodeDragStop={() => {
+            draggedAt.current = performance.now();
+          }}
           nodesConnectable={false}
           nodesFocusable={false}
           edgesFocusable={false}

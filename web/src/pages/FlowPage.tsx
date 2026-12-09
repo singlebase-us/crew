@@ -1,15 +1,28 @@
 // 协作图页（`#flow`，PLAN §4.16）：布局切换、铺满页面，图是主角；加载与错误状态。
 //
 // 这里只管数据与骨架；节点、连线、图例的样子在 `web/src/flow/view/*`（ui-designer）。
-// 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-fullscreen`。
+// 稳定句柄：`#flow`、`#flow-layout button[data-layout]`、`#flow-reset`、`#flow-fullscreen`。
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
 import { exitFullscreen, useFullscreen } from "../flow/fullscreen";
 import { spoken } from "../flow/label.ts";
-import { LAYOUT_KEY, LAYOUTS, layoutFlow, parseLayout, type FlowGraph, type FlowNode, type LayoutName } from "../flow/model.ts";
-import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
+import { RotateCcw } from "lucide-react";
+import {
+  LAYOUT_KEY,
+  LAYOUTS,
+  edgeStyleOf,
+  layoutFlow,
+  parseLayout,
+  parsePins,
+  pinsKey,
+  type FlowGraph,
+  type FlowNode,
+  type LayoutName,
+  type Pins,
+} from "../flow/model.ts";
+import { FlowCanvas, Legend, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
 import type { Msg } from "../i18n/core";
 import { useI18n } from "../i18n/I18nProvider";
@@ -21,7 +34,7 @@ import type { Ending } from "../shell/useOptimisticEnds";
 import { FailureInline } from "../widgets/Failure";
 import { Hint } from "../widgets/Tooltip.tsx";
 
-const LAYOUT_KEY_OF: Record<LayoutName, Msg> = { tree: "Tree", stages: "Stages" };
+const LAYOUT_KEY_OF: Record<LayoutName, Msg> = { tree: "Tree", radial: "Radial" };
 
 function stored<T>(key: string, parse: (raw: string | null) => T): T {
   try {
@@ -44,6 +57,8 @@ export interface FlowPageProps {
   rootDirs: ReadonlyMap<string, string>;
   /** 根节点的主名（地址 → title，认不出员工时是终端名）：没有 title 就用节点自己的名字。 */
   rootTitles: ReadonlyMap<string, string>;
+  /** 员工名 → 档案里的 agent：hc 还没认出 agent（启动中）时，节点的标志按它画（同左栏，#417）。 */
+  staffAgents: ReadonlyMap<string, string>;
   onOpenTerminal: (address: string) => void;
   /** 节点的右键「打开档案」：选中这个员工（和左栏的同一个入口）。 */
   onOpenProfile: (name: string) => void;
@@ -58,7 +73,7 @@ export interface FlowPageProps {
   onFlowShown: (flow: FlowGraph | null) => void;
 }
 
-export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
+export function FlowPage({ rootDirs, rootTitles, staffAgents, onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
   const { t } = useI18n();
   const { flow, error, loading, refresh } = useFlow();
   const [menu, setMenu] = useState<MenuRequest | null>(null);
@@ -68,6 +83,10 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
     onEnded(ended);
   });
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
+  // 拖过的节点位置，每种布局一份，记在 localStorage，直到点「复位位置」（#296 demo）。
+  const [pins, setPins] = useState<Pins>(() => stored(pinsKey(layout), parsePins));
+  // 松手后的位置表：视口按它把拖出布局的节点也包进来（评审 P1-1）；拖动中不跟着变，视口不会一边拖一边跳。
+  const [settled, setSettled] = useState<Pins>(pins);
   const full = useFullscreen();
   const isFull = full.on;
 
@@ -82,7 +101,8 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
   }, [flow, onFlowShown]);
   useEffect(() => () => onFlowShown(null), [onFlowShown]);
 
-  // 只有节点变了才重排；轮询回来同样的数据不重算。
+  // 每次轮询带回来的 `nodes` 都是新数组，布局跟着重算（dagre，30 个节点时测不出代价）；位置没变时
+  // `useGlide` 不排帧。
   const nodes = shown?.nodes;
   const shape = useMemo(
     () => (nodes === undefined ? null : layoutFlow({ nodes }, layout, { W: NODE_W, H: NODE_H })),
@@ -92,7 +112,31 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
   const choose = (next: LayoutName) => {
     setLayout(next);
     save(LAYOUT_KEY, next);
+    const saved = stored(pinsKey(next), parsePins);
+    setPins(saved);
+    setSettled(saved);
   };
+  /** 拖动中只改内存，松手（`done`）才写 localStorage。 */
+  const pin = useCallback(
+    (next: Pins, done: boolean) => {
+      setPins(next);
+      if (!done) return;
+      setSettled(next);
+      save(pinsKey(layout), JSON.stringify(Object.fromEntries(next)));
+    },
+    [layout],
+  );
+  const resetPins = () => {
+    setPins(new Map());
+    setSettled(new Map());
+    save(pinsKey(layout), "{}");
+  };
+  // 已经不在图上的地址不再占着位置（下次重新上岗是新终端）。
+  const livePins = useMemo(() => {
+    if (nodes === undefined) return pins;
+    const known = new Set(nodes.map((n) => n.address));
+    return new Map([...pins].filter(([address]) => known.has(address)));
+  }, [pins, nodes]);
 
   /**
    * 节点的右键菜单（用户 2026-11-30 追加）：和左栏的行用同一份菜单项（`rowActions.ts`）。
@@ -112,8 +156,9 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
 
   return (
     <div id="flow" className={isFull ? "body full" : "body"}>
+      {/* 不再写「协作图」大标题：标签页与面板标题栏已经各写一次（用户 2026-12-09）。图例放在页头左边。 */}
       <div className="flow-head">
-        <h2>{t("Team flow")}</h2>
+        <Legend />
         <div id="flow-layout" role="group" aria-label={t("Layout")}>
           {LAYOUTS.map((name) => (
             <button
@@ -128,6 +173,12 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
             </button>
           ))}
         </div>
+        {/* 常驻（用户 2026-12-09）：没拖过时点了什么也不变。只有图标，名字在 aria-label，悬停时由统一的提示（#414）说。 */}
+        <Hint label={t("Reset positions")}>
+          <button id="flow-reset" type="button" className="btn icon" aria-label={t("Reset positions")} onClick={resetPins}>
+            <RotateCcw size={14} aria-hidden="true" />
+          </button>
+        </Hint>
         <Hint
           label={t(isFull ? "Exit full screen (Esc)" : "Fill the page with the team flow; press Esc to exit")}
           // 提示开着时 Esc 被它拦下：悬停在这个按钮上按 Esc 也要一次就退出铺满（评审 P1-1）。
@@ -164,8 +215,13 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
           <FlowCanvas
             flow={shown}
             shape={shape}
+            edgeStyle={edgeStyleOf(layout)}
+            pins={livePins}
+            fitPins={settled}
+            onPin={pin}
             rootDirs={rootDirs}
             rootTitles={rootTitles}
+            staffAgents={staffAgents}
             onOpenTerminal={onOpenTerminal}
             onMenu={nodeMenu}
           />

@@ -53,6 +53,9 @@ const node = (address: string, parent: string | null): FlowNode => ({
   lit: false,
   reportSource: parent === null ? null : "label",
   doing: null,
+  work: null,
+  waiting: false,
+  shown: "idle",
 });
 
 const flow = (): FlowGraph => ({
