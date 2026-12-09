@@ -1,9 +1,10 @@
-// 宿主整页行为该不该拦：缩放只在终端不接手时拦、刷新与后退一律拦、Backspace 只在非输入区拦、
+// 宿主整页行为该不该拦：缩放一律拦（不看键表与终端，PLAN §4.39.5）、刷新与后退一律拦、Backspace 只在非输入区拦、
 // 文件拖放与链接 / 图片拖拽的判断；宿主行为只 preventDefault，不阻止事件继续传给终端 / 编辑器。
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type KeyContext, type KeyLike } from "./bindings.ts";
+import { buildKeymap, defaultKeymap } from "../keymap/resolve.ts";
+import { captureCommand, type KeyContext, type KeyLike } from "./bindings.ts";
 import { browserGesture, captureOutcome, dragsBrowserPayload, isFileDrag } from "./browser.ts";
 
 function key(over: Partial<KeyLike>): KeyLike {
@@ -11,7 +12,8 @@ function key(over: Partial<KeyLike>): KeyLike {
 }
 
 function ctx(over: Partial<KeyContext>): KeyContext {
-  return { mac: false, dialogOpen: false, target: "other", zoomActive: false, paneActive: false, ...over };
+  const keymap = defaultKeymap(over.mac === true ? "mac" : "linux");
+  return { mac: false, keymap, dialogOpen: false, target: "other", zoomActive: false, paneActive: false, ...over };
 }
 
 function el(selectors: string[]) {
@@ -23,7 +25,7 @@ function el(selectors: string[]) {
   };
 }
 
-test("page zoom is the browser's when no terminal takes the keys, and left alone when one does", () => {
+test("page zoom keys are the browser's whether or not a terminal is shown", () => {
   for (const event of [
     key({ ctrlKey: true, key: "=", code: "Equal" }),
     key({ ctrlKey: true, key: "+", code: "NumpadAdd" }),
@@ -31,13 +33,34 @@ test("page zoom is the browser's when no terminal takes the keys, and left alone
     key({ ctrlKey: true, key: "0", code: "Digit0" }),
   ]) {
     assert.equal(browserGesture(event, ctx({})), "zoom");
-    assert.equal(browserGesture(event, ctx({ zoomActive: true })), null);
+    // PLAN §4.39.2 有意变化第 1 条：终端在显示时也算（缩放命令接走时 `captureOutcome` 先返回 swallow）。
+    assert.equal(browserGesture(event, ctx({ zoomActive: true })), "zoom");
   }
   // 终端缩放有 Cmd 一份；macOS 上 Ctrl+= 不是浏览器缩放，放给页面。
   assert.equal(browserGesture(key({ metaKey: true, key: "=", code: "Equal" }), ctx({ mac: true })), "zoom");
   assert.equal(browserGesture(key({ ctrlKey: true, key: "=", code: "Equal" }), ctx({ mac: true })), null);
-  // Ctrl+Alt+= 不是缩放（`zoomAction` 排除 Alt）。
+  // Ctrl+Alt+= 不是缩放（宿主手势表里没有带 Alt 的）。
   assert.equal(browserGesture(key({ ctrlKey: true, altKey: true, key: "=", code: "Equal" }), ctx({})), null);
+});
+
+test("page zoom keys are prevented even when the zoom commands are unbound", () => {
+  const unbound = ctx({ keymap: buildKeymap("linux", { zoom_in: [], zoom_out: [], zoom_reset: [] }), target: "field", zoomActive: true });
+  for (const event of [
+    key({ ctrlKey: true, key: "=", code: "Equal" }),
+    key({ ctrlKey: true, shiftKey: true, key: "+", code: "Equal" }),
+    key({ ctrlKey: true, key: "-", code: "Minus" }),
+    key({ ctrlKey: true, key: "0", code: "Digit0" }),
+    key({ ctrlKey: true, key: "+", code: "NumpadAdd" }),
+  ]) {
+    // 没有命令接走（终端里的程序照样收到这个键），宿主照样不整页缩放。
+    assert.equal(captureCommand(event, unbound), null, JSON.stringify(event));
+    assert.equal(captureOutcome(false, event, unbound), "prevent", JSON.stringify(event));
+  }
+  // 改了键也一样：原来的 Ctrl+= 不再缩放字号，宿主仍拦。
+  const moved = ctx({ keymap: buildKeymap("linux", { zoom_in: ["mod+alt+="] }), zoomActive: true });
+  assert.equal(captureCommand(key({ ctrlKey: true, key: "=", code: "Equal" }), moved), null);
+  assert.equal(browserGesture(key({ ctrlKey: true, key: "=", code: "Equal" }), moved), "zoom");
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, altKey: true, key: "=", code: "Equal" }), moved), { kind: "zoom", action: "in" });
 });
 
 test("reload keys are always the browser's, in every focus target", () => {

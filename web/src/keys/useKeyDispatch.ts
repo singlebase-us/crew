@@ -6,25 +6,26 @@
 // 捕获阶段挂在 window 上：比 xterm 的文本框早，拦下后它收不到；`preventDefault` 让 WebView
 // （WebView2 / WebKitGTK / Chromium）不做整页缩放。冒泡阶段给应用快捷键，编辑器、弹层先处理。
 //
-// 捕获阶段的命令一律吞掉，不看 `run` 的返回值：`captureCommand` 只返回应用自己占用的组合键（缩放、
-// Ctrl+Shift+W、Ctrl+Tab、Ctrl+Shift+T、拆分屏），处理得了处理不了都不该漏给终端——漏了 `Ctrl+Tab` 会作为
-// 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。组合键前缀（`Ctrl+K`）要先吞着等第二个键，等不到就
-// 按 `CHORD_TIMEOUT_MS` 作废（`chordStep`）。
+// 捕获阶段的命令一律吞掉，不看 `run` 的返回值：`captureCommand` 只返回键表里捕获阶段的命令（缩放、
+// 关标签页、换标签页、新标签页、拆分屏…，`keymap/commands.ts`），处理得了处理不了都不该漏给终端——漏了
+// `Ctrl+Tab` 会作为 0x09 发给 shell 触发补全（评审 I2 就是这种漏法）。两步键的前缀（默认 `Ctrl+K`）要先吞着
+// 等第二个键，等不到就按 `CHORD_TIMEOUT_MS` 作废（`chordStep`）。
 //
 // 应用没接走的宿主行为也在这里拦（`browser.ts`）：整页缩放、刷新、后退、Backspace 后退、文件拖放、
 // 拖链接 / 图片。桌面外壳里的 WebView 不会自己「像浏览器」，但网页驱动和 Linux 的 WebKitGTK 仍会。
 
 import { useEffect, useRef } from "react";
 import { focusInRow, noteKeyInput } from "./inputModality";
+import type { Keymap } from "../keymap/resolve.ts";
 import {
-  bubbleCommands,
+  bubbleMatches,
   captureCommand,
   type ChordPrefix,
   CHORD_TIMEOUT_MS,
   chordStep,
   type Command,
   type KeyContext,
-  prevents,
+  bubblePrevents,
   captureAction,
   wheelZoom,
   wheelZooms,
@@ -32,9 +33,11 @@ import {
 import { captureOutcome, dragsBrowserPayload, isFileDrag } from "./browser";
 
 export interface KeyDispatch {
-  /** 有终端在显示：缩放热键与 Ctrl+滚轮在这时缩放终端；其余时候同样的键要拦掉整页缩放。 */
+  /** 有效键表（`App.tsx` 按平台算好，引用不变时不重算）。 */
+  keymap: Keymap;
+  /** 有终端在显示：缩放键与 Ctrl+滚轮在这时缩放终端字号，其余时候缩放整个界面。 */
   zoomActive: boolean;
-  /** 工作区里有聚焦的格子：Ctrl+Shift+W 只在这时拦。 */
+  /** 工作区里有聚焦的格子：格子范围的命令（关标签页、分屏…）只在这时跑。 */
   paneActive: boolean;
   /** 员工搜索框的 id：焦点在它上面时 Esc / Enter 另有意思。 */
   searchId: string;
@@ -68,6 +71,7 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const context = (event: KeyboardEvent): KeyContext => ({
       mac,
+      keymap: latest.current.keymap,
       dialogOpen: document.querySelector("dialog[open]") !== null,
       target: targetKind(event.target, latest.current.searchId),
       zoomActive: latest.current.zoomActive,
@@ -78,13 +82,13 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       // 监听收不到，所以「输入方式」必须在这里记（复审 2-4）。
       noteKeyInput(focusInRow());
       const ctx = context(event);
-      // 组合键（`Ctrl+K` 打头）先算：前缀要吞着等第二个键，所以不能交给 `captureCommand`。
+      // 两步键先算：前缀要吞着等第二个键，所以不能交给 `captureCommand`。
       const step = chordStep(event, ctx, pending);
       if (timer !== null) clearTimeout(timer);
       timer = null;
       pending = step.next;
       if (pending !== null) {
-        // 等不到第二个键就把前缀丢掉；已经吞掉的 `Ctrl+K` 不补发，免得终端收到一个迟到的杀行键。
+        // 等不到第二个键就把前缀丢掉；已经吞掉的前缀不补发，免得终端收到一个迟到的杀行键。
         timer = setTimeout(() => {
           pending = null;
           timer = null;
@@ -112,8 +116,8 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       }
     };
     const onBubble = (event: KeyboardEvent) => {
-      for (const command of bubbleCommands(event, context(event))) {
-        if (latest.current.run(command) && prevents(command)) event.preventDefault();
+      for (const match of bubbleMatches(event, context(event))) {
+        if (latest.current.run(match.command) && bubblePrevents(match)) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onCapture, true);

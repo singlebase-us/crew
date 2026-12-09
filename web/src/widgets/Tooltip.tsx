@@ -7,12 +7,13 @@
 //
 // 用法：`main.tsx` 最外层套一层 `<TooltipProvider>`（所有提示共用同一套延迟），触发元素写成
 //
-//   <Hint label={t("New tab with a shell")} keys="Ctrl+Shift+T">
+//   <Hint label={t("New tab with a shell")} keys={useKeyLabel("new_shell_tab").keys}>
 //     <button className="icon-btn" aria-label={t("New tab with a shell")}>…</button>
 //   </Hint>
 //
 // - `label` 是**已经翻译好**的字符串（调用方写 `t(...)`）。`keys` 是键位原文（和帮助对话框同一种写法，
-//   不翻译），显示成 `<kbd>`。
+//   不翻译），显示成 `<kbd>`；有命令的键位一律从键表取（`keymap/KeymapProvider.tsx` 的 `useKeyLabel`，
+//   macOS 上是 Cmd），命令解绑时是 undefined、不显示。
 // - 名字和提示的关系：图标按钮、状态图标的可访问名称一律写在触发元素的 `aria-label` 上（读屏、
 //   verify-crew 的 `--name` 都靠它），提示只是给看得见的人的视觉补充；没有 `aria-label` 的图标不许只靠
 //   提示说明自己。提示打开期间 Radix 给触发元素挂 `aria-describedby`（Radix 的 Slot 会把它和调用方的值
@@ -56,8 +57,8 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
 export interface HintProps {
   /** 已经翻译好的提示文字（调用方 `t(...)`）。 */
   label: string;
-  /** 快捷键原文，如 `Ctrl+Shift+T`；多个键序用空格隔开（`Ctrl+K Ctrl+\`），各显示成一个 `<kbd>`。 */
-  keys?: string;
+  /** 快捷键原文，如 `Ctrl+Shift+T`；多个键序用空格隔开（`Ctrl+K Ctrl+\`），各显示成一个 `<kbd>`。undefined = 不显示。 */
+  keys?: string | undefined;
   /** 首选方位，放不下时自动翻到对侧。 */
   side?: "top" | "right" | "bottom" | "left";
   /**

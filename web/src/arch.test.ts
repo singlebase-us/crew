@@ -60,13 +60,15 @@ const TERM_ALLOWED = ["prefs", "api", "i18n", "widgets", "editor", "shell/theme.
 const RULES: Readonly<Record<string, Rule>> = {
   "workspace/model": { only: [] },
   "workspace/registry": { only: ["workspace/model"] },
-  "workspace/view": { only: ["workspace/model", "workspace/registry", "keys", "i18n", "widgets"] },
+  "workspace/view": { only: ["workspace/model", "workspace/registry", "keys", "keymap", "i18n", "widgets"] },
   panes: {
     only: ["workspace/registry", "workspace/model", "pages", "term", "term/session", "flow", "api", "i18n", "widgets", "shell"],
   },
   term: { only: ["term/session", ...TERM_ALLOWED] },
   "term/session": { only: ["term", ...TERM_ALLOWED] },
-  keys: { only: [] },
+  keys: { only: ["keymap"] },
+  // 命令表、认键、有效键表（PLAN §4.39.6）：纯模块，不 import 别的目录（说明存英文原句，调用方 `t()`）。
+  keymap: { only: [] },
   // app.toml 的字段表与写入队列（PLAN §4.36.4）：只认 `api/appConfig.ts` 的形状（`import type`），
   // IPC 的实例由 `main.tsx` 传进来。
   prefs: { only: ["api/appConfig.ts"] },
@@ -80,7 +82,7 @@ const DEFAULT_RULE: Rule = { never: ["workspace/view", "workspace/registry", "pa
  * 按文件追传递依赖的模块：从这里出发能走到的每个文件，所在模块都要在它自己的 `only` 里。直接边合法、
  * 经别的模块转手（re-export、再 import）走到禁区的也算违规。
  */
-const TRANSITIVE: readonly string[] = ["workspace/model", "workspace/registry", "workspace/view", "keys", "term/session"];
+const TRANSITIVE: readonly string[] = ["workspace/model", "workspace/registry", "workspace/view", "keys", "keymap", "term/session"];
 
 /** 现有的环（模块级的边），每条带理由。只豁免成环；必须与 PLAN §4.26 的例外清单一致。 */
 const EXCEPTIONS: Readonly<Record<string, string>> = {
@@ -773,6 +775,77 @@ test("component libraries and the Radix packages that inject <style> are not dep
 
 test("an import that does not resolve is reported instead of skipped", () => {
   assert.deepEqual(check([src("pages/a.ts", "./missing")], {}).violations, ["pages/a.ts -> pages/missing: cannot resolve the import"]);
+});
+
+// ---- keys/ 不按字面比较键名（PLAN §4.39.9） ----
+
+/** `keys/` 里允许按字面比较的键名：Esc / Tab / Enter（固定行）、修饰键自己、输入法的 `Process`。 */
+const KEY_LITERALS_ALLOWED: ReadonlySet<string> = new Set([
+  "Escape",
+  "Tab",
+  "Enter",
+  "Process",
+  ...["Control", "Meta", "Shift", "Alt", "AltGraph", "OS"],
+  ...["Control", "Shift", "Alt", "Meta", "OS"].flatMap((name) => [`${name}Left`, `${name}Right`]),
+]);
+
+/** `key` / `code` 与字符串字面量比较（两个方向、中间可以有 `.toLowerCase()` 这类调用）。 */
+const KEY_COMPARE = [
+  /\b(?:key|code)\b(?:\.\w+\(\s*\))*\s*[!=]==?\s*(["'`])([^"'`]*)\1/gu,
+  /(["'`])([^"'`]*)\1\s*[!=]==?\s*[\w.]*\b(?:key|code)\b(?!\s*\()/gu,
+];
+
+/** 绕开等号的写法：拿正则或字符串方法去认 `key` / `code`、对它们 `switch`、拿它们查集合或表（修饰键的认法在 `keymap/chord.ts` 的 `isModifierOnly`）。 */
+const KEY_MATCH = [
+  /\.has\(\s*[\w.]*\b(?:key|code)\s*\)/u,
+  /\[\s*[\w.]*\b(?:key|code)\s*\]/u,
+  /\.(?:exec|test|match)\(\s*[\w.]*\b(?:key|code)\s*\)/u,
+  /\b(?:key|code)\b(?:\.\w+\(\s*\))*\.(?:startsWith|endsWith|includes|match|test)\(/u,
+  /\bswitch\s*\(\s*[\w.]*\b(?:key|code)\b/u,
+];
+
+/** `keys/` 下非测试文件里按字面比较键名的地方：新命令要进 `keymap/commands.ts` 的命令表。 */
+function keyLiterals(sources: readonly Source[]): string[] {
+  const problems: string[] = [];
+  for (const source of sources) {
+    if (moduleOf(source.file) !== "keys") continue;
+    const body = code(source.text);
+    for (const pattern of KEY_COMPARE) {
+      for (const match of body.matchAll(pattern)) {
+        const literal = match[2] ?? "";
+        if (!KEY_LITERALS_ALLOWED.has(literal)) problems.push(`${source.file}: compares a key name literally (${JSON.stringify(literal)})`);
+      }
+    }
+    for (const pattern of KEY_MATCH) {
+      if (pattern.test(body)) problems.push(`${source.file}: matches key / code without the command table (${pattern.source})`);
+    }
+  }
+  return problems;
+}
+
+test("keys/ compares no key names literally outside the command table", () => {
+  // 真代码：`keys/` 下所有非测试文件（含 `browser.ts`）。
+  assert.deepEqual(keyLiterals(readSources()), []);
+  // 造出来的源码先证明这条能失败：两个方向的比较、`toLowerCase()`、正则、`startsWith`、`switch`。
+  const probes: Source[] = [
+    { file: "keys/a.ts", text: 'if (event.code === "KeyT") run();' },
+    { file: "keys/b.ts", text: 'if (event.key.toLowerCase() === "t") run();' },
+    { file: "keys/c.ts", text: 'if ("F5" === event.key) run();' },
+    { file: "keys/d.ts", text: "const index = /^Digit([1-8])$/.exec(event.code);" },
+    { file: "keys/e.ts", text: 'if (event.code.startsWith("Numpad")) return null;' },
+    { file: "keys/f.ts", text: 'switch (event.key) { case "ArrowLeft": return "left"; }' },
+    { file: "keys/g.ts", text: "if (event.key !== 'w') return;" },
+    { file: "keys/k.ts", text: 'const KEYS = new Set(["t"]);\nif (KEYS.has(event.key)) run();' },
+    { file: "keys/l.ts", text: "const command = TABLE[event.code];" },
+  ];
+  assert.equal(keyLiterals(probes).length, 9, keyLiterals(probes).join("\n"));
+  // 允许的：Esc / Enter / 修饰键 / Process，注释里写的，别的目录。
+  const fine: Source[] = [
+    { file: "keys/h.ts", text: 'if (event.key === "Escape" || event.code === "Escape") cancel();\nif (event.key === "Enter") go();' },
+    { file: "keys/i.ts", text: '// event.key === "t" was the old way\nconst m = event.key === "Process";' },
+    { file: "shell/j.ts", text: 'if (event.key === "ArrowUp") move(-1);' },
+  ];
+  assert.deepEqual(keyLiterals(fine), []);
 });
 
 // ---- 对真实代码 ----

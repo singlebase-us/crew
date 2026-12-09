@@ -1142,24 +1142,16 @@ DELETE /api/staff/<staff>  {confirm: "<staff>"}
 - **退出即移除**（§4.8 的乐观退出，2026-12-01 扩展到所有退出，交互模型 v2 X1–X5）：被结束的地址（含组头连带结束的下级）、自己退出的终端所在面板直接移除，兄弟面板补位；标签页空了就关；全部关完回空状态（提示「从左栏选一个终端，或按 Ctrl+Shift+T 新开 shell」）。不再有「已退出」提示层；退出码非零时右下角弹自动消失的提示（X1）。
 - **未保存检查**只在两处：员工标签页里换员工、关闭员工标签页。切标签页、开终端、去协作图、去设置都不再问（员工页常驻，不卸载）。
 - **路由**：hash 表示「当前聚焦的内容」——`#term/<地址>`、`#flow`、`#staff/<名字>`、`#settings`、`#settings/terminal`，格式不变（`web/src/hooks.ts` 的 `parseHash` / `routeHash` 不改）。外部改 hash（直达链接、verify-crew）= 对该内容发一次「打开」意图。
-- **快捷键**：工作区的组合键在 `window` 捕获阶段拦下、`preventDefault`，不发给终端里的程序；其余按键照旧。例外是终端的复制粘贴键（`Ctrl+C` / `Ctrl+V` 等，用户 2026-12-04）：在 xterm 的 `attachCustomKeyEventHandler` 里放行、不 `preventDefault`，让浏览器自己的 copy / paste 事件落到 xterm 的处理器上（见本节表格与「终端冲突的取舍」）。
+- **快捷键**：工作区的组合键在 `window` 捕获阶段拦下、`preventDefault`，不发给终端里的程序；其余按键照旧。例外是终端的复制粘贴键（`Ctrl+C` / `Ctrl+V` 等，用户 2026-12-04）：在 xterm 的 `attachCustomKeyEventHandler` 里放行、不 `preventDefault`，让浏览器自己的 copy / paste 事件落到 xterm 的处理器上（见下面复制粘贴的小表与「终端冲突的取舍」）。
 
-  | 按键（macOS） | 命令 | 终端聚焦时 |
+  键位、作用范围与「终端聚焦时拦不拦」只写在命令表一处：`web/src/keymap/commands.ts`，说明见 §4.39.2（KB1 起取代原来这里的快捷键表；帮助弹层、按钮提示、分发都查它）。复制粘贴的键不是命令（§4.39.2 的固定行），按平台的行为（`term/clipboardKeys.ts`）：
+
+  | 按键（macOS） | 做什么 | 终端聚焦时 |
   |---|---|---|
-  | Ctrl+Shift+T（Cmd+Shift+T） | 新标签页 + 新 shell | 拦下。传统编码里 Ctrl+Shift+T 与 Ctrl+T 是同一个字节，Ctrl+T 照常发给程序；只有开了 kitty 键盘协议、自己区分 Shift 的程序会收不到它 |
-  | Ctrl+Shift+G（Cmd+Shift+G） | 打开协作图：已开着就跳到那个标签页并聚焦，没开就新开一个常驻标签页（用户 2026-12-03）；工作区空着时也能用 | 拦下（同 Ctrl+Shift+T：传统编码里与 Ctrl+G 是同一个字节，Ctrl+G 照常发给程序） |
-  | Ctrl+Tab / Ctrl+Shift+Tab（同） | 下一个 / 上一个标签页 | 拦下（传统编码里与 Tab / Shift+Tab 无区别） |
-  | Ctrl+Shift+W（Cmd+Shift+W） | 关闭聚焦格子所在的整个标签页（固定页不关；含员工的标签页不结束其中的 shell，见「两种格子」与「含员工的标签页」） | 拦下（Ctrl+W 照常发给程序） |
   | Ctrl+C（Cmd+C） | 复制终端里的选区，复制后清掉选区（VS Code 同款；用户 2026-12-04） | Windows：有选区时拦下——浏览器原生 copy 事件，xterm 把选区写进剪贴板；没选区照旧发 `^C`。Linux：不拦，Ctrl+C 仍发 `^C`，复制用 Ctrl+Shift+C（浏览器不认这个组合，自己发一次 copy 事件）。macOS：Cmd+C，Ctrl+C 仍发给程序 |
   | Ctrl+V（Cmd+V） | 粘贴，走 xterm 的括号粘贴（用户 2026-12-04） | Windows：拦下——浏览器原生 paste 事件交给 xterm，不读剪贴板权限，桌面 app 里也能用。Linux：不拦，Ctrl+V 仍发 `^V`（readline 的引用下一个字符），粘贴用 Ctrl+Shift+V。macOS：Cmd+V。代价：Windows 上 `^V` 发不出去了（同上游 VS Code） |
-  | Ctrl+`\`（Cmd+`\`） | 向右拆一格，新格子里新开 shell（同标题栏「向右分屏」） | 拦下（Ctrl+`\` 在传统编码里是 SIGQUIT `0x1c`，终端收不到） |
-  | Ctrl+K Ctrl+`\`（Cmd+K Cmd+`\`） | 向下拆一格，同样新开 shell | 拦下（chord 的取舍同 VS Code 终端的 `allowChords`） |
-  | Ctrl+1…8（Cmd+1…8） | 聚焦第 1…8 格（从左到右、从上到下） | 拦下 |
-  | Ctrl+K Ctrl+←/→/↑/↓（Cmd+K Cmd+方向键） | 聚焦左 / 右 / 上 / 下的相邻格 | 拦下 |
-  | Ctrl+Alt+←/→/↑/↓（mac Cmd+Alt） | 把聚焦格搬到那一侧，与邻格换位置 | 拦下（终端收不到 Alt+方向键序列） |
-  | Ctrl+`=` / `-` / `0`、Ctrl+滚轮（Cmd） | 缩放全部终端的字号（§4.23 第 13 条）；不在终端时这些键也不让浏览器整页缩放（§4.29） | 拦下（同今天） |
-  | Ctrl+S（Cmd+S） | 交给当前内容：员工页保存文档；终端不处理 | **不拦**，发给程序 |
-  | `/` `?` `j` `k` | 搜索、帮助、选员工 | 焦点在终端或输入框时不处理（同今天） |
+
+  拦下的键终端收不到：传统编码里 `Ctrl+Shift+T` / `Ctrl+Shift+G` / `Ctrl+Shift+W` 与不带 Shift 的是同一个字节，不带 Shift 的照常发给程序；`Ctrl+\` 是 0x1c（serve 本来就不发，§4.23 第 8 条）；`Ctrl+Tab` 与 `Tab` 无区别；`Ctrl+S` 不拦、发给程序。
 
   分屏的键位照 VS Code 的默认键位：`workbench.action.splitEditor`（Ctrl+`\`）、`splitEditorOrthogonal`（Ctrl+K Ctrl+`\`）、`focusFirst…EighthEditorGroup`（Ctrl+1…8）、`focusLeft/Right/Above/BelowGroup`（Ctrl+K Ctrl+方向键）、`moveEditorToPrevious/NextGroup`（Ctrl+Alt+←/→）。四处差异：上游的「向下拆」与四个 `splitEditorLeft/Right/Up/Down` 都写在同一个 `Ctrl+K Ctrl+\` 上（默认只有「向下」真的生效），crew 只绑「向下」；VS Code 在 macOS 上把「移动格子」绑成 Cmd+Ctrl+方向键，crew 统一用 `mod+Alt`（与 Windows/Linux 的 Ctrl+Alt 对齐），因为 Cmd+Ctrl+方向键在 macOS 上被任务控制占用；「移动」只有左右两组默认键，crew 给四个方向（每格只有一个内容，搬到那一侧就是与邻格换位置，`sheets.ts::shiftPane`）；关闭沿用 Ctrl+Shift+W（上游是 Ctrl+W / Ctrl+K W）。第 N 格按 `tree.ts::leaves` 的顺序数（先左后右、先上后下，`leafAt`），不做「重排编号」。**Ctrl+K 是带超时的组合键前缀**（`bindings.ts::chordStep`、`CHORD_TIMEOUT_MS = 1000`）：按下后 1 秒内没有第二个键就作废，作废时已吞掉的 Ctrl+K 不补发（补发会让终端多收一个 readline 的杀行键）；前缀只在有聚焦格子、没有弹层时开始等，没有聚焦格子时 Ctrl+K 照常发给终端；组合键里的 Esc 取消并吞掉（放进去会关掉终端里正在跑的程序，上游同样把 Esc 排除在 chord 之外）。等第二个键时，单独的修饰键按下（松开 Ctrl 再按下、按住时的自动重复）不算第二个键、不取消等待；**第二个键带不带 Ctrl 都算**（用户 2026-12-03 真机手测：按完 Ctrl+K 先松开 Ctrl、再单按方向键，原来单按的方向键被当成「不是续键」作废、漏给终端；VS Code 只认 Ctrl+K Ctrl+方向键，这里按用户的按法放宽），带 Shift / Alt（macOS 上带 Ctrl）的不算。**按物理键（`code`）认键，`key` 只作后备**（用户 2026-12-03：「两步组合键按不出来」，Windows 上开着手心输入法、英文状态）：输入法开着时 Chromium 可能把经过输入法的键报成 `key: "Process"`（keyCode 229），这时只有 `code` 还是物理键；原来方向键（`arrowSide`）、修饰键（`isModifierKey`）、Esc 只看 `key`，被报成 `Process` 时组合键就被当成「不是续键」作废了。小键盘在 NumLock 关着时 `code` 是 `Numpad4` 一类、`key` 才是 `ArrowLeft`，所以方向键先看 `code` 再看 `key`。验收：`bindings.test.ts::Ctrl+K then Ctrl+arrow works in two steps, Ctrl released and pressed again in between`、`bindings.test.ts::after Ctrl+K the second key works with Ctrl released: a bare arrow or backslash`、`bindings.test.ts::with an IME on, keys reported as Process still match by their physical code`、`bindings.test.ts::keypad arrows with NumLock off still count, keypad digits do not`、`bindings.test.ts::Ctrl+Shift+G opens the team flow, also from a terminal and with no pane`。
 
@@ -1427,11 +1419,12 @@ interface DividerProps {
 |---|---|---|
 | `workspace/model/` | 只有自己 | 其它一切（含 React） |
 | `workspace/registry.ts` | `workspace/model/`（类型） | `pages/`、`term/`、`flow/`、`panes/`、`api/` |
-| `workspace/view/` | `workspace/model/`、`workspace/registry.ts`、`keys/`（命令类型）、`i18n/`、`widgets/` | `pages/`、`term/`、`flow/`、`panes/`、`api/` |
+| `workspace/view/` | `workspace/model/`、`workspace/registry.ts`、`keys/`（命令类型）、`keymap/`（按钮提示的键位，§4.39.6）、`i18n/`、`widgets/` | `pages/`、`term/`、`flow/`、`panes/`、`api/` |
 | `panes/` | `workspace/registry.ts`、`workspace/model/`（类型）、`pages/`、`term/`、`flow/`、`api/`、`i18n/`、`widgets/`、`shell/` | `workspace/view/` |
 | `term/`（含 `session/`） | `prefs/`、`api/`、`i18n/`、`widgets/`、`editor/`、`shell/theme.ts` | `workspace/`、`panes/`、`pages/`、`flow/`、`keys/` |
 | `prefs/` | `api/appConfig.ts`（类型）、自己 | `term/`、`shell/`、`widgets/`、`pages/`、`flow/`、`panes/`、`keys/`、`workspace/` |
-| `keys/` | 只有自己 | 其它一切 |
+| `keys/` | `keymap/`、自己 | 其它一切 |
+| `keymap/`（命令表与认键，§4.39.6） | 只有自己（和 React 包） | 其它一切（含 `i18n/`） |
 | `pages/`、`flow/`、`shell/`、`widgets/`、`editor/`、`api/`、`i18n/`、根目录的文件（`hooks.ts` 等） | 现有依赖照旧（只禁右列）+ `workspace/model/` 的意图类型；目录之间的环只许是例外表里那几条 | `workspace/view/`、`workspace/registry.ts`、`panes/`、`term/session/`、`keys/` |
 | `App.tsx`、`main.tsx` | 全部 | — |
 
@@ -1440,7 +1433,7 @@ interface DividerProps {
   - `keys/` 以外不许出现 `addEventListener("keydown" | "keyup" | "keypress" | "wheel"`、`.onkeydown =` 这类属性赋值，也不许写事件名算出来的 `addEventListener(变量…)`（查不了，一律不许）。这条只管我们自己的源码：第三方库内部注册的 `keydown` 不算「键盘入口」（Radix 的 tooltip / 菜单会在 `document` 上挂 4～5 个捕获监听，见 `~/.crew/reports/ui-lib-research.md` §五.3），它们和我们 `keys/` 的捕获监听并存；**唯一例外是 Esc**：提示（`.tooltip`）开着时 `@radix-ui/react-dismissable-layer` 会先 `preventDefault` 并关掉提示，我们的 `bubbleCommands` 见 `defaultPrevented` 就不发 `escape` 命令，所以悬停在带提示的按钮上时，面板的 Esc 动作要按第二下——协作图的全屏按钮除外，它把退出传给了 `Hint` 的 `onEscape`，一下就退（§4.14「悬停提示」，2026-12-09 评审 P1-1）；终端里的程序照常收到 Esc（xterm 的 keydown 不看 `defaultPrevented`，2026-12-07 评审 I5）；
   - `term/session/` 以外不许出现 `WebSocket`，`new window.WebSocket`、取别名都算；`term/session/` 以外对 `@xterm/*` 只许 `import type`，`import { Terminal as X }` 也算违规；
   - 任何地方都不许动态 `import()`（AGENTS.md 不拆 chunk；它也会躲过方向检查）。
-- 传递：`workspace/*`、`keys/`、`term/session/` 按文件追传递依赖，走到的每个模块都要在它自己的白名单里。经别的模块转手（re-export、再 import）走到禁区也算违规。
+- 传递：`workspace/*`、`keys/`、`keymap/`、`term/session/` 按文件追传递依赖，走到的每个模块都要在它自己的白名单里。经别的模块转手（re-export、再 import）走到禁区也算违规。
 - 目录之间成环失败。成环按目录算，`term/session/` 算在 `term/` 里（表里是同一行）；方向仍分开判定（页面可以 import `term/`，不能 import `term/session/`）。
 - 例外表（只豁免成环，不豁免方向规则；`arch.test.ts` 的 `EXCEPTIONS` 必须与这一行逐条一致，测试会读这里比对；要加一条先改这里，按 AGENTS.md 要 Commander 同意）：`widgets → pages`（`docSave.ts` 用 `StaffPage` 的 `Tab` 类型）、`widgets → shell`（`DocPane.tsx` 用 `Dialog`、`Toast`）。表里的边在代码里没了，测试失败，两边一起删。
 - 判定逻辑是纯函数，测试里先用造出来的文件表单测（违规、例外、成环、过期例外、入口检查、解析不了的 import，以及动态 import、re-export 转手、靠加例外放行、属性赋值等绕过写法各一条），再对真实代码跑。
@@ -1660,7 +1653,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 - **整页不是滚动容器**：`html` / `body` / `#root` 固定高度（`height:100%`）+ `overflow:hidden` + `overscroll-behavior:none`；真正要滚的容器（`main`、`.aside-body`、标签栏、正文、对话框、终端以外的表格等）加 `overscroll-behavior: contain`，滚到边缘不再把滚动链交给页面。实测（verify-crew，1400×900）：页面里没有任何元素撑宽 / 撑高 `documentElement`（`scrollHeight == clientHeight`、`scrollWidth == clientWidth`，`#staff/bob` 页里 1047 的内容全在 `main` 里）；二指下拉时整窗移动是宿主的弹性回弹 / 下拉刷新，不是页面滚动。
 - **宿主行为一律在 `keys/` 拦**（`web/src/keys/browser.ts`，纯函数 `browserGesture`）：
-  - 整页缩放：`Ctrl/Cmd + = - 0`，终端聚焦时由 `captureCommand` 先接走，其余时候拦下；Ctrl+滚轮一直挂着监听、`preventDefault`。网页与桌面外壳两个界面都拦，只有终端区保留自己的字号缩放（用户 2026-12-02 经 Commander 拍板，第 2 条）。
+  - 整页缩放：`Ctrl/Cmd + = - 0`，终端聚焦时由 `captureCommand` 先接走（吞掉），其余时候拦下；KB1 起宿主缩放不看有没有终端、也不看键表，一律拦（§4.39.5「宿主手势」）；Ctrl+滚轮一直挂着监听、`preventDefault`。网页与桌面外壳两个界面都拦，只有终端区保留自己的字号缩放（用户 2026-12-02 经 Commander 拍板，第 2 条）。
   - 刷新：F5、`Ctrl+R` / `Ctrl+Shift+R`（macOS `Cmd+R`）拦下。桌面外壳没有地址栏，刷新会丢掉整个工作区状态且没有替代的恢复入口；不改用别的恢复入口，要刷新就重开 app（用户 2026-12-02 经 Commander 拍板，问题清单第 1 条）。
   - **只 `preventDefault`，不 `stopPropagation`**（复审 2026-12-02 P0）：拦的是宿主，不是按键本身。终端（xterm 的 textarea）仍要收到 `Ctrl+R` / `F5` / `Alt+←/→` 并发成 `\x12` / `\x1b[15~` / `\x1b[1;3D`；可编辑区里的 `Alt+←/→` 不归宿主管，交给 CodeMirror 的按词移动（它自己 `preventDefault`，宿主不会后退）。应用自己的命令（§4.26 的表）仍然吞掉，因为那些是 crew 自己占用的组合键。
   - 后退：`Alt+←` / `Alt+→` 拦下（用户 2026-12-02 经 Commander 拍板，第 3 条）。`hooks.ts` 只用 `replaceState` 写 hash，历史里没有应用的页面，后退只会离开当前内容。
@@ -1668,7 +1661,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 - **拖放**：`isFileDrag(types)`（`dataTransfer.types` 里有 `Files` 或 `application/x-moz-file`）为真的 `dragover` / `drop` 在 window 上 `preventDefault`，文件拖进窗口不再让 WebView 打开文件；`dragsBrowserPayload(target)`（`a[href]` / `img`）为真的 `dragstart` 拦下，拖链接 / 图片不拖出浏览器那一套。应用自己的行、标签页、面板标题栏拖放带自定义 MIME，不受影响（`desktop/main.rs` 的 `.disable_drag_drop_handler()` 仍是要的，理由见 §4.12）。
 - **选中与右键**：非输入区文字不选中（`body { user-select: none }`，输入框、文本域、可编辑区、`.cm-content`、`.xterm`、`.diff`、`pre`、`table`、`.body`、`.finding`、弹层段落、`.setting`、`.term-notice` 例外——错误提示里的 `crew: … hint: …`、lint 结果、设置页路径都要能复制），`img, a { -webkit-user-drag: none }`；系统右键菜单只留在输入框 / 编辑器（`shell/nativeMenu.ts`，已有，2026-12-02 之前就实现；用户 2026-12-02 经 Commander 确认按这个计划）。**终端有自己的右键菜单**（用户 2026-12-03：「右键终端的时候仍然是浏览器默认的 tooltip，这个要改掉」）：和左栏行、面板标题栏同一个 `widgets/ContextMenu.tsx`，项由 `web/src/term/menu.ts` 的 `termMenuItems` 生成（纯函数，`menu.test.ts`）——「复制」（没有选区时置灰）、「粘贴」、「全选」、「清屏」，顺序固定；「清屏」只清 xterm 的画面与回滚内容（`terminal.clear()`），不发任何字节给终端里的程序；不提供「向右 / 向下分屏」（要新开 shell，那是 `App` 的 `openShell`，面板内容拿不到，标题栏右键仍有这两项）。打开方式与左栏行一致：右键，或 `Shift+F10` / 菜单键（捕获阶段拦下，xterm 收不到这条键；`web/src/term/TermPane.tsx`），关掉后焦点回终端。面板自己的 `onContextMenu` 先 `preventDefault` 再 `stopPropagation`，比 `App` 的窗口监听早，`.xterm` 因此从 `nativeMenu.ts` 的白名单里去掉；xterm 自己的 `contextmenu` 处理器仍先跑（把光标下的词选上、挪 textarea），所以「复制」读到的是这一下之后的状态。剪贴板走系统异步剪贴板 `navigator.clipboard`（`web/src/term/clipboard.ts`：`copyText` / `pasteText`，被拒或不可用时返回 `false`，由 `panes/term.tsx` 弹 toast「没能写入剪贴板」/「读不到剪贴板」）；粘贴经 `terminal.paste()` 交回 xterm（和键盘 Ctrl+V 同一条路径，受终端程序的括号粘贴模式约束）；桌面外壳里网页读剪贴板要窗口开 `enable_clipboard_access()`（Tauri 默认不放），`desktop/` 还没开——在 app 里「粘贴」暂时可能报上面那条 toast。键盘路径不经过这里、也不读剪贴板（用户 2026-12-04）：键位按键盘所在的系统判断（`web/src/term/clipboardKeys.ts::clipboardAction`，纯函数，`clipboardKeys.test.ts` 逐平台测：`clipboardKeys.test.ts::Windows: Ctrl+C copies a selection and leaves the program alone without one`、`clipboardKeys.test.ts::Windows: Ctrl+V pastes, Ctrl+Shift+C copies, Ctrl+Shift+V pastes`、`clipboardKeys.test.ts::Linux: Ctrl+C / Ctrl+V still reach the program, Ctrl+Shift+C / V copy and paste`、`clipboardKeys.test.ts::macOS: Cmd+C / Cmd+V, and Ctrl+C / Ctrl+V still reach the program`、`clipboardKeys.test.ts::the help dialog shows the keys each platform actually accepts`（帮助弹层的键位表与判断是同一份）；用 `navigator.platform`，不按 serve 跑在哪——Windows 桌面 app 连 WSL 也按 Windows），认出来的键在 `attachCustomKeyEventHandler` 里返回 `false` 且不 `preventDefault`，浏览器自己的 copy / paste 事件落到 xterm 的处理器上（选区写进 `clipboardData`、剪贴板内容按程序的括号粘贴模式编码），Windows 上 Ctrl+C / Ctrl+V、Linux 上 Ctrl+Shift+C / V（Chromium 没有 Ctrl+Shift+C 这个加速键，自己发一次 copy 事件）、macOS 上 Cmd+C / V。验收：`menu.test.ts::copy is disabled until the terminal has a selection`、`menu.test.ts::the terminal menu offers copy, paste, select all and clear in order`、`clipboard.test.ts::paste hands the clipboard text to the terminal`、`nativeMenu.test.ts::列表行、正文、空白处、终端换成应用自己的菜单`。菜单开着时终端继续输出不会把它关掉（xterm 的滚动条是自绘的 `xterm-scrollable-element`，不派发 `scroll`，`ContextMenu` 的捕获阶段 `scroll` 监听收不到；2026-12-03 用持续输出的假 hc 实测 5 秒菜单仍在）。已知取舍：程序开了鼠标上报（`vim` 的 `mouse=a`、`tmux`）时，右键既会作为鼠标事件发给程序，也会弹这个菜单——还没按 `mouseTrackingMode` 分流，需要的话再改成只在 `Shift+右键` 时弹。
 - **桌面外壳侧**：不调 `zoom_hotkeys_enabled(true)`；刷新 / 后退是否还会被 WebView2 自己吃掉（`AreBrowserAcceleratorKeysEnabled` Tauri 不暴露）要在 Windows 实机验证，未验证前记在报告。
-- **验收**：`web/src/keys/browser.test.ts::page zoom is the browser's when no terminal takes the keys, and left alone when one does`、`web/src/keys/browser.test.ts::reload keys are always the browser's, in every focus target`、`web/src/keys/browser.test.ts::history on Alt+arrow is blocked outside editors, Backspace only outside text editing`、`web/src/keys/browser.test.ts::a file drop carries Files; an in-app row or text drag does not`、`web/src/keys/browser.test.ts::dragging a link or an image is the browser's, dragging an app row is not`、`web/src/keys/browser.test.ts::host gestures are only default-prevented so the terminal still receives the key`；页面级：`documentElement.scrollHeight == clientHeight` 且二指下拉 / Ctrl+滚轮 / F5 / 拖文件进窗口后工作区不移动、不刷新、不跳页（verify-crew 的 `web` 驱动只能在 Chromium 里验证前半截，宿主手势在 Windows 实机补）。
+- **验收**：`web/src/keys/browser.test.ts::page zoom keys are the browser's whether or not a terminal is shown`、`web/src/keys/browser.test.ts::reload keys are always the browser's, in every focus target`、`web/src/keys/browser.test.ts::history on Alt+arrow is blocked outside editors, Backspace only outside text editing`、`web/src/keys/browser.test.ts::a file drop carries Files; an in-app row or text drag does not`、`web/src/keys/browser.test.ts::dragging a link or an image is the browser's, dragging an app row is not`、`web/src/keys/browser.test.ts::host gestures are only default-prevented so the terminal still receives the key`；页面级：`documentElement.scrollHeight == clientHeight` 且二指下拉 / Ctrl+滚轮 / F5 / 拖文件进窗口后工作区不移动、不刷新、不跳页（verify-crew 的 `web` 驱动只能在 Chromium 里验证前半截，宿主手势在 Windows 实机补）。
 
 ### 4.31 IPC：前端打进 app，页面只走 Tauri IPC，外壳 ↔ serve 走 stdio（方案 C）
 
@@ -2562,7 +2555,7 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 
 ### 4.39 KB：用户自定义快捷键（`app.toml` 的 `[keys]`）
 
-依据：用户 2026-12-09（「调研一下能不能让用户配置热键，用户可以选自己的按键组合，然后按键组合存在 app 的 config 里面」）；ADR 0010（编号与本节号暂定，合并时按先后让号：`docs/opencode-adapter` 草稿占 0008、`docs/color-scheme` 草稿占 0009、`feat/work-time` 草稿占 §4.38）。**状态：设计已定（2026-12-09）：4.39.11 的五项由用户拍板（第 5 项编号由 Commander 定）；senior-fe 评审（ISSUES，7 条 P1）后按评审改过一轮（2026-12-09），未实现。** 本节写的验收测试名都是**尚未实现**的短名（前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.36 的做法）。
+依据：用户 2026-12-09（「调研一下能不能让用户配置热键，用户可以选自己的按键组合，然后按键组合存在 app 的 config 里面」）；ADR 0010（编号与本节号暂定，合并时按先后让号：`docs/opencode-adapter` 草稿占 0008、`docs/color-scheme` 草稿占 0009、`feat/work-time` 草稿占 §4.38）。**状态：设计已定（2026-12-09）：4.39.11 的五项由用户拍板（第 5 项编号由 Commander 定）；senior-fe 评审（ISSUES，7 条 P1）后按评审改过一轮（2026-12-09）；KB1 已实现（`feat/keys-kb1`，2026-12-09），KB2–KB4 未实现。** 4.39.9 里已实现的验收测试写成 `<文件>.test.ts::原句` 的完整写法（`arch_tests::plan_test_names_exist_in_code` 检查），未实现的仍是短名并标明哪一步做（同 §4.36 的做法）。
 
 #### 4.39.1 问题与约束
 
@@ -2583,7 +2576,7 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 
 前三种叫**捕获阶段命令**：在 window 捕获阶段拦下、吞掉，终端收不到。后两种叫**冒泡阶段命令**：不拦终端。
 
-**与今天的行为**：KB1 的验收是今天的测试照样通过；只有下面六处是有意的变化，对应的断言在 KB1 里改、逐条写进提交说明：
+**与今天的行为**：KB1 的验收是今天的测试照样通过；只有下面七处是有意的变化（第 7 条是 KB1 评审补的），对应的断言在 KB1 里改、逐条写进提交说明：
 
 1. 宿主的整页缩放拦截不再看「有没有终端在显示」（4.39.5「宿主手势」）：`keys/browser.test.ts` 第 34 行那条（`zoomActive: true` 时返回 `null`）改成返回 `"zoom"`，所在测试改名。
 2. Windows / Linux 上 `Win+S` / `Super+S` 不再保存（默认表按平台去掉系统键，4.39.5「默认表」）：`keys/bindings.test.ts` 第 109 行那条改成在 macOS 处境下断言 `Cmd+S`。
@@ -2591,6 +2584,7 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 4. 输入法组字中（`isComposing`）缩放与保存不再触发（今天不看）。
 5. `zoomAction` 删除（`browser.ts` 改查宿主手势表）：`bindings.test.ts` 里它的两条测试按原来的输入与期望改写成「缩放命令」与「宿主手势表」的匹配测试（4.39.9）。
 6. 页面命令（`/`、`?`）在事件已被 `preventDefault` 时不跑（今天不看；现有测试没有断言这种）。
+7. Dvorak 这类字母键位不同的布局上，物理 S 键（`code: KeyS`，打出 `o`）加 Ctrl 也会保存（字母按物理键优先，同新标签页、关标签页今天的认法；今天保存只认 `key`）。写着 S 的键（`code: Semicolon`）照样保存（第二个候选）。KB1 评审 P2-1，接受这个变化；测试 `web/src/keys/bindings.test.ts::Dvorak Ctrl+O on the physical S key saves, and the S key still does`。
 
 | id | 说明（英文原句，`t()` 翻译） | 默认键 | 范围 |
 |---|---|---|---|
@@ -2603,7 +2597,7 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 | `focus_pane_1` … `focus_pane_8` | Focus pane {n} | `mod+1` … `mod+8` | 格子 |
 | `focus_left` / `_right` / `_up` / `_down` | Focus the pane to the left / … | `mod+k mod+left` / `right` / `up` / `down` | 格子 |
 | `move_pane_left` / `_right` / `_up` / `_down` | Move the focused pane left / … | `mod+alt+left` / … | 格子 |
-| `zoom_in` | Zoom in (terminal font inside a terminal, the interface elsewhere) | `["mod+=", "mod+shift+=", "mod+plus", "mod+numpad_add"]` | 全局 |
+| `zoom_in` | Zoom in (terminal font inside a terminal, the interface elsewhere) | `["mod+=", "mod+shift+=", "mod+plus", "mod+shift+plus", "mod+numpad_add"]`（`mod+shift+plus`：瑞士键盘的 `+` 是 `Shift+1`，KB1 评审 P1-1） | 全局 |
 | `zoom_out` | Zoom out | `["mod+-", "mod+shift+-", "mod+numpad_subtract"]` | 全局 |
 | `zoom_reset` | Reset zoom | `["mod+0", "mod+numpad0"]` | 全局 |
 | `save` | Save the profile being edited | `["mod+s", "ctrl+s", "meta+s"]`，按平台去掉系统键后：macOS `Cmd+S`、`Ctrl+S`，Windows / Linux `Ctrl+S` | 内容 |
@@ -2635,15 +2629,15 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 - 键名（照 VS Code 的键名表）：`a`–`z`、`0`–`9`、`f1`–`f24`、`` ` `` `-` `=` `[` `]` `backslash` `;` `'` `,` `.` `/`、`plus`（`+` 是分隔符，另起名）、`left` `right` `up` `down` `pageup` `pagedown` `home` `end` `insert` `delete` `backspace` `tab` `enter` `escape` `space` `contextmenu`、`numpad0`–`numpad9` `numpad_add` `numpad_subtract` `numpad_multiply` `numpad_divide` `numpad_decimal`。反斜杠的规范写法是 `backslash`：TOML 双引号里写 `"mod+\"` 是语法错，会让整个文件按 §4.36.8 回到默认，所以设置页一律写 `backslash`、文档举例也只用它；读入时 `\`（单引号字符串里）也认。
 - 另外任何一个可打印字符（`?`、`@`、`ü`）也是键名，只用于不带 `ctrl` / `alt` / `meta` 的键，并且**不能再写 `shift`**：字符本身已经含了 Shift，`shift+?`、`shift+a` 算坏值，原因写「Shift is part of the character: write ? instead」。
 - **一次按键认成哪个键**：`chord.ts` 的 `strokeOf(event)` 返回**有顺序的候选**，最多两个，分发与设置页都用它：
-  1. 带 `ctrl` / `alt` / `meta`：第一个候选按物理键认（`event.code` → 美式键位的键名），第二个按 `event.key` 认（合成事件 `code` 为空、德语键盘上单独的 `+` 键、AZERTY 这类布局）。两个相同只留一个；`key` 是 `"Process"`（Windows 开着输入法，keyCode 229）只留按 `code` 的；`code` 为空只留按 `key` 的。Shift 要完全一致。
-  2. 不带这三个修饰键：可打印字符按 `event.key` 认、**不看 Shift**（`?` 在德语键盘上是 `Shift+ß`，照样认）；命名键（`f1`、方向键、`space`、`pageup`…）按名字认、**Shift 要完全一致**（`f10` 不认 `Shift+F10`，后者是固定行）。
+  1. 带 `ctrl` / `alt` / `meta`：一个候选按物理键认（`event.code` → 美式键位的键名），一个按 `event.key` 认（合成事件 `code` 为空、德语键盘上单独的 `+` 键、AZERTY 这类布局）。**顺序分两层**（KB1 评审 P1-1，Commander 2026-12-10 批准）：`code` 是字母、数字或命名键时按物理键的在前（AZERTY、Dvorak 的字母，输入法）；`code` 是美式**符号键**（`` ` `` `-` `=` `[` `]` `backslash` `;` `'` `,` `.` `/`）而 `key` 是另一个可打印字符时，按 `key` 的在前——符号在各布局上位置不同，用户按的是字符：北欧键盘的 `+` 在美式 `-` 的位置（`code: Minus`、`key: +`），按物理键认会把「Ctrl 加 +」当成缩小。`pick` 第一个候选没命中会试第二个，所以德语 `Ctrl+#`（`code: Backslash`）仍认成 `ctrl+backslash`。两个相同只留一个；`key` 是 `"Process"`（Windows 开着输入法，keyCode 229）只留按 `code` 的；`code` 为空只留按 `key` 的。Shift 要完全一致。
+  2. 不带这三个修饰键：可打印字符按 `event.key` 认、**不看 Shift**（`?` 在德语键盘上是 `Shift+ß`，照样认）；命名键（`f1`、方向键、`space`、`pageup`…）按名字认、**Shift 要完全一致**（`f10` 不认 `Shift+F10`，后者是固定行）。`key` 是 `"Process"` 时按 `code` 认；这时按着 Shift 的可打印键没有候选（不知道实际打出的是哪个字符，`Shift+/` 可能是 `?`；KB1 评审 P2-2）。
   3. `event.isComposing` 为真时没有候选（输入法正在组字）。
   4. 小键盘关着 NumLock 时 `code` 是 `Numpad4`、`key` 是 `ArrowLeft`：候选是 `[numpad4, left]`，方向键命令由第二个候选认到；小键盘数字不算 `1`–`8`（今天的规则）。
 
   `pick` 对候选逐个问：第一个候选此刻有范围成立的命令（或范围成立的两步键前缀）就用它；一条也没有，才试第二个。例：AZERTY 上按 `Ctrl+Shift+` 写着 W 的那个键（`code` 是 `KeyZ`、`key` 是 `w`），候选是 `[mod+shift+z, mod+shift+w]`：没有命令绑 `mod+shift+z` 时跑 `close_tab`；有命令绑了 `mod+shift+z` 就跑那条（物理键优先，同今天）。
 - **两步组合键**：第一步按下后等 1 秒；第二步按下时，带着第一步的修饰键或不带都算，其余修饰键要一致（用户 2026-12-03：按完 `Ctrl+K` 先松开 Ctrl 再按方向键）；只有修饰键的 keydown 不结束等待；Esc 取消并吞掉；不是续键就作废、第二个键照常走，已吞掉的前缀不补发。前缀只在至少一条以它开头的组合键的范围成立时才开始等（今天 `Ctrl+K` 只在有聚焦格时等）。只有捕获阶段命令能用两步键（4.39.5）。
 - **规范形**（比较用）：按平台解出 `mod` 后，第二步里与第一步相同的修饰键去掉。`mod+k mod+left` 与 `mod+k left` 在 Windows 上规范形都是 `ctrl+k left`：按下去是同一串键，所以算同一个键——共用判断、`pick`、设置页的比较、「与默认相同」都用规范形；文件里存、界面上显示照用户写的。
-- **显示**：`mod` 按平台换成 `Cmd` / `Ctrl`；macOS 写 `Cmd`、`Ctrl`、`Option`、`Shift`，Windows 写 `Ctrl`、`Alt`、`Shift`、`Win`，Linux 写 `Ctrl`、`Alt`、`Shift`、`Super`；方向键写 `←→↑↓`，`backslash` 写 `\`，键名首字母大写（`Ctrl+Shift+T`、`Cmd+K Cmd+\`）。键位不翻译。`aria-keyshortcuts` 另有一份 ARIA 写法（`Control+Shift+T`、`Meta+K Meta+Backslash`）。非美式键盘上带修饰键的键按美式键位显示（4.39.7）。
+- **显示**：`mod` 按平台换成 `Cmd` / `Ctrl`；macOS 写 `Cmd`、`Ctrl`、`Option`、`Shift`，Windows 写 `Ctrl`、`Alt`、`Shift`、`Win`，Linux 写 `Ctrl`、`Alt`、`Shift`、`Super`；方向键写 `←→↑↓`，`backslash` 写 `\`，键名首字母大写（`Ctrl+Shift+T`、`Cmd+K Cmd+\`）。键位不翻译。`aria-keyshortcuts` 另有一份 ARIA 写法（`Control+Shift+T`、`Meta+Backslash`）；两步键不写（ARIA 里空格分隔的是几种可选按法，没有「先按这个再按那个」的写法，写成 `Meta+K Meta+Backslash` 读屏会念成两个各自能用的键；KB1 实现时定）。非美式键盘上带修饰键的键按美式键位显示（4.39.7）。
 
 #### 4.39.4 `app.toml` 里的格式
 
@@ -2668,7 +2662,7 @@ help = "f1"
 
 #### 4.39.5 校验、冲突与终端
 
-**默认表**：`commands.ts` 里写的默认键先按平台过一遍下面的校验，落在本平台「系统先拿走」名单（拒绝、警告两级都算）上的键，从这个平台的默认里去掉（`defaultsFor(platform)`）；去掉以后还剩坏值、系统键警告或共用键，就是命令表写错，测试拦（4.39.9）。目前只会去掉 Windows / Linux 的 `meta+s`。终端警告不算错：默认的 `mod+k` 前缀会吞掉 `Ctrl+K`，设置页照样显示警告，告诉用户解绑就能还给程序。
+**默认表**：`commands.ts` 里写的默认键先按平台过一遍下面的校验，落在本平台「系统先拿走」名单（拒绝、警告两级都算）上的键，从这个平台的默认里去掉（`defaultsFor(platform)`）；同一条命令里规范形相同的键只留第一个（`save` 的 `mod+s` 与 `ctrl+s` 在 Windows / Linux 上是同一个键，macOS 上 `meta+s` 就是 `mod+s`）。去掉以后还剩坏值、系统键警告或共用键，就是命令表写错，测试拦（4.39.9）。目前去掉的只有 `save` 的几个：macOS 剩 `mod+s`、`ctrl+s`，Windows / Linux 剩 `mod+s`。终端警告不算错：默认的 `mod+k` 前缀会吞掉 `Ctrl+K`，设置页照样显示警告，告诉用户解绑就能还给程序。
 
 **坏值**（与 §4.36.8 一致：这条命令用默认键，设置页横幅逐条列出键、文件里的值、用了什么）：
 
@@ -2706,7 +2700,7 @@ help = "f1"
 
 **命令跑了以后 `preventDefault`**：默认键沿用今天的 `prevents()`（`help` 的 `?` 不拦）；用户写的键，命令跑了一律 `preventDefault`（`help = "ctrl+p"` 时不能顺带让 WebView2 弹打印框）。捕获阶段命令本来就吞。
 
-**宿主手势：拦截不看键表**。刷新、后退、Backspace 后退、整页缩放这几类宿主行为，键写成 `keymap/commands.ts` 里一张固定的 `HOST_GESTURES` 表（不是命令：不进设置页与帮助，`[keys]` 改不了），与今天 `browserGesture` 认的组合逐个对应：`reload`（`f5` 带任何修饰键、`mod+r`、`mod+shift+r`）、`history`（`alt+left`、`alt+right`）、`zoom`（三条缩放命令的默认键，加 `mod+shift+0`、`mod+shift+numpad_add`、`mod+shift+numpad_subtract`、`mod+shift+numpad0`）、`backspace`（`backspace`、`shift+backspace`）。`browser.ts` 用同一个 `strokeOf` 查这张表，处境判断（可编辑区里的 `Alt+←/→`、输入区里的 Backspace 放行）照旧，不再 import `zoomAction`。缩放一类**一直** `prevent`，不看 `zoomActive`：缩放命令接走时 `captureOutcome` 已经先返回 `swallow`、不会重复；用户把 `zoom_in` 改成别的键或解绑以后，终端里按 `Ctrl+=` 既不缩放字号，也不会让 WebView 整页缩放。用户把 `F5` 或 `Ctrl+R` 绑给命令时命令先接走（吞掉），宿主照样不刷新。WebView2 的浏览器加速键（`Ctrl+F`、`Ctrl+P`、`Ctrl+R`、`F5`、`Ctrl+±`、`Ctrl+Shift+C`、`F12`）在页面 `preventDefault` 时不执行（今天的刷新拦截已这样用；`Ctrl+P` / `Ctrl+F` 没测，KB4）。普通浏览器标签页（`make web-mock`）里 `Ctrl+W` / `Ctrl+T` / `Ctrl+N` 页面拦不住，只影响开发调试，不处理。
+**宿主手势：拦截不看键表**。刷新、后退、Backspace 后退、整页缩放这几类宿主行为，键写成 `keymap/commands.ts` 里一张固定的 `HOST_GESTURES` 表（不是命令：不进设置页与帮助，`[keys]` 改不了），与今天 `browserGesture` 认的组合逐个对应：`reload`（`f5` 带任何修饰键、`mod+r`、`mod+shift+r`）、`history`（`alt+left`、`alt+right`，同今天也认另外按着别的修饰键的，如 `Ctrl+Alt+←`）、`zoom`（三条缩放命令的默认键，加 `mod+shift+0`、`mod+shift+numpad_add`、`mod+shift+numpad_subtract`、`mod+shift+numpad0`）、`backspace`（`backspace`、`shift+backspace`）。`browser.ts` 用同一个 `strokeOf` 查这张表，处境判断（可编辑区里的 `Alt+←/→`、输入区里的 Backspace 放行）照旧，不再 import `zoomAction`。缩放一类**一直** `prevent`，不看 `zoomActive`：缩放命令接走时 `captureOutcome` 已经先返回 `swallow`、不会重复；用户把 `zoom_in` 改成别的键或解绑以后，终端里按 `Ctrl+=` 既不缩放字号，也不会让 WebView 整页缩放。用户把 `F5` 或 `Ctrl+R` 绑给命令时命令先接走（吞掉），宿主照样不刷新。WebView2 的浏览器加速键（`Ctrl+F`、`Ctrl+P`、`Ctrl+R`、`F5`、`Ctrl+±`、`Ctrl+Shift+C`、`F12`）在页面 `preventDefault` 时不执行（今天的刷新拦截已这样用；`Ctrl+P` / `Ctrl+F` 没测，KB4）。普通浏览器标签页（`make web-mock`）里 `Ctrl+W` / `Ctrl+T` / `Ctrl+N` 页面拦不住，只影响开发调试，不处理。
 
 #### 4.39.6 模块边界与依赖方向
 
@@ -2774,18 +2768,18 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
 
 #### 4.39.9 验收
 
-前端（`make web-test`；实现时写成 `文件::原句`）：
+前端（`make web-test`）。KB1 已实现的写成 `文件::原句`（`arch_tests::plan_test_names_exist_in_code` 检查）；还没实现的仍写短名，标明哪一步做：
 
 | 文件 | 测试（`test("…")` 原句） |
 |---|---|
-| `web/src/keymap/chord.test.ts` | `key strings parse, normalise and print back`；`mod means Cmd on macOS and Ctrl elsewhere`；`aliases, plus and backslash parse to the same key`；`bad key strings are refused with a reason`；`shift in front of a printable character is refused`；`a modified key gives the code candidate before the key candidate`；`an unmodified printable key ignores shift and a named key needs the exact shift`；`an IME composition gives no candidate and Process keeps only the code`；`a second step that repeats the first step's modifiers normalises to the same chord`；`keys print per platform and as aria-keyshortcuts` |
-| `web/src/keymap/resolve.test.ts` | `the default keymap has no conflicts on any platform`；`the default keymap passes its own validation on every platform`；`a user entry replaces the defaults and an empty list unbinds`；`a bad entry falls back to the default and is reported`；`unknown and fixed ids are reported as ignored`；`a shared key runs only commands whose scope applies`；`capture-phase commands beat bubble-phase commands on a shared key`；`a user key beats a default and then the earlier command in the table wins`；`a single key and a chord that starts with it follow the same order`；`on AZERTY the code candidate wins only when a command takes it`；`capture-phase and content commands need ctrl, alt, meta or a function key`；`page commands refuse unmodified named keys`；`only capture-phase commands take chords`；`keys the system takes are refused or warned per platform`；`keys of fixed rows are refused per platform`；`terminal warnings name what the program loses`；`a shared key is described with who runs and when` |
-| `web/src/keys/bindings.test.ts` | 现有全部测试，只加 `Keymap` 参数、断言不改，例外只有 4.39.2「与今天的行为」第 2、5 条（第 3、4、6 条另加新断言）；新增 `a rebound new tab key is captured and the old one reaches the program`；`an unbound pane key reaches the terminal`；`a user chord prefix waits like Ctrl+K`；`a user key on a bubble-phase command prevents the default`；`while recording every key but Esc, Tab and Enter goes to the recorder and no command runs`；`on a shared key the pane command runs with a focused pane and the app command without one`；`Ctrl+Shift+S does not save and Ctrl+Shift+0 does not reset the zoom`；`an IME composition runs no command`；`page commands skip keys a control already handled` |
-| `web/src/keys/browser.test.ts` | 现有测试，例外只有 4.39.2「与今天的行为」第 1 条；新增 `page zoom keys are prevented even when the zoom commands are unbound` |
-| `web/src/term/clipboardKeys.test.ts` | `clipboard chords are exactly the keys clipboardAction does not send` |
-| `web/src/prefs/store.test.ts` | `key edits queue by path and show in keys before the write returns`；`keys keep the last good table while the file does not parse` |
-| `web/src/shell/helpRows.test.ts`（`HelpDialog` 的纯函数） | `help lists the effective keys and leaves out unbound commands`；`help groups the pane keys into one row while they keep the pattern` |
-| `web/src/arch.test.ts` | 规则表的两行改动；新增 `keys/ compares no key names literally outside the command table`（`keys/` 下所有非测试文件，含 `browser.ts`：出现 `code === "Key…"`、`key === "t"`、`key === "F5"` 这类字面比较即失败，只许 `Escape`、`Tab`、`Enter`、修饰键名、`Process`） |
+| `web/src/keymap/chord.test.ts` | `web/src/keymap/chord.test.ts::key strings parse, normalise and print back`；`web/src/keymap/chord.test.ts::mod means Cmd on macOS and Ctrl elsewhere`；`web/src/keymap/chord.test.ts::aliases, plus and backslash parse to the same key`；`web/src/keymap/chord.test.ts::bad key strings are refused with a reason`；`web/src/keymap/chord.test.ts::shift in front of a printable character is refused`；`web/src/keymap/chord.test.ts::a modified key gives the code candidate before the key candidate`；`web/src/keymap/chord.test.ts::an unmodified printable key ignores shift and a named key needs the exact shift`；`web/src/keymap/chord.test.ts::an IME composition gives no candidate and Process keeps only the code`；`web/src/keymap/chord.test.ts::a second step that repeats the first step's modifiers normalises to the same chord`；`web/src/keymap/chord.test.ts::keys print per platform and as aria-keyshortcuts` |
+| `web/src/keymap/resolve.test.ts` | KB1：`web/src/keymap/resolve.test.ts::the default keymap has no conflicts on any platform`；`web/src/keymap/resolve.test.ts::the default keymap passes its own validation on every platform`；`web/src/keymap/resolve.test.ts::a user entry replaces the defaults and an empty list unbinds`；`web/src/keymap/resolve.test.ts::a shared key runs only commands whose scope applies`；`web/src/keymap/resolve.test.ts::capture-phase commands beat bubble-phase commands on a shared key`；`web/src/keymap/resolve.test.ts::a user key beats a default and then the earlier command in the table wins`；`web/src/keymap/resolve.test.ts::a single key and a chord that starts with it follow the same order`；`web/src/keymap/resolve.test.ts::on AZERTY the code candidate wins only when a command takes it`；`web/src/keymap/resolve.test.ts::capture-phase and content commands need ctrl, alt, meta or a function key`；`web/src/keymap/resolve.test.ts::page commands refuse unmodified named keys`；`web/src/keymap/resolve.test.ts::only capture-phase commands take chords`；`web/src/keymap/resolve.test.ts::keys the system takes are refused or warned per platform`。KB2（`[keys]` 的校验与报告、`describeShare`）：`a bad entry falls back to the default and is reported`；`unknown and fixed ids are reported as ignored`；`keys of fixed rows are refused per platform`；`terminal warnings name what the program loses`；`a shared key is described with who runs and when` |
+| `web/src/keys/bindings.test.ts` | 现有全部测试，只加 `Keymap`（`KeyContext.keymap`）、断言不改，例外只有 4.39.2「与今天的行为」第 2、5 条（第 3、4、6、7 条另加新断言），另有一处只换写法：两步键等待中的前缀从 `"k"` 改成第一步规范形的文字（`"ctrl+k"` / `"meta+k"`），因为前缀不再只有一种；第 5 条的两条测试改名为后两条。KB1：`web/src/keys/bindings.test.ts::a rebound new tab key is captured and the old one reaches the program`；`web/src/keys/bindings.test.ts::an unbound pane key reaches the terminal`；`web/src/keys/bindings.test.ts::a user chord prefix waits like Ctrl+K`；`web/src/keys/bindings.test.ts::a user key on a bubble-phase command prevents the default`；`web/src/keys/bindings.test.ts::on a shared key the pane command runs with a focused pane and the app command without one`；`web/src/keys/bindings.test.ts::Ctrl+Shift+S does not save and Ctrl+Shift+0 does not reset the zoom`；`web/src/keys/bindings.test.ts::an IME composition runs no command`；`web/src/keys/bindings.test.ts::page commands skip keys a control already handled`；`web/src/keys/bindings.test.ts::the zoom commands and the host zoom keys know Ctrl (Cmd on macOS) with = + - 0 and the keypad`；`web/src/keys/bindings.test.ts::the zoom commands and the host zoom keys ignore everything else`；`web/src/keys/bindings.test.ts::a punctuation key matches the typed character first: Ctrl and + zooms in on a Nordic keyboard`；`web/src/keys/bindings.test.ts::Dvorak Ctrl+O on the physical S key saves, and the S key still does`。KB3：`while recording every key but Esc, Tab and Enter goes to the recorder and no command runs` |
+| `web/src/keys/browser.test.ts` | 现有测试，例外只有 4.39.2「与今天的行为」第 1 条（所在测试改名为 `web/src/keys/browser.test.ts::page zoom keys are the browser's whether or not a terminal is shown`）；KB1：`web/src/keys/browser.test.ts::page zoom keys are prevented even when the zoom commands are unbound` |
+| `web/src/term/clipboardKeys.test.ts` | KB2：`clipboard chords are exactly the keys clipboardAction does not send` |
+| `web/src/prefs/store.test.ts` | KB2：`key edits queue by path and show in keys before the write returns`；`keys keep the last good table while the file does not parse` |
+| `web/src/shell/helpRows.test.ts`（`HelpDialog` 的纯函数） | KB1：`web/src/shell/helpRows.test.ts::help lists the effective keys and leaves out unbound commands`；`web/src/shell/helpRows.test.ts::help groups the pane keys into one row while they keep the pattern` |
+| `web/src/arch.test.ts` | 规则表的两行改动（KB1 已改）；KB1：`web/src/arch.test.ts::keys/ compares no key names literally outside the command table`（`keys/` 下所有非测试文件，含 `browser.ts`：`key` / `code` 与字面量比较（两个方向、中间可有 `.toLowerCase()`）、拿正则或 `startsWith` 认、对它们 `switch`、拿它们查集合（`.has(event.key)`）或表（`TABLE[event.code]`）即失败，只许 `Escape`、`Tab`、`Enter`、修饰键名、`Process`） |
 
 外壳（`desktop/` 的检查命令）：`appfile.rs` 加 `a string array round_trips and an equal array writes nothing`（只加测试）。
 
@@ -2802,12 +2796,12 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
 
 | 步 | 内容 | 谁 | 依赖 | 交付前检查 |
 |---|---|---|---|---|
-| KB1 | `keymap/` 的命令表、固定行、`HOST_GESTURES`、`chord.ts`（候选与规范形）、`resolve.ts`（只用默认，含 `defaultsFor`）；`keys/bindings.ts` 与 `keys/browser.ts` 改查表（4.39.2 的六处有意变化）；`HelpDialog`、`Hint` / `aria-keyshortcuts` 调用方、`App.tsx` 空工作区提示改从命令表取（顺带修好 macOS 显示 Ctrl 的问题）；§4.26 规则表与快捷键表、`arch.test.ts` | senior-fe | 本节获批 | `make check-web`、`make check` |
+| KB1 | `keymap/` 的命令表、固定行、`HOST_GESTURES`、`chord.ts`（候选与规范形）、`resolve.ts`（只用默认，含 `defaultsFor`；另有 `buildKeymap(platform, overrides)` 把写法变成键表、`pick` / `pickSecond` 按四条顺序挑命令、`refusalsOf` 给默认表自查用——KB2 的 `resolveKeymap` 在它前面加 `[keys]` 的校验与报告）；`keys/bindings.ts` 与 `keys/browser.ts` 改查表（4.39.2 的七处有意变化）；`HelpDialog`、`Hint` / `aria-keyshortcuts` 调用方、`App.tsx` 空工作区提示改从命令表取（顺带修好 macOS 显示 Ctrl 的问题）；§4.26 规则表与快捷键表、`arch.test.ts` | senior-fe | 本节获批 | `make check-web`、`make check` |
 | KB2 | `prefs/store.ts` 的 `edit` / `keys`；`App.tsx` 接 `[keys]`；`resolve.ts` 的校验、冲突、警告与横幅；`clipboardChords`；`prevents` 看键的来源；外壳补一条单测 | senior-fe（外壳测试 senior-be） | KB1 | 同上 + `cargo test -p crew-desktop` |
 | KB3 | 设置页一节、`#settings/keys`、录制（`recording.ts` 与 `keys/` 的接收、写入规则）、共用键的标记与「只看共用键」、i18n | senior-fe | KB2 | 同上 |
 | KB4 | verify-crew 实测（4.39.9 六步）、按实测改系统名单的两级、`references/features/` 与 skill `version` | 维护 verify-crew 的人 | KB3 | 实测报告 |
 
-- 每步能单独合并：KB1 行为只有 4.39.2 列出的六处变化；KB2 合并后手写 `[keys]` 就能用；KB3 加界面。
+- 每步能单独合并：KB1 行为只有 4.39.2 列出的七处变化；KB2 合并后手写 `[keys]` 就能用；KB3 加界面。
 - 估算（不是实测）：KB1 2.5 人日、KB2 1.5、KB3 3、KB4 0.5，共 7.5 人日（第一版 5 人日；评审估 6–7，另加宿主手势表、候选与规范形、默认表按平台过滤的测试）。
 - 回滚：每步单独 revert。`[keys]` 留在文件里无人读、不报错；没有数据迁移。
 

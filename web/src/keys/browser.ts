@@ -3,12 +3,17 @@
 //
 // 拦掉的是宿主 WebView（WebView2 / WebKitGTK / Chromium）的行为，不是应用的：整页缩放、刷新、
 // 后退、Backspace 后退、把文件拖进窗口打开、拖链接 / 图片。终端自己的缩放（Ctrl+滚轮 / Ctrl+±）
-// 仍由 `bindings.ts` 的 `captureCommand` 先接走，这里只在没有终端接手时补上。
+// 仍由 `bindings.ts` 的 `captureCommand` 先接走（吞掉），这里只管没有命令接手的键。
+//
+// 哪些键算宿主手势写在 `keymap/commands.ts` 的 `HOST_GESTURES`（固定表，不看键表：用户改掉或解绑缩放命令后，
+// 终端里的 `Ctrl+=` 照样不让 WebView 整页缩放，PLAN §4.39.5）。
 
-import { zoomAction, type KeyContext, type KeyLike } from "./bindings.ts";
+import { strokeOf } from "../keymap/chord.ts";
+import { hostGestureOf, type HostGesture } from "../keymap/commands.ts";
+import type { KeyContext, KeyLike } from "./bindings.ts";
 
 /** 宿主会做、而应用不想要的动作。 */
-export type BrowserGesture = "zoom" | "reload" | "history" | "backspace";
+export type BrowserGesture = HostGesture;
 
 /** 输入区：这些地方 Backspace 是编辑，不能拦（其余按键照拦）。 */
 function editsText(ctx: KeyContext): boolean {
@@ -28,10 +33,10 @@ export function captureOutcome(handled: boolean, event: KeyLike, ctx: KeyContext
 }
 
 /**
- * 这次按键会不会触发宿主的整页行为。返回 null = 放给页面。
+ * 这次按键会不会触发宿主的整页行为（键见 `HOST_GESTURES`）。返回 null = 放给页面。
  *
- * - 缩放：和终端缩放同一组键（`Ctrl/Cmd + = - 0`）。终端聚焦时 `captureCommand` 已经接走，
- *   这里不再重复拦——否则滚轮 / 按键缩放会先被拦一次。
+ * - 缩放：缩放命令的默认键加带 Shift 的几种，**一直**拦，不看有没有终端：命令接走时 `captureOutcome` 已经先
+ *   返回 `swallow`，不会拦两次；命令改了键或解绑以后，这些键也不让宿主整页缩放（PLAN §4.39.5）。
  * - 刷新：F5（含 Ctrl+F5 / Shift+F5）与 `Ctrl+R` / `Ctrl+Shift+R`（macOS `Cmd+R`）。桌面外壳没有
  *   地址栏，刷新是丢掉当前页面状态的入口（Commander 2026-12-02 拍板拦掉）。
  * - 后退：`Alt+←` / `Alt+→`；`hooks.ts` 只用 `replaceState` 写 hash，历史里没有应用的页面，后退
@@ -40,15 +45,10 @@ export function captureOutcome(handled: boolean, event: KeyLike, ctx: KeyContext
  * - Backspace：焦点不在输入区时，旧浏览器会当后退。拦下不影响编辑。
  */
 export function browserGesture(event: KeyLike, ctx: KeyContext): BrowserGesture | null {
-  const mod = ctx.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  const altArrow = event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight");
-  if (altArrow) return ctx.target === "editable" ? null : "history";
-  if (event.key === "F5") return "reload";
-  if (mod && !event.altKey && (event.key === "r" || event.key === "R")) return "reload";
-  const action = zoomAction(event, ctx.mac);
-  if (action !== null) return ctx.zoomActive ? null : "zoom";
-  if (event.key === "Backspace" && !event.ctrlKey && !event.metaKey && !event.altKey && !editsText(ctx)) return "backspace";
-  return null;
+  const gesture = hostGestureOf(strokeOf(event), ctx.keymap.platform);
+  if (gesture === "history") return ctx.target === "editable" ? null : "history";
+  if (gesture === "backspace") return editsText(ctx) ? null : "backspace";
+  return gesture;
 }
 
 /**
