@@ -13,7 +13,7 @@
 // （用户 2026-11-30 12:34）。hc 会连带结束下级，所以菜单项算好这次一起结束的地址，
 // 由 `App` 判断正开着的终端页要不要回空状态。点了同一帧先藏起来（`ending`），kill 在后台跑。
 
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import type { HcTerminal, InstanceGroup, InstanceNode, InstanceParent, Instances } from "../api/types";
 import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
@@ -24,7 +24,7 @@ import { Hint } from "../widgets/Tooltip.tsx";
 import { agentIconOf } from "../widgets/agentIcon.ts";
 import { useCollapsed } from "./collapse";
 import { type MenuRequest } from "../widgets/ContextMenu";
-import { descendantStatuses, statusIconFor, statusIconWithReports, type StatusIcon } from "./instStatus";
+import { instanceIcons, statusIconFor, type StatusIcon } from "./instStatus";
 import { seenTurnOf, shownStatus } from "../seen";
 import { useSeenWritten } from "../seenStore";
 import { endingWith, endingWithParents, rowMenuItems } from "../rowActions";
@@ -511,29 +511,24 @@ export function InstancesPane({
   // 工作区里已经有的终端只留行的 `data-open="1"`（用户 2026-12-02 去掉了行尾那个强调色小圆点：
   // 打开一个标签页不该在员工栏亮一个点）。
 
-  /** 有下级的行把下级算进来：下级在工作时上级不显示打勾（用户 2026-12-07）。 */
-  const rawStatusOf = (address: string) => {
-    const terminal = byAddress.get(address);
-    return terminal?.status ?? terminal?.state;
-  };
   /**
-   * 这一行的状态图标：crew 实例、终端还活着、hc 又没给状态时是「启动中」（`statusIconFor`）。
-   * 不靠 `/api/staff`：`/api/instances` 的 `terminals` 本来就是 `hc ls --label crew=1` 的结果，
-   * 员工档案没加载完也要能显示启动中。
+   * 这一行的状态图标：与面板标题栏同一个 `instanceIcons`（评审 P2-2）——完成 / 空闲按已读轮次、crew 实例刚启动时
+   * 「启动中」、自己不在工作而下级在工作时「等待中」（用户 2026-12-07 / 12-09 / 12-10）。不靠 `/api/staff`：
+   * `terminals` 本来就是 `hc ls --label crew=1` 的结果，员工档案没加载完也要能显示启动中。
    */
   const seenWritten = useSeenWritten();
-  /** 完成 / 空闲按已读轮次算（PLAN §4.8）；没有状态词时原样是空，「启动中」照旧优先。 */
-  const statusFor = (terminal: HcTerminal | InstanceParent, crew: boolean): StatusIcon =>
+  const icons = useMemo(
+    () => instanceIcons(instances, (parent) => staffOfInstance(parent, staffNames) !== null, seenWritten),
+    [instances, staffNames, seenWritten],
+  );
+  const iconWithReports = (terminal: HcTerminal | InstanceParent, crew: boolean) =>
+    icons.get(terminal.address) ??
     statusIconFor(
       shownStatus(terminal.status, terminal.turn, seenTurnOf(terminal, seenWritten)) ?? null,
       terminal.state,
       crew,
       terminal.agent,
     );
-  const iconWithReports = (terminal: HcTerminal | InstanceParent, crew: boolean, children: readonly InstanceNode[]) =>
-    children.length === 0
-      ? statusFor(terminal, crew)
-      : statusIconWithReports(statusFor(terminal, crew), descendantStatuses(children, rawStatusOf));
 
   /** 实例行（树的叶子和节点、以及没有树时的平铺列表共用）。 */
   const instanceRow = (
@@ -599,7 +594,7 @@ export function InstancesPane({
         {options.extra}
         {agentIcon(terminal.agent, staffAgentOf(owner))}
         {nameCell(terminal)}
-        {statusIcon(iconWithReports(terminal, true, options.children))}
+        {statusIcon(iconWithReports(terminal, true))}
       </div>
     );
   };
@@ -772,7 +767,7 @@ export function InstancesPane({
           {parent === null ? (
             <span className="inst-st" />
           ) : (
-            statusIcon(iconWithReports(parent, owner !== null, group.children))
+            statusIcon(iconWithReports(parent, owner !== null))
           )}
         </div>
         {open ? kids.map((node) => renderNode(node, 1, gk, kids.map(nodeKey))) : null}

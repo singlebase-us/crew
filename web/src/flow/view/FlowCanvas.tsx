@@ -24,7 +24,7 @@ import {
   type NodeHandle,
   type NodeProps,
 } from "@xyflow/react";
-import { Hourglass, Maximize, Pause, ZoomIn, ZoomOut } from "lucide-react";
+import { Maximize, Pause, ZoomIn, ZoomOut } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -369,7 +369,8 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         {tail !== "" ? <span className="tail">{tail}</span> : null}
         {node.kind === "root" ? <span className="kind">{t("root")}</span> : null}
         <span className="state" aria-hidden="true">
-          {node.waiting ? <Hourglass size={9} aria-hidden="true" /> : <StatusGlyph name={node.status} size={9} />}
+          {/* 等待中与左栏、面板标题栏同一个字形（`StatusGlyph` 的 waiting，用户 2026-12-10）。 */}
+          <StatusGlyph name={node.waiting ? "waiting" : node.status} size={9} />
           {stateWord}
         </span>
       </div>
@@ -500,7 +501,7 @@ export function Legend() {
       ))}
       <li>
         <span className="st w">
-          <Hourglass size={12} aria-hidden="true" />
+          <StatusGlyph name="waiting" />
         </span>
         {t("waiting")}
       </li>
