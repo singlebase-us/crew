@@ -2537,6 +2537,267 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 
 估算（不是实测）：WT1 1.5 人日、WT2 1 人日、WT3 0.5 人日。**回滚**：revert 各提交；没有数据格式变化，接口只删一个回复字段，旧页面不读它。
 
+### 4.39 KB：用户自定义快捷键（`app.toml` 的 `[keys]`）
+
+依据：用户 2026-12-09（「调研一下能不能让用户配置热键，用户可以选自己的按键组合，然后按键组合存在 app 的 config 里面」）；ADR 0010（编号与本节号暂定，合并时按先后让号：`docs/opencode-adapter` 草稿占 0008、`docs/color-scheme` 草稿占 0009、`feat/work-time` 草稿占 §4.38）。**状态：设计已定（2026-12-09）：4.39.11 的五项由用户拍板（第 5 项编号由 Commander 定）；senior-fe 评审（ISSUES，7 条 P1）后按评审改过一轮（2026-12-09），未实现。** 本节写的验收测试名都是**尚未实现**的短名（前端只写 `test("…")` 的原句，文件放单独一列），实现时改成 `<文件>.test.ts` 加 `::原句` 的完整写法，让 `arch_tests::plan_test_names_exist_in_code` 生效（同 §4.36 的做法）。
+
+#### 4.39.1 问题与约束
+
+- 现状：快捷键写死在 `web/src/keys/bindings.ts`（`captureCommand`、`chordStep`、`bubbleCommands` 里逐个比 `code` / `key`），宿主手势的键写死在 `keys/browser.ts`；键位文字另抄几处：§4.26 快捷键表、`shell/HelpDialog.tsx` 的 `SHORTCUTS`、各处 `<Hint keys="…">`（`SheetBar.tsx`、`PaneTitleBar.tsx`、`NavButtons.tsx`）、`NavButtons.tsx` 的 `aria-keyshortcuts="?"`、`App.tsx` 空工作区那句「press {keys} for a new shell」。`HelpDialog` 与 `Hint` 写死 `Ctrl`，macOS 上实际是 `Cmd`（帮助弹层与提示在 macOS 上显示错，现存问题）。
+- 受影响的人：习惯别的键位的用户（VS Code / JetBrains / tmux）、想把 `Ctrl+1…8`、`Ctrl+K` 还给终端程序的 vim / emacs 用户。
+- **`Ctrl+\` 还不回终端**：xterm 把 `Ctrl+\` 与 `Ctrl+4` 都编成字节 0x1c，serve 按 §4.23 第 8 条把它丢掉（`src/serve/term.rs` 的 `DETACH_KEY`，`src/serve/term/tests.rs` 有测试：hc 把它当「离开」键，转过去程序会收到 SIGQUIT），前端 `term/session/TermSessions.ts` 也不发。本节不改它（serve 不改）：解绑 `split_right` 后 `Ctrl+\` 什么都不做，设置页与帮助不说它「还给了终端」。要让程序收到 0x1c 是另一项改动（改 §4.23 第 8 条与 serve），不在本节。
+- 不能动的约束：`keydown` / `wheel` 监听只在 `keys/`（`web/src/arch.test.ts`）；`keys/` 不 import `keymap/` 以外的目录；`app.toml` 的规则（§4.36：外壳只做格式转换、页面解释字段；坏值用默认并在设置页列出；手改即时生效）；外壳与 serve 不改、`API_LEVEL` 不升；捕获阶段认下的组合键一律吞掉、不漏给终端（`captureAction`，评审 I2）；IME 下按物理键认（§4.26，用户 2026-12-03）；不加前端依赖。
+
+#### 4.39.2 命令表（默认键位）
+
+`mod` = macOS 上 Cmd、其余平台 Ctrl。作用范围：
+
+- **全局**：任何时候，弹层开着也算。
+- **应用**：没有弹层。
+- **格子**：没有弹层、工作区有聚焦格。
+- **页面**：没有弹层、焦点不在输入框 / 编辑区 / 终端、事件没被 `preventDefault`（列表、按钮先处理过的键不抢）；冒泡阶段。
+- **内容**：没有弹层、事件没被 `preventDefault`（编辑器自己处理过的不抢）；焦点在输入框里也跑；冒泡阶段。
+
+前三种叫**捕获阶段命令**：在 window 捕获阶段拦下、吞掉，终端收不到。后两种叫**冒泡阶段命令**：不拦终端。
+
+**与今天的行为**：KB1 的验收是今天的测试照样通过；只有下面六处是有意的变化，对应的断言在 KB1 里改、逐条写进提交说明：
+
+1. 宿主的整页缩放拦截不再看「有没有终端在显示」（4.39.5「宿主手势」）：`keys/browser.test.ts` 第 34 行那条（`zoomActive: true` 时返回 `null`）改成返回 `"zoom"`，所在测试改名。
+2. Windows / Linux 上 `Win+S` / `Super+S` 不再保存（默认表按平台去掉系统键，4.39.5「默认表」）：`keys/bindings.test.ts` 第 109 行那条改成在 macOS 处境下断言 `Cmd+S`。
+3. 带 Ctrl / Alt / Cmd 的键 Shift 要完全一致（4.39.3）：`Ctrl+Shift+0`、`Ctrl+Shift+小键盘 + - 0` 不再缩放，`Ctrl+Shift+S` 不再保存（今天 `zoomAction`、`bubbleCommands` 不看 Shift；现有测试没有断言这几种）。这几个键宿主照样拦，不会整页缩放（宿主手势表比缩放命令宽）。
+4. 输入法组字中（`isComposing`）缩放与保存不再触发（今天不看）。
+5. `zoomAction` 删除（`browser.ts` 改查宿主手势表）：`bindings.test.ts` 里它的两条测试按原来的输入与期望改写成「缩放命令」与「宿主手势表」的匹配测试（4.39.9）。
+6. 页面命令（`/`、`?`）在事件已被 `preventDefault` 时不跑（今天不看；现有测试没有断言这种）。
+
+| id | 说明（英文原句，`t()` 翻译） | 默认键 | 范围 |
+|---|---|---|---|
+| `new_shell_tab` | New tab with a shell | `mod+shift+t` | 应用 |
+| `open_flow` | Open the team flow | `mod+shift+g` | 应用 |
+| `next_tab` / `previous_tab` | Next tab / Previous tab | `ctrl+tab` / `ctrl+shift+tab`（两个平台都是 Ctrl：Cmd+Tab 归系统） | 格子 |
+| `close_tab` | Close the tab | `mod+shift+w` | 格子 |
+| `split_right` | Split the focused pane to the right | `mod+backslash` | 格子 |
+| `split_down` | Split the focused pane downward | `mod+k mod+backslash` | 格子 |
+| `focus_pane_1` … `focus_pane_8` | Focus pane {n} | `mod+1` … `mod+8` | 格子 |
+| `focus_left` / `_right` / `_up` / `_down` | Focus the pane to the left / … | `mod+k mod+left` / `right` / `up` / `down` | 格子 |
+| `move_pane_left` / `_right` / `_up` / `_down` | Move the focused pane left / … | `mod+alt+left` / … | 格子 |
+| `zoom_in` | Zoom in (terminal font inside a terminal, the interface elsewhere) | `["mod+=", "mod+shift+=", "mod+plus", "mod+numpad_add"]` | 全局 |
+| `zoom_out` | Zoom out | `["mod+-", "mod+shift+-", "mod+numpad_subtract"]` | 全局 |
+| `zoom_reset` | Reset zoom | `["mod+0", "mod+numpad0"]` | 全局 |
+| `save` | Save the profile being edited | `["mod+s", "ctrl+s", "meta+s"]`，按平台去掉系统键后：macOS `Cmd+S`、`Ctrl+S`，Windows / Linux `Ctrl+S` | 内容 |
+| `focus_search` | Focus the search box | `/` | 页面 |
+| `help` | Show keyboard shortcuts | `?` | 页面 |
+
+**固定行**（不可改；设置页列出、灰显、无按钮，帮助弹层照列；`[keys]` 里写这些 id 时横幅报「cannot be changed」）：
+
+| id | 键 | 为什么固定 |
+|---|---|---|
+| `terminal_copy` / `terminal_paste` | 按平台，从 `clipboardAction` 推出：Linux `Ctrl+Shift+C/V`；Windows `Ctrl+C/V` 与 `Ctrl+Shift+C/V`；macOS `Cmd+C/V` 与 `Cmd+Shift+C/V` | 依赖浏览器原生 copy / paste 事件（§4.26「终端冲突的取舍」），换键就要读剪贴板权限 |
+| `close_overlay` | `Esc` | 关弹层、离开搜索框、协作图退出铺满；录制框也靠它 |
+| `search_submit` | 搜索框里的 `Enter` | 控件自己的键（WCAG 2.1.1，下同） |
+| `move_tab` | 标签栏上 `Alt+←/→` | 控件键；同一组键也是宿主「后退」，一直拦（4.39.5） |
+| `move_row` | 左栏行上 `Alt+↑/↓`（`StaffList.tsx`、`Instances.tsx`） | 控件键 |
+| `submit_form` | 记忆表单里 `Ctrl+Enter` / `Cmd+Enter`（`MemoryTab.tsx`） | 控件键 |
+| `open_menu` | `Shift+F10`、菜单键（`ContextMenu`） | 控件键 |
+| `wheel_zoom` | `Ctrl+滚轮`（macOS 另有 `Cmd+滚轮`、触控板捏合） | 滚轮不是键 |
+| `splitter_keys` | 拖动条上的方向键 / Home / End / Enter | 控件键 |
+
+组合键前缀的超时 `CHORD_TIMEOUT_MS = 1000` 不开放。
+
+新命令必须进命令表：`keys/` 里不许再出现按字面比较键名的代码（4.39.9 的检查）。`feat/changes-demo`（#327）的 `Ctrl+Alt+B` 开关右栏：KB1 与 #327 谁后合并，谁把它登记成 `toggle_changes`（范围：应用），并把 `Topbar.tsx`、`RightRail.tsx`、`HelpDialog.tsx` 里写死的键文字改成查表；#327 那份 `bindings.ts` 对 Alt 组合只在 `code === ""` 时才按 `key` 认，以 4.39.3 为准。
+
+#### 4.39.3 键的写法
+
+- 一个键 = 修饰键 + 键名，用 `+` 连；两步组合键用一个空格隔开，最多两步。大小写不敏感，读入时规范化。
+- 修饰键：`ctrl`、`alt`（macOS 的 Option）、`shift`、`meta`（别名 `cmd`、`win`、`super`）、`mod`。
+- 键名（照 VS Code 的键名表）：`a`–`z`、`0`–`9`、`f1`–`f24`、`` ` `` `-` `=` `[` `]` `backslash` `;` `'` `,` `.` `/`、`plus`（`+` 是分隔符，另起名）、`left` `right` `up` `down` `pageup` `pagedown` `home` `end` `insert` `delete` `backspace` `tab` `enter` `escape` `space` `contextmenu`、`numpad0`–`numpad9` `numpad_add` `numpad_subtract` `numpad_multiply` `numpad_divide` `numpad_decimal`。反斜杠的规范写法是 `backslash`：TOML 双引号里写 `"mod+\"` 是语法错，会让整个文件按 §4.36.8 回到默认，所以设置页一律写 `backslash`、文档举例也只用它；读入时 `\`（单引号字符串里）也认。
+- 另外任何一个可打印字符（`?`、`@`、`ü`）也是键名，只用于不带 `ctrl` / `alt` / `meta` 的键，并且**不能再写 `shift`**：字符本身已经含了 Shift，`shift+?`、`shift+a` 算坏值，原因写「Shift is part of the character: write ? instead」。
+- **一次按键认成哪个键**：`chord.ts` 的 `strokeOf(event)` 返回**有顺序的候选**，最多两个，分发与设置页都用它：
+  1. 带 `ctrl` / `alt` / `meta`：第一个候选按物理键认（`event.code` → 美式键位的键名），第二个按 `event.key` 认（合成事件 `code` 为空、德语键盘上单独的 `+` 键、AZERTY 这类布局）。两个相同只留一个；`key` 是 `"Process"`（Windows 开着输入法，keyCode 229）只留按 `code` 的；`code` 为空只留按 `key` 的。Shift 要完全一致。
+  2. 不带这三个修饰键：可打印字符按 `event.key` 认、**不看 Shift**（`?` 在德语键盘上是 `Shift+ß`，照样认）；命名键（`f1`、方向键、`space`、`pageup`…）按名字认、**Shift 要完全一致**（`f10` 不认 `Shift+F10`，后者是固定行）。
+  3. `event.isComposing` 为真时没有候选（输入法正在组字）。
+  4. 小键盘关着 NumLock 时 `code` 是 `Numpad4`、`key` 是 `ArrowLeft`：候选是 `[numpad4, left]`，方向键命令由第二个候选认到；小键盘数字不算 `1`–`8`（今天的规则）。
+
+  `pick` 对候选逐个问：第一个候选此刻有范围成立的命令（或范围成立的两步键前缀）就用它；一条也没有，才试第二个。例：AZERTY 上按 `Ctrl+Shift+` 写着 W 的那个键（`code` 是 `KeyZ`、`key` 是 `w`），候选是 `[mod+shift+z, mod+shift+w]`：没有命令绑 `mod+shift+z` 时跑 `close_tab`；有命令绑了 `mod+shift+z` 就跑那条（物理键优先，同今天）。
+- **两步组合键**：第一步按下后等 1 秒；第二步按下时，带着第一步的修饰键或不带都算，其余修饰键要一致（用户 2026-12-03：按完 `Ctrl+K` 先松开 Ctrl 再按方向键）；只有修饰键的 keydown 不结束等待；Esc 取消并吞掉；不是续键就作废、第二个键照常走，已吞掉的前缀不补发。前缀只在至少一条以它开头的组合键的范围成立时才开始等（今天 `Ctrl+K` 只在有聚焦格时等）。只有捕获阶段命令能用两步键（4.39.5）。
+- **规范形**（比较用）：按平台解出 `mod` 后，第二步里与第一步相同的修饰键去掉。`mod+k mod+left` 与 `mod+k left` 在 Windows 上规范形都是 `ctrl+k left`：按下去是同一串键，所以算同一个键——共用判断、`pick`、设置页的比较、「与默认相同」都用规范形；文件里存、界面上显示照用户写的。
+- **显示**：`mod` 按平台换成 `Cmd` / `Ctrl`；macOS 写 `Cmd`、`Ctrl`、`Option`、`Shift`，Windows 写 `Ctrl`、`Alt`、`Shift`、`Win`，Linux 写 `Ctrl`、`Alt`、`Shift`、`Super`；方向键写 `←→↑↓`，`backslash` 写 `\`，键名首字母大写（`Ctrl+Shift+T`、`Cmd+K Cmd+\`）。键位不翻译。`aria-keyshortcuts` 另有一份 ARIA 写法（`Control+Shift+T`、`Meta+K Meta+Backslash`）。非美式键盘上带修饰键的键按美式键位显示（4.39.7）。
+
+#### 4.39.4 `app.toml` 里的格式
+
+```toml
+[keys]
+new_shell_tab = "mod+t"                     # 换成 Ctrl+T（Cmd+T）；Ctrl+T 从此不再发给终端
+close_tab = ["mod+shift+w", "mod+alt+w"]    # 两个键都行
+focus_pane_8 = []                           # 解绑：Ctrl+8 回到终端里的程序
+split_right = "mod+alt+backslash"
+split_down = "mod+k mod+-"
+help = "f1"
+```
+
+- 表名 `keys`，键是命令 id（`snake_case`，与 `app.toml` 现有键同风格；不用 VS Code 那种带点的 id：TOML 里不加引号的 `workspace.newTab` 会被读成嵌套表）。
+- 值：一个字符串，或字符串数组（≤ 8 个）。**写了就整体取代**这条命令的默认键（照 Obsidian：一条命令可以有多个键）；`[]` = 解绑；没写 = 默认。不另设 VS Code 的「`-command` 删除规则」：每条命令一行，删默认就写 `[]`。
+- 只存改过的命令；设置页「恢复默认」发 `remove`（§4.36.2 写入规则里预留的那一步）。
+- **设置页录到的键怎么写**：
+  - macOS 上 Cmd 写 `mod`、Ctrl 写 `ctrl`；其余平台上 Ctrl 写 `mod`，但换成 `cmd` 后落在 macOS 系统名单上的写 `ctrl`（Windows 上录 `Ctrl+Tab` 写 `ctrl+tab`，否则同步到 Mac 成了被拒的 `cmd+tab`）；Alt、Shift、Win 照录；反斜杠写 `backslash`。
+  - 录完后这条命令的键（本平台规范形，不计顺序）与它的默认完全相同，就发 `remove`、不写入：不然这条命令的键会从「默认键」变成「用户写的键」，共用时谁跑会悄悄变（4.39.5 第 3 条）。
+- 不分平台：`app.toml` 本来就跟着运行 app 的那台机器（DESIGN 第 35 条），`mod` 又让同一份文件在 macOS 与 Windows / Linux 上都能用。不设 `[keys.mac]` 这类平台表（需要时再加：读法向后兼容）。
+- 外壳不改：`["keys", "<id>"]` 两段路径、id ≤ 64 字符、字符串数组都在 §4.36.5 的结构校验之内。2026-12-09 用一个只 `#[path]` 引入 `desktop/src/appfile.rs` 的临时 crate 实测：写 `close_tab = ["mod+shift+w", "mod+alt+w"]`、`split_right = 'mod+\'`（单引号）、`focus_pane_8 = []`，转回 JSON 一致，同值重写不改字节。KB2 把这条补成外壳单测（只加测试，不改外壳代码）。
+
+#### 4.39.5 校验、冲突与终端
+
+**默认表**：`commands.ts` 里写的默认键先按平台过一遍下面的校验，落在本平台「系统先拿走」名单（拒绝、警告两级都算）上的键，从这个平台的默认里去掉（`defaultsFor(platform)`）；去掉以后还剩坏值、系统键警告或共用键，就是命令表写错，测试拦（4.39.9）。目前只会去掉 Windows / Linux 的 `meta+s`。终端警告不算错：默认的 `mod+k` 前缀会吞掉 `Ctrl+K`，设置页照样显示警告，告诉用户解绑就能还给程序。
+
+**坏值**（与 §4.36.8 一致：这条命令用默认键，设置页横幅逐条列出键、文件里的值、用了什么）：
+
+- 值不是字符串 / 字符串数组、超过 8 个、写法解析不了、超过两步；
+- 永远不能绑的键：只有修饰键；不带 `ctrl` / `alt` / `meta` 的 `escape`、`tab`、`enter`（Esc 关弹层、Tab 走焦点出终端（WCAG 2.1.2）、Enter 确认；录制框也靠这三个键）；可打印字符前写 `shift`（4.39.3）；
+- **第一步要带修饰键**：捕获阶段命令与「内容」命令，第一步必须带 `ctrl`、`alt` 或 `meta`，或者是 `f1`–`f24`。捕获阶段：否则终端和输入框里打不了这个字。内容：它在输入框和编辑器里也跑，`save = "s"` 会让每个输入框都打不出 `s`；
+- **页面命令**不带修饰键时，只能是可打印字符或 `f1`–`f24`：不带修饰键的方向键、`space`、`pageup` / `pagedown`、`home` / `end`、`backspace`、`delete`、`insert`、`contextmenu` 是列表、按钮、滚动自己的键；
+- **两步键只给捕获阶段命令**：前缀必须在捕获阶段吞掉才不漏给终端和输入框，而冒泡阶段命令要到冒泡阶段（看 `defaultPrevented`）才知道自己能不能跑，前缀吞不吞在那之前就得定；
+- **系统先拿走、页面收不到的键（拒绝）**：只收有出处的。macOS 上 Tauri 默认菜单（外壳没关 `enable_macos_default_menu`；tauri 2.12.7 `menu/menu.rs` 的 `Menu::default` 与 muda 0.20.0 `items/predefined.rs` 的加速键）的 `cmd+q`、`cmd+w`、`cmd+h`、`cmd+alt+h`、`cmd+m`、`ctrl+cmd+f`、`cmd+z`、`cmd+shift+z`、`cmd+x`、`cmd+a`，与系统的 `cmd+tab`、`cmd+space`；Windows 上 `alt+tab`、`alt+f4`、`ctrl+alt+delete`。都没在真机上测过（KB4 实测，测出能收到的从名单里删）；
+- **与固定行撞键**：本平台的 `clipboardChords(platform)`（从 `clipboardAction` 推出，见 4.39.2 固定行）、`alt+left` / `alt+right`、`alt+up` / `alt+down`、`ctrl+enter` / `meta+enter`、`shift+f10`、`contextmenu`（这几个是在元素上处理的，捕获阶段命令先拿到就把它们吞了）。
+
+**忽略**（横幅列为「此版本忽略」）：`[keys]` 里不认识的 id（多半拼错或新版本的命令）、固定行的 id（原因写「cannot be changed」）。`keys` 不是表（`keys = 3`）算一条坏值，全部用默认。
+
+**系统可能拿走（警告，不拒绝）**：没有出处、只凭经验的先只警告，录制框与列表行显示「the system may take this key」：Windows 上一切 `meta+…`（Win 键组合多数归 Explorer）与 `alt+space`（窗口菜单）；Linux 上一切 `meta+…`（GNOME / KDE 常占 Super）。KB4 实测后，确实收不到的升为拒绝，能收到的删掉。
+
+**共用键：允许并存**（用户 2026-12-09，照 VS Code / Obsidian）。同一个键序列（按规范形比，4.39.3）可以绑给几条命令，文件里、设置页里都不拒绝，也不替用户改别的命令。按下时**最多跑一条**。`strokeOf` 给出的候选逐个看（4.39.3）；对一个候选按下面的顺序选（纯函数 `keymap/resolve.ts` 的 `pick`，分发与设置页共用这一个）：
+
+1. 只看此刻范围成立的命令（4.39.2 的五种范围）；不成立的当作不存在。所以范围不同的两条可以各管一段：`close_tab`（格子）与 `new_shell_tab`（应用）都绑 `mod+shift+t` 时，有聚焦格就关标签页，工作区空着就开新标签页。
+2. 捕获阶段的命令先于冒泡阶段的：捕获阶段认下就吞掉，冒泡阶段收不到。
+3. 同一阶段里，用户在 `[keys]` 里写的键先于默认键（照 VS Code：用户规则排在默认规则之后，后面的赢）。
+4. 还分不出时，命令表里排前面的赢。不按文件里的先后：外壳把 TOML 转成 JSON 时键按字母排，先后已经丢了（2026-12-09 实测，4.39.4）。
+
+单步键与以它开头的两步键（例：用户把 `mod+k` 绑给 `close_tab`，而 `split_down` 默认是 `mod+k mod+backslash`；两步键只属于捕获阶段命令，所以这里只在捕获阶段内比）按同一个顺序比：此刻范围成立的候选里排第一的是单步键，就立即执行、不等第二步（这一刻那几条两步键按不出来）；排第一的是两步键，就开始等，等到续键跑那条两步键，超时或按了别的键什么都不跑（已吞掉的前缀不补发，同今天）。不做 Zed 那种「超时后跑单步键」：多一个 1 秒延迟，按下去会发生什么也更难看出。
+
+共用不是错误，不进横幅。设置页把它标出来（4.39.7）：共用键的 `<kbd>` 带冲突图标，悬停说明按上面的顺序算出的结果——这条总被遮住、只在某种处境下被遮住（「有聚焦格时跑 Close the tab」）、还是它遮住了别的。`describeShare` 返回结构（共用的命令 id、各自在什么范围下跑、被谁遮住），句子由设置页用 `t()` 拼：`keymap/` 不 import i18n。
+
+**终端**（警告，不禁止；照 herdr-app `keys.json` 的说明）：把键绑给捕获阶段命令时，录制框与列表行显示一行警告，说明终端里的程序从此收不到它：
+
+- `ctrl+` 字母与 `ctrl+[` `]` `space`：控制字符，点名常用的 `ctrl+c`（中断）、`ctrl+d`（EOF）、`ctrl+z`（挂起）、`ctrl+r`（反向搜索）、`ctrl+w`（删词）、`ctrl+u`、`ctrl+k`、`ctrl+l`、`ctrl+a`、`ctrl+e`、`ctrl+[`（Esc）；
+- `alt+` 字母 / 数字：readline 的 Meta 键；macOS 上 Option+字母还是打字符（`Option+2` = `™`）；
+- Windows 上 `ctrl+alt+` 可打印键：AltGr（德语键盘 `AltGr+Q` = `@`）；
+- 不带修饰键的 `f1`–`f12`：htop、mc 等全屏程序用 F1–F10。
+
+`ctrl+backslash`、`ctrl+4` 不警告：它们编成 0x1c，crew 本来就不发（4.39.1）。警告只在设置页显示，不进横幅（不是错误）。要把一个默认键还给终端，就解绑那条命令（`[]`）。不做 VS Code 的 `commandsToSkipShell` / Zed 的 `SendKeystroke` 那种「只在终端里透传」：要按焦点区分时再加，表的读法向后兼容。
+
+**命令跑了以后 `preventDefault`**：默认键沿用今天的 `prevents()`（`help` 的 `?` 不拦）；用户写的键，命令跑了一律 `preventDefault`（`help = "ctrl+p"` 时不能顺带让 WebView2 弹打印框）。捕获阶段命令本来就吞。
+
+**宿主手势：拦截不看键表**。刷新、后退、Backspace 后退、整页缩放这几类宿主行为，键写成 `keymap/commands.ts` 里一张固定的 `HOST_GESTURES` 表（不是命令：不进设置页与帮助，`[keys]` 改不了），与今天 `browserGesture` 认的组合逐个对应：`reload`（`f5` 带任何修饰键、`mod+r`、`mod+shift+r`）、`history`（`alt+left`、`alt+right`）、`zoom`（三条缩放命令的默认键，加 `mod+shift+0`、`mod+shift+numpad_add`、`mod+shift+numpad_subtract`、`mod+shift+numpad0`）、`backspace`（`backspace`、`shift+backspace`）。`browser.ts` 用同一个 `strokeOf` 查这张表，处境判断（可编辑区里的 `Alt+←/→`、输入区里的 Backspace 放行）照旧，不再 import `zoomAction`。缩放一类**一直** `prevent`，不看 `zoomActive`：缩放命令接走时 `captureOutcome` 已经先返回 `swallow`、不会重复；用户把 `zoom_in` 改成别的键或解绑以后，终端里按 `Ctrl+=` 既不缩放字号，也不会让 WebView 整页缩放。用户把 `F5` 或 `Ctrl+R` 绑给命令时命令先接走（吞掉），宿主照样不刷新。WebView2 的浏览器加速键（`Ctrl+F`、`Ctrl+P`、`Ctrl+R`、`F5`、`Ctrl+±`、`Ctrl+Shift+C`、`F12`）在页面 `preventDefault` 时不执行（今天的刷新拦截已这样用；`Ctrl+P` / `Ctrl+F` 没测，KB4）。普通浏览器标签页（`make web-mock`）里 `Ctrl+W` / `Ctrl+T` / `Ctrl+N` 页面拦不住，只影响开发调试，不处理。
+
+#### 4.39.6 模块边界与依赖方向
+
+```mermaid
+flowchart LR
+  store[prefs/store.ts] -->|keys 原始表| app[App.tsx]
+  app -->|resolveKeymap| keymap[keymap/]
+  app -->|Keymap| keys[keys/useKeyDispatch]
+  keys --> keymap
+  app -->|KeymapProvider| ui[HelpDialog、Hint 调用方、设置页]
+  ui --> keymap
+  ui -->|edit ops| store
+```
+
+| 模块 | 职责 | 依赖 |
+|---|---|---|
+| `web/src/keymap/`（新） | `commands.ts`（命令表：id、英文说明、默认键、范围；固定行；`HOST_GESTURES`；`defaultsFor(platform)`）；`chord.ts`（解析、规范化与两步键规范形、显示、ARIA 写法、`strokeOf(event)` → 有序候选）；`resolve.ts`（`resolveKeymap(raw, platform, reserved)` → 有效键表、问题、共用、警告；`pick`（一组候选此刻跑哪条，4.39.5）；`describeShare`（返回结构））；`recording.ts`（录制的接收者：设置页登记、`keys/` 读）；`KeymapProvider.tsx`（React context 与 `useKeymap`、`useKeyLabel`）。命令说明存英文原句 `string`，调用方 `t(说明, { n })`（词典按原句查，不要求字面量写在 `t()` 里） | 只有自己（和 React 包）；不 import `i18n/` |
+| `web/src/keys/` | 监听不变；`bindings.ts` 的 `captureCommand` / `chordStep` / `bubbleCommands` 改成按 `Keymap` 查表、`prevents` 按 4.39.5 看键的来源，范围判断照旧用 `KeyContext`；`browser.ts` 查 `HOST_GESTURES`；录制：接收者已登记**且录制框有焦点**时，除不带修饰键的 Esc / Tab / Enter 外的键交给接收者、吞掉、不跑命令，那三个键照常走给对话框（取消、走焦点、保存） | `keymap/` |
+| `web/src/prefs/store.ts` | 多一个 `edit(ops)`（同 `change` 的排队与按路径合并）和 `keys()`：最后一份 `error === null` 的视图里的 `doc.keys`（与 `good` 同时记下），再套上排队中的改动；文件读不出时它不变，内容没变时引用不变。不解释 `[keys]` | 不变 |
+| `App.tsx` | `useMemo` 按 `store.keys()` 的引用与平台算 `resolveKeymap(…, clipboardChords(platform))`，交给 `useKeyDispatch` 与 `KeymapProvider`；空工作区那句提示改成查表，`new_shell_tab` 解绑时换成不带键的「Select a terminal on the left.」 | — |
+| `term/clipboardKeys.ts` | 加 `clipboardChords(platform)`：把 `c` / `v` 与各种修饰键组合逐个喂给 `clipboardAction`（`hasSelection` 取真），不是 `send` 的就是占用；`helpKeys` 不变（只管显示） | 不变 |
+| `term/session/TermSessions.ts` | 不改：0x1c 不发，与 serve 一致（4.39.1） | 不变 |
+| `shell/HelpDialog.tsx` | 行从命令表与 `Keymap` 生成，删掉 `SHORTCUTS`；`focus_pane_1…8`、`focus_left…down`、`move_pane_*` 三组在有效键仍符合原来的规律（每条只有一个键，且只差最后一个键名）时合成一行（今天的写法），否则逐条列；解绑的命令不列；底部加「Customize…」跳 `#settings/keys` | `keymap/` |
+| `pages/SettingsPage.tsx` | 新一节「Keyboard shortcuts」（`#settings/keys`）；横幅多列 `Keymap` 的问题 | `keymap/`、`prefs/` |
+| `<Hint keys>` 与 `aria-keyshortcuts` 调用方（`SheetBar`、`PaneTitleBar`、`NavButtons`） | 改成 `useKeyLabel("new_shell_tab")`（解绑时不显示 `<kbd>`、不写 `aria-keyshortcuts`），ARIA 写法同源 | `keymap/` |
+
+- 依赖规则表（§4.26）在 KB1 改两行，不动例外表：`keys/` 由「只有自己」改为「`keymap/`、自己」；`workspace/view/` 加 `keymap/`（`SheetBar`、`PaneTitleBar` 的提示）；新增一行 `keymap/`：只有自己。`arch.test.ts` 的 `RULES` 与 `TRANSITIVE` 同步。其余目录默认就能 import `keymap/`（`DEFAULT_RULE` 不禁它）。`prefs/` 不 import `keymap/`：`[keys]` 的含义只在 `keymap/`。
+- 抽象挡住的变化：`keymap/commands.ts` 挡住「哪个键做什么」（分发、宿主拦截、帮助、提示、设置页都查它）；`Keymap` 挡住「键从哪来」（默认、`app.toml`）。`keys/` 只剩「事件 + 处境 → 查表」。
+- 合并掉的旧规则：§4.26 的快捷键表、`HelpDialog` 的 `SHORTCUTS`、各处写死的 `keys="Ctrl+…"` 与 `aria-keyshortcuts` 合成命令表一份；§4.26 那张表改成指向本节的一句话（KB1）。
+
+#### 4.39.7 设置页
+
+```text
+Keyboard shortcuts          [ Search commands or keys…     ]  ( ) Changed only  ( ) Shared keys only
+────────────────────────────────────────────────────────────────────────────────────
+New tab with a shell              Ctrl+Shift+T ⇆                     [+]       Anywhere
+Close the tab              ⟲      Ctrl+Alt+W ×  Ctrl+Shift+T ⇆ ×     [+]       A pane is focused
+Focus pane 3               ⚠      Ctrl+3 ×                           [+]       A pane is focused
+Split the focused pane downward   Ctrl+K Ctrl+\ ×                    [+]       A pane is focused
+Copy in the terminal       Fixed  Ctrl+Shift+C                                 The terminal
+```
+
+- 草图里 `⇆` 是共用键的图标：悬停「Close the tab」那一格显示「Also bound to New tab with a shell. This one runs while a pane is focused; New tab with a shell runs otherwise.」
+- 一行一条命令：说明、键（每个 `<kbd>` 带 ×）、`+`（录一个新键）、范围；改过的行有「恢复默认」（⟲）；共用键的 `<kbd>` 带冲突图标、有终端或系统键警告的行带警告图标，悬停用 `Hint` 说明（共用键写清和谁共用、什么处境下跑哪条，4.39.5）。固定行灰显、无按钮。
+- 搜索框同时搜说明（当前语言与英文原句）、id 与键的显示文字（输 `ctrl+shift` 列出用到它的命令）；两个 `Switch`：「只看改过的」「只看共用键」。
+- 录制：`+` 打开 `Modal`（原生 `<dialog>`，此时应用快捷键本来就停用）。录制框有焦点时才收键（Tab 到「保存」按钮后按空格是点按钮，不录）；按下的键实时显示；最多两步，第三下从头录；不带修饰键的 `Enter` 保存、`Esc` 取消、`Tab` 走焦点（这三个键不录、不吞，4.39.6）；录到坏键直接说明原因、保存按钮不可点；录到已被占用的键时列出共用它的命令、按 4.39.5 说明谁会跑，保存照常可点（只写这一条命令）；有终端或系统键警告时显示一行。写入规则见 4.39.4（`mod` 与 `ctrl`、与默认相同发 `remove`）。系统拿走的键（`Cmd+Q`、`Alt+Tab`）根本收不到，按了没反应——录制框写一句「Some keys never reach crew: the system takes them」。
+- 非美式键盘：带 Ctrl / Alt / Cmd 的键按物理位置认，所以按美式键位显示与保存（AZERTY 上按写着 A 的键录到 `Ctrl+Q`），录制框写一句「Keys with Ctrl, Alt or Cmd are shown as on a US keyboard」。按当前布局显示（`navigator.keyboard.getLayoutMap()`）首版不做：只有 Chromium / WebView2 有这个接口，macOS 与 Linux 外壳用的 WebKit 没有，要维护两套显示。
+- 交互部件：`Modal`、`Switch`、`Hint`、行尾菜单（`DropdownMenu`，`modal={false}`：恢复默认、全部移除）都是已引入的；不新增依赖。文案英文为源、中文进 `zh-CN.ts`；键位不翻译。
+
+#### 4.39.8 失败模式
+
+| 情形 | 行为 |
+|---|---|
+| `[keys]` 里某条写坏 | 那条用默认键；横幅列出；其余照用 |
+| 文件语法错 | 同 §4.36.8：运行中保留最后一份读成功的 `[keys]`（`store.keys()` 不变，自定义键不会一下子回到默认），启动时就坏则用默认；设置页的录制保存被拒、toast |
+| 手改出共用键 | 两条都保留，按 4.39.5 的顺序跑一条；不进横幅，设置页标出 |
+| 用户解绑了所有分屏键 | 照办；标题栏按钮仍可用；帮助弹层不列解绑的命令 |
+| 用户改掉或解绑缩放键 | 原来的 `Ctrl+=` 等不再缩放，宿主照样拦（不整页缩放） |
+| 用户解绑 `split_right` | `Ctrl+\` 什么都不做：0x1c 前端与 serve 都不发（4.39.1） |
+| 录制时开着输入法 | `isComposing` 期间不收；`Process` 键按 `code` 收 |
+| 录制框开着时手改文件 | 键表照常刷新，录制框按新键表重算冲突 |
+| 写入失败 | 同 §4.36.8：toast，界面回到文件里的键 |
+| 旧版 app 读到 `[keys]` | 不认识的表，不提示、不碰（§4.36.8） |
+| 两步组合键的前缀被用户绑成单步键 | 按 4.39.5 的顺序：单步键排第一时立即执行、不等第二步；否则照常等 |
+
+#### 4.39.9 验收
+
+前端（`make web-test`；实现时写成 `文件::原句`）：
+
+| 文件 | 测试（`test("…")` 原句） |
+|---|---|
+| `web/src/keymap/chord.test.ts` | `key strings parse, normalise and print back`；`mod means Cmd on macOS and Ctrl elsewhere`；`aliases, plus and backslash parse to the same key`；`bad key strings are refused with a reason`；`shift in front of a printable character is refused`；`a modified key gives the code candidate before the key candidate`；`an unmodified printable key ignores shift and a named key needs the exact shift`；`an IME composition gives no candidate and Process keeps only the code`；`a second step that repeats the first step's modifiers normalises to the same chord`；`keys print per platform and as aria-keyshortcuts` |
+| `web/src/keymap/resolve.test.ts` | `the default keymap has no conflicts on any platform`；`the default keymap passes its own validation on every platform`；`a user entry replaces the defaults and an empty list unbinds`；`a bad entry falls back to the default and is reported`；`unknown and fixed ids are reported as ignored`；`a shared key runs only commands whose scope applies`；`capture-phase commands beat bubble-phase commands on a shared key`；`a user key beats a default and then the earlier command in the table wins`；`a single key and a chord that starts with it follow the same order`；`on AZERTY the code candidate wins only when a command takes it`；`capture-phase and content commands need ctrl, alt, meta or a function key`；`page commands refuse unmodified named keys`；`only capture-phase commands take chords`；`keys the system takes are refused or warned per platform`；`keys of fixed rows are refused per platform`；`terminal warnings name what the program loses`；`a shared key is described with who runs and when` |
+| `web/src/keys/bindings.test.ts` | 现有全部测试，只加 `Keymap` 参数、断言不改，例外只有 4.39.2「与今天的行为」第 2、5 条（第 3、4、6 条另加新断言）；新增 `a rebound new tab key is captured and the old one reaches the program`；`an unbound pane key reaches the terminal`；`a user chord prefix waits like Ctrl+K`；`a user key on a bubble-phase command prevents the default`；`while recording every key but Esc, Tab and Enter goes to the recorder and no command runs`；`on a shared key the pane command runs with a focused pane and the app command without one`；`Ctrl+Shift+S does not save and Ctrl+Shift+0 does not reset the zoom`；`an IME composition runs no command`；`page commands skip keys a control already handled` |
+| `web/src/keys/browser.test.ts` | 现有测试，例外只有 4.39.2「与今天的行为」第 1 条；新增 `page zoom keys are prevented even when the zoom commands are unbound` |
+| `web/src/term/clipboardKeys.test.ts` | `clipboard chords are exactly the keys clipboardAction does not send` |
+| `web/src/prefs/store.test.ts` | `key edits queue by path and show in keys before the write returns`；`keys keep the last good table while the file does not parse` |
+| `web/src/shell/helpRows.test.ts`（`HelpDialog` 的纯函数） | `help lists the effective keys and leaves out unbound commands`；`help groups the pane keys into one row while they keep the pattern` |
+| `web/src/arch.test.ts` | 规则表的两行改动；新增 `keys/ compares no key names literally outside the command table`（`keys/` 下所有非测试文件，含 `browser.ts`：出现 `code === "Key…"`、`key === "t"`、`key === "F5"` 这类字面比较即失败，只许 `Escape`、`Tab`、`Enter`、修饰键名、`Process`） |
+
+外壳（`desktop/` 的检查命令）：`appfile.rs` 加 `a string array round_trips and an equal array writes nothing`（只加测试）。
+
+实测（verify-crew 真 app，`references/features/` 加一条；开发版 `CREW_DEV_APP_DIR` 隔离）：
+
+1. 设置页把 `close_tab` 录成 `Ctrl+Alt+W` → `app.toml` 的 `diff` 只多 `[keys]` 一行；终端里按 `Ctrl+Alt+W` 关标签页，`Ctrl+Shift+W` 发给程序（`cat -v` 里看到 `^W`）。
+2. 手改 `focus_pane_3 = []` 保存 → 1 s 内 `Ctrl+3` 进终端（`cat -v` 看到 `^[`）；帮助弹层不再列它。
+3. 录 `Ctrl+Shift+G` 给 `new_shell_tab` → 录制框说明与「Open the team flow」共用、`New tab with a shell` 会跑；保存后 `diff` 只多 `new_shell_tab` 一行，列表里两行都带冲突图标；按 `Ctrl+Shift+G` 开新标签页、协作图不开（同为应用范围，用户写的先）。再把 `close_tab` 也录成 `Ctrl+Shift+G`：有聚焦格时关标签页，关到工作区空着再按就开新标签页。
+4. 写坏一条（`help = "ctrl+"`）→ 横幅列出、`?` 仍打开帮助；再把文件写成语法错 → 第 1、3 步的自定义键照样生效。
+5. 手改 `zoom_in = []` → 终端里按 `Ctrl+=`：字号不变、整页也不缩放。
+6. macOS 上提示与帮助显示 `Cmd`、`Cmd+Q` 等菜单键与 Windows 的 `Win+…` 是否收得到（定系统名单两级）；Windows 开着输入法录 `Ctrl+K Ctrl+\`；WebView2 上 `help = "ctrl+p"` 不弹打印框（缺真机时列为未验证项）。
+
+#### 4.39.10 实施拆分
+
+| 步 | 内容 | 谁 | 依赖 | 交付前检查 |
+|---|---|---|---|---|
+| KB1 | `keymap/` 的命令表、固定行、`HOST_GESTURES`、`chord.ts`（候选与规范形）、`resolve.ts`（只用默认，含 `defaultsFor`）；`keys/bindings.ts` 与 `keys/browser.ts` 改查表（4.39.2 的六处有意变化）；`HelpDialog`、`Hint` / `aria-keyshortcuts` 调用方、`App.tsx` 空工作区提示改从命令表取（顺带修好 macOS 显示 Ctrl 的问题）；§4.26 规则表与快捷键表、`arch.test.ts` | senior-fe | 本节获批 | `make check-web`、`make check` |
+| KB2 | `prefs/store.ts` 的 `edit` / `keys`；`App.tsx` 接 `[keys]`；`resolve.ts` 的校验、冲突、警告与横幅；`clipboardChords`；`prevents` 看键的来源；外壳补一条单测 | senior-fe（外壳测试 senior-be） | KB1 | 同上 + `cargo test -p crew-desktop` |
+| KB3 | 设置页一节、`#settings/keys`、录制（`recording.ts` 与 `keys/` 的接收、写入规则）、共用键的标记与「只看共用键」、i18n | senior-fe | KB2 | 同上 |
+| KB4 | verify-crew 实测（4.39.9 六步）、按实测改系统名单的两级、`references/features/` 与 skill `version` | 维护 verify-crew 的人 | KB3 | 实测报告 |
+
+- 每步能单独合并：KB1 行为只有 4.39.2 列出的六处变化；KB2 合并后手写 `[keys]` 就能用；KB3 加界面。
+- 估算（不是实测）：KB1 2.5 人日、KB2 1.5、KB3 3、KB4 0.5，共 7.5 人日（第一版 5 人日；评审估 6–7，另加宿主手势表、候选与规范形、默认表按平台过滤的测试）。
+- 回滚：每步单独 revert。`[keys]` 留在文件里无人读、不报错；没有数据迁移。
+
+#### 4.39.11 已定（2026-12-09）
+
+| # | 问题 | 决定 | 谁定 |
+|---|---|---|---|
+| Q1 | 终端常用键（`Ctrl+C/D/Z/R/W`…）被绑给 app | 只警告、允许（4.39.5「终端」） | 用户 |
+| Q2 | 录到已被别的命令占用的键 | **允许并存**（照 VS Code / Obsidian），不改派；按下时跑哪条按 4.39.5 的四条顺序，设置页标出共用键 | 用户（没取架构师推荐的「改派」） |
+| Q3 | 首版范围 | 只改键：不开放 `when` / 「只在终端里透传」，复制粘贴等固定行不可改 | 用户 |
+| Q4 | 设置页位置 | 设置页新加一节，路由 `#settings/keys` | 用户 |
+| Q5 | 编号与 DESIGN | ADR 0010、本节 §4.39 暂定，合并时按当时 main 让号；DESIGN 第 35 条加一句（ADR 0010 末节的原文） | Commander |
+
 ## 5. 测试策略
 
 ### 5.1 组织
