@@ -234,7 +234,7 @@ pub fn clean_doing(text: &str) -> Result<String> {
                 "doing is {columns} columns wide, over the limit of {DOING_MAX_COLUMNS} (a CJK character counts as 2)"
             ),
             format!(
-                "Keep doing to a short phrase of at most {DOING_MAX_COLUMNS} columns, e.g. \"fixing tab flash\"; details go in your report"
+                "Keep doing to a short phrase in the language of the task, at most {DOING_MAX_COLUMNS} columns; details go in your report"
             ),
         ));
     }
@@ -584,7 +584,7 @@ mod tests {
         );
         assert_eq!(
             err.hint(),
-            "Keep doing to a short phrase of at most 32 columns, e.g. \"fixing tab flash\"; details go in your report"
+            "Keep doing to a short phrase in the language of the task, at most 32 columns; details go in your report"
         );
         let err = clean_doing("token sk-FAKEnotarealsecret0001").unwrap_err();
         assert_eq!(err.kind(), crate::ErrorKind::Refused);

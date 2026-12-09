@@ -120,6 +120,22 @@ fn scripted_session() {
         assert!(tool["description"].is_string(), "{tool}");
         assert!(tool["inputSchema"]["type"] == "object", "{tool}");
     }
+    // 员工倾向用英文写 doing（用户 2026-12-09）：说明里要按任务的语言写，并给中英两个例子。
+    let doing = tools
+        .iter()
+        .find(|tool| tool["name"] == "crew_doing")
+        .expect("缺少 crew_doing");
+    // 工具说明是给 agent 的契约，整句锁住；改措辞时这里要一起改。
+    assert_eq!(
+        doing["description"].as_str().unwrap(),
+        "Set what you are doing now on your own hc terminal (label crew.doing, shown in the crew app's sidebar and to the Commander): a short phrase (<= 32 columns, a CJK character counts as 2), not a sentence; no paths, no details. Write it in the language of your task: a Chinese task gets a Chinese doing, e.g. \"修标签页闪烁\"; an English task gets an English one, e.g. \"fixing tab flash\". Update it when your phase changes; empty text removes it."
+    );
+    assert_eq!(
+        doing["inputSchema"]["properties"]["text"]["description"]
+            .as_str()
+            .unwrap(),
+        "A short phrase of at most 32 columns (a CJK character counts as 2), in the language of your task; longer text is refused, not cut. Whitespace and newlines collapse to single spaces."
+    );
 
     assert_eq!(responses[2]["result"]["isError"], false);
     let added: Value = serde_json::from_str(result_text(&responses[2])).unwrap();
@@ -509,7 +525,7 @@ fn crew_doing_refuses_other_terminals_and_bad_text() {
         (
             Some("t3"),
             "修".repeat(17),
-            "Keep doing to a short phrase of at most 32 columns",
+            "Keep doing to a short phrase in the language of the task, at most 32 columns",
         ),
         (Some("t3"), secret.clone(), "crew.doing"),
     ];
