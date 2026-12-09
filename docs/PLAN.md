@@ -949,7 +949,7 @@ crew accept <hc 地址> --report <报告文件> [--json]
 
 1. 读报告，`report::parse` 解析首部（§4.18）；格式错 exit 1 + hint，什么都不做。
 2. 远端地址拒绝；`hc get <addr> --json` 取 label `crew.staff`（缺失、为空或名字非法 → exit 1，提示手动打 label）。不按 cwd 算项目，worktree 已删也能验收。
-3. 取验收时间，`hc label <addr> crew.report=<报告绝对路径> crew.verdict=<结论> crew.accepted_at=<时间> crew.liaison= crew.doing=`（后两项摘掉对接人与「在干什么」，§4.33）。失败 exit 3；crew 自己什么都没写，直接重跑即可。
+3. 取验收时间，`hc label <addr> crew.report=<报告绝对路径> crew.verdict=<结论> crew.accepted_at=<时间> crew.liaison=`（最后一项摘掉对接人；`crew.doing` 不动，验收的人回来还要看它上一次在做什么，用户 2026-12-09，§4.33）。失败 exit 3；crew 自己什么都没写，直接重跑即可。
 
 - label 常量在 `src/launch/accept.rs`。`crew.verdict` 是门禁算出的结论（PASS + 非空未验证项 → `ISSUES`）；`crew.accepted_at` 是 RFC 3339、精确到秒、带本地时区。
 - **不 kill**。结论不是 PASS 时照样打 label，但 exit 1，stdout 的结论后带 `(NOT PASS, do not merge as PASS)`，stderr 说明原因 + hint。
@@ -1767,7 +1767,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 |---|---|---|---|
 | `crew.reports_to` | 汇报对象的实例名（hc 终端名）；目标是本项目的 Commander 时是符号 `^commander`（`hc::report::COMMANDER_TARGET`）；别的没有名字的目标是 `@<地址>` | `crew dispatch`、`crew revive`（沿用）、`crew report-to` | 终端结束 |
 | `crew.liaison` | 对接人实例名，逗号分隔（只记在被派活的一端） | `crew dispatch --liaison` | `crew accept` 摘掉；终端结束 |
-| `crew.doing` | 一个短语：在干什么，用任务的语言写（用户 2026-12-09：任务文件是 Commander 按用户语言写的，doing 跟着它，不新增配置；员工自己写的 ≤ 32 列，`infra::width` 按显示宽度计、汉字算 2 列，约 16 个汉字；去掉换行与首尾空白，过凭据扫描。用户 2026-12-03：「员工只需要简单写 doing 即可」。派活时默认取任务文件标题，**整句照写、不截断**（用户 2026-12-09：截断会在左栏留下「…」，放不下由界面右端渐变淡出）；标题命中凭据、带控制字符、或超过 1 KiB（`hc::report::DOING_FROM_TASK_MAX_BYTES`）时不打这个标签、stderr 警告，见 §4.33.2） | `crew dispatch`（默认取任务文件标题）、`crew doing`、MCP `crew_doing`、`crew revive`（沿用） | `crew accept` 摘掉；终端结束 |
+| `crew.doing` | 一个短语：在做的事（不写「已完成」「等待评审」这类状态词，状态由界面图标表达；交付后保留最后一句，用户 2026-12-09），用任务的语言写（用户 2026-12-09：任务文件是 Commander 按用户语言写的，doing 跟着它，不新增配置；员工自己写的 ≤ 32 列，`infra::width` 按显示宽度计、汉字算 2 列，约 16 个汉字；去掉换行与首尾空白，过凭据扫描。用户 2026-12-03：「员工只需要简单写 doing 即可」。派活时默认取任务文件标题，**整句照写、不截断**（用户 2026-12-09：截断会在左栏留下「…」，放不下由界面右端渐变淡出）；标题命中凭据、带控制字符、或超过 1 KiB（`hc::report::DOING_FROM_TASK_MAX_BYTES`）时不打这个标签、stderr 警告，见 §4.33.2） | `crew dispatch`（默认取任务文件标题）、`crew doing`、MCP `crew_doing`、`crew revive`（沿用） | 终端结束（用户 2026-12-09：验收不摘，人回来还要看） |
 
 - 存实例名：revive 换地址不换名字；`hc send <名字>` 可用；`crew dispatch` 保证实例名不重名。
 - `^commander`（用户 2026-12-03）：Commander 的终端常常没有实例名（用户在自己终端里 `crew run` 起的前台会话），按地址存 revive / 重开就断。写入：`crew dispatch` 没给 `--report-to`、或给的目标就是派活人自己的终端，且派活人是本项目的 Commander（终端的 `crew.staff` 的档案 `role = commander`、`crew.project` 等于这次派活的项目，`launch::relation::caller_commander`）时写这个符号；`crew report-to <实例> <目标>` 的目标是该实例所在项目的 Commander 终端时同样写它；`crew revive` 沿用它的前提是运行 revive 的就是本项目的 Commander，否则换成运行者。dry-run 不查 hc，不写符号。规程里的 `{report_to}`（`hc send` 目标）渲染成 Commander 现在的名字，没有名字时是地址。
@@ -1777,13 +1777,13 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 #### 4.33.2 CLI 与 MCP
 
-- **`crew dispatch <staff> --task <file> … [--report-to <实例名|地址>] [--liaison <实例名|地址>]... [--doing <文本>]`**：`--report-to` 收实例名或地址（地址会换成那个终端的名字再存，没有名字存 `@<地址>` 并在 stderr 警告）；没给就是派活人（`HC_TERMINAL_ID` 的终端，查不到名字时按 `@<地址>` 存，不拒绝）。显式给的汇报对象或对接人不在岗：exit 1 + hint（先 `crew brief`），不起终端。`--doing` 没给时取任务文件第一个非空行（必须以 `# ` 开头），去掉 `任务：` / `Task:` 前缀，**整句照写、不按列截断**（用户 2026-12-09：派活不因标题长失败，也不要「…」；左栏放不下时右端渐变淡出）；没有标题、或标题只有「任务」「Task」时不打这个标签。标题**不截断**，但三种情况不写 `crew.doing`、只在 stderr 上警告（派活照常、exit 0，`crew.doing` 留空）：命中凭据扫描（只报模式名，不回显原文）、含控制字符（ESC 之类会经 `crew brief` 打到终端）、按 UTF-8 超过 1 KiB（`DOING_FROM_TASK_MAX_BYTES`：标签随派活命令行走 argv，`check_cmdline_budget` 只管 agent 那条命令行，原生 Windows 的 `CreateProcess` 整条命令行上限 32767 个 UTF-16 单元）。三条都带 `hint: pass --doing "<short phrase>"` 或各自的做法。`--doing` 宽过 32 列、含凭据：exit 1（不截断），hint 是「Keep doing to a short phrase in the language of the task, at most 32 columns; details go in your report」，不调 hc。`crew doing` 与 MCP `crew_doing` 同一上限、同样拒绝；`crew_doing` 的工具说明写明「a short phrase (<= 32 columns), not a sentence; no paths, no details」与「Write it in the language of your task」，示例中英各一个（`"修标签页闪烁"` / `"fixing tab flash"`）。这三个标签排在 crew 自己的标签与 `crew revive` 带过来的标签之后。`--dry-run` 不查 hc，按原文记。`--json` 多 `reports_to`（存进标签的值）、`liaisons`、`doing`。
+- **`crew dispatch <staff> --task <file> … [--report-to <实例名|地址>] [--liaison <实例名|地址>]... [--doing <文本>]`**：`--report-to` 收实例名或地址（地址会换成那个终端的名字再存，没有名字存 `@<地址>` 并在 stderr 警告）；没给就是派活人（`HC_TERMINAL_ID` 的终端，查不到名字时按 `@<地址>` 存，不拒绝）。显式给的汇报对象或对接人不在岗：exit 1 + hint（先 `crew brief`），不起终端。`--doing` 没给时取任务文件第一个非空行（必须以 `# ` 开头），去掉 `任务：` / `Task:` 前缀，**整句照写、不按列截断**（用户 2026-12-09：派活不因标题长失败，也不要「…」；左栏放不下时右端渐变淡出）；没有标题、或标题只有「任务」「Task」时不打这个标签。标题**不截断**，但三种情况不写 `crew.doing`、只在 stderr 上警告（派活照常、exit 0，`crew.doing` 留空）：命中凭据扫描（只报模式名，不回显原文）、含控制字符（ESC 之类会经 `crew brief` 打到终端）、按 UTF-8 超过 1 KiB（`DOING_FROM_TASK_MAX_BYTES`：标签随派活命令行走 argv，`check_cmdline_budget` 只管 agent 那条命令行，原生 Windows 的 `CreateProcess` 整条命令行上限 32767 个 UTF-16 单元）。三条都带 `hint: pass --doing "<short phrase>"` 或各自的做法。`--doing` 宽过 32 列、含凭据：exit 1（不截断），hint 是「Keep doing to a short phrase in the language of the task, at most 32 columns; details go in your report」，不调 hc。`crew doing` 与 MCP `crew_doing` 同一上限、同样拒绝；`crew_doing` 的工具说明写明「a short phrase (<= 32 columns), not a sentence; no paths, no details」、「Write it in the language of your task」与「Never a status word (\"done\", \"waiting for review\", \"blocked\", \"已完成\", \"等待评审\"): it says the work, so when you deliver, wait for review or are blocked, keep the last one instead of changing it」，示例中英各一个（`"修标签页闪烁"` / `"fixing tab flash"`）。这三个标签排在 crew 自己的标签与 `crew revive` 带过来的标签之后。`--dry-run` 不查 hc，按原文记。`--json` 多 `reports_to`（存进标签的值）、`liaisons`、`doing`。
 - **系统提示**：规程的 `{report_to}` 渲染成汇报对象的实例名（原来是地址），revive 后不用重写；「关于你」段去掉评审线。**不**另加「汇报对象 / 对接人」行：「关于你」只从 `profile.toml` 现算（DESIGN 第 30 条），对接人写在任务文件里，汇报对象已由 `{report_to}` 给出。
 - **`crew revive`**：旧终端上 `crew.` 开头的标签照旧带过去（含 `crew.doing`、`crew.liaison`）；`crew.reports_to` 指向的实例还在岗就沿用，不在岗时换成 `--report-to` 或运行 revive 的终端（不在岗的旧值只会让树断掉）；`--report-to` 优先。
 - **`crew report-to <实例> <目标> [--json]`**：改 `crew.reports_to`，再 `hc send <实例>` 一行 `crew: from now on you report to <目标>; send reports, questions and blockers there (crew report-to).`（它系统提示里还是旧的汇报对象，只能靠消息覆盖）。`hc send` 失败只警告（标签已改），hint 给出手动发送的命令，`--json` 的 `notified` 为 `false`。员工会话里拒绝（DESIGN 第 22 条）；实例或目标不在岗、目标是它自己、实例不是 crew 起的终端：exit 1 + hint，什么都不改。`--json`：`{instance, address, staff, label, value, notified}`。
 - **`crew doing <实例> <文本> [--json]`**：Commander 改某个实例的 `crew.doing`；文本为空（`""`）就摘掉。员工会话里拒绝。`--json` 同 `report-to`，没有 `notified`。
 - **MCP 工具 `crew_doing {text}`**：员工改**自己**的 `crew.doing`。身份：MCP 进程的 `HC_TERMINAL_ID`（及其祖先）里属于当前数据目录的员工终端（`hc::caller_staff_terminal`），它的 `crew.staff` 必须等于 MCP 的员工身份，否则拒绝（不能改别人的）；不在 crew 起的 hc 终端里也拒绝。校验同上表。工具共 10 个（DESIGN 第 22 条）。
-- **`crew accept`**：照旧打 verdict；另外摘掉被验收实例的 `crew.liaison` 与 `crew.doing`（清空而不是写「待命」：界面语言由前端定，标签里不放界面文案；没有 doing 本身就表示没在干活）。
+- **`crew accept`**：照旧打 verdict；另外摘掉被验收实例的 `crew.liaison`（清空而不是写「待命」：界面语言由前端定，标签里不放界面文案）。`crew.doing` **不摘**（用户 2026-12-09：「accept 的时候也不要清理掉。doing 要给人看的。你直接清掉等人回来又看不到了」）：保留到终端结束，或被 `crew doing` / `crew_doing` 改写。
 - **`crew brief`**：每个实例下的缩进行加 `doing <一句话>`、`to → <汇报对象>`（回退来的写 `(fallback: commander|parent)`）、`peer <对接人>`；`--json` 每个实例多 `reports_to: {name, address, source}|null`、`liaisons`、`doing`。为了按名字找汇报对象，`--all` 时也查一次 `hc ls --json`。
 
 #### 4.33.3 serve 与协作图
@@ -1844,7 +1844,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 
 ## Talking
 
-Talk along your report chain: tasks go down, reports go up to {report_to}. Peers only via a liaison your task names, for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. When your phase changes, set crew_doing to a short phrase (<= 32 columns) in the language of your task.
+Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. On phase change, set crew_doing to a <= 32-column phrase in your task's language: the work, never a status word ("done", "waiting for review", "blocked"); after delivery keep the last doing.
 ```
 
 #### 4.33.6 验收测试

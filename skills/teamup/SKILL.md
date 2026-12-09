@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 3.14.1
+version: 3.15.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -197,7 +197,7 @@ hc wait --children any --timeout 180   # 或 --children all / hc wait <address>
 - **报告首部**：`结论`、`未验证项` 缺了或写错就退回补。`未验证项` 不是「无」就不能当 PASS 合并（PASS 加非空未验证项算 ISSUES）：要么派人验掉，要么原样告诉用户由用户决定。
 - **证据**：跑了什么、结果、输出；没有证据不算完成。必要时自己只读复跑关键命令。
 - **范围**：只改了允许的文件，未 push、未合并，分支和 commit 对得上。成员没能提交时，按报告「改动」核对工作区，PASS 后在其 worktree 代提交（按仓库风格，不写成员名）。
-- **每次验收都 `crew accept <address> --report <report.md>`**，不论结论、当场跑：它解析首部，给终端打 `crew.verdict` 等 label，摘掉对接人和 doing，不 kill。不是 PASS 时退出码 1、输出带 `NOT PASS`。返工后用新报告再跑一次。
+- **每次验收都 `crew accept <address> --report <report.md>`**，不论结论、当场跑：它解析首部，给终端打 `crew.verdict` 等 label，摘掉对接人（`crew.doing` 不摘：doing 要给人看的，验收的人回来还要看它上一次在做什么，用户 2026-12-09），不 kill。不是 PASS 时退出码 1、输出带 `NOT PASS`。返工后用新报告再跑一次。
 - **评审**：重要或高风险改动另派对应领域的高级或验证员评审，作者实例 `crew report-to` 到评审实例，通过后由评审汇报给你。评审任务同用 §4.2，额外写明 worktree、分支、commit 范围（`git diff <base>..<branch>`），评审只读；评审报告单独一份，ISSUES 逐条列文件:行号。ISSUES 由你转给作者返工；双方各有道理时汇总理由交用户裁决。
 - **合并**：PASS（且评审通过）后由你合并。多个分支先合小的、被依赖的；冲突交后合并那条分支的成员在其 worktree 里 rebase，再验收一次，你不改业务代码。合并后当次删 worktree（§7）。push 前必须问用户。
 - 验收失败就把具体缺口 `hc send` 给同一实例返工。

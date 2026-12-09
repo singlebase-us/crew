@@ -124,7 +124,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Set the one line saying what an on-duty instance is doing; empty text removes it
+    /// Set the one line saying what an on-duty instance is doing (the work, not a status); empty text removes it
     Doing {
         /// Instance name (or hc address)
         instance: String,

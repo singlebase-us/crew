@@ -2,7 +2,7 @@
 
 中文 | [English](en/claude.md)
 
-> 最后核对：2026-12-09 / fix/doing-language（`crew_doing` 的工具说明要求用任务的语言写 doing：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-03 / feat/report-tree（新增 MCP 工具 `crew_doing`，共 10 个：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-12-09 / fix/doing-keep-on-done（`crew_doing` 的工具说明要求写在做的事、不写状态词、交付后不改，`crew accept` 不再摘 `crew.doing`：只核对代码与 `tests/cli_mcp.rs`、`tests/cli_accept.rs`，没跑真实 agent）；此前 2026-12-09 / fix/doing-language（`crew_doing` 的工具说明要求用任务的语言写 doing：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-03 / feat/report-tree（新增 MCP 工具 `crew_doing`，共 10 个：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 Claude Code 2.1.329）。三家共通的机制见 [README](README.md)。
 
 claude 是**尽力兼容**：功能和 pi 基本对齐，差别主要在 skill 经插件目录追加。
 
@@ -40,7 +40,7 @@ hc run --bg --json --name cl-dev-proj --cwd <项目> \
 
 ## MCP 支持
 
-- **记忆**：crew 用 `--mcp-config` 给这一个会话注册 `crew mcp`（名字 `crew`，身份用启动参数 `--staff <员工>` 固定），员工看到 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_doing` 十个工具（`crew_doing` 改自己终端的「在干什么」标签，短语用任务的语言写）。员工会话里 `crew` 命令行只读（DESIGN 第 22 条），写记忆只能用这些工具。
+- **记忆**：crew 用 `--mcp-config` 给这一个会话注册 `crew mcp`（名字 `crew`，身份用启动参数 `--staff <员工>` 固定），员工看到 `crew_profile`、`crew_mem_list`、`crew_mem_search`、`crew_mem_get`、`crew_mem_add`、`crew_mem_update`、`crew_mem_retire`、`crew_mem_undo`、`crew_mem_log`、`crew_doing` 十个工具（`crew_doing` 改自己终端的「在干什么」标签，短语用任务的语言写；写在做的事，不写「已完成」「等待评审」这类状态词，交付后保持最后一句，不要改（用户 2026-12-09））。员工会话里 `crew` 命令行只读（DESIGN 第 22 条），写记忆只能用这些工具。
 - **员工额外 MCP** 并进同一份 `--mcp-config` JSON：stdio 服务器写 `command` / `args` / `env`，HTTP 服务器写 `"type":"http"`、`url`、`headers`。实测：
 
   ```json
