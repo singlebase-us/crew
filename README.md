@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=66742ed00e38 source-commit=695e3cf -->
+<!-- i18n: source=README.zh-CN.md source-sha256=ad9e9ad8bf5a source-commit=3397cdb -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -87,7 +87,7 @@ crew revive                                       # list staff stopped by a rest
 ```
 
 - **Report tree**: dispatching records who the instance reports to (`--report-to`, the dispatcher by default; a Commander is stored as `^commander`, so a new Commander session is still found) and the flow graph draws it. `crew report-to` changes it; `--liaison` names a peer it may talk to directly for this task.
-- **Talking rules**: part of the protocol in the system prompt: tasks go down, reports go up, peers only through a liaison, review findings go to the author.
+- **Talking rules**: part of the protocol in the system prompt: tasks go down, reports go up, peers only through a liaison, review findings go to the reviewer's report target.
 - **Doing**: one line per instance (the task title by default); staff update their own through MCP `crew_doing`, and the app's sidebar and `crew brief` show it.
 - **Easy to find**: the instance name defaults to `<staff>-<repo>` and is de-duplicated; the terminal carries staff labels, so `hc ls --label crew.staff=reviewer` finds it.
 - **Worktrees**: `--cwd <dir>` starts in another directory; worktrees of one repository share the project memory. crew's own convention is `.crew/worktrees/<slug>` under the project root (ignored by the project's `.gitignore`); naming and workflow are in the "Git · worktree" section of [AGENTS.md](AGENTS.md) (Chinese).

@@ -87,7 +87,7 @@ crew revive                                       # 列出重启后停掉的员�
 ```
 
 - **汇报树**：派活时记下向谁汇报（`--report-to`，默认是派活人；派活人是 Commander 时记成 `^commander`，换了会话也找得到），协作图按它连线。`crew report-to` 改汇报对象，`--liaison` 指定本任务可以直连的同级。
-- **通信规则**：写进系统提示的规程——任务向下、报告向上，平级只经对接人，评审意见发给作者。
+- **通信规则**：写进系统提示的规程——任务向下、报告向上，平级只经对接人，评审意见报给评审者的汇报对象。
 - **在干什么**：每个实例一句话（默认取任务标题），员工经 MCP `crew_doing` 更新自己的，app 左栏和 `crew brief` 都显示。
 - **找得到**：实例名默认是 `<员工>-<仓库>`，重名自动去重；终端带员工标签，`hc ls --label crew.staff=reviewer` 就能找到。
 - **worktree**：`--cwd <目录>` 在别的目录上岗；同一仓库的 worktree 共用项目记忆。crew 自己的约定是放在项目根的 `.crew/worktrees/<slug>`（被项目的 `.gitignore` 忽略），命名与流程见 [AGENTS.md](AGENTS.md) 的「Git · worktree」。
