@@ -6,7 +6,7 @@
   --w: #58A6FF; --i: #8B949E; --b: #F0883E; --d: #3FB950;
   --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
   /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸，颜色全部沿用上面的变量，不新增颜色。 */
-  --topbar-h: 40px; --tab-h: 32px; --tab-min: 88px; --tab-max: 200px; --tab-slot: 20px;
+  --topbar-h: 40px; --tab-h: 32px; --tab-min: 120px; --tab-max: 240px; --tab-slot: 20px;
   --rail: 2px; --icon: 26px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
@@ -84,7 +84,8 @@ header.custom-frame .tb-right { padding-right: 12px; }
    不用 `--accent`：那是界面的强调色，会随主题稿变）；浅色主题换深一档的蓝，在浅底上仍 ≥ 3:1。 */
 .crew-logo { flex: none; display: block; color: var(--fg); }
 .crew-logo .lead { fill: var(--logo-lead); }
-/* 标签栏并进顶栏（PLAN §4.26，WK3）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
+/* 标签栏并进顶栏（PLAN §4.26，WK3）。标签宽按名字在 `--tab-min`–`--tab-max` 之间、不压缩（`flex: 0 0 auto`），
+   总宽超出标签条就横向滚动，两端用 mask 渐隐表示还有标签
    （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。
    「内嵌」样式（用户 2026-12-09「像 obsidian 那样内嵌进去的，且 smooth」，照 Obsidian 的 `.workspace-tab-header`）：
    选中标签和下面的内容同一个底色（`--tab-on`）、顶部两个圆角、底部两侧向外的反向圆角（`::after`，两块
@@ -129,9 +130,12 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tab.on .sheet-tab-glyph, .sheet-tab:hover .sheet-tab-glyph { color: var(--muted); }
 /* 预览标签：名字斜体（VS Code 的 `enablePreview`，用户 2026-12-02）。没有被编辑/输入过的页才是预览。 */
 .sheet-tab[data-preview="1"] .sheet-tab-name { font-style: italic; }
-.sheet-tab-name { flex: 0 1 auto; min-width: 0; max-width: 132px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 重命名（用户 2026-12-02）：名字原地变成输入框，宽度跟着标签走，不另外弹窗。 */
-.sheet-tab-name[data-rename] { max-width: 160px; min-width: 60px; padding: 1px 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; font-weight: 400; outline: none; }
+/* 名字占满标签里除字形、右端槽位与内边距之外的宽度（上限由 `.sheet-tab` 的 `--tab-max` 兜住，用户 2026-12-10
+   「tab 的固定的宽度太少了」：原来这里另写死 132px，标签再宽名字也在 132px 处就省略）。 */
+.sheet-tab-name { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 重命名（用户 2026-12-02）：名字原地变成输入框，宽度跟着标签走（输入框自己的默认宽度把标签撑到
+   `--tab-max`，多出来的都留给输入框），不另外弹窗。 */
+.sheet-tab-name[data-rename] { max-width: none; min-width: 60px; padding: 1px 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; font-weight: 400; outline: none; }
 .sheet-tab-name[data-rename]:focus { border-color: var(--accent); }
 /* 右端槽位：常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×（同一个位置，不并排两个图标）。 */
 .sheet-tab-close { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); font: 13px/1 var(--mono); }
