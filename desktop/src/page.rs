@@ -85,7 +85,7 @@ pub fn backend_view(
             problem: error.cloned().unwrap_or_else(|| {
                 Problem::new(
                     "crew serve is not running",
-                    "press Retry, or switch the run location",
+                    "press Retry, or Switch WSL environment…",
                 )
             }),
         }

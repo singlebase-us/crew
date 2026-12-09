@@ -331,11 +331,12 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Values of env and headers are not shown: they may hold tokens.": "env 与 headers 的值不显示：它们可能装着 token。",
   "exposure: {value}": "暴露级别：{value}",
   "default": "默认",
-  "Run location": "运行位置",
+  "WSL environment": "WSL 环境",
+  "Not used (this PC)": "不使用（本机）",
   "This PC": "本机",
   "WSL: {distro}": "WSL：{distro}",
   "Switching stops crew serve here and opens the location picker; staff data stays in each system.": "切换会停掉这里的 crew serve 并打开选择页；员工数据留在各自的系统里。",
-  "Switch location…": "切换运行位置…",
+  "Switch WSL environment…": "切换 WSL 环境…",
 
   // 启动与重连（shell/Skeleton.tsx、shell/Boot.tsx，PLAN §4.12「启动」）
   "Connecting to crew serve…": "正在连接 crew serve…",

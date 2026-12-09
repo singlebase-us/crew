@@ -42,8 +42,9 @@
 | 登录 shell 的 PATH | login shell PATH | 例 `no login shell PATH`；与 `run crew run from a login shell` 同词 |
 | 高级（设置区） | Advanced | 选择页的设置区；`chooser.advanced_summary` |
 | 运行位置 | run location（This PC / WSL distro） | |
+| WSL 环境 | WSL environment | 网页设置页的节名（不分 WSL / 本机）；值是发行版名或「不使用（本机）」 |
 | 打开窗口（托盘） | Open window | 托盘菜单项，恢复关窗后隐藏的窗口；也是 Rust 内置的英文缺省，两处必须一致（close-to-tray 新增，待确认） |
-| 切换运行位置…（设置页） | Switch location… | 网页设置页「运行位置」一节的按钮，打开选择页；2026-11-29 起托盘不再有这一项 |
+| 切换 WSL 环境…（设置页 / 失败屏） | Switch WSL environment… | 打开选择页；2026-11-29 起托盘不再有这一项 |
 | 退出（托盘） | Quit | 同上 |
 | 提示：（标签） | Hint: | 网页标签首字母大写；CLI 里是 `hint: ` |
 | 问题（lint） | problem | 与 CLI 的 `lint found {n} problems` 一致，不用 issue |

@@ -627,7 +627,7 @@ async fn retry_start(app: AppHandle) -> Result<(), Problem> {
         let Some((location, crew, workdir)) = saved else {
             return Err(Problem::new(
                 "no run location is saved",
-                "press Switch location and pick one",
+                "press Switch WSL environment… and pick one",
             ));
         };
         launch(&app, location, crew, workdir)

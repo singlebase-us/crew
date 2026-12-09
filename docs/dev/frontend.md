@@ -82,7 +82,7 @@ $env:CREW_DEV_HOME = (New-Item -ItemType Directory "$env:TEMP\crew-dev-home" -Fo
 - **路由**：`web/dev/mock/backend.ts`，按 `web/src/api/endpoints.ts` 的路径回复；没覆盖的路径回 404 并提示去哪里加。写操作（招聘、改档案、加记忆、开 shell、结束终端）只改内存。
 - **终端**：打开时显示一屏问候，键入原样回显，回车换行。
 - **外壳**：`web/dev/mock/install.ts` 装一份假外壳 `__CREW_MOCK_TAURI__`。`web/src/api/ipc.ts` 只在 `__CREW_DEV__` 为真（vite dev）时认它。
-- **在浏览器里打开**：`make web-mock`，然后打开 `http://127.0.0.1:5173/app.html`。没有窗口按钮，「切换运行位置」只在控制台记一行。
+- **在浏览器里打开**：`make web-mock`，然后打开 `http://127.0.0.1:5173/app.html`。没有窗口按钮，「切换 WSL 环境」只在控制台记一行。
 - **正式版里没有这些**：`__CREW_DEV__` 在正式构建里是 `false`，那段代码被裁掉；mock 由只在 dev server 生效的插件注入。`web/bundle.test.ts::the app bundle carries no development-only code` 检查产物里没有 mock 的痕迹（在 `make check` 里）。
 
 ## 常见坑
