@@ -128,7 +128,7 @@ fn scripted_session() {
     // 工具说明是给 agent 的契约，整句锁住；改措辞时这里要一起改。
     assert_eq!(
         doing["description"].as_str().unwrap(),
-        "Set what you are doing now on your own hc terminal (label crew.doing, shown in the crew app's sidebar and to the Commander): a short phrase (<= 32 columns, a CJK character counts as 2), not a sentence; no paths, no details. Write it in the language of your task: a Chinese task gets a Chinese doing, e.g. \"修标签页闪烁\"; an English task gets an English one, e.g. \"fixing tab flash\". Update it when your phase changes; empty text removes it."
+        "Set what you are doing now on your own hc terminal (label crew.doing, shown in the crew app's sidebar and to the Commander): a short phrase (<= 32 columns, a CJK character counts as 2), not a sentence; no paths, no details. Write it in the language of your task: a Chinese task gets a Chinese doing, e.g. \"修标签页闪烁\"; an English task gets an English one, e.g. \"fixing tab flash\". Update it when your phase changes; empty text removes it. Never a status word (\"done\", \"waiting for review\", \"blocked\", \"已完成\", \"等待评审\"): it says the work, so when you deliver, wait for review or are blocked, keep the last one instead of changing it."
     );
     assert_eq!(
         doing["inputSchema"]["properties"]["text"]["description"]

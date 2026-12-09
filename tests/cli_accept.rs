@@ -102,9 +102,8 @@ fn assert_get_then_label(sb: &Sandbox, report: &Path, verdict: &str) -> String {
             format!("crew.report={}", report.display()),
             format!("crew.verdict={verdict}"),
             format!("crew.accepted_at={at}"),
-            // 对接人与「在干什么」随任务结束删掉（PLAN §4.33）。
+            // 对接人随任务结束删掉；「在干什么」保留给人看（用户 2026-12-09，PLAN §4.33）。
             "crew.liaison=".to_owned(),
-            "crew.doing=".to_owned(),
         ]
     );
     assert!(chrono::DateTime::parse_from_rfc3339(&at).is_ok(), "{at}");
@@ -159,7 +158,6 @@ fn accept_json_structure() {
                 "crew.verdict": "PASS",
                 "crew.accepted_at": at,
                 "crew.liaison": "",
-                "crew.doing": "",
             },
         })
     );

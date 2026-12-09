@@ -13,7 +13,7 @@
 
 1. **要打标签**：`crew.reports_to=<实例名>`、`crew.liaison=<实例名>,…` 写在被派活的终端上；不写 `~/.crew`。标签是运行期关系，终端结束就没了，不用另外清理。
 2. **存实例名**：revive 换地址不换名字，`hc send` 收名字；目标是本项目的 Commander 时存 `^commander`，读时按项目现找当前的 Commander 终端（用户 2026-12-03：Commander 终端常常没有实例名）；别的没有名字的目标存 `@<地址>` 并警告。
-3. **crew 写、crew 读**：`dispatch` 按 `--report-to` 写，没给就是派活人；`profile.toml` 的 `reviews_to` 删除（用户：汇报关系不该写死，交给 Commander）；`revive` 沿用；`report-to` 改并通知；`accept` 清对接人和 doing。读取时：标签指向的实例在岗 → 它；不在了 → Commander → 启动者；没有标签 → 不连线。
+3. **crew 写、crew 读**：`dispatch` 按 `--report-to` 写，没给就是派活人；`profile.toml` 的 `reviews_to` 删除（用户：汇报关系不该写死，交给 Commander）；`revive` 沿用；`report-to` 改并通知；`accept` 只清对接人，`crew.doing` 不摘（验收的人回来还要看它上一次在做什么，用户 2026-12-09）。读取时：标签指向的实例在岗 → 它；不在了 → Commander → 启动者；没有标签 → 不连线。
 6. **`crew.doing`**：同样是终端标签，`dispatch` 从任务标题取默认值，Commander 用 `crew doing` 改，员工经 MCP `crew_doing` 只能改自己的。
 4. **规程写通信规则**，crew 在「关于你」段写出汇报对象与对接人；规程字节上限从 1536 提到 2048。
 5. **`crew msg` 是下一步**：校验 + 审计 + `hc send`，员工经 MCP 用。
