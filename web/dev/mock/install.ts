@@ -20,14 +20,14 @@
 //   `app-config-changed`，试运行中刷新用（页面自己的写入不发这个事件）。
 // - `mockBoot=<毫秒>`：像外壳冷启动 WSL 那样，开窗后这么久 serve 才连上，期间页面画骨架屏（PLAN §4.12「启动」）；
 //   `mockBoot=hold` 一直连不上（截骨架屏用），`mockBoot=fail` 直接失败（截失败屏用，「重试」后 1 秒连上）。
-// - `mockHc=…`、`mockLoc=…`、`mockHcFail=1`：安装 / 更新 herdr-core 的对话框，见 `hc.ts`。
+// - `mockHc=…`、`mockHcFail=…`、`mockHcHold=1`、`mockHcLatest=…`：herdr-core 的状态与安装（假的 `/api/hc*`），见 `hc.ts`。
 
 import type { WireRequest } from "../../src/api/wire.ts";
 import type { AppConfigError, AppConfigView, Op } from "../../src/api/appConfig.ts";
 import { applyOps } from "../../src/prefs/appToml.ts";
 import { handle } from "./backend.ts";
 import { greeting } from "./data.ts";
-import "./hc.ts";
+import { handleHc, setHcEmitter } from "./hc.ts";
 
 interface MockChannel<T> {
   onmessage: (message: T) => void;
@@ -249,10 +249,12 @@ if (MOCK_APP_EDIT !== null) {
 const MOCK_WSL = { kind: "wsl", distro: "Ubuntu" };
 let backend: unknown =
   BOOT === null ? { phase: "ready", location: { kind: "native" } } : { phase: "connecting", location: MOCK_WSL, restart: false };
-const listeners = new Map<string, Set<() => void>>();
-function emit(event: string): void {
-  for (const handler of listeners.get(event) ?? []) handler();
+const listeners = new Map<string, Set<(raw: unknown) => void>>();
+/** 同 Tauri：处理函数收到 `{ payload }`（`serve-event` 的载荷是 EVENT 帧的原文）。 */
+function emit(event: string, payload: unknown = null): void {
+  for (const handler of listeners.get(event) ?? []) handler({ payload });
 }
+setHcEmitter(() => emit("serve-event", '{"topic":"hc"}'));
 function setBackend(next: unknown): void {
   backend = next;
   emit("backend-state");
@@ -358,7 +360,7 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
   switch (command) {
     case "api":
       if (API_DELAY_MS > 0) await new Promise((resolve) => setTimeout(resolve, API_DELAY_MS));
-      return handle(args as unknown as WireRequest);
+      return handleHc(args as unknown as WireRequest) ?? handle(args as unknown as WireRequest);
     case "get_desktop": {
       const up = (backend as { phase: string }).phase === "ready";
       return {
@@ -440,8 +442,8 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
 (globalThis as { __CREW_MOCK_TAURI__?: unknown }).__CREW_MOCK_TAURI__ = {
   core: { invoke, Channel },
   event: {
-    listen: async (event: string, handler: () => void) => {
-      const set = listeners.get(event) ?? new Set<() => void>();
+    listen: async (event: string, handler: (raw: unknown) => void) => {
+      const set = listeners.get(event) ?? new Set<(raw: unknown) => void>();
       set.add(handler);
       listeners.set(event, set);
       return () => set.delete(handler);

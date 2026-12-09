@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/endpoints";
+import { onHcCoreRestarted } from "../api/hc";
 import type { Deferred } from "../api/client";
 import type { FlowGraphReply } from "../api/types";
 import { buildFlow, type FlowGraph } from "./model.ts";
@@ -88,6 +89,8 @@ export function useFlow(): FlowData {
   }, []);
 
   const refresh = useVisiblePoll(refreshGraph, GRAPH_MS);
+  // 更新 hc 后 core 重启过：协作图现在就重取，不等下一轮（PLAN §4.37.4）。
+  useEffect(() => onHcCoreRestarted(refresh), [refresh]);
 
   const flow = useMemo(() => (graph === null ? null : buildFlow(graph)), [graph]);
   return { flow, error, loading, refresh };

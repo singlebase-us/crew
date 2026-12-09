@@ -10,6 +10,7 @@ import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { getBackend, loadDesktop, onBackendRestarted, pageReady, setUiLang } from "./api/desktop";
+import { onHcCoreRestarted } from "./api/hc";
 import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
@@ -108,6 +109,8 @@ async function start(): Promise<void> {
   if (inShell()) {
     setOpenLink(openIpcLink);
     onBackendRestarted(() => termSessions.backendRestarted());
+    // 更新 hc 后 core 由脚本重启过，旧的终端流都会结束：走同一个入口，不等退避（PLAN §4.37.4）。
+    onHcCoreRestarted(() => termSessions.backendRestarted());
   }
   // app.toml 的视图要最先有：主题、语言、界面字体、终端设置都从它来（§4.36.5 的启动顺序）。
   // serve 可能还没连上（外壳先开窗口，PLAN §4.12「启动」）：首帧按这时的状态画骨架或真界面。

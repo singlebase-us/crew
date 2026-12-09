@@ -193,14 +193,14 @@ locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file: impl Fn
 ### 3.4 页面：真实的 `HcInstaller`
 
 - `web/src/api/hc.ts`：`getHc()`、`getHcLatest()`、`installHc()`（只经 `api` IPC）。`api/desktop.ts` 的 `parseServeEvent` 认出 `topic: "hc"`。
-- `web/src/shell/hcInstaller.ts`：正式构建返回真实现；开发构建里有 `__CREW_MOCK_HC__` 时仍然用 mock。
-  - `snapshot.installed`：`{version, target}`，`target` 由 `get_desktop().location` 和平台推出来（`hcTarget`）。
+- `web/src/shell/hcInstaller.ts`：在 crew app 里（有 IPC）返回真实现。开发时的 mock 不替换安装器，而是在 mock 外壳的 `api` 后面假装 `/api/hc*` 并发 `topic: "hc"` 事件（`web/dev/mock/hc.ts`；H4 实现时改，Commander 2026-12-09 同意），web-mock 里跑的就是真实现。
+  - `snapshot.installed`：`HcInstalled | null`（字段见 3.6；第一次 `GET /api/hc` 回来之前为 `null`，设置页显示「正在读取」），`target` 由 `get_desktop().location` 和平台推出来（`hcTarget`）。
   - 启动：`get_backend` 变成 `ready`（以及之后每次 `backend-restarted`）时 `GET /api/hc`。结果是 `missing`、`installable` 为真、并且本次运行还没点过「稍后」时，打开 `missing` 对话框。
   - `start()`：`POST /api/hc/install`；之后每收到 `topic: "hc"` 就 `GET /api/hc`，把 `job` 映射成 `installing` / `done` / `failed`。
   - `dismiss()`：在 `missing` 状态下点「稍后」，就在模块变量里记一笔「本次运行不再问」。这笔记录不写进 `app.toml`，下次启动会再问；换运行位置时窗口会重开，所以也会再问。
   - `check()`：`installable` 为假时不开对话框，设置页就地显示 `problem` 的 hint；没装时打开 `missing` 对话框；装了就 `GET /api/hc/latest`，`newer` 为真时打开 `update` 对话框，否则就地显示一行「已是最新」，失败时就地显示错误。
   - 设置页那一节的「安装… / 检查更新」按钮只在 `installable` 为真时出现。
-  - 安装中 serve 重启了（`backend-restarted` 之后 `job` 变成 `null`）：转成 `failed`，`exitCode: null`，原因是 `crew serve restarted during the install; check the version below and retry if needed`。
+  - 安装中 serve 重启了（`backend-restarted` 之后 `job` 变成 `null`）：转成 `failed`，`exitCode: null`，原因是 `crew serve restarted during the install, so its outcome is unknown; retry if needed`；失败页另起一行显示当前版本（`GET /api/hc` 是 `ok` 才有，没有就不提版本；H4 实现时改，Commander 2026-12-09 同意）。
   - 更新成功后调 `TermSessions.backendRestarted()` 的同一个入口（hc core 重启了，旧的终端流都会结束，不等退避直接重连），并重取 `instances` 和协作图。
 
 ### 3.5 界面默认（Commander 提的默认，用户 2026-12-09 确认，不再是可改项）

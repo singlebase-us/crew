@@ -52,7 +52,7 @@ flowchart LR
 
 | 依赖 | 用途 |
 |---|---|
-| herdr-core 的 `hc` | crew 派活和接回都经它：`crew dispatch`、`crew revive`、`crew brief`，crew app 里的终端、在岗实例、协作图和删除员工（删除前要查在岗）。没有它时只能招聘、改记忆、在当前终端开交互会话（`crew run`）。已在 hc 0.1.21 / 0.1.22 上验证 |
+| herdr-core 的 `hc` | crew 派活和接回都经它：`crew dispatch`、`crew revive`、`crew brief`，crew app 里的终端、在岗实例、协作图和删除员工（删除前要查在岗）。没有它时只能招聘、改记忆、在当前终端开交互会话（`crew run`）。crew app 找不到 `hc` 时会提示安装。已在 hc 0.1.21 / 0.1.22 上验证 |
 | pi / claude / codex 至少一个 | 员工实际运行的 coding agent（`crew agents` 查看是否找到） |
 | Rust ≥ 1.89 | 编译 `crew` |
 | Node ≥ 22.12、pnpm 10 | 构建 crew app 的界面（`make web`，产物进 `desktop/ui/dist/`、不入库）；只装命令行不需要 |

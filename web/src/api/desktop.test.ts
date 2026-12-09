@@ -80,3 +80,7 @@ test("parseServeEvent reads the staff topic and ignores anything else", () => {
   assert.equal(parseServeEvent('"staff"'), null);
   assert.equal(parseServeEvent(undefined), null);
 });
+
+test("parseServeEvent reads the hc topic", () => {
+  assert.deepEqual(parseServeEvent('{"topic":"hc"}'), { topic: "hc" });
+});

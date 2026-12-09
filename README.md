@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=84a11e1bf19e source-commit=d7dc051 -->
+<!-- i18n: source=README.zh-CN.md source-sha256=66742ed00e38 source-commit=695e3cf -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
@@ -27,7 +27,7 @@ Three entry points:
 > [!TIP]
 > **Just tell your agent:** *"Install crew from source following the README, then run `crew --version`."*
 
-There is no release page yet; build from source. You need `hc` from herdr-core (verified on 0.1.21 / 0.1.22), at least one of pi / claude / codex, and Rust ≥ 1.89; building the crew app also needs Node ≥ 22.12 and pnpm 10.
+There is no release page yet; build from source. You need `hc` from herdr-core (verified on 0.1.21 / 0.1.22), at least one of pi / claude / codex, and Rust ≥ 1.89; building the crew app also needs Node ≥ 22.12 and pnpm 10. If the crew app cannot find `hc`, it offers to install it.
 
 ```bash
 make install-linux       # installs ~/.cargo/bin/crew (release) and prints crew --version
