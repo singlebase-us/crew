@@ -157,7 +157,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "idle": "空闲",
   "waiting": "等待中",
   "working": "工作中",
-  "working (reports are working)": "工作中（下级在工作）",
   "Status unknown": "状态未知",
   "Starting": "启动中",
   "Zoom in": "放大",

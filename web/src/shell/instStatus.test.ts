@@ -2,7 +2,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { descendantStatuses, statusIconFor, statusIconOf, statusIconWithReports, type StatusIcon } from "./instStatus.ts";
+import {
+  descendantStatuses,
+  iconsWithReports,
+  instanceIcons,
+  statusIconFor,
+  statusIconOf,
+  statusIconWithReports,
+  type StatusIcon,
+} from "./instStatus.ts";
 
 test("四个认得的 hc 状态各有一个图标名、颜色和词条", () => {
   assert.deepEqual(statusIconOf("working"), { name: "working", cls: "w", label: "working" });
@@ -33,7 +41,7 @@ test("status 和 state 都缺时说 Status unknown，而不是空提示", () => 
   }
 });
 
-const REPORTS_WORKING: StatusIcon = { name: "working", cls: "w", label: "working (reports are working)" };
+const WAITING: StatusIcon = { name: "waiting", cls: "w", label: "waiting" };
 const STARTING: StatusIcon = { name: "starting", cls: "s", label: "Starting" };
 
 test("crew 实例终端还活着、hc 还没认出 agent、也没给状态时是启动中", () => {
@@ -63,15 +71,15 @@ test("不是 crew 实例或终端已不在时，没状态仍是问号", () => {
   assert.deepEqual(statusIconFor(null, null, false, "zsh"), statusIconOf(null));
 });
 
-test("启动中不被下级 working 盖成工作中（它不是在干活）", () => {
+test("启动中不被下级 working 盖成等待中（它还没认出来）", () => {
   assert.deepEqual(statusIconWithReports(STARTING, ["working"]), STARTING);
   assert.deepEqual(statusIconWithReports(STARTING, ["done", "working"]), STARTING);
 });
 
-test("下级在工作时，已完成的上级显示工作中并说明是下级在工作", () => {
-  assert.deepEqual(statusIconWithReports(statusIconOf("done"), ["done", "working"]), REPORTS_WORKING);
-  assert.deepEqual(statusIconWithReports(statusIconOf("idle"), ["working"]), REPORTS_WORKING);
-  assert.deepEqual(statusIconWithReports(statusIconOf(undefined), ["working"]), REPORTS_WORKING);
+test("a done or idle lead whose reports work shows waiting, the same glyph and word as the team flow", () => {
+  assert.deepEqual(statusIconWithReports(statusIconOf("done"), ["done", "working"]), WAITING);
+  assert.deepEqual(statusIconWithReports(statusIconOf("idle"), ["working"]), WAITING);
+  assert.deepEqual(statusIconWithReports(statusIconOf(undefined), ["working"]), WAITING);
 });
 
 test("孙辈在工作也算：后代按整棵子树收集", () => {
@@ -82,7 +90,7 @@ test("孙辈在工作也算：后代按整棵子树收集", () => {
   const status: Record<string, string> = { a: "done", a1: "idle", a11: "working", b: "done" };
   const all = descendantStatuses(tree, (address) => status[address]);
   assert.deepEqual(all, ["done", "idle", "working", "done"]);
-  assert.deepEqual(statusIconWithReports(statusIconOf("done"), all), REPORTS_WORKING);
+  assert.deepEqual(statusIconWithReports(statusIconOf("done"), all), WAITING);
 });
 
 test("没有后代在工作时保持自身状态", () => {
@@ -96,4 +104,60 @@ test("没有后代在工作时保持自身状态", () => {
 test("自身 working 或 blocked 时不被下级覆盖", () => {
   assert.deepEqual(statusIconWithReports(statusIconOf("working"), ["working"]), statusIconOf("working"));
   assert.deepEqual(statusIconWithReports(statusIconOf("blocked"), ["working"]), statusIconOf("blocked"));
+});
+
+test("the pane title bar gets waiting for leads and middle nodes whose reports work", () => {
+  // 组头 r（自己 done）← a（自己 idle）← a1（working）；b 是没有孩子的叶子，原样。
+  const own = new Map<string, StatusIcon>([
+    ["r", statusIconOf("done")],
+    ["a", statusIconOf("idle")],
+    ["a1", statusIconOf("working")],
+    ["b", statusIconOf("done")],
+  ]);
+  const children = [{ address: "a", children: [{ address: "a1", children: [] }] }, { address: "b", children: [] }];
+  const groups = [{ parent: { address: "r" }, children }];
+  const raw: Record<string, string> = { r: "done", a: "idle", a1: "working", b: "done" };
+  const out = iconsWithReports(own, groups, (address) => raw[address]);
+  assert.deepEqual(out.get("r"), WAITING);
+  assert.deepEqual(out.get("a"), WAITING);
+  assert.deepEqual(out.get("a1"), statusIconOf("working"));
+  assert.deepEqual(out.get("b"), statusIconOf("done"));
+  // 没有组头的一组（父终端不在）里有孩子的节点也套。
+  const loose = iconsWithReports(own, [{ parent: null, children }], (address) => raw[address]);
+  assert.deepEqual(loose.get("a"), WAITING);
+  assert.deepEqual(loose.get("r"), statusIconOf("done"));
+});
+
+test("the sidebar rows and the pane title bar read one instanceIcons over /api/instances", () => {
+  // 评审 P2-2：App（面板标题栏）与 Instances（左栏的行）都调这一个函数。组头 R 自己是未看的完成（turn 2 > 1）、
+  // 下级 a 空闲、孙辈 a1 在 working；b 是未看的完成；s 刚派出去还没认出来；另一组的组头 x 不是员工、也没状态。
+  const terminals = [
+    { address: "a", status: "idle", state: "live", agent: "pi", turn: 1, seen_turn: 1 },
+    { address: "a1", status: "working", state: "live", agent: "pi" },
+    { address: "b", status: "idle", state: "live", agent: "pi", turn: 3, seen_turn: 2 },
+    { address: "s", status: null, state: "live", agent: "zsh" },
+  ];
+  type Parent = { address: string; status: string | null; state: string; agent: string; turn?: number; seen_turn?: number; staff: string | null };
+  const tree: { parent: Parent | null; children: { address: string; children: { address: string; children: never[] }[] }[] }[] = [
+    {
+      parent: { address: "R", status: "idle", state: "live", agent: "pi", turn: 2, seen_turn: 1, staff: "commander" },
+      children: [
+        { address: "a", children: [{ address: "a1", children: [] }] },
+        { address: "b", children: [] },
+        { address: "s", children: [] },
+      ],
+    },
+    { parent: { address: "x", status: null, state: "live", agent: "zsh", staff: null }, children: [] },
+  ];
+  const crew = (parent: Parent) => parent.staff !== null;
+  const icons = instanceIcons({ terminals, tree }, crew, new Map());
+  assert.deepEqual(icons.get("R"), WAITING);
+  assert.deepEqual(icons.get("a"), WAITING);
+  assert.deepEqual(icons.get("a1"), statusIconOf("working"));
+  assert.deepEqual(icons.get("b"), statusIconOf("done"));
+  assert.deepEqual(icons.get("s"), STARTING);
+  assert.deepEqual(icons.get("x"), statusIconOf("live"));
+  // 本页刚把 b 标成看过：b 变空闲，其余不变。
+  assert.deepEqual(instanceIcons({ terminals, tree }, crew, new Map([["b", 3]])).get("b"), statusIconOf("idle"));
+  assert.equal(instanceIcons(null, crew, new Map()).size, 0);
 });

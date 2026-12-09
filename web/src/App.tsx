@@ -9,8 +9,6 @@ import { commanderHireBody } from "./widgets/staffFormValues";
 import { stepUiZoom } from "./widgets/uiPrefs";
 import { type Deferred, explain } from "./api/client";
 import type {
-  HcTerminal,
-  InstanceParent,
   Instances,
   OpenedShell,
   LintFinding,
@@ -50,8 +48,7 @@ import { cwdFor, submitReadWanted } from "./shell/liveCwd";import { useLiveCwd }
 import { staffOfInstanceName } from "./naming.ts";
 import { useRootDirs } from "./shell/useRootDirs";
 import { focusRow, rowSelector, sidebarFocusAfterChange, sidebarRows } from "./shell/focusRow";
-import { statusIconFor, type StatusIcon } from "./shell/instStatus";
-import { seenTurnOf, shownStatus } from "./seen";
+import { instanceIcons } from "./shell/instStatus";
 import { useSeen } from "./shell/useSeen";
 import { useSeenWritten } from "./seenStore";
 import { endingWith } from "./rowActions";
@@ -408,25 +405,17 @@ export function App() {
     () => new Map((staff.data ?? []).map((entry) => [entry.name, entry.agent])),
     [staff.data],
   );
-  // 每个地址的状态图标：左栏、面板标题栏、标签页共用同一份（含「启动中」，用户 2026-12-09）。
-  // `/api/instances` 的 `terminals` 都是 crew 实例；组头要看它是不是员工（`crew.staff` 或名字对得上）。
-  const instanceStatus = useMemo(() => {
-    // 完成 / 空闲按已读轮次算（PLAN §4.8），和协作图同一个 `shownStatus`；没有状态词时原样是空，
-    // 所以「启动中」照旧优先。
-    const seenStatus = (who: HcTerminal | InstanceParent) =>
-      shownStatus(who.status, who.turn, seenTurnOf(who, seenWritten)) ?? null;
-    const out = new Map<string, StatusIcon>();
-    for (const terminal of instances?.terminals ?? []) {
-      out.set(terminal.address, statusIconFor(seenStatus(terminal), terminal.state, true, terminal.agent));
-    }
-    for (const group of instances?.tree ?? []) {
-      const parent = group.parent;
-      if (parent === null) continue;
-      const crew = parent.staff != null || staffOfInstanceName(parent.name, staffNames) !== null;
-      out.set(parent.address, statusIconFor(seenStatus(parent), parent.state, crew, parent.agent));
-    }
-    return out;
-  }, [instances, staffNames, seenWritten]);
+  // 每个地址的状态图标：面板标题栏、标签页用这一份；左栏的行用同一个 `instanceIcons`（含「启动中」「等待中」，
+  // 用户 2026-12-09 / 12-10）。组头要看它是不是员工（`crew.staff` 或名字对得上）。
+  const instanceStatus = useMemo(
+    () =>
+      instanceIcons(
+        instances,
+        (parent) => parent.staff != null || staffOfInstanceName(parent.name, staffNames) !== null,
+        seenWritten,
+      ),
+    [instances, staffNames, seenWritten],
+  );
   // 协作图的根节点也要「title · 所在目录」：协作图拿不到员工档案，这里按实例名 / `crew.staff` 认员工、
   // 从员工档案的 title 取主名（认不出就用终端名）。左栏自己有一份同样的查找（`staffTitles` 就在手边）。
   const rootTitles = useMemo(() => {
@@ -771,8 +760,9 @@ export function App() {
   );
   const terminalTitle = (address: string): PaneTitle => {
     const terminal = instances?.terminals.find((entry) => entry.address === address);
-    // 状态用 `instanceStatus`（左栏、面板标题栏、标签页同一份）：只看这一格自己的终端（没有终端时看组头），
-    // 不借上级的状态——刚启动的实例要显示「启动中」，而不是 Commander 的 working（用户 2026-12-09）。
+    // 状态用 `instanceStatus`（左栏、面板标题栏、标签页同一份）：这一格自己的终端（没有终端时看组头），
+    // 不借上级的状态——刚启动的实例要显示「启动中」，而不是 Commander 的 working（用户 2026-12-09）；
+    // 自己不在工作、下级在工作时是「等待中」（用户 2026-12-10）。
     const icon = instanceStatus.get(address) ?? null;
     return {
       name: terminalLabel(address) ?? address,

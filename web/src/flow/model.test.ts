@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowGraphNode, FlowGraphReply } from "../api/types";
-import { statusIconFor } from "../shell/instStatus.ts";
+import { iconsWithReports, statusIconFor, statusIconWithReports, type StatusIcon } from "../shell/instStatus.ts";
 import {
   buildFlow,
   fillViewport,
@@ -421,4 +421,49 @@ test("stored positions keep only finite numbers and survive bad data", () => {
   assert.equal(parseLayout("stages"), "tree");
   assert.equal(parseLayout("radial"), "radial");
   assert.equal(parseLayout("weird"), "tree");
+});
+
+test("waiting matches the sidebar and the pane title bar", () => {
+  // 「等待中」三处一致（用户 2026-12-10）：协作图的 `FlowNode.waiting`、左栏的 `statusIconWithReports`、
+  // 面板标题栏的 `iconsWithReports` 对同一批输入必须给同一个结论。树：r ← a ← a1、a2；r ← b ← b1。
+  // 「starting」表示刚派出去、hc 还没认出来（status 为空、agent 是前台的 zsh）：启动中不能被改成等待中
+  // （评审 P2-1）。组头 r 带 `crew.staff`，所以它也是 crew 实例，三处都按 crew 实例判。
+  const words = [null, "idle", "done", "working", "blocked", "error", "weird", "starting"];
+  const tree = [
+    { address: "a", children: [{ address: "a1", children: [] }, { address: "a2", children: [] }] },
+    { address: "b", children: [{ address: "b1", children: [] }] },
+  ];
+  const statusOf = (w: string | null) => (w === "starting" ? null : w);
+  const agentOf = (w: string | null) => (w === "starting" ? "zsh" : "pi");
+  for (const r of words) {
+    for (const a of words) {
+      for (const a1 of words) {
+        const words6: Record<string, string | null> = { r, a, a1, a2: "idle", b: "done", b1: "idle" };
+        const g = graph(Object.fromEntries(Object.entries(words6).map(([k, v]) => [k, statusOf(v)])));
+        for (const n of g.nodes) {
+          n.agent = agentOf(words6[n.address] ?? null);
+          if (n.address === "r") n.staff = "s-r";
+        }
+        const flow = buildFlow(g);
+        const raw: Record<string, string | null> = Object.fromEntries(Object.entries(words6).map(([k, v]) => [k, statusOf(v)]));
+        const own = new Map<string, StatusIcon>(
+          Object.entries(words6).map(([k, v]) => [k, statusIconFor(statusOf(v), "live", true, agentOf(v))]),
+        );
+        const pane = iconsWithReports(own, [{ parent: { address: "r" }, children: tree }], (k) => raw[k]);
+        for (const address of ["r", "a"]) {
+          const kids = address === "r" ? tree : (tree[0]?.children ?? []);
+          const node = flow.nodes.find((n) => n.address === address);
+          const descendants = (function collect(list: typeof tree): (string | null)[] {
+            return list.flatMap((n) => [raw[n.address] ?? null, ...collect(n.children)]);
+          })(kids);
+          const sidebar = statusIconWithReports(own.get(address) as StatusIcon, descendants);
+          const label = `${address}: r=${String(r)} a=${String(a)} a1=${String(a1)}`;
+          assert.equal(node?.waiting ?? false, sidebar.name === "waiting", label);
+          assert.equal(pane.get(address)?.name === "waiting", sidebar.name === "waiting", label);
+          // 启动中两边都还是启动中，不被下级盖掉。
+          assert.equal(node?.status === "starting", sidebar.name === "starting", label);
+        }
+      }
+    }
+  }
 });

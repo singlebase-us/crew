@@ -8,7 +8,7 @@ import { type Content, type ContentKind, contentKey, type OpenIntent, placementO
  * 状态图标的名字，和 `widgets/statusGlyph.tsx` 的 `StatusName` 是同一个集合。这里再写一遍是因为本文件
  * 只许 import `model/`（PLAN §4.26），`widgets/` 进不来；改那边要一起改。
  */
-export type PaneStatus = "working" | "idle" | "blocked" | "done" | "unknown" | "starting";
+export type PaneStatus = "working" | "idle" | "blocked" | "done" | "unknown" | "starting" | "waiting";
 
 /** 工作区交给内容的命令（全局按键算出来的、要由当前内容处理的那几个）。 */
 export type PaneCommand =

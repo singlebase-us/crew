@@ -185,6 +185,9 @@ export const flow: FlowGraphReply = {
     { address: "m4", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-old", where: "crew-rs", agent: "claude", state: "live", status: "done", turn: 1, seen_turn: 0, staff: "fe-dev", title: "Frontend developer", model: null, doing: null, reports_to: null, report_source: null },
     // 刚派出去、hc 还没认出 agent 的实例：图上也是「启动中」（同左栏，PLAN §4.8，评审 P1）。
     { address: "m7", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "be-dev-new", where: "crew-rs", agent: "zsh", state: "live", status: null, staff: "be-dev", title: "Backend developer", model: null, doing: null, reports_to: "m1", report_source: "label" },
+    // 左栏的第二组（`instances` 的 t12j ← carol）：组头自己空闲、下级在工作——三处都是「等待中」（用户 2026-12-10）。
+    { address: "m5", kind: "root", parent: null, present: true, cycle: false, alias: null, name: "t12j", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: null, title: null, model: null, doing: "Keeping the backend green", reports_to: null, report_source: null },
+    { address: "m6", kind: "staff", parent: "m5", present: true, cycle: false, alias: null, name: "carol-crew-rs", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "carol", title: null, model: null, doing: null, reports_to: "m5", report_source: "label" },
   ],
   others: [],
 };
