@@ -169,18 +169,31 @@ aside { background: var(--panel); display: flex; flex-direction: column; min-hei
 /* 上面的 display: flex 会盖过 hidden 属性，折叠时要显式藏起来。 */
 aside[hidden] { display: none; }
 /* 左栏顶部不随列表滚动，只有下面这块滚。
-   `scrollbar-gutter: stable`：经典滚动条会占 10px 宽度（`app.css:732` 全局 `scrollbar-width: thin`，
-   Chromium 下 thin 就是 10px；元素设了 `scrollbar-width` 后 `::-webkit-scrollbar` 的宽度被忽略，
-   改那里调不动槽宽），列表从放得下变到要滚动时，行尾的状态图标列与 `FadeLine` 的渐变端点会整体
-   左移 10px（用户 2026-12-09：「scroll 出现的时候会把旁边的元素挤到左边」）。一直预留这条滚动条槽，
-   出现与否行内元素位置都不变。代价：没滚动条时右侧留 10px 空白，状态列相对面板右沿由 16px 变成
-   26px；行的悬停 / 选中底色（`.row:hover` / `.row.sel`）与拖放落点线（`.row.drop-*`、
-   `.grp-wrap.drop-after::after`）也止于槽前 10px，看着不像整行——滚动视口裁掉子元素，CSS 没法画进
-   槽里，这是保留原生滚动条换来的，别用负 margin / `overflow-x` 去补。也不补 6px 内边距，因为
-   macOS 与 WebKitGTK 的覆盖式滚动条下 gutter 是 0，补了反而把那边的行贴到边上；覆盖式滚动条的
-   引擎本来就不占宽度，这个属性不改变它。主区 `main` 也有同类位移（居中内容 5px），但那里加常驻
-   gutter 会永久少 10px 终端宽度，见当次报告。 */
-.aside-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+   滚动条是覆盖式的（用户 2026-12-09：选中 / 焦点底色要铺到侧栏右沿）：原生滚动条藏掉、不占宽度，
+   由 `widgets/OverlayScrollbar.tsx` 在右沿画一条 10px 的细条（`.ovsb`）盖在行上。这样两件事同时成立：
+   ① 行的悬停 / 选中底色、焦点框、拖放落点线横向铺满到右沿，与左沿对称；② 滚动条出现与否，行尾状态
+   图标列与 `FadeLine` 渐变端点都不位移（#403 那条「出现时挤左 10px」）。不用 `scrollbar-gutter: stable`：
+   它预留的槽在滚动视口外，子元素的底色画不进去，行高亮会止于槽前 10px（#403 的代价，被用户当 bug 报回）。
+   藏原生滚动条两种写法都要：Chromium / WebView2 认 `scrollbar-width`（设了它 `::-webkit-scrollbar` 就被忽略），
+   WebKitGTK 旧版只认伪元素。细条只是画面：滚轮、触控板、键盘滚动仍是容器原生的；细条 aria-hidden。 */
+.aside-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.aside-body::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* 细条：在 `.aside-body` 里当最后一个子元素（为什么见 `OverlayScrollbar.tsx`），零高度的 sticky 锚点贴在
+   视口底边，细条从它往上挂视口那么高（`--ovsb-h`）。盖在行的最右 10px 上（行的 16px 右内边距让状态列
+   落在细条左边，不被遮）；指针停在细条上时下面那一行不显示悬停底色，与原生滚动条相同。滑块 6px 宽、
+   两侧各留 2px，与全局细滚动条（下面「自定义滚动条」）同形同色。z-index 高过拖放落点线（`.grp-wrap::after`
+   是 2）。拖行排序期间（`data-dnd`）不接指针，落点照常算在行上。 */
+.ovsb-anchor { position: sticky; bottom: 0; height: 0; z-index: 3; }
+.ovsb { position: absolute; right: 0; bottom: 0; height: var(--ovsb-h, 0px); width: 10px; touch-action: none; }
+.ovsb[data-state="hidden"] { display: none; }
+.ovsb[data-dnd] { pointer-events: none; }
+.ovsb-thumb { position: absolute; left: 2px; right: 2px; top: 0; height: var(--ovsb-size, 0px); transform: translateY(var(--ovsb-offset, 0px)); border-radius: 999px; background: var(--scroll-thumb); }
+.ovsb-thumb:hover, .ovsb[data-dragging] .ovsb-thumb { background: var(--muted); }
+/* 强制配色（Windows 高对比度）会把背景换成 Canvas，滑块就和侧栏一个颜色、看不见了；改用系统色。 */
+@media (forced-colors: active) {
+  .ovsb-thumb { forced-color-adjust: none; background: CanvasText; }
+  .ovsb-thumb:hover, .ovsb[data-dragging] .ovsb-thumb { background: Highlight; }
+}
 /* 左栏「Shell」一组（PLAN §4.26 WK4）：名字用等宽字（它就是 hc 的终端名），cwd 淡色、省略号收尾。 */
 .row.shell .mono { flex: none; }
 .shell-cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
