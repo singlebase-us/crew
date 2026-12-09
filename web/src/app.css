@@ -95,8 +95,11 @@ header.custom-frame .tb-right { padding-right: 12px; }
    `margin-bottom: -1px` 往下多伸 1px，选中标签和两只脚盖在这条边线上。
    `--tab-on` 取标签下面紧挨着的那块：分屏页是格子标题栏的 `--panel`（所有格同色，用户 2026-12-09 #411 方案 (a)），
    整页标签页（员工页、设置）是 `--bg`。
-   动画：底色 / 文字 / 反向圆角 / 悬停底 120ms 淡入淡出；位置（新开、关闭、拖动重排后别的标签让位）由
-   `workspace/view/tabMotion.ts` 用 FLIP 补间；`prefers-reduced-motion` 时全部即时。 */
+   动画：选中态（底色、文字、描边、反向圆角）不过渡，和内容区同一帧换（同 VS Code / Obsidian）：旧标签的描边与悬停底
+   共用 `::before`，过渡起来旧标签会先闪出一块悬停底再淡掉（用户 2026-12-10）；只有未选中标签的悬停底
+   （`::before` 的 background-color）120ms 淡入淡出，选中的 `::before` 底色与它静止时相同，换选中不触发它。
+   位置（新开、关闭、拖动重排后别的标签让位）由 `workspace/view/tabMotion.ts` 用 FLIP 补间；
+   `prefers-reduced-motion` 时全部即时。检查：`arch.test.ts` 的 `tabSelectionTransitions`。 */
 .sheet-tabs { --tab-on: var(--panel); --tab-curve: 6px; --tab-motion: 120ms ease-out;
   flex: 0 1 auto; min-width: 0; margin-bottom: -1px; display: flex; align-items: flex-end; padding: 0 var(--tab-curve); position: relative;
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -106,27 +109,26 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tabs[data-shift="1"] { mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); }
 .sheet-tab { flex: 0 0 auto; min-width: var(--tab-min); max-width: var(--tab-max); height: var(--tab-h); display: flex; align-items: center; gap: 6px; padding: 0 10px;
   border-radius: var(--tab-curve) var(--tab-curve) 0 0; color: var(--muted); font-size: 12.5px; position: relative; isolation: isolate;
-  background: linear-gradient(var(--line2), var(--line2)) right center / 1px 14px no-repeat;
-  transition: background-color var(--tab-motion), color var(--tab-motion); }
+  background: linear-gradient(var(--line2), var(--line2)) right center / 1px 14px no-repeat; }
 /* 悬停浮出的底：上下左右各缩一点、四角圆，像 Obsidian 的 `.workspace-tab-header-inner`。 */
 .sheet-tab::before { content: ""; position: absolute; inset: 3px 2px; z-index: -1; border-radius: var(--tab-curve);
-  background: color-mix(in srgb, var(--fg) 7%, transparent); opacity: 0; transition: opacity var(--tab-motion); pointer-events: none; }
-.sheet-tab:not(.on):hover::before { opacity: 1; }
+  background-color: transparent; transition: background-color var(--tab-motion); pointer-events: none; }
+.sheet-tab:not(.on):hover::before { background-color: color-mix(in srgb, var(--fg) 7%, transparent); }
 .sheet-tab:hover { color: var(--fg); }
 /* 两只「小脚」：左右各一块 curve×curve，挖掉靠标签那一侧上角的四分之一圆，剩下的就是向外的反向圆角。 */
 .sheet-tab::after { content: ""; position: absolute; left: calc(var(--tab-curve) * -1); right: calc(var(--tab-curve) * -1); bottom: 0; height: var(--tab-curve);
   background:
     radial-gradient(circle at 0 0, transparent calc(var(--tab-curve) - 1.5px), var(--tab-edge) calc(var(--tab-curve) - 1px), var(--tab-edge) calc(var(--tab-curve) - 0.5px), var(--tab-on) var(--tab-curve)) left bottom / var(--tab-curve) var(--tab-curve) no-repeat,
     radial-gradient(circle at 100% 0, transparent calc(var(--tab-curve) - 1.5px), var(--tab-edge) calc(var(--tab-curve) - 1px), var(--tab-edge) calc(var(--tab-curve) - 0.5px), var(--tab-on) var(--tab-curve)) right bottom / var(--tab-curve) var(--tab-curve) no-repeat;
-  opacity: 0; transition: opacity var(--tab-motion); pointer-events: none; }
+  opacity: 0; pointer-events: none; }
 .sheet-tab.on { z-index: 1; background-color: var(--tab-on); background-size: 0 0; color: var(--fg); }
 /* 描边（`--tab-edge`）：选中标签借用悬停底那块 `::before` 画上、左、右三边，跟着顶部圆角走，
    停在两只脚的弧线顶上；弧线本身由 `::after` 的 radial-gradient 接着画到顶栏下边线，底边敞开接内容。 */
-.sheet-tab.on::before { inset: 0 0 var(--tab-curve) 0; border: 1px solid var(--tab-edge); border-bottom: 0; border-radius: var(--tab-curve) var(--tab-curve) 0 0; background: none; opacity: 1; }
+.sheet-tab.on::before { inset: 0 0 var(--tab-curve) 0; border: 1px solid var(--tab-edge); border-bottom: 0; border-radius: var(--tab-curve) var(--tab-curve) 0 0; background-color: transparent; transition: none; }
 .sheet-tab.on::after { opacity: 1; }
 /* 选中 / 悬停标签两侧的竖线隐藏：自己右边那条，和左邻居右边那条。 */
 .sheet-tab:hover, .sheet-tab:has(+ .sheet-tab.on), .sheet-tab:has(+ .sheet-tab:hover) { background-size: 0 0; }
-.sheet-tab-glyph { flex: none; width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); transition: color var(--tab-motion); }
+.sheet-tab-glyph { flex: none; width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); }
 .sheet-tab.on .sheet-tab-glyph, .sheet-tab:hover .sheet-tab-glyph { color: var(--muted); }
 /* 预览标签：名字斜体（VS Code 的 `enablePreview`，用户 2026-12-02）。没有被编辑/输入过的页才是预览。 */
 .sheet-tab[data-preview="1"] .sheet-tab-name { font-style: italic; }
@@ -158,7 +160,7 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tabs > .sheet-tab[data-drop="1"] { background-image: linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--line2), var(--line2));
   background-position: left center, right center; background-size: 2px 20px, 0 0; background-repeat: no-repeat; }
 @media (prefers-reduced-motion: reduce) {
-  .sheet-tab, .sheet-tab::before, .sheet-tab::after, .sheet-tab-glyph { transition: none; }
+  .sheet-tab::before { transition: none; }
 }
 /* 「+」在滚动区之外，紧贴最后一个标签，26px 方形，和标签的竖直中线对齐（标签条多伸进下边线 1px，这里减掉）。 */
 #new-tab { flex: none; align-self: flex-end; width: var(--icon); height: var(--icon); margin: 0 0 calc((var(--tab-h) - var(--icon)) / 2 - 1px) 0; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
