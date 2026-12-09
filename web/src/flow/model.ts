@@ -11,11 +11,11 @@
 import dagre from "@dagrejs/dagre";
 import type { FlowGraphNode, FlowGraphReply, ReportSource } from "../api/types";
 
-/** 画出来的四种状态。hc 的其他取值和 `null` 都按 idle 画。 */
-export type Status = "blocked" | "working" | "done" | "idle";
+/** 画出来的五种状态。hc 的其他取值和 `null` 都按 idle 画；`starting` 不是 hc 的词，是前端推出来的（见 `isStarting`）。 */
+export type Status = "blocked" | "working" | "done" | "starting" | "idle";
 
-/** 排序名次：blocked → working → done → idle（同 agent-flow 的 RANK）。 */
-export const STATUS_RANK: Record<Status, number> = { blocked: 0, working: 1, done: 2, idle: 3 };
+/** 排序名次：blocked → working → done → starting → idle（同 agent-flow 的 RANK，starting 排在 idle 前）。 */
+export const STATUS_RANK: Record<Status, number> = { blocked: 0, working: 1, done: 2, starting: 3, idle: 4 };
 
 /** 图上的一个节点（crew 实例或组头）。 */
 export interface FlowNode {
@@ -71,6 +71,34 @@ export function normalizeStatus(raw: string | null | undefined): Status {
   return raw === "working" || raw === "blocked" || raw === "done" || raw === "idle" ? raw : "idle";
 }
 
+/**
+ * hc 有没有认出这个节点跑的是 crew 能派的 agent（pi / claude / codex，claude 报的是 `claude-code`）。
+ *
+ * 与 `widgets/agentIcon.ts::agentIconName` 同一套名字，这里只能重写一遍（原因见 `isStarting`）。
+ */
+const AGENT_NAMES = ["pi", "claude", "claude-code", "codex"];
+
+export function knownAgent(agent: string | null | undefined): boolean {
+  return typeof agent === "string" && AGENT_NAMES.includes(agent.trim().toLowerCase());
+}
+
+/**
+ * 刚启动、hc 还没认出来的 crew 实例（PLAN §4.8）：终端还在（`state = live`）、hc 没认出 agent、
+ * 也没给状态。
+ *
+ * 判定与左栏 `shell/instStatus.ts::statusIconFor` 相同，这里只能重写一遍：`model.ts` 从 `web/src/flow/`
+ * 以外只许 `import type`（本文件要能被 `node --test` 直接加载）。两边一致由 `model.test.ts` 的对照测试盯住。
+ * 只认 crew 实例：员工节点，以及带 `crew.staff` 的根节点（没终端名的前台 `crew run`）。hc 认出 agent
+ * 之后还没给状态的是「无状态可报」，照实画 idle（评审 P2：不能一直说启动中）。
+ */
+export function isStarting(
+  n: Pick<FlowNode, "kind" | "staff" | "state" | "rawStatus" | "agent">,
+): boolean {
+  const crew = n.kind === "staff" || n.staff !== null;
+  const raw = n.rawStatus;
+  return crew && n.state === "live" && !knownAgent(n.agent) && (raw === null || raw === "");
+}
+
 /** 按状态名次排序（稳定：同名次保持原顺序）。 */
 export function sortByStatus<T extends { status: Status }>(list: readonly T[]): T[] {
   return [...list].sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
@@ -118,13 +146,15 @@ export function buildFlow(graph: FlowGraphReply): FlowGraph {
     where: n.where,
     agent: n.agent,
     state: n.state,
-    status: normalizeStatus(n.status),
+    status: "idle",
     rawStatus: n.status,
     staff: n.staff,
     title: n.title,
     model: n.model,
     lit: false,
   }));
+  // 状态要等 `rawStatus` / `state` / `staff` 都落到节点上才能定：`starting` 是三者一起判的。
+  for (const n of nodes) n.status = isStarting(n) ? "starting" : normalizeStatus(n.rawStatus);
   const lit = litPath(nodes);
   for (const n of nodes) n.lit = lit.has(n.address);
 

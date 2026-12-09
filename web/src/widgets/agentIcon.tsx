@@ -7,10 +7,11 @@
 // JSX，内联样式一个都不写（正式 app 是 `style-src 'self'`），主题差异只由 `app.css` 的类改。
 //
 // 图标名与归一化在 `agentIcon.ts`（纯函数，node --test 测）；不认识的 agent 返回 null，
-// 占位由调用方（左栏的行）负责，名字列才不会因为数据晚到而左右跳。
+// 占位由调用方（左栏的行）负责，名字列才不会因为数据晚到而左右跳。hc 还没认出 agent 时
+// 调用方会把员工档案里的 agent 一起传进来（`agentIconOf`）。
 
 import { useId } from "react";
-import { AGENT_ICON_LABELS, agentIconName, type AgentIconKey } from "./agentIcon.ts";
+import { AGENT_ICON_LABELS, agentIconOf, type AgentIconKey } from "./agentIcon.ts";
 import { Hint } from "./Tooltip.tsx";
 
 function PiMark({ size }: { size: number }) {
@@ -71,9 +72,20 @@ const MARKS: Readonly<Record<AgentIconKey, (props: { size: number }) => ReturnTy
   codex: CodexMark,
 };
 
-/** `agent` 是 hc 报的名字（`claude-code` 也算 claude）；不认识的 agent 返回 null。 */
-export function AgentIcon({ agent, size = 14 }: { agent: string | null | undefined; size?: number }) {
-  const key = agentIconName(agent);
+/**
+ * `agent` 是 hc 报的名字（`claude-code` 也算 claude），`staffAgent` 是员工档案里的 agent；hc 认不出来时
+ * 用档案（`agentIconOf`）。两者都给不出图标时返回 null。
+ */
+export function AgentIcon({
+  agent,
+  staffAgent,
+  size = 14,
+}: {
+  agent: string | null | undefined;
+  staffAgent?: string | null;
+  size?: number;
+}) {
+  const key = agentIconOf(agent, staffAgent);
   if (key === null) return null;
   const Mark = MARKS[key];
   return (

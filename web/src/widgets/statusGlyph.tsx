@@ -1,5 +1,5 @@
 // 状态图标：左栏的实例行、面板标题栏、协作图的节点与图例都用同一个状态（工作中 / 空闲 / 卡住 /
-// 完成 / 未知），以前各画各的 Unicode 字符（● ◐ ▲ ✓ ·）。它们要跟着主题色变（`.st.w` 等只改
+// 完成 / 未知 / 启动中），以前各画各的 Unicode 字符（● ◐ ▲ ✓ ·）。它们要跟着主题色变（`.st.w` 等只改
 // `currentColor`），又要在三处长得一样，所以做成一份组件。
 //
 // 放在 `widgets/`：`shell/`（实例行）、`workspace/view/`（标题栏）、`flow/`（协作图）都许 import 它
@@ -10,20 +10,25 @@ import {
   Circle,
   CircleDashed,
   CircleQuestionMark,
+  Ellipsis,
   Triangle,
   type LucideIcon,
 } from "lucide-react";
 
-export type StatusName = "working" | "idle" | "blocked" | "done" | "unknown";
+export type StatusName = "working" | "idle" | "blocked" | "done" | "unknown" | "starting";
 
 // working 是实心圆 + 一圈向外扩散的光环（用户 2026-12-08「不要转圈了，改成心跳式」）；光环由 app.css 的
 // `::after` 画，只动 transform 与 opacity。done / blocked 直接用 lucide 的实心圆与实心三角（用户
 // 2026-12-08「完成不要对勾、卡住不要感叹号」），描边与填充都取 currentColor。
+// starting（hc 还没认出刚启动的实例，PLAN §4.8）用「…」：还没开口，和 idle 的断口圆环、unknown 的问号、
+// done 的实心圆、blocked 的三角都不同形，也不动——动画会让人以为它也是 working，reduced-motion 下还得
+// 另写一套。不用沙漏：协作图里沙漏已经表示「等待中」（#296），两处撞车（评审 P0）。
 const ICONS: Record<Exclude<StatusName, "working">, LucideIcon> = {
   idle: CircleDashed,
   blocked: Triangle,
   done: Circle,
   unknown: CircleQuestionMark,
+  starting: Ellipsis,
 };
 
 // 12px 下 2.5 比默认的 2 明显粗一档，又不会把断口圆环（idle）的缺口糊死（3 在三倍截图里已经偏肿）。

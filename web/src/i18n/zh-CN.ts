@@ -149,6 +149,7 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "working": "工作中",
   "working (reports are working)": "工作中（下级在工作）",
   "Status unknown": "状态未知",
+  "Starting": "启动中",
   "Zoom in": "放大",
   "Canvas zoom": "画布缩放",
   "Zoom out": "缩小",

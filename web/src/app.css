@@ -287,6 +287,10 @@ header .dot { color: var(--accent); }
 
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
 .st.w { color: var(--w); } .st.i { color: var(--i); } .st.b { color: var(--b); } .st.d { color: var(--d); }
+/* 启动中（用户 2026-12-09）：hc 还没认出刚启动的实例，既不是 working 也不是 idle，用前景色这档中性色——
+   和 working 的蓝、idle 的灰、blocked 的橙、done 的绿都不同色，深浅两套主题都跟着走；形状（沙漏）
+   才是区分点，不新开颜色变量。 */
+.st.s { color: var(--muted); }
 /* 工作中的应用图标（用户 2026-12-08）：实心圆 + 一圈向外扩散并淡出的光环，像心跳 / 直播指示灯。
    光环是 ::after 画的 CSS 圆环，只动 transform 与 opacity；它绝对定位、不占布局，所以不会撑高行、
    不会挤歪对齐。1.4s 一次：0.98s 扩散完，剩下 0.42s 让实心圆单独停一下，读起来是「一跳」而不是
@@ -706,6 +710,8 @@ button.twisty:hover { color: var(--fg); }
 .node[data-status="blocked"] .glyph { color: var(--b); }
 .node[data-status="done"] .rail { background: var(--d); }
 .node[data-status="done"] .glyph { color: var(--d); }
+.node[data-status="starting"] .rail { background: var(--muted); }
+.node[data-status="starting"] .glyph { color: var(--muted); }
 .node[data-status="blocked"] { border-color: color-mix(in srgb, var(--b) 55%, var(--flow-node-line)); }
 .node.lit { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }
 .node.gone { background: transparent; border-style: dashed; border-color: var(--flow-gone); }
