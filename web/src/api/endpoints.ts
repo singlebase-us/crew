@@ -23,6 +23,7 @@ import type {
   OpenedShell,
   ProfileEdit,
   Aliased,
+  SeenReply,
   Rendered,
   SavedDoc,
   StaffDetail,
@@ -160,6 +161,13 @@ export const api = {
      */
     setAlias(address: string, alias: string | null): Promise<Reply<Aliased>> {
       return request<Aliased>(`/api/terminals/${address}/alias`, { method: "POST", body: { alias } });
+    },
+    /**
+     * 已读（PLAN §4.23 第 18 项）：写 `herdr.seen=<turn>`，只往上写；`turn` 超过 hc 此刻的轮次 → 400。
+     * 判定与 `kill` 相同：只认左栏列得出的地址。
+     */
+    markSeen(address: string, turn: number): Promise<Reply<SeenReply>> {
+      return request<SeenReply>(`/api/terminals/${address}/seen`, { method: "POST", body: { turn } });
     },
   },
 

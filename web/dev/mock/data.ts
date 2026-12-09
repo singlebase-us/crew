@@ -150,7 +150,7 @@ export const instances: Instances = {
       liaisons: [],
     },
     { address: "m3", name: "be-dev-api", agent: "codex", status: "blocked", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: "Reviewing fe-dev's sidebar branch", reports_to: { name: "commander", address: "m1", source: "label" }, liaisons: [] },
-    { address: "m4", name: "fe-dev-old", agent: "claude", status: "done", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: null, reports_to: null, liaisons: [] },
+    { address: "m4", name: "fe-dev-old", agent: "claude", status: "done", turn: 1, seen_turn: 0, state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: null, reports_to: null, liaisons: [] },
     { address: "m5", name: "t12j", agent: "claude", status: "idle", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Keeping the backend green", reports_to: null, liaisons: [] },
     { address: "m6", name: "carol-crew-rs", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m5", doing: null, reports_to: { name: "t12j", address: "m5", source: "label" }, liaisons: [] },
     // 刚派出去、hc 还没认出 agent 的实例（用户 2026-12-09）：agent 还是前台程序 `zsh`、status 为空，
@@ -182,7 +182,7 @@ export const flow: FlowGraphReply = {
     { address: "m1", kind: "staff", parent: null, present: true, cycle: false, alias: null, name: "commander", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "commander", title: "Commander", model: null, doing: "Planning the report tree", reports_to: null, report_source: null },
     { address: "m3", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "be-dev-api", where: "crew-rs", agent: "codex", state: "live", status: "blocked", staff: "be-dev", title: "Backend developer", model: null, doing: "Reviewing fe-dev's sidebar branch", reports_to: "m1", report_source: "label" },
     { address: "m2", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-sidebar", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: "fe-dev", title: "Frontend developer", model: "claude-opus-5-5", doing: "Sidebar doing line", reports_to: "m3", report_source: "label" },
-    { address: "m4", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-old", where: "crew-rs", agent: "claude", state: "live", status: "done", staff: "fe-dev", title: "Frontend developer", model: null, doing: null, reports_to: null, report_source: null },
+    { address: "m4", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-old", where: "crew-rs", agent: "claude", state: "live", status: "done", turn: 1, seen_turn: 0, staff: "fe-dev", title: "Frontend developer", model: null, doing: null, reports_to: null, report_source: null },
     // 刚派出去、hc 还没认出 agent 的实例：图上也是「启动中」（同左栏，PLAN §4.8，评审 P1）。
     { address: "m7", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "be-dev-new", where: "crew-rs", agent: "zsh", state: "live", status: null, staff: "be-dev", title: "Backend developer", model: null, doing: null, reports_to: "m1", report_source: "label" },
   ],

@@ -41,8 +41,9 @@ use std::time::Duration;
 /// 删改字段、改语义、改 stdio 帧协议也升。历史：1 是 serve 自带网页的那一代，2 是 stdio（PLAN §4.31），
 /// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33），
 /// 6 是 stdio 帧 `EVENT` 与 `GET /api/events/ws`（PLAN §4.35），7 是 hc 的安装与更新（`/api/hc*`、
-/// `EVENT` topic `hc`，PLAN §4.37）。
-pub const API_LEVEL: u32 = 7;
+/// `EVENT` topic `hc`，PLAN §4.37），8 是已读路由
+/// `POST /api/terminals/<addr>/seen`（PLAN §4.23 第 18 项）。
+pub const API_LEVEL: u32 = 8;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
@@ -439,6 +440,7 @@ impl App {
                 (Get, term::Sub::Screen) => self.terminal_screen(address),
                 (Post, term::Sub::Kill) => self.terminal_kill(address),
                 (Post, term::Sub::Alias) => self.terminal_alias(address, req),
+                (Post, term::Sub::Seen) => self.terminal_seen(address, req),
                 (Get, term::Sub::Cwd) => self.terminal_cwd(address),
                 (Get, term::Sub::Stream) => Err(Error::invalid(
                     "the terminal stream must be opened as a WebSocket",

@@ -615,3 +615,60 @@ fn work_comes_from_the_same_round_and_only_when_the_turn_matches() {
     with_work(&mut crew, &infos, &clock);
     assert_eq!(crew["terminals"][0]["work"], Value::Null);
 }
+
+fn seen_info(address: &str, turn: Option<u64>, seen: Option<&str>) -> TerminalInfo {
+    let mut labels = serde_json::Map::new();
+    labels.insert("crew".into(), json!("1"));
+    if let Some(seen) = seen {
+        labels.insert(hc::SEEN_LABEL.into(), json!(seen));
+    }
+    serde_json::from_value(json!({ "address": address, "turn": turn, "labels": labels })).unwrap()
+}
+
+#[test]
+fn seen_turn_comes_from_the_same_round_and_is_null_without_a_number() {
+    // 已读（PLAN §4.8）：`seen_turn` 和 `alias` 取自同一次 `hc get`，不另问；缺标签、不是十进制非负整数时 null。
+    let crew = ls(vec![t("t2", None), t("t3", None), t("t4", None)]);
+    let mut out = with_tree(crew, None);
+    let mut asked = Vec::new();
+    with_relations(
+        &mut out,
+        None,
+        &[],
+        |_| false,
+        |address| {
+            asked.push(address.to_owned());
+            let seen = match address {
+                "t2" => Some("4"),
+                "t3" => Some("+4"),
+                _ => None,
+            };
+            Ok(seen_info(address, Some(5), seen))
+        },
+    );
+    assert_eq!(asked, ["t2", "t3", "t4"], "一个终端一轮只问一次");
+    assert_eq!(out["terminals"][0]["seen_turn"], 4);
+    assert_eq!(out["terminals"][1]["seen_turn"], Value::Null, "+4 不算");
+    assert_eq!(
+        out["terminals"][2]["seen_turn"],
+        Value::Null,
+        "缺标签不等于 0"
+    );
+}
+
+#[test]
+fn seen_decision_only_raises_and_refuses_a_future_turn() {
+    let info = seen_info("t2", Some(5), Some("3"));
+    let up = seen_decision(&info, 4).unwrap();
+    assert_eq!((up.seen_turn, up.written), (4, true));
+    let same = seen_decision(&info, 3).unwrap();
+    assert_eq!((same.seen_turn, same.written), (3, false));
+    let lower = seen_decision(&info, 1).unwrap();
+    assert_eq!((lower.seen_turn, lower.written), (3, false), "只往上写");
+    let err = seen_decision(&info, 6).unwrap_err();
+    assert_eq!(err.kind(), crate::error::ErrorKind::Invalid);
+    // 旧 hc 没有 turn：按 0，只能写 0。
+    let old = seen_info("t2", None, None);
+    assert!(seen_decision(&old, 1).is_err());
+    assert!(seen_decision(&old, 0).unwrap().written);
+}

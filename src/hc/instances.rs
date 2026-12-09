@@ -174,8 +174,13 @@ pub fn with_relations(
             return;
         };
         let alias = infos.get(&address).map_or(Value::Null, alias_of);
+        let seen = infos
+            .get(&address)
+            .and_then(seen_turn_of)
+            .map_or(Value::Null, |turn| json!(turn));
         if let Some(map) = value.as_object_mut() {
             map.insert("alias".to_owned(), alias);
+            map.insert("seen_turn".to_owned(), seen);
             relation(&address).insert_into(map);
         }
     };
@@ -260,6 +265,16 @@ fn alias_of(info: &TerminalInfo) -> Value {
     info.label(hc::ALIAS_LABEL)
         .filter(|v| !v.is_empty())
         .map_or(Value::Null, |a| json!(a))
+}
+
+/// 已读标签 `herdr.seen` 的值（PLAN §4.8）：十进制非负整数才算，缺或别的写法都是 `None`
+/// （缺标签不等于 0：没有它时前端照 hc 的原值显示）。
+fn seen_turn_of(info: &TerminalInfo) -> Option<u64> {
+    let raw = info.label(hc::SEEN_LABEL)?;
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
 }
 
 /// 没有终端名、需要问 `crew.staff` 的地址（去重，保持出现顺序）。
@@ -372,6 +387,8 @@ pub enum Access {
     ReadCwd,
     /// 起显示名（右键「重命名」、双击）：`hc label` 写 `crew.alias`（PLAN §4.8）。
     Alias,
+    /// 已读：人在界面里看过这个终端，`hc label` 写 `herdr.seen`（PLAN §4.23 第 18 项）。
+    Seen,
 }
 
 impl Access {
@@ -386,6 +403,9 @@ impl Access {
             Access::Alias => {
                 "rename it from the crew serve of that machine; this page only renames terminals on this machine"
             }
+            Access::Seen => {
+                "mark it seen from the crew serve of that machine; this page only marks terminals on this machine"
+            }
         }
     }
 
@@ -399,6 +419,9 @@ impl Access {
             }
             Access::Alias => {
                 "reload the page; the instance list shows the addresses that can be renamed"
+            }
+            Access::Seen => {
+                "reload the page; the instance list shows the terminals that are still there"
             }
         }
     }
@@ -422,6 +445,12 @@ impl Access {
                     "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not set a display name for it"
                 ),
                 "only the instances, group headers and shells listed in the sidebar can get a display name here; set one for other terminals with crew alias",
+            ),
+            Access::Seen => Error::refused(
+                format!(
+                    "terminal {address} is neither a staff instance, the parent of one, nor a shell opened from the page, so the page will not mark it seen"
+                ),
+                "only the instances, group headers and shells listed in the sidebar can be marked seen here",
             ),
         }
     }
@@ -518,6 +547,56 @@ pub fn alias(address: &str, alias: Option<&str>) -> Result<Option<String>> {
     let value = alias_value(alias)?;
     hc::get_terminal(address)?;
     write_alias(address, value)
+}
+
+/// 网页「看过」一个终端之后（PLAN §4.23 第 18 项）：`seen_turn` 是写完后 `herdr.seen` 的值，
+/// `written` 说这次有没有写。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Seen {
+    pub address: String,
+    pub seen_turn: u64,
+    pub written: bool,
+}
+
+/// 网页写已读 `herdr.seen=<turn>`（PLAN §4.23 第 18 项，herdr-app `docs/labels.md`）：放行规则同
+/// 「退出」（[`sidebar_terminal`]）；`turn` 不能超过 hc 此刻的轮次（写大了会把以后几轮的「完成」
+/// 都吞掉）；只往上写，label 缺或不是整数时也写。读与写之间别的客户端写了，按约定后写的赢。
+pub fn seen_from_page(address: &str, turn: u64) -> Result<Seen> {
+    let info = match sidebar_terminal(address, Access::Seen)? {
+        Some(info) => info,
+        None => hc::get_terminal(address)?,
+    };
+    let decision = seen_decision(&info, turn)?;
+    if decision.written {
+        hc::set_labels(address, &[(hc::SEEN_LABEL, &turn.to_string())])?;
+    }
+    Ok(decision)
+}
+
+/// [`seen_from_page`] 的判断（纯函数）：拒绝、不写或写。
+fn seen_decision(info: &TerminalInfo, turn: u64) -> Result<Seen> {
+    let current = info.turn.unwrap_or(0);
+    if turn > current {
+        return Err(Error::invalid(
+            format!(
+                "terminal {} is at turn {current}, so turn {turn} cannot have been seen yet",
+                info.address
+            ),
+            "reload the instance list and send the turn it shows for this terminal",
+        ));
+    }
+    Ok(match seen_turn_of(info) {
+        Some(seen) if seen >= turn => Seen {
+            address: info.address.clone(),
+            seen_turn: seen,
+            written: false,
+        },
+        _ => Seen {
+            address: info.address.clone(),
+            seen_turn: turn,
+            written: true,
+        },
+    })
 }
 
 /// 写 `crew.alias`；空值是删除 label（hc 的 `key=` 就是摘掉）。

@@ -9,6 +9,7 @@ import { api } from "../api/endpoints";
 import { onHcCoreRestarted } from "../api/hc";
 import type { Deferred } from "../api/client";
 import type { FlowGraphReply } from "../api/types";
+import { useSeenWritten } from "../seenStore";
 import { buildFlow, type FlowGraph } from "./model.ts";
 
 export const GRAPH_MS = 3000;
@@ -92,6 +93,7 @@ export function useFlow(): FlowData {
   // 更新 hc 后 core 重启过：协作图现在就重取，不等下一轮（PLAN §4.37.4）。
   useEffect(() => onHcCoreRestarted(refresh), [refresh]);
 
-  const flow = useMemo(() => (graph === null ? null : buildFlow(graph)), [graph]);
+  const written = useSeenWritten();
+  const flow = useMemo(() => (graph === null ? null : buildFlow(graph, written)), [graph, written]);
   return { flow, error, loading, refresh };
 }

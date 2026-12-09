@@ -437,7 +437,7 @@ pub struct TerminalInfo {
     /// （实测 hc 0.1.21，PLAN §4.38.1）。
     #[serde(default)]
     pub status_ms: Option<i64>,
-    /// hc 的轮次：每离开一次 working 加 1（PLAN §4.38.1）。
+    /// hc 的轮次：每离开一次 working 加 1（PLAN §4.38.1；已读约定 `herdr.seen` 比的也是它，§4.8）。
     #[serde(default)]
     pub turn: Option<u64>,
 }
@@ -533,6 +533,9 @@ pub const INTERACTIVE_LABEL: &str = "crew.interactive";
 /// hc 不能给已存在的终端改名，所以「重命名实例」只是 crew 层的显示名：实例名（`crew dispatch --name`）
 /// 与地址不变，`hc send`、`crew accept` 照旧用地址。写这个 label 的只有 `instances::alias`。
 pub const ALIAS_LABEL: &str = "crew.alias";
+
+/// 已读标签：人最后看过的轮次（herdr-app `docs/labels.md`，与 herdr-app 等客户端共用，PLAN §4.8）。
+pub const SEEN_LABEL: &str = "herdr.seen";
 
 /// 删除 `keys` 这些 label 的 hc 命令（值写空就是删除），给人照抄。
 pub fn label_clear_command<'a>(address: &str, keys: impl IntoIterator<Item = &'a str>) -> String {

@@ -85,15 +85,15 @@ fn expected_nodes() -> Value {
         {"address": "t12j", "kind": "root", "parent": null, "present": true, "cycle": false,
          "alias": null, "work": null, "name": null, "where": "crew-rs / Leader", "agent": "pi", "state": "live", "status": "done",
          "staff": null, "title": null, "model": null,
-         "doing": null, "reports_to": null, "report_source": null},
+         "doing": null, "reports_to": null, "report_source": null, "turn": null, "seen_turn": null},
         {"address": "t14m", "kind": "staff", "parent": "t12j", "present": true, "cycle": false,
          "alias": null, "work": null, "name": "architect-agent-flow", "where": "crew-rs / 2", "agent": "pi", "state": "live", "status": "working",
          "staff": "architect", "title": "架构师", "model": "claude-opus-5-5",
-         "doing": null, "reports_to": null, "report_source": null},
+         "doing": null, "reports_to": null, "report_source": null, "turn": null, "seen_turn": null},
         {"address": "t15a", "kind": "staff", "parent": "t14m", "present": true, "cycle": false,
          "alias": null, "work": null, "name": "fe-dev-flow", "where": "crew-rs / 3", "agent": "claude", "state": "live", "status": "idle",
          "staff": "fe-dev", "title": "前端工程师", "model": null,
-         "doing": null, "reports_to": null, "report_source": null}
+         "doing": null, "reports_to": null, "report_source": null, "turn": null, "seen_turn": null}
     ])
 }
 
@@ -200,7 +200,7 @@ fn flow_graph_all_list_failure_keeps_nodes() {
     nodes[0] = json!({"address": "t12j", "kind": "root", "parent": null, "present": null, "cycle": false,
         "alias": null, "work": null, "name": null, "where": null, "agent": null, "state": null, "status": null,
         "staff": null, "title": null, "model": null,
-        "doing": null, "reports_to": null, "report_source": null});
+        "doing": null, "reports_to": null, "report_source": null, "turn": null, "seen_turn": null});
     assert_eq!(api, json!({ "nodes": nodes, "others": null }));
 }
 
@@ -222,4 +222,30 @@ fn flow_graph_requires_token() {
         .assert_rejected(401);
     // 没碰 hc。
     assert!(!sb.hc_log().exists());
+}
+
+#[test]
+fn flow_nodes_copy_turn_and_seen_turn() {
+    // 完成 / 空闲（PLAN §4.8）：节点照抄终端对象上的 `turn`（hc ls）与 `seen_turn`（`herdr.seen` label）。
+    let (mut sb, mut crew, _) = sandbox();
+    crew["terminals"][1]["turn"] = json!(3);
+    sb.set_env("FAKE_HC_LS_REPLY", crew.to_string());
+    let info = json!({ "address": "t15a",
+                       "labels": { "crew": "1", "crew.staff": "fe-dev", "herdr.seen": "2" } });
+    std::fs::write(get_dir(&sb).join("t15a.json"), info.to_string()).unwrap();
+    let serve = Serve::start(&sb);
+    let api = serve.get_json("/api/flow/graph");
+    let node = |address: &str| {
+        api["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["address"] == address)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(node("t15a")["turn"], 3, "{api}");
+    assert_eq!(node("t15a")["seen_turn"], 2, "{api}");
+    assert_eq!(node("t14m")["turn"], Value::Null, "hc ls 没有 turn");
+    assert_eq!(node("t14m")["seen_turn"], Value::Null, "没有已读标签");
 }

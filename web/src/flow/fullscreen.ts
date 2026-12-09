@@ -33,6 +33,11 @@ export function exitFullscreen(): boolean {
   return true;
 }
 
+/** 只读：此刻是否铺满（铺满时盖住了同一页的终端，「在看」不算它们，PLAN §4.26）。不像 `useFullscreen` 那样卸载即复位。 */
+export function useFullscreenOn(): boolean {
+  return useSyncExternalStore(subscribe, () => on);
+}
+
 export function useFullscreen(): Fullscreen {
   const value = useSyncExternalStore(subscribe, () => on);
   // 离开协作图就不再铺满：下次进来是普通视图（改之前状态在组件里，卸载即复位）。

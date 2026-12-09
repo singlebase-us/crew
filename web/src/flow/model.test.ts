@@ -73,6 +73,26 @@ test("unknown_status_drawn_as_idle", () => {
   assert.equal(flow.nodes.find((n) => n.address === "b")?.status, "idle");
 });
 
+test("seen_done_node_drawn_idle_like_the_sidebar", () => {
+  const g = graph({ a: "done", b: "done", a1: "working" });
+  const at = (address: string) => {
+    const found = g.nodes.find((n) => n.address === address);
+    assert.ok(found);
+    return found;
+  };
+  Object.assign(at("a"), { turn: 2, seen_turn: 2 });
+  Object.assign(at("b"), { turn: 2, seen_turn: 1 });
+  Object.assign(at("a1"), { turn: 4, seen_turn: 4 });
+  const flow = buildFlow(g);
+  const status = (address: string) => flow.nodes.find((n) => n.address === address)?.status;
+  assert.equal(status("a"), "idle");
+  assert.equal(status("b"), "done");
+  assert.equal(status("a1"), "working");
+  // 本页刚写的已读（轮询还没带回来）也算。
+  assert.equal(buildFlow(g, new Map([["b", 2]])).nodes.find((n) => n.address === "b")?.status, "idle");
+  assert.equal(flow.nodes.find((n) => n.address === "a")?.rawStatus, "done");
+});
+
 test("status_rank_blocked_working_done_starting_idle", () => {
   const list: { id: string; status: Status }[] = [
     { id: "1", status: "idle" }, { id: "2", status: "done" }, { id: "3", status: "working" },
@@ -112,6 +132,15 @@ test("starting_crew_instance_without_a_status_is_starting", () => {
   assert.equal(a?.rawStatus, null);
   // hc 认出来了就以 hc 为准。
   assert.equal(flow.nodes.find((n) => n.address === "b")?.status, "idle");
+});
+
+test("starting_wins_over_the_seen_turn", () => {
+  // 「启动中」先判，优先于完成 / 空闲（PLAN §4.8）：没有状态词的实例带着已读轮次也还是启动中。
+  const g = unseen(graph({ a: null }));
+  const a = g.nodes.find((n) => n.address === "a");
+  assert.ok(a);
+  Object.assign(a, { turn: 2, seen_turn: 1 });
+  assert.equal(buildFlow(g).nodes.find((n) => n.address === "a")?.status, "starting");
 });
 
 test("starting_needs_a_live_crew_instance", () => {

@@ -9,6 +9,8 @@ import { commanderHireBody } from "./widgets/staffFormValues";
 import { stepUiZoom } from "./widgets/uiPrefs";
 import { type Deferred, explain } from "./api/client";
 import type {
+  HcTerminal,
+  InstanceParent,
   Instances,
   OpenedShell,
   LintFinding,
@@ -47,6 +49,9 @@ import { useRootDirs } from "./shell/useRootDirs";
 import { focusRow, rowSelector, sidebarFocusAfterChange, sidebarRows } from "./shell/focusRow";
 import { isMac } from "./shell/platform";
 import { statusIconFor, type StatusIcon } from "./shell/instStatus";
+import { seenTurnOf, shownStatus } from "./seen";
+import { useSeen } from "./shell/useSeen";
+import { useSeenWritten } from "./seenStore";
 import { endingWith } from "./rowActions";
 import { useStaffOrder } from "./shell/useRowOrder";
 import { shownName, shownTerminal, spokenName } from "./naming";
@@ -260,6 +265,9 @@ export function App() {
   // 项目根（`undefined`），拿不到时（`null`）照常用、不存。
   const workspace = useWorkspace(meta.data?.project.root ?? (meta.error !== null ? null : undefined));
   const ws = workspace.ws;
+  // 在看就写已读（PLAN §4.26「在看与已读」）；`seenWritten` 是本页刚写、轮询还没带回来的。
+  useSeen(instances, ws);
+  const seenWritten = useSeenWritten();
   const current = focused(ws)?.leaf.content ?? null;
   // 标题栏的目录和新 shell 的起点目录用终端「此刻」的目录（看板 #275）：焦点换了立刻读，其余终端慢轮询，
   // 开新 shell 前再读一次。读不到就退回 `/api/instances` 里的启动目录（`cwdFor` 的兜底）。
@@ -392,18 +400,22 @@ export function App() {
   // 每个地址的状态图标：左栏、面板标题栏、标签页共用同一份（含「启动中」，用户 2026-12-09）。
   // `/api/instances` 的 `terminals` 都是 crew 实例；组头要看它是不是员工（`crew.staff` 或名字对得上）。
   const instanceStatus = useMemo(() => {
+    // 完成 / 空闲按已读轮次算（PLAN §4.8），和协作图同一个 `shownStatus`；没有状态词时原样是空，
+    // 所以「启动中」照旧优先。
+    const seenStatus = (who: HcTerminal | InstanceParent) =>
+      shownStatus(who.status, who.turn, seenTurnOf(who, seenWritten)) ?? null;
     const out = new Map<string, StatusIcon>();
     for (const terminal of instances?.terminals ?? []) {
-      out.set(terminal.address, statusIconFor(terminal.status ?? null, terminal.state, true, terminal.agent));
+      out.set(terminal.address, statusIconFor(seenStatus(terminal), terminal.state, true, terminal.agent));
     }
     for (const group of instances?.tree ?? []) {
       const parent = group.parent;
       if (parent === null) continue;
       const crew = parent.staff != null || staffOfInstanceName(parent.name, staffNames) !== null;
-      out.set(parent.address, statusIconFor(parent.status ?? null, parent.state, crew, parent.agent));
+      out.set(parent.address, statusIconFor(seenStatus(parent), parent.state, crew, parent.agent));
     }
     return out;
-  }, [instances, staffNames]);
+  }, [instances, staffNames, seenWritten]);
   // 协作图的根节点也要「title · 所在目录」：协作图拿不到员工档案，这里按实例名 / `crew.staff` 认员工、
   // 从员工档案的 title 取主名（认不出就用终端名）。左栏自己有一份同样的查找（`staffTitles` 就在手边）。
   const rootTitles = useMemo(() => {

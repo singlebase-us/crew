@@ -1450,3 +1450,149 @@ fn alias_maps_an_hc_failure_to_502() {
     assert!(res.body.contains("hc label failed"), "{}", res.body);
     assert!(res.body.contains("restart hc"), "{}", res.body);
 }
+
+// ---- 已读 `herdr.seen`（PLAN §4.23 第 18 项）----
+
+fn mark_seen(serve: &Serve, address: &str, body: serde_json::Value) -> common::serve::Response {
+    serve.write(
+        "POST",
+        &format!("/api/terminals/{address}/seen"),
+        &body,
+        None,
+    )
+}
+
+/// `kill_sandbox` 再加 `hc get t2`：轮次 `turn`，已读标签 `seen`（`None` 是没有这个标签）。
+fn seen_sandbox(turn: u64, seen: Option<&str>) -> Sandbox {
+    let mut sb = kill_sandbox();
+    let mut labels = serde_json::json!({ "crew": "1" });
+    if let Some(seen) = seen {
+        labels["herdr.seen"] = serde_json::json!(seen);
+    }
+    let get = serde_json::json!({ "address": "t2", "name": "fe-dev-repo", "turn": turn, "labels": labels });
+    sb.set_env("FAKE_HC_GET_REPLY", get.to_string());
+    sb
+}
+
+fn label_calls(sb: &Sandbox) -> Vec<Vec<String>> {
+    hc_calls(sb)
+        .into_iter()
+        .filter(|call| call[0] == "label")
+        .collect()
+}
+
+#[test]
+fn seen_writes_the_label_with_the_full_argv() {
+    let sb = seen_sandbox(3, Some("1"));
+    let serve = Serve::start(&sb);
+    let res = mark_seen(&serve, "t2", serde_json::json!({ "turn": 3 }));
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(
+        res.json(),
+        serde_json::json!({ "address": "t2", "seen_turn": 3, "written": true })
+    );
+    assert_eq!(
+        hc_calls(&sb),
+        [
+            CREW_CALL.to_vec(),
+            vec!["get", "t2", "--json"],
+            vec!["label", "t2", "herdr.seen=3"]
+        ],
+        "只写 herdr.seen 这一个键"
+    );
+}
+
+#[test]
+fn seen_never_lowers_the_label() {
+    for (label, turn) in [("3", 3), ("5", 2)] {
+        let sb = seen_sandbox(5, Some(label));
+        let serve = Serve::start(&sb);
+        let res = mark_seen(&serve, "t2", serde_json::json!({ "turn": turn }));
+        assert_eq!(res.status, 200, "{}", res.body);
+        let now: u64 = label.parse().unwrap();
+        assert_eq!(
+            res.json(),
+            serde_json::json!({ "address": "t2", "seen_turn": now, "written": false })
+        );
+        assert!(
+            label_calls(&sb).is_empty(),
+            "label {label} >= turn {turn}：不写"
+        );
+    }
+}
+
+#[test]
+fn seen_writes_when_the_label_is_missing_or_not_a_number() {
+    for label in [None, Some(""), Some("x"), Some("-1"), Some("2.0")] {
+        let sb = seen_sandbox(2, label);
+        let serve = Serve::start(&sb);
+        let res = mark_seen(&serve, "t2", serde_json::json!({ "turn": 0 }));
+        assert_eq!(res.status, 200, "{label:?}：{}", res.body);
+        assert_eq!(res.json()["written"], true, "{label:?}");
+        assert_eq!(
+            label_calls(&sb),
+            [vec!["label", "t2", "herdr.seen=0"]],
+            "{label:?}"
+        );
+    }
+}
+
+#[test]
+fn seen_refuses_a_turn_hc_has_not_reached() {
+    let sb = seen_sandbox(2, Some("1"));
+    let serve = Serve::start(&sb);
+    let res = mark_seen(&serve, "t2", serde_json::json!({ "turn": 3 }));
+    res.assert_rejected(400);
+    let body = res.json();
+    assert!(body["error"].as_str().unwrap().contains("turn 2"), "{body}");
+    assert!(
+        body["hint"].as_str().unwrap().contains("instance list"),
+        "{body}"
+    );
+    assert!(label_calls(&sb).is_empty(), "拒绝时不写 label");
+    // 请求体不对（缺 turn、负数、多字段）：400，不调 hc 写。
+    for bad in [
+        serde_json::json!({}),
+        serde_json::json!({ "turn": -1 }),
+        serde_json::json!({ "turn": 1, "seen": 1 }),
+    ] {
+        mark_seen(&serve, "t2", bad).assert_rejected(400);
+    }
+    assert!(label_calls(&sb).is_empty());
+}
+
+#[test]
+fn seen_refuses_a_terminal_the_page_does_not_list() {
+    let sb = seen_sandbox(2, None);
+    let serve = Serve::start(&sb);
+    for address in ["t3", "t9"] {
+        let res = mark_seen(&serve, address, serde_json::json!({ "turn": 1 }));
+        res.assert_rejected(409);
+        let body = res.json();
+        assert!(body["error"].as_str().unwrap().contains(address), "{body}");
+        assert!(
+            body["hint"].as_str().unwrap().contains("marked seen"),
+            "{body}"
+        );
+    }
+    let res = mark_seen(&serve, "wsl/t5", serde_json::json!({ "turn": 1 }));
+    res.assert_rejected(409);
+    let res = mark_seen(&serve, "t404", serde_json::json!({ "turn": 1 }));
+    res.assert_rejected(404);
+    assert!(label_calls(&sb).is_empty(), "拒绝时不写 label");
+}
+
+#[test]
+fn seen_maps_an_hc_failure_to_502() {
+    let mut sb = seen_sandbox(3, Some("1"));
+    sb.set_env("FAKE_HC_EXIT_ON", "label");
+    sb.set_env(
+        "FAKE_HC_JSON_ERROR",
+        r#"{"kind":"unavailable","message":"the core pipe cannot be accessed","hint":"restart hc"}"#,
+    );
+    let serve = Serve::start(&sb);
+    let res = mark_seen(&serve, "t2", serde_json::json!({ "turn": 3 }));
+    res.assert_rejected(502);
+    assert!(res.body.contains("hc label failed"), "{}", res.body);
+    assert!(res.body.contains("restart hc"), "{}", res.body);
+}

@@ -11,6 +11,7 @@ const staff: StaffDetail[] = structuredClone(data.staff);
 const profiles: Record<string, string> = { ...data.profiles };
 const memory: Record<string, MemoryRow[]> = structuredClone(data.memory);
 const instances = structuredClone(data.instances);
+const flow = structuredClone(data.flow);
 let version = 1;
 let nextShell = 2;
 
@@ -57,7 +58,7 @@ export function handle(request: WireRequest): WireReply {
   if (method === "GET" && path === "/api/meta") return json(200, { ...data.meta, api: 3, build: { version: "mock", commit: "mock" } });
   if (method === "GET" && path === "/api/lint") return json(200, data.lint);
   if (method === "GET" && path === "/api/instances") return json(200, instances);
-  if (method === "GET" && path === "/api/flow/graph") return json(200, { ...data.flow, generated_ms: Date.now() });
+  if (method === "GET" && path === "/api/flow/graph") return json(200, { ...flow, generated_ms: Date.now() });
   if (method === "GET" && path === "/api/config") return json(200, data.config);
   if (method === "POST" && path === "/api/render") return json(200, { html: render(String(body.text ?? "")) });
 
@@ -158,6 +159,24 @@ export function handle(request: WireRequest): WireReply {
     // 组头的名字读的是 `tree[].parent`（和 `terminals` 不是同一个对象），两边都改，改名后组头才跟着变。
     for (const group of instances.tree) if (group.parent?.address === address) group.parent.alias = alias;
     return json(200, { address, alias });
+  }
+  // 已读（PLAN §4.23 第 18 项）：同 serve 的规则——超过 turn 拒绝、只往上写；实例、组头、协作图节点一起改。
+  const seenMatch = /^\/api\/terminals\/([^/]+)\/seen$/u.exec(path);
+  if (method === "POST" && seenMatch) {
+    const address = seenMatch[1] ?? "";
+    const turn = typeof body.turn === "number" ? body.turn : -1;
+    const targets = [
+      ...instances.terminals.filter((t) => t.address === address),
+      ...instances.tree.flatMap((group) => (group.parent?.address === address ? [group.parent] : [])),
+      ...flow.nodes.filter((n) => n.address === address),
+    ];
+    if (targets.length === 0) return problem(404, `the mock has no terminal ${address}`, "add it to web/dev/mock/data.ts");
+    const now = targets[0]?.turn ?? 0;
+    if (turn < 0 || turn > now) return problem(400, `terminal ${address} is at turn ${now}`, "reload the instance list");
+    const seen = targets[0]?.seen_turn ?? null;
+    if (seen !== null && seen >= turn) return json(200, { address, seen_turn: seen, written: false });
+    for (const target of targets) target.seen_turn = turn;
+    return json(200, { address, seen_turn: turn, written: true });
   }
   const termMatch = /^\/api\/terminals\/([^/]+)\/(screen|cwd|kill)$/u.exec(path);
   if (termMatch) {
