@@ -400,6 +400,31 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / .55); }
 .dlg p { margin: 0 0 10px; }
 .dlg-err:not(:empty) { margin-top: 10px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+/* 安装 / 更新 herdr-core 的对话框（shell/HcInstallDialog.tsx）：命令与日志都用等宽、可选中。 */
+.hc-lead { display: flex; gap: 8px; align-items: flex-start; }
+.hc-mark { flex: none; margin-top: 1px; }
+.hc-mark.ok { color: var(--d); }
+.hc-mark.bad { color: var(--b); }
+.hc-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 12px; font-size: 13px; }
+.hc-facts dt { color: var(--muted); }
+.hc-facts dd { margin: 0; }
+.hc-versions { display: inline-flex; align-items: center; gap: 6px; }
+.hc-arrow { color: var(--faint); }
+.hc-new { color: var(--d); font-weight: 600; }
+.hc-label { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; color: var(--muted); font-size: 12px; }
+.hc-cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--bg); }
+.hc-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.hc-cmd-block { margin-bottom: 10px; }
+.dlg p.hc-manual { margin: 6px 0 0; font-size: 12px; }
+.dlg p.hc-copy-failed { color: var(--b); font-size: 12px; }
+.hc-spin { flex: none; color: var(--accent); animation: hc-spin 1s linear infinite; }
+@keyframes hc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hc-spin { animation: none; } }
+.hc-log { margin: 10px 0; height: 180px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hc-fail .hc-log { height: auto; max-height: 180px; margin-top: 0; }
+.hc-fail .hc-log.full { max-height: 320px; }
+.hc-fail .hc-label { margin-top: 10px; }
+.dlg-actions .hc-copy-manual { margin-right: auto; }
 /* 右键菜单（用户 2026-11-30）：替掉浏览器菜单（返回 / 刷新 / 另存为），只放行相关的几项。
    位置在 ContextMenu.tsx 里算好（夹在视口内），这里只管样子。z-index 高于拖动条（5）。 */
 #ctx-menu { position: fixed; z-index: 20; min-width: 152px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }

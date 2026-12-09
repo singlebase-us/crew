@@ -28,6 +28,7 @@ import { LEGACY_KEYS, legacyTermZoom, planMigration, type SettingsValues } from 
 import { appConfigStore, openAppConfig } from "./prefs/store";
 import { getAppConfig, onAppConfigChanged, setAppConfig, type AppConfigView } from "./api/appConfig";
 import { Boot } from "./shell/Boot";
+import { HcInstallHost } from "./shell/HcInstallDialog";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { ToastProvider } from "./shell/ToastProvider";
 import "./app.css";
@@ -148,6 +149,8 @@ async function start(): Promise<void> {
             <Boot initial={backend} onRecovered={recovered}>
               <App />
             </Boot>
+            {/* 在 Boot 外面：没装 hc 时 serve 可能还没连上，页面停在骨架屏上也要能问。 */}
+            <HcInstallHost />
           </ErrorBoundary>
           <Ready />
         </ToastProvider>
