@@ -6,9 +6,10 @@
 use crate::error::{Error, Result};
 use crate::hc;
 use crate::hc::report;
-use crate::hc::{LabelCache, ShellCache, TerminalInfo};
+use crate::hc::{LabelCache, ShellCache, TerminalInfo, WorkClock};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// `/api/instances` 的结果：`hc ls --json --label crew=1` 的输出去掉远端终端
 /// （[`hc::is_remote_address`]），其余字段原样保留，另加 `tree`；没有终端名的对象再加
@@ -24,6 +25,7 @@ pub fn list(
     labels: &mut LabelCache,
     shell_cache: &mut ShellCache,
     commanders: &[String],
+    clock: &Mutex<WorkClock>,
 ) -> Result<Value> {
     let crew = hc::list_crew_instances()?;
     let all = hc::list_all_terminals().ok();
@@ -57,6 +59,7 @@ pub fn list(
         |staff| commanders.iter().any(|c| c == staff),
         hc::get_terminal,
     );
+    with_work(&mut out, &infos, clock);
     let shells = with_shell_aliases(shells, &infos);
     if let Some(object) = out.as_object_mut() {
         object.insert("shells".to_owned(), shells);
@@ -189,6 +192,50 @@ pub fn with_relations(
         }
     }
     infos
+}
+
+/// 给 `terminals[]` 与 `tree[].parent` 的每个终端对象加 `work`（PLAN §4.38）：这次工作的累计与当前段，
+/// 按同一轮 [`with_relations`] 现问的 `hc get`（`infos`）去问计时表；问不到 `hc get`、或计时表与 hc
+/// 对不上时是 `null`。锁只在查表时拿，hc 调用都在锁外。
+pub fn with_work(
+    crew: &mut Value,
+    infos: &HashMap<String, TerminalInfo>,
+    clock: &Mutex<WorkClock>,
+) {
+    // 计时表只是缓存，状态机的每一步都不会写一半：锁中毒时照用，`work` 键始终在（`{…} | null`）。
+    let clock = clock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let stamp = |value: &mut Value| {
+        let work = str_field(value, "address")
+            .and_then(|address| infos.get(address))
+            .and_then(|info| {
+                clock.work(
+                    &info.address,
+                    info.status_state(),
+                    info.turn.unwrap_or(0),
+                    info.status_ms,
+                )
+            });
+        if let Some(map) = value.as_object_mut() {
+            map.insert(
+                "work".to_owned(),
+                serde_json::to_value(work).unwrap_or(Value::Null),
+            );
+        }
+    };
+    if let Some(terms) = crew.get_mut("terminals").and_then(Value::as_array_mut) {
+        for terminal in terms.iter_mut() {
+            stamp(terminal);
+        }
+    }
+    if let Some(groups) = crew.get_mut("tree").and_then(Value::as_array_mut) {
+        for group in groups.iter_mut() {
+            if let Some(parent) = group.get_mut("parent").filter(|p| !p.is_null()) {
+                stamp(parent);
+            }
+        }
+    }
 }
 
 /// 给 `shells[]` 的每一行补 `alias`（没有时是 `null`）：值来自 [`with_relations`] 同一轮现问的

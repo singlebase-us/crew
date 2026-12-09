@@ -569,3 +569,49 @@ fn a_named_terminal_with_a_stale_claim_leaves_the_instance_list() {
         "失效认领的终端不是实例，只剩 Shell 行"
     );
 }
+
+#[test]
+fn work_comes_from_the_same_round_and_only_when_the_turn_matches() {
+    // t1 由跟随线程从起点看着（计时表有记录），t2 计时表没见过；组头 t0 也盖上 `work`。
+    let mut crew = with_tree(ls(vec![t("t1", Some("t0")), t("t2", Some("t0"))]), None);
+    let clock = Mutex::new(WorkClock::new());
+    {
+        let mut clock = clock.lock().unwrap();
+        clock.line(&json!({ "seq": 0, "terminals": [] }), 1_000);
+        clock.line(
+            &json!({ "method": "event", "params": { "type": "created", "terminal": "t1",
+                                                     "data": { "status": null, "turn": 0 } } }),
+            1_000,
+        );
+        clock.line(
+            &json!({ "method": "event", "params": { "type": "status", "terminal": "t1",
+                                                     "data": { "status": { "state": "working" } } } }),
+            2_000,
+        );
+    }
+    let info = |address: &str, state: &str, turn: u64| -> TerminalInfo {
+        serde_json::from_value(json!({ "address": address, "status": { "state": state },
+                                       "status_ms": 2_005, "turn": turn }))
+        .unwrap()
+    };
+    let mut infos = HashMap::new();
+    infos.insert("t1".to_owned(), info("t1", "working", 0));
+    infos.insert("t2".to_owned(), info("t2", "working", 0));
+    with_work(&mut crew, &infos, &clock);
+    assert_eq!(
+        crew["terminals"][0]["work"],
+        json!({ "worked_ms": 0, "since_ms": 2_005 }),
+        "进行中的段起点用同一轮 hc get 的 status_ms"
+    );
+    assert_eq!(crew["terminals"][1]["work"], Value::Null, "计时表没见过");
+    assert_eq!(
+        crew["tree"][0]["parent"]["work"],
+        Value::Null,
+        "组头没问到 hc get"
+    );
+
+    // 同一轮的 hc get 已经到了下一个 turn（事件流还没读到）：对不上就是 null，不拿旧记录凑。
+    infos.insert("t1".to_owned(), info("t1", "done", 1));
+    with_work(&mut crew, &infos, &clock);
+    assert_eq!(crew["terminals"][0]["work"], Value::Null);
+}

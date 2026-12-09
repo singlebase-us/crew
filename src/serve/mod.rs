@@ -113,6 +113,11 @@ struct App {
     events: Arc<events::Hub>,
     /// hc 的安装与更新（PLAN §4.37）：同一时间一个任务，进度经 `events` 发 `topic: "hc"`。
     installer: hc::install::Installer,
+    /// 工作时长的计时表（PLAN §4.38）：由跟随 `hc events` 的线程写，`/api/instances`、`/api/flow/graph`
+    /// 查。只在查表、写一行时持锁，hc 调用都在锁外。
+    work: Arc<Mutex<hc::WorkClock>>,
+    /// 跟随线程在第一次请求在岗实例或协作图时才起（页面一打开就会请求；只跑 `/api/staff` 的测试不起 hc）。
+    work_follow: std::sync::Once,
 }
 
 impl App {
@@ -130,7 +135,20 @@ impl App {
             project,
             labels: Mutex::new(Cached::new(flow::LabelCache::new())),
             shells: Mutex::new(Cached::new(hc::ShellCache::new())),
+            work: Arc::new(Mutex::new(hc::WorkClock::new())),
+            work_follow: std::sync::Once::new(),
         }
+    }
+
+    /// 计时表；第一次调用时起跟随 `hc events` 的线程。起不来只记一行：看不到完成后的时长，
+    /// 工作中的时长不受影响（PLAN §4.38.4）。
+    fn work_clock(&self) -> &Mutex<hc::WorkClock> {
+        self.work_follow.call_once(|| {
+            if let Err(e) = hc::follow_work(Arc::clone(&self.work)) {
+                eprintln!("crew serve: cannot start following hc events: {e}; work times of finished agents are not shown");
+            }
+        });
+        &self.work
     }
 }
 
@@ -490,7 +508,8 @@ impl App {
     /// label 缓存与协作图共用（PLAN §4.8）。
     fn instances(&self) -> Result<Value> {
         let commanders = commander_names(&self.home)?;
-        self.with_caches(|labels, shells| instances::list(labels, shells, &commanders))
+        let clock = self.work_clock();
+        self.with_caches(|labels, shells| instances::list(labels, shells, &commanders, clock))
     }
 
     /// 锁内取两个缓存的快照 → 锁外跑 `work`（会调 hc）→ 锁内写回（[`Cached::put_back`]）。两个并发
@@ -548,14 +567,15 @@ impl App {
                 labels,
                 hc::get_terminal,
             );
-            // 节点的 doing 与汇报对象（PLAN §4.33）同左栏，每次现问。
-            instances::with_relations(
+            // 节点的 doing 与汇报对象（PLAN §4.33）同左栏，每次现问；工作时长（PLAN §4.38）用同一轮的 hc get。
+            let infos = instances::with_relations(
                 &mut tree,
                 all.as_ref(),
                 &[],
                 |staff| commanders.contains(&staff),
                 hc::get_terminal,
             );
+            instances::with_work(&mut tree, &infos, self.work_clock());
             let nodes = flow::node_set(&tree);
             // 补还缺员工名的节点：显示名不用再问一遍，`with_relations` 已经把 `alias` 写在终端对象上。
             let staff: Vec<&str> = nodes

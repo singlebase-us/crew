@@ -547,6 +547,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 ```
 
 - 节点只放 `address` 和 `children`，详细信息按地址到 `terminals` 里找。
+- `terminals[]`、`tree[].parent` 另有 `work`（`{worked_ms, since_ms}` 或 `null`）：按 hc 真实状态计的这次工作，`worked_ms` 是已结束各段之和（受阻不算），`since_ms` 是进行中那一段的起点、不在 working 时为 `null`；规则、数据来源与「不知道就是 `null`」见 §4.38。
 - 没有终端名的终端多一个 `staff` 字段（`terminals[]` 和 `tree[].parent` 都是）：前台 `crew run` 给正在跑的终端打 `crew.staff` label，但 hc 不能改终端名，所以那个终端的 `name` 是 `null`，界面靠 `staff` 认出员工、显示 title（§4.16 的根节点同理，DESIGN 第 24 条）。有名字的终端**只有认领有效时**（`hc::Claim::Live`，§3.4「认领的读时校验」）才加这个字段，其余不加：网页新开的 shell 名字是 `shell-<n>`，在里面前台 `crew run` 时它既有名字又有有效认领（用户 2026-12-03：「在新开的 shell 里面用 crew 启动任何员工，新开的员工的名字在侧边栏都会变成这个 shell 的名字」）。这种终端的显示规则（`naming.ts`，在 PLAN 这里写死、不靠界面猜）：按员工行显示，主名照 `alias` > title > 员工名 > 实例名；`shell-<n>` 不是这个员工的实例名，所以**不当实例后缀显示**（`instanceSuffix` 只在名字以 `<员工>-` 开头时取后缀）；小字照旧是 `doing`（§4.33），没有 `doing` 又不带 title 时是员工名；用户给这个 shell 起过显示名的，`alias` 当主名、员工名进小字位置，会话退出后 `alias` 回到 shell 行（认领退出时恢复，§3.4）。`crew brief` 不给左栏画行，它照旧只把终端名放在括号里（`验证样例员工 · alice (shell-1)`），因为 `crew revive` / `hc` 认的是终端名。识别是不是这个员工的实例只看名字前缀，不看 `crew.shell`：两者不必互斥，前台结束、label 摘掉后这个终端自动回到 `shells` 那一行，名字或 `alias` 恢复。`crew.staff` 也给不出来时字段是 `null`。取值走 `hc get <地址> --json`，只问没有名字的地址与被认领的地址，缓存与协作图共用（`hc::LabelCache`）；查不到就下次再问，因为 label 是后来才打上的。纯函数 `hc::instances::with_staff(crew, labels, fetch)`，验收在 `src/hc/instances.rs`（`a_named_terminal_with_a_live_claim_gets_its_staff_too`、`a_named_terminal_with_a_stale_claim_keeps_no_staff`）、`tests/serve_api.rs::a_page_shell_running_a_staff_member_is_listed_as_the_staff`、`web/src/naming.test.ts::a web shell running a staff member is named after the staff, not the shell`。
 - 每个 `terminals[]`、`tree[].parent` 与 `shells[]` 都多一个 `alias` 字段（没改名时是 `null`）：用户给实例起的显示名，存成 label `crew.alias`（§4.23 第 17 项）。hc 不能改终端名，所以名字只是显示层。**每轮现问、不进缓存**（2026-12-03 Commander 决定，复审 P2 的 30 秒 TTL 与「为显示名另起一次 `hc get`」一并撤掉）：`crew alias`、网页改名、前台 `crew run` 的认领与退出都会改这个 label，缓存只会让左栏慢一拍；`hc::instances::with_relations` 本来就为 `doing` / `reports_to` 对每个终端现问一次 `hc get`，`alias` 从同一份结果写进 `terminals[]`、`tree[].parent`；`shells[]` 的行不在那棵树里，所以把它的地址并进同一轮（`with_shell_aliases` 写回），不用第二份取法——`page_shells` 的那次 `hc get` 只核对 argv（查到一次就一直有效），拿它当显示名会让 shell 改名停在第一次。`hc::LabelCache` 只剩员工名（`crew.staff`，按认领有效性刷新）与 10 秒的失败负缓存。写的入口是 `hc::instances::alias`（先 `hc get` 确认终端存在，再 `hc label <地址> crew.alias=<名>`，空值删掉 label）；写路由不碰任何缓存，网页改名在下一次轮询（≤ 10 秒）出现。显示优先级：`alias` > title > 员工名 > 实例名（DESIGN 第 24 条），前端统一走 `naming.ts`，所以左栏、协作图、面板标题栏、标签页与 `crew brief` 一起变。前台 `crew run` 退出时把 `crew.alias` 恢复成认领前的值（原来没有就摘掉），用户 shell 上的名字不会被会话留下（§3.4）。验收：`src/hc/instances.rs::tests::named_terminals_get_their_display_name_and_null_without_one`、`src/hc/instances.rs::tests::shells_get_their_display_name_from_the_same_round`、`tests/cli_alias.rs`、`tests/serve_api.rs`（`instances_come_from_fake_hc` 的调用序列：一个终端一轮只问一次 `hc get`）、`tests/cli_run.rs::unix_foreground_restores_the_name_the_shell_had`。
 - 父也是 crew 实例 → 挂在父节点的 `children` 下，可以多层。父不是 crew 实例（如 Commander 自己的终端）→ 子实例作为一组的根，组头 `parent` 带该终端的地址、名字、agent、状态和 hc 的 `where`，`present: true`。父终端已不在 `hc ls --json --all` 里 → 组头只有地址，`present: false`。没有 `parent` 的实例归入 `parent: null` 的一组；例外是**前台认领有效、自己没有 `parent` 的终端**（前台 `crew run`，通常是 Commander，§3.4）：它自己当组头（`parent` 是它自己的地址、名字、agent、状态、`where`、`present` 与 `staff`），它派出的实例挂在 `children` 下，它本身不再作为节点出现在任何组里，但仍留在 `terminals[]` 里（2026-12-01，DESIGN 第 22 条）。前台认领已失效的终端（§3.4「认领的读时校验」）从 `terminals[]` 去掉，不当实例；挂在它下面的实例照「父不是 crew 实例」分组，组头的 `staff` 为 `null`。要核对的终端：`hc ls --json --label crew.interactive=1`（每次请求多这一次调用，`hc::list_claimed`）里的地址，有没有终端名都算（`hc run --name` 起的终端里也能前台 `crew run`，2026-12-01 评审 G2），再加上没有终端名的地址（这次调用失败时靠它兜底）；认领是否有效每次请求都重新 `hc get`（`hc::LabelCache::refresh`），不用缓存。有终端名的组头不补 `staff`（认领有效的除外，见上条：网页 shell 里前台 `crew run`），界面用名字。
@@ -790,6 +791,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 
 - **`nodes`** 由 `/api/instances` 的同一份数据展平而来，父子、组头、`present`、防环都复用 §4.8 的树。节点字段另有 `alias`（`crew.alias` label，没改名时 `null`，§4.8），前端用它当主名（§4.23 第 17 项）；值来自 `instances::with_relations` 每轮现问的 `hc get`（写在终端对象上，和左栏同一份结果），协作图不另问一次。`kind = "staff"` 是每个 crew 实例；`kind = "root"` 是地址非空的组头（如 Commander 的终端；前台认领有效、自当组头的 Commander 也是 root，§4.8），有终端名时 `staff`、`title`、`model` 为 `null`，`present: false` 时除 `address` 外的终端字段都是 `null`。
 - `name`、`where`、`agent`、`state`、`status` 是 hc 的原样值；`status` 不做归一，前端把 `working`、`blocked`、`done`、`idle` 以外的值和 `null` 按 `idle` 画。
+- `work`：从终端对象照抄（§4.8、§4.38），节点上的工作时长只按它与 hc 原样的 `status` 算，不按 `lit`（下级在工作时上级亮起）算。
 - `staff` 取自 hc label `crew.staff`（`hc get`），不按实例名推断；按地址缓存在 `crew serve` 进程内存里（`LabelCache`，`/api/instances` 也用它，§4.8），终端消失后删除，`hc get` 失败或没有 `crew.staff` 的不缓存（label 可能是后来才打上的，下次再问）。要问的节点是 `NodeRef::wants_staff()`：员工节点，以及**没有终端名**的根节点——前台 `crew run` 给正在跑的终端打 label，但 hc 不能改终端名，靠 `staff` + `title` 才显示得出员工（DESIGN 第 24 条）。网页新开的 shell 里前台 `crew run` 时根节点**有**终端名（`shell-<n>`），员工名由 `instances::checked` 对认领地址的 `refresh` 补上（§4.8），`node_json` 只在认领仍然有效（`hc::Claim::Live`）时用它，失效后回到终端名：`src/flow/tests.rs::graph_root_shows_the_staff_while_a_shell_is_claimed`。
 - `title`、`model` 按员工名查 profile，**不按当前项目的 scope 过滤**；profile 里没写模型或员工已删除时 `model` 为 `null`。profile 每次请求重新读。
 - **`others`**：`hc ls --json --all` 里 `parent` 是某个节点且 `state = live` 的终端。`kind = "agent_not_crew"`：hc 的 `agent` 能识别为 pi、claude、codex 但没有 `crew=1`——员工一律经 `crew run` 上岗（DESIGN 第 3 条），所以这是**违规提示**，界面标「非 crew 启动」；其余是 `kind = "terminal"`。只看直接子终端。
@@ -2426,6 +2428,114 @@ macOS 没有机器，不在清单内。
 | H5 | 4.37.7 真机实测 | verifier | H4 | 截图、日志，逐条通过 / 不通过 | 1 人日 |
 
 估算（不是实测）合计约 4.75 人日（评审后 H2 多 0.25：临时文件与 setsid；H5 多 0.25：⑤ 拆成两条、⑨ 多两项）；H4 的纯前端部分可按 4.37.3 的形状与 H2 并行。**回滚**：revert 各提交，`API_LEVEL` 退回原号、外壳同步；没有数据格式变化，已装上的 hc 不用管；只回滚查找兜底时，退回「PATH 上找不到就报错」。
+
+### 4.38 WT：协作图上的工作时长
+
+依据：用户 2026-12-09 原话（经 Commander，任务 `~/.crew/tasks/work-time.md`）：「需要统计 agent 的工作时间，即 agent 从开始工作的时间到完成工作的时间。然后工作时间要展示到协作图上面。在工作的时候要展示时间，工作完成的时候要展示工作了多久。空闲则不展示。commander 因为子 agent 而显示的 working 状态则不统计工作时间……计算时间的底层规则就是按后端实际状态来。」DESIGN 第 37 条。同日拍板（Commander 转达）：数据来源用方案 B（Commander 定）；受阻后恢复工作接着上一段累计、不含受阻时间，直到完成（用户选）；受阻显示到受阻为止的时长 + 暂停图标，error 同完成（用户选）。4.38.6 的 Rust 测试名写成完整写法，由 `arch_tests::plan_test_names_exist_in_code` 检查；前端测试在别的分支，写短名。
+
+#### 4.38.1 hc 给什么（实测，hc 0.1.21）
+
+证据：`~/crew-rs-work/evidence/work-time/`（`emit2.sh` 用 OSC 7501 造状态序列、`run-exp.sh` 在隔离 `HC_SESSION` 里每 0.5 秒 `hc get` 并同时跑 `hc events`；`poll2.txt`、`events2.jsonl` 是结果；`pi-observe.txt` 是对一个在干活的真实 pi 只读轮询 60 秒）。
+
+| 问题 | 结论 | 依据 |
+|---|---|---|
+| `working` 时的 `status_ms` 是不是进入 working 的时刻 | **是**。`hc schema`：「When that word last changed」。同一个 `state` 重复上报、`msg` 变化都**不**刷新它 | `poll2.txt`：working 之后 msg 换了 3 次、又不带 msg 报了一次，`status_ms` 一直是进入 working 那一刻；真实 claude-code（本会话 t2gh）连续工作 4.5 分钟、`msg` 随工具调用变化，`status_ms` 不变；真实 pi（`pi-observe.txt`）工作 7 分钟以上不变 |
+| `turn` 何时加 1 | 离开 `working` 时（到 blocked、error、done、idle 都算）；进入 working 不加；不经过 working 的变化（blocked → done、done → idle）不加 | `poll2.txt`：working→blocked 0→1，blocked→working 不变，working→error 1→2，working→done 2→3，done→idle 不变 |
+| blocked 之后回到 working | hc 算**新的一轮**：离开 working 时 `turn` 已加 1，回来时 `status_ms` 是回来的时刻 | 同上 |
+| 结束时能不能拿到「这一段从何时开始」 | **不能**。离开 working 后 `status_ms` 变成新状态的时刻；再变一次（done → idle）连结束时刻也没了。`hc get` / `hc ls` 都不留上一段的起点 | 同上 |
+| `hc ls --json` 有没有 `status_ms` | **没有**（`status` 是字符串，另有 `turn`）；`hc get` 才有 `status`（对象，含 `msg`）与 `status_ms` | `hc ls --json` 字段并集：address、agent、cwd、name、parent、state、status、turn、where |
+| `hc events`（`events.subscribe`） | 先给快照（终端对象含 `status_ms`、`turn`），之后每次变化一行：`status`（`msg` 变化也发）、离开 working 时另发 `turn {state, turn}`；事件**不带时间戳**；每 15 秒 `heartbeat`；跟不上时 `missed` + 新快照 | `events2.jsonl` 与 `hc schema` 的 `events.subscribe` |
+
+所以：**当前这一段 working 的时长 hc 现成给**（`now − status_ms`，`hc get` 每 3 秒轮询本来就在问，§4.8 `with_relations`）；**完成后的时长、受阻前已累计的时长要 crew 自己记**（4.38.2 定了受阻后接着累计）。
+
+#### 4.38.2 规则（2026-12-09 已定）
+
+- **只看 hc 的真实状态**：`hc get` / `hc events` 的 `status.state`、`status_ms`、`turn`。界面上「下级在工作所以上级显示工作中」（`web/src/shell/instStatus.ts::statusIconWithReports`、协作图的 `lit` 路径）是显示层的推导，**不计时**：Commander 自己是 idle、下级在 working 时，Commander 节点不显示时长。
+- **一次工作**：从状态由非受阻（idle、done、error、刚启动）进入 `working` 开始，到第一次进入 done、idle、error 或程序退出为止。中间的 `blocked` 是**暂停**：受阻的时间不算，恢复 `working` 后接着累计（用户选定）。时长 = 这次工作里每一段 `working` 的长度之和；一段 = hc 的一轮（进入 working 到离开，离开时 `turn` 加 1，4.38.1）。
+  - `blocked` 直接变 done / idle / error（不经过 working）：这次工作就此结束，时长是受阻前累计的。
+  - error 之后再 working 是新的一次（error 同完成）。
+  - 不是从 working 进入的 `blocked`（done / idle / error 之后、或刚启动时先弹确认框）不属于任何一次工作：不显示；之后的 working 是新的一次，从 0 算（2026-12-09 架构评审 P1-1：真实 hc 复现过把上一次工作接着算成 4012 ms）。
+- 显示（协作图节点，见 4.38.5）：
+  - `working` → 这次工作已累计的时长，每秒走（`3m 12s`）。
+  - `blocked` → 到受阻为止累计的时长，静止，前面加暂停图标（lucide `Pause`）。
+  - 完成（hc `done`；#408 合并后是 `shownStatus` 的「完成」，即 `turn > seen_turn` 的 idle / done）与 `error` → 这次工作一共多久，静止。
+  - 空闲（hc `idle`；#408 合并后是看过之后的「空闲」）→ 不显示。
+  - 程序退出（终端 finished、`status` 为 `null`）→ 不显示。
+- **serve 没看全这次工作时不显示**（宁可不显示，也不显示错的）。hc 不留历史（4.38.1），serve 只知道自己在跑期间看到的变化，所以：
+  - serve 从这次工作的起点就看着（看到它从非受阻状态进入 working；或快照里它正在 working 且 `turn = 0`，即从没离开过 working，前面不可能有被打断的段）→ 显示。
+  - 否则（serve 启动、重连、`missed` 时它已在 working 且 `turn > 0`，或已在 blocked）→ 这一次工作**从头到尾都不显示**，包括后面恢复的 working 和最后的完成：之前可能还有 serve 没看到的段，现算的时长只会少算。等它这次工作结束、下一次开始，就又能显示。
+  - 已结束（done / idle / error）的那次工作 serve 没看到结尾 → 不显示。
+  - 所以打开 app（或 serve 重启）那一刻正在干活的 agent，除非 `turn = 0`，这次工作都不显示时长；这是「接着算」的代价（只按 hc 一轮计时时，工作中的时长任何时候都能从 `status_ms` 算出来）。
+
+#### 4.38.3 数据来源：方案对比（选定 B）
+
+| | 做法 | 完成时长准不准 | 代价 | 风险 |
+|---|---|---|---|---|
+| A：借现有轮询 | 不加线程。serve 每次处理 `/api/instances` 或 `/api/flow/graph` 时把 `hc get` 的 `(state, status_ms, turn)` 喂给内存里的计时表 | 只在页面一直在轮询时准：协作图页面不可见就停（`useVisiblePoll`），最小化时 WebKit 节流定时器；两次轮询之间连变两次（working→blocked→working）就漏掉一段 | 最小 | 显示错：漏掉的段会少算 |
+| **B：serve 订阅 `hc events`（选定）** | serve 起一个线程跑 `hc events`（只在 `src/hc/`），按事件到达的时刻记每个终端这次工作的累计与当前段起点（内存里的计时表，纯函数状态机）；接口照旧轮询、按地址取结果 | 只要 serve 在跑（app 开着，最小化也算）就准：每段的终点是 `turn` 事件到达的时刻，和实际只差事件传递的毫秒数 | 库约 300 行（状态机 + 读流线程）+ serve 约 30 行；每个 serve 多一个长连的 `hc events` 子进程 | 流断开、core 重启：照 §4.27 带期限重连，断开期间的那次工作按 4.38.2 不显示 |
+| C：B + 写进 hc label | 在 B 的基础上，每段开始、结束时给终端写 `crew.work=…` | 多覆盖「app 关掉再打开」 | 每段两次 `hc label`；多个 serve 同时写；`labels` 事件自激要过滤；label 会出现在别的客户端里 | 写 hc 状态的东西多一个 |
+
+B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要的那条 hc 订阅，将来去掉 3 秒轮询时可以复用。C 以后需要再加，不改接口。
+
+#### 4.38.4 后端
+
+- **`src/hc/work.rs`（新，纯函数）**：`WorkClock`，按地址记 `Entry { turn, last_state, known, worked_ms, since_ms: Option }`（`worked_ms` 是这次工作里已结束各段之和，`since_ms` 是正在进行那一段的起点，不在 working 时为 `None`；`known = false` 表示这次工作 serve 没看全）。时间一律由调用方传入（事件到达时刻），状态机自己不读钟。输入：
+  - 快照（启动、重连、`missed` 之后）：记下快照的 `seq`，之后 `seq` 不大于它的事件丢掉（hc `SubscribeResult.seq` 的规则）。已有记录且 `turn` 相同（同一个 `turn` 里没离开过 working）→ 保留，快照的状态按一次状态变化补上（时刻用快照的 `status_ms`）；否则重建：`working` 且 `turn = 0` → `{known, worked 0, since: status_ms}`；`working` 且 `turn > 0`、或 `blocked` → `{known: false}`；其他 → 删。快照里没有的地址删。
+  - `status` 事件 `state = working`：已在 working（`msg` 变化、重复上报）→ 不变；上一个状态是 `blocked` 且这次工作在暂停 → 接着算（`since = 到达时刻`，`known` 不变）；上一个状态是 `blocked` 但没有在暂停的工作 → 新的一次；其他 → 新的一次（`{known, worked 0, since: 到达时刻}`）。
+  - `status` 事件离开 working（到 blocked、done、idle、error）：**段在这里结束**，`worked += 到达时刻 − since`、`since = None`；到 blocked 是暂停，其余是这次工作结束（记录留着，给「完成」显示总时长）。
+  - `status` 事件从非 working 进入 `blocked`：不属于任何工作，删掉记录（见 4.38.2）。`blocked` 直接到 done / idle / error：这次工作结束，`worked` 不变。
+  - `turn` 事件 `{state, turn}`（离开 working 时 hc 在 `status` 之后发）：按带的 `state` 补一次状态变化（`status` 已经到过时什么都不做，只在 `status` 丢了时结束这一段）；跳号说明中间漏了事件，这次工作记成不知道。
+  - `missed`（跟不上的订阅者，hc 随后发新快照）：所有记录记成不知道，新快照到了再对账；这几次工作不显示。
+  - `finished`、`removed`、`lost`、`restarted` → 删这个地址。
+  - 查询 `work(address, state, turn, status_ms)`（三者来自同一轮的 `hc get`）：有记录、`known`、记录的 `turn` 等于 hc 的 `turn`，且状态对得上（hc 是 working ⇔ 记录在跑）→ `{worked_ms, since_ms}`，在跑时 `since_ms` 用 hc 的 `status_ms`（与事件到达时刻只差毫秒，统一用 hc 的值）；其余 `null`。hc get 比事件流快一步（这一轮已经看到新 `turn`、事件还没读到）时这一轮给 `null`，下一轮（≤ 3 秒）就对上。
+- **`src/hc/work_events.rs` 读流线程**（`hc::follow_work`）：`hc events --json`（不加 `--label`：Commander 所在的根终端可能没有 `crew=1`），逐行解析交给 `WorkClock`；每次连之前现取 `hc::install::located_env()`（PLAN §4.37：serve 起来时 hc 可能还没装，装进不在 PATH 上的安装目录后，下一次重连就用上；子进程 PATH 与别的 hc 调用一样前置安装目录）；45 秒没收到任何一行（heartbeat 15 秒一次）当断开，结束子进程重连，退避 1、2、4…30 秒，收到过 heartbeat（或连了 45 秒以上）才复位（给完快照就断的 hc 不会每秒被起一次）；断开、重连只在状态变化时往 stderr 写一行（不刷屏）；hc 找不到时同样按退避重试。serve 退出时子进程的 stdout 断开，hc 下一次写 heartbeat 时就退出（实测 hc 0.1.21：读端关掉后约 16 秒退出，`~/crew-rs-work/evidence/work-time/epipe.log`），不留孤儿进程。起进程放在 `src/hc/invoke.rs::spawn_events`（`arch_tests::only_allowlisted_files_spawn_processes` 的白名单不变）。
+- 计时表的锁中毒时照用（状态机每一步都不会写一半），`work` 键始终在。
+- **`TerminalInfo`** 加 `status`（hc get 的对象，只取 `state`）与 `status_ms`；`turn` 与 #408 共用同一个字段（谁后合并谁去重）。
+- **serve**：`App` 持有 `Arc<Mutex<WorkClock>>`；第一次处理 `/api/instances` 或 `/api/flow/graph` 时启动读流线程（`std::sync::Once`；stdio 与 HTTP 一样，页面一打开就会请求）。`hc::instances::with_work` 用 `with_relations` 同一轮 `hc get` 的结果（`TerminalInfo` 的 `status`、`status_ms`、`turn`）查表，给 `terminals[]`、`tree[].parent` 盖 `work`，不另问 hc；`flow::graph` 的节点照抄。
+- **接口**（只在回复里加字段，按 §4.31.3 **不升 `API_LEVEL`**）：`/api/instances` 的 `terminals[]`、`tree[].parent`，`/api/flow/graph` 的 `nodes[]` 加
+
+  ```jsonc
+  "work": {"worked_ms": 42000, "since_ms": 1796805521127}  // 工作中：总时长 = worked_ms + (现在 − since_ms)
+  "work": {"worked_ms": 54000, "since_ms": null}           // 受阻 / 完成 / 出错：总时长 = worked_ms
+  "work": null                                             // 没有 status、空闲以外的不知道（4.38.2），或程序已退出
+  ```
+
+  空闲时如果这次工作 serve 看全了，`work` 照样给（`since_ms: null`），显示与否由页面按「完成 / 空闲」判断（#408 的已读在页面上）。不在 `shells[]`、`others` 里加。字段名不与 #408 的 `turn`、`seen_turn` 撞。
+- 不进 CLI / MCP（`crew brief` 以后要显示时复用 `work`）。
+
+#### 4.38.5 前端
+
+- 纯函数 `web/src/flow/workTime.ts`：
+  - `toLocalWork(work, offsetMs)`：把 serve 的钟换到本机。`offsetMs = generated_ms − 收到回复时本机的 Date.now()`（`/api/flow/graph` 本来就带 `generated_ms`；Windows app 连 WSL 里的 serve 时两边钟可能差几百毫秒）。`buildFlow(graph, receivedMs)` 调它，`FlowNode.work` 是换算后的 `{workedMs, sinceMs}` 或 `null`；`useFlow` 记下收到回复的时刻。
+  - `workShown(status, work, nowMs) → {kind: "live" | "paused" | "ended", ms} | null`：`status` 是节点自己的 hc 原值（`FlowNode.rawStatus`，不是 `lit`），所以 Commander 因下级亮起时这里得到的是它自己的 idle / done；#408 合并后改传 `shownStatus` 的结果（「完成」的 idle 当 done）。`work` 为 `null` → 不显示；`working` 且有进行中的段 → `live`（`workedMs + max(0, now − sinceMs)`）；`blocked` → `paused`；`done`、`error` → `ended`；空闲 → 不显示；状态与记录对不上（working 却没有进行中的段，或反过来）→ 不显示。
+  - `formatDuration(ms)`：往下取整；`< 1 分钟` → `45s`；`< 1 小时` → `3m 12s`；`< 1 天` → `1h 05m`；更长 → `2d 3h`。单位经 `t()`（中文 `3分12秒` 这类），不用 `Intl.DurationFormat`（WebKitGTK 没有）。
+- 节点（`web/src/flow/view/FlowCanvas.tsx`）：第一行右端（名字、后缀、`root` 标记之后）加 `<span class="work" data-work="live|paused|ended">`，等宽数字（`font-variant-numeric: tabular-nums`），`live` 用工作色、`paused` 用淡色并在前面加 lucide `Pause` 图标；终端已不在的节点不显示；不改节点结构的其余部分（#296 改版另做）。静止的时长同时写进悬浮提示（`worked {time}` / `worked {time} before it blocked`）；走秒的不写（提示只随 3 秒轮询重算，写进去是旧数），也不写进 `aria-label`（每秒变会干扰读屏）。
+- 每秒刷新：一个全局秒表（`web/src/flow/useSecond.ts`，`useSyncExternalStore`；有订阅者才起 `setInterval(1000)`，最后一个退订时清掉），只有 `live` 的那块订阅，图的布局与其余节点不随之重渲染。`prefers-reduced-motion` 不影响：数字更新不是动画，这块不加过渡。
+
+#### 4.38.6 测试与验收
+
+- 计时表（`src/hc/work/tests.rs`）：`hc::work::tests::working_from_a_fresh_start_counts_from_its_arrival`、`hc::work::tests::leaving_working_ends_the_segment_at_the_status_arrival`、`hc::work::tests::msg_changes_do_not_restart_the_segment`、`hc::work::tests::blocked_then_working_adds_up_without_the_blocked_time`、`hc::work::tests::blocked_straight_to_done_ends_with_the_time_before_the_block`、`hc::work::tests::error_then_working_starts_a_new_count`、`hc::work::tests::idle_or_done_then_working_starts_a_new_count`、`hc::work::tests::a_snapshot_working_at_turn_zero_is_known`、`hc::work::tests::a_snapshot_working_after_a_turn_is_unknown_until_the_next_start`、`hc::work::tests::a_snapshot_blocked_is_unknown_through_the_resumed_work`、`hc::work::tests::a_snapshot_that_matches_keeps_the_running_count`、`hc::work::tests::finished_removed_lost_or_restarted_terminals_are_forgotten`、`hc::work::tests::a_query_out_of_step_with_hc_get_gives_null`、`hc::work::tests::a_status_before_created_is_unknown`、`hc::work::tests::blocked_without_working_first_is_not_a_pause`、`hc::work::tests::a_blocked_start_then_working_is_a_new_count`、`hc::work::tests::a_turn_event_alone_ends_the_segment`、`hc::work::tests::events_at_or_below_the_snapshot_seq_are_ignored`、`hc::work::tests::a_missed_line_forgets_what_was_known`。
+- `with_work`：`hc::instances::tests::work_comes_from_the_same_round_and_only_when_the_turn_matches`。
+- 假 hc：`events` 子命令按 `FAKE_HC_EVENTS_FILE` 逐行输出（行 `{"sleep_ms":N}` 表示停顿），输出完每秒发一行 heartbeat（serve 退出后写不进去就退出，不留孤儿进程）；`FAKE_HC_EVENTS_EXIT=1` 时输出完就退出（测重连）；它在后台、启动时刻不确定，所以不写 `FAKE_HC_LOG`（完整调用序列的断言不受影响），每次启动的完整 argv（`events --json`）记在 `FAKE_HC_EVENTS_LOG`，测试逐行断言。集成测试：`tests/serve_work.rs::instances_carry_work_for_a_working_terminal_seen_from_its_start`、`tests/serve_work.rs::flow_nodes_carry_the_total_after_a_block_and_resume`、`tests/serve_work.rs::a_block_after_done_does_not_carry_the_old_work`、`tests/serve_work.rs::work_is_null_when_serve_joined_in_the_middle`、`tests/serve_work.rs::the_event_stream_is_reopened_after_it_ends`（假 hc 日志里 `events` 出现两次）。
+- 前端（WT2，在 senior-fe-magpie-flow 的 `feat/flow-demo` 里，本分支没有这个文件，所以这里写短名）`web/src/flow/workTime.test.ts`：`a working node counts up from worked plus since`、`a blocked node shows the time before the block as paused`、`a done or error node shows the total`、`an idle node shows nothing`、`a commander lit only by working reports shows no time`、`a node without work shows nothing`、`clock skew from generated_ms is corrected and never negative`、`durations are formatted by size`。
+- 真实环境（verify-crew，隔离 `HC_SESSION`，不起模型：终端用 OSC 7501 脚本造状态）：截图放 `~/.crew/reports/work-time/`——工作中走秒（两张相隔 2 秒，数字不同）、受阻显示暂停时长、恢复后接着累计、完成显示总时长、空闲不显示、Commander 自己 idle 而下级 working（Commander 节点亮着但没有时长）。
+
+#### 4.38.7 以后
+
+- 已知限制（评审 P2-6，概率很低，这次不做）：`hc events` 断开期间如果终端 blocked → done → blocked（`turn` 不变），重连快照与记录同一个 `turn`、同为 blocked，会保留断开前的累计；但中间那次工作其实已经结束。要堵住，可以在对账时让 blocked 只在 `status_ms` 早于断开时刻时才保留。
+- C（写 hc label 持久化，app 关掉再打开也能接上）见 4.38.3。
+- serve 中途加入的那次工作现在完全不显示；如果用户觉得空白太多，可以改成显示「至少」（`≥ 3m 12s`，下限 = 当前段），这要用户另外同意，接口加一个 `partial: true` 即可。
+- 左栏、面板标题栏也显示时长：接口已经有 `work`，只改前端。
+
+#### 4.38.8 拆分
+
+| # | 内容 | 谁 | 前置 | 验证 |
+|---|---|---|---|---|
+| WT1 | `src/hc/work.rs`、`src/hc/work_events.rs`、`TerminalInfo` 字段、`with_work`、serve 启动线程、`flow::graph` 照抄；假 hc `events`；4.38.6 的 Rust 测试 | senior-be | 本节批准 | `make test-lib M=hc::work`、`make test-file T=serve_work`、`make check` |
+| WT2 | 4.38.5 的纯函数、`useSecond`、节点那一块、i18n 词条、前端测试 | senior-fe-magpie-flow（在 #296 的 `feat/flow-demo` 里做，Commander 2026-12-09 调整；可参考 senior-be 的草稿 `~/.crew/reports/work-time/frontend-draft.patch`） | 只依赖接口形状（`work`），可与 WT1 并行；字段有变由 senior-be 同时告诉 senior-fe-magpie-flow 与 Commander | `make check-web` |
+| WT3 | 4.38.6 的真实环境验证：WT1 用隔离 hc + OSC 脚本验接口；截图等 WT2 合并后做 | senior-be | WT1、WT2 | 接口 JSON、截图、日志 |
+
+估算（不是实测）：WT1 1.5 人日、WT2 1 人日、WT3 0.5 人日。**回滚**：revert 各提交；没有数据格式变化，接口只删一个回复字段，旧页面不读它。
 
 ## 5. 测试策略
 

@@ -17,6 +17,8 @@ pub mod labels;
 mod read;
 pub mod report;
 mod stream;
+pub mod work;
+mod work_events;
 
 pub use caller::{caller_staff, caller_staff_terminal, caller_terminal, caller_terminal_info};
 pub use claim::{Claim, PID_LABEL};
@@ -31,6 +33,8 @@ use invoke::{
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
 pub use stream::{Attached, Display, Ended, Payload, TermReader, TermSize, TermWriter};
+pub use work::{Work, WorkClock};
+pub use work_events::follow_work;
 
 use crate::error::{Error, Result};
 use crate::infra::home::{CrewHome, StaffName};
@@ -426,6 +430,16 @@ pub struct TerminalInfo {
     /// 结束时的退出码；没结束、或被信号杀掉时是 `null`。
     #[serde(default)]
     pub exit_code: Option<i64>,
+    /// 程序自报的状态（OSC 7501；`hc get` 里是对象 `{state, msg…}`）；没报过、或已退出时是 `null`。
+    #[serde(default)]
+    pub status: Option<Value>,
+    /// 状态词上一次变化的时刻（毫秒）：在 working 时就是进入 working 的时刻，`msg` 变化不刷新它
+    /// （实测 hc 0.1.21，PLAN §4.38.1）。
+    #[serde(default)]
+    pub status_ms: Option<i64>,
+    /// hc 的轮次：每离开一次 working 加 1（PLAN §4.38.1）。
+    #[serde(default)]
+    pub turn: Option<u64>,
 }
 
 /// `hc get` 的 `foreground`：前台进程组的组长（unix；原生 Windows 上是 shell 的直接子进程）。
@@ -442,6 +456,15 @@ pub struct Foreground {
 }
 
 impl TerminalInfo {
+    /// 状态词（`working`、`blocked`、`done`…）；没报过、或已退出时为 `None`。
+    pub fn status_state(&self) -> Option<&str> {
+        let status = self.status.as_ref()?;
+        status
+            .as_str()
+            .or_else(|| status.get("state").and_then(Value::as_str))
+            .filter(|s| !s.is_empty())
+    }
+
     pub fn label(&self, key: &str) -> Option<&str> {
         self.labels.as_ref()?.get(key)?.as_str()
     }

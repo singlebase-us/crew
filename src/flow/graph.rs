@@ -51,6 +51,11 @@ fn node_json(node: &NodeRef, labels: &LabelCache, profiles: &HashMap<&str, &Prof
     // 显示名（`crew alias` 写的 `crew.alias`，PLAN §4.8）：界面优先显示它，没有时用 `name`。
     // 值来自 `instances::with_relations` 每轮现问的 `hc get`（写在终端对象上），不另缓存。
     map.insert("alias".into(), text(&node.terminal, "alias"));
+    // 工作时长（PLAN §4.38）：`instances::with_work` 写在终端对象上，照抄；没有时是 `null`。
+    map.insert(
+        "work".into(),
+        node.terminal.get("work").cloned().unwrap_or(Value::Null),
+    );
     map.insert(
         "title".into(),
         json!(profile.map(|p| p.title.as_str()).filter(|t| !t.is_empty())),
