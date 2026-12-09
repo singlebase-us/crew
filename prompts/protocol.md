@@ -16,7 +16,7 @@ First two lines, keys verbatim: `结论: PASS|ISSUES|BLOCKED`, `未验证项: �
 
 ## Talking
 
-Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once. On phase change, set crew_doing to a <= 32-column phrase in your task's language: the work, never a status word ("done", "waiting for review", "blocked"); after delivery keep the last doing.
+Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to whoever you report to. On phase change, set crew_doing to a <= 32-column phrase in your task's language: the work, never a status word ("done", "waiting for review", "blocked"); after delivery keep the last doing.
 
 ## Memory
 

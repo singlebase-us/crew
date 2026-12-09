@@ -340,7 +340,7 @@ fn no_unrendered_placeholders() {
             "First two lines, keys verbatim: `结论: PASS|ISSUES|BLOCKED`, `未验证项: 无` (several: `- ` list); unverified items mean not PASS. Rest per task.".to_owned(),
             "New permissions, irreversible, push/merge/release/deploy, spending, third-party upload, out of scope, unclear, suspected secrets/vulnerabilities: protect current state first.".to_owned(),
             // `down past a level` 不能压成 `down a level`：向下跳级传产物要抄送被跳过的那一级。
-            "Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to the author, who reports up once.".replace("{report_to}", "t67"),
+            "Talk along your chain: tasks down, reports up to {report_to}. Peers only via a liaison your task names for that task. Pass artifacts down past a level only with it in cc; skip {report_to} upward only for a stop-line case, cc {report_to}. Decisions and approvals never skip. Review findings go to whoever you report to.".replace("{report_to}", "t67"),
         ] {
             assert!(text.contains(&needle), "缺少 {needle}：\n{text}");
         }
