@@ -6,6 +6,8 @@ import type { Content, Sheet, Workspace } from "../workspace/model/sheets.ts";
 import { NO_ENDS } from "./pendingEnd.ts";
 import {
   closesFor,
+  exitsAsPageShell,
+  keptShells,
   openFailure,
   shellAddresses,
   shellName,
@@ -173,6 +175,29 @@ test("a shell opened from the page counts as a shell before /api/instances catch
   // 服务端列进来了就回到原集合，免得每次轮询都造新对象。
   assert.equal(withOpenedShells(listed, ["t30s"]), listed);
   assert.equal(withOpenedShells(listed, []), listed);
+});
+
+test("a page shell still counts as a shell when the shell list is unreadable", () => {
+  // 评审 P2-1：`/api/instances` 的 `shells` 读不到是「不知道」，不是「一个都没有」。
+  const listed = shellAddresses(instances([term("t30s", "/tmp", "shell-1")]));
+  const unreadable = withOpenedShells(shellAddresses(instances(null)), ["t9"]);
+  assert.deepEqual([...keptShells(listed, unreadable, false)].sort(), ["t30s", "t9"]);
+  // 没有新开出来的就原样沿用，不造新对象。
+  assert.equal(keptShells(listed, shellAddresses(instances(null)), false), listed);
+  // 读得到就以这一次为准：已经关掉的 shell 不再算。
+  assert.deepEqual([...keptShells(listed, shellAddresses(instances([])), true)], []);
+});
+
+test("a page shell exiting is not announced, but one with a staff member on duty is", () => {
+  const shells = shellAddresses(instances([term("t30s", "/tmp", "shell-1"), term("t9", "/tmp", "shell-2")]));
+  const idle = onDutyAddresses([]);
+  // 网页 shell 自己退出：不弹（用户 2026-12-09）。
+  assert.equal(exitsAsPageShell(shells, idle, "t30s"), true);
+  assert.equal(exitsAsPageShell(shells, idle, "t9"), true);
+  // 在它里面前台 `crew run` 的员工崩掉：地址同时在 `shells` 与 `terminals` 里，按员工实例算，要弹。
+  assert.equal(exitsAsPageShell(shells, onDutyAddresses([term("t30s", "/tmp", null)]), "t30s"), false);
+  // 不是 shell 的地址（员工实例、派活的终端）照旧。
+  assert.equal(exitsAsPageShell(shells, idle, "t77"), false);
 });
 
 test("a tab with a staff member keeps every shell in it on close", () => {

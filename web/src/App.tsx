@@ -30,6 +30,8 @@ import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { ASIDE_KEY, storedAsideOpen } from "./shell/collapse";
 import { useEndTerminal } from "./shell/useEndTerminal";
 import {
+  exitsAsPageShell,
+  keptShells,
   openFailure,
   shellAddresses,
   onDutyAddresses,
@@ -301,6 +303,12 @@ export function App() {
     () => withOpenedShells(shellAddresses(instances), openedShells.map((entry) => entry.address)),
     [instances, openedShells],
   );
+  // 退出时认「网页 shell」用的集合（评审 P2-1）：`/api/instances` 的 `shells` 读不到时沿用上一次读到的，
+  // 口径与 X4 的 `afterPoll` 一样（读不到是「不知道」）。在提交后的 effect 里写，不在渲染期间写 ref。
+  const knownShells = useRef<ReadonlySet<string>>(shells);
+  useLayoutEffect(() => {
+    knownShells.current = keptShells(knownShells.current, shells, Array.isArray(instances?.shells));
+  });
   // 在岗集合（`onDutyAddresses`）：左栏、单个格子的关闭、整个标签页的关闭都看这一份，不另写一套。
   const onDuty = useMemo(() => onDutyAddresses(instances?.terminals ?? []), [instances]);
   // 关闭时会结束的 shell：此刻在前台跑着员工的网页 shell 不算（用户 2026-12-03），它按员工实例只断开查看。
@@ -552,9 +560,23 @@ export function App() {
 
   // 异步回调（会话结束的通知、等完未保存检查的关标签页）要读「此刻」的数据，不是创建回调那一次渲染的。
   // 提交之后再写，不在渲染期间写 ref（评审 P3）。
-  const latest = useRef({ label: terminalLabel, ws, shells, onDuty, pending: optimisticEnds.ending.pending, t });
+  const latest = useRef({
+    label: terminalLabel,
+    ws,
+    shells: knownShells.current,
+    onDuty,
+    pending: optimisticEnds.ending.pending,
+    t,
+  });
   useLayoutEffect(() => {
-    latest.current = { label: terminalLabel, ws, shells, onDuty, pending: optimisticEnds.ending.pending, t };
+    latest.current = {
+      label: terminalLabel,
+      ws,
+      shells: knownShells.current,
+      onDuty,
+      pending: optimisticEnds.ending.pending,
+      t,
+    };
   });
 
   /**
@@ -713,7 +735,9 @@ export function App() {
   /**
    * 程序自己退出了（X1，会话收到关闭码 4000，或握手被拒而画面读得到）：移除格子；退出码非零时右下角弹一条
    * 约 5 秒自动消失的提示（不是常驻错误 toast，不抢焦点）。用户自己结束的（右键「退出」、关 shell 格，还在
-   * 「正在结束」集合里）不弹（X2）。面板按这个回调订阅会话，所以它是稳定的引用，最新的数据从 `latest` 读。
+   * 「正在结束」集合里）不弹（X2）。网页新开的 shell 自己退出也不弹（用户 2026-12-09）；在它里面前台
+   * `crew run` 的员工崩掉要弹，那种地址此刻在在岗集合里（`onDuty`），按员工实例算。面板按这个回调
+   * 订阅会话，所以它是稳定的引用，最新的数据从 `latest` 读。
    */
   const sessionEnded = useCallback(
     (address: string, exitCode: number | null) => {
@@ -723,7 +747,8 @@ export function App() {
       if (context.pending.has(address)) return;
       const saved = contents(context.ws).find((content) => content.kind === "term" && content.address === address);
       const name = context.label(address) ?? (saved?.kind === "term" ? saved.name : null) ?? address;
-      const notice = exitNotice(name, exitCode);
+      const pageShell = exitsAsPageShell(context.shells, context.onDuty, address);
+      const notice = exitNotice(name, exitCode, pageShell);
       if (notice !== null) notify({ text: context.t(notice.msg, notice.params), ms: EXIT_NOTICE_MS });
     },
     [terminalsGone, refreshInstances, notify],
