@@ -119,7 +119,7 @@ fn call(argv: &[&str]) -> Vec<String> {
 fn header(address: &str, staff: Value, status: &str) -> Value {
     json!({ "address": address, "name": null, "alias": null, "agent": "claude", "status": status, "state": "live",
             "where": "crew-rs / Crew", "present": true, "staff": staff,
-            "doing": null, "reports_to": null, "liaisons": [] })
+            "doing": null, "reports_to": null, "liaisons": [], "work": null })
 }
 
 #[test]
@@ -130,8 +130,9 @@ fn live_foreground_commanders_head_their_own_groups() {
     let mut terminals = crew_ls()["terminals"].as_array().unwrap().clone();
     terminals.retain(|t| !matches!(t["address"].as_str(), Some("t30" | "t40" | "t60")));
     for t in &mut terminals {
-        // 显示名（§4.8）：假 hc 没有 `crew.alias`，所以是 `null`。
+        // 显示名（§4.8）：假 hc 没有 `crew.alias`，所以是 `null`；也没有状态记录，工作时长（§4.38）是 `null`。
         t["alias"] = json!(null);
+        t["work"] = json!(null);
         if t["name"].is_null() {
             t["staff"] = json!("commander");
         }
@@ -161,7 +162,8 @@ fn live_foreground_commanders_head_their_own_groups() {
                 // 网页 shell 里前台 `crew run` 时按员工显示（PLAN §4.8）。
                 { "parent": { "address": "t50", "name": "work", "alias": null, "agent": "claude",
                               "status": "working", "state": "live", "where": "crew-rs / Crew", "present": true,
-                              "staff": "commander", "doing": null, "reports_to": null, "liaisons": [] },
+                              "staff": "commander", "doing": null, "reports_to": null, "liaisons": [],
+                              "work": null },
                   "children": [{ "address": "t51", "children": [] }] },
             ],
             "shells": [],

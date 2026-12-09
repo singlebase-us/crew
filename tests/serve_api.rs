@@ -342,13 +342,13 @@ fn instances_tree_groups_by_parent() {
         api["tree"],
         serde_json::json!([
             {"parent": {"address": "t1", "name": "commander", "alias": null, "agent": "pi", "status": "working", "state": "live", "where": "crew-rs / 1", "present": true,
-                        "doing": null, "reports_to": null, "liaisons": []},
+                        "doing": null, "reports_to": null, "liaisons": [], "work": null},
              "children": [
                 {"address": "t10", "children": [{"address": "t11", "children": []}]},
                 {"address": "t12", "children": []}
              ]},
             {"parent": {"address": "t99", "name": null, "alias": null, "staff": null, "agent": null, "status": null, "state": null, "where": null, "present": false,
-                        "doing": null, "reports_to": null, "liaisons": []},
+                        "doing": null, "reports_to": null, "liaisons": [], "work": null},
              "children": [{"address": "t13", "children": []}]}
         ])
     );
@@ -516,12 +516,13 @@ fn instances_carry_doing_and_resolved_report_target() {
     );
 }
 
-/// crew 给每个实例对象补上的三项（PLAN §4.33）：`hc get` 拿不到标签时都是空的。
+/// crew 给每个实例对象补上的三项（PLAN §4.33）与工作时长（PLAN §4.38）：`hc get` 拿不到时都是空的。
 fn with_relations(terminal: &mut Value) {
     let map = terminal.as_object_mut().unwrap();
     map.insert("doing".to_owned(), Value::Null);
     map.insert("reports_to".to_owned(), Value::Null);
     map.insert("liaisons".to_owned(), serde_json::json!([]));
+    map.insert("work".to_owned(), Value::Null);
 }
 
 #[test]

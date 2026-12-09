@@ -49,6 +49,12 @@
 //!   通道上的 DATA 帧（网页输入）同样记一条 `input <payload 的十六进制>` 并回显；
 //!   输入正好是 `fake-hc:exit` 时什么都不记、立即退出，模拟 `hc connect` 意外死掉；
 //!   收到 CLOSE 帧记一条 `close` 后结束。
+//! - `events --json`（PLAN §4.38）：长连的流，serve 在后台起、什么时候起不确定，所以**不写**
+//!   `FAKE_HC_LOG`（否则断言完整调用序列的测试会随机多一条），也不受 `FAKE_HC_EXIT` 等影响；每次启动往
+//!   `FAKE_HC_EVENTS_LOG`（设了的话）追加一行：argv 以空格连接（`events --json`）。逐行输出 `FAKE_HC_EVENTS_FILE` 的内容（行
+//!   `{"sleep_ms":N}` 表示停 N 毫秒、不输出）；没设时只输出空快照 `{"channel":null,"seq":0,"terminals":[]}`。
+//!   输出完后：设了 `FAKE_HC_EVENTS_EXIT` 就退出（测重连），否则像真实 hc 一样每秒发一行 heartbeat，
+//!   写不进去（serve 已退出）就退出，不留孤儿进程。
 //! - 其他子命令输出 `{}`。
 
 use std::ffi::OsString;
@@ -60,6 +66,10 @@ fn main() {
     for arg in &args {
         record.extend_from_slice(&bytes(arg));
         record.push(0);
+    }
+
+    if args.first().is_some_and(|a| a == "events") {
+        events(&args);
     }
 
     // FAKE_HC_EXIT_ON 限定只让这个子命令失败（例如 `run`：`ls` 照常成功，`run` 失败）。
@@ -522,4 +532,48 @@ fn hang_until_eof(input: &mut impl Read) -> ! {
     let mut sink = Vec::new();
     let _ = input.read_to_end(&mut sink);
     std::process::exit(0);
+}
+
+/// `hc events` 的替身（见文件头）。
+fn events(args: &[OsString]) -> ! {
+    if let Some(path) = non_empty("FAKE_HC_EVENTS_LOG") {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("FAKE_HC_EVENTS_LOG 可写");
+        let argv: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        writeln!(file, "{}", argv.join(" ")).expect("写 FAKE_HC_EVENTS_LOG");
+    }
+    let mut out = std::io::stdout().lock();
+    let mut emit = |line: &str| {
+        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+            std::process::exit(0);
+        }
+    };
+    match non_empty("FAKE_HC_EVENTS_FILE") {
+        Some(path) => {
+            let script = std::fs::read_to_string(path).expect("读 FAKE_HC_EVENTS_FILE");
+            for line in script.lines().filter(|l| !l.trim().is_empty()) {
+                let pause = serde_json::from_str::<serde_json::Value>(line)
+                    .ok()
+                    .and_then(|v| v.get("sleep_ms").and_then(serde_json::Value::as_u64));
+                match pause {
+                    Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                    None => emit(line),
+                }
+            }
+        }
+        None => emit(r#"{"channel":null,"seq":0,"terminals":[]}"#),
+    }
+    if non_empty("FAKE_HC_EVENTS_EXIT").is_some() {
+        std::process::exit(0);
+    }
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        emit(r#"{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":0}}"#);
+    }
 }

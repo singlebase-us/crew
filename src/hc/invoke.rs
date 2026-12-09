@@ -548,3 +548,18 @@ pub(super) fn truncate(text: &str, max_chars: usize) -> String {
         prefix
     }
 }
+
+/// 起 `hc events --json`（工作时长的跟随线程，`work_events.rs`）：stdout 接管道逐行读，stderr 丢掉
+/// （断开与重连由跟随线程自己记一行）。起进程只放在这个文件（`arch_tests::only_allowlisted_files_spawn_processes`）。
+pub(super) fn spawn_events(
+    program: &Path,
+    envs: &[(&str, &OsStr)],
+) -> std::io::Result<std::process::Child> {
+    Command::new(program)
+        .args(["events", "--json"])
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+}
