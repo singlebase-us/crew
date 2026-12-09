@@ -18,6 +18,7 @@ mod launch;
 mod migrate;
 mod page;
 mod reveal;
+mod themedir;
 mod tray;
 mod wire;
 
@@ -69,12 +70,19 @@ const SERVE_EVENT: &str = "serve-event";
 /// §4.36.5, §4.36.6); no payload: the page asks `get_app_config`. The
 /// shell's own writes send nothing, the page has their view already.
 const APP_CONFIG_CHANGED: &str = "app-config-changed";
+/// Sent to the crew window when a scan of the `themes/` folder after the
+/// watch saw something there found it different (ADR 0009 §3.9); no
+/// payload: the page asks `get_themes`.
+const THEMES_CHANGED: &str = "themes-changed";
 
 struct Shell {
     /// `app.toml` (PLAN §4.36). Never held together with `inner` or `cache`
     /// (§4.36.4): a start remembers its location in `inner` first, lets go,
     /// then writes the file. Shared with the watch thread ([`appwatch`]).
     app_file: Arc<Mutex<AppFile>>,
+    /// The user's theme files ([`themedir`]); its locks are its own, never
+    /// held with the others. Shared with the themes watch thread.
+    themes: Arc<themedir::ThemeDir>,
     cache: Mutex<CacheFile>,
     inner: Mutex<Inner>,
     /// Held while a background thread opens, shows or closes a window, so a
@@ -712,6 +720,19 @@ fn get_app_config(shell: State<'_, Shell>) -> Result<appfile::View, Problem> {
         .lock()
         .map(|f| f.view())
         .map_err(|_| Problem::new("shell state is corrupted", REOPEN_HINT))
+}
+
+/// The theme files in the app's `themes/` folder, as text the shell has
+/// not looked into (ADR 0009 §3.9). Off the main thread: it reads up to
+/// 8 MiB and may wait 100 ms to read a locked file again.
+#[tauri::command]
+async fn get_themes(shell: State<'_, Shell>) -> Result<themedir::View, Problem> {
+    let themes = Arc::clone(&shell.themes);
+    tauri::async_runtime::spawn_blocking(move || themes.refresh())
+        .await
+        .map_err(|e| Problem::new(format!("cannot start the task: {e}"), REOPEN_HINT))?
+        .map(|r| r.view)
+        .map_err(|e| Problem::new(e, REOPEN_HINT))
 }
 
 /// The crew page changes keys of `app.toml` (never `[location]`); the reply
@@ -1734,6 +1755,52 @@ fn watch_app_file(app: &AppHandle) {
     }
 }
 
+/// Follows the `themes/` folder (ADR 0009 §3.9): after the watch saw
+/// something, the folder is scanned, and when that differs from the last
+/// scan the crew window is told.
+fn watch_themes(app: &AppHandle) {
+    let themes = Arc::clone(&app.state::<Shell>().themes);
+    let dir = themes.dir().to_path_buf();
+    let handle = app.clone();
+    let started = appwatch::spawn_themes(
+        dir.clone(),
+        move || match themes.refresh() {
+            Ok(r) if r.changed => {
+                if handle.get_webview_window(CREW).is_some()
+                    && let Err(e) = handle.emit_to(CREW, THEMES_CHANGED, ())
+                {
+                    eprintln!(
+                        "crew-desktop: cannot tell the page that theme files changed: {e}\nhint: the page shows the change after it reloads"
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!(
+                "crew-desktop: cannot scan {}: {e}\nhint: {REOPEN_HINT}",
+                dir.display()
+            ),
+        },
+        |warning| eprintln!("{warning}"),
+    );
+    if let Err(reason) = started {
+        eprintln!(
+            "{}",
+            appwatch::cannot_watch_themes(app.state::<Shell>().themes.dir(), &reason)
+        );
+    }
+}
+
+/// Makes the `themes/` folder so the user finds where to put theme files
+/// (ADR 0009 §3.8); the shell works without it.
+fn make_themes_dir(dir: &Path) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        eprintln!(
+            "crew-desktop: cannot create {}: {e}\nhint: create it by hand to add theme files; the built-in themes work without it",
+            dir.display()
+        );
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1776,18 +1843,22 @@ fn main() {
             list_fonts,
             page_ready,
             get_app_config,
-            set_app_config
+            set_app_config,
+            get_themes
         ])
         .manage(Reveals::default())
         .setup(|app| {
             let dir = dev::app_dir(app.path().app_config_dir()?);
             let (app_file, cache, config, error) = load_settings(&dir);
+            let themes_dir = dir.join(themedir::DIR_NAME);
+            make_themes_dir(&themes_dir);
             // The chooser window is not created from tauri.conf.json
             // (`create: false`): with a saved choice the crew window opens
             // straight away and shows its skeleton while serve starts.
             let saved = error.is_none().then(|| config.saved_start()).flatten();
             app.manage(Shell {
                 app_file: Arc::new(Mutex::new(app_file)),
+                themes: Arc::new(themedir::ThemeDir::new(themes_dir)),
                 cache: Mutex::new(cache),
                 inner: Mutex::new(Inner {
                     config,
@@ -1804,6 +1875,7 @@ fn main() {
                 has_tray: AtomicBool::new(false),
             });
             watch_app_file(app.handle());
+            watch_themes(app.handle());
             match setup_tray(app.handle()) {
                 Ok(()) => app.state::<Shell>().has_tray.store(true, Ordering::Relaxed),
                 // A missing tray (e.g. no StatusNotifier host) must not stop the window.
@@ -1946,6 +2018,9 @@ mod tests {
         let (app_file, cache, config, error) = super::load_settings(dir);
         super::Shell {
             app_file: std::sync::Arc::new(std::sync::Mutex::new(app_file)),
+            themes: std::sync::Arc::new(super::themedir::ThemeDir::new(
+                dir.join(super::themedir::DIR_NAME),
+            )),
             cache: std::sync::Mutex::new(cache),
             inner: std::sync::Mutex::new(super::Inner {
                 config,
@@ -2178,6 +2253,7 @@ mod tests {
                 "allow-get-app-config",
                 "allow-get-backend",
                 "allow-get-desktop",
+                "allow-get-themes",
                 "allow-list-fonts",
                 "allow-page-ready",
                 "allow-retry-start",

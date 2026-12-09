@@ -10,6 +10,11 @@
 //! its own writes, so those never echo back as a change. This knows nothing
 //! about TOML.
 //!
+//! The same watch, in its folder mode ([`spawn_themes`]), follows the
+//! `themes/` folder (ADR 0009 §3.9): every theme file in it, the folders
+//! of the files its symlinks point to, and the config folder above it, so
+//! the folder removed and made again is watched again.
+//!
 //! The debounce is written after `src/staff/watch.rs` (PLAN §4.35.4), and
 //! the mount table reading after `src/infra/watch.rs`; the shell does not
 //! depend on the main crate, so it cannot share that code.
@@ -22,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::appfile::{self, AppFile};
+use crate::themedir;
 
 /// How long the folder has to stay quiet after the last event that counts
 /// before the file is read (an estimate, same as PLAN §4.35.4: an editor's
@@ -36,7 +42,8 @@ pub const MAX_DELAY: Duration = Duration::from_secs(1);
 const BLIND_FILESYSTEMS: &[&str] = &["9p", "drvfs", "cifs", "smb3", "nfs", "nfs4"];
 
 /// What is watched: the names of the files whose events count (`app.toml`,
-/// and the file it links to) and their folders.
+/// and the file it links to) and their folders; in the folder mode, also
+/// every theme file name in the `themes/` folder.
 ///
 /// Files are matched by name, not by whole path: macOS's FSEvents reports
 /// canonical paths (notify 8.2.2 `src/fsevent.rs`), which differ from the
@@ -50,6 +57,39 @@ pub struct Targets {
     /// Every way an event may name a watched folder, with that folder:
     /// itself, and its canonical form when that differs.
     aliases: Vec<(PathBuf, PathBuf)>,
+    /// The folder mode's `themes/`: any theme file name in it counts.
+    pattern_dir: Option<PathBuf>,
+    /// Folders that may be missing without a warning: the folder mode
+    /// watches the config folder for them to come back.
+    quiet: Vec<PathBuf>,
+    /// Folders not checked for a blind file system: the `app.toml` watch
+    /// already warns about the config folder.
+    unchecked: Vec<PathBuf>,
+}
+
+/// What a watch follows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Watch {
+    /// `app.toml` (or wherever its symlink points).
+    File(PathBuf),
+    /// The `themes/` folder.
+    Themes(PathBuf),
+}
+
+impl Watch {
+    fn targets(&self) -> Targets {
+        match self {
+            Watch::File(path) => Targets::of(path),
+            Watch::Themes(dir) => Targets::of_themes(dir),
+        }
+    }
+
+    fn cannot_watch(&self, dir: &Path, reason: &str) -> String {
+        match self {
+            Watch::File(_) => cannot_watch(dir, reason),
+            Watch::Themes(_) => cannot_watch_themes(dir, reason),
+        }
+    }
 }
 
 impl Targets {
@@ -74,6 +114,52 @@ impl Targets {
                 names.push(name.to_os_string());
             }
         }
+        Targets::new(names, dirs)
+    }
+
+    /// The folder mode: the config folder above `themes` (for `themes`
+    /// itself being made again), `themes`, and for each theme file in it
+    /// that is a symlink, the file it points to and that file's folder
+    /// (review P2-5: dotfiles). Only the files a scan reads are looked at
+    /// ([`themedir::files`]).
+    pub fn of_themes(themes: &Path) -> Targets {
+        let mut names: Vec<OsString> = themes.file_name().map(OsString::from).into_iter().collect();
+        let parent: Vec<PathBuf> = themes.parent().map(Path::to_path_buf).into_iter().collect();
+        let mut dirs = parent.clone();
+        dirs.push(themes.to_path_buf());
+        for file in themedir::files(themes) {
+            let linked = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink());
+            let Some(real) = linked.then(|| appfile::real_target(&file).ok()).flatten() else {
+                continue;
+            };
+            // A dangling link's folder is watched when it exists, so the
+            // file appearing there is seen; a missing folder is not
+            // (nothing polls for it).
+            if let Some(dir) = real.parent().filter(|d| d.is_dir()) {
+                let same =
+                    |d: &PathBuf| d == dir || std::fs::canonicalize(d).is_ok_and(|c| c == dir);
+                if !dirs.iter().any(same) {
+                    dirs.push(dir.to_path_buf());
+                }
+            }
+            if let Some(name) = real.file_name()
+                && !names.iter().any(|n| n == name)
+            {
+                names.push(name.to_os_string());
+            }
+        }
+        let mut targets = Targets::new(names, dirs);
+        targets.pattern_dir = Some(themes.to_path_buf());
+        targets.quiet = parent
+            .iter()
+            .cloned()
+            .chain([themes.to_path_buf()])
+            .collect();
+        targets.unchecked = parent;
+        targets
+    }
+
+    fn new(names: Vec<OsString>, dirs: Vec<PathBuf>) -> Targets {
         let mut aliases = Vec::new();
         for dir in &dirs {
             aliases.push((dir.clone(), dir.clone()));
@@ -87,7 +173,21 @@ impl Targets {
             names,
             dirs,
             aliases,
+            pattern_dir: None,
+            quiet: Vec::new(),
+            unchecked: Vec::new(),
         }
+    }
+
+    /// Whether `p` names a theme file in the folder mode's `themes/`.
+    fn is_theme_file(&self, p: &Path) -> bool {
+        let Some(themes) = &self.pattern_dir else {
+            return false;
+        };
+        p.parent().and_then(|d| self.dir_of(d)) == Some(themes)
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(themedir::eligible_name)
     }
 
     /// The watched folder `p` names, in whichever form.
@@ -115,6 +215,7 @@ impl Targets {
                         p.file_name()
                             .is_some_and(|n| self.names.iter().any(|m| m == n))
                             || self.dir_of(p).is_some()
+                            || self.is_theme_file(p)
                     })
             }
         }
@@ -190,7 +291,7 @@ impl Round {
 /// The folders under watch, kept in step with [`Targets`] after every round.
 struct Watching<W: notify::Watcher> {
     watcher: W,
-    path: PathBuf,
+    watch: Watch,
     targets: Targets,
     watched: BTreeSet<PathBuf>,
     touched: BTreeSet<PathBuf>,
@@ -199,7 +300,7 @@ struct Watching<W: notify::Watcher> {
 impl<W: notify::Watcher> Watching<W> {
     /// Watches `dir` again from scratch; warns when it cannot, or when the
     /// file system it is on reports no events.
-    fn add(&mut self, dir: &Path, warn: &dyn Fn(&str)) -> Result<(), String> {
+    fn add(&mut self, dir: &Path, check_blind: bool, warn: &dyn Fn(&str)) -> Result<(), String> {
         let _ = self.watcher.unwatch(dir);
         self.watched.remove(dir);
         if !dir.is_dir() {
@@ -209,8 +310,8 @@ impl<W: notify::Watcher> Watching<W> {
             .watch(dir, notify::RecursiveMode::NonRecursive)
             .map_err(|e| e.to_string())?;
         self.watched.insert(dir.to_path_buf());
-        if let Some(reason) = blind(dir) {
-            warn(&cannot_watch(dir, &reason));
+        if let Some(reason) = check_blind.then(|| blind(dir)).flatten() {
+            warn(&self.watch.cannot_watch(dir, &reason));
         }
         Ok(())
     }
@@ -219,7 +320,7 @@ impl<W: notify::Watcher> Watching<W> {
     /// was removed and made again needs a new watch. A folder that is still
     /// gone gets one stderr line; nothing polls for it to come back.
     fn sync(&mut self, warn: &dyn Fn(&str)) {
-        let want = Targets::of(&self.path);
+        let want = self.watch.targets();
         for dir in self.watched.clone() {
             if !want.dirs.contains(&dir) {
                 let _ = self.watcher.unwatch(&dir);
@@ -228,9 +329,10 @@ impl<W: notify::Watcher> Watching<W> {
         }
         for dir in &want.dirs {
             if (!self.watched.contains(dir) || self.touched.contains(dir))
-                && let Err(reason) = self.add(dir, warn)
+                && let Err(reason) = self.add(dir, !want.unchecked.contains(dir), warn)
+                && !want.quiet.contains(dir)
             {
-                warn(&cannot_watch(dir, &reason));
+                warn(&self.watch.cannot_watch(dir, &reason));
             }
         }
         self.touched.clear();
@@ -256,9 +358,54 @@ pub fn spawn(
         .map_err(|_| "the shell state is corrupted")?
         .path()
         .to_path_buf();
-    let targets = Targets::of(&path);
+    let mut seen = 0;
+    start(
+        Watch::File(path),
+        "app-toml-watch",
+        move || {
+            let outside = file.lock().map(|mut f| {
+                f.refresh();
+                f.outside_changes()
+            });
+            if let Ok(outside) = outside
+                && outside != seen
+            {
+                seen = outside;
+                on_change();
+            }
+        },
+        warn,
+    )
+}
+
+/// Starts watching the `themes/` folder (ADR 0009 §3.9) on a thread of its
+/// own: after every quiet round, `on_round` runs (it scans the folder and
+/// decides whether anything changed; the watch knows nothing about theme
+/// files beyond their names). `themes` may be missing: the config folder
+/// above it is watched for it to come back. An `Err` is the reason the
+/// config folder cannot be watched; changes then show at the next start or
+/// the page's next `get_themes`.
+pub fn spawn_themes(
+    themes: PathBuf,
+    on_round: impl FnMut() + Send + 'static,
+    warn: impl Fn(&str) + Send + 'static,
+) -> Result<(), String> {
+    start(Watch::Themes(themes), "themes-watch", on_round, warn)
+}
+
+/// The watch thread both modes share: the first folder of the targets must
+/// be watchable, the others are warned about unless quiet.
+fn start(
+    watch: Watch,
+    name: &str,
+    mut on_round: impl FnMut() + Send + 'static,
+    warn: impl Fn(&str) + Send + 'static,
+) -> Result<(), String> {
+    let targets = watch.targets();
     let Some(dir) = targets.dirs.first().cloned() else {
-        return Err(format!("{} names no file in a folder", path.display()));
+        return Err(match &watch {
+            Watch::File(p) | Watch::Themes(p) => format!("{} has no parent folder", p.display()),
+        });
     };
     let (tx, rx) = mpsc::channel();
     // The callback runs on notify's own thread and only hands the event on.
@@ -268,22 +415,23 @@ pub fn spawn(
     .map_err(|e| e.to_string())?;
     let mut watching = Watching {
         watcher,
-        path,
+        watch,
         targets: targets.clone(),
         watched: BTreeSet::new(),
         touched: BTreeSet::new(),
     };
-    watching.add(&dir, &warn)?;
+    watching.add(&dir, !targets.unchecked.contains(&dir), &warn)?;
     for extra in &targets.dirs[1..] {
-        if let Err(reason) = watching.add(extra, &warn) {
-            warn(&cannot_watch(extra, &reason));
+        if let Err(reason) = watching.add(extra, !targets.unchecked.contains(extra), &warn)
+            && !targets.quiet.contains(extra)
+        {
+            warn(&watching.watch.cannot_watch(extra, &reason));
         }
     }
     std::thread::Builder::new()
-        .name("app-toml-watch".to_owned())
+        .name(name.to_owned())
         .spawn(move || {
             let mut round = Round::started(Instant::now());
-            let mut seen = 0;
             loop {
                 let next = match round.wait(Instant::now()) {
                     Wait::Idle => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -306,16 +454,7 @@ pub fn spawn(
                         // Watch again first: a write after this read then
                         // has its event.
                         watching.sync(&warn);
-                        let outside = file.lock().map(|mut f| {
-                            f.refresh();
-                            f.outside_changes()
-                        });
-                        if let Ok(outside) = outside
-                            && outside != seen
-                        {
-                            seen = outside;
-                            on_change();
-                        }
+                        on_round();
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
@@ -330,6 +469,14 @@ pub fn spawn(
 pub fn cannot_watch(dir: &Path, reason: &str) -> String {
     format!(
         "crew-desktop: cannot watch {} for changes to app.toml: {reason}\nhint: edits made outside the app apply at the next start",
+        dir.display()
+    )
+}
+
+/// The same for the `themes/` folder or a folder its symlinks point into.
+pub fn cannot_watch_themes(dir: &Path, reason: &str) -> String {
+    format!(
+        "crew-desktop: cannot watch {} for changes to theme files: {reason}\nhint: theme files changed outside the app apply when the page is reloaded or the app restarts",
         dir.display()
     )
 }
