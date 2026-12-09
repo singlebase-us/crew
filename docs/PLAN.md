@@ -41,7 +41,7 @@ src/
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
   report.rs          L1  成员报告首部（结论、未验证项）的解析与验收门禁规则（§4.18）
   agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、会话定位
-  hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）
+  hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）、install.rs（找 hc、版本、安装脚本，§4.37）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图（§4.16）
   picker/            L3  光敲 `crew` 的员工选择器（§4.34）：列表、过滤、按键状态、画面的纯函数（mod.rs），最近启动记录 recent.json（recent.rs）
@@ -1712,7 +1712,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 | `0x23 TERM_CREDIT` | 外壳 → serve | 流号 | `u32 LE` 字节数（页面的 `term_ack`） |
 | `0x24 TERM_CLOSE` | 双向 | 流号 | 外壳 → serve：空，关闭；serve → 外壳：`{"code","reason"}` |
 | `0x25 TERM_ERROR` | serve → 外壳 | 流号 | `{"status","error","hint"}`：打开失败，流随之结束 |
-| `0x30 EVENT` | serve → 外壳 | 0 | `{"topic":"staff"}`：服务器主动推送，数据变了、该重取了（§4.35，EV2 起）；`topic` 只加不改，外壳原样转成窗口事件 `serve-event` |
+| `0x30 EVENT` | serve → 外壳 | 0 | `{"topic":"staff"}`（§4.37 起另有 `{"topic":"hc"}`）：服务器主动推送，数据变了、该重取了（§4.35，EV2 起）；`topic` 只加不改，外壳原样转成窗口事件 `serve-event` |
 
 - 请求在 serve 里照 §4.27 分发：读请求进读池、写请求进唯一的写线程、队列满回 503；路由、`If-Match`、`{error,hint}` 与 HTTP 完全相同（同一个 `Server::dispatch`）。stdio 不过 guard（管道只有父进程持有，等同鉴权）；HTTP 模式照旧过 guard。
 - 终端流：每条一个线程，与 WS 相同地 attach（失败回 `TERM_ERROR`；终端已结束则直接 `TERM_CLOSE` 4000）；输出写成 `TERM_DATA`，**不在 serve 里给 hc 记 CREDIT**，只转发外壳的 `TERM_CREDIT`，背压从页面一路传到 hc。没有 ping / 看门狗：外壳死了 stdin 就 EOF，serve 退出时 drop 全部写端。
@@ -1723,6 +1723,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 - `crew::serve::API_LEVEL`（2 起是 stdio，3 起招聘带 `template` / `ui_lang`；回复里只加字段不升，**请求里新增字段要升**（请求体拒收未知字段，新页面打旧 serve 会 400），删改字段、改语义、改协议也升）出现在 hello 和 `GET /api/meta` 的 `api`；`API_LEVEL` 现为 6（4 是主干已有的版本，5 是显示名路由进来时升的，6 是 §4.35 的 `EVENT` 帧与 `/api/events/ws`）：新增路由也升号（2026-12-03 Commander 决定）——老页面不调 `POST /api/terminals/<address>/alias`（第 17 项），但新页面打旧 serve 会拿到 404 才发现版本不匹配；升号让外壳在 hello 就拒绝启动并给出升级命令，比页面上少一个功能清楚。`build.commit` 由 build.rs 取 `git rev-parse --short HEAD`，取不到写 `unknown`，只用于提示。
 - 外壳编进 `EXPECTED_API`，hello 的 `api` 必须严格相等，否则结束 serve，`crew` 窗口的失败屏报错：两边的 `api` 与 commit、可以照做的升级命令（WSL：在发行版里重新安装 crew，例如 `make install-linux`；本机：重新运行安装包），用户点「重试」即重新探测。
 - EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升到 6，`EXPECTED_API` 同一提交改。
+- HI（§4.37.3）新增 `GET /api/hc`、`GET /api/hc/latest`、`POST /api/hc/install`，按本条升一号（合并时主干的号加一，现在是 6 → 7），`EXPECTED_API` 同一提交改。
 - 检查：`arch_tests::desktop_expects_the_served_api_level`（读 `desktop/src/backend.rs` 断言两数相等）。改接口时是否升号靠评审：路由表改动必须同时说明「只加字段」还是升号。
 
 #### 4.31.4 验收
@@ -2309,6 +2310,117 @@ Rust 单测（`desktop/` 的检查命令；AT1、AT2 的已写成完整名字，
 
 依赖：`toml_edit` 0.25、`notify` 8.2 批准，只用于 `desktop/`（§2）。DESIGN 第 35 条与第 12、15 条的改写由 Commander 照 ADR 0006 末节写入。
 
+### 4.37 HI：crew app 里安装 / 手动更新 herdr-core（hc）
+
+依据：DESIGN 第 36 条、ADR 0007（crew-rs#400）。用户 2026-12-09 提出需求，同日决定「不自动更新、不自动检查」，又按架构师报告 `~/.crew/reports/hc-install-design.md` 的建议拍板五项、确认五个界面默认（经 Commander 转达）。同日 senior-be 设计评审（`~/.crew/reports/hc-install-design-review.md`，1 P0 / 4 P1 / 8 P2）后 Commander 决定全收：P0-1 脚本输出改写临时文件、unix 用 `setsid`；P1-4 取 `installable = via != env && state != other`。界面 demo 在 `feat/hc-install-demo`，界面只认 `web/src/shell/hcInstall.ts` 的 `HcInstaller`。本节写的验收测试名都是**尚未实现**的短名（不带 `模块::tests::` 或 `文件::` 前缀，`arch_tests::plan_test_names_exist_in_code` 不查）；实现时改成完整写法，让检查生效（同 §4.35）。
+
+#### 4.37.1 已定（2026-12-09）
+
+| # | 决定 | 谁定 |
+|---|---|---|
+| D1 | 由 `crew serve` 执行（库 `src/hc/install.rs` + 三条路由 + `EVENT` topic `hc`），外壳只升 `EXPECTED_API`；不做 CLI 子命令 | 用户 |
+| D2 | 找 hc 加兜底：`CREW_HC` → PATH → 安装脚本的默认目录；走兜底时 hc 子进程的 PATH 前面加上该目录。CLI 行为随之变化（见 4.37.2） | 用户 |
+| D3 | Windows 执行时用 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` 的绝对路径，加 `-NoProfile -NonInteractive`；对话框显示、复制的仍是原文 | 用户 |
+| D4 | 安装最多 10 分钟，到期结束整个进程组、进失败页；serve 退出（关 app、W5 重启）不结束脚本；没有「取消」 | 用户 |
+| D5 | 跨 protocol generation 不加 `--force`：脚本拒绝就显示失败页 | 用户 |
+| U1–U5 | 界面：安装中不能关（无按钮、Esc 无效）；打开时焦点在「稍后」；点「稍后」后本次运行不再问、下次启动再问（不写 `app.toml`）；「已是最新」在设置页那一节就地显示一行；失败页保留命令显示 | 用户确认 Commander 的默认 |
+
+#### 4.37.2 库：`src/hc/install.rs`（L2，只依赖 L0）
+
+- **找 hc**：`locate(crew_hc, path, home, local_app_data, hc_install_dir, os, is_file) -> Located { program, via: Env | Path | InstallDir | None, install_dir }`。
+  - 平台和「文件在不在」作参数；PATH 按 `os` 用 `;` / `:` 自己切，路径按 `os` 拼（不用宿主的 `split_paths`）。现有的 `find_program` 合进来，`program()`、`program_path()` 都改走它。
+  - 顺序：`CREW_HC` 有值就原样用，不走兜底；否则 PATH 上的 `hc`；再否则安装目录（`$HC_INSTALL_DIR`，缺省 unix `~/.local/bin`、Windows `%LOCALAPPDATA%\Programs\herdr-core`）里的 `hc`，再 `herdr-core`（Windows 带 `.exe`）；都没有时仍是 `hc`、`via = None`，报错文案不变。
+  - **PATH 前置走现有的 `envs` 参数**：`src/hc/mod.rs` 里约 20 个 `xxx_with(&program(), …, &[])` 改成从私有的 `located_env()` 取 program 和 envs，`via == InstallDir` 时 envs 带 `PATH=<安装目录><分隔符><原 PATH>`（只改那条子进程，不改 serve 自己的环境）；`invoke` / `connect` / `stream` 的三处 `Command::new` 不改，`envs` 的元素类型放宽到能带 `OsString`。
+  - 前置只在 core 由 crew 这次调用拉起时传给员工终端（hc 终端的环境来自 core，core 继承第一个拉起它的客户端；hc 0.1.21 实测）。更新时 core 由脚本里的 `update --from` 重启，所以安装任务的环境也加同一份前置。
+  - CLI 的变化：以前 PATH 上找不到 hc 报 `cannot run hc`，现在安装目录里有就能跑。`--dry-run` 在 Linux 上的输出形状不变（仍打印 `CREW_HC` 的值或 `hc`，`src/cli/dispatch.rs`），只有 `via == InstallDir` 时打印兜底找到的绝对路径；dry-run 的 argv 不带 PATH 前置。设了 `CREW_HC` 的环境（含全部测试）不变。
+- **状态** `status()`：`<program> --version`，期限 `HC_CALL_DEADLINE`（5 秒）。第一行匹配 `^hc (\d+)\.(\d+)\.(\d+)\S*$` → `ok`；全部候选 `NotFound` 或 `CREW_HC` 指向的文件不存在 → `missing`；能跑但输出不是 herdr-core → `other`；非零退出、超时、无权限 → `broken`。`installable = via != Env && state != other`。`other` 的 hint：`another program named hc comes first on PATH (<路径>); install herdr-core in a terminal with <命令>, then set CREW_HC to <安装目录>/herdr-core`。
+- **最新版本** `latest()`：unix 执行 PATH 上的 `curl`，Windows 执行 `%SystemRoot%\System32\curl.exe`，argv 固定 `-fsSL --max-time 10 https://releases.herdr.dev/core/latest.json`；外层期限 15 秒，stdout 最多 64 KiB，serde_json 只取 `version`、`generation`。不带查询参数、cookie 或自定义 User-Agent。
+- **比较** `newer(current, latest)`：只按数字比 major.minor.patch，忽略 `-` 后缀（与 `install.sh` 的 awk 相同）；解析不了就报错。
+- **安装** `Job`：同一时间一个（`Mutex`）。
+  - **命令只有一份字面量**：两段原文用 `macro_rules!` 定义，显示用的常量和执行用的文本都由 `concat!` 拼出（`concat!` 只收字面量）。`INSTALL_SH` = `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`；`INSTALL_PS1_SCRIPT` = `irm https://releases.herdr.dev/core/install.ps1 | iex`；`INSTALL_PS1` = `powershell -c "<INSTALL_PS1_SCRIPT>"`。界面显示、复制的是 `INSTALL_SH` / `INSTALL_PS1`。
+  - 执行 argv：unix `[<setsid>, "/bin/sh", "-c", "exec >\"$1\" 2>&1 </dev/null; <INSTALL_SH>", "sh", <日志文件路径>]`（日志路径作 `$1` 传，不拼进文本；`<setsid>` 依次找 `/usr/bin/setsid`、`/bin/setsid`，找不到就去掉这一项、改用 `process_group(0)`；用 setsid 时不能再设 `process_group(0)`，否则 setsid 会 fork、`wait` 提前返回）；Windows `["<SystemRoot>\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-NonInteractive", "-Command", <INSTALL_PS1_SCRIPT>]`，stdout、stderr 经 `Stdio::from(File)` 接日志文件。
+  - 页面常量的检查 `page_shows_the_commands_serve_runs`（arch_tests）只认 `web/src/shell/hcInstall.ts` 里 `export const INSTALL_(SH|PS1) = <单行字符串字面量>;` 这种写法，单双引号都行，字面量里有反斜杠算失败；认出的值必须和 Rust 的 `INSTALL_SH` / `INSTALL_PS1` 逐字相同。
+  - 环境：继承 serve 的，去掉 `HERDR_RELEASES_URL`、`HC_VERSION`、`HC_BUNDLE_ONLY`；保留 `HC_INSTALL_DIR`、`HC_SESSION`；加上 `located_env()` 的 PATH 前置。stdin 接 null。
+  - **输出写临时文件，不接管道**（Commander 2026-12-09 批准，取代「日志只在内存里、不落盘」）：接管道时 serve 一退出，脚本下一次写输出就被 SIGPIPE 杀掉，正好死在建 `hc` 链接之前。`infra::fsutil` 新增 `create_private_temp(prefix)`：在 `std::env::temp_dir()` 下 `create_new` 建 `crew-hc-install-<serve pid>-<随机>.log`，unix 权限 0600，返回路径与句柄；删除也经 fsutil。读线程每 100 ms 读新增的字节，按行切、扫描后放进内存日志；进程结束后读完剩余、删掉文件。对外（`HcView`、serve 的 stderr）只给扫描过的行，stderr 只记开始、退出码、耗时。serve 中途退出时文件留下；下一次任务开始时删同前缀、修改时间超过 1 小时的残留（删不掉就跳过）。
+  - 期限 `INSTALL_DEADLINE` = 10 分钟，到期结束整个进程组：unix `/bin/sh -c 'kill -TERM -- -"$1"' sh <pgid>`，2 秒后 `-KILL`；Windows `%SystemRoot%\System32\taskkill.exe /T /F /PID <pid>`。原因 `the install script did not finish within 10 minutes`。
+  - 日志：按 `\n`、`\r` 切行，去掉 ANSI 转义，每行最多 4 KiB，整份最多 200 行、64 KiB（超出丢最早的，开头记 `… N lines dropped`）；每行先过 `infra::secrets::scan`，命中整行换成 `[line hidden: looks like <模式名>]`。
+  - **判定**是纯函数 `verdict(purpose, exit, before, after) -> Result<Option<Problem>, Problem>`，以重新查到的状态为准（`curl … | sh` 在 curl 失败时 sh 仍以 0 退出）：安装 = 退出码 0 且 `status()` 为 `ok`；更新 = 退出码 0 且版本号变了。Windows 硬链接分支：更新后版本没变时再看安装目录里的 `herdr-core.exe --version`，它是新版本就算成功并带警告 `hc.exe in <目录> still runs the old build (it is a hard link to the replaced file)`，hint `delete <目录>\hc.exe and run the install again; the script recreates the link`。退出码 0 却没找到 hc：`the install script finished but hc was not found`，hint 给出安装目录和 `CREW_HC` 的做法。
+  - 进度经构造时传入的 `on_change: Box<dyn Fn() + Send>` 通知调用方；库不认识 `serve`。`Job` 有一个可传 argv 与期限的内部构造函数，给单测用（同 §4.27）。测试放外置的 `src/hc/install/tests.rs`。
+- `arch_tests::SPAWN_ALLOWED` 加 `"hc/install.rs"`。不加依赖（§2 不变；`setsid` 是 util-linux 的程序，不是 crate）。
+
+#### 4.37.3 serve：路由与事件
+
+| 路由 | 线程 | 回复 |
+|---|---|---|
+| `GET /api/hc` | 读池 | 200 `HcView` |
+| `GET /api/hc/latest` | 读池（最长约 15 秒） | 200 `{"current": "0.1.21" \| null, "latest": "0.1.23", "newer": true}`；网络失败或清单坏了 502 `{error, hint}`（hint：`check the network or proxy, then try again`） |
+| `POST /api/hc/install` | 写线程只启动 `Job`、立即返回 | 202 `HcView`（`job.phase = "running"`）；body 必须是 `{}`，带字段 400；已有任务在跑 409（hint：`an install is already running; wait for it to finish`）；`installable = false` 时 409，hint 按原因：`CREW_HC` 时 `unset CREW_HC, or point it at the hc you want crew to use`，`other` 时同 4.37.2 |
+
+`HcView`：`{"state": "ok|missing|other|broken", "version", "path", "via": "env|path|install_dir", "installable", "problem": null|{error,hint}, "job": null|{"purpose": "install|update", "phase": "running|done|failed", "log": [...], "exit_code", "version", "problem"}}`。没找到 hc 时 `version`、`path`、`via` 为 `null`；`installable` 见 4.37.2；`problem` 在 `other`、`broken`、以及 `missing` 且 `via == env` 时有值；`job.problem` 失败时是原因，成功时可以是警告（硬链接分支）；`job` 是这个 serve 进程启动以来最近一次任务；`purpose` 由 serve 定（`state == ok` 是 `update`，否则 `install`）。
+
+事件：`events::HC_EVENT = {"topic":"hc"}`，任务开始、有新日志行、结束时发；两条之间至少隔 200 ms，节流窗口结束时还有没发出的变化就补发一条（下载阶段没有输出，不补就要等到结束）。§4.35.6「topic 只加不改」，帧表与外壳不改。`API_LEVEL` 按 §4.31.3「新增路由也升」升一号（以合并时主干的号为准，现在是 6 → 7），外壳 `EXPECTED_API` 同一个提交改。
+
+#### 4.37.4 页面
+
+- `web/src/api/hc.ts`：`getHc()`、`getHcLatest()`、`installHc()`，只经 `api` IPC；`api/desktop.ts` 的 `parseServeEvent` 认 `topic: "hc"`。
+- `web/src/shell/hcInstaller.ts`：正式构建返回真实现；开发构建里有 `__CREW_MOCK_HC__` 时仍用 mock。
+  - `get_backend` 变成 `ready`（及之后每次 `backend-restarted`）时 `GET /api/hc`；`missing`、`installable` 为真且本次运行没点过「稍后」才打开 `missing` 对话框。
+  - **「安装 / 更新」按钮只在 `installable` 为真时出现**（对话框与设置页都是）；为假时设置页就地显示 `problem` 的 hint。
+  - `start()` → `POST /api/hc/install`；之后每收到 `topic: "hc"` 就 `GET /api/hc`，`job` 映射成 `installing` / `done` / `failed`。
+  - `check()`：`installable` 为假不开对话框；没装开 `missing`；装了 `GET /api/hc/latest`，`newer` 开 `update`，否则就地显示「已是最新」，失败就地显示错误。
+  - 安装中 serve 重启（`backend-restarted` 后 `job` 为 `null`）→ `failed`，`exitCode: null`，原因 `crew serve restarted during the install; check the version below and retry if needed`。
+  - 更新成功后走 `TermSessions.backendRestarted()` 的同一入口立即重连终端，并重取 `instances` 和协作图。
+- 接口补字段（`hcDialogView` 与对话框结构不变）：`HcSnapshot.check`（`null | checking | latest {version} | error {error, hint}`）；`HcInstalled.problem`、`via`、`installable`（`via == install_dir` 时设置页多一行：hc 装在 `<目录>`、不在你的 PATH 上，crew 能找到，自己的终端要先加进 PATH）；`failed.problem`（退出码 0 却没找到 hc、超时、serve 重启）；`done.problem`（硬链接警告）。
+- 界面按 4.37.1 的 U1–U5；demo 的初始焦点要从复制按钮改到「稍后」。
+- 文档（放进 H4 的提交）：`docs/faq.md` 第 55 行附近、`README.zh-CN.md` / `README.md` 第 30 行附近各加一句「crew app 找不到 hc 时会提示安装」；改 `README.zh-CN.md` 要同步英文译本并更新首行哈希（`make i18n-release-check`）。
+
+#### 4.37.5 失败模式
+
+完整表见 ADR 0007 第 5 节。要点：没网 / 代理拦截 → 失败页（日志末尾、重试、复制命令）；下载卡住 → 10 分钟结束进程组；重复点击 → 409；安装中 serve 退出 → 脚本输出在临时文件里、另起会话，照样跑完，页面转失败；更新时员工终端开着 → 由 `hc update --from` 重启 core、终端照常，页面立即重连；Windows 上 `hc.exe` 硬链接没跟着更新 → 成功并带警告；PATH 上的 `hc` 是别的程序 → `other`、不给安装按钮、hint 让用户自己装再设 `CREW_HC`；包管理器装的 hc → 装完版本没变，算失败并给 hint；`CREW_HC` 有值 → 不弹窗、没有按钮、安装 409；`hc --version` 卡住 → `broken`、不弹窗。
+
+#### 4.37.6 验收
+
+- 单测（`src/hc/install/tests.rs`）：`locate_prefers_crew_hc_then_path_then_install_dir`、`locate_uses_localappdata_on_windows`、`fallback_dir_goes_first_on_the_child_path`、`install_job_env_carries_the_fallback_dir`、`dry_run_prints_the_fallback_path_only_for_install_dir`、`version_line_parses_only_herdr_core`、`newer_compares_major_minor_patch`、`installable_is_false_for_env_and_other`、`install_argv_is_exact`（unix 带 / 不带 setsid、windows 三份完整 argv）、`job_survives_the_reader_going_away`、`job_times_out_and_kills_the_group`、`log_file_is_removed_after_the_job`、`log_lines_with_credentials_are_hidden`、`throttle_sends_a_trailing_event`、`update_without_a_version_change_is_a_failure`、`stale_hc_exe_link_is_success_with_a_warning`。
+- 单测（`infra::fsutil`）：`private_temp_file_is_owner_only_and_unique`。
+- 集成测试 `tests/serve_hc.rs`（unix；测试写一个假 `curl` 放进受控 PATH，记下自己的 argv：参数是 `install.sh` 时输出一段把 `fake-hc` 复制到 `$HOME/.local/bin/hc` 的脚本，是 `latest.json` 时输出清单；不联网）：`status_reports_missing_when_hc_is_nowhere`、`install_runs_the_fixed_command_and_finds_hc_afterwards`、`install_that_exits_0_without_hc_is_a_failure`、`second_install_while_running_is_409_with_hint`、`install_refuses_when_crew_hc_is_set`、`install_refuses_when_another_hc_comes_first`、`install_body_with_fields_is_400`、`latest_compares_with_the_installed_version`、`latest_network_failure_is_502_with_hint`。
+- `tests/serve_stdio.rs`：`serve_starts_without_hc`、`install_progress_arrives_as_hc_events`。
+- arch_tests：新增 `page_shows_the_commands_serve_runs`；已有的 `arch_tests::desktop_expects_the_served_api_level`。
+- 前端 `web/src/shell/hcInstall.test.ts` 新增纯函数测试：`HcView` 映射成对话框状态、启动时何时弹窗、`installable` 为假时没有按钮、「稍后」本次运行内有效、serve 重启后转失败。
+- **测试名改成完整写法**：上面都是短名，检查不到它们。H2、H3、H4 各自在提交里把本节对应的名字改成完整写法（`hc::install::tests::…`、`infra::fsutil::tests::…`、`tests/serve_hc.rs::…`、`tests/serve_stdio.rs::…`、`arch_tests::…`；前端写成「`hcInstall.test.ts`、两个冒号、`test("…")` 里的原句」，与 §4.26 等处的前端测试名同一写法），让 `arch_tests::plan_test_names_exist_in_code` 在合并前真正核对。
+- 假 hc 与 Sandbox 的补充见 §5.2、§5.3。
+
+#### 4.37.7 真机实测清单（H5）
+
+WSL：
+- ① 新发行版、没有 `~/.local/bin`、没有 hc：启动弹窗 → 装好 → 不重启 app 就能派活，员工终端里 `command -v hc` 有结果。
+- ② 点「稍后」后本次不再弹、重启再弹。
+- ③ 0.1.21 → 新版，员工终端开着：`hc ls` 地址不变、终端还活着，页面终端自动重连；更新后**新开**的员工终端里 `command -v hc` 有结果。
+- ④ 断网：安装失败页；检查更新时就地显示错误。
+- ⑤a 安装中关 app：脚本跑完，`~/.local/bin/herdr-core` 和 `hc` 链接都在；重开后状态正确。
+
+原生 Windows：
+- ⑤b 安装中关 app：脚本跑完，`herdr-core.exe`、`hc.exe`、注册表里的用户 PATH 都在；重开后状态正确。
+- ⑥ 没有 hc：装好 → 不重启 app 就能开 shell、派活，新开 PowerShell 终端里 `Get-Command hc` 有结果。
+- ⑦ 不闪控制台窗口。
+- ⑧ 用户名含中文时的日志显示。
+- ⑨ core 在跑时更新成功、终端照常；`hc.exe --version` 与 `herdr-core.exe --version` 一致（不一致就走硬链接分支，并给 herdr-core 提 issue）；更新后新开的员工终端里 `Get-Command hc` 有结果。
+- ⑩ 设了 `HTTPS_PROXY` 能装。
+
+macOS 没有机器，不在清单内。
+
+#### 4.37.8 实施拆分
+
+| 步 | 内容 | 谁 | 依赖 | 验收 | 估算 |
+|---|---|---|---|---|---|
+| H0 | 提交并合并 demo（`feat/hc-install-demo`） | Commander | — | `make check-web` | — |
+| H1 | 本节、DESIGN 第 36 条、ADR 0007 合入 | Commander | — | `make check` | — |
+| H2 | 4.37.2：H2a `locate` + `located_env()`（`program_path` 合并进来）→ H2b `status` / `latest` / `newer` / `verdict` → H2c fsutil 临时文件、`Job`（setsid、写文件、tail、扫描、节流、期限） | senior-be | H1 | `make test-lib M=hc`、`make test-lib M=infra::fsutil`、`make check`；4.37.6 里库那部分的测试名改成完整写法、`plan_test_names_exist_in_code` 通过 | 1.75 人日 |
+| H3 | 4.37.3 的路由、`installable`、事件、`API_LEVEL` / `EXPECTED_API`；假 hc `--version`；Sandbox 两个方法；`tests/serve_hc.rs`、`serve_stdio` 两条 | senior-be | H2 | `make test-file T=serve_hc`、`make test-file T=serve_stdio`、`make check`；对应测试名改成完整写法 | 1 人日 |
+| H4 | 4.37.4 的页面、i18n 词条、`page_shows_the_commands_serve_runs`、faq / README 一句 | senior-fe | H0、H3 | `make check-web`、`make check`、`make i18n-release-check`；对应测试名改成完整写法 | 1 人日 |
+| H5 | 4.37.7 真机实测 | verifier | H4 | 截图、日志，逐条通过 / 不通过 | 1 人日 |
+
+估算（不是实测）合计约 4.75 人日（评审后 H2 多 0.25：临时文件与 setsid；H5 多 0.25：⑤ 拆成两条、⑨ 多两项）；H4 的纯前端部分可按 4.37.3 的形状与 H2 并行。**回滚**：revert 各提交，`API_LEVEL` 退回原号、外壳同步；没有数据格式变化，已装上的 hc 不用管；只回滚查找兜底时，退回「PATH 上找不到就报错」。
+
 ## 5. 测试策略
 
 ### 5.1 组织
@@ -2329,7 +2441,7 @@ Rust 单测（`desktop/` 的检查命令；AT1、AT2 的已写成完整名字，
 
 `Sandbox::new()` 创建一个 TempDir，在里面建 `home/`、`crew/`、`repo/`（`git init`）。之后启动的所有 `crew` 子进程都：
 
-- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<target>/debug/examples/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；
+- `env_clear()` 后只放回 `PATH`，并设置 `HOME=<tmp>/home`、`CREW_HOME=<tmp>/crew`、`CREW_HC=<target>/debug/examples/fake-hc`、`FAKE_HC_LOG=<tmp>/hc.log`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`；测 hc 查找与安装（§4.37）的用例用 `without_hc()` 去掉 `CREW_HC`、用 `path(…)` 覆盖 PATH（宿主 PATH 上可能有开发者自己的 hc）；
 - `current_dir` 指向 `<tmp>/repo`；
 - unix 上再设 `TMPDIR=<tmp>/tmp`（用来检查 Linux 不写提示文件）；Windows 上（W0 的实测事实）设 `TEMP`、`TMP`（提示文件落在沙箱里，§3.6），另加 `SystemRoot`、`USERPROFILE`、`PATHEXT`，`GIT_CONFIG_GLOBAL=NUL`；
 - `crew` 和假 hc / 假 agent 的位置按 `current_exe()` 定位（§4.11）。
@@ -2344,6 +2456,7 @@ Rust 单测（`desktop/` 的检查命令；AT1、AT2 的已写成完整名字，
   - `get <addr>`：输出 `$FAKE_HC_GET_DIR/<addr>.json`，没有这个文件就 exit 1。
   - `connect`：逐行读 stdin 上的 JSON-RPC 请求，每行原样作为一个记录追加在 argv 之后（读到 EOF 才写 `__CALL__`）；`hello` 回 `{}`，`terminal.run` 先发一条没有 id 的通知，再回 `$FAKE_HC_RUN_REPLY`，设了 `$FAKE_HC_RUN_ERROR` 时回 `{"error": <它的值>}`。
   - 设了 `FAKE_HC_EXIT` 就按它的值退出；同时设了 `FAKE_HC_EXIT_ON=<子命令>` 时只在该子命令上退出。
+  - `--version` / `-V`：输出 `hc ${FAKE_HC_VERSION:-0.1.21}`（§4.37）。
 - 测试读 `hc.log`，按 NUL 切开，**断言完整 argv**，包括系统提示原文。不用「包含某子串」这类弱断言。
 - `tests/fixtures/fake_agent.rs`（构建为 `target/debug/examples/fake-agent`）：把 argv 用 NUL 分隔写到 `$FAKE_AGENT_LOG`，环境写到 `$FAKE_AGENT_LOG.env`，工作目录写到 `$FAKE_AGENT_LOG.cwd`，然后挂起 600 秒；`FAKE_AGENT_NO_WAIT` 非空时记录完就退出，退出码取 `FAKE_AGENT_EXIT`。提示文件参数后面是已存在的文件时（原生 Windows，§3.6），把内容复制到 `$FAKE_AGENT_LOG.prompt`，并在 stderr 打 `fake-agent: prompt <字节数> bytes fnv1a64=<十六进制>`。通过 `CREW_PI` 等变量注入。
 - 单跑一个集成测试前要先 `cargo build --examples`。
