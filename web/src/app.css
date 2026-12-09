@@ -233,14 +233,22 @@ aside[hidden] { display: none; }
    视口底边，细条从它往上挂视口那么高（`--ovsb-h`）。盖在行的最右 10px 上（行的 16px 右内边距让状态列
    落在细条左边，不被遮）；指针停在细条上时下面那一行不显示悬停底色，与原生滚动条相同。滑块 6px 宽、
    两侧各留 2px，与全局细滚动条（下面「自定义滚动条」）同形同色。z-index 高过拖放落点线（`.grp-wrap::after`
-   是 2）。拖行排序期间（`data-dnd`）不接指针，落点照常算在行上。 */
+   是 2）。拖行排序期间（`data-dnd`）不接指针，落点照常算在行上。
+   自动隐藏（用户 2026-12-09：「左侧栏的 scroll bar，要求要自动隐藏」）：照 macOS / VS Code 的覆盖式
+   滚动条，平时藏着（opacity 0）；滚动、指针在左栏里（`data-shown` 由 `OverlayScrollbar.tsx` 按
+   `overlayScroll.ts` 的 `reveal*` 写）、拖滑块时露出；滚动停下后保持约 1 s（`REVEAL_HOLD_MS`），
+   再用 200 ms 淡出（下面 `transition` 的时长）。藏起来时
+   `pointer-events: none`：不挡行，点不到。opacity 不用 `visibility`：过渡期间还能被同一条规则接管。 */
 .ovsb-anchor { position: sticky; bottom: 0; height: 0; z-index: 3; }
-.ovsb { position: absolute; right: 0; bottom: 0; height: var(--ovsb-h, 0px); width: 10px; touch-action: none; }
+.ovsb { position: absolute; right: 0; bottom: 0; height: var(--ovsb-h, 0px); width: 10px; touch-action: none; opacity: 0; pointer-events: none; transition: opacity 200ms ease; }
+.ovsb[data-shown] { opacity: 1; pointer-events: auto; }
 .ovsb[data-state="hidden"] { display: none; }
 .ovsb[data-dnd] { pointer-events: none; }
 .ovsb-thumb { position: absolute; left: 2px; right: 2px; top: 0; height: var(--ovsb-size, 0px); transform: translateY(var(--ovsb-offset, 0px)); border-radius: 999px; background: var(--scroll-thumb); }
 .ovsb-thumb:hover, .ovsb[data-dragging] .ovsb-thumb { background: var(--muted); }
-/* 强制配色（Windows 高对比度）会把背景换成 Canvas，滑块就和侧栏一个颜色、看不见了；改用系统色。 */
+@media (prefers-reduced-motion: reduce) { .ovsb { transition: none; } }
+/* 强制配色（Windows 高对比度）会把背景换成 Canvas，滑块就和侧栏一个颜色、看不见了；改用系统色。
+   自动隐藏照样生效：滚动 / 悬停时 `data-shown` 让整条露出来，藏着时不可点。 */
 @media (forced-colors: active) {
   .ovsb-thumb { forced-color-adjust: none; background: CanvasText; }
   .ovsb-thumb:hover, .ovsb[data-dragging] .ovsb-thumb { background: Highlight; }
