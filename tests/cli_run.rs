@@ -2490,9 +2490,10 @@ fn dispatch_refuses_a_doing_over_32_columns() {
     }
 }
 
-/// 任务标题太长不挡派活：按显示宽度截到 31 列再加 `…`，完整写进 `crew.doing` 标签。
+/// 任务标题再长也不挡派活、也不截断：整句写进 `crew.doing` 标签（用户 2026-12-09：左栏放不下由
+/// 右端渐变淡出，不显示「…」）。
 #[test]
-fn dispatch_cuts_a_long_task_title_to_32_columns() {
+fn dispatch_keeps_a_long_task_title_whole() {
     let sb = sandbox("pi");
     std::fs::write(
         task_path(&sb),
@@ -2501,10 +2502,106 @@ fn dispatch_cuts_a_long_task_title_to_32_columns() {
     .unwrap();
     let out = crew(&sb, &["--json"]);
     out.assert_code(0);
-    let expected = format!("{}…", "终端右键菜单与上下文终端右键菜");
+    let expected = "终端右键菜单与上下文".repeat(4);
     assert_eq!(out.json()["doing"], expected.as_str());
     let labels = run_labels(&hc_calls(&sb)[1]);
     assert_eq!(labels.last().unwrap(), &format!("crew.doing={expected}"));
+}
+
+/// 标题命中凭据时只警告、不挡派活：stderr 上有 warning + hint（只有模式名，没有原文），没写
+/// `crew.doing` 标签，退出码仍是 0（PLAN §4.33.2）。
+#[test]
+fn dispatch_skips_a_task_title_that_looks_like_a_secret() {
+    let sb = sandbox("pi");
+    std::fs::write(
+        task_path(&sb),
+        "# Task: rotate token sk-FAKEnotarealsecret0001\n\n- 做 A\n",
+    )
+    .unwrap();
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    assert!(out.json()["doing"].is_null(), "{}", out.stdout);
+    assert!(
+        out.stderr.contains(&format!(
+            "crew: the task title in {} looks like it contains a secret (OpenAI key (sk-…)), so crew.doing was not set",
+            task_path(&sb).display()
+        )),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    assert!(
+        !out.stderr.contains("sk-FAKE"),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("\nhint: pass --doing "),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    let labels = run_labels(&hc_calls(&sb)[1]);
+    assert!(
+        !labels.iter().any(|l| l.starts_with("crew.doing=")),
+        "{labels:?}"
+    );
+}
+
+/// 标题里有控制字符（ESC 之类）时不写 `crew.doing`，同样只警告（PLAN §4.33.2）。
+#[test]
+fn dispatch_skips_a_task_title_with_control_characters() {
+    let sb = sandbox("pi");
+    std::fs::write(task_path(&sb), "# fix \u{1b}[31mred title\n\n- 做 A\n").unwrap();
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    assert!(out.json()["doing"].is_null(), "{}", out.stdout);
+    assert!(
+        out.stderr
+            .contains("contains control characters, so crew.doing was not set"),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("\nhint: keep the first line"),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    let labels = run_labels(&hc_calls(&sb)[1]);
+    assert!(
+        !labels.iter().any(|l| l.starts_with("crew.doing=")),
+        "{labels:?}"
+    );
+}
+
+/// 标题超过 1 KiB 时不写 `crew.doing`（不截断）：标签走 argv，原生 Windows 的整条命令行有上限
+/// （PLAN §4.33.2）。
+#[test]
+fn dispatch_skips_a_task_title_over_the_label_byte_limit() {
+    let sb = sandbox("pi");
+    std::fs::write(
+        task_path(&sb),
+        format!("# {}\n\n- 做 A\n", "x".repeat(1025)),
+    )
+    .unwrap();
+    let out = crew(&sb, &["--json"]);
+    out.assert_code(0);
+    assert!(out.json()["doing"].is_null(), "{}", out.stdout);
+    assert!(
+        out.stderr.contains(
+            "is 1025 bytes, over the 1024-byte limit for crew.doing, so crew.doing was not set"
+        ),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("\nhint: shorten the title"),
+        "--- stderr ---\n{}",
+        out.stderr
+    );
+    let labels = run_labels(&hc_calls(&sb)[1]);
+    assert!(
+        !labels.iter().any(|l| l.starts_with("crew.doing=")),
+        "{labels:?}"
+    );
 }
 
 /// 派活人是本项目的 Commander（前台 `crew run` 认领的终端，没有实例名）：汇报对象存 `^commander`，读的时候

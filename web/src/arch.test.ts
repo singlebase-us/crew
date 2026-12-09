@@ -15,6 +15,13 @@
 // 「例外表」那一行逐条一致（这里读 PLAN 比对）：要加一条，先改 PLAN，按 AGENTS.md 要 Commander 同意。
 // 表里的边在代码里没了，测试也失败（提醒你两边一起删）。
 //
+// 7. 左栏淡出：在岗树里放不下的文字只减透明度，不许染成别的颜色、也不许留「…」。
+//    `app.css` 的 `.faint.over` 是超限计数用的橙色，`FadeLine` 曾借用 `over`，淡出的 doing 整行
+//    变成橙色（用户 2026-12-09 在真 app 里看到）；名字按钮上的 `text-overflow: ellipsis` 也曾
+//    留在在岗行里。这条把两类回归一起拦住：标记类名从 `Instances.tsx` 现读（不写死），它出现在任何
+//    写 `color` 的规则里就算违规；`.row .name` 这类共用规则上的 ellipsis 必须被更具体的在岗 `clip`
+//    盖住，而且实例行与组头各要一条（只盖住一半，另一半的名字又会露出「…」）。
+//
 // 判定逻辑是纯函数，下半部分先用造出来的文件表单测（每种违规、每种绕过写法各一条），再对真实代码跑。
 
 import assert from "node:assert/strict";
@@ -648,6 +655,120 @@ function readSources(): Source[] {
   return out;
 }
 
+/** `app.css` 去掉注释：注释里可以提 `.faint.over`、`text-overflow: ellipsis`，规则本身不行。 */
+function readCss(): string {
+  const css = readFileSync(fileURLToPath(new URL("./app.css", import.meta.url)), "utf8");
+  return css.replace(/\/\*[\s\S]*?\*\//gu, "");
+}
+
+/** 一条 CSS 规则：选择器组 + 声明块（规则之间不嵌套，按 `}` 切开就够）。 */
+function cssRules(css: string): { selectors: string[]; body: string }[] {
+  const out: { selectors: string[]; body: string }[] = [];
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    const selectors = (match[1] ?? "").split(",").map((s) => s.trim().replace(/\s+/gu, " ")).filter(Boolean);
+    out.push({ selectors, body: match[2] ?? "" });
+  }
+  return out;
+}
+
+/** 在岗树里仍在省略的元素（用户 2026-12-09：「…」省略依旧存在，要求不要省略文字）。
+ *  在岗树 = `#instances` 里的实例行、组头与名字按钮：`.row.inst`、`.row.grp`、`.inst-open`。
+ *  Shell 行（`.row.inst.shell`）与员工档案行不在这条规则里（#397 的范围），仍是省略号。 */
+const INSTANCE_SELECTOR = /^\.(row\.inst|row\.grp|inst-open)\b/u;
+
+/** Shell 行也带 `.row.inst`（`"row inst shell"`），但它在「Shell」组里，不归在岗树管。 */
+function inInstanceTree(selector: string): boolean {
+  return INSTANCE_SELECTOR.test(selector) && !/\.shell\b/u.test(selector);
+}
+
+/** 规则是不是比在岗树的选择器更具体：在岗树里的元素也命中 `.row .name`（`0,0,2,0`）、
+ *  `.row > .name`（`0,0,2,0`）这类共用规则，它写的 `ellipsis` 得靠一条更具体的 `clip` 盖回去。
+ *  这里只比「最具体的那个复合选择器」的 id / 类 / 类型计数，不是完整层叠算法：够用，而且只要
+ *  反例能证明这条检查会失败。 */
+function specificity(selector: string): [number, number, number] {
+  const ids = (selector.match(/#[\w-]+/gu) ?? []).length;
+  const classes = (selector.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/gu) ?? []).length;
+  const types = (selector.match(/(?:^|[\s>+~])([a-z][\w-]*)/gu) ?? []).length;
+  return [ids, classes, types];
+}
+
+function moreSpecific(a: string, b: string): boolean {
+  const [ai, ac, at] = specificity(a);
+  const [bi, bc, bt] = specificity(b);
+  if (ai !== bi) return ai > bi;
+  if (ac !== bc) return ac > bc;
+  return at > bt;
+}
+
+function instanceEllipsis(css: string): string[] {
+  const problems: string[] = [];
+  const rules = cssRules(css);
+  for (const rule of rules) {
+    if (!/text-overflow:\s*ellipsis/u.test(rule.body)) continue;
+    const hits = rule.selectors.filter(inInstanceTree);
+    if (hits.length > 0) problems.push(`${hits.join(", ")} still says text-overflow: ellipsis`);
+  }
+  // 共用规则（`.row .name`）上的 ellipsis 是给 Shell 行与员工档案行的，在岗树靠一条更具体的 `clip`
+  // 盖回去；删掉那条 `clip`，在岗行就又会出现「…」。只算落在名字元素上的共用规则（`.row .name`）：
+  // `.row .r` 这类在在岗树里没人用，Shell 行与员工档案行照旧省略。
+  const names = (selector: string) => selector.split(/[\s>+~]+/u).pop()?.includes(".name") ?? false;
+  const shared = rules
+    .filter((rule) => /text-overflow:\s*ellipsis/u.test(rule.body))
+    .flatMap((rule) => rule.selectors)
+    .filter((selector) => !inInstanceTree(selector) && /^\.row\b/u.test(selector) && names(selector));
+  const clips = rules
+    .filter((rule) => /text-overflow:\s*clip/u.test(rule.body))
+    .flatMap((rule) => rule.selectors)
+    .filter(inInstanceTree);
+  // 实例行与组头是两种行，各有自己的名字元素：`clip` 只盖住其中一种，另一种就又会出现「…」。
+  // 所以每种都要求一条对应的、更具体的 `clip`，而不是「有任意一条就算过」。
+  const scopes = [".row.inst", ".row.grp"];
+  for (const selector of shared) {
+    const cover = (scope: string) =>
+      clips.some((clip) => clip.startsWith(scope) && names(clip) && moreSpecific(clip, selector));
+    if (!scopes.every(cover)) {
+      const missing = scopes.filter((scope) => !cover(scope)).join(", ");
+      problems.push(
+        `${selector} still says text-overflow: ellipsis and ${missing} has no more specific clip rule, so those in-duty names would show …`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** 淡出标记的类名（`shell/Instances.tsx` 的 `FadeLine` 挂的 `faded`）：它不能出现在任何染色的规则里。
+ *  `.faint.over` 会把整行染成 `--b` 橙色，`FadeLine` 曾借用 `over`（用户 2026-12-09 在真 app 里看到）。
+ *  只读 `FadeLine` 所在的那个文件：类名从源码现读，不写死，改名后检查跟着新名字走。 */
+function fadeMarkerClass(sources: Source[]): string | null {
+  for (const source of sources) {
+    if (!source.file.endsWith("shell/Instances.tsx")) continue;
+    for (const match of source.text.matchAll(/className=\{\[[^\]]*\?\s*"([\w-]+)"\s*:/gu)) return match[1] ?? null;
+  }
+  return null;
+}
+
+function fadeMarkerIsColored(css: string, marker: string): string[] {
+  const problems: string[] = [];
+  for (const rule of cssRules(css)) {
+    if (!/(^|;)\s*color\s*:/u.test(rule.body)) continue;
+    const hits = rule.selectors.filter((selector) => selector.includes(`.${marker}`));
+    if (hits.length > 0) problems.push(`${hits.join(", ")} paints .${marker}, so a faded line changes color`);
+  }
+  return problems;
+}
+
+/** `FadeLine` 用了 `over` 这个标记类：它已经归 `.count.over, .faint.over`（染 `--b`）。 */
+function fadeUsesOverClass(sources: Source[]): string[] {
+  const problems: string[] = [];
+  for (const source of sources) {
+    for (const line of source.text.split("\n")) {
+      // `["fade", className, x ? "over" : ""]`、`"fade" + (x ? " over" : "")` 都算。
+      if (/"\s*over\s*"/u.test(line) && /fade/iu.test(line)) problems.push(`${source.file}: fade marks the line with "over"`);
+    }
+  }
+  return problems;
+}
+
 test("web/src follows the dependency directions of PLAN §4.26", () => {
   // 一次列出全部问题：violations = 方向违规（含转手），cycles = 目录成环（拆开环；例外只能删），
   // entryPoints = 按键监听 / 终端连接 / 动态 import 放错了地方，stale = 代码里已经没有的例外（两边一起删）。
@@ -682,4 +803,83 @@ test("package.json has no component library and no style-injecting Radix package
 test("EXCEPTIONS matches the exception list in PLAN §4.26 (adding one means changing PLAN first)", () => {
   const plan = readFileSync(fileURLToPath(new URL("../../docs/PLAN.md", import.meta.url)), "utf8");
   assert.deepEqual(planExceptions(plan)?.sort(), Object.keys(EXCEPTIONS).sort());
+});
+
+test("in-duty rows fade without an ellipsis and without borrowing the over-limit color", () => {
+  // 真代码：在岗树里没有任何「…」；淡出标记不叫 `over`、也不出现在染色规则里。造出来的 CSS / 源码先证明
+  // 这条能失败（包括评审指出的两种绕过写法）。
+  const css = readCss();
+  const sources = readSources();
+  assert.deepEqual(instanceEllipsis(css), []);
+  assert.deepEqual(fadeUsesOverClass(sources), []);
+  const marker = fadeMarkerClass(sources);
+  assert.equal(marker, "faded");
+  assert.deepEqual(fadeMarkerIsColored(css, marker ?? ""), []);
+  const fake = [
+    ".row .name { overflow: hidden; text-overflow: ellipsis; }",
+    ".row.inst .name, .row.grp .name { text-overflow: clip; }",
+    ".inst-open { text-overflow: ellipsis; }",
+    ".row.inst.shell .mono { text-overflow: ellipsis; }",
+    ".node .name { text-overflow: ellipsis; }",
+  ].join("\n");
+  assert.deepEqual(instanceEllipsis(fake), [
+    ".inst-open still says text-overflow: ellipsis",
+  ]);
+  assert.deepEqual(instanceEllipsis(".row.grp.has-doing .name { text-overflow: ellipsis; }"), [
+    ".row.grp.has-doing .name still says text-overflow: ellipsis",
+  ]);
+  // 共用规则 `.row .name` 的 ellipsis 靠更具体的 `clip` 盖回去：整条删掉，两种在岗行都会出现「…」。
+  assert.deepEqual(instanceEllipsis(".row .name { text-overflow: ellipsis; }"), [
+    ".row .name still says text-overflow: ellipsis and .row.inst, .row.grp has no more specific clip rule, so those in-duty names would show …",
+  ]);
+  // 只盖住实例行的一半也会漏：组头的名字又会出现「…」（评审第二轮 P2-A）。
+  assert.deepEqual(
+    instanceEllipsis(".row .name { text-overflow: ellipsis; }\n.row.inst .name { text-overflow: clip; }"),
+    [
+      ".row .name still says text-overflow: ellipsis and .row.grp has no more specific clip rule, so those in-duty names would show …",
+    ],
+  );
+  // 挪到和名字无关的选择器上不算数：组头依旧没被盖住。
+  assert.deepEqual(
+    instanceEllipsis(
+      ".row .name { text-overflow: ellipsis; }\n.row.inst .twisty { text-overflow: clip; }\n.row.grp .twisty { text-overflow: clip; }",
+    ),
+    [
+      ".row .name still says text-overflow: ellipsis and .row.inst, .row.grp has no more specific clip rule, so those in-duty names would show …",
+    ],
+  );
+  assert.deepEqual(
+    instanceEllipsis(
+      ".row .name { text-overflow: ellipsis; }\n.row.inst .name { text-overflow: clip; }\n.row.grp .name { text-overflow: clip; }",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    fadeUsesOverClass([
+      {
+        file: "shell/Instances.tsx",
+        text: 'className={["fade", className, overflowing ? "over" : ""].join(" ")}',
+      },
+    ]),
+    ['shell/Instances.tsx: fade marks the line with "over"'],
+  );
+  assert.deepEqual(
+    fadeUsesOverClass([
+      { file: "shell/Instances.tsx", text: 'const c = "fade" + (overflowing ? " over" : "");' },
+    ]),
+    ['shell/Instances.tsx: fade marks the line with "over"'],
+  );
+  assert.deepEqual(
+    fadeUsesOverClass([
+      {
+        file: "shell/Instances.tsx",
+        text: 'className={["fade", className, overflowing ? "faded" : ""].join(" ")}',
+      },
+    ]),
+    [],
+  );
+  assert.deepEqual(fadeMarkerIsColored(".faint.faded { color: var(--b); }", "faded"), [
+    ".faint.faded paints .faded, so a faded line changes color",
+  ]);
+  assert.deepEqual(fadeMarkerIsColored(".faded { -webkit-mask-image: linear-gradient(to right, #000, transparent); }", "faded"), []);
 });

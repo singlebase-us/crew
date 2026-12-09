@@ -33,9 +33,9 @@ pub struct Commander {
 }
 
 /// `crew.doing` 最宽这么多列（中日韩字符算 2 列，[`crate::infra::width`]）：一个短语，约 16 个汉字或
-/// 32 个英文字符。左栏默认 280 px，一行里名字和状态图标之后留给 doing 的小字大约十几个汉字宽，
-/// 32 列基本放得下、超出部分省略；按字符数计时中文会比英文宽一倍，所以按列计（用户 2026-12-03：
-/// 「员工只需要简单写 doing 即可」）。
+/// 32 个英文字符（用户 2026-12-03：「员工只需要简单写 doing 即可」）。只约束员工自己写的 doing
+/// （`--doing`、`crew doing`、MCP `crew_doing`）；派活时从任务标题取的那一句不截断（用户 2026-12-09：
+/// 左栏不再显示「…」，放不下由界面右端渐变淡出）。按列计而不是按字符数：中文比英文宽一倍。
 pub const DOING_MAX_COLUMNS: usize = 32;
 
 /// 一个在线终端（`hc ls --json` 的地址与名字，远端已去掉）。
@@ -348,10 +348,37 @@ pub fn commander_for<'a>(
         .map(|c| c.address.clone())
 }
 
-/// 任务文件的标题行当默认的 `crew.doing`：第一行以 `# ` 开头的标题，去掉 `任务：` / `Task:` 这类前缀；
-/// 宽过 [`DOING_MAX_COLUMNS`] 就按列截断加 `…`（派活不因标题长而失败）。没有标题、或标题只有「任务」「Task」这个词时是 `None`（不打这个标签：
-/// 它说明不了在干什么）。
-pub fn doing_from_task(text: &str) -> Option<String> {
+/// 任务标题不能当 `crew.doing` 的原因；`doing_from_task` 返回 `None` 表示标题根本不适合当 doing
+/// （没有标题、「任务」这种占位词），返回 `Some` 时再由调用方决定写不写。
+///
+/// 标题不是员工手写的 doing，派活也不该因任务文件里的一句链接而失败，所以这几种情况只是不打标签、
+/// 由调用方在 stderr 上说一声（`Error` 只带 message / hint，`describe` 里没有命中原文）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoingFromTask {
+    /// 可以写：整句照写、不截断。
+    Write(String),
+    /// 凭据扫描命中：只带模式名（`secrets::PATTERNS` 的标签），没有命中原文。
+    Secret { pattern: &'static str },
+    /// 标题里有控制字符（ESC 之类）：写进标签后 `crew brief` 会原样打出来。
+    ControlChars,
+    /// 标题按 UTF-8 字节超过 [`DOING_FROM_TASK_MAX_BYTES`]：标签随派活命令行走 argv，原生 Windows 的
+    /// `CreateProcess` 整条命令行上限 32767 个 UTF-16 单元，超了会让派活本身失败。
+    TooLong(usize),
+}
+
+/// 标题当 doing 时的字节上限（用户 2026-12-09 的决定：不截断，太长就不打这个标签）。1 KiB 足够放下
+/// 一句话，离 Windows 的命令行上限也远：`check_cmdline_budget` 只管 agent 那条命令行，
+/// `crew.exe` → `hc.exe` 这条带上 `--label crew.doing=<标题>` 没人管。
+///
+/// 按字节而不是按列：Windows 命令行按 UTF-16 单元算，这里留的余量比列数更好估。
+pub const DOING_FROM_TASK_MAX_BYTES: usize = 1024;
+
+/// 任务文件的标题行当默认的 `crew.doing`：第一行以 `# ` 开头的标题，去掉 `任务：` / `Task:` 这类前缀，
+/// 整句照写、不截断（用户 2026-12-09：截断会在左栏留下一个「…」，而那一行放不下时由界面渐变淡出；
+/// 标题只有一行，长度由写任务文件的人掌握）。没有标题、或标题只有「任务」「Task」这个词时是 `None`
+/// （不打这个标签：它说明不了在干什么）；命中凭据、带控制字符、超过 [`DOING_FROM_TASK_MAX_BYTES`]
+/// 时返回对应的 [`DoingFromTask`] 变体，调用方不写标签、在 stderr 上说一声。
+pub fn doing_from_task(text: &str) -> Option<DoingFromTask> {
     let title = text
         .lines()
         .map(str::trim)
@@ -366,27 +393,18 @@ pub fn doing_from_task(text: &str) -> Option<String> {
     if title.is_empty() || title == "任务" || title.eq_ignore_ascii_case("task") {
         return None;
     }
-    Some(truncate_columns(&title, DOING_MAX_COLUMNS))
-}
-
-/// 按显示宽度截断：放得下就原样返回；放不下时截到 `max - 1` 列以内再加 `…`（占 1 列），
-/// 宽字符不会被切成半个。
-fn truncate_columns(text: &str, max: usize) -> String {
-    if width(text) <= max {
-        return text.to_owned();
+    if let Some(hit) = secrets::scan(&title).first() {
+        return Some(DoingFromTask::Secret {
+            pattern: hit.pattern,
+        });
     }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = width(c.encode_utf8(&mut [0; 4]));
-        if used + w > max - 1 {
-            break;
-        }
-        used += w;
-        out.push(c);
+    if title.chars().any(char::is_control) {
+        return Some(DoingFromTask::ControlChars);
     }
-    out.push('…');
-    out
+    if title.len() > DOING_FROM_TASK_MAX_BYTES {
+        return Some(DoingFromTask::TooLong(title.len()));
+    }
+    Some(DoingFromTask::Write(title))
 }
 
 #[cfg(test)]
@@ -591,21 +609,47 @@ mod tests {
     }
 
     #[test]
-    fn a_long_task_title_is_cut_by_columns_with_an_ellipsis() {
-        // 汉字两列：15 个（30 列）+ `…`（1 列）= 31 列，第 16 个放不下 `…` 之前的 31 列。
+    fn a_long_task_title_keeps_the_whole_sentence() {
+        // 用户 2026-12-09：标题当 doing 时不再截断、不加「…」（左栏放不下由界面渐变淡出）。
+        let long = "长".repeat(40);
         assert_eq!(
-            doing_from_task(&format!("# 任务：{}", "长".repeat(40))).as_deref(),
-            Some(format!("{}…", "长".repeat(15)).as_str())
+            doing_from_task(&format!("# 任务：{long}")),
+            Some(DoingFromTask::Write(long.clone()))
         );
-        // 英文：31 个字符 + `…`。
+        let english = "the sidebar keeps a long title whole instead of cutting it with an ellipsis"
+            .to_owned();
         assert_eq!(
-            doing_from_task(&format!("# Task: {}", "a".repeat(40))).as_deref(),
-            Some(format!("{}…", "a".repeat(31)).as_str())
+            doing_from_task(&format!("# Task: {english}")),
+            Some(DoingFromTask::Write(english.clone()))
         );
-        // 正好 32 列不截。
+        assert!(!long.contains('…') && !english.contains('…'));
+    }
+
+    #[test]
+    fn a_task_title_over_one_kibibyte_is_skipped_not_cut() {
+        // 不截断、也不写：标签走 argv，原生 Windows 的整条命令行有上限（PLAN §4.33.2）。
+        let fits = "x".repeat(DOING_FROM_TASK_MAX_BYTES);
         assert_eq!(
-            doing_from_task(&format!("# {}", "长".repeat(16))).as_deref(),
-            Some("长".repeat(16).as_str())
+            doing_from_task(&format!("# {fits}")),
+            Some(DoingFromTask::Write(fits))
+        );
+        let too_long = "x".repeat(DOING_FROM_TASK_MAX_BYTES + 1);
+        assert_eq!(
+            doing_from_task(&format!("# {too_long}")),
+            Some(DoingFromTask::TooLong(too_long.len()))
+        );
+    }
+
+    #[test]
+    fn a_task_title_with_control_characters_is_skipped() {
+        // ESC 之类原样写进标签，`crew brief` 会把它打到终端上。
+        assert_eq!(
+            doing_from_task("# fix\u{1b}[31mred title"),
+            Some(DoingFromTask::ControlChars)
+        );
+        assert_eq!(
+            doing_from_task("# 带\u{7}响铃的标题"),
+            Some(DoingFromTask::ControlChars)
         );
     }
 
@@ -619,25 +663,37 @@ mod tests {
     #[test]
     fn doing_defaults_to_the_task_title() {
         assert_eq!(
-            doing_from_task("# 任务：实现汇报树\n\n正文").as_deref(),
-            Some("实现汇报树")
+            doing_from_task("# 任务：实现汇报树\n\n正文"),
+            Some(DoingFromTask::Write("实现汇报树".into()))
         );
         assert_eq!(
-            doing_from_task("\n# Task: fix the tab focus\n").as_deref(),
-            Some("fix the tab focus")
+            doing_from_task("\n# Task: fix the tab focus\n"),
+            Some(DoingFromTask::Write("fix the tab focus".into()))
         );
         assert_eq!(
-            doing_from_task("# 关闭标签后焦点\n").as_deref(),
-            Some("关闭标签后焦点")
+            doing_from_task("# 关闭标签后焦点\n"),
+            Some(DoingFromTask::Write("关闭标签后焦点".into()))
         );
-        assert_eq!(doing_from_task("没有标题\n# 任务：x").as_deref(), None);
-        assert_eq!(doing_from_task("## 二级标题").as_deref(), None);
-        assert_eq!(doing_from_task("# 任务\n\n- 做 A").as_deref(), None);
-        assert_eq!(doing_from_task("# Task\n").as_deref(), None);
+        assert_eq!(doing_from_task("没有标题\n# 任务：x"), None);
+        assert_eq!(doing_from_task("## 二级标题"), None);
+        assert_eq!(doing_from_task("# 任务\n\n- 做 A"), None);
+        assert_eq!(doing_from_task("# Task\n"), None);
         let long = format!("# {}", "长".repeat(100));
-        let cut = doing_from_task(&long).unwrap();
-        assert!(width(&cut) <= DOING_MAX_COLUMNS, "{cut}");
-        assert!(cut.ends_with('…'));
+        assert_eq!(
+            doing_from_task(&long),
+            Some(DoingFromTask::Write("长".repeat(100)))
+        );
+    }
+
+    #[test]
+    fn a_task_title_with_a_secret_never_reaches_the_label() {
+        // 标签是一次写入：命中凭据时不打 doing，也不挡派活；错误里只有模式名，没有原文。
+        assert_eq!(
+            doing_from_task("# Task: rotate token sk-FAKEnotarealsecret0001"),
+            Some(DoingFromTask::Secret {
+                pattern: "OpenAI key (sk-…)"
+            })
+        );
     }
 
     #[test]
