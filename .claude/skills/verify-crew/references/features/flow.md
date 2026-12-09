@@ -7,11 +7,11 @@
 - `flow-entry` 左栏底部的 `#flow-link`（WK3 起从顶栏挪下来；左栏收起时先展开）→ `#flow`；直接打开 `…/#flow` 也能到。离开员工页时同样过「未保存」检查。WK2 起协作图是分屏内容（用户 2026-11-30 Q2=B）：在聚焦的格子里打开（`.split-pane[data-content="flow"]`，标题栏名字「协作图」），也可以从终端标题栏右键「向右 / 向下分屏打开协作图」与终端并排（见 `workspace.md`）。
 - `flow-tree` 树布局（默认）：父在左、子在右，父节点纵向居于第一个和最后一个子节点之间。
 - `flow-stages` 阶段布局：按队分泳道，每队成员排成一列。选择存在 `localStorage["crew.flow.layout"]`，刷新后保留。
-- `flow-status` 节点的 `data-status` 是归一后的 `working|idle|blocked|done`；hc 的其他取值（如 `starting`）和 `null` 都按 idle 画，原值在悬停提示里。
+- `flow-status` 节点的 `data-status` 是归一后的 `working|idle|blocked|done`；hc 的其他取值（如 `starting`）和 `null` 都按 idle 画，原值不再显示（节点没有悬停提示，用户 2026-12-09：内部信息）。
 - `flow-lit` 每个 working 节点到根的整条路径：节点带 `.lit`，边带 `.edge.lit`。
 - `flow-open-terminal` 在场的节点（员工节点和组头 `kind=root`，即上级终端）可点、可 Tab 聚焦后回车，跳 `#term/<地址>`（用户 2026-11-28：点实例直接开终端）；`aria-label` 是「打开 <名字> 的终端（<状态>）」。员工档案从左栏「员工」一节进（终端页没有顶栏；实例行尾的 ⓘ 已在 2026-11-30 去掉）。
 - `flow-node-menu` 右键（或 Tab 到节点后按菜单键 / Shift+F10）弹的是左栏同一个菜单（用户 2026-11-30 追加）：员工节点「打开档案」+「退出」，根节点（Commander）只有「退出」，已经不在的节点（`.node.gone`）不能结束、也不出「退出」；点空白处不弹。菜单本体是 `#ctx-menu`，`FlowCanvas` 只把节点和坐标交给页面的 `onMenu`，菜单数据与接口调用在 `FlowPage`（`web/src/rowActions.ts` 的 `rowMenuItems`）。退出是**乐观**的（用户 2026-11-30）：点下去的同一帧节点（含子树里的节点、连到它们的边）就从图上消失，不等 kill 的响应；之后仍列着这些地址的轮询响应也不画（`App` 的「正在结束」集合，`web/src/shell/pendingEnd.ts`），要等 `/api/flow/graph` 和 `/api/instances` 都不再列出它们才移除，所以假 hc 的静态夹具下节点会**一直保持隐藏**——这是预期行为（真实 hc 下节点变成 `gone` 或消失）。失败时从集合里移除，节点恢复并弹常驻错误 toast。成功（kill 返回）后协作图立刻重读一次 `/api/flow/graph`（`useFlow` 的 `refresh`，不等 3 秒轮询）；如果这时开着被结束（含被根节点连带结束）的终端页，直接回主区空状态，见 `terminal.md` 的 `inst-stop`。
-- `flow-nameless` 夹具 `t23e` 模拟前台 `crew run`（PLAN §4.8）：hc 里没有终端名，只有 `crew.staff: bob`。接口里它的 `name` 是 `null`、`staff` 是 `bob`、`title` 是 `lint 样例员工`，有终端名的 `t12j` 的 `staff` 仍是 `null`；图上这个节点第一行是 `lint 样例员工`，不是「（未命名）」，地址只在悬浮提示里。
+- `flow-nameless` 夹具 `t23e` 模拟前台 `crew run`（PLAN §4.8）：hc 里没有终端名，只有 `crew.staff: bob`。接口里它的 `name` 是 `null`、`staff` 是 `bob`、`title` 是 `lint 样例员工`，有终端名的 `t12j` 的 `staff` 仍是 `null`；图上这个节点第一行是 `lint 样例员工`，不是「（未命名）」；地址不显示（节点没有悬停提示，用户 2026-12-09）。
 - `flow-fullscreen` `#flow-fullscreen`（`aria-label`「全屏」/「退出全屏」，`aria-pressed`）：点开时 `#flow` 类 `body full`（fixed 铺满视口，盖住顶栏和左栏），`document.fullscreenElement` 始终为 `null`——不走 Fullscreen API，也不用 Tauri 窗口 API。普通与全屏共用同一套视口规则：画布占满剩余高度，节点少时居中且不放大、多时缩小适配；滚轮可缩放、拖动可平移。Esc 或再点按钮退出，退出后回到原视图。
 - `flow-fill` 画布始终铺满面板（用户 2026-12-08）：画布占满表头、图例以外的宽高，四边留同样的间距（`#flow.body` 的 `--flow-pad`：普通视图 28px、全屏 16px，底边与左右一致），页面本身不滚动；窗口 / 分屏尺寸变化时跟随。面板太矮放不下表头、图例和最小画布时由 `#flow` 滚动，不裁画布底部和缩放按钮。窄面板里小图居中时不扣右侧按钮预留，避免字被缩得太小。
 - `flow-error` `/api/flow/graph` 失败：第一次就失败显示「读取协作图失败」；之后失败保留上一次的图，顶部 `role=alert`「刷新协作图失败，显示的是上一次的数据」。

@@ -15,6 +15,7 @@ import { Modal, useConfirm } from "../shell/Dialog";
 import { useToast } from "../shell/Toast";
 import { useDirty } from "../widgets/useDirty";
 import { FailureText } from "../widgets/Failure";
+import { Hint } from "../widgets/Tooltip.tsx";
 import {
   addProblem,
   buildAdd,
@@ -270,15 +271,14 @@ export function MemoryTab({ name, meta, onChanged }: MemoryTabProps) {
             {t("Add")}
           </button>
         </div>
-        <div
-          className={usage.full ? "faint over" : "faint"}
-          title={t("Injection cost: a titled, unpinned entry counts its title; other entries count their text.")}
-        >
-          {t("{n} / {maxEntries} entries", { n: usage.entries, maxEntries: limits.entries })}
-          {usage.full
-            ? t(", injection cost {n} / {maxChars} characters: at the limit, retire old entries before adding", { n: usage.cost, maxChars: limits.inject })
-            : t(", injection cost {n} / {maxChars} characters", { n: usage.cost, maxChars: limits.inject })}
-        </div>
+        <Hint label={t("Injection cost: a titled, unpinned entry counts its title; other entries count their text.")} side="top">
+          <div className={usage.full ? "faint over" : "faint"}>
+            {t("{n} / {maxEntries} entries", { n: usage.entries, maxEntries: limits.entries })}
+            {usage.full
+              ? t(", injection cost {n} / {maxChars} characters: at the limit, retire old entries before adding", { n: usage.cost, maxChars: limits.inject })
+              : t(", injection cost {n} / {maxChars} characters", { n: usage.cost, maxChars: limits.inject })}
+          </div>
+        </Hint>
         {similar === null ? null : (
           <div className="finding" role="alert">
             <p>{t("This looks like memory you already have, so nothing was added. Update one of these, or add it anyway if it really is a different thing.")}</p>
@@ -460,12 +460,10 @@ interface Editing {
   fromSimilar: boolean;
 }
 
+/** 字数徽标；超限时悬停说明后果（保存会被拒绝），没超限没什么可提示的。 */
 function CountBadge({ count, overTip }: { count: Count; overTip: string }) {
-  return (
-    <span className={count.over ? "count over" : "count"} title={count.over ? overTip : undefined}>
-      {`${count.n} / ${count.max}`}
-    </span>
-  );
+  const badge = <span className={count.over ? "count over" : "count"}>{`${count.n} / ${count.max}`}</span>;
+  return count.over ? <Hint label={overTip}>{badge}</Hint> : badge;
 }
 
 /** 「pinned · 到 2026-01-01 · 本目录不注入」这一栏。 */

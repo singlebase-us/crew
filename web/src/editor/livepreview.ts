@@ -15,7 +15,7 @@ import { SOURCE_LANG, isLang, type Msg, type Params } from "../i18n/core";
 import { translate } from "../i18n/messages";
 
 /**
- * 部件里的文案（title、aria-label）在这里取：部件在 `toDOM()` 时才造 DOM，
+ * 部件里的文案（`data-hint` 提示、aria-label）在这里取：部件在 `toDOM()` 时才造 DOM，
  * 而编辑器不因换语言重建，所以按 `<html lang>`（`applyLang` 维护）现取当前语言。
  */
 function tr(key: Msg, params?: Params): string {
@@ -101,7 +101,8 @@ class WikiWidget extends WidgetType {
       {
         class: "wikilink cm-wikilink",
         href: `#staff/${this.name}`,
-        title: tr("Open staff member {name}", { name: this.name }),
+        // 提示走统一组件（`widgets/Tooltip.tsx` 的 `HintHost` 认 `data-hint`），不写原生 `title`。
+        "data-hint": tr("Open staff member {name}", { name: this.name }),
       },
       this.label,
     );
@@ -312,7 +313,7 @@ function buildDecorations(state: EditorState): DecorationSet {
             close.from,
             href === ""
               ? { class: "cm-link" }
-              : { class: "cm-link", "data-href": href, title: tr("{href} (Ctrl/⌘+click to open)", { href }) },
+              : { class: "cm-link", "data-href": href, "data-hint": tr("{href} (Ctrl/⌘+click to open)", { href }) },
           );
           // 链接只显示文字：`[` `](` `)` 都藏掉；光标进来时露出标记。
           if (!touches(ref.from, ref.to)) {

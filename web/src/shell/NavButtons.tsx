@@ -52,7 +52,7 @@ export function NavButtons(props: NavButtonsProps) {
           <Settings size={15} aria-hidden="true" />
         </button>
       </Hint>
-      <Hint label={t("Team flow: who assigns to whom, who is working")}>
+      <Hint label={t("Team flow: who assigns to whom, who is working")} keys="Ctrl+Shift+G">
         <button
           id="flow-link"
           className={props.flowActive ? "icon-btn on" : "icon-btn"}
@@ -81,8 +81,16 @@ export function NavButtons(props: NavButtonsProps) {
           </button>
         </Hint>
       )}
-      <Hint label={t("Keyboard shortcuts (?)")}>
-        <button id="help" className="icon-btn" type="button" aria-label={t("Keyboard shortcuts (?)")} onClick={props.onHelp}>
+      <Hint label={t("Keyboard shortcuts")} keys="?">
+        <button
+          id="help"
+          className="icon-btn"
+          type="button"
+          // 名字不带「(?)」：键位由 aria-keyshortcuts 说，提示里另有 <kbd>（评审 P2-3，读屏少念一遍括号）。
+          aria-label={t("Keyboard shortcuts")}
+          aria-keyshortcuts="?"
+          onClick={props.onHelp}
+        >
           <CircleQuestionMark size={15} aria-hidden="true" />
         </button>
       </Hint>

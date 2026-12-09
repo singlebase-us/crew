@@ -57,7 +57,6 @@ export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose
     <div
       className={focused ? "pane-title focused" : "pane-title"}
       data-pane={paneId}
-      title={title.hint ?? undefined}
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -68,22 +67,22 @@ export function PaneTitleBar({ paneId, title, focused, onFocus, onSplit, onClose
       {title.shell ? <span className="pane-kind">{t("shell")}</span> : null}
       <span className="pane-name">{title.name}</span>
       {title.cwd === null ? null : (
-        <span className="pane-cwd" title={title.cwd}>
-          {title.cwd}
-        </span>
+        <span className="pane-cwd">{title.cwd}</span>
       )}
       {title.status === null ? null : (
-        <span className={`st ${title.status.cls}`} role="img" aria-label={title.status.label} title={title.status.label}>
-          <StatusGlyph name={title.status.name} />
-        </span>
+        <Hint label={title.status.label}>
+          <span className={`st ${title.status.cls}`} role="img" aria-label={title.status.label}>
+            <StatusGlyph name={title.status.name} />
+          </span>
+        </Hint>
       )}
       <span className="pane-acts">
-        <Hint label={t("Split right")}>
+        <Hint label={t("Split right")} keys={"Ctrl+\\"}>
           <button type="button" className="pane-btn" data-split="right" aria-label={t("Split right")} onClick={() => onSplit("right")}>
             <Columns2 size={12} aria-hidden="true" />
           </button>
         </Hint>
-        <Hint label={t("Split down")}>
+        <Hint label={t("Split down")} keys={"Ctrl+K Ctrl+\\"}>
           <button type="button" className="pane-btn" data-split="down" aria-label={t("Split down")} onClick={() => onSplit("down")}>
             <Rows2 size={12} aria-hidden="true" />
           </button>

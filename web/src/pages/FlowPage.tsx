@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { useFlow } from "../flow/useFlow";
-import { useFullscreen } from "../flow/fullscreen";
+import { exitFullscreen, useFullscreen } from "../flow/fullscreen";
 import { spoken } from "../flow/label.ts";
 import { LAYOUT_KEY, LAYOUTS, layoutFlow, parseLayout, type FlowGraph, type FlowNode, type LayoutName } from "../flow/model.ts";
 import { FlowCanvas, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
@@ -19,6 +19,7 @@ import { visibleFlow } from "../shell/pendingEnd";
 import { useEndTerminal } from "../shell/useEndTerminal";
 import type { Ending } from "../shell/useOptimisticEnds";
 import { FailureInline } from "../widgets/Failure";
+import { Hint } from "../widgets/Tooltip.tsx";
 
 const LAYOUT_KEY_OF: Record<LayoutName, Msg> = { tree: "Tree", stages: "Stages" };
 
@@ -127,18 +128,23 @@ export function FlowPage({ rootDirs, rootTitles, onOpenTerminal, onOpenProfile, 
             </button>
           ))}
         </div>
-        <button
-          id="flow-fullscreen"
-          type="button"
-          className={isFull ? "btn on" : "btn"}
-          aria-pressed={isFull}
-          aria-label={fullLabel}
-          title={t(isFull ? "Exit full screen (Esc)" : "Fill the page with the team flow; press Esc to exit")}
-          onClick={full.toggle}
+        <Hint
+          label={t(isFull ? "Exit full screen (Esc)" : "Fill the page with the team flow; press Esc to exit")}
+          // 提示开着时 Esc 被它拦下：悬停在这个按钮上按 Esc 也要一次就退出铺满（评审 P1-1）。
+          onEscape={exitFullscreen}
         >
-          <FullscreenGlyph exit={isFull} />
-          <span className="lbl">{fullLabel}</span>
-        </button>
+          <button
+            id="flow-fullscreen"
+            type="button"
+            className={isFull ? "btn on" : "btn"}
+            aria-pressed={isFull}
+            aria-label={fullLabel}
+            onClick={full.toggle}
+          >
+            <FullscreenGlyph exit={isFull} />
+            <span className="lbl">{fullLabel}</span>
+          </button>
+        </Hint>
       </div>
       {error === null ? null : (
         <p className="banner" role="alert">

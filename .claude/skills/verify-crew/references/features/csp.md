@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `csp-clean` 页面加载与四类交互（tooltip、标签页、开关、右键菜单）之后，`securitypolicyviolation` 计数为 `0`。
-- `csp-tooltip` 悬停带提示的图标按钮（`#settings`、`#aside-toggle`、面板标题栏按钮）弹出 `.tooltip` 不产生违规。
+- `csp-tooltip` 悬停带提示的图标按钮（`#settings`、`#aside-toggle`、面板标题栏按钮）弹出 `.tooltip` 不产生违规；页面上没有原生 `title` 提示（`document.querySelectorAll("[title]").length` 为 `0`；提示只经统一组件，PLAN §4.14「悬停提示」）。
 - `csp-tabs` 员工页的标签页由 Radix Tabs 提供，切标签不产生违规。
 - `csp-switch` 设置页「终端」一节的两个开关由 Radix Switch 提供，切开关不产生违规。
 - `csp-menu` 右键菜单是我们自己的 DOM（`widgets/ContextMenu.tsx`），仍要确认它不违规。
@@ -23,7 +23,7 @@ Preconditions:
 - 先 `crew-verify web open --url '#staff/alice'`，**再**装监听：`web open` 是整页导航，先装的补丁会随导航丢掉。
 
 - **装计数。** `crew-verify web eval --js "(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); return 0; })()"` → `0`。
-- **tooltip。** `crew-verify web hover --selector '#settings'`、`crew-verify web wait --selector '.tooltip'`、`crew-verify web text --selector '.tooltip'` → 是设置按钮那句说明；`crew-verify web eval --js "document.querySelector('.tooltip').dataset.state"` → `"delayed-open"`。
+- **tooltip。** `crew-verify web hover --selector '#settings'`、`crew-verify web wait --selector '.tooltip'`、`crew-verify web text --selector '.tooltip'` → 是设置按钮那句说明；`crew-verify web eval --js "document.querySelector('.tooltip').dataset.state"` → `"delayed-open"`；`crew-verify web eval --js "document.querySelectorAll('[title]').length"` → `0`（左栏、终端标签页、协作图、设置页、员工页各看一次；协作图的缩放按钮是自绘的，也没有 `title`）。
 - **标签页。** `crew-verify web click --role tab --name '记忆'`、`crew-verify web click --role tab --name '档案'`（面板常驻，切回来内容还在）；`crew-verify web eval --js "document.querySelector('[role=tab][data-state=active]').innerText"` → `"档案"`（属性选择器不带引号也能写，别在 `--js` 里套转义的引号，`\"` 到浏览器会变成 `\tab\`）。
 - **开关。** `crew-verify web click --selector '#settings'`、`crew-verify web click --selector '#term-theme-auto'`；`crew-verify web eval --js "document.querySelector('#term-theme-auto').dataset.state"` → `"checked"`，再点一次 → `"unchecked"`。
 - **右键菜单。** `crew-verify web rightclick --selector '#staff .row[data-name="alice"]'`、`crew-verify web wait --selector '#ctx-menu'`。

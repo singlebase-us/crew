@@ -11,6 +11,7 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
 import { focusForDrag, showKeyboardFocus } from "../../widgets/sashFocus";
+import { Hint } from "../../widgets/Tooltip.tsx";
 import { dividerRatio, dragRatio, percent } from "./paneChrome.ts";
 
 export interface DividerProps {
@@ -94,25 +95,26 @@ export function Divider({ direction, ratio, onRatio, onReset }: DividerProps) {
   };
 
   return (
-    <div
-      className={dragging ? "pane-divider sash dragging" : "pane-divider sash"}
-      data-dir={direction}
-      role="separator"
-      tabIndex={0}
-      aria-orientation={direction === "r" ? "vertical" : "horizontal"}
-      aria-label={t(direction === "r" ? "Pane width" : "Pane height")}
-      aria-valuenow={percent(ratio)}
-      aria-valuemin={10}
-      aria-valuemax={90}
-      title={t("Drag to resize; double-click restores the even split")}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      // 指针捕获被别处摘掉时不会再有 pointerup，这里同样收尾，别让 `.dragging` 与 `pane-dragging` 留着。
-      onLostPointerCapture={(event) => finish(event)}
-      onDoubleClick={onReset}
-      onKeyDown={onKeyDown}
-    />
+    <Hint label={t("Drag to resize; double-click restores the even split")} side={direction === "r" ? "right" : "bottom"}>
+      <div
+        className={dragging ? "pane-divider sash dragging" : "pane-divider sash"}
+        data-dir={direction}
+        role="separator"
+        tabIndex={0}
+        aria-orientation={direction === "r" ? "vertical" : "horizontal"}
+        aria-label={t(direction === "r" ? "Pane width" : "Pane height")}
+        aria-valuenow={percent(ratio)}
+        aria-valuemin={10}
+        aria-valuemax={90}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+        // 指针捕获被别处摘掉时不会再有 pointerup，这里同样收尾，别让 `.dragging` 与 `pane-dragging` 留着。
+        onLostPointerCapture={(event) => finish(event)}
+        onDoubleClick={onReset}
+        onKeyDown={onKeyDown}
+      />
+    </Hint>
   );
 }

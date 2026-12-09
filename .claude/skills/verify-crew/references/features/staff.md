@@ -12,7 +12,7 @@
 - `staff-tabs` 员工页有档案、记忆、日志、高级四个标签（不带计数；「高级」里是 profile.toml 表单）；lint 不占标签，有问题时详情页顶部出警告条（见 `lint.md`）。
 - `staff-keys` 键盘：左栏的 `j` / `k` 键盘导航（移动高亮 `#staff .row.cursor`、`Enter` 打开高亮）2026-12-03 已删除——`j` / `k` 在左栏不再产生任何命令，也不吞键，`#staff .row.cursor` 不存在、`.sel` 不变。员工行仍可 Tab 聚焦，行有焦点时 `Enter` / 空格等于点一下（与在岗实例行一致），这不是 `j` / `k` 导航。`/` 聚焦搜索框，`?` 开帮助，`Esc` 让出编辑区焦点；`Ctrl/⌘+S` 是全局的，焦点在员工列表或搜索框里也保存当前文档——只存当前可见的那个员工页的档案（每个员工一个员工页，看不见的不接）。
 - `staff-bad-hash` 地址里的 `#staff/<坏转义>`（例如 `#staff/%E0`）当作没有选中员工，页面照常可用。
-- `staff-lint-mark` 有 lint 问题的员工在左栏行末带一个警告图标（`span.st.b` 里是 lucide 的 `svg`，`title` 是问题数）。
+- `staff-lint-mark` 有 lint 问题的员工在左栏行末带一个警告图标（`span.st.b` 里是 lucide 的 `svg`，悬停约 0.4 秒后 `.tooltip` 是问题数；`aria-label` 同一句）。
 - `staff-row-menu` 右键员工行弹自定义菜单（用户 2026-11-30）：`#ctx-menu`（`role="menu"`，`aria-label` 是「<名字> 的操作」）里是「编辑档案」（`[data-id="edit"]`，选中该员工并切到「档案」标签）和「删除…」（`[data-id="delete"]`，danger；打开与员工页右上「删除…」相同的 `DeleteDialog`，输入员工名才能提交，走 `hire.md` 的删除接口）。Esc 关、↑↓ 走项（跳过禁用项）、Enter 选中、点外面关、不出视口；行本身可聚焦，`Shift+F10` 或菜单键也能开。输入框与编辑器里的右键仍是系统菜单（`web/src/shell/nativeMenu.ts`）。
 - `staff-order` 员工列表可以拖动调序（用户 2026-11-30）：拖动中被拖的行带 `.dragging`，目标行带上沿 / 下沿强调线；顺序存 localStorage 的 `crew-staff-order`（整列表一个，刷新、重开 app 后还在），新出现的员工排在已记录项之后，删掉的员工在写回时清掉；搜索过滤只影响显示，顺序仍按整列表算。键盘等价：行可聚焦，Alt+↑/↓ 调序并用 toast 播报新位置，`aria-keyshortcuts` 写在行上。行仍能用 Tab 聚焦，但 Enter / 空格不再打开员工（随 2026-12-03 的删除一起去掉）。
 - `staff-profile-editor` 档案标签就是实时预览编辑器：标记隐藏、列表 `•`、任务复选框、表格与 wikilink 部件，保存后写回 PROFILE.md，磁盘被别处改过时报 409 冲突（重新载入 / 查看差异 / 覆盖）。断言清单见下面「档案编辑器（实时预览）」一节。

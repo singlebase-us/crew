@@ -64,6 +64,7 @@ import type { GpuAcceleration } from "../../prefs/appToml";
 import { HandshakeGate } from "./gate";
 import { CLOSED_LINK, openLink, type TermLink } from "./link";
 import { donorFor, moveSlot, occupy, vacate } from "./slots";
+import { pointRect, pointerHints } from "../../widgets/pointerHint.ts";
 import "@xterm/xterm/css/xterm.css";
 
 // 终端保留多少行滚动内容，也是每次握手带的 `history`（PLAN §4.26 WB2）：切回停放的标签页、断线重连
@@ -113,7 +114,7 @@ export interface TermLook {
   options: ITerminalOptions;
   /** 用不用 WebGL（`terminal.gpu_acceleration`）。 */
   gpu: GpuAcceleration;
-  /** `.term-host[title]`：悬停在 OSC 8 链接上时的提示（跟界面语言）。 */
+  /** 悬停在链接上时的提示（跟界面语言），经统一提示组件画在指针下方（`widgets/pointerHint.ts`）。 */
   linkTitle: string;
 }
 
@@ -204,7 +205,7 @@ class Engine {
       // 只开 http / https（见 links.ts）。下划线和手形指针是 xterm 自带的悬停样式。
       linkHandler: {
         activate: (event, text) => activateLink(event, text, mac),
-        hover: () => this.showLinkTitle(),
+        hover: (event) => this.showLinkTitle(event),
         leave: () => this.hideLinkTitle(),
       },
       ...look.options,
@@ -218,7 +219,7 @@ class Engine {
     // 打开规则和 OSC 8 链接同一套（用户 2026-12-03：「终端里面的 URL 链接无法点击」）。
     terminal.loadAddon(
       new WebLinksAddon((event, uri) => activateLink(event, uri, mac), {
-        hover: () => this.showLinkTitle(),
+        hover: (event) => this.showLinkTitle(event),
         leave: () => this.hideLinkTitle(),
       }),
     );
@@ -350,14 +351,14 @@ class Engine {
     void copyText(text, systemClipboard());
   }
 
-  /** 悬停在链接上：`.term-host[title]` 提示按住哪个键单击打开。 */
-  private showLinkTitle(): void {
-    const owner = this.owner;
-    owner?.host?.setAttribute("title", owner.service.look.linkTitle);
+  /** 悬停在链接上：在指针处提示按住哪个键单击打开（链接画在画布里，没有元素可套 `Hint`）。 */
+  private showLinkTitle(event: MouseEvent): void {
+    const label = this.owner?.service.look.linkTitle ?? "";
+    if (label !== "") pointerHints.show(label, pointRect(event.clientX, event.clientY));
   }
 
   private hideLinkTitle(): void {
-    this.owner?.host?.removeAttribute("title");
+    pointerHints.hide();
   }
 
   /**

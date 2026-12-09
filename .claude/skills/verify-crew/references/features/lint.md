@@ -6,8 +6,8 @@ lint 检查整个数据目录（profile.toml、PROFILE.md、memory.toml、config
 
 - `lint-badge` 左栏底部 `#lint-badge`：读到 lint 结果后常驻，形态是警告图标 + 数字 / 勾图标 / 警告图标 + `?`（文本只剩数字或 `?`，图标在 `svg` 里；`aria-label` 说清是哪一种，`data-state` 是 `problems` / `ok` / `error`），点开弹层列出全部问题（包括不属于任何员工的 `config.toml` 等），员工条目带“打开 <name>”跳转。
 - `lint-warn` 员工详情页顶部（标签栏之上）的 `.lint-warn` 警告条：图标 + `这个员工有 N 个 lint 问题` + 每条的文件路径、问题、`提示：`；切换标签仍然可见。
-- `lint-row-mark` 左栏员工行末尾的警告图标（`title` 是 `N 个 lint 问题`，图标在行内 `span.st.b` 的 `svg` 里）。
-- `lint-error` `/api/lint` 读取失败时徽章显示 `lint ?`（`title` 是错误与提示），点开弹层显示错误，不会静默隐藏。
+- `lint-row-mark` 左栏员工行末尾的警告图标（悬停提示 `.tooltip` 与 `aria-label` 是 `N 个 lint 问题`，图标在行内 `span.st.b` 的 `svg` 里）。
+- `lint-error` `/api/lint` 读取失败时徽章显示 `lint ?`（悬停提示 `.tooltip` 与 `aria-label` 是「lint 检查失败，点开看原因」），点开弹层显示错误，不会静默隐藏。
 - `lint-clean` 没有任何问题时徽章显示勾图标（`--d`、`data-state="ok"`），警告条与左栏员工行的警告图标不出现；lint 结果还没读到时 `#lint-badge` 整个不渲染（不是 `hidden`）。
 - `lint-cli` `crew lint`：干净时 stdout `lint ok`、exit 0；有问题时列出问题、exit 1、每条带 `; hint: `；`--json` 是数组。
 

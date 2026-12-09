@@ -3,6 +3,7 @@
 
 import { createContext, useContext, useEffect } from "react";
 import { useT } from "../i18n/I18nProvider";
+import { Hint } from "../widgets/Tooltip.tsx";
 
 export interface ToastMessage {
   text: string;
@@ -40,17 +41,18 @@ export function ToastHost({ message, onClose }: { message: ToastMessage | null; 
       hidden={message === null}
     >
       <span id="toast-msg">{message?.text ?? ""}</span>
-      <button
-        id="toast-close"
-        className="toast-close"
-        type="button"
-        aria-label={t("Dismiss notification")}
-        title={t("Dismiss notification")}
-        hidden={!error}
-        onClick={onClose}
-      >
-        ×
-      </button>
+      <Hint label={t("Dismiss notification")}>
+        <button
+          id="toast-close"
+          className="toast-close"
+          type="button"
+          aria-label={t("Dismiss notification")}
+          hidden={!error}
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </Hint>
     </div>
   );
 }

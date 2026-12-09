@@ -22,6 +22,13 @@
 //    写 `color` 的规则里就算违规；`.row .name` 这类共用规则上的 ellipsis 必须被更具体的在岗 `clip`
 //    盖住，而且实例行与组头各要一条（只盖住一半，另一半的名字又会露出「…」）。
 //
+// 8. 悬停提示（用户 2026-12-09：「我们要有自己的 tooltip 组件」）：界面代码（`web/src`、`desktop/ui/src`，
+//    不含测试与 `web/dev/`）不写原生 `title` 提示，提示只经 `widgets/Tooltip.tsx` 的 `Hint`（不在 React 树
+//    里的 DOM 用 `data-hint` / `widgets/pointerHint.ts`）。拦的写法见 `NATIVE_TITLES`。`<Modal title={…}>`、
+//    `PaneTitleBar` 的 `title` 这类组件 prop 是弹层 / 面板标题，不是提示，不算；SVG 的 `<title>` 元素是图形
+//    的可访问名称，也不算（写法是元素，不是属性，正则本来就不匹配）。没有例外表：要加例外先改 PLAN §4.14
+//    「悬停提示」并取得 Commander 同意（同 role / svg 两张名单，只能删不能加）。
+//
 // 判定逻辑是纯函数，下半部分先用造出来的文件表单测（每种违规、每种绕过写法各一条），再对真实代码跑。
 
 import assert from "node:assert/strict";
@@ -328,6 +335,85 @@ function staleSvgExceptions(sources: readonly Source[]): string[] {
   });
 }
 
+/**
+ * 原生 `title` 提示与绕过统一组件的写法（规则 8）。每条一个 `g` 正则，只用 `matchAll`（不碰 `lastIndex`）。
+ * DOM 元素上的 JSX `title=` 不靠正则：属性值里的 `>`（比较、泛型、JSX 值）会让正则提前断开标签，见
+ * `domTitleAttr`（评审 P1-2）。造 DOM 的属性对象（CodeMirror 的 mark / widget、`createElement`）：
+ * `editor/`、`term/` 下任何 `title` 键都算（简写、带引号、嵌套都认；这两处现在一个也没有）；别处认
+ * `createElement(…)` 语句里的、`attributes: {…}` 里的、和 `class:` 同在一个对象里的 `title` 键。
+ * 不在检查范围内的写法：`el.title = …`（和数据对象的 `patch.title = …` 分不开）、
+ * `Object.assign(el, { title })`、`setAttribute(变量, …)`。
+ */
+/** 对象里的 `title` 键：`title:`、简写 `{ title }` / `{ a, title, b }`、带引号的 `"title":`。 */
+const TITLE_KEY = String.raw`(?:\btitle\s*[:,}]|["'\x60]title["'\x60]\s*:)`;
+const NATIVE_TITLES: readonly { pattern: RegExp; what: string; only?: (file: string) => boolean }[] = [
+  { pattern: /\bsetAttribute\(\s*["'`]title["'`]/gu, what: 'setAttribute("title", …)' },
+  { pattern: new RegExp(String.raw`\bcreateElement\(\s*["'\x60][a-z][\w-]*["'\x60]\s*,[^;]*?${TITLE_KEY}`, "gu"), what: "a DOM element built with a title attribute" },
+  { pattern: new RegExp(String.raw`\battributes\s*:\s*\{[^;]*?${TITLE_KEY}`, "gu"), what: "a title in an attribute object" },
+  { pattern: new RegExp(String.raw`\{[^{};]*\bclass\s*:[^{};]*${TITLE_KEY}`, "gu"), what: "a title in an attribute object" },
+  { pattern: new RegExp(String.raw`\{[^{};]*${TITLE_KEY}[^{};]*\bclass\s*:`, "gu"), what: "a title in an attribute object" },
+  {
+    pattern: new RegExp(TITLE_KEY, "gu"),
+    what: "a title key in editor/ or term/ (those build DOM by hand; use data-hint or pointerHints)",
+    only: (file) => file.startsWith("editor/") || file.startsWith("term/"),
+  },
+  { pattern: /\bfrom\s+["']@radix-ui\/react-tooltip["']/gu, what: "@radix-ui/react-tooltip outside widgets/Tooltip.tsx" },
+  { pattern: /data-hint/gu, what: "data-hint outside editor/ (React code wraps the element in <Hint>)" },
+];
+
+/**
+ * 有没有小写 JSX 标签（DOM 元素）带 `title=` 属性。从 `<` + 小写标签名起往后扫：记 `{}` 深度和引号，
+ * 深度 0 时遇到 `>` 才是标签结束，深度 0 时遇到「空白 + `title` + `=`」就是违规。标签名前面必须不是
+ * 标识符字符（`Array<string>`、`useState<T>` 不是标签），后面必须是空白、`/` 或 `>`（`i<n;` 不是标签）。
+ */
+function domTitleAttr(text: string): boolean {
+  for (const start of text.matchAll(/(?<![\w$.)\]])<([a-z][\w-]*)(?=[\s/>])/gu)) {
+    let i = (start.index ?? 0) + start[0].length;
+    let depth = 0;
+    let quote: string | null = null;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (quote !== null) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{") depth++;
+      else if (c === "}") {
+        depth--;
+        // 认错了起点（表达式里的 `a <b …`）：括号先合上了，不是标签。
+        if (depth < 0) break;
+      } else if (depth === 0 && c === ">") break;
+      else if (depth === 0 && /\s/u.test(c ?? "") && /^\s+title\s*=(?!=)/u.test(text.slice(i, i + 40))) return true;
+    }
+  }
+  return false;
+}
+/** 哪些文件可以碰规则 8 里的哪一条：统一组件自己用 Radix Tooltip、认 `data-hint`；CodeMirror 造的 DOM 用 `data-hint`。 */
+function titleRuleApplies(file: string, what: string): boolean {
+  if (file === "widgets/Tooltip.tsx") return !what.startsWith("@radix-ui/react-tooltip") && !what.startsWith("data-hint");
+  if (file.startsWith("editor/")) return !what.startsWith("data-hint");
+  return true;
+}
+
+/** 哪些文件写了原生提示或绕过了统一组件（`file: 写法`，同一文件同一写法只报一次）。 */
+function nativeTitles(sources: readonly Source[]): string[] {
+  const found: string[] = [];
+  for (const source of sources) {
+    const text = code(source.text);
+    const hits = new Set<string>();
+    if (domTitleAttr(text)) hits.add("title= on a DOM element");
+    for (const { pattern, what, only } of NATIVE_TITLES) {
+      if (only !== undefined && !only(source.file)) continue;
+      if (!titleRuleApplies(source.file, what)) continue;
+      if ([...text.matchAll(pattern)].length > 0) hits.add(what);
+    }
+    for (const what of hits) found.push(`${source.file}: ${what} (use Hint from web/src/widgets/Tooltip.tsx, PLAN §4.14)`);
+  }
+  return found;
+}
+
 /** `DropdownMenu.Root` 的模态默认值（`@radix-ui/react-dropdown-menu`）会在打开时注入 `<style>`：见 PLAN §2/§4.14。 */
 const MODAL_MENU = /<(?:DropdownMenu|Menu)\.Root\b(?:=>|[^<>])*/gu;
 
@@ -622,6 +708,57 @@ test("a dropdown menu is imported as import * as DropdownMenu, so every root is 
   ]);
 });
 
+test("native title hints and bypasses of the Hint component are reported; component title props and svg <title> are not", () => {
+  const hint = (file: string, text: string): string[] => nativeTitles([{ file, text }]);
+  const says = (file: string, ...whats: string[]) => whats.map((what) => `${file}: ${what} (use Hint from web/src/widgets/Tooltip.tsx, PLAN §4.14)`);
+  const DOM = "title= on a DOM element";
+  const OBJ = "a title in an attribute object";
+  const DIR = "a title key in editor/ or term/ (those build DOM by hand; use data-hint or pointerHints)";
+  assert.deepEqual(hint("shell/A.tsx", '<div className="x" title="a hint" />'), says("shell/A.tsx", DOM));
+  // 多行属性、前面的属性值里有箭头函数，都不影响。
+  assert.deepEqual(hint("shell/B.tsx", '<button\n  onClick={() => go()}\n  title={t("Go")}\n>x</button>'), says("shell/B.tsx", DOM));
+  // 评审 P1-2 的 A、B、C：前面属性值里的比较运算符、TS 泛型、JSX 值都不会让标签提前结束。
+  assert.deepEqual(hint("shell/PA.tsx", '<div className={n > 1 ? "a" : "b"} title="x" />'), says("shell/PA.tsx", DOM));
+  assert.deepEqual(
+    hint("shell/PB.tsx", "<div onClick={(e: MouseEvent<HTMLDivElement>) => go(e)} title=\"x\" />"),
+    says("shell/PB.tsx", DOM),
+  );
+  assert.deepEqual(hint("shell/PC.tsx", '<div icon={<Icon />} title="x" />'), says("shell/PC.tsx", DOM));
+  assert.deepEqual(hint("term/session/S.ts", 'host.setAttribute("title", look.linkTitle);'), says("term/session/S.ts", 'setAttribute("title", …)'));
+  // D、E、F：editor/ 下任何写法的 title 键都算（简写、带引号、前面先有嵌套对象）。
+  assert.deepEqual(hint("editor/PD.ts", 'const a = el("a", { title }, label);'), says("editor/PD.ts", DIR));
+  assert.deepEqual(hint("editor/PE.ts", 'const a = el("a", { "title": tr("Open") });'), says("editor/PE.ts", DIR));
+  assert.deepEqual(hint("editor/PF.ts", 'const a = el("a", { style: { color: "red" }, title: tr("Open") });'), says("editor/PF.ts", DIR));
+  // G：CodeMirror 自己的 attributes 写法，放在哪个目录都算。
+  assert.deepEqual(hint("widgets/PG.ts", 'Decoration.mark({ attributes: { title: "x" } });'), says("widgets/PG.ts", OBJ));
+  // H：class 不在第一个键也算。
+  assert.deepEqual(hint("widgets/PH.ts", 'mark(a, b, { "data-x": "1", class: "a", title: "x" });'), says("widgets/PH.ts", OBJ));
+  assert.deepEqual(hint("widgets/PH2.ts", 'mark(a, b, { title: "x", class: "a" });'), says("widgets/PH2.ts", OBJ));
+  assert.deepEqual(
+    hint("shell/PCE.ts", 'const n = document.createElement("span", { is: "x" }); const m = createElement("a", { "title": t("x") });'),
+    says("shell/PCE.ts", "a DOM element built with a title attribute"),
+  );
+  assert.deepEqual(
+    hint("shell/C.tsx", 'import * as Tooltip from "@radix-ui/react-tooltip";'),
+    says("shell/C.tsx", "@radix-ui/react-tooltip outside widgets/Tooltip.tsx"),
+  );
+  assert.deepEqual(
+    hint("shell/D.tsx", '<span data-hint={t("Saved")} />'),
+    says("shell/D.tsx", "data-hint outside editor/ (React code wraps the element in <Hint>)"),
+  );
+  assert.deepEqual(hint("desktop/ui/src/App.tsx", '<p title="x">y</p>'), says("desktop/ui/src/App.tsx", DOM));
+
+  // 不算的：组件的 `title` prop、SVG 的 `<title>` 元素、注释、数据对象、泛型与比较、统一组件自己、CodeMirror 的 data-hint。
+  assert.deepEqual(hint("shell/E.tsx", '<Modal title={t("Undo failed")} onClose={close}>x</Modal>'), []);
+  assert.deepEqual(hint("shell/F.tsx", '<PaneTitleBar title={title} focused={focused} />'), []);
+  assert.deepEqual(hint("shell/G.tsx", '<svg role="img"><title>{label}</title><path d="M0 0" /></svg>'), []);
+  assert.deepEqual(hint("shell/H.tsx", "// 以前这里是 title={label}\nconst x = 1;"), []);
+  assert.deepEqual(hint("pages/I.ts", 'const body = { title: title.trim(), text };\nconfirm({ title: t("Retire") });'), []);
+  assert.deepEqual(hint("pages/J.tsx", 'const r = useRef<HTMLElement>(null);\nif (i<n) x = { title: 1 };\nconst k = a < b && c; const o = { title };'), []);
+  assert.deepEqual(hint("widgets/Tooltip.tsx", 'import * as Tooltip from "@radix-ui/react-tooltip";\nclosest("[data-hint]");'), []);
+  assert.deepEqual(hint("editor/K.ts", 'el("a", { class: "wikilink", "data-hint": tr("Open") });'), []);
+});
+
 test("component libraries and the Radix packages that inject <style> are not dependencies", () => {
   assert.deepEqual(
     bannedDeps({
@@ -648,6 +785,23 @@ function readSources(): Source[] {
       if (entry.isDirectory()) walk(rel);
       else if (/\.tsx?$/u.test(entry.name) && !/\.test\.ts$/u.test(entry.name) && !entry.name.endsWith(".d.ts")) {
         out.push({ file: rel, text: readFileSync(posix.join(root, rel), "utf8") });
+      }
+    }
+  };
+  walk("");
+  return out;
+}
+
+/** `desktop/ui/src` 的界面代码（选择页），文件名带上 `desktop/ui/src/` 前缀，免得和 `web/src` 的同名文件混在一起。 */
+function readDesktopSources(): Source[] {
+  const root = fileURLToPath(new URL("../../desktop/ui/src/", import.meta.url));
+  const out: Source[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(posix.join(root, dir), { withFileTypes: true })) {
+      const rel = dir === "" ? entry.name : `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(rel);
+      else if (/\.tsx?$/u.test(entry.name) && !/\.test\.ts$/u.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+        out.push({ file: `desktop/ui/src/${rel}`, text: readFileSync(posix.join(root, rel), "utf8") });
       }
     }
   };
@@ -789,6 +943,10 @@ test("web/src draws no <svg> of its own outside the registered files (PLAN §4.1
 
 test("the registered <svg> exceptions are still needed (PLAN §4.14 / AGENTS.md: the list may shrink, not grow)", () => {
   assert.deepEqual(staleSvgExceptions(readSources()), []);
+});
+
+test("web/src and desktop/ui/src show hover hints only through the Hint component, never a native title (PLAN §4.14)", () => {
+  assert.deepEqual(nativeTitles([...readSources(), ...readDesktopSources()]), []);
 });
 
 test("every DropdownMenu root in web/src is non-modal (PLAN §4.14)", () => {
