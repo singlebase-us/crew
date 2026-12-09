@@ -4,10 +4,11 @@
 // 视图层不认员工和终端，所以这里只按内容键顺序画标签页，不查名字；「有没有未保存的修改」同样由
 // 调用方（`dirty`）回答。
 //
-// 视觉（视觉稿 2026-12-01，用户拍板）：标签 26px 贴顶栏下沿；左端是种类字形（不靠颜色区分种类，
+// 视觉（视觉稿 2026-12-01，用户拍板）：标签贴顶栏下沿（2026-12-09 起 32px）；左端是种类字形（不靠颜色区分种类，
 // 种类不是状态）：员工实例终端用 `Bot`，网页新开的 shell 与其它终端用 `SquareTerminal`；右端一个槽位——
 // 常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×；
-// 选中用下沿 2px 强调边。「+」在滚动区之外，挤到 88px 就改横向滚动。
+// 选中的标签「内嵌」进下面的内容（用户 2026-12-09，照 Obsidian）：同一个底色、底部反向圆角，样式全在
+// `app.css` 的 `.sheet-tab`，位置动画在 `tabMotion.ts`。「+」在滚动区之外，挤到 88px 就改横向滚动。
 //
 // 键盘用户不需要额外的 tab 语义：每个标签页是两个普通的 `<button>`（选中、关闭），Tab 键能走到，
 // `Ctrl+Tab` 由 `App` 的命令处理。
@@ -31,11 +32,12 @@ import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { Hint } from "../../widgets/Tooltip.tsx";
 import { carries, decodeDrag, dropIndex, PANE_TYPE, SHEET_TYPE } from "../model/drag.ts";
-import { canCloseSheet, canMoveSheet, canTakePane, TAB_TITLE_MAX } from "../model/sheets.ts";
+import { canCloseSheet, canMoveSheet, canTakePane, isPageSheet, TAB_TITLE_MAX } from "../model/sheets.ts";
 import { type Content, sheetContent, type Workspace } from "../model/sheets.ts";
 import { activatesSheet, type TabClickPart } from "../model/tabClick.ts";
 import { PinGlyph } from "./PinGlyph";
 import { sheetName } from "./sheetName.ts";
+import { prefersReducedMotion, useTabMotion, whenStripSettles } from "./tabMotion.ts";
 import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 
 /** 左端种类图标：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
@@ -86,6 +88,8 @@ export interface SheetBarProps {
   onMove: (sheetId: string, at: number) => void;
   /** 一格面板被拖到这一页的标签上：搬进这一页（WK5）。 */
   onDropPane: (leafId: string, sheetId: string) => void;
+  /** 标签位置动画开不开：实例与员工数据到之前是否（名字会从地址换成正式叫法，那次换宽不该让整排标签滑）。 */
+  motion: boolean;
 }
 
 export function SheetBar({
@@ -103,6 +107,7 @@ export function SheetBar({
   onNew,
   onMove,
   onDropPane,
+  motion,
 }: SheetBarProps) {
   const t = useT();
   const strip = useRef<HTMLDivElement | null>(null);
@@ -211,12 +216,25 @@ export function SheetBar({
   };
 
   // 溢出与「左边还藏着标签」：两者都用 mask 渐隐表示（`data-over` / `data-shift`）。
-  const measure = useCallback(() => {
+  // 标签条宽度正在补间时不量：半路的宽度比内容窄，会被当成溢出（用户看到两端闪一下渐隐），补间完再量。
+  const measureNow = useCallback(() => {
     const el = strip.current;
     if (el === null) return;
     setOverflow(el.scrollWidth > el.clientWidth + 1);
     setShifted(el.scrollLeft > 0);
   }, []);
+  const measure = useCallback(() => {
+    const el = strip.current;
+    if (el !== null) whenStripSettles(el, measureNow);
+  }, [measureNow]);
+
+  // 新开、关闭、换位置后标签滑到新位置，不跳（用户 2026-12-09）；名字还没取到正式叫法前只记位置。
+  // 只有这些会改标签的位置或宽度：哪几页、什么顺序、名字、固定、预览斜体、哪一页在改名。键不变的提交只记位置，
+  // 字体晚到、缩放、界面字体设置这类不经 React 的布局变化不会在下一次随便什么重渲染时被补成一次滑动。
+  const motionKey =
+    ws.sheets.map((sheet) => `${sheet.id}\u0000${sheetName(sheet, label)}\u0000${sheet.pinned ? 1 : 0}${sheet.preview ? 1 : 0}`).join("\u0001") +
+    `\u0002${renaming?.sheetId ?? ""}`;
+  useTabMotion(strip, motion, motionKey);
 
   // 滚轮左右滚（用户 2026-12-02，参照 VS Code）：溢出时竖滚与横滑都滚标签条，Ctrl+滚轮仍是缩放。
   useTabStripWheel(strip, measure);
@@ -230,17 +248,22 @@ export function SheetBar({
     return () => observer.disconnect();
   }, [measure, ws.sheets.length]);
 
-  // 当前标签页始终滚进视野：12 个标签在 1280 窗口里必然溢出。
+  // 当前标签页始终滚进视野：12 个标签在 1280 窗口里必然溢出。按补间结束后的宽度判断（同上），平滑滚过去，
+  // 减少动态效果时直接跳到位；滚动中的 `data-shift` 由 `onScroll` 跟着量。
   useEffect(() => {
     const el = strip.current;
-    const tab = el?.querySelector<HTMLElement>(`[data-sheet="${ws.active ?? ""}"]`);
-    if (el === null || !tab) return;
-    if (tab.offsetLeft < el.scrollLeft || tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth) {
-      el.scrollLeft = tab.offsetLeft - 8;
-      measure();
-    }
+    if (el === null) return;
+    whenStripSettles(el, () => {
+      const tab = el.querySelector<HTMLElement>(`[data-sheet="${ws.active ?? ""}"]`);
+      if (!tab) return;
+      if (tab.offsetLeft < el.scrollLeft || tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth) {
+        el.scrollTo({ left: tab.offsetLeft - 8, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+        measure();
+      }
+    });
   }, [ws.active, measure]);
 
+  const activeSheet = ws.sheets.find((sheet) => sheet.id === ws.active);
   return (
     <>
       <div
@@ -252,6 +275,8 @@ export function SheetBar({
         data-tauri-drag-region="false"
         data-over={overflow ? "1" : "0"}
         data-shift={shifted ? "1" : "0"}
+        // 选中标签和下面的内容同一个底色：整页标签页（员工页、设置）下面是页面底色，分屏页下面是聚焦格的标题栏。
+        data-page={activeSheet !== undefined && isPageSheet(activeSheet) ? "1" : "0"}
         onScroll={measure}
       >
         {ws.sheets.map((sheet, index) => {
