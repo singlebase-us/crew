@@ -53,6 +53,32 @@ export function shellAddresses(instances: Instances | null): ReadonlySet<string>
 }
 
 /**
+ * 退出时要不要按「网页 shell」处理（X1，用户 2026-12-09：网页 shell 非零退出不弹提示）。是网页 shell、且此刻
+ * 不在在岗集合里才算：在它里面前台 `crew run` 的员工崩掉要弹，那种地址同时在 `shells` 与 `terminals` 里。
+ */
+export function exitsAsPageShell(
+  shells: ReadonlySet<string>,
+  onDuty: ReadonlySet<string>,
+  address: string,
+): boolean {
+  return isShell(shells, address) && !onDuty.has(address);
+}
+
+/**
+ * 跨轮询的网页 shell 集合（评审 P2-1）：`/api/instances` 的 `shells` 读不到（`null`、或 `WB1` 之前的 serve 没有
+ * 这个键）时沿用上一次读到的，再并上这一次页面里刚开出来的（`next` 里那些我们自己也知道的地址）；读得到就以
+ * 这一次为准，关掉的 shell 不再算。不沿用的话，服务端这一组偶尔读不到时网页 shell 自己退出会被当成员工实例
+ * 弹提示。口径与 X4 的 `gone.ts::afterPoll` 一致：读不到是「不知道」，不是「一个都没有」。
+ */
+export function keptShells(
+  previous: ReadonlySet<string>,
+  next: ReadonlySet<string>,
+  readable: boolean,
+): ReadonlySet<string> {
+  return readable ? next : withOpenedShells(previous, [...next]);
+}
+
+/**
  * 在岗列表里的地址（`/api/instances` 的 `terminals`，带 `crew=1` 的终端）。网页 shell 里前台 `crew run`
  * 期间，那个终端带着员工 label、也在这里（用户 2026-12-03，fix/sh-names）。
  */
