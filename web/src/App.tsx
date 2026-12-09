@@ -54,6 +54,7 @@ import { wantsNativeMenu } from "./shell/nativeMenu";
 import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
+import { OverlayScrollbar } from "./widgets/OverlayScrollbar";
 import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
 import { helpKeys, platformOf } from "./term/clipboardKeys";
 import { useTheme, useThemeChoice } from "./shell/theme";
@@ -154,6 +155,8 @@ export function App() {
   const [asideOpen, setAsideOpen] = useState<boolean>(storedAsideOpen);
   // 收起再展开时还是拖过的宽度：宽度和折叠分开存。
   const [asideWidth, setAsideWidth] = useAsideWidth();
+  // 左栏的滚动区：原生滚动条藏掉，由 `OverlayScrollbar` 画覆盖式细条（用户 2026-12-09）。
+  const asideBodyRef = useRef<HTMLDivElement>(null);
 
   // toast 的状态在 `main.tsx` 的 `ToastProvider` 里（WK4 评审 I1）：`App` 自己也要弹「结束失败」，
   // 而组件读不到自己返回值里才提供的 context，所以持有者提到了 `App` 外面。
@@ -1009,7 +1012,7 @@ export function App() {
             顶栏只在右侧主区上方。收起时面板仍挂着（只是 hidden），在岗树的展开状态不丢。 */}
         <aside id="aside" hidden={!asideOpen}>
           {asideOpen ? <AsideHead onCollapse={toggleAside} /> : null}
-          <div className="aside-body">
+          <div className="aside-body" ref={asideBodyRef}>
             <Aside
               rootDirs={rootDirs}
               instances={instances}
@@ -1046,6 +1049,7 @@ export function App() {
               ending={optimisticEnds.ending}
               onRenamed={refreshInstances}
             />
+            <OverlayScrollbar target={asideBodyRef} />
           </div>
           <AsideFoot
             settingsActive={route.kind === "settings"}
