@@ -13,6 +13,9 @@ fn cfg() -> Targets {
         names: vec![OsString::from("app.toml")],
         dirs: vec![PathBuf::from("/cfg")],
         aliases: vec![(PathBuf::from("/cfg"), PathBuf::from("/cfg"))],
+        pattern_dir: None,
+        quiet: Vec::new(),
+        unchecked: Vec::new(),
     }
 }
 
@@ -473,4 +476,240 @@ fn events_in_canonical_form_still_count() {
     assert!(targets.counts(&gone));
     // Watched again under the path it was watched by.
     assert_eq!(targets.touched_dirs(&gone), std::slice::from_ref(&via));
+}
+
+/// The folder mode (ADR 0009 §3.9): any theme file name in `themes/`
+/// counts, other names there and other folders' files do not; the config
+/// folder's events count only for `themes` itself.
+#[test]
+fn theme_files_wake_the_themes_watcher() {
+    let root = Scratch::new("appwatch-themes-names");
+    let themes = root.0.join(crate::themedir::DIR_NAME);
+    std::fs::create_dir(&themes).unwrap();
+    let targets = Targets::of_themes(&themes);
+    assert_eq!(targets.dirs, [root.0.clone(), themes.clone()]);
+    assert_eq!(targets.quiet, [root.0.clone(), themes.clone()]);
+    assert_eq!(targets.unchecked, std::slice::from_ref(&root.0));
+    let at = |p: &Path, kind| Ok(notify::Event::new(kind).add_path(p.to_path_buf()));
+    let modify = EventKind::Modify(ModifyKind::Any);
+    for name in ["one.json", "Two.JSON", "new.json"] {
+        assert!(targets.counts(&at(&themes.join(name), modify)), "{name}");
+        let read = EventKind::Access(AccessKind::Open(AccessMode::Any));
+        assert!(!targets.counts(&at(&themes.join(name), read)), "{name}");
+    }
+    for name in [".one.json.swp", "one.json~", "notes.txt", ".hidden.json"] {
+        assert!(!targets.counts(&at(&themes.join(name), modify)), "{name}");
+    }
+    // In the config folder: app.toml, cache.json and a stray JSON file are
+    // not theme files; `themes` coming and going is.
+    for name in ["app.toml", "cache.json", "one.json"] {
+        assert!(!targets.counts(&at(&root.0.join(name), modify)), "{name}");
+    }
+    let made = at(&themes, EventKind::Create(CreateKind::Folder));
+    assert!(targets.counts(&made));
+    assert_eq!(targets.touched_dirs(&made), std::slice::from_ref(&themes));
+    // A theme file in some other folder is not one.
+    assert!(!targets.counts(&at(&root.0.join("x").join("one.json"), modify)));
+}
+
+/// A themes watch whose round scans the folder like the shell does.
+struct ThemesWatch {
+    dir: Arc<crate::themedir::ThemeDir>,
+    /// One message per scan that found a change: its revision.
+    changes: mpsc::Receiver<u64>,
+    /// One message per round, changed or not (review P1-1: a round woken
+    /// by the scans' own reads finds no change, so only counting rounds
+    /// shows it).
+    rounds: mpsc::Receiver<()>,
+    warnings: mpsc::Receiver<String>,
+}
+
+impl ThemesWatch {
+    fn start(themes: &Path) -> ThemesWatch {
+        let dir = Arc::new(crate::themedir::ThemeDir::new(themes.to_path_buf()));
+        // The page's first `get_themes`.
+        dir.refresh().unwrap();
+        let (tx, changes) = mpsc::channel();
+        let (rtx, rounds) = mpsc::channel();
+        let (wtx, warnings) = mpsc::channel();
+        let scanning = Arc::clone(&dir);
+        spawn_themes(
+            themes.to_path_buf(),
+            move || {
+                let r = scanning.refresh().unwrap();
+                if r.changed {
+                    let _ = tx.send(r.view.revision);
+                }
+                let _ = rtx.send(());
+            },
+            move |w| {
+                let _ = wtx.send(w.to_owned());
+            },
+        )
+        .unwrap();
+        let watch = ThemesWatch {
+            dir,
+            changes,
+            rounds,
+            warnings,
+        };
+        // The watch's own first round: it reads the folder, nothing changed.
+        assert_eq!(watch.rounds_within(SILENCE), 1);
+        watch
+    }
+
+    /// The rounds run within `d` from now (and any not counted yet).
+    fn rounds_within(&self, d: Duration) -> usize {
+        std::thread::sleep(d);
+        self.rounds.try_iter().count()
+    }
+
+    /// `act` changes the folder: exactly one round follows, and it finds
+    /// the change as `revision`. The scan reads every theme file; a watch
+    /// woken by those reads would run a round every 150 ms.
+    fn one_round(&self, revision: u64, act: impl FnOnce()) {
+        act();
+        assert_eq!(self.changes.recv_timeout(WAIT), Ok(revision));
+        assert_eq!(self.rounds_within(SILENCE), 1);
+    }
+
+    /// `act` is no reason to look: no round at all.
+    fn no_round(&self, act: impl FnOnce()) {
+        act();
+        assert_eq!(self.rounds_within(SILENCE), 0);
+        assert_eq!(self.changes.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+}
+
+/// Real inotify: adding, editing and removing a theme file each run one
+/// round; the scans' own reads (`Access`) do not wake the watch again, and
+/// other files in the folder or the config folder wake it not at all.
+#[test]
+fn a_theme_file_change_reaches_the_callback_once() {
+    let root = Scratch::new("appwatch-themes-edit");
+    let themes = root.0.join(crate::themedir::DIR_NAME);
+    std::fs::create_dir(&themes).unwrap();
+    let watch = ThemesWatch::start(&themes);
+
+    watch.one_round(2, || std::fs::write(themes.join("one.json"), "{}").unwrap());
+    watch.one_round(3, || {
+        hand_edit_at(&themes.join("one.json"), "{\"name\":\"one\"}")
+    });
+    watch.no_round(|| {
+        std::fs::write(themes.join("notes.txt"), "x").unwrap();
+        std::fs::write(root.0.join("app.toml"), "[ui]\n").unwrap();
+        std::fs::write(root.0.join("cache.json"), "{}").unwrap();
+    });
+    // Reading the files, as the page's `get_themes` does, is no reason
+    // either.
+    watch.no_round(|| {
+        watch.dir.refresh().unwrap();
+        std::fs::read(themes.join("one.json")).unwrap();
+    });
+    watch.one_round(4, || std::fs::remove_file(themes.join("one.json")).unwrap());
+    assert!(watch.dir.refresh().unwrap().view.files.is_empty());
+    assert_eq!(watch.warnings.try_recv(), Err(mpsc::TryRecvError::Empty));
+}
+
+/// Real inotify: `themes/` removed, then made again a while later, is
+/// watched again through the config folder's watch, without a warning.
+#[test]
+fn a_removed_themes_folder_is_watched_again() {
+    let root = Scratch::new("appwatch-themes-folder");
+    let themes = root.0.join(crate::themedir::DIR_NAME);
+    std::fs::create_dir(&themes).unwrap();
+    std::fs::write(themes.join("one.json"), "{}").unwrap();
+    let watch = ThemesWatch::start(&themes);
+
+    watch.one_round(2, || std::fs::remove_dir_all(&themes).unwrap());
+    assert!(watch.dir.refresh().unwrap().view.error.is_some());
+    // Made again well after that round: nothing polls, the config folder's
+    // watch sees it.
+    watch.one_round(3, || std::fs::create_dir(&themes).unwrap());
+    watch.one_round(4, || std::fs::write(themes.join("two.json"), "{}").unwrap());
+    assert_eq!(
+        watch.dir.refresh().unwrap().view.files[0].name,
+        "two.json".to_owned()
+    );
+    assert_eq!(watch.warnings.try_recv(), Err(mpsc::TryRecvError::Empty));
+}
+
+/// Review P2-5, real inotify: a theme file linked into another folder
+/// (dotfiles); editing the file it points to runs one round, other files
+/// in that folder none, and a link added later is followed too.
+#[cfg(unix)]
+#[test]
+fn an_edit_of_a_linked_theme_reaches_the_callback() {
+    let root = Scratch::new("appwatch-themes-link");
+    let themes = root.0.join(crate::themedir::DIR_NAME);
+    let dots = root.0.join("dotfiles");
+    let more = root.0.join("more");
+    for d in [&themes, &dots, &more] {
+        std::fs::create_dir(d).unwrap();
+    }
+    std::fs::write(dots.join("mine.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(dots.join("mine.json"), themes.join("mine.json")).unwrap();
+    let targets = Targets::of_themes(&themes);
+    assert_eq!(
+        targets.dirs,
+        [
+            root.0.clone(),
+            themes.clone(),
+            std::fs::canonicalize(&dots).unwrap()
+        ]
+    );
+    assert_eq!(
+        targets.names,
+        [OsString::from("themes"), OsString::from("mine.json")]
+    );
+
+    let watch = ThemesWatch::start(&themes);
+    watch.one_round(2, || hand_edit_at(&dots.join("mine.json"), "{\"v\":2}"));
+    watch.no_round(|| std::fs::write(dots.join("other.json"), "{}").unwrap());
+
+    // A new link: its own event brings the round that watches its folder.
+    std::fs::write(more.join("late.json"), "{}").unwrap();
+    watch.one_round(3, || {
+        std::os::unix::fs::symlink(more.join("late.json"), themes.join("late.json")).unwrap()
+    });
+    watch.one_round(4, || hand_edit_at(&more.join("late.json"), "{\"v\":3}"));
+    assert_eq!(watch.warnings.try_recv(), Err(mpsc::TryRecvError::Empty));
+}
+
+/// Review P2-1, real inotify: a theme link whose file does not exist yet
+/// (dotfiles not checked out) has its folder watched, so the file showing
+/// up there is seen.
+#[cfg(unix)]
+#[test]
+fn a_dangling_theme_link_is_seen_when_its_file_appears() {
+    let root = Scratch::new("appwatch-themes-dangling");
+    let themes = root.0.join(crate::themedir::DIR_NAME);
+    let dots = root.0.join("dotfiles");
+    std::fs::create_dir(&themes).unwrap();
+    std::fs::create_dir(&dots).unwrap();
+    std::os::unix::fs::symlink(dots.join("later.json"), themes.join("later.json")).unwrap();
+    // Its folder does not exist either: nothing to watch, no warning.
+    std::os::unix::fs::symlink(root.0.join("nowhere/x.json"), themes.join("x.json")).unwrap();
+    let targets = Targets::of_themes(&themes);
+    assert_eq!(targets.dirs, [root.0.clone(), themes.clone(), dots.clone()]);
+
+    let watch = ThemesWatch::start(&themes);
+    assert!(watch.dir.refresh().unwrap().view.files.is_empty());
+    watch.one_round(2, || hand_edit_at(&dots.join("later.json"), "{}"));
+    assert_eq!(
+        watch.dir.refresh().unwrap().view.files[0].name,
+        "later.json".to_owned()
+    );
+    assert_eq!(watch.warnings.try_recv(), Err(mpsc::TryRecvError::Empty));
+}
+
+#[test]
+fn the_themes_warning_names_the_folder() {
+    assert_eq!(
+        cannot_watch_themes(
+            Path::new("/cfg/themes"),
+            "it is on 9p, which reports no file events"
+        ),
+        "crew-desktop: cannot watch /cfg/themes for changes to theme files: it is on 9p, which reports no file events\nhint: theme files changed outside the app apply when the page is reloaded or the app restarts"
+    );
 }

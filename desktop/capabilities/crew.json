@@ -1,6 +1,6 @@
 {
   "identifier": "crew-window",
-  "description": "crew 窗口（本地页 app.html，PLAN §4.31）：网页经外壳的命令转发 /api/* 与终端流（api、term_*），读外壳数据（get_desktop），连 serve 的进度与重试（get_backend、retry_start；收 `backend-state` 事件），切换运行位置（switch_location），告诉托盘语言（set_ui_lang）和窗口背景用的主题（set_ui_theme），列出本机字体（list_fonts），首帧画好后请外壳显示窗口（page_ready），读写本机 app.toml（get_app_config、set_app_config，不能写 [location]，PLAN §4.36.5），设置缩放（webview set zoom），收 `backend-restarted` 与 `serve-event`（serve 推来的员工变化，PLAN §4.35）事件（event listen / unlisten），外加窗口控制六项（拖动、最小化、最大化/还原、关闭；标题栏由网页自己画，PLAN §4.12「窗口控制」）。没有 remote：只有 app 自带的页面能用这些命令；不开选择页的 get_state / start / set_tray_texts，也不开文件系统、shell、opener 权限。",
+  "description": "crew 窗口（本地页 app.html，PLAN §4.31）：网页经外壳的命令转发 /api/* 与终端流（api、term_*），读外壳数据（get_desktop），连 serve 的进度与重试（get_backend、retry_start；收 `backend-state` 事件），切换运行位置（switch_location），告诉托盘语言（set_ui_lang）和窗口背景用的主题（set_ui_theme），列出本机字体（list_fonts），首帧画好后请外壳显示窗口（page_ready），读写本机 app.toml（get_app_config、set_app_config，不能写 [location]，PLAN §4.36.5），读 themes/ 下的主题文件原文（get_themes，收 `themes-changed` 事件，ADR 0009 §3.9），设置缩放（webview set zoom），收 `backend-restarted` 与 `serve-event`（serve 推来的员工变化，PLAN §4.35）事件（event listen / unlisten），外加窗口控制六项（拖动、最小化、最大化/还原、关闭；标题栏由网页自己画，PLAN §4.12「窗口控制」）。没有 remote：只有 app 自带的页面能用这些命令；不开选择页的 get_state / start / set_tray_texts，也不开文件系统、shell、opener 权限。",
   "windows": ["crew"],
   "permissions": [
     "core:window:allow-start-dragging",
@@ -25,6 +25,7 @@
     "allow-page-ready",
     "allow-get-app-config",
     "allow-set-app-config",
+    "allow-get-themes",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:webview:allow-set-webview-zoom"
