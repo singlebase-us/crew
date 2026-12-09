@@ -6,7 +6,7 @@
   --w: #58A6FF; --i: #8B949E; --b: #F0883E; --d: #3FB950;
   --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
   /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸，颜色全部沿用上面的变量，不新增颜色。 */
-  --topbar-h: 40px; --tab-h: 26px; --tab-min: 88px; --tab-max: 200px; --tab-slot: 20px;
+  --topbar-h: 40px; --tab-h: 32px; --tab-min: 88px; --tab-max: 200px; --tab-slot: 20px;
   --rail: 2px; --icon: 26px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
@@ -16,12 +16,17 @@
   --flow-lane: color-mix(in srgb, var(--panel2) 70%, transparent);
   --flow-warn: var(--b); --flow-gone: var(--faint);
   --flow-motion: 120ms ease-out;
+  /* 顶栏与左栏顶部（标签栏所在的那条）：底色、下边线、选中标签的描边（用户 2026-12-09 #411，照 Obsidian）。
+     标签栏要比它下面的内容（标题栏 `--panel`、整页的 `--bg`）都深一档，选中标签取内容色才显得「内嵌」：
+     暗色是比 `--bg` 再暗的底 + `--line` 描边，浅色是灰底 + `--line2` 描边（见下面的浅色块）。 */
+  --chrome: color-mix(in srgb, var(--bg) 55%, #000); --chrome-line: var(--line); --tab-edge: var(--line);
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   --bg: #F6F7F9; --panel: #FFFFFF; --panel2: #EEF1F4; --line: #E1E4E8; --line2: #CDD3DA;
   --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00;
   --w: #0969DA; --i: #636C76; --b: #B04600; --d: #17733A;
+  --chrome: color-mix(in srgb, var(--panel2) 55%, var(--line2)); --chrome-line: var(--line2); --tab-edge: var(--line2);
   color-scheme: light;
 }
 @media (prefers-color-scheme: light) {
@@ -29,6 +34,7 @@
     --bg: #F6F7F9; --panel: #FFFFFF; --panel2: #EEF1F4; --line: #E1E4E8; --line2: #CDD3DA;
     --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00;
     --w: #0969DA; --i: #636C76; --b: #B04600; --d: #17733A;
+    --chrome: color-mix(in srgb, var(--panel2) 55%, var(--line2)); --chrome-line: var(--line2); --tab-edge: var(--line2);
     color-scheme: light;
   }
 }
@@ -55,7 +61,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* 顶栏只盖主区；左栏顶部（.aside-head）和它同高、同一条下边线，看上去是一条横线穿过两栏。
    WK3 视觉稿（用户 2026-12-01）：48px → 40px，标签 26px 贴下沿，两条线才对得上。 */
-header, .aside-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header, .aside-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--chrome-line); background: var(--chrome); }
 header { gap: 8px; padding: 0 12px 0 8px; align-items: stretch; }
 /* 收起 / 展开侧栏是同一个 `#aside-toggle`，分别挂在左栏顶部的 `.aside-head` 和收起后的顶栏 `.tb-left` 里；
    两个位置要逐像素一致（用户 2026-12-08 报告「展开和收起后按钮位置有偏差」）。两边下边线同高、垂直居中对齐已经一致，
@@ -74,18 +80,48 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .win-button[data-command="close"]:hover { background: #c42b1c; color: #fff; }
 .win-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .brand { font-family: var(--mono); letter-spacing: .02em; }
-/* 标签栏并进顶栏（PLAN §4.26，WK3）：标签贴顶栏下沿；选中 = panel2 底 + 下沿 2px 强调色（与左栏行的
-   左边、格子标题栏的顶边同一套语言）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
-   （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。 */
-.sheet-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+/* 标签栏并进顶栏（PLAN §4.26，WK3）。挤到 88px 就不再挤，改横向滚动，两端用 mask 渐隐表示还有标签
+   （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。
+   「内嵌」样式（用户 2026-12-09「像 obsidian 那样内嵌进去的，且 smooth」，照 Obsidian 的 `.workspace-tab-header`）：
+   选中标签和下面的内容同一个底色（`--tab-on`）、顶部两个圆角、底部两侧向外的反向圆角（`::after`，两块
+   radial-gradient）盖住顶栏下边线，和内容接成一块；其余标签沉在顶栏底色里，悬停时浮出一块内缩圆角底
+   （`::before`）；标签之间是细竖线（标签自己的 background-image），选中 / 悬停标签两侧的竖线隐藏。
+   顶栏下边线仍是 `border-bottom`（内容区 39px，和 `.aside-head` 一样，居中的按钮两边逐像素对齐）；标签条用
+   `margin-bottom: -1px` 往下多伸 1px，选中标签和两只脚盖在这条边线上。
+   `--tab-on` 取标签下面紧挨着的那块：分屏页是格子标题栏的 `--panel`（所有格同色，用户 2026-12-09 #411 方案 (a)），
+   整页标签页（员工页、设置）是 `--bg`。
+   动画：底色 / 文字 / 反向圆角 / 悬停底 120ms 淡入淡出；位置（新开、关闭、拖动重排后别的标签让位）由
+   `workspace/view/tabMotion.ts` 用 FLIP 补间；`prefers-reduced-motion` 时全部即时。 */
+.sheet-tabs { --tab-on: var(--panel); --tab-curve: 6px; --tab-motion: 120ms ease-out;
+  flex: 0 1 auto; min-width: 0; margin-bottom: -1px; display: flex; align-items: flex-end; padding: 0 var(--tab-curve); position: relative;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.sheet-tabs[data-page="1"] { --tab-on: var(--bg); }
 .sheet-tabs::-webkit-scrollbar { display: none; }
 .sheet-tabs[data-over="1"] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent 100%); }
 .sheet-tabs[data-shift="1"] { mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 40px), transparent 100%); }
-.sheet-tab { flex: 0 0 auto; min-width: var(--tab-min); max-width: var(--tab-max); height: var(--tab-h); display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px 4px 0 0; color: var(--muted); font-size: 12.5px; position: relative; }
-.sheet-tab:hover { background: var(--panel2); color: var(--fg); }
-.sheet-tab.on { background: var(--panel2); color: var(--fg); font-weight: 600; }
-.sheet-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: var(--rail); background: var(--accent); }
-.sheet-tab-glyph { flex: none; width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); }
+.sheet-tab { flex: 0 0 auto; min-width: var(--tab-min); max-width: var(--tab-max); height: var(--tab-h); display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border-radius: var(--tab-curve) var(--tab-curve) 0 0; color: var(--muted); font-size: 12.5px; position: relative; isolation: isolate;
+  background: linear-gradient(var(--line2), var(--line2)) right center / 1px 14px no-repeat;
+  transition: background-color var(--tab-motion), color var(--tab-motion); }
+/* 悬停浮出的底：上下左右各缩一点、四角圆，像 Obsidian 的 `.workspace-tab-header-inner`。 */
+.sheet-tab::before { content: ""; position: absolute; inset: 3px 2px; z-index: -1; border-radius: var(--tab-curve);
+  background: color-mix(in srgb, var(--fg) 7%, transparent); opacity: 0; transition: opacity var(--tab-motion); pointer-events: none; }
+.sheet-tab:not(.on):hover::before { opacity: 1; }
+.sheet-tab:hover { color: var(--fg); }
+/* 两只「小脚」：左右各一块 curve×curve，挖掉靠标签那一侧上角的四分之一圆，剩下的就是向外的反向圆角。 */
+.sheet-tab::after { content: ""; position: absolute; left: calc(var(--tab-curve) * -1); right: calc(var(--tab-curve) * -1); bottom: 0; height: var(--tab-curve);
+  background:
+    radial-gradient(circle at 0 0, transparent calc(var(--tab-curve) - 1.5px), var(--tab-edge) calc(var(--tab-curve) - 1px), var(--tab-edge) calc(var(--tab-curve) - 0.5px), var(--tab-on) var(--tab-curve)) left bottom / var(--tab-curve) var(--tab-curve) no-repeat,
+    radial-gradient(circle at 100% 0, transparent calc(var(--tab-curve) - 1.5px), var(--tab-edge) calc(var(--tab-curve) - 1px), var(--tab-edge) calc(var(--tab-curve) - 0.5px), var(--tab-on) var(--tab-curve)) right bottom / var(--tab-curve) var(--tab-curve) no-repeat;
+  opacity: 0; transition: opacity var(--tab-motion); pointer-events: none; }
+.sheet-tab.on { z-index: 1; background-color: var(--tab-on); background-size: 0 0; color: var(--fg); }
+/* 描边（`--tab-edge`）：选中标签借用悬停底那块 `::before` 画上、左、右三边，跟着顶部圆角走，
+   停在两只脚的弧线顶上；弧线本身由 `::after` 的 radial-gradient 接着画到顶栏下边线，底边敞开接内容。 */
+.sheet-tab.on::before { inset: 0 0 var(--tab-curve) 0; border: 1px solid var(--tab-edge); border-bottom: 0; border-radius: var(--tab-curve) var(--tab-curve) 0 0; background: none; opacity: 1; }
+.sheet-tab.on::after { opacity: 1; }
+/* 选中 / 悬停标签两侧的竖线隐藏：自己右边那条，和左邻居右边那条。 */
+.sheet-tab:hover, .sheet-tab:has(+ .sheet-tab.on), .sheet-tab:has(+ .sheet-tab:hover) { background-size: 0 0; }
+.sheet-tab-glyph { flex: none; width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); transition: color var(--tab-motion); }
 .sheet-tab.on .sheet-tab-glyph, .sheet-tab:hover .sheet-tab-glyph { color: var(--muted); }
 /* 预览标签：名字斜体（VS Code 的 `enablePreview`，用户 2026-12-02）。没有被编辑/输入过的页才是预览。 */
 .sheet-tab[data-preview="1"] .sheet-tab-name { font-style: italic; }
@@ -94,25 +130,30 @@ header.custom-frame .tb-right { padding-right: 12px; }
 .sheet-tab-name[data-rename] { max-width: 160px; min-width: 60px; padding: 1px 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: inherit; font-weight: 400; outline: none; }
 .sheet-tab-name[data-rename]:focus { border-color: var(--accent); }
 /* 右端槽位：常规是 ×，有未保存修改时是强调色圆点，悬停 / 选中让位给 ×（同一个位置，不并排两个图标）。 */
-.sheet-tab-close { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--muted); font: 13px/1 var(--mono); }
+.sheet-tab-close { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); font: 13px/1 var(--mono); }
 .sheet-tab-x { display: inline-flex; align-items: center; line-height: 1; }
 .sheet-tab.on .sheet-tab-close, .sheet-tab:hover .sheet-tab-close { color: var(--fg); }
-.sheet-tab-close:hover { background: var(--line); }
+.sheet-tab-close:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
 /* 固定页的右端槽位是图钉（用户 2026-12-02，同 VS Code）：点它就是取消固定。 */
-.sheet-tab-pin { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: 10px; line-height: 1; }
+.sheet-tab-pin { flex: none; width: var(--tab-slot); height: var(--tab-slot); margin: 0 -2px 0 auto; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; line-height: 1; }
 .sheet-tab.on .sheet-tab-pin, .sheet-tab:hover .sheet-tab-pin { color: var(--fg); }
 .pin-glyph { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: square; }
-.sheet-tab-pin:hover { background: var(--line); }
+.sheet-tab-pin:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
 /* 固定组与非固定组之间一条细线，一眼看出固定页只排在最左边。 */
-.sheet-tab[data-pinned="1"] + .sheet-tab[data-pinned="0"] { box-shadow: inset 2px 0 0 var(--line2); }
+/* 用标签自己那层竖线画（加粗加长），不用 inset 阴影：阴影会跟着顶部圆角弯成「(」。选中的固定页不画，它有自己的描边。 */
+.sheet-tabs > .sheet-tab[data-pinned="1"]:not(.on):has(+ .sheet-tab[data-pinned="0"]) { background-size: 2px 20px; }
 .sheet-tab-dot { display: none; font-size: 9px; line-height: 1; color: var(--accent); }
 .sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-x { display: none; }
 .sheet-tab[data-dirty="1"]:not(.on):not(:hover) .sheet-tab-dot { display: block; }
 /* WK5 拖拽：拖起来的那一页淡一点，指针停住的那一页左沿亮一条——松手它就排在这儿。 */
 .sheet-tab[data-drag="1"] { opacity: 0.5; }
-.sheet-tab[data-drop="1"] { box-shadow: inset 2px 0 0 var(--accent); }
-/* 「+」在滚动区之外，紧贴最后一个标签，26px 方形。 */
-#new-tab { flex: none; align-self: flex-end; width: var(--icon); height: var(--icon); margin: 0 0 0 2px; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
+.sheet-tabs > .sheet-tab[data-drop="1"] { background-image: linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--line2), var(--line2));
+  background-position: left center, right center; background-size: 2px 20px, 0 0; background-repeat: no-repeat; }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-tab, .sheet-tab::before, .sheet-tab::after, .sheet-tab-glyph { transition: none; }
+}
+/* 「+」在滚动区之外，紧贴最后一个标签，26px 方形，和标签的竖直中线对齐（标签条多伸进下边线 1px，这里减掉）。 */
+#new-tab { flex: none; align-self: flex-end; width: var(--icon); height: var(--icon); margin: 0 0 calc((var(--tab-h) - var(--icon)) / 2 - 1px) 0; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
 #new-tab:hover { background: var(--panel2); color: var(--fg); }
 #hire { flex: none; height: 26px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 /* 搜索框在左栏底部：宽度跟着左栏走，聚焦时边框换强调色（视觉稿 2026-12-01）。 */
@@ -292,7 +333,9 @@ main { overflow: auto; overscroll-behavior: contain; display: flex; flex-directi
 .pane-frame { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
 .pane-title { display: flex; align-items: center; gap: 6px; flex: none; min-height: 30px; padding: 0 6px 0 10px;
   background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12.5px; user-select: none; }
-.pane-title.focused { background: var(--panel2); color: var(--fg); }
+/* 所有格子的标题栏同一个底色（用户 2026-12-09 #411 方案 (a)，取代 12-02 的「聚焦格换 `--panel2` 底」）：
+   顶部的选中标签要和它下面那格接成一块，而它下面不一定是聚焦格；哪一格在收键盘只靠标题文字的亮度与字重。 */
+.pane-title.focused { color: var(--fg); }
 /* 聚焦格不画整条强调色线（用户 2026-12-02 删掉了原来的 2px 黄顶边）：靠标题文字 —— 聚焦格的名字亮、
    其余格的名字淡。分屏时一眼能看出哪一格在收键盘。 */
 .pane-title .pane-name { color: var(--faint); }

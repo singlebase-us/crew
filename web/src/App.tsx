@@ -1087,6 +1087,8 @@ export function App() {
                 onNew={newTab}
                 onMove={workspace.moveSheet}
                 onDropPane={workspace.movePaneToTab}
+                // 标签名取自实例与员工数据；两边都有结果（拿到或失败）之前，名字和图标还会换，不做位置动画。
+                motion={(instances !== null || instancesError !== null) && (staff.data !== null || staff.error !== null)}
               />
             }
             onHire={() => setHireOpen(true)}
