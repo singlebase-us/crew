@@ -20,12 +20,14 @@
 //   `app-config-changed`，试运行中刷新用（页面自己的写入不发这个事件）。
 // - `mockBoot=<毫秒>`：像外壳冷启动 WSL 那样，开窗后这么久 serve 才连上，期间页面画骨架屏（PLAN §4.12「启动」）；
 //   `mockBoot=hold` 一直连不上（截骨架屏用），`mockBoot=fail` 直接失败（截失败屏用，「重试」后 1 秒连上）。
+// - `mockHc=…`、`mockLoc=…`、`mockHcFail=1`：安装 / 更新 herdr-core 的对话框，见 `hc.ts`。
 
 import type { WireRequest } from "../../src/api/wire.ts";
 import type { AppConfigError, AppConfigView, Op } from "../../src/api/appConfig.ts";
 import { applyOps } from "../../src/prefs/appToml.ts";
 import { handle } from "./backend.ts";
 import { greeting } from "./data.ts";
+import "./hc.ts";
 
 interface MockChannel<T> {
   onmessage: (message: T) => void;

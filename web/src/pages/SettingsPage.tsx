@@ -21,6 +21,7 @@ import { FontPicker } from "../widgets/FontPicker";
 import { ZOOM_STEPS } from "../widgets/fonts";
 import { setUiFont, setUiZoom, useUiPrefs } from "../widgets/uiPrefs";
 import { RunLocationSection } from "./RunLocationSection";
+import { HcSection } from "./HcSection";
 
 export interface SettingsPageProps {
   /** 设置里选的那个值：`system`（跟随系统）/ `dark` / `light`。 */
@@ -118,6 +119,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
         <InterfaceSection />
         <TermSettingsSection uiTheme={effectiveTheme(theme)} focus={section === "terminal"} />
         <RunLocationSection />
+        <HcSection />
         <section className="setting">
           <h2>{t("config.toml")}</h2>
           {config.error !== null ? <FailureText failure={config.error} /> : null}
