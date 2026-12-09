@@ -59,6 +59,10 @@ function staffOfInstance(terminal: { name?: string | null; staff?: string | null
  * 渐变只在真的放不下时挂上（`scrollWidth > clientWidth`）：短文本一个像素也不淡，否则
  * 看上去像被截掉了。左栏拖动、窗口缩放会改宽度（`ResizeObserver`），文本换了也要重量；
  * 渲染后立刻量（`useLayoutEffect`），免得先画一帧没有渐变的文字再跳。
+ *
+ * 标记类叫 `faded`、不叫 `over`：`app.css` 的 `.count.over, .faint.over` 把超限计数染成 `--b`
+ * （橙色，PLAN §4.9 的「超出上限」），doing 行也带 `faint`，借用 `over` 会让淡出的 doing 整行
+ * 变成橙色（用户 2026-12-09 在真 app 里看到）。淡出只该减透明度，颜色一律保持原色。
  */
 function FadeLine({ className, children }: { className?: string; children: ReactNode }) {
   const ref = useRef<HTMLSpanElement | null>(null);
@@ -78,7 +82,7 @@ function FadeLine({ className, children }: { className?: string; children: React
     return () => observer.disconnect();
   }, []);
   return (
-    <span ref={ref} className={["fade", className, overflowing ? "over" : ""].filter(Boolean).join(" ")}>
+    <span ref={ref} className={["fade", className, overflowing ? "faded" : ""].filter(Boolean).join(" ")}>
       {children}
     </span>
   );

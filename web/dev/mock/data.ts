@@ -3,9 +3,10 @@
 //
 // 类型来自 `web/src/api/types.ts`：serve 的接口变了，这里 `tsc` 会报错，跟着改。
 //
-// `crew.doing` 的真实上限是 32 列（`src/hc/report.rs` 的 `DOING_MAX_COLUMNS`，超出直接拒绝，不截断）：
-// m1 是一条正好 32 列的（常见情况），m2 故意超长（边界情况，只有直接写 hc 标签才可能出现），
-// m3 是短短语，m4 没有 doing。左栏的折行要三种都看过。
+// `crew.doing` 的真实上限是 32 列（`src/hc/report.rs` 的 `DOING_MAX_COLUMNS`，超出直接拒绝，不截断），
+// 这只约束员工自己写的 doing；派活时缺省取的任务标题整句照写、不截断（用户 2026-12-09），
+// 所以 m2 这种超长的 doing 是真会出现的。m1 是一条正好 32 列的（常见情况），m2 故意超长（整句标题，
+// 左栏必须右端渐变淡出、不出现「…」），m3 是短短语，m4 没有 doing。四种都要看过。
 
 import type {
   ConfigView,

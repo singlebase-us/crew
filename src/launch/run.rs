@@ -361,7 +361,7 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
     let cwd = std::path::absolute(&req.cwd)
         .map_err(|e| Error::io("resolve", &req.cwd, e, "use an absolute path"))?;
     let project = Project::detect(&cwd)?;
-    let warnings: Vec<String> = project.warning().into_iter().collect();
+    let mut warnings: Vec<String> = project.warning().into_iter().collect();
     if !profile.available_in(&project) {
         return Err(Error::refused(
             format!(
@@ -447,7 +447,32 @@ fn validate(home: &CrewHome, req: &Request, env: &Environment) -> Result<Validat
     };
     let doing = match (&req.doing, &task) {
         (Some(doing), _) => Some(report::clean_doing(doing)?).filter(|d| !d.is_empty()),
-        (None, Some((_, text))) => report::doing_from_task(text),
+        (None, Some((path, text))) => match report::doing_from_task(text) {
+            None => None,
+            Some(report::DoingFromTask::Write(title)) => Some(title),
+            Some(report::DoingFromTask::Secret { pattern }) => {
+                warnings.push(format!(
+                    "crew: the task title in {} looks like it contains a secret ({pattern}), so crew.doing was not set\nhint: pass --doing \"<short phrase>\" or remove the secret from the task title",
+                    path.display()
+                ));
+                None
+            }
+            Some(report::DoingFromTask::ControlChars) => {
+                warnings.push(format!(
+                    "crew: the task title in {} contains control characters, so crew.doing was not set\nhint: keep the first line of the task file plain text, or pass --doing \"<short phrase>\"",
+                    path.display()
+                ));
+                None
+            }
+            Some(report::DoingFromTask::TooLong(bytes)) => {
+                warnings.push(format!(
+                    "crew: the task title in {} is {bytes} bytes, over the {limit}-byte limit for crew.doing, so crew.doing was not set\nhint: shorten the title, or pass --doing \"<short phrase>\"",
+                    path.display(),
+                    limit = report::DOING_FROM_TASK_MAX_BYTES
+                ));
+                None
+            }
+        },
         (None, None) => None,
     };
 
