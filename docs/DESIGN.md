@@ -117,6 +117,8 @@ crew-rs 是自部署、轻量的 **coding agent 团队编排器**：管员工是
 
 35. **crew app 的设置存在运行 app 的那台机器上的 `app.toml`，手改即时生效。**（2026-12-08 用户提出并同意方案，ADR 0006，PLAN §4.36）文件在外壳的应用配置目录（Windows `%APPDATA%\dev.herdrcrew.desktop\app.toml`，Linux `~/.config/dev.herdrcrew.desktop/`，macOS `~/Library/Application Support/dev.herdrcrew.desktop/`），与 crew 的数据目录无关：Windows 上的 app 连 WSL 里的 crew 时它仍在 Windows 这边。里面只放用户会主动改的设置：界面（语言、主题、字体、缩放）、终端（字体、字号、行高、字间距、字重、光标、回滚行数（照 VS Code 不设上限，重连补回的行数受 serve 的 5000 行上限封顶）、配色）、运行位置；界面状态（左栏宽度与折叠、排序、工作区布局、协作图视图、终端热键缩放）留在页面的 localStorage，外壳探测到的东西（WSL 里的 crew、登录 PATH、页面上次生效的主题与语言）放同目录的 `cache.json`。外壳用 `toml_edit` 读写、保留注释和不认识的键，用文件事件监听手改（不轮询），把内容转成 JSON 交给页面；字段的含义、范围与默认值只由页面判断，外壳只解释它自己的运行位置和首帧要用的主题、语言。文件写坏时不覆盖：报第几行，页面用默认值或上一份好的值，拒绝写入。旧版的 localStorage 设置与 `config.json` 在第一次启动时迁移一次。验证：PLAN §4.36.9。
 
+36. **hc 没装时 app 提示安装，更新只能手动；装与查都由 `crew serve` 在它所在的系统里做。**（2026-12-09 用户提出；同日用户按架构师建议拍板五项、确认五个界面默认，经 Commander 转达；ADR 0007，PLAN §4.37）app 启动时 serve 查不到 hc（`CREW_HC`、PATH、安装脚本的默认目录都没有）就弹对话框问要不要下载安装，点「稍后」本次运行不再问、下次启动再问；crew 从不自己检查新版本、也不自己更新：只有用户在设置页点「检查更新」才查（读 `releases.herdr.dev/core/latest.json`），有新版本也要用户点「更新」才装。命令只有两条，固定不变，对话框原样显示：WSL、Linux、macOS 用 `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`，原生 Windows 用 `powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"`（执行时用 System32 下 `powershell.exe` 的绝对路径并加 `-NoProfile -NonInteractive`）。由 `crew serve` 执行，所以 WSL 模式装进那个发行版、本机模式装进本机；外壳不参与（第 15 条不变）。找 hc 的顺序是 `CREW_HC` → PATH → 安装脚本的默认目录（`$HC_INSTALL_DIR`，缺省 `~/.local/bin` 或 `%LOCALAPPDATA%\Programs\herdr-core`），因为原生 Windows 的脚本只改注册表里的 PATH、已在跑的 app 看不到。安装最多 10 分钟，到期结束脚本；安装中对话框不能关、没有取消；关掉 app 不中断脚本。crew 不加 `--force`（跨 protocol generation 的更新由脚本拒绝、显示失败）、不自己重启 hc core、不碰用户的终端：更新由脚本里的 `hc update --from` 完成，终端照常。
+
 ### 第 1、3、8、12–30 条的验证方式
 
 | 决定 | 验证 |
@@ -147,6 +149,7 @@ crew-rs 是自部署、轻量的 **coding agent 团队编排器**：管员工是
 | 30 档案不重复配置 | PLAN §3.7 验收：单测 `staff::profile_md::tests::label_lines_that_repeat_profile_toml_are_reported`、`a_stale_value_is_named_on_both_sides`、`a_model_written_next_to_the_agent_is_compared_too`、`skill_sections_and_skill_items_are_reported`、`prose_that_mentions_the_same_words_is_left_alone`（误报边界）、`the_template_has_no_structured_fields`；系统提示 `launch::prompt::tests::the_facts_section_is_generated_from_profile_toml`、`the_facts_section_skips_what_profile_toml_does_not_set`；`tests/cli_lint.rs::hints_profile_md_that_repeats_profile_toml`、`hints_leave_profile_md_prose_alone`；`tests/serve_write.rs::profile_md_put_reports_lines_that_repeat_profile_toml`；`web/src/widgets/driftNotice.test.ts` |
 | 34 员工数据变了 app 自己跟上 | PLAN §4.35.9：`tests/serve_stdio.rs` 的事件用例（招聘 / 改名 / 删除 / 写记忆各推一次、读与被拒的写不推）、去抖与指纹单测、外壳转发单测、页面补跑合并单测；verify-crew 替身与真 app（窗口不在前台）逐步截图 |
 | 35 app 设置存在本机 app.toml | PLAN §4.36.9：desktop/src/appfile.rs、appwatch.rs、migrate.rs 的单测，web/src/prefs/*.test.ts，verify-crew 真 app 手改演示 |
+| 36 hc 没装时提示安装、更新只能手动 | PLAN §4.37.6：`src/hc/install.rs` 的单测（查找顺序、版本解析与比较、完整 argv、超时结束进程组、凭据行隐藏）、`tests/serve_hc.rs`（假 curl，不联网）、`tests/serve_stdio.rs` 的启动与事件用例、前端 `hcInstall.test.ts`，以及 §4.37.7 的真机清单 |
 
 ## 目录
 
