@@ -21,6 +21,7 @@ import {
   type FlowNode,
   type LayoutName,
   type Pins,
+  type SnapshotIcon,
 } from "../flow/model.ts";
 import { FlowCanvas, Legend, NODE_H, NODE_W } from "../flow/view/FlowCanvas";
 import { FullscreenGlyph } from "../flow/view/FullscreenGlyph";
@@ -59,6 +60,12 @@ export interface FlowPageProps {
   rootTitles: ReadonlyMap<string, string>;
   /** 员工名 → 档案里的 agent：hc 还没认出 agent（启动中）时，节点的标志按它画（同左栏，#417）。 */
   staffAgents: ReadonlyMap<string, string>;
+  /**
+   * 三处共用的状态快照（地址 → 图标，`App.tsx` 的 `instanceStatus`）：协作图的胶囊、光带、连线都按它算，
+   * 和左栏、面板标题栏逐字一致，蓝和绿在同一帧切换（用户 2026-12-10）。在岗列表还没回来时为 `null`，
+   * 图照自己那份回复算。
+   */
+  statuses: ReadonlyMap<string, SnapshotIcon> | null;
   onOpenTerminal: (address: string) => void;
   /** 节点的右键「打开档案」：选中这个员工（和左栏的同一个入口）。 */
   onOpenProfile: (name: string) => void;
@@ -73,9 +80,9 @@ export interface FlowPageProps {
   onFlowShown: (flow: FlowGraph | null) => void;
 }
 
-export function FlowPage({ rootDirs, rootTitles, staffAgents, onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
+export function FlowPage({ rootDirs, rootTitles, staffAgents, statuses, onOpenTerminal, onOpenProfile, onEnded, ending, onFlowShown }: FlowPageProps) {
   const { t } = useI18n();
-  const { flow, error, loading, refresh } = useFlow();
+  const { flow, error, loading, refresh } = useFlow(statuses);
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   // 结束一个终端（和左栏同一个动作）：点下去同一帧先从图上藏起来，成功后刷新协作图再交给 `App`。
   const end = useEndTerminal(ending, (ended) => {

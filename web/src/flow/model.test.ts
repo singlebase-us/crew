@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowGraphNode, FlowGraphReply } from "../api/types";
-import { iconsWithReports, statusIconFor, statusIconWithReports, type StatusIcon } from "../shell/instStatus.ts";
+import { iconsWithReports, instanceIcons, statusIconFor, statusIconWithReports, type StatusIcon } from "../shell/instStatus.ts";
 import {
   buildFlow,
   fillViewport,
@@ -14,11 +14,12 @@ import {
   fitBounds,
   freeCurve,
   glideShape,
-  holdLit,
   layoutFlow,
   litPath,
+  NODE_GAP,
   parseLayout,
   parsePins,
+  RANK_GAP,
   sCurve,
   shapeMoved,
   type Shape,
@@ -270,32 +271,22 @@ test("an older serve without reports_to still links by the launcher", () => {
   ]);
 });
 
-// ---- #296 改版：链路滞留与重排过渡 ----
+// ---- #296 改版：同一帧切换与重排过渡 ----
 
-test("a node that just left working keeps its path lit for the hold, then lets it go", () => {
-  const t0 = 5_000_000;
-  const first = holdLit(buildFlow(graph({ a1: "working" })), new Map(), t0, 4000);
-  assert.deepEqual(first.flow.links.filter((l) => l.lit).map((l) => `${l.from}>${l.to}`).sort(), ["a>a1", "r>a"]);
-  // a1 做完：滞留期内它的链路照样亮，节点自己的状态照 hc 原样（时长、胶囊不受影响）。
-  const held = holdLit(buildFlow(graph({ a1: "done" })), first.seen, t0 + 3000, 4000);
-  const a1 = held.flow.nodes.find((n) => n.address === "a1");
-  assert.equal(a1?.status, "done");
-  assert.equal(a1?.lit, true);
-  assert.deepEqual(held.flow.links.filter((l) => l.lit).map((l) => `${l.from}>${l.to}`).sort(), ["a>a1", "r>a"]);
-  // 过了滞留期就灭；滞留的起点是最后一次看到 working 的时刻，不随轮询往后推。
-  const gone = holdLit(buildFlow(graph({ a1: "done" })), held.seen, t0 + 4000, 4000);
-  assert.deepEqual(gone.flow.links.filter((l) => l.lit), []);
-  assert.equal(gone.seen.size, 0);
-});
-
-test("the hold never lights a node whose terminal is gone", () => {
-  const t0 = 5_000_000;
-  const first = holdLit(buildFlow(graph({ b1: "working" })), new Map(), t0, 4000);
-  const reply = graph({ b1: "idle" });
-  const b1 = reply.nodes.find((n) => n.address === "b1");
-  if (b1 !== undefined) b1.present = false;
-  const next = holdLit(buildFlow(reply), first.seen, t0 + 1000, 4000);
-  assert.deepEqual(next.flow.links.filter((l) => l.lit), []);
+test("a node that stops working lets its path go in the same reply, as its chip says done", () => {
+  // 有人在工作：从根到它的整条父链点亮，它的上级显示「等待中」但仍在亮着的路径上。
+  const working = buildFlow(graph({ a1: "working" }));
+  const before = (k: string) => working.nodes.find((n) => n.address === k);
+  assert.deepEqual(lit(working), { nodes: ["a", "a1", "r"], links: ["a>a1", "r>a"] });
+  assert.equal(before("a")?.waiting, true);
+  assert.equal(before("a")?.lit, true);
+  // 用户 2026-12-10：离开 working 的那一帧，光带、logo 着色、连线、胶囊一起换，没有滞留。
+  const done = buildFlow(graph({ a1: "done" }));
+  const after = done.nodes.find((n) => n.address === "a1");
+  assert.equal(after?.status, "done");
+  assert.equal(after?.lit, false);
+  assert.equal(after?.waiting, false);
+  assert.deepEqual(lit(done), { nodes: [], links: [] });
 });
 
 function shape(pos: Record<string, [number, number]>): Shape {
@@ -336,17 +327,6 @@ test("a node that is idle or done while someone below it works is waiting, and t
   // 受阻的照旧显示受阻；旁支上没人干活的不等。
   assert.equal(by("b")?.waiting, false);
   assert.equal(by("a2")?.waiting, false);
-});
-
-test("during the hold the path stays lit but nobody waits on the one that finished", () => {
-  const t0 = 9_000_000;
-  const first = holdLit(buildFlow(graph({ a1: "working" })), new Map(), t0, 4000);
-  const next = holdLit(buildFlow(graph({ a1: "done" })), first.seen, t0 + 1000, 4000);
-  const by = (k: string) => next.flow.nodes.find((n) => n.address === k);
-  // 滞留只管边与描边：路径还亮着，但上级已经照自己的状态显示，不再「等待中」（同左栏）。
-  assert.equal(by("a")?.lit, true);
-  assert.equal(by("a1")?.waiting, false);
-  assert.equal(by("a")?.waiting, false);
 });
 
 test("the view covers nodes dragged outside the layout", () => {
@@ -392,6 +372,22 @@ test("the radial layout places every node, overlaps none, and repeats exactly", 
     assert.equal(Math.min(...[...one.pos.values()].map((p) => p.x)), 0, layout);
     assert.equal(Math.min(...[...one.pos.values()].map((p) => p.y)), 0, layout);
   }
+});
+
+test("the tree layout leaves room between neighbours and between layers", () => {
+  // 用户 2026-12-10：树视图太挤，同一列上下 21、相邻两层 104（原来是 14 / 80）。量的是节点盒子之间的空地。
+  const nodes = buildFlow(graph()).nodes;
+  const shape = layoutFlow({ nodes }, "tree", { W: 288, H: 58 });
+  const at = (k: string) => shape.pos.get(k);
+  const a1 = at("a1");
+  const a2 = at("a2");
+  const a = at("a");
+  const r = at("r");
+  assert.ok(a1 && a2 && a && r);
+  assert.equal(Math.abs(a1.y - a2.y) - 58, NODE_GAP);
+  assert.equal(a.x - (r.x + 288), RANK_GAP);
+  assert.equal(NODE_GAP, 21);
+  assert.equal(RANK_GAP, 104);
 });
 
 test("the radial layout puts the root in the middle of its ring", () => {
@@ -466,4 +462,89 @@ test("waiting matches the sidebar and the pane title bar", () => {
       }
     }
   }
+});
+
+test("a snapshot that is empty or forks from the graph never leaves an idle card looking lit", () => {
+  // 评审第三轮 P0-1：`waiting` 只信快照、`lit` 只看图，两者缺一个就会出现「空闲 / 完成的卡片在亮着的链路上、
+  // 却说自己不是等待中」——配上工作中的整圈蓝就是「绿胶囊 + 蓝圈」。所以按地址逐个回退：
+  // 快照里有这个地址就信它，没有就按图自己的父链推。
+  const g = graph({ r: "idle", a: "done", a1: "working" });
+  // `/api/instances` 还没回来：`App` 传的是 `null`，但空 Map 也要走同一条回退路。
+  const empty = buildFlow(g, new Map(), g.generated_ms, new Map());
+  const by = (flow: ReturnType<typeof buildFlow>, k: string) => flow.nodes.find((n) => n.address === k);
+  assert.equal(by(empty, "a1")?.status, "working");
+  assert.equal(by(empty, "a")?.waiting, true, "empty snapshot");
+  assert.equal(by(empty, "r")?.waiting, true, "empty snapshot");
+  assert.equal(by(empty, "a")?.lit, true);
+  // 快照只认识一部分地址：认得的照快照，不认得的照图。
+  const partial = buildFlow(g, new Map(), g.generated_ms, new Map([["a1", { name: "working", cls: "w", label: "working" }]]));
+  assert.equal(by(partial, "a")?.waiting, true, "partial snapshot");
+  assert.equal(by(partial, "r")?.waiting, true, "partial snapshot");
+  // 两棵树分叉：左栏那棵树说 a 已经完成、没在等，图的父链却把 a 点亮（a1 的汇报对象是 a）。
+  // 这时快照说了算（`waiting` 为假），卡片能不能围蓝只看它自己是不是在工作——规则在 `arch.test.ts`。
+  const fork = buildFlow(
+    g,
+    new Map(),
+    g.generated_ms,
+    new Map([
+      ["a", { name: "done", cls: "d", label: "done" }],
+      ["a1", { name: "working", cls: "w", label: "working" }],
+    ]),
+  );
+  assert.equal(by(fork, "a")?.status, "done");
+  assert.equal(by(fork, "a")?.waiting, false);
+  assert.equal(by(fork, "a")?.lit, true);
+});
+
+test("the flow takes its chips and glow from the one status snapshot the sidebar reads", () => {
+  // 三处共用状态快照（用户 2026-12-10「蓝和绿没同步切换」）：`App` 的 `instanceStatus` 一次算完，协作图的
+  // 胶囊、光带、连线都按它画，所以同一个 agent 不可能一边已绿、一边还蓝。这里喂一份 `/api/instances`，
+  // 左栏（`instanceIcons`）与协作图（`buildFlow` 的 `statuses`）逐字一致。
+  const instances = {
+    terminals: [
+      { address: "r", status: "idle", state: "live", agent: "pi" },
+      { address: "a", status: "working", state: "live", agent: "pi" },
+      { address: "a1", status: "done", state: "live", agent: "claude", turn: 4, seen_turn: 3 },
+      { address: "a2", status: null, state: "live", agent: "zsh" },
+      { address: "b", status: "error", state: "live", agent: "codex" },
+      { address: "b1", status: "weird", state: "live", agent: "opencode" },
+    ],
+    tree: [
+      {
+        parent: { address: "r", status: "idle", state: "live", agent: "pi", staff: "s-r" },
+        children: [
+          { address: "a", children: [{ address: "a1", children: [] }, { address: "a2", children: [] }] },
+          { address: "b", children: [{ address: "b1", children: [] }] },
+        ],
+      },
+    ],
+  };
+  const sidebar = instanceIcons(instances, (p) => p.staff != null, new Map());
+  const g = graph({ r: "idle", a: "working", a1: "done", a2: null, b: "error", b1: "weird" });
+  g.nodes.find((n) => n.address === "a2")!.agent = "zsh";
+  g.nodes.find((n) => n.address === "b1")!.agent = "opencode";
+  for (const n of g.nodes) if (n.address === "r") n.staff = "s-r";
+  const flow = buildFlow(g, new Map(), g.generated_ms, sidebar);
+  for (const n of flow.nodes) {
+    const icon = sidebar.get(n.address);
+    assert.ok(icon !== undefined, n.address);
+    assert.equal(n.stateName, icon.name, n.address);
+    assert.equal(n.stateLabel, icon.label, n.address);
+    assert.equal(n.waiting, icon.name === "waiting", n.address);
+    assert.equal(n.status === "working", icon.name === "working", n.address);
+  }
+  const by = (k: string) => flow.nodes.find((n) => n.address === k);
+  // 组头自己空闲、下级在工作：左栏说「等待中」，图上也等，而且照样在亮着的路径上。
+  assert.equal(by("r")?.waiting, true);
+  assert.equal(by("r")?.lit, true);
+  // 启动中、出错、认不出的词都照左栏画。
+  assert.equal(by("a2")?.status, "starting");
+  assert.equal(by("b")?.status, "blocked");
+  assert.equal(by("b")?.shown, "error");
+  assert.equal(by("b1")?.stateName, "unknown");
+  // 图上没有的地址（旧图、刚结束的终端）照图自己的回复算，不会因为缺快照就变空。
+  const solo = buildFlow(g, new Map(), g.generated_ms, new Map([["a", { name: "working", cls: "w", label: "working" }]]));
+  assert.equal(solo.nodes.find((n) => n.address === "a")?.status, "working");
+  assert.equal(solo.nodes.find((n) => n.address === "a")?.stateName, "working");
+  assert.equal(solo.nodes.find((n) => n.address === "r")?.stateName, null);
 });

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatDuration, nodeWork, toLocalWork, workShown, type Work } from "./workTime.ts";
 import { buildFlow } from "./model.ts";
+import { instanceIcons } from "../shell/instStatus.ts";
 import type { FlowGraphNode, FlowGraphReply } from "../api/types";
 
 const T0 = 1_796_805_521_127;
@@ -109,4 +110,47 @@ test("an unseen done shows its time and turns silent once seen, a starting node 
   assert.equal(starting.status, "starting");
   assert.equal(starting.work, null);
   assert.equal(workShown(starting.shown, starting.work, T0), null);
+});
+
+test("a node the shared snapshot says is not working shows no time, even if the graph reply still has a segment", () => {
+  // 两个接口各有各的 3 秒轮询，快照（左栏 / 面板标题栏 / 协作图共用）与 `/api/flow/graph` 的 `work` 可能差一拍。
+  // 时长只认快照说的状态：快照说「等待中」，图上就算还带着一段正在走的 work 也不显示（用户 2026-12-10）。
+  const instances = {
+    terminals: [
+      { address: "t0", status: "idle", state: "live", agent: "pi" },
+      { address: "t1", status: "working", state: "live", agent: "pi" },
+    ],
+    tree: [{ parent: { address: "t0", status: "idle", state: "live", agent: "pi", staff: "s-t0" }, children: [{ address: "t1", children: [] }] }],
+  };
+  const statuses = instanceIcons(instances, (p) => p.staff != null, new Map());
+  const flow = buildFlow(
+    reply([
+      // 图这一拍还当它在干活（work 段正在走）；快照已经说它在下级之上等待。
+      graphNode({ address: "t0", kind: "root", status: "working", turn: 3, seen_turn: 3, work: { worked_ms: 10_000, since_ms: T0 - 5_000 } }),
+      graphNode({ address: "t1", parent: "t0", reports_to: "t0", status: "working", work: { worked_ms: 0, since_ms: T0 - 3_000 } }),
+    ]),
+    new Map(),
+    T0,
+    statuses,
+  );
+  const [commander, report] = flow.nodes;
+  assert.ok(commander !== undefined && report !== undefined);
+  assert.equal(commander.stateName, "waiting");
+  assert.equal(commander.waiting, true);
+  // 图这一拍确实还带着一段正在走的 work：先确认这段 work 本身会显示成计时，再确认「等待中」把它挡掉——
+  // 两拍的 `work` 与状态差一拍时，宁可没有时长，也不能让等待中的节点走秒。
+  assert.equal(nodeWork({ ...commander, waiting: false, shown: "working" }, T0)?.kind, "live");
+  assert.equal(nodeWork({ ...commander, shown: "working" }, T0), null);
+  assert.equal(nodeWork(commander, T0), null);
+  // 快照说它在工作，但图这一拍的 work 还没开始：宁可不显示，也不显示一个 0。
+  const stale = buildFlow(
+    reply([graphNode({ address: "t1", status: "done", work: { worked_ms: 41_000, since_ms: null } })]),
+    new Map(),
+    T0,
+    new Map([["t1", { name: "working", cls: "w", label: "working" }]]),
+  );
+  const one = stale.nodes[0];
+  assert.ok(one !== undefined);
+  assert.equal(one.shown, "working");
+  assert.equal(nodeWork(one, T0), null);
 });

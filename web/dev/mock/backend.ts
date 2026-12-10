@@ -4,7 +4,7 @@
 // 只被 `install.ts` 用；正式构建里没有它（`web/bundle.test.ts` 检查）。
 
 import type { WireReply, WireRequest } from "../../src/api/wire.ts";
-import type { MemoryRow, StaffDetail } from "../../src/api/types.ts";
+import type { FlowGraphReply, Instances, MemoryRow, StaffDetail } from "../../src/api/types.ts";
 import * as data from "./data.ts";
 import { mockFlowReply } from "./flow.ts";
 
@@ -51,6 +51,50 @@ function summary(s: StaffDetail) {
   return { name: s.name, title: s.title, agent: s.agent, scope: s.scope, memory_entries: s.memory_entries };
 }
 
+/**
+ * `mockSkew=<毫秒>`：两个轮询人为错相（`install.ts` 让 `/api/instances` 晚回这么久）。开着时 `carol`（m6）
+ * 每 6 秒在「工作中」和「完成（未看）」之间翻一次，两个接口按同一个钟算——修好之前左栏会比协作图晚 1.5 秒
+ * （用户 2026-12-10「蓝和绿没同步切换」），修好之后两边每帧都是同一份快照。
+ */
+const SKEW_ADDRESS = "m6";
+const SKEW_CYCLE_MS = 6000;
+
+function skewNow(): { working: boolean; turn: number } | null {
+  if (!new URLSearchParams(globalThis.location?.search ?? "").has("mockSkew")) return null;
+  const phase = Math.floor(Date.now() / SKEW_CYCLE_MS);
+  return { working: phase % 2 === 0, turn: phase + 1 };
+}
+
+function skewedInstances(base: Instances): Instances {
+  const now = skewNow();
+  if (now === null) return base;
+  return {
+    ...base,
+    terminals: base.terminals.map((t) =>
+      t.address === SKEW_ADDRESS ? { ...t, status: now.working ? "working" : "idle", turn: now.turn, seen_turn: now.turn - 1 } : t,
+    ),
+  };
+}
+
+function skewedFlow(reply: FlowGraphReply): FlowGraphReply {
+  const now = skewNow();
+  if (now === null) return reply;
+  return {
+    ...reply,
+    nodes: reply.nodes.map((n) =>
+      n.address === SKEW_ADDRESS
+        ? {
+            ...n,
+            status: now.working ? "working" : "idle",
+            turn: now.turn,
+            seen_turn: now.turn - 1,
+            work: now.working ? { worked_ms: 0, since_ms: Date.now() - 41_000 } : { worked_ms: 41_000, since_ms: null },
+          }
+        : n,
+    ),
+  };
+}
+
 export function handle(request: WireRequest): WireReply {
   const [path = "", query = ""] = request.path.split("?");
   const { method } = request;
@@ -58,11 +102,11 @@ export function handle(request: WireRequest): WireReply {
 
   if (method === "GET" && path === "/api/meta") return json(200, { ...data.meta, api: 3, build: { version: "mock", commit: "mock" } });
   if (method === "GET" && path === "/api/lint") return json(200, data.lint);
-  if (method === "GET" && path === "/api/instances") return json(200, instances);
+  if (method === "GET" && path === "/api/instances") return json(200, skewedInstances(instances));
   if (method === "GET" && path === "/api/flow/graph") {
     // `?mockFlow=…`：协作图改版 demo 的场景（`flow.ts`）。
     const scene = mockFlowReply(new URLSearchParams(globalThis.location?.search ?? "").get("mockFlow"), Date.now());
-    return json(200, scene ?? { ...flow, generated_ms: Date.now() });
+    return json(200, skewedFlow(scene ?? { ...flow, generated_ms: Date.now() }));
   }
   if (method === "GET" && path === "/api/config") return json(200, data.config);
   if (method === "POST" && path === "/api/render") return json(200, { html: render(String(body.text ?? "")) });

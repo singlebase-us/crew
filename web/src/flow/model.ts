@@ -10,9 +10,23 @@
 
 import dagre from "@dagrejs/dagre";
 import type { FlowGraphNode, FlowGraphReply, ReportSource } from "../api/types";
+import type { Msg } from "../i18n/core";
+import type { StatusName } from "../widgets/statusGlyph.tsx";
 import { seenTurnOf, shownStatus } from "../seen.ts";
 import { toLocalWork, type Work } from "./workTime.ts";
 import { radialLayout } from "./layouts.ts";
+
+/**
+ * 三处共用的状态快照里，协作图要用的那两项（`shell/instStatus.ts` 的 `StatusIcon` 满足它，`cls` 是左栏的颜色类）。
+ *
+ * 这里只写结构，不 import `shell/`：`shell/` 已经 import 了 `flow/`（`useSeen.ts` 的全屏钩子、`pendingEnd.ts` 的
+ * `FlowGraph`），再来一条 `flow/ → shell/` 就是目录成环（`arch.test.ts` 的依赖方向检查）。快照由 `App` 现算，
+ * 经 `panes/deps.ts` 交进来。
+ */
+export interface SnapshotIcon {
+  name: StatusName;
+  label: Msg;
+}
 
 /** 画出来的五种状态。hc 的其他取值和 `null` 都按 idle 画；`starting` 不是 hc 的词，是前端推出来的（见 `isStarting`）。 */
 export type Status = "blocked" | "working" | "done" | "starting" | "idle";
@@ -50,7 +64,7 @@ export interface FlowNode {
   title: string | null;
   /** profile 配置的模型；没写时为 `null`。 */
   model: string | null;
-  /** 在某个 working 节点到它的根的路径上（含刚离开 working、还在 `holdLit` 滞留期里的）。 */
+  /** 在某个 working 节点到它的根的路径上。 */
   lit: boolean;
   /**
    * hc 的状态词过了已读轮次之后的样子（`seen.ts::shownStatus`，左栏同一个）：未看的完成是 `done`、看过是 `idle`，
@@ -60,10 +74,17 @@ export interface FlowNode {
   /** 这次工作的时长记录（PLAN §4.38），时间已换到本机的钟；没有时为 `null`（旧 serve 没有这个键也是）。 */
   work: Work | null;
   /**
-   * 自己不在工作（空闲 / 完成），但下面有人在工作（含滞留期里的）：节点显示「等待中」、不显示时长
+   * 自己不在工作（空闲 / 完成），但下面有人在工作：节点显示「等待中」、不显示时长
    * （用户 2026-12-09；等待不计时，时长只按自己的真实状态）。受阻、出错的照旧显示受阻。
    */
   waiting: boolean;
+  /**
+   * 三处共用状态快照（`buildFlow` 的 `statuses`）给的图标名与词条：有值时胶囊照它画，和左栏、面板标题栏
+   * 逐字一致（用户 2026-12-10「蓝和绿没同步切换」）。没有快照（旧调用方、单独用 `buildFlow` 的测试）时为
+   * `null`，胶囊照 `status` / `rawStatus` 自己算。
+   */
+  stateName: StatusName | null;
+  stateLabel: Msg | null;
 }
 
 /** 汇报对象 → 汇报人的一条边。 */
@@ -155,6 +176,7 @@ export function buildFlow(
   graph: FlowGraphReply,
   written: ReadonlyMap<string, number> = new Map(),
   receivedMs: number = graph.generated_ms,
+  statuses: ReadonlyMap<string, SnapshotIcon> | null = null,
 ): FlowGraph {
   const offset = graph.generated_ms - receivedMs;
   const nodes: FlowNode[] = graph.nodes.map((n) => ({
@@ -179,24 +201,68 @@ export function buildFlow(
     shown: n.status,
     work: toLocalWork(n.work, offset),
     waiting: false,
+    stateName: null,
+    stateLabel: null,
   }));
   // 状态要等 `rawStatus` / `state` / `staff` 都落到节点上才能定：`starting` 是三者一起判的。
   // 完成 / 空闲按已读轮次算（PLAN §4.8，同左栏）；「启动中」先判，优先于它。
   nodes.forEach((n, i) => {
     const g = graph.nodes[i];
+    const icon = statuses?.get(n.address) ?? null;
+    if (icon !== null) {
+      // 三处共用状态快照（`App.tsx` 的 `instanceStatus`）：左栏、面板标题栏、协作图胶囊逐字一致，
+      // 蓝和绿在同一帧切换（用户 2026-12-10）。图上没有的地址、旧调用方照下面自己算。
+      const from = snapshotStatus(icon.name, n.rawStatus);
+      n.status = from.status;
+      n.shown = from.shown;
+      n.stateName = icon.name;
+      n.stateLabel = icon.label;
+      return;
+    }
     const seen = g === undefined ? n.rawStatus : shownStatus(n.rawStatus, g.turn, seenTurnOf(g, written));
     n.shown = seen ?? null;
     n.status = isStarting(n) ? "starting" : normalizeStatus(seen);
   });
-  return { generatedMs: graph.generated_ms, nodes, links: lightUp(nodes, new Set()) };
+  const waiting = statuses === null ? null : waitingFromSnapshot(statuses);
+  return { generatedMs: graph.generated_ms, nodes, links: lightUp(nodes, waiting) };
 }
 
-/** 按「在工作」的节点集合点亮父链，并连出父子边。`held` 是滞留期里当作仍在工作的节点（`holdLit`）。 */
-function lightUp(nodes: FlowNode[], held: ReadonlySet<string>): FlowLink[] {
-  const lit = litPath(nodes.map((n) => ({ ...n, status: held.has(n.address) ? "working" : n.status })));
+/**
+ * 快照里的图标 → 图上的状态与「过了已读轮次的样子」。
+ *
+ * 「等待中」自己不在工作，按空闲画（谁在等由 `waiting` 说，时长一律不显示）；「启动中」还没有状态词；
+ * 认不出的状态（问号）照旧画空闲。`error` 原样留给 `shown`，受阻的时长照样显示。
+ */
+function snapshotStatus(name: StatusName, raw: string | null): { status: Status; shown: string | null } {
+  if (name === "working") return { status: "working", shown: "working" };
+  if (name === "done") return { status: "done", shown: "done" };
+  if (name === "starting") return { status: "starting", shown: null };
+  if (name === "blocked") return { status: "blocked", shown: raw === "error" ? "error" : "blocked" };
+  return { status: "idle", shown: null };
+}
+
+/**
+ * 快照里每个地址说的「等待中」（只有左栏那棵树算得出，所以它在的时候说了算）。
+ *
+ * 值是 `false` 而不是缺席：快照里明确说「不是等待中」和「快照里没有这个地址」在 `lightUp` 里要走不同的路。
+ */
+function waitingFromSnapshot(statuses: ReadonlyMap<string, SnapshotIcon>): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  for (const [address, icon] of statuses) out.set(address, icon.name === "waiting");
+  return out;
+}
+
+/**
+ * 按「在工作」的节点集合点亮父链，并连出父子边。
+ *
+ * `waiting` 是三处共用快照给的「等待中」判定，按地址逐个查；快照里没有的地址按图自己的父链推
+ * （同级规则见 `shell/instStatus.ts` 的 `statusIconWithReports`，两边一致由 `model.test.ts` 的对照测试盯住）。
+ */
+function lightUp(nodes: FlowNode[], waiting: ReadonlyMap<string, boolean> | null): FlowLink[] {
+  const lit = litPath(nodes);
   for (const n of nodes) n.lit = lit.has(n.address);
-  // 等待：父链上真在干活（working）的人的祖先，自己是空闲 / 完成的。滞留只管边与描边（`lit`），不延长
-  // 等待（评审 P2-1）：下级一停，上级就照自己的状态显示，和左栏 `statusIconWithReports` 同一结论。
+  // 等待：父链上真在干活（working）的人的祖先，自己是空闲 / 完成的。下级一停，上级就照自己的状态显示，
+  // 和左栏 `statusIconWithReports` 同一结论；节点的光带与胶囊同一帧换（用户 2026-12-10：不再滞留）。
   const byAddress = new Map(nodes.map((n) => [n.address, n]));
   const above = new Set<string>();
   for (const n of nodes) {
@@ -207,7 +273,14 @@ function lightUp(nodes: FlowNode[], held: ReadonlySet<string>): FlowLink[] {
       up = up.parent === null ? undefined : byAddress.get(up.parent);
     }
   }
-  for (const n of nodes) n.waiting = above.has(n.address) && (n.status === "idle" || n.status === "done");
+  for (const n of nodes) {
+    const idle = n.status === "idle" || n.status === "done";
+    // 逐个地址回退：快照里有这个地址就信它（左栏那棵树说了算），没有（`/api/instances` 还没回来、
+    // 刚上岗的节点、图上有而左栏没有的地址）才按图自己的父链推。整份快照空的时候也一样——
+    // 否则 `lit` 为真、`waiting` 为假的空闲 / 完成卡片会带上工作中才该有的整圈蓝。
+    const fromSnapshot = waiting === null ? undefined : waiting.get(n.address);
+    n.waiting = idle && (fromSnapshot ?? above.has(n.address));
+  }
 
   const known = new Set(nodes.map((n) => n.address));
   return nodes
@@ -218,37 +291,6 @@ function lightUp(nodes: FlowNode[], held: ReadonlySet<string>): FlowLink[] {
       // 回退来的汇报对象（标签指向的实例已不在）也是当前生效的汇报对象，照常画实线（用户 2026-12-03）。
       lit: n.lit && lit.has(n.parent as string),
     }));
-}
-
-/**
- * 工作链路的滞留（借 magpie 路由页的 LINGER）：节点离开 working 后，它的链路再亮 `holdMs`，免得一轮刚结束、
- * 下一轮马上开始时边一灭一亮。只影响 `lit`（边流动、节点描边），节点自己的状态、时长照 hc 原样。
- *
- * `seen` 是上一次调用返回的「地址 → 最后一次看到它 working 的时刻」；返回新的表（只留滞留期内的）。
- * 时间由调用方给（收到回复时本机的钟），不读时钟；同样的输入同样的输出。
- */
-export function holdLit(
-  flow: FlowGraph,
-  seen: ReadonlyMap<string, number>,
-  nowMs: number,
-  holdMs: number,
-): { flow: FlowGraph; seen: Map<string, number> } {
-  const next = new Map<string, number>();
-  const held = new Set<string>();
-  for (const n of flow.nodes) {
-    if (n.status === "working") {
-      next.set(n.address, nowMs);
-      continue;
-    }
-    const at = seen.get(n.address);
-    if (at !== undefined && nowMs - at < holdMs && n.present !== false) {
-      next.set(n.address, at);
-      held.add(n.address);
-    }
-  }
-  if (held.size === 0) return { flow, seen: next };
-  const nodes = flow.nodes.map((n) => ({ ...n }));
-  return { flow: { ...flow, nodes, links: lightUp(nodes, held) }, seen: next };
 }
 
 // ---- 布局（dagre）----
@@ -316,10 +358,10 @@ export interface Point {
   y: number;
 }
 
-/** 列（层）之间的横向空隙：父子曲线在这里弯过去。 */
-export const RANK_GAP = 80;
-/** 同一列上下两个节点的空隙。 */
-export const NODE_GAP = 14;
+/** 列（层）之间的横向空隙：父子曲线在这里弯过去。用户 2026-12-10 嫌树视图挤，80 → 104。 */
+export const RANK_GAP = 104;
+/** 同一列上下两个节点的空隙。同上，14 → 21。 */
+export const NODE_GAP = 21;
 
 /**
  * 摆节点，`W`、`H` 是视觉层定的节点尺寸。树：从左到右分层（dagre `rankdir: LR`），只按父子边排层；环形见

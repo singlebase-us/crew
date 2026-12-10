@@ -1091,6 +1091,174 @@ test("EXCEPTIONS matches the exception list in PLAN §4.26 (adding one means cha
   assert.deepEqual(planExceptions(plan)?.sort(), Object.keys(EXCEPTIONS).sort());
 });
 
+/** 状态的颜色只许落在胶囊和连线里，不许落在 agent 标志框上（用户 2026-12-10：「只有工作中的 agent 才要给
+ *  agent logo 标记颜色…因员工工作而等待或者已完成的 agent 不要给 agent logo 标记颜色」）。工作中例外：它天然
+ *  该被看见。另外等待中的卡片不许整圈变蓝（「不要用蓝色包围整个 card」）：`.node.lit` 的描边 / 阴影要排除它，
+ *  卡片级的 `[data-status="waiting"]` 也不许用工作色——`lit` 类还留着（连线和拖拽句柄靠它）。 */
+const STATUS_COLOR = /var\(--(?:w|b|d|flow-lit|flow-warn)\b/u;
+
+/** 去掉所有 `@media` 块，只留顶层规则：`cssRules` 按 `}` 切，媒体查询里外的同名选择器分不开。 */
+function withoutMedia(css: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const at = css.indexOf("@media", from);
+    if (at < 0) return out + css.slice(from);
+    out += css.slice(from, at);
+    const open = css.indexOf("{", at);
+    if (open < 0) return out + css.slice(at);
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end += 1) {
+      if (css[end] === "{") depth += 1;
+      else if (css[end] === "}") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    from = end + 1;
+  }
+}
+
+/** 媒体查询 `query` 的每一块内容（括号配对，块里还可以有别的块）。 */
+function mediaBlocks(css: string, query: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (;;) {
+    const at = css.indexOf(`@media ${query}`, from);
+    if (at < 0) return out;
+    const open = css.indexOf("{", at);
+    if (open < 0) return out;
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end += 1) {
+      if (css[end] === "{") depth += 1;
+      else if (css[end] === "}") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    out.push(css.slice(open + 1, end));
+    from = end + 1;
+  }
+}
+
+/** 光环（`.st-working::after`）不许被拿掉，只能停成静止的一圈：等待中是静止的蓝点、工作中是「点 + 环」
+ *  （用户 2026-12-10），光环一旦 `display: none`，两处不动的地方（图例、胶囊）就一模一样了。
+ *  必须静止的三处逐条点名：按选择器后缀猜（「不是以 `.st-working::after` 结尾就放过」）会把
+ *  `.flow-legend .st-working::after` 这种后代选择器整条放过去，删掉它的 `animation: none` 也看不出来。 */
+const STATIC_RINGS: { where: string; media: string | null }[] = [
+  { where: ".flow-legend .st-working::after", media: null },
+  { where: ".node .state .st-working::after", media: null },
+  { where: ".st-working::after", media: "(prefers-reduced-motion: reduce)" },
+];
+
+function workingRing(css: string): string[] {
+  const problems: string[] = [];
+  const top = cssRules(withoutMedia(css));
+  const base = top.filter((rule) => rule.selectors.includes(".st-working::after"));
+  if (base.length === 0) problems.push(".st-working::after is gone, so working and waiting draw the same dot");
+  if (!base.some((rule) => /animation\s*:\s*st-working-pulse/u.test(rule.body))) {
+    problems.push(".st-working::after no longer runs st-working-pulse, so nothing marks working as alive");
+  }
+  for (const { where, media } of STATIC_RINGS) {
+    const place = media === null ? where : `${where} inside @media ${media}`;
+    const scoped = media === null ? withoutMedia(css) : mediaBlocks(css, media).join("\n");
+    const rules = cssRules(scoped).filter((rule) => rule.selectors.includes(where));
+    if (rules.length === 0) {
+      problems.push(`${place} is missing, so the ring pulses where it must be static`);
+      continue;
+    }
+    if (rules.some((rule) => /display\s*:\s*none/u.test(rule.body))) {
+      problems.push(`${place} hides the working ring instead of stopping it`);
+    }
+    if (!rules.some((rule) => /animation\s*:\s*none/u.test(rule.body))) {
+      problems.push(`${place} does not say animation: none, so the ring pulses where it must be static`);
+    }
+  }
+  // 三处之外也不许自己开动画：环停下的地方只会越加越多，不会正好落在这三条上。
+  for (const rule of cssRules(withoutMedia(css))) {
+    for (const selector of rule.selectors) {
+      if (!selector.endsWith(".st-working::after") || selector === ".st-working::after") continue;
+      if (STATIC_RINGS.some((ring) => ring.where === selector)) continue;
+      if (/animation\s*:\s*(?!none)/u.test(rule.body)) problems.push(`${selector} animates the ring where it must be static`);
+    }
+  }
+  return problems;
+}
+
+/** 工作色不许过渡（用户 2026-12-10「完成一瞬间还有蓝色的工作动画」）：`.node.lit` 的蓝描边与蓝阴影、`.edge.tree.lit` 的蓝
+ *  stroke 都要在离开 working 的那一帧就变回中性。过渡按变化后的样式挑属性，所以只要规则里写了含 `border-color`
+ *  / `box-shadow` / `stroke` 的过渡（或 `all`），完成那一下就会先闪 120ms 蓝——这跟滞留一样，看着像胶囊先变、卡片后变。 */
+function workPaintTransitions(css: string): string[] {
+  const problems: string[] = [];
+  const decl = (body: string, prop: string) =>
+    new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "u").exec(body)?.[1]?.trim() ?? null;
+  const transitioned = (body: string): string[] => {
+    const short = decl(body, "transition");
+    const long = decl(body, "transition-property");
+    return [
+      ...(short === null ? [] : short.split(",").map((part) => part.trim().split(/\s+/u)[0] ?? "")),
+      ...(long === null ? [] : long.split(",").map((part) => part.trim())),
+    ].filter((prop) => prop !== "" && prop !== "none");
+  };
+  for (const rule of cssRules(css)) {
+    for (const selector of rule.selectors) {
+      const last = selector.split(/[\s>+~]+/u).pop() ?? "";
+      const props = transitioned(rule.body);
+      if (/\.node(?![\w-])/u.test(last) && props.some((prop) => prop === "all" || prop.startsWith("border") || prop === "box-shadow")) {
+        problems.push(`${selector} transitions ${props.join(", ")}: a card border must go neutral in the same frame the chip leaves working`);
+      }
+      if (/\.edge(?![\w-])/u.test(last) && props.some((prop) => prop === "all" || prop === "stroke")) {
+        problems.push(`${selector} transitions ${props.join(", ")}: a path must go grey in the same frame its node leaves working`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** 带 `lit` 的卡片选择器，属性顺序不限：`.node.lit`、`.node[data-status="done"].lit` 都算。 */
+const CARD_LIT = /(?:^|[\s>+~])\.node(?=[.[:])[^\s,>+~]*\.lit\b/u;
+
+function flowStatusColors(css: string): string[] {
+  const problems: string[] = [];
+  for (const rule of cssRules(css)) {
+    for (const selector of rule.selectors) {
+      // 标志框：只许 working 有状态色。
+      if (/\.badge\b/u.test(selector) && !/data-status="working"/u.test(selector) && STATUS_COLOR.test(rule.body)) {
+        problems.push(`${selector} colours the agent badge outside working, so only working logos stand out`);
+      }
+      // 卡片本身：整圈蓝只给工作中的卡片（等待中、空闲、完成的上级都不围）。
+      // 认选择器不靠字面顺序：`.node[data-status="done"].lit` 也是带 lit 的卡片；
+      // `:not(...)` 整段剥掉再找 working，否则 `.node.lit:not([data-status="working"])` 会被当成合规（评审 P2-4）。
+      const positive = selector.replace(/:not\([^()]*\)/gu, "");
+      if (CARD_LIT.test(selector) && !/data-status="working"/u.test(positive) && /box-shadow|border-color/u.test(rule.body) && STATUS_COLOR.test(rule.body)) {
+        problems.push(`${selector} surrounds the card with the working colour, but only a working card may be ringed`);
+      }
+      const inner = /\.(?:badge|state|sub|l1|l2|name)\b/u.test(selector);
+      if (/data-status="waiting"/u.test(selector) && !inner && !/:not\(\[data-status="waiting"\]\)/u.test(selector) && /border-color|box-shadow|background/u.test(rule.body) && STATUS_COLOR.test(rule.body)) {
+        problems.push(`${selector} paints a waiting card itself; the blue belongs in its chip`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** 等待中的字形是 lucide 的 `Circle` 实心填充（`solid` 里含 waiting），不是沙漏（用户 2026-12-10）。 */
+function waitingGlyph(sources: Source[]): string[] {
+  const problems: string[] = [];
+  for (const source of sources) {
+    if (!source.file.endsWith("widgets/statusGlyph.tsx")) continue;
+    const text = code(source.text);
+    if (/Hourglass/u.test(text)) problems.push(`${source.file}: still imports Hourglass, but waiting is a blue dot`);
+    const icons = /const ICONS[^=]*=\s*\{([\s\S]*?)\}/u.exec(text)?.[1] ?? "";
+    if (!/waiting:\s*Circle\b/u.test(icons)) problems.push(`${source.file}: waiting is not the Circle glyph`);
+    const solid = /const solid\s*=\s*([^;]+);/u.exec(text)?.[1] ?? "";
+    if (!/"waiting"/u.test(solid)) problems.push(`${source.file}: waiting is not filled, so it is not a dot`);
+  }
+  return problems;
+}
+
 test("in-duty rows fade without an ellipsis and without borrowing the over-limit color", () => {
   // 真代码：在岗树里没有任何「…」；淡出标记不叫 `over`、也不出现在染色规则里。造出来的 CSS / 源码先证明
   // 这条能失败（包括评审指出的两种绕过写法）。
@@ -1210,4 +1378,117 @@ test("switching tabs changes the selected tab in one frame, only the hover backg
     ".sheet-tab-glyph runs animation fade: tab selection changes in one frame; move position motion to workspace/view/tabMotion.ts",
   ]);
   assert.deepEqual(tabSelectionTransitions([...good, ".sheet-tab::before { transition-property: background-color; }"].join("\n")), []);
+});
+
+test("only a working node colours its agent logo, and no working glow surrounds a waiting card", () => {
+  assert.deepEqual(flowStatusColors(readCss()), []);
+  // 反例：#296 的写法（等待中 / 已完成也染标志框、等待中的卡片跟着 lit 整圈变蓝）。
+  const fake = [
+    '.node[data-status="working"] .badge { border-color: color-mix(in srgb, var(--w) 55%, var(--line2)); }',
+    '.node[data-status="waiting"] .badge { border-color: color-mix(in srgb, var(--w) 65%, var(--line2)); }',
+    '.node[data-status="done"] .badge { border-color: color-mix(in srgb, var(--d) 75%, transparent); }',
+    ".node.lit { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }",
+    '.node.lit:not([data-status="waiting"]) { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }',
+    // 两种故意绕过的写法（评审 P2-4）：working 藏在 `:not` 里、属性写在 `.lit` 前面。
+    '.node.lit:not([data-status="working"]) { border-color: var(--flow-lit); }',
+    '.node[data-status="done"].lit { box-shadow: 0 0 0 .5px var(--flow-lit); }',
+    '.node[data-status="waiting"] { border-color: var(--w); }',
+  ].join("\n");
+  // 第二行是上一版的写法：它只在「两边算出的等待中一致」时才不围蓝，快照缺地址时会围（评审第三轮 P0-1）。
+  assert.deepEqual(flowStatusColors(fake), [
+    '.node[data-status="waiting"] .badge colours the agent badge outside working, so only working logos stand out',
+    '.node[data-status="done"] .badge colours the agent badge outside working, so only working logos stand out',
+    ".node.lit surrounds the card with the working colour, but only a working card may be ringed",
+    '.node.lit:not([data-status="waiting"]) surrounds the card with the working colour, but only a working card may be ringed',
+    '.node.lit:not([data-status="working"]) surrounds the card with the working colour, but only a working card may be ringed',
+    '.node[data-status="done"].lit surrounds the card with the working colour, but only a working card may be ringed',
+    '.node[data-status="waiting"] paints a waiting card itself; the blue belongs in its chip',
+  ]);
+  // 胶囊照旧是蓝的（等待中仍要蓝色）；`lit` 的整圈蓝只挂在工作中。
+  const good = [
+    '.node[data-status="working"] .state, .node[data-status="waiting"] .state { color: var(--w); }',
+    '.node.lit[data-status="working"] { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }',
+  ].join("\n");
+  assert.deepEqual(flowStatusColors(good), []);
+});
+
+test("working keeps a ring around the dot while waiting is a plain dot (PLAN §4.8)", () => {
+  assert.deepEqual(workingRing(readCss()), []);
+  assert.deepEqual(waitingGlyph(readSources()), []);
+  // 三处必须静止的地方逐条点名：删掉其中任意一条的 `animation: none`，都得红（按后缀猜的写法在这里看不见
+  // `.flow-legend .st-working::after`，评审 P1-1）。
+  const staticRing = "inset: -2px; border-width: 1px; animation: none; opacity: .55;";
+  const ringCss = (bodies: [string, string, string]) =>
+    [
+      '.st-working::after { content: ""; animation: st-working-pulse 1.4s ease-out infinite; }',
+      `.flow-legend .st-working::after { ${bodies[0]} }`,
+      `.node .state .st-working::after { ${bodies[1]} }`,
+      `@media (prefers-reduced-motion: reduce) { .st-working::after { ${bodies[2]} } }`,
+    ].join("\n");
+  assert.deepEqual(workingRing(ringCss([staticRing, staticRing, staticRing])), []);
+  assert.deepEqual(workingRing(ringCss(["inset: -2px; opacity: .55;", staticRing, staticRing])), [
+    ".flow-legend .st-working::after does not say animation: none, so the ring pulses where it must be static",
+  ]);
+  assert.deepEqual(workingRing(ringCss([staticRing, "inset: -2px; opacity: .55;", staticRing])), [
+    ".node .state .st-working::after does not say animation: none, so the ring pulses where it must be static",
+  ]);
+  assert.deepEqual(workingRing(ringCss([staticRing, staticRing, "inset: -2px; opacity: .55;"])), [
+    ".st-working::after inside @media (prefers-reduced-motion: reduce) does not say animation: none, so the ring pulses where it must be static",
+  ]);
+  assert.deepEqual(workingRing(ringCss([staticRing, staticRing, "inset: -2px; display: none;"])), [
+    ".st-working::after inside @media (prefers-reduced-motion: reduce) hides the working ring instead of stopping it",
+    ".st-working::after inside @media (prefers-reduced-motion: reduce) does not say animation: none, so the ring pulses where it must be static",
+  ]);
+  assert.deepEqual(workingRing(".flow-legend .st-working::after { display: none; }"), [
+    ".st-working::after is gone, so working and waiting draw the same dot",
+    ".st-working::after no longer runs st-working-pulse, so nothing marks working as alive",
+    ".flow-legend .st-working::after hides the working ring instead of stopping it",
+    ".flow-legend .st-working::after does not say animation: none, so the ring pulses where it must be static",
+    ".node .state .st-working::after is missing, so the ring pulses where it must be static",
+    ".st-working::after inside @media (prefers-reduced-motion: reduce) is missing, so the ring pulses where it must be static",
+  ]);
+  assert.deepEqual(workingRing(".st-working::after { animation: none; }"), [
+    ".st-working::after no longer runs st-working-pulse, so nothing marks working as alive",
+    ".flow-legend .st-working::after is missing, so the ring pulses where it must be static",
+    ".node .state .st-working::after is missing, so the ring pulses where it must be static",
+    ".st-working::after inside @media (prefers-reduced-motion: reduce) is missing, so the ring pulses where it must be static",
+  ]);
+  // 三处之外另加一条自己带动画的规则，也算漏网。
+  assert.deepEqual(workingRing(`${ringCss([staticRing, staticRing, staticRing])}\n.node .st-working::after { animation: st-working-pulse 1s infinite; }`), [
+    ".node .st-working::after animates the ring where it must be static",
+  ]);
+  const fakeGlyph = [{ file: "widgets/statusGlyph.tsx", text: 'import { Hourglass } from "lucide-react";\nconst ICONS = { waiting: Hourglass };\nconst solid = name === "done";' }];
+  assert.deepEqual(waitingGlyph(fakeGlyph), [
+    "widgets/statusGlyph.tsx: still imports Hourglass, but waiting is a blue dot",
+    "widgets/statusGlyph.tsx: waiting is not the Circle glyph",
+    "widgets/statusGlyph.tsx: waiting is not filled, so it is not a dot",
+  ]);
+});
+
+test("a card border goes neutral in the same frame the chip leaves working (PLAN §4.16)", () => {
+  assert.deepEqual(workPaintTransitions(readCss()), []);
+  // 反例：卡片规则里含 border 的过渡（#427 修好前 `.node` 是 `transition: border-color var(--flow-motion), …`），
+  // 完成那一帧的蓝描边会先闪 120ms 才褪成中性。
+  assert.deepEqual(workPaintTransitions(".node { transition: border-color var(--flow-motion), background-color var(--flow-motion); }"), [
+    ".node transitions border-color, background-color: a card border must go neutral in the same frame the chip leaves working",
+  ]);
+  assert.deepEqual(workPaintTransitions(".node[role=link]:hover { transition: all 120ms; }"), [
+    ".node[role=link]:hover transitions all: a card border must go neutral in the same frame the chip leaves working",
+  ]);
+  assert.deepEqual(workPaintTransitions(".node .badge { transition: border-color 120ms; }"), []);
+  assert.deepEqual(workPaintTransitions(".node { transition: background-color var(--flow-motion), opacity var(--flow-motion); }"), []);
+  // 工作中的蓝圈一半是 box-shadow（`.node.lit` 的 `0 0 0 .5px var(--flow-lit)`）：让它也过渡，
+  // 完成那一帧就多出 120ms 的蓝阴影褪色（评审 P2-3）。
+  assert.deepEqual(workPaintTransitions(".node.lit { transition-property: box-shadow; transition-duration: 120ms; }"), [
+    ".node.lit transitions box-shadow: a card border must go neutral in the same frame the chip leaves working",
+  ]);
+  // 亮着的连线也是工作色（`.edge.tree.lit` 的 `stroke: var(--flow-lit)`）：`stroke` 一过渡，完成那一帧
+  // 蓝色要多褪 120ms（用户 2026-12-10「完成一瞬间还有蓝色的工作动画」）。
+  assert.deepEqual(workPaintTransitions(".flow-rf .edge.tree { transition: stroke var(--flow-motion); }"), [
+    ".flow-rf .edge.tree transitions stroke: a path must go grey in the same frame its node leaves working",
+  ]);
+  assert.deepEqual(workPaintTransitions(".edge { transition: all 120ms; }"), [
+    ".edge transitions all: a path must go grey in the same frame its node leaves working",
+  ]);
+  assert.deepEqual(workPaintTransitions(".edge.tree { transition: stroke-width var(--flow-motion); }"), []);
 });

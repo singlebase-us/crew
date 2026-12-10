@@ -2,7 +2,7 @@
 //
 // - `mockFlow=1`：静态的全部情形——Commander 自己空闲但下级在工作（亮着、不计时）、工作中走秒、受阻暂停、
 //   完成（未看）显示时长、看过变空闲不显示、出错、启动中、认不出的 agent、放不下的 doing。
-// - `mockFlow=live`：同上，再按 30 秒一轮变状态：第 10 秒一个下级做完、一个新实例加入（看边的滞留与节点滑动），
+// - `mockFlow=live`：同上，再按 30 秒一轮变状态：第 10 秒一个下级做完、一个新实例加入（看边与卡片同一帧切换、节点滑动），
 //   第 20 秒新实例离开、受阻的恢复工作（时长接着算）。
 // - `mockFlow=10` / `mockFlow=30`：10 / 30 个节点，约三分之一在工作（测 CPU）；`mockFlow=idle30`：30 个都不在工作。
 //
@@ -88,7 +88,7 @@ function live(now: number): Def[] {
   const start = now - t;
   const at = (address: string) => defs.find((d) => d.address === address) as Def;
   if (t >= 10_000 && t < 20_000) {
-    // 记录员做完（未看）：它的边再亮一会儿才灭；新实例加入，别的节点滑开。
+    // 记录员做完（未看）：边与胶囊同一帧换掉；新实例加入，别的节点滑开。
     const scribe = at("m6");
     scribe.raw = "idle";
     scribe.turn = 1;

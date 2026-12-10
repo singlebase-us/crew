@@ -296,7 +296,7 @@ header .dot { color: var(--accent); }
 .st { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
 .st.w { color: var(--w); } .st.i { color: var(--i); } .st.b { color: var(--b); } .st.d { color: var(--d); }
 /* 启动中（用户 2026-12-09）：hc 还没认出刚启动的实例，既不是 working 也不是 idle，用前景色这档中性色——
-   和 working 的蓝、idle 的灰、blocked 的橙、done 的绿都不同色，深浅两套主题都跟着走；形状（沙漏）
+   和 working 的蓝、idle 的灰、blocked 的橙、done 的绿都不同色，深浅两套主题都跟着走；形状（「…」）
    才是区分点，不新开颜色变量。 */
 .st.s { color: var(--muted); }
 /* 工作中的应用图标（用户 2026-12-08）：实心圆 + 一圈向外扩散并淡出的光环，像心跳 / 直播指示灯。
@@ -312,7 +312,12 @@ header .dot { color: var(--accent); }
 /* 不写死宽高：随 svg 的 size 走，::after 的 inset 0 也就跟着图标尺寸。 */
 .st-working { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; }
 .st-working::after { content: ""; position: absolute; inset: 0; border: 1.5px solid currentColor; border-radius: 50%; pointer-events: none; animation: st-working-pulse 1.4s ease-out infinite; }
-@media (prefers-reduced-motion: reduce) { .st-working::after { display: none; } }
+/* 光环停下的地方（图例、协作图胶囊、减少动态）不是把它拿掉，而是让它停成一圈静止的环：工作中是「点 + 环」，
+   等待中是没有环的蓝点（用户 2026-12-10「不要用沙漏，直接用蓝点」），两处在不动的地方也分得开。
+   静止的环比心跳的最大圈（scale 2.3）小一档，只比实心圆大 4px，不压胶囊的行高。 */
+@media (prefers-reduced-motion: reduce) {
+  .st-working::after { inset: -2px; border-width: 1px; animation: none; opacity: .55; }
+}
 
 /* 主区域是唯一的滚动容器；flex 列让档案的编辑区能撑满剩余高度（见下）。
    `overscroll-behavior: contain`：滚到头就停在本区，不传给视口（否则触控板继续拉就是整个窗口
@@ -669,8 +674,8 @@ button.twisty:hover { color: var(--fg); }
 .flow-legend .st { font-size: 12px; }
 .flow-legend .swatch { overflow: visible; }
 .flow-legend .gone-box { fill: none; stroke: var(--flow-gone); stroke-dasharray: 3 2; }
-/* 图例里的「工作中」不心跳：图上没人在工作时，这一页一帧都不该画。 */
-.flow-legend .st-working::after { display: none; }
+/* 图例里的「工作中」不心跳：图上没人在工作时，这一页一帧都不该画；环留着当静态的一圈，和等待中的蓝点区分。 */
+.flow-legend .st-working::after { inset: -2px; border-width: 1px; animation: none; opacity: .55; }
 .flow-legend .edge-lit-sample { fill: none; stroke: var(--flow-lit); stroke-width: 2; stroke-dasharray: 5 4; }
 .chip-sample { font-size: 10.5px; line-height: 14px; min-width: 18px; padding: 0 4px; text-align: center; border: 1px solid var(--line2); border-radius: 3px; }
 .chip-sample.warn { color: var(--flow-warn); border-color: var(--flow-warn); }
@@ -707,8 +712,10 @@ button.twisty:hover { color: var(--fg); }
 /* 节点：React Flow 在节点不可拖、不可选时给外层 pointer-events: none，内容要自己打开，
    否则悬停、点击都落到画布上（调研 R6）。 */
 /* 节点（#296 改版）：左边 agent 标志 + 状态环，右边两行——名字·实例后缀·状态胶囊 / 在干什么·工作时长。 */
-.node { position: relative; width: 100%; height: 100%; display: grid; grid-template-columns: 30px minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; column-gap: 9px; row-gap: 4px; padding: 0 9px 0 10px; border: 1px solid var(--flow-node-line); border-radius: var(--radius); background: var(--flow-node); color: var(--fg); pointer-events: auto; line-height: 1.2; transition: border-color var(--flow-motion), background-color var(--flow-motion), opacity var(--flow-motion); }
+.node { position: relative; width: 100%; height: 100%; display: grid; grid-template-columns: 30px minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; column-gap: 9px; row-gap: 4px; padding: 0 9px 0 10px; border: 1px solid var(--flow-node-line); border-radius: var(--radius); background: var(--flow-node); color: var(--fg); pointer-events: auto; line-height: 1.2; transition: background-color var(--flow-motion), opacity var(--flow-motion); }
 .node.root { background: var(--flow-node-root); }
+/* 描边不过渡（用户 2026-12-10「完成一瞬间还有蓝色的工作动画」）：过渡按变化后的样式挑属性，只要哪一个状态里
+   写了 border-color，lit 进 / 出那一下就会先闪 120ms 蓝。hover 的描边因此直接换，底色仍在过渡，手感不变。 */
 /* agent 标志：底色是面板色，边框按状态着色、本身不动。工作中有一段蓝色高光沿着边框里侧顺时针绕圈跑
    （用户 2026-12-09）：::before 是一块比框大的锥形渐变，只转它（transform，走合成层）；::after 是盖在中间的
    底色，只露出边框里侧 2px 的一圈；标志在最上层。框 overflow: hidden，转的那块不出框。 */
@@ -718,9 +725,8 @@ button.twisty:hover { color: var(--fg); }
 .node .badge::after { inset: 2px; z-index: 1; border-radius: 4.5px; background: inherit; }
 .node[data-status="working"] .badge { border-color: color-mix(in srgb, var(--w) 55%, var(--line2)); }
 .node[data-status="working"] .badge::before { inset: -40%; z-index: 0; background: conic-gradient(from 0deg, transparent 0 62%, color-mix(in srgb, var(--w) 35%, transparent) 78%, var(--w) 92%, transparent 100%); animation: flow-orbit 1.6s linear infinite; }
-.node[data-status="waiting"] .badge { border-color: color-mix(in srgb, var(--w) 65%, var(--line2)); }
-.node[data-status="blocked"] .badge { border-color: var(--b); }
-.node[data-status="done"] .badge { border-color: color-mix(in srgb, var(--d) 75%, transparent); }
+/* 标志框只给工作中的节点上色（用户 2026-12-10）：等待中、已完成、空闲都退回中性边框，状态只看右上角胶囊。
+   受阻保留卡片描边与胶囊的橙色，那是要人动手的信号，不是「谁在干活」。 */
 @keyframes flow-orbit { to { transform: rotate(1turn); } }
 .node .l1, .node .l2 { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
 .node .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
@@ -729,8 +735,8 @@ button.twisty:hover { color: var(--fg); }
 .node .kind { flex: none; font-size: 11px; color: var(--faint); }
 /* 状态胶囊：图标 + 字（不只靠颜色），总在第一行最右。 */
 .node .state { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 3px; padding: 0 6px 0 4px; border: 1px solid currentColor; border-radius: 999px; font-size: 10.5px; line-height: 15px; color: var(--i); }
-/* 胶囊里的图标不再心跳：工作中已经有旋转的状态环，一个节点只留一处在动。 */
-.node .state .st-working::after { display: none; }
+/* 胶囊里的图标同样只留静止的一圈（理由同上）。 */
+.node .state .st-working::after { inset: -2px; border-width: 1px; animation: none; opacity: .55; }
 .node[data-status="working"] .state, .node[data-status="waiting"] .state { color: var(--w); }
 .node[data-status="blocked"] .state { color: var(--b); }
 .node[data-status="done"] .state { color: var(--d); }
@@ -751,22 +757,26 @@ button.twisty:hover { color: var(--fg); }
 .node[data-status="starting"] .badge { border-style: dashed; border-color: var(--muted); }
 .node[data-status="blocked"] { border-color: color-mix(in srgb, var(--b) 55%, var(--flow-node-line)); }
 .node[data-status="idle"]:not(.lit) .badge { opacity: .8; }
-.node.lit { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }
+/* 整圈蓝只给工作中的卡片（用户 2026-12-10「只有工作中的 agent 才要标记颜色」）：等待中的卡片只在胶囊里说，
+   空闲 / 完成 / 受阻的上级即便在亮着的链路上也不围蓝（否则会出现「绿胶囊 + 蓝圈」）。`lit` 类仍留着，
+   链路本身（父子边）照旧亮。 */
+.node.lit[data-status="working"] { border-color: var(--flow-lit); box-shadow: 0 0 0 .5px var(--flow-lit); }
 .node.gone { background: transparent; border-style: dashed; border-color: var(--flow-gone); }
 .node.gone .name, .node.gone .sub { color: var(--flow-gone); }
 .node.gone .badge { opacity: .45; }
 .node[role="link"] { cursor: pointer; }
 .node[role="link"]:hover { background: var(--panel2); border-color: var(--muted); }
 .node[role="link"]:hover .badge { background: var(--panel); }
-.node.lit[role="link"]:hover { border-color: var(--flow-lit); }
+.node.lit[role="link"][data-status="working"]:hover { border-color: var(--flow-lit); }
 .node:focus { outline: none; }
 .node:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* 端口不可见、不可连。 */
 .flow-rf .react-flow__handle.port { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; opacity: 0; pointer-events: none; }
 
 /* 父子边：曲线（`sCurve` / `freeCurve`）；工作路径换色加粗、虚线朝下级流动（只有亮的边动，其余静止；亮的后画，FlowCanvas 排序）。
+   描边不设过渡：离开 working 的那一帧就要变灰，否则蓝色会多褪 120ms（用户 2026-12-10「完成一瞬间还有蓝色的工作动画」）。
    动画只在这张图看得见时才画：标签页隐藏、切到别的面板（display: none）浏览器都不排帧。 */
-.flow-rf .edge.tree { stroke: var(--flow-edge); stroke-width: 1.25; transition: stroke var(--flow-motion); }
+.flow-rf .edge.tree { stroke: var(--flow-edge); stroke-width: 1.25; }
 .flow-rf .edge.tree.lit { stroke: var(--flow-lit); stroke-width: 2; stroke-dasharray: 5 4; animation: flow-run .9s linear infinite; }
 @keyframes flow-run { to { stroke-dashoffset: -9; } }
 @keyframes flow-breathe { 50% { opacity: .4; } }
