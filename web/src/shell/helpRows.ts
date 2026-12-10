@@ -34,6 +34,7 @@ const ENTRIES: readonly Entry[] = [
   { clipboard: "paste" },
   { command: "new_shell_tab" },
   { command: "open_flow" },
+  { command: "toggle_sidebar" },
   { command: "next_tab" },
   { command: "previous_tab" },
   { command: "close_tab", label: "Close the tab (a pinned tab stays; a tab with a staff member keeps its shells)" },

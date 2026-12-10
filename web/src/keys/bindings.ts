@@ -41,6 +41,8 @@ export type Command =
   | { kind: "new-tab" }
   /** `open_flow`：打开协作图；已开着就跳到那个标签页（用户 2026-12-03）。 */
   | { kind: "open-flow" }
+  /** `toggle_sidebar`：收起或展开左栏。 */
+  | { kind: "toggle-sidebar" }
   /** `next_tab` / `previous_tab`：下一个 / 上一个标签页。 */
   | { kind: "cycle-tab"; step: 1 | -1 }
   /** `split_right` / `split_down`：拆一格，新格子里新开一个 shell（PLAN §4.26）。 */
@@ -131,6 +133,8 @@ function commandOf(id: string, ctx: KeyContext): Command | null {
       return { kind: "new-tab" };
     case "open_flow":
       return { kind: "open-flow" };
+    case "toggle_sidebar":
+      return { kind: "toggle-sidebar" };
     case "next_tab":
       return { kind: "cycle-tab", step: 1 };
     case "previous_tab":

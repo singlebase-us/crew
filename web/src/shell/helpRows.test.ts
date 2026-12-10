@@ -13,7 +13,7 @@ function byId(rows: readonly HelpRow[]): Map<string, HelpRow> {
 
 test("help lists the effective keys and leaves out unbound commands", () => {
   const linux = helpRows(defaultKeymap("linux"), CLIPBOARD);
-  // 与改之前 `SHORTCUTS` 同样的行、同样的顺序与键位。
+  // 默认行的顺序与键位。
   assert.deepEqual(
     linux.map((row) => [row.keys.join(" / "), row.label]),
     [
@@ -21,6 +21,7 @@ test("help lists the effective keys and leaves out unbound commands", () => {
       ["Ctrl+Shift+V", "Paste into the terminal"],
       ["Ctrl+Shift+T", "New tab with a shell"],
       ["Ctrl+Shift+G", "Open the team flow"],
+      ["Ctrl+Shift+B", "Toggle the sidebar"],
       ["Ctrl+Tab", "Next tab"],
       ["Ctrl+Shift+Tab", "Previous tab"],
       ["Ctrl+Shift+W", "Close the tab (a pinned tab stays; a tab with a staff member keeps its shells)"],
@@ -40,14 +41,16 @@ test("help lists the effective keys and leaves out unbound commands", () => {
   // macOS 显示 Cmd（改之前写死 Ctrl）；Ctrl+Tab 两个平台都是 Ctrl。
   const mac = byId(helpRows(defaultKeymap("mac"), { copy: "Cmd+C", paste: "Cmd+V" }));
   assert.deepEqual(mac.get("new_shell_tab")?.keys, ["Cmd+Shift+T"]);
+  assert.deepEqual(mac.get("toggle_sidebar")?.keys, ["Cmd+Shift+B"]);
   assert.deepEqual(mac.get("split_down")?.keys, ["Cmd+K Cmd+\\"]);
   assert.deepEqual(mac.get("next_tab")?.keys, ["Ctrl+Tab"]);
   assert.deepEqual(mac.get("save")?.keys, ["Cmd+S", "Ctrl+S"]);
   assert.deepEqual(mac.get("move_pane_left,move_pane_right,move_pane_up,move_pane_down")?.keys, ["Cmd+Option+←/→/↑/↓"]);
   // 解绑的不列；改过的照新键列。
-  const custom = byId(helpRows(buildKeymap("linux", { split_right: [], new_shell_tab: ["mod+t"] }), CLIPBOARD));
+  const custom = byId(helpRows(buildKeymap("linux", { split_right: [], new_shell_tab: ["mod+t"], toggle_sidebar: ["mod+shift+y"] }), CLIPBOARD));
   assert.equal(custom.has("split_right"), false);
   assert.deepEqual(custom.get("new_shell_tab")?.keys, ["Ctrl+T"]);
+  assert.deepEqual(custom.get("toggle_sidebar")?.keys, ["Ctrl+Shift+Y"]);
 });
 
 test("help groups the pane keys into one row while they keep the pattern", () => {

@@ -22,6 +22,7 @@ import {
   recordingTakes,
   scopeApplies,
 } from "./bindings.ts";
+import { captureOutcome } from "./browser.ts";
 import { strokeOf, type Platform } from "../keymap/chord.ts";
 import { hostGestureOf, type Scope } from "../keymap/commands.ts";
 import { buildKeymap, defaultKeymap, scopeApplies as shareScopeApplies, SITUATIONS, type Situation } from "../keymap/resolve.ts";
@@ -519,6 +520,35 @@ test("Ctrl+Shift+G opens the team flow, also from a terminal and with no pane", 
 function custom(overrides: Record<string, string[]>, over: Partial<KeyContext> = {}): KeyContext {
   return ctx({ keymap: buildKeymap(over.mac === true ? "mac" : "linux", overrides), ...over });
 }
+
+const sidebarKey = key({ ctrlKey: true, shiftKey: true, key: "B", code: "KeyB" });
+
+test("the sidebar shortcut toggles from the app and is swallowed before reaching the terminal", () => {
+  const command = { kind: "toggle-sidebar" };
+  assert.deepEqual(captureCommand(sidebarKey, ctx({ paneActive: false })), command);
+  const terminal = ctx({ target: "field", zoomActive: true });
+  const executed: Command[] = [];
+  const handled = captureAction(captureCommand(sidebarKey, terminal), (next) => {
+    executed.push(next);
+    return true;
+  });
+  assert.deepEqual(executed, [command]);
+  assert.equal(captureOutcome(handled, sidebarKey, terminal), "swallow");
+  assert.deepEqual(captureCommand({ ...sidebarKey, ctrlKey: false, metaKey: true }, ctx({ mac: true })), command);
+  assert.equal(captureCommand(sidebarKey, ctx({ mac: true })), null);
+  assert.equal(captureCommand(sidebarKey, ctx({ dialogOpen: true })), null);
+  assert.equal(captureCommand({ ...sidebarKey, shiftKey: false, key: "b" }, terminal), null);
+  assert.equal(captureCommand({ ...sidebarKey, shiftKey: false, altKey: true, key: "b" }, terminal), null);
+});
+
+test("rebinding the sidebar shortcut captures the new key and releases the old one", () => {
+  const terminal = custom({ toggle_sidebar: ["mod+shift+y"] }, { target: "field", zoomActive: true });
+  const newKey = { ...sidebarKey, key: "Y", code: "KeyY" };
+  assert.deepEqual(captureCommand(newKey, terminal), { kind: "toggle-sidebar" });
+  assert.equal(captureCommand(sidebarKey, terminal), null);
+  assert.deepEqual(chordStep(sidebarKey, terminal, null), { command: null, next: null, swallow: false });
+  assert.deepEqual(bubbleCommands(sidebarKey, terminal), []);
+});
 
 test("a rebound new tab key is captured and the old one reaches the program", () => {
   const c = custom({ new_shell_tab: ["mod+t"] }, { target: "field" });

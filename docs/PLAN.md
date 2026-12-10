@@ -2614,6 +2614,8 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 |---|---|---|---|
 | `new_shell_tab` | New tab with a shell | `mod+shift+t` | 应用 |
 | `open_flow` | Open the team flow | `mod+shift+g` | 应用 |
+| `toggle_sidebar` | Toggle the sidebar | `mod+shift+b`（Windows / Linux `Ctrl+Shift+B`，macOS `Cmd+Shift+B`） | 应用 |
+| `toggle_rail`（随 #327 落地） | Toggle the right sidebar | `ctrl+alt+b`（`Ctrl+Alt+B`） | 应用 |
 | `next_tab` / `previous_tab` | Next tab / Previous tab | `ctrl+tab` / `ctrl+shift+tab`（两个平台都是 Ctrl：Cmd+Tab 归系统） | 格子 |
 | `close_tab` | Close the tab | `mod+shift+w` | 格子 |
 | `split_right` | Split the focused pane to the right | `mod+backslash` | 格子 |
@@ -2644,7 +2646,9 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 
 组合键前缀的超时 `CHORD_TIMEOUT_MS = 1000` 不开放。
 
-新命令必须进命令表：`keys/` 里不许再出现按字面比较键名的代码（4.39.9 的检查）。`feat/changes-demo`（#327）的 `Ctrl+Alt+B` 开关右栏：KB1 与 #327 谁后合并，谁把它登记成 `toggle_changes`（范围：应用），并把 `Topbar.tsx`、`RightRail.tsx`、`HelpDialog.tsx` 里写死的键文字改成查表；#327 那份 `bindings.ts` 对 Alt 组合只在 `code === ""` 时才按 `key` 认，以 4.39.3 为准。
+新命令必须进命令表：`keys/` 里不许再出现按字面比较键名的代码（4.39.9 的检查）。左栏（#429）通过 `toggleAside` 切换，沿用按钮的焦点交接和 localStorage 持久化。收起时若焦点在左栏内的其他控件或宽度手柄上，先将焦点交给内容区。默认键带 Shift，给终端保留 `Ctrl+B`（Claude Code 转后台、tmux 前缀或光标左移）。验收见 `web/src/keys/bindings.test.ts::the sidebar shortcut toggles from the app and is swallowed before reaching the terminal`、`web/src/keys/bindings.test.ts::rebinding the sidebar shortcut captures the new key and releases the old one`、`web/src/shell/helpRows.test.ts::help lists the effective keys and leaves out unbound commands`、`web/src/shell/asideFocus.test.ts::sidebar search and staff row focus moves to content before collapsing`、`web/src/shell/asideFocus.test.ts::sidebar resize handle focus moves to content before collapsing`、`web/src/shell/asideFocus.test.ts::sidebar toggle focus is handed to the replacement toggle`、`web/src/shell/asideFocus.test.ts::the toggle focus follows its replacement while expanding`、`web/src/shell/asideFocus.test.ts::content focus and an unfocused state do not move focus`。
+
+右栏的 `toggle_rail` 是预留行（#327）。合入 `feat/changes-demo` 时将 `Ctrl+Alt+B` 登记到命令表，把右栏的分发及 `Topbar.tsx`、`RightRail.tsx`、`HelpDialog.tsx` 里的键位改为查表。Alt 组合按 4.39.3 识别。
 
 #### 4.39.3 键的写法
 
