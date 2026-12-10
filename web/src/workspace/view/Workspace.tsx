@@ -169,7 +169,7 @@ function PageSheet({ sheet, active, env }: { sheet: Sheet; active: boolean; env:
       // 档案、记忆、高级设置里的输入框和可编辑区：一有改动就把预览转常驻（VS Code 同样）。
       onInput={() => paneEnv.commitPreview()}
       onChange={() => paneEnv.commitPreview()}
-      onPointerDown={() => (leaf.content.kind === "flow" || leaf.content.kind === "settings") && paneEnv.commitPreview()}
+      onPointerDown={() => (leaf.content.kind === "flow" || leaf.content.kind === "settings" || leaf.content.kind === "changes") && paneEnv.commitPreview()}
     >
       <div className="pane" data-pane={leaf.id} data-content={contentKey(leaf.content)} data-focused={paneEnv.focused}>
         {renderPane(leaf.content, paneEnv)}

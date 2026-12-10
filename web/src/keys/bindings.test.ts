@@ -538,7 +538,7 @@ test("the sidebar shortcut toggles from the app and is swallowed before reaching
   assert.equal(captureCommand(sidebarKey, ctx({ mac: true })), null);
   assert.equal(captureCommand(sidebarKey, ctx({ dialogOpen: true })), null);
   assert.equal(captureCommand({ ...sidebarKey, shiftKey: false, key: "b" }, terminal), null);
-  assert.equal(captureCommand({ ...sidebarKey, shiftKey: false, altKey: true, key: "b" }, terminal), null);
+  assert.deepEqual(captureCommand({ ...sidebarKey, shiftKey: false, altKey: true, key: "b" }, terminal), { kind: "toggle-rail" });
 });
 
 test("rebinding the sidebar shortcut captures the new key and releases the old one", () => {
@@ -705,4 +705,14 @@ test("dispatch and the share description agree on every scope in every situation
       assert.equal(scopeApplies(scope, key({}), ctx(contextOf[situation])), shareScopeApplies(scope, situation), `${scope} in ${situation}`);
     }
   }
+});
+
+test("the configurable right-rail shortcut works with no pane and inside a terminal", () => {
+  const b = key({ ctrlKey: true, altKey: true, key: "b", code: "KeyB" });
+  assert.deepEqual(captureCommand(b, custom({})), { kind: "toggle-rail" });
+  assert.deepEqual(captureCommand(b, custom({}, { paneActive: false, target: "field" })), { kind: "toggle-rail" });
+  assert.deepEqual(captureCommand(key({ ctrlKey: true, altKey: true, key: "y", code: "KeyY" }), custom({ toggle_rail: ["ctrl+alt+y"] })), { kind: "toggle-rail" });
+  assert.deepEqual(captureCommand(b, custom({ toggle_rail: ["ctrl+alt+b"] })), { kind: "toggle-rail" });
+  assert.deepEqual(captureCommand(b, custom({ toggle_rail: [], toggle_sidebar: ["ctrl+alt+b"] })), { kind: "toggle-sidebar" });
+  assert.equal(captureCommand(b, custom({}, { dialogOpen: true })), null);
 });

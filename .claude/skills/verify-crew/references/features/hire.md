@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `hire-open` 顶栏 `＋ 招聘` 打开招聘弹层。
+- `hire-open` 左栏「员工档案」节标题行右端的招聘按钮（`#hire`，用户 2026-12-09 从顶栏挪来）打开招聘弹层；左栏收起时点不到，先展开左栏。
 - `hire-create` 填员工名/agent/头衔等并提交，列表里出现新员工。
 - `hire-cli` `crew hire <name> --agent … --json` 从终端招同一个人。
 - `hire-delete` 员工页“删除…”要求输入员工名确认，整个员工目录删掉。
@@ -13,7 +13,7 @@
 
 ## How to get to it (user POV)
 
-- 网页：顶栏 `＋ 招聘`；员工页右上“删除…”，与左栏员工行右键「删除…」是同一个确认弹层（`staff.md` 的 `staff-row-menu`）。
+- 网页：左栏「员工档案」节标题行右端的招聘按钮（`#hire`，左栏收起时先展开）；员工页右上“删除…”，与左栏员工行右键「删除…」是同一个确认弹层（`staff.md` 的 `staff-row-menu`）。
 - CLI：`crew hire [NAME] --agent pi|claude|codex --title … [--scope …] [--mcp …] [--json]`；`crew delete <name> --confirm <name> [--json]`。
 
 ## Driving it with crew-verify

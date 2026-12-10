@@ -137,6 +137,7 @@ scripts/
 - `make web` = `pnpm install --frozen-lockfile && pnpm build`，把选择页和员工界面一起构建进 `desktop/ui/dist/`（2026-12-03 起，§4.31）；`make check`、桌面外壳与安装目标先跑它。**编译 crew 不再需要 Node**：主 crate 不嵌入前端产物（`arch_tests::main_crate_embeds_no_web_assets`），`make cli` / `test` / `clippy` / `install-linux` 只要 cargo；构建 app 需要 Node（≥ 22.12，写进 `package.json` 的 `engines`）和 pnpm 10（`packageManager` 锁定版本）。
 - 产物文件名固定：`desktop/ui/dist/index.html` + `chooser.js` / `chooser.css`（选择页），`app.html` + `app.js`（单 chunk）/ `app.css`（员工界面），由 `desktop/tauri.conf.json` 的 `frontendDist` 打进 app。
 - **不放宽 CSP**：`build.modulePreload.polyfill = false`、不拆 chunk，产物里没有内联 `<script>`；页面只引用 `module` 脚本；CodeMirror 的样式用 Tauri 注入的 style nonce（`__TAURI_STYLE_NONCE__`）。检查在前端的打包测试里（`make web-bundle-test`，在 `make check` 里），防止升级 Vite 后悄悄带进内联代码。
+  - **经批准的例外（用户 2026-12-09 批准，crew-rs#327）**：`desktop/tauri.conf.json` 的 `img-src` 从 `'self'` 改为 `'self' blob:`，只加 `blob:` 这一项。用途：worktree 改动页的 SVG 预览，SVG 字节经 IPC 取来、包成 Blob，以 `<img src="blob:…">` 显示（`<img>` 里的 SVG 不执行脚本、不取外部资源，不内联成 HTML）。位图预览不需要它（`createImageBitmap` 画进 `<canvas>`，见 `web/src/changes/ImageDiff.tsx`）。不加 `data:`、远程地址或 `*`。`web/bundle.test.ts` 断言 `img-src` 恰为 `'self' blob:`，多出或少了都会失败。AGENTS.md 的「CSP 不放宽」规则不变，这一项是其下唯一的例外。
 - `cargo test` 不联网、不跑 pnpm，也不读前端产物。`make web` 是唯一访问 npm registry 的地方。
 - **许可证随产物一起分发**：打包器会把版权注释删掉，而 React、CodeMirror 等全是 MIT（要求随分发带上声明）。`web/vite.config.ts` 里的 `crew-licenses` 插件在 `generateBundle` 时从模块图取打进产物的包，把各自的 LICENSE 原文写进 `web/LICENSES.txt`（入库，改依赖后 `make web` 自动重写）。前端打包测试（`make web-bundle-test`）确认关键包在里面，防止有人去掉插件后悄悄丢掉声明。不是 npm 包、随源码带入的品牌图标（`web/src/widgets/agentIcon.tsx` 的 pi / claude / codex）原文放在 `web/NOTICE-agent-icons.txt`，同一插件把它接在 `LICENSES.txt` 末尾；`LICENSES.txt` 仍由构建生成，不手改。
 
@@ -2620,7 +2621,7 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 | `new_shell_tab` | New tab with a shell | `mod+shift+t` | 应用 |
 | `open_flow` | Open the team flow | `mod+shift+g` | 应用 |
 | `toggle_sidebar` | Toggle the sidebar | `mod+shift+b`（Windows / Linux `Ctrl+Shift+B`，macOS `Cmd+Shift+B`） | 应用 |
-| `toggle_rail`（随 #327 落地） | Toggle the right sidebar | `ctrl+alt+b`（`Ctrl+Alt+B`） | 应用 |
+| `toggle_rail` | Toggle the right sidebar | `ctrl+alt+b`（`Ctrl+Alt+B`） | 应用 |
 | `next_tab` / `previous_tab` | Next tab / Previous tab | `ctrl+tab` / `ctrl+shift+tab`（两个平台都是 Ctrl：Cmd+Tab 归系统） | 格子 |
 | `close_tab` | Close the tab | `mod+shift+w` | 格子 |
 | `split_right` | Split the focused pane to the right | `mod+backslash` | 格子 |
@@ -2653,7 +2654,7 @@ B 内存不落盘。B 也是 §4.35.11「在岗实例以后改为推送」需要
 
 新命令必须进命令表：`keys/` 里不许再出现按字面比较键名的代码（4.39.9 的检查）。左栏（#429）通过 `toggleAside` 切换，沿用按钮的焦点交接和 localStorage 持久化。收起时若焦点在左栏内的其他控件或宽度手柄上，先将焦点交给内容区。默认键带 Shift，给终端保留 `Ctrl+B`（Claude Code 转后台、tmux 前缀或光标左移）。验收见 `web/src/keys/bindings.test.ts::the sidebar shortcut toggles from the app and is swallowed before reaching the terminal`、`web/src/keys/bindings.test.ts::rebinding the sidebar shortcut captures the new key and releases the old one`、`web/src/shell/helpRows.test.ts::help lists the effective keys and leaves out unbound commands`、`web/src/shell/asideFocus.test.ts::sidebar search and staff row focus moves to content before collapsing`、`web/src/shell/asideFocus.test.ts::sidebar resize handle focus moves to content before collapsing`、`web/src/shell/asideFocus.test.ts::sidebar toggle focus is handed to the replacement toggle`、`web/src/shell/asideFocus.test.ts::the toggle focus follows its replacement while expanding`、`web/src/shell/asideFocus.test.ts::content focus and an unfocused state do not move focus`。
 
-右栏的 `toggle_rail` 是预留行（#327）。合入 `feat/changes-demo` 时将 `Ctrl+Alt+B` 登记到命令表，把右栏的分发及 `Topbar.tsx`、`RightRail.tsx`、`HelpDialog.tsx` 里的键位改为查表。Alt 组合按 4.39.3 识别。
+右栏的 `toggle_rail`（#327，CH3 落地）：`Ctrl+Alt+B` 登记在命令表，右栏的分发与 `Topbar.tsx`、`RightRail.tsx` 的提示、帮助弹层（`helpRows.ts`）都查表，设置页可改键。Alt 组合按 4.39.3 识别。验收见 `web/src/keys/bindings.test.ts::the configurable right-rail shortcut works with no pane and inside a terminal`。
 
 #### 4.39.3 键的写法
 

@@ -179,7 +179,10 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 /* 左栏宽度由拖动条改（`--aside-w`，见 shell/AsideHandle.tsx）；拖动条绝对定位在两栏交界，不占网格。 */
 /* 两列都从窗口顶端到底端（用户 2026-11-30：左栏占满左侧，像 herdr app）：左列是左栏（顶部
    .aside-head + 可滚动的 .aside-body），右列 .main-col 是顶栏 + 提示条 + main。 */
-.app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aside-w, 280px) 1fr; grid-template-rows: minmax(0, 1fr); position: relative; }
+/* 三列：左栏 | 中间（顶栏 + 标签 + main）| 右侧侧栏（crew-rs#327，用户 2026-12-09：和左栏一样从窗口顶到底）。
+   右栏收起时第三列宽 0（元素也不渲染）。 */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aside-w, 280px) minmax(0, 1fr) var(--rail-col, 0px); grid-template-rows: minmax(0, 1fr); position: relative; }
+.app.rail-open { --rail-col: var(--rail-w, 360px); }
 .main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .main-col > main { flex: 1; min-height: 0; }
 /* 拖动条只有一套外观：左栏边缘与分屏之间都挂 `.sash` + `data-dir`（r 竖 / c 横），这里定义一次，
@@ -263,7 +266,7 @@ aside[hidden] { display: none; }
 aside { --tree-indent: 8px; --tree-step: 14px; }
 .sec { padding: 12px 16px 4px calc(2px + var(--tree-indent)); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 /* 左栏折叠：grid 只剩主区域，主区域自动占满。 */
-.app.aside-hidden { grid-template-columns: 1fr; }
+.app.aside-hidden { grid-template-columns: minmax(0, 1fr) var(--rail-col, 0px); }
 header .dot { color: var(--accent); }
 .row { height: var(--row); display: flex; align-items: center; gap: 8px; padding: 0 16px; cursor: pointer; border-left: 2px solid transparent; white-space: nowrap; }
 .row:hover { background: var(--panel2); }
@@ -934,3 +937,150 @@ button.twisty:hover { color: var(--fg); }
 .boot-failed pre { max-height: 240px; overflow: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
 .boot-actions { display: flex; gap: 8px; margin-top: 12px; }
 .boot-banner { flex: none; }
+
+/* ---- worktree 改动（crew-rs#327，ADR 0011）：左栏徽标、右侧侧栏、整页改动页。颜色只用主题变量。 ---- */
+/* 右侧侧栏：`.app` 的第三列，从窗口顶到底；左缘一条拖动条（外观在 `.sash`），细线就是两栏的分隔线。 */
+#rail { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--panel); }
+.rail-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--sash-hit) / -2); width: var(--sash-hit); z-index: 5; cursor: col-resize; touch-action: none; }
+/* 顶部一行与顶栏、`.aside-head` 同高同线（`header, .aside-head` 那条规则的尺寸）；桌面 app 里也是拖动区，窗口按钮贴右边。 */
+.rail-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); }
+.rail-head .rail-title { flex: 1; min-width: 0; }
+.rail-head:has(.win-buttons) { padding-right: 0; }
+.rail-head .win-buttons { margin-left: 4px; }
+.rail-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.rail-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.rail-scrim { display: none; }
+/* 窄窗口：侧栏盖在整个窗口上（不挤压分屏、不触发 20 列下限），点遮罩关掉；不能拖宽度。和 `shell/rail.ts` 的 900 一致。 */
+@media (max-width: 899px) {
+  .app.rail-open { --rail-col: 0px; }
+  .app.rail-open .rail-scrim { display: block; position: absolute; inset: 0; z-index: 6; background: rgb(0 0 0 / .35); }
+  #rail { position: absolute; top: 0; right: 0; bottom: 0; width: min(280px, 85%); z-index: 7; border-left: 1px solid var(--line2); box-shadow: -8px 0 24px rgb(0 0 0 / .35); }
+  .rail-handle { display: none; }
+}
+/* 左栏「员工档案」节标题右端的招聘按钮（用户 2026-12-09 从顶栏挪来）：节标题是大写小字，按钮不跟着变。 */
+.sec .sec-act { margin-left: auto; width: 22px; height: 22px; text-transform: none; }
+/* 侧栏「改动 | 历史」切换（Radix Tabs，样式沿用员工页的 `.tabs`）：一次只显示一面，切换条粘在侧栏顶上。 */
+.tabs.rail-tabs { position: sticky; top: 0; z-index: 1; margin: 0; padding: 0 8px; background: var(--panel); }
+/* 两个切换各占一半、文字在自己那一半里居中（用户 2026-12-09）。 */
+.tabs.rail-tabs { gap: 0; padding: 0; }
+.rail-tabs .tab { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 7px 10px; font-size: 12.5px; }
+/* 顶栏的分支按钮（用户 2026-12-09）：图标 + 右栏跟着的 agent 的分支名，太长省略号收尾；右栏开着时同开关按钮一样有选中底色。 */
+.icon-btn.tb-branch { width: auto; max-width: 220px; gap: 5px; padding: 0 7px; }
+.tb-branch.on { background: var(--panel2); color: var(--fg); }
+.tb-branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+/* 只这两个切换按钮不画全局 `:focus-visible` 的方框（用户 2026-12-09：←/→ 切换后留下的框很扎眼）。可达性：Tabs 是自动激活，
+   焦点总在选中项上，选中项有底部强调线；键盘聚焦时再加一层底色，Tab 进来时也看得出焦点在这里。别处的焦点框不动。 */
+.rail-tabs .tab:focus-visible { outline: none; background: var(--panel2); color: var(--fg); }
+.rail-tab-body { padding: 2px 0 8px; }
+.rail-tab-body:focus-visible { outline-offset: -2px; }
+/* 历史：本分支的提交，左边是提交图（分支线、合并点）。 */
+/* 提交图一格（`CommitGraph.tsx`）：贴着行的上下边沿，相邻两行的线接成一条。 */
+.chg-hist { gap: 6px; padding-left: 8px; }
+.chg-graph { flex: none; width: var(--graph-w, 16px); height: var(--row-graph, 26px); align-self: stretch; margin: 0 2px 0 0; }
+.chg-more-btn { margin: 8px 14px 0; }
+/* 整页：顶部第二行（在看什么 + 全部展开 / 收起），下面一条长卷，每个文件一块。 */
+.chg-bar { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 2px 8px 2px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 13px; min-height: 32px; }
+.chg-showing { min-width: 0; display: inline-flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; }
+.chg-showing .chg-subject { flex: 0 1 auto; }
+/* 多文件 diff 连成一片（用户 2026-12-09，照 Zed 的多文件 diff）：文件之间不留空隙、不画卡片（无圆角、无外边距），
+   只有一条细分隔线；文件头是贴边的横栏，粘在顶上，点它折叠。 */
+.chg-stack { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 0 32px; scrollbar-gutter: stable; }
+.chg-stack > .chg-group { margin: 0; padding: 6px 20px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.chg-stack > .chg-clean, .chg-stack > .chg-more, .chg-stack > .chg-diff-note { padding: 12px 20px; margin: 0; }
+.chg-sec { margin: 0; border-bottom: 1px solid var(--line); background: var(--bg); }
+.chg-sec-head { position: sticky; top: 0; z-index: 1; margin: 0; font-size: 13px; font-weight: 400; background: var(--panel); }
+.chg-sec-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 32px; padding: 0 20px 0 14px; text-align: left; white-space: nowrap; }
+.chg-sec-toggle[aria-expanded="true"] { border-bottom: 1px solid var(--line); }
+.chg-sec-toggle:focus-visible { outline-offset: -2px; }
+.chg-sec .chg-trunc { margin: 8px 20px 12px; }
+.chg-sec-toggle:hover { background: var(--panel2); }
+.chg-sec-toggle .chg-path { flex: 1 1 auto; }
+/* 整页只有一个竖向滚动条（`.chg-stack`，用户 2026-12-09）：瓷砖按内容全高展开，自己不滚；超长行折行显示
+   （不给每块瓷砖一条横向滚动条——长文件的横条会落在几千行之后，够不着），折出来的续行不重复行号。 */
+.chg-sec-body .chg-diff-scroll { overflow: visible; }
+
+/* 左栏实例行上的徽标：在名字与状态图标之间。名字（`flex: 1 1 auto; min-width: 0`）淡出到它左边为止，
+   它自己不缩、不折行；没有未提交改动时整枚不渲染，不占位。只有文件数（用户 2026-12-09：不和别的分支比，没有 ↑↓）。两行（有 doing）的行里它和状态图标一样对齐第一行
+   （`.row.inst.has-doing > :not(.name)`）。 */
+.chg-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 4px; border: 1px solid transparent; border-radius: 3px; font: 11px/1 var(--mono); color: var(--w); }
+.chg-badge:hover { border-color: var(--line2); background: var(--panel2); color: var(--fg); }
+
+/* 侧栏与整页共用的行（`changes/ChangeLists.tsx`）。路径放不下时先让目录那段省略，文件名留到最后。 */
+.chg-rail-body { padding: 6px 0 16px; }
+.chg-rail-head { padding: 6px 14px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.chg-rail-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chg-rail-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg-rail-branch { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.chg-rail-branch .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.chg-rail-sum { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 12px; }
+/* 组标题不转大写：里面有分支名与 commit 短 hash（`main`、`02a59ab`），转了就不是原样。 */
+.chg-group { display: flex; align-items: center; min-width: 0; margin: 10px 0 2px; padding: 0 14px; font-size: 11.5px; font-weight: 600; color: var(--faint); white-space: nowrap; }
+.chg-group > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chg-group-n { flex: none; margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: var(--panel2); font: 11px/1.3 var(--mono); color: var(--muted); }
+.chg-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px; border-left: 2px solid transparent; text-align: left; font-size: 12.5px; white-space: nowrap; }
+.chg-row:hover { background: var(--panel2); }
+.chg-row[aria-current="true"] { background: var(--panel2); border-left-color: var(--accent); }
+.chg-st { flex: none; width: 18px; text-align: center; font: 600 11px/1 var(--mono); }
+.st-M { color: var(--w); }
+.st-A, .st-new { color: var(--d); }
+.st-D, .st-U { color: var(--b); }
+.st-R, .st-C, .st-T { color: var(--accent); }
+.chg-path { flex: 1 1 auto; min-width: 0; display: flex; overflow: hidden; }
+.chg-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
+.chg-base { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.chg-num { flex: none; display: inline-flex; gap: 6px; font: 11.5px/1 var(--mono); }
+.chg-add { color: var(--d); }
+.chg-del { color: var(--b); }
+.chg-sha { flex: none; color: var(--accent); }
+.chg-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chg-when { flex: none; font-size: 11.5px; }
+.chg-tag { flex: none; padding: 0 6px; border-radius: 3px; background: var(--panel2); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.chg-note { padding: 10px 14px; }
+.chg-note p { margin: 0 0 4px; font-size: 12.5px; }
+.chg-note-title { margin: 0 0 4px; font-weight: 600; color: var(--fg); }
+.chg-clean { margin: 6px 0; padding: 0 14px; font-size: 12.5px; }
+.chg-more { margin: 4px 0; padding: 0 14px; font-size: 12px; }
+.chg-stale { padding: 4px 14px; font-size: 12px; }
+.chg-inst-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; text-align: left; }
+.chg-inst-name .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+
+.chg-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* 整页改动页：顶部两行（实例、在看什么），下面一条长卷。 */
+.chg-page > .banner { flex: none; }
+/* 顶部一行：实例名 · 分支 · worktree 路径（用户 2026-12-09：紧凑，让 diff 更早出现）。 */
+.chg-top { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 16px 6px; }
+.chg-title { flex: 0 1 auto; min-width: 6em; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.chg-branch { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border: 1px solid var(--line2); border-radius: 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.chg-branch .mono { font-size: 12px; }
+.chg-top-gap { flex: 1; }
+/* 顶部右端的图标按钮组（刷新 / 全部展开 / 全部收起）：`.icon-btn` 本身无边框、悬停淡底。 */
+.chg-tools { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.chg-tools .icon-btn:disabled { opacity: .4; cursor: default; background: none; }
+.chg-path-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.chg-diff-scroll { overscroll-behavior-x: contain; }
+.chg-diff-scroll:focus-visible { outline-offset: -2px; }
+.chg-diff-note { padding: 16px; font-size: 13px; }
+.chg-diff-note.err, .chg-more.err { color: var(--b); }
+.chg-trunc { margin: 8px 16px 16px; padding: 8px 12px; max-width: 80ch; border: 1px solid var(--line2); border-left: 2px solid var(--b); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
+/* diff 行：旧行号、新行号、正文（含符号）。行号与符号不进选区，复制出来是干净的代码。 */
+.chg-lines { min-width: 0; padding: 4px 0 8px; font-size: 12.5px; line-height: 1.55; user-select: text; -webkit-user-select: text; }
+.df-row { display: grid; grid-template-columns: 6ch 6ch minmax(0, 1fr); }
+.df-ln { padding-right: 8px; text-align: right; color: var(--faint); user-select: none; -webkit-user-select: none; }
+.df-text { padding: 0 16px 0 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.df-sign { display: inline-block; width: 2ch; text-indent: 0; color: var(--faint); user-select: none; -webkit-user-select: none; }
+.df-add { background: color-mix(in srgb, var(--d) 14%, transparent); }
+.df-add .df-sign { color: var(--d); }
+.df-del { background: color-mix(in srgb, var(--b) 14%, transparent); }
+.df-del .df-sign { color: var(--b); }
+.df-hunk { margin-top: 4px; background: color-mix(in srgb, var(--w) 9%, transparent); color: var(--muted); }
+.df-hunk:first-child { margin-top: 0; }
+.df-meta .df-text { color: var(--faint); font-style: italic; }
+.chg-orig { color: var(--muted); white-space: pre; }
+/* 图片改动（用户 2026-12-09）：前后两张左右并排（一张时只占左边），棋盘格底显出透明区域；图按原尺寸、最宽撑满这一栏。 */
+.chg-img { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 12px 20px; }
+.chg-img-pane { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.chg-img-cap { font-size: 12px; color: var(--muted); }
+.chg-img-box { min-height: 64px; display: flex; align-items: center; justify-content: center; padding: 12px; border: 1px solid var(--line); background-color: var(--panel); background-image: linear-gradient(45deg, var(--panel2) 25%, transparent 25%, transparent 75%, var(--panel2) 75%), linear-gradient(45deg, var(--panel2) 25%, transparent 25%, transparent 75%, var(--panel2) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.chg-img-canvas, .chg-img-el { display: block; max-width: 100%; height: auto; }
+.chg-img-blocked { font-size: 12.5px; max-width: 48ch; }
+.chg-img + .chg-diff-scroll { border-top: 1px solid var(--line); }

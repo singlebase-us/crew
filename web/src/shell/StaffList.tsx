@@ -6,7 +6,7 @@
 // 右键一行弹自己的菜单（用户 2026-11-30）：编辑档案、删除（删除等 #245 的接口，先禁用）。
 
 import { type KeyboardEvent } from "react";
-import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
+import { ChevronDown, ChevronRight, TriangleExclamationPoint, UserPlus } from "lucide-react";
 import type { LintFinding, StaffSummary } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
 import { useCollapsed } from "./collapse";
@@ -35,6 +35,8 @@ export interface StaffListProps {
   onDelete: (name: string) => void;
   /** 一个员工都没有时的「新建 Commander」（用户 2026-12-03）。 */
   onCreateCommander: () => void;
+  /** 「招聘…」：打开招聘弹层（用户 2026-12-09 从顶栏挪到这一节的标题行右端）。 */
+  onHire: () => void;
   creatingCommander: boolean;
   /** 记下的顺序（整列表，含被搜索过滤掉的名字）。 */
   order: string[];
@@ -56,6 +58,7 @@ export function StaffList({
   onEdit,
   onDelete,
   onCreateCommander,
+  onHire,
   creatingCommander,
   order,
   onMove,
@@ -167,6 +170,12 @@ export function StaffList({
           </button>
         </Hint>
         {t("Staff profiles ({n})", { n: visible.length })}
+        {/* 节标题行的动作按钮（照 VS Code 视图标题栏的动作）：靠右，节收起时也在。`#hire` 是 verify-crew 的句柄。 */}
+        <Hint label={t("Hire a staff member…")}>
+          <button id="hire" type="button" className="icon-btn sec-act" aria-label={t("Hire a staff member…")} onClick={onHire}>
+            <UserPlus size={14} aria-hidden="true" />
+          </button>
+        </Hint>
       </div>
       <div id="staff" hidden={!open}>
         {staff !== null && staff.length === 0 ? (

@@ -43,6 +43,8 @@ export type Command =
   | { kind: "open-flow" }
   /** `toggle_sidebar`：收起或展开左栏。 */
   | { kind: "toggle-sidebar" }
+  /** `toggle_rail`：收起或展开右侧侧栏（改动，crew-rs#327；同 VS Code 的 `toggleAuxiliaryBar`）。 */
+  | { kind: "toggle-rail" }
   /** `next_tab` / `previous_tab`：下一个 / 上一个标签页。 */
   | { kind: "cycle-tab"; step: 1 | -1 }
   /** `split_right` / `split_down`：拆一格，新格子里新开一个 shell（PLAN §4.26）。 */
@@ -135,6 +137,8 @@ function commandOf(id: string, ctx: KeyContext): Command | null {
       return { kind: "open-flow" };
     case "toggle_sidebar":
       return { kind: "toggle-sidebar" };
+    case "toggle_rail":
+      return { kind: "toggle-rail" };
     case "next_tab":
       return { kind: "cycle-tab", step: 1 };
     case "previous_tab":

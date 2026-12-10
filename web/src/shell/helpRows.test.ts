@@ -22,6 +22,7 @@ test("help lists the effective keys and leaves out unbound commands", () => {
       ["Ctrl+Shift+T", "New tab with a shell"],
       ["Ctrl+Shift+G", "Open the team flow"],
       ["Ctrl+Shift+B", "Toggle the sidebar"],
+      ["Ctrl+Alt+B", "Toggle the right sidebar"],
       ["Ctrl+Tab", "Next tab"],
       ["Ctrl+Shift+Tab", "Previous tab"],
       ["Ctrl+Shift+W", "Close the tab (a pinned tab stays; a tab with a staff member keeps its shells)"],

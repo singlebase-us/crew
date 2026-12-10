@@ -45,6 +45,11 @@ export interface PaneDeps {
     reattached(address: string): void;
   };
   settings: Omit<SettingsPageProps, "section">;
+  /** 整页改动页（crew-rs#327）。 */
+  changes: {
+    /** 地址 → 给人看的名字（同终端标签）；认不出时为 `null`。 */
+    label(address: string): string | null;
+  };
 }
 
 export const PaneDepsContext = createContext<PaneDeps | null>(null);

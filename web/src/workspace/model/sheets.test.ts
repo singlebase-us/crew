@@ -961,3 +961,34 @@ test("closing the last pane of the active tab moves to the neighbouring tab", ()
   // 新的当前页排到「最近用过」最前（cookie 预算按它取舍）。
   assert.equal(next.recent[0], "s3");
 });
+
+const changes = (address: string, pick: Extract<Content, { kind: "changes" }>["pick"] = null): Content => ({ kind: "changes", address, name: null, pick });
+
+test("there is at most one changes page: opening another agent's changes reuses it and brings it to the front", () => {
+  assert.equal(contentKey(changes("m2")), "changes");
+  assert.equal(contentKey(changes("m3")), "changes");
+  assert.equal(placementOf("changes"), "sheet");
+  const base = openTab(openTab(EMPTY_WORKSPACE, term("t1")), changes("m2"));
+  const page = base.active;
+  // 切到别的标签页，再要看 m3 的改动：还是那一页，内容换成 m3，并回到前台。
+  const away = openTab(base, term("t2"));
+  assert.notEqual(away.active, page);
+  const next = openTab(away, changes("m3", { kind: "commit", sha: "abc", path: null }));
+  assert.equal(next.sheets.filter((sheet) => isPageSheet(sheet) && sheet.root.type === "leaf" && sheet.root.content.kind === "changes").length, 1);
+  assert.equal(next.sheets.length, away.sheets.length);
+  assert.equal(next.active, page);
+  assert.deepEqual(focused(next)?.leaf.content, changes("m3", { kind: "commit", sha: "abc", path: null }));
+});
+
+test("opening the changes page beside a pane still lands on the single page tab, never in the split", () => {
+  const base = openTab(EMPTY_WORKSPACE, term("t1"));
+  const next = open(base, { content: changes("m2"), where: "right" });
+  assert.equal(next.sheets.length, 2);
+  const page = next.sheets.find((sheet) => sheet.id === next.active);
+  assert.ok(page !== undefined && isPageSheet(page));
+  const at = focused(base)?.leaf.id;
+  assert.ok(at !== undefined);
+  const again = open(next, { content: changes("m3"), where: "down", at });
+  assert.equal(again.sheets.length, 2);
+  assert.equal(focused(again)?.leaf.content.kind, "changes");
+});

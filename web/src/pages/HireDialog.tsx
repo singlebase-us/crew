@@ -1,4 +1,4 @@
-// 招聘弹层（顶栏 `#hire`）：`POST /api/staff`，成功后刷新员工与 lint，并选中新员工。
+// 招聘弹层（左栏「员工档案」节标题里的 `#hire`，用户 2026-12-09 从顶栏挪过来）：`POST /api/staff`，成功后刷新员工与 lint，并选中新员工。
 //
 // 标题沿用旧网页的「招聘新员工」。字段与文案见 `widgets/StaffForm.tsx`；verify-crew 的
 // hire 旅程按 `.lbl` 文本填表，按按钮文本「招聘」提交，读到 toast `已招聘 <name>`。
