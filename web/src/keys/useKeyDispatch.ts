@@ -32,7 +32,7 @@ import {
   wheelZoom,
   wheelZooms,
 } from "./bindings";
-import { captureOutcome, dragsBrowserPayload, isFileDrag } from "./browser";
+import { bubbleView, captureOutcome, dragsBrowserPayload, isFileDrag } from "./browser";
 
 export interface KeyDispatch {
   /** 有效键表（`App.tsx` 按平台算好，引用不变时不重算）。 */
@@ -71,6 +71,8 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
     // 组合键前缀的等待状态：只活在这个 effect 里，`useEffect` 的清理函数顺手清掉定时器。
     let pending: ChordPrefix | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // 捕获阶段只为拦宿主手势 preventDefault 的事件：冒泡阶段不把它当成别处已处理（`bubbleView`）。
+    const hostOnly = new WeakSet<KeyboardEvent>();
     const context = (event: KeyboardEvent): KeyContext => ({
       mac,
       keymap: latest.current.keymap,
@@ -115,13 +117,14 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
           return;
         case "prevent":
           event.preventDefault();
+          hostOnly.add(event);
           return;
         case "pass":
           return;
       }
     };
     const onBubble = (event: KeyboardEvent) => {
-      for (const match of bubbleMatches(event, context(event))) {
+      for (const match of bubbleMatches(bubbleView(event, hostOnly.has(event)), context(event))) {
         if (latest.current.run(match.command) && bubblePrevents(match)) event.preventDefault();
       }
     };
