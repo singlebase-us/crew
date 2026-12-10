@@ -32,6 +32,26 @@ function die(msg, hint, code = 1) {
   process.exit(code);
 }
 /** `WxH` → Playwright 的 viewport；给了但不合法就退出（宁可报错也不静默用默认值）。 */
+/**
+ * 浏览器上下文的外观（`web start` 前的环境变量）：COLOR_SCHEME 只收 light / dark，LOCALE 要是本机 Intl 认得的语言标签，
+ * DPR 只收正数；不给时深色、中文、DPR 1。写错就退出，不静默回退——否则量出来的深色 / DPR 1 会被当成浅色 / DPR 2 的证据。
+ */
+function contextLook(env) {
+  const scheme = env.COLOR_SCHEME || "dark";
+  if (scheme !== "light" && scheme !== "dark") die(`COLOR_SCHEME 只能是 light 或 dark：${scheme}`, "例如 COLOR_SCHEME=light crew-verify web start");
+  const locale = env.LOCALE || "zh-CN";
+  let known = [];
+  try {
+    known = Intl.DateTimeFormat.supportedLocalesOf(locale);
+  } catch {
+    known = [];
+  }
+  if (known.length === 0) die(`LOCALE 不是认得的语言标签：${locale}`, "例如 LOCALE=en-US 或 LOCALE=zh-CN");
+  const dpr = env.DPR ? Number(env.DPR) : 1;
+  if (!(Number.isFinite(dpr) && dpr > 0)) die(`DPR 要是正数：${env.DPR}`, "例如 DPR=2");
+  return { colorScheme: scheme, locale, deviceScaleFactor: dpr };
+}
+
 function sizeArg(value) {
   if (!value) return null;
   const m = /^(\d{2,5})x(\d{2,5})$/u.exec(String(value).trim());
@@ -261,10 +281,11 @@ async function daemon() {
   const browser = await chromium.launch(launchOpts);
   // 功能文件和句柄表的文案按中文写；网页按 navigator.languages 选语言（web/src/i18n/core.ts 的 detect），
   // 不设 locale 时无头 Chromium 报 en-US，首次打开就是英文界面。
+  // 浅色、英文、高分屏要靠浏览器上下文换（替身里设置页的主题 / 语言要写 app.toml，`set_app_config` 不放行）：
+  // COLOR_SCHEME=light、LOCALE=en-US、DPR=2，由 crew-verify web start 透传（`contextLook` 校验）。
   const context = await browser.newContext({
     viewport: sizeArg(process.env.SIZE) || { width: 1400, height: 900 },
-    colorScheme: "dark",
-    locale: "zh-CN",
+    ...contextLook(process.env),
   });
   const page = await context.newPage();
   const events = [];
@@ -487,6 +508,8 @@ async function client(argv) {
     }
     const args = [];
     let headless = true;
+    // 起 daemon 之前先校验，错误直接回到这里；daemon 里报错只会落进它的日志。
+    contextLook(process.env);
     let size = process.env.SIZE || "";
     for (let i = 0; i < rest.length; i++) {
       if (rest[i] === "--headless=false") headless = false;

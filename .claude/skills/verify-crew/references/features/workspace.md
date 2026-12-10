@@ -43,6 +43,7 @@
 - `ws-shell-run-close` 网页 shell 里前台跑着员工时关闭只断开（用户 2026-12-03：「当关闭员工 tab 的时候，员工不退出」）：用 `shell-run` 夹具 `web open --url '#term/t30s'`，标题栏是 `button[data-closes="detach"]`（「关闭（终端继续运行）」），没有 `.pane-kind`「shell」标签；点 `.sheet-tab .sheet-tab-close` 关标签页、或点进 `.xterm-screen` 按 `Control+Shift+KeyW`，`tr '\0' '\n' < hc.log | grep -c '^kill$'` 仍是 0，`#instances .row.grp[data-address="t30s"]` 还在。换 `flow` 夹具（agent 已退出，只剩 shell 身份）：同一格是 `data-closes="end"`、带「shell」标签，关标签页后 `hc.log` 有 `kill t30s --json`。判定在 `shell/shells.ts::shellsEndingOnClose`（单个格子）与 `sheetHasStaff`（整个标签页，PLAN §4.26「两种格子」「含员工的标签页」）。
 - `ws-pane-focus-text` 聚焦格不再画整条强调色线（用户 2026-12-02 删了原 `.pane-title.focused` 的 2px 顶边）：靠标题文字——焦点格 `.pane-name` 亮且 600，非焦点格 `.pane-name` 是 `var(--faint)`；分屏后各格 `.pane-title` 的 `backgroundColor` 都相同（`--panel`，用户 2026-12-09 #411 方案 (a)，焦点格不再换 `--panel2` 底）；选中哪个标签页由标签自己表示（2026-12-09 起是「内嵌标签」，见 `ws-tab-inset`），与哪一格在收键盘无关。
 - `ws-root-label` 左栏组头（根节点）显示「title · 所在目录」（用户 2026-12-02）：`#instances .row.grp` 的文字形如 `主管 · ezjoin-platform`（只取 cwd 的最后一段，家目录 `/home/p3g4s` → `p3g4s`，根 `/` → `/`），目录来自 `/api/terminals/<地址>/cwd`（30 秒一次，读不到时只有 title）；超过 40 列宽的名字中间省略。协作图的根节点同样（`node` 上是一个 `.name`）。
+- `ws-topbar-align` 顶栏一行（`.aside-head`、`header`、`.rail-head`）里的按钮、crew logo 与字标、右栏标题都在各自那一段里垂直居中、同一条中线，字形墨迹也在容差内（PLAN §4.26「顶栏一行的对齐」，crew-rs#440），步骤见文末同名一节。
 - `ws-restore` 刷新后布局、比例、焦点都还原；存下来的地址不在了但同名终端在（`crew revive` 接回）→ 换成新地址；都对不上 → 直接去掉这一格（兄弟补位，标签页空了就关），不握手、不显示占位（交互模型 v2 X3，取代「这个终端已经不在了」+「关闭面板」）。
 
 ## Driving it with crew-verify
@@ -95,7 +96,7 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 - 关标签页的确认自 2026-12-01 起没有了（C3）：直接关，含员工格时其中的 shell 不结束（用户 2026-12-04）；员工页的未保存检查也还在拦关闭。
 - `web drag --pos` 只认 `x,y` 像素（相对目标元素左上角）；写成 `95%,50%` 会让驱动 `die()`，接着 `web` 子命令报 `web: fetch failed`——重启驱动会丢浏览器上下文，工作区只剩 localStorage 里的那份（同一上下文里刷新才会还原）。
 - `.tabs`（员工页里的档案 / 记忆 / 日志 / 高级）和顶栏的标签栏 `.sheet-tabs` 不是一回事，selector 别写错；标签右端槽位永远是 `button.sheet-tab-close`（圆点与 `×` 是它里面的两个 span）。
-- `ws-mock` 视觉稿对照（2026-12-01 稿子 `/home/p3g4s/crew-rs-runs/wk3-visual/`）：`web size --size 1280x800` → `header` 高 40、`.aside-head` 高 40 且两者 `bottom` 相等；`.sheet-tab` 高 32、选中那条底边与 `header` 底边相等（内嵌，2026-12-09，见 `ws-tab-inset`）；`#new-tab` 是 26×26 且在 `.sheet-tabs` 之外；左栏底部 `.icon-btn` 26×26、`#search` 高 30；标签多于可视宽度时 `.sheet-tabs[data-over="1"]`、`mask-image` 非 `none`。再 `web size --size 760x640` 看同样几项不变（标签横向滚动、不换行）；`web click --selector '#aside-toggle'` 后 `header` 里没有 `#settings`（图标行跟着左栏一起收起），只有 `#aside-toggle`、标签、改动侧栏的 `#rail-branch` / `#rail-toggle`（`#hire` 2026-12-09 起在左栏「员工档案」节标题里，左栏收起时点不到，要先展开左栏）；`header .brand` 的个数是 0（用户 2026-12-01：收起后也不留 crew 名字），`.aside-head .brand` 随左栏隐藏。
+- `ws-mock` 视觉稿对照（2026-12-01 稿子 `/home/p3g4s/crew-rs-runs/wk3-visual/`）：`web size --size 1280x800` → `header` 高 40、`.aside-head` 高 40 且两者 `bottom` 相等；`.sheet-tab` 高 32、选中那条底边与 `header` 底边相等（内嵌，2026-12-09，见 `ws-tab-inset`）；`#new-tab` 是 26×26 且在 `.sheet-tabs` 之外；左栏底部 `.icon-btn` 26×26、`#search` 高 30；标签多于可视宽度时 `.sheet-tabs[data-over="1"]`、`mask-image` 非 `none`。再 `web size --size 760x640` 看同样几项不变（标签横向滚动、不换行）；`web click --selector '#aside-toggle'` 后 `header` 里没有 `#settings`（图标行跟着左栏一起收起），只有 `#aside-toggle`、标签、`#new-tab`、右栏收起时的 `#rail-toggle`（`#rail-branch` 自 crew-rs#435 起在右栏顶部 `.rail-head`，右栏收起时不画）（`#hire` 2026-12-09 起在左栏「员工档案」节标题里，左栏收起时点不到，要先展开左栏）；`header .brand` 的个数是 0（用户 2026-12-01：收起后也不留 crew 名字），`.aside-head .brand` 随左栏隐藏。
 - `ws-tab-inset` 内嵌标签（PLAN §4.26「内嵌标签」，用户 2026-12-09 #411）：开两个以上标签页，选中标签 `getComputedStyle(el).backgroundColor` 等于它下面紧挨着的那块——分屏页是 `.pane-title` 的底色（`--panel`；点「向右分屏」让焦点到右格后，选中标签仍等于左格标题栏底色），整页标签页（员工页、设置）是 `--bg`（`.sheet-tabs[data-page="1"]`）；`fontWeight` 不是 600；`getComputedStyle(el, "::after").opacity` 是 `1`（两只反向圆角），非选中标签是 `0`；`header` 与 `.aside-head` 底色相同、`borderBottomWidth` 都是 `1px`，且比选中标签深；选中标签 `::before` 的 `borderTopColor` 等于 `--chrome-line`（浅色 `--line2`、暗色 `--line`）。竖线：选中标签与它左邻的 `backgroundSize` 是 `0px 0px`，其余 `1px 14px`；固定组最后一页（不选中时）是 `2px 20px`，拖动时落点标签的第一层 `backgroundImage` 是强调色、`backgroundSize` 以 `2px 20px` 开头，`boxShadow` 都是 `none`。收起左栏前后 `#aside-toggle` 的 `getBoundingClientRect()` 的 x / y / 宽 / 高完全相同。动画（窗口宽、标签少于可视宽度时）：点 `#new-tab` 后立即 `document.getAnimations()` 里有 `id === "tab-strip"`，补间期间逐 `requestAnimationFrame` 读 `.sheet-tabs` 的 `data-over` / `data-shift` 始终是 `0`、`scrollLeft` 始终是 `0`，同一条 `tab-strip` 的 `startTime` 不变；关闭中间一页后后面的标签有 `id === "tab-slide"`；`prefers-reduced-motion: reduce` 下这两种都没有。已溢出时新开标签，`scrollLeft` 分多帧平滑增加（reduced-motion 下一次到位）。
 
 ## ws-tab-preview
@@ -120,3 +121,20 @@ Preconditions: `launch --hc-fixture references/hc-fixtures/flow`、`web start`�
 2. 记录 `document.querySelector('.sheet-tabs').scrollLeft`，在标签条上滚一格鼠标（`deltaY>0`）→ `scrollLeft` 变大；再往回滚 → 变小。纵向的页面滚动位置不变（没有被整页抢走）。
 3. `Ctrl+滚轮` 时 `scrollLeft` 不变（缩放走终端那条路）。
 4. 标签条没溢出（`scrollWidth === clientWidth`）时发 `wheel`：`event.defaultPrevented === false`（让给页面滚动）。
+
+## ws-topbar-align
+
+PLAN §4.26「顶栏一行的对齐」（crew-rs#440，用户 2026-12-10）。CSS 盒子由 `web/src/arch.test.ts::everything on the topbar row is vertically centred in it, on one midline` 检查；这里在浏览器里量真实几何与字形墨迹，**以这里为准**。
+
+1. `launch --hc-fixture references/hc-fixtures/flow`、`web start`；`web wait --selector '#instances .row'` 后点一个员工实例行（`web eval --js "(() => { document.querySelectorAll('#instances .row')[1].click(); return 1; })()"`），再点 `#rail-toggle` 打开右栏（这样才有 `#rail-branch` 和标题）；`web hover --selector main` 把指针移开，免得按钮带着悬停底色。
+2. 盒子：对 `#aside-toggle`、`#new-tab`、`#rail-toggle`、`#rail-branch`、`.aside-head .brand` 与其中的 `.crew-logo`、`.rail-head .rail-title` 取 `getBoundingClientRect()`，算离所在那一段（`el.closest('header, .aside-head, .rail-head')`）上下边的距离。期望：按钮离上边 6.5、离下边 7.5（多出的 1px 是下边线），每样东西的盒子中线都是 19.5（± 0.25）。`.sheet-tab` 是唯一贴底的（top 8 / bottom 40）。
+3. 字形墨迹（在 run 目录里跑，`SKILL_DIR` 是仓库里 `.claude/skills/verify-crew` 的绝对路径，`EVIDENCE` 取自 `run.env`）：
+   ```bash
+   crew-verify web eval --js "$(cat "$SKILL_DIR/references/topbar-ink/rects.js")" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read()))' > "$EVIDENCE/ink.json"
+   crew-verify web shot --out ink.png
+   python3 -I "$SKILL_DIR/references/topbar-ink/ink.py" "$EVIDENCE/ink.png" "$EVIDENCE/ink.json"   # 超出容差退出 1
+   ```
+   参照是按钮图标的墨迹中线（Chromium 下 DPR 1 是 20，比盒子中线低 0.5：14px 图标从 12.5 起，抗锯齿把第 12 行也染上）；每项与它的差 DPR 1 ≤ 0.5px、DPR 2 ≤ 1px。全大写的「CHANGES」墨迹就是大写字高，「crew」就是 x-height。
+4. 组合：`DPR=1` 与 `DPR=2` × `LOCALE=en-US`（标题 CHANGES）与 `LOCALE=zh-CN`（改动）× `COLOR_SCHEME=dark|light`，每组重新 `web stop` + `web start`；盒子那一步再加左栏展开 / 收起（`#aside-toggle` 在 `.aside-head` 与 `header .tb-left` 之间换位）× 右栏展开 / 收起（`#rail-toggle` 在 `.rail-head` 与 `header .tb-right` 之间换位）× 1 个 / 十几个标签 × `SIZE=1400x900|1024x768|760x640`。十几个标签的开法：依次点 `#settings`、`#flow-link`、员工行、实例行，每次双击 `.sheet-tab[data-preview="1"] .sheet-tab-name` 转成常驻。
+5. 参考值（headless Chromium 1243、Linux 字体，crew-rs#440）：DPR 1 时 logo −0.5、字标 0、CHANGES −0.5、改动 +0.5；DPR 2 时 logo −0.56、字标 −0.81、CHANGES −0.06、改动 +0.19。去掉 `.rail-head .rail-title` 的上内边距后，DPR 1 的 CHANGES 是 −1.5、脚本退出 1。
+6. 桌面 app 的窗口按钮（`.win-buttons`）与 Windows 字体只有真 app 里才有：在 Windows 真机（`references/features/desktop.md`，CDP）按第 2、3 步量，窗口按钮从段顶铺到下边线（top 0、bottom 1）。
