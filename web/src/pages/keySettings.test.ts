@@ -48,7 +48,7 @@ test("the list groups commands by scope and finds them by label, id or key", () 
     groups.map((group) => group.scope),
     ["app", "pane", "global", "content", "page", "fixed"],
   );
-  assert.deepEqual(groups[0]?.rows.map((row) => row.id), ["new_shell_tab", "open_flow"]);
+  assert.deepEqual(groups[0]?.rows.map((row) => row.id), ["new_shell_tab", "open_flow", "toggle_sidebar"]);
   // 固定行按平台给键：Linux 的复制是 Ctrl+Shift+C，Windows 两种都算。
   const copy = (platform: "linux" | "windows") => rowsOf(undefined, platform).find((row) => row.id === "terminal_copy")?.keys;
   assert.deepEqual(copy("linux"), ["Ctrl+Shift+C"]);
@@ -57,10 +57,13 @@ test("the list groups commands by scope and finds them by label, id or key", () 
   assert.deepEqual(ids(undefined, { query: "team flow" }), ["open_flow"]);
   assert.deepEqual(ids(undefined, { query: "FOCUS_PANE_3" }), ["focus_pane_3"]);
   assert.deepEqual(ids(undefined, { query: "focus pane 8" }), ["focus_pane_8"]);
-  assert.deepEqual(ids(undefined, { query: "ctrl+shift" }), ["new_shell_tab", "open_flow", "previous_tab", "close_tab", "zoom_in", "zoom_out", "terminal_copy", "terminal_paste"]);
+  assert.deepEqual(ids(undefined, { query: "ctrl+shift" }), ["new_shell_tab", "open_flow", "toggle_sidebar", "previous_tab", "close_tab", "zoom_in", "zoom_out", "terminal_copy", "terminal_paste"]);
   assert.deepEqual(ids(undefined, { query: "mod+k" }), ["split_down", "focus_left", "focus_right", "focus_up", "focus_down"]);
   // macOS 上显示 Cmd，按写法 `ctrl+tab` 也搜得到。
   assert.deepEqual(ids(undefined, { query: "cmd+shift+t" }, "mac"), ["new_shell_tab"]);
+  assert.deepEqual(ids(undefined, { query: "cmd+shift+b" }, "mac"), ["toggle_sidebar"]);
+  assert.deepEqual(ids({ toggle_sidebar: "mod+shift+y" }, { query: "ctrl+shift+b" }), []);
+  assert.deepEqual(ids({ toggle_sidebar: "mod+shift+y" }, { query: "ctrl+shift+y" }), ["toggle_sidebar"]);
   // 按当前语言的说明也搜（这里的 t 把它换成别的话）。
   const zh: Translate = (msg, params) => (msg === "Open the team flow" ? "打开协作图" : t(msg, params)); // i18n-allow
   const rows = rowsOf(undefined);

@@ -27,6 +27,7 @@ import { Aside } from "./shell/Aside";
 import { AsideFoot } from "./shell/AsideFoot";
 import { useOptimisticEnds } from "./shell/useOptimisticEnds";
 import { ASIDE_KEY, storedAsideOpen } from "./shell/collapse";
+import { focusBeforeCollapse } from "./shell/asideFocus";
 import { useEndTerminal } from "./shell/useEndTerminal";
 import {
   exitsAsPageShell,
@@ -794,18 +795,36 @@ export function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
-  // 收起按钮在左栏顶部、展开按钮在顶栏左端，按完的那个随即卸载：焦点原来在按钮上的话，
-  // 跟到另一个上，键盘用户不至于掉回 body。
+  // 焦点进入内容（用户 2026-12-02）：点左栏的行、切标签 / 切格子之后，橙色焦点圈不能留在左栏。
+  // 照 VS Code：打开的内容拿到焦点，左栏只保留选中样式。终端格交给 xterm 的输入框；整页（员工页、
+  // 设置、协作图）交给 `main`（`tabIndex={-1}`，不参与 Tab，只接程序化焦点）。
+  const focusContent = useCallback(() => {
+    const input = document.querySelector<HTMLElement>('.pane[data-focused="true"] .xterm-helper-textarea');
+    if (input !== null) {
+      input.focus();
+      return;
+    }
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, []);
+
+  // 按钮卸载后让焦点跟到另一颗按钮。收起时要在隐藏左栏、卸载手柄前接住其中的焦点。
   const focusToggle = useRef(false);
   const setAside = useCallback((next: boolean) => {
-    focusToggle.current = document.activeElement?.id === "aside-toggle";
+    const active = document.activeElement;
+    const focus = focusBeforeCollapse(!next, active === null ? null : {
+      id: active.id,
+      inAside: active.closest("#aside") !== null,
+      onHandle: active.closest(".aside-handle") !== null,
+    });
+    focusToggle.current = focus === "toggle";
+    if (focus === "content") focusContent();
     setAsideOpen(next);
     try {
       localStorage.setItem(ASIDE_KEY, next ? "0" : "1");
     } catch {
       // 隐私模式：不记住，不影响这次折叠。
     }
-  }, []);
+  }, [focusContent]);
   const toggleAside = () => setAside(!asideOpen);
   useEffect(() => {
     if (!focusToggle.current) return;
@@ -830,17 +849,6 @@ export function App() {
     document.getElementById("search")?.focus();
   }, [asideOpen]);
 
-  // 焦点进入内容（用户 2026-12-02）：点左栏的行、切标签 / 切格子之后，橙色焦点圈不能留在左栏。
-  // 照 VS Code：打开的内容拿到焦点，左栏只保留选中样式。终端格交给 xterm 的输入框；整页（员工页、
-  // 设置、协作图）交给 `main`（`tabIndex={-1}`，不参与 Tab，只接程序化焦点）。
-  const focusContent = useCallback(() => {
-    const input = document.querySelector<HTMLElement>('.pane[data-focused="true"] .xterm-helper-textarea');
-    if (input !== null) {
-      input.focus();
-      return;
-    }
-    document.getElementById("main")?.focus({ preventScroll: true });
-  }, []);
   const currentKey = current === null ? "" : contentKey(current);
   // 这次换内容是「指针」还是「键盘」触发的（复审 2-2）：指针 → 焦点进内容；键盘 → 焦点留在
   // 那一行上，否则送进 xterm 后 Tab 被当输入发给程序，只用键盘的人出不来（WCAG 2.1.2）。
@@ -956,6 +964,9 @@ export function App() {
           else closePane(target.id);
           return true;
         }
+        case "toggle-sidebar":
+          toggleAside();
+          return true;
         case "focus-search":
           focusSearch();
           return true;
@@ -1130,7 +1141,7 @@ export function App() {
         <div className="main-col">
           <Topbar
             asideOpen={asideOpen}
-            onShowAside={() => setAside(true)}
+            onShowAside={toggleAside}
             tabs={
               <SheetBar
                 ws={ws}

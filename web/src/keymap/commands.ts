@@ -43,6 +43,7 @@ const SIDES = [
 export const COMMANDS: readonly CommandDef[] = [
   { id: "new_shell_tab", label: "New tab with a shell", keys: ["mod+shift+t"], scope: "app" },
   { id: "open_flow", label: "Open the team flow", keys: ["mod+shift+g"], scope: "app" },
+  { id: "toggle_sidebar", label: "Toggle the sidebar", keys: ["mod+shift+b"], scope: "app" },
   // 两个平台都是 Ctrl：macOS 上 Cmd+Tab 归系统的应用切换器。
   { id: "next_tab", label: "Next tab", keys: ["ctrl+tab"], scope: "pane" },
   { id: "previous_tab", label: "Previous tab", keys: ["ctrl+shift+tab"], scope: "pane" },

@@ -14,6 +14,7 @@ import { PanelLeftOpen } from "lucide-react";
 import { desktop } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
+import { useKeyLabel } from "../keymap/KeymapProvider.tsx";
 import { Hint } from "../widgets/Tooltip.tsx";
 import {
   buttonLabels,
@@ -77,6 +78,7 @@ function WinIcon({ shape }: { shape: "minimize" | "maximize" | "restore" | "clos
 
 export function Topbar(props: TopbarProps) {
   const t = useT();
+  const sidebarKey = useKeyLabel("toggle_sidebar");
   const shell = desktop();
   const tauri = tauriWindowGlobal();
   const win = useMemo(() => windowButtons(shell, tauri), [shell, tauri]);
@@ -84,12 +86,13 @@ export function Topbar(props: TopbarProps) {
     <header className={win === null ? undefined : "custom-frame"} data-tauri-drag-region={dragRegion(shell, tauri)}>
       {props.asideOpen ? null : (
         <div className="tb-left">
-          <Hint label={t("Show the sidebar")}>
+          <Hint label={t("Show the sidebar")} keys={sidebarKey.keys}>
             <button
               id="aside-toggle"
               className="icon-btn"
               type="button"
               aria-label={t("Show the sidebar")}
+              aria-keyshortcuts={sidebarKey.aria}
               aria-expanded={false}
               aria-controls="aside"
               onClick={props.onShowAside}

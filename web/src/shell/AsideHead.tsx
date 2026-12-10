@@ -8,6 +8,7 @@ import { PanelLeftClose } from "lucide-react";
 import { desktop } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
+import { useKeyLabel } from "../keymap/KeymapProvider.tsx";
 import { dragRegion } from "./windowButtons";
 import { Hint } from "../widgets/Tooltip.tsx";
 import { CrewLogo } from "../widgets/CrewLogo.tsx";
@@ -18,18 +19,20 @@ export interface AsideHeadProps {
 
 export function AsideHead({ onCollapse }: AsideHeadProps) {
   const t = useT();
+  const sidebarKey = useKeyLabel("toggle_sidebar");
   // 桌面 app：左栏顶部与顶栏同高，也是窗口拖动区（PLAN §4.12「窗口控制」，
   // 2026-12-02 用户拍板保留），双击最大化；收起按钮是可点元素，drag.js 会跳过它。
   const shell = desktop();
   const tauri = tauriWindowGlobal();
   return (
     <div className="aside-head" data-tauri-drag-region={dragRegion(shell, tauri)}>
-      <Hint label={t("Hide the sidebar")}>
+      <Hint label={t("Hide the sidebar")} keys={sidebarKey.keys}>
         <button
           id="aside-toggle"
           className="icon-btn"
           type="button"
           aria-label={t("Hide the sidebar")}
+          aria-keyshortcuts={sidebarKey.aria}
           aria-expanded={true}
           aria-controls="aside"
           onClick={onCollapse}
