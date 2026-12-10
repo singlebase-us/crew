@@ -2,9 +2,10 @@
 // 立刻补一次；上一次没回来就跳过这一轮；换对象（地址、commit、文件）时取消在飞的旧请求，旧结果不会盖到新对象上。
 // 服务端没有这组接口（404）时停下不再问（`unavailable`），不在每 10 秒白发一次。
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HttpError } from "../api/client";
 import type { ChangesDetail, ChangesList, CommitFiles, CommitLog, FileDiff, ImageBlob } from "../api/types";
+import { cachePlan, type VersionedCache } from "./diffCache";
 import type { Load } from "./model";
 import { failedLoad, historyKey } from "./loadState";
 import { type DiffRequest, useChangesSource } from "./source";
@@ -135,25 +136,70 @@ export function useCommitFiles(address: string, sha: string | null): Polled<Comm
   });
 }
 
+/** 整页改动页持有的缓存（`ChangesPage` 提供）；没有提供时（侧栏之类）不缓存。 */
+export interface DiffCaches {
+  diffs: VersionedCache<FileDiff>;
+  images: VersionedCache<ImageBlob>;
+  /** 页面「刷新」按的次数：变了，展开着的未提交文件都重取（`diffCache.ts::cachePlan`）。 */
+  generation: number;
+}
+export const DiffCacheContext = createContext<DiffCaches | null>(null);
+
 /**
- * 一个文件的 diff。`version` 是这一行在列表里的增删数等：详情轮询回来数字变了，键跟着变，diff 自己重取；
- * 数字没变就不重取（diff 可能很大）。
+ * 取一个文件的 diff / 图片，规则见 `diffCache.ts`：先显示缓存里的那份（没有时是「载入中」），新的回来后就地换掉；
+ * 未提交的改动每次展开、版本变、刷新都重取，提交里的文件命中就不再取。`identity` 为 `null` 时不取。不轮询。
+ */
+function useCachedFetch<T>(
+  caches: DiffCaches | null,
+  pick: (caches: DiffCaches) => VersionedCache<T>,
+  identity: string | null,
+  commit: string | null,
+  version: string,
+  fetch: (signal: AbortSignal) => Promise<T>,
+): Polled<T> {
+  const cache = caches === null ? undefined : pick(caches);
+  const plan = cachePlan({
+    identity,
+    commit,
+    version,
+    generation: caches?.generation ?? 0,
+    cached: identity === null ? undefined : cache?.peek(identity),
+  });
+  const polled = usePolled(
+    plan.requestKey,
+    (signal) =>
+      fetch(signal).then((data) => {
+        if (identity !== null) cache?.set(identity, version, data);
+        return data;
+      }),
+    { poll: false, missingIsUnavailable: false },
+  );
+  // 新的还没回来（载入中）时显示缓存里的那份，不缩成占位、不跳；出错照常显示错误。
+  if (polled.load.kind === "loading" && plan.stale !== undefined) {
+    return { load: { kind: "ready", data: plan.stale, stale: null }, refresh: polled.refresh };
+  }
+  return polled;
+}
+
+/**
+ * 一个文件的 diff。`version` 是这一行在列表里的状态与增删数：详情轮询回来数字变了，键跟着变，diff 自己重取。
+ * 整页里取回的记在页面缓存里，规则见 `useCachedFetch`。
  */
 export function useFileDiff(address: string, request: DiffRequest | null, version: string): Polled<FileDiff> {
   const source = useChangesSource();
-  const key = request === null ? null : JSON.stringify([address, request.path, request.orig, request.commit, request.staged, version]);
-  return usePolled(key, (signal) => source.diff(address, request ?? { path: "", orig: null, commit: null, staged: false }, signal), {
-    poll: false,
-    missingIsUnavailable: false,
-  });
+  const caches = useContext(DiffCacheContext);
+  const identity = request === null ? null : JSON.stringify([address, request.path, request.orig, request.commit, request.staged]);
+  return useCachedFetch(caches, (c) => c.diffs, identity, request?.commit ?? null, version, (signal) =>
+    source.diff(address, request ?? { path: "", orig: null, commit: null, staged: false }, signal),
+  );
 }
 
-/** 图片文件某一侧的字节；`request` 为 `null`（区块收起、这一侧不存在）时不取。不轮询（随 `version` 重取）。 */
+/** 图片文件某一侧的字节；`request` 为 `null`（区块收起、这一侧不存在）时不取。规则同 `useFileDiff`。 */
 export function useImageSide(address: string, request: (DiffRequest & { side: "old" | "new" }) | null, version: string): Polled<ImageBlob> {
   const source = useChangesSource();
-  const key = request === null ? null : JSON.stringify([address, request.path, request.orig, request.commit, request.staged, request.side, version]);
-  return usePolled(key, (signal) => source.image(address, request ?? { path: "", orig: null, commit: null, staged: false, side: "new" }, signal), {
-    poll: false,
-    missingIsUnavailable: false,
-  });
+  const caches = useContext(DiffCacheContext);
+  const identity = request === null ? null : JSON.stringify([address, request.path, request.orig, request.commit, request.staged, request.side]);
+  return useCachedFetch(caches, (c) => c.images, identity, request?.commit ?? null, version, (signal) =>
+    source.image(address, request ?? { path: "", orig: null, commit: null, staged: false, side: "new" }, signal),
+  );
 }

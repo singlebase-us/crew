@@ -187,7 +187,8 @@ pub(super) fn commit_files(bytes: &[u8]) -> Vec<super::view::File> {
                 orig_path: orig.map(|p| String::from_utf8_lossy(p).into_owned()),
                 x: char::from(code).to_string(),
                 y: ".".into(),
-                staged: true,
+                // 提交里的文件不分暂存区；为真时页面会把 staged=1 和 commit 一起发出去，被 FileQuery::validate 拒绝。
+                staged: false,
                 additions: c.and_then(|c| c.additions),
                 deletions: c.and_then(|c| c.deletions),
                 binary: c.is_some_and(Counts::binary),
@@ -417,6 +418,7 @@ mod tests {
         assert_eq!(f[0].path, "new");
         assert_eq!(f[0].additions, Some(2));
         assert!(f[1].binary);
+        assert!(f.iter().all(|file| !file.staged));
     }
     #[test]
     fn numstat_reads_renames_and_binary_files() {

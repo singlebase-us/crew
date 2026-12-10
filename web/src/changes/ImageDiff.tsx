@@ -80,7 +80,7 @@ function ImagePane({ label, load, svg }: { label: string; load: Load<ImageBlob>;
     <figure className="chg-img-pane">
       <figcaption className="chg-img-cap">{caption}</figcaption>
       <div className="chg-img-box">
-        {load.kind === "loading" ? <span className="muted">{t("Loading…")}</span> : null}
+        {load.kind === "loading" ? <span role="status" aria-label={t("Loading…")} /> : null}
         {load.kind === "error" ? <FailureInline failure={{ err: load.error }} /> : null}
         {blob !== null && (blob.too_large || blob.data === null) ? (
           <span className="muted">{t("This image is {size}, over the 5 MiB preview limit.", { size: sizeText(blob.size, lang) })}</span>

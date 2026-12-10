@@ -4,7 +4,7 @@
 
 import * as Tabs from "@radix-ui/react-tabs";
 import { GitBranch, Maximize2 } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChangesList, ChangesSummary, CommitLog } from "../api/types";
 import { useT } from "../i18n/I18nProvider";
 import { FailureInline } from "../widgets/Failure";
@@ -177,7 +177,7 @@ const MAX_HISTORY = 1000;
 
 /**
  * 本分支的提交历史（`git log HEAD`，新的在前；每行左边一格提交图，泳道见 `graph.ts`；用户 2026-12-09：只看本分支自己，不和别的分支比）。点一个提交在
- * 主区整页看它的改动。往下「加载更多」一次多 30 条。
+ * 主区整页看它的改动。滚到底自动多取 30 条（`MoreSentinel`）。
  */
 function History({ head, log, limit, onMore, laneColors, onPick }: {
   head: string | null;
@@ -230,12 +230,43 @@ function History({ head, log, limit, onMore, laneColors, onPick }: {
         </Hint>
       ))}
       {shown.has_more && limit < MAX_HISTORY ? (
-        <button type="button" className="btn chg-more-btn" disabled={log.load.kind === "loading"} onClick={log.load.kind === "error" ? log.refresh : onMore}>
-          {log.load.kind === "loading" ? t("Loading…") : t("Load older commits")}
-        </button>
+        log.load.kind === "error" ? (
+          <button type="button" className="btn chg-more-btn" onClick={log.refresh}>
+            {t("Retry")}
+          </button>
+        ) : (
+          <MoreSentinel armed={log.load.kind === "ready"} limit={limit} onMore={onMore} />
+        )
       ) : null}
     </div>
   );
+}
+
+/**
+ * 历史列表底部的哨兵（crew-rs#435：去掉「加载更早的提交」按钮）：滚到看得见它就多取一批。只在上一批已经回来
+ * （`armed`）时观察，所以同一个 `limit` 只发一次；`limit` 变了重新观察，新一批回来后它若仍在视野里（列表比侧栏短）
+ * 会立刻再取下一批。占位高度固定、不写「载入中」，免得每批回来时底部一闪、列表跳动。
+ */
+function MoreSentinel({ armed, limit, onMore }: { armed: boolean; limit: number; onMore: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onMoreRef = useRef(onMore);
+  useLayoutEffect(() => {
+    onMoreRef.current = onMore;
+  });
+  useEffect(() => {
+    const node = ref.current;
+    if (!armed || node === null) return;
+    let fired = false;
+    const observer = new IntersectionObserver((entries) => {
+      if (fired || !entries.some((entry) => entry.isIntersecting)) return;
+      fired = true;
+      observer.disconnect();
+      onMoreRef.current();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [armed, limit]);
+  return <div ref={ref} className="chg-more-sentinel" aria-hidden="true" />;
 }
 
 /** 侧栏顶部：实例名、分支、相对基线的 ↑↓；整页按钮。 */

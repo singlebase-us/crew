@@ -37,3 +37,14 @@ test("the right rail toggle hands focus to its replacement, the sidebar toggle d
   assert.equal(focusBeforeCollapse(false, { id: "rail-toggle", inPanel: false, onHandle: false }, "rail-toggle"), "toggle");
   assert.equal(focusBeforeCollapse(true, { id: "aside-toggle", inPanel: false, onHandle: false }, "rail-toggle"), "keep");
 });
+
+test("a pointer click on a rail button hands focus to the content instead of leaving a focus ring", () => {
+  for (const id of ["rail-toggle", "rail-branch"]) {
+    assert.equal(focusBeforeCollapse(true, { id, inPanel: true, onHandle: false }, ["rail-toggle", "rail-branch"], true), "content");
+    assert.equal(focusBeforeCollapse(false, { id, inPanel: false, onHandle: false }, ["rail-toggle", "rail-branch"], true), "content");
+  }
+});
+
+test("a keyboard press on the rail branch button follows the replacement toggle", () => {
+  assert.equal(focusBeforeCollapse(true, { id: "rail-branch", inPanel: true, onHandle: false }, ["rail-toggle", "rail-branch"], false), "toggle");
+});

@@ -16,7 +16,6 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
 import type { ChangesSummary, HcTerminal, InstanceGroup, InstanceNode, InstanceParent, Instances } from "../api/types";
-import { ChangesBadge } from "../changes/ChangesBadge";
 import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { FailureInline } from "../widgets/Failure";
 import { StatusGlyph } from "../widgets/statusGlyph.tsx";
@@ -93,9 +92,9 @@ function FadeLine({ className, children }: { className?: string; children: React
   );
 }
 
-/** 实例行上的改动徽标与右键「Changes」要的数据（crew-rs#327，ADR 0011 §3.1）。 */
+/** 实例行右键「Changes」要的数据（crew-rs#327，ADR 0011 §3.1；行上不显示改动文件数，crew-rs#435）。 */
 export interface InstanceChanges {
-  /** 地址 → 摘要（`/api/changes`）；还没读到或接口不可用时是空表，徽标与菜单项都不出现。 */
+  /** 地址 → 摘要（`/api/changes`）；还没读到或接口不可用时是空表，菜单项不出现。 */
   byAddress: ReadonlyMap<string, ChangesSummary>;
   /** 在主区打开这个实例的整页改动页。 */
   open(address: string): void;
@@ -607,14 +606,6 @@ export function InstancesPane({
         {options.extra}
         {agentIcon(terminal.agent, staffAgentOf(owner))}
         {nameCell(terminal)}
-        {/* 改动徽标在名字与 main 的状态图标之间；无改动时不占位。 */}
-        {terminal.address ? (
-          <ChangesBadge
-            summary={changes.byAddress.get(terminal.address)}
-            name={spoken}
-            onOpen={() => changes.open(terminal.address ?? "")}
-          />
-        ) : null}
         {statusIcon(iconWithReports(terminal, true))}
       </div>
     );

@@ -2,13 +2,14 @@
 // 里面放什么由 `App` 传进来（现在只有改动）。宽度与开合存界面偏好，规则见 `rail.ts`。
 //
 // 和左栏对称（用户 2026-12-09）：从窗口顶到底、是 `.app` 网格的第三列，顶栏与标签栏只盖中间。顶部那一行与顶栏
-// 同高、同一条下边线；开着时收起按钮在这里（`#rail-toggle`，收起后在顶栏右端，同左栏的 `#aside-toggle`），
+// 同高、同一条下边线；开着时收起按钮与分支按钮（`#rail-branch`）在这里（`#rail-toggle`，收起后在顶栏右端，同左栏的 `#aside-toggle`；
+// 分支按钮收起后不在顶栏，crew-rs#435），
 // 桌面 app 的窗口按钮也跟到这里（窗口右上角此时是侧栏）。
 //
 // 拖动条照左栏（`AsideHandle`）：指针捕获、拖动期间页面加 `aside-dragging`（同一套「不选字、光标不变」）、
 // 方向键 ±16（Shift ×4）、Home / End、回车 / 双击复位。
 
-import { PanelRightClose } from "lucide-react";
+import { GitBranch, PanelRightClose } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { desktop } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
@@ -63,13 +64,18 @@ export function useRail(): RailState {
 
 export interface RightRailProps {
   title: string;
+  /**
+   * 右栏正跟着的那个 agent（`shell/rail.ts::railSubject`）：名字与它 worktree 的分支。还没选中 agent 时为 `null`，
+   * 不画分支按钮。
+   */
+  branch: { name: string; branch: string | null } | null;
   rail: RailState;
   /** 收起（`App` 负责把焦点交给顶栏上的同名按钮）。 */
   onHide: () => void;
   children: ReactNode;
 }
 
-export function RightRail({ title, rail, onHide, children }: RightRailProps) {
+export function RightRail({ title, branch, rail, onHide, children }: RightRailProps) {
   const t = useT();
   const keys = useKeyLabel("toggle_rail");
   const shell = desktop();
@@ -83,6 +89,7 @@ export function RightRail({ title, rail, onHide, children }: RightRailProps) {
         <RailHandle width={rail.width} onWidth={rail.setWidth} />
         <div className="rail-head" data-tauri-drag-region={dragRegion(shell, tauri)}>
           <span className="rail-title">{title}</span>
+          {branch === null ? null : <BranchButton subject={branch} onHide={onHide} />}
           <Hint label={t("Hide the changes panel")} keys={keys.keys}>
             <button
               id="rail-toggle"
@@ -102,6 +109,34 @@ export function RightRail({ title, rail, onHide, children }: RightRailProps) {
         <div className="rail-body">{children}</div>
       </aside>
     </>
+  );
+}
+
+/**
+ * 分支按钮（用户 2026-12-09；crew-rs#435 起收进右栏顶部那一行，右栏收起时它跟着收起）：显示右栏正跟着的 agent
+ * 的分支名，点它收起右栏——和旁边的收起按钮同一个动作、同一个 `aria-expanded`。名字与动作都在统一的提示（Radix
+ * Tooltip，`Hint`）和 `aria-label` 里。鼠标点完焦点交回内容（`asideFocus.ts`）。
+ */
+function BranchButton({ subject, onHide }: { subject: { name: string; branch: string | null }; onHide: () => void }) {
+  const t = useT();
+  const keys = useKeyLabel("toggle_rail");
+  const label = t("Hide the changes of {name} (branch {branch})", { name: subject.name, branch: subject.branch ?? t("(detached HEAD)") });
+  return (
+    <Hint label={label} keys={keys.keys}>
+      <button
+        id="rail-branch"
+        type="button"
+        className="icon-btn tb-branch"
+        aria-label={label}
+        aria-expanded={true}
+        aria-controls="rail"
+        aria-keyshortcuts={keys.aria}
+        onClick={onHide}
+      >
+        <GitBranch size={14} aria-hidden="true" />
+        {subject.branch ? <span className="tb-branch-name mono">{subject.branch}</span> : null}
+      </button>
+    </Hint>
   );
 }
 
