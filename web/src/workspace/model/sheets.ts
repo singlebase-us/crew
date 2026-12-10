@@ -41,7 +41,7 @@ export type Content =
   | { kind: "term"; address: string; name: string | null }
   | { kind: "flow" }
   | { kind: "staff"; name: string }
-  | { kind: "settings"; section: "terminal" | null };
+  | { kind: "settings"; section: "terminal" | "keys" | null };
 
 export type ContentKind = Content["kind"];
 

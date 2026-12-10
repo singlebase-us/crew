@@ -7,6 +7,7 @@ import {
   ariaKeys,
   canonical,
   displayKeys,
+  isDialogKey,
   isFunctionKey,
   isPrintable,
   parseKeys,
@@ -17,7 +18,9 @@ import {
   strokeText,
   withoutModifiersOf,
   type KeySeq,
+  type KeyStroke,
   type Platform,
+  type Reason,
   type Stroke,
 } from "./chord.ts";
 import { COMMANDS, FIXED_ROWS, commandById, defaultsFor, fixedRow, parsedOrThrow, phaseOf, systemTakes, type Phase, type Scope } from "./commands.ts";
@@ -178,43 +181,44 @@ function fixedStrokes(platform: Platform, reserved: readonly string[]): Set<stri
  * 一个键绑给某个范围的命令时为什么不行（PLAN §4.39.5「坏值」里与写法无关的几条）；空表 = 可以。
  * 系统「可能」拿走的键只是警告，不在这里。
  */
-export function refusalsOf(seq: KeySeq, scope: Scope, platform: Platform, reserved: readonly string[] = []): string[] {
-  const reasons: string[] = [];
+export function refusalsOf(seq: KeySeq, scope: Scope, platform: Platform, reserved: readonly string[]): Reason[] {
+  const reasons: Reason[] = [];
   const resolved = seq.map((stroke) => resolveStroke(stroke, platform));
   const capture = phaseOf(scope) === "capture";
-  for (const stroke of resolved) {
-    const bare = !stroke.ctrl && !stroke.alt && !stroke.meta;
-    if (bare && (stroke.key === "escape" || stroke.key === "tab" || stroke.key === "enter")) {
-      reasons.push("Esc, Tab and Enter without Ctrl, Alt or Cmd belong to dialogs and focus");
-    }
-  }
+  if (resolved.some(isDialogKey)) reasons.push({ text: "Esc, Tab and Enter without Ctrl, Alt or Cmd belong to dialogs and focus" });
   const [first] = resolved;
   if (first !== undefined) {
     const bare = !first.ctrl && !first.alt && !first.meta;
     if ((capture || scope === "content") && bare && !isFunctionKey(first.key)) {
-      reasons.push("This command also runs in terminals and text boxes: the key needs Ctrl, Alt, Cmd or a function key");
+      reasons.push({ text: "This command also runs in terminals and text boxes: the key needs Ctrl, Alt, Cmd or a function key" });
     }
     if (scope === "page" && bare && !isPrintable(first.key) && !isFunctionKey(first.key)) {
-      reasons.push("Lists, buttons and scrolling use this key: add Ctrl, Alt or Cmd");
+      reasons.push({ text: "Lists, buttons and scrolling use this key: add Ctrl, Alt or Cmd" });
     }
-    if (fixedStrokes(platform, reserved).has(strokeText(first))) reasons.push("A fixed key uses this key");
+    if (fixedStrokes(platform, reserved).has(strokeText(first))) reasons.push({ text: "A fixed key uses this key" });
   }
-  if (resolved.length > 1 && !capture) reasons.push("Only commands that work in terminals take two-step keys");
-  if (systemTakes(seq, platform) === "refuse") reasons.push("The system takes this key before crew sees it");
+  if (resolved.length > 1 && !capture) reasons.push({ text: "Only commands that work in terminals take two-step keys" });
+  if (systemTakes(seq, platform) === "refuse") reasons.push({ text: "The system takes this key before crew sees it" });
   return reasons;
 }
 
 /** 一条命令最多几个键（PLAN §4.39.4）。 */
 export const MAX_KEYS_PER_COMMAND = 8;
 
+/** 坏值的一条原因：`written` 是文件里写的那个键（整条的问题，如「不是字符串」，为 null）。 */
+export interface KeyReason {
+  readonly written: string | null;
+  readonly reason: Reason;
+}
+
 /**
  * `[keys]` 的一条问题（PLAN §4.39.5，横幅与 §4.36.8 的同列）：
  * - `bad`：这条命令用默认键（`id === null` 是 `keys` 本身不是表，全部用默认）；`used` 是用上的默认键的显示，
- *   `reasons` 是英文原句（写法错的原因里带着用户写的键，不进词典）；
+ *   `reasons` 逐条带着写的键与原因（原因是英文模板，调用方 `t()`，与录制框共用）；
  * - `ignored`：不认识的 id，或固定行（`fixed`，不能改）。
  */
 export type KeyProblem =
-  | { readonly kind: "bad"; readonly id: string | null; readonly raw: unknown; readonly reasons: readonly string[]; readonly used: readonly string[] }
+  | { readonly kind: "bad"; readonly id: string | null; readonly raw: unknown; readonly reasons: readonly KeyReason[]; readonly used: readonly string[] }
   | { readonly kind: "ignored"; readonly id: string; readonly fixed: boolean };
 
 /**
@@ -310,7 +314,7 @@ export function resolveKeymap(raw: unknown, platform: Platform, reserved: readon
   const usedOf = (id: string): string[] => (defaults.get(id) ?? []).map((text) => displayKeys(parsedOrThrow(text), platform));
   if (raw !== undefined) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      problems.push({ kind: "bad", id: null, raw, reasons: ["[keys] must be a table of command = key"], used: [] });
+      problems.push({ kind: "bad", id: null, raw, reasons: [{ written: null, reason: { text: "[keys] must be a table of command = key" } }], used: [] });
     } else {
       // 按命令表的顺序报：外壳转 JSON 时键按字母排，文件里的先后已经丢了（PLAN §4.39.5 第 4 条）。
       for (const command of COMMANDS) {
@@ -336,18 +340,83 @@ export function resolveKeymap(raw: unknown, platform: Platform, reserved: readon
   return { keymap, problems, warnings };
 }
 
-/** `[keys]` 里一条命令的值为什么不能用；空表 = 能用。每个键的原因前面带上这个键。 */
-function entryRefusals(value: unknown, scope: Scope, platform: Platform, reserved: readonly string[]): string[] {
+/** `[keys]` 里一条命令的值为什么不能用；空表 = 能用。每个键的原因带上这个键。 */
+function entryRefusals(value: unknown, scope: Scope, platform: Platform, reserved: readonly string[]): KeyReason[] {
   const texts = typeof value === "string" ? [value] : Array.isArray(value) ? (value as unknown[]) : null;
-  if (texts === null || texts.some((text) => typeof text !== "string")) return ["Write a key or a list of keys in quotes"];
-  if (texts.length > MAX_KEYS_PER_COMMAND) return [`At most ${MAX_KEYS_PER_COMMAND} keys per command`];
-  const reasons: string[] = [];
+  if (texts === null || texts.some((text) => typeof text !== "string")) {
+    return [{ written: null, reason: { text: "Write a key or a list of keys in quotes" } }];
+  }
+  if (texts.length > MAX_KEYS_PER_COMMAND) {
+    return [{ written: null, reason: { text: "At most {n} keys per command", values: { n: String(MAX_KEYS_PER_COMMAND) } } }];
+  }
+  const reasons: KeyReason[] = [];
   for (const text of texts as string[]) {
     const parsed = parseKeys(text);
     const own = parsed.ok ? refusalsOf(parsed.seq, scope, platform, reserved) : [parsed.reason];
-    reasons.push(...own.map((reason) => `${text}: ${reason}`));
+    reasons.push(...own.map((reason) => ({ written: text, reason })));
   }
   return reasons;
+}
+
+/** 一条命令此刻的键，照写法（`printKeys`），写回文件用。 */
+export function writtenKeysOf(keymap: Keymap, id: string): string[] {
+  return bindingsOf(keymap, id).map((binding) => printKeys(binding.written));
+}
+
+/**
+ * 换掉一条命令的键（都算用户写的）后的键表：录制框按它算共用与谁会跑（PLAN §4.39.7）。`texts` 里解析不了的
+ * 与规范形重复的跳过（同 `buildKeymap`）。
+ */
+export function withKeys(keymap: Keymap, id: string, texts: readonly string[]): Keymap {
+  const order = COMMANDS.findIndex((command) => command.id === id);
+  const command = COMMANDS[order];
+  if (command === undefined) return keymap;
+  const own = buildKeymap(keymap.platform, { [id]: texts }).bindings.filter((binding) => binding.id === id);
+  return {
+    platform: keymap.platform,
+    bindings: [...keymap.bindings.filter((b) => b.order < order), ...own, ...keymap.bindings.filter((b) => b.order > order)],
+  };
+}
+
+/**
+ * 录到的一次按键（按下的规范形，`strokeOf` 的候选）怎么写进文件（PLAN §4.39.4）：macOS 上 Cmd 写 `mod`、Ctrl 写
+ * `ctrl`；其余平台 Ctrl 写 `mod`，但换成 Cmd 后落在 macOS 系统名单上的写 `ctrl`（Windows 上录的 `Ctrl+Tab` 同步到
+ * Mac 不能成了被拒的 `cmd+tab`）；Alt、Shift、Win 照录；反斜杠写 `backslash`（键名本来就是）。
+ */
+export function writtenFor(steps: readonly Stroke[], platform: Platform): string {
+  const seq = steps.map((step): KeyStroke => {
+    if (platform === "mac") return { mod: step.meta, ctrl: step.ctrl, alt: step.alt, shift: step.shift, meta: false, key: step.key };
+    if (!step.ctrl) return { mod: false, ctrl: false, alt: step.alt, shift: step.shift, meta: step.meta, key: step.key };
+    const asMod: KeyStroke = { mod: true, ctrl: false, alt: step.alt, shift: step.shift, meta: step.meta, key: step.key };
+    return systemTakes([asMod], "mac") === null ? asMod : { ...asMod, mod: false, ctrl: true };
+  });
+  return printKeys(seq);
+}
+
+/** 写回 `[keys]` 的一步：与默认相同就删掉这一行，否则写这条命令的全部键（一个键写字符串）。 */
+export type KeysEdit = { readonly kind: "remove" } | { readonly kind: "set"; readonly value: string | readonly string[] };
+
+/**
+ * 把一条命令的键改成 `texts` 时怎么写文件（PLAN §4.39.4）：按本平台规范形、不计顺序与默认完全相同就 `remove`
+ * （不然这条命令的键从「默认键」变成「用户写的键」，共用时谁跑会悄悄变）；否则写全部键，`[]` 是解绑。
+ * 同一条命令里规范形相同的只留第一个。
+ */
+export function keysEdit(id: string, texts: readonly string[], platform: Platform): KeysEdit {
+  const sameOf = (text: string): string | null => {
+    const parsed = parseKeys(text);
+    return parsed.ok ? seqText(canonical(parsed.seq, platform)) : null;
+  };
+  const seen = new Set<string>();
+  const kept = texts.filter((text) => {
+    const same = sameOf(text) ?? text;
+    if (seen.has(same)) return false;
+    seen.add(same);
+    return true;
+  });
+  const defaults = new Set((defaultsFor(platform).get(id) ?? []).map((text) => sameOf(text) ?? text));
+  if (seen.size === defaults.size && [...seen].every((same) => defaults.has(same))) return { kind: "remove" };
+  const [only] = kept;
+  return { kind: "set", value: kept.length === 1 && only !== undefined ? only : kept };
 }
 
 /**

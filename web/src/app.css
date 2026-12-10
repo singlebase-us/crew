@@ -843,6 +843,38 @@ button.twisty:hover { color: var(--fg); }
 .switch-thumb { display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); transform: translateX(1px); transition: transform .12s ease; will-change: transform; }
 .switch[data-state="checked"] .switch-thumb { transform: translateX(13px); background: var(--bg); }
 .switch-line { display: inline-flex; align-items: center; gap: 8px; }
+/* 快捷键一节（PLAN §4.39.7）：工具行（搜索、两个开关、全部恢复默认），按范围分组的列表；每行 说明 | 键 | 警告 | 菜单。 */
+.keys-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; max-width: 900px; margin-bottom: 6px; }
+.keys-tools #keys-search { flex: 1 1 220px; width: auto; max-width: 360px; }
+.keys-tools .spacer { flex: 1 1 auto; }
+.keys-group { max-width: 900px; margin-top: 12px; }
+.keys-group h3 { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.keys-list { list-style: none; margin: 0; padding: 0; }
+.keys-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 1.4fr) 20px var(--icon); align-items: center; gap: 8px; min-height: 30px; padding: 2px 4px; border-radius: var(--radius); }
+.keys-row:hover { background: var(--panel2); }
+.keys-row.fixed { color: var(--muted); }
+.keys-label { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.keys-fixed { padding: 0 5px; border: 1px solid var(--line2); border-radius: var(--radius); font-size: 11px; color: var(--faint); }
+.keys-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.key-chip { display: inline-flex; align-items: center; gap: 2px; }
+.key-chip[data-shared="true"] kbd { border-color: color-mix(in srgb, var(--w) 60%, var(--line2)); }
+.key-chip .icon-btn { width: 18px; height: 18px; }
+.key-flag { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: var(--radius); }
+.key-flag.shared { color: var(--w); }
+.key-flag.warn { color: var(--b); }
+.key-flag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.keys-flags { display: inline-flex; justify-content: center; }
+/* 录制框：有焦点时描强调色（只有这时收键）。 */
+.key-recorder { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--bg); font-size: 14px; }
+.key-recorder:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.key-recorder kbd { font-size: 13px; padding: 1px 6px; }
+.key-checks { margin-top: 8px; }
+.key-check { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line2); }
+.key-check.bad { border-left-color: var(--b); color: var(--b); }
+.key-check.warn { border-left-color: var(--b); }
+.key-check.shared { border-left-color: var(--w); }
+.key-notes { margin-top: 10px; font-size: 12.5px; }
+.key-notes p { margin: 2px 0; }
 .term-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; align-items: start; max-width: 720px; }
 .term-settings .wide { grid-column: 1 / -1; }
 .term-settings fieldset { border: 0; margin: 0; padding: 0; grid-column: 1 / -1; }

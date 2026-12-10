@@ -195,14 +195,17 @@ export function useInterval(fn: () => void, ms: number): void {
   }, [ms]);
 }
 
+/** 设置页能直接跳到的节（`#settings/<节>`）。 */
+export type SettingsSection = "terminal" | "keys";
+
 /** 主区域显示什么。放在 hash 里，刷新和后退都还成立（PLAN §4.14）。 */
 export type Route =
   | { kind: "staff"; name: string }
   | { kind: "flow" }
   // 终端查看（PLAN §4.23）：按终端地址而不是员工名，非 crew 实例也能看。
   | { kind: "term"; address: string }
-  // `section`：直接跳到设置页的某一节（`#settings/terminal` 直接跳到「终端」一节）。
-  | { kind: "settings"; section?: "terminal" }
+  // `section`：直接跳到设置页的某一节（`#settings/terminal` 跳到「终端」、`#settings/keys` 跳到「快捷键」）。
+  | { kind: "settings"; section?: SettingsSection }
   | { kind: "empty" };
 
 export function parseHash(hash: string): Route {
@@ -219,6 +222,7 @@ export function parseHash(hash: string): Route {
   }
   if (raw === "settings") return { kind: "settings" };
   if (raw === "settings/terminal") return { kind: "settings", section: "terminal" };
+  if (raw === "settings/keys") return { kind: "settings", section: "keys" };
   const staff = /^staff\/(.+)$/.exec(raw);
   const name = staff?.[1];
   if (name === undefined) return { kind: "empty" };
@@ -241,7 +245,7 @@ export function routeHash(route: Route): string {
       // 地址里可能有 `/`（远端终端 `wsl/t67`），逐段编码，服务端按最后一段切子路径。
       return `#term/${route.address.split("/").map(encodeURIComponent).join("/")}`;
     case "settings":
-      if (route.section === "terminal") return "#settings/terminal";
+      if (route.section !== undefined) return `#settings/${route.section}`;
       return "#settings";
     case "empty":
       return "#";
