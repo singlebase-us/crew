@@ -465,6 +465,19 @@ export function fitBounds(
   return { x: Math.round(v.x - bounds.x * v.zoom), y: Math.round(v.y - bounds.y * v.zoom), zoom: v.zoom };
 }
 
+/**
+ * 视口什么时候重铺（#436）：容器尺寸、布局、布局的范围变了，或位置表被整张换掉（切布局、复位，`epoch` 加一）。
+ * 拖过的位置不在里面：松手只挪了一个节点，视口（连同用户缩放、平移过的）原样不动；重铺时才按
+ * `boundsWithPins` 把拖出去的节点包进来。
+ */
+export function refitKey(
+  box: { w: number; h: number },
+  shape: Pick<Shape, "layout" | "W" | "H" | "width" | "height">,
+  epoch: number,
+): string {
+  return `${box.w}x${box.h}|${shape.layout}|${shape.W}x${shape.H}|${shape.width}x${shape.height}|${epoch}`;
+}
+
 // ---- 重排的过渡（FLIP）----
 
 /** 同一张图的两次布局之间有没有节点挪了位置（新增、删掉的不算挪）。 */

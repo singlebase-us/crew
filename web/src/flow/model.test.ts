@@ -22,6 +22,7 @@ import {
   parseLayout,
   parsePins,
   RANK_GAP,
+  refitKey,
   sCurve,
   shapeMoved,
   type Shape,
@@ -376,6 +377,26 @@ test("the view covers nodes dragged outside the layout", () => {
   }
   // 没拖过时就是布局本身。
   assert.deepEqual(boundsWithPins(shape, new Map()), { x: 0, y: 0, w: 500, h: 40 });
+});
+
+test("releasing a dragged node does not refit the view, but a resize, a new layout or a reset does", () => {
+  const shape = { layout: "tree" as const, pos: new Map([["r", { x: 0, y: 0 }], ["a", { x: 400, y: 0 }]]), W: 100, H: 40, width: 500, height: 40 };
+  const box = { w: 1200, h: 800 };
+  const before = new Map<string, { x: number; y: number }>();
+  const released = new Map([["a", { x: 400, y: -300 }]]);
+  const opt = { margin: 16, reserve: 0, minZoom: 0.05, maxZoom: 1 };
+  // 松手把节点放到布局上方：按位置算出的视口确实变了（#436 的跳动就是它被套用），重铺的键不变。
+  assert.notDeepEqual(fitBounds(box, boundsWithPins(shape, released), opt), fitBounds(box, boundsWithPins(shape, before), opt));
+  const key = refitKey(box, shape, 0);
+  const moved: Shape = { ...shape, pos: new Map([["r", { x: 0, y: 0 }], ["a", { x: 400, y: -300 }]]) };
+  assert.equal(refitKey(box, moved, 0), key);
+  // 容器尺寸、布局、布局范围、整张换掉位置表（epoch）都会重铺。
+  assert.notEqual(refitKey({ w: 1199, h: 800 }, shape, 0), key);
+  assert.notEqual(refitKey({ w: 1200, h: 801 }, shape, 0), key);
+  assert.notEqual(refitKey(box, { ...shape, layout: "radial" }, 0), key);
+  assert.notEqual(refitKey(box, { ...shape, width: 900 }, 0), key);
+  assert.notEqual(refitKey(box, { ...shape, height: 140 }, 0), key);
+  assert.notEqual(refitKey(box, shape, 1), key);
 });
 
 function overlaps(shape: Shape): string[] {
