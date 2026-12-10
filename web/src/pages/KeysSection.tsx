@@ -5,10 +5,15 @@
 // 行、搜索、句子、录制状态都是 `keySettings.ts` 的纯函数；这里只管画与接线。录制框登记成 `keymap/recording.ts`
 // 的接收者，键由 `keys/` 的捕获阶段监听转来（这里不挂 keydown 监听，arch.test 拦）；Enter 保存是录制框自己的
 // `onKeyDown`（Enter 不录，照常走到元素上）。
+//
+// 整节默认折起（#437，用户 2026-12-10）：标题行是折叠按钮（标题 + 概要）和一直可见的搜索框，其余在折叠区里。
+// Radix 没引入 Collapsible，照仓库现有的折叠写法（`changes/DiffView.tsx`）：标题里的 `<button aria-expanded
+// aria-controls>`，另挂 `data-state` 给样式。开没开记在 `keysSectionOpen`（会话内，不写 app.toml）；搜索框有字时
+// 展开，`#settings/keys` 直达时展开。
 
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowLeftRight, Ellipsis, Plus, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowLeftRight, ChevronRight, Ellipsis, Plus, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { Op } from "../api/appConfig";
 import { useI18n } from "../i18n/I18nProvider";
 import { builtInLabel, keysEdit, writtenKeysOf, type Keymap } from "../keymap/resolve";
@@ -28,6 +33,9 @@ import {
   EMPTY_RECORDING,
   fixedRows,
   groupRows,
+  keysSectionOpen,
+  keysSummary,
+  openAfterSearch,
   recordedText,
   recordingLabel,
   recordKey,
@@ -72,21 +80,25 @@ export function KeysSection({ focus }: { focus: boolean }) {
   const [sharedOnly, setSharedOnly] = useState(false);
   const [recording, setRecording] = useState<string | null>(null);
   const [confirmEl, confirm] = useConfirm();
-  const headRef = useRef<HTMLHeadingElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const changedId = useId();
   const sharedId = useId();
+  const bodyId = useId();
+  const open = useSyncExternalStore(keysSectionOpen.subscribe, keysSectionOpen.get);
 
-  // `#settings/keys`：滚到这一节并把焦点放在标题上（同终端一节）。
+  // `#settings/keys`：展开，滚到这一节并把焦点放在折叠按钮上（同终端一节放在标题上）。
   useEffect(() => {
     if (!focus) return;
-    headRef.current?.scrollIntoView({ block: "start" });
-    headRef.current?.focus();
+    keysSectionOpen.set(true);
+    toggleRef.current?.scrollIntoView({ block: "start" });
+    toggleRef.current?.focus();
   }, [focus]);
 
   const commands = useMemo(() => commandRows(keymap, raw), [keymap, raw]);
   const fixed = useMemo(() => fixedRows(platform, reserved), [platform, reserved]);
   const groups = groupRows([...commands, ...fixed], { query, changedOnly, sharedOnly }, t);
   const changed = commands.filter((row) => row.changed);
+  const summary = keysSummary(commands, t).join(" · ");
 
   const resetAll = async () => {
     const ok = await confirm({
@@ -99,11 +111,24 @@ export function KeysSection({ focus }: { focus: boolean }) {
   };
 
   return (
-    <section className="setting" id="settings-keys">
-      <h2 ref={headRef} tabIndex={-1}>
-        {t("Keyboard shortcuts")}
-      </h2>
-      <div className="keys-tools">
+    <section className="setting keys-section" id="settings-keys" data-state={open ? "open" : "closed"}>
+      <div className="keys-head">
+        <h2>
+          <button
+            ref={toggleRef}
+            type="button"
+            id="keys-toggle"
+            className="keys-toggle"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            data-state={open ? "open" : "closed"}
+            onClick={() => keysSectionOpen.set(!open)}
+          >
+            <ChevronRight className="keys-chevron" size={14} aria-hidden />
+            <span>{t("Keyboard shortcuts")}</span>
+            <span className="keys-summary">{summary}</span>
+          </button>
+        </h2>
         <input
           id="keys-search"
           className="text"
@@ -111,43 +136,54 @@ export function KeysSection({ focus }: { focus: boolean }) {
           value={query}
           placeholder={t("Search commands or keys…")}
           aria-label={t("Search commands or keys")}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            keysSectionOpen.set(openAfterSearch(keysSectionOpen.get(), event.target.value));
+          }}
         />
-        <span className="switch-line">
-          <Switch.Root id={changedId} className="switch" checked={changedOnly} onCheckedChange={setChangedOnly}>
-            <Switch.Thumb className="switch-thumb" />
-          </Switch.Root>
-          <label htmlFor={changedId}>{t("Changed only")}</label>
-        </span>
-        <span className="switch-line">
-          <Switch.Root id={sharedId} className="switch" checked={sharedOnly} onCheckedChange={setSharedOnly}>
-            <Switch.Thumb className="switch-thumb" />
-          </Switch.Root>
-          <label htmlFor={sharedId}>{t("Shared keys only")}</label>
-        </span>
-        <span className="spacer" />
-        <button type="button" className="btn" id="keys-reset-all" disabled={changed.length === 0} onClick={() => void resetAll()}>
-          {t("Reset all to default")}
-        </button>
       </div>
-      <p className="faint">
-        {t("A key may run several commands; at most one runs, and the list marks shared keys. Keys that work in terminals no longer reach the program there.")}
-      </p>
-      {groups.length === 0 ? <p className="muted">{t("No command matches.")}</p> : null}
-      {groups.map((group) => (
-        <div key={group.scope} className="keys-group" role="group" aria-labelledby={`keys-group-${group.scope}`}>
-          <h3 id={`keys-group-${group.scope}`}>{t(SCOPE_TITLES[group.scope])}</h3>
-          <ul className="keys-list">
-            {group.rows.map((row) =>
-              row.kind === "command" ? (
-                <CommandItem key={row.id} row={row} keymap={keymap} onRecord={() => setRecording(row.id)} />
-              ) : (
-                <FixedItem key={row.id} row={row} />
-              ),
-            )}
-          </ul>
-        </div>
-      ))}
+      <div id={bodyId} className="keys-body" hidden={!open}>
+        {open ? (
+          <>
+            <div className="keys-tools">
+              <span className="switch-line">
+                <Switch.Root id={changedId} className="switch" checked={changedOnly} onCheckedChange={setChangedOnly}>
+                  <Switch.Thumb className="switch-thumb" />
+                </Switch.Root>
+                <label htmlFor={changedId}>{t("Changed only")}</label>
+              </span>
+              <span className="switch-line">
+                <Switch.Root id={sharedId} className="switch" checked={sharedOnly} onCheckedChange={setSharedOnly}>
+                  <Switch.Thumb className="switch-thumb" />
+                </Switch.Root>
+                <label htmlFor={sharedId}>{t("Shared keys only")}</label>
+              </span>
+              <span className="spacer" />
+              <button type="button" className="btn" id="keys-reset-all" disabled={changed.length === 0} onClick={() => void resetAll()}>
+                {t("Reset all to default")}
+              </button>
+            </div>
+            <p className="faint">
+              {t("A key may run several commands; at most one runs, and the list marks shared keys. Keys that work in terminals no longer reach the program there.")}
+            </p>
+            {groups.length === 0 ? <p className="muted">{t("No command matches.")}</p> : null}
+            {groups.map((group) => (
+              <div key={group.scope} className="keys-group" role="group" aria-labelledby={`keys-group-${group.scope}`}>
+                <h3 id={`keys-group-${group.scope}`}>{t(SCOPE_TITLES[group.scope])}</h3>
+                <ul className="keys-list">
+                  {group.rows.map((row) =>
+                    row.kind === "command" ? (
+                      <CommandItem key={row.id} row={row} keymap={keymap} onRecord={() => setRecording(row.id)} />
+                    ) : (
+                      <FixedItem key={row.id} row={row} />
+                    ),
+                  )}
+                </ul>
+              </div>
+            ))}
+          </>
+        ) : null}
+      </div>
       {recording === null ? null : <RecordDialog id={recording} keymap={keymap} reserved={reserved} onClose={() => setRecording(null)} />}
       {confirmEl}
     </section>

@@ -11,6 +11,9 @@ import {
   EMPTY_RECORDING,
   fixedRows,
   groupRows,
+  keysSectionOpen,
+  keysSummary,
+  openAfterSearch,
   recordedText,
   recordingLabel,
   recordKey,
@@ -210,4 +213,30 @@ test("the recorder refuses keys that cannot be saved and still allows a shared k
   assert.deepEqual([warned.refusals, warned.warnings], [[], ["Programs in the terminal no longer get Ctrl+R (reverse search)."]]);
   // 写法错：原因照查词典。
   assert.deepEqual(checkRecorded(keymapOf("linux"), "help", "ctrl+", [], t).refusals, ['"ctrl+" has no key after +: write plus for the + key']);
+});
+
+test("the shortcuts section starts folded, opens for a search and sums changed and shared keys", () => {
+  // 会话内记住、默认折起：订阅的人在变化时收到通知，设成同样的值不通知。
+  assert.equal(keysSectionOpen.get(), false);
+  let calls = 0;
+  const stop = keysSectionOpen.subscribe(() => calls++);
+  keysSectionOpen.set(true);
+  keysSectionOpen.set(true);
+  assert.equal(keysSectionOpen.get(), true);
+  keysSectionOpen.set(false);
+  assert.equal(calls, 2);
+  stop();
+  keysSectionOpen.set(true);
+  assert.equal(calls, 2);
+  keysSectionOpen.set(false);
+  // 搜索框有字就展开；只有空白不算；清空不替用户收起。
+  assert.equal(openAfterSearch(false, "ctrl"), true);
+  assert.equal(openAfterSearch(false, "  "), false);
+  assert.equal(openAfterSearch(true, ""), true);
+  // 概要：默认表没有改动、没有共用键；同一个共用键在两条命令上只算一个。
+  const commands = (raw: unknown) => rowsOf(raw).filter((row): row is CommandRow => row.kind === "command");
+  assert.deepEqual(keysSummary(commands(undefined), t), ["All default"]);
+  assert.deepEqual(keysSummary(commands({ new_shell_tab: "mod+shift+g" }), t), ["1 command changed", "1 shared key"]);
+  assert.deepEqual(keysSummary(commands({ new_shell_tab: "mod+shift+g", toggle_rail: "mod+shift+g", focus_pane_8: [] }), t), ["3 commands changed", "1 shared key"]);
+  assert.deepEqual(keysSummary(commands({ focus_pane_8: [] }), t), ["1 command changed"]);
 });

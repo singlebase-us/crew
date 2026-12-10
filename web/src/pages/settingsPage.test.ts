@@ -62,3 +62,17 @@ test("招聘按钮在左栏「员工档案」节标题里，不在顶栏（用�
   assert.equal(topbar.includes('id="hire"'), false, "顶栏不该再有 #hire");
   assert.equal(staffList.split('id="hire"').length, 2, "#hire 应该只在 StaffList 的节标题里出现一次");
 });
+
+test("the shortcuts section is a disclosure that opens from #settings/keys and from Customize", () => {
+  const keys = read("./KeysSection.tsx");
+  const app = read("../App.tsx");
+  // 折叠按钮带 aria-expanded / aria-controls 与 data-state；内容只在展开时画。
+  assert.match(keys, /id="keys-toggle"[\s\S]*aria-expanded=\{open\}[\s\S]*aria-controls=\{bodyId\}[\s\S]*data-state=\{open \? "open" : "closed"\}/u);
+  assert.match(keys, /<div id=\{bodyId\} className="keys-body" hidden=\{!open\}>\s*\{open \? \(/u);
+  // 直达与帮助弹层的「Customize…」都展开再聚焦折叠按钮。
+  assert.match(keys, /if \(!focus\) return;\s*keysSectionOpen\.set\(true\);/u);
+  assert.match(app, /keysSectionOpen\.set\(true\);\s*const head = document\.querySelector<HTMLElement>\("#keys-toggle"\);/u);
+  // 搜索框在折叠区外，有字时展开。
+  assert.ok(keys.indexOf('id="keys-search"') < keys.indexOf('className="keys-body"'));
+  assert.match(keys, /keysSectionOpen\.set\(openAfterSearch\(/u);
+});

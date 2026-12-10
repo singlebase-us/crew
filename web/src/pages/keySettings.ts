@@ -156,6 +156,46 @@ export function groupRows(rows: readonly Row[], filter: RowFilter, t: Translate)
   return groups;
 }
 
+// ---- 折叠（#437） ----
+
+/**
+ * 这一节折起来时标题旁的概要：改过几条命令、几个键被多条命令共用（同一个键只算一次）。都没有时说「全是默认」。
+ * 返回翻译好的片段，调用方用 ` · ` 连起来。
+ */
+export function keysSummary(rows: readonly CommandRow[], t: Translate): string[] {
+  const changed = rows.filter((row) => row.changed).length;
+  const shared = new Set(rows.flatMap((row) => row.keys.filter((chip) => chip.shared !== null).map((chip) => chip.written))).size;
+  const parts: string[] = [];
+  if (changed > 0) parts.push(t(["{n} command changed", "{n} commands changed"], { n: changed }));
+  if (shared > 0) parts.push(t(["{n} shared key", "{n} shared keys"], { n: shared }));
+  return parts.length === 0 ? [t("All default")] : parts;
+}
+
+/** 搜索框改了字之后这一节开不开：有字就展开（结果在折叠区里），清空时不动（用户自己收）。 */
+export function openAfterSearch(open: boolean, query: string): boolean {
+  return open || query.trim() !== "";
+}
+
+/**
+ * 这一节开着没有，只记在这次会话里（不写 app.toml，#437）：离开设置页再回来、换标签页都还是那样，重载页面回到折起。
+ * 帮助弹层的「Customize…」在设置页已经停在这一节时也要展开它，所以是一个能订阅的小存储，不是组件状态。
+ */
+let sectionOpen = false;
+const sectionListeners = new Set<() => void>();
+
+export const keysSectionOpen = {
+  get: (): boolean => sectionOpen,
+  set(open: boolean): void {
+    if (open === sectionOpen) return;
+    sectionOpen = open;
+    for (const listener of sectionListeners) listener();
+  },
+  subscribe(listener: () => void): () => void {
+    sectionListeners.add(listener);
+    return () => sectionListeners.delete(listener);
+  },
+};
+
 // ---- 句子 ----
 
 /** 一组处境的说法（英文原句，调用方 `t()`）。 */

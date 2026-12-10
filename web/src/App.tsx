@@ -69,6 +69,7 @@ import { HireDialog } from "./pages/HireDialog";
 import { DeleteDialog } from "./pages/DeleteDialog";
 import { RenameDialog } from "./pages/RenameDialog";
 import { LintDialog } from "./pages/LintDialog";
+import { keysSectionOpen } from "./pages/keySettings";
 import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { KeymapProvider } from "./keymap/KeymapProvider";
@@ -1305,9 +1306,11 @@ export function App() {
           onCustomize={() => {
             setHelpOpen(false);
             openContent({ kind: "settings", section: "keys" });
-            // 设置页已经停在这一节时内容没变，`KeysSection` 的 focus effect 不会再跑：弹层还焦点之后再放到标题上。
+            // 设置页已经停在这一节时内容没变，`KeysSection` 的 focus effect 不会再跑：弹层还焦点之后再展开、
+            // 把焦点放到折叠按钮上（#437）。
             requestAnimationFrame(() => {
-              const head = document.querySelector<HTMLElement>("#settings-keys h2");
+              keysSectionOpen.set(true);
+              const head = document.querySelector<HTMLElement>("#keys-toggle");
               head?.scrollIntoView({ block: "start" });
               head?.focus();
             });
