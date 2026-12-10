@@ -1,7 +1,7 @@
 ---
 name: verify-crew
 description: 验证 crew-rs（命令 crew）——coding agent 团队编排器，主界面是 CLI，另有 crew app（Agentic IDE，desktop/ 的 Tauri 外壳 + web/ 页面，经 crew serve --stdio 与后台说话）。用于需要像用户一样真正跑起来验证某个功能（招聘、记忆、lint、网页与 CLI 行为一致）时；skill 附带 crew-verify 启动器与 Playwright 网页驱动，产物只写仓库外。
-version: 1.21.2
+version: 1.21.3
 ---
 
 # 验证 crew-rs
@@ -21,6 +21,7 @@ crew 是 coding agent 团队编排器（终端交给 herdr 的 `hc` 跑）：员
 .claude/skills/verify-crew/
 ├── SKILL.md                      ← 你正在读的
 ├── references/features/          ← Feature Map：一个功能一个文件，README 是索引
+├── references/topbar-ink/        ← 顶栏一行的字形墨迹：rects.js（页面里取位置）+ ink.py（截图里找墨迹，超容差退出 1），见 features/workspace.md 的 ws-topbar-align
 └── scripts/
     ├── crew-verify               ← 启动器：隔离环境、serve、CLI 驱动、清理
     ├── web.mjs                   ← 常驻 Playwright 会话 + 一步一个动作的客户端
@@ -124,6 +125,9 @@ crew-verify web hover --selector '#flow .node[data-staff="alice"]'  # 悬停才�
 crew-verify web shot --out hire/after.png         # 相对路径落在 evidence/
 crew-verify web size --size 1280x800              # 改视口（默认 1400x900；窄窗口对照用 760x640）
                                                   # 也可以 `web start --size 760x640` 一开始就用窄视口
+COLOR_SCHEME=light LOCALE=en-US DPR=2 crew-verify web start   # 浅色 / 英文 / 高分屏：换浏览器上下文（替身里设置页改主题、语言
+                                                  # 会报 set_app_config not allowed）；不给时深色、中文、DPR 1；
+                                                  # 值写错（Light、DPR=abc、LOCALE=xx）直接退出 1，不回退
 crew-verify web console                            # 页面 console error / pageerror / 4xx，应为 []
 crew-verify web serve-events                       # 替身收到的 serve-event（时间 + 原文），数推送次数、查自激
 ```

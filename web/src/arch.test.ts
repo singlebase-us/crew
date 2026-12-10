@@ -1521,31 +1521,182 @@ test("the topbar segments over the sidebar, the tabs and the right rail share on
   assert.deepEqual(chromeSegments(".rail-head { border-bottom: 1px solid var(--line); }")[".rail-head"], { background: null, border: "1px solid var(--line)" });
 });
 
-/**
- * 顶栏一行的按钮行有没有都留出 `--bar-pad` 的上内边距（crew-rs#435：「+」与分支按钮、侧栏开关不在一条线上）。
- * 返回缺了的选择器；`--bar-pad` 本身要按标签高度算，标签高度一改它跟着变。
- */
-function topbarMidline(css: string): string[] {
-  const plain = css.replace(/\/\*[\s\S]*?\*\//gu, "");
-  const problems: string[] = [];
-  if (!/--bar-pad:\s*calc\(var\(--topbar-h\) - var\(--tab-h\) \+ 1px\)/u.test(plain)) problems.push("--bar-pad");
-  const padded = new Set<string>();
-  for (const rule of cssRules(plain)) {
-    const top = /(?:^|;)\s*padding-top\s*:\s*([^;]+)/u.exec(rule.body)?.[1]?.trim();
-    for (const selector of rule.selectors) {
-      if (top === "var(--bar-pad)") padded.add(selector);
-      // 后面的 `padding` 简写会把上内边距冲掉。
-      else if (padded.has(selector) && /(?:^|;)\s*padding\s*:/u.test(rule.body)) padded.delete(selector);
+/** 只含数字、`px`、`+ - * /` 与括号的 CSS 长度算成 px（`calc()` 里的写法）；算不出来是 NaN。 */
+function cssPx(value: string): number {
+  const tokens = value.replace(/calc\(/gu, "(").replace(/px/gu, "").match(/\d+(?:\.\d+)?|[-+*/()]|\S/gu) ?? [];
+  let at = 0;
+  const atom = (): number => {
+    const token = tokens[at++];
+    if (token === "(") {
+      const inner = sum();
+      return tokens[at++] === ")" ? inner : Number.NaN;
     }
-  }
-  for (const selector of [".aside-head", ".rail-head", ".tb-left", ".tb-right"]) if (!padded.has(selector)) problems.push(selector);
-  return problems;
+    if (token === "-") return -atom();
+    return token !== undefined && /^\d/u.test(token) ? Number(token) : Number.NaN;
+  };
+  const product = (): number => {
+    let acc = atom();
+    while (tokens[at] === "*" || tokens[at] === "/") acc = tokens[at++] === "*" ? acc * atom() : acc / atom();
+    return acc;
+  };
+  const sum = (): number => {
+    let acc = product();
+    while (tokens[at] === "+" || tokens[at] === "-") acc = tokens[at++] === "+" ? acc + product() : acc - product();
+    return acc;
+  };
+  const result = sum();
+  return at === tokens.length ? result : Number.NaN;
 }
 
-test("every button row of the topbar sits on the tab midline", () => {
-  assert.deepEqual(topbarMidline(readCss()), []);
-  // 反例：#435 之前按钮行在 40px 的正中，没有上内边距。
-  assert.deepEqual(topbarMidline(":root { --bar-pad: calc(var(--topbar-h) - var(--tab-h) + 1px); } .aside-head, .rail-head { padding: 0 12px; }"), [".aside-head", ".rail-head", ".tb-left", ".tb-right"]);
+/**
+ * 顶栏一行里要对齐的东西（crew-rs#440，用户 2026-12-10「左右侧边栏的按钮都要在这个中线上，包括 logo 也是」）：
+ * 在哪一段（左栏顶部 `.aside-head`、主区顶栏 `header`、右栏顶部 `.rail-head`），以及从段往里一层层的盒子，
+ * 每层列出管它的选择器（按层叠顺序，后面的覆盖前面的；按钮的 id 放最后，按 id 写的覆盖也算进来）；空列表是没有选择器的
+ * 匿名盒子（「crew」字标那段文字）。
+ */
+/** crew logo 的高度：写在 `<svg height>` 上（`widgets/CrewLogo.tsx`），不在 CSS 里；下面的测试核对两边一致。 */
+const LOGO_SVG_HEIGHT = 11;
+
+const TOPBAR_ITEMS: readonly { name: string; segment: string; chain: readonly (readonly string[])[]; height?: number }[] = [
+  { name: "#aside-toggle in .aside-head", segment: ".aside-head", chain: [[".icon-btn", "#aside-toggle"]] },
+  { name: ".brand in .aside-head", segment: ".aside-head", chain: [[".brand"]] },
+  { name: ".crew-logo in .brand", segment: ".aside-head", chain: [[".brand"], [".crew-logo"]], height: LOGO_SVG_HEIGHT },
+  { name: "crew wordmark in .brand", segment: ".aside-head", chain: [[".brand"], []] },
+  { name: "#aside-toggle in .tb-left", segment: "header", chain: [[".tb-left"], [".icon-btn", "#aside-toggle"]] },
+  { name: "#new-tab", segment: "header", chain: [[".icon-btn", "#new-tab"]] },
+  { name: "#rail-toggle in .tb-right", segment: "header", chain: [[".tb-right"], [".icon-btn", "#rail-toggle"]] },
+  { name: "window buttons in header", segment: "header", chain: [[".win-buttons"]] },
+  { name: ".rail-title in .rail-head", segment: ".rail-head", chain: [[".rail-title", ".rail-head .rail-title"]] },
+  { name: "#rail-branch in .rail-head", segment: ".rail-head", chain: [[".icon-btn", ".icon-btn.tb-branch", ".rail-head .icon-btn.tb-branch", "#rail-branch"]] },
+  { name: "#rail-toggle in .rail-head", segment: ".rail-head", chain: [[".icon-btn", "#rail-toggle"]] },
+  { name: "window buttons in .rail-head", segment: ".rail-head", chain: [[".win-buttons", ".rail-head .win-buttons"]] },
+];
+
+/**
+ * 按 CSS 算顶栏一行每样东西的竖直位置（crew-rs#440）：离所在那一段上边、下边（含下边线）各多少 px，中线离上边多少 px。
+ * 只认各选择器最后写下的 `height`、`border-bottom`、`padding(-top|-bottom)`、`margin(-top|-bottom)`、`align-items` /
+ * `align-self`，`var()` 从 `:root` 取；这几处都是 flex 一层套一层，够算。CSS 里没写高度的盒子（文字、logo、`.brand`）
+ * 高度由内容定：拉满（stretch）的铺满父盒，其余按 `sample` 给的高度放，换不同高度都居中才算居中；最里层写了 `height` 的
+ * （logo 的 `<svg height>`）用它。这里只看盒子；字形墨迹（全大写标题、小写字标）在浏览器里量，见 verify-crew `ws-topbar-align`。
+ */
+function topbarItemRows(css: string, sample = 16): Record<string, { top: number; bottom: number; mid: number }> {
+  const decls = new Map<string, Map<string, string>>();
+  for (const rule of cssRules(css.replace(/\/\*[\s\S]*?\*\//gu, ""))) {
+    for (const selector of rule.selectors) {
+      const map = decls.get(selector) ?? new Map<string, string>();
+      for (const part of rule.body.split(";")) {
+        const colon = part.indexOf(":");
+        if (colon <= 0) continue;
+        const prop = part.slice(0, colon).trim();
+        // 简写写在后面就冲掉前面的单写（同浏览器的层叠顺序）。
+        if (prop === "padding" || prop === "margin") for (const side of ["top", "bottom"]) map.delete(`${prop}-${side}`);
+        map.set(prop, part.slice(colon + 1).trim());
+      }
+      decls.set(selector, map);
+    }
+  }
+  const root = decls.get(":root") ?? new Map<string, string>();
+  const resolve = (value: string): string => {
+    let out = value;
+    for (let depth = 0; depth < 8 && out.includes("var("); depth++) out = out.replace(/var\((--[\w-]+)\)/gu, (_, name: string) => root.get(name) ?? "NaN");
+    return out;
+  };
+  /** 一层盒子的声明：几个选择器按顺序叠起来；简写盖掉前面选择器里的单写。 */
+  const level = (selectors: readonly string[]) => {
+    const merged = new Map<string, string>();
+    for (const selector of selectors) {
+      for (const [prop, value] of decls.get(selector) ?? []) {
+        if (prop === "padding" || prop === "margin") for (const side of ["top", "bottom"]) merged.delete(`${prop}-${side}`);
+        merged.set(prop, value);
+      }
+    }
+    return merged;
+  };
+  /** `padding` / `margin` 的上、下：单写还在就是它写在简写之后（简写会删掉前面的单写），否则取简写的第 1、3 个值。 */
+  const edges = (box: Map<string, string>, prop: "padding" | "margin") => {
+    const parts = resolve(box.get(prop) ?? "0").split(/\s+(?![^(]*\))/u);
+    const top = box.get(`${prop}-top`) ?? parts[0] ?? "0";
+    const bottom = box.get(`${prop}-bottom`) ?? parts[2] ?? parts[0] ?? "0";
+    return { top: cssPx(resolve(top)), bottom: cssPx(resolve(bottom)) };
+  };
+  const out: Record<string, { top: number; bottom: number; mid: number }> = {};
+  for (const item of TOPBAR_ITEMS) {
+    const segment = level([item.segment]);
+    const height = cssPx(resolve(segment.get("height") ?? "NaN"));
+    const segmentPad = edges(segment, "padding");
+    const borderBottom = cssPx(/^(\S+)/u.exec(resolve(segment.get("border-bottom") ?? "0"))?.[1] ?? "0");
+    // 父盒的内容区 [from, to] 与它给子项的对齐方式；一层层往里放。
+    let from = segmentPad.top;
+    let to = height - borderBottom - segmentPad.bottom;
+    let align = segment.get("align-items") ?? "stretch";
+    let top = Number.NaN;
+    let size = Number.NaN;
+    item.chain.forEach((selectors, depth) => {
+      const box = level(selectors);
+      const margin = edges(box, "margin");
+      const self = box.get("align-self") ?? align;
+      const fixed = depth === item.chain.length - 1 && item.height !== undefined ? `${item.height}px` : box.get("height");
+      // 没写高度的盒子：外层比里层高一截，免得样本高度大过父盒。
+      size = fixed !== undefined ? cssPx(resolve(fixed)) : self === "stretch" ? to - from - margin.top - margin.bottom : sample + 8 * (item.chain.length - 1 - depth);
+      top =
+        self === "center"
+          ? from + margin.top + (to - from - margin.top - margin.bottom - size) / 2
+          : self === "flex-end" || self === "end"
+            ? to - margin.bottom - size
+            : from + margin.top;
+      const pad = edges(box, "padding");
+      from = top + pad.top;
+      to = top + size - pad.bottom;
+      align = box.get("align-items") ?? "stretch";
+    });
+    out[item.name] = { top, bottom: height - top - size, mid: top + size / 2 };
+  }
+  return out;
+}
+
+/** 顶栏一行的毛病：中线不一（差 > 0.5px）、在自己那一段里不居中（离上下边差 > 1px）；没写高度的按两种样本高度各算一遍。 */
+function topbarItemProblems(css: string): string[] {
+  const problems: string[] = [];
+  for (const sample of [12, 22]) {
+    const rows = topbarItemRows(css, sample);
+    const mids = Object.values(rows).map((row) => row.mid);
+    if (!(Math.max(...mids) - Math.min(...mids) <= 0.5)) problems.push(`midlines differ: ${Object.keys(rows).map((name, i) => `${name} ${mids[i]}`).join(", ")}`);
+    for (const [name, row] of Object.entries(rows)) {
+      if (!(Math.abs(row.top - row.bottom) <= 1)) problems.push(`${name} is not centred: ${row.top}px from the top, ${row.bottom}px from the bottom`);
+    }
+  }
+  return [...new Set(problems)];
+}
+
+/** 毛病里点到名的那几样（反例只比对谁不居中，不比对具体 px，样本高度一换数字就变）。 */
+function offCentre(problems: string[]): string[] {
+  return [...new Set(problems.flatMap((problem) => /^(.+) is not centred/u.exec(problem)?.[1] ?? []))];
+}
+
+test("everything on the topbar row is vertically centred in it, on one midline", () => {
+  const logo = readFileSync(fileURLToPath(new URL("./widgets/CrewLogo.tsx", import.meta.url)), "utf8");
+  assert.match(logo, new RegExp(`height=\\{${LOGO_SVG_HEIGHT}\\}`, "u"), "LOGO_SVG_HEIGHT follows <svg height> in CrewLogo.tsx");
+  assert.deepEqual(topbarItemRows(readCss())[".crew-logo in .brand"], { top: 14, bottom: 15, mid: 19.5 });
+  assert.deepEqual(topbarItemProblems(readCss()), []);
+  assert.deepEqual(topbarItemRows(readCss())["#new-tab"], { top: 6.5, bottom: 7.5, mid: 19.5 });
+  // 反例：#435 之前，「+」跟着贴底的标签走，比另外几个低 4.5px。
+  const plusOnTabs = "#new-tab { align-self: flex-end; margin: 0 0 calc((var(--tab-h) - var(--icon)) / 2 - 1px) 0; }";
+  const plusProblems = topbarItemProblems(readCss() + plusOnTabs);
+  assert.deepEqual(offCentre(plusProblems), ["#new-tab"]);
+  assert.ok(plusProblems.some((problem) => problem.startsWith("midlines differ") && problem.includes("#new-tab 24")), plusProblems.join("\n"));
+  // 反例：#435 把另外几样压到标签中线上（右栏的窗口按钮用负外边距抵回），中线一致了，但都贴着下边线（用户 2026-12-10，crew-rs#440）。
+  const allOnTabs = `:root { --bar-pad: calc(var(--topbar-h) - var(--tab-h) + 1px); } .aside-head, .rail-head, .tb-left, .tb-right { padding-top: var(--bar-pad); } .rail-head .win-buttons { margin-top: calc(-1 * var(--bar-pad)); } ${plusOnTabs}`;
+  assert.deepEqual(
+    offCentre(topbarItemProblems(readCss() + allOnTabs)),
+    TOPBAR_ITEMS.map((item) => item.name).filter((name) => !name.startsWith("window buttons")),
+  );
+  // 反例：只有一样偏了也要红——logo 往下挪 3px、右栏标题贴顶、字标所在的 `.brand` 贴底。
+  assert.deepEqual(offCentre(topbarItemProblems(`${readCss()} .crew-logo { margin-top: 3px; }`)), [".crew-logo in .brand"]);
+  assert.deepEqual(offCentre(topbarItemProblems(`${readCss()} .rail-head .rail-title { align-self: flex-start; }`)), [".rail-title in .rail-head"]);
+  assert.deepEqual(offCentre(topbarItemProblems(`${readCss()} .brand { align-self: flex-end; }`)), [".brand in .aside-head", ".crew-logo in .brand", "crew wordmark in .brand"]);
+  // 反例：按 id 写的覆盖（评审第二轮 P2-2：原来只认类选择器，`#rail-toggle { margin-top: 8px }` 是绿的）。
+  assert.deepEqual(offCentre(topbarItemProblems(`${readCss()} #rail-toggle { margin-top: 8px; }`)), ["#rail-toggle in .tb-right", "#rail-toggle in .rail-head"]);
+  assert.deepEqual(offCentre(topbarItemProblems(`${readCss()} #aside-toggle { margin-top: 8px; } #rail-branch { margin-top: 8px; }`)), ["#aside-toggle in .aside-head", "#aside-toggle in .tb-left", "#rail-branch in .rail-head"]);
 });
 
 /**

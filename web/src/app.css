@@ -4,9 +4,6 @@
 :root {
   --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
   /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸。 */
-  /* 顶栏这一行（左栏顶部、主区顶栏、右栏顶部）的按钮与文字都对齐标签的中线（crew-rs#435）：标签贴着下边线、
-     往下多伸 1px，所以中线在顶部往下 `--bar-pad` 之后那一段的正中；三段的按钮行都留这么多上内边距。 */
-  --bar-pad: calc(var(--topbar-h) - var(--tab-h) + 1px);
   --topbar-h: 40px; --tab-h: 32px; --tab-min: 120px; --tab-max: 240px; --tab-slot: 20px;
   --rail: 2px; --icon: 26px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
@@ -155,8 +152,10 @@ header.custom-frame .tb-right { padding-right: 12px; }
 @media (prefers-reduced-motion: reduce) {
   .sheet-tab::before { transition: none; }
 }
-/* 「+」在滚动区之外，紧贴最后一个标签，26px 方形，和标签的竖直中线对齐（标签条多伸进下边线 1px，这里减掉）。 */
-#new-tab { flex: none; align-self: flex-end; width: var(--icon); height: var(--icon); margin: 0 0 calc((var(--tab-h) - var(--icon)) / 2 - 1px) 0; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
+/* 「+」在滚动区之外，紧贴最后一个标签，26px 方形。它和左栏开关、分支按钮、右栏开关一样在顶栏里垂直居中（用户 2026-12-10，
+   crew-rs#440）：基准是那几个按钮，不是标签——标签贴着下边线（内嵌标签，#411），中线比顶栏中线低 4.5px，「+」跟标签走
+   就和别的按钮错开（#435 反过来把别的按钮压到标签中线，三个一起贴底）。检查：`web/src/arch.test.ts::everything on the topbar row is vertically centred in it, on one midline`。 */
+#new-tab { flex: none; align-self: center; width: var(--icon); height: var(--icon); margin: 0; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 15px; line-height: 1; }
 #new-tab:hover { background: var(--panel2); color: var(--fg); }
 #hire { flex: none; height: 26px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 /* 搜索框在左栏底部：宽度跟着左栏走，聚焦时边框换强调色（视觉稿 2026-12-01）。 */
@@ -963,12 +962,12 @@ button.twisty:hover { color: var(--fg); }
    原来跟着 #rail 的 --panel，浅色下比左段亮一截）。 */
 .rail-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--chrome-line); background: var(--chrome); }
 .rail-head:has(.win-buttons) { padding-right: 0; }
-.rail-head .win-buttons { margin-left: 4px; margin-top: calc(-1 * var(--bar-pad)); }
-/* 顶栏一行的按钮对齐标签中线（`--bar-pad`，crew-rs#435）：原来按钮在 40px 的正中（19.5），标签与「+」在 24，差半个
-   图标高。窗口按钮仍要从窗口顶边铺到下边线，在右栏里用负的上外边距抵掉；在主区顶栏里它们直接挂在 header 上，不受影响。
-   检查：`web/src/arch.test.ts` 的 `topbarMidline`，实测见 crew-rs#435 报告。 */
-.aside-head, .rail-head, .tb-left, .tb-right { padding-top: var(--bar-pad); }
+.rail-head .win-buttons { margin-left: 4px; }
 .rail-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+/* 标题按看到的字形对齐（PLAN §4.26「顶栏一行的对齐」，crew-rs#440 评审）：全大写的「CHANGES」没有下伸部，字形中线比行盒中线
+   高约 1.5px（DPR 1 实测），「改动」高 0.5px；上内边距 2px 让盒子在行里仍居中、字形往下 1px，两种语言都落在按钮图标墨迹中线
+   ±0.5px 以内。不用 transform / position（CSS 检查看不见它们）。实测脚本见 verify-crew `workspace.md`「ws-topbar-align」。 */
+.rail-head .rail-title { padding-top: 2px; }
 .rail-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .rail-scrim { display: none; }
 /* 窄窗口：侧栏盖在整个窗口上（不挤压分屏、不触发 20 列下限），点遮罩关掉；不能拖宽度。和 `shell/rail.ts` 的 900 一致。 */
