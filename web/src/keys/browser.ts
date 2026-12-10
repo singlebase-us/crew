@@ -2,7 +2,7 @@
 // 「没有把浏览器的味道去掉」）。纯函数：`useKeyDispatch` 把事件和处境传进来，这里只说该不该拦。
 //
 // 拦掉的是宿主 WebView（WebView2 / WebKitGTK / Chromium）的行为，不是应用的：整页缩放、刷新、
-// 后退、Backspace 后退、把文件拖进窗口打开、拖链接 / 图片。终端自己的缩放（Ctrl+滚轮 / Ctrl+±）
+// 后退、Backspace 后退、查找条、把文件拖进窗口打开、拖链接 / 图片。终端自己的缩放（Ctrl+滚轮 / Ctrl+±）
 // 仍由 `bindings.ts` 的 `captureCommand` 先接走（吞掉），这里只管没有命令接手的键。
 //
 // 哪些键算宿主手势写在 `keymap/commands.ts` 的 `HOST_GESTURES`（固定表，不看键表：用户改掉或解绑缩放命令后，
@@ -33,6 +33,19 @@ export function captureOutcome(handled: boolean, event: KeyLike, ctx: KeyContext
 }
 
 /**
+ * 冒泡阶段看到的事件：捕获阶段只为拦宿主手势而 `preventDefault` 的（`hostOnly`），冒泡阶段不能当成「编辑器、
+ * 控件已经处理过」——否则用户把 `Ctrl+F` 绑给 `focus_search`、`F3` 绑给 `help`、`Ctrl+G` 绑给 `save` 后，
+ * 宿主照拦、命令却不跑（评审 crew-rs#439 P0-1；F5、Ctrl+R、Backspace 原来就有同样的漏法）。CodeMirror 不处理
+ * 已 `defaultPrevented` 的键，所以被宿主拦过的键不会有编辑器先处理。只拷判断用的字段（DOM 事件的字段在原型上）。
+ */
+export function bubbleView(event: KeyLike, hostOnly: boolean): KeyLike {
+  const { key, code, ctrlKey, metaKey, altKey, shiftKey, isComposing, defaultPrevented } = event;
+  const view: KeyLike = { key, code, ctrlKey, metaKey, altKey, shiftKey, defaultPrevented: defaultPrevented && !hostOnly };
+  if (isComposing !== undefined) view.isComposing = isComposing;
+  return view;
+}
+
+/**
  * 这次按键会不会触发宿主的整页行为（键见 `HOST_GESTURES`）。返回 null = 放给页面。
  *
  * - 缩放：缩放命令的默认键加带 Shift 的几种，**一直**拦，不看有没有终端：命令接走时 `captureOutcome` 已经先
@@ -43,9 +56,15 @@ export function captureOutcome(handled: boolean, event: KeyLike, ctx: KeyContext
  *   只会离开当前内容。可编辑区例外：CodeMirror 在 Linux / Windows 把 `Alt+←/→` 绑成按词移动光标，
  *   它自己处理时 `preventDefault`，宿主不会后退；这里返回 null 让它拿到事件。
  * - Backspace：焦点不在输入区时，旧浏览器会当后退。拦下不影响编辑。
+ * - 查找：`Ctrl+F`、`Ctrl+G`、`Ctrl+Shift+G`、`F3`、`Shift+F3`（macOS `Cmd`），**一直**拦，不看焦点、弹层、键表：
+ *   `Ctrl+Shift+G` 是 `open_flow` 的默认键，弹层开着、命令解绑或改键、输入法组字时命令不接，漏给宿主就弹出查找条
+ *   （crew-rs#439）。编辑器没装 `@codemirror/search`，这些键在 CodeMirror 里本来就没有绑定。
  */
 export function browserGesture(event: KeyLike, ctx: KeyContext): BrowserGesture | null {
-  const gesture = hostGestureOf(strokeOf(event), ctx.keymap.platform);
+  // 组字中命令一概不认（`strokeOf` 没有候选）；宿主手势不是命令，键漏下去一样会让宿主动作（crew-rs#439），
+  // 所以这里按不在组字认键（不展开事件：DOM 事件的字段在原型上）。
+  const { key, code, ctrlKey, metaKey, altKey, shiftKey } = event;
+  const gesture = hostGestureOf(strokeOf({ key, code, ctrlKey, metaKey, altKey, shiftKey }), ctx.keymap.platform);
   if (gesture === "history") return ctx.target === "editable" ? null : "history";
   if (gesture === "backspace") return editsText(ctx) ? null : "backspace";
   return gesture;

@@ -113,7 +113,7 @@ export function fixedRow(id: string): FixedRow | undefined {
 }
 
 /** 宿主（WebView）会做、应用不想要的动作。 */
-export type HostGesture = "reload" | "history" | "zoom" | "backspace";
+export type HostGesture = "reload" | "history" | "zoom" | "backspace" | "find";
 
 export interface HostGestureKeys {
   readonly gesture: HostGesture;
@@ -148,6 +148,9 @@ export const HOST_GESTURES: readonly HostGestureKeys[] = [
     extraModifiers: false,
   },
   { gesture: "backspace", keys: ["backspace", "shift+backspace"], extraModifiers: false },
+  // 查找条（crew-rs#439）：`Ctrl+Shift+G` 是 `open_flow` 的默认键，弹层开着、解绑或组字时命令不接，
+  // 漏给宿主就弹出 WebView 的查找条。macOS 上是 Cmd：Ctrl+F 是 CodeMirror 的 emacs 式光标右移，不拦。
+  { gesture: "find", keys: ["mod+f", "mod+g", "mod+shift+g", "f3", "shift+f3"], extraModifiers: false },
 ];
 
 export function parsedOrThrow(text: string): KeySeq {
