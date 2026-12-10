@@ -185,7 +185,8 @@ export function commitRows(commits: readonly ChangeCommit[], now: number): Commi
  * - `not-instance`：聚焦的终端不在改动列表里（网页 shell、远端终端、不是 git 目录、别的项目）；
  * - `gone`：worktree 目录没了（§3.10 第一行），`reason` 是服务端那一行英文；
  * - `unknown`：数字不可信（`budget` / `overflow` / `error` / `no_git`），不显示成「干净」；
- * - `loading` / `detail`。
+ * - `loading` / `detail`；新实例的详情还在路上时，`held`（`loadState.ts::heldDetail` 选出的上一份）照样画成 `detail`，
+ *   不闪「载入中」（crew-rs#438）。
  */
 export type RailView =
   | { kind: "no-terminal" }
@@ -197,7 +198,12 @@ export type RailView =
   | { kind: "failed"; error: unknown }
   | { kind: "detail"; detail: ChangesDetail; stale: unknown };
 
-export function railView(address: string | null, list: Load<ChangesList>, detail: Load<ChangesDetail>): RailView {
+export function railView(
+  address: string | null,
+  list: Load<ChangesList>,
+  detail: Load<ChangesDetail>,
+  held: ChangesDetail | null = null,
+): RailView {
   if (address === null) return { kind: "no-terminal" };
   if (list.kind === "unavailable") return { kind: "unavailable" };
   if (list.kind === "loading") return { kind: "loading" };
@@ -210,6 +216,7 @@ export function railView(address: string | null, list: Load<ChangesList>, detail
   if (detail.kind === "ready" && detail.data.address === address) return { kind: "detail", detail: detail.data, stale: detail.stale };
   if (detail.kind === "error") return { kind: "failed", error: detail.error };
   if (detail.kind === "unavailable") return { kind: "unavailable" };
+  if (held !== null) return { kind: "detail", detail: held, stale: null };
   return { kind: "loading" };
 }
 

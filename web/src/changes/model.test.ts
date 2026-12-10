@@ -140,6 +140,16 @@ test("railView covers no terminal, not an instance, a removed worktree and unkno
   assert.deepEqual(railView("m2", { kind: "unavailable" }, loading), { kind: "unavailable" });
 });
 
+test("railView draws the held detail of the same worktree instead of loading", () => {
+  const list = ready<ChangesList>({ worktrees: [summary({ files: 1 }), summary({ address: "busy", state: "budget" })] });
+  const held = detail({ address: "other" });
+  assert.deepEqual(railView("m2", list, { kind: "loading" }, held), { kind: "detail", detail: held, stale: null });
+  // 新实例自己的详情回来了就用它；出错照常报错；数字不可信的实例不借别人的。
+  assert.equal((railView("m2", list, ready(detail()), held) as { detail: ChangesDetail }).detail.address, "m2");
+  assert.equal(railView("m2", list, { kind: "error", error: new Error("x") }, held).kind, "failed");
+  assert.equal(railView("busy", list, { kind: "loading" }, held).kind, "unknown");
+});
+
 const diff = (over: Partial<FileDiff> = {}): FileDiff => ({
   path: "a.txt",
   commit: null,

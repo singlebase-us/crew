@@ -7,6 +7,7 @@
 //   超过读取上限、超过显示上限被截断），历史里有它自己的 2 个提交；
 // - m3 be-dev-api：没有未提交的改动（干净），历史里有它自己的 3 个提交；
 // - m4 fe-dev-old：新仓库还没有第一个提交（`unborn`），2 个 untracked 文件，历史为空；
+// - m7 be-dev-new：和 m2 在同一个 worktree（同一份改动与历史），右栏在两者之间切换不重新加载（crew-rs#438）；
 // - m6 carol-crew-rs：worktree 已删除（`gone`）；
 // - m1 commander：项目自己的检出（`checkout`），干净；
 // - m5 t12j 与网页 shell 不在列表里（不是带 worktree 的实例）。
@@ -187,6 +188,12 @@ const ENTRIES: Entry[] = [
   entry({ address: "m1", name: "commander", branch: "main", cwd: ROOT, kind: "checkout", state: "ok", reason: null }, [], PROJECT_LOG),
   entry(
     { address: "m2", name: "fe-dev-sidebar", branch: "feat/changes-rail", cwd: `${ROOT}/.crew/worktrees/sidebar`, kind: "worktree", state: "ok", reason: null },
+    M2_FILES,
+    [...M2_OWN, ...PROJECT_LOG],
+  ),
+  // 和 m2 同一个 worktree 的另一个实例（crew-rs#438）：右栏在两者之间切换时不重新加载。
+  entry(
+    { address: "m7", name: "be-dev-new", branch: "feat/changes-rail", cwd: `${ROOT}/.crew/worktrees/sidebar`, kind: "worktree", state: "ok", reason: null },
     M2_FILES,
     [...M2_OWN, ...PROJECT_LOG],
   ),

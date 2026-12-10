@@ -154,8 +154,9 @@ export const instances: Instances = {
     { address: "m5", name: "t12j", agent: "claude", status: "idle", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Keeping the backend green", reports_to: null, liaisons: [] },
     { address: "m6", name: "carol-crew-rs", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m5", doing: null, reports_to: { name: "t12j", address: "m5", source: "label" }, liaisons: [] },
     // 刚派出去、hc 还没认出 agent 的实例（用户 2026-12-09）：agent 还是前台程序 `zsh`、status 为空，
-    // 图标按员工档案（be-dev → codex）画，状态显示「启动中」（PLAN §4.8）。
-    { address: "m7", name: "be-dev-new", agent: "zsh", status: null, state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs/.crew/worktrees/new", parent: "m1", doing: null, reports_to: null, liaisons: [] },
+    // 图标按员工档案（be-dev → codex）画，状态显示「启动中」（PLAN §4.8）。它和 m2 开在同一个 worktree 里：
+    // 两者之间切换时右栏不重新加载（crew-rs#438）。
+    { address: "m7", name: "be-dev-new", agent: "zsh", status: null, state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar", parent: "m1", doing: null, reports_to: null, liaisons: [] },
   ],
   tree: [
     {
