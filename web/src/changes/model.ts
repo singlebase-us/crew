@@ -289,3 +289,72 @@ export function lineCounts(file: Pick<ChangeFile, "additions" | "deletions" | "b
   if (file.binary || file.additions === null || file.deletions === null) return null;
   return { add: file.additions, del: file.deletions };
 }
+
+/**
+ * 整页顶部的增删合计（crew-rs#441）：未提交的改动是列出的所有文件（未暂存 + 已暂存）的 numstat 之和；看提交时
+ * 用后端给的这个提交的合计（`--shortstat`，与文件表同为相对第一个父提交，且不受文件表截到 200 条的影响）。
+ * 后端标了截断的文件照样按它给的 numstat 计，不看画出来的 diff 行数。二进制文件没有行数，不计入、另数出来；
+ * 不是二进制但后端没算出行数的（读取预算用完、太大）同样不计入、另数出来，供旁边注明。
+ */
+export interface LineTotals {
+  add: number;
+  del: number;
+  /** 不计入合计的二进制文件数。 */
+  binary: number;
+  /** 不是二进制、但没有行数而不计入的文件数。 */
+  uncounted: number;
+}
+
+export function lineTotals(
+  files: readonly Pick<ChangeFile, "additions" | "deletions" | "binary">[],
+  commit: Pick<ChangeCommit, "insertions" | "deletions"> | null = null,
+): LineTotals {
+  const totals: LineTotals = { add: 0, del: 0, binary: 0, uncounted: 0 };
+  for (const file of files) {
+    const counts = lineCounts(file);
+    if (counts !== null) {
+      totals.add += counts.add;
+      totals.del += counts.del;
+    } else if (file.binary) totals.binary += 1;
+    else totals.uncounted += 1;
+  }
+  if (commit !== null) {
+    totals.add = commit.insertions;
+    totals.del = commit.deletions;
+  }
+  return totals;
+}
+
+/** 合计旁的一条说明（组件按它选句子、填数字）。 */
+export type TotalsNote =
+  | { kind: "binary"; n: number }
+  | { kind: "uncounted"; n: number }
+  /** 未提交的文件表被后端截断：合计只算了前 `n` 个列出的文件，是下限。 */
+  | { kind: "partial"; n: number }
+  /** 提交的文件表被截断：行数合计是后端的全量，但二进制只在前 `n` 个列出的文件里数。 */
+  | { kind: "partial-binary"; n: number };
+
+/**
+ * 合计要不要加「+」（下限）、旁边出哪些说明（crew-rs#441 评审 P1-1、P2-1）。未提交的文件表截到 200 条时
+ * （`files_truncated`），合计只算列出的那些，按下限显示；提交用的是后端全量的合计，不加「+」，只说明二进制是在
+ * 列出的文件里数的。有任何一条说明，组件就画说明图标。
+ */
+export function totalsNotes(
+  totals: LineTotals,
+  listing: { truncated: boolean; listed: number; commit: boolean },
+): { lowerBound: boolean; notes: TotalsNote[] } {
+  const notes: TotalsNote[] = [];
+  if (listing.truncated && !listing.commit) notes.push({ kind: "partial", n: listing.listed });
+  if (totals.binary > 0) notes.push({ kind: "binary", n: totals.binary });
+  if (totals.uncounted > 0) notes.push({ kind: "uncounted", n: totals.uncounted });
+  if (listing.truncated && listing.commit) notes.push({ kind: "partial-binary", n: listing.listed });
+  return { lowerBound: listing.truncated && !listing.commit, notes };
+}
+
+/**
+ * 列出了几个文件（按路径去重）：同一路径既已暂存又未暂存时文件表里有两行，而概要栏的「{n} files」是 git status
+ * 的路径数，截断说明里的 N 要和它同一口径（crew-rs#441 评审 P2-3）。
+ */
+export function listedPaths(files: readonly Pick<ChangeFile, "path">[]): number {
+  return new Set(files.map((file) => file.path)).size;
+}

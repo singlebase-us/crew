@@ -13,9 +13,9 @@ import { ChevronsDownUp, ChevronsUpDown, GitBranch, GitCommitHorizontal, Refresh
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HttpError } from "../api/client";
 import type { ChangeFile, FileDiff, ImageBlob } from "../api/types";
-import { Ago, GroupHead } from "../changes/ChangeLists";
+import { Ago, GroupHead, Totals } from "../changes/ChangeLists";
 import { FileDiffSection } from "../changes/DiffView";
-import { type ChangesPick, agoOf, dataOf, fileGroups, fileKey, isExpanded, type Load, setAll } from "../changes/model";
+import { type ChangesPick, agoOf, dataOf, fileGroups, fileKey, isExpanded, type Load, lineTotals, listedPaths, setAll } from "../changes/model";
 import { diffBytes, imageBytes, VersionedCache } from "../changes/diffCache";
 import { DiffCacheContext, type DiffCaches, useChangesDetail, useCommitFiles } from "../changes/useChanges";
 import { useT } from "../i18n/I18nProvider";
@@ -128,7 +128,8 @@ export function ChangesPage({ address, name, pick, opened }: ChangesPageProps) {
       onToggle={() => toggle(file)}
     />
   );
-  const total = files.reduce((sum, file) => ({ add: sum.add + (file.additions ?? 0), del: sum.del + (file.deletions ?? 0) }), { add: 0, del: 0 });
+  // 顶部合计（crew-rs#441）：提交的取后端的合计，文件表还没回来时不画，免得先闪一个 +0 -0。
+  const totals = commit === null ? (d === null ? null : lineTotals(files)) : shown === null ? null : lineTotals(files, shown.commit);
 
   return (
     <DiffCacheContext.Provider value={caches}>
@@ -154,12 +155,11 @@ export function ChangesPage({ address, name, pick, opened }: ChangesPageProps) {
           <div className="chg-bar">
             {commit === null ? (
               <span className="chg-showing">
-                <b>{t("Uncommitted changes")}</b>
+                <b className="chg-subject">{t("Uncommitted changes")}</b>
                 <span className="faint">{t(["{n} file", "{n} files"], { n: d?.files ?? files.length })}</span>
-                <span className="chg-num">
-                  <span className="chg-add">+{total.add}</span>
-                  <span className="chg-del">-{total.del}</span>
-                </span>
+                {totals === null || d === null ? null : (
+                  <Totals totals={totals} listing={{ truncated: d.files_truncated, listed: listedPaths(d.file_list), commit: false }} />
+                )}
               </span>
             ) : (
               <span className="chg-showing">
@@ -170,6 +170,9 @@ export function ChangesPage({ address, name, pick, opened }: ChangesPageProps) {
                   <span className="faint chg-when">
                     {shown.commit.author_name} · <Ago row={{ ago: agoOf(shown.commit.author_time, Date.now()) }} />
                   </span>
+                )}
+                {totals === null || shown === null ? null : (
+                  <Totals totals={totals} listing={{ truncated: shown.files_truncated, listed: listedPaths(shown.files), commit: true }} />
                 )}
               </span>
             )}
