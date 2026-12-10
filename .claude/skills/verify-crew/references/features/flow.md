@@ -8,7 +8,7 @@
 - `flow-tree` 树布局（默认）：父在左、子在右，父节点纵向居于第一个和最后一个子节点之间。
 - `flow-radial` 环形布局（#296 改版，「阶段」「有机」已删，用户 2026-12-09）：领头的在中间、每层一圈。选择存在 `localStorage["crew.flow.layout"]`（`tree` / `radial`），刷新后保留；存着旧的 `stages` 读出来按树。连线一律是曲线（`path` 的 `d` 里有 `C`，没有直角折线）。
 - `flow-drag` 节点可拖：松手后位置存进 `localStorage["crew.flow.pins.<tree|radial>"]`，刷新后还在；视口把拖到布局外的节点也包进来（评审 P1-1）；页头常驻的 `#flow-reset`（只有图标，`aria-label`「复位位置」）放回布局位置。拖完松手那一下不开终端，单击照常开。
-- `flow-waiting` 自己空闲 / 完成、下面有人真在 working 的节点 `data-status="waiting"`，胶囊「等待中」（沙漏），**不显示时长**（`.work` 不存在）；滞留期不延长等待。
+- `flow-waiting` 自己空闲 / 完成、下面有人真在 working 的节点 `data-status="waiting"`，胶囊「等待中」（静止的蓝点，同左栏与面板标题栏；工作中是同一个蓝点外加一圈脉动光环，所以图例与胶囊里 working 留一圈静止的环、waiting 是裸点），**不显示时长**（`.work` 不存在）；卡片本身不围蓝（只有工作中的卡片整圈变蓝），`lit` 类照留（连线、拖拽句柄用它），状态只在右上角胶囊里说。卡片的一切工作动画与胶囊同一帧按真实状态切换（没有滞留期）。
 - `flow-status` 节点的 `data-status` 是 `working|idle|blocked|done|starting|waiting`：完成 / 空闲按已读轮次（`turn` / `seen_turn`，PLAN §4.8），`starting` 是前端推出来的（终端在、hc 没认出 agent、没给状态，#417）；hc 的其他取值（如夹具里的 `"starting"` 字符串）按 idle 画；`data-raw` 是 hc 原词。工作时长在 `.node .work[data-work="live|paused|ended"]`（PLAN §4.38.5）。节点没有悬停提示（用户 2026-12-09：内部信息）。
 - `flow-lit` 每个 working 节点到根的整条路径：节点带 `.lit`，边带 `.edge.lit`。
 - `flow-open-terminal` 在场的节点（员工节点和组头 `kind=root`，即上级终端）可点、可 Tab 聚焦后回车，跳 `#term/<地址>`（用户 2026-11-28：点实例直接开终端）；`aria-label` 是「打开 <名字> 的终端（<状态>）」。员工档案从左栏「员工」一节进（终端页没有顶栏；实例行尾的 ⓘ 已在 2026-11-30 去掉）。

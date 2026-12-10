@@ -55,6 +55,8 @@ const node = (address: string, parent: string | null): FlowNode => ({
   doing: null,
   work: null,
   waiting: false,
+  stateName: null,
+  stateLabel: null,
   shown: "idle",
 });
 

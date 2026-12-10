@@ -326,11 +326,14 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
   // 第二行优先写「在干什么」（crew.doing，PLAN §4.33），放不下时右端淡出。
   const doing = gone ? null : doingLine(node.doing);
   const cls = ["node", node.kind, node.lit ? "lit" : "", gone ? "gone" : ""].filter((c) => c !== "").join(" ");
-  // 等待（自己空闲 / 完成、下级在干活）：蓝色、写「等待中」、不计时（用户 2026-12-09）。
+  // 等待（自己空闲 / 完成、下级在干活）：蓝色、写「等待中」、不计时；卡片本身不围蓝（用户 2026-12-10）。
+  // 图标与词条优先用三处共用的状态快照（`node.stateName` / `stateLabel`，`App` 的 `instanceStatus`）：
+  // 左栏、面板标题栏、这里逐字一致，蓝和绿同一帧切换（用户 2026-12-10）。
   const shownStatus = node.waiting ? "waiting" : node.status;
   const state = node.waiting ? t("waiting") : t(STATUS_KEY[node.status]);
   // 胶囊写 hc 的原词：`error` 画成受阻的颜色（同左栏），字照写「出错」。
-  const stateWord = node.rawStatus === "error" ? t("error") : state;
+  const stateWord = node.stateLabel === null ? (node.rawStatus === "error" ? t("error") : state) : t(node.stateLabel);
+  const stateName = node.stateName ?? (node.waiting ? "waiting" : node.status);
   const worked = gone ? null : workSpoken(node, t);
   const label0 = clickable
     ? t("Open the terminal of {name} ({state})", { name: nameOf(node, t), state })
@@ -360,7 +363,7 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
       onBlur={act.leave}
     >
       <Ports />
-      {/* agent 标志 + 状态环（环在 app.css 的 .badge::after，按 data-status 着色、工作中旋转）。 */}
+      {/* agent 标志 + 状态环（环在 app.css 的 .badge::before，只在工作中旋转着色；标志框本身不按状态上色）。 */}
       <span className="badge" aria-hidden="true">
         <AgentIcon agent={icon} size={18} />
       </span>
@@ -369,8 +372,9 @@ function StaffNode({ data }: NodeProps<StaffNodeT>) {
         {tail !== "" ? <span className="tail">{tail}</span> : null}
         {node.kind === "root" ? <span className="kind">{t("root")}</span> : null}
         <span className="state" aria-hidden="true">
-          {/* 等待中与左栏、面板标题栏同一个字形（`StatusGlyph` 的 waiting，用户 2026-12-10）。 */}
-          <StatusGlyph name={node.waiting ? "waiting" : node.status} size={9} />
+          {/* 等待中与左栏、面板标题栏同一个字形（`StatusGlyph` 的 waiting：静止的蓝点，用户 2026-12-10）；
+              有共用快照时直接用它给的图标名，三处连认不出的状态词都一致。 */}
+          <StatusGlyph name={stateName} size={9} />
           {stateWord}
         </span>
       </div>

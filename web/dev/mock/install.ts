@@ -22,6 +22,8 @@
 //   `mockBoot=hold` 一直连不上（截骨架屏用），`mockBoot=fail` 直接失败（截失败屏用，「重试」后 1 秒连上）。
 // - `mockHc=…`、`mockHcFail=…`、`mockHcHold=1`、`mockHcLatest=…`：herdr-core 的状态与安装（假的 `/api/hc*`），见 `hc.ts`。
 // - `mockFlow=1|live|10|30|idle30`：协作图改版 demo 的场景（节点、边动画、工作时长），见 `flow.ts`。
+// - `mockSkew=<毫秒>`：两个轮询人为错相（`/api/instances` 晚回这么多），让 carol 每 6 秒翻一次状态，验三处状态
+//   同一帧切换（用户 2026-12-10）；见下面的 `SKEW_MS`。
 
 import type { WireRequest } from "../../src/api/wire.ts";
 import type { AppConfigError, AppConfigView, Op } from "../../src/api/appConfig.ts";
@@ -53,6 +55,12 @@ const knob = (name: string, fallback: number): number => {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 };
 const API_DELAY_MS = knob("mockDelay", 0);
+/**
+ * `mockSkew=<毫秒>`：`/api/instances` 比 `/api/flow/graph` 晚这么多才回，两个 3 秒轮询因此人为错相。左栏、面板
+ * 标题栏走 `/api/instances`，协作图走 `/api/flow/graph`；修好之前同一个 agent 会一边已绿、一边还蓝
+ * （用户 2026-12-10）。`backend.ts` 里 `mockSkew` 同时让 carol 每 6 秒翻一次状态，两边按同一个钟算。
+ */
+const SKEW_MS = knob("mockSkew", 0);
 const REPLAY_LINES = knob("mockReplay", 0);
 const CHUNK_MS = knob("mockChunkMs", 4);
 const CJK_LINES = knob("mockCjk", 0);
@@ -368,9 +376,13 @@ const realShell = (): boolean => typeof (globalThis as { __TAURI__?: unknown }).
 
 async function invoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   switch (command) {
-    case "api":
-      if (API_DELAY_MS > 0) await new Promise((resolve) => setTimeout(resolve, API_DELAY_MS));
-      return handleHc(args as unknown as WireRequest) ?? handle(args as unknown as WireRequest);
+    case "api": {
+      const request = args as unknown as WireRequest;
+      const skew = SKEW_MS > 0 && request.path.startsWith("/api/instances") ? SKEW_MS : 0;
+      const delay = API_DELAY_MS + skew;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      return handleHc(request) ?? handle(request);
+    }
     case "get_desktop": {
       const up = (backend as { phase: string }).phase === "ready";
       return {

@@ -1048,6 +1048,7 @@ export function App() {
       rootDirs,
       rootTitles,
       staffAgents,
+      statuses: instances === null ? null : instanceStatus,
       onOpenProfile: select,
       onEnded: endedTerminal,
       ending: optimisticEnds.ending,

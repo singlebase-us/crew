@@ -74,7 +74,7 @@ export function statusIconFor(
 }
 
 /**
- * 自身不在工作、但下级在工作时的图标：「等待中」，沙漏、颜色同 working（用户 2026-12-10：左栏、面板标题栏
+ * 自身不在工作、但下级在工作时的图标：「等待中」，静止的蓝点、颜色同 working（用户 2026-12-10：左栏、面板标题栏
  * 与协作图三处一致，取代原来的「工作中（下级在工作）」）。它不计时（PLAN §4.38.2）。
  */
 const WAITING: StatusIcon = { name: "waiting", cls: "w", label: "waiting" };

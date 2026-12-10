@@ -10,11 +10,9 @@ import { onHcCoreRestarted } from "../api/hc";
 import type { Deferred } from "../api/client";
 import type { FlowGraphReply } from "../api/types";
 import { useSeenWritten } from "../seenStore";
-import { buildFlow, holdLit, type FlowGraph } from "./model.ts";
+import { buildFlow, type FlowGraph, type SnapshotIcon } from "./model.ts";
 
 export const GRAPH_MS = 3000;
-/** 工作链路离开 working 后再亮多久（`holdLit`）：比一轮轮询长一点，下一次轮询还没回来前不灭。 */
-export const LIT_HOLD_MS = 4000;
 
 export interface FlowData {
   /** 第一次成功之前为 `null`。 */
@@ -64,15 +62,12 @@ function busy(inFlight: { current: AbortSignal | null }): boolean {
   return inFlight.current !== null && !inFlight.current.aborted;
 }
 
-export function useFlow(): FlowData {
+export function useFlow(statuses: ReadonlyMap<string, SnapshotIcon> | null = null): FlowData {
   /**
-   * 一次回复：`receivedMs` 是收到时本机的钟（工作时长按它把 serve 的钟换到本机，PLAN §4.38.5）；`before` 是这次
-   * 回复之前「各节点最后一次被看到 working 的时刻」（给 `holdLit`）。已读轮次（`written`）在两次回复之间也会变，
-   * 所以图在渲染时用它现算，这里只存原料。
+   * 一次回复：`receivedMs` 是收到时本机的钟（工作时长按它把 serve 的钟换到本机，PLAN §4.38.5）。已读轮次
+   * （`written`）在两次回复之间也会变，所以图在渲染时用它现算，这里只存原料。
    */
-  const [graph, setGraph] = useState<{ reply: FlowGraphReply; receivedMs: number; before: ReadonlyMap<string, number> } | null>(null);
-  // 滞留表只在回复到达时往前走：它只看 working，与已读轮次无关。
-  const seenWorking = useRef<ReadonlyMap<string, number>>(new Map());
+  const [graph, setGraph] = useState<{ reply: FlowGraphReply; receivedMs: number } | null>(null);
   const [error, setError] = useState<Deferred | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -87,9 +82,7 @@ export function useFlow(): FlowData {
           if (signal.aborted) return;
           // 收到回复时本机的钟：节点上的工作时长按它把 serve 的钟换到本机（PLAN §4.38）。
           const receivedMs = Date.now();
-          const before = seenWorking.current;
-          seenWorking.current = holdLit(buildFlow(reply.data, new Map(), receivedMs), before, receivedMs, LIT_HOLD_MS).seen;
-          setGraph({ reply: reply.data, receivedMs, before });
+          setGraph({ reply: reply.data, receivedMs });
           setError(null);
         },
         (err: unknown) => {
@@ -107,12 +100,11 @@ export function useFlow(): FlowData {
   useEffect(() => onHcCoreRestarted(refresh), [refresh]);
 
   const written = useSeenWritten();
+  // 状态取 `App` 的 `instanceStatus`（三处共用一份快照，用户 2026-12-10）：蓝和绿同一帧切换，
+  // 不再各自按两个 3 秒轮询的相位各算一遍。
   const flow = useMemo(
-    () =>
-      graph === null
-        ? null
-        : holdLit(buildFlow(graph.reply, written, graph.receivedMs), graph.before, graph.receivedMs, LIT_HOLD_MS).flow,
-    [graph, written],
+    () => (graph === null ? null : buildFlow(graph.reply, written, graph.receivedMs, statuses)),
+    [graph, written, statuses],
   );
   return { flow, error, loading, refresh };
 }
