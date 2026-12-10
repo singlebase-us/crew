@@ -151,3 +151,22 @@ test("row_menu_items_offers_alias_before_stop_when_the_sidebar_asks", () => {
   items[0]?.onSelect();
   assert.deepEqual(renamed, ["t14m"]);
 });
+
+test("row menu offers Changes right after the profile for an instance with a worktree", () => {
+  const calls = recorder();
+  const items = rowMenuItems(
+    { staff: "alice", address: "t14m" },
+    { ...calls.actions, changes: (address) => calls.ids.push(`changes:${address}`) },
+  );
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ["profile", "changes", "stop"],
+  );
+  items[1]?.onSelect();
+  assert.deepEqual(calls.ids, ["changes:t14m"]);
+  // 终端已经不在（没有地址）时没有这一项。
+  assert.deepEqual(
+    rowMenuItems({ staff: "alice", address: null }, { ...calls.actions, changes: () => {} }).map((item) => item.id),
+    ["profile"],
+  );
+});

@@ -1,7 +1,7 @@
-// 主区顶栏（PLAN §4.26）：一行 = 左端（只在左栏收起时出现的展开按钮）、标签栏、`+` 新建、
-// 右端的招聘。搜索框与设置 / 协作图 / lint / 帮助都在左栏底部（`AsideFoot`）——用户 2026-12-01 定的：
-// 左栏收起时图标行跟着收起，顶栏只剩展开按钮 + 标签 + 招聘（用户 2026-12-01 17:0x：收起后连 crew
-// 名字也不要了，标识只留在左栏顶部，展开就看得见）。
+// 主区顶栏（PLAN §4.26）：一行 = 左端（只在左栏收起时出现的展开按钮）、标签栏、`+` 新建、右端（只在右侧侧栏
+// 收起时出现的展开按钮）。搜索框与设置 / 协作图 / lint / 帮助都在左栏底部（`AsideFoot`）——用户 2026-12-01 定的：
+// 左栏收起时图标行跟着收起（用户 2026-12-01 17:0x：收起后连 crew 名字也不要了，标识只留在左栏顶部）。
+// 「招聘」不在顶栏了：用户 2026-12-09 要求收进左栏，放在「员工档案」一节的标题行右端（`StaffList`）。
 //
 // 标签栏由 `App` 组装好传进来（`workspace/view/SheetBar`），顶栏只管排位置。
 //
@@ -10,7 +10,7 @@
 // 窗口按钮。浏览器里没有外壳数据，`windowButtons()` 返回 null，拖动属性与按钮都不出现。
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { PanelLeftOpen } from "lucide-react";
+import { GitBranch, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import { desktop } from "../api/desktop";
 import { tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
@@ -30,7 +30,14 @@ export interface TopbarProps {
   onShowAside: () => void;
   /** 标签栏（`workspace/view/SheetBar`），由 `App` 组装好传进来。 */
   tabs: ReactNode;
-  onHire: () => void;
+  /** 右侧侧栏（改动，crew-rs#327）开着没有；按钮常驻，收起后也在这里开。 */
+  railOpen: boolean;
+  onToggleRail: () => void;
+  /**
+   * 右栏正跟着的那个 agent（`shell/rail.ts::railSubject`）：名字与它 worktree 的分支。分支按钮上显示分支名；还没选中
+   * agent 时为 `null`，按钮只有图标。
+   */
+  railBranch: { name: string; branch: string | null } | null;
 }
 
 /**
@@ -79,11 +86,12 @@ function WinIcon({ shape }: { shape: "minimize" | "maximize" | "restore" | "clos
 export function Topbar(props: TopbarProps) {
   const t = useT();
   const sidebarKey = useKeyLabel("toggle_sidebar");
+  const railKey = useKeyLabel("toggle_rail");
   const shell = desktop();
   const tauri = tauriWindowGlobal();
   const win = useMemo(() => windowButtons(shell, tauri), [shell, tauri]);
   return (
-    <header className={win === null ? undefined : "custom-frame"} data-tauri-drag-region={dragRegion(shell, tauri)}>
+    <header className={win === null || props.railOpen ? undefined : "custom-frame"} data-tauri-drag-region={dragRegion(shell, tauri)}>
       {props.asideOpen ? null : (
         <div className="tb-left">
           <Hint label={t("Show the sidebar")} keys={sidebarKey.keys}>
@@ -103,13 +111,63 @@ export function Topbar(props: TopbarProps) {
         </div>
       )}
       {props.tabs}
+      {/* 右侧侧栏开着时它占着窗口右上角（从顶到底，用户 2026-12-09）：展开按钮与窗口按钮都在侧栏顶部，这里不画。 */}
       <div className="tb-right">
-        <button id="hire" className="btn" type="button" onClick={props.onHire}>
-          {t("＋ Hire")}
-        </button>
+        <BranchButton subject={props.railBranch} open={props.railOpen} onToggle={props.onToggleRail} />
+        {props.railOpen ? null : (
+          <Hint label={t("Show the changes panel")} keys={railKey.keys}>
+            <button
+              id="rail-toggle"
+              className="icon-btn"
+              type="button"
+              aria-label={t("Show the changes panel")}
+              aria-expanded={false}
+              aria-controls="rail"
+              aria-keyshortcuts={railKey.aria}
+              onClick={props.onToggleRail}
+            >
+              <PanelRightOpen size={14} aria-hidden="true" />
+            </button>
+          </Hint>
+        )}
       </div>
-      <WindowButtons />
+      {props.railOpen ? null : <WindowButtons />}
     </header>
+  );
+}
+
+/**
+ * 分支按钮（用户 2026-12-09）：在右栏开关旁边，显示右栏正跟着的 agent 的分支名（还没有就只有图标），点它开关右栏——
+ * 和开关按钮同一个动作、同一个 `aria-expanded`，分支名让人不打开右栏也知道它跟着谁。名字与动作都在统一的提示
+ * （Radix Tooltip，`Hint`）和 `aria-label` 里。
+ */
+function BranchButton({ subject, open, onToggle }: { subject: TopbarProps["railBranch"]; open: boolean; onToggle: () => void }) {
+  const t = useT();
+  const keys = useKeyLabel("toggle_rail");
+  const label =
+    subject === null
+      ? open
+        ? t("Hide the changes panel")
+        : t("Show the changes panel")
+      : open
+        ? t("Hide the changes of {name} (branch {branch})", { name: subject.name, branch: subject.branch ?? t("(detached HEAD)") })
+        : t("Show the changes of {name} (branch {branch})", { name: subject.name, branch: subject.branch ?? t("(detached HEAD)") });
+  return (
+    <Hint label={label} keys={keys.keys}>
+      <button
+        id="rail-branch"
+        type="button"
+        className={open ? "icon-btn tb-branch on" : "icon-btn tb-branch"}
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls="rail"
+        aria-keyshortcuts={keys.aria}
+        onClick={onToggle}
+      >
+        <GitBranch size={14} aria-hidden="true" />
+        {subject?.branch ? <span className="tb-branch-name mono">{subject.branch}</span> : null}
+      </button>
+    </Hint>
   );
 }
 

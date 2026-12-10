@@ -2,6 +2,7 @@
 // 与具体页面的地方；`App` 启动时调一次 `registerPanes`。
 
 import { registerPane } from "../workspace/registry";
+import { changesPane } from "./changes";
 import { flowPane } from "./flow";
 import { settingsPane } from "./settings";
 import { staffPane } from "./staff";
@@ -14,4 +15,5 @@ export function registerPanes(): void {
   registerPane(flowPane);
   registerPane(staffPane);
   registerPane(settingsPane);
+  registerPane(changesPane);
 }

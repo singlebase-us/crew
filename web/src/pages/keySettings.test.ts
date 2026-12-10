@@ -48,7 +48,7 @@ test("the list groups commands by scope and finds them by label, id or key", () 
     groups.map((group) => group.scope),
     ["app", "pane", "global", "content", "page", "fixed"],
   );
-  assert.deepEqual(groups[0]?.rows.map((row) => row.id), ["new_shell_tab", "open_flow", "toggle_sidebar"]);
+  assert.deepEqual(groups[0]?.rows.map((row) => row.id), ["new_shell_tab", "open_flow", "toggle_sidebar", "toggle_rail"]);
   // 固定行按平台给键：Linux 的复制是 Ctrl+Shift+C，Windows 两种都算。
   const copy = (platform: "linux" | "windows") => rowsOf(undefined, platform).find((row) => row.id === "terminal_copy")?.keys;
   assert.deepEqual(copy("linux"), ["Ctrl+Shift+C"]);
@@ -64,6 +64,8 @@ test("the list groups commands by scope and finds them by label, id or key", () 
   assert.deepEqual(ids(undefined, { query: "cmd+shift+b" }, "mac"), ["toggle_sidebar"]);
   assert.deepEqual(ids({ toggle_sidebar: "mod+shift+y" }, { query: "ctrl+shift+b" }), []);
   assert.deepEqual(ids({ toggle_sidebar: "mod+shift+y" }, { query: "ctrl+shift+y" }), ["toggle_sidebar"]);
+  assert.deepEqual(ids(undefined, { query: "ctrl+alt+b" }), ["toggle_rail"]);
+  assert.deepEqual(ids({ toggle_rail: "ctrl+alt+y" }, { query: "ctrl+alt+y" }), ["toggle_rail"]);
   // 按当前语言的说明也搜（这里的 t 把它换成别的话）。
   const zh: Translate = (msg, params) => (msg === "Open the team flow" ? "打开协作图" : t(msg, params)); // i18n-allow
   const rows = rowsOf(undefined);

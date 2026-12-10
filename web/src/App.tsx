@@ -73,12 +73,20 @@ import { useDirtyOwners } from "./widgets/useDirty";
 import { useKeyDispatch } from "./keys/useKeyDispatch";
 import { KeymapProvider } from "./keymap/KeymapProvider";
 import { labelsOf, resolveKeymap } from "./keymap/resolve";
+import { ChangesRail } from "./changes/ChangesRail";
+import { lanePalette } from "./changes/graph";
+import { dataOf, summaryMap } from "./changes/model";
+import { resolveTheme } from "./term/themes";
+import { useChangesList } from "./changes/useChanges";
+import { RightRail, useRail } from "./shell/RightRail";
+import { railSubject } from "./shell/rail";
 import { inputIntentNow, takeInputIntent } from "./keys/inputModality";
 import { useInputModality } from "./keys/useInputModality";
 import { type PaneDeps, PaneDepsContext, registerPanes } from "./panes";
 import { zoomed } from "./term/settings";
 import { useTermSettings } from "./term/useTermSettings";
 import {
+  type ChangesPick,
   type Content,
   activeTerminals,
   closeTarget,
@@ -114,6 +122,8 @@ function contentOf(route: Route, nameOf: (address: string) => string | null): Co
       return { kind: "term", address: route.address, name: nameOf(route.address) };
     case "settings":
       return { kind: "settings", section: route.section ?? null };
+    case "changes":
+      return { kind: "changes", address: route.address, name: nameOf(route.address), pick: null };
     case "empty":
       return null;
   }
@@ -124,6 +134,8 @@ function sameTarget(wanted: Content, current: Content | null): boolean {
   if (current === null || contentKey(wanted) !== contentKey(current)) return false;
   if (wanted.kind === "staff" && current.kind === "staff") return wanted.name === current.name;
   if (wanted.kind === "settings" && current.kind === "settings") return wanted.section === current.section;
+  // 改动页是单例（键不带地址）：地址栏换了实例就要换内容。
+  if (wanted.kind === "changes" && current.kind === "changes") return wanted.address === current.address;
   return true;
 }
 
@@ -134,6 +146,8 @@ function routeOf(content: Content): Route {
       return content.section === null ? { kind: "settings" } : { kind: "settings", section: content.section };
     case "term":
       return { kind: "term", address: content.address };
+    case "changes":
+      return { kind: "changes", address: content.address };
     default:
       return content;
   }
@@ -322,6 +336,25 @@ export function App() {
   // 那一行在 DOM 里的选择器（带 `place`，同一地址只命中被圈住的那一节）；没有对应的行是 `null`。
   const focusedSelector = focusedRow === null ? null : rowSelector(focusedRow);
 
+  // worktree 改动（crew-rs#327，ADR 0011）：左栏徽标与侧栏的项目汇总共用一份 10 秒轮询的摘要；右侧侧栏跟着
+  // 聚焦的内容走——终端格就是那个终端，整页改动页就是那一页的实例，其余（员工页、设置、协作图、空）为 `null`。
+  const changesList = useChangesList();
+  const changesData = dataOf(changesList.load);
+  const changeSummaries = useMemo(() => summaryMap(changesData), [changesData]);
+  const rail = useRail();
+  // 侧栏显示哪个实例：「粘住上一个 agent」（用户 2026-12-09，取代跟随焦点；规则在 `shell/rail.ts::railSubject`）。
+  // 聚焦网页 shell、设置、员工页、协作图、整页改动页时保持上一个 agent；只有聚焦另一个 agent 实例才换。上一次的
+  // 结果存在 state 里，下一次判断要用它。
+  const [railSticky, setRailSticky] = useState<string | null>(null);
+  const railAddress = railSubject(
+    railSticky,
+    current === null ? null : current.kind === "term" ? { kind: "term", address: current.address } : { kind: current.kind },
+    agentTerminals,
+  );
+  useEffect(() => {
+    if (railAddress !== railSticky) setRailSticky(railAddress);
+  }, [railAddress, railSticky]);
+
   useEffect(() => {
     if (openedShells.length === 0 || instances === null) return;
     // 只留服务端还没列出来的那些：一旦 `/api/instances` 把它列进 `shells` 或 `terminals`，它就归服务端管，
@@ -505,6 +538,15 @@ export function App() {
     openContent({ kind: "term", address, name: terminalName(address) }, where, undefined, preview && !shell, move);
   };
 
+  /**
+   * 整页改动页（crew-rs#327）：徽标、右键「Changes」、侧栏都走这里。同一个实例开着就切过去，`pick` 换成这一次的
+   * 定位（`merged`）；没开着时和单击终端行一样先当预览。
+   */
+  const openChanges = (address: string, pick: ChangesPick | null = null) => {
+    if (address === "") return;
+    openContent({ kind: "changes", address, name: terminalName(address), pick });
+  };
+
   // 右键「向右 / 向下分屏打开」：这个终端已经开着时搬到那一侧，而不是像单击那样跳过去（`OpenIntent.move`）。
   const splitTerminal = (address: string, where: "right" | "down") => openTerminal(address, where, true, true);
 
@@ -546,6 +588,8 @@ export function App() {
         return t("Settings");
       case "term":
         return terminalLabel(content.address) ?? content.address;
+      case "changes":
+        return t("Changes · {name}", { name: terminalLabel(content.address) ?? content.name ?? content.address });
     }
   };
 
@@ -813,7 +857,7 @@ export function App() {
     const active = document.activeElement;
     const focus = focusBeforeCollapse(!next, active === null ? null : {
       id: active.id,
-      inAside: active.closest("#aside") !== null,
+      inPanel: active.closest("#aside") !== null,
       onHandle: active.closest(".aside-handle") !== null,
     });
     focusToggle.current = focus === "toggle";
@@ -831,6 +875,26 @@ export function App() {
     focusToggle.current = false;
     document.getElementById("aside-toggle")?.focus();
   }, [asideOpen]);
+
+  // 右侧侧栏的开关同左栏：按钮在侧栏顶部（开着）或顶栏右端（收起），按完的那个随即卸载，焦点跟到另一个上；
+  // 收起时焦点在右栏里（文件行、历史行、宽度手柄）就先交给内容，不掉到 body（快捷键、窄窗遮罩都走这里）。
+  const focusRailToggle = useRef(false);
+  const toggleRail = () => {
+    const active = document.activeElement;
+    const focus = focusBeforeCollapse(
+      rail.open,
+      active === null ? null : { id: active.id, inPanel: active.closest("#rail") !== null, onHandle: active.closest(".rail-handle") !== null },
+      "rail-toggle",
+    );
+    focusRailToggle.current = focus === "toggle";
+    if (focus === "content") focusContent();
+    rail.setOpen(!rail.open);
+  };
+  useEffect(() => {
+    if (!focusRailToggle.current) return;
+    focusRailToggle.current = false;
+    document.getElementById("rail-toggle")?.focus();
+  }, [rail.open]);
 
   // 员工搜索框在左栏底部（§4.26）：`/` 要先展开左栏再聚焦它，否则焦点落在 hidden 的输入框上，什么也不会发生。
   const wantSearch = useRef(false);
@@ -925,13 +989,15 @@ export function App() {
 
   // 全局快捷键（PLAN §4.6、§4.26）：全应用唯一的按键分发在 `keys/`，这里只决定命令怎么执行。
   // 缩放只有一份（改之前每个终端页各挂一份监听，开几个就放大几级）。
-  const [, updateTermSettings] = useTermSettings();
+  const [termSettings, updateTermSettings] = useTermSettings();
   // 有效键表（PLAN §4.39）：按平台的默认键，再套 app.toml 的 `[keys]`（手改即时生效；文件读不出时
   // `store.keys()` 保留上一份好的）。按键分发、帮助弹层、按钮提示、设置页都查它。
   const platform = platformOf(navigator.platform);
   const rawKeys = useAppKeys();
   const resolvedKeymap = useMemo(() => resolveKeymap(rawKeys, platform, clipboardChords(platform)), [rawKeys, platform]);
   const keymap = resolvedKeymap.keymap;
+  // 提交图泳道颜色跟终端配色走；changes 目录不直接 import term。
+  const laneColors = useMemo(() => lanePalette(resolveTheme(termSettings, theme).colors as Record<string, unknown>), [termSettings, theme]);
   useKeyDispatch({
     keymap,
     zoomActive: current?.kind === "term",
@@ -1028,6 +1094,10 @@ export function App() {
         case "help":
           setHelpOpen(true);
           return true;
+        // Ctrl+Alt+B：右侧侧栏（同 VS Code 的 Secondary Side Bar）。
+        case "toggle-rail":
+          toggleRail();
+          return true;
       }
     },
   });
@@ -1069,6 +1139,7 @@ export function App() {
       reattached: liveCwd.reattached,
     },
     settings: { theme: themeChoice, onTheme: chooseTheme, onBack: leaveSettings },
+    changes: { label: terminalLabel },
   };
 
   // 帮助弹层的复制粘贴键位跟着页面所在的系统走（用户 2026-12-04），与终端里的判断是同一份。
@@ -1079,8 +1150,8 @@ export function App() {
   return (
     <KeymapProvider resolved={resolvedKeymap}>
       <div
-        className={asideOpen ? "app" : "app aside-hidden"}
-        style={{ "--aside-w": `${asideWidth}px` } as CSSProperties}
+        className={["app", asideOpen ? "" : "aside-hidden", rail.open ? "rail-open" : ""].filter(Boolean).join(" ")}
+        style={{ "--aside-w": `${asideWidth}px`, "--rail-w": `${rail.width}px` } as CSSProperties}
       >
         {/* 左栏占满左侧整个高度（用户 2026-11-30，像 herdr app）：顶部是收起按钮和应用名，
             顶栏只在右侧主区上方。收起时面板仍挂着（只是 hidden），在岗树的展开状态不丢。 */}
@@ -1123,6 +1194,8 @@ export function App() {
               onEnded={endedTerminal}
               ending={optimisticEnds.ending}
               onRenamed={refreshInstances}
+              onHire={() => setHireOpen(true)}
+              changes={{ byAddress: changeSummaries, open: (address) => openChanges(address) }}
             />
             <OverlayScrollbar target={asideBodyRef} />
           </div>
@@ -1164,7 +1237,9 @@ export function App() {
                 motion={(instances !== null || instancesError !== null) && (staff.data !== null || staff.error !== null)}
               />
             }
-            onHire={() => setHireOpen(true)}
+            railOpen={rail.open}
+            onToggleRail={toggleRail}
+            railBranch={railAddress === null ? null : { name: terminalLabel(railAddress) ?? railAddress, branch: changeSummaries.get(railAddress)?.branch ?? null }}
           />
           {staff.error !== null ? (
             <div className="banner">
@@ -1220,6 +1295,18 @@ export function App() {
             </PaneDepsContext.Provider>
           </main>
         </div>
+        {/* 右侧侧栏（ADR 0011 §3.11）：和左栏对称，是 `.app` 的第三列、从窗口顶到底（用户 2026-12-09）。 */}
+        {rail.open ? (
+          <RightRail title={t("Changes")} rail={rail} onHide={toggleRail}>
+            <ChangesRail
+              address={railAddress}
+              list={changesList.load}
+              label={(address) => terminalLabel(address) ?? address}
+              onOpen={openChanges}
+              laneColors={laneColors}
+            />
+          </RightRail>
+        ) : null}
       </div>
       {helpOpen ? (
         <HelpDialog

@@ -231,3 +231,24 @@ test("a preview tab rides in the cookie and old layouts stay permanent", () => {
   assert.equal(restored.sheets[0]?.preview, true);
   assert.equal(restored.sheets[1]?.preview, false);
 });
+
+test("a changes page rides in the cookie by address and name, without the one-off pick", () => {
+  let ws = at(EMPTY_WORKSPACE, term("m2", "fe-dev-sidebar"));
+  ws = at(ws, { kind: "changes", address: "m2", name: "fe-dev-sidebar", pick: { kind: "file", path: "a.txt", staged: true } });
+  const back = deserialize(serialize(ws));
+  const pages = back.sheets.flatMap((sheet) => leaves(sheet.root).map((leaf) => leaf.content));
+  assert.deepEqual(pages, [term("m2", "fe-dev-sidebar"), { kind: "changes", address: "m2", name: "fe-dev-sidebar", pick: null }]);
+  // 整页：和员工页 / 设置一样，不和终端拼在同一页里。
+  assert.equal(back.sheets.length, 2);
+});
+
+test("a cookie holding two changes pages keeps only the first one (the page is a singleton)", () => {
+  const value = encodeURIComponent(JSON.stringify({ v: 1, active: "s1", mru: ["s1", "s2"], sheets: [
+    { id: "s1", f: "p1", n: { id: "p1", c: "changes", addr: "m2", name: null } },
+    { id: "s2", f: "p2", n: { id: "p2", c: "changes", addr: "m3", name: null } },
+  ] }));
+  const back = deserialize(value);
+  assert.equal(back.sheets.length, 1);
+  const content = focused(back)?.leaf.content;
+  assert.equal(content?.kind === "changes" ? content.address : null, "m2");
+});

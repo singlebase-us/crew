@@ -4,6 +4,12 @@
 
 import { request, type Reply } from "./client";
 import type {
+  ChangesDetail,
+  ChangesList,
+  CommitFiles,
+  CommitLog,
+  FileDiff,
+  ImageBlob,
   Deleted,
   Renamed,
   ConfigView,
@@ -122,6 +128,47 @@ export const api = {
     },
     log(name: string, n: number, signal?: AbortSignal): Promise<Reply<LogRecord[]>> {
       return request<LogRecord[]>(staffPath(name, `/memory/log?n=${n}`), get(signal));
+    },
+  },
+
+  /**
+   * worktree 改动（ADR 0011，PLAN §4.40.3，只读）。地址原样拼（与终端接口一致）；查询参数逐个 `encodeURIComponent`。
+   * 历史只用 `skip = 0`、加大 `limit` 从头重取。serve 没有这组接口时回 404，页面退化（`changes/useChanges.ts`）。
+   */
+  changes: {
+    list(signal?: AbortSignal): Promise<Reply<ChangesList>> {
+      return request<ChangesList>("/api/changes", get(signal));
+    },
+    detail(address: string, signal?: AbortSignal): Promise<Reply<ChangesDetail>> {
+      return request<ChangesDetail>(`/api/changes/${address}`, get(signal));
+    },
+    log(address: string, skip: number, limit: number, signal?: AbortSignal): Promise<Reply<CommitLog>> {
+      return request<CommitLog>(`/api/changes/${address}/log?skip=${skip}&limit=${limit}`, get(signal));
+    },
+    commitFiles(address: string, sha: string, signal?: AbortSignal): Promise<Reply<CommitFiles>> {
+      return request<CommitFiles>(`/api/changes/${address}/files?commit=${encodeURIComponent(sha)}`, get(signal));
+    },
+    diff(
+      address: string,
+      file: { path: string; orig: string | null; commit: string | null; staged: boolean },
+      signal?: AbortSignal,
+    ): Promise<Reply<FileDiff>> {
+      const query = [`path=${encodeURIComponent(file.path)}`];
+      if (file.orig !== null) query.push(`orig=${encodeURIComponent(file.orig)}`);
+      if (file.commit !== null) query.push(`commit=${encodeURIComponent(file.commit)}`);
+      if (file.staged) query.push("staged=1");
+      return request<FileDiff>(`/api/changes/${address}/diff?${query.join("&")}`, get(signal));
+    },
+    image(
+      address: string,
+      file: { path: string; orig: string | null; commit: string | null; staged: boolean; side: "old" | "new" },
+      signal?: AbortSignal,
+    ): Promise<Reply<ImageBlob>> {
+      const query = [`path=${encodeURIComponent(file.path)}`, `side=${file.side}`];
+      if (file.orig !== null) query.push(`orig=${encodeURIComponent(file.orig)}`);
+      if (file.commit !== null) query.push(`commit=${encodeURIComponent(file.commit)}`);
+      if (file.staged) query.push("staged=1");
+      return request<ImageBlob>(`/api/changes/${address}/image?${query.join("&")}`, get(signal));
     },
   },
 

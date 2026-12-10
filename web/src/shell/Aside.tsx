@@ -8,7 +8,7 @@ import type { Deferred } from "../api/client";
 import type { Instances, LintFinding, StaffSummary } from "../api/types";
 import { ContextMenu, type MenuRequest } from "../widgets/ContextMenu";
 import { type TermPlace } from "./focusRow";
-import { InstancesPane } from "./Instances";
+import { type InstanceChanges, InstancesPane } from "./Instances";
 import { StaffList } from "./StaffList";
 import { useInstOrder, type StaffMove } from "./useRowOrder";
 import type { Ending } from "./useOptimisticEnds";
@@ -63,6 +63,10 @@ export interface AsideProps {
   ending: Ending;
   /** 改好了一个显示名（`crew.alias`）：`App` 重读在岗列表，左栏立刻换成新名字。 */
   onRenamed: () => void;
+  /** 实例行的改动徽标与右键「Changes」（crew-rs#327）。 */
+  changes: InstanceChanges;
+  /** 「招聘…」（在「员工档案」一节的标题行）。 */
+  onHire: () => void;
 }
 
 export function Aside({
@@ -92,6 +96,8 @@ export function Aside({
   onEnded,
   ending,
   onRenamed,
+  changes,
+  onHire,
 }: AsideProps): ReactNode {
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -119,6 +125,7 @@ export function Aside({
         onEnded={onEnded}
         ending={ending}
         onRenamed={onRenamed}
+        changes={changes}
       />
       <StaffList
         staff={staff}
@@ -129,6 +136,7 @@ export function Aside({
         onEdit={onEdit}
         onDelete={onDelete}
         onCreateCommander={onCreateCommander}
+        onHire={onHire}
         creatingCommander={creatingCommander}
         order={order}
         onMove={onMove}

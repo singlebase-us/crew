@@ -107,6 +107,9 @@ test("the app CSP allows no inline code and connects only to IPC", () => {
   assert.equal(csp.includes("unsafe-eval"), false, csp);
   assert.match(csp, /(^|; )connect-src ipc: http:\/\/ipc\.localhost(;|$)/u);
   assert.match(csp, /(^|; )script-src 'self'(;|$)/u);
+  // 唯一经批准的放宽（用户 2026-12-09，crew-rs#327，PLAN §2「不放宽 CSP」下的例外）：`img-src` 多一个 `blob:`，给
+  // 改动页的 SVG 预览（`<img src="blob:…">`）。只许这一项：`data:`、远程地址、`*` 一律不许。
+  assert.match(csp, /(^|; )img-src 'self' blob:(;|$)/u);
 });
 
 test("LICENSES.txt covers the bundled packages, the flow libraries and the hand-written icons", () => {

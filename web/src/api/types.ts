@@ -466,3 +466,145 @@ export interface ConfigView {
   error: ConfigError | null;
   servers: ConfigServer[];
 }
+
+// ---- worktree 改动（crew-rs#327，ADR 0011 §3.6，用户 2026-12-09 改：只看本分支自己）----
+//
+// 不和任何别的分支比较：「改动」= 工作区相对本分支 HEAD 的未提交改动（含已暂存），「历史」= 本分支的 `git log`。
+// 所以没有基线、没有 ahead / behind。接口契约由 `crew serve` 实现（ADR 0011 §3.8）。
+
+/** 一个实例 worktree 的状态（ADR 0011 §3.10）。`ok` 之外的状态下 `files` 可为 `null`，`reason` 给一行英文。 */
+export type ChangesState = "ok" | "gone" | "no_git" | "not_git" | "other_project" | "budget" | "overflow" | "unborn" | "error";
+
+/** `GET /api/changes` 里的一个实例（左栏徽标用）。 */
+export interface ChangesSummary {
+  address: string;
+  name: string | null;
+  /** 当前分支；detached HEAD 时为 `null`。 */
+  branch: string | null;
+  cwd: string;
+  /** `checkout` = 终端开在项目自己的检出里，不是 linked worktree。 */
+  kind: "worktree" | "checkout";
+  state: ChangesState;
+  /** 未提交的改动文件数（tracked 有变化 + untracked，同一文件已暂存又改过只算一个）。 */
+  files: number | null;
+  reason: string | null;
+}
+
+/** `GET /api/changes`。 */
+export interface ChangesList {
+  worktrees: ChangesSummary[];
+}
+
+/**
+ * 一个改动文件。`x` / `y` 是 `git status --porcelain=v2` 的索引列与工作区列（`.` = 没变，`?` = untracked）；
+ * 同一文件两处都有时分别出现在「已暂存」与「未暂存」两组（`staged` 区分）。
+ */
+export interface ChangeFile {
+  path: string;
+  /** 重命名 / 复制的旧路径；取它的 diff 时要一起带上。 */
+  orig_path: string | null;
+  x: string;
+  y: string;
+  staged: boolean;
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+}
+
+/** `GET /api/changes/<address>`：Summary 的全部字段 + 未提交的文件表。 */
+export interface ChangesDetail extends ChangesSummary {
+  project: string;
+  worktree: string;
+  detached: boolean;
+  /** HEAD 的 sha；还没有第一个提交（`unborn`）时为 `null`。 */
+  head: string | null;
+  file_list: ChangeFile[];
+  /** 服务端截到 200 条时为真；`files` 仍是真实总数。 */
+  files_truncated: boolean;
+}
+
+export interface ChangeCommit {
+  sha: string;
+  /** 父提交（`git log --format=%P`）；合并提交有两个以上，第一个是主线。根提交为空。侧栏的提交图按它画线。 */
+  parents: string[];
+  short: string;
+  subject: string;
+  author_name: string;
+  /** RFC 3339。 */
+  author_time: string;
+  files: number;
+  insertions: number;
+  deletions: number;
+}
+
+/** `GET /api/changes/<address>/log?skip=<n>&limit=<n>`：本分支的提交历史（`git log HEAD`，新的在前）。 */
+export interface CommitLog {
+  commits: ChangeCommit[];
+  /** 后面还有更早的提交。 */
+  has_more: boolean;
+}
+
+/**
+ * `GET /api/changes/<address>/files?commit=<sha>`：某个提交的说明与它改了哪些文件（整页看这个提交时用）。
+ * `sha` 必须出现在本分支的历史里。
+ */
+export interface CommitFiles {
+  sha: string;
+  commit: ChangeCommit;
+  files: ChangeFile[];
+  files_truncated: boolean;
+}
+
+export interface DiffRow {
+  /** `" "` 上下文、`"+"` 新增、`"-"` 删除、`"\\"`（`\ No newline at end of file`）。 */
+  kind: " " | "+" | "-" | "\\";
+  text: string;
+  old: number | null;
+  new: number | null;
+}
+
+export interface DiffHunk {
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  /** `@@ … @@` 后面 git 给的函数 / 标题行。 */
+  section: string | null;
+  rows: DiffRow[];
+}
+
+/**
+ * `GET /api/changes/<address>/image?path=<rel>&side=old|new[&orig=<rel>][&staged=1][&commit=<sha>]`：图片文件某一侧的
+ * 原始字节（base64），整页的图片对比用。`side` 的含义同 diff 的两边：未暂存是「索引 → 工作区」，已暂存是「HEAD →
+ * 索引」，提交是「父提交 → 这个提交」；重命名的 old 侧按 `orig` 取。超过上限（5 MiB）时 `data` 为 `null`、
+ * `too_large: true`，只给大小。页面不经 URL 加载它（CSP `img-src 'self'`），见 `changes/ImageDiff.tsx`。
+ */
+export interface ImageBlob {
+  path: string;
+  side: "old" | "new";
+  /** `image/png`、`image/svg+xml` …（服务端按内容嗅探，不只看扩展名）。 */
+  mime: string;
+  size: number;
+  too_large: boolean;
+  data: string | null;
+}
+
+/**
+ * `GET /api/changes/<address>/diff?path=<rel>[&orig=<rel>][&staged=1][&commit=<sha>]`：一次一个文件。
+ * 没有 `commit` 时是工作区相对 HEAD（`staged=1` 是已暂存那一份）；有 `commit` 时是那个提交相对它的父提交。
+ */
+export interface FileDiff {
+  path: string;
+  commit: string | null;
+  binary: boolean;
+  /** 冲突中的文件（索引里还有未解决的合并阶段，PLAN §4.40.3）：此时 `hunks` 为空，页面只显示冲突提示。 */
+  unmerged: boolean;
+  /** 文件超过读取上限（untracked 1 MiB），只给大小。 */
+  too_large: boolean;
+  size: number | null;
+  /** 超过 400 KB / 5000 行 / 单行 2000 字符时截断。 */
+  truncated: boolean;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+}

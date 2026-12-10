@@ -22,8 +22,8 @@
 //   `mockBoot=hold` 一直连不上（截骨架屏用），`mockBoot=fail` 直接失败（截失败屏用，「重试」后 1 秒连上）。
 // - `mockHc=…`、`mockHcFail=…`、`mockHcHold=1`、`mockHcLatest=…`：herdr-core 的状态与安装（假的 `/api/hc*`），见 `hc.ts`。
 // - `mockFlow=1|live|10|30|idle30`：协作图改版 demo 的场景（节点、边动画、工作时长），见 `flow.ts`。
-// - `mockSkew=<毫秒>`：两个轮询人为错相（`/api/instances` 晚回这么多），让 carol 每 6 秒翻一次状态，验三处状态
-//   同一帧切换（用户 2026-12-10）；见下面的 `SKEW_MS`。
+// - `mockSkew=<毫秒>`：两个轮询人为错相；见下面的 `SKEW_MS`。
+// - `mockChanges=1`：worktree 改动（crew-rs#327）；不启用时接口回 404。
 
 import type { WireRequest } from "../../src/api/wire.ts";
 import type { AppConfigError, AppConfigView, Op } from "../../src/api/appConfig.ts";

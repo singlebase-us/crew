@@ -28,7 +28,7 @@
 // 非固定页拖不到它们前面。`data-pinned="1"`，图钉是 `.sheet-tab-pin`。
 
 import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon } from "lucide-react";
+import { Bot, FileDiff, Network, Plus, Settings, SquareTerminal, Users, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/I18nProvider";
 import { ContextMenu, type MenuRequest } from "../../widgets/ContextMenu";
 import { useKeyLabel } from "../../keymap/KeymapProvider.tsx";
@@ -43,8 +43,8 @@ import { sheetName } from "./sheetName.ts";
 import { prefersReducedMotion, useTabMotion, whenStripSettles } from "./tabMotion.ts";
 import { useTabStripWheel } from "../../keys/useTabStripWheel.ts";
 
-/** 左端种类图标：终端 / 员工页 / 协作图 / 设置。四种形状，不靠颜色。 */
-const KIND_ICON: Record<Content["kind"], LucideIcon> = { term: SquareTerminal, staff: Users, flow: Network, settings: Settings };
+/** 左端种类图标：终端 / 员工页 / 协作图 / 设置 / 改动。五种形状，不靠颜色。 */
+const KIND_ICON: Record<Content["kind"], LucideIcon> = { term: SquareTerminal, staff: Users, flow: Network, settings: Settings, changes: FileDiff };
 
 /**
  * 一个标签页左端的种类图标（大小固定 12px，和原来的字号对齐）。员工实例的终端与网页新开的 shell 都是

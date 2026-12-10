@@ -15,7 +15,8 @@
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Deferred } from "../api/client";
-import type { HcTerminal, InstanceGroup, InstanceNode, InstanceParent, Instances } from "../api/types";
+import type { ChangesSummary, HcTerminal, InstanceGroup, InstanceNode, InstanceParent, Instances } from "../api/types";
+import { ChangesBadge } from "../changes/ChangesBadge";
 import { ChevronDown, ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { FailureInline } from "../widgets/Failure";
 import { StatusGlyph } from "../widgets/statusGlyph.tsx";
@@ -92,6 +93,14 @@ function FadeLine({ className, children }: { className?: string; children: React
   );
 }
 
+/** 实例行上的改动徽标与右键「Changes」要的数据（crew-rs#327，ADR 0011 §3.1）。 */
+export interface InstanceChanges {
+  /** 地址 → 摘要（`/api/changes`）；还没读到或接口不可用时是空表，徽标与菜单项都不出现。 */
+  byAddress: ReadonlyMap<string, ChangesSummary>;
+  /** 在主区打开这个实例的整页改动页。 */
+  open(address: string): void;
+}
+
 export interface InstancesProps {
   /**
    * 根节点（组头）的目录（用户 2026-12-02）：`term:<地址>` → cwd。它不在 `/api/instances` 里，
@@ -141,6 +150,7 @@ export interface InstancesProps {
   ending: Ending;
   /** 改好了一个显示名（`crew.alias`）：`App` 重读在岗列表，名字立刻换成新的。 */
   onRenamed: () => void;
+  changes: InstanceChanges;
 }
 
 export function InstancesPane({
@@ -163,6 +173,7 @@ export function InstancesPane({
   onEnded,
   ending,
   onRenamed,
+  changes,
 }: InstancesProps) {
   const t = useT();
   const notify = useToast();
@@ -315,6 +326,8 @@ export function InstancesPane({
         split: onSplit,
         openTab: onOpenTab,
         rename: renameAt,
+        // 只有改动列表里有的实例（带 `crew.project` 标签、本机、本项目）才有这一项。
+        ...(address !== null && changes.byAddress.has(address) ? { changes: changes.open } : {}),
       },
     );
     if (items.length === 0) return;
@@ -594,6 +607,14 @@ export function InstancesPane({
         {options.extra}
         {agentIcon(terminal.agent, staffAgentOf(owner))}
         {nameCell(terminal)}
+        {/* 改动徽标在名字与 main 的状态图标之间；无改动时不占位。 */}
+        {terminal.address ? (
+          <ChangesBadge
+            summary={changes.byAddress.get(terminal.address)}
+            name={spoken}
+            onOpen={() => changes.open(terminal.address ?? "")}
+          />
+        ) : null}
         {statusIcon(iconWithReports(terminal, true))}
       </div>
     );

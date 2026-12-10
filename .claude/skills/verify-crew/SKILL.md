@@ -140,7 +140,7 @@ playwright 不在仓库里：用 `PLAYWRIGHT_DIR` 指向任意已有的 `node_mo
 |---|---|
 | 员工列表行 | `--selector '#staff .row[data-name="alice"]'`（行内文本是名字 + 头衔） |
 | 搜索框 | `--selector '#search'` |
-| 招聘弹层 | `--selector '#hire'` 打开；`--name '招聘' --exact --in 'dialog[open]'` 提交 |
+| 招聘弹层 | `--selector '#hire'` 打开（左栏「员工档案」节标题行右端，左栏收起时先 `--selector '#aside-toggle'` 展开）；`--name '招聘' --exact --in 'dialog[open]'` 提交 |
 | 弹层字段 | `--label 员工名 --in 'dialog[open]'`（字段名与 `dialog[open] .lbl` 完全一致：员工名 / agent / 头衔 / scope / projects / model / skills / mcp / args） |
 | 标签页 | `--role tab --name '记忆'`（名字后面可能带计数，别加 `--exact`） |
 | 界面语言 | 默认中文（驱动的浏览器 `locale` 是 `zh-CN`，本表和功能文件的文案按中文写）；要看英文界面到设置页（顶栏 `#settings`）点 `--selector 'input[name="crew-language"][value="en"]'`，选择记在 localStorage 里，同一次驱动会话内一直有效，点 `[value="zh-CN"]` 切回中文。顶栏没有语言 / 主题按钮（用户 2026-11-29），主题同样在设置页：`input[name="crew-theme"][value="light"|"dark"]` |

@@ -5,6 +5,7 @@
 
 import type { WireReply, WireRequest } from "../../src/api/wire.ts";
 import type { FlowGraphReply, Instances, MemoryRow, StaffDetail } from "../../src/api/types.ts";
+import * as changes from "./changes.ts";
 import * as data from "./data.ts";
 import { mockFlowReply } from "./flow.ts";
 
@@ -237,5 +238,44 @@ export function handle(request: WireRequest): WireReply {
     return json(200, { address });
   }
 
+  // worktree 改动（crew-rs#327）：只在 `?mockChanges=1` 时回，否则落到下面的 404（真 `crew serve` 今天也没有）。
+  if (changes.CHANGES_ON && method === "GET" && path.startsWith("/api/changes")) return changesReply(path, query);
+
   return problem(404, `the mock backend has no ${method} ${path}${query === "" ? "" : `?${query}`}`, "add it to web/dev/mock/backend.ts");
+}
+
+/** `/api/changes`、`/api/changes/<地址>`、`…/log?skip=&limit=`、`…/files?commit=`、`…/diff?path=&orig=&commit=&staged=1`。 */
+function changesReply(path: string, query: string): WireReply {
+  if (path === "/api/changes") return json(200, changes.changesList());
+  const params = new URLSearchParams(query);
+  const rest = path.slice("/api/changes/".length);
+  // 只按结尾的 `/diff`、`/files`、`/log` 切：远端地址里本身可能带 `/`。
+  const [address, sub] = rest.endsWith("/diff")
+    ? [rest.slice(0, -5), "diff"]
+    : rest.endsWith("/files")
+      ? [rest.slice(0, -6), "files"]
+      : rest.endsWith("/log")
+        ? [rest.slice(0, -4), "log"]
+        : rest.endsWith("/image")
+          ? [rest.slice(0, -6), "image"]
+          : [rest, ""];
+  if (sub === "image") {
+    const side = params.get("side") === "old" ? "old" : "new";
+    const image = changes.imageSide(address, params.get("path") ?? "", side, params.get("commit"), params.get("staged") === "1");
+    return image === null ? problem(404, `no ${side} image for ${params.get("path") ?? ""} in ${address}`, "refresh the list") : json(200, image);
+  }
+  if (sub === "log") {
+    const log = changes.commitLog(address, Number(params.get("skip") ?? 0), Number(params.get("limit") ?? 30));
+    return log === null ? problem(404, `no git history for ${address}`, "the worktree may have been removed; run crew brief") : json(200, log);
+  }
+  if (sub === "") {
+    const detail = changes.changesDetail(address);
+    return detail === null ? problem(404, `no crew instance with a worktree at ${address}`, "run crew brief to list the instances of this project") : json(200, detail);
+  }
+  if (sub === "files") {
+    const files = changes.commitFiles(address, params.get("commit") ?? "");
+    return files === null ? problem(404, `commit ${params.get("commit") ?? ""} is not in the history of ${address}`, "pick a commit from the history") : json(200, files);
+  }
+  const diff = changes.fileDiff(address, params.get("path") ?? "", params.get("commit"), params.get("staged") === "1");
+  return diff === null ? problem(404, `no change to ${params.get("path") ?? ""} in ${address}`, "refresh the list; the file may have been committed or reverted") : json(200, diff);
 }

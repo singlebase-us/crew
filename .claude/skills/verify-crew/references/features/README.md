@@ -42,7 +42,7 @@
 | 功能 | 文件 | 主要入口 | 状态 |
 |---|---|---|---|
 | 员工列表与员工页 | `staff.md` | 网页左侧列表 / `crew staff` | 已驱动 |
-| 招聘与删除员工 | `hire.md` | 网页 `＋ 招聘`、“删除…” / `crew hire`、`crew delete` | 网页、CLI 均已驱动 |
+| 招聘与删除员工 | `hire.md` | 网页左栏「员工档案」标题行的招聘按钮（`#hire`）、“删除…” / `crew hire`、`crew delete` | 网页、CLI 均已驱动 |
 | 记忆 | `memory.md` | 员工页「记忆」「日志」标签 / `crew mem` | 网页、CLI 均已驱动 |
 | lint | `lint.md` | 左栏底部 `#lint-badge`（三态：警告图标 + N / 勾图标 / 警告图标 + `?`；`data-state` 是 `problems` / `ok` / `error`）/ 详情页 `.lint-warn` 警告条 / `crew lint` | 网页、CLI 均已驱动 |
 | CSP 与交互原语 | `csp.md` | 悬停图标按钮的提示、员工页标签页、设置页开关、右键菜单 | 待驱动（2026-12-07 加入，未跑） |

@@ -58,7 +58,7 @@ interface LocalProblem {
 export class HttpError extends Error {
   readonly status: number;
   readonly hint: string;
-  /** 409：文件在别处改过，页面要提示重新载入。 */
+  /** 409：文件在别处改过（`conflict: true`），页面要提示重新载入；不带它的 409 是 `Refused`（如改动视图，PLAN §4.40.3）。 */
   readonly conflict: boolean;
   /** 409：新增的记忆与已有条目相似时的候选（服务端按分数从高到低排）；其余错误为 `null`。 */
   readonly similar: SimilarCandidate[] | null;

@@ -41,7 +41,13 @@ export type Content =
   | { kind: "term"; address: string; name: string | null }
   | { kind: "flow" }
   | { kind: "staff"; name: string }
-  | { kind: "settings"; section: "terminal" | "keys" | null };
+  | { kind: "settings"; section: "terminal" | "keys" | null }
+  /** 改动页：同一工作区最多一页，`pick` 是从侧栏来的单次定位意图。 */
+  | { kind: "changes"; address: string; name: string | null; pick: ChangesPick | null };
+
+export type ChangesPick =
+  | { kind: "file"; path: string; staged: boolean }
+  | { kind: "commit"; sha: string; path: string | null };
 
 export type ContentKind = Content["kind"];
 
@@ -49,12 +55,15 @@ export type ContentKind = Content["kind"];
 export function contentKey(content: Content): string {
   if (content.kind === "term") return `term:${content.address}`;
   if (content.kind === "staff") return `staff:${content.name}`;
+  // 改动页全工作区只有一页（用户 2026-12-09）：键不带地址，和设置、协作图一样是单例。看另一个 agent 的改动时
+  // `open` 找到这一页、换成新地址（`show` / `merged`）并切到前台，不另开标签；改动页是整页内容，不会出现在分屏里。
+  if (content.kind === "changes") return "changes";
   return content.kind;
 }
 
 /** `pane`：进分屏树；`sheet`：整页（员工页、设置），不分屏。 */
 export function placementOf(kind: ContentKind): "pane" | "sheet" {
-  return kind === "staff" || kind === "settings" ? "sheet" : "pane";
+  return kind === "staff" || kind === "settings" || kind === "changes" ? "sheet" : "pane";
 }
 
 export interface Sheet {
@@ -188,6 +197,7 @@ function withRoot(ws: Workspace, sheetId: string, root: PaneNode<Content>, focus
  */
 function merged(old: Content, next: Content): Content {
   if (old.kind === "term" && next.kind === "term" && next.name === null && old.address === next.address) return old;
+  if (old.kind === "changes" && next.kind === "changes" && next.name === null && old.address === next.address) return { ...next, name: old.name };
   return next;
 }
 

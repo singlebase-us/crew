@@ -24,10 +24,12 @@ export interface RowActions {
   split?: (address: string, where: "right" | "down") => void;
   /** 改这一行的显示名（`crew.alias` label）；不给就没有这一项。 */
   rename?: (address: string) => void;
+  /** 打开这个实例 worktree 的整页改动页（crew-rs#327）；不给（不是带 worktree 的实例）就没有这一项。 */
+  changes?: (address: string) => void;
 }
 
 /**
- * 「打开档案」（认得出员工时）、「新标签页打开」（有在线地址且给了 `openTab` 时）、「向右分屏打开」
+ * 「打开档案」（认得出员工时）、「Changes」（有在线地址且给了 `changes` 时）、「新标签页打开」（有在线地址且给了 `openTab` 时）、「向右分屏打开」
  * 「向下分屏打开」（有在线地址且给了 `split` 时）、「重命名」（有在线地址且给了 `rename` 时）、
  * 「退出」（有在线地址时）；都没有就是空数组，不弹菜单。
  */
@@ -38,6 +40,10 @@ export function rowMenuItems(target: RowTarget, actions: RowActions): MenuItem[]
     items.push({ id: "profile", label: "Open profile", onSelect: () => actions.openProfile(staff) });
   }
   const address = target.address;
+  const changes = actions.changes;
+  if (address !== null && changes !== undefined) {
+    items.push({ id: "changes", label: "Changes", onSelect: () => changes(address) });
+  }
   const openTab = actions.openTab;
   if (address !== null && openTab !== undefined) {
     items.push({ id: "open-tab", label: "Open in a new tab", onSelect: () => openTab(address) });

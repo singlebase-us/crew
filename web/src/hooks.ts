@@ -206,6 +206,8 @@ export type Route =
   | { kind: "term"; address: string }
   // `section`：直接跳到设置页的某一节（`#settings/terminal` 跳到「终端」、`#settings/keys` 跳到「快捷键」）。
   | { kind: "settings"; section?: SettingsSection }
+  // 一个实例 worktree 的改动页（crew-rs#327）：同终端，按地址。
+  | { kind: "changes"; address: string }
   | { kind: "empty" };
 
 export function parseHash(hash: string): Route {
@@ -216,6 +218,15 @@ export function parseHash(hash: string): Route {
     try {
       const address = decodeURIComponent(term[1]);
       return address === "" ? { kind: "empty" } : { kind: "term", address };
+    } catch {
+      return { kind: "empty" };
+    }
+  }
+  const changes = /^changes\/(.+)$/.exec(raw);
+  if (changes?.[1] !== undefined) {
+    try {
+      const address = decodeURIComponent(changes[1]);
+      return address === "" ? { kind: "empty" } : { kind: "changes", address };
     } catch {
       return { kind: "empty" };
     }
@@ -244,6 +255,8 @@ export function routeHash(route: Route): string {
     case "term":
       // 地址里可能有 `/`（远端终端 `wsl/t67`），逐段编码，服务端按最后一段切子路径。
       return `#term/${route.address.split("/").map(encodeURIComponent).join("/")}`;
+    case "changes":
+      return `#changes/${route.address.split("/").map(encodeURIComponent).join("/")}`;
     case "settings":
       if (route.section !== undefined) return `#settings/${route.section}`;
       return "#settings";

@@ -8,13 +8,13 @@
 //   标签页可以带 `pv: true`：预览标签（用户 2026-12-02，同 VS Code 的 enablePreview）；没有这个键就是常驻
 //   （旧 cookie 一样读得出来）。恢复时全局最多留一个预览。
 //   节点：拆分 {"d":"r"|"c","r":0.1–0.9,"a":<节点>,"b":<节点>}
-//         叶子 {"id","c":"t","addr","name"} | {"id","c":"flow"} | {"id","c":"staff","name"} | {"id","c":"settings"}
+//         叶子 {"id","c":"t","addr","name"} | {"id","c":"flow"} | {"id","c":"staff","name"} | {"id","c":"settings"} | {"id","c":"changes","addr","name"}
 //         （员工页每个员工一个，同一份 cookie 里可以有多个 staff 叶子；旧版 crew 读到多个时按它的旧内容键去重、留第一个）
 // `f` 是这个标签页聚焦的面板，`mru` 是最近用过的标签页（预算不够时按它从后往前丢）。设置跳到的那一节不存。
 // 以后改格式：加 `migrate` 的分支（v1 → v2），旧 cookie 照样读得出来。
 
 import type { Content, Sheet, Workspace } from "./sheets.ts";
-import { cleanTitle, contentKey, EMPTY_WORKSPACE, MAX_PANES, STORED_SHEETS } from "./sheets.ts";
+import { cleanTitle, contentKey, EMPTY_WORKSPACE, MAX_PANES, placementOf, STORED_SHEETS } from "./sheets.ts";
 import { clampRatio, keepLeaves, leaves, type PaneNode } from "./tree.ts";
 
 /** 序列化后超过这么多字节，就从最久没看的标签页起不存（内存里照常）。 */
@@ -48,6 +48,8 @@ function nodeJson(node: PaneNode<Content>): Json {
       return { id: node.id, c: "staff", name: c.name };
     case "settings":
       return { id: node.id, c: "settings" };
+    case "changes":
+      return { id: node.id, c: "changes", addr: c.address, name: c.name };
   }
 }
 
@@ -118,6 +120,11 @@ function readNode(value: unknown, ids: Set<string>): PaneNode<Content> | null {
     case "settings":
       content = { kind: "settings", section: null };
       break;
+    case "changes": {
+      const address = str(value["addr"]);
+      if (address !== null) content = { kind: "changes", address, name: str(value["name"]), pick: null };
+      break;
+    }
   }
   return content === null ? null : { type: "leaf", id, content };
 }
@@ -141,11 +148,11 @@ export function migrate(raw: unknown): Workspace | null {
     // 内容键与模型同一个（员工页是 `staff:<名字>`：多个员工页都留得下，同一个员工只留第一个）。
     const keysOf = (leaf: (typeof panes)[number]) => contentKey(leaf.content);
     const first = panes[0];
-    const page = first !== undefined && (first.content.kind === "staff" || first.content.kind === "settings");
+    const page = first !== undefined && placementOf(first.content.kind) === "sheet";
     const keep = new Set<string>();
     for (const leaf of panes) {
       if (page) {
-        if (keep.size === 0 && !keys.has(keysOf(leaf)) && (leaf.content.kind === "staff" || leaf.content.kind === "settings")) keep.add(leaf.id);
+        if (keep.size === 0 && !keys.has(keysOf(leaf)) && placementOf(leaf.content.kind) === "sheet") keep.add(leaf.id);
         continue;
       }
       const key = keysOf(leaf);
