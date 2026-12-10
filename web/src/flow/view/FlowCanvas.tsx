@@ -41,6 +41,7 @@ import {
   fitBounds,
   freeCurve,
   glideShape,
+  refitKey,
   sCurve,
   shapeMoved,
   type EdgeStyle,
@@ -82,8 +83,10 @@ export interface FlowCanvasProps {
   edgeStyle: EdgeStyle;
   /** 拖过的节点（地址 → 左上角），盖过布局给的位置。 */
   pins: Pins;
-  /** 松手后的位置表（不含正在拖的那一下）：视口按布局加上它们的范围铺（评审 P1-1）。 */
+  /** 松手后的位置表（不含正在拖的那一下）：重铺视口时按布局加上它们的范围铺（评审 P1-1）。 */
   fitPins: Pins;
+  /** 位置表被整张换掉（切布局、复位）时加一：视口重铺。松手不加，视口不动（#436）。 */
+  fitEpoch: number;
   /** 拖动中（`done` 为假）与松手时（为真）的新位置表。 */
   onPin: (pins: Pins, done: boolean) => void;
   /** 根节点的目录（地址 → 目录）：根节点显示「title · 所在目录」（用户 2026-12-02）。 */
@@ -437,14 +440,16 @@ const VIEW_OPT = { margin: PAD, reserve: CONTROLS_W, minZoom: MIN_ZOOM, maxZoom:
 const CONTROLS_H = 96;
 
 /**
- * 容器尺寸或图的形状变了才重设视口：轮询不会把用户拖过、缩放过的视图弹回去。
- * 视口由 `fillViewport` 按容器尺寸算好传进来，窗口、分屏、布局变化都会重设。
+ * `refitKey` 变了才重设视口：轮询、松手都不会把用户平移、缩放过的视图弹回去（#436）。
+ * 视口由 `fitBounds` 按容器尺寸算好传进来，窗口、分屏、布局变化、复位都会重设。
  */
-function AutoView({ x, y, zoom }: { x: number; y: number; zoom: number }) {
+function AutoView({ refit, view }: { refit: string; view: { x: number; y: number; zoom: number } }) {
   const { setViewport } = useReactFlow();
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
-    void setViewport({ x, y, zoom });
-  }, [setViewport, x, y, zoom]);
+    void setViewport(viewRef.current);
+  }, [setViewport, refit]);
   return null;
 }
 
@@ -527,7 +532,7 @@ export function Legend() {
 
 // ---- 画布 ----
 
-export function FlowCanvas({ flow, shape, edgeStyle, pins, fitPins, onPin, rootDirs, rootTitles, staffAgents, onOpenTerminal, onMenu }: FlowCanvasProps) {
+export function FlowCanvas({ flow, shape, edgeStyle, pins, fitPins, fitEpoch, onPin, rootDirs, rootTitles, staffAgents, onOpenTerminal, onMenu }: FlowCanvasProps) {
   const t = useT();
   // 节点与边按画着的布局（重排时在滑）；视口按目标布局算，滑动时不跟着抖。
   const drawn = useGlide(shape);
@@ -657,7 +662,7 @@ export function FlowCanvas({ flow, shape, edgeStyle, pins, fitPins, onPin, rootD
   }, []);
   // 铺满面板的视口：先按“右侧给缩放按钮留位”算，再看画布右下角是否真的会压住按钮。
   // 单节点、小图居中时碰不到右下角，就不扣这 44px（扣了会把窄面板里的字缩得太小）。
-  // 范围含拖过的节点（评审 P1-1）：只认松手后的位置，拖动中不跟着改视口。
+  // 范围含拖过的节点（评审 P1-1）：只认松手后的位置；只在 `refitKey` 变了时套用，松手不重铺（#436）。
   const bounds = boundsWithPins(shape, fitPins);
   const candidate =
     boxW > 0 && boxH > 0 ? fitBounds({ w: boxW, h: boxH }, bounds, { ...VIEW_OPT, reserve: 0 }) : null;
@@ -671,6 +676,7 @@ export function FlowCanvas({ flow, shape, edgeStyle, pins, fitPins, onPin, rootD
       : clearsControls
         ? candidate
         : fitBounds({ w: boxW, h: boxH }, bounds, VIEW_OPT);
+  const refit = refitKey({ w: boxW, h: boxH }, shape, fitEpoch);
 
   return (
     <InteractContext.Provider value={interact}>
@@ -705,7 +711,7 @@ export function FlowCanvas({ flow, shape, edgeStyle, pins, fitPins, onPin, rootD
           preventScrolling
           proOptions={{ hideAttribution: true }}
         >
-          <AutoView {...view} />
+          <AutoView refit={refit} view={view} />
           <ZoomButtons />
         </ReactFlow>
       </div>

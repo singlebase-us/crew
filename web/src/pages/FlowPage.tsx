@@ -92,8 +92,10 @@ export function FlowPage({ rootDirs, rootTitles, staffAgents, statuses, onOpenTe
   const [layout, setLayout] = useState<LayoutName>(() => stored(LAYOUT_KEY, parseLayout));
   // 拖过的节点位置，每种布局一份，记在 localStorage，直到点「复位位置」（#296 demo）。
   const [pins, setPins] = useState<Pins>(() => stored(pinsKey(layout), parsePins));
-  // 松手后的位置表：视口按它把拖出布局的节点也包进来（评审 P1-1）；拖动中不跟着变，视口不会一边拖一边跳。
+  // 松手后的位置表：重铺视口时按它把拖出布局的节点也包进来（评审 P1-1）；拖动中不跟着变。
   const [settled, setSettled] = useState<Pins>(pins);
+  // 位置表被整张换掉（换到另一种布局、复位拖过的位置）的次数：只有这时连同视口一起重铺，松手不重铺（#436）。
+  const [fitEpoch, setFitEpoch] = useState(0);
   const full = useFullscreen();
   const isFull = full.on;
 
@@ -122,6 +124,8 @@ export function FlowPage({ rootDirs, rootTitles, staffAgents, statuses, onOpenTe
     const saved = stored(pinsKey(next), parsePins);
     setPins(saved);
     setSettled(saved);
+    // 再点一次已选的布局不重铺：保住用户缩放、平移过的视口。
+    if (next !== layout) setFitEpoch((n) => n + 1);
   };
   /** 拖动中只改内存，松手（`done`）才写 localStorage。 */
   const pin = useCallback(
@@ -136,6 +140,8 @@ export function FlowPage({ rootDirs, rootTitles, staffAgents, statuses, onOpenTe
   const resetPins = () => {
     setPins(new Map());
     setSettled(new Map());
+    // 没拖过时复位什么也不变（视口也不动）；拖过才连同视口铺回去。
+    if (pins.size > 0) setFitEpoch((n) => n + 1);
     save(pinsKey(layout), "{}");
   };
   // 已经不在图上的地址不再占着位置（下次重新上岗是新终端）。
@@ -225,6 +231,7 @@ export function FlowPage({ rootDirs, rootTitles, staffAgents, statuses, onOpenTe
             edgeStyle={edgeStyleOf(layout)}
             pins={livePins}
             fitPins={settled}
+            fitEpoch={fitEpoch}
             onPin={pin}
             rootDirs={rootDirs}
             rootTitles={rootTitles}
