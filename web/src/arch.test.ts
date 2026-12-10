@@ -1492,3 +1492,107 @@ test("a card border goes neutral in the same frame the chip leaves working (PLAN
   ]);
   assert.deepEqual(workPaintTransitions(".edge.tree { transition: stroke-width var(--flow-motion); }"), []);
 });
+
+/** 顶栏的三段（左栏顶部、主区顶栏、右栏顶部）各自最后写下的 `background` / `border-bottom`（crew-rs#435）。 */
+function chromeSegments(css: string): Record<string, { background: string | null; border: string | null }> {
+  const segments: Record<string, { background: string | null; border: string | null }> = {
+    header: { background: null, border: null },
+    ".aside-head": { background: null, border: null },
+    ".rail-head": { background: null, border: null },
+  };
+  const decl = (body: string, prop: string) => new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "u").exec(body)?.[1]?.trim() ?? null;
+  for (const rule of cssRules(css.replace(/\/\*[\s\S]*?\*\//gu, ""))) {
+    for (const selector of rule.selectors) {
+      const segment = segments[selector];
+      if (segment === undefined) continue;
+      segment.background = decl(rule.body, "background(?:-color)?") ?? segment.background;
+      segment.border = decl(rule.body, "border-bottom") ?? segment.border;
+    }
+  }
+  return segments;
+}
+
+test("the topbar segments over the sidebar, the tabs and the right rail share one chrome colour", () => {
+  for (const [selector, segment] of Object.entries(chromeSegments(readCss()))) {
+    assert.equal(segment.background, "var(--chrome)", `${selector} background`);
+    assert.equal(segment.border, "1px solid var(--chrome-line)", `${selector} border-bottom`);
+  }
+  // 反例：#435 之前右栏顶部跟着 #rail 的 --panel，下边线是 --line。
+  assert.deepEqual(chromeSegments(".rail-head { border-bottom: 1px solid var(--line); }")[".rail-head"], { background: null, border: "1px solid var(--line)" });
+});
+
+/**
+ * 顶栏一行的按钮行有没有都留出 `--bar-pad` 的上内边距（crew-rs#435：「+」与分支按钮、侧栏开关不在一条线上）。
+ * 返回缺了的选择器；`--bar-pad` 本身要按标签高度算，标签高度一改它跟着变。
+ */
+function topbarMidline(css: string): string[] {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const problems: string[] = [];
+  if (!/--bar-pad:\s*calc\(var\(--topbar-h\) - var\(--tab-h\) \+ 1px\)/u.test(plain)) problems.push("--bar-pad");
+  const padded = new Set<string>();
+  for (const rule of cssRules(plain)) {
+    const top = /(?:^|;)\s*padding-top\s*:\s*([^;]+)/u.exec(rule.body)?.[1]?.trim();
+    for (const selector of rule.selectors) {
+      if (top === "var(--bar-pad)") padded.add(selector);
+      // 后面的 `padding` 简写会把上内边距冲掉。
+      else if (padded.has(selector) && /(?:^|;)\s*padding\s*:/u.test(rule.body)) padded.delete(selector);
+    }
+  }
+  for (const selector of [".aside-head", ".rail-head", ".tb-left", ".tb-right"]) if (!padded.has(selector)) problems.push(selector);
+  return problems;
+}
+
+test("every button row of the topbar sits on the tab midline", () => {
+  assert.deepEqual(topbarMidline(readCss()), []);
+  // 反例：#435 之前按钮行在 40px 的正中，没有上内边距。
+  assert.deepEqual(topbarMidline(":root { --bar-pad: calc(var(--topbar-h) - var(--tab-h) + 1px); } .aside-head, .rail-head { padding: 0 12px; }"), [".aside-head", ".rail-head", ".tb-left", ".tb-right"]);
+});
+
+/**
+ * 右栏顶部一行放不下时谁让（crew-rs#435 评审 P0-1）：标题不缩、分支按钮能缩且留得下图标、带窗口按钮很窄时分支按钮
+ * 不画。返回缺了的那几条。实际几何（桌面宽度、长分支名）由 #435 报告里的浏览器脚本量。
+ */
+/** 右栏标题「CHANGES」在 11.5px 大写下的实测宽度（headless Chromium，#435）。 */
+const RAIL_TITLE_PX = 62;
+
+function railHeadFits(css: string): string[] {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const body = (selector: string) =>
+    cssRules(plain.replace(/@container[^{]*\{([^{}]*\{[^{}]*\})\s*\}/gu, ""))
+      .filter((rule) => rule.selectors.includes(selector))
+      .map((rule) => rule.body)
+      .join(";");
+  const problems: string[] = [];
+  if (!/flex\s*:\s*1 0 auto/u.test(body(".rail-head .rail-title"))) problems.push("title must not shrink");
+  const branch = body(".rail-head .icon-btn.tb-branch");
+  if (!/flex\s*:\s*0 1 auto/u.test(branch) || !/min-width\s*:\s*28px/u.test(branch)) problems.push("branch must shrink down to its icon");
+  if (!/container\s*:\s*rail-head \/ inline-size/u.test(body(".rail-head"))) problems.push("rail head must be a size container");
+  const hide = /@container rail-head \(max-width: (\d+)px\)\s*\{\s*\.rail-head:has\(\.win-buttons\) \.tb-branch\s*\{\s*display:\s*none;?\s*\}\s*\}/u.exec(plain);
+  if (hide === null) {
+    problems.push("branch must hide when the window buttons leave no room");
+    return problems;
+  }
+  // 阈值不能小于这一行在只剩图标时的内容宽度（评审 P1-3：少算一个间距，右栏 288–295 时「关闭」伸出窗口）。
+  // 标题宽度量不出来，按英文「CHANGES」实测 62px；其余都从 CSS 读。
+  const px = (text: string, re: RegExp) => Number(re.exec(text)?.[1] ?? Number.NaN);
+  const gap = px(body(".rail-head"), /(?:^|;)\s*gap\s*:\s*(\d+)px/u);
+  const icon = px(plain, /--icon:\s*(\d+)px/u);
+  const win = px(body(".win-button"), /(?:^|;)\s*width\s*:\s*(\d+)px/u);
+  const winGap = px(body(".rail-head .win-buttons"), /margin-left\s*:\s*(\d+)px/u);
+  const need = RAIL_TITLE_PX + gap + 28 + gap + icon + gap + winGap + 3 * win;
+  if (!(Number(hide[1]) >= need)) problems.push(`branch hides below ${hide[1]}px but the row needs ${need}px`);
+  return problems;
+}
+
+test("the right rail header keeps its title and buttons inside the rail when space runs out", () => {
+  assert.deepEqual(railHeadFits(readCss()), []);
+  // 反例：评审 P1-3，阈值 273 少算了一个间距。
+  assert.deepEqual(railHeadFits(readCss().replace("(max-width: 290px)", "(max-width: 273px)")), ["branch hides below 273px but the row needs 282px"]);
+  // 反例：#435 第一版，分支按钮 flex: none、标题可以压到 0。
+  assert.deepEqual(railHeadFits(".rail-head .rail-title { flex: 1; min-width: 0; } .icon-btn.tb-branch { width: auto; }"), [
+    "title must not shrink",
+    "branch must shrink down to its icon",
+    "rail head must be a size container",
+    "branch must hide when the window buttons leave no room",
+  ]);
+});

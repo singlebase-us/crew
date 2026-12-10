@@ -2,6 +2,7 @@
 //
 // 返回 `Reply<T>`：需要版本号的写操作（档案）从 `etag` 拿 `If-Match`。
 
+import { changesFileQuery } from "./changesQuery";
 import { request, type Reply } from "./client";
 import type {
   ChangesDetail,
@@ -153,22 +154,14 @@ export const api = {
       file: { path: string; orig: string | null; commit: string | null; staged: boolean },
       signal?: AbortSignal,
     ): Promise<Reply<FileDiff>> {
-      const query = [`path=${encodeURIComponent(file.path)}`];
-      if (file.orig !== null) query.push(`orig=${encodeURIComponent(file.orig)}`);
-      if (file.commit !== null) query.push(`commit=${encodeURIComponent(file.commit)}`);
-      if (file.staged) query.push("staged=1");
-      return request<FileDiff>(`/api/changes/${address}/diff?${query.join("&")}`, get(signal));
+      return request<FileDiff>(`/api/changes/${address}/diff?${changesFileQuery(file)}`, get(signal));
     },
     image(
       address: string,
       file: { path: string; orig: string | null; commit: string | null; staged: boolean; side: "old" | "new" },
       signal?: AbortSignal,
     ): Promise<Reply<ImageBlob>> {
-      const query = [`path=${encodeURIComponent(file.path)}`, `side=${file.side}`];
-      if (file.orig !== null) query.push(`orig=${encodeURIComponent(file.orig)}`);
-      if (file.commit !== null) query.push(`commit=${encodeURIComponent(file.commit)}`);
-      if (file.staged) query.push("staged=1");
-      return request<ImageBlob>(`/api/changes/${address}/image?${query.join("&")}`, get(signal));
+      return request<ImageBlob>(`/api/changes/${address}/image?${changesFileQuery(file)}`, get(signal));
     },
   },
 

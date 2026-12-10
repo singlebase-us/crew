@@ -2869,7 +2869,7 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
 
 #### 4.40.1 已定
 
-- 用户已定：只看本分支（未提交的改动 + `git log HEAD`，带提交图）；不和任何分支比较；永远只读；图片能预览；整页改动页全局最多一个；右栏粘住上一个 agent；徽标只显示文件数。
+- 用户已定：只看本分支（未提交的改动 + `git log HEAD`，带提交图）；不和任何分支比较；永远只读；图片能预览；整页改动页全局最多一个；右栏粘住上一个 agent；左栏实例行不显示改动文件数徽标。
 - 用户 2026-12-10 定（Commander 转达，ADR §8）：
   1. 显示左栏里的全部实例，每个实例按它自己的 `crew.project` 核对；
   2. `/mnt/c` 不特殊处理，作为已知限制；
@@ -2964,6 +2964,13 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
 - 图片接口回 409 时，只显示文本 diff。
 - 32 处「ADR 0005 / ADR §x」改成 0011；`ChangesRail.tsx` 的「of this project」改成「in a git worktree」。
 - 页面隐藏时停止轮询，demo 已经做了，不用改。
+- **真机反馈（crew-rs#435，用户 2026-12-10）**：
+  - 提交里的文件 `staged` 为假（`parse::commit_files`）；页面拼 diff / 图片的 query 走 `web/src/api/changesQuery.ts::changesFileQuery`，有 `commit` 时不带 `staged`。原来后端给的是真，mock 给的是假，所以只在真后端上点开历史文件才回 400。
+  - 历史去掉「加载更早的提交」按钮：列表底部放一个哨兵（`IntersectionObserver`），看得见就把 `limit` 加 30；上一批回来之前不再发，`has_more` 为假或到 1000 条后不再发；占位高度固定，不写「载入中」。
+  - 整页里取回的 diff、图片按（地址、路径、旧路径、commit、暂存与否，图片再加哪一侧）缓存在页面里（`changes/diffCache.ts`），只用来显示：后端没有内容版本，状态列与增删数相同不代表内容相同，所以未提交的改动每次展开、版本变了、点「刷新」都重取，回来之前先显示缓存里的那份（不缩成占位、不跳），回来后就地换掉；提交里的文件命中就不再取。总字节数有上限（diff 16 MiB、图片 48 MiB，最久没用的先丢），标签页关掉或换 agent 时随页面释放。第一次取时只占一块空白，不写「载入中」。
+  - 分支按钮 `#rail-branch` 收进右栏顶部那一行，右栏收起时跟着收起，顶栏只留 `#rail-toggle`。那一行放不下时标题、收起按钮、窗口按钮不让：分支名先省略，最窄只剩图标；带窗口按钮、连图标都放不下时不画（容器查询，`web/src/arch.test.ts` 检查）。
+  - 鼠标点右栏的 `#rail-branch` / `#rail-toggle`、左栏底部的设置 / 协作图 / lint / 帮助后，焦点交回内容区，不留焦点框；键盘按的照旧留在按钮（或跟到替换按钮）上。
+  - 右栏顶部那一行的底色、下边线与顶栏、左栏顶部同为 `--chrome` / `--chrome-line`（`web/src/arch.test.ts` 检查）。
 
 #### 4.40.6 刷新与开销
 
@@ -2987,6 +2994,7 @@ CH1 单测与 CH2 集成测试均列完整名称，由 `make test-lib M=arch_tes
 |---|---|
 | `tests/serve_changes.rs` | 只读与安全：`tests/serve_changes.rs::status_does_not_rewrite_the_index`、`tests/serve_changes.rs::reads_while_index_lock_is_held`、`tests/serve_changes.rs::repo_config_programs_are_not_run`、`tests/serve_changes.rs::repo_config_does_not_change_the_diff_format` |
 | | 期限与并发：`tests/serve_changes.rs::detail_has_one_deadline_for_all_git_calls`、`tests/serve_changes.rs::summary_budget_counts_hc_calls`、`tests/serve_changes.rs::summary_marks_slow_instances_budget_and_keeps_others`、`tests/serve_changes.rs::third_changes_request_is_503_with_hint_and_leaves_workers_for_others` |
+| | 页面与后端的 query 契约（crew-rs#435）：`tests/serve_changes.rs::commit_files_open_with_the_query_the_page_builds`（提交文件行上 `staged` 为假，逐行回填成 `/diff` 与 `/image` old / new，含重命名的 `orig`），页面有 `commit` 不带 `staged` 由前端一侧守：`web/src/api/changesQuery.test.ts::a commit file never sends staged, even when its row says staged` |
 | | 路由与参数：`tests/serve_changes.rs::route_split_reads_sub_paths_and_refuses_slashes`、`tests/serve_changes.rs::changes_query_errors_match_across_transports`（含路径越界、状态列表外路径、短 SHA 和超限分页）、`tests/serve_changes.rs::http_changes_routes_return_repository_data`（含百分号编码路径）、`tests/serve_changes.rs::pathspec_magic_is_literal`、`tests/serve_changes.rs::index_side_reads_stage_zero`、`tests/serve_changes.rs::commit_outside_branch_is_404`、`tests/serve_changes.rs::branch_named_like_a_sha_is_not_used`、`tests/serve_changes.rs::refusals_are_409_without_conflict_flag` |
 | | 历史：`tests/serve_changes.rs::log_pages_with_has_more`、`tests/serve_changes.rs::log_limit_over_100_is_accepted`、`tests/serve_changes.rs::log_is_in_date_order_children_before_parents`、`tests/serve_changes.rs::merge_commit_lists_parents_and_files_against_first_parent` |
 | | 内容：`tests/serve_changes.rs::unmerged_file_diff_is_flagged`、`tests/serve_changes.rs::image_sides_follow_the_diff_sides`、`tests/serve_changes.rs::untracked_lines_are_counted_only_for_listed_files` |
@@ -3001,6 +3009,7 @@ CH1 单测与 CH2 集成测试均列完整名称，由 `make test-lib M=arch_tes
 | `src/changes/image.rs` 单测 | `changes::image::tests::recognizes_supported_headers_and_svg_prologues`（含 LFS 指针不算图片） |
 | `src/infra/base64.rs` 单测 | `infra::base64::tests::base64_pads_and_matches_the_rfc_4648_vectors` |
 | `web/src/changes/source.test.ts`（CH3） | 同时最多 2 个、轮询优先、同 URL 合并、503 时轮询保留旧数据、diff 重试 3 次、abort 不提前释放名额、合并后一方 abort 另一方照样拿到结果、排队中的请求 abort 后不再发出；另有一条：历史的键在详情失败时不变（纯函数） |
+| `web/src/changes/diffCache.test.ts`（crew-rs#435） | `diffCache.test.ts::an uncommitted file is fetched again even when the cache has the same version, showing the cached copy meanwhile`、`diffCache.test.ts::a file in a commit is not fetched again once cached, and a refresh does not refetch it`、`diffCache.test.ts::the cache keeps one copy per file and drops the least recently used past its byte budget` |
 | 只在 unix 上跑 | 使用 shell 脚本或 Windows 禁用的文件名的用例标 `#[cfg(unix)]`。其余用例使用真实 Git。 |
 | 现有测试不改 | hc 的期限测试（`hc::tests::invoke_gives_up_after_the_deadline_and_kills_the_child` 等，证明搬进 `infra/proc.rs` 前后行为一样）；`arch_tests::desktop_expects_the_served_api_level`（仍是 8）；`arch_tests::only_allowlisted_files_spawn_processes`（`SPAWN_ALLOWED` 多一行） |
 | 检查 | `git grep -n 'Command::new' -- src/infra/proc.rs` 无输出 |
@@ -3013,7 +3022,7 @@ CH1 单测与 CH2 集成测试均列完整名称，由 `make test-lib M=arch_tes
 |---|---|---|---|---|
 | CH1 | 搬家（`infra/proc.rs`、`infra/base64.rs`）；`main_root_of`；`src/hc/` 的 `list_crew_instances_within`；`src/changes/`（含 `Deadline`、`Sub`、`worktree_file`）；`LAYERS` / `SPAWN_ALLOWED` 登记 | senior-be | 3.5 人日 | `make test-lib M=changes`、`make test-lib M=hc`、`make test-lib M=serve::ws` 通过 |
 | CH2 | serve 路由、路由切分、`query_value`、并发名额、`tests/serve_changes.rs` | senior-be（或 junior-be，由 senior-be 复核） | 1.5 人日 | 用 HTTP 调试端口能拿到 JSON |
-| CH3 | demo 合入并接线（4.40.5，含限流层与历史按 HEAD 重取） | senior-fe | 1.5 人日 | app 里出现徽标、右栏、整页改动页 |
+| CH3 | demo 合入并接线（4.40.5，含限流层与历史按 HEAD 重取） | senior-fe | 1.5 人日 | app 里出现右栏与整页改动页 |
 | CH4 | 真机：WSL 的 app、`/mnt/c` 上的 worktree（左栏不卡）、原生 Windows（要有 Windows 版 git）；verify-crew 加 `references/features/changes.md` | verify / Commander | 0.5 人日 | 证据写在仓库外 |
 
 CH1 → CH2 有先后。CH3 可以和 CH1、CH2 并行，任意顺序合并：页面对 404 会退化。architect 评审 CH1、CH2。

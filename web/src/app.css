@@ -4,6 +4,9 @@
 :root {
   --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
   /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸。 */
+  /* 顶栏这一行（左栏顶部、主区顶栏、右栏顶部）的按钮与文字都对齐标签的中线（crew-rs#435）：标签贴着下边线、
+     往下多伸 1px，所以中线在顶部往下 `--bar-pad` 之后那一段的正中；三段的按钮行都留这么多上内边距。 */
+  --bar-pad: calc(var(--topbar-h) - var(--tab-h) + 1px);
   --topbar-h: 40px; --tab-h: 32px; --tab-min: 120px; --tab-max: 240px; --tab-slot: 20px;
   --rail: 2px; --icon: 26px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
@@ -956,10 +959,15 @@ button.twisty:hover { color: var(--fg); }
 #rail { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--panel); }
 .rail-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--sash-hit) / -2); width: var(--sash-hit); z-index: 5; cursor: col-resize; touch-action: none; }
 /* 顶部一行与顶栏、`.aside-head` 同高同线（`header, .aside-head` 那条规则的尺寸）；桌面 app 里也是拖动区，窗口按钮贴右边。 */
-.rail-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); }
-.rail-head .rail-title { flex: 1; min-width: 0; }
+/* 右栏顶部那一行是顶栏的右段：底色、下边线和顶栏、左栏顶部用同一组变量（`--chrome` / `--chrome-line`，crew-rs#435：
+   原来跟着 #rail 的 --panel，浅色下比左段亮一截）。 */
+.rail-head { flex: 0 0 var(--topbar-h); height: var(--topbar-h); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--chrome-line); background: var(--chrome); }
 .rail-head:has(.win-buttons) { padding-right: 0; }
-.rail-head .win-buttons { margin-left: 4px; }
+.rail-head .win-buttons { margin-left: 4px; margin-top: calc(-1 * var(--bar-pad)); }
+/* 顶栏一行的按钮对齐标签中线（`--bar-pad`，crew-rs#435）：原来按钮在 40px 的正中（19.5），标签与「+」在 24，差半个
+   图标高。窗口按钮仍要从窗口顶边铺到下边线，在右栏里用负的上外边距抵掉；在主区顶栏里它们直接挂在 header 上，不受影响。
+   检查：`web/src/arch.test.ts` 的 `topbarMidline`，实测见 crew-rs#435 报告。 */
+.aside-head, .rail-head, .tb-left, .tb-right { padding-top: var(--bar-pad); }
 .rail-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
 .rail-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .rail-scrim { display: none; }
@@ -977,9 +985,18 @@ button.twisty:hover { color: var(--fg); }
 /* 两个切换各占一半、文字在自己那一半里居中（用户 2026-12-09）。 */
 .tabs.rail-tabs { gap: 0; padding: 0; }
 .rail-tabs .tab { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 7px 10px; font-size: 12.5px; }
-/* 顶栏的分支按钮（用户 2026-12-09）：图标 + 右栏跟着的 agent 的分支名，太长省略号收尾；右栏开着时同开关按钮一样有选中底色。 */
+/* 右栏顶部的分支按钮（用户 2026-12-09；crew-rs#435 从顶栏收进右栏）：图标 + 右栏跟着的 agent 的分支名，太长省略号收尾。 */
 .icon-btn.tb-branch { width: auto; max-width: 220px; gap: 5px; padding: 0 7px; }
-.tb-branch.on { background: var(--panel2); color: var(--fg); }
+/* 右栏顶部一行放不下时（crew-rs#435 评审 P0-1）：标题与收起按钮、窗口按钮不让，分支按钮先缩（分支名省略号收尾，
+   最窄只剩图标）；连图标都放不下（桌面 app 带窗口按钮、右栏接近最窄）就整个不画，它和收起按钮是同一个动作。
+   290px 量的是内容盒（不含左内边距 14）：标题约 62 + 间距 8 + 只剩图标的分支按钮 28 + 间距 8 + 收起按钮 26 + 间距 8
+   + 窗口按钮左外边距 4 + 窗口按钮 3×46，共 282；多留 8px 给 Windows 字体下更宽的标题。
+   检查：`web/src/arch.test.ts` 的 `railHeadFits`，实测见 #435 报告（桌面宽度、长分支名、带窗口按钮）。 */
+.rail-head { container: rail-head / inline-size; }
+.rail-head .rail-title { flex: 1 0 auto; }
+.rail-head .icon-btn.tb-branch { flex: 0 1 auto; min-width: 28px; overflow: hidden; }
+.rail-head .tb-branch > svg { flex: none; }
+@container rail-head (max-width: 290px) { .rail-head:has(.win-buttons) .tb-branch { display: none; } }
 .tb-branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 /* 只这两个切换按钮不画全局 `:focus-visible` 的方框（用户 2026-12-09：←/→ 切换后留下的框很扎眼）。可达性：Tabs 是自动激活，
    焦点总在选中项上，选中项有底部强调线；键盘聚焦时再加一层底色，Tab 进来时也看得出焦点在这里。别处的焦点框不动。 */
@@ -991,6 +1008,8 @@ button.twisty:hover { color: var(--fg); }
 .chg-hist { gap: 6px; padding-left: 8px; }
 .chg-graph { flex: none; width: var(--graph-w, 16px); height: var(--row-graph, 26px); align-self: stretch; margin: 0 2px 0 0; }
 .chg-more-btn { margin: 8px 14px 0; }
+/* 历史自动加载的哨兵：固定高度占位，批次回来时底部不跳（ChangesRail.tsx::MoreSentinel）。 */
+.chg-more-sentinel { height: 24px; }
 /* 整页：顶部第二行（在看什么 + 全部展开 / 收起），下面一条长卷，每个文件一块。 */
 .chg-bar { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 2px 8px 2px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 13px; min-height: 32px; }
 .chg-showing { min-width: 0; display: inline-flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; }
@@ -1073,6 +1092,8 @@ button.twisty:hover { color: var(--fg); }
 .chg-diff-scroll { overscroll-behavior-x: contain; }
 .chg-diff-scroll:focus-visible { outline-offset: -2px; }
 .chg-diff-note { padding: 16px; font-size: 13px; }
+/* diff 第一次取回之前的占位：不写字、不闪，只占住大约三行的高度，回来后就地换成 diff（DiffView.tsx）。 */
+.chg-diff-pending { min-height: 60px; }
 .chg-diff-note.err, .chg-more.err { color: var(--b); }
 .chg-trunc { margin: 8px 16px 16px; padding: 8px 12px; max-width: 80ch; border: 1px solid var(--line2); border-left: 2px solid var(--b); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
 /* diff 行：旧行号、新行号、正文（含符号）。行号与符号不进选区，复制出来是干净的代码。 */

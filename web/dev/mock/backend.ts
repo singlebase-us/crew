@@ -259,6 +259,13 @@ function changesReply(path: string, query: string): WireReply {
         : rest.endsWith("/image")
           ? [rest.slice(0, -6), "image"]
           : [rest, ""];
+  // `staged` 的规矩照真后端（`src/serve/mod.rs`、`changes::FileQuery::validate`）：只认 `1`，和 `commit` 不能同时给。
+  // mock 以前不管，crew-rs#435 的 400 只在真后端上才露出来。
+  if (sub === "image" || sub === "diff") {
+    const staged = params.get("staged");
+    if (staged !== null && staged !== "1") return problem(400, "invalid staged parameter", "use staged=1 or omit it");
+    if (staged !== null && params.has("commit")) return problem(400, "staged and commit cannot be used together", "choose either a staged change or a commit");
+  }
   if (sub === "image") {
     const side = params.get("side") === "old" ? "old" : "new";
     const image = changes.imageSide(address, params.get("path") ?? "", side, params.get("commit"), params.get("staged") === "1");

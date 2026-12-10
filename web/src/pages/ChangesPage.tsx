@@ -10,16 +10,21 @@
 // 没有暂存 / 提交 / 丢弃按钮（ADR 0011 §3.2），也没有「打开终端」（用户 2026-12-09 去掉）。
 
 import { ChevronsDownUp, ChevronsUpDown, GitBranch, GitCommitHorizontal, RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HttpError } from "../api/client";
-import type { ChangeFile } from "../api/types";
+import type { ChangeFile, FileDiff, ImageBlob } from "../api/types";
 import { Ago, GroupHead } from "../changes/ChangeLists";
 import { FileDiffSection } from "../changes/DiffView";
 import { type ChangesPick, agoOf, dataOf, fileGroups, fileKey, isExpanded, type Load, setAll } from "../changes/model";
-import { useChangesDetail, useCommitFiles } from "../changes/useChanges";
+import { diffBytes, imageBytes, VersionedCache } from "../changes/diffCache";
+import { DiffCacheContext, type DiffCaches, useChangesDetail, useCommitFiles } from "../changes/useChanges";
 import { useT } from "../i18n/I18nProvider";
 import { Hint } from "../widgets/Tooltip";
 import { FailureInline } from "../widgets/Failure";
+
+/** 页面缓存的上限（`diffCache.ts`，按最久没用的先丢）：diff 单个最多约 400 KB，图片一侧最多 5 MiB。 */
+const DIFF_CACHE_BYTES = 16 * 1024 * 1024;
+const IMAGE_CACHE_BYTES = 48 * 1024 * 1024;
 
 export interface ChangesPageProps {
   address: string;
@@ -47,6 +52,18 @@ export function ChangesPage({ address, name, pick, opened }: ChangesPageProps) {
   /** 定位之后短暂盯住目标的 ResizeObserver（见下面定位那个 effect）。 */
   const pin = useRef<ResizeObserver | null>(null);
   useEffect(() => () => pin.current?.disconnect(), []);
+  /** 这一页取回的 diff / 图片（`diffCache.ts`）：标签页开着就留着，关掉或换 agent（按地址重挂）时释放。 */
+  const [stores] = useState(() => ({
+    diffs: new VersionedCache<FileDiff>(DIFF_CACHE_BYTES, diffBytes),
+    images: new VersionedCache<ImageBlob>(IMAGE_CACHE_BYTES, imageBytes),
+  }));
+  /** 「刷新」按的次数：展开着的未提交文件跟着重取（缓存里的那份先留在屏幕上）。 */
+  const [generation, setGeneration] = useState(0);
+  const caches = useMemo<DiffCaches>(() => ({ ...stores, generation }), [stores, generation]);
+  const refresh = () => {
+    detail.refresh();
+    setGeneration((n) => n + 1);
+  };
 
   const show = (sha: string | null) => {
     setCommit(sha);
@@ -114,104 +131,106 @@ export function ChangesPage({ address, name, pick, opened }: ChangesPageProps) {
   const total = files.reduce((sum, file) => ({ add: sum.add + (file.additions ?? 0), del: sum.del + (file.deletions ?? 0) }), { add: 0, del: 0 });
 
   return (
-    <div className="chg-page" data-address={address}>
-      <div className="chg-top">
-        <Hint label={name}>
-          <h1 className="chg-title">{name}</h1>
-        </Hint>
-        {d === null ? null : (
-          <span className="chg-branch">
-            <GitBranch size={13} aria-hidden="true" />
-            <span className="mono">{d.branch ?? t("(detached HEAD)")}</span>
-          </span>
-        )}
-        {/* 顶部紧凑（用户 2026-12-09）：worktree 路径跟在分支后面同一行，放不下时省略号收尾；按钮在下面的概要栏里。 */}
-        {d !== null ? <Hint label={d.worktree}><span className="chg-path-line faint mono">{d.worktree}</span></Hint> : null}
-      </div>
-      {ended ? <div className="banner">{t("This terminal has ended. The page shows the last changes that were read.")}</div> : null}
-      {d !== null && d.state === "gone" ? (
-        <div className="banner">{d.reason ?? t("The worktree directory of this instance no longer exists.")}</div>
-      ) : null}
-      <PageBody load={detail.load}>
-        <div className="chg-bar">
-          {commit === null ? (
-            <span className="chg-showing">
-              <b>{t("Uncommitted changes")}</b>
-              <span className="faint">{t(["{n} file", "{n} files"], { n: d?.files ?? files.length })}</span>
-              <span className="chg-num">
-                <span className="chg-add">+{total.add}</span>
-                <span className="chg-del">-{total.del}</span>
-              </span>
+    <DiffCacheContext.Provider value={caches}>
+      <div className="chg-page" data-address={address}>
+        <div className="chg-top">
+          <Hint label={name}>
+            <h1 className="chg-title">{name}</h1>
+          </Hint>
+          {d === null ? null : (
+            <span className="chg-branch">
+              <GitBranch size={13} aria-hidden="true" />
+              <span className="mono">{d.branch ?? t("(detached HEAD)")}</span>
             </span>
-          ) : (
-            <span className="chg-showing">
-              <GitCommitHorizontal size={14} aria-hidden="true" />
-              <span className="chg-sha mono">{shown?.commit.short ?? commit.slice(0, 7)}</span>
-              <b className="chg-subject">{shown?.commit.subject ?? ""}</b>
-              {shown === null ? null : (
-                <span className="faint chg-when">
-                  {shown.commit.author_name} · <Ago row={{ ago: agoOf(shown.commit.author_time, Date.now()) }} />
+          )}
+          {/* 顶部紧凑（用户 2026-12-09）：worktree 路径跟在分支后面同一行，放不下时省略号收尾；按钮在下面的概要栏里。 */}
+          {d !== null ? <Hint label={d.worktree}><span className="chg-path-line faint mono">{d.worktree}</span></Hint> : null}
+        </div>
+        {ended ? <div className="banner">{t("This terminal has ended. The page shows the last changes that were read.")}</div> : null}
+        {d !== null && d.state === "gone" ? (
+          <div className="banner">{d.reason ?? t("The worktree directory of this instance no longer exists.")}</div>
+        ) : null}
+        <PageBody load={detail.load}>
+          <div className="chg-bar">
+            {commit === null ? (
+              <span className="chg-showing">
+                <b>{t("Uncommitted changes")}</b>
+                <span className="faint">{t(["{n} file", "{n} files"], { n: d?.files ?? files.length })}</span>
+                <span className="chg-num">
+                  <span className="chg-add">+{total.add}</span>
+                  <span className="chg-del">-{total.del}</span>
                 </span>
-              )}
-            </span>
-          )}
-          <span className="chg-top-gap" />
-          {/* 刷新 / 全部展开 / 全部收起：概要栏右端（用户 2026-12-09：从页面顶部挪下来；看提交时同样在这里）。 */}
-          <div className="chg-tools" role="group" aria-label={t("Changes page actions")}>
-            <Hint label={t("Refresh")}>
-              <button type="button" className="icon-btn" aria-label={t("Refresh")} onClick={detail.refresh}>
-                <RefreshCw size={14} aria-hidden="true" />
-              </button>
-            </Hint>
-            <Hint label={t("Expand all")}>
-              <button type="button" className="icon-btn" aria-label={t("Expand all")} disabled={files.length === 0} onClick={() => setOverrides(setAll(files, true))}>
-                <ChevronsUpDown size={14} aria-hidden="true" />
-              </button>
-            </Hint>
-            <Hint label={t("Collapse all")}>
-              <button type="button" className="icon-btn" aria-label={t("Collapse all")} disabled={files.length === 0} onClick={() => setOverrides(setAll(files, false))}>
-                <ChevronsDownUp size={14} aria-hidden="true" />
-              </button>
-            </Hint>
-          </div>
-        </div>
-        <div className="chg-stack" ref={scroller}>
-          {commit === null ? (
-            <>
-              {d !== null && d.file_list.length === 0 ? <p className="chg-clean muted">{t("No uncommitted changes.")}</p> : null}
-              {groups.unstaged.length > 0 ? (
-                <>
-                  <GroupHead count={groups.unstaged.length}>{t("Not staged")}</GroupHead>
-                  {groups.unstaged.map(section)}
-                </>
-              ) : null}
-              {groups.staged.length > 0 ? (
-                <>
-                  <GroupHead count={groups.staged.length}>{t("Staged")}</GroupHead>
-                  {groups.staged.map(section)}
-                </>
-              ) : null}
-              {d !== null && d.files_truncated ? (
-                <p className="chg-more faint">
-                  {t("Only the first {shown} of {total} files are listed. Run git status in the terminal for all of them.", {
-                    shown: d.file_list.length,
-                    total: d.files ?? d.file_list.length,
-                  })}
-                </p>
-              ) : null}
-            </>
-          ) : commitFiles.load.kind === "error" ? (
-            <div className="chg-diff-note err">
-              <FailureInline failure={{ err: commitFiles.load.error }} />
+              </span>
+            ) : (
+              <span className="chg-showing">
+                <GitCommitHorizontal size={14} aria-hidden="true" />
+                <span className="chg-sha mono">{shown?.commit.short ?? commit.slice(0, 7)}</span>
+                <b className="chg-subject">{shown?.commit.subject ?? ""}</b>
+                {shown === null ? null : (
+                  <span className="faint chg-when">
+                    {shown.commit.author_name} · <Ago row={{ ago: agoOf(shown.commit.author_time, Date.now()) }} />
+                  </span>
+                )}
+              </span>
+            )}
+            <span className="chg-top-gap" />
+            {/* 刷新 / 全部展开 / 全部收起：概要栏右端（用户 2026-12-09：从页面顶部挪下来；看提交时同样在这里）。 */}
+            <div className="chg-tools" role="group" aria-label={t("Changes page actions")}>
+              <Hint label={t("Refresh")}>
+                <button type="button" className="icon-btn" aria-label={t("Refresh")} onClick={refresh}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                </button>
+              </Hint>
+              <Hint label={t("Expand all")}>
+                <button type="button" className="icon-btn" aria-label={t("Expand all")} disabled={files.length === 0} onClick={() => setOverrides(setAll(files, true))}>
+                  <ChevronsUpDown size={14} aria-hidden="true" />
+                </button>
+              </Hint>
+              <Hint label={t("Collapse all")}>
+                <button type="button" className="icon-btn" aria-label={t("Collapse all")} disabled={files.length === 0} onClick={() => setOverrides(setAll(files, false))}>
+                  <ChevronsDownUp size={14} aria-hidden="true" />
+                </button>
+              </Hint>
             </div>
-          ) : shown === null ? (
-            <p className="chg-clean muted">{t("Loading…")}</p>
-          ) : (
-            files.map(section)
-          )}
-        </div>
-      </PageBody>
-    </div>
+          </div>
+          <div className="chg-stack" ref={scroller}>
+            {commit === null ? (
+              <>
+                {d !== null && d.file_list.length === 0 ? <p className="chg-clean muted">{t("No uncommitted changes.")}</p> : null}
+                {groups.unstaged.length > 0 ? (
+                  <>
+                    <GroupHead count={groups.unstaged.length}>{t("Not staged")}</GroupHead>
+                    {groups.unstaged.map(section)}
+                  </>
+                ) : null}
+                {groups.staged.length > 0 ? (
+                  <>
+                    <GroupHead count={groups.staged.length}>{t("Staged")}</GroupHead>
+                    {groups.staged.map(section)}
+                  </>
+                ) : null}
+                {d !== null && d.files_truncated ? (
+                  <p className="chg-more faint">
+                    {t("Only the first {shown} of {total} files are listed. Run git status in the terminal for all of them.", {
+                      shown: d.file_list.length,
+                      total: d.files ?? d.file_list.length,
+                    })}
+                  </p>
+                ) : null}
+              </>
+            ) : commitFiles.load.kind === "error" ? (
+              <div className="chg-diff-note err">
+                <FailureInline failure={{ err: commitFiles.load.error }} />
+              </div>
+            ) : shown === null ? (
+              <p className="chg-clean muted">{t("Loading…")}</p>
+            ) : (
+              files.map(section)
+            )}
+          </div>
+        </PageBody>
+      </div>
+    </DiffCacheContext.Provider>
   );
 }
 

@@ -55,7 +55,8 @@ export function FileDiffSection({ address, file, commit, expanded, onToggle }: F
       {expanded ? (
         <div className="chg-sec-body" id={bodyId}>
           {image === null ? null : <ImageDiff address={address} file={file} commit={commit} version={version} onRefused={() => setRefusedAt(version)} />}
-          {image === "raster" ? null : diff.load.kind === "loading" ? <div className="chg-diff-note muted">{t("Loading…")}</div> : null}
+          {/* 首次取的时候不写「载入中」（crew-rs#435）：先占一块空白，回来就地换成 diff；再展开先画页面缓存里的那份，重取回来再换（`diffCache.ts`）。 */}
+          {image === "raster" ? null : diff.load.kind === "loading" ? <div className="chg-diff-pending" role="status" aria-label={t("Loading…")} /> : null}
           {image !== "raster" && diff.load.kind === "error" ? (
             <div className="chg-diff-note err">
               <FailureInline failure={{ err: diff.load.error }} />

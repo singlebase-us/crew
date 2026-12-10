@@ -874,7 +874,8 @@ export function App() {
     const focus = focusBeforeCollapse(
       rail.open,
       active === null ? null : { id: active.id, inPanel: active.closest("#rail") !== null, onHandle: active.closest(".rail-handle") !== null },
-      "rail-toggle",
+      ["rail-toggle", "rail-branch"],
+      inputIntentNow().pointer,
     );
     focusRailToggle.current = focus === "toggle";
     if (focus === "content") focusContent();
@@ -1189,14 +1190,28 @@ export function App() {
             />
             <OverlayScrollbar target={asideBodyRef} />
           </div>
+          {/* 左栏底部的四个按钮：鼠标点了之后焦点交回内容，不留焦点框（crew-rs#435，同左栏行的 `focusContent`）；
+              弹层先接住内容上的焦点，关掉时还回内容。键盘按的焦点留在按钮上（Tab 还能接着走）。 */}
           <AsideFoot
             settingsActive={route.kind === "settings"}
-            onSettings={openSettings}
+            onSettings={() => {
+              openSettings();
+              if (inputIntentNow().pointer) requestAnimationFrame(focusContent);
+            }}
             flowActive={route.kind === "flow"}
-            onFlow={openFlow}
+            onFlow={() => {
+              openFlow();
+              if (inputIntentNow().pointer) requestAnimationFrame(focusContent);
+            }}
             lintBadge={lintBadge}
-            onLint={() => setLintOpen(true)}
-            onHelp={() => setHelpOpen(true)}
+            onLint={() => {
+              if (inputIntentNow().pointer) focusContent();
+              setLintOpen(true);
+            }}
+            onHelp={() => {
+              if (inputIntentNow().pointer) focusContent();
+              setHelpOpen(true);
+            }}
             search={search}
             onSearch={setSearch}
           />
@@ -1229,7 +1244,6 @@ export function App() {
             }
             railOpen={rail.open}
             onToggleRail={toggleRail}
-            railBranch={railAddress === null ? null : { name: terminalLabel(railAddress) ?? railAddress, branch: changeSummaries.get(railAddress)?.branch ?? null }}
           />
           {staff.error !== null ? (
             <div className="banner">
@@ -1287,7 +1301,12 @@ export function App() {
         </div>
         {/* 右侧侧栏（ADR 0011 §3.11）：和左栏对称，是 `.app` 的第三列、从窗口顶到底（用户 2026-12-09）。 */}
         {rail.open ? (
-          <RightRail title={t("Changes")} rail={rail} onHide={toggleRail}>
+          <RightRail
+            title={t("Changes")}
+            rail={rail}
+            onHide={toggleRail}
+            branch={railAddress === null ? null : { name: terminalLabel(railAddress) ?? railAddress, branch: changeSummaries.get(railAddress)?.branch ?? null }}
+          >
             <ChangesRail
               address={railAddress}
               list={changesList.load}

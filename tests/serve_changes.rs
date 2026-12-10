@@ -69,6 +69,70 @@ fn http_changes_routes_return_repository_data() {
     );
 }
 
+/// crew-rs#435：历史里点开文件报「staged and commit cannot be used together」。根因是 `parse::commit_files`
+/// 给提交里的文件写了 `staged: true`。分工：这条守后端那半——提交文件行上的 `staged` 为假，且把每一行
+/// （含重命名的 `orig`）回填成 `/diff` 与 `/image`（old / new）请求都能打开；页面拼 query 时有 `commit` 就不带
+/// `staged`，由前端的 `web/src/api/changesQuery.test.ts` 守（这里的 query 是照它手写的，不是页面生成的）。
+#[test]
+fn commit_files_open_with_the_query_the_page_builds() {
+    let sb = sandbox();
+    let wt = sb.root().join("repo-wt/changes");
+    // 第二个提交：改文本、把图片改名（`orig_path` 那条路），根提交里的图片只有新的一侧。
+    sb.git(&wt, &["mv", "icon.svg", "new.svg"]);
+    sb.git(&wt, &["add", "--", "中 &#+.txt"]);
+    sb.git(&wt, &["commit", "-m", "rename the icon"]);
+    let serve = Serve::start(&sb);
+    let log = serve.get_json("/api/changes/t1/log");
+    let commits = log["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 2);
+    let mut renamed = 0;
+    let mut images = 0;
+    for (index, commit) in commits.iter().enumerate() {
+        let root = index == commits.len() - 1;
+        let sha = commit["sha"].as_str().unwrap();
+        let files = serve.get_json(&format!("/api/changes/t1/files?commit={sha}"));
+        let files = files["files"].as_array().unwrap();
+        assert!(!files.is_empty());
+        for file in files {
+            assert_eq!(file["staged"], false, "{file}");
+            let path = file["path"].as_str().unwrap();
+            let mut query = format!("path={}", encode(path));
+            if let Some(orig) = file["orig_path"].as_str() {
+                renamed += 1;
+                query.push_str(&format!("&orig={}", encode(orig)));
+            }
+            query.push_str(&format!("&commit={sha}"));
+            let res = serve.get(&format!("/api/changes/t1/diff?{query}"));
+            assert_eq!(res.status, 200, "{query}: {}", res.body);
+            if path.ends_with(".svg") {
+                images += 1;
+                let new = serve.get(&format!("/api/changes/t1/image?{query}&side=new"));
+                assert_eq!(new.status, 200, "{query}: {}", new.body);
+                // 根提交里新增的图片没有旧的一侧；改名的那个旧的一侧是 `orig` 的内容。
+                let old = serve.get(&format!("/api/changes/t1/image?{query}&side=old"));
+                assert_eq!(
+                    old.status,
+                    if root { 404 } else { 200 },
+                    "{query}: {}",
+                    old.body
+                );
+            }
+        }
+    }
+    assert_eq!((renamed, images), (1, 2));
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[test]
 fn changes_query_errors_match_across_transports() {
     let sb = sandbox();
