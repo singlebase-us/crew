@@ -1,0 +1,11 @@
+{
+  "address": "t1",
+  "agent": null,
+  "state": "live",
+  "status": {
+    "app": "pi",
+    "msg": "Connection error.: bad port",
+    "state": "error"
+  },
+  "turn": 1
+}
