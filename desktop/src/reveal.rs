@@ -68,7 +68,8 @@ impl UiTheme {
     }
 }
 
-/// `--bg` of the crew page (`web/src/app.css`).
+/// `--bg` of the crew page: `editor.background` of the built-in crew themes
+/// (`web/src/theme/schemes/crew.json`, ADR 0009).
 pub fn crew_background(theme: UiTheme) -> Color {
     match theme {
         UiTheme::Dark => Color(0x0B, 0x0C, 0x0E, 255),
@@ -96,16 +97,29 @@ mod tests {
     /// the gap the page has not covered yet is a different colour.
     #[test]
     fn backgrounds_match_the_page_stylesheets() {
-        let web = include_str!("../../web/src/app.css").to_ascii_lowercase();
+        let crew: serde_json::Value =
+            serde_json::from_str(include_str!("../../web/src/theme/schemes/crew.json")).unwrap();
+        let themes = crew["themes"].as_array().unwrap();
+        for theme in [UiTheme::Dark, UiTheme::Light] {
+            let found = themes
+                .iter()
+                .find(|t| t["appearance"] == theme.tag())
+                .unwrap_or_else(|| panic!("crew.json has no {} theme", theme.tag()));
+            let bg = found["style"]["editor.background"].as_str().unwrap();
+            assert_eq!(
+                bg.to_ascii_lowercase(),
+                hex(crew_background(theme)),
+                "{}",
+                theme.tag()
+            );
+        }
         let ui = include_str!("../ui/src/app.css").to_ascii_lowercase();
-        for (css, color) in [
-            (&web, crew_background(UiTheme::Dark)),
-            (&web, crew_background(UiTheme::Light)),
-            (&ui, chooser_background(UiTheme::Dark)),
-            (&ui, chooser_background(UiTheme::Light)),
+        for color in [
+            chooser_background(UiTheme::Dark),
+            chooser_background(UiTheme::Light),
         ] {
             let decl = format!("--bg: {};", hex(color));
-            assert!(css.contains(&decl), "{decl} is not in the stylesheet");
+            assert!(ui.contains(&decl), "{decl} is not in the stylesheet");
         }
     }
 

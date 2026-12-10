@@ -32,6 +32,45 @@ function inlineProblems(html: string): string[] {
   return found;
 }
 
+/**
+ * 正式构建（lightningcss）把 `light-dark(A, B)` 降级成 `var(--lightningcss-light, A) var(--lightningcss-dark, B)`，
+ * 这两个变量只生成在 CSS 里声明 `color-scheme` 的规则旁边。界面的明暗由 `theme/apply.ts` 写的
+ * `<html data-theme>` 决定，所以 `:root[data-theme=dark|light]` 必须各有一条带对应变量的规则，否则
+ * `--chrome`、logo 色这些值在产物里是无效值（ADR 0009 §3.11）。dev 服务器不降级，只有这里测得到。
+ */
+function lightDarkProblems(css: string): string[] {
+  if (!css.includes("var(--lightningcss-")) return [];
+  const found: string[] = [];
+  for (const [scheme, on] of [
+    ["dark", "--lightningcss-dark:initial"],
+    ["light", "--lightningcss-light:initial"],
+  ] as const) {
+    const rule = new RegExp(`:root\\[data-theme=["']?${scheme}["']?\\]\\{([^}]*)\\}`, "u").exec(css);
+    if (rule === null) found.push(`no :root[data-theme=${scheme}] rule`);
+    else if (!rule[1]?.includes(on) || !rule[1].includes(`color-scheme:${scheme}`)) found.push(`:root[data-theme=${scheme}] lacks ${on} or color-scheme:${scheme}`);
+  }
+  return found;
+}
+
+test("lightDarkProblems needs both data-theme rules once light-dark() was lowered", () => {
+  const lowered = ".a{fill:var(--lightningcss-light,#fff)var(--lightningcss-dark,#000)}";
+  const dark = ":root[data-theme=dark]{--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark}";
+  const light = ":root[data-theme=light]{--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light}";
+  assert.deepEqual(lightDarkProblems(lowered + dark + light), []);
+  assert.deepEqual(lightDarkProblems(".a{color:red}"), [], "nothing lowered, nothing needed");
+  assert.deepEqual(lightDarkProblems(lowered + dark), ["no :root[data-theme=light] rule"]);
+  assert.deepEqual(lightDarkProblems(lowered), ["no :root[data-theme=dark] rule", "no :root[data-theme=light] rule"]);
+  // 写成内联 colorScheme 的旧做法：规则还在，但只剩 color-scheme 以外的东西
+  assert.deepEqual(lightDarkProblems(`${lowered}:root[data-theme=dark]{color:red}${light}`), [
+    ":root[data-theme=dark] lacks --lightningcss-dark:initial or color-scheme:dark",
+  ]);
+});
+
+test("app.css declares color-scheme per data-theme so lowered light-dark() works", () => {
+  assert.ok(APP_CSS.includes("var(--lightningcss-"), "expected app.css to contain lowered light-dark() (update this test if the build target changed)");
+  assert.deepEqual(lightDarkProblems(APP_CSS), []);
+});
+
 test("app.html loads the external app.js and app.css and has the React root", () => {
   assert.match(APP_HTML, /<script type="module"[^>]*src="\.\/app\.js"><\/script>/u);
   assert.match(APP_HTML, /<link rel="stylesheet"[^>]*href="\.\/app\.css">/u);
