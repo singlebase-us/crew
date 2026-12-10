@@ -35,11 +35,9 @@ export interface SettingsPageProps {
   onTheme: (theme: ThemeChoice) => void;
   /** 进来时要滚到的那一节；`null` = 从头看。 */
   section: "terminal" | "keys" | null;
-  /** 回到来之前看的那一页（员工或终端）。 */
-  onBack: () => void;
 }
 
-export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPageProps) {
+export function SettingsPage({ theme, onTheme, section }: SettingsPageProps) {
   const { lang, setLang, t } = useI18n();
   const config = useAsync<ConfigView>((signal) => api.config(signal), "config");
   const app = useAppConfigState();
@@ -53,11 +51,6 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
       <div className="head">
         <div className="title-row">
           <h1>{t("Settings")}</h1>
-          <div className="actions">
-            <button type="button" className="btn" onClick={onBack}>
-              {t("Back")}
-            </button>
-          </div>
         </div>
         <div className="meta">
           <span className="muted">{t("These settings live in app.toml; nothing here changes the crew data.")}</span>

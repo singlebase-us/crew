@@ -298,7 +298,6 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Zoomed to {size}; {reset} in the terminal goes back to {base}.": "已缩放到 {size}；在终端里按 {reset} 回到 {base}。",
   "Zoomed to {size}; the font size above is {base}.": "已缩放到 {size}；上面的字号是 {base}。",
   "Restore defaults": "恢复默认",
-  "Back": "返回",
   "Advanced": "高级",
   "profile.toml": "profile.toml",
 

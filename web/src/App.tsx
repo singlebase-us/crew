@@ -561,17 +561,6 @@ export function App() {
     openContent({ kind: "settings", section: null });
   };
 
-  // 从设置页返回：回到最近用过的另一个标签页（设置页现在常驻，不再靠「替掉它的那个内容」记着）。
-  const leaveSettings = () => {
-    const back = ws.recent.find((id) => id !== ws.active);
-    if (back !== undefined) {
-      workspace.activate(back);
-      return;
-    }
-    const at = focused(ws);
-    if (at !== null) workspace.close(at.leaf.id);
-  };
-
   /**
    * 标签栏上显示什么名字（§4.26「标签页两类」）：整页标签页就是那一页的标题，分屏标签页看它聚焦的面板。
    * 员工页按 DESIGN 第 24 条给 title 加员工名；终端沿用左栏的叫法。
@@ -1138,7 +1127,7 @@ export function App() {
       lineSubmitted,
       reattached: liveCwd.reattached,
     },
-    settings: { theme: themeChoice, onTheme: chooseTheme, onBack: leaveSettings },
+    settings: { theme: themeChoice, onTheme: chooseTheme },
     changes: { label: terminalLabel },
   };
 
