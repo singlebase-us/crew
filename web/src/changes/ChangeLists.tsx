@@ -1,10 +1,12 @@
 // 文件行与 commit 行（ADR 0011 §3.11「文件列表要画两遍」）：右侧侧栏与整页改动页各画各的容器，行本身只有这一份。
 // 行是按钮：侧栏里点它在主区开整页，整页里点它选中这个文件 / commit。全部只读，没有暂存 / 丢弃。
 
+import { Info } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ChangeFile } from "../api/types";
 import { useLang, useT } from "../i18n/I18nProvider";
-import { type CommitRow, fileKey, fileStatus, lineCounts, splitPath, statusName } from "./model";
+import type { Msg } from "../i18n/core";
+import { type CommitRow, fileKey, fileStatus, lineCounts, type LineTotals, splitPath, statusName, type TotalsNote, totalsNotes } from "./model";
 import { Hint } from "../widgets/Tooltip";
 
 /** 「3 小时前」：按界面语言（`Intl.RelativeTimeFormat`）。 */
@@ -23,6 +25,43 @@ export function Counts({ file }: { file: Pick<ChangeFile, "additions" | "deletio
       <span className="chg-del">-{counts.del}</span>
     </span>
   );
+}
+
+/**
+ * 整页顶部的增删合计（crew-rs#441），与文件行的增删数同一套样式。文件表被截断时（未提交）数字后加「+」表示下限；
+ * 有说明（截断、二进制、没算出行数，见 `model.ts::totalsNotes`）时旁边放一个淡色的说明图标，悬停 / 聚焦时显示。
+ */
+export function Totals({ totals, listing }: { totals: LineTotals; listing: Parameters<typeof totalsNotes>[1] }) {
+  const t = useT();
+  const { lowerBound, notes } = totalsNotes(totals, listing);
+  const text = notes.map((note) => t(noteMsg(note), { n: note.n })).join(" · ");
+  const more = lowerBound ? "+" : "";
+  return (
+    <span className="chg-num chg-totals">
+      <span className="chg-add">+{totals.add}{more}</span>
+      <span className="chg-del">-{totals.del}{more}</span>
+      {notes.length === 0 ? null : (
+        <Hint label={text}>
+          <span className="chg-totals-note faint" role="img" tabIndex={0} aria-label={text}>
+            <Info size={12} aria-hidden="true" />
+          </span>
+        </Hint>
+      )}
+    </span>
+  );
+}
+
+function noteMsg(note: TotalsNote): Msg {
+  switch (note.kind) {
+    case "partial":
+      return ["Counts only the first {n} listed file", "Counts only the first {n} listed files"];
+    case "binary":
+      return ["Excludes {n} binary file", "Excludes {n} binary files"];
+    case "uncounted":
+      return ["Excludes {n} file without line counts", "Excludes {n} files without line counts"];
+    case "partial-binary":
+      return ["Binary files are counted among the first {n} listed file only", "Binary files are counted among the first {n} listed files only"];
+  }
 }
 
 /**

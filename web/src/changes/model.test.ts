@@ -21,6 +21,9 @@ import {
   imageKind,
   imageSides,
   lineCounts,
+  lineTotals,
+  totalsNotes,
+  listedPaths,
   railView,
   sizeParts,
   splitPath,
@@ -231,4 +234,49 @@ test("imageSides shows only the new image for additions, only the old for deleti
   assert.deepEqual(imageSides(file({ x: ".", y: "D" })), { old: true, new: false });
   assert.deepEqual(imageSides(file({ x: ".", y: "M" })), { old: true, new: true });
   assert.deepEqual(imageSides(file({ x: "R", y: ".", staged: true, orig_path: "a.png" })), { old: true, new: true });
+});
+
+test("lineTotals sums the listed files of both groups and sets binaries aside", () => {
+  const files = [
+    file({ additions: 100, deletions: 30 }),
+    file({ staged: true, x: "M", y: ".", additions: 28, deletions: 7 }),
+    file({ path: "logo.png", binary: true, additions: null, deletions: null }),
+    file({ path: "big.log", y: "?", x: "?", additions: null, deletions: null }),
+  ];
+  assert.deepEqual(lineTotals(files), { add: 128, del: 37, binary: 1, uncounted: 1 });
+  assert.deepEqual(lineTotals([]), { add: 0, del: 0, binary: 0, uncounted: 0 });
+});
+
+test("lineTotals takes the commit totals from the backend, not the listed files", () => {
+  // 文件表被截到 200 条时，后端的提交合计仍是全部文件的。
+  const files = [file({ additions: 5, deletions: 1 }), file({ path: "a.bin", binary: true, additions: null, deletions: null })];
+  assert.deepEqual(lineTotals(files, { insertions: 900, deletions: 40 }), { add: 900, del: 40, binary: 1, uncounted: 0 });
+});
+
+test("totalsNotes shows a lower bound and a note when the uncommitted list is cut", () => {
+  const plain = { add: 10, del: 2, binary: 0, uncounted: 0 };
+  assert.deepEqual(totalsNotes(plain, { truncated: false, listed: 3, commit: false }), { lowerBound: false, notes: [] });
+  // 只有截断这一条说明时，也要有说明（组件据此画图标）。
+  assert.deepEqual(totalsNotes(plain, { truncated: true, listed: 200, commit: false }), {
+    lowerBound: true,
+    notes: [{ kind: "partial", n: 200 }],
+  });
+  assert.deepEqual(totalsNotes({ ...plain, binary: 2, uncounted: 1 }, { truncated: true, listed: 200, commit: false }), {
+    lowerBound: true,
+    notes: [{ kind: "partial", n: 200 }, { kind: "binary", n: 2 }, { kind: "uncounted", n: 1 }],
+  });
+});
+
+test("totalsNotes keeps commit totals exact and only qualifies the binary count when the list is cut", () => {
+  const plain = { add: 900, del: 40, binary: 1, uncounted: 0 };
+  assert.deepEqual(totalsNotes(plain, { truncated: false, listed: 5, commit: true }), { lowerBound: false, notes: [{ kind: "binary", n: 1 }] });
+  assert.deepEqual(totalsNotes(plain, { truncated: true, listed: 200, commit: true }), {
+    lowerBound: false,
+    notes: [{ kind: "binary", n: 1 }, { kind: "partial-binary", n: 200 }],
+  });
+});
+
+test("listedPaths counts a file staged and unstaged once, like the file count beside it", () => {
+  assert.equal(listedPaths([file(), file({ staged: true, x: "M", y: "." }), file({ path: "b.txt" })]), 2);
+  assert.equal(listedPaths([]), 0);
 });
