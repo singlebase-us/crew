@@ -1,0 +1,88 @@
+{
+  "$schema": "https://zed.dev/schema/themes/v0.2.0.json",
+  "name": "crew",
+  "author": "crew",
+  "$comment": "Built-in interface themes (ADR 0009 §3.3). Terminal: 16 ANSI colours are VS Code's built-in terminal defaults and the selection is VS Code's default editor.selectionBackground (https://github.com/microsoft/vscode/blob/adf84acb33e978b8c78cb4c9d2f7343766b1d315/src/vs/workbench/contrib/terminal/common/terminalColorRegistry.ts, MIT); terminal background and foreground are not written, so they reuse editor.background and text.",
+  "themes": [
+    {
+      "name": "crew Dark",
+      "appearance": "dark",
+      "style": {
+        "editor.background": "#0B0C0E",
+        "panel.background": "#111316",
+        "element.hover": "#171A1E",
+        "border.variant": "#23262B",
+        "border": "#2E3238",
+        "text": "#E7E9EC",
+        "text.muted": "#9BA1A9",
+        "text.placeholder": "#80868F",
+        "text.accent": "#E5A44C",
+        "info": "#58A6FF",
+        "error": "#F0883E",
+        "success": "#3FB950",
+        "crew.shadow": "#000000",
+        "terminal.ansi.black": "#000000",
+        "terminal.ansi.red": "#cd3131",
+        "terminal.ansi.green": "#0DBC79",
+        "terminal.ansi.yellow": "#e5e510",
+        "terminal.ansi.blue": "#2472c8",
+        "terminal.ansi.magenta": "#bc3fbc",
+        "terminal.ansi.cyan": "#11a8cd",
+        "terminal.ansi.white": "#e5e5e5",
+        "terminal.ansi.bright_black": "#666666",
+        "terminal.ansi.bright_red": "#f14c4c",
+        "terminal.ansi.bright_green": "#23d18b",
+        "terminal.ansi.bright_yellow": "#f5f543",
+        "terminal.ansi.bright_blue": "#3b8eea",
+        "terminal.ansi.bright_magenta": "#d670d6",
+        "terminal.ansi.bright_cyan": "#29b8db",
+        "terminal.ansi.bright_white": "#e5e5e5",
+        "players": [
+          {
+            "selection": "#264F78"
+          }
+        ]
+      }
+    },
+    {
+      "name": "crew Light",
+      "appearance": "light",
+      "style": {
+        "editor.background": "#F6F7F9",
+        "panel.background": "#FFFFFF",
+        "element.hover": "#EEF1F4",
+        "border.variant": "#E1E4E8",
+        "border": "#CDD3DA",
+        "text": "#1F2328",
+        "text.muted": "#57606A",
+        "text.placeholder": "#636C76",
+        "text.accent": "#9A5B00",
+        "info": "#0969DA",
+        "error": "#B04600",
+        "success": "#17733A",
+        "crew.shadow": "#000000",
+        "terminal.ansi.black": "#000000",
+        "terminal.ansi.red": "#cd3131",
+        "terminal.ansi.green": "#107C10",
+        "terminal.ansi.yellow": "#949800",
+        "terminal.ansi.blue": "#0451a5",
+        "terminal.ansi.magenta": "#bc05bc",
+        "terminal.ansi.cyan": "#0598bc",
+        "terminal.ansi.white": "#555555",
+        "terminal.ansi.bright_black": "#666666",
+        "terminal.ansi.bright_red": "#f14c4c",
+        "terminal.ansi.bright_green": "#14CE14",
+        "terminal.ansi.bright_yellow": "#b5ba00",
+        "terminal.ansi.bright_blue": "#3b8eea",
+        "terminal.ansi.bright_magenta": "#d670d6",
+        "terminal.ansi.bright_cyan": "#29b8db",
+        "terminal.ansi.bright_white": "#a5a5a5",
+        "players": [
+          {
+            "selection": "#ADD6FF"
+          }
+        ]
+      }
+    }
+  ]
+}

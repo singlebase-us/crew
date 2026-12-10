@@ -200,6 +200,9 @@
 | #327 `CommitGraph.tsx` 的 `getPropertyValue("--…")` 与 `"#888"` / `"#111"` | **删**：泳道色与填充色作为 props 从 `resolve()` 结果传进来 | §3.11 末条、检查 6；不再回读 CSS，就不需要兜底值 |
 | `agentIcon.tsx` 的 4 个品牌色 | 保持现有例外 | 用户 2026-12-08 |
 | #411 的 `--tab-on` | 不是主题 token，是组件里的切换变量（取 `--panel2` 或 `--bg`），保留 | 只引用 token，不含字面量 |
+| `--chrome`、`--chrome-line`、`--tab-edge`（#411，本 ADR 写成后合并；深浅两套公式不同） | **保留为组件变量**，用 `light-dark(浅, 深)` 按所选主题的 `appearance`（写进 `color-scheme`）选公式；`--chrome` 深色公式里的 `#000` 换成 `var(--shadow)`；不加 token | Commander 2026-12-10（S1）：颜色变量能少就少；`light-dark()` 在 xyflow 的 base.css 里已经在用 |
+| `--logo-lead`（新 logo，本 ADR 写成后合并；`#6AA3FF` / `#2F6FD6`） | **删**，`.crew-logo .lead` 直接写 `light-dark(#2F6FD6, #6AA3FF)`，列入检查 1 的例外 | Commander 2026-12-10（S1）：logo 强调色是品牌色（用户 2026-12-09 定的项目 logo），同 agent 品牌图标，不随主题换、不加新键 |
+| `--i` 在 S1–S6 之间 | S1 临时留在 `:root`：`--i: light-dark(var(--faint), #8B949E)`（深色仍是原值，像素差为 0），不进 `crew.json`；S6 按上面那行并入 `--faint` 时删掉，例外表里同时删 | Commander 2026-12-10：不让主题格式里出现一个马上要删的键 |
 
 ### 3.5 ③ 新增的 token 与理由
 
@@ -355,11 +358,11 @@
 - **谁写 DOM（评审 P1-6）**：`shell/theme.ts` 新增 `watchTheme()`，由 `main.tsx` 在 `render` 之前启动（照 `watchUiPrefs()` 的写法），它**独占** `theme/apply` 与 `set_ui_theme` 两件事：
   - 订阅三样：系统明暗（`matchMedia` 的 `change`）、`appConfigStore`、注册表 store。任何一样变了就 `resolve`，结果和上次不同才 `apply`、才调 `set_ui_theme`。
   - 它在模块级跑，不依赖 React 树，所以 serve 没连上、只显示骨架屏或「连不上」时，系统切明暗、改 `app.toml`、热加载主题都照样生效。
-  - `useTheme()` 改成只读（从 `watchTheme` 维护的当前结果 store 读），不再写 `data-theme`；`App.tsx:148` 的 `setUiTheme` 那条 effect 删掉。
-  - `<html data-theme>` 不再需要（颜色全由变量给）；删掉它和 `app.css` 里以它为条件的选择器。
-- **`style.colorScheme` 与 `set_ui_theme`**：都取**所选界面主题的 `appearance`**，不是明暗模式（评审 P2-8）：`app.toml` 可以手写成「深色槽位填了浅色主题」，那时原生控件、滚动条和窗口底色都要按浅色走。
+  - `useTheme()` 改成只读（从 `watchTheme` 维护的当前结果 store 读），自己不写 DOM；`App.tsx:148` 的 `setUiTheme` 那条 effect 删掉。
+  - `<html data-theme>` 由 `apply` 写，值 = 所选主题的 `appearance`（跟随系统时也写）；`app.css` 里以它为条件的只有两行 `:root[data-theme=dark|light] { color-scheme: … }`，不含颜色（S1 实测后改，2026-12-10）。不用内联 `style.colorScheme`：正式构建（lightningcss）把 `light-dark()` 降级成 `var(--lightningcss-light, …) var(--lightningcss-dark, …)`，这两个变量只生成在 CSS 里声明 `color-scheme` 的规则旁，内联写的 `colorScheme` 不触发，`--chrome` 等组件变量与 logo 色在产物里会是无效值（用 `dist/app.css` 截图实测顶栏变透明）；xyflow 的 base.css 构建后也靠 `[data-theme=dark] .react-flow` 跟界面明暗。由 `web/bundle.test.ts` 的 `app.css declares color-scheme per data-theme so lowered light-dark() works` 守住。不选：调 `build.cssTarget` 不降级（抬高最低 WebView 版本：WKWebView ≥ Safari 17.5，老的 webkit2gtk 同样）；JS 直接写 `--lightningcss-*`（绑死构建工具的内部变量名）。
+- **`data-theme`（→ `color-scheme`）与 `set_ui_theme`**：都取**所选界面主题的 `appearance`**，不是明暗模式（评审 P2-8）：`app.toml` 可以手写成「深色槽位填了浅色主题」，那时原生控件、滚动条和窗口底色都要按浅色走。
 - **切换无闪烁、无拖尾**：
-  - 13 个 `setProperty` 加上 `style.colorScheme` 在同一个任务里写完，浏览器只在下一帧重算一次样式。
+  - 13 个 `setProperty` 加上 `data-theme` 在同一个任务里写完，浏览器只在下一帧重算一次样式。
   - 有 `transition` 的元素（`.sash::after`、`.node`、`.flow-rf .edge.tree`，#411 的标签）会花 120 ms 渐变，其余元素一下子就变（评审 P2-7）。`apply` 在值真的变了时，先在 `<html>` 上设 `data-theme-switching`，写完变量后**隔两帧**（两层 `requestAnimationFrame`）再去掉；`app.css` 加一条 `[data-theme-switching] *, [data-theme-switching] *::before, [data-theme-switching] *::after { transition: none !important; }`。只隔一帧不够：rAF 回调跑在那一帧的样式重算之前，属性会在新颜色生效前就被去掉。去掉之后颜色值不再变，过渡不会再触发。启动时第一次 apply 不设这个属性（窗口还没显示）。
 - **首帧**：
   - `main.tsx` 一开始先同步应用内置 crew 的对应明暗（用 `matchMedia` 判断，不经过 IPC）。
@@ -375,13 +378,14 @@
 在 `web/src/arch.test.ts` 加以下检查（接在现有规则后面编号；#414 合并后现有到规则 8）。它们在 `make web-test` 里跑，每条都配**必失败**和**必通过**两组假输入，证明会失败、也不误报（同文件现有的写法）：
 
 1. **CSS 无颜色字面量**：`web/src/**/*.css` 去掉注释后，声明值里不得出现 `#[0-9a-f]{3,8}\b`、`rgb(`、`rgba(`、`hsl(`、`hsla(`、`hwb(`、`lab(`、`lch(`、`oklab(`、`oklch(`、`color(`，也不得出现 CSS 具名颜色（148 个名字的表）。允许 `transparent`、`currentColor`、`inherit/initial/unset`。
-   - 例外只能删不能加：`mask-image` / `-webkit-mask-image` 的值；选择器 `.win-button[data-command="close"]:hover`。
+   - 例外只能删不能加：`mask-image` / `-webkit-mask-image` 的值；选择器 `.win-button[data-command="close"]:hover`；选择器 `.crew-logo .lead`（品牌色，用户 2026-12-09 定的项目 logo，Commander 2026-12-10）；选择器 `:root` 的 `--i` 声明（**临时**，S6 删）。
+   - 例外按「选择器 + 属性」登记（`:root` 只放行 `--i` 这一条声明，不放行整个 `:root`；`mask-image` 那条不限选择器）。某条例外不再命中任何声明时报出来（同检查 2 的 `HAND_SVG`），S6 删掉 `--i` 后例外表里不会留下死条目。
    - 必通过样例：`color-mix(in srgb, var(--shadow) 35%, transparent)`、注释里的 `#380`。
 2. **TS/TSX 无颜色字面量**（评审 P2-1）：`web/src/**/*.{ts,tsx}`（不含 `*.test.ts`），用现有的 `code()` 去掉注释后，不得匹配 `#[0-9a-f]{3,8}\b`（不分大小写）和 `\b(?:rgba?|hsla?|hwb|oklab|oklch)\(`。**不查** `color(`、`lab(`、`lch(` 和具名颜色：它们会误中 JS 的同名函数调用（#327 的 `color(lane)`）和终端 ANSI 键（`"red"`、`"black"`）。不用 TypeScript 编译器 API 分词：仓库的 `typescript` 是 7.0.2（原生版），没有 JS 侧的编译器 API（评审实测）。例外：`widgets/agentIcon.tsx`；例外不再需要时报出来（同 `HAND_SVG` 那条）。评审实测这套规则在 main 上只命中 `term/themes.ts:66-67`（S3 删）和 `agentIcon.tsx`（例外）。
    - 必通过样例：`color(lane)`、`{ red: … }`、注释里的 `#327`。
 3. **只用 token**（评审 P2-2）：`app.css` 里每个 `var(--x)` 必须属于下面三类之一：
    - `theme/tokens.ts` 的 13 个颜色变量；
-   - 在 `app.css` 里有定义（非颜色变量、`--tab-on` 这类组件变量）；组件变量的定义里只能出现 `var()` 和 `color-mix`（第 1 条已经保证）；
+   - 在 `app.css` 里有定义（非颜色变量、`--tab-on` 这类组件变量）；组件变量的定义里只能出现 `var()`、`color-mix(` 和 `light-dark(`（第 1 条已经保证没有字面量；`light-dark(` 用于按所选主题明暗换公式的 `--chrome`、`--chrome-line`、`--tab-edge`，§3.4）；必通过样例加 `--chrome: light-dark(color-mix(in srgb, var(--panel2) 55%, var(--line2)), color-mix(in srgb, var(--bg) 55%, var(--shadow)))`；
    - 在 TS/TSX 里以 `"--name"` 字符串字面量设置的（`style={{ "--depth": … }}`、`setProperty("--ui", …)`）：main 上有 `--aside-w`、`--depth`、`--ratio`、`--skel-w`、`--ui`，#327 会加 `--graph-w`、`--rail-w`；这些值由第 2 条保证不含颜色字面量。
    - 必通过样例：`style={{ "--depth": depth }}` 配 `var(--depth)`。
 4. **退役名**：`--i`、`--flow-node`、`--flow-node-root`、`--flow-node-line`、`--flow-edge`、`--flow-lit`、`--flow-lane`、`--flow-warn`、`--flow-gone`、`--scroll-thumb` 在 `web/` 里出现就失败（CSS 与 TS 都查，`"--i"` 字符串也算）。
@@ -417,7 +421,7 @@ flowchart LR
 | `web/src/theme/tokens.ts`（新，纯数据） | 13 个变量 ↔ Zed 键；终端字段 ↔ 键与回退；旧 id 别名表 | 无 |
 | `web/src/theme/registry.ts`（新，纯函数） | 解析、分类、重名、`lastGood`、问题列表 | `tokens` |
 | `web/src/theme/resolve.ts`（新，纯函数） | 选主题（含 `auto_detect`、`"ui"`、别名、找不到时的回退与问题），用 crew 基准补齐 → `{ appearance, css: Record<变量, 颜色>, terminal: ITheme 形状, terminalKey }` | `tokens` |
-| `web/src/theme/apply.ts`（新） | 写 CSS 变量、`colorScheme`、`data-theme-switching` | DOM |
+| `web/src/theme/apply.ts`（新） | 写 CSS 变量、`data-theme`（appearance）、`data-theme-switching` | DOM |
 | `web/src/api/themes.ts`（新） | IPC | `api/ipc.ts` |
 | `web/src/shell/theme.ts`（改） | 注册表 store、当前结果 store、`watchTheme`（唯一调 `apply` 与 `set_ui_theme` 的地方）、只读的 `useTheme` | `theme/`、`prefs/`；IPC 由 `main.tsx` 注入 |
 | `term/themes.ts`、`term/TermPane.tsx`、设置页、#327 的 `changes/` | 使用者：只读 store 与 `resolve` 结果 | `shell/theme.ts`、`theme/` |
@@ -450,12 +454,12 @@ flowchart LR
 
 | 步 | 内容 | 可观测 / 验收 | 回退 | 与在途分支（先后） | 估算 |
 |---|---|---|---|---|---|
-| S1 页面 | `theme/` 的 tokens、resolve（只有内置 crew）、apply（含 `data-theme-switching`）；`crew.json`（值 = 现值，含 `crew.shadow` 与 17 个终端值）；`app.css` 删三块颜色定义、`@media (prefers-color-scheme)` 与 `[data-theme]` 选择器，加 `[data-theme-switching]` 那条；`shell/theme.ts` 的 `watchTheme` 与只读 `useTheme`，`main.tsx` 在 render 前启动它，`App.tsx` 删 `setUiTheme` effect；`colorScheme` / `set_ui_theme` 取 `appearance`；`reveal.rs` 测试改读 JSON | Playwright 截深、浅、跟随系统三种情况，改前改后像素差为 0；骨架屏期间切系统明暗，背景跟着变（`make web-mock` + 模拟 serve 不连上）；单测 | revert | **排在 #414 之后**（同改 `main.tsx`）；#411 只在 `:root` 的 `--tab-h` 一行附近可能有文本冲突，先后不限 | 2 人日 |
-| S2 页面 | 阴影和背景改成 `--shadow`（main 6 处 + backdrop 1 处，#414 删掉的那处不算，#327 的 2 处一起改）；`--scroll-thumb` → `--line2`；`.xterm .composition-view` 覆盖；#327 `CommitGraph` 改收 `colors` / `fill` props、删 `getPropertyValue` 与兜底值；检查 1、2、3、5、6 | `make web-test` 通过，各配必失败与必通过用例；截图差为 0；只换界面主题时提交图合并点的填充跟着变（单测：props 变化触发重画） | revert | **排在 #327、#414 之后**（#327 带来要改的 2 处阴影和 `CommitGraph`；#414 改了 `.tooltip` 那行与 `arch.test.ts`） | 0.75 人日 |
+| S1 页面 | `theme/` 的 tokens、resolve（只有内置 crew）、apply（含 `data-theme-switching`）；`crew.json`（值 = 现值，含 `crew.shadow` 与 17 个终端值）；`app.css` 删三块颜色定义与 `@media (prefers-color-scheme)`，`[data-theme]` 只留两行 `color-scheme`（§3.11），加 `[data-theme-switching]` 那条；`--scroll-thumb` 改成 `var(--line2)`（删媒体查询块时顺手做，值相同）；`shell/theme.ts` 的 `watchTheme` 与只读 `useTheme`，`main.tsx` 在 render 前启动它，`App.tsx` 删 `setUiTheme` effect；`data-theme` / `set_ui_theme` 取 `appearance`；`reveal.rs` 测试改读 JSON；`bundle.test.ts` 守 `data-theme` 的 `color-scheme` 规则 | Playwright 截深、浅、跟随系统三种情况，按 §3.16「迁移不改外观」的口径比较；骨架屏期间切系统明暗，背景跟着变（`make web-mock` + 模拟 serve 不连上）；单测 | revert | **排在 #414 之后**（同改 `main.tsx`）；#411 只在 `:root` 的 `--tab-h` 一行附近可能有文本冲突，先后不限 | 2 人日 |
+| S2 页面 | 阴影和背景改成 `--shadow`（main 6 处 + backdrop 1 处，#414 删掉的那处不算，#327 的 2 处一起改）；（`--scroll-thumb` → `--line2` 已在 S1 做了，S2 不用再做；变量本身由 S6 的检查 4 删）；`.xterm .composition-view` 覆盖；#327 `CommitGraph` 改收 `colors` / `fill` props、删 `getPropertyValue` 与兜底值；检查 1、2、3、5、6 | `make web-test` 通过，各配必失败与必通过用例；截图按 §3.16「迁移不改外观」的口径比较；只换界面主题时提交图合并点的填充跟着变（单测：props 变化触发重画） | revert | **排在 #327、#414 之后**（#327 带来要改的 2 处阴影和 `CommitGraph`；#414 改了 `.tooltip` 那行与 `arch.test.ts`） | 0.75 人日 |
 | S3 页面 | 终端：9 套配色转成 Zed 格式，删掉 `crew-dark/light.json` 和 VS Code 回退代码；别名表、写回旧 id；`terminal.theme.dark/light` 默认 `"ui"`、`appToml.ts` 名字键只校验字符串、删 `isThemeId`；只在配色变了才重设 theme；#327 的 `lanePalette` 改读 resolve 结果；verify-crew 的 `SKILL.md:159`、`references/features/terminal.md:22,59-60` 同步（`data-theme-id` 不再是文件名，是 §3.8 的键；默认 `"ui"`） | 转换前后每套配色交给 xterm 的值逐键相等；没设过终端主题的用户逐键相等；`auto_detect = false` 且没写 `fixed` 的用户在浅色界面下仍是 crew-dark；只改界面颜色时不重设 xterm theme（单测） | revert；`app.toml` 里写了 `"ui"` 的值在旧版算坏值，按默认 crew-dark / crew-light 处理，界面是 crew 时颜色相同；内置配色写的是旧 id，旧版照常认 | **排在 #327 之后**（改它的 `lanePalette`） | 2 人日 |
 | S4 外壳 | `themedir.rs`（含重读一次）、`get_themes`、`themes-changed`、`appwatch` 目录模式与链接目标目录、capability、`build.rs`、启动时建目录 | `cargo test -p crew-desktop`：限额、过滤、快照比较、`unreadable` 重读；真实 inotify 的一次性测试（删目录再重建、改链接目标出事件、`Access` 不算）。当前没有、要新写的测试；按 `make check-all` 的流程过 | revert；目录留着无害 | 不碰在途分支，**从第一天起可以和 S1 并行** | 1.75 人日 |
 | S5 页面 | `api/themes.ts`（1 s 超时）、`registry.ts`（分类、重名、`lastGood`、`null`）、注册表 store、`ui.scheme.*` 两键与 `KNOWN_TABLES`、热加载、设置页「外观」一节；`web/dev/mock/install.ts` 给 `get_themes` 加内存版（现在遇到没有的命令在 default 分支 throw，`:435`），否则 `make web-mock` 每次启动都报错 | 放一个 Zed 的 `one.json` 进 themes 目录，不重启就能选中 One Dark；把文件写坏后界面不变、出现问题条目；Windows 上用编辑器锁住文件保存，界面不变；删掉文件后退回 crew；放回后自动恢复 | revert；`ui.scheme.*` 在旧版报「此版本忽略」，不影响颜色 | 需要 S1、S3、S4 | 2 人日 |
-| S6 页面 | 删 `--flow-*` 8 个和 `--i`；检查 4 | 截图差为 0（`--i` 那处除外：暗色空闲灰的变化只出现在 `.st.i` 和协作图节点上） | revert | **排在 #296、#327 之后**（#296 新增 `.node .state` 的 `--i` 和 4 处 `--flow-*`；#327 的 `--i` 已在 S2 去掉） | 0.5 人日 |
+| S6 页面 | 删 `--flow-*` 8 个和 `--i`（连同检查 1 例外表里的临时条目）；检查 4 | 截图按 §3.16「迁移不改外观」的口径比较（`--i` 那处除外：暗色空闲灰的变化只出现在 `.st.i` 和协作图节点上） | revert | **排在 #296、#327 之后**（#296 新增 `.node .state` 的 `--i` 和 4 处 `--flow-*`；#327 的 `--i` 已在 S2 去掉） | 0.5 人日 |
 
 合计约 **9 人日**（估算）。外壳（S4，1.75 人日）可以交给一名成员，与页面的 S1→S2→S3→S5→S6（7.25 人日）并行；页面是关键路径。
 
@@ -467,7 +471,8 @@ flowchart LR
 
 | 决定 | 验证 |
 |---|---|
-| 迁移不改外观 | verify-crew 起隔离的 crew，Playwright 在深、浅色下截主要页面，前后像素差为 0（S6 的 `--i` 除外，单独列出） |
+| 迁移不改外观 | Playwright 在深、浅、跟随系统（深 / 浅）下截员工页、设置页、协作图与骨架屏，改前改后比两样（S6 的 `--i` 除外，单独列出）：① 全部元素（含 `::before` / `::after`）的计算样式（color、background-*、各边 border-color、outline、fill、stroke、box-shadow、color-scheme 等 16 个）逐项 0 处不同；② 像素按「任一通道差 > 2/255 的像素数为 0」判定（切换时的过渡抑制会让圆角抗锯齿差 1–2/255，S1 实测；同一构建跑两次协作图也有 7 像素的差）。比较时 dev 页面的 CSS 要换成 `vite build` 的 `app.css`（dev 不降级 `light-dark()`）。工具：`~/.crew/reports/theme-s1/tools/`（`shot.mjs` 截图并导出计算样式，`PRODCSS=` 换正式 CSS；`diff.py` 比较），见 §7 |
+| `light-dark()` 跟所选主题，不跟系统（S1） | `web/bundle.test.ts::app.css declares color-scheme per data-theme so lowered light-dark() works`（产物里有降级的 `light-dark()` 时，`:root[data-theme=dark|light]` 必须各带对应的 `--lightningcss-*:initial` 与 `color-scheme`），配 `lightDarkProblems needs both data-theme rules once light-dark() was lowered` 的必失败样例 |
 | 颜色只从主题取 | `arch.test.ts` 检查 1–6，每条都有必失败与必通过用例；必通过用例含实测会误报的写法（`color(lane)`、`style={{ "--depth": … }}`、`getPropertyValue("--aside-w")`） |
 | 能直接读 Zed 主题 | `registry.test.ts`：Zed `assets/themes/one/one.json`（MIT，Copyright GitHub Inc.，作为测试夹具时附许可证）解析出 2 个界面主题和 2 套终端配色，缺的键和 `null` 用 crew 补、`null` 不记问题 |
 | 终端配色转换不变值 | `themes.test.ts`：转换后的 9 套与转换前 `toXtermTheme` 的结果逐键相等（S3 那次提交里跑，之后旧文件删除） |
@@ -557,6 +562,7 @@ flowchart LR
   - 第三方样式：`node_modules/@xterm/xterm/css/xterm.css:79-83`、`@xyflow/react/dist/base.css` 的 `--xy-*-default`、`web/src` 里 `@codemirror/*` 的 import 与扩展。
 - **在途分支（返工时重测，2026-12-09）**：对 `changes-demo`、`flow-demo`、`obsidian-tabs`、`tooltip` 四个 worktree 跑 `git status`、`git diff -- web/src/app.css`，并 grep `rgb(`、`var(--i)`、`var(--flow-*)`、`getPropertyValue`、颜色十六进制；结果见 §3.1 表。
 - 没有改 `src/`、`web/`、`desktop/`；没有 commit，也没有 push。
+- **S1 的截图比较工具（2026-12-10，senior-fe-theme-s1）**：`~/.crew/reports/theme-s1/tools/`。`shot.mjs <输出目录> <dev 服务器地址>` 在 `make web-mock` 起的 dev 服务器上截 14 张图，并导出全部元素的计算样式（`PRODCSS=<dist/app.css>` 把 dev 的 CSS 模块换成正式构建的那份）；`diff.py <改前> <改后>` 比像素与计算样式；`skeleton.mjs` 测骨架屏期间切系统明暗；`switching.mjs` 记录 `data-theme-switching` 的帧序。改前的页面用 `git archive <main 提交> web package.json tsconfig.json` 解到临时目录、软链 `node_modules` 另起一个 dev 服务器。S2、S6 照这个做。
 
 ## 8. 评审逐条对照（senior-fe，2026-12-09）
 

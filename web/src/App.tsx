@@ -59,7 +59,7 @@ import { HelpDialog } from "./shell/HelpDialog";
 import { DiscardConfirmHost } from "./shell/DiscardConfirmHost";
 import { FailureInline } from "./widgets/Failure";
 import { OverlayScrollbar } from "./widgets/OverlayScrollbar";
-import { onBackendRestarted, onServeEvent, setUiTheme } from "./api/desktop";
+import { onBackendRestarted, onServeEvent } from "./api/desktop";
 import { onHcCoreRestarted } from "./api/hc";
 import { clipboardChords, helpKeys, platformOf } from "./term/clipboardKeys";
 import { useTheme, useThemeChoice } from "./shell/theme";
@@ -151,8 +151,6 @@ export function App() {
   // 生效的明暗（画界面、挑终端配色）与设置里选的那个值（「跟随系统 / 深色 / 浅色」）。
   const theme = useTheme();
   const [themeChoice, chooseTheme] = useThemeChoice();
-  // 外壳的窗口背景跟着页面主题走（启动不闪，desktop/src/reveal.rs）。
-  useEffect(() => setUiTheme(theme), [theme]);
   const [search, setSearch] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [hireOpen, setHireOpen] = useState(false);

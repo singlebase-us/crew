@@ -72,6 +72,8 @@ const RULES: Readonly<Record<string, Rule>> = {
   // app.toml 的字段表与写入队列（PLAN §4.36.4）：只认 `api/appConfig.ts` 的形状（`import type`），
   // IPC 的实例由 `main.tsx` 传进来。
   prefs: { only: ["api/appConfig.ts"] },
+  // 主题的 token、选择与写入（ADR 0009 §3.13）：叶子层（同 `keymap/`），选择和文件都由调用方传进来。
+  theme: { only: [] },
   app: { never: [] },
 };
 
@@ -82,7 +84,7 @@ const DEFAULT_RULE: Rule = { never: ["workspace/view", "workspace/registry", "pa
  * 按文件追传递依赖的模块：从这里出发能走到的每个文件，所在模块都要在它自己的 `only` 里。直接边合法、
  * 经别的模块转手（re-export、再 import）走到禁区的也算违规。
  */
-const TRANSITIVE: readonly string[] = ["workspace/model", "workspace/registry", "workspace/view", "keys", "keymap", "term/session"];
+const TRANSITIVE: readonly string[] = ["workspace/model", "workspace/registry", "workspace/view", "keys", "keymap", "theme", "term/session"];
 
 /** 现有的环（模块级的边），每条带理由。只豁免成环；必须与 PLAN §4.26 的例外清单一致。 */
 const EXCEPTIONS: Readonly<Record<string, string>> = {

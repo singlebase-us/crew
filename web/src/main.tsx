@@ -9,13 +9,13 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { getBackend, loadDesktop, onBackendRestarted, pageReady, setUiLang } from "./api/desktop";
+import { getBackend, loadDesktop, onBackendRestarted, pageReady, setUiLang, setUiTheme } from "./api/desktop";
 import { onHcCoreRestarted } from "./api/hc";
 import { inShell } from "./api/ipc";
 import { openIpcLink } from "./term/session/ipcLink";
 import { setOpenLink } from "./term/session/link";
 import { termSessions } from "./term/session/TermSessions";
-import { applyTheme, themeChoiceOf } from "./shell/theme";
+import { paintSystemTheme, watchTheme } from "./shell/theme";
 import { DEFAULT_SETTINGS, TERM_ZOOM_KEY, parseSettings, termChanges } from "./term/settings";
 import { isThemeId } from "./term/themes";
 import { migrateTermFont } from "./term/useTermSettings";
@@ -105,6 +105,9 @@ function chooseLang(lang: Lang): void {
 }
 
 async function start(): Promise<void> {
+  // 颜色全由主题写进 `<html>` 的变量（`app.css` 里没有颜色定义，ADR 0009 §3.11）：在等 IPC 之前先按系统明暗
+  // 画上内置 crew，读到 app.toml 后再由 `watchTheme` 按设置改。
+  paintSystemTheme();
   // 在 app 里：`/api/*` 与终端流都经外壳（PLAN §4.31）；外壳的数据（运行位置、窗口边框）先读好。
   if (inShell()) {
     setOpenLink(openIpcLink);
@@ -125,8 +128,8 @@ async function start(): Promise<void> {
 
   // 主题、语言、界面字体与缩放在首帧之前套上：外壳在页面 load 完成时才显示窗口（desktop/src/reveal.rs），
   // 那一刻背景必须已经是对的颜色。语言不写 `ui.lang` 时跟随系统。
-  const values = store.state().values;
-  applyTheme(themeChoiceOf(values));
+  // 主题从这里起由 `watchTheme` 独占（含告诉外壳 `set_ui_theme`），在模块级跑：骨架屏期间也跟随系统与设置。
+  watchTheme({ setUiTheme });
   const lang = langOf();
   applyLang(lang);
   setUiLang(lang);

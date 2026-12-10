@@ -1,11 +1,9 @@
-/* 主题 A「Mission Control」（暗）与 AL（亮），变量取自参考稿；
-   faint 与亮色的状态色略作调整，保证在 panel / panel2 上对比度 ≥ 4.5:1。 */
+/* 颜色全部来自主题（ADR 0009）：13 个颜色变量（`--bg` … `--d`、`--shadow`，见 `theme/tokens.ts`）由 `shell/theme.ts`
+   的 `watchTheme` 用 CSSOM 写到 `<html>` 上，值在 `theme/schemes/crew.json`；这里不写颜色定义。
+   下面按明暗换公式的组件变量用 `light-dark()`，跟的是所选主题的 `appearance`（`data-theme` → `color-scheme`），不是系统。 */
 :root {
-  --bg: #0B0C0E; --panel: #111316; --panel2: #171A1E; --line: #23262B; --line2: #2E3238;
-  --fg: #E7E9EC; --muted: #9BA1A9; --faint: #80868F; --accent: #E5A44C; --logo-lead: #6AA3FF;
-  --w: #58A6FF; --i: #8B949E; --b: #F0883E; --d: #3FB950;
   --radius: 5px; --row: 32px; --row-line: 22.4px; /* 行内一行文字的高度：`body` 的 14px / 1.6，组头与实例行共用 */
-  /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸，颜色全部沿用上面的变量，不新增颜色。 */
+  /* WK3 视觉稿（2026-12-01）的布局令牌：只量尺寸。 */
   --topbar-h: 40px; --tab-h: 32px; --tab-min: 120px; --tab-max: 240px; --tab-slot: 20px;
   --rail: 2px; --icon: 26px;
   --ui: ui-sans-serif, system-ui, "Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif;
@@ -17,26 +15,18 @@
   --flow-motion: 120ms ease-out;
   /* 顶栏与左栏顶部（标签栏所在的那条）：底色、下边线、选中标签的描边（用户 2026-12-09 #411，照 Obsidian）。
      标签栏要比它下面的内容（标题栏 `--panel`、整页的 `--bg`）都深一档，选中标签取内容色才显得「内嵌」：
-     暗色是比 `--bg` 再暗的底 + `--line` 描边，浅色是灰底 + `--line2` 描边（见下面的浅色块）。 */
-  --chrome: color-mix(in srgb, var(--bg) 55%, #000); --chrome-line: var(--line); --tab-edge: var(--line);
-  color-scheme: dark;
+     深色是比 `--bg` 再暗的底 + `--line` 描边，浅色是灰底 + `--line2` 描边（`light-dark(浅, 深)`）。 */
+  --chrome: light-dark(color-mix(in srgb, var(--panel2) 55%, var(--line2)), color-mix(in srgb, var(--bg) 55%, var(--shadow)));
+  --chrome-line: light-dark(var(--line2), var(--line)); --tab-edge: light-dark(var(--line2), var(--line));
+  /* 「空闲」的灰：S6 删除（并入 --faint，用户 2026-12-09 已同意）；在那之前深色仍是原值，所以临时留这一个字面量。 */
+  --i: light-dark(var(--faint), #8B949E);
 }
-:root[data-theme="light"] {
-  --bg: #F6F7F9; --panel: #FFFFFF; --panel2: #EEF1F4; --line: #E1E4E8; --line2: #CDD3DA;
-  --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00; --logo-lead: #2F6FD6;
-  --w: #0969DA; --i: #636C76; --b: #B04600; --d: #17733A;
-  --chrome: color-mix(in srgb, var(--panel2) 55%, var(--line2)); --chrome-line: var(--line2); --tab-edge: var(--line2);
-  color-scheme: light;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg: #F6F7F9; --panel: #FFFFFF; --panel2: #EEF1F4; --line: #E1E4E8; --line2: #CDD3DA;
-    --fg: #1F2328; --muted: #57606A; --faint: #636C76; --accent: #9A5B00; --logo-lead: #2F6FD6;
-    --w: #0969DA; --i: #636C76; --b: #B04600; --d: #17733A;
-    --chrome: color-mix(in srgb, var(--panel2) 55%, var(--line2)); --chrome-line: var(--line2); --tab-edge: var(--line2);
-    color-scheme: light;
-  }
-}
+/* 原生控件、滚动条与 `light-dark()` 按所选主题的明暗走（`theme/apply.ts` 写 `data-theme`）。只放 `color-scheme`，
+   不放颜色：要写在 CSS 里，正式构建降级 `light-dark()` 时才会在这里生成它要的变量。 */
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+/* 换主题时不渐变（`theme/apply.ts` 挂这个属性，两帧后摘）：否则带 transition 的元素慢 120 ms，像拖尾。 */
+[data-theme-switching] *, [data-theme-switching] *::before, [data-theme-switching] *::after { transition: none !important; }
 
 * { box-sizing: border-box; }
 /* 去「浏览器味」（用户 2026-12-02：二指下拉能把整个内部窗口拖动）：页面本身不是滚动容器。
@@ -82,7 +72,8 @@ header.custom-frame .tb-right { padding-right: 12px; }
 /* 左栏顶部的 crew logo（`widgets/CrewLogo.tsx`）：雁身跟文字色，头雁是 logo 自己的蓝（与应用图标同色，
    不用 `--accent`：那是界面的强调色，会随主题稿变）；浅色主题换深一档的蓝，在浅底上仍 ≥ 3:1。 */
 .crew-logo { flex: none; display: block; color: var(--fg); }
-.crew-logo .lead { fill: var(--logo-lead); }
+/* logo 的强调块是品牌色（用户 2026-12-09 定的项目 logo），不随主题换，只分深浅：颜色字面量的例外。 */
+.crew-logo .lead { fill: light-dark(#2F6FD6, #6AA3FF); }
 /* 标签栏并进顶栏（PLAN §4.26，WK3）。标签宽按名字在 `--tab-min`–`--tab-max` 之间、不压缩（`flex: 0 0 auto`），
    总宽超出标签条就横向滚动，两端用 mask 渐隐表示还有标签
    （`data-over` 右端、`data-shift` 两端）。搜索框在左栏底部（`.aside-foot`），顶栏的宽度留给标签。
@@ -888,13 +879,9 @@ button.twisty:hover { color: var(--fg); }
 .cfg th { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
 .cfg td:first-child { width: 26%; }
 
-/* 自定义滚动条：只在这里定义，颜色跟主题变量走（深浅色各一套）。
+/* 自定义滚动条：只在这里定义，颜色跟主题变量走。
    webkit 与标准属性都写：Chromium 用前者，Firefox 用后者；不影响布局与焦点。 */
-:root { --scroll-thumb: #2E3238; }
-:root[data-theme="light"] { --scroll-thumb: #CDD3DA; }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) { --scroll-thumb: #CDD3DA; }
-}
+:root { --scroll-thumb: var(--line2); }
 * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-track { background: transparent; }

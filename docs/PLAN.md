@@ -726,6 +726,8 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 
 验收：`make web`、`pnpm exec tsc --noEmit`、`make web-test`、`make web-bundle-test`。
 
+**界面主题**（ADR 0009；S1 起）：颜色全部来自主题。`web/src/theme/schemes/crew.json`（Zed 主题 JSON，内置 crew Dark / crew Light）给 13 个颜色变量（`--bg` `--panel` `--panel2` `--line` `--line2` `--fg` `--muted` `--faint` `--accent` `--w` `--b` `--d` `--shadow`，键名见 `theme/tokens.ts`），`shell/theme.ts` 的 `watchTheme`（`main.tsx` 在挂 React 之前启动，骨架屏期间也在跑）按 `ui.theme` 与系统明暗选主题，用 CSSOM 写到 `<html>` 上，同时写 `<html data-theme>` = 所选主题的 `appearance`（跟随系统时也写），并告诉外壳（`set_ui_theme`）；`app.css` 不再有颜色定义块与 `@media (prefers-color-scheme)`，`[data-theme]` 只剩两行 `color-scheme`（不含颜色）。`color-scheme` 不用内联 `style.colorScheme` 写（ADR 0009 §3.11）：正式构建（lightningcss）把 `light-dark()` 降级成 `var(--lightningcss-light, …)`，那两个变量只在 CSS 里声明 `color-scheme` 的规则旁生成；xyflow 的 base.css 也靠 `[data-theme=dark] .react-flow` 跟界面明暗。换主题时 `theme/apply.ts` 挂 `data-theme-switching` 两帧（`app.css` 里它下面 `transition: none`），带过渡的元素不拖尾。ADR 写成后 main 上新增的 4 个按明暗变的变量（2026-12-10 Commander 定）：`--chrome`、`--chrome-line`、`--tab-edge` 留作 `app.css` 的组件变量，用 `light-dark()` 按所选主题的 `appearance` 选公式（`--chrome` 深色里的 `#000` 换成 `var(--shadow)`），不加 token；`--logo-lead` 删掉，logo 强调色是品牌色（用户 2026-12-09 定的项目 logo），直接写在 `.crew-logo .lead` 的 `light-dark(#2F6FD6, #6AA3FF)`，进颜色字面量的例外表（S2 的检查用）；`--i` 在 S6 并入 `--faint` 之前临时留在 `:root`（`light-dark(var(--faint), #8B949E)`，例外表里标临时、S6 删）。验收：`web/src/theme/resolve.test.ts::the built-in themes keep the colours app.css had before the move`、`web/src/theme/resolve.test.ts::crew.json has a dark and a light theme with all 13 interface keys, 16 ANSI colours and a selection`、`web/src/theme/apply.test.ts::a changed theme sets data-theme-switching and takes it off two frames later`、`web/src/theme/apply.test.ts::an unchanged theme writes nothing and sets no attribute`、`web/src/shell/theme.test.ts::watchTheme applies once at start, follows a system change while set to system, and tells the shell`、`reveal::tests::backgrounds_match_the_page_stylesheets`（员工界面那一半读 `crew.json` 的 `editor.background`）；`web/bundle.test.ts::app.css declares color-scheme per data-theme so lowered light-dark() works`（产物里降级过的 `light-dark()` 要有 `:root[data-theme=dark|light]` 的 `color-scheme` 规则，dev 测不出这条）；Playwright 截图按 ADR 0009 §3.16「迁移不改外观」的口径与改前比较（计算样式 0 处不同，像素每通道差 > 2/255 的为 0）。
+
 ### 4.15 RV：`crew revive`（机器 / WSL 重启后接回原会话）
 
 Windows 或 WSL 重启会结束 hc core 下的全部进程，终端变成 `reason: stopped_by_restart`，但 agent 的对话记录还在磁盘上。`crew revive` 把这些员工用原员工、原 cwd、原实例名重新上岗，并接回原来的会话。
@@ -1249,6 +1251,9 @@ web/src/
   keys/          bindings.ts（按键 → 命令的纯函数 + test）、useKeyDispatch.ts（全应用唯一的 keydown / wheel 监听：
                  捕获阶段拦终端也要让出的组合键，冒泡阶段给应用快捷键）
   panes/deps.ts  面板内容要的应用数据（员工详情、界面明暗…），App 经 context 提供；工作区只传 PaneEnv
+  theme/         界面主题（ADR 0009）：tokens.ts（13 个颜色变量 ↔ 主题键）、resolve.ts（选主题，纯函数）、
+                 apply.ts（CSSOM 写变量、写 `<html data-theme>` = appearance、切换时的过渡抑制）、schemes/crew.json（内置 crew 两套）；
+                 叶子层，不 import 别的目录
   shell/ pages/ flow/ editor/ widgets/ api/ i18n/   现有目录
 ```
 
@@ -1442,6 +1447,7 @@ interface DividerProps {
 | `prefs/` | `api/appConfig.ts`（类型）、自己 | `term/`、`shell/`、`widgets/`、`pages/`、`flow/`、`panes/`、`keys/`、`workspace/` |
 | `keys/` | `keymap/`、自己 | 其它一切 |
 | `keymap/`（命令表与认键，§4.39.6） | 只有自己（和 React 包） | 其它一切（含 `i18n/`） |
+| `theme/`（界面主题，ADR 0009 §3.13） | 只有自己 | 其它一切 |
 | `pages/`、`flow/`、`shell/`、`widgets/`、`editor/`、`api/`、`i18n/`、根目录的文件（`hooks.ts` 等） | 现有依赖照旧（只禁右列）+ `workspace/model/` 的意图类型；目录之间的环只许是例外表里那几条 | `workspace/view/`、`workspace/registry.ts`、`panes/`、`term/session/`、`keys/` |
 | `App.tsx`、`main.tsx` | 全部 | — |
 
@@ -1705,7 +1711,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 | `retry_start` | — | — | 失败屏的「重试」：按保存的位置重新启动，窗口不变；没有保存的位置时 reject `{message, hint}` |
 | `switch_location` | — | — | 取代导航到 `/.crew-desktop/switch-location`：结束 serve、打开选择页（`?choose=1`）、关掉 `crew` 窗口 |
 | `set_ui_lang` | `{lang}` | — | 页面换语言时调；外壳改托盘文字并记进 `cache.json` 的 `ui_lang_seen`（§4.36.2；取代读 cookie `crew-lang`）。`lang` 必须是托盘表里有的语言 |
-| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时调（`dark` / `light`）；外壳立刻改 `crew` 窗口背景，并记进 `cache.json` 的 `ui_theme_seen`；下次启动窗口与选择页在页面画出来之前就用 `app.toml` 的 `ui.theme`（为 `dark` / `light` 时），否则用 `ui_theme_seen`（启动不闪，2026-12-03；§4.36.5）。窗口一律先隐藏：`crew` 窗口等页面调 `page_ready` 才显示，选择页在 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
+| `set_ui_theme` | `{theme}` | — | 页面启动时与生效主题变化时由 `shell/theme.ts` 的 `watchTheme` 调（所选界面主题的 `appearance`，`dark` / `light`；骨架屏期间也调，ADR 0009 §3.11）；外壳立刻改 `crew` 窗口背景，并记进 `cache.json` 的 `ui_theme_seen`；下次启动窗口与选择页在页面画出来之前就用 `app.toml` 的 `ui.theme`（为 `dark` / `light` 时），否则用 `ui_theme_seen`（启动不闪，2026-12-03；§4.36.5）。窗口一律先隐藏：`crew` 窗口等页面调 `page_ready` 才显示，选择页在 load 完成时显示，5 秒兜底（`desktop/src/reveal.rs`）。验证：`reveal::tests::backgrounds_match_the_page_stylesheets`、`reveal::tests::theme_tags_round_trip_and_reject_others` |
 | `list_fonts` | — | `string[]` | 本机装了的字体族（设置页的字体选择器）：Windows 用 PowerShell 的 `InstalledFontCollection`（不弹窗口），Linux `fc-list : family`，macOS `system_profiler SPFontsDataType -json`；成功的结果缓存，失败不缓存（下次再试）；PowerShell 用 System32 下的绝对路径，10 秒没结束就杀掉、返回空表（选择器只剩「默认」）；Windows 返回本地化族名（「微软雅黑」），CSS 里同样能用（2026-12-03 真机）。不加依赖。验证：`fonts::tests::fc_list_keeps_the_first_name_of_each_family_once` 等（`desktop/src/fonts.rs`） |
 | `get_app_config` | — | `{path, revision, exists, doc, error}` | 本机 `app.toml` 转成的 JSON，字段含义只由页面解释；完整语义见 §4.36.5。验证：`desktop/src/appfile.rs::tests::toml_turns_into_plain_json` 等（§4.36.9） |
 | `set_app_config` | `{ops: [{op: "set", path, value} \| {op: "remove", path}]}` | 写入后的同一形状 | 按键改写、保留注释与不认识的键；不能写 `[location]`；不合规或文件有语法错时整批拒绝（reject `Problem`），什么都不写；完整规则见 §4.36.5 |

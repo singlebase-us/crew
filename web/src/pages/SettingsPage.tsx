@@ -12,7 +12,7 @@ import type { ConfigServer, ConfigView } from "../api/types";
 import { api } from "../api/endpoints";
 import { useAsync } from "../hooks";
 import { useI18n } from "../i18n/I18nProvider";
-import { effectiveTheme, type ThemeChoice } from "../shell/theme";
+import { type ThemeChoice, useTheme } from "../shell/theme";
 import { useAppConfigState } from "../prefs/useAppConfig";
 import { useResolvedKeymap } from "../keymap/KeymapProvider";
 import { labelsOf, type KeyProblem, type Keymap } from "../keymap/resolve";
@@ -45,6 +45,8 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
   const app = useAppConfigState();
   const resolved = useResolvedKeymap();
   const zoomKeys = zoomKeysOf(resolved.keymap);
+  // 终端预览按所选主题的 appearance 挑配色（同 TermPane），系统明暗变了也跟着重画。
+  const appearance = useTheme();
 
   return (
     <>
@@ -126,7 +128,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
         <AppFileSection view={app.view} problems={app.problems} keyProblems={resolved.problems} />
         <InterfaceSection zoomKeys={zoomKeys} />
         <KeysSection focus={section === "keys"} />
-        <TermSettingsSection uiTheme={effectiveTheme(theme)} focus={section === "terminal"} zoomKeys={zoomKeys} />
+        <TermSettingsSection uiTheme={appearance} focus={section === "terminal"} zoomKeys={zoomKeys} />
         <RunLocationSection />
         <HcSection />
         <section className="setting">
