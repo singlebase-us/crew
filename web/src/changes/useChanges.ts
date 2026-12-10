@@ -118,10 +118,12 @@ export function useChangesDetail(address: string | null): Polled<ChangesDetail> 
 /**
  * 分支历史的前 `limit` 条（侧栏「历史」）。不定时轮询：键里带详情的 `head`（`loadState.ts::historyKey`），HEAD
  * 变了或「加载更多」加大 `limit` 才重取前 `limit` 条——不在前端拼页，免得两次之间有新提交时错位重复。
+ * 键里不放地址而放 `scope`（`loadState.ts::railScope`）：同一个 worktree 的实例之间切换不重取（crew-rs#438），
+ * 请求照样发给 `address`。
  */
-export function useCommitLog(address: string | null, head: string | null, limit: number): Polled<CommitLog> {
+export function useCommitLog(address: string | null, scope: string, head: string | null, limit: number): Polled<CommitLog> {
   const source = useChangesSource();
-  return usePolled(historyKey(address, head, limit), (signal) => source.log(address ?? "", 0, limit, signal), {
+  return usePolled(historyKey(address === null ? null : scope, head, limit), (signal) => source.log(address ?? "", 0, limit, signal), {
     poll: false,
     missingIsUnavailable: false,
   });

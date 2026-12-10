@@ -2972,6 +2972,7 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
   - 分支按钮 `#rail-branch` 收进右栏顶部那一行，右栏收起时跟着收起，顶栏只留 `#rail-toggle`。那一行放不下时标题、收起按钮、窗口按钮不让：分支名先省略，最窄只剩图标；带窗口按钮、连图标都放不下时不画（容器查询，`web/src/arch.test.ts` 检查）。
   - 鼠标点右栏的 `#rail-branch` / `#rail-toggle`、左栏底部的设置 / 协作图 / lint / 帮助后，焦点交回内容区，不留焦点框；键盘按的照旧留在按钮（或跟到替换按钮）上。
   - 右栏顶部那一行的底色、下边线与顶栏、左栏顶部同为 `--chrome` / `--chrome-line`（`web/src/arch.test.ts` 检查）。
+- **同一个 worktree 的实例之间切换（crew-rs#438，用户 2026-12-10）**：右栏换到另一个实例时，若已知两者在同一个 worktree，新实例的详情回来之前接着显示上一份的内容（不进「载入中」、不清空，滚动位置与「改动 | 历史」不动），并按新实例改写（地址、名字、文件数取改动列表里新实例的），标题、「打开整页」、点文件 / 提交、历史请求都跟新实例走；后台照常轮询，回来后就地换成新实例的。「已知同一个」只认这个地址上次详情给的 `worktree`（`loadState.ts::worktreeRoot` 只抹掉分隔符与盘符大小写的写法差异，不按 cwd 前缀猜）；还没取过详情时照旧「载入中」：左栏列所有项目的实例，分支名相同不代表同一个 worktree（两个仓库都在 `main`），而改动列表的摘要里没有项目，按不同处理（`loadState.ts::heldDetail`、`railHold`）。历史的请求键、已加载条数、列表的挂载键按 worktree 走（`loadState.ts::railScope`），同 worktree 切换不重取、不缩回 30 条。测试：`loadState.test.ts::heldDetail keeps the shown content under the new instance inside one worktree`、`loadState.test.ts::heldDetail does not take the same branch name in two projects for one worktree`、`loadState.test.ts::railHold remembers the worktree of each fresh detail and holds by it`。整页改动页仍按地址重新挂载（`panes/changes.tsx`，用户 2026-12-09），不变。
 
 #### 4.40.6 刷新与开销
 

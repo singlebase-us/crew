@@ -14,7 +14,7 @@ import { changedInstances, type ChangesPick, commitRows, fileGroups, type Load, 
 import { CommitGraphCell } from "./CommitGraph";
 import { graphRows } from "./graph";
 import { useChangesDetail, useCommitLog, type Polled } from "./useChanges";
-import { successfulHead } from "./loadState";
+import { railHold, type RailMemory, railScope, successfulHead } from "./loadState";
 import { readPref, writePref } from "../i18n/prefs";
 import { Hint } from "../widgets/Tooltip";
 
@@ -35,19 +35,26 @@ export function ChangesRail({ address, list, label, onOpen, laneColors }: Change
   // 只给改动列表里认得、数字可信的实例取详情：网页 shell、已删除的 worktree、接口不存在时一个请求都不发。
   const known = list.kind === "ready" && address !== null ? list.data.worktrees.find((entry) => entry.address === address) : undefined;
   const detail = useChangesDetail(known !== undefined && summaryBadgeable(known) ? address : null);
+  const freshDetail = detail.load.kind === "ready" && detail.load.data.address === address ? detail.load.data : null;
+  // 同一个 worktree 的实例之间切换不重新加载（crew-rs#438，PLAN §4.40.5）：新实例的详情回来之前先显示哪一份，
+  // 规则见 `loadState.ts::railHold` / `heldDetail`。渲染时就算（同样的输入结果相同），不等 effect。
+  const memory = useRef<RailMemory>({ shown: null, roots: new Map() });
+  const held = railHold(memory.current, address, freshDetail, known);
+  const view = railView(address, list, detail.load, held);
+  const displayed = view.kind === "detail" ? view.detail : null;
   // 历史的键用详情最近一次成功的 `head`（PLAN §4.40.5）：详情失败、载入中、实例记了 `budget` 没取时沿用上一次的。
   const rememberedHeads = useRef(new Map<string, string | null>());
   useLayoutEffect(() => {
     if (address !== null) successfulHead(rememberedHeads.current, address, detail.load);
   }, [address, detail.load]);
-  // 渲染时就算出来（不等 effect）：换了地址的这一次渲染不能拿上一个实例的 `head` 去取历史。
-  const freshHead = detail.load.kind === "ready" && detail.load.data.address === address ? detail.load.data.head : undefined;
-  const historyHead = address === null ? null : freshHead !== undefined ? freshHead : (rememberedHeads.current.get(address) ?? null);
-  const [historyPage, setHistoryPage] = useState<{ address: string; limit: number } | null>(null);
-  const view = railView(address, list, detail.load);
+  // 渲染时就算出来（不等 effect）：换了地址的这一次渲染不能拿上一个实例的 `head` 去取历史；接着显示上一份时用那一份的。
+  const historyHead = address === null ? null : displayed !== null ? displayed.head : (rememberedHeads.current.get(address) ?? null);
+  // 历史按 worktree 走：请求键、已加载到多少条、`History` 的挂载键都用它，同 worktree 切换时列表与滚动不动。
+  const scope = displayed !== null ? railScope(displayed.address, displayed.worktree) : railScope(address ?? "", address === null ? undefined : memory.current.roots.get(address));
+  const [historyPage, setHistoryPage] = useState<{ scope: string; limit: number } | null>(null);
   const [tab, chooseTab] = useRailTab();
-  const limit = historyPage !== null && historyPage.address === address ? historyPage.limit : PAGE;
-  const log = useCommitLog(tab === "history" ? address : null, historyHead, limit);
+  const limit = historyPage !== null && historyPage.scope === scope ? historyPage.limit : PAGE;
+  const log = useCommitLog(tab === "history" ? (displayed?.address ?? address) : null, scope, historyHead, limit);
 
   switch (view.kind) {
     case "no-terminal":
@@ -145,11 +152,11 @@ export function ChangesRail({ address, list, label, onOpen, laneColors }: Change
         </Tabs.Content>
         <Tabs.Content value="history" className="rail-tab-body" tabIndex={-1}>
           <History
-            key={d.address}
+            key={scope}
             head={historyHead}
             log={log}
             limit={limit}
-            onMore={() => setHistoryPage({ address: d.address, limit: Math.min(limit + PAGE, MAX_HISTORY) })}
+            onMore={() => setHistoryPage({ scope, limit: Math.min(limit + PAGE, MAX_HISTORY) })}
             laneColors={laneColors}
             onPick={(sha) => onOpen(d.address, { kind: "commit", sha, path: null })}
           />
