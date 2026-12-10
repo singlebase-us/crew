@@ -212,3 +212,62 @@ pub(super) fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
         .split('&')
         .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
 }
+
+pub(super) fn query_value(query: &str, key: &str) -> Result<Option<String>> {
+    query_param(query, key)
+        .map(|raw| {
+            let invalid = || {
+                Error::invalid(
+                    format!("invalid encoding for query parameter {key}"),
+                    "use percent-encoded UTF-8 without NUL bytes",
+                )
+            };
+            let mut input = raw.bytes();
+            let mut value = Vec::with_capacity(raw.len());
+            while let Some(byte) = input.next() {
+                let byte = match byte {
+                    b'%' => {
+                        let mut hex = || {
+                            input
+                                .next()
+                                .and_then(|b| char::from(b).to_digit(16))
+                                .map(|n| n as u8)
+                                .ok_or_else(invalid)
+                        };
+                        hex()? * 16 + hex()?
+                    }
+                    b'+' => b' ',
+                    b => b,
+                };
+                if byte == 0 {
+                    return Err(invalid());
+                }
+                value.push(byte);
+            }
+            String::from_utf8(value).map_err(|_| invalid())
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_value_decodes_utf8_and_rejects_invalid_values() {
+        assert_eq!(
+            query_value("other=path&path=%E4%B8%AD+%26%23%2B", "path")
+                .unwrap()
+                .as_deref(),
+            Some("中 &#+")
+        );
+        assert_eq!(query_value("other=path", "path").unwrap(), None);
+        assert_eq!(query_value("path=", "path").unwrap().as_deref(), Some(""));
+        for raw in ["%", "%2", "%ZZ", "%FF", "%00"] {
+            assert!(
+                query_value(&format!("path={raw}"), "path").is_err(),
+                "{raw}"
+            );
+        }
+    }
+}

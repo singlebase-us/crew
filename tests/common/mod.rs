@@ -241,9 +241,14 @@ impl Sandbox {
 
     /// 在 `dir` 里跑 git（隔离配置与继承的 `GIT_*`），失败就 panic，返回 stdout。
     pub fn git(&self, dir: &Path, args: &[&str]) -> String {
+        self.git_with_env(dir, args, &[])
+    }
+
+    pub fn git_with_env(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
         let mut cmd = Command::new("git");
         cmd.args(args).current_dir(dir).env("HOME", &self.home);
         scrub_inherited_git_env(&mut cmd);
+        cmd.envs(env.iter().copied());
         let out = cmd.output().expect("启动 git");
         assert!(
             out.status.success(),

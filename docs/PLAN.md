@@ -2973,27 +2973,31 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
 
 #### 4.40.7 验收
 
-测试名是短名。**CH1、CH2 合入前改成完整写法**（`tests/serve_changes.rs::…`、`changes::git::tests::…`），并跑通 `make test-lib M=arch_tests`。
+CH1 单测与 CH2 集成测试均列完整名称，由 `make test-lib M=arch_tests` 核对。
 
 | 文件 | 测试 |
 |---|---|
-| `tests/serve_changes.rs` | 只读与安全：`status_does_not_rewrite_the_index`、`reads_while_index_lock_is_held`、`repo_config_programs_are_not_run`、`repo_config_does_not_change_the_diff_format` |
-| | 期限与并发：`detail_has_one_deadline_for_all_git_calls`、`summary_budget_counts_hc_calls`、`summary_marks_slow_instances_budget_and_keeps_others`、`changes_requests_leave_read_workers_for_others`、`third_changes_request_is_503_with_hint` |
-| | 路由与参数：`route_split_reads_sub_paths_and_refuses_slashes`、`paths_with_dotdot_or_absolute_are_400`、`worktree_reads_need_the_path_in_status`、`pathspec_magic_is_literal`、`index_side_reads_stage_zero`、`percent_encoded_paths_decode`、`commit_outside_branch_is_404`、`short_sha_is_400`、`branch_named_like_a_sha_is_not_used`、`refusals_are_409_without_conflict_flag` |
-| | 历史：`log_pages_with_has_more`、`log_limit_over_100_is_accepted`、`log_limit_over_1000_is_400`、`log_lists_parents_of_merges_first_parent_first`、`log_is_in_date_order_children_before_parents`、`merge_commit_files_are_against_the_first_parent` |
-| | 内容：`unmerged_file_diff_is_flagged`、`image_sides_follow_the_diff_sides`、`untracked_lines_are_counted_only_for_listed_files` |
-| | 状态：各一条（`gone`、`gone_when_pruned`、`not_git`、`other_project`、`unborn`、`overflow`、`no_git`） |
-| | 形状与上限：6 个 `*_json_shape`；截断与上限 5 条（`diff_truncates_at_5000_rows`、`long_line_is_cut_at_2000_chars`、`untracked_over_1_mib_is_too_large`、`image_over_5_mib_has_no_data`、`file_list_stops_at_200`） |
-| `src/changes/git.rs` 单测 | `only_read_subcommands_exist`；每条命令一个 `*_argv_is_exact`（完整 argv 和环境）；`git_gives_up_after_the_deadline` |
-| `src/changes/parse.rs` 单测 | porcelain v2（`1`、`2`、`u`、`?`，`(initial)`、`(detached)`）、`-z` numstat（含重命名、二进制）、raw + numstat 混排、log 的记录分隔、unified diff（`\ No newline`、CRLF、二进制、空的上下文行） |
-| `src/changes/worktree_file.rs` 单测 | `a_linked_middle_directory_is_refused`；最后一段是链接时读链接目标 |
-| `src/changes/target.rs` 单测 | 远端、没有 `crew.project`、认领失效的都排除；带 `crew.interactive` 的用前台目录；`slow_instances_go_last_next_time` |
-| `src/changes/image.rs` 单测 | 7 种位图的文件头、SVG 判定（BOM、XML 声明、注释）、LFS 指针不算图片 |
-| `src/infra/base64.rs` 单测 | RFC 4648 的测试向量（从 `serve/ws.rs` 搬过去） |
+| `tests/serve_changes.rs` | 只读与安全：`tests/serve_changes.rs::status_does_not_rewrite_the_index`、`tests/serve_changes.rs::reads_while_index_lock_is_held`、`tests/serve_changes.rs::repo_config_programs_are_not_run`、`tests/serve_changes.rs::repo_config_does_not_change_the_diff_format` |
+| | 期限与并发：`tests/serve_changes.rs::detail_has_one_deadline_for_all_git_calls`、`tests/serve_changes.rs::summary_budget_counts_hc_calls`、`tests/serve_changes.rs::summary_marks_slow_instances_budget_and_keeps_others`、`tests/serve_changes.rs::third_changes_request_is_503_with_hint_and_leaves_workers_for_others` |
+| | 路由与参数：`tests/serve_changes.rs::route_split_reads_sub_paths_and_refuses_slashes`、`tests/serve_changes.rs::changes_query_errors_match_across_transports`（含路径越界、状态列表外路径、短 SHA 和超限分页）、`tests/serve_changes.rs::http_changes_routes_return_repository_data`（含百分号编码路径）、`tests/serve_changes.rs::pathspec_magic_is_literal`、`tests/serve_changes.rs::index_side_reads_stage_zero`、`tests/serve_changes.rs::commit_outside_branch_is_404`、`tests/serve_changes.rs::branch_named_like_a_sha_is_not_used`、`tests/serve_changes.rs::refusals_are_409_without_conflict_flag` |
+| | 历史：`tests/serve_changes.rs::log_pages_with_has_more`、`tests/serve_changes.rs::log_limit_over_100_is_accepted`、`tests/serve_changes.rs::log_is_in_date_order_children_before_parents`、`tests/serve_changes.rs::merge_commit_lists_parents_and_files_against_first_parent` |
+| | 内容：`tests/serve_changes.rs::unmerged_file_diff_is_flagged`、`tests/serve_changes.rs::image_sides_follow_the_diff_sides`、`tests/serve_changes.rs::untracked_lines_are_counted_only_for_listed_files` |
+| | 状态：`tests/serve_changes.rs::state_gone`、`tests/serve_changes.rs::state_gone_when_pruned`、`tests/serve_changes.rs::state_not_git`、`tests/serve_changes.rs::state_other_project`、`tests/serve_changes.rs::state_unborn`、`tests/serve_changes.rs::state_overflow`、`tests/serve_changes.rs::state_no_git` |
+| | 形状：`tests/serve_changes.rs::list_json_shape`、`tests/serve_changes.rs::detail_json_shape`、`tests/serve_changes.rs::log_json_shape`、`tests/serve_changes.rs::files_json_shape`、`tests/serve_changes.rs::diff_json_shape`、`tests/serve_changes.rs::image_json_shape` |
+| | 截断与上限：`tests/serve_changes.rs::diff_truncates_at_5000_rows`、`tests/serve_changes.rs::long_line_is_cut_at_2000_chars`、`tests/serve_changes.rs::untracked_over_1_mib_is_too_large`、`tests/serve_changes.rs::image_over_5_mib_has_no_data`、`tests/serve_changes.rs::file_list_stops_at_200` |
+| `src/changes/git.rs` 单测 | `changes::git::tests::only_read_subcommands_exist`、`changes::git::tests::locate_argv_is_exact`、`changes::git::tests::status_argv_is_exact`、`changes::git::tests::numstat_argv_is_exact`、`changes::git::tests::log_argv_is_exact`、`changes::git::tests::verify_argv_is_exact`、`changes::git::tests::ancestor_argv_is_exact`、`changes::git::tests::commit_info_argv_is_exact`、`changes::git::tests::commit_files_argv_is_exact`、`changes::git::tests::diff_argv_is_exact`、`changes::git::tests::blob_size_argv_is_exact`、`changes::git::tests::blob_argv_is_exact`、`changes::git::tests::each_read_subcommand_has_exact_environment`、`changes::git::tests::git_gives_up_after_the_deadline` |
+| `src/changes/parse.rs` 单测 | `changes::parse::tests::porcelain_v2_reads_headers_and_all_changed_record_types`、`changes::parse::tests::numstat_reads_renames_and_binary_files`、`changes::parse::tests::commit_files_joins_raw_and_numstat_records`、`changes::parse::tests::log_reads_record_metadata_and_shortstat`、`changes::parse::tests::diff_reads_hunks_and_binary_marker`、`changes::parse::tests::diff_truncation_keeps_full_numstat`、`changes::parse::tests::diff_file_headers_do_not_extend_previous_hunk` |
+| `src/changes/worktree_file.rs` 单测 | `changes::worktree_file::tests::only_listed_relative_paths_are_read`、`changes::worktree_file::tests::a_linked_middle_directory_is_refused`、`changes::worktree_file::tests::final_symlink_is_read_as_link_text` |
+| `src/changes/target.rs` 单测 | `changes::target::tests::eligibility_requires_local_live_project_and_non_stale_claim`、`changes::target::tests::interactive_instance_uses_foreground_cwd` |
+| `src/changes/mod.rs` 单测 | `changes::tests::deadline_caps_each_call_and_exhausts_the_total_budget`、`changes::tests::slow_instances_go_last_next_time` |
+| `src/changes/image.rs` 单测 | `changes::image::tests::recognizes_supported_headers_and_svg_prologues`（含 LFS 指针不算图片） |
+| `src/infra/base64.rs` 单测 | `infra::base64::tests::base64_pads_and_matches_the_rfc_4648_vectors` |
 | `web/src/changes/source.test.ts`（CH3） | 同时最多 2 个、轮询优先、同 URL 合并、503 时轮询保留旧数据、diff 重试 3 次、abort 不提前释放名额、合并后一方 abort 另一方照样拿到结果、排队中的请求 abort 后不再发出；另有一条：历史的键在详情失败时不变（纯函数） |
-| 只在 unix 上跑 | 用 `Sandbox::path` 放 shell 脚本冒充 git 的测试，标 `#[cfg(unix)]`：`git_gives_up_after_the_deadline`、`detail_has_one_deadline_for_all_git_calls`、`summary_marks_slow_instances_budget_and_keeps_others`、`changes_requests_leave_read_workers_for_others`、`third_changes_request_is_503_with_hint`、`no_git` 那条状态测试 |
+| 只在 unix 上跑 | 使用 shell 脚本或 Windows 禁用的文件名的用例标 `#[cfg(unix)]`。其余用例使用真实 Git。 |
 | 现有测试不改 | hc 的期限测试（`hc::tests::invoke_gives_up_after_the_deadline_and_kills_the_child` 等，证明搬进 `infra/proc.rs` 前后行为一样）；`arch_tests::desktop_expects_the_served_api_level`（仍是 8）；`arch_tests::only_allowlisted_files_spawn_processes`（`SPAWN_ALLOWED` 多一行） |
 | 检查 | `git grep -n 'Command::new' -- src/infra/proc.rs` 无输出 |
+
+实现用 `--patch`（与 Git 的 `-p` 等价），避免与 agent 参数的架构检查重名。
 
 #### 4.40.8 拆分（估算 7 人日）
 

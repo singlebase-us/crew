@@ -26,9 +26,9 @@ pub use connect::ConnectSpec;
 use connect::connect_with;
 pub use cwd::{CwdSource, TerminalCwd};
 use invoke::{
-    get_terminal_with, get_terminal_within_with, list_all_terminals_with, list_crew_instances_with,
-    list_shells_with, list_staff_instances_with, live_addresses_with, live_names_with,
-    run_shell_with, run_with, set_labels_with,
+    get_terminal_with, get_terminal_within_with, list_all_terminals_with, list_shells_with,
+    list_staff_instances_with, live_addresses_with, live_names_with, run_shell_with, run_with,
+    set_labels_with,
 };
 pub use labels::{LabelCache, ShellCache};
 pub use read::Screen;
@@ -369,8 +369,18 @@ pub fn live_addresses() -> Result<Vec<String>> {
 /// crew 启动的在线终端：`hc ls --json --label crew=1` 的原样 JSON（`{"terminals": [...], …}`）。
 /// 不做筛选和改写，网页接口直接返回 hc 的结构。
 pub fn list_crew_instances() -> Result<Value> {
+    list_crew_instances_within(invoke::HC_CALL_DEADLINE)
+}
+
+/// 判断 hc 调用是否达到期限，独立于错误文案。
+pub(crate) fn is_deadline(err: &Error) -> bool {
+    invoke::is_deadline(err)
+}
+
+/// 同 [`list_crew_instances`]，由调用方提供剩余时间。
+pub fn list_crew_instances_within(deadline: std::time::Duration) -> Result<Value> {
     let hc = install::located_env();
-    list_crew_instances_with(&hc.program, &hc.envs())
+    invoke::list_crew_instances_within_with(&hc.program, &hc.envs(), deadline)
 }
 
 /// 某个员工的在线实例：`hc ls --json --label crew.staff=<name>`，同样原样返回。

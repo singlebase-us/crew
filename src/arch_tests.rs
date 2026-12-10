@@ -21,7 +21,8 @@ const SPAWN_ALLOWED: &[&str] = &[
     "hc/connect.rs",    // hc connect（原生 Windows）
     "hc/stream.rs",     // hc connect 的 framed 模式（终端画面，PLAN §4.23）
     "hc/install.rs",    // 安装脚本、curl、结束进程组（PLAN §4.37）
-    "infra/project.rs", // git
+    "infra/project.rs", // git discovery
+    "changes/git.rs",   // read-only changes view
     "infra/sys.rs",     // cmd.exe
     "agent/binary.rs",  // agent --version 探测
     "launch/exec.rs",   // 前台 exec agent
@@ -68,6 +69,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("error", 0),
     ("infra", 0),
     ("testutil", 0),
+    ("changes", 3),
     ("config", 1),
     ("memory", 1),
     ("report", 1),

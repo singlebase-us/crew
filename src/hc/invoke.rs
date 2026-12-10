@@ -3,13 +3,14 @@
 use super::{RunResult, RunSpec, TerminalInfo, args, is_remote_address};
 use crate::error::{Error, Result};
 use crate::infra::home::StaffName;
+use crate::infra::proc::run_bounded;
+pub(super) use crate::infra::proc::{Failure, abandon};
 use serde::Deserialize;
 use serde_json::Value;
 use std::ffi::OsStr;
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) fn list_staff_instances_with(
     program: &Path,
@@ -88,8 +89,9 @@ pub(super) fn list_shells_with(program: &Path, envs: &[(&str, &OsStr)]) -> Resul
     Ok(value)
 }
 
+#[cfg(test)]
 pub(super) fn list_crew_instances_with(program: &Path, envs: &[(&str, &OsStr)]) -> Result<Value> {
-    list_labeled_with(program, "crew=1", envs)
+    list_crew_instances_within_with(program, envs, HC_CALL_DEADLINE)
 }
 
 pub(super) fn list_labeled_with(
@@ -102,8 +104,20 @@ pub(super) fn list_labeled_with(
 }
 
 fn list_args_with(program: &Path, args: &[String], envs: &[(&str, &OsStr)]) -> Result<Value> {
-    let output = invoke(program, args, envs)?;
-    let value = parse_last_json_line(&output)?;
+    parse_terminal_list(&invoke(program, args, envs)?)
+}
+
+pub(super) fn list_crew_instances_within_with(
+    program: &Path,
+    envs: &[(&str, &OsStr)],
+    deadline: Duration,
+) -> Result<Value> {
+    let args = ["ls", "--json", "--label", "crew=1"].map(str::to_owned);
+    parse_terminal_list(&check_output_within(program, &args, envs, deadline)?)
+}
+
+fn parse_terminal_list(output: &str) -> Result<Value> {
+    let value = parse_last_json_line(output)?;
     if !value.get("terminals").is_some_and(Value::is_array) {
         return Err(Error::external(
             "the hc ls --json output has no terminals array",
@@ -284,19 +298,6 @@ fn invoke_output_limited(
     })
 }
 
-/// [`output_within`] 没拿到输出的原因；调用方按它决定说法（`hc --version` 要分清「没有这个程序」
-/// 与「卡住了」，PLAN §4.37.2）。
-#[derive(Debug)]
-pub(super) enum Failure {
-    Spawn(std::io::Error),
-    Deadline,
-    Wait(std::io::Error),
-}
-
-/// 跑一个程序，最多等 `deadline`。stdout、stderr 各由一条线程读到 EOF（只等进程结束不读管道的话，
-/// 输出超过管道缓冲区——`hc ls --all` 终端一多就会——hc 会卡在写上，被当成超时）。stdout 只留前
-/// `max_stdout + 1` 个字节，其余照读照丢（不读就会卡住子进程），调用方看长度就知道超没超。
-/// 超时就结束子进程；只 `kill`、不在这里等它退出（另起一条线程收尸），不让调用方被一个杀不掉的进程拖住。
 pub(super) fn output_within<S: AsRef<OsStr>>(
     program: &Path,
     args: &[S],
@@ -304,71 +305,12 @@ pub(super) fn output_within<S: AsRef<OsStr>>(
     deadline: Duration,
     max_stdout: u64,
 ) -> std::result::Result<std::process::Output, Failure> {
-    let mut child = Command::new(program)
-        .args(args)
-        .envs(envs.iter().copied())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(Failure::Spawn)?;
-    let started = Instant::now();
-    let collect = |pipe: Option<Box<dyn std::io::Read + Send>>, max: u64| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        if let Some(mut pipe) = pipe {
-            std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                let _ = pipe
-                    .by_ref()
-                    .take(max.saturating_add(1))
-                    .read_to_end(&mut bytes);
-                let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-                let _ = tx.send(bytes);
-            });
-        } else {
-            let _ = tx.send(Vec::new());
-        }
-        rx
-    };
-    let stdout = collect(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    run_bounded(
+        Command::new(program).args(args).envs(envs.iter().copied()),
+        deadline,
         max_stdout,
-    );
-    let stderr = collect(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-        u64::MAX,
-    );
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() >= deadline => {
-                abandon(child);
-                return Err(Failure::Deadline);
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(e) => {
-                abandon(child);
-                return Err(Failure::Wait(e));
-            }
-        }
-    };
-    // 进程退出后管道通常马上读完；它的子进程（例如被拉起的 core）还占着管道时，最多再等到期限。
-    let left = deadline
-        .saturating_sub(started.elapsed())
-        .max(Duration::from_millis(100));
-    let stdout = stdout.recv_timeout(left).map_err(|_| Failure::Deadline)?;
-    let stderr = stderr.recv_timeout(left).map_err(|_| Failure::Deadline)?;
-    Ok(std::process::Output {
-        status,
-        stdout,
-        stderr,
-    })
+        Duration::from_millis(100),
+    )
 }
 
 /// `hc connect` 握手（hello 加 attach，或原生 Windows 的 `terminal.run`）最多等这么久（ADR 0002）。
@@ -387,6 +329,21 @@ pub(super) fn within<T: Send + 'static>(
     rx.recv_timeout(deadline).ok()
 }
 
+#[derive(Debug)]
+struct HcDeadline;
+
+impl std::fmt::Display for HcDeadline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("hc deadline reached")
+    }
+}
+
+impl std::error::Error for HcDeadline {}
+
+pub(crate) fn is_deadline(err: &Error) -> bool {
+    std::error::Error::source(err).is_some_and(|source| source.is::<HcDeadline>())
+}
+
 /// 期限到了时的错误：`hc did not answer within <n> s (hc <what>)`。
 pub(super) fn deadline_error(deadline: Duration, what: &str, hint: &str) -> Error {
     Error::external(
@@ -396,19 +353,7 @@ pub(super) fn deadline_error(deadline: Duration, what: &str, hint: &str) -> Erro
         ),
         hint,
     )
-}
-
-/// 结束子进程并在后台收尸：调用方不等它（杀不掉也不卡住调用方，stderr 记一行）。
-pub(super) fn abandon(mut child: std::process::Child) {
-    if let Err(e) = child.kill() {
-        eprintln!(
-            "crew: could not end an hc process (pid {}) that did not answer: {e}",
-            child.id()
-        );
-    }
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+    .with_source(HcDeadline)
 }
 
 fn invoke(program: &Path, args: &[String], envs: &[(&str, &OsStr)]) -> Result<String> {
