@@ -36,6 +36,8 @@ src/
     secrets.rs           凭据扫描（所有写入都要调用）
     version.rs random.rs sys.rs   内容版本号、随机源、原生 Windows 系统调用
     watch.rs             文件事件（`notify` 的唯一使用处）与挂载点的文件系统类型（§4.35，EV1 新增）
+    proc.rs              带期限、有输出上限的子进程（接收调用方建好的 `Command`，自己不 `Command::new`；§4.40 从 `hc/invoke.rs` 搬来，hc 与 git 共用）
+    base64.rs            标准 base64（RFC 4648）：§4.40 从 `serve/ws.rs` 搬来，ws 与 changes 共用
   config/            L1  config.toml（mod.rs）、员工 MCP 与 MCP_SERVER_NAME（mcp.rs）、skill 解析（skills.rs）
   staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）、员工数据变化的判定：范围、去抖、指纹（watch.rs，§4.35）
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
@@ -46,6 +48,7 @@ src/
   flow/              L3  协作图（§4.16）
   picker/            L3  光敲 `crew` 的员工选择器（§4.34）：列表、过滤、按键状态、画面的纯函数（mod.rs），最近启动记录 recent.json（recent.rs）
   shell.rs           L3  网页新开 shell（§4.26 WB1）：cwd 校验、起名、审计行、原生 Windows 上找 PowerShell；调用 hc 走 hc/
+  changes/           L3  实例 worktree 的未提交改动与本分支历史（§4.40，ADR 0011）：git.rs（这个功能里唯一起 git 的地方，只收 Sub 枚举）、parse.rs、target.rs、worktree_file.rs、image.rs、view.rs
   manage.rs          L3  外壳对员工数据的写入口（记忆、招聘、编辑档案、删除员工），写完刷新 Commander 提示
   lint.rs            L3  全量检查，返回 Vec<Finding>
   view/              L3  壳共用的 --json / HTTP JSON 契约（mod.rs）、Markdown → HTML（markdown.rs）、人读表格对齐（table.rs）
@@ -76,7 +79,7 @@ scripts/
 | L0 | `error`、`infra` | `infra` → `error` |
 | L1 | `config`、`memory`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
 | L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
-| L3 | `launch`、`flow`、`manage`、`lint`、`view`、`shell`（§4.26 WB1 新增，实现时登记进 `LAYERS`）、`picker`（§4.34） | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`） |
+| L3 | `launch`、`flow`、`manage`、`lint`、`view`、`shell`（§4.26 WB1 新增，实现时登记进 `LAYERS`）、`picker`（§4.34）、`changes`（§4.40，实现时登记进 `LAYERS`） | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`）；`changes` 只依赖 L0 与 `hc` |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
 - agent 种类只有一个枚举 `staff::profile::Agent`（L1，带 `name()`；`agent` 模块原样导出并给它加启动适配的方法）。CLI 的 `AgentArg` 只是 clap 的参数类型。验证：`grep -rn "enum AgentKind" src` 无输出。
@@ -392,6 +395,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | WK | 工作区（标签页 + 分屏）与网页新开 shell（**未开始**，分 WK1–WK5、WB1–WB2；WB3 作废，由 SC 取代） | §4.26 | — |
 | SC | `crew serve` 并发分发与 hc 调用期限（ADR 0002） | §4.27 | — |
 | EV | 员工数据变了 app 自动跟上：serve 监听、经 stdio 推事件（ADR 0005，分 EV1–EV5；EV1–EV3、EV5 的 serve 部分在 `feat/staff-events-serve`） | §4.35 | — |
+| CH | 改动视图：实例 worktree 的未提交改动与本分支历史，只读（ADR 0011，**已接受、未开始**，分 CH1–CH4） | §4.40 | — |
 
 **S3 不做**（DESIGN 第 12 条）：网页不派活、不看屏幕、不发消息；派活用 `crew run`，看屏幕和发消息用 hc。`src/serve/` 不增加上岗、读屏、发消息的接口，`src/hc/` 也不为网页增加 `hc read` / `hc send` 的封装。网页新开 shell（DESIGN 第 29 条，§4.26 WB1）不是上岗：请求里没有程序和任务，serve 调的是库的 `shell::open`，不是 `hc::run`。验证：`git grep -nE 'run::launch|hc::run\(' -- src/serve/` 无输出。
 
@@ -2833,6 +2837,157 @@ Copy in the terminal       Fixed  Ctrl+Shift+C                                 T
 | Q3 | 首版范围 | 只改键：不开放 `when` / 「只在终端里透传」，复制粘贴等固定行不可改 | 用户 |
 | Q4 | 设置页位置 | 设置页新加一节，路由 `#settings/keys` | 用户 |
 | Q5 | 编号与 DESIGN | ADR 0010、本节 §4.39 暂定，合并时按当时 main 让号；DESIGN 第 35 条加一句（ADR 0010 末节的原文） | Commander |
+
+### 4.40 CH：改动视图——实例 worktree 的未提交改动与本分支历史（只读）
+
+依据：`docs/adr/0011-changes-view-backend.md`（**已接受**，2026-12-10；2026-12-10 按 be-review 的评审修订，逐条处理见 ADR §9；方案对比、实测、边界情形、失败模式都在 ADR，这里只写契约和验收）。需求是 crew-rs#327：用户 2026-12-04 提出，2026-12-09 demo 定稿。demo 在 `feat/changes-demo`，报告 `~/.crew/reports/changes-demo.md`。DESIGN 第 38 条的修改稿见 ADR 附录 A。
+
+#### 4.40.1 已定
+
+- 用户已定：只看本分支（未提交的改动 + `git log HEAD`，带提交图）；不和任何分支比较；永远只读；图片能预览；整页改动页全局最多一个；右栏粘住上一个 agent；徽标只显示文件数。
+- 用户 2026-12-10 定（Commander 转达，ADR §8）：
+  1. 显示左栏里的全部实例，每个实例按它自己的 `crew.project` 核对；
+  2. `/mnt/c` 不特殊处理，作为已知限制；
+  3. diff 原样显示，不对凭据打码。
+- 任务默认：不做 `crew changes` CLI。
+- 架构已定：
+  - `API_LEVEL` 不升：只加 GET 路由和回复字段，页面对 404 会退化；
+  - 带期限的子进程搬进 `infra/proc.rs`，base64 搬进 `infra/base64.rs`；
+  - git 带 `core.fsmonitor=false` 和 `GIT_NO_LAZY_FETCH=1`；
+  - 历史照 demo：加大 `limit` 从头重取，没有钉住 HEAD 的参数；
+  - 一个请求一个截止时间；改动视图同时最多 2 个请求；
+  - 这组接口的 409 一律是 `Refused`。
+
+#### 4.40.2 库：`src/changes/`（L3，只依赖 L0 与 `hc`）
+
+- **实例判定** `changes::target`：
+  - 必须在 `hc ls --label crew=1` 里（本机、live）；`hc get` 的 label 有 `crew=1` 和 `crew.project`；前台认领没有失效（`hc::Claim`）。
+  - 两次 hc 调用都带期限：`hc::get_terminal_within`，以及新加的 `src/hc/` 的 `list_crew_instances_within`。
+  - 目录：带 `crew.interactive=1` 的用 `foreground.cwd`，其余用 `cwd`。
+  - 主仓库根（`infra::project::main_root_of`，从 `main_root` 抽出来的）的 key（`infra::project::key_on`）要等于 `crew.project`，否则是 `other_project`。
+- **git 只在 `changes/git.rs` 里起**（`SPAWN_ALLOWED` 加这一行）：
+  - 子命令只能是 `enum Sub` 里的 7 个：`rev-parse`、`status`、`diff`、`show`、`log`、`merge-base`、`cat-file`；
+  - 共同前缀：`git --no-pager -c core.fsmonitor=false -c core.quotePath=false -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.suppressBlankEmpty=false -C <dir>`；
+  - 环境：去掉 `git rev-parse --local-env-vars` 列出的变量，以及 `GIT_EXTERNAL_DIFF`、`GIT_DIFF_OPTS`、`GIT_PAGER`；再设 `GIT_OPTIONAL_LOCKS=0`、`GIT_LITERAL_PATHSPECS=1`、`GIT_NO_LAZY_FETCH=1`、`GIT_TERMINAL_PROMPT=0`、`LC_ALL=C`；
+  - 每条命令的完整 argv 见 ADR §3.3 的表，由单测逐条断言；
+  - 索引那一侧一律写 `:0:<path>`。
+- **一个请求一个截止时间**（`changes::Deadline`）：每次 hc / git 调用的期限，取 5 秒和剩余时间里小的那个。
+- **读工作区文件**（`changes/worktree_file.rs`）：
+  - 路径必须在这一次 `git status` 里；
+  - 最后一段不跟随符号链接；
+  - 中间各段解析后必须还在 worktree 里；
+  - 最多读 1 MiB。
+- **只读**由 `Sub` 白名单保证（单测见 4.40.7），不靠 grep。
+- **图片**：按文件头判断格式；base64 用 `infra/base64.rs`。
+
+#### 4.40.3 serve：路由（都是 GET，走读线程池）
+
+| 路由 | 回复 |
+|---|---|
+| `/api/changes` | `{worktrees: ChangesSummary[]}` |
+| `/api/changes/<addr>` | `ChangesDetail` |
+| `/api/changes/<addr>/log?limit=[&skip=]` | `{commits, has_more}` |
+| `/api/changes/<addr>/files?commit=` | `{sha, commit, files, files_truncated}` |
+| `/api/changes/<addr>/diff?path=[&orig=][&staged=1][&commit=]` | `FileDiff` |
+| `/api/changes/<addr>/image?path=&side=old\|new[&orig=][&staged=1][&commit=]` | `ImageBlob` |
+
+- 字段名和含义同 demo 的 `web/src/api/types.ts`，只多一个 `FileDiff.unmerged`（冲突中的文件，此时 `hunks: []`）。二进制、`too_large` 时，`FileDiff.additions` / `deletions` 是 0。各字段从哪来见 ADR §3.5。
+- **路由切分**：去掉 `/api/changes/` 之后，最后一段是 `log`、`files`、`diff`、`image` 之一就是子路径，否则整段都是地址；地址为空或含 `/`，回 404。
+- **查询参数**：由 `serve/body.rs::query_value` 做百分号解码，非法编码、非 UTF-8、含 NUL 都回 400。
+  - `commit` 只收 40 / 64 位十六进制；
+  - `limit` 1–1000，默认 30；`skip` 0–1000000，默认 0。
+- **并发名额**：`/api/changes*` 同时最多 2 个（`CHANGES_SLOTS`），多的回 503。message 是 `crew serve is already answering 2 changes requests`，hint 是 `changes are still loading; the page retries on the next refresh`。
+- **错误码**：
+  - 不是 live crew 实例：404；
+  - 实例的 `state` 不是 `ok` / `unborn` 时，`log` / `files` / `diff` / `image` 回 409；
+  - 不是能预览的图片：409；
+  - 中间某段是通到 worktree 外的符号链接：409；
+  - 以上的 409 一律是 `Refused`，回复里没有 `conflict`；
+  - 路径不在 `status` 里、sha 不在本分支历史里：404；
+  - git、hc 超时，或 git 没装：502。
+
+#### 4.40.4 期限与上限
+
+| 项 | 值 |
+|---|---|
+| 单个实例的请求（详情、`log`、`files`、`diff`、`image`）的总期限 | 8 秒 |
+| 单个 hc / git 调用 | 5 秒，再取和剩余时间的较小值 |
+| 摘要：每个实例 / 整次 | 2 秒 / 4 秒，都包括 hc 调用；超出记 `budget`；上一轮慢的实例这一轮排最后 |
+| 改动视图的并发 | 2 个请求 |
+| `status` 输出 | 4 MiB，超出是 `overflow` |
+| `file_list`、提交的 `files` | 200 行 |
+| 单个文件的 diff | 400 KB、5000 行、单行 2000 字符 |
+| 未跟踪的文件 | 读 1 MiB；一次详情请求只数 `file_list` 里的（最多 200 个），累计 4 MiB |
+| 图片 | 5 MiB |
+| 历史 | `limit` 默认 30，最多 1000；stdout 上限 64 KiB + 1 KiB × `limit` |
+
+`state` 的取值是 `ok`、`unborn`、`gone`、`not_git`、`other_project`、`budget`、`overflow`、`no_git`、`error`，判断顺序和 `reason` 文案见 ADR §3.7。
+
+#### 4.40.5 页面（demo 合入时改，ADR §3.11）
+
+- `FileDiff` 加 `unmerged`，为真时显示冲突提示；`CommitLog` 不变。
+- **历史**：`useCommitLog` 不再定时轮询，缓存键加上这个实例详情的 `head`：HEAD 变了，或者 `limit` 变大，才重取。
+  - 键里放的是最近一次成功拿到的 `head`。
+  - 详情失败、还在载入、或者没取（实例记了 `budget`）时，沿用上一次的，不让历史来回重取。
+- **限流**：`changes/source.ts` 加 `limitedSource(source, 2)`：
+  - 同时最多 2 个请求；
+  - 轮询类的请求排在 diff、图片前面；
+  - 同一个 URL 已经在飞时，合并成一个；
+  - 回 503 时：轮询保留上一次的数据，不显示错误行；diff、图片隔 1 秒重试，最多 3 次；
+  - 名额等底层回复到达才释放：不把调用方的 `signal` 往下传，abort 时只丢结果（serve 收不到取消，名额要一直占到请求完成或到期）；合并的请求一方 abort，不影响另一方；
+  - 排队中的请求，abort 时直接出队、不再发出。
+- 图片接口回 409 时，只显示文本 diff。
+- 32 处「ADR 0005 / ADR §x」改成 0011；`ChangesRail.tsx` 的「of this project」改成「in a git worktree」。
+- 页面隐藏时停止轮询，demo 已经做了，不用改。
+
+#### 4.40.6 刷新与开销
+
+- **轮询者**（按 demo 代码核对，ADR §3.8）：
+  - 摘要：页面可见时一直在跑；
+  - 右栏详情、整页详情：各 10 秒一次，同一个地址时由限流层合并；
+  - 历史：改成 HEAD 变了才重取；
+  - diff、图片：展开时才取，不轮询。
+- **实测**：
+  - 8 个实例的摘要 82 ms；一次详情 61–85 ms；
+  - 历史 `limit` 31 / 301 / 1001 分别是 0.26–0.33 s / 2.08 s / 2.04 s（crew-rs，1128 个提交）。
+- 8 个实例、没有新提交时，每 10 秒起约 31 个进程，约占读线程 0.15 秒。
+- 改动视图任何时候最多占 2 个读线程，`/api/instances` 一直有线程可用。
+- `/mnt/c` 上一次 `status` 实测要 1.6–7.7 秒：这类实例常记 `budget`；右栏粘在它上面时，详情可能 8 秒后回 502。
+
+#### 4.40.7 验收
+
+测试名是短名。**CH1、CH2 合入前改成完整写法**（`tests/serve_changes.rs::…`、`changes::git::tests::…`），并跑通 `make test-lib M=arch_tests`。
+
+| 文件 | 测试 |
+|---|---|
+| `tests/serve_changes.rs` | 只读与安全：`status_does_not_rewrite_the_index`、`reads_while_index_lock_is_held`、`repo_config_programs_are_not_run`、`repo_config_does_not_change_the_diff_format` |
+| | 期限与并发：`detail_has_one_deadline_for_all_git_calls`、`summary_budget_counts_hc_calls`、`summary_marks_slow_instances_budget_and_keeps_others`、`changes_requests_leave_read_workers_for_others`、`third_changes_request_is_503_with_hint` |
+| | 路由与参数：`route_split_reads_sub_paths_and_refuses_slashes`、`paths_with_dotdot_or_absolute_are_400`、`worktree_reads_need_the_path_in_status`、`pathspec_magic_is_literal`、`index_side_reads_stage_zero`、`percent_encoded_paths_decode`、`commit_outside_branch_is_404`、`short_sha_is_400`、`branch_named_like_a_sha_is_not_used`、`refusals_are_409_without_conflict_flag` |
+| | 历史：`log_pages_with_has_more`、`log_limit_over_100_is_accepted`、`log_limit_over_1000_is_400`、`log_lists_parents_of_merges_first_parent_first`、`log_is_in_date_order_children_before_parents`、`merge_commit_files_are_against_the_first_parent` |
+| | 内容：`unmerged_file_diff_is_flagged`、`image_sides_follow_the_diff_sides`、`untracked_lines_are_counted_only_for_listed_files` |
+| | 状态：各一条（`gone`、`gone_when_pruned`、`not_git`、`other_project`、`unborn`、`overflow`、`no_git`） |
+| | 形状与上限：6 个 `*_json_shape`；截断与上限 5 条（`diff_truncates_at_5000_rows`、`long_line_is_cut_at_2000_chars`、`untracked_over_1_mib_is_too_large`、`image_over_5_mib_has_no_data`、`file_list_stops_at_200`） |
+| `src/changes/git.rs` 单测 | `only_read_subcommands_exist`；每条命令一个 `*_argv_is_exact`（完整 argv 和环境）；`git_gives_up_after_the_deadline` |
+| `src/changes/parse.rs` 单测 | porcelain v2（`1`、`2`、`u`、`?`，`(initial)`、`(detached)`）、`-z` numstat（含重命名、二进制）、raw + numstat 混排、log 的记录分隔、unified diff（`\ No newline`、CRLF、二进制、空的上下文行） |
+| `src/changes/worktree_file.rs` 单测 | `a_linked_middle_directory_is_refused`；最后一段是链接时读链接目标 |
+| `src/changes/target.rs` 单测 | 远端、没有 `crew.project`、认领失效的都排除；带 `crew.interactive` 的用前台目录；`slow_instances_go_last_next_time` |
+| `src/changes/image.rs` 单测 | 7 种位图的文件头、SVG 判定（BOM、XML 声明、注释）、LFS 指针不算图片 |
+| `src/infra/base64.rs` 单测 | RFC 4648 的测试向量（从 `serve/ws.rs` 搬过去） |
+| `web/src/changes/source.test.ts`（CH3） | 同时最多 2 个、轮询优先、同 URL 合并、503 时轮询保留旧数据、diff 重试 3 次、abort 不提前释放名额、合并后一方 abort 另一方照样拿到结果、排队中的请求 abort 后不再发出；另有一条：历史的键在详情失败时不变（纯函数） |
+| 只在 unix 上跑 | 用 `Sandbox::path` 放 shell 脚本冒充 git 的测试，标 `#[cfg(unix)]`：`git_gives_up_after_the_deadline`、`detail_has_one_deadline_for_all_git_calls`、`summary_marks_slow_instances_budget_and_keeps_others`、`changes_requests_leave_read_workers_for_others`、`third_changes_request_is_503_with_hint`、`no_git` 那条状态测试 |
+| 现有测试不改 | hc 的期限测试（`hc::tests::invoke_gives_up_after_the_deadline_and_kills_the_child` 等，证明搬进 `infra/proc.rs` 前后行为一样）；`arch_tests::desktop_expects_the_served_api_level`（仍是 8）；`arch_tests::only_allowlisted_files_spawn_processes`（`SPAWN_ALLOWED` 多一行） |
+| 检查 | `git grep -n 'Command::new' -- src/infra/proc.rs` 无输出 |
+
+#### 4.40.8 拆分（估算 7 人日）
+
+| 步 | 内容 | 派谁 | 估算 | 合并后能看到什么 |
+|---|---|---|---|---|
+| CH1 | 搬家（`infra/proc.rs`、`infra/base64.rs`）；`main_root_of`；`src/hc/` 的 `list_crew_instances_within`；`src/changes/`（含 `Deadline`、`Sub`、`worktree_file`）；`LAYERS` / `SPAWN_ALLOWED` 登记 | senior-be | 3.5 人日 | `make test-lib M=changes`、`make test-lib M=hc`、`make test-lib M=serve::ws` 通过 |
+| CH2 | serve 路由、路由切分、`query_value`、并发名额、`tests/serve_changes.rs` | senior-be（或 junior-be，由 senior-be 复核） | 1.5 人日 | 用 HTTP 调试端口能拿到 JSON |
+| CH3 | demo 合入并接线（4.40.5，含限流层与历史按 HEAD 重取） | senior-fe | 1.5 人日 | app 里出现徽标、右栏、整页改动页 |
+| CH4 | 真机：WSL 的 app、`/mnt/c` 上的 worktree（左栏不卡）、原生 Windows（要有 Windows 版 git）；verify-crew 加 `references/features/changes.md` | verify / Commander | 0.5 人日 | 证据写在仓库外 |
+
+CH1 → CH2 有先后。CH3 可以和 CH1、CH2 并行，任意顺序合并：页面对 404 会退化。architect 评审 CH1、CH2。
 
 ## 5. 测试策略
 
