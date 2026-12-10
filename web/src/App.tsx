@@ -1212,7 +1212,21 @@ export function App() {
         </div>
       </div>
       {helpOpen ? (
-        <HelpDialog copyKey={help.copy} pasteKey={help.paste} onClose={() => setHelpOpen(false)} />
+        <HelpDialog
+          copyKey={help.copy}
+          pasteKey={help.paste}
+          onClose={() => setHelpOpen(false)}
+          onCustomize={() => {
+            setHelpOpen(false);
+            openContent({ kind: "settings", section: "keys" });
+            // 设置页已经停在这一节时内容没变，`KeysSection` 的 focus effect 不会再跑：弹层还焦点之后再放到标题上。
+            requestAnimationFrame(() => {
+              const head = document.querySelector<HTMLElement>("#settings-keys h2");
+              head?.scrollIntoView({ block: "start" });
+              head?.focus();
+            });
+          }}
+        />
       ) : null}
       {hireOpen ? (
         <HireDialog

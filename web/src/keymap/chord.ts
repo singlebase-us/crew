@@ -29,7 +29,25 @@ export interface Stroke {
   key: string;
 }
 
-export type Parsed = { ok: true; seq: KeySeq } | { ok: false; reason: string };
+/**
+ * 一条「为什么不行」：英文原句（模板，调用方 `t(text, values)`；这个目录不 import `i18n/`）与占位符的值。
+ * 横幅与录制框显示同一组原因（KB2 评审 P2-2）。
+ */
+export interface Reason {
+  readonly text: string;
+  readonly values?: Readonly<Record<string, string>>;
+}
+
+/** 原因的英文全文（报错、测试用；界面一律 `t(reason.text, reason.values)`）。 */
+export function reasonText(reason: Reason): string {
+  return reason.text.replace(/\{(\w+)\}/gu, (whole, name: string) => reason.values?.[name] ?? whole);
+}
+
+function why(text: string, values?: Record<string, string>): Reason {
+  return values === undefined ? { text } : { text, values };
+}
+
+export type Parsed = { ok: true; seq: KeySeq } | { ok: false; reason: Reason };
 
 const MODIFIER_NAMES: Readonly<Record<string, "mod" | "ctrl" | "alt" | "shift" | "meta">> = {
   mod: "mod",
@@ -168,35 +186,43 @@ function keyNameOf(part: string): string | null {
 /** 解析一个键的写法（`"mod+shift+t"`、`"mod+k mod+backslash"`、`"?"`）。 */
 export function parseKeys(text: string): Parsed {
   const trimmed = text.trim();
-  if (trimmed === "") return { ok: false, reason: "The key is empty" };
+  if (trimmed === "") return { ok: false, reason: why("The key is empty") };
   const steps = trimmed.split(" ");
-  if (steps.includes("")) return { ok: false, reason: "Separate the two steps with one space" };
-  if (steps.length > 2) return { ok: false, reason: "A key has at most two steps" };
+  if (steps.includes("")) return { ok: false, reason: why("Separate the two steps with one space") };
+  if (steps.length > 2) return { ok: false, reason: why("A key has at most two steps") };
   const seq: KeyStroke[] = [];
   for (const step of steps) {
     const parts = step.split("+");
     const last = parts[parts.length - 1] ?? "";
-    if (last === "") return { ok: false, reason: `"${step}" has no key after +: write plus for the + key` };
+    if (last === "") return { ok: false, reason: why('"{step}" has no key after +: write plus for the + key', { step }) };
     const stroke: KeyStroke = { mod: false, ctrl: false, alt: false, shift: false, meta: false, key: "" };
     for (const part of parts.slice(0, -1)) {
       const modifier = MODIFIER_NAMES[part.toLowerCase()];
-      if (modifier === undefined) return { ok: false, reason: `"${part}" is not a modifier: use ctrl, alt, shift, meta or mod` };
+      if (modifier === undefined) return { ok: false, reason: why('"{part}" is not a modifier: use ctrl, alt, shift, meta or mod', { part }) };
       stroke[modifier] = true;
     }
-    if (MODIFIER_NAMES[last.toLowerCase()] !== undefined) return { ok: false, reason: `"${step}" has only modifiers: add a key` };
+    if (MODIFIER_NAMES[last.toLowerCase()] !== undefined) return { ok: false, reason: why('"{step}" has only modifiers: add a key', { step }) };
     const key = keyNameOf(last);
-    if (key === null) return { ok: false, reason: `"${last}" is not a key name` };
+    if (key === null) return { ok: false, reason: why('"{key}" is not a key name', { key: last }) };
     stroke.key = key;
     const modified = stroke.mod || stroke.ctrl || stroke.alt || stroke.meta;
     if (modified && !NAMED_KEYS.has(key) && !US_PRINTABLE.has(key)) {
-      return { ok: false, reason: `"${last}" works only without Ctrl, Alt or Cmd: name the key as on a US keyboard` };
+      return { ok: false, reason: why('"{key}" works only without Ctrl, Alt or Cmd: name the key as on a US keyboard', { key: last }) };
     }
     if (!modified && stroke.shift && isPrintable(key)) {
-      return { ok: false, reason: `Shift is part of the character: write ${key} instead` };
+      return { ok: false, reason: why("Shift is part of the character: write {key} instead", { key }) };
     }
     seq.push(stroke);
   }
   return { ok: true, seq };
+}
+
+/**
+ * 不带 Ctrl / Alt / Cmd 的 Esc、Tab、Enter（带不带 Shift 都算）：弹层与焦点的键。永远不能绑（PLAN §4.39.5），
+ * 录制框也不收它们（取消、走焦点、保存，§4.39.6）。
+ */
+export function isDialogKey(stroke: Stroke): boolean {
+  return !stroke.ctrl && !stroke.alt && !stroke.meta && (stroke.key === "escape" || stroke.key === "tab" || stroke.key === "enter");
 }
 
 /** 规范化后的写法：`mod`、`ctrl`、`alt`、`shift`、`meta` 的顺序，小写。 */
@@ -352,6 +378,8 @@ export interface KeyEventLike {
   altKey: boolean;
   shiftKey: boolean;
   isComposing?: boolean;
+  /** 按住不放时浏览器自动重复的 keydown（录制框不把它当新的一步）。 */
+  repeat?: boolean;
 }
 
 /** 美式键盘上的符号键（`US_PRINTABLE` 去掉字母与数字）。 */

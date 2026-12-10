@@ -1,4 +1,5 @@
-// 设置页（路由 `#settings`，`#settings/terminal` 直接跳到终端一节）：界面语言、主题、终端、运行位置（只在桌面 app 里）、config.toml（只读）。
+// 设置页（路由 `#settings`，`#settings/terminal`、`#settings/keys` 直接跳到终端、快捷键一节）：界面语言、主题、界面、
+// 快捷键、终端、运行位置（只在桌面 app 里）、config.toml（只读）。
 //
 // 界面设置（语言、主题、字体、缩放、终端）存在外壳的 app.toml 里（PLAN §4.36），经 `prefs/store` 排队写 ISC，
 // 不碰 crew 的数据；文件坏了就在顶部横幅里说（§4.36.8）。config.toml 由 `GET /api/config` 给，`env` / `headers`
@@ -6,6 +7,7 @@
 //
 // 界面语言和主题只在这里改：顶栏原来的 `#lang` / `#theme` 按钮已经删掉（用户 2026-11-29）。
 
+import { Fragment } from "react";
 import type { ConfigServer, ConfigView } from "../api/types";
 import { api } from "../api/endpoints";
 import { useAsync } from "../hooks";
@@ -14,6 +16,8 @@ import { effectiveTheme, type ThemeChoice } from "../shell/theme";
 import { useAppConfigState } from "../prefs/useAppConfig";
 import { useResolvedKeymap } from "../keymap/KeymapProvider";
 import { labelsOf, type KeyProblem, type Keymap } from "../keymap/resolve";
+import { reasonLine } from "./keySettings";
+import { KeysSection } from "./KeysSection";
 import type { Problem } from "../prefs/appToml";
 import type { AppConfigView } from "../api/appConfig";
 import { TermSettingsSection, type ZoomKeys } from "../term/TermSettingsSection";
@@ -30,7 +34,7 @@ export interface SettingsPageProps {
   theme: ThemeChoice;
   onTheme: (theme: ThemeChoice) => void;
   /** 进来时要滚到的那一节；`null` = 从头看。 */
-  section: "terminal" | null;
+  section: "terminal" | "keys" | null;
   /** 回到来之前看的那一页（员工或终端）。 */
   onBack: () => void;
 }
@@ -121,6 +125,7 @@ export function SettingsPage({ theme, onTheme, section, onBack }: SettingsPagePr
         </section>
         <AppFileSection view={app.view} problems={app.problems} keyProblems={resolved.problems} />
         <InterfaceSection zoomKeys={zoomKeys} />
+        <KeysSection focus={section === "keys"} />
         <TermSettingsSection uiTheme={effectiveTheme(theme)} focus={section === "terminal"} zoomKeys={zoomKeys} />
         <RunLocationSection />
         <HcSection />
@@ -177,19 +182,28 @@ function AppFileSection({
       )}
       {problems.length === 0 && keyProblems.length === 0 ? null : (
         <ul>
-          {keyProblems.map((problem) => (
-            <KeyProblemItem key={problem.kind === "bad" ? `keys-bad:${problem.id ?? ""}` : `keys-ignored:${problem.id}`} problem={problem} />
-          ))}
-          {problems.map((problem) => (
-            <li key={problem.kind === "bad" ? `bad:${problem.key}` : `ignored:${problem.key}`}>
-              {problem.kind === "bad"
-                ? t("{key} = {value}: not a valid value, using {used}", {
-                    key: problem.key,
-                    value: JSON.stringify(problem.raw),
-                    used: JSON.stringify(problem.used),
-                  })
-                : t("{key} is not in this version, ignored", { key: problem.key })}
-            </li>
+          {/* 先列所有坏值、再列所有忽略的（字段与 `[keys]` 合在一起排，PLAN §4.39.7；KB2 评审 P2-6）。 */}
+          {(["bad", "ignored"] as const).map((kind) => (
+            <Fragment key={kind}>
+              {keyProblems
+                .filter((problem) => problem.kind === kind)
+                .map((problem) => (
+                  <KeyProblemItem key={problem.kind === "bad" ? `keys-bad:${problem.id ?? ""}` : `keys-ignored:${problem.id}`} problem={problem} />
+                ))}
+              {problems
+                .filter((problem) => problem.kind === kind)
+                .map((problem) => (
+                  <li key={problem.kind === "bad" ? `bad:${problem.key}` : `ignored:${problem.key}`}>
+                    {problem.kind === "bad"
+                      ? t("{key} = {value}: not a valid value, using {used}", {
+                          key: problem.key,
+                          value: JSON.stringify(problem.raw),
+                          used: JSON.stringify(problem.used),
+                        })
+                      : t("{key} is not in this version, ignored", { key: problem.key })}
+                  </li>
+                ))}
+            </Fragment>
           ))}
         </ul>
       )}
@@ -198,8 +212,8 @@ function AppFileSection({
 }
 
 /**
- * `[keys]` 的一条问题（PLAN §4.39.5）：键、文件里的值、用了什么。原因是 keymap 给的英文原句，里面带着用户写的键，
- * 照原文显示（同 `view.error.message`）。
+ * `[keys]` 的一条问题（PLAN §4.39.5）：键、文件里的值、用了什么，再逐条列原因（写的键 + 查过词典的原因，与录制框
+ * 同一组句子，KB2 评审 P2-2）。
  */
 function KeyProblemItem({ problem }: { problem: KeyProblem }) {
   const t = useI18n().t;
@@ -217,7 +231,13 @@ function KeyProblemItem({ problem }: { problem: KeyProblem }) {
             value,
             used: problem.used.join(", "),
           })}
-      {problem.id === null ? null : <div className="faint">{problem.reasons.join("; ")}</div>}
+      {problem.id === null
+        ? null
+        : problem.reasons.map((entry, i) => (
+            <div key={i} className="faint">
+              {entry.written === null ? reasonLine(entry.reason, t) : t("{key}: {reason}", { key: entry.written, reason: reasonLine(entry.reason, t) })}
+            </div>
+          ))}
     </li>
   );
 }

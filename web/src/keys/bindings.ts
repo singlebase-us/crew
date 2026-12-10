@@ -9,7 +9,7 @@
 //
 // 这个目录只 import `keymap/`（`web/src/arch.test.ts` 检查）：命令是什么意思、谁来执行，由 `App.tsx` 决定。
 
-import { isModifierOnly, strokeOf } from "../keymap/chord.ts";
+import { isDialogKey, isModifierOnly, strokeOf } from "../keymap/chord.ts";
 import type { Scope } from "../keymap/commands.ts";
 import { pick, pickSecond, type Binding, type Keymap } from "../keymap/resolve.ts";
 
@@ -84,10 +84,26 @@ export interface KeyContext {
   zoomActive: boolean;
   /** 工作区里有聚焦的格子：格子范围的命令只在这时跑。 */
   paneActive: boolean;
+  /** 设置页的录制框登记了、并且焦点在它上面（`keymap/recording.ts`）：键交给录制框，不跑命令。 */
+  recording?: boolean;
 }
 
-/** 命令的作用范围此刻成不成立（PLAN §4.39.2）。 */
-function scopeApplies(scope: Scope, event: KeyLike, ctx: KeyContext): boolean {
+/**
+ * 录制框收不收这个键：录制中，除不带修饰键的 Esc / Tab / Enter（带不带 Shift）外一律收，只按修饰键也收
+ * （显示正按着的修饰键）。那三个键照常走给对话框（PLAN §4.39.6）。
+ */
+export function recordingTakes(event: KeyLike, ctx: KeyContext): boolean {
+  if (ctx.recording !== true) return false;
+  // 组字中 `strokeOf` 没有候选；这里只问「是不是那三个键」，所以按不在组字认（不展开事件：DOM 事件的字段在原型上）。
+  const { key, code, ctrlKey, metaKey, altKey, shiftKey } = event;
+  return !strokeOf({ key, code, ctrlKey, metaKey, altKey, shiftKey }).some(isDialogKey);
+}
+
+/**
+ * 命令的作用范围此刻成不成立（PLAN §4.39.2）。设置页的共用说明用 `keymap/resolve.ts` 的同名函数按处境算，
+ * 两份由 `bindings.test.ts` 在五种处境下比对（KB2 评审 P2-3）。
+ */
+export function scopeApplies(scope: Scope, event: KeyLike, ctx: KeyContext): boolean {
   switch (scope) {
     case "global":
       return true;
@@ -153,6 +169,7 @@ function commandOf(id: string, ctx: KeyContext): Command | null {
  * 冒泡阶段（保存、`/`），这里不接，留给 `bubbleCommands`；两步键的前缀由 `chordStep` 接。
  */
 export function captureCommand(event: KeyLike, ctx: KeyContext): Command | null {
+  if (recordingTakes(event, ctx)) return null;
   const picked = pick(ctx.keymap, strokeOf(event), applies(event, ctx));
   if (picked === null || picked.kind !== "run" || picked.binding.phase !== "capture") return null;
   return commandOf(picked.binding.id, ctx);
@@ -173,6 +190,8 @@ export interface ChordStep {
   next: ChordPrefix | null;
   /** 吞掉这个键（不让它去终端 / 浏览器）。 */
   swallow: boolean;
+  /** 交给录制框（`keymap/recording.ts`）：此时 `command` 为 null、`swallow` 为真。 */
+  record?: true;
 }
 
 /**
@@ -182,6 +201,8 @@ export interface ChordStep {
  * 已经吞掉的前缀不补发（补发会让终端收到一个迟到的杀行）。
  */
 export function chordStep(event: KeyLike, ctx: KeyContext, pending: ChordPrefix | null): ChordStep {
+  // 录制中：键交给录制框，等着的前缀作废（录制框是弹层，前缀本来也续不上）。
+  if (recordingTakes(event, ctx)) return { command: null, next: null, swallow: true, record: true };
   if (pending !== null) {
     // 单独的修饰键按下（前缀松手后再按 `Ctrl+\` 时会先来一个只有 `Control` 的 keydown）：不结束等待，
     // 否则「先松开 Ctrl 再按下一个键」就永远凑不成组合键。这个键本身照常放行。
@@ -220,6 +241,7 @@ export interface BubbleMatch {
 /** 冒泡阶段的命令，按顺序执行；可能有两条（搜索框里的 Esc 同时也是 `escape`）。 */
 export function bubbleMatches(event: KeyLike, ctx: KeyContext): BubbleMatch[] {
   const out: BubbleMatch[] = [];
+  if (recordingTakes(event, ctx)) return out;
   // 弹层、编辑器先处理过的 Esc 不抢；弹层开着时 Esc 照旧也交出去（改之前协作图的 Esc 监听不看弹层）。
   if (event.key === "Escape" && !event.defaultPrevented) out.push({ command: { kind: "escape" }, user: false });
   if (ctx.dialogOpen) return out;

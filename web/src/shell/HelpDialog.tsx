@@ -11,10 +11,13 @@ import { helpRows } from "./helpRows";
 
 export function HelpDialog({
   onClose,
+  onCustomize,
   copyKey,
   pasteKey,
 }: {
   onClose: () => void;
+  /** 「Customize…」：去设置页的快捷键一节（`#settings/keys`，PLAN §4.39.6）。 */
+  onCustomize: () => void;
   copyKey: string;
   pasteKey: string;
 }) {
@@ -25,9 +28,14 @@ export function HelpDialog({
       title={t("Keyboard shortcuts")}
       onClose={onClose}
       actions={
-        <button type="button" className="btn primary" onClick={onClose}>
-          {t("Close")}
-        </button>
+        <>
+          <button type="button" className="btn" id="help-customize" onClick={onCustomize}>
+            {t("Customize…")}
+          </button>
+          <button type="button" className="btn primary" onClick={onClose}>
+            {t("Close")}
+          </button>
+        </>
       }
     >
       <table>

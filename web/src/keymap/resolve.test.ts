@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canonical, parseKeys, seqText, strokeFromText, type KeySeq, type Platform } from "./chord.ts";
+import { canonical, parseKeys, reasonText, seqText, strokeFromText, type KeySeq, type Platform } from "./chord.ts";
 import { COMMANDS, defaultsFor, systemTakes, type Scope } from "./commands.ts";
 import { clipboardChords } from "../term/clipboardKeys.ts";
 import {
@@ -15,16 +15,26 @@ import {
   refusalsOf,
   resolveKeymap,
   warningsOf,
+  keysEdit,
+  withKeys,
+  writtenFor,
   type Binding,
+  type KeyReason,
   type Keymap,
   type Picked,
 } from "./resolve.ts";
 
 const PLATFORMS: readonly Platform[] = ["mac", "windows", "linux"];
 
+/** 一条坏值原因的英文全文：`写的键: 原因`。 */
+function flat(entry: KeyReason): string {
+  const text = reasonText(entry.reason);
+  return entry.written === null ? text : `${entry.written}: ${text}`;
+}
+
 function seq(text: string): KeySeq {
   const parsed = parseKeys(text);
-  if (!parsed.ok) throw new Error(`${text}: ${parsed.reason}`);
+  if (!parsed.ok) throw new Error(`${text}: ${reasonText(parsed.reason)}`);
   return parsed.seq;
 }
 
@@ -67,7 +77,7 @@ test("the default keymap passes its own validation on every platform", () => {
         const parsed = parseKeys(text);
         assert.ok(parsed.ok, `${platform}: ${command.id} = ${text}`);
         if (!parsed.ok) continue;
-        assert.deepEqual(refusalsOf(parsed.seq, command.scope, platform), [], `${platform}: ${command.id} = ${text}`);
+        assert.deepEqual(refusalsOf(parsed.seq, command.scope, platform, clipboardChords(platform)), [], `${platform}: ${command.id} = ${text}`);
         assert.equal(systemTakes(parsed.seq, platform), null, `${platform}: ${command.id} = ${text}`);
       }
     }
@@ -148,26 +158,26 @@ test("on AZERTY the code candidate wins only when a command takes it", () => {
 
 test("capture-phase and content commands need ctrl, alt, meta or a function key", () => {
   for (const scope of ["global", "app", "pane", "content"] as const) {
-    assert.ok(refusalsOf(seq("s"), scope, "linux").length > 0, scope);
-    assert.ok(refusalsOf(seq("shift+left"), scope, "linux").length > 0, scope);
-    assert.deepEqual(refusalsOf(seq("f6"), scope, "linux"), [], scope);
-    assert.deepEqual(refusalsOf(seq("alt+s"), scope, "linux"), [], scope);
+    assert.ok(refusalsOf(seq("s"), scope, "linux", []).length > 0, scope);
+    assert.ok(refusalsOf(seq("shift+left"), scope, "linux", []).length > 0, scope);
+    assert.deepEqual(refusalsOf(seq("f6"), scope, "linux", []), [], scope);
+    assert.deepEqual(refusalsOf(seq("alt+s"), scope, "linux", []), [], scope);
   }
   // 不带修饰键的 Esc / Tab / Enter 什么范围都不行。
-  for (const key of ["escape", "tab", "enter", "shift+tab"]) assert.ok(refusalsOf(seq(key), "page", "linux").length > 0, key);
+  for (const key of ["escape", "tab", "enter", "shift+tab"]) assert.ok(refusalsOf(seq(key), "page", "linux", []).length > 0, key);
 });
 
 test("page commands refuse unmodified named keys", () => {
   for (const key of ["left", "space", "pageup", "home", "backspace", "delete", "insert", "contextmenu"]) {
-    assert.ok(refusalsOf(seq(key), "page", "linux").length > 0, key);
+    assert.ok(refusalsOf(seq(key), "page", "linux", []).length > 0, key);
   }
-  for (const key of ["?", "/", "f1", "ctrl+left"]) assert.deepEqual(refusalsOf(seq(key), "page", "linux"), [], key);
+  for (const key of ["?", "/", "f1", "ctrl+left"]) assert.deepEqual(refusalsOf(seq(key), "page", "linux", []), [], key);
 });
 
 test("only capture-phase commands take chords", () => {
-  assert.deepEqual(refusalsOf(seq("mod+k mod+s"), "pane", "linux"), []);
-  assert.ok(refusalsOf(seq("mod+k mod+s"), "content", "linux").length > 0);
-  assert.ok(refusalsOf(seq("mod+k ?"), "page", "linux").length > 0);
+  assert.deepEqual(refusalsOf(seq("mod+k mod+s"), "pane", "linux", []), []);
+  assert.ok(refusalsOf(seq("mod+k mod+s"), "content", "linux", []).length > 0);
+  assert.ok(refusalsOf(seq("mod+k ?"), "page", "linux", []).length > 0);
 });
 
 test("keys the system takes are refused or warned per platform", () => {
@@ -182,8 +192,8 @@ test("keys the system takes are refused or warned per platform", () => {
   assert.equal(take("meta+s", "mac"), null);
   // 两步键的任何一步被拿走都算。
   assert.equal(take("mod+k mod+q", "mac"), "refuse");
-  assert.ok(refusalsOf(seq("cmd+w"), "pane", "mac").length > 0);
-  assert.deepEqual(refusalsOf(seq("cmd+w"), "pane", "linux"), []);
+  assert.ok(refusalsOf(seq("cmd+w"), "pane", "mac", []).length > 0);
+  assert.deepEqual(refusalsOf(seq("cmd+w"), "pane", "linux", []), []);
 });
 
 test("a bad entry falls back to the default and is reported", () => {
@@ -207,17 +217,23 @@ test("a bad entry falls back to the default and is reported", () => {
       kind: "bad",
       id: "close_tab",
       raw: ["mod+alt+w", "s"],
-      reasons: ["s: This command also runs in terminals and text boxes: the key needs Ctrl, Alt, Cmd or a function key"],
+      reasons: [{ written: "s", reason: { text: "This command also runs in terminals and text boxes: the key needs Ctrl, Alt, Cmd or a function key" } }],
       used: ["Ctrl+Shift+W"],
     },
-    { kind: "bad", id: "focus_pane_1", raw: raw.focus_pane_1, reasons: ["At most 8 keys per command"], used: ["Ctrl+1"] },
-    { kind: "bad", id: "save", raw: 3, reasons: ["Write a key or a list of keys in quotes"], used: ["Ctrl+S"] },
-    { kind: "bad", id: "help", raw: "ctrl+", reasons: ['ctrl+: "ctrl+" has no key after +: write plus for the + key'], used: ["?"] },
+    { kind: "bad", id: "focus_pane_1", raw: raw.focus_pane_1, reasons: [{ written: null, reason: { text: "At most {n} keys per command", values: { n: "8" } } }], used: ["Ctrl+1"] },
+    { kind: "bad", id: "save", raw: 3, reasons: [{ written: null, reason: { text: "Write a key or a list of keys in quotes" } }], used: ["Ctrl+S"] },
+    {
+      kind: "bad",
+      id: "help",
+      raw: "ctrl+",
+      reasons: [{ written: "ctrl+", reason: { text: '"{step}" has no key after +: write plus for the + key', values: { step: "ctrl+" } } }],
+      used: ["?"],
+    },
   ]);
   // 两步键给了冒泡阶段命令、数组里混着别的类型，也是坏值。
   const more = resolveKeymap({ save: "mod+k mod+s", help: ["f1", 1] }, "mac", clipboardChords("mac"));
   assert.deepEqual(
-    more.problems.map((p) => (p.kind === "bad" ? [p.id, p.reasons, p.used] : p)),
+    more.problems.map((p) => (p.kind === "bad" ? [p.id, p.reasons.map(flat), p.used] : p)),
     [
       ["save", ["mod+k mod+s: Only commands that work in terminals take two-step keys"], ["Cmd+S", "Ctrl+S"]],
       ["help", ["Write a key or a list of keys in quotes"], ["?"]],
@@ -226,7 +242,7 @@ test("a bad entry falls back to the default and is reported", () => {
   // `keys` 本身不是表：全部用默认，报一条。
   for (const bad of [3, "mod+t", ["mod+t"]]) {
     const whole = resolveKeymap(bad, "linux", []);
-    assert.deepEqual(whole.problems, [{ kind: "bad", id: null, raw: bad, reasons: ["[keys] must be a table of command = key"], used: [] }]);
+    assert.deepEqual(whole.problems, [{ kind: "bad", id: null, raw: bad, reasons: [{ written: null, reason: { text: "[keys] must be a table of command = key" } }], used: [] }]);
     assert.equal(whole.keymap.bindings.length, defaultKeymap("linux").bindings.length);
   }
   // 没写 `[keys]`、写了空表：没有问题，键表就是默认。
@@ -257,7 +273,7 @@ test("unknown and fixed ids are reported as ignored", () => {
 test("keys of fixed rows are refused per platform", () => {
   const refused = (text: string, platform: Platform) => {
     const { problems } = resolveKeymap({ close_tab: text }, platform, clipboardChords(platform));
-    return problems.length > 0 && problems[0]?.kind === "bad" ? problems[0].reasons : [];
+    return problems.length > 0 && problems[0]?.kind === "bad" ? problems[0].reasons.map(flat) : [];
   };
   const fixed = (text: string) => [`${text}: A fixed key uses this key`];
   // 终端的复制粘贴：按平台推出。
@@ -349,3 +365,54 @@ const SITUATION_ORDER = ["overlay", "pane_typing", "pane_elsewhere", "no_pane_ty
 function bySituation(a: string, b: string): number {
   return SITUATION_ORDER.indexOf(a) - SITUATION_ORDER.indexOf(b);
 }
+
+test("recorded keys are written with mod, and ctrl where Cmd would be a macOS system key", () => {
+  const stroke = (text: string) => strokeFromText(text);
+  // macOS：Cmd 写 mod、Ctrl 照写 ctrl。
+  assert.equal(writtenFor([stroke("meta+shift+t")], "mac"), "mod+shift+t");
+  assert.equal(writtenFor([stroke("ctrl+tab")], "mac"), "ctrl+tab");
+  // 其余平台：Ctrl 写 mod；换成 Cmd 会落在 macOS 系统名单上的写 ctrl（Ctrl+Tab、Ctrl+Q、Ctrl+W）。
+  assert.equal(writtenFor([stroke("ctrl+shift+t")], "windows"), "mod+shift+t");
+  assert.equal(writtenFor([stroke("ctrl+tab")], "windows"), "ctrl+tab");
+  assert.equal(writtenFor([stroke("ctrl+q")], "linux"), "ctrl+q");
+  assert.equal(writtenFor([stroke("ctrl+w")], "linux"), "ctrl+w");
+  // Win / Super、Alt、Shift 照录；反斜杠写 backslash；两步逐步写。
+  assert.equal(writtenFor([stroke("alt+shift+meta+f5")], "linux"), "alt+shift+meta+f5");
+  assert.equal(writtenFor([stroke("ctrl+k"), stroke("ctrl+backslash")], "windows"), "mod+k mod+backslash");
+  assert.equal(writtenFor([stroke("?")], "linux"), "?");
+  // 写出来的都能读回同一个键。
+  for (const platform of PLATFORMS) {
+    for (const text of ["ctrl+alt+w", "ctrl+tab", "meta+k left", "f6"]) {
+      const written = writtenFor(canonical(seq(text), platform), platform);
+      assert.equal(seqText(canonical(seq(written), platform)), seqText(canonical(seq(text), platform)), `${platform}: ${text}`);
+    }
+  }
+});
+
+test("a command whose keys equal its defaults is removed from [keys]", () => {
+  // 与默认相同（不计顺序、按本平台规范形）：删掉那一行。
+  assert.deepEqual(keysEdit("close_tab", ["mod+shift+w"], "linux"), { kind: "remove" });
+  assert.deepEqual(keysEdit("close_tab", ["ctrl+shift+w"], "linux"), { kind: "remove" });
+  assert.deepEqual(keysEdit("save", ["ctrl+s", "mod+s"], "mac"), { kind: "remove" });
+  assert.deepEqual(keysEdit("save", ["mod+s"], "windows"), { kind: "remove" });
+  // 不同：一个键写字符串，几个写数组，全删是解绑 `[]`；规范形重复的只留第一个。
+  assert.deepEqual(keysEdit("close_tab", ["mod+alt+w"], "linux"), { kind: "set", value: "mod+alt+w" });
+  assert.deepEqual(keysEdit("close_tab", ["mod+shift+w", "mod+alt+w"], "linux"), { kind: "set", value: ["mod+shift+w", "mod+alt+w"] });
+  assert.deepEqual(keysEdit("focus_pane_8", [], "linux"), { kind: "set", value: [] });
+  assert.deepEqual(keysEdit("new_shell_tab", ["mod+t", "ctrl+t"], "linux"), { kind: "set", value: "mod+t" });
+  assert.deepEqual(keysEdit("save", ["mod+s"], "mac"), { kind: "set", value: "mod+s" });
+});
+
+test("a recorded key is checked against the keymap with only that command changed", () => {
+  const keymap = defaultKeymap("linux");
+  const next = withKeys(keymap, "new_shell_tab", ["mod+shift+t", "mod+shift+g"]);
+  assert.deepEqual(labelsOf(next, "new_shell_tab"), ["Ctrl+Shift+T", "Ctrl+Shift+G"]);
+  assert.deepEqual(labelsOf(next, "open_flow"), ["Ctrl+Shift+G"]);
+  assert.equal(next.bindings.length, keymap.bindings.length + 1);
+  // 换上的都算用户写的：同为应用范围，用户写的先跑（PLAN §4.39.9 实测第 3 步）。
+  const added = next.bindings.find((b) => b.id === "new_shell_tab" && seqText(b.steps) === "ctrl+shift+g");
+  assert.ok(added !== undefined && added.user);
+  assert.deepEqual(describeShare(next, added), { runs: "always", peers: [{ id: "open_flow", shadowedIn: [], shadowsIn: ["pane_typing", "pane_elsewhere", "no_pane_typing", "no_pane_elsewhere"] }] });
+  // 原来的键表不变。
+  assert.deepEqual(labelsOf(keymap, "new_shell_tab"), ["Ctrl+Shift+T"]);
+});

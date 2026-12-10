@@ -17,6 +17,8 @@
 import { useEffect, useRef } from "react";
 import { focusInRow, noteKeyInput } from "./inputModality";
 import type { Keymap } from "../keymap/resolve.ts";
+import { strokeOf } from "../keymap/chord.ts";
+import { recorderFor } from "../keymap/recording.ts";
 import {
   bubbleMatches,
   captureCommand,
@@ -76,6 +78,7 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
       target: targetKind(event.target, latest.current.searchId),
       zoomActive: latest.current.zoomActive,
       paneActive: latest.current.paneActive,
+      recording: recorderFor(event.target) !== null,
     });
     const onCapture = (event: KeyboardEvent) => {
       // 这次交互是键盘（`keys/inputModality.ts`）：应用快捷键在这里就被吞掉，别处的 keydown
@@ -95,6 +98,8 @@ export function useKeyDispatch(dispatch: KeyDispatch): void {
         }, CHORD_TIMEOUT_MS);
       }
       if (step.swallow) {
+        // 录制框收下这个键（`keymap/recording.ts`）：吞掉，命令、宿主手势都不跑。
+        if (step.record === true) recorderFor(event.target)?.take(strokeOf(event), event);
         if (step.command !== null) latest.current.run(step.command);
         event.preventDefault();
         event.stopPropagation();

@@ -1,7 +1,7 @@
 // 命令表（PLAN §4.39.2）：哪个键做什么只写在这里。分发（`keys/`）、宿主手势拦截（`keys/browser.ts`）、
 // 帮助弹层、按钮提示都查它。命令说明存英文原句，由调用方 `t()`（这个目录不 import `i18n/`）。
 
-import { canonical, parseKeys, resolveStroke, seqText, strokeText, type KeySeq, type KeyStroke, type Platform, type Stroke } from "./chord.ts";
+import { canonical, parseKeys, reasonText, resolveStroke, seqText, strokeText, type KeySeq, type KeyStroke, type Platform, type Stroke } from "./chord.ts";
 
 /**
  * 作用范围（PLAN §4.39.2）：
@@ -151,7 +151,7 @@ export const HOST_GESTURES: readonly HostGestureKeys[] = [
 export function parsedOrThrow(text: string): KeySeq {
   const parsed = parseKeys(text);
   // 命令表与宿主手势表是代码里的常量，写错是程序错误（`commands.test.ts` 逐条解析，测试先拦）。
-  if (!parsed.ok) throw new Error(`keymap: bad built-in key "${text}": ${parsed.reason}`);
+  if (!parsed.ok) throw new Error(`keymap: bad built-in key "${text}": ${reasonText(parsed.reason)}`);
   return parsed.seq;
 }
 

@@ -19,10 +19,12 @@ import {
   wheelZooms,
   bubbleMatches,
   bubblePrevents,
+  recordingTakes,
+  scopeApplies,
 } from "./bindings.ts";
 import { strokeOf, type Platform } from "../keymap/chord.ts";
-import { hostGestureOf } from "../keymap/commands.ts";
-import { buildKeymap, defaultKeymap } from "../keymap/resolve.ts";
+import { hostGestureOf, type Scope } from "../keymap/commands.ts";
+import { buildKeymap, defaultKeymap, scopeApplies as shareScopeApplies, SITUATIONS, type Situation } from "../keymap/resolve.ts";
 
 function key(over: Partial<KeyLike>): KeyLike {
   return { key: "", code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, ...over };
@@ -618,4 +620,59 @@ test("Dvorak Ctrl+O on the physical S key saves, and the S key still does", () =
   // PLAN §4.39.2 有意变化第 7 条：字母按物理键优先，Dvorak 上 code KeyS（打出 o）也认成 Ctrl+S。
   assert.deepEqual(bubbleCommands(key({ ctrlKey: true, key: "o", code: "KeyS" }), ctx()), [{ kind: "save" }]);
   assert.deepEqual(bubbleCommands(key({ ctrlKey: true, key: "s", code: "Semicolon" }), ctx()), [{ kind: "save" }]);
+});
+
+test("while recording every key but Esc, Tab and Enter goes to the recorder and no command runs", () => {
+  const recording = ctx({ recording: true, dialogOpen: true, target: "control" });
+  const taken = [
+    key({ ctrlKey: true, shiftKey: true, key: "T", code: "KeyT" }),
+    key({ ctrlKey: true, key: "=", code: "Equal" }),
+    key({ ctrlKey: true, key: "k", code: "KeyK" }),
+    key({ ctrlKey: true, key: "s", code: "KeyS" }),
+    key({ key: "F5", code: "F5" }),
+    key({ key: "?", code: "Slash", shiftKey: true }),
+    key({ key: "a", code: "KeyA" }),
+    key({ ctrlKey: true, key: "Enter", code: "Enter" }),
+    key({ altKey: true, key: "Tab", code: "Tab" }),
+    key({ key: "Control", code: "ControlLeft", ctrlKey: true }),
+  ];
+  for (const event of taken) {
+    assert.equal(recordingTakes(event, recording), true, event.code);
+    // 吞掉、交给录制框；等着的前缀作废，不跑任何命令（缩放是全局范围，弹层开着也会跑——录制时不跑）。
+    assert.deepEqual(chordStep(event, recording, null), { command: null, next: null, swallow: true, record: true }, event.code);
+    assert.deepEqual(chordStep(event, recording, CTRL_K), { command: null, next: null, swallow: true, record: true }, event.code);
+    assert.equal(captureCommand(event, recording), null, event.code);
+    assert.deepEqual(bubbleMatches(event, recording), [], event.code);
+  }
+  // Esc 取消、Tab / Shift+Tab 走焦点、Enter 保存：照常走给对话框。
+  for (const event of [
+    key({ key: "Escape", code: "Escape" }),
+    key({ key: "Tab", code: "Tab" }),
+    key({ key: "Tab", code: "Tab", shiftKey: true }),
+    key({ key: "Enter", code: "Enter" }),
+  ]) {
+    assert.equal(recordingTakes(event, recording), false, event.code);
+    assert.notEqual(chordStep(event, recording, null).record, true, event.code);
+  }
+  // 没在录（录制框没登记、或焦点不在它上面）：照常分发。
+  const zoom = key({ ctrlKey: true, key: "=", code: "Equal" });
+  assert.equal(recordingTakes(zoom, ctx({ dialogOpen: true })), false);
+  assert.deepEqual(captureCommand(zoom, ctx({ dialogOpen: true })), { kind: "zoom", action: "in" });
+});
+
+test("dispatch and the share description agree on every scope in every situation", () => {
+  // 处境 → 分发的处境（`page` 范围看 `defaultPrevented`，这里取没被处理过的）。
+  const contextOf: Record<Situation, Partial<KeyContext>> = {
+    overlay: { dialogOpen: true, paneActive: true, target: "other" },
+    pane_typing: { paneActive: true, target: "field" },
+    pane_elsewhere: { paneActive: true, target: "other" },
+    no_pane_typing: { paneActive: false, target: "field" },
+    no_pane_elsewhere: { paneActive: false, target: "other" },
+  };
+  const scopes: readonly Scope[] = ["global", "app", "pane", "page", "content"];
+  for (const scope of scopes) {
+    for (const situation of SITUATIONS) {
+      assert.equal(scopeApplies(scope, key({}), ctx(contextOf[situation])), shareScopeApplies(scope, situation), `${scope} in ${situation}`);
+    }
+  }
 });

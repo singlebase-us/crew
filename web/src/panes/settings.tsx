@@ -5,7 +5,7 @@ import { contentKey } from "../workspace/model/sheets";
 import type { PaneKind } from "../workspace/registry";
 import { usePaneDeps } from "./deps";
 
-function SettingsContent({ section }: { section: "terminal" | null }) {
+function SettingsContent({ section }: { section: "terminal" | "keys" | null }) {
   const { settings } = usePaneDeps();
   return <SettingsPage {...settings} section={section} />;
 }

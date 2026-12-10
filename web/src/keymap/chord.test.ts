@@ -2,18 +2,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaKeys, canonical, displayKeys, parseKeys, printKeys, seqText, strokeOf, strokeText, type KeyEventLike, type KeySeq } from "./chord.ts";
+import { ariaKeys, canonical, displayKeys, parseKeys, printKeys, reasonText, seqText, strokeOf, strokeText, type KeyEventLike, type KeySeq } from "./chord.ts";
 
 function seq(text: string): KeySeq {
   const parsed = parseKeys(text);
-  if (!parsed.ok) throw new Error(`${text}: ${parsed.reason}`);
+  if (!parsed.ok) throw new Error(`${text}: ${reasonText(parsed.reason)}`);
   return parsed.seq;
 }
 
 function reason(text: string): string {
   const parsed = parseKeys(text);
   assert.equal(parsed.ok, false, text);
-  return parsed.ok ? "" : parsed.reason;
+  return parsed.ok ? "" : reasonText(parsed.reason);
 }
 
 function ev(over: Partial<KeyEventLike>): KeyEventLike {
