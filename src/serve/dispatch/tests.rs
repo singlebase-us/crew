@@ -42,8 +42,12 @@ fn full_read_queue_is_503_with_hint() {
         gate_tx.send(()).unwrap();
     }
     pool.finish();
-    let done: Vec<usize> = started_rx.try_iter().collect();
-    assert_eq!(done, [2, 3, 4], "队列里的任务按到达顺序做完");
+    // 读池有两条线程，各自取完任务后才报「开始」，报到的先后不一定是出队顺序；读池也不承诺顺序
+    // （PLAN §4.27 只要求写线程按到达顺序，见 `single_worker_runs_jobs_in_order_without_overlap`）。
+    // 这里只断言保证了的：排进队的都做了、各一次，被还回来的那个没做。
+    let mut done: Vec<usize> = started_rx.try_iter().collect();
+    done.sort_unstable();
+    assert_eq!(done, [2, 3, 4], "排进队的任务都做完、各一次，被拒的没做");
 }
 
 /// 一个线程的池（写线程）：任务严格按提交顺序、一个接一个跑。
