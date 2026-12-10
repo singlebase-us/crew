@@ -2,6 +2,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import claudeError from "./fixtures/hc-ls-claude-code-error.json" with { type: "json" };
+import piError from "./fixtures/hc-ls-error.json" with { type: "json" };
 import {
   descendantStatuses,
   iconsWithReports,
@@ -21,6 +23,15 @@ test("四个认得的 hc 状态各有一个图标名、颜色和词条", () => {
 
 test("hc 报 error（API 出错、网络中断）时画受阻的三角形，提示写 error", () => {
   assert.deepEqual(statusIconOf("error"), { name: "blocked", cls: "b", label: "error" });
+});
+
+test("instanceIcons draws a real hc error sample as the blocked triangle", () => {
+  for (const sample of [piError, claudeError]) {
+    const icons = instanceIcons({ ...sample, tree: [] }, () => false, new Map());
+    for (const terminal of sample.terminals) {
+      assert.deepEqual(icons.get(terminal.address), { name: "blocked", cls: "b", label: "error" }, terminal.agent);
+    }
+  }
 });
 
 test("自身 error 时不被下级 working 盖掉", () => {

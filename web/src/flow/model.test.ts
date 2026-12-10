@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowGraphNode, FlowGraphReply } from "../api/types";
+import claudeError from "../shell/fixtures/hc-ls-claude-code-error.json" with { type: "json" };
+import piError from "../shell/fixtures/hc-ls-error.json" with { type: "json" };
 import { iconsWithReports, instanceIcons, statusIconFor, statusIconWithReports, type StatusIcon } from "../shell/instStatus.ts";
 import {
   buildFlow,
@@ -71,6 +73,34 @@ const lit = (flow: ReturnType<typeof buildFlow>) => ({
 
 test("error_status_drawn_as_blocked", () => {
   assert.equal(normalizeStatus("error"), "blocked");
+});
+
+test("a real hc error sample is blocked in the flow, both with and without the snapshot", () => {
+  const written = new Map<string, number>();
+  for (const sample of [piError, claudeError]) {
+    const instances = { ...sample, tree: [] };
+    const reply: FlowGraphReply = {
+      generated_ms: 0,
+      nodes: sample.terminals.map((terminal) => ({
+        ...node(terminal.address, null, terminal.status),
+        ...terminal,
+      })),
+      others: [],
+    };
+    const snapshot = instanceIcons(instances, () => false, written);
+    for (const statuses of [null, snapshot]) {
+      const flow = buildFlow(reply, written, reply.generated_ms, statuses);
+      for (const terminal of sample.terminals) {
+        const card = flow.nodes.find((n) => n.address === terminal.address);
+        const context = `${terminal.agent} ${statuses ? "with" : "without"} snapshot`;
+        assert.ok(card, context);
+        assert.equal(card.status, "blocked", context);
+        assert.equal(card.shown, "error", context);
+        assert.equal(card.stateName, statuses ? "blocked" : null, context);
+        assert.equal(card.stateLabel, statuses ? "error" : null, context);
+      }
+    }
+  }
 });
 
 test("unknown_status_drawn_as_idle", () => {

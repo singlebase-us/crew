@@ -244,6 +244,26 @@ fn get_and_label_argv() {
 }
 
 #[test]
+fn status_state_reads_error_from_hc_get_and_hc_ls_samples() {
+    let get: TerminalInfo = serde_json::from_str(include_str!(
+        "../../web/src/shell/fixtures/hc-get-status-error.json"
+    ))
+    .unwrap();
+    assert_eq!(get.status_state(), Some("error"), "hc get object status");
+
+    let ls: Value = serde_json::from_str(include_str!(
+        "../../web/src/shell/fixtures/hc-ls-error.json"
+    ))
+    .unwrap();
+    let terminal: TerminalInfo = serde_json::from_value(ls["terminals"][0].clone()).unwrap();
+    assert_eq!(
+        terminal.status_state(),
+        Some("error"),
+        "hc ls string status"
+    );
+}
+
+#[test]
 fn all_terminals_lists_with_all_flag() {
     let dir = tempfile::tempdir().unwrap();
     let log = log_path(&dir);

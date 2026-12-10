@@ -574,6 +574,8 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 验收：`src/hc/tests.rs`、`tests/serve_api.rs`；自当组头与失效认领：`hc::instances::tests::interactive_root_becomes_its_own_group_header`、`hc::instances::tests::checked_drops_stale_claims_and_promotes_live_ones`、`hc::labels::tests::refresh_asks_again_for_claimed_terminals_only`、`tests/serve_commander_groups.rs`（`live_foreground_commanders_head_their_own_groups`：完整 JSON 与两次请求的 hc 调用序列；`stale_claimed_terminal_cannot_be_ended_or_read_from_the_page`；`live_commander_and_stale_header_with_children_stay_endable`；`flow_graph_uses_the_same_groups`）。
 
+真实 hc 出错样本回归（#433）：`web/src/shell/instStatus.test.ts::instanceIcons draws a real hc error sample as the blocked triangle` 钉住 pi、claude-code 的 `hc ls` 出错样本对应受阻三角（提示 `error`），`hc::tests::status_state_reads_error_from_hc_get_and_hc_ls_samples` 覆盖 `hc get` 对象形与 `hc ls` 字符串形的状态词解析。`hc-get-status-error.json` 取自 `repro.sh` 的投影，保留 `status` 对象形。协作图见 §4.16。
+
 ### 4.9 S2 续：实时预览编辑（CodeMirror 6）
 
 （节号沿用旧编号；S3「派活、看屏幕、发消息」不做，见 §4.0。）PROFILE.md 的编辑区是 CodeMirror 6 实时预览（「和 Obsidian 那样直接在预览上面改」）；记忆仍是输入框。CodeMirror 是 npm 依赖，随 `app.js` 打进单 chunk（§2、§4.14）。
@@ -852,7 +854,7 @@ FL1a 是这个接口，FL1b / FL1c 是页面，FL3 是换用 React Flow + dagre�
 
 员工一律经 `crew run` 上岗（重启后用 `crew revive`），不用 `hc run` 直接起 pi / claude / codex；`hc run --bg` 只用于非 agent 的后台命令。这条写在 `prompts/protocol.md`、`prompts/profile.md` 和 `skills/teamup/SKILL.md` 里。
 
-验收：`tests/serve_flow.rs`、`src/flow/tests.rs`、`web/src/flow/*.test.ts`（`make web-test`）、`make web-bundle-test`；稳定句柄（`#flow`、`#flow .node[data-address]`、`.node.lit`、`#flow-layout` 等）在 `.claude/skills/verify-crew/SKILL.md`。`others` 里的「非 crew 启动」标记曾有的误报（前台运行 `crew run <staff>` 没有 crew label）随停靠栏一并从界面消失，接口字段仍在。
+验收：`tests/serve_flow.rs`、`src/flow/tests.rs`、`web/src/flow/*.test.ts`（`make web-test`）、`web/src/flow/model.test.ts::a real hc error sample is blocked in the flow, both with and without the snapshot`、`make web-bundle-test`；稳定句柄（`#flow`、`#flow .node[data-address]`、`.node.lit`、`#flow-layout` 等）在 `.claude/skills/verify-crew/SKILL.md`。`others` 里的「非 crew 启动」标记曾有的误报（前台运行 `crew run <staff>` 没有 crew label）随停靠栏一并从界面消失，接口字段仍在。
 
 ### 4.17 FL2：已删除（协作图不再读 agent 会话文件）
 
