@@ -5,12 +5,12 @@
 //! 外加浏览器自动回的 pong 和关页面时的 close。流控回执（CREDIT）
 //! 由服务端按已写字节数直接回给 hc，不经过浏览器。
 
+use crate::infra::base64::base64;
 use sha1_smol::Sha1;
 use std::io::{Error, ErrorKind, Read, Result};
 
 /// RFC 6455 §1.3 的固定 GUID。
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub(super) const OPCODE_TEXT: u8 = 0x1;
 pub(super) const OPCODE_BINARY: u8 = 0x2;
@@ -104,34 +104,6 @@ pub(super) fn read_client_frame<R: Read + ?Sized>(input: &mut R) -> Result<Clien
     })
 }
 
-/// 标准 base64（RFC 4648 §4，带 `=` 补齐）；只要 12 行，不值得引一个 crate。
-fn base64(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let bytes = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let triple = (u32::from(bytes[0]) << 16) | (u32::from(bytes[1]) << 8) | u32::from(bytes[2]);
-        out.push(char::from(ALPHABET[(triple >> 18) as usize & 0x3f]));
-        out.push(char::from(ALPHABET[(triple >> 12) as usize & 0x3f]));
-        let third = if chunk.len() > 1 {
-            char::from(ALPHABET[(triple >> 6) as usize & 0x3f])
-        } else {
-            '='
-        };
-        let fourth = if chunk.len() > 2 {
-            char::from(ALPHABET[triple as usize & 0x3f])
-        } else {
-            '='
-        };
-        out.push(third);
-        out.push(fourth);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -207,16 +179,6 @@ mod tests {
             accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
         );
-    }
-
-    #[test]
-    fn base64_pads_and_matches_the_rfc_4648_vectors() {
-        assert_eq!(super::base64(b""), "");
-        assert_eq!(super::base64(b"f"), "Zg==");
-        assert_eq!(super::base64(b"fo"), "Zm8=");
-        assert_eq!(super::base64(b"foo"), "Zm9v");
-        assert_eq!(super::base64(b"foob"), "Zm9vYg==");
-        assert_eq!(super::base64(b"hello"), "aGVsbG8=");
     }
 
     #[test]

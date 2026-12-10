@@ -9,6 +9,7 @@ pub mod agent;
 #[cfg(all(test, unix))]
 mod arch_tests;
 pub mod brief;
+pub(crate) mod changes;
 pub mod config;
 pub mod error;
 pub mod flow;

@@ -28,7 +28,7 @@ use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
 use crate::{config, flow, hc, hc::instances, lint, staff, view, view::markdown};
-use body::{EmptyBody, Req, ShellBody, TextBody, parse_body, query_param};
+use body::{EmptyBody, Req, ShellBody, TextBody, parse_body, query_param, query_value};
 use guard::{Guard, MAX_BODY, RequestMeta, WriteMeta};
 use reply::{Reply, method_not_allowed, notice_page, rejected, status_for};
 use serde_json::{Value, json};
@@ -119,6 +119,8 @@ struct App {
     work: Arc<Mutex<hc::WorkClock>>,
     /// 跟随线程在第一次请求在岗实例或协作图时才起（页面一打开就会请求；只跑 `/api/staff` 的测试不起 hc）。
     work_follow: std::sync::Once,
+    changes_slots: std::sync::atomic::AtomicUsize,
+    changes_costs: Mutex<Cached<crate::changes::SummaryCosts>>,
 }
 
 impl App {
@@ -138,6 +140,8 @@ impl App {
             shells: Mutex::new(Cached::new(hc::ShellCache::new())),
             work: Arc::new(Mutex::new(hc::WorkClock::new())),
             work_follow: std::sync::Once::new(),
+            changes_slots: std::sync::atomic::AtomicUsize::new(0),
+            changes_costs: Mutex::new(Cached::new(crate::changes::SummaryCosts::new())),
         }
     }
 
@@ -434,6 +438,22 @@ impl App {
 
     fn route(&self, req: &Req<'_>) -> Result<Reply> {
         use tiny_http::Method::{Get, Post};
+        if req.path == "/api/changes" || req.path.starts_with("/api/changes/") {
+            if req.method != Get {
+                return Ok(method_not_allowed(req));
+            }
+            let _slot = match ChangesSlot::try_take(&self.changes_slots) {
+                Some(slot) => slot,
+                None => {
+                    return Ok(Reply::error(
+                        503,
+                        "crew serve is already answering 2 changes requests",
+                        "changes are still loading; the page retries on the next refresh",
+                    ));
+                }
+            };
+            return self.changes_route(req);
+        }
         // 终端查看（PLAN §4.23）：地址里可能有 `/`（远端终端），先按前缀切，再按子路径分派。
         if let Some((address, sub)) = term::split(req.path) {
             return match (&req.method, sub) {
@@ -504,6 +524,104 @@ impl App {
                 )),
             },
         }
+    }
+
+    fn changes_route(&self, req: &Req<'_>) -> Result<Reply> {
+        use crate::changes::{self, Deadline};
+
+        if req.path == "/api/changes" {
+            let deadline = Deadline::after(changes::SUMMARY_BUDGET);
+            let (generation, mut costs) = Cached::snapshot(&self.changes_costs);
+            let summaries = changes::summaries(&mut costs, deadline)?;
+            Cached::put_back(&self.changes_costs, generation, costs);
+            return Reply::json(&to_json(&summaries)?);
+        }
+
+        let deadline = Deadline::after(changes::REQUEST_DEADLINE);
+        let rest = req.path.strip_prefix("/api/changes/").unwrap_or_default();
+        let (address, sub) = match rest.rsplit_once('/') {
+            Some((address, sub @ ("log" | "files" | "diff" | "image"))) => (address, sub),
+            _ => (rest, ""),
+        };
+        if address.is_empty() || address.contains('/') {
+            return Err(Error::not_found(
+                "no such changes path",
+                "use the address of a local live crew instance",
+            ));
+        }
+        let optional = |key| query_value(req.query, key);
+        let required = |key| {
+            optional(key)?
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    Error::invalid(
+                        format!("missing query parameter {key}"),
+                        "supply the required changes query parameter",
+                    )
+                })
+        };
+        let integer = |key, default, min, max| -> Result<usize> {
+            let Some(raw) = optional(key)? else {
+                return Ok(default);
+            };
+            if !raw.is_empty()
+                && raw.bytes().all(|byte| byte.is_ascii_digit())
+                && let Ok(value) = raw.parse::<usize>()
+                && (min..=max).contains(&value)
+            {
+                return Ok(value);
+            }
+            Err(Error::invalid(
+                format!("invalid query parameter {key}"),
+                format!("use a decimal integer from {min} through {max}"),
+            ))
+        };
+        let value = match sub {
+            "log" => to_json(&changes::log(
+                address,
+                integer("skip", 0, 0, 1_000_000)?,
+                integer("limit", 30, 1, 1000)?,
+                deadline,
+            )?)?,
+            "files" => to_json(&changes::commit_files(
+                address,
+                &required("commit")?,
+                deadline,
+            )?)?,
+            "diff" | "image" => {
+                let path = required("path")?;
+                let orig = optional("orig")?;
+                let commit = optional("commit")?;
+                let staged = match optional("staged")?.as_deref() {
+                    None => false,
+                    Some("1") => true,
+                    _ => {
+                        return Err(Error::invalid(
+                            "invalid staged parameter",
+                            "use staged=1 or omit it",
+                        ));
+                    }
+                };
+                let query = changes::FileQuery {
+                    path: &path,
+                    orig: orig.as_deref(),
+                    commit: commit.as_deref(),
+                    staged,
+                };
+                if sub == "diff" {
+                    to_json(&changes::diff(address, query, deadline)?)?
+                } else {
+                    to_json(&changes::image(
+                        address,
+                        query,
+                        &required("side")?,
+                        deadline,
+                    )?)?
+                }
+            }
+            _ => to_json(&changes::detail(address, deadline)?)?,
+        };
+        Reply::json(&value)
     }
 
     /// `/api/instances`：`hc ls` 的两次调用 + 没有终端名的终端补 `staff`（前台 `crew run`），
@@ -650,6 +768,26 @@ impl<T: Clone> Cached<T> {
         cache.value = value;
         cache.generation += 1;
         true
+    }
+}
+
+struct ChangesSlot<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl<'a> ChangesSlot<'a> {
+    fn try_take(slots: &'a std::sync::atomic::AtomicUsize) -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+        slots
+            .fetch_update(Relaxed, Relaxed, |count| {
+                (count < crate::changes::CHANGES_SLOTS).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self(slots))
+    }
+}
+
+impl Drop for ChangesSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

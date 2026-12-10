@@ -360,12 +360,18 @@ struct GitPaths {
 /// 主仓库根：普通仓库和 worktree 的 common dir 是 `<主仓库根>/.git`；子模块的在超级仓库的
 /// `.git/modules/…` 下，上一级不是工作树，这时退回当前工作树的根。
 fn main_root(paths: &GitPaths) -> Option<PathBuf> {
-    match (&paths.common_dir, &paths.toplevel) {
-        (Some(common), _) if common.file_name().is_some_and(|n| n == ".git") => {
-            common.parent().map(Path::to_path_buf)
-        }
-        (_, Some(top)) => Some(top.clone()),
-        _ => None,
+    let top = paths.toplevel.as_deref();
+    match paths.common_dir.as_deref() {
+        Some(common) => main_root_of(common, top),
+        None => top.map(Path::to_path_buf),
+    }
+}
+
+pub(crate) fn main_root_of(common_dir: &Path, toplevel: Option<&Path>) -> Option<PathBuf> {
+    if common_dir.file_name().is_some_and(|name| name == ".git") {
+        common_dir.parent().map(Path::to_path_buf)
+    } else {
+        toplevel.map(Path::to_path_buf)
     }
 }
 
