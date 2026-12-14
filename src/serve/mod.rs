@@ -27,7 +27,7 @@ use crate::infra::home::CrewHome;
 use crate::infra::project::Project;
 use crate::launch::prompt::PROFILE_MAX_CHARS;
 use crate::memory;
-use crate::{config, flow, hc, hc::instances, lint, staff, view, view::markdown};
+use crate::{config, flow, hc, hc::instances, lint, staff, update, view, view::markdown};
 use body::{EmptyBody, Req, ShellBody, TextBody, parse_body, query_param, query_value};
 use guard::{Guard, MAX_BODY, RequestMeta, WriteMeta};
 use reply::{Reply, method_not_allowed, notice_page, rejected, status_for};
@@ -42,8 +42,8 @@ use std::time::Duration;
 /// 3 是招聘的 `template` / `ui_lang`（PLAN §4.32），4 是删掉 `reviews_to`、加汇报标签（PLAN §4.33），
 /// 6 是 stdio 帧 `EVENT` 与 `GET /api/events/ws`（PLAN §4.35），7 是 hc 的安装与更新（`/api/hc*`、
 /// `EVENT` topic `hc`，PLAN §4.37），8 是已读路由
-/// `POST /api/terminals/<addr>/seen`（PLAN §4.23 第 18 项）。
-pub const API_LEVEL: u32 = 8;
+/// `POST /api/terminals/<addr>/seen`（PLAN §4.23 第 18 项），9 是自更新（`/api/update*`、`EVENT` topic `update`，PLAN §4.41）。
+pub const API_LEVEL: u32 = 9;
 
 /// 构建信息：`build.rs` 取的 git commit 与包版本，只用于提示（不参与版本判断）。
 pub fn build_info() -> Value {
@@ -114,6 +114,8 @@ struct App {
     events: Arc<events::Hub>,
     /// hc 的安装与更新（PLAN §4.37）：同一时间一个任务，进度经 `events` 发 `topic: "hc"`。
     installer: hc::install::Installer,
+    /// crew 自己的更新（PLAN §4.41）：同一时间一个任务，进度经 `events` 发 `topic: "update"`。
+    updater: update::Updater,
     /// 工作时长的计时表（PLAN §4.38）：由跟随 `hc events` 的线程写，`/api/instances`、`/api/flow/graph`
     /// 查。只在查表、写一行时持锁，hc 调用都在锁外。
     work: Arc<Mutex<hc::WorkClock>>,
@@ -127,10 +129,16 @@ impl App {
     fn new(home: CrewHome, project: Project) -> App {
         let events = events::Hub::new(home.clone());
         let hub = Arc::downgrade(&events);
+        let update_hub = Arc::downgrade(&events);
         App {
             installer: hc::install::Installer::new(move || {
                 if let Some(hub) = hub.upgrade() {
                     hub.publish(events::HC_EVENT);
+                }
+            }),
+            updater: update::Updater::new(move || {
+                if let Some(hub) = update_hub.upgrade() {
+                    hub.publish(events::UPDATE_EVENT);
                 }
             }),
             events,
@@ -475,6 +483,12 @@ impl App {
             (Post, "/api/hc/install") => {
                 parse_body::<EmptyBody>(req.body)?;
                 Ok(Reply::json(&to_json(&self.installer.start()?)?)?.status(202))
+            }
+            (Get, "/api/update") => Reply::json(&to_json(&self.updater.view()?)?),
+            (Get, "/api/update/latest") => Reply::json(&to_json(&update::check()?)?),
+            (Post, "/api/update") => {
+                parse_body::<EmptyBody>(req.body)?;
+                Ok(Reply::json(&to_json(&self.updater.start()?)?)?.status(202))
             }
             (Get, "/api/staff") => {
                 let all = staff::available(&self.home, &self.project)?;

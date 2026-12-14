@@ -87,7 +87,7 @@ pub(super) struct ShellBody {
     pub(super) cwd: Option<String>,
 }
 
-/// `POST /api/hc/install`（PLAN §4.37.3）：必须是 `{}`，带任何字段都 400（`deny_unknown_fields`）。
+/// `POST /api/hc/install`、`POST /api/update`（PLAN §4.37.3、§4.41.6）：必须是 `{}`，带任何字段都 400（`deny_unknown_fields`）。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct EmptyBody {}

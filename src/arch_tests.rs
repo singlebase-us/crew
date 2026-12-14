@@ -22,6 +22,7 @@ const SPAWN_ALLOWED: &[&str] = &[
     "hc/stream.rs",     // hc connect 的 framed 模式（终端画面，PLAN §4.23）
     "infra/fetch.rs",   // curl（ADR 0012 §4）
     "infra/job.rs",     // 后台脚本、结束进程组（PLAN §4.37、ADR 0012 §4）
+    "infra/proc.rs",    // 限时跑一个程序（`crew --version`，ADR 0012 §3.6）
     "infra/project.rs", // git discovery
     "changes/git.rs",   // read-only changes view
     "infra/sys.rs",     // cmd.exe
@@ -77,6 +78,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("staff", 1),
     ("agent", 2),
     ("hc", 2),
+    ("update", 2),
     ("brief", 3),
     ("flow", 3),
     ("launch", 3),
