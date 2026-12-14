@@ -3,12 +3,16 @@
 //! 先用这里的函数把请求**严格**换回等价的 `hc run` argv，再和同一份期望值逐字比较：
 //! 字段、键、顺序有任何出入都直接 panic，而不是宽松地忽略。
 //! 请求的原始 JSON 由 `cli_run::windows_connect_request_exact` 单独逐字段断言。
+//! 只适用于派活（`terminal.run`，labels 按 `launch::run` 的顺序）；别的 connect 请求不要用它。
 //! 只在 `cfg!(windows)` 下调用：Linux 上 crew 不该发 connect，让原样的记录去撞 Linux 的期望值。
 
 use serde_json::{Value, json};
 
-/// labels 在 `hc run` 里的顺序（`run::plan` 的顺序）；`crew.session` 只在员工有会话 id 时出现。
-const LABELS: [&str; 4] = ["crew", "crew.staff", "crew.project", "crew.session"];
+/// labels 在 `hc run` 里的顺序（`launch::run` 的顺序）：身份三个键与 `crew.session`（只在员工有会话 id
+/// 时出现）在前，revive 带过来的旧标签（排序）居中，汇报关系三个键（`crew.reports_to`、`crew.liaison`、
+/// `crew.doing`，PLAN §4.33，有就出现）在后。
+const HEAD_LABELS: [&str; 4] = ["crew", "crew.staff", "crew.project", "crew.session"];
+const RELATION_LABELS: [&str; 3] = ["crew.reports_to", "crew.liaison", "crew.doing"];
 /// env 包装里变量的顺序（`pi::launch` 的顺序）；后两个只在部分员工上出现。
 const ENV: [&str; 5] = [
     "PATH",
@@ -36,12 +40,18 @@ fn keys(v: &Value, what: &str) -> Vec<String> {
         .collect()
 }
 
-/// `terminal.run` 的 `params` → `hc run` 的参数（不含 hc 程序名）。不接受 `caller`：
-/// 共用测试不设 `HC_TERMINAL_ID`，带了说明 crew 多传了东西。
+/// `terminal.run` 的 `params` → `hc run` 的参数（不含 hc 程序名）。`caller`（调用方在 hc 终端里时 crew
+/// 显式传，W1c spike 第④条）只能是字符串；Linux 上 hc 从 `HC_TERMINAL_ID` 环境变量读它，argv 里没有对应项，
+/// 所以这里验完形状就丢掉，值由 `cli_run::windows_connect_request_exact` 核对。
 pub fn run_argv(params: &Value) -> Vec<String> {
+    let mut expected_keys = vec!["argv", "cwd", "env", "labels", "name"];
+    if params.get("caller").is_some() {
+        text(&params["caller"], "caller");
+        expected_keys.insert(1, "caller");
+    }
     assert_eq!(
         keys(params, "params"),
-        ["argv", "cwd", "env", "labels", "name"],
+        expected_keys,
         "terminal.run 的参数字段：{params}"
     );
     let mut argv: Vec<String> = ["run", "--bg", "--json", "--name"]
@@ -54,19 +64,31 @@ pub fn run_argv(params: &Value) -> Vec<String> {
     let labels = &params["labels"];
     let label_keys = keys(labels, "labels");
     let present = |key: &str| label_keys.iter().any(|k| k == key);
-    let mut sorted: Vec<String> = LABELS
+    for key in ["crew", "crew.staff", "crew.project"] {
+        assert!(present(key), "labels 缺 {key}：{labels}");
+    }
+    // `params["labels"]` 是按键排序的对象，所以中间那组旧标签天然是排序的。
+    let order: Vec<&String> = HEAD_LABELS
         .iter()
-        .filter(|k| **k != "crew.session" || present(k))
-        .map(|k| (*k).to_owned())
+        .filter_map(|k| label_keys.iter().find(|l| l == k))
+        .chain(label_keys.iter().filter(|k| {
+            !HEAD_LABELS.contains(&k.as_str()) && !RELATION_LABELS.contains(&k.as_str())
+        }))
+        .chain(
+            RELATION_LABELS
+                .iter()
+                .filter_map(|k| label_keys.iter().find(|l| l == k)),
+        )
         .collect();
-    sorted.sort();
-    assert_eq!(label_keys, sorted, "labels：{labels}");
-    for key in LABELS
+    if let Some(stray) = order
         .iter()
-        .filter(|k| **k != "crew.session" || present(k))
+        .find(|k| !k.starts_with("crew.") && **k != "crew")
     {
+        panic!("labels 里有 crew. 以外的键 {stray}：{labels}");
+    }
+    for key in order {
         argv.push("--label".to_owned());
-        argv.push(format!("{key}={}", text(&labels[*key], key)));
+        argv.push(format!("{key}={}", text(&labels[key.as_str()], key)));
     }
 
     argv.push("--".to_owned());

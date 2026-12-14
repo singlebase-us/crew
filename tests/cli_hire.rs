@@ -269,9 +269,24 @@ fn codex_hire_allowed_on_windows() {
 }
 
 /// PLAN §4.32：`--template commander` 写 `role = "commander"`，PROFILE.md 用 Commander 模板；
-/// 模板语言按系统语言（LC_ALL > LC_MESSAGES > LANG），判断不出（沙箱默认没有 LANG）用英文。
+/// 模板语言按系统语言（LC_ALL > LC_MESSAGES > LANG），判断不出（沙箱默认没有 LANG）用英文；原生 Windows 看系统 UI 语言，不读这些环境变量。
 #[test]
 fn commander_template_follows_the_system_language() {
+    // Native Windows takes the template language from the UI language and ignores LC_ALL / LANG
+    // (`template::detect_lang`), so there the default is whatever the machine runs; the env
+    // chain below can only be seen on Linux.
+    let ui_zh = cfg!(windows)
+        && crew::staff::template::os_lang() == crew::staff::template::TemplateLang::Cn;
+    let default_marker = if ui_zh {
+        "一句话职责：用户的唯一入口"
+    } else {
+        "One-line role: the user's single point of contact"
+    };
+    let plain_marker = if ui_zh {
+        "一句话职责："
+    } else {
+        "One-line role:"
+    };
     let mut sb = Sandbox::new();
     let out = sb.run(&[
         "hire",
@@ -291,10 +306,7 @@ fn commander_template_follows_the_system_language() {
     assert!(toml.contains("role = \"commander\""), "{toml}");
     let md = std::fs::read_to_string(sb.crew_home().join("staff/boss/PROFILE.md")).unwrap();
     assert!(md.starts_with("# boss\n"), "{md}");
-    assert!(
-        md.contains("One-line role: the user's single point of contact"),
-        "{md}"
-    );
+    assert!(md.contains(default_marker), "{md}");
     sb.run(&["lint"]).assert_code(0);
 
     sb.set_env("LANG", "zh_CN.UTF-8");
@@ -310,14 +322,19 @@ fn commander_template_follows_the_system_language() {
     ])
     .assert_code(0);
     let md = std::fs::read_to_string(sb.crew_home().join("staff/zh-boss/PROFILE.md")).unwrap();
-    assert!(md.contains("一句话职责：用户的唯一入口"), "{md}");
+    let zh_marker = if cfg!(windows) {
+        default_marker
+    } else {
+        "一句话职责：用户的唯一入口"
+    };
+    assert!(md.contains(zh_marker), "{md}");
 
     // LC_ALL 优先于 LANG；C.UTF-8 判断不出语言，回落到英文。
     sb.set_env("LC_ALL", "C.UTF-8");
     sb.run(&["hire", "plain", "--agent", "pi", "--title", "x"])
         .assert_code(0);
     let md = std::fs::read_to_string(sb.crew_home().join("staff/plain/PROFILE.md")).unwrap();
-    assert!(md.contains("One-line role:"), "{md}");
+    assert!(md.contains(plain_marker), "{md}");
 }
 
 /// 不认识的模板是用法错误（exit 2），什么都不写；`--from` 不能和 `--template` 一起用。

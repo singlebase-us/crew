@@ -15,11 +15,9 @@ fn bare_crew_without_a_terminal_prints_the_help_as_before() {
     let help = sb.run(&["--help"]);
     help.assert_code(0);
     assert_eq!(out.stderr, help.stdout);
-    assert!(
-        out.stderr.contains("\nUsage: crew <COMMAND>\n"),
-        "{}",
-        out.stderr
-    );
+    // clap 用 argv[0] 的文件名：原生 Windows 上是 `crew.exe`。
+    let usage = format!("\nUsage: crew{} <COMMAND>\n", std::env::consts::EXE_SUFFIX);
+    assert!(out.stderr.contains(&usage), "{}", out.stderr);
     assert!(!sb.crew_home().join("recent.json").exists());
 }
 

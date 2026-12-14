@@ -1979,6 +1979,7 @@ fn expected_connect_params(sb: &Sandbox, caller: Option<&str>, session: &str) ->
             "crew.staff": "fe-dev",
             "crew.project": project_key(sb.repo()),
             "crew.session": session,
+            "crew.reports_to": REPORT_TO,
         },
         "env": {
             "PATH": std::env::var("PATH").unwrap(),
@@ -2013,16 +2014,21 @@ fn windows_connect_request_exact() {
             "address": "t9",
             "project_key": project_key(sb.repo()),
             "cwd": sb.repo().display().to_string(),
+            "reports_to": REPORT_TO,
+            "liaisons": [],
+            "doing": null,
             "sent": null,
             "prompt_bytes": expected_system(&sb, "fe-dev-repo").len(),
         })
     );
     let calls = raw_hc_calls(&sb);
-    assert_eq!(calls.len(), 3, "{calls:?}");
-    // 先查调用方终端是不是员工会话（DESIGN 第 22 条）。
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    // 调用方终端查两次：派活前看它是不是员工会话（DESIGN 第 22 条），再看它是不是 Commander
+    // （`relation::caller_commander`，汇报对象指向它时存符号）。
     assert_eq!(calls[0], ["get", "t-caller", "--json"]);
-    assert_eq!(calls[1], ls_call());
-    let call = &calls[2];
+    assert_eq!(calls[1], ["get", "t-caller", "--json"]);
+    assert_eq!(calls[2], ls_call());
+    let call = &calls[3];
     assert_eq!(call.len(), 3, "{call:?}");
     assert_eq!(call[0], "connect");
     let hello: serde_json::Value = serde_json::from_str(&call[1]).unwrap();
@@ -2139,6 +2145,7 @@ fn codex_within_budget_starts_on_windows() {
             "crew": "1",
             "crew.staff": "fe-dev",
             "crew.project": project_key(sb.repo()),
+            "crew.reports_to": REPORT_TO,
         },
         "env": {
             "PATH": std::env::var("PATH").unwrap(),

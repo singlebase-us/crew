@@ -3,7 +3,12 @@ use crate::infra::project::Project;
 
 fn profile(name: &str, title: &str, scope: &str) -> Profile {
     let projects = if scope == "project" {
-        "projects = [\"/elsewhere\"]\n"
+        // Literal string: a Windows path has backslashes. `projects` wants an absolute path there.
+        if cfg!(windows) {
+            "projects = ['C:\\elsewhere']\n"
+        } else {
+            "projects = ['/elsewhere']\n"
+        }
     } else {
         ""
     };

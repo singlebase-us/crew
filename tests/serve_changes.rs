@@ -35,7 +35,7 @@ fn http_changes_routes_return_repository_data() {
     assert_eq!(
         list,
         json!({"worktrees":[{
-            "address":"t1","name":"worker","branch":"changes","cwd":sb.root().join("repo-wt/changes"),
+            "address":"t1","name":"worker","branch":"changes","cwd":sb.root().join("repo-wt").join("changes"),
             "kind":"worktree","state":"ok","files":1,"reason":null
         }]})
     );
@@ -316,7 +316,7 @@ fn list_json_shape() {
     let serve = Serve::start(&sb);
     assert_eq!(
         serve.get_json("/api/changes"),
-        json!({"worktrees":[{"address":"t1","name":"worker","branch":"changes","cwd":sb.root().join("repo-wt/changes"),"kind":"worktree","state":"ok","files":1,"reason":null}]})
+        json!({"worktrees":[{"address":"t1","name":"worker","branch":"changes","cwd":sb.root().join("repo-wt").join("changes"),"kind":"worktree","state":"ok","files":1,"reason":null}]})
     );
 }
 
