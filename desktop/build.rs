@@ -22,6 +22,7 @@ fn main() {
             "term_ack",
             "term_close",
             "get_desktop",
+            "update_app",
             "get_backend",
             "retry_start",
             "switch_location",

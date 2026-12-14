@@ -40,6 +40,8 @@ pub struct Desktop {
     pub api: Option<u32>,
     pub build: Option<Build>,
     pub legacy_cookie: Option<String>,
+    pub app_version: &'static str,
+    pub app_updatable: bool,
 }
 
 /// Where the crew window's connection to crew serve stands (`get_backend`,
@@ -257,6 +259,8 @@ mod tests {
                 commit: "abc".into(),
             }),
             legacy_cookie: None,
+            app_version: "0.0.1",
+            app_updatable: false,
         };
         assert_eq!(
             serde_json::to_value(&d).unwrap(),
@@ -266,6 +270,8 @@ mod tests {
                 "api": 2,
                 "build": { "version": "0.0.1", "commit": "abc" },
                 "legacyCookie": null,
+                "appVersion": "0.0.1",
+                "appUpdatable": false,
             })
         );
     }

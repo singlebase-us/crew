@@ -20,6 +20,7 @@ mod page;
 mod reveal;
 mod themedir;
 mod tray;
+mod update;
 mod wire;
 
 use std::collections::{HashMap, VecDeque};
@@ -568,6 +569,23 @@ fn term_close(shell: State<'_, Shell>, id: u32) {
     }
 }
 
+/// Download and start the app installer (ADR 0012 §3.7).
+#[tauri::command]
+async fn update_app(app: AppHandle, version: String) -> Result<(), Problem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        update::run(&version)?;
+        app.exit(0);
+        Ok(())
+    })
+    .await
+    .map_err(|e| {
+        Problem::new(
+            format!("could not run the update: {e}"),
+            "try again, or install the app from the release page",
+        )
+    })?
+}
+
 /// Where serve runs and what it said hello with, plus the old page's
 /// preferences for a one-time move to localStorage (PLAN §4.31.1).
 #[tauri::command]
@@ -606,6 +624,8 @@ async fn get_desktop(
         api: hello.as_ref().map(|h| h.api),
         build: hello.map(|h| h.build),
         legacy_cookie,
+        app_version: env!("CARGO_PKG_VERSION"),
+        app_updatable: update::is_app_updatable(),
     })
 }
 
@@ -1835,6 +1855,7 @@ fn main() {
             term_ack,
             term_close,
             get_desktop,
+            update_app,
             get_backend,
             retry_start,
             switch_location,
@@ -2266,6 +2287,7 @@ mod tests {
                 "allow-term-input",
                 "allow-term-open",
                 "allow-term-text",
+                "allow-update-app",
                 "core:event:allow-listen",
                 "core:event:allow-unlisten",
                 "core:webview:allow-set-webview-zoom",

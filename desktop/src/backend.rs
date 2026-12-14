@@ -43,6 +43,7 @@ pub const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Build {
+    #[serde(default)]
     pub version: String,
     pub commit: String,
 }
