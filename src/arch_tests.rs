@@ -1606,6 +1606,48 @@ fn desktop_expects_the_served_api_level() {
     );
 }
 
+/// PLAN §4.41.2：版本号写在三处，加 `Cargo.lock` 里两个包的版本，必须相等；`scripts/release.sh` 一次改这五处。
+#[test]
+fn release_versions_match() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap();
+    let package_version = |toml: &str| -> String {
+        let value: toml::Table = toml.parse().unwrap();
+        value["package"]["version"].as_str().unwrap().to_owned()
+    };
+    let main = package_version(&read("Cargo.toml"));
+    let conf: serde_json::Value = serde_json::from_str(&read("desktop/tauri.conf.json")).unwrap();
+    let lock: toml::Table = read("Cargo.lock").parse().unwrap();
+    let locked = |name: &str| -> String {
+        lock["package"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"].as_str() == Some(name))
+            .and_then(|p| p["version"].as_str())
+            .unwrap()
+            .to_owned()
+    };
+    let versions = [
+        ("Cargo.toml", main.clone()),
+        (
+            "desktop/Cargo.toml",
+            package_version(&read("desktop/Cargo.toml")),
+        ),
+        (
+            "desktop/tauri.conf.json",
+            conf["version"].as_str().unwrap().to_owned(),
+        ),
+        ("Cargo.lock crew-rs", locked("crew-rs")),
+        ("Cargo.lock crew-desktop", locked("crew-desktop")),
+    ];
+    let odd: Vec<_> = versions.iter().filter(|(_, v)| *v != main).collect();
+    assert!(
+        odd.is_empty(),
+        "version differs from Cargo.toml ({main}): {odd:?}; scripts/release.sh bumps all five together"
+    );
+}
+
 /// PLAN §4.31：网页打进 crew app，主 crate 不嵌入、不读前端产物；`cargo build` 不需要 Node。
 /// 看生产代码（`Source::prod`）与 `build.rs` 里的字符串字面量：注释里提到路径不算。
 #[test]

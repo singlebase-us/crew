@@ -56,7 +56,8 @@ endif
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
         desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test \
         i18n-release-check clean install install-linux install-windows \
-        cli dev-install test-file test-lib check-web disk-guard clean-cache gc-worktrees shared-target-check install-test install-test-win
+        cli dev-install test-file test-lib check-web disk-guard clean-cache gc-worktrees shared-target-check install-test install-test-win \
+        release-test dist dist-linux dist-windows dist-macos publish
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -120,7 +121,7 @@ clippy: disk-guard ## 静态检查（警告即失败）
 test: disk-guard ## 全部测试（先编假程序，编与跑在同一次加锁里）
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test'
 
-check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check install-test ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
+check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check install-test release-test ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: disk-guard check win-clippy desktop-check desktop-win-clippy install-test-win ## 合并前的完整检查（含 Windows 与桌面外壳）
@@ -260,6 +261,38 @@ clean-cache: ## 只删 crew-rs 自己的编译缓存（共用 target）；ALL=1 
 
 gc-worktrees: ## 列出分支已合并、工作区干净的 worktree；CONFIRM=1 才删（只删目录，不删分支）
 	@bash scripts/gc-worktrees.sh
+
+# ---- 发布（ADR 0012、PLAN §4.41）：产物全部在本机构建，发布由人工执行；没有在终端手打版本号就不会推送。----
+
+release-test: ## 发布脚本的测试（临时 git 仓库 + 本地 bare 远端 + 假 gh；不联网、不推送；几秒）
+	@bash scripts/release-test.sh
+
+# Linux CLI 发布成静态链接的 musl 二进制（只要 rust-std，不要 musl-gcc；ADR 0012 附录 B）。
+# 编完在同一次加锁里复制到 $(BIN_DIR)/release/（同 make cli 的 BIN_DIR）：别的 worktree 随后重编共用 target 也换不掉要发的产物。
+RELEASE_BIN := $(BIN_DIR)/release
+
+dist-linux: disk-guard ## 发布构建：Linux x86_64 musl 的 crew（带 CREW_BUILD_CHANNEL=release），在锁内复制到 BIN_DIR/release；需 rustup target add x86_64-unknown-linux-musl
+	$(LOCK) sh -c 'env CREW_BUILD_CHANNEL=release $(CARGO) build --release --locked --target x86_64-unknown-linux-musl -p crew-rs --bin crew \
+	  && mkdir -p "$(RELEASE_BIN)" && cp "$(CARGO_TARGET_DIR)/x86_64-unknown-linux-musl/release/crew" "$(RELEASE_BIN)/.crew-linux.tmp" \
+	  && mv -f "$(RELEASE_BIN)/.crew-linux.tmp" "$(RELEASE_BIN)/crew-x86_64-unknown-linux-musl"'
+
+dist-windows: disk-guard $(WEB_STAMP) ## 发布构建：Windows 安装包（含 LICENSE 与 THIRD-PARTY-LICENSES.txt），在锁内复制安装包与 stage 到 BIN_DIR/release/windows
+	$(LOCK) sh -c 'mkdir -p "$(RELEASE_BIN)/windows-licenses" \
+	  && python3 scripts/release/third-party-licenses.py --package crew-rs --package crew-desktop --target $(WIN_TARGET) --append web/LICENSES.txt > "$(RELEASE_BIN)/windows-licenses/THIRD-PARTY-LICENSES.txt" \
+	  && out=$$(env CARGO="$(CARGO)" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(WIN_LINKER) CREW_INSTALLER_LICENSES="$(RELEASE_BIN)/windows-licenses" bash scripts/desktop-installer.sh) \
+	  && rm -rf "$(RELEASE_BIN)/windows" && mkdir -p "$(RELEASE_BIN)/windows" \
+	  && cp "$$out" "$(RELEASE_BIN)/windows/" && cp -r "$$(dirname "$$out")/stage" "$(RELEASE_BIN)/windows/stage"'
+
+dist-macos: disk-guard ## 发布构建：macOS 两个架构的 crew（zig + cargo-zigbuild + SDKROOT）；缺了就打印 MISSING 并 exit 0
+	$(LOCK) bash scripts/release/build-macos.sh
+
+dist: ## 准备发布 V=<x.y.z>：升版本、检查、构建、组装、校验、打印摘要；不进闸门、不推送，结束时撤销本地提交与 tag
+	@[ -n "$(V)" ] || { echo "crew: missing V=<x.y.z>" >&2; echo "hint: make dist V=0.1.0" >&2; exit 2; }
+	@bash scripts/release.sh --dry-run "$(V)"
+
+publish: ## 发布 V=<x.y.z>：准备 → 闸门（终端里手打版本号才继续）→ push main、push tag、草稿 release、上传、核对、公开
+	@[ -n "$(V)" ] || { echo "crew: missing V=<x.y.z>" >&2; echo "hint: make publish V=0.1.0" >&2; exit 2; }
+	@bash scripts/release.sh "$(V)"
 
 clean: ## 清理构建产物（含前端 dist，不含 node_modules）
 	$(LOCK) $(CARGO) clean

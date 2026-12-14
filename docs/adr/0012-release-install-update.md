@@ -182,7 +182,7 @@ flowchart LR
 make dist V=0.1.0      # = scripts/release.sh --dry-run 0.1.0：只准备，不进闸门；结束时撤销本地提交与 tag
 make publish V=0.1.0   # = scripts/release.sh 0.1.0：准备 → 闸门 → 发布
 scripts/release.sh --resume 0.1.0   # 不重新构建：核对已有产物与本地 tag，再进闸门 → 发布（闸门拒绝后、上传中断后用）
-scripts/release.sh --abort 0.1.0    # 撤销还没推送的本地提交与 tag；有草稿 release 时，经同样的手打确认后删除草稿
+scripts/release.sh --abort 0.1.0    # 撤销还没推送的本地提交与 tag；tag 一旦推上去（含之后出现的草稿 release）就拒绝：③–⑥ 断掉只能 --resume
 ```
 
 不带参数直接运行会进闸门（用户原话「执行 bash 后会发布」）；同意只能在闸门处手打，所以误运行也推不出去。判断与 git / gh 调用写在 `scripts/release/lib.sh`，`release.sh` 只解析参数、按阶段调用，测试直接 source lib.sh。
@@ -194,7 +194,7 @@ scripts/release.sh --abort 0.1.0    # 撤销还没推送的本地提交与 tag�
 | 1 | 预检 | 版本号是三段数字且大于最近的 `v*` tag；本地与远端都没有这个 tag（`git ls-remote --tags`，只读）；工作区干净；正式发布还要求在 `main` 上且 `git fetch` 后 `main == origin/main`、`gh auth status` 通过、`gh repo view --json visibility` 是 `PUBLIC`（private 时拒绝：安装脚本匿名下载会 404）；工具齐全（mingw、musl 的 rust-std、makensis 或能 `apt-get download`）；macOS 工具缺了只记 `missing`；磁盘护栏 | exit 1，什么都没改 |
 | 2 | 升版本 | 改三处版本与 `Cargo.lock`、整理 `CHANGELOG.md`；`git diff --name-only` 必须正好是这 5 个文件；提交 `chore(release): v<v>`，打 annotated tag | 撤销（见下） |
 | 3 | 检查 | `make check-all`（含 `install-test`、`release-test`、`install-test-win`）、`make i18n-release-check`；在 WSL 里再跑 `make win-test`（不在 WSL 时摘要写 `win-test: not run (not WSL)`） | 撤销 |
-| 4 | 构建 | `make dist-linux`（musl）、`make desktop-installer`、`make dist-macos`（可选），都带 `CREW_BUILD_CHANNEL=release`，走 make 的构建锁 | 撤销 |
+| 4 | 构建 | `make dist-linux`（musl）、`make dist-windows`（包着 `scripts/desktop-installer.sh`：锁内先生成 Windows 版 `THIRD-PARTY-LICENSES.txt`，经环境变量 `CREW_INSTALLER_LICENSES` 交给脚本，与仓库根的 `LICENSE` 一起拷进 stage，由 `crew.nsi` 装进安装目录）、`make dist-macos`（可选），都带 `CREW_BUILD_CHANNEL=release`，走 make 的构建锁，编完在同一次加锁里把产物复制到 `$BIN_DIR/release/`（第 5 阶段只读这份副本） | 撤销 |
 | 5 | 组装 | 压缩包、setup.exe、两个安装脚本、许可证文件拷进 `release-dist/<v>/`；生成 `sha256.sum`、`crew-release.json`、`notes.md` | 撤销 |
 | 6 | 校验 | `sha256sum -c`；清单与 `sha256.sum` 逐项一致；Linux 二进制静态链接（没有 `PT_INTERP`）且 `crew --version` 输出 `crew <v>`；WSL 里经 interop 跑 stage 的 `crew.exe --version`；macOS 产物是对应架构的 Mach-O、带 `LC_CODE_SIGNATURE`（arm64 必须有 ad-hoc 签名才能运行）；用 `file://` 把 `install.sh` 对 `release-dist/<v>/` 装进临时目录，装出的 `crew --version` 正确 | 撤销 |
 | 7 | 摘要 | 打印将要推送的提交（`git log origin/main..HEAD`）、tag、release 标题、每个资产的大小与 sha256、跑过 / 没跑的检查，**缺的平台每个单独一行 `MISSING: macOS aarch64 CLI — <原因>`**，以及闸门之后会执行的全部命令原文 | — |
@@ -209,7 +209,7 @@ scripts/release.sh --abort 0.1.0    # 撤销还没推送的本地提交与 tag�
 |---|---|---|
 | ① | 没变 | 非快进说明别人推过：`--abort`，合并后重跑 `make publish` |
 | ② | main 有升版本提交、没有 tag | `--resume`（跳过 ①） |
-| ③–⑥ | release 是**草稿**，`releases/latest` 仍指向上一版，安装脚本与自更新看不到它 | `--resume`（`--clobber` 重传） |
+| ③–⑥ | release 是**草稿**，`releases/latest` 仍指向上一版，安装脚本与自更新看不到它 | 只能 `--resume`（`--clobber` 重传）；`--abort` 此时已拒绝，因为 tag 已在远端、草稿只会在 tag 推上去之后才建 |
 | ⑦ | 已公开 | 查 CDN 缓存；内容确实不对就 `gh release edit v<v> --draft=true` 藏起来（`latest` 回到上一版），修好后发下一个补丁版本 |
 
 为什么先推 main 再推 tag：`gh release create --verify-tag` 要求 tag 已在远端，tag 指向的提交要在 main 上可达。为什么先建草稿再公开：上传一半时没人能装到半套产物。
