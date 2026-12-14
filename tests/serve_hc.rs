@@ -189,9 +189,20 @@ fn latest_compares_with_the_installed_version() {
     );
     assert_eq!(
         curl.calls(),
-        [["-fsSL", "--max-time", "10", LATEST_URL]
-            .map(str::to_owned)
-            .to_vec()]
+        [[
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "65536",
+            LATEST_URL
+        ]
+        .map(str::to_owned)
+        .to_vec()]
     );
     drop(serve);
     sb.set_env("FAKE_HC_VERSION", "0.1.23");

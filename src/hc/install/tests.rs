@@ -397,18 +397,33 @@ fn install_argv_is_exact() {
             Platform::Windows,
             r"C:\Windows",
             LATEST_URL,
-            LATEST_MAX_TIME_SECS
+            LATEST_MAX_TIME_SECS,
+            LATEST_MAX,
+            false
         ),
         [
             r"C:\Windows\System32\curl.exe",
             "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
             "--max-time",
             "10",
+            "--max-filesize",
+            "65536",
             "https://releases.herdr.dev/core/latest.json"
         ]
     );
     assert_eq!(
-        fetch::argv(Platform::Unix, "", LATEST_URL, LATEST_MAX_TIME_SECS)[0],
+        fetch::argv(
+            Platform::Unix,
+            "",
+            LATEST_URL,
+            LATEST_MAX_TIME_SECS,
+            LATEST_MAX,
+            false
+        )[0],
         "curl"
     );
 }
