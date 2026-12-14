@@ -8,7 +8,8 @@
 import { type CSSProperties, useMemo, useState } from "react";
 import { PanelLeftClose } from "lucide-react";
 import { type BackendState, type RunLocation, desktop, retryStart, switchLocation } from "../api/desktop";
-import { tauriWindowGlobal } from "../api/ipc";
+import { mismatchAction, updateErrorText } from "./update";
+import { invoke, tauriWindowGlobal } from "../api/ipc";
 import { useT } from "../i18n/I18nProvider";
 import { useAsideWidth } from "./AsideHandle";
 import { storedAsideOpen } from "./collapse";
@@ -106,11 +107,12 @@ function Failed({ state, where }: { state: Extract<BackendState, { phase: "faile
       () => setBusy(false),
       (err: unknown) => {
         setBusy(false);
-        setActionError(typeof err === "object" && err !== null && "message" in err ? String(err.message) : String(err));
+        setActionError(updateErrorText(err));
       },
     );
   };
   const { problem } = state;
+  const action = mismatchAction(problem.apiMismatch, desktop()?.appUpdatable === true);
   return (
     <div className="boot-panel boot-failed" role="alert">
       <h2>{where === "" ? t("Could not connect to crew serve") : t("Could not connect to crew serve ({where})", { where })}</h2>
@@ -127,7 +129,9 @@ function Failed({ state, where }: { state: Extract<BackendState, { phase: "faile
         </p>
       )}
       {problem.stderr.length > 0 ? <pre id="boot-stderr">{problem.stderr.join("\n")}</pre> : null}
+      {action === "serve" ? <p><code>crew update</code> <button type="button" className="btn" onClick={() => act(() => navigator.clipboard.writeText("crew update"))}>{t("Copy")}</button></p> : null}
       <div className="boot-actions">
+        {action === "app" ? <button type="button" className="btn primary" disabled={busy} onClick={() => act(() => invoke("update_app", { version: problem.apiMismatch?.serveVersion }).then(() => undefined))}>{t("Update crew app")}</button> : null}
         <button id="boot-retry" type="button" className="btn primary" disabled={busy} onClick={() => act(retryStart)}>
           {t("Retry")}
         </button>
@@ -136,7 +140,7 @@ function Failed({ state, where }: { state: Extract<BackendState, { phase: "faile
         </button>
       </div>
       {actionError === null ? null : (
-        <p className="finding err" lang="en">
+        <p className="finding err wrap-lines" lang="en">
           {actionError}
         </p>
       )}

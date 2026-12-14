@@ -67,6 +67,10 @@ const CJK_LINES = knob("mockCjk", 0);
 const CJK_BATCH = Math.max(1, knob("mockCjkBatch", 4));
 const CJK_FROM = knob("mockCjkFrom", 0);
 const BOOT = knobs.get("mockBoot");
+const UPDATE = knobs.get("mockUpdate") ?? "latest";
+const UPDATE_WSL = UPDATE === "running" || UPDATE === "failed" || UPDATE === "success" || UPDATE === "restart";
+let appUpdateRunning = false;
+let updateJob: null | { phase: string; log: string[]; result: unknown } = null;
 
 /**
  * 假的 app.toml（§4.36.5 的 `get_app_config` / `set_app_config`）：外壳那两条命令的内存版。
@@ -266,7 +270,7 @@ if (MOCK_APP_EDIT !== null) {
 /** 假外壳的连接状态（`get_backend`）与订阅者（`backend-state`）。 */
 const MOCK_WSL = { kind: "wsl", distro: "Ubuntu" };
 let backend: unknown =
-  BOOT === null ? { phase: "ready", location: { kind: "native" } } : { phase: "connecting", location: MOCK_WSL, restart: false };
+  BOOT === null ? { phase: "ready", location: UPDATE_WSL ? MOCK_WSL : { kind: "native" } } : { phase: "connecting", location: MOCK_WSL, restart: false };
 const listeners = new Map<string, Set<(raw: unknown) => void>>();
 /** 同 Tauri：处理函数收到 `{ payload }`（`serve-event` 的载荷是 EVENT 帧的原文）。 */
 function emit(event: string, payload: unknown = null): void {
@@ -281,10 +285,11 @@ const MOCK_FAILURE = {
   phase: "failed",
   location: MOCK_WSL,
   problem: {
-    message: "crew serve said hello with api 4, but this app needs api 5",
-    hint: "update crew in the distribution (for example run make install-linux there), then press Retry",
+    message: UPDATE === "app-old" ? "crew serve speaks api 9, this app speaks api 8" : "crew serve speaks api 8, this app speaks api 9",
+    hint: UPDATE === "app-old" ? "update the crew app" : "update crew in the distribution, then press Retry",
     stderr: ["crew-desktop: starting WSL (Ubuntu)", "crew-desktop: using /home/you/.cargo/bin/crew (Found)"],
     open_advanced: false,
+    ...((UPDATE === "app-old" || UPDATE === "serve-old") ? { apiMismatch: { appApi: UPDATE === "app-old" ? 8 : 9, serveApi: UPDATE === "app-old" ? 9 : 8, serveVersion: "1.1.0" } } : {}),
   },
 };
 function connectAfter(ms: number): void {
@@ -381,18 +386,45 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
       const skew = SKEW_MS > 0 && request.path.startsWith("/api/instances") ? SKEW_MS : 0;
       const delay = API_DELAY_MS + skew;
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      const reply = (value: unknown) => ({ status: 200, etag: null, contentType: "application/json", body: JSON.stringify(value) });
+      if (request.path === "/api/update/latest" && UPDATE === "check-fail") {
+        return { status: 502, etag: null, contentType: "application/json", body: JSON.stringify({ error: "cannot fetch the release manifest: curl exited with code 22", hint: "the release is not public yet, or the version does not exist" }) };
+      }
+      if (request.path === "/api/update/latest") return reply({ current: "1.0.0", latest: UPDATE === "latest" ? "1.0.0" : "1.1.0", newer: UPDATE !== "latest" });
+      if (request.path === "/api/update") {
+        if (request.method === "POST") {
+          updateJob = { phase: "running", log: ["Downloading crew…"], result: null };
+          if (UPDATE === "restart") setTimeout(() => {
+            updateJob = null;
+            setBackend({ phase: "connecting", location: MOCK_WSL, restart: true });
+            setTimeout(() => { setBackend({ phase: "ready", location: MOCK_WSL }); emit("backend-restarted"); }, 1000);
+          }, 800);
+          else if (UPDATE !== "running") setTimeout(() => { updateJob = UPDATE === "success" ? { phase: "done", log: ["crew updated"], result: { problem: null } } : { phase: "failed", log: ["Download failed"], result: { problem: { error: "Download failed", hint: "Try again" } } }; emit("serve-event", '{"topic":"update"}'); }, 1000);
+        }
+        return reply({ build: UPDATE === "source" ? "source" : "release", current: "1.0.0", exe: UPDATE_WSL ? "/home/you/.local/bin/crew" : "C:\\Program Files\\crew\\crew.exe", updatable: UPDATE !== "source", problem: UPDATE === "source" ? { error: "built from source", hint: "" } : null, job: updateJob });
+      }
       return handleHc(request) ?? handle(request);
     }
     case "get_desktop": {
       const up = (backend as { phase: string }).phase === "ready";
       return {
-        location: BOOT === null ? { kind: "native" } : MOCK_WSL,
+        location: BOOT === null && !UPDATE_WSL ? { kind: "native" } : MOCK_WSL,
         // 在 crew app 的开发版里还有真的窗口：照旧画窗口按钮。
         frame: realShell() ? "custom" : "none",
         api: up ? 5 : null,
         build: up ? { version: "mock", commit: "mock" } : null,
+        appVersion: "1.0.0",
+        appUpdatable: UPDATE !== "source",
         legacyCookie: null,
       };
+    }
+    case "update_app": {
+      if (UPDATE === "source") throw { message: "this app cannot be updated", hint: "use a release build", stderr: [] };
+      if (appUpdateRunning) throw { message: "an update is already running", hint: "wait for it to finish", stderr: [] };
+      appUpdateRunning = true;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      appUpdateRunning = false;
+      throw { message: "Mock update failed", hint: "Try again", stderr: [] };
     }
     case "get_backend":
       return backend;

@@ -84,3 +84,12 @@ test("parseServeEvent reads the staff topic and ignores anything else", () => {
 test("parseServeEvent reads the hc topic", () => {
   assert.deepEqual(parseServeEvent('{"topic":"hc"}'), { topic: "hc" });
 });
+
+
+test("parseBackend preserves a structured API mismatch", () => {
+  const mismatch = { appApi: 8, serveApi: 9, serveVersion: "1.2.3" };
+  const state = parseBackend({ phase: "failed", location: null, problem: { message: "m", apiMismatch: mismatch } });
+  assert.deepEqual(state?.phase === "failed" ? state.problem.apiMismatch : null, mismatch);
+  const bad = parseBackend({ phase: "failed", location: null, problem: { message: "m", apiMismatch: { appApi: "8", serveApi: 9, serveVersion: null } } });
+  assert.equal(bad?.phase === "failed" ? bad.problem.apiMismatch : null, undefined);
+});
