@@ -2,7 +2,7 @@
 
 中文 | [English](en/codex.md)
 
-> 最后核对：2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `3b1f13d`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
+> 最后核对：2026-12-14 / `89b6cdd` + feat/codex-yolo（codex-cli 0.177.4，核对默认权限、透传参数和选项冲突，未运行模型）；此前 2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `3b1f13d`（本机 codex-cli 0.169.0）。三家共通的机制见 [README](README.md)。
 
 codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能预设会话 ID，原生 Windows 上受命令行长度限制。只在员工不需要私有 skill 时选它。
 
@@ -19,7 +19,16 @@ codex 是**尽力兼容**，限制最多：不能按会话追加 skill，不能�
 | 独立进程 | ✅ | 总是加 `--no-daemon`，让 codex 作为独立进程跑，hc 才能跟踪它 |
 | 协作图 | ✅ | 认得 `codex 0.169.x`、`0.170.x` |
 
-**实测 argv**（`crew dispatch cx-dev --task task.md --dry-run`，`profile.toml` 里 `args = ["-a", "never"]`，长参数已省略）：
+**默认权限**：新会话和接回会话都默认启用 YOLO（`--dangerously-bypass-approvals-and-sandbox`），跳过命令审批并关闭 Codex 沙箱。员工可用当前系统用户的权限操作工作区外的文件。只在可信且已隔离的环境中使用。
+
+crew 在 `--no-daemon` 之后、员工的 `profile.args` 之前添加该参数。若 `profile.args` 或 `crew run` 透传参数中有以下任一设置，crew 就不加默认 YOLO：
+
+- 上述长参数或别名 `--yolo`、`-a` / `--ask-for-approval`、`--approve-for-me`、`-s` / `--sandbox`。旧版的 `--full-auto` 也会触发这条例外，但 codex-cli 0.177.4 已不接受该参数。
+- 通过 `-c` / `--config` 显式指定 `approval_policy` 或 `sandbox_mode`，例如 `-c approval_policy=never`、`--config=sandbox_mode=read-only`。
+
+仅在 `-p` / `--profile` 选择的配置档或 `~/.codex/config.toml` 中设置这两项时，默认 YOLO 会覆盖它们。需要限制写入并按需审批时，可设 `args = ["-s", "workspace-write", "-a", "on-request"]`。
+
+**显式覆盖时的实测 argv**（`crew dispatch cx-dev --task task.md --dry-run`，`profile.toml` 里 `args = ["-a", "never"]`，长参数已省略）：
 
 ```text
 hc run --bg --json --name cx-dev-proj --cwd <项目> \
@@ -49,7 +58,7 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 ## MCP 支持
 
 - **记忆**：crew 用一组 `-c mcp_servers.crew.*` 给这一个会话注册 `crew mcp`，工具和 claude 一样是 `crew_profile`、`crew_mem_*`。员工会话里 `crew` 命令行只读（DESIGN 第 22 条）。实测（codex-cli 0.169.0，`--sandbox workspace-write`，`CREW_HOME` 在可写目录外）：shell 里 `touch <CREW_HOME>/x` 报 `Read-only file system`，经 MCP 调 `crew_mem_add` 写入成功——MCP 服务器不在 codex 的命令沙箱里。
-- **审批**：员工常用 `-a never`（从不询问），而 codex 默认把 MCP 工具调用当作需要审批，结果 `crew_mem_*` 全被拒（试点时的报错：`MCP tool call requires approval, but approval policy is never`）。所以 crew 加了 `mcp_servers.crew.default_tools_approval_mode="approve"`，**只对 `crew` 这一个服务器**放行；你的全局 `approval_policy` 和其他服务器的审批不变。
+- **审批**：YOLO 下无需单独放行 crew 工具。crew 仍保留 `mcp_servers.crew.default_tools_approval_mode="approve"`，以便显式指定 `-a never` 时仍可调用 `crew_mem_*`。这项配置只作用于当前会话的 crew 服务器。
 - **员工额外 MCP**：每个字段一个 `-c`。stdio 写 `command`、`args`、`env.<变量>`；HTTP 写 `url`、`http_headers.<头>`。crew **不**给额外服务器放行审批——员工用 `-a never` 时，额外服务器的工具调用会被 codex 拒绝（由上面的试点报错推断，**未对额外服务器实测**）。需要用的话，让员工在可以审批的模式下运行，或在 codex 自己的 `config.toml` 里为该服务器设审批（会对所有 codex 会话生效）。`[mcp.*]` 的 `exposure`、`toolExposure` 是 pi 专用字段，crew 不为它生成 `-c`，也不报错（测试 `agent::tests::claude_and_codex_ignore_exposure`）。
 - `-c` 是**追加/覆盖**同名键：你在 `~/.codex/config.toml` 里配的其他 `mcp_servers` 照常加载；同名的会被 crew 的值覆盖。
 - `${VAR}` 是否由 codex 展开：**未实测**，crew 原样传。
@@ -93,6 +102,6 @@ hc run --bg --json --name cx-dev-proj --cwd <项目> \
 ## 注意事项
 
 - **首次进目录的信任确认**：codex 第一次在某个项目目录启动时可能停在信任确认上，crew 不加跳过参数。派活后先 `hc read <地址>` 看一眼（**未在本次核对中实测**，依据是 teamup 手册「派活之后」的经验条目）。
-- `-a never` 这类审批 / 沙箱参数可以写在 `profile.toml` 的 `args` 里（crew 不管）；`--model`、`-m`、`--no-daemon`、`developer_instructions`、`model_reasoning_effort`（用 `effort` 字段）、`--resume` 等由 crew 控制，写了会被拒绝启动。用 `crew hire` 加以 `-` 开头的参数时要写成 `--arg=-a --arg=never`（`--arg -a` 会被当成另一个选项）。
+- `-a never` 这类审批 / 沙箱参数可以写在 `profile.toml` 的 `args` 里（会取消默认 YOLO）；`--model`、`-m`、`--no-daemon`、`developer_instructions`、`model_reasoning_effort`（用 `effort` 字段）、`--resume` 等由 crew 控制，写了会被拒绝启动。用 `crew hire` 加以 `-` 开头的参数时要写成 `--arg=-a --arg=never`（`--arg -a` 会被当成另一个选项）。
 - 系统提示和 MCP 配置都在 argv 里，任何平台上都可以用 `ps` 看到。
 - 别指望在岗的 codex 员工看到你刚改的记忆：只在启动时注入一次。

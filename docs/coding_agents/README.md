@@ -2,7 +2,7 @@
 
 中文 | [English](en/README.md)
 
-> 最后核对：2026-12-09 / fix/doing-keep-on-done（`crew_doing` 的工具说明要求写在做的事、不写状态词、交付后不改，`crew accept` 不再摘 `crew.doing`：只核对代码与 `tests/cli_mcp.rs`、`tests/cli_accept.rs`，没跑真实 agent）；此前 2026-12-09 / fix/doing-language（`crew_doing` 的工具说明要求用任务的语言写 doing，示例中英各一个：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-03 / feat/report-tree（新增 MCP 工具 `crew_doing`，共 10 个：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-02 / docs/adr-serve-concurrency（新增「员工的环境变量来自 hc core」一条：核对 `src/agent/argv.rs` 的 `base`、hc 0.1.21 `hc --skill` 的环境说明，本机实测 `wsl.exe --exec` 的环境只有 18 个变量；没跑真实 agent）；此前 2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
+> 最后核对：2026-12-14 / `89b6cdd` + feat/codex-yolo（codex-cli 0.177.4，默认权限与显式覆盖）；此前 2026-12-09 / fix/doing-keep-on-done（`crew_doing` 的工具说明要求写在做的事、不写状态词、交付后不改，`crew accept` 不再摘 `crew.doing`：只核对代码与 `tests/cli_mcp.rs`、`tests/cli_accept.rs`，没跑真实 agent）；此前 2026-12-09 / fix/doing-language（`crew_doing` 的工具说明要求用任务的语言写 doing，示例中英各一个：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-03 / feat/report-tree（新增 MCP 工具 `crew_doing`，共 10 个：只核对代码与 `tests/cli_mcp.rs`，没跑真实 agent）；此前 2026-12-02 / docs/adr-serve-concurrency（新增「员工的环境变量来自 hc core」一条：核对 `src/agent/argv.rs` 的 `base`、hc 0.1.21 `hc --skill` 的环境说明，本机实测 `wsl.exe --exec` 的环境只有 18 个变量；没跑真实 agent）；此前 2026-12-01 / feat/run-passthrough-v2（`crew run --task` 改名 `crew dispatch`、参数与输出不变；`crew run <员工> [参数…]` 把员工名之后的参数原样接在 agent argv 最后：只核对代码与集成测试的完整 argv，没跑真实 agent）；此前 2026-11-30 / feat/staff-effort（新增 profile 字段 `effort`：本机 pi 1.6、Claude Code 2.1、codex-cli 0.169.0 的 `--help` 与 codex 内置模型目录核对档位，`crew run --dry-run` 用临时 `HOME` / `CREW_HOME` 实测 argv，没让真实 agent 跑模型）；此前 2026-11-27 / `4980c8c` + feat/mcp-tool-exposure（`[mcp.*]` 新增可选 `toolExposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `9d0c1b6` + feat/mcp-exposure（`[mcp.*]` 新增可选 `exposure`：只核对代码与单测/集成测试，没跑真实 agent）；此前 2026-11-27 / `689cd9e`（按 DESIGN 第 23 条、PLAN §4.22 删去第 23 条取消的功能和它的 MCP 工具，工具剩 9 个；写的是 §4.22 提交 1–4 合并后的行为，只对过 PLAN，没跑真实 agent）；此前 2026-11-26 / `8367dbf`（本机 pi 1.6.1、claude 2.1.329、codex-cli 0.169.0）
 >
 > 本目录写给**使用 crew 的人**：选哪个 agent、每个 agent 上能用什么、会遇到什么限制。内容以实现为准，每节末尾的「依据」列出代码位置、测试名或 DESIGN / PLAN 小节；设计取舍请看 [DESIGN](../DESIGN.md) 和 [PLAN](../PLAN.md)。
 >
@@ -31,7 +31,7 @@
 
 - **默认选 pi。** crew 的每个功能都先在 pi 上做、在 pi 上实测；固定 skill、额外 MCP、协作图都完整可用。
 - **要用 Claude 模型、又想要 Claude Code 自己的工具链**，选 claude。功能和 pi 基本对齐，差别是首次进目录可能有信任确认。
-- **codex 只在你确定不需要私有 skill 时选。** 员工的 skill 必须事先放进 `~/.agents/skills` 或 `~/.codex/skills`；额外 MCP 的工具在 `-a never` 下会被 codex 拒绝（crew 只放行它自己的 `crew` 服务器）；原生 Windows 上记忆一多就可能超出命令行预算，建议在 WSL2 里跑。
+- **codex 只在你确定不需要私有 skill 时选。** 员工的 skill 必须事先放进 `~/.agents/skills` 或 `~/.codex/skills`；默认跳过审批并关闭沙箱（[如何限权](codex.md)），员工显式设 `-a never` 时额外 MCP 的工具可能被 codex 拒绝（crew 只放行它自己的 `crew` 服务器）；原生 Windows 上记忆一多就可能超出命令行预算，建议在 WSL2 里跑。
 
 ## `crew agents`：每一列是什么意思
 

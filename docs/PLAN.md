@@ -274,7 +274,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 | 模型（Q8） | `--model <model>` | `--model <model>` | `-m <model>` |
 | 推理强度 `effort`（§4.25，紧跟模型） | `--thinking <档位>` | `--effort <档位>` | `-c model_reasoning_effort="<档位>"`（TOML 基本字符串） |
 | 固定 skill（Q10，追加，只读一次） | agent 自己发现不了的才传：每个一个 `--skill <dir>`，不加 `--no-skills` | 同左，只把发现不了的放进 `--plugin-dir <生成的插件目录>`，都发现得了时不加 | 不传参数；skill 必须是 `~/.agents/skills` 或 `~/.codex/skills` 里已有的，否则在调 hc 之前拒绝 |
-| 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon` |
+| 必加 | env `PI_PROGRAM_STATUS=1` | — | `--no-daemon`，默认再加 `--dangerously-bypass-approvals-and-sandbox`（2026-12-14 用户决定，例外见下） |
 | 记忆 MCP（P5，Q11） | 见 Q11 | `--mcp-config <JSON>` | `-c mcp_servers.crew.command=…` / `args=…` |
 | 额外 MCP（§3.5） | `-e <生成的扩展文件>` | 并入同一个 `--mcp-config` | `-c mcp_servers.<名字>.command=…` 等 |
 | 首条消息 | `-- <msg>` | `-- <msg>` | `-- <msg>` |
@@ -282,6 +282,7 @@ hc run --bg --json --name <instance> --cwd <dir> \
 
 - pi 的额外 MCP 扩展放在 `~/.crew/cache/pi-extension/<staff>.js`，每次上岗原子重写；没有额外 MCP 时删掉旧文件、不加 `-e`。`-e` 拼在 skill 参数之后、`profile.args` 之前。
 - claude 插件目录放在 `~/.crew/cache/claude-plugin/<staff>/`（全局目录，符合 DESIGN 第 4 条）。每次上岗重新生成：`.claude-plugin/plugin.json` 加 `skills/<名字>` 软链。先生成到临时目录，再 rename 替换。
+- codex 新建和恢复会话时，若 `profile.args` 或 `crew run` 透传参数已指定 YOLO、审批或沙箱选项（包括通过 `-c` / `--config` 指定 `approval_policy` 或 `sandbox_mode`），就不加默认 YOLO。验证见 `agent::codex::tests::resume_args`、`agent::tests::codex_respects_profile_and_run_permissions`、`tests/cli_run.rs::codex_argv`。
 - `profile.args` 拼在适配层参数之后、首条消息之前。lint 拒绝在 args 里出现适配层自己控制的参数：`-p` / `--print`、`--append-system-prompt`、`--system-prompt`、`--model` / `-m`、`--skill`、`--no-skills`、`--plugin-dir`、`--mcp-config`、`developer_instructions`、`--no-daemon`（重复）、推理强度的 `--thinking` / `--effort` / `model_reasoning_effort`（hint 改用 `effort = "…"`，§4.25）；所有平台还拒绝 `--append-system-prompt-file`、`--system-prompt-file`（和适配层传的提示参数冲突，列表不分平台）。
 - `--dry-run`：不调 hc，stdout 输出完整 argv（`--json` 时是 JSON 数组），用于验收和排错。`cache/` 下的 claude 插件目录和 pi 扩展文件仍照常生成（没有要传的 skill 或额外 MCP 时删掉旧的），以便 argv 里的路径真实存在。Linux / macOS 上输出形状不变。原生 Windows 上：dry-run 也写提示文件（§3.6），打印出的内容里是它的路径；派活模式的 stdout 为两行——`<hc 绝对路径> connect` 和 `terminal.run` 请求的单行 JSON（就是 crew 实际发出的那一行），`--json` 为 `{"hc": [<hc 绝对路径>, "connect"], "method": "terminal.run", "params": {…}}`；前台模式为一行 `K=V … <argv…>`（按 Windows 命令行规则加引号），`--json` 为 `{"argv": […], "env": {…}, "cwd": "…"}`。hc 绝对路径取 `CREW_HC`，否则在 PATH 上找 `hc.exe`。
 - 成功时输出 `{staff, instance, address, project_key, cwd, sent, prompt_bytes, session}`（`session` 是预设的会话 ID，codex 为 `null`；§4.15 新增）。`sent` 原样转发 hc 的 `first_message.sent`，`null` 表示 hc 没有跟踪首条消息（套了 env 包装时就是这样）。sent 为 `false` 时在 stderr 提示“先 hc read <address>，不要盲目重发”。

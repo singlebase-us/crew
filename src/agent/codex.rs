@@ -1,4 +1,4 @@
-//! codex 的启动参数（`codex --help`，codex-cli 0.169）：
+//! codex 的启动参数（`codex --help`，codex-cli 0.177.4）：
 //! `-c key=value`（value 先按 TOML 解析，失败才当原文）、`-m <model>`、`-c model_reasoning_effort=<level>`（effort）、`--no-daemon`，
 //! 末尾 `[PROMPT]`。codex 不能按会话加载 skill（DESIGN 第 11 条）：skills 只校验，不传参数。
 
@@ -8,6 +8,8 @@ use crate::error::Result;
 use crate::staff::profile::Profile;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
+
+pub const YOLO: &str = "--dangerously-bypass-approvals-and-sandbox";
 
 pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     let mut l = base(ctx)?;
@@ -43,6 +45,10 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     }
     // 不连共享后台服务：每个员工是独立进程，hc 才能按终端跟踪它。
     l.args.push("--no-daemon".to_owned());
+    // 显式审批或沙箱选项优先，重复或冲突的参数会被 clap 拒绝。
+    if !permissions_set(profile.args.iter().chain(ctx.agent_args)) {
+        l.args.push(YOLO.to_owned());
+    }
     l.args.extend(profile.args.iter().cloned());
     // `--` 之后才是 PROMPT：codex 有 `-i/--image <FILE>...` 这类可变参数选项，
     // profile.args 以它结尾时会把消息吞成文件名。
@@ -53,6 +59,36 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
     Ok(l)
 }
 
+fn permissions_set<'a>(mut args: impl Iterator<Item = &'a String>) -> bool {
+    while let Some(arg) = args.next() {
+        let config = match arg.as_str() {
+            "--" => break,
+            YOLO | "--yolo" | "--full-auto" | "--approve-for-me" => return true,
+            "-c" | "--config" => args.next().map(String::as_str),
+            other => {
+                let key = other.split('=').next().unwrap_or_default();
+                if matches!(key, "--ask-for-approval" | "--sandbox")
+                    || other.starts_with("-a")
+                    || other.starts_with("-s")
+                {
+                    return true;
+                }
+                other
+                    .strip_prefix("--config=")
+                    .or_else(|| other.strip_prefix("-c"))
+            }
+        };
+        if let Some((key, _)) = config
+            .map(|s| s.trim_start_matches('='))
+            .and_then(|s| s.split_once('='))
+            && matches!(key.trim(), "approval_policy" | "sandbox_mode")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// 注册 crew mcp 的 `-c key=value`：command、args、env.CREW_HOME，以及只对 crew 这个
 /// server 生效的工具审批放行。值都写成 TOML，不让 codex 把路径之类的文本“猜”成别的类型。
 ///
@@ -60,7 +96,7 @@ pub fn launch(profile: &Profile, prompt: &Prompt, ctx: &Ctx) -> Result<Launch> {
 /// 于是 `crew_mem_*` 全被拒（试点：“MCP tool call requires approval, but approval policy
 /// is never”）。crew 的工具只改员工自己的记忆，并且自带额度、凭据与日志把关，
 /// 所以用 codex 0.169 的 per-server 键 `default_tools_approval_mode = "approve"` 只放行它；
-/// 全局 approval_policy 和其他 server、其他工具的审批都不变。
+/// YOLO 下不需要这项配置，保留它是为了兼容显式指定审批策略的员工。
 pub fn mcp_overrides(ctx: &Ctx) -> Result<Vec<String>> {
     let server = mcp_server(ctx)?;
     let prefix = format!("mcp_servers.{MCP_SERVER_NAME}");
@@ -262,7 +298,6 @@ mod tests {
     #[test]
     fn resume_args() {
         let staff = staff();
-        let p = profile("codex", "args = [\"-a\", \"never\"]\n");
         let id = "01a203e9-eb80-7fa1-8567-cef713a52a23";
         let tail = [
             "-c",
@@ -276,10 +311,6 @@ mod tests {
             "-c",
             "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
             "--no-daemon",
-            "-a",
-            "never",
-            "--",
-            "任务文件：/w/task.md\n\n做 A。",
         ];
         for (session, head) in [
             (Session::Resume(id.to_owned()), vec!["resume", id]),
@@ -288,9 +319,31 @@ mod tests {
         ] {
             let mut c = ctx(&staff, Path::new("/n/bin/codex"));
             c.session = Some(&session);
-            let l = launch(&p, &prompt(), &c).unwrap();
-            let want: Vec<&str> = head.iter().copied().chain(tail).collect();
-            assert_eq!(l.args, want, "{session:?}");
+            for args in [
+                &[][..],
+                &["--verbose"],
+                &["--dangerously-bypass-approvals-and-sandbox"],
+                &["--yolo"],
+                &["--full-auto"],
+                &["-a", "never"],
+                &["-s", "read-only"],
+                &["--ask-for-approval", "never"],
+                &["--sandbox", "workspace-write"],
+                &["--ask-for-approval=never"],
+                &["--sandbox=read-only"],
+                &["-anever"],
+                &["-s=read-only"],
+            ] {
+                let p = profile("codex", &format!("args = {args:?}\n"));
+                let mut want = [head.as_slice(), &tail].concat();
+                if args.is_empty() || args == ["--verbose"] {
+                    want.push("--dangerously-bypass-approvals-and-sandbox");
+                }
+                want.extend_from_slice(args);
+                want.extend(["--", "任务文件：/w/task.md\n\n做 A。"]);
+                let l = launch(&p, &prompt(), &c).unwrap();
+                assert_eq!(l.args, want, "{session:?} {args:?}");
+            }
         }
     }
 

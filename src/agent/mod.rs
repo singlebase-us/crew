@@ -113,7 +113,7 @@ impl Agent {
                 "--plugin-dir only appends skills that are not in ~/.claude/skills and does not hide user-level skills; crew mcp registers per session with --mcp-config"
             }
             Agent::Codex => {
-                "skills cannot be loaded per session: skills may only reference the ones in the directories codex scans itself (~/.agents/skills, ~/.codex/skills) and crew only checks them; the system prompt goes through -c developer_instructions; crew mcp registers per session with -c mcp_servers.crew and only lets it through tool approval"
+                "skills cannot be loaded per session: skills may only reference the ones in the directories codex scans itself (~/.agents/skills, ~/.codex/skills) and crew only checks them; the system prompt goes through -c developer_instructions; crew mcp registers per session with -c mcp_servers.crew and preapproves its tools. Codex bypasses approvals and sandboxing unless profile.args or crew run arguments set an approval or sandbox option"
             }
         }
     }

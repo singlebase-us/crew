@@ -231,7 +231,10 @@ fn arg_parts_follow_adapter_flags() {
         2 * 9,
         "crew 4 条 + 额外 5 条，每条带 -c"
     );
-    assert_eq!(pick(ArgPart::Other), ["-m", "m", "--no-daemon"]);
+    assert_eq!(
+        pick(ArgPart::Other),
+        ["-m", "m", "--no-daemon", codex::YOLO]
+    );
     // 没有首条消息（前台交互）时末尾不算消息。
     assert!(!arg_parts(&codex.args, false).contains(&ArgPart::FirstMessage));
 }
@@ -469,6 +472,7 @@ fn effort_maps_to_each_agent_flag() {
             "-c",
             "model_reasoning_effort=\"xhigh\"",
             "--no-daemon",
+            codex::YOLO,
             "--verbose",
             "--",
             "任务文件：/w/task.md\n\n做 A。",
@@ -546,4 +550,57 @@ fn effort_args_hint_points_to_effort_field() {
     }
     let (_, hint) = forbidden_arg_text("--model");
     assert!(hint.contains("use the model field"), "{hint}");
+}
+
+#[test]
+fn codex_respects_profile_and_run_permissions() {
+    let staff = staff();
+    let mut pr = prompt();
+    pr.first_message = None;
+    let prefix = [
+        "-c",
+        "developer_instructions=\"## 成员规程\\n\\n你是 fe-dev。\"",
+        "-c",
+        "mcp_servers.crew.command=\"/opt/crew/bin/crew\"",
+        "-c",
+        "mcp_servers.crew.args=[\"mcp\", \"--staff\", \"fe-dev\"]",
+        "-c",
+        "mcp_servers.crew.env.CREW_HOME=\"/home/u/.crew\"",
+        "-c",
+        "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
+        "--no-daemon",
+    ];
+    for (args, add_default) in [
+        (&["-a", "on-request"][..], false),
+        (&["--approve-for-me"], false),
+        (&["--yolo"], false),
+        (&["-s", "read-only"], false),
+        (&["-c", "approval_policy=never"], false),
+        (&["--config", "sandbox_mode=\"read-only\""], false),
+        (&["--config=approval_policy=on-request"], false),
+        (&["-csandbox_mode=read-only"], false),
+        (&["-c", "other.approval_policy=never"], true),
+        (&["--config=other=sandbox_mode=read-only"], true),
+        (&["--profile", "dev"], true),
+    ] {
+        let mut want = prefix.to_vec();
+        if add_default {
+            want.push(codex::YOLO);
+        }
+        want.extend_from_slice(args);
+        let mut p = profile("codex", &format!("args = {args:?}\n"));
+        let mut c = ctx(&staff, Path::new("/n/bin/codex"));
+        assert_eq!(
+            argv::launch(&p, &pr, &c).unwrap().args,
+            want,
+            "profile {args:?}"
+        );
+        let passthrough = std::mem::take(&mut p.args);
+        c.agent_args = &passthrough;
+        assert_eq!(
+            argv::launch(&p, &pr, &c).unwrap().args,
+            want,
+            "run {args:?}"
+        );
+    }
 }
