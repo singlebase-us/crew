@@ -164,7 +164,7 @@ flowchart LR
 - `os` ∈ `linux | macos | windows`、`arch` ∈ `x86_64 | aarch64`（Rust `std::env::consts` 的写法）；`kind` ∈ `cli | app | installer`。
 - 读的一方忽略不认识的字段；`schema` 不是自己认识的值就拒绝，hint 让用户用一行命令重装。
 - `sha256.sum` 是 `sha256sum` 的标准格式（`<hex>  <文件名>`），列出除它自己以外的全部资产（含 `crew-release.json`）。
-- 地址：最新版 `https://github.com/singlebase-us/crew/releases/latest/download/<资产>`，指定版本 `…/releases/download/v<v>/<资产>`。这是下载地址、不走 api.github.com，没有 API 限额；仓库是 private 时一律 404（第 5 节）。测试与镜像可用 `CREW_RELEASES_URL` 换掉前缀（只认 `https://`、`file://`）。
+- 地址：最新版 `https://github.com/singlebase-us/crew/releases/latest/download/<资产>`，指定版本 `…/releases/download/v<v>/<资产>`。这是下载地址、不走 api.github.com，没有 API 限额；仓库是 private 时一律 404（第 5 节）。测试与镜像可用 `CREW_RELEASES_URL` 换掉 `https://github.com/singlebase-us/crew/releases` 这一整段（只认 `https://`、`file://`），其下布局不变：`<URL>/latest/download/<资产>`、`<URL>/download/v<版本>/<资产>`；`release-dist/<v>/` 是平铺目录，当本地 release 用时要先搭出这两层（2026-12-14 #461 评审补）。
 
 ### 3.3 版本号、tag、CHANGELOG
 
@@ -230,15 +230,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/singlebase-us/crew
 - 步骤：`uname -s` / `uname -m` 定 `os`、`arch`（`arm64` 记作 `aarch64`），不支持就列出支持的组合退出；下载 `sha256.sum`，找 `crew-<v>-<target>.tar.gz` 那一行（最新版的版本号从文件名取，sh 不解析 JSON）；这个平台在本版缺席时报错并给从源码装的命令；下载到 `mktemp -d`，用 `sha256sum`（macOS 用 `shasum -a 256`）校验，不符就删掉临时目录、exit 1、目标不动；解包后拷到 `<dir>/.crew.new.$$`、`chmod 755`、`mv -f` 到 `<dir>/crew`（同目录 rename 是原子的；正在跑的 crew 继续用旧 inode）；跑 `<dir>/crew --version` 核对。
 - 不改 shell 配置：`<dir>` 不在 PATH 上时打印一行加 PATH 的写法；PATH 上排在前面的是另一个 crew 时打印警告和它的路径。
 - 不装 hc：找不到 `hc`（PATH 与 `~/.local/bin`）时打印 hc 的安装命令；crew app 也会提示安装（DESIGN 第 36 条）。
-- 错误格式：`crew-install: <问题>` + `hint: <下一步>`；1 = 校验失败 / 不支持，3 = 下载或外部命令失败。
+- 错误格式：`crew-install: <问题>` + `hint: <下一步>`；1 = 校验失败 / 不支持，2 = 用法错误（install.ps1 同），3 = 下载或外部命令失败。
 
 **`install.ps1`（Windows）**
 
 - 参数：`-Version`、`-InstallDir`（缺省 `$env:LOCALAPPDATA\Programs\crew`，与 NSIS 一致）、`-NoModifyPath`、`-WaitPid <pid>`、`-Relaunch`、`-DryRun`。下载一律用 `%SystemRoot%\System32\curl.exe`（同 §4.37，Windows 10 1803 起自带）。
-- 步骤：读 `crew-release.json`，取 `kind = app, os = windows, arch = x86_64`（ARM64 Windows 用 x64 仿真，打印一句）；下载 setup.exe 到 `%TEMP%` 下的新目录，`Get-FileHash -Algorithm SHA256` 校验；有 `-WaitPid` 时最多等 60 秒让那个进程退出；删掉安装目录里删得掉的 `*.exe.*.old`；`crew.exe`、`crew-desktop.exe` 打不开写（在运行）时改名为 `<名>.<旧版本>.old`（Kanzo 的做法，运行中的 exe 可以改名、不能覆盖；NSIS 的「在运行就拒绝」因此不再挡住，但我们仍不结束任何进程）；运行 `setup.exe /S /D=<安装目录>`；失败就把改名的文件改回去；核对 `<安装目录>\crew.exe --version`。
+- 步骤：读 `crew-release.json`，取 `kind = app, os = windows, arch = x86_64`（ARM64 Windows 用 x64 仿真，打印一句）；下载 setup.exe 到 `%TEMP%` 下的新目录，用 .NET `SHA256` 校验（`Get-FileHash` 在 PowerShell 7 拉起 5.1 时会失败，同 hc 的 `install.ps1`）；有 `-WaitPid` 时最多等 60 秒让那个进程退出；删掉安装目录里删得掉的 `*.*.old`；载荷全部文件（`crew.exe`、`crew-desktop.exe`、`WebView2Loader.dll`）只要存在就一律改名为 `<名>.<旧版本>.old`，不论是否在运行（Kanzo 的做法，运行中的 exe 与已加载的 dll 可以改名、不能覆盖；全部改名也让它们成为回滚用的备份，否则 setup 中途失败会留下新旧混装；NSIS 的「在运行就拒绝」因此不再挡住，但我们仍不结束任何进程）；运行 `setup.exe /S /D=<安装目录>`；任何一步失败就把改名的文件全部改回去，成功后删掉能删的 `.old`；核对 `<安装目录>\crew.exe --version`。
 - PATH：安装目录不在注册表的用户 PATH 里时加进去并广播 `WM_SETTINGCHANGE`（同 hc 的 `install.ps1`；`-NoModifyPath` 不加）。已经开着的终端要重开才看得到。
 - `-Relaunch`：结束后启动 `crew-desktop.exe`（成功是新版，失败是改回来的旧版）；失败时先弹一个消息框说明原因与日志路径（`%TEMP%\crew-update-<时间>.log`），因为发起更新的外壳此时已经退出。
-- NSIS 同步改一处：卸载时 `Delete "$INSTDIR\*.old"`，否则 `RMDir` 删不掉安装目录。
+- NSIS 同步改一处：卸载时 `Delete "$INSTDIR\*.*.old"`，否则 `RMDir` 删不掉安装目录。
 
 ### 3.6 CLI：`crew update [--check] [--json] [--version <x.y.z>]`
 

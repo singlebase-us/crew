@@ -56,7 +56,7 @@ endif
         win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
         desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test \
         i18n-release-check clean install install-linux install-windows \
-        cli dev-install test-file test-lib check-web disk-guard clean-cache gc-worktrees shared-target-check
+        cli dev-install test-file test-lib check-web disk-guard clean-cache gc-worktrees shared-target-check install-test install-test-win
 
 # make desktop-win 的构建模式：debug（默认，会弹控制台窗口）/ release（GUI 子系统，不弹）。
 MODE ?= debug
@@ -120,10 +120,10 @@ clippy: disk-guard ## 静态检查（警告即失败）
 test: disk-guard ## 全部测试（先编假程序，编与跑在同一次加锁里）
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test'
 
-check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
+check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check install-test ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
-check-all: disk-guard check win-clippy desktop-check desktop-win-clippy ## 合并前的完整检查（含 Windows 与桌面外壳）
+check-all: disk-guard check win-clippy desktop-check desktop-win-clippy install-test-win ## 合并前的完整检查（含 Windows 与桌面外壳）
 
 # 对外文档只有 README 有英文译本（DESIGN 第 21 条）：过期不阻塞提交，只卡发布。流程见 docs/i18n/README.md。
 i18n-release-check: ## 发布前必过：README.md 的英文译本不得落后于 README.zh-CN.md
@@ -238,6 +238,12 @@ test-file: disk-guard ## 只跑一个集成测试文件：make test-file T=cli_r
 # 否则用到的可能是别的 worktree 刚编的那份（2026-12-02 hc-protocol-d 的偶发失败）。
 test-lib: disk-guard ## 只跑库的单元测试（先编假程序），可按名字过滤：make test-lib M=memory::similar
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test --lib $(M)'
+
+install-test: ## install/install.sh 的测试（file:// 假 release，只要 sh、curl、tar，几秒）
+	bash scripts/install-test.sh
+
+install-test-win: ## install/install.ps1 的测试（WSL 里经 interop 调 powershell.exe；不装东西）
+	bash scripts/install-test-win.sh
 
 check-web: ## 只改了前端时的检查：类型检查 + 前端单测 + i18n（不编 Rust）
 	pnpm exec tsc --noEmit
