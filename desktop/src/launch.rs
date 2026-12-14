@@ -170,6 +170,16 @@ pub struct Problem {
     pub stderr: Vec<String>,
     /// The fix is in 「高级」 (crew path), so the chooser opens it.
     pub open_advanced: bool,
+    #[serde(rename = "apiMismatch", skip_serializing_if = "Option::is_none")]
+    pub api_mismatch: Option<ApiMismatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiMismatch {
+    pub app_api: u32,
+    pub serve_api: u32,
+    pub serve_version: Option<String>,
 }
 
 impl Problem {
@@ -179,6 +189,7 @@ impl Problem {
             hint: hint.into(),
             stderr: Vec::new(),
             open_advanced: false,
+            api_mismatch: None,
         }
     }
 
@@ -964,13 +975,19 @@ pub fn check_api(
             "reinstall the crew app so that crew.exe and crew-desktop.exe come from the same build, or clear the crew path under Advanced, then press Start".to_string(),
         ),
     };
-    Err(Problem::new(
+    let mut problem = Problem::new(
         format!(
             "{behind} is out of step: crew serve speaks api {} (build {} {}), this app speaks api {expected}",
             hello.api, hello.build.version, hello.build.commit
         ),
         how,
-    ))
+    );
+    problem.api_mismatch = Some(ApiMismatch {
+        app_api: expected,
+        serve_api: hello.api,
+        serve_version: (!hello.build.version.is_empty()).then(|| hello.build.version.clone()),
+    });
+    Err(problem)
 }
 
 /// The hint shown when `crew serve` exits before saying hello.
@@ -1058,6 +1075,29 @@ mod tests {
             native.hint.contains("reinstall the crew app"),
             "{}",
             native.hint
+        );
+    }
+
+    #[test]
+    fn api_mismatch_is_structured_only_for_mismatches() {
+        let problem = check_api(&ubuntu(), 9, &hello(10)).unwrap_err();
+        assert_eq!(
+            serde_json::to_value(problem).unwrap()["apiMismatch"],
+            serde_json::json!({"appApi": 9, "serveApi": 10, "serveVersion": "0.0.1"})
+        );
+        let mut missing = hello(8);
+        missing.build = serde_json::from_str(r#"{"commit":"a"}"#).unwrap();
+        assert_eq!(missing.build.version, "");
+        assert_eq!(
+            serde_json::to_value(check_api(&ubuntu(), 9, &missing).unwrap_err()).unwrap()["apiMismatch"]
+                ["serveVersion"],
+            serde_json::Value::Null
+        );
+        assert!(
+            serde_json::to_value(Problem::new("x", "y"))
+                .unwrap()
+                .get("apiMismatch")
+                .is_none()
         );
     }
 
