@@ -6,6 +6,7 @@
 //
 // 搜索框在左栏里，左栏收起时它跟着 `hidden`，所以 `/` 要先展开左栏再聚焦（`App` 负责）。
 
+import { UpdateEntry } from "./UpdateUI";
 import { useT } from "../i18n/I18nProvider";
 import { NavButtons, type NavButtonsProps } from "./NavButtons";
 
@@ -18,6 +19,7 @@ export function AsideFoot(props: AsideFootProps) {
   const t = useT();
   return (
     <div className="aside-foot">
+      <UpdateEntry />
       <label className="search">
         <kbd>/</kbd>
         <input

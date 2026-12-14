@@ -27,6 +27,7 @@ import { FontPicker } from "../widgets/FontPicker";
 import { ZOOM_STEPS } from "../widgets/fonts";
 import { setUiFont, setUiZoom, useUiPrefs } from "../widgets/uiPrefs";
 import { RunLocationSection } from "./RunLocationSection";
+import { UpdateSection } from "../shell/UpdateUI";
 import { HcSection } from "./HcSection";
 
 export interface SettingsPageProps {
@@ -124,6 +125,7 @@ export function SettingsPage({ theme, onTheme, section }: SettingsPageProps) {
         <TermSettingsSection uiTheme={appearance} focus={section === "terminal"} zoomKeys={zoomKeys} />
         <RunLocationSection />
         <HcSection />
+        <UpdateSection />
         <section className="setting">
           <h2>{t("config.toml")}</h2>
           {config.error !== null ? <FailureText failure={config.error} /> : null}

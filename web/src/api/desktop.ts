@@ -15,6 +15,8 @@ export interface DesktopInfo {
   build: { version: string; commit: string } | null;
   /** 旧版存在 `127.0.0.1` 下的 `crew-*` cookie 原文，迁移偏好用（`i18n/prefs.ts`）；读不到为 `null`。 */
   legacyCookie: string | null;
+  appVersion?: string;
+  appUpdatable?: boolean;
 }
 
 /** 校验 `get_desktop` 的回复；形状不对返回 `null`（当作不在桌面 app 里）。 */
@@ -35,6 +37,8 @@ export function parseDesktop(value: unknown): DesktopInfo | null {
             version: typeof build.version === "string" ? build.version : "",
             commit: typeof build.commit === "string" ? build.commit : "",
           },
+    ...(typeof v.appVersion === "string" ? { appVersion: v.appVersion } : {}),
+    ...(typeof v.appUpdatable === "boolean" ? { appUpdatable: v.appUpdatable } : {}),
     legacyCookie: typeof v.legacyCookie === "string" ? v.legacyCookie : null,
   };
 }
@@ -44,6 +48,7 @@ export interface ShellProblem {
   message: string;
   hint: string;
   stderr: string[];
+  apiMismatch?: { appApi: number; serveApi: number; serveVersion: string | null };
 }
 
 /**
@@ -68,10 +73,13 @@ export function parseBackend(value: unknown): BackendState | null {
     case "failed": {
       const p = typeof v.problem === "object" && v.problem !== null ? (v.problem as Record<string, unknown>) : {};
       if (typeof p.message !== "string") return null;
+      const mismatch = typeof p.apiMismatch === "object" && p.apiMismatch !== null ? p.apiMismatch as Record<string, unknown> : null;
+      const apiMismatch = mismatch !== null && typeof mismatch.appApi === "number" && typeof mismatch.serveApi === "number" && (typeof mismatch.serveVersion === "string" || mismatch.serveVersion === null) ? { appApi: mismatch.appApi, serveApi: mismatch.serveApi, serveVersion: mismatch.serveVersion } : undefined;
       return {
         phase: "failed",
         location,
         problem: {
+          ...(apiMismatch === undefined ? {} : { apiMismatch }),
           message: p.message,
           hint: typeof p.hint === "string" ? p.hint : "",
           stderr: Array.isArray(p.stderr) ? p.stderr.map(String) : [],
@@ -175,7 +183,7 @@ export function onBackendRestarted(handler: () => void): () => void {
 }
 
 /** serve 推来的变更事件（PLAN §4.35.6）。只认识的 `topic` 才有值；以后加的 `topic` 在这里加。 */
-export type ServeEvent = { topic: "staff" } | { topic: "hc" };
+export type ServeEvent = { topic: "staff" } | { topic: "hc" } | { topic: "update" };
 
 /**
  * `serve-event` 的载荷：外壳原样转来的 EVENT 帧 payload 文本，`{"topic":"staff"}`、`{"topic":"hc"}`（§4.37.3）。不是字符串、
@@ -191,7 +199,7 @@ export function parseServeEvent(payload: unknown): ServeEvent | null {
   }
   if (typeof value !== "object" || value === null) return null;
   const topic = (value as { topic?: unknown }).topic;
-  return topic === "staff" || topic === "hc" ? { topic } : null;
+  return topic === "staff" || topic === "hc" || topic === "update" ? { topic } : null;
 }
 
 /**
