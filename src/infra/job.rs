@@ -1,14 +1,17 @@
-//! 安装任务（PLAN §4.37.2）：起脚本、每 100 ms 读一次日志文件、期限到了结束进程组、按重新查到的状态
-//! 判定成败、节流后通知调用方。
+//! 后台脚本任务（PLAN §4.37.2、ADR 0012 §4）：起脚本、每 100 ms 读一次日志文件、期限到了结束进程组、
+//! 由调用方给的判定函数定成败、节流后通知调用方。这里不认识 hc：脚本的 argv、判定与文案都由
+//! [`Spec`] 带进来。
 //!
 //! 脚本的输出写进临时文件，不接 serve 的管道：接管道时 serve 一退出，脚本下一次写输出就被 SIGPIPE
 //! 杀掉，正好死在建 `hc` 链接之前（评审 P0-1）。
 
-use super::{Group, LOG_PREFIX, Problem, Purpose, Spec, kill_group, spawn, verdict};
-use crate::infra::{fsutil, secrets};
+use super::{fsutil, secrets, sys};
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,6 +19,8 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(100);
 /// 两次通知之间至少隔这么久（PLAN §4.37.3）。
 pub(crate) const EVENT_GAP: Duration = Duration::from_millis(200);
+/// 残留日志超过这么久才删（还在跑的任务不会这么久不写完）。
+const STALE_LOG_AGE: Duration = Duration::from_secs(60 * 60);
 /// 每行最多这么多字节。
 const MAX_LINE: usize = 4 * 1024;
 /// 整份日志最多这么多行、这么多字节，超出丢最早的。
@@ -29,10 +34,74 @@ enum Phase {
     Failed,
 }
 
-/// `HcView.job`（PLAN §4.37.3）。
+/// 给人看的 `{error, hint}`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct JobView {
-    pub purpose: &'static str,
+pub struct Problem {
+    pub error: String,
+    pub hint: String,
+}
+
+impl Problem {
+    pub(crate) fn new(error: impl Into<String>, hint: impl Into<String>) -> Self {
+        Problem {
+            error: error.into(),
+            hint: hint.into(),
+        }
+    }
+}
+
+/// 结束进程组的方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// argv 以 `setsid` 开头：子进程自己就是新会话的组长（不能再设 `process_group(0)`，否则 setsid
+    /// 会 fork、`wait` 提前返回）。
+    Setsid,
+    /// 没有 setsid：`process_group(0)`。
+    Pgid,
+    /// Windows：`taskkill /T /F`。
+    Tree,
+}
+
+/// 由日志文件路径给出执行的 argv。
+pub type ArgvFor = Box<dyn FnOnce(&Path) -> Vec<OsString> + Send>;
+
+/// 进程结束后的判定：参数是退出码（`None` 是被信号结束）。
+pub type Judge = Box<dyn FnOnce(Option<i32>) -> Ending + Send>;
+
+/// [`Judge`] 的结论：`result` 的 `Ok` 可以带一个警告；`version` 是调用方想让任务带出去的版本号。
+pub struct Ending {
+    pub version: Option<String>,
+    pub result: std::result::Result<Option<Problem>, Problem>,
+}
+
+/// 一次任务的输入。
+pub struct Spec {
+    /// 任务种类，原样出现在 [`Snapshot::kind`]。
+    pub kind: &'static str,
+    /// 写进 stderr 日志行的名字（`crew: <label> started …`）。
+    pub label: String,
+    /// 错误文案里怎么称呼脚本（带冠词的名词短语，如 `the sync script`）。
+    pub script: &'static str,
+    pub argv_for: ArgvFor,
+    pub envs: Vec<(&'static str, OsString)>,
+    /// 继承环境里要去掉的变量。
+    pub env_removed: &'static [&'static str],
+    pub group: Group,
+    pub deadline: Duration,
+    pub log_dir: PathBuf,
+    /// 日志临时文件名前缀；[`remove_stale_logs`] 也按它认。
+    pub log_prefix: &'static str,
+    /// 起不了进程时的 hint。
+    pub start_hint: String,
+    /// 超时时的 hint。
+    pub timeout_hint: &'static str,
+    pub judge: Judge,
+}
+
+/// 任务当前的样子。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub kind: &'static str,
     pub phase: &'static str,
     pub log: Vec<String>,
     pub exit_code: Option<i32>,
@@ -41,7 +110,7 @@ pub struct JobView {
 }
 
 struct Shared {
-    purpose: Purpose,
+    kind: &'static str,
     phase: Phase,
     log: Log,
     exit_code: Option<i32>,
@@ -49,27 +118,32 @@ struct Shared {
     problem: Option<Problem>,
 }
 
-/// 一次安装任务；进程由后台线程看着，[`Job`] 只是它的状态的一个句柄。
-pub(crate) struct Job {
+/// 一次后台任务；进程由后台线程看着，[`Job`] 只是它的状态的一个句柄。
+pub struct Job {
     shared: Arc<Mutex<Shared>>,
 }
 
 impl Job {
     /// 起脚本并立即返回。建不了日志文件、起不了进程时任务直接是 `failed`。「开始」这次通知由调用方在
-    /// 放开 [`super::Installer`] 的锁之后发（评审 P2-5）；这里不调 `on_change`，后台线程只发之后的。
-    pub(super) fn start(spec: Spec, on_change: Arc<dyn Fn() + Send + Sync>) -> Job {
+    /// 放开自己的锁之后发（评审 P2-5）；这里不调 `on_change`，后台线程只发之后的。
+    pub fn start(spec: Spec, on_change: Arc<dyn Fn() + Send + Sync>) -> Job {
         let Spec {
-            purpose,
+            kind,
+            label,
+            script,
             argv_for,
             envs,
+            env_removed,
             group,
             deadline,
             log_dir,
-            before,
-            after,
+            log_prefix,
+            start_hint,
+            timeout_hint,
+            judge,
         } = spec;
         let shared = Arc::new(Mutex::new(Shared {
-            purpose,
+            kind,
             phase: Phase::Running,
             log: Log::default(),
             exit_code: None,
@@ -84,7 +158,7 @@ impl Job {
             s.phase = Phase::Failed;
             s.problem = Some(problem);
         };
-        let (log_path, log_file) = match fsutil::create_private_temp_in(&log_dir, LOG_PREFIX, "log")
+        let (log_path, log_file) = match fsutil::create_private_temp_in(&log_dir, log_prefix, "log")
         {
             Ok(created) => created,
             Err(e) => {
@@ -97,7 +171,7 @@ impl Job {
             envs.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
         // unix 上脚本自己 `exec >"$1"`；Windows 没有这一步，经句柄把 stdout、stderr 接到日志文件。
         let handle = (group == Group::Tree).then_some(&log_file);
-        let child = spawn(&argv, &borrowed, group, handle);
+        let child = spawn(&argv, &borrowed, env_removed, group, handle);
         drop(log_file);
         let child = match child {
             Ok(child) => child,
@@ -108,35 +182,33 @@ impl Job {
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 fail(Problem::new(
-                    format!("cannot start the install script ({program}): {e}"),
-                    format!(
-                        "run {} in a terminal instead",
-                        super::install_command(crate::infra::project::Platform::NATIVE)
-                    ),
+                    format!("cannot start {script} ({program}): {e}"),
+                    start_hint,
                 ));
                 return job;
             }
         };
-        eprintln!("crew: hc {} started (pid {})", purpose.name(), child.id());
+        eprintln!("crew: {label} started (pid {})", child.id());
         let watch = Watch {
-            purpose,
+            label,
+            script,
             group,
             deadline,
-            before,
-            after,
+            timeout_hint,
+            judge,
         };
         std::thread::spawn(move || supervise(child, log_path, watch, shared, on_change));
         job
     }
 
-    pub(crate) fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         lock(&self.shared).phase == Phase::Running
     }
 
-    pub(crate) fn view(&self) -> JobView {
+    pub fn snapshot(&self) -> Snapshot {
         let s = lock(&self.shared);
-        JobView {
-            purpose: s.purpose.name(),
+        Snapshot {
+            kind: s.kind,
             phase: match s.phase {
                 Phase::Running => "running",
                 Phase::Done => "done",
@@ -150,17 +222,131 @@ impl Job {
     }
 }
 
+/// unix 上起新会话用的 `setsid`（util-linux）；找不到（例如 macOS）时为 `None`，改用 `process_group(0)`。
+pub fn find_setsid() -> Option<&'static str> {
+    ["/usr/bin/setsid", "/bin/setsid"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+}
+
+/// 起脚本的进程：继承 serve 的环境，去掉 `env_removed`，加上 `envs`；stdin 接 null；Windows 上
+/// stdout、stderr 接日志文件（unix 由脚本自己 `exec >"$1"` 接）。
+pub(crate) fn command(
+    argv: &[OsString],
+    envs: &[(&str, &OsStr)],
+    env_removed: &[&str],
+    group: Group,
+    log: Option<&std::fs::File>,
+) -> std::io::Result<Command> {
+    let (program, args) = argv
+        .split_first()
+        .ok_or_else(|| std::io::Error::other("empty command"))?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null());
+    for key in env_removed {
+        cmd.env_remove(key);
+    }
+    cmd.envs(envs.iter().copied());
+    match log {
+        Some(file) => {
+            cmd.stdout(Stdio::from(file.try_clone()?))
+                .stderr(Stdio::from(file.try_clone()?));
+        }
+        None => {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
+    #[cfg(unix)]
+    if group == Group::Pgid {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+    Ok(cmd)
+}
+
+/// 起脚本进程。
+fn spawn(
+    argv: &[OsString],
+    envs: &[(&str, &OsStr)],
+    env_removed: &[&str],
+    group: Group,
+    log: Option<&std::fs::File>,
+) -> std::io::Result<Child> {
+    command(argv, envs, env_removed, group, log)?.spawn()
+}
+
+/// 结束 `pid` 为组长的整个进程组：unix 先 `TERM`、2 秒后还在就 `KILL`（shell 内建的 kill；写成 POSIX 的
+/// `kill -s TERM -- -<pgid>`，dash 不认 `kill -TERM -- -<pgid>`）；
+/// Windows `taskkill /T /F`。只发信号，收尸由调用方做。
+fn kill_group(child: &mut Child, group: Group) {
+    let pid = child.id().to_string();
+    match group {
+        Group::Setsid | Group::Pgid => {
+            let signal = |sig: &str| {
+                let _ = Command::new("/bin/sh")
+                    .args(["-c", &format!("kill -s {sig} -- -\"$1\""), "sh", &pid])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            };
+            signal("TERM");
+            let until = std::time::Instant::now() + Duration::from_secs(2);
+            while std::time::Instant::now() < until {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    // 组长退了，组里可能还有别的进程（脚本起的 curl）。
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            signal("KILL");
+        }
+        Group::Tree => {
+            let _ = Command::new(format!("{}\\System32\\taskkill.exe", sys::system_root()))
+                .args(["/T", "/F", "/PID", &pid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    let _ = child.kill();
+}
+
+/// 删掉 `dir` 里以 `prefix` 开头、超过 [`STALE_LOG_AGE`] 的残留日志（serve 中途退出时留下的）；删不掉就跳过。
+pub fn remove_stale_logs(dir: &Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry.file_name().to_string_lossy().starts_with(prefix)
+            && entry
+                .metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > STALE_LOG_AGE);
+        if stale {
+            let _ = fsutil::remove_file(&entry.path());
+        }
+    }
+}
+
 fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// 后台线程要用的那部分 [`Spec`]。
 struct Watch {
-    purpose: Purpose,
+    label: String,
+    script: &'static str,
     group: Group,
     deadline: Duration,
-    before: super::HcStatus,
-    after: super::AfterFn,
+    timeout_hint: &'static str,
+    judge: Judge,
 }
 
 /// 后台线程：读日志、等进程、到期结束进程组，最后判定并通知。
@@ -219,20 +405,20 @@ fn supervise(
     let result = if timed_out {
         Err(Problem::new(
             format!(
-                "the install script did not finish within {}",
+                "{} did not finish within {}",
+                spec.script,
                 spoken(spec.deadline)
             ),
-            "check the network or proxy (the download may be stuck), then retry",
+            spec.timeout_hint,
         ))
     } else {
-        let after = (spec.after)(&spec.before);
-        let verdict = verdict(spec.purpose, exit, &spec.before, &after);
-        lock(&shared).version = after.status.version.clone();
-        verdict
+        let ending = (spec.judge)(exit);
+        lock(&shared).version = ending.version;
+        ending.result
     };
     eprintln!(
-        "crew: hc {} ended: exit code {} after {} s",
-        spec.purpose.name(),
+        "crew: {} ended: exit code {} after {} s",
+        spec.label,
         exit.map(|c| c.to_string())
             .unwrap_or_else(|| "none".to_owned()),
         started.elapsed().as_secs()
@@ -431,3 +617,6 @@ impl Log {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;

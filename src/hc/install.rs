@@ -5,21 +5,21 @@
 //! `concat!` 从它拼出来，改一处两边一起变（评审 P1-1）。库不认识 `serve`：任务的进度经构造时传入的
 //! 回调通知调用方。
 
-mod job;
-
 use super::invoke::{Failure, HC_CALL_DEADLINE, output_within};
 use crate::error::{Error, Result};
-use crate::infra::fsutil;
+use crate::infra::fetch::{self, NETWORK_HINT};
+pub use crate::infra::job::Problem;
+use crate::infra::job::{
+    self, ArgvFor, Ending, Group, Job, Snapshot, find_setsid, remove_stale_logs,
+};
+use crate::infra::proc::scanned_detail;
 use crate::infra::project::Platform;
+use crate::infra::sys::system_root;
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use job::Job;
-pub use job::JobView;
 
 macro_rules! install_sh {
     () => {
@@ -50,7 +50,9 @@ const UNIX_RUN: &str = concat!(redirect!(), install_sh!());
 
 /// `latest.json` 的地址（与两个安装脚本读的是同一个文件）。
 pub const LATEST_URL: &str = "https://releases.herdr.dev/core/latest.json";
-/// 查最新版本的外层期限（curl 自己 `--max-time 10`）。
+/// curl 自己的 `--max-time`。
+const LATEST_MAX_TIME_SECS: u64 = 10;
+/// 查最新版本的外层期限。
 const LATEST_DEADLINE: Duration = Duration::from_secs(15);
 /// `latest.json` 最多读这么多字节。
 const LATEST_MAX: u64 = 64 * 1024;
@@ -58,12 +60,9 @@ const LATEST_MAX: u64 = 64 * 1024;
 pub const INSTALL_DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// 日志临时文件名前缀；残留清理也按它认。
 const LOG_PREFIX: &str = "crew-hc-install-";
-/// 残留日志超过这么久才删（还在跑的任务不会这么久不写完）。
-const STALE_LOG_AGE: Duration = Duration::from_secs(60 * 60);
 /// 安装任务的环境去掉这些：装的要是「检查更新」看到的那个版本、从同一个地方下载。
 const JOB_ENV_REMOVED: [&str; 3] = ["HERDR_RELEASES_URL", "HC_VERSION", "HC_BUNDLE_ONLY"];
 
-const NETWORK_HINT: &str = "check the network or proxy, then try again";
 const CREW_HC_HINT: &str = "unset CREW_HC, or point it at the hc you want crew to use";
 const BUSY_HINT: &str = "an install is already running; wait for it to finish";
 
@@ -358,22 +357,6 @@ pub(super) fn located_env() -> HcCommand {
     hc_command(&located(), std::env::var_os("PATH").as_deref())
 }
 
-/// 给人看的 `{error, hint}`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Problem {
-    pub error: String,
-    pub hint: String,
-}
-
-impl Problem {
-    fn new(error: impl Into<String>, hint: impl Into<String>) -> Self {
-        Problem {
-            error: error.into(),
-            hint: hint.into(),
-        }
-    }
-}
-
 /// hc 的状态（PLAN §4.37.2）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -499,15 +482,6 @@ fn classify(
     }
 }
 
-/// stderr 的最后一个非空行（`: <行>`），先过凭据扫描：命中就只给模式名，不回显原文（同安装日志）。
-fn scanned_detail(stderr: &[u8]) -> String {
-    let detail = super::invoke::last_line_detail(&String::from_utf8_lossy(stderr));
-    match crate::infra::secrets::scan(&detail).first() {
-        Some(hit) => format!(": [hidden: looks like {}]", hit.pattern),
-        None => detail,
-    }
-}
-
 /// 界面显示、复制的安装命令。
 pub fn install_command(os: Platform) -> &'static str {
     match os {
@@ -565,47 +539,15 @@ pub fn parse_latest(bytes: &[u8]) -> Result<Latest> {
     Ok(latest)
 }
 
-/// 取最新版本的程序与参数：unix 是 PATH 上的 `curl`，Windows 是 `%SystemRoot%\System32\curl.exe`。
-pub fn latest_argv(os: Platform, system_root: &str) -> Vec<String> {
-    let curl = match os {
-        Platform::Unix => "curl".to_owned(),
-        Platform::Windows => format!("{system_root}\\System32\\curl.exe"),
-    };
-    [curl.as_str(), "-fsSL", "--max-time", "10", LATEST_URL]
-        .map(str::to_owned)
-        .to_vec()
-}
-
-/// 查最新版本（只在用户点「检查更新」时调）。不带查询参数、cookie 或自定义 User-Agent。
+/// 查最新版本（只在用户点「检查更新」时调）。
 pub fn latest() -> Result<Latest> {
-    let argv = latest_argv(Platform::NATIVE, &system_root());
-    let (program, args) = argv
-        .split_first()
-        .ok_or_else(|| Error::external("no curl command to run", NETWORK_HINT))?;
-    let output = output_within(Path::new(program), args, &[], LATEST_DEADLINE, LATEST_MAX)
-        .map_err(|failure| {
-            let why = match failure {
-                Failure::Spawn(e) | Failure::Wait(e) => format!("cannot run {program}: {e}"),
-                Failure::Deadline => format!(
-                    "{program} did not finish within {} s",
-                    LATEST_DEADLINE.as_secs()
-                ),
-            };
-            Error::external(format!("cannot fetch {LATEST_URL}: {why}"), NETWORK_HINT)
-        })?;
-    if !output.status.success() {
-        let code = output
-            .status
-            .code()
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| "signal".to_owned());
-        let detail = scanned_detail(&output.stderr);
-        return Err(Error::external(
-            format!("cannot fetch {LATEST_URL}: curl exited with code {code}{detail}"),
-            NETWORK_HINT,
-        ));
-    }
-    parse_latest(&output.stdout)
+    let bytes = fetch::get(
+        LATEST_URL,
+        LATEST_MAX_TIME_SECS,
+        LATEST_DEADLINE,
+        LATEST_MAX,
+    )?;
+    parse_latest(&bytes)
 }
 
 /// `major.minor.patch`，忽略 `-`、`+` 之后的后缀（[`version_line`] 也认 `hc 1.2.3+abc`）。
@@ -790,20 +732,6 @@ fn after(purpose: Purpose, before: &HcStatus) -> After {
     After { status, herdr_core }
 }
 
-fn system_root() -> String {
-    std::env::var("SystemRoot")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "C:\\Windows".to_owned())
-}
-
-/// unix 上起新会话用的 `setsid`（util-linux）；找不到（例如 macOS）时为 `None`，改用 `process_group(0)`。
-fn find_setsid() -> Option<&'static str> {
-    ["/usr/bin/setsid", "/bin/setsid"]
-        .into_iter()
-        .find(|p| Path::new(p).is_file())
-}
-
 /// 执行安装的完整 argv（PLAN §4.37.2）。unix：`[<setsid>, /bin/sh, -c, <exec 重定向 + 原文>, sh, <日志>]`；
 /// Windows：`[<SystemRoot>\System32\WindowsPowerShell\v1.0\powershell.exe, -NoProfile, -NonInteractive,
 /// -Command, <原文>]`，输出由调用方经句柄接到日志文件。
@@ -837,18 +765,6 @@ pub fn install_argv(
     }
 }
 
-/// 结束整个进程组的方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Group {
-    /// argv 以 `setsid` 开头：子进程自己就是新会话的组长（不能再设 `process_group(0)`，否则 setsid
-    /// 会 fork、`wait` 提前返回）。
-    Setsid,
-    /// 没有 setsid：`process_group(0)`。
-    Pgid,
-    /// Windows：`taskkill /T /F`。
-    Tree,
-}
-
 /// 安装任务额外设的环境：与 hc 调用同一份 PATH 前置（更新时 core 由脚本里的 `update --from` 重启，
 /// 新 core 的环境也要带着安装目录，评审 P1-2）。
 fn job_envs(before: &HcStatus, path: Option<&OsStr>) -> Vec<(&'static str, OsString)> {
@@ -858,114 +774,32 @@ fn job_envs(before: &HcStatus, path: Option<&OsStr>) -> Vec<(&'static str, OsStr
         .unwrap_or_default()
 }
 
-/// 起安装脚本的进程：继承 serve 的环境，去掉 [`JOB_ENV_REMOVED`]，加上 `envs`（PATH 前置）；
-/// stdin 接 null；Windows 上 stdout、stderr 接日志文件（unix 由 `exec >"$1"` 自己接）。
-fn command(
-    argv: &[OsString],
-    envs: &[(&str, &OsStr)],
-    group: Group,
-    log: Option<&std::fs::File>,
-) -> std::io::Result<Command> {
-    let (program, args) = argv
-        .split_first()
-        .ok_or_else(|| std::io::Error::other("empty install command"))?;
-    let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null());
-    for key in JOB_ENV_REMOVED {
-        cmd.env_remove(key);
-    }
-    cmd.envs(envs.iter().copied());
-    match log {
-        Some(file) => {
-            cmd.stdout(Stdio::from(file.try_clone()?))
-                .stderr(Stdio::from(file.try_clone()?));
-        }
-        None => {
-            cmd.stdout(Stdio::null()).stderr(Stdio::null());
-        }
-    }
-    #[cfg(unix)]
-    if group == Group::Pgid {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    #[cfg(not(unix))]
-    let _ = group;
-    Ok(cmd)
-}
-
-/// 起安装进程。
-fn spawn(
-    argv: &[OsString],
-    envs: &[(&str, &OsStr)],
-    group: Group,
-    log: Option<&std::fs::File>,
-) -> std::io::Result<Child> {
-    command(argv, envs, group, log)?.spawn()
-}
-
-/// 结束 `pid` 为组长的整个进程组：unix 先 `TERM`、2 秒后还在就 `KILL`（shell 内建的 kill；写成 POSIX 的
-/// `kill -s TERM -- -<pgid>`，dash 不认 `kill -TERM -- -<pgid>`）；
-/// Windows `taskkill /T /F`。只发信号，收尸由调用方做。
-fn kill_group(child: &mut Child, group: Group) {
-    let pid = child.id().to_string();
-    match group {
-        Group::Setsid | Group::Pgid => {
-            let signal = |sig: &str| {
-                let _ = Command::new("/bin/sh")
-                    .args(["-c", &format!("kill -s {sig} -- -\"$1\""), "sh", &pid])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            };
-            signal("TERM");
-            let until = std::time::Instant::now() + Duration::from_secs(2);
-            while std::time::Instant::now() < until {
-                if matches!(child.try_wait(), Ok(Some(_))) {
-                    // 组长退了，组里可能还有别的进程（脚本起的 curl）。
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            signal("KILL");
-        }
-        Group::Tree => {
-            let _ = Command::new(format!("{}\\System32\\taskkill.exe", system_root()))
-                .args(["/T", "/F", "/PID", &pid])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
-    let _ = child.kill();
-}
-
-/// 删掉临时目录里同前缀、超过 [`STALE_LOG_AGE`] 的残留日志（serve 中途退出时留下的）；删不掉就跳过。
-fn remove_stale_logs(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let stale = entry.file_name().to_string_lossy().starts_with(LOG_PREFIX)
-            && entry
-                .metadata()
-                .ok()
-                .filter(|m| m.is_file())
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age > STALE_LOG_AGE);
-        if stale {
-            let _ = fsutil::remove_file(&entry.path());
-        }
-    }
-}
-
-/// 由日志文件路径给出执行的 argv。
-pub(crate) type ArgvFor = Box<dyn FnOnce(&Path) -> Vec<OsString> + Send>;
 /// 跑完以后重新查状态（参数是开始前的状态）。
 pub(crate) type AfterFn = Box<dyn FnOnce(&HcStatus) -> After + Send>;
+
+/// `HcView.job`（PLAN §4.37.3）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JobView {
+    pub purpose: &'static str,
+    pub phase: &'static str,
+    pub log: Vec<String>,
+    pub exit_code: Option<i32>,
+    pub version: Option<String>,
+    pub problem: Option<Problem>,
+}
+
+impl From<Snapshot> for JobView {
+    fn from(s: Snapshot) -> Self {
+        JobView {
+            purpose: s.kind,
+            phase: s.phase,
+            log: s.log,
+            exit_code: s.exit_code,
+            version: s.version,
+            problem: s.problem,
+        }
+    }
+}
 
 /// 一次任务的输入（[`Job`] 的内部构造函数用，单测可以换 argv、期限、目录和查状态的办法）。
 pub(crate) struct Spec {
@@ -1023,7 +857,7 @@ impl Installer {
 
     fn job_view(&self) -> Option<JobView> {
         let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        last.as_ref().map(Job::view)
+        last.as_ref().map(|job| JobView::from(job.snapshot()))
     }
 
     /// 当前状态与最近一次任务。
@@ -1072,10 +906,47 @@ impl Installer {
             let problem = refusal(&spec.before);
             return Err(Error::refused(problem.error, problem.hint));
         }
-        remove_stale_logs(&spec.log_dir);
+        remove_stale_logs(&spec.log_dir, LOG_PREFIX);
         let view_status = spec.before.clone();
-        let job = Job::start(spec, Arc::clone(&self.on_change));
-        let view = HcView::new(&view_status, Some(job.view()));
+        let Spec {
+            purpose,
+            argv_for,
+            envs,
+            group,
+            deadline,
+            log_dir,
+            before,
+            after,
+        } = spec;
+        let job = Job::start(
+            job::Spec {
+                kind: purpose.name(),
+                label: format!("hc {}", purpose.name()),
+                script: "the install script",
+                argv_for,
+                envs,
+                env_removed: &JOB_ENV_REMOVED,
+                group,
+                deadline,
+                log_dir,
+                log_prefix: LOG_PREFIX,
+                start_hint: format!(
+                    "run {} in a terminal instead",
+                    install_command(Platform::NATIVE)
+                ),
+                timeout_hint: "check the network or proxy (the download may be stuck), then retry",
+                judge: Box::new(move |exit| {
+                    let after = after(&before);
+                    let result = verdict(purpose, exit, &before, &after);
+                    Ending {
+                        version: after.status.version,
+                        result,
+                    }
+                }),
+            },
+            Arc::clone(&self.on_change),
+        );
+        let view = HcView::new(&view_status, Some(JobView::from(job.snapshot())));
         *last = Some(job);
         drop(last);
         // 锁外通知（评审 P2-5）：`on_change` 不得反过来调 Installer，锁外发就没有锁顺序问题。

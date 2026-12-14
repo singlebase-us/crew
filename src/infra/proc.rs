@@ -111,3 +111,33 @@ pub(crate) fn abandon(mut child: std::process::Child) {
         let _ = child.wait();
     });
 }
+
+/// stderr 的最后一个非空行，写成 `: <行>`；没有时为空。
+pub(crate) fn last_line_detail(stderr: &str) -> String {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| format!(": {}", truncate(line, 300)))
+        .unwrap_or_default()
+}
+
+/// [`last_line_detail`] 先过凭据扫描：命中就只给模式名，不回显原文（同安装日志）。
+pub(crate) fn scanned_detail(stderr: &[u8]) -> String {
+    let detail = last_line_detail(&String::from_utf8_lossy(stderr));
+    match super::secrets::scan(&detail).first() {
+        Some(hit) => format!(": [hidden: looks like {}]", hit.pattern),
+        None => detail,
+    }
+}
+
+pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
