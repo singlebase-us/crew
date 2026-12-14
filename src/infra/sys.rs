@@ -200,3 +200,11 @@ mod tests {
         ignore_ctrl_c(false).unwrap();
     }
 }
+
+/// `%SystemRoot%`（Windows 系统目录）；没设或为空时按默认的 `C:\Windows`。
+pub fn system_root() -> String {
+    std::env::var("SystemRoot")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "C:\\Windows".to_owned())
+}

@@ -4,7 +4,7 @@ use super::{RunResult, RunSpec, TerminalInfo, args, is_remote_address};
 use crate::error::{Error, Result};
 use crate::infra::home::StaffName;
 use crate::infra::proc::run_bounded;
-pub(super) use crate::infra::proc::{Failure, abandon};
+pub(super) use crate::infra::proc::{Failure, abandon, last_line_detail, truncate};
 use serde::Deserialize;
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -453,17 +453,6 @@ pub(super) fn spawn_failed(program: &Path, e: &std::io::Error) -> Error {
     )
 }
 
-/// stderr 的最后一个非空行，写成 `: <行>`；没有时为空。
-pub(super) fn last_line_detail(stderr: &str) -> String {
-    stderr
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| format!(": {}", truncate(line, 300)))
-        .unwrap_or_default()
-}
-
 pub(super) fn parse_last_json_line(stdout: &str) -> Result<Value> {
     let line = stdout
         .lines()
@@ -482,16 +471,6 @@ pub(super) fn parse_last_json_line(stdout: &str) -> Result<Value> {
             "check that the hc version matches herdr-core with hc --version",
         )
     })
-}
-
-pub(super) fn truncate(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}…")
-    } else {
-        prefix
-    }
 }
 
 /// 起 `hc events --json`（工作时长的跟随线程，`work_events.rs`）：stdout 接管道逐行读，stderr 丢掉
