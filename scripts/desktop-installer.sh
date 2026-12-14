@@ -62,6 +62,14 @@ for f in crew-desktop.exe crew.exe WebView2Loader.dll; do
   [ -f "$src/$f" ] || fail "缺少 $src/$f" "确认上面的 cargo build 成功；WebView2Loader.dll 由 webview2-com-sys 的构建脚本放到同目录"
   cp "$src/$f" "$stage/$f"
 done
+# 许可证随安装包装进安装目录（crew.nsi 在文件存在时才装）。LICENSE 取仓库根的；THIRD-PARTY-LICENSES.txt 由发布流程生成，
+# 放在 CREW_INSTALLER_LICENSES 指的目录里（make dist-windows 设置；普通 make desktop-installer 的源码构建没有它，就不带）。
+cp "$root/LICENSE" "$stage/LICENSE"
+if [ -n "${CREW_INSTALLER_LICENSES:-}" ]; then
+  [ -f "$CREW_INSTALLER_LICENSES/THIRD-PARTY-LICENSES.txt" ] \
+    || fail "找不到 $CREW_INSTALLER_LICENSES/THIRD-PARTY-LICENSES.txt" "先生成它：python3 scripts/release/third-party-licenses.py，见 make dist-windows" 1
+  cp "$CREW_INSTALLER_LICENSES/THIRD-PARTY-LICENSES.txt" "$stage/THIRD-PARTY-LICENSES.txt"
+fi
 # 去掉调试符号，安装包小一半以上；DLL 是微软的原件，不动。
 strip=x86_64-w64-mingw32-strip
 if command -v "$strip" >/dev/null; then

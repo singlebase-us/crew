@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "name": "crew",
+  "version": "0.1.0",
+  "tag": "v0.1.0",
+  "commit": "abc1234",
+  "date": "2026-12-20",
+  "api_level": 9,
+  "notes_url": "https://github.com/singlebase-us/crew/releases/tag/v0.1.0",
+  "assets": [
+    {
+      "name": "crew-0.1.0-x86_64-unknown-linux-musl.tar.gz",
+      "kind": "cli",
+      "os": "linux",
+      "arch": "x86_64",
+      "target": "x86_64-unknown-linux-musl",
+      "size": 285,
+      "sha256": "29c1a49bd382ef8a437af330948807638def600b4c717417eb72295b5decceaa"
+    },
+    {
+      "name": "crew-0.1.0-x64-setup.exe",
+      "kind": "app",
+      "os": "windows",
+      "arch": "x86_64",
+      "target": "x86_64-pc-windows-gnu",
+      "size": 17,
+      "sha256": "c6c9a2de4d1d51bd3b6a457ce55580bd6c9150e9ffe4a99d32e5205ad9606273"
+    },
+    {
+      "name": "install.sh",
+      "kind": "installer",
+      "os": null,
+      "arch": null,
+      "target": null,
+      "size": 31,
+      "sha256": "9a25ad7d65bc7d5aad91cabe25fdb34f38d12ec8d8edcfba4e837638e8eed249"
+    },
+    {
+      "name": "install.ps1",
+      "kind": "installer",
+      "os": null,
+      "arch": null,
+      "target": null,
+      "size": 22,
+      "sha256": "c09d4a62fb67fc792c66ca15fba4fce7c60ba242c93c72059d7c182c936ed14a"
+    }
+  ],
+  "missing": [
+    {
+      "kind": "cli",
+      "os": "macos",
+      "arch": "aarch64",
+      "reason": "no macOS SDK on the build machine"
+    },
+    {
+      "kind": "cli",
+      "os": "macos",
+      "arch": "x86_64",
+      "reason": "no macOS SDK on the build machine"
+    }
+  ]
+}
