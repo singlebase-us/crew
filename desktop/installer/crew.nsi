@@ -92,6 +92,13 @@ Section "crew"
   File "${SRCDIR}\crew-desktop.exe"
   File "${SRCDIR}\crew.exe"
   File "${SRCDIR}\WebView2Loader.dll"
+  ; 许可证文件由 release.sh 放进 stage（ADR 0012 §3.2）；本地 make desktop-installer 的 stage 里可能没有，缺了就跳过。
+  !if /FileExists "${SRCDIR}\LICENSE"
+    File "${SRCDIR}\LICENSE"
+  !endif
+  !if /FileExists "${SRCDIR}\THIRD-PARTY-LICENSES.txt"
+    File "${SRCDIR}\THIRD-PARTY-LICENSES.txt"
+  !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\crew.lnk" "$INSTDIR\crew-desktop.exe"
@@ -113,6 +120,10 @@ Section "Uninstall"
   Delete "$INSTDIR\crew-desktop.exe"
   Delete "$INSTDIR\crew.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
+  ; install.ps1 在更新时把载荷文件（exe 与 dll）改名成 <名>.<旧版本>.old（ADR 0012 §3.5），否则下面的 RMDir 删不掉目录。
+  Delete "$INSTDIR\*.*.old"
   Delete "$INSTDIR\uninstall.exe"
   ; 只删空目录：用户放进去的别的文件不动。
   RMDir "$INSTDIR"

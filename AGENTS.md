@@ -20,6 +20,7 @@ crew-rs 是 coding agent 团队编排器（命令 `crew`）：招聘员工、派
 | `src/infra/fsutil.rs` | 原子写、追加、文件锁 | 只有这里可以写受管数据文件 |
 | `prompts/` | 内置模板（`include_str!`） | 改占位符时同步修改 `src/launch/prompt.rs` 和测试；`template/<cn|en>/profile/*.md`（员工档案模板，按语言选，DESIGN 第 31 条）只许 `{name}` 一个占位符：头衔、agent、模型、推理强度、评审线、skill、MCP 由 crew 从 `profile.toml` 现算成「关于你」段（DESIGN 第 30 条），模板与 `PROFILE.md` 里都不许再写一份 |
 | `tests/` | 集成测试、`common/`（Sandbox）、`fixtures/`（假 hc、假 agent） | 见“测试” |
+| `install/` | 一键安装脚本 `install.sh`（Linux、macOS）、`install.ps1`（Windows），随 release 发（ADR 0012 §3.5，PLAN §4.41.4） | 不改用户的 shell 配置、不装 hc（只提示）、不替用户结束进程；下载必须校验 sha256，不符就拒绝、目标不动；错误带 `hint:`；测试是 `scripts/install-test.sh`、`scripts/install-test-win.sh`（`make install-test` 在 `make check` 里，`install-test-win` 在 `make check-all` 里），不联网、不碰真实 `~`（用 `CREW_RELEASES_URL=file://…`） |
 | `scripts/` | 联调脚本 | 不进入 `cargo test` |
 | `pi-extension/` | crew 自带的 pi 扩展（pi package）：Commander 模式（PLAN §4.20） | 只读 crew 自己的数据（`crew staff`、`crew brief`，以及 crew 从 teamup 手册切出的铁律段），不调用 hc、不读写 `~/.crew`、不拦截工具；判断写成 `src/commander.ts` 里的纯函数并在 `make web-test` 里测；`src/pi-shim.d.ts` 只放用到的 pi 类型 |
 | `skills/teamup/` | Commander 操作手册（teamup skill）；由用户自行安装（例如 skillshare），crew 不安装、不管理（DESIGN 第 18 条，2026-11-24 撤销原方案） | 改 CLI 或数据格式时同步修改；命令和字段必须与 `crew --help` 一致；改了内容就升 `SKILL.md` 的 `version` |
@@ -121,7 +122,7 @@ Rust 用户可见文案只写英文（DESIGN 第 21 条），由 `arch_tests::us
 
 ## 测试
 
-常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是上面「格式与静态检查」的全部命令加共用 target 检查；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
+常用命令都有 `make` 简写（`make help` 列出全部）：`make check` 就是上面「格式与静态检查」的全部命令加共用 target 检查与 `make install-test`（安装脚本测试）；`make check-all` 再加 Windows 交叉 clippy 和桌面外壳的检查，合并前用；`make verify` 用 verify-crew skill 起一个隔离的 crew 环境。
 
 ```bash
 make test                         # 全部测试（会先按需构建前端与假程序）
