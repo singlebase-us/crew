@@ -370,11 +370,23 @@ fn staff_dir_replaced_while_running_is_watched_again() {
     expect_one_event(&serve, "hiring into the new staff/");
 }
 
+/// 没有 hc 的 `PATH`，但 crew 找项目根要用的 git 还在：Linux 上是系统目录，原生 Windows 上 git 没有
+/// 固定目录，取宿主 `PATH` 里不含 `hc.exe` 的那些项。
+fn path_without_hc() -> std::ffi::OsString {
+    if cfg!(windows) {
+        let host = std::env::var_os("PATH").unwrap_or_default();
+        let kept = std::env::split_paths(&host).filter(|dir| !dir.join("hc.exe").exists());
+        std::env::join_paths(kept).expect("PATH 项里没有分号")
+    } else {
+        "/usr/bin:/bin".into()
+    }
+}
+
 /// PLAN §4.37：没有 hc 时 serve 照常起来，hello 之后 `GET /api/hc` 报 `missing`。
 #[test]
 fn serve_starts_without_hc() {
     let mut sb = sandbox();
-    sb.without_hc().path("/usr/bin:/bin");
+    sb.without_hc().path(path_without_hc());
     let mut serve = StdioServe::start(&sb);
     let hello = serve.next();
     assert_eq!((hello.channel, hello.kind), (0, HELLO));

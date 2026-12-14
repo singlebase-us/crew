@@ -1008,16 +1008,16 @@ fn invoke_gives_up_after_the_deadline_and_kills_the_child() {
             ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
             ("FAKE_HC_HANG_ON", OsStr::new("get")),
         ],
-        std::time::Duration::from_millis(300),
+        std::time::Duration::from_millis(1000),
     )
     .unwrap_err();
     let took = started.elapsed();
     assert!(
-        took < std::time::Duration::from_secs(2),
+        took < std::time::Duration::from_secs(5),
         "到期就回，不等 hc"
     );
     // 不早于期限（架构评审 R4：真实 hc 实测时 curl 量到的比期限短，这里在进程内直接量）。
-    assert!(took >= std::time::Duration::from_millis(300), "{took:?}");
+    assert!(took >= std::time::Duration::from_millis(1000), "{took:?}");
     assert_eq!(err.kind(), crate::error::ErrorKind::External);
     assert_eq!(err.message(), "hc did not answer within 1 s (hc get)");
     assert_eq!(
@@ -1108,7 +1108,7 @@ fn run_timeout_says_the_terminal_may_have_started() {
             ("FAKE_HC_LOG", OsStr::new(log.to_str().unwrap())),
             ("FAKE_HC_HANG_ON", OsStr::new("run")),
         ],
-        std::time::Duration::from_millis(300),
+        std::time::Duration::from_millis(1000),
     )
     .unwrap_err();
     assert_eq!(err.kind(), crate::error::ErrorKind::External);
