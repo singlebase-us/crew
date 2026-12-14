@@ -38,12 +38,15 @@ src/
     watch.rs             文件事件（`notify` 的唯一使用处）与挂载点的文件系统类型（§4.35，EV1 新增）
     proc.rs              带期限、有输出上限的子进程（接收调用方建好的 `Command`，自己不 `Command::new`；§4.40 从 `hc/invoke.rs` 搬来，hc 与 git 共用）
     base64.rs            标准 base64（RFC 4648）：§4.40 从 `serve/ws.rs` 搬来，ws 与 changes 共用
+    fetch.rs             唯一拼 `curl` argv 的地方：下载清单与安装脚本（§4.41，UP1 从 `hc/install.rs` 提出，hc 与 update 共用）
+    job.rs               后台跑脚本：输出写私有临时文件、凭据行隐藏、节流通知、期限到了结束进程组（§4.41，UP1 从 `hc/install/job.rs` 搬来）
   config/            L1  config.toml（mod.rs）、员工 MCP 与 MCP_SERVER_NAME（mcp.rs）、skill 解析（skills.rs）
   staff/             L1  可用员工查询（mod.rs）、profile.toml 模型与校验（profile.rs）、新建 / 导入（hire.rs）、员工数据变化的判定：范围、去抖、指纹（watch.rs，§4.35）
   memory/            L1  memory.toml 模型与额度（mod.rs）、add/update/retire（ops.rs）、memory.log 事务与 undo（log.rs）
   report.rs          L1  成员报告首部（结论、未验证项）的解析与验收门禁规则（§4.18）
   agent/             L2  ★ 唯一出现 pi/claude/codex 参数名的地方：能力表、argv、二进制探测、会话定位
   hc/                L2  ★ 唯一调用 hc 的地方：CLI 通道、Windows hc connect、instances.rs（实例树）、install.rs（找 hc、版本、安装脚本，§4.37）
+  update/            L2  crew 自更新（§4.41，ADR 0012）：manifest.rs（发布清单）、plan.rs（能不能替换，纯函数）、mod.rs（检查、跑安装脚本、UpdateView）
   launch/            L3  crew run / revive：run.rs（plan() 纯函数 + 派活）、exec.rs（前台 exec 与提示文件）、cmdline.rs（Windows 命令行预算）、naming.rs、prompt.rs、promptfile.rs、revive.rs
   flow/              L3  协作图（§4.16）
   picker/            L3  光敲 `crew` 的员工选择器（§4.34）：列表、过滤、按键状态、画面的纯函数（mod.rs），最近启动记录 recent.json（recent.rs）
@@ -78,7 +81,7 @@ scripts/
 |---|---|---|
 | L0 | `error`、`infra` | `infra` → `error` |
 | L1 | `config`、`memory`、`report`、`staff` | L0；`staff` 另可依赖 `config`、`memory` |
-| L2 | `agent`、`hc` | `agent`：L0、`config`、`staff`；`hc`：L0 |
+| L2 | `agent`、`hc`、`update`（§4.41，实现时登记进 `LAYERS`） | `agent`：L0、`config`、`staff`；`hc`：L0；`update`：L0 |
 | L3 | `launch`、`flow`、`manage`、`lint`、`view`、`shell`（§4.26 WB1 新增，实现时登记进 `LAYERS`）、`picker`（§4.34）、`changes`（§4.40，实现时登记进 `LAYERS`） | L0–L2；`manage` 另可依赖 `launch`（只用 `prompt::PROFILE_MAX_CHARS` 和 `commander_prompt::refresh`）；`changes` 只依赖 L0 与 `hc` |
 | L4 | `mcp`、`serve`、bin 的 `cli` | L0–L3；`mcp` 与 `serve` 互不依赖 |
 
@@ -154,6 +157,7 @@ scripts/
 - `thiserror`：错误类型只有一个结构体加一个枚举，手写 `Display` 就够了。
 - `assert_cmd` / `insta`：集成测试用 `std::process::Command` 加 `env!("CARGO_BIN_EXE_crew")`，期望值直接写在测试里。
 - `git2`：项目根只需要调一次 `git rev-parse`，直接调 git 可执行文件。
+- `cargo-dist`、HTTP 客户端（`ureq`、`reqwest`）、`sha2`、`flate2`、`tar`、`zip`（§4.41，ADR 0012 §2.1、§2.5）：没有 CI 后 dist 只剩生成安装脚本与清单，而它的安装脚本只装 CLI、装到 `CARGO_HOME`，Windows 上会多出一份与 app 不同步的 `crew.exe`；下载交给 `curl`（同 §4.37），校验与解包交给安装脚本，crew 只负责下载并运行目标版本的安装脚本，一键安装与自更新是同一条路径。
 - 分屏 / 停靠布局库（前端；`react-resizable-panels`、`allotment`、`dockview`）（§4.26，2026-11-30）：前两个用嵌套 DOM，在面板上再拆分会换掉终端组件的父节点、把它卸载重建（WS 重连、闪屏、WebGL 重开）；`dockview` 自带数据模型、标签 UI 和序列化格式，会成为工作区模型本身，内容唯一、停放、按名接回都要绕着它的事件写。分屏树是纯数据 + 纯函数（可 `node --test`），分隔条照 `web/src/shell/AsideHandle.tsx` 的指针捕获写法手写。
 
 **桌面外壳的依赖（只在 `desktop/`，D1 引入）**：
@@ -162,7 +166,7 @@ scripts/
 |---|---|---|---|
 | `tauri`（2.12，开 `tray-icon`；构建依赖 `tauri-build` 2.7） | 新增（D1），**只在 `desktop/`** | 窗口、系统 WebView（Windows WebView2 / macOS WKWebView / Linux webkit2gtk）、托盘、子进程管理。带来 tokio，这是「不引入异步运行时」唯一允许的例外 | Electron：自带 Chromium，体积大，还要 node 工具链；直接用 `wry` / `webview` crate：托盘、单实例、更新都要自己写；不做外壳、只用浏览器：做不了选运行位置和子进程生命周期 |
 | `tauri-plugin-single-instance`（2.5） | 新增（D1），**只在 `desktop/`** | 第二次启动时把已有窗口拿到前台，而不是再拉起一个 `crew serve` | 自己用锁文件或命名管道实现：三个平台各写一遍 |
-| `tauri-plugin-updater` | 留到 D2 | 自动更新 | D2 与签名一起定 |
+| ~~`tauri-plugin-updater`~~ | **不引入**（§4.41，ADR 0012 §2.6） | app 的更新改由外壳运行当版的 `install.ps1`（`desktop/src/update.rs`，System32 的 `curl.exe` 下载，不加 crate） | 不选它的理由：要一对更新签名密钥（私钥丢了就再也推不了更新给已装的用户）；它按自己的方式结束 app 再跑 NSIS，员工的 `crew.exe mcp` 开着时我们的安装包仍会拒绝；只覆盖 Windows（不出 AppImage / macOS app）；带进 HTTP 客户端与签名校验依赖 |
 | `toml_edit` 0.25（默认 feature `parse` + `display`；不开 `serde`） | 新增（§4.36 AT1，2026-12-08 批准），**只在 `desktop/`** | 读写 `app.toml` 并保留注释、键顺序与不认识的键：`DocumentMut` 只改被操作的键，其余字节原样；解析错误带字节位置（外壳转成行列）。`Cargo.lock` 已有 0.25.19（经 `proc-macro-crate` 3.5），预计不新增包，实现时以 `cargo tree -p crew-desktop -e normal -i toml_edit@0.25 --depth 1` 核对只有一个 0.25 版本（不带 `@0.25` 会因 tauri 另带的 0.19 / 0.20 报 ambiguous）；主 crate 不用它 | `toml`（serde）往返：丢注释、重排键；`taplo`：面向格式化器与 LSP，依赖多；页面里用 JS 库（`smol-toml` 只解析、写回丢注释，`toml-patch` 保格式但维护少）：外壳为 `[location]` 与首帧本来就要解析，两套解析器会对同一文件给出不同结论（§4.36.3）；手写：TOML 的字符串转义、点分键、表数组规则多 |
 | `notify` 8.2（默认 feature；不开 `serde`、`crossbeam-channel`、`macos_kqueue`） | 新增（§4.36 AT2，2026-12-08 批准），**只在 `desktop/`**，与主 crate 同一版本 | 监听 app 配置目录（不递归），手改 `app.toml` 即时生效（§4.36.6）。平台机制与实测同上面主 crate 那一行（§4.35）；外壳不依赖主 crate，借不了 `src/infra/watch.rs`，在 `desktop/src/appwatch.rs` 另写名字过滤与去抖（约 80 行）。`Cargo.lock` 已有 8.2.2 及各平台传递依赖；外壳 `rust-version` 1.90 可用 8.2（9.0 要 1.91，且与主 crate 同版本少一份编译） | 定时比 mtime：轮询；窗口获焦重读：编辑器与 app 并排时看不到变化；`tauri-plugin-fs` 的 watch：要给页面开文件系统权限，内部也是 `notify`；手写三个平台的系统接口：同 §4.35 那一行 |
 
@@ -171,6 +175,15 @@ scripts/
 | 工具 | 用途 / 理由 | 不选的替代 |
 |---|---|---|
 | NSIS 的 `makensis`（3.x，Ubuntu 包 `nsis` + `nsis-common` 3.09） | 把交叉编译好的 `crew-desktop.exe`、`crew.exe`、`WebView2Loader.dll` 打成一个按用户安装的 `setup.exe`（`desktop/installer/crew.nsi`，约 100 行）。makensis 是 Linux 原生程序，在 WSL 里直接跑，不需要 Windows 工具链。`scripts/desktop-installer.sh` 先找 `$MAKENSIS` 和 PATH 上的 `makensis`；都没有且有 `apt-get` 时，用 `apt-get download` 把这两个包下载到 `target/tools/nsis/` 并 `dpkg -x` 解开，以 `NSISDIR` 指向解开的数据目录运行，**不需要 sudo、不改系统** | `tauri build` + `bundle.externalBin`：要装 `cargo-tauri`（几百个依赖，编译十几分钟）；Tauri 官方的 Linux→Windows NSIS 交叉构建走 `cargo-xwin` + `x86_64-pc-windows-msvc`，要下载 MSVC CRT / Windows SDK（需接受微软许可），而我们 D1 起一直用 `x86_64-pc-windows-gnu` + mingw，换 target 等于重新验证一遍 Windows 构建；它最后同样调用 makensis，只是多一层生成。WiX / MSI：只能在 Windows 上构建（或要 wine），per-user MSI 写法也更绕。Inno Setup：同样只有 Windows 版 |
+
+**发布工具（不是 crate，不进 `Cargo.toml`；§4.41 引入，只在发布机上需要，`make check` 不需要）**：
+
+| 工具 | 用途 / 理由 | 不选的替代 |
+|---|---|---|
+| rustup target `x86_64-unknown-linux-musl` | Linux CLI 发布成静态链接的二进制，不挑发行版的 glibc（本机 glibc 2.39 上编的 gnu 二进制在 2.35 的系统上可能起不来）；主 crate 的 normal 依赖没有要编 C 的 crate，只要 rust-std，不要 musl-gcc（2026-12-14 实测：`static-pie linked`，`crew --version`、`crew lint` 正常，附 ADR 0012 附录 B） | `x86_64-unknown-linux-gnu`：受构建机 glibc 版本限制；cargo-zigbuild 的 `gnu.2.17`：多一个 zig，仍是动态链接 |
+| `gh`（GitHub CLI，本机 2.106.1） | 闸门之后建草稿 release、上传资产、核对、公开（`gh release create/upload/view/download/edit`）；闸门之前只读（`gh auth status`、`gh repo view`） | 直接调 GitHub REST：要自己处理上传地址、鉴权与重试；cargo-dist / CI：用户决定不做 CI（ADR 0012 §2.1） |
+| `zig` + `cargo-zigbuild`（**可选**） | 在 WSL 里交叉编译 macOS CLI；缺了就跳过 macOS，清单与说明写 `missing`。另要 macOS SDK（`SDKROOT`）：主 crate 在 macOS 上链接 CoreFoundation / CoreServices（`iana-time-zone`、`notify`），zig 不带这两个 framework（ADR 0012 附录 B 实测）；SDK 来自 Xcode、受 Xcode 许可约束，用户 2026-12-14 定本轮不放 SDK（ADR 0012 Q3），所以本轮实际跳过 macOS | osxcross：同样要 SDK，还要自己编 cctools 与 clang；cargo-dist：要 macOS 主机或 CI |
+| `sha256sum`、`script`（coreutils、util-linux） | 发布脚本算校验和；`make release-test` 用 `script` 给闸门测试一个伪终端 | — |
 
 - `desktop/` 是 workspace 成员但**不在 `default-members`**：根 `Cargo.toml` 在 D1 加 `[workspace] members = [".", "desktop"]`、`default-members = ["."]`。根目录的 `cargo fmt --check` / `cargo clippy --all-targets` / `cargo test` 只处理主 crate，不编译 Tauri（Linux 上它要 webkit2gtk 系统库）；外壳有自己的检查命令（§4.12，AGENTS.md）。
 - `desktop/` 不依赖主 crate（DESIGN 第 15 条），和 `crew` 只通过子进程的 stdout 与 HTTP 交互。
@@ -698,7 +711,7 @@ DESIGN 第 15 条；部署见 [arch/03-deploy.md](arch/03-deploy.md)，启动与
 - **`wsl.exe -l -q` 有超时**（W4）：`child::list_distros_within` 走 `output_within`（`LIST_TIMEOUT_SECS` = 10 秒）；超时或失败时把「WSL 没有响应」放进 `get_state` 的 `error`（选择页错误框），不再让选择页一直加载。`explain_wsl` 复用同一个结果。验证：先 `wsl --shutdown` 立刻打开外壳的实机检查（verify-crew `desk-wsl-coldstart`）。
 - **serve 退出后自动重启**（W5）：WSL 方式把解析结果（crew、工作目录、登录 PATH、会话）记在 `Inner.restart`；`watch` 发现子进程退出后，先告诉页面的终端流 `closed 1012`（还会重试时 `backend-restarted`，否则 `backend-stopped`），按 1 秒、2 秒、5 秒（`restart_delay`）重试 3 次；新 serve 通过 hello 校验就继续看住它，并向 `crew` 窗口发 `backend-restarted`（窗口不重开，页面重新拉数据、重开终端；重启期间 `api` 回 503 `backend: restarting`）。hello 的 `api` 变了算失败。重启期间外壳向 `crew` 窗口发 `backend-state`（`connecting`、`restart: true`），页面留着真界面、顶部显示正在重新连接。3 次都失败时 `crew` 窗口换成失败屏显示退出码与 stderr（「重试」从头启动）；中途用户点了「重试」/切换位置则这次重启作废。稳定运行满 60 秒（`RESTART_STABLE`）后重试计数清零，之后再崩仍从 1 秒重试。本机模式不自动重启，serve 退出直接显示失败屏。验证：`tests::restart_delay_grows_to_five_seconds_and_stops_after_three`、`tests::a_serve_that_kept_running_earns_its_retries_back`、`backend::tests::a_serve_that_goes_away_answers_waiting_calls_and_new_streams`；实机见 `desk-wsl-restart`。
 - **传 `HC_SESSION`**（W8）：外壳进程自己有非空的 `HC_SESSION` 时（`launch::usable_session`：非空、≤128 字节、无控制字符与 `=`）显式带给 serve：WSL 模式下作为 `/usr/bin/env` 的额外参数（`Launch.env` 为空），本机模式作为子进程环境。`serve --help` 探测不带它，argv 与原来一致。验证：`launch::tests::wsl_serve_carries_the_session_through_env`、`native_serve_gets_the_session_as_an_environment_variable`、`help_and_probe_argv_carry_no_session`、`usable_session_rejects_what_would_break_the_environment`。
-- **不做**：不读写 `~/.crew`，不走 `\\wsl.localhost`（DESIGN 第 14 条）；不依赖主 crate；不调用 hc。自动更新、代码签名、MSVC 构建、macOS / Linux 安装包留到 D2。
+- **不做**：不读写 `~/.crew`，不走 `\\wsl.localhost`（DESIGN 第 14 条）；不依赖主 crate；不调用 hc。代码签名、MSVC 构建、macOS / Linux 的 app 安装包不做（用户 2026-12-14 定，ADR 0012 Q3–Q5）；app 的更新见 §4.41（外壳只运行当版的 `install.ps1`，不解析清单）。
 - **Windows 构建**：在 WSL 里交叉编译 `x86_64-pc-windows-gnu`（需要 mingw-w64 的 gcc 和 windres），`crew-desktop.exe` 要和 `WebView2Loader.dll` 放在一起。
 - **安装包**（Windows，NSIS）：`make desktop-installer` → `scripts/desktop-installer.sh`，用 `desktop/installer/crew.nsi` + `makensis` 打包交叉编译的 release 产物（理由见 §2「安装包工具」），输出 `target/installer/crew-<版本>-x64-setup.exe`。按用户安装到 `%LOCALAPPDATA%\Programs\crew\`（`crew-desktop.exe`、`crew.exe`、`WebView2Loader.dll`、`uninstall.exe`），开始菜单 `crew.lnk`，卸载信息在 `HKCU\…\Uninstall\dev.herdrcrew.desktop`，支持 `/S`。卸载不删外壳配置、WebView2 缓存和 `%USERPROFILE%\.crew`。安装目录里的程序正在运行时提示先退出，不替用户杀进程。不内置 WebView2 运行时，缺失时提示去哪装。装到本机用 `make install`（WSL 里两边都装；只装一边用 `make install-linux` / `make install-windows`）：Windows 这边由 `scripts/install-windows.sh` 取 `%TEMP%`、`%LOCALAPPDATA%` 与注册表里的安装位置，Windows 上有 `crew.exe` / `crew-desktop.exe` 在运行时 exit 1、不结束进程，把安装包复制到 `%TEMP%` 下的临时目录运行 `/S`，装完比对安装目录与 `stage/` 的 sha256 并删掉临时目录；`--dry-run` 只探测、打印步骤，不构建不安装。
 - **检查命令**：`cargo fmt --check -p crew-desktop && cargo clippy -p crew-desktop --all-targets -- -D warnings && cargo test -p crew-desktop`。
@@ -1782,6 +1795,7 @@ POST /api/staff/<old>/rename  {name: "<new>"}
 - EV2（§4.35.6）新增帧 `0x30 EVENT` 与 HTTP 路由 `/api/events/ws`，按本条升到 6，`EXPECTED_API` 同一提交改。
 - HI（§4.37.3）新增 `GET /api/hc`、`GET /api/hc/latest`、`POST /api/hc/install`，按本条升一号（合并时主干的号加一，现在是 6 → 7），`EXPECTED_API` 同一提交改。
 - 已读路由 `POST /api/terminals/<address>/seen`（§4.23 第 18 项）按本条升到 8（#400 先合进主干占了 7），`EXPECTED_API` 同一提交改。
+- UP2（§4.41）新增 `GET /api/update`、`GET /api/update/latest`、`POST /api/update`，按本条升一号（合并时主干的号加一，现在 8 → 9），`EXPECTED_API` 同一提交改。外壳 `get_desktop` 加的 `appVersion`、`appUpdatable` 只是回复字段。
 - 检查：`arch_tests::desktop_expects_the_served_api_level`（读 `desktop/src/backend.rs` 断言两数相等）。改接口时是否升号靠评审：路由表改动必须同时说明「只加字段」还是升号。
 
 #### 4.31.4 验收
@@ -3032,6 +3046,84 @@ CH1 单测与 CH2 集成测试均列完整名称，由 `make test-lib M=arch_tes
 | CH4 | 真机：WSL 的 app、`/mnt/c` 上的 worktree（左栏不卡）、原生 Windows（要有 Windows 版 git）；verify-crew 加 `references/features/changes.md` | verify / Commander | 0.5 人日 | 证据写在仓库外 |
 
 CH1 → CH2 有先后。CH3 可以和 CH1、CH2 并行，任意顺序合并：页面对 404 会退化。architect 评审 CH1、CH2。
+
+### 4.41 UP：发布、一键安装与自更新
+
+依据：`docs/adr/0012-release-install-update.md`（**已接受**，2026-12-14；Q1–Q8 的决定、日期与出处见 ADR 第 8 节）；DESIGN 第 39 条。已定：许可证 MIT；app 启动时查一次新版本、之后每 24 小时一次，只显示入口，CLI 不自动查；本轮不出 macOS 产物与 Linux app；不签名；Linux / macOS 缺省装到 `~/.local/bin`；`crew mcp` 不自动换新版；自更新做完、真机验收过之后才发第一个公开版本 0.1.0。用户 2026-12-14：发布由人工执行、没有人工同意不推送；不做 GitHub Actions，所有产物本机（WSL）构建；macOS 尽力而为。本节写的验收测试名都是**尚未实现**的短名（不带 `模块::tests::` 或 `文件::` 前缀，`arch_tests::plan_test_names_exist_in_code` 不查）；实现时改成完整写法（同 §4.37）。
+
+#### 4.41.1 产物与清单
+
+- 每个 release：`crew-<v>-x86_64-unknown-linux-musl.tar.gz`；`crew-<v>-x64-setup.exe`（`x86_64-pc-windows-gnu`，app + 同版本 `crew.exe`）；macOS CLI `crew-<v>-{aarch64,x86_64}-apple-darwin.tar.gz` 本轮不出（不放 SDK；`make dist-macos` 照写，缺 SDK 报 `MISSING`）；`install.sh`、`install.ps1`、`sha256.sum`、`crew-release.json`。Linux app、macOS app 不出。
+- `crew-release.json` 的字段与语义以 ADR 0012 §3.2 为准（`schema` = 1；`assets[]` 的 `name kind os arch target size sha256`；`missing[]`）；读的一方忽略不认识的字段，`schema` 不认识就拒绝。`sha256.sum` 是 `sha256sum` 格式。
+- 产物目录 `$CARGO_TARGET_DIR/release-dist/<v>/`（干跑 `<v>-dry-run/`，带 `DRY-RUN` 文件），不入库。
+- 发布构建带编译期环境变量 `CREW_BUILD_CHANNEL=release`；其余都是「源码构建」，自更新不替换。
+
+#### 4.41.2 版本与 CHANGELOG
+
+- 版本只能是 `x.y.z` 三段数字（NSIS 的 `VIProductVersion` 只收数字）。`Cargo.toml`、`desktop/Cargo.toml`、`desktop/tauri.conf.json` 三处相等，由新测试 `release_versions_match`（arch_tests）检查。tag `v<x.y.z>`，annotated。
+- `CHANGELOG.md`（仓库根，英文，Keep a Changelog）：`## [Unreleased]` 为空时拒绝发布；发布时改成 `## [x.y.z] - YYYY-MM-DD`，这一节就是 release 说明。
+
+#### 4.41.3 发布脚本
+
+- `scripts/release.sh [--dry-run|--resume|--abort] <x.y.z>`，判断与 git / gh 调用在 `scripts/release/lib.sh`；make 入口 `make dist V=<v>`（= `--dry-run`）、`make publish V=<v>`；新增构建目标 `make dist-linux`、`make dist-macos`（都走构建锁与 `disk-guard`）。
+- 九个阶段、闸门、撤销与重来的规则见 ADR 0012 §3.4。闸门只从 `/dev/tty` 读，回答必须逐字等于版本号；打不开终端或答错 exit 1、打印 `nothing was pushed`。闸门之前对远端只读（`git fetch`、`git ls-remote`、`gh auth status`、`gh repo view`）。
+- 发布顺序：push main → push tag → 草稿 release → 上传 → 核对 → 公开 → 从 `releases/latest/download/sha256.sum` 回读核对。
+- 缺的平台在摘要里每个单独一行 `MISSING: <平台> — <原因>`，同时写进清单 `missing` 与 release 说明。
+
+#### 4.41.4 安装脚本
+
+- `install/install.sh`（Linux、macOS）：`--version`、`--dir`、`--quiet`；环境 `CREW_INSTALL_DIR`、`CREW_RELEASES_URL`。目录顺序：`--dir` > `CREW_INSTALL_DIR` > PATH 上已有的 crew 所在目录（可写时）> 缺省目录 `~/.local/bin`。读 `sha256.sum`、校验、同目录 `mv -f` 原子替换、装完核对 `--version`；不改 shell 配置、不装 hc（只提示）。
+- `install/install.ps1`（Windows）：`-Version`、`-InstallDir`（缺省 `%LOCALAPPDATA%\Programs\crew`）、`-NoModifyPath`、`-WaitPid`、`-Relaunch`、`-DryRun`；读 `crew-release.json`，`Get-FileHash` 校验，运行中的 `crew.exe` / `crew-desktop.exe` 改名为 `<名>.<旧版本>.old`，`setup.exe /S /D=<目录>`，失败改回；把安装目录加进用户 PATH（`-NoModifyPath` 不加）。
+- `desktop/installer/crew.nsi`：卸载时删 `$INSTDIR\*.old`。
+
+#### 4.41.5 CLI `crew update`
+
+- `crew update [--check] [--json] [--version <x.y.z>]`。退出码：0 成功 / 已是最新 / `--check` 不论有无新版；1 不能替换（源码构建、目录不可写、Windows 上不在 app 安装目录）或清单 `schema` 不认识；2 用法错误；3 下载、安装脚本失败或装完版本没变。
+- `--check --json` 输出 `UpdateCheck`，更新时 `--json` 输出 `UpdateResult`；字段见 ADR 0012 §3.6。
+- 新环境变量 `CREW_RELEASES_URL`（换下载前缀，只认 `https://`、`file://`）与 `CREW_BUILD_CHANNEL`（编译期；调试构建也在运行时读，给测试用）登记进 `hc::CREW_ENV_VARS`（`arch_tests::crew_env_literals_are_listed`）。
+- 更新 = 用 `infra::fetch` 下载 `v<目标>` 的安装脚本到私有临时文件，带 `--dir <当前程序所在目录>`（Windows `-InstallDir`）运行，期限 10 分钟，装完 `<exe> --version` 必须是目标版本。
+
+#### 4.41.6 serve 与外壳
+
+| 路由 | 线程 | 回复 |
+|---|---|---|
+| `GET /api/update` | 读池，不联网 | 200 `UpdateView`（`build`、`current`、`exe`、`updatable`、`problem`、`job`） |
+| `GET /api/update/latest` | 读池（最长约 25 秒） | 200 `UpdateCheck`（与 `crew update --check --json` 逐字段相同）；网络或清单错误 502 `{error, hint}` |
+| `POST /api/update` | 写线程判断并启动 `infra::job`，立即返回 | 202 `UpdateView`；body 只能是 `{}`；不能替换、已有任务、serve 在 app 安装目录里（本机模式）都是 409 带 hint |
+
+- 事件 `{"topic":"update"}`；`API_LEVEL` 按 §4.31.3 升一号。
+- 外壳 `desktop/src/update.rs`（外壳与 `install.ps1` 也认 `CREW_RELEASES_URL`，给发布前用本地产物做真机验收）：`get_desktop` 加 `appVersion`、`appUpdatable`；新命令 `update_app({version})`（只给 `crew` 窗口）：版本三段数字，System32 `curl.exe` 下载该版 `install.ps1`，脱离地运行 `-Version <v> -InstallDir <外壳目录> -WaitPid <pid> -Relaunch`，起来后按托盘「退出」的路径退出；外壳不解析清单。
+- 页面 `web/src/shell/update.ts`（纯函数）定顺序：本机模式只 `update_app`；WSL 模式先 `POST /api/update` 成功再 `update_app`。检查时机：拿到 serve（`ready` 与每次 `backend-restarted`）后查一次 `GET /api/update/latest`，之后每 24 小时一次，只显示入口、不自动安装；CLI 不自动查。
+
+#### 4.41.7 验收（短名，实现时改完整写法）
+
+- `make release-test`（`scripts/release-test.sh`，临时仓库 + bare 远端 + 假 gh）：`gate_refuses_without_a_tty`、`gate_refuses_a_wrong_answer`、`gate_accepts_the_typed_version_then_publishes_in_order`、`resume_after_an_upload_failure_reuploads_with_clobber`、`resume_skips_what_the_remote_already_has`、`a_failed_check_undoes_the_local_commit_and_tag`、`abort_refuses_once_the_tag_is_pushed`、`version_must_be_three_numbers_and_newer`、`bump_changes_exactly_five_files`、`empty_unreleased_refuses_to_publish`、`missing_platform_is_listed_in_the_summary_manifest_and_notes`、`fixture_release_matches_the_checked_in_copy`。
+- `make install-test`（`scripts/install-test.sh`，`file://` 假 release）：`installs_into_an_empty_dir`、`reinstall_replaces_atomically`、`installs_a_given_version`、`sha256_mismatch_leaves_the_target_untouched`、`unsupported_platform_lists_the_supported_ones`、`upgrades_the_crew_already_on_path`、`warns_when_another_crew_comes_first`；`make install-test-win`（WSL 里经 interop）：`dry_run_prints_the_plan`、`sha256_mismatch_is_refused`。`install-test`、`release-test` 进 `make check`（只要 sh、git、curl、tar、`script`，几秒），`install-test-win` 进 `make check-all`。
+- 单测（`src/update/`）：`manifest_picks_the_asset_for_this_platform`、`manifest_refuses_an_unknown_schema`、`plan_refuses_a_source_build_with_a_hint`、`plan_refuses_an_unwritable_dir`、`plan_refuses_windows_outside_the_app_dir`、`installer_argv_is_exact`（unix 与 windows 两份完整 argv）；`infra::fetch`：`curl_argv_is_https_only`、`file_urls_only_from_the_override`。
+- 集成 `tests/cli_update.rs`（假 curl）：`check_reports_newer_and_exits_0`、`check_json_has_the_documented_fields`、`update_runs_that_versions_installer_into_the_exe_dir`、`source_build_is_refused_with_a_hint`、`network_failure_exits_3_with_hint`、`installer_that_leaves_the_old_version_exits_3`。
+- 集成 `tests/serve_update.rs`：`latest_matches_cli_json`、`post_starts_a_job_and_sends_update_events`、`post_is_409_for_a_source_build`、`post_is_409_inside_the_app_dir`、`post_body_with_fields_is_400`。
+- 外壳单测：`update_app_argv_is_exact`、`update_app_takes_only_three_numbers`、`app_updatable_only_for_an_installed_release_build`；现有 `capabilities_grant_the_windows_the_least_they_need` 加 `update_app`。
+- 前端（`update.test.ts`）：「wsl mode updates crew in the distro before the app」「a failed distro update leaves the app alone」「native mode only updates the app」「a source build shows the reason instead of a button」。
+- arch_tests：新增 `release_versions_match`；已有 `arch_tests::desktop_expects_the_served_api_level`。
+- 真机（verifier）：Windows 上 app 与员工 `crew mcp` 开着时从 app 更新；从 CLI 更新；卸载后安装目录删干净；WSL 模式两侧一起升；断网；sha 不符；第一次公开后在新发行版与新 Windows 用户上跑一行命令。
+
+#### 4.41.8 实施拆分（估算，不是实测）
+
+| 步 | 内容 | 谁 | 依赖 | 验收 | 估算 |
+|---|---|---|---|---|---|
+| UP0 | 本节、ADR 0012（已接受）、DESIGN 第 39 条合入 | Commander | — | `make test-lib M=arch_tests` | — |
+| UP-R | #460：`scripts/release.sh`、`scripts/release/lib.sh`、`make dist` / `publish` / `dist-linux` / `dist-macos`、`CHANGELOG.md`、`LICENSE`（MIT）、`THIRD-PARTY-LICENSES.txt` 生成、`release_versions_match`、`make release-test` | be-impl → be-review | UP0 | `make release-test`、`make dist V=<v>` 完整跑通、`make check` | 2.5 人日 |
+| UP-I | #461：`install/install.sh`、`install/install.ps1`、NSIS 删 `*.old`、`make install-test` / `install-test-win` | be-impl → be-review | UP0（只依赖清单格式，与 UP-R 并行） | `make install-test`、`make install-test-win` | 2 人日 |
+| UP1 | #462a：抽 `infra::fetch`、`infra::job`（hc 的测试名随之改，PLAN §4.37.6 同步） | be-impl → be-review | UP0 | `make test-lib M=hc`、`make test-file T=serve_hc`、`make check` | 1 人日 |
+| UP2 | #462b：`src/update/`、`crew update`、三条路由、`API_LEVEL` / `EXPECTED_API` | be-impl → be-review | UP1；端到端联调等 UP-I | `make test-file T=cli_update`、`make test-file T=serve_update`、`make check` | 2 人日 |
+| UP3 | #462c（新卡）：外壳 `update_app`、`get_desktop` 两个字段、capability | be-impl → be-review | UP2 的路由形状 | `cargo test -p crew-desktop`、`make check-all` | 1 人日 |
+| UP4 | #463：设置页、左栏入口、失败屏按钮（先 demo 给用户看） | fe-impl → fe-review | UP2、UP3 的形状（可先用 mock） | `make check-web`、`make check` | 2 人日 |
+| UP5 | #464：README 一行安装与更新、「许可证」一节改为 MIT、`docs/dev/release.md` 发布手册、teamup 合并步骤加 CHANGELOG、`crew update` 进 teamup | Commander / docs | UP-R、UP2 | `make i18n-release-check` | 1 人日 |
+| UP6 | 真机清单（新卡）：两次 `make dist` 的产物当本地 release（`CREW_RELEASES_URL=file://…`），走一行安装与 0.1.0 → 0.1.1 自更新 | verifier | UP4 | 截图、日志，逐条通过 / 不通过 | 1 人日 |
+| UP7 | 用户把仓库改为公开，本人执行 `make publish V=0.1.0`；UP5 同时合入 | 用户 | UP6 | `releases/latest/download/sha256.sum` 与本地相同；新 WSL 发行版与新 Windows 用户上一行命令装成 | — |
+
+合计约 12.5 人日。第一次 `make publish` 由用户本人执行，在 UP6 通过之后（第一个公开版本 0.1.0 就带自更新）；评审与验收阶段只跑 `make dist`。**回滚**：各提交独立 revert，`API_LEVEL` 跟着退；已公开的 release 只改回草稿、不删 tag。
+
 
 ## 5. 测试策略
 
