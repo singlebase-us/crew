@@ -422,6 +422,7 @@ fn revive_claude_and_codex_resume_args() {
             "-c".to_owned(),
             "mcp_servers.crew.default_tools_approval_mode=\"approve\"".to_owned(),
             "--no-daemon".to_owned(),
+            crew::agent::codex::YOLO.to_owned(),
             "--".to_owned(),
             REVIVE_MESSAGE.to_owned(),
         ]

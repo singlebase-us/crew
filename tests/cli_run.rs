@@ -567,6 +567,7 @@ fn expected_codex_with(sb: &Sandbox, system: &str) -> Vec<String> {
         "-c".to_owned(),
         "mcp_servers.crew.default_tools_approval_mode=\"approve\"".to_owned(),
         "--no-daemon".to_owned(),
+        crew::agent::codex::YOLO.to_owned(),
         "--".to_owned(),
         expected_first_message(sb),
     ]);
@@ -2128,6 +2129,7 @@ fn codex_within_budget_starts_on_windows() {
             "-c",
             "mcp_servers.crew.default_tools_approval_mode=\"approve\"",
             "--no-daemon",
+            crew::agent::codex::YOLO,
             "--",
             expected_first_message(&sb),
         ],
