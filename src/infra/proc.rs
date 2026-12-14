@@ -99,6 +99,21 @@ pub(crate) fn run_bounded(
     })
 }
 
+/// 跑 `program args` 并限时、限输出（`<crew> --version` 这类短命令；环境原样继承、stdin 接 null）。
+pub(crate) fn output_within(
+    program: &std::path::Path,
+    args: &[&str],
+    deadline: Duration,
+    max_stdout: u64,
+) -> std::result::Result<std::process::Output, Failure> {
+    run_bounded(
+        Command::new(program).args(args),
+        deadline,
+        max_stdout,
+        Duration::from_millis(100),
+    )
+}
+
 /// 结束子进程并在后台收尸：调用方不等它（杀不掉也不卡住调用方，stderr 记一行）。
 pub(crate) fn abandon(mut child: std::process::Child) {
     if let Err(e) = child.kill() {

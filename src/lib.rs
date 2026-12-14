@@ -27,6 +27,7 @@ pub mod shell;
 pub mod staff;
 #[cfg(test)]
 mod testutil;
+pub mod update;
 pub mod view;
 
 pub use error::{Error, ErrorKind, Result};

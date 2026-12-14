@@ -19,6 +19,7 @@ mod run;
 mod serve;
 mod session;
 mod staff;
+mod update;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -192,6 +193,18 @@ enum Command {
     Run(run::RunArgs),
     /// Assign a task file to a staff member in a new hc terminal
     Dispatch(dispatch::DispatchArgs),
+    /// Update crew to the latest release (or --version), by running that release's install script in the directory crew runs from; never checks on its own
+    Update {
+        /// Only compare with the latest release and say whether a newer one exists
+        #[arg(long, conflicts_with = "version")]
+        check: bool,
+        /// Install this version (x.y.z, older ones too) instead of the latest
+        #[arg(long)]
+        version: Option<String>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Serve the crew API for the desktop app (--stdio), or on 127.0.0.1 for tests and debugging (prints the address and its token)
     // Hidden from `crew --help` (user 2026-12-03): the crew app starts it; `crew serve --help` still works.
     #[command(hide = true)]
@@ -238,6 +251,17 @@ pub fn run(cli: Cli) -> crew::Result<()> {
         Command::Dispatch(args) => {
             session::check_write("dispatch")?;
             dispatch::run(args)
+        }
+        Command::Update {
+            check,
+            version,
+            json,
+        } => {
+            // `--check` 只读；替换程序本身只许人做，员工会话里不行。
+            if !check {
+                session::check_write("update")?;
+            }
+            update::run(check, json, version.as_deref())
         }
         Command::Serve {
             port,

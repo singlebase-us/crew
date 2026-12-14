@@ -21,6 +21,9 @@ pub const STAFF_EVENT: &str = r#"{"topic":"staff"}"#;
 /// hc 安装任务开始、有新日志行、结束（PLAN §4.37.3）。页面收到后重取 `GET /api/hc`。
 pub const HC_EVENT: &str = r#"{"topic":"hc"}"#;
 
+/// 自更新任务开始、有新日志行、结束（PLAN §4.41.6）。页面收到后重取 `GET /api/update`。
+pub const UPDATE_EVENT: &str = r#"{"topic":"update"}"#;
+
 /// 事件 WS 空闲时每隔这么久 ping 一次，顺带读客户端的 close（只给测试与调试，不求快）。
 const PING_EVERY: Duration = Duration::from_secs(1);
 

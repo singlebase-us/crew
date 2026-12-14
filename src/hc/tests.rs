@@ -553,7 +553,7 @@ fn shell_argv_is_exact() {
             "--",
             "/bin/sh",
             "-c",
-            "unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec \"${SHELL:-/bin/sh}\"",
+            "unset CREW_BIN CREW_BUILD_CHANNEL CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_RELEASES_URL CREW_STAFF; exec \"${SHELL:-/bin/sh}\"",
             "crew-shell"
         ]]
     );
@@ -561,6 +561,8 @@ fn shell_argv_is_exact() {
 
 /// 包装命令 v2（PLAN §4.26 V4）：`$1` 是脚本目录，按 `$SHELL` 的文件名选注入方式，否则同 v1。
 const WRAPPER_V2: &str = r#"unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; s="${SHELL:-/bin/sh}"; case "${s##*/}" in bash) [ -r "$1/crew.bash" ] && exec "$s" --init-file "$1/crew.bash";; zsh) [ -r "$1/zsh/.zshenv" ] && [ -r "$1/zsh/.zshrc" ] && export CREWSH_USER_ZDOTDIR="${ZDOTDIR-}" ZDOTDIR="$1/zsh" && exec "$s" -i;; fish) [ -r "$1/crew.fish" ] && exec "$s" --init-command "source \"$1/crew.fish\"";; esac; exec "$s""#;
+/// 包装命令 v3（UP2）：`CREW_ENV_VARS` 多了两个变量，其余同 v2。
+const WRAPPER_V3: &str = r#"unset CREW_BIN CREW_BUILD_CHANNEL CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_RELEASES_URL CREW_STAFF; s="${SHELL:-/bin/sh}"; case "${s##*/}" in bash) [ -r "$1/crew.bash" ] && exec "$s" --init-file "$1/crew.bash";; zsh) [ -r "$1/zsh/.zshenv" ] && [ -r "$1/zsh/.zshrc" ] && export CREWSH_USER_ZDOTDIR="${ZDOTDIR-}" ZDOTDIR="$1/zsh" && exec "$s" -i;; fish) [ -r "$1/crew.fish" ] && exec "$s" --init-command "source \"$1/crew.fish\"";; esac; exec "$s""#;
 const INTEGRATION_DIR: &str = "/home/u/.crew/cache/shell-integration/0123456789abcdef";
 
 #[test]
@@ -593,7 +595,7 @@ fn shell_argv_with_integration_is_exact() {
             "--",
             "/bin/sh",
             "-c",
-            WRAPPER_V2,
+            WRAPPER_V3,
             "crew-shell",
             INTEGRATION_DIR,
         ]]
@@ -629,17 +631,22 @@ fn page_shell_argv_accepts_the_plain_and_the_integrated_wrapper() {
 /// 这些旧原文必须一直认得（评审 2026-12-01 architect-review-v4 R1）。原文写死在这里，不现算。
 const RELEASED_UNIX_V1: &str = r#"unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec "${SHELL:-/bin/sh}""#;
 
+/// v2（UP2，`CREW_ENV_VARS` 多了两个变量）。
+const RELEASED_UNIX_V2: &str = r#"unset CREW_BIN CREW_BUILD_CHANNEL CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_RELEASES_URL CREW_STAFF; exec "${SHELL:-/bin/sh}""#;
+
 #[test]
 fn page_shell_argv_keeps_recognizing_every_released_wrapper() {
     let owned = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let unix = [
         owned(&["/bin/sh", "-c", RELEASED_UNIX_V1, "crew-shell"]),
         owned(&["/bin/sh", "-c", WRAPPER_V2, "crew-shell", INTEGRATION_DIR]),
+        owned(&["/bin/sh", "-c", RELEASED_UNIX_V2, "crew-shell"]),
+        owned(&["/bin/sh", "-c", WRAPPER_V3, "crew-shell", INTEGRATION_DIR]),
     ];
     for argv in &unix {
         assert!(page_shell_argv(Platform::Unix, argv), "{argv:?}");
     }
-    for tail in [REMOVE_V1, REMOVE] {
+    for tail in [REMOVE_V1, REMOVE_V2, REMOVE] {
         let argv = owned(&[WINPS, "-NoLogo", "-NoExit", "-Command", tail]);
         assert!(page_shell_argv(Platform::Windows, &argv), "{tail}");
     }
@@ -738,7 +745,9 @@ const WINPS: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 /// 钩子 v1（V4 之前）的尾巴：仍认。
 const REMOVE_V1: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }";
 /// 钩子 v2（PLAN §4.26 V4）：提示符前带 `OSC 633 ; P ; Cwd`。
-const REMOVE: &str = r"Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\','\\').Replace(';','\x3b') + [char]7 + (& $global:__crew_prompt) }";
+const REMOVE_V2: &str = r"Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\','\\').Replace(';','\x3b') + [char]7 + (& $global:__crew_prompt) }";
+/// 钩子 v3（UP2）：删的变量多了两个，其余同 v2。
+const REMOVE: &str = r"Remove-Item -Path Env:CREW_BIN,Env:CREW_BUILD_CHANNEL,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_RELEASES_URL,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\','\\').Replace(';','\x3b') + [char]7 + (& $global:__crew_prompt) }";
 /// 加 prompt 钩子之前（WB1-Win 复审前，未合并）的尾巴：不再认。
 const REMOVE_WITHOUT_HOOK: &str = "Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue";
 
@@ -812,7 +821,7 @@ fn powershell_tail_reports_the_directory_and_keeps_net_in_step() {
 
 #[test]
 fn page_shell_argv_accepts_both_powershell_hooks() {
-    for tail in [REMOVE_V1, REMOVE] {
+    for tail in [REMOVE_V1, REMOVE_V2, REMOVE] {
         let argv: Vec<String> = [WINPS, "-NoLogo", "-NoExit", "-Command", tail]
             .map(str::to_owned)
             .to_vec();

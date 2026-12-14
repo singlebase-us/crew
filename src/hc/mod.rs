@@ -133,13 +133,15 @@ pub const SHELL_LABEL: &str = "crew.shell";
 /// 其它变量（PATH、密钥等）不碰，和 VS Code 的 `sanitizeProcessEnvironment` 一样只去掉自己的。
 /// `arch_tests::crew_env_literals_are_listed` 检查生产代码里出现的每个 `"CREW_…"` 都在这里。
 /// 放在 `hc` 而不是 `infra`：`"CREW_HC"` 这个字面量只许出现在 `src/hc/`（`only_hc_module_reads_crew_hc`）。
-pub const CREW_ENV_VARS: [&str; 7] = [
+pub const CREW_ENV_VARS: [&str; 9] = [
     "CREW_BIN",
+    "CREW_BUILD_CHANNEL",
     "CREW_CLAUDE",
     "CREW_CODEX",
     "CREW_HC",
     "CREW_HOME",
     "CREW_PI",
+    "CREW_RELEASES_URL",
     "CREW_STAFF",
 ];
 
@@ -149,17 +151,21 @@ pub const CREW_ENV_VARS: [&str; 7] = [
 ///
 /// unix 不注入：`/bin/sh -c <这段> crew-shell`。先 unset crew 的变量，再 exec core 环境里 `$SHELL`
 /// 指定的 shell（没有时 `/bin/sh`）。
-const UNIX_PLAIN_WRAPPERS: [&str; 1] = [
+const UNIX_PLAIN_WRAPPERS: [&str; 2] = [
     // v1（WB1）
     r#"unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; exec "${SHELL:-/bin/sh}""#,
+    // v2（UP2，多了 CREW_BUILD_CHANNEL、CREW_RELEASES_URL）
+    r#"unset CREW_BIN CREW_BUILD_CHANNEL CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_RELEASES_URL CREW_STAFF; exec "${SHELL:-/bin/sh}""#,
 ];
 
 /// unix 注入（PLAN §4.26 V4）：`/bin/sh -c <这段> crew-shell <dir>`。先 unset crew 的变量，再按
 /// `$SHELL` 的文件名选注入方式（bash `--init-file`、zsh `ZDOTDIR`、fish `--init-command`），对应的
 /// 脚本不可读或是别的 shell 就和不注入一样 `exec "$SHELL"`。`CREWSH_` 前缀的变量不是 crew 的配置。
-const UNIX_INTEGRATED_WRAPPERS: [&str; 1] = [
+const UNIX_INTEGRATED_WRAPPERS: [&str; 2] = [
     // v2（V4）
     r#"unset CREW_BIN CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_STAFF; s="${SHELL:-/bin/sh}"; case "${s##*/}" in bash) [ -r "$1/crew.bash" ] && exec "$s" --init-file "$1/crew.bash";; zsh) [ -r "$1/zsh/.zshenv" ] && [ -r "$1/zsh/.zshrc" ] && export CREWSH_USER_ZDOTDIR="${ZDOTDIR-}" ZDOTDIR="$1/zsh" && exec "$s" -i;; fish) [ -r "$1/crew.fish" ] && exec "$s" --init-command "source \"$1/crew.fish\"";; esac; exec "$s""#,
+    // v3（UP2）
+    r#"unset CREW_BIN CREW_BUILD_CHANNEL CREW_CLAUDE CREW_CODEX CREW_HC CREW_HOME CREW_PI CREW_RELEASES_URL CREW_STAFF; s="${SHELL:-/bin/sh}"; case "${s##*/}" in bash) [ -r "$1/crew.bash" ] && exec "$s" --init-file "$1/crew.bash";; zsh) [ -r "$1/zsh/.zshenv" ] && [ -r "$1/zsh/.zshrc" ] && export CREWSH_USER_ZDOTDIR="${ZDOTDIR-}" ZDOTDIR="$1/zsh" && exec "$s" -i;; fish) [ -r "$1/crew.fish" ] && exec "$s" --init-command "source \"$1/crew.fish\"";; esac; exec "$s""#,
 ];
 
 /// 原生 Windows：`<exe> -NoLogo -NoExit -Command <这段>`。先删 crew 的变量，再装 crew 的 prompt
@@ -168,11 +174,13 @@ const UNIX_INTEGRATED_WRAPPERS: [&str; 1] = [
 /// 提示符前把 .NET 的当前目录同步到当前位置，再调原来的 prompt（用户 profile 定义的也照常生效）。
 /// 都不含双引号：hc 在 Windows 上把 argv 拼成命令行时加的引号拆不坏它（`-Command` 会把其后的参数拼回
 /// 一条命令）；v1 一个引号都没有，v2 只有单引号。
-const POWERSHELL_COMMANDS: [&str; 2] = [
+const POWERSHELL_COMMANDS: [&str; 3] = [
     // v1（WB1-Win）：只同步 .NET 的当前目录。
     r#"Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; & $global:__crew_prompt }"#,
     // v2（V4）：再在提示符前带 `OSC 633 ; P ; Cwd` 报当前目录（转义同 VS Code：`\` → `\\`、`;` → `\x3b`）。
     r#"Remove-Item -Path Env:CREW_BIN,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\','\\').Replace(';','\x3b') + [char]7 + (& $global:__crew_prompt) }"#,
+    // v3（UP2）：删的变量多了 CREW_BUILD_CHANNEL、CREW_RELEASES_URL，其余同 v2。
+    r#"Remove-Item -Path Env:CREW_BIN,Env:CREW_BUILD_CHANNEL,Env:CREW_CLAUDE,Env:CREW_CODEX,Env:CREW_HC,Env:CREW_HOME,Env:CREW_PI,Env:CREW_RELEASES_URL,Env:CREW_STAFF -ErrorAction SilentlyContinue; $global:__crew_prompt = $function:prompt; function global:prompt { $p = (Get-Location -PSProvider FileSystem).ProviderPath; [Environment]::CurrentDirectory = $p; ([string][char]27) + ']633;P;Cwd=' + $p.Replace('\','\\').Replace(';','\x3b') + [char]7 + (& $global:__crew_prompt) }"#,
 ];
 
 fn latest(versions: &[&'static str]) -> &'static str {
