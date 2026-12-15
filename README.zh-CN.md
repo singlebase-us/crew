@@ -6,11 +6,11 @@
   <a href="README.md">English</a> | 简体中文
 </p>
 
-**crew 是一个多 Agent 协作 IDE。** 用 pi、Claude Code 或 Codex 组建团队，把终端、员工档案、记忆、协作图和 Git worktree 放在同一个工作区。
+**把你已经在用的 coding agents 组成一支团队。**
 
-<p align="center">
-  <img src="docs/img/profile.jpg">
-</p>
+在 crew 里，让 Commander 把一个需求拆给 pi、Claude Code 或 Codex。各自在独立终端和 Git worktree 里工作，沿汇报树交回结果。打开协作图，就能看到谁在做什么。员工的档案和项目记忆会留到下一次。
+
+[下载 crew](https://github.com/singlebase-us/crew/releases) · [快速开始](#快速开始)
 
 ## 安装
 
@@ -56,10 +56,7 @@ npx skills add singlebase-us/crew --skill teamup --global
 - **项目记忆**：员工跨会话保留工作约定，项目专属记忆只在对应项目加载。
 - **桌面工作区**：用标签页和分屏并排查看 agent 终端、员工档案、记忆与协作图。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/flow-dark.png">
-  <img alt="协作图：Commander 下面挂着几名员工，正在干活的那条路径高亮，节点上标着状态" src="docs/img/flow-light.png">
-</picture>
+<img alt="crew 的员工档案页面" src="docs/img/profile.jpg">
 
 ## 文档
 
