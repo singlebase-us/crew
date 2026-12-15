@@ -109,6 +109,31 @@ rel_changelog_section() { # CHANGELOG.md version: the body of "## [version]" up 
   awk -v h="## [$2]" 'index($0, h) == 1 { on = 1; next } /^## \[/ { on = 0 } on' "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
 }
 
+# The body of "## [version]" (or "## [Unreleased]") without leading and trailing blank lines: the `notes` of crew-release.json.
+rel_changelog_notes() { # CHANGELOG.md version
+  # CR first: a CRLF file would keep "\r" lines that the blank-line trimming does not see as blank.
+  rel_changelog_section <(tr -d '\r' < "$1") "$2" | sed '/./,$!d'
+}
+
+# crew-release.json carries the notes whole (ADR 0012 §3.2); the apps show them, so the size is bounded.
+REL_NOTES_MAX=16384
+
+rel_notes_fit() { # CHANGELOG.md version: fails (with the reason on stderr) when the notes are over the limit
+  local n bad
+  n=$(rel_changelog_notes "$1" "$2" | python3 -I -c 'import sys; print(len(sys.stdin.buffer.read().rstrip(b"\n")))')
+  # crew update --check prints the notes to a terminal: an ESC or OSC sequence in them would act there.
+  bad=$(rel_changelog_notes "$1" "$2" | python3 -I -c '
+import sys
+for no, line in enumerate(sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"), 1):
+    for ch in line:
+        if ch != "\t" and (ord(ch) < 32 or 127 <= ord(ch) < 160):
+            print("line %d of the entry has the control character U+%04X" % (no, ord(ch))); sys.exit(0)')
+  [ -z "$bad" ] || { rel_fail 1 "the CHANGELOG entry of $2: $bad" "remove it; release notes are plain Markdown text, and crew update --check prints them to a terminal"; return; }
+  [ "$n" -le "$REL_NOTES_MAX" ] \
+    || { rel_fail 1 "the CHANGELOG entry of $2 is $n bytes, over the $REL_NOTES_MAX byte limit of the release notes in crew-release.json" \
+           "shorten the entry; the app shows it whole, and notes_url links to the full release page"; return; }
+}
+
 # ---- preflight -------------------------------------------------------------------------------
 
 rel_repo_slug() { # owner/name of origin; REL_REPO overrides (tests, mirrors)
@@ -149,6 +174,7 @@ rel_preflight_git() { # mode version
   fi
   rel_unreleased_nonempty "$REL_ROOT/CHANGELOG.md" \
     || { rel_fail 1 "CHANGELOG.md has no entry under [Unreleased]" "add what changed under ## [Unreleased]; that text is the release notes"; return; }
+  rel_notes_fit "$REL_ROOT/CHANGELOG.md" Unreleased || return
   [ "$mode" = dry ] && return 0
   branch=$(git symbolic-ref --short -q HEAD)
   [ "$branch" = main ] || { rel_fail 1 "releases are cut from main, this is '${branch:-a detached HEAD}'" "git switch main"; return; }
@@ -320,10 +346,14 @@ rel_write_sums() { # out: sha256sum format, every asset plus crew-release.json, 
   ( cd "$out" && { cut -f1 .assets.tsv; echo crew-release.json; } | sort | xargs sha256sum > sha256.sum )
 }
 
-rel_write_manifest() { # out version commit date api_level notes_url
+rel_write_manifest() { # out version commit date api_level notes_url [notes-file]
   python3 -I - "$@" <<'PY'
 import json, os, sys, hashlib
-out, version, commit, date, api, notes = sys.argv[1:7]
+out, version, commit, date, api, notes_url = sys.argv[1:7]
+notes = None
+if len(sys.argv) > 7:
+    with open(sys.argv[7], encoding='utf-8') as f:
+        notes = f.read().strip('\n')
 def sha(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -344,7 +374,10 @@ if os.path.exists(mp):
         kind, osn, arch, reason = line.rstrip('\n').split('\t')
         missing.append({"kind": kind, "os": osn, "arch": arch, "reason": reason})
 doc = {"schema": 1, "name": "crew", "version": version, "tag": "v" + version, "commit": commit, "date": date,
-       "api_level": int(api), "notes_url": notes, "assets": assets, "missing": missing}
+       "api_level": int(api), "notes_url": notes_url}
+if notes is not None:
+    doc["notes"] = notes
+doc.update({"assets": assets, "missing": missing})
 with open(os.path.join(out, 'crew-release.json'), 'w') as f:
     json.dump(doc, f, indent=2)
     f.write('\n')
@@ -683,7 +716,8 @@ rel_assemble() { # out version date
     cp "$inst/$f" "$out/$f" || return 3
     rel_add_asset "$out" "$f" installer "" "" ""
   done
-  rel_write_manifest "$out" "$v" "$(git rev-parse --short HEAD)" "$date" "$(rel_api_level)" "https://github.com/$slug/releases/tag/v$v" || return 3
+  rel_changelog_notes "$REL_ROOT/CHANGELOG.md" "$v" > "$work/notes-body.md" || return 3
+  rel_write_manifest "$out" "$v" "$(git rev-parse --short HEAD)" "$date" "$(rel_api_level)" "https://github.com/$slug/releases/tag/v$v" "$work/notes-body.md" || return 3
   rel_write_sums "$out" || return 3
   rel_write_notes "$out" "$v" "$slug" || return 3
 }
@@ -708,8 +742,9 @@ rel_make_fixture() { # out-dir
   printf '# fixture install.ps1\n' > "$out/install.ps1"; rel_add_asset "$out" install.ps1 installer "" "" ""
   rel_add_missing "$out" cli macos aarch64 "no macOS SDK on the build machine"
   rel_add_missing "$out" cli macos x86_64 "no macOS SDK on the build machine"
+  printf '### Added\n\n- Fixture release notes.\n\n### Upgrade notes\n\n- Restart `crew serve` after updating.\n' > "$tmp/notes-body.md"
+  rel_write_manifest "$out" "$v" abc1234 2026-12-20 9 "https://github.com/singlebase-us/crew/releases/tag/v$v" "$tmp/notes-body.md" || return 3
   rm -rf "$tmp"
-  rel_write_manifest "$out" "$v" abc1234 2026-12-20 9 "https://github.com/singlebase-us/crew/releases/tag/v$v" || return 3
   rel_write_sums "$out" || return 3
   rm -f "$out/.assets.tsv" "$out/.missing.tsv"
 }

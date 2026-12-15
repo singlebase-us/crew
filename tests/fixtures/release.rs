@@ -60,15 +60,27 @@ pub fn fake_release(sb: &mut Sandbox, version: &str) -> FakeRelease {
     release
 }
 
+/// 假清单里的更新日志：多行、带子标题与反引号，页面与 `--check` 都要原样带过。
+pub fn notes_for(version: &str) -> String {
+    format!(
+        "### Added\n\n- Fake feature of {version}, with `code`.\n\n### Upgrade notes\n\n- Restart `crew serve`."
+    )
+}
+
 impl FakeRelease {
-    /// 摆 `download/v<version>/`；`latest` 为真时同时摆 `latest/download/`。
+    /// 摆 `download/v<version>/`；`latest` 为真时同时摆 `latest/download/`。清单带 `notes_for(version)`。
     pub fn publish(&self, version: &str, latest: bool) {
+        self.publish_with_notes(version, latest, Some(&notes_for(version)));
+    }
+
+    /// 同 `publish`，`notes` 为 `None` 时清单里没有 `notes` 字段（ADR 0012 增补之前的旧清单）。
+    pub fn publish_with_notes(&self, version: &str, latest: bool, notes: Option<&str>) {
         let asset = format!(
             "crew-{version}-{}-{}.tar.gz",
             std::env::consts::ARCH,
             std::env::consts::OS
         );
-        let manifest = json!({
+        let mut manifest = json!({
             "schema": 1, "name": "crew", "version": version, "tag": format!("v{version}"),
             "commit": "abc1234", "date": "2026-12-20", "api_level": 9,
             "notes_url": format!("https://example.invalid/releases/tag/v{version}"),
@@ -80,6 +92,9 @@ impl FakeRelease {
             ],
             "missing": [],
         });
+        if let Some(notes) = notes {
+            manifest["notes"] = json!(notes);
+        }
         let mut dirs = vec![self.root.join("download").join(format!("v{version}"))];
         if latest {
             dirs.push(self.root.join("latest").join("download"));

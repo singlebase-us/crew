@@ -3,6 +3,7 @@
 - 状态：**已接受（2026-12-14）**。出处：用户 2026-12-14 与 Commander 的问答，经 Commander（shell-5）hc 转达——「Q1 选 MIT；Q2 app 启动时查一次、之后每 24 小时查一次，只显示入口，CLI 不自动查；Q6 自更新做完后发 0.1.0；Q3、Q4、Q5、Q7、Q8 都按你的推荐」。逐条见第 8 节；同时授权架构师把附录 A 写进 DESIGN（第 39 条，第 15、16 条补句）。`LICENSE` 文件由 #460 加。
 - 编号：ADR 0012、PLAN §4.41、DESIGN 第 39 条（2026-12-14 按附录 A 写入）。2026-12-14 在 main 956b8bb 上取的下一个空号；本地全部分支里都没有 0012、§4.41；DESIGN 第 38 条已被 ADR 0011 占用。
 - 需求（用户 2026-12-14 原话，经 Commander 转达）：「添加release发布脚本bash，执行bash后会发布三个平台windows，macos，linux的产物。发布由人工执行，在没有人工同意之前，不允许推送到github。添加自更新机制，参考kanzo。添加一键installer，参考kanzo。以上的所有任务，由于没有macos实际环境，则macos尽力而为」。同日问答：仓库改为公开（用户本人改）；**不做 GitHub Actions，所有产物在本机（WSL）构建，人工同意后由脚本上传到 GitHub Release**。
+- 增补（2026-12-14，用户）：清单带这一版的更新日志正文 `notes`，app 里直接显示（不只是链接），跨版本更新只显示最新一版；见 §3.2、§3.3、§3.4、§3.6、第 8 节 Q9（看板 crew-rs#476）。
 - 看板：父卡 crew-rs#459；本设计 #458；实现 #460–#464（拆分调整见第 6.2 节）。
 - 参考：Kanzo（`/home/p3g4s/kanzo/kanzo`，ea030bf）的 `dist-workspace.toml`、`src/update.rs`、`src/app.js` 的 update 部分、README「Install」。
 - 关联：DESIGN 第 1、14、15、16、21、36 条；PLAN §1（层号、`SPAWN_ALLOWED`）、§2（依赖与工具）、§4.12（外壳、安装包）、§4.31.3（`API_LEVEL`）、§4.37（hc 安装：curl 读清单、`Job`）；ADR 0003、0007。
@@ -148,6 +149,7 @@ flowchart LR
   "date": "2026-12-20",
   "api_level": 9,
   "notes_url": "https://github.com/singlebase-us/crew/releases/tag/v0.1.0",
+  "notes": "### Added\n\n- crew is released under the MIT license.",
   "assets": [
     { "name": "crew-0.1.0-x86_64-unknown-linux-musl.tar.gz", "kind": "cli", "os": "linux", "arch": "x86_64",
       "target": "x86_64-unknown-linux-musl", "size": 3456789, "sha256": "<64 个十六进制小写>" },
@@ -163,6 +165,7 @@ flowchart LR
 
 - `os` ∈ `linux | macos | windows`、`arch` ∈ `x86_64 | aarch64`（Rust `std::env::consts` 的写法）；`kind` ∈ `cli | app | installer`。
 - 读的一方忽略不认识的字段；`schema` 不是自己认识的值就拒绝，hint 让用户用一行命令重装。
+- `notes`（2026-12-14 增补，可选字符串）：这一版 `CHANGELOG.md` 小节的 Markdown 原文，不含 `## [x.y.z] - 日期` 标题行，含 `### Added` 等子标题与 `Upgrade notes`；首尾空行去掉、不带结尾换行。发布脚本给 GitHub Release 追加的「Install」「Missing platforms」两段**不进** `notes`（那是给 GitHub 页面看的，`notes.md` 才有）。上限 16 KiB（16384 字节，UTF-8），超了发布脚本在预检阶段拒绝并给 hint（CHANGELOG 这一节写太长，把细节留给 `notes_url`）。schema 仍为 1：只加可选字段。**旧版本兼容已核实**：`src/update/manifest.rs` 的 `Manifest` 没有 `deny_unknown_fields`，旧 crew 忽略 `notes`；`install.sh` 不解析 JSON（版本取自 `sha256.sum` 的文件名）；`install.ps1` 用 `ConvertFrom-Json` 只取用到的字段；外壳不解析清单。清单里没有 `notes`（旧版本发的清单）读作 `null`。
 - `sha256.sum` 是 `sha256sum` 的标准格式（`<hex>  <文件名>`），列出除它自己以外的全部资产（含 `crew-release.json`）。
 - 地址：最新版 `https://github.com/singlebase-us/crew/releases/latest/download/<资产>`，指定版本 `…/releases/download/v<v>/<资产>`。这是下载地址、不走 api.github.com，没有 API 限额；仓库是 private 时一律 404（第 5 节）。测试与镜像可用 `CREW_RELEASES_URL` 换掉 `https://github.com/singlebase-us/crew/releases` 这一整段（只认 `https://`、`file://`），其下布局不变：`<URL>/latest/download/<资产>`、`<URL>/download/v<版本>/<资产>`；`release-dist/<v>/` 是平铺目录，当本地 release 用时要先搭出这两层（2026-12-14 #461 评审补）。
 
@@ -171,7 +174,7 @@ flowchart LR
 - 版本：`x.y.z` 三段数字，0.x 阶段按 semver 的 0.x 约定（不兼容改动升 minor）。第一个公开版本是 `0.1.0`，自更新（#462、#463）做完、真机验收过之后才发（Q6）。
 - 三处同步：`Cargo.toml`、`desktop/Cargo.toml`、`desktop/tauri.conf.json`，加 `Cargo.lock` 里两个包的版本。新增 `arch_tests::release_versions_match`（三处相等），平时改错也当场失败。
 - tag：`v<x.y.z>`，annotated，消息 `crew <x.y.z>`；不签名。发出去的 tag 不移动、不删除；发错了就发下一个补丁版本。
-- `CHANGELOG.md`：仓库根，英文（同提交信息，面向英文社区），Keep a Changelog 格式：顶上 `## [Unreleased]`，下分 `Added` / `Changed` / `Fixed` / `Removed`，另有 `Upgrade notes`（数据格式变化、要重启员工、要同时更新 app 等）。发布脚本把 `[Unreleased]` 改成 `## [x.y.z] - YYYY-MM-DD` 并在上面补一个空的 `[Unreleased]`；`[Unreleased]` 是空的就拒绝发布（这条规则能失败）。这一节原文就是 GitHub Release 的说明，后面由脚本追加「Install」与「Missing platforms」两段。
+- `CHANGELOG.md`：仓库根，英文（同提交信息，面向英文社区），Keep a Changelog 格式：顶上 `## [Unreleased]`，下分 `Added` / `Changed` / `Fixed` / `Removed`，另有 `Upgrade notes`（数据格式变化、要重启员工、要同时更新 app 等）。发布脚本把 `[Unreleased]` 改成 `## [x.y.z] - YYYY-MM-DD` 并在上面补一个空的 `[Unreleased]`；`[Unreleased]` 是空的就拒绝发布（这条规则能失败）。这一节原文就是 GitHub Release 的说明，后面由脚本追加「Install」与「Missing platforms」两段；追加之前的这一节（去掉首尾空行）同时写进 `crew-release.json` 的 `notes`（§3.2），所以 app 与 `crew update --check` 显示的就是这段，不含安装说明。
 - 谁写：合并功能分支时由 Commander 在 `[Unreleased]` 下加一行（写进 teamup 手册的合并步骤，#464）。
 
 ### 3.4 发布脚本 `scripts/release.sh`
@@ -191,11 +194,11 @@ scripts/release.sh --abort 0.1.0    # 撤销还没推送的本地提交与 tag�
 
 | # | 阶段 | 做什么 | 失败时 |
 |---|---|---|---|
-| 1 | 预检 | 版本号是三段数字且大于最近的 `v*` tag；本地与远端都没有这个 tag（`git ls-remote --tags`，只读）；工作区干净；正式发布还要求在 `main` 上且 `git fetch` 后 `main == origin/main`、`gh auth status` 通过、`gh repo view --json visibility` 是 `PUBLIC`（private 时拒绝：安装脚本匿名下载会 404）；工具齐全（mingw、musl 的 rust-std、makensis 或能 `apt-get download`）；macOS 工具缺了只记 `missing`；磁盘护栏 | exit 1，什么都没改 |
+| 1 | 预检 | `[Unreleased]` 的正文（去掉首尾空行）不超过 16 KiB（`notes` 的上限，§3.2）；版本号是三段数字且大于最近的 `v*` tag；本地与远端都没有这个 tag（`git ls-remote --tags`，只读）；工作区干净；正式发布还要求在 `main` 上且 `git fetch` 后 `main == origin/main`、`gh auth status` 通过、`gh repo view --json visibility` 是 `PUBLIC`（private 时拒绝：安装脚本匿名下载会 404）；工具齐全（mingw、musl 的 rust-std、makensis 或能 `apt-get download`）；macOS 工具缺了只记 `missing`；磁盘护栏 | exit 1，什么都没改 |
 | 2 | 升版本 | 改三处版本与 `Cargo.lock`、整理 `CHANGELOG.md`；`git diff --name-only` 必须正好是这 5 个文件；提交 `chore(release): v<v>`，打 annotated tag | 撤销（见下） |
 | 3 | 检查 | `make check-all`（含 `install-test`、`release-test`、`install-test-win`）、`make i18n-release-check`；在 WSL 里再跑 `make win-test`（不在 WSL 时摘要写 `win-test: not run (not WSL)`） | 撤销 |
 | 4 | 构建 | `make dist-linux`（musl）、`make dist-windows`（包着 `scripts/desktop-installer.sh`：锁内先生成 Windows 版 `THIRD-PARTY-LICENSES.txt`，经环境变量 `CREW_INSTALLER_LICENSES` 交给脚本，与仓库根的 `LICENSE` 一起拷进 stage，由 `crew.nsi` 装进安装目录）、`make dist-macos`（可选），都带 `CREW_BUILD_CHANNEL=release`，走 make 的构建锁，编完在同一次加锁里把产物复制到 `$BIN_DIR/release/`（第 5 阶段只读这份副本） | 撤销 |
-| 5 | 组装 | 压缩包、setup.exe、两个安装脚本、许可证文件拷进 `release-dist/<v>/`；生成 `sha256.sum`、`crew-release.json`、`notes.md` | 撤销 |
+| 5 | 组装 | 压缩包、setup.exe、两个安装脚本、许可证文件拷进 `release-dist/<v>/`；生成 `sha256.sum`、`crew-release.json`（`notes` 取 CHANGELOG 本版小节原文）、`notes.md`（同一段原文再加「Install」「Missing platforms」） | 撤销 |
 | 6 | 校验 | `sha256sum -c`；清单与 `sha256.sum` 逐项一致；Linux 二进制静态链接（没有 `PT_INTERP`）且 `crew --version` 输出 `crew <v>`；WSL 里经 interop 跑 stage 的 `crew.exe --version`；macOS 产物是对应架构的 Mach-O、带 `LC_CODE_SIGNATURE`（arm64 必须有 ad-hoc 签名才能运行）；用 `file://` 把 `install.sh` 对 `release-dist/<v>/` 装进临时目录，装出的 `crew --version` 正确 | 撤销 |
 | 7 | 摘要 | 打印将要推送的提交（`git log origin/main..HEAD`）、tag、release 标题、每个资产的大小与 sha256、跑过 / 没跑的检查，**缺的平台每个单独一行 `MISSING: macOS aarch64 CLI — <原因>`**，以及闸门之后会执行的全部命令原文 | — |
 | 8 | 闸门 | 只从 `/dev/tty` 读：`Type the version (0.1.0) to publish, anything else cancels:`。干跑在这一步之前结束 | 打不开 `/dev/tty`（没有终端）或回答不等于版本号：exit 1，打印 `nothing was pushed`，保留本地提交、tag 与产物，并给出 `--resume` / `--abort` 两条命令 |
@@ -244,12 +247,12 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/singlebase-us/crew
 
 | 用法 | 行为 | 退出码 |
 |---|---|---|
-| `crew update --check` | 读清单，比较 `CARGO_PKG_VERSION`；stdout 一行：`crew 0.1.0 is up to date` 或 `crew 0.2.0 is available (you have 0.1.0); run crew update`；源码构建再加一行原因 | 0（有没有新版都是 0，看 `--json` 的 `newer`）；网络或清单错误 3；清单 `schema` 不认识 1 |
+| `crew update --check` | 读清单，比较 `CARGO_PKG_VERSION`；stdout 一行：`crew 0.1.0 is up to date` 或 `crew 0.2.0 is available (you have 0.1.0); run crew update`；源码构建再加一行原因；有新版且 `notes` 非空时，再空一行打印 `notes`（除换行、制表符外的控制字符先去掉：清单来自网络，ESC / OSC 序列到终端会生效；`--json` 与 serve 原样）；没有新版不打印 | 0（有没有新版都是 0，看 `--json` 的 `newer`）；网络或清单错误 3；清单 `schema` 不认识 1 |
 | `crew update` | 已是最新：同上，exit 0。否则先判断能不能替换（下面的「替换条件」），能就下载 `v<最新>` 的安装脚本到私有临时文件（`fsutil::create_private_temp_in`），带 `--dir <当前程序所在目录>` 运行（输出接到 crew 的 stderr），期限 10 分钟；装完跑 `<exe> --version` 必须是新版本；stdout `updated crew 0.1.0 → 0.2.0 (<exe>)`，stderr 提示「已经在跑的 `crew serve` / `crew mcp` 重启后才是新版」 | 0；不能替换 1（带 hint）；下载、脚本失败、装完版本没变 3 |
 | `--version <x.y.z>` | 装指定版本（可以降级，属于用户明确指定）；不带时取最新 | 同上；格式不对 2 |
 | `--json` | `--check` 时输出 `UpdateCheck`；更新时输出 `UpdateResult` | 同上 |
 
-`UpdateCheck`：`{"current", "latest", "newer", "build": "release|source", "exe", "updatable", "problem": null|{error,hint}, "notes_url", "api_level", "asset": null|{name,size}}`。`UpdateResult`：`{"from", "to", "exe", "problem": null|{error,hint}}`（`problem` 成功时可以是警告）。
+`UpdateCheck`：`{"current", "latest", "newer", "build": "release|source", "exe", "updatable", "problem": null|{error,hint}, "notes_url", "notes": null|string, "api_level", "asset": null|{name,size}}`。`notes` 来自清单的 `notes`（§3.2），清单没有就是 `null`；它是**最新版**那一版的日志，跨版本更新时不累积中间版本（用户 2026-12-14 定，Q9）。`UpdateResult`：`{"from", "to", "exe", "problem": null|{error,hint}}`（`problem` 成功时可以是警告）。
 
 **替换条件**（纯函数 `update::plan(os, exe, build, dir_has) -> Plan`，平台与文件探测作参数，Linux 的 `cargo test` 也覆盖 Windows 分支）：
 
@@ -398,6 +401,7 @@ flowchart TD
 | Q6 | 第一个版本与时机 | **自更新做完后发 0.1.0**（第一个公开版本就能自更新）；发布前的真机验收用本地产物 | 用户 | §3.3、§6.1 |
 | Q7 | Linux / macOS 缺省安装目录 | **`~/.local/bin`**，PATH 上已有 crew 时原地升级 | 用户（按推荐） | §3.5 |
 | Q8 | `crew mcp` 程序被换就自动 exec 新版 | **不做**：旧版本跑到员工重启为止，需要时 CHANGELOG 写「重启员工」 | 用户（按推荐） | §3.8 |
+| Q9 | 更新时带不带更新日志 | **app 里直接显示日志正文**（不只是 `notes_url` 链接）；跨版本更新**只显示最新一版**的日志。实现：清单加可选字段 `notes`（§3.2），`UpdateCheck` 加 `notes`（§3.6），schema 与 `API_LEVEL` 都不动（回复里只加字段，PLAN §4.31.3）。2026-12-14 用户在问答里选定（看板 crew-rs#476） | 用户 | §3.2、§3.3、§3.6；PLAN §4.41.1、§4.41.5、§4.41.6 |
 
 没有未决项。
 

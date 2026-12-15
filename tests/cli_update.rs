@@ -33,10 +33,29 @@ fn check_reports_newer_and_exits_0() {
     out.assert_code(0);
     assert_eq!(
         out.stdout,
-        format!("crew 99.0.0 is available (you have {CURRENT}); run crew update\n")
+        format!(
+            "crew 99.0.0 is available (you have {CURRENT}); run crew update\n\n{}\n",
+            release::notes_for("99.0.0")
+        )
     );
     // 只读：什么都没装，副本还是原来的程序。
     assert_eq!(version_of(&exe), format!("crew {CURRENT}"));
+}
+
+#[test]
+fn check_without_notes_prints_only_the_verdict() {
+    let mut sb = Sandbox::new();
+    let release = fake_release(&mut sb, "99.0.0");
+    release.publish_with_notes("99.0.0", true, None);
+    let exe = crew_copy(&sb);
+    let out = run(&sb, &exe, &["update", "--check"]);
+    out.assert_code(0);
+    assert_eq!(
+        out.stdout,
+        format!("crew 99.0.0 is available (you have {CURRENT}); run crew update\n")
+    );
+    let json = run(&sb, &exe, &["update", "--check", "--json"]).json();
+    assert_eq!(json["notes"], Value::Null);
 }
 
 #[test]
@@ -70,7 +89,8 @@ fn check_json_has_the_documented_fields() {
         json!({
             "current": CURRENT, "latest": "99.0.0", "newer": true, "build": "release",
             "exe": exe.display().to_string(), "updatable": true, "problem": null,
-            "notes_url": "https://example.invalid/releases/tag/v99.0.0", "api_level": 9,
+            "notes_url": "https://example.invalid/releases/tag/v99.0.0",
+            "notes": release::notes_for("99.0.0"), "api_level": 9,
             "asset": { "name": asset, "size": 1234 },
         })
     );
