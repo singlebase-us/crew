@@ -1,9 +1,6 @@
 <!-- i18n: source=README.zh-CN.md source-sha256=ad9e9ad8bf5a source-commit=3397cdb -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-dark.png">
-    <img alt="crew's staff page: the staff list on the left, one staff member's profile on the right" src="docs/img/hero-light.png">
-  </picture>
+  <img alt="crew: Coding agent hired as staff. Profile, Memory, Graph, Dispatch, Review, above a screenshot of the workspace: team flow graph next to two agent terminals" src="docs/img/banner.jpg">
 </p>
 
 <p align="center">
