@@ -148,7 +148,7 @@ make e2e                          # 真实 hc + 假 agent 联调（scripts/e2e-r
 ## Git
 
 - 在分配给你的分支或 worktree 上提交；不 push，不合并到 main（由 Commander 合并），不打 tag。
-- Conventional commit 风格（`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`）。**提交信息一律用英文**（标题与正文都是），面向英文社区；只有路径、标识符、`PLAN §N` 这类原文才保留汉字。**不要添加 Co-Authored-By 行**。
+- Conventional commit 风格（`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`）。**提交信息一律用英文**（标题与正文都是），面向英文社区；只有路径、标识符、`PLAN §N` 这类原文才保留汉字。**不要添加 Co-Authored-By 行**（项目的 `.claude/settings.json` 已关掉 Claude Code 的署名；`scripts/commit-trailers-check.sh` 在 `make check` 里查 `origin/main..HEAD`，命中即失败）。
 - 一个提交只做一件事；交付的分支上每个提交都必须能通过“格式与静态检查”里的命令（交付前用 `make check` 验最后一个提交；改动跨了 Rust 与前端时，中间提交至少过 `make cli`、所改部分的 `make test-file` / `test-lib` / `check-web`）。
 - 沙箱里 `.git` 只读、无法提交时，不要重试，也不要扩大权限：把改动留在工作区，在报告里列出文件，由 Commander 代为提交。
 

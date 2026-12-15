@@ -121,7 +121,7 @@ clippy: disk-guard ## 静态检查（警告即失败）
 test: disk-guard ## 全部测试（先编假程序，编与跑在同一次加锁里）
 	$(LOCK) sh -c '$(CARGO) build --examples && $(CARGO) test'
 
-check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check install-test release-test ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
+check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check install-test commit-trailers-check release-test ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
 check-all: disk-guard check win-clippy desktop-check desktop-win-clippy install-test-win ## 合并前的完整检查（含 Windows 与桌面外壳）
@@ -242,6 +242,10 @@ test-lib: disk-guard ## 只跑库的单元测试（先编假程序），可按�
 
 install-test: ## install/install.sh 的测试（file:// 假 release，只要 sh、curl、tar，几秒）
 	bash scripts/install-test.sh
+
+commit-trailers-check: ## 分支上未合入 main 的提交信息不得带 Co-Authored-By（先跑脚本自测，再查真实范围；几秒）
+	bash scripts/commit-trailers-check-test.sh
+	bash scripts/commit-trailers-check.sh
 
 install-test-win: ## install/install.ps1 的测试（WSL 里经 interop 调 powershell.exe；不装东西）
 	bash scripts/install-test-win.sh
