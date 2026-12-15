@@ -26,6 +26,8 @@ export interface UpdateLatest {
   current: string;
   latest: string;
   newer: boolean;
+  notes: string | null;
+  notes_url: string | null;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -68,7 +70,7 @@ export function parseUpdateView(value: unknown): UpdateView | null {
 export function parseUpdateLatest(value: unknown): UpdateLatest | null {
   const v = record(value);
   if (v === null || typeof v.current !== "string" || typeof v.latest !== "string" || typeof v.newer !== "boolean") return null;
-  return { current: v.current, latest: v.latest, newer: v.newer };
+  return { current: v.current, latest: v.latest, newer: v.newer, notes: typeof v.notes === "string" && new TextEncoder().encode(v.notes).length <= 16384 ? v.notes : null, notes_url: typeof v.notes_url === "string" ? v.notes_url : null };
 }
 
 function malformed(path: string): Error {

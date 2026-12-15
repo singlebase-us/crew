@@ -482,6 +482,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Install…": "安装…",
   "Check for updates": "检查更新",
   "Update crew app": "更新 crew 应用",
+  "Release notes": "更新说明",
+  "View release notes": "查看更新说明",
   "About and updates": "关于与更新",
   "Location": "位置",
   "App version": "应用版本",

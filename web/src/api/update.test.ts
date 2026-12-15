@@ -15,6 +15,13 @@ test("an update view with a wrong shape is refused", () => {
   assert.equal(parseUpdateView(null), null);
 });
 test("a latest reply needs current, latest and newer", () => {
-  assert.deepEqual(parseUpdateLatest({ current: "1.0.0", latest: "1.1.0", newer: true }), { current: "1.0.0", latest: "1.1.0", newer: true });
+  assert.deepEqual(parseUpdateLatest({ current: "1.0.0", latest: "1.1.0", newer: true }), { current: "1.0.0", latest: "1.1.0", newer: true, notes: null, notes_url: null });
   assert.equal(parseUpdateLatest({ current: "1.0.0", latest: "1.1.0" }), null);
+});
+
+test("latest notes accept at most 16384 UTF-8 bytes", () => {
+  const base = { current: "1", latest: "2", newer: true };
+  assert.equal(parseUpdateLatest({ ...base, notes: "é".repeat(8192) })?.notes?.length, 8192);
+  assert.equal(parseUpdateLatest({ ...base, notes: "é".repeat(8193) })?.notes, null);
+  assert.equal(parseUpdateLatest({ ...base, notes: 42 })?.notes, null);
 });

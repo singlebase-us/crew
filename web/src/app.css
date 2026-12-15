@@ -1121,3 +1121,16 @@ button.twisty:hover { color: var(--fg); }
 
 .update-entry { width: 100%; margin-bottom: 8px; text-align: left; }
 .wrap-lines { white-space: pre-wrap; }
+
+.release-notes { max-height: 240px; overflow: auto; overflow-wrap: anywhere; margin: 10px 0; }
+.release-notes h3 { font-size: 13px; margin: 12px 0 4px; }
+.release-notes p, .release-notes ul { margin: 6px 0; }
+.release-notes ul { padding-left: 22px; }
+.release-notes-details { margin-top: 10px; }
+.release-notes-details h3 { margin: 0; font-size: inherit; }
+.release-notes-toggle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 28px; padding: 0 6px 0 0; border-radius: var(--radius); font: inherit; color: var(--fg); text-align: left; }
+.release-notes-toggle:hover { background: var(--panel2); }
+.release-notes-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.release-notes-chevron { flex: none; color: var(--muted); transition: transform .12s ease; }
+.release-notes-details[data-state="open"] .release-notes-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .release-notes-chevron { transition: none; } }

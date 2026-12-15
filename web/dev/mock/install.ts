@@ -390,7 +390,7 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
       if (request.path === "/api/update/latest" && UPDATE === "check-fail") {
         return { status: 502, etag: null, contentType: "application/json", body: JSON.stringify({ error: "cannot fetch the release manifest: curl exited with code 22", hint: "the release is not public yet, or the version does not exist" }) };
       }
-      if (request.path === "/api/update/latest") return reply({ current: "1.0.0", latest: UPDATE === "latest" ? "1.0.0" : "1.1.0", newer: UPDATE !== "latest" });
+      if (request.path === "/api/update/latest") return reply({ current: "1.0.0", latest: UPDATE === "latest" ? "1.0.0" : "1.1.0", newer: UPDATE !== "latest", notes_url: "https://example.com/releases", notes: UPDATE === "long-notes" ? "### Added\n" + "- A long release note explains an improvement with `crew update` and a continuation\n  that should wrap naturally across the available width.\n".repeat(100) : "### Added\n- Run `crew update` to update.\n  This continuation wraps naturally.\n- **Safer links:** [site](https://example.com), [unsafe](javascript:alert).\n\nHTML stays text: <b>example</b>" });
       if (request.path === "/api/update") {
         if (request.method === "POST") {
           updateJob = { phase: "running", log: ["Downloading crew…"], result: null };
