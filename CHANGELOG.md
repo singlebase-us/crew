@@ -9,5 +9,12 @@ the text of its GitHub Release, so write entries for users.
 
 ### Added
 
+- A desktop workspace for agent terminals, staff profiles and memory, and the
+  team flow graph, with tabs and split panes.
+- Staff hiring, task dispatch, reporting and acceptance for pi, Claude Code and
+  Codex, backed by herdr-core terminals.
+- Project-aware staff memory, pinned skills and MCP servers, and session revival.
+- Release installers with SHA-256 verification, plus CLI and app update checks.
+
 - crew is released under the MIT license; each download includes `LICENSE` and
   `THIRD-PARTY-LICENSES.txt`.
