@@ -15,6 +15,9 @@ pub struct Manifest {
     pub api_level: Option<u32>,
     #[serde(default)]
     pub notes_url: Option<String>,
+    /// 这一版 CHANGELOG 小节的 Markdown 原文（ADR 0012 §3.2）；旧清单没有。
+    #[serde(default)]
+    pub notes: Option<String>,
     #[serde(default)]
     pub assets: Vec<Asset>,
     #[serde(default)]

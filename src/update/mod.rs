@@ -235,6 +235,7 @@ pub struct UpdateCheck {
     pub updatable: bool,
     pub problem: Option<Problem>,
     pub notes_url: Option<String>,
+    pub notes: Option<String>,
     pub api_level: Option<u32>,
     pub asset: Option<AssetView>,
 }
@@ -264,6 +265,7 @@ impl UpdateCheck {
             updatable: problem.is_none(),
             problem,
             notes_url: manifest.notes_url.clone(),
+            notes: manifest.notes.clone(),
             api_level: manifest.api_level,
             asset: manifest
                 .asset_for(std::env::consts::OS, std::env::consts::ARCH)
@@ -285,6 +287,14 @@ impl UpdateCheck {
         );
         if let Some(problem) = &self.problem {
             text.push_str(&format!("\nnote: {}", problem.error));
+        }
+        if let Some(notes) = self.notes.as_deref().filter(|n| !n.trim().is_empty()) {
+            // 清单来自网络，原文里的 ESC / OSC 到了终端会生效；只留换行与制表符（--json 与 serve 照旧原样给页面）。
+            let safe: String = notes
+                .chars()
+                .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+                .collect();
+            text.push_str(&format!("\n\n{safe}"));
         }
         text
     }

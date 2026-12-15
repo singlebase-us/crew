@@ -99,6 +99,17 @@ fn latest_matches_cli_json() {
     assert_eq!(from_serve, from_cli);
     assert_eq!(from_serve["latest"], "99.0.0");
     assert_eq!(from_serve["newer"], true);
+    assert_eq!(from_serve["notes"], release::notes_for("99.0.0"));
+}
+
+#[test]
+fn latest_has_null_notes_when_the_manifest_has_none() {
+    let (sb, release, exe) = setup("99.0.0");
+    release.publish_with_notes("99.0.0", true, None);
+    let serve = serve_copy(&sb, &exe);
+    let body = serve.get_json("/api/update/latest");
+    assert_eq!(body["notes"], Value::Null);
+    assert_eq!(body["latest"], "99.0.0");
 }
 
 #[test]

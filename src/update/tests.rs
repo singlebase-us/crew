@@ -142,6 +142,7 @@ fn check_says_whether_a_newer_release_exists() {
         version: version.to_owned(),
         api_level: Some(9),
         notes_url: None,
+        notes: Some("### Added\n\n- A thing.".to_owned()),
         assets: Vec::new(),
         missing: Vec::new(),
     };
@@ -159,10 +160,34 @@ fn check_says_whether_a_newer_release_exists() {
     assert_eq!(
         newer.render(),
         format!(
-            "crew 99.0.0 is available (you have {}); run crew update\nnote: this crew was built from source (commit abc1234)",
+            "crew 99.0.0 is available (you have {}); run crew update\nnote: this crew was built from source (commit abc1234)\n\n### Added\n\n- A thing.",
             current_version()
         )
     );
+    // 没有 notes（旧清单）或 notes 只有空白时，只打结论。
+    let mut bare = manifest("99.0.0");
+    for notes in [None, Some("  \n".to_owned())] {
+        bare.notes = notes;
+        let check = UpdateCheck::new(&ctx, &plan, &bare).unwrap();
+        assert_eq!(
+            check.render(),
+            format!(
+                "crew 99.0.0 is available (you have {}); run crew update\nnote: this crew was built from source (commit abc1234)",
+                current_version()
+            )
+        );
+    }
+    // 清单来自网络：ESC / OSC / CR 等控制字符不能原样到终端，换行与制表符保留。
+    bare.notes = Some("- a\ttab\n- \u{1b}]0;pwned\u{7} \u{1b}[2Jred\r\u{85}\n".to_owned());
+    let check = UpdateCheck::new(&ctx, &plan, &bare).unwrap();
+    assert!(
+        check
+            .render()
+            .ends_with("\n\n- a\ttab\n- ]0;pwned [2Jred\n")
+    );
+    assert!(!check.render().contains(['\u{1b}', '\u{7}', '\r', '\u{85}']));
+    assert_eq!(check.notes.as_deref(), bare.notes.as_deref());
+    // 已是最新时不打印日志。
     let same = UpdateCheck::new(&ctx, &plan, &manifest(current_version())).unwrap();
     assert!(!same.newer);
     assert_eq!(

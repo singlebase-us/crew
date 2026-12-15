@@ -42,6 +42,19 @@ fn manifest_picks_the_asset_for_this_platform() {
 }
 
 #[test]
+fn manifest_notes_are_optional_and_kept_verbatim() {
+    let manifest = Manifest::parse(SAMPLE.as_bytes(), REINSTALL).unwrap();
+    assert_eq!(manifest.notes, None);
+    let with_notes = r####"{"schema": 1, "version": "0.2.0",
+        "notes": "### Added\n\n- A \"quoted\" thing, 中文.\n\n### Upgrade notes\n\n- Restart."}"####;
+    let manifest = Manifest::parse(with_notes.as_bytes(), REINSTALL).unwrap();
+    assert_eq!(
+        manifest.notes.as_deref(),
+        Some("### Added\n\n- A \"quoted\" thing, 中文.\n\n### Upgrade notes\n\n- Restart.")
+    );
+}
+
+#[test]
 fn manifest_refuses_an_unknown_schema() {
     for text in [
         r#"{"schema": 2, "version": "0.1.0"}"#,

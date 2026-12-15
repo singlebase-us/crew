@@ -360,6 +360,74 @@ missing_platform_is_listed_in_the_summary_manifest_and_notes() {
   assert_contains "$(cat "$OUT/notes.md")" "- A thing."
 }
 
+manifest_notes_are_the_changelog_section_without_the_install_text() {
+  sandbox
+  printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- A "quoted" thing, 中文.\n  Second line.\n\n### Upgrade notes\n\n- Restart `crew serve`.\n\n## [0.0.1] - 2026-01-01\n\n- Old.\n' > CHANGELOG.md
+  rel_changelog_roll CHANGELOG.md 0.2.0 2026-12-20
+  OUT=$T/out; mkdir -p "$OUT"; : > "$OUT/.assets.tsv"; : > "$OUT/.missing.tsv"
+  printf 'x' > "$OUT/install.sh"; rel_add_asset "$OUT" install.sh installer "" "" ""
+  rel_add_missing "$OUT" cli macos aarch64 "no macOS SDK on the build machine"
+  rel_changelog_notes CHANGELOG.md 0.2.0 > "$T/body.md"
+  rel_write_manifest "$OUT" 0.2.0 abc1234 2026-12-20 9 https://github.com/o/r/releases/tag/v0.2.0 "$T/body.md"
+  rel_write_notes "$OUT" 0.2.0 o/r
+  # The same through stage 5 itself, so the wiring in rel_assemble is covered, not only its parts.
+  rb=$(rel_release_bin_dir); mkdir -p "$rb/windows/stage"
+  printf '#!/bin/sh\n' > "$rb/crew-$REL_CLI_TARGET"; printf 'MZ\n' > "$rb/windows/crew-0.2.0-x64-setup.exe"
+  ASM=$T/assembled; mkdir -p "$ASM" "$T/inst"; echo sh > "$T/inst/install.sh"; echo ps > "$T/inst/install.ps1"; export REL_INSTALL_DIR=$T/inst
+  rel_assemble "$ASM" 0.2.0 2026-12-20 > "$T/assemble.log" 2>&1 || die "rel_assemble: $(cat "$T/assemble.log")"
+  # A sentinel after the text: $(...) would eat a trailing newline and hide it.
+  asm_notes=$(python3 -I -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["notes"] + "|")' "$ASM/crew-release.json")
+  assert_eq "$asm_notes" "$(printf '### Added\n\n- A "quoted" thing, 中文.\n  Second line.\n\n### Upgrade notes\n\n- Restart `crew serve`.|')" "rel_assemble writes the section as notes"
+  want=$(printf '### Added\n\n- A "quoted" thing, 中文.\n  Second line.\n\n### Upgrade notes\n\n- Restart `crew serve`.')
+  got=$(python3 -I -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["notes"] + "|")' "$OUT/crew-release.json")
+  assert_eq "$got" "$want|" "manifest notes, with no trailing newline"
+  got=${got%|}
+  assert_eq "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema"])' "$OUT/crew-release.json")" 1 "schema stays 1"
+  assert_not_contains "$got" "## Install"; assert_not_contains "$got" "Missing platforms"; assert_not_contains "$got" "## [0.2.0]"
+  assert_contains "$(cat "$OUT/notes.md")" "$want"
+  assert_contains "$(cat "$OUT/notes.md")" "## Install"
+  assert_contains "$(cat "$OUT/notes.md")" "## Missing platforms"
+}
+
+notes_over_the_limit_are_refused_in_preflight() {
+  sandbox
+  # The notes are "### Added", a blank line and X.
+  for extra in 0 1; do
+    bullet=$(python3 -I -c 'import sys; print("- " + "x" * (int(sys.argv[1]) - 11 - 2 + int(sys.argv[2])))' 16384 "$extra")
+    printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n%s\n\n## [0.0.1] - 2026-01-01\n\n- Old.\n' "$bullet" > CHANGELOG.md
+    git commit -qam "notes $extra"
+    out=$(rel_preflight_git dry 0.2.0 2>&1); rc=$?
+    if [ "$extra" = 0 ]; then
+      assert_eq "$rc" 0 "exactly the limit passes: $out"
+    else
+      assert_eq "$rc" 1 "one byte over is refused"
+      assert_contains "$out" "is 16385 bytes, over the 16384 byte limit"
+      assert_contains "$out" "hint: shorten the entry"
+    fi
+  done
+  assert_eq "$(git tag -l)" "" "nothing tagged"
+}
+
+notes_with_control_characters_are_refused_in_preflight() {
+  sandbox
+  printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- tab\there is fine.\n- bad \033]0;pwned\007 title.\n\n## [0.0.1] - 2026-01-01\n\n- Old.\n' > CHANGELOG.md
+  git commit -qam "esc"
+  out=$(rel_preflight_git dry 0.2.0 2>&1); rc=$?
+  assert_eq "$rc" 1 "exit code"
+  assert_contains "$out" "line 4 of the entry has the control character U+001B"
+  assert_contains "$out" "hint: remove it"
+  printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- tab\there is fine.\n\n## [0.0.1] - 2026-01-01\n\n- Old.\n' > CHANGELOG.md
+  git commit -qam "clean"
+  out=$(rel_preflight_git dry 0.2.0 2>&1); assert_eq "$?" 0 "a tab is allowed: $out"
+}
+
+crlf_changelog_gives_notes_without_carriage_returns() {
+  sandbox
+  printf '# Changelog\r\n\r\n## [Unreleased]\r\n\r\n### Added\r\n\r\n- A thing.\r\n\r\n## [0.0.1] - 2026-01-01\r\n\r\n- Old.\r\n' > CHANGELOG.md
+  got=$(rel_changelog_notes CHANGELOG.md Unreleased | od -An -c | tr -d ' \n')
+  assert_eq "$got" '###Added\n\n-Athing.\n' "no CR, no leading or trailing blank line"
+}
+
 fixture_release_matches_the_checked_in_copy() {
   tar --version 2>/dev/null | grep -q 'GNU tar' || { echo "skipped: needs GNU tar for byte-identical archives"; return 0; }
   sandbox
