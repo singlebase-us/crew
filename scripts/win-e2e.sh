@@ -139,10 +139,11 @@ jq -e --arg hc "$HC_WIN" '(keys == ["hc","method","params"]) and .hc == [$hc, "c
 say "ok：两种 dry-run 形状正确，没有启动终端"
 
 say "== 1. 真实派活经 hc connect"
+hcw run --bg --name t-e2e --cwd "$(w "$WORK/repo")" -- cmd.exe /d /c ping -n 600 127.0.0.1 >/dev/null || fail "启动汇报目标失败"
 crew "${RUN[@]}" --name "$N-a" --json >"$WORK/run-a.json" 2>"$WORK/run-a.err" \
   || fail "派活失败：$(cat "$WORK/run-a.err")"
 STARTED+=("$N-a")
-jq -e '(keys == ["address","cwd","instance","project_key","prompt_bytes","sent","session","staff"]) and (.session | length > 0)
+jq -e '(keys == ["address","cwd","doing","instance","liaisons","project_key","prompt_bytes","reports_to","sent","session","staff"]) and (.session | length > 0)
   and .instance == "'"$N-a"'" and .staff == "e2e-pi" and .sent == null' "$WORK/run-a.json" >/dev/null \
   || fail "成功输出的字段不对：$(cat "$WORK/run-a.json")"
 ADDR_A=$(jq -r .address "$WORK/run-a.json")
@@ -168,7 +169,7 @@ done
 [ "$(grep -ci '^PATH=' "$WORK/agent-env.txt")" = 1 ] || fail "agent 的环境里 PATH 不止一份"
 hcw get "$ADDR_A" >"$WORK/get-a.json" || fail "hc get $ADDR_A 失败"
 jq -e --arg cwd "$(w "$WORK/repo")" --arg session "$(jq -r .session "$WORK/run-a.json")" \
-  '.labels == {"crew":"1","crew.staff":"e2e-pi","crew.project":.labels["crew.project"],"crew.session":$session}
+  '.labels == {"crew":"1","crew.staff":"e2e-pi","crew.project":.labels["crew.project"],"crew.session":$session,"crew.reports_to":"t-e2e"}
   and (.labels["crew.project"] | length > 0) and .cwd == $cwd and .parent == null' "$WORK/get-a.json" >/dev/null \
   || fail "终端的 labels / cwd / parent 不对：$(jq -c '{labels,cwd,parent}' "$WORK/get-a.json")"
 [ "$(hcw ls --json --label crew.staff=e2e-pi | jq -r '[.terminals[].name] | join(",")')" = "$N-a" ] \
@@ -220,16 +221,20 @@ PARENT=$(hcw get "$ADDR_D" | jq -r .parent)
 [ "$PARENT" = "$BOSS" ] || fail "新终端的父终端应是调用方 $BOSS，实际 $PARENT"
 mapfile -t FILES < <(compgen -G "$PROMPT_DIR/hc-$N-d-*.md")
 [ "${#FILES[@]}" = 1 ] || fail "应有一个 $N-d 的提示文件"
-grep -q "hc send $BOSS" "${FILES[0]}" || fail "回报地址应取调用方的 \$HC_TERMINAL_ID（$BOSS）"
-say "ok：$ADDR_D 的父终端是 $BOSS，系统提示里的回报地址是 $BOSS"
+jq -e --arg boss "$N-boss" '.reports_to == $boss' "$WORK/run-d.json" >/dev/null \
+  || fail "汇报结果：$(jq -c . "$WORK/run-d.json")"
+hcw get "$ADDR_D" | jq -e --arg boss "$N-boss" '.labels["crew.reports_to"] == $boss' >/dev/null \
+  || fail "终端汇报标签应为 $BOSS"
+say "ok：$ADDR_D 的父终端是 $BOSS，汇报对象是 $N-boss"
 
 # hc 0.1.22 的已知问题：启动一个不是有效映像的 .exe 失败后，同一个 core 之后的启动、kill 都报
 # 「the holder did not answer」（不存在的路径不会）。所以这一步放在最后，并换一个只用于这一步的
-# 测试 core（里面不会有在线终端），主测试 core 的终端照常由 cleanup 清理。
+# 测试 core（只保留汇报目标），主测试 core 的终端照常由 cleanup 清理。
 say "== 4. hc 启动终端失败：exit 3，删掉本次的提示文件"
 printf 'not a program\n' >"$WORK/bin/broken.exe"
 BROKEN_SESSION="$HC_SESSION-broken"
 win_hc_claim "$BROKEN_SESSION" || fail "不能确认第 4 步的测试 core 是本脚本的"
+HC_SESSION=$BROKEN_SESSION hcw run --bg --name t-e2e --cwd "$(w "$WORK/repo")" -- cmd.exe /d /c ping -n 600 127.0.0.1 >/dev/null || fail "启动汇报目标失败"
 HC_SESSION=$BROKEN_SESSION CREW_PI=$(w "$WORK/bin/broken.exe") \
   crew "${RUN[@]}" --name "$N-c" --json >"$WORK/run-c.json" 2>"$WORK/run-c.err"
 CODE=$?
@@ -239,7 +244,7 @@ grep -q '^hint: ' "$WORK/run-c.err" || fail "失败信息应带提示"
 if compgen -G "$PROMPT_DIR/hc-$N-c-*.md" >/dev/null; then
   fail "hc 启动失败后本次的提示文件应被删掉：$(command ls "$PROMPT_DIR")"
 fi
-[ "$(HC_SESSION=$BROKEN_SESSION hcw ls --json --all | jq '.terminals | length')" = 0 ] \
+[ "$(HC_SESSION=$BROKEN_SESSION hcw ls --json --all | jq '.terminals | length')" = 1 ] \
   || fail "启动失败不应留下终端"
 say "ok：失败的派活 exit 3，没留下文件"
 
