@@ -235,7 +235,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/singlebase-us/crew
 **`install.ps1`（Windows）**
 
 - 参数：`-Version`、`-InstallDir`（缺省 `$env:LOCALAPPDATA\Programs\crew`，与 NSIS 一致）、`-NoModifyPath`、`-WaitPid <pid>`、`-Relaunch`、`-DryRun`。下载一律用 `%SystemRoot%\System32\curl.exe`（同 §4.37，Windows 10 1803 起自带）。
-- 步骤：读 `crew-release.json`，取 `kind = app, os = windows, arch = x86_64`（ARM64 Windows 用 x64 仿真，打印一句）；下载 setup.exe 到 `%TEMP%` 下的新目录，用 .NET `SHA256` 校验（`Get-FileHash` 在 PowerShell 7 拉起 5.1 时会失败，同 hc 的 `install.ps1`）；有 `-WaitPid` 时最多等 60 秒让那个进程退出；删掉安装目录里删得掉的 `*.*.old`；载荷全部文件（`crew.exe`、`crew-desktop.exe`、`WebView2Loader.dll`）只要存在就一律改名为 `<名>.<旧版本>.old`，不论是否在运行（Kanzo 的做法，运行中的 exe 与已加载的 dll 可以改名、不能覆盖；全部改名也让它们成为回滚用的备份，否则 setup 中途失败会留下新旧混装；NSIS 的「在运行就拒绝」因此不再挡住，但我们仍不结束任何进程）；运行 `setup.exe /S /D=<安装目录>`；任何一步失败就把改名的文件全部改回去，成功后删掉能删的 `.old`；核对 `<安装目录>\crew.exe --version`。
+- 步骤：读 `crew-release.json`，取 `kind = app, os = windows, arch = x86_64`（ARM64 Windows 用 x64 仿真，打印一句）；下载 setup.exe 到 `%TEMP%` 下的新目录，用 .NET `SHA256` 校验（`Get-FileHash` 在 PowerShell 7 拉起 5.1 时会失败，同 hc 的 `install.ps1`）；有 `-WaitPid` 时最多等 60 秒让那个进程退出；删掉安装目录里删得掉的 `*.*.old`；载荷全部文件（`crew.exe`、`crew-desktop.exe`、`WebView2Loader.dll`）只要存在就一律改名为 `<名>.<旧版本>.old`（旧版本取自 `crew-desktop.exe` 的 FileVersion，`crew.exe` 没有版本资源；读不到写 `old`），不论是否在运行（Kanzo 的做法，运行中的 exe 与已加载的 dll 可以改名、不能覆盖；全部改名也让它们成为回滚用的备份，否则 setup 中途失败会留下新旧混装；NSIS 的「在运行就拒绝」因此不再挡住，但我们仍不结束任何进程）；运行 `setup.exe /S /D=<安装目录>`；任何一步失败就把改名的文件全部改回去，成功后删掉能删的 `.old`；核对 `<安装目录>\crew.exe --version`。
 - PATH：安装目录不在注册表的用户 PATH 里时加进去并广播 `WM_SETTINGCHANGE`（同 hc 的 `install.ps1`；`-NoModifyPath` 不加）。已经开着的终端要重开才看得到。
 - `-Relaunch`：结束后启动 `crew-desktop.exe`（成功是新版，失败是改回来的旧版）；失败时先弹一个消息框说明原因与日志路径（`%TEMP%\crew-update-<时间>.log`），因为发起更新的外壳此时已经退出。
 - NSIS 同步改一处：卸载时 `Delete "$INSTDIR\*.*.old"`，否则 `RMDir` 删不掉安装目录。
@@ -273,7 +273,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/singlebase-us/crew
 外壳（`desktop/src/update.rs`，只在 Windows 上可用）：
 
 - `get_desktop` 加两个回复字段：`appVersion`（外壳的 `CARGO_PKG_VERSION`）、`appUpdatable`（发布构建，且外壳所在目录有 `uninstall.exe`；Linux、macOS 恒为 `false`）。只加字段，IPC 不升版本。
-- 新命令 `update_app({version})`：版本必须是三段数字；用 `%SystemRoot%\System32\curl.exe -fsSL --proto =https --max-time 60 <…/download/v<version>/install.ps1> -o <%TEMP%\crew-update-<pid>.ps1>` 下载；以 `CREATE_NO_WINDOW | DETACHED_PROCESS` 启动 `<System32>\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <ps1> -Version <v> -InstallDir <外壳所在目录> -WaitPid <外壳 pid> -Relaunch`；起来了就走托盘「退出」同一条路（停 serve、关窗口）。下载或启动失败时返回错误、外壳不退出。外壳不读清单、不比版本。外壳与 `install.ps1` 也认 `CREW_RELEASES_URL`（只认 `https://`、`file://`），给发布前的真机验收用本地产物（第 6.1 节）。
+- 新命令 `update_app({version})`：版本必须是三段数字；用 `%SystemRoot%\System32\curl.exe -fsSL --proto =https --max-time 60 <…/download/v<version>/install.ps1> -o <%TEMP%\crew-update-<pid>.ps1>` 下载；以只带 `CREATE_NO_WINDOW` 的创建标志、stdio 全接 null 启动（不带 `DETACHED_PROCESS`：Windows PowerShell 5.1 没有控制台时退出码 0 却不执行 `-File`，2026-12-14 真机验收实测；`powershell.exe` 不受外壳退出牵连，外壳进程所在的 job 没有 kill-on-close，所以不加 `CREATE_BREAKAWAY_FROM_JOB`）`<System32>\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <ps1> -Version <v> -InstallDir <外壳所在目录> -WaitPid <外壳 pid> -Relaunch`；起来了就走托盘「退出」同一条路（停 serve、关窗口）。下载或启动失败时返回错误、外壳不退出。外壳不读清单、不比版本。外壳与 `install.ps1` 也认 `CREW_RELEASES_URL`（只认 `https://`、`file://`），给发布前的真机验收用本地产物（第 6.1 节）。
 - `crew.json` capability 加 `update_app`；选择页不给。
 
 页面（#463，界面先出 demo 给用户看）：

@@ -107,6 +107,13 @@ fn arguments(
     Ok((curl, ps))
 }
 
+/// `CREATE_NO_WINDOW`, the creation flags of curl and of the installer. `DETACHED_PROCESS` must
+/// not be added: Windows PowerShell 5.1 started without a console exits 0 and never runs `-File`
+/// (real-machine run, 2026-12-14). `scripts/install-test-win.sh` reads this line and starts a real
+/// `powershell.exe` with this value, so the number is written once, here.
+#[cfg(any(windows, test))]
+const SPAWN_FLAGS: u32 = 0x08000000;
+
 #[cfg(windows)]
 pub fn run(version: &str) -> Result<(), Problem> {
     run_once(&STARTED, || start_update(version))
@@ -115,7 +122,7 @@ pub fn run(version: &str) -> Result<(), Problem> {
 #[cfg(windows)]
 fn start_update(version: &str) -> Result<(), Problem> {
     use std::os::windows::process::CommandExt;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     const INSTALL_HINT: &str =
         "only an installed release build can update itself; install the app from the release";
     const DOWNLOAD_HINT: &str = "check the network or CREW_RELEASES_URL, then try again";
@@ -139,7 +146,7 @@ fn start_update(version: &str) -> Result<(), Problem> {
         .map_err(|e| Problem::new(e, "check the version and CREW_RELEASES_URL, then try again"))?;
     let output = Command::new(system32.join("curl.exe"))
         .args(curl)
-        .creation_flags(0x08000000)
+        .creation_flags(SPAWN_FLAGS)
         .output()
         .map_err(|e| Problem::new(format!("could not start curl: {e}"), DOWNLOAD_HINT))?;
     if !output.status.success() {
@@ -151,7 +158,10 @@ fn start_update(version: &str) -> Result<(), Problem> {
     }
     Command::new(system32.join("WindowsPowerShell/v1.0/powershell.exe"))
         .args(ps)
-        .creation_flags(0x08000000 | 0x00000008)
+        .creation_flags(SPAWN_FLAGS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|e| Problem::new(format!("could not start installer: {e}"), START_HINT))?;
     Ok(())
@@ -168,6 +178,18 @@ pub fn run(_version: &str) -> Result<(), Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installer_is_started_without_a_window_and_never_detached() {
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        assert_eq!(SPAWN_FLAGS, CREATE_NO_WINDOW);
+        assert_eq!(SPAWN_FLAGS & DETACHED_PROCESS, 0);
+        // Every call site passes the constant itself, so no flag can be ORed in next to it.
+        let source = include_str!("update.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(code.matches(".creation_flags(").count(), 2);
+        assert_eq!(code.matches(".creation_flags(SPAWN_FLAGS)").count(), 2);
+    }
     #[test]
     fn update_app_argv_is_exact() {
         let (curl, ps) = arguments(

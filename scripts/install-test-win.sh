@@ -36,7 +36,10 @@ mkrelease() {
 }
 # ps <参数…>：结果在 $out、$err、$code。
 ps() {
-  CREW_RELEASES_URL="file:///$wwork/rel" WSLENV=CREW_RELEASES_URL powershell.exe -NoProfile -NonInteractive \
+  # TEMP/TMP point into $work: install.ps1 writes crew-update-<stamp>.log and its download dir to the temp dir,
+  # and a test must not leave those in the real %TEMP%.
+  mkdir -p "$work/tmp"
+  CREW_RELEASES_URL="file:///$wwork/rel" TEMP="$wwin\\tmp" TMP="$wwin\\tmp" WSLENV=CREW_RELEASES_URL:TEMP:TMP powershell.exe -NoProfile -NonInteractive \
     -ExecutionPolicy Bypass -File "$wwin\\install.ps1" "$@" >"$work/out" 2>"$work/err"
   code=$?
   out=$(tr -d '\r' <"$work/out")
@@ -75,7 +78,7 @@ test_sha256_mismatch_is_refused() {
   check "says checksum mismatch" contains "$err" "checksum mismatch for crew-0.1.0-x64-setup.exe"
   check "has a hint" contains "$err" $'\nhint: '
   check "install dir not created" [ ! -e "$work/dest" ]
-  check "temp download removed" [ -z "$(ls -d "$work"/../crew-install-????????????????????????????????  2>/dev/null)" ]
+  check "temp download removed" [ -z "$(ls -d "$work"/tmp/crew-install-* 2>/dev/null)" ]
 }
 
 test_unknown_manifest_schema_is_refused() {
@@ -167,9 +170,42 @@ test_missing_option_values_are_usage_errors() {
   check "unknown option exits 2" [ "$code" = 2 ]
 }
 
+test_old_files_are_named_after_the_installed_version() {
+  fake_setup 2 new   # fails after the renames; the log names every backup
+  mkrelease 1 1 crew-0.1.0-x64-setup.cmd "$work/setup.cmd"
+  old_files
+  # A real exe with a version resource stands in for crew-desktop.exe.
+  cp /mnt/c/Windows/System32/whoami.exe "$work/dest/crew-desktop.exe"
+  local want log
+  want=$(powershell.exe -NoProfile -NonInteractive -Command "(Get-Item '$wwin\\dest\\crew-desktop.exe').VersionInfo.FileVersion" | tr -d '\r' | grep -o '^[0-9]*\.[0-9]*\.[0-9]*')
+  check "the stand-in has a version" [ -n "$want" ] || return
+  rm -f "$work"/tmp/crew-update-*.log   # earlier tests wrote logs here too
+  ps -InstallDir "$wwin\\dest" -NoModifyPath
+  log=$(cat "$work"/tmp/crew-update-*.log 2>/dev/null | tr -d '\r')
+  check "crew-desktop.exe is renamed to <name>.<version>.old" contains "$log" "renamed $wwin\\dest\\crew-desktop.exe to $wwin\\dest\\crew-desktop.exe.$want.old"
+  check "crew.exe takes the same version" contains "$log" "to $wwin\\dest\\crew.exe.$want.old"
+  check "no .old.old name" [ -z "$(printf '%s' "$log" | grep '\.old\.old')" ]
+}
+
+# 与外壳（desktop/src/update.rs 的 SPAWN_FLAGS）完全相同的创建标志真起 powershell.exe -File：探针脚本必须写出文件。
+# 标志值从源码那一行读，不另写一份；有人加回 DETACHED_PROCESS（0x8），PowerShell 5.1 退出码 0 却不跑脚本，这条就红。
+test_the_updater_flags_really_run_a_powershell_script() {
+  local flags
+  flags=$(sed -n 's/^const SPAWN_FLAGS: u32 = \(0x[0-9A-Fa-f_]*\);.*/\1/p' "$root/desktop/src/update.rs" | tr -d '_')
+  check "SPAWN_FLAGS is found in desktop/src/update.rs" [ -n "$flags" ] || return
+  rm -f "$work/probe-ran.txt"
+  printf 'Set-Content -LiteralPath "%s" -Value ran\r\n' "$wwin\\probe-ran.txt" >"$work/probe.ps1"
+  cp "$root/scripts/install-test-spawn.ps1" "$work/spawn.ps1"
+  powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$wwin\\spawn.ps1" -Flags "$flags" -Probe "$wwin\\probe.ps1" >"$work/out" 2>"$work/err"
+  code=$?
+  out=$(tr -d '\r' <"$work/out"); err=$(tr -d '\r' <"$work/err")
+  check "spawn.ps1 ran with flags $flags" [ "$code" = 0 ] || return
+  check "the probe script was run by powershell.exe -File with flags $flags" [ -f "$work/probe-ran.txt" ]
+}
+
 for t in test_dry_run_prints_the_plan test_sha256_mismatch_is_refused test_unknown_manifest_schema_is_refused \
   test_a_release_without_the_windows_app_is_reported test_a_missing_release_exits_3 \
-  test_a_failing_setup_puts_every_old_file_back test_setup_that_wrote_new_files_and_failed_is_rolled_back test_a_setup_that_leaves_a_crew_that_does_not_report_its_version_is_rolled_back test_missing_option_values_are_usage_errors; do
+  test_a_failing_setup_puts_every_old_file_back test_setup_that_wrote_new_files_and_failed_is_rolled_back test_a_setup_that_leaves_a_crew_that_does_not_report_its_version_is_rolled_back test_missing_option_values_are_usage_errors test_old_files_are_named_after_the_installed_version test_the_updater_flags_really_run_a_powershell_script; do
   run_test "$t"
 done
 echo "install-test-win: $passed passed, $failed failed"

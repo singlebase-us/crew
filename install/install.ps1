@@ -8,8 +8,9 @@
 # hand. CREW_RELEASES_URL replaces https://github.com/singlebase-us/crew/releases
 # (https:// and file:// only).
 # Stops no process: crew.exe, crew-desktop.exe and WebView2Loader.dll are all
-# renamed to <name>.<old version>.old first (a running exe or loaded dll can be
-# renamed, not overwritten; the renamed files are the rollback), then the new
+# renamed to <name>.<old version>.old first (the version comes from crew-desktop.exe;
+# crew.exe has no version resource). A running exe or loaded dll can be
+# renamed, not overwritten; the renamed files are the rollback. Then the new
 # setup.exe is run. Exit: 0 installed, 1 refused (checksum, unsupported), 2 usage,
 # 3 download or setup failed. Under `irm | iex` failures throw instead of exiting.
 
@@ -139,9 +140,10 @@ try {
     if (Test-Path -LiteralPath $installDir) {
         Get-ChildItem -LiteralPath $installDir -Filter "*.*.old" -File -ErrorAction SilentlyContinue |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-        $crewExe = Join-Path $installDir "crew.exe"
-        $old = if (Test-Path -LiteralPath $crewExe) { (Get-Item -LiteralPath $crewExe).VersionInfo.FileVersion } else { "" }
-        if (-not $old) { $old = "old" }
+        # crew-desktop.exe has a version resource, crew.exe does not.
+        $appExe = Join-Path $installDir "crew-desktop.exe"
+        $old = if (Test-Path -LiteralPath $appExe) { [string](Get-Item -LiteralPath $appExe).VersionInfo.FileVersion } else { "" }
+        $old = if ($old -match '^\d+\.\d+\.\d+') { $Matches[0] } else { "old" }
         foreach ($name in "crew.exe", "crew-desktop.exe", "WebView2Loader.dll") {
             $path = Join-Path $installDir $name
             if (-not (Test-Path -LiteralPath $path)) { continue }
