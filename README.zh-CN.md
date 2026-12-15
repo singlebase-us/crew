@@ -12,6 +12,8 @@
 
 [下载 crew](https://github.com/singlebase-us/crew/releases) · [快速开始](#快速开始)
 
+例如，让一个 Claude Code 员工在独立 worktree 修 bug，再让 Codex 员工评审。打开协作图看任务交给了谁。结果回到 Commander 手上，由它验收。
+
 ## 安装
 
 在 [GitHub Releases](https://github.com/singlebase-us/crew/releases) 查看下载。

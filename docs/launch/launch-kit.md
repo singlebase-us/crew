@@ -6,9 +6,21 @@ GitHub About：**An IDE for teams of coding agents. Dispatch work, see who’s d
 
 以下帖子是可编辑草稿。带下载链接的首发帖等 0.1.0 可匿名下载后再发。主链接统一使用 https://github.com/singlebase-us/crew 。
 
+[真实帖子与指标快照](research.md)
+
+## X 首发短帖
+
+Claude Code 写实现，Codex 审改动，谁来接报告？
+
+crew 给 coding agent 团队一个工作区。Commander 派活，协作图显示谁在做什么，做完交回验收。员工的项目记忆会跟到下次开工。
+
+https://github.com/singlebase-us/crew
+
+配图：协作图与终端同屏。字幕顺序为「派活」「回报」「验收」，每幕只指向一个可见动作。
+
 ## 中文首发帖
 
-**我把 Claude Code、Codex 和 pi 放进了同一支团队。**
+**Claude Code 写实现，Codex 审改动，谁来接报告？**
 
 开两个 agent 终端很容易。真正难的是过十分钟还知道：谁在改哪个分支？谁该回报给谁？上次定好的项目约定，重启以后谁还记得？
 
@@ -24,7 +36,7 @@ https://github.com/singlebase-us/crew
 
 ## 英文首发帖
 
-**Show HN: crew – an IDE for teams of coding agents**
+**Show HN: crew – dispatch work to coding agents and review what comes back**
 
 I built crew because I kept opening more coding agent terminals and losing track of who owned which task. A terminal shows what one agent is doing. I wanted a workspace that shows what the team is doing.
 

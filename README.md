@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=43045c7341fe source-commit=db91e15 -->
+<!-- i18n: source=README.zh-CN.md source-sha256=a468aecab77f source-commit=db91e15 -->
 <p align="center">
   <img alt="crew: coding agents as staff, with profiles, memory, a flow graph, dispatch and review, above a workspace screenshot" src="docs/img/banner.jpg">
 </p>
@@ -12,6 +12,8 @@
 Give Commander a task to split across pi, Claude Code, or Codex. Agents work in separate terminals and Git worktrees, then report back for review. The team graph shows who is doing what. Staff keep their profiles and project memory for the next session.
 
 [Download crew](https://github.com/singlebase-us/crew/releases) · [Quick start](#quick-start)
+
+For example, have a Claude Code staff member fix a bug in a separate worktree, then ask a Codex staff member to review the change. Follow the handoff in the team graph. The result goes back to Commander for acceptance.
 
 ## Install
 
