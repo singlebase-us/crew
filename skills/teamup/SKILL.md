@@ -1,7 +1,7 @@
 ---
 name: teamup
 description: 以 Commander 身份用 crew（crew-rs）与 hc 运转一个长期员工团队：拆任务、委派开发与验证、招聘员工、验收证据、把关记忆。当用户要求协调多个 agent、委派开发/验证任务、管理员工与记忆、整理记忆时使用。
-version: 4.0.0
+version: 4.1.0
 allowed-tools:
   - Bash(hc *)
   - Bash(crew *)
@@ -31,7 +31,7 @@ allowed-tools:
 
 ## 1. 动手前
 
-读 `hc --skill`、`crew --help`、`crew agents`；`crew lint` 有错先修。`hc get "$HC_TERMINAL_ID"` 核对自己（成员默认回报到这里），不可用就告诉用户无法用 hc 控制团队。
+读 `hc --skill`、`crew --help`、`crew agents`；已安装的发布版用 `crew update --check` 查更新、`crew update` 更新，源码构建按仓库构建步骤更新；`crew lint` 有错先修。`hc get "$HC_TERMINAL_ID"` 核对自己（成员默认回报到这里），不可用就告诉用户无法用 hc 控制团队。
 
 ## 2. 边界
 
@@ -116,7 +116,7 @@ allowed-tools:
 - **范围**：只改允许的文件，未 push / 合并，分支和 commit 对得上。成员没能提交时按报告核对工作区，PASS 后在其 worktree 代提交（仓库风格，不写成员名）。
 - **每次都 `crew accept <地址> --report <report.md>`**，不论结论、当场跑，返工后用新报告再跑。它打 verdict label、摘对接人、保留 doing、不 kill；非 PASS 时 exit 1。
 - **评审**：重要或高风险改动另派对应领域的高级或验证员，评审汇报给你。评审任务另写 worktree、分支、`git diff <base>..<branch>` 范围，只读，单独报告，ISSUES 列文件:行号；ISSUES 由你转给作者返工，返工后再请评审复核，僵持时汇总理由交用户。初级派活时就汇报给高级的（§4 第 3 步），高级直接把意见发给作者。
-- **合并**：PASS 且评审通过后由你合并，先小的、被依赖的；冲突由后合并那条的成员在其 worktree rebase 后再验收，你不改业务代码。合并当次删 worktree（§7）；push 前问用户。
+- **合并**：PASS 且评审通过后由你合并，先小的、被依赖的；冲突由后合并那条的成员在其 worktree rebase 后再验收，你不改业务代码。合并当次删 worktree（§7）；用户可见的变更同步写入 `CHANGELOG.md` 的 `Unreleased`；push 前问用户。
 - 验收失败：把具体缺口 `hc send` 给同一实例返工。
 
 ## 7. 下岗与清理

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.zh-CN.md source-sha256=9f68a7d8be21 source-commit=db91e15 -->
+<!-- i18n: source=README.zh-CN.md source-sha256=a468aecab77f source-commit=db91e15 -->
 <p align="center">
   <img alt="crew: coding agents as staff, with profiles, memory, a flow graph, dispatch and review, above a workspace screenshot" src="docs/img/banner.jpg">
 </p>
@@ -7,11 +7,13 @@
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**crew is an IDE for teams of coding agents.** Build a team with pi, Claude Code, or Codex and keep terminals, staff profiles, memory, the team graph, and Git worktrees in one workspace.
+**Turn the coding agents you already use into a team.**
 
-<p align="center">
-  <img alt="Staff profile in the crew app" src="docs/img/profile.jpg">
-</p>
+Give Commander a task to split across pi, Claude Code, or Codex. Agents work in separate terminals and Git worktrees, then report back for review. The team graph shows who is doing what. Staff keep their profiles and project memory for the next session.
+
+[Download crew](https://github.com/singlebase-us/crew/releases) · [Quick start](#quick-start)
+
+For example, have a Claude Code staff member fix a bug in a separate worktree, then ask a Codex staff member to review the change. Follow the handoff in the team graph. The result goes back to Commander for acceptance.
 
 ## Install
 
@@ -57,10 +59,7 @@ That starts your first staff member. From then on, tell it what you want done: i
 - **Project memory**: Staff carry working agreements across sessions. Project-specific memories load only for that project.
 - **Desktop workspace**: Use tabs and split panes to view agent terminals, staff profiles, memory, and the team graph side by side.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/flow-dark.png">
-  <img alt="The flow graph: staff under the Commander, the working path highlighted, each node marked with its status" src="docs/img/flow-light.png">
-</picture>
+<img alt="Staff profile in the crew desktop app" src="docs/img/profile.jpg">
 
 ## Documentation
 
