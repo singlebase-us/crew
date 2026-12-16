@@ -14,7 +14,7 @@ the text of its GitHub Release, so write entries for users.
 - Staff hiring, task dispatch, reporting and acceptance for pi, Claude Code and
   Codex, backed by herdr-core terminals.
 - Project-aware staff memory, pinned skills and MCP servers, and session revival.
-- Release installers with SHA-256 verification, plus CLI and app update checks.
-
-- crew is released under the MIT license; each download includes `LICENSE` and
-  `THIRD-PARTY-LICENSES.txt`.
+- Release installers with SHA-256 verification and self-updates from the CLI
+  and desktop app.
+- The Linux archive and Windows installer include the MIT license and third-party
+  license notices.
