@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- README showcase image, 2560 x 1280 (1280 x 640 at 2x). Source of docs/img/profile.jpg; regenerate with
+     docs/img/banner/render.sh. Same material, grain and window frame as banner.html (light theme), no text:
+     the staff profile screenshot (../profile-light.png, 2880 x 1800) shown whole and centred. -->
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; }
+  body { width: 1280px; height: 640px; overflow: hidden; }
+  .stage { position: relative; width: 1280px; height: 640px; overflow: hidden;
+    background: #f2f2f4 url(tex-light.png) center / cover no-repeat; }
+  .grain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .10; mix-blend-mode: multiply; }
+  /* Same window width as banner.html (960 px); the 1.6 : 1 screenshot is then 600 px tall, centred with 20 px of material above and below. */
+  .window { position: absolute; left: 50%; top: 50%; width: 960px; aspect-ratio: 2880 / 1800; transform: translate(-50%, -50%);
+    border-radius: 12px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.10), 0 30px 80px -20px rgba(30,35,50,.28), 0 8px 24px -12px rgba(30,35,50,.28); }
+  .window img { display: block; width: 100%; height: 100%; }
+  .window::after { content: ""; position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.5); pointer-events: none; }
+</style></head>
+<body>
+<div class="stage">
+  <svg class="grain" aria-hidden="true"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>
+  <div class="window"><img src="../profile-light.png" alt=""></div>
+</div>
+</body></html>
