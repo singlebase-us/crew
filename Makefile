@@ -53,7 +53,7 @@ endif
 
 .DEFAULT_GOAL := help
 .PHONY: help build release examples fmt fmt-check clippy test check \
-        win-clippy win-test win-e2e e2e serve check-all verify verify-stop \
+        win-clippy win-test win-e2e e2e serve check-all check-release-native verify verify-stop \
         desktop-check desktop-win desktop-win-clippy desktop-installer web web-check web-test \
         i18n-release-check clean install install-linux install-windows \
         cli dev-install test-file test-lib check-web disk-guard clean-cache gc-worktrees shared-target-check install-test install-test-win \
@@ -123,8 +123,12 @@ test: disk-guard ## 全部测试（先编假程序，编与跑在同一次加锁
 
 check: disk-guard $(WEB_STAMP) fmt-check clippy test web-check web-test web-bundle-test shared-target-check install-test commit-trailers-check release-test ## 交付前的全量检查（前端构建 + 类型检查 + 单元测试 + 主 crate 三条 + 共用 target 检查）；开发中用 make cli / test-file / test-lib / check-web
 
+# 非 WSL 机器上发布脚本用的检查：check-all 去掉只能在 WSL 跑的 install-test-win。
+check-release-native: disk-guard check win-clippy desktop-check desktop-win-clippy ## 发布脚本在非 WSL 机器上的完整检查（不含 install-test-win）
+
 # 合并前的完整检查：主 crate 三条 + 两边的 Windows 交叉 clippy + 桌面外壳三条（Linux 需 webkit2gtk）。
-check-all: disk-guard check win-clippy desktop-check desktop-win-clippy install-test-win ## 合并前的完整检查（含 Windows 与桌面外壳）
+# 从 check-release-native 派生，别另抄一份依赖：以后加检查只改 check-release-native，两边不会不同步。
+check-all: check-release-native install-test-win ## 合并前的完整检查（含 Windows 与桌面外壳）
 
 # 对外文档只有 README 有英文译本（DESIGN 第 21 条）：过期不阻塞提交，只卡发布。流程见 docs/i18n/README.md。
 i18n-release-check: ## 发布前必过：README.md 的英文译本不得落后于 README.zh-CN.md

@@ -3,7 +3,7 @@
 # Sourced, never run: scripts/release.sh calls the stages, scripts/release-test.sh sources it directly.
 # No `set -e`: every function reports through its return value (1 refused / check failed, 2 usage,
 # 3 external command failed, same as AGENTS.md) and the caller decides whether to undo.
-# Only git, gh and curl are called by bare name, so tests put fakes in front of them on PATH.
+# Only git, gh, curl and make are called by bare name, so tests put fakes in front of them on PATH.
 
 REL_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REL_ROOT=${REL_ROOT:-$(cd "$REL_LIB_DIR/../.." && pwd)}
@@ -198,6 +198,34 @@ rel_preflight_gh() {
 
 # By the kernel, never by an environment variable: WSL_DISTRO_NAME= must not turn win-test and the crew.exe check off.
 rel_is_wsl() { grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; }
+
+# Stage 3: the checks before building. On WSL `make check-all` includes install-test-win (PowerShell through
+# interop); elsewhere that target cannot run, so the same set without it is used and the summary records the skip.
+rel_checks() { # checks-file
+  local checks=$1 wsl=0
+  rel_is_wsl && wsl=1
+  : > "$checks"
+  if [ "$wsl" -eq 1 ]; then
+    rel_note "+ make check-all"
+    make check-all || { rel_fail 1 "make check-all failed" "fix it and run again; the local commit was undone"; return 1; }
+    echo "ok: make check-all" >> "$checks"
+  else
+    rel_note "+ make check-release-native"
+    make check-release-native || { rel_fail 1 "make check-release-native failed" "fix it and run again; the local commit was undone"; return 1; }
+    echo "ok: make check-release-native" >> "$checks"
+    echo "install-test-win: not run (not WSL)" >> "$checks"
+  fi
+  rel_note "+ make i18n-release-check"
+  make i18n-release-check || { rel_fail 1 "make i18n-release-check failed" "update README.zh-CN.md / README.md, see docs/i18n/README.md"; return 1; }
+  echo "ok: make i18n-release-check" >> "$checks"
+  if [ "$wsl" -eq 1 ]; then
+    rel_note "+ make win-test"
+    make win-test || { rel_fail 1 "make win-test failed" "see the output above"; return 1; }
+    echo "ok: make win-test" >> "$checks"
+  else
+    echo "win-test: not run (not WSL)" >> "$checks"
+  fi
+}
 
 rel_rust_std_installed() { # target
   [ -d "$(rustc --print sysroot)/lib/rustlib/$1/lib" ]

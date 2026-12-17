@@ -18,7 +18,7 @@
 2. 磁盘：`df -h / /mnt/c` 与 `make disk-guard`。WSL 根文件系统、共享 cargo target 所在的盘、Windows C: 各要 ≥ 20 GiB 可用（护栏阈值不要调低）；清过编译缓存后第一次构建是全量编译。
 3. 内容：面向用户的变更写进 `CHANGELOG.md` 的 `## [Unreleased]`（非空、≤ 16 KiB；它就是 GitHub Release 正文和 app 里的更新日志，同一节里的条目之间不要留空行，否则会被渲染成两个列表）。同步中英文 README，跑 `make i18n-release-check`。版本号由脚本改，不要手改。
 4. 主仓库：要发布的提交都已在 `main`；`git status --porcelain` 无输出（**包括未跟踪文件**，脚本据此拒绝）；Git 提交者身份已配置；当前账户能推送 `origin`。
-5. 干跑：在与目标 `main` 同一提交的干净工作树上跑 `make dist V=0.1.0`。它依次执行 `check-all`、`i18n-release-check`、原生 Windows 的 `win-test`、打包与校验，最后撤销临时版本提交与 tag。产物在 `~/.cache/cargo-target/crew-rs/release-dist/0.1.0-dry-run/`（设了 `CARGO_TARGET_DIR` 时以脚本打印的为准），带 `DRY-RUN` 标记，不能拿去发布。确认：退出码 0、HEAD 与跑之前相同、`git tag --list v0.1.0` 无输出。正式发布会重新构建。
+5. 干跑：在与目标 `main` 同一提交的干净工作树上跑 `make dist V=0.1.0`。在 WSL 里它依次执行 `check-all`（含 `install-test-win`）、`i18n-release-check`、原生 Windows 的 `win-test`、打包与校验；不在 WSL 时 `check-all` 换成不含 `install-test-win` 的 `check-release-native` 并跳过 `win-test`，摘要里记 `install-test-win: not run (not WSL)` 与 `win-test: not run (not WSL)`。最后撤销临时版本提交与 tag。产物在 `~/.cache/cargo-target/crew-rs/release-dist/0.1.0-dry-run/`（设了 `CARGO_TARGET_DIR` 时以脚本打印的为准），带 `DRY-RUN` 标记，不能拿去发布。确认：退出码 0、HEAD 与跑之前相同、`git tag --list v0.1.0` 无输出。正式发布会重新构建。
 6. 真机验收（首发前一次，之后每个影响安装 / 更新的版本也要做）：再跑 `make dist V=0.1.1` 作升级目标，检查其 `crew-release.json` 的 `notes`。按 ADR 0012 §7 在 Windows 可读的临时目录搭本地发布源：两版产物分别放 `download/v0.1.0/`、`download/v0.1.1/`，要测的最新版放 `latest/download/`；WSL 用 `CREW_RELEASES_URL=file:///mnt/c/…`，Windows 用 `CREW_RELEASES_URL=file:///C:/…`。逐项验：一行安装、sha 不符 / 不可达拒绝、app 内更新（WebView2 里的更新日志与外链）、两侧 CLI 更新、WSL 两侧一起升级、setup 失败回滚、卸载；验完 `make install` 装回 `main`，恢复 `app.toml`。
 
 ### 已知问题：`win-test` 偶发挂起

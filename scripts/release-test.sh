@@ -661,14 +661,93 @@ os.execvp("bash", ["bash", sys.argv[1], "--dry-run", "0.2.0"])
 PY
 }
 
+# check-all must stay "check-release-native plus install-test-win": a check added to one list only would silently stop
+# running on the other side, so check-all has to derive from check-release-native.
+check_all_is_check_release_native_plus_install_test_win() {
+  local all native
+  all=$(grep '^check-all:' "$root/Makefile" | sed 's/^check-all:[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*$//')
+  native=$(grep '^check-release-native:' "$root/Makefile" | sed 's/^check-release-native:[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*$//')
+  assert_eq "$all" "check-release-native install-test-win" "check-all prerequisites must be check-release-native plus install-test-win"
+  [ -n "$native" ] || die "check-release-native is missing from the Makefile"
+  case " $native " in *" install-test-win "*) die "check-release-native must not include install-test-win" ;; esac
+}
+
 make_environment_cannot_change_the_stages() {
   sandbox; head=$(git rev-parse HEAD)
   h_fake_make 'echo "env MAKEFLAGS=[$MAKEFLAGS] MFLAGS=[$MFLAGS] GNUMAKEFLAGS=[$GNUMAKEFLAGS] MAKELEVEL=[$MAKELEVEL] MAKEOVERRIDES=[$MAKEOVERRIDES]" >> "'"$T"'/make.log"; exit 1'
   out=$(MAKEFLAGS=i MFLAGS=i GNUMAKEFLAGS=-i MAKELEVEL=2 MAKEOVERRIDES='CARGO=true' h_dry_run 2>&1); rc=$?
   assert_eq "$rc" 1 "exit code: a failing make is not hidden"
-  assert_eq "$(cat "$T/make.log")" "make check-all
+  want=check-release-native; rel_is_wsl && want=check-all
+  assert_eq "$(cat "$T/make.log")" "make $want
 env MAKEFLAGS=[] MFLAGS=[] GNUMAKEFLAGS=[] MAKELEVEL=[] MAKEOVERRIDES=[]" "what the stage handed to make"
   assert_eq "$(git rev-parse HEAD)" "$head" "HEAD"; assert_eq "$(git tag -l)" "" "tags"
+}
+
+checks_skip_install_test_win_outside_wsl() {
+  sandbox
+  printf '#!/bin/sh\necho "make $*" >> "%s/make.log"\nexit 0\n' "$T" > "$T/bin/make"; chmod +x "$T/bin/make"
+  rel_is_wsl() { return 0; }
+  rel_checks "$T/checks-wsl" >/dev/null 2>&1 || die "WSL checks failed"
+  assert_eq "$(cat "$T/make.log")" "make check-all
+make i18n-release-check
+make win-test" "WSL make targets"
+  assert_eq "$(cat "$T/checks-wsl")" "ok: make check-all
+ok: make i18n-release-check
+ok: make win-test" "WSL checks file"
+  assert_not_contains "$(cat "$T/checks-wsl")" "not run (not WSL)"
+  : > "$T/make.log"
+  rel_is_wsl() { return 1; }
+  rel_checks "$T/checks-native" >/dev/null 2>&1 || die "non-WSL checks failed"
+  assert_eq "$(cat "$T/make.log")" "make check-release-native
+make i18n-release-check" "non-WSL make targets"
+  assert_eq "$(cat "$T/checks-native")" "ok: make check-release-native
+install-test-win: not run (not WSL)
+ok: make i18n-release-check
+win-test: not run (not WSL)" "non-WSL checks file"
+  # A failing check must not leave an ok line behind.
+  printf '#!/bin/sh\nexit 1\n' > "$T/bin/make"
+  rel_checks "$T/checks-fail" >/dev/null 2>&1; rc=$?
+  assert_eq "$rc" 1 "failing check exit code"
+  assert_eq "$(cat "$T/checks-fail")" "" "failing check records nothing"
+}
+
+dry_run_summary_records_the_install_test_win_skip() {
+  sandbox; head=$(git rev-parse HEAD)
+  mkdir -p "$T/install"
+  printf '#!/bin/sh\n# fake\n' > "$T/install/install.ps1"
+  h_fake_release "$T/donor" 0.0.0 >/dev/null && cp "$T/donor/install.sh" "$T/install/install.sh"
+  cat > "$T/bin/make" <<'SH'
+#!/bin/sh
+echo "make $*" >> "$MAKE_LOG"
+v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+rb=$(bash -c '. "$REL_LIB_SRC"; rel_release_bin_dir')
+case "$1" in
+  dist-linux)
+    mkdir -p "$rb"; printf '#!/bin/sh\necho "crew %s"\n' "$v" > "$rb/crew-x86_64-unknown-linux-musl"; chmod +x "$rb/crew-x86_64-unknown-linux-musl" ;;
+  dist-windows)
+    mkdir -p "$rb/windows/stage"; printf 'MZ fake setup\n' > "$rb/windows/crew-$v-x64-setup.exe"
+    printf '#!/bin/sh\necho "crew %s"\n' "$v" > "$rb/windows/stage/crew.exe"; chmod +x "$rb/windows/stage/crew.exe"
+    echo license > "$rb/windows/stage/LICENSE"; echo third > "$rb/windows/stage/THIRD-PARTY-LICENSES.txt" ;;
+esac
+exit 0
+SH
+  chmod +x "$T/bin/make"; export REL_LIB_SRC=$root/scripts/release/lib.sh MAKE_LOG=$T/make.log
+  out=$(REL_INSTALL_DIR="$T/install" h_dry_run 2>&1); rc=$?
+  assert_eq "$rc" 0 "dry run exit code: $out"
+  if rel_is_wsl; then
+    assert_eq "$(sed -n '1p' "$MAKE_LOG")" "make check-all" "the WSL check target"
+    assert_contains "$out" "  ok: make check-all"
+    assert_not_contains "$out" "install-test-win: not run (not WSL)"
+  else
+    assert_eq "$(sed -n '1p' "$MAKE_LOG")" "make check-release-native" "the non-WSL check target"
+    assert_not_contains "$(cat "$MAKE_LOG")" "make check-all"
+    assert_contains "$out" "  ok: make check-release-native"
+    assert_contains "$out" "  install-test-win: not run (not WSL)"
+    assert_contains "$out" "  win-test: not run (not WSL)"
+  fi
+  assert_eq "$(git rev-parse HEAD)" "$head" "HEAD after the dry run"
+  assert_eq "$(git tag -l)" "" "tags after the dry run"
+  assert_eq "$(git status --porcelain)" "" "working tree after the dry run"
 }
 
 a_signal_during_the_checks_undoes_the_local_commit_and_tag() {
