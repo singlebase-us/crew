@@ -56,7 +56,7 @@ flowchart LR
 | pi / claude / codex 至少一个 | 员工实际运行的 coding agent（`crew agents` 查看是否找到） |
 | Rust ≥ 1.89 | 编译 `crew` |
 | Node ≥ 22.12、pnpm 10 | 构建 crew app 的界面（`make web`，产物进 `desktop/ui/dist/`、不入库）；只装命令行不需要 |
-- 装好后 `crew --version` 应打印 `crew 0.0.1`；不是的话，PATH 上先找到的是另一个同名程序，把 `~/.cargo/bin` 放到它前面，或用绝对路径调用。
+- 装好后 `crew --version` 应打印你安装的版本号；不是的话，PATH 上先找到的是另一个同名程序，把 `~/.cargo/bin` 放到它前面，或用绝对路径调用。
 - Windows 安装包：在 Linux / WSL 里交叉编译，需要 `mingw-w64` 和 `rustup target add x86_64-pc-windows-gnu`；没装 NSIS 时脚本用 `apt-get download` 取到 `target/tools/nsis`，不需要 sudo。
 - 安装包按用户安装到 `%LOCALAPPDATA%\Programs\crew\`，带桌面外壳和同版本的 `crew.exe`；启动时选「本机」或某个 WSL 发行版（WSL 里的 crew 需要自己装）。原生 Windows 的数据在 `%USERPROFILE%\.crew`，和 WSL 里的 `~/.crew` 是两份。见 [arch/03-deploy.md](arch/03-deploy.md)。
 - crew app 启动后在后台跑 `crew serve --stdio`（不开端口，app 关了就退出）。`crew serve --port` 的 HTTP 只给测试和调试，不在 `crew --help` 里列出。
