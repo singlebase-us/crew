@@ -8,6 +8,7 @@ import type { FlowGraphReply, Instances, MemoryRow, StaffDetail } from "../../sr
 import * as changes from "./changes.ts";
 import * as data from "./data.ts";
 import { mockFlowReply } from "./flow.ts";
+import { flowAt, instancesAt, resolve } from "./scenario.ts";
 
 const staff: StaffDetail[] = structuredClone(data.staff);
 const profiles: Record<string, string> = { ...data.profiles };
@@ -103,11 +104,20 @@ export function handle(request: WireRequest): WireReply {
 
   if (method === "GET" && path === "/api/meta") return json(200, { ...data.meta, api: 3, build: { version: "mock", commit: "mock" } });
   if (method === "GET" && path === "/api/lint") return json(200, data.lint);
-  if (method === "GET" && path === "/api/instances") return json(200, skewedInstances(instances));
+  if (method === "GET" && path === "/api/instances") {
+    // `?mockFlow=live|implement|review|accept|done`：左栏和协作图走同一份阶段表（`scenario.ts`）。
+    const now = Date.now();
+    const scene = resolve(new URLSearchParams(globalThis.location?.search ?? "").get("mockFlow"), now);
+    return json(200, skewedInstances(scene === null ? instances : instancesAt(scene.phase, scene.start)));
+  }
   if (method === "GET" && path === "/api/flow/graph") {
-    // `?mockFlow=…`：协作图改版 demo 的场景（`flow.ts`）。
-    const scene = mockFlowReply(new URLSearchParams(globalThis.location?.search ?? "").get("mockFlow"), Date.now());
-    return json(200, skewedFlow(scene ?? { ...flow, generated_ms: Date.now() }));
+    const now = Date.now();
+    const knob = new URLSearchParams(globalThis.location?.search ?? "").get("mockFlow");
+    // `?mockFlow=live|implement|review|accept|done`：acme-api 演示场景（`scenario.ts`）；10/30/idle30 是压力测试（`flow.ts`）。
+    const scene = resolve(knob, now);
+    if (scene !== null) return json(200, skewedFlow(flowAt(scene.phase, scene.start)));
+    const stress = mockFlowReply(knob, now);
+    return json(200, skewedFlow(stress ?? { ...flow, generated_ms: now }));
   }
   if (method === "GET" && path === "/api/config") return json(200, data.config);
   if (method === "POST" && path === "/api/render") return json(200, { html: render(String(body.text ?? "")) });
@@ -215,6 +225,16 @@ export function handle(request: WireRequest): WireReply {
   if (method === "POST" && seenMatch) {
     const address = seenMatch[1] ?? "";
     const turn = typeof body.turn === "number" ? body.turn : -1;
+    const scene = resolve(new URLSearchParams(globalThis.location?.search ?? "").get("mockFlow"), Date.now());
+    if (scene !== null) {
+      // 场景阶段是算出来的（`scenario.ts`），已读不落盘：只按当前阶段校验轮次，免得界面弹错。
+      const live = [...instancesAt(scene.phase, scene.start).terminals, ...flowAt(scene.phase, scene.start).nodes];
+      const target = live.find((t) => t.address === address);
+      if (target === undefined) return problem(404, `the mock has no terminal ${address}`, "add it to web/dev/mock/data.ts");
+      const at = target.turn ?? 0;
+      if (turn < 0 || turn > at) return problem(400, `terminal ${address} is at turn ${at}`, "reload the instance list");
+      return json(200, { address, seen_turn: target.seen_turn ?? null, written: false });
+    }
     const targets = [
       ...instances.terminals.filter((t) => t.address === address),
       ...instances.tree.flatMap((group) => (group.parent?.address === address ? [group.parent] : [])),
