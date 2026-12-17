@@ -292,7 +292,7 @@ versions_in_the_five_places_must_agree() {
 bump_changes_exactly_five_files() {
   sandbox
   rel_bump 0.2.0 2026-12-20 || die bump
-  assert_eq "$(git show --name-only --format= HEAD | sort | tr '\n' ' ')" "CHANGELOG.md Cargo.lock Cargo.toml desktop/Cargo.toml desktop/tauri.conf.json " "files"
+  assert_eq "$(git show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')" "CHANGELOG.md Cargo.lock Cargo.toml desktop/Cargo.toml desktop/tauri.conf.json " "files"
   assert_eq "$(git log -1 --format=%s)" "chore(release): v0.2.0" "subject"
   assert_eq "$(git cat-file -t v0.2.0)" tag "annotated tag"
   assert_eq "$(git tag -l --format='%(contents:subject)' v0.2.0)" "crew 0.2.0" "tag message"
