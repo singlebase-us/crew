@@ -360,6 +360,33 @@ missing_platform_is_listed_in_the_summary_manifest_and_notes() {
   assert_contains "$(cat "$OUT/notes.md")" "- A thing."
 }
 
+# The Install section of notes.md follows the assets: no macOS package means "Linux" only, matching Missing platforms.
+install_notes_list_only_the_platforms_this_release_has() {
+  sandbox
+  rel_changelog_roll CHANGELOG.md 0.2.0 2026-12-20
+  OUT=$T/out; mkdir -p "$OUT"; : > "$OUT/.assets.tsv"; : > "$OUT/.missing.tsv"
+  printf 'x' > "$OUT/install.sh"; rel_add_asset "$OUT" install.sh installer "" "" ""
+  rel_add_missing "$OUT" cli macos aarch64 "no macOS SDK on the build machine"
+  rel_add_missing "$OUT" cli macos x86_64 "no macOS SDK on the build machine"
+  rel_write_notes "$OUT" 0.2.0 o/r
+  notes=$(cat "$OUT/notes.md")
+  assert_contains "$notes" "Linux, this version:"
+  assert_contains "$notes" "Linux, the latest release:"
+  assert_not_contains "$notes" "Linux and macOS"
+  assert_contains "$notes" "## Missing platforms"
+  assert_contains "$notes" "- macOS aarch64 CLI — no macOS SDK on the build machine"
+  # With a macOS CLI package in the assets the Install section names both systems and nothing is missing.
+  OUT2=$T/out-mac; mkdir -p "$OUT2"; : > "$OUT2/.assets.tsv"; : > "$OUT2/.missing.tsv"
+  printf 'x' > "$OUT2/install.sh"; rel_add_asset "$OUT2" install.sh installer "" "" ""
+  rel_add_asset "$OUT2" crew-0.2.0-aarch64-apple-darwin.tar.gz cli macos aarch64 aarch64-apple-darwin
+  rel_write_notes "$OUT2" 0.2.0 o/r
+  notes=$(cat "$OUT2/notes.md")
+  assert_contains "$notes" "Linux and macOS, this version:"
+  assert_contains "$notes" "Linux and macOS, the latest release:"
+  assert_not_contains "$notes" "Linux, this version:"
+  assert_not_contains "$notes" "## Missing platforms"
+}
+
 manifest_notes_are_the_changelog_section_without_the_install_text() {
   sandbox
   printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- A "quoted" thing, 中文.\n  Second line.\n\n### Upgrade notes\n\n- Restart `crew serve`.\n\n## [0.0.1] - 2026-01-01\n\n- Old.\n' > CHANGELOG.md

@@ -423,11 +423,21 @@ rel_missing_lines() { # out
   done < "$1/.missing.tsv"
 }
 
+# Which systems install.sh covers in this release: macOS only when a macOS CLI package is in the assets.
+rel_install_platforms() { # out
+  if [ -f "$1/.assets.tsv" ] && awk -F'\t' '$3 == "macos" { found = 1 } END { exit !found }' "$1/.assets.tsv"; then
+    echo "Linux and macOS"
+  else
+    echo "Linux"
+  fi
+}
+
 rel_write_notes() { # out version repo
-  local out=$1 v=$2 repo=$3 rel="https://github.com/$3/releases"
+  local out=$1 v=$2 repo=$3 rel="https://github.com/$3/releases" platforms
+  platforms=$(rel_install_platforms "$out")
   {
     rel_changelog_section "$REL_ROOT/CHANGELOG.md" "$v"
-    printf '\n## Install\n\nLinux and macOS, this version:\n\n    curl -fsSL %s/download/v%s/install.sh | sh -s -- --version %s\n\nLinux and macOS, the latest release:\n\n    curl -fsSL %s/latest/download/install.sh | sh\n\nWindows (PowerShell), the latest release:\n\n    powershell -ExecutionPolicy Bypass -c "irm %s/latest/download/install.ps1 | iex"\n\nSHA-256 checksums are in `sha256.sum`; the machine-readable release manifest is `crew-release.json`.\n' "$rel" "$v" "$v" "$rel" "$rel"
+    printf '\n## Install\n\n%s, this version:\n\n    curl -fsSL %s/download/v%s/install.sh | sh -s -- --version %s\n\n%s, the latest release:\n\n    curl -fsSL %s/latest/download/install.sh | sh\n\nWindows (PowerShell), the latest release:\n\n    powershell -ExecutionPolicy Bypass -c "irm %s/latest/download/install.ps1 | iex"\n\nSHA-256 checksums are in `sha256.sum`; the machine-readable release manifest is `crew-release.json`.\n' "$platforms" "$rel" "$v" "$v" "$platforms" "$rel" "$rel"
     if [ -s "$out/.missing.tsv" ]; then
       printf '\n## Missing platforms\n\nThese products are not part of this release:\n\n'
       rel_missing_lines "$out" | sed 's/^MISSING: /- /'
