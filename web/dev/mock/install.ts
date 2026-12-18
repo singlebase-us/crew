@@ -25,6 +25,8 @@
 // - `mockSkew=<毫秒>`：两个轮询人为错相；见下面的 `SKEW_MS`。
 // - `mockChanges=1`：worktree 改动（crew-rs#327）；不启用时接口回 404。
 
+// 演示模式（`?demo=…`）必须第一个导入：它要在别的模块求值之前把虚拟时钟装上。
+import { DEMO, demoAttachStream, demoDetachStream } from "./demo.ts";
 import type { WireRequest } from "../../src/api/wire.ts";
 import type { AppConfigError, AppConfigView, Op } from "../../src/api/appConfig.ts";
 import { applyOps } from "../../src/prefs/appToml.ts";
@@ -94,6 +96,7 @@ const APP_STATES: Record<string, { doc: Record<string, unknown> | null; error: A
     error: null,
   },
   good: { doc: { ui: { theme: "system" }, terminal: { font_size: 14 } }, error: null },
+  dark: { doc: { ui: { theme: "dark" }, terminal: { font_size: 14 } }, error: null },
   keys: {
     doc: {
       ui: { theme: "system" },
@@ -458,7 +461,8 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
         // 同 hc：回报的就是握手要的尺寸。
         const query = new URLSearchParams(String(args.path).split("?")[1] ?? "");
         stream.event.onmessage({ type: "size", cols: Number(query.get("cols") ?? 80), rows: Number(query.get("rows") ?? 24) });
-        if (REPLAY_LINES > 0) replay(stream, address);
+        if (DEMO) demoAttachStream(id, address, (text) => send(stream, text));
+        else if (REPLAY_LINES > 0) replay(stream, address);
         else send(stream, greeting(address));
         if (CJK_LINES > 0) setTimeout(() => floodCjk(stream, address), 200);
       });
@@ -470,6 +474,7 @@ async function invoke(command: string, args: Record<string, unknown> = {}): Prom
       return null;
     }
     case "term_close":
+      demoDetachStream(Number(args.id));
       streams.delete(Number(args.id));
       return null;
     case "term_text":

@@ -3,23 +3,15 @@
 //
 // 类型来自 `web/src/api/types.ts`：serve 的接口变了，这里 `tsc` 会报错，跟着改。
 //
-// `crew.doing` 的真实上限是 32 列（`src/hc/report.rs` 的 `DOING_MAX_COLUMNS`，超出直接拒绝，不截断），
-// 这只约束员工自己写的 doing；派活时缺省取的任务标题整句照写、不截断（用户 2026-12-09），
-// 所以 m2 这种超长的 doing 是真会出现的。m1 是一条正好 32 列的（常见情况），m2 故意超长（整句标题，
-// 左栏必须右端渐变淡出、不出现「…」），m3 是短短语，m4 没有 doing。四种都要看过。
+// 场景是 acme 修一个 rate limiter bug（见 `scenario.ts`）：Commander 派给 be-dev（Claude Code，独立
+// worktree），be-dev 回报后 reviewer（Codex）评审，最后 Commander 验收合并。`mockFlow` 地址栏开关可切阶段
+// （`implement|review|accept|done`，或 `live` 每 6 秒一轮）。
 
-import type {
-  ConfigView,
-  FlowGraphReply,
-  Instances,
-  LintFinding,
-  Meta,
-  MemoryRow,
-  StaffDetail,
-} from "../../src/api/types.ts";
+import type { ConfigView, FlowGraphReply, Instances, LintFinding, Meta, MemoryRow, StaffDetail } from "../../src/api/types.ts";
+import { currentPhase, flowAt, instancesAt, LOADED, ROOT, screenAt } from "./scenario.ts";
 
 export const meta: Meta = {
-  project: { root: "/home/dev/crew-rs", key: "mock-project" },
+  project: { root: ROOT, key: "acme" },
   actor: "human",
   limits: {
     memory_entry_chars: 800,
@@ -45,74 +37,159 @@ export const staff: StaffDetail[] = [
     mcp: [],
     args: [],
     memory_entries: 2,
-    memory_chars: 120,
-  },
-  {
-    name: "fe-dev",
-    title: "Frontend developer",
-    agent: "claude",
-    model: "claude-opus-5-5",
-    effort: "medium",
-    scope: "project",
-    projects: ["/home/dev/crew-rs"],
-    skills: [],
-    mcp: ["crew"],
-    args: [],
-    memory_entries: 1,
-    memory_chars: 64,
+    memory_chars: 186,
   },
   {
     name: "be-dev",
     title: "Backend developer",
+    agent: "claude",
+    model: "claude-opus-5-5",
+    effort: "medium",
+    scope: "project",
+    projects: [ROOT],
+    skills: ["test-driven"],
+    mcp: ["kanzo"],
+    args: [],
+    memory_entries: 2,
+    memory_chars: 172,
+  },
+  {
+    name: "reviewer",
+    title: "Code reviewer",
     agent: "codex",
     model: null,
     effort: "high",
-    scope: "global",
-    projects: [],
-    skills: [],
-    mcp: [],
+    scope: "project",
+    projects: [ROOT],
+    skills: ["code-review"],
+    mcp: ["kanzo"],
     args: [],
-    memory_entries: 0,
-    memory_chars: 0,
+    memory_entries: 1,
+    memory_chars: 88,
+  },
+  {
+    name: "qa",
+    title: "QA engineer",
+    agent: "pi",
+    model: null,
+    effort: null,
+    scope: "project",
+    projects: [ROOT],
+    skills: [],
+    mcp: ["kanzo"],
+    args: [],
+    memory_entries: 1,
+    memory_chars: 62,
   },
 ];
 
 export const profiles: Record<string, string> = {
-  commander: "# commander\n\n- One-line role: the user's single point of contact.\n",
-  "fe-dev": "# fe-dev\n\n- One-line role: builds the web page.\n\n## Checklist\n\n- effects clean up\n- no inline styles\n",
-  "be-dev": "# be-dev\n\n- One-line role: builds crew serve.\n",
+  commander: [
+    "# commander",
+    "",
+    "- One-line role: the user's single point of contact.",
+    "",
+    "## How I work",
+    "",
+    "- Split the request into small, testable tasks.",
+    "- Dispatch each task to the staff member whose profile fits.",
+    "- Review every report before accepting it.",
+    "",
+  ].join("\n"),
+  "be-dev": [
+    "# be-dev",
+    "",
+    "- One-line role: backend engineer on acme.",
+    "",
+    "## Checklist",
+    "",
+    "- Reproduce the bug in a failing test first.",
+    "- Keep the diff small and focused.",
+    "- Run pytest -q before reporting back.",
+    "",
+  ].join("\n"),
+  reviewer: [
+    "# reviewer",
+    "",
+    "- One-line role: reviews every change before it reaches main.",
+    "",
+    "## Checklist",
+    "",
+    "- Read the full diff, not just the summary.",
+    "- Check the tests cover the failure mode.",
+    "- Leave a clear verdict: accept or request changes.",
+    "",
+  ].join("\n"),
+  qa: ["# qa", "", "- One-line role: runs the smoke suite before a release.", "", "## Checklist", "", "- Run pytest -m smoke from the repo root.", ""].join("\n"),
 };
 
 export const memory: Record<string, MemoryRow[]> = {
   commander: [
     {
       id: "a1b2",
-      title: "Before merging: rerun make check on the rebased branch",
-      text: "main may have moved; a green check on the old base proves nothing.",
-      project: "/home/dev/crew-rs",
-      source: "commander, 2026-12-01",
-      created: "2026-12-01",
-      until: null,
-      pinned: false,
-      injected: true,
-    },
-    {
-      id: "c3d4",
-      title: "Staff reports go to crew-rs-work/reports",
-      text: "Never inside the repository.",
-      project: null,
-      source: null,
-      created: "2026-11-28",
+      title: "Reports come back with a verdict, not just a diff",
+      text: "Staff report what changed, what they ran, and what is left. Accept or send back.",
+      project: ROOT,
+      source: "commander, 2026-12-08",
+      created: "2026-12-08",
       until: null,
       pinned: true,
       injected: true,
     },
+    {
+      id: "c3d4",
+      title: "One task per dispatch",
+      text: "Small dispatches keep the report tree readable and reviews fast.",
+      project: null,
+      source: null,
+      created: "2026-12-02",
+      until: null,
+      pinned: false,
+      injected: true,
+    },
   ],
-  "fe-dev": [
+  "be-dev": [
     {
       id: "e5f6",
-      title: "Test focus fixes with key-by-key typing",
-      text: "fill() sets the value at once and hides focus theft.",
+      title: "Rate limiter tests use a fake clock",
+      text: "Advance the clock explicitly; never sleep in tests. tests/test_rate_limit.py has the fixture.",
+      project: ROOT,
+      source: "be-dev, 2026-12-09",
+      created: "2026-12-09",
+      until: null,
+      pinned: true,
+      injected: true,
+    },
+    {
+      id: "a7b8",
+      title: "pytest -q must stay under 10s",
+      text: "The whole suite is fast; if it slows down, a test is hitting the network.",
+      project: null,
+      source: null,
+      created: "2026-11-27",
+      until: null,
+      pinned: false,
+      injected: true,
+    },
+  ],
+  reviewer: [
+    {
+      id: "c9d0",
+      title: "Check the fix fails without the change",
+      text: "A regression test that passes on the old code proves nothing.",
+      project: ROOT,
+      source: "reviewer, 2026-12-05",
+      created: "2026-12-05",
+      until: null,
+      pinned: false,
+      injected: true,
+    },
+  ],
+  qa: [
+    {
+      id: "e1f2",
+      title: "Smoke suite is pytest -m smoke",
+      text: "Run it from the repo root before any release.",
       project: null,
       source: null,
       created: "2026-11-30",
@@ -121,89 +198,23 @@ export const memory: Record<string, MemoryRow[]> = {
       injected: true,
     },
   ],
-  "be-dev": [],
 };
 
-export const lint: LintFinding[] = [
-  {
-    path: "staff/be-dev/profile.toml",
-    message: "PROFILE.md repeats the agent field from profile.toml",
-    hint: "this is a sample finding from the mock backend",
-  },
-];
+export const lint: LintFinding[] = [];
 
-// 2026-12-08：两个顶层组（m1、m5）用来演示组头之间的拖动排序和跨组的实例行（m6）。
-export const instances: Instances = {
-  terminals: [
-    { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Reviewing sidebar wrap for fe ok", reports_to: null, liaisons: [] },
-    {
-      address: "m2",
-      name: "fe-dev-sidebar",
-      agent: "claude",
-      status: "idle",
-      state: "live",
-      where: "crew-rs",
-      cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar",
-      parent: "m1",
-      doing: "Making the sidebar show each agent's full doing text under its name instead of cutting it off with an ellipsis, and checking that selection, hover and drag reordering still work",
-      reports_to: { name: "be-dev-api", address: "m3", source: "label" },
-      liaisons: [],
-    },
-    { address: "m3", name: "be-dev-api", agent: "codex", status: "blocked", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: "Reviewing fe-dev's sidebar branch", reports_to: { name: "commander", address: "m1", source: "label" }, liaisons: [] },
-    { address: "m4", name: "fe-dev-old", agent: "claude", status: "done", turn: 1, seen_turn: 0, state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m1", doing: null, reports_to: null, liaisons: [] },
-    { address: "m5", name: "t12j", agent: "claude", status: "idle", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: null, doing: "Keeping the backend green", reports_to: null, liaisons: [] },
-    { address: "m6", name: "carol-crew-rs", agent: "pi", status: "working", state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs", parent: "m5", doing: null, reports_to: { name: "t12j", address: "m5", source: "label" }, liaisons: [] },
-    // 刚派出去、hc 还没认出 agent 的实例（用户 2026-12-09）：agent 还是前台程序 `zsh`、status 为空，
-    // 图标按员工档案（be-dev → codex）画，状态显示「启动中」（PLAN §4.8）。它和 m2 开在同一个 worktree 里：
-    // 两者之间切换时右栏不重新加载（crew-rs#438）。
-    { address: "m7", name: "be-dev-new", agent: "zsh", status: null, state: "live", where: "crew-rs", cwd: "/home/dev/crew-rs/.crew/worktrees/sidebar", parent: "m1", doing: null, reports_to: null, liaisons: [] },
-  ],
-  tree: [
-    {
-      parent: { address: "m1", name: "commander", agent: "pi", status: "working", state: "live", where: "crew-rs", present: true, doing: "Reviewing sidebar wrap for fe ok", reports_to: null, liaisons: [] },
-      children: [
-        { address: "m2", children: [] },
-        { address: "m3", children: [] },
-        { address: "m4", children: [] },
-        { address: "m7", children: [] },
-      ],
-    },
-    {
-      parent: { address: "m5", name: "t12j", agent: "claude", status: "idle", state: "live", where: "crew-rs", present: true, doing: "Keeping the backend green", reports_to: null, liaisons: [] },
-      children: [{ address: "m6", children: [] }],
-    },
-  ],
-  shells: [{ address: "s1", name: "shell-1", agent: null, status: null, state: "live", where: "crew-rs", cwd: "/home/dev", parent: null }],
-};
+export const instances: Instances = instancesAt("implement", LOADED);
 
-export const flow: FlowGraphReply = {
-  generated_ms: 0,
-  nodes: [
-    // 汇报关系三层：commander ← be-dev-api ← fe-dev-sidebar；fe-dev-old 没有汇报标签，不连线（PLAN §4.33.3）。
-    { address: "m1", kind: "staff", parent: null, present: true, cycle: false, alias: null, name: "commander", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "commander", title: "Commander", model: null, doing: "Planning the report tree", reports_to: null, report_source: null },
-    { address: "m3", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "be-dev-api", where: "crew-rs", agent: "codex", state: "live", status: "blocked", staff: "be-dev", title: "Backend developer", model: null, doing: "Reviewing fe-dev's sidebar branch", reports_to: "m1", report_source: "label" },
-    { address: "m2", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-sidebar", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: "fe-dev", title: "Frontend developer", model: "claude-opus-5-5", doing: "Sidebar doing line", reports_to: "m3", report_source: "label" },
-    { address: "m4", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "fe-dev-old", where: "crew-rs", agent: "claude", state: "live", status: "done", turn: 1, seen_turn: 0, staff: "fe-dev", title: "Frontend developer", model: null, doing: null, reports_to: null, report_source: null },
-    // 刚派出去、hc 还没认出 agent 的实例：图上也是「启动中」（同左栏，PLAN §4.8，评审 P1）。
-    { address: "m7", kind: "staff", parent: "m1", present: true, cycle: false, alias: null, name: "be-dev-new", where: "crew-rs", agent: "zsh", state: "live", status: null, staff: "be-dev", title: "Backend developer", model: null, doing: null, reports_to: "m1", report_source: "label" },
-    // 左栏的第二组（`instances` 的 t12j ← carol）：组头自己空闲、下级在工作——三处都是「等待中」（用户 2026-12-10）。
-    { address: "m5", kind: "root", parent: null, present: true, cycle: false, alias: null, name: "t12j", where: "crew-rs", agent: "claude", state: "live", status: "idle", staff: null, title: null, model: null, doing: "Keeping the backend green", reports_to: null, report_source: null },
-    { address: "m6", kind: "staff", parent: "m5", present: true, cycle: false, alias: null, name: "carol-crew-rs", where: "crew-rs", agent: "pi", state: "live", status: "working", staff: "carol", title: null, model: null, doing: null, reports_to: "m5", report_source: "label" },
-  ],
-  others: [],
-};
+export const flow: FlowGraphReply = flowAt("implement", LOADED);
 
 export const config: ConfigView = {
   path: "/home/dev/.crew/config.toml",
   exists: true,
   valid: true,
   error: null,
-  servers: [
-    { name: "kanzo", command: "kanzo", args: ["mcp"], url: null, exposure: null, tool_exposure: [], env_keys: ["KANZO_TOKEN"], header_keys: [] },
-  ],
+  servers: [{ name: "kanzo", command: "kanzo", args: ["mcp"], url: null, exposure: null, tool_exposure: [], env_keys: ["KANZO_TOKEN"], header_keys: [] }],
 };
 
-/** 终端打开时先显示的一屏（每个地址一样；之后键入的字符原样回显）。 */
+/** 终端打开时先显示的一屏（按地址和当前 `mockFlow` 阶段；之后键入的字符原样回显）。 */
 export function greeting(address: string): string {
-  return `\x1b[1mmock terminal ${address}\x1b[0m\r\nThis is the mock backend: what you type is echoed back.\r\n$ `;
+  return screenAt(address, currentPhase());
 }
