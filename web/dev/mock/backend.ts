@@ -6,6 +6,7 @@
 import type { WireReply, WireRequest } from "../../src/api/wire.ts";
 import type { FlowGraphReply, Instances, MemoryRow, StaffDetail } from "../../src/api/types.ts";
 import * as changes from "./changes.ts";
+import { demoHandle } from "./demo.ts";
 import * as data from "./data.ts";
 import { mockFlowReply } from "./flow.ts";
 import { flowAt, instancesAt, resolve } from "./scenario.ts";
@@ -98,6 +99,10 @@ function skewedFlow(reply: FlowGraphReply): FlowGraphReply {
 }
 
 export function handle(request: WireRequest): WireReply {
+  // 演示模式（`?demo=…`）接管实例 / 协作图 / 员工与记忆接口，其余照旧走下面的 mock 后端。
+  const demo = demoHandle(request);
+  if (demo !== null) return demo;
+
   const [path = "", query = ""] = request.path.split("?");
   const { method } = request;
   const body = parse(request.body);
