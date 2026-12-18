@@ -97,6 +97,7 @@ const APP_STATES: Record<string, { doc: Record<string, unknown> | null; error: A
   },
   good: { doc: { ui: { theme: "system" }, terminal: { font_size: 14 } }, error: null },
   dark: { doc: { ui: { theme: "dark" }, terminal: { font_size: 14 } }, error: null },
+  light: { doc: { ui: { theme: "light" }, terminal: { font_size: 14 } }, error: null },
   keys: {
     doc: {
       ui: { theme: "system" },

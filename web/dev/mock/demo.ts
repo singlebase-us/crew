@@ -34,6 +34,9 @@ const knobs = new URLSearchParams(globalThis.location?.search ?? "");
 /** 开着演示模式吗（地址栏带 `demo`）。 */
 export const DEMO = knobs.has("demo");
 const CLIP = knobs.get("demoClip") ?? "full";
+/** `mockStaff=none`（或 `demoClip=onboard`）：开局一个员工都没有，点「新建 Commander」之后才出现。 */
+const EMPTY_START = knobs.get("mockStaff") === "none" || CLIP === "onboard";
+let onboardHired = false;
 
 /** 虚拟时间的起点（挂到 2026-09 的某个时刻，页面上「今天」的日期看起来正常）。 */
 const BASE = 1_790_000_000_000;
@@ -59,6 +62,15 @@ export const T = {
   memTextEnd: 52_400,
   memAdd: 53_000,
 } as const;
+
+/** 上手片段（08-onboard）：空状态 → 点「新建 Commander」→ 员工出现 → Commander 终端打开 → 打出第一条请求。 */
+const ONBOARD = {
+  click: 1_200,
+  openTerm: 3_100,
+  typeStart: 3_300,
+  submit: 4_500,
+} as const;
+const ONBOARD_TEXT = "Fix the rate limiter: requests are rejected right after the window resets.";
 
 // ---- 虚拟时钟 ----
 
@@ -370,9 +382,33 @@ const codexActive: Active = (t) => {
   return `  ${c(CYAN, g)} ${c(CYAN, "Thinking…")} ${d(`(${secs}s · esc to interrupt)`)}`;
 };
 
+/** 上手片段里的 Commander：4.5 秒提交请求后开始干活。 */
+const onboardActive: Active = (t) => {
+  if (t < ONBOARD.submit + 200) return null;
+  const g = PI_FRAMES[Math.floor(t / SPIN_EVERY) % PI_FRAMES.length] ?? "⠋";
+  return `  ${c(ORANGE, g)} ${c(CYAN, "Working…")} ${d(`(${Math.floor((t - ONBOARD.submit) / 1000)}s · esc to interrupt)`)}`;
+};
+
 function buildScripts(): void {
   // ---- m1 Commander（pi）----
-  {
+  if (EMPTY_START) {
+    const s = new Script();
+    s.at(0).line(`  ${b("pi")} ${d("v0.52.9 · commander · ~/acme")}`);
+    s.line(`  ${d("────────────────────────────────────────────────")}`);
+    s.blank();
+    s.at(300).line(`  ${d("●")} Commander ready ${d("· waiting for your first request")}`);
+    s.blank();
+    s.at(600).type("  ", 16).type("› ", 16);
+    s.at(ONBOARD.typeStart).type(ONBOARD_TEXT, 16);
+    s.at(ONBOARD.submit).line("");
+    s.at(ONBOARD.submit).line(`  ${d("●")} ${c(CYAN, "Thinking")} ${d("…")}`);
+    s.at(ONBOARD.submit + 300).line(`  ${d("●")} ${c(CYAN, "Splitting the task")}  ${d("2 staff · 1 worktree")}`);
+    s.at(ONBOARD.submit + 600).line(`  ${d("●")} ${c(GREEN, "Read")}  ${d("src/acme_api/rate_limit.py")} ${d("· 84 lines")}`);
+    s.at(ONBOARD.submit + 900).line(`  ${d("●")} ${c(GREEN, "Read")}  ${d("tests/test_rate_limit.py")} ${d("· 61 lines")}`);
+    s.at(ONBOARD.submit + 1200).line(`  ${d("●")} ${c(CYAN, "Brief")}  ${d("be-dev · Backend developer (Claude Code)")}`);
+    s.at(ONBOARD.submit + 2400).type("  ", 16).type("› ", 16);
+    register("m1", s, onboardActive);
+  } else {
     const s = new Script();
     s.at(0).line(`  ${b("pi")} ${d("v0.52.9 · commander · ~/acme")}`);
     s.line(`  ${d("────────────────────────────────────────────────")}`);
@@ -554,6 +590,27 @@ interface DemoDef {
 }
 
 function stateAt(t: number): DemoDef[] {
+  if (EMPTY_START) {
+    if (!onboardHired) return [];
+    const working = t >= ONBOARD.submit;
+    return [
+      {
+        address: "m1",
+        name: "commander",
+        agent: "pi",
+        staff: "commander",
+        title: "Commander",
+        cwd: ROOT,
+        parent: null,
+        raw: working ? "working" : "idle",
+        doing: working ? "Splitting the rate limiter fix into tasks" : "Waiting for your first request",
+        turn: working ? 2 : 1,
+        seen: 1,
+        workedMs: 0,
+        since: working ? ONBOARD.submit : null,
+      },
+    ];
+  }
   const commander: DemoDef = {
     address: "m1",
     name: "commander",
@@ -649,6 +706,10 @@ const reportTo = (d: DemoDef) => (d.parent === null ? null : { name: "commander"
 
 function demoInstances(): Instances {
   const defs = stateAt(vnow);
+  const shells: Instances["shells"] = [
+    { address: "s1", name: "shell-1", agent: null, status: null, state: "live", where: WHERE, cwd: "/home/dev", parent: null },
+  ];
+  if (defs.length === 0) return { terminals: [], tree: [], shells };
   const terminals: HcTerminal[] = defs.map((d) => ({
     address: d.address,
     name: d.name,
@@ -686,7 +747,7 @@ function demoInstances(): Instances {
   return {
     terminals,
     tree: [{ parent, children: defs.slice(1).map((d) => ({ address: d.address, children: [] })) }],
-    shells: [{ address: "s1", name: "shell-1", agent: null, status: null, state: "live", where: WHERE, cwd: "/home/dev", parent: null }],
+    shells,
   };
 }
 
@@ -786,6 +847,28 @@ function parse(body: string | undefined): Record<string, unknown> {
 
 const ADDED_ID = "d4c1";
 
+/** 上手片段里「新建 Commander」建出来的员工（和真实 app 的 commanderHireBody 一致：pi · 全局 · 头衔 Commander）。 */
+function onboardDetail(): StaffDetail {
+  return {
+    name: "commander",
+    title: "Commander",
+    agent: "pi",
+    model: null,
+    effort: null,
+    scope: "global",
+    projects: [],
+    skills: [],
+    mcp: [],
+    args: [],
+    memory_entries: 0,
+    memory_chars: 0,
+  };
+}
+const onboardSummary = () => {
+  const s = onboardDetail();
+  return { name: s.name, title: s.title, agent: s.agent, scope: s.scope, memory_entries: s.memory_entries };
+};
+
 /** 演示模式接管的 `/api/*`；返回 `null` 表示交给原来的 mock 后端。 */
 export function demoHandle(request: WireRequest): WireReply | null {
   if (!DEMO) return null;
@@ -797,15 +880,23 @@ export function demoHandle(request: WireRequest): WireReply | null {
   if (method === "GET" && path === "/api/instances") return json(200, demoInstances());
   if (method === "GET" && path === "/api/flow/graph") return json(200, demoFlow(now));
   if (method === "GET" && path === "/api/staff") {
+    if (EMPTY_START) return json(200, onboardHired ? [onboardSummary()] : []);
     return json(200, demoStaff.map((s) => ({ name: s.name, title: s.title, agent: s.agent, scope: s.scope, memory_entries: s.memory_entries })));
+  }
+  if (method === "POST" && path === "/api/staff" && EMPTY_START) {
+    const name = String(body.name ?? "").trim();
+    if (name !== "commander") return json(400, { error: "name is required", hint: "the empty state only creates commander" });
+    if (onboardHired) return json(409, { error: `staff ${name} already exists`, hint: "pick another name" });
+    onboardHired = true;
+    return json(200, { ...onboardSummary(), files: [], template: typeof body.template === "string" ? body.template : "commander" });
   }
 
   const staffMatch = /^\/api\/staff\/([^/]+)(\/.*)?$/u.exec(path);
   if (staffMatch !== null) {
     const name = decodeURIComponent(staffMatch[1] as string);
     const rest = staffMatch[2] ?? "";
-    const who = demoStaff.find((s) => s.name === name);
-    if (rest === "/memory" && method === "GET") return json(200, demoMemory[name] ?? []);
+    const who = EMPTY_START ? (onboardHired ? onboardDetail() : undefined) : demoStaff.find((s) => s.name === name);
+    if (rest === "/memory" && method === "GET") return json(200, EMPTY_START ? [] : (demoMemory[name] ?? []));
     if (rest === "/memory" && method === "POST") {
       const rows = (demoMemory[name] ??= []);
       const title = typeof body.title === "string" ? body.title : null;
@@ -846,7 +937,10 @@ export function demoHandle(request: WireRequest): WireReply | null {
   const docsMatch = /^\/docs\/profile\/([^/]+)$/u.exec(path);
   if (docsMatch !== null) {
     const name = decodeURIComponent(docsMatch[1] as string);
-    if (method === "GET") return json(200, { text: demoProfiles[name] ?? "", warnings: [] });
+    if (method === "GET") {
+      const text = EMPTY_START && !onboardHired ? "" : (demoProfiles[name] ?? "");
+      return json(200, { text, warnings: [] });
+    }
     if (method === "PUT") {
       demoProfiles[name] = typeof body.text === "string" ? body.text : "";
       demoVersion += 1;
@@ -957,6 +1051,14 @@ function buildActions(): void {
   if (want("tour")) {
     action(T.tourChanges, () => gotoHash("#changes/m2"));
     action(T.tourStaff, () => gotoHash("#staff/be-dev"));
+  }
+  if (want("onboard")) {
+    action(ONBOARD.click, () => {
+      const button = document.querySelector("#create-commander");
+      if (button === null) throw new Error("demo: no Create Commander button");
+      synthClick(button);
+    });
+    action(ONBOARD.openTerm, () => gotoHash("#term/m1"));
   }
   if (want("memory")) {
     action(T.memTab, () => clickByText('[role="tab"]', "Memory"));
