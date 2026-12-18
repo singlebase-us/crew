@@ -67,17 +67,7 @@ if [ "$mode" != resume ]; then
   trap 'bail 130' INT TERM HUP
 
   stage 3 "checks"
-  : > "$checks"
-  run make check-all || { rel_fail 1 "make check-all failed" "fix it and run again; the local commit was undone"; bail 1; }
-  echo "ok: make check-all" >> "$checks"
-  run make i18n-release-check || { rel_fail 1 "make i18n-release-check failed" "update README.zh-CN.md / README.md, see docs/i18n/README.md"; bail 1; }
-  echo "ok: make i18n-release-check" >> "$checks"
-  if rel_is_wsl; then
-    run make win-test || { rel_fail 1 "make win-test failed" "see the output above"; bail 1; }
-    echo "ok: make win-test" >> "$checks"
-  else
-    echo "win-test: not run (not WSL)" >> "$checks"
-  fi
+  rel_checks "$checks" || bail 1
 
   stage 4 "build"
   export CREW_BUILD_CHANNEL=release
