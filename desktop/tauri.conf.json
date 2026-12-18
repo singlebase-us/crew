@@ -1,6 +1,6 @@
 {
   "productName": "crew",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "identifier": "dev.herdrcrew.desktop",
   "build": {
     "frontendDist": "ui/dist"

@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "crew-desktop"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "notify",
  "serde",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "crew-rs"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",

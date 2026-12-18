@@ -1,6 +1,6 @@
 [package]
 name = "crew-desktop"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 description = "The crew app, an agentic IDE: picks where crew runs, starts `crew serve --stdio` and carries the workspace page's requests and terminals to it."

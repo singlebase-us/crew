@@ -7,6 +7,8 @@ the text of its GitHub Release, so write entries for users.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
 crew turns the coding agents you already use (pi, Claude Code, Codex) into a team: a Commander splits the work, staff do it in their own terminals and Git worktrees, and results come back for review. This is the first public release.
 
 ### Highlights
