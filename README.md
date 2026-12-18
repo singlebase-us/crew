@@ -22,7 +22,7 @@
   <img alt="Demo: Commander assigns a task to two staff members working in their own terminals and Git worktrees; the team flow shows who reports to whom and what each is doing; the report goes back to Commander for review" src="docs/img/demo-en.gif">
 </p>
 
-*One real run: assign → report back → accept.*
+*Built-in demo scenario: assign → report back → accept.*
 
 **You opened five agent terminals. Who is fixing which branch?**
 

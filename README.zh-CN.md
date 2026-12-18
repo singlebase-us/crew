@@ -21,7 +21,7 @@
   <img alt="演示：Commander 把任务派给两个员工，他们在独立终端和 Git worktree 里工作；协作图显示谁向谁汇报、谁在做什么；报告交回 Commander 验收" src="docs/img/demo-zh.gif">
 </p>
 
-*一次真实派活：派活 → 回报 → 验收。*
+*内置演示场景：派活 → 回报 → 验收。*
 
 **开了五个 agent 终端，谁在改哪个分支？**
 
